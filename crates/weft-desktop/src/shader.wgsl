@@ -1,0 +1,264 @@
+// A port of weft-macos's shader.metal: the same constants, the same order and
+// the same early discards. Layer coordinates are logical pixels; device pixels
+// are logical pixels times the scale.
+
+struct Uniforms {
+    a: vec4<f32>,
+    b: vec4<f32>,
+    c: vec4<f32>,
+};
+
+@group(0) @binding(0) var<uniform> u: Uniforms;
+
+@group(1) @binding(0) var samp: sampler;
+@group(1) @binding(1) var atlas: texture_2d<f32>;
+@group(1) @binding(2) var picture: texture_2d<f32>;
+@group(1) @binding(3) var emoji: texture_2d<f32>;
+
+struct VIn {
+    @builtin(vertex_index) vid: u32,
+    @location(0) rect: vec4<f32>,
+    @location(1) data: vec4<f32>,
+    @location(2) clip: vec4<f32>,
+    @location(3) color: u32,
+    @location(4) border_color: u32,
+    @location(5) border: f32,
+    @location(6) kind: u32,
+};
+
+struct VOut {
+    @builtin(position) pos: vec4<f32>,
+    @location(0) local: vec2<f32>,
+    @location(1) @interpolate(flat) size: vec2<f32>,
+    @location(2) @interpolate(flat) clip: vec4<f32>,
+    @location(3) @interpolate(flat) color: vec4<f32>,
+    @location(4) @interpolate(flat) border_color: vec4<f32>,
+    @location(5) @interpolate(flat) radii: vec4<f32>,
+    @location(6) @interpolate(flat) extra: vec4<f32>,
+    @location(7) world: vec2<f32>,
+    @location(8) @interpolate(flat) border: f32,
+    @location(9) @interpolate(flat) kind: u32,
+    @location(10) @interpolate(flat) scale: f32,
+    @location(11) uv: vec2<f32>,
+};
+
+const PI: f32 = 3.14159265358979;
+
+@vertex
+fn vs(i: VIn) -> VOut {
+    var box = i.rect;
+    let zoom = u.b.w;
+    let px = 1.0 / (u.b.x * zoom);
+    let corner = vec2<f32>(f32(i.vid & 1u), f32(i.vid >> 1u));
+    if (i.kind == 3u) {
+        let pad = i.data.x + px;
+        let lo = min(i.rect.xy, i.rect.zw) - pad;
+        let hi = max(i.rect.xy, i.rect.zw) + pad;
+        box = vec4<f32>(lo, hi - lo);
+    } else if (i.kind == 4u) {
+        let lo = min(min(i.rect.xy, i.rect.zw), min(i.data.xy, i.data.zw)) - px;
+        let hi = max(max(i.rect.xy, i.rect.zw), max(i.data.xy, i.data.zw)) + px;
+        box = vec4<f32>(lo, hi - lo);
+    } else if (i.kind == 5u) {
+        let r = i.rect.z + i.rect.w + px;
+        box = vec4<f32>(i.rect.xy - r, 2.0 * r, 2.0 * r);
+    }
+    let world = box.xy + corner * box.zw;
+    let p = (u.a.zw + world * zoom) * u.b.x;
+    var o: VOut;
+    o.pos = vec4<f32>(p.x / u.a.x * 2.0 - 1.0, 1.0 - p.y / u.a.y * 2.0, 0.0, 1.0);
+    o.world = world;
+    o.extra = i.rect;
+    o.local = corner * box.zw;
+    o.size = box.zw;
+    o.clip = (u.a.zwzw + i.clip * zoom) * u.b.x;
+    o.color = unpack4x8unorm(i.color);
+    o.border_color = unpack4x8unorm(i.border_color);
+    o.radii = i.data;
+    o.border = i.border;
+    o.kind = i.kind;
+    o.scale = u.b.x * zoom;
+    let atlas_size = select(u.b.yz, vec2<f32>(u.c.x), i.kind == 8u);
+    o.uv = (i.data.xy + corner * i.data.zw) / atlas_size;
+    return o;
+}
+
+fn rounded_box(p: vec2<f32>, half_size: vec2<f32>, r: f32) -> f32 {
+    let q = abs(p) - half_size + r;
+    return length(max(q, vec2<f32>(0.0))) + min(max(q.x, q.y), 0.0) - r;
+}
+
+// tl, tr, br, bl
+fn corner_radius(p: vec2<f32>, radii: vec4<f32>) -> f32 {
+    if (p.x < 0.0) {
+        if (p.y < 0.0) {
+            return radii.x;
+        }
+        return radii.w;
+    }
+    if (p.y < 0.0) {
+        return radii.y;
+    }
+    return radii.z;
+}
+
+fn gaussian(x: f32, sigma: f32) -> f32 {
+    return exp(-(x * x) / (2.0 * sigma * sigma)) / (sqrt(2.0 * PI) * sigma);
+}
+
+// The error function, as a fast approximation (Abramowitz and Stegun style).
+fn erf2(v: vec2<f32>) -> vec2<f32> {
+    let s = sign(v);
+    let a = abs(v);
+    var x = 1.0 + (0.278393 + (0.230389 + 0.078108 * (a * a)) * a) * a;
+    x = x * x;
+    return s - s / (x * x);
+}
+
+// Blur along x of a rounded box with half size `half_size` and corner `corner`, at row y.
+fn blur_along_x(x: f32, y: f32, sigma: f32, corner: f32, half_size: vec2<f32>) -> f32 {
+    let delta = min(half_size.y - corner - abs(y), 0.0);
+    let curved = half_size.x - corner + sqrt(max(0.0, corner * corner - delta * delta));
+    let integral = 0.5 + 0.5 * erf2((x + vec2<f32>(-curved, curved)) * (sqrt(0.5) / sigma));
+    return integral.y - integral.x;
+}
+
+// p: position relative to the shape's centre, logical pixels.
+fn shadow_alpha(p: vec2<f32>, half_size: vec2<f32>, corner: f32, sigma: f32) -> f32 {
+    let low = p.y - half_size.y;
+    let high = p.y + half_size.y;
+    let first = clamp(-3.0 * sigma, low, high);
+    let last = clamp(3.0 * sigma, low, high);
+    let width = (last - first) / 4.0;
+    var y = first + width * 0.5;
+    var value = 0.0;
+    for (var i = 0; i < 4; i = i + 1) {
+        value = value + blur_along_x(p.x, p.y - y, sigma, corner, half_size) * gaussian(y, sigma) * width;
+        y = y + width;
+    }
+    return value;
+}
+
+@fragment
+fn fs(v: VOut) -> @location(0) vec4<f32> {
+    if (any(v.pos.xy < v.clip.xy) || any(v.pos.xy >= v.clip.zw)) {
+        discard;
+    }
+    if (v.kind == 1u) {
+        // Glyph masks: their atlas comes in a later step, so this draws nothing yet.
+        return v.color * textureSampleLevel(atlas, samp, v.uv, 0.0).r;
+    }
+    if (v.kind == 8u) {
+        // Emoji: their atlas comes in a later step, so this draws nothing yet.
+        return textureSampleLevel(emoji, samp, v.uv, 0.0) * v.color.a;
+    }
+    if (v.kind == 7u) {
+        let half_size = v.size * 0.5;
+        let d = rounded_box(v.local - half_size, half_size, v.border) * v.scale;
+        let coverage = clamp(0.5 - d, 0.0, 1.0);
+        if (coverage <= 0.0) {
+            discard;
+        }
+        let uv = mix(v.radii.xy, v.radii.zw, v.local / v.size);
+        return textureSampleLevel(picture, samp, uv, 0.0) * (coverage * v.color.a);
+    }
+    if (v.kind == 6u) {
+        let half_gradient = v.size * 0.5;
+        let q = v.local - half_gradient;
+        let a = v.border;
+        let dir = vec2<f32>(sin(a), -cos(a));
+        let len = abs(v.size.x * sin(a)) + abs(v.size.y * cos(a));
+        let t = clamp(dot(q, dir) / max(len, 1e-4) + 0.5, 0.0, 1.0);
+        let r = corner_radius(q, v.radii);
+        let d = rounded_box(q, half_gradient, r) * v.scale;
+        let coverage = clamp(0.5 - d, 0.0, 1.0);
+        if (coverage <= 0.0) {
+            discard;
+        }
+        return mix(v.color, v.border_color, t) * coverage;
+    }
+    if (v.kind >= 3u) {
+        // d: distance outside the shape in device pixels.
+        var d: f32;
+        if (v.kind == 3u) {
+            let a = v.extra.xy;
+            let ba = v.extra.zw - a;
+            let pa = v.world - a;
+            let h = clamp(dot(pa, ba) / max(dot(ba, ba), 1e-6), 0.0, 1.0);
+            d = (length(pa - ba * h) - v.radii.x) * v.scale;
+        } else if (v.kind == 4u) {
+            var pts = array<vec2<f32>, 4>(v.extra.xy, v.extra.zw, v.radii.xy, v.radii.zw);
+            var area = 0.0;
+            for (var k = 0; k < 4; k = k + 1) {
+                let a = pts[k];
+                let b = pts[(k + 1) % 4];
+                area = area + a.x * b.y - a.y * b.x;
+            }
+            var side = -1.0;
+            if (area >= 0.0) {
+                side = 1.0;
+            }
+            d = -1e9;
+            for (var k = 0; k < 4; k = k + 1) {
+                let e = pts[(k + 1) % 4] - pts[k];
+                let len = length(e);
+                if (len < 1e-5) {
+                    continue;
+                }
+                let q = v.world - pts[k];
+                var out_dist = -side * (e.x * q.y - e.y * q.x) / len * v.scale;
+                // Vertical edges are cut hard so that neighbours share them without a seam.
+                if (abs(e.x) < 1e-4) {
+                    if (out_dist > 0.0) {
+                        out_dist = 1e9;
+                    } else {
+                        out_dist = -1e9;
+                    }
+                }
+                d = max(d, out_dist);
+            }
+        } else {
+            let q = v.world - v.extra.xy;
+            let len = length(q);
+            let ring = (abs(len - v.extra.z) - v.extra.w) * v.scale;
+            var t = atan2(q.x, -q.y) - v.radii.x;
+            t = t - 2.0 * PI * floor(t / (2.0 * PI));
+            let sweep = v.radii.y;
+            var edge = 0.0;
+            if (t <= sweep) {
+                edge = -min(t, sweep - t);
+            } else {
+                edge = min(t - sweep, 2.0 * PI - t);
+            }
+            d = max(ring, edge * len * v.scale);
+        }
+        let coverage = clamp(0.5 - d, 0.0, 1.0);
+        if (coverage <= 0.0) {
+            discard;
+        }
+        return v.color * coverage;
+    }
+    let half_size = v.size * 0.5;
+    let p = v.local - half_size;
+    if (v.kind == 2u) {
+        // The box is the instance less its 1.5 sigma padding; sigma is half the blur radius.
+        let half_shape = half_size - 1.5 * v.border;
+        let sigma = max(v.border * 0.5, 0.5 / v.scale);
+        let corner = min(corner_radius(p, v.radii), min(half_shape.x, half_shape.y));
+        return v.color * shadow_alpha(p, half_shape, corner, sigma);
+    }
+    let r = corner_radius(p, v.radii);
+    let d = rounded_box(p, half_size, r) * v.scale;
+    let coverage = clamp(0.5 - d, 0.0, 1.0);
+    if (coverage <= 0.0) {
+        discard;
+    }
+    var color = v.color;
+    if (v.border > 0.0) {
+        let inner_r = max(r - v.border, 0.0);
+        let di = rounded_box(p, half_size - v.border, inner_r) * v.scale;
+        let in_border = clamp(0.5 + di, 0.0, 1.0);
+        color = mix(v.color, v.border_color, in_border);
+    }
+    return color * coverage;
+}

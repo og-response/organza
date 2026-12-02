@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/weft", "crates/weft-macos", "crates/weft-widgets", "apps/weft-perf"]
+members = ["crates/weft", "crates/weft-desktop", "crates/weft-macos", "crates/weft-widgets", "apps/weft-perf"]
 
 [workspace.package]
 edition = "2024"

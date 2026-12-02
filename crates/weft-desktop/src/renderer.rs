@@ -1,0 +1,725 @@
+//! wgpu: one pipeline, one vertex buffer per layer that is written only when
+//! the layer's version changes, one draw per plan item. Each frame is encoded
+//! and submitted at once, so one uniform buffer serves every item.
+
+use std::collections::HashMap;
+use std::io;
+use std::sync::{Arc, Mutex};
+
+use weft::scene::Instance;
+use weft::{Color, ImageId, Ui};
+
+/// The bytes one item's uniforms take, and the stride they are placed at:
+/// a dynamic offset must be a multiple of the adapter's alignment, and 256
+/// is a multiple of every alignment an adapter reports.
+const UNIFORM_SIZE: usize = 48;
+const UNIFORM_STRIDE: usize = 256;
+/// The smallest vertex buffer: a layer with no instances still gets one.
+const MIN_BUFFER: u64 = 64;
+const INSTANCE_SIZE: usize = std::mem::size_of::<Instance>();
+const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8Unorm;
+
+const INSTANCE_ATTRIBUTES: [wgpu::VertexAttribute; 7] = wgpu::vertex_attr_array![
+    0 => Float32x4, 1 => Float32x4, 2 => Float32x4, 3 => Uint32, 4 => Uint32, 5 => Float32, 6 => Uint32,
+];
+
+/// The vertex buffer of one layer, and the layer version it holds.
+#[derive(Default)]
+struct GpuLayer {
+    buffer: Option<wgpu::Buffer>,
+    capacity: u64,
+    version: u64,
+}
+
+/// The bind group of one image. Its texture lives as long as the group does.
+struct GpuImage {
+    group: wgpu::BindGroup,
+}
+
+/// Draws a [`Ui`] with wgpu. One `Renderer` draws one `Ui` for its whole
+/// life: it keeps the GPU buffers of that Ui's layers and its image textures.
+pub struct Renderer {
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    pipeline: wgpu::RenderPipeline,
+    uniform_layout: wgpu::BindGroupLayout,
+    texture_layout: wgpu::BindGroupLayout,
+    sampler: wgpu::Sampler,
+    /// Stands in for the glyph atlases until step 2: one texel, clear, so
+    /// glyph instances draw nothing.
+    mask: wgpu::TextureView,
+    colour: wgpu::TextureView,
+    /// The texture group for items with no image.
+    blank: wgpu::BindGroup,
+    images: HashMap<ImageId, GpuImage>,
+    layers: Vec<GpuLayer>,
+    uniforms: Option<(wgpu::Buffer, u64)>,
+    clear: wgpu::Color,
+    /// Uncaptured wgpu errors. Kept, not panicked on, so that they reach a test.
+    errors: Arc<Mutex<Vec<String>>>,
+    #[cfg(test)]
+    layer_uploads: usize,
+    #[cfg(test)]
+    image_uploads: usize,
+}
+
+fn io_error(what: &str, error: impl std::fmt::Display) -> io::Error {
+    io::Error::other(format!("{what}: {error}"))
+}
+
+impl Renderer {
+    /// A renderer on the first GPU that wgpu finds. An error when there is no
+    /// usable adapter, device, shader or pipeline.
+    pub fn new() -> io::Result<Renderer> {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let options = wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            force_fallback_adapter: false,
+            compatible_surface: None,
+            apply_limit_buckets: false,
+        };
+        let adapter = pollster::block_on(instance.request_adapter(&options)).map_err(|e| io_error("no usable GPU", e))?;
+        let descriptor = wgpu::DeviceDescriptor { required_limits: adapter.limits(), ..Default::default() };
+        let (device, queue) = pollster::block_on(adapter.request_device(&descriptor)).map_err(|e| io_error("no GPU device", e))?;
+
+        let errors = Arc::new(Mutex::new(Vec::new()));
+        let sink = errors.clone();
+        device.on_uncaptured_error(Arc::new(move |error: wgpu::Error| {
+            if let Ok(mut list) = sink.lock() {
+                list.push(error.to_string());
+            }
+        }));
+
+        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("weft"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("shader.wgsl").into()),
+        });
+        let uniform_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("weft uniforms"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: true,
+                    min_binding_size: wgpu::BufferSize::new(UNIFORM_SIZE as u64),
+                },
+                count: None,
+            }],
+        });
+        let texture_entry = |binding: u32| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                view_dimension: wgpu::TextureViewDimension::D2,
+                multisampled: false,
+            },
+            count: None,
+        };
+        let texture_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("weft textures"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+                texture_entry(1),
+                texture_entry(2),
+                texture_entry(3),
+            ],
+        });
+        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("weft"),
+            bind_group_layouts: &[Some(&uniform_layout), Some(&texture_layout)],
+            immediate_size: 0,
+        });
+        let instance_layout = wgpu::VertexBufferLayout {
+            array_stride: INSTANCE_SIZE as u64,
+            step_mode: wgpu::VertexStepMode::Instance,
+            attributes: &INSTANCE_ATTRIBUTES,
+        };
+        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("weft"),
+            layout: Some(&layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vs"),
+                compilation_options: Default::default(),
+                buffers: &[Some(instance_layout)],
+            },
+            primitive: wgpu::PrimitiveState { topology: wgpu::PrimitiveTopology::TriangleStrip, ..Default::default() },
+            depth_stencil: None,
+            multisample: Default::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fs"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: FORMAT,
+                    blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
+        if let Some(error) = pollster::block_on(scope.pop()) {
+            return Err(io_error("the shader does not build", error));
+        }
+
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            address_mode_w: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
+        let mask = placeholder(&device, wgpu::TextureFormat::R8Unorm);
+        let colour = placeholder(&device, wgpu::TextureFormat::Rgba8Unorm);
+        let blank = texture_group(&device, &texture_layout, &sampler, &mask, &colour, &mask);
+        Ok(Renderer {
+            device,
+            queue,
+            pipeline,
+            uniform_layout,
+            texture_layout,
+            sampler,
+            mask,
+            colour,
+            blank,
+            images: HashMap::new(),
+            layers: Vec::new(),
+            uniforms: None,
+            clear: wgpu::Color { r: 1., g: 1., b: 1., a: 1. },
+            errors,
+            #[cfg(test)]
+            layer_uploads: 0,
+            #[cfg(test)]
+            image_uploads: 0,
+        })
+    }
+
+    /// Sets the colour that each frame is cleared to before it is drawn.
+    pub fn set_clear(&mut self, colour: Color) {
+        self.clear = wgpu::Color { r: colour.r as f64, g: colour.g as f64, b: colour.b as f64, a: colour.a as f64 };
+    }
+
+    /// Writes `layer`'s instances to its vertex buffer, unless the buffer
+    /// already holds this version. The buffer grows to a power of two that
+    /// fits, and is made smaller when the layer has shrunk by four times.
+    fn upload(&mut self, ui: &Ui, layer: u32) {
+        let (instances, version) = ui.layer_instances(layer);
+        let gpu = &mut self.layers[layer as usize];
+        if gpu.buffer.is_some() && gpu.version == version {
+            return;
+        }
+        let bytes = (instances.len() * INSTANCE_SIZE).max(MIN_BUFFER as usize) as u64;
+        if gpu.buffer.is_none() || gpu.capacity < bytes || gpu.capacity > 4 * bytes {
+            gpu.capacity = bytes.next_power_of_two();
+            gpu.buffer = Some(self.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("weft layer"),
+                size: gpu.capacity,
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }));
+        }
+        if let Some(buffer) = &gpu.buffer && !instances.is_empty() {
+            self.queue.write_buffer(buffer, 0, &instance_bytes(instances));
+        }
+        gpu.version = version;
+        #[cfg(test)]
+        {
+            self.layer_uploads += 1;
+        }
+    }
+
+    /// Drops the buffers of removed layers and the textures of removed images.
+    fn release(&mut self, ui: &Ui) {
+        self.layers.resize_with(ui.layer_slots(), Default::default);
+        for (slot, gpu) in self.layers.iter_mut().enumerate() {
+            if !ui.layer_live(slot as u32) {
+                *gpu = GpuLayer::default();
+            }
+        }
+        self.images.retain(|id, _| ui.image(*id).is_some());
+    }
+
+    /// Makes the texture group of an image, uploading its pixels the first
+    /// time it is drawn. An image that has no pixels is not drawn.
+    fn upload_image(&mut self, ui: &Ui, id: ImageId) {
+        if self.images.contains_key(&id) {
+            return;
+        }
+        let Some(image) = ui.image(id) else { return };
+        let (width, height) = (image.width, image.height);
+        if width == 0 || height == 0 {
+            return;
+        }
+        let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("weft image"),
+            size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        self.queue.write_texture(
+            wgpu::TexelCopyTextureInfo { texture: &texture, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+            &image.pixels,
+            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(width * 4), rows_per_image: Some(height) },
+            wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+        );
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let group = texture_group(&self.device, &self.texture_layout, &self.sampler, &self.mask, &self.colour, &view);
+        self.images.insert(id, GpuImage { group });
+        #[cfg(test)]
+        {
+            self.image_uploads += 1;
+        }
+    }
+
+    /// Draws the plan of `ui` into a new texture of `width` by `height`
+    /// pixels and returns its bytes: BGRA, premultiplied, rows packed, top
+    /// first. An empty size gives no bytes. A size above the largest texture
+    /// is an `InvalidInput` error.
+    pub fn capture(&mut self, ui: &Ui, width: usize, height: usize) -> io::Result<Vec<u8>> {
+        if width == 0 || height == 0 {
+            return Ok(Vec::new());
+        }
+        let largest = self.device.limits().max_texture_dimension_2d as usize;
+        if width > largest || height > largest {
+            let message = format!("{width} by {height} is larger than the largest texture, {largest} by {largest}");
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, message));
+        }
+        let scope = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let target = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("weft capture"),
+            size: wgpu::Extent3d { width: width as u32, height: height as u32, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let row = padded_row(width);
+        let staging = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("weft readback"),
+            size: (row * height) as u64,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+
+        self.release(ui);
+        let view = target.create_view(&wgpu::TextureViewDescriptor::default());
+        let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("weft") });
+        self.record(ui, &view, &mut encoder, (width, height));
+        encoder.copy_texture_to_buffer(
+            wgpu::TexelCopyTextureInfo { texture: &target, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+            wgpu::TexelCopyBufferInfo {
+                buffer: &staging,
+                layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row as u32), rows_per_image: Some(height as u32) },
+            },
+            wgpu::Extent3d { width: width as u32, height: height as u32, depth_or_array_layers: 1 },
+        );
+        self.queue.submit([encoder.finish()]);
+
+        let slice = staging.slice(..);
+        let (sender, receiver) = std::sync::mpsc::channel();
+        slice.map_async(wgpu::MapMode::Read, move |result| {
+            let _ = sender.send(result);
+        });
+        self.device.poll(wgpu::PollType::wait_indefinitely()).map_err(|e| io_error("the frame did not finish", e))?;
+        receiver.recv().map_err(|e| io_error("the readback did not run", e))?.map_err(|e| io_error("the readback failed", e))?;
+        let mut bytes = Vec::with_capacity(width * height * 4);
+        {
+            let mapped = slice.get_mapped_range().map_err(|e| io_error("the readback is not mapped", e))?;
+            for line in mapped.chunks_exact(row).take(height) {
+                bytes.extend_from_slice(&line[..width * 4]);
+            }
+        }
+        staging.unmap();
+        if let Some(error) = pollster::block_on(scope.pop()) {
+            return Err(io_error("wgpu reported an error", error));
+        }
+        let uncaptured = self.take_errors();
+        if !uncaptured.is_empty() {
+            return Err(io::Error::other(format!("wgpu reported: {}", uncaptured.join("; "))));
+        }
+        Ok(bytes)
+    }
+
+    /// Records the draw calls of the plan into `encoder`, clearing `target`
+    /// first. Uploads what the plan needs before any pass borrows the buffers.
+    fn record(&mut self, ui: &Ui, target: &wgpu::TextureView, encoder: &mut wgpu::CommandEncoder, size: (usize, usize)) {
+        let plan = ui.plan();
+        for item in plan {
+            self.upload(ui, item.layer);
+            if let Some(id) = item.image {
+                self.upload_image(ui, id);
+            }
+        }
+        let scale = ui.scale();
+        let (tw, th) = size;
+        let uniform_group = self.uniform_group(&uniform_bytes(plan, scale, size));
+
+        let pass_descriptor = wgpu::RenderPassDescriptor {
+            label: Some("weft"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: target,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations { load: wgpu::LoadOp::Clear(self.clear), store: wgpu::StoreOp::Store },
+            })],
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        };
+        let stride = INSTANCE_SIZE as u64;
+        let mut pass = encoder.begin_render_pass(&pass_descriptor);
+        pass.set_pipeline(&self.pipeline);
+        for (index, item) in plan.iter().enumerate() {
+            let Some(clip) = device_clip(item.clip, scale, (tw, th)) else { continue };
+            let Some(gpu) = self.layers.get(item.layer as usize).and_then(|l| l.buffer.as_ref()) else { continue };
+            let count = ui.layer_instances(item.layer).0.len() as u32;
+            let Some((start, len)) = clamp_range(item.start, item.len, count) else { continue };
+            let group = match item.image {
+                None => &self.blank,
+                Some(id) => match self.images.get(&id) {
+                    Some(image) => &image.group,
+                    None => continue,
+                },
+            };
+            pass.set_bind_group(0, &uniform_group, &[(index * UNIFORM_STRIDE) as u32]);
+            pass.set_bind_group(1, group, &[]);
+            pass.set_vertex_buffer(0, gpu.slice(start as u64 * stride..));
+            let (x, y, w, h) = clip;
+            pass.set_scissor_rect(x, y, w, h);
+            pass.draw(0..4, 0..len);
+        }
+    }
+
+    /// A bind group for the uniform buffer, holding `bytes` at dynamic offsets.
+    fn uniform_group(&mut self, bytes: &[u8]) -> wgpu::BindGroup {
+        let needed = bytes.len().max(UNIFORM_STRIDE) as u64;
+        let buffer = match self.uniforms.take() {
+            Some((buffer, capacity)) if capacity >= needed => (buffer, capacity),
+            _ => {
+                let capacity = needed.next_power_of_two();
+                let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("weft uniforms"),
+                    size: capacity,
+                    usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                });
+                (buffer, capacity)
+            }
+        };
+        self.queue.write_buffer(&buffer.0, 0, bytes);
+        let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("weft uniforms"),
+            layout: &self.uniform_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                    buffer: &buffer.0,
+                    offset: 0,
+                    size: wgpu::BufferSize::new(UNIFORM_SIZE as u64),
+                }),
+            }],
+        });
+        self.uniforms = Some(buffer);
+        group
+    }
+
+    /// The uncaptured wgpu errors since the last call, and forgets them.
+    fn take_errors(&self) -> Vec<String> {
+        self.errors.lock().map(|mut list| std::mem::take(&mut *list)).unwrap_or_default()
+    }
+}
+
+/// A one-texel texture, clear. Stands in for an atlas or image that is not there.
+fn placeholder(device: &wgpu::Device, format: wgpu::TextureFormat) -> wgpu::TextureView {
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("weft placeholder"),
+        size: wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING,
+        view_formats: &[],
+    });
+    texture.create_view(&wgpu::TextureViewDescriptor::default())
+}
+
+/// The texture group of an item: the sampler, the mask and colour atlases and
+/// the picture the item shows.
+fn texture_group(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    sampler: &wgpu::Sampler,
+    mask: &wgpu::TextureView,
+    colour: &wgpu::TextureView,
+    picture: &wgpu::TextureView,
+) -> wgpu::BindGroup {
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("weft textures"),
+        layout,
+        entries: &[
+            wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::Sampler(sampler) },
+            wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(mask) },
+            wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(picture) },
+            wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(colour) },
+        ],
+    })
+}
+
+/// The bytes of a row of `width` BGRA pixels, padded to the copy alignment.
+fn padded_row(width: usize) -> usize {
+    (width * 4).next_multiple_of(256)
+}
+
+/// The bytes of each instance, field by field, as the vertex layout reads them.
+fn instance_bytes(instances: &[Instance]) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(instances.len() * INSTANCE_SIZE);
+    for i in instances {
+        for f in i.rect.iter().chain(&i.data).chain(&i.clip) {
+            bytes.extend_from_slice(&f.to_ne_bytes());
+        }
+        bytes.extend_from_slice(&i.color.to_ne_bytes());
+        bytes.extend_from_slice(&i.border_color.to_ne_bytes());
+        bytes.extend_from_slice(&i.border.to_ne_bytes());
+        bytes.extend_from_slice(&i.kind.to_ne_bytes());
+    }
+    bytes
+}
+
+/// The uniforms of each plan item, each at its dynamic offset. Per item:
+/// `a` is the target size and the layer offset, `b` the scale, the atlas
+/// sizes (1 until the atlases come) and the zoom, `c` the colour atlas size.
+fn uniform_bytes(plan: &[weft::scene::DrawItem], scale: f32, (tw, th): (usize, usize)) -> Vec<u8> {
+    let mut bytes = vec![0u8; plan.len() * UNIFORM_STRIDE];
+    for (index, item) in plan.iter().enumerate() {
+        let values = [tw as f32, th as f32, item.offset.x, item.offset.y, scale, 1., 1., item.zoom, 1., 1., 0., 0.];
+        let at = index * UNIFORM_STRIDE;
+        for (k, v) in values.iter().enumerate() {
+            bytes[at + 4 * k..at + 4 * k + 4].copy_from_slice(&v.to_ne_bytes());
+        }
+    }
+    bytes
+}
+
+/// The device pixels a draw is cut to, as (x, y, width, height), or `None`
+/// when nothing of it lies inside the target.
+fn device_clip(clip: weft::Rect, scale: f32, (tw, th): (usize, usize)) -> Option<(u32, u32, u32, u32)> {
+    let x0 = (clip.x * scale).floor().max(0.) as usize;
+    let y0 = (clip.y * scale).floor().max(0.) as usize;
+    let x1 = ((clip.x + clip.w) * scale).ceil().max(0.) as usize;
+    let y1 = ((clip.y + clip.h) * scale).ceil().max(0.) as usize;
+    let (x0, y0, x1, y1) = (x0.min(tw), y0.min(th), x1.min(tw), y1.min(th));
+    (x1 > x0 && y1 > y0).then(|| (x0 as u32, y0 as u32, (x1 - x0) as u32, (y1 - y0) as u32))
+}
+
+/// A draw call's range of instances, cut to the `count` the layer holds.
+/// `None` when no instance is left to draw.
+fn clamp_range(start: u32, len: u32, count: u32) -> Option<(u32, u32)> {
+    let len = len.min(count.saturating_sub(start));
+    (len > 0).then_some((start, len))
+}
+
+#[cfg(test)]
+mod tests {
+    use weft::text::FakeText;
+    use weft::{Image, Slot, div, img, rgb, size};
+
+    use super::*;
+
+    /// A UI whose root holds one cached layer of `quads` red quads, and the
+    /// slots of the quads and of the layer. The UI is prepared once.
+    fn layered(quads: usize) -> (Ui, Vec<Slot>, Slot) {
+        let quad_slots: Vec<Slot> = (0..quads).map(|_| Slot::default()).collect();
+        let layer_slot = Slot::default();
+        let mut layer = div().layer().slot(&layer_slot);
+        for slot in &quad_slots {
+            layer = layer.child(div().h(2.).bg(rgb(0xff0000)).slot(slot));
+        }
+        let root = div().size_full().child(layer);
+        let mut ui = Ui::new(Box::new(FakeText::default()), size(100., 100.), 1., root);
+        ui.prepare();
+        (ui, quad_slots, layer_slot)
+    }
+
+    /// The first live layer that is not the root.
+    fn cached_layer(ui: &Ui) -> usize {
+        (1..ui.layer_slots() as u32).find(|&l| ui.layer_live(l)).expect("a cached layer") as usize
+    }
+
+    /// Prepares and captures `frames` frames, each one after the last.
+    fn run(renderer: &mut Renderer, ui: &mut Ui, frames: usize) {
+        for _ in 0..frames {
+            ui.prepare();
+            renderer.capture(ui, 100, 100).unwrap();
+        }
+    }
+
+    /// The BGRA bytes of the pixel at (x, y) of a `width` pixel wide capture.
+    fn pixel(bytes: &[u8], width: usize, x: usize, y: usize) -> [u8; 4] {
+        let at = (y * width + x) * 4;
+        [bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]]
+    }
+
+    #[test]
+    fn a_layer_that_does_not_change_is_uploaded_once() {
+        let mut renderer = Renderer::new().unwrap();
+        let (mut ui, _, _) = layered(3);
+        run(&mut renderer, &mut ui, 1);
+        let uploads = renderer.layer_uploads;
+        run(&mut renderer, &mut ui, 8);
+        assert_eq!(renderer.layer_uploads, uploads);
+        assert!(renderer.take_errors().is_empty());
+    }
+
+    #[test]
+    fn a_layer_that_changes_keeps_one_buffer_that_fits_it() {
+        let mut renderer = Renderer::new().unwrap();
+        let (mut ui, quads, _) = layered(3);
+        for step in 0..12u32 {
+            ui.set_bg(quads[0].get().unwrap(), rgb(step * 0x0a0a0a));
+            run(&mut renderer, &mut ui, 1);
+        }
+        let gpu = &renderer.layers[cached_layer(&ui)];
+        assert!(gpu.buffer.is_some());
+        assert_eq!(gpu.capacity, (3 * INSTANCE_SIZE as u64).next_power_of_two());
+    }
+
+    #[test]
+    fn a_layer_that_grew_gets_a_larger_buffer() {
+        let mut renderer = Renderer::new().unwrap();
+        let (mut ui, _, layer_slot) = layered(3);
+        run(&mut renderer, &mut ui, 1);
+        let layer = cached_layer(&ui);
+        let before = renderer.layers[layer].capacity;
+        let parent = layer_slot.get().unwrap();
+        for _ in 0..40 {
+            ui.append(parent, div().h(2.).bg(rgb(0x00ff00)));
+        }
+        run(&mut renderer, &mut ui, 1);
+        assert!(renderer.layers[layer].capacity > before);
+        assert_eq!(renderer.layers[layer].capacity, (43 * INSTANCE_SIZE as u64).next_power_of_two());
+    }
+
+    #[test]
+    fn a_removed_layer_releases_its_buffer() {
+        let mut renderer = Renderer::new().unwrap();
+        let (mut ui, _, layer_slot) = layered(3);
+        run(&mut renderer, &mut ui, 2);
+        let layer = cached_layer(&ui);
+        assert!(renderer.layers[layer].buffer.is_some());
+        ui.remove(layer_slot.get().unwrap());
+        run(&mut renderer, &mut ui, 1);
+        assert!(!ui.layer_live(layer as u32));
+        assert!(renderer.layers[layer].buffer.is_none());
+    }
+
+    #[test]
+    fn a_layer_that_became_much_smaller_gets_a_smaller_buffer() {
+        let mut renderer = Renderer::new().unwrap();
+        let (mut ui, quads, _) = layered(40);
+        run(&mut renderer, &mut ui, 1);
+        for slot in &quads[1..] {
+            ui.remove(slot.get().unwrap());
+        }
+        run(&mut renderer, &mut ui, 1);
+        let layer = cached_layer(&ui);
+        let bytes = std::mem::size_of_val(ui.layer_instances(layer as u32).0);
+        assert_eq!(renderer.layers[layer].capacity, bytes.max(64).next_power_of_two() as u64);
+    }
+
+    #[test]
+    fn capture_of_an_empty_size_is_empty_and_not_an_error() {
+        let mut renderer = Renderer::new().unwrap();
+        let mut ui = Ui::new(Box::new(FakeText::default()), size(10., 10.), 1., div());
+        ui.prepare();
+        assert!(renderer.capture(&ui, 0, 10).unwrap().is_empty());
+        assert!(renderer.capture(&ui, 10, 0).unwrap().is_empty());
+    }
+
+    #[test]
+    fn capture_above_the_largest_texture_is_invalid_input() {
+        let mut renderer = Renderer::new().unwrap();
+        let mut ui = Ui::new(Box::new(FakeText::default()), size(10., 10.), 1., div());
+        ui.prepare();
+        let largest = renderer.device.limits().max_texture_dimension_2d as usize;
+        let Err(err) = renderer.capture(&ui, largest + 1, 1) else { panic!("an error") };
+        assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+    }
+
+    #[test]
+    fn a_red_quad_is_captured_red_in_bgra() {
+        let mut renderer = Renderer::new().unwrap();
+        let root = div().size_full().child(div().w(10.).h(10.).bg(rgb(0xff0000)));
+        let mut ui = Ui::new(Box::new(FakeText::default()), size(20., 20.), 1., root);
+        ui.prepare();
+        let bytes = renderer.capture(&ui, 20, 20).unwrap();
+        assert_eq!(pixel(&bytes, 20, 5, 5), [0, 0, 255, 255]);
+        assert_eq!(pixel(&bytes, 20, 15, 15), [255, 255, 255, 255]);
+        assert!(renderer.take_errors().is_empty());
+    }
+
+    #[test]
+    fn an_image_is_uploaded_once_and_dropped_when_removed() {
+        let mut renderer = Renderer::new().unwrap();
+        let image = Image::new(2, 2, vec![255; 16]).unwrap();
+        let mut ui = Ui::new(Box::new(FakeText::default()), size(10., 10.), 1., div());
+        let id = ui.add_image(image);
+        ui.append(ui.root(), img(id).w(10.).h(10.));
+        for _ in 0..3 {
+            ui.prepare();
+            renderer.capture(&ui, 10, 10).unwrap();
+        }
+        assert_eq!(renderer.image_uploads, 1);
+        assert_eq!(renderer.images.len(), 1);
+        ui.remove_image(id);
+        ui.prepare();
+        renderer.capture(&ui, 10, 10).unwrap();
+        assert!(renderer.images.is_empty());
+    }
+
+    #[test]
+    fn a_glyph_kind_draws_nothing_and_causes_no_error() {
+        let mut renderer = Renderer::new().unwrap();
+        let mut ui = Ui::new(Box::new(FakeText::default()), size(20., 20.), 1., div());
+        ui.prepare();
+        let bytes = renderer.capture(&ui, 20, 20).unwrap();
+        assert!(bytes.iter().all(|&b| b == 0 || b == 255));
+        assert!(renderer.take_errors().is_empty());
+    }
+
+    #[test]
+    fn a_draw_range_is_cut_to_the_instances_uploaded() {
+        assert_eq!(clamp_range(2, 3, 10), Some((2, 3)));
+        assert_eq!(clamp_range(8, 5, 10), Some((8, 2)));
+        assert_eq!(clamp_range(10, 5, 10), None);
+        assert_eq!(clamp_range(12, 1, 10), None);
+        assert_eq!(clamp_range(0, 4, 0), None);
+    }
+
+    #[test]
+    fn an_instance_is_64_bytes_with_its_rect_first() {
+        assert_eq!(INSTANCE_SIZE, 64);
+        let instance = Instance { rect: [1., 2., 3., 4.], kind: 7, ..Default::default() };
+        let bytes = instance_bytes(&[instance, instance]);
+        assert_eq!(bytes.len(), 128);
+        assert_eq!(&bytes[0..4], &1f32.to_ne_bytes());
+        assert_eq!(&bytes[60..64], &7u32.to_ne_bytes());
+    }
+}

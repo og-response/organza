@@ -1,0 +1,19 @@
+[package]
+name = "weft-desktop"
+description = "Weft on Windows, Linux and macOS: a wgpu renderer and a headless app"
+edition.workspace = true
+readme = "../../README.md"
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+license.workspace = true
+version.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+weft.workspace = true
+wgpu = { version = "30.0.1", default-features = false, features = ["wgsl", "dx12", "vulkan", "metal", "std"] }
+pollster = "0.4.0"
+
+[dev-dependencies]
+weft-macos = { path = "../weft-macos" }

@@ -58,6 +58,7 @@
 
 mod access;
 mod anchor;
+mod app;
 mod canvas;
 mod color;
 mod edit;
@@ -76,12 +77,14 @@ mod path;
 mod raster;
 pub mod scene;
 mod scroll_metrics;
+mod shelves;
 pub mod text;
 mod text_input;
 mod tree;
 
 pub use access::{Access, AccessNode, AccessValue, Role};
 pub use anchor::{Anchor, AnchorAlign};
+pub use app::{App, FrameInfo, WindowOptions};
 pub use canvas::{Canvas, Painter};
 pub use color::{Color, hsla, rgb, rgba};
 pub use edit::{Clipboard, EditCommand, MemoryClipboard, Motion};
@@ -96,6 +99,7 @@ pub use overlay::Overlay;
 pub use path::{Path, Segment};
 pub use raster::FillRule;
 pub use scroll_metrics::ScrollMetrics;
+pub use shelves::Shelves;
 pub use tree::{FrameStats, Gradient, LayerKind, NodeId, Paint, Ring, Shadow, Transform, Ui};
 
 pub use taffy;
