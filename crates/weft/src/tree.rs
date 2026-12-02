@@ -3,10 +3,12 @@ use std::rc::Rc;
 use crate::color::Color;
 use crate::el::{El, Handler, Slot};
 use crate::geom::{Corners, Point, Size};
+use crate::icon::{Icon, IconId};
 use crate::image::{ImageFill, ImageSlot};
 use crate::input::Cursor;
 use crate::scene::{Cmd, Instance};
 use crate::text::{FontId, LineSpan, ShapeCache, ShapedRun, TextBackend, TextStyle};
+use rustc_hash::FxHashMap;
 
 pub(crate) const NONE: u32 = u32::MAX;
 
@@ -233,6 +235,7 @@ pub(crate) struct Node {
     /// The transition running now, if any.
     pub anim: Option<Box<Anim>>,
     pub text: Option<Box<TextNode>>,
+    pub icon: Option<IconId>,
     pub ts: Rc<TextStyle>,
     pub cache: taffy::Cache,
     pub layout: taffy::Layout,
@@ -314,6 +317,9 @@ pub struct Ui {
     pub(crate) animating: Vec<u32>,
     pub(crate) images: Vec<ImageSlot>,
     pub(crate) free_images: Vec<u32>,
+    pub(crate) icons: Vec<Icon>,
+    /// Icon masks in the atlas, by icon index and device size.
+    pub(crate) icon_masks: FxHashMap<(u32, u32, u32), [u16; 4]>,
 }
 
 impl Ui {
@@ -346,6 +352,8 @@ impl Ui {
             animating: Vec::new(),
             images: Vec::new(),
             free_images: Vec::new(),
+            icons: Vec::new(),
+            icon_masks: FxHashMap::default(),
         };
         let root_layer = ui.alloc_layer(NONE, LayerKind::Root);
         let ts = Rc::new(TextStyle::default());
@@ -488,8 +496,8 @@ impl Ui {
 
     /// Builds `el` under `parent` (NONE for the root) in `layer`.
     fn mount(&mut self, el: El, parent: u32, layer: u32, inherited: &Rc<TextStyle>) -> u32 {
-        let El { mut style, paint, hover, active, transition, text, text_style, children, layer: layer_kind, on_click, on_scroll, cursor, slot, painter } = el;
-        self.size_to_image(&paint, &mut style);
+        let El { mut style, paint, hover, active, transition, text, text_style, children, layer: layer_kind, on_click, on_scroll, cursor, slot, painter, icon } = el;
+        self.size_to_content(&paint, icon, &mut style);
         let ts = match text_style {
             Some(refine) => Rc::new(refine.apply(inherited)),
             None => inherited.clone(),
@@ -516,6 +524,7 @@ impl Ui {
             transition,
             anim: None,
             text,
+            icon,
             ts: ts.clone(),
             cache: taffy::Cache::new(),
             layout: taffy::Layout::new(),
@@ -547,15 +556,22 @@ impl Ui {
         idx
     }
 
-    /// Gives an image node the image's size in logical pixels. With neither
-    /// side set, both come from the image. With one set, the other keeps the
-    /// image's aspect ratio. With both set, the style wins.
-    fn size_to_image(&self, paint: &Paint, style: &mut taffy::Style) {
-        let Some(image) = paint.image.and_then(|f| self.image(f.id)) else { return };
-        if image.width == 0 || image.height == 0 {
-            return;
+    /// The natural size of an image or icon node in logical pixels: the
+    /// image's size, or the icon's view box.
+    fn natural_size(&self, paint: &Paint, icon: Option<IconId>) -> Option<(f32, f32)> {
+        if let Some(fill) = paint.image {
+            let image = self.image(fill.id)?;
+            return (image.width > 0 && image.height > 0).then_some((image.width as f32, image.height as f32));
         }
-        let (w, h) = (image.width as f32, image.height as f32);
+        let view = self.icon_of(icon?)?.view_box();
+        (view.w > 0. && view.h > 0.).then_some((view.w, view.h))
+    }
+
+    /// Gives an image or icon node its natural size. With neither side set,
+    /// both come from the content. With one set, the other keeps the
+    /// content's aspect ratio. With both set, the style wins.
+    fn size_to_content(&self, paint: &Paint, icon: Option<IconId>, style: &mut taffy::Style) {
+        let Some((w, h)) = self.natural_size(paint, icon) else { return };
         let size = &mut style.size;
         match (size.width.is_auto(), size.height.is_auto()) {
             (true, true) => *size = taffy::Size { width: taffy::Dimension::length(w), height: taffy::Dimension::length(h) },
@@ -702,12 +718,15 @@ impl Ui {
         let from = self.transition_from(n);
         let node = &mut self.nodes[n as usize];
         let before = node.paint.clone();
+        // A running transition may have finished unseen, moving the opacity
+        // shown since the layer was encoded. Replacing it must encode again.
+        let was_animating = node.anim.is_some();
         f(&mut node.paint);
         if node.paint != before {
             for state in [&mut node.hover, &mut node.active].into_iter().flatten() {
                 state.opacity = node.paint.opacity;
             }
-            let opacity_changed = node.paint.opacity != before.opacity;
+            let opacity_changed = node.paint.opacity != before.opacity || was_animating;
             let image_changed = node.paint.image.map(|f| f.id) != before.image.map(|f| f.id);
             self.promote(n);
             if image_changed {
@@ -886,15 +905,27 @@ impl Ui {
         }
     }
 
+    /// Sets the text colour of a text node or the tint of an icon node.
     pub fn set_text_color(&mut self, id: NodeId, color: Color) {
         let Some(n) = self.resolve(id) else { return };
-        let Some(t) = self.nodes[n as usize].text.as_deref_mut() else { return };
-        if t.style.color == color {
+        if let Some(t) = self.nodes[n as usize].text.as_deref_mut() {
+            if t.style.color == color {
+                return;
+            }
+            let mut style = (*t.style).clone();
+            style.color = color;
+            t.style = Rc::new(style);
+        } else if self.nodes[n as usize].icon.is_some() {
+            let node = &mut self.nodes[n as usize];
+            if node.ts.color == color {
+                return;
+            }
+            let mut style = (*node.ts).clone();
+            style.color = color;
+            node.ts = Rc::new(style);
+        } else {
             return;
         }
-        let mut style = (*t.style).clone();
-        style.color = color;
-        t.style = Rc::new(style);
         self.queue_paint(n);
     }
 

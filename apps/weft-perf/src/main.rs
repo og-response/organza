@@ -9,6 +9,8 @@
 //! `--scale S`); with `--auto` it measures the page (`--frames N`); `--plain`
 //! draws it with flat colours and no transitions.
 //!
+//! `weft-perf --bench-icons` times the icon rasterizer against Core Graphics.
+//!
 //! `weft-perf --shoot PATH` writes a PNG of the showcase and exits, with no
 //! window. `--page NAME` picks a page by name, ignoring case (exit 2 if none
 //! matches); `--light` or `--dark` set the theme, else the system's is used;
@@ -20,6 +22,8 @@ mod auto;
 mod clock;
 #[cfg(target_os = "macos")]
 mod gallery;
+#[cfg(target_os = "macos")]
+mod icon_bench;
 mod metrics;
 mod showcase;
 mod theme;
@@ -46,6 +50,10 @@ fn main() {
     }
     if has_flag("--gallery") {
         gallery::run();
+        return;
+    }
+    if has_flag("--bench-icons") {
+        icon_bench::run();
         return;
     }
     let auto = std::env::args().any(|a| a == "--auto");

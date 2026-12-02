@@ -48,14 +48,13 @@ pub(crate) struct ImageSlot {
     pub image: Option<Image>,
 }
 
-/// Where an image of `size` is drawn in `bx`, and the part of it shown: the
+/// Where content of `size` is drawn in `bx`, and the part of it shown: the
 /// drawn rectangle and the source rectangle as UV (u0, v0, u1, v1).
-pub(crate) fn fit(bx: Rect, (width, height): (u32, u32), fit: Fit) -> (Rect, [f32; 4]) {
+pub(crate) fn fit(bx: Rect, (w, h): (f32, f32), fit: Fit) -> (Rect, [f32; 4]) {
     let whole = [0., 0., 1., 1.];
-    if width == 0 || height == 0 || bx.is_empty() {
+    if w <= 0. || h <= 0. || bx.is_empty() {
         return (bx, whole);
     }
-    let (w, h) = (width as f32, height as f32);
     match fit {
         Fit::Fill => (bx, whole),
         Fit::Contain => {
@@ -110,8 +109,8 @@ impl Ui {
 mod tests {
     use super::*;
 
-    const SQUARE: (u32, u32) = (100, 100);
-    const WIDE: (u32, u32) = (200, 100);
+    const SQUARE: (f32, f32) = (100., 100.);
+    const WIDE: (f32, f32) = (200., 100.);
 
     #[test]
     fn fill_stretches_to_the_box_and_shows_all_of_the_image() {
@@ -149,6 +148,6 @@ mod tests {
     #[test]
     fn an_empty_image_shows_the_box_whole() {
         let bx = Rect::new(0., 0., 40., 40.);
-        assert_eq!(fit(bx, (0, 0), Fit::Cover), (bx, [0., 0., 1., 1.]));
+        assert_eq!(fit(bx, (0., 0.), Fit::Cover), (bx, [0., 0., 1., 1.]));
     }
 }

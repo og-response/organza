@@ -4,6 +4,33 @@ pub struct Point {
     pub y: f32,
 }
 
+impl std::ops::Add for Point {
+    type Output = Point;
+    fn add(self, o: Point) -> Point {
+        Point { x: self.x + o.x, y: self.y + o.y }
+    }
+}
+
+impl std::ops::Sub for Point {
+    type Output = Point;
+    fn sub(self, o: Point) -> Point {
+        Point { x: self.x - o.x, y: self.y - o.y }
+    }
+}
+
+impl std::ops::Mul<f32> for Point {
+    type Output = Point;
+    fn mul(self, k: f32) -> Point {
+        Point { x: self.x * k, y: self.y * k }
+    }
+}
+
+impl Point {
+    pub(crate) fn len(self) -> f32 {
+        self.x.hypot(self.y)
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Size {
     pub w: f32,

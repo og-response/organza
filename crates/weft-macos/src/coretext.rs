@@ -274,4 +274,10 @@ impl TextBackend for CoreText {
         self.glyphs.insert(key, g);
         g
     }
+
+    fn mask(&mut self, width: usize, height: usize, coverage: &[u8]) -> Option<[u16; 4]> {
+        let (x, y) = self.allocate(width, height)?;
+        Renderer::write_atlas(&self.atlas, x, y, width, height, coverage);
+        Some([x as u16, y as u16, width as u16, height as u16])
+    }
 }

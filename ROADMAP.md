@@ -22,15 +22,15 @@ acceptance check and a look at the running app. Speed claims are measured.
   draw parameter and is never re-emitted
 - Images: system decoders, uploaded to the GPU once, `object-fit` fill,
   contain and cover, rounded corners, drawn inside the border
+- Vector icons: SVG shapes drawn by Weft's own rasterizer, twice as fast as
+  the system one at small sizes; 20 built-in icons, tinted like text
 
 ## Next
 
-1. Vector icons: SVG path data rasterized by Weft's own scanline
-   rasterizer into the atlas, tinted like text.
-2. Text input: focus, caret, typing, selection, clipboard, IME.
-3. Gradient text and text shadow.
-4. Backdrop blur (frosted glass).
-5. Damage-rect drawing: the GPU redraws only the pixels that changed.
-6. Layer opacity as a draw parameter, like transforms: fading a large
+1. Text input: focus, caret, typing, selection, clipboard, IME.
+2. Gradient text and text shadow.
+3. Backdrop blur (frosted glass).
+4. Damage-rect drawing: the GPU redraws only the pixels that changed.
+5. Layer opacity as a draw parameter, like transforms: fading a large
    subtree costs one number, not a re-encode.
-7. Gallery v2 with every feature; a feature and speed comparison with GPUI.
+6. Gallery v2 with every feature; a feature and speed comparison with GPUI.
