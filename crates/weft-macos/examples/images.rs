@@ -9,10 +9,8 @@
 fn main() {
     use std::path::PathBuf;
     use weft::{Color, El, Fit, Image, div, img, rgb, text};
-    use weft_macos::{App, WindowOptions, decode_image, encode_png};
+    use weft_macos::{WindowOptions, decode_image, encode_png};
 
-    struct Page;
-    impl App for Page {}
 
     /// A 240 by 120 gradient (2:1, so the 3:2 boxes show each fit) with a grid,
     /// a yellow disc at the centre and coloured corners, as premultiplied RGBA8.
@@ -66,7 +64,7 @@ fn main() {
         let row_more = div().flex().gap(20.).children([card, avatar, half, scaled]);
         let page = div().size_full().bg(rgb(0xf8fafc)).p(24.).flex_col().gap(24.).children([row_fits, row_more]);
         ui.append(ui.root(), page);
-        Box::new(Page)
+        Box::new(())
     })
     .expect("write the PNG");
 }
