@@ -178,7 +178,7 @@ fn random_el(rng: &mut Rng, depth: u32) -> El {
         el = el.hover_bg(rgb(0x123456));
     }
     if rng.below(4) == 0 {
-        el = el.focusable().focus_bg(rgb(0x654321)).focus_border_color(rgb(rng.next() as u32 & 0xffffff));
+        el = el.focusable().focus_bg(rgb(0x654321)).focus_border_color(rgb(rng.next() as u32 & 0xffffff)).focus_ring(rgb(0x2563eb), 1. + rng.below(3) as f32, rng.below(4) as f32);
     }
     if rng.below(6) == 0 {
         el = el.on_key(|ui, id, k| {
@@ -999,6 +999,210 @@ fn a_transform_set_after_mount_moves_the_children_too() {
     let root_layer = ui.nodes[ui.root as usize].own_layer;
     let item = ui.plan().iter().find(|d| d.layer != root_layer).expect("the subtree has a layer");
     assert_eq!((item.offset, item.zoom), (point(80., 50.), 2.));
+}
+
+/// The window areas of the drawn instances, each cut to the clip of its draw call. Empty areas are left out.
+fn visible_windows(ui: &Ui) -> Vec<Rect> {
+    let mut out = Vec::new();
+    for d in ui.plan() {
+        let (instances, _) = ui.layer_instances(d.layer);
+        for i in &instances[d.start as usize..(d.start + d.len) as usize] {
+            let [x, y, w, h] = i.rect;
+            let r = Rect::new(d.offset.x + d.zoom * x, d.offset.y + d.zoom * y, d.zoom * w, d.zoom * h);
+            let visible = r.intersect(&d.clip);
+            if !visible.is_empty() {
+                out.push(visible);
+            }
+        }
+    }
+    out
+}
+
+/// A 60 by 60 clipping parent at (60, 60) holding `child`, which holds a filled 60 by 60 box.
+fn clipping_parent_of(child: El) -> Ui {
+    ui(div().size_full().child(div().absolute().left(60.).top(60.).w(60.).h(60.).overflow_hidden().child(child.w(60.).h(60.).child(div().size(60.).bg(rgb(0x00ff00))))))
+}
+
+#[test]
+fn a_scaled_child_of_a_clipping_parent_draws_only_inside_the_parent() {
+    let ui = clipping_parent_of(div().scale(2.));
+    assert_eq!(visible_windows(&ui), vec![Rect::new(60., 60., 60., 60.)]);
+}
+
+#[test]
+fn a_moved_child_of_a_clipping_parent_draws_nothing_outside_the_parent() {
+    let ui = clipping_parent_of(div().translate(60., 0.));
+    assert!(visible_windows(&ui).is_empty());
+}
+
+#[test]
+fn a_node_with_a_zero_negative_or_infinite_scale_is_never_hit_nor_is_anything_under_it() {
+    for scale in [0., -1., f32::NAN, f32::INFINITY] {
+        let (node, child) = (Slot::default(), Slot::default());
+        let ui = ui(div().size_full().child(div().absolute().left(100.).top(100.).w(100.).h(100.).scale(scale).slot(&node).child(div().size(50.).slot(&child))));
+        assert_ne!(ui.hit_test(point(120., 120.)), node.get(), "scale {scale}");
+        assert_ne!(ui.hit_test(point(150., 150.)), child.get(), "scale {scale}");
+    }
+}
+
+#[test]
+fn drawn_bounds_is_the_layout_box_with_the_base_transforms_of_the_node_and_its_ancestors() {
+    let (outer, inner) = (Slot::default(), Slot::default());
+    let ui = ui(div().size_full().child(div().absolute().left(0.).top(0.).w(200.).h(200.).scale(0.5).slot(&outer).child(div().w(100.).h(100.).scale(2.).slot(&inner))));
+    assert_eq!(ui.drawn_bounds(inner.get().unwrap()), Some(Rect::new(25., 25., 100., 100.)));
+    assert_eq!(ui.drawn_bounds(outer.get().unwrap()), Some(Rect::new(50., 50., 100., 100.)));
+}
+
+#[test]
+fn drawn_bounds_equals_bounds_without_a_base_transform_and_ignores_hover() {
+    let a = Slot::default();
+    let ui = ui(div().size_full().child(div().absolute().left(30.).top(40.).w(50.).h(20.).hover_scale(0.5).slot(&a)));
+    let id = a.get().unwrap();
+    assert_eq!(ui.drawn_bounds(id), ui.bounds(id));
+}
+
+#[test]
+fn drawn_bounds_of_a_node_scaled_to_zero_is_a_box_of_no_size_where_it_shrinks_to() {
+    let a = Slot::default();
+    let ui = ui(div().size_full().child(div().absolute().left(100.).top(100.).w(100.).h(100.).scale(0.).slot(&a)));
+    assert_eq!(ui.drawn_bounds(a.get().unwrap()), Some(Rect::new(150., 150., 0., 0.)));
+}
+
+#[test]
+fn a_focused_node_that_is_hidden_loses_the_focus_and_does_not_get_it_back() {
+    let (parent, child) = (Slot::default(), Slot::default());
+    let mut ui = ui(div().size_full().child(div().focusable().slot(&parent).child(div().focusable().slot(&child))));
+    let (parent, child) = (parent.get().unwrap(), child.get().unwrap());
+    ui.focus(child);
+    ui.set_style(parent, |s| s.display = taffy::Display::None);
+    assert_eq!(ui.focused(), None, "the focused node is hidden with its ancestor");
+    ui.set_style(parent, |s| s.display = taffy::Display::Flex);
+    assert_eq!(ui.focused(), None, "showing it again does not focus it");
+    ui.focus(parent);
+    ui.set_style(parent, |s| s.display = taffy::Display::None);
+    assert_eq!(ui.focused(), None, "a hidden node is focused by no one");
+}
+
+/// The instances a node draws itself, in order. Call after `prepare`.
+fn own_instances(ui: &Ui, id: NodeId) -> Vec<Instance> {
+    let node = &ui.nodes[id.idx as usize];
+    let (all, _) = ui.layer_instances(node.layer);
+    all[node.inst_start as usize..(node.inst_start + node.inst_len) as usize].to_vec()
+}
+
+/// The focus ring of a node: the last instance it draws.
+fn ring_of(ui: &Ui, id: NodeId) -> Instance {
+    *own_instances(ui, id).last().expect("a ring instance")
+}
+
+/// A focusable 40 by 30 box at (10, 20), with a focus ring of `width` and `gap`, focused from the keyboard.
+fn ringed(gap: f32, width: f32, radius: f32) -> (Ui, NodeId) {
+    let a = Slot::default();
+    let mut ui = ui(div().size_full().child(div().absolute().left(10.).top(20.).w(40.).h(30.).rounded(radius).focusable().focus_ring(rgb(0x2563eb), width, gap).slot(&a)));
+    let id = a.get().unwrap();
+    ui.focus_visible(id);
+    ui.prepare();
+    (ui, id)
+}
+
+#[test]
+fn a_focus_ring_sits_gap_px_outside_the_box_and_is_as_wide_as_it_is_set() {
+    for gap in [0., 2.] {
+        let (ui, id) = ringed(gap, 1., 0.);
+        let b = ui.bounds(id).unwrap();
+        let ring = ring_of(&ui, id);
+        let d = gap + 1.;
+        assert_eq!(ring.rect, [b.x - d, b.y - d, b.w + 2. * d, b.h + 2. * d], "gap {gap}");
+        assert_eq!(ring.border, 1.);
+        assert_eq!(ring.border_color, rgb(0x2563eb).pack_premul());
+        assert_eq!(ring.color, Color::TRANSPARENT.pack_premul(), "the fill is clear, so nothing inside is covered");
+        assert_eq!(ring.data, [0.; 4], "a corner of radius 0 stays square");
+    }
+}
+
+#[test]
+fn a_focus_ring_has_the_box_radius_plus_gap_and_width_at_its_outer_edge() {
+    let (ui, id) = ringed(2., 1., 8.);
+    assert_eq!(ring_of(&ui, id).data, [11.; 4], "the inner edge is 8 + 2, the outer 8 + 2 + 1");
+}
+
+#[test]
+fn a_focus_ring_changes_no_layout_and_is_not_hit() {
+    let (mut ui, id) = ringed(2., 1., 0.);
+    let size = ui.layout_size(id);
+    ui.prepare();
+    assert_eq!(ui.stats().layout_runs, 0);
+    assert_eq!(ui.layout_size(id), size);
+    assert_ne!(ui.hit_test(point(8.5, 25.)), Some(id), "the ring is outside the box, and nothing is hit there");
+}
+
+#[test]
+fn moving_focus_with_tab_patches_the_rings_and_encodes_no_layer() {
+    let (a, b) = (Slot::default(), Slot::default());
+    let mut ui = ui(div()
+        .size_full()
+        .child(div().absolute().left(10.).top(20.).w(40.).h(30.).focusable().focus_ring(rgb(0x2563eb), 1., 2.).slot(&a))
+        .child(div().absolute().left(100.).top(20.).w(40.).h(30.).focusable().focus_ring(rgb(0x2563eb), 1., 2.).slot(&b)));
+    ui.focus_next();
+    ui.prepare();
+    ui.focus_next();
+    ui.prepare();
+    assert_eq!(ui.focused(), b.get());
+    assert_eq!(ui.stats().layers_encoded, 0);
+    assert!(ui.stats().patches >= 2, "{:?}", ui.stats());
+}
+
+#[test]
+fn a_focus_ring_eases_in_with_the_transition() {
+    let a = Slot::default();
+    let mut ui = ui(div().size_full().child(div().absolute().left(10.).top(20.).w(40.).h(30.).focusable().focus_ring(rgb(0x2563eb), 1., 2.).transition(Duration::from_millis(100)).slot(&a)));
+    let id = a.get().unwrap();
+    let full = rgb(0x2563eb).pack_premul();
+    let mut now = ui.now;
+    ui.focus_visible(id);
+    ui.prepare();
+    now += Duration::from_millis(50);
+    ui.advance_to(now);
+    ui.prepare();
+    let halfway = ring_of(&ui, id).border_color;
+    assert!(halfway != 0 && halfway != full, "halfway the ring is partly shown: {halfway:#x}");
+    now += Duration::from_millis(100);
+    ui.advance_to(now);
+    ui.prepare();
+    assert_eq!(ring_of(&ui, id).border_color, full);
+}
+
+#[test]
+fn a_focus_ring_moves_and_scales_with_the_node() {
+    let a = Slot::default();
+    let mut ui = ui(div().size_full().child(div().absolute().left(10.).top(20.).w(40.).h(30.).scale(2.).focusable().focus_ring(rgb(0x2563eb), 1., 2.).slot(&a)));
+    let id = a.get().unwrap();
+    ui.focus_visible(id);
+    ui.prepare();
+    // The ring is (7, 17) 46 by 36 unscaled, and scales 2 about the box centre (30, 35).
+    assert_eq!(ring_of(&ui, id).rect, [-16., -1., 92., 72.]);
+    assert_eq!(ring_of(&ui, id).border, 2.);
+}
+
+#[test]
+fn a_focus_ring_is_cut_by_a_scrolling_ancestor_but_not_by_its_own_overflow() {
+    let a = Slot::default();
+    let mut ui = ui(div().size_full().child(
+        div().absolute().left(0.).top(100.).w(100.).h(50.).overflow_y_scroll().child(
+            div().absolute().left(10.).top(0.).w(40.).h(30.).overflow_hidden().focusable().focus_ring(rgb(0x2563eb), 2., 2.).slot(&a),
+        ),
+    ));
+    ui.focus_visible(a.get().unwrap());
+    ui.prepare();
+    let visible = visible_windows(&ui);
+    assert!(!visible.is_empty());
+    assert!(visible.iter().all(|r| r.y >= 100. - 1e-3), "the ring above the scroll view is cut: {visible:?}");
+}
+
+#[test]
+fn a_focus_ring_is_not_cut_by_its_own_overflow_hidden() {
+    let (ui, id) = ringed(2., 1., 0.);
+    assert_eq!(ring_of(&ui, id).clip, NO_CLIP);
 }
 
 #[test]

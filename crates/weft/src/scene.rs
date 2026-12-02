@@ -7,7 +7,7 @@ use crate::geom::{Corners, Edges, Point, Rect};
 use crate::image::{Fit, ImageFill, ImageId, fit};
 use crate::layout::{ensure_lines, ensure_run};
 use crate::text::{GlyphKey, LineSpan, ShapedRun, SUBPIXEL_VARIANTS, TextStyle, usable_size};
-use crate::tree::{Gradient, LayerKind, NONE, Paint, Shadow, Transform, Ui};
+use crate::tree::{Gradient, LayerKind, NONE, Paint, Ring, Shadow, Transform, Ui};
 
 /// How long the text atlas waits before it starts over again, after a start
 /// over that did not make room for everything.
@@ -67,7 +67,10 @@ pub const NO_CLIP: [f32; 4] = [-1e7, -1e7, 1e7, 1e7];
 pub(crate) enum Cmd {
     /// `len` instances from `start`. `image` is set for a draw call of one image instance.
     Draw { start: u32, len: u32, image: Option<ImageId> },
-    Child { layer: u32, origin: Point, clip: Rect },
+    /// A child layer. `clip` is the cut of the ancestors, in the parent layer's
+    /// coordinates, and `cut` is the node's own padding box, if it clips. The
+    /// root's transform moves `cut` but not `clip`.
+    Child { layer: u32, origin: Point, clip: Rect, cut: Option<Rect> },
 }
 
 /// One draw call: `len` instances of `layer` from `start`, scaled by `zoom`,
@@ -339,21 +342,12 @@ impl Ui {
         node.inst_len = out.len() as u32 - start;
         node.inst_epoch = epoch;
         let opacity = opacity * shown_opacity;
-        let mut child_clip = clip;
-        if node.clips() {
-            let (size, b) = (node.layout.size, node.layout.border);
-            child_clip = [
-                clip[0].max(origin.x + b.left),
-                clip[1].max(origin.y + b.top),
-                clip[2].min(origin.x + size.width - b.right),
-                clip[3].min(origin.y + size.height - b.bottom),
-            ];
-        }
+        let cut = node.clips().then(|| node.padding_box(origin));
+        let child_clip = cut.map_or(clip, |cut| intersect(clip, clip_of(cut)));
         if node.own_layer != NONE && !is_layer_root {
             let own = node.own_layer;
-            let [x0, y0, x1, y1] = child_clip;
             flush(cmds, seg, out.len());
-            cmds.push(Cmd::Child { layer: own, origin, clip: Rect::new(x0, y0, x1 - x0, y1 - y0) });
+            cmds.push(Cmd::Child { layer: own, origin, clip: array_rect(clip), cut });
             return;
         }
         for k in 0..self.nodes[n as usize].children.len() {
@@ -459,22 +453,25 @@ impl Ui {
         let b = node.layout.border;
         let border_visible = either(|p| p.border_color.is_visible()) && (b.top > 0. || b.right > 0. || b.bottom > 0. || b.left > 0.);
         let c = paint.border_color.opacity(alpha);
+        let mut image_at = None;
         if uniform_border(b) && border_visible && !gradient && image.is_none() {
             out.push(quad(rect, data, clip, paint.bg.opacity(alpha), c, b.top));
-            return None;
+        } else {
+            if !gradient && either(|p| p.bg.is_visible()) {
+                out.push(quad(rect, data, clip, paint.bg.opacity(alpha), Color::TRANSPARENT, 0.));
+            }
+            if let Some((fill, size)) = image {
+                let inside = inside_border(rect, b);
+                let radius = (largest_corner(paint.radius) - widest(b)).max(0.);
+                out.push(image_instance(fill, size, radius, inside, alpha, clip));
+                image_at = Some((out.len() - 1, fill.id));
+            }
+            if border_visible {
+                push_border(out, rect, data, clip, c, b);
+            }
         }
-        if !gradient && either(|p| p.bg.is_visible()) {
-            out.push(quad(rect, data, clip, paint.bg.opacity(alpha), Color::TRANSPARENT, 0.));
-        }
-        let mut image_at = None;
-        if let Some((fill, size)) = image {
-            let inside = inside_border(rect, b);
-            let radius = (largest_corner(paint.radius) - widest(b)).max(0.);
-            out.push(image_instance(fill, size, radius, inside, alpha, clip));
-            image_at = Some((out.len() - 1, fill.id));
-        }
-        if border_visible {
-            push_border(out, rect, data, clip, c, b);
+        if either(|p| p.ring.is_some()) {
+            push_ring(out, rect, data, clip, paint.ring.unwrap_or_default(), alpha);
         }
         image_at
     }
@@ -601,8 +598,8 @@ impl Ui {
                         plan.push(DrawItem { layer: l, start, len, offset, zoom, clip, image });
                     }
                 }
-                Cmd::Child { layer, origin, clip: child_clip } => {
-                    let (child_offset, child_zoom, window_clip) = self.place_child(layer, origin, child_clip, offset, zoom);
+                Cmd::Child { layer, origin, clip: child_clip, cut } => {
+                    let (child_offset, child_zoom, window_clip) = self.place_child(layer, origin, child_clip, cut, offset, zoom);
                     let clip = clip.intersect(&window_clip);
                     if clip.is_empty() {
                         continue;
@@ -614,10 +611,11 @@ impl Ui {
     }
 
     /// Where a child layer lands: its origin in window coordinates, its zoom
-    /// and its clip. The root's transform maps the layer's origin and clip
-    /// about the root's centre, so the layer is drawn scaled and moved. At
-    /// zoom 1 the origin snaps to device pixels, as text needs.
-    fn place_child(&self, layer: u32, origin: Point, child_clip: Rect, offset: Point, zoom: f32) -> (Point, f32, Rect) {
+    /// and its clip. The root's transform maps the layer's origin and its own
+    /// cut about the root's centre, so the layer is drawn scaled and moved. The
+    /// cut of the ancestors stays where it is. At zoom 1 the origin snaps to
+    /// device pixels, as text needs.
+    fn place_child(&self, layer: u32, origin: Point, clip: Rect, cut: Option<Rect>, offset: Point, zoom: f32) -> (Point, f32, Rect) {
         let child = &self.layers[layer as usize];
         let root = child.root;
         let xf = self.shown_paint(root).transform;
@@ -630,10 +628,10 @@ impl Ui {
         if child_zoom == 1. {
             at = Point { x: self.snap_to_device(at.x), y: self.snap_to_device(at.y) };
         }
-        let a = Point { x: child_clip.x, y: child_clip.y };
-        let b = Point { x: child_clip.right(), y: child_clip.bottom() };
-        let (a, b) = (to_window(xf.apply(centre, a)), to_window(xf.apply(centre, b)));
-        let window_clip = Rect::new(a.x, a.y, b.x - a.x, b.y - a.y);
+        let mut window_clip = clip.mapped(to_window);
+        if let Some(cut) = cut {
+            window_clip = window_clip.intersect(&cut.mapped(|p| to_window(xf.apply(centre, p))));
+        }
         (at, child_zoom, window_clip)
     }
 }
@@ -680,6 +678,21 @@ fn transform_instance(inst: &mut Instance, c: Point, xf: Transform, device: f32)
     }
 }
 
+/// The overlap of two clip rectangles, as `[x0, y0, x1, y1]`.
+pub(crate) fn intersect(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
+    [a[0].max(b[0]), a[1].max(b[1]), a[2].min(b[2]), a[3].min(b[3])]
+}
+
+/// The clip `[x0, y0, x1, y1]` of the box `r`.
+fn clip_of(r: Rect) -> [f32; 4] {
+    [r.x, r.y, r.right(), r.bottom()]
+}
+
+/// The rectangle of a clip given as x0, y0, x1, y1.
+fn array_rect([x0, y0, x1, y1]: [f32; 4]) -> Rect {
+    Rect::new(x0, y0, x1 - x0, y1 - y0)
+}
+
 /// The box inside the border of the given widths: the padding box.
 fn inside_border(rect: Rect, b: taffy::Rect<f32>) -> Rect {
     rect.inset(Edges { top: b.top, right: b.right, bottom: b.bottom, left: b.left })
@@ -707,6 +720,16 @@ fn image_instance(fill: ImageFill, size: (u32, u32), radius: f32, rect: Rect, al
         border: radius.min(shown.w.min(shown.h) * 0.5),
         kind: KIND_IMAGE,
     }
+}
+
+/// A focus ring around the box `rect` with corner radii `radii`: a clear quad
+/// whose border is the ring, `gap` px outside the box. The inner edge has the
+/// box's radius plus the gap, and a square corner stays square.
+fn push_ring(out: &mut Vec<Instance>, rect: Rect, radii: [f32; 4], clip: [f32; 4], ring: Ring, alpha: f32) {
+    let d = ring.gap + ring.width;
+    let outer = Rect::new(rect.x - d, rect.y - d, rect.w + 2. * d, rect.h + 2. * d);
+    let outer_radii = radii.map(|r| if r > 0. { r + d } else { 0. });
+    out.push(quad(outer, outer_radii, clip, Color::TRANSPARENT, ring.color.opacity(alpha), ring.width));
 }
 
 /// A rectangle or rounded quad with a fill and a border colour.

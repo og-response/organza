@@ -386,3 +386,92 @@ fn an_anchor_that_dies_before_the_first_placement_leaves_the_overlay_where_its_s
     assert_eq!(bounds_of(&ui, o), Rect::new(10., 20., 50., 40.));
 }
 
+
+#[test]
+fn an_overlay_is_placed_from_the_drawn_box_of_a_scaled_anchor() {
+    let a = Slot::default();
+    let mut ui = ui_of(div().size_full().child(div().absolute().left(100.).top(100.).w(80.).h(30.).scale(2.).slot(&a)));
+    let o = ui.open_overlay(div().w(50.).h(40.), anchored(a.get().unwrap(), AnchorAlign::Start, false));
+    ui.prepare();
+    assert_eq!(bounds_of(&ui, o), Rect::new(60., 149., 50., 40.), "the anchor is drawn at 60, 85 by 160 by 60");
+}
+
+#[test]
+fn an_anchor_partly_outside_the_window_counts_only_its_part_inside() {
+    let a = Slot::default();
+    let mut ui = ui_of(page_with_anchor(-50., 100., &a));
+    let o = ui.open_overlay(div().w(50.).h(40.), anchored(a.get().unwrap(), AnchorAlign::Center, false));
+    ui.prepare();
+    assert_eq!(bounds_of(&ui, o).x, 8., "the anchor counts as x 0 to 30, so the overlay is held at the 8 px edge");
+}
+
+#[test]
+fn an_anchor_fully_outside_the_window_counts_as_a_line_on_the_nearest_edge() {
+    let a = Slot::default();
+    let mut ui = ui_of(page_with_anchor(900., -100., &a));
+    let o = ui.open_overlay(div().w(50.).h(40.), anchored(a.get().unwrap(), AnchorAlign::Start, false));
+    ui.prepare();
+    assert_eq!(bounds_of(&ui, o), Rect::new(742., 8., 50., 40.), "a line at x 800, y 0: the overlay keeps 8 px from the right and top edges");
+}
+
+#[test]
+fn an_anchor_fully_below_the_window_puts_the_overlay_above_it_inside_the_window() {
+    let a = Slot::default();
+    let mut ui = ui_of(page_with_anchor(100., 600., &a));
+    let o = ui.open_overlay(div().w(50.).h(40.), anchored(a.get().unwrap(), AnchorAlign::Start, false));
+    ui.prepare();
+    assert_eq!(bounds_of(&ui, o), Rect::new(100., 552., 50., 40.), "a line at y 600: the overlay ends 8 px above the window's bottom");
+}
+
+#[test]
+fn a_placed_overlay_keeps_its_place_while_its_anchor_is_hidden_and_follows_it_when_shown_again() {
+    let a = Slot::default();
+    let mut ui = ui_of(page_with_anchor(100., 100., &a));
+    let anchor = a.get().unwrap();
+    let o = ui.open_overlay(div().w(50.).h(40.), anchored(anchor, AnchorAlign::Start, false));
+    ui.prepare();
+    let placed = bounds_of(&ui, o);
+    ui.set_style(anchor, |s| s.display = taffy::Display::None);
+    ui.prepare();
+    ui.set_style(anchor, |s| s.inset.left = taffy::LengthPercentageAuto::length(300.));
+    ui.prepare();
+    assert_eq!(bounds_of(&ui, o), placed, "kept while the anchor is hidden");
+    ui.prepare();
+    assert_eq!(ui.stats().layout_runs, 0, "a still frame runs no layout");
+    ui.set_style(anchor, |s| s.display = taffy::Display::Flex);
+    ui.prepare();
+    assert_eq!(bounds_of(&ui, o), Rect::new(300., 134., 50., 40.), "follows the anchor again");
+}
+
+#[test]
+fn a_third_nested_anchor_is_in_place_after_prepare() {
+    let (button, inner, deep) = (Slot::default(), Slot::default(), Slot::default());
+    let mut ui = ui_of(div().size_full().child(div().absolute().left(100.).top(100.).w(80.).h(30.).slot(&button)));
+    let panel = div().w(120.).h(200.).flex_col().child(div().h(20.)).child(div().h(30.).slot(&inner));
+    ui.open_overlay(panel, anchored(button.get().unwrap(), AnchorAlign::Start, false));
+    let inner_panel = div().w(40.).h(20.).flex_col().child(div().h(10.).slot(&deep));
+    ui.open_overlay(inner_panel, anchored(inner.get().unwrap(), AnchorAlign::Start, false));
+    let c = ui.open_overlay(div().w(30.).h(10.), anchored(deep.get().unwrap(), AnchorAlign::Start, false));
+    ui.prepare();
+    let d = bounds_of(&ui, deep.get().unwrap());
+    assert_eq!((bounds_of(&ui, c).x, bounds_of(&ui, c).y), (d.x, d.bottom() + GAP));
+}
+
+#[test]
+fn an_anchor_at_or_past_the_bottom_edge_keeps_the_overlay_8_px_from_it() {
+    let a = Slot::default();
+    let mut ui = ui_of(page_with_anchor(100., 350., &a));
+    ui.set_viewport(size(800., 300.), 1.);
+    let o = ui.open_overlay(div().w(50.).h(40.), anchored(a.get().unwrap(), AnchorAlign::Start, false));
+    ui.prepare();
+    assert_eq!(bounds_of(&ui, o), Rect::new(100., 252., 50., 40.), "its bottom is 8 px above the window's bottom");
+}
+
+#[test]
+fn an_anchor_above_the_top_edge_keeps_the_overlay_8_px_from_it() {
+    let a = Slot::default();
+    let mut ui = ui_of(page_with_anchor(100., -50., &a));
+    let o = ui.open_overlay(div().w(50.).h(40.), anchored(a.get().unwrap(), AnchorAlign::Start, false));
+    ui.prepare();
+    assert_eq!(bounds_of(&ui, o).y, 8., "its top is 8 px below the window's top");
+}
