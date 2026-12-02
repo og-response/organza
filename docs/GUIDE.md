@@ -420,7 +420,7 @@ more. Each edge of an anchor outside the window is held to the window, so only t
 part inside counts. If it
 fits neither below nor above, it takes the side with more room, and its height is
 cut to that room, so a scrolling overlay scrolls. If it fits neither side and either it
-ignores the pointer (`ignore_pointer`) or the anchor leaves no room on either side,
+ignores the pointer (`ignore_pointer`) or the anchor leaves less than 32 px on either side,
 it lies over the anchor instead, 8 px inside the window and at most the window less
 16 px tall. So a menu on an element as large as the window is visible. An overlay
 anchored inside another is in place after one `Ui::layout`, and a third level after `Ui::prepare`.
