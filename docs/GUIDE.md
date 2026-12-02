@@ -244,7 +244,7 @@ fn fade(ui: &mut Ui, id: NodeId) {
 
 Use `hover_bg`, `hover_border_color`, `hover_scale`, `hover_translate` and
 `hover_shadow` for hover, `active_bg`, `active_scale` and `active_translate` for
-pressed, and `focus_bg`, `focus_border_color` and `focus_shadow` for focus. From code, `Ui::set_hover` changes the hover
+pressed, and `focus_bg`, `focus_border_color`, `focus_shadow` and `focus_ring` for focus. From code, `Ui::set_hover` changes the hover
 refinement, and `Ui::set_paint` changes any field of the base paint.
 
 ## Input and focus
@@ -290,8 +290,11 @@ fn choices(ui: &mut Ui) {
 ```
 
 `Ui::focus` gives the focus from code, and `Ui::blur` removes it. `Ui::focused`
-returns the focused node. A focus from code does not show the focus paint; Tab
-does. The focus paint is the `focus_bg` and `focus_border_color` of the node.
+returns the focused node. A focus from code shows no focus paint, except on a
+text input; Tab shows it. The focus paint is `focus_bg`, `focus_border_color`, `focus_shadow` and
+`focus_ring` of the node. A focus ring is drawn `gap` px outside the box, changes
+no layout and no hit, and is cut by clipping ancestors but not by its own overflow. A focused node that becomes hidden loses the focus,
+and showing it again does not give the focus back.
 
 ## Keys
 
@@ -402,9 +405,12 @@ anchor when the anchor moves, resizes or scrolls. `align` decides where it sits
 across the anchor: `Start` puts its left edge on the anchor's left edge, and
 `Center` puts its centre on the anchor's centre. `match_width` makes it at
 least as wide as the anchor. It keeps 8 px from the window's edges, and it is
-never wider than the window less 16 px. If it fits neither below nor above, it
-takes the side with more room, and its height is cut to that room, so a
-scrolling overlay scrolls.
+never wider than the window less 16 px, unless its own padding and border need
+more. Each edge of an anchor outside the window is held to the window, so only the
+part inside counts. If it
+fits neither below nor above, it takes the side with more room, and its height is
+cut to that room, so a scrolling overlay scrolls. An overlay anchored inside
+another is in place after one `Ui::layout`, and a third level after `Ui::prepare`.
 
 ```rust
 use weft::{Anchor, AnchorAlign, NodeId, Overlay, Ui, div, rgb, text};
@@ -706,7 +712,7 @@ rest of the tree is left alone.
 
 | Change | Layout | Encode | Notes |
 | --- | --- | --- | --- |
-| `set_bg`, `set_opacity`, `set_paint`, a hover or pressed state | no | the node's layer is patched in place | Patched when the node keeps its instances. A new image id re-encodes the layer. |
+| `set_bg`, `set_opacity`, `set_paint`, a hover or pressed state | no | the node's layer is patched in place | Patched when the node keeps its instances. A new image id re-encodes the layer. A `set_opacity` on a node with children encodes its layer again, since they fade with it. |
 | An eased transition | no | patched per frame | A paint change each frame, for the node that moves. |
 | `set_text` on a single line whose width stays the same | no | patched | A change of width is a layout change. Use `tabular_numbers()` for digits. |
 | `set_style`, `append`, `insert`, `remove` | node and ancestors | the parent's layer | Taffy reuses every clean subtree from its cache. |
@@ -716,5 +722,7 @@ rest of the tree is left alone.
 | First draw of a glyph or an icon size | no | the atlas | Rasterized once into the glyph atlas, then reused. |
 
 Each node that is a scroll container or marked with `layer()` has its own
-layer, so a change inside it encodes that layer only. Keep a frequently changing
-node in its own layer, and keep static content in another.
+layer, so a change inside it encodes that layer only, for a layer with a fixed
+size. A layer whose size follows its content, and any `append`, encode the parent
+layer too. Keep a frequently changing node in its own layer, and keep static
+content in another.

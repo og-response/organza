@@ -106,6 +106,13 @@ impl Rect {
         Rect::new(x, y, (r - x).max(0.), (b - y).max(0.))
     }
 
+    /// The box that `f` maps the corners of this box to. The corners may come out swapped.
+    pub(crate) fn mapped(&self, f: impl Fn(Point) -> Point) -> Rect {
+        let a = f(Point { x: self.x, y: self.y });
+        let b = f(Point { x: self.right(), y: self.bottom() });
+        Rect::new(a.x.min(b.x), a.y.min(b.y), (a.x - b.x).abs(), (a.y - b.y).abs())
+    }
+
     /// Whether the width or the height is zero or less.
     pub fn is_empty(&self) -> bool {
         self.w <= 0. || self.h <= 0.

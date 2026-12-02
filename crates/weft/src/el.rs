@@ -13,7 +13,7 @@ use crate::input::{Cursor, DragEvent};
 use crate::scroll_metrics::ScrollMetrics;
 use crate::text::{LineHeight, TextStyle};
 use crate::text_input::InputSpec;
-use crate::tree::{Gradient, LayerKind, NodeId, Paint, Shadow, Ui};
+use crate::tree::{Gradient, LayerKind, NodeId, Paint, Ring, Shadow, Ui};
 
 /// A callback for a node's event. It gets the `Ui` and the node's id.
 /// It may change the tree, and may remove its own node.
@@ -160,6 +160,8 @@ pub struct Refine {
     pub border_color: Option<Color>,
     /// The shadow. `None` keeps the base shadow.
     pub shadow: Option<Shadow>,
+    /// The focus ring. `None` keeps the base ring.
+    pub ring: Option<Ring>,
     /// The gradient fill. `None` keeps the base fill.
     pub gradient: Option<Gradient>,
     /// The scale about the box's centre, as [`El::scale`]. 1 is unchanged.
@@ -175,6 +177,7 @@ impl Refine {
         p.bg = self.bg.unwrap_or(p.bg);
         p.border_color = self.border_color.unwrap_or(p.border_color);
         p.shadow = self.shadow.or(p.shadow);
+        p.ring = self.ring.or(p.ring);
         p.gradient = self.gradient.or(p.gradient);
         p.transform.scale = self.scale.unwrap_or(p.transform.scale);
         p.transform.translate = self.translate.unwrap_or(p.transform.translate);
@@ -865,6 +868,14 @@ impl El {
     /// The shadow shown while the node has the focus from the keyboard, as [`El::shadow`].
     pub fn focus_shadow(mut self, color: Color, offset: Point, blur: f32, spread: f32) -> Self {
         self.focus.get_or_insert_with(Default::default).shadow = Some(Shadow { color, offset, blur, spread });
+        self
+    }
+    /// A ring shown around the node while it has the focus from the keyboard:
+    /// `width` wide and `gap` px outside its border box, as CSS `outline` with
+    /// `outline-offset`. It changes no layout and no hit, and it eases with
+    /// [`El::transition`].
+    pub fn focus_ring(mut self, color: Color, width: f32, gap: f32) -> Self {
+        self.focus.get_or_insert_with(Default::default).ring = Some(Ring { color, width, gap });
         self
     }
     /// Gives the node the keys that reach it: the focused node first, then

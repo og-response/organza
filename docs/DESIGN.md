@@ -132,7 +132,8 @@ through the focusable nodes in tree order, wrapping at the ends and scrolling th
 node into view. A focus from code does not show the focus paint, and a focus from
 Tab does. A text input always shows it, since it is the place the keys go. A node
 that is hidden, by `hidden()` or by a hidden ancestor, cannot take the focus from
-code, from Tab or from a closing overlay. When a modal overlay opens, the focus it
+code, from Tab or from a closing overlay. A focused node that becomes hidden loses
+the focus, and showing it again does not give the focus back. When a modal overlay opens, the focus it
 had is remembered and given back when the overlay closes. If the focus is in an
 overlay above the modal when the modal closes, that overlay takes the remembered
 focus and gives it back when it closes in turn. A closing overlay never takes the

@@ -29,11 +29,23 @@ pub enum AnchorAlign {
 /// neither side, its height is cut to the side with more room. An overlay that
 /// ignores the pointer (see [`crate::El::ignore_pointer`]) lies over the node
 /// instead, since it takes no press from it.
+///
+/// The node is measured where it is drawn, with its base transforms applied.
+/// Each edge of the anchor is held to the window, so only the part inside it
+/// counts. The overlay keeps 8 px from every window edge, and it is never
+/// smaller than its own padding and border, even where the 8 px edge and the
+/// width limit would ask for less.
+///
+/// A hidden anchor (display none, or a hidden ancestor) leaves a placed overlay
+/// where it is, at its size. The overlay is placed again when the anchor is shown.
+///
+/// An overlay anchored inside another is in place after one [`Ui::layout`], and
+/// a third level is in place after [`Ui::prepare`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Anchor {
-    /// The node the overlay follows. When it is gone, an overlay that is placed
-    /// keeps its place. One that is not placed yet goes back to the style it had
-    /// at its last place, or as it was opened, and is not placed again.
+    /// The node the overlay follows. When it is gone, or hidden, a placed overlay
+    /// keeps its place and size. One that is not placed yet goes back to the style
+    /// it had at its last place, or as it was opened.
     pub node: NodeId,
     /// The space between the anchor and the overlay, in logical pixels.
     pub gap: f32,
@@ -96,6 +108,15 @@ struct Place {
     room: f32,
 }
 
+/// `r` with each edge held to the window. The part outside does not count, so
+/// a box fully outside becomes a line on the window's nearest edge.
+fn clamp_edges(r: Rect, window: Size) -> Rect {
+    let (w, h) = (window.w.max(0.), window.h.max(0.));
+    let (x0, x1) = (r.x.clamp(0., w), r.right().clamp(0., w));
+    let (y0, y1) = (r.y.clamp(0., h), r.bottom().clamp(0., h));
+    Rect::new(x0, y0, x1 - x0, y1 - y0)
+}
+
 /// Works out where an overlay of `w` by `h` goes under or over `a`. It goes below
 /// when it fits there, else above when it fits there. With no side it fits on, it
 /// lies over the anchor when it `may_cover` it, else it goes to the side with more
@@ -108,13 +129,15 @@ fn place(a: Rect, size: Size, window: Size, anchor: &Anchor, may_cover: bool) ->
         AnchorAlign::Center => a.x + (a.w - w) / 2.,
     };
     let left = across.min(window.w - EDGE - w).max(EDGE);
-    let below_top = a.bottom() + gap;
+    // Each side starts or ends at least EDGE inside the window, even when the anchor lies at or past an edge.
+    let below_top = (a.bottom() + gap).max(EDGE);
     let below_room = window.h - EDGE - below_top;
-    let above_room = a.y - gap - EDGE;
+    let above_bottom = (a.y - gap).min(window.h - EDGE);
+    let above_room = above_bottom - EDGE;
     if h <= below_room {
         Place { left, top: below_top, room: below_room }
     } else if h <= above_room {
-        Place { left, top: a.y - gap - h, room: above_room }
+        Place { left, top: above_bottom - h, room: above_room }
     } else if may_cover {
         Place { left, top: below_top.min(window.h - EDGE - h).max(EDGE), room: window.h - 2. * EDGE }
     } else if below_room >= above_room {
@@ -153,7 +176,7 @@ impl Ui {
         let Some(state) = self.open_overlays[i].anchor.clone() else { return false };
         let Some(n) = self.resolve(self.open_overlays[i].id) else { return false };
         let window = Size { w: self.viewport.w, h: self.viewport.h };
-        let Some(a) = self.bounds(state.anchor.node) else {
+        let Some(a) = self.anchor_box(state.anchor.node, window) else {
             return self.release(i, n, &state);
         };
         let now = Inputs { anchor: a, window };
@@ -195,17 +218,29 @@ impl Ui {
         true
     }
 
-    /// The anchor is gone. An overlay not yet placed goes back to the style it
-    /// had with its last place, or as it was opened, and is not placed again.
-    /// A placed one stays as it is. Returns whether a pass is due.
+    /// The anchor is gone or hidden. A placed overlay stays as it is, and is
+    /// placed again once its anchor is back. An overlay not yet placed goes back
+    /// to the style it had with its last place, or as it was opened. Returns
+    /// whether a pass is due.
     fn release(&mut self, i: usize, n: u32, state: &AnchorState) -> bool {
-        if matches!(state.phase, Phase::Placed { .. }) {
+        let placed = matches!(state.phase, Phase::Placed { .. });
+        self.set_phase(i, Phase::Placed { from: None, size: None });
+        if placed {
             return false;
         }
-        self.set_phase(i, Phase::Placed { from: None, size: None });
         let keep = state.keep.clone();
         self.restyle(n, |s| *s = keep);
         true
+    }
+
+    /// Where the anchor is drawn, with each edge held to the window. None when
+    /// it is gone, or hidden with an ancestor.
+    fn anchor_box(&self, id: NodeId, window: Size) -> Option<Rect> {
+        let n = self.resolve(id)?;
+        if !self.is_shown(n) {
+            return None;
+        }
+        Some(clamp_edges(self.drawn_bounds(id)?, window))
     }
 
     fn set_phase(&mut self, i: usize, phase: Phase) {
