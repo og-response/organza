@@ -24,7 +24,7 @@ mod tree;
 pub use canvas::{Canvas, Painter};
 pub use color::{Color, hsla, rgb, rgba};
 pub use edit::{Clipboard, EditCommand, MemoryClipboard, Motion};
-pub use el::{El, FONT_BOLD, FONT_MEDIUM, FONT_SEMIBOLD, Handler, Slot, canvas, div, icon, img, text, text_input};
+pub use el::{El, FONT_BOLD, FONT_MEDIUM, FONT_SEMIBOLD, Handler, Refine, Slot, canvas, div, icon, img, text, text_input};
 pub use geom::{Corners, Edges, Point, Rect, Size, point, size};
 pub use icon::{Icon, IconId, Shape};
 pub use image::{Fit, Image, ImageFill, ImageId};
