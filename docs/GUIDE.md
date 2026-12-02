@@ -413,7 +413,9 @@ fn settings(ui: &mut Ui) {
 ```
 
 `Theme::open_dialog(ui, content)` puts `content` in a centred panel over a
-dimmed modal backdrop, and a press on the backdrop or Escape closes it. A
+dimmed modal backdrop, and a press on the backdrop or Escape closes it. The
+panel keeps 24 px from each window edge and scrolls content that is taller
+than it, and the first focusable widget in it gets the focus. A
 tooltip uses the `on_hover` and `on_drag` of the element it wraps, so a handler
 set on that element before the tooltip is replaced.
 
