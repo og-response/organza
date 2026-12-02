@@ -70,10 +70,12 @@ impl LayoutPartialTree for Ui {
             // its scroll to the box when it is encoded, so the box moving encodes it too.
             let field = node.input.is_some().then(|| node.children[0]);
             let layer = node.layer;
-            self.layers[layer as usize].needs_encode = true;
+            self.touch(ix(id) as u32);
+            self.mark_partial(layer);
             if let Some(field) = field {
+                self.touch(field);
                 let field_layer = self.nodes[field as usize].layer;
-                self.layers[field_layer as usize].needs_encode = true;
+                self.mark_partial(field_layer);
             }
         }
     }

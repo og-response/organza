@@ -180,9 +180,9 @@ impl Ui {
     }
 
     /// Marks every live layer to be encoded again.
-    fn mark_all_for_encode(&mut self) {
+    pub(crate) fn mark_all_for_encode(&mut self) {
         for layer in self.layers.iter_mut().filter(|l| l.live) {
-            layer.needs_encode = true;
+            layer.mark_whole();
         }
     }
 
@@ -245,6 +245,11 @@ impl Ui {
         let l = self.nodes[n as usize].layer;
         let layer = &self.layers[l as usize];
         if layer.needs_encode || self.nodes[n as usize].inst_epoch != layer.epoch {
+            // The paint is not written here, so the node is emitted again by the
+            // encode that is due, and a copy of its subtree must not keep the old one.
+            if layer.needs_encode {
+                self.touch(n);
+            }
             return;
         }
         let origin = self.origin_in_layer(n);
@@ -269,7 +274,8 @@ impl Ui {
             }
             self.work.patches += 1;
         } else {
-            self.layers[l as usize].needs_encode = true;
+            self.touch(n);
+            self.mark_partial(l);
         }
         self.scratch = scratch;
     }
@@ -308,17 +314,32 @@ impl Ui {
         opacity
     }
 
+    /// Encodes layer `l`. A whole encode emits every node into the layer's own
+    /// buffer. A partial one (asked for with [`Ui::mark_partial`]) keeps the
+    /// layer's epoch and copies each subtree that no change reached, from the
+    /// instances of the last encode: it writes into the layer's spare buffer,
+    /// and the two swap.
     fn encode_layer(&mut self, l: u32) {
-        let mut out = std::mem::take(&mut self.layers[l as usize].instances);
+        let partial = self.layers[l as usize].partial;
+        if !partial {
+            self.layers[l as usize].epoch = self.layers[l as usize].epoch.wrapping_add(1);
+        }
+        let epoch = self.layers[l as usize].epoch;
+        let (out, old) = if partial {
+            let mut spare = std::mem::take(&mut self.layers[l as usize].spare);
+            spare.clear();
+            (spare, std::mem::take(&mut self.layers[l as usize].instances))
+        } else {
+            let mut out = std::mem::take(&mut self.layers[l as usize].instances);
+            out.clear();
+            (out, Vec::new())
+        };
         let mut cmds = std::mem::take(&mut self.layers[l as usize].cmds);
-        out.clear();
         cmds.clear();
         let root = self.layers[l as usize].root;
-        self.layers[l as usize].epoch = self.layers[l as usize].epoch.wrapping_add(1);
-        let epoch = self.layers[l as usize].epoch;
-        let mut seg = 0u32;
+        let mut enc = Encoding { old: &old, partial, epoch, out, cmds, seg: 0, copied: 0 };
         if self.layers[l as usize].kind == LayerKind::Root {
-            self.encode_node(root, Point::default(), 1., NO_CLIP, true, epoch, &mut out, &mut cmds, &mut seg);
+            self.encode_node(root, Point::default(), 1., NO_CLIP, true, &mut enc);
         } else {
             // The children fade with their layer's root, as they do in the root layer.
             let opacity = self.shown_paint(root).opacity;
@@ -326,58 +347,113 @@ impl Ui {
                 let c = self.nodes[root as usize].children[k];
                 let loc = self.nodes[c as usize].layout.location;
                 let origin = Point { x: loc.x, y: loc.y };
-                self.encode_node(c, origin, opacity, NO_CLIP, false, epoch, &mut out, &mut cmds, &mut seg);
+                self.encode_node(c, origin, opacity, NO_CLIP, false, &mut enc);
             }
         }
+        let Encoding { out, mut cmds, mut seg, copied, .. } = enc;
         flush(&mut cmds, &mut seg, out.len());
         self.work.layers_encoded += 1;
-        self.work.instances_encoded += out.len() as u32;
+        self.work.instances_encoded += out.len() as u32 - copied;
+        self.work.instances_copied += copied;
         let layer = &mut self.layers[l as usize];
         layer.instances = out;
         layer.cmds = cmds;
         layer.version += 1;
         layer.needs_encode = false;
+        layer.partial = false;
+        if partial {
+            layer.spare = old;
+            layer.spare.clear();
+        }
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn encode_node(
-        &mut self,
-        n: u32,
-        origin: Point,
-        opacity: f32,
-        clip: [f32; 4],
-        is_layer_root: bool,
-        epoch: u32,
-        out: &mut Vec<Instance>,
-        cmds: &mut Vec<crate::scene::Cmd>,
-        seg: &mut u32,
-    ) {
+    /// Emits the subtree of `n` at `origin`, `opacity` and `clip` into `enc`,
+    /// or copies it when `enc` is partial and nothing in it changed.
+    fn encode_node(&mut self, n: u32, origin: Point, opacity: f32, clip: [f32; 4], is_layer_root: bool, enc: &mut Encoding) {
         if self.nodes[n as usize].style.display == taffy::Display::None {
+            self.nodes[n as usize].touched = false;
             return;
         }
-        let start = out.len() as u32;
-        if let Some((at, image)) = self.emit_own(n, origin, opacity, clip, out) {
-            isolate_image(cmds, seg, at, image);
+        if enc.partial && !is_layer_root && self.can_copy(n, origin, opacity, clip, enc.epoch) {
+            self.copy_subtree(n, enc);
+            return;
+        }
+        let start = enc.out.len() as u32;
+        let image = self.emit_own(n, origin, opacity, clip, &mut enc.out);
+        if let Some((at, image)) = image {
+            isolate_image(&mut enc.cmds, &mut enc.seg, at, image);
         }
         let shown_opacity = self.shown_paint(n).opacity;
         let node = &mut self.nodes[n as usize];
         node.inst_start = start;
-        node.inst_len = out.len() as u32 - start;
-        node.inst_epoch = epoch;
+        node.inst_len = enc.out.len() as u32 - start;
+        node.inst_epoch = enc.epoch;
+        node.touched = false;
+        node.drawn_origin = origin;
+        node.drawn_opacity = opacity;
+        node.drawn_clip = clip;
         let opacity = opacity * shown_opacity;
         let cut = node.clips().then(|| node.padding_box(origin));
         let child_clip = cut.map_or(clip, |cut| intersect(clip, clip_of(cut)));
         if node.own_layer != NONE && !is_layer_root {
             let own = node.own_layer;
-            flush(cmds, seg, out.len());
-            cmds.push(Cmd::Child { layer: own, origin, clip: array_rect(clip), cut });
+            node.copyable = false;
+            node.sub_len = enc.out.len() as u32 - start;
+            flush(&mut enc.cmds, &mut enc.seg, enc.out.len());
+            enc.cmds.push(Cmd::Child { layer: own, origin, clip: array_rect(clip), cut });
             return;
         }
+        let mut copyable = image.is_none();
         for k in 0..self.nodes[n as usize].children.len() {
             let c = self.nodes[n as usize].children[k];
             let loc = self.nodes[c as usize].layout.location;
             let origin = Point { x: origin.x + loc.x, y: origin.y + loc.y };
-            self.encode_node(c, origin, opacity, child_clip, false, epoch, out, cmds, seg);
+            self.encode_node(c, origin, opacity, child_clip, false, enc);
+            let child = &self.nodes[c as usize];
+            copyable &= child.style.display == taffy::Display::None || child.copyable;
+        }
+        let node = &mut self.nodes[n as usize];
+        node.copyable = copyable;
+        node.sub_len = enc.out.len() as u32 - start;
+    }
+
+    /// Whether the subtree of `n` can be copied: none of it was touched, it
+    /// was emitted in the layer's current epoch, and it is drawn with the same
+    /// origin, opacity and clip, bit for bit.
+    fn can_copy(&self, n: u32, origin: Point, opacity: f32, clip: [f32; 4], epoch: u32) -> bool {
+        let node = &self.nodes[n as usize];
+        !node.touched
+            && node.copyable
+            && node.inst_epoch == epoch
+            && node.drawn_origin.x.to_bits() == origin.x.to_bits()
+            && node.drawn_origin.y.to_bits() == origin.y.to_bits()
+            && node.drawn_opacity.to_bits() == opacity.to_bits()
+            && node.drawn_clip.map(f32::to_bits) == clip.map(f32::to_bits)
+    }
+
+    /// Copies the instances of the subtree of `n` from the last encode, and
+    /// moves the starts of its nodes to where the copy lands.
+    fn copy_subtree(&mut self, n: u32, enc: &mut Encoding) {
+        let node = &self.nodes[n as usize];
+        let (from, len) = (node.inst_start, node.sub_len);
+        let to = enc.out.len() as u32;
+        enc.out.extend_from_slice(&enc.old[from as usize..(from + len) as usize]);
+        enc.copied += len;
+        let delta = to.wrapping_sub(from);
+        if delta != 0 {
+            self.shift_starts(n, delta);
+        }
+    }
+
+    /// Adds `delta` to the start of every shown node in the subtree of `n`.
+    fn shift_starts(&mut self, n: u32, delta: u32) {
+        let node = &mut self.nodes[n as usize];
+        node.inst_start = node.inst_start.wrapping_add(delta);
+        for k in 0..node.children.len() {
+            let c = self.nodes[n as usize].children[k];
+            if self.nodes[c as usize].style.display != taffy::Display::None {
+                self.shift_starts(c, delta);
+            }
         }
     }
 
@@ -685,6 +761,18 @@ impl Ui {
         }
         (at, child_zoom, window_clip)
     }
+}
+
+/// The state of one encode of a layer: the instances of the last encode,
+/// the ones written so far, and the draw calls.
+struct Encoding<'a> {
+    old: &'a [Instance],
+    partial: bool,
+    epoch: u32,
+    out: Vec<Instance>,
+    cmds: Vec<Cmd>,
+    seg: u32,
+    copied: u32,
 }
 
 /// Moves and scales one emitted instance by a node's transform, about the

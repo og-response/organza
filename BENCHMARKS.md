@@ -334,6 +334,32 @@ Each run opens a window and must be able to draw on screen. On macOS, a
 binary started from a terminal can open windows; if it cannot, put it in an
 app bundle. Leave the machine idle and on power while it runs.
 
+## Encoding only what changed
+
+When a layer is encoded again because of a layout or text change, each subtree
+that no change reached is copied from the last encode. Only the rest is
+written again. `Ui::prepare` on a page of 1200 texts (60 rows of 20, each text
+in its own box), headless, release build, median of five runs of 400 frames:
+
+| Scenario | Before (µs per frame) | After (µs per frame) |
+| --- | --- | --- |
+| 8 texts change, one gets longer or shorter | 110.5 | 41.5 |
+| Every text gets longer or shorter | 497.7 | 499 to 501 |
+
+The first row is 62 % lower. The second row is the author's run; a second,
+independent run of old and new on the same page was 1 to 2 % slower (about 526
+to 533 µs), within the 5 % this change was allowed. A second independent run of
+the first row, with other texts, gave 49.4 to 15.9 µs. Measured on the owner's Mac,
+macOS.
+
+Run it again with:
+
+```
+cargo test --release -p weft prepare_bench -- --ignored --nocapture
+```
+
+It is a `#[test]` in `crates/weft/src/tests.rs`. It opens no window.
+
 ## Icon rasterizer
 
 Measured: the mean time to rasterize one icon, over the 20 built-in icons

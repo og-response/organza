@@ -322,6 +322,38 @@ fn all_nodes(ui: &Ui) -> Vec<NodeId> {
     out
 }
 
+/// Where every shown node keeps its own instances: its layer, its first instance and how many.
+fn drawn_ranges(ui: &Ui) -> Vec<(u32, u32, u32, u32)> {
+    fn walk(ui: &Ui, n: u32, out: &mut Vec<(u32, u32, u32, u32)>) {
+        let node = &ui.nodes[n as usize];
+        if node.style.display == taffy::Display::None {
+            return;
+        }
+        out.push((n, node.layer, node.inst_start, node.inst_len));
+        for &c in &node.children {
+            walk(ui, c, out);
+        }
+    }
+    let mut out = Vec::new();
+    walk(ui, ui.root, &mut out);
+    walk(ui, ui.overlay_host, &mut out);
+    out
+}
+
+/// The instances of every layer as their bits, so that a difference in
+/// the sign of a zero or in a NaN counts too.
+fn bit_images(all: &[(u32, Vec<Instance>)]) -> Vec<(u32, Vec<u32>)> {
+    all.iter()
+        .map(|(l, v)| {
+            let bits = v
+                .iter()
+                .flat_map(|i| i.rect.iter().chain(&i.data).chain(&i.clip).map(|f| f.to_bits()).chain([i.color, i.border_color, i.border.to_bits(), i.kind]))
+                .collect();
+            (*l, bits)
+        })
+        .collect()
+}
+
 fn scroll_offsets(ui: &Ui) -> Vec<(u32, Point)> {
     (0..ui.layer_slots() as u32).filter(|&l| ui.layers[l as usize].live && ui.layers[l as usize].kind == LayerKind::Scroll).map(|l| (l, ui.layers[l as usize].scroll)).collect()
 }
@@ -340,7 +372,7 @@ fn incremental_frames_match_a_full_rebuild() {
         for step in 0..40 {
             let nodes = all_nodes(&ui);
             let n = nodes[rng.below(nodes.len())];
-            let op = rng.below(32);
+            let op = rng.below(33);
             match op {
                 0 => ui.set_bg(n, rgb(rng.next() as u32 & 0xffffff)),
                 1 => ui.set_opacity(n, (rng.below(10) as f32) / 10.),
@@ -487,6 +519,11 @@ fn incremental_frames_match_a_full_rebuild() {
                         ui.close_overlay(open[rng.below(open.len())]);
                     }
                 }
+                32 => {
+                    // A change of scale: every layer is drawn again at the new scale.
+                    let (viewport, scale) = (ui.viewport, if ui.scale == 1. { 2. } else { 1. });
+                    ui.set_viewport(viewport, scale);
+                }
                 _ if n != ui.root() => ui.set_style(n, |s| {
                     s.display = if s.display == taffy::Display::None { taffy::Display::Block } else { taffy::Display::None };
                 }),
@@ -501,20 +538,21 @@ fn incremental_frames_match_a_full_rebuild() {
                 assert!(offset.y <= ui.max_scroll(id).unwrap() && offset.x <= ui.max_scroll_x(id).unwrap(), "seed {seed} step {step} op {op}: a scroll past its content");
             }
             let incremental = instances(&ui);
+            let ranges = drawn_ranges(&ui);
             let plan = ui.plan().to_vec();
             let (hovered, offsets) = (ui.hovered(), scroll_offsets(&ui));
             ui.invalidate_all_layout();
             for l in 0..ui.layers.len() {
                 if ui.layers[l].live {
-                    ui.layers[l].needs_encode = true;
+                    ui.layers[l].mark_whole();
                 }
             }
             ui.prepare();
             let full = instances(&ui);
             assert_eq!((hovered, offsets), (ui.hovered(), scroll_offsets(&ui)), "seed {seed} step {step} op {op}: hover or scroll differs");
-            if incremental != full {
+            if bit_images(&incremental) != bit_images(&full) {
                 for ((la, a), (_, b)) in incremental.iter().zip(&full) {
-                    if a != b {
+                    if bit_images(&[(*la, a.clone())]) != bit_images(&[(*la, b.clone())]) {
                         let first = a.iter().zip(b).position(|(x, y)| x != y).unwrap_or(a.len().min(b.len()));
                         panic!(
                             "seed {seed} step {step} op {op}: layer {la} differs at {first} (len {} vs {})\n  inc  {:?}\n  full {:?}",
@@ -524,6 +562,7 @@ fn incremental_frames_match_a_full_rebuild() {
                 }
                 panic!("seed {seed} step {step}: layer sets differ");
             }
+            assert_eq!(ranges, drawn_ranges(&ui), "seed {seed} step {step} op {op}: a node's instances are not where its range says");
             assert_eq!(plan, ui.plan(), "seed {seed} step {step}: plan differs");
         }
     }
@@ -1761,7 +1800,7 @@ fn a_patched_node_at_a_fractional_depth_encodes_like_a_full_rebuild() {
         ui.invalidate_all_layout();
         for l in 0..ui.layers.len() {
             if ui.layers[l].live {
-                ui.layers[l].needs_encode = true;
+                ui.layers[l].mark_whole();
             }
         }
         ui.prepare();
@@ -2438,7 +2477,7 @@ fn assert_frames_match_a_full_rebuild(ui: &mut Ui) {
     ui.invalidate_all_layout();
     for l in 0..ui.layers.len() {
         if ui.layers[l].live {
-            ui.layers[l].needs_encode = true;
+            ui.layers[l].mark_whole();
         }
     }
     ui.prepare();
@@ -3140,4 +3179,170 @@ fn a_fractional_sideways_offset_snaps_the_layer_to_device_pixels_at_zoom_one() {
     ui.prepare();
     let layer = ui.plan().iter().find(|d| ui.layers[d.layer as usize].kind == LayerKind::Scroll).expect("the scroll layer");
     assert_eq!(layer.offset.x.fract(), 0., "the layer lands on a device pixel: {:?}", layer.offset);
+}
+
+/// The page of the prepare benchmark: 60 rows of 20 texts, each text in its own box.
+fn bench_page() -> (Ui, Vec<NodeId>) {
+    let mut page = div().size_full().flex_col();
+    for _ in 0..60 {
+        let mut row = div().flex().h(20.);
+        for _ in 0..20 {
+            row = row.child(div().w(60.).h(20.).child(text("item 0000")));
+        }
+        page = page.child(row);
+    }
+    let mut ui = Ui::new(Box::new(FakeText::default()), size(1200., 1300.), 1., page);
+    ui.prepare();
+    let texts = all_nodes(&ui).into_iter().filter(|&n| ui.text(n).is_some()).collect();
+    (ui, texts)
+}
+
+/// Times `Ui::prepare` on the 1200-text page, headless. Run it before and
+/// after a change with:
+/// `cargo test --release -p weft prepare_bench -- --ignored --nocapture`
+/// Scenario A: 8 texts change in a frame, and one of them gets longer or
+/// shorter. Scenario B: every text gets longer or shorter in every frame.
+#[test]
+#[ignore]
+fn prepare_bench() {
+    const FRAMES: usize = 400;
+    const REPEATS: usize = 5;
+    let mut a_times = Vec::new();
+    let mut b_times = Vec::new();
+    for _ in 0..REPEATS {
+        let (mut ui, texts) = bench_page();
+        let mut total = Duration::ZERO;
+        for frame in 0..FRAMES {
+            for k in 0..8 {
+                let i = (frame * 131 + k * 151) % texts.len();
+                ui.set_text(texts[i], &format!("item {:04}", (frame + k) % 9000));
+            }
+            let longer = frame % 2 == 0;
+            ui.set_text(texts[(frame * 7) % texts.len()], if longer { "item 0000 more" } else { "item 0000" });
+            let start = std::time::Instant::now();
+            ui.prepare();
+            if frame >= 20 {
+                total += start.elapsed();
+            }
+        }
+        a_times.push(total.as_secs_f64() * 1e6 / (FRAMES - 20) as f64);
+
+        let (mut ui, texts) = bench_page();
+        let mut total = Duration::ZERO;
+        for frame in 0..FRAMES {
+            for &n in &texts {
+                ui.set_text(n, if frame % 2 == 0 { "item 0000 more" } else { "item 0000" });
+            }
+            let start = std::time::Instant::now();
+            ui.prepare();
+            if frame >= 20 {
+                total += start.elapsed();
+            }
+        }
+        b_times.push(total.as_secs_f64() * 1e6 / (FRAMES - 20) as f64);
+    }
+    let median = |v: &mut Vec<f64>| {
+        v.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        v[v.len() / 2]
+    };
+    println!("prepare, 8 texts change and one changes length: {:.1} us per frame (median of {REPEATS})", median(&mut a_times));
+    println!("prepare, every text changes length: {:.1} us per frame (median of {REPEATS})", median(&mut b_times));
+}
+
+/// A node grows by at most 40 bytes over the 1128 it was before partial encodes.
+#[test]
+fn a_node_grows_by_at_most_40_bytes() {
+    assert!(std::mem::size_of::<crate::tree::Node>() <= 1128 + 40, "{}", std::mem::size_of::<crate::tree::Node>());
+}
+
+#[test]
+fn a_text_that_gets_longer_encodes_its_own_part_and_copies_the_rest() {
+    let (mut ui, texts) = bench_page();
+    ui.set_text(texts[300], "item 0000 more");
+    ui.prepare();
+    let s = ui.stats();
+    let page_layer = ui.nodes[ui.root as usize].layer;
+    assert_eq!(s.instances_encoded + s.instances_copied, ui.layer_instances(page_layer).0.len() as u32, "what is written and what is copied make the layer: {s:?}");
+    assert_eq!(s.layers_encoded, 1, "the page's layer is encoded once, in part");
+    assert!(s.instances_encoded > 0 && s.instances_encoded < 40, "only the text is written again: {s:?}");
+    assert!(s.instances_copied > 10 * s.instances_encoded, "the other texts are copied: {s:?}");
+    assert_frames_match_a_full_rebuild(&mut ui);
+}
+
+#[test]
+fn a_text_that_moves_its_neighbours_copies_the_rest_of_the_page() {
+    let mut rows = div().size_full().flex_col();
+    let label = Slot::default();
+    for k in 0..40 {
+        let mut row = div().flex().h(20.).child(div().w(50.).h(20.).bg(rgb(0x204060 + k)));
+        row = if k == 0 { row.child(text("abc").slot(&label)) } else { row.child(text("abc")) };
+        rows = rows.child(row.child(div().w(50.).h(20.).bg(rgb(0x806020 + k))));
+    }
+    let mut ui = ui(rows);
+    ui.set_text(label.get().unwrap(), "abcdefgh");
+    ui.prepare();
+    let s = ui.stats();
+    assert_eq!(s.layers_encoded, 1);
+    assert!(s.instances_copied > 20 * s.instances_encoded, "the rows below are copied: {s:?}");
+    assert_frames_match_a_full_rebuild(&mut ui);
+}
+
+#[test]
+fn a_paint_queued_in_the_frame_of_a_copy_is_drawn() {
+    let (mut ui, texts) = bench_page();
+    let box_of_row_5 = ui.parent(texts[5 * 20]).unwrap();
+    ui.set_text(texts[300], "item 0000 more");
+    ui.set_bg(box_of_row_5, rgb(0xff0000));
+    ui.prepare();
+    assert!(ui.stats().instances_copied > 0);
+    assert_frames_match_a_full_rebuild(&mut ui);
+}
+
+#[test]
+fn a_node_that_is_hidden_asks_for_a_whole_encode() {
+    let (mut ui, texts) = bench_page();
+    let row = ui.parent(ui.parent(texts[0]).unwrap()).unwrap();
+    ui.set_style(row, |s| s.display = taffy::Display::None);
+    ui.prepare();
+    assert_eq!(ui.stats().instances_copied, 0, "nothing is copied when a row goes");
+    assert_frames_match_a_full_rebuild(&mut ui);
+}
+
+/// Encodes a page with one layer of 5000 instances and six layers of 10, in
+/// turn, whole and partial. A small layer must not keep a buffer of the big one.
+#[test]
+fn a_small_layer_keeps_no_buffer_of_a_large_one() {
+    let big = Slot::default();
+    let smalls: Vec<Slot> = (0..6).map(|_| Slot::default()).collect();
+    let mut big_layer = div().layer().flex_col().slot(&big).child(text("t"));
+    for _ in 0..5000 {
+        big_layer = big_layer.child(div().h(1.).bg(rgb(0x123456)));
+    }
+    let mut page = div().size_full().flex_col().child(big_layer);
+    for s in &smalls {
+        let mut small = div().layer().flex_col().slot(s).child(text("t"));
+        for _ in 0..10 {
+            small = small.child(div().h(1.).bg(rgb(0x654321)));
+        }
+        page = page.child(small);
+    }
+    let mut ui = ui(page);
+    let small_texts: Vec<NodeId> = smalls.iter().map(|s| ui.children(s.get().unwrap())[0]).collect();
+    let big_text = ui.children(big.get().unwrap())[0];
+    for round in 0..50 {
+        for (k, &t) in small_texts.iter().enumerate() {
+            ui.set_text(t, if round % 2 == 0 { "tt" } else { "t" });
+            let child = ui.children(smalls[k].get().unwrap())[1];
+            ui.set_style(child, |s| s.size.height = taffy::Dimension::length(1. + (round % 3) as f32));
+        }
+        ui.set_text(big_text, if round % 2 == 0 { "tt" } else { "t" });
+        ui.prepare();
+    }
+    let biggest = (0..ui.layer_slots()).filter(|&l| ui.layers[l].live).max_by_key(|&l| ui.layers[l].instances.len()).unwrap();
+    let small_caps: usize = (0..ui.layer_slots())
+        .filter(|&l| ui.layers[l].live && l != biggest)
+        .map(|l| ui.layers[l].instances.capacity() + ui.layers[l].spare.capacity())
+        .sum();
+    assert!(ui.layers[biggest].instances.len() >= 5000);
+    assert!(small_caps <= 6 * 64, "the small layers keep {small_caps} instances of capacity");
 }

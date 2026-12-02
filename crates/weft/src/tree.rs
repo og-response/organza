@@ -291,8 +291,32 @@ pub(crate) struct Layer {
     /// Counts encodes. A node holds instances in this layer only if it was
     /// encoded in the latest one.
     pub epoch: u32,
+    /// Whether the layer must be encoded again. With `partial` unset every
+    /// node is emitted again; with it set, only the touched nodes are, and
+    /// the rest of the instances are copied.
     pub needs_encode: bool,
+    pub partial: bool,
+    /// The buffer a partial encode writes into before the swap. It belongs
+    /// to this layer, so no layer keeps the capacity of another.
+    pub spare: Vec<Instance>,
     pub scroll: Point,
+}
+
+impl Layer {
+    /// Asks for an encode of every node in the layer.
+    pub(crate) fn mark_whole(&mut self) {
+        self.needs_encode = true;
+        self.partial = false;
+    }
+
+    /// Asks for an encode in which only the touched nodes are emitted again.
+    /// A whole encode asked for before stays whole.
+    pub(crate) fn mark_partial(&mut self) {
+        if !self.needs_encode {
+            self.needs_encode = true;
+            self.partial = true;
+        }
+    }
 }
 
 #[derive(Default)]
@@ -364,6 +388,16 @@ pub(crate) struct Node {
     pub inst_start: u32,
     pub inst_len: u32,
     pub inst_epoch: u32,
+    /// How many instances the node and its subtree emitted together, from `inst_start`.
+    pub sub_len: u32,
+    /// The origin, opacity and clip the node was last emitted with.
+    pub drawn_origin: Point,
+    pub drawn_opacity: f32,
+    pub drawn_clip: [f32; 4],
+    /// Whether the node or something below it in its layer changed since the layer was encoded.
+    pub touched: bool,
+    /// Whether the subtree has no child layer and no image, so an encode may copy it.
+    pub copyable: bool,
     pub handlers: Option<Box<Handlers>>,
     /// The state of a text input. Its one child is the field holding the text.
     pub input: Option<Box<Input>>,
@@ -433,6 +467,8 @@ pub struct FrameStats {
     pub layers_encoded: u32,
     /// Instances written by encoding this frame.
     pub instances_encoded: u32,
+    /// Instances copied from the last encode of their layer this frame, instead of being written again.
+    pub instances_copied: u32,
     /// Nodes whose instances were patched in place this frame.
     pub patches: u32,
     /// Text runs looked up in the shape cache this frame, whether found there or not.
@@ -688,9 +724,7 @@ impl Ui {
         self.mark_layout(self.root);
         self.mark_layout(self.overlay_host);
         if rescaled {
-            for l in &mut self.layers {
-                l.needs_encode = l.live;
-            }
+            self.mark_all_for_encode();
         }
         self.wants_frame = true;
     }
@@ -705,6 +739,8 @@ impl Ui {
             version: 1,
             epoch: 1,
             needs_encode: true,
+            partial: false,
+            spare: Vec::new(),
             scroll: Point::default(),
         };
         if let Some(i) = self.free_layers.pop() {
@@ -781,6 +817,12 @@ impl Ui {
             inst_start: 0,
             inst_len: 0,
             inst_epoch: 0,
+            sub_len: 0,
+            drawn_origin: Point::default(),
+            drawn_opacity: 1.,
+            drawn_clip: crate::scene::NO_CLIP,
+            touched: false,
+            copyable: false,
             handlers,
             input,
             painter,
@@ -959,6 +1001,7 @@ impl Ui {
             l.live = false;
             l.instances = Vec::new();
             l.cmds = Vec::new();
+            l.spare = Vec::new();
             self.free_layers.push(own);
         }
         self.free.push(n);
@@ -998,9 +1041,42 @@ impl Ui {
 
     pub(crate) fn mark_encode(&mut self, layer: u32) {
         if let Some(l) = self.layers.get_mut(layer as usize) {
-            l.needs_encode = true;
+            l.mark_whole();
         }
         self.wants_frame = true;
+    }
+
+    /// Asks for a partial encode of `layer`: the nodes touched since the last
+    /// encode are emitted again and the rest are copied.
+    pub(crate) fn mark_partial(&mut self, layer: u32) {
+        if let Some(l) = self.layers.get_mut(layer as usize) {
+            l.mark_partial();
+        }
+        self.wants_frame = true;
+    }
+
+    /// Marks `n` as changed, and its ancestors up to the root of its layer,
+    /// so the next partial encode emits them again. A node already marked
+    /// has its ancestors marked too, so the walk stops there. The root of a
+    /// layer that is not a root layer is not emitted in it, so it is not marked.
+    pub(crate) fn touch(&mut self, n: u32) {
+        let layer = &self.layers[self.nodes[n as usize].layer as usize];
+        let (root, emits_root) = (layer.root, layer.kind == LayerKind::Root);
+        let mut cur = n;
+        while cur != NONE {
+            if cur == root && !emits_root {
+                break;
+            }
+            let node = &mut self.nodes[cur as usize];
+            if node.touched {
+                break;
+            }
+            node.touched = true;
+            if cur == root {
+                break;
+            }
+            cur = node.parent;
+        }
     }
 
     /// Changes paint without changing layout: patched in place when the
@@ -1213,7 +1289,8 @@ impl Ui {
             t.lines_width = f32::NAN;
             let layer = self.nodes[n as usize].layer;
             self.mark_layout(n);
-            self.mark_encode(layer);
+            self.touch(n);
+            self.mark_partial(layer);
         }
     }
 
