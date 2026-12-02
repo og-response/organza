@@ -9,7 +9,8 @@ use weft::Ui;
 
 use crate::clock::ClockHold;
 use crate::metrics::{Cost, Sample, main_thread_cpu_time, main_thread_instructions};
-use crate::showcase::{BUTTON_PAGE, Scroll, Showcase, list_page, table_page};
+use crate::workspace::QUOTES_PER_TICK;
+use crate::showcase::{BUTTON_PAGE, Scroll, Showcase, list_page, table_page, workspace_page};
 
 #[derive(Clone, Copy, Debug)]
 pub enum Scenario {
@@ -19,6 +20,9 @@ pub enum Scenario {
     ScrollTable,
     RefreshTable,
     ScrollList,
+    WorkspaceQuotes,
+    WorkspaceScroll,
+    WorkspaceHover,
 }
 
 impl Scenario {
@@ -30,17 +34,27 @@ impl Scenario {
             Scenario::ScrollTable => "scrolling the data table",
             Scenario::RefreshTable => "refreshing the data table's rows every 33 ms",
             Scenario::ScrollList => "scrolling a list of messages",
+            Scenario::WorkspaceQuotes => "workspace: quotes streaming, 16 every 16 ms, to every panel",
+            Scenario::WorkspaceScroll => "workspace: scrolling the watchlist, with 8 quotes every 16 ms",
+            Scenario::WorkspaceHover => "workspace: hovering rows of the watchlist, with 8 quotes every 16 ms",
         }
+    }
+
+    fn is_workspace(self) -> bool {
+        matches!(self, Scenario::WorkspaceQuotes | Scenario::WorkspaceScroll | Scenario::WorkspaceHover)
     }
 }
 
-const SCENARIOS: [Scenario; 6] = [
+const SCENARIOS: [Scenario; 9] = [
     Scenario::Spinner,
     Scenario::ScrollSidebar,
     Scenario::ScrollPage,
     Scenario::ScrollTable,
     Scenario::RefreshTable,
     Scenario::ScrollList,
+    Scenario::WorkspaceQuotes,
+    Scenario::WorkspaceScroll,
+    Scenario::WorkspaceHover,
 ];
 
 const WARMUP_FRAMES: usize = 30;
@@ -136,12 +150,22 @@ impl AutoRun {
                 Scenario::ScrollTable => (table_page(), Scroll::Table),
                 Scenario::ScrollList => (list_page(), Scroll::List),
                 Scenario::RefreshTable => (table_page(), Scroll::Off),
+                Scenario::WorkspaceQuotes | Scenario::WorkspaceHover => (workspace_page(), Scroll::Off),
+                Scenario::WorkspaceScroll => (workspace_page(), Scroll::Watchlist),
             };
             showcase.set_scroll(ui, scroll);
             showcase.set_spinning(ui, matches!(scenario, Scenario::Spinner));
             showcase.set_refreshing(ui, matches!(scenario, Scenario::RefreshTable));
+            showcase.set_streaming(ui, scenario.is_workspace());
+            showcase.set_quotes_per_tick(match scenario {
+                Scenario::WorkspaceScroll | Scenario::WorkspaceHover => QUOTES_PER_TICK / 2,
+                _ => QUOTES_PER_TICK,
+            });
             showcase.select(ui, page);
             ui.request_frame();
+        }
+        if matches!(scenario, Scenario::WorkspaceHover) {
+            showcase.hover_watchlist(ui, self.frame);
         }
 
         // gpui_perf steps on every display tick, drawn or not, and samples
