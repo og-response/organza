@@ -28,22 +28,21 @@ impl Ui {
         let inside = rect.contains(p) && clip.contains(p);
         let mut child_clip = clip;
         let mut scroll = Point::default();
-        if node.own_layer != NONE && n != self.root {
-            let layer = &self.layers[node.own_layer as usize];
-            if layer.kind != LayerKind::Cached {
-                let b = node.layout.border;
-                let padding_box = Rect::new(
-                    origin.x + b.left,
-                    origin.y + b.top,
-                    size.width - b.left - b.right,
-                    size.height - b.top - b.bottom,
-                );
-                child_clip = clip.intersect(&padding_box);
-                if !child_clip.contains(p) {
-                    return inside.then_some(n);
-                }
+        if node.clips() && n != self.root {
+            let b = node.layout.border;
+            let padding_box = Rect::new(
+                origin.x + b.left,
+                origin.y + b.top,
+                size.width - b.left - b.right,
+                size.height - b.top - b.bottom,
+            );
+            child_clip = clip.intersect(&padding_box);
+            if !child_clip.contains(p) {
+                return inside.then_some(n);
             }
-            scroll = layer.scroll;
+        }
+        if node.own_layer != NONE && n != self.root {
+            scroll = self.layers[node.own_layer as usize].scroll;
         }
         for &c in node.children.iter().rev() {
             let loc = self.nodes[c as usize].layout.location;

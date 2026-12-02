@@ -255,7 +255,7 @@ const COLUMNS: [(&str, Column); 8] = [
 ];
 
 fn cell(column: Column) -> El {
-    let cell = div().flex().items_center().px(12.).whitespace_nowrap();
+    let cell = div().flex().items_center().px(12.).overflow_hidden().whitespace_nowrap();
     match column {
         Column::Fixed(w, numeric) => cell.w(w).flex_shrink_0().when(numeric, |c| c.justify_end()),
         Column::Fill => cell.flex_1().min_w(128.),

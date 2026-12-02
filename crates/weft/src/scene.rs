@@ -20,6 +20,9 @@ pub struct Instance {
     /// Quads and shadows: corner radii (tl, tr, br, bl). Glyphs: the atlas
     /// rectangle in device pixels.
     pub data: [f32; 4],
+    /// x0, y0, x1, y1 in layer coordinates: the instance is cut to it.
+    /// [`NO_CLIP`] when no ancestor in the layer clips.
+    pub clip: [f32; 4],
     /// Premultiplied RGBA8.
     pub color: u32,
     pub border_color: u32,
@@ -27,6 +30,8 @@ pub struct Instance {
     pub border: f32,
     pub kind: u32,
 }
+
+pub const NO_CLIP: [f32; 4] = [-1e7, -1e7, 1e7, 1e7];
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Cmd {
@@ -106,9 +111,12 @@ impl Ui {
         }
         let origin = self.origin_in_layer(n);
         let opacity = self.inherited_opacity(n);
+        // The clip comes from ancestors, so the node's instances keep theirs.
+        let node = &self.nodes[n as usize];
+        let clip = if node.inst_len > 0 { layer.instances[node.inst_start as usize].clip } else { NO_CLIP };
         let mut scratch = std::mem::take(&mut self.scratch);
         scratch.clear();
-        self.emit_own(n, origin, opacity, &mut scratch);
+        self.emit_own(n, origin, opacity, clip, &mut scratch);
         let node = &self.nodes[n as usize];
         let (start, len) = (node.inst_start as usize, node.inst_len as usize);
         if scratch.len() == len {
@@ -166,12 +174,13 @@ impl Ui {
         let epoch = self.layers[l as usize].epoch;
         let mut seg = 0u32;
         if self.layers[l as usize].kind == LayerKind::Root {
-            self.encode_node(root, Point::default(), 1., true, epoch, &mut out, &mut cmds, &mut seg);
+            self.encode_node(root, Point::default(), 1., NO_CLIP, true, epoch, &mut out, &mut cmds, &mut seg);
         } else {
             for k in 0..self.nodes[root as usize].children.len() {
                 let c = self.nodes[root as usize].children[k];
                 let loc = self.nodes[c as usize].layout.location;
-                self.encode_node(c, Point { x: loc.x, y: loc.y }, 1., false, epoch, &mut out, &mut cmds, &mut seg);
+                let origin = Point { x: loc.x, y: loc.y };
+                self.encode_node(c, origin, 1., NO_CLIP, false, epoch, &mut out, &mut cmds, &mut seg);
             }
         }
         flush(&mut cmds, &mut seg, out.len());
@@ -190,6 +199,7 @@ impl Ui {
         n: u32,
         origin: Point,
         opacity: f32,
+        clip: [f32; 4],
         is_layer_root: bool,
         epoch: u32,
         out: &mut Vec<Instance>,
@@ -200,35 +210,39 @@ impl Ui {
             return;
         }
         let start = out.len() as u32;
-        self.emit_own(n, origin, opacity, out);
+        self.emit_own(n, origin, opacity, clip, out);
         let node = &mut self.nodes[n as usize];
         node.inst_start = start;
         node.inst_len = out.len() as u32 - start;
         node.inst_epoch = epoch;
         let opacity = opacity * node.paint().opacity;
+        let mut child_clip = clip;
+        if node.clips() {
+            let (size, b) = (node.layout.size, node.layout.border);
+            child_clip = [
+                clip[0].max(origin.x + b.left),
+                clip[1].max(origin.y + b.top),
+                clip[2].min(origin.x + size.width - b.right),
+                clip[3].min(origin.y + size.height - b.bottom),
+            ];
+        }
         if node.own_layer != NONE && !is_layer_root {
             let own = node.own_layer;
-            let size = node.layout.size;
-            let b = node.layout.border;
-            let clip = Rect::new(
-                origin.x + b.left,
-                origin.y + b.top,
-                size.width - b.left - b.right,
-                size.height - b.top - b.bottom,
-            );
+            let [x0, y0, x1, y1] = child_clip;
             flush(cmds, seg, out.len());
-            cmds.push(Cmd::Child { layer: own, origin, clip });
+            cmds.push(Cmd::Child { layer: own, origin, clip: Rect::new(x0, y0, x1 - x0, y1 - y0) });
             return;
         }
         for k in 0..self.nodes[n as usize].children.len() {
             let c = self.nodes[n as usize].children[k];
             let loc = self.nodes[c as usize].layout.location;
-            self.encode_node(c, Point { x: origin.x + loc.x, y: origin.y + loc.y }, opacity, false, epoch, out, cmds, seg);
+            let origin = Point { x: origin.x + loc.x, y: origin.y + loc.y };
+            self.encode_node(c, origin, opacity, child_clip, false, epoch, out, cmds, seg);
         }
     }
 
     /// The node's own quads, shadow and glyphs.
-    fn emit_own(&mut self, n: u32, origin: Point, opacity: f32, out: &mut Vec<Instance>) {
+    fn emit_own(&mut self, n: u32, origin: Point, opacity: f32, clip: [f32; 4], out: &mut Vec<Instance>) {
         let s = self.scale;
         let snap = |v: f32| (v * s).round() / s;
         let node = &self.nodes[n as usize];
@@ -247,6 +261,7 @@ impl Ui {
                 out.push(Instance {
                     rect: [rect.x + sh.offset.x - spread, rect.y + sh.offset.y - spread, rect.w + 2. * spread, rect.h + 2. * spread],
                     data,
+                    clip,
                     color: sh.color.opacity(alpha).pack_premul(),
                     border_color: 0,
                     border: sh.blur,
@@ -261,10 +276,10 @@ impl Ui {
             let either = |f: fn(&Paint) -> bool| f(&node.paint) || hover.is_some_and(f);
             let border_visible = either(|p| p.border_color.is_visible()) && (b.top > 0. || b.right > 0. || b.bottom > 0. || b.left > 0.);
             if uniform && border_visible {
-                out.push(quad(rect, data, paint.bg.opacity(alpha), paint.border_color.opacity(alpha), b.top));
+                out.push(quad(rect, data, clip, paint.bg.opacity(alpha), paint.border_color.opacity(alpha), b.top));
             } else {
                 if either(|p| p.bg.is_visible()) {
-                    out.push(quad(rect, data, paint.bg.opacity(alpha), Color::TRANSPARENT, 0.));
+                    out.push(quad(rect, data, clip, paint.bg.opacity(alpha), Color::TRANSPARENT, 0.));
                 }
                 if border_visible {
                     let c = paint.border_color.opacity(alpha);
@@ -276,18 +291,18 @@ impl Ui {
                     ];
                     for (w, r) in edges {
                         if w > 0. {
-                            out.push(quad(r, [0.; 4], c, Color::TRANSPARENT, 0.));
+                            out.push(quad(r, [0.; 4], clip, c, Color::TRANSPARENT, 0.));
                         }
                     }
                 }
             }
         }
         if self.nodes[n as usize].text.is_some() && alpha > 0. {
-            self.emit_text(n, origin, alpha, out);
+            self.emit_text(n, origin, alpha, clip, out);
         }
     }
 
-    fn emit_text(&mut self, n: u32, origin: Point, alpha: f32, out: &mut Vec<Instance>) {
+    fn emit_text(&mut self, n: u32, origin: Point, alpha: f32, clip: [f32; 4], out: &mut Vec<Instance>) {
         let mut t = self.nodes[n as usize].text.take().expect("text node");
         let layout = self.nodes[n as usize].layout;
         let (pad, b) = (layout.padding, layout.border);
@@ -321,6 +336,7 @@ impl Ui {
                         a.atlas[3] as f32 / s,
                     ],
                     data: [a.atlas[0] as f32, a.atlas[1] as f32, a.atlas[2] as f32, a.atlas[3] as f32],
+                    clip,
                     color,
                     border_color: 0,
                     border: 0.,
@@ -351,11 +367,7 @@ impl Ui {
                 }
                 Cmd::Child { layer, origin, clip: child_clip } => {
                     let child = &self.layers[layer as usize];
-                    let clip = if child.kind == LayerKind::Cached {
-                        clip
-                    } else {
-                        clip.intersect(&child_clip.offset(offset.x, offset.y))
-                    };
+                    let clip = clip.intersect(&child_clip.offset(offset.x, offset.y));
                     if clip.is_empty() {
                         continue;
                     }
@@ -370,10 +382,11 @@ impl Ui {
     }
 }
 
-fn quad(r: Rect, radii: [f32; 4], bg: Color, border_color: Color, border: f32) -> Instance {
+fn quad(r: Rect, radii: [f32; 4], clip: [f32; 4], bg: Color, border_color: Color, border: f32) -> Instance {
     Instance {
         rect: [r.x, r.y, r.w, r.h],
         data: radii,
+        clip,
         color: bg.pack_premul(),
         border_color: border_color.pack_premul(),
         border,

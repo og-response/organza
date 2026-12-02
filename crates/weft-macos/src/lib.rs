@@ -222,7 +222,11 @@ impl WeftView {
         let info = FrameInfo { frame: st.frames, time: Instant::now() };
         st.app.frame(&mut st.ui, &info);
         let wake = st.ui.take_wake();
+        let tick = st.ui.take_tick();
         if !st.ui.wants_frame() {
+            if tick {
+                return;
+            }
             if let Some(link) = &st.link {
                 link.setPaused(true);
             }

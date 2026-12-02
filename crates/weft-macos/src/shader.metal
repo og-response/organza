@@ -4,6 +4,7 @@ using namespace metal;
 struct Instance {
     float4 rect;
     float4 data;
+    float4 clip;
     uint color;
     uint border_color;
     float border;
@@ -21,6 +22,7 @@ struct VOut {
     float4 pos [[position]];
     float2 local;
     float2 size [[flat]];
+    float4 clip [[flat]];
     float4 color [[flat]];
     float4 border_color [[flat]];
     float4 radii [[flat]];
@@ -40,6 +42,7 @@ vertex VOut vs(uint vid [[vertex_id]], uint iid [[instance_id]],
     o.pos = float4(p.x / u.a.x * 2.0 - 1.0, 1.0 - p.y / u.a.y * 2.0, 0.0, 1.0);
     o.local = corner * i.rect.zw;
     o.size = i.rect.zw;
+    o.clip = (i.clip + u.a.zwzw) * u.b.x;
     o.color = unpack_unorm4x8_to_float(i.color);
     o.border_color = unpack_unorm4x8_to_float(i.border_color);
     o.radii = i.data;
@@ -64,6 +67,9 @@ float corner_radius(float2 p, float4 radii) {
 }
 
 fragment float4 fs(VOut in [[stage_in]], texture2d<float> atlas [[texture(0)]]) {
+    if (any(in.pos.xy < in.clip.xy) || any(in.pos.xy >= in.clip.zw)) {
+        discard_fragment();
+    }
     if (in.kind == 1) {
         constexpr sampler s(filter::nearest, address::clamp_to_edge);
         return in.color * atlas.sample(s, in.uv).r;

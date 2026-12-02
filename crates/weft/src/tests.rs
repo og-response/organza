@@ -177,6 +177,9 @@ fn random_el(rng: &mut Rng, depth: u32) -> El {
         el = el.overflow_y_scroll().h(80.);
     }
     if depth > 0 && rng.below(8) == 0 {
+        el = el.overflow_hidden().w(rng.below(120) as f32);
+    }
+    if depth > 0 && rng.below(8) == 0 {
         el = el.layer();
     }
     if depth < 3 && rng.below(10) == 0 {
@@ -363,4 +366,42 @@ fn hovering_patches_and_never_encodes() {
         assert_eq!(ui.stats().layout_runs, 0);
     }
     assert!(ui.scroll_y(c).unwrap() > 0.);
+}
+
+#[test]
+fn overflow_hidden_clips_each_instance_without_a_layer() {
+    let (outer, inner) = (Slot::default(), Slot::default());
+    let ui = ui(div().size_full().child(
+        div()
+            .w(100.)
+            .h(50.)
+            .border(2.)
+            .border_color(Color::BLACK)
+            .overflow_hidden()
+            .slot(&outer)
+            .child(div().w(300.).h(20.).bg(rgb(0xff0000)).slot(&inner).child(text("long text"))),
+    ));
+    assert_eq!(ui.layer_count(), 1);
+    let quads = ui.layer_instances(0).0;
+    let (own, below) = quads.split_first().unwrap();
+    assert_eq!(own.clip, NO_CLIP, "a node is not cut by its own clip");
+    assert!(!below.is_empty());
+    for i in below {
+        assert_eq!(i.clip, [2., 2., 98., 48.], "children are cut to the padding box");
+    }
+    let inside = ui.hit_test(point(50., 10.)).unwrap();
+    assert!(inside == inner.get().unwrap() || ui.children(inner.get().unwrap()).contains(&inside));
+    assert_eq!(ui.hit_test(point(150., 10.)), Some(ui.root()), "no hit past the clip");
+    assert_ne!(ui.hit_test(point(150., 10.)), outer.get());
+}
+
+#[test]
+fn a_patch_keeps_the_clip_of_its_ancestors() {
+    let a = Slot::default();
+    let mut ui = ui(div().size_full().child(div().w(40.).h(40.).overflow_hidden().child(div().w(80.).h(20.).bg(Color::BLACK).slot(&a))));
+    ui.set_bg(a.get().unwrap(), rgb(0x00ff00));
+    ui.prepare();
+    assert_eq!(ui.stats().patches, 1);
+    assert_eq!(ui.stats().layers_encoded, 0);
+    assert_eq!(ui.layer_instances(0).0[0].clip, [0., 0., 40., 40.]);
 }

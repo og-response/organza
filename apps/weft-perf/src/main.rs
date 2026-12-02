@@ -43,8 +43,8 @@ fn main() {
     }
 
     let fps_flag = std::env::args().skip_while(|a| a != "--fps").nth(1).and_then(|f| f.parse::<f32>().ok());
-    // gpui_perf measures at 60 frames a second; so does --auto, unless --fps says otherwise.
-    let max_fps = fps_flag.or(auto.then_some(60.));
+    // Like gpui_perf, --auto runs at the display's rate unless --fps caps it.
+    let max_fps = fps_flag;
     let dark = weft_macos::dark_appearance();
     let theme = if dark { theme::Theme::dark() } else { theme::Theme::light() };
     let clear = theme.background;

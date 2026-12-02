@@ -6,7 +6,7 @@ import statistics
 import sys
 
 FRAMEWORKS = ["weft", "gpui-fast", "gpui"]
-METRICS = [("cpu p50", "ms"), ("cpu p95", "ms"), ("instr p50", "M"), ("proc", "%"), ("memory", "MB")]
+METRICS = [("fps", "frames drawn a second"), ("cpu p50", "ms"), ("cpu p95", "ms"), ("instr p50", "M"), ("proc", "%"), ("memory", "MB")]
 
 
 def parse(path):
@@ -23,7 +23,7 @@ def parse(path):
             continue
         values = {}
         for name, unit in METRICS:
-            column = {"cpu p50": 3, "cpu p95": 4, "instr p50": 5, "proc": 6, "memory": 8}[name]
+            column = {"fps": 2, "cpu p50": 3, "cpu p95": 4, "instr p50": 5, "proc": 6, "memory": 8}[name]
             raw = cells[column].rstrip("ms%MB").rstrip("M")
             try:
                 values[name] = float(raw)
@@ -35,7 +35,7 @@ def parse(path):
 
 def main(folder):
     folder = pathlib.Path(folder)
-    runs = {f: [parse(p) for p in sorted(folder.glob(f"{f}-*.txt"))] for f in FRAMEWORKS}
+    runs = {f: [parse(p) for p in sorted(folder.glob(f"{f}-[0-9]*.txt"))] for f in FRAMEWORKS}
     runs = {f: r for f, r in runs.items() if r}
     scenarios = []
     for reports in runs.values():
@@ -47,7 +47,7 @@ def main(folder):
     print((folder / "machine.txt").read_text())
     for name, unit in METRICS:
         print(f"\n## {name} ({unit}), median of {max(len(r) for r in runs.values())} rounds\n")
-        print("| scenario | " + " | ".join(runs) + " | weft vs gpui-fast | weft vs gpui |")
+        print("| scenario | " + " | ".join(runs) + " | gpui-fast / weft | gpui / weft |")
         print("|---" * (len(runs) + 3) + "|")
         for s in scenarios:
             med = {}
@@ -60,7 +60,9 @@ def main(folder):
                 a, b = med.get("weft"), med.get(other)
                 return f"{b / a:.1f}x" if a and b else "-"
 
-            print(f"| {s} | " + " | ".join(cells) + f" | {ratio('gpui-fast')} | {ratio('gpui')} |")
+            # fps is not a cost: more is not worse, so it gets no ratio.
+            ratios = ["-", "-"] if name == "fps" else [ratio("gpui-fast"), ratio("gpui")]
+            print(f"| {s} | " + " | ".join(cells + ratios) + " |")
 
 
 if __name__ == "__main__":

@@ -74,8 +74,9 @@ pub struct AutoRun {
     measured_frames: usize,
     index: usize,
     configured: bool,
-    /// The frame number at the last sample: frames drawn are sampled once.
+    /// The frame number at the last tick: stats count once per frame drawn.
     last_drawn: u64,
+    drawn: u64,
     frame: usize,
     started: Option<Sample>,
     frame_cpu: Vec<f64>,
@@ -104,6 +105,7 @@ impl AutoRun {
             index: 0,
             configured: false,
             last_drawn: 0,
+            drawn: 0,
             frame: 0,
             started: None,
             frame_cpu: Vec::new(),
@@ -142,12 +144,10 @@ impl AutoRun {
             ui.request_frame();
         }
 
-        // One sample per frame drawn, as gpui_perf samples once per frame it
-        // draws: the CPU time between two samples covers that frame and any
-        // tick in between that drew nothing.
-        if ui.frame_number() == self.last_drawn {
-            return true;
-        }
+        // gpui_perf steps on every display tick, drawn or not, and samples
+        // the CPU time between two ticks. So does this.
+        ui.request_tick();
+        let drawn = ui.frame_number() != self.last_drawn;
         self.last_drawn = ui.frame_number();
         let cpu = main_thread_cpu_time();
         let instructions = main_thread_instructions();
@@ -158,6 +158,7 @@ impl AutoRun {
             self.frame_instructions.clear();
             self.laid_out = 0;
             self.encoded = 0;
+            self.drawn = 0;
         } else if self.frame > WARMUP_FRAMES {
             if let Some(last) = self.last_cpu {
                 self.frame_cpu.push((cpu - last).as_secs_f64() * 1e3);
@@ -165,8 +166,11 @@ impl AutoRun {
             if let Some((last, now)) = self.last_instructions.zip(instructions) {
                 self.frame_instructions.push(now - last);
             }
-            self.laid_out += stats.nodes_laid_out as u64;
-            self.encoded += stats.instances_encoded as u64;
+            if drawn {
+                self.laid_out += stats.nodes_laid_out as u64;
+                self.encoded += stats.instances_encoded as u64;
+                self.drawn += 1;
+            }
         }
         self.last_cpu = Some(cpu);
         self.last_instructions = instructions;
@@ -180,7 +184,7 @@ impl AutoRun {
                 |p: f64| frame_cpu.get(((frame_cpu.len() as f64 - 1.) * p).round() as usize).copied().unwrap_or(0.);
             let mut frame_instructions = std::mem::take(&mut self.frame_instructions);
             frame_instructions.sort_unstable();
-            let n = self.measured_frames as f64;
+            let n = self.drawn.max(1) as f64;
             self.results.push(Result {
                 scenario,
                 cost,

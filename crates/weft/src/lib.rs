@@ -17,7 +17,7 @@ pub use el::{El, FONT_BOLD, FONT_MEDIUM, FONT_SEMIBOLD, Handler, Slot, div, text
 pub use geom::{Corners, Edges, Point, Rect, Size, point, size};
 pub use input::Event;
 pub use list::VirtualList;
-pub use scene::{DrawItem, Instance, KIND_GLYPH, KIND_QUAD, KIND_SHADOW};
+pub use scene::{DrawItem, Instance, KIND_GLYPH, KIND_QUAD, KIND_SHADOW, NO_CLIP};
 pub use tree::{FrameStats, LayerKind, NodeId, Paint, Shadow, Ui};
 
 pub use taffy;

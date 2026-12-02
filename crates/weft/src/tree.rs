@@ -59,9 +59,8 @@ pub enum LayerKind {
     Root,
     /// Children scroll vertically and are clipped to the padding box.
     Scroll,
-    /// Children are clipped to the padding box.
-    Clip,
-    /// Children are cached in their own buffer, not clipped.
+    /// Children are cached in their own buffer. They are clipped only if
+    /// the node clips.
     Cached,
 }
 
@@ -111,6 +110,11 @@ pub(crate) struct Node {
 }
 
 impl Node {
+    /// Whether the node cuts its children to its padding box.
+    pub fn clips(&self) -> bool {
+        self.style.overflow.x != taffy::Overflow::Visible || self.style.overflow.y != taffy::Overflow::Visible
+    }
+
     pub fn paint(&self) -> &Paint {
         match (&self.hover, self.hovered) {
             (Some(h), true) => h,
@@ -147,6 +151,7 @@ pub struct Ui {
     pub(crate) pointer: Option<Point>,
     pub(crate) wants_frame: bool,
     pub(crate) wake: Option<std::time::Instant>,
+    pub(crate) wants_tick: bool,
     pub(crate) work: FrameStats,
     pub(crate) last_stats: FrameStats,
     pub(crate) scratch: Vec<Instance>,
@@ -173,6 +178,7 @@ impl Ui {
             pointer: None,
             wants_frame: true,
             wake: None,
+            wants_tick: false,
             work: FrameStats::default(),
             last_stats: FrameStats::default(),
             scratch: Vec::new(),
@@ -250,6 +256,17 @@ impl Ui {
     /// The earliest wake asked for since the last call.
     pub fn take_wake(&mut self) -> Option<std::time::Instant> {
         self.wake.take()
+    }
+
+    /// Asks for the next display tick even if nothing is drawn in it, as a
+    /// benchmark driver that steps every tick does.
+    pub fn request_tick(&mut self) {
+        self.wants_tick = true;
+    }
+
+    /// Whether a tick was asked for since the last call.
+    pub fn take_tick(&mut self) -> bool {
+        std::mem::take(&mut self.wants_tick)
     }
 
     pub fn set_viewport(&mut self, viewport: Size, scale: f32) {

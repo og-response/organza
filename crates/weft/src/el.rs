@@ -360,10 +360,10 @@ impl El {
         self.layer = Some(LayerKind::Scroll);
         self
     }
-    /// Children are clipped to the padding box, in their own layer.
+    /// Children are clipped to the padding box. This needs no layer: each
+    /// instance carries the clip rectangle of its clipping ancestors.
     pub fn overflow_hidden(mut self) -> Self {
         self.style.overflow = taffy::Point { x: Overflow::Hidden, y: Overflow::Hidden };
-        self.layer = Some(LayerKind::Clip);
         self
     }
     /// Children are encoded in their own layer: changes inside do not
