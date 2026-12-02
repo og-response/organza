@@ -1,7 +1,7 @@
 //! Dialogs: modal panels over a dimmed backdrop.
 
 use weft::taffy::prelude::LengthPercentageAuto;
-use weft::{Color, El, Handler, NodeId, Overlay, Ui, div, point};
+use weft::{Color, El, Handler, NodeId, Overlay, Role, Ui, div, point};
 
 use crate::Theme;
 use crate::scroll_area::TRACK;
@@ -25,6 +25,7 @@ impl Theme {
     /// Returns the backdrop, which `Ui::close_overlay` closes from code.
     pub fn open_dialog(&self, ui: &mut Ui, content: El) -> NodeId {
         let panel = div()
+            .role(Role::Dialog)
             .flex_col()
             .min_w_0()
             .max_w(480.)

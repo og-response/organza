@@ -5,6 +5,7 @@ use std::time::Duration;
 use taffy::prelude::{Dimension, LengthPercentage, LengthPercentageAuto};
 use taffy::style::{AlignContent, AlignItems, Display, FlexDirection, FlexWrap, Overflow, Position};
 
+use crate::access::Access;
 use crate::color::Color;
 use crate::geom::{Corners, Point};
 use crate::image::{Fit, ImageFill, ImageId};
@@ -227,6 +228,7 @@ pub struct El {
     pub(crate) painter: Option<crate::canvas::Painter>,
     pub(crate) icon: Option<crate::icon::IconId>,
     pub(crate) input: Option<InputSpec>,
+    pub(crate) access: Access,
 }
 
 /// An empty box with no paint, text or children. Build it with the methods of [`El`].
@@ -256,6 +258,7 @@ pub fn div() -> El {
         painter: None,
         icon: None,
         input: None,
+        access: Access::default(),
     }
 }
 

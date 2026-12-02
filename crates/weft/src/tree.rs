@@ -1,5 +1,6 @@
 use std::rc::Rc;
 
+use crate::access::Access;
 use crate::color::Color;
 use crate::el::{DragHandler, El, Handler, HoverHandler, KeyHandler, MetricsHandler, Refine, WheelHandler, div};
 use crate::geom::{Corners, Point, Rect, Size};
@@ -364,6 +365,8 @@ pub(crate) struct Node {
     pub input: Option<Box<Input>>,
     pub painter: Option<crate::canvas::Painter>,
     pub paint_queued: bool,
+    /// What the app says about the node for a screen reader. None when it says nothing.
+    pub access: Option<Box<Access>>,
 }
 
 impl Node {
@@ -723,7 +726,7 @@ impl Ui {
 
     /// Builds `el` under `parent` (NONE for the root) in `layer`.
     fn mount(&mut self, el: El, parent: u32, layer: u32, inherited: &Rc<TextStyle>) -> u32 {
-        let El { mut style, paint, hover, active, transition, text, text_style, children, layer: layer_kind, on_click, on_scroll, on_metrics, cursor, slots, painter, icon, input, focusable, ignores_pointer, focus, on_key, on_wheel, on_drag, on_hover } = el;
+        let El { mut style, paint, hover, active, transition, text, text_style, children, layer: layer_kind, on_click, on_scroll, on_metrics, cursor, slots, painter, icon, input, focusable, ignores_pointer, focus, on_key, on_wheel, on_drag, on_hover, access } = el;
         let focusable = focusable || input.is_some();
         let (children, input) = match input {
             Some(spec) => {
@@ -778,6 +781,7 @@ impl Ui {
             input,
             painter,
             paint_queued: false,
+            access: (access != Access::default()).then(|| Box::new(access)),
         });
         let child_layer = match layer_kind {
             Some(kind) if parent != NONE => {

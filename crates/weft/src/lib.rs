@@ -56,6 +56,7 @@
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
+mod access;
 mod anchor;
 mod canvas;
 mod color;
@@ -78,6 +79,7 @@ pub mod text;
 mod text_input;
 mod tree;
 
+pub use access::{Access, AccessNode, AccessValue, Role};
 pub use anchor::{Anchor, AnchorAlign};
 pub use canvas::{Canvas, Painter};
 pub use color::{Color, hsla, rgb, rgba};
@@ -97,6 +99,8 @@ pub use tree::{FrameStats, Gradient, LayerKind, NodeId, Paint, Ring, Shadow, Tra
 
 pub use taffy;
 
+#[cfg(test)]
+mod access_tests;
 #[cfg(test)]
 mod anchor_tests;
 #[cfg(test)]

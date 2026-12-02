@@ -33,6 +33,8 @@ mod toggle;
 mod tooltip;
 
 #[cfg(test)]
+mod access_tests;
+#[cfg(test)]
 mod test_support;
 
 pub use theme::Theme;

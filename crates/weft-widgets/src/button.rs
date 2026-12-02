@@ -1,6 +1,6 @@
 //! Buttons: a label in a box that is clicked by a press, Enter or Space.
 
-use weft::{Color, Cursor, El, div, text};
+use weft::{Color, Cursor, El, Role, div, text};
 
 use crate::Theme;
 
@@ -20,6 +20,7 @@ impl Theme {
     /// The box both buttons share, filled and inked as given.
     fn button_with(&self, label: &str, fill: Color, ink: Color, hover: Color, pressed: Color, edge: Color) -> El {
         div()
+            .role(Role::Button)
             .focusable()
             .cursor(Cursor::Pointer)
             .flex()

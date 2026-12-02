@@ -27,6 +27,7 @@ impl Bubble {
     fn el(&self) -> El {
         div()
             .ignore_pointer()
+            .access_hidden()
             .max_w(MAX_WIDTH)
             .px(8.)
             .py(4.)
@@ -45,6 +46,7 @@ impl Theme {
     /// nothing. Leaving `el`, pressing it or removing it closes the box. Its
     /// `on_hover` and `on_drag` are added to those `el` already has, so both run.
     pub fn tooltip(&self, el: El, text: &str) -> El {
+        let el = if text.is_empty() { el } else { el.access_help(text) };
         let open: Rc<Cell<Option<NodeId>>> = Rc::new(Cell::new(None));
         let bubble = Rc::new(Bubble { label: text.to_string(), fill: self.text, ink: self.background, radius: self.radius, size: self.text_size });
         let (press, leave) = (open.clone(), open.clone());

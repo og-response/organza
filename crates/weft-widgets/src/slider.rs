@@ -5,7 +5,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use weft::taffy::prelude::{Dimension, LengthPercentageAuto};
-use weft::{Cursor, DragEvent, DragPhase, El, Slot, Ui, div};
+use weft::{AccessValue, Cursor, DragEvent, DragPhase, El, NodeId, Role, Slot, Ui, div};
 
 use crate::Theme;
 use crate::callback::Callback;
@@ -28,14 +28,15 @@ struct Shared {
 }
 
 impl Shared {
-    /// Sets the value, moves the knob and the fill, and calls `on_change` when
-    /// the value changed.
-    fn set(&self, ui: &mut Ui, value: f32) {
+    /// Sets the value, moves the knob and the fill, shows the value in the
+    /// access tree, and calls `on_change` when the value changed.
+    fn set(&self, ui: &mut Ui, id: NodeId, value: f32) {
         let value = clamp_unit(value);
         if value == self.value.get() {
             return;
         }
         self.value.set(value);
+        ui.set_access(id, |a| a.value = AccessValue::Number { now: value, min: 0., max: 1. });
         if let Some(k) = self.knob.get() {
             ui.set_style(k, |s| {
                 s.inset.left = LengthPercentageAuto::percent(value);
@@ -89,6 +90,8 @@ impl Theme {
         let track = div().absolute().left(KNOB / 2.).right(KNOB / 2.).top(0.).bottom(0.).child(fill).child(knob);
         let (drag, keys) = (shared.clone(), shared);
         div()
+            .role(Role::Slider)
+            .access_value(AccessValue::Number { now: value, min: 0., max: 1. })
             .w(WIDTH)
             .h(HEIGHT)
             .focusable()
@@ -100,10 +103,10 @@ impl Theme {
             .on_drag(move |ui, id, e: DragEvent| {
                 if e.phase != DragPhase::End {
                     let width = ui.layout_size(id).map_or(WIDTH, |s| s.w);
-                    drag.set(ui, fraction_at(e.local.x, width));
+                    drag.set(ui, id, fraction_at(e.local.x, width));
                 }
             })
-            .on_key(move |ui, _, key| {
+            .on_key(move |ui, id, key| {
                 let v = keys.value.get();
                 let next = match key.name.as_str() {
                     "left" | "down" => v - STEP,
@@ -112,7 +115,7 @@ impl Theme {
                     "end" => 1.,
                     _ => return false,
                 };
-                keys.set(ui, next);
+                keys.set(ui, id, next);
                 true
             })
     }

@@ -4,7 +4,7 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use weft::{Anchor, AnchorAlign, Canvas, Color, Cursor, El, Key, NodeId, Overlay, Slot, Ui, canvas, div, point, text};
+use weft::{AccessValue, Anchor, AnchorAlign, Canvas, Color, Cursor, El, Key, NodeId, Overlay, Role, Slot, Ui, canvas, div, point, text};
 
 use crate::Theme;
 use crate::callback::Callback;
@@ -82,6 +82,7 @@ impl Select {
         let rows: Vec<El> = self.options.iter().enumerate().map(|(i, o)| self.option(i, o)).collect();
         let (keys, press) = (self.clone(), self.clone());
         div()
+            .role(Role::Menu)
             .overflow_y_scroll()
             .flex_col()
             .p(4.)
@@ -101,6 +102,8 @@ impl Select {
         let shared = self.clone();
         let fill = if index == self.chosen.get() { self.theme.hover } else { Color::TRANSPARENT };
         let row = div()
+            .role(Role::MenuItem)
+            .access_value(AccessValue::Toggled(index == self.chosen.get()))
             .focusable()
             .cursor(Cursor::Pointer)
             .flex()
@@ -190,6 +193,7 @@ impl Theme {
         let ink = self.muted;
         let (click, key) = (state.clone(), state);
         div()
+            .role(Role::PopUpButton)
             .focusable()
             .cursor(Cursor::Pointer)
             .flex_row()

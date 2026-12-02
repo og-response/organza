@@ -74,7 +74,8 @@ dependencies. The full guide is in [docs/GUIDE.md](docs/GUIDE.md).
 
 ## What it does not have yet
 
-- Accessibility. There is no VoiceOver support.
+- VoiceOver. The core describes the page as an access tree (see the Accessibility
+  section of docs/GUIDE.md), but no platform hands it to the system yet.
 - More than one window.
 - Windows and Linux. Only macOS has a platform crate.
 - Backdrop blur.

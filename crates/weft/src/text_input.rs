@@ -548,7 +548,7 @@ impl Ui {
 
     /// Calls the handler that `which` picks out of the input at `host`, if it
     /// has one. The handler is taken out while it runs, so it may use the Ui.
-    fn fire(&mut self, host: u32, which: impl Fn(&mut Input) -> &mut Option<Handler>) {
+    pub(crate) fn fire(&mut self, host: u32, which: impl Fn(&mut Input) -> &mut Option<Handler>) {
         let Some(mut handler) = self.nodes[host as usize].input.as_deref_mut().and_then(|i| which(i).take()) else { return };
         let id = self.id(host);
         handler(self, id);

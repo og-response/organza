@@ -5,7 +5,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use weft::taffy::style::Display;
-use weft::{Canvas, Color, Cursor, El, NodeId, Slot, Ui, canvas, div, point, text};
+use weft::{AccessValue, Canvas, Color, Cursor, El, NodeId, Role, Slot, Ui, canvas, div, point, text};
 
 use crate::Theme;
 
@@ -47,6 +47,8 @@ impl Theme {
         let check = canvas(move |c: &mut Canvas| check_mark(c, ink)).size_full().slot(&mark).when(!on, |c| c.hidden());
         let box_el = div().slot(&boxed).flex_shrink_0().w(18.).h(18.).rounded(4.).border(1.).border_color(if on { accent } else { edge }).bg(if on { accent } else { surface }).child(check);
         let row = div()
+            .role(Role::CheckBox)
+            .access_value(AccessValue::Toggled(on))
             .focusable()
             .cursor(Cursor::Pointer)
             .flex_row()
@@ -80,6 +82,8 @@ impl Theme {
         let puck_el = div().slot(&knob).size(KNOB).rounded_full().bg(puck).translate(if on { TRAVEL } else { 0. }, 0.).transition(EASE);
         div()
             .slot(&track)
+            .role(Role::Switch)
+            .access_value(AccessValue::Toggled(on))
             .focusable()
             .cursor(Cursor::Pointer)
             .flex_row()
@@ -98,11 +102,12 @@ impl Theme {
 }
 
 /// The click handler of a checkbox or a switch: flips `state`, shows the new
-/// state with `show`, then calls `on_change` with it.
+/// state with `show` and in the access tree, then calls `on_change` with it.
 fn toggled(state: Rc<Cell<bool>>, show: impl Fn(&mut Ui, bool) + 'static, mut on_change: impl FnMut(&mut Ui, bool) + 'static) -> impl FnMut(&mut Ui, NodeId) + 'static {
-    move |ui, _| {
+    move |ui, id| {
         let on = !state.get();
         state.set(on);
+        ui.set_access(id, |a| a.value = AccessValue::Toggled(on));
         show(ui, on);
         on_change(ui, on);
     }

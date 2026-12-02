@@ -670,6 +670,57 @@ fn clock(ui: &mut Ui) -> Clock {
 }
 ```
 
+## Accessibility
+
+The core keeps an access tree, the page as a screen reader sees it.
+`Ui::access_tree` lists the exposed nodes, a parent before its children: the
+page, then the overlays from the bottom up. With a modal open it lists only
+the modal and the overlays above it. Nothing is laid out or encoded for it, and
+a platform crate asks for it when it needs to. An app that no screen reader
+asks pays one pointer per node.
+
+Each listed node has a role: Group, Button, CheckBox, Switch, Slider,
+PopUpButton, Menu, MenuItem, Dialog, Image, Text, Heading, Link, TextField or
+TextArea. Set one with `El::role`.
+
+What the core works out by itself:
+
+- A text node with text is a Text. An empty one is not listed.
+- A text input is a TextField, or a TextArea when it is multi-line. Its own
+  field is not listed.
+- A node with an `on_click` is a Button. It is a Group instead when it holds
+  a focusable node, a clickable node or a node with a role.
+- A focusable node, or one with a label, is a Group. Other nodes are not
+  listed, and their children belong to the nearest listed ancestor.
+- A leaf role (Button, CheckBox, Switch, Slider, PopUpButton, MenuItem, Image,
+  Text, Heading, Link, TextField, TextArea) lists nothing under it.
+- A label is the one set with `El::access_label`, else the text of the node.
+  A text field has its placeholder. A Button, CheckBox, Switch, MenuItem,
+  Heading, Link or Image has the shown texts under it, joined by a space.
+- A value is the one set with `El::access_value`, else the text of a text
+  input, or the shown option of a select.
+- A node that is `display: none`, has `El::access_hidden`, or is scaled to
+  zero, is skipped with all it holds.
+
+What the app should add:
+
+- `access_label` on an icon button, which has no text for the core to read.
+- `access_label` on an image.
+- `access_label` on a switch, a slider and a select, since their labels are
+  not in the tree.
+
+Widgets set their own roles and values. A button is a Button, a checkbox a
+CheckBox and a switch a Switch, both with `Toggled` that follows each change.
+A slider is a Slider with a `Number` from 0 to 1 that follows each change. A
+select is a PopUpButton, and its open menu is a Menu of MenuItems. A dialog's
+panel is a Dialog. A tooltip's text is the help of its element, and its box is
+hidden. A role, label, value or help that the app sets afterwards wins.
+
+A platform reads the tree with `access_tree`, and acts with `access_press`
+(a click, as Enter does), `access_adjust` (the arrow key of a slider) and
+`access_set_text` (the whole text of an input, as typing does). `Ui::set_access`
+changes what the app says about a node, and `Ui::access` reads it back.
+
 ## Testing headless
 
 `Headless` runs the app without a window. It builds the app as `run` does, and
