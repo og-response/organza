@@ -1,0 +1,21 @@
+Weft
+Copyright 2026 The Weft Authors
+
+Licensed under the Apache License, Version 2.0. See LICENSE.
+
+The showcase and the benchmark in apps/weft-perf and bench/ are derived from
+gpui_perf, part of GPUI Fast (https://github.com/longbridge/gpui-fast):
+
+    Copyright 2022 - 2025 Zed Industries, Inc.
+    Copyright 2026 Longbridge.
+    Licensed under the Apache License, Version 2.0.
+
+They were changed: rebuilt with Weft instead of GPUI, so that both are
+measured on the same pages, data and steps.
+
+The blurred shadow of a rounded box in crates/weft-macos/src/shader.metal
+uses the method of Evan Wallace's "Fast Rounded Rectangle Shadows"
+(https://madebyevan.com/shaders/fast-rounded-rectangle-shadows/).
+
+Weft's element builders use names that GPUI (https://www.gpui.rs) and
+Tailwind CSS (https://tailwindcss.com) use.

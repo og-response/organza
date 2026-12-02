@@ -1,6 +1,8 @@
 //! Holds the CPU's clock up while `--auto` measures, as `gpui_perf` does: a
 //! helper process spins on a performance core, so that CPU time per frame
 //! measures the work and not the clock macOS picked for a mostly idle thread.
+//!
+//! Derived from `gpui_perf` (Apache-2.0) and changed. See NOTICE.
 
 use std::process::{Child, Command};
 

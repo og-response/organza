@@ -1,6 +1,8 @@
 //! What a frame costs, measured the way `gpui_perf` measures it: main-thread
 //! CPU time and retired instructions, process CPU, the share on performance
 //! cores, and the memory footprint.
+//!
+//! Derived from `gpui_perf` (Apache-2.0) and changed. See NOTICE.
 
 use std::time::{Duration, Instant};
 

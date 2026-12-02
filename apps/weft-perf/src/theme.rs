@@ -1,4 +1,6 @@
 //! The showcase's colours, the same values as `gpui_perf`'s theme.
+//!
+//! Derived from `gpui_perf` (Apache-2.0) and changed. See NOTICE.
 
 use weft::{Color, hsla, rgb};
 

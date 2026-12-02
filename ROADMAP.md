@@ -3,7 +3,8 @@
 Weft is written from scratch: the node tree, layers, encoding, patching,
 input, text layout, the Metal renderer and its shaders. It uses Taffy for
 flexbox layout, `objc2` bindings to reach AppKit, Metal and CoreText, and
-CoreText to rasterize glyphs.
+CoreText to rasterize glyphs. The benchmark app is a rebuild of GPUI Fast's
+`gpui_perf`; see NOTICE.
 
 Each step lands with tests, the differential fuzz, an independent
 acceptance check and a look at the running app. Speed claims are measured.

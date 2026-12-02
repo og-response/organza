@@ -9,6 +9,8 @@
 //! The model outlives the page; the view is built when the page is shown and
 //! patched on each tick: texts with `set_text`, bars with `set_style`,
 //! canvases with `repaint`.
+//!
+//! Derived from `gpui_perf` (Apache-2.0) and changed. See NOTICE.
 
 use std::cell::{Cell, RefCell};
 use std::f32::consts::TAU;
