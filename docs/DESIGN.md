@@ -21,30 +21,47 @@ and paint something on every frame where anything changes.
    node's GPU instances in place. A layout change (size, text, children)
    clears Taffy's cache on the node and its ancestors; the next layout reuses
    every clean subtree from the cache.
-3. **Layers.** The children of a scroll container, a clipping node or a node
-   marked `.layer()` are encoded into their own instance buffer. The parent
-   layer only stores where the child layer goes. Scrolling changes a
-   transform at draw time: no layout, no encoding, no upload.
-4. **Chunked virtual lists.** Rows are built in chunks, each chunk is a
-   layer. Scrolling moves chunks; a chunk is built only when it comes into
-   view.
-5. **One draw call per layer segment.** Quads, borders, shadows and glyphs
-   share one instance format and one pipeline. Painter's order is the tree
-   order, so nothing is sorted.
-6. **Idle is free.** With no dirty node and no animation the display link
-   stops.
+3. **Layers.** The children of a scroll container or of a node marked
+   `.layer()` are encoded into their own instance buffer. The parent layer
+   only stores where the child layer goes. Scrolling changes a transform at
+   draw time: no layout, no encoding, no upload.
+4. **Clips per instance.** Every instance carries the rectangle of its
+   clipping ancestors and the fragment shader cuts to it. `overflow_hidden`
+   costs no layer and no draw call, so a table can clip every cell.
+5. **Virtual lists.** `VirtualList` keeps spacers above and below the rows in
+   view and each row in its own layer. Scrolling moves the layers; a row is
+   built when it comes into view and dropped when it leaves.
+6. **One pipeline.** Quads, borders, shadows, glyphs, strokes, polygons and
+   arcs share one 64-byte instance format, one pipeline and one draw call per
+   layer segment. Painter's order is the tree order, so nothing is sorted.
+7. **Patches keep their place.** A node with a hover paint emits the same
+   instances in both states, and a canvas that draws as many shapes as
+   before overwrites its own; so hovering and live charts patch in place.
+   Each layer counts its encodes, and a node patches only instances from
+   the latest one.
+8. **Idle is free.** With no dirty node and no animation the display link
+   stops. `Ui::wake_at` sleeps until a timer is due instead of ticking.
+
+## What Weft does not have yet
+
+GPUI is a full application framework; Weft is a renderer, a layout engine
+and input routing. Missing so far: text input and IME, keyboard focus and
+actions, accessibility, images, multiple windows, and every platform but
+macOS. The core's code size and dependency count are small partly for that
+reason; see BENCHMARKS.md for what is measured.
 
 ## Crates
 
 | Crate | Unsafe | What it holds |
 | --- | --- | --- |
-| `weft` | forbidden | tree, styles, layout (Taffy), text layout, layers, encoding, input, virtual lists |
+| `weft` | forbidden | tree, styles, layout (Taffy), text layout, layers, encoding, canvas, input, virtual lists |
 | `weft-macos` | yes (FFI) | AppKit window, CADisplayLink, Metal renderer, CoreText shaping and glyph atlas |
 | `weft-perf` | no | the benchmark showcase: the same scenarios as GPUI Fast's `gpui_perf` |
 
 The core talks to the platform through one trait, `TextBackend` (shaping and
-glyph rasterisation). Tests use a fake backend, so the core runs headless and
-under Miri.
+glyph rasterisation). Tests use a fake backend, so the core runs headless.
+The core forbids `unsafe`; a differential fuzz test checks that patched
+frames match a full rebuild over thousands of random trees and edits.
 
 ## Layout engine
 
@@ -54,9 +71,9 @@ screen, so the benchmark compares architecture, not layout rules.
 
 ## How claims are checked
 
-`weft-perf --auto` runs the nine `gpui_perf --auto` scenarios with the same
+`weft-perf --auto` runs the `gpui_perf --auto` scenarios with the same
 content, window size, scroll speed (32 px a frame), warm-up (30 frames),
-measured frames (240) and the same counters: main-thread CPU per frame
-(median and p95), process CPU and memory footprint, with a helper process
-holding the CPU clock up. `bench/compare.sh` runs GPUI, GPUI Fast and Weft
+measured frames (240), stepping (every display tick) and the same counters:
+main-thread CPU per frame (median and p95), instructions, process CPU and
+memory footprint, with a helper process holding the CPU clock up. `bench/compare.sh` runs GPUI, GPUI Fast and Weft
 alternately on one machine and writes `bench/results/`.
