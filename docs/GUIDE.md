@@ -1,0 +1,673 @@
+# Weft guide
+
+This guide makes a first app, then shows each feature with a short example.
+Each example is a whole function or program that compiles against this
+repository. Sizes are in logical pixels.
+
+The examples use three crates:
+
+- `weft`: nodes, styles, text, input, and the `Ui` that holds them.
+- `weft-macos`: the window, the Metal renderer, and `App`.
+- `weft-widgets`: buttons, fields and other widgets, drawn from a `Theme`.
+
+## Your first app
+
+### 1. Set up the project
+
+```toml
+[package]
+name = "hello"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+weft = { path = "../weft/crates/weft" }
+weft-macos = { path = "../weft/crates/weft-macos" }
+weft-widgets = { path = "../weft/crates/weft-widgets" }
+```
+
+Weft needs Rust 1.90 or newer and macOS with a Metal device.
+
+### 2. Open an empty window
+
+```rust
+use weft::{Ui, div, rgb};
+use weft_macos::WindowOptions;
+
+fn main() {
+    let options = WindowOptions { title: "Hello".into(), width: 320., height: 200., ..Default::default() };
+    weft_macos::run(options, |ui: &mut Ui| {
+        ui.append(ui.root(), div().size_full().bg(rgb(0xf8fafc)));
+        Box::new(())
+    });
+}
+```
+
+`run` opens the window and calls the closure once, with the empty root. The
+closure builds the page and returns the app. `run` never returns.
+
+### 3. Add text
+
+```rust
+use weft::{Ui, div, rgb, text};
+use weft_macos::WindowOptions;
+
+fn main() {
+    let options = WindowOptions { title: "Hello".into(), width: 320., height: 200., ..Default::default() };
+    weft_macos::run(options, |ui: &mut Ui| {
+        let page = div()
+            .size_full()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .child(text("Hello, Weft").text_size(24.).text_color(rgb(0x0f172a)));
+        ui.append(ui.root(), page);
+        Box::new(())
+    });
+}
+```
+
+A node is a builder called `El`. `div()` makes a box, `text(...)` makes a text
+leaf, and `.child(...)` adds a child. `append` mounts the tree under a parent
+and returns the new node's `NodeId`.
+
+### 4. Add a button
+
+```rust
+use weft::{Ui, div};
+use weft_macos::WindowOptions;
+use weft_widgets::Theme;
+
+fn main() {
+    let theme = Theme::light();
+    let options = WindowOptions { title: "Hello".into(), width: 320., height: 200., clear: theme.background, ..Default::default() };
+    weft_macos::run(options, move |ui: &mut Ui| {
+        let page = div()
+            .size_full()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .child(theme.primary_button("Say hi").on_click(|_, _| println!("hi")));
+        ui.append(ui.root(), page);
+        Box::new(())
+    });
+}
+```
+
+### 5. Keep state
+
+A handler is a closure that receives the `Ui` and the node it ran on. It cannot
+borrow the app, so it shares state through `Rc`, and it changes the tree by
+the node's `Slot`. A `Slot` takes the `NodeId` of a node when it mounts.
+
+```rust
+use std::cell::Cell;
+use std::rc::Rc;
+
+use weft::{Slot, Ui, div, text};
+use weft_macos::WindowOptions;
+use weft_widgets::Theme;
+
+fn main() {
+    let theme = Theme::light();
+    let options = WindowOptions { title: "Counter".into(), width: 320., height: 200., clear: theme.background, ..Default::default() };
+    weft_macos::run(options, move |ui: &mut Ui| {
+        let count = Rc::new(Cell::new(0));
+        let label = Slot::default();
+        let page = div()
+            .size_full()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap(16.)
+            .child(text("0").text_size(32.).text_color(theme.text).slot(&label))
+            .child(theme.button("Add one").on_click(move |ui, _| {
+                count.set(count.get() + 1);
+                if let Some(id) = label.get() {
+                    ui.set_text(id, &count.get().to_string());
+                }
+            }));
+        ui.append(ui.root(), page);
+        Box::new(())
+    });
+}
+```
+
+A `Slot` is cheap to clone. It is `None` only until its node mounts. It is not
+cleared when the node is removed, so an old id can stay in it. Setters ignore a
+stale id, so a setter on a removed node does nothing.
+
+A handler may remove its own node, or rebuild the list it is in. Weft takes the
+handler out while it runs, and puts it back only if its node is still live. The
+to-do example in `crates/weft-macos/examples/todo.rs` rebuilds its list from
+inside the Delete and checkbox handlers.
+
+## Layout
+
+A node lays out its children as a block by default. `flex`, `flex_row` and
+`flex_col` make it a flex container, and then `gap` and the alignment builders
+apply to its children. Taffy computes the boxes.
+
+```rust
+use weft::{FONT_SEMIBOLD, Ui, div, rgb, text};
+
+fn card(ui: &mut Ui) {
+    let card = div()
+        .w(320.)
+        .p(16.)
+        .gap(8.)
+        .flex_col()
+        .rounded(12.)
+        .bg(rgb(0xffffff))
+        .border(1.)
+        .border_color(rgb(0xe2e8f0))
+        .child(text("Inbox").text_size(18.).font_weight(FONT_SEMIBOLD))
+        .child(div().flex_row().justify_between().items_center().child(text("3 unread")).child(text("Now")));
+    ui.append(ui.root(), div().size_full().flex_col().items_center().justify_center().child(card));
+}
+```
+
+Use `size_full` to fill the parent, `w_full` or `h(...)` for one side, `flex_1`
+to share the free space, `absolute` with `left`, `top` and the rest to place a
+node outside the flow, and `overflow_hidden` or `overflow_y_scroll` to clip or
+scroll the content.
+
+## Text
+
+`text(s)` is a leaf. Its style sets the size, weight, colour, line height and
+wrapping. Weights are `FONT_MEDIUM`, `FONT_SEMIBOLD` and `FONT_BOLD`, or any
+`u16`.
+
+```rust
+use weft::{FONT_BOLD, Ui, div, rgb, text};
+
+fn samples(ui: &mut Ui) {
+    let column = div()
+        .flex_col()
+        .gap(6.)
+        .p(16.)
+        .child(text("Plain text, 15 px").text_color(rgb(0x0f172a)))
+        .child(text("Bold, 20 px").text_size(20.).font_weight(FONT_BOLD))
+        .child(text("Numbers 1,234.00 line up").tabular_numbers())
+        .child(text("A long line that wraps onto as many lines as the box needs.").w(240.).line_height(20.))
+        .child(text("One line, cut at the edge").whitespace_nowrap().w(160.).overflow_hidden());
+    ui.append(ui.root(), column);
+}
+```
+
+The shaping of a string is cached. Glyphs live in an atlas that grows as it
+fills, and starts over when it is full at its largest size. A text change on a
+single line whose width stays the same costs no layout (see
+[What costs what](#what-costs-what)). Digits that change in a counter keep their
+width with `tabular_numbers()`.
+
+## State paints and transitions
+
+A node has a base paint. Each state changes a few of its fields: hover changes
+the background, border colour, scale, translation and shadow; pressed changes the
+background, scale and translation; focus changes the background, border colour
+and shadow. `transition` eases the change over a duration.
+
+```rust
+use std::time::Duration;
+
+use weft::{Ui, NodeId, div, rgb, text};
+
+fn chip(label: &str) -> weft::El {
+    div()
+        .px(14.)
+        .py(8.)
+        .rounded(8.)
+        .bg(rgb(0xe2e8f0))
+        .border(2.)
+        .border_color(rgb(0xe2e8f0))
+        .hover_bg(rgb(0xcbd5e1))
+        .active_bg(rgb(0x94a3b8))
+        .active_scale(0.97)
+        .focus_border_color(rgb(0x2563eb))
+        .transition(Duration::from_millis(120))
+        .child(text(label))
+}
+
+fn fade(ui: &mut Ui, id: NodeId) {
+    ui.set_opacity(id, 0.5);
+}
+```
+
+Use `hover_bg`, `hover_border_color`, `hover_scale`, `hover_translate` and
+`hover_shadow` for hover, `active_bg`, `active_scale` and `active_translate` for
+pressed, and `focus_bg`, `focus_border_color` and `focus_shadow` for focus. From code, `Ui::set_hover` changes the hover
+refinement, and `Ui::set_paint` changes any field of the base paint.
+
+## Input and focus
+
+A node takes clicks with `on_click`. A click fires on release, when the press
+and the release hit the same node. A node takes the keyboard with `focusable`.
+Tab and Shift-Tab move the focus through the focusable nodes in tree order.
+
+```rust
+use weft::{Ui, div, rgb, text};
+
+fn choices(ui: &mut Ui) {
+    let first = div()
+        .focusable()
+        .w(200.)
+        .h(40.)
+        .bg(rgb(0xffffff))
+        .hover_bg(rgb(0xf1f5f9))
+        .focus_border_color(rgb(0x2563eb))
+        .border(1.)
+        .border_color(rgb(0xcbd5e1))
+        .on_click(|_, _| println!("first"))
+        .child(text("First"));
+    let second = div()
+        .focusable()
+        .w(200.)
+        .h(40.)
+        .bg(rgb(0xffffff))
+        .border(1.)
+        .border_color(rgb(0xcbd5e1))
+        .child(text("Second"));
+    let column = div().flex_col().gap(8.).child(first).child(second);
+    ui.append(ui.root(), column);
+    if let Some(id) = ui.children(ui.root()).first().copied() {
+        ui.focus(id);
+    }
+}
+```
+
+`Ui::focus` gives the focus from code, and `Ui::blur` removes it. `Ui::focused`
+returns the focused node. A focus from code does not show the focus paint; Tab
+does. The focus paint is the `focus_bg` and `focus_border_color` of the node.
+
+## Keys
+
+A focused node and its ancestors see each key first, through `on_key`, from the
+focused node up. A handler returns `true` when it used the key, and the key goes
+no further. Keys that no node used reach `App::key`.
+
+```rust
+use weft::{Key, Ui, div, rgb};
+use weft_macos::App;
+
+struct Shortcuts;
+
+impl App for Shortcuts {
+    fn key(&mut self, ui: &mut Ui, key: &Key) -> bool {
+        if key.command && key.name == "k" {
+            ui.blur();
+            return true;
+        }
+        false
+    }
+}
+
+fn panel(ui: &mut Ui) {
+    let panel = div()
+        .focusable()
+        .w(200.)
+        .h(40.)
+        .bg(rgb(0xffffff))
+        .on_key(|ui, _, key: &Key| {
+            if key.name == "escape" {
+                ui.blur();
+                return true;
+            }
+            false
+        });
+    ui.append(ui.root(), panel);
+}
+```
+
+Key names are `tab`, `enter`, `space`, `escape`, `left`, `right`, `up`,
+`down`, `backspace`, `delete`, `home`, `end`, `pageup` and `pagedown`. Any other
+key is named by its character. `Key` also has `shift`, `control`, `option` and
+`command` flags.
+
+## Drag
+
+`on_drag` gets the steps of a drag that starts on the node or on a descendant
+without its own handler. `DragPhase::Start` is the press, `Move` each move, and
+`End` the release. `local` is the pointer in the node's border box.
+
+```rust
+use weft::{DragPhase, Slot, div, rgb, text};
+
+fn drag_pad(readout: Slot) -> weft::El {
+    let shown = readout.clone();
+    div()
+        .size(160.)
+        .bg(rgb(0xe2e8f0))
+        .on_drag(move |ui, _, drag| {
+            if drag.phase == DragPhase::End {
+                return;
+            }
+            if let Some(id) = shown.get() {
+                ui.set_text(id, &format!("{:.0}, {:.0}", drag.local.x, drag.local.y));
+            }
+        })
+        .child(text("0, 0").slot(&readout))
+}
+```
+
+## Overlays and dialogs
+
+An overlay is a node drawn above the page and hit before it. It hangs from the
+overlay host, a second root the size of the window, so padding and flex on the
+page do not move it. `Overlay::modal` makes it take the pointer and the keyboard
+until it closes. `on_dismiss` runs for a press outside it, and the handler
+decides whether to close it.
+
+```rust
+use weft::{Color, NodeId, Overlay, Ui, div, rgb, text};
+
+fn saved_notice(ui: &mut Ui) -> NodeId {
+    let panel = div()
+        .w(280.)
+        .p(20.)
+        .bg(rgb(0xffffff))
+        .rounded(10.)
+        .child(text("Saved").text_color(rgb(0x0f172a)));
+    let backdrop = div()
+        .size_full()
+        .bg(Color::BLACK.opacity(0.4))
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(panel);
+    let overlay = Overlay { modal: true, on_dismiss: Some(Box::new(|ui, id| ui.close_overlay(id))), owner: None };
+    ui.open_overlay(backdrop, overlay)
+}
+```
+
+`close_overlay` removes it. An overlay with an `owner` closes by itself when
+its owner is removed.
+
+## Widgets and themes
+
+`weft-widgets` draws its widgets from a `Theme`. `Theme::light()` and
+`Theme::dark()` are the two built-in themes, and `weft_macos::dark_appearance()`
+tells which one the system shows. A widget keeps the colours it was made with,
+so a new theme does not restyle the widgets already on screen.
+
+```rust
+use weft::{Ui, div};
+use weft_macos::dark_appearance;
+use weft_widgets::Theme;
+
+fn settings(ui: &mut Ui) {
+    let theme = if dark_appearance() { Theme::dark() } else { Theme::light() };
+    let form = div()
+        .flex_col()
+        .gap(12.)
+        .p(20.)
+        .child(theme.text_field("Ada").placeholder("Name").on_submit(|_, _| println!("submitted")))
+        .child(theme.checkbox("Notify me", true, |_, on| println!("notify: {on}")))
+        .child(theme.switch(false, |_, _| {}))
+        .child(theme.slider(0.4, |_, value| println!("volume: {value}")))
+        .child(theme.select(&["Small", "Medium", "Large"], 1, |_, _| {}))
+        .child(div().flex_row().gap(8.).child(theme.button("Cancel")).child(theme.primary_button("Save").on_click(|_, _| {})))
+        .child(theme.tooltip(theme.button("Hover me"), "Copies the link"));
+    ui.append(ui.root(), form);
+}
+```
+
+`Theme::open_dialog(ui, content)` puts `content` in a centred panel over a
+dimmed modal backdrop, and a press on the backdrop or Escape closes it. A
+tooltip uses the `on_hover` and `on_drag` of the element it wraps, so a handler
+set on that element before the tooltip is replaced.
+
+## Lists
+
+`VirtualList` builds only the rows that are in view. It keeps a spacer above and
+below them, each as tall as the rows it stands for. Give it the number of items
+and an estimate of a row's height. Call `update` each frame, after scrolling and
+before the frame is prepared, and it builds the rows that came into view and
+drops the rest.
+
+```rust
+use weft::{El, NodeId, Ui, VirtualList, div, text};
+use weft_macos::{App, FrameInfo};
+
+fn row(mail: &str) -> El {
+    div().h(32.).px(12.).items_center().child(text(mail))
+}
+
+struct Inbox {
+    mails: Vec<String>,
+    list: VirtualList,
+}
+
+impl Inbox {
+    fn new(ui: &mut Ui, mails: Vec<String>) -> Inbox {
+        let container: NodeId = ui.append(ui.root(), div().size_full().overflow_y_scroll()).expect("the root is live");
+        let list = VirtualList::new(ui, container, mails.len(), 32.);
+        Inbox { mails, list }
+    }
+}
+
+impl App for Inbox {
+    fn frame(&mut self, ui: &mut Ui, _: &FrameInfo) {
+        self.list.update(ui, &mut |_, index| row(&self.mails[index]));
+    }
+}
+```
+
+`set_count` changes the number of items, and the rows that stay do not move.
+Build the list once and keep it in the app, as above.
+
+## Images and icons
+
+`Ui::add_image` takes an `Image` of premultiplied RGBA8 pixels and returns an
+`ImageId`. The image is uploaded to the GPU once. `load_image` and
+`decode_image` read a file or bytes with the system decoders. `img` draws an
+image in its box, and `object_fit` picks how it fills the box.
+
+```rust
+use std::path::Path;
+
+use weft::{Fit, Ui, div, img, rgb};
+use weft_macos::load_image;
+
+fn avatar(ui: &mut Ui, path: &Path) -> std::io::Result<()> {
+    let photo = ui.add_image(load_image(path)?);
+    let row = div()
+        .flex_row()
+        .gap(12.)
+        .child(img(photo).w(96.).h(96.).rounded_full().object_fit(Fit::Cover))
+        .child(img(photo).w(120.).h(80.).object_fit(Fit::Contain).bg(rgb(0xe2e8f0)));
+    ui.append(ui.root(), row);
+    Ok(())
+}
+```
+
+Icons are SVG outlines. `weft::icons` has 20 built in, as constants such as
+`STAR` and `CHECK`, and `weft::icons::ALL` lists them by name. `Icon::from_svg`
+reads your own SVG. `add_icon` returns an `IconId`, and `icon` draws it tinted
+by the element's text colour. An icon is rasterized into the glyph atlas at each
+device size it is drawn at.
+
+```rust
+use weft::{Icon, Ui, div, icon, icons, rgb};
+
+fn badges(ui: &mut Ui) {
+    let star = ui.add_icon(Icon::from_svg(icons::STAR).expect("a valid icon"));
+    let row = div()
+        .flex_row()
+        .gap(8.)
+        .child(icon(star).size(24.).text_color(rgb(0xf59e0b)))
+        .child(icon(star).size(16.).text_color(rgb(0x0f172a)));
+    ui.append(ui.root(), row);
+}
+```
+
+## Canvas
+
+`canvas` draws with a `Canvas` painter in the node's box: rectangles, lines,
+polylines, polygons and arcs. The painter runs when the layer of the node is
+encoded. Call `Ui::repaint` on the node when the data the painter reads changed.
+
+```rust
+use weft::{Canvas, Point, canvas, point, rgb};
+
+fn sparkline(values: Vec<f32>) -> weft::El {
+    canvas(move |c: &mut Canvas| {
+        let (w, h) = (c.size.w, c.size.h);
+        let span = values.len().saturating_sub(1).max(1) as f32;
+        let points: Vec<Point> = values
+            .iter()
+            .enumerate()
+            .map(|(i, v)| point(w * i as f32 / span, h * (1. - v)))
+            .collect();
+        c.polyline(&points, 2., rgb(0x2563eb));
+    })
+    .w(160.)
+    .h(48.)
+}
+```
+
+## Updates from other threads
+
+`weft_macos::on_main` runs a closure on the main thread with the window's `Ui`,
+and wakes the window so the change is drawn. Call it from any thread. Calls from
+one thread run in order. A call made before the window exists runs when it
+opens, and a call made after it closed is dropped. A `NodeId` is `Send`, so the
+closure can carry the node it changes.
+
+```rust
+use std::thread;
+use std::time::Duration;
+
+use weft::{Ui, text};
+use weft_macos::{WindowOptions, on_main};
+
+fn main() {
+    let options = WindowOptions { title: "Status".into(), width: 320., height: 120., ..Default::default() };
+    weft_macos::run(options, |ui: &mut Ui| {
+        let status = ui.append(ui.root(), text("Working")).expect("the root is live");
+        thread::spawn(move || {
+            thread::sleep(Duration::from_secs(2));
+            on_main(move |ui: &mut Ui| ui.set_text(status, "Done"));
+        });
+        Box::new(())
+    });
+}
+```
+
+## Timers and frames
+
+`App::frame` runs at the start of every display refresh while frames are
+wanted. A frame is wanted while something animates, or when the app asks for
+one with `Ui::request_frame`. With no change and no animation, the display link
+stops, so an idle window costs nothing. For a timer, `Ui::wake_at` asks for a
+frame at a given time and none before it, and the platform sleeps until then.
+
+```rust
+use std::time::{Duration, Instant};
+
+use weft::{Slot, Ui, div, text};
+use weft_macos::{App, FrameInfo};
+
+struct Clock {
+    ticks: u32,
+    next: Instant,
+    label: Slot,
+}
+
+impl App for Clock {
+    fn frame(&mut self, ui: &mut Ui, info: &FrameInfo) {
+        if info.time < self.next {
+            return;
+        }
+        self.ticks += 1;
+        self.next += Duration::from_secs(1);
+        if let Some(id) = self.label.get() {
+            ui.set_text(id, &self.ticks.to_string());
+        }
+        ui.wake_at(self.next);
+    }
+}
+
+fn clock(ui: &mut Ui) -> Clock {
+    let label = Slot::default();
+    ui.append(ui.root(), div().size_full().items_center().justify_center().child(text("0").slot(&label)));
+    Clock { ticks: 0, next: Instant::now() + Duration::from_secs(1), label }
+}
+```
+
+## Testing headless
+
+`Headless` runs the app without a window. It builds the app as `run` does, and
+`frame` runs one frame, `ui` gives the `Ui` to read or change, `key` gives it a
+key, and `save` writes the current state to a PNG. `weft_macos::snapshot` does
+the same in one call. The tests of the core use `FakeText` with `Ui::new` and
+need no Metal device at all.
+
+```rust
+use std::io;
+use std::path::Path;
+
+use weft::{Slot, Ui, div, text};
+use weft_macos::{WindowOptions, snapshot};
+
+fn counter_picture(path: &Path) -> io::Result<()> {
+    let options = WindowOptions { title: "Counter".into(), width: 320., height: 200., ..Default::default() };
+    snapshot(&options, 2., 2, path, |ui: &mut Ui| {
+        let label = Slot::default();
+        ui.append(ui.root(), div().size_full().items_center().justify_center().child(text("0").slot(&label)));
+        Box::new(())
+    })
+}
+
+#[test]
+fn typed_text_reaches_the_field_and_enter_submits_it() {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    use weft::{EditCommand, text_input};
+    use weft_macos::Headless;
+
+    let submitted = Rc::new(RefCell::new(String::new()));
+    let sink = submitted.clone();
+    let options = WindowOptions { title: "Field".into(), width: 320., height: 200., ..Default::default() };
+    let mut app = Headless::new(&options, 1., move |ui: &mut Ui| {
+        let field = text_input("").w(200.).on_submit(move |ui, id| {
+            *sink.borrow_mut() = ui.input_text(id).unwrap_or_default().to_string();
+        });
+        ui.append(ui.root(), field);
+        Box::new(())
+    })
+    .expect("a Metal device");
+
+    let root = app.ui().root();
+    let field = app.ui().children(root)[0];
+    app.ui().focus(field);
+    app.ui().edit(EditCommand::Insert("ab".into()));
+    app.ui().edit(EditCommand::Enter);
+    app.frame();
+    assert_eq!(submitted.borrow().as_str(), "ab");
+}
+```
+
+The picture writes the state of the first frame, and the test runs real
+`EditCommand`s on the focused input, the same calls the keyboard makes.
+
+## What costs what
+
+Weft keeps three kinds of work apart. A change costs one of these, and the
+rest of the tree is left alone.
+
+| Change | Layout | Encode | Notes |
+| --- | --- | --- | --- |
+| `set_bg`, `set_opacity`, `set_paint`, a hover or pressed state | no | the node's layer is patched in place | Patched when the node keeps its instances. A new image id re-encodes the layer. |
+| An eased transition | no | patched per frame | A paint change each frame, for the node that moves. |
+| `set_text` on a single line whose width stays the same | no | patched | A change of width is a layout change. Use `tabular_numbers()` for digits. |
+| `set_style`, `append`, `insert`, `remove` | node and ancestors | the parent's layer | Taffy reuses every clean subtree from its cache. |
+| Scrolling a container | no | no | The layer moves at draw time. |
+| An idle frame | no | no | The display link stops, and `wake_at` sleeps until a timer. |
+| `add_image` | no | no | The image is decoded when added and uploaded once. |
+| First draw of a glyph or an icon size | no | the atlas | Rasterized once into the glyph atlas, then reused. |
+
+Each node that is a scroll container or marked with `layer()` has its own
+layer, so a change inside it encodes that layer only. Keep a frequently changing
+node in its own layer, and keep static content in another.

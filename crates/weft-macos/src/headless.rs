@@ -92,16 +92,13 @@ mod tests {
 
     use super::*;
 
-    struct Still;
-    impl App for Still {}
-
     #[test]
     fn a_size_with_no_pixels_is_an_invalid_input_error() {
         let options = WindowOptions { width: 0., ..Default::default() };
-        let err = Headless::new(&options, 2., |_| Box::new(Still)).err().expect("an error");
+        let err = Headless::new(&options, 2., |_| Box::new(())).err().expect("an error");
         assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
         let options = WindowOptions { height: f64::NAN, ..Default::default() };
-        assert!(Headless::new(&options, 2., |_| Box::new(Still)).is_err());
+        assert!(Headless::new(&options, 2., |_| Box::new(())).is_err());
     }
 
     /// Records the names of the keys it gets, and answers `used`.
@@ -196,9 +193,22 @@ mod tests {
     }
 
     #[test]
+    fn an_app_of_unit_builds_a_page_and_draws_a_frame() {
+        let options = WindowOptions { width: 320., height: 200., ..Default::default() };
+        let mut headless = Headless::new(&options, 1., |ui| {
+            ui.append(ui.root(), div().size_full().bg(weft::rgb(0xff0000)));
+            Box::new(())
+        })
+        .expect("a headless app");
+        let before = headless.ui().frame_number();
+        headless.frame();
+        assert_eq!(headless.ui().frame_number(), before + 1, "one frame was drawn");
+    }
+
+    #[test]
     fn saving_the_same_page_again_and_again_keeps_no_memory() {
         let options = WindowOptions { width: 800., height: 600., ..Default::default() };
-        let mut headless = Headless::new(&options, 2., |_| Box::new(Still)).expect("a headless app");
+        let mut headless = Headless::new(&options, 2., |_| Box::new(())).expect("a headless app");
         let path = std::env::temp_dir().join(format!("weft-footprint-{}.png", std::process::id()));
         for _ in 0..5 {
             headless.save(&path).expect("a PNG");

@@ -2,6 +2,10 @@
 name = "weft-macos"
 description = "Weft on macOS: AppKit window, CADisplayLink, Metal renderer, CoreText"
 edition.workspace = true
+readme = "../../README.md"
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
 license.workspace = true
 version.workspace = true
 rust-version.workspace = true
@@ -24,3 +28,7 @@ objc2-quartz-core = "0.3.2"
 objc2-core-foundation = "0.3.2"
 objc2-core-graphics = "0.3.2"
 objc2-core-text = "0.3.2"
+
+[[example]]
+name = "todo"
+test = true
