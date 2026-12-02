@@ -1,0 +1,8 @@
+gallery, plain mode
+frames measured: 600 ticks, 50 drawn
+fps (frames drawn a second): 20.0
+main thread CPU: 0.76%
+main thread CPU per frame: mean 0.032 ms, p50 0.022, p95 0.086, p99 0.123, max 1.361
+nodes: 65
+per drawn frame: 0.0 nodes laid out, 0.0 instances encoded, 2.0 patches
+Measured with a helper process holding the CPU's clock up; --no-hold-clock measures without it.

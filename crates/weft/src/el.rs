@@ -69,6 +69,7 @@ impl TextRefine {
 pub(crate) struct HoverRefine {
     pub bg: Option<Color>,
     pub border_color: Option<Color>,
+    pub shadow: Option<Shadow>,
 }
 
 impl HoverRefine {
@@ -79,6 +80,9 @@ impl HoverRefine {
         }
         if let Some(c) = self.border_color {
             p.border_color = c;
+        }
+        if let Some(s) = self.shadow {
+            p.shadow = Some(s);
         }
         p
     }
@@ -431,6 +435,12 @@ impl El {
     }
     pub fn hover_border_color(mut self, c: Color) -> Self {
         self.hover.get_or_insert_with(Default::default).border_color = Some(c);
+        self
+    }
+    /// The shadow shown while the pointer is over the node, as [`El::shadow`].
+    /// Without it the node keeps its base shadow on hover.
+    pub fn hover_shadow(mut self, color: Color, offset: Point, blur: f32, spread: f32) -> Self {
+        self.hover.get_or_insert_with(Default::default).shadow = Some(Shadow { color, offset, blur, spread });
         self
     }
 

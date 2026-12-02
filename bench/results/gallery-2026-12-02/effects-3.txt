@@ -1,0 +1,8 @@
+gallery, effects mode
+frames measured: 600 ticks, 600 drawn
+fps (frames drawn a second): 238.0
+main thread CPU: 1.17%
+main thread CPU per frame: mean 0.049 ms, p50 0.041, p95 0.082, p99 0.103, max 1.387
+nodes: 65
+per drawn frame: 0.0 nodes laid out, 0.0 instances encoded, 5.0 patches
+Measured with a helper process holding the CPU's clock up; --no-hold-clock measures without it.
