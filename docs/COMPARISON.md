@@ -1,0 +1,214 @@
+# Weft and GPUI: a feature comparison
+
+This page compares what Weft and GPUI have in their sources. It does not compare speed. For speed, see [BENCHMARKS.md](../BENCHMARKS.md).
+
+**What is compared.**
+
+- Weft: this repository at commit `62c112c` (2 December 2026). The crates are `weft`, `weft-macos` and `weft-widgets`.
+- GPUI Fast: `gpui-fast` at commit `f0a91cf` (1 December 2026). The crates are `gpui`, `gpui_macos`, `gpui_platform` and the others in `crates/`.
+- GPUI Fast is a fork of Zed's GPUI. `UPSTREAM:5` names the Zed commit it imports (`a36d4850f3`). Its own code is in `crates/gpui/src/fast/`. When a claim is about the fork only, the row says "Fast". Otherwise the claim is about code that both have. Zed's own repository was not read, so this page does not say what Zed's GPUI lacks.
+
+**How to read it.** Each claim has a file and a line. Weft paths start in `crates/`. GPUI paths start in `crates/` of `gpui-fast`. "W:" is Weft and "G:" is GPUI. "Not found in the sources" means that a search found nothing. It does not prove that the feature is absent. A claim that the code does not show is marked "(docs only)".
+
+GPUI has more features than Weft. Weft is a smaller framework for one platform.
+
+## Layout
+
+| Feature | Weft | GPUI | Where |
+| --- | --- | --- | --- |
+| Flexbox | yes | yes | W: `weft/src/el.rs:414`, `weft/src/layout.rs:95`. G: `gpui/src/styled.rs:45` |
+| Block layout | yes (the default) | yes | W: `weft/src/el.rs:237`. G: `gpui/src/styled.rs:38` |
+| Absolute position | yes | yes | W: `weft/src/el.rs:599`. G: `gpui_macros/src/styles.rs:118` |
+| Grid | no: Taffy is built without its grid feature | yes | W: `Cargo.toml:17`, `weft/src/layout.rs:95`. G: `gpui/src/styled.rs:52`, `gpui/src/styled.rs:752` |
+| Direct access to Taffy style | yes | not found in the sources | W: `weft/src/el.rs:399` |
+
+## Text
+
+| Feature | Weft | GPUI | Where |
+| --- | --- | --- | --- |
+| Wrap, and no-wrap | yes | yes | W: `weft/src/text.rs:210`, `weft/src/el.rs:831`. G: `gpui/src/styled.rs:82` |
+| Ellipsis | no | yes: end, start and middle | G: `gpui/src/styled.rs:89`, `:97`, `:105`, `gpui/src/style.rs:407` |
+| Line clamp | no | yes | G: `gpui/src/styled.rs:145`, `gpui/src/style.rs:482` |
+| Rich text: several styles in one paragraph | no: one style for each text node | yes | W: `weft/src/text.rs:146`. G: `gpui/src/elements/text.rs:502`, `gpui/src/text_system.rs:1076` |
+| Underline and strikethrough | no on text. The only underline is the one for IME marked text | yes | W: `weft/src/text_input.rs:594`. G: `gpui/src/styled.rs:608`, `:619`, `:655` |
+| Italic | no: `FontSpec` has the field, but `El` has no setter and the macOS backend does not read it | yes | W: `weft/src/text.rs:31`, `weft/src/el.rs:130`. G: `gpui/src/styled.rs:594` |
+| Text alignment | not found in the sources | yes | G: `gpui/src/styled.rs:117` |
+| Colour emoji | yes | yes | W: `weft-macos/src/atlas.rs:39`. G: `gpui_apple/src/text_system.rs:424`, `:476` |
+| Selecting plain text (not in an input) | not found in the sources | not found in the sources: only clickable ranges | G: `gpui/src/elements/text.rs:830` |
+| Right-to-left text | partly: the platform shapes it. No bidi reordering or wrapping found | partly: Fast wraps in reading order | W: `weft/src/text.rs:50`. G: `gpui/src/fast/bidi_wrap.rs:1` |
+
+## Text input built in
+
+| Feature | Weft | GPUI | Where |
+| --- | --- | --- | --- |
+| Single-line input | yes | partly: a trait and an example, no element | W: `weft/src/el.rs:295`, `weft-widgets/src/text_field.rs:19`. G: `gpui/src/input.rs:26`, `gpui/examples/input.rs:1` |
+| Multi-line input | yes | not found in the sources | W: `weft/src/el.rs:943`, `weft/src/text_input.rs:39`. G: the example has no newline handling |
+| IME (marked text) | yes | yes: the platform hooks are in the framework | W: `weft-macos/src/view.rs:228`, `:257`. G: `gpui/src/input.rs:45`, `:71`, `gpui/src/platform.rs:2449` |
+| Selection, word and line moves | yes | partly: the example has single-step moves | W: `weft/src/edit.rs:125`. G: `gpui/examples/input.rs:19` |
+| Undo and redo | no: the macOS layer maps `undo:` to nothing | not found in the sources: the doc in `key_dispatch.rs` only names `Undo` as an example action | W: `weft-macos/src/keys.rs:223`. G: `gpui/src/key_dispatch.rs:9` |
+
+## Images and icons
+
+| Feature | Weft | GPUI | Where |
+| --- | --- | --- | --- |
+| Raster images with fit (fill, contain, cover) | yes | yes (more fit modes not checked) | W: `weft/src/image.rs:33`, `weft/src/el.rs:275`. G: `gpui/src/elements/img.rs:155` |
+| Image sources and decoding | partly: system decoders, a file or bytes | yes: image cache, loading from URIs, GIF example | W: `weft-macos/src/decode.rs:20`. G: `gpui/src/elements/img.rs:38`, `gpui/src/elements/image_cache.rs`, `gpui/examples/gif_viewer.rs` |
+| SVG icons | partly: shapes only (path, circle, ellipse, rect, line, polyline, polygon). `transform` makes the load fail | yes: a full SVG renderer | W: `weft/src/icon.rs:49`. G: `gpui/src/elements/svg.rs:30`, `gpui/src/svg_renderer.rs:8`, `gpui/Cargo.toml:97` |
+| Built-in icon set | yes: 20 icons | not found in the sources | W: `weft/src/icons.rs:7`, `:48` |
+| Animated or transformed SVG | no | yes | G: `gpui/src/elements/svg.rs:69`, `:264`, `:280` |
+
+## Paint and motion
+
+| Feature | Weft | GPUI | Where |
+| --- | --- | --- | --- |
+| Shadows | yes: blur and spread | yes | W: `weft/src/el.rs:684`. G: `gpui/src/style.rs:354`, `gpui/src/styled.rs:34` |
+| Gradients | partly: linear, two colours, one angle | partly: linear (other kinds not checked) | W: `weft/src/el.rs:690`. G: `gpui/src/color.rs:865` |
+| Backdrop blur of an element | no (README says so) | not found in the sources. There is a window-level blur | W: `README.md:82`. G: `gpui/src/platform.rs:3013`, `:3028` |
+| Opacity | yes | yes | W: `weft/src/el.rs:669`, `weft/src/tree.rs:1140`. G: `gpui/src/styled.rs:746` |
+| Transforms of an element | partly: scale and translate. No rotation found | not found for elements. Only for SVG and paths | W: `weft/src/el.rs:714`, `:721`. G: `gpui/src/scene.rs:960`, `:988`, `gpui/src/elements/svg.rs:69` |
+| Eased transitions between states | yes: hover, pressed, focus | not found in the sources | W: `weft/src/el.rs:695`, `:726`, `:743`, `:879` |
+| Timed and spring animations | no | yes | G: `gpui/src/elements/animation.rs:15`, `:96`, `gpui/src/spring.rs:13`, `:472` |
+| Custom drawing | yes: lines, polygons, arcs | yes: canvas element, paths | W: `weft/src/canvas.rs:18`, `weft/src/el.rs:267`. G: `gpui/src/elements/canvas.rs`, `gpui/src/window.rs:5315` |
+| Gradient text, text shadow | no (README says so) | not found in the sources | W: `README.md:83` |
+
+## Layers and caching
+
+| Feature | Weft | GPUI | Where |
+| --- | --- | --- | --- |
+| Retained tree, changed in place | yes: the whole model | Fast: retained views and a record of what each view read | W: `weft/src/tree.rs:1135`. G: `gpui/src/fast/retained.rs:1` |
+| Cached subtree you mark | yes: `.layer()` | yes: `cached` views | W: `weft/src/el.rs:641`. G: `gpui/src/view.rs:41`, `:254` |
+| Scroll content cached and moved by offset | yes | Fast: tiles | W: `weft/src/el.rs:626`. G: `gpui/src/fast/layers/mod.rs:1`, `gpui/src/fast/layers/tiles.rs` |
+| Idle frame is free | yes: the display link pauses | not found in the sources | W: `weft-macos/src/view.rs:624` |
+
+## Lists and scrolling
+
+| Feature | Weft | GPUI | Where |
+| --- | --- | --- | --- |
+| Virtual list, rows of different height | yes | yes | W: `weft/src/list.rs:33`. G: `gpui/src/elements/list.rs:24` |
+| Virtual list, rows of one height | no separate type | yes | G: `gpui/src/elements/uniform_list.rs:22` |
+| Vertical scroll container | yes | yes | W: `weft/src/el.rs:626`. G: `gpui/src/elements/div.rs:1583` |
+| Horizontal scroll container | not found in the sources | yes | W: `weft/src/el.rs:627` (x is always hidden). G: `gpui/src/elements/div.rs:1577` |
+| Scroll position from code, scroll events | yes | yes | W: `weft/src/input.rs:451`, `weft/src/el.rs:845`. G: `gpui/src/elements/div.rs:1597`, `:4417` |
+
+## Overlays
+
+| Feature | Weft | GPUI | Where |
+| --- | --- | --- | --- |
+| Overlay above the page, modal or not | yes | yes: `deferred` | W: `weft/src/overlay.rs:14`, `:59`. G: `gpui/src/elements/deferred.rs:7` |
+| Anchored to a node, kept in the window | yes | yes | W: `weft/src/anchor.rs`, `weft/src/overlay.rs:22`. G: `gpui/src/elements/anchored.rs:39` |
+| Tooltip | yes | yes | W: `weft-widgets/src/tooltip.rs:48`. G: `gpui/src/elements/div.rs:722`, `:759` |
+| Dialog in the framework | yes: a widget | not found in the sources. There is a native prompt | W: `weft-widgets/src/dialog.rs:26`. G: `gpui/src/platform.rs:1329` |
+| Focus returns after a modal closes | yes | not found in the sources | W: `weft/src/overlay.rs:30`, `:67` |
+
+## Focus and keyboard
+
+| Feature | Weft | GPUI | Where |
+| --- | --- | --- | --- |
+| Tab and Shift-Tab order | partly: tree order only | yes: tab index and tab stop | W: `weft/src/focus.rs:66`, `:72`. G: `gpui/src/elements/div.rs:824`, `:833`, `gpui/src/tab_stop.rs` |
+| Focus paint (ring, colours) | yes | yes (example) | W: `weft/src/el.rs:879`, `:897`. G: `gpui/examples/focus_visible.rs` |
+| Key handlers on nodes | yes: bubbling | yes | W: `weft/src/el.rs:905`, `weft/src/focus.rs:81`. G: `gpui/src/elements/div.rs:520`, `:1180` |
+| Key bindings and named actions | not found in the sources | yes | G: `gpui/src/action.rs:24`, `gpui/src/keymap/binding.rs:10`, `gpui/src/elements/div.rs:482`, `:854` |
+| Keys with non-Latin layouts | yes | yes (keyboard mapper) | W: `ROADMAP.md:16` (docs only), `weft-macos/src/keys.rs`. G: `gpui/src/platform/keyboard.rs` |
+
+## Drag and drop
+
+| Feature | Weft | GPUI | Where |
+| --- | --- | --- | --- |
+| Drag inside the app | partly: pointer drag events with start, move, end | yes: payload, drag view, drop target | W: `weft/src/el.rs:921`, `weft/src/input.rs:63`. G: `gpui/src/elements/div.rs:592`, `:639`, `:1238`, `gpui/examples/drag_drop.rs` |
+| Files dragged in from outside | not found in the sources | yes | G: `gpui/src/interactive.rs:715`, `:758`, `gpui/src/elements/div.rs:331` |
+
+## Clipboard and cursors
+
+| Feature | Weft | GPUI | Where |
+| --- | --- | --- | --- |
+| Clipboard text | yes: for text inputs | yes | W: `weft/src/edit.rs:68`, `weft-macos/src/clipboard.rs:11`. G: `gpui/src/platform.rs:631`, `:632` |
+| Clipboard images, paths, rich items | not found in the sources: text only | yes | W: `weft-macos/src/clipboard.rs:6`. G: `gpui/src/platform.rs:3218`, `:3259`, `:3393` |
+| Cursor shapes | partly: 3 (arrow, hand, text) | yes: many | W: `weft/src/input.rs:10`. G: `gpui/src/platform.rs:3130` |
+
+## Ready-made widgets in the framework
+
+| Feature | Weft | GPUI | Where |
+| --- | --- | --- | --- |
+| Widgets with a theme (button, text field, checkbox, switch, slider, select, dialog, tooltip, scroll area) | yes: light and dark | not found in the sources: GPUI ships elements, not widgets | W: `weft-widgets/src/lib.rs:40`, `weft-widgets/src/theme.rs:39`, `:57`. G: search of `gpui/src` found no button, checkbox, switch, slider or dialog type |
+| Dark appearance | yes | yes | W: `weft-macos/src/lib.rs:115`. G: `gpui/src/platform.rs:457` |
+
+## Accessibility
+
+| Feature | Weft | GPUI | Where |
+| --- | --- | --- | --- |
+| Access tree in the framework | yes: roles, labels, values, press, adjust, set text | yes: AccessKit tree | W: `weft/src/access.rs:163`, `:193`, `:200`, `:209`. G: `gpui/src/fast/a11y.rs:1`, `gpui/src/_accessibility.rs`, `gpui/Cargo.toml:64` |
+| Screen reader on macOS | partly: tested headless only. Not tried by hand | yes (AccessKit in the macOS crate). Hand tests not known | W: `weft-macos/src/access_element.rs:137`, `README.md:72`. G: `gpui_macos/Cargo.toml:27`, `gpui_macos/src/window.rs` |
+| Screen reader on Windows and Linux | no (no platform crate) | yes (AccessKit used in both crates). Hand tests not known | G: `gpui_windows/src/window.rs`, `gpui_linux/src/linux/x11/window.rs` |
+| Selecting text with a screen reader | no (README says so) | not found in the sources | W: `README.md:73` |
+
+## Windows, menus and the system
+
+| Feature | Weft | GPUI | Where |
+| --- | --- | --- | --- |
+| More than one window | no (README says so, `README.md:80`; `run` opens one) | yes. On the web: one window | W: `weft-macos/src/lib.rs:126`. G: `gpui/src/app.rs:1696`, `gpui_web/src/gpui_web.rs:1` |
+| Menu bar | partly: a fixed App, Edit and Window menu. The app cannot add items | yes: the app defines menus | W: `weft-macos/src/menu.rs:59`. G: `gpui/src/platform/app_menu.rs:76`, `gpui/src/app.rs:3072` |
+| Dock menu | not found in the sources | yes | G: `gpui/src/app.rs:3083` |
+| Context menu | not found in the sources | not found in the sources | n/a |
+| System notifications | not found in the sources | yes (macOS code found) | G: `gpui/src/platform.rs:575`, `gpui_macos/src/system_notifications.rs:1` |
+| File open and save dialogs | not found in the sources | yes | G: `gpui/src/platform.rs:485`, `:489` |
+| Embedding a native view | not found in the sources | yes (Fast) | G: `README.md:7` of `gpui-fast`, `gpui/src/fast/composition.rs` |
+
+## Async and state
+
+| Feature | Weft | GPUI | Where |
+| --- | --- | --- | --- |
+| Async tasks and executors | partly: `on_main` sends a closure to the main thread. No executor | yes: foreground and background executors | W: `weft-macos/src/lib.rs:110`. G: `gpui/src/executor.rs:19`, `:27`, `:44` |
+| Timers | yes: `wake_at` | yes (executor timers; not checked in detail) | W: `weft/src/tree.rs:655`. G: `gpui/src/executor.rs` |
+| Entities, observers, events | no | yes | G: `gpui/src/app/entity_map.rs:521`, `gpui/src/app/context.rs:63`, `:93`, `:216` |
+| Setters on a retained tree | yes: this is the state model | no: views render again. Fast skips views whose inputs did not change | W: `weft/src/tree.rs:1135`, `:1140`, `:1182`, `weft/src/el.rs:116`. G: `gpui/src/fast/retained.rs:1` |
+
+## Tests and tools
+
+| Feature | Weft | GPUI | Where |
+| --- | --- | --- | --- |
+| Headless runs with keys and frames | yes | yes | W: `weft-macos/src/headless.rs:37`, `:58`, `:63`, `weft/src/lib.rs:20`. G: `gpui/src/app/test_context.rs:35`, `:624`, `:882` |
+| Fake text backend for tests | yes | yes: test platform | W: `weft/src/text.rs:447`. G: `gpui/src/platform/test.rs` |
+| Snapshot to an image | yes: PNG | yes: render to image, macOS visual tests | W: `weft-macos/src/lib.rs:215`, `weft-macos/src/png.rs:30`. G: `gpui/src/window.rs:3296`, `gpui/src/platform/visual_test.rs:1` |
+| Inspector, profiler, hot reload | not found in the sources | yes | G: `gpui/src/inspector.rs`, `gpui/src/profiler.rs`, `gpui/src/hot_reload.rs` |
+| `unsafe` in the core | none: `forbid(unsafe_code)` | not forbidden; `unsafe` appears in `window.rs` | W: `weft/src/lib.rs:56`. G: `gpui/src/window.rs` (2 uses) |
+
+## Platforms, licence, publishing
+
+| Feature | Weft | GPUI | Where |
+| --- | --- | --- | --- |
+| macOS | yes | yes | W: `weft-macos/src/lib.rs`. G: `gpui_platform/src/gpui_platform.rs:65` |
+| Windows | no | yes | G: `gpui_platform/src/gpui_platform.rs:66` |
+| Linux (Wayland, X11) | no | yes | G: `gpui_platform/src/gpui_platform.rs:71` |
+| Web | no | yes: one window | G: `gpui_web/src/gpui_web.rs:1` |
+| iOS | no | yes: a crate exists | G: `gpui_platform/src/gpui_platform.rs:64` |
+| Licence | Apache-2.0 | Apache-2.0 | W: `Cargo.toml:7`. G: `gpui/Cargo.toml:8`, `README.md` ("License") |
+| Crate published | no (README says so; version is `0.1.0`) | yes, as `gpui-fast`, by the README. The registry was not checked. `crates/gpui` has `publish = false` | W: `README.md:97`, `Cargo.toml:8`. G: `README.md:3`, `docs/releasing.md:3`, `gpui/Cargo.toml:7` |
+
+## Where Weft is ahead
+
+Each point is in the tables above.
+
+- Ready-made themed widgets (button, text field, checkbox, switch, slider, select, dialog, tooltip, scroll area) are in the framework. None were found in GPUI.
+- A text input is an element, with single-line and multi-line editing, IME and the system clipboard. GPUI has the trait and a single-line example.
+- Eased transitions between hover, pressed and focus paints are one call. No equivalent was found in GPUI.
+- Elements can be scaled and translated. Hit testing follows the transform. GPUI has transforms only for SVG and paths.
+- The core forbids `unsafe` code.
+- The tree is changed in place with setters, with no view that renders again.
+- The focus returns to its place when a modal overlay closes.
+
+## Where GPUI is ahead
+
+- More platforms: Windows, Linux, web and iOS. Weft has macOS only.
+- More than one window.
+- Grid layout and horizontal scrolling.
+- Rich text, text decoration, italic, text alignment, ellipsis and line clamp.
+- Key bindings, named actions and a keymap.
+- Drag and drop with a payload, and files dragged in from outside.
+- Clipboard items other than text.
+- Menus the app defines, a dock menu, system notifications and file dialogs.
+- Timed and spring animations.
+- A full SVG renderer and an image cache with loading from URIs.
+- Executors for async work, and entities with observers.
+- Accessibility on Windows and Linux as well as macOS.
+- Embedding a native view.
+- Inspector, profiler and hot reload.

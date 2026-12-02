@@ -41,7 +41,8 @@ acceptance check and a look at the running app. Speed claims are measured.
   slider, select, dialog, tooltip, scroll area (its thumb is the scrollbar)
 - README, licence, a guide (`docs/GUIDE.md`) and a to-do example
 - Accessibility on macOS: VoiceOver reads the page and presses, adjusts and
-  edits its controls; the core's access tree and `Ui::access_at`
+  edits its controls; the core's access tree and `Ui::access_at`. Tested
+  headless, not yet by hand with VoiceOver
 
 ## Next: 0.1
 
@@ -58,5 +59,5 @@ acceptance check and a look at the running app. Speed claims are measured.
 4. Damage-rect drawing: the GPU redraws only the pixels that changed.
 5. Layer opacity as a draw parameter, like transforms: fading a large
    subtree costs one number, not a re-encode.
-6. Gallery v2 with every feature; a feature and speed comparison with GPUI.
+6. Gallery v2 with every feature.
 7. Windows and Linux.

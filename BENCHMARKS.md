@@ -10,7 +10,7 @@ machine, and keeps every report in `bench/results/`.
 ## Results
 
 Measured on 2 December 2026 on the owner's Mac (Apple silicon),
-one display at 60 Hz. Weft is version 0.10 (ffbb968). Five rounds; each round runs the three
+one display at 60 Hz. Weft is tag v0.10.0 (ffbb968). Five rounds; each round runs the three
 frameworks in a different order, with a 5 s pause between runs. Other programs
 ran on the machine at the same time (load 15 at the start, 7 at the end); the
 rotation spreads them over all three. Each cell is the median of the five.
@@ -96,8 +96,8 @@ the worst frame.
 
 ## An earlier build at 240 Hz
 
-The same benchmark with Weft c7bd173, from before the widgets and version
-0.10, on a 240 Hz display, same machine and day.
+The same benchmark with Weft c7bd173, from before the widgets and tag
+v0.10.0, on a 240 Hz display, same machine and day.
 The two runs are not comparable frame by frame: at 60 Hz every frame carries
 a tick of the quote stream and four times the idle time between frames.
 Raw reports: [`bench/results/2026-12-02-1403/`](bench/results/2026-12-02-1403/).
@@ -192,7 +192,7 @@ The worst Weft frame in 10,800 measured frames is 1.72 ms, a tenth of a
 
 ## Size
 
-`bench/size.sh`, with Weft at version 0.10 and the same two `gpui_perf`
+`bench/size.sh`, with Weft at tag v0.10.0 and the same two `gpui_perf`
 binaries as above. The line counts include tests:
 
 | Binary | As built | Stripped | Crates linked (macOS) | Framework lines |

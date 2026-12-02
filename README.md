@@ -63,12 +63,12 @@ dependencies. The full guide is in [docs/GUIDE.md](docs/GUIDE.md).
 - **Images**: system decoders, `object-fit` fill, contain and cover, rounded
   corners, and PNG encode and decode.
 - **Icons and canvas**: 20 built-in SVG icons tinted like text, your own SVG
-  icons, and a canvas for lines, polygons and arcs.
+  icons (shapes without `transform`), and a canvas for lines, polygons and arcs.
 - **Widgets**: button, primary button, text field, checkbox, switch, slider,
   select, dialog, tooltip and scroll area, drawn from a `Theme` with light and
   dark values.
-- **App**: a menu bar with Quit, `on_main` for updates from other threads,
-  timers with `Ui::wake_at`, and `dark_appearance`.
+- **App**: a menu bar with App, Edit and Window menus, `on_main` for updates
+  from other threads, timers with `Ui::wake_at`, and `dark_appearance`.
 - **VoiceOver** reads the page and presses, adjusts and edits its controls.
   Selecting text with VoiceOver is not there yet. Tested headless; not yet
   tried by hand with VoiceOver.
@@ -85,7 +85,7 @@ dependencies. The full guide is in [docs/GUIDE.md](docs/GUIDE.md).
 ## Speed
 
 On the owner's Mac (Apple silicon), 2 December 2026, a 60 Hz display, the
-benchmark showcase of version 0.10 takes 0.07–0.87 ms of main-thread CPU per
+benchmark showcase (tag v0.10.0) takes 0.07–0.87 ms of main-thread CPU per
 frame (median, by scene). GPUI Fast takes 0.33–2.47 ms and GPUI 1.87–6.97 ms.
 Frames a second are the same in seven of nine scenes; in WorkspaceQuotes Weft
 drew 52 against 59–60, most likely because of the benchmark's own timer. The showcase
@@ -131,6 +131,7 @@ weft-widgets = { git = "https://github.com/og-orca/weft" }
 - [docs/GUIDE.md](docs/GUIDE.md): a first app, and each feature with an example.
 - [docs/DESIGN.md](docs/DESIGN.md): how the framework works and why.
 - [BENCHMARKS.md](BENCHMARKS.md): the measurements and how they were made.
+- [docs/COMPARISON.md](docs/COMPARISON.md): the features of Weft and GPUI, side by side.
 - [ROADMAP.md](ROADMAP.md): what is done and what comes next.
 - [THIRD-PARTY.md](THIRD-PARTY.md): the crates the library depends on, with licences.
 
