@@ -15,7 +15,7 @@ use crate::edit::{self, Clipboard, EditCommand, Motion, TextEdit};
 use crate::el::{El, Handler, text};
 use crate::geom::{Point, Rect, Size};
 use crate::layout::{ensure_lines, ensure_run};
-use crate::scene::{Instance, intersect, quad};
+use crate::scene::{Instance, Placement, intersect, quad};
 use crate::text::{LineSpan, ShapedRun};
 use crate::tree::{NONE, NodeId, TextNode, Ui};
 
@@ -626,11 +626,11 @@ impl Ui {
             Some(p) => {
                 let run = self.shapes.shape(&mut *self.text, t.font, t.style.size, &p, self.frame);
                 let lines = [LineSpan::whole(&run)];
-                self.push_glyphs(&run, &lines, &t.style, at, alpha * 0.5, clip, out);
+                self.push_glyphs(&run, &lines, &t.style, at, Placement::plain(), alpha * 0.5, clip, out);
             }
             None => {
                 let run = t.run.clone().expect("shaped");
-                self.push_glyphs(&run, &t.lines, &t.style, at, alpha, clip, out);
+                self.push_glyphs(&run, &t.lines, &t.style, at, Placement::plain(), alpha, clip, out);
             }
         }
         if let Some(marked) = edit.marked.clone() {

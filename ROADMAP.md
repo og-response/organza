@@ -12,7 +12,7 @@ acceptance check and a look at the running app. Speed claims are measured.
 ## Done
 
 - Retained tree, Taffy layout, layers (root, scroll, cached), patch in place
-- Text: shaping cache, wrapping, glyph atlas, line limits with an ellipsis (`line_clamp`, `truncate`)
+- Text: shaping cache, wrapping, glyph atlas, line limits with an ellipsis (`line_clamp`, `truncate`), alignment, italic, underline and line-through
 - Input: hover, click, scroll, keys (non-Latin layouts too)
 - Canvas: strokes, polygons, arcs
 - Shadows (Gaussian, spread), linear gradients, eased transitions

@@ -184,9 +184,10 @@ scroll the content.
 
 ## Text
 
-`text(s)` is a leaf. Its style sets the size, weight, colour, line height and
-wrapping. Weights are `FONT_MEDIUM`, `FONT_SEMIBOLD` and `FONT_BOLD`, or any
-`u16`.
+`text(s)` is a leaf. Its style sets the size, weight, colour, line height,
+alignment, italic, rules and wrapping. Weights are `FONT_MEDIUM`, `FONT_SEMIBOLD`
+and `FONT_BOLD`, or any `u16`. On macOS a named family uses the face nearest to
+the weight.
 
 ```rust
 use weft::{FONT_BOLD, Ui, div, rgb, text};
@@ -202,7 +203,10 @@ fn samples(ui: &mut Ui) {
         .child(text("A long line that wraps onto as many lines as the box needs.").w(240.).line_height(20.))
         .child(text("One line, cut at the edge").whitespace_nowrap().w(160.).overflow_hidden())
         .child(text("Two lines at most, then an ellipsis when text is left out").w(160.).line_clamp(2))
-        .child(text("One line, ending in an ellipsis").truncate().w(160.));
+        .child(text("One line, ending in an ellipsis").truncate().w(160.))
+        .child(text("Centred in its box").text_center().w(240.))
+        .child(text("Right, in italic").text_right().italic().w(240.))
+        .child(text("Underlined and struck through").underline().line_through());
     ui.append(ui.root(), column);
 }
 ```
@@ -211,6 +215,14 @@ fn samples(ui: &mut Ui) {
 ends in `…`. `truncate()` is `line_clamp(1)`. The limit is a text style, so the texts
 under an element inherit it, as they inherit `whitespace_nowrap`, and a nearer
 setting wins. A text input ignores it. `line_clamp(0)` takes the limit away.
+
+`text_left()`, `text_center()` and `text_right()` place each line in the text's
+box: a centred or right-aligned line moves inside the box, and the box keeps its
+size. `italic()` uses the italic face of the font. A family with no italic face
+is drawn upright. `underline()` and `line_through()` put a rule under or through
+each line, in the text's colour. These are text styles too: the texts under an
+element inherit them, and a nearer alignment wins. A text input ignores the
+alignment and the rules, and takes the italic.
 
 The shaping of a string is cached. Glyphs live in an atlas that grows as it
 fills, and starts over when it is full at its largest size. A text change on a

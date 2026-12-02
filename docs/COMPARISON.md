@@ -30,9 +30,9 @@ GPUI has more features than Weft. Weft is a smaller framework for one platform.
 | Ellipsis | yes: at the end | yes: end, start and middle | W: `weft/src/el.rs:846`, `weft/src/text.rs:302`. G: `gpui/src/styled.rs:89`, `:97`, `:105`, `gpui/src/style.rs:407` |
 | Line clamp | yes | yes | W: `weft/src/el.rs:841`. G: `gpui/src/styled.rs:145`, `gpui/src/style.rs:482` |
 | Rich text: several styles in one paragraph | no: one style for each text node | yes | W: `weft/src/text.rs:146`. G: `gpui/src/elements/text.rs:502`, `gpui/src/text_system.rs:1076` |
-| Underline and strikethrough | no on text. The only underline is the one for IME marked text | yes | W: `weft/src/text_input.rs:594`. G: `gpui/src/styled.rs:608`, `:619`, `:655` |
-| Italic | no: `FontSpec` has the field, but `El` has no setter and the macOS backend does not read it | yes | W: `weft/src/text.rs:31`, `weft/src/el.rs:130`. G: `gpui/src/styled.rs:594` |
-| Text alignment | not found in the sources | yes | G: `gpui/src/styled.rs:117` |
+| Underline and strikethrough | yes: one rule per line. The IME marked underline is separate | yes | W: `weft/src/el.rs:851`, `:856`, `weft/src/scene.rs:792`. G: `gpui/src/styled.rs:608`, `:619`, `:655` |
+| Italic | yes: macOS uses the italic face of the system font and of a named family; a family with none is upright | yes | W: `weft/src/el.rs:846`, `weft-macos/src/coretext.rs:64`. G: `gpui/src/styled.rs:594` |
+| Text alignment | yes: left, centre and right per text | yes | W: `weft/src/el.rs:861`, `:865`, `weft/src/text.rs:228`. G: `gpui/src/styled.rs:117` |
 | Colour emoji | yes | yes | W: `weft-macos/src/atlas.rs:39`. G: `gpui_apple/src/text_system.rs:424`, `:476` |
 | Selecting plain text (not in an input) | not found in the sources | not found in the sources: only clickable ranges | G: `gpui/src/elements/text.rs:830` |
 | Right-to-left text | partly: the platform shapes it. No bidi reordering or wrapping found | partly: Fast wraps in reading order | W: `weft/src/text.rs:50`. G: `gpui/src/fast/bidi_wrap.rs:1` |
@@ -201,7 +201,7 @@ Each point is in the tables above.
 - More platforms: Windows, Linux, web and iOS. Weft has macOS only.
 - More than one window.
 - Grid layout and horizontal scrolling.
-- Rich text, text decoration, italic, text alignment, and an ellipsis at the start or in the middle.
+- Rich text, and an ellipsis at the start or in the middle.
 - Key bindings, named actions and a keymap.
 - Drag and drop with a payload, and files dragged in from outside.
 - Clipboard items other than text.

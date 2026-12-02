@@ -4,10 +4,10 @@ use std::ptr::NonNull;
 
 use objc2::rc::Retained;
 use objc2_app_kit::NSFont;
-use objc2_core_foundation::{CFDictionary, CFRange, CFRetained, CFString, CFType, CGFloat, CGPoint, CGRect, CGSize};
+use objc2_core_foundation::{CFArray, CFDictionary, CFNumber, CFRange, CFRetained, CFString, CFType, CGFloat, CGPoint, CGRect, CGSize};
 use objc2_core_graphics::CGContext;
 use objc2_foundation::NSString;
-use objc2_core_text::{CTFont, CTFontOrientation, CTFontSymbolicTraits, CTLine, CTRun, kCTFontAttributeName};
+use objc2_core_text::{CTFont, CTFontDescriptor, CTFontOrientation, CTFontSymbolicTraits, CTLine, CTRun, kCTFontAttributeName, kCTFontFamilyNameAttribute, kCTFontSymbolicTrait, kCTFontTraitsAttribute, kCTFontWeightTrait, kCTFontWidthTrait};
 use rustc_hash::FxHashMap;
 use weft::text::{AtlasGlyph, FontId, FontMetrics, FontSpec, GlyphKey, ShapedGlyph, ShapedRun, SUBPIXEL_VARIANTS, TextBackend};
 
@@ -16,8 +16,8 @@ use crate::bitmap::{Format, with_context};
 use crate::renderer::Renderer;
 
 enum Face {
-    System { weight: CGFloat, tabular: bool },
-    Named { name: CFRetained<CFString> },
+    System { weight: CGFloat, tabular: bool, italic: bool },
+    Named { name: CFRetained<CFString>, weight: u16, italic: bool },
     /// A fallback font CoreText picked for characters the face lacks.
     Concrete { font: CFRetained<CTFont> },
 }
@@ -46,18 +46,68 @@ pub struct CoreText {
 /// The atlas has no room for the glyph now. It is not remembered, so a later frame tries again.
 struct NoRoom;
 
-fn ns_weight(weight: u16) -> CGFloat {
-    match weight {
-        0..=150 => -0.8,
-        151..=250 => -0.6,
-        251..=350 => -0.4,
-        351..=450 => 0.0,
-        451..=550 => 0.23,
-        551..=650 => 0.3,
-        651..=750 => 0.4,
-        751..=850 => 0.56,
-        _ => 0.62,
+/// The weights of CSS and the weights CoreText has for them.
+const WEIGHTS: [(u16, CGFloat); 9] = [(100, -0.8), (200, -0.6), (300, -0.4), (400, 0.), (500, 0.23), (600, 0.3), (700, 0.4), (800, 0.56), (900, 0.62)];
+
+/// The CoreText weight of the hundred nearest to a CSS weight.
+fn ns_weight(css: u16) -> CGFloat {
+    let hundred = (css.min(900) + 49) / 100;
+    WEIGHTS[hundred.max(1) as usize - 1].1
+}
+
+/// The CSS weight nearest to a CoreText weight.
+fn css_weight(ns: CGFloat) -> u16 {
+    WEIGHTS.iter().min_by(|a, b| (a.1 - ns).abs().total_cmp(&(b.1 - ns).abs())).map_or(400, |w| w.0)
+}
+
+/// The italic face of `font`, or `font` itself when its family has none.
+fn italic_or_upright(font: CFRetained<CTFont>, italic: bool, size: CGFloat) -> CFRetained<CTFont> {
+    if !italic {
+        return font;
     }
+    let traits = CTFontSymbolicTraits::TraitItalic;
+    let italic_face = unsafe { font.copy_with_symbolic_traits(size, std::ptr::null(), traits, traits) };
+    italic_face.unwrap_or(font)
+}
+
+/// The face of the named family nearest to `weight` on the CSS scale. A name
+/// that is no family (a face name, for one) is that face.
+fn named_face(name: &CFString, weight: u16, size: CGFloat) -> CFRetained<CTFont> {
+    match family_face(name, weight, size) {
+        Some(face) => face,
+        None => unsafe { CTFont::with_name(name, size, std::ptr::null()) },
+    }
+}
+
+/// The upright, normal-width face of the family `name` nearest to `weight`.
+/// Between two faces at the same distance, the lighter one up to 500 and the
+/// bolder one above it. `None` when the family has no such face, or the
+/// name is not the family's own.
+fn family_face(name: &CFString, weight: u16, size: CGFloat) -> Option<CFRetained<CTFont>> {
+    let attributes = CFDictionary::<CFString, CFType>::from_slices(&[unsafe { kCTFontFamilyNameAttribute }], &[name as &CFType]);
+    let query = unsafe { CTFontDescriptor::with_attributes(attributes.as_opaque()) };
+    let faces: CFRetained<CFArray<CTFontDescriptor>> = unsafe { CFRetained::cast_unchecked(query.matching_font_descriptors(None)?) };
+    let tie = |css: u16| if weight <= 500 { css } else { u16::MAX - css };
+    let (_, descriptor) = (0..faces.len())
+        .filter_map(|i| faces.get(i))
+        .filter_map(|face| Some((css_weight_of(&face)?, face)))
+        .min_by_key(|(css, _)| (css.abs_diff(weight), tie(*css)))?;
+    let font = unsafe { CTFont::with_font_descriptor(&descriptor, size, std::ptr::null()) };
+    (unsafe { font.family_name() }.to_string() == name.to_string()).then_some(font)
+}
+
+/// The face's weight on the CSS scale, or `None` for a face that is italic
+/// or not of normal width. The italic face is made from the upright one.
+fn css_weight_of(face: &CTFontDescriptor) -> Option<u16> {
+    let attribute = unsafe { face.attribute(kCTFontTraitsAttribute) }?;
+    let traits: CFRetained<CFDictionary<CFString, CFType>> = unsafe { CFRetained::cast_unchecked(attribute) };
+    let number = |key: &CFString| -> Option<f64> { traits.get(key)?.downcast::<CFNumber>().ok()?.as_cgfloat() };
+    let symbolic = number(unsafe { kCTFontSymbolicTrait })? as u32;
+    let width = number(unsafe { kCTFontWidthTrait })?;
+    if symbolic & CTFontSymbolicTraits::TraitItalic.0 != 0 || width.abs() > 0.05 {
+        return None;
+    }
+    Some(css_weight(number(unsafe { kCTFontWeightTrait })?))
 }
 
 impl CoreText {
@@ -84,16 +134,20 @@ impl CoreText {
         }
         let size_cg = size as CGFloat;
         let ct = match &self.faces[font.0 as usize] {
-            Face::System { weight, tabular } => {
+            Face::System { weight, tabular, italic } => {
                 let ns: Retained<NSFont> = if *tabular {
                     NSFont::monospacedDigitSystemFontOfSize_weight(size_cg, *weight)
                 } else {
                     NSFont::systemFontOfSize_weight(size_cg, *weight)
                 };
                 // SAFETY: NSFont is toll-free bridged with CTFont.
-                unsafe { CFRetained::retain(NonNull::from(&*ns).cast::<CTFont>()) }
+                let upright = unsafe { CFRetained::retain(NonNull::from(&*ns).cast::<CTFont>()) };
+                italic_or_upright(upright, *italic, size_cg)
             }
-            Face::Named { name } => unsafe { CTFont::with_name(name, size_cg, std::ptr::null()) },
+            Face::Named { name, weight, italic } => {
+                let upright = named_face(name, *weight, size_cg);
+                italic_or_upright(upright, *italic, size_cg)
+            }
             Face::Concrete { font } => unsafe { font.copy_with_attributes(size_cg, std::ptr::null(), None) },
         };
         if self.sized.len() == MAX_SIZED {
@@ -244,8 +298,8 @@ impl TextBackend for CoreText {
         }
         let id = FontId(self.faces.len() as u32);
         let face = match &spec.family {
-            None => Face::System { weight: ns_weight(spec.weight), tabular: spec.tabular },
-            Some(name) => Face::Named { name: CFString::from_str(name) },
+            None => Face::System { weight: ns_weight(spec.weight), tabular: spec.tabular, italic: spec.italic },
+            Some(name) => Face::Named { name: CFString::from_str(name), weight: spec.weight, italic: spec.italic },
         };
         self.faces.push(face);
         self.by_spec.insert(spec.clone(), id);
@@ -682,4 +736,102 @@ mod tests {
         assert_eq!(t.glyph(key), Some(letter), "the mask atlas did not start over, so the letter keeps its place");
         assert!(!renderer.colour.borrow_mut().start_over_if_full(), "the colour atlas started over");
     }
+
+    fn postscript(t: &mut CoreText, spec: FontSpec) -> String {
+        let id = t.font(&spec);
+        unsafe { t.ctfont(id, SIZE).post_script_name() }.to_string()
+    }
+
+    fn named(family: &str, weight: u16, italic: bool) -> FontSpec {
+        FontSpec { family: Some(family.into()), weight, italic, ..FontSpec::default() }
+    }
+
+    #[test]
+    fn italic_is_the_italic_face_of_the_system_font_at_every_weight() {
+        let renderer = Renderer::new().unwrap();
+        let mut t = CoreText::new(&renderer);
+        for weight in [400, 700] {
+            let upright = postscript(&mut t, FontSpec { weight, ..FontSpec::default() });
+            let italic = postscript(&mut t, FontSpec { weight, italic: true, ..FontSpec::default() });
+            assert!(italic.contains("Italic"), "weight {weight}: {italic}");
+            assert_ne!(upright, italic);
+        }
+    }
+
+    #[test]
+    fn italic_figures_of_the_system_font_keep_their_tabular_width() {
+        let renderer = Renderer::new().unwrap();
+        let mut t = CoreText::new(&renderer);
+        let spec = FontSpec { italic: true, tabular: true, ..FontSpec::default() };
+        assert!(postscript(&mut t, spec.clone()).contains("Italic"));
+        let face = t.font(&spec);
+        assert_eq!(t.shape(face, SIZE, "111").width, t.shape(face, SIZE, "888").width);
+    }
+
+    #[test]
+    fn a_named_family_without_an_italic_face_is_drawn_upright() {
+        let renderer = Renderer::new().unwrap();
+        let mut t = CoreText::new(&renderer);
+        let upright = postscript(&mut t, named("Zapfino", 400, false));
+        assert_eq!(postscript(&mut t, named("Zapfino", 400, true)), upright);
+    }
+
+    #[test]
+    fn a_named_family_uses_its_italic_face() {
+        let renderer = Renderer::new().unwrap();
+        let mut t = CoreText::new(&renderer);
+        assert_eq!(postscript(&mut t, named("Menlo", 400, true)), "Menlo-Italic");
+        assert_eq!(postscript(&mut t, named("Menlo", 700, true)), "Menlo-BoldItalic");
+    }
+
+    #[test]
+    fn a_named_family_uses_the_face_nearest_to_its_weight() {
+        let renderer = Renderer::new().unwrap();
+        let mut t = CoreText::new(&renderer);
+        assert_eq!(postscript(&mut t, named("Menlo", 400, false)), "Menlo-Regular");
+        assert_eq!(postscript(&mut t, named("Menlo", 700, false)), "Menlo-Bold");
+        assert_eq!(postscript(&mut t, named("Menlo", 650, false)), "Menlo-Bold");
+        assert_eq!(postscript(&mut t, named("Menlo", 300, false)), "Menlo-Regular");
+    }
+
+    #[test]
+    fn a_face_name_is_that_face_at_regular_weight() {
+        let renderer = Renderer::new().unwrap();
+        let mut t = CoreText::new(&renderer);
+        assert_eq!(postscript(&mut t, named("Menlo-Bold", 400, false)), "Menlo-Bold");
+        assert_eq!(postscript(&mut t, named("Menlo-Bold", 700, false)), "Menlo-Bold");
+    }
+
+    #[test]
+    fn a_weight_between_two_faces_takes_the_one_on_the_css_scale_that_is_nearer() {
+        let renderer = Renderer::new().unwrap();
+        let mut t = CoreText::new(&renderer);
+        assert_eq!(postscript(&mut t, named("Menlo", 500, false)), "Menlo-Regular");
+        assert_eq!(postscript(&mut t, named("Menlo", 600, false)), "Menlo-Bold");
+    }
+
+    #[test]
+    fn a_weight_halfway_between_two_faces_takes_the_lighter_up_to_500_and_the_bolder_above() {
+        let renderer = Renderer::new().unwrap();
+        let mut t = CoreText::new(&renderer);
+        assert_eq!(postscript(&mut t, named("Helvetica Neue", 450, false)), "HelveticaNeue");
+        assert_eq!(postscript(&mut t, named("Menlo", 550, false)), "Menlo-Bold");
+    }
+
+    #[test]
+    fn a_family_with_a_medium_face_gives_it_at_500() {
+        let renderer = Renderer::new().unwrap();
+        let mut t = CoreText::new(&renderer);
+        assert_eq!(postscript(&mut t, named("Helvetica Neue", 300, false)), "HelveticaNeue-Light");
+        assert_eq!(postscript(&mut t, named("Helvetica Neue", 500, false)), "HelveticaNeue-Medium");
+        assert_eq!(postscript(&mut t, named("Helvetica Neue", 700, false)), "HelveticaNeue-Bold");
+    }
+
+    #[test]
+    fn a_family_with_one_weight_keeps_it_at_any_weight() {
+        let renderer = Renderer::new().unwrap();
+        let mut t = CoreText::new(&renderer);
+        assert_eq!(postscript(&mut t, named("Zapfino", 700, false)), postscript(&mut t, named("Zapfino", 400, false)));
+    }
+
 }

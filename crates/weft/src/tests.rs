@@ -276,6 +276,20 @@ fn random_el(rng: &mut Rng, depth: u32) -> El {
         if rng.below(2) == 0 {
             t = t.overflow_hidden().shadow(Color::BLACK.opacity(0.3), point(1., 1.), 3., 0.);
         }
+        t = match rng.below(4) {
+            0 => t.text_center(),
+            1 => t.text_right(),
+            _ => t,
+        };
+        if rng.below(3) == 0 {
+            t = t.underline();
+        }
+        if rng.below(3) == 0 {
+            t = t.line_through();
+        }
+        if rng.below(3) == 0 {
+            t = t.italic();
+        }
         el = el.child(t);
     }
     el
@@ -1768,7 +1782,7 @@ fn a_glyph_above_the_baseline_is_drawn_higher_on_whole_device_pixels() {
         run.glyphs[1].y = y;
         let lines = [LineSpan::whole(&run)];
         let mut out = Vec::new();
-        ui.push_glyphs(&run, &lines, &TextStyle::default(), Point::default(), 1., crate::scene::NO_CLIP, &mut out);
+        ui.push_glyphs(&run, &lines, &TextStyle::default(), Point::default(), crate::scene::Placement::plain(), 1., crate::scene::NO_CLIP, &mut out);
         (out[0].rect[1], out[1].rect[1])
     };
     let (base, raised) = tops(&mut ui, 3.);

@@ -141,7 +141,19 @@ pub enum LineHeight {
     Px(f32),
 }
 
-/// How text is set: its font, size, line height, colour and wrapping.
+/// Where each line of a text sits in its box, from the box's left edge.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TextAlign {
+    /// The line starts at the box's left edge.
+    #[default]
+    Left,
+    /// The line is centred in the box.
+    Center,
+    /// The line ends at the box's right edge.
+    Right,
+}
+
+/// How text is set: its font, size, line height, colour, alignment, decorations and wrapping.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TextStyle {
     /// The font.
@@ -156,6 +168,12 @@ pub struct TextStyle {
     pub wrap: bool,
     /// The most lines the text takes. Text left out ends the last line in "…". 0 is no limit.
     pub max_lines: u32,
+    /// Where each line sits in the box.
+    pub align: TextAlign,
+    /// Whether each line has a rule under it.
+    pub underline: bool,
+    /// Whether each line has a rule through its middle.
+    pub line_through: bool,
 }
 
 impl Default for TextStyle {
@@ -167,6 +185,9 @@ impl Default for TextStyle {
             color: Color::BLACK,
             wrap: true,
             max_lines: 0,
+            align: TextAlign::Left,
+            underline: false,
+            line_through: false,
         }
     }
 }
@@ -199,6 +220,20 @@ impl LineSpan {
     /// The one line that holds all of `run`, unshifted.
     pub(crate) fn whole(run: &ShapedRun) -> LineSpan {
         LineSpan { start: 0, end: run.glyphs.len() as u32, x0: 0., width: run.width }
+    }
+}
+
+/// How far a line of `line_width` moves right inside a box of `box_width`.
+/// A line wider than the box is not moved.
+pub(crate) fn line_shift(align: TextAlign, box_width: f32, line_width: f32) -> f32 {
+    let free = box_width - line_width;
+    if free <= 0. {
+        return 0.;
+    }
+    match align {
+        TextAlign::Left => 0.,
+        TextAlign::Center => free / 2.,
+        TextAlign::Right => free,
     }
 }
 
@@ -498,7 +533,7 @@ pub struct FakeText {
 
 impl TextBackend for FakeText {
     fn font(&mut self, spec: &FontSpec) -> FontId {
-        FontId(spec.weight as u32)
+        FontId(spec.weight as u32 | (spec.italic as u32) << 16)
     }
 
     fn shape(&mut self, font: FontId, size: f32, text: &str) -> ShapedRun {

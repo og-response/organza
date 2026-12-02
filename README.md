@@ -48,8 +48,9 @@ dependencies. The full guide is in [docs/GUIDE.md](docs/GUIDE.md).
 - **Layout**: flexbox and block layout through Taffy, sizes, padding, gaps,
   borders and clipping (`overflow_hidden`, `overflow_y_scroll`).
 - **Text**: shaping and wrapping with a shaping cache, a glyph atlas that grows,
-  colour emoji, sizes, weights, line heights, tabular numbers and line limits
-  with an ellipsis (`line_clamp`, `truncate`).
+  colour emoji, sizes, weights, italic, line heights, alignment, underline and
+  strikethrough, tabular numbers and line limits with an ellipsis (`line_clamp`,
+  `truncate`).
 - **Text input**: single and multi-line editing, selection, word and line
   motions, a caret, placeholders, the system clipboard, and IME composition.
 - **Paint**: colours, borders, rounded corners, shadows, linear gradients,

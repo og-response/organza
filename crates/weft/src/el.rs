@@ -12,7 +12,7 @@ use crate::image::{Fit, ImageFill, ImageId};
 use crate::focus::Key;
 use crate::input::{Cursor, DragEvent};
 use crate::scroll_metrics::ScrollMetrics;
-use crate::text::{LineHeight, TextStyle};
+use crate::text::{LineHeight, TextAlign, TextStyle};
 use crate::text_input::InputSpec;
 use crate::tree::{Gradient, LayerKind, NodeId, Paint, Ring, Shadow, Ui};
 
@@ -135,8 +135,12 @@ pub(crate) struct TextRefine {
     pub line_height: Option<LineHeight>,
     pub family: Option<Rc<str>>,
     pub tabular: Option<bool>,
+    pub italic: Option<bool>,
     pub wrap: Option<bool>,
     pub max_lines: Option<u32>,
+    pub align: Option<TextAlign>,
+    pub underline: Option<bool>,
+    pub line_through: Option<bool>,
 }
 
 impl TextRefine {
@@ -160,11 +164,23 @@ impl TextRefine {
         if let Some(v) = self.tabular {
             s.font.tabular = v;
         }
+        if let Some(v) = self.italic {
+            s.font.italic = v;
+        }
         if let Some(v) = self.wrap {
             s.wrap = v;
         }
         if let Some(v) = self.max_lines {
             s.max_lines = v;
+        }
+        if let Some(v) = self.align {
+            s.align = v;
+        }
+        if let Some(v) = self.underline {
+            s.underline = v;
+        }
+        if let Some(v) = self.line_through {
+            s.line_through = v;
         }
         s
     }
@@ -824,6 +840,37 @@ impl El {
     /// Makes every digit take the same width, so columns of numbers line up.
     pub fn tabular_numbers(mut self) -> Self {
         self.refine().tabular = Some(true);
+        self
+    }
+    /// Sets the italic face of the font. A family with no italic face is drawn upright.
+    pub fn italic(mut self) -> Self {
+        self.refine().italic = Some(true);
+        self
+    }
+    /// Puts a rule under each line of the text, in the text's colour.
+    pub fn underline(mut self) -> Self {
+        self.refine().underline = Some(true);
+        self
+    }
+    /// Puts a rule through the middle of each line of the text, in the text's colour.
+    pub fn line_through(mut self) -> Self {
+        self.refine().line_through = Some(true);
+        self
+    }
+    /// Sets each line of the text at the left of its box. This is the default.
+    pub fn text_left(self) -> Self {
+        self.text_align(TextAlign::Left)
+    }
+    /// Centres each line of the text in its box.
+    pub fn text_center(self) -> Self {
+        self.text_align(TextAlign::Center)
+    }
+    /// Sets each line of the text at the right of its box.
+    pub fn text_right(self) -> Self {
+        self.text_align(TextAlign::Right)
+    }
+    fn text_align(mut self, align: TextAlign) -> Self {
+        self.refine().align = Some(align);
         self
     }
     /// Sets the distance between lines in logical pixels. Without it, a line is 1.618 times the font size.

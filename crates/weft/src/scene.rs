@@ -6,12 +6,35 @@ use crate::color::Color;
 use crate::geom::{Corners, Edges, Point, Rect};
 use crate::image::{Fit, ImageFill, ImageId, fit};
 use crate::layout::{ellipsis_run, ensure_lines, ensure_run};
-use crate::text::{GlyphKey, LineSpan, ShapedRun, SUBPIXEL_VARIANTS, TextStyle, usable_size};
+use crate::text::{GlyphKey, LineSpan, ShapedRun, SUBPIXEL_VARIANTS, TextAlign, TextStyle, line_shift, usable_size};
 use crate::tree::{Gradient, LayerKind, NONE, Paint, Ring, Shadow, Transform, Ui};
 
 /// How long the text atlas waits before it starts over again, after a start
 /// over that did not make room for everything.
 const ATLAS_HOLD: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// Where the lines of a text sit in their box, and whether they get rules.
+/// Text inputs use [`Placement::plain`]: their lines start at the left and have no rules.
+#[derive(Clone, Copy)]
+pub(crate) struct Placement {
+    pub align: TextAlign,
+    /// The width of the box the lines sit in, in logical pixels.
+    pub width: f32,
+    /// Whether the style's underline and line-through apply.
+    pub rules: bool,
+}
+
+impl Placement {
+    /// The placement of a text node's lines: its alignment in its content box.
+    pub(crate) fn of(style: &TextStyle, width: f32) -> Self {
+        Placement { align: style.align, width, rules: true }
+    }
+
+    /// Lines at the box's left, with no rules.
+    pub(crate) fn plain() -> Self {
+        Placement { align: TextAlign::Left, width: 0., rules: false }
+    }
+}
 
 /// A rounded rectangle with a fill and a border.
 pub const KIND_QUAD: u32 = 0;
@@ -525,18 +548,19 @@ impl Ui {
         let wrap_width = if t.style.wrap || t.style.max_lines > 0 { content_w } else { f32::INFINITY };
         ensure_lines(&mut t, wrap_width, ellipsis.as_ref());
         let run = t.run.clone().expect("shaped");
-        self.push_glyphs(&run, &t.lines, &t.style, content, alpha, clip, out);
+        self.push_glyphs(&run, &t.lines, &t.style, content, Placement::of(&t.style, content_w), alpha, clip, out);
         if let (Some(cut), Some(last)) = (t.cut.clone(), t.lines.last().copied()) {
-            // The ellipsis ends the last line: its width includes the ellipsis, so it starts that much before the end.
+            // The ellipsis ends the last line, so it moves with that line. Its width includes the ellipsis, so it starts that much before the end.
             let top = content.y + (t.lines.len() - 1) as f32 * t.style.line_height_px();
-            let at = Point { x: content.x + last.width - cut.width, y: top };
-            self.push_glyphs(&cut, &[LineSpan::whole(&cut)], &t.style, at, alpha, clip, out);
+            let x = content.x + line_shift(t.style.align, content_w, last.width) + last.width - cut.width;
+            self.push_glyphs(&cut, &[LineSpan::whole(&cut)], &t.style, Point { x, y: top }, Placement::plain(), alpha, clip, out);
         }
         self.nodes[n as usize].text = Some(t);
     }
 
     /// One glyph instance per glyph of `lines`, the first line at `at`, each
-    /// line `style.line_height_px()` below the last.
+    /// line `style.line_height_px()` below the last. Each line starts where
+    /// `placement` puts it, and has its rules around its glyphs.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn push_glyphs(
         &mut self,
@@ -544,6 +568,7 @@ impl Ui {
         lines: &[LineSpan],
         style: &TextStyle,
         at: Point,
+        placement: Placement,
         alpha: f32,
         clip: [f32; 4],
         out: &mut Vec<Instance>,
@@ -553,13 +578,22 @@ impl Ui {
         let metrics = run.metrics;
         let color = style.color.opacity(alpha).pack_premul();
         let emoji_color = Color::WHITE.opacity(style.color.a * alpha).pack_premul();
-        let (size_bits, scale_bits) = (usable_size(style.size).unwrap_or(0.).to_bits(), s.to_bits());
+        let size = usable_size(style.size).unwrap_or(0.);
+        let (size_bits, scale_bits) = (size.to_bits(), s.to_bits());
+        let size_dev = size * s;
+        let thickness = (size_dev / 16.).round().max(1.);
+        let rules = placement.rules;
         for (k, line) in lines.iter().enumerate() {
             let top = at.y + k as f32 * line_height;
             let baseline = top + (line_height - (metrics.ascent + metrics.descent)) * 0.5 + metrics.ascent;
             let baseline_dev = (baseline * s).round();
+            let line_x = at.x + line_shift(placement.align, placement.width, line.width);
+            let rule = |top_dev: f32| Rect::new(line_x, top_dev / s, line.width, thickness / s);
+            if rules && style.underline && line.width > 0. {
+                push_rule(out, rule(baseline_dev + (size_dev / 10.).round().max(1.)), style.color.opacity(alpha), clip);
+            }
             for g in &run.glyphs[line.start as usize..line.end as usize] {
-                let x_dev = (at.x + g.x - line.x0) * s;
+                let x_dev = (line_x + g.x - line.x0) * s;
                 let ix = x_dev.floor();
                 let subpixel = (((x_dev - ix) * SUBPIXEL_VARIANTS) as u8).min(SUBPIXEL_VARIANTS as u8 - 1);
                 let key = GlyphKey { font: g.font, glyph: g.id, size_bits, scale_bits, subpixel };
@@ -584,6 +618,9 @@ impl Ui {
                     border: 0.,
                     kind,
                 });
+            }
+            if rules && style.line_through && line.width > 0. {
+                push_rule(out, rule(baseline_dev - (0.27 * size_dev).round() - (thickness / 2.).floor()), style.color.opacity(alpha), clip);
             }
         }
     }
@@ -746,6 +783,11 @@ fn push_ring(out: &mut Vec<Instance>, rect: Rect, radii: [f32; 4], clip: [f32; 4
     let outer = Rect::new(rect.x - d, rect.y - d, rect.w + 2. * d, rect.h + 2. * d);
     let outer_radii = radii.map(|r| if r > 0. { r + d } else { 0. });
     out.push(quad(outer, outer_radii, clip, Color::TRANSPARENT, ring.color.opacity(alpha), ring.width));
+}
+
+/// A rule of a text line, as a rectangle in logical pixels.
+fn push_rule(out: &mut Vec<Instance>, rule: Rect, color: Color, clip: [f32; 4]) {
+    out.push(quad(rule, [0.; 4], clip, color, Color::TRANSPARENT, 0.));
 }
 
 /// A rectangle or rounded quad with a fill and a border colour.
