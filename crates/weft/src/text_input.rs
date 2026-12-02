@@ -23,6 +23,8 @@ use crate::tree::{NONE, NodeId, TextNode, Ui};
 const BLINK: Duration = Duration::from_millis(500);
 /// The width of the caret, in logical pixels.
 const CARET_WIDTH: f32 = 1.5;
+/// How wide a selected blank line is shown, in logical pixels.
+const BLANK_ROW_WIDTH: f32 = 4.;
 /// The fill of a selection: #3b82f6 at 30 %.
 const SELECTION: u32 = 0x3b82f6;
 const SELECTION_OPACITY: f32 = 0.3;
@@ -156,7 +158,7 @@ impl CaretMap {
         (first..=last)
             .filter_map(|line| {
                 let from = if line == first { self.caret_at(range.start).1 } else { 0. };
-                let to = if line == last { self.caret_at(range.end).1 } else { self.lines[line].width };
+                let to = if line == last { self.caret_at(range.end).1 } else { self.lines[line].width.max(from + BLANK_ROW_WIDTH) };
                 (to > from).then_some((line, from, to))
             })
             .collect()
@@ -317,7 +319,7 @@ impl Ui {
         let scroll = self.input_of(host).scroll;
         let (line, x) = map.caret_at(self.input_of(host).edit.head);
         let top = bounds.y + line as f32 * map.line_height - scroll.y;
-        Some(self.caret_box(bounds.x - scroll.x + x, top, map.line_height))
+        Some(self.caret_box(bounds.x - scroll.x + self.caret_x(host, x), top, map.line_height))
     }
 
     /// Counts a press: 1 for a single press, 2 for a double and 3 for a triple
@@ -577,6 +579,12 @@ impl Ui {
         self.queue_paint(field);
     }
 
+    /// Where a caret at `x` of its line is shown. The spaces that end a
+    /// wrapped line hang past the box, and the caret stays inside it.
+    fn caret_x(&self, host: u32, x: f32) -> f32 {
+        if self.input_of(host).multiline { x.min((self.view_size(host).w - CARET_WIDTH).max(0.)) } else { x }
+    }
+
     /// `v` rounded to a device pixel.
     fn snap_to_device(&self, v: f32) -> f32 {
         (v * self.scale).round() / self.scale
@@ -645,7 +653,7 @@ impl Ui {
         if focused {
             let (line, x) = map.caret_at(edit.head);
             let shown = if caret_on { color.opacity(alpha) } else { Color::TRANSPARENT };
-            let rect = self.caret_box(at.x + x, at.y + line as f32 * lh, lh);
+            let rect = self.caret_box(at.x + self.caret_x(host, x), at.y + line as f32 * lh, lh);
             out.push(quad(rect, [0.; 4], clip, shown, Color::TRANSPARENT, 0.));
         }
         self.nodes[n as usize].text = Some(t);

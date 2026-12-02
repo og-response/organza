@@ -912,3 +912,24 @@ fn selection_rows_meet_on_device_pixels_at_a_fractional_origin() {
     }
     assert_eq!(rows[0].bottom(), rows[1].y, "the first row ends where the second starts");
 }
+
+#[test]
+fn the_caret_after_a_space_that_hangs_past_a_wrapped_line_stays_in_the_box() {
+    let (mut ui, id) = input(text_input("aaaa ").multiline().w(4. * CHAR + 2.));
+    ui.focus(id);
+    ui.prepare();
+    let (caret, bounds) = (ui.caret_rect(id).unwrap(), ui.bounds(id).unwrap());
+    assert!(caret.right() <= bounds.right(), "{caret:?} in {bounds:?}");
+    let drawn = field_layer(&ui, id).iter().rfind(|i| i.kind == KIND_QUAD).unwrap().rect;
+    assert_eq!(drawn[0], caret.x - bounds.x, "the caret is drawn where it is reported");
+}
+
+#[test]
+fn a_blank_line_inside_a_selection_shows_a_row() {
+    let (mut ui, id) = input(text_input("aa\n\nbb").multiline().w(200.));
+    ui.set_input_selection(id, 0..6);
+    ui.prepare();
+    let rows: Vec<[f32; 4]> = field_layer(&ui, id).iter().filter(|i| i.kind == KIND_QUAD).map(|i| i.rect).collect();
+    assert_eq!(rows.len(), 3, "one row per line, the blank one too");
+    assert!(rows[1][2] > 0. && rows[1][2] < CHAR, "a narrow row: {:?}", rows[1]);
+}
