@@ -48,12 +48,16 @@ pub struct ShapedRun {
     pub metrics: FontMetrics,
 }
 
-/// A glyph raster request: device pixel size and a quarter-pixel x phase.
+/// A glyph raster request: the font size in logical pixels, the device
+/// pixels per logical pixel, and a quarter-pixel x phase in device pixels.
+/// The font is drawn at its logical size, so that its shapes match the
+/// system's at every scale.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct GlyphKey {
     pub font: FontId,
     pub glyph: u16,
     pub size_bits: u32,
+    pub scale_bits: u32,
     pub subpixel: u8,
 }
 
@@ -63,6 +67,8 @@ pub struct AtlasGlyph {
     pub atlas: [u16; 4],
     pub left: i16,
     pub top: i16,
+    /// An emoji: its own colours, drawn from the colour atlas.
+    pub colored: bool,
 }
 
 /// The platform text system: shaping and glyph rasterisation.
@@ -140,6 +146,10 @@ pub fn wrap_lines(run: &ShapedRun, text: &str, max_width: f32, out: &mut Vec<Lin
     let byte_at = |i: usize| glyphs[i].cluster as usize;
     let is_space = |i: usize| byte_at(i) < bytes.len() && (bytes[byte_at(i)] == b' ' || bytes[byte_at(i)] == b'\t');
     let is_newline = |i: usize| byte_at(i) < bytes.len() && bytes[byte_at(i)] == b'\n';
+    // A line may only break before a glyph that starts a new cluster.
+    let starts_cluster = |i: usize| glyphs[i].cluster != glyphs[i - 1].cluster;
+    // The first glyph of the cluster that holds `i`, if the line has glyphs before it.
+    let cluster_start = |i: usize, start: usize| (start + 1..=i).rev().find(|&b| starts_cluster(b));
     let mut start = 0usize;
     loop {
         let x0 = x_at(start);
@@ -153,7 +163,11 @@ pub fn wrap_lines(run: &ShapedRun, text: &str, max_width: f32, out: &mut Vec<Lin
             }
             if is_space(end) {
                 last_break = Some(end + 1);
-            } else if x_at(end + 1) - x0 > max_width + 0.01 && end > start {
+            } else if x_at(end + 1) - x0 > max_width + 0.01
+                && end > start
+                && let Some(b) = cluster_start(end, start)
+            {
+                end = b;
                 break;
             }
             end += 1;
@@ -280,7 +294,18 @@ impl ShapeCache {
     }
 }
 
+/// Emoji in the fake: characters from U+1F000 on. A glyph id is the
+/// character's code, except that emoji take the ids from `FAKE_EMOJI_IDS` up.
+const FAKE_EMOJI: std::ops::Range<u32> = 0x1F000..0x20000;
+const FAKE_EMOJI_IDS: u16 = 0xE000;
+
+fn fake_glyph_id(ch: char) -> u16 {
+    let code = ch as u32;
+    if FAKE_EMOJI.contains(&code) { FAKE_EMOJI_IDS + (code - FAKE_EMOJI.start) as u16 } else { ch as u16 }
+}
+
 /// A headless backend for tests: every glyph is `size * 0.5` wide, spaces too.
+/// Emoji are coloured glyphs.
 #[derive(Default)]
 pub struct FakeText {
     pub shaped: usize,
@@ -297,14 +322,15 @@ impl TextBackend for FakeText {
         let glyphs = text
             .char_indices()
             .enumerate()
-            .map(|(i, (byte, ch))| ShapedGlyph { id: ch as u16, x: i as f32 * advance, cluster: byte as u32, font })
+            .map(|(i, (byte, ch))| ShapedGlyph { id: fake_glyph_id(ch), x: i as f32 * advance, cluster: byte as u32, font })
             .collect::<Vec<_>>();
         let width = glyphs.len() as f32 * advance;
         ShapedRun { glyphs, width, metrics: FontMetrics { ascent: size * 0.8, descent: size * 0.2 } }
     }
 
     fn glyph(&mut self, key: GlyphKey) -> Option<AtlasGlyph> {
-        (key.glyph != ' ' as u16).then_some(AtlasGlyph { atlas: [0, 0, 4, 8], left: 0, top: 8 })
+        let colored = key.glyph >= FAKE_EMOJI_IDS;
+        (key.glyph != ' ' as u16).then_some(AtlasGlyph { atlas: [0, 0, 4, 8], left: 0, top: 8, colored })
     }
 
     fn mask(&mut self, width: usize, height: usize, _coverage: &[u8]) -> Option<[u16; 4]> {
@@ -380,6 +406,56 @@ mod tests {
         let mut lines = Vec::new();
         wrap_lines(&r, text, 100., &mut lines);
         assert_eq!(lines.iter().map(|l| (l.start, l.end)).collect::<Vec<_>>(), vec![(0, 0), (1, 1)]);
+    }
+
+    #[test]
+    fn a_line_never_breaks_inside_a_cluster() {
+        // Glyphs 0 and 1 are one character drawn as two glyphs: one cluster.
+        let glyph = |x: f32, cluster: u32| ShapedGlyph { id: 1, x, cluster, font: FontId(0) };
+        let run = ShapedRun { glyphs: vec![glyph(0., 0), glyph(12., 0), glyph(16., 1)], width: 20., metrics: FontMetrics::default() };
+        let mut lines = Vec::new();
+        wrap_lines(&run, "ab", 10., &mut lines);
+        let spans: Vec<(u32, u32)> = lines.iter().map(|l| (l.start, l.end)).collect();
+        assert_eq!(spans, vec![(0, 2), (2, 3)]);
+    }
+
+    /// "aa", then one character drawn as two glyphs of one cluster.
+    fn pair_run(second_end: f32) -> ShapedRun {
+        let glyph = |x: f32, cluster: u32| ShapedGlyph { id: 1, x, cluster, font: FontId(0) };
+        let glyphs = vec![glyph(0., 0), glyph(10., 1), glyph(20., 2), glyph(32., 2)];
+        ShapedRun { glyphs, width: second_end, metrics: FontMetrics::default() }
+    }
+
+    #[test]
+    fn a_two_glyph_character_that_does_not_fit_moves_whole_to_the_next_line() {
+        let run = pair_run(44.);
+        // Widths between the first glyph's end (32) and the second's (44).
+        for width in [32., 36., 43.9] {
+            let mut lines = Vec::new();
+            wrap_lines(&run, "aa\u{1F48B}", width, &mut lines);
+            let spans: Vec<(u32, u32)> = lines.iter().map(|l| (l.start, l.end)).collect();
+            assert_eq!(spans, vec![(0, 2), (2, 4)], "width {width}");
+        }
+    }
+
+    #[test]
+    fn a_two_glyph_character_alone_on_a_line_stays_whole() {
+        let run = pair_run(44.);
+        let mut lines = Vec::new();
+        wrap_lines(&run, "aa\u{1F48B}", 15., &mut lines);
+        let spans: Vec<(u32, u32)> = lines.iter().map(|l| (l.start, l.end)).collect();
+        assert_eq!(spans, vec![(0, 1), (1, 2), (2, 4)]);
+    }
+
+    #[test]
+    fn a_space_before_a_two_glyph_character_is_still_the_break() {
+        let glyph = |x: f32, cluster: u32| ShapedGlyph { id: 1, x, cluster, font: FontId(0) };
+        let glyphs = vec![glyph(0., 0), glyph(10., 1), glyph(20., 2), glyph(32., 2)];
+        let run = ShapedRun { glyphs, width: 44., metrics: FontMetrics::default() };
+        let mut lines = Vec::new();
+        wrap_lines(&run, "a \u{1F48B}", 36., &mut lines);
+        let spans: Vec<(u32, u32)> = lines.iter().map(|l| (l.start, l.end)).collect();
+        assert_eq!(spans, vec![(0, 1), (2, 4)]);
     }
 
     #[test]

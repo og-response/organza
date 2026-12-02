@@ -558,7 +558,7 @@ mod tests {
         }
 
         fn glyph(&mut self, key: GlyphKey) -> Option<AtlasGlyph> {
-            (key.glyph != b' ' as u16).then_some(AtlasGlyph { atlas: [0, 0, 4, 8], left: 0, top: 8 })
+            (key.glyph != b' ' as u16).then_some(AtlasGlyph { atlas: [0, 0, 4, 8], left: 0, top: 8, colored: false })
         }
 
         fn mask(&mut self, width: usize, height: usize, _coverage: &[u8]) -> Option<[u16; 4]> {

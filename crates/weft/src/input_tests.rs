@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use crate::edit::{Clipboard, EditCommand, Motion};
 use crate::geom::Point;
-use crate::scene::{KIND_QUAD, NO_CLIP};
+use crate::scene::{KIND_COLOR_GLYPH, KIND_QUAD, NO_CLIP};
 use crate::text::FakeText;
 use crate::*;
 
@@ -632,6 +632,26 @@ fn the_placeholder_is_drawn_at_half_opacity_only_while_the_text_is_empty() {
     insert(&mut ui, "x");
     ui.prepare();
     assert_eq!(field_layer(&ui, id).len(), 2, "one letter and the caret, no placeholder");
+}
+
+#[test]
+fn an_emoji_in_an_input_is_a_colour_glyph_and_in_a_placeholder_it_is_at_half_opacity() {
+    let (mut ui, id) = input(text_input("a\u{1F600}").w(100.));
+    ui.prepare();
+    let kinds: Vec<u32> = field_layer(&ui, id).iter().map(|g| g.kind).collect();
+    assert!(kinds.contains(&KIND_COLOR_GLYPH));
+    let (ui, id) = input(text_input("").placeholder("\u{1F600}").w(100.));
+    let emoji: Vec<u32> = field_layer(&ui, id).iter().filter(|g| g.kind == KIND_COLOR_GLYPH).map(|g| g.color).collect();
+    assert_eq!(emoji, vec![Color::WHITE.opacity(0.5).pack_premul()]);
+}
+
+#[test]
+fn marked_text_with_an_emoji_is_drawn_in_colour() {
+    let (mut ui, id) = input(text_input("").w(100.));
+    ui.focus(id);
+    ui.edit(EditCommand::Mark { text: "\u{1F642}".into(), selected: 4..4 });
+    ui.prepare();
+    assert!(field_layer(&ui, id).iter().any(|g| g.kind == KIND_COLOR_GLYPH));
 }
 
 #[test]

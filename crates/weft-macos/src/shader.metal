@@ -11,6 +11,9 @@ struct Instance {
     uint kind;
 };
 
+// The colour atlas is RGBA, COLOR_ATLAS_SIZE pixels wide and high (atlas.rs).
+constant float COLOR_ATLAS_SIZE = 1024.0;
+
 // a: viewport width and height in device pixels, layer offset in logical pixels.
 // b: scale, atlas width, atlas height, zoom of the layer (1 unless a transform scales it).
 struct Uniforms {
@@ -72,7 +75,8 @@ vertex VOut vs(uint vid [[vertex_id]], uint iid [[instance_id]],
     o.border = i.border;
     o.kind = i.kind;
     o.scale = u.b.x * zoom;
-    o.uv = (i.data.xy + corner * i.data.zw) / u.b.yz;
+    float2 atlas_size = i.kind == 8 ? float2(COLOR_ATLAS_SIZE) : u.b.yz;
+    o.uv = (i.data.xy + corner * i.data.zw) / atlas_size;
     return o;
 }
 
@@ -125,13 +129,20 @@ float shadow_alpha(float2 p, float2 half_size, float corner, float sigma) {
     return value;
 }
 
-fragment float4 fs(VOut in [[stage_in]], texture2d<float> atlas [[texture(0)]], texture2d<float> picture [[texture(1)]]) {
+fragment float4 fs(VOut in [[stage_in]], texture2d<float> atlas [[texture(0)]], texture2d<float> picture [[texture(1)]],
+                   texture2d<float> emoji [[texture(2)]]) {
     if (any(in.pos.xy < in.clip.xy) || any(in.pos.xy >= in.clip.zw)) {
         discard_fragment();
     }
     if (in.kind == 1) {
-        constexpr sampler s(filter::nearest, address::clamp_to_edge);
+        // Linear, so that text a transform scales stays smooth. At zoom 1 it reads whole texels.
+        constexpr sampler s(filter::linear, address::clamp_to_edge);
         return in.color * atlas.sample(s, in.uv).r;
+    }
+    if (in.kind == 8) {
+        // An emoji: its premultiplied colours, faded by the alpha of the text colour and the opacity.
+        constexpr sampler s(filter::linear, address::clamp_to_edge);
+        return emoji.sample(s, in.uv) * in.color.a;
     }
     if (in.kind == 7) {
         // The image fills the box, cut to the rounded corner. `radii` holds the UV rectangle shown.

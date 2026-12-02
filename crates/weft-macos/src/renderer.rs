@@ -17,10 +17,12 @@ use objc2_quartz_core::{CAMetalDrawable, CAMetalLayer};
 use rustc_hash::FxHashMap;
 use weft::{ImageId, Instance, Ui};
 
+use crate::atlas::{self, ColorAtlas};
+
 pub const FRAMES_IN_FLIGHT: usize = 3;
 pub const ATLAS_SIZE: usize = 2048;
 
-type Device = ProtocolObject<dyn MTLDevice>;
+pub type Device = ProtocolObject<dyn MTLDevice>;
 type Buffer = ProtocolObject<dyn MTLBuffer>;
 pub type Texture = ProtocolObject<dyn MTLTexture>;
 
@@ -34,7 +36,10 @@ pub struct Renderer {
     device: Retained<Device>,
     queue: Retained<ProtocolObject<dyn MTLCommandQueue>>,
     pipeline: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
+    /// Mask glyphs, icons: one byte a pixel.
     pub atlas: Retained<Texture>,
+    /// Emoji, drawn in their own colours. Made by the first emoji.
+    pub colour: ColorAtlas,
     /// One texture per image in use. Images never change, so each is written once.
     images: FxHashMap<ImageId, Retained<Texture>>,
     layers: Vec<[Option<GpuLayer>; FRAMES_IN_FLIGHT]>,
@@ -70,21 +75,14 @@ impl Renderer {
         attachment.setDestinationRGBBlendFactor(MTLBlendFactor::OneMinusSourceAlpha);
         attachment.setDestinationAlphaBlendFactor(MTLBlendFactor::OneMinusSourceAlpha);
         let pipeline = device.newRenderPipelineStateWithDescriptor_error(&desc).expect("pipeline");
-        let tex_desc = unsafe {
-            MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(
-                MTLPixelFormat::R8Unorm,
-                ATLAS_SIZE,
-                ATLAS_SIZE,
-                false,
-            )
-        };
-        tex_desc.setUsage(MTLTextureUsage::ShaderRead);
-        let atlas = device.newTextureWithDescriptor(&tex_desc).expect("atlas texture");
+        let atlas = atlas::texture(&device, MTLPixelFormat::R8Unorm, ATLAS_SIZE).expect("atlas texture");
+        let colour = ColorAtlas::new(device.clone());
         Renderer {
             device,
             queue,
             pipeline,
             atlas,
+            colour,
             images: FxHashMap::default(),
             layers: Vec::new(),
             semaphore: DispatchSemaphore::new(FRAMES_IN_FLIGHT as isize),
@@ -249,6 +247,9 @@ impl Renderer {
             encoder.setFragmentTexture_atIndex(Some(&self.atlas), 0);
             encoder.setFragmentTexture_atIndex(Some(&self.atlas), 1);
         }
+        if let Some(colour) = self.colour.get() {
+            unsafe { encoder.setFragmentTexture_atIndex(Some(colour), 2) };
+        }
 
         let mut bound: Option<(u32, Retained<Buffer>)> = None;
         let stride = std::mem::size_of::<Instance>();
@@ -297,8 +298,9 @@ impl Renderer {
         Some(commands)
     }
 
-    /// Writes a glyph bitmap into the atlas. The region is new, so no frame
-    /// in flight reads it.
+    /// Writes `bytes`, `h` rows packed tightly, into the atlas region at
+    /// (x, y) that is `w` pixels wide. The region is new, so no frame in
+    /// flight reads it.
     pub fn write_atlas(atlas: &Texture, x: usize, y: usize, w: usize, h: usize, bytes: &[u8]) {
         let region = objc2_metal::MTLRegion {
             origin: objc2_metal::MTLOrigin { x, y, z: 0 },
@@ -309,7 +311,7 @@ impl Renderer {
                 region,
                 0,
                 NonNull::new(bytes.as_ptr() as *mut _).unwrap(),
-                w,
+                bytes.len() / h,
             );
         }
     }

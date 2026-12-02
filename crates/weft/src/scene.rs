@@ -25,6 +25,9 @@ pub const KIND_GRADIENT: u32 = 6;
 /// (u0, v0, u1, v1), `border` the corner radius, `color` white at the shown
 /// opacity. The shader multiplies the sample by `color`.
 pub const KIND_IMAGE: u32 = 7;
+/// An emoji: like [`KIND_GLYPH`], but drawn from the colour atlas with its own
+/// colours. `color` is white at the alpha the text is shown with.
+pub const KIND_COLOR_GLYPH: u32 = 8;
 
 /// One quad, glyph or shadow. The layout matches the Metal shader's.
 #[repr(C)]
@@ -305,7 +308,7 @@ impl Ui {
             let size = node.layout.size;
             let centre = Point { x: origin.x + size.width / 2., y: origin.y + size.height / 2. };
             for inst in &mut out[start..] {
-                transform_instance(inst, centre, shown.transform);
+                transform_instance(inst, centre, shown.transform, self.scale);
             }
         }
         image
@@ -499,7 +502,8 @@ impl Ui {
         let line_height = style.line_height_px();
         let metrics = run.metrics;
         let color = style.color.opacity(alpha).pack_premul();
-        let size_bits = (style.size * s).to_bits();
+        let emoji_color = Color::WHITE.opacity(style.color.a * alpha).pack_premul();
+        let (size_bits, scale_bits) = (style.size.to_bits(), s.to_bits());
         for (k, line) in lines.iter().enumerate() {
             let top = at.y + k as f32 * line_height;
             let baseline = top + (line_height - (metrics.ascent + metrics.descent)) * 0.5 + metrics.ascent;
@@ -508,8 +512,14 @@ impl Ui {
                 let x_dev = (at.x + g.x - line.x0) * s;
                 let ix = x_dev.floor();
                 let subpixel = (((x_dev - ix) * SUBPIXEL_VARIANTS) as u8).min(SUBPIXEL_VARIANTS as u8 - 1);
-                let key = GlyphKey { font: g.font, glyph: g.id, size_bits, subpixel };
+                let key = GlyphKey { font: g.font, glyph: g.id, size_bits, scale_bits, subpixel };
                 let Some(a) = self.text.glyph(key) else { continue };
+                // An emoji sits on the device pixel nearest to its origin, as the system puts it.
+                let (ix, kind, color) = if a.colored {
+                    (x_dev.round(), KIND_COLOR_GLYPH, emoji_color)
+                } else {
+                    (ix, KIND_GLYPH, color)
+                };
                 out.push(Instance {
                     rect: [
                         (ix + a.left as f32) / s,
@@ -522,7 +532,7 @@ impl Ui {
                     color,
                     border_color: 0,
                     border: 0.,
-                    kind: KIND_GLYPH,
+                    kind,
                 });
             }
         }
@@ -587,14 +597,22 @@ impl Ui {
 /// Moves and scales one emitted instance by a node's transform, about the
 /// centre `c` of its box. Points map as [`Transform::apply`]. Lengths scale,
 /// except a gradient's angle. The clip is kept: it comes from the ancestors.
-fn transform_instance(inst: &mut Instance, c: Point, xf: Transform) {
+/// A glyph that is only moved, not scaled, lands on a device pixel, as an
+/// unmoved one does; `device` is the device pixels per logical pixel.
+fn transform_instance(inst: &mut Instance, c: Point, xf: Transform, device: f32) {
     let s = xf.scale;
     let map = |x: f32, y: f32| {
         let p = xf.apply(c, Point { x, y });
         (p.x, p.y)
     };
     let [x, y, z, w] = inst.rect;
-    let (x, y) = map(x, y);
+    let (x, y) = if s == 1. && matches!(inst.kind, KIND_GLYPH | KIND_COLOR_GLYPH) {
+        // The glyph is already on a device pixel: move it by whole device pixels.
+        let step = |t: f32| (t * device).round() / device;
+        (x + step(xf.translate.x), y + step(xf.translate.y))
+    } else {
+        map(x, y)
+    };
     match inst.kind {
         KIND_SEGMENT => {
             let (z, w) = map(z, w);
