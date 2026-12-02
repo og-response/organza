@@ -8,6 +8,9 @@ use crate::layout::{ensure_lines, ensure_run};
 use crate::text::{GlyphKey, LineSpan, ShapedRun, SUBPIXEL_VARIANTS, TextStyle};
 use crate::tree::{Gradient, LayerKind, NONE, Paint, Transform, Ui};
 
+/// How many times a frame encodes again after the text atlas started over.
+const ATLAS_ROUNDS: usize = 2;
+
 pub const KIND_QUAD: u32 = 0;
 pub const KIND_GLYPH: u32 = 1;
 pub const KIND_SHADOW: u32 = 2;
@@ -84,6 +87,7 @@ impl Ui {
         self.reveal_resized_focus();
         self.step_transitions();
         self.blink();
+        self.check_atlas();
         let dirty = std::mem::take(&mut self.paint_dirty);
         for &n in &dirty {
             self.nodes[n as usize].paint_queued = false;
@@ -93,16 +97,46 @@ impl Ui {
         }
         self.paint_dirty = dirty;
         self.paint_dirty.clear();
-        for l in 0..self.layers.len() as u32 {
-            let layer = &self.layers[l as usize];
-            if layer.live && layer.needs_encode && layer.root != NONE {
-                self.encode_layer(l);
-            }
-        }
+        self.encode_rounds();
         self.build_plan();
         self.shapes.collect(self.frame, 120);
         self.last_stats = std::mem::take(&mut self.work);
         &self.plan
+    }
+
+    /// Encodes the layers that need it. A start over of the text atlas in
+    /// the middle leaves the instances encoded so far with stale places, so
+    /// every live layer is encoded again, up to `ATLAS_ROUNDS` times. The
+    /// last round is not checked: its places stay valid, and a glyph that
+    /// finds no room in it draws nothing.
+    fn encode_rounds(&mut self) {
+        for round in 0..=ATLAS_ROUNDS {
+            for l in 0..self.layers.len() as u32 {
+                let layer = &self.layers[l as usize];
+                if layer.live && layer.needs_encode && layer.root != NONE {
+                    self.encode_layer(l);
+                }
+            }
+            if round == ATLAS_ROUNDS || !self.check_atlas() {
+                break;
+            }
+        }
+    }
+
+    /// Checks the text atlas generation against the last one encoded. When
+    /// it changed, the icon masks are placed again and every live layer is
+    /// encoded again. Returns whether it changed.
+    fn check_atlas(&mut self) -> bool {
+        let generation = self.text.atlas_generation();
+        if generation == self.atlas_gen {
+            return false;
+        }
+        self.atlas_gen = generation;
+        self.icon_masks.clear();
+        for layer in self.layers.iter_mut().filter(|l| l.live) {
+            layer.needs_encode = true;
+        }
+        true
     }
 
     /// Moves the running transitions to the current time. Each one queues a
@@ -138,6 +172,11 @@ impl Ui {
 
     pub fn layer_slots(&self) -> usize {
         self.layers.len()
+    }
+
+    /// Whether `layer` is in use. A removed layer has no instances.
+    pub fn layer_live(&self, layer: u32) -> bool {
+        self.layers[layer as usize].live
     }
 
     pub(crate) fn queue_paint(&mut self, n: u32) {

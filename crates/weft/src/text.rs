@@ -82,6 +82,12 @@ pub trait TextBackend {
     /// into the atlas. Returns its rectangle in device pixels, `None` when
     /// it does not fit.
     fn mask(&mut self, width: usize, height: usize, coverage: &[u8]) -> Option<[u16; 4]>;
+    /// Counts the times the atlas has started over, which empties it. The
+    /// places handed out before are then stale. `prepare` calls this once a
+    /// frame and encodes again when the count changed.
+    fn atlas_generation(&mut self) -> u64 {
+        0
+    }
 }
 
 pub const SUBPIXEL_VARIANTS: f32 = 4.;
