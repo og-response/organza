@@ -243,3 +243,29 @@ bench/soak.sh weft /tmp/target-weft/release/weft-perf 10 15
 Each run opens a window and must be able to draw on screen. On macOS, a
 binary started from a terminal can open windows; if it cannot, put it in an
 app bundle. Leave the machine idle and on power while it runs.
+
+## Icon rasterizer
+
+Measured: the mean time to rasterize one icon, over the 20 built-in icons
+in `weft::icons::ALL`, at 24 and 96 device pixels. Weft's rasterizer and
+CoreGraphics both draw the same outline into an alpha-only bitmap.
+CoreGraphics is the reference: the accuracy test checks that every icon
+differs from it by less than 4 % of full coverage at both sizes.
+
+Command: `cargo run --release -p weft-perf -- --bench-icons`. Each figure
+is the mean over enough runs to last 0.1 s and includes the bitmap's
+allocation.
+
+Mean over the 20 icons:
+
+| px | Weft (µs) | CoreGraphics (µs) | CoreGraphics ÷ Weft |
+| --- | --- | --- | --- |
+| 24 | 1.69 | 3.48 | 2.06× |
+| 96 | 6.54 | 6.60 | 1.01× |
+
+Weft is twice as fast at small sizes and about equal at large ones.
+
+The accuracy test checks two things against CoreGraphics. Over the pixels
+either one covers, the mean difference is under 4 %. At 96 px, no pixel
+differs by more than 60 of 255 levels. Most icons stay within 15. Only
+arrow-right reaches 55, at its tip, where two outlines overlap.

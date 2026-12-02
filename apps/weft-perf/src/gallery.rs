@@ -560,6 +560,10 @@ mod tests {
         fn glyph(&mut self, key: GlyphKey) -> Option<AtlasGlyph> {
             (key.glyph != b' ' as u16).then_some(AtlasGlyph { atlas: [0, 0, 4, 8], left: 0, top: 8 })
         }
+
+        fn mask(&mut self, width: usize, height: usize, _coverage: &[u8]) -> Option<[u16; 4]> {
+            Some([0, 0, width as u16, height as u16])
+        }
     }
 
     fn laid_out(dark: bool, plain: bool) -> (Ui, Gallery) {

@@ -3,7 +3,7 @@
 
 use crate::color::Color;
 use crate::geom::{Corners, Edges, Point, Rect};
-use crate::image::{ImageFill, ImageId, fit};
+use crate::image::{Fit, ImageFill, ImageId, fit};
 use crate::layout::{ensure_lines, ensure_run};
 use crate::text::{GlyphKey, SUBPIXEL_VARIANTS};
 use crate::tree::{Gradient, LayerKind, NONE, Paint, Transform, Ui};
@@ -407,7 +407,53 @@ impl Ui {
         if self.nodes[n as usize].text.is_some() && alpha > 0. {
             self.emit_text(n, origin, alpha, clip, out);
         }
+        if self.nodes[n as usize].icon.is_some() && alpha > 0. {
+            self.emit_icon(n, origin, alpha, clip, out);
+        }
         image_at
+    }
+
+    /// One instance for the icon of node `n`: its mask from the atlas, fitted
+    /// and centred in the content box, and snapped to whole device pixels. It
+    /// is tinted by the node's text colour.
+    fn emit_icon(&mut self, n: u32, origin: Point, alpha: f32, clip: [f32; 4], out: &mut Vec<Instance>) {
+        let Some(id) = self.nodes[n as usize].icon else { return };
+        let Some(view) = self.icon_of(id).map(|icon| icon.view_box()) else { return };
+        let layout = self.nodes[n as usize].layout;
+        let (pad, b) = (layout.padding, layout.border);
+        let content = Rect::new(
+            origin.x + pad.left + b.left,
+            origin.y + pad.top + b.top,
+            layout.size.width - pad.left - pad.right - b.left - b.right,
+            layout.size.height - pad.top - pad.bottom - b.top - b.bottom,
+        );
+        let drawn = fit(content, (view.w, view.h), Fit::Contain).0;
+        let s = self.scale;
+        let (x0, y0) = ((drawn.x * s).round(), (drawn.y * s).round());
+        let (w, h) = ((drawn.right() * s).round() - x0, (drawn.bottom() * s).round() - y0);
+        if w < 1. || h < 1. {
+            return;
+        }
+        let (dw, dh) = (w as u32, h as u32);
+        let key = (id.idx, dw, dh);
+        let atlas = match self.icon_masks.get(&key) {
+            Some(&at) => at,
+            None => {
+                let coverage = self.icons[id.idx as usize].rasterize(dw, dh);
+                let Some(at) = self.text.mask(dw as usize, dh as usize, &coverage) else { return };
+                self.icon_masks.insert(key, at);
+                at
+            }
+        };
+        out.push(Instance {
+            rect: [x0 / s, y0 / s, w / s, h / s],
+            data: atlas.map(|v| v as f32),
+            clip,
+            color: self.nodes[n as usize].ts.color.opacity(alpha).pack_premul(),
+            border_color: 0,
+            border: 0.,
+            kind: KIND_GLYPH,
+        });
     }
 
     fn emit_text(&mut self, n: u32, origin: Point, alpha: f32, clip: [f32; 4], out: &mut Vec<Instance>) {
@@ -562,7 +608,7 @@ fn largest_corner(r: Corners) -> f32 {
 /// The instance of an image in the box `rect`: `fill`'s fit of an image of
 /// `size`, with corner radius `radius`, clamped to the drawn rectangle.
 fn image_instance(fill: ImageFill, size: (u32, u32), radius: f32, rect: Rect, alpha: f32, clip: [f32; 4]) -> Instance {
-    let (shown, uv) = fit(rect, size, fill.fit);
+    let (shown, uv) = fit(rect, (size.0 as f32, size.1 as f32), fill.fit);
     Instance {
         rect: [shown.x, shown.y, shown.w, shown.h],
         data: uv,

@@ -72,6 +72,10 @@ pub trait TextBackend {
     /// Rasterises the glyph into the atlas on first use. `None` when the
     /// glyph has no pixels.
     fn glyph(&mut self, key: GlyphKey) -> Option<AtlasGlyph>;
+    /// Puts a coverage mask (one byte per pixel, row by row from the top)
+    /// into the atlas. Returns its rectangle in device pixels, `None` when
+    /// it does not fit.
+    fn mask(&mut self, width: usize, height: usize, coverage: &[u8]) -> Option<[u16; 4]>;
 }
 
 pub const SUBPIXEL_VARIANTS: f32 = 4.;
@@ -290,6 +294,10 @@ impl TextBackend for FakeText {
 
     fn glyph(&mut self, key: GlyphKey) -> Option<AtlasGlyph> {
         (key.glyph != ' ' as u16).then_some(AtlasGlyph { atlas: [0, 0, 4, 8], left: 0, top: 8 })
+    }
+
+    fn mask(&mut self, width: usize, height: usize, _coverage: &[u8]) -> Option<[u16; 4]> {
+        Some([0, 0, width as u16, height as u16])
     }
 }
 

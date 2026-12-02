@@ -5,6 +5,7 @@
 mod coretext;
 mod decode;
 mod png;
+pub mod reference;
 mod renderer;
 
 use std::cell::{Cell, RefCell};

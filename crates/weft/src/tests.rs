@@ -236,11 +236,12 @@ fn incremental_frames_match_a_full_rebuild() {
         let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15));
         let mut ui = ui(div().size_full().flex_col().child(random_el(&mut rng, 4)));
         let mut images: Vec<ImageId> = (0..3).map(|i| ui.add_image(picture(8 + 4 * i, 6))).collect();
+        let svg_icons: Vec<IconId> = [0, 7, 19].iter().map(|&i| ui.add_icon(Icon::from_svg(crate::icons::ALL[i].1).unwrap())).collect();
         let mut now = ui.now;
         for step in 0..40 {
             let nodes = all_nodes(&ui);
             let n = nodes[rng.below(nodes.len())];
-            let op = rng.below(17);
+            let op = rng.below(18);
             match op {
                 0 => ui.set_bg(n, rgb(rng.next() as u32 & 0xffffff)),
                 1 => ui.set_opacity(n, (rng.below(10) as f32) / 10.),
@@ -250,6 +251,8 @@ fn incremental_frames_match_a_full_rebuild() {
                     let el = if rng.below(3) == 0 {
                         let fit = [Fit::Fill, Fit::Contain, Fit::Cover][rng.below(3)];
                         img(images[rng.below(images.len())]).w(10. + rng.below(80) as f32).h(10. + rng.below(40) as f32).rounded(rng.below(12) as f32).object_fit(fit)
+                    } else if rng.below(3) == 0 {
+                        icon(svg_icons[rng.below(svg_icons.len())]).w(10. + rng.below(60) as f32).text_color(rgb(rng.next() as u32 & 0xffffff))
                     } else {
                         random_el(&mut rng, 2)
                     };
@@ -303,6 +306,7 @@ fn incremental_frames_match_a_full_rebuild() {
                     let fill = (rng.below(3) > 0).then(|| ImageFill { id: images[rng.below(images.len())], fit: [Fit::Fill, Fit::Contain, Fit::Cover][rng.below(3)] });
                     ui.set_paint(n, move |p| p.image = fill);
                 }
+                17 => ui.set_text_color(n, rgb(rng.next() as u32 & 0xffffff)),
                 16 => {
                     let k = rng.below(images.len());
                     ui.remove_image(images[k]);
@@ -1083,3 +1087,102 @@ fn an_unsized_image_with_one_side_set_keeps_its_aspect_ratio() {
     assert_eq!(ui.layout_size(by_height), Some(size(200., 50.)));
     assert_eq!(ui.layout_size(both), Some(size(100., 10.)));
 }
+
+// Icons
+
+fn icon_ui(root: El, scale: f32) -> Ui {
+    let mut ui = Ui::new(Box::new(FakeText::default()), size(800., 600.), scale, root);
+    ui.prepare();
+    ui
+}
+
+fn square_icon() -> Icon {
+    Icon::from_svg(r#"<svg viewBox="0 0 24 12"><rect width="24" height="12"/></svg>"#).unwrap()
+}
+
+fn icon_drawn(ui: &Ui) -> Vec<Instance> {
+    instances(ui).into_iter().flat_map(|(_, v)| v).filter(|i| i.kind == KIND_GLYPH).collect()
+}
+
+#[test]
+fn an_icon_takes_its_view_box_size_unless_one_side_is_set() {
+    let mut ui = icon_ui(div().size_full(), 1.);
+    let id = ui.add_icon(square_icon());
+    let plain = ui.append(ui.root(), icon(id)).unwrap();
+    let wide = ui.append(ui.root(), icon(id).w(48.)).unwrap();
+    let tall = ui.append(ui.root(), icon(id).h(6.)).unwrap();
+    ui.prepare();
+    assert_eq!(ui.layout_size(plain), Some(size(24., 12.)));
+    assert_eq!(ui.layout_size(wide), Some(size(48., 24.)));
+    assert_eq!(ui.layout_size(tall), Some(size(12., 6.)));
+}
+
+#[test]
+fn an_icon_is_fitted_and_centred_in_its_content_box() {
+    let mut ui = icon_ui(div().size_full(), 1.);
+    let id = ui.add_icon(square_icon());
+    ui.append(ui.root(), icon(id).w(40.).h(40.).p(4.));
+    ui.prepare();
+    let drawn = icon_drawn(&ui);
+    assert_eq!(drawn.len(), 1);
+    assert_eq!(drawn[0].rect, [4., 12., 32., 16.]);
+}
+
+#[test]
+fn an_icon_is_tinted_by_its_text_colour_and_inherits_it() {
+    let red = rgb(0xff0000);
+    let mut ui = icon_ui(div().size_full().text_color(red), 1.);
+    let id = ui.add_icon(square_icon());
+    ui.append(ui.root(), icon(id));
+    ui.append(ui.root(), icon(id).text_color(rgb(0x0000ff)));
+    ui.prepare();
+    let colours: Vec<u32> = icon_drawn(&ui).iter().map(|i| i.color).collect();
+    assert_eq!(colours, vec![red.pack_premul(), rgb(0x0000ff).pack_premul()]);
+}
+
+#[test]
+fn set_text_color_on_an_icon_patches_and_keeps_its_opacity() {
+    let mut ui = icon_ui(div().size_full(), 1.);
+    let id = ui.add_icon(square_icon());
+    let node = ui.append(ui.root(), icon(id).opacity(0.5)).unwrap();
+    ui.prepare();
+    ui.set_text_color(node, rgb(0x00ff00));
+    ui.prepare();
+    let stats = ui.stats();
+    assert_eq!(stats.layers_encoded, 0);
+    assert_eq!(stats.patches, 1);
+    assert_eq!(icon_drawn(&ui)[0].color, rgb(0x00ff00).opacity(0.5).pack_premul());
+}
+
+#[test]
+fn an_icon_is_rasterized_once_per_size_and_shared_by_its_nodes() {
+    let mut ui = icon_ui(div().size_full(), 1.);
+    let id = ui.add_icon(square_icon());
+    for _ in 0..3 {
+        ui.append(ui.root(), icon(id));
+    }
+    ui.prepare();
+    assert_eq!(ui.icon_masks.len(), 1);
+    ui.append(ui.root(), icon(id).w(48.));
+    ui.prepare();
+    assert_eq!(ui.icon_masks.len(), 2);
+}
+
+#[test]
+fn an_icon_sits_on_whole_device_pixels() {
+    let mut ui = icon_ui(div().size_full().p(0.3), 2.);
+    let id = ui.add_icon(square_icon());
+    ui.append(ui.root(), icon(id));
+    ui.prepare();
+    assert_eq!(icon_drawn(&ui)[0].rect, [0.5, 0.5, 24., 12.]);
+}
+
+#[test]
+fn an_icon_at_zero_opacity_draws_nothing() {
+    let mut ui = icon_ui(div().size_full(), 1.);
+    let id = ui.add_icon(square_icon());
+    ui.append(ui.root(), icon(id).opacity(0.));
+    ui.prepare();
+    assert!(icon_drawn(&ui).is_empty());
+}
+

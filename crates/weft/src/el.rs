@@ -116,6 +116,7 @@ pub struct El {
     pub(crate) cursor: Option<Cursor>,
     pub(crate) slot: Option<Slot>,
     pub(crate) painter: Option<crate::canvas::Painter>,
+    pub(crate) icon: Option<crate::icon::IconId>,
 }
 
 pub fn div() -> El {
@@ -134,6 +135,7 @@ pub fn div() -> El {
         cursor: None,
         slot: None,
         painter: None,
+        icon: None,
     }
 }
 
@@ -150,6 +152,16 @@ pub fn canvas(paint: impl Fn(&mut crate::Canvas) + 'static) -> El {
 pub fn img(id: ImageId) -> El {
     let mut el = div();
     el.paint.image = Some(ImageFill { id, fit: Fit::Fill });
+    el
+}
+
+/// An icon drawn in the element's content box, fitted and centred with its
+/// aspect kept. It is tinted by the element's text colour. Without a width or
+/// a height in its style, each missing size is the icon's view box size, in
+/// logical pixels.
+pub fn icon(id: crate::icon::IconId) -> El {
+    let mut el = div();
+    el.icon = Some(id);
     el
 }
 
