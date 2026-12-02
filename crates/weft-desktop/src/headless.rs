@@ -6,7 +6,8 @@ use std::io;
 use std::time::{Duration, Instant};
 
 use weft::text::TextBackend;
-use weft::{App, El, FrameInfo, Key, Size, Ui, WindowOptions, div};
+use weft::menu::shortcut;
+use weft::{App, El, FrameInfo, Key, Menu, Size, Ui, WindowOptions, div};
 
 use crate::renderer::Renderer;
 use crate::text::Text;
@@ -32,6 +33,7 @@ pub struct Headless {
     frames: u64,
     width: usize,
     height: usize,
+    menus: Vec<Menu>,
 }
 
 impl Headless {
@@ -67,7 +69,7 @@ impl Headless {
         let size = Size { w: options.width as f32, h: options.height as f32 };
         let mut ui = Ui::new(text, size, scale as f32, root);
         let app = build(&mut ui);
-        Ok(Headless { ui, app, renderer, start: Instant::now(), frames: 0, width, height })
+        Ok(Headless { ui, app, renderer, start: Instant::now(), frames: 0, width, height, menus: options.menus.clone() })
     }
 
     /// The app's Ui, to read it or change it between frames, as a test does.
@@ -75,10 +77,16 @@ impl Headless {
         &mut self.ui
     }
 
-    /// Gives a key press to the Ui and, when the Ui does not use it, to the
-    /// app's [`App::key`]. Returns whether one of them used it.
+    /// Gives a key press to the Ui, then to the app's [`App::key`], and when
+    /// neither uses it, runs the enabled menu item whose shortcut it is.
+    /// Returns whether one of them used it.
     pub fn key(&mut self, key: &Key) -> bool {
-        self.ui.key(key) || self.app.key(&mut self.ui, key)
+        if self.ui.key(key) || self.app.key(&mut self.ui, key) {
+            return true;
+        }
+        let Some(run) = shortcut(&self.menus, &self.ui, key) else { return false };
+        run(&mut self.ui);
+        true
     }
 
     /// Runs one application frame, at the next step of 60 Hz.
@@ -102,10 +110,11 @@ impl Headless {
 
 #[cfg(test)]
 mod tests {
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
     use std::rc::Rc;
 
     use weft::text::FakeText;
+    use weft::{MenuItem, NodeId};
 
     use super::*;
 
@@ -155,6 +164,56 @@ mod tests {
         fn key(&mut self, _ui: &mut Ui, key: &Key) -> bool {
             key.name == "x"
         }
+    }
+
+    #[test]
+    fn a_key_nobody_uses_runs_the_menu_item_with_that_shortcut() {
+        let runs = Rc::new(Cell::new(0));
+        let counter = runs.clone();
+        let save = Key { name: "s".into(), command: true, ..Default::default() };
+        let options = WindowOptions {
+            menus: vec![Menu::new("File").item(MenuItem::new("Save", move |_: &mut Ui| counter.set(counter.get() + 1)).shortcut(save.clone()))],
+            ..Default::default()
+        };
+        let mut app = Headless::with_text(&options, 1., fake, |_| Box::new(())).unwrap();
+        assert!(app.key(&save));
+        assert_eq!(runs.get(), 1);
+        assert!(!app.key(&Key { name: "s".into(), ..Default::default() }), "without Command it is another key");
+        assert_eq!(runs.get(), 1);
+    }
+
+    #[test]
+    fn a_shortcut_with_a_key_name_weft_does_not_have_runs_nothing() {
+        let runs = Rc::new(Cell::new(0));
+        let counter = runs.clone();
+        let unknown = Key { name: "notarealkey".into(), command: true, ..Default::default() };
+        let options = WindowOptions {
+            menus: vec![Menu::new("File").item(MenuItem::new("Nope", move |_: &mut Ui| counter.set(counter.get() + 1)).shortcut(unknown.clone()))],
+            ..Default::default()
+        };
+        let mut app = Headless::with_text(&options, 1., fake, |_| Box::new(())).unwrap();
+        assert!(!app.key(&unknown));
+        assert_eq!(runs.get(), 0);
+    }
+
+    #[test]
+    fn the_page_gets_a_key_before_a_menu_item_with_the_same_shortcut() {
+        let runs = Rc::new(Cell::new(0));
+        let counter = runs.clone();
+        let x = Key { name: "x".into(), command: true, ..Default::default() };
+        let options = WindowOptions {
+            menus: vec![Menu::new("File").item(MenuItem::new("X", move |_: &mut Ui| counter.set(counter.get() + 1)).shortcut(x.clone()))],
+            ..Default::default()
+        };
+        let mut app = Headless::with_text(&options, 1., fake, |ui| {
+            let takes_x = div().focusable().on_key(|_: &mut Ui, _: NodeId, key: &Key| key.name == "x");
+            let node = ui.append(ui.root(), takes_x).expect("appended");
+            ui.focus(node);
+            Box::new(())
+        })
+        .unwrap();
+        assert!(app.key(&x));
+        assert_eq!(runs.get(), 0);
     }
 
     #[test]

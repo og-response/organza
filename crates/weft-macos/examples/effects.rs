@@ -32,7 +32,7 @@ fn main() {
         div().w(120.).h(48.).rounded(8.).bg_gradient(90., rgb(0xff0000), rgb(0x0000ff)),
     ]);
     let page = div().size_full().bg(rgb(0xf1f5f9)).p(40.).flex_col().gap(28.).children([header, cards, row]);
-    let options = WindowOptions { title: "Effects".into(), width: 640., height: 380., clear: Color::WHITE, max_fps: None, activate: true };
+    let options = WindowOptions { title: "Effects".into(), width: 640., height: 380., clear: Color::WHITE, max_fps: None, activate: true, ..Default::default() };
     weft_macos::snapshot(&options, 2., 2, &path, move |ui| {
         ui.append(ui.root(), page);
         Box::new(())

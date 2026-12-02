@@ -18,7 +18,7 @@ use objc2_foundation::{
     NSRange, NSRangePointer, NSRect, NSRunLoop, NSRunLoopCommonModes, NSSize, NSString, NSTimer,
 };
 use objc2_quartz_core::{CADisplayLink, CAFrameRateRange, CAMetalLayer};
-use weft::{Cursor, EditCommand, Event, Key, Point, Rect, Size, Ui};
+use weft::{Cursor, EditCommand, Event, Key, Menu, Point, Rect, Size, Ui};
 
 use crate::access_element::{Bridge, autorelease};
 use crate::keys::{self, Route};
@@ -37,12 +37,14 @@ pub(crate) struct State {
     link: Option<Retained<CADisplayLink>>,
     timer: Option<Retained<NSTimer>>,
     frames: u64,
+    /// The app's menus, whose items the menu bar and the keys run.
+    menus: Vec<Menu>,
 }
 
 impl State {
     /// The state of a window that has not drawn a frame yet.
-    pub(crate) fn new(ui: Ui, app: Box<dyn App>, renderer: Renderer, layer: Retained<CAMetalLayer>) -> State {
-        State { ui, app, renderer, layer, link: None, timer: None, frames: 0 }
+    pub(crate) fn new(ui: Ui, app: Box<dyn App>, renderer: Renderer, layer: Retained<CAMetalLayer>, menus: Vec<Menu>) -> State {
+        State { ui, app, renderer, layer, link: None, timer: None, frames: 0, menus }
     }
 }
 
@@ -160,30 +162,24 @@ define_class!(
 
         #[unsafe(method(keyDown:))]
         fn key_down(&self, event: &NSEvent) {
-            let chars = event.charactersIgnoringModifiers().map(|c| c.to_string());
-            let key = keys::weft_key(chars.as_deref().unwrap_or(""), event.keyCode(), event.modifierFlags());
-            match keys::route(self.is_editing(), &key) {
-                Route::TextSystem => self.interpret(event),
-                Route::UiThenText => {
-                    if !self.ui_key(&key) {
-                        self.interpret(event);
-                    }
-                }
-                Route::Ui => {
-                    self.press_key(&key);
-                }
-            }
+            self.route_key(event, &event_key(event));
         }
 
+        /// Asked before the main menu. A key that is the shortcut of an app
+        /// item, enabled or not, takes the keyDown path and is not left to the
+        /// menu, so an item runs by its shortcut only through this view.
         #[unsafe(method(performKeyEquivalent:))]
         fn perform_key_equivalent(&self, event: &NSEvent) -> bool {
-            match self.shortcut_command(event) {
-                Some(command) => {
-                    self.edit(command);
-                    true
-                }
-                None => false,
+            if let Some(command) = self.shortcut_command(event) {
+                self.edit(command);
+                return true.into();
             }
+            let key = event_key(event);
+            if !self.has_app_shortcut(&key) {
+                return false.into();
+            }
+            self.route_key(event, &key);
+            true
         }
 
         #[unsafe(method(cut:))]
@@ -221,8 +217,17 @@ define_class!(
         #[unsafe(method(validateMenuItem:))]
         fn validate_menu_item(&self, item: &NSMenuItem) -> bool {
             let action = item.action().and_then(|sel| sel.name().to_str().ok()).unwrap_or_default();
+            if action == "weftMenuItem:" {
+                return self.app_item_enabled(item.tag()).into();
+            }
             let (can_undo, can_redo) = self.undo_redo_state();
             menu::item_enabled(action, self.is_editing(), can_undo, can_redo)
+        }
+
+        /// Runs the app's menu item that the menu bar chose, by its tag.
+        #[unsafe(method(weftMenuItem:))]
+        fn weft_menu_item(&self, item: &NSMenuItem) {
+            self.run_app_item(item.tag());
         }
 
         #[unsafe(method(setFrameSize:))]
@@ -402,12 +407,24 @@ pub(crate) fn drain_main_queue() {
     }
 }
 
+/// The key of a key press event, as [`Key`] names it.
+fn event_key(event: &NSEvent) -> Key {
+    let chars = event.charactersIgnoringModifiers().map(|c| c.to_string());
+    keys::weft_key(chars.as_deref().unwrap_or(""), event.keyCode(), event.modifierFlags())
+}
+
 /// Shows the system cursor of a weft cursor.
 fn show_cursor(cursor: Cursor) {
     match cursor {
         Cursor::Default => NSCursor::arrowCursor().set(),
         Cursor::Pointer => NSCursor::pointingHandCursor().set(),
         Cursor::Text => NSCursor::IBeamCursor().set(),
+        Cursor::Crosshair => NSCursor::crosshairCursor().set(),
+        Cursor::Grab => NSCursor::openHandCursor().set(),
+        Cursor::Grabbing => NSCursor::closedHandCursor().set(),
+        Cursor::NotAllowed => NSCursor::operationNotAllowedCursor().set(),
+        Cursor::ResizeX => NSCursor::columnResizeCursor().set(),
+        Cursor::ResizeY => NSCursor::rowResizeCursor().set(),
     }
 }
 
@@ -502,6 +519,28 @@ impl WeftView {
         self.sync_access();
     }
 
+    /// Sends a key press the way the text system, the Ui and the app are
+    /// ordered for it: typed into a focused input, or else given to the Ui
+    /// and then the app and the menus.
+    fn route_key(&self, event: &NSEvent, key: &Key) {
+        match keys::route(self.is_editing(), key) {
+            Route::TextSystem => self.interpret(event),
+            Route::UiThenText => {
+                if !self.ui_key(key) {
+                    self.interpret(event);
+                }
+            }
+            Route::Ui => {
+                self.press_key(key);
+            }
+        }
+    }
+
+    /// Whether some app item has `key` as its shortcut, enabled or not.
+    fn has_app_shortcut(&self, key: &Key) -> bool {
+        self.read_state(|st| weft::menu::has_shortcut(&st.menus, key)).unwrap_or(false)
+    }
+
     /// Gives a key to the Ui. Returns whether the Ui used it.
     fn ui_key(&self, key: &Key) -> bool {
         let mut used = false;
@@ -513,7 +552,7 @@ impl WeftView {
     /// whether one of them used it.
     fn press_key(&self, key: &Key) -> bool {
         let mut used = false;
-        if self.update(|st| used = press(&mut st.ui, st.app.as_mut(), key)) {
+        if self.update(|st| used = press(&mut st.ui, st.app.as_mut(), &st.menus, key)) {
             self.discard_composition();
         }
         self.sync_access();
@@ -543,8 +582,30 @@ impl WeftView {
 
     /// Reads the Ui, if the state is free.
     pub(crate) fn read_ui<R>(&self, f: impl FnOnce(&Ui) -> R) -> Option<R> {
+        self.read_state(|st| f(&st.ui))
+    }
+
+    /// Reads the state, if it is free.
+    fn read_state<R>(&self, f: impl FnOnce(&State) -> R) -> Option<R> {
         let guard = self.ivars().state.try_borrow().ok()?;
-        guard.as_ref().map(|st| f(&st.ui))
+        guard.as_ref().map(f)
+    }
+
+    /// Whether the app's menu item with `tag` is enabled now.
+    fn app_item_enabled(&self, tag: isize) -> bool {
+        self.read_state(|st| menu::app_item(&st.menus, tag).is_some_and(|item| item.is_enabled(&st.ui))).unwrap_or(false)
+    }
+
+    /// Runs the app's menu item with `tag` once with the Ui, and draws the change.
+    fn run_app_item(&self, tag: isize) {
+        if self.update(|st| {
+            if let Some(item) = menu::app_item(&st.menus, tag) {
+                item.run(&mut st.ui);
+            }
+        }) {
+            self.discard_composition();
+        }
+        self.sync_access();
     }
 
     /// The edit that a Command shortcut makes in the focused input, if the

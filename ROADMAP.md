@@ -36,6 +36,8 @@ acceptance check and a look at the running app. Speed claims are measured.
   Backspace, and never split by a line break
 - Glyph atlases that grow when they fill, and start over when they are full
 - Menu bar with Quit; `on_main` for updates from other threads
+- App menus between Edit and Window, with shortcuts, enabled rules and the same
+  shortcuts in headless tests; Tab order by tab index; six more cursor shapes
 - Horizontal and two-way scroll containers (`overflow_x_scroll`,
   `overflow_scroll`): the wheel's x and y go to different containers, reveal
   and Tab scroll both axes, and the differential fuzz covers them

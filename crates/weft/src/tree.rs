@@ -366,6 +366,8 @@ pub(crate) struct Node {
     pub pressed: bool,
     /// Whether the node can take the focus.
     pub focusable: bool,
+    /// The place of the node in Tab order within its focus root. See [`El::tab_index`].
+    pub tab_index: i16,
     /// Whether the node and its subtree are skipped by the pointer.
     pub ignores_pointer: bool,
     /// The paint shown while the node has the focus from the keyboard, if it sets one.
@@ -766,7 +768,7 @@ impl Ui {
 
     /// Builds `el` under `parent` (NONE for the root) in `layer`.
     fn mount(&mut self, el: El, parent: u32, layer: u32, inherited: &Rc<TextStyle>) -> u32 {
-        let El { mut style, paint, hover, active, transition, text, text_style, children, layer: layer_kind, on_click, on_scroll, on_metrics, cursor, slots, painter, icon, input, focusable, ignores_pointer, focus, on_key, on_wheel, on_drag, on_hover, access } = el;
+        let El { mut style, paint, hover, active, transition, text, text_style, children, layer: layer_kind, on_click, on_scroll, on_metrics, cursor, slots, painter, icon, input, focusable, ignores_pointer, focus, on_key, on_wheel, on_drag, on_hover, access, tab_index } = el;
         let focusable = focusable || input.is_some();
         let (children, input) = match input {
             Some(spec) => {
@@ -801,6 +803,7 @@ impl Ui {
             active,
             pressed: false,
             focusable,
+            tab_index,
             ignores_pointer,
             focus,
             focused: false,

@@ -49,7 +49,7 @@ fn main() {
     }
 
     let path = PathBuf::from(std::env::args().nth(1).expect("usage: images PATH.png"));
-    let options = WindowOptions { title: "Images".into(), width: 660., height: 400., clear: Color::WHITE, max_fps: None, activate: true };
+    let options = WindowOptions { title: "Images".into(), width: 660., height: 400., clear: Color::WHITE, max_fps: None, activate: true, ..Default::default() };
     weft_macos::snapshot(&options, 2., 2, &path, move |ui| {
         let original = photo();
         let round_trip = decode_image(&encode_png(&original).expect("encode")).expect("decode");

@@ -6,8 +6,10 @@ use std::ffi::CString;
 use objc2::MainThreadOnly;
 use objc2::rc::Retained;
 use objc2::runtime::Sel;
+use objc2::sel;
 use objc2_app_kit::{NSApplication, NSEventModifierFlags, NSMenu, NSMenuItem};
 use objc2_foundation::{MainThreadMarker, NSString};
+use weft::{Key, Menu, MenuItem};
 
 /// The modifier keys of an item's key equivalent. Command is always held.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -60,13 +62,27 @@ pub const WINDOW: &[Item] = &[
     Item { title: "Close", action: "performClose:", key: "w", modifiers: Modifiers::Command },
 ];
 
-/// Shows the menu bar: the app menu, named `title`, then Edit and Window.
-pub fn install(mtm: MainThreadMarker, app: &NSApplication, title: &str) {
+/// Shows the menu bar: [`build_bar`] as the application's main menu.
+pub fn install(mtm: MainThreadMarker, app: &NSApplication, title: &str, menus: &[Menu]) {
+    app.setMainMenu(Some(&build_bar(mtm, title, menus)));
+}
+
+/// The menu bar, without showing it: the app menu, named `title`, then Edit,
+/// the app's `menus` in order, and Window. An item of the app's menus is
+/// tagged with its number across the menus, separators included, and its
+/// action is `weftMenuItem:`.
+#[doc(hidden)]
+pub fn build_bar(mtm: MainThreadMarker, title: &str, menus: &[Menu]) -> Retained<NSMenu> {
     let bar = NSMenu::new(mtm);
     bar.addItem(&submenu(mtm, title, title, APP));
     bar.addItem(&submenu(mtm, "Edit", title, EDIT));
+    let mut tag = 0;
+    for menu in menus {
+        bar.addItem(&app_submenu(mtm, menu, tag));
+        tag += menu.items.len();
+    }
     bar.addItem(&submenu(mtm, "Window", title, WINDOW));
-    app.setMainMenu(Some(&bar));
+    bar
 }
 
 /// A menu bar entry that opens a menu with `items`.
@@ -75,11 +91,98 @@ fn submenu(mtm: MainThreadMarker, title: &str, app: &str, items: &[Item]) -> Ret
     for item in items {
         menu.addItem(&entry(mtm, item, app));
     }
+    holder(mtm, title, &menu)
+}
+
+/// A menu bar entry for one of the app's menus. Its items are numbered from
+/// `first_tag`, as [`item_at`] reads them.
+fn app_submenu(mtm: MainThreadMarker, menu: &Menu, first_tag: usize) -> Retained<NSMenuItem> {
+    let ns_menu = NSMenu::initWithTitle(NSMenu::alloc(mtm), &NSString::from_str(&menu.title));
+    for (i, item) in menu.items.iter().enumerate() {
+        ns_menu.addItem(&app_entry(mtm, item, first_tag + i));
+    }
+    holder(mtm, &menu.title, &ns_menu)
+}
+
+/// The bar entry that opens `menu`.
+fn holder(mtm: MainThreadMarker, title: &str, menu: &NSMenu) -> Retained<NSMenuItem> {
     let holder = unsafe {
         NSMenuItem::initWithTitle_action_keyEquivalent(NSMenuItem::alloc(mtm), &NSString::from_str(title), None, &NSString::new())
     };
-    holder.setSubmenu(Some(&menu));
+    holder.setSubmenu(Some(menu));
     holder
+}
+
+/// The AppKit item for an app's menu item: it runs the view's `weftMenuItem:`
+/// with its `tag`, and shows its shortcut.
+fn app_entry(mtm: MainThreadMarker, item: &MenuItem, tag: usize) -> Retained<NSMenuItem> {
+    if item.is_separator() {
+        return NSMenuItem::separatorItem(mtm);
+    }
+    let (key, flags) = item.key().and_then(equivalent).unwrap_or_else(|| (String::new(), NSEventModifierFlags::empty()));
+    let menu_item = unsafe {
+        NSMenuItem::initWithTitle_action_keyEquivalent(
+            NSMenuItem::alloc(mtm),
+            &NSString::from_str(item.title()),
+            Some(sel!(weftMenuItem:)),
+            &NSString::from_str(&key),
+        )
+    };
+    menu_item.setKeyEquivalentModifierMask(flags);
+    menu_item.setTag(tag as isize);
+    menu_item
+}
+
+/// The key equivalent text and modifier mask that show and match `key`. Letters
+/// are lower case, and the modifiers are in the mask. None for a name that
+/// is not a key weft names.
+pub fn equivalent(key: &Key) -> Option<(String, NSEventModifierFlags)> {
+    let mut flags = NSEventModifierFlags::empty();
+    for (held, flag) in [
+        (key.control, NSEventModifierFlags::Control),
+        (key.option, NSEventModifierFlags::Option),
+        (key.shift, NSEventModifierFlags::Shift),
+        (key.command, NSEventModifierFlags::Command),
+    ] {
+        if held {
+            flags |= flag;
+        }
+    }
+    Some((key_text(&key.name)?, flags))
+}
+
+/// The character AppKit matches for a key name: a letter in lower case, or
+/// the AppKit character of a named key.
+fn key_text(name: &str) -> Option<String> {
+    let mut chars = name.chars();
+    if let (Some(only), None) = (chars.next(), chars.next()) {
+        return Some(only.to_lowercase().collect());
+    }
+    let named = match name {
+        "enter" => '\r',
+        "escape" => '\u{1b}',
+        "tab" => '\t',
+        "space" => ' ',
+        "backspace" => '\u{7f}',
+        "delete" => '\u{f728}',
+        "up" => '\u{f700}',
+        "down" => '\u{f701}',
+        "left" => '\u{f702}',
+        "right" => '\u{f703}',
+        "home" => '\u{f729}',
+        "end" => '\u{f72b}',
+        "pageup" => '\u{f72c}',
+        "pagedown" => '\u{f72d}',
+        _ => return None,
+    };
+    Some(named.to_string())
+}
+
+/// The item of the app's `menus` with `tag`. Items are numbered across the
+/// menus in order, separators included, as the menu bar tags them.
+pub fn app_item(menus: &[Menu], tag: isize) -> Option<&MenuItem> {
+    let index = usize::try_from(tag).ok()?;
+    menus.iter().flat_map(|menu| &menu.items).nth(index)
 }
 
 /// The AppKit item for `item`: an action with its key, or a separator.
@@ -200,5 +303,74 @@ mod tests {
     fn a_separator_is_an_item_with_no_title() {
         assert!(SEPARATOR.title.is_empty());
         assert!(APP.contains(&SEPARATOR));
+    }
+
+    fn shortcut(name: &str) -> Key {
+        Key { name: name.into(), ..Default::default() }
+    }
+
+    #[test]
+    fn a_letter_shortcut_is_lower_case_with_its_modifiers_in_the_mask() {
+        let key = Key { name: "S".into(), shift: true, command: true, ..Default::default() };
+        assert_eq!(equivalent(&key), Some(("s".into(), NSEventModifierFlags::Shift | NSEventModifierFlags::Command)));
+        assert_eq!(equivalent(&shortcut("k")).map(|(text, _)| text), Some("k".into()));
+    }
+
+    #[test]
+    fn every_modifier_reaches_the_mask() {
+        let key = Key { name: "a".into(), shift: true, control: true, option: true, command: true };
+        let all = NSEventModifierFlags::Shift | NSEventModifierFlags::Control | NSEventModifierFlags::Option | NSEventModifierFlags::Command;
+        assert_eq!(equivalent(&key).map(|(_, flags)| flags), Some(all));
+        assert_eq!(equivalent(&shortcut("a")).map(|(_, flags)| flags), Some(NSEventModifierFlags::empty()));
+    }
+
+    #[test]
+    fn named_keys_give_their_appkit_equivalents() {
+        let expected = [
+            ("enter", "\r"),
+            ("escape", "\u{1b}"),
+            ("tab", "\t"),
+            ("space", " "),
+            ("backspace", "\u{7f}"),
+            ("delete", "\u{f728}"),
+            ("up", "\u{f700}"),
+            ("down", "\u{f701}"),
+            ("left", "\u{f702}"),
+            ("right", "\u{f703}"),
+            ("home", "\u{f729}"),
+            ("end", "\u{f72b}"),
+            ("pageup", "\u{f72c}"),
+            ("pagedown", "\u{f72d}"),
+        ];
+        for (name, text) in expected {
+            assert_eq!(equivalent(&shortcut(name)).map(|(t, _)| t), Some(text.to_string()), "{name}");
+        }
+    }
+
+    #[test]
+    fn every_key_name_weft_has_gives_an_appkit_character() {
+        for name in weft::KEY_NAMES {
+            assert!(equivalent(&shortcut(name)).is_some(), "{name}");
+        }
+        assert_eq!(weft::KEY_NAMES.len(), 14);
+    }
+
+    #[test]
+    fn an_unknown_key_name_gives_no_shortcut() {
+        assert_eq!(equivalent(&shortcut("f13")), None);
+        assert_eq!(equivalent(&shortcut("")), None);
+    }
+
+    #[test]
+    fn an_item_is_found_by_its_tag_across_the_menus_with_separators_counted() {
+        let menus = vec![
+            Menu::new("One").item(MenuItem::new("a", |_: &mut weft::Ui| {})).separator(),
+            Menu::new("Two").item(MenuItem::new("b", |_: &mut weft::Ui| {})),
+        ];
+        assert_eq!(app_item(&menus, 0).map(MenuItem::title), Some("a"));
+        assert!(app_item(&menus, 1).is_some_and(MenuItem::is_separator));
+        assert_eq!(app_item(&menus, 2).map(MenuItem::title), Some("b"));
+        assert!(app_item(&menus, 3).is_none());
+        assert!(app_item(&menus, -1).is_none());
     }
 }

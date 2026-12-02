@@ -260,7 +260,7 @@ fn main() {
         ids.multi
     }
 
-    let options = WindowOptions { title: TITLE.into(), width: 420., height: 300., clear: Color::WHITE, max_fps: None, activate: false };
+    let options = WindowOptions { title: TITLE.into(), width: 420., height: 300., clear: Color::WHITE, max_fps: None, activate: false, ..Default::default() };
     weft_macos::run(options, |ui| {
         let (single_slot, multi_slot) = (Slot::default(), Slot::default());
         let items = [

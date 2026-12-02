@@ -72,6 +72,7 @@ mod image;
 mod input;
 mod layout;
 mod list;
+pub mod menu;
 mod overlay;
 mod path;
 mod raster;
@@ -89,7 +90,8 @@ pub use canvas::{Canvas, Painter};
 pub use color::{Color, hsla, rgb, rgba};
 pub use edit::{Clipboard, EditCommand, MemoryClipboard, Motion};
 pub use el::{El, FONT_BOLD, FONT_MEDIUM, FONT_SEMIBOLD, Handler, Refine, Slot, canvas, div, icon, img, text, text_input};
-pub use focus::Key;
+pub use focus::{KEY_NAMES, Key, is_key_name};
+pub use menu::{Menu, MenuItem};
 pub use geom::{Corners, Edges, Point, Rect, Size, point, size};
 pub use icon::{Icon, IconId, Shape};
 pub use image::{Fit, Image, ImageFill, ImageId, MAX_IMAGE_SIDE};
@@ -109,7 +111,11 @@ mod access_tests;
 #[cfg(test)]
 mod anchor_tests;
 #[cfg(test)]
+mod focus_tests;
+#[cfg(test)]
 mod input_tests;
+#[cfg(test)]
+mod menu_tests;
 #[cfg(test)]
 mod overlay_tests;
 #[cfg(test)]

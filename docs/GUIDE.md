@@ -273,7 +273,10 @@ refinement, and `Ui::set_paint` changes any field of the base paint.
 
 A node takes clicks with `on_click`. A click fires on release, when the press
 and the release hit the same node. A node takes the keyboard with `focusable`.
-Tab and Shift-Tab move the focus through the focusable nodes in tree order.
+Tab and Shift-Tab move the focus through the focusable nodes in tab order: lowest
+`tab_index` first, then tree order among equal indexes. A negative index leaves
+Tab, but a click and `Ui::focus` still take the focus. The index sorts within
+each focus root only.
 `Ui::focus_visible(id)` gives the focus to a node the way Tab does: it shows the
 focus paint and scrolls the node into view, so arrow keys need no loop of
 `focus_next`. `Ui::reveal(id)` only scrolls the scroll containers around a node
@@ -281,6 +284,9 @@ until it is inside them. A node with a focus ring is revealed with room for the
 ring: the ring's width and gap stay free between the node and the top and bottom
 edge of each container, as far as the content's ends allow. A hidden node, or one
 that cannot take the focus, is left alone.
+
+`El::cursor` sets the pointer shape over a node: `Default`, `Pointer`, `Text`,
+`Crosshair`, `Grab`, `Grabbing`, `NotAllowed`, `ResizeX` or `ResizeY`.
 
 A node takes the wheel with `on_wheel`, which gets the wheel's delta in logical
 pixels and returns true when it takes the wheel. The wheel goes from the node under
@@ -384,6 +390,40 @@ letter after a space starts a new step, so undo takes back one word, with the
 spaces after it, at a time. Deletes join the same way. A paste, a cut, a
 newline and a composition each make a step of their own. A copy makes none.
 An input keeps the last 100 steps, and `set_input_text` forgets them all.
+
+## Menus
+
+`WindowOptions.menus` adds menus to the app. On macOS they stand between Edit
+and Window, with their items, separators, titles and shortcuts. Each item runs
+its handler once with the window's `Ui`, and the changes show in the next frame.
+
+```rust
+use weft::{Key, Menu, MenuItem, Ui, WindowOptions};
+
+let save = Key { name: "s".into(), command: true, ..Default::default() };
+let options = WindowOptions {
+    menus: vec![
+        Menu::new("File")
+            .item(MenuItem::new("Save", |ui: &mut Ui| ui.request_frame()).shortcut(save))
+            .separator()
+            .item(MenuItem::new("Close", |_: &mut Ui| {}).enabled_when(|ui: &Ui| ui.focused().is_some())),
+    ],
+    ..Default::default()
+};
+```
+
+`enabled_when` is asked each time the menu opens or its shortcut is pressed. A
+disabled item's shortcut does nothing, and the key goes on to the page. A key
+name that Weft does not have (`weft::KEY_NAMES`, or one character) gives the item
+no shortcut.
+
+A key press is given in this order: the focused text input, which types it or
+edits with it, then the page (`Ui::key`), then `App::key`, then the enabled menu
+item whose shortcut it is. While a text input has focus, a key without Command or
+Control types, and Command-C, -V, -X, -A, -Z and -Shift-Z edit the input, so no
+item runs for them. On macOS an app item's shortcut is handled through the same
+order, so the menu bar never runs it by key; choosing it with the mouse runs it
+too. `Headless::key` follows the same order.
 
 ## Drag
 

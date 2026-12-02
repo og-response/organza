@@ -32,3 +32,7 @@ objc2-core-text = "0.3.2"
 [[example]]
 name = "todo"
 test = true
+
+[[test]]
+name = "menu_bar"
+harness = false

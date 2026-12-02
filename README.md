@@ -71,7 +71,8 @@ dependencies. The full guide is in [docs/GUIDE.md](docs/GUIDE.md).
 - **Widgets**: button, primary button, text field, checkbox, switch, slider,
   select, dialog, tooltip and scroll area, drawn from a `Theme` with light and
   dark values.
-- **App**: a menu bar with App, Edit and Window menus, `on_main` for updates
+- **App**: a menu bar with App, Edit and Window menus, the app's own menus with
+  shortcuts (`WindowOptions.menus`), `on_main` for updates
   from other threads, timers with `Ui::wake_at`, and `dark_appearance`.
 - **VoiceOver** reads the page and presses, adjusts and edits its controls.
   Selecting text with VoiceOver is not there yet. Tested headless; not yet

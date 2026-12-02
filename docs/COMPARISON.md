@@ -104,7 +104,7 @@ GPUI has more features than Weft. Weft is a smaller framework for one platform.
 
 | Feature | Weft | GPUI | Where |
 | --- | --- | --- | --- |
-| Tab and Shift-Tab order | partly: tree order only | yes: tab index and tab stop | W: `weft/src/focus.rs:66`, `:72`. G: `gpui/src/elements/div.rs:824`, `:833`, `gpui/src/tab_stop.rs` |
+| Tab and Shift-Tab order | yes: tab index (negative skips Tab), then tree order | yes: tab index and tab stop | W: `weft/src/focus.rs:156`, `:114`. G: `gpui/src/elements/div.rs:824`, `:833`, `gpui/src/tab_stop.rs` |
 | Focus paint (ring, colours) | yes | yes (example) | W: `weft/src/el.rs:879`, `:897`. G: `gpui/examples/focus_visible.rs` |
 | Key handlers on nodes | yes: bubbling | yes | W: `weft/src/el.rs:905`, `weft/src/focus.rs:81`. G: `gpui/src/elements/div.rs:520`, `:1180` |
 | Key bindings and named actions | not found in the sources | yes | G: `gpui/src/action.rs:24`, `gpui/src/keymap/binding.rs:10`, `gpui/src/elements/div.rs:482`, `:854` |
@@ -123,7 +123,7 @@ GPUI has more features than Weft. Weft is a smaller framework for one platform.
 | --- | --- | --- | --- |
 | Clipboard text | yes: for text inputs | yes | W: `weft/src/edit.rs:68`, `weft-macos/src/clipboard.rs:11`. G: `gpui/src/platform.rs:631`, `:632` |
 | Clipboard images, paths, rich items | not found in the sources: text only | yes | W: `weft-macos/src/clipboard.rs:6`. G: `gpui/src/platform.rs:3218`, `:3259`, `:3393` |
-| Cursor shapes | partly: 3 (arrow, hand, text) | yes: many | W: `weft/src/input.rs:10`. G: `gpui/src/platform.rs:3130` |
+| Cursor shapes | partly: 9 (arrow, hand, text, crosshair, grab, grabbing, not allowed, two resizes) | yes: many | W: `weft/src/input.rs:10`. G: `gpui/src/platform.rs:3130` |
 
 ## Ready-made widgets in the framework
 
@@ -146,7 +146,7 @@ GPUI has more features than Weft. Weft is a smaller framework for one platform.
 | Feature | Weft | GPUI | Where |
 | --- | --- | --- | --- |
 | More than one window | no (README says so, `README.md:80`; `run` opens one) | yes. On the web: one window | W: `weft-macos/src/lib.rs:126`. G: `gpui/src/app.rs:1696`, `gpui_web/src/gpui_web.rs:1` |
-| Menu bar | partly: a fixed App, Edit and Window menu. The app cannot add items | yes: the app defines menus | W: `weft-macos/src/menu.rs:59`. G: `gpui/src/platform/app_menu.rs:76`, `gpui/src/app.rs:3072` |
+| Menu bar | partly: the app adds menus between Edit and Window, with items, separators and shortcuts (macOS); the App, Edit and Window menus are fixed | yes: the app defines menus | W: `weft/src/menu.rs:17`, `weft-macos/src/menu.rs:67`. G: `gpui/src/platform/app_menu.rs:76`, `gpui/src/app.rs:3072` |
 | Dock menu | not found in the sources | yes | G: `gpui/src/app.rs:3083` |
 | Context menu | not found in the sources | not found in the sources | n/a |
 | System notifications | not found in the sources | yes (macOS code found) | G: `gpui/src/platform.rs:575`, `gpui_macos/src/system_notifications.rs:1` |
@@ -205,7 +205,7 @@ Each point is in the tables above.
 - Key bindings, named actions and a keymap.
 - Drag and drop with a payload, and files dragged in from outside.
 - Clipboard items other than text.
-- Menus the app defines, a dock menu, system notifications and file dialogs.
+- A dock menu, system notifications and file dialogs.
 - Timed and spring animations.
 - A full SVG renderer and an image cache with loading from URIs.
 - Executors for async work, and entities with observers.

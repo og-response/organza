@@ -242,6 +242,7 @@ pub struct El {
     pub(crate) on_hover: Option<HoverHandler>,
     pub(crate) cursor: Option<Cursor>,
     pub(crate) focusable: bool,
+    pub(crate) tab_index: i16,
     pub(crate) ignores_pointer: bool,
     pub(crate) focus: Option<Refine>,
     pub(crate) slots: Vec<Slot>,
@@ -272,6 +273,7 @@ pub fn div() -> El {
         on_hover: None,
         cursor: None,
         focusable: false,
+        tab_index: 0,
         ignores_pointer: false,
         focus: None,
         slots: Vec::new(),
@@ -937,6 +939,14 @@ impl El {
     /// A hidden node cannot take it, see [`Ui::focus`].
     pub fn focusable(mut self) -> Self {
         self.focusable = true;
+        self
+    }
+    /// The place of the node in Tab order within its focus root: a lower
+    /// index comes first, and nodes with the same index keep tree order. A
+    /// negative index leaves Tab, but a click or [`Ui::focus`] still takes the
+    /// focus. Does nothing on a node that is not focusable.
+    pub fn tab_index(mut self, index: i16) -> Self {
+        self.tab_index = index;
         self
     }
     /// Makes the node and its subtree invisible to the pointer. Hover, presses,

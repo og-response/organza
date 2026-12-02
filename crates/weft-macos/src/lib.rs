@@ -33,7 +33,8 @@ use objc2_core_foundation::CGSize;
 use objc2_foundation::{MainThreadMarker, NSPoint, NSRect, NSSize, NSString};
 use objc2_metal::MTLPixelFormat;
 use objc2_quartz_core::CAMetalLayer;
-use weft::{El, Key, Size, Ui, div};
+use weft::menu::shortcut;
+use weft::{El, Key, Menu, Size, Ui, div};
 
 pub use weft::{App, FrameInfo, WindowOptions};
 
@@ -41,13 +42,20 @@ pub use clipboard::SystemClipboard;
 pub use coretext::CoreText;
 pub use decode::{decode_image, encode_png, load_image};
 pub use headless::Headless;
+#[doc(hidden)]
+pub use menu::build_bar;
 pub use renderer::Renderer;
 use view::{State, WeftView};
 
-/// Gives `key` to the Ui, and to the app when the Ui does not use it. Returns
-/// whether one of them used it.
-fn press(ui: &mut Ui, app: &mut dyn App, key: &Key) -> bool {
-    ui.key(key) || app.key(ui, key)
+/// Gives `key` to the Ui, then to the app, and when neither uses it, runs the
+/// enabled menu item whose shortcut it is. Returns whether one of them used it.
+fn press(ui: &mut Ui, app: &mut dyn App, menus: &[Menu], key: &Key) -> bool {
+    if ui.key(key) || app.key(ui, key) {
+        return true;
+    }
+    let Some(run) = shortcut(menus, ui, key) else { return false };
+    run(ui);
+    true
 }
 
 /// Runs `f` on the main thread with the window's Ui, and wakes the window so
@@ -80,12 +88,13 @@ pub fn run(options: WindowOptions, build: impl FnOnce(&mut Ui) -> Box<dyn App>) 
         }
     };
     renderer.set_clear(options.clear);
+    let menus = options.menus;
     let app = NSApplication::sharedApplication(mtm);
     // Without activation the app stays out of the Dock and the menu bar.
     let policy = if options.activate { NSApplicationActivationPolicy::Regular } else { NSApplicationActivationPolicy::Accessory };
     app.setActivationPolicy(policy);
     if options.activate {
-        menu::install(mtm, &app, &options.title);
+        menu::install(mtm, &app, &options.title, &menus);
     }
     let rect = NSRect::new(NSPoint::new(0., 0.), NSSize::new(options.width, options.height));
     let window = unsafe {
@@ -137,7 +146,7 @@ pub fn run(options: WindowOptions, build: impl FnOnce(&mut Ui) -> Box<dyn App>) 
     let mut ui = Ui::new(Box::new(text), Size { w: options.width as f32, h: options.height as f32 }, scale as f32, root);
     ui.set_clipboard(Box::new(SystemClipboard::general()));
     let application = build(&mut ui);
-    WeftView::start(&view, State::new(ui, application, renderer, layer), options.max_fps);
+    WeftView::start(&view, State::new(ui, application, renderer, layer, menus), options.max_fps);
 
     if options.activate {
         window.makeKeyAndOrderFront(None);

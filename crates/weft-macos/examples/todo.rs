@@ -205,7 +205,7 @@ fn main() {
 
 
     let theme = Theme::light();
-    let options = WindowOptions { title: "To do".into(), width: 420., height: 560., clear: theme.background, max_fps: None, activate: true };
+    let options = WindowOptions { title: "To do".into(), width: 420., height: 560., clear: theme.background, max_fps: None, activate: true, ..Default::default() };
     let args: Vec<String> = std::env::args().collect();
     if let Some(at) = args.iter().position(|arg| arg == "--snapshot") {
         let path = PathBuf::from(args.get(at + 1).expect("usage: todo --snapshot OUT.png"));

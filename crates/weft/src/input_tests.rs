@@ -2081,3 +2081,13 @@ fn a_node_is_hit_and_placed_where_the_sideways_offset_draws_it() {
     assert_eq!(ui.bounds(b).unwrap().x, view.x + 50.);
     assert_eq!(ui.hit_test(point(view.x + 60., view.y + 5.)), Some(b));
 }
+
+#[test]
+fn the_pointer_shapes_are_shown_as_the_node_sets_them() {
+    let shapes = [Cursor::Crosshair, Cursor::Grab, Cursor::Grabbing, Cursor::NotAllowed, Cursor::ResizeX, Cursor::ResizeY];
+    for shape in shapes {
+        let mut ui = ui_with(div().w(100.).h(100.).cursor(shape));
+        ui.dispatch(Event::MouseMove { pos: point(50., 50.) });
+        assert_eq!(ui.cursor(), shape);
+    }
+}

@@ -469,7 +469,7 @@ mod tests {
     fn seeded(ui: Ui) -> Retained<WeftView> {
         let view = blank();
         let renderer = Renderer::new().expect("a Metal device");
-        view.install(State::new(ui, Box::new(Idle), renderer, CAMetalLayer::new()));
+        view.install(State::new(ui, Box::new(Idle), renderer, CAMetalLayer::new(), Vec::new()));
         let snapshot = view.read_ui(|ui| Snapshot::new(ui.access_tree())).expect("the state is free");
         view.ivars().access.borrow_mut().snapshot = snapshot;
         view

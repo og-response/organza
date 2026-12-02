@@ -3,7 +3,7 @@
 
 use std::time::Instant;
 
-use crate::{Color, Key, Ui};
+use crate::{Color, Key, Menu, Ui};
 
 /// How a window is made.
 pub struct WindowOptions {
@@ -20,11 +20,14 @@ pub struct WindowOptions {
     /// Whether the window takes the keyboard and brings the app forward. False
     /// shows it without either, for a test window that must not steal typing.
     pub activate: bool,
+    /// The app's own menus, shown between Edit and Window on macOS. Their
+    /// shortcuts run them on every platform. Empty by default.
+    pub menus: Vec<Menu>,
 }
 
 impl Default for WindowOptions {
     fn default() -> Self {
-        Self { title: "Weft".into(), width: 1280., height: 820., clear: Color::WHITE, max_fps: None, activate: true }
+        Self { title: "Weft".into(), width: 1280., height: 820., clear: Color::WHITE, max_fps: None, activate: true, menus: Vec::new() }
     }
 }
 

@@ -4,6 +4,17 @@
 use crate::geom::Point;
 use crate::tree::{LayerKind, NONE, NodeId, Ui};
 
+/// The names of the keys that are not characters. A [`Key`] names any other
+/// key by its character.
+pub const KEY_NAMES: &[&str] = &[
+    "tab", "enter", "space", "escape", "left", "right", "up", "down", "backspace", "delete", "home", "end", "pageup", "pagedown",
+];
+
+/// Whether `name` is a key name that [`Key`] has: one character, or one of [`KEY_NAMES`].
+pub fn is_key_name(name: &str) -> bool {
+    name.chars().count() == 1 || KEY_NAMES.contains(&name)
+}
+
 /// A key press, as the focused node sees it. `name` is "tab", "enter",
 /// "space", "escape", "left", "right", "up", "down", "backspace", "delete",
 /// "home", "end", "pageup" or "pagedown". Any other key is named by its character.
@@ -62,14 +73,14 @@ impl Ui {
         (host != NONE).then(|| self.id(host))
     }
 
-    /// Moves the focus to the next focusable node in tree order, wrapping
-    /// around, and scrolls it into view.
+    /// Moves the focus to the next node in Tab order, wrapping around, and
+    /// scrolls it into view.
     pub fn focus_next(&mut self) {
         self.step_focus(true);
     }
 
-    /// Moves the focus to the previous focusable node in tree order, wrapping
-    /// around, and scrolls it into view.
+    /// Moves the focus to the previous node in Tab order, wrapping around, and
+    /// scrolls it into view.
     pub fn focus_previous(&mut self) {
         self.step_focus(false);
     }
@@ -107,25 +118,62 @@ impl Ui {
         }
     }
 
-    /// Moves the focus one focusable node forward or back, through the focus
-    /// roots in Tab order. Returns whether there was one to go to.
+    /// Moves the focus one step forward or back in Tab order, through the
+    /// focus roots. A focused node that Tab skips moves it to the nearest node
+    /// that Tab visits in tree order, wrapping around. Returns whether there
+    /// was one to go to.
     fn step_focus(&mut self, forward: bool) -> bool {
-        let mut order = Vec::new();
-        for root in self.focus_roots() {
-            self.collect_focusable(root, &mut order);
-        }
+        let order = self.tab_order();
         let len = order.len();
         if len == 0 {
             return false;
         }
-        let next = match (order.iter().position(|&n| n == self.focused), forward) {
-            (Some(i), true) => order[(i + 1) % len],
-            (Some(i), false) => order[(i + len - 1) % len],
-            (None, true) => order[0],
-            (None, false) => order[len - 1],
+        let next = match order.iter().position(|&n| n == self.focused) {
+            Some(i) => order[if forward { (i + 1) % len } else { (i + len - 1) % len }],
+            None => self.tab_from_skipped(&order, forward),
         };
         self.focus_by_keyboard(next);
         true
+    }
+
+    /// The node Tab goes to from a focused node that Tab does not visit, or
+    /// from no node: the nearest visited node after it in tree order (before
+    /// it for Shift-Tab), else the first or last in `order`.
+    fn tab_from_skipped(&self, order: &[u32], forward: bool) -> u32 {
+        let tree = self.focus_nodes_in_tree_order();
+        if let Some(at) = tree.iter().position(|&n| n == self.focused) {
+            let visited = |n: &&u32| self.nodes[**n as usize].tab_index >= 0;
+            let found = if forward { tree[at + 1..].iter().find(visited) } else { tree[..at].iter().rev().find(visited) };
+            if let Some(&n) = found {
+                return n;
+            }
+        }
+        if forward { order[0] } else { order[order.len() - 1] }
+    }
+
+    /// The focusable nodes of the focus roots in tree order, including the
+    /// ones Tab skips.
+    fn focus_nodes_in_tree_order(&self) -> Vec<u32> {
+        let mut out = Vec::new();
+        for root in self.focus_roots() {
+            self.collect_focusable(root, &mut out);
+        }
+        out
+    }
+
+    /// The nodes Tab visits, in Tab order: within each focus root, the nodes
+    /// with a tab index of zero or more, sorted by index, and in tree order
+    /// among equal indexes. The roots keep their order.
+    fn tab_order(&self) -> Vec<u32> {
+        let mut order = Vec::new();
+        for root in self.focus_roots() {
+            let mut nodes = Vec::new();
+            self.collect_focusable(root, &mut nodes);
+            nodes.retain(|&n| self.nodes[n as usize].tab_index >= 0);
+            nodes.sort_by_key(|&n| self.nodes[n as usize].tab_index);
+            order.extend(nodes);
+        }
+        order
     }
 
     /// Gives the focus to `n` with its focus paint, and scrolls it into view.

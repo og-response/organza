@@ -15,6 +15,18 @@ pub enum Cursor {
     Pointer,
     /// An I-beam, for text.
     Text,
+    /// A thin cross, for picking a point.
+    Crosshair,
+    /// An open hand, for something that can be taken hold of.
+    Grab,
+    /// A closed hand, for something held.
+    Grabbing,
+    /// A circle with a slash, for an action that is not allowed.
+    NotAllowed,
+    /// A two-headed arrow left and right, for resizing across.
+    ResizeX,
+    /// A two-headed arrow up and down, for resizing up and down.
+    ResizeY,
 }
 
 /// A platform input event, in window coordinates in logical pixels.

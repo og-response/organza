@@ -25,7 +25,7 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let path = PathBuf::from(args.first().expect("usage: widgets OUT.png [--dark]"));
     let theme = if args.iter().any(|a| a == "--dark") { Theme::dark() } else { Theme::light() };
-    let options = WindowOptions { title: "Widgets".into(), width: 520., height: 760., clear: theme.background, max_fps: None, activate: false };
+    let options = WindowOptions { title: "Widgets".into(), width: 520., height: 760., clear: theme.background, max_fps: None, activate: false, ..Default::default() };
     let stem = path.file_stem().expect("a file name").to_string_lossy().into_owned();
     for (state, suffix) in [(State::Tooltip, ""), (State::Menu, "-menu"), (State::Dialog, "-dialog")] {
         let out = path.with_file_name(format!("{stem}{suffix}.png"));

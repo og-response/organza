@@ -6,7 +6,7 @@ use std::io;
 use std::path::Path;
 use std::time::Instant;
 
-use weft::{El, Key, Size, Ui, div};
+use weft::{El, Key, Menu, Size, Ui, div};
 
 use crate::coretext::CoreText;
 use crate::png;
@@ -28,6 +28,7 @@ pub struct Headless {
     frames: u64,
     width: usize,
     height: usize,
+    menus: Vec<Menu>,
 }
 
 impl Headless {
@@ -45,7 +46,7 @@ impl Headless {
         let root: El = div().size_full();
         let mut ui = Ui::new(Box::new(text), Size { w: options.width as f32, h: options.height as f32 }, scale as f32, root);
         let app = build(&mut ui);
-        Ok(Headless { ui, app, renderer, start: Instant::now(), frames: 0, width, height })
+        Ok(Headless { ui, app, renderer, start: Instant::now(), frames: 0, width, height, menus: options.menus.clone() })
     }
 
     /// The app's Ui, to read it or change it between frames, as a test does.
@@ -53,10 +54,11 @@ impl Headless {
         &mut self.ui
     }
 
-    /// Gives a key press to the Ui and, when the Ui does not use it, to the
-    /// app's [`App::key`]. Returns whether one of them used it.
+    /// Gives a key press to the Ui, then to the app's [`App::key`], and when
+    /// neither uses it, runs the enabled menu item whose shortcut it is.
+    /// Returns whether one of them used it.
     pub fn key(&mut self, key: &Key) -> bool {
-        press(&mut self.ui, self.app.as_mut(), key)
+        press(&mut self.ui, self.app.as_mut(), &self.menus, key)
     }
 
     /// Runs one application frame, at the next step of 60 Hz.
@@ -88,7 +90,7 @@ mod tests {
     use std::cell::RefCell;
     use std::rc::Rc;
 
-    use weft::{Key, NodeId};
+    use weft::{Key, MenuItem, NodeId};
 
     use super::*;
 
@@ -140,6 +142,24 @@ mod tests {
         let (mut headless, calls) = app_with_a_focused_node(false);
         assert!(headless.key(&press("x")));
         assert!(calls.borrow().is_empty());
+    }
+
+    #[test]
+    fn a_key_nobody_uses_runs_the_menu_item_with_that_shortcut() {
+        let runs = Rc::new(std::cell::Cell::new(0));
+        let counter = runs.clone();
+        let save = Key { name: "s".into(), command: true, ..Default::default() };
+        let options = WindowOptions {
+            width: 100.,
+            height: 100.,
+            menus: vec![Menu::new("File").item(MenuItem::new("Save", move |_: &mut Ui| counter.set(counter.get() + 1)).shortcut(save.clone()))],
+            ..Default::default()
+        };
+        let mut headless = Headless::new(&options, 1., |_| Box::new(())).expect("a headless app");
+        assert!(headless.key(&save));
+        assert_eq!(runs.get(), 1);
+        assert!(!headless.key(&Key { name: "s".into(), ..Default::default() }));
+        assert_eq!(runs.get(), 1);
     }
 
     #[test]

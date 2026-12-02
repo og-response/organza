@@ -21,7 +21,7 @@ fn main() {
     }
 
     let path = PathBuf::from(std::env::args().nth(1).expect("usage: emoji PATH.png"));
-    let options = WindowOptions { title: "Emoji".into(), width: 560., height: 900., clear: Color::WHITE, max_fps: None, activate: true };
+    let options = WindowOptions { title: "Emoji".into(), width: 560., height: 900., clear: Color::WHITE, max_fps: None, activate: true, ..Default::default() };
     weft_macos::snapshot(&options, 2., 2, &path, move |ui| {
         let (typed, placeholder) = (Slot::default(), Slot::default());
         let sizes = [14., 24., 64.].map(|size| text("Smile 😀 party 🎉 dog 🐶 and a heart ❤️").text_size(size).text_color(rgb(0x0f172a)));

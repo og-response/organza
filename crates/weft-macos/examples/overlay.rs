@@ -27,7 +27,7 @@ fn main() {
     }
 
     let path = PathBuf::from(std::env::args().nth(1).expect("usage: overlay PATH.png"));
-    let options = WindowOptions { title: "Overlay".into(), width: 560., height: 420., clear: Color::WHITE, max_fps: None, activate: true };
+    let options = WindowOptions { title: "Overlay".into(), width: 560., height: 420., clear: Color::WHITE, max_fps: None, activate: true, ..Default::default() };
     weft_macos::snapshot(&options, 2., 2, &path, move |ui| {
         let target = Slot::default();
         let rows: Vec<El> = (0..10).map(|i| row(i, (i == 4).then_some(&target))).collect();
