@@ -331,12 +331,13 @@ impl Ui {
             let max_r = rect.w.min(rect.h) * 0.5;
             let data = [radii.tl.min(max_r), radii.tr.min(max_r), radii.br.min(max_r), radii.bl.min(max_r)];
             // A node emits the same instances in every state it can show: its
-            // own paint, its hover paint and the paint a running transition
+            // own paint, its hover, focus and pressed paints and the paint a running transition
             // starts from. So hovering and transitions patch and never encode.
             let hover = node.hover.as_deref();
             let active = node.active.as_deref();
+            let focus = node.focus.as_deref();
             let from = node.anim.as_deref().map(|a| &a.from);
-            let either = |f: fn(&Paint) -> bool| f(&node.paint) || hover.is_some_and(f) || active.is_some_and(f) || from.is_some_and(f);
+            let either = |f: fn(&Paint) -> bool| f(&node.paint) || hover.is_some_and(f) || active.is_some_and(f) || focus.is_some_and(f) || from.is_some_and(f);
             if either(|p| p.shadow.is_some_and(|s| s.color.is_visible())) {
                 let sh = paint.shadow.unwrap_or_default();
                 let spread = sh.spread;

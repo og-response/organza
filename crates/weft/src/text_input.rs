@@ -1,6 +1,6 @@
-//! Text inputs: focus, the commands applied to the focused input, caret
-//! placement on the wrapped lines, the blink, and the paint of the selection,
-//! the marked text and the caret.
+//! Text inputs: the commands applied to the focused input, caret placement on
+//! the wrapped lines, the blink, and the paint of the selection, the marked
+//! text and the caret. Which node has the focus is in `focus.rs`.
 //!
 //! An input is two nodes. The outer node keeps the state and the box, and
 //! roots its own layer. Its one child, the field, holds the text and is as
@@ -244,36 +244,32 @@ impl Ui {
         self.sync_field(host);
     }
 
-    /// Makes the input `id` the focused one. Only inputs take focus, and a
-    /// removed node does nothing.
-    pub fn focus(&mut self, id: NodeId) {
-        let Some(host) = self.resolve(id).filter(|&n| self.nodes[n as usize].input.is_some()) else { return };
-        if self.focused == host {
-            return;
-        }
-        self.blur();
-        self.focused = host;
-        self.restart_blink(host);
-        self.sync_field(host);
+    /// The focused node if it is a text input, or NONE.
+    pub(crate) fn focused_host(&self) -> u32 {
+        if self.focused != NONE && self.nodes[self.focused as usize].input.is_some() { self.focused } else { NONE }
     }
 
-    /// Removes the focus from the focused input.
-    pub fn blur(&mut self) {
-        let host = std::mem::replace(&mut self.focused, NONE);
-        self.drag_input = NONE;
-        if host != NONE {
-            // Losing the focus ends the composition, and its text stays.
-            if let Some(input) = self.nodes[host as usize].input.as_deref_mut() {
+    /// Whether the focused node is a multi-line text input.
+    pub(crate) fn focused_multiline(&self) -> bool {
+        let host = self.focused_host();
+        host != NONE && self.input_of(host).multiline
+    }
+
+    /// Called when the focus moves from `old` to `new` (either may be NONE).
+    /// An input that loses the focus ends its composition and keeps its
+    /// text. One that gets it restarts its blink and shows its caret.
+    pub(crate) fn input_focus_moved(&mut self, old: u32, new: u32) {
+        if old != NONE && self.nodes[old as usize].input.is_some() {
+            if let Some(input) = self.nodes[old as usize].input.as_deref_mut() {
                 input.edit.unmark();
             }
-            let field = self.field_of(host);
+            let field = self.field_of(old);
             self.queue_paint(field);
         }
-    }
-
-    /// The focused input, if any.
-    pub fn focused(&self) -> Option<NodeId> {
-        (self.focused != NONE).then(|| self.id(self.focused))
+        if new != NONE && self.nodes[new as usize].input.is_some() {
+            self.restart_blink(new);
+            self.sync_field(new);
+        }
     }
 
     /// Replaces the clipboard that copy, cut and paste use. The default is in memory.
@@ -284,10 +280,10 @@ impl Ui {
     /// Applies `command` to the focused input. Returns whether its text,
     /// caret or selection changed. A change of text calls `on_change` once.
     pub fn edit(&mut self, command: EditCommand) -> bool {
-        if self.focused == NONE {
+        let host = self.focused_host();
+        if host == NONE {
             return false;
         }
-        let host = self.focused;
         match command {
             EditCommand::Copy => {
                 self.copy_selection(host);
@@ -338,17 +334,14 @@ impl Ui {
         count
     }
 
-    /// A press on the node `hit`: focuses the input under it and places the
-    /// caret, or selects a word (double press) or a line (triple press). A
-    /// press anywhere else blurs. Returns whether the press took the focus.
+    /// A press on the node `hit`, already focused by [`Ui::press_focus`] when
+    /// it is an input: places the caret, or selects a word (double press) or a
+    /// line (triple press). Returns whether it placed a caret.
     pub(crate) fn press_text(&mut self, hit: u32, pos: Point, count: u32) -> bool {
         let host = self.nearest(hit, |n| n.input.is_some());
-        if host == NONE {
-            let had_focus = self.focused != NONE;
-            self.blur();
-            return had_focus;
+        if host == NONE || host != self.focused {
+            return false;
         }
-        self.focus(self.id(host));
         let at = self.caret_index_at(host, pos);
         let input = self.input_of(host);
         let range = match count {
@@ -392,10 +385,10 @@ impl Ui {
     /// Shows the caret for the current half-period of the blink: repaints it
     /// when it shows or hides, and asks for a frame at the next change.
     pub(crate) fn blink(&mut self) {
-        if self.focused == NONE {
+        let host = self.focused_host();
+        if host == NONE {
             return;
         }
-        let host = self.focused;
         let now = self.now;
         let input = self.input_mut(host);
         let half = now.saturating_duration_since(input.blink_from).as_nanos() / BLINK.as_nanos();
@@ -570,7 +563,7 @@ impl Ui {
     /// After layout: a focused input whose box changed since its caret was
     /// revealed reveals the caret again, and repaints its field.
     pub(crate) fn reveal_resized_focus(&mut self) {
-        let host = self.focused;
+        let host = self.focused_host();
         if host == NONE || self.input_of(host).revealed_for == self.view_size(host) {
             return;
         }

@@ -62,8 +62,15 @@ impl LayoutPartialTree for Ui {
             if let Some(t) = node.text.as_deref_mut() {
                 t.lines_width = f32::NAN;
             }
+            // An input's field is painted in the input's own layer, and clamps
+            // its scroll to the box when it is encoded, so the box moving encodes it too.
+            let field = node.input.is_some().then(|| node.children[0]);
             let layer = node.layer;
             self.layers[layer as usize].needs_encode = true;
+            if let Some(field) = field {
+                let field_layer = self.nodes[field as usize].layer;
+                self.layers[field_layer as usize].needs_encode = true;
+            }
         }
     }
 

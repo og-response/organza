@@ -933,3 +933,434 @@ fn a_blank_line_inside_a_selection_shows_a_row() {
     assert_eq!(rows.len(), 3, "one row per line, the blank one too");
     assert!(rows[1][2] > 0. && rows[1][2] < CHAR, "a narrow row: {:?}", rows[1]);
 }
+
+// Focus, keys and drags.
+
+/// A window with `el` in it, and the id of `el`.
+fn node(el: El) -> (Ui, NodeId) {
+    input(el)
+}
+
+fn key(name: &str) -> Key {
+    Key { name: name.into(), ..Default::default() }
+}
+
+fn shift_tab() -> Key {
+    Key { name: "tab".into(), shift: true, ..Default::default() }
+}
+
+fn ids(slots: &[Slot]) -> Vec<NodeId> {
+    slots.iter().map(|s| s.get().expect("mounted")).collect()
+}
+
+/// The background the node shows now, after its state paints.
+fn shown_bg(ui: &Ui, id: NodeId) -> Color {
+    ui.nodes[ui.resolve(id).expect("live") as usize].paint().bg
+}
+
+#[test]
+fn only_a_focusable_node_takes_the_focus() {
+    let (mut ui, plain) = node(div().h(20.));
+    ui.focus(plain);
+    assert_eq!(ui.focused(), None);
+
+    let (mut ui, button) = node(div().h(20.).focusable());
+    ui.focus(button);
+    assert_eq!((ui.focused(), ui.focused_input()), (Some(button), None));
+    ui.blur();
+    assert_eq!(ui.focused(), None);
+}
+
+#[test]
+fn a_text_input_is_focusable_and_is_the_focused_input_when_focused() {
+    let (mut ui, id) = node(text_input("ab"));
+    ui.focus(id);
+    assert_eq!((ui.focused(), ui.focused_input()), (Some(id), Some(id)));
+    ui.blur();
+    assert_eq!((ui.focused(), ui.focused_input()), (None, None));
+}
+
+#[test]
+fn focus_moves_through_the_focusable_nodes_in_tree_order_and_wraps() {
+    let slots: Vec<Slot> = (0..4).map(|_| Slot::default()).collect();
+    let root = div()
+        .flex_col()
+        .child(div().focusable().slot(&slots[0]))
+        .child(div().child(div().focusable().slot(&slots[1])).child(text("plain")).child(div().focusable().slot(&slots[2])))
+        .child(div().focusable().slot(&slots[3]));
+    let mut ui = ui_with(root);
+    let [a, b, c, d]: [NodeId; 4] = ids(&slots).try_into().unwrap();
+
+    ui.focus_next();
+    assert_eq!(ui.focused(), Some(a));
+    ui.focus_next();
+    assert_eq!(ui.focused(), Some(b));
+    ui.focus_next();
+    assert_eq!(ui.focused(), Some(c));
+    ui.focus_next();
+    assert_eq!(ui.focused(), Some(d));
+    ui.focus_next();
+    assert_eq!(ui.focused(), Some(a), "wraps to the first");
+    ui.focus_previous();
+    assert_eq!(ui.focused(), Some(d), "wraps to the last");
+    ui.focus_previous();
+    assert_eq!(ui.focused(), Some(c));
+}
+
+#[test]
+fn focus_moves_from_nothing_go_to_the_first_or_the_last() {
+    let slots: Vec<Slot> = (0..2).map(|_| Slot::default()).collect();
+    let mut ui = ui_with(div().flex_col().child(div().focusable().slot(&slots[0])).child(div().focusable().slot(&slots[1])));
+    let [first, last]: [NodeId; 2] = ids(&slots).try_into().unwrap();
+    ui.focus_previous();
+    assert_eq!(ui.focused(), Some(last));
+    ui.blur();
+    ui.focus_next();
+    assert_eq!(ui.focused(), Some(first));
+}
+
+#[test]
+fn focus_moves_skip_the_nodes_inside_a_hidden_subtree() {
+    let slots: Vec<Slot> = (0..3).map(|_| Slot::default()).collect();
+    let mut ui = ui_with(
+        div()
+            .flex_col()
+            .child(div().focusable().slot(&slots[0]))
+            .child(div().hidden().child(div().focusable().slot(&slots[1])))
+            .child(div().focusable().slot(&slots[2])),
+    );
+    let [a, _hidden, c]: [NodeId; 3] = ids(&slots).try_into().unwrap();
+    ui.focus_next();
+    assert_eq!(ui.focused(), Some(a));
+    ui.focus_next();
+    assert_eq!(ui.focused(), Some(c));
+    ui.focus_next();
+    assert_eq!(ui.focused(), Some(a));
+}
+
+#[test]
+fn a_node_focused_by_the_keyboard_is_scrolled_into_view_in_its_scroll_container() {
+    let (list_slot, item_slot) = (Slot::default(), Slot::default());
+    let mut list = div().h(100.).flex_col().overflow_y_scroll().slot(&list_slot);
+    for i in 0..10 {
+        let row = if i == 7 { div().h(30.).flex_shrink_0().focusable().slot(&item_slot) } else { div().h(30.).flex_shrink_0() };
+        list = list.child(row);
+    }
+    let mut ui = ui_with(list);
+    let (list, item) = (list_slot.get().unwrap(), item_slot.get().unwrap());
+    ui.focus_next();
+    assert_eq!(ui.focused(), Some(item));
+    assert!(ui.scroll_y(list).unwrap() > 0., "the list scrolled");
+    let (b, c) = (ui.bounds(item).unwrap(), ui.bounds(list).unwrap());
+    assert!(b.y >= c.y && b.y + b.h <= c.y + c.h, "item {b:?} inside list {c:?}");
+}
+
+#[test]
+fn a_press_focuses_the_nearest_focusable_node_under_the_pointer_and_a_press_elsewhere_blurs() {
+    let outer = Slot::default();
+    let mut ui = ui_with(
+        div()
+            .flex_col()
+            .child(div().w(100.).h(40.).focusable().slot(&outer).child(div().w(50.).h(20.)))
+            .child(div().w(100.).h(40.)),
+    );
+    let outer = outer.get().unwrap();
+    press(&mut ui, point(10., 10.));
+    release(&mut ui, point(10., 10.));
+    assert_eq!(ui.focused(), Some(outer), "the plain child gives the press to its focusable parent");
+
+    press(&mut ui, point(10., 60.));
+    release(&mut ui, point(10., 60.));
+    assert_eq!(ui.focused(), None, "a press on a plain node blurs");
+}
+
+#[test]
+fn a_key_goes_to_the_focused_node_then_up_the_tree_until_a_handler_takes_it() {
+    let log = Rc::new(RefCell::new(Vec::new()));
+    let (child_log, parent_log, grand_log) = (log.clone(), log.clone(), log.clone());
+    let child = Slot::default();
+    let root = div().child(
+        div()
+            .on_key(move |_, _, _| {
+                grand_log.borrow_mut().push("grand");
+                false
+            })
+            .child(
+                div()
+                    .on_key(move |_, _, _| {
+                        parent_log.borrow_mut().push("parent");
+                        true
+                    })
+                    .child(
+                        div()
+                            .focusable()
+                            .slot(&child)
+                            .on_key(move |_, _, _| {
+                                child_log.borrow_mut().push("child");
+                                false
+                            }),
+                    ),
+            ),
+    );
+    let mut ui = ui_with(root);
+    ui.focus(child.get().unwrap());
+    assert!(ui.key(&key("a")));
+    assert_eq!(*log.borrow(), ["child", "parent"]);
+}
+
+#[test]
+fn a_key_with_nothing_focused_reaches_no_handler_and_reacts_to_nothing_but_tab() {
+    let (count, on_click) = counter();
+    let (mut ui, _) = node(div().focusable().on_click(on_click));
+    assert!(!ui.key(&key("a")));
+    assert!(!ui.key(&key("enter")));
+    assert!(!ui.key(&key("escape")));
+    assert_eq!(count.get(), 0);
+    assert!(ui.key(&key("tab")), "Tab moves the focus from nothing");
+    assert!(ui.focused().is_some());
+}
+
+#[test]
+fn enter_and_space_click_the_focused_node_and_escape_blurs() {
+    let (count, on_click) = counter();
+    let (mut ui, id) = node(div().focusable().on_click(on_click));
+    ui.focus(id);
+    assert!(ui.key(&key("enter")));
+    assert!(ui.key(&key("space")));
+    assert_eq!(count.get(), 2);
+    assert!(ui.key(&key("escape")));
+    assert_eq!(ui.focused(), None);
+}
+
+#[test]
+fn enter_on_a_focused_node_without_a_click_handler_does_nothing() {
+    let (mut ui, id) = node(div().focusable());
+    ui.focus(id);
+    assert!(!ui.key(&key("enter")));
+    assert_eq!(ui.focused(), Some(id));
+}
+
+#[test]
+fn tab_and_shift_tab_move_the_focus_unless_a_handler_takes_the_key() {
+    let slots: Vec<Slot> = (0..2).map(|_| Slot::default()).collect();
+    let mut ui = ui_with(div().flex_col().child(div().focusable().slot(&slots[0])).child(div().focusable().slot(&slots[1])));
+    let [a, b]: [NodeId; 2] = ids(&slots).try_into().unwrap();
+    ui.focus(a);
+    assert!(ui.key(&key("tab")));
+    assert_eq!(ui.focused(), Some(b));
+    assert!(ui.key(&shift_tab()));
+    assert_eq!(ui.focused(), Some(a));
+
+    let taker = Slot::default();
+    let mut ui = ui_with(div().flex_col().child(div().focusable().slot(&taker).on_key(|_, _, k| k.name == "tab")).child(div().focusable()));
+    let t = taker.get().unwrap();
+    ui.focus(t);
+    assert!(ui.key(&key("tab")));
+    assert_eq!(ui.focused(), Some(t), "the handler took Tab, so the focus stays");
+}
+
+#[test]
+fn tab_in_a_single_line_input_moves_the_focus_to_the_next_node() {
+    let slots: Vec<Slot> = (0..2).map(|_| Slot::default()).collect();
+    let mut ui = ui_with(div().flex_col().child(text_input("ab").slot(&slots[0])).child(div().focusable().slot(&slots[1])));
+    let [field, button]: [NodeId; 2] = ids(&slots).try_into().unwrap();
+    ui.focus(field);
+    assert!(ui.key(&key("tab")));
+    assert_eq!((ui.focused(), ui.focused_input()), (Some(button), None));
+}
+
+#[test]
+fn a_key_handler_can_use_the_ui_it_is_given() {
+    let slots: Vec<Slot> = (0..2).map(|_| Slot::default()).collect();
+    let mut ui = ui_with(
+        div()
+            .flex_col()
+            .child(div().focusable().slot(&slots[0]).on_key(|ui, _, k| {
+                if k.name == "down" {
+                    ui.focus_next();
+                    return true;
+                }
+                false
+            }))
+            .child(div().focusable().slot(&slots[1])),
+    );
+    let [a, b]: [NodeId; 2] = ids(&slots).try_into().unwrap();
+    ui.focus(a);
+    assert!(ui.key(&key("down")));
+    assert_eq!(ui.focused(), Some(b));
+}
+
+#[test]
+fn focus_paint_shows_only_for_keyboard_focus_and_patches_under_pressed_and_hover() {
+    let (mut ui, id) = node(div().w(40.).h(40.).focusable().bg(rgb(0x000000)).hover_bg(rgb(0x222222)).active_bg(rgb(0x333333)).focus_bg(rgb(0x111111)));
+    ui.focus(id);
+    assert_eq!(shown_bg(&ui, id), rgb(0x000000), "a focus from code does not show the focus paint");
+    ui.blur();
+
+    ui.focus_next();
+    assert_eq!(shown_bg(&ui, id), rgb(0x111111), "a keyboard focus shows it");
+    ui.dispatch(Event::MouseMove { pos: point(5., 5.) });
+    assert_eq!(shown_bg(&ui, id), rgb(0x111111), "focus wins over hover");
+    ui.prepare();
+    ui.dispatch(Event::MouseDown { pos: point(5., 5.) });
+    assert_eq!(shown_bg(&ui, id), rgb(0x333333), "a press wins over the focus");
+    ui.dispatch(Event::MouseUp { pos: point(5., 5.) });
+    assert_eq!(shown_bg(&ui, id), rgb(0x222222), "a press by the mouse took the focus, so hover shows");
+}
+
+#[test]
+fn a_press_that_focuses_a_node_does_not_show_the_focus_paint() {
+    let (mut ui, id) = node(div().w(40.).h(40.).focusable().bg(rgb(0x000000)).focus_bg(rgb(0x111111)));
+    ui.dispatch(Event::MouseMove { pos: point(5., 5.) });
+    press(&mut ui, point(5., 5.));
+    release(&mut ui, point(5., 5.));
+    assert_eq!(ui.focused(), Some(id));
+    assert_eq!(shown_bg(&ui, id), rgb(0x000000));
+}
+
+#[test]
+fn focus_paint_sets_the_border_and_the_shadow_too() {
+    let (mut ui, id) = node(div().focusable().border_color(Color::BLACK).focus_border_color(rgb(0x0000ff)).focus_shadow(Color::BLACK, point(0., 2.), 4., 0.));
+    ui.focus_next();
+    let paint = ui.nodes[ui.resolve(id).unwrap() as usize].paint().clone();
+    assert_eq!(paint.border_color, rgb(0x0000ff));
+    assert_eq!(paint.shadow.map(|s| s.blur), Some(4.));
+}
+
+#[test]
+fn focus_paint_eases_with_the_transition() {
+    let (mut ui, id) = node(div().focusable().focus_bg(rgb(0x111111)).transition(Duration::from_millis(200)));
+    ui.focus_next();
+    assert!(ui.nodes[ui.resolve(id).unwrap() as usize].anim.is_some());
+}
+
+#[test]
+fn a_drag_gets_start_move_and_one_end_with_window_and_local_points() {
+    let log = Rc::new(RefCell::new(Vec::new()));
+    let l = log.clone();
+    let slot = Slot::default();
+    let mut ui = ui_with(div().flex_col().child(div().h(30.)).child(div().w(100.).h(50.).slot(&slot).on_drag(move |_, _, e| l.borrow_mut().push(e))));
+    press(&mut ui, point(10., 40.));
+    ui.dispatch(Event::MouseMove { pos: point(150., 90.) });
+    ui.dispatch(Event::MouseUp { pos: point(150., 90.) });
+    ui.dispatch(Event::MouseMove { pos: point(160., 90.) });
+    let at = |phase, pos: Point, local: Point| DragEvent { phase, pos, local };
+    assert_eq!(
+        *log.borrow(),
+        [
+            at(DragPhase::Start, point(10., 40.), point(10., 10.)),
+            at(DragPhase::Move, point(150., 90.), point(150., 60.)),
+            at(DragPhase::End, point(150., 90.), point(150., 60.)),
+        ]
+    );
+}
+
+#[test]
+fn a_drag_that_leaves_the_window_ends_once() {
+    let log = Rc::new(RefCell::new(Vec::new()));
+    let l = log.clone();
+    let (mut ui, _) = node(div().w(100.).h(50.).on_drag(move |_, _, e| l.borrow_mut().push(e.phase)));
+    press(&mut ui, point(10., 10.));
+    ui.dispatch(Event::MouseExit);
+    ui.dispatch(Event::MouseExit);
+    assert_eq!(*log.borrow(), [DragPhase::Start, DragPhase::End]);
+}
+
+#[test]
+fn a_drag_from_a_descendant_goes_to_the_nearest_drag_handler_above_it() {
+    let log = Rc::new(RefCell::new(Vec::new()));
+    let l = log.clone();
+    let (mut ui, id) = node(div().w(100.).h(100.).on_drag(move |_, _, e| l.borrow_mut().push((e.phase, e.local))).child(div().w(20.).h(20.)));
+    press(&mut ui, point(5., 5.));
+    release(&mut ui, point(5., 5.));
+    assert_eq!(ui.bounds(id).map(|b| (b.x, b.y)), Some((0., 0.)));
+    assert_eq!(*log.borrow(), [(DragPhase::Start, point(5., 5.)), (DragPhase::End, point(5., 5.))]);
+}
+
+#[test]
+fn a_press_dragged_off_the_node_does_not_click_but_one_released_on_it_does() {
+    let (count, on_click) = counter();
+    let (mut ui, _) = node(div().w(100.).h(50.).on_click(on_click).on_drag(|_, _, _| {}));
+    press(&mut ui, point(10., 10.));
+    ui.dispatch(Event::MouseMove { pos: point(300., 300.) });
+    release(&mut ui, point(300., 300.));
+    assert_eq!(count.get(), 0);
+
+    press(&mut ui, point(10., 10.));
+    release(&mut ui, point(10., 10.));
+    assert_eq!(count.get(), 1);
+}
+
+#[test]
+fn removing_the_focused_or_the_dragged_node_ends_its_focus_and_drag_without_a_panic() {
+    let log = Rc::new(RefCell::new(0));
+    let l = log.clone();
+    let slot = Slot::default();
+    let mut ui = ui_with(div().flex_col().child(div().w(100.).h(50.).focusable().slot(&slot).on_drag(move |_, _, _| *l.borrow_mut() += 1)));
+    let id = slot.get().unwrap();
+    press(&mut ui, point(10., 10.));
+    assert_eq!((ui.focused(), *log.borrow()), (Some(id), 1));
+    ui.remove(id);
+    ui.prepare();
+    assert_eq!(ui.focused(), None);
+    ui.dispatch(Event::MouseMove { pos: point(20., 20.) });
+    release(&mut ui, point(20., 20.));
+    assert_eq!(*log.borrow(), 1, "no more drag events after the node is gone");
+}
+
+#[test]
+fn tab_in_a_multi_line_input_is_left_to_the_input_but_shift_tab_still_moves_the_focus() {
+    let slots: Vec<Slot> = (0..2).map(|_| Slot::default()).collect();
+    let mut ui = ui_with(div().flex_col().child(text_input("ab").multiline().slot(&slots[0])).child(div().focusable().slot(&slots[1])));
+    let [field, button]: [NodeId; 2] = ids(&slots).try_into().unwrap();
+    ui.focus(field);
+    assert!(!ui.key(&key("tab")), "Tab is for the input, which inserts a tab");
+    assert_eq!(ui.focused(), Some(field));
+    assert!(ui.key(&shift_tab()));
+    assert_eq!(ui.focused(), Some(button));
+}
+
+#[test]
+fn a_handler_that_removes_its_ancestors_does_not_pass_the_key_to_a_node_that_reuses_their_slots() {
+    let log = Rc::new(RefCell::new(Vec::new()));
+    let (grand, parent, child, fresh) = (Slot::default(), Slot::default(), Slot::default(), Slot::default());
+    let grand_of_parent = grand.clone();
+    let parent_log = log.clone();
+    let fresh_log = log.clone();
+    let root = div().child(
+        div().slot(&grand).child(
+            div()
+                .slot(&parent)
+                .on_key(move |ui, _, _| {
+                    parent_log.borrow_mut().push("parent");
+                    ui.remove(grand_of_parent.get().expect("mounted"));
+                    let fresh_log = fresh_log.clone();
+                    ui.append(ui.root(), div().slot(&fresh).on_key(move |_, _, _| {
+                        fresh_log.borrow_mut().push("fresh");
+                        true
+                    }));
+                    false
+                })
+                .child(div().focusable().slot(&child)),
+        ),
+    );
+    let mut ui = ui_with(root);
+    ui.focus(child.get().unwrap());
+    assert!(!ui.key(&key("a")));
+    assert_eq!(*log.borrow(), ["parent"], "the fresh node reuses a freed slot and must not get the key");
+}
+
+#[test]
+fn an_ancestor_that_takes_escape_keeps_the_focus_of_an_input_inside_it() {
+    let (dialog, field) = (Slot::default(), Slot::default());
+    let mut ui = ui_with(div().slot(&dialog).on_key(|_, _, k| k.name == "escape").child(text_input("ab").slot(&field)));
+    let field = field.get().unwrap();
+    ui.focus(field);
+    assert!(ui.key(&key("escape")));
+    assert_eq!(ui.focused_input(), Some(field), "the dialog took Escape, so the input keeps the focus");
+
+    let (mut plain, id) = node(text_input("ab"));
+    plain.focus(id);
+    assert!(plain.key(&key("escape")));
+    assert_eq!(plain.focused(), None, "with no handler Escape blurs");
+}

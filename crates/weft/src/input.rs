@@ -1,5 +1,5 @@
 use crate::geom::{Point, Rect};
-use crate::tree::{LayerKind, NONE, Node, NodeId, Ui};
+use crate::tree::{Handlers, LayerKind, NONE, Node, NodeId, Ui};
 
 /// The pointer shape over a node.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -18,6 +18,23 @@ pub enum Event {
     /// `delta` follows the content: positive y scrolls further down.
     Scroll { pos: Point, delta: Point },
     MouseExit,
+}
+
+/// Where a drag is in its course: the press, each move, and the end.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DragPhase {
+    Start,
+    Move,
+    End,
+}
+
+/// A step of a drag, given to the node's `on_drag` handler. `pos` is in
+/// window coordinates and `local` in the node's border box.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DragEvent {
+    pub phase: DragPhase,
+    pub pos: Point,
+    pub local: Point,
 }
 
 impl Ui {
@@ -69,34 +86,39 @@ impl Ui {
             Event::MouseMove { pos } => {
                 self.pointer = Some(pos);
                 let dragged = self.drag_to(pos);
-                self.update_hover() || dragged
+                let moved = self.move_node_drag(pos);
+                self.update_hover() || dragged || moved
             }
             Event::MouseExit => {
                 self.pointer = None;
+                let ended = self.end_node_drag(self.node_drag_at);
                 self.release_drag();
                 let released = self.set_active_node(NONE);
                 let hovered = self.update_hover();
-                released || hovered
+                ended || released || hovered
             }
             Event::MouseDown { pos } => {
                 self.pointer = Some(pos);
                 let hit = self.hit_test(pos).map_or(NONE, |id| id.idx);
                 let count = self.count_press(pos);
-                let focused = self.press_text(hit, pos, count);
+                let focused = self.press_focus(hit);
+                let typed = self.press_text(hit, pos, count);
                 self.pressed = self.clickable(hit);
                 let pressing = self.set_active_node(self.nearest(hit, |n| n.active.is_some()));
-                self.pressed != NONE || pressing || focused
+                let dragging = self.start_node_drag(hit, pos);
+                self.pressed != NONE || pressing || focused || typed || dragging
             }
             Event::MouseUp { pos } => {
+                let ended = self.end_node_drag(pos);
                 self.release_drag();
                 let released = self.set_active_node(NONE);
                 let target = self.hit_test(pos).map_or(NONE, |id| self.clickable(id.idx));
                 let pressed = std::mem::replace(&mut self.pressed, NONE);
                 if target != NONE && target == pressed {
-                    self.fire_click(target);
+                    self.click(target);
                     return true;
                 }
-                released
+                released || ended
             }
             Event::Scroll { pos, delta } => {
                 self.pointer = Some(pos);
@@ -159,7 +181,7 @@ impl Ui {
 
     /// Moves a per-node flag (hovered or pressed) from `old` to `new`, easing
     /// the paint of both.
-    fn move_flag(&mut self, old: u32, new: u32, flag: fn(&mut Node) -> &mut bool) {
+    pub(crate) fn move_flag(&mut self, old: u32, new: u32, flag: fn(&mut Node) -> &mut bool) {
         let old = if old != NONE && self.nodes[old as usize].live { old } else { NONE };
         let old_from = if old != NONE { self.transition_from(old) } else { None };
         let new_from = if new != NONE { self.transition_from(new) } else { None };
@@ -175,16 +197,75 @@ impl Ui {
         }
     }
 
-    fn fire_click(&mut self, n: u32) {
-        let Some(mut handler) = self.nodes[n as usize].handlers.as_mut().and_then(|h| h.on_click.take()) else {
-            return;
-        };
+    /// Calls the click handler of node `n`. Returns whether it had one.
+    pub(crate) fn click(&mut self, n: u32) -> bool {
+        self.call_handler(n, |h| &mut h.on_click, |ui, id, h| h(ui, id)).is_some()
+    }
+
+    /// Takes out the handler that `slot` picks from node `n`, calls it with
+    /// `call` and puts it back if the node is still live. Returns None when
+    /// the node has no such handler. The handler is out while it runs, so
+    /// it may use the Ui.
+    pub(crate) fn call_handler<H: ?Sized, R>(
+        &mut self,
+        n: u32,
+        slot: fn(&mut Handlers) -> &mut Option<Box<H>>,
+        call: impl FnOnce(&mut Ui, NodeId, &mut H) -> R,
+    ) -> Option<R> {
+        let mut handler = self.nodes[n as usize].handlers.as_mut().and_then(|h| slot(h).take())?;
         let id = self.id(n);
-        handler(self, id);
+        let out = call(self, id, &mut *handler);
         if self.is_live(id)
-            && let Some(h) = self.nodes[n as usize].handlers.as_mut() {
-                h.on_click.get_or_insert(handler);
-            }
+            && let Some(h) = self.nodes[n as usize].handlers.as_mut()
+        {
+            slot(h).get_or_insert(handler);
+        }
+        Some(out)
+    }
+
+    /// Starts a drag of the nearest node above `hit` that has an `on_drag`
+    /// handler. Returns whether one started.
+    fn start_node_drag(&mut self, hit: u32, pos: Point) -> bool {
+        self.end_node_drag(pos);
+        let n = self.nearest(hit, |n| n.handlers.as_ref().is_some_and(|h| h.on_drag.is_some()));
+        if n == NONE {
+            return false;
+        }
+        self.node_drag = n;
+        self.node_drag_at = pos;
+        self.send_drag(n, DragPhase::Start, pos);
+        true
+    }
+
+    /// Sends a move to the dragged node, wherever the pointer is. Returns
+    /// whether there was a drag.
+    fn move_node_drag(&mut self, pos: Point) -> bool {
+        let n = self.node_drag;
+        if n == NONE {
+            return false;
+        }
+        self.node_drag_at = pos;
+        self.send_drag(n, DragPhase::Move, pos);
+        true
+    }
+
+    /// Ends the dragged node's drag with an end at `pos`. Returns whether
+    /// there was a drag.
+    fn end_node_drag(&mut self, pos: Point) -> bool {
+        let n = std::mem::replace(&mut self.node_drag, NONE);
+        if n == NONE {
+            return false;
+        }
+        self.send_drag(n, DragPhase::End, pos);
+        true
+    }
+
+    fn send_drag(&mut self, n: u32, phase: DragPhase, pos: Point) {
+        let local = match self.bounds(self.id(n)) {
+            Some(b) => Point { x: pos.x - b.x, y: pos.y - b.y },
+            None => pos,
+        };
+        self.call_handler(n, |h| &mut h.on_drag, |ui, id, h| h(ui, id, DragEvent { phase, pos, local }));
     }
 
     fn update_hover(&mut self) -> bool {
@@ -202,10 +283,16 @@ impl Ui {
         (self.hovered != NONE).then(|| self.id(self.hovered))
     }
 
-    pub(crate) fn max_scroll_of(&self, n: u32) -> f32 {
+    /// The height of the box a node's children scroll in: its border box
+    /// less the border and the scrollbar.
+    pub(crate) fn viewport_height(&self, n: u32) -> f32 {
         let l = &self.nodes[n as usize].layout;
-        let viewport = l.size.height - l.border.top - l.border.bottom - l.scrollbar_size.height;
-        (l.scrollable_overflow_rect.bottom - viewport).max(0.)
+        l.size.height - l.border.top - l.border.bottom - l.scrollbar_size.height
+    }
+
+    pub(crate) fn max_scroll_of(&self, n: u32) -> f32 {
+        let overflow = self.nodes[n as usize].layout.scrollable_overflow_rect.bottom;
+        (overflow - self.viewport_height(n)).max(0.)
     }
 
     pub fn max_scroll(&self, id: NodeId) -> Option<f32> {
@@ -232,14 +319,7 @@ impl Ui {
         }
         self.layers[own as usize].scroll.y = y;
         self.wants_frame = true;
-        let handler = self.nodes[n as usize].handlers.as_mut().and_then(|h| h.on_scroll.take());
-        if let Some(mut handler) = handler {
-            handler(self, id);
-            if self.is_live(id)
-                && let Some(h) = self.nodes[n as usize].handlers.as_mut() {
-                    h.on_scroll.get_or_insert(handler);
-                }
-        }
+        self.call_handler(n, |h| &mut h.on_scroll, |ui, id, h| h(ui, id));
     }
 
     /// Where the node's border box is in the window, after scrolling.
