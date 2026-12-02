@@ -197,6 +197,15 @@ fn random_el(rng: &mut Rng, depth: u32) -> El {
     if rng.below(5) == 0 {
         el = el.transition(Duration::from_millis(rng.below(300) as u64));
     }
+    if rng.below(5) == 0 {
+        el = el.scale(0.5 + rng.below(10) as f32 / 10.).translate(rng.below(9) as f32 - 4., rng.below(9) as f32 - 4.);
+    }
+    if rng.below(5) == 0 {
+        el = el.hover_scale(0.5 + rng.below(20) as f32 / 10.).hover_translate(rng.below(9) as f32 - 4., 0.);
+    }
+    if rng.below(5) == 0 {
+        el = el.active_bg(rgb(rng.next() as u32 & 0xffffff)).active_scale(0.5 + rng.below(10) as f32 / 10.);
+    }
     let kids = if depth == 0 { 0 } else { rng.below(5) };
     for _ in 0..kids {
         el = el.child(random_el(rng, depth - 1));
@@ -230,7 +239,7 @@ fn incremental_frames_match_a_full_rebuild() {
         for step in 0..40 {
             let nodes = all_nodes(&ui);
             let n = nodes[rng.below(nodes.len())];
-            let op = rng.below(12);
+            let op = rng.below(15);
             match op {
                 0 => ui.set_bg(n, rgb(rng.next() as u32 & 0xffffff)),
                 1 => ui.set_opacity(n, (rng.below(10) as f32) / 10.),
@@ -269,6 +278,20 @@ fn incremental_frames_match_a_full_rebuild() {
                             p.gradient = gradient;
                         });
                     }
+                }
+                12 => {
+                    let transform = Transform { scale: 0.5 + rng.below(10) as f32 / 10., translate: point(rng.below(9) as f32 - 4., 0.) };
+                    if rng.below(2) == 0 {
+                        ui.set_paint(n, move |p| p.transform = transform);
+                    } else {
+                        ui.set_hover_paint(n, move |p| p.transform = transform);
+                    }
+                }
+                13 => {
+                    ui.dispatch(Event::MouseDown { pos: point(rng.below(800) as f32, rng.below(600) as f32) });
+                }
+                14 => {
+                    ui.dispatch(Event::MouseUp { pos: point(rng.below(800) as f32, rng.below(600) as f32) });
                 }
                 _ if n != ui.root() => ui.set_style(n, |s| {
                     s.display = if s.display == taffy::Display::None { taffy::Display::Block } else { taffy::Display::None };
@@ -665,4 +688,191 @@ fn without_a_hover_shadow_the_base_shadow_stays_on_hover() {
     ui.prepare();
     let shadow = instances(&ui)[0].1.iter().find(|i| i.kind == KIND_SHADOW).expect("a shadow").border;
     assert_eq!(shadow, 4.);
+}
+
+fn shown_transform(ui: &Ui, id: NodeId) -> Transform {
+    let n = ui.resolve(id).unwrap();
+    ui.shown_paint(n).transform
+}
+
+fn press_at(ui: &mut Ui, pos: Point) {
+    ui.dispatch(Event::MouseDown { pos });
+    ui.prepare();
+}
+
+#[test]
+fn a_scale_maps_the_own_box_about_its_centre_and_keeps_the_layout() {
+    let a = Slot::default();
+    let ui = ui(div().size_full().child(div().w(100.).h(50.).bg(rgb(0xff0000)).scale(2.).slot(&a)));
+    let quad = ui.layer_instances(0).0[0];
+    assert_eq!(quad.rect, [-50., -25., 200., 100.]);
+    assert_eq!(ui.layout_size(a.get().unwrap()), Some(Size { w: 100., h: 50. }));
+}
+
+#[test]
+fn a_transform_scales_radii_and_border_and_moves_the_box() {
+    let ui = ui(div()
+        .size_full()
+        .child(div().w(100.).h(50.).rounded(4.).border(1.).border_color(Color::BLACK).bg(rgb(0xff0000)).scale(2.).translate(10., 5.)));
+    let quad = ui.layer_instances(0).0[0];
+    assert_eq!(quad.kind, KIND_QUAD);
+    assert_eq!(quad.rect, [-40., -20., 200., 100.]);
+    assert_eq!(quad.data, [8.; 4]);
+    assert_eq!(quad.border, 2.);
+}
+
+#[test]
+fn a_transform_scales_glyphs_about_the_text_box_centre() {
+    let plain = ui(div().size_full().child(text("ab")));
+    let scaled = ui(div().size_full().child(text("ab").scale(2.)));
+    let (g, s) = (plain.layer_instances(0).0, scaled.layer_instances(0).0);
+    assert!(!g.is_empty());
+    assert_eq!(g.len(), s.len());
+    let size = scaled.layout_size(scaled.children(scaled.root())[0]).unwrap();
+    let c = Point { x: size.w / 2., y: size.h / 2. };
+    for (a, b) in g.iter().zip(s) {
+        assert_eq!(b.rect, [c.x + (a.rect[0] - c.x) * 2., c.y + (a.rect[1] - c.y) * 2., a.rect[2] * 2., a.rect[3] * 2.]);
+        assert_eq!(b.data, a.data, "the atlas rectangle is not scaled");
+    }
+}
+
+#[test]
+fn a_scaled_node_moves_its_subtree_in_its_own_layer_and_the_plan_places_it() {
+    let a = Slot::default();
+    let ui = ui(div()
+        .size_full()
+        .child(div().absolute().left(100.).top(100.).w(100.).h(100.).scale(2.).slot(&a).child(div().size(10.).bg(rgb(0x00ff00)))));
+    let root_layer = ui.nodes[ui.root as usize].own_layer;
+    let item = ui.plan().iter().find(|d| d.layer != root_layer).expect("the subtree has a layer");
+    assert_eq!((item.offset, item.zoom), (point(50., 50.), 2.));
+    assert_eq!(ui.layer_instances(item.layer).0[0].rect, [0., 0., 10., 10.]);
+    assert!(a.get().is_some());
+}
+
+#[test]
+fn a_transform_set_after_mount_moves_the_children_too() {
+    let a = Slot::default();
+    let mut ui = ui(div().size_full().child(div().absolute().left(100.).top(100.).w(100.).h(100.).slot(&a).child(div().size(10.).bg(rgb(0x00ff00)))));
+    let id = a.get().unwrap();
+    ui.set_paint(id, |p| p.transform = Transform { scale: 2., translate: point(30., 0.) });
+    ui.prepare();
+    let root_layer = ui.nodes[ui.root as usize].own_layer;
+    let item = ui.plan().iter().find(|d| d.layer != root_layer).expect("the subtree has a layer");
+    assert_eq!((item.offset, item.zoom), (point(80., 50.), 2.));
+}
+
+#[test]
+fn hit_testing_keeps_the_layout_box_under_a_transform() {
+    let a = Slot::default();
+    let ui = ui(div().size_full().child(div().w(100.).h(20.).scale(2.).slot(&a)));
+    assert_ne!(ui.hit_test(point(120., 10.)), a.get(), "outside the layout box, inside the drawing");
+    assert_eq!(ui.hit_test(point(5., 5.)), a.get());
+}
+
+#[test]
+fn moving_a_subtree_patches_its_root_and_encodes_nothing() {
+    let a = Slot::default();
+    let kids = (0..100).map(|i| div().h(10.).bg(rgb(0x123456)).child(text(format!("n{i}"))));
+    let mut ui = ui(div().size_full().child(div().bg(rgb(0xff0000)).scale(1.2).slot(&a).children(kids)));
+    let id = a.get().unwrap();
+    ui.set_paint(id, |p| p.transform.scale = 1.5);
+    ui.prepare();
+    let s = ui.stats();
+    assert_eq!((s.layout_runs, s.layers_encoded, s.patches), (0, 0, 1));
+    assert_eq!(shown_transform(&ui, id).scale, 1.5);
+}
+
+#[test]
+fn a_transform_builder_gives_a_layer_even_at_identity() {
+    let a = Slot::default();
+    let kids = (0..300).map(|i| div().h(10.).bg(rgb(0x123456)).child(text(format!("n{i}"))));
+    let mut ui = ui(div().size_full().child(div().bg(rgb(0xff0000)).scale(1.).slot(&a).children(kids)));
+    let id = a.get().unwrap();
+    ui.set_paint(id, |p| p.transform = Transform { scale: 1.5, translate: point(10., 10.) });
+    ui.prepare();
+    let s = ui.stats();
+    assert_eq!(s.layers_encoded, 0);
+    assert_eq!(s.instances_encoded, 0);
+    assert!(s.patches <= 1);
+    assert_eq!(shown_transform(&ui, id), Transform { scale: 1.5, translate: point(10., 10.) });
+}
+
+#[test]
+fn a_hover_transform_eases_and_only_patches() {
+    let a = Slot::default();
+    let mut ui = ui(div().size_full().child(div().w(100.).h(20.).bg(rgb(0xff0000)).hover_scale(3.).transition(Duration::from_millis(200)).slot(&a)));
+    let id = a.get().unwrap();
+    let t0 = ui.now;
+    ui.advance_to(t0);
+    ui.dispatch(Event::MouseMove { pos: point(5., 5.) });
+    ui.prepare();
+    assert_eq!(shown_transform(&ui, id).scale, 1.);
+    ui.advance_to(t0 + Duration::from_millis(100));
+    ui.prepare();
+    assert!((shown_transform(&ui, id).scale - (1. + 2. * HALF_EASED)).abs() < 1e-5);
+    assert_eq!((ui.stats().layers_encoded, ui.stats().patches), (0, 1));
+    ui.advance_to(t0 + Duration::from_millis(200));
+    ui.prepare();
+    assert_eq!(shown_transform(&ui, id).scale, 3.);
+    assert!(!ui.wants_frame());
+}
+
+#[test]
+fn a_press_shows_the_active_paint_until_the_mouse_goes_up_or_leaves() {
+    let a = Slot::default();
+    let mut ui = ui(div().size_full().child(div().w(100.).h(20.).bg(rgb(0xff0000)).hover_scale(2.).active_scale(0.5).slot(&a)));
+    let id = a.get().unwrap();
+    ui.dispatch(Event::MouseMove { pos: point(5., 5.) });
+    ui.prepare();
+    assert_eq!(shown_transform(&ui, id).scale, 2., "hovered");
+    press_at(&mut ui, point(5., 5.));
+    assert_eq!(shown_transform(&ui, id).scale, 0.5, "pressed beats hover");
+    ui.dispatch(Event::MouseUp { pos: point(5., 5.) });
+    ui.prepare();
+    assert_eq!(shown_transform(&ui, id).scale, 2., "back to hover after the release");
+    press_at(&mut ui, point(5., 5.));
+    ui.dispatch(Event::MouseExit);
+    ui.prepare();
+    assert_eq!(shown_transform(&ui, id).scale, 1., "leaving the window releases and drops the hover");
+}
+
+#[test]
+fn a_press_on_a_child_presses_its_nearest_ancestor_with_an_active_paint() {
+    let (outer, inner) = (Slot::default(), Slot::default());
+    let mut ui = ui(div().size_full().child(
+        div().w(100.).h(100.).active_scale(0.5).slot(&outer).child(div().w(50.).h(50.).slot(&inner)),
+    ));
+    press_at(&mut ui, point(10., 10.));
+    assert_eq!(shown_transform(&ui, outer.get().unwrap()).scale, 0.5);
+    ui.dispatch(Event::MouseUp { pos: point(10., 10.) });
+    ui.prepare();
+    assert_eq!(shown_transform(&ui, outer.get().unwrap()).scale, 1.);
+}
+
+#[test]
+fn only_the_nearest_node_with_an_active_paint_is_pressed() {
+    let (outer, inner) = (Slot::default(), Slot::default());
+    let mut ui = ui(div().size_full().child(
+        div().w(100.).h(100.).active_scale(0.5).slot(&outer).child(div().w(50.).h(50.).active_scale(0.8).slot(&inner)),
+    ));
+    press_at(&mut ui, point(10., 10.));
+    assert_eq!(shown_transform(&ui, inner.get().unwrap()).scale, 0.8);
+    assert_eq!(shown_transform(&ui, outer.get().unwrap()).scale, 1.);
+}
+
+#[test]
+fn the_cursor_is_the_nearest_one_set_above_the_pointer() {
+    let card = Slot::default();
+    let mut ui = ui(div().size_full().child(
+        div().w(100.).h(100.).cursor(Cursor::Pointer).slot(&card)
+            .child(div().w(50.).h(20.).cursor(Cursor::Text))
+            .child(div().w(50.).h(20.)),
+    ));
+    assert_eq!(ui.cursor(), Cursor::Default, "no pointer yet");
+    ui.dispatch(Event::MouseMove { pos: point(5., 5.) });
+    assert_eq!(ui.cursor(), Cursor::Text);
+    ui.dispatch(Event::MouseMove { pos: point(5., 25.) });
+    assert_eq!(ui.cursor(), Cursor::Pointer);
+    ui.dispatch(Event::MouseMove { pos: point(500., 500.) });
+    assert_eq!(ui.cursor(), Cursor::Default);
 }

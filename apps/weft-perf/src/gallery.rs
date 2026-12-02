@@ -8,7 +8,7 @@
 use std::io::Write;
 use std::time::Duration;
 
-use weft::{Color, El, Event, FONT_BOLD, FONT_MEDIUM, FONT_SEMIBOLD, Point, Slot, Ui, div, point, rgb, rgba, text};
+use weft::{Color, Cursor, El, Event, FONT_BOLD, FONT_MEDIUM, FONT_SEMIBOLD, Point, Slot, Ui, div, point, rgb, rgba, text};
 
 use crate::clock::ClockHold;
 use crate::metrics::{Cost, Sample, main_thread_cpu_time};
@@ -117,6 +117,16 @@ impl Fx {
     fn transition(self, el: El) -> El {
         if self.plain { el } else { el.transition(TRANSITION) }
     }
+
+    /// Lifts a card 4 px while the pointer is over it.
+    fn lift(self, el: El) -> El {
+        if self.plain { el } else { el.hover_translate(0., -4.) }
+    }
+
+    /// Presses a button to 0.97 while the mouse is down on it.
+    fn press(self, el: El) -> El {
+        if self.plain { el } else { el.active_scale(0.97) }
+    }
 }
 
 /// The page, mounted under the root, and a slot per hover target.
@@ -178,7 +188,8 @@ fn nav(palette: Palette, fx: Fx, cta: &Slot) -> El {
     let button = ring(button);
     let button = fx.accent_shadow(button, 0x59, point(0., 4.), 14.);
     let button = fx.hover_shadow(button, fx.tint(ACCENT, 0x80), point(0., 8.), 22., 0.);
-    let button = fx.transition(button).slot(cta);
+    let button = fx.press(button);
+    let button = fx.transition(button).slot(cta).cursor(Cursor::Pointer);
     div().h(48.).flex().items_center().justify_between().child(brand).child(links).child(button)
 }
 
@@ -232,7 +243,8 @@ fn buttons(palette: Palette, fx: Fx, primary: &Slot, secondary: &Slot) -> El {
     let start = ring(start);
     let start = fx.accent_shadow(start, 0x59, point(0., 6.), 18.);
     let start = fx.hover_shadow(start, fx.tint(ACCENT, 0x80), point(0., 12.), 28., 0.);
-    let start = fx.transition(start).slot(primary);
+    let start = fx.press(start);
+    let start = fx.transition(start).slot(primary).cursor(Cursor::Pointer);
 
     let benchmarks = div()
         .h(44.)
@@ -246,7 +258,7 @@ fn buttons(palette: Palette, fx: Fx, primary: &Slot, secondary: &Slot) -> El {
         .child(text("View benchmarks").text_base().font_weight(FONT_SEMIBOLD).text_color(rgb(palette.text)));
     let benchmarks = fx.shadow(benchmarks, palette, 0x0f, point(0., 1.), 2., 0.);
     let benchmarks = benchmarks.hover_border_color(rgb(ACCENT)).hover_bg(rgb(palette.page));
-    let benchmarks = fx.transition(benchmarks).slot(secondary);
+    let benchmarks = fx.transition(benchmarks).slot(secondary).cursor(Cursor::Pointer);
 
     div().flex().items_center().gap(12.).child(start).child(benchmarks)
 }
@@ -300,6 +312,7 @@ fn cards(palette: Palette, fx: Fx, slots: [&Slot; 3]) -> El {
             .slot(slot);
         let card = fx.shadow(card, palette, 0x0f, point(0., 2.), 6., 0.);
         let card = fx.hover_shadow(card, fx.tint(palette.shadow, 0x24), point(0., 16.), 32., -8.);
+        let card = fx.lift(card).cursor(Cursor::Pointer);
         fx.transition(card)
     }))
 }

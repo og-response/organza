@@ -5,7 +5,7 @@ use crate::color::Color;
 use crate::geom::{Point, Rect};
 use crate::layout::{ensure_lines, ensure_run};
 use crate::text::{GlyphKey, SUBPIXEL_VARIANTS};
-use crate::tree::{Gradient, LayerKind, NONE, Paint, Ui};
+use crate::tree::{Gradient, LayerKind, NONE, Paint, Transform, Ui};
 
 pub const KIND_QUAD: u32 = 0;
 pub const KIND_GLYPH: u32 = 1;
@@ -49,14 +49,16 @@ pub(crate) enum Cmd {
     Child { layer: u32, origin: Point, clip: Rect },
 }
 
-/// One draw call: `len` instances of `layer` from `start`, translated by
-/// `offset` and clipped to `clip`, both in window coordinates.
+/// One draw call: `len` instances of `layer` from `start`, scaled by `zoom`,
+/// translated by `offset` and clipped to `clip`, all in window coordinates.
+/// `zoom` is 1 unless a transform above the layer scales it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct DrawItem {
     pub layer: u32,
     pub start: u32,
     pub len: u32,
     pub offset: Point,
+    pub zoom: f32,
     pub clip: Rect,
 }
 
@@ -178,19 +180,18 @@ impl Ui {
         p
     }
 
+    /// The opacity of the ancestors up to the root of the node's layer,
+    /// which is included.
     fn inherited_opacity(&self, n: u32) -> f32 {
         let layer = self.nodes[n as usize].layer;
         let mut opacity = 1.;
         let mut cur = self.nodes[n as usize].parent;
         while cur != NONE {
             let node = &self.nodes[cur as usize];
+            opacity *= self.shown_paint(cur).opacity;
             if node.own_layer == layer {
-                if cur == self.root {
-                    opacity *= self.shown_paint(cur).opacity;
-                }
                 break;
             }
-            opacity *= self.shown_paint(cur).opacity;
             cur = node.parent;
         }
         opacity
@@ -208,11 +209,13 @@ impl Ui {
         if self.layers[l as usize].kind == LayerKind::Root {
             self.encode_node(root, Point::default(), 1., NO_CLIP, true, epoch, &mut out, &mut cmds, &mut seg);
         } else {
+            // The children fade with their layer's root, as they do in the root layer.
+            let opacity = self.shown_paint(root).opacity;
             for k in 0..self.nodes[root as usize].children.len() {
                 let c = self.nodes[root as usize].children[k];
                 let loc = self.nodes[c as usize].layout.location;
                 let origin = Point { x: loc.x, y: loc.y };
-                self.encode_node(c, origin, 1., NO_CLIP, false, epoch, &mut out, &mut cmds, &mut seg);
+                self.encode_node(c, origin, opacity, NO_CLIP, false, epoch, &mut out, &mut cmds, &mut seg);
             }
         }
         flush(&mut cmds, &mut seg, out.len());
@@ -274,8 +277,23 @@ impl Ui {
         }
     }
 
-    /// The node's own shadow, gradient, quads and glyphs.
+    /// The node's own shadow, gradient, quads and glyphs, moved by its
+    /// transform.
     fn emit_own(&mut self, n: u32, origin: Point, opacity: f32, clip: [f32; 4], out: &mut Vec<Instance>) {
+        let start = out.len();
+        self.emit_drawing(n, origin, opacity, clip, out);
+        let shown = self.shown_paint(n);
+        if !shown.transform.is_identity() {
+            let node = &self.nodes[n as usize];
+            let size = node.layout.size;
+            let centre = Point { x: origin.x + size.width / 2., y: origin.y + size.height / 2. };
+            for inst in &mut out[start..] {
+                transform_instance(inst, centre, shown.transform);
+            }
+        }
+    }
+
+    fn emit_drawing(&mut self, n: u32, origin: Point, opacity: f32, clip: [f32; 4], out: &mut Vec<Instance>) {
         let s = self.scale;
         let snap = |v: f32| (v * s).round() / s;
         let shown = self.shown_paint(n);
@@ -294,8 +312,9 @@ impl Ui {
             // own paint, its hover paint and the paint a running transition
             // starts from. So hovering and transitions patch and never encode.
             let hover = node.hover.as_deref();
+            let active = node.active.as_deref();
             let from = node.anim.as_deref().map(|a| &a.from);
-            let either = |f: fn(&Paint) -> bool| f(&node.paint) || hover.is_some_and(f) || from.is_some_and(f);
+            let either = |f: fn(&Paint) -> bool| f(&node.paint) || hover.is_some_and(f) || active.is_some_and(f) || from.is_some_and(f);
             if either(|p| p.shadow.is_some_and(|s| s.color.is_visible())) {
                 let sh = paint.shadow.unwrap_or_default();
                 let spread = sh.spread;
@@ -418,33 +437,88 @@ impl Ui {
         plan.clear();
         let root_layer = self.nodes[self.root as usize].own_layer;
         let viewport = Rect::new(0., 0., self.viewport.w, self.viewport.h);
-        self.plan_layer(root_layer, Point::default(), viewport, &mut plan);
+        self.plan_layer(root_layer, Point::default(), 1., viewport, &mut plan);
         self.plan = plan;
     }
 
-    fn plan_layer(&self, l: u32, offset: Point, clip: Rect, plan: &mut Vec<DrawItem>) {
-        let s = self.scale;
+    /// Plans a layer drawn at `offset` in window coordinates, at `zoom`.
+    fn plan_layer(&self, l: u32, offset: Point, zoom: f32, clip: Rect, plan: &mut Vec<DrawItem>) {
         for cmd in &self.layers[l as usize].cmds {
             match *cmd {
                 Cmd::Draw { start, len } => {
                     if len > 0 {
-                        plan.push(DrawItem { layer: l, start, len, offset, clip });
+                        plan.push(DrawItem { layer: l, start, len, offset, zoom, clip });
                     }
                 }
                 Cmd::Child { layer, origin, clip: child_clip } => {
-                    let child = &self.layers[layer as usize];
-                    let clip = clip.intersect(&child_clip.offset(offset.x, offset.y));
+                    let (child_offset, child_zoom, window_clip) = self.place_child(layer, origin, child_clip, offset, zoom);
+                    let clip = clip.intersect(&window_clip);
                     if clip.is_empty() {
                         continue;
                     }
-                    let o = Point {
-                        x: ((offset.x + origin.x - child.scroll.x) * s).round() / s,
-                        y: ((offset.y + origin.y - child.scroll.y) * s).round() / s,
-                    };
-                    self.plan_layer(layer, o, clip, plan);
+                    self.plan_layer(layer, child_offset, child_zoom, clip, plan);
                 }
             }
         }
+    }
+
+    /// Where a child layer lands: its origin in window coordinates, its zoom
+    /// and its clip. The root's transform maps the layer's origin and clip
+    /// about the root's centre, so the layer is drawn scaled and moved. At
+    /// zoom 1 the origin snaps to device pixels, as text needs.
+    fn place_child(&self, layer: u32, origin: Point, child_clip: Rect, offset: Point, zoom: f32) -> (Point, f32, Rect) {
+        let child = &self.layers[layer as usize];
+        let root = child.root;
+        let xf = self.shown_paint(root).transform;
+        let size = self.nodes[root as usize].layout.size;
+        let centre = Point { x: origin.x + size.width / 2., y: origin.y + size.height / 2. };
+        let to_window = |p: Point| Point { x: offset.x + zoom * p.x, y: offset.y + zoom * p.y };
+        let child_zoom = zoom * xf.scale;
+        let scrolled = Point { x: origin.x - child.scroll.x, y: origin.y - child.scroll.y };
+        let mut at = to_window(xf.apply(centre, scrolled));
+        if child_zoom == 1. {
+            let s = self.scale;
+            at = Point { x: (at.x * s).round() / s, y: (at.y * s).round() / s };
+        }
+        let a = Point { x: child_clip.x, y: child_clip.y };
+        let b = Point { x: child_clip.right(), y: child_clip.bottom() };
+        let (a, b) = (to_window(xf.apply(centre, a)), to_window(xf.apply(centre, b)));
+        let window_clip = Rect::new(a.x, a.y, b.x - a.x, b.y - a.y);
+        (at, child_zoom, window_clip)
+    }
+}
+
+/// Moves and scales one emitted instance by a node's transform, about the
+/// centre `c` of its box. Points map as [`Transform::apply`]. Lengths scale,
+/// except a gradient's angle. The clip is kept: it comes from the ancestors.
+fn transform_instance(inst: &mut Instance, c: Point, xf: Transform) {
+    let s = xf.scale;
+    let map = |x: f32, y: f32| {
+        let p = xf.apply(c, Point { x, y });
+        (p.x, p.y)
+    };
+    let [x, y, z, w] = inst.rect;
+    let (x, y) = map(x, y);
+    match inst.kind {
+        KIND_SEGMENT => {
+            let (z, w) = map(z, w);
+            inst.rect = [x, y, z, w];
+            inst.data[0] *= s;
+        }
+        KIND_POLY4 => {
+            let (z, w) = map(z, w);
+            let (dx, dy) = map(inst.data[0], inst.data[1]);
+            let (ex, ey) = map(inst.data[2], inst.data[3]);
+            inst.rect = [x, y, z, w];
+            inst.data = [dx, dy, ex, ey];
+        }
+        _ => inst.rect = [x, y, z * s, w * s],
+    }
+    if matches!(inst.kind, KIND_QUAD | KIND_SHADOW | KIND_GRADIENT) {
+        inst.data = inst.data.map(|r| r * s);
+    }
+    if matches!(inst.kind, KIND_QUAD | KIND_SHADOW) {
+        inst.border *= s;
     }
 }
 

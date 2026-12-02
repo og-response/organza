@@ -7,6 +7,7 @@ use taffy::style::{AlignContent, AlignItems, Display, FlexDirection, FlexWrap, O
 
 use crate::color::Color;
 use crate::geom::{Corners, Point};
+use crate::input::Cursor;
 use crate::text::{FontSpec, LineHeight, TextStyle};
 use crate::tree::{Gradient, LayerKind, NodeId, Paint, Shadow, Ui};
 
@@ -65,14 +66,17 @@ impl TextRefine {
     }
 }
 
+/// What a hover or pressed state changes, as overrides of the base paint.
 #[derive(Clone, Default, Debug, PartialEq)]
-pub(crate) struct HoverRefine {
+pub(crate) struct Refine {
     pub bg: Option<Color>,
     pub border_color: Option<Color>,
     pub shadow: Option<Shadow>,
+    pub scale: Option<f32>,
+    pub translate: Option<Point>,
 }
 
-impl HoverRefine {
+impl Refine {
     pub fn apply(&self, base: &Paint) -> Paint {
         let mut p = base.clone();
         if let Some(c) = self.bg {
@@ -84,6 +88,12 @@ impl HoverRefine {
         if let Some(s) = self.shadow {
             p.shadow = Some(s);
         }
+        if let Some(s) = self.scale {
+            p.transform.scale = s;
+        }
+        if let Some(t) = self.translate {
+            p.transform.translate = t;
+        }
         p
     }
 }
@@ -93,7 +103,8 @@ impl HoverRefine {
 pub struct El {
     pub(crate) style: taffy::Style,
     pub(crate) paint: Paint,
-    pub(crate) hover: Option<HoverRefine>,
+    pub(crate) hover: Option<Refine>,
+    pub(crate) active: Option<Refine>,
     pub(crate) transition: Option<Duration>,
     pub(crate) text: Option<String>,
     pub(crate) text_style: Option<TextRefine>,
@@ -101,6 +112,7 @@ pub struct El {
     pub(crate) layer: Option<LayerKind>,
     pub(crate) on_click: Option<Handler>,
     pub(crate) on_scroll: Option<Handler>,
+    pub(crate) cursor: Option<Cursor>,
     pub(crate) slot: Option<Slot>,
     pub(crate) painter: Option<crate::canvas::Painter>,
 }
@@ -110,6 +122,7 @@ pub fn div() -> El {
         style: taffy::Style { display: Display::Block, position: Position::Relative, ..Default::default() },
         paint: Paint::default(),
         hover: None,
+        active: None,
         transition: None,
         text: None,
         text_style: None,
@@ -117,6 +130,7 @@ pub fn div() -> El {
         layer: None,
         on_click: None,
         on_scroll: None,
+        cursor: None,
         slot: None,
         painter: None,
     }
@@ -429,8 +443,64 @@ impl El {
         self.transition = Some(duration);
         self
     }
+    /// Gives the node its own layer, as `will-change: transform` does, so
+    /// that a later transform change moves its subtree without encoding it.
+    /// Any transform builder calls this, whatever the value.
+    fn moves(mut self) -> Self {
+        if self.layer.is_none() {
+            self.layer = Some(LayerKind::Cached);
+        }
+        self
+    }
+    /// Moves the node by `scale` about the centre of its box, and everything in
+    /// it. Layout does not change. Not for the root. The node gets its own
+    /// layer, so changing the scale later does not encode the subtree.
+    pub fn scale(mut self, scale: f32) -> Self {
+        self.paint.transform.scale = scale;
+        self.moves()
+    }
+    /// Moves the node and everything in it by `x` and `y` logical pixels. The
+    /// node gets its own layer, as [`El::scale`] does.
+    pub fn translate(mut self, x: f32, y: f32) -> Self {
+        self.paint.transform.translate = Point { x, y };
+        self.moves()
+    }
     pub fn hover_bg(mut self, c: Color) -> Self {
         self.hover.get_or_insert_with(Default::default).bg = Some(c);
+        self
+    }
+    /// The scale shown while the pointer is over the node. Eases with
+    /// [`El::transition`].
+    pub fn hover_scale(mut self, scale: f32) -> Self {
+        self.hover.get_or_insert_with(Default::default).scale = Some(scale);
+        self.moves()
+    }
+    /// The translation shown while the pointer is over the node.
+    pub fn hover_translate(mut self, x: f32, y: f32) -> Self {
+        self.hover.get_or_insert_with(Default::default).translate = Some(Point { x, y });
+        self.moves()
+    }
+    /// The background shown from a primary mouse down on the node, or on one
+    /// of its descendants, until the mouse goes up or leaves the window.
+    pub fn active_bg(mut self, c: Color) -> Self {
+        self.active.get_or_insert_with(Default::default).bg = Some(c);
+        self
+    }
+    /// The scale shown while the node is pressed. The nearest node that sets
+    /// a pressed paint is the one pressed.
+    pub fn active_scale(mut self, scale: f32) -> Self {
+        self.active.get_or_insert_with(Default::default).scale = Some(scale);
+        self.moves()
+    }
+    /// The translation shown while the node is pressed.
+    pub fn active_translate(mut self, x: f32, y: f32) -> Self {
+        self.active.get_or_insert_with(Default::default).translate = Some(Point { x, y });
+        self.moves()
+    }
+    /// The pointer shape over the node. Without it, the nearest ancestor's
+    /// shape applies.
+    pub fn cursor(mut self, cursor: Cursor) -> Self {
+        self.cursor = Some(cursor);
         self
     }
     pub fn hover_border_color(mut self, c: Color) -> Self {

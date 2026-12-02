@@ -12,7 +12,7 @@ struct Instance {
 };
 
 // a: viewport width and height in device pixels, layer offset in logical pixels.
-// b: scale, atlas width, atlas height.
+// b: scale, atlas width, atlas height, zoom of the layer (1 unless a transform scales it).
 struct Uniforms {
     float4 a;
     float4 b;
@@ -42,7 +42,8 @@ vertex VOut vs(uint vid [[vertex_id]], uint iid [[instance_id]],
     // The box the instance covers, in layer coordinates. Strokes, polygons
     // and arcs cover their bounds and one more pixel for the smoothed edge.
     float4 box = i.rect;
-    float px = 1.0 / u.b.x;
+    float zoom = u.b.w;
+    float px = 1.0 / (u.b.x * zoom);
     if (i.kind == 3) {
         float pad = i.data.x + px;
         float2 lo = min(i.rect.xy, i.rect.zw) - pad;
@@ -57,20 +58,20 @@ vertex VOut vs(uint vid [[vertex_id]], uint iid [[instance_id]],
         box = float4(i.rect.xy - r, 2.0 * r, 2.0 * r);
     }
     float2 world = box.xy + corner * box.zw;
-    float2 p = (world + u.a.zw) * u.b.x;
+    float2 p = (u.a.zw + world * zoom) * u.b.x;
     VOut o;
     o.pos = float4(p.x / u.a.x * 2.0 - 1.0, 1.0 - p.y / u.a.y * 2.0, 0.0, 1.0);
     o.world = world;
     o.extra = i.rect;
     o.local = corner * box.zw;
     o.size = box.zw;
-    o.clip = (i.clip + u.a.zwzw) * u.b.x;
+    o.clip = (u.a.zwzw + i.clip * zoom) * u.b.x;
     o.color = unpack_unorm4x8_to_float(i.color);
     o.border_color = unpack_unorm4x8_to_float(i.border_color);
     o.radii = i.data;
     o.border = i.border;
     o.kind = i.kind;
-    o.scale = u.b.x;
+    o.scale = u.b.x * zoom;
     o.uv = (i.data.xy + corner * i.data.zw) / u.b.yz;
     return o;
 }

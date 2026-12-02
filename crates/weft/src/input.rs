@@ -1,5 +1,14 @@
 use crate::geom::{Point, Rect};
-use crate::tree::{LayerKind, NONE, NodeId, Ui};
+use crate::tree::{LayerKind, NONE, Node, NodeId, Ui};
+
+/// The pointer shape over a node.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Cursor {
+    #[default]
+    Default,
+    Pointer,
+    Text,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Event {
@@ -63,21 +72,26 @@ impl Ui {
             }
             Event::MouseExit => {
                 self.pointer = None;
-                self.update_hover()
+                let released = self.set_active_node(NONE);
+                let hovered = self.update_hover();
+                released || hovered
             }
             Event::MouseDown { pos } => {
                 self.pointer = Some(pos);
-                self.pressed = self.hit_test(pos).map_or(NONE, |id| self.clickable(id.idx));
-                self.pressed != NONE
+                let hit = self.hit_test(pos).map_or(NONE, |id| id.idx);
+                self.pressed = self.clickable(hit);
+                let pressing = self.set_active_node(self.nearest(hit, |n| n.active.is_some()));
+                self.pressed != NONE || pressing
             }
             Event::MouseUp { pos } => {
+                let released = self.set_active_node(NONE);
                 let target = self.hit_test(pos).map_or(NONE, |id| self.clickable(id.idx));
                 let pressed = std::mem::replace(&mut self.pressed, NONE);
                 if target != NONE && target == pressed {
                     self.fire_click(target);
                     return true;
                 }
-                false
+                released
             }
             Event::Scroll { pos, delta } => {
                 self.pointer = Some(pos);
@@ -101,15 +115,55 @@ impl Ui {
         }
     }
 
-    fn clickable(&self, mut n: u32) -> u32 {
+    /// The nearest of `n` and its ancestors that `has` accepts, or NONE.
+    pub(crate) fn nearest(&self, mut n: u32, has: impl Fn(&Node) -> bool) -> u32 {
         while n != NONE {
-            let node = &self.nodes[n as usize];
-            if node.handlers.as_ref().is_some_and(|h| h.on_click.is_some()) {
+            if has(&self.nodes[n as usize]) {
                 return n;
             }
-            n = node.parent;
+            n = self.nodes[n as usize].parent;
         }
         NONE
+    }
+
+    fn clickable(&self, n: u32) -> u32 {
+        self.nearest(n, |node| node.handlers.as_ref().is_some_and(|h| h.on_click.is_some()))
+    }
+
+    /// The pointer shape under the pointer: the nearest node that sets one.
+    pub fn cursor(&self) -> Cursor {
+        let Some(hit) = self.pointer.and_then(|p| self.hit_test(p)) else { return Cursor::Default };
+        let n = self.nearest(hit.idx, |node| node.cursor().is_some());
+        self.nodes.get(n as usize).and_then(Node::cursor).unwrap_or_default()
+    }
+
+    /// Makes `target` the node whose pressed paint is shown. Returns whether
+    /// it changed.
+    fn set_active_node(&mut self, target: u32) -> bool {
+        if target == self.active_node {
+            return false;
+        }
+        let old = std::mem::replace(&mut self.active_node, target);
+        self.move_flag(old, target, |n| &mut n.pressed);
+        true
+    }
+
+    /// Moves a per-node flag (hovered or pressed) from `old` to `new`, easing
+    /// the paint of both.
+    fn move_flag(&mut self, old: u32, new: u32, flag: fn(&mut Node) -> &mut bool) {
+        let old = if old != NONE && self.nodes[old as usize].live { old } else { NONE };
+        let old_from = if old != NONE { self.transition_from(old) } else { None };
+        let new_from = if new != NONE { self.transition_from(new) } else { None };
+        if old != NONE {
+            *flag(&mut self.nodes[old as usize]) = false;
+            self.transition_to(old, old_from);
+            self.queue_paint(old);
+        }
+        if new != NONE {
+            *flag(&mut self.nodes[new as usize]) = true;
+            self.transition_to(new, new_from);
+            self.queue_paint(new);
+        }
     }
 
     fn fire_click(&mut self, n: u32) {
@@ -125,35 +179,13 @@ impl Ui {
     }
 
     fn update_hover(&mut self) -> bool {
-        let mut target = NONE;
-        if let Some(p) = self.pointer
-            && let Some(hit) = self.hit_test(p) {
-                let mut n = hit.idx;
-                while n != NONE {
-                    if self.nodes[n as usize].hover.is_some() {
-                        target = n;
-                        break;
-                    }
-                    n = self.nodes[n as usize].parent;
-                }
-            }
+        let hit = self.pointer.and_then(|p| self.hit_test(p));
+        let target = hit.map_or(NONE, |hit| self.nearest(hit.idx, |n| n.hover.is_some()));
         if target == self.hovered {
             return false;
         }
-        let old = self.hovered;
-        let old_from = if old != NONE && self.nodes[old as usize].live { self.transition_from(old) } else { None };
-        let target_from = if target != NONE { self.transition_from(target) } else { None };
-        self.hovered = target;
-        if old != NONE && self.nodes[old as usize].live {
-            self.nodes[old as usize].hovered = false;
-            self.transition_to(old, old_from);
-            self.queue_paint(old);
-        }
-        if target != NONE {
-            self.nodes[target as usize].hovered = true;
-            self.transition_to(target, target_from);
-            self.queue_paint(target);
-        }
+        let old = std::mem::replace(&mut self.hovered, target);
+        self.move_flag(old, target, |n| &mut n.hovered);
         true
     }
 
