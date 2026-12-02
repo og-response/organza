@@ -11,10 +11,8 @@ fn main() {
     use std::path::PathBuf;
 
     use weft::{Color, El, EditCommand, Motion, Slot, div, rgb, text, text_input};
-    use weft_macos::{App, WindowOptions};
+    use weft_macos::WindowOptions;
 
-    struct Page;
-    impl App for Page {}
 
     fn field(el: El) -> El {
         el.w(340.).px(10.).py(7.).bg(rgb(0xffffff)).border(1.).border_color(rgb(0xcbd5e1)).rounded(6.).text_color(rgb(0x0f172a)).text_size(16.)
@@ -59,7 +57,7 @@ fn main() {
 
         ui.focus(id(&marked));
         ui.edit(EditCommand::Mark { text: "nihao".into(), selected: 5..5 });
-        Box::new(Page)
+        Box::new(())
     })
     .expect("write the PNG");
 }

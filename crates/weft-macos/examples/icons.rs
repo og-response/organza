@@ -7,10 +7,8 @@ fn main() {
     use std::path::PathBuf;
 
     use weft::{Color, El, Icon, IconId, Ui, div, icon, rgb, text};
-    use weft_macos::{App, WindowOptions};
+    use weft_macos::WindowOptions;
 
-    struct Page;
-    impl App for Page {}
 
     const SIZES: [f32; 3] = [16., 24., 48.];
 
@@ -46,7 +44,7 @@ fn main() {
         let dark = Theme { background: rgb(0x0f172a), label: rgb(0x94a3b8), inks: [rgb(0xe2e8f0), rgb(0x60a5fa), rgb(0xf87171)] };
         let page = div().size_full().bg(rgb(0xffffff)).p(24.).flex().gap(24.).children([panel(&icons, &light), panel(&icons, &dark)]);
         ui.append(ui.root(), page);
-        Box::new(Page)
+        Box::new(())
     })
     .expect("write the PNG");
 }

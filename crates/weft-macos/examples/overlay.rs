@@ -8,10 +8,8 @@ fn main() {
     use std::path::PathBuf;
 
     use weft::{Color, El, FONT_SEMIBOLD, Overlay, Slot, div, rgb, text};
-    use weft_macos::{App, WindowOptions};
+    use weft_macos::WindowOptions;
 
-    struct Page;
-    impl App for Page {}
 
     fn button(label: &str, primary: bool) -> El {
         let base = div().px(16.).py(8.).rounded(6.).text_size(16.);
@@ -62,7 +60,7 @@ fn main() {
             .text_color(rgb(0xffffff))
             .child(text("Copy the row"));
         ui.open_overlay(tip, Overlay::default());
-        Box::new(Page)
+        Box::new(())
     })
     .expect("write the PNG");
 }

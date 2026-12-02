@@ -1,0 +1,135 @@
+# Weft
+
+Weft is a GPU UI framework for macOS, written in Rust. The app builds a tree of
+nodes once and changes it with setters, and the renderer patches only what changed.
+
+## Example
+
+A counter: a label and a button in a window.
+
+```rust
+use std::cell::Cell;
+use std::rc::Rc;
+
+use weft::{Slot, Ui, div, text};
+use weft_macos::WindowOptions;
+use weft_widgets::Theme;
+
+fn main() {
+    let theme = Theme::light();
+    let options = WindowOptions { title: "Counter".into(), width: 320., height: 200., clear: theme.background, ..Default::default() };
+    weft_macos::run(options, move |ui: &mut Ui| {
+        let count = Rc::new(Cell::new(0));
+        let label = Slot::default();
+        let page = div()
+            .size_full()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap(16.)
+            .child(text("0").text_size(32.).text_color(theme.text).slot(&label))
+            .child(theme.button("Add one").on_click(move |ui, _| {
+                count.set(count.get() + 1);
+                if let Some(id) = label.get() {
+                    ui.set_text(id, &count.get().to_string());
+                }
+            }));
+        ui.append(ui.root(), page);
+        Box::new(())
+    });
+}
+```
+
+Run it with `cargo run` in a project that has the three crates below as
+dependencies. The full guide is in [docs/GUIDE.md](docs/GUIDE.md).
+
+## What it has
+
+- **Layout**: flexbox and block layout through Taffy, sizes, padding, gaps,
+  borders and clipping (`overflow_hidden`, `overflow_y_scroll`).
+- **Text**: shaping and wrapping with a shaping cache, a glyph atlas that grows,
+  colour emoji, sizes, weights, line heights and tabular numbers.
+- **Text input**: single and multi-line editing, selection, word and line
+  motions, a caret, placeholders, the system clipboard, and IME composition.
+- **Paint**: colours, borders, rounded corners, shadows, linear gradients,
+  opacity and transforms.
+- **States**: hover, pressed and focus paints, and eased transitions between them.
+- **Input**: mouse, scroll wheel, drag, keys, keyboard focus with Tab, and key
+  handlers on any node. Keys that no node uses reach the app.
+- **Layers**: scroll containers and marked nodes draw in their own layer, so
+  scrolling moves a layer and encodes nothing.
+- **Virtual lists**: `VirtualList` builds only the rows in view.
+- **Overlays**: modal and non-modal overlays above the page.
+- **Images**: system decoders, `object-fit` fill, contain and cover, rounded
+  corners, and PNG encode and decode.
+- **Icons and canvas**: 20 built-in SVG icons tinted like text, your own SVG
+  icons, and a canvas for lines, polygons and arcs.
+- **Widgets**: button, primary button, text field, checkbox, switch, slider,
+  select, dialog, tooltip and scroll area, drawn from a `Theme` with light and
+  dark values.
+- **App**: a menu bar with Quit, `on_main` for updates from other threads,
+  timers with `Ui::wake_at`, and `dark_appearance`.
+- **Tests and pictures**: `Headless` runs frames and keys without a window and
+  saves a PNG. The core runs headless in tests with a fake text backend.
+
+## What it does not have yet
+
+- Accessibility. There is no VoiceOver support.
+- More than one window.
+- Windows and Linux. Only macOS has a platform crate.
+- Backdrop blur.
+- Gradient text.
+
+## Speed
+
+On the owner's Mac (Apple silicon), 2 December 2026, the benchmark showcase
+spends 0.04 ms of main-thread CPU per frame in its Spinner scene (median). The
+same scene costs GPUI Fast 0.43 ms and GPUI 3.11 ms. The showcase binary is
+1.17 MB as built; GPUI Fast's is 19.47 MB as built. The method, the machine and every scenario
+are in [BENCHMARKS.md](BENCHMARKS.md).
+
+## Add it to a project
+
+Weft is not on crates.io. Depend on it by path, from a checkout:
+
+```toml
+[dependencies]
+weft = { path = "../weft/crates/weft" }
+weft-macos = { path = "../weft/crates/weft-macos" }
+weft-widgets = { path = "../weft/crates/weft-widgets" }
+```
+
+Or by git:
+
+```toml
+[dependencies]
+weft = { git = "https://github.com/og-orca/weft" }
+weft-macos = { git = "https://github.com/og-orca/weft" }
+weft-widgets = { git = "https://github.com/og-orca/weft" }
+```
+
+## Crates
+
+| Crate | What it holds |
+| --- | --- |
+| `weft` | The platform-independent core: tree, styles, layout, text layout, layers, encoding, canvas, input, overlays and virtual lists. No `unsafe`. |
+| `weft-macos` | The macOS platform: AppKit window, CADisplayLink, Metal renderer, CoreText and the glyph atlas. Calls the system through FFI. |
+| `weft-widgets` | Ready-made widgets drawn from a `Theme`. |
+| `weft-perf` | The benchmark showcase, not published. See [BENCHMARKS.md](BENCHMARKS.md). |
+
+## Requirements
+
+- Rust 1.90 or newer (edition 2024).
+- macOS with a Metal device.
+
+## Documents
+
+- [docs/GUIDE.md](docs/GUIDE.md): a first app, and each feature with an example.
+- [docs/DESIGN.md](docs/DESIGN.md): how the framework works and why.
+- [BENCHMARKS.md](BENCHMARKS.md): the measurements and how they were made.
+- [ROADMAP.md](ROADMAP.md): what is done and what comes next.
+- [THIRD-PARTY.md](THIRD-PARTY.md): the crates the library depends on, with licences.
+
+## Licence
+
+Apache License 2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
