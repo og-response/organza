@@ -196,6 +196,9 @@ fn random_el(rng: &mut Rng, depth: u32) -> El {
             }
         });
     }
+    if rng.below(6) == 0 {
+        el = el.on_hover(|ui, id, on| ui.set_opacity(id, if on { 0.5 } else { 1. }));
+    }
     if depth > 0 && rng.below(6) == 0 {
         el = el.overflow_y_scroll().h(80.);
     }
@@ -253,6 +256,7 @@ fn random_el(rng: &mut Rng, depth: u32) -> El {
 
 fn all_nodes(ui: &Ui) -> Vec<NodeId> {
     let mut out = vec![ui.root()];
+    out.extend(ui.overlays());
     let mut i = 0;
     while i < out.len() {
         out.extend(ui.children(out[i]));
@@ -279,7 +283,7 @@ fn incremental_frames_match_a_full_rebuild() {
         for step in 0..40 {
             let nodes = all_nodes(&ui);
             let n = nodes[rng.below(nodes.len())];
-            let op = rng.below(29);
+            let op = rng.below(31);
             match op {
                 0 => ui.set_bg(n, rgb(rng.next() as u32 & 0xffffff)),
                 1 => ui.set_opacity(n, (rng.below(10) as f32) / 10.),
@@ -400,6 +404,18 @@ fn incremental_frames_match_a_full_rebuild() {
                     let delta = rng.below(120) as f32 - 60.;
                     if let Some(b) = ui.bounds(n) {
                         ui.dispatch(Event::Scroll { pos: point(b.x + b.w / 2., b.y + b.h / 2.), delta: point(0., delta) });
+                    }
+                }
+                29 => {
+                    let on_dismiss: Option<Handler> = (rng.below(2) == 0).then(|| Box::new(|ui: &mut Ui, id: NodeId| ui.close_overlay(id)) as Handler);
+                    let options = Overlay { modal: rng.below(3) == 0, on_dismiss };
+                    let el = random_el(&mut rng, 2).absolute().left(rng.below(300) as f32).top(rng.below(200) as f32);
+                    ui.open_overlay(el, options);
+                }
+                30 => {
+                    let open = ui.overlays();
+                    if !open.is_empty() {
+                        ui.close_overlay(open[rng.below(open.len())]);
                     }
                 }
                 _ if n != ui.root() => ui.set_style(n, |s| {
@@ -552,7 +568,7 @@ fn overflow_hidden_clips_each_instance_without_a_layer() {
             .slot(&outer)
             .child(div().w(300.).h(20.).bg(rgb(0xff0000)).slot(&inner).child(text("long text"))),
     ));
-    assert_eq!(ui.layer_count(), 1);
+    assert_eq!(ui.layer_count(), 2, "the page root's layer and the overlay host's");
     let quads = ui.layer_instances(0).0;
     let (own, below) = quads.split_first().unwrap();
     assert_eq!(own.clip, NO_CLIP, "a node is not cut by its own clip");
@@ -1985,7 +2001,7 @@ fn icons_are_placed_again_after_a_start_over() {
     let data = glyph_data(&ui);
     assert_eq!(data.len(), 3);
     assert!(all_in(&data, 2), "{data:?}");
-    assert_eq!(ui.stats().layers_encoded, 3, "encoded once, then again in each of two rounds");
+    assert_eq!(ui.stats().layers_encoded, 3 * 2, "the page and the empty overlay host, once and again in each of two rounds");
 }
 
 #[test]
@@ -1995,7 +2011,7 @@ fn a_frame_that_needs_more_than_the_atlas_draws_what_fits_and_ends() {
     let data = glyph_data(&ui);
     assert_eq!(data.len(), 3, "three glyphs fit, the rest draw nothing");
     assert!(all_in(&data, generation.get()));
-    assert_eq!(ui.stats().layers_encoded, 3, "the loop stops after two extra rounds");
+    assert_eq!(ui.stats().layers_encoded, 3 * 2, "the loop stops after two extra rounds");
 }
 
 #[test]
@@ -2024,4 +2040,55 @@ fn text_that_keeps_changing_never_leaves_a_visible_glyph_blank() {
         assert!(all_in(&data, generation.get()), "step {step}: a stale position");
     }
     assert!(generation.get() >= 100, "the atlas started over {} times", generation.get());
+}
+
+/// Asserts that the frame the Ui has now, and its plan, equal a full rebuild.
+fn assert_frames_match_a_full_rebuild(ui: &mut Ui) {
+    ui.prepare();
+    let incremental = instances(ui);
+    let plan = ui.plan().to_vec();
+    ui.invalidate_all_layout();
+    for l in 0..ui.layers.len() {
+        if ui.layers[l].live {
+            ui.layers[l].needs_encode = true;
+        }
+    }
+    ui.prepare();
+    assert_eq!(incremental, instances(ui), "instances differ from a full rebuild");
+    assert_eq!(plan, ui.plan(), "plan differs from a full rebuild");
+}
+
+#[test]
+fn a_press_that_restarts_a_finished_opacity_transition_encodes_its_children() {
+    let (node, child) = (Slot::default(), Slot::default());
+    let mut ui = ui(div().size_full().child(
+        div()
+            .w(100.)
+            .h(100.)
+            .layer()
+            .transition(Duration::from_millis(100))
+            .active_bg(rgb(0xff0000))
+            .slot(&node)
+            .child(div().w(50.).h(50.).bg(rgb(0x00ff00)).slot(&child)),
+    ));
+    ui.set_opacity(node.get().unwrap(), 0.5);
+    ui.prepare();
+    let later = ui.now + Duration::from_millis(200);
+    ui.advance_to(later);
+    ui.dispatch(Event::MouseDown { pos: point(10., 10.) });
+    assert_frames_match_a_full_rebuild(&mut ui);
+}
+
+#[test]
+fn a_paint_change_that_moves_an_image_within_its_node_encodes_the_layer() {
+    let node = Slot::default();
+    let mut ui = ui(div().size_full());
+    let image = ui.add_image(picture(4, 4));
+    ui.append(ui.root(), img(image).w(40.).h(40.).border(1.).border_color(Color::BLACK).slot(&node));
+    ui.prepare();
+    ui.set_paint(node.get().unwrap(), |p| {
+        p.gradient = Some(Gradient { angle: 0., from: rgb(0xff0000), to: rgb(0x0000ff) });
+        p.border_color = Color::TRANSPARENT;
+    });
+    assert_frames_match_a_full_rebuild(&mut ui);
 }

@@ -1,11 +1,12 @@
 use std::rc::Rc;
 
 use crate::color::Color;
-use crate::el::{DragHandler, El, Handler, KeyHandler, Refine, Slot, div};
+use crate::el::{DragHandler, El, Handler, HoverHandler, KeyHandler, Refine, Slot, div};
 use crate::geom::{Corners, Point, Size};
 use crate::icon::{Icon, IconId};
 use crate::image::{ImageFill, ImageSlot};
 use crate::input::Cursor;
+use crate::overlay::OpenOverlay;
 use crate::scene::{Cmd, Instance};
 use crate::edit::{Clipboard, MemoryClipboard};
 use crate::text::{FontId, LineSpan, ShapeCache, ShapedRun, TextBackend, TextStyle};
@@ -212,6 +213,9 @@ pub(crate) struct Handlers {
     pub on_scroll: Option<Handler>,
     pub on_key: Option<KeyHandler>,
     pub on_drag: Option<DragHandler>,
+    pub on_hover: Option<HoverHandler>,
+    /// Set by `open_overlay`: called when a press lands outside the overlay, or Escape is pressed.
+    pub on_dismiss: Option<Handler>,
     pub cursor: Option<Cursor>,
 }
 
@@ -369,6 +373,12 @@ pub struct Ui {
     pub(crate) clipboard: Box<dyn Clipboard>,
     /// The time, place and count of the last press.
     pub(crate) last_press: Option<(std::time::Instant, Point, u32)>,
+    /// The root of the overlays. It is the size of the window, and its children are the overlays.
+    pub(crate) overlay_host: u32,
+    /// The open overlays, bottom first.
+    pub(crate) open_overlays: Vec<OpenOverlay>,
+    /// The nodes with an `on_hover` handler that the pointer is in, innermost first.
+    pub(crate) entered: Vec<NodeId>,
 }
 
 impl Ui {
@@ -414,6 +424,9 @@ impl Ui {
             node_drag_at: Point::default(),
             clipboard: Box::new(MemoryClipboard::default()),
             last_press: None,
+            overlay_host: NONE,
+            open_overlays: Vec::new(),
+            entered: Vec::new(),
         };
         let root_layer = ui.alloc_layer(NONE, LayerKind::Root);
         let ts = Rc::new(TextStyle::default());
@@ -427,6 +440,12 @@ impl Ui {
         ui.nodes[top as usize].layer = root_layer;
         ui.nodes[top as usize].own_layer = root_layer;
         ui.layers[root_layer as usize].root = top;
+        let host_layer = ui.alloc_layer(NONE, LayerKind::Root);
+        let host = ui.mount(div().size_full(), NONE, host_layer, &ts);
+        ui.overlay_host = host;
+        ui.nodes[host as usize].layer = host_layer;
+        ui.nodes[host as usize].own_layer = host_layer;
+        ui.layers[host_layer as usize].root = host;
         ui
     }
 
@@ -518,6 +537,7 @@ impl Ui {
         self.viewport = viewport;
         self.scale = scale;
         self.mark_layout(self.root);
+        self.mark_layout(self.overlay_host);
         if rescaled {
             for l in &mut self.layers {
                 l.needs_encode = l.live;
@@ -561,7 +581,7 @@ impl Ui {
 
     /// Builds `el` under `parent` (NONE for the root) in `layer`.
     fn mount(&mut self, el: El, parent: u32, layer: u32, inherited: &Rc<TextStyle>) -> u32 {
-        let El { mut style, paint, hover, active, transition, text, text_style, children, layer: layer_kind, on_click, on_scroll, cursor, slot, painter, icon, input, focusable, focus, on_key, on_drag } = el;
+        let El { mut style, paint, hover, active, transition, text, text_style, children, layer: layer_kind, on_click, on_scroll, cursor, slot, painter, icon, input, focusable, focus, on_key, on_drag, on_hover } = el;
         let focusable = focusable || input.is_some();
         let (children, input) = match input {
             Some(spec) => {
@@ -582,8 +602,8 @@ impl Ui {
         let state = |refine: Option<Refine>| refine.map(|r| StatePaint::new(r, &paint));
         let (hover, active, focus) = (state(hover), state(active), state(focus));
         let layer_kind = layer_kind.or_else(|| moves(&paint, hover.as_deref(), active.as_deref()).then_some(LayerKind::Cached));
-        let any_handler = on_click.is_some() || on_scroll.is_some() || on_key.is_some() || on_drag.is_some() || cursor.is_some();
-        let handlers = any_handler.then(|| Box::new(Handlers { on_click, on_scroll, on_key, on_drag, cursor }));
+        let any_handler = on_click.is_some() || on_scroll.is_some() || on_key.is_some() || on_drag.is_some() || on_hover.is_some() || cursor.is_some();
+        let handlers = any_handler.then(|| Box::new(Handlers { on_click, on_scroll, on_key, on_drag, on_hover, on_dismiss: None, cursor }));
         let idx = self.alloc_node(Node {
             generation: 0,
             live: true,
@@ -691,11 +711,14 @@ impl Ui {
         Some(self.id(c))
     }
 
-    /// Removes the node and its subtree.
+    /// Removes the node and its subtree. Removing an overlay closes it.
     pub fn remove(&mut self, id: NodeId) {
         let Some(n) = self.resolve(id) else { return };
-        if n == self.root || n == self.page {
+        if n == self.root || n == self.page || n == self.overlay_host {
             return;
+        }
+        if self.open_overlays.iter().any(|o| o.id == id) {
+            return self.close_overlay(id);
         }
         let parent = self.nodes[n as usize].parent;
         if self.nodes[parent as usize].input.is_some() {
@@ -785,10 +808,11 @@ impl Ui {
             .unwrap_or_default()
     }
 
+    /// The parent of a node. Overlays have none: the overlay host is not a parent a caller sees.
     pub fn parent(&self, id: NodeId) -> Option<NodeId> {
         let n = self.resolve(id)?;
         let p = self.nodes[n as usize].parent;
-        (p != NONE).then(|| self.id(p))
+        (p != NONE && p != self.overlay_host).then(|| self.id(p))
     }
 
     /// Clears the layout cache of `n` and its ancestors.
