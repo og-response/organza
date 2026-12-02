@@ -1,8 +1,68 @@
-//! Maps what AppKit sends a text input to weft's edit commands, and converts
-//! between UTF-16 offsets (AppKit's) and byte offsets (weft's). Plain
-//! functions, so they are tested without a window.
+//! Maps what AppKit sends a text input to weft's edit commands, decides where
+//! a key press goes first, and converts between UTF-16 offsets (AppKit's) and
+//! byte offsets (weft's). Plain functions, so they are tested without a window.
 
+use objc2_app_kit::NSEventModifierFlags;
 use weft::{EditCommand, Key, Motion};
+
+/// The US keyboard's characters by virtual key code, `0` where a code is no
+/// character key.
+const US_KEYS: &[u8; 48] = b"asdfhgzxcv\0bqweryt123465=97-80]ou[ip\0lj'k;\\,/nm.";
+
+/// The key a shortcut matches. A key that types a non-Latin character, as
+/// on a Russian or Greek layout, gives the US key at the same place, as
+/// AppKit's Command shortcuts and GPUI do. Latin layouts keep their own
+/// letters (`ö` stays `ö`), and arrows and other function keys pass through.
+pub fn shortcut_key(chars: String, key_code: u16) -> String {
+    let latin = |c: char| c <= '\u{24f}' || ('\u{1e00}'..='\u{1eff}').contains(&c);
+    match US_KEYS.get(key_code as usize) {
+        Some(&us) if us != 0 && !chars.chars().all(latin) => (us as char).to_string(),
+        _ => chars,
+    }
+}
+
+/// The key of a key press for [`Ui::key`]: its name and its modifiers.
+pub fn weft_key(chars: &str, key_code: u16, flags: NSEventModifierFlags) -> Key {
+    Key {
+        name: key_name(key_code, &shortcut_key(chars.to_string(), key_code)),
+        shift: flags.contains(NSEventModifierFlags::Shift),
+        control: flags.contains(NSEventModifierFlags::Control),
+        option: flags.contains(NSEventModifierFlags::Option),
+        command: flags.contains(NSEventModifierFlags::Command),
+    }
+}
+
+/// Where a key press goes first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Route {
+    /// The focused input's text system, which types the key. It answers
+    /// through the text input client, and the app does not see the key.
+    TextSystem,
+    /// [`Ui::key`], then [`App::key`](crate::App::key).
+    Ui,
+    /// [`Ui::key`], and the text system when the Ui leaves the key: Tab in a
+    /// focused input.
+    UiThenText,
+}
+
+/// Where a key press goes, given whether a text input has focus. Keys typed
+/// into the input go to the text system. A Command key goes to the Ui and
+/// the app, except the editing keys, which Command turns into line and
+/// document moves and which stay with the text system.
+pub fn route(editing: bool, key: &Key) -> Route {
+    match (editing, key.command) {
+        (false, _) => Route::Ui,
+        (true, true) if is_editing_motion(&key.name) => Route::TextSystem,
+        (true, true) => Route::Ui,
+        (true, false) if key.name == "tab" => Route::UiThenText,
+        (true, false) => Route::TextSystem,
+    }
+}
+
+/// The keys that move the caret or delete in a text input.
+fn is_editing_motion(name: &str) -> bool {
+    matches!(name, "left" | "right" | "up" | "down" | "home" | "end" | "backspace" | "delete" | "pageup" | "pagedown")
+}
 
 /// The key that an AppKit command selector stands for, for [`Ui::key`]:
 /// Escape is `cancelOperation:`. Other selectors give `None`.
@@ -234,5 +294,62 @@ mod tests {
     fn a_byte_offset_inside_a_character_is_that_characters_start() {
         assert_eq!(byte_to_utf16("\u{e9}x", 1), 0);
         assert_eq!(utf16_to_byte("\u{e9}x", 1), 2);
+    }
+
+    fn press(name: &str, command: bool) -> Key {
+        Key { name: name.into(), command, ..Default::default() }
+    }
+
+    #[test]
+    fn a_non_latin_layout_gives_the_us_key_and_latin_layouts_keep_theirs() {
+        assert_eq!(shortcut_key("й".into(), 12), "q");
+        assert_eq!(shortcut_key("к".into(), 15), "r");
+        assert_eq!(shortcut_key("х".into(), 33), "[");
+        assert_eq!(shortcut_key("q".into(), 12), "q");
+        assert_eq!(shortcut_key("o".into(), 1), "o");
+        assert_eq!(shortcut_key("ö".into(), 41), "ö");
+        assert_eq!(shortcut_key("6".into(), 22), "6");
+        assert_eq!(shortcut_key("\u{f701}".into(), 125), "\u{f701}");
+        assert_eq!(shortcut_key("\r".into(), 36), "\r");
+    }
+
+    #[test]
+    fn with_nothing_focused_every_key_goes_to_the_ui_first() {
+        assert_eq!(route(false, &press("a", false)), Route::Ui);
+        assert_eq!(route(false, &press("s", true)), Route::Ui);
+        assert_eq!(route(false, &press("left", true)), Route::Ui);
+    }
+
+    #[test]
+    fn a_key_typed_into_a_focused_input_goes_to_the_text_system() {
+        assert_eq!(route(true, &press("a", false)), Route::TextSystem);
+        assert_eq!(route(true, &press("space", false)), Route::TextSystem);
+        assert_eq!(route(true, &press("escape", false)), Route::TextSystem);
+    }
+
+    #[test]
+    fn tab_in_a_focused_input_goes_to_the_ui_and_then_the_text_system() {
+        assert_eq!(route(true, &press("tab", false)), Route::UiThenText);
+    }
+
+    #[test]
+    fn a_command_key_in_a_focused_input_goes_to_the_ui_not_the_text_system() {
+        assert_eq!(route(true, &press("s", true)), Route::Ui);
+        assert_eq!(route(true, &press("z", true)), Route::Ui);
+    }
+
+    #[test]
+    fn command_motions_in_a_focused_input_stay_with_the_text_system() {
+        for name in ["left", "right", "up", "down", "home", "end", "backspace", "delete", "pageup", "pagedown"] {
+            assert_eq!(route(true, &press(name, true)), Route::TextSystem, "{name}");
+        }
+    }
+
+    #[test]
+    fn option_and_shift_keys_are_typed_into_a_focused_input() {
+        let option = Key { name: "a".into(), option: true, ..Default::default() };
+        let shift = Key { name: "a".into(), shift: true, ..Default::default() };
+        assert_eq!(route(true, &option), Route::TextSystem);
+        assert_eq!(route(true, &shift), Route::TextSystem);
     }
 }

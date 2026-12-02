@@ -7,6 +7,7 @@ use objc2_app_kit::{NSPasteboard, NSPasteboardType, NSPasteboardTypeString};
 use objc2_foundation::NSString;
 use weft::Clipboard;
 
+/// Text on an AppKit pasteboard, for [`Ui::set_clipboard`](weft::Ui::set_clipboard).
 pub struct SystemClipboard {
     pasteboard: Retained<NSPasteboard>,
     /// A private pasteboard is released when its clipboard is dropped.

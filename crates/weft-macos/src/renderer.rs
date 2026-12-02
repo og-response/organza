@@ -1,12 +1,13 @@
 //! Metal: one pipeline, per-layer instance buffers that are uploaded only
 //! when a layer's version changes, one instanced draw per plan item.
 
+use std::io;
 use std::ptr::NonNull;
 
 use dispatch2::DispatchSemaphore;
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
-use objc2_foundation::NSString;
+use objc2_foundation::{NSError, NSString};
 use objc2_metal::{
     MTLBlendFactor, MTLBuffer, MTLClearColor, MTLCommandBuffer, MTLCommandEncoder, MTLCommandQueue, MTLDevice,
     MTLDrawable, MTLLibrary, MTLLoadAction, MTLPixelFormat, MTLPrimitiveType, MTLRenderCommandEncoder,
@@ -15,7 +16,7 @@ use objc2_metal::{
 };
 use objc2_quartz_core::{CAMetalDrawable, CAMetalLayer};
 use rustc_hash::FxHashMap;
-use weft::{ImageId, Instance, Ui};
+use weft::{Color, ImageId, Instance, Ui};
 
 use crate::atlas::{Atlas, Kind, SharedAtlas};
 
@@ -54,22 +55,23 @@ fn recent(last: Option<usize>, frame: usize) -> bool {
     last.is_some_and(|last| last + 2 * FRAMES_IN_FLIGHT > frame)
 }
 
+/// Draws a [`Ui`] with Metal. One `Renderer` draws one `Ui` for its whole
+/// life: it keeps the GPU buffers of that Ui's layers and its image textures.
 pub struct Renderer {
     device: Retained<Device>,
     queue: Retained<ProtocolObject<dyn MTLCommandQueue>>,
     pipeline: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
     /// Mask glyphs, icons: one byte a pixel.
-    pub atlas: SharedAtlas,
+    pub(crate) atlas: SharedAtlas,
     /// Emoji, drawn in their own colours. Made by the first emoji.
-    pub colour: SharedAtlas,
+    pub(crate) colour: SharedAtlas,
     /// One texture per image in use. Images never change, so each is written once.
     images: FxHashMap<ImageId, Retained<Texture>>,
     layers: Vec<GpuLayer>,
     semaphore: dispatch2::DispatchRetained<DispatchSemaphore>,
     /// The number of frames encoded so far.
     frame: usize,
-    pub clear: [f64; 4],
-    pub uploaded_bytes: usize,
+    clear: [f64; 4],
 }
 
 #[repr(C)]
@@ -80,14 +82,23 @@ struct Uniforms {
     c: [f32; 4],
 }
 
+/// An error for a Metal call that failed, with the reason Metal gives.
+fn metal_error(what: &str, error: &NSError) -> io::Error {
+    io::Error::other(format!("{what}: {}", error.localizedDescription()))
+}
+
 impl Renderer {
-    pub fn new() -> Renderer {
-        let device = objc2_metal::MTLCreateSystemDefaultDevice().expect("no Metal device");
-        let queue = device.newCommandQueue().expect("command queue");
+    /// A renderer on the system's Metal device. An error when the Mac has no
+    /// device, command queue, shader, pipeline or atlas texture.
+    pub fn new() -> io::Result<Renderer> {
+        let device = objc2_metal::MTLCreateSystemDefaultDevice().ok_or_else(|| io::Error::other("no Metal device"))?;
+        let queue = device.newCommandQueue().ok_or_else(|| io::Error::other("no Metal command queue"))?;
         let source = NSString::from_str(include_str!("shader.metal"));
-        let library = device.newLibraryWithSource_options_error(&source, None).expect("shader compiles");
-        let vs = library.newFunctionWithName(&NSString::from_str("vs")).expect("vs");
-        let fs = library.newFunctionWithName(&NSString::from_str("fs")).expect("fs");
+        let library = device
+            .newLibraryWithSource_options_error(&source, None)
+            .map_err(|error| metal_error("the shader does not compile", &error))?;
+        let vs = library.newFunctionWithName(&NSString::from_str("vs")).ok_or_else(|| io::Error::other("no shader function vs"))?;
+        let fs = library.newFunctionWithName(&NSString::from_str("fs")).ok_or_else(|| io::Error::other("no shader function fs"))?;
         let desc = MTLRenderPipelineDescriptor::new();
         desc.setVertexFunction(Some(&vs));
         desc.setFragmentFunction(Some(&fs));
@@ -98,11 +109,15 @@ impl Renderer {
         attachment.setSourceAlphaBlendFactor(MTLBlendFactor::One);
         attachment.setDestinationRGBBlendFactor(MTLBlendFactor::OneMinusSourceAlpha);
         attachment.setDestinationAlphaBlendFactor(MTLBlendFactor::OneMinusSourceAlpha);
-        let pipeline = device.newRenderPipelineStateWithDescriptor_error(&desc).expect("pipeline");
+        let pipeline = device
+            .newRenderPipelineStateWithDescriptor_error(&desc)
+            .map_err(|error| metal_error("no render pipeline", &error))?;
         let atlas = Atlas::shared(&device, Kind::Mask);
-        assert!(atlas.borrow_mut().make(), "the mask atlas texture");
+        if !atlas.borrow_mut().make() {
+            return Err(io::Error::other("no mask atlas texture"));
+        }
         let colour = Atlas::shared(&device, Kind::Colour);
-        Renderer {
+        Ok(Renderer {
             device,
             queue,
             pipeline,
@@ -113,10 +128,15 @@ impl Renderer {
             semaphore: DispatchSemaphore::new(FRAMES_IN_FLIGHT as isize),
             frame: 0,
             clear: [1., 1., 1., 1.],
-            uploaded_bytes: 0,
-        }
+        })
     }
 
+    /// Sets the colour that each frame is cleared to before it is drawn.
+    pub fn set_clear(&mut self, colour: Color) {
+        self.clear = [colour.r as f64, colour.g as f64, colour.b as f64, colour.a as f64];
+    }
+
+    /// The Metal device this renderer draws with, for a layer that the app makes itself.
     pub fn device(&self) -> &Device {
         &self.device
     }
@@ -164,9 +184,7 @@ impl Renderer {
         }
         entry.version = version;
         entry.last_frame = Some(frame);
-        let buffer = entry.buffer.clone();
-        self.uploaded_bytes += len;
-        Some(buffer)
+        Some(entry.buffer.clone())
     }
 
     /// Drops the buffers no frame in flight reads and that are not needed:
@@ -356,12 +374,6 @@ impl Renderer {
     }
 }
 
-impl Default for Renderer {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 /// A draw call's range of instances, cut to the `count` the layer holds.
 /// `None` when no instance is left to draw.
 fn clamp_range(start: u32, len: u32, count: u32) -> Option<(u32, u32)> {
@@ -414,7 +426,7 @@ mod tests {
 
     #[test]
     fn a_layer_that_does_not_change_holds_one_buffer() {
-        let mut renderer = Renderer::new();
+        let mut renderer = Renderer::new().unwrap();
         let (mut ui, _, _) = layered(3);
         run(&mut renderer, &mut ui, 8);
         let layer = cached_layer(&ui);
@@ -423,7 +435,7 @@ mod tests {
 
     #[test]
     fn a_layer_that_changes_every_frame_holds_no_more_than_the_frames_in_flight() {
-        let mut renderer = Renderer::new();
+        let mut renderer = Renderer::new().unwrap();
         let (mut ui, quads, _) = layered(3);
         for step in 0..12u32 {
             ui.set_bg(quads[0].get().unwrap(), rgb(step * 0x0a0a0a));
@@ -435,7 +447,7 @@ mod tests {
 
     #[test]
     fn a_removed_layer_releases_its_buffers() {
-        let mut renderer = Renderer::new();
+        let mut renderer = Renderer::new().unwrap();
         let (mut ui, _, layer_slot) = layered(3);
         run(&mut renderer, &mut ui, 2);
         let layer = cached_layer(&ui);
@@ -448,7 +460,7 @@ mod tests {
 
     #[test]
     fn a_layer_that_became_much_smaller_gets_a_smaller_buffer() {
-        let mut renderer = Renderer::new();
+        let mut renderer = Renderer::new().unwrap();
         let (mut ui, quads, _) = layered(40);
         run(&mut renderer, &mut ui, 2);
         for slot in &quads[1..] {
@@ -464,7 +476,7 @@ mod tests {
 
     #[test]
     fn capture_of_an_empty_size_is_empty() {
-        let mut renderer = Renderer::new();
+        let mut renderer = Renderer::new().unwrap();
         let mut ui = Ui::new(Box::new(FakeText::default()), size(10., 10.), 1., div());
         ui.prepare();
         assert!(renderer.capture(&ui, 0, 10).is_empty());
