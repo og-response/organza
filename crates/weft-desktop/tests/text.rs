@@ -323,15 +323,16 @@ fn a_colour_glyph_is_one_picture_for_every_phase() {
 }
 
 #[test]
-fn a_colour_picture_is_the_size_of_the_text_to_one_pixel() {
+fn a_colour_picture_has_about_the_size_of_the_text() {
     let (_renderer, mut text) = text_system();
     let id = text.font(&FontSpec::default());
     for (size, scale) in [(16f32, 1f32), (24., 1.5), (32., 2.)] {
         let glyph = text.shape(id, size, "\u{1F600}").glyphs[0];
         let key = GlyphKey { scale_bits: scale.to_bits(), ..glyph_key(glyph, size) };
         let picture = text.glyph(key).expect("a picture");
-        let target = size * scale;
-        assert!((picture.atlas[3] as f32 - target).abs() <= 1., "{} is the height of {target}", picture.atlas[3]);
+        // Noto's emoji are 1.17 times the text's size by design, Apple's and Segoe's 1.
+        let ratio = picture.atlas[3] as f32 / (size * scale);
+        assert!((0.9..1.25).contains(&ratio), "{ratio} times the size at {size} px, scale {scale}");
     }
 }
 
