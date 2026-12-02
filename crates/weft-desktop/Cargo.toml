@@ -12,9 +12,19 @@ rust-version.workspace = true
 
 [dependencies]
 weft.workspace = true
-wgpu = { version = "30.0.1", default-features = false, features = ["wgsl", "dx12", "vulkan", "metal", "std"] }
+wgpu = { version = "30.0.1", default-features = false, features = ["wgsl", "std"] }
 pollster = "0.4.0"
 cosmic-text = { version = "0.19.0", default-features = false, features = ["std", "swash", "fontconfig"] }
+
+# One graphics API per system. Not Vulkan on Windows: Intel's driver crashes there.
+[target.'cfg(target_vendor = "apple")'.dependencies]
+wgpu = { version = "30.0.1", default-features = false, features = ["metal"] }
+
+[target.'cfg(windows)'.dependencies]
+wgpu = { version = "30.0.1", default-features = false, features = ["dx12"] }
+
+[target.'cfg(not(any(target_vendor = "apple", windows)))'.dependencies]
+wgpu = { version = "30.0.1", default-features = false, features = ["vulkan"] }
 
 [dev-dependencies]
 weft-macos = { path = "../weft-macos" }

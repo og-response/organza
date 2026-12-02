@@ -50,8 +50,8 @@ acceptance check and a look at the running app. Speed claims are measured.
   matches Metal within 4 of 255 on macOS.
 - `weft-desktop`, step 2: text. `Text` shapes with cosmic-text (system fonts, or
   only the given font files), draws glyphs and colour emoji into the atlases, and
-  `Headless` draws pages with text. No window yet. Windows and Linux are compiled,
-  not yet run on a GPU.
+  `Headless` draws pages with text. No window yet. Its tests pass on Windows
+  (DirectX 12, an integrated GPU); Linux is compiled, not yet run on a GPU.
 - Accessibility on macOS: VoiceOver reads the page and presses, adjusts and
   edits its controls; the core's access tree and `Ui::access_at`. Tested
   headless, not yet by hand with VoiceOver

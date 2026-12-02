@@ -132,7 +132,7 @@ weft-widgets = { git = "https://github.com/og-orca/weft" }
 
 - Rust 1.90 or newer (edition 2024).
 - macOS with a Metal device, for `weft-macos`.
-- A GPU that wgpu can use (Metal, DirectX 12 or Vulkan), for `weft-desktop`.
+- A GPU that wgpu can use (Metal on macOS, DirectX 12 on Windows, Vulkan on Linux), for `weft-desktop`.
 
 ## Documents
 
