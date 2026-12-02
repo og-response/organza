@@ -10,6 +10,7 @@ use crate::geom::{Corners, Point};
 use crate::image::{Fit, ImageFill, ImageId};
 use crate::focus::Key;
 use crate::input::{Cursor, DragEvent};
+use crate::scroll_metrics::ScrollMetrics;
 use crate::text::{FontSpec, LineHeight, TextStyle};
 use crate::text_input::InputSpec;
 use crate::tree::{Gradient, LayerKind, NodeId, Paint, Shadow, Ui};
@@ -18,6 +19,14 @@ pub type Handler = Box<dyn FnMut(&mut Ui, NodeId)>;
 pub(crate) type KeyHandler = Box<dyn FnMut(&mut Ui, NodeId, &Key) -> bool>;
 pub(crate) type DragHandler = Box<dyn FnMut(&mut Ui, NodeId, DragEvent)>;
 pub(crate) type HoverHandler = Box<dyn FnMut(&mut Ui, NodeId, bool)>;
+
+pub(crate) type MetricsCall = Box<dyn FnMut(&mut Ui, NodeId, ScrollMetrics)>;
+
+/// The `on_scroll_metrics` handler, with the metrics it was last called with.
+pub(crate) struct MetricsHandler {
+    pub call: MetricsCall,
+    pub last: Option<ScrollMetrics>,
+}
 
 /// Receives a node's id when its element is mounted.
 #[derive(Clone, Default, Debug)]
@@ -112,6 +121,7 @@ pub struct El {
     pub(crate) layer: Option<LayerKind>,
     pub(crate) on_click: Option<Handler>,
     pub(crate) on_scroll: Option<Handler>,
+    pub(crate) on_metrics: Option<MetricsHandler>,
     pub(crate) on_key: Option<KeyHandler>,
     pub(crate) on_drag: Option<DragHandler>,
     pub(crate) on_hover: Option<HoverHandler>,
@@ -137,6 +147,7 @@ pub fn div() -> El {
         layer: None,
         on_click: None,
         on_scroll: None,
+        on_metrics: None,
         on_key: None,
         on_drag: None,
         on_hover: None,
@@ -418,6 +429,10 @@ impl El {
         self.style.max_size.width = LengthPercentageAuto::length(v);
         self
     }
+    pub fn max_h(mut self, v: f32) -> Self {
+        self.style.max_size.height = LengthPercentageAuto::length(v);
+        self
+    }
 
     // Spacing.
     edge_setters!(padding, p, px, py, pt, pr, pb, pl);
@@ -646,6 +661,15 @@ impl El {
     }
     pub fn on_scroll(mut self, f: impl FnMut(&mut Ui, NodeId) + 'static) -> Self {
         self.on_scroll = Some(Box::new(f));
+        self
+    }
+    /// Calls `f` with the metrics of a scroll container when they differ from
+    /// the last call: once at the first frame, then after each change of the
+    /// offset, the content or the view. It runs in the frame's layout rounds, so
+    /// what it changes is laid out and drawn in that frame. A node that is not
+    /// a scroll container is never called. See [`crate::Ui::scroll_metrics`].
+    pub fn on_scroll_metrics(mut self, f: impl FnMut(&mut Ui, NodeId, ScrollMetrics) + 'static) -> Self {
+        self.on_metrics = Some(MetricsHandler { call: Box::new(f), last: None });
         self
     }
     /// Lets the node take the focus, by a press or with Tab. Text inputs always can.

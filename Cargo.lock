@@ -334,6 +334,7 @@ dependencies = [
  "objc2-quartz-core",
  "rustc-hash",
  "weft",
+ "weft-widgets",
 ]
 
 [[package]]
@@ -343,4 +344,11 @@ dependencies = [
  "libc",
  "weft",
  "weft-macos",
+]
+
+[[package]]
+name = "weft-widgets"
+version = "0.1.0"
+dependencies = [
+ "weft",
 ]
