@@ -524,7 +524,7 @@ impl Ui {
                 out.push(Instance {
                     rect: [
                         (ix + a.left as f32) / s,
-                        (baseline_dev - a.top as f32) / s,
+                        (baseline_dev - (g.y * s).round() - a.top as f32) / s,
                         a.atlas[2] as f32 / s,
                         a.atlas[3] as f32 / s,
                     ],

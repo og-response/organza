@@ -551,7 +551,7 @@ mod tests {
             let glyphs = text
                 .char_indices()
                 .enumerate()
-                .map(|(i, (byte, ch))| ShapedGlyph { id: ch as u16, x: i as f32 * advance, cluster: byte as u32, font })
+                .map(|(i, (byte, ch))| ShapedGlyph { id: ch as u16, x: i as f32 * advance, y: 0., cluster: byte as u32, font })
                 .collect::<Vec<_>>();
             let width = glyphs.len() as f32 * advance;
             ShapedRun { glyphs, width, metrics: FontMetrics { ascent: size * 0.8, descent: size * 0.2 } }
