@@ -144,11 +144,13 @@ inside the Delete and checkbox handlers.
 
 A node may get more than one slot: each `slot` call adds one, and every slot
 gets the id. A node may also get more than one handler of each kind. Calling
-`on_click`, `on_scroll`, `on_scroll_metrics`, `on_hover`, `on_drag` or `on_key`
-again adds a handler, and all of them run in the order they were added. For
-`on_key`, the first handler that returns true stops the later ones. A later
-handler does not run once an earlier one has removed the node. `Ui::set_on_click`
-and `Ui::set_on_scroll` replace all the handlers of their kind.
+`on_click`, `on_scroll`, `on_scroll_metrics`, `on_hover`, `on_drag`, `on_key` or
+`on_wheel` again adds a handler, and all of them run in the order they were added.
+For `on_key`, the first handler that returns true stops the later ones. For
+`on_wheel`, all of them run, and the wheel then goes on as described under
+[Input and focus](#input-and-focus). A later handler does not run once an earlier
+one has removed the node. `Ui::set_on_click` and `Ui::set_on_scroll` replace all
+the handlers of their kind.
 
 ## Layout
 
@@ -255,8 +257,16 @@ Tab and Shift-Tab move the focus through the focusable nodes in tree order.
 `Ui::focus_visible(id)` gives the focus to a node the way Tab does: it shows the
 focus paint and scrolls the node into view, so arrow keys need no loop of
 `focus_next`. `Ui::reveal(id)` only scrolls the scroll containers around a node
-until it is inside them. A hidden node, or one that cannot take the focus, is
-left alone.
+until it is inside them. A node with a focus ring is revealed with room for the
+ring: the ring's width and gap stay free between the node and the top and bottom
+edge of each container, as far as the content's ends allow. A hidden node, or one
+that cannot take the focus, is left alone.
+
+A node takes the wheel with `on_wheel`, which gets the wheel's delta in logical
+pixels and returns true when it takes the wheel. The wheel goes from the node under
+the pointer up through its ancestors. At each one its `on_wheel` handlers run, then
+its own scrolling, a scroll box or a multi-line input. The first node that takes
+the wheel ends the walk. A wheel with a delta that is not finite reaches no handler.
 
 ```rust
 use weft::{Ui, div, rgb, text};
@@ -409,8 +419,11 @@ never wider than the window less 16 px, unless its own padding and border need
 more. Each edge of an anchor outside the window is held to the window, so only the
 part inside counts. If it
 fits neither below nor above, it takes the side with more room, and its height is
-cut to that room, so a scrolling overlay scrolls. An overlay anchored inside
-another is in place after one `Ui::layout`, and a third level after `Ui::prepare`.
+cut to that room, so a scrolling overlay scrolls. If it fits neither side and either it
+ignores the pointer (`ignore_pointer`) or the anchor leaves no room on either side,
+it lies over the anchor instead, 8 px inside the window and at most the window less
+16 px tall. So a menu on an element as large as the window is visible. An overlay
+anchored inside another is in place after one `Ui::layout`, and a third level after `Ui::prepare`.
 
 ```rust
 use weft::{Anchor, AnchorAlign, NodeId, Overlay, Ui, div, rgb, text};
@@ -463,7 +476,9 @@ element with a tooltip runs next to the widget's own.
 dimmed modal backdrop, and a press on the backdrop or Escape closes it. The
 panel keeps 24 px from each window edge. Its content keeps 24 px from the
 panel's edges, beside the scroll thumb, and scrolls when it is taller than the
-panel, the wheel included. The first focusable widget in it gets the focus. A
+panel. The wheel scrolls it from anywhere over the panel: the thumb's track and the
+12 px strips above and below the content included. The track keeps 12 px from the
+panel's top and bottom edges. The first focusable widget in it gets the focus. A
 tooltip adds its `on_hover` and `on_drag` to those of the element it wraps, so
 both run.
 
@@ -472,9 +487,10 @@ just outside its box. The ring of a slider or a checkbox leaves 2 px free. The r
 changes no layout, and a press anywhere in a checkbox's row toggles it.
 
 `Theme::scroll_area(content)` scrolls a column with a thumb at its right edge,
-and the panel of a dialog holds one, so a tall dialog shows the same thumb. A
-scroll area cuts what is drawn outside its box, so give its content 4 px of
-padding to show the focus rings at its edge.
+and the panel of a dialog holds one, so a tall dialog shows the same thumb. The
+wheel scrolls it over the thumb's track too, and at an end of the content the wheel
+goes on to an outer scroll box. A scroll area cuts what is drawn outside its box,
+so give its content 4 px of padding to show the focus rings at its edge.
 
 ## Lists
 

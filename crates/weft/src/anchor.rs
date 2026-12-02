@@ -28,7 +28,8 @@ pub enum AnchorAlign {
 /// It goes below the node, or above it when it fits only there. When it fits on
 /// neither side, its height is cut to the side with more room. An overlay that
 /// ignores the pointer (see [`crate::El::ignore_pointer`]) lies over the node
-/// instead, since it takes no press from it.
+/// instead, since it takes no press from it. So does any overlay when the node
+/// leaves no room on either side. Either way it lies 8 px inside the window.
 ///
 /// The node is measured where it is drawn, with its base transforms applied.
 /// Each edge of the anchor is held to the window, so only the part inside it
@@ -118,9 +119,10 @@ fn clamp_edges(r: Rect, window: Size) -> Rect {
 }
 
 /// Works out where an overlay of `w` by `h` goes under or over `a`. It goes below
-/// when it fits there, else above when it fits there. With no side it fits on, it
-/// lies over the anchor when it `may_cover` it, else it goes to the side with more
-/// room, with its height cut to that room.
+/// when it fits there, else above when it fits there. Else it lies over the
+/// anchor, 8 px inside the window and at most the window less 16 px tall, when it
+/// may cover (it ignores the pointer) or when there is no room on either side.
+/// Otherwise it goes to the side with more room, cut to that room.
 fn place(a: Rect, size: Size, window: Size, anchor: &Anchor, may_cover: bool) -> Place {
     let Size { w, h } = size;
     let gap = anchor.gap;
@@ -138,8 +140,8 @@ fn place(a: Rect, size: Size, window: Size, anchor: &Anchor, may_cover: bool) ->
         Place { left, top: below_top, room: below_room }
     } else if h <= above_room {
         Place { left, top: above_bottom - h, room: above_room }
-    } else if may_cover {
-        Place { left, top: below_top.min(window.h - EDGE - h).max(EDGE), room: window.h - 2. * EDGE }
+    } else if may_cover || (below_room <= 0. && above_room <= 0.) {
+        Place { left, top: below_top.min(window.h - EDGE - h).max(EDGE), room: (window.h - 2. * EDGE).max(0.) }
     } else if below_room >= above_room {
         Place { left, top: below_top, room: below_room }
     } else {

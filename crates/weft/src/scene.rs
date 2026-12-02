@@ -374,6 +374,9 @@ impl Ui {
     /// transform. Returns the index of its image instance and the image's
     /// id, if it draws one.
     fn emit_own(&mut self, n: u32, origin: Point, opacity: f32, clip: [f32; 4], out: &mut Vec<Instance>) -> Option<(usize, ImageId)> {
+        if !self.shown_paint(n).transform.is_drawable() {
+            return None;
+        }
         let start = out.len();
         let image = self.emit_drawing(n, origin, opacity, clip, out);
         let shown = self.shown_paint(n);
@@ -591,6 +594,10 @@ impl Ui {
 
     /// Plans a layer drawn at `offset` in window coordinates, at `zoom`.
     fn plan_layer(&self, l: u32, offset: Point, zoom: f32, clip: Rect, plan: &mut Vec<DrawItem>) {
+        // A layer whose root has a zero, negative or not finite scale is not drawn, and neither is what it holds.
+        if !self.shown_paint(self.layers[l as usize].root).transform.is_drawable() {
+            return;
+        }
         for cmd in &self.layers[l as usize].cmds {
             match *cmd {
                 Cmd::Draw { start, len, image } => {
@@ -678,9 +685,11 @@ fn transform_instance(inst: &mut Instance, c: Point, xf: Transform, device: f32)
     }
 }
 
-/// The overlap of two clip rectangles, as `[x0, y0, x1, y1]`.
+/// The overlap of two clip rectangles, as `[x0, y0, x1, y1]`. When they do
+/// not meet, the far edges stop at the near ones, so the result is empty.
 pub(crate) fn intersect(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
-    [a[0].max(b[0]), a[1].max(b[1]), a[2].min(b[2]), a[3].min(b[3])]
+    let (x0, y0) = (a[0].max(b[0]), a[1].max(b[1]));
+    [x0, y0, a[2].min(b[2]).max(x0), a[3].min(b[3]).max(y0)]
 }
 
 /// The clip `[x0, y0, x1, y1]` of the box `r`.

@@ -15,7 +15,10 @@ impl Theme {
     /// Opens a modal dialog that holds `content` in a centred panel of at most
     /// 480 px over a dimmed backdrop. The panel keeps 24 px from each window
     /// edge. Its content keeps 24 px from the panel's edges, beside the scroll
-    /// thumb, and scrolls when it is taller than the panel, the wheel included.
+    /// thumb, and scrolls when it is taller than the panel. The wheel scrolls
+    /// it from anywhere over the panel, the thumb's track and the strips above
+    /// and below the content included. The track keeps 12 px from the panel's
+    /// top and bottom edges.
     /// The first focusable widget gets the focus, without the focus look. A
     /// press on the backdrop or Escape closes the dialog; a press in the panel
     /// does not.
@@ -26,12 +29,11 @@ impl Theme {
             .min_w_0()
             .max_w(480.)
             .style(|s| s.max_size.height = LengthPercentageAuto::percent(1.))
-            .py(RADIUS)
             .rounded(RADIUS)
             .bg(self.surface)
             .shadow(Color::BLACK.opacity(0.3), point(0., 8.), 24., 0.)
             .on_click(|_, _| {})
-            .child(self.scroll_area(inset(content)).min_h_0());
+            .child(self.scroll_area(inset(content)).py(RADIUS).min_h_0());
         let backdrop = div()
             .size_full()
             .flex()
@@ -48,8 +50,8 @@ impl Theme {
     }
 }
 
-/// Pads `content` so it keeps [`PADDING`] from the panel's edges. The panel's
-/// own padding and the track of the scroll area take their share of it.
+/// Pads `content` so it keeps [`PADDING`] from the panel's edges. The top and
+/// bottom share is taken by the scroll area's row, and the track by the area.
 fn inset(content: El) -> El {
     div().py(PADDING - RADIUS).pl(PADDING).pr(PADDING - TRACK).child(content)
 }
@@ -249,5 +251,24 @@ mod tests {
         let backdrop = open(&mut ui);
         ui.close_overlay(backdrop);
         assert!(!ui.is_live(backdrop));
+    }
+
+    #[test]
+    fn the_wheel_over_the_strips_and_the_track_of_a_tall_dialog_scrolls_it() {
+        let mut ui = page();
+        let backdrop = Theme::light().open_dialog(&mut ui, weft::div().w(200.).h(800.));
+        ui.prepare();
+        let viewport = scroller(&ui, backdrop).expect("the content scrolls");
+        let p = panel_of(&ui, backdrop);
+        let track = ui.bounds(child(&ui, ui.parent(viewport).expect("in the scroll area"), 1)).expect("laid out");
+        ui.dispatch(weft::Event::Scroll { pos: point(p.x + 100., p.y + 5.), delta: point(0., 50.) });
+        ui.prepare();
+        assert_eq!(ui.scroll_y(viewport), Some(50.), "the top strip");
+        ui.dispatch(weft::Event::Scroll { pos: point(p.x + 100., p.y + p.h - 5.), delta: point(0., 20.) });
+        ui.prepare();
+        assert_eq!(ui.scroll_y(viewport), Some(70.), "the bottom strip");
+        ui.dispatch(weft::Event::Scroll { pos: point(track.x + 1., track.y + 2.), delta: point(0., 10.) });
+        ui.prepare();
+        assert_eq!(ui.scroll_y(viewport), Some(80.), "the track");
     }
 }

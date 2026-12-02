@@ -19,6 +19,8 @@ use crate::tree::{Gradient, LayerKind, NodeId, Paint, Ring, Shadow, Ui};
 /// It may change the tree, and may remove its own node.
 pub type Handler = Box<dyn FnMut(&mut Ui, NodeId)>;
 pub(crate) type KeyHandler = Box<dyn FnMut(&mut Ui, NodeId, &Key) -> bool>;
+/// A wheel handler: it gets the wheel delta, and returns true when it takes the wheel.
+pub(crate) type WheelHandler = Box<dyn FnMut(&mut Ui, NodeId, Point) -> bool>;
 pub(crate) type DragHandler = Box<dyn FnMut(&mut Ui, NodeId, DragEvent)>;
 pub(crate) type HoverHandler = Box<dyn FnMut(&mut Ui, NodeId, bool)>;
 
@@ -69,6 +71,18 @@ chain_fn!(
     /// Joins two scroll metrics handlers. See [`El::on_scroll_metrics`].
     then_metrics, m: ScrollMetrics
 );
+
+/// Joins a wheel handler to the next one. Both run; the result is true when either took the wheel.
+fn then_wheel(first: Option<WheelHandler>, mut next: impl FnMut(&mut Ui, NodeId, Point) -> bool + 'static) -> WheelHandler {
+    match first {
+        None => Box::new(next),
+        Some(mut first) => Box::new(move |ui: &mut Ui, id: NodeId, delta: Point| {
+            let took = first(ui, id, delta);
+            let next_took = ui.is_live(id) && next(ui, id, delta);
+            took || next_took
+        }),
+    }
+}
 
 /// [`then_call`] for a key handler: `next` runs only when the first one returned false.
 fn then_key(first: Option<KeyHandler>, mut next: impl FnMut(&mut Ui, NodeId, &Key) -> bool + 'static) -> KeyHandler {
@@ -202,6 +216,7 @@ pub struct El {
     pub(crate) on_scroll: Option<Handler>,
     pub(crate) on_metrics: Option<MetricsHandler>,
     pub(crate) on_key: Option<KeyHandler>,
+    pub(crate) on_wheel: Option<WheelHandler>,
     pub(crate) on_drag: Option<DragHandler>,
     pub(crate) on_hover: Option<HoverHandler>,
     pub(crate) cursor: Option<Cursor>,
@@ -230,6 +245,7 @@ pub fn div() -> El {
         on_scroll: None,
         on_metrics: None,
         on_key: None,
+        on_wheel: None,
         on_drag: None,
         on_hover: None,
         cursor: None,
@@ -688,8 +704,9 @@ impl El {
     }
     /// Moves the node by `scale` about the centre of its box, and everything in
     /// it. Layout does not change. Hit testing follows it, so the node is hit
-    /// where it is drawn, see [`Ui::hit_test`]. A scale of 0 hides the node from
-    /// the pointer. The node gets its own layer, so changing the scale later does
+    /// where it is drawn, see [`Ui::hit_test`]. A scale that is zero, negative or
+    /// not finite hides the node and everything in it, from the drawing and the
+    /// pointer. The node gets its own layer, so changing the scale later does
     /// not encode the subtree. Not for the root.
     pub fn scale(mut self, scale: f32) -> Self {
         self.paint.transform.scale = scale;
@@ -884,6 +901,15 @@ impl El {
     /// A second call adds another handler. The first one that returns true stops the later ones.
     pub fn on_key(mut self, f: impl FnMut(&mut Ui, NodeId, &Key) -> bool + 'static) -> Self {
         self.on_key = Some(then_key(self.on_key.take(), f));
+        self
+    }
+    /// Calls `f` with the node and the wheel delta in logical pixels when the
+    /// wheel turns over the node or a node under it. Return true when the wheel
+    /// is used: the walk to the ancestors stops there, and the node's own
+    /// scrolling does not get the wheel. Every handler of a node runs, in the
+    /// order added.
+    pub fn on_wheel(mut self, f: impl FnMut(&mut Ui, NodeId, Point) -> bool + 'static) -> Self {
+        self.on_wheel = Some(then_wheel(self.on_wheel.take(), f));
         self
     }
     /// Gives the node the steps of a drag from a press on it, or on a

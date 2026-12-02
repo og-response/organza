@@ -208,27 +208,50 @@ impl Ui {
                 self.pointer = Some(pos);
                 self.update_hover();
                 let Some(hit) = self.hit_test(pos) else { return false };
-                let mut n = hit.idx;
-                while n != NONE {
-                    if self.wheel_input(n, delta.y) {
-                        self.update_hover();
-                        return true;
-                    }
-                    let (own, parent) = (self.nodes[n as usize].own_layer, self.nodes[n as usize].parent);
-                    if own != NONE && self.layers[own as usize].kind == LayerKind::Scroll && self.max_scroll_of(n) > 0. {
-                        let id = self.id(n);
-                        let before = self.scroll_y(id).unwrap_or(0.);
-                        self.scroll_to(id, before + delta.y);
-                        if self.scroll_y(id) != Some(before) {
-                            self.update_hover();
-                            return true;
-                        }
-                    }
-                    n = parent;
+                let took = self.wheel_walk(hit, delta);
+                if took {
+                    self.update_hover();
                 }
-                false
+                took
             }
         }
+    }
+
+    /// Sends the wheel from `hit` up to the root. At each node its `on_wheel`
+    /// handlers run first, then its own scrolling. The first node that takes
+    /// the wheel ends the walk. Returns whether one did.
+    fn wheel_walk(&mut self, hit: NodeId, delta: Point) -> bool {
+        let mut at = Some(hit);
+        while let Some(id) = at {
+            let Some(n) = self.resolve(id) else { break };
+            at = self.parent(id);
+            if self.call_wheel(n, delta) {
+                return true;
+            }
+            // A handler may have removed its own node, which then has nothing left to scroll.
+            let Some(n) = self.resolve(id) else { continue };
+            if self.wheel_input(n, delta.y) || self.scroll_box_wheel(n, delta.y) {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Calls the `on_wheel` handlers of node `n`. Returns whether one took the wheel.
+    fn call_wheel(&mut self, n: u32, delta: Point) -> bool {
+        self.call_handler(n, |h| &mut h.on_wheel, |ui, id, h| h(ui, id, delta)) == Some(true)
+    }
+
+    /// Scrolls the scroll box `n` by `dy`. Returns whether its offset moved.
+    fn scroll_box_wheel(&mut self, n: u32, dy: f32) -> bool {
+        let own = self.nodes[n as usize].own_layer;
+        if own == NONE || self.layers[own as usize].kind != LayerKind::Scroll || self.max_scroll_of(n) <= 0. {
+            return false;
+        }
+        let id = self.id(n);
+        let before = self.scroll_y(id).unwrap_or(0.);
+        self.scroll_to(id, before + dy);
+        self.scroll_y(id) != Some(before)
     }
 
     /// The nearest of `n` and its ancestors that `has` accepts, or NONE.
