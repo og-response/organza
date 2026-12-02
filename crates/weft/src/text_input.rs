@@ -490,11 +490,8 @@ impl Ui {
     /// The size of the box an input shows its text in: its content box,
     /// inside the border and the padding.
     fn view_size(&self, host: u32) -> Size {
-        let l = &self.nodes[host as usize].layout;
-        Size {
-            w: l.size.width - l.border.left - l.border.right - l.padding.left - l.padding.right,
-            h: l.size.height - l.border.top - l.border.bottom - l.padding.top - l.padding.bottom,
-        }
+        let content = self.nodes[host as usize].content_box(Point::default());
+        Size { w: content.w, h: content.h }
     }
 
     /// Scrolls a multi-line input with its wheel, if its text does not fit.
@@ -578,11 +575,6 @@ impl Ui {
         if self.input_of(host).multiline { x.min((self.view_size(host).w - CARET_WIDTH).max(0.)) } else { x }
     }
 
-    /// `v` rounded to a device pixel.
-    fn snap_to_device(&self, v: f32) -> f32 {
-        (v * self.scale).round() / self.scale
-    }
-
     /// A caret box at `x`, from `top` for `height`. Its left edge is moved
     /// down to a device pixel, so the box stays where the caret is.
     fn caret_box(&self, x: f32, top: f32, height: f32) -> Rect {
@@ -629,7 +621,7 @@ impl Ui {
         match placeholder.filter(|p| t.text.is_empty() && !p.is_empty()) {
             Some(p) => {
                 let run = self.shapes.shape(&mut *self.text, t.font, t.style.size, &p, self.frame);
-                let lines = [LineSpan { start: 0, end: run.glyphs.len() as u32, x0: 0., width: run.width }];
+                let lines = [LineSpan::whole(&run)];
                 self.push_glyphs(&run, &lines, &t.style, at, alpha * 0.5, clip, out);
             }
             None => {

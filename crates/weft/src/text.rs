@@ -192,6 +192,18 @@ pub struct LineSpan {
     pub width: f32,
 }
 
+impl LineSpan {
+    /// The one line that holds all of `run`, unshifted.
+    pub(crate) fn whole(run: &ShapedRun) -> LineSpan {
+        LineSpan { start: 0, end: run.glyphs.len() as u32, x0: 0., width: run.width }
+    }
+}
+
+/// Whether the byte at `at` of the text is a space or a tab.
+fn is_space_at(bytes: &[u8], at: usize) -> bool {
+    at < bytes.len() && (bytes[at] == b' ' || bytes[at] == b'\t')
+}
+
 /// Breaks `run` into lines no wider than `max_width`, after whitespace. A
 /// newline always ends a line, and is not part of it.
 #[doc(hidden)]
@@ -206,7 +218,7 @@ pub fn wrap_lines(run: &ShapedRun, text: &str, max_width: f32, out: &mut Vec<Lin
     let bytes = text.as_bytes();
     let x_at = |i: usize| if i < n { glyphs[i].x } else { run.width };
     let byte_at = |i: usize| glyphs[i].cluster as usize;
-    let is_space = |i: usize| byte_at(i) < bytes.len() && (bytes[byte_at(i)] == b' ' || bytes[byte_at(i)] == b'\t');
+    let is_space = |i: usize| is_space_at(bytes, byte_at(i));
     let is_newline = |i: usize| byte_at(i) < bytes.len() && bytes[byte_at(i)] == b'\n';
     // A line may only break before a glyph that starts a new cluster.
     let starts_cluster = |i: usize| glyphs[i].cluster != glyphs[i - 1].cluster;
@@ -268,10 +280,7 @@ pub(crate) fn min_content_width(run: &ShapedRun, text: &str) -> f32 {
     let mut widest: f32 = 0.;
     let mut word_start: Option<usize> = None;
     for i in 0..=n {
-        let space = i < n && {
-            let c = run.glyphs[i].cluster as usize;
-            c < bytes.len() && (bytes[c] == b' ' || bytes[c] == b'\t')
-        };
+        let space = i < n && is_space_at(bytes, run.glyphs[i].cluster as usize);
         if i == n || space {
             if let Some(s) = word_start.take() {
                 widest = widest.max(x_at(i) - x_at(s));

@@ -40,20 +40,6 @@ pub use headless::Headless;
 pub use renderer::Renderer;
 use view::{State, WeftView};
 
-#[cfg(test)]
-mod tests {
-    use std::time::{Duration, Instant};
-
-    use super::frame_time;
-
-    #[test]
-    fn frame_i_is_at_start_plus_i_sixtieths_of_a_second() {
-        let start = Instant::now();
-        assert_eq!(frame_time(start, 1), start + Duration::from_secs_f64(1. / 60.));
-        assert_eq!(frame_time(start, 60), start + Duration::from_secs(1));
-    }
-}
-
 /// How a window is made.
 pub struct WindowOptions {
     /// The title of the window.
@@ -233,4 +219,18 @@ pub fn snapshot(
         headless.frame();
     }
     headless.save(path)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, Instant};
+
+    use super::frame_time;
+
+    #[test]
+    fn frame_i_is_at_start_plus_i_sixtieths_of_a_second() {
+        let start = Instant::now();
+        assert_eq!(frame_time(start, 1), start + Duration::from_secs_f64(1. / 60.));
+        assert_eq!(frame_time(start, 60), start + Duration::from_secs(1));
+    }
 }

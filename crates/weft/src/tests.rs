@@ -1462,7 +1462,7 @@ fn a_glyph_above_the_baseline_is_drawn_higher_on_whole_device_pixels() {
     let tops = |ui: &mut Ui, y: f32| {
         let mut run = ui.text.shape(FontId(0), 10., "ab");
         run.glyphs[1].y = y;
-        let lines = [LineSpan { start: 0, end: 2, x0: 0., width: run.width }];
+        let lines = [LineSpan::whole(&run)];
         let mut out = Vec::new();
         ui.push_glyphs(&run, &lines, &TextStyle::default(), Point::default(), 1., crate::scene::NO_CLIP, &mut out);
         (out[0].rect[1], out[1].rect[1])
