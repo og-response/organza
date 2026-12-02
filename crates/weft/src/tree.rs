@@ -3,6 +3,7 @@ use std::rc::Rc;
 use crate::color::Color;
 use crate::el::{El, Handler, Slot};
 use crate::geom::{Corners, Point, Size};
+use crate::input::Cursor;
 use crate::scene::{Cmd, Instance};
 use crate::text::{FontId, LineSpan, ShapeCache, ShapedRun, TextBackend, TextStyle};
 
@@ -34,6 +35,40 @@ pub struct Gradient {
     pub to: Color,
 }
 
+/// How a node and its subtree are moved: scaled about the centre of the
+/// node's border box, then moved by `translate` logical pixels. Layout does
+/// not change.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Transform {
+    pub scale: f32,
+    pub translate: Point,
+}
+
+impl Transform {
+    pub const IDENTITY: Transform = Transform { scale: 1., translate: Point { x: 0., y: 0. } };
+
+    pub fn is_identity(&self) -> bool {
+        *self == Self::IDENTITY
+    }
+
+    /// Maps a point of the node's box, `centre` being the centre of the box.
+    pub(crate) fn apply(self, centre: Point, p: Point) -> Point {
+        if self.is_identity() {
+            return p;
+        }
+        Point {
+            x: centre.x + (p.x - centre.x) * self.scale + self.translate.x,
+            y: centre.y + (p.y - centre.y) * self.scale + self.translate.y,
+        }
+    }
+}
+
+impl Default for Transform {
+    fn default() -> Self {
+        Self::IDENTITY
+    }
+}
+
 /// What a node draws of itself, apart from text.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Paint {
@@ -43,6 +78,7 @@ pub struct Paint {
     pub shadow: Option<Shadow>,
     pub gradient: Option<Gradient>,
     pub opacity: f32,
+    pub transform: Transform,
 }
 
 impl Default for Paint {
@@ -54,6 +90,7 @@ impl Default for Paint {
             shadow: None,
             gradient: None,
             opacity: 1.,
+            transform: Transform::IDENTITY,
         }
     }
 }
@@ -107,6 +144,13 @@ impl Paint {
             shadow,
             gradient,
             opacity: mix(self.opacity, to.opacity, t),
+            transform: Transform {
+                scale: mix(self.transform.scale, to.transform.scale, t),
+                translate: Point {
+                    x: mix(self.transform.translate.x, to.transform.translate.x, t),
+                    y: mix(self.transform.translate.y, to.transform.translate.y, t),
+                },
+            },
         }
     }
 }
@@ -157,6 +201,13 @@ pub(crate) struct Layer {
 pub(crate) struct Handlers {
     pub on_click: Option<Handler>,
     pub on_scroll: Option<Handler>,
+    pub cursor: Option<Cursor>,
+}
+
+/// Whether any state of a node moves it. Such a node roots a layer of its
+/// own, so its subtree moves with it without being encoded again.
+fn moves(paint: &Paint, hover: Option<&Paint>, active: Option<&Paint>) -> bool {
+    [Some(paint), hover, active].into_iter().flatten().any(|p| !p.transform.is_identity())
 }
 
 pub(crate) struct Node {
@@ -168,6 +219,9 @@ pub(crate) struct Node {
     pub paint: Paint,
     pub hover: Option<Box<Paint>>,
     pub hovered: bool,
+    /// The paint shown while the node is pressed, if it sets one.
+    pub active: Option<Box<Paint>>,
+    pub pressed: bool,
     /// How long changes to the paint take, if the node has a transition.
     pub transition: Option<std::time::Duration>,
     /// The transition running now, if any.
@@ -196,10 +250,19 @@ impl Node {
     }
 
     pub fn paint(&self) -> &Paint {
-        match (&self.hover, self.hovered) {
-            (Some(h), true) => h,
+        match (&self.active, &self.hover) {
+            (Some(a), _) if self.pressed => a,
+            (_, Some(h)) if self.hovered => h,
             _ => &self.paint,
         }
+    }
+
+    pub fn moves(&self) -> bool {
+        moves(&self.paint, self.hover.as_deref(), self.active.as_deref())
+    }
+
+    pub fn cursor(&self) -> Option<Cursor> {
+        self.handlers.as_ref().and_then(|h| h.cursor)
     }
 }
 
@@ -228,6 +291,8 @@ pub struct Ui {
     pub(crate) frame: u64,
     pub(crate) hovered: u32,
     pub(crate) pressed: u32,
+    /// The node whose pressed paint is shown.
+    pub(crate) active_node: u32,
     pub(crate) pointer: Option<Point>,
     pub(crate) wants_frame: bool,
     pub(crate) wake: Option<std::time::Instant>,
@@ -259,6 +324,7 @@ impl Ui {
             frame: 0,
             hovered: NONE,
             pressed: NONE,
+            active_node: NONE,
             pointer: None,
             wants_frame: true,
             wake: None,
@@ -412,7 +478,7 @@ impl Ui {
 
     /// Builds `el` under `parent` (NONE for the root) in `layer`.
     fn mount(&mut self, el: El, parent: u32, layer: u32, inherited: &Rc<TextStyle>) -> u32 {
-        let El { style, paint, hover, transition, text, text_style, children, layer: layer_kind, on_click, on_scroll, slot, painter } = el;
+        let El { style, paint, hover, active, transition, text, text_style, children, layer: layer_kind, on_click, on_scroll, cursor, slot, painter } = el;
         let ts = match text_style {
             Some(refine) => Rc::new(refine.apply(inherited)),
             None => inherited.clone(),
@@ -422,7 +488,9 @@ impl Ui {
             Box::new(TextNode { text: t.into(), style: ts.clone(), font, run: None, lines: Vec::new(), lines_width: f32::NAN })
         });
         let hover = hover.map(|h| Box::new(h.apply(&paint)));
-        let handlers = (on_click.is_some() || on_scroll.is_some()).then(|| Box::new(Handlers { on_click, on_scroll }));
+        let active = active.map(|a| Box::new(a.apply(&paint)));
+        let layer_kind = layer_kind.or_else(|| moves(&paint, hover.as_deref(), active.as_deref()).then_some(LayerKind::Cached));
+        let handlers = (on_click.is_some() || on_scroll.is_some() || cursor.is_some()).then(|| Box::new(Handlers { on_click, on_scroll, cursor }));
         let idx = self.alloc_node(Node {
             generation: 0,
             live: true,
@@ -432,6 +500,8 @@ impl Ui {
             paint,
             hover,
             hovered: false,
+            active,
+            pressed: false,
             transition,
             anim: None,
             text,
@@ -528,11 +598,15 @@ impl Ui {
         if self.pressed == n {
             self.pressed = NONE;
         }
+        if self.active_node == n {
+            self.active_node = NONE;
+        }
         let node = &mut self.nodes[n as usize];
         node.live = false;
         node.handlers = None;
         node.text = None;
         node.hover = None;
+        node.active = None;
         node.anim = None;
         node.hoisted.clear();
         let own = node.own_layer;
@@ -592,23 +666,63 @@ impl Ui {
         let before = node.paint.clone();
         f(&mut node.paint);
         if node.paint != before {
-            if let Some(h) = &mut node.hover {
-                h.opacity = node.paint.opacity;
+            for state in [&mut node.hover, &mut node.active].into_iter().flatten() {
+                state.opacity = node.paint.opacity;
             }
             let opacity_changed = node.paint.opacity != before.opacity;
+            self.promote(n);
             self.queue_paint_change(n, opacity_changed);
         }
         self.transition_to(n, from);
     }
 
-    /// Queues a change of paint. The node is patched, unless its opacity
-    /// changed and its children share its layer: then the layer is encoded.
+    /// Gives a node that moves a layer of its own, so its children move with
+    /// it. Its children move to that layer, which is then encoded.
+    fn promote(&mut self, n: u32) {
+        let node = &self.nodes[n as usize];
+        if n == self.root || node.own_layer != NONE || !node.moves() {
+            return;
+        }
+        let parent_layer = node.layer;
+        let own = self.alloc_layer(n, LayerKind::Cached);
+        self.nodes[n as usize].own_layer = own;
+        self.move_paint_to_layer(n, parent_layer, own);
+        self.mark_encode(parent_layer);
+    }
+
+    /// Moves the paint of the descendants of `n` that are in layer `from` to
+    /// layer `to`, down to the layer roots.
+    fn move_paint_to_layer(&mut self, n: u32, from: u32, to: u32) {
+        for k in 0..self.nodes[n as usize].children.len() {
+            let c = self.nodes[n as usize].children[k];
+            let child = &mut self.nodes[c as usize];
+            if child.layer != from {
+                continue;
+            }
+            // Its instances are in the old layer; the epoch is per layer, so
+            // zero it lest the new layer's epoch match by chance.
+            child.inst_epoch = 0;
+            child.layer = to;
+            if child.own_layer == NONE {
+                self.move_paint_to_layer(c, from, to);
+            }
+        }
+    }
+
+    /// Queues a change of paint. The node is patched. When its opacity
+    /// changed, the layer holding its children is encoded, since they fade
+    /// with it.
     pub(crate) fn queue_paint_change(&mut self, n: u32, opacity_changed: bool) {
         let node = &self.nodes[n as usize];
-        let children_share_layer = node.own_layer == NONE || n == self.root;
-        if opacity_changed && !node.children.is_empty() && children_share_layer {
-            let layer = node.layer;
-            self.mark_encode(layer);
+        if opacity_changed && !node.children.is_empty() {
+            if node.own_layer == NONE {
+                let layer = node.layer;
+                self.mark_encode(layer);
+            } else {
+                let own = node.own_layer;
+                self.mark_encode(own);
+                self.queue_paint(n);
+            }
         } else {
             self.queue_paint(n);
         }
@@ -677,6 +791,7 @@ impl Ui {
         let mut hover = node.hover.take().map(|h| *h).unwrap_or_else(|| node.paint.clone());
         f(&mut hover);
         node.hover = Some(Box::new(hover));
+        self.promote(n);
         // The instances depend on the hover paint even when the node is not
         // hovered, so the node is always queued.
         self.transition_to(n, from);

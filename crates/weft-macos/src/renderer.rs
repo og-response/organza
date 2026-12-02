@@ -231,7 +231,7 @@ impl Renderer {
             };
             let uniforms = Uniforms {
                 a: [tw as f32, th as f32, item.offset.x, item.offset.y],
-                b: [scale, ATLAS_SIZE as f32, ATLAS_SIZE as f32, 0.],
+                b: [scale, ATLAS_SIZE as f32, ATLAS_SIZE as f32, item.zoom],
             };
             unsafe {
                 encoder.setVertexBuffer_offset_atIndex(Some(&buffer), item.start as usize * stride, 0);

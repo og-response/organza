@@ -6,16 +6,17 @@ mod coretext;
 mod png;
 mod renderer;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+use objc2::AllocAnyThread;
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2::{DefinedClass, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
-    NSApplication, NSApplicationActivationPolicy, NSBackingStoreType, NSEvent, NSView, NSWindow, NSWindowDelegate,
-    NSWindowStyleMask,
+    NSApplication, NSApplicationActivationPolicy, NSBackingStoreType, NSCursor, NSEvent, NSTrackingArea, NSTrackingAreaOptions, NSView,
+    NSWindow, NSWindowDelegate, NSWindowStyleMask,
 };
 use objc2_core_foundation::CGSize;
 use objc2_foundation::{
@@ -24,7 +25,7 @@ use objc2_foundation::{
 };
 use objc2_metal::MTLPixelFormat;
 use objc2_quartz_core::{CADisplayLink, CAFrameRateRange, CAMetalLayer};
-use weft::{Color, El, Event, Point, Size, Ui, div};
+use weft::{Color, Cursor, El, Event, Point, Size, Ui, div};
 
 pub use coretext::CoreText;
 pub use renderer::Renderer;
@@ -115,6 +116,8 @@ struct State {
 #[derive(Default)]
 pub struct ViewIvars {
     state: RefCell<Option<State>>,
+    /// The cursor the window shows.
+    cursor: Cell<Cursor>,
 }
 
 define_class!(
@@ -167,6 +170,11 @@ define_class!(
             self.dispatch(Event::MouseMove { pos });
         }
 
+        #[unsafe(method(mouseExited:))]
+        fn mouse_exited(&self, _event: &NSEvent) {
+            self.dispatch(Event::MouseExit);
+        }
+
         #[unsafe(method(mouseDown:))]
         fn mouse_down(&self, event: &NSEvent) {
             let pos = self.position(event);
@@ -216,6 +224,15 @@ define_class!(
     }
 );
 
+/// Shows the system cursor of a weft cursor.
+fn show_cursor(cursor: Cursor) {
+    match cursor {
+        Cursor::Default => NSCursor::arrowCursor().set(),
+        Cursor::Pointer => NSCursor::pointingHandCursor().set(),
+        Cursor::Text => NSCursor::IBeamCursor().set(),
+    }
+}
+
 impl WeftView {
     fn new(mtm: MainThreadMarker, frame: NSRect) -> Retained<Self> {
         let this = Self::alloc(mtm).set_ivars(ViewIvars::default());
@@ -242,6 +259,11 @@ impl WeftView {
             // A hover that starts a transition begins at the time now, not at the last frame.
             st.ui.advance_to(Instant::now());
             st.ui.dispatch(event);
+            let cursor = st.ui.cursor();
+            if cursor != self.ivars().cursor.get() {
+                self.ivars().cursor.set(cursor);
+                show_cursor(cursor);
+            }
         });
     }
 
@@ -329,6 +351,16 @@ pub fn run(options: WindowOptions, build: impl FnOnce(&mut Ui) -> Box<dyn App>) 
     window.setAcceptsMouseMovedEvents(true);
     let view = WeftView::new(mtm, rect);
     window.setContentView(Some(&view));
+    let area = unsafe {
+        NSTrackingArea::initWithRect_options_owner_userInfo(
+            NSTrackingArea::alloc(),
+            rect,
+            NSTrackingAreaOptions::MouseEnteredAndExited | NSTrackingAreaOptions::ActiveAlways | NSTrackingAreaOptions::InVisibleRect,
+            Some(&view),
+            None,
+        )
+    };
+    view.addTrackingArea(&area);
     window.setDelegate(Some(ProtocolObject::from_ref(&*view)));
     window.center();
     let scale = window.backingScaleFactor();
