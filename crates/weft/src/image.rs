@@ -5,6 +5,9 @@ use std::rc::Rc;
 use crate::geom::Rect;
 use crate::tree::Ui;
 
+/// The largest side of an image, in pixels.
+pub const MAX_IMAGE_SIDE: u32 = 16_384;
+
 /// An image of `width` by `height` pixels. `pixels` are premultiplied RGBA8,
 /// row by row from the top.
 #[derive(Clone, Debug)]
@@ -78,9 +81,10 @@ impl Image {
         image.is_well_formed().then_some(image)
     }
 
-    /// Whether `pixels` holds exactly `width * height` RGBA pixels.
+    /// Whether the sides are at most [`MAX_IMAGE_SIDE`] and `pixels` holds
+    /// exactly `width * height` RGBA pixels.
     pub fn is_well_formed(&self) -> bool {
-        pixel_bytes(self.width, self.height) == Some(self.pixels.len())
+        self.width <= MAX_IMAGE_SIDE && self.height <= MAX_IMAGE_SIDE && pixel_bytes(self.width, self.height) == Some(self.pixels.len())
     }
 }
 
@@ -92,6 +96,9 @@ fn pixel_bytes(width: u32, height: u32) -> Option<usize> {
 /// Why an image's pixels do not fit its size.
 fn pixel_mismatch(image: &Image) -> String {
     let (w, h, len) = (image.width, image.height, image.pixels.len());
+    if w > MAX_IMAGE_SIDE || h > MAX_IMAGE_SIDE {
+        return format!("an image of {w}x{h} pixels is too large: a side may be at most {MAX_IMAGE_SIDE} pixels");
+    }
     match pixel_bytes(image.width, image.height) {
         Some(expected) => format!("an image of {w}x{h} pixels needs {expected} bytes, but has {len}"),
         None => format!("an image of {w}x{h} pixels is too large"),
@@ -209,5 +216,30 @@ mod pixel_tests {
     fn add_image_panics_and_names_both_lengths() {
         let image = Image { width: 2, height: 2, pixels: Rc::from(vec![0u8; 15]) };
         ui().add_image(image);
+    }
+
+    #[test]
+    #[should_panic(expected = "too large")]
+    fn add_image_panics_on_a_side_above_the_largest() {
+        let long = MAX_IMAGE_SIDE as usize + 1;
+        let image = Image { width: long as u32, height: 1, pixels: Rc::from(vec![0u8; long * 4]) };
+        ui().add_image(image);
+    }
+}
+
+#[cfg(test)]
+mod side_tests {
+    use super::*;
+
+    #[test]
+    fn a_side_of_exactly_the_largest_is_well_formed() {
+        assert!(Image::new(MAX_IMAGE_SIDE, 1, vec![0; MAX_IMAGE_SIDE as usize * 4]).is_some());
+    }
+
+    #[test]
+    fn a_side_above_the_largest_is_not_well_formed() {
+        let long = MAX_IMAGE_SIDE as usize + 1;
+        assert!(Image::new(long as u32, 1, vec![0; long * 4]).is_none());
+        assert!(Image::new(1, long as u32, vec![0; long * 4]).is_none());
     }
 }

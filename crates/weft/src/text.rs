@@ -85,12 +85,14 @@ pub trait TextBackend {
     /// into the atlas. Returns its rectangle in device pixels, `None` when
     /// it does not fit.
     fn mask(&mut self, width: usize, height: usize, coverage: &[u8]) -> Option<[u16; 4]>;
-    /// Counts the times the atlas has started over, which empties it. The
-    /// places handed out before are then stale. `prepare` calls this once a
-    /// frame and encodes again when the count changed.
-    fn atlas_generation(&mut self) -> u64 {
-        0
+    /// Whether a glyph or a mask found no room in the atlas since the last
+    /// call.
+    fn out_of_room(&mut self) -> bool {
+        false
     }
+    /// Empties every atlas that found no room since it last started over.
+    /// The places handed out before are then stale.
+    fn start_over(&mut self) {}
 }
 
 pub const SUBPIXEL_VARIANTS: f32 = 4.;
@@ -282,10 +284,18 @@ fn entry_bytes(text: &str, run: &ShapedRun) -> usize {
 /// The largest font size that is shaped. Larger text draws nothing.
 const MAX_FONT_SIZE: f32 = 4096.;
 
-/// The size the backend is asked to shape at: `None` when the size is not
-/// finite, not positive or too large, and that text is empty.
+/// Font sizes are rounded to a multiple of this many logical pixels.
+const SIZE_STEP: f32 = 1. / 16.;
+
+/// The size text is shaped and keyed at: the size rounded to the nearest
+/// 1/16 px. `None` when the size is not finite, rounds to a size that is not
+/// positive, or is too large. Such text draws nothing.
 pub(crate) fn usable_size(size: f32) -> Option<f32> {
-    (size.is_finite() && size > 0. && size <= MAX_FONT_SIZE).then_some(size)
+    if !size.is_finite() {
+        return None;
+    }
+    let rounded = (size / SIZE_STEP).round() * SIZE_STEP;
+    (rounded > 0. && rounded <= MAX_FONT_SIZE).then_some(rounded)
 }
 
 impl ShapeCache {
@@ -604,5 +614,31 @@ mod shape_budget_tests {
         let hits = cache.hits;
         cache.shape(&mut fake, FontId(1), 10., &last, 100);
         assert_eq!(cache.hits, hits + 1, "the last shape is still cached");
+    }
+}
+
+#[cfg(test)]
+mod size_tests {
+    use super::*;
+
+    #[test]
+    fn a_size_is_rounded_to_the_nearest_sixteenth() {
+        assert_eq!(usable_size(10.03), Some(10.));
+        assert_eq!(usable_size(10.04), Some(161. / 16.));
+        assert_eq!(usable_size(10.25), Some(10.25), "a multiple of 1/16 is unchanged");
+    }
+
+    #[test]
+    fn a_size_that_rounds_to_zero_or_is_not_positive_is_not_usable() {
+        assert_eq!(usable_size(0.03), None);
+        assert_eq!(usable_size(0.), None);
+        assert_eq!(usable_size(-4.), None);
+        assert_eq!(usable_size(f32::NAN), None);
+    }
+
+    #[test]
+    fn a_relative_line_height_uses_the_rounded_size() {
+        let style = TextStyle { size: 10.03, line_height: LineHeight::Relative(2.), ..TextStyle::default() };
+        assert_eq!(style.line_height_px(), 20.);
     }
 }

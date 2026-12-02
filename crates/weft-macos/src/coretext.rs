@@ -39,8 +39,8 @@ pub struct CoreText {
     bitmap: Vec<u8>,
     /// The number of glyphs drawn into an atlas so far.
     rasterized: usize,
-    /// Counts the starts over of either atlas.
-    generation: u64,
+    /// Set when a glyph or a mask found no room, until `out_of_room` reads it.
+    refused: bool,
 }
 
 /// The atlas has no room for the glyph now. It is not remembered, so a later frame tries again.
@@ -73,7 +73,7 @@ impl CoreText {
             colour: renderer.colour.clone(),
             bitmap: Vec::new(),
             rasterized: 0,
-            generation: 0,
+            refused: false,
         }
     }
 
@@ -159,7 +159,6 @@ impl CoreText {
     /// Forgets the glyphs placed in the atlas that started over. Blank glyphs
     /// have no place in an atlas, so they stay.
     fn forget(&mut self, colour: bool) {
-        self.generation += 1;
         self.glyphs.retain(|_, g| g.is_none_or(|g| g.colored != colour));
     }
 }
@@ -329,26 +328,45 @@ impl TextBackend for CoreText {
         }
         let font = self.ctfont(key.font, f32::from_bits(key.size_bits));
         let drawn = if is_colour(&font) { self.colour_glyph(key) } else { self.rasterize(key, false) };
-        let g = drawn.ok()?;
+        let g = match drawn {
+            Ok(g) => g,
+            Err(NoRoom) => {
+                self.refused = true;
+                return None;
+            }
+        };
         self.glyphs.insert(key, g);
         g
     }
 
     fn mask(&mut self, width: usize, height: usize, coverage: &[u8]) -> Option<[u16; 4]> {
         let mut atlas = self.mask.borrow_mut();
-        let Room::At(x, y) = atlas.allocate(width, height) else { return None };
-        atlas.write(x, y, width, height, coverage);
-        Some([x as u16, y as u16, width as u16, height as u16])
+        match atlas.allocate(width, height) {
+            Room::At(x, y) => {
+                atlas.write(x, y, width, height, coverage);
+                Some([x as u16, y as u16, width as u16, height as u16])
+            }
+            Room::Never => None,
+            Room::Full => {
+                self.refused = true;
+                None
+            }
+        }
     }
 
-    fn atlas_generation(&mut self) -> u64 {
+    fn out_of_room(&mut self) -> bool {
+        std::mem::take(&mut self.refused)
+    }
+
+    /// Starts over each atlas that ran out of room, and forgets the glyphs
+    /// it held. The other atlas keeps its glyphs.
+    fn start_over(&mut self) {
         if self.mask.borrow_mut().start_over_if_full() {
             self.forget(false);
         }
         if self.colour.borrow_mut().start_over_if_full() {
             self.forget(true);
         }
-        self.generation
     }
 }
 
@@ -618,5 +636,50 @@ mod tests {
         let (mut ui, id) = focused_input(&renderer, "ae\u{301}");
         ui.edit(EditCommand::Delete(Motion::Left));
         assert_eq!(ui.input_text(id), Some("a"));
+    }
+
+    /// Fills the mask atlas at its largest size, so the next mask finds no room.
+    fn fill_mask_atlas(renderer: &Renderer) {
+        let mut atlas = renderer.atlas.borrow_mut();
+        assert!(matches!(atlas.allocate(4095, 4095), Room::At(..)));
+        assert_eq!(atlas.allocate(4095, 4095), Room::Full);
+    }
+
+    #[test]
+    fn a_mask_that_finds_no_room_is_reported_once() {
+        let renderer = Renderer::new().unwrap();
+        let mut t = CoreText::new(&renderer);
+        assert!(!t.out_of_room());
+        fill_mask_atlas(&renderer);
+        assert_eq!(t.mask(10, 10, &[0; 100]), None);
+        assert!(t.out_of_room(), "the refusal is reported");
+        assert!(!t.out_of_room(), "and reported once");
+    }
+
+    #[test]
+    fn a_mask_larger_than_the_largest_atlas_is_not_out_of_room() {
+        let renderer = Renderer::new().unwrap();
+        let mut t = CoreText::new(&renderer);
+        assert_eq!(t.mask(5000, 1, &[0; 5000]), None);
+        assert!(!t.out_of_room());
+    }
+
+    #[test]
+    fn a_full_colour_atlas_starts_over_and_the_letters_stay() {
+        let renderer = Renderer::new().unwrap();
+        let mut t = CoreText::new(&renderer);
+        let face = t.font(&FontSpec::default());
+        let run = t.shape(face, SIZE, "A");
+        let glyph = &run.glyphs[0];
+        let key = GlyphKey { font: glyph.font, glyph: glyph.id, size_bits: SIZE.to_bits(), scale_bits: 1f32.to_bits(), subpixel: 0 };
+        let letter = t.glyph(key).expect("a letter");
+        {
+            let mut colour = renderer.colour.borrow_mut();
+            assert!(matches!(colour.allocate(2047, 2047), Room::At(..)));
+            assert_eq!(colour.allocate(2047, 2047), Room::Full);
+        }
+        t.start_over();
+        assert_eq!(t.glyph(key), Some(letter), "the mask atlas did not start over, so the letter keeps its place");
+        assert!(!renderer.colour.borrow_mut().start_over_if_full(), "the colour atlas started over");
     }
 }
