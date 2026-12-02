@@ -91,7 +91,7 @@ pub fn push(job: Job) {
 
 /// Asks the main thread to run the queue after the current event.
 pub fn schedule() {
-    dispatch2::DispatchQueue::main().exec_async(crate::drain_main_queue);
+    dispatch2::DispatchQueue::main().exec_async(crate::view::drain_main_queue);
 }
 
 pub fn pop() -> Option<Job> {
