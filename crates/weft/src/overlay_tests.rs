@@ -516,3 +516,146 @@ fn a_modal_closed_by_its_owner_gives_the_focus_back_to_the_page() {
     assert!(!ui.is_live(m));
     assert_eq!(ui.focused(), page.get());
 }
+
+// Pointer pass-through.
+
+#[test]
+fn an_ignored_pointer_node_and_its_children_are_never_hit() {
+    let page_clicks = Rc::new(Cell::new(0));
+    let inner_clicks = Rc::new(Cell::new(0));
+    let (p, i) = (page_clicks.clone(), inner_clicks.clone());
+    let mut ui = ui_of(div().size_full().child(div().absolute().left(0.).top(0.).w(100.).h(100.).on_click(move |_, _| p.set(p.get() + 1))));
+    let page = ui.children(ui.root())[0];
+    ui.open_overlay(
+        box_at_origin().ignore_pointer().child(div().size_full().on_click(move |_, _| i.set(i.get() + 1))),
+        Overlay::default(),
+    );
+    ui.prepare();
+    assert_eq!(ui.hit_test(point(10., 10.)), Some(page));
+    click_at(&mut ui, point(10., 10.));
+    assert_eq!(page_clicks.get(), 1, "the press reaches the page under the overlay");
+    assert_eq!(inner_clicks.get(), 0);
+}
+
+// Tab order and focus scope.
+
+#[test]
+fn with_no_modal_tab_goes_through_the_page_then_the_overlays_bottom_first() {
+    let (p1, p2, a1, b1) = (Slot::default(), Slot::default(), Slot::default(), Slot::default());
+    let mut ui = ui_of(div().size_full().flex_col().child(focusable_box(&p1)).child(focusable_box(&p2)));
+    ui.open_overlay(box_at_origin().child(focusable_box(&a1)), Overlay::default());
+    ui.open_overlay(box_at_origin().child(focusable_box(&b1)), Overlay::default());
+    ui.prepare();
+    for want in [p1.get(), p2.get(), a1.get(), b1.get()] {
+        ui.focus_next();
+        assert_eq!(ui.focused(), want);
+    }
+    ui.focus_next();
+    assert_eq!(ui.focused(), p1.get(), "Tab wraps around");
+    ui.focus_previous();
+    assert_eq!(ui.focused(), b1.get(), "Shift-Tab goes back, to the topmost overlay first");
+    ui.focus_previous();
+    assert_eq!(ui.focused(), a1.get());
+    ui.focus_previous();
+    assert_eq!(ui.focused(), p2.get());
+}
+
+#[test]
+fn with_a_modal_open_tab_goes_through_the_modal_and_the_overlays_above_it() {
+    let (page, below, m1, a1, b1) = (Slot::default(), Slot::default(), Slot::default(), Slot::default(), Slot::default());
+    let mut ui = ui_of(div().size_full().flex_col().child(focusable_box(&page)));
+    ui.open_overlay(box_at_origin().child(focusable_box(&below)), Overlay::default());
+    ui.open_overlay(div().size_full().child(focusable_box(&m1)), modal());
+    ui.open_overlay(box_at_origin().child(focusable_box(&a1)), Overlay::default());
+    ui.open_overlay(box_at_origin().child(focusable_box(&b1)), Overlay::default());
+    ui.prepare();
+    for want in [m1.get(), a1.get(), b1.get(), m1.get()] {
+        ui.focus_next();
+        assert_eq!(ui.focused(), want);
+    }
+    ui.focus(page.get().unwrap());
+    assert_eq!(ui.focused(), m1.get(), "the page cannot take the focus");
+    ui.focus(below.get().unwrap());
+    assert_eq!(ui.focused(), m1.get(), "an overlay under the modal cannot take it");
+    ui.focus(a1.get().unwrap());
+    assert_eq!(ui.focused(), a1.get(), "an overlay above the modal can");
+    ui.focus(b1.get().unwrap());
+    assert_eq!(ui.focused(), b1.get());
+}
+
+// Focus look and hand-back.
+
+#[test]
+fn closing_a_modal_gives_back_the_focus_paint_the_node_showed() {
+    let (p1, p2) = (Slot::default(), Slot::default());
+    let mut ui = ui_of(div().size_full().flex_col().child(focusable_box(&p1)).child(focusable_box(&p2)));
+    ui.focus_next();
+    let m = ui.open_overlay(div().size_full(), modal());
+    ui.close_overlay(m);
+    assert_eq!(ui.focused(), p1.get());
+    assert!(shows_focus(&ui, p1.get()));
+}
+
+#[test]
+fn closing_a_modal_gives_back_a_focus_from_code_without_the_paint() {
+    let p1 = Slot::default();
+    let mut ui = ui_of(div().size_full().child(focusable_box(&p1)));
+    ui.focus(p1.get().unwrap());
+    let m = ui.open_overlay(div().size_full(), modal());
+    ui.close_overlay(m);
+    assert_eq!(ui.focused(), p1.get());
+    assert!(!shows_focus(&ui, p1.get()));
+}
+
+#[test]
+fn a_modal_handing_its_node_to_the_modal_above_hands_the_look_too() {
+    let p1 = Slot::default();
+    let mut ui = ui_of(div().size_full().child(focusable_box(&p1)));
+    ui.focus_next();
+    let a = ui.open_overlay(div().size_full(), modal());
+    let b = ui.open_overlay(div().size_full(), modal());
+    ui.close_overlay(a);
+    ui.close_overlay(b);
+    assert_eq!(ui.focused(), p1.get());
+    assert!(shows_focus(&ui, p1.get()));
+}
+
+#[test]
+fn closing_a_modal_does_not_take_the_focus_from_a_node_in_an_overlay_still_open() {
+    let (p1, n1) = (Slot::default(), Slot::default());
+    let mut ui = ui_of(div().size_full().child(focusable_box(&p1)));
+    ui.focus(p1.get().unwrap());
+    let m = ui.open_overlay(div().size_full(), modal());
+    ui.open_overlay(box_at_origin().child(focusable_box(&n1)), Overlay::default());
+    ui.focus(n1.get().unwrap());
+    ui.close_overlay(m);
+    assert_eq!(ui.focused(), n1.get());
+}
+
+// Escape under a modal.
+
+#[test]
+fn escape_does_not_reach_an_overlay_under_the_topmost_modal() {
+    let (page, m1) = (Slot::default(), Slot::default());
+    let mut ui = ui_of(div().size_full().child(focusable_box(&page)));
+    let hits = Rc::new(Cell::new(0));
+    let h = hits.clone();
+    ui.open_overlay(box_at_origin(), Overlay { modal: false, on_dismiss: dismiss(move |_, _| h.set(h.get() + 1)), ..Default::default() });
+    ui.open_overlay(div().size_full().child(focusable_box(&m1)), modal());
+    ui.focus(m1.get().unwrap());
+    assert!(key(&mut ui, "escape"));
+    assert_eq!(hits.get(), 0, "the overlay under the modal is not dismissed");
+    assert_eq!(ui.focused(), None, "the focused node blurs instead");
+}
+
+fn box_at_origin() -> El {
+    div().absolute().left(0.).top(0.).w(50.).h(50.)
+}
+
+fn focusable_box(slot: &Slot) -> El {
+    div().w(50.).h(20.).focusable().slot(slot)
+}
+
+fn shows_focus(ui: &Ui, id: Option<NodeId>) -> bool {
+    ui.focused() == id && ui.focus_keyboard
+}

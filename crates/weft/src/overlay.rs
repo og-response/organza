@@ -18,12 +18,19 @@ pub struct Overlay {
     pub owner: Option<NodeId>,
 }
 
+/// The focus a modal remembers: the node, and whether it showed its focus paint.
+#[derive(Clone, Copy)]
+pub(crate) struct ReturnFocus {
+    pub node: NodeId,
+    pub keyboard: bool,
+}
+
 /// An open overlay. The list holds them bottom first.
 pub(crate) struct OpenOverlay {
     pub id: NodeId,
     pub modal: bool,
-    /// The focused node when a modal opened. It gets the focus back on close.
-    pub return_focus: Option<NodeId>,
+    /// The focus when a modal opened. It gets the focus back on close.
+    pub return_focus: Option<ReturnFocus>,
     pub owner: Option<NodeId>,
 }
 
@@ -44,7 +51,7 @@ impl Ui {
         let host = self.id(self.overlay_host);
         let id = self.insert(host, usize::MAX, el.layer()).expect("the overlay host is live");
         let modal = options.modal;
-        let return_focus = self.focused().filter(|_| modal);
+        let return_focus = self.focused().filter(|_| modal).map(|node| ReturnFocus { node, keyboard: self.focus_keyboard });
         if let (Some(handler), Some(n)) = (options.on_dismiss, self.resolve(id)) {
             self.nodes[n as usize].handlers.get_or_insert_with(Default::default).on_dismiss = Some(handler);
         }
@@ -66,7 +73,8 @@ impl Ui {
 
     /// Removes an overlay. A closed modal hands the node it remembered to the
     /// modal above it, unless that one remembers a live node. With no modal
-    /// above, the focus goes back to the remembered node.
+    /// above, the focus goes back to the remembered node, unless another
+    /// overlay holds the focus.
     pub fn close_overlay(&mut self, id: NodeId) {
         let Some(i) = self.open_overlays.iter().position(|o| o.id == id) else { return };
         let closed = self.open_overlays.remove(i);
@@ -79,18 +87,25 @@ impl Ui {
 
     /// Gives the focus a closed modal remembered to the modal above it, or to
     /// the page when none is open. `i` is where the closed overlay was.
-    fn hand_back_focus(&mut self, i: usize, return_focus: Option<NodeId>) {
+    fn hand_back_focus(&mut self, i: usize, return_focus: Option<ReturnFocus>) {
         match self.open_overlays[i..].iter().position(|o| o.modal).map(|j| i + j) {
             Some(above) => {
-                let kept = self.open_overlays[above].return_focus.filter(|&r| self.is_live(r));
+                let kept = self.open_overlays[above].return_focus.filter(|r| self.is_live(r.node));
                 self.open_overlays[above].return_focus = kept.or(return_focus);
             }
-            None => {
-                let back = return_focus.and_then(|b| self.resolve(b)).filter(|&n| self.nodes[n as usize].focusable);
-                if let Some(n) = back {
-                    self.set_focus(n, false);
-                }
-            }
+            None => self.restore_focus(return_focus),
+        }
+    }
+
+    /// Sets the focus back to the remembered node, with its look. Does nothing
+    /// when the focus is on a live node, which then lies in another overlay.
+    fn restore_focus(&mut self, remembered: Option<ReturnFocus>) {
+        if self.focused != NONE {
+            return;
+        }
+        let Some(r) = remembered else { return };
+        if let Some(n) = self.resolve(r.node).filter(|&n| self.nodes[n as usize].focusable) {
+            self.set_focus(n, r.keyboard);
         }
     }
 
@@ -137,32 +152,37 @@ impl Ui {
         None
     }
 
-    /// Calls the dismiss handler of the topmost overlay that has one.
-    /// Returns whether one was called.
+    /// Calls the dismiss handler of the topmost overlay that has one, looking
+    /// no further down than the topmost modal. Returns whether one was called.
     pub(crate) fn dismiss_topmost(&mut self) -> bool {
         for i in (0..self.open_overlays.len()).rev() {
-            let Some(n) = self.resolve(self.open_overlays[i].id) else { continue };
+            let OpenOverlay { id, modal, .. } = self.open_overlays[i];
+            let Some(n) = self.resolve(id) else { continue };
             if self.call_handler(n, |h| &mut h.on_dismiss, |ui, id, h| h(ui, id)).is_some() {
                 return true;
+            }
+            if modal {
+                return false;
             }
         }
         false
     }
 
-    /// The node of the topmost modal overlay, if one is open.
-    pub(crate) fn top_modal(&self) -> Option<u32> {
-        self.open_overlays.iter().rev().find(|o| o.modal).and_then(|o| self.resolve(o.id))
+    /// The roots that keyboard focus moves within, in Tab order: the topmost
+    /// modal, or the page when no modal is open, then the overlays above that
+    /// root, bottom first.
+    pub(crate) fn focus_roots(&self) -> Vec<u32> {
+        let (mut roots, from) = match self.open_overlays.iter().rposition(|o| o.modal) {
+            Some(i) => (Vec::new(), i),
+            None => (vec![self.root], 0),
+        };
+        roots.extend(self.open_overlays[from..].iter().filter_map(|o| self.resolve(o.id)));
+        roots
     }
 
-    /// The node that keyboard focus moves within: the topmost modal overlay, or the page.
-    pub(crate) fn focus_root(&self) -> u32 {
-        self.top_modal().unwrap_or(self.root)
-    }
-
-    /// Whether keyboard focus may go to `n`: always, unless a modal is open
-    /// and `n` is outside it.
+    /// Whether keyboard focus may go to `n`: it lies under one of the focus roots.
     pub(crate) fn in_focus_scope(&self, n: u32) -> bool {
-        self.top_modal().is_none_or(|m| self.is_under(n, m))
+        self.focus_roots().into_iter().any(|r| self.is_under(n, r))
     }
 
     /// Where an overlay's border box starts. The host is at the window's origin, so this is the location.
