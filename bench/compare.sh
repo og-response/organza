@@ -35,13 +35,19 @@ run() {
   [ -n "$bin" ] || return 0
   echo "round $r: $name"
   "$bin" --auto --frames "$FRAMES" "$@" > "$out/$name-$r.txt" 2>&1 || echo "$name failed: see $out/$name-$r.txt"
-  sleep 3
+  sleep 5
 }
 
+# Each round starts with the next framework, so none always runs right after
+# the same one.
 for r in $(seq 1 "$ROUNDS"); do
-  run weft "$WEFT"
-  run gpui-fast "${GPUI_FAST:-}" --retention on
-  run gpui "${GPUI_UPSTREAM:-}"
+  for k in 0 1 2; do
+    case $(( (r - 1 + k) % 3 )) in
+      0) run weft "$WEFT" ;;
+      1) run gpui-fast "${GPUI_FAST:-}" --retention on ;;
+      2) run gpui "${GPUI_UPSTREAM:-}" ;;
+    esac
+  done
 done
 
 python3 bench/summarize.py "$out" | tee "$out/summary.md"

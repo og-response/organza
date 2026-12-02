@@ -2,6 +2,7 @@
 //!
 //! `weft-perf` opens the showcase; `weft-perf --auto` runs every scenario
 //! and prints the report; `--only <scenario>` and `--frames <n>` narrow it.
+//! `--demo` scrolls the sidebar, a page, the table and the list in turn.
 
 mod auto;
 mod clock;
@@ -19,6 +20,7 @@ fn main() {
         clock::hold();
     }
     let auto = std::env::args().any(|a| a == "--auto");
+    let demo = std::env::args().any(|a| a == "--demo");
     if auto && std::env::args().any(|a| a == "--list") {
         auto::list();
         return;
@@ -52,7 +54,10 @@ fn main() {
     weft_macos::run(
         WindowOptions { title: "Weft showcase".into(), width: 1280., height: 820., clear, max_fps },
         move |ui| {
-            let showcase = showcase::Showcase::new(ui, theme);
+            let mut showcase = showcase::Showcase::new(ui, theme);
+            if demo {
+                showcase.start_demo();
+            }
             Box::new(Perf { showcase, auto: auto.then(auto::AutoRun::new) })
         },
     );

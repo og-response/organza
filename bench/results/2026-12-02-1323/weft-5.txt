@@ -1,0 +1,15 @@
+Workspace quote interval: 16 ms
+
+scenario         retention    fps   cpu p50   cpu p95 instr p50    proc p-cores   memory   cpu p99   cpu max   nodes  laid out   encoded
+Spinner               weft    201    0.04ms    0.06ms      0.2M      4%    100%    206MB    0.36ms    1.38ms    1315       0.3         2
+ScrollSidebar         weft    231    0.03ms    0.06ms      0.3M      4%    100%    207MB    0.08ms    0.17ms    1314       0.0         0
+ScrollPage            weft    240    0.05ms    0.05ms      0.4M      5%    100%    207MB    0.06ms    0.13ms    1314       0.0         0
+ScrollTable           weft    225    0.08ms    0.11ms      1.1M      5%    100%    208MB    0.17ms    0.18ms     931      51.1        84
+RefreshTable          weft     32    0.02ms    0.11ms      0.1M      1%     99%    208MB    0.13ms    0.15ms     931       1.5        20
+ScrollList            weft    240    0.05ms    0.09ms      0.4M      5%    100%    209MB    0.12ms    0.13ms     746      20.1       142
+WorkspaceQuotes       weft     62    0.02ms    0.52ms      0.1M      4%    100%    217MB    0.65ms    0.70ms    2578     295.1      2342
+WorkspaceScroll       weft    213    0.11ms    0.46ms      1.7M      7%    100%    218MB    0.59ms    0.66ms    2578     128.1       638
+WorkspaceHover        weft    226    0.05ms    0.35ms      0.4M      6%    100%    218MB    0.40ms    0.48ms    2578      32.6       236
+
+cpu p50/p95/p99/max: main thread CPU per frame. instr p50: main thread instructions per frame. proc: the whole process. p-cores: the share of the process's CPU time on performance cores. memory: the process's footprint at the end. nodes: live nodes at the end. laid out: nodes Taffy laid out per frame. encoded: instances encoded per frame (the rest are reused).
+Measured with a helper process holding the CPU's clock up; --no-hold-clock measures without it.
