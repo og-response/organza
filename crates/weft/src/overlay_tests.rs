@@ -659,3 +659,45 @@ fn focusable_box(slot: &Slot) -> El {
 fn shows_focus(ui: &Ui, id: Option<NodeId>) -> bool {
     ui.focused() == id && ui.focus_keyboard
 }
+
+// A focus that a closed modal remembers.
+
+#[test]
+fn the_focus_a_modal_remembers_is_given_back_when_the_overlay_holding_the_focus_closes() {
+    let (page, n1) = (Slot::default(), Slot::default());
+    let mut ui = ui_of(div().size_full().child(focusable_box(&page)));
+    ui.focus_next();
+    let m = ui.open_overlay(div().size_full(), modal());
+    let o = ui.open_overlay(box_at_origin().child(focusable_box(&n1)), Overlay::default());
+    ui.focus(n1.get().unwrap());
+    ui.close_overlay(m);
+    assert_eq!(ui.focused(), n1.get(), "the node in the overlay still open keeps the focus");
+    ui.close_overlay(o);
+    assert_eq!(ui.focused(), page.get(), "the overlay that held the focus gives back what the modal remembered");
+    assert!(shows_focus(&ui, page.get()), "with the look it showed");
+}
+
+#[test]
+fn a_non_modal_overlay_that_remembers_a_focus_hands_it_back_when_it_closes() {
+    let (page, n1) = (Slot::default(), Slot::default());
+    let mut ui = ui_of(div().size_full().child(focusable_box(&page)));
+    let m = ui.open_overlay(div().size_full(), modal());
+    ui.close_overlay(m);
+    ui.focus(page.get().unwrap());
+    let o = ui.open_overlay(box_at_origin().child(focusable_box(&n1)), Overlay::default());
+    ui.focus(n1.get().unwrap());
+    ui.close_overlay(o);
+    assert_eq!(ui.focused(), None, "nothing was remembered, so the page keeps no focus from the overlay");
+}
+
+#[test]
+fn a_remembered_focus_is_not_given_to_a_node_that_is_hidden_now() {
+    let page = Slot::default();
+    let mut ui = ui_of(div().size_full().child(focusable_box(&page)));
+    ui.focus_next();
+    let m = ui.open_overlay(div().size_full(), modal());
+    ui.set_style(page.get().unwrap(), |s| s.display = taffy::Display::None);
+    ui.prepare();
+    ui.close_overlay(m);
+    assert_eq!(ui.focused(), None);
+}

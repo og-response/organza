@@ -30,6 +30,59 @@ pub(crate) struct MetricsHandler {
     pub last: Option<ScrollMetrics>,
 }
 
+/// Defines a helper that joins a handler that is already set to the next one:
+/// the first runs, then the next one, unless the first one removed the node.
+/// The arguments after the node are named and typed by the caller.
+macro_rules! chain_fn {
+    ($(#[$doc:meta])* $name:ident $(, $arg:ident : $ty:ty)*) => {
+        $(#[$doc])*
+        fn $name(
+            first: Option<Box<dyn FnMut(&mut Ui, NodeId $(, $ty)*)>>,
+            mut next: impl FnMut(&mut Ui, NodeId $(, $ty)*) + 'static,
+        ) -> Box<dyn FnMut(&mut Ui, NodeId $(, $ty)*)> {
+            match first {
+                None => Box::new(next),
+                Some(mut first) => Box::new(move |ui: &mut Ui, id: NodeId $(, $arg: $ty)*| {
+                    first(ui, id $(, $arg)*);
+                    if ui.is_live(id) {
+                        next(ui, id $(, $arg)*);
+                    }
+                }),
+            }
+        }
+    };
+}
+
+chain_fn!(
+    /// Joins two click handlers. See [`El::on_click`].
+    then_call
+);
+chain_fn!(
+    /// Joins two drag handlers. See [`El::on_drag`].
+    then_drag, e: DragEvent
+);
+chain_fn!(
+    /// Joins two hover handlers. See [`El::on_hover`].
+    then_hover, entered: bool
+);
+chain_fn!(
+    /// Joins two scroll metrics handlers. See [`El::on_scroll_metrics`].
+    then_metrics, m: ScrollMetrics
+);
+
+/// [`then_call`] for a key handler: `next` runs only when the first one returned false.
+fn then_key(first: Option<KeyHandler>, mut next: impl FnMut(&mut Ui, NodeId, &Key) -> bool + 'static) -> KeyHandler {
+    match first {
+        None => Box::new(next),
+        Some(mut first) => Box::new(move |ui: &mut Ui, id: NodeId, key: &Key| {
+            if first(ui, id, key) {
+                return true;
+            }
+            ui.is_live(id) && next(ui, id, key)
+        }),
+    }
+}
+
 /// A place to keep the id of a node, filled when the element that carries it is mounted.
 ///
 /// Clones share the place. Read it with [`Slot::get`] after [`Ui::new`] or
@@ -152,7 +205,7 @@ pub struct El {
     pub(crate) focusable: bool,
     pub(crate) ignores_pointer: bool,
     pub(crate) focus: Option<Refine>,
-    pub(crate) slot: Option<Slot>,
+    pub(crate) slots: Vec<Slot>,
     pub(crate) painter: Option<crate::canvas::Painter>,
     pub(crate) icon: Option<crate::icon::IconId>,
     pub(crate) input: Option<InputSpec>,
@@ -180,7 +233,7 @@ pub fn div() -> El {
         focusable: false,
         ignores_pointer: false,
         focus: None,
-        slot: None,
+        slots: Vec::new(),
         painter: None,
         icon: None,
         input: None,
@@ -314,8 +367,9 @@ impl El {
     }
 
     /// Stores the node's id in `slot` when the element is mounted. See [`Slot`].
+    /// Calling it again adds another slot: every one gets the id.
     pub fn slot(mut self, slot: &Slot) -> Self {
-        self.slot = Some(slot.clone());
+        self.slots.push(slot.clone());
         self
     }
 
@@ -601,7 +655,8 @@ impl El {
         self
     }
     /// A soft shadow, as CSS `box-shadow`: the box moved by `offset`, grown by
-    /// `spread` (negative shrinks it) and blurred by `blur`.
+    /// `spread` (negative shrinks it) and blurred by `blur`. The shadow is drawn
+    /// under the whole box, so it shows through a box with no fill.
     pub fn shadow(mut self, color: Color, offset: Point, blur: f32, spread: f32) -> Self {
         self.paint.shadow = Some(Shadow { color, offset, blur, spread });
         self
@@ -627,15 +682,16 @@ impl El {
         self
     }
     /// Moves the node by `scale` about the centre of its box, and everything in
-    /// it. Layout does not change. Hit testing ignores it, see [`Ui::hit_test`].
-    /// The node gets its own layer, so changing the scale later does not encode
-    /// the subtree. Not for the root.
+    /// it. Layout does not change. Hit testing follows it, so the node is hit
+    /// where it is drawn, see [`Ui::hit_test`]. A scale of 0 hides the node from
+    /// the pointer. The node gets its own layer, so changing the scale later does
+    /// not encode the subtree. Not for the root.
     pub fn scale(mut self, scale: f32) -> Self {
         self.paint.transform.scale = scale;
         self.moves()
     }
     /// Moves the node and everything in it by `x` and `y` logical pixels. The
-    /// node gets its own layer, as [`El::scale`] does. Hit testing ignores it,
+    /// node gets its own layer, as [`El::scale`] does. Hit testing follows it,
     /// see [`Ui::hit_test`]. Not for the root.
     pub fn translate(mut self, x: f32, y: f32) -> Self {
         self.paint.transform.translate = Point { x, y };
@@ -754,13 +810,15 @@ impl El {
 
     // Events.
     /// Calls `f` when the node is clicked, or a descendant that has no click handler of its own is.
+    /// A second call adds another handler: all of them run, in the order added.
     pub fn on_click(mut self, f: impl FnMut(&mut Ui, NodeId) + 'static) -> Self {
-        self.on_click = Some(Box::new(f));
+        self.on_click = Some(then_call(self.on_click.take(), f));
         self
     }
     /// Calls `f` when the node's scroll offset changes: by the wheel, by [`Ui::scroll_to`], or when a layout clamps it.
+    /// A second call adds another handler: all of them run, in the order added.
     pub fn on_scroll(mut self, f: impl FnMut(&mut Ui, NodeId) + 'static) -> Self {
-        self.on_scroll = Some(Box::new(f));
+        self.on_scroll = Some(then_call(self.on_scroll.take(), f));
         self
     }
     /// Calls `f` with the metrics of a scroll container when they differ from
@@ -768,11 +826,17 @@ impl El {
     /// offset, the content or the view. It runs in the frame's layout rounds, so
     /// what it changes is laid out and drawn in that frame. A node that is not
     /// a scroll container is never called. See [`crate::Ui::scroll_metrics`].
+    /// A second call adds another handler: all of them run, in the order added.
     pub fn on_scroll_metrics(mut self, f: impl FnMut(&mut Ui, NodeId, ScrollMetrics) + 'static) -> Self {
-        self.on_metrics = Some(MetricsHandler { call: Box::new(f), last: None });
+        let (first, last) = match self.on_metrics.take() {
+            Some(m) => (Some(m.call), m.last),
+            None => (None, None),
+        };
+        self.on_metrics = Some(MetricsHandler { call: then_metrics(first, f), last });
         self
     }
     /// Lets the node take the focus, by a press or with Tab. Text inputs always can.
+    /// A hidden node cannot take it, see [`Ui::focus`].
     pub fn focusable(mut self) -> Self {
         self.focusable = true;
         self
@@ -804,19 +868,22 @@ impl El {
     /// Gives the node the keys that reach it: the focused node first, then
     /// its ancestors. Return true when the key is used, which stops the
     /// others. See [`Ui::key`].
+    /// A second call adds another handler. The first one that returns true stops the later ones.
     pub fn on_key(mut self, f: impl FnMut(&mut Ui, NodeId, &Key) -> bool + 'static) -> Self {
-        self.on_key = Some(Box::new(f));
+        self.on_key = Some(then_key(self.on_key.take(), f));
         self
     }
     /// Gives the node the steps of a drag from a press on it, or on a
     /// descendant without a drag handler. See [`DragEvent`].
+    /// A second call adds another handler: all of them run, in the order added.
     pub fn on_drag(mut self, f: impl FnMut(&mut Ui, NodeId, DragEvent) + 'static) -> Self {
-        self.on_drag = Some(Box::new(f));
+        self.on_drag = Some(then_drag(self.on_drag.take(), f));
         self
     }
     /// Calls `f` with true when the pointer enters the node, and with false when it leaves.
+    /// A second call adds another handler: all of them run, in the order added.
     pub fn on_hover(mut self, f: impl FnMut(&mut Ui, NodeId, bool) + 'static) -> Self {
-        self.on_hover = Some(Box::new(f));
+        self.on_hover = Some(then_hover(self.on_hover.take(), f));
         self
     }
 

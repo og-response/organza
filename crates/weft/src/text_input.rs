@@ -446,10 +446,10 @@ impl Ui {
     fn caret_index_at(&mut self, host: u32, pos: Point) -> usize {
         let map = self.caret_map(host);
         let field = self.field_of(host);
-        let Some(bounds) = self.bounds(self.id(field)) else { return 0 };
+        let Some(local) = self.local_point(field, pos) else { return 0 };
         let scroll = self.input_of(host).scroll;
-        let x = pos.x - bounds.x + scroll.x;
-        let y = pos.y - bounds.y + scroll.y;
+        let x = local.x + scroll.x;
+        let y = local.y + scroll.y;
         let last = map.lines.len() - 1;
         let line = (y / map.line_height).floor().clamp(0., last as f32) as usize;
         map.byte_on_line(line, x)
@@ -583,7 +583,7 @@ impl Ui {
     }
 
     /// The clip of a field: its box, within the clip it is given.
-    pub(crate) fn field_clip(&self, n: u32, origin: Point, clip: [f32; 4]) -> [f32; 4] {
+    pub(crate) fn box_clip(&self, n: u32, origin: Point, clip: [f32; 4]) -> [f32; 4] {
         let size = self.nodes[n as usize].layout.size;
         intersect(clip, [origin.x, origin.y, origin.x + size.width, origin.y + size.height])
     }

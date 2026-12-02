@@ -392,6 +392,19 @@ fn a_press_focuses_the_input_and_puts_the_caret_at_the_nearest_stop() {
 }
 
 #[test]
+fn a_press_on_a_scaled_input_puts_the_caret_where_the_drawn_text_is() {
+    let (mut ui, id) = input(text_input("abcdef").absolute().left(300.).top(100.).w(200.).scale(2.));
+    let b = ui.bounds(id).unwrap();
+    let c = b.center();
+    let at = point(c.x + (b.x + 18. - c.x) * 2., c.y);
+    press(&mut ui, at);
+    release(&mut ui, at);
+    assert_eq!(ui.focused(), Some(id));
+    insert(&mut ui, "|");
+    assert_eq!(text_of(&ui, id), "ab|cdef");
+}
+
+#[test]
 fn a_press_elsewhere_blurs() {
     let (mut ui, id) = input(text_input("abc").w(100.));
     ui.focus(id);
@@ -1405,4 +1418,87 @@ fn a_wheel_with_a_nan_or_infinite_delta_changes_nothing() {
     ui.dispatch(Event::Scroll { pos: point(5., 5.), delta: point(0., f32::NAN) });
     ui.dispatch(Event::Scroll { pos: point(5., 5.), delta: point(0., f32::INFINITY) });
     assert_eq!(ui.scroll_y(container), Some(0.));
+}
+
+// Focus paint and hidden nodes.
+
+#[test]
+fn a_text_input_shows_its_focus_paint_by_a_press_from_code_and_with_tab() {
+    let focus = rgb(0x111111);
+    let (mut ui, id) = input(text_input("abc").w(100.).focus_bg(focus));
+    assert_ne!(shown_bg(&ui, id), focus);
+    press(&mut ui, point(5., 5.));
+    release(&mut ui, point(5., 5.));
+    assert_eq!(shown_bg(&ui, id), focus, "a press shows it");
+    ui.blur();
+    ui.prepare();
+    ui.focus(id);
+    ui.prepare();
+    assert_eq!(shown_bg(&ui, id), focus, "a focus from code shows it");
+    ui.blur();
+    ui.prepare();
+    ui.focus_next();
+    ui.prepare();
+    assert_eq!(shown_bg(&ui, id), focus, "Tab shows it");
+}
+
+#[test]
+fn a_plain_focusable_node_still_shows_its_focus_paint_only_after_tab() {
+    let focus = rgb(0x222222);
+    let slot = Slot::default();
+    let mut ui = ui_with(div().w(50.).h(20.).focusable().focus_bg(focus).slot(&slot));
+    let id = slot.get().unwrap();
+    ui.dispatch(Event::MouseDown { pos: point(5., 5.) });
+    ui.dispatch(Event::MouseUp { pos: point(5., 5.) });
+    ui.prepare();
+    assert_eq!(ui.focused(), Some(id));
+    assert_ne!(shown_bg(&ui, id), focus, "a press does not show it");
+    ui.focus_next();
+    ui.prepare();
+    assert_eq!(shown_bg(&ui, id), focus);
+}
+
+#[test]
+fn a_hidden_node_does_not_take_the_focus_from_code() {
+    let slot = Slot::default();
+    let mut ui = ui_with(div().hidden().child(div().focusable().slot(&slot)));
+    ui.focus(slot.get().unwrap());
+    assert_eq!(ui.focused(), None);
+}
+
+#[test]
+fn a_node_under_a_hidden_ancestor_does_not_take_the_focus_either_when_the_ancestor_is_hidden_later() {
+    let (outer, inner) = (Slot::default(), Slot::default());
+    let mut ui = ui_with(div().child(div().slot(&outer).child(div().focusable().slot(&inner))));
+    ui.set_style(outer.get().unwrap(), |s| s.display = taffy::Display::None);
+    ui.prepare();
+    ui.focus(inner.get().unwrap());
+    assert_eq!(ui.focused(), None);
+}
+
+#[test]
+fn focus_visible_shows_the_focus_paint_and_reveals_the_node() {
+    let focus = rgb(0x333333);
+    let (list, item) = (Slot::default(), Slot::default());
+    let mut ui = ui_with(div().w(100.).h(50.).overflow_y_scroll().slot(&list).child(div().h(200.).child(div().absolute().left(0.).top(150.).w(20.).h(20.).focusable().focus_bg(focus).slot(&item))));
+    let id = item.get().unwrap();
+    ui.focus_visible(id);
+    ui.prepare();
+    assert_eq!(ui.focused(), Some(id));
+    assert_eq!(shown_bg(&ui, id), focus, "it shows the focus paint, as Tab does");
+    let view = ui.bounds(list.get().unwrap()).unwrap();
+    let r = ui.bounds(id).unwrap();
+    assert!(r.y >= view.y && r.bottom() <= view.y + 50., "revealed: {r:?} in {view:?}");
+}
+
+#[test]
+fn focus_visible_does_nothing_for_a_node_that_cannot_take_the_focus() {
+    let slot = Slot::default();
+    let mut ui = ui_with(div().child(div().hidden().child(div().focusable().slot(&slot))));
+    ui.focus_visible(slot.get().unwrap());
+    assert_eq!(ui.focused(), None);
+    let plain = Slot::default();
+    let mut ui = ui_with(div().child(div().slot(&plain)));
+    ui.focus_visible(plain.get().unwrap());
+    assert_eq!(ui.focused(), None);
 }

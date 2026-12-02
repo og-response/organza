@@ -64,6 +64,18 @@ for `ATLAS_HOLD` before it runs again. Frames in flight keep reading the old
 texture until they finish. A glyph larger than the largest size never fits, so
 it draws nothing.
 
+## Hit testing
+
+A node is hit where it is drawn, not where its layout box is. Each node's base
+transform (from `El::scale`, `El::translate` or `set_paint`) moves its subtree. The
+hit walk maps the point into each node's frame by the inverse transform, from
+the top down, and tests the node's box and clip there. Hover, pressed and focus
+transforms are not base transforms, so a hover look never moves the hit area and
+cannot flicker the hover. A scale of zero, or a scale that is not finite, is never
+hit. A clipping ancestor clips in its own frame, so a part drawn past it is not
+hit. The same mapping gives `DragEvent::local` and the caret of a press in a text
+input, through one helper on `Ui`. `Ui::bounds` stays the layout box.
+
 ## Overlays and the second root
 
 The tree has two roots, each with its own layer. The page holds the app's nodes.
@@ -74,6 +86,19 @@ encodes only that layer. Hit testing looks at the overlays first, from the top
 down. A modal overlay takes the pointer and the keyboard, and the page under it
 is not reached. The page's root style never applies to the host, so padding and
 flex on the page do not move an overlay.
+
+An anchored overlay (`Overlay::anchor`) is placed from the laid out sizes in
+`anchor.rs`. It goes through three phases. Opened, it is measured with its width
+and height capped and no place, so that its own size shows. The next round
+places it at the side that fits, cutting its height to the room when neither
+side fits. Placed, it keeps what it was placed from: the anchor's box, the
+window and its own size. A change of any of them sends it back to the measure.
+Placement runs inside `Ui::layout`, which repeats its passes at most five times, enough for one anchored overlay under another,
+and each pass writes a style only when a value differs. So a still frame runs
+no layout, a move takes two more passes, and the overlay is in place in the
+frame that moved it. The width never depends on the place: the place is clamped
+so that the overlay keeps 8 px from the window's edge, so the text wraps the same
+at any place.
 
 ## Layout rounds of a frame
 
@@ -104,9 +129,14 @@ hover patches in place.
 One node holds the keyboard focus. A press gives it to the nearest focusable node
 under the pointer, or removes it when there is none. Tab and Shift-Tab move it
 through the focusable nodes in tree order, wrapping at the ends and scrolling the
-node into view. A focus from code does not show the
-focus paint, and a focus from Tab does. When a modal overlay opens, the focus it
-had is remembered and given back when the overlay closes. Keys go to the focused
+node into view. A focus from code does not show the focus paint, and a focus from
+Tab does. A text input always shows it, since it is the place the keys go. A node
+that is hidden, by `hidden()` or by a hidden ancestor, cannot take the focus from
+code, from Tab or from a closing overlay. When a modal overlay opens, the focus it
+had is remembered and given back when the overlay closes. If the focus is in an
+overlay above the modal when the modal closes, that overlay takes the remembered
+focus and gives it back when it closes in turn. A closing overlay never takes the
+focus from a live node that is outside it. Keys go to the focused
 node, then to its ancestors, each through `on_key`. The first handler that
 returns true stops the others, and a key that no node uses goes to `App::key`.
 

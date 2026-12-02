@@ -78,6 +78,28 @@ impl Transform {
             y: centre.y + (p.y - centre.y) * self.scale + self.translate.y,
         }
     }
+
+    /// Undoes [`Self::apply`]: the point whose drawn place is `p`. None when
+    /// the scale is zero or not finite, since no point then lands on `p`.
+    pub(crate) fn inverse(self, centre: Point, p: Point) -> Option<Point> {
+        if self.is_identity() {
+            return Some(p);
+        }
+        if self.scale == 0. || !self.scale.is_finite() {
+            return None;
+        }
+        Some(Point {
+            x: centre.x + (p.x - centre.x - self.translate.x) / self.scale,
+            y: centre.y + (p.y - centre.y - self.translate.y) / self.scale,
+        })
+    }
+
+    /// The box that [`Self::inverse`] maps the box `r` to, for the same `centre`.
+    pub(crate) fn inverse_rect(self, centre: Point, r: Rect) -> Option<Rect> {
+        let a = self.inverse(centre, Point { x: r.x, y: r.y })?;
+        let b = self.inverse(centre, Point { x: r.right(), y: r.bottom() })?;
+        Some(Rect::new(a.x.min(b.x), a.y.min(b.y), (a.x - b.x).abs(), (a.y - b.y).abs()))
+    }
 }
 
 impl Default for Transform {
@@ -652,7 +674,7 @@ impl Ui {
 
     /// Builds `el` under `parent` (NONE for the root) in `layer`.
     fn mount(&mut self, el: El, parent: u32, layer: u32, inherited: &Rc<TextStyle>) -> u32 {
-        let El { mut style, paint, hover, active, transition, text, text_style, children, layer: layer_kind, on_click, on_scroll, on_metrics, cursor, slot, painter, icon, input, focusable, ignores_pointer, focus, on_key, on_drag, on_hover } = el;
+        let El { mut style, paint, hover, active, transition, text, text_style, children, layer: layer_kind, on_click, on_scroll, on_metrics, cursor, slots, painter, icon, input, focusable, ignores_pointer, focus, on_key, on_drag, on_hover } = el;
         let focusable = focusable || input.is_some();
         let (children, input) = match input {
             Some(spec) => {
@@ -720,7 +742,7 @@ impl Ui {
             let c = self.mount(child, idx, child_layer, &ts);
             self.nodes[idx as usize].children.push(c);
         }
-        if let Some(slot) = slot {
+        for slot in &slots {
             slot.set(Some(self.id(idx)));
         }
         if self.nodes[idx as usize].handlers.as_ref().is_some_and(|h| h.on_metrics.is_some()) {
