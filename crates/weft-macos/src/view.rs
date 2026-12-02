@@ -25,7 +25,8 @@ use crate::keys::{self, Route};
 use crate::main_queue::{self, Turn, Window};
 use crate::menu;
 use crate::renderer::Renderer;
-use crate::{App, FrameInfo, press};
+use crate::{App, FrameInfo};
+use weft::press;
 
 /// What the window drives: the Ui, the app, the renderer and its layer, and
 /// the display link and timer that pace the frames.
@@ -693,12 +694,12 @@ impl WeftView {
         let info = FrameInfo { frame: st.frames, time: Instant::now() };
         st.ui.advance_to(info.time);
         st.app.frame(&mut st.ui, &info);
-        let wake = st.ui.take_wake();
         let tick = st.ui.take_tick();
         if !st.ui.wants_frame() {
             if tick {
                 return;
             }
+            let wake = st.ui.take_wake();
             if let Some(link) = &st.link {
                 link.setPaused(true);
             }
@@ -782,4 +783,38 @@ fn utf16_range(text: &str, bytes: Range<usize>) -> NSRange {
 
 fn ns_rect(rect: Rect) -> NSRect {
     NSRect::new(NSPoint::new(rect.x as f64, rect.y as f64), NSSize::new(rect.w as f64, rect.h as f64))
+}
+
+#[cfg(test)]
+mod tests {
+    use objc2_foundation::MainThreadMarker;
+    use weft::text::FakeText;
+    use weft::{div, size};
+
+    use super::*;
+
+    /// Asks for one wake time and for the next frame, in every frame.
+    struct WakeWhileDrawing(Instant);
+
+    impl App for WakeWhileDrawing {
+        fn frame(&mut self, ui: &mut Ui, _info: &FrameInfo) {
+            ui.wake_at(self.0);
+            ui.request_frame();
+        }
+    }
+
+    #[test]
+    fn a_wake_asked_in_a_frame_that_draws_stays_in_the_ui() {
+        // SAFETY: the test makes a view only to run a frame on it, with no window and no event loop.
+        let mtm = unsafe { MainThreadMarker::new_unchecked() };
+        let view = WeftView::new(mtm, NSRect::new(NSPoint::new(0., 0.), NSSize::new(800., 600.)));
+        let wake = Instant::now() + std::time::Duration::from_secs(3600);
+        let ui = Ui::new(Box::new(FakeText::default()), size(800., 600.), 1., div().size_full());
+        let renderer = Renderer::new().expect("a Metal device");
+        view.install(State::new(ui, Box::new(WakeWhileDrawing(wake)), renderer, CAMetalLayer::new(), Vec::new()));
+        let mut guard = view.hold_state();
+        let st = guard.as_mut().expect("the state");
+        view.tick(st);
+        assert_eq!(st.ui.take_wake(), Some(wake), "the wake waits for the frame that draws nothing");
+    }
 }

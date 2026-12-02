@@ -11,7 +11,8 @@ use weft::{El, Key, Menu, Size, Ui, div};
 use crate::coretext::CoreText;
 use crate::png;
 use crate::renderer::Renderer;
-use crate::{App, FrameInfo, WindowOptions, frame_time, press};
+use crate::{App, FrameInfo, WindowOptions, frame_time};
+use weft::press;
 
 /// Pixels across `points` at `scale`. Zero when the size gives none.
 fn pixels(points: f64, scale: f64) -> usize {

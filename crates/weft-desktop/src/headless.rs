@@ -6,10 +6,10 @@ use std::io;
 use std::time::{Duration, Instant};
 
 use weft::text::TextBackend;
-use weft::menu::shortcut;
-use weft::{App, El, FrameInfo, Key, Menu, Size, Ui, WindowOptions, div};
+use weft::{App, El, Key, Size, Ui, WindowOptions, div};
 
 use crate::renderer::Renderer;
+use crate::shell::Shell;
 use crate::text::Text;
 
 /// Pixels across `points` at `scale`. Zero when the size gives none.
@@ -26,14 +26,11 @@ fn frame_time(start: Instant, frame: u64) -> Instant {
 /// An app with no window. Build it with [`Headless::new`], run frames with
 /// [`Headless::frame`] and press keys with [`Headless::key`].
 pub struct Headless {
-    ui: Ui,
-    app: Box<dyn App>,
+    shell: Shell,
     renderer: Renderer,
     start: Instant,
-    frames: u64,
     width: usize,
     height: usize,
-    menus: Vec<Menu>,
 }
 
 impl Headless {
@@ -69,42 +66,34 @@ impl Headless {
         let size = Size { w: options.width as f32, h: options.height as f32 };
         let mut ui = Ui::new(text, size, scale as f32, root);
         let app = build(&mut ui);
-        Ok(Headless { ui, app, renderer, start: Instant::now(), frames: 0, width, height, menus: options.menus.clone() })
+        let shell = Shell::new(ui, app, options.menus.clone());
+        Ok(Headless { shell, renderer, start: Instant::now(), width, height })
     }
 
     /// The app's Ui, to read it or change it between frames, as a test does.
     pub fn ui(&mut self) -> &mut Ui {
-        &mut self.ui
+        self.shell.ui()
     }
 
     /// Gives a key press to the Ui, then to the app's [`App::key`], and when
     /// neither uses it, runs the enabled menu item whose shortcut it is.
     /// Returns whether one of them used it.
     pub fn key(&mut self, key: &Key) -> bool {
-        if self.ui.key(key) || self.app.key(&mut self.ui, key) {
-            return true;
-        }
-        let Some(run) = shortcut(&self.menus, &self.ui, key) else { return false };
-        run(&mut self.ui);
-        true
+        self.shell.press_key(key)
     }
 
     /// Runs one application frame, at the next step of 60 Hz.
     pub fn frame(&mut self) {
-        self.frames += 1;
-        let now = frame_time(self.start, self.frames);
-        self.ui.advance_to(now);
-        self.app.frame(&mut self.ui, &FrameInfo { frame: self.frames, time: now });
-        self.ui.take_wake();
-        self.ui.take_tick();
-        self.ui.prepare();
+        let now = frame_time(self.start, self.shell.frames() + 1);
+        self.shell.run_frame(now);
+        self.shell.ui().prepare();
     }
 
     /// Draws the current state, including changes made since the last frame,
     /// and returns its pixels: BGRA, premultiplied, rows packed, top first.
     pub fn pixels(&mut self) -> io::Result<Vec<u8>> {
-        self.ui.prepare();
-        self.renderer.capture(&self.ui, self.width, self.height)
+        self.shell.ui().prepare();
+        self.renderer.capture(self.shell.ui(), self.width, self.height)
     }
 }
 
@@ -114,7 +103,7 @@ mod tests {
     use std::rc::Rc;
 
     use weft::text::FakeText;
-    use weft::{MenuItem, NodeId};
+    use weft::{FrameInfo, Menu, MenuItem, NodeId};
 
     use super::*;
 

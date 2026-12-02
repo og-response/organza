@@ -4,7 +4,7 @@ This page compares what Weft and GPUI have in their sources. It does not compare
 
 **What is compared.**
 
-- Weft: this repository at the commit that last changed this page; line numbers are from `62c112c` (2 December 2026) unless a row is newer. The crates are `weft`, `weft-macos` and `weft-widgets`. `weft-desktop` (Windows and Linux) draws text too, with cosmic-text and wgpu, but its rows are not checked here and it has no window yet.
+- Weft: this repository at the commit that last changed this page; line numbers are from `62c112c` (2 December 2026) unless a row is newer. The crates are `weft`, `weft-macos` and `weft-widgets`. `weft-desktop` (Windows and Linux) draws text too, with cosmic-text and wgpu, and has a window (winit). Its rows are not checked here, and the window is compiled and tested but not yet run by hand on Windows or Linux.
 - GPUI Fast: `gpui-fast` at commit `f0a91cf` (1 December 2026). The crates are `gpui`, `gpui_macos`, `gpui_platform` and the others in `crates/`.
 - GPUI Fast is a fork of Zed's GPUI. `UPSTREAM:5` names the Zed commit it imports (`a36d4850f3`). Its own code is in `crates/gpui/src/fast/`. When a claim is about the fork only, the row says "Fast". Otherwise the claim is about code that both have. Zed's own repository was not read, so this page does not say what Zed's GPUI lacks.
 
@@ -177,8 +177,8 @@ GPUI has more features than Weft. Weft is a smaller framework for one platform.
 | Feature | Weft | GPUI | Where |
 | --- | --- | --- | --- |
 | macOS | yes | yes | W: `weft-macos/src/lib.rs`. G: `gpui_platform/src/gpui_platform.rs:65` |
-| Windows | no | yes | G: `gpui_platform/src/gpui_platform.rs:66` |
-| Linux (Wayland, X11) | no | yes | G: `gpui_platform/src/gpui_platform.rs:71` |
+| Windows | compiled, not yet run by hand (`weft-desktop`) | yes | G: `gpui_platform/src/gpui_platform.rs:66` |
+| Linux (Wayland, X11) | compiled, not yet run by hand (`weft-desktop`) | yes | G: `gpui_platform/src/gpui_platform.rs:71` |
 | Web | no | yes: one window | G: `gpui_web/src/gpui_web.rs:1` |
 | iOS | no | yes: a crate exists | G: `gpui_platform/src/gpui_platform.rs:64` |
 | Licence | Apache-2.0 | Apache-2.0 | W: `Cargo.toml:7`. G: `gpui/Cargo.toml:8`, `README.md` ("License") |
@@ -198,7 +198,7 @@ Each point is in the tables above.
 
 ## Where GPUI is ahead
 
-- More platforms: Windows, Linux, web and iOS. Weft has macOS only.
+- More platforms: web and iOS, and Windows and Linux run by hand. Weft has macOS, and Windows and Linux are compiled and tested but not yet run by hand.
 - More than one window.
 - Grid layout.
 - Rich text, and an ellipsis at the start or in the middle.

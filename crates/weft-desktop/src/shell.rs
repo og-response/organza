@@ -1,0 +1,848 @@
+//! Everything of a window that needs no window: the events a platform gives
+//! (pointer, wheel, keys, text input, size, focus) and the frame clock that
+//! says when to draw. The window translates its events to these calls, and
+//! [`Headless`](crate::Headless) uses the same shell.
+
+use std::time::{Duration, Instant};
+
+use weft::{App, EditCommand, Event, FrameInfo, Key, Menu, Point, Size, Ui};
+
+use crate::keys;
+
+/// The lines of a wheel step, in logical pixels.
+const LINE: f32 = 40.;
+
+/// The frame interval of a wheel that is not running a frame: a display tick.
+const TICK: Duration = Duration::from_micros(16_667);
+
+/// A key the platform reports: its name and the text it types, if any.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KeyPress {
+    /// The key: one of the names of [`weft::Key`], or the character it types.
+    pub key: KeyName,
+    /// The text the press types, if it types any. Control characters are never inserted.
+    pub text: Option<String>,
+}
+
+/// The name of a key.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum KeyName {
+    /// A key that is not a character, by one of the names of [`weft::KEY_NAMES`].
+    Named(&'static str),
+    /// A key that types a character, by the character.
+    Character(String),
+}
+
+/// The modifier keys held.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Modifiers {
+    /// Shift.
+    pub shift: bool,
+    /// Control. Weft's Command: the main shortcut key on every platform.
+    pub control: bool,
+    /// Alt, weft's Option.
+    pub alt: bool,
+}
+
+/// A wheel movement, with positive values for a wheel turned up or to the left.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Wheel {
+    /// Lines: each is 40 logical pixels.
+    Lines {
+        /// Sideways.
+        x: f32,
+        /// Up and down.
+        y: f32,
+    },
+    /// Logical pixels, as the platform gives them.
+    Pixels(Point),
+}
+
+/// What the window does next.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Turn {
+    /// Draw the page now.
+    Draw,
+    /// Nothing is due: sleep until the next event.
+    Wait,
+    /// Nothing is due until this time: sleep until then, then ask again.
+    WaitUntil(Instant),
+}
+
+/// A window's app and page, with the state that its events change.
+pub struct Shell {
+    ui: Ui,
+    app: Box<dyn App>,
+    menus: Vec<Menu>,
+    modifiers: Modifiers,
+    pointer: Point,
+    frames: u64,
+    wake: Option<Instant>,
+    tick: bool,
+    running: bool,
+    last_draw: Option<Instant>,
+    min_interval: Option<Duration>,
+}
+
+impl Shell {
+    /// A shell for `ui`, which runs `app` and has the shortcuts of `menus`.
+    pub fn new(ui: Ui, app: Box<dyn App>, menus: Vec<Menu>) -> Shell {
+        Shell {
+            ui,
+            app,
+            menus,
+            modifiers: Modifiers::default(),
+            pointer: Point { x: 0., y: 0. },
+            frames: 0,
+            wake: None,
+            tick: false,
+            running: false,
+            last_draw: None,
+            min_interval: None,
+        }
+    }
+
+    /// The page, to read it or change it between events, as a test does.
+    pub fn ui(&mut self) -> &mut Ui {
+        &mut self.ui
+    }
+
+    /// The number of frames run so far.
+    pub(crate) fn frames(&self) -> u64 {
+        self.frames
+    }
+
+    /// Caps how often [`Shell::turn`] draws at `fps` frames a second. None is no cap.
+    pub fn set_max_fps(&mut self, fps: Option<f32>) {
+        self.min_interval = fps.filter(|fps| *fps > 0.).map(|fps| Duration::from_secs_f64(1. / f64::from(fps)));
+    }
+
+    /// The pointer moved to `pos`, in logical pixels.
+    pub fn pointer_moved(&mut self, pos: Point) {
+        self.pointer = pos;
+        self.dispatch(Event::MouseMove { pos });
+    }
+
+    /// The pointer left the window.
+    pub fn pointer_left(&mut self) {
+        self.dispatch(Event::MouseExit);
+    }
+
+    /// A button was pressed or released at the pointer's place.
+    pub fn button(&mut self, pressed: bool) {
+        let pos = self.pointer;
+        if pressed {
+            self.end_composition_away_from(pos);
+            self.dispatch(Event::MouseDown { pos });
+        } else {
+            self.dispatch(Event::MouseUp { pos });
+        }
+    }
+
+    /// The wheel moved. Shift turns a vertical movement sideways.
+    pub fn wheel(&mut self, wheel: Wheel) {
+        let delta = wheel_delta(wheel, self.modifiers.shift);
+        let pos = self.pointer;
+        self.dispatch(Event::Scroll { pos, delta });
+    }
+
+    /// The modifier keys that are held now.
+    pub fn modifiers(&mut self, modifiers: Modifiers) {
+        self.modifiers = modifiers;
+    }
+
+    /// A key was pressed. With a text input focused, the key edits it or types
+    /// into it. Otherwise, or when the input does not use the key, it goes to
+    /// [`Ui::key`], then [`App::key`], then the menu item with its shortcut.
+    /// Returns whether one of them used it.
+    pub fn key(&mut self, press: &KeyPress) -> bool {
+        if self.ui.focused_input().is_some() {
+            if let Some(command) = keys::edit_command(press, self.modifiers) {
+                self.ui.edit(command);
+                return true;
+            }
+            if let Some(text) = keys::typed_text(press, self.modifiers) {
+                self.ui.edit(EditCommand::Insert(text));
+                return true;
+            }
+        }
+        self.press_key(&keys::weft_key(press, self.modifiers))
+    }
+
+    /// Gives a weft key to the page, the app and the menus, in that order.
+    pub(crate) fn press_key(&mut self, key: &Key) -> bool {
+        if key.name == "tab" {
+            self.end_composition();
+        }
+        weft::press(&mut self.ui, self.app.as_mut(), &self.menus, key)
+    }
+
+    /// The input method is composing `text`, with the selection `cursor` as
+    /// byte offsets in it. Empty text ends the composition and removes it.
+    pub fn preedit(&mut self, text: &str, cursor: Option<(usize, usize)>) {
+        if text.is_empty() {
+            if self.composing() {
+                self.ui.edit(EditCommand::Mark { text: String::new(), selected: 0..0 });
+                self.ui.edit(EditCommand::Unmark);
+            }
+            return;
+        }
+        let selected = cursor.map_or(text.len()..text.len(), |(start, end)| start..end);
+        self.ui.edit(EditCommand::Mark { text: text.to_string(), selected });
+    }
+
+    /// The input method committed `text`, which replaces the composition.
+    pub fn commit(&mut self, text: &str) {
+        self.ui.edit(EditCommand::Insert(text.to_string()));
+    }
+
+    /// The window's focus changed. Losing it ends a composition, which keeps its text.
+    pub fn focus_changed(&mut self, focused: bool) {
+        if !focused {
+            self.end_composition();
+        }
+    }
+
+    /// The window's size and scale changed. Layout runs again, and a frame is drawn.
+    pub fn resized(&mut self, size: Size, scale: f64) {
+        self.ui.set_viewport(size, scale as f32);
+        self.ui.request_frame();
+    }
+
+    /// The window must draw its page again, as when it was uncovered.
+    pub fn request_frame(&mut self) {
+        self.ui.request_frame();
+    }
+
+    /// The frame that the window is due to run at `now`. The app runs its frame
+    /// while a frame is wanted, while the last frame wanted one, when a tick was
+    /// asked for, or when a wake time is due. A page with no pixels runs a frame
+    /// only for a due wake time or a tick, and then waits for the next one. A [`Turn::Draw`]
+    /// comes with the page laid out, ready to be drawn.
+    pub fn turn(&mut self, now: Instant) -> Turn {
+        self.collect_wake();
+        let due = self.wake.is_some_and(|at| at <= now);
+        if !has_pixels(self.ui.viewport()) {
+            if due || self.tick {
+                self.run_frame(now);
+            }
+            return if self.tick { Turn::WaitUntil(now + TICK) } else { self.idle() };
+        }
+        let frame_wanted = self.ui.wants_frame() || self.running;
+        if !(frame_wanted || self.tick || due) {
+            return self.idle();
+        }
+        let paced = self.last_draw.zip(self.min_interval).map(|(last, gap)| last + gap).filter(|next| now < *next);
+        if let Some(next) = paced.filter(|_| frame_wanted) {
+            return Turn::WaitUntil(next);
+        }
+        self.run_frame(now);
+        if self.ui.wants_frame() {
+            self.ui.prepare();
+            self.last_draw = Some(now);
+            return Turn::Draw;
+        }
+        if self.tick {
+            return Turn::WaitUntil(now + TICK);
+        }
+        self.idle()
+    }
+
+    /// Runs one app frame at `now`: the app's callback, then the wake and tick
+    /// requests it made. A wake time that is due is gone once the frame has
+    /// run; one that is not due stays. The page is laid out when it is drawn.
+    pub(crate) fn run_frame(&mut self, now: Instant) {
+        self.frames += 1;
+        self.collect_wake();
+        self.wake = self.wake.filter(|at| *at > now);
+        self.ui.advance_to(now);
+        self.app.frame(&mut self.ui, &FrameInfo { frame: self.frames, time: now });
+        self.collect_wake();
+        self.tick = self.ui.take_tick();
+        self.running = self.ui.wants_frame();
+    }
+
+    /// Runs the app's closing callback, once, before the window or process ends.
+    pub fn close(&mut self) {
+        self.app.closing(&mut self.ui);
+    }
+
+    fn idle(&self) -> Turn {
+        self.wake.map_or(Turn::Wait, Turn::WaitUntil)
+    }
+
+    /// Takes the wake time that the Ui holds and keeps the earlier of it and
+    /// the one kept here, which stays until it is due.
+    fn collect_wake(&mut self) {
+        if let Some(at) = self.ui.take_wake() {
+            self.wake = Some(self.wake.map_or(at, |wake| wake.min(at)));
+        }
+    }
+
+    fn dispatch(&mut self, event: Event) {
+        self.ui.advance_to(Instant::now());
+        self.ui.dispatch(event);
+    }
+
+    fn composing(&self) -> bool {
+        self.ui.focused_input().and_then(|id| self.ui.input_marked(id)).is_some()
+    }
+
+    /// Ends the composition of the focused input, which keeps its text.
+    fn end_composition(&mut self) {
+        if self.composing() {
+            self.ui.edit(EditCommand::Unmark);
+        }
+    }
+
+    /// Ends the composition when a press at `pos` lands outside the focused input.
+    fn end_composition_away_from(&mut self, pos: Point) {
+        let inside = self.ui.focused_input().and_then(|id| self.ui.bounds(id)).is_some_and(|rect| rect.contains(pos));
+        if !inside {
+            self.end_composition();
+        }
+    }
+}
+
+/// The content's wheel delta for `wheel`: positive x scrolls right and positive
+/// y scrolls down, so a wheel turned up gives a negative y. Shift turns the
+/// vertical part sideways.
+fn wheel_delta(wheel: Wheel, shift: bool) -> Point {
+    let (x, y) = match wheel {
+        Wheel::Lines { x, y } => (x * LINE, y * LINE),
+        Wheel::Pixels(p) => (p.x, p.y),
+    };
+    let (mut x, mut y) = (-x, -y);
+    if shift {
+        x += y;
+        y = 0.;
+    }
+    Point { x, y }
+}
+
+/// Whether a page of this size has any pixels to draw into.
+fn has_pixels(size: Size) -> bool {
+    size.w > 0. && size.h > 0.
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::{Cell, RefCell};
+    use std::rc::Rc;
+
+    use weft::text::FakeText;
+    use weft::{Cursor, MenuItem, NodeId, div, size, text_input};
+
+    use super::*;
+
+    fn shell_with(root: weft::El, app: Box<dyn App>, menus: Vec<Menu>) -> Shell {
+        let mut ui = Ui::new(Box::new(FakeText::default()), size(400., 300.), 1., root);
+        ui.prepare();
+        Shell::new(ui, app, menus)
+    }
+
+    fn empty() -> Shell {
+        shell_with(div().size_full(), Box::new(()), Vec::new())
+    }
+
+    /// A page with one text input that holds `text`, focused.
+    fn with_input(text: &str) -> (Shell, NodeId) {
+        with_input_and_menus(text, Vec::new())
+    }
+
+    fn with_input_and_menus(text: &str, menus: Vec<Menu>) -> (Shell, NodeId) {
+        let mut shell = shell_with(div().size_full(), Box::new(()), menus);
+        let root = shell.ui().root();
+        let input = shell.ui().append(root, text_input(text).w(200.).h(40.)).expect("appended");
+        shell.ui().focus(input);
+        shell.ui().prepare();
+        (shell, input)
+    }
+
+    fn character(text: &str) -> KeyPress {
+        KeyPress { key: KeyName::Character(text.into()), text: Some(text.into()) }
+    }
+
+    fn named(name: &'static str) -> KeyPress {
+        KeyPress { key: KeyName::Named(name), text: None }
+    }
+
+    fn control() -> Modifiers {
+        Modifiers { control: true, ..Default::default() }
+    }
+
+    fn text_of(shell: &mut Shell, input: NodeId) -> String {
+        shell.ui().input_text(input).unwrap_or_default().to_string()
+    }
+
+    #[test]
+    fn typed_text_goes_into_the_focused_input() {
+        let (mut shell, input) = with_input("");
+        assert!(shell.key(&character("h")));
+        assert!(shell.key(&character("i")));
+        assert_eq!(text_of(&mut shell, input), "hi");
+    }
+
+    #[test]
+    fn characters_with_no_focused_input_never_insert_text() {
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let mut shell = shell_with(div().size_full(), Box::new(Recorder { seen: seen.clone() }), Vec::new());
+        assert!(!shell.key(&character("h")));
+        assert_eq!(*seen.borrow(), vec!["h".to_string()], "the app still sees the key");
+    }
+
+    #[test]
+    fn control_characters_are_never_inserted() {
+        let (mut shell, input) = with_input("a");
+        shell.key(&KeyPress { key: KeyName::Named("escape"), text: Some("\u{1b}".into()) });
+        assert_eq!(text_of(&mut shell, input), "a");
+    }
+
+    #[test]
+    fn control_a_selects_all_and_control_x_cuts_it_back() {
+        let (mut shell, input) = with_input("abc");
+        shell.modifiers(control());
+        shell.key(&character("a"));
+        assert_eq!(shell.ui().input_selection(input), Some(0..3));
+        shell.key(&character("x"));
+        assert_eq!(text_of(&mut shell, input), "");
+    }
+
+    #[test]
+    fn the_clipboard_copies_and_pastes_through_the_ui() {
+        let (mut shell, input) = with_input("abc");
+        shell.ui().set_clipboard(Box::new(weft::MemoryClipboard::default()));
+        shell.modifiers(control());
+        shell.key(&character("a"));
+        shell.key(&character("c"));
+        shell.key(&named("end"));
+        shell.key(&character("v"));
+        assert_eq!(text_of(&mut shell, input), "abcabc");
+    }
+
+    #[test]
+    fn control_z_undoes_and_control_shift_z_or_y_redoes() {
+        let (mut shell, input) = with_input("");
+        for c in ["a", "b"] {
+            shell.key(&character(c));
+        }
+        shell.modifiers(control());
+        shell.key(&character("z"));
+        assert_eq!(text_of(&mut shell, input), "");
+        shell.modifiers(Modifiers { control: true, shift: true, ..Default::default() });
+        shell.key(&character("Z"));
+        assert_eq!(text_of(&mut shell, input), "ab");
+        shell.modifiers(control());
+        shell.key(&character("z"));
+        shell.key(&character("y"));
+        assert_eq!(text_of(&mut shell, input), "ab");
+    }
+
+    #[test]
+    fn shift_arrows_extend_the_selection() {
+        let (mut shell, input) = with_input("abc");
+        shell.key(&named("home"));
+        shell.modifiers(Modifiers { shift: true, ..Default::default() });
+        shell.key(&named("right"));
+        shell.key(&named("right"));
+        assert_eq!(shell.ui().input_selection(input), Some(0..2));
+    }
+
+    #[test]
+    fn control_arrows_and_backspace_work_by_word() {
+        let (mut shell, input) = with_input("one two");
+        shell.modifiers(control());
+        shell.key(&named("backspace"));
+        assert_eq!(text_of(&mut shell, input), "one ");
+        shell.key(&named("left"));
+        shell.key(&named("delete"));
+        assert_eq!(text_of(&mut shell, input), " ", "a word delete takes the word, not the space after it");
+    }
+
+    #[test]
+    fn altgr_types_into_an_input_and_is_not_a_shortcut() {
+        let runs = Rc::new(Cell::new(0));
+        let counter = runs.clone();
+        let at = Key { name: "@".into(), command: true, ..Default::default() };
+        let menus = vec![Menu::new("File").item(MenuItem::new("At", move |_: &mut Ui| counter.set(counter.get() + 1)).shortcut(at))];
+        let (mut shell, input) = with_input_and_menus("", menus);
+        shell.modifiers(Modifiers { control: true, alt: true, ..Default::default() });
+        assert!(shell.key(&character("@")));
+        assert_eq!(text_of(&mut shell, input), "@");
+        assert_eq!(runs.get(), 0);
+    }
+
+    /// Records each key it is given and uses none.
+    struct Recorder {
+        seen: Rc<RefCell<Vec<String>>>,
+    }
+
+    impl App for Recorder {
+        fn key(&mut self, _ui: &mut Ui, key: &Key) -> bool {
+            self.seen.borrow_mut().push(key.name.clone());
+            false
+        }
+    }
+
+    #[test]
+    fn page_up_and_page_down_go_to_the_app_even_with_an_input_focused() {
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let root = div().size_full();
+        let mut shell = shell_with(root, Box::new(Recorder { seen: seen.clone() }), Vec::new());
+        let root = shell.ui().root();
+        let input = shell.ui().append(root, text_input("x").w(50.).h(20.)).expect("appended");
+        shell.ui().focus(input);
+        shell.key(&named("pageup"));
+        shell.key(&named("pagedown"));
+        assert_eq!(*seen.borrow(), vec!["pageup".to_string(), "pagedown".to_string()]);
+    }
+
+    #[test]
+    fn a_menu_shortcut_runs_when_no_input_has_focus() {
+        let runs = Rc::new(Cell::new(0));
+        let counter = runs.clone();
+        let save = Key { name: "s".into(), command: true, ..Default::default() };
+        let menus = vec![Menu::new("File").item(MenuItem::new("Save", move |_: &mut Ui| counter.set(counter.get() + 1)).shortcut(save))];
+        let mut shell = shell_with(div().size_full(), Box::new(()), menus);
+        shell.modifiers(control());
+        assert!(shell.key(&character("s")));
+        assert_eq!(runs.get(), 1);
+    }
+
+    #[test]
+    fn the_wheel_scrolls_by_forty_pixels_a_line_with_up_meaning_negative() {
+        assert_eq!(wheel_delta(Wheel::Lines { x: 0., y: 1. }, false), Point { x: 0., y: -40. });
+        assert_eq!(wheel_delta(Wheel::Lines { x: -1., y: 0. }, false), Point { x: 40., y: 0. });
+    }
+
+    #[test]
+    fn shift_turns_the_vertical_wheel_sideways() {
+        assert_eq!(wheel_delta(Wheel::Lines { x: 0., y: 1. }, true), Point { x: -40., y: 0. });
+    }
+
+    #[test]
+    fn pixel_wheel_values_pass_through_unscaled() {
+        assert_eq!(wheel_delta(Wheel::Pixels(Point { x: 3., y: 5. }), false), Point { x: -3., y: -5. });
+    }
+
+    #[test]
+    fn an_idle_app_waits_and_is_not_called_again() {
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let mut shell = shell_with(div().size_full(), Box::new(Recorder { seen: seen.clone() }), Vec::new());
+        let now = Instant::now();
+        assert_eq!(shell.turn(now), Turn::Wait);
+        assert_eq!(shell.frames(), 0, "no frame runs for an idle app");
+        assert_eq!(shell.turn(now + Duration::from_secs(1)), Turn::Wait);
+        assert_eq!(shell.frames(), 0);
+    }
+
+    #[test]
+    fn a_change_made_by_an_event_is_drawn_by_the_next_turn() {
+        let (mut shell, _) = with_input("");
+        let now = Instant::now();
+        assert_ne!(shell.turn(now), Turn::Draw, "a laid-out page with no change is not drawn again");
+        shell.key(&character("a"));
+        assert_eq!(shell.turn(now), Turn::Draw);
+    }
+
+    #[test]
+    fn a_wake_time_sleeps_until_it_and_then_runs_one_frame() {
+        struct Timer {
+            at: Instant,
+            frames: Rc<Cell<u32>>,
+        }
+        impl App for Timer {
+            fn frame(&mut self, ui: &mut Ui, _info: &FrameInfo) {
+                self.frames.set(self.frames.get() + 1);
+                ui.wake_at(self.at);
+            }
+        }
+        let frames = Rc::new(Cell::new(0));
+        let start = Instant::now();
+        let at = start + Duration::from_secs(2);
+        let mut shell = shell_with(div().size_full(), Box::new(Timer { at, frames: frames.clone() }), Vec::new());
+        shell.ui().request_frame();
+        assert_eq!(shell.turn(start), Turn::Draw);
+        assert_eq!(shell.turn(start), Turn::WaitUntil(at), "the frame after a draw runs once more, and it wants nothing");
+        assert_eq!(frames.get(), 2);
+        assert_eq!(shell.turn(start), Turn::WaitUntil(at));
+        assert_eq!(frames.get(), 2, "waiting runs no frame");
+        assert_eq!(shell.turn(at), Turn::WaitUntil(at), "the due wake runs a frame and sets the next one");
+        assert_eq!(frames.get(), 3);
+    }
+
+    /// Asks for one wake time in its first frame, and counts its frames.
+    struct WakeOnce {
+        at: Instant,
+        asked: bool,
+        frames: Rc<Cell<u32>>,
+    }
+
+    impl App for WakeOnce {
+        fn frame(&mut self, ui: &mut Ui, _info: &FrameInfo) {
+            self.frames.set(self.frames.get() + 1);
+            if !self.asked {
+                self.asked = true;
+                ui.wake_at(self.at);
+            }
+        }
+    }
+
+    fn wake_once(start: Instant) -> (Shell, Instant, Rc<Cell<u32>>) {
+        let frames = Rc::new(Cell::new(0));
+        let at = start + Duration::from_secs(3600);
+        let app = WakeOnce { at, asked: false, frames: frames.clone() };
+        let mut shell = shell_with(div().size_full(), Box::new(app), Vec::new());
+        shell.ui().request_frame();
+        (shell, at, frames)
+    }
+
+    #[test]
+    fn a_wake_time_set_once_stays_until_it_is_due() {
+        let start = Instant::now();
+        let (mut shell, at, frames) = wake_once(start);
+        assert_eq!(shell.turn(start), Turn::Draw);
+        assert_eq!(shell.turn(start), Turn::WaitUntil(at), "the frame after the draw does not lose the wake");
+        let settled = frames.get();
+        assert_eq!(shell.turn(start + Duration::from_secs(1800)), Turn::WaitUntil(at));
+        assert_eq!(frames.get(), settled, "no frame before the wake");
+        assert_eq!(shell.turn(at + Duration::from_millis(1)), Turn::Wait, "the wake is gone once its frame ran");
+        assert_eq!(frames.get(), settled + 1, "exactly one frame at the wake");
+        assert_eq!(shell.turn(at + Duration::from_secs(1)), Turn::Wait);
+        assert_eq!(frames.get(), settled + 1);
+    }
+
+    #[test]
+    fn the_earliest_wake_counts() {
+        struct Two(Instant, Instant, u32);
+        impl App for Two {
+            fn frame(&mut self, ui: &mut Ui, _info: &FrameInfo) {
+                self.2 += 1;
+                match self.2 {
+                    1 => ui.wake_at(self.1),
+                    2 => ui.wake_at(self.0),
+                    _ => {}
+                }
+            }
+        }
+        let start = Instant::now();
+        let (soon, late) = (start + Duration::from_secs(10), start + Duration::from_secs(20));
+        let mut shell = shell_with(div().size_full(), Box::new(Two(soon, late, 0)), Vec::new());
+        shell.ui().request_frame();
+        shell.turn(start);
+        assert_eq!(shell.turn(start), Turn::WaitUntil(soon));
+    }
+
+    #[test]
+    fn a_due_wake_runs_its_frame_while_the_page_has_no_pixels() {
+        let start = Instant::now();
+        let (mut shell, at, frames) = wake_once(start);
+        assert_eq!(shell.turn(start), Turn::Draw);
+        shell.resized(size(0., 0.), 1.);
+        let before = frames.get();
+        assert_eq!(shell.turn(start), Turn::WaitUntil(at));
+        assert_eq!(frames.get(), before, "a wake that is not due runs no frame");
+        assert_eq!(shell.turn(at), Turn::Wait);
+        assert_eq!(frames.get(), before + 1, "the due wake ran its frame");
+    }
+
+    #[test]
+    fn a_tick_runs_a_frame_every_tick_while_the_page_has_no_pixels() {
+        struct Ticker(Rc<Cell<u32>>);
+        impl App for Ticker {
+            fn frame(&mut self, ui: &mut Ui, _info: &FrameInfo) {
+                self.0.set(self.0.get() + 1);
+                ui.request_tick();
+            }
+        }
+        let frames = Rc::new(Cell::new(0));
+        let mut shell = shell_with(div().size_full(), Box::new(Ticker(frames.clone())), Vec::new());
+        shell.ui().request_frame();
+        let now = Instant::now();
+        shell.turn(now);
+        shell.resized(size(0., 0.), 1.);
+        let before = frames.get();
+        assert_eq!(shell.turn(now), Turn::WaitUntil(now + TICK));
+        assert_eq!(frames.get(), before + 1);
+    }
+
+    #[test]
+    fn a_zero_size_draws_nothing_and_a_size_draws_again() {
+        let mut shell = empty();
+        let now = Instant::now();
+        shell.resized(size(0., 0.), 2.);
+        assert_eq!(shell.turn(now), Turn::Wait);
+        shell.resized(size(0., 0.), 2.);
+        shell.resized(size(400., 300.), 2.);
+        assert_eq!(shell.turn(now), Turn::Draw);
+    }
+
+    #[test]
+    fn a_resize_to_the_same_size_and_scale_does_not_panic() {
+        let mut shell = empty();
+        shell.resized(size(400., 300.), 1.);
+        shell.resized(size(400., 300.), 1.);
+        assert_eq!(shell.turn(Instant::now()), Turn::Draw);
+    }
+
+    #[test]
+    fn max_fps_spaces_the_draws() {
+        let (mut shell, _) = with_input("");
+        shell.set_max_fps(Some(10.));
+        shell.ui().request_frame();
+        let now = Instant::now();
+        assert_eq!(shell.turn(now), Turn::Draw);
+        shell.key(&character("a"));
+        assert_eq!(shell.turn(now + Duration::from_millis(20)), Turn::WaitUntil(now + Duration::from_millis(100)));
+        assert_eq!(shell.turn(now + Duration::from_millis(100)), Turn::Draw);
+    }
+
+    #[test]
+    fn preedit_shows_the_composition_and_commit_ends_it() {
+        let (mut shell, input) = with_input("");
+        shell.preedit("ni", Some((1, 2)));
+        assert_eq!(text_of(&mut shell, input), "ni");
+        assert!(shell.composing());
+        shell.commit("你");
+        assert_eq!(text_of(&mut shell, input), "你");
+        assert!(!shell.composing());
+    }
+
+    #[test]
+    fn an_empty_preedit_removes_the_composition() {
+        let (mut shell, input) = with_input("a");
+        shell.preedit("bc", None);
+        shell.preedit("", None);
+        assert_eq!(text_of(&mut shell, input), "a");
+        assert!(!shell.composing());
+    }
+
+    #[test]
+    fn preedit_with_no_focused_input_does_nothing() {
+        let mut shell = empty();
+        shell.preedit("x", None);
+        shell.commit("y");
+        assert!(!shell.composing());
+    }
+
+    #[test]
+    fn losing_focus_ends_a_composition_and_keeps_its_text() {
+        let (mut shell, input) = with_input("");
+        shell.preedit("kan", None);
+        shell.focus_changed(false);
+        assert!(!shell.composing());
+        assert_eq!(text_of(&mut shell, input), "kan");
+    }
+
+    #[test]
+    fn a_press_away_from_the_input_ends_a_composition_and_keeps_its_text() {
+        let (mut shell, input) = with_input("");
+        let bounds = shell.ui().bounds(input).expect("laid out");
+        shell.pointer_moved(Point { x: bounds.x + bounds.w / 2., y: bounds.y + bounds.h / 2. });
+        shell.preedit("ka", None);
+        shell.pointer_moved(Point { x: 390., y: 290. });
+        shell.button(true);
+        assert!(!shell.composing());
+        assert_eq!(text_of(&mut shell, input), "ka");
+    }
+
+    #[test]
+    fn a_click_runs_the_handler_under_the_pointer() {
+        let clicks = Rc::new(Cell::new(0));
+        let counter = clicks.clone();
+        let root = div().size_full();
+        let mut shell = shell_with(root, Box::new(()), Vec::new());
+        let root = shell.ui().root();
+        let button = shell
+            .ui()
+            .append(root, div().w(100.).h(50.).cursor(Cursor::Pointer).on_click(move |_: &mut Ui, _: NodeId| counter.set(counter.get() + 1)))
+            .expect("appended");
+        shell.ui().prepare();
+        let centre = shell.ui().bounds(button).expect("laid out").center();
+        shell.pointer_moved(centre);
+        shell.button(true);
+        shell.button(false);
+        assert_eq!(clicks.get(), 1);
+    }
+
+    /// Counts its frames, and asks for the next one while `asks` says so.
+    struct Counting {
+        frames: Rc<Cell<u32>>,
+        asks: fn(u32) -> bool,
+    }
+
+    impl App for Counting {
+        fn frame(&mut self, ui: &mut Ui, _info: &FrameInfo) {
+            self.frames.set(self.frames.get() + 1);
+            if (self.asks)(self.frames.get()) {
+                ui.request_frame();
+            }
+        }
+    }
+
+    #[test]
+    fn a_frame_that_asks_for_the_next_runs_again_on_every_turn() {
+        let frames = Rc::new(Cell::new(0));
+        let app = Counting { frames: frames.clone(), asks: |_| true };
+        let mut shell = shell_with(div().size_full(), Box::new(app), Vec::new());
+        shell.ui().request_frame();
+        let now = Instant::now();
+        for step in 0..3 {
+            assert_eq!(shell.turn(now + Duration::from_millis(20 * step)), Turn::Draw);
+        }
+        assert_eq!(frames.get(), 3, "one frame per turn");
+    }
+
+    #[test]
+    fn the_shell_goes_idle_once_a_frame_wants_nothing() {
+        let frames = Rc::new(Cell::new(0));
+        let app = Counting { frames: frames.clone(), asks: |n| n < 3 };
+        let mut shell = shell_with(div().size_full(), Box::new(app), Vec::new());
+        shell.ui().request_frame();
+        let now = Instant::now();
+        let turns: Vec<Turn> = (0..4).map(|_| shell.turn(now)).collect();
+        assert_eq!(turns, vec![Turn::Draw, Turn::Draw, Turn::Wait, Turn::Wait]);
+        assert_eq!(frames.get(), 3);
+    }
+
+    #[test]
+    fn a_page_with_no_pixels_runs_no_frame_even_when_one_is_wanted() {
+        let frames = Rc::new(Cell::new(0));
+        let app = Counting { frames: frames.clone(), asks: |_| true };
+        let mut shell = shell_with(div().size_full(), Box::new(app), Vec::new());
+        shell.ui().request_frame();
+        let now = Instant::now();
+        assert_eq!(shell.turn(now), Turn::Draw);
+        assert_eq!(frames.get(), 1);
+        shell.resized(size(0., 0.), 1.);
+        assert_eq!(shell.turn(now), Turn::Wait);
+        assert_eq!(shell.turn(now), Turn::Wait);
+        assert_eq!(frames.get(), 1, "no frame runs at a size with no pixels");
+        shell.resized(size(400., 300.), 1.);
+        assert_eq!(shell.turn(now), Turn::Draw);
+        assert_eq!(frames.get(), 2, "the frame runs again once the page has a size");
+    }
+
+    #[test]
+    fn a_redraw_request_draws_a_still_page_again() {
+        let mut shell = empty();
+        let now = Instant::now();
+        assert_eq!(shell.turn(now), Turn::Wait);
+        shell.request_frame();
+        assert_eq!(shell.turn(now), Turn::Draw);
+    }
+
+    #[test]
+    fn the_app_is_closed_once_when_asked() {
+        struct Closer(Rc<Cell<u32>>);
+        impl App for Closer {
+            fn closing(&mut self, _ui: &mut Ui) {
+                self.0.set(self.0.get() + 1);
+            }
+        }
+        let closed = Rc::new(Cell::new(0));
+        let mut shell = shell_with(div().size_full(), Box::new(Closer(closed.clone())), Vec::new());
+        shell.close();
+        assert_eq!(closed.get(), 1);
+    }
+}

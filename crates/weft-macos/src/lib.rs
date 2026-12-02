@@ -33,8 +33,7 @@ use objc2_core_foundation::CGSize;
 use objc2_foundation::{MainThreadMarker, NSPoint, NSRect, NSSize, NSString};
 use objc2_metal::MTLPixelFormat;
 use objc2_quartz_core::CAMetalLayer;
-use weft::menu::shortcut;
-use weft::{El, Key, Menu, Size, Ui, div};
+use weft::{El, Size, Ui, div};
 
 pub use weft::{App, FrameInfo, WindowOptions};
 
@@ -46,17 +45,6 @@ pub use headless::Headless;
 pub use menu::build_bar;
 pub use renderer::Renderer;
 use view::{State, WeftView};
-
-/// Gives `key` to the Ui, then to the app, and when neither uses it, runs the
-/// enabled menu item whose shortcut it is. Returns whether one of them used it.
-fn press(ui: &mut Ui, app: &mut dyn App, menus: &[Menu], key: &Key) -> bool {
-    if ui.key(key) || app.key(ui, key) {
-        return true;
-    }
-    let Some(run) = shortcut(menus, ui, key) else { return false };
-    run(ui);
-    true
-}
 
 /// Runs `f` on the main thread with the window's Ui, and wakes the window so
 /// the change is drawn. Callable from any thread. Calls from one thread run in

@@ -85,7 +85,7 @@ mod tree;
 
 pub use access::{Access, AccessNode, AccessValue, Role};
 pub use anchor::{Anchor, AnchorAlign};
-pub use app::{App, FrameInfo, WindowOptions};
+pub use app::{App, FrameInfo, WindowOptions, press};
 pub use canvas::{Canvas, Painter};
 pub use color::{Color, hsla, rgb, rgba};
 pub use edit::{Clipboard, EditCommand, MemoryClipboard, Motion};

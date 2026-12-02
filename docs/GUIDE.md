@@ -4,10 +4,12 @@ This guide makes a first app, then shows each feature with a short example.
 Each example is a whole function or program that compiles against this
 repository. Sizes are in logical pixels.
 
-The examples use three crates:
+The examples use these crates:
 
 - `weft`: nodes, styles, text, input, and the `Ui` that holds them.
 - `weft-macos`: the window, the Metal renderer, and `App`.
+- `weft-desktop`: the same `App` in a window on Windows and Linux (winit and wgpu),
+  and `Headless`. Compiled and tested; not yet run by hand on Windows and Linux.
 - `weft-widgets`: buttons, fields and other widgets, drawn from a `Theme`.
 
 ## Your first app

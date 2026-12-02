@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 use std::io;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use weft::scene::Instance;
 use weft::{Color, ImageId, Ui};
@@ -45,6 +45,9 @@ struct GpuImage {
 pub struct Renderer {
     device: wgpu::Device,
     queue: wgpu::Queue,
+    /// The formats a window's surface can take, empty when there is no window.
+    surface_formats: Vec<wgpu::TextureFormat>,
+    alpha_mode: wgpu::CompositeAlphaMode,
     pipeline: wgpu::RenderPipeline,
     uniform_layout: wgpu::BindGroupLayout,
     texture_layout: wgpu::BindGroupLayout,
@@ -74,24 +77,89 @@ pub struct Renderer {
     image_uploads: usize,
 }
 
+/// The instance of every renderer that has no window.
+static INSTANCE: OnceLock<wgpu::Instance> = OnceLock::new();
+
+/// Held while an adapter is requested and a device is made. On Linux the
+/// Vulkan loader crashes (SIGSEGV in `vkEnumeratePhysicalDevices`) when several
+/// threads enumerate adapters at once, so only one thread does it at a time.
+static SETUP: Mutex<()> = Mutex::new(());
+
 fn io_error(what: &str, error: impl std::fmt::Display) -> io::Error {
     io::Error::other(format!("{what}: {error}"))
 }
 
+/// Whether a lost device ends the process. Only a device the app destroyed
+/// itself is left alone.
+fn exits_on_device_loss(reason: wgpu::DeviceLostReason) -> bool {
+    !matches!(reason, wgpu::DeviceLostReason::Destroyed)
+}
+
+/// The alpha mode of a surface: opaque when the surface offers it, since the
+/// window has no transparency, and otherwise the first mode it lists.
+fn pick_alpha_mode(modes: &[wgpu::CompositeAlphaMode]) -> wgpu::CompositeAlphaMode {
+    if modes.contains(&wgpu::CompositeAlphaMode::Opaque) {
+        return wgpu::CompositeAlphaMode::Opaque;
+    }
+    modes.first().copied().unwrap_or(wgpu::CompositeAlphaMode::Auto)
+}
+
+/// The window's size in device pixels: the viewport in logical pixels times the scale.
+fn pixel_size(ui: &Ui) -> (usize, usize) {
+    let viewport = ui.viewport();
+    let scale = f64::from(ui.scale());
+    let pixels = |points: f32| (f64::from(points) * scale).round() as usize;
+    (pixels(viewport.w), pixels(viewport.h))
+}
+
 impl Renderer {
     /// A renderer on the first GPU that wgpu finds. An error when there is no
-    /// usable adapter, device, shader or pipeline.
+    /// usable adapter, device, shader or pipeline. Safe to call from several
+    /// threads at once: they share one instance and set up one at a time.
     pub fn new() -> io::Result<Renderer> {
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let instance = INSTANCE.get_or_init(|| {
+            let _setup = SETUP.lock().unwrap_or_else(PoisonError::into_inner);
+            wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle())
+        });
+        Renderer::on(instance, None)
+    }
+
+    /// A renderer on a GPU that can present to `surface`, for a window. The
+    /// surface must have the format the pipeline draws, checked by
+    /// [`Renderer::configure`].
+    pub(crate) fn for_surface(instance: &wgpu::Instance, surface: &wgpu::Surface<'_>) -> io::Result<Renderer> {
+        Renderer::on(instance, Some(surface))
+    }
+
+    /// A renderer on the GPU that `instance` finds, compatible with `surface`
+    /// when one is given.
+    fn on(instance: &wgpu::Instance, surface: Option<&wgpu::Surface<'_>>) -> io::Result<Renderer> {
+        let setup = SETUP.lock().unwrap_or_else(PoisonError::into_inner);
         let options = wgpu::RequestAdapterOptions {
             power_preference: wgpu::PowerPreference::HighPerformance,
             force_fallback_adapter: false,
-            compatible_surface: None,
+            compatible_surface: surface,
             apply_limit_buckets: false,
         };
         let adapter = pollster::block_on(instance.request_adapter(&options)).map_err(|e| io_error("no usable GPU", e))?;
+        let (surface_formats, alpha_mode) = match surface {
+            Some(surface) => {
+                let caps = surface.get_capabilities(&adapter);
+                (caps.formats, pick_alpha_mode(&caps.alpha_modes))
+            }
+            None => (Vec::new(), wgpu::CompositeAlphaMode::Auto),
+        };
         let descriptor = wgpu::DeviceDescriptor { required_limits: adapter.limits(), ..Default::default() };
         let (device, queue) = pollster::block_on(adapter.request_device(&descriptor)).map_err(|e| io_error("no GPU device", e))?;
+        drop(setup);
+        if surface.is_some() {
+            device.set_device_lost_callback(|reason, message| {
+                if exits_on_device_loss(reason) {
+                    eprintln!("weft: the GPU device was lost: {message}");
+                    std::process::exit(1);
+                }
+            });
+        }
 
         let errors = Arc::new(Mutex::new(Vec::new()));
         let sink = errors.clone();
@@ -198,6 +266,8 @@ impl Renderer {
         Ok(Renderer {
             device,
             queue,
+            surface_formats,
+            alpha_mode,
             pipeline,
             uniform_layout,
             texture_layout,
@@ -400,6 +470,63 @@ impl Renderer {
             return Err(io::Error::other(format!("wgpu reported: {}", uncaptured.join("; "))));
         }
         Ok(bytes)
+    }
+
+    /// Sizes `surface` to `width` by `height` pixels, with the pipeline's
+    /// format and a frame latency of two, paced by the display (Fifo). A zero
+    /// size configures nothing. A surface that cannot take the pipeline's
+    /// format is an error.
+    pub(crate) fn configure(&self, surface: &wgpu::Surface<'_>, width: u32, height: u32) -> io::Result<()> {
+        if width == 0 || height == 0 {
+            return Ok(());
+        }
+        if !self.surface_formats.contains(&FORMAT) {
+            return Err(io::Error::other("the window has no BGRA8 surface format, which the renderer draws"));
+        }
+        surface.configure(
+            &self.device,
+            &wgpu::SurfaceConfiguration {
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                format: FORMAT,
+                width,
+                height,
+                present_mode: wgpu::PresentMode::Fifo,
+                desired_maximum_frame_latency: 2,
+                alpha_mode: self.alpha_mode,
+                color_space: wgpu::SurfaceColorSpace::Auto,
+                view_formats: vec![],
+            },
+        );
+        Ok(())
+    }
+
+    /// Draws the plan of `ui` into the surface's next texture and presents it.
+    /// Returns false when no texture was given this time (the surface was lost
+    /// or outdated, which is configured again, or the display is busy), so the
+    /// caller asks for the frame again.
+    pub(crate) fn present(&mut self, ui: &Ui, surface: &wgpu::Surface<'_>) -> io::Result<bool> {
+        let texture = match surface.get_current_texture() {
+            wgpu::CurrentSurfaceTexture::Success(texture) | wgpu::CurrentSurfaceTexture::Suboptimal(texture) => texture,
+            wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
+                let (width, height) = pixel_size(ui);
+                self.configure(surface, width as u32, height as u32)?;
+                return Ok(false);
+            }
+            wgpu::CurrentSurfaceTexture::Timeout | wgpu::CurrentSurfaceTexture::Occluded => return Ok(false),
+            other => return Err(io::Error::other(format!("the surface is unusable: {other:?}"))),
+        };
+        let (width, height) = pixel_size(ui);
+        self.release(ui);
+        let view = texture.texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("weft window") });
+        self.record(ui, &view, &mut encoder, (width, height));
+        self.queue.submit([encoder.finish()]);
+        self.queue.present(texture);
+        let uncaptured = self.take_errors();
+        if !uncaptured.is_empty() {
+            return Err(io::Error::other(format!("wgpu reported: {}", uncaptured.join("; "))));
+        }
+        Ok(true)
     }
 
     /// Records the draw calls of the plan into `encoder`, clearing `target`
@@ -627,6 +754,26 @@ mod tests {
     }
 
     #[test]
+    fn renderers_made_on_several_threads_at_once_each_capture_a_page() {
+        std::thread::scope(|scope| {
+            let threads: Vec<_> = (0..8)
+                .map(|_| {
+                    scope.spawn(|| {
+                        let mut renderer = Renderer::new().unwrap();
+                        let (ui, _, _) = layered(3);
+                        let bytes = renderer.capture(&ui, 100, 100).unwrap();
+                        assert_eq!(bytes.len(), 100 * 100 * 4);
+                        assert_eq!(pixel(&bytes, 100, 50, 0), [0x00, 0x00, 0xff, 0xff], "the red quad");
+                    })
+                })
+                .collect();
+            for thread in threads {
+                thread.join().unwrap();
+            }
+        });
+    }
+
+    #[test]
     fn a_layer_that_does_not_change_is_uploaded_once() {
         let mut renderer = Renderer::new().unwrap();
         let (mut ui, _, _) = layered(3);
@@ -770,5 +917,24 @@ mod tests {
         assert_eq!(bytes.len(), 128);
         assert_eq!(&bytes[0..4], &1f32.to_ne_bytes());
         assert_eq!(&bytes[60..64], &7u32.to_ne_bytes());
+    }
+}
+
+#[cfg(test)]
+mod surface_policy_tests {
+    use super::*;
+
+    #[test]
+    fn only_a_device_destroyed_by_the_app_is_left_alone() {
+        assert!(!exits_on_device_loss(wgpu::DeviceLostReason::Destroyed));
+        assert!(exits_on_device_loss(wgpu::DeviceLostReason::Unknown));
+    }
+
+    #[test]
+    fn the_surface_is_opaque_when_it_can_be() {
+        use wgpu::CompositeAlphaMode::{Inherit, Opaque, PreMultiplied};
+        assert_eq!(pick_alpha_mode(&[PreMultiplied, Opaque]), Opaque);
+        assert_eq!(pick_alpha_mode(&[PreMultiplied, Inherit]), PreMultiplied);
+        assert_eq!(pick_alpha_mode(&[]), wgpu::CompositeAlphaMode::Auto);
     }
 }

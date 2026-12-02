@@ -50,8 +50,13 @@ acceptance check and a look at the running app. Speed claims are measured.
   matches Metal within 4 of 255 on macOS.
 - `weft-desktop`, step 2: text. `Text` shapes with cosmic-text (system fonts, or
   only the given font files), draws glyphs and colour emoji into the atlases, and
-  `Headless` draws pages with text. No window yet. Its tests pass on Windows
-  (DirectX 12, an integrated GPU); Linux is compiled, not yet run on a GPU.
+  `Headless` draws pages with text. Its tests pass on Windows (DirectX 12, an
+  integrated GPU) and on Linux (Vulkan on the CPU, Mesa's lavapipe).
+- `weft-desktop`, step 3: a window. `run` opens it on Windows and Linux (winit,
+  X11 and Wayland) with the same app API as macOS: the key order and the
+  shortcuts are the core's `press`, the events go through the same `Shell` that
+  `Headless` uses, and the clipboard is the system's text. Its logic is tested;
+  not yet run by hand on Windows and Linux.
 - Accessibility on macOS: VoiceOver reads the page and presses, adjusts and
   edits its controls; the core's access tree and `Ui::access_at`. Tested
   headless, not yet by hand with VoiceOver
@@ -72,4 +77,3 @@ acceptance check and a look at the running app. Speed claims are measured.
 5. Layer opacity as a draw parameter, like transforms: fading a large
    subtree costs one number, not a re-encode.
 6. Gallery v2 with every feature.
-7. Windows and Linux: a window for `weft-desktop` (step 3).
