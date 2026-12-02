@@ -1,6 +1,6 @@
 //! Dialogs: modal panels over a dimmed backdrop.
 
-use weft::{Color, El, NodeId, Overlay, Ui, div, point};
+use weft::{Color, El, Handler, NodeId, Overlay, Ui, div, point};
 
 use crate::Theme;
 
@@ -32,7 +32,8 @@ impl Theme {
             .bg(Color::BLACK.opacity(0.4))
             .on_click(|ui, id| ui.close_overlay(id))
             .child(panel);
-        let id = ui.open_overlay(backdrop, Overlay { modal: true, on_dismiss: Some(Box::new(|ui: &mut Ui, id: NodeId| ui.close_overlay(id))), owner: None });
+        let on_dismiss: Handler = Box::new(|ui: &mut Ui, id: NodeId| ui.close_overlay(id));
+        let id = ui.open_overlay(backdrop, Overlay { modal: true, on_dismiss: Some(on_dismiss), ..Default::default() });
         focus_first(ui, id);
         id
     }

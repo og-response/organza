@@ -219,13 +219,30 @@ impl LayoutBlockContainer for Ui {
     }
 }
 
+/// Most layout passes one call of [`Ui::layout`] runs. Opening an anchored
+/// overlay under another anchored overlay takes five: measure both, place the
+/// outer one, find the inner one placed from the outer one's old place,
+/// measure it again and place it, then check it. Five covers one level of
+/// nesting in one call, and a move needs no more than that.
+const LAYOUT_ROUNDS: usize = 5;
+
 impl Ui {
-    /// Lays out what changed since the last call. Clean subtrees come from
-    /// Taffy's per-node cache.
+    /// Lays out what changed since the last call, and places the anchored
+    /// overlays. Clean subtrees come from Taffy's per-node cache. A still
+    /// page runs no pass.
     pub fn layout(&mut self) {
-        if !self.layout_dirty {
-            return;
+        for _ in 0..LAYOUT_ROUNDS {
+            if self.layout_dirty {
+                self.lay_out_once();
+            }
+            if !self.place_anchored() {
+                return;
+            }
         }
+    }
+
+    /// One layout pass over the page and the overlay host.
+    fn lay_out_once(&mut self) {
         self.layout_dirty = false;
         self.hover_stale = true;
         self.work.layout_runs += 1;

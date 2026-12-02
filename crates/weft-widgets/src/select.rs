@@ -43,7 +43,7 @@ impl Select {
         }
         let Some(anchor) = ui.bounds(field) else { return };
         let window = ui.viewport();
-        let menu = ui.open_overlay(self.menu(anchor.w, window.h - 2. * MARGIN), Overlay { modal: true, on_dismiss: Some(Box::new(|ui: &mut Ui, id: NodeId| ui.close_overlay(id))), owner: Some(field) });
+        let menu = ui.open_overlay(self.menu(anchor.w, window.h - 2. * MARGIN), Overlay { modal: true, on_dismiss: Some(Box::new(|ui: &mut Ui, id: NodeId| ui.close_overlay(id))), owner: Some(field), anchor: None });
         self.open.set(Some(menu));
         ui.layout();
         let Some(size) = ui.layout_size(menu) else { return };

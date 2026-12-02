@@ -15,7 +15,8 @@ use crate::bitmap::{Format, with_context};
 use crate::png;
 
 /// Decodes PNG, JPEG, GIF, TIFF or HEIC bytes. `None` when the system cannot
-/// decode them.
+/// decode them, or when the image has a side above [`MAX_IMAGE_SIDE`] or more
+/// than 64 million pixels.
 pub fn decode_image(bytes: &[u8]) -> Option<Image> {
     let rep = NSBitmapImageRep::initWithData(NSBitmapImageRep::alloc(), &NSData::with_bytes(bytes))?;
     let source = rep.CGImage()?;
@@ -43,6 +44,11 @@ pub fn fits_decode_limit(width: usize, height: usize) -> bool {
 
 /// Encodes an image as PNG bytes.
 pub fn encode_png(image: &Image) -> io::Result<Vec<u8>> {
+    if image.width > MAX_IMAGE_SIDE || image.height > MAX_IMAGE_SIDE {
+        let (w, h) = (image.width, image.height);
+        let reason = format!("an image of {w}x{h} pixels is too large: a side may be at most {MAX_IMAGE_SIDE} pixels");
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, reason));
+    }
     if !image.is_well_formed() {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, "the pixels are not width * height * 4 bytes"));
     }
@@ -110,13 +116,27 @@ mod size_tests {
 
 #[cfg(test)]
 mod side_tests {
-    use super::{decode_image, fits_decode_limit};
+    use std::io::ErrorKind;
+    use std::rc::Rc;
+
+    use weft::Image;
+
+    use super::{decode_image, encode_png, fits_decode_limit};
 
     #[test]
     fn a_side_above_the_largest_is_not_decoded() {
         assert!(fits_decode_limit(16_384, 1));
         assert!(!fits_decode_limit(16_385, 1));
         assert!(!fits_decode_limit(1, 16_385));
+    }
+
+    #[test]
+    fn encode_png_names_a_side_above_the_largest_as_the_reason() {
+        let image = Image { width: 16_385, height: 1, pixels: Rc::from(vec![0u8; 16_385 * 4]) };
+        let err = encode_png(&image).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::InvalidInput);
+        let text = err.to_string();
+        assert!(text.contains("16385x1") && text.contains("16384"), "{text}");
     }
 
     #[test]

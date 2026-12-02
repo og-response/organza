@@ -142,6 +142,14 @@ handler out while it runs, and puts it back only if its node is still live. The
 to-do example in `crates/weft-macos/examples/todo.rs` rebuilds its list from
 inside the Delete and checkbox handlers.
 
+A node may get more than one slot: each `slot` call adds one, and every slot
+gets the id. A node may also get more than one handler of each kind. Calling
+`on_click`, `on_scroll`, `on_scroll_metrics`, `on_hover`, `on_drag` or `on_key`
+again adds a handler, and all of them run in the order they were added. For
+`on_key`, the first handler that returns true stops the later ones. A later
+handler does not run once an earlier one has removed the node. `Ui::set_on_click`
+and `Ui::set_on_scroll` replace all the handlers of their kind.
+
 ## Layout
 
 A node lays out its children as a block by default. `flex`, `flex_row` and
@@ -244,6 +252,11 @@ refinement, and `Ui::set_paint` changes any field of the base paint.
 A node takes clicks with `on_click`. A click fires on release, when the press
 and the release hit the same node. A node takes the keyboard with `focusable`.
 Tab and Shift-Tab move the focus through the focusable nodes in tree order.
+`Ui::focus_visible(id)` gives the focus to a node the way Tab does: it shows the
+focus paint and scrolls the node into view, so arrow keys need no loop of
+`focus_next`. `Ui::reveal(id)` only scrolls the scroll containers around a node
+until it is inside them. A hidden node, or one that cannot take the focus, is
+left alone.
 
 ```rust
 use weft::{Ui, div, rgb, text};
@@ -375,13 +388,33 @@ fn saved_notice(ui: &mut Ui) -> NodeId {
         .items_center()
         .justify_center()
         .child(panel);
-    let overlay = Overlay { modal: true, on_dismiss: Some(Box::new(|ui, id| ui.close_overlay(id))), owner: None };
+    let overlay = Overlay { modal: true, on_dismiss: Some(Box::new(|ui, id| ui.close_overlay(id))), owner: None, anchor: None };
     ui.open_overlay(backdrop, overlay)
 }
 ```
 
 `close_overlay` removes it. An overlay with an `owner` closes by itself when
 its owner is removed.
+
+An overlay can hang from a node with an `Anchor`. It sits `gap` px below the
+anchor's border box, or above it when there is no room below, and follows the
+anchor when the anchor moves, resizes or scrolls. `align` decides where it sits
+across the anchor: `Start` puts its left edge on the anchor's left edge, and
+`Center` puts its centre on the anchor's centre. `match_width` makes it at
+least as wide as the anchor. It keeps 8 px from the window's edges, and it is
+never wider than the window less 16 px. If it fits neither below nor above, it
+takes the side with more room, and its height is cut to that room, so a
+scrolling overlay scrolls.
+
+```rust
+use weft::{Anchor, AnchorAlign, NodeId, Overlay, Ui, div, rgb, text};
+
+fn menu_under(ui: &mut Ui, button: NodeId) -> NodeId {
+    let menu = div().w(160.).h(120.).bg(rgb(0xffffff)).rounded(8.).child(text("Copy"));
+    let anchor = Anchor { node: button, gap: 4., align: AnchorAlign::Start, match_width: true };
+    ui.open_overlay(menu, Overlay { anchor: Some(anchor), ..Default::default() })
+}
+```
 
 ## Widgets and themes
 
