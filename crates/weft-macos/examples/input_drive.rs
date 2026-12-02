@@ -18,7 +18,7 @@ fn main() {
     use objc2::msg_send;
     use objc2_app_kit::{NSApplication, NSEvent, NSEventModifierFlags, NSEventType, NSView, NSWindow};
     use objc2_foundation::{MainThreadMarker, NSNotFound, NSPoint, NSRange, NSRect, NSString};
-    use weft::{Color, MemoryClipboard, NodeId, Slot, Ui, div, rgb, text_input};
+    use weft::{Color, Key, MemoryClipboard, NodeId, Slot, Ui, div, rgb, text_input};
     use weft_macos::{App, FrameInfo, SystemClipboard, WindowOptions};
 
     /// Frames to wait after each step, so its events are handled before the next.
@@ -82,8 +82,9 @@ fn main() {
             }
         }
 
-        fn key(&mut self, _ui: &mut Ui, key: &str) {
-            self.keys.borrow_mut().push(key.to_string());
+        fn key(&mut self, _ui: &mut Ui, key: &Key) -> bool {
+            self.keys.borrow_mut().push(key.name.clone());
+            false
         }
     }
 

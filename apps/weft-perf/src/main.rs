@@ -44,7 +44,7 @@ fn has_flag(name: &str) -> bool {
 
 #[cfg(target_os = "macos")]
 fn main() {
-    use weft::Ui;
+    use weft::{Key, Ui};
     use weft_macos::{App, FrameInfo, WindowOptions};
 
     if std::env::args().any(|a| a == clock::HOLD_CLOCK_FLAG) {
@@ -79,8 +79,8 @@ fn main() {
             self.showcase.frame(ui);
         }
 
-        fn key(&mut self, ui: &mut Ui, key: &str) {
-            self.showcase.key(ui, key);
+        fn key(&mut self, ui: &mut Ui, key: &Key) -> bool {
+            self.showcase.key(ui, &key.name)
         }
     }
 

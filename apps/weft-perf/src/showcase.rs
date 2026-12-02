@@ -1296,7 +1296,9 @@ impl Showcase {
         ui.wake_at(wake);
     }
 
-    pub fn key(&mut self, ui: &mut Ui, key: &str) {
+    /// Runs the page's key by its name. Returns whether the page uses the key.
+    pub fn key(&mut self, ui: &mut Ui, key: &str) -> bool {
+        ui.request_frame();
         match key {
             "1" => self.set_scroll(ui, Scroll::Off),
             "2" => self.set_scroll(ui, Scroll::Sidebar),
@@ -1312,11 +1314,11 @@ impl Showcase {
                 let on = !self.refreshing;
                 self.set_refreshing(ui, on);
             }
-            "\u{f701}" => self.select(ui, (self.active + 1).min(page_count() - 1)),
-            "\u{f700}" => self.select(ui, self.active.saturating_sub(1)),
-            _ => {}
+            "down" => self.select(ui, (self.active + 1).min(page_count() - 1)),
+            "up" => self.select(ui, self.active.saturating_sub(1)),
+            _ => return false,
         }
-        ui.request_frame();
+        true
     }
 }
 
