@@ -1,0 +1,237 @@
+//! Metal: one pipeline, per-layer instance buffers that are uploaded only
+//! when a layer's version changes, one instanced draw per plan item.
+
+use std::ptr::NonNull;
+
+use dispatch2::DispatchSemaphore;
+use objc2::rc::Retained;
+use objc2::runtime::ProtocolObject;
+use objc2_foundation::NSString;
+use objc2_metal::{
+    MTLBlendFactor, MTLBuffer, MTLClearColor, MTLCommandBuffer, MTLCommandEncoder, MTLCommandQueue, MTLDevice,
+    MTLDrawable, MTLLibrary, MTLLoadAction, MTLPixelFormat, MTLPrimitiveType, MTLRenderCommandEncoder,
+    MTLRenderPassDescriptor, MTLRenderPipelineDescriptor, MTLRenderPipelineState, MTLResourceOptions,
+    MTLScissorRect, MTLStoreAction, MTLTexture, MTLTextureDescriptor, MTLTextureUsage,
+};
+use objc2_quartz_core::{CAMetalDrawable, CAMetalLayer};
+use weft::{Instance, Ui};
+
+pub const FRAMES_IN_FLIGHT: usize = 3;
+pub const ATLAS_SIZE: usize = 2048;
+
+type Device = ProtocolObject<dyn MTLDevice>;
+type Buffer = ProtocolObject<dyn MTLBuffer>;
+pub type Texture = ProtocolObject<dyn MTLTexture>;
+
+struct GpuLayer {
+    buffer: Retained<Buffer>,
+    capacity: usize,
+    version: u64,
+}
+
+pub struct Renderer {
+    device: Retained<Device>,
+    queue: Retained<ProtocolObject<dyn MTLCommandQueue>>,
+    pipeline: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
+    pub atlas: Retained<Texture>,
+    layers: Vec<[Option<GpuLayer>; FRAMES_IN_FLIGHT]>,
+    semaphore: dispatch2::DispatchRetained<DispatchSemaphore>,
+    frame: usize,
+    pub clear: [f64; 4],
+    pub uploaded_bytes: usize,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct Uniforms {
+    a: [f32; 4],
+    b: [f32; 4],
+}
+
+impl Renderer {
+    pub fn new() -> Renderer {
+        let device = objc2_metal::MTLCreateSystemDefaultDevice().expect("no Metal device");
+        let queue = device.newCommandQueue().expect("command queue");
+        let source = NSString::from_str(include_str!("shader.metal"));
+        let library = device.newLibraryWithSource_options_error(&source, None).expect("shader compiles");
+        let vs = library.newFunctionWithName(&NSString::from_str("vs")).expect("vs");
+        let fs = library.newFunctionWithName(&NSString::from_str("fs")).expect("fs");
+        let desc = MTLRenderPipelineDescriptor::new();
+        desc.setVertexFunction(Some(&vs));
+        desc.setFragmentFunction(Some(&fs));
+        let attachment = unsafe { desc.colorAttachments().objectAtIndexedSubscript(0) };
+        attachment.setPixelFormat(MTLPixelFormat::BGRA8Unorm);
+        attachment.setBlendingEnabled(true);
+        attachment.setSourceRGBBlendFactor(MTLBlendFactor::One);
+        attachment.setSourceAlphaBlendFactor(MTLBlendFactor::One);
+        attachment.setDestinationRGBBlendFactor(MTLBlendFactor::OneMinusSourceAlpha);
+        attachment.setDestinationAlphaBlendFactor(MTLBlendFactor::OneMinusSourceAlpha);
+        let pipeline = device.newRenderPipelineStateWithDescriptor_error(&desc).expect("pipeline");
+        let tex_desc = unsafe {
+            MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(
+                MTLPixelFormat::R8Unorm,
+                ATLAS_SIZE,
+                ATLAS_SIZE,
+                false,
+            )
+        };
+        tex_desc.setUsage(MTLTextureUsage::ShaderRead);
+        let atlas = device.newTextureWithDescriptor(&tex_desc).expect("atlas texture");
+        Renderer {
+            device,
+            queue,
+            pipeline,
+            atlas,
+            layers: Vec::new(),
+            semaphore: DispatchSemaphore::new(FRAMES_IN_FLIGHT as isize),
+            frame: 0,
+            clear: [1., 1., 1., 1.],
+            uploaded_bytes: 0,
+        }
+    }
+
+    pub fn device(&self) -> &Device {
+        &self.device
+    }
+
+    fn upload(&mut self, ui: &Ui, layer: u32, slot: usize) -> Option<Retained<Buffer>> {
+        let (instances, version) = ui.layer_instances(layer);
+        if self.layers.len() <= layer as usize {
+            self.layers.resize_with(layer as usize + 1, Default::default);
+        }
+        let entry = &mut self.layers[layer as usize][slot];
+        if let Some(gpu) = entry
+            && gpu.version == version {
+                return Some(gpu.buffer.clone());
+            }
+        let bytes = std::mem::size_of_val(instances).max(64);
+        if entry.as_ref().is_none_or(|g| g.capacity < bytes) {
+            let capacity = bytes.next_power_of_two();
+            let buffer = self
+                .device
+                .newBufferWithLength_options(capacity, MTLResourceOptions::StorageModeShared)?;
+            *entry = Some(GpuLayer { buffer, capacity, version: 0 });
+        }
+        let gpu = entry.as_mut().unwrap();
+        let len = std::mem::size_of_val(instances);
+        if len > 0 {
+            // SAFETY: the buffer holds at least `len` bytes, and the frame that
+            // last read this slot finished: the semaphore was waited on.
+            unsafe {
+                std::ptr::copy_nonoverlapping(
+                    instances.as_ptr().cast::<u8>(),
+                    gpu.buffer.contents().as_ptr().cast::<u8>(),
+                    len,
+                );
+            }
+        }
+        self.uploaded_bytes += len;
+        gpu.version = version;
+        Some(gpu.buffer.clone())
+    }
+
+    /// Draws the plan `ui.prepare()` returned into the layer's next drawable.
+    pub fn draw(&mut self, ui: &Ui, layer: &CAMetalLayer) {
+        self.semaphore.wait(dispatch2::DispatchTime::FOREVER);
+        let Some(drawable) = layer.nextDrawable() else {
+            self.semaphore.signal();
+            return;
+        };
+        let slot = self.frame % FRAMES_IN_FLIGHT;
+        self.frame += 1;
+        let scale = ui.scale();
+        let target = drawable.texture();
+        let (tw, th) = (target.width(), target.height());
+
+        let pass = MTLRenderPassDescriptor::new();
+        let color = unsafe { pass.colorAttachments().objectAtIndexedSubscript(0) };
+        color.setTexture(Some(&target));
+        color.setLoadAction(MTLLoadAction::Clear);
+        color.setStoreAction(MTLStoreAction::Store);
+        let [r, g, b, a] = self.clear;
+        color.setClearColor(MTLClearColor { red: r, green: g, blue: b, alpha: a });
+
+        let Some(commands) = self.queue.commandBuffer() else {
+            self.semaphore.signal();
+            return;
+        };
+        let Some(encoder) = commands.renderCommandEncoderWithDescriptor(&pass) else {
+            self.semaphore.signal();
+            return;
+        };
+        encoder.setRenderPipelineState(&self.pipeline);
+        unsafe { encoder.setFragmentTexture_atIndex(Some(&self.atlas), 0) };
+
+        let mut bound: Option<(u32, Retained<Buffer>)> = None;
+        let stride = std::mem::size_of::<Instance>();
+        for item in ui.plan() {
+            let x0 = (item.clip.x * scale).floor().max(0.) as usize;
+            let y0 = (item.clip.y * scale).floor().max(0.) as usize;
+            let x1 = ((item.clip.x + item.clip.w) * scale).ceil().max(0.) as usize;
+            let y1 = ((item.clip.y + item.clip.h) * scale).ceil().max(0.) as usize;
+            let (x0, y0, x1, y1) = (x0.min(tw), y0.min(th), x1.min(tw), y1.min(th));
+            if x1 <= x0 || y1 <= y0 {
+                continue;
+            }
+            let buffer = match &bound {
+                Some((l, buf)) if *l == item.layer => buf.clone(),
+                _ => {
+                    let Some(buf) = self.upload(ui, item.layer, slot) else { continue };
+                    bound = Some((item.layer, buf.clone()));
+                    buf
+                }
+            };
+            let uniforms = Uniforms {
+                a: [tw as f32, th as f32, item.offset.x, item.offset.y],
+                b: [scale, ATLAS_SIZE as f32, ATLAS_SIZE as f32, 0.],
+            };
+            unsafe {
+                encoder.setVertexBuffer_offset_atIndex(Some(&buffer), item.start as usize * stride, 0);
+                encoder.setVertexBytes_length_atIndex(
+                    NonNull::from(&uniforms).cast(),
+                    std::mem::size_of::<Uniforms>(),
+                    1,
+                );
+                encoder.setScissorRect(MTLScissorRect { x: x0, y: y0, width: x1 - x0, height: y1 - y0 });
+                encoder.drawPrimitives_vertexStart_vertexCount_instanceCount(
+                    MTLPrimitiveType::TriangleStrip,
+                    0,
+                    4,
+                    item.len as usize,
+                );
+            }
+        }
+        encoder.endEncoding();
+        let semaphore = self.semaphore.clone();
+        let done = block2::RcBlock::new(move |_: NonNull<ProtocolObject<dyn MTLCommandBuffer>>| {
+            semaphore.signal();
+        });
+        unsafe { commands.addCompletedHandler(block2::RcBlock::as_ptr(&done)) };
+        let drawable: &ProtocolObject<dyn MTLDrawable> = ProtocolObject::from_ref(&*drawable);
+        commands.presentDrawable(drawable);
+        commands.commit();
+    }
+
+    /// Writes a glyph bitmap into the atlas. The region is new, so no frame
+    /// in flight reads it.
+    pub fn write_atlas(atlas: &Texture, x: usize, y: usize, w: usize, h: usize, bytes: &[u8]) {
+        let region = objc2_metal::MTLRegion {
+            origin: objc2_metal::MTLOrigin { x, y, z: 0 },
+            size: objc2_metal::MTLSize { width: w, height: h, depth: 1 },
+        };
+        unsafe {
+            atlas.replaceRegion_mipmapLevel_withBytes_bytesPerRow(
+                region,
+                0,
+                NonNull::new(bytes.as_ptr() as *mut _).unwrap(),
+                w,
+            );
+        }
+    }
+}
+
+impl Default for Renderer {
+    fn default() -> Self {
+        Self::new()
+    }
+}

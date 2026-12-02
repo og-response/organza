@@ -52,7 +52,7 @@ impl LayoutPartialTree for Ui {
     }
 
     fn set_unrounded_layout(&mut self, id: TaffyId, layout: &taffy::Layout) {
-        self.stats.nodes_laid_out += 1;
+        self.work.nodes_laid_out += 1;
         let node = &mut self.nodes[ix(id)];
         let moved = node.layout.location != layout.location
             || node.layout.size != layout.size
@@ -68,10 +68,13 @@ impl LayoutPartialTree for Ui {
     }
 
     fn compute_child_layout(&mut self, id: TaffyId, inputs: LayoutInput) -> LayoutOutput {
+        if inputs.run_mode == RunMode::PerformHiddenLayout {
+            return taffy::compute_hidden_layout(self, id);
+        }
         compute_cached_layout(self, id, inputs, |ui, id, inputs| {
             let i = ix(id);
             if ui.nodes[i].text.is_some() {
-                let Ui { nodes, text, shapes, frame, stats, .. } = ui;
+                let Ui { nodes, text, shapes, frame, work: stats, .. } = ui;
                 let node = &mut nodes[i];
                 let style = &node.style;
                 let t = node.text.as_deref_mut().unwrap();
@@ -215,7 +218,7 @@ impl Ui {
             return;
         }
         self.layout_dirty = false;
-        self.stats.layout_runs += 1;
+        self.work.layout_runs += 1;
         let size = taffy::Size {
             width: AvailableSpace::Definite(self.viewport.w),
             height: AvailableSpace::Definite(self.viewport.h),

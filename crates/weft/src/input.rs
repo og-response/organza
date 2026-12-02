@@ -119,17 +119,16 @@ impl Ui {
         };
         let id = self.id(n);
         handler(self, id);
-        if self.is_live(id) {
-            if let Some(h) = self.nodes[n as usize].handlers.as_mut() {
+        if self.is_live(id)
+            && let Some(h) = self.nodes[n as usize].handlers.as_mut() {
                 h.on_click.get_or_insert(handler);
             }
-        }
     }
 
     fn update_hover(&mut self) -> bool {
         let mut target = NONE;
-        if let Some(p) = self.pointer {
-            if let Some(hit) = self.hit_test(p) {
+        if let Some(p) = self.pointer
+            && let Some(hit) = self.hit_test(p) {
                 let mut n = hit.idx;
                 while n != NONE {
                     if self.nodes[n as usize].hover.is_some() {
@@ -139,7 +138,6 @@ impl Ui {
                     n = self.nodes[n as usize].parent;
                 }
             }
-        }
         if target == self.hovered {
             return false;
         }
@@ -192,11 +190,10 @@ impl Ui {
         let handler = self.nodes[n as usize].handlers.as_mut().and_then(|h| h.on_scroll.take());
         if let Some(mut handler) = handler {
             handler(self, id);
-            if self.is_live(id) {
-                if let Some(h) = self.nodes[n as usize].handlers.as_mut() {
+            if self.is_live(id)
+                && let Some(h) = self.nodes[n as usize].handlers.as_mut() {
                     h.on_scroll.get_or_insert(handler);
                 }
-            }
         }
     }
 

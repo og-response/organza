@@ -72,6 +72,9 @@ pub(crate) struct Layer {
     pub instances: Vec<Instance>,
     pub cmds: Vec<Cmd>,
     pub version: u64,
+    /// Counts encodes. A node holds instances in this layer only if it was
+    /// encoded in the latest one.
+    pub epoch: u32,
     pub needs_encode: bool,
     pub scroll: Point,
 }
@@ -102,6 +105,7 @@ pub(crate) struct Node {
     pub own_layer: u32,
     pub inst_start: u32,
     pub inst_len: u32,
+    pub inst_epoch: u32,
     pub handlers: Option<Box<Handlers>>,
     pub paint_queued: bool,
 }
@@ -142,7 +146,8 @@ pub struct Ui {
     pub(crate) pressed: u32,
     pub(crate) pointer: Option<Point>,
     pub(crate) wants_frame: bool,
-    pub(crate) stats: FrameStats,
+    pub(crate) work: FrameStats,
+    pub(crate) last_stats: FrameStats,
     pub(crate) scratch: Vec<Instance>,
     pub(crate) plan: Vec<crate::scene::DrawItem>,
     pub(crate) paint_dirty: Vec<u32>,
@@ -166,7 +171,8 @@ impl Ui {
             pressed: NONE,
             pointer: None,
             wants_frame: true,
-            stats: FrameStats::default(),
+            work: FrameStats::default(),
+            last_stats: FrameStats::default(),
             scratch: Vec::new(),
             plan: Vec::new(),
             paint_dirty: Vec::new(),
@@ -210,8 +216,10 @@ impl Ui {
         self.frame
     }
 
+    /// The work done for the last frame: everything since the `prepare`
+    /// before it, including layout run early by a virtual list.
     pub fn stats(&self) -> FrameStats {
-        self.stats
+        self.last_stats
     }
 
     pub fn node_count(&self) -> usize {
@@ -255,6 +263,7 @@ impl Ui {
             instances: Vec::new(),
             cmds: Vec::new(),
             version: 1,
+            epoch: 1,
             needs_encode: true,
             scroll: Point::default(),
         };
@@ -310,6 +319,7 @@ impl Ui {
             own_layer: NONE,
             inst_start: 0,
             inst_len: 0,
+            inst_epoch: 0,
             handlers,
             paint_queued: false,
         });
@@ -410,6 +420,13 @@ impl Ui {
         self.free.push(n);
     }
 
+    /// The node's border-box size from the last layout.
+    pub fn layout_size(&self, id: NodeId) -> Option<Size> {
+        let n = self.resolve(id)?;
+        let s = self.nodes[n as usize].layout.size;
+        Some(Size { w: s.width, h: s.height })
+    }
+
     pub fn children(&self, id: NodeId) -> Vec<NodeId> {
         self.resolve(id)
             .map(|n| self.nodes[n as usize].children.iter().map(|&c| self.id(c)).collect())
@@ -506,7 +523,7 @@ impl Ui {
         let old_width = t.run.as_ref().map(|r| r.width);
         let single_line = t.lines.len() <= 1 && !t.lines_width.is_nan();
         let run = self.shapes.shape(&mut *self.text, font, size, text, frame);
-        self.stats.shapes += 1;
+        self.work.shapes += 1;
         let same_size = single_line && old_width == Some(run.width);
         let t = self.nodes[n as usize].text.as_deref_mut().unwrap();
         t.text = text.into();

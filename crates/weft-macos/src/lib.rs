@@ -1,0 +1,291 @@
+//! Weft on macOS: one AppKit window with a CAMetalLayer, frames paced by a
+//! CADisplayLink that stops when nothing changes.
+#![cfg(target_os = "macos")]
+
+mod coretext;
+mod renderer;
+
+use std::cell::RefCell;
+use std::time::Instant;
+
+use objc2::rc::Retained;
+use objc2::runtime::ProtocolObject;
+use objc2::{DefinedClass, MainThreadOnly, define_class, msg_send, sel};
+use objc2_app_kit::{
+    NSApplication, NSApplicationActivationPolicy, NSBackingStoreType, NSEvent, NSView, NSWindow, NSWindowDelegate,
+    NSWindowStyleMask,
+};
+use objc2_core_foundation::CGSize;
+use objc2_foundation::{
+    MainThreadMarker, NSNotification, NSObjectProtocol, NSPoint, NSRect, NSRunLoop, NSRunLoopCommonModes, NSSize,
+    NSString,
+};
+use objc2_metal::MTLPixelFormat;
+use objc2_quartz_core::{CADisplayLink, CAFrameRateRange, CAMetalLayer};
+use weft::{Color, El, Event, Point, Size, Ui, div};
+
+pub use coretext::CoreText;
+pub use renderer::Renderer;
+
+pub struct WindowOptions {
+    pub title: String,
+    pub width: f64,
+    pub height: f64,
+    pub clear: Color,
+    /// Caps the frame rate below the display's, e.g. 60 on a 120 Hz display.
+    pub max_fps: Option<f32>,
+}
+
+impl Default for WindowOptions {
+    fn default() -> Self {
+        Self { title: "Weft".into(), width: 1280., height: 820., clear: Color::WHITE, max_fps: None }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct FrameInfo {
+    pub frame: u64,
+    pub time: Instant,
+}
+
+/// The application: state and callbacks around the [`Ui`].
+pub trait App: 'static {
+    /// Runs at the start of every display refresh while frames are wanted.
+    /// Call [`Ui::request_frame`] to keep ticking without a change.
+    fn frame(&mut self, _ui: &mut Ui, _info: &FrameInfo) {}
+    fn key(&mut self, _ui: &mut Ui, _key: &str) {}
+}
+
+struct State {
+    ui: Ui,
+    app: Box<dyn App>,
+    renderer: Renderer,
+    layer: Retained<CAMetalLayer>,
+    link: Option<Retained<CADisplayLink>>,
+    frames: u64,
+}
+
+#[derive(Default)]
+pub struct ViewIvars {
+    state: RefCell<Option<State>>,
+}
+
+define_class!(
+    #[unsafe(super(NSView))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "WeftView"]
+    #[ivars = ViewIvars]
+    struct WeftView;
+
+    impl WeftView {
+        #[unsafe(method(isFlipped))]
+        fn is_flipped(&self) -> bool {
+            true
+        }
+
+        #[unsafe(method(acceptsFirstResponder))]
+        fn accepts_first_responder(&self) -> bool {
+            true
+        }
+
+        #[unsafe(method(acceptsFirstMouse:))]
+        fn accepts_first_mouse(&self, _event: Option<&NSEvent>) -> bool {
+            true
+        }
+
+        #[unsafe(method(step:))]
+        fn step(&self, _link: &CADisplayLink) {
+            self.frame();
+        }
+
+        #[unsafe(method(mouseMoved:))]
+        fn mouse_moved(&self, event: &NSEvent) {
+            let pos = self.position(event);
+            self.dispatch(Event::MouseMove { pos });
+        }
+
+        #[unsafe(method(mouseDragged:))]
+        fn mouse_dragged(&self, event: &NSEvent) {
+            let pos = self.position(event);
+            self.dispatch(Event::MouseMove { pos });
+        }
+
+        #[unsafe(method(mouseDown:))]
+        fn mouse_down(&self, event: &NSEvent) {
+            let pos = self.position(event);
+            self.dispatch(Event::MouseDown { pos });
+        }
+
+        #[unsafe(method(mouseUp:))]
+        fn mouse_up(&self, event: &NSEvent) {
+            let pos = self.position(event);
+            self.dispatch(Event::MouseUp { pos });
+        }
+
+        #[unsafe(method(scrollWheel:))]
+        fn scroll_wheel(&self, event: &NSEvent) {
+            let pos = self.position(event);
+            let (dx, dy) = (event.scrollingDeltaX(), event.scrollingDeltaY());
+            let factor = if event.hasPreciseScrollingDeltas() { 1. } else { 20. };
+            self.dispatch(Event::Scroll { pos, delta: Point { x: -(dx * factor) as f32, y: -(dy * factor) as f32 } });
+        }
+
+        #[unsafe(method(keyDown:))]
+        fn key_down(&self, event: &NSEvent) {
+            let Some(chars) = event.charactersIgnoringModifiers() else { return };
+            let key = chars.to_string();
+            self.with_state(|st| st.app.key(&mut st.ui, &key));
+        }
+
+        #[unsafe(method(setFrameSize:))]
+        fn set_frame_size(&self, size: NSSize) {
+            let _: () = unsafe { msg_send![super(self), setFrameSize: size] };
+            self.resized();
+        }
+
+        #[unsafe(method(viewDidChangeBackingProperties))]
+        fn backing_changed(&self) {
+            self.resized();
+        }
+    }
+
+    unsafe impl NSObjectProtocol for WeftView {}
+
+    unsafe impl NSWindowDelegate for WeftView {
+        #[unsafe(method(windowWillClose:))]
+        fn window_will_close(&self, _notification: &NSNotification) {
+            std::process::exit(0);
+        }
+    }
+);
+
+impl WeftView {
+    fn new(mtm: MainThreadMarker, frame: NSRect) -> Retained<Self> {
+        let this = Self::alloc(mtm).set_ivars(ViewIvars::default());
+        unsafe { msg_send![super(this), initWithFrame: frame] }
+    }
+
+    fn position(&self, event: &NSEvent) -> Point {
+        let p = self.convertPoint_fromView(event.locationInWindow(), None);
+        Point { x: p.x as f32, y: p.y as f32 }
+    }
+
+    fn with_state(&self, f: impl FnOnce(&mut State)) {
+        let Ok(mut guard) = self.ivars().state.try_borrow_mut() else { return };
+        let Some(st) = guard.as_mut() else { return };
+        f(st);
+        if st.ui.wants_frame()
+            && let Some(link) = &st.link {
+                link.setPaused(false);
+            }
+    }
+
+    fn dispatch(&self, event: Event) {
+        self.with_state(|st| {
+            st.ui.dispatch(event);
+        });
+    }
+
+    fn scale(&self) -> f64 {
+        self.window().map_or(1., |w| w.backingScaleFactor())
+    }
+
+    fn resized(&self) {
+        let bounds = self.bounds();
+        let scale = self.scale();
+        self.with_state(|st| {
+            st.layer.setContentsScale(scale);
+            st.layer.setDrawableSize(CGSize {
+                width: (bounds.size.width * scale).round(),
+                height: (bounds.size.height * scale).round(),
+            });
+            st.ui.set_viewport(Size { w: bounds.size.width as f32, h: bounds.size.height as f32 }, scale as f32);
+        });
+    }
+
+    fn frame(&self) {
+        let Ok(mut guard) = self.ivars().state.try_borrow_mut() else { return };
+        let Some(st) = guard.as_mut() else { return };
+        st.frames += 1;
+        let info = FrameInfo { frame: st.frames, time: Instant::now() };
+        st.app.frame(&mut st.ui, &info);
+        if !st.ui.wants_frame() {
+            if let Some(link) = &st.link {
+                link.setPaused(true);
+            }
+            return;
+        }
+        st.ui.prepare();
+        st.renderer.draw(&st.ui, &st.layer);
+    }
+}
+
+/// Whether the system shows dark windows.
+pub fn dark_appearance() -> bool {
+    let Some(mtm) = MainThreadMarker::new() else { return false };
+    let app = NSApplication::sharedApplication(mtm);
+    let appearance = app.effectiveAppearance();
+    appearance.name().to_string().contains("Dark")
+}
+
+/// Opens the window and runs the application until it closes. `build`
+/// receives the empty root (full window size) and returns the application.
+pub fn run(options: WindowOptions, build: impl FnOnce(&mut Ui) -> Box<dyn App>) -> ! {
+    let mtm = MainThreadMarker::new().expect("run on the main thread");
+    let app = NSApplication::sharedApplication(mtm);
+    app.setActivationPolicy(NSApplicationActivationPolicy::Regular);
+    let rect = NSRect::new(NSPoint::new(0., 0.), NSSize::new(options.width, options.height));
+    let window = unsafe {
+        NSWindow::initWithContentRect_styleMask_backing_defer(
+            NSWindow::alloc(mtm),
+            rect,
+            NSWindowStyleMask::Titled
+                | NSWindowStyleMask::Closable
+                | NSWindowStyleMask::Miniaturizable
+                | NSWindowStyleMask::Resizable,
+            NSBackingStoreType::Buffered,
+            false,
+        )
+    };
+    unsafe { window.setReleasedWhenClosed(false) };
+    window.setTitle(&NSString::from_str(&options.title));
+    window.setAcceptsMouseMovedEvents(true);
+    let view = WeftView::new(mtm, rect);
+    window.setContentView(Some(&view));
+    window.setDelegate(Some(ProtocolObject::from_ref(&*view)));
+    window.center();
+    let scale = window.backingScaleFactor();
+
+    let mut renderer = Renderer::new();
+    let c = options.clear;
+    renderer.clear = [c.r as f64, c.g as f64, c.b as f64, c.a as f64];
+    let layer = CAMetalLayer::new();
+    layer.setDevice(Some(renderer.device()));
+    layer.setPixelFormat(MTLPixelFormat::BGRA8Unorm);
+    layer.setFramebufferOnly(true);
+    layer.setOpaque(true);
+    layer.setContentsScale(scale);
+    layer.setDrawableSize(CGSize { width: options.width * scale, height: options.height * scale });
+    view.setLayer(Some(&layer));
+    view.setWantsLayer(true);
+
+    let text = CoreText::new(renderer.atlas.clone());
+    let root: El = div().size_full();
+    let mut ui = Ui::new(Box::new(text), Size { w: options.width as f32, h: options.height as f32 }, scale as f32, root);
+    let application = build(&mut ui);
+    view.ivars().state.replace(Some(State { ui, app: application, renderer, layer, link: None, frames: 0 }));
+
+    let link = unsafe { view.displayLinkWithTarget_selector(&view, sel!(step:)) };
+    if let Some(fps) = options.max_fps {
+        link.setPreferredFrameRateRange(CAFrameRateRange { minimum: fps, maximum: fps, preferred: fps });
+    }
+    unsafe { link.addToRunLoop_forMode(&NSRunLoop::mainRunLoop(), NSRunLoopCommonModes) };
+    if let Some(st) = view.ivars().state.borrow_mut().as_mut() {
+        st.link = Some(link);
+    }
+
+    window.makeKeyAndOrderFront(None);
+    app.activate();
+    app.run();
+    std::process::exit(0)
+}

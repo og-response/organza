@@ -179,6 +179,9 @@ fn random_el(rng: &mut Rng, depth: u32) -> El {
     if depth > 0 && rng.below(8) == 0 {
         el = el.layer();
     }
+    if depth < 3 && rng.below(10) == 0 {
+        el = el.hidden();
+    }
     let kids = if depth == 0 { 0 } else { rng.below(5) };
     for _ in 0..kids {
         el = el.child(random_el(rng, depth - 1));
@@ -204,13 +207,14 @@ fn all_nodes(ui: &Ui) -> Vec<NodeId> {
 /// laying out and encoding everything from scratch gives.
 #[test]
 fn incremental_frames_match_a_full_rebuild() {
-    for seed in 1..=60u64 {
+    let seeds: u64 = std::env::var("WEFT_FUZZ_SEEDS").ok().and_then(|s| s.parse().ok()).unwrap_or(60);
+    for seed in 1..=seeds {
         let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15));
         let mut ui = ui(div().size_full().flex_col().child(random_el(&mut rng, 4)));
         for step in 0..40 {
             let nodes = all_nodes(&ui);
             let n = nodes[rng.below(nodes.len())];
-            let op = rng.below(9);
+            let op = rng.below(10);
             match op {
                 0 => ui.set_bg(n, rgb(rng.next() as u32 & 0xffffff)),
                 1 => ui.set_opacity(n, (rng.below(10) as f32) / 10.),
@@ -229,7 +233,11 @@ fn incremental_frames_match_a_full_rebuild() {
                     let p = point(rng.below(800) as f32, rng.below(600) as f32);
                     ui.dispatch(Event::MouseMove { pos: p });
                 }
-                _ => ui.set_style(n, |s| s.padding.left = taffy::LengthPercentage::length(rng.below(10) as f32)),
+                8 => ui.set_style(n, |s| s.padding.left = taffy::LengthPercentage::length(rng.below(10) as f32)),
+                _ if n != ui.root() => ui.set_style(n, |s| {
+                    s.display = if s.display == taffy::Display::None { taffy::Display::Block } else { taffy::Display::None };
+                }),
+                _ => {}
             }
             if rng.below(3) == 0 {
                 continue;
@@ -260,4 +268,99 @@ fn incremental_frames_match_a_full_rebuild() {
             assert_eq!(plan, ui.plan(), "seed {seed} step {step}: plan differs");
         }
     }
+}
+
+fn list_ui(count: usize, row: impl Fn(usize) -> f32 + 'static) -> (Ui, VirtualList) {
+    let c = Slot::default();
+    let mut ui = ui(div().size_full().child(div().h(100.).overflow_y_scroll().slot(&c)));
+    let mut list = VirtualList::new(&mut ui, c.get().unwrap(), count, 20.);
+    list.update(&mut ui, &mut |_, i| div().h(row(i)).bg(rgb(0x112233)));
+    ui.prepare();
+    (ui, list)
+}
+
+fn indices(list: &VirtualList) -> Vec<usize> {
+    list.items().map(|(i, _)| i).collect()
+}
+
+#[test]
+fn virtual_list_builds_only_what_is_in_view() {
+    let (mut ui, mut list) = list_ui(1000, |_| 20.);
+    assert_eq!(indices(&list), (0..5).collect::<Vec<_>>());
+    assert!(ui.node_count() < 12);
+    let c = list.container();
+    assert_eq!(ui.max_scroll(c), Some(1000. * 20. - 100.));
+    ui.scroll_to(c, 30.);
+    list.update(&mut ui, &mut |_, _| div().h(20.));
+    assert_eq!(indices(&list), (1..7).collect::<Vec<_>>());
+    let first = list.item(1).unwrap();
+    assert_eq!(ui.bounds(first).map(|r| r.y), Some(20. - 30.));
+    ui.scroll_to(c, 1e9);
+    list.update(&mut ui, &mut |_, _| div().h(20.));
+    assert_eq!(indices(&list), (995..1000).collect::<Vec<_>>());
+    assert_eq!(ui.max_scroll(c), Some(1000. * 20. - 100.));
+    ui.scroll_to(c, 0.);
+    list.update(&mut ui, &mut |_, _| div().h(20.));
+    assert_eq!(indices(&list), (0..5).collect::<Vec<_>>());
+}
+
+#[test]
+fn virtual_list_keeps_content_still_while_items_come_and_go() {
+    let (mut ui, mut list) = list_ui(500, |i| 10. + (i % 7) as f32 * 9.);
+    let c = list.container();
+    let build = &mut |_: &mut Ui, i: usize| div().h(10. + (i % 7) as f32 * 9.);
+    for step in 0..400 {
+        let before = ui.scroll_y(c).unwrap();
+        let anchor = list.items().map(|(i, n)| (i, ui.bounds(n).unwrap().y)).last().unwrap();
+        ui.scroll_to(c, before + 13.);
+        let moved = ui.scroll_y(c).unwrap() - before;
+        list.update(&mut ui, build);
+        ui.prepare();
+        if let Some(n) = list.item(anchor.0) {
+            assert_eq!(ui.bounds(n).unwrap().y, anchor.1 - moved, "step {step}");
+        }
+        let view = ui.bounds(c).unwrap();
+        let rects: Vec<Rect> = list.items().map(|(_, n)| ui.bounds(n).unwrap()).collect();
+        assert!(rects.first().unwrap().y <= view.y + 0.01, "step {step}: a gap above");
+        assert!(rects.last().unwrap().bottom() >= view.bottom() - 0.01 || list.items().last().unwrap().0 == 499);
+        for w in rects.windows(2) {
+            assert_eq!(w[0].bottom(), w[1].y, "step {step}: items overlap or leave a gap");
+        }
+    }
+}
+
+#[test]
+fn hidden_nodes_lay_out_and_draw_nothing_with_text_inside() {
+    let badge = Slot::default();
+    let mut ui = ui(div().size_full().child(div().w(40.).h(40.).bg(rgb(0x112233)).child(
+        div().bg(rgb(0xff0000)).hidden().slot(&badge).child("12"),
+    )));
+    let drawn = |ui: &Ui| instances(ui).iter().map(|(_, v)| v.len()).sum::<usize>();
+    assert_eq!(drawn(&ui), 1);
+    let badge = badge.get().unwrap();
+    ui.set_style(badge, |s| s.display = taffy::Display::Block);
+    ui.prepare();
+    assert_eq!(drawn(&ui), 1 + 1 + 2);
+    ui.set_style(badge, |s| s.display = taffy::Display::None);
+    ui.prepare();
+    assert_eq!(drawn(&ui), 1);
+}
+
+#[test]
+fn hovering_patches_and_never_encodes() {
+    let rows: Vec<El> = (0..20).map(|i| div().h(20.).hover_bg(rgb(0x334455)).child(format!("row {i}"))).collect();
+    let mut ui = ui(div().size_full().child(div().h(200.).overflow_y_scroll().children(rows)));
+    for y in 0..40 {
+        ui.dispatch(Event::MouseMove { pos: point(50., 5. + y as f32 * 4.) });
+        ui.prepare();
+        assert_eq!(ui.stats().layers_encoded, 0, "move {y}");
+    }
+    let c = ui.children(ui.root())[0];
+    for _ in 0..10 {
+        ui.dispatch(Event::Scroll { pos: point(50., 50.), delta: point(0., 13.) });
+        ui.prepare();
+        assert_eq!(ui.stats().layers_encoded, 0);
+        assert_eq!(ui.stats().layout_runs, 0);
+    }
+    assert!(ui.scroll_y(c).unwrap() > 0.);
 }

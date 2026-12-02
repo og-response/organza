@@ -1,0 +1,156 @@
+//! A virtual list: of `count` items, only those that meet the scrolled
+//! viewport exist as nodes. The items above them are replaced by a spacer as
+//! tall as they measured, so the content under the pointer does not move when
+//! they go; the items below them by a spacer of their measured or estimated
+//! height.
+
+use std::collections::VecDeque;
+
+use crate::{El, NodeId, Ui, div};
+
+pub struct VirtualList {
+    container: NodeId,
+    top: NodeId,
+    bottom: NodeId,
+    count: usize,
+    first: usize,
+    items: VecDeque<NodeId>,
+    /// Each item's height when it was last laid out; NaN when it never was.
+    heights: Vec<f32>,
+    estimate: f32,
+    overscan: f32,
+    /// The height of the items before `first`.
+    top_h: f32,
+}
+
+impl VirtualList {
+    /// Takes over the children of `container`, which scrolls in y.
+    /// `estimate` stands in for the height of an item never laid out.
+    pub fn new(ui: &mut Ui, container: NodeId, count: usize, estimate: f32) -> Self {
+        ui.clear_children(container);
+        let top = ui.append(container, div().h(0.)).expect("the container is live");
+        let bottom = ui.append(container, div().h(count as f32 * estimate)).expect("the container is live");
+        VirtualList {
+            container,
+            top,
+            bottom,
+            count,
+            first: 0,
+            items: VecDeque::new(),
+            heights: vec![f32::NAN; count],
+            estimate,
+            overscan: 0.,
+            top_h: 0.,
+        }
+    }
+
+    /// Builds this many pixels of items past each edge of the viewport.
+    pub fn with_overscan(mut self, px: f32) -> Self {
+        self.overscan = px;
+        self
+    }
+
+    pub fn container(&self) -> NodeId {
+        self.container
+    }
+
+    /// The items that exist, with their indices.
+    pub fn items(&self) -> impl Iterator<Item = (usize, NodeId)> + '_ {
+        self.items.iter().enumerate().map(|(i, &n)| (self.first + i, n))
+    }
+
+    pub fn item(&self, index: usize) -> Option<NodeId> {
+        index.checked_sub(self.first).and_then(|i| self.items.get(i)).copied()
+    }
+
+    fn height(&self, index: usize) -> f32 {
+        let h = self.heights[index];
+        if h.is_nan() { self.estimate } else { h }
+    }
+
+    /// Builds the items that came into view and removes those that left it.
+    /// Call after scrolling and before [`Ui::prepare`]. Returns whether any
+    /// item was built or removed.
+    pub fn update(&mut self, ui: &mut Ui, build: &mut dyn FnMut(&mut Ui, usize) -> El) -> bool {
+        let mut changed = false;
+        for _ in 0..32 {
+            ui.layout();
+            for (i, &n) in self.items.iter().enumerate() {
+                if let Some(size) = ui.layout_size(n) {
+                    self.heights[self.first + i] = size.h;
+                }
+            }
+            let Some(view) = ui.layout_size(self.container) else { return changed };
+            let scroll = ui.scroll_y(self.container).unwrap_or(0.);
+            let lo = (scroll - self.overscan).max(0.);
+            let hi = scroll + view.h + self.overscan;
+            if !self.step(ui, build, lo, hi) {
+                break;
+            }
+            changed = true;
+            self.sync_spacers(ui);
+        }
+        changed
+    }
+
+    fn step(&mut self, ui: &mut Ui, build: &mut dyn FnMut(&mut Ui, usize) -> El, lo: f32, hi: f32) -> bool {
+        let mut stepped = false;
+        if self.items.is_empty() {
+            while self.first < self.count && self.top_h + self.height(self.first) <= lo {
+                self.top_h += self.height(self.first);
+                self.first += 1;
+            }
+        }
+        while let Some(&front) = self.items.front() {
+            let h = self.heights[self.first];
+            if h.is_nan() || self.top_h + h > lo {
+                break;
+            }
+            ui.remove(front);
+            self.items.pop_front();
+            self.top_h += h;
+            self.first += 1;
+            stepped = true;
+        }
+        let mut y = self.top_h;
+        let mut keep = 0;
+        for i in 0..self.items.len() {
+            if i > 0 && y >= hi {
+                break;
+            }
+            y += self.height(self.first + i);
+            keep = i + 1;
+        }
+        while self.items.len() > keep {
+            let back = self.items.pop_back().unwrap();
+            ui.remove(back);
+            stepped = true;
+        }
+        let mut next = self.first + self.items.len();
+        while y < hi && next < self.count {
+            let el = build(ui, next);
+            let Some(n) = ui.insert(self.container, 1 + self.items.len(), el) else { break };
+            self.items.push_back(n);
+            y += self.height(next);
+            next += 1;
+            stepped = true;
+        }
+        while self.top_h > lo && self.first > 0 {
+            self.first -= 1;
+            self.top_h = (self.top_h - self.height(self.first)).max(0.);
+            let el = build(ui, self.first);
+            let Some(n) = ui.insert(self.container, 1, el) else { break };
+            self.items.push_front(n);
+            stepped = true;
+        }
+        stepped
+    }
+
+    fn sync_spacers(&mut self, ui: &mut Ui) {
+        let after = self.first + self.items.len();
+        let rest: f32 = (after..self.count).map(|i| self.height(i)).sum();
+        let top_h = self.top_h;
+        ui.set_style(self.top, |s| s.size.height = taffy::Dimension::length(top_h));
+        ui.set_style(self.bottom, |s| s.size.height = taffy::Dimension::length(rest));
+    }
+}

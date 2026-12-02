@@ -244,6 +244,10 @@ impl El {
         self.style.align_items = AlignItems::FLEX_END;
         self
     }
+    pub fn items_baseline(mut self) -> Self {
+        self.style.align_items = AlignItems::BASELINE;
+        self
+    }
     pub fn justify_center(mut self) -> Self {
         self.style.justify_content = AlignContent::CENTER;
         self

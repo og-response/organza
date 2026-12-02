@@ -37,6 +37,8 @@ pub struct ShapedGlyph {
     pub x: f32,
     /// Byte offset of the cluster in the source text.
     pub cluster: u32,
+    /// The face that has the glyph: the run's own, or a fallback.
+    pub font: FontId,
 }
 
 #[derive(Clone, Debug, PartialEq, Default)]
@@ -148,11 +150,10 @@ pub fn wrap_lines(run: &ShapedRun, text: &str, max_width: f32, out: &mut Vec<Lin
             end += 1;
         }
         let mut line_end = end;
-        if end < n {
-            if let Some(b) = last_break.filter(|&b| b > start) {
+        if end < n
+            && let Some(b) = last_break.filter(|&b| b > start) {
                 line_end = b;
             }
-        }
         let mut visible_end = line_end;
         while visible_end > start && is_space(visible_end - 1) {
             visible_end -= 1;
@@ -168,6 +169,7 @@ pub fn wrap_lines(run: &ShapedRun, text: &str, max_width: f32, out: &mut Vec<Lin
 }
 
 /// The widest unbreakable piece of `run`: its min-content width.
+#[allow(clippy::needless_range_loop)]
 pub fn min_content_width(run: &ShapedRun, text: &str) -> f32 {
     let bytes = text.as_bytes();
     let n = run.glyphs.len();
@@ -274,13 +276,13 @@ impl TextBackend for FakeText {
         FontId(spec.weight as u32)
     }
 
-    fn shape(&mut self, _font: FontId, size: f32, text: &str) -> ShapedRun {
+    fn shape(&mut self, font: FontId, size: f32, text: &str) -> ShapedRun {
         self.shaped += 1;
         let advance = size * 0.5;
         let glyphs = text
             .char_indices()
             .enumerate()
-            .map(|(i, (byte, ch))| ShapedGlyph { id: ch as u16, x: i as f32 * advance, cluster: byte as u32 })
+            .map(|(i, (byte, ch))| ShapedGlyph { id: ch as u16, x: i as f32 * advance, cluster: byte as u32, font })
             .collect::<Vec<_>>();
         let width = glyphs.len() as f32 * advance;
         ShapedRun { glyphs, width, metrics: FontMetrics { ascent: size * 0.8, descent: size * 0.2 } }

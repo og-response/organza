@@ -5,7 +5,7 @@ use crate::color::Color;
 use crate::geom::{Point, Rect};
 use crate::layout::{ensure_lines, ensure_run};
 use crate::text::{GlyphKey, SUBPIXEL_VARIANTS};
-use crate::tree::{LayerKind, NONE, Ui};
+use crate::tree::{LayerKind, NONE, Paint, Ui};
 
 pub const KIND_QUAD: u32 = 0;
 pub const KIND_GLYPH: u32 = 1;
@@ -50,7 +50,6 @@ impl Ui {
     /// calls. Call once per frame before drawing.
     pub fn prepare(&mut self) -> &[DrawItem] {
         self.frame += 1;
-        self.stats = Default::default();
         self.wants_frame = false;
         self.layout();
         let dirty = std::mem::take(&mut self.paint_dirty);
@@ -70,6 +69,7 @@ impl Ui {
         }
         self.build_plan();
         self.shapes.collect(self.frame, 120);
+        self.last_stats = std::mem::take(&mut self.work);
         &self.plan
     }
 
@@ -100,7 +100,8 @@ impl Ui {
     /// encoding its layer when their number changes.
     fn patch(&mut self, n: u32) {
         let l = self.nodes[n as usize].layer;
-        if self.layers[l as usize].needs_encode {
+        let layer = &self.layers[l as usize];
+        if layer.needs_encode || self.nodes[n as usize].inst_epoch != layer.epoch {
             return;
         }
         let origin = self.origin_in_layer(n);
@@ -116,7 +117,7 @@ impl Ui {
                 layer.instances[start..start + len].copy_from_slice(&scratch);
                 layer.version += 1;
             }
-            self.stats.patches += 1;
+            self.work.patches += 1;
         } else {
             self.layers[l as usize].needs_encode = true;
         }
@@ -161,19 +162,21 @@ impl Ui {
         out.clear();
         cmds.clear();
         let root = self.layers[l as usize].root;
+        self.layers[l as usize].epoch = self.layers[l as usize].epoch.wrapping_add(1);
+        let epoch = self.layers[l as usize].epoch;
         let mut seg = 0u32;
         if self.layers[l as usize].kind == LayerKind::Root {
-            self.encode_node(root, Point::default(), 1., true, &mut out, &mut cmds, &mut seg);
+            self.encode_node(root, Point::default(), 1., true, epoch, &mut out, &mut cmds, &mut seg);
         } else {
             for k in 0..self.nodes[root as usize].children.len() {
                 let c = self.nodes[root as usize].children[k];
                 let loc = self.nodes[c as usize].layout.location;
-                self.encode_node(c, Point { x: loc.x, y: loc.y }, 1., false, &mut out, &mut cmds, &mut seg);
+                self.encode_node(c, Point { x: loc.x, y: loc.y }, 1., false, epoch, &mut out, &mut cmds, &mut seg);
             }
         }
         flush(&mut cmds, &mut seg, out.len());
-        self.stats.layers_encoded += 1;
-        self.stats.instances_encoded += out.len() as u32;
+        self.work.layers_encoded += 1;
+        self.work.instances_encoded += out.len() as u32;
         let layer = &mut self.layers[l as usize];
         layer.instances = out;
         layer.cmds = cmds;
@@ -188,14 +191,12 @@ impl Ui {
         origin: Point,
         opacity: f32,
         is_layer_root: bool,
+        epoch: u32,
         out: &mut Vec<Instance>,
         cmds: &mut Vec<crate::scene::Cmd>,
         seg: &mut u32,
     ) {
         if self.nodes[n as usize].style.display == taffy::Display::None {
-            let node = &mut self.nodes[n as usize];
-            node.inst_start = out.len() as u32;
-            node.inst_len = 0;
             return;
         }
         let start = out.len() as u32;
@@ -203,6 +204,7 @@ impl Ui {
         let node = &mut self.nodes[n as usize];
         node.inst_start = start;
         node.inst_len = out.len() as u32 - start;
+        node.inst_epoch = epoch;
         let opacity = opacity * node.paint().opacity;
         if node.own_layer != NONE && !is_layer_root {
             let own = node.own_layer;
@@ -221,7 +223,7 @@ impl Ui {
         for k in 0..self.nodes[n as usize].children.len() {
             let c = self.nodes[n as usize].children[k];
             let loc = self.nodes[c as usize].layout.location;
-            self.encode_node(c, Point { x: origin.x + loc.x, y: origin.y + loc.y }, opacity, false, out, cmds, seg);
+            self.encode_node(c, Point { x: origin.x + loc.x, y: origin.y + loc.y }, opacity, false, epoch, out, cmds, seg);
         }
     }
 
@@ -253,11 +255,15 @@ impl Ui {
             }
             let b = node.layout.border;
             let uniform = b.top == b.right && b.top == b.bottom && b.top == b.left;
-            let border_visible = paint.border_color.is_visible() && (b.top > 0. || b.right > 0. || b.bottom > 0. || b.left > 0.);
+            // A node that changes paint on hover emits the same instances in
+            // either state, so that hovering is a patch and not an encode.
+            let hover = node.hover.as_deref();
+            let either = |f: fn(&Paint) -> bool| f(&node.paint) || hover.is_some_and(f);
+            let border_visible = either(|p| p.border_color.is_visible()) && (b.top > 0. || b.right > 0. || b.bottom > 0. || b.left > 0.);
             if uniform && border_visible {
                 out.push(quad(rect, data, paint.bg.opacity(alpha), paint.border_color.opacity(alpha), b.top));
             } else {
-                if paint.bg.is_visible() {
+                if either(|p| p.bg.is_visible()) {
                     out.push(quad(rect, data, paint.bg.opacity(alpha), Color::TRANSPARENT, 0.));
                 }
                 if border_visible {
@@ -288,7 +294,7 @@ impl Ui {
         let content_x = origin.x + pad.left + b.left;
         let content_y = origin.y + pad.top + b.top;
         let content_w = layout.size.width - pad.left - pad.right - b.left - b.right;
-        ensure_run(&mut t, &mut *self.text, &mut self.shapes, self.frame, &mut self.stats.shapes);
+        ensure_run(&mut t, &mut *self.text, &mut self.shapes, self.frame, &mut self.work.shapes);
         let wrap_width = if t.style.wrap { content_w } else { f32::INFINITY };
         ensure_lines(&mut t, wrap_width);
         let run = t.run.clone().expect("shaped");
@@ -305,7 +311,7 @@ impl Ui {
                 let x_dev = (content_x + g.x - line.x0) * s;
                 let ix = x_dev.floor();
                 let subpixel = (((x_dev - ix) * SUBPIXEL_VARIANTS) as u8).min(SUBPIXEL_VARIANTS as u8 - 1);
-                let key = GlyphKey { font: t.font, glyph: g.id, size_bits, subpixel };
+                let key = GlyphKey { font: g.font, glyph: g.id, size_bits, subpixel };
                 let Some(a) = self.text.glyph(key) else { continue };
                 out.push(Instance {
                     rect: [

@@ -39,6 +39,10 @@ impl Rect {
         self.y + self.h
     }
 
+    pub fn center(&self) -> Point {
+        Point { x: self.x + self.w * 0.5, y: self.y + self.h * 0.5 }
+    }
+
     pub fn contains(&self, p: Point) -> bool {
         p.x >= self.x && p.y >= self.y && p.x < self.right() && p.y < self.bottom()
     }
