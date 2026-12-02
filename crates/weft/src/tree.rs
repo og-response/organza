@@ -36,6 +36,25 @@ pub struct Shadow {
     pub spread: f32,
 }
 
+/// A ring drawn around the node's border box, outside it, as CSS `outline`
+/// with `outline-offset`. Nothing inside the box is covered: `gap` px of the
+/// box stay as they are between it and the ring.
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+pub struct Ring {
+    /// The colour of the ring.
+    pub color: Color,
+    /// The width of the ring, in logical pixels.
+    pub width: f32,
+    /// The space between the box and the ring, in logical pixels.
+    pub gap: f32,
+}
+
+impl Ring {
+    fn lerp(self, to: Ring, t: f32) -> Ring {
+        Ring { color: self.color.lerp(to.color, t), width: mix(self.width, to.width, t), gap: mix(self.gap, to.gap, t) }
+    }
+}
+
 /// A linear gradient over the node's box. `angle` is in degrees and follows
 /// CSS: 0 points to the top, 90 to the right.
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
@@ -80,12 +99,12 @@ impl Transform {
     }
 
     /// Undoes [`Self::apply`]: the point whose drawn place is `p`. None when
-    /// the scale is zero or not finite, since no point then lands on `p`.
+    /// the scale is not a positive finite number, since no point then lands on `p`.
     pub(crate) fn inverse(self, centre: Point, p: Point) -> Option<Point> {
         if self.is_identity() {
             return Some(p);
         }
-        if self.scale == 0. || !self.scale.is_finite() {
+        if !(self.scale > 0. && self.scale.is_finite()) {
             return None;
         }
         Some(Point {
@@ -119,6 +138,8 @@ pub struct Paint {
     pub radius: Corners,
     /// The shadow, if any.
     pub shadow: Option<Shadow>,
+    /// The focus ring, if any.
+    pub ring: Option<Ring>,
     /// The gradient fill, if any. It replaces the background.
     pub gradient: Option<Gradient>,
     /// The image drawn over the background.
@@ -136,6 +157,7 @@ impl Default for Paint {
             border_color: Color::TRANSPARENT,
             radius: Corners::default(),
             shadow: None,
+            ring: None,
             gradient: None,
             image: None,
             opacity: 1.,
@@ -185,12 +207,26 @@ impl Paint {
                 Some(Gradient { angle: mix(a.angle, b.angle, t), from: a.from.lerp(b.from, t), to: a.to.lerp(b.to, t) })
             }
         };
+        let ring = match (self.ring, to.ring) {
+            (None, None) => None,
+            (a, b) => {
+                let clear = |r: Ring| Ring { color: Color::TRANSPARENT, ..r };
+                let (a, b) = match (a, b) {
+                    (Some(a), Some(b)) => (a, b),
+                    (Some(a), None) => (a, clear(a)),
+                    (None, Some(b)) => (clear(b), b),
+                    (None, None) => unreachable!(),
+                };
+                Some(a.lerp(b, t))
+            }
+        };
         let r = (self.radius, to.radius);
         Paint {
             bg: self.bg.lerp(to.bg, t),
             border_color: self.border_color.lerp(to.border_color, t),
             radius: Corners { tl: mix(r.0.tl, r.1.tl, t), tr: mix(r.0.tr, r.1.tr, t), br: mix(r.0.br, r.1.br, t), bl: mix(r.0.bl, r.1.bl, t) },
             shadow,
+            ring,
             gradient,
             image: to.image,
             opacity: mix(self.opacity, to.opacity, t),
@@ -340,6 +376,13 @@ impl Node {
     /// The layer the node is drawn in: its own layer if it has one, else the layer it is in.
     pub fn draw_layer(&self) -> u32 {
         if self.own_layer != NONE { self.own_layer } else { self.layer }
+    }
+
+    /// The padding box: the border box inside its border, when the node's
+    /// top-left corner is at `origin`.
+    pub fn padding_box(&self, origin: Point) -> Rect {
+        let (size, b) = (self.layout.size, self.layout.border);
+        Rect::new(origin.x + b.left, origin.y + b.top, size.width - b.left - b.right, size.height - b.top - b.bottom)
     }
 
     /// Whether the node cuts its children to its padding box.
@@ -1106,15 +1149,20 @@ impl Ui {
     }
 
     /// Changes the layout style: the node and its ancestors are laid out again.
+    /// A focused node that becomes hidden loses the focus.
     pub fn set_style(&mut self, id: NodeId, f: impl FnOnce(&mut taffy::Style)) {
         let Some(n) = self.resolve(id) else { return };
         let node = &mut self.nodes[n as usize];
         let before = node.style.clone();
         f(&mut node.style);
+        let display_changed = node.style.display != before.display;
         if node.style != before {
             let layer = node.layer;
             self.mark_layout(n);
             self.mark_encode(layer);
+        }
+        if display_changed && self.focused != NONE && !self.is_shown(self.focused) {
+            self.blur();
         }
     }
 

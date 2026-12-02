@@ -93,7 +93,7 @@ pub use overlay::Overlay;
 pub use path::{Path, Segment};
 pub use raster::FillRule;
 pub use scroll_metrics::ScrollMetrics;
-pub use tree::{FrameStats, Gradient, LayerKind, NodeId, Paint, Shadow, Transform, Ui};
+pub use tree::{FrameStats, Gradient, LayerKind, NodeId, Paint, Ring, Shadow, Transform, Ui};
 
 pub use taffy;
 

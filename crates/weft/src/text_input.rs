@@ -15,7 +15,7 @@ use crate::edit::{self, Clipboard, EditCommand, Motion, TextEdit};
 use crate::el::{El, Handler, text};
 use crate::geom::{Point, Rect, Size};
 use crate::layout::{ensure_lines, ensure_run};
-use crate::scene::{Instance, quad};
+use crate::scene::{Instance, intersect, quad};
 use crate::text::{LineSpan, ShapedRun};
 use crate::tree::{NONE, NodeId, TextNode, Ui};
 
@@ -302,8 +302,9 @@ impl Ui {
         }
     }
 
-    /// The caret rectangle of the focused input `id`, in window coordinates,
-    /// for the IME's candidate window. `None` unless `id` is the focused input.
+    /// The caret rectangle of the focused input `id`, where the caret is drawn in
+    /// window coordinates, with the base transforms applied. For the IME's
+    /// candidate window. `None` unless `id` is the focused input.
     pub fn caret_rect(&self, id: NodeId) -> Option<Rect> {
         let host = self.resolve(id)?;
         if self.focused != host {
@@ -315,7 +316,8 @@ impl Ui {
         let scroll = self.input_of(host).scroll;
         let (line, x) = map.caret_at(self.input_of(host).edit.head);
         let top = bounds.y + line as f32 * map.line_height - scroll.y;
-        Some(self.caret_box(bounds.x - scroll.x + self.caret_x(host, x), top, map.line_height))
+        let caret = self.caret_box(bounds.x - scroll.x + self.caret_x(host, x), top, map.line_height);
+        self.map_drawn(field, caret)
     }
 
     /// Counts a press: 1 for a single press, 2 for a double and 3 for a triple
@@ -711,7 +713,3 @@ fn follow(scroll: f32, start: f32, end: f32, size: f32) -> f32 {
     }
 }
 
-/// The overlap of two clip rectangles, as `[x0, y0, x1, y1]`.
-fn intersect(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
-    [a[0].max(b[0]), a[1].max(b[1]), a[2].min(b[2]), a[3].min(b[3])]
-}
