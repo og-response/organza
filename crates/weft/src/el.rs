@@ -127,6 +127,7 @@ pub struct El {
     pub(crate) on_hover: Option<HoverHandler>,
     pub(crate) cursor: Option<Cursor>,
     pub(crate) focusable: bool,
+    pub(crate) ignores_pointer: bool,
     pub(crate) focus: Option<Refine>,
     pub(crate) slot: Option<Slot>,
     pub(crate) painter: Option<crate::canvas::Painter>,
@@ -153,6 +154,7 @@ pub fn div() -> El {
         on_hover: None,
         cursor: None,
         focusable: false,
+        ignores_pointer: false,
         focus: None,
         slot: None,
         painter: None,
@@ -675,6 +677,12 @@ impl El {
     /// Lets the node take the focus, by a press or with Tab. Text inputs always can.
     pub fn focusable(mut self) -> Self {
         self.focusable = true;
+        self
+    }
+    /// Makes the node and its subtree invisible to the pointer. Hover, presses,
+    /// clicks, drags and the wheel reach what lies below them.
+    pub fn ignore_pointer(mut self) -> Self {
+        self.ignores_pointer = true;
         self
     }
     /// The background shown while the node has the focus from the keyboard,

@@ -62,9 +62,11 @@ impl Ui {
         }
     }
 
+    /// The topmost node under `p` in the subtree of `n`. A hidden node, or one
+    /// that ignores the pointer, is never hit, and neither is anything under it.
     pub(crate) fn hit(&self, n: u32, origin: Point, clip: Rect, p: Point) -> Option<u32> {
         let node = &self.nodes[n as usize];
-        if node.style.display == taffy::Display::None {
+        if node.style.display == taffy::Display::None || node.ignores_pointer {
             return None;
         }
         let size = node.layout.size;

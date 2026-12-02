@@ -222,6 +222,9 @@ fn random_el(rng: &mut Rng, depth: u32) -> El {
     if depth < 3 && rng.below(10) == 0 {
         el = el.hidden();
     }
+    if rng.below(6) == 0 {
+        el = el.ignore_pointer();
+    }
     if depth > 0 && rng.below(7) == 0 {
         let mut input = text_input(["", "ab", "gamma delta"][rng.below(3)]).w(20. + rng.below(120) as f32);
         if rng.below(2) == 0 {
