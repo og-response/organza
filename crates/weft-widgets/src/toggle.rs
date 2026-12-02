@@ -5,6 +5,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use weft::taffy::prelude::LengthPercentageAuto;
+use weft::taffy::style::AlignSelf;
 use weft::taffy::style::Display;
 use weft::{Canvas, Color, Cursor, El, NodeId, Slot, Ui, canvas, div, point, text};
 
@@ -13,6 +14,8 @@ use crate::outline::{WIDTH, outlined};
 
 /// The check mark's stroke width, in logical pixels.
 const STROKE: f32 = 2.;
+/// The gap between the focus ring and the box, and the label.
+const RING_GAP: f32 = 2.;
 /// The side of a switch's knob.
 const KNOB: f32 = 18.;
 /// The gap between a switch's knob and the edge of its pill, on every side.
@@ -26,8 +29,8 @@ const EASE: Duration = Duration::from_millis(120);
 impl Theme {
     /// A checkbox with `label`, checked when `on`. A press on the box or the
     /// label, Enter or Space flips it, shows the new state and calls `on_change`
-    /// once with it. Its keyboard focus is a 2 px outline inside its box, and
-    /// its box keeps its size when the row is narrow.
+    /// once with it. Its keyboard focus is a 2 px outline, 2 px from the box and
+    /// the label. Its box keeps its size when the row is narrow.
     pub fn checkbox(&self, label: &str, on: bool, on_change: impl FnMut(&mut Ui, bool) + 'static) -> El {
         let state = Rc::new(Cell::new(on));
         let (boxed, mark) = (Slot::default(), Slot::default());
@@ -55,10 +58,12 @@ impl Theme {
             .items_center()
             .gap(8.)
             .rounded(self.radius)
+            .px(RING_GAP)
+            .style(|s| s.align_self = Some(AlignSelf::FLEX_START))
             .child(box_el)
             .child(text(label).text_size(self.text_size).text_color(self.text))
             .on_click(toggled(state, show, on_change));
-        outlined(row, self.focus).style(|s| s.margin.left = LengthPercentageAuto::length(-WIDTH))
+        outlined(row, self.focus).style(|s| s.margin.left = LengthPercentageAuto::length(-(WIDTH + RING_GAP)))
     }
 
     /// A switch: a pill with a knob, at the left when `on` is false and at the
@@ -260,6 +265,21 @@ mod tests {
     }
 
     #[test]
+    fn the_focus_ring_keeps_2_px_free_to_the_box_and_to_the_label_and_moves_nothing() {
+        let theme = Theme::light();
+        let mut ui = ui_with(weft::div().w(120.).flex_col().child(theme.checkbox("Notify", false, |_, _| {})));
+        let row = child(&ui, widget(&ui), 0);
+        let (boxed, label) = (child(&ui, row, 0), child(&ui, row, 1));
+        let before = (ui.bounds(boxed), ui.bounds(label), ui.layout_size(row));
+        tab(&mut ui);
+        assert_eq!((ui.bounds(boxed), ui.bounds(label), ui.layout_size(row)), before, "the box, the label and the row do not move");
+        let ring = ui.bounds(row).expect("laid out");
+        let (b, l) = (ui.bounds(boxed).expect("laid out"), ui.bounds(label).expect("laid out"));
+        assert!((b.x - (ring.x + 2.) - 2.).abs() < 0.01, "2 px free on the left: {ring:?} {b:?}");
+        assert!(((ring.x + ring.w - 2.) - (l.x + l.w) - 2.).abs() < 0.01, "2 px free on the right: {ring:?} {l:?}");
+    }
+
+    #[test]
     fn the_box_lines_up_with_the_left_edge_of_its_column_and_the_outline_reaches_2_px_past_it() {
         let theme = Theme::light();
         let mut ui = ui_with(weft::div().w(120.).flex_col().child(theme.checkbox("Notify", false, |_, _| {})));
@@ -267,7 +287,7 @@ mod tests {
         let row = child(&ui, column, 0);
         assert_eq!(ui.bounds(child(&ui, row, 0)).map(|b| b.x), ui.bounds(column).map(|b| b.x));
         tab(&mut ui);
-        assert_eq!(ui.bounds(row).map(|b| b.x), ui.bounds(column).map(|b| b.x - 2.));
+        assert_eq!(ui.bounds(row).map(|b| b.x), ui.bounds(column).map(|b| b.x - 4.));
     }
 
     #[test]

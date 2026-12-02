@@ -9,7 +9,7 @@ use weft::{Cursor, DragEvent, DragPhase, El, Slot, Ui, div};
 
 use crate::Theme;
 use crate::callback::Callback;
-use crate::outline::{inside, outlined};
+use crate::outline::outlined;
 
 /// The knob's side, and so the inset the track keeps at each end.
 const KNOB: f32 = 18.;
@@ -55,7 +55,8 @@ impl Theme {
     /// arrow keys move it by 0.05 and Home and End go to the ends. `on_change`
     /// is called only when the value changes; a change made inside it is shown
     /// but does not call it again. A key sent from inside `on_change` while the
-    /// slider handles a key is not used. Its keyboard focus is a 2 px outline.
+    /// slider handles a key is not used. Its keyboard focus is a 2 px rounded
+    /// outline, drawn over the rail and the knob.
     pub fn slider(&self, value: f32, on_change: impl FnMut(&mut Ui, f32) + 'static) -> El {
         let value = clamp_unit(value);
         let shared = Rc::new(Shared {
@@ -64,7 +65,7 @@ impl Theme {
             knob: Slot::default(),
             on_change: Callback::new(on_change),
         });
-        let rail = div().absolute().left(inside(0.)).right(inside(0.)).top(inside(8.)).h(4.).rounded(2.).bg(self.border);
+        let rail = div().absolute().left(0.).right(0.).top(8.).h(4.).rounded(2.).bg(self.border);
         let fill = div()
             .slot(&shared.fill)
             .absolute()
@@ -86,15 +87,16 @@ impl Theme {
             .border_color(self.accent)
             .style(|s| s.margin.left = LengthPercentageAuto::length(-KNOB / 2.))
             .style(|s| s.inset.left = LengthPercentageAuto::percent(value));
-        let track = div().absolute().left(inside(KNOB / 2.)).right(inside(KNOB / 2.)).top(inside(0.)).bottom(inside(0.)).child(fill).child(knob);
+        let track = div().absolute().left(KNOB / 2.).right(KNOB / 2.).top(0.).bottom(0.).child(fill).child(knob);
+        let ring = outlined(div().focusable().absolute().left(0.).right(0.).top(0.).bottom(0.).rounded(self.radius), self.focus);
         let (drag, keys) = (shared.clone(), shared);
-        let slider = div()
+        div()
             .w(WIDTH)
             .h(HEIGHT)
-            .focusable()
             .cursor(Cursor::Pointer)
             .child(rail)
             .child(track)
+            .child(ring)
             .on_drag(move |ui, id, e: DragEvent| {
                 if e.phase != DragPhase::End {
                     let width = ui.layout_size(id).map_or(WIDTH, |s| s.w);
@@ -112,8 +114,7 @@ impl Theme {
                 };
                 keys.set(ui, next);
                 true
-            });
-        outlined(slider, self.focus)
+            })
     }
 }
 
@@ -221,17 +222,48 @@ mod tests {
     }
 
     #[test]
-    fn a_focused_slider_shows_a_2_px_outline_inside_its_box_and_keeps_its_knob_in_place() {
+    fn a_focused_slider_shows_a_2_px_rounded_ring_drawn_over_its_rail_and_knob() {
         let theme = Theme::light();
         let mut ui = ui_with(theme.slider(0.4, |_, _| {}));
         let slider = widget(&ui);
-        let before = centre(&ui, child(&ui, child(&ui, slider, 1), 1));
+        let knob = child(&ui, child(&ui, slider, 1), 1);
+        let before = centre(&ui, knob);
         tab(&mut ui);
-        assert!(border_is(&ui, slider, theme.focus));
-        assert!(!ring_is(&ui, slider, theme.focus), "no 2 px fill around the slider");
+        let ring = *ui.children(slider).last().expect("the ring is the last child");
+        assert_eq!(ui.focused(), Some(ring));
+        assert!(border_is(&ui, ring, theme.focus));
+        assert_eq!(corner_radius(&ui, ring, theme.focus), Some(theme.radius));
         assert!(!filled_with(&ui, slider, theme.focus));
         assert_eq!(ui.layout_size(slider).map(|s| (s.w, s.h)), Some((160., 20.)));
-        assert_eq!(centre(&ui, child(&ui, child(&ui, slider, 1), 1)), before, "the knob does not move");
+        assert_eq!(centre(&ui, knob), before, "the knob does not move");
+    }
+
+    /// The corner radius of the drawn box at `id` with the border colour `color`.
+    fn corner_radius(ui: &Ui, id: weft::NodeId, color: weft::Color) -> Option<f32> {
+        let b = ui.bounds(id)?;
+        let rect = [b.x, b.y, b.w, b.h];
+        (0..ui.layer_slots() as u32)
+            .filter(|&l| ui.layer_live(l))
+            .flat_map(|l| ui.layer_instances(l).0.iter())
+            .find(|i| i.rect == rect && i.border_color == color.pack_premul())
+            .map(|i| i.data[0])
+    }
+
+    #[test]
+    fn a_drag_under_a_scale_of_2_moves_the_knob_with_the_pointer() {
+        let log = Log::default();
+        let root = weft::div().absolute().left(150.).top(100.).scale(2.).child(Theme::light().slider(0., logging(&log)));
+        let mut ui = ui_with(root);
+        let wrapper = widget(&ui);
+        let slider = child(&ui, wrapper, 0);
+        let knob = child(&ui, child(&ui, slider, 1), 1);
+        let at = drawn_centre_at_2(&ui, wrapper, knob);
+        press(&mut ui, at);
+        ui.dispatch(weft::Event::MouseMove { pos: point(at.x + 40., at.y) });
+        ui.prepare();
+        let v = *log.borrow().last().expect("the drag changed the value");
+        assert!((v - 20. / 142.).abs() < 0.001, "20 px of local travel over 142 px: {v}");
+        release(&mut ui, point(at.x + 40., at.y));
     }
 
     #[test]

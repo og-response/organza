@@ -23,7 +23,9 @@ impl Theme {
     /// length is the view squared over the content (at least 24 px, at most
     /// the track), and it can be dragged. A press on the thumb drags from
     /// there; a press elsewhere on the track first moves the thumb's middle to
-    /// the pointer. The app sets the size of the returned element.
+    /// the pointer. The app sets the size of the returned element. A scroll area
+    /// cuts what is drawn outside its box, so give its content 4 px of padding
+    /// to show the focus rings at its edge.
     pub fn scroll_area(&self, content: El) -> El {
         let (view, thumb) = (Slot::default(), Slot::default());
         let drag: Rc<Cell<Option<(f32, f32)>>> = Rc::new(Cell::new(None));
@@ -76,7 +78,8 @@ fn place_thumb(ui: &mut Ui, thumb: Option<NodeId>, m: ScrollMetrics) {
 /// Drags the content along the track. A press on the thumb keeps the point of
 /// the thumb that was pressed under the pointer. A press elsewhere on the track
 /// first moves the thumb's middle to the pointer, as far as it can go, and
-/// drags from there. `drag` holds the pointer's y and the offset at the start.
+/// drags from there. `drag` holds the pointer's y in the track and the offset
+/// at the start. Both are in the track's own box, so a scale does not skew them.
 fn drag_track(ui: &mut Ui, view: &Slot, thumb: &Slot, drag: &Cell<Option<(f32, f32)>>, e: DragEvent) {
     match e.phase {
         DragPhase::Start => {
@@ -93,14 +96,14 @@ fn drag_track(ui: &mut Ui, view: &Slot, thumb: &Slot, drag: &Cell<Option<(f32, f
                 ui.scroll_to(v, at * (m.content - m.view) / travel);
             }
             let offset = ui.scroll_metrics(v).map_or(0., |m| m.offset);
-            drag.set(Some((e.pos.y, offset)));
+            drag.set(Some((e.local.y, offset)));
         }
         DragPhase::Move => {
             let (Some((from, offset)), Some(v)) = (drag.get(), view.get()) else { return };
             let Some(m) = ui.scroll_metrics(v) else { return };
             let travel = (m.view - thumb_len(m)).max(0.);
             if travel > 0. {
-                ui.scroll_to(v, offset + (e.pos.y - from) * (m.content - m.view) / travel);
+                ui.scroll_to(v, offset + (e.local.y - from) * (m.content - m.view) / travel);
             }
         }
         DragPhase::End => drag.set(None),
@@ -200,6 +203,22 @@ mod tests {
         let offset = ui.scroll_metrics(viewport).unwrap().offset;
         assert!((offset - 300.).abs() < 0.01, "the thumb is at the bottom: {offset}");
         release(&mut ui, point(x, 99.));
+    }
+
+    #[test]
+    fn a_drag_under_a_scale_of_2_moves_the_thumb_with_the_pointer() {
+        let root = div().absolute().left(150.).top(100.).w(100.).scale(2.).child(Theme::light().scroll_area(div().w(50.).h(400.)).h(100.));
+        let mut ui = ui_with(root);
+        let wrapper = widget(&ui);
+        let scroll = child(&ui, wrapper, 0);
+        let (viewport, thumb) = (child(&ui, scroll, 0), child(&ui, child(&ui, scroll, 1), 0));
+        let at = drawn_centre_at_2(&ui, wrapper, thumb);
+        press(&mut ui, at);
+        ui.dispatch(weft::Event::MouseMove { pos: point(at.x, at.y + 40.) });
+        ui.prepare();
+        let offset = ui.scroll_metrics(viewport).unwrap().offset;
+        assert!((offset - 80.).abs() < 0.01, "20 px of thumb is 80 px of content, drawn as 40 px: {offset}");
+        release(&mut ui, point(at.x, at.y + 40.));
     }
 
     #[test]

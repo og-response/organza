@@ -14,6 +14,7 @@ impl Theme {
     /// Returns the backdrop, which `Ui::close_overlay` closes from code.
     pub fn open_dialog(&self, ui: &mut Ui, content: El) -> NodeId {
         let panel = div()
+            .flex_col()
             .min_w_0()
             .max_w(480.)
             .style(|s| s.max_size.height = LengthPercentageAuto::percent(1.))
@@ -21,9 +22,8 @@ impl Theme {
             .rounded(12.)
             .bg(self.surface)
             .shadow(Color::BLACK.opacity(0.3), point(0., 8.), 24., 0.)
-            .overflow_y_scroll()
             .on_click(|_, _| {})
-            .child(content);
+            .child(self.scroll_area(content).min_h_0());
         let backdrop = div()
             .size_full()
             .flex()
@@ -123,17 +123,32 @@ mod tests {
         assert!(keeps_margin(panel_of(&ui, backdrop), 160., 120.), "{:?}", panel_of(&ui, backdrop));
     }
 
+    /// The first node under `id` that scrolls its content.
+    fn scroller(ui: &Ui, id: weft::NodeId) -> Option<weft::NodeId> {
+        if ui.scroll_metrics(id).is_some_and(|m| m.content > m.view) {
+            return Some(id);
+        }
+        ui.children(id).into_iter().find_map(|c| scroller(ui, c))
+    }
+
+    /// The content of the dialog `backdrop`: the child of its scroll area.
+    fn dialog_content(ui: &Ui, backdrop: weft::NodeId) -> weft::NodeId {
+        let scroll_area = child(ui, child(ui, backdrop, 0), 0);
+        child(ui, child(ui, scroll_area, 0), 0)
+    }
+
     #[test]
-    fn content_taller_than_the_panel_scrolls_with_the_wheel_inside_the_panel() {
+    fn content_taller_than_the_panel_scrolls_with_the_wheel_and_shows_a_thumb() {
         let mut ui = page();
         let backdrop = Theme::light().open_dialog(&mut ui, weft::div().w(200.).h(800.));
         ui.prepare();
-        let panel = child(&ui, backdrop, 0);
-        assert!(ui.max_scroll(panel).is_some_and(|m| m > 0.), "the panel scrolls");
-        let p = centre(&ui, panel);
+        let viewport = scroller(&ui, backdrop).expect("the content scrolls");
+        let track = child(&ui, ui.parent(viewport).expect("in the scroll area"), 1);
+        assert_eq!(ui.style(child(&ui, track, 0)).map(|s| s.display), Some(weft::taffy::style::Display::Block), "the thumb shows");
+        let p = centre(&ui, viewport);
         ui.dispatch(weft::Event::Scroll { pos: p, delta: point(0., 50.) });
         ui.prepare();
-        assert_eq!(ui.scroll_y(panel), Some(50.));
+        assert_eq!(ui.scroll_y(viewport), Some(50.));
     }
 
     #[test]
@@ -143,8 +158,7 @@ mod tests {
         let rows: Vec<weft::El> = (0..30).map(|i| theme.button(&format!("Row {i}")).h(40.)).collect();
         let backdrop = theme.open_dialog(&mut ui, weft::div().flex_col().gap(8.).children(rows));
         ui.prepare();
-        let panel = child(&ui, backdrop, 0);
-        let content = child(&ui, panel, 0);
+        let content = dialog_content(&ui, backdrop);
         let last = *ui.children(content).last().expect("rows");
         for _ in 0..29 {
             tab(&mut ui);
@@ -161,7 +175,7 @@ mod tests {
         let content = weft::div().flex_col().child(weft::text("Delete?")).child(theme.button("Cancel")).child(theme.button("OK"));
         let backdrop = theme.open_dialog(&mut ui, content);
         ui.prepare();
-        let cancel = ui.children(child(&ui, child(&ui, backdrop, 0), 0))[1];
+        let cancel = ui.children(dialog_content(&ui, backdrop))[1];
         assert_eq!(ui.focused(), Some(cancel));
         assert!(!border_is(&ui, cancel, theme.focus), "no focus look from code");
     }
