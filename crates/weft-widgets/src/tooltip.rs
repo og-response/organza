@@ -22,9 +22,12 @@ struct Bubble {
 }
 
 impl Bubble {
+    /// The box. It ignores the pointer, so a box under the pointer does not
+    /// hide its element.
     fn el(&self) -> El {
         div()
             .absolute()
+            .ignore_pointer()
             .px(8.)
             .py(4.)
             .rounded(self.radius)
@@ -85,6 +88,9 @@ fn hide(ui: &mut Ui, open: &Cell<Option<NodeId>>) {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
+    use std::rc::Rc;
+
     use weft::{Ui, div, point};
 
     use crate::Theme;
@@ -142,5 +148,41 @@ mod tests {
         assert!(ui.hit_test(point(300., 200.)).is_some(), "the page under a tooltip still gets presses");
         ui.remove(widget(&ui));
         assert!(ui.overlays().is_empty());
+    }
+
+    /// Moves the box so that it covers the point (50, 15) of the element.
+    fn put_box_over_the_element(ui: &mut Ui) {
+        let b = tip(ui);
+        ui.set_style(b, |s| {
+            s.inset.left = weft::taffy::prelude::LengthPercentageAuto::length(20.);
+            s.inset.top = weft::taffy::prelude::LengthPercentageAuto::length(5.);
+        });
+        ui.prepare();
+        let at = ui.bounds(b).unwrap();
+        assert!(at.x <= 50. && 50. <= at.right() && at.y <= 15. && 15. <= at.bottom(), "the box covers the point: {at:?}");
+    }
+
+    #[test]
+    fn a_box_under_the_pointer_stays_open_and_the_element_stays_hovered() {
+        let mut ui = ui_with(element(&Theme::light()));
+        move_to(&mut ui, point(50., 15.));
+        put_box_over_the_element(&mut ui);
+        move_to(&mut ui, point(51., 16.));
+        move_to(&mut ui, point(52., 17.));
+        assert_eq!(ui.overlays().len(), 1, "the box under the pointer does not close");
+        move_to(&mut ui, point(200., 200.));
+        assert!(ui.overlays().is_empty());
+    }
+
+    #[test]
+    fn a_press_under_the_box_reaches_the_element() {
+        let clicks = Rc::new(Cell::new(0));
+        let c = clicks.clone();
+        let el = Theme::light().tooltip(div().w(100.).h(30.).on_click(move |_, _| c.set(c.get() + 1)), "Copy");
+        let mut ui = ui_with(el);
+        move_to(&mut ui, point(50., 15.));
+        put_box_over_the_element(&mut ui);
+        click(&mut ui, point(51., 16.));
+        assert_eq!(clicks.get(), 1);
     }
 }
