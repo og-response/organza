@@ -40,17 +40,19 @@ acceptance check and a look at the running app. Speed claims are measured.
 - Ready-made widgets: button, primary button, text field, checkbox, switch,
   slider, select, dialog, tooltip, scroll area (its thumb is the scrollbar)
 - README, licence, a guide (`docs/GUIDE.md`) and a to-do example
+- Accessibility on macOS: VoiceOver reads the page and presses, adjusts and
+  edits its controls; the core's access tree and `Ui::access_at`
 
 ## Next: 0.1
 
 1. Less memory for layers that do not change.
-2. Final benchmarks, hand checks, and what the new-user trial and the code
-   review found.
+2. Final benchmarks, hand checks (with VoiceOver too), and what the new-user
+   trial and the code review found.
 3. Publishing.
 
 ## After 0.1
 
-1. Accessibility: VoiceOver.
+1. Selecting text with VoiceOver.
 2. Gradient text and text shadow.
 3. Backdrop blur (frosted glass).
 4. Damage-rect drawing: the GPU redraws only the pixels that changed.

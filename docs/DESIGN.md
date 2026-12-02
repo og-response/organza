@@ -45,8 +45,9 @@ and paint something on every frame where anything changes.
 ## What Weft does not have yet
 
 Weft is a renderer, a layout engine and input routing, with a set of ready
-widgets on top. Missing so far: VoiceOver (the core describes the page as an access tree,
-but no platform hands it to the system yet), more than one window, Windows and Linux (only macOS has a platform crate),
+widgets on top. The core describes the page as an access tree, and the macOS
+crate hands it to VoiceOver. Missing so far: selecting text with VoiceOver,
+more than one window, Windows and Linux (only macOS has a platform crate),
 backdrop blur, and gradient text. The core's code size and dependency count are
 small partly for that reason; see BENCHMARKS.md for what is measured.
 

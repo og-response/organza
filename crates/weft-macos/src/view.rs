@@ -20,6 +20,7 @@ use objc2_foundation::{
 use objc2_quartz_core::{CADisplayLink, CAFrameRateRange, CAMetalLayer};
 use weft::{Cursor, EditCommand, Event, Key, Point, Rect, Size, Ui};
 
+use crate::access_element::{Bridge, autorelease};
 use crate::keys::{self, Route};
 use crate::main_queue::{self, Turn, Window};
 use crate::renderer::Renderer;
@@ -51,6 +52,8 @@ pub(crate) struct ViewIvars {
     cursor: Cell<Cursor>,
     /// Set once the window has closed, so `App::closing` runs once.
     closed: Cell<bool>,
+    /// What the system is told about the access tree.
+    pub(crate) access: RefCell<Bridge>,
 }
 
 thread_local! {
@@ -69,6 +72,27 @@ define_class!(
         #[unsafe(method(isFlipped))]
         fn is_flipped(&self) -> bool {
             true
+        }
+
+        /// The view is a container for the page's nodes, not an element itself.
+        #[unsafe(method(isAccessibilityElement))]
+        fn is_accessibility_element(&self) -> bool {
+            false
+        }
+
+        #[unsafe(method(accessibilityChildren))]
+        fn accessibility_children(&self) -> *mut NSArray {
+            autorelease(self.access_children())
+        }
+
+        #[unsafe(method(accessibilityHitTest:))]
+        fn accessibility_hit_test(&self, point: NSPoint) -> *mut AnyObject {
+            autorelease(Some(self.access_hit_test(point)))
+        }
+
+        #[unsafe(method(accessibilityFocusedUIElement))]
+        fn accessibility_focused_element(&self) -> *mut AnyObject {
+            autorelease(Some(self.access_focused()))
         }
 
         #[unsafe(method(acceptsFirstResponder))]
@@ -307,6 +331,19 @@ define_class!(
     }
 );
 
+#[cfg(test)]
+impl WeftView {
+    /// Gives the view its state, for the tests that ask it questions.
+    pub(crate) fn install(&self, state: State) {
+        self.ivars().state.replace(Some(state));
+    }
+
+    /// Holds the state borrowed, as a request during a frame finds it.
+    pub(crate) fn hold_state(&self) -> std::cell::RefMut<'_, Option<State>> {
+        self.ivars().state.borrow_mut()
+    }
+}
+
 /// Unpauses the display link when the Ui wants a frame.
 fn wake_link(st: &State) {
     if st.ui.wants_frame()
@@ -444,10 +481,11 @@ impl WeftView {
     }
 
     /// [`Self::update`] on the Ui, and then the end of a composition that lost its input.
-    fn act(&self, f: impl FnOnce(&mut Ui)) {
+    pub(crate) fn act(&self, f: impl FnOnce(&mut Ui)) {
         if self.update(|st| f(&mut st.ui)) {
             self.discard_composition();
         }
+        self.sync_access();
     }
 
     /// Gives a key to the Ui. Returns whether the Ui used it.
@@ -464,6 +502,7 @@ impl WeftView {
         if self.update(|st| used = press(&mut st.ui, st.app.as_mut(), key)) {
             self.discard_composition();
         }
+        self.sync_access();
         used
     }
 
@@ -489,7 +528,7 @@ impl WeftView {
     }
 
     /// Reads the Ui, if the state is free.
-    fn read_ui<R>(&self, f: impl FnOnce(&Ui) -> R) -> Option<R> {
+    pub(crate) fn read_ui<R>(&self, f: impl FnOnce(&Ui) -> R) -> Option<R> {
         let guard = self.ivars().state.try_borrow().ok()?;
         guard.as_ref().map(|st| f(&st.ui))
     }
@@ -558,6 +597,7 @@ impl WeftView {
         if self.draw_frame() {
             self.discard_composition();
         }
+        self.sync_access();
     }
 
     /// Runs one frame and draws it. Returns whether the focus left its input.

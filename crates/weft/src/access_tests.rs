@@ -450,3 +450,26 @@ fn an_overlay_host_with_a_role_is_listed_and_parents_its_overlays() {
     assert_eq!(listed(&ui, host).and_then(|n| n.parent), None);
     assert_eq!(listed(&ui, o).and_then(|n| n.parent), Some(host));
 }
+
+#[test]
+fn access_at_is_the_listed_node_under_the_point_or_its_nearest_listed_ancestor() {
+    let ui = ui_of(div().size_full().child(labelled("group").w(100.).h(100.).child(div().w(50.).h(50.))));
+    let group = kid(&ui, ui.root(), 0);
+    let before = ui.access_tree();
+    assert_eq!(ui.access_at(point(10., 10.)), Some(group), "the plain node under the point is not listed, so its group is");
+    assert_eq!(ui.access_at(point(70., 70.)), Some(group), "the group itself");
+    assert_eq!(ui.access_at(point(150., 150.)), None, "the page root under the point is not listed and has no parent");
+    assert_eq!(ui.access_tree(), before, "changes nothing");
+}
+
+#[test]
+fn access_at_skips_an_access_hidden_node_to_the_listed_ancestor() {
+    let ui = ui_of(div().size_full().child(labelled("group").w(100.).h(100.).child(div().w(50.).h(50.).role(Role::Button).access_hidden())));
+    assert_eq!(ui.access_at(point(10., 10.)), Some(kid(&ui, ui.root(), 0)));
+}
+
+#[test]
+fn access_at_of_a_stale_or_unhit_point_is_none() {
+    let ui = ui_of(div().w(10.).h(10.));
+    assert_eq!(ui.access_at(point(500., 500.)), None);
+}

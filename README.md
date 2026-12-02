@@ -69,13 +69,14 @@ dependencies. The full guide is in [docs/GUIDE.md](docs/GUIDE.md).
   dark values.
 - **App**: a menu bar with Quit, `on_main` for updates from other threads,
   timers with `Ui::wake_at`, and `dark_appearance`.
+- **VoiceOver** reads the page and presses, adjusts and edits its controls.
+  Selecting text with VoiceOver is not there yet. Tested headless; not yet
+  tried by hand with VoiceOver.
 - **Tests and pictures**: `Headless` runs frames and keys without a window and
   saves a PNG. The core runs headless in tests with a fake text backend.
 
 ## What it does not have yet
 
-- VoiceOver. The core describes the page as an access tree (see the Accessibility
-  section of docs/GUIDE.md), but no platform hands it to the system yet.
 - More than one window.
 - Windows and Linux. Only macOS has a platform crate.
 - Backdrop blur.

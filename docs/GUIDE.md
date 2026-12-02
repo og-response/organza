@@ -676,8 +676,9 @@ The core keeps an access tree, the page as a screen reader sees it.
 `Ui::access_tree` lists the exposed nodes, a parent before its children: the
 page, then the overlays from the bottom up. With a modal open it lists only
 the modal and the overlays above it. Nothing is laid out or encoded for it, and
-a platform crate asks for it when it needs to. An app that no screen reader
-asks pays one pointer per node.
+a platform crate asks for it when it needs to. macOS hands the tree to the
+system when it asks, so VoiceOver can read the page and press, adjust and edit
+its controls. An app that no screen reader asks pays one pointer per node.
 
 Each listed node has a role: Group, Button, CheckBox, Switch, Slider,
 PopUpButton, Menu, MenuItem, Dialog, Image, Text, Heading, Link, TextField or

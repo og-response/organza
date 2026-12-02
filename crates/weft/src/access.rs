@@ -4,7 +4,7 @@
 
 use crate::el::El;
 use crate::focus::Key;
-use crate::geom::Rect;
+use crate::geom::{Point, Rect};
 use crate::tree::{NodeId, Ui};
 
 /// What a node is, to a screen reader.
@@ -171,6 +171,20 @@ impl Ui {
             self.list(self.overlay_host, None, &mut out);
         }
         out
+    }
+
+    /// The node of the access tree under `p`: the node [`Ui::hit_test`] finds
+    /// there, or its nearest ancestor that is listed. None when there is none.
+    /// Changes nothing.
+    pub fn access_at(&self, p: Point) -> Option<NodeId> {
+        let tree = self.access_tree();
+        let mut id = self.hit_test(p)?;
+        loop {
+            if tree.iter().any(|a| a.id == id) {
+                return Some(id);
+            }
+            id = self.parent(id)?;
+        }
     }
 
     /// Clicks the node, as Enter does on the focused node, without moving the
