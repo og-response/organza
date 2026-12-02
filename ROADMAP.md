@@ -33,25 +33,27 @@ acceptance check and a look at the running app. Speed claims are measured.
 - Colour emoji from a lazily made atlas; letters and emoji have the system's
   shapes at every scale; one visible character is one caret step, one
   Backspace, and never split by a line break
+- Glyph atlases that grow when they fill, and start over when they are full
+- Menu bar with Quit; `on_main` for updates from other threads
+- Keyboard focus, key handlers and drag
+- Ready-made widgets: button, primary button, text field, checkbox, switch,
+  slider, select, dialog, tooltip, scroll area (its thumb is the scrollbar)
+- README, licence, a guide (`docs/GUIDE.md`) and a to-do example
 
 ## Next: 0.1
 
-1. Glyph atlases that start small, grow, and recover when they are full.
-   Today a full atlas leaves new glyphs blank for good. Less memory for
-   layers that do not change.
-2. Menu bar, Quit, updates from other threads.
-3. Keyboard focus, key handlers and drag.
-4. Ready-made widgets: button, checkbox, switch, slider, select, dialog,
-   tooltip, scrollbar.
-5. README, licence, a guide and a to-do example; what the new-user trial and
-   the code review found.
+1. Less memory for layers that do not change.
+2. Final benchmarks, hand checks, and what the new-user trial and the code
+   review found.
+3. Publishing.
 
 ## After 0.1
 
-1. Gradient text and text shadow.
-2. Backdrop blur (frosted glass).
-3. Damage-rect drawing: the GPU redraws only the pixels that changed.
-4. Layer opacity as a draw parameter, like transforms: fading a large
+1. Accessibility: VoiceOver.
+2. Gradient text and text shadow.
+3. Backdrop blur (frosted glass).
+4. Damage-rect drawing: the GPU redraws only the pixels that changed.
+5. Layer opacity as a draw parameter, like transforms: fading a large
    subtree costs one number, not a re-encode.
-5. Gallery v2 with every feature; a feature and speed comparison with GPUI.
-6. Windows and Linux. VoiceOver.
+6. Gallery v2 with every feature; a feature and speed comparison with GPUI.
+7. Windows and Linux.
