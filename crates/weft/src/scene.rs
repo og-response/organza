@@ -5,7 +5,7 @@
 use crate::color::Color;
 use crate::geom::{Corners, Edges, Point, Rect};
 use crate::image::{Fit, ImageFill, ImageId, fit};
-use crate::layout::{ensure_lines, ensure_run};
+use crate::layout::{ellipsis_run, ensure_lines, ensure_run};
 use crate::text::{GlyphKey, LineSpan, ShapedRun, SUBPIXEL_VARIANTS, TextStyle, usable_size};
 use crate::tree::{Gradient, LayerKind, NONE, Paint, Ring, Shadow, Transform, Ui};
 
@@ -521,10 +521,17 @@ impl Ui {
         let content = Point { x: content_box.x, y: content_box.y };
         let content_w = content_box.w;
         ensure_run(&mut t, &mut *self.text, &mut self.shapes, self.frame, &mut self.work.shapes);
-        let wrap_width = if t.style.wrap { content_w } else { f32::INFINITY };
-        ensure_lines(&mut t, wrap_width);
+        let ellipsis = ellipsis_run(&t, &mut *self.text, &mut self.shapes, self.frame);
+        let wrap_width = if t.style.wrap || t.style.max_lines > 0 { content_w } else { f32::INFINITY };
+        ensure_lines(&mut t, wrap_width, ellipsis.as_ref());
         let run = t.run.clone().expect("shaped");
         self.push_glyphs(&run, &t.lines, &t.style, content, alpha, clip, out);
+        if let (Some(cut), Some(last)) = (t.cut.clone(), t.lines.last().copied()) {
+            // The ellipsis ends the last line: its width includes the ellipsis, so it starts that much before the end.
+            let top = content.y + (t.lines.len() - 1) as f32 * t.style.line_height_px();
+            let at = Point { x: content.x + last.width - cut.width, y: top };
+            self.push_glyphs(&cut, &[LineSpan::whole(&cut)], &t.style, at, alpha, clip, out);
+        }
         self.nodes[n as usize].text = Some(t);
     }
 

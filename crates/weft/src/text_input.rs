@@ -67,11 +67,13 @@ pub(crate) fn input_parts(spec: InputSpec, now: Instant) -> (El, Box<Input>) {
     let initial = one_line(&spec.initial, spec.multiline);
     // A multi-line field is as tall as its box, so its box is its clip. Its
     // text can run past it and scroll.
+    // The field and its placeholder ignore the line limit of the text around them.
     let field = if spec.multiline {
         text(initial.clone()).w_full().h_full()
     } else {
         text(initial.clone()).w_full().whitespace_nowrap()
-    };
+    }
+    .line_clamp(0);
     let input = Input {
         edit: TextEdit::new(&initial),
         placeholder: spec.placeholder,
@@ -440,7 +442,7 @@ impl Ui {
         let width = node.layout.size.width;
         let t = node.text.as_deref_mut().expect("a field has text");
         ensure_run(t, &mut **text, shapes, *frame, &mut work.shapes);
-        ensure_lines(t, width);
+        ensure_lines(t, width, None);
         CaretMap::of(t).expect("shaped")
     }
 
@@ -598,7 +600,7 @@ impl Ui {
         let size = self.nodes[n as usize].layout.size;
         let mut t = self.nodes[n as usize].text.take().expect("a field has text");
         ensure_run(&mut t, &mut *self.text, &mut self.shapes, self.frame, &mut self.work.shapes);
-        ensure_lines(&mut t, size.width);
+        ensure_lines(&mut t, size.width, None);
         let map = CaretMap::of(&t).expect("shaped");
         // The text can only have shrunk since the last paint, so the scroll is kept in range.
         let limit = max_scroll(text_size(&map), self.view_size(host), self.input_of(host).multiline);

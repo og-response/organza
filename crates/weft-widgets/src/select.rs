@@ -117,7 +117,7 @@ impl Select {
             .bg(fill)
             .hover_bg(self.theme.hover)
             .active_bg(self.theme.pressed)
-            .child(text(label).whitespace_nowrap().text_size(self.theme.text_size).text_color(self.theme.text))
+            .child(text(label).whitespace_nowrap().truncate().text_size(self.theme.text_size).text_color(self.theme.text))
             .on_click(move |ui, id| {
                 if let Some(menu) = ui.parent(id) {
                     shared.choose(ui, index, menu);
@@ -189,7 +189,7 @@ impl Theme {
             open: Cell::new(None),
             on_change: Callback::new(on_change),
         });
-        let label = text(shown).whitespace_nowrap().flex_1().min_w_0().overflow_hidden().text_size(self.text_size).text_color(self.text).slot(&state.label);
+        let label = text(shown).whitespace_nowrap().truncate().flex_1().min_w_0().overflow_hidden().text_size(self.text_size).text_color(self.text).slot(&state.label);
         let ink = self.muted;
         let (click, key) = (state.clone(), state);
         div()

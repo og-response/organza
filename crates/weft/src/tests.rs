@@ -268,11 +268,23 @@ fn random_el(rng: &mut Rng, depth: u32) -> El {
         let words = ["alpha", "be", "gamma delta", "7.25", "x", "\u{1F600}ok"];
         let mut t = text(words[rng.below(words.len())]);
         if rng.below(2) == 0 {
+            t = t.line_clamp(1 + rng.below(2) as u32);
+        }
+        if rng.below(4) == 0 {
+            t = t.whitespace_nowrap();
+        }
+        if rng.below(2) == 0 {
             t = t.overflow_hidden().shadow(Color::BLACK.opacity(0.3), point(1., 1.), 3., 0.);
         }
         el = el.child(t);
     }
     el
+}
+
+/// A text of `count` characters from a few letters, digits and spaces.
+fn same_length_text(rng: &mut Rng, count: usize) -> String {
+    const CHARS: [char; 6] = ['a', 'x', '7', ' ', ' ', '.'];
+    (0..count).map(|_| CHARS[rng.below(CHARS.len())]).collect()
 }
 
 fn all_nodes(ui: &Ui) -> Vec<NodeId> {
@@ -309,7 +321,15 @@ fn incremental_frames_match_a_full_rebuild() {
                 0 => ui.set_bg(n, rgb(rng.next() as u32 & 0xffffff)),
                 1 => ui.set_opacity(n, (rng.below(10) as f32) / 10.),
                 2 => ui.set_style(n, |s| s.size.width = taffy::Dimension::length(rng.below(300) as f32)),
-                3 => ui.set_text(n, ["a", "bb", "cc", "gamma delta", "7.50", "\u{1F642}"][rng.below(6)]),
+                3 => {
+                    // Mostly a text of the same length, with spaces anywhere, so a patch can meet a line break or a shrink.
+                    let same = ui.text(n).map(|old| old.chars().count());
+                    let new = match same {
+                        Some(count) if rng.below(3) != 0 => same_length_text(&mut rng, count),
+                        _ => ["a", "bb", "cc", "gamma delta", "7.50", "\u{1F642}", "x\ny"][rng.below(7)].to_owned(),
+                    };
+                    ui.set_text(n, &new);
+                }
                 4 => {
                     let el = if rng.below(3) == 0 {
                         let fit = [Fit::Fill, Fit::Contain, Fit::Cover][rng.below(3)];
@@ -2670,6 +2690,116 @@ fn a_text_change_that_only_patches_keeps_the_clip_of_a_clipping_text_node() {
     assert!(s.patches >= 1, "the change is patched in place: {s:?}");
     let glyphs: Vec<Instance> = ui.layer_instances(0).0.iter().copied().filter(|i| i.kind == KIND_GLYPH).collect();
     assert!(glyphs.iter().all(|g| g.clip[2] == 160.), "the patched glyphs keep the box clip");
+}
+
+/// The rectangles of every glyph drawn, in every layer.
+fn glyph_rects(ui: &Ui) -> Vec<[f32; 4]> {
+    instances(ui).into_iter().flat_map(|(_, v)| v).filter(|i| i.kind == KIND_GLYPH).map(|i| i.rect).collect()
+}
+
+/// The height of the node `a` names in the page `root`.
+fn height_of(root: El, a: &Slot) -> f32 {
+    let ui = ui(root);
+    ui.layout_size(a.get().unwrap()).unwrap().h
+}
+
+#[test]
+fn a_text_cut_by_a_line_limit_is_drawn_like_the_text_it_shows() {
+    let cut = ui(div().size_full().child(div().w(40.).child(text("aaa bbb ccc").text_size(10.).truncate())));
+    let shown = ui(div().size_full().child(div().w(40.).child(text("aaa bbb…").text_size(10.))));
+    assert!(!glyph_rects(&cut).is_empty());
+    assert_eq!(glyph_rects(&cut), glyph_rects(&shown));
+}
+
+#[test]
+fn a_text_within_its_line_limit_is_drawn_as_without_it() {
+    let limited = ui(div().size_full().child(div().w(40.).child(text("aaa bbb").text_size(10.).line_clamp(2))));
+    let plain = ui(div().size_full().child(div().w(40.).child(text("aaa bbb").text_size(10.))));
+    assert_eq!(glyph_rects(&limited), glyph_rects(&plain));
+}
+
+#[test]
+fn a_line_limit_is_inherited_and_a_nearer_setting_wins() {
+    let a = Slot::default();
+    let one = height_of(div().size_full().child(text("x").text_size(10.).slot(&a)), &a);
+    let inherited = height_of(div().size_full().child(div().w(40.).line_clamp(1).child(text("aaa bbb ccc").text_size(10.).slot(&a))), &a);
+    let nearer = height_of(div().size_full().child(div().w(40.).line_clamp(1).child(text("aaa bbb ccc").text_size(10.).line_clamp(2).slot(&a))), &a);
+    assert_eq!(inherited, one);
+    assert_eq!(nearer, 2. * one);
+}
+
+#[test]
+fn a_truncated_text_in_a_row_shrinks_without_min_w_0() {
+    let a = Slot::default();
+    let ui = ui(div().w(40.).flex().child(text("aaa bbb ccc").text_size(10.).truncate().slot(&a)));
+    let w = ui.layout_size(a.get().unwrap()).unwrap().w;
+    assert!((w - 40.).abs() < 0.01, "the text takes the row: {w}");
+}
+
+#[test]
+fn set_text_on_a_cut_text_gives_the_picture_of_a_new_build() {
+    let a = Slot::default();
+    let mut page = ui(div().size_full().child(div().w(40.).child(text("aaa bbb ccc").text_size(10.).truncate().slot(&a))));
+    page.set_text(a.get().unwrap(), "ddd eee fff");
+    page.prepare();
+    let fresh = ui(div().size_full().child(div().w(40.).child(text("ddd eee fff").text_size(10.).truncate())));
+    assert_eq!(glyph_rects(&page), glyph_rects(&fresh));
+}
+
+#[test]
+fn set_text_that_moves_the_line_break_gives_the_picture_of_a_new_build() {
+    let a = Slot::default();
+    let mut page = ui(div().size_full().child(div().w(43.).child(text("aaaaa ").slot(&a))));
+    page.set_text(a.get().unwrap(), "aaax y");
+    page.prepare();
+    let fresh = ui(div().size_full().child(div().w(43.).child(text("aaax y"))));
+    assert_eq!(glyph_rects(&page), glyph_rects(&fresh));
+}
+
+#[test]
+fn set_text_that_lets_a_flex_item_shrink_gives_the_picture_of_a_new_build() {
+    let a = Slot::default();
+    let mut page = ui(div().w(40.).flex().child(text("abcdefgh").slot(&a)));
+    page.set_text(a.get().unwrap(), "abc defg");
+    page.prepare();
+    let fresh = ui(div().w(40.).flex().child(text("abc defg")));
+    assert_eq!(glyph_rects(&page), glyph_rects(&fresh));
+}
+
+#[test]
+fn a_wrapping_text_measured_without_a_width_is_as_wide_as_its_whole_text_after_a_narrow_layout() {
+    let (a, boxed) = (Slot::default(), Slot::default());
+    let mut page = ui(div().size_full().flex().child(div().w(43.).flex().slot(&boxed).child(text("aaaaa ").slot(&a))));
+    page.set_style(boxed.get().unwrap(), |s| s.size.width = taffy::Dimension::auto());
+    page.prepare();
+    assert_eq!(page.layout_size(a.get().unwrap()).unwrap().w, 48.);
+}
+
+#[test]
+fn a_number_that_changes_to_another_of_the_same_width_is_patched_without_layout() {
+    let a = Slot::default();
+    let mut page = ui(div().size_full().child(text("12.50").slot(&a)));
+    page.set_text(a.get().unwrap(), "13.75");
+    page.prepare();
+    assert_eq!(page.stats().layout_runs, 0, "{:?}", page.stats());
+    assert_eq!(glyph_rects(&page), glyph_rects(&ui(div().size_full().child(text("13.75")))));
+}
+
+#[test]
+fn set_text_to_a_text_with_a_newline_of_the_same_width_lays_it_out_in_lines() {
+    let a = Slot::default();
+    let mut page = ui(div().size_full().child(div().w(100.).child(text("abc").text_size(10.).slot(&a))));
+    page.set_text(a.get().unwrap(), "a\nb");
+    page.prepare();
+    let fresh = ui(div().size_full().child(div().w(100.).child(text("a\nb").text_size(10.))));
+    assert_eq!(glyph_rects(&page), glyph_rects(&fresh));
+}
+
+#[test]
+fn a_text_input_ignores_the_line_limit_of_its_ancestors() {
+    let plain = ui(div().size_full().child(div().w(60.).child(text_input("aaa bbb ccc ddd").text_size(10.))));
+    let inside = ui(div().size_full().line_clamp(1).child(div().w(60.).child(text_input("aaa bbb ccc ddd").text_size(10.))));
+    assert_eq!(glyph_rects(&plain), glyph_rects(&inside));
 }
 
 #[test]

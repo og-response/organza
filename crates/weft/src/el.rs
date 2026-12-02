@@ -136,6 +136,7 @@ pub(crate) struct TextRefine {
     pub family: Option<Rc<str>>,
     pub tabular: Option<bool>,
     pub wrap: Option<bool>,
+    pub max_lines: Option<u32>,
 }
 
 impl TextRefine {
@@ -161,6 +162,9 @@ impl TextRefine {
         }
         if let Some(v) = self.wrap {
             s.wrap = v;
+        }
+        if let Some(v) = self.max_lines {
+            s.max_lines = v;
         }
         s
     }
@@ -831,6 +835,16 @@ impl El {
     pub fn whitespace_nowrap(mut self) -> Self {
         self.refine().wrap = Some(false);
         self
+    }
+    /// Limits the text to `n` lines. Text left out ends the last line in "…". 0 takes the limit away.
+    /// The limit is inherited, as `whitespace_nowrap` is, and a nearer setting wins.
+    pub fn line_clamp(mut self, n: u32) -> Self {
+        self.refine().max_lines = Some(n);
+        self
+    }
+    /// Keeps the text on one line, ending it in "…" when it does not fit. The same as `line_clamp(1)`.
+    pub fn truncate(self) -> Self {
+        self.line_clamp(1)
     }
 
     // Events.

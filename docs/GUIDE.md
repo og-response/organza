@@ -200,10 +200,17 @@ fn samples(ui: &mut Ui) {
         .child(text("Bold, 20 px").text_size(20.).font_weight(FONT_BOLD))
         .child(text("Numbers 1,234.00 line up").tabular_numbers())
         .child(text("A long line that wraps onto as many lines as the box needs.").w(240.).line_height(20.))
-        .child(text("One line, cut at the edge").whitespace_nowrap().w(160.).overflow_hidden());
+        .child(text("One line, cut at the edge").whitespace_nowrap().w(160.).overflow_hidden())
+        .child(text("Two lines at most, then an ellipsis when text is left out").w(160.).line_clamp(2))
+        .child(text("One line, ending in an ellipsis").truncate().w(160.));
     ui.append(ui.root(), column);
 }
 ```
+
+`line_clamp(n)` limits a text to `n` lines. When text is left out, the last line
+ends in `…`. `truncate()` is `line_clamp(1)`. The limit is a text style, so the texts
+under an element inherit it, as they inherit `whitespace_nowrap`, and a nearer
+setting wins. A text input ignores it. `line_clamp(0)` takes the limit away.
 
 The shaping of a string is cached. Glyphs live in an atlas that grows as it
 fills, and starts over when it is full at its largest size. A text change on a

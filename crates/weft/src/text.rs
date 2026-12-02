@@ -154,6 +154,8 @@ pub struct TextStyle {
     pub color: Color,
     /// Whether the text wraps at the width of its box. When false, it stays on one line.
     pub wrap: bool,
+    /// The most lines the text takes. Text left out ends the last line in "…". 0 is no limit.
+    pub max_lines: u32,
 }
 
 impl Default for TextStyle {
@@ -164,6 +166,7 @@ impl Default for TextStyle {
             line_height: LineHeight::Relative(1.618_034),
             color: Color::BLACK,
             wrap: true,
+            max_lines: 0,
         }
     }
 }
@@ -290,6 +293,50 @@ pub(crate) fn min_content_width(run: &ShapedRun, text: &str) -> f32 {
         }
     }
     widest
+}
+
+/// The lines of `run` in at most `n` lines of `width`, the last one ending in
+/// `ellipsis` (its width) when text is left out. Returns whether text is left
+/// out. A text that does not wrap is one line, cut at `width`. `lines` is the
+/// unlimited layout of the text when nothing is cut.
+pub(crate) fn limit_lines(run: &ShapedRun, text: &str, wrap: bool, n: usize, width: f32, ellipsis: f32, lines: &mut Vec<LineSpan>) -> bool {
+    if run.width <= width + 0.01 && !text.contains('\n') {
+        lines.clear();
+        lines.push(LineSpan::whole(run));
+    } else {
+        wrap_lines(run, text, if wrap { width } else { f32::INFINITY }, lines);
+    }
+    let n = if wrap { n } else { 1 };
+    let overflow = lines.len() > n || (!wrap && lines[0].width > width + 0.01);
+    if !overflow {
+        return false;
+    }
+    lines.truncate(n);
+    cut_last_line(run, text, width, ellipsis, lines);
+    true
+}
+
+/// Rebuilds the last line, the one at the limit, as the longest run of whole
+/// clusters from its start that stops at a newline and leaves room for the
+/// ellipsis in `width`, then the ellipsis. Its width includes the ellipsis.
+fn cut_last_line(run: &ShapedRun, text: &str, width: f32, ellipsis: f32, lines: &mut [LineSpan]) {
+    let Some(line) = lines.last_mut() else { return };
+    let glyphs = &run.glyphs;
+    let n = glyphs.len();
+    let bytes = text.as_bytes();
+    let x_at = |i: usize| if i < n { glyphs[i].x } else { run.width };
+    let byte_at = |i: usize| glyphs[i].cluster as usize;
+    let start = line.start as usize;
+    let x0 = line.x0;
+    let stop = (start..n).find(|&i| byte_at(i) < bytes.len() && bytes[byte_at(i)] == b'\n').unwrap_or(n);
+    let is_boundary = |e: usize| e == start || e >= n || glyphs[e].cluster != glyphs[e - 1].cluster;
+    let room = |e: usize| x_at(e) - x0 + ellipsis <= width + 0.01;
+    let end = (start..=stop).rev().find(|&e| is_boundary(e) && room(e)).unwrap_or(start);
+    let mut visible = end;
+    while visible > start && is_space_at(bytes, byte_at(visible - 1)) {
+        visible -= 1;
+    }
+    *line = LineSpan { start: start as u32, end: visible as u32, x0, width: x_at(visible) - x0 + ellipsis };
 }
 
 struct ShapeEntry {
@@ -616,6 +663,81 @@ mod tests {
         }
         cache.collect(1000, 10);
         assert_eq!(cache.len(), 0);
+    }
+
+    /// The lines of `text` in at most `n` lines of `width`, cut with "…" (5 wide at size 10).
+    fn limited(text: &str, wrap: bool, n: usize, width: f32) -> (bool, Vec<LineSpan>) {
+        let mut lines = Vec::new();
+        let cut = limit_lines(&run(text), text, wrap, n, width, run("…").width, &mut lines);
+        (cut, lines)
+    }
+
+    #[test]
+    fn text_within_its_limit_is_laid_out_as_without_it() {
+        let (cut, lines) = limited("aaa bbb", true, 2, 100.);
+        assert!(!cut);
+        assert_eq!(lines, vec![LineSpan::whole(&run("aaa bbb"))]);
+    }
+
+    #[test]
+    fn the_last_kept_line_is_the_longest_run_that_leaves_room_for_the_ellipsis() {
+        // "aaa bbb" is 35 wide and "…" 5: the run ends after the 7th glyph, at 40.
+        let (cut, lines) = limited("aaa bbb ccc", true, 1, 40.);
+        assert!(cut);
+        assert_eq!(lines, vec![LineSpan { start: 0, end: 7, x0: 0., width: 40. }]);
+    }
+
+    #[test]
+    fn spaces_before_the_ellipsis_are_left_out() {
+        // The longest run that fits with "…" in 25 is "aaa " (25 with "…"). Its space goes, so the line is "aaa…" at 20.
+        let (cut, lines) = limited("aaa  ccc", true, 1, 25.);
+        assert!(cut);
+        assert_eq!(lines, vec![LineSpan { start: 0, end: 3, x0: 0., width: 20. }]);
+    }
+
+    #[test]
+    fn a_newline_ends_the_kept_line_and_counts_as_more_text() {
+        let (cut, lines) = limited("ab\ncd", true, 1, 100.);
+        assert!(cut);
+        assert_eq!(lines, vec![LineSpan { start: 0, end: 2, x0: 0., width: 15. }]);
+    }
+
+    #[test]
+    fn a_trailing_newline_counts_as_more_text() {
+        let (cut, lines) = limited("ab\n", true, 1, 100.);
+        assert!(cut);
+        assert_eq!(lines[0], LineSpan { start: 0, end: 2, x0: 0., width: 15. });
+    }
+
+    #[test]
+    fn with_no_room_for_the_ellipsis_the_line_holds_only_it() {
+        let (cut, lines) = limited("abc", true, 1, 3.);
+        assert!(cut);
+        assert_eq!(lines, vec![LineSpan { start: 0, end: 0, x0: 0., width: 5. }]);
+    }
+
+    #[test]
+    fn the_lines_before_the_last_kept_one_stay_as_they_are() {
+        let (cut, lines) = limited("aa\nbb\ncc", true, 2, 100.);
+        assert!(cut);
+        assert_eq!(
+            lines,
+            vec![LineSpan { start: 0, end: 2, x0: 0., width: 10. }, LineSpan { start: 3, end: 5, x0: 15., width: 15. }]
+        );
+    }
+
+    #[test]
+    fn a_nowrap_text_wider_than_its_box_is_cut_at_the_box_width() {
+        let (cut, lines) = limited("abcdef", false, 1, 20.);
+        assert!(cut);
+        assert_eq!(lines, vec![LineSpan { start: 0, end: 3, x0: 0., width: 20. }]);
+    }
+
+    #[test]
+    fn a_nowrap_text_that_fits_is_not_cut() {
+        let (cut, lines) = limited("abc", false, 1, 20.);
+        assert!(!cut);
+        assert_eq!(lines, vec![LineSpan::whole(&run("abc"))]);
     }
 }
 

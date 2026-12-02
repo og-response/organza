@@ -10,6 +10,7 @@ use crate::input::Cursor;
 use crate::overlay::OpenOverlay;
 use crate::scene::{Cmd, Instance};
 use crate::edit::{Clipboard, MemoryClipboard};
+use crate::layout::patches_in_place;
 use crate::text::{FontId, LineSpan, ShapeCache, ShapedRun, TextBackend, TextStyle};
 use crate::text_input::{Input, input_parts};
 use rustc_hash::FxHashMap;
@@ -263,6 +264,8 @@ pub(crate) struct TextNode {
     pub lines: Vec<LineSpan>,
     /// The width `lines` were wrapped at; NaN when they are stale.
     pub lines_width: f32,
+    /// The shaped "…" when the line limit cut the text in `lines`. `None` when nothing is cut.
+    pub cut: Option<Rc<ShapedRun>>,
 }
 
 /// What kind of layer a node roots: the page's, a scrolling one or a cached one.
@@ -742,7 +745,7 @@ impl Ui {
         };
         let text = text.map(|t| {
             let font = self.text.font(&ts.font);
-            Box::new(TextNode { text: t.into(), style: ts.clone(), font, run: None, lines: Vec::new(), lines_width: f32::NAN })
+            Box::new(TextNode { text: t.into(), style: ts.clone(), font, run: None, lines: Vec::new(), lines_width: f32::NAN, cut: None })
         });
         let state = |refine: Option<Refine>| refine.map(|r| StatePaint::new(r, &paint));
         let (hover, active, focus) = (state(hover), state(active), state(focus));
@@ -1194,14 +1197,12 @@ impl Ui {
             return;
         }
         let (font, size) = (t.font, t.style.size);
-        let old_width = t.run.as_ref().map(|r| r.width);
-        let single_line = t.lines.len() <= 1 && !t.lines_width.is_nan();
         let run = self.shapes.shape(&mut *self.text, font, size, text, frame);
         self.work.shapes += 1;
-        let same_size = single_line && old_width == Some(run.width);
+        let in_place = patches_in_place(self.nodes[n as usize].text.as_deref().unwrap(), &run, text);
         let t = self.nodes[n as usize].text.as_deref_mut().unwrap();
         t.text = text.into();
-        if same_size {
+        if in_place {
             t.lines.clear();
             t.lines.push(LineSpan::whole(&run));
             t.run = Some(run);

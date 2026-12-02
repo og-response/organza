@@ -12,7 +12,9 @@ use taffy::{
 #[cfg(test)]
 use taffy::Cache;
 
-use crate::text::{LineSpan, ShapeCache, TextBackend, min_content_width, wrap_lines};
+use std::rc::Rc;
+
+use crate::text::{LineSpan, ShapeCache, ShapedRun, TextBackend, limit_lines, min_content_width, wrap_lines};
 use crate::tree::{TextNode, Ui};
 
 #[inline]
@@ -111,21 +113,40 @@ pub(crate) fn ensure_run(t: &mut TextNode, backend: &mut dyn TextBackend, shapes
     }
 }
 
-/// Lines for `width`; a single line when the text does not wrap.
-pub(crate) fn ensure_lines(t: &mut TextNode, width: f32) {
-    let run = t.run.as_ref().expect("shaped before lines");
-    if !t.style.wrap || width.is_infinite() {
-        if t.lines_width.is_nan() || t.lines.len() != 1 {
-            t.lines.clear();
-            t.lines.push(LineSpan::whole(run));
-            t.lines_width = width;
-        }
-        return;
+/// The shaped "…" of a text with a line limit. `None` for a text without one.
+pub(crate) fn ellipsis_run(t: &TextNode, backend: &mut dyn TextBackend, shapes: &mut ShapeCache, frame: u64) -> Option<Rc<ShapedRun>> {
+    (t.style.max_lines > 0).then(|| shapes.shape(backend, t.font, t.style.size, "\u{2026}", frame))
+}
+
+/// Lines for `width`. With `ellipsis`, the text's line limit applies and the
+/// last line ends in the ellipsis when text is left out.
+pub(crate) fn ensure_lines(t: &mut TextNode, width: f32, ellipsis: Option<&Rc<ShapedRun>>) {
+    match ellipsis {
+        Some(ellipsis) => ensure_limited_lines(t, width, ellipsis),
+        None => ensure_unlimited_lines(t, width),
     }
+}
+
+fn ensure_limited_lines(t: &mut TextNode, width: f32, ellipsis: &Rc<ShapedRun>) {
     if t.lines_width == width {
         return;
     }
-    if run.width <= width + 0.01 && !t.text.contains('\n') {
+    let run = t.run.as_ref().expect("shaped before lines");
+    let cut = limit_lines(run, &t.text, t.style.wrap, t.style.max_lines as usize, width, ellipsis.width, &mut t.lines);
+    t.cut = cut.then(|| ellipsis.clone());
+    t.lines_width = width;
+}
+
+/// Lines for `width` of a text with no line limit. A text that does not wrap
+/// is one whole line. A wrapping text is one whole line when it fits and has
+/// no newline, and wraps otherwise. Any width other than the one the lines were
+/// made for makes new lines, so a stale line is never kept.
+fn ensure_unlimited_lines(t: &mut TextNode, width: f32) {
+    if t.lines_width == width {
+        return;
+    }
+    let run = t.run.as_ref().expect("shaped before lines");
+    if !t.style.wrap || (run.width <= width + 0.01 && !t.text.contains('\n')) {
         t.lines.clear();
         t.lines.push(LineSpan::whole(run));
     } else {
@@ -148,19 +169,50 @@ fn measure_text(
     if let (Some(width), Some(height)) = (known.width, known.height) {
         return taffy::Size { width, height };
     }
+    let ellipsis = ellipsis_run(t, backend, shapes, frame);
     let run = t.run.as_ref().unwrap();
     let limit = match (known.width, available.width) {
         (Some(w), _) => w,
         (None, AvailableSpace::Definite(w)) => w,
-        (None, AvailableSpace::MinContent) if t.style.wrap => min_content_width(run, &t.text),
+        (None, AvailableSpace::MinContent) => min_content_limit(t, run, ellipsis.as_deref()),
         _ => f32::INFINITY,
     };
-    ensure_lines(t, limit);
+    ensure_lines(t, limit, ellipsis.as_ref());
     let widest = t.lines.iter().fold(0f32, |w, l| w.max(l.width));
+    // A cut text is not wider than the width it is given, even when the ellipsis alone is wider.
+    let widest = if t.cut.is_some() { widest.min(limit) } else { widest };
     taffy::Size {
         width: known.width.unwrap_or(widest),
         height: known.height.unwrap_or(t.lines.len() as f32 * line_height),
     }
+}
+
+/// The width a text with no width given is laid out at for its min-content
+/// width: the widest word, or with one line the ellipsis or the whole text,
+/// whichever is narrower.
+fn min_content_limit(t: &TextNode, run: &ShapedRun, ellipsis: Option<&ShapedRun>) -> f32 {
+    match ellipsis {
+        Some(e) if !t.style.wrap || t.style.max_lines == 1 => e.width.min(run.width),
+        _ if t.style.wrap => min_content_width(run, &t.text),
+        _ => f32::INFINITY,
+    }
+}
+
+/// Whether `set_text` may give `t` the text `new`, shaped as `new_run`, by
+/// patching its one line and running no layout. A layout would then give the
+/// same box and the same one line. That holds when the old text is one whole
+/// line that is not cut, the new run has the same width, and the new text has
+/// no newline. A wrapping text also needs the new run to fit the width its line
+/// was laid out at, and the same min-content width: a row shrinks a text to its
+/// min-content width, so a different one can break it over lines.
+pub(crate) fn patches_in_place(t: &TextNode, new_run: &ShapedRun, new_text: &str) -> bool {
+    let Some(old_run) = t.run.as_deref() else { return false };
+    let one_whole_line = t.lines.len() == 1 && t.lines[0] == LineSpan::whole(old_run) && t.cut.is_none() && !t.lines_width.is_nan();
+    let same_width = new_run.width == old_run.width;
+    let fits = !t.style.wrap || new_run.width <= t.lines_width + 0.01;
+    // Without wrapping, or with a limit of one line, the min-content width is the width of the run alone.
+    let same_min_content = !t.style.wrap || t.style.max_lines == 1 || min_content_width(old_run, &t.text) == min_content_width(new_run, new_text);
+    one_whole_line && same_width && !new_text.contains('\n') && fits && same_min_content
 }
 
 impl LayoutContainingBlock for Ui {

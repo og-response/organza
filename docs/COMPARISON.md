@@ -4,7 +4,7 @@ This page compares what Weft and GPUI have in their sources. It does not compare
 
 **What is compared.**
 
-- Weft: this repository at commit `62c112c` (2 December 2026). The crates are `weft`, `weft-macos` and `weft-widgets`.
+- Weft: this repository at the commit that last changed this page; line numbers are from `62c112c` (2 December 2026) unless a row is newer. The crates are `weft`, `weft-macos` and `weft-widgets`.
 - GPUI Fast: `gpui-fast` at commit `f0a91cf` (1 December 2026). The crates are `gpui`, `gpui_macos`, `gpui_platform` and the others in `crates/`.
 - GPUI Fast is a fork of Zed's GPUI. `UPSTREAM:5` names the Zed commit it imports (`a36d4850f3`). Its own code is in `crates/gpui/src/fast/`. When a claim is about the fork only, the row says "Fast". Otherwise the claim is about code that both have. Zed's own repository was not read, so this page does not say what Zed's GPUI lacks.
 
@@ -27,8 +27,8 @@ GPUI has more features than Weft. Weft is a smaller framework for one platform.
 | Feature | Weft | GPUI | Where |
 | --- | --- | --- | --- |
 | Wrap, and no-wrap | yes | yes | W: `weft/src/text.rs:210`, `weft/src/el.rs:831`. G: `gpui/src/styled.rs:82` |
-| Ellipsis | no | yes: end, start and middle | G: `gpui/src/styled.rs:89`, `:97`, `:105`, `gpui/src/style.rs:407` |
-| Line clamp | no | yes | G: `gpui/src/styled.rs:145`, `gpui/src/style.rs:482` |
+| Ellipsis | yes: at the end | yes: end, start and middle | W: `weft/src/el.rs:846`, `weft/src/text.rs:302`. G: `gpui/src/styled.rs:89`, `:97`, `:105`, `gpui/src/style.rs:407` |
+| Line clamp | yes | yes | W: `weft/src/el.rs:841`. G: `gpui/src/styled.rs:145`, `gpui/src/style.rs:482` |
 | Rich text: several styles in one paragraph | no: one style for each text node | yes | W: `weft/src/text.rs:146`. G: `gpui/src/elements/text.rs:502`, `gpui/src/text_system.rs:1076` |
 | Underline and strikethrough | no on text. The only underline is the one for IME marked text | yes | W: `weft/src/text_input.rs:594`. G: `gpui/src/styled.rs:608`, `:619`, `:655` |
 | Italic | no: `FontSpec` has the field, but `El` has no setter and the macOS backend does not read it | yes | W: `weft/src/text.rs:31`, `weft/src/el.rs:130`. G: `gpui/src/styled.rs:594` |
@@ -201,7 +201,7 @@ Each point is in the tables above.
 - More platforms: Windows, Linux, web and iOS. Weft has macOS only.
 - More than one window.
 - Grid layout and horizontal scrolling.
-- Rich text, text decoration, italic, text alignment, ellipsis and line clamp.
+- Rich text, text decoration, italic, text alignment, and an ellipsis at the start or in the middle.
 - Key bindings, named actions and a keymap.
 - Drag and drop with a payload, and files dragged in from outside.
 - Clipboard items other than text.
