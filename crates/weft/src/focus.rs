@@ -17,8 +17,8 @@ pub struct Key {
 
 impl Ui {
     /// Gives the focus to `id`, if it can take it. A focus from code does not
-    /// show the focus paint. A node outside the topmost modal overlay cannot
-    /// take it.
+    /// show the focus paint. A node outside the focus roots (the topmost modal
+    /// and the overlays above it) cannot take it.
     pub fn focus(&mut self, id: NodeId) {
         let Some(n) = self.resolve(id).filter(|&n| self.nodes[n as usize].focusable && self.in_focus_scope(n)) else { return };
         self.set_focus(n, false);
@@ -56,7 +56,7 @@ impl Ui {
     /// returns true. When none does, Tab and Shift-Tab move the focus (Tab
     /// stays in a multi-line input), Enter and Space click the focused node,
     /// and Escape calls the dismiss handler of the topmost overlay that has
-    /// one, or else blurs. Returns whether anything reacted.
+    /// one, not reaching under a modal, or else blurs. Returns whether anything reacted.
     pub fn key(&mut self, key: &Key) -> bool {
         // The walk holds ids, not slots: a handler may remove nodes, and a
         // freed slot can be reused by a new node that must not get the key.
@@ -85,11 +85,13 @@ impl Ui {
         }
     }
 
-    /// Moves the focus one focusable node forward or back. Returns whether
-    /// there was one to go to.
+    /// Moves the focus one focusable node forward or back, through the focus
+    /// roots in Tab order. Returns whether there was one to go to.
     fn step_focus(&mut self, forward: bool) -> bool {
         let mut order = Vec::new();
-        self.collect_focusable(self.focus_root(), &mut order);
+        for root in self.focus_roots() {
+            self.collect_focusable(root, &mut order);
+        }
         let len = order.len();
         if len == 0 {
             return false;
