@@ -24,6 +24,7 @@ pub const BUTTON_PAGE: usize = 9;
 const SAMPLE_EVERY: Duration = Duration::from_millis(500);
 const APP_STATE_EVERY: Duration = Duration::from_secs(2);
 const REFRESH_EVERY: Duration = Duration::from_millis(33);
+const DEMO_STEP: Duration = Duration::from_secs(6);
 
 /// Whether a periodic timer is due at `now`; moves it to its next period.
 fn due(next: &mut Instant, every: Duration, now: Instant) -> bool {
@@ -615,6 +616,7 @@ pub struct Showcase {
     /// Frames drawn.
     pub frames: u64,
     seen_frame: u64,
+    demo: Option<Instant>,
     frame_stats: [u64; 3],
     sampled_stats: [u64; 3],
 }
@@ -838,6 +840,7 @@ impl Showcase {
             last_sample: None,
             frames: 0,
             seen_frame: 0,
+            demo: None,
             frame_stats: [0; 3],
             sampled_stats: [0; 3],
             t,
@@ -917,6 +920,23 @@ impl Showcase {
         self.scroll = scroll;
         let el = Self::track_el(&self.t, &self.commands, scroll);
         self.track = Self::replace(ui, self.track, el);
+        // Scrolling something shows the page it is on, as gpui_perf's show_scroll does.
+        let page = match scroll {
+            Scroll::Table if self.active != table_page() => Some(table_page()),
+            Scroll::List if self.active != list_page() => Some(list_page()),
+            Scroll::Watchlist if self.active != workspace_page() => Some(workspace_page()),
+            Scroll::Page if !matches!(self.page, Page::Components { .. }) => Some(BUTTON_PAGE),
+            _ => None,
+        };
+        if let Some(page) = page {
+            self.select(ui, page);
+        }
+    }
+
+    /// `--demo`: scrolls the sidebar, a page, the table and the list in
+    /// turn, [`DEMO_STEP`] each, as gpui_perf's `--demo` does.
+    pub fn start_demo(&mut self) {
+        self.demo = Some(Instant::now());
     }
 
     pub fn set_spinning(&mut self, ui: &mut Ui, spinning: bool) {
@@ -1248,6 +1268,11 @@ impl Showcase {
         if let Some(spinner) = self.spinner {
             let phase = (self.started.elapsed().as_secs_f32() % SPINNER_PERIOD) / SPINNER_PERIOD;
             ui.set_opacity(spinner, 0.2 + 0.8 * phase);
+        }
+        if let Some(started) = self.demo {
+            const ORDER: [Scroll; 4] = [Scroll::Sidebar, Scroll::Page, Scroll::Table, Scroll::List];
+            let step = (started.elapsed().as_secs() / DEMO_STEP.as_secs()) as usize;
+            self.set_scroll(ui, ORDER[step % ORDER.len()]);
         }
         self.step_scroll(ui);
         self.update_lists(ui);
