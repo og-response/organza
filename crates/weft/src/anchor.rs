@@ -1,0 +1,277 @@
+//! Anchored overlays: an overlay that sits beside a node and follows it. Each
+//! overlay goes through three phases. It is measured with no place of its own,
+//! then placed from that size, then watched: a change of the anchor's box, the
+//! window or the overlay's size sends it back to the measure. A round writes
+//! a style only when a value differs, so a still frame runs no layout.
+
+use taffy::prelude::LengthPercentageAuto;
+use taffy::style::{CompactLength, Position};
+
+use crate::geom::{Rect, Size};
+use crate::tree::{NodeId, Ui};
+
+/// The distance kept from the window's edges, in logical pixels.
+const EDGE: f32 = 8.;
+
+/// Where an anchored overlay sits across its anchor.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AnchorAlign {
+    /// The overlay's left edge is the anchor's left edge.
+    #[default]
+    Start,
+    /// The overlay's centre is the anchor's centre.
+    Center,
+}
+
+/// Ties an overlay to a node: it sits under the node and follows it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Anchor {
+    /// The node the overlay follows. When it is gone, an overlay that is placed
+    /// keeps its place. One that is not placed yet goes back to the style it had
+    /// at its last place, or as it was opened, and is not placed again.
+    pub node: NodeId,
+    /// The space between the anchor and the overlay, in logical pixels.
+    pub gap: f32,
+    /// Where the overlay sits across the anchor.
+    pub align: AnchorAlign,
+    /// Whether the overlay is at least as wide as the anchor.
+    pub match_width: bool,
+}
+
+/// The element's own width and height limits, as it was opened.
+#[derive(Clone, Copy)]
+pub(crate) struct Own {
+    max_w: Option<f32>,
+    max_h: Option<f32>,
+    min_w: LengthPercentageAuto,
+}
+
+/// The anchor box and the window a placement was worked out from.
+#[derive(Clone, Copy, PartialEq)]
+struct Inputs {
+    anchor: Rect,
+    window: Size,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Phase {
+    /// Opened, and not yet measured.
+    Fresh,
+    /// Given no place, so that its own size shows. The next round places it.
+    Measuring,
+    /// Placed from `from`, which is None once the anchor is gone. `size` is
+    /// the overlay's size at the first check after the placement, or None
+    /// before that check.
+    Placed { from: Option<Inputs>, size: Option<Size> },
+}
+
+/// The anchor of an open overlay, and where it is in its phases.
+#[derive(Clone)]
+pub(crate) struct AnchorState {
+    anchor: Anchor,
+    own: Own,
+    phase: Phase,
+    /// The overlay's style as it was last left by a placement, or as it was
+    /// opened. An anchor that dies before a placement leaves it this way.
+    keep: taffy::Style,
+}
+
+impl AnchorState {
+    /// The state of an overlay that has not been measured yet.
+    pub(crate) fn new(anchor: Anchor, own: Own, style: taffy::Style) -> Self {
+        Self { anchor, own, phase: Phase::Fresh, keep: style }
+    }
+}
+
+/// Where the overlay goes: its left and top, and the room its height may take.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Place {
+    left: f32,
+    top: f32,
+    room: f32,
+}
+
+/// Works out where an overlay of `w` by `h` goes under or over `a`. It goes below
+/// when it fits there, else above when it fits there, else to the side with more
+/// room, with its height cut to that room.
+fn place(a: Rect, w: f32, h: f32, window: Size, gap: f32, align: AnchorAlign) -> Place {
+    let across = match align {
+        AnchorAlign::Start => a.x,
+        AnchorAlign::Center => a.x + (a.w - w) / 2.,
+    };
+    let left = across.min(window.w - EDGE - w).max(EDGE);
+    let below_top = a.bottom() + gap;
+    let below_room = window.h - EDGE - below_top;
+    let above_room = a.y - gap - EDGE;
+    if h <= below_room {
+        Place { left, top: below_top, room: below_room }
+    } else if h <= above_room {
+        Place { left, top: a.y - gap - h, room: above_room }
+    } else if below_room >= above_room {
+        Place { left, top: below_top, room: below_room }
+    } else {
+        Place { left, top: EDGE, room: above_room }
+    }
+}
+
+impl Ui {
+    /// The own limits of the node `id`, read from its style before any placement.
+    pub(crate) fn own_limits(&self, id: NodeId) -> Option<Own> {
+        let style = &self.style(id)?;
+        Some(Own {
+            max_w: length_of(style.max_size.width),
+            max_h: length_of(style.max_size.height),
+            min_w: style.min_size.width,
+        })
+    }
+
+    /// Takes one step for every anchored overlay. Returns whether another pass is due.
+    pub(crate) fn place_anchored(&mut self) -> bool {
+        let mut changed = false;
+        for i in 0..self.open_overlays.len() {
+            if self.open_overlays[i].anchor.is_some() {
+                changed |= self.place_one(i);
+            }
+        }
+        changed
+    }
+
+    /// One step of an overlay's phases. Returns whether another pass is due:
+    /// every step that changes the phase asks for one, so the next pass checks
+    /// the result even when the style did not change.
+    fn place_one(&mut self, i: usize) -> bool {
+        let Some(state) = self.open_overlays[i].anchor.clone() else { return false };
+        let Some(n) = self.resolve(self.open_overlays[i].id) else { return false };
+        let window = Size { w: self.viewport.w, h: self.viewport.h };
+        let Some(a) = self.bounds(state.anchor.node) else {
+            return self.release(i, n, &state);
+        };
+        let now = Inputs { anchor: a, window };
+        match state.phase {
+            Phase::Fresh => {
+                self.set_phase(i, Phase::Measuring);
+                self.restyle_measure(n, &state, a, window);
+                true
+            }
+            Phase::Measuring => {
+                let size = self.laid_out_size(n);
+                let p = place(a, size.w, size.h, window, state.anchor.gap, state.anchor.align);
+                self.set_phase(i, Phase::Placed { from: Some(now), size: None });
+                self.restyle_placed(n, &state, a, p, window);
+                self.keep_style(i, n);
+                true
+            }
+            Phase::Placed { from, size } => {
+                if from != Some(now) {
+                    return self.remeasure(i, n, &state, a, window);
+                }
+                let laid = self.laid_out_size(n);
+                match size {
+                    None => {
+                        self.set_phase(i, Phase::Placed { from, size: Some(laid) });
+                        false
+                    }
+                    Some(prev) if prev == laid => false,
+                    Some(_) => self.remeasure(i, n, &state, a, window),
+                }
+            }
+        }
+    }
+
+    /// Sends a placed overlay back to the measure. Returns that a pass is due.
+    fn remeasure(&mut self, i: usize, n: u32, state: &AnchorState, a: Rect, window: Size) -> bool {
+        self.set_phase(i, Phase::Measuring);
+        self.restyle_measure(n, state, a, window);
+        true
+    }
+
+    /// The anchor is gone. An overlay not yet placed goes back to the style it
+    /// had with its last place, or as it was opened, and is not placed again.
+    /// A placed one stays as it is. Returns whether a pass is due.
+    fn release(&mut self, i: usize, n: u32, state: &AnchorState) -> bool {
+        if matches!(state.phase, Phase::Placed { .. }) {
+            return false;
+        }
+        self.set_phase(i, Phase::Placed { from: None, size: None });
+        let keep = state.keep.clone();
+        self.restyle(n, |s| *s = keep);
+        true
+    }
+
+    fn set_phase(&mut self, i: usize, phase: Phase) {
+        if let Some(state) = self.open_overlays[i].anchor.as_mut() {
+            state.phase = phase;
+        }
+    }
+
+    /// Keeps the style of the placed overlay in node `n`, for when its anchor goes.
+    fn keep_style(&mut self, i: usize, n: u32) {
+        let style = self.nodes[n as usize].style.clone();
+        if let Some(state) = self.open_overlays[i].anchor.as_mut() {
+            state.keep = style;
+        }
+    }
+
+    /// Gives the overlay no place: its insets are cleared, and its limits are
+    /// those of the window, so that its own size shows.
+    fn restyle_measure(&mut self, n: u32, state: &AnchorState, a: Rect, window: Size) {
+        let limits = limits(state, a, window, None);
+        self.restyle(n, |s| {
+            s.inset.left = LengthPercentageAuto::auto();
+            s.inset.top = LengthPercentageAuto::auto();
+            set_limits(s, limits);
+        });
+    }
+
+    /// Puts the overlay at its place, with the height its room allows.
+    fn restyle_placed(&mut self, n: u32, state: &AnchorState, a: Rect, p: Place, window: Size) {
+        let limits = limits(state, a, window, Some(p.room));
+        self.restyle(n, |s| {
+            s.position = Position::Absolute;
+            s.inset.left = LengthPercentageAuto::length(p.left);
+            s.inset.top = LengthPercentageAuto::length(p.top);
+            set_limits(s, limits);
+        });
+    }
+
+    /// The border-box size node `n` was laid out at, in logical pixels.
+    fn laid_out_size(&self, n: u32) -> Size {
+        let s = self.nodes[n as usize].layout.size;
+        Size { w: s.width, h: s.height }
+    }
+
+    /// Changes the layout style of node `n`.
+    fn restyle(&mut self, n: u32, f: impl FnOnce(&mut taffy::Style)) {
+        self.set_style(self.id(n), f);
+    }
+}
+
+/// The width and height limits of an overlay, and its minimum width.
+#[derive(Clone, Copy)]
+struct Limits {
+    max_w: f32,
+    max_h: f32,
+    min_w: LengthPercentageAuto,
+}
+
+/// The limits for an overlay under `state`, with the window and the room its height may take (the window's height when None).
+fn limits(state: &AnchorState, a: Rect, window: Size, room: Option<f32>) -> Limits {
+    let cap_w = (window.w - 2. * EDGE).max(0.);
+    let max_w = state.own.max_w.map_or(cap_w, |m| m.min(cap_w));
+    let cap_h = room.unwrap_or(window.h).max(0.);
+    let max_h = state.own.max_h.map_or(cap_h, |m| m.min(cap_h));
+    let min_w = if state.anchor.match_width { LengthPercentageAuto::length(a.w.min(max_w)) } else { state.own.min_w };
+    Limits { max_w, max_h, min_w }
+}
+
+fn set_limits(s: &mut taffy::Style, l: Limits) {
+    s.max_size.width = LengthPercentageAuto::length(l.max_w);
+    s.max_size.height = LengthPercentageAuto::length(l.max_h);
+    s.min_size.width = l.min_w;
+}
+
+/// The length a style value holds in pixels, or None when it is auto or a percentage.
+fn length_of(d: LengthPercentageAuto) -> Option<f32> {
+    let raw = d.into_raw();
+    (raw.tag() == CompactLength::LENGTH_TAG).then(|| raw.value())
+}

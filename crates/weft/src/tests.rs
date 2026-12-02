@@ -257,13 +257,20 @@ fn random_el(rng: &mut Rng, depth: u32) -> El {
     if rng.below(5) == 0 {
         el = el.active_bg(rgb(rng.next() as u32 & 0xffffff)).active_scale(0.5 + rng.below(10) as f32 / 10.);
     }
+    if rng.below(5) == 0 {
+        el = el.overflow_hidden();
+    }
     let kids = if depth == 0 { 0 } else { rng.below(5) };
     for _ in 0..kids {
         el = el.child(random_el(rng, depth - 1));
     }
     if rng.below(3) == 0 {
         let words = ["alpha", "be", "gamma delta", "7.25", "x", "\u{1F600}ok"];
-        el = el.child(text(words[rng.below(words.len())]));
+        let mut t = text(words[rng.below(words.len())]);
+        if rng.below(2) == 0 {
+            t = t.overflow_hidden().shadow(Color::BLACK.opacity(0.3), point(1., 1.), 3., 0.);
+        }
+        el = el.child(t);
     }
     el
 }
@@ -423,7 +430,9 @@ fn incremental_frames_match_a_full_rebuild() {
                 29 => {
                     let on_dismiss: Option<Handler> = (rng.below(2) == 0).then(|| Box::new(|ui: &mut Ui, id: NodeId| ui.close_overlay(id)) as Handler);
                     let owner = (rng.below(2) == 0).then(|| nodes[rng.below(nodes.len())]);
-                    let options = Overlay { modal: rng.below(3) == 0, on_dismiss, owner };
+                    let align = if rng.below(2) == 0 { AnchorAlign::Start } else { AnchorAlign::Center };
+                    let anchor = (rng.below(2) == 0).then(|| Anchor { node: nodes[rng.below(nodes.len())], gap: rng.below(12) as f32, align, match_width: rng.below(2) == 0 });
+                    let options = Overlay { modal: rng.below(3) == 0, on_dismiss, owner, anchor };
                     let el = random_el(&mut rng, 2).absolute().left(rng.below(300) as f32).top(rng.below(200) as f32);
                     ui.open_overlay(el, options);
                 }
@@ -993,11 +1002,82 @@ fn a_transform_set_after_mount_moves_the_children_too() {
 }
 
 #[test]
-fn hit_testing_keeps_the_layout_box_under_a_transform() {
+fn a_node_given_two_slots_gives_its_id_to_both() {
+    let (a, b) = (Slot::default(), Slot::default());
+    let ui = ui(div().size_full().child(div().w(10.).h(10.).slot(&a).slot(&b)));
+    assert!(a.get().is_some());
+    assert_eq!(a.get(), b.get());
+    assert_eq!(a.get(), Some(ui.id(ui.nodes[ui.root as usize].children[0])));
+}
+
+#[test]
+fn hit_testing_follows_a_scale_to_where_the_node_is_drawn() {
     let a = Slot::default();
     let ui = ui(div().size_full().child(div().w(100.).h(20.).scale(2.).slot(&a)));
-    assert_ne!(ui.hit_test(point(120., 10.)), a.get(), "outside the layout box, inside the drawing");
+    assert_eq!(ui.hit_test(point(120., 10.)), a.get(), "outside the layout box, inside the drawing");
     assert_eq!(ui.hit_test(point(5., 5.)), a.get());
+    assert_ne!(ui.hit_test(point(160., 10.)), a.get(), "past the drawn right edge at 150");
+    assert_eq!(ui.bounds(a.get().unwrap()), Some(Rect::new(0., 0., 100., 20.)), "bounds still give the layout box");
+}
+
+#[test]
+fn hit_testing_follows_a_translate() {
+    let a = Slot::default();
+    let ui = ui(div().size_full().child(div().w(100.).h(20.).translate(50., 0.).slot(&a)));
+    assert_eq!(ui.hit_test(point(120., 10.)), a.get());
+    assert_ne!(ui.hit_test(point(20., 10.)), a.get(), "where the layout box was");
+}
+
+#[test]
+fn a_node_scaled_to_zero_is_never_hit() {
+    let a = Slot::default();
+    let ui = ui(div().size_full().child(div().w(100.).h(20.).scale(0.).slot(&a)));
+    assert_ne!(ui.hit_test(point(50., 10.)), a.get());
+}
+
+#[test]
+fn a_subtree_moves_with_its_scaled_or_translated_parent() {
+    let (a, b) = (Slot::default(), Slot::default());
+    let ui = ui(div().size_full().child(div().w(100.).h(100.).translate(30., 0.).slot(&a).child(div().w(20.).h(20.).slot(&b))));
+    assert_eq!(ui.hit_test(point(40., 5.)), b.get(), "the child moved with its parent");
+    assert_ne!(ui.hit_test(point(10., 5.)), b.get());
+}
+
+#[test]
+fn hover_and_pressed_transforms_do_not_move_the_hit_area() {
+    let a = Slot::default();
+    let mut ui = ui(div().size_full().child(div().w(100.).h(20.).hover_scale(3.).active_translate(200., 0.).slot(&a)));
+    assert_ne!(ui.hit_test(point(160., 10.)), a.get(), "the hover scale is not the base transform");
+    ui.dispatch(Event::MouseMove { pos: point(5., 5.) });
+    ui.prepare();
+    assert_ne!(ui.hit_test(point(160., 10.)), a.get(), "a hovered node is hit where its base paint is");
+    assert_eq!(ui.hit_test(point(5., 5.)), a.get());
+}
+
+#[test]
+fn a_part_drawn_outside_a_clipping_ancestor_is_not_hit() {
+    let (outer, inner) = (Slot::default(), Slot::default());
+    let ui = ui(div().size_full().child(
+        div().absolute().left(0.).top(0.).w(100.).h(100.).overflow_hidden().slot(&outer).child(div().absolute().left(60.).top(60.).w(50.).h(50.).scale(2.).slot(&inner)),
+    ));
+    assert_eq!(ui.hit_test(point(40., 40.)), inner.get(), "drawn inside the clip");
+    assert_eq!(ui.hit_test(point(120., 120.)), Some(ui.root()), "drawn past the clip, so the page under it is hit");
+}
+
+#[test]
+fn a_drag_reports_its_local_point_in_the_scaled_node() {
+    let a = Slot::default();
+    let seen = Rc::new(std::cell::Cell::new(None));
+    let s = seen.clone();
+    let mut ui = ui(div().size_full().child(
+        div().w(100.).h(20.).scale(2.).slot(&a).on_drag(move |_, _, e| {
+            if e.phase == DragPhase::Start {
+                s.set(Some(e.local));
+            }
+        }),
+    ));
+    ui.dispatch(Event::MouseDown { pos: point(120., 10.) });
+    assert_eq!(seen.get(), Some(point(85., 10.)));
 }
 
 #[test]
@@ -2202,4 +2282,259 @@ fn a_font_size_that_rounds_to_zero_draws_nothing() {
     assert!(glyph_keys_at(0.01).is_empty());
     assert!(glyph_keys_at(0.03).is_empty());
     assert_eq!(glyph_keys_at(0.032).len(), 2, "1/16 is the smallest size that draws");
+}
+
+// Handlers added more than once.
+
+type Log = Rc<std::cell::RefCell<Vec<&'static str>>>;
+
+fn logged(log: &Log, name: &'static str) -> impl FnMut(&mut Ui, NodeId) + 'static {
+    let log = log.clone();
+    move |_, _| log.borrow_mut().push(name)
+}
+
+#[test]
+fn every_click_handler_runs_in_the_order_it_was_added() {
+    let log = Log::default();
+    let a = Slot::default();
+    let mut ui = ui(div().size_full().child(div().w(50.).h(50.).slot(&a).on_click(logged(&log, "first")).on_click(logged(&log, "second"))));
+    let c = ui.bounds(a.get().unwrap()).unwrap().center();
+    ui.dispatch(Event::MouseDown { pos: c });
+    ui.dispatch(Event::MouseUp { pos: c });
+    assert_eq!(*log.borrow(), ["first", "second"]);
+}
+
+#[test]
+fn a_later_click_handler_does_not_run_once_an_earlier_one_removed_the_node() {
+    let log = Log::default();
+    let a = Slot::default();
+    let remove = {
+        let log = log.clone();
+        move |ui: &mut Ui, id: NodeId| {
+            log.borrow_mut().push("remove");
+            ui.remove(id);
+        }
+    };
+    let mut ui = ui(div().size_full().child(div().w(50.).h(50.).slot(&a).on_click(remove).on_click(logged(&log, "later"))));
+    let c = ui.bounds(a.get().unwrap()).unwrap().center();
+    ui.dispatch(Event::MouseDown { pos: c });
+    ui.dispatch(Event::MouseUp { pos: c });
+    assert_eq!(*log.borrow(), ["remove"]);
+}
+
+#[test]
+fn every_scroll_handler_runs_and_set_on_scroll_replaces_them_all() {
+    let log = Log::default();
+    let a = Slot::default();
+    let mut ui = ui(div().size_full().child(
+        div().w(50.).h(50.).overflow_y_scroll().slot(&a).on_scroll(logged(&log, "first")).on_scroll(logged(&log, "second")).child(div().h(200.)),
+    ));
+    let id = a.get().unwrap();
+    ui.scroll_to(id, 10.);
+    assert_eq!(*log.borrow(), ["first", "second"]);
+    log.borrow_mut().clear();
+    ui.set_on_scroll(id, Box::new(logged(&log, "replaced")));
+    ui.scroll_to(id, 20.);
+    assert_eq!(*log.borrow(), ["replaced"]);
+}
+
+#[test]
+fn every_hover_handler_is_called_on_enter_and_leave() {
+    let seen = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let (s1, s2) = (seen.clone(), seen.clone());
+    let a = Slot::default();
+    let mut ui = ui(div().size_full().child(
+        div()
+            .w(50.)
+            .h(50.)
+            .slot(&a)
+            .on_hover(move |_, _, entered| s1.borrow_mut().push(("first", entered)))
+            .on_hover(move |_, _, entered| s2.borrow_mut().push(("second", entered))),
+    ));
+    ui.dispatch(Event::MouseMove { pos: point(5., 5.) });
+    ui.prepare();
+    ui.dispatch(Event::MouseMove { pos: point(700., 500.) });
+    ui.prepare();
+    assert_eq!(*seen.borrow(), [("first", true), ("second", true), ("first", false), ("second", false)]);
+}
+
+#[test]
+fn every_drag_handler_gets_each_step() {
+    let log = Log::default();
+    let a = Slot::default();
+    let first = {
+        let log = log.clone();
+        move |_: &mut Ui, _: NodeId, _: DragEvent| log.borrow_mut().push("a")
+    };
+    let second = {
+        let log = log.clone();
+        move |_: &mut Ui, _: NodeId, _: DragEvent| log.borrow_mut().push("b")
+    };
+    let mut ui = ui(div().size_full().child(div().w(50.).h(50.).slot(&a).on_drag(first).on_drag(second)));
+    ui.dispatch(Event::MouseDown { pos: point(5., 5.) });
+    ui.dispatch(Event::MouseUp { pos: point(5., 5.) });
+    assert_eq!(*log.borrow(), ["a", "b", "a", "b"]);
+}
+
+#[test]
+fn every_scroll_metrics_handler_is_called_for_a_change() {
+    let log = Log::default();
+    let a = Slot::default();
+    let _ui = ui(div().size_full().child(
+        div().w(50.).h(50.).overflow_y_scroll().slot(&a).on_scroll_metrics({
+            let log = log.clone();
+            move |_, _, _| log.borrow_mut().push("first")
+        }).on_scroll_metrics(logged_metrics(&log, "second")),
+    ));
+    assert_eq!(*log.borrow(), ["first", "second"]);
+}
+
+fn logged_metrics(log: &Log, name: &'static str) -> impl FnMut(&mut Ui, NodeId, ScrollMetrics) + 'static {
+    let log = log.clone();
+    move |_, _, _| log.borrow_mut().push(name)
+}
+
+#[test]
+fn the_first_key_handler_that_returns_true_stops_the_later_ones() {
+    let log = Log::default();
+    let a = Slot::default();
+    let mut ui = ui(div().size_full().child(div().w(50.).h(50.).focusable().slot(&a)
+        .on_key({
+            let log = log.clone();
+            move |_, _, _| {
+                log.borrow_mut().push("first");
+                true
+            }
+        })
+        .on_key({
+            let log = log.clone();
+            move |_, _, _| {
+                log.borrow_mut().push("second");
+                true
+            }
+        })));
+    ui.focus(a.get().unwrap());
+    assert!(ui.key(&Key { name: "x".into(), ..Default::default() }));
+    assert_eq!(*log.borrow(), ["first"]);
+}
+
+#[test]
+fn a_key_handler_that_returns_false_lets_the_later_one_run() {
+    let log = Log::default();
+    let a = Slot::default();
+    let mut ui = ui(div().size_full().child(div().w(50.).h(50.).focusable().slot(&a)
+        .on_key({
+            let log = log.clone();
+            move |_, _, _| {
+                log.borrow_mut().push("first");
+                false
+            }
+        })
+        .on_key({
+            let log = log.clone();
+            move |_, _, _| {
+                log.borrow_mut().push("second");
+                true
+            }
+        })));
+    ui.focus(a.get().unwrap());
+    assert!(ui.key(&Key { name: "x".into(), ..Default::default() }));
+    assert_eq!(*log.borrow(), ["first", "second"]);
+}
+
+// A text node that clips, and moving the view to a node.
+
+#[test]
+fn a_clipping_text_node_cuts_its_glyphs_at_its_border_box() {
+    let a = Slot::default();
+    let ui = ui(div().size_full().child(text("one line that is far too long for its box").whitespace_nowrap().w(160.).overflow_hidden().slot(&a)));
+    let glyphs: Vec<Instance> = ui.layer_instances(0).0.iter().copied().filter(|i| i.kind == KIND_GLYPH).collect();
+    assert!(!glyphs.is_empty());
+    assert!(glyphs.iter().all(|g| g.clip[2] == 160.), "every glyph is cut at the box's right edge");
+    let box_h = ui.layout_size(a.get().unwrap()).unwrap().h;
+    assert!(glyphs.iter().all(|g| g.clip[3] == box_h));
+}
+
+#[test]
+fn a_text_change_that_only_patches_keeps_the_clip_of_a_clipping_text_node() {
+    let a = Slot::default();
+    let mut ui = ui(div().size_full().child(text("fives").whitespace_nowrap().w(160.).overflow_hidden().slot(&a)));
+    let id = a.get().unwrap();
+    ui.set_text(id, "abcde");
+    ui.prepare();
+    let s = ui.stats();
+    assert!(s.patches >= 1, "the change is patched in place: {s:?}");
+    let glyphs: Vec<Instance> = ui.layer_instances(0).0.iter().copied().filter(|i| i.kind == KIND_GLYPH).collect();
+    assert!(glyphs.iter().all(|g| g.clip[2] == 160.), "the patched glyphs keep the box clip");
+}
+
+#[test]
+fn reveal_scrolls_a_node_into_view_and_does_nothing_for_a_stale_id() {
+    let (list, item) = (Slot::default(), Slot::default());
+    let mut ui = ui(div().size_full().child(
+        div().w(100.).h(50.).overflow_y_scroll().slot(&list).child(div().h(200.).child(div().absolute().left(0.).top(150.).w(20.).h(20.).slot(&item))),
+    ));
+    let id = item.get().unwrap();
+    assert_eq!(ui.scroll_y(list.get().unwrap()), Some(0.));
+    ui.reveal(id);
+    ui.prepare();
+    let view = ui.bounds(list.get().unwrap()).unwrap();
+    let r = ui.bounds(id).unwrap();
+    assert!(r.y >= view.y && r.bottom() <= view.y + 50., "{r:?} in {view:?}");
+    ui.remove(id);
+    ui.reveal(id);
+}
+
+#[test]
+fn overflow_hidden_on_a_text_node_cuts_only_its_text_not_its_shadow_or_fill() {
+    let a = Slot::default();
+    let page = div().size_full().child(
+        div().w(300.).h(100.).overflow_hidden().child(
+            text("one line that is far too long for its box").whitespace_nowrap().w(160.).bg(rgb(0x123456)).shadow(Color::BLACK, point(2., 2.), 4., 0.).overflow_hidden().slot(&a),
+        ),
+    );
+    let mut ui = ui(page);
+    let id = a.get().unwrap();
+    let parent_clip = [0., 0., 300., 100.];
+    let check = |ui: &Ui, box_h: f32| {
+        let inst = ui.layer_instances(0).0;
+        let shadow = inst.iter().find(|i| i.kind == KIND_SHADOW).expect("a shadow");
+        let fill = inst.iter().find(|i| i.kind == KIND_QUAD).expect("a fill");
+        assert_eq!(shadow.clip, parent_clip, "the shadow keeps the parent's clip");
+        assert_eq!(fill.clip, parent_clip, "the fill keeps the parent's clip");
+        let glyphs: Vec<Instance> = inst.iter().copied().filter(|i| i.kind == KIND_GLYPH).collect();
+        assert!(!glyphs.is_empty(), "kinds {:?}", inst.iter().map(|i| i.kind).collect::<Vec<_>>());
+        assert!(glyphs.iter().all(|g| g.clip == [0., 0., 160., box_h]), "the glyphs are cut at the box: {:?}", glyphs[0].clip);
+    };
+    let box_h = ui.layout_size(id).unwrap().h;
+    check(&ui, box_h);
+
+    ui.set_text(id, "abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopq");
+    ui.prepare();
+    check(&ui, box_h);
+
+    ui.set_paint(id, |p| p.transform = Transform { scale: 1.5, translate: point(4., 0.) });
+    ui.prepare();
+    let inst = ui.layer_instances(0).0;
+    let glyphs: Vec<Instance> = inst.iter().copied().filter(|i| i.kind == KIND_GLYPH).collect();
+    assert!(!glyphs.is_empty());
+    assert!(glyphs.iter().all(|g| g.clip == [0., 0., 160., box_h]), "a transform keeps the box clip");
+}
+
+#[test]
+fn a_hover_patch_of_a_clipping_text_node_keeps_its_clips() {
+    let a = Slot::default();
+    let mut ui = ui(div().size_full().child(
+        text("one line that is far too long for its box").whitespace_nowrap().w(160.).bg(rgb(0x123456)).hover_bg(rgb(0x654321)).shadow(Color::BLACK, point(2., 2.), 4., 0.).overflow_hidden().slot(&a),
+    ));
+    let id = a.get().unwrap();
+    let box_h = ui.layout_size(id).unwrap().h;
+    let shadow_clip = ui.layer_instances(0).0.iter().find(|i| i.kind == KIND_SHADOW).unwrap().clip;
+    ui.dispatch(Event::MouseMove { pos: point(5., 5.) });
+    ui.prepare();
+    assert!(ui.stats().patches >= 1, "the hover is a patch: {:?}", ui.stats());
+    let inst = ui.layer_instances(0).0;
+    let glyphs: Vec<Instance> = inst.iter().copied().filter(|i| i.kind == KIND_GLYPH).collect();
+    assert!(glyphs.iter().all(|g| g.clip == [0., 0., 160., box_h]), "the hover patch keeps the glyph clip");
+    assert!(inst.iter().filter(|i| i.kind == KIND_SHADOW).all(|s| s.clip == shadow_clip), "the shadow keeps its clip");
 }

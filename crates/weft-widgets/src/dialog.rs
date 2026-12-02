@@ -26,7 +26,7 @@ impl Theme {
             .bg(Color::BLACK.opacity(0.4))
             .on_click(|ui, id| ui.close_overlay(id))
             .child(panel);
-        ui.open_overlay(backdrop, Overlay { modal: true, on_dismiss: Some(Box::new(|ui: &mut Ui, id: NodeId| ui.close_overlay(id))), owner: None })
+        ui.open_overlay(backdrop, Overlay { modal: true, on_dismiss: Some(Box::new(|ui: &mut Ui, id: NodeId| ui.close_overlay(id))), owner: None, anchor: None })
     }
 }
 
