@@ -82,8 +82,7 @@ pub struct Paint {
     pub radius: Corners,
     pub shadow: Option<Shadow>,
     pub gradient: Option<Gradient>,
-    /// The image drawn over the background. Only the base paint sets it:
-    /// hover and pressed paints keep the base image.
+    /// The image drawn over the background.
     pub image: Option<ImageFill>,
     pub opacity: f32,
     pub transform: Transform,
@@ -218,8 +217,21 @@ pub(crate) struct Handlers {
 
 /// Whether any state of a node moves it. Such a node roots a layer of its
 /// own, so its subtree moves with it without being encoded again.
-fn moves(paint: &Paint, hover: Option<&Paint>, active: Option<&Paint>) -> bool {
-    [Some(paint), hover, active].into_iter().flatten().any(|p| !p.transform.is_identity())
+fn moves(paint: &Paint, hover: Option<&StatePaint>, active: Option<&StatePaint>) -> bool {
+    !paint.transform.is_identity() || [hover, active].into_iter().flatten().any(|s| !s.paint.transform.is_identity())
+}
+
+/// How a node looks in one state: its base paint with some parts replaced.
+pub(crate) struct StatePaint {
+    pub refine: Refine,
+    pub paint: Paint,
+}
+
+impl StatePaint {
+    fn new(refine: Refine, base: &Paint) -> Box<StatePaint> {
+        let paint = refine.apply(base);
+        Box::new(StatePaint { refine, paint })
+    }
 }
 
 pub(crate) struct Node {
@@ -229,15 +241,15 @@ pub(crate) struct Node {
     pub children: Vec<u32>,
     pub style: taffy::Style,
     pub paint: Paint,
-    pub hover: Option<Box<Paint>>,
+    pub hover: Option<Box<StatePaint>>,
     pub hovered: bool,
     /// The paint shown while the node is pressed, if it sets one.
-    pub active: Option<Box<Paint>>,
+    pub active: Option<Box<StatePaint>>,
     pub pressed: bool,
     /// Whether the node can take the focus.
     pub focusable: bool,
     /// The paint shown while the node has the focus from the keyboard, if it sets one.
-    pub focus: Option<Box<Paint>>,
+    pub focus: Option<Box<StatePaint>>,
     pub focused: bool,
     /// How long changes to the paint take, if the node has a transition.
     pub transition: Option<std::time::Duration>,
@@ -272,9 +284,9 @@ impl Node {
     /// The paint the node shows: pressed wins over focus, and focus over hover.
     pub fn paint(&self) -> &Paint {
         match (&self.active, &self.focus, &self.hover) {
-            (Some(a), _, _) if self.pressed => a,
-            (_, Some(f), _) if self.focused => f,
-            (_, _, Some(h)) if self.hovered => h,
+            (Some(a), _, _) if self.pressed => &a.paint,
+            (_, Some(f), _) if self.focused => &f.paint,
+            (_, _, Some(h)) if self.hovered => &h.paint,
             _ => &self.paint,
         }
     }
@@ -567,9 +579,8 @@ impl Ui {
             let font = self.text.font(&ts.font);
             Box::new(TextNode { text: t.into(), style: ts.clone(), font, run: None, lines: Vec::new(), lines_width: f32::NAN })
         });
-        let hover = hover.map(|h| Box::new(h.apply(&paint)));
-        let active = active.map(|a| Box::new(a.apply(&paint)));
-        let focus: Option<Box<Paint>> = focus.map(|f: Refine| Box::new(f.apply(&paint)));
+        let state = |refine: Option<Refine>| refine.map(|r| StatePaint::new(r, &paint));
+        let (hover, active, focus) = (state(hover), state(active), state(focus));
         let layer_kind = layer_kind.or_else(|| moves(&paint, hover.as_deref(), active.as_deref()).then_some(LayerKind::Cached));
         let any_handler = on_click.is_some() || on_scroll.is_some() || on_key.is_some() || on_drag.is_some() || cursor.is_some();
         let handlers = any_handler.then(|| Box::new(Handlers { on_click, on_scroll, on_key, on_drag, cursor }));
@@ -812,7 +823,7 @@ impl Ui {
         f(&mut node.paint);
         if node.paint != before {
             for state in [&mut node.hover, &mut node.active, &mut node.focus].into_iter().flatten() {
-                state.opacity = node.paint.opacity;
+                state.paint = state.refine.apply(&node.paint);
             }
             let opacity_changed = node.paint.opacity != before.opacity || was_animating;
             let image_changed = node.paint.image.map(|f| f.id) != before.image.map(|f| f.id);
@@ -938,13 +949,14 @@ impl Ui {
         self.set_paint(id, |p| p.opacity = opacity);
     }
 
-    pub fn set_hover_paint(&mut self, id: NodeId, f: impl FnOnce(&mut Paint)) {
+    /// Changes how the node looks while the pointer is over it.
+    pub fn set_hover(&mut self, id: NodeId, f: impl FnOnce(&mut Refine)) {
         let Some(n) = self.resolve(id) else { return };
         let from = self.transition_from(n);
         let node = &mut self.nodes[n as usize];
-        let mut hover = node.hover.take().map(|h| *h).unwrap_or_else(|| node.paint.clone());
-        f(&mut hover);
-        node.hover = Some(Box::new(hover));
+        let mut refine = node.hover.take().map(|h| h.refine).unwrap_or_default();
+        f(&mut refine);
+        node.hover = Some(StatePaint::new(refine, &node.paint));
         // A node with a hover paint can be the hovered one, so the hover may move.
         self.hover_stale = true;
         self.promote(n);

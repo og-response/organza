@@ -71,34 +71,27 @@ impl TextRefine {
     }
 }
 
-/// What a hover or pressed state changes, as overrides of the base paint.
+/// What a hover, pressed or focused state changes. `None` keeps the base paint's value.
 #[derive(Clone, Default, Debug, PartialEq)]
-pub(crate) struct Refine {
+pub struct Refine {
     pub bg: Option<Color>,
     pub border_color: Option<Color>,
     pub shadow: Option<Shadow>,
+    pub gradient: Option<Gradient>,
     pub scale: Option<f32>,
     pub translate: Option<Point>,
 }
 
 impl Refine {
-    pub fn apply(&self, base: &Paint) -> Paint {
+    /// The base paint with the changes made.
+    pub(crate) fn apply(&self, base: &Paint) -> Paint {
         let mut p = base.clone();
-        if let Some(c) = self.bg {
-            p.bg = c;
-        }
-        if let Some(c) = self.border_color {
-            p.border_color = c;
-        }
-        if let Some(s) = self.shadow {
-            p.shadow = Some(s);
-        }
-        if let Some(s) = self.scale {
-            p.transform.scale = s;
-        }
-        if let Some(t) = self.translate {
-            p.transform.translate = t;
-        }
+        p.bg = self.bg.unwrap_or(p.bg);
+        p.border_color = self.border_color.unwrap_or(p.border_color);
+        p.shadow = self.shadow.or(p.shadow);
+        p.gradient = self.gradient.or(p.gradient);
+        p.transform.scale = self.scale.unwrap_or(p.transform.scale);
+        p.transform.translate = self.translate.unwrap_or(p.transform.translate);
         p
     }
 }

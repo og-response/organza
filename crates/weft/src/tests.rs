@@ -315,9 +315,9 @@ fn incremental_frames_match_a_full_rebuild() {
                     let shadow = Shadow { color: Color::BLACK.opacity(0.3), offset: point(2., 3.), blur: rng.below(10) as f32, spread: rng.below(5) as f32 - 2. };
                     let gradient = (rng.below(2) == 0).then(|| Gradient { angle: rng.below(360) as f32, from: c, to: Color::WHITE });
                     if rng.below(2) == 0 {
-                        ui.set_hover_paint(n, move |p| {
-                            p.bg = c;
-                            p.gradient = gradient;
+                        ui.set_hover(n, move |h| {
+                            h.bg = Some(c);
+                            h.gradient = gradient;
                         });
                     } else {
                         ui.set_paint(n, move |p| {
@@ -331,7 +331,10 @@ fn incremental_frames_match_a_full_rebuild() {
                     if rng.below(2) == 0 {
                         ui.set_paint(n, move |p| p.transform = transform);
                     } else {
-                        ui.set_hover_paint(n, move |p| p.transform = transform);
+                        ui.set_hover(n, move |h| {
+                            h.scale = Some(transform.scale);
+                            h.translate = Some(transform.translate);
+                        });
                     }
                 }
                 13 => {
@@ -1219,16 +1222,29 @@ fn an_image_moves_and_scales_with_its_transform_and_keeps_its_uv() {
 }
 
 #[test]
-fn a_hover_paint_does_not_change_the_image() {
+fn hover_press_and_focus_paints_follow_a_change_of_the_base_paint() {
     let mut ui = ui(div().size_full());
-    let (a, b) = (ui.add_image(picture(4, 4)), ui.add_image(picture(4, 4)));
-    let node = ui.append(ui.root(), img(a).w(10.).h(10.)).unwrap();
-    ui.set_hover_paint(node, |p| p.image = Some(ImageFill { id: b, fit: Fit::Contain }));
+    let (red, green, blue, grey) = (rgb(0xff0000), rgb(0x00ff00), rgb(0x0000ff), rgb(0x888888));
+    let node = ui.append(ui.root(), div().size(20.).bg(red).rounded(2.).focusable().hover_border_color(blue).active_bg(green).focus_border_color(green)).unwrap();
     ui.prepare();
-    ui.dispatch(Event::MouseMove { pos: point(5., 5.) });
-    ui.prepare();
-    assert_eq!(ui.plan().iter().find_map(|d| d.image), Some(a));
-    assert_eq!(the_image(&ui).rect, [0., 0., 10., 10.]);
+    ui.set_paint(node, |p| {
+        p.bg = grey;
+        p.radius = Corners::all(6.);
+    });
+    let shown = |ui: &mut Ui, event: Event| {
+        ui.dispatch(event);
+        let paint = ui.nodes[node.idx as usize].paint();
+        (paint.bg, paint.border_color, paint.radius)
+    };
+    let (pos, round) = (point(5., 5.), Corners::all(6.));
+    assert_eq!(shown(&mut ui, Event::MouseMove { pos }), (grey, blue, round), "the hover keeps what it does not set");
+    assert_eq!(shown(&mut ui, Event::MouseDown { pos }), (green, Color::TRANSPARENT, round));
+    ui.set_bg(node, red);
+    ui.set_hover(node, |h| h.bg = Some(blue));
+    assert_eq!(shown(&mut ui, Event::MouseUp { pos }), (blue, blue, round), "a hover set from code keeps what was set before");
+    ui.dispatch(Event::MouseExit);
+    ui.focus_next();
+    assert_eq!(shown(&mut ui, Event::MouseExit), (red, green, round));
 }
 
 #[test]
