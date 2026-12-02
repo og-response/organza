@@ -44,11 +44,99 @@ and paint something on every frame where anything changes.
 
 ## What Weft does not have yet
 
-GPUI is a full application framework; Weft is a renderer, a layout engine
-and input routing. Missing so far: text input and IME, keyboard focus and
-actions, accessibility, images, multiple windows, and every platform but
-macOS. The core's code size and dependency count are small partly for that
-reason; see BENCHMARKS.md for what is measured.
+Weft is a renderer, a layout engine and input routing, with a set of ready
+widgets on top. Missing so far: accessibility (there is no VoiceOver support),
+more than one window, Windows and Linux (only macOS has a platform crate),
+backdrop blur, and gradient text. The core's code size and dependency count are
+small partly for that reason; see BENCHMARKS.md for what is measured.
+
+## Glyph atlases
+
+Glyphs and icons are rasterized into atlases: a mask atlas for text and icons,
+which starts at 512 pixels and grows to 4096, and a colour atlas for colour
+glyphs such as emoji, which starts at 256 and grows to 2048. An atlas doubles
+its side when a rectangle does not fit, and what it holds stays where it was.
+
+When the largest size is full, a glyph or an icon that finds no room makes the
+text atlas start over empty. Then every live layer is encoded again, so no node
+keeps a place that is gone. A start over that still leaves something out waits
+for `ATLAS_HOLD` before it runs again. Frames in flight keep reading the old
+texture until they finish. A glyph larger than the largest size never fits, so
+it draws nothing.
+
+## Overlays and the second root
+
+The tree has two roots, each with its own layer. The page holds the app's nodes.
+When the element given to `Ui::new` asks for a layer, it is put under a full-size
+parent, so its layer is its own; the page is then that element. The overlay host
+is the second root, the size of the window, and every overlay hangs from it. Each overlay gets a layer of its own, so opening one
+encodes only that layer. Hit testing looks at the overlays first, from the top
+down. A modal overlay takes the pointer and the keyboard, and the page under it
+is not reached. The page's root style never applies to the host, so padding and
+flex on the page do not move an overlay.
+
+## Layout rounds of a frame
+
+`Ui::prepare` lays out the tree and then settles it. Settling calls the handlers
+that the layout made due, and lays out again after each round, so a handler's
+change shows in the same frame. The handlers are `on_scroll` for the containers
+that moved, `on_hover` for the nodes under the pointer that changed, and
+`on_scroll_metrics`. After the rounds, `prepare` steps the eased transitions and
+the caret blink, patches the paints that changed, encodes the layers that need
+it, and builds the draw plan. There are at most four such rounds. After
+the fourth, the pending moves are dropped: their offsets are already clamped,
+and the metrics are reported in the next frame. A container removed by a handler
+is skipped, and a node that takes the slot of a removed one is not called.
+
+## State paints
+
+A node has a base paint: background, border colour, radius, shadow, gradient,
+image, opacity and transform. Hover, pressed and focus each carry a refinement
+of a few of those fields, and `Refine::apply` gives the paint for the state.
+Each state change is a paint change: the node's instances are patched in place,
+and no layout runs. With `transition`, the paint eases from one state to the
+next over the duration, a fraction of the way each frame; an image does not
+ease. A node with a hover paint emits the same instances in both states, so a
+hover patches in place.
+
+## Focus
+
+One node holds the keyboard focus. A press gives it to the nearest focusable node
+under the pointer, or removes it when there is none. Tab and Shift-Tab move it
+through the focusable nodes in tree order, wrapping at the ends and scrolling the
+node into view. A focus from code does not show the
+focus paint, and a focus from Tab does. When a modal overlay opens, the focus it
+had is remembered and given back when the overlay closes. Keys go to the focused
+node, then to its ancestors, each through `on_key`. The first handler that
+returns true stops the others, and a key that no node uses goes to `App::key`.
+
+## Text input and IME
+
+A text input is two nodes. The outer node keeps the state and the box and roots
+its own layer. Its one child holds the text and is as wide as the box. Editing is
+a pure model in `edit.rs`: the text, the selection as an anchor and a caret, and
+the marked text of a composition. `EditCommand` changes it, and the caller passes
+the caret stops for vertical motions. Because the field is painted in the outer
+node's layer, an edit encodes only that layer.
+
+On macOS, `keys.rs` decides where a key press goes first and converts AppKit's
+UTF-16 offsets to byte offsets. The view implements `NSTextInputClient`:
+`insertText` and `setMarkedText` become `EditCommand`s, and
+`firstRectForCharacterRange` reports the caret's rectangle so that the system
+places its candidate window beside it. Losing the focus ends a composition: the
+marked text becomes plain text in the field, as `blurring_ends_the_composition_and_keeps_its_text`
+checks in `crates/weft/src/input_tests.rs`.
+
+## Widgets
+
+`weft-widgets` is a set of functions on `Theme`. Each returns an `El` that the
+app can chain builders on, such as `on_click`. A widget keeps the colours and
+sizes it was made with, so a theme that changes later does not restyle it.
+Widgets hold their own small state in shared cells, so a checkbox or a slider
+flips and shows the new value before its `on_change` runs. Each widget handles
+its keys and its focus paint itself, so Tab reaches every widget in order.
+Dialogs and tooltips are overlays. The widgets are tested headless with the
+same events the window sends.
 
 ## Crates
 

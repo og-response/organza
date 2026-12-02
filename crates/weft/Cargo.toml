@@ -2,6 +2,10 @@
 name = "weft"
 description = "Retained, layer-cached GPU UI core: tree, layout, text layout, encoding, input"
 edition.workspace = true
+readme = "../../README.md"
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
 license.workspace = true
 version.workspace = true
 rust-version.workspace = true

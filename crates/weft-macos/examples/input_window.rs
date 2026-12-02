@@ -5,10 +5,8 @@
 #[cfg(target_os = "macos")]
 fn main() {
     use weft::{Color, El, div, rgb, text_input};
-    use weft_macos::{App, WindowOptions};
+    use weft_macos::WindowOptions;
 
-    struct Page;
-    impl App for Page {}
 
     fn field(el: El) -> El {
         el.w(340.).px(10.).py(7.).bg(rgb(0xffffff)).border(1.).border_color(rgb(0xcbd5e1)).rounded(6.).text_color(rgb(0x0f172a)).text_size(16.)
@@ -23,7 +21,7 @@ fn main() {
             field(text_input(lines).multiline().h(90.)),
         ];
         ui.append(ui.root(), div().size_full().bg(rgb(0xf8fafc)).p(20.).flex_col().gap(16.).children(items));
-        Box::new(Page)
+        Box::new(())
     })
 }
 
