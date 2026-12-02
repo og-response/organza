@@ -26,6 +26,8 @@ struct VOut {
     float4 color [[flat]];
     float4 border_color [[flat]];
     float4 radii [[flat]];
+    float4 extra [[flat]];
+    float2 world;
     float border [[flat]];
     uint kind [[flat]];
     float scale [[flat]];
@@ -37,11 +39,31 @@ vertex VOut vs(uint vid [[vertex_id]], uint iid [[instance_id]],
                constant Uniforms& u [[buffer(1)]]) {
     Instance i = instances[iid];
     float2 corner = float2(float(vid & 1), float(vid >> 1));
-    float2 p = (i.rect.xy + corner * i.rect.zw + u.a.zw) * u.b.x;
+    // The box the instance covers, in layer coordinates. Strokes, polygons
+    // and arcs cover their bounds and one more pixel for the smoothed edge.
+    float4 box = i.rect;
+    float px = 1.0 / u.b.x;
+    if (i.kind == 3) {
+        float pad = i.data.x + px;
+        float2 lo = min(i.rect.xy, i.rect.zw) - pad;
+        float2 hi = max(i.rect.xy, i.rect.zw) + pad;
+        box = float4(lo, hi - lo);
+    } else if (i.kind == 4) {
+        float2 lo = min(min(i.rect.xy, i.rect.zw), min(i.data.xy, i.data.zw)) - px;
+        float2 hi = max(max(i.rect.xy, i.rect.zw), max(i.data.xy, i.data.zw)) + px;
+        box = float4(lo, hi - lo);
+    } else if (i.kind == 5) {
+        float r = i.rect.z + i.rect.w + px;
+        box = float4(i.rect.xy - r, 2.0 * r, 2.0 * r);
+    }
+    float2 world = box.xy + corner * box.zw;
+    float2 p = (world + u.a.zw) * u.b.x;
     VOut o;
     o.pos = float4(p.x / u.a.x * 2.0 - 1.0, 1.0 - p.y / u.a.y * 2.0, 0.0, 1.0);
-    o.local = corner * i.rect.zw;
-    o.size = i.rect.zw;
+    o.world = world;
+    o.extra = i.rect;
+    o.local = corner * box.zw;
+    o.size = box.zw;
     o.clip = (i.clip + u.a.zwzw) * u.b.x;
     o.color = unpack_unorm4x8_to_float(i.color);
     o.border_color = unpack_unorm4x8_to_float(i.border_color);
@@ -73,6 +95,54 @@ fragment float4 fs(VOut in [[stage_in]], texture2d<float> atlas [[texture(0)]]) 
     if (in.kind == 1) {
         constexpr sampler s(filter::nearest, address::clamp_to_edge);
         return in.color * atlas.sample(s, in.uv).r;
+    }
+    if (in.kind >= 3) {
+        // d: distance outside the shape in device pixels.
+        float d;
+        if (in.kind == 3) {
+            float2 a = in.extra.xy;
+            float2 ba = in.extra.zw - a;
+            float2 pa = in.world - a;
+            float h = clamp(dot(pa, ba) / max(dot(ba, ba), 1e-6), 0.0, 1.0);
+            d = (length(pa - ba * h) - in.radii.x) * in.scale;
+        } else if (in.kind == 4) {
+            float2 p[4] = { in.extra.xy, in.extra.zw, in.radii.xy, in.radii.zw };
+            float area = 0.0;
+            for (int k = 0; k < 4; k++) {
+                float2 a = p[k], b = p[(k + 1) % 4];
+                area += a.x * b.y - a.y * b.x;
+            }
+            float side = area >= 0.0 ? 1.0 : -1.0;
+            d = -1e9;
+            for (int k = 0; k < 4; k++) {
+                float2 e = p[(k + 1) % 4] - p[k];
+                float len = length(e);
+                if (len < 1e-5) {
+                    continue;
+                }
+                float2 q = in.world - p[k];
+                float out_dist = -side * (e.x * q.y - e.y * q.x) / len * in.scale;
+                // Vertical edges are cut hard so that neighbours share them without a seam.
+                if (abs(e.x) < 1e-4) {
+                    out_dist = out_dist > 0.0 ? 1e9 : -1e9;
+                }
+                d = max(d, out_dist);
+            }
+        } else {
+            float2 q = in.world - in.extra.xy;
+            float len = length(q);
+            float ring = (abs(len - in.extra.z) - in.extra.w) * in.scale;
+            float t = atan2(q.x, -q.y) - in.radii.x;
+            t -= 2.0 * M_PI_F * floor(t / (2.0 * M_PI_F));
+            float sweep = in.radii.y;
+            float edge = t <= sweep ? -min(t, sweep - t) : min(t - sweep, 2.0 * M_PI_F - t);
+            d = max(ring, edge * len * in.scale);
+        }
+        float coverage = clamp(0.5 - d, 0.0, 1.0);
+        if (coverage <= 0.0) {
+            discard_fragment();
+        }
+        return in.color * coverage;
     }
     float2 half_size = in.size * 0.5;
     float2 p = in.local - half_size;

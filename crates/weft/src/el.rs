@@ -96,6 +96,7 @@ pub struct El {
     pub(crate) on_click: Option<Handler>,
     pub(crate) on_scroll: Option<Handler>,
     pub(crate) slot: Option<Slot>,
+    pub(crate) painter: Option<crate::canvas::Painter>,
 }
 
 pub fn div() -> El {
@@ -110,7 +111,16 @@ pub fn div() -> El {
         on_click: None,
         on_scroll: None,
         slot: None,
+        painter: None,
     }
+}
+
+/// A node drawn by `paint`: lines, shapes and arcs, see [`crate::Canvas`].
+/// Size it with styles like any other node.
+pub fn canvas(paint: impl Fn(&mut crate::Canvas) + 'static) -> El {
+    let mut el = div();
+    el.painter = Some(std::rc::Rc::new(paint));
+    el
 }
 
 /// A text leaf.

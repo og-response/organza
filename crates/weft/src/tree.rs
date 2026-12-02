@@ -106,6 +106,7 @@ pub(crate) struct Node {
     pub inst_len: u32,
     pub inst_epoch: u32,
     pub handlers: Option<Box<Handlers>>,
+    pub painter: Option<crate::canvas::Painter>,
     pub paint_queued: bool,
 }
 
@@ -320,7 +321,7 @@ impl Ui {
 
     /// Builds `el` under `parent` (NONE for the root) in `layer`.
     fn mount(&mut self, el: El, parent: u32, layer: u32, inherited: &Rc<TextStyle>) -> u32 {
-        let El { style, paint, hover, text, text_style, children, layer: layer_kind, on_click, on_scroll, slot } = el;
+        let El { style, paint, hover, text, text_style, children, layer: layer_kind, on_click, on_scroll, slot, painter } = el;
         let ts = match text_style {
             Some(refine) => Rc::new(refine.apply(inherited)),
             None => inherited.clone(),
@@ -351,6 +352,7 @@ impl Ui {
             inst_len: 0,
             inst_epoch: 0,
             handlers,
+            painter,
             paint_queued: false,
         });
         let child_layer = match layer_kind {
@@ -505,6 +507,13 @@ impl Ui {
             } else {
                 self.queue_paint(n);
             }
+        }
+    }
+
+    /// Runs a canvas node's painter again, for data it reads that changed.
+    pub fn repaint(&mut self, id: NodeId) {
+        if let Some(n) = self.resolve(id) {
+            self.queue_paint(n);
         }
     }
 
