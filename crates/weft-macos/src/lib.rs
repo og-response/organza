@@ -8,7 +8,7 @@ mod renderer;
 
 use std::cell::RefCell;
 use std::path::Path;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
@@ -47,7 +47,16 @@ fn shortcut_key(chars: String, key_code: u16) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::shortcut_key;
+    use std::time::{Duration, Instant};
+
+    use super::{frame_time, shortcut_key};
+
+    #[test]
+    fn frame_i_is_at_start_plus_i_sixtieths_of_a_second() {
+        let start = Instant::now();
+        assert_eq!(frame_time(start, 1), start + Duration::from_secs_f64(1. / 60.));
+        assert_eq!(frame_time(start, 60), start + Duration::from_secs(1));
+    }
 
     #[test]
     fn a_non_latin_layout_gives_the_us_key_and_latin_layouts_keep_theirs() {
@@ -358,6 +367,12 @@ pub fn run(options: WindowOptions, build: impl FnOnce(&mut Ui) -> Box<dyn App>) 
     std::process::exit(0)
 }
 
+/// The time of frame `frame` (from 1) in a capture that starts at `start`:
+/// frames run at 60 Hz, so a shot is the same on every run.
+fn frame_time(start: Instant, frame: u64) -> Instant {
+    start + Duration::from_secs_f64(frame as f64 / 60.)
+}
+
 /// Runs `frames` application frames without a window, draws the last one
 /// at `scale` and writes it to `path` as a PNG. `build` is as in [`run`].
 pub fn snapshot(
@@ -374,8 +389,9 @@ pub fn snapshot(
     let root: El = div().size_full();
     let mut ui = Ui::new(Box::new(text), Size { w: options.width as f32, h: options.height as f32 }, scale as f32, root);
     let mut application = build(&mut ui);
+    let start = Instant::now();
     for frame in 1..=frames {
-        let now = Instant::now();
+        let now = frame_time(start, frame);
         ui.advance_to(now);
         application.frame(&mut ui, &FrameInfo { frame, time: now });
         ui.take_wake();

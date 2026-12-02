@@ -642,3 +642,27 @@ fn a_missing_shadow_or_gradient_moves_from_transparent_or_the_background() {
     assert_eq!(end.shadow.unwrap().color.a, 0.);
     assert_eq!(end.gradient.unwrap().from, rgb(0xff0000));
 }
+
+#[test]
+fn a_hover_shadow_replaces_the_base_shadow_while_hovered() {
+    let mut ui = ui(div().size_full().child(
+        div().w(100.).h(50.).bg(rgb(0xff0000)).shadow(Color::BLACK, point(0., 2.), 4., 0.).hover_shadow(Color::BLACK, point(0., 8.), 20., 0.),
+    ));
+    let blur = |ui: &Ui| instances(ui)[0].1.iter().find(|i| i.kind == KIND_SHADOW).expect("a shadow").border;
+    assert_eq!(blur(&ui), 4.);
+    ui.dispatch(Event::MouseMove { pos: point(5., 5.) });
+    ui.prepare();
+    assert_eq!(blur(&ui), 20.);
+    ui.dispatch(Event::MouseMove { pos: point(500., 500.) });
+    ui.prepare();
+    assert_eq!(blur(&ui), 4.);
+}
+
+#[test]
+fn without_a_hover_shadow_the_base_shadow_stays_on_hover() {
+    let mut ui = ui(div().size_full().child(div().w(100.).h(50.).bg(rgb(0xff0000)).hover_bg(rgb(0x0000ff)).shadow(Color::BLACK, point(0., 2.), 4., 0.)));
+    ui.dispatch(Event::MouseMove { pos: point(5., 5.) });
+    ui.prepare();
+    let shadow = instances(&ui)[0].1.iter().find(|i| i.kind == KIND_SHADOW).expect("a shadow").border;
+    assert_eq!(shadow, 4.);
+}

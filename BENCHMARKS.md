@@ -117,6 +117,27 @@ The two showcases hold the same pages, so the binaries compare like for
 like: Weft's is 17× smaller than GPUI Fast's and 7.4× smaller than GPUI's,
 stripped.
 
+## Effects: what a polished page costs
+
+`weft-perf --gallery` is a landing page in the style of a React and
+Tailwind site: 65 nodes with soft shadows, linear gradients, and buttons
+and cards whose shadow and border ease over 200 ms on hover.
+`--gallery --auto` moves the pointer to the next button or card every 12
+frames, so a transition runs on every frame, and measures 600 frames after
+30 warm-up frames. `--plain` is the same layout with flat colours, no
+shadows and no transitions: it redraws only when the hover changes. Both
+modes tick at the display's rate, as the showcase scenarios do. Medians of
+three rounds, in [`gallery-2026-12-02`](bench/results/gallery-2026-12-02/):
+
+| mode | frames drawn a second | main-thread CPU | CPU per frame p50 / p95 / p99 (ms) | patches per drawn frame |
+|---|---|---|---|---|
+| effects | 237 | 1.2% | 0.043 / 0.082 / 0.103 | 5 |
+| plain | 20 | 1.0% | 0.030 / 0.121 / 0.145 | 2 |
+
+Animating the page on every frame at 240 Hz costs 0.013 ms per frame more
+than ticking the flat page, about 0.3% of the 4.2 ms frame budget. Hover
+and transitions are patches of a few instances: no layout, no re-encode.
+
 ## Stability
 
 - **Soak.** `bench/soak.sh` runs each showcase with `--demo` for 10 minutes
@@ -213,6 +234,10 @@ ROUNDS=5 bench/compare.sh
 bench/size.sh
 # Ten-minute soak of one showcase.
 bench/soak.sh weft /tmp/target-weft/release/weft-perf 10 15
+# The effects gallery, with and without effects, and a PNG of it.
+/tmp/target-weft/release/weft-perf --gallery --auto --frames 600
+/tmp/target-weft/release/weft-perf --gallery --auto --frames 600 --plain
+/tmp/target-weft/release/weft-perf --gallery --shoot gallery.png --light --hover card2
 ```
 
 Each run opens a window and must be able to draw on screen. On macOS, a

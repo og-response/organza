@@ -4,6 +4,11 @@
 //! and prints the report; `--only <scenario>` and `--frames <n>` narrow it.
 //! `--demo` scrolls the sidebar, a page, the table and the list in turn.
 //!
+//! `weft-perf --gallery` opens a landing page drawn by Weft. With `--shoot
+//! PATH` it writes a PNG instead (`--light` or `--dark`, `--hover TARGET`,
+//! `--scale S`); with `--auto` it measures the page (`--frames N`); `--plain`
+//! draws it with flat colours and no transitions.
+//!
 //! `weft-perf --shoot PATH` writes a PNG of the showcase and exits, with no
 //! window. `--page NAME` picks a page by name, ignoring case (exit 2 if none
 //! matches); `--light` or `--dark` set the theme, else the system's is used;
@@ -13,26 +18,35 @@
 
 mod auto;
 mod clock;
+#[cfg(target_os = "macos")]
+mod gallery;
 mod metrics;
 mod showcase;
 mod theme;
 mod workspace;
 
 #[cfg(target_os = "macos")]
+fn flag_value(name: &str) -> Option<String> {
+    let args: Vec<String> = std::env::args().collect();
+    args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned()
+}
+
+#[cfg(target_os = "macos")]
+fn has_flag(name: &str) -> bool {
+    std::env::args().any(|a| a == name)
+}
+
+#[cfg(target_os = "macos")]
 fn main() {
     use weft::Ui;
     use weft_macos::{App, FrameInfo, WindowOptions};
 
-    fn flag_value(name: &str) -> Option<String> {
-        let args: Vec<String> = std::env::args().collect();
-        args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned()
-    }
-    fn has_flag(name: &str) -> bool {
-        std::env::args().any(|a| a == name)
-    }
-
     if std::env::args().any(|a| a == clock::HOLD_CLOCK_FLAG) {
         clock::hold();
+    }
+    if has_flag("--gallery") {
+        gallery::run();
+        return;
     }
     let auto = std::env::args().any(|a| a == "--auto");
     let demo = std::env::args().any(|a| a == "--demo");
