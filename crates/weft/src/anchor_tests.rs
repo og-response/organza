@@ -76,6 +76,28 @@ fn an_overlay_below_is_cut_to_the_room_below_when_that_side_has_more_room() {
 }
 
 #[test]
+fn an_overlay_that_ignores_the_pointer_lies_over_an_anchor_with_no_room_around_it() {
+    let a = Slot::default();
+    let mut ui = ui_of(div().size_full().slot(&a));
+    let anchor = a.get().unwrap();
+    let tip = ui.open_overlay(div().w(50.).h(40.).ignore_pointer(), anchored(anchor, AnchorAlign::Center, false));
+    ui.prepare();
+    assert_eq!(bounds_of(&ui, tip), Rect::new(375., 552., 50., 40.), "whole, 8 px above the window's bottom");
+    let tall = ui.open_overlay(div().w(50.).h(900.).ignore_pointer(), anchored(anchor, AnchorAlign::Start, false));
+    ui.prepare();
+    assert_eq!(bounds_of(&ui, tall), Rect::new(8., 8., 50., 584.), "cut to the window less 8 px on each side");
+}
+
+#[test]
+fn an_overlay_that_ignores_the_pointer_still_goes_below_or_above_when_it_fits_there() {
+    let a = Slot::default();
+    let mut ui = ui_of(page_with_anchor(100., 560., &a));
+    let tip = ui.open_overlay(div().w(50.).h(40.).ignore_pointer(), anchored(a.get().unwrap(), AnchorAlign::Start, false));
+    ui.prepare();
+    assert_eq!(bounds_of(&ui, tip).bottom(), 560. - GAP);
+}
+
+#[test]
 fn a_centred_overlay_has_its_centre_on_the_anchor_centre() {
     let a = Slot::default();
     let mut ui = ui_of(page_with_anchor(100., 100., &a));

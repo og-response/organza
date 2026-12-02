@@ -24,6 +24,11 @@ pub enum AnchorAlign {
 }
 
 /// Ties an overlay to a node: it sits under the node and follows it.
+///
+/// It goes below the node, or above it when it fits only there. When it fits on
+/// neither side, its height is cut to the side with more room. An overlay that
+/// ignores the pointer (see [`crate::El::ignore_pointer`]) lies over the node
+/// instead, since it takes no press from it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Anchor {
     /// The node the overlay follows. When it is gone, an overlay that is placed
@@ -92,10 +97,13 @@ struct Place {
 }
 
 /// Works out where an overlay of `w` by `h` goes under or over `a`. It goes below
-/// when it fits there, else above when it fits there, else to the side with more
+/// when it fits there, else above when it fits there. With no side it fits on, it
+/// lies over the anchor when it `may_cover` it, else it goes to the side with more
 /// room, with its height cut to that room.
-fn place(a: Rect, w: f32, h: f32, window: Size, gap: f32, align: AnchorAlign) -> Place {
-    let across = match align {
+fn place(a: Rect, size: Size, window: Size, anchor: &Anchor, may_cover: bool) -> Place {
+    let Size { w, h } = size;
+    let gap = anchor.gap;
+    let across = match anchor.align {
         AnchorAlign::Start => a.x,
         AnchorAlign::Center => a.x + (a.w - w) / 2.,
     };
@@ -107,6 +115,8 @@ fn place(a: Rect, w: f32, h: f32, window: Size, gap: f32, align: AnchorAlign) ->
         Place { left, top: below_top, room: below_room }
     } else if h <= above_room {
         Place { left, top: a.y - gap - h, room: above_room }
+    } else if may_cover {
+        Place { left, top: below_top.min(window.h - EDGE - h).max(EDGE), room: window.h - 2. * EDGE }
     } else if below_room >= above_room {
         Place { left, top: below_top, room: below_room }
     } else {
@@ -154,8 +164,8 @@ impl Ui {
                 true
             }
             Phase::Measuring => {
-                let size = self.laid_out_size(n);
-                let p = place(a, size.w, size.h, window, state.anchor.gap, state.anchor.align);
+                let may_cover = self.nodes[n as usize].ignores_pointer;
+                let p = place(a, self.laid_out_size(n), window, &state.anchor, may_cover);
                 self.set_phase(i, Phase::Placed { from: Some(now), size: None });
                 self.restyle_placed(n, &state, a, p, window);
                 self.keep_style(i, n);
