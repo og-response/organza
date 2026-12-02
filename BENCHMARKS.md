@@ -13,7 +13,8 @@ Measured on 2 December 2026 on the owner's Mac (Apple silicon),
 one display at 240 Hz. Five rounds; each round runs the three frameworks in a
 different order, with a 5 s pause between runs. Other programs ran on the
 machine at the same time; the rotation spreads them over all three. Each
-cell is the median of the five. Raw reports: [`bench/results/2026-12-02-1403/`](bench/results/2026-12-02-1403/).
+cell is the median of the five. The Weft measured is c7bd173, from before the
+widgets and version 0.10; its speed has not been measured again since. Raw reports: [`bench/results/2026-12-02-1403/`](bench/results/2026-12-02-1403/).
 
 ### Main-thread CPU per frame, median (p50) and p95, in ms
 
@@ -105,16 +106,17 @@ The worst Weft frame in 10,800 measured frames is 1.72 ms, a tenth of a
 
 ## Size
 
-`bench/size.sh`, on the same binaries:
+`bench/size.sh`, with Weft at version 0.10 and the same two `gpui_perf`
+binaries as above. The line counts include tests:
 
 | Binary | As built | Stripped | Crates linked (macOS) | Framework lines |
 | --- | --- | --- | --- | --- |
-| weft-perf | 1.17 MB | 0.91 MB | 22 | 4,299 (weft, weft-macos) |
+| weft-perf | 1.49 MB | 1.19 MB | 22 | 20,602 (weft, weft-macos) |
 | gpui_perf, GPUI Fast | 19.47 MB | 15.61 MB | 358 | 207,062 (gpui, gpui_macos, gpui_apple, gpui_platform, gpui_wgpu) |
 | gpui_perf, upstream GPUI | 8.82 MB | 6.73 MB | 342 | not counted |
 
 The two showcases hold the same pages, so the binaries compare like for
-like: Weft's is 17× smaller than GPUI Fast's and 7.4× smaller than GPUI's,
+like: Weft's is 13× smaller than GPUI Fast's and 5.7× smaller than GPUI's,
 stripped.
 
 ## Effects: what a polished page costs

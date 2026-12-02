@@ -208,13 +208,9 @@ impl Ui {
                     let border = self.nodes[a as usize].layout.border.top;
                     let top = ab.y + border;
                     let bottom = top + self.viewport_height(a);
-                    let delta = if b.y - room < top {
-                        b.y - room - top
-                    } else if b.y + b.h + room > bottom {
-                        b.y + b.h + room - bottom
-                    } else {
-                        0.
-                    };
+                    let (above, below) = (b.y - room - top, b.y + b.h + room - bottom);
+                    // The shorter way to an edge. A node that covers the view stays where it is.
+                    let delta = if above < 0. { above.max(below).min(0.) } else { above.min(below).max(0.) };
                     if delta != 0. {
                         let scroll = self.layers[own as usize].scroll.y;
                         self.scroll_to(container, scroll + delta);

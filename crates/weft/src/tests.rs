@@ -2908,6 +2908,16 @@ fn reveal_of_a_row_without_a_ring_is_flush() {
 }
 
 #[test]
+fn reveal_of_a_row_taller_than_the_view_with_its_ring_moves_once_and_then_stays() {
+    let (mut ui, scroller, row) = scroll_rows(5, Some((40., 0.)), 0.);
+    for _ in 0..3 {
+        ui.reveal(row);
+        ui.prepare();
+        assert_eq!(ui.scroll_y(scroller), Some(160.), "the ring's top meets the box's top");
+    }
+}
+
+#[test]
 fn a_negative_or_infinite_ring_value_counts_as_zero_room() {
     for (ring, expect) in [((-4., 2.), 142.), ((4., f32::NAN), 144.), ((f32::INFINITY, 2.), 142.)] {
         let (mut ui, scroller, row) = scroll_rows(5, Some(ring), 0.);

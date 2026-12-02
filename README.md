@@ -55,7 +55,7 @@ dependencies. The full guide is in [docs/GUIDE.md](docs/GUIDE.md).
   opacity and transforms.
 - **States**: hover, pressed and focus paints, and eased transitions between them.
 - **Input**: mouse, scroll wheel, drag, keys, keyboard focus with Tab, and key
-  handlers on any node. Keys that no node uses reach the app.
+  and wheel handlers on any node. Keys that no node uses reach the app.
 - **Layers**: scroll containers and marked nodes draw in their own layer, so
   scrolling moves a layer and encodes nothing.
 - **Virtual lists**: `VirtualList` builds only the rows in view.
@@ -85,8 +85,9 @@ dependencies. The full guide is in [docs/GUIDE.md](docs/GUIDE.md).
 On the owner's Mac (Apple silicon), 2 December 2026, the benchmark showcase
 spends 0.04 ms of main-thread CPU per frame in its Spinner scene (median). The
 same scene costs GPUI Fast 0.43 ms and GPUI 3.11 ms. The showcase binary is
-1.17 MB as built; GPUI Fast's is 19.47 MB as built. The method, the machine and every scenario
-are in [BENCHMARKS.md](BENCHMARKS.md).
+1.49 MB as built; GPUI Fast's is 19.47 MB as built. These
+times come from an earlier build (c7bd173); the sizes are of version 0.10. The method,
+the machine and every scenario are in [BENCHMARKS.md](BENCHMARKS.md).
 
 ## Add it to a project
 
