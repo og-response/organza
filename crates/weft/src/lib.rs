@@ -56,6 +56,7 @@
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
+mod anchor;
 mod canvas;
 mod color;
 mod edit;
@@ -77,6 +78,7 @@ pub mod text;
 mod text_input;
 mod tree;
 
+pub use anchor::{Anchor, AnchorAlign};
 pub use canvas::{Canvas, Painter};
 pub use color::{Color, hsla, rgb, rgba};
 pub use edit::{Clipboard, EditCommand, MemoryClipboard, Motion};
@@ -95,6 +97,8 @@ pub use tree::{FrameStats, Gradient, LayerKind, NodeId, Paint, Shadow, Transform
 
 pub use taffy;
 
+#[cfg(test)]
+mod anchor_tests;
 #[cfg(test)]
 mod input_tests;
 #[cfg(test)]

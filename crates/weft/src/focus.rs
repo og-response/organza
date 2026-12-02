@@ -22,11 +22,27 @@ pub struct Key {
 
 impl Ui {
     /// Gives the focus to `id`, if it can take it. A focus from code does not
-    /// show the focus paint. A node outside the focus roots (the topmost modal
-    /// and the overlays above it) cannot take it.
+    /// show the focus paint, except on a text input. A node that is hidden, or
+    /// outside the focus roots (the topmost modal and the overlays above it),
+    /// cannot take it.
     pub fn focus(&mut self, id: NodeId) {
-        let Some(n) = self.resolve(id).filter(|&n| self.nodes[n as usize].focusable && self.in_focus_scope(n)) else { return };
+        let Some(n) = self.resolve(id).filter(|&n| self.nodes[n as usize].focusable && self.is_shown(n) && self.in_focus_scope(n)) else { return };
         self.set_focus(n, false);
+    }
+
+    /// Gives the focus to `id` as Tab does: it shows the focus paint and is
+    /// scrolled into view. Does nothing when [`Ui::focus`] would do nothing.
+    pub fn focus_visible(&mut self, id: NodeId) {
+        let Some(n) = self.resolve(id).filter(|&n| self.nodes[n as usize].focusable && self.is_shown(n) && self.in_focus_scope(n)) else { return };
+        self.focus_by_keyboard(n);
+    }
+
+    /// Scrolls each vertical scroll container around `id` until the node is
+    /// inside it. Does nothing for a stale id.
+    pub fn reveal(&mut self, id: NodeId) {
+        if let Some(n) = self.resolve(id) {
+            self.scroll_into_view(n);
+        }
     }
 
     /// Removes the focus.
@@ -107,9 +123,14 @@ impl Ui {
             (None, true) => order[0],
             (None, false) => order[len - 1],
         };
-        self.set_focus(next, true);
-        self.scroll_into_view(next);
+        self.focus_by_keyboard(next);
         true
+    }
+
+    /// Gives the focus to `n` with its focus paint, and scrolls it into view.
+    fn focus_by_keyboard(&mut self, n: u32) {
+        self.set_focus(n, true);
+        self.scroll_into_view(n);
     }
 
     /// The focusable nodes under `n` in tree order, skipping hidden subtrees.
@@ -136,12 +157,14 @@ impl Ui {
     }
 
     /// Moves the focus to `target`, or removes it for NONE. `keyboard` says
-    /// the focus came from the keyboard, so the node shows its focus paint.
+    /// the focus came from the keyboard, so the node shows its focus paint. A
+    /// text input shows it whatever the source.
     pub(crate) fn set_focus(&mut self, target: u32, keyboard: bool) {
         let old = self.focused;
         let old_shown = if self.focus_keyboard { old } else { NONE };
         self.focused = target;
-        self.focus_keyboard = keyboard && target != NONE;
+        let input = target != NONE && self.nodes[target as usize].input.is_some();
+        self.focus_keyboard = (keyboard || input) && target != NONE;
         let shown = if self.focus_keyboard { target } else { NONE };
         self.drag_input = NONE;
         if old != target {
@@ -150,6 +173,17 @@ impl Ui {
         if old_shown != shown {
             self.move_flag(old_shown, shown, |n| &mut n.focused);
         }
+    }
+
+    /// Whether `n` and its ancestors are all shown: none is display none.
+    pub(crate) fn is_shown(&self, mut n: u32) -> bool {
+        while n != NONE {
+            if self.nodes[n as usize].style.display == taffy::Display::None {
+                return false;
+            }
+            n = self.nodes[n as usize].parent;
+        }
+        true
     }
 
     /// Scrolls each vertical scroll container around `n` until `n` is inside it.

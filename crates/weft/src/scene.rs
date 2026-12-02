@@ -397,7 +397,8 @@ impl Ui {
     fn emit_drawing(&mut self, n: u32, origin: Point, opacity: f32, clip: [f32; 4], out: &mut Vec<Instance>) -> Option<(usize, ImageId)> {
         // A field's instances all carry its box as their clip. A patch takes
         // the clip from the node's first instance, so they must agree.
-        let clip = if self.host_of_field(n).is_some() { self.field_clip(n, origin, clip) } else { clip };
+        let is_field = self.host_of_field(n).is_some();
+        let clip = if is_field { self.box_clip(n, origin, clip) } else { clip };
         let shown = self.shown_paint(n);
         let alpha = opacity * shown.opacity;
         let image_at = self.emit_box(n, &shown, origin, alpha, clip, out);
@@ -409,10 +410,14 @@ impl Ui {
             painter(&mut crate::canvas::Canvas { size, origin, clip, alpha, out });
         }
         if self.nodes[n as usize].text.is_some() && alpha > 0. {
-            if self.host_of_field(n).is_some() {
+            if is_field {
                 self.emit_field(n, origin, alpha, clip, out);
             } else {
-                self.emit_text(n, origin, alpha, clip, out);
+                // Cutting a clip by the same box twice changes nothing, so the
+                // glyphs of a clipping text node are cut here, and a patch that
+                // starts from the first instance's clip still agrees with a rebuild.
+                let text_clip = if self.nodes[n as usize].clips() { self.box_clip(n, origin, clip) } else { clip };
+                self.emit_text(n, origin, alpha, text_clip, out);
             }
         }
         if self.nodes[n as usize].icon.is_some() && alpha > 0. {

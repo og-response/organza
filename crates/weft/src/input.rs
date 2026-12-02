@@ -78,9 +78,11 @@ impl Ui {
     }
 
     /// The topmost node under `p`, in window coordinates. Overlays come
-    /// first, and a modal overlay hides what is under it. Transforms from
-    /// [`crate::El::scale`] and [`crate::El::translate`] are ignored: the test uses each
-    /// node's layout box.
+    /// first, and a modal overlay hides what is under it. Each node is tested
+    /// where it is drawn: its base transform, from [`crate::El::scale`],
+    /// [`crate::El::translate`] or [`Ui::set_paint`], moves its subtree. Hover,
+    /// pressed and focus transforms do not. A node scaled to zero is never
+    /// hit. [`Ui::bounds`] still gives the layout box.
     pub fn hit_test(&self, p: Point) -> Option<NodeId> {
         match self.reach(p) {
             Reach::Hit(n) => Some(self.id(n)),
@@ -94,6 +96,9 @@ impl Ui {
 
     /// The topmost node under `p` in the subtree of `n`. A hidden node, or one
     /// that ignores the pointer, is never hit, and neither is anything under it.
+    /// `origin` is the layout origin of `n` and `p` is in the frame that holds
+    /// that origin, with the transforms of the ancestors already undone. `clip`
+    /// is in the same frame as `p`.
     pub(crate) fn hit(&self, n: u32, origin: Point, clip: Rect, p: Point) -> Option<u32> {
         let node = &self.nodes[n as usize];
         if node.style.display == taffy::Display::None || node.ignores_pointer {
@@ -101,8 +106,12 @@ impl Ui {
         }
         let size = node.layout.size;
         let rect = Rect::new(origin.x, origin.y, size.width, size.height);
-        let inside = rect.contains(p) && clip.contains(p);
-        let mut child_clip = clip;
+        let centre = Point { x: origin.x + size.width / 2., y: origin.y + size.height / 2. };
+        let transform = node.paint.transform;
+        let q = transform.inverse(centre, p)?;
+        let mapped_clip = transform.inverse_rect(centre, clip)?;
+        let inside = rect.contains(q) && clip.contains(p);
+        let mut child_clip = mapped_clip;
         let mut scroll = Point::default();
         if node.clips() && n != self.root {
             let b = node.layout.border;
@@ -112,8 +121,8 @@ impl Ui {
                 size.width - b.left - b.right,
                 size.height - b.top - b.bottom,
             );
-            child_clip = clip.intersect(&padding_box);
-            if !child_clip.contains(p) {
+            child_clip = child_clip.intersect(&padding_box);
+            if !child_clip.contains(q) {
                 return inside.then_some(n);
             }
         }
@@ -123,11 +132,34 @@ impl Ui {
         for &c in node.children.iter().rev() {
             let loc = self.nodes[c as usize].layout.location;
             let o = Point { x: origin.x + loc.x - scroll.x, y: origin.y + loc.y - scroll.y };
-            if let Some(h) = self.hit(c, o, child_clip, p) {
+            if let Some(h) = self.hit(c, o, child_clip, q) {
                 return Some(h);
             }
         }
         inside.then_some(n)
+    }
+
+    /// The window point `p` in the layout coordinates of node `n`, relative to
+    /// its layout box: undoes the base transforms of `n` and its ancestors,
+    /// from the top down. None when a transform cannot be undone or `n` is stale.
+    pub(crate) fn local_point(&self, n: u32, p: Point) -> Option<Point> {
+        let mut chain = Vec::new();
+        let mut a = n;
+        while a != NONE {
+            chain.push(a);
+            a = self.nodes[a as usize].parent;
+        }
+        let mut q = p;
+        for &a in chain.iter().rev() {
+            let transform = self.nodes[a as usize].paint.transform;
+            if transform.is_identity() {
+                continue;
+            }
+            let r = self.bounds(self.id(a))?;
+            q = transform.inverse(r.center(), q)?;
+        }
+        let origin = self.bounds(self.id(n))?;
+        Some(Point { x: q.x - origin.x, y: q.y - origin.y })
     }
 
     /// Routes an input event. Returns whether anything reacted.
@@ -324,10 +356,7 @@ impl Ui {
     }
 
     fn send_drag(&mut self, n: u32, phase: DragPhase, pos: Point) {
-        let local = match self.bounds(self.id(n)) {
-            Some(b) => Point { x: pos.x - b.x, y: pos.y - b.y },
-            None => pos,
-        };
+        let local = self.local_point(n, pos).unwrap_or(pos);
         self.call_handler(n, |h| &mut h.on_drag, |ui, id, h| h(ui, id, DragEvent { phase, pos, local }));
     }
 
@@ -475,7 +504,9 @@ impl Ui {
         self.scroll_moved.clear();
     }
 
-    /// Where the node's border box is in the window, after scrolling.
+    /// Where the node's layout box is in the window, after scrolling. Transforms
+    /// from [`crate::El::scale`] and [`crate::El::translate`] are not applied: see
+    /// [`Ui::hit_test`] for where a node is hit.
     pub fn bounds(&self, id: NodeId) -> Option<Rect> {
         let n = self.resolve(id)?;
         let size = self.nodes[n as usize].layout.size;
