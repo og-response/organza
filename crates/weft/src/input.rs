@@ -1,4 +1,5 @@
 use crate::geom::{Point, Rect};
+use crate::overlay::Reach;
 use crate::tree::{Handlers, LayerKind, NONE, Node, NodeId, Ui};
 
 /// The pointer shape over a node.
@@ -38,13 +39,20 @@ pub struct DragEvent {
 }
 
 impl Ui {
-    /// The topmost node under `p`, in window coordinates.
+    /// The topmost node under `p`, in window coordinates. Overlays come
+    /// first, and a modal overlay hides what is under it.
     pub fn hit_test(&self, p: Point) -> Option<NodeId> {
-        let viewport = Rect::new(0., 0., self.viewport.w, self.viewport.h);
-        self.hit(self.root, Point::default(), viewport, p).map(|n| self.id(n))
+        match self.reach(p) {
+            Reach::Hit(n) => Some(self.id(n)),
+            Reach::Blocked => None,
+            Reach::Page => {
+                let viewport = Rect::new(0., 0., self.viewport.w, self.viewport.h);
+                self.hit(self.root, Point::default(), viewport, p).map(|n| self.id(n))
+            }
+        }
     }
 
-    fn hit(&self, n: u32, origin: Point, clip: Rect, p: Point) -> Option<u32> {
+    pub(crate) fn hit(&self, n: u32, origin: Point, clip: Rect, p: Point) -> Option<u32> {
         let node = &self.nodes[n as usize];
         if node.style.display == taffy::Display::None {
             return None;
@@ -99,6 +107,9 @@ impl Ui {
             }
             Event::MouseDown { pos } => {
                 self.pointer = Some(pos);
+                if let Some(taken) = self.press_overlays(pos) {
+                    return taken;
+                }
                 let hit = self.hit_test(pos).map_or(NONE, |id| id.idx);
                 let count = self.count_press(pos);
                 let focused = self.press_focus(hit);
@@ -187,13 +198,16 @@ impl Ui {
         let new_from = if new != NONE { self.transition_from(new) } else { None };
         if old != NONE {
             *flag(&mut self.nodes[old as usize]) = false;
+            // A transition cut short may leave its opacity unencoded, so children are encoded again.
+            let was_animating = self.nodes[old as usize].anim.is_some();
             self.transition_to(old, old_from);
-            self.queue_paint(old);
+            self.queue_paint_change(old, was_animating);
         }
         if new != NONE {
             *flag(&mut self.nodes[new as usize]) = true;
+            let was_animating = self.nodes[new as usize].anim.is_some();
             self.transition_to(new, new_from);
-            self.queue_paint(new);
+            self.queue_paint_change(new, was_animating);
         }
     }
 
@@ -268,8 +282,35 @@ impl Ui {
         self.call_handler(n, |h| &mut h.on_drag, |ui, id, h| h(ui, id, DragEvent { phase, pos, local }));
     }
 
+    /// Calls `on_hover` of the nodes the pointer entered or left since the
+    /// last call: leaves from the inside out, then enters from the outside in.
+    fn update_enter(&mut self, hit: Option<NodeId>) {
+        let mut chain = Vec::new();
+        let mut n = hit.map_or(NONE, |id| id.idx);
+        while n != NONE {
+            if self.nodes[n as usize].handlers.as_ref().is_some_and(|h| h.on_hover.is_some()) {
+                chain.push(self.id(n));
+            }
+            n = self.nodes[n as usize].parent;
+        }
+        let old = std::mem::take(&mut self.entered);
+        for id in old.iter().filter(|id| !chain.contains(id)) {
+            self.call_hover(*id, false);
+        }
+        for id in chain.iter().rev().filter(|id| !old.contains(id)) {
+            self.call_hover(*id, true);
+        }
+        self.entered = chain.into_iter().filter(|&id| self.is_live(id)).collect();
+    }
+
+    fn call_hover(&mut self, id: NodeId, entered: bool) {
+        let Some(n) = self.resolve(id) else { return };
+        self.call_handler(n, |h| &mut h.on_hover, |ui, id, h| h(ui, id, entered));
+    }
+
     fn update_hover(&mut self) -> bool {
         let hit = self.pointer.and_then(|p| self.hit_test(p));
+        self.update_enter(hit);
         let target = hit.map_or(NONE, |hit| self.nearest(hit.idx, |n| n.hover.is_some()));
         if target == self.hovered {
             return false;
@@ -331,7 +372,7 @@ impl Ui {
         while cur != NONE {
             let node = &self.nodes[cur as usize];
             let parent = node.parent;
-            if cur != self.root {
+            if cur != self.root && cur != self.overlay_host {
                 p.x += node.layout.location.x;
                 p.y += node.layout.location.y;
             }

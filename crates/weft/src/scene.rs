@@ -167,7 +167,11 @@ impl Ui {
         self.emit_own(n, origin, opacity, clip, &mut scratch);
         let node = &self.nodes[n as usize];
         let (start, len) = (node.inst_start as usize, node.inst_len as usize);
-        if scratch.len() == len {
+        // The draw calls of a layer are kept by position, and an image is a
+        // draw call of its own. So the instances are copied in place only when
+        // each one keeps its kind; otherwise the layer is encoded again.
+        let same_kinds = scratch.len() == len && self.layers[l as usize].instances[start..start + len].iter().zip(&scratch).all(|(a, b)| a.kind == b.kind);
+        if same_kinds {
             let layer = &mut self.layers[l as usize];
             if layer.instances[start..start + len] != scratch[..] {
                 layer.instances[start..start + len].copy_from_slice(&scratch);
@@ -545,6 +549,8 @@ impl Ui {
         let root_layer = self.nodes[self.root as usize].own_layer;
         let viewport = Rect::new(0., 0., self.viewport.w, self.viewport.h);
         self.plan_layer(root_layer, Point::default(), 1., viewport, &mut plan);
+        let host_layer = self.nodes[self.overlay_host as usize].own_layer;
+        self.plan_layer(host_layer, Point::default(), 1., viewport, &mut plan);
         self.plan = plan;
     }
 
