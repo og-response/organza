@@ -179,8 +179,9 @@ fn card(ui: &mut Ui) {
 
 Use `size_full` to fill the parent, `w_full` or `h(...)` for one side, `flex_1`
 to share the free space, `absolute` with `left`, `top` and the rest to place a
-node outside the flow, and `overflow_hidden` or `overflow_y_scroll` to clip or
-scroll the content.
+node outside the flow, and `overflow_hidden` to clip the content. Use
+`overflow_y_scroll`, `overflow_x_scroll` or `overflow_scroll` (both ways) to
+scroll it.
 
 ## Text
 
@@ -524,7 +525,9 @@ changes no layout, and a press anywhere in a checkbox's row toggles it.
 and the panel of a dialog holds one, so a tall dialog shows the same thumb. The
 wheel scrolls it over the thumb's track too, and at an end of the content the wheel
 goes on to an outer scroll box. A scroll area cuts what is drawn outside its box,
-so give its content 4 px of padding to show the focus rings at its edge.
+so give its content 4 px of padding to show the focus rings at its edge. The
+scroll area scrolls down only. For a sideways or two-way scroll, put
+`overflow_x_scroll` or `overflow_scroll` on an `El`.
 
 ## Lists
 

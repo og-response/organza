@@ -642,9 +642,21 @@ impl El {
     }
 
     // Overflow and layers.
-    /// Children scroll vertically in their own layer.
+    /// Children scroll vertically in their own layer. X is hidden and does not scroll.
     pub fn overflow_y_scroll(mut self) -> Self {
         self.style.overflow = taffy::Point { x: Overflow::Hidden, y: Overflow::Scroll };
+        self.layer = Some(LayerKind::Scroll);
+        self
+    }
+    /// Children scroll sideways in their own layer. Y is hidden and does not scroll.
+    pub fn overflow_x_scroll(mut self) -> Self {
+        self.style.overflow = taffy::Point { x: Overflow::Scroll, y: Overflow::Hidden };
+        self.layer = Some(LayerKind::Scroll);
+        self
+    }
+    /// Children scroll both ways in their own layer.
+    pub fn overflow_scroll(mut self) -> Self {
+        self.style.overflow = taffy::Point { x: Overflow::Scroll, y: Overflow::Scroll };
         self.layer = Some(LayerKind::Scroll);
         self
     }
@@ -901,7 +913,7 @@ impl El {
         self.on_click = Some(then_call(self.on_click.take(), f));
         self
     }
-    /// Calls `f` when the node's scroll offset changes: by the wheel, by [`Ui::scroll_to`], or when a layout clamps it.
+    /// Calls `f` when the node's scroll offset changes: by the wheel, by [`Ui::scroll_to`] or [`Ui::scroll_to_x`], or when a layout clamps it.
     /// A second call adds another handler: all of them run, in the order added.
     pub fn on_scroll(mut self, f: impl FnMut(&mut Ui, NodeId) + 'static) -> Self {
         self.on_scroll = Some(then_call(self.on_scroll.take(), f));

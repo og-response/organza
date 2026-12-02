@@ -1,18 +1,19 @@
 //! How far a scroll container is scrolled, and the handlers that hear of
 //! changes to it. The handlers run in the layout rounds of a frame.
 
+use crate::geom::{Point, Size};
 use crate::tree::{LayerKind, NONE, NodeId, Ui};
 
-/// How far a scroll container is scrolled. `content` is never less than
-/// `view`, and is equal to it when nothing can scroll.
+/// How far a scroll container is scrolled, on each axis. `content` is never
+/// less than `view` on an axis, and is equal to it where nothing can scroll.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ScrollMetrics {
-    /// How far the content is scrolled, in logical pixels.
-    pub offset: f32,
-    /// The height the container shows.
-    pub view: f32,
-    /// The height of the content.
-    pub content: f32,
+    /// How far the content is scrolled, in logical pixels: x sideways, y down.
+    pub offset: Point,
+    /// The size the container shows.
+    pub view: Size,
+    /// The size of the content.
+    pub content: Size,
 }
 
 impl Ui {
@@ -31,8 +32,9 @@ impl Ui {
         if layer.kind != LayerKind::Scroll {
             return None;
         }
-        let view = self.viewport_height(n);
-        Some(ScrollMetrics { offset: layer.scroll.y, view, content: view + self.max_scroll_of(n) })
+        let view = self.scroll_view(n);
+        let max = self.max_scroll_of(n);
+        Some(ScrollMetrics { offset: layer.scroll, view, content: Size { w: view.w + max.x, h: view.h + max.y } })
     }
 
     /// Whether a node with an `on_scroll_metrics` handler has metrics other

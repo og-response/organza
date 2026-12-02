@@ -1955,3 +1955,129 @@ fn undo_returns_false_when_the_step_leaves_the_text_caret_and_selection_as_they_
     assert_eq!((text_of(&ui, id), count.get()), ("ab".to_string(), 2));
     assert!(!ui.can_undo(id) && ui.can_redo(id));
 }
+
+// Sideways scrolling: the wheel's x and y go apart, and each goes to the nearest container that can move that way.
+
+#[test]
+fn a_horizontal_wheel_moves_an_x_scroll_container_and_calls_on_scroll_once() {
+    let (calls, slot) = (Rc::new(Cell::new(0)), Slot::default());
+    let k = calls.clone();
+    let mut ui = ui_with(div().w(100.).h(50.).overflow_x_scroll().slot(&slot).on_scroll(move |_, _| k.set(k.get() + 1)).child(div().w(300.).h(20.)));
+    let id = slot.get().unwrap();
+    let b = ui.bounds(id).unwrap();
+    ui.dispatch(Event::Scroll { pos: point(b.x + 5., b.y + 5.), delta: point(30., 0.) });
+    assert_eq!(ui.scroll_x(id), Some(30.));
+    assert_eq!(calls.get(), 1);
+}
+
+#[test]
+fn one_wheel_event_moves_an_inner_container_sideways_and_an_outer_one_down() {
+    let (inner, outer) = (Slot::default(), Slot::default());
+    let mut ui = ui_with(
+        div().w(200.).h(100.).overflow_y_scroll().slot(&outer).child(
+            div().h(400.).child(div().w(200.).h(50.).overflow_x_scroll().slot(&inner).child(div().w(400.).h(20.))),
+        ),
+    );
+    let (x, y) = (inner.get().unwrap(), outer.get().unwrap());
+    let b = ui.bounds(x).unwrap();
+    ui.dispatch(Event::Scroll { pos: point(b.x + 5., b.y + 5.), delta: point(30., 30.) });
+    assert_eq!(ui.scroll_x(x), Some(30.), "the inner container takes the x");
+    assert_eq!(ui.scroll_y(y), Some(30.), "the outer one takes the y the inner one cannot move");
+}
+
+#[test]
+fn at_its_sideways_end_a_container_leaves_the_x_to_the_next_one_out() {
+    let (inner, outer) = (Slot::default(), Slot::default());
+    let mut ui = ui_with(
+        div().w(200.).h(100.).overflow_scroll().slot(&outer).child(
+            div().w(400.).h(300.).child(div().w(200.).h(50.).overflow_x_scroll().slot(&inner).child(div().w(400.).h(20.))),
+        ),
+    );
+    let (x, y) = (inner.get().unwrap(), outer.get().unwrap());
+    ui.scroll_to_x(x, 1e9);
+    let b = ui.bounds(x).unwrap();
+    ui.dispatch(Event::Scroll { pos: point(b.x + 5., b.y + 5.), delta: point(30., 0.) });
+    assert_eq!(ui.scroll_x(x), Some(200.), "the inner container is at its end");
+    assert_eq!(ui.scroll_metrics(y).unwrap().offset.x, 30., "the outer one moves sideways");
+}
+
+#[test]
+fn a_container_that_moves_both_ways_for_one_event_calls_on_scroll_once() {
+    let (calls, slot) = (Rc::new(Cell::new(0)), Slot::default());
+    let k = calls.clone();
+    let mut ui = ui_with(div().w(100.).h(50.).overflow_scroll().slot(&slot).on_scroll(move |_, _| k.set(k.get() + 1)).child(div().w(300.).h(200.)));
+    let id = slot.get().unwrap();
+    let b = ui.bounds(id).unwrap();
+    ui.dispatch(Event::Scroll { pos: point(b.x + 5., b.y + 5.), delta: point(20., 20.) });
+    assert_eq!(ui.scroll_metrics(id).unwrap().offset, point(20., 20.));
+    assert_eq!(calls.get(), 1);
+}
+
+#[test]
+fn a_vertical_container_takes_no_sideways_wheel() {
+    let slot = Slot::default();
+    let mut ui = ui_with(div().w(100.).h(50.).overflow_y_scroll().slot(&slot).child(div().w(300.).h(200.)));
+    let id = slot.get().unwrap();
+    let b = ui.bounds(id).unwrap();
+    ui.dispatch(Event::Scroll { pos: point(b.x + 5., b.y + 5.), delta: point(30., 0.) });
+    assert_eq!(ui.scroll_metrics(id).unwrap().offset, point(0., 0.));
+}
+
+#[test]
+fn scroll_to_x_clamps_and_ignores_nan_infinity_a_stale_id_and_a_node_without_a_layer() {
+    let (slot, plain) = (Slot::default(), Slot::default());
+    let mut ui = ui_with(div().w(100.).h(50.).overflow_x_scroll().slot(&slot).child(div().w(300.).h(20.)).child(div().w(10.).h(10.).slot(&plain)));
+    let id = slot.get().unwrap();
+    ui.scroll_to_x(id, 20.);
+    ui.scroll_to_x(id, f32::NAN);
+    ui.scroll_to_x(id, f32::INFINITY);
+    assert_eq!(ui.scroll_x(id), Some(20.));
+    ui.scroll_to_x(id, -5.);
+    assert_eq!(ui.scroll_x(id), Some(0.));
+    ui.scroll_to_x(id, 1e9);
+    assert_eq!(ui.scroll_x(id), Some(200.));
+    ui.scroll_to_x(plain.get().unwrap(), 5.);
+    assert_eq!(ui.scroll_x(plain.get().unwrap()), None);
+    ui.remove(id);
+    ui.scroll_to_x(id, 10.);
+}
+
+#[test]
+fn scroll_to_leaves_x_alone_and_scroll_to_x_leaves_y_alone() {
+    let slot = Slot::default();
+    let mut ui = ui_with(div().w(100.).h(50.).overflow_scroll().slot(&slot).child(div().w(300.).h(200.)));
+    let id = slot.get().unwrap();
+    ui.scroll_to_x(id, 50.);
+    ui.scroll_to(id, 60.);
+    assert_eq!(ui.scroll_metrics(id).unwrap().offset, point(50., 60.));
+    ui.scroll_to_x(id, 70.);
+    assert_eq!(ui.scroll_y(id), Some(60.));
+}
+
+#[test]
+fn a_layout_that_shortens_the_content_clamps_x_and_calls_on_scroll_once() {
+    let (calls, slot, child) = (Rc::new(Cell::new(0)), Slot::default(), Slot::default());
+    let k = calls.clone();
+    let mut ui = ui_with(div().w(100.).h(50.).overflow_x_scroll().slot(&slot).on_scroll(move |_, _| k.set(k.get() + 1)).child(div().w(300.).h(20.).slot(&child)));
+    let id = slot.get().unwrap();
+    ui.scroll_to_x(id, 200.);
+    ui.set_style(child.get().unwrap(), |s| s.size.width = taffy::Dimension::length(150.));
+    ui.prepare();
+    assert_eq!(ui.scroll_x(id), Some(50.));
+    assert_eq!(calls.get(), 2, "one call for the scroll and one for the clamp");
+}
+
+#[test]
+fn a_node_is_hit_and_placed_where_the_sideways_offset_draws_it() {
+    let (slot, second) = (Slot::default(), Slot::default());
+    let mut ui = ui_with(
+        div().w(100.).h(50.).overflow_x_scroll().slot(&slot).child(
+            div().w(300.).h(20.).child(div().absolute().left(0.).top(0.).w(100.).h(20.)).child(div().absolute().left(200.).top(0.).w(100.).h(20.).slot(&second)),
+        ),
+    );
+    let (container, b) = (slot.get().unwrap(), second.get().unwrap());
+    ui.scroll_to_x(container, 150.);
+    let view = ui.bounds(container).unwrap();
+    assert_eq!(ui.bounds(b).unwrap().x, view.x + 50.);
+    assert_eq!(ui.hit_test(point(view.x + 60., view.y + 5.)), Some(b));
+}

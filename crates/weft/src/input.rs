@@ -1,4 +1,4 @@
-use crate::geom::{Point, Rect};
+use crate::geom::{Point, Rect, Size};
 use crate::overlay::Reach;
 use crate::tree::{Handlers, LayerKind, NONE, Node, NodeId, Ui};
 
@@ -35,7 +35,7 @@ pub enum Event {
         /// The pointer's position in window coordinates.
         pos: Point,
     },
-    /// `delta` follows the content: positive y scrolls further down.
+    /// `delta` follows the content: positive x scrolls right, positive y scrolls down.
     Scroll {
         /// The pointer's position in window coordinates.
         pos: Point,
@@ -218,23 +218,33 @@ impl Ui {
     }
 
     /// Sends the wheel from `hit` up to the root. At each node its `on_wheel`
-    /// handlers run first, then its own scrolling. The first node that takes
-    /// the wheel ends the walk. Returns whether one did.
+    /// handlers run first, then its own scrolling. Each axis goes to the first
+    /// node that moves on it, and the walk ends when both axes are spent or an
+    /// `on_wheel` handler takes the wheel. Returns whether anything moved.
     fn wheel_walk(&mut self, hit: NodeId, delta: Point) -> bool {
+        let mut left = delta;
+        let mut moved = false;
         let mut at = Some(hit);
         while let Some(id) = at {
             let Some(n) = self.resolve(id) else { break };
             at = self.parent(id);
-            if self.call_wheel(n, delta) {
+            if self.call_wheel(n, left) {
                 return true;
             }
             // A handler may have removed its own node, which then has nothing left to scroll.
             let Some(n) = self.resolve(id) else { continue };
-            if self.wheel_input(n, delta.y) || self.scroll_box_wheel(n, delta.y) {
+            if self.wheel_input(n, left.y) {
+                left.y = 0.;
+                moved = true;
+            }
+            let rest = self.scroll_box_wheel(n, left);
+            moved |= rest != left;
+            left = rest;
+            if moved && left == Point::default() {
                 return true;
             }
         }
-        false
+        moved
     }
 
     /// Calls the `on_wheel` handlers of node `n`. Returns whether one took the wheel.
@@ -242,16 +252,21 @@ impl Ui {
         self.call_handler(n, |h| &mut h.on_wheel, |ui, id, h| h(ui, id, delta)) == Some(true)
     }
 
-    /// Scrolls the scroll box `n` by `dy`. Returns whether its offset moved.
-    fn scroll_box_wheel(&mut self, n: u32, dy: f32) -> bool {
+    /// Scrolls the scroll box `n` by `delta` on each axis it can move. Returns
+    /// the part of `delta` it did not move. A box that a handler removed took all of it.
+    fn scroll_box_wheel(&mut self, n: u32, delta: Point) -> Point {
         let own = self.nodes[n as usize].own_layer;
-        if own == NONE || self.layers[own as usize].kind != LayerKind::Scroll || self.max_scroll_of(n) <= 0. {
-            return false;
+        if own == NONE || self.layers[own as usize].kind != LayerKind::Scroll {
+            return delta;
         }
         let id = self.id(n);
-        let before = self.scroll_y(id).unwrap_or(0.);
-        self.scroll_to(id, before + dy);
-        self.scroll_y(id) != Some(before)
+        let before = self.layers[own as usize].scroll;
+        self.set_scroll(id, Point { x: before.x + delta.x, y: before.y + delta.y });
+        let Some(after) = self.scroll_at(id) else { return Point::default() };
+        Point {
+            x: if after.x != before.x { 0. } else { delta.x },
+            y: if after.y != before.y { 0. } else { delta.y },
+        }
     }
 
     /// The nearest of `n` and its ancestors that `has` accepts, or NONE.
@@ -419,46 +434,89 @@ impl Ui {
         (self.hovered != NONE).then(|| self.id(self.hovered))
     }
 
-    /// The height of the box a node's children scroll in: its border box
-    /// less the border and the scrollbar.
-    pub(crate) fn viewport_height(&self, n: u32) -> f32 {
+    /// The size of the box a node's children scroll in: its border box less
+    /// the borders and the scrollbars.
+    pub(crate) fn scroll_view(&self, n: u32) -> Size {
         let l = &self.nodes[n as usize].layout;
-        l.size.height - l.border.top - l.border.bottom - l.scrollbar_size.height
+        Size {
+            w: l.size.width - l.border.left - l.border.right - l.scrollbar_size.width,
+            h: l.size.height - l.border.top - l.border.bottom - l.scrollbar_size.height,
+        }
     }
 
-    pub(crate) fn max_scroll_of(&self, n: u32) -> f32 {
-        let overflow = self.nodes[n as usize].layout.scrollable_overflow_rect.bottom;
-        (overflow - self.viewport_height(n)).max(0.)
+    /// How far the node's content can scroll on each axis, in logical pixels:
+    /// the content past its view. An axis that does not scroll gives 0.
+    pub(crate) fn max_scroll_of(&self, n: u32) -> Point {
+        let node = &self.nodes[n as usize];
+        let content = node.layout.scrollable_overflow_rect;
+        let view = self.scroll_view(n);
+        Point {
+            x: if node.style.overflow.x == taffy::Overflow::Scroll { (content.right - view.w).max(0.) } else { 0. },
+            y: if node.style.overflow.y == taffy::Overflow::Scroll { (content.bottom - view.h).max(0.) } else { 0. },
+        }
     }
 
-    /// How far the node's content can scroll, in logical pixels: the content's height past its view.
-    /// 0 when nothing overflows, and None for a stale id.
+    /// How far the node's content can scroll down, in logical pixels: the
+    /// content's height past its view. 0 when nothing overflows or y does not
+    /// scroll, and None for a stale id.
     pub fn max_scroll(&self, id: NodeId) -> Option<f32> {
-        self.resolve(id).map(|n| self.max_scroll_of(n))
+        self.resolve(id).map(|n| self.max_scroll_of(n).y)
+    }
+
+    /// How far the node's content can scroll sideways, as [`Ui::max_scroll`].
+    pub fn max_scroll_x(&self, id: NodeId) -> Option<f32> {
+        self.resolve(id).map(|n| self.max_scroll_of(n).x)
+    }
+
+    /// The scroll offset of a node's layer on each axis, or None for a node
+    /// with no layer of its own. A scroll container has one.
+    fn scroll_at(&self, id: NodeId) -> Option<Point> {
+        let n = self.resolve(id)?;
+        let own = self.nodes[n as usize].own_layer;
+        (own != NONE).then(|| self.layers[own as usize].scroll)
     }
 
     /// The vertical scroll offset in logical pixels, or None for a node with no layer of its own.
-    /// A scroll container has one.
     pub fn scroll_y(&self, id: NodeId) -> Option<f32> {
-        let n = self.resolve(id)?;
-        let own = self.nodes[n as usize].own_layer;
-        (own != NONE).then(|| self.layers[own as usize].scroll.y)
+        self.scroll_at(id).map(|p| p.y)
     }
 
-    /// Scrolls a scroll container, clamped to its content. Costs no layout
-    /// and no encoding: the layer moves at draw time. A NaN or infinite `y`,
-    /// a stale id and a node without a layer do nothing.
+    /// The sideways scroll offset in logical pixels, or None for a node with no layer of its own.
+    pub fn scroll_x(&self, id: NodeId) -> Option<f32> {
+        self.scroll_at(id).map(|p| p.x)
+    }
+
+    /// Scrolls a scroll container down, clamped to its content. Leaves the
+    /// sideways offset alone. A NaN or infinite `y`, a stale id and a node
+    /// without a layer do nothing.
     pub fn scroll_to(&mut self, id: NodeId, y: f32) {
+        let Some(at) = self.scroll_at(id) else { return };
+        self.set_scroll(id, Point { x: at.x, y });
+    }
+
+    /// Scrolls a scroll container sideways, clamped to its content. Leaves the
+    /// vertical offset alone. The same no-ops as [`Ui::scroll_to`].
+    pub fn scroll_to_x(&mut self, id: NodeId, x: f32) {
+        let Some(at) = self.scroll_at(id) else { return };
+        self.set_scroll(id, Point { x, y: at.y });
+    }
+
+    /// Moves a scroll container to `to`, clamped to its content on each axis,
+    /// and calls its `on_scroll` once if the offset changed. Costs no layout
+    /// and no encoding: the layer moves at draw time. A NaN or infinite
+    /// component, a stale id and a node without a layer do nothing.
+    pub(crate) fn set_scroll(&mut self, id: NodeId, to: Point) {
         let Some(n) = self.resolve(id) else { return };
         let own = self.nodes[n as usize].own_layer;
-        if own == NONE || !y.is_finite() {
+        if own == NONE || !(to.x.is_finite() && to.y.is_finite()) {
             return;
         }
-        let y = y.clamp(0., self.max_scroll_of(n));
-        if self.layers[own as usize].scroll.y == y {
+        let max = self.max_scroll_of(n);
+        let to = Point { x: to.x.clamp(0., max.x), y: to.y.clamp(0., max.y) };
+        if self.layers[own as usize].scroll == to {
             return;
         }
-        self.layers[own as usize].scroll.y = y;
+        self.layers[own as usize].scroll = to;
         self.wants_frame = true;
         self.hover_stale = true;
         self.fire_scroll(n);
@@ -477,10 +535,11 @@ impl Ui {
             if !layer.live || layer.kind != LayerKind::Scroll {
                 continue;
             }
-            let (n, y) = (layer.root, layer.scroll.y);
-            let clamped = y.clamp(0., self.max_scroll_of(n));
-            if clamped != y {
-                self.layers[l].scroll.y = clamped;
+            let (n, at) = (layer.root, layer.scroll);
+            let max = self.max_scroll_of(n);
+            let clamped = Point { x: at.x.clamp(0., max.x), y: at.y.clamp(0., max.y) };
+            if clamped != at {
+                self.layers[l].scroll = clamped;
                 self.hover_stale = true;
                 let id = self.id(n);
                 if !self.scroll_moved.contains(&id) {

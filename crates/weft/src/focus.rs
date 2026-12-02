@@ -1,6 +1,7 @@
 //! Keyboard focus: which node has it, moving it with Tab, scrolling it into
 //! view, and the keys that the focused node and its ancestors are given.
 
+use crate::geom::Point;
 use crate::tree::{LayerKind, NONE, NodeId, Ui};
 
 /// A key press, as the focused node sees it. `name` is "tab", "enter",
@@ -37,8 +38,8 @@ impl Ui {
         self.focus_by_keyboard(n);
     }
 
-    /// Scrolls each vertical scroll container around `id` until the node is
-    /// inside it, with the room its focus ring needs. Does nothing for a stale id.
+    /// Scrolls each scroll container around `id` on both axes until the node
+    /// is inside it, with the room its focus ring needs. Does nothing for a stale id.
     pub fn reveal(&mut self, id: NodeId) {
         if let Some(n) = self.resolve(id) {
             self.scroll_into_view(n);
@@ -194,8 +195,8 @@ impl Ui {
         clean(ring.width) + clean(ring.gap)
     }
 
-    /// Scrolls each vertical scroll container around `n` until `n` is inside
-    /// it, with the room its focus ring needs.
+    /// Scrolls each scroll container around `n` on both axes until `n` is
+    /// inside it, with the room its focus ring needs.
     fn scroll_into_view(&mut self, n: u32) {
         let node = self.id(n);
         let room = self.ring_room(n);
@@ -205,19 +206,29 @@ impl Ui {
             if own != NONE && a != self.root && self.layers[own as usize].kind == LayerKind::Scroll {
                 let container = self.id(a);
                 if let (Some(b), Some(ab)) = (self.bounds(node), self.bounds(container)) {
-                    let border = self.nodes[a as usize].layout.border.top;
-                    let top = ab.y + border;
-                    let bottom = top + self.viewport_height(a);
-                    let (above, below) = (b.y - room - top, b.y + b.h + room - bottom);
-                    // The shorter way to an edge. A node that covers the view stays where it is.
-                    let delta = if above < 0. { above.max(below).min(0.) } else { above.min(below).max(0.) };
-                    if delta != 0. {
-                        let scroll = self.layers[own as usize].scroll.y;
-                        self.scroll_to(container, scroll + delta);
+                    let view = self.scroll_view(a);
+                    let border = self.nodes[a as usize].layout.border;
+                    let (left, top) = (ab.x + border.left, ab.y + border.top);
+                    let delta = Point {
+                        x: reveal_delta(b.x - room - left, b.x + b.w + room - left - view.w),
+                        y: reveal_delta(b.y - room - top, b.y + b.h + room - top - view.h),
+                    };
+                    if delta != Point::default() {
+                        let at = self.layers[own as usize].scroll;
+                        self.set_scroll(container, Point { x: at.x + delta.x, y: at.y + delta.y });
                     }
                 }
             }
             a = self.nodes[a as usize].parent;
         }
     }
+}
+
+/// How far a view moves to show a span. `above` is the gap from the view's
+/// start edge to the span's start less the room, negative when the span starts
+/// before the view. `below` is the gap from the span's end plus the room to the
+/// view's end, positive when it ends past the view. The view moves the shorter
+/// way to an edge. A span that covers the view stays where it is.
+fn reveal_delta(above: f32, below: f32) -> f32 {
+    if above < 0. { above.max(below).min(0.) } else { above.min(below).max(0.) }
 }

@@ -206,10 +206,20 @@ fn random_el(rng: &mut Rng, depth: u32) -> El {
     }
     if depth > 0 && rng.below(6) == 0 {
         el = el.overflow_y_scroll().h(80.).on_scroll_metrics(|ui, id, m| {
-            if m.content > 400. {
+            if m.content.h > 400. {
                 ui.remove(id);
-            } else if m.content > m.view && let Some(&child) = ui.children(id).first() {
+            } else if m.content.h > m.view.h && let Some(&child) = ui.children(id).first() {
                 ui.set_style(child, |s| s.size.height = taffy::Dimension::length(12.));
+            }
+        });
+    }
+    if depth > 0 && rng.below(5) == 0 {
+        let scroller = if rng.below(2) == 0 { el.overflow_x_scroll() } else { el.overflow_scroll() };
+        el = scroller.h(80.).w(20. + rng.below(120) as f32).on_scroll_metrics(|ui, id, m| {
+            if m.content.w > 400. {
+                ui.remove(id);
+            } else if m.content.w > m.view.w && let Some(&child) = ui.children(id).first() {
+                ui.set_style(child, |s| s.size.width = taffy::Dimension::length(12.));
             }
         });
     }
@@ -312,8 +322,8 @@ fn all_nodes(ui: &Ui) -> Vec<NodeId> {
     out
 }
 
-fn scroll_offsets(ui: &Ui) -> Vec<(u32, f32)> {
-    (0..ui.layer_slots() as u32).filter(|&l| ui.layers[l as usize].live && ui.layers[l as usize].kind == LayerKind::Scroll).map(|l| (l, ui.layers[l as usize].scroll.y)).collect()
+fn scroll_offsets(ui: &Ui) -> Vec<(u32, Point)> {
+    (0..ui.layer_slots() as u32).filter(|&l| ui.layers[l as usize].live && ui.layers[l as usize].kind == LayerKind::Scroll).map(|l| (l, ui.layers[l as usize].scroll)).collect()
 }
 
 /// Incremental layout, patches and partial encoding must leave exactly what
@@ -330,7 +340,7 @@ fn incremental_frames_match_a_full_rebuild() {
         for step in 0..40 {
             let nodes = all_nodes(&ui);
             let n = nodes[rng.below(nodes.len())];
-            let op = rng.below(31);
+            let op = rng.below(32);
             match op {
                 0 => ui.set_bg(n, rgb(rng.next() as u32 & 0xffffff)),
                 1 => ui.set_opacity(n, (rng.below(10) as f32) / 10.),
@@ -360,6 +370,7 @@ fn incremental_frames_match_a_full_rebuild() {
                     let y = rng.below(300) as f32;
                     ui.scroll_to(n, y);
                 }
+                31 => ui.scroll_to_x(n, rng.below(300) as f32),
                 7 => {
                     let p = point(rng.below(800) as f32, rng.below(600) as f32);
                     ui.dispatch(Event::MouseMove { pos: p });
@@ -456,9 +467,9 @@ fn incremental_frames_match_a_full_rebuild() {
                 }
                 28 => ui.set_style(n, |s| s.size.height = taffy::Dimension::length(rng.below(40) as f32)),
                 22 => {
-                    let delta = rng.below(120) as f32 - 60.;
+                    let (dx, dy) = (rng.below(120) as f32 - 60., rng.below(120) as f32 - 60.);
                     if let Some(b) = ui.bounds(n) {
-                        ui.dispatch(Event::Scroll { pos: point(b.x + b.w / 2., b.y + b.h / 2.), delta: point(0., delta) });
+                        ui.dispatch(Event::Scroll { pos: point(b.x + b.w / 2., b.y + b.h / 2.), delta: point(dx, dy) });
                     }
                 }
                 29 => {
@@ -485,9 +496,9 @@ fn incremental_frames_match_a_full_rebuild() {
                 continue;
             }
             ui.prepare();
-            for (l, y) in scroll_offsets(&ui) {
+            for (l, offset) in scroll_offsets(&ui) {
                 let id = ui.id(ui.layers[l as usize].root);
-                assert!(y <= ui.max_scroll(id).unwrap(), "seed {seed} step {step} op {op}: a scroll past its content");
+                assert!(offset.y <= ui.max_scroll(id).unwrap() && offset.x <= ui.max_scroll_x(id).unwrap(), "seed {seed} step {step} op {op}: a scroll past its content");
             }
             let incremental = instances(&ui);
             let plan = ui.plan().to_vec();
@@ -3092,4 +3103,41 @@ fn a_bare_node_whose_scale_turns_drawable_again_draws_its_subtree() {
     ui.set_paint(id, |p| p.transform = Transform::IDENTITY);
     ui.prepare();
     assert!(has_color(&ui, rgb(0x00ff00)), "the child is drawn again");
+}
+
+#[test]
+fn reveal_scrolls_both_axes_by_the_shorter_way_to_an_edge() {
+    let (scroller, item) = (Slot::default(), Slot::default());
+    let mut ui = ui(div().size_full().child(
+        div().w(100.).h(50.).overflow_scroll().slot(&scroller).child(div().w(300.).h(200.).child(div().absolute().left(250.).top(150.).w(20.).h(20.).slot(&item))),
+    ));
+    let (c, id) = (scroller.get().unwrap(), item.get().unwrap());
+    ui.reveal(id);
+    ui.prepare();
+    assert_eq!(ui.scroll_metrics(c).unwrap().offset, point(170., 120.), "the item's right and bottom edges meet the view's");
+    let view = ui.bounds(c).unwrap();
+    let r = ui.bounds(id).unwrap();
+    assert!(view.contains(point(r.x, r.y)) && r.right() <= view.right() && r.bottom() <= view.bottom(), "{r:?} in {view:?}");
+}
+
+#[test]
+fn reveal_of_a_node_wider_than_the_view_that_covers_it_leaves_the_sideways_offset() {
+    let (scroller, item) = (Slot::default(), Slot::default());
+    let mut ui = ui(div().size_full().child(
+        div().w(100.).h(50.).overflow_x_scroll().slot(&scroller).child(div().w(300.).h(20.).child(div().absolute().left(50.).top(0.).w(200.).h(20.).slot(&item))),
+    ));
+    let c = scroller.get().unwrap();
+    ui.scroll_to_x(c, 80.);
+    ui.reveal(item.get().unwrap());
+    assert_eq!(ui.scroll_x(c), Some(80.));
+}
+
+#[test]
+fn a_fractional_sideways_offset_snaps_the_layer_to_device_pixels_at_zoom_one() {
+    let slot = Slot::default();
+    let mut ui = ui(div().size_full().child(div().w(100.).h(50.).overflow_x_scroll().slot(&slot).child(div().w(300.).h(20.).bg(rgb(0xff0000)))));
+    ui.scroll_to_x(slot.get().unwrap(), 0.4);
+    ui.prepare();
+    let layer = ui.plan().iter().find(|d| ui.layers[d.layer as usize].kind == LayerKind::Scroll).expect("the scroll layer");
+    assert_eq!(layer.offset.x.fract(), 0., "the layer lands on a device pixel: {:?}", layer.offset);
 }

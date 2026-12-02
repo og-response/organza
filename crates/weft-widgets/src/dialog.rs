@@ -142,7 +142,7 @@ mod tests {
 
     /// The first node under `id` that scrolls its content.
     fn scroller(ui: &Ui, id: weft::NodeId) -> Option<weft::NodeId> {
-        if ui.scroll_metrics(id).is_some_and(|m| m.content > m.view) {
+        if ui.scroll_metrics(id).is_some_and(|m| m.content.h > m.view.h) {
             return Some(id);
         }
         ui.children(id).into_iter().find_map(|c| scroller(ui, c))

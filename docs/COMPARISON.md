@@ -86,9 +86,9 @@ GPUI has more features than Weft. Weft is a smaller framework for one platform.
 | --- | --- | --- | --- |
 | Virtual list, rows of different height | yes | yes | W: `weft/src/list.rs:33`. G: `gpui/src/elements/list.rs:24` |
 | Virtual list, rows of one height | no separate type | yes | G: `gpui/src/elements/uniform_list.rs:22` |
-| Vertical scroll container | yes | yes | W: `weft/src/el.rs:626`. G: `gpui/src/elements/div.rs:1583` |
-| Horizontal scroll container | not found in the sources | yes | W: `weft/src/el.rs:627` (x is always hidden). G: `gpui/src/elements/div.rs:1577` |
-| Scroll position from code, scroll events | yes | yes | W: `weft/src/input.rs:451`, `weft/src/el.rs:845`. G: `gpui/src/elements/div.rs:1597`, `:4417` |
+| Vertical scroll container | yes | yes | W: `weft/src/el.rs:646`. G: `gpui/src/elements/div.rs:1583` |
+| Horizontal scroll container | yes | yes | W: `weft/src/el.rs:652` (`overflow_x_scroll`), `:658` (`overflow_scroll`, both ways). G: `gpui/src/elements/div.rs:1577` |
+| Scroll position from code, scroll events | yes | yes | W: `weft/src/input.rs:492` (`scroll_to`), `:499` (`scroll_to_x`), `weft/src/el.rs:918` (`on_scroll`). G: `gpui/src/elements/div.rs:1597`, `:4417` |
 
 ## Overlays
 
@@ -200,7 +200,7 @@ Each point is in the tables above.
 
 - More platforms: Windows, Linux, web and iOS. Weft has macOS only.
 - More than one window.
-- Grid layout and horizontal scrolling.
+- Grid layout.
 - Rich text, and an ellipsis at the start or in the middle.
 - Key bindings, named actions and a keymap.
 - Drag and drop with a payload, and files dragged in from outside.

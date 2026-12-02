@@ -66,19 +66,19 @@ fn scroll_by(ui: &mut Ui, view: &Slot, dy: f32) -> bool {
 /// The length of the thumb for `m`: the view over the content, of a share of
 /// the track, at least 24 px and at most the track's length.
 fn thumb_len(m: ScrollMetrics) -> f32 {
-    (m.view * m.view / m.content).max(MIN_THUMB).min(m.view)
+    (m.view.h * m.view.h / m.content.h).max(MIN_THUMB).min(m.view.h)
 }
 
 /// Shows the thumb at its place for `m`, or hides it when the content fits.
 fn place_thumb(ui: &mut Ui, thumb: Option<NodeId>, m: ScrollMetrics) {
     let Some(thumb) = thumb else { return };
-    if m.content <= m.view {
+    if m.content.h <= m.view.h {
         ui.set_style(thumb, |s| s.display = Display::None);
         return;
     }
     let len = thumb_len(m);
-    let travel = (m.view - len).max(0.);
-    let top = travel * m.offset / (m.content - m.view);
+    let travel = (m.view.h - len).max(0.);
+    let top = travel * m.offset.y / (m.content.h - m.view.h);
     ui.set_style(thumb, |s| {
         s.display = Display::Block;
         s.size.height = Dimension::length(len);
@@ -96,25 +96,25 @@ fn drag_track(ui: &mut Ui, view: &Slot, thumb: &Slot, drag: &Cell<Option<(f32, f
         DragPhase::Start => {
             let (Some(v), Some(t)) = (view.get(), thumb.get()) else { return };
             let Some(m) = ui.scroll_metrics(v) else { return };
-            if m.content <= m.view {
+            if m.content.h <= m.view.h {
                 return;
             }
             let len = thumb_len(m);
             let top = ui.paint(t).map_or(0., |p| p.transform.translate.y);
-            let travel = (m.view - len).max(0.);
+            let travel = (m.view.h - len).max(0.);
             if !(top..top + len).contains(&e.local.y) && travel > 0. {
                 let at = (e.local.y - len / 2.).clamp(0., travel);
-                ui.scroll_to(v, at * (m.content - m.view) / travel);
+                ui.scroll_to(v, at * (m.content.h - m.view.h) / travel);
             }
-            let offset = ui.scroll_metrics(v).map_or(0., |m| m.offset);
+            let offset = ui.scroll_metrics(v).map_or(0., |m| m.offset.y);
             drag.set(Some((e.local.y, offset)));
         }
         DragPhase::Move => {
             let (Some((from, offset)), Some(v)) = (drag.get(), view.get()) else { return };
             let Some(m) = ui.scroll_metrics(v) else { return };
-            let travel = (m.view - thumb_len(m)).max(0.);
+            let travel = (m.view.h - thumb_len(m)).max(0.);
             if travel > 0. {
-                ui.scroll_to(v, offset + (e.local.y - from) * (m.content - m.view) / travel);
+                ui.scroll_to(v, offset + (e.local.y - from) * (m.content.h - m.view.h) / travel);
             }
         }
         DragPhase::End => drag.set(None),
@@ -178,7 +178,7 @@ mod tests {
         press(&mut ui, at);
         ui.dispatch(weft::Event::MouseMove { pos: point(at.x, at.y + 25.) });
         ui.prepare();
-        let offset = ui.scroll_metrics(viewport).unwrap().offset;
+        let offset = ui.scroll_metrics(viewport).unwrap().offset.y;
         assert!((offset - 100.).abs() < 0.01, "25 px of thumb is 100 px of content: {offset}");
         release(&mut ui, point(at.x, at.y + 25.));
     }
@@ -188,7 +188,7 @@ mod tests {
         let (mut ui, viewport, thumb) = area(400.);
         let at = centre(&ui, thumb);
         press(&mut ui, at);
-        assert_eq!(ui.scroll_metrics(viewport).unwrap().offset, 0., "no jump on the press");
+        assert_eq!(ui.scroll_metrics(viewport).unwrap().offset.y, 0., "no jump on the press");
         release(&mut ui, at);
     }
 
@@ -197,11 +197,11 @@ mod tests {
         let (mut ui, viewport, thumb) = area(400.);
         let x = ui.bounds(thumb).expect("laid out").x + 2.;
         press(&mut ui, point(x, 50.));
-        let offset = ui.scroll_metrics(viewport).unwrap().offset;
+        let offset = ui.scroll_metrics(viewport).unwrap().offset.y;
         assert!((offset - 150.).abs() < 0.01, "the thumb centre is at the pointer: {offset}");
         ui.dispatch(weft::Event::MouseMove { pos: point(x, 60.) });
         ui.prepare();
-        let offset = ui.scroll_metrics(viewport).unwrap().offset;
+        let offset = ui.scroll_metrics(viewport).unwrap().offset.y;
         assert!((offset - 190.).abs() < 0.01, "the drag goes on from there: {offset}");
         release(&mut ui, point(x, 60.));
     }
@@ -211,7 +211,7 @@ mod tests {
         let (mut ui, viewport, thumb) = area(400.);
         let x = ui.bounds(thumb).expect("laid out").x + 2.;
         press(&mut ui, point(x, 99.));
-        let offset = ui.scroll_metrics(viewport).unwrap().offset;
+        let offset = ui.scroll_metrics(viewport).unwrap().offset.y;
         assert!((offset - 300.).abs() < 0.01, "the thumb is at the bottom: {offset}");
         release(&mut ui, point(x, 99.));
     }
@@ -227,7 +227,7 @@ mod tests {
         press(&mut ui, at);
         ui.dispatch(weft::Event::MouseMove { pos: point(at.x, at.y + 40.) });
         ui.prepare();
-        let offset = ui.scroll_metrics(viewport).unwrap().offset;
+        let offset = ui.scroll_metrics(viewport).unwrap().offset.y;
         assert!((offset - 80.).abs() < 0.01, "20 px of thumb is 80 px of content, drawn as 40 px: {offset}");
         release(&mut ui, point(at.x, at.y + 40.));
     }

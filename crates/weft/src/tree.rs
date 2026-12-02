@@ -273,7 +273,8 @@ pub(crate) struct TextNode {
 pub enum LayerKind {
     /// The page's own layer and the overlay host's layer.
     Root,
-    /// Children scroll vertically and are clipped to the padding box.
+    /// Children scroll on the axes their overflow makes `Scroll`, and are
+    /// clipped to the padding box.
     Scroll,
     /// Children are cached in their own buffer. They are clipped only if
     /// the node clips.

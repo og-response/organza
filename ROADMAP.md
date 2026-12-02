@@ -36,6 +36,9 @@ acceptance check and a look at the running app. Speed claims are measured.
   Backspace, and never split by a line break
 - Glyph atlases that grow when they fill, and start over when they are full
 - Menu bar with Quit; `on_main` for updates from other threads
+- Horizontal and two-way scroll containers (`overflow_x_scroll`,
+  `overflow_scroll`): the wheel's x and y go to different containers, reveal
+  and Tab scroll both axes, and the differential fuzz covers them
 - Keyboard focus with focus rings, key and wheel handlers, drag
 - Overlays anchored to a node: they follow it and stay in the window
 - Ready-made widgets: button, primary button, text field, checkbox, switch,
