@@ -138,14 +138,18 @@ fn motion_for(name: &str) -> Option<Motion> {
     })
 }
 
-/// The command of a Command-key shortcut, given the key it is on: the
-/// shortcut key as [`crate::shortcut_key`] gives it.
-pub fn shortcut_command(key: &str) -> Option<EditCommand> {
-    Some(match key {
-        "a" => EditCommand::SelectAll,
-        "c" => EditCommand::Copy,
-        "x" => EditCommand::Cut,
-        "v" => EditCommand::Paste,
+/// The command of a Command-key shortcut, given the key it is on and whether
+/// Shift is held: the shortcut key as [`crate::shortcut_key`] gives it. Shift
+/// makes Command-Z a redo, and it is not part of the other shortcuts. The key
+/// is compared without case, as Shift makes it upper case on a Latin layout.
+pub fn shortcut_command(key: &str, shift: bool) -> Option<EditCommand> {
+    Some(match (key.to_ascii_lowercase().as_str(), shift) {
+        ("z", false) => EditCommand::Undo,
+        ("z", true) => EditCommand::Redo,
+        ("a", false) => EditCommand::SelectAll,
+        ("c", false) => EditCommand::Copy,
+        ("x", false) => EditCommand::Cut,
+        ("v", false) => EditCommand::Paste,
         _ => return None,
     })
 }
@@ -258,11 +262,31 @@ mod tests {
 
     #[test]
     fn command_letters_select_copy_cut_and_paste() {
-        assert_eq!(shortcut_command("a"), Some(EditCommand::SelectAll));
-        assert_eq!(shortcut_command("c"), Some(EditCommand::Copy));
-        assert_eq!(shortcut_command("x"), Some(EditCommand::Cut));
-        assert_eq!(shortcut_command("v"), Some(EditCommand::Paste));
-        assert_eq!(shortcut_command("z"), None);
+        assert_eq!(shortcut_command("a", false), Some(EditCommand::SelectAll));
+        assert_eq!(shortcut_command("c", false), Some(EditCommand::Copy));
+        assert_eq!(shortcut_command("x", false), Some(EditCommand::Cut));
+        assert_eq!(shortcut_command("v", false), Some(EditCommand::Paste));
+        assert_eq!(shortcut_command("q", false), None);
+    }
+
+    #[test]
+    fn command_z_undoes_and_with_shift_redoes_whatever_the_case() {
+        assert_eq!(shortcut_command("z", false), Some(EditCommand::Undo));
+        assert_eq!(shortcut_command("z", true), Some(EditCommand::Redo));
+        assert_eq!(shortcut_command("Z", true), Some(EditCommand::Redo));
+        assert_eq!(shortcut_command("Z", false), Some(EditCommand::Undo));
+    }
+
+    #[test]
+    fn shift_does_not_make_the_other_letters_edits() {
+        assert_eq!(shortcut_command("a", true), None);
+        assert_eq!(shortcut_command("v", true), None);
+    }
+
+    #[test]
+    fn a_non_latin_layout_undoes_on_the_z_key_too() {
+        assert_eq!(shortcut_command(&shortcut_key("я".into(), 6), false), Some(EditCommand::Undo));
+        assert_eq!(shortcut_command(&shortcut_key("Я".into(), 6), true), Some(EditCommand::Redo));
     }
 
     #[test]

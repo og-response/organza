@@ -1638,3 +1638,320 @@ fn a_wheel_with_a_delta_that_is_not_finite_calls_no_handler() {
     assert!(!ui.dispatch(Event::Scroll { pos: point(bounds.x + 5., bounds.y + 5.), delta: point(f32::NAN, 1.) }));
     assert_eq!(calls.get(), 0);
 }
+
+// Undo and redo.
+
+#[test]
+fn undo_and_redo_give_back_the_text_the_caret_and_the_selection() {
+    let (mut ui, id) = input(text_input(""));
+    ui.focus(id);
+    insert(&mut ui, "abc");
+    assert!(ui.edit(EditCommand::Undo));
+    assert_eq!((text_of(&ui, id), ui.input_selection(id)), (String::new(), Some(0..0)));
+    assert!(ui.edit(EditCommand::Redo));
+    assert_eq!((text_of(&ui, id), ui.input_selection(id)), ("abc".to_string(), Some(3..3)));
+    assert!(!ui.edit(EditCommand::Redo));
+}
+
+#[test]
+fn undo_restores_the_selection_that_the_step_replaced() {
+    let (mut ui, id) = input(text_input("abc"));
+    ui.focus(id);
+    ui.set_input_selection(id, 0..3);
+    assert!(insert(&mut ui, "x"));
+    assert!(ui.edit(EditCommand::Undo));
+    assert_eq!((text_of(&ui, id), ui.input_selection(id)), ("abc".to_string(), Some(0..3)));
+}
+
+#[test]
+fn undo_and_redo_call_on_change_once_each_and_nothing_to_undo_does_nothing() {
+    let (count, handler) = counter();
+    let (mut ui, id) = input(text_input("").on_change(handler));
+    ui.focus(id);
+    assert!(!ui.edit(EditCommand::Undo));
+    assert_eq!(count.get(), 0);
+    insert(&mut ui, "ab");
+    ui.edit(EditCommand::Undo);
+    ui.edit(EditCommand::Redo);
+    assert_eq!(count.get(), 3);
+}
+
+#[test]
+fn can_undo_and_can_redo_are_false_for_a_node_that_is_not_an_input() {
+    let (field, plain) = (Slot::default(), Slot::default());
+    let mut ui = ui_with(div().size_full().flex_col().child(text_input("").slot(&field)).child(text("label").slot(&plain)));
+    let (id, other) = (field.get().unwrap(), plain.get().unwrap());
+    ui.focus(id);
+    insert(&mut ui, "a");
+    assert!(ui.can_undo(id));
+    assert!(!ui.can_redo(id));
+    assert!(!ui.can_undo(other) && !ui.can_redo(other));
+}
+
+#[test]
+fn a_move_ends_a_typed_step() {
+    let (mut ui, id) = input(text_input(""));
+    ui.focus(id);
+    insert(&mut ui, "ab");
+    mv(&mut ui, Motion::Left, false);
+    insert(&mut ui, "c");
+    assert_eq!(text_of(&ui, id), "acb");
+    assert!(ui.edit(EditCommand::Undo));
+    assert_eq!(text_of(&ui, id), "ab");
+    assert!(ui.edit(EditCommand::Undo));
+    assert_eq!(text_of(&ui, id), "");
+}
+
+#[test]
+fn a_composition_is_one_step_and_nothing_undoes_while_text_is_marked() {
+    let (mut ui, id) = input(text_input("ab"));
+    ui.focus(id);
+    ui.edit(EditCommand::Mark { text: "xy".into(), selected: 2..2 });
+    assert!(!ui.can_undo(id) && !ui.can_redo(id));
+    assert!(!ui.edit(EditCommand::Undo));
+    insert(&mut ui, "z");
+    assert_eq!(text_of(&ui, id), "abz");
+    assert!(ui.edit(EditCommand::Undo));
+    assert_eq!(text_of(&ui, id), "ab");
+    assert!(!ui.can_undo(id));
+}
+
+#[test]
+fn a_paste_is_a_step_of_its_own_and_typing_does_not_join_it() {
+    let clip = Rc::new(RefCell::new(Some("xy".to_string())));
+    let (mut ui, id) = input(text_input(""));
+    ui.set_clipboard(Box::new(Shared(clip)));
+    ui.focus(id);
+    insert(&mut ui, "a");
+    ui.edit(EditCommand::Paste);
+    insert(&mut ui, "b");
+    assert_eq!(text_of(&ui, id), "axyb");
+    assert!(ui.edit(EditCommand::Undo));
+    assert_eq!(text_of(&ui, id), "axy");
+    assert!(ui.edit(EditCommand::Undo));
+    assert_eq!(text_of(&ui, id), "a");
+}
+
+#[test]
+fn copy_makes_no_step() {
+    let (mut ui, id) = input(text_input(""));
+    ui.focus(id);
+    insert(&mut ui, "ab");
+    mv(&mut ui, Motion::Start, true);
+    assert!(!ui.edit(EditCommand::Copy));
+    assert!(ui.edit(EditCommand::Undo));
+    assert_eq!(text_of(&ui, id), "");
+    assert!(!ui.can_undo(id));
+}
+
+#[test]
+fn set_input_text_forgets_the_steps() {
+    let (mut ui, id) = input(text_input(""));
+    ui.focus(id);
+    insert(&mut ui, "ab");
+    ui.set_input_text(id, "x");
+    assert!(!ui.can_undo(id));
+}
+
+#[test]
+fn the_steps_stay_when_the_focus_leaves_and_go_with_the_input() {
+    let (a, b) = (Slot::default(), Slot::default());
+    let mut ui = ui_with(div().size_full().flex_col().child(text_input("").slot(&a)).child(text_input("").slot(&b)));
+    let (first, second) = (a.get().unwrap(), b.get().unwrap());
+    ui.focus(first);
+    insert(&mut ui, "ab");
+    ui.focus(second);
+    ui.focus(first);
+    assert!(ui.can_undo(first));
+    ui.remove(first);
+    assert!(!ui.can_undo(first));
+}
+
+#[test]
+fn an_access_set_text_is_one_step_that_undo_takes_back() {
+    let (count, handler) = counter();
+    let (mut ui, id) = input(text_input("abc").on_change(handler));
+    ui.focus(id);
+    insert(&mut ui, "d");
+    assert!(ui.access_set_text(id, "xyz"));
+    assert_eq!(text_of(&ui, id), "xyz");
+    assert!(ui.edit(EditCommand::Undo));
+    assert_eq!(text_of(&ui, id), "abcd");
+    assert!(ui.edit(EditCommand::Undo));
+    assert_eq!(text_of(&ui, id), "abc");
+    assert_eq!(count.get(), 4);
+}
+
+#[test]
+fn undo_brings_the_caret_into_view() {
+    let (mut ui, id) = input(text_input("").w(80.));
+    ui.focus(id);
+    insert(&mut ui, "abcdefghijklmnopqrstuvwxyz");
+    mv(&mut ui, Motion::Start, false);
+    insert(&mut ui, "Z");
+    mv(&mut ui, Motion::End, false);
+    assert!(ui.edit(EditCommand::Undo));
+    let bounds = ui.bounds(id).unwrap();
+    let caret = ui.caret_rect(id).unwrap();
+    assert!(caret.x >= bounds.x && caret.right() <= bounds.right(), "caret {caret:?} in {bounds:?}");
+    assert_eq!(ui.input_selection(id), Some(0..0));
+}
+
+#[test]
+fn a_typed_replacement_that_shares_letters_with_the_old_text_undoes_to_the_text_before() {
+    let (mut ui, id) = input(text_input(""));
+    ui.focus(id);
+    insert(&mut ui, "ab");
+    ui.set_input_selection(id, 0..2);
+    insert(&mut ui, "b");
+    insert(&mut ui, "d");
+    assert_eq!(text_of(&ui, id), "bd");
+    assert!(ui.edit(EditCommand::Undo));
+    assert_eq!(text_of(&ui, id), "ab");
+}
+
+#[test]
+fn a_selection_that_changes_nothing_does_not_end_the_step() {
+    let (mut ui, id) = input(text_input(""));
+    ui.focus(id);
+    insert(&mut ui, "ab");
+    ui.set_input_selection(id, 2..2);
+    insert(&mut ui, "c");
+    assert_eq!(text_of(&ui, id), "abc");
+    assert!(ui.edit(EditCommand::Undo));
+    assert_eq!(text_of(&ui, id), "");
+}
+
+#[test]
+fn deleting_a_selection_is_a_step_of_its_own_that_a_backspace_does_not_join() {
+    let (mut ui, id) = input(text_input(""));
+    ui.focus(id);
+    insert(&mut ui, "abcde");
+    ui.edit(EditCommand::Delete(Motion::Left));
+    assert_eq!(text_of(&ui, id), "abcd");
+    ui.set_input_selection(id, 1..3);
+    ui.edit(EditCommand::Delete(Motion::Left));
+    assert_eq!(text_of(&ui, id), "ad");
+    ui.edit(EditCommand::Delete(Motion::Left));
+    assert_eq!(text_of(&ui, id), "d");
+    assert!(ui.edit(EditCommand::Undo));
+    assert_eq!(text_of(&ui, id), "ad");
+    assert!(ui.edit(EditCommand::Undo));
+    assert_eq!(text_of(&ui, id), "abcd");
+    assert!(ui.edit(EditCommand::Undo));
+    assert_eq!(text_of(&ui, id), "abcde");
+}
+
+#[test]
+fn an_empty_mark_ends_the_composition_so_undo_works_after_it() {
+    let (mut ui, id) = input(text_input(""));
+    ui.focus(id);
+    insert(&mut ui, "ab");
+    ui.edit(EditCommand::Mark { text: "xy".into(), selected: 2..2 });
+    ui.edit(EditCommand::Mark { text: String::new(), selected: 0..0 });
+    assert_eq!(text_of(&ui, id), "ab");
+    assert!(ui.can_undo(id));
+    assert!(ui.edit(EditCommand::Undo));
+    assert_eq!(text_of(&ui, id), "");
+}
+
+#[test]
+fn undo_and_redo_do_nothing_while_text_is_marked() {
+    let (mut ui, id) = input(text_input(""));
+    ui.focus(id);
+    insert(&mut ui, "ab");
+    ui.edit(EditCommand::Mark { text: "x".into(), selected: 1..1 });
+    assert!(!ui.edit(EditCommand::Undo));
+    assert_eq!(text_of(&ui, id), "abx");
+    assert!(!ui.edit(EditCommand::Redo));
+    assert_eq!(text_of(&ui, id), "abx");
+}
+
+#[test]
+fn a_delete_that_changes_nothing_does_not_end_a_composition() {
+    let (mut ui, id) = input(text_input("ab"));
+    ui.focus(id);
+    ui.edit(EditCommand::Mark { text: "x".into(), selected: 1..1 });
+    assert!(!ui.edit(EditCommand::Delete(Motion::Right)));
+    ui.edit(EditCommand::Mark { text: "xy".into(), selected: 2..2 });
+    insert(&mut ui, "z");
+    assert_eq!(text_of(&ui, id), "abz");
+    assert!(ui.edit(EditCommand::Undo));
+    assert_eq!(text_of(&ui, id), "ab");
+    assert!(!ui.can_undo(id));
+}
+
+#[test]
+fn a_lost_focus_ends_the_step_even_when_the_focus_comes_back_at_once() {
+    let (mut ui, id) = input(text_input(""));
+    ui.focus(id);
+    insert(&mut ui, "ab");
+    ui.blur();
+    ui.focus(id);
+    insert(&mut ui, "c");
+    assert!(ui.edit(EditCommand::Undo));
+    assert_eq!(text_of(&ui, id), "ab");
+}
+
+#[test]
+fn a_focus_that_moves_to_another_input_and_back_ends_the_step() {
+    let (a, b) = (Slot::default(), Slot::default());
+    let mut ui = ui_with(div().size_full().flex_col().child(text_input("").slot(&a)).child(text_input("").slot(&b)));
+    let (first, second) = (a.get().unwrap(), b.get().unwrap());
+    ui.focus(first);
+    insert(&mut ui, "ab");
+    ui.focus(second);
+    ui.focus(first);
+    insert(&mut ui, "c");
+    assert!(ui.edit(EditCommand::Undo));
+    assert_eq!(text_of(&ui, first), "ab");
+}
+
+#[test]
+fn undo_and_redo_do_not_call_on_change_when_the_text_is_the_same() {
+    let (count, handler) = counter();
+    let (mut ui, id) = input(text_input("ab").on_change(handler));
+    ui.focus(id);
+    mv(&mut ui, Motion::Start, false);
+    mv(&mut ui, Motion::End, true);
+    insert(&mut ui, "a");
+    insert(&mut ui, "b");
+    assert_eq!((text_of(&ui, id), count.get()), ("ab".to_string(), 2));
+    assert!(ui.edit(EditCommand::Undo));
+    assert_eq!((text_of(&ui, id), ui.input_selection(id), count.get()), ("ab".to_string(), Some(0..2), 2));
+    assert!(ui.edit(EditCommand::Redo));
+    assert_eq!((text_of(&ui, id), count.get()), ("ab".to_string(), 2));
+}
+
+#[test]
+fn redo_returns_false_when_the_step_leaves_the_text_caret_and_selection_as_they_are() {
+    let (count, handler) = counter();
+    let (mut ui, id) = input(text_input("ab").on_change(handler));
+    ui.focus(id);
+    mv(&mut ui, Motion::Start, false);
+    mv(&mut ui, Motion::End, true);
+    insert(&mut ui, "a");
+    insert(&mut ui, "b");
+    assert_eq!((text_of(&ui, id), count.get()), ("ab".to_string(), 2));
+    assert!(ui.edit(EditCommand::Undo));
+    assert_eq!((text_of(&ui, id), count.get()), ("ab".to_string(), 2), "undo: same text, no on_change");
+    mv(&mut ui, Motion::End, false);
+    assert!(!ui.edit(EditCommand::Redo));
+    assert_eq!((text_of(&ui, id), count.get()), ("ab".to_string(), 2));
+    assert!(ui.can_undo(id) && !ui.can_redo(id));
+}
+
+#[test]
+fn undo_returns_false_when_the_step_leaves_the_text_caret_and_selection_as_they_are() {
+    let (count, handler) = counter();
+    let (mut ui, id) = input(text_input("ab").on_change(handler));
+    ui.focus(id);
+    mv(&mut ui, Motion::Start, false);
+    mv(&mut ui, Motion::End, true);
+    insert(&mut ui, "a");
+    insert(&mut ui, "b");
+    ui.set_input_selection(id, 0..2);
+    assert!(!ui.edit(EditCommand::Undo));
+    assert_eq!((text_of(&ui, id), count.get()), ("ab".to_string(), 2));
+    assert!(!ui.can_undo(id) && ui.can_redo(id));
+}

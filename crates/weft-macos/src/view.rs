@@ -23,6 +23,7 @@ use weft::{Cursor, EditCommand, Event, Key, Point, Rect, Size, Ui};
 use crate::access_element::{Bridge, autorelease};
 use crate::keys::{self, Route};
 use crate::main_queue::{self, Turn, Window};
+use crate::menu;
 use crate::renderer::Renderer;
 use crate::{App, FrameInfo, press};
 
@@ -205,10 +206,23 @@ define_class!(
             self.edit(EditCommand::SelectAll);
         }
 
-        /// The Edit items are enabled only while a text input has focus.
+        #[unsafe(method(undo:))]
+        fn undo(&self, _sender: Option<&AnyObject>) {
+            self.edit(EditCommand::Undo);
+        }
+
+        #[unsafe(method(redo:))]
+        fn redo(&self, _sender: Option<&AnyObject>) {
+            self.edit(EditCommand::Redo);
+        }
+
+        /// The Edit items are enabled only while a text input has focus, and
+        /// Undo and Redo only when the focused input can undo or redo.
         #[unsafe(method(validateMenuItem:))]
-        fn validate_menu_item(&self, _item: &NSMenuItem) -> bool {
-            self.is_editing()
+        fn validate_menu_item(&self, item: &NSMenuItem) -> bool {
+            let action = item.action().and_then(|sel| sel.name().to_str().ok()).unwrap_or_default();
+            let (can_undo, can_redo) = self.undo_redo_state();
+            menu::item_enabled(action, self.is_editing(), can_undo, can_redo)
         }
 
         #[unsafe(method(setFrameSize:))]
@@ -534,16 +548,20 @@ impl WeftView {
     }
 
     /// The edit that a Command shortcut makes in the focused input, if the
-    /// event is one. Shortcuts with Shift, Control or Option are not edits.
+    /// event is one. Shortcuts with Control or Option are not edits.
     fn shortcut_command(&self, event: &NSEvent) -> Option<EditCommand> {
         let flags = event.modifierFlags();
-        let plain_command = flags.contains(NSEventModifierFlags::Command)
-            && !flags.intersects(NSEventModifierFlags::Shift | NSEventModifierFlags::Control | NSEventModifierFlags::Option);
-        if !plain_command || !self.is_editing() {
+        let command = flags.contains(NSEventModifierFlags::Command) && !flags.intersects(NSEventModifierFlags::Control | NSEventModifierFlags::Option);
+        if !command || !self.is_editing() {
             return None;
         }
         let chars = event.charactersIgnoringModifiers()?;
-        keys::shortcut_command(&keys::shortcut_key(chars.to_string(), event.keyCode()))
+        keys::shortcut_command(&keys::shortcut_key(chars.to_string(), event.keyCode()), flags.contains(NSEventModifierFlags::Shift))
+    }
+
+    /// Whether the focused input can undo, and whether it can redo.
+    fn undo_redo_state(&self) -> (bool, bool) {
+        self.read_ui(|ui| ui.focused_input().map_or((false, false), |id| (ui.can_undo(id), ui.can_redo(id)))).unwrap_or((false, false))
     }
 
     /// Whether the focused input has a composition under way.
@@ -671,7 +689,9 @@ fn plain_text(object: &AnyObject) -> String {
 }
 
 /// Selects the focused input's text in the UTF-16 `range` that AppKit gives
-/// as a replacement. Nothing is selected for AppKit's "no range".
+/// as a replacement. Nothing is selected for AppKit's "no range", and nothing
+/// is selected for the marked text itself: the insert or mark that follows
+/// replaces it anyway, and selecting it would end the composition.
 fn select_replacement(ui: &mut Ui, range: NSRange) {
     if range.location == NSNotFound as usize {
         return;
@@ -682,6 +702,9 @@ fn select_replacement(ui: &mut Ui, range: NSRange) {
     }) else {
         return;
     };
+    if ui.input_marked(id) == Some(bytes.clone()) {
+        return;
+    }
     ui.set_input_selection(id, bytes);
 }
 

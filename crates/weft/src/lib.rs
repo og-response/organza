@@ -64,6 +64,7 @@ mod edit;
 mod el;
 mod focus;
 mod geom;
+mod history;
 mod icon;
 pub mod icons;
 mod image;

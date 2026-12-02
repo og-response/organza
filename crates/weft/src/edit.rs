@@ -62,6 +62,10 @@ pub enum EditCommand {
     },
     /// Ends the composition: the marked text stays.
     Unmark,
+    /// Takes the last change of the text back. Does nothing while text is marked.
+    Undo,
+    /// Makes the last undone change again.
+    Redo,
 }
 
 /// The clipboard an input copies from and pastes to.
@@ -147,30 +151,36 @@ impl TextEdit {
         self.head = caret;
     }
 
-    /// Replaces the marked text, or else the selection, with `text`.
-    pub fn insert(&mut self, text: &str) {
+    /// Replaces the marked text, or else the selection, with `text`. Returns
+    /// the range of the old text that was replaced.
+    pub fn insert(&mut self, text: &str) -> Range<usize> {
         let range = self.marked.take().unwrap_or_else(|| self.selection());
-        self.replace(range, text);
+        self.replace(range.clone(), text);
+        range
     }
 
     /// Deletes the selection, or else the text between the caret and `target`.
-    pub fn delete_to(&mut self, target: usize) {
+    /// Returns the range of the old text that was deleted.
+    pub fn delete_to(&mut self, target: usize) -> Range<usize> {
         let range = if self.is_selecting() { self.selection() } else { self.head.min(target)..self.head.max(target) };
-        self.replace(range, "");
+        self.replace(range.clone(), "");
+        range
     }
 
     /// Sets the composing text to `text`, with its selection at `selected`
     /// (offsets in `text`). Empty `text` ends the composition with nothing marked.
-    pub fn mark(&mut self, text: &str, selected: Range<usize>) {
+    /// Returns the range of the old text that was replaced.
+    pub fn mark(&mut self, text: &str, selected: Range<usize>) -> Range<usize> {
         let range = self.marked.take().unwrap_or_else(|| self.selection());
         let start = range.start;
-        self.replace(range, text);
+        self.replace(range.clone(), text);
         if !text.is_empty() {
             self.marked = Some(start..start + text.len());
         }
         let at = |i: usize| start + snap(text, i);
         self.anchor = at(selected.start);
         self.head = at(selected.end);
+        range
     }
 
     pub fn unmark(&mut self) {

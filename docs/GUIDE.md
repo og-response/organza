@@ -369,6 +369,21 @@ Key names are `tab`, `enter`, `space`, `escape`, `left`, `right`, `up`,
 key is named by its character. `Key` also has `shift`, `control`, `option` and
 `command` flags.
 
+### Undo and redo in text inputs
+
+Each text input keeps its own steps. `EditCommand::Undo` takes the last change
+back, and `EditCommand::Redo` makes it again. `Ui::edit` returns whether
+something changed, and `on_change` is called once for a change of text.
+`Ui::can_undo` and `Ui::can_redo` tell whether a step is there. On macOS,
+Command-Z and Command-Shift-Z do this while an input has focus, and the Edit
+menu starts with Undo and Redo.
+
+Typing joins one step until a move, a selection or a lost focus ends it. A
+letter after a space starts a new step, so undo takes back one word, with the
+spaces after it, at a time. Deletes join the same way. A paste, a cut, a
+newline and a composition each make a step of their own. A copy makes none.
+An input keeps the last 100 steps, and `set_input_text` forgets them all.
+
 ## Drag
 
 `on_drag` gets the steps of a drag that starts on the node or on a descendant

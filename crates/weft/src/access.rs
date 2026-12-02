@@ -211,9 +211,7 @@ impl Ui {
         if self.nodes[n as usize].input.is_none() {
             return false;
         }
-        let before = self.input_text(id).map(str::to_owned);
-        self.set_input_text(id, text);
-        if self.input_text(id).map(str::to_owned) != before {
+        if self.replace_input_text_as_step(n, text) {
             self.fire(n, |i| &mut i.on_change);
         }
         true

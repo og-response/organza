@@ -45,7 +45,7 @@ GPUI has more features than Weft. Weft is a smaller framework for one platform.
 | Multi-line input | yes | not found in the sources | W: `weft/src/el.rs:943`, `weft/src/text_input.rs:39`. G: the example has no newline handling |
 | IME (marked text) | yes | yes: the platform hooks are in the framework | W: `weft-macos/src/view.rs:228`, `:257`. G: `gpui/src/input.rs:45`, `:71`, `gpui/src/platform.rs:2449` |
 | Selection, word and line moves | yes | partly: the example has single-step moves | W: `weft/src/edit.rs:125`. G: `gpui/examples/input.rs:19` |
-| Undo and redo | no: the macOS layer maps `undo:` to nothing | not found in the sources: the doc in `key_dispatch.rs` only names `Undo` as an example action | W: `weft-macos/src/keys.rs:223`. G: `gpui/src/key_dispatch.rs:9` |
+| Undo and redo | yes: Command-Z and Command-Shift-Z in text inputs, and the Edit menu. Typing and deleting merge into steps; 100 are kept | not found in the sources: the doc in `key_dispatch.rs` only names `Undo` as an example action | W: `weft/src/history.rs:52`, `weft/src/text_input.rs:328`, `weft-macos/src/keys.rs:147`, `weft-macos/src/menu.rs:47`. G: `gpui/src/key_dispatch.rs:9` |
 
 ## Images and icons
 

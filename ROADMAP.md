@@ -27,7 +27,8 @@ acceptance check and a look at the running app. Speed claims are measured.
   the system one at small sizes; 20 built-in icons, tinted like text
 - Text inputs: single and multi-line editing, selection by mouse and keys,
   word and line motions, a blinking caret, placeholder, IME composition,
-  clipboard; typing encodes only the input's own layer
+  clipboard, undo and redo (Command-Z, Command-Shift-Z); typing encodes only
+  the input's own layer
 - Text inputs on macOS: keyboard, accents, IME and the system clipboard
   through `NSTextInputClient`; multi-line inputs scroll to the caret
 - Colour emoji from a lazily made atlas; letters and emoji have the system's

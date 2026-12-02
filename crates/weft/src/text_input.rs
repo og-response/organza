@@ -14,6 +14,7 @@ use crate::color::{Color, rgb};
 use crate::edit::{self, Clipboard, EditCommand, Motion, TextEdit};
 use crate::el::{El, Handler, text};
 use crate::geom::{Point, Rect, Size};
+use crate::history::{History, Kind};
 use crate::layout::{ensure_lines, ensure_run};
 use crate::scene::{Instance, Placement, intersect, quad};
 use crate::text::{LineSpan, ShapedRun};
@@ -59,6 +60,8 @@ pub(crate) struct Input {
     /// When the blink started. The caret is shown in the even half-periods.
     pub blink_from: Instant,
     pub caret_on: bool,
+    /// The steps that undo and redo take back and make again.
+    pub history: History,
 }
 
 /// Splits a spec into the field to mount under the outer node and the state
@@ -85,6 +88,7 @@ pub(crate) fn input_parts(spec: InputSpec, now: Instant) -> (El, Box<Input>) {
         goal_x: None,
         blink_from: now,
         caret_on: true,
+        history: History::default(),
     };
     (field, Box::new(input))
 }
@@ -224,10 +228,26 @@ impl Ui {
     pub fn set_input_text(&mut self, id: NodeId, text: &str) {
         let Some(host) = self.resolve(id).filter(|&n| self.nodes[n as usize].input.is_some()) else { return };
         let input = self.input_mut(host);
+        input.history.clear();
         input.edit = TextEdit::new(&one_line(text, input.multiline));
         input.goal_x = None;
         self.restart_blink(host);
         self.sync_field(host);
+    }
+
+    /// Replaces the text of the input at `host` as `access_set_text` does: the
+    /// caret goes to the end, and a change of the text is one step of its own.
+    /// Returns whether the text changed.
+    pub(crate) fn replace_input_text_as_step(&mut self, host: u32, text: &str) -> bool {
+        let input = self.input_mut(host);
+        let before = input.edit.clone();
+        input.edit = TextEdit::new(&one_line(text, input.multiline));
+        input.goal_x = None;
+        let changed = input.edit.text != before.text;
+        input.history.record(&before, &input.edit, Some(0..before.text.len()), Kind::Other);
+        self.restart_blink(host);
+        self.sync_field(host);
+        changed
     }
 
     /// Selects the bytes `range` of the input `id`, with the caret at its end.
@@ -237,11 +257,13 @@ impl Ui {
     pub fn set_input_selection(&mut self, id: NodeId, range: Range<usize>) {
         let Some(host) = self.resolve(id).filter(|&n| self.nodes[n as usize].input.is_some()) else { return };
         let input = self.input_mut(host);
+        let before = input.edit.clone();
         let (start, end) = (edit::snap(&input.edit.text, range.start), edit::snap(&input.edit.text, range.end));
         input.edit.anchor = start;
         input.edit.head = end;
         input.edit.marked = None;
         input.goal_x = None;
+        input.history.record(&before, &input.edit, None, Kind::Other);
         self.restart_blink(host);
         self.sync_field(host);
     }
@@ -263,7 +285,10 @@ impl Ui {
     pub(crate) fn input_focus_moved(&mut self, old: u32, new: u32) {
         if old != NONE && self.nodes[old as usize].input.is_some() {
             if let Some(input) = self.nodes[old as usize].input.as_deref_mut() {
+                let before = input.edit.clone();
                 input.edit.unmark();
+                input.history.record(&before, &input.edit, None, Kind::Other);
+                input.history.end_step();
             }
             let field = self.field_of(old);
             self.queue_paint(field);
@@ -291,17 +316,34 @@ impl Ui {
                 self.copy_selection(host);
                 false
             }
-            EditCommand::Cut => self.copy_selection(host) && self.change(host, EditCommand::Insert(String::new())),
+            EditCommand::Cut => self.copy_selection(host) && self.change(host, EditCommand::Insert(String::new()), Kind::Other),
             EditCommand::Paste => match self.clipboard.read() {
-                Some(text) => self.change(host, EditCommand::Insert(text)),
+                Some(text) => self.change(host, EditCommand::Insert(text), Kind::Other),
                 None => false,
             },
             EditCommand::Enter if !self.input_of(host).multiline => {
                 self.fire(host, |i| &mut i.on_submit);
                 true
             }
-            command => self.change(host, command),
+            EditCommand::Undo => self.replay(host, History::undo),
+            EditCommand::Redo => self.replay(host, History::redo),
+            command => {
+                let kind = kind_of(&command, self.input_of(host).edit.is_selecting());
+                self.change(host, command, kind)
+            }
         }
+    }
+
+    /// Whether the input `id` has a step to undo. False for a node that is
+    /// not an input, and while text is marked.
+    pub fn can_undo(&self, id: NodeId) -> bool {
+        self.input_at(id).is_some_and(|i| i.edit.marked.is_none() && i.history.can_undo())
+    }
+
+    /// Whether the input `id` has an undone step to make again. False for a
+    /// node that is not an input, and while text is marked.
+    pub fn can_redo(&self, id: NodeId) -> bool {
+        self.input_at(id).is_some_and(|i| i.edit.marked.is_none() && i.history.can_redo())
     }
 
     /// The caret rectangle of the focused input `id`, where the caret is drawn in
@@ -355,9 +397,11 @@ impl Ui {
             _ => 0..input.edit.text.len(),
         };
         let input = self.input_mut(host);
+        let before = input.edit.clone();
         input.edit.anchor = range.start;
         input.edit.head = range.end;
         input.goal_x = None;
+        input.history.record(&before, &input.edit, None, Kind::Other);
         self.drag_input = if count == 1 { host } else { NONE };
         self.restart_blink(host);
         self.sync_field(host);
@@ -375,8 +419,10 @@ impl Ui {
             return false;
         }
         let input = self.input_mut(host);
+        let before = input.edit.clone();
         input.edit.move_head(at, true);
         input.goal_x = None;
+        input.history.record(&before, &input.edit, None, Kind::Other);
         self.restart_blink(host);
         self.sync_field(host);
         true
@@ -517,14 +563,39 @@ impl Ui {
         true
     }
 
-    /// Applies a text command to the input at `host`. Returns whether the
-    /// edit changed.
-    fn change(&mut self, host: u32, command: EditCommand) -> bool {
+    /// Applies a text command to the input at `host`, and records the change
+    /// as a step of `kind`. Returns whether the edit changed.
+    fn change(&mut self, host: u32, command: EditCommand, kind: Kind) -> bool {
         let map = self.caret_map(host);
         let input = self.input_mut(host);
         let before = input.edit.clone();
-        apply(input, &map, command);
-        if input.edit == before {
+        let replaced = apply(input, &map, command);
+        input.history.record(&before, &input.edit, replaced, kind);
+        self.after_edit(host, &before)
+    }
+
+    /// Undoes or redoes one step of the input at `host`, with `step`. The
+    /// caret is shown where the step leaves it, and on_change is called once
+    /// when the text changed. Returns whether the edit changed.
+    fn replay(&mut self, host: u32, step: fn(&mut History, &mut TextEdit) -> bool) -> bool {
+        let input = self.input_mut(host);
+        if input.edit.marked.is_some() {
+            return false;
+        }
+        let before = input.edit.clone();
+        if !step(&mut input.history, &mut input.edit) {
+            return false;
+        }
+        input.goal_x = None;
+        self.after_edit(host, &before)
+    }
+
+    /// The end of every change of the input at `host` from `before`: the caret
+    /// blinks from now, the field shows the edit, and on_change is called once
+    /// when the text changed. Returns whether the edit changed.
+    fn after_edit(&mut self, host: u32, before: &TextEdit) -> bool {
+        let input = self.input_of(host);
+        if input.edit == *before {
             return false;
         }
         let text_changed = input.edit.text != before.text;
@@ -650,18 +721,15 @@ impl Ui {
 }
 
 /// Applies one text command to the input's edit state. Goal columns are kept
-/// across up and down, and dropped by every other command.
-fn apply(input: &mut Input, map: &CaretMap, command: EditCommand) {
+/// across up and down, and dropped by every other command. Returns the range
+/// of the old text the command replaced, or `None` when it replaced none.
+fn apply(input: &mut Input, map: &CaretMap, command: EditCommand) -> Option<Range<usize>> {
     let goal = input.goal_x.take();
     let multiline = input.multiline;
     let edit = &mut input.edit;
     match command {
-        EditCommand::Insert(text) => edit.insert(&one_line(&text, multiline)),
-        EditCommand::Enter => {
-            if multiline {
-                edit.insert("\n");
-            }
-        }
+        EditCommand::Insert(text) => Some(edit.insert(&one_line(&text, multiline))),
+        EditCommand::Enter => multiline.then(|| edit.insert("\n")),
         EditCommand::Move(motion, extend) => {
             if !extend && matches!(motion, Motion::Left | Motion::Right) && edit.is_selecting() {
                 let range = edit.selection();
@@ -671,16 +739,34 @@ fn apply(input: &mut Input, map: &CaretMap, command: EditCommand) {
                 input.goal_x = next_goal;
                 input.edit.move_head(to, extend);
             }
+            None
         }
         EditCommand::Delete(motion) => {
             let (to, next_goal) = map.target(&edit.text, edit, motion, goal);
             input.goal_x = next_goal;
-            input.edit.delete_to(to);
+            Some(input.edit.delete_to(to))
         }
-        EditCommand::SelectAll => edit.select_all(),
-        EditCommand::Mark { text, selected } => edit.mark(&one_line(&text, multiline), selected),
-        EditCommand::Unmark => edit.unmark(),
-        EditCommand::Copy | EditCommand::Cut | EditCommand::Paste => {}
+        EditCommand::SelectAll => {
+            edit.select_all();
+            None
+        }
+        EditCommand::Mark { text, selected } => Some(edit.mark(&one_line(&text, multiline), selected)),
+        EditCommand::Unmark => {
+            edit.unmark();
+            None
+        }
+        EditCommand::Copy | EditCommand::Cut | EditCommand::Paste | EditCommand::Undo | EditCommand::Redo => None,
+    }
+}
+
+/// The history kind of a command that types or deletes. A delete of a
+/// selection, and every other command, is a step of its own.
+fn kind_of(command: &EditCommand, selecting: bool) -> Kind {
+    match command {
+        EditCommand::Insert(_) => Kind::Typing,
+        EditCommand::Delete(Motion::Left) if !selecting => Kind::Backspace,
+        EditCommand::Delete(Motion::Right) if !selecting => Kind::Forward,
+        _ => Kind::Other,
     }
 }
 

@@ -14,6 +14,7 @@ use objc2_foundation::{MainThreadMarker, NSString};
 pub enum Modifiers {
     Command,
     CommandOption,
+    CommandShift,
 }
 
 /// One menu item: its title, its AppKit action, its key and modifiers.
@@ -40,8 +41,12 @@ pub const APP: &[Item] = &[
     Item { title: "Quit {app}", action: "terminate:", key: "q", modifiers: Modifiers::Command },
 ];
 
-/// The Edit menu. Its actions go to the focused text input.
+/// The Edit menu. Its actions go to the focused text input. Redo has the
+/// Shift modifier on the same lower-case key as Undo.
 pub const EDIT: &[Item] = &[
+    Item { title: "Undo", action: "undo:", key: "z", modifiers: Modifiers::Command },
+    Item { title: "Redo", action: "redo:", key: "z", modifiers: Modifiers::CommandShift },
+    SEPARATOR,
     Item { title: "Cut", action: "cut:", key: "x", modifiers: Modifiers::Command },
     Item { title: "Copy", action: "copy:", key: "c", modifiers: Modifiers::Command },
     Item { title: "Paste", action: "paste:", key: "v", modifiers: Modifiers::Command },
@@ -105,7 +110,18 @@ impl Modifiers {
         match self {
             Modifiers::Command => NSEventModifierFlags::Command,
             Modifiers::CommandOption => NSEventModifierFlags::Command | NSEventModifierFlags::Option,
+            Modifiers::CommandShift => NSEventModifierFlags::Command | NSEventModifierFlags::Shift,
         }
+    }
+}
+
+/// Whether the item with `action` is enabled. The Edit items need a focused
+/// text input. Undo and Redo need one that can undo or redo.
+pub fn item_enabled(action: &str, editing: bool, can_undo: bool, can_redo: bool) -> bool {
+    match action {
+        "undo:" => editing && can_undo,
+        "redo:" => editing && can_redo,
+        _ => editing,
     }
 }
 
@@ -145,13 +161,31 @@ mod tests {
     }
 
     #[test]
-    fn the_edit_menu_has_cut_copy_paste_and_select_all_on_their_keys() {
-        assert_eq!(titles(EDIT), ["Cut", "Copy", "Paste", "Select All"]);
+    fn the_edit_menu_starts_with_undo_and_redo_then_cut_copy_paste_and_select_all() {
+        assert_eq!(titles(EDIT), ["Undo", "Redo", "", "Cut", "Copy", "Paste", "Select All"]);
+        assert_eq!(find(EDIT, "undo:"), Item { title: "Undo", action: "undo:", key: "z", modifiers: Modifiers::Command });
+        assert_eq!(find(EDIT, "redo:"), Item { title: "Redo", action: "redo:", key: "z", modifiers: Modifiers::CommandShift });
         assert_eq!(find(EDIT, "cut:").key, "x");
         assert_eq!(find(EDIT, "copy:").key, "c");
         assert_eq!(find(EDIT, "paste:").key, "v");
         assert_eq!(find(EDIT, "selectAll:").key, "a");
-        assert!(EDIT.iter().all(|item| item.modifiers == Modifiers::Command));
+        assert!(EDIT.iter().all(|item| item.modifiers == Modifiers::Command || item.action == "redo:"));
+    }
+
+    #[test]
+    fn undo_and_redo_are_enabled_only_when_the_focused_input_can_do_them() {
+        assert!(item_enabled("undo:", true, true, false));
+        assert!(!item_enabled("undo:", true, false, true));
+        assert!(!item_enabled("undo:", false, true, true));
+        assert!(item_enabled("redo:", true, false, true));
+        assert!(!item_enabled("redo:", true, true, false));
+        assert!(!item_enabled("redo:", false, true, true));
+    }
+
+    #[test]
+    fn the_other_edit_items_are_enabled_while_a_text_input_has_focus() {
+        assert!(item_enabled("cut:", true, false, false));
+        assert!(!item_enabled("copy:", false, true, true));
     }
 
     #[test]

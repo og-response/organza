@@ -52,7 +52,8 @@ dependencies. The full guide is in [docs/GUIDE.md](docs/GUIDE.md).
   strikethrough, tabular numbers and line limits with an ellipsis (`line_clamp`,
   `truncate`).
 - **Text input**: single and multi-line editing, selection, word and line
-  motions, a caret, placeholders, the system clipboard, and IME composition.
+  motions, a caret, placeholders, the system clipboard, undo and redo, and IME
+  composition.
 - **Paint**: colours, borders, rounded corners, shadows, linear gradients,
   opacity and transforms.
 - **States**: hover, pressed and focus paints, and eased transitions between them.
