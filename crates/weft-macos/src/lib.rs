@@ -3,9 +3,11 @@
 #![cfg(target_os = "macos")]
 
 mod coretext;
+mod png;
 mod renderer;
 
 use std::cell::RefCell;
+use std::path::Path;
 use std::time::Instant;
 
 use objc2::rc::Retained;
@@ -351,4 +353,33 @@ pub fn run(options: WindowOptions, build: impl FnOnce(&mut Ui) -> Box<dyn App>) 
     app.activate();
     app.run();
     std::process::exit(0)
+}
+
+/// Runs `frames` application frames without a window, draws the last one
+/// at `scale` and writes it to `path` as a PNG. `build` is as in [`run`].
+pub fn snapshot(
+    options: &WindowOptions,
+    scale: f64,
+    frames: u64,
+    path: &Path,
+    build: impl FnOnce(&mut Ui) -> Box<dyn App>,
+) -> std::io::Result<()> {
+    let mut renderer = Renderer::new();
+    let c = options.clear;
+    renderer.clear = [c.r as f64, c.g as f64, c.b as f64, c.a as f64];
+    let text = CoreText::new(renderer.atlas.clone());
+    let root: El = div().size_full();
+    let mut ui = Ui::new(Box::new(text), Size { w: options.width as f32, h: options.height as f32 }, scale as f32, root);
+    let mut application = build(&mut ui);
+    let start = Instant::now();
+    for frame in 1..=frames {
+        application.frame(&mut ui, &FrameInfo { frame, time: start });
+        ui.take_wake();
+        ui.take_tick();
+        ui.prepare();
+    }
+    let width = (options.width * scale).round() as usize;
+    let height = (options.height * scale).round() as usize;
+    let mut pixels = renderer.capture(&ui, width, height);
+    png::write(path, &mut pixels, width, height)
 }

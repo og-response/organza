@@ -11,7 +11,7 @@ use objc2_metal::{
     MTLBlendFactor, MTLBuffer, MTLClearColor, MTLCommandBuffer, MTLCommandEncoder, MTLCommandQueue, MTLDevice,
     MTLDrawable, MTLLibrary, MTLLoadAction, MTLPixelFormat, MTLPrimitiveType, MTLRenderCommandEncoder,
     MTLRenderPassDescriptor, MTLRenderPipelineDescriptor, MTLRenderPipelineState, MTLResourceOptions,
-    MTLScissorRect, MTLStoreAction, MTLTexture, MTLTextureDescriptor, MTLTextureUsage,
+    MTLScissorRect, MTLStorageMode, MTLStoreAction, MTLTexture, MTLTextureDescriptor, MTLTextureUsage,
 };
 use objc2_quartz_core::{CAMetalDrawable, CAMetalLayer};
 use weft::{Instance, Ui};
@@ -130,6 +130,12 @@ impl Renderer {
         Some(gpu.buffer.clone())
     }
 
+    fn next_slot(&mut self) -> usize {
+        let slot = self.frame % FRAMES_IN_FLIGHT;
+        self.frame += 1;
+        slot
+    }
+
     /// Draws the plan `ui.prepare()` returned into the layer's next drawable.
     pub fn draw(&mut self, ui: &Ui, layer: &CAMetalLayer) {
         self.semaphore.wait(dispatch2::DispatchTime::FOREVER);
@@ -137,28 +143,70 @@ impl Renderer {
             self.semaphore.signal();
             return;
         };
-        let slot = self.frame % FRAMES_IN_FLIGHT;
-        self.frame += 1;
+        let slot = self.next_slot();
+        let Some(commands) = self.encode(ui, &drawable.texture(), slot) else {
+            self.semaphore.signal();
+            return;
+        };
+        let semaphore = self.semaphore.clone();
+        let done = block2::RcBlock::new(move |_: NonNull<ProtocolObject<dyn MTLCommandBuffer>>| {
+            semaphore.signal();
+        });
+        unsafe { commands.addCompletedHandler(block2::RcBlock::as_ptr(&done)) };
+        let drawable: &ProtocolObject<dyn MTLDrawable> = ProtocolObject::from_ref(&*drawable);
+        commands.presentDrawable(drawable);
+        commands.commit();
+    }
+
+    /// Draws the plan into a new offscreen texture of `width` by `height`
+    /// pixels and returns its bytes: BGRA, `width * 4` bytes per row.
+    pub fn capture(&mut self, ui: &Ui, width: usize, height: usize) -> Vec<u8> {
+        self.semaphore.wait(dispatch2::DispatchTime::FOREVER);
+        let desc = unsafe {
+            MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(
+                MTLPixelFormat::BGRA8Unorm,
+                width,
+                height,
+                false,
+            )
+        };
+        desc.setUsage(MTLTextureUsage::RenderTarget);
+        desc.setStorageMode(MTLStorageMode::Shared);
+        let target = self.device.newTextureWithDescriptor(&desc).expect("capture texture");
+        let slot = self.next_slot();
+        if let Some(commands) = self.encode(ui, &target, slot) {
+            commands.commit();
+            commands.waitUntilCompleted();
+        }
+        self.semaphore.signal();
+
+        let mut bytes = vec![0u8; width * height * 4];
+        let region = objc2_metal::MTLRegion {
+            origin: objc2_metal::MTLOrigin { x: 0, y: 0, z: 0 },
+            size: objc2_metal::MTLSize { width, height, depth: 1 },
+        };
+        if let Some(pointer) = NonNull::new(bytes.as_mut_ptr().cast()) {
+            unsafe { target.getBytes_bytesPerRow_fromRegion_mipmapLevel(pointer, width * 4, region, 0) };
+        }
+        bytes
+    }
+
+    /// Records the plan into a command buffer that draws into `target`, and
+    /// returns it uncommitted. `None` when Metal gives no buffer or encoder.
+    fn encode(&mut self, ui: &Ui, target: &Texture, slot: usize) -> Option<Retained<ProtocolObject<dyn MTLCommandBuffer>>> {
         let scale = ui.scale();
-        let target = drawable.texture();
         let (tw, th) = (target.width(), target.height());
 
         let pass = MTLRenderPassDescriptor::new();
         let color = unsafe { pass.colorAttachments().objectAtIndexedSubscript(0) };
-        color.setTexture(Some(&target));
+        color.setTexture(Some(target));
         color.setLoadAction(MTLLoadAction::Clear);
         color.setStoreAction(MTLStoreAction::Store);
         let [r, g, b, a] = self.clear;
         color.setClearColor(MTLClearColor { red: r, green: g, blue: b, alpha: a });
 
-        let Some(commands) = self.queue.commandBuffer() else {
-            self.semaphore.signal();
-            return;
-        };
-        let Some(encoder) = commands.renderCommandEncoderWithDescriptor(&pass) else {
-            self.semaphore.signal();
-            return;
-        };
+        let commands = self.queue.commandBuffer()?;
+        let encoder = commands.renderCommandEncoderWithDescriptor(&pass)?;
         encoder.setRenderPipelineState(&self.pipeline);
         unsafe { encoder.setFragmentTexture_atIndex(Some(&self.atlas), 0) };
 
@@ -202,14 +250,7 @@ impl Renderer {
             }
         }
         encoder.endEncoding();
-        let semaphore = self.semaphore.clone();
-        let done = block2::RcBlock::new(move |_: NonNull<ProtocolObject<dyn MTLCommandBuffer>>| {
-            semaphore.signal();
-        });
-        unsafe { commands.addCompletedHandler(block2::RcBlock::as_ptr(&done)) };
-        let drawable: &ProtocolObject<dyn MTLDrawable> = ProtocolObject::from_ref(&*drawable);
-        commands.presentDrawable(drawable);
-        commands.commit();
+        Some(commands)
     }
 
     /// Writes a glyph bitmap into the atlas. The region is new, so no frame

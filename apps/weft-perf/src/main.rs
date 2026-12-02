@@ -3,6 +3,13 @@
 //! `weft-perf` opens the showcase; `weft-perf --auto` runs every scenario
 //! and prints the report; `--only <scenario>` and `--frames <n>` narrow it.
 //! `--demo` scrolls the sidebar, a page, the table and the list in turn.
+//!
+//! `weft-perf --shoot PATH` writes a PNG of the showcase and exits, with no
+//! window. `--page NAME` picks a page by name, ignoring case (exit 2 if none
+//! matches); `--light` or `--dark` set the theme, else the system's is used;
+//! `--stream` starts the trading workspace's quote stream; `--scale S`
+//! (default 2) sets the pixel scale; `--frames N` (default 30) sets the
+//! frames run before the capture.
 
 mod auto;
 mod clock;
@@ -15,6 +22,14 @@ mod workspace;
 fn main() {
     use weft::Ui;
     use weft_macos::{App, FrameInfo, WindowOptions};
+
+    fn flag_value(name: &str) -> Option<String> {
+        let args: Vec<String> = std::env::args().collect();
+        args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned()
+    }
+    fn has_flag(name: &str) -> bool {
+        std::env::args().any(|a| a == name)
+    }
 
     if std::env::args().any(|a| a == clock::HOLD_CLOCK_FLAG) {
         clock::hold();
@@ -43,6 +58,43 @@ fn main() {
         fn key(&mut self, ui: &mut Ui, key: &str) {
             self.showcase.key(ui, key);
         }
+    }
+
+    if let Some(path) = flag_value("--shoot") {
+        let page = flag_value("--page").map(|name| {
+            showcase::page_named(&name).unwrap_or_else(|| {
+                eprintln!("weft-perf: no page named \"{name}\"");
+                std::process::exit(2)
+            })
+        });
+        let dark = if has_flag("--light") {
+            false
+        } else if has_flag("--dark") {
+            true
+        } else {
+            weft_macos::dark_appearance()
+        };
+        let theme = if dark { theme::Theme::dark() } else { theme::Theme::light() };
+        let clear = theme.background;
+        let scale = flag_value("--scale").and_then(|s| s.parse::<f64>().ok()).unwrap_or(2.);
+        let frames = flag_value("--frames").and_then(|f| f.parse::<u64>().ok()).unwrap_or(30);
+        let stream = has_flag("--stream");
+        let options = WindowOptions { title: "Weft showcase".into(), width: 1280., height: 820., clear, max_fps: None };
+        let result = weft_macos::snapshot(&options, scale, frames, std::path::Path::new(&path), move |ui| {
+            let mut showcase = showcase::Showcase::new(ui, theme);
+            if let Some(page) = page {
+                showcase.select(ui, page);
+            }
+            if stream {
+                showcase.set_streaming(ui, true);
+            }
+            Box::new(Perf { showcase, auto: None })
+        });
+        if let Err(error) = result {
+            eprintln!("weft-perf: could not write {path}: {error}");
+            std::process::exit(1);
+        }
+        return;
     }
 
     let fps_flag = std::env::args().skip_while(|a| a != "--fps").nth(1).and_then(|f| f.parse::<f32>().ok());

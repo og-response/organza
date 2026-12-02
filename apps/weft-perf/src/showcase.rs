@@ -98,6 +98,11 @@ fn page_name(page: usize) -> &'static str {
     pages().nth(page).unwrap_or_default()
 }
 
+/// The index of the page whose name equals `name`, ignoring case.
+pub fn page_named(name: &str) -> Option<usize> {
+    pages().position(|page| page.eq_ignore_ascii_case(name))
+}
+
 pub fn table_page() -> usize {
     pages().position(|name| name == "DataTable").unwrap_or(0)
 }
@@ -1310,5 +1315,27 @@ impl Showcase {
             _ => {}
         }
         ui.request_frame();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{BUTTON_PAGE, page_named, table_page, workspace_page};
+
+    #[test]
+    fn a_page_is_found_by_its_name_ignoring_case() {
+        assert_eq!(page_named("button"), Some(BUTTON_PAGE));
+        assert_eq!(page_named("BUTTON"), Some(BUTTON_PAGE));
+        assert_eq!(page_named("datatable"), Some(table_page()));
+        assert_eq!(page_named("Trading Workspace"), Some(workspace_page()));
+        assert_eq!(page_named("allsum chat"), Some(0));
+        assert_eq!(page_named("button recipes"), Some(BUTTON_PAGE + 48));
+    }
+
+    #[test]
+    fn an_unknown_or_empty_name_finds_no_page() {
+        assert_eq!(page_named("nosuchpage"), None);
+        assert_eq!(page_named(""), None);
+        assert_eq!(page_named("butto"), None);
     }
 }
