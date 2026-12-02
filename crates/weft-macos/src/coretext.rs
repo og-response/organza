@@ -22,6 +22,10 @@ enum Face {
     Concrete { font: CFRetained<CTFont> },
 }
 
+/// How many fonts (one per face and size) are kept. A CTFont takes tens of
+/// kilobytes, and an animated text size asks for a new one every frame.
+const MAX_SIZED: usize = 512;
+
 pub struct CoreText {
     faces: Vec<Face>,
     by_spec: FxHashMap<FontSpec, FontId>,
@@ -88,6 +92,9 @@ impl CoreText {
             Face::Named { name } => unsafe { CTFont::with_name(name, size_cg, std::ptr::null()) },
             Face::Concrete { font } => unsafe { font.copy_with_attributes(size_cg, std::ptr::null(), None) },
         };
+        if self.sized.len() == MAX_SIZED {
+            self.sized.clear();
+        }
         self.sized.insert(key, ct.clone());
         ct
     }
@@ -369,6 +376,19 @@ mod tests {
         assert!(!never_joins("\u{0483}"));
         assert!(!never_joins("\u{0590}"));
         assert!(!never_joins("a\u{1F600}"));
+    }
+
+    #[test]
+    fn many_text_sizes_keep_a_bounded_number_of_fonts() {
+        let renderer = Renderer::new();
+        let mut t = CoreText::new(&renderer);
+        let face = t.font(&FontSpec::default());
+        let width = t.shape(face, 10., "Hag").width;
+        for i in 0..2 * MAX_SIZED {
+            t.shape(face, 10. + i as f32 / 8., "Hag");
+            assert!(t.sized.len() <= MAX_SIZED);
+        }
+        assert_eq!(t.shape(face, 10., "Hag").width, width, "a font made again measures the same");
     }
 
     #[test]
