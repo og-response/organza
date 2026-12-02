@@ -5,7 +5,7 @@ use crate::color::Color;
 use crate::geom::{Corners, Edges, Point, Rect};
 use crate::image::{Fit, ImageFill, ImageId, fit};
 use crate::layout::{ensure_lines, ensure_run};
-use crate::text::{GlyphKey, SUBPIXEL_VARIANTS};
+use crate::text::{GlyphKey, LineSpan, ShapedRun, SUBPIXEL_VARIANTS, TextStyle};
 use crate::tree::{Gradient, LayerKind, NONE, Paint, Transform, Ui};
 
 pub const KIND_QUAD: u32 = 0;
@@ -79,6 +79,7 @@ impl Ui {
         self.wants_frame = false;
         self.layout();
         self.step_transitions();
+        self.blink();
         let dirty = std::mem::take(&mut self.paint_dirty);
         for &n in &dirty {
             self.nodes[n as usize].paint_queued = false;
@@ -307,6 +308,9 @@ impl Ui {
     }
 
     fn emit_drawing(&mut self, n: u32, origin: Point, opacity: f32, clip: [f32; 4], out: &mut Vec<Instance>) -> Option<(usize, ImageId)> {
+        // A field's instances all carry its box as their clip. A patch takes
+        // the clip from the node's first instance, so they must agree.
+        let clip = if self.host_of_field(n).is_some() { self.field_clip(n, origin, clip) } else { clip };
         let mut image_at = None;
         let s = self.scale;
         let snap = |v: f32| (v * s).round() / s;
@@ -405,7 +409,11 @@ impl Ui {
             painter(&mut crate::canvas::Canvas { size, origin, clip, alpha, out });
         }
         if self.nodes[n as usize].text.is_some() && alpha > 0. {
-            self.emit_text(n, origin, alpha, clip, out);
+            if self.host_of_field(n).is_some() {
+                self.emit_field(n, origin, alpha, clip, out);
+            } else {
+                self.emit_text(n, origin, alpha, clip, out);
+            }
         }
         if self.nodes[n as usize].icon.is_some() && alpha > 0. {
             self.emit_icon(n, origin, alpha, clip, out);
@@ -460,24 +468,40 @@ impl Ui {
         let mut t = self.nodes[n as usize].text.take().expect("text node");
         let layout = self.nodes[n as usize].layout;
         let (pad, b) = (layout.padding, layout.border);
-        let content_x = origin.x + pad.left + b.left;
-        let content_y = origin.y + pad.top + b.top;
+        let content = Point { x: origin.x + pad.left + b.left, y: origin.y + pad.top + b.top };
         let content_w = layout.size.width - pad.left - pad.right - b.left - b.right;
         ensure_run(&mut t, &mut *self.text, &mut self.shapes, self.frame, &mut self.work.shapes);
         let wrap_width = if t.style.wrap { content_w } else { f32::INFINITY };
         ensure_lines(&mut t, wrap_width);
         let run = t.run.clone().expect("shaped");
+        self.push_glyphs(&run, &t.lines, &t.style, content, alpha, clip, out);
+        self.nodes[n as usize].text = Some(t);
+    }
+
+    /// One glyph instance per glyph of `lines`, the first line at `at`, each
+    /// line `style.line_height_px()` below the last.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn push_glyphs(
+        &mut self,
+        run: &ShapedRun,
+        lines: &[LineSpan],
+        style: &TextStyle,
+        at: Point,
+        alpha: f32,
+        clip: [f32; 4],
+        out: &mut Vec<Instance>,
+    ) {
         let s = self.scale;
-        let line_height = t.style.line_height_px();
+        let line_height = style.line_height_px();
         let metrics = run.metrics;
-        let color = t.style.color.opacity(alpha).pack_premul();
-        let size_bits = (t.style.size * s).to_bits();
-        for (k, line) in t.lines.iter().enumerate() {
-            let top = content_y + k as f32 * line_height;
+        let color = style.color.opacity(alpha).pack_premul();
+        let size_bits = (style.size * s).to_bits();
+        for (k, line) in lines.iter().enumerate() {
+            let top = at.y + k as f32 * line_height;
             let baseline = top + (line_height - (metrics.ascent + metrics.descent)) * 0.5 + metrics.ascent;
             let baseline_dev = (baseline * s).round();
             for g in &run.glyphs[line.start as usize..line.end as usize] {
-                let x_dev = (content_x + g.x - line.x0) * s;
+                let x_dev = (at.x + g.x - line.x0) * s;
                 let ix = x_dev.floor();
                 let subpixel = (((x_dev - ix) * SUBPIXEL_VARIANTS) as u8).min(SUBPIXEL_VARIANTS as u8 - 1);
                 let key = GlyphKey { font: g.font, glyph: g.id, size_bits, subpixel };
@@ -498,7 +522,6 @@ impl Ui {
                 });
             }
         }
-        self.nodes[n as usize].text = Some(t);
     }
 
     fn build_plan(&mut self) {
@@ -620,7 +643,8 @@ fn image_instance(fill: ImageFill, size: (u32, u32), radius: f32, rect: Rect, al
     }
 }
 
-fn quad(r: Rect, radii: [f32; 4], clip: [f32; 4], bg: Color, border_color: Color, border: f32) -> Instance {
+/// A rectangle or rounded quad with a fill and a border colour.
+pub(crate) fn quad(r: Rect, radii: [f32; 4], clip: [f32; 4], bg: Color, border_color: Color, border: f32) -> Instance {
     Instance {
         rect: [r.x, r.y, r.w, r.h],
         data: radii,

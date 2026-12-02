@@ -68,10 +68,12 @@ impl Ui {
         match event {
             Event::MouseMove { pos } => {
                 self.pointer = Some(pos);
-                self.update_hover()
+                let dragged = self.drag_to(pos);
+                self.update_hover() || dragged
             }
             Event::MouseExit => {
                 self.pointer = None;
+                self.release_drag();
                 let released = self.set_active_node(NONE);
                 let hovered = self.update_hover();
                 released || hovered
@@ -79,11 +81,14 @@ impl Ui {
             Event::MouseDown { pos } => {
                 self.pointer = Some(pos);
                 let hit = self.hit_test(pos).map_or(NONE, |id| id.idx);
+                let count = self.count_press(pos);
+                let focused = self.press_text(hit, pos, count);
                 self.pressed = self.clickable(hit);
                 let pressing = self.set_active_node(self.nearest(hit, |n| n.active.is_some()));
-                self.pressed != NONE || pressing
+                self.pressed != NONE || pressing || focused
             }
             Event::MouseUp { pos } => {
+                self.release_drag();
                 let released = self.set_active_node(NONE);
                 let target = self.hit_test(pos).map_or(NONE, |id| self.clickable(id.idx));
                 let pressed = std::mem::replace(&mut self.pressed, NONE);

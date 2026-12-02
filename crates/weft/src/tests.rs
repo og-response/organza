@@ -187,6 +187,16 @@ fn random_el(rng: &mut Rng, depth: u32) -> El {
     if depth < 3 && rng.below(10) == 0 {
         el = el.hidden();
     }
+    if depth > 0 && rng.below(7) == 0 {
+        let mut input = text_input(["", "ab", "gamma delta"][rng.below(3)]).w(20. + rng.below(120) as f32);
+        if rng.below(2) == 0 {
+            input = input.multiline();
+        }
+        if rng.below(2) == 0 {
+            input = input.placeholder("hint");
+        }
+        el = el.child(input);
+    }
     if rng.below(4) == 0 {
         let offset = point(rng.below(6) as f32 - 2., rng.below(6) as f32 - 2.);
         el = el.shadow(Color::BLACK.opacity(0.4), offset, rng.below(12) as f32, rng.below(7) as f32 - 3.);
@@ -241,7 +251,7 @@ fn incremental_frames_match_a_full_rebuild() {
         for step in 0..40 {
             let nodes = all_nodes(&ui);
             let n = nodes[rng.below(nodes.len())];
-            let op = rng.below(18);
+            let op = rng.below(22);
             match op {
                 0 => ui.set_bg(n, rgb(rng.next() as u32 & 0xffffff)),
                 1 => ui.set_opacity(n, (rng.below(10) as f32) / 10.),
@@ -312,6 +322,24 @@ fn incremental_frames_match_a_full_rebuild() {
                     ui.remove_image(images[k]);
                     images[k] = ui.add_image(picture(6 + rng.below(20) as u32, 4 + rng.below(20) as u32));
                 }
+                18 => ui.focus(n),
+                19 => {
+                    let motion = [Motion::Left, Motion::Right, Motion::WordLeft, Motion::WordRight, Motion::Up, Motion::Down, Motion::LineStart, Motion::LineEnd, Motion::Start, Motion::End][rng.below(10)];
+                    let command = match rng.below(11) {
+                        0 => EditCommand::Insert(["a", "x y", "\n", "é"][rng.below(4)].into()),
+                        1 => EditCommand::Newline,
+                        2 | 3 => EditCommand::Move(motion, rng.below(2) == 0),
+                        4 | 5 => EditCommand::Delete(motion),
+                        6 => EditCommand::SelectAll,
+                        7 => EditCommand::Mark { text: ["ni", "hao"][rng.below(2)].into(), selected: 0..1 },
+                        8 => EditCommand::Unmark,
+                        9 => EditCommand::Copy,
+                        _ => EditCommand::Paste,
+                    };
+                    ui.edit(command);
+                }
+                20 => ui.set_input_text(n, ["", "set", "two\nlines"][rng.below(3)]),
+                21 => ui.blur(),
                 _ if n != ui.root() => ui.set_style(n, |s| {
                     s.display = if s.display == taffy::Display::None { taffy::Display::Block } else { taffy::Display::None };
                 }),

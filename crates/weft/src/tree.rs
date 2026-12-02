@@ -7,7 +7,9 @@ use crate::icon::{Icon, IconId};
 use crate::image::{ImageFill, ImageSlot};
 use crate::input::Cursor;
 use crate::scene::{Cmd, Instance};
+use crate::edit::{Clipboard, MemoryClipboard};
 use crate::text::{FontId, LineSpan, ShapeCache, ShapedRun, TextBackend, TextStyle};
+use crate::text_input::{Input, input_parts};
 use rustc_hash::FxHashMap;
 
 pub(crate) const NONE: u32 = u32::MAX;
@@ -248,6 +250,8 @@ pub(crate) struct Node {
     pub inst_len: u32,
     pub inst_epoch: u32,
     pub handlers: Option<Box<Handlers>>,
+    /// The state of a text input. Its one child is the field holding the text.
+    pub input: Option<Box<Input>>,
     pub painter: Option<crate::canvas::Painter>,
     pub paint_queued: bool,
 }
@@ -320,6 +324,13 @@ pub struct Ui {
     pub(crate) icons: Vec<Icon>,
     /// Icon masks in the atlas, by icon index and device size.
     pub(crate) icon_masks: FxHashMap<(u32, u32, u32), [u16; 4]>,
+    /// The focused text input, or NONE.
+    pub(crate) focused: u32,
+    /// The text input a primary press is selecting in, or NONE.
+    pub(crate) drag_input: u32,
+    pub(crate) clipboard: Box<dyn Clipboard>,
+    /// The time, place and count of the last press.
+    pub(crate) last_press: Option<(std::time::Instant, Point, u32)>,
 }
 
 impl Ui {
@@ -354,6 +365,10 @@ impl Ui {
             free_images: Vec::new(),
             icons: Vec::new(),
             icon_masks: FxHashMap::default(),
+            focused: NONE,
+            drag_input: NONE,
+            clipboard: Box::new(MemoryClipboard::default()),
+            last_press: None,
         };
         let root_layer = ui.alloc_layer(NONE, LayerKind::Root);
         let ts = Rc::new(TextStyle::default());
@@ -496,7 +511,14 @@ impl Ui {
 
     /// Builds `el` under `parent` (NONE for the root) in `layer`.
     fn mount(&mut self, el: El, parent: u32, layer: u32, inherited: &Rc<TextStyle>) -> u32 {
-        let El { mut style, paint, hover, active, transition, text, text_style, children, layer: layer_kind, on_click, on_scroll, cursor, slot, painter, icon } = el;
+        let El { mut style, paint, hover, active, transition, text, text_style, children, layer: layer_kind, on_click, on_scroll, cursor, slot, painter, icon, input } = el;
+        let (children, input) = match input {
+            Some(spec) => {
+                let (field, state) = input_parts(spec, self.now);
+                (std::iter::once(field).chain(children).collect(), Some(state))
+            }
+            None => (children, None),
+        };
         self.size_to_content(&paint, icon, &mut style);
         let ts = match text_style {
             Some(refine) => Rc::new(refine.apply(inherited)),
@@ -535,6 +557,7 @@ impl Ui {
             inst_len: 0,
             inst_epoch: 0,
             handlers,
+            input,
             painter,
             paint_queued: false,
         });
@@ -598,6 +621,9 @@ impl Ui {
     /// Inserts `el` as child number `index` of `parent`.
     pub fn insert(&mut self, parent: NodeId, index: usize, el: El) -> Option<NodeId> {
         let p = self.resolve(parent)?;
+        if self.nodes[p as usize].input.is_some() {
+            return None;
+        }
         let pn = &self.nodes[p as usize];
         let layer = if pn.own_layer != NONE { pn.own_layer } else { pn.layer };
         let ts = pn.ts.clone();
@@ -617,6 +643,9 @@ impl Ui {
             return;
         }
         let parent = self.nodes[n as usize].parent;
+        if self.nodes[parent as usize].input.is_some() {
+            return;
+        }
         let layer = self.nodes[n as usize].layer;
         self.nodes[parent as usize].children.retain(|&c| c != n);
         self.free_subtree(n);
@@ -627,6 +656,9 @@ impl Ui {
     /// Removes every child of the node.
     pub fn clear_children(&mut self, id: NodeId) {
         let Some(n) = self.resolve(id) else { return };
+        if self.nodes[n as usize].input.is_some() {
+            return;
+        }
         let children = std::mem::take(&mut self.nodes[n as usize].children);
         if children.is_empty() {
             return;
@@ -654,9 +686,16 @@ impl Ui {
         if self.active_node == n {
             self.active_node = NONE;
         }
+        if self.focused == n {
+            self.focused = NONE;
+        }
+        if self.drag_input == n {
+            self.drag_input = NONE;
+        }
         let node = &mut self.nodes[n as usize];
         node.live = false;
         node.handlers = None;
+        node.input = None;
         node.text = None;
         node.hover = None;
         node.active = None;
@@ -876,8 +915,16 @@ impl Ui {
 
     /// Sets the text of a text node. A change that keeps the size is
     /// patched without layout.
+    /// A field's text is its input's, so it is not set here.
     pub fn set_text(&mut self, id: NodeId, text: &str) {
         let Some(n) = self.resolve(id) else { return };
+        if self.host_of_field(n).is_some() {
+            return;
+        }
+        self.set_text_node(n, text);
+    }
+
+    pub(crate) fn set_text_node(&mut self, n: u32, text: &str) {
         let frame = self.frame;
         let Some(t) = self.nodes[n as usize].text.as_deref() else { return };
         if &*t.text == text {

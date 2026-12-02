@@ -3,6 +3,7 @@
 #![forbid(unsafe_code)]
 
 mod canvas;
+mod edit;
 pub mod color;
 pub mod el;
 pub mod geom;
@@ -16,11 +17,13 @@ mod path;
 mod raster;
 pub mod scene;
 pub mod text;
+mod text_input;
 mod tree;
 
 pub use canvas::{Canvas, Painter};
 pub use color::{Color, hsla, rgb, rgba};
-pub use el::{El, FONT_BOLD, FONT_MEDIUM, FONT_SEMIBOLD, Handler, Slot, canvas, div, icon, img, text};
+pub use edit::{Clipboard, EditCommand, MemoryClipboard, Motion};
+pub use el::{El, FONT_BOLD, FONT_MEDIUM, FONT_SEMIBOLD, Handler, Slot, canvas, div, icon, img, text, text_input};
 pub use geom::{Corners, Edges, Point, Rect, Size, point, size};
 pub use icon::{Icon, IconId, Shape};
 pub use image::{Fit, Image, ImageFill, ImageId};
@@ -33,5 +36,7 @@ pub use tree::{FrameStats, Gradient, LayerKind, NodeId, Paint, Shadow, Transform
 
 pub use taffy;
 
+#[cfg(test)]
+mod input_tests;
 #[cfg(test)]
 mod tests;
