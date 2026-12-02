@@ -1,3 +1,14 @@
+//! Text: the trait a platform's text backend implements, the values it trades
+//! (fonts, glyphs, runs and places in the atlas), and line wrapping.
+//! [`FakeText`] is a headless backend for tests and examples.
+//!
+//! The backend's glyph atlas is shared by all text. When a glyph finds no room,
+//! the atlas starts over and every layer is encoded again. If the glyphs still
+//! do not fit, the ones left out are not drawn until the next start over, which
+//! waits a second when the last one left some out. A page with more distinct
+//! glyphs than the atlas holds at once, such as a long list of text, needs
+//! [`crate::VirtualList`] so that only the rows in view are built.
+
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 
@@ -9,11 +20,14 @@ use crate::color::Color;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
 pub struct FontId(pub u32);
 
+/// A font to shape with: a family, a weight, italic and tabular figures.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct FontSpec {
     /// `None` is the platform's UI font.
     pub family: Option<Rc<str>>,
+    /// The weight on the CSS scale: 400 is regular, 700 bold.
     pub weight: u16,
+    /// Whether the italic face is used.
     pub italic: bool,
     /// Tabular figures (`tnum`): every digit has the same advance.
     pub tabular: bool,
@@ -25,15 +39,21 @@ impl Default for FontSpec {
     }
 }
 
+/// Distances from the baseline of a font, in logical pixels.
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
 pub struct FontMetrics {
+    /// How far the font reaches above the baseline, in logical pixels.
     pub ascent: f32,
+    /// How far the font reaches below the baseline, in logical pixels.
     pub descent: f32,
 }
 
+/// One glyph of a shaped run.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ShapedGlyph {
+    /// The glyph's id in its font.
     pub id: u16,
+    /// The glyph's x in logical pixels, from the start of the run.
     pub x: f32,
     /// How far above the baseline the glyph's origin is. Marks of Hindi, Arabic
     /// and other scripts sit above or below it.
@@ -44,10 +64,14 @@ pub struct ShapedGlyph {
     pub font: FontId,
 }
 
+/// A run of text shaped into glyphs, with its width and font metrics.
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct ShapedRun {
+    /// The glyphs, in order.
     pub glyphs: Vec<ShapedGlyph>,
+    /// The advance of the whole run, in logical pixels.
     pub width: f32,
+    /// The font metrics of the run's font.
     pub metrics: FontMetrics,
 }
 
@@ -57,18 +81,26 @@ pub struct ShapedRun {
 /// system's at every scale.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct GlyphKey {
+    /// The font of the glyph.
     pub font: FontId,
+    /// The glyph's id in its font.
     pub glyph: u16,
+    /// The font size, as the bits of an `f32`.
     pub size_bits: u32,
+    /// The device pixels per logical pixel, as the bits of an `f32`.
     pub scale_bits: u32,
+    /// The horizontal phase of the glyph, from 0 to `SUBPIXEL_VARIANTS - 1`.
     pub subpixel: u8,
 }
 
 /// Where a rasterised glyph lives in the atlas, in device pixels.
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
 pub struct AtlasGlyph {
+    /// The place in the atlas: x, y, width and height, in device pixels.
     pub atlas: [u16; 4],
+    /// The offset of the glyph's left edge from its origin, in device pixels.
     pub left: i16,
+    /// How far the glyph's top edge is above the baseline, in device pixels.
     pub top: i16,
     /// An emoji: its own colours, drawn from the colour atlas.
     pub colored: bool,
@@ -76,7 +108,9 @@ pub struct AtlasGlyph {
 
 /// The platform text system: shaping and glyph rasterisation.
 pub trait TextBackend {
+    /// The face for `spec`. The backend loads it on first use.
     fn font(&mut self, spec: &FontSpec) -> FontId;
+    /// Shapes `text` at `size` logical pixels into a run of glyphs.
     fn shape(&mut self, font: FontId, size: f32, text: &str) -> ShapedRun;
     /// Rasterises the glyph into the atlas on first use. `None` when the
     /// glyph has no pixels.
@@ -95,20 +129,30 @@ pub trait TextBackend {
     fn start_over(&mut self) {}
 }
 
+/// The number of horizontal phases a glyph is rasterised at within one device pixel.
 pub const SUBPIXEL_VARIANTS: f32 = 4.;
 
+/// The height of a line of text.
 #[derive(Clone, Debug, PartialEq)]
 pub enum LineHeight {
+    /// A multiple of the font size, such as 1.5.
     Relative(f32),
+    /// A height in logical pixels.
     Px(f32),
 }
 
+/// How text is set: its font, size, line height, colour and wrapping.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TextStyle {
+    /// The font.
     pub font: FontSpec,
+    /// The font size, in logical pixels.
     pub size: f32,
+    /// The height of a line.
     pub line_height: LineHeight,
+    /// The colour of the text.
     pub color: Color,
+    /// Whether the text wraps at the width of its box. When false, it stays on one line.
     pub wrap: bool,
 }
 
@@ -125,6 +169,8 @@ impl Default for TextStyle {
 }
 
 impl TextStyle {
+    /// The height of a line in logical pixels.
+    /// A relative height is measured from the usable font size, so it is 0 for a size that draws nothing.
     pub fn line_height_px(&self) -> f32 {
         match self.line_height {
             LineHeight::Relative(r) => usable_size(self.size).unwrap_or(0.) * r,
@@ -136,14 +182,19 @@ impl TextStyle {
 /// A line of a wrapped run: glyphs `start..end`, shifted left by `x0`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LineSpan {
+    /// The index of the first glyph of the line.
     pub start: u32,
+    /// The index one past the line's last glyph.
     pub end: u32,
+    /// How far the line is shifted left, in logical pixels, so that it starts at 0.
     pub x0: f32,
+    /// The width of the line, in logical pixels.
     pub width: f32,
 }
 
 /// Breaks `run` into lines no wider than `max_width`, after whitespace. A
 /// newline always ends a line, and is not part of it.
+#[doc(hidden)]
 pub fn wrap_lines(run: &ShapedRun, text: &str, max_width: f32, out: &mut Vec<LineSpan>) {
     out.clear();
     let glyphs = &run.glyphs;
@@ -210,7 +261,7 @@ pub fn wrap_lines(run: &ShapedRun, text: &str, max_width: f32, out: &mut Vec<Lin
 
 /// The widest unbreakable piece of `run`: its min-content width.
 #[allow(clippy::needless_range_loop)]
-pub fn min_content_width(run: &ShapedRun, text: &str) -> f32 {
+pub(crate) fn min_content_width(run: &ShapedRun, text: &str) -> f32 {
     let bytes = text.as_bytes();
     let n = run.glyphs.len();
     let x_at = |i: usize| if i < n { run.glyphs[i].x } else { run.width };
@@ -241,7 +292,7 @@ struct ShapeEntry {
 }
 
 /// Shaped runs keyed by font, size and text, kept while recently used.
-pub struct ShapeCache {
+pub(crate) struct ShapeCache {
     entries: FxHashMap<u64, Vec<ShapeEntry>>,
     len: usize,
     bytes: usize,
@@ -250,9 +301,9 @@ pub struct ShapeCache {
     len_limit: usize,
     /// Collections that scanned the entries, counted by the tests.
     #[cfg(test)]
-    pub scans: usize,
-    pub hits: u64,
-    pub misses: u64,
+    pub(crate) scans: usize,
+    pub(crate) hits: u64,
+    pub(crate) misses: u64,
 }
 
 impl Default for ShapeCache {
@@ -299,7 +350,7 @@ pub(crate) fn usable_size(size: f32) -> Option<f32> {
 }
 
 impl ShapeCache {
-    pub fn shape(
+    pub(crate) fn shape(
         &mut self,
         backend: &mut dyn TextBackend,
         font: FontId,
@@ -336,7 +387,7 @@ impl ShapeCache {
     /// few frames only. A scan that keeps most entries raises the limits to
     /// 1.5 times what it kept, so a cache full of shapes in use is not
     /// scanned every frame.
-    pub fn collect(&mut self, frame: u64, keep_frames: u64) {
+    pub(crate) fn collect(&mut self, frame: u64, keep_frames: u64) {
         let over_bytes = self.bytes > self.byte_limit;
         if self.len <= self.len_limit && !over_bytes {
             return;
@@ -359,16 +410,14 @@ impl ShapeCache {
         self.len_limit = SHAPE_CACHE_SOFT_CAP.max(len / 2 * 3);
     }
 
-    pub fn len(&self) -> usize {
+    #[cfg(test)]
+    pub(crate) fn len(&self) -> usize {
         self.len
     }
 
-    pub fn is_empty(&self) -> bool {
-        self.len == 0
-    }
-
     /// The bytes of the text and glyphs of the cached runs.
-    pub fn bytes(&self) -> usize {
+    #[cfg(test)]
+    pub(crate) fn bytes(&self) -> usize {
         self.bytes
     }
 }
@@ -387,6 +436,7 @@ fn fake_glyph_id(ch: char) -> u16 {
 /// Emoji are coloured glyphs.
 #[derive(Default)]
 pub struct FakeText {
+    /// How many runs were shaped. Used by tests.
     pub shaped: usize,
 }
 

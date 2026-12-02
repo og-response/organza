@@ -1,21 +1,30 @@
 /// A colour in sRGB space with straight alpha, each channel in 0..=1.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Color {
+    /// The red channel, from 0 to 1.
     pub r: f32,
+    /// The green channel, from 0 to 1.
     pub g: f32,
+    /// The blue channel, from 0 to 1.
     pub b: f32,
+    /// The alpha: 0 is transparent, 1 is opaque.
     pub a: f32,
 }
 
 impl Color {
+    /// Fully transparent black.
     pub const TRANSPARENT: Color = Color { r: 0., g: 0., b: 0., a: 0. };
+    /// Opaque black.
     pub const BLACK: Color = Color { r: 0., g: 0., b: 0., a: 1. };
+    /// Opaque white.
     pub const WHITE: Color = Color { r: 1., g: 1., b: 1., a: 1. };
 
+    /// The colour with its alpha multiplied by `factor`.
     pub fn opacity(self, factor: f32) -> Color {
         Color { a: self.a * factor, ..self }
     }
 
+    /// Whether the colour can be seen at all: its alpha is above 0.
     pub fn is_visible(&self) -> bool {
         self.a > 0.
     }
@@ -46,10 +55,12 @@ impl Color {
     }
 }
 
+/// An opaque colour from `0xRRGGBB`.
 pub const fn rgb(hex: u32) -> Color {
     rgba((hex << 8) | 0xff)
 }
 
+/// A colour from `0xRRGGBBAA`, with straight alpha.
 pub const fn rgba(hex: u32) -> Color {
     Color {
         r: ((hex >> 24) & 0xff) as f32 / 255.,

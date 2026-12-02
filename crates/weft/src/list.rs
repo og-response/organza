@@ -8,6 +8,9 @@ use std::collections::VecDeque;
 
 use crate::{El, NodeId, Ui, div};
 
+/// A list of `count` items of which only those near the viewport exist as nodes.
+/// Build it with [`VirtualList::new`] and call [`VirtualList::update`] after each scroll.
+/// Without it, every item is a node: a huge list costs memory and layout on each change.
 pub struct VirtualList {
     container: NodeId,
     /// The spacers; None when the container is gone.
@@ -51,6 +54,7 @@ impl VirtualList {
         self
     }
 
+    /// The node that holds the items. It scrolls in y.
     pub fn container(&self) -> NodeId {
         self.container
     }
@@ -60,6 +64,7 @@ impl VirtualList {
         self.items.iter().enumerate().map(|(i, &n)| (self.first + i, n))
     }
 
+    /// The node of the item at `index`, or None when that item is not built.
     pub fn item(&self, index: usize) -> Option<NodeId> {
         index.checked_sub(self.first).and_then(|i| self.items.get(i)).copied()
     }

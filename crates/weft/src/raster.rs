@@ -12,7 +12,9 @@ use crate::path::{Edge, Map, Path};
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum FillRule {
     #[default]
+    /// Filled where the winding number is not zero.
     NonZero,
+    /// Filled where the winding number is odd.
     EvenOdd,
 }
 

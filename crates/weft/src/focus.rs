@@ -8,10 +8,15 @@ use crate::tree::{LayerKind, NONE, NodeId, Ui};
 /// "home", "end", "pageup" or "pagedown". Any other key is named by its character.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Key {
+    /// The key's name, as listed on [`Key`], or the character it types.
     pub name: String,
+    /// Whether Shift is held.
     pub shift: bool,
+    /// Whether Control is held.
     pub control: bool,
+    /// Whether Option (Alt) is held.
     pub option: bool,
+    /// Whether Command is held.
     pub command: bool,
 }
 

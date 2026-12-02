@@ -12,8 +12,11 @@ pub const MAX_IMAGE_SIDE: u32 = 16_384;
 /// row by row from the top.
 #[derive(Clone, Debug)]
 pub struct Image {
+    /// The width in pixels.
     pub width: u32,
+    /// The height in pixels.
     pub height: u32,
+    /// Premultiplied RGBA8, row by row from the top: `4 * width * height` bytes.
     pub pixels: Rc<[u8]>,
 }
 
@@ -40,7 +43,9 @@ pub enum Fit {
 /// The image a node draws and how it fits the node's box.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ImageFill {
+    /// The image to draw.
     pub id: ImageId,
+    /// How the image fits the node's box. See [`Fit`].
     pub fit: Fit,
 }
 
@@ -74,8 +79,8 @@ pub(crate) fn fit(bx: Rect, (w, h): (f32, f32), fit: Fit) -> (Rect, [f32; 4]) {
 }
 
 impl Image {
-    /// An image from its size and pixels. `None` when `pixels` is not
-    /// `width * height * 4` bytes.
+    /// An image from its size and pixels. `None` when a side is over
+    /// [`MAX_IMAGE_SIDE`] or `pixels` is not `width * height * 4` bytes.
     pub fn new(width: u32, height: u32, pixels: impl Into<Rc<[u8]>>) -> Option<Image> {
         let image = Image { width, height, pixels: pixels.into() };
         image.is_well_formed().then_some(image)
@@ -107,6 +112,11 @@ fn pixel_mismatch(image: &Image) -> String {
 
 impl Ui {
     /// Adds an image and returns its id. Nodes draw it with [`crate::img`].
+    ///
+    /// # Panics
+    ///
+    /// Panics when the image is not well formed, as [`Image::is_well_formed`]
+    /// says. An [`Image`] built by hand can be such an image.
     pub fn add_image(&mut self, image: Image) -> ImageId {
         assert!(image.is_well_formed(), "{}", pixel_mismatch(&image));
         let idx = match self.free_images.pop() {

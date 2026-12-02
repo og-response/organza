@@ -11,10 +11,12 @@ use crate::image::{Fit, ImageFill, ImageId};
 use crate::focus::Key;
 use crate::input::{Cursor, DragEvent};
 use crate::scroll_metrics::ScrollMetrics;
-use crate::text::{FontSpec, LineHeight, TextStyle};
+use crate::text::{LineHeight, TextStyle};
 use crate::text_input::InputSpec;
 use crate::tree::{Gradient, LayerKind, NodeId, Paint, Shadow, Ui};
 
+/// A callback for a node's event. It gets the `Ui` and the node's id.
+/// It may change the tree, and may remove its own node.
 pub type Handler = Box<dyn FnMut(&mut Ui, NodeId)>;
 pub(crate) type KeyHandler = Box<dyn FnMut(&mut Ui, NodeId, &Key) -> bool>;
 pub(crate) type DragHandler = Box<dyn FnMut(&mut Ui, NodeId, DragEvent)>;
@@ -28,11 +30,26 @@ pub(crate) struct MetricsHandler {
     pub last: Option<ScrollMetrics>,
 }
 
-/// Receives a node's id when its element is mounted.
+/// A place to keep the id of a node, filled when the element that carries it is mounted.
+///
+/// Clones share the place. Read it with [`Slot::get`] after [`Ui::new`] or
+/// [`Ui::append`] has mounted the element.
+///
+/// ```
+/// use weft::text::FakeText;
+/// use weft::{Slot, Ui, div, size};
+///
+/// let slot = Slot::default();
+/// let page = div().child(div().slot(&slot));
+/// let ui = Ui::new(Box::new(FakeText::default()), size(100., 100.), 1., page);
+/// assert!(slot.get().is_some());
+/// ```
 #[derive(Clone, Default, Debug)]
 pub struct Slot(Rc<Cell<Option<NodeId>>>);
 
 impl Slot {
+    /// The id of the node this slot was given to at its latest mount, or None before one.
+    /// The id is not cleared when the node is removed. Setters then ignore it.
     pub fn get(&self) -> Option<NodeId> {
         self.0.get()
     }
@@ -84,11 +101,17 @@ impl TextRefine {
 /// What a hover, pressed or focused state changes. `None` keeps the base paint's value.
 #[derive(Clone, Default, Debug, PartialEq)]
 pub struct Refine {
+    /// The background colour. `None` keeps the base background.
     pub bg: Option<Color>,
+    /// The border colour. `None` keeps the base border colour.
     pub border_color: Option<Color>,
+    /// The shadow. `None` keeps the base shadow.
     pub shadow: Option<Shadow>,
+    /// The gradient fill. `None` keeps the base fill.
     pub gradient: Option<Gradient>,
+    /// The scale about the box's centre, as [`El::scale`]. 1 is unchanged.
     pub scale: Option<f32>,
+    /// The move in logical pixels, as [`El::translate`].
     pub translate: Option<Point>,
 }
 
@@ -135,6 +158,7 @@ pub struct El {
     pub(crate) input: Option<InputSpec>,
 }
 
+/// An empty box with no paint, text or children. Build it with the methods of [`El`].
 pub fn div() -> El {
     El {
         style: taffy::Style { display: Display::Block, position: Position::Relative, ..Default::default() },
@@ -230,33 +254,40 @@ fn len(v: f32) -> LengthPercentage {
 }
 
 macro_rules! edge_setters {
-    ($field:ident, $all:ident, $x:ident, $y:ident, $t:ident, $r:ident, $b:ident, $l:ident) => {
+    ($field:ident, $what:literal, $all:ident, $x:ident, $y:ident, $t:ident, $r:ident, $b:ident, $l:ident) => {
+        #[doc = concat!("Sets the ", $what, " on all four sides, in logical pixels.")]
         pub fn $all(mut self, v: f32) -> Self {
             self.style.$field = taffy::Rect { left: len(v), right: len(v), top: len(v), bottom: len(v) };
             self
         }
+        #[doc = concat!("Sets the ", $what, " on the left and right sides, in logical pixels.")]
         pub fn $x(mut self, v: f32) -> Self {
             self.style.$field.left = len(v);
             self.style.$field.right = len(v);
             self
         }
+        #[doc = concat!("Sets the ", $what, " on the top and bottom sides, in logical pixels.")]
         pub fn $y(mut self, v: f32) -> Self {
             self.style.$field.top = len(v);
             self.style.$field.bottom = len(v);
             self
         }
+        #[doc = concat!("Sets the ", $what, " on the top side, in logical pixels.")]
         pub fn $t(mut self, v: f32) -> Self {
             self.style.$field.top = len(v);
             self
         }
+        #[doc = concat!("Sets the ", $what, " on the right side, in logical pixels.")]
         pub fn $r(mut self, v: f32) -> Self {
             self.style.$field.right = len(v);
             self
         }
+        #[doc = concat!("Sets the ", $what, " on the bottom side, in logical pixels.")]
         pub fn $b(mut self, v: f32) -> Self {
             self.style.$field.bottom = len(v);
             self
         }
+        #[doc = concat!("Sets the ", $what, " on the left side, in logical pixels.")]
         pub fn $l(mut self, v: f32) -> Self {
             self.style.$field.left = len(v);
             self
@@ -265,25 +296,30 @@ macro_rules! edge_setters {
 }
 
 impl El {
+    /// Appends `child` as the last child.
     pub fn child(mut self, child: impl Into<El>) -> Self {
         self.children.push(child.into());
         self
     }
 
+    /// Appends each of `children`, in order.
     pub fn children<I: IntoIterator<Item = E>, E: Into<El>>(mut self, children: I) -> Self {
         self.children.extend(children.into_iter().map(Into::into));
         self
     }
 
+    /// Applies `f` when `condition` is true, and returns the element unchanged otherwise.
     pub fn when(self, condition: bool, f: impl FnOnce(Self) -> Self) -> Self {
         if condition { f(self) } else { self }
     }
 
+    /// Stores the node's id in `slot` when the element is mounted. See [`Slot`].
     pub fn slot(mut self, slot: &Slot) -> Self {
         self.slot = Some(slot.clone());
         self
     }
 
+    /// Changes the layout style directly, for the properties the other methods do not cover.
     pub fn style(mut self, f: impl FnOnce(&mut taffy::Style)) -> Self {
         f(&mut self.style);
         self
@@ -297,89 +333,108 @@ impl El {
     }
 
     // Display and flex.
+    /// Makes the node a flex container, with its children in a row unless [`El::flex_col`] is used.
+    /// A hidden node stays hidden.
     pub fn flex(mut self) -> Self {
         self.make_flex();
         self
     }
+    /// Makes the node a flex container whose children stack in a column.
     pub fn flex_col(mut self) -> Self {
         self.make_flex();
         self.style.flex_direction = FlexDirection::Column;
         self
     }
+    /// Makes the node a flex container whose children lie in a row.
     pub fn flex_row(mut self) -> Self {
         self.make_flex();
         self.style.flex_direction = FlexDirection::Row;
         self
     }
+    /// Makes the node a flex container whose children wrap onto new lines.
     pub fn flex_wrap(mut self) -> Self {
         self.make_flex();
         self.style.flex_wrap = FlexWrap::Wrap;
         self
     }
-    /// Hides the node and its subtree. Nothing set after it shows it again.
+    /// Hides the node and its subtree from layout and paint. Builders that make
+    /// a node flex keep it hidden.
     pub fn hidden(mut self) -> Self {
         self.style.display = Display::None;
         self
     }
+    /// Lets the node grow and shrink with the free space of its flex parent, from a basis of 0.
     pub fn flex_1(mut self) -> Self {
         self.style.flex_grow = 1.;
         self.style.flex_shrink = 1.;
         self.style.flex_basis = Dimension::percent(0.);
         self
     }
+    /// Lets the node take a share of the free space of its flex parent, with grow factor 1.
     pub fn flex_grow(mut self) -> Self {
         self.style.flex_grow = 1.;
         self
     }
+    /// Stops the node from shrinking in its flex parent.
     pub fn flex_shrink_0(mut self) -> Self {
         self.style.flex_shrink = 0.;
         self
     }
+    /// Makes the node a flex container that centres its children across the cross axis.
     pub fn items_center(mut self) -> Self {
         self.make_flex();
         self.style.align_items = AlignItems::CENTER;
         self
     }
+    /// Makes the node a flex container that aligns its children to the start of the cross axis.
     pub fn items_start(mut self) -> Self {
         self.make_flex();
         self.style.align_items = AlignItems::FLEX_START;
         self
     }
+    /// Makes the node a flex container that aligns its children to the end of the cross axis.
     pub fn items_end(mut self) -> Self {
         self.make_flex();
         self.style.align_items = AlignItems::FLEX_END;
         self
     }
+    /// Makes the node a flex container that aligns its children on their text baselines.
     pub fn items_baseline(mut self) -> Self {
         self.make_flex();
         self.style.align_items = AlignItems::BASELINE;
         self
     }
+    /// Makes the node a flex container that centres its children on the main axis.
     pub fn justify_center(mut self) -> Self {
         self.make_flex();
         self.style.justify_content = AlignContent::CENTER;
         self
     }
+    /// Makes the node a flex container that packs its children at the end of the main axis.
     pub fn justify_end(mut self) -> Self {
         self.make_flex();
         self.style.justify_content = AlignContent::FLEX_END;
         self
     }
+    /// Makes the node a flex container that spreads its children apart, with the free space between them.
     pub fn justify_between(mut self) -> Self {
         self.make_flex();
         self.style.justify_content = AlignContent::SPACE_BETWEEN;
         self
     }
+    /// Makes the node a flex container with a gap of `v` logical pixels between its children.
     pub fn gap(mut self, v: f32) -> Self {
         self.make_flex();
         self.style.gap = taffy::Size { width: len(v), height: len(v) };
         self
     }
+    /// Makes the node a flex container with a gap of `v` logical pixels between columns.
     pub fn gap_x(mut self, v: f32) -> Self {
         self.make_flex();
         self.style.gap.width = len(v);
         self
     }
+    /// Makes the node a flex container with a gap of `v` logical pixels between rows.
     pub fn gap_y(mut self, v: f32) -> Self {
         self.make_flex();
         self.style.gap.height = len(v);
@@ -387,84 +442,104 @@ impl El {
     }
 
     // Size.
+    /// Sets the width in logical pixels.
     pub fn w(mut self, v: f32) -> Self {
         self.style.size.width = Dimension::length(v);
         self
     }
+    /// Sets the height in logical pixels.
     pub fn h(mut self, v: f32) -> Self {
         self.style.size.height = Dimension::length(v);
         self
     }
+    /// Sets the width and the height to `v` logical pixels each.
     pub fn size(self, v: f32) -> Self {
         self.w(v).h(v)
     }
+    /// Makes the width the full width of the parent.
     pub fn w_full(mut self) -> Self {
         self.style.size.width = Dimension::percent(1.);
         self
     }
+    /// Makes the height the full height of the parent.
     pub fn h_full(mut self) -> Self {
         self.style.size.height = Dimension::percent(1.);
         self
     }
+    /// Makes the width and the height the full size of the parent.
     pub fn size_full(self) -> Self {
         self.w_full().h_full()
     }
+    /// Makes the width the fraction `f` of the parent's width: 0.5 is half, 1 is all of it.
     pub fn w_frac(mut self, f: f32) -> Self {
         self.style.size.width = Dimension::percent(f);
         self
     }
+    /// Sets the minimum width in logical pixels.
     pub fn min_w(mut self, v: f32) -> Self {
         self.style.min_size.width = LengthPercentageAuto::length(v);
         self
     }
+    /// Sets the minimum height in logical pixels.
     pub fn min_h(mut self, v: f32) -> Self {
         self.style.min_size.height = LengthPercentageAuto::length(v);
         self
     }
+    /// Lets the width shrink to 0, so a flex item can be narrower than its content.
     pub fn min_w_0(self) -> Self {
         self.min_w(0.)
     }
+    /// Lets the height shrink to 0.
     pub fn min_h_0(self) -> Self {
         self.min_h(0.)
     }
+    /// Sets the maximum width in logical pixels.
     pub fn max_w(mut self, v: f32) -> Self {
         self.style.max_size.width = LengthPercentageAuto::length(v);
         self
     }
+    /// Sets the maximum height in logical pixels.
     pub fn max_h(mut self, v: f32) -> Self {
         self.style.max_size.height = LengthPercentageAuto::length(v);
         self
     }
 
     // Spacing.
-    edge_setters!(padding, p, px, py, pt, pr, pb, pl);
-    edge_setters!(border, border_all, border_x, border_y, border_t, border_r, border_b, border_l);
+    edge_setters!(padding, "padding", p, px, py, pt, pr, pb, pl);
+    edge_setters!(border, "border width", border_all, border_x, border_y, border_t, border_r, border_b, border_l);
 
+    /// Sets the border width on all four sides, in logical pixels. Its colour is set with [`El::border_color`].
     pub fn border(self, v: f32) -> Self {
         self.border_all(v)
     }
 
     // Position.
+    /// Places the node in the normal flow, offset by its insets. This is the default.
     pub fn relative(mut self) -> Self {
         self.style.position = Position::Relative;
         self
     }
+    /// Takes the node out of the flow. It is placed by its insets, against its parent's box.
     pub fn absolute(mut self) -> Self {
         self.style.position = Position::Absolute;
         self
     }
+    /// Sets the top inset in logical pixels: the distance from the top of the parent's box.
     pub fn top(mut self, v: f32) -> Self {
         self.style.inset.top = LengthPercentageAuto::length(v);
         self
     }
+    /// Sets the right inset in logical pixels: the distance from the right of the parent's box.
     pub fn right(mut self, v: f32) -> Self {
         self.style.inset.right = LengthPercentageAuto::length(v);
         self
     }
+    /// Sets the bottom inset in logical pixels: the distance from the bottom of the parent's box.
     pub fn bottom(mut self, v: f32) -> Self {
         self.style.inset.bottom = LengthPercentageAuto::length(v);
         self
     }
+    /// Sets the left inset in logical pixels: the distance from the left of the parent's box.
     pub fn left(mut self, v: f32) -> Self {
         self.style.inset.left = LengthPercentageAuto::length(v);
         self
@@ -493,21 +568,26 @@ impl El {
     }
 
     // Paint.
+    /// Sets the background colour.
     pub fn bg(mut self, c: Color) -> Self {
         self.paint.bg = c;
         self
     }
+    /// Sets the border colour. Nothing is drawn without a border width.
     pub fn border_color(mut self, c: Color) -> Self {
         self.paint.border_color = c;
         self
     }
+    /// Rounds the corners with radius `r` in logical pixels. A radius is cut to half the smaller side.
     pub fn rounded(mut self, r: f32) -> Self {
         self.paint.radius = Corners::all(r);
         self
     }
+    /// Rounds the corners as far as they go, so a square becomes a circle.
     pub fn rounded_full(self) -> Self {
         self.rounded(9999.)
     }
+    /// Sets the opacity, from 0 to 1. It multiplies with the opacity of the ancestors, so the subtree fades with it.
     pub fn opacity(mut self, o: f32) -> Self {
         self.paint.opacity = o;
         self
@@ -547,18 +627,21 @@ impl El {
         self
     }
     /// Moves the node by `scale` about the centre of its box, and everything in
-    /// it. Layout does not change. Not for the root. The node gets its own
-    /// layer, so changing the scale later does not encode the subtree.
+    /// it. Layout does not change. Hit testing ignores it, see [`Ui::hit_test`].
+    /// The node gets its own layer, so changing the scale later does not encode
+    /// the subtree. Not for the root.
     pub fn scale(mut self, scale: f32) -> Self {
         self.paint.transform.scale = scale;
         self.moves()
     }
     /// Moves the node and everything in it by `x` and `y` logical pixels. The
-    /// node gets its own layer, as [`El::scale`] does.
+    /// node gets its own layer, as [`El::scale`] does. Hit testing ignores it,
+    /// see [`Ui::hit_test`]. Not for the root.
     pub fn translate(mut self, x: f32, y: f32) -> Self {
         self.paint.transform.translate = Point { x, y };
         self.moves()
     }
+    /// The background shown while the pointer is over the node. It eases with [`El::transition`].
     pub fn hover_bg(mut self, c: Color) -> Self {
         self.hover.get_or_insert_with(Default::default).bg = Some(c);
         self
@@ -597,6 +680,7 @@ impl El {
         self.cursor = Some(cursor);
         self
     }
+    /// The border colour shown while the pointer is over the node.
     pub fn hover_border_color(mut self, c: Color) -> Self {
         self.hover.get_or_insert_with(Default::default).border_color = Some(c);
         self
@@ -612,55 +696,69 @@ impl El {
     fn refine(&mut self) -> &mut TextRefine {
         self.text_style.get_or_insert_with(Default::default)
     }
+    /// Sets the font size in logical pixels. Sizes are rounded to 1/16 px when the text is shaped.
     pub fn text_size(mut self, size: f32) -> Self {
         self.refine().size = Some(size);
         self
     }
+    /// Sets the font size to 12 logical pixels.
     pub fn text_xs(self) -> Self {
         self.text_size(12.)
     }
+    /// Sets the font size to 14 logical pixels.
     pub fn text_sm(self) -> Self {
         self.text_size(14.)
     }
+    /// Sets the font size to 16 logical pixels.
     pub fn text_base(self) -> Self {
         self.text_size(16.)
     }
+    /// Sets the font size to 18 logical pixels.
     pub fn text_lg(self) -> Self {
         self.text_size(18.)
     }
+    /// Sets the font size to 20 logical pixels.
     pub fn text_xl(self) -> Self {
         self.text_size(20.)
     }
+    /// Sets the colour of the text, or the tint of an icon.
     pub fn text_color(mut self, c: Color) -> Self {
         self.refine().color = Some(c);
         self
     }
+    /// Sets the font weight on the CSS scale: 400 is regular and 700 bold. See [`FONT_MEDIUM`], [`FONT_SEMIBOLD`] and [`FONT_BOLD`].
     pub fn font_weight(mut self, w: u16) -> Self {
         self.refine().weight = Some(w);
         self
     }
+    /// Sets the font family by name, as the text backend knows it. Without one, the platform's UI font is used.
     pub fn font_family(mut self, family: &str) -> Self {
         self.refine().family = Some(family.into());
         self
     }
+    /// Makes every digit take the same width, so columns of numbers line up.
     pub fn tabular_numbers(mut self) -> Self {
         self.refine().tabular = Some(true);
         self
     }
+    /// Sets the distance between lines in logical pixels. Without it, a line is 1.618 times the font size.
     pub fn line_height(mut self, lh: f32) -> Self {
         self.refine().line_height = Some(LineHeight::Px(lh));
         self
     }
+    /// Keeps the text on one line. It then runs past the box rather than wrap.
     pub fn whitespace_nowrap(mut self) -> Self {
         self.refine().wrap = Some(false);
         self
     }
 
     // Events.
+    /// Calls `f` when the node is clicked, or a descendant that has no click handler of its own is.
     pub fn on_click(mut self, f: impl FnMut(&mut Ui, NodeId) + 'static) -> Self {
         self.on_click = Some(Box::new(f));
         self
     }
+    /// Calls `f` when the node's scroll offset changes: by the wheel, by [`Ui::scroll_to`], or when a layout clamps it.
     pub fn on_scroll(mut self, f: impl FnMut(&mut Ui, NodeId) + 'static) -> Self {
         self.on_scroll = Some(Box::new(f));
         self
@@ -755,10 +853,9 @@ impl El {
     }
 }
 
+/// A medium font weight, 500, for [`El::font_weight`].
 pub const FONT_MEDIUM: u16 = 500;
+/// A semibold font weight, 600, for [`El::font_weight`].
 pub const FONT_SEMIBOLD: u16 = 600;
+/// A bold font weight, 700, for [`El::font_weight`].
 pub const FONT_BOLD: u16 = 700;
-
-pub fn default_font() -> FontSpec {
-    FontSpec::default()
-}

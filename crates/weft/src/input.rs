@@ -9,26 +9,51 @@ const SETTLE_ROUNDS: usize = 4;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Cursor {
     #[default]
+    /// The arrow.
     Default,
+    /// A hand, for things that can be clicked.
     Pointer,
+    /// An I-beam, for text.
     Text,
 }
 
+/// A platform input event, in window coordinates in logical pixels.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Event {
-    MouseMove { pos: Point },
-    MouseDown { pos: Point },
-    MouseUp { pos: Point },
+    /// The pointer moved to `pos`.
+    MouseMove {
+        /// The pointer's position in window coordinates.
+        pos: Point,
+    },
+    /// A press at `pos`.
+    MouseDown {
+        /// The pointer's position in window coordinates.
+        pos: Point,
+    },
+    /// A release at `pos`.
+    MouseUp {
+        /// The pointer's position in window coordinates.
+        pos: Point,
+    },
     /// `delta` follows the content: positive y scrolls further down.
-    Scroll { pos: Point, delta: Point },
+    Scroll {
+        /// The pointer's position in window coordinates.
+        pos: Point,
+        /// The wheel movement in logical pixels.
+        delta: Point,
+    },
+    /// The pointer left the window.
     MouseExit,
 }
 
 /// Where a drag is in its course: the press, each move, and the end.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DragPhase {
+    /// The press that starts the drag.
     Start,
+    /// The pointer moved while the drag runs.
     Move,
+    /// The release that ends the drag.
     End,
 }
 
@@ -36,8 +61,11 @@ pub enum DragPhase {
 /// window coordinates and `local` in the node's border box.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct DragEvent {
+    /// Whether this is the start, a move or the end of the drag.
     pub phase: DragPhase,
+    /// The pointer in window coordinates, in logical pixels.
     pub pos: Point,
+    /// The pointer in the node's border box, in logical pixels.
     pub local: Point,
 }
 
@@ -50,7 +78,9 @@ impl Ui {
     }
 
     /// The topmost node under `p`, in window coordinates. Overlays come
-    /// first, and a modal overlay hides what is under it.
+    /// first, and a modal overlay hides what is under it. Transforms from
+    /// [`crate::El::scale`] and [`crate::El::translate`] are ignored: the test uses each
+    /// node's layout box.
     pub fn hit_test(&self, p: Point) -> Option<NodeId> {
         match self.reach(p) {
             Reach::Hit(n) => Some(self.id(n)),
@@ -339,6 +369,7 @@ impl Ui {
         true
     }
 
+    /// The node under the pointer that has a hover paint: the nearest one, or None.
     pub fn hovered(&self) -> Option<NodeId> {
         (self.hovered != NONE).then(|| self.id(self.hovered))
     }
@@ -355,10 +386,14 @@ impl Ui {
         (overflow - self.viewport_height(n)).max(0.)
     }
 
+    /// How far the node's content can scroll, in logical pixels: the content's height past its view.
+    /// 0 when nothing overflows, and None for a stale id.
     pub fn max_scroll(&self, id: NodeId) -> Option<f32> {
         self.resolve(id).map(|n| self.max_scroll_of(n))
     }
 
+    /// The vertical scroll offset in logical pixels, or None for a node with no layer of its own.
+    /// A scroll container has one.
     pub fn scroll_y(&self, id: NodeId) -> Option<f32> {
         let n = self.resolve(id)?;
         let own = self.nodes[n as usize].own_layer;
@@ -366,7 +401,8 @@ impl Ui {
     }
 
     /// Scrolls a scroll container, clamped to its content. Costs no layout
-    /// and no encoding: the layer moves at draw time.
+    /// and no encoding: the layer moves at draw time. A NaN or infinite `y`,
+    /// a stale id and a node without a layer do nothing.
     pub fn scroll_to(&mut self, id: NodeId, y: f32) {
         let Some(n) = self.resolve(id) else { return };
         let own = self.nodes[n as usize].own_layer;

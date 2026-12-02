@@ -24,7 +24,9 @@ pub struct IconId {
 /// one shape drawn over the other.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Shape {
+    /// The outline, in the icon's view box units.
     pub path: Path,
+    /// The fill rule, or None when the outline is not filled.
     pub fill: Option<FillRule>,
     /// The stroke width, in view box units.
     pub stroke: Option<f32>,
@@ -67,10 +69,12 @@ impl Icon {
         doc.finish()
     }
 
+    /// The view box, in the icon's own units: its `viewBox`, or its width and height.
     pub fn view_box(&self) -> Rect {
         self.view_box
     }
 
+    /// The outlines, in the order they are drawn.
     pub fn shapes(&self) -> &[Shape] {
         &self.shapes
     }

@@ -1,5 +1,6 @@
-//! Encoding nodes into per-layer GPU instances, patching them in place, and
-//! the per-frame draw plan.
+//! For renderers. Encoding nodes into per-layer GPU instances, patching them
+//! in place, and the per-frame draw plan: a platform renderer reads these to
+//! draw a page. An app that only builds and updates a tree does not need them.
 
 use crate::color::Color;
 use crate::geom::{Corners, Edges, Point, Rect};
@@ -12,8 +13,11 @@ use crate::tree::{Gradient, LayerKind, NONE, Paint, Transform, Ui};
 /// over that did not make room for everything.
 const ATLAS_HOLD: std::time::Duration = std::time::Duration::from_secs(1);
 
+/// A rounded rectangle with a fill and a border.
 pub const KIND_QUAD: u32 = 0;
+/// A glyph from the text atlas, tinted by `color`.
 pub const KIND_GLYPH: u32 = 1;
+/// A soft shadow of a box, blurred by `border`.
 pub const KIND_SHADOW: u32 = 2;
 /// A round-ended stroke: `rect` holds both ends, `data[0]` half its width.
 pub const KIND_SEGMENT: u32 = 3;
@@ -47,13 +51,16 @@ pub struct Instance {
     pub clip: [f32; 4],
     /// Premultiplied RGBA8.
     pub color: u32,
+    /// The second colour, premultiplied RGBA8: a quad's border colour, or a gradient's end colour.
     pub border_color: u32,
     /// Quads: border width. Shadows: blur radius. Gradients: the angle.
     /// Images: the corner radius.
     pub border: f32,
+    /// What the instance draws: one of the `KIND_*` constants.
     pub kind: u32,
 }
 
+/// The clip that cuts nothing, for an instance with no clipping ancestor.
 pub const NO_CLIP: [f32; 4] = [-1e7, -1e7, 1e7, 1e7];
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -69,12 +76,19 @@ pub(crate) enum Cmd {
 /// image bound for the call: an image is drawn by a call of its own.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct DrawItem {
+    /// The layer the instances are in.
     pub layer: u32,
+    /// The index of the call's first instance in its layer.
     pub start: u32,
+    /// How many instances the call draws.
     pub len: u32,
+    /// Where the layer's origin lands in window coordinates, in logical pixels.
     pub offset: Point,
+    /// The scale the layer is drawn at: 1 unless a transform above it scales.
     pub zoom: f32,
+    /// The window rectangle the call is cut to, in logical pixels.
     pub clip: Rect,
+    /// The image the call binds. An image is drawn by a call of its own.
     pub image: Option<ImageId>,
 }
 
@@ -167,21 +181,25 @@ impl Ui {
         self.wants_frame = !self.animating.is_empty();
     }
 
+    /// The draw calls of the last [`Ui::prepare`], in drawing order.
     pub fn plan(&self) -> &[DrawItem] {
         &self.plan
     }
 
     /// A layer's instances and a version that changes whenever they do.
+    /// Panics when `layer` is not below [`Ui::layer_slots`].
     pub fn layer_instances(&self, layer: u32) -> (&[Instance], u64) {
         let l = &self.layers[layer as usize];
         (&l.instances, l.version)
     }
 
+    /// The number of layer slots, live or freed. Every layer index is below it. See [`Ui::layer_live`].
     pub fn layer_slots(&self) -> usize {
         self.layers.len()
     }
 
     /// Whether `layer` is in use. A removed layer has no instances.
+    /// Panics when `layer` is not below [`Ui::layer_slots`].
     pub fn layer_live(&self, layer: u32) -> bool {
         self.layers[layer as usize].live
     }

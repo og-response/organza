@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use crate::color::Color;
-use crate::el::{DragHandler, El, Handler, HoverHandler, KeyHandler, MetricsHandler, Refine, Slot, div};
+use crate::el::{DragHandler, El, Handler, HoverHandler, KeyHandler, MetricsHandler, Refine, div};
 use crate::geom::{Corners, Point, Size};
 use crate::icon::{Icon, IconId};
 use crate::image::{ImageFill, ImageSlot};
@@ -26,9 +26,13 @@ pub struct NodeId {
 /// `spread` on every side, blurred by `blur`.
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
 pub struct Shadow {
+    /// The colour of the shadow.
     pub color: Color,
+    /// How far the shadow moves, in logical pixels.
     pub offset: Point,
+    /// The blur radius, in logical pixels.
     pub blur: f32,
+    /// How far the shadow grows on each side, in logical pixels. A negative value shrinks it.
     pub spread: f32,
 }
 
@@ -36,8 +40,11 @@ pub struct Shadow {
 /// CSS: 0 points to the top, 90 to the right.
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
 pub struct Gradient {
+    /// The angle in degrees, as CSS: 0 points to the top and 90 to the right.
     pub angle: f32,
+    /// The colour at the start of the gradient.
     pub from: Color,
+    /// The colour at the end of the gradient.
     pub to: Color,
 }
 
@@ -46,13 +53,17 @@ pub struct Gradient {
 /// not change.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Transform {
+    /// The scale about the centre of the box. 1 is unchanged.
     pub scale: f32,
+    /// The move in logical pixels, applied after the scale.
     pub translate: Point,
 }
 
 impl Transform {
+    /// No scale and no move.
     pub const IDENTITY: Transform = Transform { scale: 1., translate: Point { x: 0., y: 0. } };
 
+    /// Whether the transform changes nothing.
     pub fn is_identity(&self) -> bool {
         *self == Self::IDENTITY
     }
@@ -78,14 +89,21 @@ impl Default for Transform {
 /// What a node draws of itself, apart from text.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Paint {
+    /// The background colour.
     pub bg: Color,
+    /// The border colour.
     pub border_color: Color,
+    /// The corner radii, in logical pixels.
     pub radius: Corners,
+    /// The shadow, if any.
     pub shadow: Option<Shadow>,
+    /// The gradient fill, if any. It replaces the background.
     pub gradient: Option<Gradient>,
     /// The image drawn over the background.
     pub image: Option<ImageFill>,
+    /// The opacity, from 0 to 1.
     pub opacity: f32,
+    /// The transform of the node and its subtree.
     pub transform: Transform,
 }
 
@@ -183,8 +201,10 @@ pub(crate) struct TextNode {
     pub lines_width: f32,
 }
 
+/// What kind of layer a node roots: the page's, a scrolling one or a cached one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LayerKind {
+    /// The page's own layer and the overlay host's layer.
     Root,
     /// Children scroll vertically and are clipped to the padding box.
     Scroll,
@@ -310,14 +330,26 @@ impl Node {
 /// Counters for the frame being built, reset by [`Ui::prepare`].
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct FrameStats {
+    /// Layout passes run this frame.
     pub layout_runs: u32,
+    /// Nodes whose layout was computed this frame.
     pub nodes_laid_out: u32,
+    /// Layers encoded again this frame.
     pub layers_encoded: u32,
+    /// Instances written by encoding this frame.
     pub instances_encoded: u32,
+    /// Nodes whose instances were patched in place this frame.
     pub patches: u32,
+    /// Text runs looked up in the shape cache this frame, whether found there or not.
     pub shapes: u32,
 }
 
+/// A retained tree of nodes built from [`El`]s, laid out, encoded into GPU instances and patched in place.
+/// Methods take a [`NodeId`]. A stale id, one whose node was removed, is ignored.
+///
+/// Mounting, layout, encoding and hit testing walk the tree by recursion, so
+/// keep it under 500 levels deep. On a main thread with 8 MB of stack, a debug
+/// build overflows near 570 levels and a release build near 2 100.
 pub struct Ui {
     pub(crate) nodes: Vec<Node>,
     free: Vec<u32>,
@@ -390,6 +422,8 @@ pub struct Ui {
 }
 
 impl Ui {
+    /// Builds a tree with `root` as the page, for a window of `viewport` logical pixels at `scale` device pixels per logical pixel.
+    /// `text` shapes and rasterises the text. Nothing is laid out until [`Ui::prepare`].
     pub fn new(text: Box<dyn TextBackend>, viewport: Size, scale: f32, root: El) -> Ui {
         let mut ui = Ui {
             nodes: Vec::new(),
@@ -459,6 +493,7 @@ impl Ui {
         ui
     }
 
+    /// The page: the element given to [`Ui::new`].
     pub fn root(&self) -> NodeId {
         self.id(self.page)
     }
@@ -472,18 +507,22 @@ impl Ui {
         (n.live && n.generation == id.generation).then_some(id.idx)
     }
 
+    /// Whether `id` still names a live node: it was not removed.
     pub fn is_live(&self, id: NodeId) -> bool {
         self.resolve(id).is_some()
     }
 
+    /// The window size in logical pixels.
     pub fn viewport(&self) -> Size {
         self.viewport
     }
 
+    /// The device pixels per logical pixel.
     pub fn scale(&self) -> f32 {
         self.scale
     }
 
+    /// The number of frames prepared so far. [`Ui::prepare`] adds one.
     pub fn frame_number(&self) -> u64 {
         self.frame
     }
@@ -494,10 +533,12 @@ impl Ui {
         self.last_stats
     }
 
+    /// The number of live nodes, including the page's root and the overlay host.
     pub fn node_count(&self) -> usize {
         self.nodes.len() - self.free.len()
     }
 
+    /// The number of live layers.
     pub fn layer_count(&self) -> usize {
         self.layers.len() - self.free_layers.len()
     }
@@ -507,6 +548,7 @@ impl Ui {
         self.wants_frame = true;
     }
 
+    /// Whether a frame is wanted: something changed, a transition runs, or a frame was requested.
     pub fn wants_frame(&self) -> bool {
         self.wants_frame
     }
@@ -539,6 +581,8 @@ impl Ui {
         std::mem::take(&mut self.wants_tick)
     }
 
+    /// Sets the window size in logical pixels and the device pixels per logical pixel.
+    /// Layout runs again on the next frame. A new scale encodes every layer again.
     pub fn set_viewport(&mut self, viewport: Size, scale: f32) {
         if viewport == self.viewport && scale == self.scale {
             return;
@@ -701,13 +745,15 @@ impl Ui {
         }
     }
 
-    /// Appends `el` as the last child of `parent` and returns its id.
+    /// Appends `el` as the last child of `parent` and returns its id. Returns
+    /// None when `parent` is stale, or is a text input, whose one child is its field.
+    /// Nesting past the depth limit of [`Ui`] overflows the stack.
     pub fn append(&mut self, parent: NodeId, el: El) -> Option<NodeId> {
         let len = self.resolve(parent).map(|p| self.nodes[p as usize].children.len())?;
         self.insert(parent, len, el)
     }
 
-    /// Inserts `el` as child number `index` of `parent`.
+    /// Inserts `el` as child number `index` of `parent`. An index past the end appends it.
     pub fn insert(&mut self, parent: NodeId, index: usize, el: El) -> Option<NodeId> {
         let p = self.resolve(parent)?;
         if self.nodes[p as usize].input.is_some() {
@@ -829,6 +875,7 @@ impl Ui {
         Some(Size { w: s.width, h: s.height })
     }
 
+    /// The children of the node, in order. Empty for a leaf or a stale id.
     pub fn children(&self, id: NodeId) -> Vec<NodeId> {
         self.resolve(id)
             .map(|n| self.nodes[n as usize].children.iter().map(|&c| self.id(c)).collect())
@@ -992,10 +1039,12 @@ impl Ui {
         }
     }
 
+    /// Sets the background colour. See [`Ui::set_paint`].
     pub fn set_bg(&mut self, id: NodeId, bg: Color) {
         self.set_paint(id, |p| p.bg = bg);
     }
 
+    /// Sets the opacity, from 0 to 1. See [`Ui::set_paint`].
     pub fn set_opacity(&mut self, id: NodeId, opacity: f32) {
         self.set_paint(id, |p| p.opacity = opacity);
     }
@@ -1093,32 +1142,34 @@ impl Ui {
         self.queue_paint(n);
     }
 
+    /// The text of a text node, or None for any other node or a stale id.
     pub fn text(&self, id: NodeId) -> Option<&str> {
         let n = self.resolve(id)?;
         self.nodes[n as usize].text.as_deref().map(|t| &*t.text)
     }
 
+    /// The node's base paint, not the hover, focus or pressed paint it may show. None for a stale id.
     pub fn paint(&self, id: NodeId) -> Option<&Paint> {
         self.resolve(id).map(|n| &self.nodes[n as usize].paint)
     }
 
+    /// The node's layout style. None for a stale id.
     pub fn style(&self, id: NodeId) -> Option<&taffy::Style> {
         self.resolve(id).map(|n| &self.nodes[n as usize].style)
     }
 
+    /// Replaces the click handler of the node. Does nothing for a stale id.
     pub fn set_on_click(&mut self, id: NodeId, handler: Handler) {
         let Some(n) = self.resolve(id) else { return };
         self.nodes[n as usize].handlers.get_or_insert_with(Default::default).on_click = Some(handler);
     }
 
+    /// Replaces the scroll handler of the node, as [`El::on_scroll`]. Does nothing for a stale id.
     pub fn set_on_scroll(&mut self, id: NodeId, handler: Handler) {
         let Some(n) = self.resolve(id) else { return };
         self.nodes[n as usize].handlers.get_or_insert_with(Default::default).on_scroll = Some(handler);
     }
 
-    pub fn new_slot() -> Slot {
-        Slot::default()
-    }
 }
 
 /// The value of a length dimension in pixels, `None` for percentages and keywords.

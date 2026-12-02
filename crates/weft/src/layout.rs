@@ -5,10 +5,12 @@
 use taffy::prelude::{AvailableSpace, NodeId as TaffyId};
 use taffy::style::Display;
 use taffy::{
-    Cache, CacheTree, LayoutBlockContainer, LayoutContainingBlock, LayoutFlexboxContainer, LayoutInput,
+    CacheTree, LayoutBlockContainer, LayoutContainingBlock, LayoutFlexboxContainer, LayoutInput,
     LayoutOutput, LayoutPartialTree, RunMode, TraversePartialTree, compute_block_layout, compute_cached_layout,
     compute_flexbox_layout, compute_leaf_layout, compute_oof_layout, compute_root_layout,
 };
+#[cfg(test)]
+use taffy::Cache;
 
 use crate::text::{LineSpan, ShapeCache, TextBackend, min_content_width, wrap_lines};
 use crate::tree::{TextNode, Ui};
@@ -238,7 +240,8 @@ impl Ui {
 
     /// Clears every cache: the next layout starts from scratch. For tests
     /// and for comparing against incremental layout.
-    pub fn invalidate_all_layout(&mut self) {
+    #[cfg(test)]
+    pub(crate) fn invalidate_all_layout(&mut self) {
         for n in &mut self.nodes {
             n.cache = Cache::new();
         }
