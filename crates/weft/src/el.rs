@@ -1,0 +1,472 @@
+use std::cell::Cell;
+use std::rc::Rc;
+
+use taffy::prelude::{Dimension, LengthPercentage, LengthPercentageAuto};
+use taffy::style::{AlignContent, AlignItems, Display, FlexDirection, FlexWrap, Overflow, Position};
+
+use crate::color::Color;
+use crate::geom::{Corners, Point};
+use crate::text::{FontSpec, LineHeight, TextStyle};
+use crate::tree::{LayerKind, NodeId, Paint, Shadow, Ui};
+
+pub type Handler = Box<dyn FnMut(&mut Ui, NodeId)>;
+
+/// Receives a node's id when its element is mounted.
+#[derive(Clone, Default, Debug)]
+pub struct Slot(Rc<Cell<Option<NodeId>>>);
+
+impl Slot {
+    pub fn get(&self) -> Option<NodeId> {
+        self.0.get()
+    }
+
+    pub(crate) fn set(&self, id: Option<NodeId>) {
+        self.0.set(id);
+    }
+}
+
+#[derive(Clone, Default, Debug, PartialEq)]
+pub(crate) struct TextRefine {
+    pub size: Option<f32>,
+    pub weight: Option<u16>,
+    pub color: Option<Color>,
+    pub line_height: Option<LineHeight>,
+    pub family: Option<Rc<str>>,
+    pub tabular: Option<bool>,
+    pub wrap: Option<bool>,
+}
+
+impl TextRefine {
+    pub fn apply(&self, base: &TextStyle) -> TextStyle {
+        let mut s = base.clone();
+        if let Some(v) = self.size {
+            s.size = v;
+        }
+        if let Some(v) = self.weight {
+            s.font.weight = v;
+        }
+        if let Some(v) = self.color {
+            s.color = v;
+        }
+        if let Some(v) = &self.line_height {
+            s.line_height = v.clone();
+        }
+        if let Some(v) = &self.family {
+            s.font.family = Some(v.clone());
+        }
+        if let Some(v) = self.tabular {
+            s.font.tabular = v;
+        }
+        if let Some(v) = self.wrap {
+            s.wrap = v;
+        }
+        s
+    }
+}
+
+#[derive(Clone, Default, Debug, PartialEq)]
+pub(crate) struct HoverRefine {
+    pub bg: Option<Color>,
+    pub border_color: Option<Color>,
+}
+
+impl HoverRefine {
+    pub fn apply(&self, base: &Paint) -> Paint {
+        let mut p = base.clone();
+        if let Some(c) = self.bg {
+            p.bg = c;
+        }
+        if let Some(c) = self.border_color {
+            p.border_color = c;
+        }
+        p
+    }
+}
+
+/// A description of a node and its children, mounted once with
+/// [`Ui::append`]. Method names follow GPUI's and Tailwind's.
+pub struct El {
+    pub(crate) style: taffy::Style,
+    pub(crate) paint: Paint,
+    pub(crate) hover: Option<HoverRefine>,
+    pub(crate) text: Option<String>,
+    pub(crate) text_style: Option<TextRefine>,
+    pub(crate) children: Vec<El>,
+    pub(crate) layer: Option<LayerKind>,
+    pub(crate) on_click: Option<Handler>,
+    pub(crate) on_scroll: Option<Handler>,
+    pub(crate) slot: Option<Slot>,
+}
+
+pub fn div() -> El {
+    El {
+        style: taffy::Style { display: Display::Block, position: Position::Relative, ..Default::default() },
+        paint: Paint::default(),
+        hover: None,
+        text: None,
+        text_style: None,
+        children: Vec::new(),
+        layer: None,
+        on_click: None,
+        on_scroll: None,
+        slot: None,
+    }
+}
+
+/// A text leaf.
+pub fn text(s: impl Into<String>) -> El {
+    let mut el = div();
+    el.text = Some(s.into());
+    el
+}
+
+impl From<&str> for El {
+    fn from(s: &str) -> El {
+        text(s)
+    }
+}
+
+impl From<String> for El {
+    fn from(s: String) -> El {
+        text(s)
+    }
+}
+
+fn len(v: f32) -> LengthPercentage {
+    LengthPercentage::length(v)
+}
+
+macro_rules! edge_setters {
+    ($field:ident, $all:ident, $x:ident, $y:ident, $t:ident, $r:ident, $b:ident, $l:ident) => {
+        pub fn $all(mut self, v: f32) -> Self {
+            self.style.$field = taffy::Rect { left: len(v), right: len(v), top: len(v), bottom: len(v) };
+            self
+        }
+        pub fn $x(mut self, v: f32) -> Self {
+            self.style.$field.left = len(v);
+            self.style.$field.right = len(v);
+            self
+        }
+        pub fn $y(mut self, v: f32) -> Self {
+            self.style.$field.top = len(v);
+            self.style.$field.bottom = len(v);
+            self
+        }
+        pub fn $t(mut self, v: f32) -> Self {
+            self.style.$field.top = len(v);
+            self
+        }
+        pub fn $r(mut self, v: f32) -> Self {
+            self.style.$field.right = len(v);
+            self
+        }
+        pub fn $b(mut self, v: f32) -> Self {
+            self.style.$field.bottom = len(v);
+            self
+        }
+        pub fn $l(mut self, v: f32) -> Self {
+            self.style.$field.left = len(v);
+            self
+        }
+    };
+}
+
+impl El {
+    pub fn child(mut self, child: impl Into<El>) -> Self {
+        self.children.push(child.into());
+        self
+    }
+
+    pub fn children<I: IntoIterator<Item = E>, E: Into<El>>(mut self, children: I) -> Self {
+        self.children.extend(children.into_iter().map(Into::into));
+        self
+    }
+
+    pub fn when(self, condition: bool, f: impl FnOnce(Self) -> Self) -> Self {
+        if condition { f(self) } else { self }
+    }
+
+    pub fn slot(mut self, slot: &Slot) -> Self {
+        self.slot = Some(slot.clone());
+        self
+    }
+
+    pub fn style(mut self, f: impl FnOnce(&mut taffy::Style)) -> Self {
+        f(&mut self.style);
+        self
+    }
+
+    // Display and flex.
+    pub fn flex(mut self) -> Self {
+        self.style.display = Display::Flex;
+        self
+    }
+    pub fn flex_col(mut self) -> Self {
+        self.style.display = Display::Flex;
+        self.style.flex_direction = FlexDirection::Column;
+        self
+    }
+    pub fn flex_row(mut self) -> Self {
+        self.style.flex_direction = FlexDirection::Row;
+        self
+    }
+    pub fn flex_wrap(mut self) -> Self {
+        self.style.flex_wrap = FlexWrap::Wrap;
+        self
+    }
+    pub fn hidden(mut self) -> Self {
+        self.style.display = Display::None;
+        self
+    }
+    pub fn flex_1(mut self) -> Self {
+        self.style.flex_grow = 1.;
+        self.style.flex_shrink = 1.;
+        self.style.flex_basis = Dimension::percent(0.);
+        self
+    }
+    pub fn flex_grow(mut self) -> Self {
+        self.style.flex_grow = 1.;
+        self
+    }
+    pub fn flex_shrink_0(mut self) -> Self {
+        self.style.flex_shrink = 0.;
+        self
+    }
+    pub fn items_center(mut self) -> Self {
+        self.style.align_items = AlignItems::CENTER;
+        self
+    }
+    pub fn items_start(mut self) -> Self {
+        self.style.align_items = AlignItems::FLEX_START;
+        self
+    }
+    pub fn items_end(mut self) -> Self {
+        self.style.align_items = AlignItems::FLEX_END;
+        self
+    }
+    pub fn justify_center(mut self) -> Self {
+        self.style.justify_content = AlignContent::CENTER;
+        self
+    }
+    pub fn justify_end(mut self) -> Self {
+        self.style.justify_content = AlignContent::FLEX_END;
+        self
+    }
+    pub fn justify_between(mut self) -> Self {
+        self.style.justify_content = AlignContent::SPACE_BETWEEN;
+        self
+    }
+    pub fn gap(mut self, v: f32) -> Self {
+        self.style.gap = taffy::Size { width: len(v), height: len(v) };
+        self
+    }
+    pub fn gap_x(mut self, v: f32) -> Self {
+        self.style.gap.width = len(v);
+        self
+    }
+    pub fn gap_y(mut self, v: f32) -> Self {
+        self.style.gap.height = len(v);
+        self
+    }
+
+    // Size.
+    pub fn w(mut self, v: f32) -> Self {
+        self.style.size.width = Dimension::length(v);
+        self
+    }
+    pub fn h(mut self, v: f32) -> Self {
+        self.style.size.height = Dimension::length(v);
+        self
+    }
+    pub fn size(self, v: f32) -> Self {
+        self.w(v).h(v)
+    }
+    pub fn w_full(mut self) -> Self {
+        self.style.size.width = Dimension::percent(1.);
+        self
+    }
+    pub fn h_full(mut self) -> Self {
+        self.style.size.height = Dimension::percent(1.);
+        self
+    }
+    pub fn size_full(self) -> Self {
+        self.w_full().h_full()
+    }
+    pub fn w_frac(mut self, f: f32) -> Self {
+        self.style.size.width = Dimension::percent(f);
+        self
+    }
+    pub fn min_w(mut self, v: f32) -> Self {
+        self.style.min_size.width = LengthPercentageAuto::length(v);
+        self
+    }
+    pub fn min_h(mut self, v: f32) -> Self {
+        self.style.min_size.height = LengthPercentageAuto::length(v);
+        self
+    }
+    pub fn min_w_0(self) -> Self {
+        self.min_w(0.)
+    }
+    pub fn min_h_0(self) -> Self {
+        self.min_h(0.)
+    }
+    pub fn max_w(mut self, v: f32) -> Self {
+        self.style.max_size.width = LengthPercentageAuto::length(v);
+        self
+    }
+
+    // Spacing.
+    edge_setters!(padding, p, px, py, pt, pr, pb, pl);
+    edge_setters!(border, border_all, border_x, border_y, border_t, border_r, border_b, border_l);
+
+    pub fn border(self, v: f32) -> Self {
+        self.border_all(v)
+    }
+
+    // Position.
+    pub fn relative(mut self) -> Self {
+        self.style.position = Position::Relative;
+        self
+    }
+    pub fn absolute(mut self) -> Self {
+        self.style.position = Position::Absolute;
+        self
+    }
+    pub fn top(mut self, v: f32) -> Self {
+        self.style.inset.top = LengthPercentageAuto::length(v);
+        self
+    }
+    pub fn right(mut self, v: f32) -> Self {
+        self.style.inset.right = LengthPercentageAuto::length(v);
+        self
+    }
+    pub fn bottom(mut self, v: f32) -> Self {
+        self.style.inset.bottom = LengthPercentageAuto::length(v);
+        self
+    }
+    pub fn left(mut self, v: f32) -> Self {
+        self.style.inset.left = LengthPercentageAuto::length(v);
+        self
+    }
+
+    // Overflow and layers.
+    /// Children scroll vertically in their own layer.
+    pub fn overflow_y_scroll(mut self) -> Self {
+        self.style.overflow = taffy::Point { x: Overflow::Hidden, y: Overflow::Scroll };
+        self.layer = Some(LayerKind::Scroll);
+        self
+    }
+    /// Children are clipped to the padding box, in their own layer.
+    pub fn overflow_hidden(mut self) -> Self {
+        self.style.overflow = taffy::Point { x: Overflow::Hidden, y: Overflow::Hidden };
+        self.layer = Some(LayerKind::Clip);
+        self
+    }
+    /// Children are encoded in their own layer: changes inside do not
+    /// re-encode the parent's layer.
+    pub fn layer(mut self) -> Self {
+        if self.layer.is_none() {
+            self.layer = Some(LayerKind::Cached);
+        }
+        self
+    }
+
+    // Paint.
+    pub fn bg(mut self, c: Color) -> Self {
+        self.paint.bg = c;
+        self
+    }
+    pub fn border_color(mut self, c: Color) -> Self {
+        self.paint.border_color = c;
+        self
+    }
+    pub fn rounded(mut self, r: f32) -> Self {
+        self.paint.radius = Corners::all(r);
+        self
+    }
+    pub fn rounded_full(self) -> Self {
+        self.rounded(9999.)
+    }
+    pub fn opacity(mut self, o: f32) -> Self {
+        self.paint.opacity = o;
+        self
+    }
+    pub fn shadow(mut self, color: Color, offset: Point, blur: f32) -> Self {
+        self.paint.shadow = Some(Shadow { color, offset, blur });
+        self
+    }
+    pub fn hover_bg(mut self, c: Color) -> Self {
+        self.hover.get_or_insert_with(Default::default).bg = Some(c);
+        self
+    }
+    pub fn hover_border_color(mut self, c: Color) -> Self {
+        self.hover.get_or_insert_with(Default::default).border_color = Some(c);
+        self
+    }
+
+    // Text.
+    fn refine(&mut self) -> &mut TextRefine {
+        self.text_style.get_or_insert_with(Default::default)
+    }
+    pub fn text_size(mut self, size: f32) -> Self {
+        self.refine().size = Some(size);
+        self
+    }
+    pub fn text_xs(self) -> Self {
+        self.text_size(12.)
+    }
+    pub fn text_sm(self) -> Self {
+        self.text_size(14.)
+    }
+    pub fn text_base(self) -> Self {
+        self.text_size(16.)
+    }
+    pub fn text_lg(self) -> Self {
+        self.text_size(18.)
+    }
+    pub fn text_xl(self) -> Self {
+        self.text_size(20.)
+    }
+    pub fn text_color(mut self, c: Color) -> Self {
+        self.refine().color = Some(c);
+        self
+    }
+    pub fn font_weight(mut self, w: u16) -> Self {
+        self.refine().weight = Some(w);
+        self
+    }
+    pub fn font_family(mut self, family: &str) -> Self {
+        self.refine().family = Some(family.into());
+        self
+    }
+    pub fn tabular_numbers(mut self) -> Self {
+        self.refine().tabular = Some(true);
+        self
+    }
+    pub fn line_height(mut self, lh: f32) -> Self {
+        self.refine().line_height = Some(LineHeight::Px(lh));
+        self
+    }
+    pub fn whitespace_nowrap(mut self) -> Self {
+        self.refine().wrap = Some(false);
+        self
+    }
+
+    // Events.
+    pub fn on_click(mut self, f: impl FnMut(&mut Ui, NodeId) + 'static) -> Self {
+        self.on_click = Some(Box::new(f));
+        self
+    }
+    pub fn on_scroll(mut self, f: impl FnMut(&mut Ui, NodeId) + 'static) -> Self {
+        self.on_scroll = Some(Box::new(f));
+        self
+    }
+}
+
+pub const FONT_MEDIUM: u16 = 500;
+pub const FONT_SEMIBOLD: u16 = 600;
+pub const FONT_BOLD: u16 = 700;
+
+pub fn default_font() -> FontSpec {
+    FontSpec::default()
+}

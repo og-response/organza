@@ -1,0 +1,13 @@
+[package]
+name = "weft"
+description = "Retained, layer-cached GPU UI core: tree, layout, text layout, encoding, input"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+taffy.workspace = true
+rustc-hash.workspace = true
+
+[dev-dependencies]

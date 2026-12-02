@@ -1,0 +1,384 @@
+//! Encoding nodes into per-layer GPU instances, patching them in place, and
+//! the per-frame draw plan.
+
+use crate::color::Color;
+use crate::geom::{Point, Rect};
+use crate::layout::{ensure_lines, ensure_run};
+use crate::text::{GlyphKey, SUBPIXEL_VARIANTS};
+use crate::tree::{LayerKind, NONE, Ui};
+
+pub const KIND_QUAD: u32 = 0;
+pub const KIND_GLYPH: u32 = 1;
+pub const KIND_SHADOW: u32 = 2;
+
+/// One quad, glyph or shadow. The layout matches the Metal shader's.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Instance {
+    /// x, y, width, height in layer coordinates, logical pixels.
+    pub rect: [f32; 4],
+    /// Quads and shadows: corner radii (tl, tr, br, bl). Glyphs: the atlas
+    /// rectangle in device pixels.
+    pub data: [f32; 4],
+    /// Premultiplied RGBA8.
+    pub color: u32,
+    pub border_color: u32,
+    /// Quads: border width. Shadows: blur radius.
+    pub border: f32,
+    pub kind: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Cmd {
+    Draw { start: u32, len: u32 },
+    Child { layer: u32, origin: Point, clip: Rect },
+}
+
+/// One draw call: `len` instances of `layer` from `start`, translated by
+/// `offset` and clipped to `clip`, both in window coordinates.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DrawItem {
+    pub layer: u32,
+    pub start: u32,
+    pub len: u32,
+    pub offset: Point,
+    pub clip: Rect,
+}
+
+impl Ui {
+    /// Lays out, patches and encodes what changed, and plans the draw
+    /// calls. Call once per frame before drawing.
+    pub fn prepare(&mut self) -> &[DrawItem] {
+        self.frame += 1;
+        self.stats = Default::default();
+        self.wants_frame = false;
+        self.layout();
+        let dirty = std::mem::take(&mut self.paint_dirty);
+        for &n in &dirty {
+            self.nodes[n as usize].paint_queued = false;
+            if self.nodes[n as usize].live {
+                self.patch(n);
+            }
+        }
+        self.paint_dirty = dirty;
+        self.paint_dirty.clear();
+        for l in 0..self.layers.len() as u32 {
+            let layer = &self.layers[l as usize];
+            if layer.live && layer.needs_encode && layer.root != NONE {
+                self.encode_layer(l);
+            }
+        }
+        self.build_plan();
+        self.shapes.collect(self.frame, 120);
+        &self.plan
+    }
+
+    pub fn plan(&self) -> &[DrawItem] {
+        &self.plan
+    }
+
+    /// A layer's instances and a version that changes whenever they do.
+    pub fn layer_instances(&self, layer: u32) -> (&[Instance], u64) {
+        let l = &self.layers[layer as usize];
+        (&l.instances, l.version)
+    }
+
+    pub fn layer_slots(&self) -> usize {
+        self.layers.len()
+    }
+
+    pub(crate) fn queue_paint(&mut self, n: u32) {
+        self.wants_frame = true;
+        let node = &mut self.nodes[n as usize];
+        if !node.paint_queued {
+            node.paint_queued = true;
+            self.paint_dirty.push(n);
+        }
+    }
+
+    /// Re-emits one node's own instances in place, or falls back to
+    /// encoding its layer when their number changes.
+    fn patch(&mut self, n: u32) {
+        let l = self.nodes[n as usize].layer;
+        if self.layers[l as usize].needs_encode {
+            return;
+        }
+        let origin = self.origin_in_layer(n);
+        let opacity = self.inherited_opacity(n);
+        let mut scratch = std::mem::take(&mut self.scratch);
+        scratch.clear();
+        self.emit_own(n, origin, opacity, &mut scratch);
+        let node = &self.nodes[n as usize];
+        let (start, len) = (node.inst_start as usize, node.inst_len as usize);
+        if scratch.len() == len {
+            let layer = &mut self.layers[l as usize];
+            if layer.instances[start..start + len] != scratch[..] {
+                layer.instances[start..start + len].copy_from_slice(&scratch);
+                layer.version += 1;
+            }
+            self.stats.patches += 1;
+        } else {
+            self.layers[l as usize].needs_encode = true;
+        }
+        self.scratch = scratch;
+    }
+
+    /// The node's border-box origin in its layer's coordinates.
+    pub(crate) fn origin_in_layer(&self, n: u32) -> Point {
+        let layer = self.nodes[n as usize].layer;
+        let mut p = Point::default();
+        let mut cur = n;
+        while cur != NONE && self.nodes[cur as usize].own_layer != layer {
+            let loc = self.nodes[cur as usize].layout.location;
+            p.x += loc.x;
+            p.y += loc.y;
+            cur = self.nodes[cur as usize].parent;
+        }
+        p
+    }
+
+    fn inherited_opacity(&self, n: u32) -> f32 {
+        let layer = self.nodes[n as usize].layer;
+        let mut opacity = 1.;
+        let mut cur = self.nodes[n as usize].parent;
+        while cur != NONE {
+            let node = &self.nodes[cur as usize];
+            if node.own_layer == layer {
+                if cur == self.root {
+                    opacity *= node.paint().opacity;
+                }
+                break;
+            }
+            opacity *= node.paint().opacity;
+            cur = node.parent;
+        }
+        opacity
+    }
+
+    fn encode_layer(&mut self, l: u32) {
+        let mut out = std::mem::take(&mut self.layers[l as usize].instances);
+        let mut cmds = std::mem::take(&mut self.layers[l as usize].cmds);
+        out.clear();
+        cmds.clear();
+        let root = self.layers[l as usize].root;
+        let mut seg = 0u32;
+        if self.layers[l as usize].kind == LayerKind::Root {
+            self.encode_node(root, Point::default(), 1., true, &mut out, &mut cmds, &mut seg);
+        } else {
+            for k in 0..self.nodes[root as usize].children.len() {
+                let c = self.nodes[root as usize].children[k];
+                let loc = self.nodes[c as usize].layout.location;
+                self.encode_node(c, Point { x: loc.x, y: loc.y }, 1., false, &mut out, &mut cmds, &mut seg);
+            }
+        }
+        flush(&mut cmds, &mut seg, out.len());
+        self.stats.layers_encoded += 1;
+        self.stats.instances_encoded += out.len() as u32;
+        let layer = &mut self.layers[l as usize];
+        layer.instances = out;
+        layer.cmds = cmds;
+        layer.version += 1;
+        layer.needs_encode = false;
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn encode_node(
+        &mut self,
+        n: u32,
+        origin: Point,
+        opacity: f32,
+        is_layer_root: bool,
+        out: &mut Vec<Instance>,
+        cmds: &mut Vec<crate::scene::Cmd>,
+        seg: &mut u32,
+    ) {
+        if self.nodes[n as usize].style.display == taffy::Display::None {
+            let node = &mut self.nodes[n as usize];
+            node.inst_start = out.len() as u32;
+            node.inst_len = 0;
+            return;
+        }
+        let start = out.len() as u32;
+        self.emit_own(n, origin, opacity, out);
+        let node = &mut self.nodes[n as usize];
+        node.inst_start = start;
+        node.inst_len = out.len() as u32 - start;
+        let opacity = opacity * node.paint().opacity;
+        if node.own_layer != NONE && !is_layer_root {
+            let own = node.own_layer;
+            let size = node.layout.size;
+            let b = node.layout.border;
+            let clip = Rect::new(
+                origin.x + b.left,
+                origin.y + b.top,
+                size.width - b.left - b.right,
+                size.height - b.top - b.bottom,
+            );
+            flush(cmds, seg, out.len());
+            cmds.push(Cmd::Child { layer: own, origin, clip });
+            return;
+        }
+        for k in 0..self.nodes[n as usize].children.len() {
+            let c = self.nodes[n as usize].children[k];
+            let loc = self.nodes[c as usize].layout.location;
+            self.encode_node(c, Point { x: origin.x + loc.x, y: origin.y + loc.y }, opacity, false, out, cmds, seg);
+        }
+    }
+
+    /// The node's own quads, shadow and glyphs.
+    fn emit_own(&mut self, n: u32, origin: Point, opacity: f32, out: &mut Vec<Instance>) {
+        let s = self.scale;
+        let snap = |v: f32| (v * s).round() / s;
+        let node = &self.nodes[n as usize];
+        let size = node.layout.size;
+        let x0 = snap(origin.x);
+        let y0 = snap(origin.y);
+        let rect = Rect::new(x0, y0, snap(origin.x + size.width) - x0, snap(origin.y + size.height) - y0);
+        let paint = node.paint();
+        let alpha = opacity * paint.opacity;
+        if alpha > 0. && !rect.is_empty() {
+            let radii = paint.radius;
+            let max_r = rect.w.min(rect.h) * 0.5;
+            let data = [radii.tl.min(max_r), radii.tr.min(max_r), radii.br.min(max_r), radii.bl.min(max_r)];
+            if let Some(sh) = paint.shadow.filter(|sh| sh.color.is_visible()) {
+                let spread = sh.blur * 1.5;
+                out.push(Instance {
+                    rect: [rect.x + sh.offset.x - spread, rect.y + sh.offset.y - spread, rect.w + 2. * spread, rect.h + 2. * spread],
+                    data,
+                    color: sh.color.opacity(alpha).pack_premul(),
+                    border_color: 0,
+                    border: sh.blur,
+                    kind: KIND_SHADOW,
+                });
+            }
+            let b = node.layout.border;
+            let uniform = b.top == b.right && b.top == b.bottom && b.top == b.left;
+            let border_visible = paint.border_color.is_visible() && (b.top > 0. || b.right > 0. || b.bottom > 0. || b.left > 0.);
+            if uniform && border_visible {
+                out.push(quad(rect, data, paint.bg.opacity(alpha), paint.border_color.opacity(alpha), b.top));
+            } else {
+                if paint.bg.is_visible() {
+                    out.push(quad(rect, data, paint.bg.opacity(alpha), Color::TRANSPARENT, 0.));
+                }
+                if border_visible {
+                    let c = paint.border_color.opacity(alpha);
+                    let edges = [
+                        (b.top, Rect::new(rect.x, rect.y, rect.w, b.top)),
+                        (b.bottom, Rect::new(rect.x, rect.bottom() - b.bottom, rect.w, b.bottom)),
+                        (b.left, Rect::new(rect.x, rect.y, b.left, rect.h)),
+                        (b.right, Rect::new(rect.right() - b.right, rect.y, b.right, rect.h)),
+                    ];
+                    for (w, r) in edges {
+                        if w > 0. {
+                            out.push(quad(r, [0.; 4], c, Color::TRANSPARENT, 0.));
+                        }
+                    }
+                }
+            }
+        }
+        if self.nodes[n as usize].text.is_some() && alpha > 0. {
+            self.emit_text(n, origin, alpha, out);
+        }
+    }
+
+    fn emit_text(&mut self, n: u32, origin: Point, alpha: f32, out: &mut Vec<Instance>) {
+        let mut t = self.nodes[n as usize].text.take().expect("text node");
+        let layout = self.nodes[n as usize].layout;
+        let (pad, b) = (layout.padding, layout.border);
+        let content_x = origin.x + pad.left + b.left;
+        let content_y = origin.y + pad.top + b.top;
+        let content_w = layout.size.width - pad.left - pad.right - b.left - b.right;
+        ensure_run(&mut t, &mut *self.text, &mut self.shapes, self.frame, &mut self.stats.shapes);
+        let wrap_width = if t.style.wrap { content_w } else { f32::INFINITY };
+        ensure_lines(&mut t, wrap_width);
+        let run = t.run.clone().expect("shaped");
+        let s = self.scale;
+        let line_height = t.style.line_height_px();
+        let metrics = run.metrics;
+        let color = t.style.color.opacity(alpha).pack_premul();
+        let size_bits = (t.style.size * s).to_bits();
+        for (k, line) in t.lines.iter().enumerate() {
+            let top = content_y + k as f32 * line_height;
+            let baseline = top + (line_height - (metrics.ascent + metrics.descent)) * 0.5 + metrics.ascent;
+            let baseline_dev = (baseline * s).round();
+            for g in &run.glyphs[line.start as usize..line.end as usize] {
+                let x_dev = (content_x + g.x - line.x0) * s;
+                let ix = x_dev.floor();
+                let subpixel = (((x_dev - ix) * SUBPIXEL_VARIANTS) as u8).min(SUBPIXEL_VARIANTS as u8 - 1);
+                let key = GlyphKey { font: t.font, glyph: g.id, size_bits, subpixel };
+                let Some(a) = self.text.glyph(key) else { continue };
+                out.push(Instance {
+                    rect: [
+                        (ix + a.left as f32) / s,
+                        (baseline_dev - a.top as f32) / s,
+                        a.atlas[2] as f32 / s,
+                        a.atlas[3] as f32 / s,
+                    ],
+                    data: [a.atlas[0] as f32, a.atlas[1] as f32, a.atlas[2] as f32, a.atlas[3] as f32],
+                    color,
+                    border_color: 0,
+                    border: 0.,
+                    kind: KIND_GLYPH,
+                });
+            }
+        }
+        self.nodes[n as usize].text = Some(t);
+    }
+
+    fn build_plan(&mut self) {
+        let mut plan = std::mem::take(&mut self.plan);
+        plan.clear();
+        let root_layer = self.nodes[self.root as usize].own_layer;
+        let viewport = Rect::new(0., 0., self.viewport.w, self.viewport.h);
+        self.plan_layer(root_layer, Point::default(), viewport, &mut plan);
+        self.plan = plan;
+    }
+
+    fn plan_layer(&self, l: u32, offset: Point, clip: Rect, plan: &mut Vec<DrawItem>) {
+        let s = self.scale;
+        for cmd in &self.layers[l as usize].cmds {
+            match *cmd {
+                Cmd::Draw { start, len } => {
+                    if len > 0 {
+                        plan.push(DrawItem { layer: l, start, len, offset, clip });
+                    }
+                }
+                Cmd::Child { layer, origin, clip: child_clip } => {
+                    let child = &self.layers[layer as usize];
+                    let clip = if child.kind == LayerKind::Cached {
+                        clip
+                    } else {
+                        clip.intersect(&child_clip.offset(offset.x, offset.y))
+                    };
+                    if clip.is_empty() {
+                        continue;
+                    }
+                    let o = Point {
+                        x: ((offset.x + origin.x - child.scroll.x) * s).round() / s,
+                        y: ((offset.y + origin.y - child.scroll.y) * s).round() / s,
+                    };
+                    self.plan_layer(layer, o, clip, plan);
+                }
+            }
+        }
+    }
+}
+
+fn quad(r: Rect, radii: [f32; 4], bg: Color, border_color: Color, border: f32) -> Instance {
+    Instance {
+        rect: [r.x, r.y, r.w, r.h],
+        data: radii,
+        color: bg.pack_premul(),
+        border_color: border_color.pack_premul(),
+        border,
+        kind: KIND_QUAD,
+    }
+}
+
+fn flush(cmds: &mut Vec<Cmd>, seg: &mut u32, len: usize) {
+    let len = len as u32;
+    if len > *seg {
+        cmds.push(Cmd::Draw { start: *seg, len: len - *seg });
+    }
+    *seg = len;
+}

@@ -1,0 +1,24 @@
+//! Weft's platform-independent core: a retained node tree laid out by Taffy,
+//! encoded into per-layer GPU instances, patched in place on paint changes.
+#![forbid(unsafe_code)]
+
+pub mod color;
+pub mod el;
+pub mod geom;
+mod input;
+mod layout;
+pub mod scene;
+pub mod text;
+mod tree;
+
+pub use color::{Color, hsla, rgb, rgba};
+pub use el::{El, FONT_BOLD, FONT_MEDIUM, FONT_SEMIBOLD, Handler, Slot, div, text};
+pub use geom::{Corners, Edges, Point, Rect, Size, point, size};
+pub use input::Event;
+pub use scene::{DrawItem, Instance, KIND_GLYPH, KIND_QUAD, KIND_SHADOW};
+pub use tree::{FrameStats, LayerKind, NodeId, Paint, Shadow, Ui};
+
+pub use taffy;
+
+#[cfg(test)]
+mod tests;

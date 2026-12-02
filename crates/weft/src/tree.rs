@@ -1,0 +1,565 @@
+use std::rc::Rc;
+
+use crate::color::Color;
+use crate::el::{El, Handler, Slot};
+use crate::geom::{Corners, Point, Size};
+use crate::scene::{Cmd, Instance};
+use crate::text::{FontId, LineSpan, ShapeCache, ShapedRun, TextBackend, TextStyle};
+
+pub(crate) const NONE: u32 = u32::MAX;
+
+/// A node handle. Stale handles (to removed nodes) are ignored by setters.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct NodeId {
+    pub(crate) idx: u32,
+    pub(crate) generation: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+pub struct Shadow {
+    pub color: Color,
+    pub offset: Point,
+    pub blur: f32,
+}
+
+/// What a node draws of itself, apart from text.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Paint {
+    pub bg: Color,
+    pub border_color: Color,
+    pub radius: Corners,
+    pub shadow: Option<Shadow>,
+    pub opacity: f32,
+}
+
+impl Default for Paint {
+    fn default() -> Self {
+        Self {
+            bg: Color::TRANSPARENT,
+            border_color: Color::TRANSPARENT,
+            radius: Corners::default(),
+            shadow: None,
+            opacity: 1.,
+        }
+    }
+}
+
+pub(crate) struct TextNode {
+    pub text: Box<str>,
+    pub style: Rc<TextStyle>,
+    pub font: FontId,
+    pub run: Option<Rc<ShapedRun>>,
+    pub lines: Vec<LineSpan>,
+    /// The width `lines` were wrapped at; NaN when they are stale.
+    pub lines_width: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LayerKind {
+    Root,
+    /// Children scroll vertically and are clipped to the padding box.
+    Scroll,
+    /// Children are clipped to the padding box.
+    Clip,
+    /// Children are cached in their own buffer, not clipped.
+    Cached,
+}
+
+pub(crate) struct Layer {
+    pub live: bool,
+    pub root: u32,
+    pub kind: LayerKind,
+    pub instances: Vec<Instance>,
+    pub cmds: Vec<Cmd>,
+    pub version: u64,
+    pub needs_encode: bool,
+    pub scroll: Point,
+}
+
+#[derive(Default)]
+pub(crate) struct Handlers {
+    pub on_click: Option<Handler>,
+    pub on_scroll: Option<Handler>,
+}
+
+pub(crate) struct Node {
+    pub generation: u32,
+    pub live: bool,
+    pub parent: u32,
+    pub children: Vec<u32>,
+    pub style: taffy::Style,
+    pub paint: Paint,
+    pub hover: Option<Box<Paint>>,
+    pub hovered: bool,
+    pub text: Option<Box<TextNode>>,
+    pub ts: Rc<TextStyle>,
+    pub cache: taffy::Cache,
+    pub layout: taffy::Layout,
+    pub hoisted: Vec<taffy::NodeId>,
+    /// The layer this node's own paint is encoded into.
+    pub layer: u32,
+    /// The layer holding this node's children, if it roots one.
+    pub own_layer: u32,
+    pub inst_start: u32,
+    pub inst_len: u32,
+    pub handlers: Option<Box<Handlers>>,
+    pub paint_queued: bool,
+}
+
+impl Node {
+    pub fn paint(&self) -> &Paint {
+        match (&self.hover, self.hovered) {
+            (Some(h), true) => h,
+            _ => &self.paint,
+        }
+    }
+}
+
+/// Counters for the frame being built, reset by [`Ui::prepare`].
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct FrameStats {
+    pub layout_runs: u32,
+    pub nodes_laid_out: u32,
+    pub layers_encoded: u32,
+    pub instances_encoded: u32,
+    pub patches: u32,
+    pub shapes: u32,
+}
+
+pub struct Ui {
+    pub(crate) nodes: Vec<Node>,
+    free: Vec<u32>,
+    pub(crate) layers: Vec<Layer>,
+    free_layers: Vec<u32>,
+    pub(crate) root: u32,
+    pub(crate) text: Box<dyn TextBackend>,
+    pub(crate) shapes: ShapeCache,
+    pub(crate) viewport: Size,
+    pub(crate) scale: f32,
+    pub(crate) layout_dirty: bool,
+    pub(crate) frame: u64,
+    pub(crate) hovered: u32,
+    pub(crate) pressed: u32,
+    pub(crate) pointer: Option<Point>,
+    pub(crate) wants_frame: bool,
+    pub(crate) stats: FrameStats,
+    pub(crate) scratch: Vec<Instance>,
+    pub(crate) plan: Vec<crate::scene::DrawItem>,
+    pub(crate) paint_dirty: Vec<u32>,
+}
+
+impl Ui {
+    pub fn new(text: Box<dyn TextBackend>, viewport: Size, scale: f32, root: El) -> Ui {
+        let mut ui = Ui {
+            nodes: Vec::new(),
+            free: Vec::new(),
+            layers: Vec::new(),
+            free_layers: Vec::new(),
+            root: NONE,
+            text,
+            shapes: ShapeCache::default(),
+            viewport,
+            scale,
+            layout_dirty: true,
+            frame: 0,
+            hovered: NONE,
+            pressed: NONE,
+            pointer: None,
+            wants_frame: true,
+            stats: FrameStats::default(),
+            scratch: Vec::new(),
+            plan: Vec::new(),
+            paint_dirty: Vec::new(),
+        };
+        let root_layer = ui.alloc_layer(NONE, LayerKind::Root);
+        let ts = Rc::new(TextStyle::default());
+        let root = ui.mount(root, NONE, root_layer, &ts);
+        ui.root = root;
+        ui.nodes[root as usize].layer = root_layer;
+        ui.nodes[root as usize].own_layer = root_layer;
+        ui.layers[root_layer as usize].root = root;
+        ui
+    }
+
+    pub fn root(&self) -> NodeId {
+        self.id(self.root)
+    }
+
+    pub(crate) fn id(&self, idx: u32) -> NodeId {
+        NodeId { idx, generation: self.nodes[idx as usize].generation }
+    }
+
+    pub(crate) fn resolve(&self, id: NodeId) -> Option<u32> {
+        let n = self.nodes.get(id.idx as usize)?;
+        (n.live && n.generation == id.generation).then_some(id.idx)
+    }
+
+    pub fn is_live(&self, id: NodeId) -> bool {
+        self.resolve(id).is_some()
+    }
+
+    pub fn viewport(&self) -> Size {
+        self.viewport
+    }
+
+    pub fn scale(&self) -> f32 {
+        self.scale
+    }
+
+    pub fn frame_number(&self) -> u64 {
+        self.frame
+    }
+
+    pub fn stats(&self) -> FrameStats {
+        self.stats
+    }
+
+    pub fn node_count(&self) -> usize {
+        self.nodes.len() - self.free.len()
+    }
+
+    pub fn layer_count(&self) -> usize {
+        self.layers.len() - self.free_layers.len()
+    }
+
+    /// Asks for one more frame, as an animation does each frame.
+    pub fn request_frame(&mut self) {
+        self.wants_frame = true;
+    }
+
+    pub fn wants_frame(&self) -> bool {
+        self.wants_frame
+    }
+
+    pub fn set_viewport(&mut self, viewport: Size, scale: f32) {
+        if viewport == self.viewport && scale == self.scale {
+            return;
+        }
+        let rescaled = scale != self.scale;
+        self.viewport = viewport;
+        self.scale = scale;
+        self.mark_layout(self.root);
+        if rescaled {
+            for l in &mut self.layers {
+                l.needs_encode = l.live;
+            }
+        }
+        self.wants_frame = true;
+    }
+
+    fn alloc_layer(&mut self, root: u32, kind: LayerKind) -> u32 {
+        let layer = Layer {
+            live: true,
+            root,
+            kind,
+            instances: Vec::new(),
+            cmds: Vec::new(),
+            version: 1,
+            needs_encode: true,
+            scroll: Point::default(),
+        };
+        if let Some(i) = self.free_layers.pop() {
+            let version = self.layers[i as usize].version + 1;
+            self.layers[i as usize] = Layer { version, ..layer };
+            i
+        } else {
+            self.layers.push(layer);
+            self.layers.len() as u32 - 1
+        }
+    }
+
+    fn alloc_node(&mut self, node: Node) -> u32 {
+        if let Some(i) = self.free.pop() {
+            let generation = self.nodes[i as usize].generation.wrapping_add(1);
+            self.nodes[i as usize] = Node { generation, ..node };
+            i
+        } else {
+            self.nodes.push(node);
+            self.nodes.len() as u32 - 1
+        }
+    }
+
+    /// Builds `el` under `parent` (NONE for the root) in `layer`.
+    fn mount(&mut self, el: El, parent: u32, layer: u32, inherited: &Rc<TextStyle>) -> u32 {
+        let El { style, paint, hover, text, text_style, children, layer: layer_kind, on_click, on_scroll, slot } = el;
+        let ts = match text_style {
+            Some(refine) => Rc::new(refine.apply(inherited)),
+            None => inherited.clone(),
+        };
+        let text = text.map(|t| {
+            let font = self.text.font(&ts.font);
+            Box::new(TextNode { text: t.into(), style: ts.clone(), font, run: None, lines: Vec::new(), lines_width: f32::NAN })
+        });
+        let hover = hover.map(|h| Box::new(h.apply(&paint)));
+        let handlers = (on_click.is_some() || on_scroll.is_some()).then(|| Box::new(Handlers { on_click, on_scroll }));
+        let idx = self.alloc_node(Node {
+            generation: 0,
+            live: true,
+            parent,
+            children: Vec::with_capacity(children.len()),
+            style,
+            paint,
+            hover,
+            hovered: false,
+            text,
+            ts: ts.clone(),
+            cache: taffy::Cache::new(),
+            layout: taffy::Layout::new(),
+            hoisted: Vec::new(),
+            layer,
+            own_layer: NONE,
+            inst_start: 0,
+            inst_len: 0,
+            handlers,
+            paint_queued: false,
+        });
+        let child_layer = match layer_kind {
+            Some(kind) if parent != NONE => {
+                let l = self.alloc_layer(idx, kind);
+                self.nodes[idx as usize].own_layer = l;
+                l
+            }
+            _ => layer,
+        };
+        for child in children {
+            let c = self.mount(child, idx, child_layer, &ts);
+            self.nodes[idx as usize].children.push(c);
+        }
+        if let Some(slot) = slot {
+            slot.set(Some(self.id(idx)));
+        }
+        idx
+    }
+
+    /// Appends `el` as the last child of `parent` and returns its id.
+    pub fn append(&mut self, parent: NodeId, el: El) -> Option<NodeId> {
+        let len = self.resolve(parent).map(|p| self.nodes[p as usize].children.len())?;
+        self.insert(parent, len, el)
+    }
+
+    /// Inserts `el` as child number `index` of `parent`.
+    pub fn insert(&mut self, parent: NodeId, index: usize, el: El) -> Option<NodeId> {
+        let p = self.resolve(parent)?;
+        let pn = &self.nodes[p as usize];
+        let layer = if pn.own_layer != NONE { pn.own_layer } else { pn.layer };
+        let ts = pn.ts.clone();
+        let c = self.mount(el, p, layer, &ts);
+        let children = &mut self.nodes[p as usize].children;
+        let index = index.min(children.len());
+        children.insert(index, c);
+        self.mark_layout(p);
+        self.mark_encode(layer);
+        Some(self.id(c))
+    }
+
+    /// Removes the node and its subtree.
+    pub fn remove(&mut self, id: NodeId) {
+        let Some(n) = self.resolve(id) else { return };
+        if n == self.root {
+            return;
+        }
+        let parent = self.nodes[n as usize].parent;
+        let layer = self.nodes[n as usize].layer;
+        self.nodes[parent as usize].children.retain(|&c| c != n);
+        self.free_subtree(n);
+        self.mark_layout(parent);
+        self.mark_encode(layer);
+    }
+
+    /// Removes every child of the node.
+    pub fn clear_children(&mut self, id: NodeId) {
+        let Some(n) = self.resolve(id) else { return };
+        let children = std::mem::take(&mut self.nodes[n as usize].children);
+        if children.is_empty() {
+            return;
+        }
+        for c in children {
+            self.free_subtree(c);
+        }
+        let node = &self.nodes[n as usize];
+        let layer = if node.own_layer != NONE { node.own_layer } else { node.layer };
+        self.mark_layout(n);
+        self.mark_encode(layer);
+    }
+
+    fn free_subtree(&mut self, n: u32) {
+        let children = std::mem::take(&mut self.nodes[n as usize].children);
+        for c in children {
+            self.free_subtree(c);
+        }
+        if self.hovered == n {
+            self.hovered = NONE;
+        }
+        if self.pressed == n {
+            self.pressed = NONE;
+        }
+        let node = &mut self.nodes[n as usize];
+        node.live = false;
+        node.handlers = None;
+        node.text = None;
+        node.hover = None;
+        node.hoisted.clear();
+        let own = node.own_layer;
+        if own != NONE {
+            let l = &mut self.layers[own as usize];
+            l.live = false;
+            l.instances = Vec::new();
+            l.cmds = Vec::new();
+            self.free_layers.push(own);
+        }
+        self.free.push(n);
+    }
+
+    pub fn children(&self, id: NodeId) -> Vec<NodeId> {
+        self.resolve(id)
+            .map(|n| self.nodes[n as usize].children.iter().map(|&c| self.id(c)).collect())
+            .unwrap_or_default()
+    }
+
+    pub fn parent(&self, id: NodeId) -> Option<NodeId> {
+        let n = self.resolve(id)?;
+        let p = self.nodes[n as usize].parent;
+        (p != NONE).then(|| self.id(p))
+    }
+
+    /// Clears the layout cache of `n` and its ancestors.
+    pub(crate) fn mark_layout(&mut self, mut n: u32) {
+        self.layout_dirty = true;
+        self.wants_frame = true;
+        while n != NONE {
+            let node = &mut self.nodes[n as usize];
+            node.cache.clear();
+            n = node.parent;
+        }
+    }
+
+    pub(crate) fn mark_encode(&mut self, layer: u32) {
+        if let Some(l) = self.layers.get_mut(layer as usize) {
+            l.needs_encode = true;
+        }
+        self.wants_frame = true;
+    }
+
+    /// Changes paint without changing layout: patched in place when the
+    /// node keeps the same number of instances.
+    pub fn set_paint(&mut self, id: NodeId, f: impl FnOnce(&mut Paint)) {
+        let Some(n) = self.resolve(id) else { return };
+        let node = &mut self.nodes[n as usize];
+        let before = node.paint.clone();
+        f(&mut node.paint);
+        if node.paint != before {
+            if let Some(h) = &mut node.hover {
+                h.opacity = node.paint.opacity;
+            }
+            let children_share_layer = node.own_layer == NONE || n == self.root;
+            if node.paint.opacity != before.opacity && !node.children.is_empty() && children_share_layer {
+                let layer = node.layer;
+                self.mark_encode(layer);
+            } else {
+                self.queue_paint(n);
+            }
+        }
+    }
+
+    pub fn set_bg(&mut self, id: NodeId, bg: Color) {
+        self.set_paint(id, |p| p.bg = bg);
+    }
+
+    pub fn set_opacity(&mut self, id: NodeId, opacity: f32) {
+        self.set_paint(id, |p| p.opacity = opacity);
+    }
+
+    pub fn set_hover_paint(&mut self, id: NodeId, f: impl FnOnce(&mut Paint)) {
+        let Some(n) = self.resolve(id) else { return };
+        let node = &mut self.nodes[n as usize];
+        let mut hover = node.hover.take().map(|h| *h).unwrap_or_else(|| node.paint.clone());
+        f(&mut hover);
+        node.hover = Some(Box::new(hover));
+        if node.hovered {
+            self.queue_paint(n);
+        }
+    }
+
+    /// Changes the layout style: the node and its ancestors are laid out again.
+    pub fn set_style(&mut self, id: NodeId, f: impl FnOnce(&mut taffy::Style)) {
+        let Some(n) = self.resolve(id) else { return };
+        let node = &mut self.nodes[n as usize];
+        let before = node.style.clone();
+        f(&mut node.style);
+        if node.style != before {
+            let layer = node.layer;
+            self.mark_layout(n);
+            self.mark_encode(layer);
+        }
+    }
+
+    /// Sets the text of a text node. A change that keeps the size is
+    /// patched without layout.
+    pub fn set_text(&mut self, id: NodeId, text: &str) {
+        let Some(n) = self.resolve(id) else { return };
+        let frame = self.frame;
+        let Some(t) = self.nodes[n as usize].text.as_deref() else { return };
+        if &*t.text == text {
+            return;
+        }
+        let (font, size) = (t.font, t.style.size);
+        let old_width = t.run.as_ref().map(|r| r.width);
+        let single_line = t.lines.len() <= 1 && !t.lines_width.is_nan();
+        let run = self.shapes.shape(&mut *self.text, font, size, text, frame);
+        self.stats.shapes += 1;
+        let same_size = single_line && old_width == Some(run.width);
+        let t = self.nodes[n as usize].text.as_deref_mut().unwrap();
+        t.text = text.into();
+        if same_size {
+            t.lines.clear();
+            t.lines.push(LineSpan { start: 0, end: run.glyphs.len() as u32, x0: 0., width: run.width });
+            t.run = Some(run);
+            self.queue_paint(n);
+        } else {
+            t.run = Some(run);
+            t.lines_width = f32::NAN;
+            let layer = self.nodes[n as usize].layer;
+            self.mark_layout(n);
+            self.mark_encode(layer);
+        }
+    }
+
+    pub fn set_text_color(&mut self, id: NodeId, color: Color) {
+        let Some(n) = self.resolve(id) else { return };
+        let Some(t) = self.nodes[n as usize].text.as_deref_mut() else { return };
+        if t.style.color == color {
+            return;
+        }
+        let mut style = (*t.style).clone();
+        style.color = color;
+        t.style = Rc::new(style);
+        self.queue_paint(n);
+    }
+
+    pub fn text(&self, id: NodeId) -> Option<&str> {
+        let n = self.resolve(id)?;
+        self.nodes[n as usize].text.as_deref().map(|t| &*t.text)
+    }
+
+    pub fn paint(&self, id: NodeId) -> Option<&Paint> {
+        self.resolve(id).map(|n| &self.nodes[n as usize].paint)
+    }
+
+    pub fn style(&self, id: NodeId) -> Option<&taffy::Style> {
+        self.resolve(id).map(|n| &self.nodes[n as usize].style)
+    }
+
+    pub fn set_on_click(&mut self, id: NodeId, handler: Handler) {
+        let Some(n) = self.resolve(id) else { return };
+        self.nodes[n as usize].handlers.get_or_insert_with(Default::default).on_click = Some(handler);
+    }
+
+    pub fn set_on_scroll(&mut self, id: NodeId, handler: Handler) {
+        let Some(n) = self.resolve(id) else { return };
+        self.nodes[n as usize].handlers.get_or_insert_with(Default::default).on_scroll = Some(handler);
+    }
+
+    pub fn new_slot() -> Slot {
+        Slot::default()
+    }
+}
