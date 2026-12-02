@@ -9,7 +9,6 @@ use weft::{Cursor, DragEvent, DragPhase, El, Slot, Ui, div};
 
 use crate::Theme;
 use crate::callback::Callback;
-use crate::outline::outlined;
 
 /// The knob's side, and so the inset the track keeps at each end.
 const KNOB: f32 = 18.;
@@ -56,7 +55,7 @@ impl Theme {
     /// is called only when the value changes; a change made inside it is shown
     /// but does not call it again. A key sent from inside `on_change` while the
     /// slider handles a key is not used. Its keyboard focus is a 2 px rounded
-    /// outline, drawn over the rail and the knob.
+    /// ring 2 px outside its box.
     pub fn slider(&self, value: f32, on_change: impl FnMut(&mut Ui, f32) + 'static) -> El {
         let value = clamp_unit(value);
         let shared = Rc::new(Shared {
@@ -88,15 +87,16 @@ impl Theme {
             .style(|s| s.margin.left = LengthPercentageAuto::length(-KNOB / 2.))
             .style(|s| s.inset.left = LengthPercentageAuto::percent(value));
         let track = div().absolute().left(KNOB / 2.).right(KNOB / 2.).top(0.).bottom(0.).child(fill).child(knob);
-        let ring = outlined(div().focusable().absolute().left(0.).right(0.).top(0.).bottom(0.).rounded(self.radius), self.focus);
         let (drag, keys) = (shared.clone(), shared);
         div()
             .w(WIDTH)
             .h(HEIGHT)
+            .focusable()
             .cursor(Cursor::Pointer)
+            .rounded(self.radius)
+            .focus_ring(self.focus, 2., 2.)
             .child(rail)
             .child(track)
-            .child(ring)
             .on_drag(move |ui, id, e: DragEvent| {
                 if e.phase != DragPhase::End {
                     let width = ui.layout_size(id).map_or(WIDTH, |s| s.w);
@@ -222,31 +222,17 @@ mod tests {
     }
 
     #[test]
-    fn a_focused_slider_shows_a_2_px_rounded_ring_drawn_over_its_rail_and_knob() {
+    fn a_focused_slider_takes_the_focus_and_shows_a_2_px_rounded_ring_outside_its_box() {
         let theme = Theme::light();
         let mut ui = ui_with(theme.slider(0.4, |_, _| {}));
         let slider = widget(&ui);
         let knob = child(&ui, child(&ui, slider, 1), 1);
         let before = centre(&ui, knob);
         tab(&mut ui);
-        let ring = *ui.children(slider).last().expect("the ring is the last child");
-        assert_eq!(ui.focused(), Some(ring));
-        assert!(border_is(&ui, ring, theme.focus));
-        assert_eq!(corner_radius(&ui, ring, theme.focus), Some(theme.radius));
-        assert!(!filled_with(&ui, slider, theme.focus));
+        assert_eq!(ui.focused(), Some(slider));
+        assert_eq!(ring_around(&ui, slider, theme.focus, 4.), Some(theme.radius + 4.));
         assert_eq!(ui.layout_size(slider).map(|s| (s.w, s.h)), Some((160., 20.)));
         assert_eq!(centre(&ui, knob), before, "the knob does not move");
-    }
-
-    /// The corner radius of the drawn box at `id` with the border colour `color`.
-    fn corner_radius(ui: &Ui, id: weft::NodeId, color: weft::Color) -> Option<f32> {
-        let b = ui.bounds(id)?;
-        let rect = [b.x, b.y, b.w, b.h];
-        (0..ui.layer_slots() as u32)
-            .filter(|&l| ui.layer_live(l))
-            .flat_map(|l| ui.layer_instances(l).0.iter())
-            .find(|i| i.rect == rect && i.border_color == color.pack_premul())
-            .map(|i| i.data[0])
     }
 
     #[test]

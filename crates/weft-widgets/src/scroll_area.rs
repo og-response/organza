@@ -11,7 +11,7 @@ use weft::{DragEvent, DragPhase, El, NodeId, ScrollMetrics, Slot, Ui, div, point
 use crate::Theme;
 
 /// The width of the track at the right edge.
-const TRACK: f32 = 8.;
+pub(crate) const TRACK: f32 = 8.;
 /// The width of the thumb inside the track.
 const THUMB: f32 = 6.;
 /// The shortest a thumb gets, in logical pixels.

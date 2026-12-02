@@ -1,6 +1,6 @@
 //! Buttons: a label in a box that is clicked by a press, Enter or Space.
 
-use weft::{Color, Cursor, El, div, point, text};
+use weft::{Color, Cursor, El, div, text};
 
 use crate::Theme;
 
@@ -33,7 +33,7 @@ impl Theme {
             .border_color(edge)
             .hover_bg(hover)
             .active_bg(pressed)
-            .focus_shadow(self.focus, point(0., 0.), 0., 2.)
+            .focus_ring(self.focus, 2., 0.)
             .child(text(label).text_size(self.text_size).text_color(ink))
     }
 }
