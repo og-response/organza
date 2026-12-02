@@ -4,6 +4,7 @@
 
 mod canvas;
 mod edit;
+mod focus;
 pub mod color;
 pub mod el;
 pub mod geom;
@@ -27,7 +28,8 @@ pub use el::{El, FONT_BOLD, FONT_MEDIUM, FONT_SEMIBOLD, Handler, Slot, canvas, d
 pub use geom::{Corners, Edges, Point, Rect, Size, point, size};
 pub use icon::{Icon, IconId, Shape};
 pub use image::{Fit, Image, ImageFill, ImageId};
-pub use input::{Cursor, Event};
+pub use focus::Key;
+pub use input::{Cursor, DragEvent, DragPhase, Event};
 pub use path::{Path, Segment};
 pub use raster::FillRule;
 pub use list::VirtualList;

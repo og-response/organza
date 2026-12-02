@@ -1,0 +1,173 @@
+//! Keyboard focus: which node has it, moving it with Tab, scrolling it into
+//! view, and the keys that the focused node and its ancestors are given.
+
+use crate::tree::{LayerKind, NONE, NodeId, Ui};
+
+/// A key press, as the focused node sees it. `name` is "tab", "enter",
+/// "space", "escape", "left", "right", "up", "down", "backspace", "delete",
+/// "home", "end", "pageup" or "pagedown". Any other key is named by its character.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Key {
+    pub name: String,
+    pub shift: bool,
+    pub control: bool,
+    pub option: bool,
+    pub command: bool,
+}
+
+impl Ui {
+    /// Gives the focus to `id`, if it can take it. A focus from code does not
+    /// show the focus paint.
+    pub fn focus(&mut self, id: NodeId) {
+        let Some(n) = self.resolve(id).filter(|&n| self.nodes[n as usize].focusable) else { return };
+        self.set_focus(n, false);
+    }
+
+    /// Removes the focus.
+    pub fn blur(&mut self) {
+        self.set_focus(NONE, false);
+    }
+
+    /// The focused node, if any.
+    pub fn focused(&self) -> Option<NodeId> {
+        (self.focused != NONE).then(|| self.id(self.focused))
+    }
+
+    /// The focused node, if it is a text input.
+    pub fn focused_input(&self) -> Option<NodeId> {
+        let host = self.focused_host();
+        (host != NONE).then(|| self.id(host))
+    }
+
+    /// Moves the focus to the next focusable node in tree order, wrapping
+    /// around, and scrolls it into view.
+    pub fn focus_next(&mut self) {
+        self.step_focus(true);
+    }
+
+    /// Moves the focus to the previous focusable node in tree order, wrapping
+    /// around, and scrolls it into view.
+    pub fn focus_previous(&mut self) {
+        self.step_focus(false);
+    }
+
+    /// Gives `key` to the focused node, then to its ancestors, until a handler
+    /// returns true. When none does, Tab and Shift-Tab move the focus (Tab
+    /// stays in a multi-line input), Enter and Space click the focused node,
+    /// and Escape blurs. Returns whether anything reacted.
+    pub fn key(&mut self, key: &Key) -> bool {
+        // The walk holds ids, not slots: a handler may remove nodes, and a
+        // freed slot can be reused by a new node that must not get the key.
+        let mut at = self.focused();
+        while let Some(id) = at {
+            let Some(n) = self.resolve(id) else { break };
+            at = self.parent(id);
+            if self.call_handler(n, |h| &mut h.on_key, |ui, id, h| h(ui, id, key)) == Some(true) {
+                return true;
+            }
+        }
+        self.default_key(key)
+    }
+
+    fn default_key(&mut self, key: &Key) -> bool {
+        match key.name.as_str() {
+            "tab" if !key.shift && self.focused_multiline() => false,
+            "tab" => self.step_focus(!key.shift),
+            "enter" | "space" => self.focused != NONE && self.click(self.focused),
+            "escape" if self.focused != NONE => {
+                self.blur();
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Moves the focus one focusable node forward or back. Returns whether
+    /// there was one to go to.
+    fn step_focus(&mut self, forward: bool) -> bool {
+        let mut order = Vec::new();
+        self.collect_focusable(self.root, &mut order);
+        let len = order.len();
+        if len == 0 {
+            return false;
+        }
+        let next = match (order.iter().position(|&n| n == self.focused), forward) {
+            (Some(i), true) => order[(i + 1) % len],
+            (Some(i), false) => order[(i + len - 1) % len],
+            (None, true) => order[0],
+            (None, false) => order[len - 1],
+        };
+        self.set_focus(next, true);
+        self.scroll_into_view(next);
+        true
+    }
+
+    /// The focusable nodes under `n` in tree order, skipping hidden subtrees.
+    fn collect_focusable(&self, n: u32, out: &mut Vec<u32>) {
+        let node = &self.nodes[n as usize];
+        if node.style.display == taffy::Display::None {
+            return;
+        }
+        if node.focusable {
+            out.push(n);
+        }
+        for &c in &node.children {
+            self.collect_focusable(c, out);
+        }
+    }
+
+    /// A press on the node `hit` focuses the nearest focusable node above it,
+    /// or blurs when there is none. Returns whether the focus changed.
+    pub(crate) fn press_focus(&mut self, hit: u32) -> bool {
+        let before = (self.focused, self.focus_keyboard);
+        let target = self.nearest(hit, |n| n.focusable);
+        self.set_focus(target, false);
+        before != (self.focused, self.focus_keyboard)
+    }
+
+    /// Moves the focus to `target`, or removes it for NONE. `keyboard` says
+    /// the focus came from the keyboard, so the node shows its focus paint.
+    pub(crate) fn set_focus(&mut self, target: u32, keyboard: bool) {
+        let old = self.focused;
+        let old_shown = if self.focus_keyboard { old } else { NONE };
+        self.focused = target;
+        self.focus_keyboard = keyboard && target != NONE;
+        let shown = if self.focus_keyboard { target } else { NONE };
+        self.drag_input = NONE;
+        if old != target {
+            self.input_focus_moved(old, target);
+        }
+        if old_shown != shown {
+            self.move_flag(old_shown, shown, |n| &mut n.focused);
+        }
+    }
+
+    /// Scrolls each vertical scroll container around `n` until `n` is inside it.
+    fn scroll_into_view(&mut self, n: u32) {
+        let node = self.id(n);
+        let mut a = self.nodes[n as usize].parent;
+        while a != NONE {
+            let own = self.nodes[a as usize].own_layer;
+            if own != NONE && a != self.root && self.layers[own as usize].kind == LayerKind::Scroll {
+                let container = self.id(a);
+                if let (Some(b), Some(ab)) = (self.bounds(node), self.bounds(container)) {
+                    let border = self.nodes[a as usize].layout.border.top;
+                    let top = ab.y + border;
+                    let bottom = top + self.viewport_height(a);
+                    let delta = if b.y < top {
+                        b.y - top
+                    } else if b.y + b.h > bottom {
+                        b.y + b.h - bottom
+                    } else {
+                        0.
+                    };
+                    if delta != 0. {
+                        let scroll = self.layers[own as usize].scroll.y;
+                        self.scroll_to(container, scroll + delta);
+                    }
+                }
+            }
+            a = self.nodes[a as usize].parent;
+        }
+    }
+}

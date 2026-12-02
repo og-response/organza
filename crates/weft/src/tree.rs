@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use crate::color::Color;
-use crate::el::{El, Handler, Slot};
+use crate::el::{DragHandler, El, Handler, KeyHandler, Refine, Slot};
 use crate::geom::{Corners, Point, Size};
 use crate::icon::{Icon, IconId};
 use crate::image::{ImageFill, ImageSlot};
@@ -211,6 +211,8 @@ pub(crate) struct Layer {
 pub(crate) struct Handlers {
     pub on_click: Option<Handler>,
     pub on_scroll: Option<Handler>,
+    pub on_key: Option<KeyHandler>,
+    pub on_drag: Option<DragHandler>,
     pub cursor: Option<Cursor>,
 }
 
@@ -232,6 +234,11 @@ pub(crate) struct Node {
     /// The paint shown while the node is pressed, if it sets one.
     pub active: Option<Box<Paint>>,
     pub pressed: bool,
+    /// Whether the node can take the focus.
+    pub focusable: bool,
+    /// The paint shown while the node has the focus from the keyboard, if it sets one.
+    pub focus: Option<Box<Paint>>,
+    pub focused: bool,
     /// How long changes to the paint take, if the node has a transition.
     pub transition: Option<std::time::Duration>,
     /// The transition running now, if any.
@@ -262,10 +269,12 @@ impl Node {
         self.style.overflow.x != taffy::Overflow::Visible || self.style.overflow.y != taffy::Overflow::Visible
     }
 
+    /// The paint the node shows: pressed wins over focus, and focus over hover.
     pub fn paint(&self) -> &Paint {
-        match (&self.active, &self.hover) {
-            (Some(a), _) if self.pressed => a,
-            (_, Some(h)) if self.hovered => h,
+        match (&self.active, &self.focus, &self.hover) {
+            (Some(a), _, _) if self.pressed => a,
+            (_, Some(f), _) if self.focused => f,
+            (_, _, Some(h)) if self.hovered => h,
             _ => &self.paint,
         }
     }
@@ -324,10 +333,16 @@ pub struct Ui {
     pub(crate) icons: Vec<Icon>,
     /// Icon masks in the atlas, by icon index and device size.
     pub(crate) icon_masks: FxHashMap<(u32, u32, u32), [u16; 4]>,
-    /// The focused text input, or NONE.
+    /// The focused node, or NONE.
     pub(crate) focused: u32,
+    /// Whether the focus came from the keyboard, so the focused node shows its focus paint.
+    pub(crate) focus_keyboard: bool,
     /// The text input a primary press is selecting in, or NONE.
     pub(crate) drag_input: u32,
+    /// The node whose `on_drag` handler gets the drag of the primary press, or NONE.
+    pub(crate) node_drag: u32,
+    /// The pointer's last position during a node drag.
+    pub(crate) node_drag_at: Point,
     pub(crate) clipboard: Box<dyn Clipboard>,
     /// The time, place and count of the last press.
     pub(crate) last_press: Option<(std::time::Instant, Point, u32)>,
@@ -366,7 +381,10 @@ impl Ui {
             icons: Vec::new(),
             icon_masks: FxHashMap::default(),
             focused: NONE,
+            focus_keyboard: false,
             drag_input: NONE,
+            node_drag: NONE,
+            node_drag_at: Point::default(),
             clipboard: Box::new(MemoryClipboard::default()),
             last_press: None,
         };
@@ -511,7 +529,8 @@ impl Ui {
 
     /// Builds `el` under `parent` (NONE for the root) in `layer`.
     fn mount(&mut self, el: El, parent: u32, layer: u32, inherited: &Rc<TextStyle>) -> u32 {
-        let El { mut style, paint, hover, active, transition, text, text_style, children, layer: layer_kind, on_click, on_scroll, cursor, slot, painter, icon, input } = el;
+        let El { mut style, paint, hover, active, transition, text, text_style, children, layer: layer_kind, on_click, on_scroll, cursor, slot, painter, icon, input, focusable, focus, on_key, on_drag } = el;
+        let focusable = focusable || input.is_some();
         let (children, input) = match input {
             Some(spec) => {
                 let (field, state) = input_parts(spec, self.now);
@@ -530,8 +549,10 @@ impl Ui {
         });
         let hover = hover.map(|h| Box::new(h.apply(&paint)));
         let active = active.map(|a| Box::new(a.apply(&paint)));
+        let focus: Option<Box<Paint>> = focus.map(|f: Refine| Box::new(f.apply(&paint)));
         let layer_kind = layer_kind.or_else(|| moves(&paint, hover.as_deref(), active.as_deref()).then_some(LayerKind::Cached));
-        let handlers = (on_click.is_some() || on_scroll.is_some() || cursor.is_some()).then(|| Box::new(Handlers { on_click, on_scroll, cursor }));
+        let any_handler = on_click.is_some() || on_scroll.is_some() || on_key.is_some() || on_drag.is_some() || cursor.is_some();
+        let handlers = any_handler.then(|| Box::new(Handlers { on_click, on_scroll, on_key, on_drag, cursor }));
         let idx = self.alloc_node(Node {
             generation: 0,
             live: true,
@@ -543,6 +564,9 @@ impl Ui {
             hovered: false,
             active,
             pressed: false,
+            focusable,
+            focus,
+            focused: false,
             transition,
             anim: None,
             text,
@@ -688,9 +712,13 @@ impl Ui {
         }
         if self.focused == n {
             self.focused = NONE;
+            self.focus_keyboard = false;
         }
         if self.drag_input == n {
             self.drag_input = NONE;
+        }
+        if self.node_drag == n {
+            self.node_drag = NONE;
         }
         let node = &mut self.nodes[n as usize];
         node.live = false;
@@ -699,6 +727,7 @@ impl Ui {
         node.text = None;
         node.hover = None;
         node.active = None;
+        node.focus = None;
         node.anim = None;
         node.hoisted.clear();
         let own = node.own_layer;
@@ -762,7 +791,7 @@ impl Ui {
         let was_animating = node.anim.is_some();
         f(&mut node.paint);
         if node.paint != before {
-            for state in [&mut node.hover, &mut node.active].into_iter().flatten() {
+            for state in [&mut node.hover, &mut node.active, &mut node.focus].into_iter().flatten() {
                 state.opacity = node.paint.opacity;
             }
             let opacity_changed = node.paint.opacity != before.opacity || was_animating;
