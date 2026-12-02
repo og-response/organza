@@ -5,6 +5,8 @@
 mod clipboard;
 mod coretext;
 mod decode;
+mod main_queue;
+mod menu;
 pub mod keys;
 mod png;
 pub mod reference;
@@ -20,8 +22,9 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject, Sel};
 use objc2::{DefinedClass, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
-    NSApplication, NSApplicationActivationPolicy, NSBackingStoreType, NSCursor, NSEvent, NSEventModifierFlags, NSResponder,
-    NSTextInputClient, NSTrackingArea, NSTrackingAreaOptions, NSView, NSWindow, NSWindowDelegate, NSWindowStyleMask,
+    NSApplication, NSApplicationActivationPolicy, NSApplicationDelegate, NSBackingStoreType, NSCursor, NSEvent,
+    NSEventModifierFlags, NSMenuItem, NSResponder, NSTextInputClient, NSTrackingArea, NSTrackingAreaOptions, NSView, NSWindow,
+    NSWindowDelegate, NSWindowStyleMask,
 };
 use objc2_core_foundation::CGSize;
 use objc2_foundation::{
@@ -30,6 +33,7 @@ use objc2_foundation::{
 };
 use objc2_metal::MTLPixelFormat;
 use objc2_quartz_core::{CADisplayLink, CAFrameRateRange, CAMetalLayer};
+use main_queue::{Turn, Window};
 use weft::{Color, Cursor, EditCommand, El, Event, Point, Rect, Size, Ui, div};
 
 pub use clipboard::SystemClipboard;
@@ -111,6 +115,8 @@ pub trait App: 'static {
     /// [`Ui::wake_at`] to sleep until a timer is due.
     fn frame(&mut self, _ui: &mut Ui, _info: &FrameInfo) {}
     fn key(&mut self, _ui: &mut Ui, _key: &str) {}
+    /// Runs once before the process ends: on Quit, or when the window closes.
+    fn closing(&mut self, _ui: &mut Ui) {}
 }
 
 struct State {
@@ -128,6 +134,13 @@ pub struct ViewIvars {
     state: RefCell<Option<State>>,
     /// The cursor the window shows.
     cursor: Cell<Cursor>,
+    /// Set once the window has closed, so `App::closing` runs once.
+    closed: Cell<bool>,
+}
+
+thread_local! {
+    /// The window's view, once `run` has made it. Only the main thread has one.
+    static WINDOW: RefCell<Option<Retained<WeftView>>> = const { RefCell::new(None) };
 }
 
 define_class!(
@@ -229,6 +242,32 @@ define_class!(
             }
         }
 
+        #[unsafe(method(cut:))]
+        fn cut(&self, _sender: Option<&AnyObject>) {
+            self.edit(EditCommand::Cut);
+        }
+
+        #[unsafe(method(copy:))]
+        fn copy(&self, _sender: Option<&AnyObject>) {
+            self.edit(EditCommand::Copy);
+        }
+
+        #[unsafe(method(paste:))]
+        fn paste(&self, _sender: Option<&AnyObject>) {
+            self.edit(EditCommand::Paste);
+        }
+
+        #[unsafe(method(selectAll:))]
+        fn select_all(&self, _sender: Option<&AnyObject>) {
+            self.edit(EditCommand::SelectAll);
+        }
+
+        /// The Edit items are enabled only while a text input has focus.
+        #[unsafe(method(validateMenuItem:))]
+        fn validate_menu_item(&self, _item: &NSMenuItem) -> bool {
+            self.is_editing()
+        }
+
 
         #[unsafe(method(setFrameSize:))]
         fn set_frame_size(&self, size: NSSize) {
@@ -327,10 +366,70 @@ define_class!(
     unsafe impl NSWindowDelegate for WeftView {
         #[unsafe(method(windowWillClose:))]
         fn window_will_close(&self, _notification: &NSNotification) {
+            self.run_closing();
             std::process::exit(0);
         }
     }
+
+    unsafe impl NSApplicationDelegate for WeftView {
+        /// Quit ends the app through here, so `App::closing` runs on Quit too.
+        #[unsafe(method(applicationWillTerminate:))]
+        fn application_will_terminate(&self, _notification: &NSNotification) {
+            self.run_closing();
+        }
+    }
 );
+
+/// Unpauses the display link when the Ui wants a frame.
+fn wake_link(st: &State) {
+    if st.ui.wants_frame()
+        && let Some(link) = &st.link
+    {
+        link.setPaused(false);
+    }
+}
+
+/// Runs `f` on the main thread with the window's Ui, and wakes the window so
+/// the change is drawn. Callable from any thread. Calls from one thread run in
+/// order. A call made before the window exists runs once it does, and a call
+/// made after the window closed is dropped.
+pub fn on_main(f: impl FnOnce(&mut Ui) + Send + 'static) {
+    main_queue::push(Box::new(f));
+}
+
+/// Runs the queued [`on_main`] jobs in order, on the main thread.
+fn drain_main_queue() {
+    let view = WINDOW.with(|w| w.borrow().clone());
+    let window = match &view {
+        None => Window::Pending,
+        Some(view) if view.ivars().closed.get() => Window::Closed,
+        Some(_) => Window::Open,
+    };
+    // Only the jobs queued before this drain run now. A job queued by a job
+    // waits for the next drain, so a job that queues jobs cannot hold the loop.
+    let mut budget = main_queue::len();
+    while budget > 0 {
+        budget -= 1;
+        let Some(job) = main_queue::pop() else { return };
+        let busy = view.as_ref().is_some_and(|view| view.ivars().state.try_borrow_mut().is_err());
+        match (main_queue::turn(window, busy), &view) {
+            (Turn::Run, Some(view)) => view.act(job),
+            (Turn::PostAgain, _) => {
+                main_queue::put_back(job);
+                main_queue::schedule();
+                return;
+            }
+            (Turn::Wait, _) => {
+                main_queue::put_back(job);
+                return;
+            }
+            _ => {
+                main_queue::clear();
+                return;
+            }
+        }
+    }
+}
 
 /// Shows the system cursor of a weft cursor.
 fn show_cursor(cursor: Cursor) {
@@ -356,10 +455,24 @@ impl WeftView {
         let Ok(mut guard) = self.ivars().state.try_borrow_mut() else { return };
         let Some(st) = guard.as_mut() else { return };
         f(st);
-        if st.ui.wants_frame()
-            && let Some(link) = &st.link {
-                link.setPaused(false);
-            }
+        wake_link(st);
+    }
+
+    /// Runs `App::closing` once. Later calls to [`on_main`] are dropped. The
+    /// flag is set only when `closing` ran, so a call skipped because the
+    /// state was borrowed can still run.
+    fn run_closing(&self) {
+        if self.ivars().closed.get() {
+            return;
+        }
+        let mut ran = false;
+        self.with_state(|st| {
+            st.app.closing(&mut st.ui);
+            ran = true;
+        });
+        if ran {
+            self.ivars().closed.set(true);
+        }
     }
 
     fn dispatch(&self, event: Event) {
@@ -583,6 +696,9 @@ pub fn run(options: WindowOptions, build: impl FnOnce(&mut Ui) -> Box<dyn App>) 
     // Without activation the app stays out of the Dock and the menu bar.
     let policy = if options.activate { NSApplicationActivationPolicy::Regular } else { NSApplicationActivationPolicy::Accessory };
     app.setActivationPolicy(policy);
+    if options.activate {
+        menu::install(mtm, &app, &options.title);
+    }
     let rect = NSRect::new(NSPoint::new(0., 0.), NSSize::new(options.width, options.height));
     let window = unsafe {
         NSWindow::initWithContentRect_styleMask_backing_defer(
@@ -614,6 +730,7 @@ pub fn run(options: WindowOptions, build: impl FnOnce(&mut Ui) -> Box<dyn App>) 
     };
     view.addTrackingArea(&area);
     window.setDelegate(Some(ProtocolObject::from_ref(&*view)));
+    app.setDelegate(Some(ProtocolObject::from_ref(&*view)));
     window.center();
     let scale = window.backingScaleFactor();
 
@@ -645,6 +762,7 @@ pub fn run(options: WindowOptions, build: impl FnOnce(&mut Ui) -> Box<dyn App>) 
     if let Some(st) = view.ivars().state.borrow_mut().as_mut() {
         st.link = Some(link);
     }
+    WINDOW.with(|w| *w.borrow_mut() = Some(view.clone()));
 
     if options.activate {
         window.makeKeyAndOrderFront(None);
