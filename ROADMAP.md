@@ -44,9 +44,12 @@ acceptance check and a look at the running app. Speed claims are measured.
 - Ready-made widgets: button, primary button, text field, checkbox, switch,
   slider, select, dialog, tooltip, scroll area (its thumb is the scrollbar)
 - README, licence, a guide (`docs/GUIDE.md`) and a to-do example
-- `weft-desktop`, step 1: a wgpu renderer that draws every shader kind except
-  glyphs (which draw nothing yet) and matches Metal within 4 of 255 on macOS.
-  Headless: no text, no window. Windows and Linux are compiled, not yet run on a GPU.
+- `weft-desktop`, step 1: a wgpu renderer that draws every shader kind and
+  matches Metal within 4 of 255 on macOS.
+- `weft-desktop`, step 2: text. `Text` shapes with cosmic-text (system fonts, or
+  only the given font files), draws glyphs and colour emoji into the atlases, and
+  `Headless` draws pages with text. No window yet. Windows and Linux are compiled,
+  not yet run on a GPU.
 - Accessibility on macOS: VoiceOver reads the page and presses, adjusts and
   edits its controls; the core's access tree and `Ui::access_at`. Tested
   headless, not yet by hand with VoiceOver
@@ -67,4 +70,4 @@ acceptance check and a look at the running app. Speed claims are measured.
 5. Layer opacity as a draw parameter, like transforms: fading a large
    subtree costs one number, not a re-encode.
 6. Gallery v2 with every feature.
-7. Windows and Linux: text in `weft-desktop` (step 2), then a window (step 3).
+7. Windows and Linux: a window for `weft-desktop` (step 3).

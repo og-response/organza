@@ -82,8 +82,8 @@ dependencies. The full guide is in [docs/GUIDE.md](docs/GUIDE.md).
 ## What it does not have yet
 
 - More than one window.
-- Windows and Linux: `weft-desktop` draws a page headless with wgpu, but
-  draws no text yet and has no window.
+- Windows and Linux: `weft-desktop` draws a page headless with wgpu, with text,
+  but has no window yet.
 - Backdrop blur.
 - Gradient text.
 
@@ -123,7 +123,7 @@ weft-widgets = { git = "https://github.com/og-orca/weft" }
 | --- | --- |
 | `weft` | The platform-independent core: tree, styles, layout, text layout, layers, encoding, canvas, input, overlays and virtual lists. No `unsafe`. |
 | `weft-macos` | The macOS platform: AppKit window, CADisplayLink, Metal renderer, CoreText and the glyph atlas. Calls the system through FFI. |
-| `weft-desktop` | Windows and Linux (and macOS, for tests): a wgpu renderer and a headless app. Draws every shape, image, clip and transform; no text and no window yet. |
+| `weft-desktop` | Windows and Linux (and macOS, for tests): a wgpu renderer and a headless app. Draws every shape, image, clip and transform, and text with the system's fonts; no window yet. |
 | `weft-widgets` | Ready-made widgets drawn from a `Theme`. |
 | `weft-perf` | The benchmark showcase, not published. See [BENCHMARKS.md](BENCHMARKS.md). |
 

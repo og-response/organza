@@ -9,6 +9,7 @@ use weft::text::TextBackend;
 use weft::{App, El, FrameInfo, Key, Size, Ui, WindowOptions, div};
 
 use crate::renderer::Renderer;
+use crate::text::Text;
 
 /// Pixels across `points` at `scale`. Zero when the size gives none.
 fn pixels(points: f64, scale: f64) -> usize {
@@ -34,14 +35,25 @@ pub struct Headless {
 }
 
 impl Headless {
-    /// An app of the size in `options`, at `scale`. `text` shapes the text,
-    /// and `build` makes the app from the Ui, as a window's build does. A size
-    /// that gives no pixel is an `InvalidInput` error, and a machine without
-    /// a usable GPU is the error of [`Renderer::new`].
+    /// An app of the size in `options`, at `scale`, that shapes its text with
+    /// the system's fonts. `build` makes the app from the Ui, as a window's
+    /// build does. A size that gives no pixel is an `InvalidInput` error, and
+    /// a machine without a usable GPU is the error of [`Renderer::new`].
     pub fn new(
         options: &WindowOptions,
         scale: f64,
-        text: Box<dyn TextBackend>,
+        build: impl FnOnce(&mut Ui) -> Box<dyn App>,
+    ) -> io::Result<Headless> {
+        Headless::with_text(options, scale, |renderer| Box::new(Text::new(renderer)), build)
+    }
+
+    /// Like [`Headless::new`], but the text is shaped by the backend that
+    /// `text` makes from the renderer, such as one with only the fonts an
+    /// app ships.
+    pub fn with_text(
+        options: &WindowOptions,
+        scale: f64,
+        text: impl FnOnce(&Renderer) -> Box<dyn TextBackend>,
         build: impl FnOnce(&mut Ui) -> Box<dyn App>,
     ) -> io::Result<Headless> {
         let (width, height) = (pixels(options.width, scale), pixels(options.height, scale));
@@ -50,6 +62,7 @@ impl Headless {
         }
         let mut renderer = Renderer::new()?;
         renderer.set_clear(options.clear);
+        let text = text(&renderer);
         let root: El = div().size_full();
         let size = Size { w: options.width as f32, h: options.height as f32 };
         let mut ui = Ui::new(text, size, scale as f32, root);
@@ -96,17 +109,17 @@ mod tests {
 
     use super::*;
 
-    fn text() -> Box<dyn TextBackend> {
+    fn fake(_: &Renderer) -> Box<dyn TextBackend> {
         Box::new(FakeText::default())
     }
 
     #[test]
     fn a_size_with_no_pixels_is_an_invalid_input_error() {
         let options = WindowOptions { width: 0., ..Default::default() };
-        let Err(err) = Headless::new(&options, 2., text(), |_| Box::new(())) else { panic!("an error") };
+        let Err(err) = Headless::with_text(&options, 2., fake, |_| Box::new(())) else { panic!("an error") };
         assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
         let options = WindowOptions { height: f64::NAN, ..Default::default() };
-        let Err(err) = Headless::new(&options, 2., text(), |_| Box::new(())) else { panic!("an error") };
+        let Err(err) = Headless::with_text(&options, 2., fake, |_| Box::new(())) else { panic!("an error") };
         assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
     }
 
@@ -125,7 +138,7 @@ mod tests {
     fn frames_are_numbered_from_one_and_run_at_60_hz() {
         let seen = Rc::new(RefCell::new(Vec::new()));
         let sink = seen.clone();
-        let mut app = Headless::new(&WindowOptions::default(), 1., text(), move |_| Box::new(Clock { seen: sink })).unwrap();
+        let mut app = Headless::with_text(&WindowOptions::default(), 1., fake, move |_| Box::new(Clock { seen: sink })).unwrap();
         for _ in 0..3 {
             app.frame();
         }
@@ -146,7 +159,7 @@ mod tests {
 
     #[test]
     fn a_key_the_ui_does_not_use_goes_to_the_app() {
-        let mut app = Headless::new(&WindowOptions::default(), 1., text(), |_| Box::new(Taker)).unwrap();
+        let mut app = Headless::with_text(&WindowOptions::default(), 1., fake, |_| Box::new(Taker)).unwrap();
         assert!(app.key(&Key { name: "x".into(), ..Default::default() }));
         assert!(!app.key(&Key { name: "y".into(), ..Default::default() }));
     }

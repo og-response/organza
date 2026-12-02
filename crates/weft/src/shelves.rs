@@ -1,5 +1,17 @@
 //! Shelf packing: rectangles in a square, one shelf at a time.
 
+/// What an atlas does with a rectangle.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Room {
+    /// The top-left corner of the rectangle.
+    At(usize, usize),
+    /// Larger than the largest atlas, so it never fits.
+    Never,
+    /// No room at the largest size. The atlas starts over at its next
+    /// start over.
+    Full,
+}
+
 struct Shelf {
     y: usize,
     h: usize,

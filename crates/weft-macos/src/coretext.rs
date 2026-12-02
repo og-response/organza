@@ -11,7 +11,9 @@ use objc2_core_text::{CTFont, CTFontDescriptor, CTFontOrientation, CTFontSymboli
 use rustc_hash::FxHashMap;
 use weft::text::{AtlasGlyph, FontId, FontMetrics, FontSpec, GlyphKey, ShapedGlyph, ShapedRun, SUBPIXEL_VARIANTS, TextBackend};
 
-use crate::atlas::{Room, SharedAtlas};
+use weft::Room;
+
+use crate::atlas::SharedAtlas;
 use crate::bitmap::{Format, with_context};
 use crate::renderer::Renderer;
 

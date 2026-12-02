@@ -7,7 +7,7 @@ use std::rc::Rc;
 use objc2::rc::Retained;
 use objc2_metal::{MTLDevice, MTLOrigin, MTLPixelFormat, MTLRegion, MTLSize, MTLTexture, MTLTextureDescriptor, MTLTextureUsage};
 
-use weft::Shelves;
+use weft::{Room, Shelves};
 
 use crate::renderer::{Device, Texture};
 
@@ -59,18 +59,6 @@ pub struct Atlas {
 
 /// An atlas shared by the renderer, which reads it, and the text system, which writes it.
 pub type SharedAtlas = Rc<RefCell<Atlas>>;
-
-/// What an atlas does with a rectangle.
-#[derive(Debug, PartialEq)]
-pub enum Room {
-    /// The top-left corner of the rectangle.
-    At(usize, usize),
-    /// Larger than the largest atlas, so it never fits.
-    Never,
-    /// No room at the largest size. The atlas starts over at its next
-    /// `start_over_if_full`.
-    Full,
-}
 
 impl Atlas {
     /// An atlas with no texture yet. `make` or the first rectangle makes it.

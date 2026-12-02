@@ -9,6 +9,8 @@ use std::sync::{Arc, Mutex};
 use weft::scene::Instance;
 use weft::{Color, ImageId, Ui};
 
+use crate::atlas::{Atlas, Kind, SharedAtlas};
+
 /// The bytes one item's uniforms take, and the stride they are placed at:
 /// a dynamic offset must be a multiple of the adapter's alignment, and 256
 /// is a multiple of every alignment an adapter reports.
@@ -31,9 +33,11 @@ struct GpuLayer {
     version: u64,
 }
 
-/// The bind group of one image. Its texture lives as long as the group does.
+/// The bind group of one image, and the view of its picture. The view keeps
+/// the texture alive for as long as the group uses it.
 struct GpuImage {
     group: wgpu::BindGroup,
+    picture: wgpu::TextureView,
 }
 
 /// Draws a [`Ui`] with wgpu. One `Renderer` draws one `Ui` for its whole
@@ -45,10 +49,17 @@ pub struct Renderer {
     uniform_layout: wgpu::BindGroupLayout,
     texture_layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
-    /// Stands in for the glyph atlases until step 2: one texel, clear, so
-    /// glyph instances draw nothing.
+    /// The glyph atlases, shared with the text system that writes them.
+    mask_atlas: SharedAtlas,
+    colour_atlas: SharedAtlas,
+    /// The views the groups read: the atlases' once they are made, else a
+    /// one-texel placeholder that is clear, so glyph instances draw nothing.
     mask: wgpu::TextureView,
     colour: wgpu::TextureView,
+    empty_mask: wgpu::TextureView,
+    empty_colour: wgpu::TextureView,
+    /// The atlases' generations when the groups were last made.
+    generations: (u64, u64),
     /// The texture group for items with no image.
     blank: wgpu::BindGroup,
     images: HashMap<ImageId, GpuImage>,
@@ -179,9 +190,11 @@ impl Renderer {
             min_filter: wgpu::FilterMode::Linear,
             ..Default::default()
         });
-        let mask = placeholder(&device, wgpu::TextureFormat::R8Unorm);
-        let colour = placeholder(&device, wgpu::TextureFormat::Rgba8Unorm);
-        let blank = texture_group(&device, &texture_layout, &sampler, &mask, &colour, &mask);
+        let empty_mask = placeholder(&device, wgpu::TextureFormat::R8Unorm);
+        let empty_colour = placeholder(&device, wgpu::TextureFormat::Rgba8Unorm);
+        let blank = texture_group(&device, &texture_layout, &sampler, &empty_mask, &empty_colour, &empty_mask);
+        let mask_atlas = Atlas::shared(&device, &queue, Kind::Mask);
+        let colour_atlas = Atlas::shared(&device, &queue, Kind::Colour);
         Ok(Renderer {
             device,
             queue,
@@ -189,8 +202,13 @@ impl Renderer {
             uniform_layout,
             texture_layout,
             sampler,
-            mask,
-            colour,
+            mask_atlas,
+            colour_atlas,
+            mask: empty_mask.clone(),
+            colour: empty_colour.clone(),
+            empty_mask,
+            empty_colour,
+            generations: (0, 0),
             blank,
             images: HashMap::new(),
             layers: Vec::new(),
@@ -202,6 +220,34 @@ impl Renderer {
             #[cfg(test)]
             image_uploads: 0,
         })
+    }
+
+    /// The device and queue the atlases are made and written with.
+    #[cfg(test)]
+    pub(crate) fn gpu(&self) -> (&wgpu::Device, &wgpu::Queue) {
+        (&self.device, &self.queue)
+    }
+
+    /// The two glyph atlases, for the text system to write into.
+    pub(crate) fn atlases(&self) -> (SharedAtlas, SharedAtlas) {
+        (self.mask_atlas.clone(), self.colour_atlas.clone())
+    }
+
+    /// Makes the groups read the atlases' textures again when one of them has
+    /// changed: a new texture, a grown one or one that started over. The
+    /// blank group and every image group are made again.
+    fn sync_atlases(&mut self) {
+        let generations = (self.mask_atlas.borrow().generation(), self.colour_atlas.borrow().generation());
+        if generations == self.generations {
+            return;
+        }
+        self.generations = generations;
+        self.mask = self.mask_atlas.borrow().view().cloned().unwrap_or_else(|| self.empty_mask.clone());
+        self.colour = self.colour_atlas.borrow().view().cloned().unwrap_or_else(|| self.empty_colour.clone());
+        self.blank = texture_group(&self.device, &self.texture_layout, &self.sampler, &self.mask, &self.colour, &self.empty_mask);
+        for image in self.images.values_mut() {
+            image.group = texture_group(&self.device, &self.texture_layout, &self.sampler, &self.mask, &self.colour, &image.picture);
+        }
     }
 
     /// Sets the colour that each frame is cleared to before it is drawn.
@@ -278,7 +324,7 @@ impl Renderer {
         );
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
         let group = texture_group(&self.device, &self.texture_layout, &self.sampler, &self.mask, &self.colour, &view);
-        self.images.insert(id, GpuImage { group });
+        self.images.insert(id, GpuImage { group, picture: view });
         #[cfg(test)]
         {
             self.image_uploads += 1;
@@ -359,6 +405,7 @@ impl Renderer {
     /// Records the draw calls of the plan into `encoder`, clearing `target`
     /// first. Uploads what the plan needs before any pass borrows the buffers.
     fn record(&mut self, ui: &Ui, target: &wgpu::TextureView, encoder: &mut wgpu::CommandEncoder, size: (usize, usize)) {
+        self.sync_atlases();
         let plan = ui.plan();
         for item in plan {
             self.upload(ui, item.layer);
@@ -368,7 +415,8 @@ impl Renderer {
         }
         let scale = ui.scale();
         let (tw, th) = size;
-        let uniform_group = self.uniform_group(&uniform_bytes(plan, scale, size));
+        let atlas_sizes = (self.mask_atlas.borrow().size(), self.colour_atlas.borrow().size());
+        let uniform_group = self.uniform_group(&uniform_bytes(plan, scale, size, atlas_sizes));
 
         let pass_descriptor = wgpu::RenderPassDescriptor {
             label: Some("weft"),
@@ -504,12 +552,13 @@ fn instance_bytes(instances: &[Instance]) -> Vec<u8> {
 }
 
 /// The uniforms of each plan item, each at its dynamic offset. Per item:
-/// `a` is the target size and the layer offset, `b` the scale, the atlas
-/// sizes (1 until the atlases come) and the zoom, `c` the colour atlas size.
-fn uniform_bytes(plan: &[weft::scene::DrawItem], scale: f32, (tw, th): (usize, usize)) -> Vec<u8> {
+/// `a` is the target size and the layer offset, `b` the scale, the mask
+/// atlas size and the zoom, `c` the colour atlas size. Both atlases are square.
+fn uniform_bytes(plan: &[weft::scene::DrawItem], scale: f32, (tw, th): (usize, usize), (mask, colour): (usize, usize)) -> Vec<u8> {
     let mut bytes = vec![0u8; plan.len() * UNIFORM_STRIDE];
     for (index, item) in plan.iter().enumerate() {
-        let values = [tw as f32, th as f32, item.offset.x, item.offset.y, scale, 1., 1., item.zoom, 1., 1., 0., 0.];
+        let (mask, colour) = (mask as f32, colour as f32);
+        let values = [tw as f32, th as f32, item.offset.x, item.offset.y, scale, mask, mask, item.zoom, colour, colour, 0., 0.];
         let at = index * UNIFORM_STRIDE;
         for (k, v) in values.iter().enumerate() {
             bytes[at + 4 * k..at + 4 * k + 4].copy_from_slice(&v.to_ne_bytes());
