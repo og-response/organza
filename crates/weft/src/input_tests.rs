@@ -1502,3 +1502,18 @@ fn focus_visible_does_nothing_for_a_node_that_cannot_take_the_focus() {
     ui.focus_visible(plain.get().unwrap());
     assert_eq!(ui.focused(), None);
 }
+
+#[test]
+fn the_caret_is_reported_where_a_base_transform_draws_it() {
+    let (plain, id) = input(text_input("abc").w(100.));
+    let (mut scaled, sid) = input(text_input("abc").w(100.).scale(2.));
+    let mut plain = plain;
+    plain.focus(id);
+    scaled.focus(sid);
+    plain.prepare();
+    scaled.prepare();
+    let (caret, centre) = (plain.caret_rect(id).unwrap(), plain.bounds(id).unwrap().center());
+    let drawn = scaled.caret_rect(sid).unwrap();
+    let expected = Rect::new(centre.x + (caret.x - centre.x) * 2., centre.y + (caret.y - centre.y) * 2., caret.w * 2., caret.h * 2.);
+    assert!((drawn.x - expected.x).abs() < 1e-3 && (drawn.y - expected.y).abs() < 1e-3 && (drawn.h - expected.h).abs() < 1e-3, "{drawn:?} vs {expected:?}");
+}

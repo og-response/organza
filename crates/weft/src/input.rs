@@ -114,14 +114,7 @@ impl Ui {
         let mut child_clip = mapped_clip;
         let mut scroll = Point::default();
         if node.clips() && n != self.root {
-            let b = node.layout.border;
-            let padding_box = Rect::new(
-                origin.x + b.left,
-                origin.y + b.top,
-                size.width - b.left - b.right,
-                size.height - b.top - b.bottom,
-            );
-            child_clip = child_clip.intersect(&padding_box);
+            child_clip = child_clip.intersect(&node.padding_box(origin));
             if !child_clip.contains(q) {
                 return inside.then_some(n);
             }
@@ -504,9 +497,38 @@ impl Ui {
         self.scroll_moved.clear();
     }
 
+    /// Where the node's layout box is drawn in the window: [`Ui::bounds`] with
+    /// the base transforms of the node and of its ancestors applied. Hover,
+    /// pressed and focus transforms are not applied. None for a stale id, or
+    /// when a base scale is not finite, since nothing is drawn then.
+    pub fn drawn_bounds(&self, id: NodeId) -> Option<Rect> {
+        let n = self.resolve(id)?;
+        self.map_drawn(n, self.bounds(id)?)
+    }
+
+    /// Maps the box `r`, given in the layout frame of node `n`, through the
+    /// base transforms of `n` and of its ancestors, from `n` upwards. Each
+    /// centre is the untransformed centre of its node's box.
+    pub(crate) fn map_drawn(&self, n: u32, r: Rect) -> Option<Rect> {
+        let mut r = r;
+        let mut cur = n;
+        while cur != NONE {
+            let transform = self.nodes[cur as usize].paint.transform;
+            if !transform.is_identity() {
+                if !transform.scale.is_finite() {
+                    return None;
+                }
+                let centre = self.bounds(self.id(cur))?.center();
+                r = r.mapped(|p| transform.apply(centre, p));
+            }
+            cur = self.nodes[cur as usize].parent;
+        }
+        Some(r)
+    }
+
     /// Where the node's layout box is in the window, after scrolling. Transforms
     /// from [`crate::El::scale`] and [`crate::El::translate`] are not applied: see
-    /// [`Ui::hit_test`] for where a node is hit.
+    /// [`Ui::drawn_bounds`] for where a node is drawn.
     pub fn bounds(&self, id: NodeId) -> Option<Rect> {
         let n = self.resolve(id)?;
         let size = self.nodes[n as usize].layout.size;
