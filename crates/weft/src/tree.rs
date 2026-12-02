@@ -324,6 +324,8 @@ pub struct Ui {
     pub(crate) icons: Vec<Icon>,
     /// Icon masks in the atlas, by icon index and device size.
     pub(crate) icon_masks: FxHashMap<(u32, u32, u32), [u16; 4]>,
+    /// The text atlas generation the instances were last encoded in.
+    pub(crate) atlas_gen: u64,
     /// The focused text input, or NONE.
     pub(crate) focused: u32,
     /// The text input a primary press is selecting in, or NONE.
@@ -365,6 +367,7 @@ impl Ui {
             free_images: Vec::new(),
             icons: Vec::new(),
             icon_masks: FxHashMap::default(),
+            atlas_gen: 0,
             focused: NONE,
             drag_input: NONE,
             clipboard: Box::new(MemoryClipboard::default()),

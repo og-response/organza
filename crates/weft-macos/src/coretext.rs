@@ -11,9 +11,9 @@ use objc2_core_text::{CTFont, CTFontOrientation, CTFontSymbolicTraits, CTLine, C
 use rustc_hash::FxHashMap;
 use weft::text::{AtlasGlyph, FontId, FontMetrics, FontSpec, GlyphKey, ShapedGlyph, ShapedRun, SUBPIXEL_VARIANTS, TextBackend};
 
-use crate::atlas::{COLOR_ATLAS_SIZE, ColorAtlas, Shelves};
+use crate::atlas::{Room, SharedAtlas};
 use crate::bitmap::{Format, with_context};
-use crate::renderer::{ATLAS_SIZE, Renderer, Texture};
+use crate::renderer::Renderer;
 
 enum Face {
     System { weight: CGFloat, tabular: bool },
@@ -28,13 +28,16 @@ pub struct CoreText {
     by_name: FxHashMap<String, FontId>,
     sized: FxHashMap<(FontId, u32), CFRetained<CTFont>>,
     glyphs: FxHashMap<GlyphKey, Option<AtlasGlyph>>,
-    atlas: Retained<Texture>,
-    shelves: Shelves,
-    colour: ColorAtlas,
-    colour_shelves: Shelves,
+    mask: SharedAtlas,
+    colour: SharedAtlas,
     bitmap: Vec<u8>,
     pub rasterized: usize,
+    /// Counts the starts over of either atlas.
+    generation: u64,
 }
+
+/// The atlas has no room for the glyph now. It is not remembered, so a later frame tries again.
+struct NoRoom;
 
 fn ns_weight(weight: u16) -> CGFloat {
     match weight {
@@ -58,12 +61,11 @@ impl CoreText {
             by_name: FxHashMap::default(),
             sized: FxHashMap::default(),
             glyphs: FxHashMap::default(),
-            atlas: renderer.atlas.clone(),
-            shelves: Shelves::new(ATLAS_SIZE),
+            mask: renderer.atlas.clone(),
             colour: renderer.colour.clone(),
-            colour_shelves: Shelves::new(COLOR_ATLAS_SIZE),
             bitmap: Vec::new(),
             rasterized: 0,
+            generation: 0,
         }
     }
 
@@ -101,40 +103,53 @@ impl CoreText {
         id
     }
 
-    fn rasterize(&mut self, key: GlyphKey, colour: bool) -> Option<AtlasGlyph> {
+    /// Draws the glyph into its atlas. `Ok(None)` when it has no pixels or
+    /// never fits, `Err` when the atlas is full for now.
+    fn rasterize(&mut self, key: GlyphKey, colour: bool) -> Result<Option<AtlasGlyph>, NoRoom> {
         let font = self.ctfont(key.font, f32::from_bits(key.size_bits));
         let scale = f32::from_bits(key.scale_bits) as CGFloat;
-        let frame = Frame::new(scaled(glyph_bounds(&font, key.glyph), scale), key.subpixel)?;
+        let Some(frame) = Frame::new(scaled(glyph_bounds(&font, key.glyph), scale), key.subpixel) else {
+            return Ok(None);
+        };
         let format = if colour { Format::Rgba } else { Format::Alpha };
-        let (x, y) = if colour {
-            self.colour_shelves.allocate(frame.width, frame.height)?
-        } else {
-            self.shelves.allocate(frame.width, frame.height)?
+        let atlas = if colour { &self.colour } else { &self.mask };
+        let (x, y) = match atlas.borrow_mut().allocate(frame.width, frame.height) {
+            Room::At(x, y) => (x, y),
+            Room::Never => return Ok(None),
+            Room::Full => return Err(NoRoom),
         };
         self.bitmap.clear();
         self.bitmap.resize(frame.width * frame.height * format.bytes_per_pixel(), 0);
-        draw(&mut self.bitmap, &frame, format, &font, key.glyph, scale)?;
-        let atlas = if colour { self.colour.make()? } else { &self.atlas };
-        Renderer::write_atlas(atlas, x, y, frame.width, frame.height, &self.bitmap);
+        if draw(&mut self.bitmap, &frame, format, &font, key.glyph, scale).is_none() {
+            return Ok(None);
+        }
+        atlas.borrow().write(x, y, frame.width, frame.height, &self.bitmap);
         self.rasterized += 1;
-        Some(AtlasGlyph {
+        Ok(Some(AtlasGlyph {
             atlas: [x as u16, y as u16, frame.width as u16, frame.height as u16],
             left: frame.left as i16,
             top: frame.top as i16,
             colored: colour,
-        })
+        }))
     }
 
     /// A colour glyph is drawn at sub-pixel phase 0 and sits on whole pixels,
     /// so all its phases share one raster.
-    fn colour_glyph(&mut self, key: GlyphKey) -> Option<AtlasGlyph> {
+    fn colour_glyph(&mut self, key: GlyphKey) -> Result<Option<AtlasGlyph>, NoRoom> {
         let whole = GlyphKey { subpixel: 0, ..key };
         if let Some(g) = self.glyphs.get(&whole) {
-            return *g;
+            return Ok(*g);
         }
-        let g = self.rasterize(whole, true);
+        let g = self.rasterize(whole, true)?;
         self.glyphs.insert(whole, g);
-        g
+        Ok(g)
+    }
+
+    /// Forgets the glyphs placed in the atlas that started over. Blank glyphs
+    /// have no place in an atlas, so they stay.
+    fn forget(&mut self, colour: bool) {
+        self.generation += 1;
+        self.glyphs.retain(|_, g| g.is_none_or(|g| g.colored != colour));
     }
 }
 
@@ -302,15 +317,27 @@ impl TextBackend for CoreText {
             return *g;
         }
         let font = self.ctfont(key.font, f32::from_bits(key.size_bits));
-        let g = if is_colour(&font) { self.colour_glyph(key) } else { self.rasterize(key, false) };
+        let drawn = if is_colour(&font) { self.colour_glyph(key) } else { self.rasterize(key, false) };
+        let g = drawn.ok()?;
         self.glyphs.insert(key, g);
         g
     }
 
     fn mask(&mut self, width: usize, height: usize, coverage: &[u8]) -> Option<[u16; 4]> {
-        let (x, y) = self.shelves.allocate(width, height)?;
-        Renderer::write_atlas(&self.atlas, x, y, width, height, coverage);
+        let mut atlas = self.mask.borrow_mut();
+        let Room::At(x, y) = atlas.allocate(width, height) else { return None };
+        atlas.write(x, y, width, height, coverage);
         Some([x as u16, y as u16, width as u16, height as u16])
+    }
+
+    fn atlas_generation(&mut self) -> u64 {
+        if self.mask.borrow_mut().start_over_if_full() {
+            self.forget(false);
+        }
+        if self.colour.borrow_mut().start_over_if_full() {
+            self.forget(true);
+        }
+        self.generation
     }
 }
 
@@ -325,6 +352,7 @@ mod tests {
     use std::ptr::NonNull;
 
     use objc2_metal::{MTLOrigin, MTLRegion, MTLSize, MTLTexture};
+    use crate::renderer::Texture;
     use weft::text::wrap_lines;
 
     use super::*;
@@ -401,12 +429,9 @@ mod tests {
         let mut t = CoreText::new(&renderer);
         let key = keys(&mut t, text, SIZE, scale)[0].0;
         let at = t.glyph(key).expect("the glyph has pixels");
-        let (texture, bytes_per_pixel) = if at.colored {
-            (renderer.colour.get().expect("the colour atlas"), 4)
-        } else {
-            (&renderer.atlas, 1)
-        };
-        let in_atlas = read(texture, at.atlas, bytes_per_pixel);
+        let (atlas, bytes_per_pixel) = if at.colored { (&renderer.colour, 4) } else { (&renderer.atlas, 1) };
+        let texture = atlas.borrow().texture().cloned().expect("the atlas texture");
+        let in_atlas = read(&texture, at.atlas, bytes_per_pixel);
         assert!(in_atlas.iter().any(|&b| b != 0), "{text:?} has ink");
         assert!(in_atlas == drawn(&mut t, key, at, scale), "{text:?} at scale {scale} differs from CoreText's drawing");
     }
@@ -434,8 +459,8 @@ mod tests {
         let emoji = first_key(&mut t, "\u{1F600}");
         let glyph = t.glyph(emoji).expect("an emoji has pixels");
         assert!(glyph.colored);
-        let texture = renderer.colour.get().expect("the colour atlas exists");
-        let pixels = read(texture, glyph.atlas, 4);
+        let texture = renderer.colour.borrow().texture().cloned().expect("the colour atlas exists");
+        let pixels = read(&texture, glyph.atlas, 4);
         // A pixel is coloured when its opaque channels differ by more than a grey would.
         let coloured = pixels.as_chunks::<4>().0.iter().filter(|&&[r, g, b, a]| a >= 200 && r.max(g).max(b) - r.min(g).min(b) > 60).count();
         assert!(coloured > 50, "only {coloured} coloured pixels");
@@ -448,7 +473,7 @@ mod tests {
         let letter = first_key(&mut t, "a");
         let glyph = t.glyph(letter).expect("a letter has pixels");
         assert!(!glyph.colored);
-        assert!(renderer.colour.get().is_none());
+        assert!(renderer.colour.borrow().texture().is_none());
     }
 
     #[test]
@@ -476,10 +501,10 @@ mod tests {
         let mut t = CoreText::new(&renderer);
         let letter = first_key(&mut t, "a");
         t.glyph(letter);
-        assert!(renderer.colour.get().is_none());
+        assert!(renderer.colour.borrow().texture().is_none());
         let emoji = first_key(&mut t, "\u{1F600}");
         t.glyph(emoji);
-        assert!(renderer.colour.get().is_some());
+        assert!(renderer.colour.borrow().texture().is_some());
     }
 
     #[test]

@@ -17,19 +17,41 @@ use objc2_quartz_core::{CAMetalDrawable, CAMetalLayer};
 use rustc_hash::FxHashMap;
 use weft::{ImageId, Instance, Ui};
 
-use crate::atlas::{self, ColorAtlas};
+use crate::atlas::{Atlas, Kind, SharedAtlas};
 
 pub const FRAMES_IN_FLIGHT: usize = 3;
-pub const ATLAS_SIZE: usize = 2048;
 
 pub type Device = ProtocolObject<dyn MTLDevice>;
 type Buffer = ProtocolObject<dyn MTLBuffer>;
 pub type Texture = ProtocolObject<dyn MTLTexture>;
 
-struct GpuLayer {
+/// One buffer of a layer's instances, and the frame that last drew from it.
+struct GpuBuffer {
     buffer: Retained<Buffer>,
     capacity: usize,
+    /// The layer version the instances in it have.
     version: u64,
+    /// `None` before the first upload.
+    last_frame: Option<usize>,
+}
+
+/// The buffers of one layer. A layer that does not change keeps one.
+#[derive(Default)]
+struct GpuLayer {
+    buffers: Vec<GpuBuffer>,
+}
+
+/// Whether a frame in flight may still read a buffer last drawn in frame
+/// `last`, while frame `frame` is encoded. The semaphore lets at most
+/// `FRAMES_IN_FLIGHT` frames run at once, so an older frame has finished.
+fn in_flight(last: Option<usize>, frame: usize) -> bool {
+    last.is_some_and(|last| last + FRAMES_IN_FLIGHT > frame)
+}
+
+/// Whether a buffer drawn in frame `last` is still worth keeping as a spare
+/// for a layer that changes often.
+fn recent(last: Option<usize>, frame: usize) -> bool {
+    last.is_some_and(|last| last + 2 * FRAMES_IN_FLIGHT > frame)
 }
 
 pub struct Renderer {
@@ -37,13 +59,14 @@ pub struct Renderer {
     queue: Retained<ProtocolObject<dyn MTLCommandQueue>>,
     pipeline: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
     /// Mask glyphs, icons: one byte a pixel.
-    pub atlas: Retained<Texture>,
+    pub atlas: SharedAtlas,
     /// Emoji, drawn in their own colours. Made by the first emoji.
-    pub colour: ColorAtlas,
+    pub colour: SharedAtlas,
     /// One texture per image in use. Images never change, so each is written once.
     images: FxHashMap<ImageId, Retained<Texture>>,
-    layers: Vec<[Option<GpuLayer>; FRAMES_IN_FLIGHT]>,
+    layers: Vec<GpuLayer>,
     semaphore: dispatch2::DispatchRetained<DispatchSemaphore>,
+    /// The number of frames encoded so far.
     frame: usize,
     pub clear: [f64; 4],
     pub uploaded_bytes: usize,
@@ -54,6 +77,7 @@ pub struct Renderer {
 struct Uniforms {
     a: [f32; 4],
     b: [f32; 4],
+    c: [f32; 4],
 }
 
 impl Renderer {
@@ -75,8 +99,9 @@ impl Renderer {
         attachment.setDestinationRGBBlendFactor(MTLBlendFactor::OneMinusSourceAlpha);
         attachment.setDestinationAlphaBlendFactor(MTLBlendFactor::OneMinusSourceAlpha);
         let pipeline = device.newRenderPipelineStateWithDescriptor_error(&desc).expect("pipeline");
-        let atlas = atlas::texture(&device, MTLPixelFormat::R8Unorm, ATLAS_SIZE).expect("atlas texture");
-        let colour = ColorAtlas::new(device.clone());
+        let atlas = Atlas::shared(&device, Kind::Mask);
+        assert!(atlas.borrow_mut().make(), "the mask atlas texture");
+        let colour = Atlas::shared(&device, Kind::Colour);
         Renderer {
             device,
             queue,
@@ -96,40 +121,66 @@ impl Renderer {
         &self.device
     }
 
-    fn upload(&mut self, ui: &Ui, layer: u32, slot: usize) -> Option<Retained<Buffer>> {
+    /// The buffer that holds `layer` as it is in `ui`, for frame `frame`. The
+    /// instances are written only when their version is new, and then into a
+    /// buffer that no frame in flight reads.
+    fn upload(&mut self, ui: &Ui, layer: u32, frame: usize) -> Option<Retained<Buffer>> {
         let (instances, version) = ui.layer_instances(layer);
         if self.layers.len() <= layer as usize {
             self.layers.resize_with(layer as usize + 1, Default::default);
         }
-        let entry = &mut self.layers[layer as usize][slot];
-        if let Some(gpu) = entry
-            && gpu.version == version {
-                return Some(gpu.buffer.clone());
-            }
-        let bytes = std::mem::size_of_val(instances).max(64);
-        if entry.as_ref().is_none_or(|g| g.capacity < bytes) {
-            let capacity = bytes.next_power_of_two();
-            let buffer = self
-                .device
-                .newBufferWithLength_options(capacity, MTLResourceOptions::StorageModeShared)?;
-            *entry = Some(GpuLayer { buffer, capacity, version: 0 });
+        let gpu = &mut self.layers[layer as usize];
+        if let Some(entry) = gpu.buffers.iter_mut().find(|b| b.version == version) {
+            entry.last_frame = Some(frame);
+            return Some(entry.buffer.clone());
         }
-        let gpu = entry.as_mut().unwrap();
         let len = std::mem::size_of_val(instances);
+        let bytes = len.max(64);
+        // A buffer much bigger than the instances is not reused: a layer that became small gets a small one.
+        let free = gpu
+            .buffers
+            .iter()
+            .position(|b| !in_flight(b.last_frame, frame) && b.capacity >= bytes && b.capacity <= 4 * bytes);
+        let index = match free {
+            Some(index) => index,
+            None => {
+                let capacity = bytes.next_power_of_two();
+                let buffer = self.device.newBufferWithLength_options(capacity, MTLResourceOptions::StorageModeShared)?;
+                gpu.buffers.push(GpuBuffer { buffer, capacity, version: 0, last_frame: None });
+                gpu.buffers.len() - 1
+            }
+        };
+        let entry = &mut gpu.buffers[index];
         if len > 0 {
-            // SAFETY: the buffer holds at least `len` bytes, and the frame that
-            // last read this slot finished: the semaphore was waited on.
+            // SAFETY: the buffer holds at least `len` bytes, and no frame in
+            // flight reads it: the semaphore was waited on for those frames.
             unsafe {
                 std::ptr::copy_nonoverlapping(
                     instances.as_ptr().cast::<u8>(),
-                    gpu.buffer.contents().as_ptr().cast::<u8>(),
+                    entry.buffer.contents().as_ptr().cast::<u8>(),
                     len,
                 );
             }
         }
+        entry.version = version;
+        entry.last_frame = Some(frame);
+        let buffer = entry.buffer.clone();
         self.uploaded_bytes += len;
-        gpu.version = version;
-        Some(gpu.buffer.clone())
+        Some(buffer)
+    }
+
+    /// Drops the buffers no frame in flight reads and that are not needed:
+    /// all of a layer that was removed, and a layer's buffers other than its
+    /// current one once they have been idle for a while.
+    fn release(&mut self, ui: &Ui, frame: usize) {
+        self.layers.resize_with(ui.layer_slots(), Default::default);
+        for (slot, gpu) in self.layers.iter_mut().enumerate() {
+            let live = ui.layer_live(slot as u32);
+            let version = ui.layer_instances(slot as u32).1;
+            gpu.buffers.retain(|b| {
+                in_flight(b.last_frame, frame) || (live && (b.version == version || recent(b.last_frame, frame)))
+            });
+        }
     }
 
     /// The texture of an image, made and filled the first time it is drawn.
@@ -163,12 +214,6 @@ impl Renderer {
         Some(texture)
     }
 
-    fn next_slot(&mut self) -> usize {
-        let slot = self.frame % FRAMES_IN_FLIGHT;
-        self.frame += 1;
-        slot
-    }
-
     /// Draws the plan `ui.prepare()` returned into the layer's next drawable.
     pub fn draw(&mut self, ui: &Ui, layer: &CAMetalLayer) {
         self.semaphore.wait(dispatch2::DispatchTime::FOREVER);
@@ -176,8 +221,7 @@ impl Renderer {
             self.semaphore.signal();
             return;
         };
-        let slot = self.next_slot();
-        let Some(commands) = self.encode(ui, &drawable.texture(), slot) else {
+        let Some(commands) = self.encode(ui, &drawable.texture()) else {
             self.semaphore.signal();
             return;
         };
@@ -206,8 +250,7 @@ impl Renderer {
         desc.setUsage(MTLTextureUsage::RenderTarget);
         desc.setStorageMode(MTLStorageMode::Shared);
         let target = self.device.newTextureWithDescriptor(&desc).expect("capture texture");
-        let slot = self.next_slot();
-        if let Some(commands) = self.encode(ui, &target, slot) {
+        if let Some(commands) = self.encode(ui, &target) {
             commands.commit();
             commands.waitUntilCompleted();
         }
@@ -226,9 +269,15 @@ impl Renderer {
 
     /// Records the plan into a command buffer that draws into `target`, and
     /// returns it uncommitted. `None` when Metal gives no buffer or encoder.
-    fn encode(&mut self, ui: &Ui, target: &Texture, slot: usize) -> Option<Retained<ProtocolObject<dyn MTLCommandBuffer>>> {
+    fn encode(&mut self, ui: &Ui, target: &Texture) -> Option<Retained<ProtocolObject<dyn MTLCommandBuffer>>> {
+        let frame = self.frame;
+        self.frame += 1;
+        self.release(ui, frame);
         let scale = ui.scale();
         let (tw, th) = (target.width(), target.height());
+        let mask = self.atlas.borrow().texture().cloned();
+        let (mask_size, colour_size) = (self.atlas.borrow().size() as f32, self.colour.borrow().size() as f32);
+        let colour = self.colour.borrow().texture().cloned();
 
         let pass = MTLRenderPassDescriptor::new();
         let color = unsafe { pass.colorAttachments().objectAtIndexedSubscript(0) };
@@ -243,11 +292,13 @@ impl Renderer {
         let commands = self.queue.commandBuffer()?;
         let encoder = commands.renderCommandEncoderWithDescriptor(&pass)?;
         encoder.setRenderPipelineState(&self.pipeline);
-        unsafe {
-            encoder.setFragmentTexture_atIndex(Some(&self.atlas), 0);
-            encoder.setFragmentTexture_atIndex(Some(&self.atlas), 1);
+        if let Some(mask) = &mask {
+            unsafe {
+                encoder.setFragmentTexture_atIndex(Some(mask), 0);
+                encoder.setFragmentTexture_atIndex(Some(mask), 1);
+            }
         }
-        if let Some(colour) = self.colour.get() {
+        if let Some(colour) = &colour {
             unsafe { encoder.setFragmentTexture_atIndex(Some(colour), 2) };
         }
 
@@ -265,7 +316,7 @@ impl Renderer {
             let buffer = match &bound {
                 Some((l, buf)) if *l == item.layer => buf.clone(),
                 _ => {
-                    let Some(buf) = self.upload(ui, item.layer, slot) else { continue };
+                    let Some(buf) = self.upload(ui, item.layer, frame) else { continue };
                     bound = Some((item.layer, buf.clone()));
                     buf
                 }
@@ -276,7 +327,8 @@ impl Renderer {
             }
             let uniforms = Uniforms {
                 a: [tw as f32, th as f32, item.offset.x, item.offset.y],
-                b: [scale, ATLAS_SIZE as f32, ATLAS_SIZE as f32, item.zoom],
+                b: [scale, mask_size, mask_size, item.zoom],
+                c: [colour_size, colour_size, 0., 0.],
             };
             unsafe {
                 encoder.setVertexBuffer_offset_atIndex(Some(&buffer), item.start as usize * stride, 0);
@@ -297,28 +349,104 @@ impl Renderer {
         encoder.endEncoding();
         Some(commands)
     }
-
-    /// Writes `bytes`, `h` rows packed tightly, into the atlas region at
-    /// (x, y) that is `w` pixels wide. The region is new, so no frame in
-    /// flight reads it.
-    pub fn write_atlas(atlas: &Texture, x: usize, y: usize, w: usize, h: usize, bytes: &[u8]) {
-        let region = objc2_metal::MTLRegion {
-            origin: objc2_metal::MTLOrigin { x, y, z: 0 },
-            size: objc2_metal::MTLSize { width: w, height: h, depth: 1 },
-        };
-        unsafe {
-            atlas.replaceRegion_mipmapLevel_withBytes_bytesPerRow(
-                region,
-                0,
-                NonNull::new(bytes.as_ptr() as *mut _).unwrap(),
-                bytes.len() / h,
-            );
-        }
-    }
 }
 
 impl Default for Renderer {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use weft::text::FakeText;
+    use weft::{Slot, Ui, div, rgb, size};
+
+    use super::*;
+
+    /// A UI whose root holds one cached layer of `quads` red quads, and the
+    /// slots of the quads and of the layer. The UI is prepared once.
+    fn layered(quads: usize) -> (Ui, Vec<Slot>, Slot) {
+        let quad_slots: Vec<Slot> = (0..quads).map(|_| Slot::default()).collect();
+        let layer_slot = Slot::default();
+        let mut layer = div().layer().slot(&layer_slot);
+        for slot in &quad_slots {
+            layer = layer.child(div().h(2.).bg(rgb(0xff0000)).slot(slot));
+        }
+        let root = div().size_full().child(layer);
+        let mut ui = Ui::new(Box::new(FakeText::default()), size(100., 100.), 1., root);
+        ui.prepare();
+        (ui, quad_slots, layer_slot)
+    }
+
+    /// The layer the quads are in: the first live layer that is not the root.
+    fn cached_layer(ui: &Ui) -> usize {
+        (1..ui.layer_slots() as u32).find(|&l| ui.layer_live(l)).expect("a cached layer") as usize
+    }
+
+    /// Prepares and draws `frames` frames, each one after the last.
+    fn run(renderer: &mut Renderer, ui: &mut Ui, frames: usize) {
+        for _ in 0..frames {
+            ui.prepare();
+            renderer.capture(ui, 100, 100);
+        }
+    }
+
+    #[test]
+    fn a_frame_in_flight_is_the_only_reader_a_buffer_has_to_wait_for() {
+        assert!(!in_flight(None, 5));
+        assert!(in_flight(Some(4), 5));
+        assert!(in_flight(Some(3), 5));
+        assert!(!in_flight(Some(2), 5), "three frames back is done");
+    }
+
+    #[test]
+    fn a_layer_that_does_not_change_holds_one_buffer() {
+        let mut renderer = Renderer::new();
+        let (mut ui, _, _) = layered(3);
+        run(&mut renderer, &mut ui, 8);
+        let layer = cached_layer(&ui);
+        assert_eq!(renderer.layers[layer].buffers.len(), 1);
+    }
+
+    #[test]
+    fn a_layer_that_changes_every_frame_holds_no_more_than_the_frames_in_flight() {
+        let mut renderer = Renderer::new();
+        let (mut ui, quads, _) = layered(3);
+        for step in 0..12u32 {
+            ui.set_bg(quads[0].get().unwrap(), rgb(step * 0x0a0a0a));
+            run(&mut renderer, &mut ui, 1);
+        }
+        let layer = cached_layer(&ui);
+        assert!(renderer.layers[layer].buffers.len() <= FRAMES_IN_FLIGHT, "{} buffers", renderer.layers[layer].buffers.len());
+    }
+
+    #[test]
+    fn a_removed_layer_releases_its_buffers() {
+        let mut renderer = Renderer::new();
+        let (mut ui, _, layer_slot) = layered(3);
+        run(&mut renderer, &mut ui, 2);
+        let layer = cached_layer(&ui);
+        assert!(!renderer.layers[layer].buffers.is_empty());
+        ui.remove(layer_slot.get().unwrap());
+        run(&mut renderer, &mut ui, FRAMES_IN_FLIGHT + 1);
+        assert!(!ui.layer_live(layer as u32));
+        assert!(renderer.layers[layer].buffers.is_empty());
+    }
+
+    #[test]
+    fn a_layer_that_became_much_smaller_gets_a_smaller_buffer() {
+        let mut renderer = Renderer::new();
+        let (mut ui, quads, _) = layered(40);
+        run(&mut renderer, &mut ui, 2);
+        for slot in &quads[1..] {
+            ui.remove(slot.get().unwrap());
+        }
+        run(&mut renderer, &mut ui, 2 * FRAMES_IN_FLIGHT);
+        let layer = cached_layer(&ui);
+        let bytes = std::mem::size_of_val(ui.layer_instances(layer as u32).0);
+        let buffers = &renderer.layers[layer].buffers;
+        assert_eq!(buffers.len(), 1, "the big buffer is released");
+        assert_eq!(buffers[0].capacity, bytes.max(64).next_power_of_two());
     }
 }
