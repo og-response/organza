@@ -4,10 +4,11 @@
 
 use cosmic_text::fontdb::{self, Query, Stretch};
 use cosmic_text::{
-    Attrs, AttrsList, CacheKey, CacheKeyFlags, FeatureTag, Family, FontFeatures, FontSystem, Hinting, Shaping, ShapeLine,
-    Style, SwashCache, SwashContent, SwashImage, Weight, Wrap,
+    Attrs, AttrsList, CacheKey, CacheKeyFlags, Fallback, FeatureTag, Family, FontFeatures, FontSystem, Hinting,
+    PlatformFallback, Shaping, ShapeLine, Style, SwashCache, SwashContent, SwashImage, Weight, Wrap,
 };
 use std::collections::HashMap;
+use unicode_script::Script;
 use weft::Room;
 use weft::text::{AtlasGlyph, FontId, FontMetrics, FontSpec, GlyphKey, SUBPIXEL_VARIANTS, ShapedGlyph, ShapedRun, TextBackend};
 
@@ -21,6 +22,35 @@ const UI_FAMILIES: &[&str] = &["Segoe UI"];
 const UI_FAMILIES: &[&str] = &["Helvetica Neue"];
 #[cfg(not(any(target_os = "windows", target_os = "macos")))]
 const UI_FAMILIES: &[&str] = &["Cantarell", "Ubuntu", "Noto Sans", "DejaVu Sans", "Liberation Sans"];
+
+/// The platform's fallback fonts with Linux's emoji font before them. Their own
+/// order has DejaVu Sans first, whose emoji have no colour.
+struct EmojiFirst {
+    families: Vec<&'static str>,
+}
+
+impl EmojiFirst {
+    fn new() -> EmojiFirst {
+        let rest = PlatformFallback.common_fallback().iter().copied().filter(|&f| f != LINUX_EMOJI);
+        EmojiFirst { families: std::iter::once(LINUX_EMOJI).chain(rest).collect() }
+    }
+}
+
+impl Fallback for EmojiFirst {
+    fn common_fallback(&self) -> &[&'static str] {
+        &self.families
+    }
+
+    fn forbidden_fallback(&self) -> &[&'static str] {
+        PlatformFallback.forbidden_fallback()
+    }
+
+    fn script_fallback(&self, script: Script, locale: &str) -> &[&'static str] {
+        PlatformFallback.script_fallback(script, locale)
+    }
+}
+
+const LINUX_EMOJI: &str = "Noto Color Emoji";
 
 /// The spec a face was asked for, as the shaper needs it.
 #[derive(Clone, Debug, PartialEq)]
@@ -62,7 +92,8 @@ pub struct Text {
 impl Text {
     /// Text with the system's fonts, drawing into the atlases of `renderer`.
     pub fn new(renderer: &Renderer) -> Text {
-        Text::from_system(renderer, FontSystem::new())
+        let (locale, db) = FontSystem::new().into_locale_and_db();
+        Text::from_db(renderer, locale, db)
     }
 
     /// Text with only the given font files, each the bytes of a font. No
@@ -73,13 +104,13 @@ impl Text {
         for bytes in fonts {
             db.load_font_data(bytes);
         }
-        Text::from_system(renderer, FontSystem::new_with_locale_and_db("en-US".to_string(), db))
+        Text::from_db(renderer, "en-US".to_string(), db)
     }
 
-    fn from_system(renderer: &Renderer, system: FontSystem) -> Text {
+    fn from_db(renderer: &Renderer, locale: String, db: fontdb::Database) -> Text {
         let (mask, colour) = renderer.atlases();
         Text {
-            system,
+            system: FontSystem::new_with_locale_and_db_and_fallback(locale, db, EmojiFirst::new()),
             cache: SwashCache::new(),
             faces: Vec::new(),
             by_spec: HashMap::new(),
@@ -372,6 +403,14 @@ impl TextBackend for Text {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_emoji_font_comes_before_every_other_fallback_and_once() {
+        let families = EmojiFirst::new().families;
+        assert_eq!(families[0], LINUX_EMOJI);
+        assert!(!families[1..].contains(&LINUX_EMOJI));
+        assert!(PlatformFallback.common_fallback().iter().all(|f| families.contains(f)));
+    }
 
     #[test]
     fn an_emoji_picture_is_premultiplied_and_sits_in_the_colour_atlas() {
