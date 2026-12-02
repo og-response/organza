@@ -4,6 +4,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
 
+use weft::taffy::prelude::LengthPercentageAuto;
 use weft::taffy::style::Display;
 use weft::{Canvas, Color, Cursor, El, NodeId, Slot, Ui, canvas, div, point, text};
 
@@ -57,14 +58,12 @@ impl Theme {
             .child(box_el)
             .child(text(label).text_size(self.text_size).text_color(self.text))
             .on_click(toggled(state, show, on_change));
-        outlined(row, self.focus)
+        outlined(row, self.focus).style(|s| s.margin.left = LengthPercentageAuto::length(-WIDTH))
     }
 
     /// A switch: a pill with a knob, at the left when `on` is false and at the
     /// right when true. A press, Enter or Space flips it as a checkbox does.
-    /// Its keyboard focus is a 2 px outline inside its 44 by 24 box. The pill's
-    /// colour is set on an inner node, so a slot given to the switch does not
-    /// stop the colour from following the state.
+    /// Its keyboard focus is a 2 px ring around the pill.
     pub fn switch(&self, on: bool, on_change: impl FnMut(&mut Ui, bool) + 'static) -> El {
         let state = Rc::new(Cell::new(on));
         let (track, knob) = (Slot::default(), Slot::default());
@@ -81,26 +80,22 @@ impl Theme {
             }
         };
         let puck_el = div().slot(&knob).size(KNOB).rounded_full().bg(puck).translate(if on { TRAVEL } else { 0. }, 0.).transition(EASE);
-        let inner = div()
+        div()
             .slot(&track)
-            .size_full()
-            .flex_row()
-            .items_center()
-            .px(INSET - WIDTH)
-            .py(INSET - WIDTH)
-            .rounded_full()
-            .bg(if on { on_fill } else { off_fill })
-            .child(puck_el);
-        let pill = div()
             .focusable()
             .cursor(Cursor::Pointer)
+            .flex_row()
+            .items_center()
             .flex_shrink_0()
             .w(44.)
             .h(24.)
+            .px(INSET)
+            .py(INSET)
             .rounded_full()
-            .child(inner)
-            .on_click(toggled(state, show, on_change));
-        outlined(pill, self.focus)
+            .bg(if on { on_fill } else { off_fill })
+            .focus_shadow(self.focus, point(0., 0.), 0., 2.)
+            .child(puck_el)
+            .on_click(toggled(state, show, on_change))
     }
 }
 
@@ -185,14 +180,14 @@ mod tests {
     fn the_switch_knob_is_at_the_left_when_off_and_at_the_right_when_on() {
         let log = Log::default();
         let mut ui = ui_with(Theme::light().switch(false, logging(&log)));
-        let knob = child(&ui, child(&ui, widget(&ui), 0), 0);
+        let knob = child(&ui, widget(&ui), 0);
         assert_eq!(ui.paint(knob).map(|p| p.transform.translate.x), Some(0.));
         let t = widget(&ui);
         click_on(&mut ui, t);
         assert_eq!(*log.borrow(), vec![true]);
         assert_eq!(ui.paint(knob).map(|p| p.transform.translate.x), Some(20.));
         let ui = ui_with(Theme::light().switch(true, |_, _| {}));
-        assert_eq!(ui.paint(child(&ui, child(&ui, widget(&ui), 0), 0)).map(|p| p.transform.translate.x), Some(20.));
+        assert_eq!(ui.paint(child(&ui, widget(&ui), 0)).map(|p| p.transform.translate.x), Some(20.));
     }
 
     /// The x of every drawn knob: a white square of 18 px.
@@ -227,14 +222,52 @@ mod tests {
     }
 
     #[test]
-    fn a_focused_switch_shows_the_focus_border_and_flips_with_enter() {
+    fn a_focused_switch_shows_the_focus_ring_and_flips_with_enter() {
         let theme = Theme::light();
         let log = Log::default();
         let mut ui = ui_with(theme.switch(false, logging(&log)));
         tab(&mut ui);
-        assert!(border_is(&ui, widget(&ui), theme.focus));
+        assert!(ring_is(&ui, widget(&ui), theme.focus));
         key(&mut ui, "enter");
         assert_eq!(*log.borrow(), vec![true]);
+    }
+
+    #[test]
+    fn a_caller_slot_on_a_checkbox_keeps_its_box_colour_in_step_and_an_added_on_click_runs_too() {
+        let theme = Theme::light();
+        let slot = weft::Slot::default();
+        let extra = Rc::new(std::cell::Cell::new(0));
+        let e = extra.clone();
+        let log = Log::default();
+        let mut ui = ui_with(theme.checkbox("Notify", false, logging(&log)).slot(&slot).on_click(move |_, _| e.set(e.get() + 1)));
+        let row = widget(&ui);
+        assert_eq!(slot.get(), Some(row), "the caller's slot gets the checkbox");
+        click_on(&mut ui, row);
+        assert_eq!(*log.borrow(), vec![true]);
+        assert_eq!(extra.get(), 1, "the added on_click runs");
+        assert_eq!(ui.paint(child(&ui, row, 0)).map(|p| p.bg), Some(theme.accent), "the box still follows the state");
+    }
+
+    #[test]
+    fn a_caller_on_click_on_a_switch_runs_with_its_toggle() {
+        let extra = Rc::new(std::cell::Cell::new(0));
+        let e = extra.clone();
+        let log = Log::default();
+        let mut ui = ui_with(Theme::light().switch(false, logging(&log)).on_click(move |_, _| e.set(e.get() + 1)));
+        let pill = widget(&ui);
+        click_on(&mut ui, pill);
+        assert_eq!((log.borrow().clone(), extra.get()), (vec![true], 1));
+    }
+
+    #[test]
+    fn the_box_lines_up_with_the_left_edge_of_its_column_and_the_outline_reaches_2_px_past_it() {
+        let theme = Theme::light();
+        let mut ui = ui_with(weft::div().w(120.).flex_col().child(theme.checkbox("Notify", false, |_, _| {})));
+        let column = widget(&ui);
+        let row = child(&ui, column, 0);
+        assert_eq!(ui.bounds(child(&ui, row, 0)).map(|b| b.x), ui.bounds(column).map(|b| b.x));
+        tab(&mut ui);
+        assert_eq!(ui.bounds(row).map(|b| b.x), ui.bounds(column).map(|b| b.x - 2.));
     }
 
     #[test]
@@ -255,16 +288,16 @@ mod tests {
     }
 
     #[test]
-    fn a_slot_given_to_a_switch_is_the_switch_and_its_track_still_changes_colour() {
+    fn a_caller_slot_and_the_switch_slot_both_get_the_switch_and_its_colour_follows_the_state() {
         let theme = Theme::light();
         let slot = weft::Slot::default();
         let log = Log::default();
         let mut ui = ui_with(theme.switch(false, logging(&log)).slot(&slot));
-        let (pill, track) = (widget(&ui), child(&ui, widget(&ui), 0));
+        let pill = widget(&ui);
         assert_eq!(slot.get(), Some(pill), "the caller's slot gets the switch");
         click_on(&mut ui, pill);
-        assert_eq!(ui.paint(track).map(|p| p.bg), Some(theme.accent), "the track is drawn in the on colour");
-        assert_eq!(ui.paint(child(&ui, track, 0)).map(|p| p.transform.translate.x), Some(20.));
+        assert_eq!(ui.paint(pill).map(|p| p.bg), Some(theme.accent), "the pill is drawn in the on colour");
+        assert_eq!(ui.paint(child(&ui, pill, 0)).map(|p| p.transform.translate.x), Some(20.));
     }
 
     #[test]
@@ -282,14 +315,13 @@ mod tests {
     }
 
     #[test]
-    fn a_focused_switch_shows_a_2_px_outline_and_no_fill() {
+    fn a_focused_switch_keeps_its_44_by_24_size_and_its_pill_is_not_filled_with_the_focus() {
         let theme = Theme::light();
         let mut ui = ui_with(theme.switch(false, |_, _| {}));
         let track = widget(&ui);
         let size = ui.layout_size(track);
         tab(&mut ui);
-        assert!(border_is(&ui, track, theme.focus));
-        assert!(!ring_is(&ui, track, theme.focus));
+        assert!(ring_is(&ui, track, theme.focus));
         assert!(!filled_with(&ui, track, theme.focus));
         assert_eq!(ui.layout_size(track), size);
     }

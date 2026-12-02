@@ -24,7 +24,6 @@ mod button;
 mod callback;
 mod dialog;
 mod outline;
-mod place;
 mod scroll_area;
 mod select;
 mod slider;

@@ -445,12 +445,19 @@ fn settings(ui: &mut Ui) {
 }
 ```
 
+A select's menu is anchored to its field with `Anchor`: it sits under the field,
+or above it when there is no room, is at least as wide as the field and up to
+the window less 16 px for a long option, and follows the field when the window
+is resized or the page scrolls. A tooltip is anchored centred under its element,
+6 px away. It is at most 280 px wide, longer text wraps, and empty text shows
+nothing. Handlers add up: an `on_click` or `on_hover` set on a widget or an
+element with a tooltip runs next to the widget's own.
+
 `Theme::open_dialog(ui, content)` puts `content` in a centred panel over a
 dimmed modal backdrop, and a press on the backdrop or Escape closes it. The
 panel keeps 24 px from each window edge and scrolls content that is taller
-than it, and the first focusable widget in it gets the focus. A
-tooltip uses the `on_hover` and `on_drag` of the element it wraps, so a handler
-set on that element before the tooltip is replaced.
+than it, and the first focusable widget in it gets the focus. A tooltip adds
+its `on_hover` and `on_drag` to those of the element it wraps, so both run.
 
 ## Lists
 

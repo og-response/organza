@@ -54,7 +54,8 @@ impl Theme {
     /// 0. A press on the track moves the knob there and starts a drag; the
     /// arrow keys move it by 0.05 and Home and End go to the ends. `on_change`
     /// is called only when the value changes; a change made inside it is shown
-    /// but does not call it again. Its keyboard focus is a 2 px outline.
+    /// but does not call it again. A key sent from inside `on_change` while the
+    /// slider handles a key is not used. Its keyboard focus is a 2 px outline.
     pub fn slider(&self, value: f32, on_change: impl FnMut(&mut Ui, f32) + 'static) -> El {
         let value = clamp_unit(value);
         let shared = Rc::new(Shared {

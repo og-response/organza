@@ -1,23 +1,31 @@
 //! Single-line text fields: a text input with a border and a focus border.
 
+use weft::text::TextStyle;
 use weft::{El, text_input};
 
 use crate::Theme;
 
+/// The padding above and below the text, in logical pixels.
+const PADDING: f32 = 8.;
+/// The border's width, in logical pixels.
+const BORDER: f32 = 1.;
+
 impl Theme {
     /// A single-line text field with `initial` text, 200 px wide unless the
-    /// app sets a width. It keeps its full height in a short column, and its
+    /// app sets a width. It keeps one line plus its padding and border in a
+    /// short column, and may shrink in width in a narrow row. Its
     /// border is muted while hovered, unless it has the focus. Chain
     /// `placeholder`, `on_change` and `on_submit` on it.
     pub fn text_field(&self, initial: &str) -> El {
+        let line = TextStyle { size: self.text_size, ..Default::default() }.line_height_px() + 2. * PADDING + 2. * BORDER;
         text_input(initial)
-            .flex_shrink_0()
+            .min_h(line)
             .w(200.)
             .px(10.)
-            .py(8.)
+            .py(PADDING)
             .rounded(self.radius)
             .bg(self.surface)
-            .border(1.)
+            .border(BORDER)
             .border_color(self.border)
             .hover_border_color(self.muted)
             .focus_border_color(self.focus)
@@ -85,6 +93,23 @@ mod tests {
         assert!(border_is(&ui, field, theme.muted));
         tab(&mut ui);
         assert!(border_is(&ui, field, theme.focus), "the focus border wins over the hover border");
+    }
+
+    #[test]
+    fn a_caller_slot_gets_the_text_field() {
+        let slot = weft::Slot::default();
+        let ui = ui_with(Theme::light().text_field("").slot(&slot));
+        assert_eq!(slot.get(), Some(widget(&ui)));
+    }
+
+    #[test]
+    fn in_a_narrow_row_a_field_may_shrink_in_width_and_keeps_its_height() {
+        let theme = Theme::light();
+        let roomy = ui_with(theme.text_field(""));
+        let full = roomy.layout_size(widget(&roomy)).map_or(0., |s| s.h);
+        let ui = ui_with(weft::div().w(60.).flex_row().child(theme.text_field("")));
+        let field = child(&ui, widget(&ui), 0);
+        assert!(ui.layout_size(field).is_some_and(|s| s.w <= 60.01 && s.h == full), "{:?}", ui.layout_size(field));
     }
 
     #[test]

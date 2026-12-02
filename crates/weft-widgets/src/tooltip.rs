@@ -3,14 +3,14 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use weft::taffy::prelude::LengthPercentageAuto;
-use weft::{Color, DragPhase, El, NodeId, Overlay, Ui, div, text};
+use weft::{Anchor, AnchorAlign, Color, DragPhase, El, NodeId, Overlay, Ui, div, text};
 
 use crate::Theme;
-use crate::place::place;
 
 /// The gap between an element and its tooltip.
 const GAP: f32 = 6.;
+/// The widest a tooltip box gets. Longer text wraps.
+const MAX_WIDTH: f32 = 280.;
 
 /// What a tooltip box shows: its text and how it looks.
 struct Bubble {
@@ -26,8 +26,8 @@ impl Bubble {
     /// hide its element.
     fn el(&self) -> El {
         div()
-            .absolute()
             .ignore_pointer()
+            .max_w(MAX_WIDTH)
             .px(8.)
             .py(4.)
             .rounded(self.radius)
@@ -39,10 +39,11 @@ impl Bubble {
 }
 
 impl Theme {
-    /// Shows `text` in a small box 6 px below `el` while the pointer is over
-    /// it, or above it when there is no room below, inside the window. Leaving
-    /// `el`, pressing it or removing it closes the box. It uses the `on_hover`
-    /// and `on_drag` handlers of `el`, so a handler set on `el` before is replaced.
+    /// Shows `text` in a small box, centred 6 px below `el` while the pointer
+    /// is over it, or above it when there is no room below, inside the window.
+    /// The box is at most 280 px wide, and longer text wraps. Empty text shows
+    /// nothing. Leaving `el`, pressing it or removing it closes the box. Its
+    /// `on_hover` and `on_drag` are added to those `el` already has, so both run.
     pub fn tooltip(&self, el: El, text: &str) -> El {
         let open: Rc<Cell<Option<NodeId>>> = Rc::new(Cell::new(None));
         let bubble = Rc::new(Bubble { label: text.to_string(), fill: self.text, ink: self.background, radius: self.radius, size: self.text_size });
@@ -62,21 +63,16 @@ impl Theme {
     }
 }
 
-/// Opens the box for `owner` unless one is open, and places it.
+/// Opens the box for `owner`, anchored to it, unless one is open or the text
+/// is empty.
 fn show(ui: &mut Ui, owner: NodeId, open: &Cell<Option<NodeId>>, bubble: &Bubble) {
-    if open.get().is_some_and(|t| ui.is_live(t)) {
+    if bubble.label.is_empty() || open.get().is_some_and(|t| ui.is_live(t)) {
         return;
     }
-    let Some(anchor) = ui.bounds(owner) else { return };
-    let tip = ui.open_overlay(bubble.el(), Overlay { owner: Some(owner), ..Default::default() });
+    let anchor = Anchor { node: owner, gap: GAP, align: AnchorAlign::Center, match_width: false };
+    let tip = ui.open_overlay(bubble.el(), Overlay { owner: Some(owner), anchor: Some(anchor), ..Default::default() });
     open.set(Some(tip));
     ui.layout();
-    let Some(size) = ui.layout_size(tip) else { return };
-    let at = place(anchor, size, ui.viewport(), anchor.x + (anchor.w - size.w) / 2., GAP);
-    ui.set_style(tip, |s| {
-        s.inset.left = LengthPercentageAuto::length(at.x);
-        s.inset.top = LengthPercentageAuto::length(at.y);
-    });
 }
 
 /// Closes the box that `open` holds, if any.
@@ -112,6 +108,46 @@ mod tests {
         assert_eq!(ui.bounds(tip(&ui)).map(|b| b.y), Some(36.));
         move_to(&mut ui, point(50., 200.));
         assert!(ui.overlays().is_empty());
+    }
+
+    #[test]
+    fn the_box_is_centred_across_the_element() {
+        let mut ui = ui_with(element(&Theme::light()));
+        move_to(&mut ui, point(50., 15.));
+        let (b, e) = (ui.bounds(tip(&ui)).unwrap(), ui.bounds(widget(&ui)).unwrap());
+        assert!((b.x + b.w / 2. - (e.x + e.w / 2.)).abs() < 0.01, "centred: {b:?} over {e:?}");
+    }
+
+    #[test]
+    fn a_long_text_is_at_most_280_px_wide_and_wraps() {
+        let long = "A tooltip text that is long enough to need more than one line of its own space";
+        let mut ui = ui_with(Theme::light().tooltip(div().w(100.).h(30.), long));
+        move_to(&mut ui, point(50., 15.));
+        let b = ui.bounds(tip(&ui)).unwrap();
+        assert!(b.w <= 280. + 0.01, "at most 280 wide: {b:?}");
+        let short = ui_with(Theme::light().tooltip(div().w(100.).h(30.), "A"));
+        let mut short = short;
+        move_to(&mut short, point(50., 15.));
+        let one = short.bounds(tip(&short)).unwrap().h;
+        assert!(b.h > one * 1.5, "more than one line: {b:?} against {one}");
+    }
+
+    #[test]
+    fn an_empty_text_shows_no_tooltip() {
+        let mut ui = ui_with(Theme::light().tooltip(div().w(100.).h(30.), ""));
+        move_to(&mut ui, point(50., 15.));
+        assert!(ui.overlays().is_empty());
+    }
+
+    #[test]
+    fn a_tooltip_on_an_element_with_a_hover_handler_keeps_both() {
+        let entered = Rc::new(Cell::new(0));
+        let e = entered.clone();
+        let el = div().w(100.).h(30.).on_hover(move |_, _, on| e.set(e.get() + usize::from(on)));
+        let mut ui = ui_with(Theme::light().tooltip(el, "Copy"));
+        move_to(&mut ui, point(50., 15.));
+        assert_eq!(entered.get(), 1, "the element's own hover handler runs");
+        assert_eq!(ui.overlays().len(), 1, "and the tooltip opens");
     }
 
     #[test]
