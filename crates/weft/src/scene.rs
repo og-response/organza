@@ -85,10 +85,7 @@ impl Ui {
         self.wants_frame = false;
         self.layout();
         self.reveal_resized_focus();
-        self.settle_scrolls();
-        if std::mem::take(&mut self.hover_stale) {
-            self.update_hover();
-        }
+        self.settle();
         self.step_transitions();
         self.blink();
         self.check_atlas();

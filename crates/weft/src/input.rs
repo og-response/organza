@@ -2,7 +2,7 @@ use crate::geom::{Point, Rect};
 use crate::overlay::Reach;
 use crate::tree::{Handlers, LayerKind, NONE, Node, NodeId, Ui};
 
-/// Most rounds of scroll clamping, handler calls and layout in one frame.
+/// Most rounds of handler calls and layout in one frame.
 const SETTLE_ROUNDS: usize = 4;
 
 /// The pointer shape over a node.
@@ -387,7 +387,7 @@ impl Ui {
     }
 
     /// Clamps every scroll container's offset to its content, and records the
-    /// containers that moved for [`Ui::settle_scrolls`]. Runs after each layout.
+    /// containers that moved for [`Ui::settle`]. Runs after each layout.
     pub(crate) fn clamp_scrolls(&mut self) {
         for l in 0..self.layers.len() {
             let layer = &self.layers[l];
@@ -407,21 +407,27 @@ impl Ui {
         }
     }
 
-    /// Calls the `on_scroll` handlers of the containers that moved, each once,
-    /// then lays out again, so what a handler changes is laid out in this
-    /// frame. A container that was removed in the meantime is skipped, and a
-    /// node that takes its slot is not called. After [`SETTLE_ROUNDS`] the
-    /// pending moves are dropped: their offsets are already clamped.
-    pub(crate) fn settle_scrolls(&mut self) {
+    /// Calls the handlers that a layout makes due: `on_scroll` of the
+    /// containers that moved, each once, and `on_hover` of the nodes that came
+    /// under the pointer or left it. Then lays out again, so what a handler
+    /// changes is laid out in this frame. A container that was removed in the
+    /// meantime is skipped, and a node that takes its slot is not called.
+    /// After [`SETTLE_ROUNDS`] the pending moves are dropped: their offsets
+    /// are already clamped.
+    pub(crate) fn settle(&mut self) {
         for _ in 0..SETTLE_ROUNDS {
             let moved = std::mem::take(&mut self.scroll_moved);
-            if moved.is_empty() {
+            let hover_stale = std::mem::take(&mut self.hover_stale);
+            if moved.is_empty() && !hover_stale {
                 return;
             }
             for id in moved {
                 if let Some(n) = self.resolve(id) {
                     self.fire_scroll(n);
                 }
+            }
+            if hover_stale {
+                self.update_hover();
             }
             self.layout();
         }

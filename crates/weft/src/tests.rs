@@ -197,7 +197,12 @@ fn random_el(rng: &mut Rng, depth: u32) -> El {
         });
     }
     if rng.below(6) == 0 {
-        el = el.on_hover(|ui, id, on| ui.set_opacity(id, if on { 0.5 } else { 1. }));
+        el = el.on_hover(|ui, id, on| {
+            ui.set_opacity(id, if on { 0.5 } else { 1. });
+            if on && ui.children(id).len() < 4 {
+                ui.append(id, div().size(6.).bg(rgb(0x3366ff)));
+            }
+        });
     }
     if depth > 0 && rng.below(6) == 0 {
         el = el.overflow_y_scroll().h(80.);

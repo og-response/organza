@@ -386,6 +386,17 @@ fn on_hover_reports_each_enter_and_leave_once_and_in_order() {
 }
 
 #[test]
+fn what_a_hover_handler_adds_is_laid_out_in_the_same_frame() {
+    let added = Slot::default();
+    let slot = added.clone();
+    let mut ui = ui_of(div().size_full());
+    move_to(&mut ui, point(10., 10.));
+    ui.append(ui.root(), div().size(100.).on_hover(move |ui, id, _| _ = ui.append(id, div().size(6.).slot(&slot))));
+    ui.prepare();
+    assert_eq!(ui.bounds(added.get().unwrap()), Some(Rect::new(0., 0., 6., 6.)));
+}
+
+#[test]
 fn an_inner_hover_node_keeps_the_outer_one_entered() {
     let log: Log = Default::default();
     let mut ui = ui_of(
