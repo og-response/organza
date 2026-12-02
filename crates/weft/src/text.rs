@@ -35,6 +35,9 @@ pub struct FontMetrics {
 pub struct ShapedGlyph {
     pub id: u16,
     pub x: f32,
+    /// How far above the baseline the glyph's origin is. Marks of Hindi, Arabic
+    /// and other scripts sit above or below it.
+    pub y: f32,
     /// Byte offset of the cluster in the source text.
     pub cluster: u32,
     /// The face that has the glyph: the run's own, or a fallback.
@@ -322,7 +325,7 @@ impl TextBackend for FakeText {
         let glyphs = text
             .char_indices()
             .enumerate()
-            .map(|(i, (byte, ch))| ShapedGlyph { id: fake_glyph_id(ch), x: i as f32 * advance, cluster: byte as u32, font })
+            .map(|(i, (byte, ch))| ShapedGlyph { id: fake_glyph_id(ch), x: i as f32 * advance, y: 0., cluster: byte as u32, font })
             .collect::<Vec<_>>();
         let width = glyphs.len() as f32 * advance;
         ShapedRun { glyphs, width, metrics: FontMetrics { ascent: size * 0.8, descent: size * 0.2 } }
@@ -411,7 +414,7 @@ mod tests {
     #[test]
     fn a_line_never_breaks_inside_a_cluster() {
         // Glyphs 0 and 1 are one character drawn as two glyphs: one cluster.
-        let glyph = |x: f32, cluster: u32| ShapedGlyph { id: 1, x, cluster, font: FontId(0) };
+        let glyph = |x: f32, cluster: u32| ShapedGlyph { id: 1, x, y: 0., cluster, font: FontId(0) };
         let run = ShapedRun { glyphs: vec![glyph(0., 0), glyph(12., 0), glyph(16., 1)], width: 20., metrics: FontMetrics::default() };
         let mut lines = Vec::new();
         wrap_lines(&run, "ab", 10., &mut lines);
@@ -421,7 +424,7 @@ mod tests {
 
     /// "aa", then one character drawn as two glyphs of one cluster.
     fn pair_run(second_end: f32) -> ShapedRun {
-        let glyph = |x: f32, cluster: u32| ShapedGlyph { id: 1, x, cluster, font: FontId(0) };
+        let glyph = |x: f32, cluster: u32| ShapedGlyph { id: 1, x, y: 0., cluster, font: FontId(0) };
         let glyphs = vec![glyph(0., 0), glyph(10., 1), glyph(20., 2), glyph(32., 2)];
         ShapedRun { glyphs, width: second_end, metrics: FontMetrics::default() }
     }
@@ -449,7 +452,7 @@ mod tests {
 
     #[test]
     fn a_space_before_a_two_glyph_character_is_still_the_break() {
-        let glyph = |x: f32, cluster: u32| ShapedGlyph { id: 1, x, cluster, font: FontId(0) };
+        let glyph = |x: f32, cluster: u32| ShapedGlyph { id: 1, x, y: 0., cluster, font: FontId(0) };
         let glyphs = vec![glyph(0., 0), glyph(10., 1), glyph(20., 2), glyph(32., 2)];
         let run = ShapedRun { glyphs, width: 44., metrics: FontMetrics::default() };
         let mut lines = Vec::new();

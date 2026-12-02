@@ -290,7 +290,7 @@ impl TextBackend for CoreText {
                     _ => index,
                 };
                 let cluster = utf16_to_byte.get(start).copied().unwrap_or(text.len() as u32);
-                glyphs.push(ShapedGlyph { id: ids[k], x: positions[k].x as f32, cluster, font: face });
+                glyphs.push(ShapedGlyph { id: ids[k], x: positions[k].x as f32, y: positions[k].y as f32, cluster, font: face });
             }
         }
         let width = unsafe { line.typographic_bounds(std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut()) } as f32;
@@ -341,6 +341,16 @@ mod tests {
         assert!(!never_joins("\u{0483}"));
         assert!(!never_joins("\u{0590}"));
         assert!(!never_joins("a\u{1F600}"));
+    }
+
+    #[test]
+    fn a_mark_keeps_its_vertical_offset() {
+        let renderer = Renderer::new();
+        let mut t = CoreText::new(&renderer);
+        let face = t.font(&FontSpec::default());
+        let offsets = |t: &mut CoreText, text: &str| t.shape(face, 40., text).glyphs.iter().map(|g| g.y).collect::<Vec<_>>();
+        assert!(offsets(&mut t, "दु").iter().any(|&y| y < 0.), "the vowel sign hangs below the letter");
+        assert!(offsets(&mut t, "Hag").iter().all(|&y| y == 0.));
     }
 
     /// The glyph keys of `text` at `size` and `scale`, with their clusters.

@@ -2,7 +2,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use crate::scene::{KIND_COLOR_GLYPH, KIND_GLYPH};
-use crate::text::{FakeText, GlyphKey};
+use crate::text::{FakeText, FontId, GlyphKey, LineSpan, TextStyle};
 use crate::*;
 
 fn ui(root: El) -> Ui {
@@ -1396,4 +1396,21 @@ fn a_half_pixel_translate_keeps_the_gaps_between_glyphs_at_scale_three() {
     for (i, (a, b)) in plain.iter().zip(&moved).enumerate() {
         assert!((a - b).abs() < 1e-3, "gap {i}: {a} against {b}");
     }
+}
+
+#[test]
+fn a_glyph_above_the_baseline_is_drawn_higher_on_whole_device_pixels() {
+    let mut ui = Ui::new(Box::new(FakeText::default()), Size { w: 100., h: 100. }, 2., div());
+    let tops = |ui: &mut Ui, y: f32| {
+        let mut run = ui.text.shape(FontId(0), 10., "ab");
+        run.glyphs[1].y = y;
+        let lines = [LineSpan { start: 0, end: 2, x0: 0., width: run.width }];
+        let mut out = Vec::new();
+        ui.push_glyphs(&run, &lines, &TextStyle::default(), Point::default(), 1., crate::NO_CLIP, &mut out);
+        (out[0].rect[1], out[1].rect[1])
+    };
+    let (base, raised) = tops(&mut ui, 3.);
+    assert_eq!(raised, base - 3.);
+    let (base, lowered) = tops(&mut ui, -3.1);
+    assert_eq!(lowered, base + 3., "rounded to the device pixel");
 }
