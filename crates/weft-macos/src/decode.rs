@@ -20,8 +20,11 @@ pub fn decode_image(bytes: &[u8]) -> Option<Image> {
     let rep = NSBitmapImageRep::initWithData(NSBitmapImageRep::alloc(), &NSData::with_bytes(bytes))?;
     let source = rep.CGImage()?;
     let (width, height) = (CGImage::width(Some(&source)), CGImage::height(Some(&source)));
+    if !fits_decode_limit(width, height) {
+        return None;
+    }
     let pixels = premultiplied_rgba(&source, width, height)?;
-    Some(Image { width: width as u32, height: height as u32, pixels: pixels.into() })
+    Image::new(width as u32, height as u32, pixels)
 }
 
 /// Reads and decodes an image file. See [`decode_image`].
@@ -30,8 +33,17 @@ pub fn load_image(path: &Path) -> io::Result<Image> {
     decode_image(&bytes).ok_or_else(|| io::Error::other(format!("could not decode {}", path.display())))
 }
 
+/// Whether an image of this size may be decoded: at most 64 million pixels.
+pub fn fits_decode_limit(width: usize, height: usize) -> bool {
+    const MAX_PIXELS: usize = 64_000_000;
+    width.checked_mul(height).is_some_and(|n| n <= MAX_PIXELS)
+}
+
 /// Encodes an image as PNG bytes.
 pub fn encode_png(image: &Image) -> io::Result<Vec<u8>> {
+    if !image.is_well_formed() {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "the pixels are not width * height * 4 bytes"));
+    }
     let mut bgra: Vec<u8> = image.pixels.as_chunks::<4>().0.iter().flat_map(|&[r, g, b, a]| [b, g, r, a]).collect();
     png::encode(&mut bgra, image.width as usize, image.height as usize)
 }
@@ -68,5 +80,28 @@ mod tests {
     #[test]
     fn bytes_that_are_not_an_image_do_not_decode() {
         assert!(decode_image(b"not an image").is_none());
+    }
+}
+
+#[cfg(test)]
+mod size_tests {
+    use std::io::ErrorKind;
+    use std::rc::Rc;
+
+    use weft::Image;
+
+    use super::{encode_png, fits_decode_limit};
+
+    #[test]
+    fn encode_png_rejects_pixels_of_the_wrong_length() {
+        let image = Image { width: 2, height: 2, pixels: Rc::from(vec![0u8; 15]) };
+        assert_eq!(encode_png(&image).unwrap_err().kind(), ErrorKind::InvalidInput);
+    }
+
+    #[test]
+    fn an_image_over_64_million_pixels_is_not_decoded() {
+        assert!(fits_decode_limit(8000, 8000));
+        assert!(!fits_decode_limit(8001, 8000));
+        assert!(!fits_decode_limit(u32::MAX as usize, u32::MAX as usize));
     }
 }

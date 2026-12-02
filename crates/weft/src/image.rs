@@ -70,9 +70,38 @@ pub(crate) fn fit(bx: Rect, (w, h): (f32, f32), fit: Fit) -> (Rect, [f32; 4]) {
     }
 }
 
+impl Image {
+    /// An image from its size and pixels. `None` when `pixels` is not
+    /// `width * height * 4` bytes.
+    pub fn new(width: u32, height: u32, pixels: impl Into<Rc<[u8]>>) -> Option<Image> {
+        let image = Image { width, height, pixels: pixels.into() };
+        image.is_well_formed().then_some(image)
+    }
+
+    /// Whether `pixels` holds exactly `width * height` RGBA pixels.
+    pub fn is_well_formed(&self) -> bool {
+        pixel_bytes(self.width, self.height) == Some(self.pixels.len())
+    }
+}
+
+/// The bytes of `width` by `height` RGBA pixels, `None` when that overflows.
+fn pixel_bytes(width: u32, height: u32) -> Option<usize> {
+    (width as usize).checked_mul(height as usize)?.checked_mul(4)
+}
+
+/// Why an image's pixels do not fit its size.
+fn pixel_mismatch(image: &Image) -> String {
+    let (w, h, len) = (image.width, image.height, image.pixels.len());
+    match pixel_bytes(image.width, image.height) {
+        Some(expected) => format!("an image of {w}x{h} pixels needs {expected} bytes, but has {len}"),
+        None => format!("an image of {w}x{h} pixels is too large"),
+    }
+}
+
 impl Ui {
     /// Adds an image and returns its id. Nodes draw it with [`crate::img`].
     pub fn add_image(&mut self, image: Image) -> ImageId {
+        assert!(image.is_well_formed(), "{}", pixel_mismatch(&image));
         let idx = match self.free_images.pop() {
             Some(idx) => idx,
             None => {
@@ -149,5 +178,36 @@ mod tests {
     fn an_empty_image_shows_the_box_whole() {
         let bx = Rect::new(0., 0., 40., 40.);
         assert_eq!(fit(bx, (0., 0.), Fit::Cover), (bx, [0., 0., 1., 1.]));
+    }
+}
+
+#[cfg(test)]
+mod pixel_tests {
+    use super::*;
+    use crate::geom::Size;
+    use crate::text::FakeText;
+    use crate::div;
+
+    fn ui() -> Ui {
+        Ui::new(Box::new(FakeText::default()), Size { w: 10., h: 10. }, 1., div())
+    }
+
+    #[test]
+    fn image_new_rejects_pixels_of_the_wrong_length() {
+        assert!(Image::new(2, 2, vec![0; 15]).is_none());
+        assert!(Image::new(2, 2, vec![0; 17]).is_none());
+        assert!(Image::new(2, 2, vec![0; 16]).is_some());
+    }
+
+    #[test]
+    fn image_new_rejects_a_size_whose_byte_count_overflows() {
+        assert!(Image::new(u32::MAX, u32::MAX, Vec::new()).is_none());
+    }
+
+    #[test]
+    #[should_panic(expected = "needs 16 bytes, but has 15")]
+    fn add_image_panics_and_names_both_lengths() {
+        let image = Image { width: 2, height: 2, pixels: Rc::from(vec![0u8; 15]) };
+        ui().add_image(image);
     }
 }
