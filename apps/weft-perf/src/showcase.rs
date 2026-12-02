@@ -16,6 +16,8 @@ use weft::{
 use crate::metrics::{Cost, Sample};
 use crate::theme::Theme;
 
+use crate::workspace::Workspace;
+
 pub const TABLE_ROWS: usize = 5_000;
 pub const MESSAGES: usize = 5_000;
 pub const BUTTON_PAGE: usize = 9;
@@ -103,7 +105,7 @@ pub fn list_page() -> usize {
     pages().position(|name| name == "List").unwrap_or(0)
 }
 
-fn workspace_page() -> usize {
+pub fn workspace_page() -> usize {
     pages().position(|name| name == "Trading workspace").unwrap_or(0)
 }
 
@@ -126,6 +128,7 @@ enum Command {
     Select(usize),
     Scroll(Scroll),
     ToggleRefresh,
+    ToggleStream,
 }
 
 type Commands = Rc<RefCell<Vec<Command>>>;
@@ -563,6 +566,7 @@ enum Page {
     Components { scroll: NodeId, badges: Vec<Badge> },
     Table { list: VirtualList, caption: NodeId },
     List { list: VirtualList },
+    Workspace,
     Placeholder,
 }
 
@@ -584,6 +588,7 @@ pub struct Showcase {
     toolbar: NodeId,
     track: NodeId,
     refresh_switch: NodeId,
+    stream_switch: NodeId,
     spinner: Option<NodeId>,
     sidebar_scroll: NodeId,
     sidebar_rows: Vec<NodeId>,
@@ -596,6 +601,7 @@ pub struct Showcase {
     page: Page,
     table: Table,
     messages: Vec<Message>,
+    workspace: Workspace,
     pub scroll: Scroll,
     direction: f32,
     pub spinning: bool,
@@ -628,6 +634,7 @@ impl Showcase {
         let toolbar = Slot::default();
         let track = Slot::default();
         let refresh_switch = Slot::default();
+        let stream_switch = Slot::default();
         let sidebar_scroll = Slot::default();
         let unread_text = Slot::default();
         let title = Slot::default();
@@ -672,7 +679,7 @@ impl Showcase {
             )
             .child(div().w(1.).h(16.).bg(border))
             .child(Self::switch_el(&t, "Refresh data", false).on_click(send(&commands, Command::ToggleRefresh)).slot(&refresh_switch))
-            .child(Self::switch_el(&t, "Stream quotes", false));
+            .child(Self::switch_el(&t, "Stream quotes", false).on_click(send(&commands, Command::ToggleStream)).slot(&stream_switch));
 
         let mut index = 0;
         let sidebar_groups: Vec<El> = groups()
@@ -795,6 +802,7 @@ impl Showcase {
             toolbar: get(&toolbar),
             track: get(&track),
             refresh_switch: get(&refresh_switch),
+            stream_switch: get(&stream_switch),
             spinner: None,
             sidebar_scroll: get(&sidebar_scroll),
             sidebar_rows: row_slots.iter().map(get).collect(),
@@ -817,6 +825,7 @@ impl Showcase {
             page: Page::Placeholder,
             table: Table::new(),
             messages: messages(),
+            workspace: Workspace::new(t.clone()),
             scroll: Scroll::Off,
             direction: 1.,
             spinning: false,
@@ -936,6 +945,26 @@ impl Showcase {
         self.update_caption(ui);
     }
 
+    /// Starts or stops the workspace's quote stream and shows the workspace,
+    /// as `gpui_perf`'s switch does.
+    pub fn set_streaming(&mut self, ui: &mut Ui, on: bool) {
+        if self.workspace.streaming() == on {
+            return;
+        }
+        self.workspace.set_streaming(on);
+        let el = Self::switch_el(&self.t, "Stream quotes", on).on_click(send(&self.commands, Command::ToggleStream));
+        self.stream_switch = Self::replace(ui, self.stream_switch, el);
+        self.select(ui, workspace_page());
+    }
+
+    pub fn set_quotes_per_tick(&mut self, quotes: usize) {
+        self.workspace.quotes_per_tick = quotes;
+    }
+
+    pub fn hover_watchlist(&self, ui: &mut Ui, frame: usize) {
+        self.workspace.hover(ui, frame);
+    }
+
     fn update_caption(&self, ui: &mut Ui) {
         if let Page::Table { caption, .. } = &self.page {
             ui.set_text(
@@ -978,6 +1007,7 @@ impl Showcase {
         };
         ui.set_text(self.description, &description);
         ui.clear_children(self.host);
+        self.workspace.unmount();
         self.page = match kind {
             PageKind::Components => {
                 let scroll = Slot::default();
@@ -1051,7 +1081,11 @@ impl Showcase {
                 let list = VirtualList::new(ui, container.get().unwrap(), MESSAGES, 80.).with_overscan(200.);
                 Page::List { list }
             }
-            PageKind::Workspace | PageKind::Chat => {
+            PageKind::Workspace => {
+                self.workspace.mount(ui, self.host);
+                Page::Workspace
+            }
+            PageKind::Chat => {
                 ui.append(self.host, div().p(24.).child("Not built in Weft yet."));
                 Page::Placeholder
             }
@@ -1072,6 +1106,7 @@ impl Showcase {
                 let unread = self.unread % 20;
                 list.update(ui, &mut |_, ix| message_item(t, &messages[ix], ix < unread));
             }
+            Page::Workspace => self.workspace.update_list(ui),
             _ => {}
         }
     }
@@ -1126,6 +1161,7 @@ impl Showcase {
             (Scroll::Page, Page::Components { scroll, .. }) => Some(*scroll),
             (Scroll::Table, Page::Table { list, .. }) => Some(list.container()),
             (Scroll::List, Page::List { list }) => Some(list.container()),
+            (Scroll::Watchlist, Page::Workspace) => self.workspace.list_container(),
             _ => None,
         }
     }
@@ -1192,6 +1228,10 @@ impl Showcase {
                     let on = !self.refreshing;
                     self.set_refreshing(ui, on);
                 }
+                Command::ToggleStream => {
+                    let on = !self.workspace.streaming();
+                    self.set_streaming(ui, on);
+                }
             }
         }
         let now = Instant::now();
@@ -1201,6 +1241,7 @@ impl Showcase {
         if self.refreshing && due(&mut self.next_refresh, REFRESH_EVERY, now) {
             self.refresh_rows(ui);
         }
+        self.workspace.step(ui, now);
         if due(&mut self.next_sample, SAMPLE_EVERY, now) {
             self.sample(ui);
         }
@@ -1217,6 +1258,9 @@ impl Showcase {
         if self.refreshing {
             wake = wake.min(self.next_refresh);
         }
+        if let Some(tick) = self.workspace.next_tick() {
+            wake = wake.min(tick);
+        }
         ui.wake_at(wake);
     }
 
@@ -1227,6 +1271,11 @@ impl Showcase {
             "3" => self.set_scroll(ui, Scroll::Page),
             "4" => self.set_scroll(ui, Scroll::Table),
             "5" => self.set_scroll(ui, Scroll::List),
+            "6" => self.set_scroll(ui, Scroll::Watchlist),
+            "q" => {
+                let on = !self.workspace.streaming();
+                self.set_streaming(ui, on);
+            }
             "r" => {
                 let on = !self.refreshing;
                 self.set_refreshing(ui, on);

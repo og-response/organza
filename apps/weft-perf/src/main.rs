@@ -8,6 +8,7 @@ mod clock;
 mod metrics;
 mod showcase;
 mod theme;
+mod workspace;
 
 #[cfg(target_os = "macos")]
 fn main() {
