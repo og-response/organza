@@ -65,8 +65,14 @@ pub(crate) fn tab(ui: &mut Ui) {
 
 /// Whether some drawn box sits at `id`'s box, to the device pixel, with the border colour `color`.
 pub(crate) fn border_is(ui: &Ui, id: NodeId, color: weft::Color) -> bool {
+    border_is_from(ui, id, color, point(0., 0.))
+}
+
+/// As [`border_is`], for a box drawn in a scroll layer: its instances are
+/// relative to the layer's origin `from`, which is the scroll container's box.
+pub(crate) fn border_is_from(ui: &Ui, id: NodeId, color: weft::Color, from: Point) -> bool {
     let b = ui.bounds(id).expect("laid out");
-    let rect = [b.x, b.y, b.w, b.h];
+    let rect = [b.x - from.x, b.y - from.y, b.w, b.h];
     let near = |a: [f32; 4]| a.iter().zip(rect).all(|(x, y)| (x - y).abs() <= 1.);
     (0..ui.layer_slots() as u32).filter(|&l| ui.layer_live(l)).any(|l| {
         ui.layer_instances(l).0.iter().any(|i| near(i.rect) && i.border_color == color.pack_premul())
@@ -91,6 +97,17 @@ pub(crate) fn focus_drawn(ui: &Ui, color: weft::Color) -> bool {
 pub(crate) fn ring_is(ui: &Ui, id: NodeId, color: weft::Color) -> bool {
     let b = ui.bounds(id).expect("laid out");
     let rect = [b.x - 2., b.y - 2., b.w + 4., b.h + 4.];
+    let near = |a: [f32; 4]| a.iter().zip(rect).all(|(x, y)| (x - y).abs() <= 1.);
+    let packed = color.pack_premul();
+    (0..ui.layer_slots() as u32).filter(|&l| ui.layer_live(l)).any(|l| {
+        ui.layer_instances(l).0.iter().any(|i| near(i.rect) && i.color == packed)
+    })
+}
+
+/// Whether a drawn box sits at `id`'s box, to the device pixel, filled with `color`.
+pub(crate) fn filled_with(ui: &Ui, id: NodeId, color: weft::Color) -> bool {
+    let b = ui.bounds(id).expect("laid out");
+    let rect = [b.x, b.y, b.w, b.h];
     let near = |a: [f32; 4]| a.iter().zip(rect).all(|(x, y)| (x - y).abs() <= 1.);
     let packed = color.pack_premul();
     (0..ui.layer_slots() as u32).filter(|&l| ui.layer_live(l)).any(|l| {

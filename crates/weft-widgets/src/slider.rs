@@ -1,13 +1,15 @@
 //! Sliders: a value from 0 to 1, set by a press or a drag on the track and by
 //! the arrow keys.
 
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 use std::rc::Rc;
 
 use weft::taffy::prelude::{Dimension, LengthPercentageAuto};
-use weft::{Cursor, DragEvent, DragPhase, El, Slot, Ui, div, point};
+use weft::{Cursor, DragEvent, DragPhase, El, Slot, Ui, div};
 
 use crate::Theme;
+use crate::callback::Callback;
+use crate::outline::{inside, outlined};
 
 /// The knob's side, and so the inset the track keeps at each end.
 const KNOB: f32 = 18.;
@@ -18,15 +20,12 @@ const HEIGHT: f32 = 20.;
 /// How far an arrow key moves the value.
 const STEP: f32 = 0.05;
 
-/// What a slider calls when the value changes.
-type OnChange = Box<dyn FnMut(&mut Ui, f32)>;
-
 /// The state a slider's handlers share.
 struct Shared {
     value: Cell<f32>,
     fill: Slot,
     knob: Slot,
-    on_change: RefCell<OnChange>,
+    on_change: Callback<f32>,
 }
 
 impl Shared {
@@ -46,7 +45,7 @@ impl Shared {
         if let Some(f) = self.fill.get() {
             ui.set_style(f, |s| s.size.width = Dimension::percent(value));
         }
-        (self.on_change.borrow_mut())(ui, value);
+        self.on_change.call(ui, value);
     }
 }
 
@@ -54,16 +53,17 @@ impl Theme {
     /// A slider at `value`, from 0 to 1. The value is clamped, and NaN counts as
     /// 0. A press on the track moves the knob there and starts a drag; the
     /// arrow keys move it by 0.05 and Home and End go to the ends. `on_change`
-    /// is called only when the value changes.
+    /// is called only when the value changes; a change made inside it is shown
+    /// but does not call it again. Its keyboard focus is a 2 px outline.
     pub fn slider(&self, value: f32, on_change: impl FnMut(&mut Ui, f32) + 'static) -> El {
         let value = clamp_unit(value);
         let shared = Rc::new(Shared {
             value: Cell::new(value),
             fill: Slot::default(),
             knob: Slot::default(),
-            on_change: RefCell::new(Box::new(on_change)),
+            on_change: Callback::new(on_change),
         });
-        let rail = div().absolute().left(0.).right(0.).top(8.).h(4.).rounded(2.).bg(self.border);
+        let rail = div().absolute().left(inside(0.)).right(inside(0.)).top(inside(8.)).h(4.).rounded(2.).bg(self.border);
         let fill = div()
             .slot(&shared.fill)
             .absolute()
@@ -85,14 +85,13 @@ impl Theme {
             .border_color(self.accent)
             .style(|s| s.margin.left = LengthPercentageAuto::length(-KNOB / 2.))
             .style(|s| s.inset.left = LengthPercentageAuto::percent(value));
-        let track = div().absolute().left(KNOB / 2.).right(KNOB / 2.).top(0.).bottom(0.).child(fill).child(knob);
+        let track = div().absolute().left(inside(KNOB / 2.)).right(inside(KNOB / 2.)).top(inside(0.)).bottom(inside(0.)).child(fill).child(knob);
         let (drag, keys) = (shared.clone(), shared);
-        div()
+        let slider = div()
             .w(WIDTH)
             .h(HEIGHT)
             .focusable()
             .cursor(Cursor::Pointer)
-            .focus_shadow(self.focus, point(0., 0.), 0., 2.)
             .child(rail)
             .child(track)
             .on_drag(move |ui, id, e: DragEvent| {
@@ -112,7 +111,8 @@ impl Theme {
                 };
                 keys.set(ui, next);
                 true
-            })
+            });
+        outlined(slider, self.focus)
     }
 }
 
@@ -217,6 +217,54 @@ mod tests {
         key(&mut ui, "left");
         key(&mut ui, "home");
         assert!(log.borrow().is_empty());
+    }
+
+    #[test]
+    fn a_focused_slider_shows_a_2_px_outline_inside_its_box_and_keeps_its_knob_in_place() {
+        let theme = Theme::light();
+        let mut ui = ui_with(theme.slider(0.4, |_, _| {}));
+        let slider = widget(&ui);
+        let before = centre(&ui, child(&ui, child(&ui, slider, 1), 1));
+        tab(&mut ui);
+        assert!(border_is(&ui, slider, theme.focus));
+        assert!(!ring_is(&ui, slider, theme.focus), "no 2 px fill around the slider");
+        assert!(!filled_with(&ui, slider, theme.focus));
+        assert_eq!(ui.layout_size(slider).map(|s| (s.w, s.h)), Some((160., 20.)));
+        assert_eq!(centre(&ui, child(&ui, child(&ui, slider, 1), 1)), before, "the knob does not move");
+    }
+
+    #[test]
+    fn a_slot_given_to_a_slider_is_the_slider_and_its_knob_still_moves() {
+        let slot = weft::Slot::default();
+        let mut ui = ui_with(Theme::light().slider(0., |_, _| {}).slot(&slot));
+        assert_eq!(slot.get(), Some(widget(&ui)));
+        let track = widget(&ui);
+        click_on(&mut ui, track);
+        assert!(knob_centre_is(&ui, 9. + 0.5 * 142.), "{}", knob_centre(&ui));
+    }
+
+    #[test]
+    fn on_change_may_change_the_slider_again_and_that_change_is_shown_without_a_second_call() {
+        let log = Log::default();
+        let slot = weft::Slot::default();
+        let (inner, seen) = (slot.clone(), log.clone());
+        let mut ui = ui_with(
+            Theme::light()
+                .slider(0.5, move |ui, v| {
+                    seen.borrow_mut().push(v);
+                    if let Some(id) = inner.get() {
+                        ui.focus(id);
+                        ui.key(&weft::Key { name: "right".into(), ..Default::default() });
+                    }
+                })
+                .slot(&slot),
+        );
+        let slider = widget(&ui);
+        press(&mut ui, point(9. + 0.6 * 142., 10.));
+        assert_eq!(*log.borrow(), vec![0.6], "the nested change does not call on_change");
+        assert!(knob_centre_is(&ui, 9. + 0.65 * 142.), "the nested change is shown: {}", knob_centre(&ui));
+        release(&mut ui, point(9. + 0.6 * 142., 10.));
+        assert_eq!(slot.get(), Some(slider));
     }
 
     #[test]

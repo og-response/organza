@@ -6,9 +6,12 @@ use crate::Theme;
 
 impl Theme {
     /// A single-line text field with `initial` text, 200 px wide unless the
-    /// app sets a width. Chain `placeholder`, `on_change` and `on_submit` on it.
+    /// app sets a width. It keeps its full height in a short column, and its
+    /// border is muted while hovered, unless it has the focus. Chain
+    /// `placeholder`, `on_change` and `on_submit` on it.
     pub fn text_field(&self, initial: &str) -> El {
         text_input(initial)
+            .flex_shrink_0()
             .w(200.)
             .px(10.)
             .py(8.)
@@ -16,6 +19,7 @@ impl Theme {
             .bg(self.surface)
             .border(1.)
             .border_color(self.border)
+            .hover_border_color(self.muted)
             .focus_border_color(self.focus)
             .text_size(self.text_size)
             .text_color(self.text)
@@ -59,6 +63,28 @@ mod tests {
         assert_eq!((changes.get(), ui.input_text(field)), (1, Some("ab")));
         ui.edit(EditCommand::Enter);
         assert_eq!(submitted.borrow().as_str(), "ab");
+    }
+
+    #[test]
+    fn in_a_column_too_short_for_it_a_field_keeps_a_line_plus_its_padding_and_border() {
+        let theme = Theme::light();
+        let roomy = ui_with(theme.text_field(""));
+        let full = roomy.layout_size(widget(&roomy)).map_or(0., |s| s.h);
+        assert!(full >= 16. + 2., "one line, the padding and the border: {full}");
+        let ui = ui_with(weft::div().h(10.).flex_col().child(theme.text_field("")));
+        assert_eq!(ui.layout_size(child(&ui, widget(&ui), 0)).map(|s| s.h), Some(full));
+    }
+
+    #[test]
+    fn a_hovered_field_shows_the_muted_border_unless_it_has_the_focus() {
+        let theme = Theme::light();
+        let mut ui = ui_with(theme.text_field(""));
+        let field = widget(&ui);
+        let at = centre(&ui, field);
+        move_to(&mut ui, at);
+        assert!(border_is(&ui, field, theme.muted));
+        tab(&mut ui);
+        assert!(border_is(&ui, field, theme.focus), "the focus border wins over the hover border");
     }
 
     #[test]

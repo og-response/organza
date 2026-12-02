@@ -5,8 +5,9 @@ use weft::{Color, Cursor, El, div, text};
 use crate::Theme;
 
 impl Theme {
-    /// A button with `label`. Give it an `on_click`: a press, Enter or Space
-    /// calls it while the button has the focus.
+    /// A button with `label`, centred when the button is wider than the label.
+    /// Give it an `on_click`: a press, Enter or Space calls it while the button
+    /// has the focus.
     pub fn button(&self, label: &str) -> El {
         self.button_with(label, self.surface, self.text, self.hover, self.pressed, self.border)
     }
@@ -21,6 +22,9 @@ impl Theme {
         div()
             .focusable()
             .cursor(Cursor::Pointer)
+            .flex()
+            .items_center()
+            .justify_center()
             .px(14.)
             .py(8.)
             .rounded(self.radius)
@@ -56,6 +60,13 @@ mod tests {
         let t = widget(&ui);
         click_on(&mut ui, t);
         assert_eq!(clicks.get(), 3);
+    }
+
+    #[test]
+    fn a_button_wider_than_its_label_shows_the_label_in_the_centre() {
+        let ui = ui_with(Theme::light().button("Save").w(200.));
+        let (b, t) = (ui.bounds(widget(&ui)).expect("laid out"), ui.bounds(child(&ui, widget(&ui), 0)).expect("laid out"));
+        assert!((t.x + t.w / 2. - (b.x + b.w / 2.)).abs() < 0.5, "centred across: {t:?} in {b:?}");
     }
 
     #[test]

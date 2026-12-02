@@ -21,7 +21,9 @@
 #![forbid(unsafe_code)]
 
 mod button;
+mod callback;
 mod dialog;
+mod outline;
 mod place;
 mod scroll_area;
 mod select;
