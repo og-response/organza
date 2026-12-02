@@ -146,6 +146,24 @@ impl VirtualList {
         stepped
     }
 
+    /// Changes the number of items. The built items and measured heights
+    /// below the new count stay, so the rows that stay do not move. The next
+    /// [`VirtualList::update`] builds what is in view.
+    pub fn set_count(&mut self, ui: &mut Ui, count: usize) {
+        self.count = count;
+        self.heights.resize(count, f32::NAN);
+        let keep = count.saturating_sub(self.first);
+        while self.items.len() > keep {
+            let back = self.items.pop_back().unwrap();
+            ui.remove(back);
+        }
+        if self.first > count {
+            self.first = count;
+            self.top_h = (0..count).map(|i| self.height(i)).sum();
+        }
+        self.sync_spacers(ui);
+    }
+
     fn sync_spacers(&mut self, ui: &mut Ui) {
         let after = self.first + self.items.len();
         let rest: f32 = (after..self.count).map(|i| self.height(i)).sum();

@@ -279,24 +279,34 @@ impl El {
         self
     }
 
+    /// Makes the node a flex container, unless it is hidden.
+    fn make_flex(&mut self) {
+        if self.style.display != Display::None {
+            self.style.display = Display::Flex;
+        }
+    }
+
     // Display and flex.
     pub fn flex(mut self) -> Self {
-        self.style.display = Display::Flex;
+        self.make_flex();
         self
     }
     pub fn flex_col(mut self) -> Self {
-        self.style.display = Display::Flex;
+        self.make_flex();
         self.style.flex_direction = FlexDirection::Column;
         self
     }
     pub fn flex_row(mut self) -> Self {
+        self.make_flex();
         self.style.flex_direction = FlexDirection::Row;
         self
     }
     pub fn flex_wrap(mut self) -> Self {
+        self.make_flex();
         self.style.flex_wrap = FlexWrap::Wrap;
         self
     }
+    /// Hides the node and its subtree. Nothing set after it shows it again.
     pub fn hidden(mut self) -> Self {
         self.style.display = Display::None;
         self
@@ -316,42 +326,52 @@ impl El {
         self
     }
     pub fn items_center(mut self) -> Self {
+        self.make_flex();
         self.style.align_items = AlignItems::CENTER;
         self
     }
     pub fn items_start(mut self) -> Self {
+        self.make_flex();
         self.style.align_items = AlignItems::FLEX_START;
         self
     }
     pub fn items_end(mut self) -> Self {
+        self.make_flex();
         self.style.align_items = AlignItems::FLEX_END;
         self
     }
     pub fn items_baseline(mut self) -> Self {
+        self.make_flex();
         self.style.align_items = AlignItems::BASELINE;
         self
     }
     pub fn justify_center(mut self) -> Self {
+        self.make_flex();
         self.style.justify_content = AlignContent::CENTER;
         self
     }
     pub fn justify_end(mut self) -> Self {
+        self.make_flex();
         self.style.justify_content = AlignContent::FLEX_END;
         self
     }
     pub fn justify_between(mut self) -> Self {
+        self.make_flex();
         self.style.justify_content = AlignContent::SPACE_BETWEEN;
         self
     }
     pub fn gap(mut self, v: f32) -> Self {
+        self.make_flex();
         self.style.gap = taffy::Size { width: len(v), height: len(v) };
         self
     }
     pub fn gap_x(mut self, v: f32) -> Self {
+        self.make_flex();
         self.style.gap.width = len(v);
         self
     }
     pub fn gap_y(mut self, v: f32) -> Self {
+        self.make_flex();
         self.style.gap.height = len(v);
         self
     }
