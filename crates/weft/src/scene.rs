@@ -10,6 +10,13 @@ use crate::tree::{LayerKind, NONE, Paint, Ui};
 pub const KIND_QUAD: u32 = 0;
 pub const KIND_GLYPH: u32 = 1;
 pub const KIND_SHADOW: u32 = 2;
+/// A round-ended stroke: `rect` holds both ends, `data[0]` half its width.
+pub const KIND_SEGMENT: u32 = 3;
+/// A convex quadrilateral: `rect` holds two corners, `data` the other two.
+pub const KIND_POLY4: u32 = 4;
+/// A ring segment: `rect` holds centre, radius and half width; `data` the
+/// start angle and sweep, clockwise from 12 o'clock.
+pub const KIND_ARC: u32 = 5;
 
 /// One quad, glyph or shadow. The layout matches the Metal shader's.
 #[repr(C)]
@@ -296,6 +303,13 @@ impl Ui {
                     }
                 }
             }
+        }
+        if alpha > 0.
+            && let Some(painter) = self.nodes[n as usize].painter.clone()
+        {
+            let size = self.nodes[n as usize].layout.size;
+            let size = crate::geom::Size { w: size.width, h: size.height };
+            painter(&mut crate::canvas::Canvas { size, origin, clip, alpha, out });
         }
         if self.nodes[n as usize].text.is_some() && alpha > 0. {
             self.emit_text(n, origin, alpha, clip, out);

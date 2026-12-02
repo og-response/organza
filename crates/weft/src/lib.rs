@@ -2,6 +2,7 @@
 //! encoded into per-layer GPU instances, patched in place on paint changes.
 #![forbid(unsafe_code)]
 
+mod canvas;
 pub mod color;
 pub mod el;
 pub mod geom;
@@ -12,12 +13,13 @@ pub mod scene;
 pub mod text;
 mod tree;
 
+pub use canvas::{Canvas, Painter};
 pub use color::{Color, hsla, rgb, rgba};
-pub use el::{El, FONT_BOLD, FONT_MEDIUM, FONT_SEMIBOLD, Handler, Slot, div, text};
+pub use el::{El, FONT_BOLD, FONT_MEDIUM, FONT_SEMIBOLD, Handler, Slot, canvas, div, text};
 pub use geom::{Corners, Edges, Point, Rect, Size, point, size};
 pub use input::Event;
 pub use list::VirtualList;
-pub use scene::{DrawItem, Instance, KIND_GLYPH, KIND_QUAD, KIND_SHADOW, NO_CLIP};
+pub use scene::{DrawItem, Instance, KIND_ARC, KIND_GLYPH, KIND_POLY4, KIND_QUAD, KIND_SEGMENT, KIND_SHADOW, NO_CLIP};
 pub use tree::{FrameStats, LayerKind, NodeId, Paint, Shadow, Ui};
 
 pub use taffy;

@@ -405,3 +405,52 @@ fn a_patch_keeps_the_clip_of_its_ancestors() {
     assert_eq!(ui.stats().layers_encoded, 0);
     assert_eq!(ui.layer_instances(0).0[0].clip, [0., 0., 40., 40.]);
 }
+
+#[test]
+fn a_canvas_draws_in_its_own_coordinates_with_the_clip_and_opacity_around_it() {
+    let ui = ui(div().size_full().p(10.).child(
+        div().w(50.).h(50.).overflow_hidden().opacity(0.5).child(canvas(|c| {
+            assert_eq!(c.size, size(40., 20.));
+            c.line(point(0., 0.), point(40., 20.), 2., Color::BLACK);
+            c.triangle(point(0., 0.), point(6., 0.), point(3., 4.), Color::BLACK);
+            c.arc(point(20., 10.), 8., 0., 1., 4., Color::BLACK);
+        }).w(40.).h(20.)),
+    ));
+    let shapes = ui.layer_instances(0).0;
+    assert_eq!(shapes.iter().map(|i| i.kind).collect::<Vec<_>>(), [KIND_SEGMENT, KIND_POLY4, KIND_ARC]);
+    assert_eq!(shapes[0].rect, [10., 10., 50., 30.], "both ends, moved to the node");
+    assert_eq!(shapes[0].data[0], 1., "half the width");
+    assert_eq!(shapes[2].rect, [30., 20., 8., 2.]);
+    for s in shapes {
+        assert_eq!(s.clip, [10., 10., 60., 60.]);
+        assert_eq!(s.color, Color::BLACK.opacity(0.5).pack_premul());
+    }
+}
+
+#[test]
+fn repainting_the_same_shapes_patches_and_more_shapes_re_encode() {
+    use std::cell::Cell;
+    use std::rc::Rc;
+    let (points, slot) = (Rc::new(Cell::new(3usize)), Slot::default());
+    let data = points.clone();
+    let mut ui = ui(div().size_full().child(
+        canvas(move |c| {
+            let pts: Vec<Point> = (0..data.get()).map(|i| point(i as f32 * 10., (i % 2) as f32 * 5.)).collect();
+            c.area(&pts, 20., Color::BLACK);
+            c.polyline(&pts, 1., Color::WHITE);
+        })
+        .w(100.)
+        .h(20.)
+        .slot(&slot),
+    ));
+    let canvas_node = slot.get().unwrap();
+    assert_eq!(ui.layer_instances(0).0.len(), 4);
+    ui.repaint(canvas_node);
+    ui.prepare();
+    assert_eq!((ui.stats().patches, ui.stats().layers_encoded), (1, 0));
+    points.set(5);
+    ui.repaint(canvas_node);
+    ui.prepare();
+    assert_eq!(ui.stats().layers_encoded, 1);
+    assert_eq!(ui.layer_instances(0).0.len(), 8);
+}
