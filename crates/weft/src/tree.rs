@@ -361,8 +361,11 @@ pub struct Ui {
     pub(crate) icons: Vec<Icon>,
     /// Icon masks in the atlas, by icon index and device size.
     pub(crate) icon_masks: FxHashMap<(u32, u32, u32), [u16; 4]>,
-    /// The text atlas generation the instances were last encoded in.
-    pub(crate) atlas_gen: u64,
+    /// The earliest time the text atlas may start over again, set when a
+    /// start over left a glyph or mask out.
+    pub(crate) atlas_hold: Option<std::time::Instant>,
+    /// Whether a start over was asked for during the hold, and waits for it to end.
+    pub(crate) atlas_owed: bool,
     /// The focused node, or NONE.
     pub(crate) focused: u32,
     /// Whether the focus came from the keyboard, so the focused node shows its focus paint.
@@ -421,7 +424,8 @@ impl Ui {
             free_images: Vec::new(),
             icons: Vec::new(),
             icon_masks: FxHashMap::default(),
-            atlas_gen: 0,
+            atlas_hold: None,
+            atlas_owed: false,
             focused: NONE,
             focus_keyboard: false,
             drag_input: NONE,

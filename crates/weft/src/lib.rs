@@ -29,7 +29,7 @@ pub use edit::{Clipboard, EditCommand, MemoryClipboard, Motion};
 pub use el::{El, FONT_BOLD, FONT_MEDIUM, FONT_SEMIBOLD, Handler, Refine, Slot, canvas, div, icon, img, text, text_input};
 pub use geom::{Corners, Edges, Point, Rect, Size, point, size};
 pub use icon::{Icon, IconId, Shape};
-pub use image::{Fit, Image, ImageFill, ImageId};
+pub use image::{Fit, Image, ImageFill, ImageId, MAX_IMAGE_SIDE};
 pub use focus::Key;
 pub use input::{Cursor, DragEvent, DragPhase, Event};
 pub use path::{Path, Segment};
