@@ -192,6 +192,12 @@ medians within 0.02 ms for Weft and 0.04 ms for GPUI Fast in every scenario.
 Medians this small move the ratios: ScrollPage reads 3.2× there and 5.7×
 here. They are kept as history.
 
+[`2026-12-02-1453`](bench/results/2026-12-02-1453/) is Weft alone, three
+rounds, after shadows, gradients and transitions landed (5948ce4). Every
+scenario's CPU p50 is within 0.02 ms of the table above, and instructions
+per frame are the same, so the new effects cost nothing when a page does
+not use them.
+
 ## Run it yourself
 
 ```sh
