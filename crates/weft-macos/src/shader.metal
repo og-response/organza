@@ -11,14 +11,13 @@ struct Instance {
     uint kind;
 };
 
-// The colour atlas is RGBA, COLOR_ATLAS_SIZE pixels wide and high (atlas.rs).
-constant float COLOR_ATLAS_SIZE = 1024.0;
-
 // a: viewport width and height in device pixels, layer offset in logical pixels.
-// b: scale, atlas width, atlas height, zoom of the layer (1 unless a transform scales it).
+// b: scale, mask atlas width, mask atlas height, zoom of the layer (1 unless a transform scales it).
+// c: colour atlas width and height, which is square.
 struct Uniforms {
     float4 a;
     float4 b;
+    float4 c;
 };
 
 struct VOut {
@@ -75,7 +74,7 @@ vertex VOut vs(uint vid [[vertex_id]], uint iid [[instance_id]],
     o.border = i.border;
     o.kind = i.kind;
     o.scale = u.b.x * zoom;
-    float2 atlas_size = i.kind == 8 ? float2(COLOR_ATLAS_SIZE) : u.b.yz;
+    float2 atlas_size = i.kind == 8 ? float2(u.c.x) : u.b.yz;
     o.uv = (i.data.xy + corner * i.data.zw) / atlas_size;
     return o;
 }

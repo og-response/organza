@@ -342,6 +342,8 @@ pub struct Ui {
     pub(crate) icons: Vec<Icon>,
     /// Icon masks in the atlas, by icon index and device size.
     pub(crate) icon_masks: FxHashMap<(u32, u32, u32), [u16; 4]>,
+    /// The text atlas generation the instances were last encoded in.
+    pub(crate) atlas_gen: u64,
     /// The focused node, or NONE.
     pub(crate) focused: u32,
     /// Whether the focus came from the keyboard, so the focused node shows its focus paint.
@@ -392,6 +394,7 @@ impl Ui {
             free_images: Vec::new(),
             icons: Vec::new(),
             icon_masks: FxHashMap::default(),
+            atlas_gen: 0,
             focused: NONE,
             focus_keyboard: false,
             drag_input: NONE,

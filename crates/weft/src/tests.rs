@@ -1853,3 +1853,159 @@ fn a_root_with_a_layer_is_still_the_users_element_and_draws_its_children() {
     assert_eq!(u.root(), slot.get().unwrap());
     assert!(!u.plan().is_empty(), "the child is drawn");
 }
+
+/// A backend whose atlas holds `capacity` rectangles, as the macOS atlas
+/// does at its largest size. A rectangle's position carries the generation,
+/// so an instance encoded before a start over is easy to spot. A rectangle
+/// that finds no room is refused, and the atlas starts over at the next
+/// `atlas_generation` call.
+struct Tight {
+    inner: FakeText,
+    capacity: usize,
+    placed: std::collections::HashMap<GlyphKey, [u16; 4]>,
+    next: usize,
+    full: bool,
+    generation: Rc<std::cell::Cell<u64>>,
+}
+
+impl Tight {
+    fn place(&mut self, w: u16, h: u16) -> Option<[u16; 4]> {
+        if self.next == self.capacity {
+            self.full = true;
+            return None;
+        }
+        let at = [self.generation.get() as u16 * 100 + self.next as u16 * 4, 0, w, h];
+        self.next += 1;
+        Some(at)
+    }
+}
+
+impl crate::text::TextBackend for Tight {
+    fn font(&mut self, spec: &crate::text::FontSpec) -> crate::text::FontId {
+        self.inner.font(spec)
+    }
+    fn shape(&mut self, font: crate::text::FontId, size: f32, text: &str) -> crate::text::ShapedRun {
+        self.inner.shape(font, size, text)
+    }
+    fn glyph(&mut self, key: GlyphKey) -> Option<crate::text::AtlasGlyph> {
+        if key.glyph == ' ' as u16 {
+            return None;
+        }
+        let atlas = match self.placed.get(&key) {
+            Some(&at) => at,
+            None => {
+                let at = self.place(4, 8)?;
+                self.placed.insert(key, at);
+                at
+            }
+        };
+        Some(crate::text::AtlasGlyph { atlas, left: 0, top: 8, colored: false })
+    }
+    fn mask(&mut self, width: usize, height: usize, _coverage: &[u8]) -> Option<[u16; 4]> {
+        self.place(width as u16, height as u16)
+    }
+    fn atlas_generation(&mut self) -> u64 {
+        if self.full {
+            self.full = false;
+            self.placed.clear();
+            self.next = 0;
+            self.generation.set(self.generation.get() + 1);
+        }
+        self.generation.get()
+    }
+}
+
+/// A UI on a `Tight` atlas of `capacity` rectangles, and the generation counter it reports.
+fn tight(capacity: usize, root: El) -> (Ui, Rc<std::cell::Cell<u64>>) {
+    let generation = Rc::new(std::cell::Cell::new(0));
+    let backend = Tight {
+        inner: FakeText::default(),
+        capacity,
+        placed: std::collections::HashMap::new(),
+        next: 0,
+        full: false,
+        generation: generation.clone(),
+    };
+    (Ui::new(Box::new(backend), size(800., 600.), 1., root), generation)
+}
+
+/// The atlas rectangles of every glyph and icon instance in the live layers.
+fn glyph_data(ui: &Ui) -> Vec<[f32; 4]> {
+    instances(ui).into_iter().flat_map(|(_, list)| list).filter(|i| i.kind == KIND_GLYPH).map(|i| i.data).collect()
+}
+
+/// Whether every rectangle was placed in generation `generation`.
+fn all_in(data: &[[f32; 4]], generation: u64) -> bool {
+    data.iter().all(|d| d[0] as u64 / 100 == generation)
+}
+
+#[test]
+fn a_start_over_encodes_every_layer_again_so_no_instance_is_stale() {
+    let label = Slot::default();
+    let (mut ui, generation) = tight(
+        6,
+        div().size_full().child(text("ab")).child(div().layer().child(text("cd"))).child(text("x").slot(&label)),
+    );
+    ui.prepare();
+    assert_eq!(glyph_data(&ui).len(), 5);
+    ui.set_text(label.get().unwrap(), "yz");
+    ui.prepare();
+    assert_eq!(generation.get(), 1, "one start over");
+    let data = glyph_data(&ui);
+    assert_eq!(data.len(), 6);
+    assert!(all_in(&data, 1), "every glyph is placed in the new generation: {data:?}");
+    ui.prepare();
+    assert_eq!(ui.stats().layers_encoded, 0, "nothing changed, nothing is encoded");
+}
+
+#[test]
+fn icons_are_placed_again_after_a_start_over() {
+    let (mut ui, generation) = tight(3, div().size_full());
+    let id = ui.add_icon(square_icon());
+    ui.append(ui.root(), icon(id).w(10.).h(10.));
+    ui.append(ui.root(), text("abc"));
+    ui.prepare();
+    assert_eq!(generation.get(), 2, "the frame starts over twice and ends");
+    let data = glyph_data(&ui);
+    assert_eq!(data.len(), 3);
+    assert!(all_in(&data, 2), "{data:?}");
+    assert_eq!(ui.stats().layers_encoded, 3, "encoded once, then again in each of two rounds");
+}
+
+#[test]
+fn a_frame_that_needs_more_than_the_atlas_draws_what_fits_and_ends() {
+    let (mut ui, generation) = tight(3, div().size_full().child(text("abcdef")));
+    ui.prepare();
+    let data = glyph_data(&ui);
+    assert_eq!(data.len(), 3, "three glyphs fit, the rest draw nothing");
+    assert!(all_in(&data, generation.get()));
+    assert_eq!(ui.stats().layers_encoded, 3, "the loop stops after two extra rounds");
+}
+
+#[test]
+fn the_next_frame_that_needs_less_draws_right() {
+    let label = Slot::default();
+    let (mut ui, generation) = tight(3, div().size_full().child(text("abcdef").slot(&label)));
+    ui.prepare();
+    ui.set_text(label.get().unwrap(), "ab");
+    ui.prepare();
+    let data = glyph_data(&ui);
+    assert_eq!(data.len(), 2);
+    assert!(all_in(&data, generation.get()));
+}
+
+#[test]
+fn text_that_keeps_changing_never_leaves_a_visible_glyph_blank() {
+    let label = Slot::default();
+    let (mut ui, generation) = tight(4, div().size_full().child(text("ab").slot(&label)));
+    ui.prepare();
+    for step in 0..300u32 {
+        let text: String = [0x100 + 2 * step, 0x101 + 2 * step].iter().filter_map(|&c| char::from_u32(c)).collect();
+        ui.set_text(label.get().unwrap(), &text);
+        ui.prepare();
+        let data = glyph_data(&ui);
+        assert_eq!(data.len(), 2, "step {step}: both glyphs are drawn");
+        assert!(all_in(&data, generation.get()), "step {step}: a stale position");
+    }
+    assert!(generation.get() >= 100, "the atlas started over {} times", generation.get());
+}
