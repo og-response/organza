@@ -1,0 +1,229 @@
+//! Checkboxes and switches: two-state controls that share their click handling.
+
+use std::cell::Cell;
+use std::rc::Rc;
+use std::time::Duration;
+
+use weft::taffy::style::Display;
+use weft::{Canvas, Color, Cursor, El, NodeId, Slot, Ui, canvas, div, point, text};
+
+use crate::Theme;
+
+/// The check mark's stroke width, in logical pixels.
+const STROKE: f32 = 2.;
+/// The side of a switch's knob.
+const KNOB: f32 = 18.;
+/// The gap between a switch's knob and the edge of its pill, on every side.
+const INSET: f32 = 3.;
+/// How far the knob moves from left to right: the pill's width less the knob
+/// and an inset at each end.
+const TRAVEL: f32 = 20.;
+/// How long a switch's knob and track take to change.
+const EASE: Duration = Duration::from_millis(120);
+
+impl Theme {
+    /// A checkbox with `label`, checked when `on`. A press on the box or the
+    /// label, Enter or Space flips it, shows the new state and calls `on_change`
+    /// once with it.
+    pub fn checkbox(&self, label: &str, on: bool, on_change: impl FnMut(&mut Ui, bool) + 'static) -> El {
+        let state = Rc::new(Cell::new(on));
+        let (boxed, mark) = (Slot::default(), Slot::default());
+        let (surface, edge, accent, ink) = (self.surface, self.border, self.accent, self.on_accent);
+        let show = {
+            let (boxed, mark) = (boxed.clone(), mark.clone());
+            move |ui: &mut Ui, on: bool| {
+                if let Some(b) = boxed.get() {
+                    ui.set_paint(b, |p| {
+                        p.bg = if on { accent } else { surface };
+                        p.border_color = if on { accent } else { edge };
+                    });
+                }
+                if let Some(m) = mark.get() {
+                    ui.set_style(m, |s| s.display = if on { Display::Block } else { Display::None });
+                }
+            }
+        };
+        let check = canvas(move |c: &mut Canvas| check_mark(c, ink)).size_full().slot(&mark).when(!on, |c| c.hidden());
+        let box_el = div().slot(&boxed).w(18.).h(18.).rounded(4.).border(1.).border_color(if on { accent } else { edge }).bg(if on { accent } else { surface }).child(check);
+        div()
+            .focusable()
+            .cursor(Cursor::Pointer)
+            .flex_row()
+            .items_center()
+            .gap(8.)
+            .rounded(self.radius)
+            .focus_shadow(self.focus, point(0., 0.), 0., 2.)
+            .child(box_el)
+            .child(text(label).text_size(self.text_size).text_color(self.text))
+            .on_click(toggled(state, show, on_change))
+    }
+
+    /// A switch: a pill with a knob, at the left when `on` is false and at the
+    /// right when true. A press, Enter or Space flips it as a checkbox does.
+    pub fn switch(&self, on: bool, on_change: impl FnMut(&mut Ui, bool) + 'static) -> El {
+        let state = Rc::new(Cell::new(on));
+        let (track, knob) = (Slot::default(), Slot::default());
+        let (on_fill, off_fill, puck) = (self.accent, self.border, self.surface);
+        let show = {
+            let (track, knob) = (track.clone(), knob.clone());
+            move |ui: &mut Ui, on: bool| {
+                if let Some(t) = track.get() {
+                    ui.set_bg(t, if on { on_fill } else { off_fill });
+                }
+                if let Some(k) = knob.get() {
+                    ui.set_paint(k, |p| p.transform.translate = point(if on { TRAVEL } else { 0. }, 0.));
+                }
+            }
+        };
+        let puck_el = div().slot(&knob).size(KNOB).rounded_full().bg(puck).translate(if on { TRAVEL } else { 0. }, 0.).transition(EASE);
+        div()
+            .slot(&track)
+            .focusable()
+            .cursor(Cursor::Pointer)
+            .flex_row()
+            .items_center()
+            .w(44.)
+            .h(24.)
+            .px(INSET)
+            .py(INSET)
+            .rounded_full()
+            .bg(if on { on_fill } else { off_fill })
+            .focus_shadow(self.focus, point(0., 0.), 0., 2.)
+            .child(puck_el)
+            .on_click(toggled(state, show, on_change))
+    }
+}
+
+/// The click handler of a checkbox or a switch: flips `state`, shows the new
+/// state with `show`, then calls `on_change` with it.
+fn toggled(state: Rc<Cell<bool>>, show: impl Fn(&mut Ui, bool) + 'static, mut on_change: impl FnMut(&mut Ui, bool) + 'static) -> impl FnMut(&mut Ui, NodeId) + 'static {
+    move |ui, _| {
+        let on = !state.get();
+        state.set(on);
+        show(ui, on);
+        on_change(ui, on);
+    }
+}
+
+/// A check mark that fills the canvas it is drawn in.
+fn check_mark(c: &mut Canvas, color: Color) {
+    let (w, h) = (c.size.w, c.size.h);
+    c.polyline(&[point(w * 0.2, h * 0.5), point(w * 0.42, h * 0.72), point(w * 0.8, h * 0.28)], STROKE, color);
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    use crate::Theme;
+    use crate::test_support::*;
+
+    type Log = Rc<RefCell<Vec<bool>>>;
+
+    fn logging(log: &Log) -> impl FnMut(&mut weft::Ui, bool) + 'static {
+        let log = log.clone();
+        move |_, on| log.borrow_mut().push(on)
+    }
+
+    #[test]
+    fn a_press_on_the_box_or_the_label_flips_the_checkbox_and_calls_on_change_once() {
+        let log = Log::default();
+        let mut ui = ui_with(Theme::light().checkbox("Notify", false, logging(&log)));
+        let (boxed, label) = (child(&ui, widget(&ui), 0), child(&ui, widget(&ui), 1));
+        click_on(&mut ui, label);
+        assert_eq!(*log.borrow(), vec![true]);
+        click_on(&mut ui, boxed);
+        assert_eq!(*log.borrow(), vec![true, false]);
+    }
+
+    #[test]
+    fn enter_and_space_flip_a_focused_checkbox() {
+        let log = Log::default();
+        let mut ui = ui_with(Theme::light().checkbox("Notify", false, logging(&log)));
+        tab(&mut ui);
+        key(&mut ui, "enter");
+        key(&mut ui, "space");
+        assert_eq!(*log.borrow(), vec![true, false]);
+    }
+
+    #[test]
+    fn the_check_mark_is_drawn_only_when_the_checkbox_is_on_and_the_box_follows_the_state() {
+        let theme = Theme::light();
+        let log = Log::default();
+        let mut ui = ui_with(theme.checkbox("Notify", false, logging(&log)));
+        let boxed = child(&ui, widget(&ui), 0);
+        assert!(!mark_shown(&ui, boxed), "no mark when off");
+        assert_eq!(ui.paint(boxed).map(|p| p.bg), Some(theme.surface));
+        click_on(&mut ui, boxed);
+        assert!(mark_shown(&ui, boxed), "the mark when on");
+        assert_eq!(ui.paint(boxed).map(|p| p.bg), Some(theme.accent));
+    }
+
+    #[test]
+    fn a_checkbox_that_starts_on_shows_the_mark_at_once() {
+        let ui = ui_with(Theme::light().checkbox("Notify", true, |_, _| {}));
+        assert!(mark_shown(&ui, child(&ui, widget(&ui), 0)));
+    }
+
+    /// Whether the check mark in the box `boxed` is shown.
+    fn mark_shown(ui: &weft::Ui, boxed: weft::NodeId) -> bool {
+        ui.style(child(ui, boxed, 0)).is_some_and(|s| s.display != weft::taffy::style::Display::None)
+    }
+
+    #[test]
+    fn the_switch_knob_is_at_the_left_when_off_and_at_the_right_when_on() {
+        let log = Log::default();
+        let mut ui = ui_with(Theme::light().switch(false, logging(&log)));
+        let knob = child(&ui, widget(&ui), 0);
+        assert_eq!(ui.paint(knob).map(|p| p.transform.translate.x), Some(0.));
+        let t = widget(&ui);
+        click_on(&mut ui, t);
+        assert_eq!(*log.borrow(), vec![true]);
+        assert_eq!(ui.paint(knob).map(|p| p.transform.translate.x), Some(20.));
+        let ui = ui_with(Theme::light().switch(true, |_, _| {}));
+        assert_eq!(ui.paint(child(&ui, widget(&ui), 0)).map(|p| p.transform.translate.x), Some(20.));
+    }
+
+    /// The x of every drawn knob: a white square of 18 px.
+    fn drawn_knob_xs(ui: &weft::Ui) -> Vec<f32> {
+        let white = weft::Color::WHITE.pack_premul();
+        (0..ui.layer_slots() as u32)
+            .filter(|&l| ui.layer_live(l))
+            .flat_map(|l| ui.layer_instances(l).0.iter().filter(|i| i.rect[2] == 18. && i.rect[3] == 18. && i.color == white).map(|i| i.rect[0]).collect::<Vec<_>>())
+            .collect()
+    }
+
+    #[test]
+    fn the_switch_knob_eases_over_120_ms() {
+        let mut ui = ui_with(Theme::light().switch(false, |_, _| {}));
+        let start = std::time::Instant::now();
+        ui.advance_to(start);
+        ui.prepare();
+        let from = drawn_knob_xs(&ui);
+        let track = widget(&ui);
+        click_on(&mut ui, track);
+        ui.advance_to(start);
+        ui.prepare();
+        let at = |ms: u64, ui: &mut weft::Ui| {
+            ui.advance_to(start + std::time::Duration::from_millis(ms));
+            ui.prepare();
+            drawn_knob_xs(ui)[0]
+        };
+        assert_eq!(from, vec![3.]);
+        let mid = at(60, &mut ui);
+        assert!(mid > 3. + 1. && mid < 3. + 20. - 1., "the knob is part way at 60 ms: {mid}");
+        assert!((at(120, &mut ui) - 23.).abs() < 0.01, "the knob is at the right at 120 ms");
+    }
+
+    #[test]
+    fn a_focused_switch_shows_the_focus_border_and_flips_with_enter() {
+        let theme = Theme::light();
+        let log = Log::default();
+        let mut ui = ui_with(theme.switch(false, logging(&log)));
+        tab(&mut ui);
+        assert!(ring_is(&ui, widget(&ui), theme.focus));
+        key(&mut ui, "enter");
+        assert_eq!(*log.borrow(), vec![true]);
+    }
+}

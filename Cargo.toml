@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/weft", "crates/weft-macos", "apps/weft-perf"]
+members = ["crates/weft", "crates/weft-macos", "crates/weft-widgets", "apps/weft-perf"]
 
 [workspace.package]
 edition = "2024"
@@ -10,6 +10,7 @@ rust-version = "1.90"
 
 [workspace.dependencies]
 weft = { path = "crates/weft" }
+weft-widgets = { path = "crates/weft-widgets" }
 taffy = { version = "=0.15.1", default-features = false, features = ["std", "flexbox", "block_layout", "content_size"] }
 rustc-hash = "2.1"
 
