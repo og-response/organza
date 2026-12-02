@@ -242,6 +242,10 @@ fn all_nodes(ui: &Ui) -> Vec<NodeId> {
     out
 }
 
+fn scroll_offsets(ui: &Ui) -> Vec<(u32, f32)> {
+    (0..ui.layer_slots() as u32).filter(|&l| ui.layers[l as usize].live && ui.layers[l as usize].kind == LayerKind::Scroll).map(|l| (l, ui.layers[l as usize].scroll.y)).collect()
+}
+
 /// Incremental layout, patches and partial encoding must leave exactly what
 /// laying out and encoding everything from scratch gives.
 #[test]
@@ -256,7 +260,7 @@ fn incremental_frames_match_a_full_rebuild() {
         for step in 0..40 {
             let nodes = all_nodes(&ui);
             let n = nodes[rng.below(nodes.len())];
-            let op = rng.below(24);
+            let op = rng.below(25);
             match op {
                 0 => ui.set_bg(n, rgb(rng.next() as u32 & 0xffffff)),
                 1 => ui.set_opacity(n, (rng.below(10) as f32) / 10.),
@@ -332,7 +336,7 @@ fn incremental_frames_match_a_full_rebuild() {
                     let motion = [Motion::Left, Motion::Right, Motion::WordLeft, Motion::WordRight, Motion::Up, Motion::Down, Motion::LineStart, Motion::LineEnd, Motion::Start, Motion::End][rng.below(10)];
                     let command = match rng.below(11) {
                         0 => EditCommand::Insert(["a", "x y", "\n", "é"][rng.below(4)].into()),
-                        1 => EditCommand::Newline,
+                        1 => EditCommand::Enter,
                         2 | 3 => EditCommand::Move(motion, rng.below(2) == 0),
                         4 | 5 => EditCommand::Delete(motion),
                         6 => EditCommand::SelectAll,
@@ -355,6 +359,7 @@ fn incremental_frames_match_a_full_rebuild() {
                         });
                     }
                 }
+                24 => ui.set_style(n, |s| s.size.height = taffy::Dimension::length(rng.below(40) as f32)),
                 22 => {
                     let delta = rng.below(120) as f32 - 60.;
                     if let Some(b) = ui.bounds(n) {
@@ -370,8 +375,13 @@ fn incremental_frames_match_a_full_rebuild() {
                 continue;
             }
             ui.prepare();
+            for (l, y) in scroll_offsets(&ui) {
+                let id = ui.id(ui.layers[l as usize].root);
+                assert!(y <= ui.max_scroll(id).unwrap(), "seed {seed} step {step} op {op}: a scroll past its content");
+            }
             let incremental = instances(&ui);
             let plan = ui.plan().to_vec();
+            let (hovered, offsets) = (ui.hovered(), scroll_offsets(&ui));
             ui.invalidate_all_layout();
             for l in 0..ui.layers.len() {
                 if ui.layers[l].live {
@@ -380,6 +390,7 @@ fn incremental_frames_match_a_full_rebuild() {
             }
             ui.prepare();
             let full = instances(&ui);
+            assert_eq!((hovered, offsets), (ui.hovered(), scroll_offsets(&ui)), "seed {seed} step {step} op {op}: hover or scroll differs");
             if incremental != full {
                 for ((la, a), (_, b)) in incremental.iter().zip(&full) {
                     if a != b {
@@ -1362,5 +1373,388 @@ fn a_half_pixel_translate_keeps_the_gaps_between_glyphs_at_scale_three() {
     assert_eq!(plain.len(), 59);
     for (i, (a, b)) in plain.iter().zip(&moved).enumerate() {
         assert!((a - b).abs() < 1e-3, "gap {i}: {a} against {b}");
+    }
+}
+
+#[test]
+fn flex_setters_make_the_node_a_flex_container() {
+    let each = [
+        div().flex_row(),
+        div().flex_wrap(),
+        div().items_center(),
+        div().items_start(),
+        div().items_end(),
+        div().items_baseline(),
+        div().justify_center(),
+        div().justify_end(),
+        div().justify_between(),
+        div().gap(4.),
+        div().gap_x(4.),
+        div().gap_y(4.),
+    ];
+    for el in each {
+        let s = Slot::default();
+        let ui = ui(div().size_full().child(el.slot(&s)));
+        assert_eq!(ui.style(s.get().unwrap()).unwrap().display, taffy::Display::Flex);
+    }
+}
+
+#[test]
+fn hidden_wins_over_the_flex_setters_in_any_order() {
+    let each = [
+        div().hidden().flex_row(),
+        div().flex_row().hidden(),
+        div().hidden().flex_wrap(),
+        div().hidden().flex_col(),
+        div().flex().hidden().items_center(),
+        div().hidden().justify_between().flex(),
+        div().gap(4.).hidden(),
+        div().hidden().gap(4.),
+    ];
+    for el in each {
+        let s = Slot::default();
+        let ui = ui(div().size_full().child(el.slot(&s)));
+        assert_eq!(ui.style(s.get().unwrap()).unwrap().display, taffy::Display::None);
+    }
+}
+
+const RED: Color = rgb(0xff0000);
+const HALF_RED: Color = rgba(0xff000080);
+
+#[test]
+fn the_colour_constructors_are_const_and_keep_their_values() {
+    assert_eq!(RED, Color { r: 1., g: 0., b: 0., a: 1. });
+    assert_eq!(rgb(0x112233), Color { r: 0x11 as f32 / 255., g: 0x22 as f32 / 255., b: 0x33 as f32 / 255., a: 1. });
+    assert_eq!(HALF_RED, Color { r: 1., g: 0., b: 0., a: 0x80 as f32 / 255. });
+}
+
+#[test]
+fn a_scroll_past_shorter_content_moves_to_its_new_end_and_calls_on_scroll_once() {
+    let (c, child) = (Slot::default(), Slot::default());
+    let calls = Rc::new(std::cell::Cell::new(0));
+    let k = calls.clone();
+    let mut ui = ui(div().size_full().child(
+        div().h(100.).overflow_y_scroll().slot(&c).on_scroll(move |_, _| k.set(k.get() + 1)).child(div().h(500.).slot(&child)),
+    ));
+    let (c, child) = (c.get().unwrap(), child.get().unwrap());
+    ui.scroll_to(c, 400.);
+    assert_eq!(calls.get(), 1);
+    ui.set_style(child, |s| s.size.height = taffy::Dimension::length(150.));
+    ui.prepare();
+    assert_eq!(ui.scroll_y(c), Some(50.));
+    assert_eq!(calls.get(), 2);
+    ui.prepare();
+    assert_eq!(calls.get(), 2, "a frame with no change calls nothing");
+}
+
+#[test]
+fn what_on_scroll_changes_is_laid_out_in_the_same_frame() {
+    let (c, child, marker) = (Slot::default(), Slot::default(), Slot::default());
+    let (m, armed) = (marker.clone(), Rc::new(std::cell::Cell::new(false)));
+    let a = armed.clone();
+    let mut ui = ui(div().size_full().child(
+        div().h(100.).overflow_y_scroll().slot(&c).on_scroll(move |ui, _| {
+            if let (true, Some(n)) = (a.get(), m.get()) {
+                ui.set_style(n, |s| s.size.height = taffy::Dimension::length(77.));
+            }
+        })
+        .child(div().h(500.).slot(&child))
+        .child(div().h(10.).slot(&marker)),
+    ));
+    let (c, child, marker) = (c.get().unwrap(), child.get().unwrap(), marker.get().unwrap());
+    ui.scroll_to(c, 1e9);
+    ui.set_style(child, |s| s.size.height = taffy::Dimension::length(150.));
+    armed.set(true);
+    ui.prepare();
+    assert_eq!(ui.layout_size(marker).unwrap().h, 77.);
+    assert_eq!(ui.max_scroll(c), Some(127.));
+    assert_eq!(ui.scroll_y(c), Some(60.), "clamped to the end of the content the frame started with");
+}
+
+#[test]
+fn a_handler_that_keeps_shrinking_the_content_runs_at_most_four_times_a_frame() {
+    let (c, child) = (Slot::default(), Slot::default());
+    let steps = Rc::new(std::cell::Cell::new(0));
+    let (k, ch) = (steps.clone(), child.clone());
+    let mut ui = ui(div().size_full().child(
+        div().h(100.).overflow_y_scroll().slot(&c).on_scroll(move |ui, _| {
+            k.set(k.get() + 1);
+            if let Some(n) = ch.get() {
+                let h = 500. - 40. * k.get() as f32;
+                ui.set_style(n, |s| s.size.height = taffy::Dimension::length(h));
+            }
+        })
+        .child(div().h(500.).slot(&child)),
+    ));
+    let (c, child_id) = (c.get().unwrap(), child.get().unwrap());
+    ui.scroll_to(c, 1e9);
+    let before = steps.get();
+    ui.prepare();
+    assert_eq!(steps.get() - before, 4);
+    assert!(ui.scroll_y(c).unwrap() <= ui.max_scroll(c).unwrap());
+    assert!(ui.is_live(child_id));
+}
+
+#[test]
+fn a_virtual_list_that_shrank_while_scrolled_down_shows_its_last_items() {
+    let (c, list) = (Slot::default(), Rc::new(std::cell::RefCell::new(None::<VirtualList>)));
+    let l = list.clone();
+    let mut ui = ui(div().size_full().child(div().h(100.).overflow_y_scroll().slot(&c).on_scroll(move |ui, _| {
+        if let Some(list) = l.borrow_mut().as_mut() {
+            list.update(ui, &mut |_, _| div().h(20.));
+        }
+    })));
+    let c = c.get().unwrap();
+    *list.borrow_mut() = Some(VirtualList::new(&mut ui, c, 1000, 20.));
+    list.borrow_mut().as_mut().unwrap().update(&mut ui, &mut |_, _| div().h(20.));
+    ui.scroll_to(c, 1e9);
+    ui.prepare();
+    *list.borrow_mut() = Some(VirtualList::new(&mut ui, c, 10, 20.));
+    ui.prepare();
+    let shown: Vec<usize> = list.borrow().as_ref().unwrap().items().map(|(i, _)| i).collect();
+    assert_eq!(shown, (5..10).collect::<Vec<_>>());
+}
+
+#[test]
+fn a_node_added_over_a_still_pointer_is_hovered_in_the_same_frame() {
+    let a = Slot::default();
+    let mut ui = ui(div().size_full().child(div().h(20.).hover_bg(rgb(0x222222)).slot(&a)));
+    ui.dispatch(Event::MouseMove { pos: point(5., 5.) });
+    assert_eq!(ui.hovered(), a.get());
+    let b = ui.insert(ui.root(), 0, div().h(20.).hover_bg(rgb(0x333333))).unwrap();
+    ui.prepare();
+    assert_eq!(ui.hovered(), Some(b));
+}
+
+#[test]
+fn a_node_that_replaces_the_hovered_one_in_its_place_is_hovered() {
+    let a = Slot::default();
+    let mut ui = ui(div().size_full().child(div().h(20.).hover_bg(rgb(0x222222)).slot(&a)));
+    ui.dispatch(Event::MouseMove { pos: point(5., 5.) });
+    ui.remove(a.get().unwrap());
+    let new = ui.append(ui.root(), div().h(20.).hover_bg(rgb(0x333333))).unwrap();
+    ui.prepare();
+    assert_eq!(ui.hovered(), Some(new));
+}
+
+#[test]
+fn a_hidden_node_under_a_still_pointer_is_not_hovered() {
+    let a = Slot::default();
+    let mut ui = ui(div().size_full().child(div().h(20.).hover_bg(rgb(0x222222)).slot(&a)));
+    ui.dispatch(Event::MouseMove { pos: point(5., 5.) });
+    assert_eq!(ui.hovered(), a.get());
+    ui.set_style(a.get().unwrap(), |s| s.display = taffy::Display::None);
+    ui.prepare();
+    assert_eq!(ui.hovered(), None);
+}
+
+#[test]
+fn scrolling_under_a_still_pointer_moves_the_hover_to_the_row_now_there() {
+    let rows: Vec<Slot> = (0..10).map(|_| Slot::default()).collect();
+    let c = Slot::default();
+    let els: Vec<El> = rows.iter().enumerate().map(|(i, s)| div().h(20.).hover_bg(rgb(0x334455)).slot(s).child(format!("row {i}"))).collect();
+    let mut ui = ui(div().size_full().child(div().h(100.).overflow_y_scroll().slot(&c).children(els)));
+    ui.dispatch(Event::MouseMove { pos: point(5., 5.) });
+    assert_eq!(ui.hovered(), rows[0].get());
+    ui.scroll_to(c.get().unwrap(), 20.);
+    ui.prepare();
+    assert_eq!(ui.hovered(), rows[1].get());
+}
+
+#[test]
+fn the_cursor_follows_a_still_pointer_when_the_node_under_it_is_removed() {
+    let card = Slot::default();
+    let mut ui = ui(div().size_full().child(div().w(100.).h(100.).cursor(Cursor::Pointer).slot(&card)));
+    ui.dispatch(Event::MouseMove { pos: point(5., 5.) });
+    assert_eq!(ui.cursor(), Cursor::Pointer);
+    ui.remove(card.get().unwrap());
+    ui.prepare();
+    assert_eq!(ui.cursor(), Cursor::Default);
+}
+
+#[test]
+fn pointer_is_where_the_pointer_is_in_the_window_and_the_click_inside_on_click() {
+    let seen = Rc::new(std::cell::Cell::new(None::<Point>));
+    let s = seen.clone();
+    let mut ui = ui(div().size_full().child(div().w(100.).h(100.).on_click(move |ui, _| s.set(ui.pointer()))));
+    assert_eq!(ui.pointer(), None);
+    ui.dispatch(Event::MouseMove { pos: point(10., 12.) });
+    assert_eq!(ui.pointer(), Some(point(10., 12.)));
+    ui.dispatch(Event::MouseDown { pos: point(20., 30.) });
+    ui.dispatch(Event::MouseUp { pos: point(20., 30.) });
+    assert_eq!(seen.get(), Some(point(20., 30.)));
+    ui.dispatch(Event::MouseExit);
+    assert_eq!(ui.pointer(), None);
+    ui.dispatch(Event::MouseMove { pos: point(900., 10.) });
+    assert_eq!(ui.pointer(), None, "outside the 800 by 600 window");
+}
+
+#[test]
+fn a_clamp_made_by_a_layout_outside_prepare_calls_the_handler_in_the_next_prepare() {
+    let (c, child) = (Slot::default(), Slot::default());
+    let calls = Rc::new(std::cell::Cell::new(0));
+    let k = calls.clone();
+    let mut ui = ui(div().size_full().child(
+        div().h(100.).overflow_y_scroll().slot(&c).on_scroll(move |_, _| k.set(k.get() + 1)).child(div().h(500.).slot(&child)),
+    ));
+    let (c, child) = (c.get().unwrap(), child.get().unwrap());
+    ui.scroll_to(c, 400.);
+    ui.set_style(child, |s| s.size.height = taffy::Dimension::length(150.));
+    ui.layout();
+    assert_eq!(ui.scroll_y(c), Some(50.), "the layout clamps");
+    assert_eq!(calls.get(), 1, "the handler waits for the frame");
+    ui.prepare();
+    assert_eq!(calls.get(), 2);
+    ui.prepare();
+    assert_eq!(calls.get(), 2);
+}
+
+#[test]
+fn a_virtual_list_replaced_by_a_shorter_one_while_scrolled_to_the_end_shows_its_last_items() {
+    let c = Slot::default();
+    let mut ui = ui(div().size_full().child(div().h(300.).overflow_y_scroll().slot(&c)));
+    let c = c.get().unwrap();
+    let mut list = VirtualList::new(&mut ui, c, 200, 44.);
+    list.update(&mut ui, &mut |_, _| div().h(44.));
+    ui.scroll_to(c, 1e9);
+    ui.prepare();
+    assert_eq!(ui.scroll_y(c), Some(200. * 44. - 300.));
+    let mut list = VirtualList::new(&mut ui, c, 50, 44.);
+    list.update(&mut ui, &mut |_, _| div().h(44.));
+    ui.prepare();
+    assert_eq!(ui.scroll_y(c), Some(1900.));
+    let last = list.item(49).expect("item 49 is built in the frame");
+    let (row, view) = (ui.bounds(last).unwrap(), ui.bounds(c).unwrap());
+    assert!(row.y < view.bottom() && row.bottom() > view.y, "item 49 is in view");
+}
+
+#[test]
+fn a_handler_that_removes_a_container_clamped_in_the_same_frame_never_calls_the_node_that_takes_its_slot() {
+    let (a, b, root) = (Slot::default(), Slot::default(), Slot::default());
+    let (a_child, b_child) = (Slot::default(), Slot::default());
+    let (armed, new_calls) = (Rc::new(std::cell::Cell::new(false)), Rc::new(std::cell::Cell::new(0)));
+    let (arm, bs, rs, nc) = (armed.clone(), b.clone(), root.clone(), new_calls.clone());
+    let mut ui = ui(div().size_full().slot(&root).child(
+        div().h(100.).overflow_y_scroll().slot(&a).on_scroll(move |ui, _| {
+            if !arm.get() {
+                return;
+            }
+            if let Some(gone) = bs.get() {
+                ui.remove(gone);
+            }
+            let calls = nc.clone();
+            let fresh = div().h(100.).overflow_y_scroll().on_scroll(move |_, _| calls.set(calls.get() + 1)).child(div().h(500.));
+            ui.append(rs.get().unwrap(), fresh);
+        })
+        .child(div().h(500.).slot(&a_child)),
+    ).child(div().h(100.).overflow_y_scroll().slot(&b).child(div().h(500.).slot(&b_child))));
+    let (a, b, a_child, b_child) = (a.get().unwrap(), b.get().unwrap(), a_child.get().unwrap(), b_child.get().unwrap());
+    ui.scroll_to(a, 400.);
+    ui.scroll_to(b, 400.);
+    ui.set_style(a_child, |s| s.size.height = taffy::Dimension::length(150.));
+    ui.set_style(b_child, |s| s.size.height = taffy::Dimension::length(150.));
+    armed.set(true);
+    ui.prepare();
+    assert!(!ui.is_live(b), "the first handler removed the second container");
+    assert_eq!(new_calls.get(), 0, "the node that took its slot was not clamped");
+}
+
+fn fixed_container() -> (Ui, NodeId) {
+    let c = Slot::default();
+    let ui = ui(div().size_full().child(div().h(300.).overflow_y_scroll().slot(&c)));
+    (ui, c.get().unwrap())
+}
+
+fn row(_: &mut Ui, _: usize) -> El {
+    div().h(44.)
+}
+
+#[test]
+fn set_count_to_zero_leaves_no_items() {
+    let (mut ui, c) = fixed_container();
+    let mut list = VirtualList::new(&mut ui, c, 100, 44.);
+    list.update(&mut ui, &mut row);
+    list.set_count(&mut ui, 0);
+    list.update(&mut ui, &mut row);
+    assert_eq!(indices(&list), Vec::<usize>::new());
+    assert_eq!(ui.scroll_y(c), Some(0.));
+}
+
+#[test]
+fn growing_the_count_while_scrolled_to_the_middle_keeps_the_offset_and_the_rows() {
+    let (mut ui, c) = fixed_container();
+    let mut list = VirtualList::new(&mut ui, c, 100, 44.);
+    list.update(&mut ui, &mut row);
+    ui.scroll_to(c, 1000.);
+    list.update(&mut ui, &mut row);
+    let before: Vec<(usize, f32)> = list.items().map(|(i, n)| (i, ui.bounds(n).unwrap().y)).collect();
+    list.set_count(&mut ui, 300);
+    list.update(&mut ui, &mut row);
+    assert_eq!(ui.scroll_y(c), Some(1000.));
+    for (i, y) in before {
+        let n = list.item(i).expect("the built rows stay");
+        assert_eq!(ui.bounds(n).unwrap().y, y, "row {i} did not move");
+    }
+}
+
+#[test]
+fn shrinking_below_the_first_visible_item_shows_the_last_items() {
+    let (mut ui, c) = fixed_container();
+    let mut list = VirtualList::new(&mut ui, c, 1000, 44.);
+    list.update(&mut ui, &mut row);
+    ui.scroll_to(c, 5000.);
+    list.update(&mut ui, &mut row);
+    list.set_count(&mut ui, 100);
+    list.update(&mut ui, &mut row);
+    assert_eq!(ui.scroll_y(c), Some(100. * 44. - 300.));
+    let shown = indices(&list);
+    assert_eq!(shown.last(), Some(&99));
+    assert_eq!(shown.first().copied(), Some(4100 / 44), "the first row at the offset, 4100 pixels down");
+    assert!(shown.windows(2).all(|w| w[1] == w[0] + 1));
+}
+
+#[test]
+fn shrinking_keeps_the_rows_that_stay_where_they_were() {
+    let (mut ui, c) = fixed_container();
+    let mut list = VirtualList::new(&mut ui, c, 1000, 44.);
+    list.update(&mut ui, &mut row);
+    ui.scroll_to(c, 2000.);
+    list.update(&mut ui, &mut row);
+    let n = list.item(48).unwrap();
+    let y = ui.bounds(n).unwrap().y;
+    list.set_count(&mut ui, 900);
+    list.update(&mut ui, &mut row);
+    assert_eq!(ui.bounds(list.item(48).unwrap()).unwrap().y, y);
+}
+
+#[test]
+fn set_count_then_update_matches_a_fresh_list_at_the_same_offset() {
+    for seed in 1..=40u64 {
+        let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15));
+        let (mut ui, c) = fixed_container();
+        let mut count = 1 + rng.below(300);
+        let mut list = VirtualList::new(&mut ui, c, count, 44.);
+        list.update(&mut ui, &mut row);
+        for step in 0..60 {
+            match rng.below(3) {
+                0 => {
+                    count = rng.below(400);
+                    list.set_count(&mut ui, count);
+                }
+                1 => ui.scroll_to(c, rng.below(20000) as f32),
+                _ => {}
+            }
+            list.update(&mut ui, &mut row);
+            let y = ui.scroll_y(c).unwrap();
+            let (mut fresh_ui, fresh_c) = fixed_container();
+            let mut fresh = VirtualList::new(&mut fresh_ui, fresh_c, count, 44.);
+            fresh_ui.layout();
+            fresh_ui.scroll_to(fresh_c, y);
+            fresh.update(&mut fresh_ui, &mut row);
+            let ours: Vec<(usize, f32)> = list.items().map(|(i, n)| (i, ui.bounds(n).unwrap().y)).collect();
+            let theirs: Vec<(usize, f32)> = fresh.items().map(|(i, n)| (i, fresh_ui.bounds(n).unwrap().y)).collect();
+            assert_eq!(ours, theirs, "seed {seed} step {step}");
+            assert_eq!(fresh_ui.scroll_y(fresh_c), Some(y), "seed {seed} step {step}");
+        }
     }
 }

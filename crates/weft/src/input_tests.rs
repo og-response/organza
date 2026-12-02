@@ -136,7 +136,7 @@ fn newline_submits_a_single_line_input_and_inserts_nothing() {
     let (changes, change) = counter();
     let (mut ui, id) = input(text_input("ab").on_submit(submit).on_change(change));
     ui.focus(id);
-    assert!(ui.edit(EditCommand::Newline));
+    assert!(ui.edit(EditCommand::Enter));
     assert_eq!((submits.get(), changes.get(), text_of(&ui, id).as_str()), (1, 0, "ab"));
 }
 
@@ -145,7 +145,7 @@ fn newline_inserts_a_line_break_in_a_multi_line_input() {
     let (submits, submit) = counter();
     let (mut ui, id) = input(text_input("ab").multiline().on_submit(submit));
     ui.focus(id);
-    ui.edit(EditCommand::Newline);
+    ui.edit(EditCommand::Enter);
     assert_eq!(text_of(&ui, id), "ab\n");
     assert_eq!(submits.get(), 0);
 }
@@ -714,7 +714,7 @@ fn typing_lines_below_the_box_keeps_the_caret_in_it() {
     let (mut ui, id) = input(boxed("", 60.));
     ui.focus(id);
     for _ in 0..8 {
-        ui.edit(EditCommand::Newline);
+        ui.edit(EditCommand::Enter);
     }
     let bounds = ui.bounds(id).unwrap();
     let caret = ui.caret_rect(id).unwrap();

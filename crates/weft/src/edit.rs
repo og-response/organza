@@ -32,8 +32,8 @@ pub enum Motion {
 pub enum EditCommand {
     /// Replaces the selection or the marked text. Newlines become spaces in a single-line input.
     Insert(String),
-    /// Inserts a newline in a multi-line input. In a single-line input it submits.
-    Newline,
+    /// Enter: inserts a newline in a multi-line input. In a single-line input it submits.
+    Enter,
     /// Moves the caret. With `extend`, the selection grows from its anchor.
     Move(Motion, bool),
     /// Deletes the selection, or the text from the caret to the motion's target.
