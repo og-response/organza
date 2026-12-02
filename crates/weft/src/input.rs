@@ -140,13 +140,18 @@ impl Ui {
         if target == self.hovered {
             return false;
         }
-        let old = std::mem::replace(&mut self.hovered, target);
+        let old = self.hovered;
+        let old_from = if old != NONE && self.nodes[old as usize].live { self.transition_from(old) } else { None };
+        let target_from = if target != NONE { self.transition_from(target) } else { None };
+        self.hovered = target;
         if old != NONE && self.nodes[old as usize].live {
             self.nodes[old as usize].hovered = false;
+            self.transition_to(old, old_from);
             self.queue_paint(old);
         }
         if target != NONE {
             self.nodes[target as usize].hovered = true;
+            self.transition_to(target, target_from);
             self.queue_paint(target);
         }
         true

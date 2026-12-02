@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use crate::text::FakeText;
 use crate::*;
 
@@ -185,6 +187,16 @@ fn random_el(rng: &mut Rng, depth: u32) -> El {
     if depth < 3 && rng.below(10) == 0 {
         el = el.hidden();
     }
+    if rng.below(4) == 0 {
+        let offset = point(rng.below(6) as f32 - 2., rng.below(6) as f32 - 2.);
+        el = el.shadow(Color::BLACK.opacity(0.4), offset, rng.below(12) as f32, rng.below(7) as f32 - 3.);
+    }
+    if rng.below(4) == 0 {
+        el = el.bg_gradient(rng.below(360) as f32, rgb(rng.next() as u32 & 0xffffff), rgb(rng.next() as u32 & 0xffffff));
+    }
+    if rng.below(5) == 0 {
+        el = el.transition(Duration::from_millis(rng.below(300) as u64));
+    }
     let kids = if depth == 0 { 0 } else { rng.below(5) };
     for _ in 0..kids {
         el = el.child(random_el(rng, depth - 1));
@@ -214,10 +226,11 @@ fn incremental_frames_match_a_full_rebuild() {
     for seed in 1..=seeds {
         let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15));
         let mut ui = ui(div().size_full().flex_col().child(random_el(&mut rng, 4)));
+        let mut now = ui.now;
         for step in 0..40 {
             let nodes = all_nodes(&ui);
             let n = nodes[rng.below(nodes.len())];
-            let op = rng.below(10);
+            let op = rng.below(12);
             match op {
                 0 => ui.set_bg(n, rgb(rng.next() as u32 & 0xffffff)),
                 1 => ui.set_opacity(n, (rng.below(10) as f32) / 10.),
@@ -237,6 +250,26 @@ fn incremental_frames_match_a_full_rebuild() {
                     ui.dispatch(Event::MouseMove { pos: p });
                 }
                 8 => ui.set_style(n, |s| s.padding.left = taffy::LengthPercentage::length(rng.below(10) as f32)),
+                10 => {
+                    now += Duration::from_millis(rng.below(150) as u64);
+                    ui.advance_to(now);
+                }
+                11 => {
+                    let c = rgb(rng.next() as u32 & 0xffffff);
+                    let shadow = Shadow { color: Color::BLACK.opacity(0.3), offset: point(2., 3.), blur: rng.below(10) as f32, spread: rng.below(5) as f32 - 2. };
+                    let gradient = (rng.below(2) == 0).then(|| Gradient { angle: rng.below(360) as f32, from: c, to: Color::WHITE });
+                    if rng.below(2) == 0 {
+                        ui.set_hover_paint(n, move |p| {
+                            p.bg = c;
+                            p.gradient = gradient;
+                        });
+                    } else {
+                        ui.set_paint(n, move |p| {
+                            p.shadow = Some(shadow);
+                            p.gradient = gradient;
+                        });
+                    }
+                }
                 _ if n != ui.root() => ui.set_style(n, |s| {
                     s.display = if s.display == taffy::Display::None { taffy::Display::Block } else { taffy::Display::None };
                 }),
@@ -453,4 +486,159 @@ fn repainting_the_same_shapes_patches_and_more_shapes_re_encode() {
     ui.prepare();
     assert_eq!(ui.stats().layers_encoded, 1);
     assert_eq!(ui.layer_instances(0).0.len(), 8);
+}
+
+fn shown_color(ui: &Ui) -> u32 {
+    instances(ui)[0].1[0].color
+}
+
+/// The ease-out cubic at halfway, which the transitions below land on.
+const HALF_EASED: f32 = 0.875;
+
+#[test]
+fn shadow_spread_grows_and_offsets_the_shape() {
+    let ui = ui(div().size_full().child(div().w(100.).h(50.).rounded(4.).shadow(Color::BLACK, point(4., 6.), 10., 3.)));
+    let s = instances(&ui)[0].1[0];
+    assert_eq!(s.kind, KIND_SHADOW);
+    // The shape is 106 x 56 at (1, 3); the blur adds 1.5 * 10 on each side.
+    assert_eq!(s.rect, [-14., -12., 136., 86.]);
+    assert_eq!(s.data, [7.; 4]);
+    assert_eq!(s.border, 10.);
+}
+
+#[test]
+fn a_negative_spread_shrinks_the_shape_and_its_corners_stop_at_zero() {
+    let ui = ui(div().size_full().child(div().w(100.).h(50.).rounded(4.).shadow(Color::BLACK, point(0., 0.), 0., -6.)));
+    let s = instances(&ui)[0].1[0];
+    assert_eq!(s.rect, [6., 6., 88., 38.]);
+    assert_eq!(s.data, [0.; 4]);
+}
+
+#[test]
+fn a_shadow_is_one_instance_under_the_node() {
+    let ui = ui(div().size_full().child(div().w(100.).h(50.).bg(rgb(0xff0000)).shadow(Color::BLACK, point(0., 2.), 4., 0.)));
+    let kinds: Vec<u32> = instances(&ui)[0].1.iter().map(|i| i.kind).collect();
+    assert_eq!(kinds, [KIND_SHADOW, KIND_QUAD]);
+}
+
+#[test]
+fn a_gradient_is_one_instance_with_both_colours() {
+    let ui = ui(div().size_full().child(div().w(100.).h(50.).bg_gradient(90., rgb(0xff0000), rgb(0x0000ff))));
+    let v = &instances(&ui)[0].1;
+    assert_eq!(v.len(), 1);
+    assert_eq!(v[0].kind, KIND_GRADIENT);
+    assert_eq!(v[0].rect, [0., 0., 100., 50.]);
+    assert_eq!(v[0].color, rgb(0xff0000).pack_premul());
+    assert_eq!(v[0].border_color, rgb(0x0000ff).pack_premul());
+    assert_eq!(v[0].border, std::f32::consts::FRAC_PI_2);
+}
+
+#[test]
+fn a_gradient_with_a_border_is_two_instances() {
+    let ui = ui(div().size_full().child(div().w(100.).h(50.).rounded(8.).bg_gradient(0., Color::BLACK, Color::WHITE).border(2.).border_color(rgb(0x333333))));
+    let v = &instances(&ui)[0].1;
+    assert_eq!(v.iter().map(|i| i.kind).collect::<Vec<_>>(), [KIND_GRADIENT, KIND_QUAD]);
+    assert_eq!(v[1].color, 0, "the border quad has no fill");
+    assert_eq!(v[1].border_color, rgb(0x333333).pack_premul());
+    assert_eq!(v[1].border, 2.);
+}
+
+#[test]
+fn a_hover_transition_eases_the_shown_colour_and_only_patches() {
+    let a = Slot::default();
+    let mut ui = ui(div().size_full().child(div().h(20.).bg(rgb(0xff0000)).hover_bg(rgb(0x0000ff)).transition(Duration::from_millis(200)).slot(&a)));
+    let t0 = ui.now;
+    let (red, blue) = (rgb(0xff0000), rgb(0x0000ff));
+    ui.advance_to(t0);
+    ui.dispatch(Event::MouseMove { pos: point(5., 5.) });
+    ui.prepare();
+    assert_eq!(shown_color(&ui), red.pack_premul());
+    assert_eq!((ui.stats().layout_runs, ui.stats().layers_encoded, ui.stats().patches), (0, 0, 1));
+    assert!(ui.wants_frame());
+
+    ui.advance_to(t0 + Duration::from_millis(100));
+    ui.prepare();
+    assert_eq!(shown_color(&ui), red.lerp(blue, HALF_EASED).pack_premul());
+    assert_eq!((ui.stats().layout_runs, ui.stats().layers_encoded, ui.stats().patches), (0, 0, 1));
+    assert!(ui.wants_frame());
+
+    ui.advance_to(t0 + Duration::from_millis(200));
+    ui.prepare();
+    assert_eq!(shown_color(&ui), blue.pack_premul());
+    assert!(!ui.wants_frame());
+    assert!(a.get().is_some());
+}
+
+#[test]
+fn a_change_during_a_transition_starts_from_the_paint_shown_then() {
+    let mut ui = ui(div().size_full().child(div().h(20.).bg(rgb(0xff0000)).hover_bg(rgb(0x0000ff)).transition(Duration::from_millis(200))));
+    let t0 = ui.now;
+    let (red, blue) = (rgb(0xff0000), rgb(0x0000ff));
+    let mid = red.lerp(blue, HALF_EASED);
+    ui.advance_to(t0);
+    ui.dispatch(Event::MouseMove { pos: point(5., 5.) });
+    ui.advance_to(t0 + Duration::from_millis(100));
+    ui.prepare();
+    ui.dispatch(Event::MouseMove { pos: point(500., 500.) });
+    ui.prepare();
+    assert_eq!(shown_color(&ui), mid.pack_premul(), "leaving starts where the paint was");
+    ui.advance_to(t0 + Duration::from_millis(200));
+    ui.prepare();
+    assert_eq!(shown_color(&ui), mid.lerp(red, HALF_EASED).pack_premul());
+    ui.advance_to(t0 + Duration::from_millis(300));
+    ui.prepare();
+    assert_eq!(shown_color(&ui), red.pack_premul());
+    assert!(!ui.wants_frame());
+}
+
+#[test]
+fn set_bg_eases_and_a_zero_duration_jumps() {
+    let a = Slot::default();
+    let mut ui = ui(div().size_full().child(div().h(20.).bg(rgb(0xff0000)).transition(Duration::from_millis(100)).slot(&a)));
+    let t0 = ui.now;
+    let id = a.get().unwrap();
+    ui.advance_to(t0);
+    ui.set_bg(id, rgb(0x0000ff));
+    ui.prepare();
+    assert_eq!(shown_color(&ui), rgb(0xff0000).pack_premul());
+    ui.advance_to(t0 + Duration::from_millis(50));
+    ui.prepare();
+    assert_eq!(shown_color(&ui), rgb(0xff0000).lerp(rgb(0x0000ff), HALF_EASED).pack_premul());
+    assert_eq!((ui.stats().layout_runs, ui.stats().layers_encoded), (0, 0));
+    ui.advance_to(t0 + Duration::from_millis(100));
+    ui.prepare();
+    assert_eq!(shown_color(&ui), rgb(0x0000ff).pack_premul());
+    assert!(!ui.wants_frame());
+}
+
+#[test]
+fn a_zero_duration_transition_jumps_at_once() {
+    let a = Slot::default();
+    let mut ui = ui(div().size_full().child(div().h(20.).bg(rgb(0xff0000)).transition(Duration::ZERO).slot(&a)));
+    ui.set_bg(a.get().unwrap(), rgb(0x0000ff));
+    ui.prepare();
+    assert_eq!(shown_color(&ui), rgb(0x0000ff).pack_premul());
+    assert!(!ui.wants_frame());
+}
+
+#[test]
+fn a_missing_shadow_or_gradient_moves_from_transparent_or_the_background() {
+    let plain = Paint { bg: rgb(0xff0000), ..Default::default() };
+    let shadowed = Paint {
+        bg: rgb(0xff0000),
+        shadow: Some(Shadow { color: Color::BLACK, offset: point(0., 4.), blur: 8., spread: 2. }),
+        gradient: Some(Gradient { angle: 90., from: rgb(0x00ff00), to: rgb(0x0000ff) }),
+        ..Default::default()
+    };
+    let mid = plain.lerp(&shadowed, 0.5);
+    let s = mid.shadow.unwrap();
+    assert_eq!(s.color.a, 0.5);
+    assert_eq!((s.offset.y, s.blur, s.spread), (4., 8., 2.), "the missing shadow keeps the other one's shape");
+    let g = mid.gradient.unwrap();
+    assert_eq!(g.angle, 90.);
+    assert_eq!(g.from, rgb(0xff0000).lerp(rgb(0x00ff00), 0.5));
+    assert_eq!(g.to, rgb(0xff0000).lerp(rgb(0x0000ff), 0.5));
+    let end = shadowed.lerp(&plain, 1.);
+    assert_eq!(end.shadow.unwrap().color.a, 0.);
+    assert_eq!(end.gradient.unwrap().from, rgb(0xff0000));
 }

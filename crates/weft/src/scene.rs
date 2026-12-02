@@ -5,7 +5,7 @@ use crate::color::Color;
 use crate::geom::{Point, Rect};
 use crate::layout::{ensure_lines, ensure_run};
 use crate::text::{GlyphKey, SUBPIXEL_VARIANTS};
-use crate::tree::{LayerKind, NONE, Paint, Ui};
+use crate::tree::{Gradient, LayerKind, NONE, Paint, Ui};
 
 pub const KIND_QUAD: u32 = 0;
 pub const KIND_GLYPH: u32 = 1;
@@ -17,6 +17,9 @@ pub const KIND_POLY4: u32 = 4;
 /// A ring segment: `rect` holds centre, radius and half width; `data` the
 /// start angle and sweep, clockwise from 12 o'clock.
 pub const KIND_ARC: u32 = 5;
+/// A linear gradient fill: `color` at the start, `border_color` at the end,
+/// `border` the angle in radians, clockwise from 12 o'clock.
+pub const KIND_GRADIENT: u32 = 6;
 
 /// One quad, glyph or shadow. The layout matches the Metal shader's.
 #[repr(C)]
@@ -24,8 +27,8 @@ pub const KIND_ARC: u32 = 5;
 pub struct Instance {
     /// x, y, width, height in layer coordinates, logical pixels.
     pub rect: [f32; 4],
-    /// Quads and shadows: corner radii (tl, tr, br, bl). Glyphs: the atlas
-    /// rectangle in device pixels.
+    /// Quads, shadows and gradients: corner radii (tl, tr, br, bl). Glyphs:
+    /// the atlas rectangle in device pixels.
     pub data: [f32; 4],
     /// x0, y0, x1, y1 in layer coordinates: the instance is cut to it.
     /// [`NO_CLIP`] when no ancestor in the layer clips.
@@ -33,7 +36,7 @@ pub struct Instance {
     /// Premultiplied RGBA8.
     pub color: u32,
     pub border_color: u32,
-    /// Quads: border width. Shadows: blur radius.
+    /// Quads: border width. Shadows: blur radius. Gradients: the angle.
     pub border: f32,
     pub kind: u32,
 }
@@ -64,6 +67,7 @@ impl Ui {
         self.frame += 1;
         self.wants_frame = false;
         self.layout();
+        self.step_transitions();
         let dirty = std::mem::take(&mut self.paint_dirty);
         for &n in &dirty {
             self.nodes[n as usize].paint_queued = false;
@@ -83,6 +87,27 @@ impl Ui {
         self.shapes.collect(self.frame, 120);
         self.last_stats = std::mem::take(&mut self.work);
         &self.plan
+    }
+
+    /// Moves the running transitions to the current time. Each one queues a
+    /// patch, or an encode when its opacity moves over children in its layer.
+    /// One that has ended drops its start paint. `wants_frame` stays set
+    /// while any runs.
+    fn step_transitions(&mut self) {
+        let running = std::mem::take(&mut self.animating);
+        for n in running {
+            let node = &self.nodes[n as usize];
+            let Some(anim) = node.anim.as_deref().filter(|_| node.live) else { continue };
+            let done = self.now.saturating_duration_since(anim.start) >= anim.duration;
+            let opacity_changed = anim.from.opacity != node.paint().opacity;
+            if done {
+                self.nodes[n as usize].anim = None;
+            } else {
+                self.animating.push(n);
+            }
+            self.queue_paint_change(n, opacity_changed);
+        }
+        self.wants_frame = !self.animating.is_empty();
     }
 
     pub fn plan(&self) -> &[DrawItem] {
@@ -161,11 +186,11 @@ impl Ui {
             let node = &self.nodes[cur as usize];
             if node.own_layer == layer {
                 if cur == self.root {
-                    opacity *= node.paint().opacity;
+                    opacity *= self.shown_paint(cur).opacity;
                 }
                 break;
             }
-            opacity *= node.paint().opacity;
+            opacity *= self.shown_paint(cur).opacity;
             cur = node.parent;
         }
         opacity
@@ -218,11 +243,12 @@ impl Ui {
         }
         let start = out.len() as u32;
         self.emit_own(n, origin, opacity, clip, out);
+        let shown_opacity = self.shown_paint(n).opacity;
         let node = &mut self.nodes[n as usize];
         node.inst_start = start;
         node.inst_len = out.len() as u32 - start;
         node.inst_epoch = epoch;
-        let opacity = opacity * node.paint().opacity;
+        let opacity = opacity * shown_opacity;
         let mut child_clip = clip;
         if node.clips() {
             let (size, b) = (node.layout.size, node.layout.border);
@@ -248,26 +274,39 @@ impl Ui {
         }
     }
 
-    /// The node's own quads, shadow and glyphs.
+    /// The node's own shadow, gradient, quads and glyphs.
     fn emit_own(&mut self, n: u32, origin: Point, opacity: f32, clip: [f32; 4], out: &mut Vec<Instance>) {
         let s = self.scale;
         let snap = |v: f32| (v * s).round() / s;
+        let shown = self.shown_paint(n);
+        let paint: &Paint = &shown;
         let node = &self.nodes[n as usize];
         let size = node.layout.size;
         let x0 = snap(origin.x);
         let y0 = snap(origin.y);
         let rect = Rect::new(x0, y0, snap(origin.x + size.width) - x0, snap(origin.y + size.height) - y0);
-        let paint = node.paint();
         let alpha = opacity * paint.opacity;
         if alpha > 0. && !rect.is_empty() {
             let radii = paint.radius;
             let max_r = rect.w.min(rect.h) * 0.5;
             let data = [radii.tl.min(max_r), radii.tr.min(max_r), radii.br.min(max_r), radii.bl.min(max_r)];
-            if let Some(sh) = paint.shadow.filter(|sh| sh.color.is_visible()) {
-                let spread = sh.blur * 1.5;
+            // A node emits the same instances in every state it can show: its
+            // own paint, its hover paint and the paint a running transition
+            // starts from. So hovering and transitions patch and never encode.
+            let hover = node.hover.as_deref();
+            let from = node.anim.as_deref().map(|a| &a.from);
+            let either = |f: fn(&Paint) -> bool| f(&node.paint) || hover.is_some_and(f) || from.is_some_and(f);
+            if either(|p| p.shadow.is_some_and(|s| s.color.is_visible())) {
+                let sh = paint.shadow.unwrap_or_default();
+                let spread = sh.spread;
+                let (w, h) = ((rect.w + 2. * spread).max(0.), (rect.h + 2. * spread).max(0.));
+                let shape = Rect::new(rect.x + sh.offset.x - spread, rect.y + sh.offset.y - spread, w, h);
+                let shape_max_r = w.min(h) * 0.5;
+                let grow = |r: f32| (r + spread).clamp(0., shape_max_r);
+                let pad = sh.blur * 1.5;
                 out.push(Instance {
-                    rect: [rect.x + sh.offset.x - spread, rect.y + sh.offset.y - spread, rect.w + 2. * spread, rect.h + 2. * spread],
-                    data,
+                    rect: [shape.x - pad, shape.y - pad, shape.w + 2. * pad, shape.h + 2. * pad],
+                    data: [grow(radii.tl), grow(radii.tr), grow(radii.br), grow(radii.bl)],
                     clip,
                     color: sh.color.opacity(alpha).pack_premul(),
                     border_color: 0,
@@ -275,21 +314,34 @@ impl Ui {
                     kind: KIND_SHADOW,
                 });
             }
+            // A gradient replaces the solid fill. Where only another state has
+            // one, it is flat in the background colour.
+            let gradient = either(|p| p.gradient.is_some());
+            if gradient {
+                let g = paint.gradient.unwrap_or(Gradient { angle: 0., from: paint.bg, to: paint.bg });
+                out.push(Instance {
+                    rect: [rect.x, rect.y, rect.w, rect.h],
+                    data,
+                    clip,
+                    color: g.from.opacity(alpha).pack_premul(),
+                    border_color: g.to.opacity(alpha).pack_premul(),
+                    border: g.angle.to_radians(),
+                    kind: KIND_GRADIENT,
+                });
+            }
             let b = node.layout.border;
             let uniform = b.top == b.right && b.top == b.bottom && b.top == b.left;
-            // A node that changes paint on hover emits the same instances in
-            // either state, so that hovering is a patch and not an encode.
-            let hover = node.hover.as_deref();
-            let either = |f: fn(&Paint) -> bool| f(&node.paint) || hover.is_some_and(f);
             let border_visible = either(|p| p.border_color.is_visible()) && (b.top > 0. || b.right > 0. || b.bottom > 0. || b.left > 0.);
-            if uniform && border_visible {
-                out.push(quad(rect, data, clip, paint.bg.opacity(alpha), paint.border_color.opacity(alpha), b.top));
+            let c = paint.border_color.opacity(alpha);
+            if uniform && border_visible && !gradient {
+                out.push(quad(rect, data, clip, paint.bg.opacity(alpha), c, b.top));
             } else {
-                if either(|p| p.bg.is_visible()) {
+                if !gradient && either(|p| p.bg.is_visible()) {
                     out.push(quad(rect, data, clip, paint.bg.opacity(alpha), Color::TRANSPARENT, 0.));
                 }
-                if border_visible {
-                    let c = paint.border_color.opacity(alpha);
+                if border_visible && uniform {
+                    out.push(quad(rect, data, clip, Color::TRANSPARENT, c, b.top));
+                } else if border_visible {
                     let edges = [
                         (b.top, Rect::new(rect.x, rect.y, rect.w, b.top)),
                         (b.bottom, Rect::new(rect.x, rect.bottom() - b.bottom, rect.w, b.bottom)),

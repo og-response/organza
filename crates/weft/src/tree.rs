@@ -15,11 +15,23 @@ pub struct NodeId {
     pub(crate) generation: u32,
 }
 
+/// A soft shadow, as CSS `box-shadow`: the box moved by `offset` and grown by
+/// `spread` on every side, blurred by `blur`.
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
 pub struct Shadow {
     pub color: Color,
     pub offset: Point,
     pub blur: f32,
+    pub spread: f32,
+}
+
+/// A linear gradient over the node's box. `angle` is in degrees and follows
+/// CSS: 0 points to the top, 90 to the right.
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+pub struct Gradient {
+    pub angle: f32,
+    pub from: Color,
+    pub to: Color,
 }
 
 /// What a node draws of itself, apart from text.
@@ -29,6 +41,7 @@ pub struct Paint {
     pub border_color: Color,
     pub radius: Corners,
     pub shadow: Option<Shadow>,
+    pub gradient: Option<Gradient>,
     pub opacity: f32,
 }
 
@@ -39,9 +52,71 @@ impl Default for Paint {
             border_color: Color::TRANSPARENT,
             radius: Corners::default(),
             shadow: None,
+            gradient: None,
             opacity: 1.,
         }
     }
+}
+
+fn mix(a: f32, b: f32, t: f32) -> f32 {
+    a * (1. - t) + b * t
+}
+
+impl Paint {
+    /// The paint a fraction `t` of the way to `to`: 0 is this paint, 1 is
+    /// `to`. A missing shadow moves as the other shadow in a transparent
+    /// colour. A missing gradient moves as a flat gradient in the background
+    /// colour.
+    pub fn lerp(&self, to: &Paint, t: f32) -> Paint {
+        let clear = |s: Shadow| Shadow { color: Color::TRANSPARENT, ..s };
+        let shadow = match (self.shadow, to.shadow) {
+            (None, None) => None,
+            (a, b) => {
+                let (a, b) = match (a, b) {
+                    (Some(a), Some(b)) => (a, b),
+                    (Some(a), None) => (a, clear(a)),
+                    (None, Some(b)) => (clear(b), b),
+                    (None, None) => unreachable!(),
+                };
+                Some(Shadow {
+                    color: a.color.lerp(b.color, t),
+                    offset: Point { x: mix(a.offset.x, b.offset.x, t), y: mix(a.offset.y, b.offset.y, t) },
+                    blur: mix(a.blur, b.blur, t),
+                    spread: mix(a.spread, b.spread, t),
+                })
+            }
+        };
+        let gradient = match (self.gradient, to.gradient) {
+            (None, None) => None,
+            (a, b) => {
+                let flat = |angle: f32, bg: Color| Gradient { angle, from: bg, to: bg };
+                let (a, b) = match (a, b) {
+                    (Some(a), Some(b)) => (a, b),
+                    (Some(a), None) => (a, flat(a.angle, to.bg)),
+                    (None, Some(b)) => (flat(b.angle, self.bg), b),
+                    (None, None) => unreachable!(),
+                };
+                Some(Gradient { angle: mix(a.angle, b.angle, t), from: a.from.lerp(b.from, t), to: a.to.lerp(b.to, t) })
+            }
+        };
+        let r = (self.radius, to.radius);
+        Paint {
+            bg: self.bg.lerp(to.bg, t),
+            border_color: self.border_color.lerp(to.border_color, t),
+            radius: Corners { tl: mix(r.0.tl, r.1.tl, t), tr: mix(r.0.tr, r.1.tr, t), br: mix(r.0.br, r.1.br, t), bl: mix(r.0.bl, r.1.bl, t) },
+            shadow,
+            gradient,
+            opacity: mix(self.opacity, to.opacity, t),
+        }
+    }
+}
+
+/// A transition in progress: the paint it started from, and when.
+#[derive(Clone, Debug)]
+pub(crate) struct Anim {
+    pub from: Paint,
+    pub start: std::time::Instant,
+    pub duration: std::time::Duration,
 }
 
 pub(crate) struct TextNode {
@@ -93,6 +168,10 @@ pub(crate) struct Node {
     pub paint: Paint,
     pub hover: Option<Box<Paint>>,
     pub hovered: bool,
+    /// How long changes to the paint take, if the node has a transition.
+    pub transition: Option<std::time::Duration>,
+    /// The transition running now, if any.
+    pub anim: Option<Box<Anim>>,
     pub text: Option<Box<TextNode>>,
     pub ts: Rc<TextStyle>,
     pub cache: taffy::Cache,
@@ -158,6 +237,10 @@ pub struct Ui {
     pub(crate) scratch: Vec<Instance>,
     pub(crate) plan: Vec<crate::scene::DrawItem>,
     pub(crate) paint_dirty: Vec<u32>,
+    /// The time transitions run by, set by [`Ui::advance_to`].
+    pub(crate) now: std::time::Instant,
+    /// Nodes with a transition running, in no particular order.
+    pub(crate) animating: Vec<u32>,
 }
 
 impl Ui {
@@ -185,6 +268,8 @@ impl Ui {
             scratch: Vec::new(),
             plan: Vec::new(),
             paint_dirty: Vec::new(),
+            now: std::time::Instant::now(),
+            animating: Vec::new(),
         };
         let root_layer = ui.alloc_layer(NONE, LayerKind::Root);
         let ts = Rc::new(TextStyle::default());
@@ -246,6 +331,12 @@ impl Ui {
 
     pub fn wants_frame(&self) -> bool {
         self.wants_frame
+    }
+
+    /// Sets the time that transitions run by. The platform calls it at the
+    /// start of every frame; without it, time stands still.
+    pub fn advance_to(&mut self, now: std::time::Instant) {
+        self.now = now;
     }
 
     /// Asks for a frame at `at` and none before it, as a timer does: the
@@ -321,7 +412,7 @@ impl Ui {
 
     /// Builds `el` under `parent` (NONE for the root) in `layer`.
     fn mount(&mut self, el: El, parent: u32, layer: u32, inherited: &Rc<TextStyle>) -> u32 {
-        let El { style, paint, hover, text, text_style, children, layer: layer_kind, on_click, on_scroll, slot, painter } = el;
+        let El { style, paint, hover, transition, text, text_style, children, layer: layer_kind, on_click, on_scroll, slot, painter } = el;
         let ts = match text_style {
             Some(refine) => Rc::new(refine.apply(inherited)),
             None => inherited.clone(),
@@ -341,6 +432,8 @@ impl Ui {
             paint,
             hover,
             hovered: false,
+            transition,
+            anim: None,
             text,
             ts: ts.clone(),
             cache: taffy::Cache::new(),
@@ -440,6 +533,7 @@ impl Ui {
         node.handlers = None;
         node.text = None;
         node.hover = None;
+        node.anim = None;
         node.hoisted.clear();
         let own = node.own_layer;
         if own != NONE {
@@ -493,6 +587,7 @@ impl Ui {
     /// node keeps the same number of instances.
     pub fn set_paint(&mut self, id: NodeId, f: impl FnOnce(&mut Paint)) {
         let Some(n) = self.resolve(id) else { return };
+        let from = self.transition_from(n);
         let node = &mut self.nodes[n as usize];
         let before = node.paint.clone();
         f(&mut node.paint);
@@ -500,13 +595,63 @@ impl Ui {
             if let Some(h) = &mut node.hover {
                 h.opacity = node.paint.opacity;
             }
-            let children_share_layer = node.own_layer == NONE || n == self.root;
-            if node.paint.opacity != before.opacity && !node.children.is_empty() && children_share_layer {
-                let layer = node.layer;
-                self.mark_encode(layer);
-            } else {
-                self.queue_paint(n);
-            }
+            let opacity_changed = node.paint.opacity != before.opacity;
+            self.queue_paint_change(n, opacity_changed);
+        }
+        self.transition_to(n, from);
+    }
+
+    /// Queues a change of paint. The node is patched, unless its opacity
+    /// changed and its children share its layer: then the layer is encoded.
+    pub(crate) fn queue_paint_change(&mut self, n: u32, opacity_changed: bool) {
+        let node = &self.nodes[n as usize];
+        let children_share_layer = node.own_layer == NONE || n == self.root;
+        if opacity_changed && !node.children.is_empty() && children_share_layer {
+            let layer = node.layer;
+            self.mark_encode(layer);
+        } else {
+            self.queue_paint(n);
+        }
+    }
+
+    /// The paint the node shows now: its target, moved from the transition's
+    /// start paint while a transition runs.
+    pub(crate) fn shown_paint(&self, n: u32) -> std::borrow::Cow<'_, Paint> {
+        let node = &self.nodes[n as usize];
+        let target = node.paint();
+        let Some(anim) = &node.anim else { return std::borrow::Cow::Borrowed(target) };
+        let t = if anim.duration.is_zero() {
+            1.
+        } else {
+            (self.now.saturating_duration_since(anim.start).as_secs_f32() / anim.duration.as_secs_f32()).min(1.)
+        };
+        std::borrow::Cow::Owned(anim.from.lerp(target, 1. - (1. - t).powi(3)))
+    }
+
+    /// Before a change of target paint: the paint shown and the target, if
+    /// the node has a transition.
+    pub(crate) fn transition_from(&self, n: u32) -> Option<(Paint, Paint)> {
+        let node = &self.nodes[n as usize];
+        node.transition.is_some().then(|| (self.shown_paint(n).into_owned(), node.paint().clone()))
+    }
+
+    /// After a change of target paint: starts a transition from the paint
+    /// shown before it, unless the target did not move.
+    pub(crate) fn transition_to(&mut self, n: u32, from: Option<(Paint, Paint)>) {
+        let Some((shown, target)) = from else { return };
+        let now = self.now;
+        let node = &mut self.nodes[n as usize];
+        if *node.paint() == target {
+            return;
+        }
+        let Some(duration) = node.transition else { return };
+        if shown == *node.paint() {
+            node.anim = None;
+            return;
+        }
+        node.anim = Some(Box::new(Anim { from: shown, start: now, duration }));
+        if !self.animating.contains(&n) {
+            self.animating.push(n);
         }
     }
 
@@ -527,13 +672,15 @@ impl Ui {
 
     pub fn set_hover_paint(&mut self, id: NodeId, f: impl FnOnce(&mut Paint)) {
         let Some(n) = self.resolve(id) else { return };
+        let from = self.transition_from(n);
         let node = &mut self.nodes[n as usize];
         let mut hover = node.hover.take().map(|h| *h).unwrap_or_else(|| node.paint.clone());
         f(&mut hover);
         node.hover = Some(Box::new(hover));
-        if node.hovered {
-            self.queue_paint(n);
-        }
+        // The instances depend on the hover paint even when the node is not
+        // hovered, so the node is always queued.
+        self.transition_to(n, from);
+        self.queue_paint(n);
     }
 
     /// Changes the layout style: the node and its ancestors are laid out again.

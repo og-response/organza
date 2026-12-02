@@ -876,7 +876,7 @@ impl Showcase {
                     e.bg(t.background)
                         .text_color(t.foreground)
                         .font_weight(FONT_MEDIUM)
-                        .shadow(rgba(0x0000000d), point(0., 1.), 2.)
+                        .shadow(rgba(0x0000000d), point(0., 1.), 2., 0.)
                 })
                 .on_click(send(commands, Command::Scroll(scroll)))
                 .child(label)
