@@ -48,7 +48,7 @@ fn main() {
             .child(text("This cannot be undone.").text_size(15.).text_color(rgb(0x475569)))
             .child(div().flex().gap(8.).justify_end().children([button("Cancel", false), button("Delete", true)]));
         let dialog = div().size_full().bg(Color::BLACK.opacity(0.4)).flex().items_center().justify_center().child(panel);
-        ui.open_overlay(dialog, Overlay { modal: true, on_dismiss: None });
+        ui.open_overlay(dialog, Overlay { modal: true, on_dismiss: None, ..Default::default() });
 
         let tip = div()
             .absolute()

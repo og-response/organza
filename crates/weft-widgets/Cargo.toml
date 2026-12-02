@@ -1,0 +1,10 @@
+[package]
+name = "weft-widgets"
+description = "Ready-made widgets for Weft: buttons, fields, toggles, sliders, menus, dialogs, tooltips and scroll areas"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+weft.workspace = true

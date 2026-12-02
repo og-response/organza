@@ -408,17 +408,18 @@ impl Ui {
     }
 
     /// Calls the handlers that a layout makes due: `on_scroll` of the
-    /// containers that moved, each once, and `on_hover` of the nodes that came
-    /// under the pointer or left it. Then lays out again, so what a handler
-    /// changes is laid out in this frame. A container that was removed in the
-    /// meantime is skipped, and a node that takes its slot is not called.
-    /// After [`SETTLE_ROUNDS`] the pending moves are dropped: their offsets
-    /// are already clamped.
+    /// containers that moved, each once, `on_hover` of the nodes that came
+    /// under the pointer or left it, and `on_scroll_metrics` of the containers
+    /// whose metrics changed. Then lays out again, so what a handler changes
+    /// is laid out in this frame. A container that was removed in the meantime
+    /// is skipped, and a node that takes its slot is not called. After
+    /// [`SETTLE_ROUNDS`] the pending moves are dropped: their offsets are
+    /// already clamped, and the metrics are reported by the next frame.
     pub(crate) fn settle(&mut self) {
         for _ in 0..SETTLE_ROUNDS {
             let moved = std::mem::take(&mut self.scroll_moved);
             let hover_stale = std::mem::take(&mut self.hover_stale);
-            if moved.is_empty() && !hover_stale {
+            if moved.is_empty() && !hover_stale && !self.metrics_pending() {
                 return;
             }
             for id in moved {
@@ -429,7 +430,9 @@ impl Ui {
             if hover_stale {
                 self.update_hover();
             }
+            self.fire_metrics();
             self.layout();
+            self.reveal_resized_focus();
         }
         self.scroll_moved.clear();
     }

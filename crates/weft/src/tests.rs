@@ -205,7 +205,13 @@ fn random_el(rng: &mut Rng, depth: u32) -> El {
         });
     }
     if depth > 0 && rng.below(6) == 0 {
-        el = el.overflow_y_scroll().h(80.);
+        el = el.overflow_y_scroll().h(80.).on_scroll_metrics(|ui, id, m| {
+            if m.content > 400. {
+                ui.remove(id);
+            } else if m.content > m.view && let Some(&child) = ui.children(id).first() {
+                ui.set_style(child, |s| s.size.height = taffy::Dimension::length(12.));
+            }
+        });
     }
     if depth > 0 && rng.below(8) == 0 {
         el = el.overflow_hidden().w(rng.below(120) as f32);
@@ -413,7 +419,8 @@ fn incremental_frames_match_a_full_rebuild() {
                 }
                 29 => {
                     let on_dismiss: Option<Handler> = (rng.below(2) == 0).then(|| Box::new(|ui: &mut Ui, id: NodeId| ui.close_overlay(id)) as Handler);
-                    let options = Overlay { modal: rng.below(3) == 0, on_dismiss };
+                    let owner = (rng.below(2) == 0).then(|| nodes[rng.below(nodes.len())]);
+                    let options = Overlay { modal: rng.below(3) == 0, on_dismiss, owner };
                     let el = random_el(&mut rng, 2).absolute().left(rng.below(300) as f32).top(rng.below(200) as f32);
                     ui.open_overlay(el, options);
                 }
@@ -2096,4 +2103,11 @@ fn a_paint_change_that_moves_an_image_within_its_node_encodes_the_layer() {
         p.border_color = Color::TRANSPARENT;
     });
     assert_frames_match_a_full_rebuild(&mut ui);
+}
+
+#[test]
+fn max_h_caps_the_height_as_max_w_caps_the_width() {
+    let slot = Slot::default();
+    let ui = ui(div().size_full().child(div().w(300.).h(300.).max_w(120.).max_h(90.).slot(&slot)));
+    assert_eq!(ui.layout_size(slot.get().unwrap()), Some(size(120., 90.)));
 }

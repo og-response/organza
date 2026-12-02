@@ -13,6 +13,9 @@ pub struct Overlay {
     pub modal: bool,
     /// Called when a press lands outside the overlay. The handler decides whether to close it.
     pub on_dismiss: Option<Handler>,
+    /// The node the overlay belongs to. The overlay closes by itself when the
+    /// owner is removed, with its subtree or with an ancestor.
+    pub owner: Option<NodeId>,
 }
 
 /// An open overlay. The list holds them bottom first.
@@ -21,6 +24,7 @@ pub(crate) struct OpenOverlay {
     pub modal: bool,
     /// The focused node when a modal opened. It gets the focus back on close.
     pub return_focus: Option<NodeId>,
+    pub owner: Option<NodeId>,
 }
 
 /// What lies under a point when the overlays are looked at first.
@@ -44,11 +48,20 @@ impl Ui {
         if let (Some(handler), Some(n)) = (options.on_dismiss, self.resolve(id)) {
             self.nodes[n as usize].handlers.get_or_insert_with(Default::default).on_dismiss = Some(handler);
         }
-        self.open_overlays.push(OpenOverlay { id, modal, return_focus });
+        self.open_overlays.push(OpenOverlay { id, modal, return_focus, owner: options.owner });
         if modal {
             self.set_focus(NONE, false);
         }
+        self.close_orphans();
         id
+    }
+
+    /// Closes the overlays whose owner is no longer live, the first one at a
+    /// time: each close may orphan more.
+    pub(crate) fn close_orphans(&mut self) {
+        while let Some(id) = self.open_overlays.iter().find(|o| o.owner.is_some_and(|w| !self.is_live(w))).map(|o| o.id) {
+            self.close_overlay(id);
+        }
     }
 
     /// Removes an overlay. A closed modal hands the node it remembered to the
@@ -57,17 +70,23 @@ impl Ui {
     pub fn close_overlay(&mut self, id: NodeId) {
         let Some(i) = self.open_overlays.iter().position(|o| o.id == id) else { return };
         let closed = self.open_overlays.remove(i);
-        self.remove(id);
-        if !closed.modal {
-            return;
+        self.free_node(id);
+        if closed.modal {
+            self.hand_back_focus(i, closed.return_focus);
         }
+        self.close_orphans();
+    }
+
+    /// Gives the focus a closed modal remembered to the modal above it, or to
+    /// the page when none is open. `i` is where the closed overlay was.
+    fn hand_back_focus(&mut self, i: usize, return_focus: Option<NodeId>) {
         match self.open_overlays[i..].iter().position(|o| o.modal).map(|j| i + j) {
             Some(above) => {
                 let kept = self.open_overlays[above].return_focus.filter(|&r| self.is_live(r));
-                self.open_overlays[above].return_focus = kept.or(closed.return_focus);
+                self.open_overlays[above].return_focus = kept.or(return_focus);
             }
             None => {
-                let back = closed.return_focus.and_then(|b| self.resolve(b)).filter(|&n| self.nodes[n as usize].focusable);
+                let back = return_focus.and_then(|b| self.resolve(b)).filter(|&n| self.nodes[n as usize].focusable);
                 if let Some(n) = back {
                     self.set_focus(n, false);
                 }

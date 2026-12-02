@@ -17,7 +17,7 @@ fn dismiss(f: impl FnMut(&mut Ui, NodeId) + 'static) -> Option<Handler> {
 }
 
 fn modal() -> Overlay {
-    Overlay { modal: true, on_dismiss: None }
+    Overlay { modal: true, ..Default::default() }
 }
 
 fn press_at(ui: &mut Ui, pos: Point) {
@@ -131,7 +131,7 @@ fn a_press_outside_a_dismissable_overlay_only_calls_its_handler() {
     ui.focus(btn);
     let seen = Rc::new(RefCell::new(Vec::new()));
     let s = seen.clone();
-    let o = ui.open_overlay(div().absolute().left(0.).top(0.).w(50.).h(50.), Overlay { modal: false, on_dismiss: dismiss(move |_, id| s.borrow_mut().push(id)) });
+    let o = ui.open_overlay(div().absolute().left(0.).top(0.).w(50.).h(50.), Overlay { modal: false, on_dismiss: dismiss(move |_, id| s.borrow_mut().push(id)), ..Default::default() });
     ui.prepare();
     click_at(&mut ui, point(150., 150.));
     assert_eq!(*seen.borrow(), vec![o]);
@@ -142,7 +142,7 @@ fn a_press_outside_a_dismissable_overlay_only_calls_its_handler() {
 #[test]
 fn a_dismiss_handler_may_close_its_overlay() {
     let mut ui = ui_of(div().size_full());
-    let o = ui.open_overlay(div().absolute().left(0.).top(0.).w(50.).h(50.), Overlay { modal: false, on_dismiss: dismiss(|ui, id| ui.close_overlay(id)) });
+    let o = ui.open_overlay(div().absolute().left(0.).top(0.).w(50.).h(50.), Overlay { modal: false, on_dismiss: dismiss(|ui, id| ui.close_overlay(id)), ..Default::default() });
     ui.prepare();
     click_at(&mut ui, point(150., 150.));
     assert!(ui.overlays().is_empty());
@@ -183,7 +183,7 @@ fn escape_calls_the_topmost_dismissable_overlay_and_does_not_blur() {
     ui.focus(btn);
     let hits = Rc::new(Cell::new(0));
     let h = hits.clone();
-    ui.open_overlay(div().absolute().left(0.).top(0.).w(50.).h(50.), Overlay { modal: false, on_dismiss: dismiss(move |_, _| h.set(h.get() + 1)) });
+    ui.open_overlay(div().absolute().left(0.).top(0.).w(50.).h(50.), Overlay { modal: false, on_dismiss: dismiss(move |_, _| h.set(h.get() + 1)), ..Default::default() });
     ui.open_overlay(div().absolute().left(0.).top(0.).w(50.).h(50.), Overlay::default());
     assert!(key(&mut ui, "escape"));
     assert_eq!(hits.get(), 1, "the topmost overlay with a handler gets the key");
@@ -458,4 +458,61 @@ fn opening_an_overlay_does_not_encode_the_page_layers() {
     ui.prepare();
     assert_eq!(ui.layer_instances(0).1, page_version, "the page layer is untouched");
     assert!(ui.stats().layers_encoded <= 2, "only the overlay's own layers are encoded");
+}
+
+// Owners.
+
+#[test]
+fn an_overlay_closes_with_its_owner_and_its_dismiss_is_not_called() {
+    let owner = Slot::default();
+    let mut ui = ui_of(div().size_full().child(div().h(20.).slot(&owner)));
+    let called = Rc::new(Cell::new(false));
+    let c = called.clone();
+    let o = ui.open_overlay(div().absolute().w(10.).h(10.), Overlay { owner: owner.get(), on_dismiss: dismiss(move |_, _| c.set(true)), ..Default::default() });
+    ui.remove(owner.get().unwrap());
+    assert!(!ui.is_live(o));
+    assert!(ui.overlays().is_empty());
+    assert!(!called.get());
+}
+
+#[test]
+fn an_overlay_closes_when_an_ancestor_of_its_owner_loses_its_children() {
+    let (wrap, owner) = (Slot::default(), Slot::default());
+    let mut ui = ui_of(div().size_full().child(div().slot(&wrap).child(div().slot(&owner))));
+    ui.open_overlay(div().absolute().w(10.).h(10.), Overlay { owner: owner.get(), ..Default::default() });
+    ui.clear_children(wrap.get().unwrap());
+    assert!(ui.overlays().is_empty());
+}
+
+#[test]
+fn an_overlay_owned_by_another_overlay_closes_with_it() {
+    let mut ui = ui_of(div().size_full());
+    let a = ui.open_overlay(div().absolute().w(10.).h(10.), Overlay::default());
+    let b = ui.open_overlay(div().absolute().w(10.).h(10.), Overlay { owner: Some(a), ..Default::default() });
+    let other = ui.open_overlay(div().absolute().w(10.).h(10.), Overlay::default());
+    ui.close_overlay(a);
+    assert!(!ui.is_live(b));
+    assert_eq!(ui.overlays(), vec![other]);
+}
+
+#[test]
+fn an_overlay_whose_owner_is_already_gone_is_closed_at_once() {
+    let owner = Slot::default();
+    let mut ui = ui_of(div().size_full().child(div().h(20.).slot(&owner)));
+    let gone = owner.get().unwrap();
+    ui.remove(gone);
+    let o = ui.open_overlay(div().absolute().w(10.).h(10.), Overlay { owner: Some(gone), ..Default::default() });
+    assert!(!ui.is_live(o));
+    assert!(ui.overlays().is_empty());
+}
+
+#[test]
+fn a_modal_closed_by_its_owner_gives_the_focus_back_to_the_page() {
+    let (page, owner) = (Slot::default(), Slot::default());
+    let mut ui = ui_of(div().size_full().child(div().h(20.).focusable().slot(&page)).child(div().h(20.).slot(&owner)));
+    ui.focus(page.get().unwrap());
+    let m = ui.open_overlay(div().absolute().w(10.).h(10.).focusable(), Overlay { modal: true, owner: owner.get(), ..Default::default() });
+    ui.remove(owner.get().unwrap());
+    assert!(!ui.is_live(m));
+    assert_eq!(ui.focused(), page.get());
 }
