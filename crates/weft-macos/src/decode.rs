@@ -9,7 +9,7 @@ use objc2_app_kit::NSBitmapImageRep;
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_core_graphics::{CGContext, CGImage};
 use objc2_foundation::NSData;
-use weft::Image;
+use weft::{Image, MAX_IMAGE_SIDE};
 
 use crate::bitmap::{Format, with_context};
 use crate::png;
@@ -33,10 +33,12 @@ pub fn load_image(path: &Path) -> io::Result<Image> {
     decode_image(&bytes).ok_or_else(|| io::Error::other(format!("could not decode {}", path.display())))
 }
 
-/// Whether an image of this size may be decoded: at most 64 million pixels.
+/// Whether an image of this size may be decoded: no side above
+/// [`MAX_IMAGE_SIDE`], and at most 64 million pixels.
 pub fn fits_decode_limit(width: usize, height: usize) -> bool {
     const MAX_PIXELS: usize = 64_000_000;
-    width.checked_mul(height).is_some_and(|n| n <= MAX_PIXELS)
+    let side = MAX_IMAGE_SIDE as usize;
+    width <= side && height <= side && width.checked_mul(height).is_some_and(|n| n <= MAX_PIXELS)
 }
 
 /// Encodes an image as PNG bytes.
@@ -103,5 +105,24 @@ mod size_tests {
         assert!(fits_decode_limit(8000, 8000));
         assert!(!fits_decode_limit(8001, 8000));
         assert!(!fits_decode_limit(u32::MAX as usize, u32::MAX as usize));
+    }
+}
+
+#[cfg(test)]
+mod side_tests {
+    use super::{decode_image, fits_decode_limit};
+
+    #[test]
+    fn a_side_above_the_largest_is_not_decoded() {
+        assert!(fits_decode_limit(16_384, 1));
+        assert!(!fits_decode_limit(16_385, 1));
+        assert!(!fits_decode_limit(1, 16_385));
+    }
+
+    #[test]
+    fn a_png_with_a_side_above_the_largest_does_not_decode() {
+        let long = 16_385usize;
+        let png = crate::png::encode(&mut vec![255u8; long * 4], long, 1).unwrap();
+        assert!(decode_image(&png).is_none());
     }
 }

@@ -1904,13 +1904,14 @@ fn a_root_with_a_layer_is_still_the_users_element_and_draws_its_children() {
 /// A backend whose atlas holds `capacity` rectangles, as the macOS atlas
 /// does at its largest size. A rectangle's position carries the generation,
 /// so an instance encoded before a start over is easy to spot. A rectangle
-/// that finds no room is refused, and the atlas starts over at the next
-/// `atlas_generation` call.
+/// that finds no room is refused; the refusal is reported by `out_of_room`
+/// and the atlas empties at the next `start_over` after a refusal.
 struct Tight {
     inner: FakeText,
     capacity: usize,
     placed: std::collections::HashMap<GlyphKey, [u16; 4]>,
     next: usize,
+    refused: bool,
     full: bool,
     generation: Rc<std::cell::Cell<u64>>,
 }
@@ -1918,6 +1919,7 @@ struct Tight {
 impl Tight {
     fn place(&mut self, w: u16, h: u16) -> Option<[u16; 4]> {
         if self.next == self.capacity {
+            self.refused = true;
             self.full = true;
             return None;
         }
@@ -1951,14 +1953,16 @@ impl crate::text::TextBackend for Tight {
     fn mask(&mut self, width: usize, height: usize, _coverage: &[u8]) -> Option<[u16; 4]> {
         self.place(width as u16, height as u16)
     }
-    fn atlas_generation(&mut self) -> u64 {
+    fn out_of_room(&mut self) -> bool {
+        std::mem::take(&mut self.refused)
+    }
+    fn start_over(&mut self) {
         if self.full {
             self.full = false;
             self.placed.clear();
             self.next = 0;
             self.generation.set(self.generation.get() + 1);
         }
-        self.generation.get()
     }
 }
 
@@ -1970,6 +1974,7 @@ fn tight(capacity: usize, root: El) -> (Ui, Rc<std::cell::Cell<u64>>) {
         capacity,
         placed: std::collections::HashMap::new(),
         next: 0,
+        refused: false,
         full: false,
         generation: generation.clone(),
     };
@@ -2012,21 +2017,60 @@ fn icons_are_placed_again_after_a_start_over() {
     ui.append(ui.root(), icon(id).w(10.).h(10.));
     ui.append(ui.root(), text("abc"));
     ui.prepare();
-    assert_eq!(generation.get(), 2, "the frame starts over twice and ends");
+    assert_eq!(generation.get(), 1, "the frame starts over once");
     let data = glyph_data(&ui);
-    assert_eq!(data.len(), 3);
-    assert!(all_in(&data, 2), "{data:?}");
-    assert_eq!(ui.stats().layers_encoded, 3 * 2, "the page and the empty overlay host, once and again in each of two rounds");
+    assert_eq!(data.len(), 3, "the icon and two glyphs fit");
+    assert!(all_in(&data, 1), "{data:?}");
+    assert_eq!(ui.stats().layers_encoded, 2 * 2, "the page and the empty overlay host, encoded before and after the start over");
 }
 
 #[test]
-fn a_frame_that_needs_more_than_the_atlas_draws_what_fits_and_ends() {
+fn a_frame_that_needs_more_than_the_atlas_draws_what_fits_and_starts_over_once() {
     let (mut ui, generation) = tight(3, div().size_full().child(text("abcdef")));
     ui.prepare();
     let data = glyph_data(&ui);
     assert_eq!(data.len(), 3, "three glyphs fit, the rest draw nothing");
     assert!(all_in(&data, generation.get()));
-    assert_eq!(ui.stats().layers_encoded, 3 * 2, "the loop stops after two extra rounds");
+    assert_eq!(generation.get(), 1, "one start over in the frame");
+    assert_eq!(ui.stats().layers_encoded, 2 * 2, "encoded once, then again after the start over");
+}
+
+#[test]
+fn an_over_full_page_costs_nothing_on_the_frames_that_follow() {
+    let (mut ui, generation) = tight(3, div().size_full().child(text("abcdef")));
+    ui.prepare();
+    for _ in 0..3 {
+        ui.prepare();
+        assert_eq!(ui.stats().layers_encoded, 0, "no glyph is asked for, so nothing is encoded");
+        assert_eq!(generation.get(), 1, "and the atlas is not started over");
+        assert_eq!(ui.take_wake(), None, "a page that asks for no refused glyph asks for no wake");
+    }
+}
+
+#[test]
+fn a_glyph_refused_soon_after_a_start_over_waits_for_the_wake_and_then_draws() {
+    let label = Slot::default();
+    let (mut ui, generation) = tight(4, div().size_full().child(text("abcdef").slot(&label)));
+    let t0 = std::time::Instant::now();
+    ui.advance_to(t0);
+    ui.prepare();
+    assert_eq!(generation.get(), 1, "the first frame starts over once");
+    assert_eq!(ui.take_wake(), None);
+    ui.advance_to(t0 + Duration::from_millis(100));
+    ui.set_text(label.get().unwrap(), "uv");
+    ui.prepare();
+    assert_eq!(generation.get(), 1, "a refused glyph does not start the atlas over before the hold ends");
+    assert!(ui.stats().layers_encoded <= 1, "nothing is encoded again at once");
+    assert_eq!(ui.take_wake(), Some(t0 + Duration::from_secs(1)));
+    ui.advance_to(t0 + Duration::from_millis(999));
+    ui.prepare();
+    assert_eq!(generation.get(), 1, "still held back");
+    ui.advance_to(t0 + Duration::from_secs(1));
+    ui.prepare();
+    assert_eq!(generation.get(), 2, "the wake frame starts the atlas over");
+    let data = glyph_data(&ui);
+    assert_eq!(data.len(), 2, "the new text fits and is drawn");
+    assert!(all_in(&data, 2), "{data:?}");
 }
 
 #[test]
@@ -2113,4 +2157,49 @@ fn max_h_caps_the_height_as_max_w_caps_the_width() {
     let slot = Slot::default();
     let ui = ui(div().size_full().child(div().w(300.).h(300.).max_w(120.).max_h(90.).slot(&slot)));
     assert_eq!(ui.layout_size(slot.get().unwrap()), Some(size(120., 90.)));
+}
+
+/// A backend that records the glyph keys it is asked for.
+struct KeyLog {
+    inner: FakeText,
+    keys: Rc<std::cell::RefCell<Vec<GlyphKey>>>,
+}
+
+impl crate::text::TextBackend for KeyLog {
+    fn font(&mut self, spec: &crate::text::FontSpec) -> FontId {
+        self.inner.font(spec)
+    }
+    fn shape(&mut self, font: FontId, size: f32, text: &str) -> crate::text::ShapedRun {
+        self.inner.shape(font, size, text)
+    }
+    fn glyph(&mut self, key: GlyphKey) -> Option<crate::text::AtlasGlyph> {
+        self.keys.borrow_mut().push(key);
+        self.inner.glyph(key)
+    }
+    fn mask(&mut self, width: usize, height: usize, coverage: &[u8]) -> Option<[u16; 4]> {
+        self.inner.mask(width, height, coverage)
+    }
+}
+
+/// The glyph keys a frame asks for when a text of two glyphs is `size` px.
+fn glyph_keys_at(px: f32) -> Vec<GlyphKey> {
+    let keys = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let backend = KeyLog { inner: FakeText::default(), keys: keys.clone() };
+    let mut ui = Ui::new(Box::new(backend), size(800., 600.), 1., div().size_full().child(text("ab").text_size(px)));
+    ui.prepare();
+    keys.take()
+}
+
+#[test]
+fn a_font_size_is_rounded_to_a_sixteenth_in_the_glyph_key() {
+    assert_eq!(glyph_keys_at(10.03)[0].size_bits, 10f32.to_bits());
+    assert_eq!(glyph_keys_at(10.04)[0].size_bits, (161f32 / 16.).to_bits());
+    assert_eq!(glyph_keys_at(10.25)[0].size_bits, 10.25f32.to_bits(), "a multiple of 1/16 is unchanged");
+}
+
+#[test]
+fn a_font_size_that_rounds_to_zero_draws_nothing() {
+    assert!(glyph_keys_at(0.01).is_empty());
+    assert!(glyph_keys_at(0.03).is_empty());
+    assert_eq!(glyph_keys_at(0.032).len(), 2, "1/16 is the smallest size that draws");
 }

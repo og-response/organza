@@ -5,11 +5,12 @@ use crate::color::Color;
 use crate::geom::{Corners, Edges, Point, Rect};
 use crate::image::{Fit, ImageFill, ImageId, fit};
 use crate::layout::{ensure_lines, ensure_run};
-use crate::text::{GlyphKey, LineSpan, ShapedRun, SUBPIXEL_VARIANTS, TextStyle};
+use crate::text::{GlyphKey, LineSpan, ShapedRun, SUBPIXEL_VARIANTS, TextStyle, usable_size};
 use crate::tree::{Gradient, LayerKind, NONE, Paint, Transform, Ui};
 
-/// How many times a frame encodes again after the text atlas started over.
-const ATLAS_ROUNDS: usize = 2;
+/// How long the text atlas waits before it starts over again, after a start
+/// over that did not make room for everything.
+const ATLAS_HOLD: std::time::Duration = std::time::Duration::from_secs(1);
 
 pub const KIND_QUAD: u32 = 0;
 pub const KIND_GLYPH: u32 = 1;
@@ -88,7 +89,6 @@ impl Ui {
         self.settle();
         self.step_transitions();
         self.blink();
-        self.check_atlas();
         let dirty = std::mem::take(&mut self.paint_dirty);
         for &n in &dirty {
             self.nodes[n as usize].paint_queued = false;
@@ -98,46 +98,52 @@ impl Ui {
         }
         self.paint_dirty = dirty;
         self.paint_dirty.clear();
-        self.encode_rounds();
+        self.encode_pending();
         self.build_plan();
         self.shapes.collect(self.frame, 120);
         self.last_stats = std::mem::take(&mut self.work);
         &self.plan
     }
 
-    /// Encodes the layers that need it. A start over of the text atlas in
-    /// the middle leaves the instances encoded so far with stale places, so
-    /// every live layer is encoded again, up to `ATLAS_ROUNDS` times. The
-    /// last round is not checked: its places stay valid, and a glyph that
-    /// finds no room in it draws nothing.
-    fn encode_rounds(&mut self) {
-        for round in 0..=ATLAS_ROUNDS {
-            for l in 0..self.layers.len() as u32 {
-                let layer = &self.layers[l as usize];
-                if layer.live && layer.needs_encode && layer.root != NONE {
-                    self.encode_layer(l);
-                }
-            }
-            if round == ATLAS_ROUNDS || !self.check_atlas() {
-                break;
+    /// Encodes the layers that need it. When a glyph or an icon mask found no
+    /// room, the text atlas starts over and every live layer is encoded
+    /// again, so nothing is left with a stale place. A start over that leaves
+    /// something out is held for `ATLAS_HOLD`, and the frame asked for at the
+    /// end of the hold does it.
+    fn encode_pending(&mut self) {
+        self.encode_changed_layers();
+        if !self.text.out_of_room() && !self.atlas_owed {
+            return;
+        }
+        if let Some(until) = self.atlas_hold.filter(|&until| self.now < until) {
+            self.atlas_owed = true;
+            self.wake_at(until);
+            return;
+        }
+        self.atlas_owed = false;
+        self.text.start_over();
+        self.icon_masks.clear();
+        self.mark_all_for_encode();
+        self.encode_changed_layers();
+        let still_out_of_room = self.text.out_of_room();
+        self.atlas_hold = still_out_of_room.then(|| self.now + ATLAS_HOLD);
+    }
+
+    /// Encodes every live layer that needs it.
+    fn encode_changed_layers(&mut self) {
+        for l in 0..self.layers.len() as u32 {
+            let layer = &self.layers[l as usize];
+            if layer.live && layer.needs_encode && layer.root != NONE {
+                self.encode_layer(l);
             }
         }
     }
 
-    /// Checks the text atlas generation against the last one encoded. When
-    /// it changed, the icon masks are placed again and every live layer is
-    /// encoded again. Returns whether it changed.
-    fn check_atlas(&mut self) -> bool {
-        let generation = self.text.atlas_generation();
-        if generation == self.atlas_gen {
-            return false;
-        }
-        self.atlas_gen = generation;
-        self.icon_masks.clear();
+    /// Marks every live layer to be encoded again.
+    fn mark_all_for_encode(&mut self) {
         for layer in self.layers.iter_mut().filter(|l| l.live) {
             layer.needs_encode = true;
         }
-        true
     }
 
     /// Moves the running transitions to the current time. Each one queues a
@@ -546,7 +552,7 @@ impl Ui {
         let metrics = run.metrics;
         let color = style.color.opacity(alpha).pack_premul();
         let emoji_color = Color::WHITE.opacity(style.color.a * alpha).pack_premul();
-        let (size_bits, scale_bits) = (style.size.to_bits(), s.to_bits());
+        let (size_bits, scale_bits) = (usable_size(style.size).unwrap_or(0.).to_bits(), s.to_bits());
         for (k, line) in lines.iter().enumerate() {
             let top = at.y + k as f32 * line_height;
             let baseline = top + (line_height - (metrics.ascent + metrics.descent)) * 0.5 + metrics.ascent;
