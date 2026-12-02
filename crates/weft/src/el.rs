@@ -8,12 +8,15 @@ use taffy::style::{AlignContent, AlignItems, Display, FlexDirection, FlexWrap, O
 use crate::color::Color;
 use crate::geom::{Corners, Point};
 use crate::image::{Fit, ImageFill, ImageId};
-use crate::input::Cursor;
+use crate::focus::Key;
+use crate::input::{Cursor, DragEvent};
 use crate::text::{FontSpec, LineHeight, TextStyle};
 use crate::text_input::InputSpec;
 use crate::tree::{Gradient, LayerKind, NodeId, Paint, Shadow, Ui};
 
 pub type Handler = Box<dyn FnMut(&mut Ui, NodeId)>;
+pub(crate) type KeyHandler = Box<dyn FnMut(&mut Ui, NodeId, &Key) -> bool>;
+pub(crate) type DragHandler = Box<dyn FnMut(&mut Ui, NodeId, DragEvent)>;
 
 /// Receives a node's id when its element is mounted.
 #[derive(Clone, Default, Debug)]
@@ -114,7 +117,11 @@ pub struct El {
     pub(crate) layer: Option<LayerKind>,
     pub(crate) on_click: Option<Handler>,
     pub(crate) on_scroll: Option<Handler>,
+    pub(crate) on_key: Option<KeyHandler>,
+    pub(crate) on_drag: Option<DragHandler>,
     pub(crate) cursor: Option<Cursor>,
+    pub(crate) focusable: bool,
+    pub(crate) focus: Option<Refine>,
     pub(crate) slot: Option<Slot>,
     pub(crate) painter: Option<crate::canvas::Painter>,
     pub(crate) icon: Option<crate::icon::IconId>,
@@ -134,7 +141,11 @@ pub fn div() -> El {
         layer: None,
         on_click: None,
         on_scroll: None,
+        on_key: None,
+        on_drag: None,
         cursor: None,
+        focusable: false,
+        focus: None,
         slot: None,
         painter: None,
         icon: None,
@@ -618,6 +629,42 @@ impl El {
     }
     pub fn on_scroll(mut self, f: impl FnMut(&mut Ui, NodeId) + 'static) -> Self {
         self.on_scroll = Some(Box::new(f));
+        self
+    }
+    /// Lets the node take the focus, by a press or with Tab. Text inputs always can.
+    pub fn focusable(mut self) -> Self {
+        self.focusable = true;
+        self
+    }
+    /// The background shown while the node has the focus from the keyboard,
+    /// which is by Tab or [`Ui::focus_next`]. A press over it shows its
+    /// pressed paint instead, and hover does not replace it. Eases with
+    /// [`El::transition`].
+    pub fn focus_bg(mut self, c: Color) -> Self {
+        self.focus.get_or_insert_with(Default::default).bg = Some(c);
+        self
+    }
+    /// The border colour shown while the node has the focus from the keyboard.
+    pub fn focus_border_color(mut self, c: Color) -> Self {
+        self.focus.get_or_insert_with(Default::default).border_color = Some(c);
+        self
+    }
+    /// The shadow shown while the node has the focus from the keyboard, as [`El::shadow`].
+    pub fn focus_shadow(mut self, color: Color, offset: Point, blur: f32, spread: f32) -> Self {
+        self.focus.get_or_insert_with(Default::default).shadow = Some(Shadow { color, offset, blur, spread });
+        self
+    }
+    /// Gives the node the keys that reach it: the focused node first, then
+    /// its ancestors. Return true when the key is used, which stops the
+    /// others. See [`Ui::key`].
+    pub fn on_key(mut self, f: impl FnMut(&mut Ui, NodeId, &Key) -> bool + 'static) -> Self {
+        self.on_key = Some(Box::new(f));
+        self
+    }
+    /// Gives the node the steps of a drag from a press on it, or on a
+    /// descendant without a drag handler. See [`DragEvent`].
+    pub fn on_drag(mut self, f: impl FnMut(&mut Ui, NodeId, DragEvent) + 'static) -> Self {
+        self.on_drag = Some(Box::new(f));
         self
     }
 

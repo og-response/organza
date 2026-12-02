@@ -2,10 +2,39 @@
 //! between UTF-16 offsets (AppKit's) and byte offsets (weft's). Plain
 //! functions, so they are tested without a window.
 
-use weft::{EditCommand, Motion};
+use weft::{EditCommand, Key, Motion};
+
+/// The key that an AppKit command selector stands for, for [`Ui::key`]:
+/// Escape is `cancelOperation:`. Other selectors give `None`.
+pub fn key_for_selector(selector: &str) -> Option<Key> {
+    (selector == "cancelOperation:").then(|| Key { name: "escape".into(), ..Default::default() })
+}
+
+/// The name a key has in `Key`: the names of the keys that have one, and
+/// otherwise the shortcut key as [`crate::shortcut_key`] gives it.
+pub fn key_name(key_code: u16, shortcut: &str) -> String {
+    let named = match key_code {
+        48 => "tab",
+        36 | 76 => "enter",
+        49 => "space",
+        53 => "escape",
+        51 => "backspace",
+        117 => "delete",
+        123 => "left",
+        124 => "right",
+        125 => "down",
+        126 => "up",
+        115 => "home",
+        119 => "end",
+        116 => "pageup",
+        121 => "pagedown",
+        _ => return shortcut.to_string(),
+    };
+    named.to_string()
+}
 
 /// The edit that an AppKit text selector such as `moveWordLeft:` stands for.
-/// Selectors that weft does not edit with, such as `insertTab:`, give `None`.
+/// Selectors that weft does not edit with, such as `insertBacktab:`, give `None`.
 pub fn command_for_selector(selector: &str) -> Option<EditCommand> {
     let name = selector.strip_suffix(':')?;
     if let Some(base) = name.strip_suffix("AndModifySelection") {
@@ -24,6 +53,7 @@ pub fn command_for_selector(selector: &str) -> Option<EditCommand> {
         "deleteToBeginningOfParagraph" => EditCommand::Delete(Motion::ParagraphStart),
         "deleteToEndOfParagraph" => EditCommand::Delete(Motion::ParagraphEnd),
         "insertNewline" | "insertNewlineIgnoringFieldEditor" => EditCommand::Newline,
+        "insertTab" => EditCommand::Insert("\t".into()),
         "selectAll" => EditCommand::SelectAll,
         _ => return None,
     })
@@ -129,10 +159,41 @@ mod tests {
 
     #[test]
     fn other_selectors_are_ignored() {
-        assert_eq!(command_for_selector("insertTab:"), None);
+        assert_eq!(command_for_selector("insertBacktab:"), None);
         assert_eq!(command_for_selector("undo:"), None);
         assert_eq!(command_for_selector("moveLeft"), None);
         assert_eq!(command_for_selector("deleteBackwardAndModifySelection:"), None);
+    }
+
+    #[test]
+    fn a_tab_in_a_multi_line_input_inserts_a_tab() {
+        assert_eq!(command_for_selector("insertTab:"), Some(EditCommand::Insert("\t".into())));
+    }
+
+    #[test]
+    fn named_keys_have_their_names_and_other_keys_keep_the_shortcut_key() {
+        assert_eq!(key_name(48, "\t"), "tab");
+        assert_eq!(key_name(36, "\r"), "enter");
+        assert_eq!(key_name(76, "\r"), "enter");
+        assert_eq!(key_name(49, " "), "space");
+        assert_eq!(key_name(53, "\u{1b}"), "escape");
+        assert_eq!(key_name(51, "\u{7f}"), "backspace");
+        assert_eq!(key_name(117, "\u{f728}"), "delete");
+        assert_eq!(key_name(123, "\u{f702}"), "left");
+        assert_eq!(key_name(124, "\u{f703}"), "right");
+        assert_eq!(key_name(125, "\u{f701}"), "down");
+        assert_eq!(key_name(126, "\u{f700}"), "up");
+        assert_eq!(key_name(115, "\u{f729}"), "home");
+        assert_eq!(key_name(119, "\u{f72b}"), "end");
+        assert_eq!(key_name(116, "\u{f72c}"), "pageup");
+        assert_eq!(key_name(121, "\u{f72d}"), "pagedown");
+        assert_eq!(key_name(12, "q"), "q");
+    }
+
+    #[test]
+    fn cancel_operation_is_the_escape_key_for_the_ui_and_other_selectors_are_not() {
+        assert_eq!(key_for_selector("cancelOperation:").map(|k| k.name), Some("escape".to_string()));
+        assert_eq!(key_for_selector("insertBacktab:"), None);
     }
 
     #[test]

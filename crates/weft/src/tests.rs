@@ -177,6 +177,25 @@ fn random_el(rng: &mut Rng, depth: u32) -> El {
     if rng.below(5) == 0 {
         el = el.hover_bg(rgb(0x123456));
     }
+    if rng.below(4) == 0 {
+        el = el.focusable().focus_bg(rgb(0x654321)).focus_border_color(rgb(rng.next() as u32 & 0xffffff));
+    }
+    if rng.below(6) == 0 {
+        el = el.on_key(|ui, id, k| {
+            if k.name == "down" {
+                ui.set_bg(id, rgb(0x00ff00));
+                return true;
+            }
+            false
+        });
+    }
+    if rng.below(6) == 0 {
+        el = el.on_drag(|ui, id, e| {
+            if e.phase == DragPhase::Move {
+                ui.set_opacity(id, 0.5);
+            }
+        });
+    }
     if depth > 0 && rng.below(6) == 0 {
         el = el.overflow_y_scroll().h(80.);
     }
@@ -256,7 +275,7 @@ fn incremental_frames_match_a_full_rebuild() {
         for step in 0..40 {
             let nodes = all_nodes(&ui);
             let n = nodes[rng.below(nodes.len())];
-            let op = rng.below(24);
+            let op = rng.below(28);
             match op {
                 0 => ui.set_bg(n, rgb(rng.next() as u32 & 0xffffff)),
                 1 => ui.set_opacity(n, (rng.below(10) as f32) / 10.),
@@ -353,6 +372,20 @@ fn incremental_frames_match_a_full_rebuild() {
                             s.size.width = taffy::Dimension::length(w);
                             s.size.height = taffy::Dimension::length(h);
                         });
+                    }
+                }
+                24 => ui.focus_next(),
+                25 => ui.focus_previous(),
+                26 => {
+                    let name = ["tab", "enter", "space", "escape", "down", "a"][rng.below(6)];
+                    ui.key(&Key { name: name.into(), shift: rng.below(2) == 0, ..Default::default() });
+                }
+                27 => {
+                    let (a, b) = (point(rng.below(800) as f32, rng.below(600) as f32), point(rng.below(800) as f32, rng.below(600) as f32));
+                    ui.dispatch(Event::MouseDown { pos: a });
+                    ui.dispatch(Event::MouseMove { pos: b });
+                    if rng.below(2) == 0 {
+                        ui.dispatch(Event::MouseUp { pos: b });
                     }
                 }
                 22 => {
