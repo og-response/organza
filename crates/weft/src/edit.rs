@@ -22,6 +22,9 @@ pub enum Motion {
     /// The ends of the text.
     Start,
     End,
+    /// The ends of the paragraph the caret is in: the line between newlines.
+    ParagraphStart,
+    ParagraphEnd,
 }
 
 /// A change to the focused input.
@@ -159,7 +162,7 @@ impl TextEdit {
 }
 
 /// `i` clamped to `text` and moved back to a character boundary.
-fn snap(text: &str, i: usize) -> usize {
+pub(crate) fn snap(text: &str, i: usize) -> usize {
     let mut i = i.min(text.len());
     while !text.is_char_boundary(i) {
         i -= 1;
@@ -226,6 +229,8 @@ pub fn text_target(text: &str, stops: &[usize], from: usize, motion: Motion) -> 
         Motion::WordRight => word_end_after(text, from),
         Motion::Start => 0,
         Motion::End => len,
+        Motion::ParagraphStart => paragraph_around(text, from).start,
+        Motion::ParagraphEnd => paragraph_around(text, from).end,
         Motion::Up | Motion::Down | Motion::LineStart | Motion::LineEnd => return None,
     })
 }
@@ -335,6 +340,15 @@ mod tests {
         assert_eq!(word_around("hello world", 7), 6..11);
         assert_eq!(word_around("hello world", 5), 0..5);
         assert_eq!(word_around("hello  world", 6), 6..6);
+    }
+
+    #[test]
+    fn paragraph_motions_go_to_the_ends_of_the_paragraph_the_caret_is_in() {
+        let text = "one\ntwo three\nfour";
+        let s = stops(text);
+        assert_eq!(text_target(text, &s, 5, Motion::ParagraphStart), Some(4));
+        assert_eq!(text_target(text, &s, 5, Motion::ParagraphEnd), Some(13));
+        assert_eq!(text_target(text, &s, 17, Motion::ParagraphStart), Some(14));
     }
 
     #[test]

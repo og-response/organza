@@ -103,6 +103,10 @@ impl Ui {
                 let Some(hit) = self.hit_test(pos) else { return false };
                 let mut n = hit.idx;
                 while n != NONE {
+                    if self.wheel_input(n, delta.y) {
+                        self.update_hover();
+                        return true;
+                    }
                     let (own, parent) = (self.nodes[n as usize].own_layer, self.nodes[n as usize].parent);
                     if own != NONE && self.layers[own as usize].kind == LayerKind::Scroll && self.max_scroll_of(n) > 0. {
                         let id = self.id(n);

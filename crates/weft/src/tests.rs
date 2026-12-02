@@ -191,6 +191,9 @@ fn random_el(rng: &mut Rng, depth: u32) -> El {
         let mut input = text_input(["", "ab", "gamma delta"][rng.below(3)]).w(20. + rng.below(120) as f32);
         if rng.below(2) == 0 {
             input = input.multiline();
+            if rng.below(2) == 0 {
+                input = input.h(10. + rng.below(50) as f32);
+            }
         }
         if rng.below(2) == 0 {
             input = input.placeholder("hint");
@@ -251,7 +254,7 @@ fn incremental_frames_match_a_full_rebuild() {
         for step in 0..40 {
             let nodes = all_nodes(&ui);
             let n = nodes[rng.below(nodes.len())];
-            let op = rng.below(22);
+            let op = rng.below(24);
             match op {
                 0 => ui.set_bg(n, rgb(rng.next() as u32 & 0xffffff)),
                 1 => ui.set_opacity(n, (rng.below(10) as f32) / 10.),
@@ -340,6 +343,22 @@ fn incremental_frames_match_a_full_rebuild() {
                 }
                 20 => ui.set_input_text(n, ["", "set", "two\nlines"][rng.below(3)]),
                 21 => ui.blur(),
+                23 => {
+                    // Resizes the focused input, which must keep its caret in view.
+                    if let Some(f) = ui.focused() {
+                        let (w, h) = (20. + rng.below(200) as f32, 10. + rng.below(120) as f32);
+                        ui.set_style(f, |s| {
+                            s.size.width = taffy::Dimension::length(w);
+                            s.size.height = taffy::Dimension::length(h);
+                        });
+                    }
+                }
+                22 => {
+                    let delta = rng.below(120) as f32 - 60.;
+                    if let Some(b) = ui.bounds(n) {
+                        ui.dispatch(Event::Scroll { pos: point(b.x + b.w / 2., b.y + b.h / 2.), delta: point(0., delta) });
+                    }
+                }
                 _ if n != ui.root() => ui.set_style(n, |s| {
                     s.display = if s.display == taffy::Display::None { taffy::Display::Block } else { taffy::Display::None };
                 }),
@@ -1214,3 +1233,31 @@ fn an_icon_at_zero_opacity_draws_nothing() {
     assert!(icon_drawn(&ui).is_empty());
 }
 
+
+/// A patch re-emits one node at its place in the layer. The place is the sum
+/// of the locations down from the layer root, added in that order, so a patch
+/// must match a full encode bit for bit, even with fractional locations.
+#[test]
+fn a_patched_node_at_a_fractional_depth_encodes_like_a_full_rebuild() {
+    for k in 1..60u32 {
+        let (a, b, c) = (k as f32 / 7.3, k as f32 / 3.1, k as f32 / 11.7);
+        let deep = Slot::default();
+        let leaf = div().w(4.).h(4.);
+        let mid = div().w(10.).h(10.).bg(rgb(0x000000)).scale(1.3).slot(&deep).child(div().p(c).child(leaf));
+        let inner = div().p(a + b).child(mid);
+        let mut ui = ui(div().size_full().child(div().p(a).child(div().p(b).child(div().p(c).child(inner)))));
+        let target = deep.get().unwrap();
+        ui.set_bg(target, rgb(0x123456));
+        ui.prepare();
+        assert_eq!(ui.stats().patches, 1, "a recolour is a patch");
+        let patched = instances(&ui);
+        ui.invalidate_all_layout();
+        for l in 0..ui.layers.len() {
+            if ui.layers[l].live {
+                ui.layers[l].needs_encode = true;
+            }
+        }
+        ui.prepare();
+        assert_eq!(patched, instances(&ui), "padding set {k}");
+    }
+}

@@ -78,6 +78,7 @@ impl Ui {
         self.frame += 1;
         self.wants_frame = false;
         self.layout();
+        self.reveal_resized_focus();
         self.step_transitions();
         self.blink();
         let dirty = std::mem::take(&mut self.paint_dirty);
@@ -178,16 +179,19 @@ impl Ui {
 
     /// The node's border-box origin in its layer's coordinates.
     pub(crate) fn origin_in_layer(&self, n: u32) -> Point {
-        let layer = self.nodes[n as usize].layer;
-        let mut p = Point::default();
-        let mut cur = n;
-        while cur != NONE && self.nodes[cur as usize].own_layer != layer {
-            let loc = self.nodes[cur as usize].layout.location;
-            p.x += loc.x;
-            p.y += loc.y;
-            cur = self.nodes[cur as usize].parent;
+        self.origin_below(n, self.nodes[n as usize].layer)
+    }
+
+    /// The origin of `n` below the root of `layer`. The locations are added
+    /// from the root down, as the encoder adds them, so both give the same
+    /// bits: float addition is not associative.
+    fn origin_below(&self, n: u32, layer: u32) -> Point {
+        let node = &self.nodes[n as usize];
+        if node.own_layer == layer || node.parent == NONE {
+            return Point::default();
         }
-        p
+        let above = self.origin_below(node.parent, layer);
+        Point { x: above.x + node.layout.location.x, y: above.y + node.layout.location.y }
     }
 
     /// The opacity of the ancestors up to the root of the node's layer,

@@ -101,7 +101,7 @@ fn main() {
         let scale = flag_value("--scale").and_then(|s| s.parse::<f64>().ok()).unwrap_or(2.);
         let frames = flag_value("--frames").and_then(|f| f.parse::<u64>().ok()).unwrap_or(30);
         let stream = has_flag("--stream");
-        let options = WindowOptions { title: "Weft showcase".into(), width: 1280., height: 820., clear, max_fps: None };
+        let options = WindowOptions { title: "Weft showcase".into(), width: 1280., height: 820., clear, max_fps: None, activate: true };
         let result = weft_macos::snapshot(&options, scale, frames, std::path::Path::new(&path), move |ui| {
             let mut showcase = showcase::Showcase::new(ui, theme);
             if let Some(page) = page {
@@ -126,7 +126,7 @@ fn main() {
     let theme = if dark { theme::Theme::dark() } else { theme::Theme::light() };
     let clear = theme.background;
     weft_macos::run(
-        WindowOptions { title: "Weft showcase".into(), width: 1280., height: 820., clear, max_fps },
+        WindowOptions { title: "Weft showcase".into(), width: 1280., height: 820., clear, max_fps, activate: true },
         move |ui| {
             let mut showcase = showcase::Showcase::new(ui, theme);
             if demo {

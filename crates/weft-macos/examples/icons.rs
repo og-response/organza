@@ -36,7 +36,7 @@ fn main() {
     }
 
     let path = PathBuf::from(std::env::args().nth(1).expect("usage: icons PATH.png"));
-    let options = WindowOptions { title: "Icons".into(), width: 1260., height: 1340., clear: Color::WHITE, max_fps: None };
+    let options = WindowOptions { title: "Icons".into(), width: 1260., height: 1340., clear: Color::WHITE, max_fps: None, activate: true };
     weft_macos::snapshot(&options, 2., 2, &path, move |ui: &mut Ui| {
         let icons: Vec<(&str, IconId)> = weft::icons::ALL
             .iter()

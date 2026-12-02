@@ -2,33 +2,37 @@
 //! CADisplayLink that stops when nothing changes.
 #![cfg(target_os = "macos")]
 
+mod clipboard;
 mod coretext;
 mod decode;
+pub mod keys;
 mod png;
 pub mod reference;
 mod renderer;
 
 use std::cell::{Cell, RefCell};
+use std::ops::Range;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
 use objc2::AllocAnyThread;
 use objc2::rc::Retained;
-use objc2::runtime::ProtocolObject;
+use objc2::runtime::{AnyObject, ProtocolObject, Sel};
 use objc2::{DefinedClass, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
-    NSApplication, NSApplicationActivationPolicy, NSBackingStoreType, NSCursor, NSEvent, NSTrackingArea, NSTrackingAreaOptions, NSView,
-    NSWindow, NSWindowDelegate, NSWindowStyleMask,
+    NSApplication, NSApplicationActivationPolicy, NSBackingStoreType, NSCursor, NSEvent, NSEventModifierFlags, NSResponder,
+    NSTextInputClient, NSTrackingArea, NSTrackingAreaOptions, NSView, NSWindow, NSWindowDelegate, NSWindowStyleMask,
 };
 use objc2_core_foundation::CGSize;
 use objc2_foundation::{
-    MainThreadMarker, NSNotification, NSObjectProtocol, NSPoint, NSRect, NSRunLoop, NSRunLoopCommonModes, NSSize,
-    NSString, NSTimer,
+    MainThreadMarker, NSArray, NSAttributedString, NSAttributedStringKey, NSNotFound, NSNotification, NSObjectProtocol, NSPoint,
+    NSRange, NSRangePointer, NSRect, NSRunLoop, NSRunLoopCommonModes, NSSize, NSString, NSTimer,
 };
 use objc2_metal::MTLPixelFormat;
 use objc2_quartz_core::{CADisplayLink, CAFrameRateRange, CAMetalLayer};
-use weft::{Color, Cursor, El, Event, Point, Size, Ui, div};
+use weft::{Color, Cursor, EditCommand, El, Event, Point, Rect, Size, Ui, div};
 
+pub use clipboard::SystemClipboard;
 pub use coretext::CoreText;
 pub use decode::{decode_image, encode_png, load_image};
 pub use renderer::Renderer;
@@ -83,11 +87,14 @@ pub struct WindowOptions {
     pub clear: Color,
     /// Caps the frame rate below the display's, e.g. 60 on a 120 Hz display.
     pub max_fps: Option<f32>,
+    /// Whether the window takes the keyboard and brings the app forward. False
+    /// shows it without either, for a test window that must not steal typing.
+    pub activate: bool,
 }
 
 impl Default for WindowOptions {
     fn default() -> Self {
-        Self { title: "Weft".into(), width: 1280., height: 820., clear: Color::WHITE, max_fps: None }
+        Self { title: "Weft".into(), width: 1280., height: 820., clear: Color::WHITE, max_fps: None, activate: true }
     }
 }
 
@@ -200,10 +207,28 @@ define_class!(
 
         #[unsafe(method(keyDown:))]
         fn key_down(&self, event: &NSEvent) {
+            if self.is_editing() {
+                // AppKit answers through the text input client below, which
+                // borrows the state, so no borrow is held here.
+                self.interpretKeyEvents(&NSArray::from_slice(&[event]));
+                return;
+            }
             let Some(chars) = event.charactersIgnoringModifiers() else { return };
             let key = shortcut_key(chars.to_string(), event.keyCode());
             self.with_state(|st| st.app.key(&mut st.ui, &key));
         }
+
+        #[unsafe(method(performKeyEquivalent:))]
+        fn perform_key_equivalent(&self, event: &NSEvent) -> bool {
+            match self.shortcut_command(event) {
+                Some(command) => {
+                    self.edit(command);
+                    true
+                }
+                None => false,
+            }
+        }
+
 
         #[unsafe(method(setFrameSize:))]
         fn set_frame_size(&self, size: NSSize) {
@@ -218,6 +243,86 @@ define_class!(
     }
 
     unsafe impl NSObjectProtocol for WeftView {}
+
+    unsafe impl NSTextInputClient for WeftView {
+        #[unsafe(method(insertText:replacementRange:))]
+        unsafe fn insert_text_replacement_range(&self, string: &AnyObject, replacement: NSRange) {
+            let text = plain_text(string);
+            self.act(|ui| {
+                select_replacement(ui, replacement);
+                ui.edit(EditCommand::Insert(text));
+            });
+        }
+
+        #[unsafe(method(doCommandBySelector:))]
+        unsafe fn do_command_by_selector(&self, selector: Sel) {
+            let name = selector.name().to_str().unwrap_or_default();
+            if name == "cancelOperation:" {
+                self.act(Ui::blur);
+            } else if let Some(command) = keys::command_for_selector(name) {
+                self.edit(command);
+            }
+        }
+
+        #[unsafe(method(setMarkedText:selectedRange:replacementRange:))]
+        unsafe fn set_marked_text(&self, string: &AnyObject, selected: NSRange, replacement: NSRange) {
+            let text = plain_text(string);
+            let start = keys::utf16_to_byte(&text, selected.location);
+            let end = keys::utf16_to_byte(&text, selected.location.saturating_add(selected.length));
+            self.act(|ui| {
+                // A replacement range only replaces text when no composition is under way.
+                if ui.focused().and_then(|id| ui.input_marked(id)).is_none() {
+                    select_replacement(ui, replacement);
+                }
+                ui.edit(EditCommand::Mark { text, selected: start..end });
+            });
+        }
+
+        #[unsafe(method(unmarkText))]
+        fn unmark_text(&self) {
+            self.edit(EditCommand::Unmark);
+        }
+
+        #[unsafe(method(selectedRange))]
+        fn selected_range(&self) -> NSRange {
+            self.focused_input().map_or_else(no_range, |f| utf16_range(&f.text, f.selection))
+        }
+
+        #[unsafe(method(markedRange))]
+        fn marked_range(&self) -> NSRange {
+            self.focused_input().and_then(|f| f.marked.map(|m| utf16_range(&f.text, m))).unwrap_or_else(no_range)
+        }
+
+        #[unsafe(method(hasMarkedText))]
+        fn has_marked_text(&self) -> bool {
+            self.focused_input().is_some_and(|f| f.marked.is_some())
+        }
+
+        /// Nil: the input has no attributed text to give.
+        #[unsafe(method(attributedSubstringForProposedRange:actualRange:))]
+        unsafe fn attributed_substring(&self, _range: NSRange, _actual: NSRangePointer) -> *mut NSAttributedString {
+            std::ptr::null_mut()
+        }
+
+        /// An empty array, autoreleased as AppKit expects.
+        #[unsafe(method(validAttributesForMarkedText))]
+        fn valid_attributes(&self) -> *mut NSArray<NSAttributedStringKey> {
+            Retained::autorelease_return(NSArray::new())
+        }
+
+        #[unsafe(method(firstRectForCharacterRange:actualRange:))]
+        unsafe fn first_rect(&self, range: NSRange, actual: NSRangePointer) -> NSRect {
+            if !actual.is_null() {
+                unsafe { *actual = range };
+            }
+            self.caret_on_screen()
+        }
+
+        #[unsafe(method(characterIndexForPoint:))]
+        fn character_index(&self, _point: NSPoint) -> usize {
+            NSNotFound as usize
+        }
+    }
 
     unsafe impl NSWindowDelegate for WeftView {
         #[unsafe(method(windowWillClose:))]
@@ -258,17 +363,95 @@ impl WeftView {
     }
 
     fn dispatch(&self, event: Event) {
+        self.act(|ui| {
+            ui.dispatch(event);
+        });
+    }
+
+    /// Runs `f` on the Ui and updates the cursor, as an event does. Returns
+    /// whether the focus left the input it was on.
+    fn update(&self, f: impl FnOnce(&mut Ui)) -> bool {
+        let mut lost = false;
         self.with_state(|st| {
+            let before = st.ui.focused();
             // A hover that starts a transition begins at the time now, not at the last frame.
             st.ui.advance_to(Instant::now());
-            st.ui.dispatch(event);
+            f(&mut st.ui);
+            lost = before.is_some() && st.ui.focused() != before;
             let cursor = st.ui.cursor();
             if cursor != self.ivars().cursor.get() {
                 self.ivars().cursor.set(cursor);
                 show_cursor(cursor);
             }
         });
+        lost
     }
+
+    /// [`Self::update`], and then the end of a composition that lost its input.
+    fn act(&self, f: impl FnOnce(&mut Ui)) {
+        if self.update(f) {
+            self.discard_composition();
+        }
+    }
+
+    fn edit(&self, command: EditCommand) {
+        self.act(|ui| {
+            ui.edit(command);
+        });
+    }
+
+    /// Tells the input system to drop its composition. AppKit calls back into
+    /// the view from here, so no borrow of the state may be held.
+    fn discard_composition(&self) {
+        if let Some(context) = self.inputContext() {
+            context.discardMarkedText();
+        }
+    }
+
+    /// Reads the Ui, if the state is free.
+    fn read_ui<R>(&self, f: impl FnOnce(&Ui) -> R) -> Option<R> {
+        let guard = self.ivars().state.try_borrow().ok()?;
+        guard.as_ref().map(|st| f(&st.ui))
+    }
+
+    /// The edit that a Command shortcut makes in the focused input, if the
+    /// event is one. Shortcuts with Shift, Control or Option are not edits.
+    fn shortcut_command(&self, event: &NSEvent) -> Option<EditCommand> {
+        let flags = event.modifierFlags();
+        let plain_command = flags.contains(NSEventModifierFlags::Command)
+            && !flags.intersects(NSEventModifierFlags::Shift | NSEventModifierFlags::Control | NSEventModifierFlags::Option);
+        if !plain_command || !self.is_editing() {
+            return None;
+        }
+        let chars = event.charactersIgnoringModifiers()?;
+        keys::shortcut_command(&shortcut_key(chars.to_string(), event.keyCode()))
+    }
+
+    fn is_editing(&self) -> bool {
+        self.read_ui(|ui| ui.focused().is_some()).unwrap_or(false)
+    }
+
+    /// The text and the selection of the focused input, as the input system reads them.
+    fn focused_input(&self) -> Option<Focused> {
+        self.read_ui(|ui| {
+            let id = ui.focused()?;
+            Some(Focused {
+                text: ui.input_text(id)?.to_string(),
+                selection: ui.input_selection(id)?,
+                marked: ui.input_marked(id),
+                caret: ui.caret_rect(id),
+            })
+        })
+        .flatten()
+    }
+
+    /// The caret of the focused input, in screen coordinates, so the candidate window opens under it.
+    fn caret_on_screen(&self) -> NSRect {
+        let Some(caret) = self.focused_input().and_then(|f| f.caret) else { return NSRect::ZERO };
+        let in_window = self.convertRect_toView(ns_rect(caret), None);
+        self.window().map_or(in_window, |window| window.convertRectToScreen(in_window))
+    }
+
 
     fn scale(&self) -> f64 {
         self.window().map_or(1., |w| w.backingScaleFactor())
@@ -288,8 +471,21 @@ impl WeftView {
     }
 
     fn frame(&self) {
-        let Ok(mut guard) = self.ivars().state.try_borrow_mut() else { return };
-        let Some(st) = guard.as_mut() else { return };
+        if self.draw_frame() {
+            self.discard_composition();
+        }
+    }
+
+    /// Runs one frame and draws it. Returns whether the focus left its input.
+    fn draw_frame(&self) -> bool {
+        let Ok(mut guard) = self.ivars().state.try_borrow_mut() else { return false };
+        let Some(st) = guard.as_mut() else { return false };
+        let before = st.ui.focused();
+        self.tick(st);
+        before.is_some() && st.ui.focused() != before
+    }
+
+    fn tick(&self, st: &mut State) {
         st.frames += 1;
         let info = FrameInfo { frame: st.frames, time: Instant::now() };
         st.ui.advance_to(info.time);
@@ -322,6 +518,55 @@ impl WeftView {
     }
 }
 
+/// The focused input, as the input system reads it.
+struct Focused {
+    text: String,
+    selection: Range<usize>,
+    marked: Option<Range<usize>>,
+    caret: Option<Rect>,
+}
+
+/// The text of an `NSString` or an `NSAttributedString`, as AppKit passes text.
+fn plain_text(object: &AnyObject) -> String {
+    if let Some(text) = object.downcast_ref::<NSString>() {
+        text.to_string()
+    } else if let Some(text) = object.downcast_ref::<NSAttributedString>() {
+        text.string().to_string()
+    } else {
+        String::new()
+    }
+}
+
+/// Selects the focused input's text in the UTF-16 `range` that AppKit gives
+/// as a replacement. Nothing is selected for AppKit's "no range".
+fn select_replacement(ui: &mut Ui, range: NSRange) {
+    if range.location == NSNotFound as usize {
+        return;
+    }
+    let Some(id) = ui.focused() else { return };
+    let Some(bytes) = ui.input_text(id).map(|text| {
+        keys::utf16_to_byte(text, range.location)..keys::utf16_to_byte(text, range.location.saturating_add(range.length))
+    }) else {
+        return;
+    };
+    ui.set_input_selection(id, bytes);
+}
+
+/// AppKit's "no range": a location of NSNotFound and a length of 0.
+fn no_range() -> NSRange {
+    NSRange { location: NSNotFound as usize, length: 0 }
+}
+
+/// The UTF-16 range of the bytes `bytes` in `text`.
+fn utf16_range(text: &str, bytes: Range<usize>) -> NSRange {
+    let start = keys::byte_to_utf16(text, bytes.start);
+    NSRange { location: start, length: keys::byte_to_utf16(text, bytes.end) - start }
+}
+
+fn ns_rect(rect: Rect) -> NSRect {
+    NSRect::new(NSPoint::new(rect.x as f64, rect.y as f64), NSSize::new(rect.w as f64, rect.h as f64))
+}
+
 /// Whether the system shows dark windows.
 pub fn dark_appearance() -> bool {
     let Some(mtm) = MainThreadMarker::new() else { return false };
@@ -335,7 +580,9 @@ pub fn dark_appearance() -> bool {
 pub fn run(options: WindowOptions, build: impl FnOnce(&mut Ui) -> Box<dyn App>) -> ! {
     let mtm = MainThreadMarker::new().expect("run on the main thread");
     let app = NSApplication::sharedApplication(mtm);
-    app.setActivationPolicy(NSApplicationActivationPolicy::Regular);
+    // Without activation the app stays out of the Dock and the menu bar.
+    let policy = if options.activate { NSApplicationActivationPolicy::Regular } else { NSApplicationActivationPolicy::Accessory };
+    app.setActivationPolicy(policy);
     let rect = NSRect::new(NSPoint::new(0., 0.), NSSize::new(options.width, options.height));
     let window = unsafe {
         NSWindow::initWithContentRect_styleMask_backing_defer(
@@ -354,6 +601,8 @@ pub fn run(options: WindowOptions, build: impl FnOnce(&mut Ui) -> Box<dyn App>) 
     window.setAcceptsMouseMovedEvents(true);
     let view = WeftView::new(mtm, rect);
     window.setContentView(Some(&view));
+    let responder: &NSResponder = &view;
+    window.makeFirstResponder(Some(responder));
     let area = unsafe {
         NSTrackingArea::initWithRect_options_owner_userInfo(
             NSTrackingArea::alloc(),
@@ -384,6 +633,7 @@ pub fn run(options: WindowOptions, build: impl FnOnce(&mut Ui) -> Box<dyn App>) 
     let text = CoreText::new(renderer.atlas.clone());
     let root: El = div().size_full();
     let mut ui = Ui::new(Box::new(text), Size { w: options.width as f32, h: options.height as f32 }, scale as f32, root);
+    ui.set_clipboard(Box::new(SystemClipboard::general()));
     let application = build(&mut ui);
     view.ivars().state.replace(Some(State { ui, app: application, renderer, layer, link: None, timer: None, frames: 0 }));
 
@@ -396,8 +646,13 @@ pub fn run(options: WindowOptions, build: impl FnOnce(&mut Ui) -> Box<dyn App>) 
         st.link = Some(link);
     }
 
-    window.makeKeyAndOrderFront(None);
-    app.activate();
+    if options.activate {
+        window.makeKeyAndOrderFront(None);
+        app.activate();
+    } else {
+        // Shown in front of the other apps' windows, but never key: the keyboard stays where it was.
+        window.orderFrontRegardless();
+    }
     app.run();
     std::process::exit(0)
 }

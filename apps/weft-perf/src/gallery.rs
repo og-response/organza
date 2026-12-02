@@ -512,7 +512,7 @@ pub fn run() {
             })
         });
         let scale = flag_value("--scale").and_then(|s| s.parse::<f64>().ok()).unwrap_or(2.);
-        let options = weft_macos::WindowOptions { title, width: 1280., height: 820., clear, max_fps: None };
+        let options = weft_macos::WindowOptions { title, width: 1280., height: 820., clear, max_fps: None, activate: true };
         let result = weft_macos::snapshot(&options, scale, WARMUP_FRAMES as u64, std::path::Path::new(&path), move |ui| {
             Box::new(Still { gallery: Gallery::new(ui, dark, plain), hover })
         });
@@ -524,7 +524,7 @@ pub fn run() {
     }
 
     let frames = has_flag("--auto").then(|| flag_value("--frames").and_then(|f| f.parse::<usize>().ok()).unwrap_or(600));
-    let options = weft_macos::WindowOptions { title, width: 1280., height: 820., clear, max_fps: None };
+    let options = weft_macos::WindowOptions { title, width: 1280., height: 820., clear, max_fps: None, activate: true };
     weft_macos::run(options, move |ui| {
         let gallery = Gallery::new(ui, dark, plain);
         let auto = frames.map(|frames| Auto::new(plain, frames));

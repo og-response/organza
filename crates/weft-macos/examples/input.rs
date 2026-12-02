@@ -1,9 +1,10 @@
 //! Text inputs in their states on one page, written to a PNG:
 //! `cargo run -p weft-macos --example input -- PATH.png`. An empty input with
-//! a placeholder, a focused one with its caret, a selected word, a single line
-//! scrolled to its end, a wrapped box with a selection over two lines, and
-//! marked text with its underline. The focused input is the one with the
-//! caret, so the others are set up first and the focus moves last.
+//! a placeholder, a selected word, a single line scrolled to its end, a
+//! wrapped box with a selection over two lines, marked text with its
+//! underline, and a plain input without the focus. Only one input has the
+//! focus at a time, and losing it ends a composition, so the marked input is
+//! focused last and keeps it, and the caret is shown only there.
 
 #[cfg(target_os = "macos")]
 fn main() {
@@ -30,7 +31,7 @@ fn main() {
     }
 
     let path = PathBuf::from(std::env::args().nth(1).expect("usage: input PATH.png"));
-    let options = WindowOptions { title: "Inputs".into(), width: 400., height: 640., clear: Color::WHITE, max_fps: None };
+    let options = WindowOptions { title: "Inputs".into(), width: 400., height: 640., clear: Color::WHITE, max_fps: None, activate: true };
     weft_macos::snapshot(&options, 2., 2, &path, move |ui| {
         let (empty, short, word, long, boxed, marked) = (Slot::default(), Slot::default(), Slot::default(), Slot::default(), Slot::default(), Slot::default());
         let items = [
@@ -39,7 +40,7 @@ fn main() {
             captioned(field(text_input("The quick brown fox jumps over the lazy dog, again and again and again")).slot(&long), "Scrolled to the caret at the end"),
             captioned(field(text_input("The first line wraps onto a second line and a third one.\nA short line.").multiline()).slot(&boxed), "Wrapped, with a selection over two lines"),
             captioned(field(text_input("")).slot(&marked), "Marked text, underlined"),
-            captioned(field(text_input("Ada")).slot(&short), "Focused, with the caret"),
+            captioned(field(text_input("Ada")).slot(&short), "Not focused, so no caret"),
         ];
         ui.append(ui.root(), div().size_full().bg(rgb(0xf8fafc)).p(20.).flex_col().gap(18.).children(items));
         let id = |slot: &Slot| slot.get().expect("mounted");
@@ -58,9 +59,6 @@ fn main() {
 
         ui.focus(id(&marked));
         ui.edit(EditCommand::Mark { text: "nihao".into(), selected: 5..5 });
-
-        ui.focus(id(&short));
-        moves(ui, &[(Motion::End, false)]);
         Box::new(Page)
     })
     .expect("write the PNG");
