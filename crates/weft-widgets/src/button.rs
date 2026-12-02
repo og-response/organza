@@ -70,6 +70,18 @@ mod tests {
     }
 
     #[test]
+    fn a_caller_slot_gets_the_button_and_a_second_on_click_runs_with_the_first() {
+        let (clicks, extra) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(0)));
+        let (c, e) = (clicks.clone(), extra.clone());
+        let slot = weft::Slot::default();
+        let mut ui = ui_with(Theme::light().button("Save").slot(&slot).on_click(move |_, _| c.set(c.get() + 1)).on_click(move |_, _| e.set(e.get() + 1)));
+        assert_eq!(slot.get(), Some(widget(&ui)));
+        let b = widget(&ui);
+        click_on(&mut ui, b);
+        assert_eq!((clicks.get(), extra.get()), (1, 1));
+    }
+
+    #[test]
     fn a_focused_button_shows_the_focus_colour_and_a_primary_button_is_filled_with_the_accent() {
         let theme = Theme::light();
         let mut ui = ui_with(theme.button("Save"));

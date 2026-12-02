@@ -4,13 +4,11 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use weft::taffy::prelude::LengthPercentageAuto;
-use weft::{Canvas, Color, Cursor, El, Key, NodeId, Overlay, Slot, Ui, canvas, div, point, text};
+use weft::{Anchor, AnchorAlign, Canvas, Color, Cursor, El, Key, NodeId, Overlay, Slot, Ui, canvas, div, point, text};
 
 use crate::Theme;
 use crate::callback::Callback;
 use crate::outline::outlined;
-use crate::place::place;
 
 /// The field's width. The menu is as wide.
 const FIELD_WIDTH: f32 = 180.;
@@ -20,8 +18,6 @@ const FIELD_HEIGHT: f32 = 36.;
 const ROW: f32 = 32.;
 /// The gap between the field and its menu.
 const GAP: f32 = 4.;
-/// The space the menu keeps from the window's top and bottom.
-const MARGIN: f32 = 8.;
 
 /// The state a select's field and menu share.
 struct Select {
@@ -34,29 +30,22 @@ struct Select {
 }
 
 impl Select {
-    /// Opens the menu under `field`, placed against the window, unless one is
-    /// open already or there are no options. The chosen option is focused and
+    /// Opens the menu under `field`, anchored to it, unless one is open
+    /// already or there are no options. The chosen option is focused and
     /// shown, or the first one when `chosen` is past the end.
     fn open_menu(self: &Rc<Self>, ui: &mut Ui, field: NodeId) {
         if self.options.is_empty() || self.open.get().is_some_and(|m| ui.is_live(m)) {
             return;
         }
-        let Some(anchor) = ui.bounds(field) else { return };
-        let window = ui.viewport();
-        let menu = ui.open_overlay(self.menu(anchor.w, window.h - 2. * MARGIN), Overlay { modal: true, on_dismiss: Some(Box::new(|ui: &mut Ui, id: NodeId| ui.close_overlay(id))), owner: Some(field), anchor: None });
+        let anchor = Anchor { node: field, gap: GAP, align: AnchorAlign::Start, match_width: true };
+        let overlay = Overlay { modal: true, on_dismiss: Some(Box::new(|ui: &mut Ui, id: NodeId| ui.close_overlay(id))), owner: Some(field), anchor: Some(anchor) };
+        let menu = ui.open_overlay(self.menu(), overlay);
         self.open.set(Some(menu));
-        ui.layout();
-        let Some(size) = ui.layout_size(menu) else { return };
-        let at = place(anchor, size, window, anchor.x, GAP);
-        ui.set_style(menu, |s| {
-            s.inset.left = LengthPercentageAuto::length(at.x);
-            s.inset.top = LengthPercentageAuto::length(at.y);
-        });
         ui.layout();
         let index = if self.chosen.get() < self.options.len() { self.chosen.get() } else { 0 };
         if let Some(&row) = ui.children(menu).get(index) {
             ui.focus(row);
-            reveal(ui, menu, row);
+            ui.reveal(row);
         }
     }
 
@@ -75,14 +64,12 @@ impl Select {
         self.on_change.call(ui, index);
     }
 
-    /// The menu: a scrolling column of options, `width` wide and at most `max_h` tall.
-    fn menu(self: &Rc<Self>, width: f32, max_h: f32) -> El {
+    /// The menu: a scrolling column of options. The overlay sets its place and
+    /// its width, at least the field's and at most the window's less a margin.
+    fn menu(self: &Rc<Self>) -> El {
         let rows: Vec<El> = self.options.iter().enumerate().map(|(i, o)| self.option(i, o)).collect();
         let keys = self.clone();
         div()
-            .absolute()
-            .w(width)
-            .max_h(max_h)
             .overflow_y_scroll()
             .flex_col()
             .p(4.)
@@ -139,7 +126,7 @@ impl Select {
             name if is_letter_or_digit(name) => self.next_starting_with(name, at).unwrap_or(at),
             _ => return false,
         };
-        move_focus(ui, at, to);
+        ui.focus_visible(rows[to]);
         true
     }
 
@@ -156,34 +143,6 @@ impl Select {
 fn is_letter_or_digit(name: &str) -> bool {
     let mut chars = name.chars();
     matches!((chars.next(), chars.next()), (Some(c), None) if c.is_alphanumeric())
-}
-
-/// Moves the keyboard focus from row `from` to row `to` of the menu, one row
-/// at a time, so that each step scrolls the menu to the row it reaches.
-fn move_focus(ui: &mut Ui, from: usize, to: usize) {
-    for _ in from..to {
-        ui.focus_next();
-    }
-    for _ in to..from {
-        ui.focus_previous();
-    }
-}
-
-/// Scrolls `menu` the least it takes to show `row` inside its box. Focusing a
-/// row from code does not scroll, so the menu is scrolled here.
-fn reveal(ui: &mut Ui, menu: NodeId, row: NodeId) {
-    let (Some(m), Some(r)) = (ui.bounds(menu), ui.bounds(row)) else { return };
-    let delta = if r.y < m.y {
-        r.y - m.y
-    } else if r.y + r.h > m.y + m.h {
-        r.y + r.h - (m.y + m.h)
-    } else {
-        0.
-    };
-    if delta != 0. {
-        let at = ui.scroll_y(menu).unwrap_or(0.);
-        ui.scroll_to(menu, at + delta);
-    }
 }
 
 /// A chevron that points down, drawn in the canvas it fills.
@@ -221,9 +180,10 @@ impl Theme {
             .flex_row()
             .items_center()
             .justify_between()
-            .flex_shrink_0()
+            .min_w_0()
             .w(FIELD_WIDTH)
             .h(FIELD_HEIGHT)
+            .min_h(FIELD_HEIGHT)
             .px(10.)
             .rounded(self.radius)
             .bg(self.surface)
@@ -472,10 +432,10 @@ mod tests {
     }
 
     #[test]
-    fn in_a_narrow_row_the_field_and_its_arrow_keep_their_size() {
+    fn in_a_narrow_row_the_field_may_shrink_in_width_and_its_arrow_keeps_its_size() {
         let ui = ui_with(weft::div().w(60.).flex_row().child(Theme::light().select(&OPTIONS, 0, |_, _| {})));
         let field = child(&ui, widget(&ui), 0);
-        assert_eq!(ui.layout_size(field).map(|s| (s.w, s.h)), Some((180., 36.)));
+        assert!(ui.layout_size(field).is_some_and(|s| s.w <= 60.01 && s.h == 36.), "{:?}", ui.layout_size(field));
         assert_eq!(ui.layout_size(child(&ui, field, 1)).map(|s| (s.w, s.h)), Some((10., 6.)));
     }
 
@@ -524,6 +484,60 @@ mod tests {
         assert!(border_is(&ui, field, theme.muted));
         tab(&mut ui);
         assert!(border_is(&ui, field, theme.focus));
+    }
+
+    #[test]
+    fn a_long_option_widens_the_menu_up_to_the_window_less_16_px() {
+        let long = ["A very long option label that makes the menu wider than its field by far"];
+        let mut ui = ui_with(Theme::light().select(&long, 0, |_, _| {}));
+        let t = widget(&ui);
+        click_on(&mut ui, t);
+        let menu = open_menu(&ui).expect("open");
+        let m = ui.bounds(menu).expect("laid out");
+        assert!(m.w > 180. && m.w <= 400. - 16. + 0.01, "wider than the field, inside the window: {m:?}");
+    }
+
+    #[test]
+    fn the_menu_never_covers_the_field_and_follows_it_when_the_window_is_resized() {
+        let mut ui = ui_with(Theme::light().select(&OPTIONS, 0, |_, _| {}).absolute().left(30.).top(50.));
+        let field = widget(&ui);
+        click_on(&mut ui, field);
+        let menu = open_menu(&ui).expect("open");
+        let (f, m) = (ui.bounds(field).expect("laid out"), ui.bounds(menu).expect("laid out"));
+        assert!(m.y >= f.bottom() && m.x == f.x, "below and aligned: {m:?} {f:?}");
+        ui.set_viewport(weft::size(300., 200.), 1.);
+        ui.prepare();
+        let (f, m) = (ui.bounds(field).expect("laid out"), ui.bounds(menu).expect("laid out"));
+        assert!(m.y >= f.bottom() && m.x == f.x, "still below and aligned after the resize: {m:?} {f:?}");
+    }
+
+    #[test]
+    fn a_double_press_on_the_field_leaves_the_menu_closed_and_picks_nothing() {
+        let log = Log::default();
+        let mut ui = ui_with(Theme::light().select(&OPTIONS, 0, logging(&log)));
+        let t = widget(&ui);
+        click_on(&mut ui, t);
+        click_on(&mut ui, t);
+        assert!(ui.overlays().is_empty(), "the second press closes the menu");
+        assert!(log.borrow().is_empty(), "and picks nothing");
+    }
+
+    #[test]
+    fn a_caller_slot_and_the_select_label_slot_both_work_and_an_added_on_click_runs() {
+        let slot = weft::Slot::default();
+        let extra = Rc::new(std::cell::Cell::new(0));
+        let e = extra.clone();
+        let log = Log::default();
+        let mut ui = ui_with(Theme::light().select(&OPTIONS, 0, logging(&log)).slot(&slot).on_click(move |_, _| e.set(e.get() + 1)));
+        let field = widget(&ui);
+        assert_eq!(slot.get(), Some(field), "the caller's slot gets the select");
+        click_on(&mut ui, field);
+        assert_eq!(extra.get(), 1, "the added on_click runs with the open");
+        let menu = open_menu(&ui).expect("open");
+        let third = child(&ui, menu, 2);
+        click_on(&mut ui, third);
+        assert_eq!(label_of(&ui), "Large", "the label slot still shows the choice");
+        assert_eq!(*log.borrow(), vec![2]);
     }
 
     #[test]

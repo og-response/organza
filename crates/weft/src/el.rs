@@ -607,7 +607,9 @@ impl El {
         self
     }
     /// Children are clipped to the padding box. This needs no layer: each
-    /// instance carries the clip rectangle of its clipping ancestors.
+    /// instance carries the clip rectangle of its clipping ancestors. On a text
+    /// node it cuts the text itself, by the node's own box. A transform on that
+    /// node does not move the cut: put the transform on a wrapper.
     pub fn overflow_hidden(mut self) -> Self {
         self.style.overflow = taffy::Point { x: Overflow::Hidden, y: Overflow::Hidden };
         self

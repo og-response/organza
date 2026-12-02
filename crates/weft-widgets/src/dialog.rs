@@ -1,5 +1,6 @@
 //! Dialogs: modal panels over a dimmed backdrop.
 
+use weft::taffy::prelude::LengthPercentageAuto;
 use weft::{Color, El, Handler, NodeId, Overlay, Ui, div, point};
 
 use crate::Theme;
@@ -15,7 +16,7 @@ impl Theme {
         let panel = div()
             .min_w_0()
             .max_w(480.)
-            .style(|s| s.max_size.height = weft::taffy::prelude::LengthPercentageAuto::percent(1.))
+            .style(|s| s.max_size.height = LengthPercentageAuto::percent(1.))
             .p(24.)
             .rounded(12.)
             .bg(self.surface)
