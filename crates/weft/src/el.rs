@@ -10,6 +10,7 @@ use crate::geom::{Corners, Point};
 use crate::image::{Fit, ImageFill, ImageId};
 use crate::input::Cursor;
 use crate::text::{FontSpec, LineHeight, TextStyle};
+use crate::text_input::InputSpec;
 use crate::tree::{Gradient, LayerKind, NodeId, Paint, Shadow, Ui};
 
 pub type Handler = Box<dyn FnMut(&mut Ui, NodeId)>;
@@ -117,6 +118,7 @@ pub struct El {
     pub(crate) slot: Option<Slot>,
     pub(crate) painter: Option<crate::canvas::Painter>,
     pub(crate) icon: Option<crate::icon::IconId>,
+    pub(crate) input: Option<InputSpec>,
 }
 
 pub fn div() -> El {
@@ -136,6 +138,7 @@ pub fn div() -> El {
         slot: None,
         painter: None,
         icon: None,
+        input: None,
     }
 }
 
@@ -162,6 +165,23 @@ pub fn img(id: ImageId) -> El {
 pub fn icon(id: crate::icon::IconId) -> El {
     let mut el = div();
     el.icon = Some(id);
+    el
+}
+
+/// An editable text: one line, or a box of lines with [`El::multiline`].
+/// Its text is read with [`crate::Ui::input_text`]. It takes focus on a
+/// press, and shows the text cursor. Give it a width, as an input in a row
+/// or a column is otherwise as wide as its text.
+pub fn text_input(initial: &str) -> El {
+    let mut el = div().overflow_hidden().layer();
+    el.cursor = Some(Cursor::Text);
+    el.input = Some(InputSpec {
+        initial: initial.to_string(),
+        placeholder: None,
+        multiline: false,
+        on_change: None,
+        on_submit: None,
+    });
     el
 }
 
@@ -598,6 +618,38 @@ impl El {
     }
     pub fn on_scroll(mut self, f: impl FnMut(&mut Ui, NodeId) + 'static) -> Self {
         self.on_scroll = Some(Box::new(f));
+        self
+    }
+
+    // Text inputs. These do nothing on other elements.
+
+    /// The text shown while the input is empty, at half opacity.
+    pub fn placeholder(mut self, s: &str) -> Self {
+        if let Some(spec) = &mut self.input {
+            spec.placeholder = Some(s.to_string());
+        }
+        self
+    }
+    /// Lets the input hold several lines: Enter inserts a newline and the
+    /// text wraps to the width.
+    pub fn multiline(mut self) -> Self {
+        if let Some(spec) = &mut self.input {
+            spec.multiline = true;
+        }
+        self
+    }
+    /// Called once for each change of the text, after it changed.
+    pub fn on_change(mut self, f: impl FnMut(&mut Ui, NodeId) + 'static) -> Self {
+        if let Some(spec) = &mut self.input {
+            spec.on_change = Some(Box::new(f));
+        }
+        self
+    }
+    /// Called when Enter is pressed in a single-line input.
+    pub fn on_submit(mut self, f: impl FnMut(&mut Ui, NodeId) + 'static) -> Self {
+        if let Some(spec) = &mut self.input {
+            spec.on_submit = Some(Box::new(f));
+        }
         self
     }
 }

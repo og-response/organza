@@ -125,7 +125,8 @@ pub struct LineSpan {
     pub width: f32,
 }
 
-/// Breaks `run` into lines no wider than `max_width`, after whitespace.
+/// Breaks `run` into lines no wider than `max_width`, after whitespace. A
+/// newline always ends a line, and is not part of it.
 pub fn wrap_lines(run: &ShapedRun, text: &str, max_width: f32, out: &mut Vec<LineSpan>) {
     out.clear();
     let glyphs = &run.glyphs;
@@ -136,16 +137,20 @@ pub fn wrap_lines(run: &ShapedRun, text: &str, max_width: f32, out: &mut Vec<Lin
     }
     let bytes = text.as_bytes();
     let x_at = |i: usize| if i < n { glyphs[i].x } else { run.width };
-    let is_space = |i: usize| {
-        let c = glyphs[i].cluster as usize;
-        c < bytes.len() && (bytes[c] == b' ' || bytes[c] == b'\t')
-    };
+    let byte_at = |i: usize| glyphs[i].cluster as usize;
+    let is_space = |i: usize| byte_at(i) < bytes.len() && (bytes[byte_at(i)] == b' ' || bytes[byte_at(i)] == b'\t');
+    let is_newline = |i: usize| byte_at(i) < bytes.len() && bytes[byte_at(i)] == b'\n';
     let mut start = 0usize;
-    while start < n {
+    loop {
         let x0 = x_at(start);
         let mut end = start;
         let mut last_break: Option<usize> = None;
+        let mut hard_break = false;
         while end < n {
+            if is_newline(end) {
+                hard_break = true;
+                break;
+            }
             if is_space(end) {
                 last_break = Some(end + 1);
             } else if x_at(end + 1) - x0 > max_width + 0.01 && end > start {
@@ -153,12 +158,15 @@ pub fn wrap_lines(run: &ShapedRun, text: &str, max_width: f32, out: &mut Vec<Lin
             }
             end += 1;
         }
-        let mut line_end = end;
-        if end < n
-            && let Some(b) = last_break.filter(|&b| b > start) {
-                line_end = b;
+        let line_end = if hard_break {
+            end + 1
+        } else {
+            match last_break.filter(|&b| end < n && b > start) {
+                Some(b) => b,
+                None => end,
             }
-        let mut visible_end = line_end;
+        };
+        let mut visible_end = if hard_break { end } else { line_end };
         while visible_end > start && is_space(visible_end - 1) {
             visible_end -= 1;
         }
@@ -168,6 +176,9 @@ pub fn wrap_lines(run: &ShapedRun, text: &str, max_width: f32, out: &mut Vec<Lin
             x0,
             width: x_at(visible_end) - x0,
         });
+        if line_end >= n && !hard_break {
+            break;
+        }
         start = line_end;
     }
 }
@@ -339,6 +350,36 @@ mod tests {
         wrap_lines(&r, text, 100., &mut lines);
         assert_eq!(lines.len(), 1);
         assert_eq!(lines[0].width, 15.);
+    }
+
+    #[test]
+    fn a_newline_ends_the_line_and_is_not_part_of_it() {
+        let text = "ab\ncd";
+        let r = run(text);
+        let mut lines = Vec::new();
+        wrap_lines(&r, text, 100., &mut lines);
+        let spans: Vec<(u32, u32, f32)> = lines.iter().map(|l| (l.start, l.end, l.width)).collect();
+        assert_eq!(spans, vec![(0, 2, 10.), (3, 5, 10.)]);
+        assert_eq!(lines[1].x0, 15.);
+    }
+
+    #[test]
+    fn consecutive_and_trailing_newlines_make_empty_lines() {
+        let text = "a\n\n";
+        let r = run(text);
+        let mut lines = Vec::new();
+        wrap_lines(&r, text, 100., &mut lines);
+        let spans: Vec<(u32, u32)> = lines.iter().map(|l| (l.start, l.end)).collect();
+        assert_eq!(spans, vec![(0, 1), (2, 2), (3, 3)]);
+    }
+
+    #[test]
+    fn a_newline_only_text_is_two_empty_lines() {
+        let text = "\n";
+        let r = run(text);
+        let mut lines = Vec::new();
+        wrap_lines(&r, text, 100., &mut lines);
+        assert_eq!(lines.iter().map(|l| (l.start, l.end)).collect::<Vec<_>>(), vec![(0, 0), (1, 1)]);
     }
 
     #[test]

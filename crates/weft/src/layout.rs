@@ -116,7 +116,7 @@ pub(crate) fn ensure_lines(t: &mut TextNode, width: f32) {
     if t.lines_width == width {
         return;
     }
-    if run.width <= width + 0.01 {
+    if run.width <= width + 0.01 && !t.text.contains('\n') {
         t.lines.clear();
         t.lines.push(LineSpan { start: 0, end: run.glyphs.len() as u32, x0: 0., width: run.width });
     } else {
