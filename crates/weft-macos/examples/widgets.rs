@@ -10,11 +10,9 @@ fn main() {
     use std::path::PathBuf;
 
     use weft::{Event, FONT_SEMIBOLD, Key, El, Slot, Ui, div, point, text};
-    use weft_macos::{App, WindowOptions};
+    use weft_macos::WindowOptions;
     use weft_widgets::Theme;
 
-    struct Sheet;
-    impl App for Sheet {}
 
     /// The state a sheet is drawn in.
     #[derive(Clone, Copy)]
@@ -34,7 +32,7 @@ fn main() {
         let theme = theme.clone();
         weft_macos::snapshot(&options, 2., 2, &out, move |ui| {
             build(ui, &theme, state);
-            Box::new(Sheet)
+            Box::new(())
         })
         .expect("write the PNG");
     }

@@ -106,6 +106,9 @@ pub trait App: 'static {
     fn closing(&mut self, _ui: &mut Ui) {}
 }
 
+/// An app that only builds a page.
+impl App for () {}
+
 /// Gives `key` to the Ui, and to the app when the Ui does not use it. Returns
 /// whether one of them used it.
 fn press(ui: &mut Ui, app: &mut dyn App, key: &Key) -> bool {

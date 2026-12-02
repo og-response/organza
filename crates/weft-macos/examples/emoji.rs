@@ -9,10 +9,8 @@ fn main() {
     use std::path::PathBuf;
 
     use weft::{Color, El, Slot, div, rgb, text, text_input};
-    use weft_macos::{App, WindowOptions};
+    use weft_macos::WindowOptions;
 
-    struct Page;
-    impl App for Page {}
 
     fn captioned(label: &str, node: El) -> El {
         div().flex_col().gap(6.).child(text(label).text_sm().text_color(rgb(0x475569))).child(node)
@@ -43,7 +41,7 @@ fn main() {
         ];
         ui.append(ui.root(), div().size_full().bg(rgb(0xf8fafc)).p(24.).flex_col().gap(18.).children(items));
         ui.focus(typed.get().expect("mounted"));
-        Box::new(Page)
+        Box::new(())
     })
     .expect("write the PNG");
 }

@@ -6,10 +6,8 @@
 fn main() {
     use std::path::PathBuf;
     use weft::{Color, El, FONT_SEMIBOLD, div, point, rgb, rgba, text};
-    use weft_macos::{App, WindowOptions};
+    use weft_macos::WindowOptions;
 
-    struct Page;
-    impl App for Page {}
 
     fn card(label: &str, shadow: impl FnOnce(El) -> El) -> El {
         shadow(div().w(180.).h(120.).bg(Color::WHITE).rounded(14.).p(16.)).child(text(label).text_sm().text_color(rgb(0x475569)))
@@ -37,7 +35,7 @@ fn main() {
     let options = WindowOptions { title: "Effects".into(), width: 640., height: 380., clear: Color::WHITE, max_fps: None, activate: true };
     weft_macos::snapshot(&options, 2., 2, &path, move |ui| {
         ui.append(ui.root(), page);
-        Box::new(Page)
+        Box::new(())
     })
     .expect("write the PNG");
 }
