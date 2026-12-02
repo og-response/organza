@@ -7,6 +7,7 @@ use taffy::style::{AlignContent, AlignItems, Display, FlexDirection, FlexWrap, O
 
 use crate::color::Color;
 use crate::geom::{Corners, Point};
+use crate::image::{Fit, ImageFill, ImageId};
 use crate::input::Cursor;
 use crate::text::{FontSpec, LineHeight, TextStyle};
 use crate::tree::{Gradient, LayerKind, NodeId, Paint, Shadow, Ui};
@@ -141,6 +142,14 @@ pub fn div() -> El {
 pub fn canvas(paint: impl Fn(&mut crate::Canvas) + 'static) -> El {
     let mut el = div();
     el.painter = Some(std::rc::Rc::new(paint));
+    el
+}
+
+/// An image drawn in the element's padding box. Without a width or a height
+/// in its style, each missing size is the image's own, in logical pixels.
+pub fn img(id: ImageId) -> El {
+    let mut el = div();
+    el.paint.image = Some(ImageFill { id, fit: Fit::Fill });
     el
 }
 
@@ -424,6 +433,14 @@ impl El {
     }
     pub fn opacity(mut self, o: f32) -> Self {
         self.paint.opacity = o;
+        self
+    }
+    /// How the image fits the box: stretched by default, see [`Fit`]. Does
+    /// nothing on a node without an image.
+    pub fn object_fit(mut self, fit: Fit) -> Self {
+        if let Some(image) = &mut self.paint.image {
+            image.fit = fit;
+        }
         self
     }
     /// A soft shadow, as CSS `box-shadow`: the box moved by `offset`, grown by

@@ -3,6 +3,7 @@ use std::rc::Rc;
 use crate::color::Color;
 use crate::el::{El, Handler, Slot};
 use crate::geom::{Corners, Point, Size};
+use crate::image::{ImageFill, ImageSlot};
 use crate::input::Cursor;
 use crate::scene::{Cmd, Instance};
 use crate::text::{FontId, LineSpan, ShapeCache, ShapedRun, TextBackend, TextStyle};
@@ -77,6 +78,9 @@ pub struct Paint {
     pub radius: Corners,
     pub shadow: Option<Shadow>,
     pub gradient: Option<Gradient>,
+    /// The image drawn over the background. Only the base paint sets it:
+    /// hover and pressed paints keep the base image.
+    pub image: Option<ImageFill>,
     pub opacity: f32,
     pub transform: Transform,
 }
@@ -89,6 +93,7 @@ impl Default for Paint {
             radius: Corners::default(),
             shadow: None,
             gradient: None,
+            image: None,
             opacity: 1.,
             transform: Transform::IDENTITY,
         }
@@ -103,7 +108,7 @@ impl Paint {
     /// The paint a fraction `t` of the way to `to`: 0 is this paint, 1 is
     /// `to`. A missing shadow moves as the other shadow in a transparent
     /// colour. A missing gradient moves as a flat gradient in the background
-    /// colour.
+    /// colour. The image is `to`'s: images do not ease.
     pub fn lerp(&self, to: &Paint, t: f32) -> Paint {
         let clear = |s: Shadow| Shadow { color: Color::TRANSPARENT, ..s };
         let shadow = match (self.shadow, to.shadow) {
@@ -143,6 +148,7 @@ impl Paint {
             radius: Corners { tl: mix(r.0.tl, r.1.tl, t), tr: mix(r.0.tr, r.1.tr, t), br: mix(r.0.br, r.1.br, t), bl: mix(r.0.bl, r.1.bl, t) },
             shadow,
             gradient,
+            image: to.image,
             opacity: mix(self.opacity, to.opacity, t),
             transform: Transform {
                 scale: mix(self.transform.scale, to.transform.scale, t),
@@ -306,6 +312,8 @@ pub struct Ui {
     pub(crate) now: std::time::Instant,
     /// Nodes with a transition running, in no particular order.
     pub(crate) animating: Vec<u32>,
+    pub(crate) images: Vec<ImageSlot>,
+    pub(crate) free_images: Vec<u32>,
 }
 
 impl Ui {
@@ -336,6 +344,8 @@ impl Ui {
             paint_dirty: Vec::new(),
             now: std::time::Instant::now(),
             animating: Vec::new(),
+            images: Vec::new(),
+            free_images: Vec::new(),
         };
         let root_layer = ui.alloc_layer(NONE, LayerKind::Root);
         let ts = Rc::new(TextStyle::default());
@@ -478,7 +488,8 @@ impl Ui {
 
     /// Builds `el` under `parent` (NONE for the root) in `layer`.
     fn mount(&mut self, el: El, parent: u32, layer: u32, inherited: &Rc<TextStyle>) -> u32 {
-        let El { style, paint, hover, active, transition, text, text_style, children, layer: layer_kind, on_click, on_scroll, cursor, slot, painter } = el;
+        let El { mut style, paint, hover, active, transition, text, text_style, children, layer: layer_kind, on_click, on_scroll, cursor, slot, painter } = el;
+        self.size_to_image(&paint, &mut style);
         let ts = match text_style {
             Some(refine) => Rc::new(refine.apply(inherited)),
             None => inherited.clone(),
@@ -534,6 +545,32 @@ impl Ui {
             slot.set(Some(self.id(idx)));
         }
         idx
+    }
+
+    /// Gives an image node the image's size in logical pixels. With neither
+    /// side set, both come from the image. With one set, the other keeps the
+    /// image's aspect ratio. With both set, the style wins.
+    fn size_to_image(&self, paint: &Paint, style: &mut taffy::Style) {
+        let Some(image) = paint.image.and_then(|f| self.image(f.id)) else { return };
+        if image.width == 0 || image.height == 0 {
+            return;
+        }
+        let (w, h) = (image.width as f32, image.height as f32);
+        let size = &mut style.size;
+        match (size.width.is_auto(), size.height.is_auto()) {
+            (true, true) => *size = taffy::Size { width: taffy::Dimension::length(w), height: taffy::Dimension::length(h) },
+            (false, true) => {
+                if let Some(width) = length_px(size.width) {
+                    size.height = taffy::Dimension::length(width * h / w);
+                }
+            }
+            (true, false) => {
+                if let Some(height) = length_px(size.height) {
+                    size.width = taffy::Dimension::length(height * w / h);
+                }
+            }
+            (false, false) => {}
+        }
     }
 
     /// Appends `el` as the last child of `parent` and returns its id.
@@ -658,7 +695,8 @@ impl Ui {
     }
 
     /// Changes paint without changing layout: patched in place when the
-    /// node keeps the same number of instances.
+    /// node keeps the same number of instances. A new image id re-encodes
+    /// the layer instead.
     pub fn set_paint(&mut self, id: NodeId, f: impl FnOnce(&mut Paint)) {
         let Some(n) = self.resolve(id) else { return };
         let from = self.transition_from(n);
@@ -670,7 +708,13 @@ impl Ui {
                 state.opacity = node.paint.opacity;
             }
             let opacity_changed = node.paint.opacity != before.opacity;
+            let image_changed = node.paint.image.map(|f| f.id) != before.image.map(|f| f.id);
             self.promote(n);
+            if image_changed {
+                // A texture is bound per draw call, so the node's layer is encoded again.
+                let layer = self.nodes[n as usize].layer;
+                self.mark_encode(layer);
+            }
             self.queue_paint_change(n, opacity_changed);
         }
         self.transition_to(n, from);
@@ -880,4 +924,10 @@ impl Ui {
     pub fn new_slot() -> Slot {
         Slot::default()
     }
+}
+
+/// The value of a length dimension in pixels, `None` for percentages and keywords.
+fn length_px(d: taffy::Dimension) -> Option<f32> {
+    let raw = d.into_raw();
+    (raw.tag() == taffy::style::CompactLength::LENGTH_TAG).then(|| raw.value())
 }

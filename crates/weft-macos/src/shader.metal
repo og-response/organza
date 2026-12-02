@@ -125,13 +125,25 @@ float shadow_alpha(float2 p, float2 half_size, float corner, float sigma) {
     return value;
 }
 
-fragment float4 fs(VOut in [[stage_in]], texture2d<float> atlas [[texture(0)]]) {
+fragment float4 fs(VOut in [[stage_in]], texture2d<float> atlas [[texture(0)]], texture2d<float> picture [[texture(1)]]) {
     if (any(in.pos.xy < in.clip.xy) || any(in.pos.xy >= in.clip.zw)) {
         discard_fragment();
     }
     if (in.kind == 1) {
         constexpr sampler s(filter::nearest, address::clamp_to_edge);
         return in.color * atlas.sample(s, in.uv).r;
+    }
+    if (in.kind == 7) {
+        // The image fills the box, cut to the rounded corner. `radii` holds the UV rectangle shown.
+        constexpr sampler s(filter::linear, address::clamp_to_edge);
+        float2 half_size = in.size * 0.5;
+        float d = rounded_box(in.local - half_size, half_size, in.border) * in.scale;
+        float coverage = clamp(0.5 - d, 0.0, 1.0);
+        if (coverage <= 0.0) {
+            discard_fragment();
+        }
+        float2 uv = mix(in.radii.xy, in.radii.zw, in.local / in.size);
+        return picture.sample(s, uv) * (coverage * in.color.a);
     }
     if (in.kind == 6) {
         // The gradient line is as long as CSS's: it runs through the centre along dir.
