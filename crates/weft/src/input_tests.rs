@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use crate::edit::{Clipboard, EditCommand, Motion};
 use crate::geom::Point;
-use crate::scene::{KIND_COLOR_GLYPH, KIND_QUAD, NO_CLIP};
+use crate::scene::{Instance, KIND_COLOR_GLYPH, KIND_QUAD, NO_CLIP};
 use crate::text::FakeText;
 use crate::*;
 

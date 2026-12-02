@@ -536,7 +536,7 @@ pub fn run() {
 mod tests {
     use super::*;
     use weft::text::{AtlasGlyph, FontId, FontMetrics, FontSpec, GlyphKey, ShapedGlyph, ShapedRun, TextBackend};
-    use weft::{KIND_GRADIENT, KIND_SHADOW};
+    use weft::scene::{KIND_GRADIENT, KIND_SHADOW};
 
     /// Advances of half the size, one glyph per character: enough for layout.
     struct StubText;

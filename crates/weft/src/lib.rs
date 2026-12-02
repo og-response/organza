@@ -1,20 +1,74 @@
-//! Weft's platform-independent core: a retained node tree laid out by Taffy,
-//! encoded into per-layer GPU instances, patched in place on paint changes.
+//! Weft's platform-independent core: a retained tree of nodes, laid out with
+//! Taffy and encoded into per-layer GPU instances that are patched in place
+//! when paint changes.
+//!
+//! A page draws nothing by itself. A platform crate such as `weft-macos` opens
+//! a window, passes its input to the [`Ui`] and draws the calls that
+//! [`Ui::prepare`] plans. To use the core on its own, build a tree with
+//! [`div`] and [`text()`], keep the id of a node you will change in a [`Slot`],
+//! pass it events with [`Ui::dispatch`] and call [`Ui::prepare`] once a frame.
+//!
+//! ```
+//! use std::cell::Cell;
+//! use std::rc::Rc;
+//!
+//! use weft::text::FakeText;
+//! use weft::{Event, Slot, Ui, div, rgb, size, text};
+//!
+//! let button = Slot::default();
+//! let label = Slot::default();
+//! let clicks = Rc::new(Cell::new(0));
+//!
+//! let page = div()
+//!     .size_full()
+//!     .flex_col()
+//!     .gap(8.)
+//!     .child(
+//!         div()
+//!             .slot(&button)
+//!             .w(120.)
+//!             .h(40.)
+//!             .bg(rgb(0x2563eb))
+//!             .rounded(8.)
+//!             .on_click({
+//!                 let (clicks, label) = (clicks.clone(), label.clone());
+//!                 move |ui, _| {
+//!                     clicks.set(clicks.get() + 1);
+//!                     ui.set_text(label.get().unwrap(), &format!("clicks: {}", clicks.get()));
+//!                 }
+//!             }),
+//!     )
+//!     .child(text("clicks: 0").slot(&label));
+//!
+//! let mut ui = Ui::new(Box::new(FakeText::default()), size(400., 300.), 1., page);
+//! ui.prepare();
+//!
+//! let centre = ui.bounds(button.get().unwrap()).unwrap().center();
+//! ui.dispatch(Event::MouseMove { pos: centre });
+//! ui.dispatch(Event::MouseDown { pos: centre });
+//! ui.dispatch(Event::MouseUp { pos: centre });
+//! let plan = ui.prepare();
+//! assert!(!plan.is_empty());
+//!
+//! assert_eq!(clicks.get(), 1);
+//! assert_eq!(ui.text(label.get().unwrap()), Some("clicks: 1"));
+//! ```
 #![forbid(unsafe_code)]
+#![warn(missing_docs)]
 
 mod canvas;
+mod color;
 mod edit;
+mod el;
 mod focus;
-pub mod color;
-pub mod el;
-pub mod geom;
+mod geom;
 mod icon;
 pub mod icons;
 mod image;
 mod input;
 mod layout;
+mod list;
 mod overlay;
-pub mod list;
 mod path;
 mod raster;
 pub mod scene;
@@ -27,17 +81,16 @@ pub use canvas::{Canvas, Painter};
 pub use color::{Color, hsla, rgb, rgba};
 pub use edit::{Clipboard, EditCommand, MemoryClipboard, Motion};
 pub use el::{El, FONT_BOLD, FONT_MEDIUM, FONT_SEMIBOLD, Handler, Refine, Slot, canvas, div, icon, img, text, text_input};
+pub use focus::Key;
 pub use geom::{Corners, Edges, Point, Rect, Size, point, size};
 pub use icon::{Icon, IconId, Shape};
 pub use image::{Fit, Image, ImageFill, ImageId, MAX_IMAGE_SIDE};
-pub use focus::Key;
 pub use input::{Cursor, DragEvent, DragPhase, Event};
-pub use path::{Path, Segment};
-pub use raster::FillRule;
 pub use list::VirtualList;
 pub use overlay::Overlay;
+pub use path::{Path, Segment};
+pub use raster::FillRule;
 pub use scroll_metrics::ScrollMetrics;
-pub use scene::{DrawItem, Instance, KIND_ARC, KIND_COLOR_GLYPH, KIND_GLYPH, KIND_GRADIENT, KIND_IMAGE, KIND_POLY4, KIND_QUAD, KIND_SEGMENT, KIND_SHADOW, NO_CLIP};
 pub use tree::{FrameStats, Gradient, LayerKind, NodeId, Paint, Shadow, Transform, Ui};
 
 pub use taffy;

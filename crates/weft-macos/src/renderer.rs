@@ -16,7 +16,8 @@ use objc2_metal::{
 };
 use objc2_quartz_core::{CAMetalDrawable, CAMetalLayer};
 use rustc_hash::FxHashMap;
-use weft::{Color, ImageId, Instance, Ui};
+use weft::scene::Instance;
+use weft::{Color, ImageId, Ui};
 
 use crate::atlas::{Atlas, Kind, SharedAtlas};
 

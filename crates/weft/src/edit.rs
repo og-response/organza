@@ -9,21 +9,27 @@ use std::ops::Range;
 pub enum Motion {
     /// One caret stop left or right: one user-visible character.
     Left,
+    /// One caret stop to the right.
     Right,
     /// The start of the previous word, or the end of the next one.
     WordLeft,
+    /// The end of the next word.
     WordRight,
     /// One visual line up or down, keeping the column.
     Up,
+    /// One visual line down, keeping the column.
     Down,
     /// The ends of the visual (wrapped) line.
     LineStart,
+    /// The end of the visual (wrapped) line.
     LineEnd,
     /// The ends of the text.
     Start,
+    /// The end of the text.
     End,
     /// The ends of the paragraph the caret is in: the line between newlines.
     ParagraphStart,
+    /// The end of the paragraph.
     ParagraphEnd,
 }
 
@@ -38,20 +44,31 @@ pub enum EditCommand {
     Move(Motion, bool),
     /// Deletes the selection, or the text from the caret to the motion's target.
     Delete(Motion),
+    /// Selects all the text.
     SelectAll,
+    /// Copies the selection to the clipboard. The text does not change.
     Copy,
+    /// Copies the selection to the clipboard, then deletes it.
     Cut,
+    /// Replaces the selection with the clipboard's text.
     Paste,
     /// Replaces the marked text, or the selection, with composing text. The
-    /// selection of `selected` (byte offsets in `text`) becomes the caret or selection.
-    Mark { text: String, selected: Range<usize> },
+    /// selection of `selected` becomes the caret or selection.
+    Mark {
+        /// The composing text.
+        text: String,
+        /// The part of `text` that is selected, as byte offsets in it.
+        selected: Range<usize>,
+    },
     /// Ends the composition: the marked text stays.
     Unmark,
 }
 
 /// The clipboard an input copies from and pastes to.
 pub trait Clipboard {
+    /// The clipboard's text, or None when it holds none.
     fn read(&mut self) -> Option<String>;
+    /// Replaces the clipboard's text with `text`.
     fn write(&mut self, text: &str);
 }
 

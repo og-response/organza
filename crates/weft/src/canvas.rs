@@ -41,6 +41,7 @@ impl Canvas<'_> {
         point(self.origin.x + p.x, self.origin.y + p.y)
     }
 
+    /// Fills the rectangle `r`, in logical pixels from the node's top-left corner.
     pub fn rect(&mut self, r: Rect, color: Color) {
         self.push([self.origin.x + r.x, self.origin.y + r.y, r.w, r.h], [0.; 4], color, KIND_QUAD);
     }
@@ -93,6 +94,7 @@ impl Canvas<'_> {
         self.push([p0.x, p0.y, p1.x, p1.y], [p2.x, p2.y, p3.x, p3.y], color, KIND_POLY4);
     }
 
+    /// Fills the triangle with corners `a`, `b` and `c`, in either winding.
     pub fn triangle(&mut self, a: Point, b: Point, c: Point, color: Color) {
         self.quad([a, b, c, c], color);
     }

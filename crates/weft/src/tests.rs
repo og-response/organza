@@ -1,7 +1,7 @@
 use std::rc::Rc;
 use std::time::Duration;
 
-use crate::scene::{KIND_COLOR_GLYPH, KIND_GLYPH};
+use crate::scene::{Instance, KIND_ARC, KIND_COLOR_GLYPH, KIND_GLYPH, KIND_GRADIENT, KIND_IMAGE, KIND_POLY4, KIND_QUAD, KIND_SEGMENT, KIND_SHADOW, NO_CLIP};
 use crate::text::{FakeText, FontId, GlyphKey, LineSpan, TextStyle};
 use crate::*;
 
@@ -1464,7 +1464,7 @@ fn a_glyph_above_the_baseline_is_drawn_higher_on_whole_device_pixels() {
         run.glyphs[1].y = y;
         let lines = [LineSpan { start: 0, end: 2, x0: 0., width: run.width }];
         let mut out = Vec::new();
-        ui.push_glyphs(&run, &lines, &TextStyle::default(), Point::default(), 1., crate::NO_CLIP, &mut out);
+        ui.push_glyphs(&run, &lines, &TextStyle::default(), Point::default(), 1., crate::scene::NO_CLIP, &mut out);
         (out[0].rect[1], out[1].rect[1])
     };
     let (base, raised) = tops(&mut ui, 3.);

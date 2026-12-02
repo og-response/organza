@@ -14,15 +14,20 @@ const KAPPA: f32 = 0.552_284_8;
 /// One step of a path, in absolute coordinates.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Segment {
+    /// Starts a subpath at the point.
     Move(Point),
+    /// A straight edge to the point.
     Line(Point),
+    /// A cubic curve to the last point, with the first two as its control points.
     Cubic(Point, Point, Point),
+    /// Closes the subpath with a straight edge back to its start.
     Close,
 }
 
 /// A path: subpaths made of segments.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Path {
+    /// The segments, in order, in path units.
     pub segments: Vec<Segment>,
 }
 
