@@ -206,7 +206,7 @@ impl Theme {
             .border(1.)
             .border_color(self.border)
             .hover_border_color(self.muted)
-            .focus_border_color(self.focus)
+            .focus_ring(self.focus, 2., 0.)
             .child(label)
             .child(canvas(move |c: &mut Canvas| chevron(c, ink)).flex_shrink_0().w(10.).h(6.))
             .on_click(move |ui, id| click.open_menu(ui, id))
@@ -491,7 +491,7 @@ mod tests {
     }
 
     #[test]
-    fn a_hovered_field_shows_the_muted_border_unless_it_has_the_focus() {
+    fn a_hovered_field_shows_the_muted_border_and_a_focused_one_a_2_px_ring() {
         let theme = Theme::light();
         let mut ui = ui_with(theme.select(&OPTIONS, 0, |_, _| {}));
         let field = widget(&ui);
@@ -499,7 +499,8 @@ mod tests {
         move_to(&mut ui, at);
         assert!(border_is(&ui, field, theme.muted));
         tab(&mut ui);
-        assert!(border_is(&ui, field, theme.focus));
+        assert!(ring_is(&ui, field, theme.focus));
+        assert!(!border_is(&ui, field, theme.focus), "the border keeps its colour");
     }
 
     #[test]

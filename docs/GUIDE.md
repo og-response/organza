@@ -461,9 +461,15 @@ element with a tooltip runs next to the widget's own.
 
 `Theme::open_dialog(ui, content)` puts `content` in a centred panel over a
 dimmed modal backdrop, and a press on the backdrop or Escape closes it. The
-panel keeps 24 px from each window edge and scrolls content that is taller
-than it, and the first focusable widget in it gets the focus. A tooltip adds
-its `on_hover` and `on_drag` to those of the element it wraps, so both run.
+panel keeps 24 px from each window edge. Its content keeps 24 px from the
+panel's edges, beside the scroll thumb, and scrolls when it is taller than the
+panel, the wheel included. The first focusable widget in it gets the focus. A
+tooltip adds its `on_hover` and `on_drag` to those of the element it wraps, so
+both run.
+
+A focused button, switch or select field shows a 2 px ring in the focus colour
+just outside its box. The ring of a slider or a checkbox leaves 2 px free. The ring
+changes no layout, and a press anywhere in a checkbox's row toggles it.
 
 `Theme::scroll_area(content)` scrolls a column with a thumb at its right edge,
 and the panel of a dialog holds one, so a tall dialog shows the same thumb. A

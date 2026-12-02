@@ -4,13 +4,21 @@ use weft::taffy::prelude::LengthPercentageAuto;
 use weft::{Color, El, Handler, NodeId, Overlay, Ui, div, point};
 
 use crate::Theme;
+use crate::scroll_area::TRACK;
+
+/// The space between the content and the panel's edges, the scroll track included.
+const PADDING: f32 = 24.;
+/// The panel's corner radius, which the scroll thumb stays clear of.
+const RADIUS: f32 = 12.;
 
 impl Theme {
     /// Opens a modal dialog that holds `content` in a centred panel of at most
     /// 480 px over a dimmed backdrop. The panel keeps 24 px from each window
-    /// edge, and scrolls its content when that is taller than it. The first
-    /// focusable widget gets the focus, without the focus look. A press on the
-    /// backdrop or Escape closes the dialog; a press in the panel does not.
+    /// edge. Its content keeps 24 px from the panel's edges, beside the scroll
+    /// thumb, and scrolls when it is taller than the panel, the wheel included.
+    /// The first focusable widget gets the focus, without the focus look. A
+    /// press on the backdrop or Escape closes the dialog; a press in the panel
+    /// does not.
     /// Returns the backdrop, which `Ui::close_overlay` closes from code.
     pub fn open_dialog(&self, ui: &mut Ui, content: El) -> NodeId {
         let panel = div()
@@ -18,12 +26,12 @@ impl Theme {
             .min_w_0()
             .max_w(480.)
             .style(|s| s.max_size.height = LengthPercentageAuto::percent(1.))
-            .p(24.)
-            .rounded(12.)
+            .py(RADIUS)
+            .rounded(RADIUS)
             .bg(self.surface)
             .shadow(Color::BLACK.opacity(0.3), point(0., 8.), 24., 0.)
             .on_click(|_, _| {})
-            .child(self.scroll_area(content).min_h_0());
+            .child(self.scroll_area(inset(content)).min_h_0());
         let backdrop = div()
             .size_full()
             .flex()
@@ -38,6 +46,12 @@ impl Theme {
         focus_first(ui, id);
         id
     }
+}
+
+/// Pads `content` so it keeps [`PADDING`] from the panel's edges. The panel's
+/// own padding and the track of the scroll area take their share of it.
+fn inset(content: El) -> El {
+    div().py(PADDING - RADIUS).pl(PADDING).pr(PADDING - TRACK).child(content)
 }
 
 /// Gives the focus to the first focusable node under `id` in tree order.
@@ -131,10 +145,10 @@ mod tests {
         ui.children(id).into_iter().find_map(|c| scroller(ui, c))
     }
 
-    /// The content of the dialog `backdrop`: the child of its scroll area.
+    /// The content of the dialog `backdrop`: inside its scroll area's viewport, under the padding.
     fn dialog_content(ui: &Ui, backdrop: weft::NodeId) -> weft::NodeId {
-        let scroll_area = child(ui, child(ui, backdrop, 0), 0);
-        child(ui, child(ui, scroll_area, 0), 0)
+        let viewport = child(ui, child(ui, child(ui, backdrop, 0), 0), 0);
+        child(ui, child(ui, viewport, 0), 0)
     }
 
     #[test]
@@ -166,6 +180,41 @@ mod tests {
         assert_eq!(ui.focused(), Some(last));
         let (b, p) = (ui.bounds(last).expect("laid out"), panel_of(&ui, backdrop));
         assert!(b.y >= p.y && b.y + b.h <= p.y + p.h, "the last row is in the panel: {b:?} in {p:?}");
+    }
+
+    #[test]
+    fn the_content_keeps_24_px_from_each_panel_edge_with_the_scroll_track_beside_it() {
+        let mut ui = page();
+        let backdrop = Theme::light().open_dialog(&mut ui, weft::div().w(200.).h(100.));
+        ui.prepare();
+        let (panel, content) = (panel_of(&ui, backdrop), ui.bounds(dialog_content(&ui, backdrop)).expect("laid out"));
+        assert_eq!(content.x - panel.x, 24.);
+        assert_eq!(panel.x + panel.w - (content.x + content.w), 24.);
+        assert_eq!(content.y - panel.y, 24.);
+        assert_eq!(panel.y + panel.h - (content.y + content.h), 24.);
+    }
+
+    #[test]
+    fn the_scroll_thumb_stays_clear_of_the_panels_rounded_corners() {
+        let mut ui = page();
+        let backdrop = Theme::light().open_dialog(&mut ui, weft::div().w(200.).h(800.));
+        ui.prepare();
+        let panel = panel_of(&ui, backdrop);
+        let scroll_area = child(&ui, child(&ui, backdrop, 0), 0);
+        let track = ui.bounds(child(&ui, scroll_area, 1)).expect("laid out");
+        assert_eq!((track.y - panel.y, panel.y + panel.h - (track.y + track.h)), (12., 12.));
+    }
+
+    #[test]
+    fn the_wheel_scrolls_over_the_padding_too() {
+        let mut ui = page();
+        let backdrop = Theme::light().open_dialog(&mut ui, weft::div().w(200.).h(800.));
+        ui.prepare();
+        let viewport = scroller(&ui, backdrop).expect("the content scrolls");
+        let b = ui.bounds(viewport).expect("laid out");
+        ui.dispatch(weft::Event::Scroll { pos: point(b.x + 3., b.y + 3.), delta: point(0., 50.) });
+        ui.prepare();
+        assert_eq!(ui.scroll_y(viewport), Some(50.));
     }
 
     #[test]

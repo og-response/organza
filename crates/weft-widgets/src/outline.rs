@@ -1,11 +1,10 @@
-//! The keyboard focus outline: a ring of 2 px in the focus colour that sits
-//! inside the widget's own box, so that it adds no size and is never cut off
-//! by a scroll area next to it.
+//! The inner keyboard focus outline of a menu option: a ring of 2 px in the
+//! focus colour inside the option's own box, so that a menu never cuts it off.
 
 use weft::{Color, El};
 
 /// The width of the outline, in logical pixels.
-pub(crate) const WIDTH: f32 = 2.;
+const WIDTH: f32 = 2.;
 
 /// Gives `el` the outline: a border of [`WIDTH`] that is clear until the
 /// keyboard focuses `el`, then takes the colour `focus`. Children of `el` are

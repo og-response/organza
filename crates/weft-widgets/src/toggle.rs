@@ -4,18 +4,13 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
 
-use weft::taffy::prelude::LengthPercentageAuto;
-use weft::taffy::style::AlignSelf;
 use weft::taffy::style::Display;
 use weft::{Canvas, Color, Cursor, El, NodeId, Slot, Ui, canvas, div, point, text};
 
 use crate::Theme;
-use crate::outline::{WIDTH, outlined};
 
 /// The check mark's stroke width, in logical pixels.
 const STROKE: f32 = 2.;
-/// The gap between the focus ring and the box, and the label.
-const RING_GAP: f32 = 2.;
 /// The side of a switch's knob.
 const KNOB: f32 = 18.;
 /// The gap between a switch's knob and the edge of its pill, on every side.
@@ -29,8 +24,8 @@ const EASE: Duration = Duration::from_millis(120);
 impl Theme {
     /// A checkbox with `label`, checked when `on`. A press on the box or the
     /// label, Enter or Space flips it, shows the new state and calls `on_change`
-    /// once with it. Its keyboard focus is a 2 px outline, 2 px from the box and
-    /// the label. Its box keeps its size when the row is narrow.
+    /// once with it. Its keyboard focus is a 2 px ring 2 px outside the row.
+    /// Its box keeps its size when the row is narrow.
     pub fn checkbox(&self, label: &str, on: bool, on_change: impl FnMut(&mut Ui, bool) + 'static) -> El {
         let state = Rc::new(Cell::new(on));
         let (boxed, mark) = (Slot::default(), Slot::default());
@@ -58,12 +53,10 @@ impl Theme {
             .items_center()
             .gap(8.)
             .rounded(self.radius)
-            .px(RING_GAP)
-            .style(|s| s.align_self = Some(AlignSelf::FLEX_START))
             .child(box_el)
             .child(text(label).text_size(self.text_size).text_color(self.text))
             .on_click(toggled(state, show, on_change));
-        outlined(row, self.focus).style(|s| s.margin.left = LengthPercentageAuto::length(-(WIDTH + RING_GAP)))
+        row.focus_ring(self.focus, 2., 2.)
     }
 
     /// A switch: a pill with a knob, at the left when `on` is false and at the
@@ -98,7 +91,7 @@ impl Theme {
             .py(INSET)
             .rounded_full()
             .bg(if on { on_fill } else { off_fill })
-            .focus_shadow(self.focus, point(0., 0.), 0., 2.)
+            .focus_ring(self.focus, 2., 0.)
             .child(puck_el)
             .on_click(toggled(state, show, on_change))
     }
@@ -265,29 +258,54 @@ mod tests {
     }
 
     #[test]
-    fn the_focus_ring_keeps_2_px_free_to_the_box_and_to_the_label_and_moves_nothing() {
+    fn the_box_lines_up_with_the_left_edge_of_its_column() {
+        let ui = ui_with(weft::div().w(120.).flex_col().child(Theme::light().checkbox("Notify", false, |_, _| {})));
+        let column = widget(&ui);
+        let row = child(&ui, column, 0);
+        assert_eq!(ui.bounds(child(&ui, row, 0)).map(|b| b.x), ui.bounds(column).map(|b| b.x));
+    }
+
+    #[test]
+    fn the_focus_ring_sits_2_px_outside_the_row_and_nothing_moves() {
         let theme = Theme::light();
         let mut ui = ui_with(weft::div().w(120.).flex_col().child(theme.checkbox("Notify", false, |_, _| {})));
         let row = child(&ui, widget(&ui), 0);
         let (boxed, label) = (child(&ui, row, 0), child(&ui, row, 1));
-        let before = (ui.bounds(boxed), ui.bounds(label), ui.layout_size(row));
+        let before = (ui.bounds(row), ui.bounds(boxed), ui.bounds(label));
         tab(&mut ui);
-        assert_eq!((ui.bounds(boxed), ui.bounds(label), ui.layout_size(row)), before, "the box, the label and the row do not move");
-        let ring = ui.bounds(row).expect("laid out");
-        let (b, l) = (ui.bounds(boxed).expect("laid out"), ui.bounds(label).expect("laid out"));
-        assert!((b.x - (ring.x + 2.) - 2.).abs() < 0.01, "2 px free on the left: {ring:?} {b:?}");
-        assert!(((ring.x + ring.w - 2.) - (l.x + l.w) - 2.).abs() < 0.01, "2 px free on the right: {ring:?} {l:?}");
+        assert_eq!((ui.bounds(row), ui.bounds(boxed), ui.bounds(label)), before, "nothing moves when the ring shows");
+        assert_eq!(ring_around(&ui, row, theme.focus, 4.), Some(theme.radius + 4.), "2 px gap and 2 px wide");
     }
 
     #[test]
-    fn the_box_lines_up_with_the_left_edge_of_its_column_and_the_outline_reaches_2_px_past_it() {
+    fn a_checkbox_is_centred_across_a_flex_row_like_its_neighbours() {
+        let ui = ui_with(weft::div().flex_row().items_center().h(60.).child(Theme::light().checkbox("Notify", false, |_, _| {})).child(weft::div().w(10.).h(20.)));
+        let (row, neighbour) = (child(&ui, widget(&ui), 0), child(&ui, widget(&ui), 1));
+        let (r, n) = (ui.bounds(row).expect("laid out"), ui.bounds(neighbour).expect("laid out"));
+        assert!((r.y + r.h / 2. - (n.y + n.h / 2.)).abs() < 0.01, "{r:?} {n:?}");
+    }
+
+    #[test]
+    fn a_press_anywhere_in_the_row_toggles_it() {
+        let log = Log::default();
+        let mut ui = ui_with(weft::div().w(120.).flex_col().child(Theme::light().checkbox("Notify", false, logging(&log))));
+        let row = child(&ui, widget(&ui), 0);
+        let b = ui.bounds(row).expect("laid out");
+        click(&mut ui, weft::point(b.x + b.w - 3., b.y + b.h / 2.));
+        assert_eq!(*log.borrow(), vec![true]);
+    }
+
+    #[test]
+    fn a_focused_checkbox_shows_a_2_px_ring_and_no_fill() {
         let theme = Theme::light();
-        let mut ui = ui_with(weft::div().w(120.).flex_col().child(theme.checkbox("Notify", false, |_, _| {})));
-        let column = widget(&ui);
-        let row = child(&ui, column, 0);
-        assert_eq!(ui.bounds(child(&ui, row, 0)).map(|b| b.x), ui.bounds(column).map(|b| b.x));
+        let mut ui = ui_with(theme.checkbox("Notify", false, |_, _| {}));
+        let row = widget(&ui);
+        let size = ui.layout_size(row);
         tab(&mut ui);
-        assert_eq!(ui.bounds(row).map(|b| b.x), ui.bounds(column).map(|b| b.x - 4.));
+        assert!(ring_around(&ui, row, theme.focus, 4.).is_some());
+        assert!(!filled_with(&ui, row, theme.focus), "no fill in the focus colour");
+        assert_eq!(ui.layout_size(row), size, "the size does not change");
+        assert_eq!(ui.paint(child(&ui, row, 0)).map(|p| p.bg), Some(theme.surface), "the box keeps its colour");
     }
 
     #[test]
@@ -318,20 +336,6 @@ mod tests {
         click_on(&mut ui, pill);
         assert_eq!(ui.paint(pill).map(|p| p.bg), Some(theme.accent), "the pill is drawn in the on colour");
         assert_eq!(ui.paint(child(&ui, pill, 0)).map(|p| p.transform.translate.x), Some(20.));
-    }
-
-    #[test]
-    fn a_focused_checkbox_shows_a_2_px_outline_inside_its_box_and_no_fill() {
-        let theme = Theme::light();
-        let mut ui = ui_with(theme.checkbox("Notify", false, |_, _| {}));
-        let row = widget(&ui);
-        let size = ui.layout_size(row);
-        tab(&mut ui);
-        assert!(border_is(&ui, row, theme.focus));
-        assert!(!ring_is(&ui, row, theme.focus), "no 2 px fill around the row");
-        assert!(!filled_with(&ui, row, theme.focus), "no fill in the focus colour");
-        assert_eq!(ui.layout_size(row), size, "the size does not change");
-        assert_eq!(ui.paint(child(&ui, row, 0)).map(|p| p.bg), Some(theme.surface), "the box keeps its colour");
     }
 
     #[test]

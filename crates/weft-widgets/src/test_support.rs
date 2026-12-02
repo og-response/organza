@@ -93,15 +93,22 @@ pub(crate) fn focus_drawn(ui: &Ui, color: weft::Color) -> bool {
     })
 }
 
-/// Whether a focus ring of `color` surrounds `id`'s box: a fill of that colour 2 px around it.
-pub(crate) fn ring_is(ui: &Ui, id: NodeId, color: weft::Color) -> bool {
+/// The corner radius of the focus ring of `color` drawn `d` px around `id`'s box, if there is one.
+pub(crate) fn ring_around(ui: &Ui, id: NodeId, color: weft::Color, d: f32) -> Option<f32> {
     let b = ui.bounds(id).expect("laid out");
-    let rect = [b.x - 2., b.y - 2., b.w + 4., b.h + 4.];
+    let rect = [b.x - d, b.y - d, b.w + 2. * d, b.h + 2. * d];
     let near = |a: [f32; 4]| a.iter().zip(rect).all(|(x, y)| (x - y).abs() <= 1.);
     let packed = color.pack_premul();
-    (0..ui.layer_slots() as u32).filter(|&l| ui.layer_live(l)).any(|l| {
-        ui.layer_instances(l).0.iter().any(|i| near(i.rect) && i.color == packed)
-    })
+    (0..ui.layer_slots() as u32)
+        .filter(|&l| ui.layer_live(l))
+        .flat_map(|l| ui.layer_instances(l).0.iter())
+        .find(|i| near(i.rect) && i.border_color == packed)
+        .map(|i| i.data[0])
+}
+
+/// Whether a focus ring of `color` surrounds `id`'s box, 2 px out.
+pub(crate) fn ring_is(ui: &Ui, id: NodeId, color: weft::Color) -> bool {
+    ring_around(ui, id, color, 2.).is_some()
 }
 
 /// Whether a drawn box sits at `id`'s box, to the device pixel, filled with `color`.
