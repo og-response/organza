@@ -26,6 +26,8 @@ enum Face {
 /// kilobytes, and an animated text size asks for a new one every frame.
 const MAX_SIZED: usize = 512;
 
+/// Text for a [`Ui`](weft::Ui) on Core Text: it shapes runs, and rasterizes
+/// their glyphs into the atlases of the [`Renderer`] it was made from.
 pub struct CoreText {
     faces: Vec<Face>,
     by_spec: FxHashMap<FontSpec, FontId>,
@@ -35,7 +37,8 @@ pub struct CoreText {
     mask: SharedAtlas,
     colour: SharedAtlas,
     bitmap: Vec<u8>,
-    pub rasterized: usize,
+    /// The number of glyphs drawn into an atlas so far.
+    rasterized: usize,
     /// Counts the starts over of either atlas.
     generation: u64,
 }
@@ -58,6 +61,7 @@ fn ns_weight(weight: u16) -> CGFloat {
 }
 
 impl CoreText {
+    /// Text that draws into the atlases of `renderer`.
     pub fn new(renderer: &Renderer) -> Self {
         CoreText {
             faces: Vec::new(),
@@ -380,7 +384,7 @@ mod tests {
 
     #[test]
     fn many_text_sizes_keep_a_bounded_number_of_fonts() {
-        let renderer = Renderer::new();
+        let renderer = Renderer::new().unwrap();
         let mut t = CoreText::new(&renderer);
         let face = t.font(&FontSpec::default());
         let width = t.shape(face, 10., "Hag").width;
@@ -393,7 +397,7 @@ mod tests {
 
     #[test]
     fn a_mark_keeps_its_vertical_offset() {
-        let renderer = Renderer::new();
+        let renderer = Renderer::new().unwrap();
         let mut t = CoreText::new(&renderer);
         let face = t.font(&FontSpec::default());
         let offsets = |t: &mut CoreText, text: &str| t.shape(face, 40., text).glyphs.iter().map(|g| g.y).collect::<Vec<_>>();
@@ -455,7 +459,7 @@ mod tests {
 
     /// Asserts that the first glyph of `text` is in the atlas exactly as CoreText draws it at `scale`.
     fn assert_drawn_as_coretext_draws_it(text: &str, scale: f32) {
-        let renderer = Renderer::new();
+        let renderer = Renderer::new().unwrap();
         let mut t = CoreText::new(&renderer);
         let key = keys(&mut t, text, SIZE, scale)[0].0;
         let at = t.glyph(key).expect("the glyph has pixels");
@@ -484,7 +488,7 @@ mod tests {
 
     #[test]
     fn an_emoji_is_drawn_in_its_own_colours() {
-        let renderer = Renderer::new();
+        let renderer = Renderer::new().unwrap();
         let mut t = CoreText::new(&renderer);
         let emoji = first_key(&mut t, "\u{1F600}");
         let glyph = t.glyph(emoji).expect("an emoji has pixels");
@@ -498,7 +502,7 @@ mod tests {
 
     #[test]
     fn plain_text_is_mask_only_and_makes_no_colour_atlas() {
-        let renderer = Renderer::new();
+        let renderer = Renderer::new().unwrap();
         let mut t = CoreText::new(&renderer);
         let letter = first_key(&mut t, "a");
         let glyph = t.glyph(letter).expect("a letter has pixels");
@@ -508,7 +512,7 @@ mod tests {
 
     #[test]
     fn an_emoji_is_one_raster_for_every_sub_pixel_phase() {
-        let renderer = Renderer::new();
+        let renderer = Renderer::new().unwrap();
         let mut t = CoreText::new(&renderer);
         let base = first_key(&mut t, "\u{1F600}");
         let glyphs: Vec<Option<AtlasGlyph>> = (0..SUBPIXEL_VARIANTS as u8).map(|subpixel| t.glyph(GlyphKey { subpixel, ..base })).collect();
@@ -519,7 +523,7 @@ mod tests {
 
     #[test]
     fn an_emoji_too_big_for_the_atlas_draws_nothing() {
-        let renderer = Renderer::new();
+        let renderer = Renderer::new().unwrap();
         let mut t = CoreText::new(&renderer);
         let huge = keys(&mut t, "\u{1F600}", 3000., 1.)[0].0;
         assert_eq!(t.glyph(huge), None);
@@ -527,7 +531,7 @@ mod tests {
 
     #[test]
     fn the_colour_atlas_is_made_with_the_first_emoji() {
-        let renderer = Renderer::new();
+        let renderer = Renderer::new().unwrap();
         let mut t = CoreText::new(&renderer);
         let letter = first_key(&mut t, "a");
         t.glyph(letter);
@@ -539,7 +543,7 @@ mod tests {
 
     #[test]
     fn a_family_a_flag_a_skin_tone_and_a_keycap_are_one_glyph_on_one_cluster() {
-        let renderer = Renderer::new();
+        let renderer = Renderer::new().unwrap();
         let mut t = CoreText::new(&renderer);
         for text in ["\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}", "\u{1F1EB}\u{1F1F7}", "\u{1F44D}\u{1F3FD}", "1\u{FE0F}\u{20E3}"] {
             let glyphs = keys(&mut t, text, SIZE, 1.);
@@ -564,7 +568,7 @@ mod tests {
     fn the_caret_steps_over_a_family_and_backspace_deletes_it_whole() {
         use weft::{EditCommand, Motion};
         let family = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}";
-        let renderer = Renderer::new();
+        let renderer = Renderer::new().unwrap();
         let (mut ui, id) = focused_input(&renderer, &format!("a{family}"));
         ui.edit(EditCommand::Move(Motion::Left, false));
         ui.edit(EditCommand::Insert("X".into()));
@@ -577,7 +581,7 @@ mod tests {
     #[test]
     fn a_kiss_with_two_skin_tones_is_one_character_to_the_caret_and_to_backspace() {
         use weft::{EditCommand, Motion};
-        let renderer = Renderer::new();
+        let renderer = Renderer::new().unwrap();
         let mut t = CoreText::new(&renderer);
         let clusters: Vec<u32> = keys(&mut t, KISS, SIZE, 1.).iter().map(|k| k.1).collect();
         assert!(clusters.len() > 1, "CoreText draws the kiss as {} glyphs", clusters.len());
@@ -593,7 +597,7 @@ mod tests {
 
     #[test]
     fn a_line_never_breaks_inside_a_kiss() {
-        let renderer = Renderer::new();
+        let renderer = Renderer::new().unwrap();
         let mut t = CoreText::new(&renderer);
         let text = format!("a{KISS}b");
         let face = t.font(&FontSpec::default());
@@ -607,7 +611,7 @@ mod tests {
     #[test]
     fn e_with_a_combining_accent_is_one_character() {
         use weft::{EditCommand, Motion};
-        let renderer = Renderer::new();
+        let renderer = Renderer::new().unwrap();
         let mut t = CoreText::new(&renderer);
         let clusters: Vec<u32> = keys(&mut t, "e\u{301}", SIZE, 1.).iter().map(|k| k.1).collect();
         assert!(clusters.iter().all(|&c| c == 0), "the accent starts no cluster: {clusters:?}");
