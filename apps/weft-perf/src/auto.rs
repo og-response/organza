@@ -1,6 +1,8 @@
 //! `--auto`: every scenario measured over a fixed number of frames, then a
 //! report in `gpui_perf`'s format. The scenarios, their order, the warm-up,
 //! the frame count and the way CPU time is taken are `gpui_perf`'s.
+//!
+//! Derived from `gpui_perf` (Apache-2.0) and changed. See NOTICE.
 
 use std::io::Write;
 use std::time::Duration;

@@ -2,6 +2,8 @@
 //! of 245 pages, a page header, a page (24 sections of components, a 5,000-row
 //! table or a 5,000-message list) and a status bar. The same sizes, colours,
 //! counts and timers, so that a frame has the same work to do.
+//!
+//! Derived from `gpui_perf` (Apache-2.0) and changed. See NOTICE.
 
 use std::cell::RefCell;
 use std::rc::Rc;

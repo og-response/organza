@@ -17,6 +17,8 @@
 //! `--stream` starts the trading workspace's quote stream; `--scale S`
 //! (default 2) sets the pixel scale; `--frames N` (default 30) sets the
 //! frames run before the capture.
+//!
+//! Derived from `gpui_perf` (Apache-2.0) and changed. See NOTICE.
 
 mod auto;
 mod clock;
