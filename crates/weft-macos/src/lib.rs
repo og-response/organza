@@ -36,7 +36,7 @@ use objc2_foundation::{
 use objc2_metal::MTLPixelFormat;
 use objc2_quartz_core::{CADisplayLink, CAFrameRateRange, CAMetalLayer};
 use main_queue::{Turn, Window};
-use weft::{Color, Cursor, EditCommand, El, Event, Point, Rect, Size, Ui, div};
+use weft::{Color, Cursor, EditCommand, El, Event, Key, Point, Rect, Size, Ui, div};
 
 pub use clipboard::SystemClipboard;
 pub use coretext::CoreText;
@@ -56,6 +56,17 @@ fn shortcut_key(chars: String, key_code: u16) -> String {
     match US_KEYS.get(key_code as usize) {
         Some(&us) if us != 0 && !chars.chars().all(latin) => (us as char).to_string(),
         _ => chars,
+    }
+}
+
+/// The key of a key press for [`Ui::key`]: its name and its modifiers.
+fn weft_key(chars: &str, key_code: u16, flags: NSEventModifierFlags) -> Key {
+    Key {
+        name: keys::key_name(key_code, &shortcut_key(chars.to_string(), key_code)),
+        shift: flags.contains(NSEventModifierFlags::Shift),
+        control: flags.contains(NSEventModifierFlags::Control),
+        option: flags.contains(NSEventModifierFlags::Option),
+        command: flags.contains(NSEventModifierFlags::Command),
     }
 }
 
@@ -222,14 +233,26 @@ define_class!(
 
         #[unsafe(method(keyDown:))]
         fn key_down(&self, event: &NSEvent) {
-            if self.is_editing() {
-                // AppKit answers through the text input client below, which
-                // borrows the state, so no borrow is held here.
+            let chars = event.charactersIgnoringModifiers().map(|c| c.to_string());
+            let key = weft_key(chars.as_deref().unwrap_or(""), event.keyCode(), event.modifierFlags());
+            // Keys typed into a focused input go to AppKit, except Tab, which
+            // the focus may take. AppKit answers through the text input client
+            // below, which borrows the state, so no borrow is held here.
+            if self.is_editing() && key.name != "tab" {
                 self.interpretKeyEvents(&NSArray::from_slice(&[event]));
                 return;
             }
-            let Some(chars) = event.charactersIgnoringModifiers() else { return };
-            let key = shortcut_key(chars.to_string(), event.keyCode());
+            let Some(chars) = chars else { return };
+            let mut handled = false;
+            self.act(|ui| handled = ui.key(&key));
+            if handled {
+                return;
+            }
+            if self.is_editing() {
+                self.interpretKeyEvents(&NSArray::from_slice(&[event]));
+                return;
+            }
+            let key = shortcut_key(chars, event.keyCode());
             self.with_state(|st| st.app.key(&mut st.ui, &key));
         }
 
@@ -298,8 +321,17 @@ define_class!(
         #[unsafe(method(doCommandBySelector:))]
         unsafe fn do_command_by_selector(&self, selector: Sel) {
             let name = selector.name().to_str().unwrap_or_default();
-            if name == "cancelOperation:" {
-                self.act(Ui::blur);
+            if let Some(key) = keys::key_for_selector(name) {
+                // During a composition, Escape only ends it, and the text stays, as the input system does.
+                if self.is_composing() {
+                    self.act(|ui| {
+                        ui.edit(EditCommand::Unmark);
+                    });
+                } else {
+                    self.act(|ui| {
+                        ui.key(&key);
+                    });
+                }
             } else if let Some(command) = keys::command_for_selector(name) {
                 self.edit(command);
             }
@@ -542,14 +574,19 @@ impl WeftView {
         keys::shortcut_command(&shortcut_key(chars.to_string(), event.keyCode()))
     }
 
+    /// Whether the focused input has a composition under way.
+    fn is_composing(&self) -> bool {
+        self.read_ui(|ui| ui.focused_input().and_then(|id| ui.input_marked(id)).is_some()).unwrap_or(false)
+    }
+
     fn is_editing(&self) -> bool {
-        self.read_ui(|ui| ui.focused().is_some()).unwrap_or(false)
+        self.read_ui(|ui| ui.focused_input().is_some()).unwrap_or(false)
     }
 
     /// The text and the selection of the focused input, as the input system reads them.
     fn focused_input(&self) -> Option<Focused> {
         self.read_ui(|ui| {
-            let id = ui.focused()?;
+            let id = ui.focused_input()?;
             Some(Focused {
                 text: ui.input_text(id)?.to_string(),
                 selection: ui.input_selection(id)?,
@@ -658,7 +695,7 @@ fn select_replacement(ui: &mut Ui, range: NSRange) {
     if range.location == NSNotFound as usize {
         return;
     }
-    let Some(id) = ui.focused() else { return };
+    let Some(id) = ui.focused_input() else { return };
     let Some(bytes) = ui.input_text(id).map(|text| {
         keys::utf16_to_byte(text, range.location)..keys::utf16_to_byte(text, range.location.saturating_add(range.length))
     }) else {
