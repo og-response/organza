@@ -146,6 +146,7 @@ pub struct Ui {
     pub(crate) pressed: u32,
     pub(crate) pointer: Option<Point>,
     pub(crate) wants_frame: bool,
+    pub(crate) wake: Option<std::time::Instant>,
     pub(crate) work: FrameStats,
     pub(crate) last_stats: FrameStats,
     pub(crate) scratch: Vec<Instance>,
@@ -171,6 +172,7 @@ impl Ui {
             pressed: NONE,
             pointer: None,
             wants_frame: true,
+            wake: None,
             work: FrameStats::default(),
             last_stats: FrameStats::default(),
             scratch: Vec::new(),
@@ -237,6 +239,17 @@ impl Ui {
 
     pub fn wants_frame(&self) -> bool {
         self.wants_frame
+    }
+
+    /// Asks for a frame at `at` and none before it, as a timer does: the
+    /// platform sleeps until then instead of ticking every refresh.
+    pub fn wake_at(&mut self, at: std::time::Instant) {
+        self.wake = Some(self.wake.map_or(at, |w| w.min(at)));
+    }
+
+    /// The earliest wake asked for since the last call.
+    pub fn take_wake(&mut self) -> Option<std::time::Instant> {
+        self.wake.take()
     }
 
     pub fn set_viewport(&mut self, viewport: Size, scale: f32) {

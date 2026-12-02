@@ -34,7 +34,7 @@ fn main() {
                 && !run.step(&mut self.showcase, ui) {
                     std::process::exit(0);
                 }
-            self.showcase.frame(ui, self.auto.is_some());
+            self.showcase.frame(ui);
         }
 
         fn key(&mut self, ui: &mut Ui, key: &str) {

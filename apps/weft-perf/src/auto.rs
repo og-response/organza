@@ -73,6 +73,9 @@ pub struct AutoRun {
     runs: Vec<Scenario>,
     measured_frames: usize,
     index: usize,
+    configured: bool,
+    /// The frame number at the last sample: frames drawn are sampled once.
+    last_drawn: u64,
     frame: usize,
     started: Option<Sample>,
     frame_cpu: Vec<f64>,
@@ -99,6 +102,8 @@ impl AutoRun {
             runs,
             measured_frames: flag("--frames").and_then(|f| f.parse().ok()).unwrap_or(240),
             index: 0,
+            configured: false,
+            last_drawn: 0,
             frame: 0,
             started: None,
             frame_cpu: Vec::new(),
@@ -120,7 +125,8 @@ impl AutoRun {
             self.report(held);
             return false;
         };
-        if self.frame == 0 {
+        if !self.configured {
+            self.configured = true;
             let (page, scroll) = match scenario {
                 Scenario::Spinner => (BUTTON_PAGE, Scroll::Off),
                 Scenario::ScrollSidebar => (BUTTON_PAGE, Scroll::Sidebar),
@@ -133,8 +139,16 @@ impl AutoRun {
             showcase.set_spinning(ui, matches!(scenario, Scenario::Spinner));
             showcase.set_refreshing(ui, matches!(scenario, Scenario::RefreshTable));
             showcase.select(ui, page);
+            ui.request_frame();
         }
 
+        // One sample per frame drawn, as gpui_perf samples once per frame it
+        // draws: the CPU time between two samples covers that frame and any
+        // tick in between that drew nothing.
+        if ui.frame_number() == self.last_drawn {
+            return true;
+        }
+        self.last_drawn = ui.frame_number();
         let cpu = main_thread_cpu_time();
         let instructions = main_thread_instructions();
         let stats = ui.stats();
@@ -181,6 +195,7 @@ impl AutoRun {
             });
             self.index += 1;
             self.frame = 0;
+            self.configured = false;
             self.last_cpu = None;
             self.last_instructions = None;
         }

@@ -22,6 +22,18 @@ pub const BUTTON_PAGE: usize = 9;
 const SAMPLE_EVERY: Duration = Duration::from_millis(500);
 const APP_STATE_EVERY: Duration = Duration::from_secs(2);
 const REFRESH_EVERY: Duration = Duration::from_millis(33);
+
+/// Whether a periodic timer is due at `now`; moves it to its next period.
+fn due(next: &mut Instant, every: Duration, now: Instant) -> bool {
+    if now < *next {
+        return false;
+    }
+    *next += every;
+    if *next <= now {
+        *next = now + every;
+    }
+    true
+}
 const SPINNER_PERIOD: f32 = 0.8;
 /// How far each frame scrolls: as fast as a wheel spun hard.
 const SCROLL_SPEED: f32 = 32.;
@@ -594,7 +606,9 @@ pub struct Showcase {
     next_unread: Instant,
     next_sample: Instant,
     last_sample: Option<Sample>,
+    /// Frames drawn.
     pub frames: u64,
+    seen_frame: u64,
     frame_stats: [u64; 3],
     sampled_stats: [u64; 3],
 }
@@ -814,6 +828,7 @@ impl Showcase {
             next_sample: now,
             last_sample: None,
             frames: 0,
+            seen_frame: 0,
             frame_stats: [0; 3],
             sampled_stats: [0; 3],
             t,
@@ -1159,12 +1174,15 @@ impl Showcase {
 
     /// The work of one frame before layout: commands from clicks, timers,
     /// the spinner, the scroll and the lists.
-    pub fn frame(&mut self, ui: &mut Ui, auto: bool) {
-        self.frames += 1;
-        let stats: FrameStats = ui.stats();
-        self.frame_stats[0] += stats.nodes_laid_out as u64;
-        self.frame_stats[1] += stats.instances_encoded as u64;
-        self.frame_stats[2] += stats.patches as u64;
+    pub fn frame(&mut self, ui: &mut Ui) {
+        if ui.frame_number() != self.seen_frame {
+            self.seen_frame = ui.frame_number();
+            self.frames += 1;
+            let stats: FrameStats = ui.stats();
+            self.frame_stats[0] += stats.nodes_laid_out as u64;
+            self.frame_stats[1] += stats.instances_encoded as u64;
+            self.frame_stats[2] += stats.patches as u64;
+        }
         let commands = std::mem::take(&mut *self.commands.borrow_mut());
         for command in commands {
             match command {
@@ -1177,16 +1195,13 @@ impl Showcase {
             }
         }
         let now = Instant::now();
-        if now >= self.next_unread {
-            self.next_unread += APP_STATE_EVERY;
+        if due(&mut self.next_unread, APP_STATE_EVERY, now) {
             self.set_unread(ui, self.unread + 1);
         }
-        if self.refreshing && now >= self.next_refresh {
-            self.next_refresh = now + REFRESH_EVERY;
+        if self.refreshing && due(&mut self.next_refresh, REFRESH_EVERY, now) {
             self.refresh_rows(ui);
         }
-        if now >= self.next_sample {
-            self.next_sample = now + SAMPLE_EVERY;
+        if due(&mut self.next_sample, SAMPLE_EVERY, now) {
             self.sample(ui);
         }
         if let Some(spinner) = self.spinner {
@@ -1195,9 +1210,14 @@ impl Showcase {
         }
         self.step_scroll(ui);
         self.update_lists(ui);
-        if auto || self.scroll != Scroll::Off || self.spinning || self.refreshing {
+        if self.scroll != Scroll::Off || self.spinning {
             ui.request_frame();
         }
+        let mut wake = self.next_unread.min(self.next_sample);
+        if self.refreshing {
+            wake = wake.min(self.next_refresh);
+        }
+        ui.wake_at(wake);
     }
 
     pub fn key(&mut self, ui: &mut Ui, key: &str) {

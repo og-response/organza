@@ -18,7 +18,7 @@ use objc2_app_kit::{
 use objc2_core_foundation::CGSize;
 use objc2_foundation::{
     MainThreadMarker, NSNotification, NSObjectProtocol, NSPoint, NSRect, NSRunLoop, NSRunLoopCommonModes, NSSize,
-    NSString,
+    NSString, NSTimer,
 };
 use objc2_metal::MTLPixelFormat;
 use objc2_quartz_core::{CADisplayLink, CAFrameRateRange, CAMetalLayer};
@@ -51,7 +51,8 @@ pub struct FrameInfo {
 /// The application: state and callbacks around the [`Ui`].
 pub trait App: 'static {
     /// Runs at the start of every display refresh while frames are wanted.
-    /// Call [`Ui::request_frame`] to keep ticking without a change.
+    /// Call [`Ui::request_frame`] to keep ticking without a change, or
+    /// [`Ui::wake_at`] to sleep until a timer is due.
     fn frame(&mut self, _ui: &mut Ui, _info: &FrameInfo) {}
     fn key(&mut self, _ui: &mut Ui, _key: &str) {}
 }
@@ -62,6 +63,7 @@ struct State {
     renderer: Renderer,
     layer: Retained<CAMetalLayer>,
     link: Option<Retained<CADisplayLink>>,
+    timer: Option<Retained<NSTimer>>,
     frames: u64,
 }
 
@@ -96,6 +98,16 @@ define_class!(
         #[unsafe(method(step:))]
         fn step(&self, _link: &CADisplayLink) {
             self.frame();
+        }
+
+        #[unsafe(method(wake:))]
+        fn wake(&self, _timer: &NSTimer) {
+            let Ok(mut guard) = self.ivars().state.try_borrow_mut() else { return };
+            let Some(st) = guard.as_mut() else { return };
+            st.timer = None;
+            if let Some(link) = &st.link {
+                link.setPaused(false);
+            }
         }
 
         #[unsafe(method(mouseMoved:))]
@@ -209,9 +221,22 @@ impl WeftView {
         st.frames += 1;
         let info = FrameInfo { frame: st.frames, time: Instant::now() };
         st.app.frame(&mut st.ui, &info);
+        let wake = st.ui.take_wake();
         if !st.ui.wants_frame() {
             if let Some(link) = &st.link {
                 link.setPaused(true);
+            }
+            if let Some(old) = st.timer.take() {
+                old.invalidate();
+            }
+            if let Some(at) = wake {
+                let delay = at.saturating_duration_since(Instant::now()).as_secs_f64();
+                // SAFETY: the view outlives its timers: the window keeps it until the process exits.
+                let timer = unsafe {
+                    NSTimer::timerWithTimeInterval_target_selector_userInfo_repeats(delay, self, sel!(wake:), None, false)
+                };
+                unsafe { NSRunLoop::mainRunLoop().addTimer_forMode(&timer, NSRunLoopCommonModes) };
+                st.timer = Some(timer);
             }
             return;
         }
@@ -273,7 +298,7 @@ pub fn run(options: WindowOptions, build: impl FnOnce(&mut Ui) -> Box<dyn App>) 
     let root: El = div().size_full();
     let mut ui = Ui::new(Box::new(text), Size { w: options.width as f32, h: options.height as f32 }, scale as f32, root);
     let application = build(&mut ui);
-    view.ivars().state.replace(Some(State { ui, app: application, renderer, layer, link: None, frames: 0 }));
+    view.ivars().state.replace(Some(State { ui, app: application, renderer, layer, link: None, timer: None, frames: 0 }));
 
     let link = unsafe { view.displayLinkWithTarget_selector(&view, sel!(step:)) };
     if let Some(fps) = options.max_fps {
