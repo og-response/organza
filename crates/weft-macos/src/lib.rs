@@ -27,6 +27,40 @@ use weft::{Color, El, Event, Point, Size, Ui, div};
 pub use coretext::CoreText;
 pub use renderer::Renderer;
 
+/// The US keyboard's characters by virtual key code, `0` where a code is no
+/// character key.
+const US_KEYS: &[u8; 48] = b"asdfhgzxcv\0bqweryt123465=97-80]ou[ip\0lj'k;\\,/nm.";
+
+/// The key a shortcut matches. A key that types a non-Latin character, as
+/// on a Russian or Greek layout, gives the US key at the same place, as
+/// AppKit's Command shortcuts and GPUI do. Latin layouts keep their own
+/// letters (`ö` stays `ö`), and arrows and other function keys pass through.
+fn shortcut_key(chars: String, key_code: u16) -> String {
+    let latin = |c: char| c <= '\u{24f}' || ('\u{1e00}'..='\u{1eff}').contains(&c);
+    match US_KEYS.get(key_code as usize) {
+        Some(&us) if us != 0 && !chars.chars().all(latin) => (us as char).to_string(),
+        _ => chars,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::shortcut_key;
+
+    #[test]
+    fn a_non_latin_layout_gives_the_us_key_and_latin_layouts_keep_theirs() {
+        assert_eq!(shortcut_key("й".into(), 12), "q");
+        assert_eq!(shortcut_key("к".into(), 15), "r");
+        assert_eq!(shortcut_key("х".into(), 33), "[");
+        assert_eq!(shortcut_key("q".into(), 12), "q");
+        assert_eq!(shortcut_key("o".into(), 1), "o");
+        assert_eq!(shortcut_key("ö".into(), 41), "ö");
+        assert_eq!(shortcut_key("6".into(), 22), "6");
+        assert_eq!(shortcut_key("\u{f701}".into(), 125), "\u{f701}");
+        assert_eq!(shortcut_key("\r".into(), 36), "\r");
+    }
+}
+
 pub struct WindowOptions {
     pub title: String,
     pub width: f64,
@@ -145,7 +179,7 @@ define_class!(
         #[unsafe(method(keyDown:))]
         fn key_down(&self, event: &NSEvent) {
             let Some(chars) = event.charactersIgnoringModifiers() else { return };
-            let key = chars.to_string();
+            let key = shortcut_key(chars.to_string(), event.keyCode());
             self.with_state(|st| st.app.key(&mut st.ui, &key));
         }
 
