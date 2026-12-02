@@ -194,6 +194,9 @@ impl Renderer {
     /// Draws the plan into a new offscreen texture of `width` by `height`
     /// pixels and returns its bytes: BGRA, `width * 4` bytes per row.
     pub fn capture(&mut self, ui: &Ui, width: usize, height: usize) -> Vec<u8> {
+        if width == 0 || height == 0 {
+            return Vec::new();
+        }
         self.semaphore.wait(dispatch2::DispatchTime::FOREVER);
         let desc = unsafe {
             MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(
@@ -270,6 +273,8 @@ impl Renderer {
                     buf
                 }
             };
+            let count = ui.layer_instances(item.layer).0.len() as u32;
+            let Some((start, len)) = clamp_range(item.start, item.len, count) else { continue };
             if let Some(id) = item.image {
                 let Some(texture) = self.image_texture(ui, id) else { continue };
                 unsafe { encoder.setFragmentTexture_atIndex(Some(&texture), 1) };
@@ -279,7 +284,7 @@ impl Renderer {
                 b: [scale, ATLAS_SIZE as f32, ATLAS_SIZE as f32, item.zoom],
             };
             unsafe {
-                encoder.setVertexBuffer_offset_atIndex(Some(&buffer), item.start as usize * stride, 0);
+                encoder.setVertexBuffer_offset_atIndex(Some(&buffer), start as usize * stride, 0);
                 encoder.setVertexBytes_length_atIndex(
                     NonNull::from(&uniforms).cast(),
                     std::mem::size_of::<Uniforms>(),
@@ -290,7 +295,7 @@ impl Renderer {
                     MTLPrimitiveType::TriangleStrip,
                     0,
                     4,
-                    item.len as usize,
+                    len as usize,
                 );
             }
         }
@@ -320,5 +325,38 @@ impl Renderer {
 impl Default for Renderer {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+/// A draw call's range of instances, cut to the `count` the layer holds.
+/// `None` when no instance is left to draw.
+fn clamp_range(start: u32, len: u32, count: u32) -> Option<(u32, u32)> {
+    let len = len.min(count.saturating_sub(start));
+    (len > 0).then_some((start, len))
+}
+
+#[cfg(test)]
+mod tests {
+    use weft::{Size, Ui, div};
+
+    use super::{Renderer, clamp_range};
+    use crate::coretext::CoreText;
+
+    #[test]
+    fn capture_of_an_empty_size_is_empty() {
+        let mut renderer = Renderer::new();
+        let mut ui = Ui::new(Box::new(CoreText::new(&renderer)), Size { w: 10., h: 10. }, 1., div());
+        ui.prepare();
+        assert!(renderer.capture(&ui, 0, 10).is_empty());
+        assert!(renderer.capture(&ui, 10, 0).is_empty());
+    }
+
+    #[test]
+    fn a_draw_range_is_cut_to_the_instances_uploaded() {
+        assert_eq!(clamp_range(2, 3, 10), Some((2, 3)));
+        assert_eq!(clamp_range(8, 5, 10), Some((8, 2)));
+        assert_eq!(clamp_range(10, 5, 10), None);
+        assert_eq!(clamp_range(12, 1, 10), None);
+        assert_eq!(clamp_range(0, 4, 0), None);
     }
 }

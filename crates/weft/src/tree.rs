@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use crate::color::Color;
-use crate::el::{DragHandler, El, Handler, KeyHandler, Refine, Slot};
+use crate::el::{DragHandler, El, Handler, KeyHandler, Refine, Slot, div};
 use crate::geom::{Corners, Point, Size};
 use crate::icon::{Icon, IconId};
 use crate::image::{ImageFill, ImageSlot};
@@ -304,7 +304,11 @@ pub struct Ui {
     free: Vec<u32>,
     pub(crate) layers: Vec<Layer>,
     free_layers: Vec<u32>,
+    /// The top node: the root layer's root. It is the user's element, or a
+    /// full-size parent of it when the element asks for a layer.
     pub(crate) root: u32,
+    /// The user's element, the one [`Ui::root`] returns.
+    pub(crate) page: u32,
     pub(crate) text: Box<dyn TextBackend>,
     pub(crate) shapes: ShapeCache,
     pub(crate) viewport: Size,
@@ -361,6 +365,7 @@ impl Ui {
             layers: Vec::new(),
             free_layers: Vec::new(),
             root: NONE,
+            page: NONE,
             text,
             shapes: ShapeCache::default(),
             viewport,
@@ -397,16 +402,21 @@ impl Ui {
         };
         let root_layer = ui.alloc_layer(NONE, LayerKind::Root);
         let ts = Rc::new(TextStyle::default());
-        let root = ui.mount(root, NONE, root_layer, &ts);
-        ui.root = root;
-        ui.nodes[root as usize].layer = root_layer;
-        ui.nodes[root as usize].own_layer = root_layer;
-        ui.layers[root_layer as usize].root = root;
+        // A root that asks for a layer goes under a full-size parent, so that
+        // its layer is its own, as it is for any other node.
+        let wrapped = root.layer.is_some();
+        let top = if wrapped { div().size_full().child(root) } else { root };
+        let top = ui.mount(top, NONE, root_layer, &ts);
+        ui.root = top;
+        ui.page = if wrapped { ui.nodes[top as usize].children[0] } else { top };
+        ui.nodes[top as usize].layer = root_layer;
+        ui.nodes[top as usize].own_layer = root_layer;
+        ui.layers[root_layer as usize].root = top;
         ui
     }
 
     pub fn root(&self) -> NodeId {
-        self.id(self.root)
+        self.id(self.page)
     }
 
     pub(crate) fn id(&self, idx: u32) -> NodeId {
@@ -670,7 +680,7 @@ impl Ui {
     /// Removes the node and its subtree.
     pub fn remove(&mut self, id: NodeId) {
         let Some(n) = self.resolve(id) else { return };
-        if n == self.root {
+        if n == self.root || n == self.page {
             return;
         }
         let parent = self.nodes[n as usize].parent;
