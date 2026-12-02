@@ -230,6 +230,8 @@ impl WeftView {
 
     fn dispatch(&self, event: Event) {
         self.with_state(|st| {
+            // A hover that starts a transition begins at the time now, not at the last frame.
+            st.ui.advance_to(Instant::now());
             st.ui.dispatch(event);
         });
     }
@@ -256,6 +258,7 @@ impl WeftView {
         let Some(st) = guard.as_mut() else { return };
         st.frames += 1;
         let info = FrameInfo { frame: st.frames, time: Instant::now() };
+        st.ui.advance_to(info.time);
         st.app.frame(&mut st.ui, &info);
         let wake = st.ui.take_wake();
         let tick = st.ui.take_tick();
@@ -371,9 +374,10 @@ pub fn snapshot(
     let root: El = div().size_full();
     let mut ui = Ui::new(Box::new(text), Size { w: options.width as f32, h: options.height as f32 }, scale as f32, root);
     let mut application = build(&mut ui);
-    let start = Instant::now();
     for frame in 1..=frames {
-        application.frame(&mut ui, &FrameInfo { frame, time: start });
+        let now = Instant::now();
+        ui.advance_to(now);
+        application.frame(&mut ui, &FrameInfo { frame, time: now });
         ui.take_wake();
         ui.take_tick();
         ui.prepare();

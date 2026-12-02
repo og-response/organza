@@ -19,8 +19,8 @@ pub use el::{El, FONT_BOLD, FONT_MEDIUM, FONT_SEMIBOLD, Handler, Slot, canvas, d
 pub use geom::{Corners, Edges, Point, Rect, Size, point, size};
 pub use input::Event;
 pub use list::VirtualList;
-pub use scene::{DrawItem, Instance, KIND_ARC, KIND_GLYPH, KIND_POLY4, KIND_QUAD, KIND_SEGMENT, KIND_SHADOW, NO_CLIP};
-pub use tree::{FrameStats, LayerKind, NodeId, Paint, Shadow, Ui};
+pub use scene::{DrawItem, Instance, KIND_ARC, KIND_GLYPH, KIND_GRADIENT, KIND_POLY4, KIND_QUAD, KIND_SEGMENT, KIND_SHADOW, NO_CLIP};
+pub use tree::{FrameStats, Gradient, LayerKind, NodeId, Paint, Shadow, Ui};
 
 pub use taffy;
 

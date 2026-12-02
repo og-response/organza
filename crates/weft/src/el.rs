@@ -1,5 +1,6 @@
 use std::cell::Cell;
 use std::rc::Rc;
+use std::time::Duration;
 
 use taffy::prelude::{Dimension, LengthPercentage, LengthPercentageAuto};
 use taffy::style::{AlignContent, AlignItems, Display, FlexDirection, FlexWrap, Overflow, Position};
@@ -7,7 +8,7 @@ use taffy::style::{AlignContent, AlignItems, Display, FlexDirection, FlexWrap, O
 use crate::color::Color;
 use crate::geom::{Corners, Point};
 use crate::text::{FontSpec, LineHeight, TextStyle};
-use crate::tree::{LayerKind, NodeId, Paint, Shadow, Ui};
+use crate::tree::{Gradient, LayerKind, NodeId, Paint, Shadow, Ui};
 
 pub type Handler = Box<dyn FnMut(&mut Ui, NodeId)>;
 
@@ -89,6 +90,7 @@ pub struct El {
     pub(crate) style: taffy::Style,
     pub(crate) paint: Paint,
     pub(crate) hover: Option<HoverRefine>,
+    pub(crate) transition: Option<Duration>,
     pub(crate) text: Option<String>,
     pub(crate) text_style: Option<TextRefine>,
     pub(crate) children: Vec<El>,
@@ -104,6 +106,7 @@ pub fn div() -> El {
         style: taffy::Style { display: Display::Block, position: Position::Relative, ..Default::default() },
         paint: Paint::default(),
         hover: None,
+        transition: None,
         text: None,
         text_style: None,
         children: Vec::new(),
@@ -405,8 +408,21 @@ impl El {
         self.paint.opacity = o;
         self
     }
-    pub fn shadow(mut self, color: Color, offset: Point, blur: f32) -> Self {
-        self.paint.shadow = Some(Shadow { color, offset, blur });
+    /// A soft shadow, as CSS `box-shadow`: the box moved by `offset`, grown by
+    /// `spread` (negative shrinks it) and blurred by `blur`.
+    pub fn shadow(mut self, color: Color, offset: Point, blur: f32, spread: f32) -> Self {
+        self.paint.shadow = Some(Shadow { color, offset, blur, spread });
+        self
+    }
+    /// A linear gradient fill from `from` to `to`, as CSS: 0 degrees runs
+    /// to the top, 90 to the right. It replaces the solid background.
+    pub fn bg_gradient(mut self, angle_degrees: f32, from: Color, to: Color) -> Self {
+        self.paint.gradient = Some(Gradient { angle: angle_degrees, from, to });
+        self
+    }
+    /// Eases changes of paint over `duration`, such as hover paint.
+    pub fn transition(mut self, duration: Duration) -> Self {
+        self.transition = Some(duration);
         self
     }
     pub fn hover_bg(mut self, c: Color) -> Self {

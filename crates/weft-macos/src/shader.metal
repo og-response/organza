@@ -88,6 +88,42 @@ float corner_radius(float2 p, float4 radii) {
     return p.y < 0.0 ? radii.y : radii.z;
 }
 
+float gaussian(float x, float sigma) {
+    return exp(-(x * x) / (2.0 * sigma * sigma)) / (sqrt(2.0 * M_PI_F) * sigma);
+}
+
+// The error function, as a fast approximation (Abramowitz and Stegun style).
+float2 erf2(float2 x) {
+    float2 s = sign(x), a = abs(x);
+    x = 1.0 + (0.278393 + (0.230389 + 0.078108 * (a * a)) * a) * a;
+    x *= x;
+    return s - s / (x * x);
+}
+
+// Blur along x of a rounded box with half size `half_size` and corner `corner`, at row y.
+float blur_along_x(float x, float y, float sigma, float corner, float2 half_size) {
+    float delta = min(half_size.y - corner - abs(y), 0.0);
+    float curved = half_size.x - corner + sqrt(max(0.0, corner * corner - delta * delta));
+    float2 integral = 0.5 + 0.5 * erf2((x + float2(-curved, curved)) * (sqrt(0.5) / sigma));
+    return integral.y - integral.x;
+}
+
+// p: position relative to the shape's centre, logical pixels.
+float shadow_alpha(float2 p, float2 half_size, float corner, float sigma) {
+    float low = p.y - half_size.y;
+    float high = p.y + half_size.y;
+    float start = clamp(-3.0 * sigma, low, high);
+    float end = clamp(3.0 * sigma, low, high);
+    float step = (end - start) / 4.0;
+    float y = start + step * 0.5;
+    float value = 0.0;
+    for (int i = 0; i < 4; i++) {
+        value += blur_along_x(p.x, p.y - y, sigma, corner, half_size) * gaussian(y, sigma) * step;
+        y += step;
+    }
+    return value;
+}
+
 fragment float4 fs(VOut in [[stage_in]], texture2d<float> atlas [[texture(0)]]) {
     if (any(in.pos.xy < in.clip.xy) || any(in.pos.xy >= in.clip.zw)) {
         discard_fragment();
@@ -95,6 +131,22 @@ fragment float4 fs(VOut in [[stage_in]], texture2d<float> atlas [[texture(0)]]) 
     if (in.kind == 1) {
         constexpr sampler s(filter::nearest, address::clamp_to_edge);
         return in.color * atlas.sample(s, in.uv).r;
+    }
+    if (in.kind == 6) {
+        // The gradient line is as long as CSS's: it runs through the centre along dir.
+        float2 half_gradient = in.size * 0.5;
+        float2 q = in.local - half_gradient;
+        float a = in.border;
+        float2 dir = float2(sin(a), -cos(a));
+        float len = abs(in.size.x * sin(a)) + abs(in.size.y * cos(a));
+        float t = clamp(dot(q, dir) / max(len, 1e-4) + 0.5, 0.0, 1.0);
+        float r = corner_radius(q, in.radii);
+        float d = rounded_box(q, half_gradient, r) * in.scale;
+        float coverage = clamp(0.5 - d, 0.0, 1.0);
+        if (coverage <= 0.0) {
+            discard_fragment();
+        }
+        return mix(in.color, in.border_color, t) * coverage;
     }
     if (in.kind >= 3) {
         // d: distance outside the shape in device pixels.
@@ -147,12 +199,11 @@ fragment float4 fs(VOut in [[stage_in]], texture2d<float> atlas [[texture(0)]]) 
     float2 half_size = in.size * 0.5;
     float2 p = in.local - half_size;
     if (in.kind == 2) {
-        float blur = max(in.border, 0.5);
-        float2 inner = half_size - blur * 1.5;
-        float r = corner_radius(p, in.radii);
-        float d = rounded_box(p, inner, min(r, min(inner.x, inner.y)));
-        float a = 1.0 - smoothstep(-blur, blur, d);
-        return in.color * a;
+        // The box is the instance less its 1.5 sigma padding; sigma is half the blur radius.
+        float2 half_shape = half_size - 1.5 * in.border;
+        float sigma = max(in.border * 0.5, 0.5 / in.scale);
+        float corner = min(corner_radius(p, in.radii), min(half_shape.x, half_shape.y));
+        return in.color * shadow_alpha(p, half_shape, corner, sigma);
     }
     float r = corner_radius(p, in.radii);
     float d = rounded_box(p, half_size, r) * in.scale;

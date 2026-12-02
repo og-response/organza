@@ -20,6 +20,24 @@ impl Color {
         self.a > 0.
     }
 
+    /// The colour a fraction `t` of the way to `to`. The channels are mixed
+    /// premultiplied, as CSS does, so a colour fading in from transparent
+    /// keeps its hue.
+    pub fn lerp(self, to: Color, t: f32) -> Color {
+        let mix = |a: f32, b: f32| a * (1. - t) + b * t;
+        let a = mix(self.a, to.a);
+        if a <= 0. {
+            return Color { r: 0., g: 0., b: 0., a: 0. };
+        }
+        let channel = |x: f32, y: f32| mix(x * self.a, y * to.a) / a;
+        Color {
+            r: channel(self.r, to.r),
+            g: channel(self.g, to.g),
+            b: channel(self.b, to.b),
+            a,
+        }
+    }
+
     /// Packs to RGBA8 with premultiplied alpha, the layout the shader reads.
     pub fn pack_premul(self) -> u32 {
         let q = |v: f32| (v.clamp(0., 1.) * 255. + 0.5) as u32;
@@ -68,6 +86,14 @@ mod tests {
         assert_eq!(rgb(0xff0000).pack_premul(), hsla(0., 1., 0.5, 1.).pack_premul());
         let gray = hsla(0.3, 0., 0.5, 1.);
         assert_eq!((gray.r, gray.g, gray.b), (0.5, 0.5, 0.5));
+    }
+
+    #[test]
+    fn a_colour_fading_in_from_transparent_keeps_its_hue() {
+        let end = rgb(0x6366f1);
+        let mid = Color::TRANSPARENT.lerp(end, 0.5);
+        assert!((mid.r - end.r).abs() < 1e-4 && (mid.g - end.g).abs() < 1e-4 && (mid.b - end.b).abs() < 1e-4);
+        assert!((mid.a - 0.5).abs() < 1e-6);
     }
 
     #[test]
