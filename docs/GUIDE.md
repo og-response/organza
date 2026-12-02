@@ -459,6 +459,11 @@ panel keeps 24 px from each window edge and scrolls content that is taller
 than it, and the first focusable widget in it gets the focus. A tooltip adds
 its `on_hover` and `on_drag` to those of the element it wraps, so both run.
 
+`Theme::scroll_area(content)` scrolls a column with a thumb at its right edge,
+and the panel of a dialog holds one, so a tall dialog shows the same thumb. A
+scroll area cuts what is drawn outside its box, so give its content 4 px of
+padding to show the focus rings at its edge.
+
 ## Lists
 
 `VirtualList` builds only the rows that are in view. It keeps a spacer above and

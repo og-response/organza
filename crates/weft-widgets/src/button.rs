@@ -1,6 +1,6 @@
 //! Buttons: a label in a box that is clicked by a press, Enter or Space.
 
-use weft::{Color, Cursor, El, div, text};
+use weft::{Color, Cursor, El, div, point, text};
 
 use crate::Theme;
 
@@ -33,7 +33,7 @@ impl Theme {
             .border_color(edge)
             .hover_bg(hover)
             .active_bg(pressed)
-            .focus_border_color(self.focus)
+            .focus_shadow(self.focus, point(0., 0.), 0., 2.)
             .child(text(label).text_size(self.text_size).text_color(ink))
     }
 }
@@ -82,12 +82,14 @@ mod tests {
     }
 
     #[test]
-    fn a_focused_button_shows_the_focus_colour_and_a_primary_button_is_filled_with_the_accent() {
+    fn a_focused_plain_or_primary_button_shows_a_2_px_ring_around_its_box() {
         let theme = Theme::light();
         let mut ui = ui_with(theme.button("Save"));
         tab(&mut ui);
-        assert!(border_is(&ui, widget(&ui), theme.focus));
-        let ui = ui_with(theme.primary_button("Save"));
+        assert!(ring_is(&ui, widget(&ui), theme.focus));
+        let mut ui = ui_with(theme.primary_button("Save"));
+        tab(&mut ui);
+        assert!(ring_is(&ui, widget(&ui), theme.focus), "the ring is as clear on the primary button");
         assert_eq!(ui.paint(widget(&ui)).map(|p| p.bg), Some(theme.accent));
         assert_ne!(theme.accent, Color::TRANSPARENT);
     }

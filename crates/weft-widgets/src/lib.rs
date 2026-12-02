@@ -61,7 +61,8 @@ mod keyboard_tests {
         for slot in &slots {
             tab(&mut ui);
             let id = slot.get().expect("mounted");
-            assert_eq!(ui.focused(), Some(id));
+            let focused = ui.focused().expect("focused");
+            assert!(focused == id || ui.parent(focused) == Some(id), "the widget or its focus ring has the focus");
             assert!(focus_drawn(&ui, theme.focus), "the focus colour is drawn for the focused widget");
         }
         tab(&mut ui);

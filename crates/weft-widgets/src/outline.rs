@@ -13,9 +13,3 @@ pub(crate) const WIDTH: f32 = 2.;
 pub(crate) fn outlined(el: El, focus: Color) -> El {
     el.border(WIDTH).border_color(Color::TRANSPARENT).focus_border_color(focus)
 }
-
-/// A position or size measured from the outer edge of an outlined box, as it
-/// is for a child that is placed from the padding box inside the border.
-pub(crate) fn inside(v: f32) -> f32 {
-    v - WIDTH
-}

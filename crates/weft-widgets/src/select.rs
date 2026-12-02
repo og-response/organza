@@ -18,6 +18,8 @@ const FIELD_HEIGHT: f32 = 36.;
 const ROW: f32 = 32.;
 /// The gap between the field and its menu.
 const GAP: f32 = 4.;
+/// The least space between the label and the arrow of a field.
+const LABEL_ARROW_GAP: f32 = 8.;
 
 /// The state a select's field and menu share.
 struct Select {
@@ -25,6 +27,8 @@ struct Select {
     options: Vec<String>,
     chosen: Cell<usize>,
     label: Slot,
+    /// The option that has the focus in an open menu.
+    row: Cell<usize>,
     open: Cell<Option<NodeId>>,
     on_change: Callback<usize>,
 }
@@ -43,6 +47,7 @@ impl Select {
         self.open.set(Some(menu));
         ui.layout();
         let index = if self.chosen.get() < self.options.len() { self.chosen.get() } else { 0 };
+        self.row.set(index);
         if let Some(&row) = ui.children(menu).get(index) {
             ui.focus(row);
             ui.reveal(row);
@@ -64,11 +69,18 @@ impl Select {
         self.on_change.call(ui, index);
     }
 
+    /// Gives the focus back to the option that had it, after a press on the menu itself.
+    fn refocus(&self, ui: &mut Ui, menu: NodeId) {
+        if let Some(&row) = ui.children(menu).get(self.row.get()) {
+            ui.focus_visible(row);
+        }
+    }
+
     /// The menu: a scrolling column of options. The overlay sets its place and
     /// its width, at least the field's and at most the window's less a margin.
     fn menu(self: &Rc<Self>) -> El {
         let rows: Vec<El> = self.options.iter().enumerate().map(|(i, o)| self.option(i, o)).collect();
-        let keys = self.clone();
+        let (keys, press) = (self.clone(), self.clone());
         div()
             .overflow_y_scroll()
             .flex_col()
@@ -79,6 +91,7 @@ impl Select {
             .rounded(self.theme.radius)
             .shadow(Color::BLACK.opacity(0.2), point(0., 4.), 16., 0.)
             .on_key(move |ui, menu, key| keys.menu_key(ui, menu, key))
+            .on_click(move |ui, menu| press.refocus(ui, menu))
             .children(rows)
     }
 
@@ -126,6 +139,7 @@ impl Select {
             name if is_letter_or_digit(name) => self.next_starting_with(name, at).unwrap_or(at),
             _ => return false,
         };
+        self.row.set(to);
         ui.focus_visible(rows[to]);
         true
     }
@@ -168,6 +182,7 @@ impl Theme {
             options: options.iter().map(|o| o.to_string()).collect(),
             chosen: Cell::new(chosen),
             label: Slot::default(),
+            row: Cell::new(0),
             open: Cell::new(None),
             on_change: Callback::new(on_change),
         });
@@ -180,6 +195,7 @@ impl Theme {
             .flex_row()
             .items_center()
             .justify_between()
+            .gap(LABEL_ARROW_GAP)
             .min_w_0()
             .w(FIELD_WIDTH)
             .h(FIELD_HEIGHT)
@@ -450,7 +466,7 @@ mod tests {
         let short = ui_with(Theme::light().select(&["A"], 0, |_, _| {}));
         let one_line = short.bounds(child(&short, widget(&short), 0)).expect("laid out").h;
         assert!(l.h <= one_line + 0.01, "one line of {one_line}: {l:?}");
-        assert!(l.x + l.w <= a.x + 0.01, "the label ends before the arrow: {l:?} {a:?}");
+        assert!(l.x + l.w <= a.x - 8. + 0.01, "at least 8 px between the label and the arrow: {l:?} {a:?}");
     }
 
     #[test]
@@ -596,6 +612,22 @@ mod tests {
         assert!(ui.overlays().is_empty());
         let ui = ui_with(Theme::light().select(&OPTIONS, 7, |_, _| {}));
         assert_eq!(label_of(&ui), "");
+    }
+
+    #[test]
+    fn a_press_on_the_menus_own_padding_keeps_it_open_and_the_focus_on_its_row() {
+        let mut ui = ui_with(Theme::light().select(&OPTIONS, 0, |_, _| {}));
+        ui.focus(widget(&ui));
+        key(&mut ui, "enter");
+        let menu = open_menu(&ui).expect("open");
+        key(&mut ui, "down");
+        let rows = ui.children(menu);
+        let m = ui.bounds(menu).expect("laid out");
+        click(&mut ui, point(m.x + m.w / 2., m.y + 2.));
+        assert_eq!(ui.overlays(), vec![menu], "the menu stays open");
+        assert_eq!(ui.focused(), Some(rows[1]), "the focus is back on the row that had it");
+        key(&mut ui, "down");
+        assert_eq!(ui.focused(), Some(rows[2]), "the arrow keys still work");
     }
 
     #[test]

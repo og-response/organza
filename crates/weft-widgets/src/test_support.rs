@@ -114,3 +114,10 @@ pub(crate) fn filled_with(ui: &Ui, id: NodeId, color: weft::Color) -> bool {
         ui.layer_instances(l).0.iter().any(|i| near(i.rect) && i.color == packed)
     })
 }
+
+/// The centre of `id` as it is drawn when its parent `wrapper` is scaled by 2
+/// about its centre. Its layout box is not scaled, so this maps it.
+pub(crate) fn drawn_centre_at_2(ui: &Ui, wrapper: NodeId, id: NodeId) -> Point {
+    let (c, p) = (centre(ui, wrapper), centre(ui, id));
+    point(c.x + (p.x - c.x) * 2., c.y + (p.y - c.y) * 2.)
+}
