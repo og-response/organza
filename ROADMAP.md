@@ -20,17 +20,17 @@ acceptance check and a look at the running app. Speed claims are measured.
 - Transforms (scale, translate) eased on hover and press, pressed state,
   cursors. A moving node gets its own layer, so its subtree moves by one
   draw parameter and is never re-emitted
+- Images: system decoders, uploaded to the GPU once, `object-fit` fill,
+  contain and cover, rounded corners, drawn inside the border
 
 ## Next
 
-1. Images: decode once, upload to the GPU, `object-fit` cover and contain,
-   rounded corners.
-2. Vector icons: SVG path data rasterized by Weft's own scanline
+1. Vector icons: SVG path data rasterized by Weft's own scanline
    rasterizer into the atlas, tinted like text.
-3. Text input: focus, caret, typing, selection, clipboard, IME.
-4. Gradient text and text shadow.
-5. Backdrop blur (frosted glass).
-6. Damage-rect drawing: the GPU redraws only the pixels that changed.
-7. Layer opacity as a draw parameter, like transforms: fading a large
+2. Text input: focus, caret, typing, selection, clipboard, IME.
+3. Gradient text and text shadow.
+4. Backdrop blur (frosted glass).
+5. Damage-rect drawing: the GPU redraws only the pixels that changed.
+6. Layer opacity as a draw parameter, like transforms: fading a large
    subtree costs one number, not a re-encode.
-8. Gallery v2 with every feature; a feature and speed comparison with GPUI.
+7. Gallery v2 with every feature; a feature and speed comparison with GPUI.

@@ -235,18 +235,24 @@ fn incremental_frames_match_a_full_rebuild() {
     for seed in 1..=seeds {
         let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15));
         let mut ui = ui(div().size_full().flex_col().child(random_el(&mut rng, 4)));
+        let mut images: Vec<ImageId> = (0..3).map(|i| ui.add_image(picture(8 + 4 * i, 6))).collect();
         let mut now = ui.now;
         for step in 0..40 {
             let nodes = all_nodes(&ui);
             let n = nodes[rng.below(nodes.len())];
-            let op = rng.below(15);
+            let op = rng.below(17);
             match op {
                 0 => ui.set_bg(n, rgb(rng.next() as u32 & 0xffffff)),
                 1 => ui.set_opacity(n, (rng.below(10) as f32) / 10.),
                 2 => ui.set_style(n, |s| s.size.width = taffy::Dimension::length(rng.below(300) as f32)),
                 3 => ui.set_text(n, ["a", "bb", "cc", "gamma delta", "7.50"][rng.below(5)]),
                 4 => {
-                    let el = random_el(&mut rng, 2);
+                    let el = if rng.below(3) == 0 {
+                        let fit = [Fit::Fill, Fit::Contain, Fit::Cover][rng.below(3)];
+                        img(images[rng.below(images.len())]).w(10. + rng.below(80) as f32).h(10. + rng.below(40) as f32).rounded(rng.below(12) as f32).object_fit(fit)
+                    } else {
+                        random_el(&mut rng, 2)
+                    };
                     ui.append(n, el);
                 }
                 5 if n != ui.root() => ui.remove(n),
@@ -292,6 +298,15 @@ fn incremental_frames_match_a_full_rebuild() {
                 }
                 14 => {
                     ui.dispatch(Event::MouseUp { pos: point(rng.below(800) as f32, rng.below(600) as f32) });
+                }
+                15 => {
+                    let fill = (rng.below(3) > 0).then(|| ImageFill { id: images[rng.below(images.len())], fit: [Fit::Fill, Fit::Contain, Fit::Cover][rng.below(3)] });
+                    ui.set_paint(n, move |p| p.image = fill);
+                }
+                16 => {
+                    let k = rng.below(images.len());
+                    ui.remove_image(images[k]);
+                    images[k] = ui.add_image(picture(6 + rng.below(20) as u32, 4 + rng.below(20) as u32));
                 }
                 _ if n != ui.root() => ui.set_style(n, |s| {
                     s.display = if s.display == taffy::Display::None { taffy::Display::Block } else { taffy::Display::None };
@@ -875,4 +890,196 @@ fn the_cursor_is_the_nearest_one_set_above_the_pointer() {
     assert_eq!(ui.cursor(), Cursor::Pointer);
     ui.dispatch(Event::MouseMove { pos: point(500., 500.) });
     assert_eq!(ui.cursor(), Cursor::Default);
+}
+
+fn picture(width: u32, height: u32) -> Image {
+    Image { width, height, pixels: vec![255; (width * height * 4) as usize].into() }
+}
+
+fn images_drawn(ui: &Ui) -> Vec<Instance> {
+    instances(ui).into_iter().flat_map(|(_, v)| v).filter(|i| i.kind == KIND_IMAGE).collect()
+}
+
+fn the_image(ui: &Ui) -> Instance {
+    let drawn = images_drawn(ui);
+    assert_eq!(drawn.len(), 1, "one image instance");
+    drawn[0]
+}
+
+#[test]
+fn an_image_fills_its_box_by_default_and_keeps_its_colour_at_full_opacity() {
+    let mut ui = ui(div().size_full());
+    let id = ui.add_image(picture(40, 20));
+    ui.append(ui.root(), img(id).w(100.).h(50.));
+    ui.prepare();
+    let image = the_image(&ui);
+    assert_eq!(image.rect, [0., 0., 100., 50.]);
+    assert_eq!(image.data, [0., 0., 1., 1.]);
+    assert_eq!(image.color, Color::WHITE.pack_premul());
+}
+
+#[test]
+fn an_unsized_image_takes_the_image_size_in_logical_pixels() {
+    let mut ui = ui(div().size_full());
+    let id = ui.add_image(picture(40, 20));
+    let node = ui.append(ui.root(), img(id)).unwrap();
+    ui.prepare();
+    assert_eq!(ui.layout_size(node), Some(size(40., 20.)));
+    assert_eq!(the_image(&ui).rect, [0., 0., 40., 20.]);
+}
+
+#[test]
+fn contain_draws_the_whole_image_centred_with_the_radius_clamped_to_it() {
+    let mut ui = ui(div().size_full());
+    let id = ui.add_image(picture(200, 100));
+    ui.append(ui.root(), img(id).w(100.).h(100.).rounded(60.).object_fit(Fit::Contain));
+    ui.prepare();
+    let image = the_image(&ui);
+    assert_eq!(image.rect, [0., 25., 100., 50.]);
+    assert_eq!(image.data, [0., 0., 1., 1.]);
+    assert_eq!(image.border, 25.);
+}
+
+#[test]
+fn cover_fills_the_box_and_shows_the_centre_of_the_image() {
+    let mut ui = ui(div().size_full());
+    let id = ui.add_image(picture(200, 100));
+    ui.append(ui.root(), img(id).w(100.).h(100.).object_fit(Fit::Cover));
+    ui.prepare();
+    let image = the_image(&ui);
+    assert_eq!(image.rect, [0., 0., 100., 100.]);
+    assert_eq!(image.data, [0.25, 0., 0.75, 1.]);
+}
+
+#[test]
+fn the_radius_is_the_largest_corner_and_the_opacity_fades_the_colour() {
+    let mut ui = ui(div().size_full());
+    let id = ui.add_image(picture(4, 4));
+    ui.append(ui.root(), img(id).w(40.).h(40.).rounded(12.).opacity(0.5));
+    ui.prepare();
+    let image = the_image(&ui);
+    assert_eq!(image.border, 12.);
+    assert_eq!(image.color, Color::WHITE.opacity(0.5).pack_premul());
+}
+
+#[test]
+fn an_image_is_drawn_over_the_background_and_under_the_border() {
+    let mut ui = ui(div().size_full());
+    let id = ui.add_image(picture(4, 4));
+    ui.append(ui.root(), img(id).w(40.).h(40.).bg(Color::BLACK).border(2.).border_color(Color::WHITE));
+    ui.prepare();
+    let kinds: Vec<u32> = instances(&ui).into_iter().flat_map(|(_, v)| v).map(|i| i.kind).collect();
+    assert_eq!(kinds, [KIND_QUAD, KIND_IMAGE, KIND_QUAD]);
+}
+
+#[test]
+fn an_image_gets_a_draw_call_of_its_own_with_its_id() {
+    let mut ui = ui(div().size_full());
+    let id = ui.add_image(picture(4, 4));
+    ui.append(ui.root(), div().w(20.).h(20.).bg(Color::BLACK));
+    ui.append(ui.root(), img(id).w(20.).h(20.));
+    ui.append(ui.root(), div().w(20.).h(20.).bg(Color::WHITE));
+    ui.prepare();
+    let plan = ui.plan().to_vec();
+    let bound: Vec<_> = plan.iter().filter_map(|d| d.image.map(|i| (d.start, d.len, i))).collect();
+    assert_eq!(bound.len(), 1);
+    assert_eq!(bound[0].1, 1);
+    assert_eq!(bound[0].2, id);
+    assert!(plan.iter().filter(|d| d.image.is_none()).all(|d| d.len > 0));
+}
+
+#[test]
+fn a_new_image_id_encodes_and_a_new_fit_only_patches() {
+    let mut ui = ui(div().size_full());
+    let (a, b) = (ui.add_image(picture(8, 4)), ui.add_image(picture(8, 4)));
+    let node = ui.append(ui.root(), img(a).w(10.).h(10.)).unwrap();
+    ui.prepare();
+    ui.set_paint(node, |p| p.image = Some(ImageFill { id: b, fit: Fit::Fill }));
+    ui.prepare();
+    assert_eq!((ui.stats().layers_encoded, ui.stats().patches), (1, 0));
+    assert_eq!(ui.plan().iter().find_map(|d| d.image), Some(b));
+
+    ui.set_paint(node, |p| p.image.as_mut().unwrap().fit = Fit::Contain);
+    ui.prepare();
+    assert_eq!((ui.stats().layers_encoded, ui.stats().patches), (0, 1));
+    assert_eq!(the_image(&ui).rect, [0., 2.5, 10., 5.]);
+}
+
+#[test]
+fn a_removed_image_draws_nothing_and_its_id_stays_dead() {
+    let mut ui = ui(div().size_full());
+    let a = ui.add_image(picture(4, 4));
+    ui.append(ui.root(), img(a).w(10.).h(10.));
+    ui.prepare();
+    assert_eq!(images_drawn(&ui).len(), 1);
+    ui.remove_image(a);
+    ui.prepare();
+    assert!(images_drawn(&ui).is_empty());
+    assert!(ui.plan().iter().all(|d| d.image.is_none()));
+    assert!(ui.image(a).is_none());
+
+    let b = ui.add_image(picture(2, 2));
+    assert_ne!(a, b);
+    ui.remove_image(a);
+    assert!(ui.image(b).is_some(), "a stale id removes nothing");
+}
+
+#[test]
+fn an_image_moves_and_scales_with_its_transform_and_keeps_its_uv() {
+    let mut ui = ui(div().size_full());
+    let id = ui.add_image(picture(8, 4));
+    ui.append(ui.root(), img(id).w(10.).h(10.).rounded(2.).scale(2.).object_fit(Fit::Cover));
+    ui.prepare();
+    let image = the_image(&ui);
+    assert_eq!(image.rect, [-5., -5., 20., 20.]);
+    assert_eq!(image.border, 4.);
+    assert_eq!(image.data, [0.25, 0., 0.75, 1.]);
+}
+
+#[test]
+fn a_hover_paint_does_not_change_the_image() {
+    let mut ui = ui(div().size_full());
+    let (a, b) = (ui.add_image(picture(4, 4)), ui.add_image(picture(4, 4)));
+    let node = ui.append(ui.root(), img(a).w(10.).h(10.)).unwrap();
+    ui.set_hover_paint(node, |p| p.image = Some(ImageFill { id: b, fit: Fit::Contain }));
+    ui.prepare();
+    ui.dispatch(Event::MouseMove { pos: point(5., 5.) });
+    ui.prepare();
+    assert_eq!(ui.plan().iter().find_map(|d| d.image), Some(a));
+    assert_eq!(the_image(&ui).rect, [0., 0., 10., 10.]);
+}
+
+#[test]
+fn an_image_fills_the_padding_box_inside_the_border_with_the_radius_inset() {
+    let mut ui = ui(div().size_full());
+    let id = ui.add_image(picture(4, 4));
+    ui.append(ui.root(), img(id).w(100.).h(60.).border(4.).border_color(Color::BLACK).rounded(10.));
+    ui.prepare();
+    let image = the_image(&ui);
+    assert_eq!(image.rect, [4., 4., 92., 52.]);
+    assert_eq!(image.border, 6.);
+}
+
+#[test]
+fn contain_fits_the_padding_box_and_a_radius_inside_the_border_stops_at_zero() {
+    let mut ui = ui(div().size_full());
+    let id = ui.add_image(picture(200, 100));
+    ui.append(ui.root(), img(id).w(100.).h(60.).border(4.).border_color(Color::BLACK).rounded(2.).object_fit(Fit::Contain));
+    ui.prepare();
+    let image = the_image(&ui);
+    assert_eq!(image.rect, [4., 7., 92., 46.]);
+    assert_eq!(image.border, 0.);
+}
+
+#[test]
+fn an_unsized_image_with_one_side_set_keeps_its_aspect_ratio() {
+    let mut ui = ui(div().size_full());
+    let id = ui.add_image(picture(400, 100));
+    let by_width = ui.append(ui.root(), img(id).w(200.)).unwrap();
+    let by_height = ui.append(ui.root(), img(id).h(50.)).unwrap();
+    let both = ui.append(ui.root(), img(id).w(100.).h(10.)).unwrap();
+    ui.prepare();
+    assert_eq!(ui.layout_size(by_width), Some(size(200., 50.)));
+    assert_eq!(ui.layout_size(by_height), Some(size(200., 50.)));
+    assert_eq!(ui.layout_size(both), Some(size(100., 10.)));
 }

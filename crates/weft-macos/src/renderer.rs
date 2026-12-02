@@ -14,7 +14,8 @@ use objc2_metal::{
     MTLScissorRect, MTLStorageMode, MTLStoreAction, MTLTexture, MTLTextureDescriptor, MTLTextureUsage,
 };
 use objc2_quartz_core::{CAMetalDrawable, CAMetalLayer};
-use weft::{Instance, Ui};
+use rustc_hash::FxHashMap;
+use weft::{ImageId, Instance, Ui};
 
 pub const FRAMES_IN_FLIGHT: usize = 3;
 pub const ATLAS_SIZE: usize = 2048;
@@ -34,6 +35,8 @@ pub struct Renderer {
     queue: Retained<ProtocolObject<dyn MTLCommandQueue>>,
     pipeline: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
     pub atlas: Retained<Texture>,
+    /// One texture per image in use. Images never change, so each is written once.
+    images: FxHashMap<ImageId, Retained<Texture>>,
     layers: Vec<[Option<GpuLayer>; FRAMES_IN_FLIGHT]>,
     semaphore: dispatch2::DispatchRetained<DispatchSemaphore>,
     frame: usize,
@@ -82,6 +85,7 @@ impl Renderer {
             queue,
             pipeline,
             atlas,
+            images: FxHashMap::default(),
             layers: Vec::new(),
             semaphore: DispatchSemaphore::new(FRAMES_IN_FLIGHT as isize),
             frame: 0,
@@ -128,6 +132,37 @@ impl Renderer {
         self.uploaded_bytes += len;
         gpu.version = version;
         Some(gpu.buffer.clone())
+    }
+
+    /// The texture of an image, made and filled the first time it is drawn.
+    fn image_texture(&mut self, ui: &Ui, id: ImageId) -> Option<Retained<Texture>> {
+        if let Some(texture) = self.images.get(&id) {
+            return Some(texture.clone());
+        }
+        let image = ui.image(id)?;
+        let (width, height) = (image.width as usize, image.height as usize);
+        if width == 0 || height == 0 {
+            return None;
+        }
+        let desc = unsafe {
+            MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(MTLPixelFormat::RGBA8Unorm, width, height, false)
+        };
+        desc.setUsage(MTLTextureUsage::ShaderRead);
+        let texture = self.device.newTextureWithDescriptor(&desc)?;
+        let region = objc2_metal::MTLRegion {
+            origin: objc2_metal::MTLOrigin { x: 0, y: 0, z: 0 },
+            size: objc2_metal::MTLSize { width, height, depth: 1 },
+        };
+        unsafe {
+            texture.replaceRegion_mipmapLevel_withBytes_bytesPerRow(
+                region,
+                0,
+                NonNull::new(image.pixels.as_ptr() as *mut _).unwrap(),
+                width * 4,
+            );
+        }
+        self.images.insert(id, texture.clone());
+        Some(texture)
     }
 
     fn next_slot(&mut self) -> usize {
@@ -205,10 +240,15 @@ impl Renderer {
         let [r, g, b, a] = self.clear;
         color.setClearColor(MTLClearColor { red: r, green: g, blue: b, alpha: a });
 
+        // Textures of images that were removed are no longer drawn: drop them.
+        self.images.retain(|id, _| ui.image(*id).is_some());
         let commands = self.queue.commandBuffer()?;
         let encoder = commands.renderCommandEncoderWithDescriptor(&pass)?;
         encoder.setRenderPipelineState(&self.pipeline);
-        unsafe { encoder.setFragmentTexture_atIndex(Some(&self.atlas), 0) };
+        unsafe {
+            encoder.setFragmentTexture_atIndex(Some(&self.atlas), 0);
+            encoder.setFragmentTexture_atIndex(Some(&self.atlas), 1);
+        }
 
         let mut bound: Option<(u32, Retained<Buffer>)> = None;
         let stride = std::mem::size_of::<Instance>();
@@ -229,6 +269,10 @@ impl Renderer {
                     buf
                 }
             };
+            if let Some(id) = item.image {
+                let Some(texture) = self.image_texture(ui, id) else { continue };
+                unsafe { encoder.setFragmentTexture_atIndex(Some(&texture), 1) };
+            }
             let uniforms = Uniforms {
                 a: [tw as f32, th as f32, item.offset.x, item.offset.y],
                 b: [scale, ATLAS_SIZE as f32, ATLAS_SIZE as f32, item.zoom],

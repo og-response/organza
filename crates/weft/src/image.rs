@@ -1,0 +1,154 @@
+//! Images: pixels the UI holds, nodes that draw them, and how they fit a box.
+
+use std::rc::Rc;
+
+use crate::geom::Rect;
+use crate::tree::Ui;
+
+/// An image of `width` by `height` pixels. `pixels` are premultiplied RGBA8,
+/// row by row from the top.
+#[derive(Clone, Debug)]
+pub struct Image {
+    pub width: u32,
+    pub height: u32,
+    pub pixels: Rc<[u8]>,
+}
+
+/// A handle to an image added with [`Ui::add_image`]. A removed image's id
+/// stays dead, even when its slot is reused.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct ImageId {
+    pub(crate) idx: u32,
+    pub(crate) generation: u32,
+}
+
+/// How an image fills its box.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Fit {
+    /// Stretched to the box.
+    #[default]
+    Fill,
+    /// Whole, aspect kept, centred. The rest of the box is empty.
+    Contain,
+    /// Aspect kept, centred, filling the box. The overflow is cut off.
+    Cover,
+}
+
+/// The image a node draws and how it fits the node's box.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ImageFill {
+    pub id: ImageId,
+    pub fit: Fit,
+}
+
+/// A slot of the image table. Its generation changes on every add, so an
+/// id from an earlier image in the slot does not match.
+pub(crate) struct ImageSlot {
+    pub generation: u32,
+    pub image: Option<Image>,
+}
+
+/// Where an image of `size` is drawn in `bx`, and the part of it shown: the
+/// drawn rectangle and the source rectangle as UV (u0, v0, u1, v1).
+pub(crate) fn fit(bx: Rect, (width, height): (u32, u32), fit: Fit) -> (Rect, [f32; 4]) {
+    let whole = [0., 0., 1., 1.];
+    if width == 0 || height == 0 || bx.is_empty() {
+        return (bx, whole);
+    }
+    let (w, h) = (width as f32, height as f32);
+    match fit {
+        Fit::Fill => (bx, whole),
+        Fit::Contain => {
+            let s = (bx.w / w).min(bx.h / h);
+            let (dw, dh) = (w * s, h * s);
+            (Rect::new(bx.x + (bx.w - dw) / 2., bx.y + (bx.h - dh) / 2., dw, dh), whole)
+        }
+        Fit::Cover => {
+            let s = (bx.w / w).max(bx.h / h);
+            let (u, v) = (bx.w / (w * s), bx.h / (h * s));
+            (bx, [(1. - u) / 2., (1. - v) / 2., (1. + u) / 2., (1. + v) / 2.])
+        }
+    }
+}
+
+impl Ui {
+    /// Adds an image and returns its id. Nodes draw it with [`crate::img`].
+    pub fn add_image(&mut self, image: Image) -> ImageId {
+        let idx = match self.free_images.pop() {
+            Some(idx) => idx,
+            None => {
+                self.images.push(ImageSlot { generation: 0, image: None });
+                self.images.len() as u32 - 1
+            }
+        };
+        let slot = &mut self.images[idx as usize];
+        slot.generation = slot.generation.wrapping_add(1);
+        slot.image = Some(image);
+        ImageId { idx, generation: slot.generation }
+    }
+
+    /// Removes an image. Nodes showing it draw nothing. Stale ids are ignored.
+    pub fn remove_image(&mut self, id: ImageId) {
+        if self.image(id).is_none() {
+            return;
+        }
+        self.images[id.idx as usize].image = None;
+        self.free_images.push(id.idx);
+        for layer in 0..self.layers.len() as u32 {
+            self.mark_encode(layer);
+        }
+    }
+
+    /// The image with this id, if it is still added.
+    pub fn image(&self, id: ImageId) -> Option<&Image> {
+        let slot = self.images.get(id.idx as usize).filter(|s| s.generation == id.generation)?;
+        slot.image.as_ref()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SQUARE: (u32, u32) = (100, 100);
+    const WIDE: (u32, u32) = (200, 100);
+
+    #[test]
+    fn fill_stretches_to_the_box_and_shows_all_of_the_image() {
+        let bx = Rect::new(10., 20., 300., 50.);
+        assert_eq!(fit(bx, WIDE, Fit::Fill), (bx, [0., 0., 1., 1.]));
+    }
+
+    #[test]
+    fn contain_fits_the_whole_image_inside_the_box_and_centres_it() {
+        let (drawn, uv) = fit(Rect::new(0., 0., 300., 100.), WIDE, Fit::Contain);
+        assert_eq!(drawn, Rect::new(50., 0., 200., 100.));
+        assert_eq!(uv, [0., 0., 1., 1.]);
+        let (drawn, _) = fit(Rect::new(0., 0., 100., 300.), SQUARE, Fit::Contain);
+        assert_eq!(drawn, Rect::new(0., 100., 100., 100.));
+    }
+
+    #[test]
+    fn cover_fills_the_box_and_crops_the_overflow_from_both_ends() {
+        let (drawn, uv) = fit(Rect::new(0., 0., 100., 100.), WIDE, Fit::Cover);
+        assert_eq!(drawn, Rect::new(0., 0., 100., 100.));
+        assert_eq!(uv, [0.25, 0., 0.75, 1.]);
+        let (_, uv) = fit(Rect::new(0., 0., 100., 50.), SQUARE, Fit::Cover);
+        assert_eq!(uv, [0., 0.25, 1., 0.75]);
+    }
+
+    #[test]
+    fn an_empty_box_gives_finite_numbers_for_every_fit() {
+        for fit_mode in [Fit::Fill, Fit::Contain, Fit::Cover] {
+            let (drawn, uv) = fit(Rect::new(3., 3., 0., 0.), SQUARE, fit_mode);
+            assert!(drawn.w.is_finite() && drawn.h.is_finite());
+            assert!(uv.iter().all(|v| v.is_finite()), "{fit_mode:?}");
+        }
+    }
+
+    #[test]
+    fn an_empty_image_shows_the_box_whole() {
+        let bx = Rect::new(0., 0., 40., 40.);
+        assert_eq!(fit(bx, (0, 0), Fit::Cover), (bx, [0., 0., 1., 1.]));
+    }
+}

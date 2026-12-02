@@ -2,7 +2,8 @@
 //! the per-frame draw plan.
 
 use crate::color::Color;
-use crate::geom::{Point, Rect};
+use crate::geom::{Corners, Edges, Point, Rect};
+use crate::image::{ImageFill, ImageId, fit};
 use crate::layout::{ensure_lines, ensure_run};
 use crate::text::{GlyphKey, SUBPIXEL_VARIANTS};
 use crate::tree::{Gradient, LayerKind, NONE, Paint, Transform, Ui};
@@ -20,6 +21,10 @@ pub const KIND_ARC: u32 = 5;
 /// A linear gradient fill: `color` at the start, `border_color` at the end,
 /// `border` the angle in radians, clockwise from 12 o'clock.
 pub const KIND_GRADIENT: u32 = 6;
+/// An image: `rect` is where it is drawn, `data` the part of it shown as UV
+/// (u0, v0, u1, v1), `border` the corner radius, `color` white at the shown
+/// opacity. The shader multiplies the sample by `color`.
+pub const KIND_IMAGE: u32 = 7;
 
 /// One quad, glyph or shadow. The layout matches the Metal shader's.
 #[repr(C)]
@@ -28,7 +33,7 @@ pub struct Instance {
     /// x, y, width, height in layer coordinates, logical pixels.
     pub rect: [f32; 4],
     /// Quads, shadows and gradients: corner radii (tl, tr, br, bl). Glyphs:
-    /// the atlas rectangle in device pixels.
+    /// the atlas rectangle in device pixels. Images: the UV rectangle shown.
     pub data: [f32; 4],
     /// x0, y0, x1, y1 in layer coordinates: the instance is cut to it.
     /// [`NO_CLIP`] when no ancestor in the layer clips.
@@ -37,6 +42,7 @@ pub struct Instance {
     pub color: u32,
     pub border_color: u32,
     /// Quads: border width. Shadows: blur radius. Gradients: the angle.
+    /// Images: the corner radius.
     pub border: f32,
     pub kind: u32,
 }
@@ -45,13 +51,15 @@ pub const NO_CLIP: [f32; 4] = [-1e7, -1e7, 1e7, 1e7];
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Cmd {
-    Draw { start: u32, len: u32 },
+    /// `len` instances from `start`. `image` is set for a draw call of one image instance.
+    Draw { start: u32, len: u32, image: Option<ImageId> },
     Child { layer: u32, origin: Point, clip: Rect },
 }
 
 /// One draw call: `len` instances of `layer` from `start`, scaled by `zoom`,
 /// translated by `offset` and clipped to `clip`, all in window coordinates.
-/// `zoom` is 1 unless a transform above the layer scales it.
+/// `zoom` is 1 unless a transform above the layer scales it. `image` is the
+/// image bound for the call: an image is drawn by a call of its own.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct DrawItem {
     pub layer: u32,
@@ -60,6 +68,7 @@ pub struct DrawItem {
     pub offset: Point,
     pub zoom: f32,
     pub clip: Rect,
+    pub image: Option<ImageId>,
 }
 
 impl Ui {
@@ -245,7 +254,9 @@ impl Ui {
             return;
         }
         let start = out.len() as u32;
-        self.emit_own(n, origin, opacity, clip, out);
+        if let Some((at, image)) = self.emit_own(n, origin, opacity, clip, out) {
+            isolate_image(cmds, seg, at, image);
+        }
         let shown_opacity = self.shown_paint(n).opacity;
         let node = &mut self.nodes[n as usize];
         node.inst_start = start;
@@ -278,10 +289,11 @@ impl Ui {
     }
 
     /// The node's own shadow, gradient, quads and glyphs, moved by its
-    /// transform.
-    fn emit_own(&mut self, n: u32, origin: Point, opacity: f32, clip: [f32; 4], out: &mut Vec<Instance>) {
+    /// transform. Returns the index of its image instance and the image's
+    /// id, if it draws one.
+    fn emit_own(&mut self, n: u32, origin: Point, opacity: f32, clip: [f32; 4], out: &mut Vec<Instance>) -> Option<(usize, ImageId)> {
         let start = out.len();
-        self.emit_drawing(n, origin, opacity, clip, out);
+        let image = self.emit_drawing(n, origin, opacity, clip, out);
         let shown = self.shown_paint(n);
         if !shown.transform.is_identity() {
             let node = &self.nodes[n as usize];
@@ -291,9 +303,11 @@ impl Ui {
                 transform_instance(inst, centre, shown.transform);
             }
         }
+        image
     }
 
-    fn emit_drawing(&mut self, n: u32, origin: Point, opacity: f32, clip: [f32; 4], out: &mut Vec<Instance>) {
+    fn emit_drawing(&mut self, n: u32, origin: Point, opacity: f32, clip: [f32; 4], out: &mut Vec<Instance>) -> Option<(usize, ImageId)> {
+        let mut image_at = None;
         let s = self.scale;
         let snap = |v: f32| (v * s).round() / s;
         let shown = self.shown_paint(n);
@@ -336,6 +350,8 @@ impl Ui {
             // A gradient replaces the solid fill. Where only another state has
             // one, it is flat in the background colour.
             let gradient = either(|p| p.gradient.is_some());
+            // Hover and pressed paints keep the base image, so only the base is read.
+            let image = node.paint.image.and_then(|f| self.image(f.id).map(|im| (f, (im.width, im.height))));
             if gradient {
                 let g = paint.gradient.unwrap_or(Gradient { angle: 0., from: paint.bg, to: paint.bg });
                 out.push(Instance {
@@ -352,11 +368,17 @@ impl Ui {
             let uniform = b.top == b.right && b.top == b.bottom && b.top == b.left;
             let border_visible = either(|p| p.border_color.is_visible()) && (b.top > 0. || b.right > 0. || b.bottom > 0. || b.left > 0.);
             let c = paint.border_color.opacity(alpha);
-            if uniform && border_visible && !gradient {
+            if uniform && border_visible && !gradient && image.is_none() {
                 out.push(quad(rect, data, clip, paint.bg.opacity(alpha), c, b.top));
             } else {
                 if !gradient && either(|p| p.bg.is_visible()) {
                     out.push(quad(rect, data, clip, paint.bg.opacity(alpha), Color::TRANSPARENT, 0.));
+                }
+                if let Some((fill, size)) = image {
+                    let inside = inside_border(rect, b);
+                    let radius = (largest_corner(paint.radius) - widest(b)).max(0.);
+                    out.push(image_instance(fill, size, radius, inside, alpha, clip));
+                    image_at = Some((out.len() - 1, fill.id));
                 }
                 if border_visible && uniform {
                     out.push(quad(rect, data, clip, Color::TRANSPARENT, c, b.top));
@@ -385,6 +407,7 @@ impl Ui {
         if self.nodes[n as usize].text.is_some() && alpha > 0. {
             self.emit_text(n, origin, alpha, clip, out);
         }
+        image_at
     }
 
     fn emit_text(&mut self, n: u32, origin: Point, alpha: f32, clip: [f32; 4], out: &mut Vec<Instance>) {
@@ -445,9 +468,9 @@ impl Ui {
     fn plan_layer(&self, l: u32, offset: Point, zoom: f32, clip: Rect, plan: &mut Vec<DrawItem>) {
         for cmd in &self.layers[l as usize].cmds {
             match *cmd {
-                Cmd::Draw { start, len } => {
+                Cmd::Draw { start, len, image } => {
                     if len > 0 {
-                        plan.push(DrawItem { layer: l, start, len, offset, zoom, clip });
+                        plan.push(DrawItem { layer: l, start, len, offset, zoom, clip, image });
                     }
                 }
                 Cmd::Child { layer, origin, clip: child_clip } => {
@@ -517,8 +540,37 @@ fn transform_instance(inst: &mut Instance, c: Point, xf: Transform) {
     if matches!(inst.kind, KIND_QUAD | KIND_SHADOW | KIND_GRADIENT) {
         inst.data = inst.data.map(|r| r * s);
     }
-    if matches!(inst.kind, KIND_QUAD | KIND_SHADOW) {
+    if matches!(inst.kind, KIND_QUAD | KIND_SHADOW | KIND_IMAGE) {
         inst.border *= s;
+    }
+}
+
+/// The box inside the border of the given widths: the padding box.
+fn inside_border(rect: Rect, b: taffy::Rect<f32>) -> Rect {
+    rect.inset(Edges { top: b.top, right: b.right, bottom: b.bottom, left: b.left })
+}
+
+/// The widest of the border's sides.
+fn widest(b: taffy::Rect<f32>) -> f32 {
+    b.top.max(b.right).max(b.bottom).max(b.left)
+}
+
+fn largest_corner(r: Corners) -> f32 {
+    r.tl.max(r.tr).max(r.br).max(r.bl)
+}
+
+/// The instance of an image in the box `rect`: `fill`'s fit of an image of
+/// `size`, with corner radius `radius`, clamped to the drawn rectangle.
+fn image_instance(fill: ImageFill, size: (u32, u32), radius: f32, rect: Rect, alpha: f32, clip: [f32; 4]) -> Instance {
+    let (shown, uv) = fit(rect, size, fill.fit);
+    Instance {
+        rect: [shown.x, shown.y, shown.w, shown.h],
+        data: uv,
+        clip,
+        color: Color::WHITE.opacity(alpha).pack_premul(),
+        border_color: 0,
+        border: radius.min(shown.w.min(shown.h) * 0.5),
+        kind: KIND_IMAGE,
     }
 }
 
@@ -537,7 +589,15 @@ fn quad(r: Rect, radii: [f32; 4], clip: [f32; 4], bg: Color, border_color: Color
 fn flush(cmds: &mut Vec<Cmd>, seg: &mut u32, len: usize) {
     let len = len as u32;
     if len > *seg {
-        cmds.push(Cmd::Draw { start: *seg, len: len - *seg });
+        cmds.push(Cmd::Draw { start: *seg, len: len - *seg, image: None });
     }
     *seg = len;
+}
+
+/// Ends the open draw call before instance `at` and makes that instance a
+/// draw call of its own, bound to `image`.
+fn isolate_image(cmds: &mut Vec<Cmd>, seg: &mut u32, at: usize, image: ImageId) {
+    flush(cmds, seg, at);
+    cmds.push(Cmd::Draw { start: at as u32, len: 1, image: Some(image) });
+    *seg = at as u32 + 1;
 }

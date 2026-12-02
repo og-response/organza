@@ -3,6 +3,7 @@
 #![cfg(target_os = "macos")]
 
 mod coretext;
+mod decode;
 mod png;
 mod renderer;
 
@@ -28,6 +29,7 @@ use objc2_quartz_core::{CADisplayLink, CAFrameRateRange, CAMetalLayer};
 use weft::{Color, Cursor, El, Event, Point, Size, Ui, div};
 
 pub use coretext::CoreText;
+pub use decode::{decode_image, encode_png, load_image};
 pub use renderer::Renderer;
 
 /// The US keyboard's characters by virtual key code, `0` where a code is no
