@@ -1384,3 +1384,25 @@ fn an_ancestor_that_takes_escape_keeps_the_focus_of_an_input_inside_it() {
     assert!(plain.key(&key("escape")));
     assert_eq!(plain.focused(), None, "with no handler Escape blurs");
 }
+
+#[test]
+fn scroll_to_a_nan_or_infinite_offset_changes_nothing() {
+    let scroller = Slot::default();
+    let mut ui = ui_with(div().h(100.).overflow_y_scroll().slot(&scroller).child(div().h(300.)));
+    let container = scroller.get().unwrap();
+    ui.scroll_to(container, 20.);
+    ui.scroll_to(container, f32::NAN);
+    assert_eq!(ui.scroll_y(container), Some(20.));
+    ui.scroll_to(container, f32::INFINITY);
+    assert_eq!(ui.scroll_y(container), Some(20.));
+}
+
+#[test]
+fn a_wheel_with_a_nan_or_infinite_delta_changes_nothing() {
+    let scroller = Slot::default();
+    let mut ui = ui_with(div().h(100.).overflow_y_scroll().slot(&scroller).child(div().h(300.)));
+    let container = scroller.get().unwrap();
+    ui.dispatch(Event::Scroll { pos: point(5., 5.), delta: point(0., f32::NAN) });
+    ui.dispatch(Event::Scroll { pos: point(5., 5.), delta: point(0., f32::INFINITY) });
+    assert_eq!(ui.scroll_y(container), Some(0.));
+}

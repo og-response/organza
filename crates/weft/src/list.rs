@@ -10,8 +10,9 @@ use crate::{El, NodeId, Ui, div};
 
 pub struct VirtualList {
     container: NodeId,
-    top: NodeId,
-    bottom: NodeId,
+    /// The spacers; None when the container is gone.
+    top: Option<NodeId>,
+    bottom: Option<NodeId>,
     count: usize,
     first: usize,
     items: VecDeque<NodeId>,
@@ -28,8 +29,8 @@ impl VirtualList {
     /// `estimate` stands in for the height of an item never laid out.
     pub fn new(ui: &mut Ui, container: NodeId, count: usize, estimate: f32) -> Self {
         ui.clear_children(container);
-        let top = ui.append(container, div().h(0.)).expect("the container is live");
-        let bottom = ui.append(container, div().h(count as f32 * estimate)).expect("the container is live");
+        let top = ui.append(container, div().h(0.));
+        let bottom = ui.append(container, div().h(count as f32 * estimate));
         VirtualList {
             container,
             top,
@@ -168,7 +169,8 @@ impl VirtualList {
         let after = self.first + self.items.len();
         let rest: f32 = (after..self.count).map(|i| self.height(i)).sum();
         let top_h = self.top_h;
-        ui.set_style(self.top, |s| s.size.height = taffy::Dimension::length(top_h));
-        ui.set_style(self.bottom, |s| s.size.height = taffy::Dimension::length(rest));
+        let (Some(top), Some(bottom)) = (self.top, self.bottom) else { return };
+        ui.set_style(top, |s| s.size.height = taffy::Dimension::length(top_h));
+        ui.set_style(bottom, |s| s.size.height = taffy::Dimension::length(rest));
     }
 }

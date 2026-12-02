@@ -1808,3 +1808,48 @@ fn set_count_then_update_matches_a_fresh_list_at_the_same_offset() {
         }
     }
 }
+
+#[test]
+fn a_font_size_that_is_not_usable_draws_no_glyphs_and_no_non_finite_instance() {
+    for size in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, -4., 0., 1e10] {
+        let u = ui(div().size_full().child(div().child(text("hello world").text_size(size))));
+        for l in 0..u.layer_slots() as u32 {
+            for inst in u.layer_instances(l).0 {
+                assert!(inst.rect.iter().chain(&inst.data).all(|v| v.is_finite()), "size {size}: {inst:?}");
+                assert!(inst.kind != KIND_GLYPH && inst.kind != KIND_COLOR_GLYPH, "size {size} drew a glyph");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_virtual_list_on_a_removed_container_stays_empty() {
+    let mut u = Ui::new(Box::new(FakeText::default()), size(800., 600.), 1., div().size_full());
+    let slot = Slot::default();
+    let container = u.append(u.root(), div().h(100.).overflow_y_scroll().slot(&slot)).unwrap();
+    u.remove(container);
+    let mut list = crate::VirtualList::new(&mut u, container, 100, 20.);
+    assert!(!list.update(&mut u, &mut |_, _| div()));
+    assert_eq!(list.items().count(), 0);
+}
+
+#[test]
+fn a_root_that_scrolls_answers_the_wheel_and_scroll_to() {
+    let mut u = Ui::new(Box::new(FakeText::default()), size(800., 600.), 1., div().h(100.).overflow_y_scroll().child(div().h(300.)));
+    u.prepare();
+    let root = u.root();
+    assert_eq!(u.max_scroll(root), Some(200.));
+    u.dispatch(Event::Scroll { pos: point(5., 5.), delta: point(0., 30.) });
+    assert_eq!(u.scroll_y(root), Some(30.));
+    u.scroll_to(root, 50.);
+    assert_eq!(u.scroll_y(root), Some(50.));
+}
+
+#[test]
+fn a_root_with_a_layer_is_still_the_users_element_and_draws_its_children() {
+    let slot = Slot::default();
+    let mut u = Ui::new(Box::new(FakeText::default()), size(800., 600.), 1., div().layer().slot(&slot).child(div().w(10.).h(10.).bg(rgb(0x000000))));
+    u.prepare();
+    assert_eq!(u.root(), slot.get().unwrap());
+    assert!(!u.plan().is_empty(), "the child is drawn");
+}
