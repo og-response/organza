@@ -46,13 +46,17 @@ impl Color {
     }
 }
 
-pub fn rgb(hex: u32) -> Color {
+pub const fn rgb(hex: u32) -> Color {
     rgba((hex << 8) | 0xff)
 }
 
-pub fn rgba(hex: u32) -> Color {
-    let c = |shift: u32| ((hex >> shift) & 0xff) as f32 / 255.;
-    Color { r: c(24), g: c(16), b: c(8), a: c(0) }
+pub const fn rgba(hex: u32) -> Color {
+    Color {
+        r: ((hex >> 24) & 0xff) as f32 / 255.,
+        g: ((hex >> 16) & 0xff) as f32 / 255.,
+        b: ((hex >> 8) & 0xff) as f32 / 255.,
+        a: (hex & 0xff) as f32 / 255.,
+    }
 }
 
 /// HSL with hue, saturation and lightness in 0..=1, as GPUI's `hsla`.

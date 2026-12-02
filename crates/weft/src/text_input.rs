@@ -294,7 +294,7 @@ impl Ui {
                 Some(text) => self.change(host, EditCommand::Insert(text)),
                 None => false,
             },
-            EditCommand::Newline if !self.input_of(host).multiline => {
+            EditCommand::Enter if !self.input_of(host).multiline => {
                 self.fire(host, |i| &mut i.on_submit);
                 true
             }
@@ -661,7 +661,7 @@ fn apply(input: &mut Input, map: &CaretMap, command: EditCommand) {
     let edit = &mut input.edit;
     match command {
         EditCommand::Insert(text) => edit.insert(&one_line(&text, multiline)),
-        EditCommand::Newline => {
+        EditCommand::Enter => {
             if multiline {
                 edit.insert("\n");
             }

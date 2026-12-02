@@ -52,7 +52,7 @@ pub fn command_for_selector(selector: &str) -> Option<EditCommand> {
         "deleteToEndOfLine" => EditCommand::Delete(Motion::LineEnd),
         "deleteToBeginningOfParagraph" => EditCommand::Delete(Motion::ParagraphStart),
         "deleteToEndOfParagraph" => EditCommand::Delete(Motion::ParagraphEnd),
-        "insertNewline" | "insertNewlineIgnoringFieldEditor" => EditCommand::Newline,
+        "insertNewline" | "insertNewlineIgnoringFieldEditor" => EditCommand::Enter,
         "insertTab" => EditCommand::Insert("\t".into()),
         "selectAll" => EditCommand::SelectAll,
         _ => return None,
@@ -152,8 +152,8 @@ mod tests {
         assert_eq!(command_for_selector("deleteForward:"), Some(EditCommand::Delete(Motion::Right)));
         assert_eq!(command_for_selector("deleteWordBackward:"), Some(EditCommand::Delete(Motion::WordLeft)));
         assert_eq!(command_for_selector("deleteToEndOfLine:"), Some(EditCommand::Delete(Motion::LineEnd)));
-        assert_eq!(command_for_selector("insertNewline:"), Some(EditCommand::Newline));
-        assert_eq!(command_for_selector("insertNewlineIgnoringFieldEditor:"), Some(EditCommand::Newline));
+        assert_eq!(command_for_selector("insertNewline:"), Some(EditCommand::Enter));
+        assert_eq!(command_for_selector("insertNewlineIgnoringFieldEditor:"), Some(EditCommand::Enter));
         assert_eq!(command_for_selector("selectAll:"), Some(EditCommand::SelectAll));
     }
 
