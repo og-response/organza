@@ -29,13 +29,28 @@ acceptance check and a look at the running app. Speed claims are measured.
   clipboard; typing encodes only the input's own layer
 - Text inputs on macOS: keyboard, accents, IME and the system clipboard
   through `NSTextInputClient`; multi-line inputs scroll to the caret
+- Colour emoji from a lazily made atlas; letters and emoji have the system's
+  shapes at every scale; one visible character is one caret step, one
+  Backspace, and never split by a line break
 
-## Next
+## Next: 0.1
 
-1. Colour emoji.
-2. Gradient text and text shadow.
-3. Backdrop blur (frosted glass).
-4. Damage-rect drawing: the GPU redraws only the pixels that changed.
-5. Layer opacity as a draw parameter, like transforms: fading a large
+1. Glyph atlases that start small, grow, and recover when they are full.
+   Today a full atlas leaves new glyphs blank for good. Less memory for
+   layers that do not change.
+2. Menu bar, Quit, updates from other threads.
+3. Keyboard focus, key handlers and drag.
+4. Ready-made widgets: button, checkbox, switch, slider, select, dialog,
+   tooltip, scrollbar.
+5. README, licence, a guide and a to-do example; what the new-user trial and
+   the code review found.
+
+## After 0.1
+
+1. Gradient text and text shadow.
+2. Backdrop blur (frosted glass).
+3. Damage-rect drawing: the GPU redraws only the pixels that changed.
+4. Layer opacity as a draw parameter, like transforms: fading a large
    subtree costs one number, not a re-encode.
-6. Gallery v2 with every feature; a feature and speed comparison with GPUI.
+5. Gallery v2 with every feature; a feature and speed comparison with GPUI.
+6. Windows and Linux. VoiceOver.

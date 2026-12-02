@@ -1,6 +1,8 @@
+use std::rc::Rc;
 use std::time::Duration;
 
-use crate::text::FakeText;
+use crate::scene::{KIND_COLOR_GLYPH, KIND_GLYPH};
+use crate::text::{FakeText, GlyphKey};
 use crate::*;
 
 fn ui(root: El) -> Ui {
@@ -224,7 +226,7 @@ fn random_el(rng: &mut Rng, depth: u32) -> El {
         el = el.child(random_el(rng, depth - 1));
     }
     if rng.below(3) == 0 {
-        let words = ["alpha", "be", "gamma delta", "7.25", "x"];
+        let words = ["alpha", "be", "gamma delta", "7.25", "x", "\u{1F600}ok"];
         el = el.child(text(words[rng.below(words.len())]));
     }
     el
@@ -259,7 +261,7 @@ fn incremental_frames_match_a_full_rebuild() {
                 0 => ui.set_bg(n, rgb(rng.next() as u32 & 0xffffff)),
                 1 => ui.set_opacity(n, (rng.below(10) as f32) / 10.),
                 2 => ui.set_style(n, |s| s.size.width = taffy::Dimension::length(rng.below(300) as f32)),
-                3 => ui.set_text(n, ["a", "bb", "cc", "gamma delta", "7.50"][rng.below(5)]),
+                3 => ui.set_text(n, ["a", "bb", "cc", "gamma delta", "7.50", "\u{1F642}"][rng.below(6)]),
                 4 => {
                     let el = if rng.below(3) == 0 {
                         let fit = [Fit::Fill, Fit::Contain, Fit::Cover][rng.below(3)];
@@ -802,6 +804,91 @@ fn a_transform_scales_glyphs_about_the_text_box_centre() {
     }
 }
 
+fn text_glyphs(ui: &Ui) -> Vec<Instance> {
+    ui.layer_instances(0).0.to_vec()
+}
+
+#[test]
+fn an_emoji_is_a_colour_glyph_and_the_other_glyphs_stay_plain() {
+    let ui = ui(div().size_full().child(text("a\u{1F600}b")));
+    let kinds: Vec<u32> = text_glyphs(&ui).iter().map(|g| g.kind).collect();
+    assert_eq!(kinds, vec![KIND_GLYPH, KIND_COLOR_GLYPH, KIND_GLYPH]);
+}
+
+#[test]
+fn a_colour_glyph_ignores_the_text_colour_and_takes_its_alpha() {
+    let ui = ui(div().size_full().child(text("\u{1F600}").text_color(rgb(0xff0000).opacity(0.5)).opacity(0.5)));
+    let glyphs = text_glyphs(&ui);
+    assert_eq!(glyphs.len(), 1);
+    assert_eq!(glyphs[0].color, Color::WHITE.opacity(0.25).pack_premul());
+}
+
+#[test]
+fn a_colour_glyph_keeps_its_atlas_rectangle_and_kind_under_a_transform() {
+    let plain = ui(div().size_full().child(text("\u{1F600}")));
+    let scaled = ui(div().size_full().child(text("\u{1F600}").scale(2.)));
+    let (g, s) = (text_glyphs(&plain), text_glyphs(&scaled));
+    assert_eq!(s.len(), 1);
+    assert_eq!(s[0].kind, KIND_COLOR_GLYPH);
+    assert_eq!(s[0].data, g[0].data);
+    assert_eq!(s[0].rect[2], g[0].rect[2] * 2.);
+}
+
+/// A fake backend that records every glyph key it is asked for.
+struct Recording {
+    inner: FakeText,
+    keys: Rc<std::cell::RefCell<Vec<GlyphKey>>>,
+}
+
+impl crate::text::TextBackend for Recording {
+    fn font(&mut self, spec: &crate::text::FontSpec) -> crate::text::FontId {
+        self.inner.font(spec)
+    }
+    fn shape(&mut self, font: crate::text::FontId, size: f32, text: &str) -> crate::text::ShapedRun {
+        self.inner.shape(font, size, text)
+    }
+    fn glyph(&mut self, key: GlyphKey) -> Option<crate::text::AtlasGlyph> {
+        self.keys.borrow_mut().push(key);
+        self.inner.glyph(key)
+    }
+    fn mask(&mut self, width: usize, height: usize, coverage: &[u8]) -> Option<[u16; 4]> {
+        self.inner.mask(width, height, coverage)
+    }
+}
+
+#[test]
+fn a_glyph_key_holds_the_logical_size_and_the_scale() {
+    let keys = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let backend = Recording { inner: FakeText::default(), keys: keys.clone() };
+    let mut ui = Ui::new(Box::new(backend), size(800., 600.), 2., div().size_full().child(text("a").text_size(16.)));
+    ui.prepare();
+    let keys = keys.borrow();
+    let key = keys.first().expect("one glyph");
+    assert_eq!(f32::from_bits(key.size_bits), 16.);
+    assert_eq!(f32::from_bits(key.scale_bits), 2.);
+}
+
+#[test]
+fn a_coloured_glyph_sits_on_the_device_pixel_nearest_its_origin() {
+    // FakeText advances by half the size: the emoji starts at 7.7, which
+    // rounds to 8, where a plain glyph would floor to 7.
+    let ui = ui(div().size_full().child(text("a\u{1F600}").text_size(15.4)));
+    let glyphs = text_glyphs(&ui);
+    assert_eq!(glyphs[1].kind, KIND_COLOR_GLYPH);
+    assert_eq!(glyphs[1].rect[0], 8.);
+}
+
+#[test]
+fn a_glyph_moved_by_a_fractional_translate_lands_on_a_device_pixel() {
+    let root = div().size_full().child(text("a").translate(0.25, 0.));
+    let mut ui = Ui::new(Box::new(FakeText::default()), size(800., 600.), 2., root);
+    ui.prepare();
+    let glyphs: Vec<Instance> = instances(&ui).into_iter().flat_map(|(_, v)| v).filter(|i| i.kind == KIND_GLYPH).collect();
+    assert_eq!(glyphs.len(), 1);
+    let device_x = glyphs[0].rect[0] * 2.;
+    assert!((device_x - device_x.round()).abs() < 1e-4, "x is {device_x} device pixels");
+}
+
 #[test]
 fn a_scaled_node_moves_its_subtree_in_its_own_layer_and_the_plan_places_it() {
     let a = Slot::default();
@@ -1259,5 +1346,21 @@ fn a_patched_node_at_a_fractional_depth_encodes_like_a_full_rebuild() {
         }
         ui.prepare();
         assert_eq!(patched, instances(&ui), "padding set {k}");
+    }
+}
+
+#[test]
+fn a_half_pixel_translate_keeps_the_gaps_between_glyphs_at_scale_three() {
+    let line = "abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefgh";
+    let gaps = |el: El| {
+        let mut ui = Ui::new(Box::new(FakeText::default()), size(800., 600.), 3., div().size_full().child(el));
+        ui.prepare();
+        let xs: Vec<f32> = instances(&ui).into_iter().flat_map(|(_, v)| v).filter(|i| i.kind == KIND_GLYPH).map(|i| i.rect[0] * 3.).collect();
+        xs.windows(2).map(|w| w[1] - w[0]).collect::<Vec<f32>>()
+    };
+    let (plain, moved) = (gaps(text(line).text_size(13.)), gaps(text(line).text_size(13.).translate(0.5, 0.)));
+    assert_eq!(plain.len(), 59);
+    for (i, (a, b)) in plain.iter().zip(&moved).enumerate() {
+        assert!((a - b).abs() < 1e-3, "gap {i}: {a} against {b}");
     }
 }

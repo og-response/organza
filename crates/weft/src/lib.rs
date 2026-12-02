@@ -31,7 +31,7 @@ pub use input::{Cursor, Event};
 pub use path::{Path, Segment};
 pub use raster::FillRule;
 pub use list::VirtualList;
-pub use scene::{DrawItem, Instance, KIND_ARC, KIND_GLYPH, KIND_GRADIENT, KIND_IMAGE, KIND_POLY4, KIND_QUAD, KIND_SEGMENT, KIND_SHADOW, NO_CLIP};
+pub use scene::{DrawItem, Instance, KIND_ARC, KIND_COLOR_GLYPH, KIND_GLYPH, KIND_GRADIENT, KIND_IMAGE, KIND_POLY4, KIND_QUAD, KIND_SEGMENT, KIND_SHADOW, NO_CLIP};
 pub use tree::{FrameStats, Gradient, LayerKind, NodeId, Paint, Shadow, Transform, Ui};
 
 pub use taffy;

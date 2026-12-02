@@ -2,6 +2,8 @@
 //! CADisplayLink that stops when nothing changes.
 #![cfg(target_os = "macos")]
 
+mod atlas;
+mod bitmap;
 mod clipboard;
 mod coretext;
 mod decode;
@@ -630,7 +632,7 @@ pub fn run(options: WindowOptions, build: impl FnOnce(&mut Ui) -> Box<dyn App>) 
     view.setLayer(Some(&layer));
     view.setWantsLayer(true);
 
-    let text = CoreText::new(renderer.atlas.clone());
+    let text = CoreText::new(&renderer);
     let root: El = div().size_full();
     let mut ui = Ui::new(Box::new(text), Size { w: options.width as f32, h: options.height as f32 }, scale as f32, root);
     ui.set_clipboard(Box::new(SystemClipboard::general()));
@@ -675,7 +677,7 @@ pub fn snapshot(
     let mut renderer = Renderer::new();
     let c = options.clear;
     renderer.clear = [c.r as f64, c.g as f64, c.b as f64, c.a as f64];
-    let text = CoreText::new(renderer.atlas.clone());
+    let text = CoreText::new(&renderer);
     let root: El = div().size_full();
     let mut ui = Ui::new(Box::new(text), Size { w: options.width as f32, h: options.height as f32 }, scale as f32, root);
     let mut application = build(&mut ui);

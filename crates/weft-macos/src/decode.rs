@@ -7,16 +7,12 @@ use std::path::Path;
 use objc2::AnyThread;
 use objc2_app_kit::NSBitmapImageRep;
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
-use objc2_core_graphics::{CGBitmapContextCreate, CGColorSpace, CGContext, CGImage};
+use objc2_core_graphics::{CGContext, CGImage};
 use objc2_foundation::NSData;
 use weft::Image;
 
+use crate::bitmap::{Format, with_context};
 use crate::png;
-
-/// Premultiplied alpha stored last, with 32-bit big-endian byte order: in
-/// memory each pixel is R, G, B, A.
-const ALPHA_LAST_PREMULTIPLIED: u32 = 1;
-const BYTE_ORDER_32_BIG: u32 = 4 << 12;
 
 /// Decodes PNG, JPEG, GIF, TIFF or HEIC bytes. `None` when the system cannot
 /// decode them.
@@ -43,24 +39,8 @@ pub fn encode_png(image: &Image) -> io::Result<Vec<u8>> {
 /// Draws `source` into a new buffer of premultiplied RGBA8 pixels.
 fn premultiplied_rgba(source: &CGImage, width: usize, height: usize) -> Option<Vec<u8>> {
     let mut pixels = vec![0u8; width * height * 4];
-    let space = CGColorSpace::new_device_rgb()?;
-    {
-        // SAFETY: `pixels` holds `width * height * 4` bytes and outlives the
-        // context, which is dropped at the end of this block.
-        let context = unsafe {
-            CGBitmapContextCreate(
-                pixels.as_mut_ptr().cast(),
-                width,
-                height,
-                8,
-                width * 4,
-                Some(&space),
-                ALPHA_LAST_PREMULTIPLIED | BYTE_ORDER_32_BIG,
-            )?
-        };
-        let rect = CGRect { origin: CGPoint { x: 0., y: 0. }, size: CGSize { width: width as f64, height: height as f64 } };
-        CGContext::draw_image(Some(&context), rect, Some(source));
-    }
+    let rect = CGRect { origin: CGPoint { x: 0., y: 0. }, size: CGSize { width: width as f64, height: height as f64 } };
+    with_context(&mut pixels, width, height, Format::Rgba, |cx| CGContext::draw_image(Some(cx), rect, Some(source)))?;
     Some(pixels)
 }
 
