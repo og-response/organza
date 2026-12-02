@@ -17,6 +17,7 @@ use crate::tree::{Gradient, LayerKind, NodeId, Paint, Shadow, Ui};
 pub type Handler = Box<dyn FnMut(&mut Ui, NodeId)>;
 pub(crate) type KeyHandler = Box<dyn FnMut(&mut Ui, NodeId, &Key) -> bool>;
 pub(crate) type DragHandler = Box<dyn FnMut(&mut Ui, NodeId, DragEvent)>;
+pub(crate) type HoverHandler = Box<dyn FnMut(&mut Ui, NodeId, bool)>;
 
 /// Receives a node's id when its element is mounted.
 #[derive(Clone, Default, Debug)]
@@ -119,6 +120,7 @@ pub struct El {
     pub(crate) on_scroll: Option<Handler>,
     pub(crate) on_key: Option<KeyHandler>,
     pub(crate) on_drag: Option<DragHandler>,
+    pub(crate) on_hover: Option<HoverHandler>,
     pub(crate) cursor: Option<Cursor>,
     pub(crate) focusable: bool,
     pub(crate) focus: Option<Refine>,
@@ -143,6 +145,7 @@ pub fn div() -> El {
         on_scroll: None,
         on_key: None,
         on_drag: None,
+        on_hover: None,
         cursor: None,
         focusable: false,
         focus: None,
@@ -665,6 +668,11 @@ impl El {
     /// descendant without a drag handler. See [`DragEvent`].
     pub fn on_drag(mut self, f: impl FnMut(&mut Ui, NodeId, DragEvent) + 'static) -> Self {
         self.on_drag = Some(Box::new(f));
+        self
+    }
+    /// Calls `f` with true when the pointer enters the node, and with false when it leaves.
+    pub fn on_hover(mut self, f: impl FnMut(&mut Ui, NodeId, bool) + 'static) -> Self {
+        self.on_hover = Some(Box::new(f));
         self
     }
 

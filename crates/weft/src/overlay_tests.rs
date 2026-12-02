@@ -1,0 +1,449 @@
+//! Overlays, modal focus and the hover handler, on the headless `FakeText` backend.
+
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+
+use crate::text::FakeText;
+use crate::*;
+
+fn ui_of(root: El) -> Ui {
+    let mut ui = Ui::new(Box::new(FakeText::default()), size(800., 600.), 1., root);
+    ui.prepare();
+    ui
+}
+
+fn dismiss(f: impl FnMut(&mut Ui, NodeId) + 'static) -> Option<Handler> {
+    Some(Box::new(f))
+}
+
+fn modal() -> Overlay {
+    Overlay { modal: true, on_dismiss: None }
+}
+
+fn press_at(ui: &mut Ui, pos: Point) {
+    ui.dispatch(Event::MouseDown { pos });
+    ui.prepare();
+}
+
+fn click_at(ui: &mut Ui, pos: Point) {
+    press_at(ui, pos);
+    ui.dispatch(Event::MouseUp { pos });
+    ui.prepare();
+}
+
+fn move_to(ui: &mut Ui, pos: Point) {
+    ui.dispatch(Event::MouseMove { pos });
+    ui.prepare();
+}
+
+fn key(ui: &mut Ui, name: &str) -> bool {
+    ui.key(&Key { name: name.into(), ..Default::default() })
+}
+
+// Placement.
+
+#[test]
+fn an_overlay_is_placed_against_the_window_whatever_the_page_root_does() {
+    let page = Slot::default();
+    let mut ui = ui_of(div().size_full().p(30.).gap(10.).flex_col().child(div().w(200.).h(200.).slot(&page)));
+    let o = ui.open_overlay(div().absolute().left(10.).top(20.).w(50.).h(30.), Overlay::default());
+    ui.prepare();
+    assert_eq!(ui.bounds(o), Some(Rect::new(10., 20., 50., 30.)));
+    assert_eq!(ui.hit_test(point(35., 35.)), Some(o), "the overlay is hit before the page child under it");
+    let late = ui.append(ui.root(), div().size_full().bg(rgb(0x0000ff))).unwrap();
+    ui.prepare();
+    assert_eq!(ui.hit_test(point(35., 35.)), Some(o), "a page node added later does not cover it");
+    assert!(ui.is_live(late));
+}
+
+#[test]
+fn right_and_bottom_count_from_the_window_edges_and_size_full_covers_it_after_a_resize() {
+    let mut ui = ui_of(div().size_full());
+    let corner = ui.open_overlay(div().absolute().right(10.).bottom(20.).w(50.).h(30.), Overlay::default());
+    let full = ui.open_overlay(div().size_full(), Overlay::default());
+    ui.prepare();
+    assert_eq!(ui.bounds(corner), Some(Rect::new(740., 550., 50., 30.)));
+    assert_eq!(ui.bounds(full), Some(Rect::new(0., 0., 800., 600.)));
+    ui.set_viewport(size(400., 300.), 1.);
+    ui.prepare();
+    assert_eq!(ui.bounds(full), Some(Rect::new(0., 0., 400., 300.)));
+    assert_eq!(ui.bounds(corner), Some(Rect::new(340., 250., 50., 30.)));
+}
+
+#[test]
+fn later_overlays_stack_above_earlier_ones() {
+    let mut ui = ui_of(div().size_full());
+    let under = ui.open_overlay(div().absolute().left(0.).top(0.).w(50.).h(50.), Overlay::default());
+    let over = ui.open_overlay(div().absolute().left(0.).top(0.).w(50.).h(50.), Overlay::default());
+    ui.prepare();
+    assert_eq!(ui.hit_test(point(10., 10.)), Some(over));
+    ui.close_overlay(over);
+    assert_eq!(ui.hit_test(point(10., 10.)), Some(under));
+}
+
+// Lists and closing.
+
+#[test]
+fn overlays_list_bottom_first_and_close_or_remove_takes_one_away() {
+    let mut ui = ui_of(div().size_full().child(div().w(100.).h(100.)));
+    let a = ui.open_overlay(div().size_full(), Overlay::default());
+    let b = ui.open_overlay(div().size_full(), Overlay::default());
+    assert_eq!(ui.overlays(), vec![a, b]);
+    ui.close_overlay(b);
+    assert_eq!(ui.overlays(), vec![a]);
+    assert!(!ui.is_live(b));
+    ui.remove(a);
+    assert!(ui.overlays().is_empty());
+    assert!(!ui.is_live(a));
+}
+
+#[test]
+fn page_edits_never_list_or_touch_overlays() {
+    let mut ui = ui_of(div().size_full().child(div().w(100.).h(100.)));
+    let a = ui.open_overlay(div().size_full(), Overlay::default());
+    ui.prepare();
+    assert!(!ui.children(ui.root()).contains(&a));
+    ui.insert(ui.root(), 0, div().w(10.).h(10.));
+    ui.append(ui.root(), div().w(10.).h(10.));
+    ui.clear_children(ui.root());
+    ui.prepare();
+    assert_eq!(ui.overlays(), vec![a]);
+    assert!(ui.is_live(a));
+    assert_eq!(ui.hit_test(point(5., 5.)), Some(a));
+}
+
+#[test]
+fn an_overlay_default_is_not_modal_and_has_no_dismiss_handler() {
+    let o = Overlay::default();
+    assert!(!o.modal);
+    assert!(o.on_dismiss.is_none());
+}
+
+// Dismiss and Escape.
+
+#[test]
+fn a_press_outside_a_dismissable_overlay_only_calls_its_handler() {
+    let clicks = Rc::new(Cell::new(0));
+    let c = clicks.clone();
+    let button = Slot::default();
+    let mut ui = ui_of(div().size_full().child(div().absolute().left(100.).top(100.).w(100.).h(100.).focusable().slot(&button).on_click(move |_, _| c.set(c.get() + 1))));
+    let btn = button.get().unwrap();
+    ui.focus(btn);
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let s = seen.clone();
+    let o = ui.open_overlay(div().absolute().left(0.).top(0.).w(50.).h(50.), Overlay { modal: false, on_dismiss: dismiss(move |_, id| s.borrow_mut().push(id)) });
+    ui.prepare();
+    click_at(&mut ui, point(150., 150.));
+    assert_eq!(*seen.borrow(), vec![o]);
+    assert_eq!(clicks.get(), 0, "the press does not click the page");
+    assert_eq!(ui.focused(), Some(btn), "the press does not blur or focus the page");
+}
+
+#[test]
+fn a_dismiss_handler_may_close_its_overlay() {
+    let mut ui = ui_of(div().size_full());
+    let o = ui.open_overlay(div().absolute().left(0.).top(0.).w(50.).h(50.), Overlay { modal: false, on_dismiss: dismiss(|ui, id| ui.close_overlay(id)) });
+    ui.prepare();
+    click_at(&mut ui, point(150., 150.));
+    assert!(ui.overlays().is_empty());
+    assert!(!ui.is_live(o));
+}
+
+#[test]
+fn a_press_outside_a_modal_overlay_without_a_handler_does_nothing() {
+    let clicks = Rc::new(Cell::new(0));
+    let c = clicks.clone();
+    let button = Slot::default();
+    let mut ui = ui_of(div().size_full().child(div().absolute().left(100.).top(100.).w(100.).h(100.).focusable().slot(&button).on_click(move |_, _| c.set(c.get() + 1))));
+    let inside = Slot::default();
+    ui.open_overlay(div().absolute().left(0.).top(0.).w(50.).h(50.).child(div().w(20.).h(20.).focusable().slot(&inside)), modal());
+    ui.prepare();
+    ui.focus(inside.get().unwrap());
+    click_at(&mut ui, point(150., 150.));
+    assert_eq!(clicks.get(), 0);
+    assert_eq!(ui.focused(), inside.get(), "the press does not blur what the modal holds");
+}
+
+#[test]
+fn a_press_outside_a_tooltip_goes_to_what_is_under_it() {
+    let clicks = Rc::new(Cell::new(0));
+    let c = clicks.clone();
+    let mut ui = ui_of(div().size_full().child(div().absolute().left(100.).top(100.).w(100.).h(100.).on_click(move |_, _| c.set(c.get() + 1))));
+    ui.open_overlay(div().absolute().left(0.).top(0.).w(50.).h(50.), Overlay::default());
+    ui.prepare();
+    click_at(&mut ui, point(150., 150.));
+    assert_eq!(clicks.get(), 1);
+}
+
+#[test]
+fn escape_calls_the_topmost_dismissable_overlay_and_does_not_blur() {
+    let button = Slot::default();
+    let mut ui = ui_of(div().size_full().child(div().w(50.).h(50.).focusable().slot(&button)));
+    let btn = button.get().unwrap();
+    ui.focus(btn);
+    let hits = Rc::new(Cell::new(0));
+    let h = hits.clone();
+    ui.open_overlay(div().absolute().left(0.).top(0.).w(50.).h(50.), Overlay { modal: false, on_dismiss: dismiss(move |_, _| h.set(h.get() + 1)) });
+    ui.open_overlay(div().absolute().left(0.).top(0.).w(50.).h(50.), Overlay::default());
+    assert!(key(&mut ui, "escape"));
+    assert_eq!(hits.get(), 1, "the topmost overlay with a handler gets the key");
+    assert_eq!(ui.focused(), Some(btn), "the focus stays");
+}
+
+#[test]
+fn escape_blurs_when_no_overlay_can_be_dismissed() {
+    let button = Slot::default();
+    let mut ui = ui_of(div().size_full().child(div().w(50.).h(50.).focusable().slot(&button)));
+    ui.focus(button.get().unwrap());
+    assert!(key(&mut ui, "escape"));
+    assert_eq!(ui.focused(), None);
+}
+
+// Modal focus.
+
+#[test]
+fn tab_stays_inside_a_modal_overlay_and_focus_outside_it_does_nothing() {
+    let (p1, p2, q1, q2) = (Slot::default(), Slot::default(), Slot::default(), Slot::default());
+    let mut ui = ui_of(
+        div()
+            .size_full()
+            .flex_col()
+            .child(div().w(50.).h(20.).focusable().slot(&p1))
+            .child(div().w(50.).h(20.).focusable().slot(&p2)),
+    );
+    ui.focus(p1.get().unwrap());
+    ui.open_overlay(
+        div().size_full().flex_col().child(div().w(50.).h(20.).focusable().slot(&q1)).child(div().w(50.).h(20.).focusable().slot(&q2)),
+        modal(),
+    );
+    ui.prepare();
+    assert_eq!(ui.focused(), None, "the focus that was outside is removed");
+    ui.focus_next();
+    assert_eq!(ui.focused(), q1.get());
+    ui.focus_next();
+    assert_eq!(ui.focused(), q2.get());
+    ui.focus_next();
+    assert_eq!(ui.focused(), q1.get(), "Tab wraps inside the modal");
+    ui.focus_previous();
+    assert_eq!(ui.focused(), q2.get(), "Shift-Tab also stays inside");
+    ui.focus(p2.get().unwrap());
+    assert_eq!(ui.focused(), q2.get(), "a node outside the modal cannot take the focus");
+}
+
+#[test]
+fn closing_a_modal_gives_the_focus_back_if_the_node_is_still_live() {
+    let (p1, q1) = (Slot::default(), Slot::default());
+    let mut ui = ui_of(div().size_full().child(div().w(50.).h(20.).focusable().slot(&p1)));
+    ui.focus(p1.get().unwrap());
+    let m = ui.open_overlay(div().size_full().child(div().w(50.).h(20.).focusable().slot(&q1)), modal());
+    ui.close_overlay(m);
+    assert_eq!(ui.focused(), p1.get());
+
+    let m = ui.open_overlay(div().size_full(), modal());
+    ui.remove(p1.get().unwrap());
+    ui.close_overlay(m);
+    assert_eq!(ui.focused(), None, "a removed node is not given the focus back");
+}
+
+#[test]
+fn modal_overlays_nest_and_each_gives_back_its_focus() {
+    let (p1, q1, r1) = (Slot::default(), Slot::default(), Slot::default());
+    let mut ui = ui_of(div().size_full().child(div().w(50.).h(20.).focusable().slot(&p1)));
+    ui.focus(p1.get().unwrap());
+    let m1 = ui.open_overlay(div().size_full().child(div().w(50.).h(20.).focusable().slot(&q1)), modal());
+    ui.focus(q1.get().unwrap());
+    assert_eq!(ui.focused(), q1.get());
+    let m2 = ui.open_overlay(div().size_full().child(div().w(50.).h(20.).focusable().slot(&r1)), modal());
+    assert_eq!(ui.focused(), None);
+    ui.focus(q1.get().unwrap());
+    assert_eq!(ui.focused(), None, "the lower modal is outside the top one");
+    ui.focus(r1.get().unwrap());
+    assert_eq!(ui.focused(), r1.get());
+    ui.close_overlay(m2);
+    assert_eq!(ui.focused(), q1.get());
+    ui.close_overlay(m1);
+    assert_eq!(ui.focused(), p1.get());
+}
+
+/// Page node P focused, modal A opened over it with q_a focused, modal B opened over A with q_b focused.
+fn two_modals() -> (Ui, NodeId, NodeId, NodeId, NodeId, NodeId) {
+    let (p, qa, qb) = (Slot::default(), Slot::default(), Slot::default());
+    let mut ui = ui_of(div().size_full().child(div().w(50.).h(20.).focusable().slot(&p)));
+    let page = p.get().unwrap();
+    ui.focus(page);
+    let a = ui.open_overlay(div().size_full().child(div().w(50.).h(20.).focusable().slot(&qa)), modal());
+    ui.focus(qa.get().unwrap());
+    let b = ui.open_overlay(div().size_full().child(div().w(50.).h(20.).focusable().slot(&qb)), modal());
+    ui.focus(qb.get().unwrap());
+    (ui, page, a, b, qa.get().unwrap(), qb.get().unwrap())
+}
+
+#[test]
+fn closing_a_lower_modal_keeps_the_focus_in_the_modal_above() {
+    let (mut ui, _page, a, _b, _qa, qb) = two_modals();
+    ui.close_overlay(a);
+    assert_eq!(ui.focused(), Some(qb), "the focus stays in the modal above");
+}
+
+#[test]
+fn the_modal_above_gives_the_focus_back_to_the_page_when_it_closes() {
+    let (mut ui, page, a, b, _qa, _qb) = two_modals();
+    ui.close_overlay(a);
+    ui.close_overlay(b);
+    assert_eq!(ui.focused(), Some(page), "the node the lower modal remembered is handed up");
+}
+
+#[test]
+fn removing_a_lower_modal_behaves_like_closing_it() {
+    let (mut ui, _page, a, _b, _qa, qb) = two_modals();
+    ui.remove(a);
+    assert_eq!(ui.focused(), Some(qb));
+}
+
+#[test]
+fn closing_a_non_modal_overlay_does_not_change_what_a_modal_remembers() {
+    let mut ui = ui_of(div().size_full().child(div().w(50.).h(20.).focusable().slot(&Slot::default())));
+    let page = ui.children(ui.root())[0];
+    ui.focus(page);
+    let m = ui.open_overlay(div().size_full(), modal());
+    let n = ui.open_overlay(div().absolute().left(0.).top(0.).w(10.).h(10.), Overlay::default());
+    ui.close_overlay(n);
+    ui.close_overlay(m);
+    assert_eq!(ui.focused(), Some(page));
+}
+
+#[test]
+fn a_non_modal_overlay_leaves_the_focus_alone() {
+    let (p1, p2) = (Slot::default(), Slot::default());
+    let mut ui = ui_of(
+        div()
+            .size_full()
+            .flex_col()
+            .child(div().w(50.).h(20.).focusable().slot(&p1))
+            .child(div().w(50.).h(20.).focusable().slot(&p2)),
+    );
+    ui.focus(p1.get().unwrap());
+    ui.open_overlay(div().absolute().left(300.).top(300.).w(10.).h(10.), Overlay::default());
+    ui.prepare();
+    assert_eq!(ui.focused(), p1.get());
+    ui.focus_next();
+    assert_eq!(ui.focused(), p2.get());
+}
+
+// Pointer and wheel.
+
+#[test]
+fn a_modal_overlay_takes_the_pointer_and_the_wheel() {
+    let clicks = Rc::new(Cell::new(0));
+    let c = clicks.clone();
+    let button = Slot::default();
+    let scroll = Slot::default();
+    let mut ui = ui_of(
+        div()
+            .size_full()
+            .flex_col()
+            .child(div().absolute().left(100.).top(100.).w(100.).h(100.).slot(&button).on_click(move |_, _| c.set(c.get() + 1)))
+            .child(div().h(300.))
+            .child(div().h(100.).overflow_y_scroll().slot(&scroll).child(div().h(400.))),
+    );
+    let s = scroll.get().unwrap();
+    ui.dispatch(Event::Scroll { pos: point(50., 350.), delta: point(0., 30.) });
+    assert_eq!(ui.scroll_y(s), Some(30.), "without an overlay the wheel scrolls");
+    ui.open_overlay(div().absolute().left(0.).top(0.).w(50.).h(50.), modal());
+    ui.prepare();
+    assert_eq!(ui.hit_test(point(150., 150.)), None, "nothing under a modal is hit");
+    click_at(&mut ui, point(150., 150.));
+    assert_eq!(clicks.get(), 0);
+    ui.dispatch(Event::Scroll { pos: point(50., 350.), delta: point(0., 30.) });
+    assert_eq!(ui.scroll_y(s), Some(30.), "the wheel does not scroll under a modal");
+}
+
+// Hover handler.
+
+type Log = Rc<RefCell<Vec<(&'static str, bool)>>>;
+
+fn hover_logger(log: &Log, name: &'static str) -> impl FnMut(&mut Ui, NodeId, bool) + 'static {
+    let log = log.clone();
+    move |_, _, on| log.borrow_mut().push((name, on))
+}
+
+#[test]
+fn on_hover_reports_each_enter_and_leave_once_and_in_order() {
+    let log: Log = Default::default();
+    let a = Slot::default();
+    let mut ui = ui_of(
+        div()
+            .size_full()
+            .flex_col()
+            .child(div().w(100.).h(50.).slot(&a).on_hover(hover_logger(&log, "a")))
+            .child(div().w(100.).h(50.).on_hover(hover_logger(&log, "b"))),
+    );
+    move_to(&mut ui, point(10., 10.));
+    move_to(&mut ui, point(10., 20.));
+    move_to(&mut ui, point(10., 80.));
+    ui.dispatch(Event::MouseExit);
+    assert_eq!(*log.borrow(), vec![("a", true), ("a", false), ("b", true), ("b", false)]);
+}
+
+#[test]
+fn an_inner_hover_node_keeps_the_outer_one_entered() {
+    let log: Log = Default::default();
+    let mut ui = ui_of(
+        div()
+            .size_full()
+            .child(div().w(100.).h(100.).on_hover(hover_logger(&log, "outer")).child(div().w(20.).h(20.).on_hover(hover_logger(&log, "inner")))),
+    );
+    move_to(&mut ui, point(5., 5.));
+    move_to(&mut ui, point(50., 50.));
+    move_to(&mut ui, point(60., 60.));
+    ui.dispatch(Event::MouseExit);
+    assert_eq!(
+        *log.borrow(),
+        vec![("outer", true), ("inner", true), ("inner", false), ("outer", false)],
+        "the outer node enters first, leaves last, and stays entered while the inner one is"
+    );
+}
+
+#[test]
+fn on_hover_fires_on_the_next_move_after_an_overlay_opens_above() {
+    let log: Log = Default::default();
+    let mut ui = ui_of(div().size_full().child(div().w(100.).h(100.).on_hover(hover_logger(&log, "a"))));
+    move_to(&mut ui, point(10., 10.));
+    ui.open_overlay(div().absolute().left(0.).top(0.).w(50.).h(50.), Overlay::default());
+    ui.prepare();
+    assert_eq!(*log.borrow(), vec![("a", true)], "no call when the overlay opens");
+    move_to(&mut ui, point(10., 10.));
+    assert_eq!(*log.borrow(), vec![("a", true), ("a", false)]);
+}
+
+#[test]
+fn a_hover_handler_may_use_the_ui_and_remove_its_node_without_a_leave_call() {
+    let log: Log = Default::default();
+    let a = Slot::default();
+    let l = log.clone();
+    let mut ui = ui_of(div().size_full().flex_col().child(div().w(100.).h(50.).slot(&a).on_hover(move |ui, id, on| {
+        l.borrow_mut().push(("a", on));
+        ui.set_bg(id, if on { rgb(0xff0000) } else { rgb(0xffffff) });
+        if on {
+            ui.remove(id);
+        }
+    })));
+    let id = a.get().unwrap();
+    move_to(&mut ui, point(10., 10.));
+    move_to(&mut ui, point(10., 80.));
+    ui.dispatch(Event::MouseExit);
+    assert_eq!(*log.borrow(), vec![("a", true)]);
+    assert!(!ui.is_live(id));
+}
+
+// Layers.
+
+#[test]
+fn opening_an_overlay_does_not_encode_the_page_layers() {
+    let mut ui = ui_of(div().size_full().child(div().w(100.).h(100.).layer().bg(rgb(0x123456))));
+    let page_version = ui.layer_instances(0).1;
+    ui.open_overlay(div().absolute().left(0.).top(0.).w(50.).h(50.).bg(rgb(0xff0000)), Overlay::default());
+    ui.prepare();
+    assert_eq!(ui.layer_instances(0).1, page_version, "the page layer is untouched");
+    assert!(ui.stats().layers_encoded <= 2, "only the overlay's own layers are encoded");
+}

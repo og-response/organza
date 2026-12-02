@@ -231,6 +231,7 @@ impl Ui {
             height: AvailableSpace::Definite(self.viewport.h),
         };
         compute_root_layout(self, TaffyId::from(self.root as usize), size);
+        compute_root_layout(self, TaffyId::from(self.overlay_host as usize), size);
     }
 
     /// Clears every cache: the next layout starts from scratch. For tests
