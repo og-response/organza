@@ -1,0 +1,11 @@
+
+scenario         retention    fps   cpu p50   cpu p95 instr p50    proc p-cores   memory   cpu p99   cpu max   nodes  laid out   encoded
+Spinner               weft    239    0.04ms    0.06ms      0.3M      5%    100%    198MB    0.39ms    1.40ms    1315       0.3         2
+ScrollSidebar         weft    240    0.04ms    0.05ms      0.4M      4%    100%    198MB    0.07ms    0.17ms    1314       0.0         0
+ScrollPage            weft    217    0.03ms    0.07ms      0.3M      4%    100%    198MB    0.10ms    0.14ms    1314       0.0         0
+ScrollTable           weft    201    0.08ms    0.12ms      1.1M      5%    100%    199MB    0.14ms    0.21ms     931      51.2        85
+RefreshTable          weft     32    0.02ms    0.13ms      0.1M      1%     99%    199MB    0.14ms    0.16ms     931       1.5        20
+ScrollList            weft    211    0.07ms    0.14ms      0.4M      5%    100%    201MB    0.17ms    0.18ms     746      20.1       142
+
+cpu p50/p95/p99/max: main thread CPU per frame. instr p50: main thread instructions per frame. proc: the whole process. p-cores: the share of the process's CPU time on performance cores. memory: the process's footprint at the end. nodes: live nodes at the end. laid out: nodes Taffy laid out per frame. encoded: instances encoded per frame (the rest are reused).
+Measured with a helper process holding the CPU's clock up; --no-hold-clock measures without it.
