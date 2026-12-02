@@ -7,6 +7,7 @@ mod bitmap;
 mod clipboard;
 mod coretext;
 mod decode;
+mod headless;
 pub mod keys;
 mod png;
 pub mod reference;
@@ -37,6 +38,7 @@ use weft::{Color, Cursor, EditCommand, El, Event, Point, Rect, Size, Ui, div};
 pub use clipboard::SystemClipboard;
 pub use coretext::CoreText;
 pub use decode::{decode_image, encode_png, load_image};
+pub use headless::Headless;
 pub use renderer::Renderer;
 
 /// The US keyboard's characters by virtual key code, `0` where a code is no
@@ -380,13 +382,18 @@ impl WeftView {
             st.ui.advance_to(Instant::now());
             f(&mut st.ui);
             lost = before.is_some() && st.ui.focused() != before;
-            let cursor = st.ui.cursor();
-            if cursor != self.ivars().cursor.get() {
-                self.ivars().cursor.set(cursor);
-                show_cursor(cursor);
-            }
+            self.refresh_cursor(&st.ui);
         });
         lost
+    }
+
+    /// Shows the pointer shape of the Ui when it differs from the one shown.
+    fn refresh_cursor(&self, ui: &Ui) {
+        let cursor = ui.cursor();
+        if cursor != self.ivars().cursor.get() {
+            self.ivars().cursor.set(cursor);
+            show_cursor(cursor);
+        }
     }
 
     /// [`Self::update`], and then the end of a composition that lost its input.
@@ -515,9 +522,18 @@ impl WeftView {
             }
             return;
         }
+        if no_pixels(st.ui.viewport()) {
+            return;
+        }
         st.ui.prepare();
         st.renderer.draw(&st.ui, &st.layer);
+        self.refresh_cursor(&st.ui);
     }
+}
+
+/// Whether a window of this size has no area to draw into.
+fn no_pixels(size: Size) -> bool {
+    size.w <= 0. || size.h <= 0.
 }
 
 /// The focused input, as the input system reads it.
@@ -674,24 +690,9 @@ pub fn snapshot(
     path: &Path,
     build: impl FnOnce(&mut Ui) -> Box<dyn App>,
 ) -> std::io::Result<()> {
-    let mut renderer = Renderer::new();
-    let c = options.clear;
-    renderer.clear = [c.r as f64, c.g as f64, c.b as f64, c.a as f64];
-    let text = CoreText::new(&renderer);
-    let root: El = div().size_full();
-    let mut ui = Ui::new(Box::new(text), Size { w: options.width as f32, h: options.height as f32 }, scale as f32, root);
-    let mut application = build(&mut ui);
-    let start = Instant::now();
-    for frame in 1..=frames {
-        let now = frame_time(start, frame);
-        ui.advance_to(now);
-        application.frame(&mut ui, &FrameInfo { frame, time: now });
-        ui.take_wake();
-        ui.take_tick();
-        ui.prepare();
+    let mut headless = Headless::new(options, scale, build)?;
+    for _ in 0..frames {
+        headless.frame();
     }
-    let width = (options.width * scale).round() as usize;
-    let height = (options.height * scale).round() as usize;
-    let mut pixels = renderer.capture(&ui, width, height);
-    png::write(path, &mut pixels, width, height)
+    headless.save(path)
 }

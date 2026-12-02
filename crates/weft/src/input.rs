@@ -1,6 +1,9 @@
 use crate::geom::{Point, Rect};
 use crate::tree::{LayerKind, NONE, Node, NodeId, Ui};
 
+/// Most rounds of scroll clamping, handler calls and layout in one frame.
+const SETTLE_ROUNDS: usize = 4;
+
 /// The pointer shape over a node.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Cursor {
@@ -21,6 +24,13 @@ pub enum Event {
 }
 
 impl Ui {
+    /// Where the pointer is in window coordinates, or None outside the window.
+    /// Inside an `on_click` handler it is the point of the click.
+    pub fn pointer(&self) -> Option<Point> {
+        let viewport = Rect::new(0., 0., self.viewport.w, self.viewport.h);
+        self.pointer.filter(|&p| viewport.contains(p))
+    }
+
     /// The topmost node under `p`, in window coordinates.
     pub fn hit_test(&self, p: Point) -> Option<NodeId> {
         let viewport = Rect::new(0., 0., self.viewport.w, self.viewport.h);
@@ -80,14 +90,17 @@ impl Ui {
             }
             Event::MouseDown { pos } => {
                 self.pointer = Some(pos);
+                let moved = self.update_hover();
                 let hit = self.hit_test(pos).map_or(NONE, |id| id.idx);
                 let count = self.count_press(pos);
                 let focused = self.press_text(hit, pos, count);
                 self.pressed = self.clickable(hit);
                 let pressing = self.set_active_node(self.nearest(hit, |n| n.active.is_some()));
-                self.pressed != NONE || pressing || focused
+                self.pressed != NONE || pressing || focused || moved
             }
             Event::MouseUp { pos } => {
+                self.pointer = Some(pos);
+                let hovered = self.update_hover();
                 self.release_drag();
                 let released = self.set_active_node(NONE);
                 let target = self.hit_test(pos).map_or(NONE, |id| self.clickable(id.idx));
@@ -96,10 +109,11 @@ impl Ui {
                     self.fire_click(target);
                     return true;
                 }
-                released
+                released || hovered
             }
             Event::Scroll { pos, delta } => {
                 self.pointer = Some(pos);
+                self.update_hover();
                 let Some(hit) = self.hit_test(pos) else { return false };
                 let mut n = hit.idx;
                 while n != NONE {
@@ -187,7 +201,7 @@ impl Ui {
             }
     }
 
-    fn update_hover(&mut self) -> bool {
+    pub(crate) fn update_hover(&mut self) -> bool {
         let hit = self.pointer.and_then(|p| self.hit_test(p));
         let target = hit.map_or(NONE, |hit| self.nearest(hit.idx, |n| n.hover.is_some()));
         if target == self.hovered {
@@ -232,14 +246,63 @@ impl Ui {
         }
         self.layers[own as usize].scroll.y = y;
         self.wants_frame = true;
+        self.hover_stale = true;
+        self.fire_scroll(n);
+    }
+
+    /// Calls the `on_scroll` handler of node `n`, if it has one.
+    fn fire_scroll(&mut self, n: u32) {
         let handler = self.nodes[n as usize].handlers.as_mut().and_then(|h| h.on_scroll.take());
         if let Some(mut handler) = handler {
+            let id = self.id(n);
             handler(self, id);
             if self.is_live(id)
                 && let Some(h) = self.nodes[n as usize].handlers.as_mut() {
                     h.on_scroll.get_or_insert(handler);
                 }
         }
+    }
+
+    /// Clamps every scroll container's offset to its content, and records the
+    /// containers that moved for [`Ui::settle_scrolls`]. Runs after each layout.
+    pub(crate) fn clamp_scrolls(&mut self) {
+        for l in 0..self.layers.len() {
+            let layer = &self.layers[l];
+            if !layer.live || layer.kind != LayerKind::Scroll {
+                continue;
+            }
+            let (n, y) = (layer.root, layer.scroll.y);
+            let clamped = y.clamp(0., self.max_scroll_of(n));
+            if clamped != y {
+                self.layers[l].scroll.y = clamped;
+                self.hover_stale = true;
+                let id = self.id(n);
+                if !self.scroll_moved.contains(&id) {
+                    self.scroll_moved.push(id);
+                }
+            }
+        }
+    }
+
+    /// Calls the `on_scroll` handlers of the containers that moved, each once,
+    /// then lays out again, so what a handler changes is laid out in this
+    /// frame. A container that was removed in the meantime is skipped, and a
+    /// node that takes its slot is not called. After [`SETTLE_ROUNDS`] the
+    /// pending moves are dropped: their offsets are already clamped.
+    pub(crate) fn settle_scrolls(&mut self) {
+        for _ in 0..SETTLE_ROUNDS {
+            let moved = std::mem::take(&mut self.scroll_moved);
+            if moved.is_empty() {
+                return;
+            }
+            for id in moved {
+                if let Some(n) = self.resolve(id) {
+                    self.fire_scroll(n);
+                }
+            }
+            self.layout();
+        }
+        self.scroll_moved.clear();
     }
 
     /// Where the node's border box is in the window, after scrolling.

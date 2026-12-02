@@ -307,6 +307,11 @@ pub struct Ui {
     /// The node whose pressed paint is shown.
     pub(crate) active_node: u32,
     pub(crate) pointer: Option<Point>,
+    /// Set when layout, a scroll or a transform may have moved what is under
+    /// the pointer. The next frame hit-tests again and clears it.
+    pub(crate) hover_stale: bool,
+    /// Scroll containers whose offset a layout clamped, not yet settled by a frame.
+    pub(crate) scroll_moved: Vec<NodeId>,
     pub(crate) wants_frame: bool,
     pub(crate) wake: Option<std::time::Instant>,
     pub(crate) wants_tick: bool,
@@ -351,6 +356,8 @@ impl Ui {
             pressed: NONE,
             active_node: NONE,
             pointer: None,
+            hover_stale: false,
+            scroll_moved: Vec::new(),
             wants_frame: true,
             wake: None,
             wants_tick: false,
@@ -767,6 +774,9 @@ impl Ui {
             }
             let opacity_changed = node.paint.opacity != before.opacity || was_animating;
             let image_changed = node.paint.image.map(|f| f.id) != before.image.map(|f| f.id);
+            if node.paint.transform != before.transform {
+                self.hover_stale = true;
+            }
             self.promote(n);
             if image_changed {
                 // A texture is bound per draw call, so the node's layer is encoded again.
@@ -893,6 +903,8 @@ impl Ui {
         let mut hover = node.hover.take().map(|h| *h).unwrap_or_else(|| node.paint.clone());
         f(&mut hover);
         node.hover = Some(Box::new(hover));
+        // A node with a hover paint can be the hovered one, so the hover may move.
+        self.hover_stale = true;
         self.promote(n);
         // The instances depend on the hover paint even when the node is not
         // hovered, so the node is always queued.

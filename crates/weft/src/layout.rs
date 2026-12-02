@@ -218,12 +218,14 @@ impl Ui {
             return;
         }
         self.layout_dirty = false;
+        self.hover_stale = true;
         self.work.layout_runs += 1;
         let size = taffy::Size {
             width: AvailableSpace::Definite(self.viewport.w),
             height: AvailableSpace::Definite(self.viewport.h),
         };
         compute_root_layout(self, TaffyId::from(self.root as usize), size);
+        self.clamp_scrolls();
     }
 
     /// Clears every cache: the next layout starts from scratch. For tests
