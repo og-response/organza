@@ -23,7 +23,9 @@ impl Theme {
     /// length is the view squared over the content (at least 24 px, at most
     /// the track), and it can be dragged. A press on the thumb drags from
     /// there; a press elsewhere on the track first moves the thumb's middle to
-    /// the pointer. The app sets the size of the returned element. A scroll area
+    /// the pointer. The wheel scrolls the content from anywhere over the area,
+    /// the track included, and at an end of the content it goes on to an outer
+    /// scroll box. The app sets the size of the returned element. A scroll area
     /// cuts what is drawn outside its box, so give its content 4 px of padding
     /// to show the focus rings at its edge.
     pub fn scroll_area(&self, content: El) -> El {
@@ -48,8 +50,17 @@ impl Theme {
                 move |ui, _, e| drag_track(ui, &view, &thumb, &drag, e)
             })
             .child(thumb_el);
-        div().flex_row().child(viewport).child(track)
+        div().flex_row().on_wheel(move |ui, _, d| scroll_by(ui, &view, d.y)).child(viewport).child(track)
     }
+}
+
+/// Scrolls the content of the area by `dy`. Returns whether it moved, so at
+/// an end the wheel goes on to the outer scroll box.
+fn scroll_by(ui: &mut Ui, view: &Slot, dy: f32) -> bool {
+    let Some(v) = view.get() else { return false };
+    let before = ui.scroll_y(v).unwrap_or(0.);
+    ui.scroll_to(v, before + dy);
+    ui.scroll_y(v) != Some(before)
 }
 
 /// The length of the thumb for `m`: the view over the content, of a share of
@@ -239,5 +250,38 @@ mod tests {
         ui.set_style(slot.get().unwrap(), |s| s.size.height = weft::taffy::Dimension::length(200.));
         ui.prepare();
         assert_eq!(thumb_height(&ui, thumb), 50.);
+    }
+
+    #[test]
+    fn the_wheel_over_the_track_scrolls_the_content() {
+        let (mut ui, viewport, thumb) = area(400.);
+        let track = ui.parent(thumb).expect("the thumb is in the track");
+        let b = ui.bounds(track).expect("laid out");
+        ui.dispatch(weft::Event::Scroll { pos: point(b.x + 4., 90.), delta: point(0., 40.) });
+        ui.prepare();
+        assert_eq!(ui.scroll_y(viewport), Some(40.));
+    }
+
+    #[test]
+    fn at_the_end_of_the_content_the_wheel_over_the_track_goes_on_to_an_outer_scroll_box() {
+        let (outer, area_slot) = (weft::Slot::default(), weft::Slot::default());
+        let mut ui = ui_with(
+            div()
+                .h(100.)
+                .overflow_y_scroll()
+                .slot(&outer)
+                .child(Theme::light().scroll_area(div().w(50.).h(400.)).h(100.).slot(&area_slot))
+                .child(div().h(300.)),
+        );
+        let area = area_slot.get().expect("mounted");
+        let viewport = child(&ui, area, 0);
+        ui.scroll_to(viewport, 300.);
+        ui.prepare();
+        let track = child(&ui, area, 1);
+        let b = ui.bounds(track).expect("laid out");
+        ui.dispatch(weft::Event::Scroll { pos: point(b.x + 4., 90.), delta: point(0., 30.) });
+        ui.prepare();
+        assert_eq!(ui.scroll_y(viewport), Some(300.), "the content is at its end");
+        assert_eq!(ui.scroll_y(outer.get().expect("mounted")), Some(30.), "the outer box scrolls");
     }
 }

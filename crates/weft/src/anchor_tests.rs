@@ -261,7 +261,7 @@ fn a_move_is_placed_in_at_most_three_layouts() {
 fn a_window_too_small_for_any_room_gives_a_zero_height_and_no_panic() {
     let a = Slot::default();
     let mut ui = ui_of(page_with_anchor(10., 10., &a));
-    ui.set_viewport(size(100., 20.), 1.);
+    ui.set_viewport(size(100., 16.), 1.);
     let o = ui.open_overlay(div().w(50.).h(40.), anchored(a.get().unwrap(), AnchorAlign::Start, false));
     ui.prepare();
     assert_eq!(bounds_of(&ui, o).h, 0.);
@@ -474,4 +474,42 @@ fn an_anchor_above_the_top_edge_keeps_the_overlay_8_px_from_it() {
     let o = ui.open_overlay(div().w(50.).h(40.), anchored(a.get().unwrap(), AnchorAlign::Start, false));
     ui.prepare();
     assert_eq!(bounds_of(&ui, o).y, 8., "its top is 8 px below the window's top");
+}
+
+#[test]
+fn a_menu_on_an_anchor_with_no_room_on_either_side_lies_over_it_without_ignoring_the_pointer() {
+    let a = Slot::default();
+    let mut ui = ui_of(div().size_full().slot(&a));
+    let menu = ui.open_overlay(div().w(50.).h(40.), anchored(a.get().unwrap(), AnchorAlign::Start, false));
+    ui.prepare();
+    assert_eq!(bounds_of(&ui, menu), Rect::new(8., 552., 50., 40.), "over the anchor, 8 px above the window's bottom");
+}
+
+#[test]
+fn a_tall_menu_on_an_anchor_as_large_as_the_window_is_cut_to_the_window_less_16_px() {
+    let a = Slot::default();
+    let mut ui = ui_of(div().size_full().slot(&a));
+    let menu = ui.open_overlay(div().w(50.).h(900.), anchored(a.get().unwrap(), AnchorAlign::Start, false));
+    ui.prepare();
+    assert_eq!(bounds_of(&ui, menu), Rect::new(8., 8., 50., 584.));
+}
+
+#[test]
+fn a_pointer_ignoring_overlay_lies_over_an_anchor_with_room_on_neither_side_at_full_height() {
+    let a = Slot::default();
+    let mut ui = ui_of(div().size_full().child(div().absolute().left(20.).top(20.).w(100.).h(60.).slot(&a)));
+    ui.set_viewport(size(300., 100.), 1.);
+    let tip = ui.open_overlay(div().w(50.).h(40.).ignore_pointer(), anchored(a.get().unwrap(), AnchorAlign::Start, false));
+    ui.prepare();
+    assert_eq!(bounds_of(&ui, tip), Rect::new(20., 52., 50., 40.), "whole, over the anchor, 8 px above the window's bottom");
+}
+
+#[test]
+fn a_menu_on_an_anchor_with_room_on_neither_side_is_cut_to_the_side_with_more_room() {
+    let a = Slot::default();
+    let mut ui = ui_of(div().size_full().child(div().absolute().left(20.).top(20.).w(100.).h(60.).slot(&a)));
+    ui.set_viewport(size(300., 100.), 1.);
+    let menu = ui.open_overlay(div().w(50.).h(40.), anchored(a.get().unwrap(), AnchorAlign::Start, false));
+    ui.prepare();
+    assert_eq!(bounds_of(&ui, menu), Rect::new(20., 84., 50., 8.), "below, cut to the 8 px of room");
 }

@@ -2742,3 +2742,200 @@ fn a_hover_patch_of_a_clipping_text_node_keeps_its_clips() {
     assert!(glyphs.iter().all(|g| g.clip == [0., 0., 160., box_h]), "the hover patch keeps the glyph clip");
     assert!(inst.iter().filter(|i| i.kind == KIND_SHADOW).all(|s| s.clip == shadow_clip), "the shadow keeps its clip");
 }
+
+/// The window areas that the draw calls and the instance clips let through, one per visible instance.
+fn drawn_areas(ui: &Ui) -> Vec<Rect> {
+    let mut out = Vec::new();
+    for d in ui.plan() {
+        let (instances, _) = ui.layer_instances(d.layer);
+        for i in &instances[d.start as usize..(d.start + d.len) as usize] {
+            let [x, y, w, h] = i.rect;
+            let [x0, y0, x1, y1] = i.clip;
+            let (lx0, ly0) = (x.max(x0), y.max(y0));
+            let (lx1, ly1) = ((x + w).min(x1), (y + h).min(y1));
+            if lx1 <= lx0 || ly1 <= ly0 {
+                continue;
+            }
+            let to_window = |p: Point| Point { x: d.offset.x + d.zoom * p.x, y: d.offset.y + d.zoom * p.y };
+            let (a, b) = (to_window(Point { x: lx0, y: ly0 }), to_window(Point { x: lx1, y: ly1 }));
+            let visible = Rect::new(a.x, a.y, b.x - a.x, b.y - a.y).intersect(&d.clip);
+            if !visible.is_empty() {
+                out.push(visible);
+            }
+        }
+    }
+    out
+}
+
+/// A 220 by 100 panel at (20, 20) with a 200 by 50 card at (20, 60) and a 60 by 30 button at (30, 70) in the card, moved up by `lift`.
+fn panel_card_button(card_layer: bool, button_layer: bool, lift: f32) -> Ui {
+    let card = div().absolute().left(0.).top(40.).w(200.).h(50.).overflow_hidden();
+    let card = if card_layer { card.layer() } else { card };
+    let button = div().absolute().left(10.).top(10.).w(60.).h(30.).bg(rgb(0xff0000)).translate(0., -lift);
+    let button = if button_layer { button.layer() } else { button };
+    ui(div().size_full().child(div().absolute().left(20.).top(20.).w(220.).h(100.).overflow_hidden().child(card.child(button))))
+}
+
+#[test]
+fn a_translated_button_in_two_overlapping_cuts_is_drawn_where_both_cuts_meet() {
+    let ui = panel_card_button(false, false, 6.);
+    assert!(drawn_areas(&ui).contains(&Rect::new(30., 64., 60., 30.)), "{:?}", drawn_areas(&ui));
+}
+
+#[test]
+fn a_translated_button_in_a_layered_card_in_two_overlapping_cuts_is_drawn() {
+    let ui = panel_card_button(true, false, 6.);
+    assert!(drawn_areas(&ui).contains(&Rect::new(30., 64., 60., 30.)), "{:?}", drawn_areas(&ui));
+}
+
+#[test]
+fn a_translated_layered_button_in_two_overlapping_cuts_is_drawn() {
+    let ui = panel_card_button(false, true, 6.);
+    assert!(drawn_areas(&ui).contains(&Rect::new(30., 64., 60., 30.)), "{:?}", drawn_areas(&ui));
+}
+
+#[test]
+fn nested_cuts_that_do_not_meet_draw_nothing_of_what_is_inside_both() {
+    let ui = ui(div().size_full().child(
+        div().absolute().left(20.).top(20.).w(220.).h(100.).overflow_hidden().child(
+            div().absolute().left(0.).top(130.).w(200.).h(50.).overflow_hidden().child(div().absolute().left(10.).top(10.).w(60.).h(30.).bg(rgb(0xff0000)).translate(0., -6.)),
+        ),
+    ));
+    assert!(drawn_areas(&ui).is_empty(), "{:?}", drawn_areas(&ui));
+}
+
+#[test]
+fn a_layered_child_in_nested_cuts_that_do_not_meet_draws_nothing() {
+    let card = div().absolute().left(0.).top(130.).w(200.).h(50.).overflow_hidden();
+    let button = div().absolute().left(10.).top(-30.).w(60.).h(30.).child(div().size(60.).bg(rgb(0xff0000))).layer();
+    let ui = ui(div().size_full().child(div().absolute().left(20.).top(20.).w(220.).h(100.).overflow_hidden().child(card.child(button))));
+    assert!(drawn_areas(&ui).is_empty(), "{:?}", drawn_areas(&ui));
+}
+
+#[test]
+fn a_node_with_a_zero_negative_nan_or_infinite_scale_draws_nothing_of_itself_or_its_subtree() {
+    for scale in [0., -1., f32::NAN, f32::INFINITY] {
+        let ui = ui(div().size_full().child(div().absolute().left(100.).top(100.).w(100.).h(100.).bg(rgb(0xff0000)).scale(scale).child(div().size(50.).bg(rgb(0x00ff00)))));
+        assert!(!has_color(&ui, rgb(0xff0000)) && !has_color(&ui, rgb(0x00ff00)), "scale {scale}");
+    }
+}
+
+#[test]
+fn a_negative_scale_ancestor_hides_a_subtree_whatever_the_scale_of_its_child() {
+    for inner in [-1., 1., 2.] {
+        let ui = ui(div().size_full().child(
+            div().absolute().left(100.).top(100.).w(100.).h(100.).scale(-1.).child(div().absolute().left(0.).top(0.).w(50.).h(50.).bg(rgb(0x00ff00)).scale(inner)),
+        ));
+        assert!(!has_color(&ui, rgb(0x00ff00)), "inner scale {inner}");
+    }
+}
+
+#[test]
+fn a_sibling_of_a_node_with_a_bad_scale_is_still_drawn() {
+    let ui = ui(div().size_full().child(div().absolute().left(0.).top(0.).w(50.).h(50.).bg(rgb(0x0000ff)).scale(0.)).child(div().absolute().left(100.).top(100.).w(50.).h(50.).bg(rgb(0x00ff00))));
+    assert_eq!(drawn_areas(&ui), vec![Rect::new(100., 100., 50., 50.)]);
+}
+
+/// Whether any instance drawn in the plan has the packed colour of `c` as its fill.
+fn has_color(ui: &Ui, c: Color) -> bool {
+    ui.plan().iter().any(|d| ui.layer_instances(d.layer).0[d.start as usize..(d.start + d.len) as usize].iter().any(|i| i.color == c.pack_premul()))
+}
+
+#[test]
+fn a_node_whose_scale_turns_drawable_again_is_drawn_with_its_subtree() {
+    let a = Slot::default();
+    let mut ui = ui(div().size_full().child(div().absolute().left(100.).top(100.).w(100.).h(100.).bg(rgb(0xff0000)).slot(&a).child(div().size(50.).bg(rgb(0x00ff00)))));
+    let id = a.get().unwrap();
+    ui.set_paint(id, |p| p.transform = Transform { scale: 0., translate: point(0., 0.) });
+    ui.prepare();
+    assert!(!has_color(&ui, rgb(0xff0000)) && !has_color(&ui, rgb(0x00ff00)));
+    ui.set_paint(id, |p| p.transform = Transform::IDENTITY);
+    ui.prepare();
+    assert!(has_color(&ui, rgb(0xff0000)) && has_color(&ui, rgb(0x00ff00)), "the node and its child are drawn again");
+    assert_eq!(drawn_areas(&ui), vec![Rect::new(100., 100., 100., 100.), Rect::new(100., 100., 50., 50.)]);
+}
+
+/// A 200 by 100 scroll box, scrolled to `start`, of ten 40 px rows. Row `at` is focusable, with a focus ring of `width` and `gap` when `ring` is Some.
+fn scroll_rows(at: usize, ring: Option<(f32, f32)>, start: f32) -> (Ui, NodeId, NodeId) {
+    let (scroller, row) = (Slot::default(), Slot::default());
+    let rows = (0..10).map(|i| {
+        let r = div().h(40.).w(200.);
+        if i != at {
+            return r;
+        }
+        let r = r.focusable().slot(&row);
+        match ring {
+            Some((width, gap)) => r.focus_ring(rgb(0xff0000), width, gap),
+            None => r,
+        }
+    });
+    let mut ui = ui(div().size_full().child(div().absolute().left(0.).top(0.).w(200.).h(100.).overflow_y_scroll().slot(&scroller).children(rows)));
+    let scroller = scroller.get().unwrap();
+    ui.scroll_to(scroller, start);
+    ui.prepare();
+    (ui, scroller, row.get().unwrap())
+}
+
+#[test]
+fn reveal_leaves_the_focus_ring_room_below_a_row() {
+    let (mut ui, scroller, row) = scroll_rows(5, Some((4., 2.)), 0.);
+    ui.reveal(row);
+    assert_eq!(ui.scroll_y(scroller), Some(146.), "the row's bottom plus 6 px meets the box's bottom");
+}
+
+#[test]
+fn reveal_leaves_the_focus_ring_room_above_a_row() {
+    let (mut ui, scroller, row) = scroll_rows(1, Some((4., 2.)), 300.);
+    ui.reveal(row);
+    assert_eq!(ui.scroll_y(scroller), Some(34.), "the row's top less 6 px meets the box's top");
+}
+
+#[test]
+fn reveal_stops_at_the_ends_of_the_content_even_with_a_ring() {
+    let (mut ui, scroller, row) = scroll_rows(0, Some((4., 2.)), 300.);
+    ui.reveal(row);
+    assert_eq!(ui.scroll_y(scroller), Some(0.));
+    let (mut ui, scroller, row) = scroll_rows(9, Some((4., 2.)), 0.);
+    ui.reveal(row);
+    assert_eq!(ui.scroll_y(scroller), Some(300.));
+}
+
+#[test]
+fn reveal_of_a_row_without_a_ring_is_flush() {
+    let (mut ui, scroller, row) = scroll_rows(5, None, 0.);
+    ui.reveal(row);
+    assert_eq!(ui.scroll_y(scroller), Some(140.));
+}
+
+#[test]
+fn a_negative_or_infinite_ring_value_counts_as_zero_room() {
+    for (ring, expect) in [((-4., 2.), 142.), ((4., f32::NAN), 144.), ((f32::INFINITY, 2.), 142.)] {
+        let (mut ui, scroller, row) = scroll_rows(5, Some(ring), 0.);
+        ui.reveal(row);
+        assert_eq!(ui.scroll_y(scroller), Some(expect), "ring {ring:?}");
+    }
+}
+
+#[test]
+fn content_with_its_own_layer_in_nested_cuts_that_do_not_meet_draws_nothing() {
+    let kinds: [fn(El) -> El; 4] = [|b| b.layer(), |b| b.translate(0., -6.), |b| b.scale(2.), |b| b.overflow_y_scroll()];
+    for (k, kind) in kinds.iter().enumerate() {
+        let inner = kind(div().absolute().left(10.).top(-30.).w(60.).h(30.).child(div().size(60.).bg(rgb(0xff0000))));
+        let card = div().absolute().left(0.).top(130.).w(200.).h(50.).overflow_hidden().child(inner);
+        let ui = ui(div().size_full().child(div().absolute().left(20.).top(20.).w(220.).h(100.).overflow_hidden().child(card)));
+        assert!(drawn_areas(&ui).is_empty(), "kind {k}: {:?}", drawn_areas(&ui));
+    }
+}
+
+#[test]
+fn a_bare_node_whose_scale_turns_drawable_again_draws_its_subtree() {
+    let a = Slot::default();
+    let mut ui = ui(div().size_full().child(div().absolute().left(100.).top(100.).w(100.).h(100.).slot(&a).child(div().size(50.).bg(rgb(0x00ff00)))));
+    let id = a.get().unwrap();
+    ui.set_paint(id, |p| p.transform = Transform { scale: 0., translate: point(0., 0.) });
+    ui.prepare();
+    assert!(!has_color(&ui, rgb(0x00ff00)));
+    ui.set_paint(id, |p| p.transform = Transform::IDENTITY);
+    ui.prepare();
+    assert!(has_color(&ui, rgb(0x00ff00)), "the child is drawn again");
+}

@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use crate::color::Color;
-use crate::el::{DragHandler, El, Handler, HoverHandler, KeyHandler, MetricsHandler, Refine, div};
+use crate::el::{DragHandler, El, Handler, HoverHandler, KeyHandler, MetricsHandler, Refine, WheelHandler, div};
 use crate::geom::{Corners, Point, Rect, Size};
 use crate::icon::{Icon, IconId};
 use crate::image::{ImageFill, ImageSlot};
@@ -87,6 +87,11 @@ impl Transform {
         *self == Self::IDENTITY
     }
 
+    /// Whether the node shows at all: its scale is a positive finite number.
+    pub fn is_drawable(&self) -> bool {
+        self.scale > 0. && self.scale.is_finite()
+    }
+
     /// Maps a point of the node's box, `centre` being the centre of the box.
     pub(crate) fn apply(self, centre: Point, p: Point) -> Point {
         if self.is_identity() {
@@ -104,7 +109,7 @@ impl Transform {
         if self.is_identity() {
             return Some(p);
         }
-        if !(self.scale > 0. && self.scale.is_finite()) {
+        if !self.is_drawable() {
             return None;
         }
         Some(Point {
@@ -291,6 +296,7 @@ pub(crate) struct Handlers {
     pub on_scroll: Option<Handler>,
     pub on_metrics: Option<Box<MetricsHandler>>,
     pub on_key: Option<KeyHandler>,
+    pub on_wheel: Option<WheelHandler>,
     pub on_drag: Option<DragHandler>,
     pub on_hover: Option<HoverHandler>,
     /// Set by `open_overlay`: called when a press lands outside the overlay, or Escape is pressed.
@@ -717,7 +723,7 @@ impl Ui {
 
     /// Builds `el` under `parent` (NONE for the root) in `layer`.
     fn mount(&mut self, el: El, parent: u32, layer: u32, inherited: &Rc<TextStyle>) -> u32 {
-        let El { mut style, paint, hover, active, transition, text, text_style, children, layer: layer_kind, on_click, on_scroll, on_metrics, cursor, slots, painter, icon, input, focusable, ignores_pointer, focus, on_key, on_drag, on_hover } = el;
+        let El { mut style, paint, hover, active, transition, text, text_style, children, layer: layer_kind, on_click, on_scroll, on_metrics, cursor, slots, painter, icon, input, focusable, ignores_pointer, focus, on_key, on_wheel, on_drag, on_hover } = el;
         let focusable = focusable || input.is_some();
         let (children, input) = match input {
             Some(spec) => {
@@ -738,8 +744,8 @@ impl Ui {
         let state = |refine: Option<Refine>| refine.map(|r| StatePaint::new(r, &paint));
         let (hover, active, focus) = (state(hover), state(active), state(focus));
         let layer_kind = layer_kind.or_else(|| moves(&paint, hover.as_deref(), active.as_deref()).then_some(LayerKind::Cached));
-        let any_handler = on_click.is_some() || on_scroll.is_some() || on_metrics.is_some() || on_key.is_some() || on_drag.is_some() || on_hover.is_some() || cursor.is_some();
-        let handlers = any_handler.then(|| Box::new(Handlers { on_click, on_scroll, on_metrics: on_metrics.map(Box::new), on_key, on_drag, on_hover, on_dismiss: None, cursor }));
+        let any_handler = on_click.is_some() || on_scroll.is_some() || on_metrics.is_some() || on_key.is_some() || on_wheel.is_some() || on_drag.is_some() || on_hover.is_some() || cursor.is_some();
+        let handlers = any_handler.then(|| Box::new(Handlers { on_click, on_scroll, on_metrics: on_metrics.map(Box::new), on_key, on_wheel, on_drag, on_hover, on_dismiss: None, cursor }));
         let idx = self.alloc_node(Node {
             generation: 0,
             live: true,

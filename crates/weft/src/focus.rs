@@ -38,7 +38,7 @@ impl Ui {
     }
 
     /// Scrolls each vertical scroll container around `id` until the node is
-    /// inside it. Does nothing for a stale id.
+    /// inside it, with the room its focus ring needs. Does nothing for a stale id.
     pub fn reveal(&mut self, id: NodeId) {
         if let Some(n) = self.resolve(id) {
             self.scroll_into_view(n);
@@ -186,9 +186,19 @@ impl Ui {
         true
     }
 
-    /// Scrolls each vertical scroll container around `n` until `n` is inside it.
+    /// The room kept free around a node: its focus ring's width and gap. A
+    /// negative or not finite value counts as 0, and a node without a ring has none.
+    fn ring_room(&self, n: u32) -> f32 {
+        let Some(ring) = self.nodes[n as usize].focus.as_ref().and_then(|f| f.paint.ring) else { return 0. };
+        let clean = |v: f32| if v.is_finite() { v.max(0.) } else { 0. };
+        clean(ring.width) + clean(ring.gap)
+    }
+
+    /// Scrolls each vertical scroll container around `n` until `n` is inside
+    /// it, with the room its focus ring needs.
     fn scroll_into_view(&mut self, n: u32) {
         let node = self.id(n);
+        let room = self.ring_room(n);
         let mut a = self.nodes[n as usize].parent;
         while a != NONE {
             let own = self.nodes[a as usize].own_layer;
@@ -198,10 +208,10 @@ impl Ui {
                     let border = self.nodes[a as usize].layout.border.top;
                     let top = ab.y + border;
                     let bottom = top + self.viewport_height(a);
-                    let delta = if b.y < top {
-                        b.y - top
-                    } else if b.y + b.h > bottom {
-                        b.y + b.h - bottom
+                    let delta = if b.y - room < top {
+                        b.y - room - top
+                    } else if b.y + b.h + room > bottom {
+                        b.y + b.h + room - bottom
                     } else {
                         0.
                     };

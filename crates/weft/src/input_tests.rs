@@ -1517,3 +1517,124 @@ fn the_caret_is_reported_where_a_base_transform_draws_it() {
     let expected = Rect::new(centre.x + (caret.x - centre.x) * 2., centre.y + (caret.y - centre.y) * 2., caret.w * 2., caret.h * 2.);
     assert!((drawn.x - expected.x).abs() < 1e-3 && (drawn.y - expected.y).abs() < 1e-3 && (drawn.h - expected.h).abs() < 1e-3, "{drawn:?} vs {expected:?}");
 }
+
+// The wheel handlers of `on_wheel`.
+
+/// A 100 by 100 scroll box of 300 px content, holding `inner` as its first child.
+fn scroll_box_with(inner: El) -> (Ui, NodeId, NodeId) {
+    let (scroller, slot) = (Slot::default(), Slot::default());
+    let ui = ui_with(div().w(100.).h(100.).overflow_y_scroll().slot(&scroller).child(inner.slot(&slot)).child(div().h(300.)));
+    (ui, slot.get().unwrap(), scroller.get().unwrap())
+}
+
+#[test]
+fn an_on_wheel_handler_gets_the_node_and_the_delta_and_its_true_stops_the_scroll() {
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let s = seen.clone();
+    let (mut ui, id, container) = scroll_box_with(div().h(40.).on_wheel(move |_, n, d| {
+        s.borrow_mut().push((n, d));
+        true
+    }));
+    let bounds = ui.bounds(id).unwrap();
+    assert!(ui.dispatch(Event::Scroll { pos: point(bounds.x + 5., bounds.y + 5.), delta: point(0., 30.) }));
+    assert_eq!(*seen.borrow(), vec![(id, point(0., 30.))]);
+    assert_eq!(ui.scroll_y(container), Some(0.), "the handler took the wheel before the scroll box");
+}
+
+#[test]
+fn an_on_wheel_handler_that_returns_false_lets_the_scroll_box_scroll() {
+    let (mut ui, id, container) = scroll_box_with(div().h(40.).on_wheel(|_, _, _| false));
+    let bounds = ui.bounds(id).unwrap();
+    assert!(ui.dispatch(Event::Scroll { pos: point(bounds.x + 5., bounds.y + 5.), delta: point(0., 30.) }));
+    assert_eq!(ui.scroll_y(container), Some(30.));
+}
+
+#[test]
+fn every_on_wheel_handler_of_a_node_runs_even_after_one_takes_the_wheel() {
+    let calls = Rc::new(Cell::new(0));
+    let (a, b) = (calls.clone(), calls.clone());
+    let (mut ui, id, container) = scroll_box_with(
+        div()
+            .h(40.)
+            .on_wheel(move |_, _, _| {
+                a.set(a.get() + 1);
+                true
+            })
+            .on_wheel(move |_, _, _| {
+                b.set(b.get() + 1);
+                false
+            }),
+    );
+    let bounds = ui.bounds(id).unwrap();
+    assert!(ui.dispatch(Event::Scroll { pos: point(bounds.x + 5., bounds.y + 5.), delta: point(0., 30.) }));
+    assert_eq!(calls.get(), 2);
+    assert_eq!(ui.scroll_y(container), Some(0.));
+}
+
+#[test]
+fn the_wheel_walks_up_to_an_ancestor_handler_when_nothing_below_takes_it() {
+    let seen = Rc::new(Cell::new(None));
+    let s = seen.clone();
+    let outer = Slot::default();
+    let (mut ui, id) = {
+        let slot = Slot::default();
+        let ui = ui_with(div().w(100.).h(100.).on_wheel(move |_, n, _| {
+            s.set(Some(n));
+            true
+        }).slot(&outer).child(div().w(100.).h(40.).slot(&slot)));
+        (ui, slot.get().unwrap())
+    };
+    let bounds = ui.bounds(id).unwrap();
+    assert!(ui.dispatch(Event::Scroll { pos: point(bounds.x + 5., bounds.y + 5.), delta: point(0., 30.) }));
+    assert_eq!(seen.get(), outer.get());
+}
+
+#[test]
+fn an_inner_scroll_box_that_moves_ends_the_walk_before_an_outer_handler() {
+    let outer_called = Rc::new(Cell::new(false));
+    let o = outer_called.clone();
+    let (scroller, slot) = (Slot::default(), Slot::default());
+    let mut ui = ui_with(div().w(200.).h(200.).on_wheel(move |_, _, _| {
+        o.set(true);
+        true
+    }).child(div().w(100.).h(100.).overflow_y_scroll().slot(&scroller).child(div().h(300.).slot(&slot))));
+    let id = slot.get().unwrap();
+    let bounds = ui.bounds(id).unwrap();
+    assert!(ui.dispatch(Event::Scroll { pos: point(bounds.x + 5., bounds.y + 5.), delta: point(0., 30.) }));
+    assert_eq!(ui.scroll_y(scroller.get().unwrap()), Some(30.));
+    assert!(!outer_called.get());
+}
+
+#[test]
+fn an_on_wheel_handler_may_remove_its_own_node() {
+    let seen = Rc::new(Cell::new(false));
+    let (s, slot) = (seen.clone(), Slot::default());
+    let (mut ui, _) = {
+        let outer = Slot::default();
+        let ui = ui_with(div().w(100.).h(100.).on_wheel(move |_, _, _| {
+            s.set(true);
+            true
+        }).slot(&outer).child(div().w(100.).h(40.).slot(&slot).on_wheel(|ui, id, _| {
+            ui.remove(id);
+            false
+        })));
+        (ui, outer.get().unwrap())
+    };
+    let id = slot.get().unwrap();
+    let bounds = ui.bounds(id).unwrap();
+    assert!(ui.dispatch(Event::Scroll { pos: point(bounds.x + 5., bounds.y + 5.), delta: point(0., 30.) }));
+    assert!(seen.get(), "the walk goes on to the parent after the node is removed");
+}
+
+#[test]
+fn a_wheel_with_a_delta_that_is_not_finite_calls_no_handler() {
+    let calls = Rc::new(Cell::new(0));
+    let c = calls.clone();
+    let (mut ui, id, _) = scroll_box_with(div().h(40.).on_wheel(move |_, _, _| {
+        c.set(c.get() + 1);
+        true
+    }));
+    let bounds = ui.bounds(id).unwrap();
+    assert!(!ui.dispatch(Event::Scroll { pos: point(bounds.x + 5., bounds.y + 5.), delta: point(f32::NAN, 1.) }));
+    assert_eq!(calls.get(), 0);
+}
