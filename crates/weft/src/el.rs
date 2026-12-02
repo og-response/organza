@@ -105,6 +105,7 @@ impl Refine {
 
 /// A description of a node and its children, mounted once with
 /// [`Ui::append`]. Method names follow GPUI's and Tailwind's.
+#[must_use]
 pub struct El {
     pub(crate) style: taffy::Style,
     pub(crate) paint: Paint,

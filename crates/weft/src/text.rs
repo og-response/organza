@@ -116,7 +116,7 @@ impl Default for TextStyle {
 impl TextStyle {
     pub fn line_height_px(&self) -> f32 {
         match self.line_height {
-            LineHeight::Relative(r) => self.size * r,
+            LineHeight::Relative(r) => usable_size(self.size).unwrap_or(0.) * r,
             LineHeight::Px(px) => px,
         }
     }
@@ -230,15 +230,54 @@ struct ShapeEntry {
 }
 
 /// Shaped runs keyed by font, size and text, kept while recently used.
-#[derive(Default)]
 pub struct ShapeCache {
     entries: FxHashMap<u64, Vec<ShapeEntry>>,
     len: usize,
+    bytes: usize,
+    /// The bytes and entries the next collection waits for.
+    byte_limit: usize,
+    len_limit: usize,
+    /// Collections that scanned the entries, counted by the tests.
+    #[cfg(test)]
+    pub scans: usize,
     pub hits: u64,
     pub misses: u64,
 }
 
+impl Default for ShapeCache {
+    fn default() -> Self {
+        Self {
+            entries: FxHashMap::default(),
+            len: 0,
+            bytes: 0,
+            byte_limit: SHAPE_CACHE_BYTE_CAP,
+            len_limit: SHAPE_CACHE_SOFT_CAP,
+            #[cfg(test)]
+            scans: 0,
+            hits: 0,
+            misses: 0,
+        }
+    }
+}
+
 const SHAPE_CACHE_SOFT_CAP: usize = 8192;
+const SHAPE_CACHE_BYTE_CAP: usize = 8 * 1024 * 1024;
+/// Frames a shape stays cached once the cache is over its byte cap.
+const SHAPE_CACHE_BYTE_KEEP_FRAMES: u64 = 2;
+
+/// The bytes a cached shape holds: its text and its glyphs.
+fn entry_bytes(text: &str, run: &ShapedRun) -> usize {
+    text.len() + run.glyphs.len() * std::mem::size_of::<ShapedGlyph>()
+}
+
+/// The largest font size that is shaped. Larger text draws nothing.
+const MAX_FONT_SIZE: f32 = 4096.;
+
+/// The size the backend is asked to shape at: `None` when the size is not
+/// finite, not positive or too large, and that text is empty.
+pub(crate) fn usable_size(size: f32) -> Option<f32> {
+    (size.is_finite() && size > 0. && size <= MAX_FONT_SIZE).then_some(size)
+}
 
 impl ShapeCache {
     pub fn shape(
@@ -249,6 +288,7 @@ impl ShapeCache {
         text: &str,
         frame: u64,
     ) -> Rc<ShapedRun> {
+        let Some(size) = usable_size(size) else { return Rc::new(ShapedRun::default()) };
         let size_bits = size.to_bits();
         let mut h = FxHasher::default();
         font.hash(&mut h);
@@ -266,23 +306,38 @@ impl ShapeCache {
         }
         self.misses += 1;
         let run = Rc::new(backend.shape(font, size, text));
+        self.bytes += entry_bytes(text, &run);
         bucket.push(ShapeEntry { font, size_bits, text: text.into(), run: run.clone(), last_used: frame });
         self.len += 1;
         run
     }
 
-    /// Drops entries unused for `keep_frames` once the cache is over its cap.
+    /// Drops entries unused for `keep_frames` once the cache is over its
+    /// entry limit. Over its byte limit it drops entries unused for the last
+    /// few frames only. A scan that keeps most entries raises the limits to
+    /// 1.5 times what it kept, so a cache full of shapes in use is not
+    /// scanned every frame.
     pub fn collect(&mut self, frame: u64, keep_frames: u64) {
-        if self.len <= SHAPE_CACHE_SOFT_CAP {
+        let over_bytes = self.bytes > self.byte_limit;
+        if self.len <= self.len_limit && !over_bytes {
             return;
         }
-        let mut len = 0;
+        #[cfg(test)]
+        {
+            self.scans += 1;
+        }
+        let keep = if over_bytes { SHAPE_CACHE_BYTE_KEEP_FRAMES } else { keep_frames };
+        let (mut len, mut bytes) = (0, 0);
         self.entries.retain(|_, bucket| {
-            bucket.retain(|e| frame.saturating_sub(e.last_used) <= keep_frames || Rc::strong_count(&e.run) > 1);
+            bucket.retain(|e| frame.saturating_sub(e.last_used) <= keep || Rc::strong_count(&e.run) > 1);
             len += bucket.len();
+            bytes += bucket.iter().map(|e| entry_bytes(&e.text, &e.run)).sum::<usize>();
             !bucket.is_empty()
         });
         self.len = len;
+        self.bytes = bytes;
+        self.byte_limit = SHAPE_CACHE_BYTE_CAP.max(bytes / 2 * 3);
+        self.len_limit = SHAPE_CACHE_SOFT_CAP.max(len / 2 * 3);
     }
 
     pub fn len(&self) -> usize {
@@ -291,6 +346,11 @@ impl ShapeCache {
 
     pub fn is_empty(&self) -> bool {
         self.len == 0
+    }
+
+    /// The bytes of the text and glyphs of the cached runs.
+    pub fn bytes(&self) -> usize {
+        self.bytes
     }
 }
 
@@ -478,5 +538,62 @@ mod tests {
         }
         cache.collect(1000, 10);
         assert_eq!(cache.len(), 0);
+    }
+}
+
+#[cfg(test)]
+mod shape_budget_tests {
+    use super::*;
+
+    const MB: usize = 1024 * 1024;
+
+    #[test]
+    fn editing_a_long_text_keeps_the_cache_under_16_mb() {
+        let mut cache = ShapeCache::default();
+        let mut fake = FakeText::default();
+        let long = "x".repeat(100_000);
+        for frame in 0..300u64 {
+            let text = format!("{frame}{long}");
+            cache.shape(&mut fake, FontId(1), 10., &text, frame);
+            cache.collect(frame, 120);
+            assert!(cache.bytes() <= 16 * MB, "frame {frame} holds {} bytes", cache.bytes());
+        }
+    }
+
+    #[test]
+    fn a_cache_full_of_shapes_in_use_is_not_scanned_every_frame() {
+        let mut cache = ShapeCache::default();
+        let mut fake = FakeText::default();
+        let long = "z".repeat(100_000);
+        let kept: Vec<Rc<ShapedRun>> = (0..8).map(|i| cache.shape(&mut fake, FontId(1), 10., &format!("{i}{long}"), 0)).collect();
+        assert!(cache.bytes() >= 12 * MB);
+        cache.collect(0, 120);
+        for frame in 1..=120 {
+            cache.collect(frame, 120);
+        }
+        assert!(cache.scans <= 1, "scanned {} times", cache.scans);
+        drop(kept);
+        for frame in 121..150u64 {
+            cache.shape(&mut fake, FontId(1), 10., &format!("n{frame}{long}"), frame);
+            cache.collect(frame, 120);
+        }
+        let misses = cache.misses;
+        cache.shape(&mut fake, FontId(1), 10., &format!("0{long}"), 150);
+        assert_eq!(cache.misses, misses + 1, "the old shape was dropped");
+    }
+
+    #[test]
+    fn a_shape_used_in_the_last_frames_stays_when_the_cache_is_over_its_byte_cap() {
+        let mut cache = ShapeCache::default();
+        let mut fake = FakeText::default();
+        let long = "y".repeat(100_000);
+        for frame in 0..100u64 {
+            cache.shape(&mut fake, FontId(1), 10., &format!("{frame}{long}"), frame);
+            cache.collect(frame, 120);
+        }
+        let last = format!("99{long}");
+        let hits = cache.hits;
+        cache.shape(&mut fake, FontId(1), 10., &last, 100);
+        assert_eq!(cache.hits, hits + 1, "the last shape is still cached");
     }
 }

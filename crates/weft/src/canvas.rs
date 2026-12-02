@@ -58,11 +58,22 @@ impl Canvas<'_> {
         }
     }
 
-    /// Dashes `dash` long with `gap` between them, from `a` towards `b`.
+    /// Dashes `dash` long with `gap` between them, from `a` towards `b`. A
+    /// period (`dash + gap`) that is not positive, or more than 4096 dashes,
+    /// draws one solid line instead.
     pub fn dashed_line(&mut self, a: Point, b: Point, width: f32, dash: f32, gap: f32, color: Color) {
+        const MAX_DASHES: f32 = 4096.;
         let (dx, dy) = (b.x - a.x, b.y - a.y);
         let len = (dx * dx + dy * dy).sqrt();
-        if len <= 0. || dash <= 0. {
+        if len <= 0. {
+            return;
+        }
+        let period = dash + gap;
+        if period.is_nan() || period <= 0. || (len / period).ceil() > MAX_DASHES {
+            self.line(a, b, width, color);
+            return;
+        }
+        if dash <= 0. {
             return;
         }
         let (ux, uy) = (dx / len, dy / len);
@@ -70,7 +81,7 @@ impl Canvas<'_> {
         while s < len {
             let e = (s + dash).min(len);
             self.line(point(a.x + ux * s, a.y + uy * s), point(a.x + ux * e, a.y + uy * e), width, color);
-            s += dash + gap;
+            s += period;
         }
     }
 
@@ -99,5 +110,33 @@ impl Canvas<'_> {
     pub fn arc(&mut self, center: Point, radius: f32, start: f32, sweep: f32, width: f32, color: Color) {
         let c = self.at(center);
         self.push([c.x, c.y, radius, width * 0.5], [start.rem_euclid(TAU), sweep.min(TAU), 0., 0.], color, KIND_ARC);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::scene::NO_CLIP;
+
+    fn dashes(dash: f32, gap: f32, len: f32) -> usize {
+        let mut out = Vec::new();
+        let mut canvas = Canvas { size: Size { w: 0., h: 0. }, origin: Point::default(), clip: NO_CLIP, alpha: 1., out: &mut out };
+        canvas.dashed_line(point(0., 0.), point(len, 0.), 1., dash, gap, Color::BLACK);
+        out.len()
+    }
+
+    #[test]
+    fn a_period_of_zero_or_less_or_nan_draws_one_solid_line() {
+        assert_eq!(dashes(0., 0., 100.), 1);
+        assert_eq!(dashes(2., -2., 100.), 1);
+        assert_eq!(dashes(f32::NAN, 2., 100.), 1);
+        assert_eq!(dashes(2., f32::NAN, 100.), 1);
+    }
+
+    #[test]
+    fn more_than_4096_dashes_draw_one_solid_line() {
+        assert_eq!(dashes(1., 1., 8192.), 4096);
+        assert_eq!(dashes(1., 1., 8194.), 1);
+        assert_eq!(dashes(1e-30, 1e-30, 100.), 1);
     }
 }

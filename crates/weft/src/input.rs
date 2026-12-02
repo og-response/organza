@@ -121,6 +121,9 @@ impl Ui {
                 released || ended
             }
             Event::Scroll { pos, delta } => {
+                if !(delta.x.is_finite() && delta.y.is_finite()) {
+                    return false;
+                }
                 self.pointer = Some(pos);
                 let Some(hit) = self.hit_test(pos) else { return false };
                 let mut n = hit.idx;
@@ -310,7 +313,7 @@ impl Ui {
     pub fn scroll_to(&mut self, id: NodeId, y: f32) {
         let Some(n) = self.resolve(id) else { return };
         let own = self.nodes[n as usize].own_layer;
-        if own == NONE {
+        if own == NONE || !y.is_finite() {
             return;
         }
         let y = y.clamp(0., self.max_scroll_of(n));
