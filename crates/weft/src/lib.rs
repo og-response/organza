@@ -18,6 +18,7 @@ pub mod list;
 mod path;
 mod raster;
 pub mod scene;
+mod scroll_metrics;
 pub mod text;
 mod text_input;
 mod tree;
@@ -35,6 +36,7 @@ pub use path::{Path, Segment};
 pub use raster::FillRule;
 pub use list::VirtualList;
 pub use overlay::Overlay;
+pub use scroll_metrics::ScrollMetrics;
 pub use scene::{DrawItem, Instance, KIND_ARC, KIND_COLOR_GLYPH, KIND_GLYPH, KIND_GRADIENT, KIND_IMAGE, KIND_POLY4, KIND_QUAD, KIND_SEGMENT, KIND_SHADOW, NO_CLIP};
 pub use tree::{FrameStats, Gradient, LayerKind, NodeId, Paint, Shadow, Transform, Ui};
 
@@ -44,5 +46,7 @@ pub use taffy;
 mod input_tests;
 #[cfg(test)]
 mod overlay_tests;
+#[cfg(test)]
+mod scroll_metrics_tests;
 #[cfg(test)]
 mod tests;

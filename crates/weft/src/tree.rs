@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use crate::color::Color;
-use crate::el::{DragHandler, El, Handler, HoverHandler, KeyHandler, Refine, Slot, div};
+use crate::el::{DragHandler, El, Handler, HoverHandler, KeyHandler, MetricsHandler, Refine, Slot, div};
 use crate::geom::{Corners, Point, Size};
 use crate::icon::{Icon, IconId};
 use crate::image::{ImageFill, ImageSlot};
@@ -211,6 +211,7 @@ pub(crate) struct Layer {
 pub(crate) struct Handlers {
     pub on_click: Option<Handler>,
     pub on_scroll: Option<Handler>,
+    pub on_metrics: Option<Box<MetricsHandler>>,
     pub on_key: Option<KeyHandler>,
     pub on_drag: Option<DragHandler>,
     pub on_hover: Option<HoverHandler>,
@@ -379,6 +380,8 @@ pub struct Ui {
     pub(crate) open_overlays: Vec<OpenOverlay>,
     /// The nodes with an `on_hover` handler that the pointer is in, innermost first.
     pub(crate) entered: Vec<NodeId>,
+    /// The nodes with an `on_scroll_metrics` handler. Freeing a node removes it.
+    pub(crate) metric_nodes: Vec<NodeId>,
 }
 
 impl Ui {
@@ -427,6 +430,7 @@ impl Ui {
             overlay_host: NONE,
             open_overlays: Vec::new(),
             entered: Vec::new(),
+            metric_nodes: Vec::new(),
         };
         let root_layer = ui.alloc_layer(NONE, LayerKind::Root);
         let ts = Rc::new(TextStyle::default());
@@ -581,7 +585,7 @@ impl Ui {
 
     /// Builds `el` under `parent` (NONE for the root) in `layer`.
     fn mount(&mut self, el: El, parent: u32, layer: u32, inherited: &Rc<TextStyle>) -> u32 {
-        let El { mut style, paint, hover, active, transition, text, text_style, children, layer: layer_kind, on_click, on_scroll, cursor, slot, painter, icon, input, focusable, focus, on_key, on_drag, on_hover } = el;
+        let El { mut style, paint, hover, active, transition, text, text_style, children, layer: layer_kind, on_click, on_scroll, on_metrics, cursor, slot, painter, icon, input, focusable, focus, on_key, on_drag, on_hover } = el;
         let focusable = focusable || input.is_some();
         let (children, input) = match input {
             Some(spec) => {
@@ -602,8 +606,8 @@ impl Ui {
         let state = |refine: Option<Refine>| refine.map(|r| StatePaint::new(r, &paint));
         let (hover, active, focus) = (state(hover), state(active), state(focus));
         let layer_kind = layer_kind.or_else(|| moves(&paint, hover.as_deref(), active.as_deref()).then_some(LayerKind::Cached));
-        let any_handler = on_click.is_some() || on_scroll.is_some() || on_key.is_some() || on_drag.is_some() || on_hover.is_some() || cursor.is_some();
-        let handlers = any_handler.then(|| Box::new(Handlers { on_click, on_scroll, on_key, on_drag, on_hover, on_dismiss: None, cursor }));
+        let any_handler = on_click.is_some() || on_scroll.is_some() || on_metrics.is_some() || on_key.is_some() || on_drag.is_some() || on_hover.is_some() || cursor.is_some();
+        let handlers = any_handler.then(|| Box::new(Handlers { on_click, on_scroll, on_metrics: on_metrics.map(Box::new), on_key, on_drag, on_hover, on_dismiss: None, cursor }));
         let idx = self.alloc_node(Node {
             generation: 0,
             live: true,
@@ -650,6 +654,9 @@ impl Ui {
         }
         if let Some(slot) = slot {
             slot.set(Some(self.id(idx)));
+        }
+        if self.nodes[idx as usize].handlers.as_ref().is_some_and(|h| h.on_metrics.is_some()) {
+            self.metric_nodes.push(self.id(idx));
         }
         idx
     }
@@ -711,7 +718,8 @@ impl Ui {
         Some(self.id(c))
     }
 
-    /// Removes the node and its subtree. Removing an overlay closes it.
+    /// Removes the node and its subtree. Removing an overlay closes it, and
+    /// so does removing the owner of an overlay.
     pub fn remove(&mut self, id: NodeId) {
         let Some(n) = self.resolve(id) else { return };
         if n == self.root || n == self.page || n == self.overlay_host {
@@ -724,6 +732,14 @@ impl Ui {
         if self.nodes[parent as usize].input.is_some() {
             return;
         }
+        self.free_node(id);
+        self.close_orphans();
+    }
+
+    /// Takes a node and its subtree out of their parent, without closing overlays.
+    pub(crate) fn free_node(&mut self, id: NodeId) {
+        let Some(n) = self.resolve(id) else { return };
+        let parent = self.nodes[n as usize].parent;
         let layer = self.nodes[n as usize].layer;
         self.nodes[parent as usize].children.retain(|&c| c != n);
         self.free_subtree(n);
@@ -731,7 +747,7 @@ impl Ui {
         self.mark_encode(layer);
     }
 
-    /// Removes every child of the node.
+    /// Removes every child of the node, and the overlays that are owned by them.
     pub fn clear_children(&mut self, id: NodeId) {
         let Some(n) = self.resolve(id) else { return };
         if self.nodes[n as usize].input.is_some() {
@@ -748,12 +764,16 @@ impl Ui {
         let layer = if node.own_layer != NONE { node.own_layer } else { node.layer };
         self.mark_layout(n);
         self.mark_encode(layer);
+        self.close_orphans();
     }
 
     fn free_subtree(&mut self, n: u32) {
         let children = std::mem::take(&mut self.nodes[n as usize].children);
         for c in children {
             self.free_subtree(c);
+        }
+        if self.nodes[n as usize].handlers.as_ref().is_some_and(|h| h.on_metrics.is_some()) {
+            self.metric_nodes.retain(|id| id.idx != n);
         }
         if self.hovered == n {
             self.hovered = NONE;
