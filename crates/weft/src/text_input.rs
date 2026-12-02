@@ -7,12 +7,13 @@
 //! wide as the box. The field is painted in the outer node's layer, so an
 //! edit encodes only that layer.
 
+use std::ops::Range;
 use std::time::{Duration, Instant};
 
 use crate::color::{Color, rgb};
 use crate::edit::{self, Clipboard, EditCommand, Motion, TextEdit};
 use crate::el::{El, Handler, text};
-use crate::geom::{Point, Rect};
+use crate::geom::{Point, Rect, Size};
 use crate::layout::{ensure_lines, ensure_run};
 use crate::scene::{Instance, quad};
 use crate::text::{LineSpan, ShapedRun};
@@ -45,8 +46,12 @@ pub(crate) struct Input {
     pub multiline: bool,
     pub on_change: Option<Handler>,
     pub on_submit: Option<Handler>,
-    /// How far a single-line text is scrolled left, in logical pixels.
-    pub scroll_x: f32,
+    /// How far the text is scrolled, in logical pixels: left for a single
+    /// line, up for several lines. It stays within [`max_scroll`].
+    pub scroll: Point,
+    /// The view the caret was last revealed in. A focused input that gets a
+    /// different view reveals its caret again, when it is painted.
+    pub revealed_for: Size,
     /// The column up and down keep, while they follow each other.
     pub goal_x: Option<f32>,
     /// When the blink started. The caret is shown in the even half-periods.
@@ -58,14 +63,21 @@ pub(crate) struct Input {
 /// the outer node keeps. A single-line field does not wrap.
 pub(crate) fn input_parts(spec: InputSpec, now: Instant) -> (El, Box<Input>) {
     let initial = one_line(&spec.initial, spec.multiline);
-    let field = if spec.multiline { text(initial.clone()).w_full() } else { text(initial.clone()).w_full().whitespace_nowrap() };
+    // A multi-line field is as tall as its box, so its box is its clip. Its
+    // text can run past it and scroll.
+    let field = if spec.multiline {
+        text(initial.clone()).w_full().h_full()
+    } else {
+        text(initial.clone()).w_full().whitespace_nowrap()
+    };
     let input = Input {
         edit: TextEdit::new(&initial),
         placeholder: spec.placeholder,
         multiline: spec.multiline,
         on_change: spec.on_change,
         on_submit: spec.on_submit,
-        scroll_x: 0.,
+        scroll: Point::default(),
+        revealed_for: Size::default(),
         goal_x: None,
         blink_from: now,
         caret_on: true,
@@ -185,8 +197,22 @@ impl CaretMap {
 impl Ui {
     /// The text of the input `id`.
     pub fn input_text(&self, id: NodeId) -> Option<&str> {
+        self.input_at(id).map(|i| i.edit.text.as_str())
+    }
+
+    /// The selected bytes of the input `id`: empty when only the caret is shown.
+    pub fn input_selection(&self, id: NodeId) -> Option<Range<usize>> {
+        self.input_at(id).map(|i| i.edit.selection())
+    }
+
+    /// The bytes of the composing text of the input `id`, if it has any.
+    pub fn input_marked(&self, id: NodeId) -> Option<Range<usize>> {
+        self.input_at(id).and_then(|i| i.edit.marked.clone())
+    }
+
+    fn input_at(&self, id: NodeId) -> Option<&Input> {
         let host = self.resolve(id)?;
-        self.nodes[host as usize].input.as_deref().map(|i| i.edit.text.as_str())
+        self.nodes[host as usize].input.as_deref()
     }
 
     /// Replaces the whole text, puts the caret at its end and clears the
@@ -195,6 +221,22 @@ impl Ui {
         let Some(host) = self.resolve(id).filter(|&n| self.nodes[n as usize].input.is_some()) else { return };
         let input = self.input_mut(host);
         input.edit = TextEdit::new(&one_line(text, input.multiline));
+        input.goal_x = None;
+        self.restart_blink(host);
+        self.sync_field(host);
+    }
+
+    /// Selects the bytes `range` of the input `id`, with the caret at its end.
+    /// The ends are clamped to the text and moved back to character
+    /// boundaries. The selection ends a composition but keeps the text. Does
+    /// not call `on_change`, and does nothing for a node that is not an input.
+    pub fn set_input_selection(&mut self, id: NodeId, range: Range<usize>) {
+        let Some(host) = self.resolve(id).filter(|&n| self.nodes[n as usize].input.is_some()) else { return };
+        let input = self.input_mut(host);
+        let (start, end) = (edit::snap(&input.edit.text, range.start), edit::snap(&input.edit.text, range.end));
+        input.edit.anchor = start;
+        input.edit.head = end;
+        input.edit.marked = None;
         input.goal_x = None;
         self.restart_blink(host);
         self.sync_field(host);
@@ -218,6 +260,10 @@ impl Ui {
         let host = std::mem::replace(&mut self.focused, NONE);
         self.drag_input = NONE;
         if host != NONE {
+            // Losing the focus ends the composition, and its text stays.
+            if let Some(input) = self.nodes[host as usize].input.as_deref_mut() {
+                input.edit.unmark();
+            }
             let field = self.field_of(host);
             self.queue_paint(field);
         }
@@ -268,10 +314,10 @@ impl Ui {
         let field = self.field_of(host);
         let map = CaretMap::of(self.nodes[field as usize].text.as_deref()?)?;
         let bounds = self.bounds(self.id(field))?;
-        let scroll = self.input_of(host).scroll_x;
+        let scroll = self.input_of(host).scroll;
         let (line, x) = map.caret_at(self.input_of(host).edit.head);
-        let top = bounds.y + line as f32 * map.line_height;
-        Some(self.caret_box(bounds.x - scroll + x, top, map.line_height))
+        let top = bounds.y + line as f32 * map.line_height - scroll.y;
+        Some(self.caret_box(bounds.x - scroll.x + x, top, map.line_height))
     }
 
     /// Counts a press: 1 for a single press, 2 for a double and 3 for a triple
@@ -406,9 +452,11 @@ impl Ui {
         let map = self.caret_map(host);
         let field = self.field_of(host);
         let Some(bounds) = self.bounds(self.id(field)) else { return 0 };
-        let x = pos.x - bounds.x + self.input_of(host).scroll_x;
+        let scroll = self.input_of(host).scroll;
+        let x = pos.x - bounds.x + scroll.x;
+        let y = pos.y - bounds.y + scroll.y;
         let last = map.lines.len() - 1;
-        let line = ((pos.y - bounds.y) / map.line_height).floor().clamp(0., last as f32) as usize;
+        let line = (y / map.line_height).floor().clamp(0., last as f32) as usize;
         map.byte_on_line(line, x)
     }
 
@@ -422,25 +470,55 @@ impl Ui {
         self.queue_paint(field);
     }
 
-    /// Scrolls a single-line input so the caret is in view, and not further
-    /// than the text needs.
+    /// Scrolls the input so the caret is in view, and not further than the
+    /// text needs: sideways for a single line, up and down for several.
     fn reveal_caret(&mut self, host: u32) {
         let map = self.caret_map(host);
-        let field = self.field_of(host);
-        let width = self.nodes[field as usize].layout.size.width;
+        self.reveal_in(host, &map);
+    }
+
+    /// [`Self::reveal_caret`] with the laid-out text at hand.
+    fn reveal_in(&mut self, host: u32, map: &CaretMap) {
+        let view = self.view_size(host);
+        let multiline = self.input_of(host).multiline;
+        let (line, x) = map.caret_at(self.input_of(host).edit.head);
+        let top = line as f32 * map.line_height;
+        let lh = map.line_height;
+        let limit = max_scroll(text_size(map), view, multiline);
         let input = self.input_mut(host);
-        if input.multiline {
-            input.scroll_x = 0.;
-            return;
+        let s = input.scroll;
+        let scroll = Point { x: follow(s.x, x, x + CARET_WIDTH, view.w), y: follow(s.y, top, top + lh, view.h) };
+        input.scroll = clamp_scroll(scroll, limit);
+        input.revealed_for = view;
+    }
+
+    /// The size of the box an input shows its text in: its content box,
+    /// inside the border and the padding.
+    fn view_size(&self, host: u32) -> Size {
+        let l = &self.nodes[host as usize].layout;
+        Size {
+            w: l.size.width - l.border.left - l.border.right - l.padding.left - l.padding.right,
+            h: l.size.height - l.border.top - l.border.bottom - l.padding.top - l.padding.bottom,
         }
-        let x = map.caret_at(input.edit.head).1;
-        let mut scroll = input.scroll_x;
-        if x < scroll {
-            scroll = x;
-        } else if x + CARET_WIDTH > scroll + width {
-            scroll = x + CARET_WIDTH - width;
+    }
+
+    /// Scrolls a multi-line input with its wheel, if its text does not fit.
+    /// Returns whether it took the wheel, so no ancestor scrolls then.
+    pub(crate) fn wheel_input(&mut self, host: u32, dy: f32) -> bool {
+        if !self.nodes[host as usize].input.as_deref().is_some_and(|i| i.multiline) {
+            return false;
         }
-        input.scroll_x = scroll.clamp(0., (map.width + CARET_WIDTH - width).max(0.));
+        let field = self.field_of(host);
+        let text = text_size(&self.caret_map(host));
+        let limit = max_scroll(text, self.view_size(host), true).y;
+        let current = self.input_of(host).scroll.y;
+        if limit <= 0. || (current + dy).clamp(0., limit) == current {
+            // At an end the wheel goes on to the ancestors, as it does for a scroll box.
+            return false;
+        }
+        self.input_mut(host).scroll.y = (current + dy).clamp(0., limit);
+        self.queue_paint(field);
+        true
     }
 
     /// Applies a text command to the input at `host`. Returns whether the
@@ -487,6 +565,23 @@ impl Ui {
         }
     }
 
+    /// After layout: a focused input whose box changed since its caret was
+    /// revealed reveals the caret again, and repaints its field.
+    pub(crate) fn reveal_resized_focus(&mut self) {
+        let host = self.focused;
+        if host == NONE || self.input_of(host).revealed_for == self.view_size(host) {
+            return;
+        }
+        self.reveal_caret(host);
+        let field = self.field_of(host);
+        self.queue_paint(field);
+    }
+
+    /// `v` rounded to a device pixel.
+    fn snap_to_device(&self, v: f32) -> f32 {
+        (v * self.scale).round() / self.scale
+    }
+
     /// A caret box at `x`, from `top` for `height`. Its left edge is moved
     /// down to a device pixel, so the box stays where the caret is.
     fn caret_box(&self, x: f32, top: f32, height: f32) -> Rect {
@@ -510,16 +605,23 @@ impl Ui {
         ensure_run(&mut t, &mut *self.text, &mut self.shapes, self.frame, &mut self.work.shapes);
         ensure_lines(&mut t, size.width);
         let map = CaretMap::of(&t).expect("shaped");
+        // The text can only have shrunk since the last paint, so the scroll is kept in range.
+        let limit = max_scroll(text_size(&map), self.view_size(host), self.input_of(host).multiline);
+        let scroll = clamp_scroll(self.input_of(host).scroll, limit);
+        self.input_mut(host).scroll = scroll;
         let input = self.input_of(host);
         let edit = input.edit.clone();
-        let (scroll, caret_on, placeholder) = (input.scroll_x, input.caret_on, input.placeholder.clone());
+        let (caret_on, placeholder) = (input.caret_on, input.placeholder.clone());
         let focused = self.focused == host;
         let lh = map.line_height;
-        let at = Point { x: origin.x - scroll, y: origin.y };
+        let at = Point { x: origin.x - scroll.x, y: origin.y - scroll.y };
         let color = t.style.color;
         if edit.is_selecting() {
             for (line, from, to) in map.spans(edit.selection()) {
-                let rect = Rect::new(at.x + from, at.y + line as f32 * lh, to - from, lh);
+                // Rows share their edges: a row ends where the next one starts, on a device pixel.
+                let top = self.snap_to_device(at.y + line as f32 * lh);
+                let bottom = self.snap_to_device(at.y + (line + 1) as f32 * lh);
+                let rect = Rect::new(at.x + from, top, to - from, bottom - top);
                 out.push(quad(rect, [0.; 4], clip, rgb(SELECTION).opacity(SELECTION_OPACITY * alpha), Color::TRANSPARENT, 0.));
             }
         }
@@ -582,6 +684,37 @@ fn apply(input: &mut Input, map: &CaretMap, command: EditCommand) {
         EditCommand::Mark { text, selected } => edit.mark(&one_line(&text, multiline), selected),
         EditCommand::Unmark => edit.unmark(),
         EditCommand::Copy | EditCommand::Cut | EditCommand::Paste => {}
+    }
+}
+
+/// The size of the text as it is laid out: its width, and the height of its lines.
+fn text_size(map: &CaretMap) -> Size {
+    Size { w: map.width, h: map.lines.len() as f32 * map.line_height }
+}
+
+/// How far a text of size `text` can scroll in a box of size `view`. A single
+/// line scrolls sideways past the caret's width, several lines up and down.
+fn max_scroll(text: Size, view: Size, multiline: bool) -> Point {
+    if multiline {
+        Point { x: 0., y: (text.h - view.h).max(0.) }
+    } else {
+        Point { x: (text.w + CARET_WIDTH - view.w).max(0.), y: 0. }
+    }
+}
+
+fn clamp_scroll(scroll: Point, limit: Point) -> Point {
+    Point { x: scroll.x.clamp(0., limit.x), y: scroll.y.clamp(0., limit.y) }
+}
+
+/// The scroll that keeps the span `start..end` inside a view of `size`, from
+/// `scroll`: it moves the least that shows the span's start and its end.
+fn follow(scroll: f32, start: f32, end: f32, size: f32) -> f32 {
+    if start < scroll {
+        start
+    } else if end > scroll + size {
+        end - size
+    } else {
+        scroll
     }
 }
 

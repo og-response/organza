@@ -666,3 +666,249 @@ fn the_field_is_as_wide_as_the_input_box() {
     let f = ui.resolve(field(&ui, id)).unwrap();
     assert!((ui.nodes[f as usize].layout.size.width - 120.).abs() < 0.01);
 }
+
+// Vertical scrolling of a multi-line input with a fixed height.
+
+fn lines(n: usize) -> String {
+    (0..n).map(|i| format!("line {i}")).collect::<Vec<_>>().join("\n")
+}
+
+fn boxed(text: &str, h: f32) -> El {
+    text_input(text).multiline().w(200.).h(h)
+}
+
+#[test]
+fn the_caret_line_is_scrolled_into_a_fixed_height_box_after_each_move() {
+    let (mut ui, id) = input(boxed(&lines(10), 60.));
+    ui.focus(id);
+    let bounds = ui.bounds(id).unwrap();
+    let caret = ui.caret_rect(id).unwrap();
+    assert!(caret.y >= bounds.y - 0.01 && caret.bottom() <= bounds.bottom() + 0.01, "{caret:?} in {bounds:?}");
+    mv(&mut ui, Motion::Start, false);
+    let caret = ui.caret_rect(id).unwrap();
+    assert!((caret.y - bounds.y).abs() < 0.01, "back at the start the text is scrolled back");
+}
+
+#[test]
+fn typing_lines_below_the_box_keeps_the_caret_in_it() {
+    let (mut ui, id) = input(boxed("", 60.));
+    ui.focus(id);
+    for _ in 0..8 {
+        ui.edit(EditCommand::Newline);
+    }
+    let bounds = ui.bounds(id).unwrap();
+    let caret = ui.caret_rect(id).unwrap();
+    assert!(caret.y >= bounds.y - 0.01 && caret.bottom() <= bounds.bottom() + 0.01, "{caret:?} in {bounds:?}");
+}
+
+#[test]
+fn dragging_past_the_last_visible_line_keeps_the_caret_in_the_box() {
+    let (mut ui, id) = input(boxed(&lines(10), 60.));
+    let bounds = ui.bounds(id).unwrap();
+    press(&mut ui, point(bounds.x + 5., bounds.y + 5.));
+    ui.dispatch(Event::MouseMove { pos: point(bounds.x + 5., bounds.bottom() + 40.) });
+    ui.prepare();
+    let caret = ui.caret_rect(id).unwrap();
+    assert!(caret.y >= bounds.y - 0.01 && caret.bottom() <= bounds.bottom() + 0.01, "{caret:?} in {bounds:?}");
+}
+
+#[test]
+fn the_wheel_scrolls_a_multi_line_input_whose_text_does_not_fit() {
+    let (mut ui, id) = input(boxed(&lines(10), 60.));
+    let bounds = ui.bounds(id).unwrap();
+    let before = field_layer(&ui, id)[0].rect[1];
+    ui.dispatch(Event::Scroll { pos: point(bounds.x + 5., bounds.y + 5.), delta: point(0., 40.) });
+    ui.prepare();
+    let after = field_layer(&ui, id)[0].rect[1];
+    assert!((after - (before - 40.)).abs() < 0.01, "the text moved up by the wheel: {before} -> {after}");
+}
+
+#[test]
+fn the_wheel_stops_at_the_text_end_with_the_last_line_at_the_box_bottom() {
+    let (mut ui, id) = input(boxed(&lines(10), 60.));
+    let bounds = ui.bounds(id).unwrap();
+    let first = field_layer(&ui, id)[0].rect[1];
+    ui.dispatch(Event::Scroll { pos: point(bounds.x + 5., bounds.y + 5.), delta: point(0., 1e6) });
+    ui.prepare();
+    let last = field_layer(&ui, id).last().unwrap().rect[1];
+    // The text is 10 lines and the box 60 high: the last line's top is 9 lines
+    // down from the first, less the 10 lines minus the box that scrolled away.
+    assert!((last - first - (bounds.h - LINE)).abs() < 1., "the last line is at the bottom: first {first}, last {last}");
+}
+
+#[test]
+fn a_wheel_over_an_input_that_fits_scrolls_its_ancestor() {
+    let (scroller, slot) = (Slot::default(), Slot::default());
+    let mut ui = ui_with(div().h(100.).overflow_y_scroll().slot(&scroller).child(boxed("one line", 60.).slot(&slot)).child(div().h(300.)));
+    let (id, container) = (slot.get().unwrap(), scroller.get().unwrap());
+    let bounds = ui.bounds(id).unwrap();
+    ui.dispatch(Event::Scroll { pos: point(bounds.x + 5., bounds.y + 5.), delta: point(0., 30.) });
+    assert_eq!(ui.scroll_y(container), Some(30.));
+}
+
+#[test]
+fn a_wheel_over_an_input_that_does_not_fit_leaves_its_ancestor_alone() {
+    let (scroller, slot) = (Slot::default(), Slot::default());
+    let mut ui = ui_with(div().h(100.).overflow_y_scroll().slot(&scroller).child(boxed(&lines(10), 60.).slot(&slot)).child(div().h(300.)));
+    let (id, container) = (slot.get().unwrap(), scroller.get().unwrap());
+    let bounds = ui.bounds(id).unwrap();
+    ui.dispatch(Event::Scroll { pos: point(bounds.x + 5., bounds.y + 5.), delta: point(0., 30.) });
+    assert_eq!(ui.scroll_y(container), Some(0.));
+}
+
+// The selection, the marked text and the focus.
+
+#[test]
+fn the_selection_and_the_marked_text_are_read_from_any_input() {
+    let (mut ui, id) = input(text_input("hello"));
+    assert_eq!(ui.input_selection(id), Some(5..5));
+    ui.focus(id);
+    mv(&mut ui, Motion::Start, false);
+    mv(&mut ui, Motion::Right, true);
+    assert_eq!(ui.input_selection(id), Some(0..1));
+    ui.edit(EditCommand::Mark { text: "ni".into(), selected: 2..2 });
+    assert_eq!((ui.input_marked(id), ui.input_selection(id)), (Some(0..2), Some(2..2)));
+    assert_eq!(text_of(&ui, id), "niello");
+}
+
+#[test]
+fn blurring_ends_the_composition_and_keeps_its_text() {
+    let (mut ui, id) = input(text_input("ab"));
+    ui.focus(id);
+    ui.edit(EditCommand::Mark { text: "xy".into(), selected: 2..2 });
+    ui.blur();
+    assert_eq!(ui.input_marked(id), None);
+    assert_eq!(text_of(&ui, id), "abxy");
+}
+
+
+// Selecting a range, as an input system does when it replaces text.
+
+#[test]
+fn set_input_selection_selects_the_range_with_the_caret_at_its_end() {
+    let (mut ui, id) = input(text_input("h\u{e9}llo"));
+    ui.focus(id);
+    ui.set_input_selection(id, 0..3);
+    assert_eq!((ui.input_selection(id), text_of(&ui, id).as_str()), (Some(0..3), "h\u{e9}llo"));
+    assert!(ui.edit(EditCommand::Insert("x".into())));
+    assert_eq!(text_of(&ui, id), "xllo");
+}
+
+#[test]
+fn set_input_selection_clamps_to_the_text_and_to_character_boundaries() {
+    let (mut ui, id) = input(text_input("h\u{e9}llo"));
+    ui.set_input_selection(id, 2..99);
+    assert_eq!(ui.input_selection(id), Some(1..6));
+}
+
+#[test]
+fn set_input_selection_ends_a_composition_and_keeps_the_text() {
+    let (mut ui, id) = input(text_input("ab"));
+    ui.focus(id);
+    ui.edit(EditCommand::Mark { text: "xy".into(), selected: 2..2 });
+    ui.set_input_selection(id, 0..0);
+    assert_eq!((ui.input_marked(id), text_of(&ui, id).as_str()), (None, "abxy"));
+}
+
+#[test]
+fn set_input_selection_does_not_call_on_change_and_works_without_focus() {
+    let (count, on_change) = counter();
+    let (mut ui, id) = input(text_input("ab").on_change(on_change));
+    ui.set_input_selection(id, 0..2);
+    assert_eq!((count.get(), ui.focused(), ui.input_selection(id)), (0, None, Some(0..2)));
+}
+
+#[test]
+fn set_input_selection_does_nothing_for_a_node_that_is_not_an_input() {
+    let (mut ui, _) = input(text_input("ab"));
+    let root = ui.root();
+    ui.set_input_selection(root, 0..1);
+    assert_eq!(ui.input_selection(root), None);
+}
+
+#[test]
+fn set_input_selection_reveals_the_caret_of_a_long_line() {
+    let (mut ui, id) = input(text_input("").w(80.));
+    ui.focus(id);
+    insert(&mut ui, "abcdefghijklmnopqrstuvwxyz");
+    mv(&mut ui, Motion::Start, false);
+    ui.set_input_selection(id, 0..26);
+    let bounds = ui.bounds(id).unwrap();
+    let caret = ui.caret_rect(id).unwrap();
+    assert!(caret.x >= bounds.x && caret.right() <= bounds.right(), "caret {caret:?} in {bounds:?}");
+}
+
+// A focused input whose box changes keeps its caret in view.
+
+fn caret_in(ui: &Ui, id: NodeId) -> bool {
+    let bounds = ui.bounds(id).unwrap();
+    let caret = ui.caret_rect(id).unwrap();
+    caret.y >= bounds.y - 0.01 && caret.bottom() <= bounds.bottom() + 0.01
+}
+
+#[test]
+fn a_focused_input_that_narrows_keeps_its_caret_line_in_view() {
+    // At 240 wide each paragraph is two lines; at 150 it is three or four, so the caret moves down.
+    let paragraphs = ["the quick brown fox jumps over the lazy dog"; 3].join("\n");
+    let (mut ui, id) = input(boxed(&paragraphs, 100.).w(240.));
+    ui.focus(id);
+    ui.set_style(id, |s| s.size.width = taffy::Dimension::length(150.));
+    ui.prepare();
+    assert!(caret_in(&ui, id));
+}
+
+#[test]
+fn a_focused_input_that_gets_shorter_keeps_its_caret_line_in_view() {
+    let (mut ui, id) = input(boxed(&lines(10), 124.));
+    ui.focus(id);
+    ui.set_style(id, |s| s.size.height = taffy::Dimension::length(70.));
+    ui.prepare();
+    assert!(caret_in(&ui, id));
+}
+
+#[test]
+fn an_unfocused_input_that_gets_shorter_only_clamps_its_scroll() {
+    let (mut ui, id) = input(boxed(&lines(10), 124.));
+    let bounds = ui.bounds(id).unwrap();
+    let first = field_layer(&ui, id)[0].rect[1];
+    ui.dispatch(Event::Scroll { pos: point(bounds.x + 5., bounds.y + 5.), delta: point(0., 1e6) });
+    ui.set_style(id, |s| s.size.height = taffy::Dimension::length(70.));
+    ui.prepare();
+    // The wheel put the text 10 lines less the 124 of the box up. That is still in range
+    // for the 70 box, so it stays: nothing is revealed for an input without the focus.
+    let last = field_layer(&ui, id).last().unwrap().rect[1];
+    let scroll = first + 9. * LINE - last;
+    assert!((scroll - (10. * LINE - 124.)).abs() < 1., "the offset is kept: {scroll}");
+}
+
+// The wheel moves an input only while its text can move.
+
+#[test]
+fn the_wheel_goes_to_the_ancestor_once_the_input_is_at_its_end() {
+    let (scroller, slot) = (Slot::default(), Slot::default());
+    let mut ui = ui_with(div().h(100.).overflow_y_scroll().slot(&scroller).child(boxed(&lines(10), 60.).slot(&slot)).child(div().h(300.)));
+    let (id, container) = (slot.get().unwrap(), scroller.get().unwrap());
+    let bounds = ui.bounds(id).unwrap();
+    let pos = point(bounds.x + 5., bounds.y + 5.);
+    ui.dispatch(Event::Scroll { pos, delta: point(0., 1e6) });
+    assert_eq!(ui.scroll_y(container), Some(0.), "the first wheel moves the input");
+    ui.dispatch(Event::Scroll { pos, delta: point(0., 30.) });
+    assert_eq!(ui.scroll_y(container), Some(30.), "at its end the input leaves the wheel to its ancestor");
+}
+
+// Selection rows share their edges on device pixels.
+
+#[test]
+fn selection_rows_meet_on_device_pixels_at_a_fractional_origin() {
+    let mut ui = ui_with(div().flex_col().child(div().h(10.3)).child(text_input("aaaa\nbbbb").multiline().w(200.).slot(&Slot::default())));
+    let id = ui.children(ui.root())[0];
+    let id = ui.children(id)[1];
+    ui.set_input_selection(id, 0..9);
+    ui.prepare();
+    let rows: Vec<Rect> = field_layer(&ui, id).iter().filter(|i| i.kind == KIND_QUAD).map(|i| Rect::new(i.rect[0], i.rect[1], i.rect[2], i.rect[3])).collect();
+    assert_eq!(rows.len(), 2, "one selection row per line");
+    for r in &rows {
+        assert!((r.y - r.y.round()).abs() < 1e-4 && (r.bottom() - r.bottom().round()).abs() < 1e-4, "edges on pixels: {r:?}");
+    }
+    assert_eq!(rows[0].bottom(), rows[1].y, "the first row ends where the second starts");
+}

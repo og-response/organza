@@ -27,15 +27,15 @@ acceptance check and a look at the running app. Speed claims are measured.
 - Text inputs: single and multi-line editing, selection by mouse and keys,
   word and line motions, a blinking caret, placeholder, IME composition,
   clipboard; typing encodes only the input's own layer
+- Text inputs on macOS: keyboard, accents, IME and the system clipboard
+  through `NSTextInputClient`; multi-line inputs scroll to the caret
 
 ## Next
 
-1. Text inputs on macOS: keyboard, IME and the system clipboard. Vertical
-   scrolling for multi-line inputs with a fixed height.
-2. Colour emoji.
-3. Gradient text and text shadow.
-4. Backdrop blur (frosted glass).
-5. Damage-rect drawing: the GPU redraws only the pixels that changed.
-6. Layer opacity as a draw parameter, like transforms: fading a large
+1. Colour emoji.
+2. Gradient text and text shadow.
+3. Backdrop blur (frosted glass).
+4. Damage-rect drawing: the GPU redraws only the pixels that changed.
+5. Layer opacity as a draw parameter, like transforms: fading a large
    subtree costs one number, not a re-encode.
-7. Gallery v2 with every feature; a feature and speed comparison with GPUI.
+6. Gallery v2 with every feature; a feature and speed comparison with GPUI.
