@@ -1,0 +1,15 @@
+Workspace quote interval: 16 ms
+
+scenario         retention    fps   cpu p50   cpu p95 instr p50    proc p-cores   memory    build  prepaint   layout    paint  built reused layers  tiles rebuilds
+Spinner                 on     60    0.57ms    0.87ms      8.0M      5%    100%    197MB   0.20ms    0.08ms   0.00ms   0.15ms    1.0    1.0   0.00   0.00     0.00
+ScrollSidebar           on     60    0.64ms    0.84ms      9.2M      5%    100%    209MB   0.20ms    0.08ms   0.00ms   0.18ms    1.0    1.0   0.04   0.01     0.00
+ScrollPage              on     60    0.36ms    0.97ms      2.5M      5%    100%    236MB   0.07ms    0.10ms   0.00ms   0.13ms    1.3    1.0   0.75   0.24     0.00
+ScrollTable             on     60    0.69ms    0.90ms      5.8M      6%    100%    231MB   0.07ms    0.16ms   0.07ms   0.14ms    1.0    3.0   1.00   0.00     0.00
+RefreshTable            on     30    0.30ms    0.73ms      4.1M      3%    100%    232MB   0.08ms    0.08ms   0.00ms   0.11ms    2.0    1.9   0.98   0.00     0.00
+ScrollList              on     60    0.34ms    0.67ms      3.2M      4%    100%    236MB   0.03ms    0.07ms   0.02ms   0.10ms    1.0    2.0   1.00   0.00     0.00
+WorkspaceQuotes         on     60    2.11ms    2.79ms     29.7M     14%    100%    287MB   0.06ms    0.89ms   0.10ms   0.54ms    5.7    9.0   0.00   0.00     0.00
+WorkspaceScroll         on     59    3.02ms    3.73ms     29.9M     19%     92%    325MB   0.10ms    1.11ms   0.13ms   0.82ms    5.0    9.0   0.00   0.00     0.00
+WorkspaceHover          on     57    2.04ms    3.91ms     15.9M     16%     83%    328MB   0.09ms    0.97ms   0.05ms   0.61ms    4.6    9.0   0.00   0.00     0.00
+
+cpu p50/p95: main thread CPU per frame. instr p50: main thread instructions per frame, which unlike CPU time do not depend on the core or the clock the thread got. proc: the whole process, render threads included. p-cores: the share of the process's CPU time on performance cores. memory: the process's memory at the end, resident on Linux, its footprint on macOS. build, prepaint, paint: per frame; layout is Taffy's share of prepaint. built, reused: views per frame. layers: scroll containers drawn from a scroll layer's cached tiles, tiles: scroll layer tiles repainted, rebuilds: scroll layers painted again before an input event, per frame. "-": not counted by upstream GPUI.
+Measured with a helper process holding the CPU's clock up; --no-hold-clock measures without it.

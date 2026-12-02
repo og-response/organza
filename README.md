@@ -82,12 +82,13 @@ dependencies. The full guide is in [docs/GUIDE.md](docs/GUIDE.md).
 
 ## Speed
 
-On the owner's Mac (Apple silicon), 2 December 2026, the benchmark showcase
-spends 0.04 ms of main-thread CPU per frame in its Spinner scene (median). The
-same scene costs GPUI Fast 0.43 ms and GPUI 3.11 ms. The showcase binary is
-1.49 MB as built; GPUI Fast's is 19.47 MB as built. These
-times come from an earlier build (c7bd173); the sizes are of version 0.10. The method,
-the machine and every scenario are in [BENCHMARKS.md](BENCHMARKS.md).
+On the owner's Mac (Apple silicon), 2 December 2026, a 60 Hz display, the
+benchmark showcase of version 0.10 takes 0.07–0.87 ms of main-thread CPU per
+frame (median, by scene). GPUI Fast takes 0.33–2.47 ms and GPUI 1.87–6.97 ms.
+Frames a second are the same in seven of nine scenes; in WorkspaceQuotes Weft
+drew 52 against 59–60, most likely because of the benchmark's own timer. The showcase
+binary is 1.49 MB as built; GPUI Fast's is 19.47 MB. The method, the machine,
+every scenario and where Weft is slower are in [BENCHMARKS.md](BENCHMARKS.md).
 
 ## Add it to a project
 

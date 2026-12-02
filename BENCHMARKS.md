@@ -10,13 +10,99 @@ machine, and keeps every report in `bench/results/`.
 ## Results
 
 Measured on 2 December 2026 on the owner's Mac (Apple silicon),
-one display at 240 Hz. Five rounds; each round runs the three frameworks in a
-different order, with a 5 s pause between runs. Other programs ran on the
-machine at the same time; the rotation spreads them over all three. Each
-cell is the median of the five. The Weft measured is c7bd173, from before the
-widgets and version 0.10; its speed has not been measured again since. Raw reports: [`bench/results/2026-12-02-1403/`](bench/results/2026-12-02-1403/).
+one display at 60 Hz. Weft is version 0.10 (ffbb968). Five rounds; each round runs the three
+frameworks in a different order, with a 5 s pause between runs. Other programs
+ran on the machine at the same time (load 15 at the start, 7 at the end); the
+rotation spreads them over all three. Each cell is the median of the five.
+Raw reports: [`bench/results/2026-12-02-2244/`](bench/results/2026-12-02-2244/).
 
 ### Main-thread CPU per frame, median (p50) and p95, in ms
+
+| Scenario | Weft | GPUI Fast | GPUI | GPUI Fast ÷ Weft | GPUI ÷ Weft |
+| --- | --- | --- | --- | --- | --- |
+| Spinner | 0.09 / 0.16 | 0.64 / 0.87 | 3.57 / 3.94 | 7.1× / 5.4× | 40× / 25× |
+| ScrollSidebar | 0.07 / 0.15 | 0.86 / 0.98 | 3.75 / 4.09 | 12× / 6.5× | 54× / 27× |
+| ScrollPage | 0.15 / 0.23 | 0.36 / 0.97 | 3.78 / 4.09 | 2.4× / 4.2× | 25× / 18× |
+| ScrollTable | 0.28 / 0.35 | 0.64 / 0.85 | 2.57 / 2.72 | 2.3× / 2.4× | 9.2× / 7.8× |
+| RefreshTable | 0.18 / 0.28 | 0.33 / 0.85 | 2.40 / 2.83 | 1.8× / 3.0× | 13× / 10× |
+| ScrollList | 0.16 / 0.30 | 0.37 / 0.67 | 1.87 / 2.19 | 2.3× / 2.2× | 12× / 7.3× |
+| WorkspaceQuotes | 0.67 / 1.71 | 2.11 / 2.79 | 6.89 / 7.77 | 3.1× / 1.6× | 10× / 4.5× |
+| WorkspaceScroll | 0.87 / 2.24 | 2.47 / 3.17 | 6.97 / 8.15 | 2.8× / 1.4× | 8.0× / 3.6× |
+| WorkspaceHover | 0.41 / 1.93 | 2.04 / 2.94 | 6.75 / 8.04 | 5.0× / 1.5× | 16× / 4.2× |
+
+### Main-thread instructions per frame (p50, millions) and whole-process CPU
+
+| Scenario | Weft | GPUI Fast | GPUI | Process CPU: Weft / GPUI Fast / GPUI |
+| --- | --- | --- | --- | --- |
+| Spinner | 0.3M | 8.0M | 77.9M | 2% / 5% / 23% |
+| ScrollSidebar | 0.5M | 9.2M | 78.4M | 1% / 7% / 24% |
+| ScrollPage | 0.6M | 2.5M | 78.4M | 2% / 5% / 25% |
+| ScrollTable | 1.3M | 5.8M | 44.6M | 3% / 5% / 17% |
+| RefreshTable | 1.2M | 4.1M | 42.2M | 2% / 3% / 10% |
+| ScrollList | 0.5M | 3.2M | 34.9M | 2% / 4% / 13% |
+| WorkspaceQuotes | 6.4M | 29.7M | 147.9M | 5% / 14% / 37% |
+| WorkspaceScroll | 2.6M | 30.8M | 150.5M | 8% / 16% / 39% |
+| WorkspaceHover | 0.9M | 28.3M | 144.8M | 7% / 15% / 37% |
+
+### Frames drawn a second and memory footprint
+
+| Scenario | fps: Weft / GPUI Fast / GPUI | Memory: Weft / GPUI Fast / GPUI |
+| --- | --- | --- |
+| Spinner | 60 / 60 / 60 | 193 / 197 / 199 MB |
+| ScrollSidebar | 60 / 60 / 60 | 194 / 210 / 199 MB |
+| ScrollPage | 60 / 60 / 60 | 194 / 236 / 199 MB |
+| ScrollTable | 60 / 60 / 60 | 195 / 231 / 201 MB |
+| RefreshTable | 31 / 30 / 30 | 196 / 231 / 201 MB |
+| ScrollList | 60 / 60 / 60 | 196 / 235 / 203 MB |
+| WorkspaceQuotes | 52 / 60 / 59 | 204 / 286 / 228 MB |
+| WorkspaceScroll | 59 / 60 / 60 | 215 / 317 / 231 MB |
+| WorkspaceHover | 58 / 60 / 60 | 212 / 289 / 231 MB |
+
+### What the numbers say
+
+- **Better: main-thread CPU**, in all nine scenarios. At the median Weft takes
+  1.8–12× less than GPUI Fast and 8–54× less than GPUI. At p95 it takes
+  1.4–6.5× and 3.6–27× less. Instructions, which do not depend on the clock or
+  the core, show the same order: 3.4–31× fewer than GPUI Fast and 23–260×
+  fewer than GPUI.
+- **Better: process CPU**, 1.5–7× less than GPUI Fast and 5–24× less than GPUI.
+  Weft has no render thread: it encodes on the main thread and the GPU does
+  the rest.
+- **Equal: frames a second** in seven of the nine scenarios (within one frame).
+- **Worse: frames a second in WorkspaceQuotes** (52 against 59–60) and
+  WorkspaceHover (58 against 60). In WorkspaceQuotes the likely cause is the
+  benchmark's quote timer: it started its next 16 ms only after the frame's
+  work, so on a 60 Hz display (16.7 ms) it missed every second frame when that
+  work took over 0.7 ms. A test that replays the timer shows it. The timer now
+  counts from the time the tick was due; the scene has not been measured
+  again. The cause in WorkspaceHover was not looked into.
+- **Single rounds were lower still**: WorkspaceQuotes drew 33 fps in round 1
+  and WorkspaceScroll 34 in round 3. GPUI and GPUI Fast had no such round.
+- **The workspace ran on slow cores.** macOS kept Weft's main thread mostly on
+  efficiency cores there (P-core share 47–61 % in WorkspaceQuotes, 0–7 % in the
+  other two) and GPUI's and GPUI Fast's on performance cores (83–100 %). That
+  raises Weft's CPU times in those three scenes; by how much is not known. The
+  instructions are not affected.
+- **Memory** is the window's floor in all three; see below. Weft takes 2–32 %
+  less than GPUI Fast, and 3–11 % less than GPUI.
+
+### Frame-time tail
+
+Weft also prints the 99th percentile and the worst frame of each run. Over
+all five rounds, the worst p99 is 0.30–0.44 ms in the six showcase scenarios
+and 2.4–2.8 ms in the three workspace ones. The worst frame in 10,800 is
+3.74 ms, under a quarter of a 60 Hz frame. `gpui_perf` does not print p99 or
+the worst frame.
+
+## An earlier build at 240 Hz
+
+The same benchmark with Weft c7bd173, from before the widgets and version
+0.10, on a 240 Hz display, same machine and day.
+The two runs are not comparable frame by frame: at 60 Hz every frame carries
+a tick of the quote stream and four times the idle time between frames.
+Raw reports: [`bench/results/2026-12-02-1403/`](bench/results/2026-12-02-1403/).
+
+### 240 Hz: main-thread CPU per frame, median (p50) and p95, in ms
 
 | Scenario | Weft | GPUI Fast | GPUI | GPUI Fast ÷ Weft | GPUI ÷ Weft |
 | --- | --- | --- | --- | --- | --- |
@@ -30,7 +116,7 @@ widgets and version 0.10; its speed has not been measured again since. Raw repor
 | WorkspaceScroll | 0.12 / 0.46 | 1.15 / 2.29 | 3.32 / 6.93 | 9.6× / 5.0× | 28× / 15× |
 | WorkspaceHover | 0.05 / 0.36 | 0.86 / 1.98 | 3.04 / 6.62 | 17.2× / 5.5× | 61× / 18× |
 
-### Main-thread instructions per frame (p50, millions) and whole-process CPU
+### 240 Hz: main-thread instructions per frame (p50, millions) and whole-process CPU
 
 | Scenario | Weft | GPUI Fast | GPUI | Process CPU: Weft / GPUI Fast / GPUI |
 | --- | --- | --- | --- | --- |
@@ -44,7 +130,7 @@ widgets and version 0.10; its speed has not been measured again since. Raw repor
 | WorkspaceScroll | 1.7M | 16.5M | 71.0M | 7% / 36% / 86% |
 | WorkspaceHover | 0.4M | 13.1M | 65.0M | 5% / 26% / 89% |
 
-### Frames drawn a second and memory footprint
+### 240 Hz: frames drawn a second and memory footprint
 
 | Scenario | fps: Weft / GPUI Fast / GPUI | Memory: Weft / GPUI Fast / GPUI |
 | --- | --- | --- |
@@ -58,7 +144,7 @@ widgets and version 0.10; its speed has not been measured again since. Raw repor
 | WorkspaceScroll | 227 / 240 / 205 | 218 / 311 / 232 MB |
 | WorkspaceHover | 218 / 220 / 226 | 218 / 311 / 234 MB |
 
-### What the numbers say
+### 240 Hz: what the numbers say
 
 - **Main-thread CPU per frame**, in the seven scenarios that draw every
   frame, is 5–17× lower than GPUI Fast's and 27–106× lower than upstream
@@ -84,7 +170,7 @@ widgets and version 0.10; its speed has not been measured again since. Raw repor
   takes 4–5 MB less than Weft on the six showcase pages and 14–16 MB more
   on the workspace.
 
-### Frame-time tail
+### 240 Hz: frame-time tail
 
 Weft also prints the 99th percentile and the worst frame of each run. Over
 all five rounds:
@@ -183,7 +269,7 @@ and transitions are patches of a few instances: no layout, no re-encode.
 | Memory | `phys_footprint` at the end | same |
 | Clock | a helper process spins at user-interactive QoS | same |
 | Scrolling | 32 px a frame, a wheel event at the centre of the target, back at either end | same |
-| Timers | status bar 500 ms, unread count 2 s, table refresh 33 ms, spinner 800 ms, quote stream 16 ms (sleep, then tick) | same |
+| Timers | status bar 500 ms, unread count 2 s, table refresh 33 ms, spinner 800 ms, quote stream 16 ms (sleep, then tick) | same; the next quote tick counts from when the last was due |
 | Content | 245 sidebar pages, 24 component sections, 5,000 table rows of 8 columns, 5,000 messages; a workspace of 200 symbols, 6 panels and the same quote formulas | same text, sizes and colours |
 | Table and watchlist cells | `overflow_hidden`, `whitespace_nowrap` | same |
 | Workspace hover | the pointer walks the watchlist rows and back | same |
@@ -199,14 +285,16 @@ and transitions are patches of a few instances: no layout, no re-encode.
   search field's input handler). Panels grow from a zero basis where
   `gpui_perf` fixes `flex_basis`; the layout is the same. Panel contents and
   the status bar get `.layer()` where `gpui_perf` uses `cached()`. Tabs do
-  not switch. The stream ticks with the display, 60 ticks a second where
-  `gpui_perf` gets about 62.
+  not switch. The stream ticks with the frames, at most one tick a frame:
+  60 ticks a second on a 60 Hz display, where `gpui_perf` gets about 62.
 - **Memory floor.** An empty Weft window that draws frames already has a
   180 MB footprint, 145 MB of it the system's graphics memory for the window
   and its drawables. GPUI's footprint has the same floor, so memory differs
   by tens of MB at most in these scenes and is not a claim.
 
 ## Earlier runs
+
+These compare with the 240 Hz run above.
 
 [`2026-12-02-1253`](bench/results/2026-12-02-1253/) (three rounds, the six
 showcase scenarios) and [`2026-12-02-1323`](bench/results/2026-12-02-1323/)

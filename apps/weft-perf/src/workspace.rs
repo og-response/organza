@@ -1373,12 +1373,13 @@ impl Workspace {
         self.next_tick
     }
 
-    /// Ticks the stream if it is due. The next tick is a full interval after
-    /// this one's work, as `gpui_perf`'s timer sleeps after each tick.
+    /// Ticks the stream if it is due. The next tick counts from the time this
+    /// one was due, not from now: a tick waits for a frame, and on a 60 Hz
+    /// display an interval that starts after the frame misses the next one.
     pub fn step(&mut self, ui: &mut Ui, now: Instant) {
-        if self.next_tick.is_some_and(|at| now >= at) {
+        if let Some(due) = self.next_tick.filter(|&due| now >= due) {
             self.tick(ui);
-            self.next_tick = Some(Instant::now() + STREAM_EVERY);
+            self.next_tick = Some((due + STREAM_EVERY).max(now));
         }
     }
 
@@ -1553,5 +1554,34 @@ impl Workspace {
         let row = frame % (rows * 2);
         let row = if row < rows { row } else { rows * 2 - 1 - row };
         ui.dispatch(Event::MouseMove { pos: point(b.x + 120., b.y + ROW * (row as f32 + 0.5)) });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use weft::text::FakeText;
+    use weft::size;
+
+    /// How often the stream ticks over `frames` frames that are `apart` from each other.
+    fn ticks(frames: u32, apart: Duration) -> usize {
+        let mut ui = Ui::new(Box::new(FakeText::default()), size(800., 600.), 1., div());
+        let mut workspace = Workspace::new(Rc::new(Theme::light()));
+        workspace.set_streaming(true);
+        let start = workspace.next_tick().expect("the stream is on");
+        for frame in 0..frames {
+            workspace.step(&mut ui, start + apart * frame);
+        }
+        workspace.ticks
+    }
+
+    #[test]
+    fn the_stream_ticks_on_every_frame_at_60_hz() {
+        assert_eq!(ticks(120, Duration::from_micros(16_667)), 120);
+    }
+
+    #[test]
+    fn the_stream_ticks_62_times_a_second_at_240_hz() {
+        assert_eq!(ticks(480, Duration::from_micros(4_167)) / 2, 62);
     }
 }
