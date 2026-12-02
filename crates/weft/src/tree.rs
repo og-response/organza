@@ -2,7 +2,7 @@ use std::rc::Rc;
 
 use crate::color::Color;
 use crate::el::{DragHandler, El, Handler, HoverHandler, KeyHandler, MetricsHandler, Refine, div};
-use crate::geom::{Corners, Point, Size};
+use crate::geom::{Corners, Point, Rect, Size};
 use crate::icon::{Icon, IconId};
 use crate::image::{ImageFill, ImageSlot};
 use crate::input::Cursor;
@@ -303,6 +303,23 @@ pub(crate) struct Node {
 }
 
 impl Node {
+    /// The node's box inside its border and padding, when the node's top-left
+    /// corner is at `origin`.
+    pub fn content_box(&self, origin: Point) -> Rect {
+        let (size, pad, b) = (self.layout.size, self.layout.padding, self.layout.border);
+        Rect::new(
+            origin.x + pad.left + b.left,
+            origin.y + pad.top + b.top,
+            size.width - pad.left - pad.right - b.left - b.right,
+            size.height - pad.top - pad.bottom - b.top - b.bottom,
+        )
+    }
+
+    /// The layer the node is drawn in: its own layer if it has one, else the layer it is in.
+    pub fn draw_layer(&self) -> u32 {
+        if self.own_layer != NONE { self.own_layer } else { self.layer }
+    }
+
     /// Whether the node cuts its children to its padding box.
     pub fn clips(&self) -> bool {
         self.style.overflow.x != taffy::Overflow::Visible || self.style.overflow.y != taffy::Overflow::Visible
@@ -760,7 +777,7 @@ impl Ui {
             return None;
         }
         let pn = &self.nodes[p as usize];
-        let layer = if pn.own_layer != NONE { pn.own_layer } else { pn.layer };
+        let layer = pn.draw_layer();
         let ts = pn.ts.clone();
         let c = self.mount(el, p, layer, &ts);
         let children = &mut self.nodes[p as usize].children;
@@ -814,7 +831,7 @@ impl Ui {
             self.free_subtree(c);
         }
         let node = &self.nodes[n as usize];
-        let layer = if node.own_layer != NONE { node.own_layer } else { node.layer };
+        let layer = node.draw_layer();
         self.mark_layout(n);
         self.mark_encode(layer);
         self.close_orphans();
@@ -1106,7 +1123,7 @@ impl Ui {
         t.text = text.into();
         if same_size {
             t.lines.clear();
-            t.lines.push(LineSpan { start: 0, end: run.glyphs.len() as u32, x0: 0., width: run.width });
+            t.lines.push(LineSpan::whole(&run));
             t.run = Some(run);
             self.queue_paint(n);
         } else {

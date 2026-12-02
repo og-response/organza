@@ -117,7 +117,7 @@ pub(crate) fn ensure_lines(t: &mut TextNode, width: f32) {
     if !t.style.wrap || width.is_infinite() {
         if t.lines_width.is_nan() || t.lines.len() != 1 {
             t.lines.clear();
-            t.lines.push(LineSpan { start: 0, end: run.glyphs.len() as u32, x0: 0., width: run.width });
+            t.lines.push(LineSpan::whole(run));
             t.lines_width = width;
         }
         return;
@@ -127,7 +127,7 @@ pub(crate) fn ensure_lines(t: &mut TextNode, width: f32) {
     }
     if run.width <= width + 0.01 && !t.text.contains('\n') {
         t.lines.clear();
-        t.lines.push(LineSpan { start: 0, end: run.glyphs.len() as u32, x0: 0., width: run.width });
+        t.lines.push(LineSpan::whole(run));
     } else {
         wrap_lines(run, &t.text, width, &mut t.lines);
     }

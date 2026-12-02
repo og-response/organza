@@ -7,7 +7,7 @@ use crate::geom::{Corners, Edges, Point, Rect};
 use crate::image::{Fit, ImageFill, ImageId, fit};
 use crate::layout::{ensure_lines, ensure_run};
 use crate::text::{GlyphKey, LineSpan, ShapedRun, SUBPIXEL_VARIANTS, TextStyle, usable_size};
-use crate::tree::{Gradient, LayerKind, NONE, Paint, Transform, Ui};
+use crate::tree::{Gradient, LayerKind, NONE, Paint, Shadow, Transform, Ui};
 
 /// How long the text atlas waits before it starts over again, after a start
 /// over that did not make room for everything.
@@ -364,6 +364,18 @@ impl Ui {
         }
     }
 
+    /// `v` rounded to a device pixel.
+    pub(crate) fn snap_to_device(&self, v: f32) -> f32 {
+        (v * self.scale).round() / self.scale
+    }
+
+    /// The box at `origin` of `size`, with both edges snapped to device pixels.
+    fn snapped_box(&self, origin: Point, size: taffy::Size<f32>) -> Rect {
+        let x0 = self.snap_to_device(origin.x);
+        let y0 = self.snap_to_device(origin.y);
+        Rect::new(x0, y0, self.snap_to_device(origin.x + size.width) - x0, self.snap_to_device(origin.y + size.height) - y0)
+    }
+
     /// The node's own shadow, gradient, quads and glyphs, moved by its
     /// transform. Returns the index of its image instance and the image's
     /// id, if it draws one.
@@ -386,95 +398,9 @@ impl Ui {
         // A field's instances all carry its box as their clip. A patch takes
         // the clip from the node's first instance, so they must agree.
         let clip = if self.host_of_field(n).is_some() { self.field_clip(n, origin, clip) } else { clip };
-        let mut image_at = None;
-        let s = self.scale;
-        let snap = |v: f32| (v * s).round() / s;
         let shown = self.shown_paint(n);
-        let paint: &Paint = &shown;
-        let node = &self.nodes[n as usize];
-        let size = node.layout.size;
-        let x0 = snap(origin.x);
-        let y0 = snap(origin.y);
-        let rect = Rect::new(x0, y0, snap(origin.x + size.width) - x0, snap(origin.y + size.height) - y0);
-        let alpha = opacity * paint.opacity;
-        if alpha > 0. && !rect.is_empty() {
-            let radii = paint.radius;
-            let max_r = rect.w.min(rect.h) * 0.5;
-            let data = [radii.tl.min(max_r), radii.tr.min(max_r), radii.br.min(max_r), radii.bl.min(max_r)];
-            // A node emits the same instances in every state it can show: its
-            // own paint, its hover, focus and pressed paints and the paint a running transition
-            // starts from. So hovering and transitions patch and never encode.
-            let states = [&node.hover, &node.active, &node.focus];
-            let from = node.anim.as_deref().map(|a| &a.from);
-            let either = |f: fn(&Paint) -> bool| f(&node.paint) || states.iter().any(|s| s.as_deref().is_some_and(|s| f(&s.paint))) || from.is_some_and(f);
-            if either(|p| p.shadow.is_some_and(|s| s.color.is_visible())) {
-                let sh = paint.shadow.unwrap_or_default();
-                let spread = sh.spread;
-                let (w, h) = ((rect.w + 2. * spread).max(0.), (rect.h + 2. * spread).max(0.));
-                let shape = Rect::new(rect.x + sh.offset.x - spread, rect.y + sh.offset.y - spread, w, h);
-                let shape_max_r = w.min(h) * 0.5;
-                let grow = |r: f32| (r + spread).clamp(0., shape_max_r);
-                let pad = sh.blur * 1.5;
-                out.push(Instance {
-                    rect: [shape.x - pad, shape.y - pad, shape.w + 2. * pad, shape.h + 2. * pad],
-                    data: [grow(radii.tl), grow(radii.tr), grow(radii.br), grow(radii.bl)],
-                    clip,
-                    color: sh.color.opacity(alpha).pack_premul(),
-                    border_color: 0,
-                    border: sh.blur,
-                    kind: KIND_SHADOW,
-                });
-            }
-            // A gradient replaces the solid fill. Where only another state has
-            // one, it is flat in the background colour.
-            let gradient = either(|p| p.gradient.is_some());
-            // No state changes the image, so only the base is read.
-            let image = node.paint.image.and_then(|f| self.image(f.id).map(|im| (f, (im.width, im.height))));
-            if gradient {
-                let g = paint.gradient.unwrap_or(Gradient { angle: 0., from: paint.bg, to: paint.bg });
-                out.push(Instance {
-                    rect: [rect.x, rect.y, rect.w, rect.h],
-                    data,
-                    clip,
-                    color: g.from.opacity(alpha).pack_premul(),
-                    border_color: g.to.opacity(alpha).pack_premul(),
-                    border: g.angle.to_radians(),
-                    kind: KIND_GRADIENT,
-                });
-            }
-            let b = node.layout.border;
-            let uniform = b.top == b.right && b.top == b.bottom && b.top == b.left;
-            let border_visible = either(|p| p.border_color.is_visible()) && (b.top > 0. || b.right > 0. || b.bottom > 0. || b.left > 0.);
-            let c = paint.border_color.opacity(alpha);
-            if uniform && border_visible && !gradient && image.is_none() {
-                out.push(quad(rect, data, clip, paint.bg.opacity(alpha), c, b.top));
-            } else {
-                if !gradient && either(|p| p.bg.is_visible()) {
-                    out.push(quad(rect, data, clip, paint.bg.opacity(alpha), Color::TRANSPARENT, 0.));
-                }
-                if let Some((fill, size)) = image {
-                    let inside = inside_border(rect, b);
-                    let radius = (largest_corner(paint.radius) - widest(b)).max(0.);
-                    out.push(image_instance(fill, size, radius, inside, alpha, clip));
-                    image_at = Some((out.len() - 1, fill.id));
-                }
-                if border_visible && uniform {
-                    out.push(quad(rect, data, clip, Color::TRANSPARENT, c, b.top));
-                } else if border_visible {
-                    let edges = [
-                        (b.top, Rect::new(rect.x, rect.y, rect.w, b.top)),
-                        (b.bottom, Rect::new(rect.x, rect.bottom() - b.bottom, rect.w, b.bottom)),
-                        (b.left, Rect::new(rect.x, rect.y, b.left, rect.h)),
-                        (b.right, Rect::new(rect.right() - b.right, rect.y, b.right, rect.h)),
-                    ];
-                    for (w, r) in edges {
-                        if w > 0. {
-                            out.push(quad(r, [0.; 4], clip, c, Color::TRANSPARENT, 0.));
-                        }
-                    }
-                }
-            }
-        }
+        let alpha = opacity * shown.opacity;
+        let image_at = self.emit_box(n, &shown, origin, alpha, clip, out);
         if alpha > 0.
             && let Some(painter) = self.nodes[n as usize].painter.clone()
         {
@@ -495,20 +421,66 @@ impl Ui {
         image_at
     }
 
+    /// The box part of a node that shows `paint`, in the order its instances
+    /// must keep: shadow, gradient or fill, image, then border. Returns the
+    /// index of its image instance and the image's id, if it draws one.
+    fn emit_box(&self, n: u32, paint: &Paint, origin: Point, alpha: f32, clip: [f32; 4], out: &mut Vec<Instance>) -> Option<(usize, ImageId)> {
+        let node = &self.nodes[n as usize];
+        let rect = self.snapped_box(origin, node.layout.size);
+        let visible = alpha > 0. && !rect.is_empty();
+        if !visible {
+            return None;
+        }
+        let radii = paint.radius;
+        let data = clamped_radii(radii, rect);
+        // A node emits the same instances in every state it can show: its
+        // own paint, its hover, focus and pressed paints and the paint a running transition
+        // starts from. So hovering and transitions patch and never encode.
+        let states = [&node.hover, &node.active, &node.focus];
+        let from = node.anim.as_deref().map(|a| &a.from);
+        let either = |f: fn(&Paint) -> bool| f(&node.paint) || states.iter().any(|s| s.as_deref().is_some_and(|s| f(&s.paint))) || from.is_some_and(f);
+        if either(|p| p.shadow.is_some_and(|s| s.color.is_visible())) {
+            push_shadow(out, rect, radii, paint.shadow.unwrap_or_default(), clip, alpha);
+        }
+        // A gradient replaces the solid fill. Where only another state has
+        // one, it is flat in the background colour.
+        let gradient = either(|p| p.gradient.is_some());
+        if gradient {
+            let g = paint.gradient.unwrap_or(Gradient { angle: 0., from: paint.bg, to: paint.bg });
+            push_gradient(out, rect, data, clip, g, alpha);
+        }
+        // No state changes the image, so only the base is read.
+        let image = node.paint.image.and_then(|f| self.image(f.id).map(|im| (f, (im.width, im.height))));
+        let b = node.layout.border;
+        let border_visible = either(|p| p.border_color.is_visible()) && (b.top > 0. || b.right > 0. || b.bottom > 0. || b.left > 0.);
+        let c = paint.border_color.opacity(alpha);
+        if uniform_border(b) && border_visible && !gradient && image.is_none() {
+            out.push(quad(rect, data, clip, paint.bg.opacity(alpha), c, b.top));
+            return None;
+        }
+        if !gradient && either(|p| p.bg.is_visible()) {
+            out.push(quad(rect, data, clip, paint.bg.opacity(alpha), Color::TRANSPARENT, 0.));
+        }
+        let mut image_at = None;
+        if let Some((fill, size)) = image {
+            let inside = inside_border(rect, b);
+            let radius = (largest_corner(paint.radius) - widest(b)).max(0.);
+            out.push(image_instance(fill, size, radius, inside, alpha, clip));
+            image_at = Some((out.len() - 1, fill.id));
+        }
+        if border_visible {
+            push_border(out, rect, data, clip, c, b);
+        }
+        image_at
+    }
+
     /// One instance for the icon of node `n`: its mask from the atlas, fitted
     /// and centred in the content box, and snapped to whole device pixels. It
     /// is tinted by the node's text colour.
     fn emit_icon(&mut self, n: u32, origin: Point, alpha: f32, clip: [f32; 4], out: &mut Vec<Instance>) {
         let Some(id) = self.nodes[n as usize].icon else { return };
         let Some(view) = self.icon_of(id).map(|icon| icon.view_box()) else { return };
-        let layout = self.nodes[n as usize].layout;
-        let (pad, b) = (layout.padding, layout.border);
-        let content = Rect::new(
-            origin.x + pad.left + b.left,
-            origin.y + pad.top + b.top,
-            layout.size.width - pad.left - pad.right - b.left - b.right,
-            layout.size.height - pad.top - pad.bottom - b.top - b.bottom,
-        );
+        let content = self.nodes[n as usize].content_box(origin);
         let drawn = fit(content, (view.w, view.h), Fit::Contain).0;
         let s = self.scale;
         let (x0, y0) = ((drawn.x * s).round(), (drawn.y * s).round());
@@ -540,10 +512,9 @@ impl Ui {
 
     fn emit_text(&mut self, n: u32, origin: Point, alpha: f32, clip: [f32; 4], out: &mut Vec<Instance>) {
         let mut t = self.nodes[n as usize].text.take().expect("text node");
-        let layout = self.nodes[n as usize].layout;
-        let (pad, b) = (layout.padding, layout.border);
-        let content = Point { x: origin.x + pad.left + b.left, y: origin.y + pad.top + b.top };
-        let content_w = layout.size.width - pad.left - pad.right - b.left - b.right;
+        let content_box = self.nodes[n as usize].content_box(origin);
+        let content = Point { x: content_box.x, y: content_box.y };
+        let content_w = content_box.w;
         ensure_run(&mut t, &mut *self.text, &mut self.shapes, self.frame, &mut self.work.shapes);
         let wrap_width = if t.style.wrap { content_w } else { f32::INFINITY };
         ensure_lines(&mut t, wrap_width);
@@ -652,8 +623,7 @@ impl Ui {
         let scrolled = Point { x: origin.x - child.scroll.x, y: origin.y - child.scroll.y };
         let mut at = to_window(xf.apply(centre, scrolled));
         if child_zoom == 1. {
-            let s = self.scale;
-            at = Point { x: (at.x * s).round() / s, y: (at.y * s).round() / s };
+            at = Point { x: self.snap_to_device(at.x), y: self.snap_to_device(at.y) };
         }
         let a = Point { x: child_clip.x, y: child_clip.y };
         let b = Point { x: child_clip.right(), y: child_clip.bottom() };
@@ -745,6 +715,71 @@ pub(crate) fn quad(r: Rect, radii: [f32; 4], clip: [f32; 4], bg: Color, border_c
         border,
         kind: KIND_QUAD,
     }
+}
+
+/// The shadow of a box: its shape, moved by the offset and grown by the
+/// spread, blurred over `sh.blur`.
+fn push_shadow(out: &mut Vec<Instance>, rect: Rect, radii: Corners, sh: Shadow, clip: [f32; 4], alpha: f32) {
+    let spread = sh.spread;
+    let (w, h) = ((rect.w + 2. * spread).max(0.), (rect.h + 2. * spread).max(0.));
+    let shape = Rect::new(rect.x + sh.offset.x - spread, rect.y + sh.offset.y - spread, w, h);
+    let shape_max_r = w.min(h) * 0.5;
+    let grow = |r: f32| (r + spread).clamp(0., shape_max_r);
+    let pad = sh.blur * 1.5;
+    out.push(Instance {
+        rect: [shape.x - pad, shape.y - pad, shape.w + 2. * pad, shape.h + 2. * pad],
+        data: [grow(radii.tl), grow(radii.tr), grow(radii.br), grow(radii.bl)],
+        clip,
+        color: sh.color.opacity(alpha).pack_premul(),
+        border_color: 0,
+        border: sh.blur,
+        kind: KIND_SHADOW,
+    });
+}
+
+/// A box filled with the gradient `g`, from its `from` colour to its `to`
+/// colour at angle `g.angle`.
+fn push_gradient(out: &mut Vec<Instance>, rect: Rect, data: [f32; 4], clip: [f32; 4], g: Gradient, alpha: f32) {
+    out.push(Instance {
+        rect: [rect.x, rect.y, rect.w, rect.h],
+        data,
+        clip,
+        color: g.from.opacity(alpha).pack_premul(),
+        border_color: g.to.opacity(alpha).pack_premul(),
+        border: g.angle.to_radians(),
+        kind: KIND_GRADIENT,
+    });
+}
+
+/// A box's border in colour `c`: one ring when all four sides match, else one
+/// bar per side that has a width.
+fn push_border(out: &mut Vec<Instance>, rect: Rect, data: [f32; 4], clip: [f32; 4], c: Color, b: taffy::Rect<f32>) {
+    if uniform_border(b) {
+        out.push(quad(rect, data, clip, Color::TRANSPARENT, c, b.top));
+        return;
+    }
+    let edges = [
+        (b.top, Rect::new(rect.x, rect.y, rect.w, b.top)),
+        (b.bottom, Rect::new(rect.x, rect.bottom() - b.bottom, rect.w, b.bottom)),
+        (b.left, Rect::new(rect.x, rect.y, b.left, rect.h)),
+        (b.right, Rect::new(rect.right() - b.right, rect.y, b.right, rect.h)),
+    ];
+    for (w, r) in edges {
+        if w > 0. {
+            out.push(quad(r, [0.; 4], clip, c, Color::TRANSPARENT, 0.));
+        }
+    }
+}
+
+/// The corner radii of `rect`, each at most half its shorter side.
+fn clamped_radii(radii: Corners, rect: Rect) -> [f32; 4] {
+    let max_r = rect.w.min(rect.h) * 0.5;
+    [radii.tl.min(max_r), radii.tr.min(max_r), radii.br.min(max_r), radii.bl.min(max_r)]
+}
+
+/// Whether the four sides of a border are the same width.
+fn uniform_border(b: taffy::Rect<f32>) -> bool {
+    b.top == b.right && b.top == b.bottom && b.top == b.left
 }
 
 fn flush(cmds: &mut Vec<Cmd>, seg: &mut u32, len: usize) {
