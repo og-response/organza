@@ -19,8 +19,9 @@ and paint something on every frame where anything changes.
    rebuilt or diffed.
 2. **Two kinds of change.** A paint change (colour, opacity) patches the
    node's GPU instances in place. A layout change (size, text, children)
-   clears Taffy's cache on the node and its ancestors; the next layout reuses
-   every clean subtree from the cache.
+   marks the node for layout. The next layout asks the marked node the same
+   questions its parent asked, and goes up to the parent only while the
+   answers change (see Layout engine).
 3. **Layers.** The children of a scroll container or of a node marked
    `.layer()` are encoded into their own instance buffer. The parent layer
    only stores where the child layer goes. Scrolling changes a transform at
@@ -201,6 +202,37 @@ frames match a full rebuild over thousands of random trees and edits.
 Weft uses Taffy, the same engine as GPUI, through Taffy's low-level tree
 traits on Weft's own node storage. The same engine means the same boxes on
 screen, so the benchmark compares architecture, not layout rules.
+
+A box depends only on what its children answer. Each node keeps the
+questions its parent asked it and the answers it gave (`layout_cache.rs`):
+up to nine size measurements and four final layouts. Only the last final
+layout answers a question, because its run placed the children.
+
+A change marks the node in `Ui::layout_changes`. It does not clear the
+ancestors. A pass (`lay_out_once`) takes the marked nodes deepest first and
+asks each one its old questions again:
+
+- The node keeps its answers: the pass ends there. Nothing above it moves.
+- An answer differs: the parent is marked, and the same is done with it.
+- The node has no final layout, or it lost an answer: the parent is marked
+  without a check. A node hidden with `Display::None` stops the pass.
+- A fixed node, or an absolute node in a parent that is not positioned, is
+  placed by an ancestor further up. Its place is not in its parent's
+  answers, so the pass clears the ancestors and lays out from the top.
+
+The page and the overlay host are laid out only when a pass reaches them. A
+measurement is kept as its size; one with margins that collapse is not kept, and
+the cache then counts it as lost.
+
+Taffy's scrollable overflow is one of the answers, and it moves with every change
+of a text. Two answers that differ only there are the same to the parent when the
+part that reaches the parent is the same. The node then keeps its new overflow for
+itself, and the pass ends. So a text in a row that the column gives its width ends
+the pass at the row, whether or not its cell has a fixed size.
+
+Taffy lays out the insides of baseline-aligned items even to measure their row.
+After such a measurement the row's last final layout does not answer any more, so
+the next one puts the insides back.
 
 ## How claims are checked
 

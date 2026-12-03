@@ -1,3 +1,4 @@
+use std::collections::BinaryHeap;
 use std::rc::Rc;
 
 use crate::access::Access;
@@ -13,6 +14,7 @@ use crate::overlay::OpenOverlay;
 use crate::scene::{Cmd, Instance};
 use crate::edit::{Clipboard, MemoryClipboard};
 use crate::layout::patches_in_place;
+use crate::layout_cache::{Asked, LayoutCache};
 use crate::text::{FontId, LineSpan, ShapeCache, ShapedRun, TextBackend, TextStyle};
 use crate::text_input::{Input, input_parts};
 use crate::timing::{Anim, Shown, Timed, Timing, Velocity};
@@ -385,7 +387,10 @@ pub(crate) struct Node {
     pub text: Option<Box<TextNode>>,
     pub icon: Option<IconId>,
     pub ts: Rc<TextStyle>,
-    pub cache: taffy::Cache,
+    /// The questions the parent asked this node and the answers it gave.
+    pub cache: LayoutCache,
+    /// Whether the node waits in the layout queue of the running pass.
+    pub layout_queued: bool,
     pub layout: taffy::Layout,
     pub hoisted: Vec<taffy::NodeId>,
     /// The layer this node's own paint is encoded into.
@@ -507,6 +512,12 @@ pub struct Ui {
     pub(crate) viewport: Size,
     pub(crate) scale: f32,
     pub(crate) layout_dirty: bool,
+    /// Nodes marked for layout since the last pass. See [`Ui::layout`].
+    pub(crate) layout_changes: Vec<u32>,
+    /// The queue of the running pass: (depth, index), the deepest node first.
+    pub(crate) layout_queue: BinaryHeap<(u32, u32)>,
+    /// The questions a node held while a pass asks them again.
+    pub(crate) layout_asked: Vec<Asked>,
     pub(crate) frame: u64,
     pub(crate) hovered: u32,
     pub(crate) pressed: u32,
@@ -588,6 +599,9 @@ impl Ui {
             viewport,
             scale,
             layout_dirty: true,
+            layout_changes: Vec::new(),
+            layout_queue: BinaryHeap::new(),
+            layout_asked: Vec::new(),
             frame: 0,
             hovered: NONE,
             pressed: NONE,
@@ -646,6 +660,7 @@ impl Ui {
         ui.nodes[host as usize].layer = host_layer;
         ui.nodes[host as usize].own_layer = host_layer;
         ui.layers[host_layer as usize].root = host;
+        ui.layout_changes = vec![top, host];
         ui
     }
 
@@ -858,7 +873,8 @@ impl Ui {
             text,
             icon,
             ts: ts.clone(),
-            cache: taffy::Cache::new(),
+            cache: LayoutCache::new(),
+            layout_queued: false,
             layout: taffy::Layout::new(),
             hoisted: Vec::new(),
             layer,
@@ -1090,15 +1106,15 @@ impl Ui {
         (p != NONE && p != self.overlay_host).then(|| self.id(p))
     }
 
-    /// Clears the layout cache of `n` and its ancestors.
-    pub(crate) fn mark_layout(&mut self, mut n: u32) {
+    /// Marks `n` for layout: the next pass asks it again. Its ancestors are
+    /// not marked; the pass goes up only while the answers change.
+    pub(crate) fn mark_layout(&mut self, n: u32) {
+        if n == NONE {
+            return;
+        }
         self.layout_dirty = true;
         self.wants_frame = true;
-        while n != NONE {
-            let node = &mut self.nodes[n as usize];
-            node.cache.clear();
-            n = node.parent;
-        }
+        self.layout_changes.push(n);
     }
 
     pub(crate) fn mark_encode(&mut self, layer: u32) {
@@ -1345,7 +1361,8 @@ impl Ui {
         self.queue_paint(n);
     }
 
-    /// Changes the layout style: the node and its ancestors are laid out again.
+    /// Changes the layout style: the node and its parent are laid out again, and
+    /// more ancestors while their sizes change.
     /// A focused node that becomes hidden loses the focus.
     pub fn set_style(&mut self, id: NodeId, f: impl FnOnce(&mut taffy::Style)) {
         let Some(n) = self.resolve(id) else { return };
@@ -1354,8 +1371,9 @@ impl Ui {
         f(&mut node.style);
         let display_changed = node.style.display != before.display;
         if node.style != before {
-            let layer = node.layer;
+            let (layer, parent) = (node.layer, node.parent);
             self.mark_layout(n);
+            self.mark_layout(parent);
             self.mark_encode(layer);
         }
         if display_changed && self.focused != NONE && !self.is_shown(self.focused) {

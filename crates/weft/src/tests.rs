@@ -426,7 +426,7 @@ fn incremental_frames_match_a_full_rebuild() {
         for step in 0..40 {
             let nodes = all_nodes(&ui);
             let n = nodes[rng.below(nodes.len())];
-            let op = rng.below(37);
+            let op = rng.below(44);
             match op {
                 0 => ui.set_bg(n, rgb(rng.next() as u32 & 0xffffff)),
                 1 => ui.set_opacity(n, (rng.below(11) as f32) / 10.),
@@ -597,6 +597,45 @@ fn incremental_frames_match_a_full_rebuild() {
                     let (viewport, scale) = (ui.viewport, if ui.scale == 1. { 2. } else { 1. });
                     ui.set_viewport(viewport, scale);
                 }
+                // A margin of a node: its box and its siblings move.
+                37 => {
+                    let m = taffy::LengthPercentageAuto::length(rng.below(30) as f32 - 6.);
+                    ui.set_style(n, |s| {
+                        s.margin.top = m;
+                        s.margin.left = m;
+                    });
+                }
+                // A size in percent of the parent, which a change of the parent moves.
+                38 => ui.set_style(n, |s| s.size.width = taffy::Dimension::percent(0.2 + rng.below(9) as f32 / 10.)),
+                // Position through the style: in flow, relative, absolute or fixed, with an inset.
+                39 => {
+                    let position = [taffy::Position::Static, taffy::Position::Relative, taffy::Position::Absolute, taffy::Position::Fixed][rng.below(4)];
+                    let (left, bottom) = (rng.below(60) as f32, rng.below(40) as f32);
+                    ui.set_style(n, |s| {
+                        s.position = position;
+                        s.inset.left = taffy::LengthPercentageAuto::length(left);
+                        s.inset.bottom = taffy::LengthPercentageAuto::length(bottom);
+                    });
+                }
+                // Baselines: a row whose children share a first line.
+                40 => ui.set_style(n, |s| s.align_items = [taffy::AlignItems::BASELINE, taffy::AlignItems::START, taffy::AlignItems::STRETCH][rng.below(3)]),
+                // A window of another size: the root and the overlay host lay out again.
+                41 => {
+                    let (w, h) = (300. + rng.below(600) as f32, 200. + rng.below(500) as f32);
+                    let scale = ui.scale;
+                    ui.set_viewport(size(w, h), scale);
+                }
+                // An overflow of a node: what its content reaches the parent or clips.
+                43 => {
+                    let axis = [taffy::Overflow::Visible, taffy::Overflow::Hidden, taffy::Overflow::Scroll];
+                    let (x, y) = (axis[rng.below(3)], axis[rng.below(3)]);
+                    ui.set_style(n, |s| s.overflow = taffy::Point { x, y });
+                }
+                // Grows or shrinks a flex child.
+                42 => ui.set_style(n, |s| {
+                    s.flex_grow = rng.below(3) as f32;
+                    s.flex_shrink = rng.below(2) as f32;
+                }),
                 _ if n != ui.root() => ui.set_style(n, |s| {
                     s.display = if s.display == taffy::Display::None { taffy::Display::Block } else { taffy::Display::None };
                 }),

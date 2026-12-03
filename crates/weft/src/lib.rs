@@ -73,6 +73,7 @@ pub mod icons;
 mod image;
 mod input;
 mod layout;
+mod layout_cache;
 mod list;
 pub mod menu;
 mod overlay;
@@ -127,6 +128,8 @@ mod menu_tests;
 mod overlay_tests;
 #[cfg(test)]
 mod scroll_metrics_tests;
+#[cfg(test)]
+mod layout_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

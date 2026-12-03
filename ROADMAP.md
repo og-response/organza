@@ -71,6 +71,9 @@ acceptance check and a look at the running app. Speed claims are measured.
 - Partial GPU uploads: a change of paint (a colour, a fade, a text of the same
   size) copies only the instances it changed (`Ui::layer_changes`), in Metal and
   wgpu. Adding, removing or resizing nodes still copies the whole layer
+- Incremental layout: a change goes up only while the answers of the boxes
+  change. A text in one of 10 000 rows lays out at most four boxes, not 10 007,
+  and takes 0.1 to 3 us instead of 1.2 ms. See `docs/DESIGN.md`
 
 ## Next: 0.1
 
