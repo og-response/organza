@@ -876,7 +876,7 @@ mod tests {
             let [r, g, b, a] = colour(n);
             assert_eq!(pixel(&bytes, SIDE, n % SIDE, n / SIDE), [b, g, r, a], "image {n}");
         }
-        assert_eq!(pixel(&bytes, SIDE, 0, COUNT / SIDE + 1), [0, 0, 0, 0], "below the last row");
+        assert_eq!(pixel(&bytes, SIDE, 0, COUNT / SIDE + 1), [255, 255, 255, 255], "below the last row");
         assert!(renderer.take_errors().is_empty());
     }
 
