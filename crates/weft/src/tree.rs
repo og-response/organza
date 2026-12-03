@@ -196,16 +196,6 @@ fn mix(a: f32, b: f32, t: f32) -> f32 {
     if a == b { a } else { a * (1. - t) + b * t }
 }
 
-/// The two ends of an optional value that moves. A missing end is made from the other by `make_b` or `make_a`. None when both are missing.
-fn ends<T: Copy>(a: Option<T>, b: Option<T>, make_b: impl FnOnce(T) -> T, make_a: impl FnOnce(T) -> T) -> Option<(T, T)> {
-    match (a, b) {
-        (None, None) => None,
-        (Some(a), Some(b)) => Some((a, b)),
-        (Some(a), None) => Some((a, make_b(a))),
-        (None, Some(b)) => Some((make_a(b), b)),
-    }
-}
-
 impl Paint {
     /// The paint a fraction `t` of the way to `to`: 0 is this paint, 1 is
     /// `to`. A missing shadow moves as the other shadow in a transparent
@@ -213,17 +203,49 @@ impl Paint {
     /// colour. The image is `to`'s: images do not ease.
     pub fn lerp(&self, to: &Paint, t: f32) -> Paint {
         let clear = |s: Shadow| Shadow { color: Color::TRANSPARENT, ..s };
-        let shadow = ends(self.shadow, to.shadow, clear, clear).map(|(a, b)| Shadow {
-            color: a.color.lerp(b.color, t),
-            offset: Point { x: mix(a.offset.x, b.offset.x, t), y: mix(a.offset.y, b.offset.y, t) },
-            blur: mix(a.blur, b.blur, t),
-            spread: mix(a.spread, b.spread, t),
-        });
-        let flat = |angle: f32, bg: Color| Gradient { angle, from: bg, to: bg };
-        let gradient = ends(self.gradient, to.gradient, |a| flat(a.angle, to.bg), |b| flat(b.angle, self.bg))
-            .map(|(a, b)| Gradient { angle: mix(a.angle, b.angle, t), from: a.from.lerp(b.from, t), to: a.to.lerp(b.to, t) });
-        let clear = |r: Ring| Ring { color: Color::TRANSPARENT, ..r };
-        let ring = ends(self.ring, to.ring, clear, clear).map(|(a, b)| a.lerp(b, t));
+        let shadow = match (self.shadow, to.shadow) {
+            (None, None) => None,
+            (a, b) => {
+                let (a, b) = match (a, b) {
+                    (Some(a), Some(b)) => (a, b),
+                    (Some(a), None) => (a, clear(a)),
+                    (None, Some(b)) => (clear(b), b),
+                    (None, None) => unreachable!(),
+                };
+                Some(Shadow {
+                    color: a.color.lerp(b.color, t),
+                    offset: Point { x: mix(a.offset.x, b.offset.x, t), y: mix(a.offset.y, b.offset.y, t) },
+                    blur: mix(a.blur, b.blur, t),
+                    spread: mix(a.spread, b.spread, t),
+                })
+            }
+        };
+        let gradient = match (self.gradient, to.gradient) {
+            (None, None) => None,
+            (a, b) => {
+                let flat = |angle: f32, bg: Color| Gradient { angle, from: bg, to: bg };
+                let (a, b) = match (a, b) {
+                    (Some(a), Some(b)) => (a, b),
+                    (Some(a), None) => (a, flat(a.angle, to.bg)),
+                    (None, Some(b)) => (flat(b.angle, self.bg), b),
+                    (None, None) => unreachable!(),
+                };
+                Some(Gradient { angle: mix(a.angle, b.angle, t), from: a.from.lerp(b.from, t), to: a.to.lerp(b.to, t) })
+            }
+        };
+        let ring = match (self.ring, to.ring) {
+            (None, None) => None,
+            (a, b) => {
+                let clear = |r: Ring| Ring { color: Color::TRANSPARENT, ..r };
+                let (a, b) = match (a, b) {
+                    (Some(a), Some(b)) => (a, b),
+                    (Some(a), None) => (a, clear(a)),
+                    (None, Some(b)) => (clear(b), b),
+                    (None, None) => unreachable!(),
+                };
+                Some(a.lerp(b, t))
+            }
+        };
         let r = (self.radius, to.radius);
         Paint {
             bg: self.bg.lerp(to.bg, t),

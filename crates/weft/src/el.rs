@@ -149,18 +149,42 @@ pub(crate) struct TextRefine {
 impl TextRefine {
     pub fn apply(&self, base: &TextStyle) -> TextStyle {
         let mut s = base.clone();
-        s.size = self.size.unwrap_or(s.size);
-        s.font.weight = self.weight.unwrap_or(s.font.weight);
-        s.color = self.color.unwrap_or(s.color);
-        s.line_height = self.line_height.clone().unwrap_or(s.line_height);
-        s.font.family = self.family.clone().or(s.font.family);
-        s.font.tabular = self.tabular.unwrap_or(s.font.tabular);
-        s.font.italic = self.italic.unwrap_or(s.font.italic);
-        s.wrap = self.wrap.unwrap_or(s.wrap);
-        s.max_lines = self.max_lines.unwrap_or(s.max_lines);
-        s.align = self.align.unwrap_or(s.align);
-        s.underline = self.underline.unwrap_or(s.underline);
-        s.line_through = self.line_through.unwrap_or(s.line_through);
+        if let Some(v) = self.size {
+            s.size = v;
+        }
+        if let Some(v) = self.weight {
+            s.font.weight = v;
+        }
+        if let Some(v) = self.color {
+            s.color = v;
+        }
+        if let Some(v) = &self.line_height {
+            s.line_height = v.clone();
+        }
+        if let Some(v) = &self.family {
+            s.font.family = Some(v.clone());
+        }
+        if let Some(v) = self.tabular {
+            s.font.tabular = v;
+        }
+        if let Some(v) = self.italic {
+            s.font.italic = v;
+        }
+        if let Some(v) = self.wrap {
+            s.wrap = v;
+        }
+        if let Some(v) = self.max_lines {
+            s.max_lines = v;
+        }
+        if let Some(v) = self.align {
+            s.align = v;
+        }
+        if let Some(v) = self.underline {
+            s.underline = v;
+        }
+        if let Some(v) = self.line_through {
+            s.line_through = v;
+        }
         s
     }
 }
