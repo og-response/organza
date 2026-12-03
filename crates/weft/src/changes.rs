@@ -7,7 +7,11 @@ use std::ops::Range;
 
 /// How many entries a layer keeps. The oldest is dropped beyond it. A buffer
 /// is up to three frames old, so this is room for 85 patches per frame.
+#[cfg(not(kani))]
 pub(crate) const MAX_ENTRIES: usize = 256;
+/// Under the model checker the cap is 1, so that a few `add` calls reach the drop.
+#[cfg(kani)]
+pub(crate) const MAX_ENTRIES: usize = 1;
 
 #[derive(Default)]
 pub(crate) struct Changes {
@@ -154,5 +158,62 @@ mod tests {
         let oldest = last - MAX_ENTRIES as u64;
         assert_eq!(c.since(oldest - 1, 1000), None);
         assert_eq!(c.since(oldest, 1000), Some(vec![oldest as u32 + 1..last as u32 + 1]));
+    }
+}
+
+#[cfg(kani)]
+mod proofs {
+    use super::*;
+
+    const ADDS: usize = 2;
+    /// Versions and range ends stay at or below this: the bound of the harnesses.
+    const TOP: u64 = 6;
+
+    /// A log built by `reset(base)` and `ADDS` adds, as the layer does: versions do not go down.
+    fn any_log() -> Changes {
+        let base: u64 = kani::any();
+        kani::assume(base <= TOP);
+        let mut c = Changes { known_from: base, log: VecDeque::with_capacity(4) };
+        let mut at = base;
+        for _ in 0..ADDS {
+            let version: u64 = kani::any();
+            kani::assume(version >= at && version <= TOP);
+            at = version;
+            let range = kani::any::<u32>()..kani::any::<u32>();
+            kani::assume(u64::from(range.end) <= TOP);
+            c.add(version, range);
+        }
+        c
+    }
+
+    /// CHG-1: after a reset and 2 adds with a cap of 1 entry, any versions and ranges: the log is
+    /// in version order, no entry is older than `known_from`, every range is non-empty, the log is
+    /// within the cap.
+    #[kani::proof]
+    #[kani::unwind(6)]
+    fn changes_log_stays_ordered() {
+        let c = any_log();
+        assert!(c.log.len() <= MAX_ENTRIES);
+        let mut prev = c.known_from;
+        for (version, range) in &c.log {
+            assert!(*version >= prev);
+            assert!(range.start < range.end);
+            prev = *version;
+        }
+    }
+
+    /// CHG-2, its first clause: for a log with no entries, any `known_from`, `since` version and
+    /// length: the answer is `None` exactly when the version is below `known_from`, and otherwise
+    /// no range. With entries, `since` calls `sort_by_key` and grows a `Vec`, and the model checker
+    /// did not decide it in 10 minutes (see docs/INVARIANTS.md).
+    #[kani::proof]
+    #[kani::unwind(4)]
+    fn changes_since_answers_exactly_from_known_from() {
+        let c = Changes { known_from: kani::any(), log: VecDeque::with_capacity(4) };
+        let (v, len): (u64, u32) = (kani::any(), kani::any());
+        match c.since(v, len) {
+            None => assert!(v < c.known_from),
+            Some(ranges) => assert!(v >= c.known_from && ranges.is_empty()),
+        }
     }
 }

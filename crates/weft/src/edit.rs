@@ -448,3 +448,41 @@ mod tests {
         assert_eq!(e.marked, Some(0..2));
     }
 }
+
+#[cfg(kani)]
+mod proofs {
+    use super::*;
+
+    /// Up to `most` characters drawn from 1-, 2-, 3- and 4-byte characters, a word character, a space and a
+    /// newline, encoded in a buffer without an allocation. The set is the bound of the harnesses below.
+    fn any_text(buf: &mut [u8; 12], most: usize) -> &str {
+        const CHARS: [char; 7] = ['a', '_', ' ', '\n', '\u{e9}', '\u{20ac}', '\u{1f600}'];
+        let count: usize = kani::any();
+        kani::assume(count <= most);
+        let mut len = 0;
+        for _ in 0..count {
+            let pick: usize = kani::any();
+            kani::assume(pick < CHARS.len());
+            len += CHARS[pick].encode_utf8(&mut buf[len..]).len();
+        }
+        std::str::from_utf8(&buf[..len]).unwrap()
+    }
+
+    /// EDIT-1: for any `i`, `snap` gives a boundary of the text, inside it, not after `i`, and no
+    /// boundary lies between it and `i`; and `snap` of a boundary is that boundary.
+    #[kani::proof]
+    #[kani::unwind(14)]
+    fn snap_lands_on_the_nearest_boundary_below() {
+        let mut buf = [0; 12];
+        let text = any_text(&mut buf, 3);
+        let i: usize = kani::any();
+        let at = snap(text, i);
+        assert!(at <= text.len() && text.is_char_boundary(at) && at <= i);
+        let probe: usize = kani::any();
+        kani::assume(probe > at && probe <= i.min(text.len()));
+        assert!(!text.is_char_boundary(probe));
+        if text.is_char_boundary(i.min(text.len())) {
+            assert_eq!(at, i.min(text.len()));
+        }
+    }
+}

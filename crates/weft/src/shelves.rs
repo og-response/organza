@@ -41,15 +41,15 @@ impl Shelves {
 
     /// The top-left corner of a `w` by `h` rectangle. `None` when it fits nowhere.
     pub fn allocate(&mut self, w: usize, h: usize) -> Option<(usize, usize)> {
-        let (w_pad, h_pad) = (w + 1, h + 1);
+        let (w_pad, h_pad) = (w.checked_add(1)?, h.checked_add(1)?);
         for shelf in &mut self.shelves {
-            if h_pad <= shelf.h && shelf.h <= h_pad + h_pad / 2 + 2 && shelf.x + w_pad <= self.size {
+            if h_pad <= shelf.h && shelf.h <= h_pad.saturating_add(h_pad / 2 + 2) && w_pad <= self.size.saturating_sub(shelf.x) {
                 let at = (shelf.x, shelf.y);
                 shelf.x += w_pad;
                 return Some(at);
             }
         }
-        if self.next_y + h_pad > self.size || w_pad > self.size {
+        if h_pad > self.size.saturating_sub(self.next_y) || w_pad > self.size {
             return None;
         }
         let y = self.next_y;
@@ -89,5 +89,67 @@ mod tests {
         assert_eq!(shelves.allocate(16, 2), None);
         assert_eq!(shelves.allocate(4, 16), None);
         assert_eq!(shelves.allocate(4, 4), Some((0, 0)));
+    }
+
+    #[test]
+    fn sides_at_the_edge_of_usize_give_none_and_do_not_overflow() {
+        let mut shelves = Shelves::new(16);
+        assert_eq!(shelves.allocate(usize::MAX, 1), None);
+        assert_eq!(shelves.allocate(1, usize::MAX), None);
+        assert_eq!(shelves.allocate(4, 4), Some((0, 0)));
+        assert_eq!(shelves.allocate(usize::MAX, 4), None);
+        assert_eq!(shelves.allocate(usize::MAX - 1, usize::MAX - 1), None);
+        let mut huge = Shelves::new(usize::MAX);
+        assert_eq!(huge.allocate(usize::MAX, 4), None);
+        assert_eq!(huge.allocate(usize::MAX - 1, 4), Some((0, 0)));
+        assert_eq!(huge.allocate(8, 8), Some((0, 5)));
+        assert_eq!(huge.allocate(1, usize::MAX - 10), None);
+    }
+}
+
+#[cfg(kani)]
+mod proofs {
+    use super::*;
+
+    /// ATLAS-2: for any size and any two rectangles, any sides: `allocate` does not overflow
+    /// (Kani checks every `+` and `-`) and a rectangle it places lies inside the square.
+    #[kani::proof]
+    #[kani::unwind(4)]
+    fn shelves_never_overflow() {
+        let mut shelves = Shelves::new(kani::any());
+        for _ in 0..2 {
+            let (w, h): (usize, usize) = (kani::any(), kani::any());
+            if let Some((x, y)) = shelves.allocate(w, h) {
+                assert!(x.checked_add(w).is_some_and(|r| r <= shelves.size));
+                assert!(y.checked_add(h).is_some_and(|b| b <= shelves.size));
+            }
+        }
+    }
+
+    /// ATLAS-1: in a square up to 16 wide, three rectangles with sides up to 16: each placed one
+    /// lies inside the square and leaves a pixel free between it and every other.
+    #[kani::proof]
+    #[kani::unwind(6)]
+    fn shelves_rectangles_are_apart_and_inside() {
+        let size: usize = kani::any();
+        kani::assume(size <= 16);
+        let mut shelves = Shelves::new(size);
+        let mut placed = [(0usize, 0usize, 0usize, 0usize); 3];
+        let mut count = 0;
+        for _ in 0..3 {
+            let (w, h): (usize, usize) = (kani::any(), kani::any());
+            kani::assume(w <= 16 && h <= 16);
+            if let Some((x, y)) = shelves.allocate(w, h) {
+                assert!(x + w <= size && y + h <= size);
+                placed[count] = (x, y, w, h);
+                count += 1;
+            }
+        }
+        for i in 0..count {
+            for j in i + 1..count {
+                let (a, b) = (placed[i], placed[j]);
+                assert!(a.0 + a.2 < b.0 || b.0 + b.2 < a.0 || a.1 + a.3 < b.1 || b.1 + b.3 < a.1);
+            }
+        }
     }
 }

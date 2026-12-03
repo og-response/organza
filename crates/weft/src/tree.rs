@@ -1607,3 +1607,29 @@ fn length_px(d: taffy::Dimension) -> Option<f32> {
     let raw = d.into_raw();
     (raw.tag() == taffy::style::CompactLength::LENGTH_TAG).then(|| raw.value())
 }
+
+#[cfg(kani)]
+mod proofs {
+    use super::*;
+
+    /// ENC-2, HOSTILE-1: for every f32 `v` and `last`, `sane_extent` gives `v` when `v` is finite and
+    /// not negative, else `last`; and a finite non-negative `last` always gives a finite non-negative extent.
+    #[kani::proof]
+    fn sane_extent_is_finite_and_not_negative() {
+        let (v, last): (f32, f32) = (kani::any(), kani::any());
+        let got = sane_extent(v, last);
+        assert!(got == v && v.is_finite() && v >= 0. || got.to_bits() == last.to_bits() && !(v.is_finite() && v >= 0.));
+        kani::assume(last.is_finite() && last >= 0.);
+        assert!(got.is_finite() && got >= 0.);
+    }
+
+    /// The same for `sane_scale`: finite and above 0.
+    #[kani::proof]
+    fn sane_scale_is_finite_and_positive() {
+        let (v, last): (f32, f32) = (kani::any(), kani::any());
+        let got = sane_scale(v, last);
+        assert!(got == v && v.is_finite() && v > 0. || got.to_bits() == last.to_bits() && !(v.is_finite() && v > 0.));
+        kani::assume(last.is_finite() && last > 0.);
+        assert!(got.is_finite() && got > 0.);
+    }
+}

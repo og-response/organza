@@ -377,6 +377,27 @@ fn clamp_range(start: u32, len: u32, count: u32) -> Option<(u32, u32)> {
     (len > 0).then_some((start, len))
 }
 
+#[cfg(kani)]
+mod proofs {
+    use super::*;
+
+    /// FFI-07: for any `start`, `len` and `count`, a range `clamp_range` returns is non-empty and
+    /// inside `count`, starts where it was asked to, and is the largest such: no instance that
+    /// the draw call asked for and the layer holds is cut off. `None` only when nothing is left.
+    #[kani::proof]
+    fn clamp_range_stays_inside_the_layer() {
+        let (start, len, count): (u32, u32, u32) = (kani::any(), kani::any(), kani::any());
+        match clamp_range(start, len, count) {
+            Some((s, n)) => {
+                assert!(s == start && n > 0 && n <= len);
+                assert!(u64::from(s) + u64::from(n) <= u64::from(count));
+                assert!(n == len || u64::from(s) + u64::from(n) == u64::from(count));
+            }
+            None => assert!(len == 0 || start >= count),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use weft::text::FakeText;

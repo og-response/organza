@@ -119,3 +119,45 @@ mod tests {
         assert_eq!(c >> 24, 128);
     }
 }
+
+#[cfg(kani)]
+mod proofs {
+    use super::*;
+
+    /// Packing never panics, for any four finite floats, whatever their size. NaN and infinities are
+    /// left out: Kani reports a NaN made by `inf * 0` as a failed check, though Rust defines it and
+    /// does not panic.
+    #[kani::proof]
+    fn pack_premul_accepts_every_float() {
+        let c = Color { r: kani::any(), g: kani::any(), b: kani::any(), a: kani::any() };
+        for v in [c.r, c.g, c.b, c.a] {
+            kani::assume(v.is_finite());
+        }
+        c.pack_premul();
+    }
+
+    /// A colour with channels and alpha in 0..=1 packs to a premultiplied pixel: no colour byte
+    /// is above the alpha byte.
+    #[kani::proof]
+    fn pack_premul_channels_never_exceed_alpha() {
+        let c = Color { r: kani::any(), g: kani::any(), b: kani::any(), a: kani::any() };
+        for v in [c.r, c.g, c.b, c.a] {
+            kani::assume((0. ..=1.).contains(&v));
+        }
+        let p = c.pack_premul();
+        let alpha = p >> 24;
+        for shift in [0, 8, 16] {
+            assert!((p >> shift) & 0xff <= alpha);
+        }
+    }
+
+    /// Every `0xRRGGBB` colour packs back to its own bytes, in the shader's order (R in the low byte).
+    #[kani::proof]
+    fn rgb_packs_to_its_own_bytes() {
+        let hex: u32 = kani::any();
+        kani::assume(hex <= 0xff_ffff);
+        let p = rgb(hex).pack_premul();
+        let (r, g, b) = (hex >> 16, (hex >> 8) & 0xff, hex & 0xff);
+        assert_eq!(p, r | g << 8 | b << 16 | 0xff << 24);
+    }
+}
