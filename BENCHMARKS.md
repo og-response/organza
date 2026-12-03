@@ -463,13 +463,15 @@ first frame costs about 59 % of the old walk.** Every hit after that is warm.
 A node keeps the reach of its children, not its own extent. Its extent is that
 reach, its size and its transform, put together when asked for. A change of
 size therefore makes the parent out of date and not the node, because what a
-node holds does not depend on how large it is. A change of one row costs the hit
-that row, the search of the list (one pass over the 8000 rows, 337 k) and nothing
-more, **as long as the texts of a row keep their size.** When the texts of a row
-grow with it, as in a block row whose texts fill its width, a window that gets
-wider changes all 40 000 boxes, and the hit that follows works them all out
-again: 2.47 M, half of the old walk. That is the cost of the change, not a
-waste.
+node holds does not depend on how large it is. On this page a
+change of one row costs the hit that row and the search of the list (one pass
+over the 8000 rows, 337 k) **while the window keeps its width.** The texts of a
+block row fill its width, so a window that gets wider changes all 40 000 boxes,
+and the hit that follows works them all out again: 2.47 M, half of the old walk.
+**On this page that price stays after the resize:** each of the next three row
+changes measured cost the hit 2.47 M too, with `layout` only. With `prepare`
+and no pointer it was 2.47 M in five of six tries. With a pointer on the page,
+`prepare` pays for it and the move costs 8.9 k.
 
 The second page is a flex column scroller as large as the page (`size_full`),
 inside a flex column page, with rows that are flex rows (so the texts keep their
@@ -490,7 +492,7 @@ their parent is. On this page:
 | First hit, no pointer ever on the page, after the first frame | 4.74 M | 3.20 M | 2.79 M |
 
 All of these are under 10 % of main, except the first hit of a page, which has to
-work out every extent once. The last change costs more than it did, 337 k and not
+work out every extent once. A hit after one row got taller in a window that kept its size costs more than it did, 337 k and not
 225 k: putting an extent together from the reach, the size and the transform is
 a few instructions more than reading one, and it is done for each of the 8000
 rows in two passes.
@@ -505,13 +507,15 @@ Pages where nothing can be skipped. 300 absolute children at one place, scaled
 and moved by a little each, with the point in all of them: the hit costs the same
 as before (a difference of under 60 instructions). The same for 8000 overlapping
 boxes, each with one or two far-off nodes so that the point is in the extent of
-every box and in no box (measured on `9393829`; a leaf is now answered before its
-clip is mapped, which pays for the work that skipping adds):
+every box and in no box. A leaf is answered before its clip is mapped, which pays
+for the work that skipping adds with one far node. **With two it does not: the
+hit costs up to 5 % more than before.** The second row was measured on
+this build, the other two on `9393829` (one far node still saves 8.5 % / 12.7 % here):
 
 | Page | Before | After |
 | --- | --- | --- |
 | One far node in each box, all scaled / no transforms | 2.42 M / 2.09 M | 2.12 M / 1.81 M |
-| Two far nodes in each box, all scaled / no transforms | 3.52 M / 3.01 M | 3.35 M / 2.97 M |
+| Two far nodes in each box, all scaled / no transforms | 3.33 M / 3.15 M | 3.49 M / 3.18 M |
 | A tree of far nodes in each box, all scaled / no transforms | 12.2 M / 10.9 M | 5.0 M / 4.3 M |
 
 Mount, paint and text changes were measured on `9393829`, the lowest of nine runs
@@ -521,6 +525,8 @@ one text change and after a paint change of 1 or 100 nodes unchanged. A node is
 the page faults it costs show in the first `prepare` of a page: it reads between
 +0.4 % and +1.8 % over main by the run. Adding 16 bytes of padding to main alone
 reads +2.2 %, so the growth, not the hit code, is the cost.
+
+Appending one row to the list costs about 400 instructions more (13.7 k, from 13.3 k).
 
 The search by position needs the children in order down, or across, the page; a
 child that is hidden or ignores the pointer is passed over. A column that is
