@@ -286,6 +286,26 @@ one process). Weft main → branch, and GPUI:
 - The first frame costs the same: median in-round ratio 0.98 (range 0.76–1.19) over
   nine scenarios and eight rounds. Uploading and drawing 240 changing texts per frame
   with a capture each frame (a separate test program) took 0.98 of main's CPU cycles.
+- One frame costs more. An independent check drew 20 texts of new glyphs and 600 new
+  colours in one frame: 1.028 of main's thread cycles (1.022, 1.028 and 1.035 in three
+  processes of 40 rounds). A frame with one new colour took 0.998 and the first frame 0.918
+  (wall time).
+
+### The same change on Linux
+
+3 December 2026, Debian container with 2 CPUs, Mesa's software Vulkan driver, thread CPU
+time of `Headless::frame` in the same test program (the first frame also counts the
+window's start). Each cell is three processes of 40 rounds, as branch ÷ main. The last
+column is main against a copy of itself, so it shows the noise.
+
+| Frame | Branch ÷ main | Main ÷ main |
+| --- | --- | --- |
+| Heavy (new glyphs, 600 colours) | 0.966–0.984 | 1.005–1.015 |
+| Light (one colour) | 0.896–1.104 | 1.005–1.133 |
+| First | 1.012–1.024 | 0.976–1.016 |
+
+The heavy frame is cheaper. The light frame is inside the noise. The first frame
+is up to 1 % above the noise, too little to call either way.
 
 ## An earlier build at 240 Hz
 
