@@ -599,7 +599,12 @@ impl WeftView {
 
     /// [`Self::update`] on the Ui, and then the end of a composition that lost its input.
     pub(crate) fn act(&self, f: impl FnOnce(&mut Ui)) {
-        if self.update(|st| f(&mut st.ui)) {
+        self.settled(self.update(|st| f(&mut st.ui)));
+    }
+
+    /// Ends the composition of an input that lost the focus (`lost_input`), and syncs the access tree.
+    fn settled(&self, lost_input: bool) {
+        if lost_input {
             self.discard_composition();
         }
         self.sync_access();
@@ -638,10 +643,7 @@ impl WeftView {
     /// whether one of them used it.
     fn press_key(&self, key: &Key) -> bool {
         let mut used = false;
-        if self.update(|st| used = press(&mut st.ui, st.app.as_mut(), &st.menus, key)) {
-            self.discard_composition();
-        }
-        self.sync_access();
+        self.settled(self.update(|st| used = press(&mut st.ui, st.app.as_mut(), &st.menus, key)));
         used
     }
 
@@ -684,14 +686,11 @@ impl WeftView {
 
     /// Runs the app's menu item with `tag` once with the Ui, and draws the change.
     fn run_app_item(&self, tag: isize) {
-        if self.update(|st| {
+        self.settled(self.update(|st| {
             if let Some(item) = menu::app_item(&st.menus, tag) {
                 item.run(&mut st.ui);
             }
-        }) {
-            self.discard_composition();
-        }
-        self.sync_access();
+        }));
     }
 
     /// The edit that a Command shortcut makes in the focused input, if the
@@ -759,10 +758,7 @@ impl WeftView {
     }
 
     fn frame(&self) {
-        if self.draw_frame() {
-            self.discard_composition();
-        }
-        self.sync_access();
+        self.settled(self.draw_frame());
     }
 
     /// Runs one frame and draws it. Returns whether the focus left its input.
