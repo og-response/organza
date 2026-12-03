@@ -100,7 +100,7 @@ drew 52 against 59–60, most likely because of the benchmark's own timer. The s
 binary is 1.49 MB as built; GPUI Fast's is 19.47 MB. The method, the machine,
 every scenario and where Weft is slower are in [BENCHMARKS.md](BENCHMARKS.md).
 On Windows (an integrated GPU with DirectX 12), without a window and without GPU commands, six of the nine scenes take 22–282 times fewer main-thread cycles than upstream GPUI; GPUI Fast was not built there.
-The process's working set after `Renderer::new` is 111 MB, against 291 MB before the DX12 memory setting.
+The process's working set after `Renderer::new` is 111 MiB, against 291 MiB before the DX12 memory setting.
 The Windows table, its units and its caveats are in [BENCHMARKS.md](BENCHMARKS.md#on-windows-without-a-window).
 
 ## Add it to a project
