@@ -43,49 +43,17 @@ pub fn turn(window: Window, busy: bool) -> Turn {
     }
 }
 
-/// Items in the order they were queued.
-#[derive(Debug)]
-pub struct Queue<T>(VecDeque<T>);
-
-impl<T> Default for Queue<T> {
-    fn default() -> Self {
-        Queue(VecDeque::new())
-    }
-}
-
-impl<T> Queue<T> {
-    pub fn push(&mut self, item: T) {
-        self.0.push_back(item);
-    }
-
-    pub fn pop(&mut self) -> Option<T> {
-        self.0.pop_front()
-    }
-
-    /// Puts an item back at the front, so it is the next one out.
-    pub fn put_back(&mut self, item: T) {
-        self.0.push_front(item);
-    }
-
-    pub fn clear(&mut self) {
-        self.0.clear();
-    }
-
-    pub fn len(&self) -> usize {
-        self.0.len()
-    }
-}
-
-static JOBS: Mutex<Queue<Job>> = Mutex::new(Queue(VecDeque::new()));
+/// The jobs in the order they were queued.
+static JOBS: Mutex<VecDeque<Job>> = Mutex::new(VecDeque::new());
 
 /// The queue's lock. A panic in a job leaves the queue usable.
-fn jobs() -> MutexGuard<'static, Queue<Job>> {
+fn jobs() -> MutexGuard<'static, VecDeque<Job>> {
     JOBS.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 /// Queues `job` and asks the main thread to run the queue.
 pub fn push(job: Job) {
-    jobs().push(job);
+    jobs().push_back(job);
     schedule();
 }
 
@@ -95,11 +63,12 @@ pub fn schedule() {
 }
 
 pub fn pop() -> Option<Job> {
-    jobs().pop()
+    jobs().pop_front()
 }
 
+/// Puts a job back at the front, so it is the next one out.
 pub fn put_back(job: Job) {
-    jobs().put_back(job);
+    jobs().push_front(job);
 }
 
 pub fn clear() {
@@ -133,14 +102,14 @@ mod tests {
 
     #[test]
     fn jobs_come_out_in_the_order_they_went_in_and_a_held_job_goes_back_to_the_front() {
-        let mut queue = Queue::default();
+        let mut queue = VecDeque::new();
         for n in 1..=3 {
-            queue.push(n);
+            queue.push_back(n);
         }
-        let first = queue.pop().expect("a first job");
-        queue.put_back(first);
+        let first = queue.pop_front().expect("a first job");
+        queue.push_front(first);
         let mut seen = Vec::new();
-        while let Some(job) = queue.pop() {
+        while let Some(job) = queue.pop_front() {
             seen.push(job);
         }
         assert_eq!(seen, vec![1, 2, 3]);
@@ -148,9 +117,9 @@ mod tests {
 
     #[test]
     fn clearing_the_queue_drops_every_job() {
-        let mut queue = Queue::default();
-        queue.push(1);
+        let mut queue = VecDeque::new();
+        queue.push_back(1);
         queue.clear();
-        assert!(queue.pop().is_none());
+        assert!(queue.pop_front().is_none());
     }
 }
