@@ -7,7 +7,7 @@ use taffy::style::{AlignContent, AlignItems, Display, FlexDirection, FlexWrap, O
 
 use crate::access::Access;
 use crate::color::Color;
-use crate::drop::{DropEntry, DropEvent, Drops};
+use crate::drop::{DropEntry, DropEvent};
 use crate::geom::{Corners, Point};
 use crate::grid::{Grid, MAX_ROW_SPAN, Track, clean_tracks};
 use crate::image::{Fit, ImageFill, ImageId};
@@ -231,35 +231,27 @@ pub struct El {
     pub(crate) style: taffy::Style,
     pub(crate) grid: Option<Box<Grid>>,
     pub(crate) paint: Paint,
-    pub(crate) hover: Option<Refine>,
-    pub(crate) active: Option<Refine>,
-    pub(crate) transition: Option<Timing>,
+    pub(crate) hover: Option<Box<Refine>>,
+    pub(crate) active: Option<Box<Refine>>,
+    pub(crate) transition: Option<Box<Timing>>,
     pub(crate) enter_from: Option<Box<EnterFn>>,
-    pub(crate) animation: Option<Animation>,
+    pub(crate) animation: Option<Box<Animation>>,
     pub(crate) text: Option<String>,
     /// The spans of a rich text. `text` is their joined text.
     pub(crate) rich: Option<Box<[crate::rich::Span]>>,
-    pub(crate) text_style: Option<TextRefine>,
+    pub(crate) text_style: Option<Box<TextRefine>>,
     pub(crate) children: Vec<El>,
     pub(crate) layer: Option<LayerKind>,
-    pub(crate) on_click: Option<Handler>,
-    pub(crate) on_scroll: Option<Handler>,
-    pub(crate) on_metrics: Option<MetricsHandler>,
-    pub(crate) on_key: Option<KeyHandler>,
-    pub(crate) on_wheel: Option<WheelHandler>,
-    pub(crate) on_drag: Option<DragHandler>,
-    pub(crate) on_hover: Option<HoverHandler>,
-    pub(crate) drops: Option<Box<Drops>>,
-    pub(crate) cursor: Option<Cursor>,
+    pub(crate) handlers: Option<Box<crate::tree::Handlers>>,
     pub(crate) focusable: bool,
     pub(crate) tab_index: i16,
     pub(crate) ignores_pointer: bool,
-    pub(crate) focus: Option<Refine>,
+    pub(crate) focus: Option<Box<Refine>>,
     pub(crate) slots: Vec<Slot>,
     pub(crate) painter: Option<crate::canvas::Painter>,
     pub(crate) icon: Option<crate::icon::IconId>,
-    pub(crate) input: Option<InputSpec>,
-    pub(crate) access: Access,
+    pub(crate) input: Option<Box<InputSpec>>,
+    pub(crate) access: Option<Box<Access>>,
 }
 
 /// An empty box with no paint, text or children. Build it with the methods of [`El`].
@@ -278,15 +270,7 @@ pub fn div() -> El {
         text_style: None,
         children: Vec::new(),
         layer: None,
-        on_click: None,
-        on_scroll: None,
-        on_metrics: None,
-        on_key: None,
-        on_wheel: None,
-        on_drag: None,
-        on_hover: None,
-        drops: None,
-        cursor: None,
+        handlers: None,
         focusable: false,
         tab_index: 0,
         ignores_pointer: false,
@@ -295,7 +279,7 @@ pub fn div() -> El {
         painter: None,
         icon: None,
         input: None,
-        access: Access::default(),
+        access: None,
     }
 }
 
@@ -331,14 +315,14 @@ pub fn icon(id: crate::icon::IconId) -> El {
 /// or a column is otherwise as wide as its text.
 pub fn text_input(initial: &str) -> El {
     let mut el = div().overflow_hidden().layer();
-    el.cursor = Some(Cursor::Text);
-    el.input = Some(InputSpec {
+    el.handlers.get_or_insert_default().cursor = Some(Cursor::Text);
+    el.input = Some(Box::new(InputSpec {
         initial: initial.to_string(),
         placeholder: None,
         multiline: false,
         on_change: None,
         on_submit: None,
-    });
+    }));
     el
 }
 
@@ -932,7 +916,7 @@ impl El {
     /// Runs changes of paint over `timing`, such as hover paint. A duration
     /// eases with [`crate::Curve::Out`]; [`Timing::spring`] springs instead.
     pub fn transition(mut self, timing: impl Into<Timing>) -> Self {
-        self.transition = Some(timing.into());
+        self.transition = Some(Box::new(timing.into()));
         self
     }
     /// Starts the node from the paint `f` makes of its own, and moves it to
@@ -946,12 +930,12 @@ impl El {
     /// Calls `f` each frame with the position of `timing` from 0 to 1, from
     /// the node's first frame. See [`Ui::animate`].
     pub fn animate(mut self, timing: impl Into<Timing>, f: impl FnMut(&mut Ui, NodeId, f32) + 'static) -> Self {
-        self.animation = Some(Animation { timing: timing.into(), looping: false, call: Box::new(f) });
+        self.animation = Some(Box::new(Animation { timing: timing.into(), looping: false, call: Box::new(f) }));
         self
     }
     /// Like [`El::animate`], but starts over at the end of each round. See [`Ui::animate_loop`].
     pub fn animate_loop(mut self, timing: impl Into<Timing>, f: impl FnMut(&mut Ui, NodeId, f32) + 'static) -> Self {
-        self.animation = Some(Animation { timing: timing.into(), looping: true, call: Box::new(f) });
+        self.animation = Some(Box::new(Animation { timing: timing.into(), looping: true, call: Box::new(f) }));
         self
     }
     /// Gives the node its own layer, as `will-change: transform` does, so
@@ -1013,7 +997,7 @@ impl El {
     /// The pointer shape over the node. Without it, the nearest ancestor's
     /// shape applies.
     pub fn cursor(mut self, cursor: Cursor) -> Self {
-        self.cursor = Some(cursor);
+        self.handlers.get_or_insert_default().cursor = Some(cursor);
         self
     }
     /// The border colour shown while the pointer is over the node.
@@ -1135,13 +1119,15 @@ impl El {
     /// Calls `f` when the node is clicked, or a descendant that has no click handler of its own is.
     /// A second call adds another handler: all of them run, in the order added.
     pub fn on_click(mut self, f: impl FnMut(&mut Ui, NodeId) + 'static) -> Self {
-        self.on_click = Some(then_call(self.on_click.take(), f));
+        let h = self.handlers.get_or_insert_default();
+        h.on_click = Some(then_call(h.on_click.take(), f));
         self
     }
     /// Calls `f` when the node's scroll offset changes: by the wheel, by [`Ui::scroll_to`] or [`Ui::scroll_to_x`], or when a layout clamps it.
     /// A second call adds another handler: all of them run, in the order added.
     pub fn on_scroll(mut self, f: impl FnMut(&mut Ui, NodeId) + 'static) -> Self {
-        self.on_scroll = Some(then_call(self.on_scroll.take(), f));
+        let h = self.handlers.get_or_insert_default();
+        h.on_scroll = Some(then_call(h.on_scroll.take(), f));
         self
     }
     /// Calls `f` with the metrics of a scroll container when they differ from
@@ -1151,11 +1137,12 @@ impl El {
     /// a scroll container is never called. See [`crate::Ui::scroll_metrics`].
     /// A second call adds another handler: all of them run, in the order added.
     pub fn on_scroll_metrics(mut self, f: impl FnMut(&mut Ui, NodeId, ScrollMetrics) + 'static) -> Self {
-        let (first, last) = match self.on_metrics.take() {
+        let h = self.handlers.get_or_insert_default();
+        let (first, last) = match h.on_metrics.take() {
             Some(m) => (Some(m.call), m.last),
             None => (None, None),
         };
-        self.on_metrics = Some(MetricsHandler { call: then_metrics(first, f), last });
+        h.on_metrics = Some(Box::new(MetricsHandler { call: then_metrics(first, f), last }));
         self
     }
     /// Lets the node take the focus, by a press or with Tab. Text inputs always can.
@@ -1209,7 +1196,8 @@ impl El {
     /// others. See [`Ui::key`].
     /// A second call adds another handler. The first one that returns true stops the later ones.
     pub fn on_key(mut self, f: impl FnMut(&mut Ui, NodeId, &Key) -> bool + 'static) -> Self {
-        self.on_key = Some(then_key(self.on_key.take(), f));
+        let h = self.handlers.get_or_insert_default();
+        h.on_key = Some(then_key(h.on_key.take(), f));
         self
     }
     /// Calls `f` with the node and the wheel delta in logical pixels when the
@@ -1218,20 +1206,23 @@ impl El {
     /// scrolling does not get the wheel. Every handler of a node runs, in the
     /// order added.
     pub fn on_wheel(mut self, f: impl FnMut(&mut Ui, NodeId, Point) -> bool + 'static) -> Self {
-        self.on_wheel = Some(then_wheel(self.on_wheel.take(), f));
+        let h = self.handlers.get_or_insert_default();
+        h.on_wheel = Some(then_wheel(h.on_wheel.take(), f));
         self
     }
     /// Gives the node the steps of a drag from a press on it, or on a
     /// descendant without a drag handler. See [`DragEvent`].
     /// A second call adds another handler: all of them run, in the order added.
     pub fn on_drag(mut self, f: impl FnMut(&mut Ui, NodeId, DragEvent) + 'static) -> Self {
-        self.on_drag = Some(then_drag(self.on_drag.take(), f));
+        let h = self.handlers.get_or_insert_default();
+        h.on_drag = Some(then_drag(h.on_drag.take(), f));
         self
     }
     /// Calls `f` with true when the pointer enters the node, and with false when it leaves.
     /// A second call adds another handler: all of them run, in the order added.
     pub fn on_hover(mut self, f: impl FnMut(&mut Ui, NodeId, bool) + 'static) -> Self {
-        self.on_hover = Some(then_hover(self.on_hover.take(), f));
+        let h = self.handlers.get_or_insert_default();
+        h.on_hover = Some(then_hover(h.on_hover.take(), f));
         self
     }
 
@@ -1241,7 +1232,7 @@ impl El {
     /// [`El::on_drop`] for the value's type. A second call replaces the value.
     pub fn drag_value<T: 'static>(mut self, value: T) -> Self {
         let value: Rc<dyn Any> = Rc::new(value);
-        self.drops.get_or_insert_default().value = Some(value);
+        self.handlers.get_or_insert_default().drops.get_or_insert_default().value = Some(value);
         self
     }
 
@@ -1256,7 +1247,7 @@ impl El {
             }
         });
         let entry = DropEntry { ty: TypeId::of::<T>(), call: Some(call) };
-        self.drops.get_or_insert_default().entries.push(entry);
+        self.handlers.get_or_insert_default().drops.get_or_insert_default().entries.push(entry);
         self
     }
 
@@ -1265,7 +1256,7 @@ impl El {
     /// Only the changes are reported. A second call adds another handler: all
     /// of them run, in the order added.
     pub fn on_drop_over(mut self, f: impl FnMut(&mut Ui, NodeId, bool) + 'static) -> Self {
-        let drops = self.drops.get_or_insert_default();
+        let drops = self.handlers.get_or_insert_default().drops.get_or_insert_default();
         drops.over = Some(then_hover(drops.over.take(), f));
         self
     }

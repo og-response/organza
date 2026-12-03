@@ -860,11 +860,11 @@ impl Ui {
 
     /// Builds `el` under `parent` (NONE for the root) in `layer`.
     fn mount(&mut self, el: El, parent: u32, layer: u32, inherited: &Rc<TextStyle>) -> u32 {
-        let El { mut style, grid, paint, hover, active, transition, text, rich, text_style, children, layer: layer_kind, on_click, on_scroll, on_metrics, cursor, slots, painter, icon, input, focusable, ignores_pointer, focus, on_key, on_wheel, on_drag, on_hover, access, tab_index, drops, enter_from, animation } = el;
+        let El { mut style, grid, paint, hover, active, transition, text, rich, text_style, children, layer: layer_kind, handlers, slots, painter, icon, input, focusable, ignores_pointer, focus, access, tab_index, enter_from, animation } = el;
         let focusable = focusable || input.is_some();
         let (children, input) = match input {
             Some(spec) => {
-                let (field, state) = input_parts(spec, self.now);
+                let (field, state) = input_parts(*spec, self.now);
                 (std::iter::once(field).chain(children).collect(), Some(state))
             }
             None => (children, None),
@@ -882,10 +882,10 @@ impl Ui {
             };
             Box::new(TextNode { text: t.into(), style: ts.clone(), font, spans, run: None, lines: Vec::new(), lines_width: f32::NAN, cut: None })
         });
-        let state = |refine: Option<Refine>| refine.map(|r| StatePaint::new(r, &paint));
+        let state = |refine: Option<Box<Refine>>| refine.map(|r| StatePaint::new(*r, &paint));
         let (hover, active, focus) = (state(hover), state(active), state(focus));
         // A node that enters from a paint with a transform moves as a layer, like one with a transform.
-        let enter = match (enter_from, transition) {
+        let enter = match (enter_from, transition.as_deref().copied()) {
             (Some(f), Some(timing)) if !self.reduced => {
                 let mut from = paint.clone();
                 f(&mut from);
@@ -899,8 +899,6 @@ impl Ui {
         let entering = enter.is_some();
         let enter_moves = enter.as_deref().is_some_and(|a| !a.from.transform.is_identity());
         let layer_kind = layer_kind.or_else(|| (enter_moves || moves(&paint, hover.as_deref(), active.as_deref())).then_some(LayerKind::Cached));
-        let any_handler = on_click.is_some() || on_scroll.is_some() || on_metrics.is_some() || on_key.is_some() || on_wheel.is_some() || on_drag.is_some() || on_hover.is_some() || cursor.is_some() || drops.is_some();
-        let handlers = any_handler.then(|| Box::new(Handlers { on_click, on_scroll, on_metrics: on_metrics.map(Box::new), on_key, on_wheel, on_drag, on_hover, on_dismiss: None, cursor, drops }));
         let idx = self.alloc_node(Node {
             generation: 0,
             live: true,
@@ -918,7 +916,7 @@ impl Ui {
             ignores_pointer,
             focus,
             focused: false,
-            transition: transition.map(Box::new),
+            transition,
             anim: enter,
             text,
             icon,
@@ -944,7 +942,7 @@ impl Ui {
             input,
             painter,
             paint_queued: false,
-            access: (access != Access::default()).then(|| Box::new(access)),
+            access: access.filter(|a| **a != Access::default()),
             memo: Default::default(),
         });
         if entering {
@@ -966,7 +964,7 @@ impl Ui {
             slot.set(Some(self.id(idx)));
         }
         if let Some(animation) = animation {
-            self.start_timed(self.id(idx), animation);
+            self.start_timed(self.id(idx), *animation);
         }
         if self.nodes[idx as usize].handlers.as_ref().is_some_and(|h| h.on_metrics.is_some()) {
             self.metric_nodes.push(self.id(idx));

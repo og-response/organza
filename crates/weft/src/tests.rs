@@ -1787,6 +1787,20 @@ fn the_cursor_is_the_nearest_one_set_above_the_pointer() {
     assert_eq!(ui.cursor(), Cursor::Default);
 }
 
+#[test]
+fn handlers_set_in_any_order_share_one_node_and_a_later_cursor_wins() {
+    let clicks = Rc::new(std::cell::Cell::new(0));
+    let c = clicks.clone();
+    let mut ui = ui(div().size_full().child(
+        div().w(100.).h(100.).cursor(Cursor::Text).on_click(move |_, _| c.set(c.get() + 1)).cursor(Cursor::Pointer),
+    ));
+    ui.dispatch(Event::MouseMove { pos: point(5., 5.) });
+    assert_eq!(ui.cursor(), Cursor::Pointer);
+    ui.dispatch(Event::MouseDown { pos: point(5., 5.) });
+    ui.dispatch(Event::MouseUp { pos: point(5., 5.) });
+    assert_eq!(clicks.get(), 1);
+}
+
 fn picture(width: u32, height: u32) -> Image {
     Image { width, height, pixels: vec![255; (width * height * 4) as usize].into() }
 }

@@ -448,7 +448,7 @@ fn keymap_and_on_key_on_one_node_both_get_keys() {
 #[test]
 fn rule_9_a_keymap_adds_no_size_to_a_node_or_an_el() {
     assert_eq!(std::mem::size_of::<crate::tree::Node>(), 952);
-    assert_eq!(std::mem::size_of::<El>(), 1560);
+    assert_eq!(std::mem::size_of::<El>(), 648);
 }
 
 /// The guide's example of `Keymap`, kept here so that it is compiled and run.

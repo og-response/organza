@@ -109,31 +109,31 @@ pub struct AccessNode {
 impl El {
     /// Sets the role of the node.
     pub fn role(mut self, role: Role) -> Self {
-        self.access.role = Some(role);
+        self.access.get_or_insert_default().role = Some(role);
         self
     }
 
     /// Sets the label of the node, the name a screen reader says.
     pub fn access_label(mut self, label: impl Into<String>) -> Self {
-        self.access.label = Some(label.into());
+        self.access.get_or_insert_default().label = Some(label.into());
         self
     }
 
     /// Sets the value of the node.
     pub fn access_value(mut self, value: AccessValue) -> Self {
-        self.access.value = value;
+        self.access.get_or_insert_default().value = value;
         self
     }
 
     /// Sets the help text of the node.
     pub fn access_help(mut self, help: impl Into<String>) -> Self {
-        self.access.help = Some(help.into());
+        self.access.get_or_insert_default().help = Some(help.into());
         self
     }
 
     /// Leaves the node, and all it holds, out of the access tree.
     pub fn access_hidden(mut self) -> Self {
-        self.access.hidden = true;
+        self.access.get_or_insert_default().hidden = true;
         self
     }
 }

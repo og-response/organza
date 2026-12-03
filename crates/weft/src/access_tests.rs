@@ -229,6 +229,19 @@ fn the_help_is_the_set_help_or_empty() {
 }
 
 #[test]
+fn access_setters_add_up_and_the_later_one_wins() {
+    let ui = ui_of(div().role(Role::Group).access_label("first").access_help("tip").access_label("second"));
+    let a = ui.access(ui.root()).expect("set");
+    assert_eq!((a.role, a.label.as_deref(), a.help.as_deref()), (Some(Role::Group), Some("second"), Some("tip")));
+}
+
+#[test]
+fn an_access_set_to_its_defaults_is_no_access() {
+    let ui = ui_of(div().access_value(AccessValue::None));
+    assert!(ui.access(ui.root()).is_none());
+}
+
+#[test]
 fn the_bounds_are_where_the_node_is_drawn() {
     let ui = ui_of(div().child(labelled("half").w(100.).h(50.).scale(0.5)));
     let n = listed(&ui, kid(&ui, ui.root(), 0)).expect("listed");
