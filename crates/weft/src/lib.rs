@@ -72,6 +72,7 @@ mod grid_item;
 mod grid_layout;
 mod grid_tracks;
 mod history;
+mod hit;
 mod icon;
 pub mod icons;
 mod image;
@@ -129,6 +130,8 @@ mod anchor_tests;
 mod focus_tests;
 #[cfg(test)]
 mod grid_tests;
+#[cfg(test)]
+mod hit_tests;
 #[cfg(test)]
 mod input_tests;
 #[cfg(test)]

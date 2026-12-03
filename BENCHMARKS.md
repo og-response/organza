@@ -430,6 +430,61 @@ NaN and infinity do not reach layout or drawing. Instructions retired per call, 
 
 The target for `set_paint` was 35 more instructions, and it costs 41 to 58 more. Building 40 000 nodes, the first frame and a warm frame with one change stay within 1 %. Colors are not checked, and values near the largest `f32` can still give a number that is not finite (10 of the 376 inputs of the survey).
 
+## What hit testing costs
+
+`Ui::hit_test` finds the node under the pointer, and hover, press, click, wheel,
+drag, drop and the cursor all ask it. It used to visit every child of every node
+it entered, so a move over a scroll layer of 8000 rows of 5 nodes (a row and four
+texts) cost 2.5 to 4.8 million instructions, by where the pointer was. It now
+skips what the pointer cannot be over. Against the commit before it (`9393829`),
+headless, fake text backend, release build, instructions retired by the main
+thread, median of 63 points over the window, except the rows marked "first":
+
+| Work | Before | After |
+| --- | --- | --- |
+| Hit test, warm, list at the top / scrolled to the middle | 4.77 M / 2.53 M | 8.6 k / 8.6 k |
+| Mouse move (`dispatch`), warm | 2.53 M | 9.0 k |
+| First hit after a row changed its height, before the frame | 2.53 M | 185 k |
+| One cell scaled elsewhere in the list: warm / first after a row changed | 4.77 M / 4.76 M | 8.6 k / 185 k |
+| First hit after a change of transform | 4.76 M | 185 k |
+| First hit after the first frame | 4.77 M | 3.12 M |
+| First hit after every row was laid out again (the window got wider) | 4.76 M | 2.23 M |
+
+The extent of a node is worked out when something first asks for it, so the
+last two rows pay for all 40 000 nodes once. The first hit after a change of one
+row pays for that row and for the search of the list, which is one pass over the
+8000 rows.
+
+Pages where nothing can be skipped: 8000 overlapping boxes, each with one,
+two, or a tree of far-off nodes, so that the point is in the extent of every box
+and in no box. A leaf is now answered before its clip is mapped, which pays for
+the work that skipping adds.
+
+| Page | Before | After |
+| --- | --- | --- |
+| One far node in each box, all scaled | 2.42 M | 2.12 M |
+| One far node in each box, no transforms | 2.09 M | 1.81 M |
+| Two far nodes in each box, all scaled | 3.52 M | 3.35 M |
+| Two far nodes in each box, no transforms | 3.01 M | 2.97 M |
+| A tree of far nodes in each box, all scaled / no transforms | 12.2 M / 10.9 M | 5.0 M / 4.3 M |
+
+Other work on the same page of 8000 rows, instructions retired, the lowest of
+nine runs. Two runs of the same build differ by up to 0.7 %, and a node is
+16 bytes larger (944, from 928), which costs some page faults:
+
+| Work | Before | After | Change |
+| --- | --- | --- | --- |
+| Mount (`Ui::new`) | 97.8 M | 98.3 M | +0.5 % |
+| First `prepare` | 354.5 M | 357.7 M | +0.9 % |
+| `prepare` after one row changed its height | 85.9 M | 86.1 M | +0.2 % |
+| `prepare` after the window got wider | 203.0 M | 203.3 M | +0.1 % |
+| `prepare` after a paint change of one node / of 100 nodes | 6.354 M / 6.638 M | 6.355 M / 6.638 M | 0 |
+| `prepare` after one text change | 6.338 M | 6.338 M | 0 |
+
+The search by position needs the children in order down, or across, the page.
+A column that is reversed, or a parent with a child that is hidden or ignores
+the pointer, is searched child by child instead, each child skipped by its extent.
+
 ## Icon rasterizer
 
 Measured: the mean time to rasterize one icon, over the 20 built-in icons

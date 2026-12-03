@@ -1,4 +1,5 @@
 use crate::geom::{Point, Rect, Size};
+use crate::hit::SEARCH_MIN;
 use crate::overlay::Reach;
 use crate::tree::{Handlers, LayerKind, NONE, Node, NodeId, Ui};
 
@@ -110,7 +111,8 @@ impl Ui {
     /// that ignores the pointer, is never hit, and neither is anything under it.
     /// `origin` is the layout origin of `n` and `p` is in the frame that holds
     /// that origin, with the transforms of the ancestors already undone. `clip`
-    /// is in the same frame as `p`.
+    /// is in the same frame as `p`. What the point cannot be over is skipped, and
+    /// the result is the one a walk of every node gives: see [`crate::hit`].
     pub(crate) fn hit(&self, n: u32, origin: Point, clip: Rect, p: Point) -> Option<u32> {
         let node = &self.nodes[n as usize];
         if node.style.display == taffy::Display::None || node.ignores_pointer {
@@ -121,9 +123,11 @@ impl Ui {
         let centre = Point { x: origin.x + size.width / 2., y: origin.y + size.height / 2. };
         let transform = node.paint.transform;
         let q = transform.inverse(centre, p)?;
-        let mapped_clip = transform.inverse_rect(centre, clip)?;
         let inside = rect.contains(q) && clip.contains(p);
-        let mut child_clip = mapped_clip;
+        if node.children.is_empty() {
+            return inside.then_some(n);
+        }
+        let mut child_clip = transform.inverse_rect(centre, clip)?;
         let mut scroll = Point::default();
         if node.clips() && n != self.root {
             child_clip = child_clip.intersect(&node.padding_box(origin));
@@ -134,7 +138,12 @@ impl Ui {
         if node.own_layer != NONE && n != self.root {
             scroll = self.layers[node.own_layer as usize].scroll;
         }
-        for &c in node.children.iter().rev() {
+        // A node with one child is walked: asking about its box costs about what its walk does.
+        if !inside && node.children.len() >= 2 && !self.may_hold(n, origin, p) {
+            return None;
+        }
+        let kids = if node.children.len() < SEARCH_MIN { &node.children[..] } else { &node.children[self.children_near(n, origin, scroll, q)] };
+        for &c in kids.iter().rev() {
             let loc = self.nodes[c as usize].layout.location;
             let o = Point { x: origin.x + loc.x - scroll.x, y: origin.y + loc.y - scroll.y };
             if let Some(h) = self.hit(c, o, child_clip, q) {

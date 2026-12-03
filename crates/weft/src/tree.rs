@@ -447,6 +447,8 @@ pub(crate) struct Node {
     pub paint_queued: bool,
     /// What the app says about the node for a screen reader. None when it says nothing.
     pub access: Option<Box<Access>>,
+    /// What hit testing keeps of the node.
+    pub memo: crate::hit::HitMemo,
 }
 
 impl Node {
@@ -934,6 +936,7 @@ impl Ui {
             painter,
             paint_queued: false,
             access: (access != Access::default()).then(|| Box::new(access)),
+            memo: Default::default(),
         });
         if entering {
             self.animating.push(idx);
@@ -1016,6 +1019,7 @@ impl Ui {
         let children = &mut self.nodes[p as usize].children;
         let index = index.min(children.len());
         children.insert(index, c);
+        self.hit_stale(p);
         self.mark_layout(p);
         self.touch(c);
         self.mark_partial(layer);
@@ -1045,6 +1049,7 @@ impl Ui {
         let Some(n) = self.resolve(id) else { return };
         let parent = self.nodes[n as usize].parent;
         self.nodes[parent as usize].children.retain(|&c| c != n);
+        self.hit_stale(parent);
         self.free_subtree(n);
         self.mark_layout(parent);
         let layer = self.nodes[parent as usize].draw_layer();
@@ -1066,6 +1071,7 @@ impl Ui {
         for c in children {
             self.free_subtree(c);
         }
+        self.hit_stale(n);
         let node = &self.nodes[n as usize];
         let layer = node.draw_layer();
         self.mark_layout(n);
@@ -1235,6 +1241,7 @@ impl Ui {
             let image_changed = node.paint.image.map(|f| f.id) != before.image.map(|f| f.id);
             if node.paint.transform != before.transform {
                 self.hover_stale = true;
+                self.hit_stale(n);
             }
             self.promote(n);
             if image_changed {
@@ -1436,6 +1443,7 @@ impl Ui {
         let display_changed = node.style.display != before.display;
         if changed {
             let (layer, parent) = (node.layer, node.parent);
+            self.hit_stale(n);
             self.mark_layout(n);
             self.mark_layout(parent);
             self.touch(n);

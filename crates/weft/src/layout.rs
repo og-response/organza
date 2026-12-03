@@ -74,9 +74,8 @@ impl LayoutPartialTree for Ui {
         // its row. A box is never negative, so the size is clamped here.
         let layout = &taffy::Layout { size: taffy::Size { width: layout.size.width.max(0.), height: layout.size.height.max(0.) }, ..*layout };
         let node = &mut self.nodes[ix(id)];
-        let moved = node.layout.location != layout.location
-            || node.layout.size != layout.size
-            || node.layout.scrollable_overflow_rect != layout.scrollable_overflow_rect;
+        let (resized, relocated, parent) = (node.layout.size != layout.size, node.layout.location != layout.location, node.parent);
+        let moved = relocated || resized || node.layout.scrollable_overflow_rect != layout.scrollable_overflow_rect;
         node.layout = *layout;
         if moved {
             if let Some(t) = node.text.as_deref_mut() {
@@ -93,6 +92,11 @@ impl LayoutPartialTree for Ui {
                 let field_layer = self.nodes[field as usize].layer;
                 self.mark_partial(field_layer);
             }
+        }
+        if resized {
+            self.hit_stale(ix(id) as u32);
+        } else if relocated {
+            self.hit_stale(parent);
         }
     }
 

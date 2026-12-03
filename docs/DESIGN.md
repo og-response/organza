@@ -93,6 +93,15 @@ hit. A clipping ancestor clips in its own frame, so a part drawn past it is not
 hit. The same mapping gives `DragEvent::local` and the caret of a press in a text
 input, through one helper on `Ui`. `Ui::bounds` stays the layout box.
 
+Hit testing skips what the pointer cannot be over. Each node keeps the box that
+holds it and everything it holds, as drawn, worked out from the layout boxes and
+the base transforms, and a node whose box does not hold the point is not entered.
+A node with many children is searched by position for the few that can hold the
+point, when their boxes come in order down or across the page. A change to a
+size, a place, a style, a transform or the children of a node makes its box and
+the boxes above it be worked out again when next asked for, so the answer stays
+that of a walk of every node, even between two frames.
+
 ## Overlays and the second root
 
 The tree has two roots, each with its own layer. The page holds the app's nodes.
