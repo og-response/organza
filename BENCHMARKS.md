@@ -391,6 +391,22 @@ to the end. The GPU then gets only what differs, and nothing when the picture
 is the same. A layer is still copied whole when a child without instances is
 appended, or when a node is removed and an equal one is added in the same frame.
 
+## What rich text costs a plain text
+
+Rich text (`3333731`) against the commit before it (`30c65a9`), plain texts only,
+headless, fake text backend, instructions retired, lowest of nine runs. Two
+copies of the same commit differed by up to 0.34 %:
+
+| Work | Change |
+| --- | --- |
+| Build 10 000 texts | +0.9 % |
+| First frame of 10 000 texts | +1.4 % |
+| Text change, patched / with layout | +1.4 % / +0.8 % |
+| Colour of one of 10 000 texts / of a one-letter text | +1.4 % / +2.7 % |
+| Encode / patch underlined paragraphs | +3.2 % / +2.7 % |
+| `set_text` with the same string | +10 instructions, 102 to 112 |
+| Memory | 16 bytes a text |
+
 ## Icon rasterizer
 
 Measured: the mean time to rasterize one icon, over the 20 built-in icons
