@@ -170,30 +170,38 @@ mod proofs {
     const TOP: u64 = 6;
 
     /// A log built by `reset(base)` and `ADDS` adds, as the layer does: versions do not go down.
-    fn any_log() -> Changes {
+    fn any_log() -> (Changes, [Option<u64>; ADDS]) {
         let base: u64 = kani::any();
         kani::assume(base <= TOP);
         let mut c = Changes { known_from: base, log: VecDeque::with_capacity(4) };
         let mut at = base;
-        for _ in 0..ADDS {
+        let mut added = [None; ADDS];
+        for slot in &mut added {
             let version: u64 = kani::any();
             kani::assume(version >= at && version <= TOP);
             at = version;
             let range = kani::any::<u32>()..kani::any::<u32>();
             kani::assume(u64::from(range.end) <= TOP);
+            if range.start < range.end {
+                *slot = Some(version);
+            }
             c.add(version, range);
         }
-        c
+        (c, added)
     }
 
     /// CHG-1: after a reset and 2 adds with a cap of 1 entry, any versions and ranges: the log is
     /// in version order, no entry is older than `known_from`, every range is non-empty, the log is
-    /// within the cap.
+    /// within the cap, and every version added is still in the log or at most `known_from` (CHG-3's premise:
+    /// a dropped entry moves `known_from` up to its version).
     #[kani::proof]
     #[kani::unwind(6)]
     fn changes_log_stays_ordered() {
-        let c = any_log();
+        let (c, added) = any_log();
         assert!(c.log.len() <= MAX_ENTRIES);
+        for version in added.into_iter().flatten() {
+            assert!(c.known_from >= version || c.log.iter().any(|(v, _)| *v == version));
+        }
         let mut prev = c.known_from;
         for (version, range) in &c.log {
             assert!(*version >= prev);

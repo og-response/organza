@@ -1,38 +1,65 @@
 #!/bin/sh
-# Runs every Kani harness of the repo, two at a time, 10 minutes each.
-# Needs `cargo kani` (Kani 0.68). Prints one line per harness: result, seconds.
+# Runs every Kani harness of the repo on two lanes, 10 minutes each.
+# Needs `cargo kani` (Kani 0.68) and `timeout`. The lanes use two target
+# directories, `<target>` and `<target>-2`, because two Kani runs cannot share one.
+# Prints one line per harness: result, seconds. On a failure it prints the last
+# lines of that harness's output, and the script exits 1.
 # Usage: bench/proofs.sh [target-dir]
 set -u
 cd "$(dirname "$0")/.."
+for tool in timeout cargo; do
+    command -v "$tool" >/dev/null 2>&1 || { echo "proofs.sh: '$tool' is not installed" >&2; exit 2; }
+done
+cargo kani --version >/dev/null 2>&1 || { echo "proofs.sh: 'cargo kani' is not installed" >&2; exit 2; }
 TARGET=${1:-${CARGO_TARGET_DIR:-target}}
-HARNESSES="
+OUT=$(mktemp -d) || exit 2
+trap 'rm -rf "$OUT"' EXIT INT TERM
+LANE_A="
 weft changes_log_stays_ordered
-weft changes_since_answers_exactly_from_known_from
-weft shelves_never_overflow
 weft shelves_rectangles_are_apart_and_inside
-weft snap_lands_on_the_nearest_boundary_below
 weft sane_extent_is_finite_and_not_negative
-weft sane_scale_is_finite_and_positive
 weft pack_premul_accepts_every_float
-weft pack_premul_channels_never_exceed_alpha
 weft rgb_packs_to_its_own_bytes
 weft-macos clamp_range_stays_inside_the_layer
 "
+LANE_B="
+weft snap_lands_on_the_nearest_boundary_below
+weft pack_premul_channels_never_exceed_alpha
+weft changes_since_answers_exactly_from_known_from
+weft shelves_never_overflow
+weft sane_scale_is_finite_and_positive
+"
 run() {
     start=$(date +%s)
-    out=$(timeout 600 cargo kani -p "$1" --target-dir "$TARGET" --harness "$2" 2>&1)
+    timeout 600 cargo kani -p "$2" --target-dir "$1" --harness "$3" >"$OUT/$3.log" 2>&1
     status=$?
     secs=$(( $(date +%s) - start ))
     if [ $status -eq 124 ]; then result="NOT DECIDED (10 min)"
-    elif echo "$out" | grep -q "^VERIFICATION:- SUCCESSFUL"; then result="proved"
+    elif [ $status -eq 0 ] && grep -q "^VERIFICATION:- SUCCESSFUL" "$OUT/$3.log"; then result="proved"
     else result="FAILED"; fi
-    printf '%-52s %-22s %4ss\n' "$2" "$result" "$secs"
+    printf '%s\n' "$result" >"$OUT/$3.result"
+    printf '%-52s %-22s %4ss\n' "$3" "$result" "$secs"
 }
-while read -r pkg name; do
-    [ -n "$name" ] || continue
-    run "$pkg" "$name" &
-    while [ "$(jobs -r | wc -l)" -ge 2 ]; do sleep 1; done
-done <<LIST
-$HARNESSES
+lane() {
+    dir=$1
+    while read -r pkg name; do
+        [ -n "$name" ] || continue
+        run "$dir" "$pkg" "$name"
+    done
+}
+lane "$TARGET" <<LIST &
+$LANE_A
+LIST
+lane "$TARGET-2" <<LIST &
+$LANE_B
 LIST
 wait
+bad=0
+for r in "$OUT"/*.result; do
+    [ "$(cat "$r")" = proved ] && continue
+    name=$(basename "$r" .result)
+    bad=$((bad + 1))
+    echo "---- $name: $(cat "$r"). Last lines of its output:" >&2
+    tail -n 15 "$OUT/$name.log" >&2
+done
+[ "$bad" -eq 0 ] || { echo "proofs.sh: $bad harness(es) did not pass" >&2; exit 1; }
