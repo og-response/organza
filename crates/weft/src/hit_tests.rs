@@ -357,6 +357,76 @@ fn the_pointer_moves_over_a_long_list() {
     assert_eq!(ui.hovered(), walked(&ui, point(100., 100.)));
 }
 
+/// A flex column scroller as large as the page, in a flex column page, with rows that are flex rows of four texts.
+fn flex_rows(count: usize) -> (Ui, NodeId) {
+    let scroller = Slot::default();
+    let row = |i: usize| div().h(20.).flex().items_center().gap(4.).children((0..4).map(move |k| text(format!("r{i} c{k}")).line_height(20.)));
+    let page = div().size_full().flex_col().child(div().size_full().flex_col().overflow_y_scroll().slot(&scroller).children((0..count).map(row)));
+    (ui(page), scroller.get().unwrap())
+}
+
+/// The nodes of the page that are out of date. The root is left out: a hit never asks for its extent.
+fn out_of_date(ui: &Ui) -> Vec<u32> {
+    let mut found = vec![];
+    let mut todo = ui.nodes[ui.root as usize].children.clone();
+    while let Some(n) = todo.pop() {
+        found.extend(ui.kept(n).is_none().then_some(n));
+        todo.extend(&ui.nodes[n as usize].children);
+    }
+    found
+}
+
+#[test]
+fn a_wider_window_makes_the_rows_move_but_not_their_texts() {
+    let (mut ui, scroller) = flex_rows(60);
+    let at = point(100., 300.);
+    ui.dispatch(Event::MouseMove { pos: at });
+    ui.prepare();
+    assert_eq!(out_of_date(&ui), [], "a prepared page keeps every extent");
+    ui.set_viewport(size(900., 600.), 1.);
+    ui.layout();
+    let scroller = ui.resolve(scroller).unwrap();
+    let rows: Vec<u32> = ui.nodes[scroller as usize].children.clone();
+    assert!(rows.iter().all(|&r| ui.nodes[r as usize].layout.size.width == 900.), "the rows are wider");
+    let stale = out_of_date(&ui);
+    assert!(stale.iter().all(|n| !rows.contains(n) && !rows.iter().any(|&r| ui.nodes[r as usize].children.contains(n))), "a row, or a text, is out of date: {stale:?}");
+    assert_same(&ui, at, "after a wider window");
+}
+
+#[test]
+fn a_taller_row_after_a_wider_window_leaves_the_other_rows_alone() {
+    // The layout of the list asks again what it was asked before the window got wider, so that the rows are laid out
+    // at the old width and at the new one, and end where they were.
+    let (mut ui, scroller) = flex_rows(60);
+    let at = point(100., 300.);
+    ui.dispatch(Event::MouseMove { pos: at });
+    ui.set_viewport(size(900., 600.), 1.);
+    ui.prepare();
+    let rows = ui.children(scroller);
+    ui.set_style(rows[0], |s| s.size.height = taffy::style::Dimension::length(30.));
+    ui.layout();
+    let scroller = ui.resolve(scroller).unwrap();
+    let kids = ui.nodes[scroller as usize].children[1..].to_vec();
+    let stale = out_of_date(&ui);
+    assert!(stale.iter().all(|n| !kids.contains(n) && !kids.iter().any(|&r| ui.nodes[r as usize].children.contains(n))), "a row, or a text, is out of date: {stale:?}");
+    assert_same(&ui, at, "after a taller row");
+    ui.prepare();
+    assert_eq!(out_of_date(&ui), []);
+}
+
+#[test]
+fn a_row_that_moves_makes_its_parent_out_of_date_and_not_itself() {
+    let (mut ui, scroller) = flex_rows(60);
+    ui.dispatch(Event::MouseMove { pos: point(100., 300.) });
+    ui.prepare();
+    let rows = ui.children(scroller);
+    ui.set_style(rows[5], |s| s.size.height = taffy::style::Dimension::length(30.));
+    ui.layout();
+    let (scroller, moved) = (ui.resolve(scroller).unwrap(), ui.resolve(rows[6]).unwrap());
+    assert!(ui.kept(moved).is_some(), "a row that moved keeps its extent");
+    assert!(ui.kept(scroller).is_none(), "its parent works the extent out again");
+}
+
 /// Points over the window and on the edges of some nodes, where a wrong skip shows.
 fn probes(ui: &Ui, rng: &mut Rng) -> Vec<Point> {
     let (w, h) = (ui.viewport.w, ui.viewport.h);
@@ -554,7 +624,7 @@ fn incremental_hits_match_a_walk_of_every_node() {
                     ui.prepare();
                 }
                 for i in 0..ui.nodes.len() {
-                    if let Some(kept) = ui.nodes[i].live.then(|| ui.nodes[i].memo.kept()).flatten() {
+                    if let Some(kept) = ui.nodes[i].live.then(|| ui.kept(i as u32)).flatten() {
                         assert_eq!(kept, walked_extent(&ui, i as u32).map(|e| e.map(f32::to_bits)), "seed {seed} step {step} op {op} prepared {prepared}: the extent kept for node {i} is out of date");
                     }
                 }

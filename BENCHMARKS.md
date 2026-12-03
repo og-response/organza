@@ -438,28 +438,68 @@ it entered, so a move over a scroll layer of 8000 rows of 5 nodes (a row and fou
 texts) cost 2.4 to 4.8 million instructions, by where the pointer was. It now
 skips what the pointer cannot be over. Against main before it (`3b8bdea`),
 headless, fake text backend, release build, instructions retired by the main
-thread, lower quartile of 7 rounds:
+thread (`proc_pid_rusage`), minimum of 15 rounds. The page is a window of
+800 x 600 with a block scroller 600 high that holds 8000 rows, each a block 20
+high with four texts:
 
 | Work | Before | After |
 | --- | --- | --- |
-| Hit test, warm, list at the top / scrolled to the middle | 4.77 M / 2.38 M | 8.2 k / 8.2 k |
-| Mouse move (`dispatch`) after `prepare`, pointer on the list, window got wider | 4.76 M | 8.7 k |
-| The same after one row changed its height | 4.76 M | 8.7 k |
-| `prepare` after the window got wider, pointer on the list | 206.6 M | 205.2 M |
-| `prepare` after one row changed its height, pointer on the list | 90.3 M | 86.0 M |
-| First `prepare` after a move made before any frame | 351.8 to 354.1 M | 353.5 M |
-| First hit after a row changed its height, no frame yet | 4.76 M | 225 k |
-| First hit, no pointer ever on the page, after the first frame | 4.76 M | 3.20 M |
-| The same, after a layout of every row (window wider) | 4.76 M | 2.31 M |
+| Hit test, warm, list at the top / scrolled to the middle | 4.77 M / 2.39 M | 8.7 k / 8.7 k |
+| Mouse move (`dispatch`) after `prepare`, pointer on the list, window got wider | 4.77 M | 8.9 k |
+| The same after one row changed its height | 4.77 M | 9.2 k |
+| `prepare` after the window got wider, pointer on the list | 179.6 M | 177.1 M |
+| `prepare` after one row changed its height, pointer on the list | 83.1 M | 78.5 M |
+| First `prepare` after a move made before any frame | 236.0 M | 235.9 M |
+| First hit after a row changed its height, no frame yet | 4.77 M | 337 k |
+| First hit, no pointer ever on the page, after the first frame | 4.77 M | 2.79 M |
+| First hit after the window got wider, with a hit before it | 4.77 M | 2.47 M |
 
 With a pointer on the page, `prepare` refreshes the hover, which used to walk the
 page and now fills the extents once, so `prepare` costs the same or less and the
 move after it is warm. With no pointer, nothing asks until the first hit, and
 that hit works out the extents of all 40 000 nodes: **the very first hit after the
-first frame costs about 70 % of the old walk, and the first hit after a layout of
-every row about half of it.** Every hit after that is warm. A change of one row
-costs the hit that row, the search of the list (one pass over the 8000 rows) and
-nothing more.
+first frame costs about 59 % of the old walk.** Every hit after that is warm.
+
+A node keeps the reach of its children, not its own extent. Its extent is that
+reach, its size and its transform, put together when asked for. A change of
+size therefore makes the parent out of date and not the node, because what a
+node holds does not depend on how large it is. A change of one row costs the hit
+that row, the search of the list (one pass over the 8000 rows, 337 k) and nothing
+more, **as long as the texts of a row keep their size.** When the texts of a row
+grow with it, as in a block row whose texts fill its width, a window that gets
+wider changes all 40 000 boxes, and the hit that follows works them all out
+again: 2.47 M, half of the old walk. That is the cost of the change, not a
+waste.
+
+The second page is a flex column scroller as large as the page (`size_full`),
+inside a flex column page, with rows that are flex rows (so the texts keep their
+size when the row grows wider). Layout asks a list again the questions it was
+asked before, and a window that got wider left one of them at the old width, so
+the next layout of the list lays every row out at the old width and then at the
+new one. The rows end where they were, but they were seen to change. They used
+to be marked out of date for it, and with them the page above them; now only
+their parent is. On this page:
+
+| Work | Main before | `6daaa55` | Now |
+| --- | --- | --- | --- |
+| Mouse move after the window got wider and `layout`, with a hit before it | 4.74 M | 2.02 M | 337 k |
+| Hit after one row got taller and `layout`, after the window got wider | 4.74 M | 2.02 M | 337 k |
+| The same with no pointer, and `prepare` before the hit | 4.74 M | 2.02 M | 337 k |
+| Hit after one row got taller and `layout`, window not changed | 4.74 M | 225 k | 337 k |
+| Mouse move, warm | 4.74 M | 8.6 k | 8.9 k |
+| First hit, no pointer ever on the page, after the first frame | 4.74 M | 3.20 M | 2.79 M |
+
+All of these are under 10 % of main, except the first hit of a page, which has to
+work out every extent once. The last change costs more than it did, 337 k and not
+225 k: putting an extent together from the reach, the size and the transform is
+a few instructions more than reading one, and it is done for each of the 8000
+rows in two passes.
+
+`Ui::layout` after one row changed its height, against main, the lowest of 15
+runs: a block list with the first / middle / last row changed -0.96 % / -0.36 %
+/ +0.28 %, and a flex column -0.57 % / -0.21 % / +0.16 %. (Before, +3.1 / +2.35
+/ +1.57 % and +1.9 / +1.43 / +0.95 %.) A node whose box moves marks its parent
+out of date with one comparison, and the call that does the rest is out of line.
 
 Pages where nothing can be skipped. 300 absolute children at one place, scaled
 and moved by a little each, with the point in all of them: the hit costs the same
@@ -475,7 +515,7 @@ clip is mapped, which pays for the work that skipping adds):
 | A tree of far nodes in each box, all scaled / no transforms | 12.2 M / 10.9 M | 5.0 M / 4.3 M |
 
 Mount, paint and text changes were measured on `9393829`, the lowest of nine runs
-(two runs of the same build differ by up to 0.7 %): mount +0.5 %, `prepare` after
+(two runs of the same build differ by up to 0.7 %): mount +0.3 % (measured again on the build above), `prepare` after
 one text change and after a paint change of 1 or 100 nodes unchanged. A node is
 16 bytes larger (952, from 936). That is about 640 kB more for 40 000 nodes, and
 the page faults it costs show in the first `prepare` of a page: it reads between

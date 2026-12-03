@@ -93,16 +93,20 @@ hit. A clipping ancestor clips in its own frame, so a part drawn past it is not
 hit. The same mapping gives `DragEvent::local` and the caret of a press in a text
 input, through one helper on `Ui`. `Ui::bounds` stays the layout box.
 
-Hit testing skips what the pointer cannot be over. Each node keeps the box that
-holds it and everything it holds, as drawn, worked out from the layout boxes and
-the base transforms, and a node whose box does not hold the point is not entered.
-A node with many children is searched by position for the few that can hold the
-point, when their boxes come in order down or across the page. A change to a
-size, a place, a style, a transform or the children of a node makes its box and
-the boxes above it be worked out again when next asked for, so the answer stays
-that of a walk of every node, even between two frames.
-Extents are worked out when first asked for, so the first hit on a page with no
-pointer before it costs about 70 % of the old walk, and every hit after it is warm.
+Hit testing skips what the pointer cannot be over. Each node keeps the reach of
+its children: the box that they and everything they hold fill, as drawn, worked
+out from the layout boxes and the base transforms. The extent of a node, which
+holds the node too, is put together from that reach, its size and its own
+transform when asked for, and a node whose extent does not hold the point is not
+entered. A node with many children is searched by position for the few that can
+hold the point, when their boxes come in order down or across the page. A change
+to a style, a transform or the children of a node makes its reach and the reach
+above it be worked out again when next asked for. A child that is placed or sized
+differently makes its parent out of date, and not itself, because its reach does
+not depend on its size. So the answer stays that of a walk of every node, even
+between two frames.
+Reaches are worked out when first asked for, so the first hit on a page with no
+pointer before it costs about 60 % of the old walk, and every hit after it is warm.
 
 ## Overlays and the second root
 

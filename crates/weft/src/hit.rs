@@ -1,8 +1,9 @@
 //! What hit testing skips. A node holds nothing under a point that is outside
-//! its extent: its own box and the boxes of what it holds, as drawn. The
-//! extent is worked out from the layout boxes and the transforms, kept in the
-//! node, and worked out again when something it was made from changes. A node
-//! with many children is also searched for the children a point can be in.
+//! its extent: its own box and the boxes of what it holds, as drawn. A node
+//! keeps the reach of its children, which does not depend on its own size, and
+//! gives its extent from that, its size and its transform. The reach is worked
+//! out again when a child, or what a child holds, changes or moves. A node with
+//! many children is also searched for the children a point can be in.
 
 use std::cell::Cell;
 use std::ops::Range;
@@ -22,18 +23,21 @@ pub(crate) struct Extent {
 
 const EVERYWHERE: Span = (f32::NEG_INFINITY, f32::INFINITY);
 
+/// What a node with no children reaches. A NaN gives way to any number in `min` and `max`.
+const NOTHING: Extent = Extent { x: (f32::NAN, f32::NAN), y: (f32::NAN, f32::NAN) };
+
 /// A node with this many children is searched for the children the point can be in, instead of asked about each.
 pub(crate) const SEARCH_MIN: usize = 16;
 
 /// What a node knows of its extent.
 #[derive(Clone, Copy, Default, PartialEq)]
 enum Known {
-    /// Out of date: something it is made of changed.
+    /// Out of date: a child, or what a child holds, changed or moved, or the node itself changed.
     #[default]
     Stale,
     /// The pointer skips the node: it is hidden, ignores the pointer, or cannot be drawn.
     Skipped,
-    /// The extent is right.
+    /// The reach is right.
     Drawn,
 }
 
@@ -51,8 +55,9 @@ pub(crate) enum Order {
 /// What a node keeps for hit testing.
 #[derive(Default)]
 pub(crate) struct HitMemo {
-    /// The box of the node and what it holds, as drawn: moved by the node's own transform. Right while `known` is `Drawn`.
-    extent: Cell<Extent>,
+    /// The box that the children of the node and what they hold fill, relative to the layout origin of the node, with
+    /// each child moved by its own transform. Right while `known` is `Drawn`.
+    reach: Cell<Extent>,
     known: Cell<Known>,
     /// Found when first asked for, and out of date with the extent.
     order: Cell<Option<Order>>,
@@ -67,10 +72,19 @@ fn slack(p: Point, origin: Point, e: &Extent) -> f32 {
 }
 
 impl Ui {
-    /// Tells that something the extent of `n` is made of changed: its size, its clipping, its transform, whether the
-    /// pointer skips it, its children, or how one of them is placed. The extents of its ancestors change with it, up to
+    /// Tells that something the reach of `n` is made of changed: its children, how one of them is placed or sized,
+    /// its clipping, its transform, or whether the pointer skips it. The reach of its ancestors changes with it, up to
     /// one that is out of date already.
-    pub(crate) fn hit_stale(&self, mut n: u32) {
+    #[inline(always)]
+    pub(crate) fn hit_stale(&self, n: u32) {
+        if n != NONE && self.nodes[n as usize].memo.known.get() != Known::Stale {
+            self.stale_up(n);
+        }
+    }
+
+    /// The walk up from `n`, apart so that a call that finds `n` out of date already costs a comparison.
+    #[inline(never)]
+    fn stale_up(&self, mut n: u32) {
         while n != NONE {
             let memo = &self.nodes[n as usize].memo;
             if memo.known.replace(Known::Stale) == Known::Stale {
@@ -93,51 +107,57 @@ impl Ui {
     fn drawn(&self, c: u32) -> Option<Extent> {
         let memo = &self.nodes[c as usize].memo;
         match memo.known.get() {
-            Known::Drawn => Some(memo.extent.get()),
+            Known::Drawn => Some(self.extent_of(c, memo.reach.get())),
             Known::Skipped => None,
-            Known::Stale if self.nodes[c as usize].children.is_empty() => {
-                let size = self.nodes[c as usize].layout.size;
-                self.keep(c, Extent { x: (0., size.width), y: (0., size.height) })
-            }
+            Known::Stale if self.nodes[c as usize].children.is_empty() => self.keep(c, NOTHING),
             Known::Stale => self.work_out(c),
         }
     }
 
-    /// Works the extent of `c` out from its children and its transform, and keeps it. A clipping node holds nothing
-    /// outside its box, so its children are not asked: one that is out of date is worked out when something asks for it.
+    /// Works the reach of `c` out from its children, and keeps it. A clipping node holds nothing outside its box, so its
+    /// children are not asked: one that is out of date is worked out when something asks for it.
     #[inline(never)]
     fn work_out(&self, c: u32) -> Option<Extent> {
         let node = &self.nodes[c as usize];
-        let size = node.layout.size;
-        let mut e = Extent { x: (0., size.width), y: (0., size.height) };
+        let mut reach = NOTHING;
         if c == self.root || !node.clips() {
             for &k in &node.children {
                 if let Some(k) = self.placed(k) {
-                    e = Extent { x: (e.x.0.min(k.x.0), e.x.1.max(k.x.1)), y: (e.y.0.min(k.y.0), e.y.1.max(k.y.1)) };
+                    reach = Extent { x: (reach.x.0.min(k.x.0), reach.x.1.max(k.x.1)), y: (reach.y.0.min(k.y.0), reach.y.1.max(k.y.1)) };
                 }
             }
             if self.scrolls_children(c) {
-                e = Extent { x: EVERYWHERE, y: EVERYWHERE };
+                reach = Extent { x: EVERYWHERE, y: EVERYWHERE };
             }
         }
-        self.keep(c, e)
+        self.keep(c, reach)
     }
 
-    /// Keeps the extent `e` of `c` and its children, moved by the transform of `c`.
+    /// Keeps the reach of `c`, and gives its extent.
     #[inline(always)]
-    fn keep(&self, c: u32, mut e: Extent) -> Option<Extent> {
+    fn keep(&self, c: u32, reach: Extent) -> Option<Extent> {
         let node = &self.nodes[c as usize];
         let t = node.paint.transform;
         let skipped = node.style.display == taffy::Display::None || node.ignores_pointer || !(t.is_identity() || t.is_drawable());
-        if !t.is_identity() {
-            let (cx, cy) = (node.layout.size.width / 2., node.layout.size.height / 2.);
-            let x = |v: f32| cx + (v - cx) * t.scale + t.translate.x;
-            let y = |v: f32| cy + (v - cy) * t.scale + t.translate.y;
-            e = Extent { x: (x(e.x.0), x(e.x.1)), y: (y(e.y.0), y(e.y.1)) };
-        }
-        node.memo.extent.set(e);
+        node.memo.reach.set(reach);
         node.memo.known.set(if skipped { Known::Skipped } else { Known::Drawn });
-        (!skipped).then_some(e)
+        (!skipped).then(|| self.extent_of(c, reach))
+    }
+
+    /// The box of `c` and its `reach`, moved by the transform of `c`.
+    #[inline(always)]
+    fn extent_of(&self, c: u32, reach: Extent) -> Extent {
+        let node = &self.nodes[c as usize];
+        let size = node.layout.size;
+        let e = Extent { x: (0f32.min(reach.x.0), size.width.max(reach.x.1)), y: (0f32.min(reach.y.0), size.height.max(reach.y.1)) };
+        let t = node.paint.transform;
+        if t.is_identity() {
+            return e;
+        }
+        let (cx, cy) = (size.width / 2., size.height / 2.);
+        let x = |v: f32| cx + (v - cx) * t.scale + t.translate.x;
+        let y = |v: f32| cy + (v - cy) * t.scale + t.translate.y;
+        Extent { x: (x(e.x.0), x(e.x.1)), y: (y(e.y.0), y(e.y.1)) }
     }
 
     /// The same, relative to the layout origin of the parent of `c`.
@@ -232,15 +252,18 @@ impl Ui {
 }
 
 #[cfg(test)]
-impl HitMemo {
-    /// Nothing when the extent is out of date. Otherwise whether the pointer skips the node, or the bits of the
+impl Ui {
+    /// Nothing when the reach of `n` is out of date. Otherwise whether the pointer skips the node, or the bits of the
     /// extent, so that a NaN equals itself.
-    pub(crate) fn kept(&self) -> Option<Option<[u32; 4]>> {
-        let e = self.extent.get();
-        match self.known.get() {
+    pub(crate) fn kept(&self, n: u32) -> Option<Option<[u32; 4]>> {
+        let memo = &self.nodes[n as usize].memo;
+        match memo.known.get() {
             Known::Stale => None,
             Known::Skipped => Some(None),
-            Known::Drawn => Some(Some([e.x.0, e.x.1, e.y.0, e.y.1].map(f32::to_bits))),
+            Known::Drawn => {
+                let e = self.extent_of(n, memo.reach.get());
+                Some(Some([e.x.0, e.x.1, e.y.0, e.y.1].map(f32::to_bits)))
+            }
         }
     }
 }
