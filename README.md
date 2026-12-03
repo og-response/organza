@@ -99,7 +99,7 @@ Frames a second are the same in seven of nine scenes; in WorkspaceQuotes Weft
 drew 52 against 59–60, most likely because of the benchmark's own timer. The showcase
 binary is 1.49 MB as built; GPUI Fast's is 19.47 MB. The method, the machine,
 every scenario and where Weft is slower are in [BENCHMARKS.md](BENCHMARKS.md).
-On Windows (an integrated GPU with DirectX 12), without a window and without GPU commands, six of the nine scenes take 22–282 times fewer main-thread cycles than upstream GPUI; GPUI Fast was not built there.
+On Windows (an integrated GPU with DirectX 12), without a window and without GPU commands, six of the nine scenes take 8–27 times fewer main-thread cycles than GPUI Fast and 21–270 times fewer than upstream GPUI. The peak working set was higher than theirs in all nine, but only Weft's process holds a GPU device there.
 The process's working set after `Renderer::new` is 111 MiB, against 291 MiB before the DX12 memory setting.
 The Windows table, its units and its caveats are in [BENCHMARKS.md](BENCHMARKS.md#on-windows-without-a-window).
 

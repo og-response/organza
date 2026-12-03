@@ -251,7 +251,7 @@ is the median of the eight in-round ratios.
 | WorkspaceScroll | 2.57M | 2.23M | 8.1 / 6.7 | 0.88 | 48.55M | 22× |
 | WorkspaceHover | 2.23M | 1.94M | 17.4 / 6.0 | 0.87 | 47.86M | 25× |
 
-- GPUI Fast was not built on Windows. The GPUI column is upstream GPUI (gpui-pre
+- GPUI Fast was not part of this run; it is in the next section. The GPUI column is upstream GPUI (gpui-pre
   0.3.7) in a patched copy that runs the showcase with no window and no GPU
   commands. Its spread over six rounds was 12–34 %. It was run in an earlier
   session than the Weft rounds, so the last column compares two runs, not one round.
@@ -265,6 +265,36 @@ is the median of the eight in-round ratios.
   ScrollTable 496 → 383, RefreshTable 360 → 262.
 - Rounds 1 to 3 of the earlier GPUI run were 10–25 % slower than rounds 4 to 6
   because other test runs used the PC. Use the in-round ratios, not single cells.
+
+### Against GPUI Fast on Windows
+
+Measured on 3 December 2026 on the same PC with the same harness, all programs in the
+same rotating rounds: six rounds, one process per cell. Weft is fae5efe and GPUI
+Fast f0a91cf with retained views on; both run with a harness patch. Weft and GPUI are
+built with Rust 1.99.1, GPUI Fast with 1.100, which it needs. Cells are the median of
+six processes; the spread is (highest − lowest) ÷ median.
+
+| Scenario | Weft | GPUI Fast | GPUI | GPUI Fast ÷ Weft, median / mean | GPUI ÷ Weft, median | spread % (Weft / Fast / GPUI) |
+| --- | --- | --- | --- | --- | --- | --- |
+| ScrollTable | 0.26M | 2.75M | 14.98M | 10.5× / 10.9× | 57× | 7 / 6 / 4 |
+| RefreshTable | 0.22M | 2.50M | 14.44M | 11.4× / 11.9× | 66× | 6 / 4 / 1 |
+| ScrollList | 44.1K | 1.18M | 11.89M | 26.7× / 18.2× | 270× | 7 / 17 / 2 |
+| WorkspaceQuotes | 1.96M | 16.13M | 47.52M | 8.2× / 9.7× | 24× | 6 / 2 / 1 |
+| WorkspaceScroll | 2.20M | 17.87M | 47.13M | 8.1× / 9.0× | 21× | 6 / 2 / 1 |
+| WorkspaceHover | 1.89M | 16.20M | 47.26M | 8.6× / 10.4× | 25× | 5 / 3 / 1 |
+
+- Spinner, ScrollSidebar and ScrollPage are left out again: Weft's share is 1.2K to
+  6.3K cycles, a few steps of the counter.
+- At p95 GPUI Fast takes 7.1–11.4 times Weft's cycles in these six.
+- Weft and GPUI were also built with 1.100. Weft's medians in these six changed by −2.5 to
+  +3.1 %, GPUI's by −1.8 to 0 %.
+- **Worse: peak working set** in all nine scenarios. Weft 145–188 MiB, GPUI Fast
+  27–131 MiB, GPUI 42–56 MiB. Weft's process holds a DX12 device (111 MiB after
+  `Renderer::new`) and the other two do not, so the gap is not like for like. How much of
+  it is Weft's own was not measured.
+- **Start was not compared.** Weft needs 250–270 ms to its first frame, about 200 ms
+  of it in `Renderer::new`, which makes that device. The other harnesses have no such mark.
+- The PC was under 11 % CPU before each round, but not isolated during it.
 
 ### Memory on Windows
 
