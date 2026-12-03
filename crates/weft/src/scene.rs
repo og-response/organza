@@ -6,6 +6,7 @@ use std::ops::Range;
 
 use crate::color::Color;
 use crate::geom::{Corners, Edges, Point, Rect};
+use crate::glyph_memo::small_alphabet;
 use crate::image::{Fit, ImageFill, ImageId, fit};
 use crate::layout::{ellipsis_run, ensure_lines, ensure_run};
 use crate::rich::{Rule, StyledSpan, bg_pieces, for_each_part, rule_pieces};
@@ -181,6 +182,7 @@ impl Ui {
         }
         self.atlas_owed = false;
         self.text.start_over();
+        self.glyph_memo.clear();
         self.icon_masks.clear();
         self.mark_all_for_encode();
         self.encode_changed_layers();
@@ -1017,6 +1019,15 @@ impl Ui {
 
     /// The glyphs of one part of a line, all in one span, so they share a colour.
     fn push_part_glyphs(&mut self, glyphs: &[ShapedGlyph], span: Option<&StyledSpan>, draw: &TextDraw, at: LineAt, out: &mut Vec<Instance>) {
+        if small_alphabet(glyphs) {
+            self.push_part_with::<true>(glyphs, span, draw, at, out);
+        } else {
+            self.push_part_with::<false>(glyphs, span, draw, at, out);
+        }
+    }
+
+    /// `MEMO` is chosen per part, not per glyph: a test in the loop cost Chinese text 5 to 10 % of its encode.
+    fn push_part_with<const MEMO: bool>(&mut self, glyphs: &[ShapedGlyph], span: Option<&StyledSpan>, draw: &TextDraw, at: LineAt, out: &mut Vec<Instance>) {
         let (color, emoji_color) = ink(span.and_then(|s| s.color).unwrap_or(draw.style.color), draw.alpha);
         let s = draw.scale;
         for g in glyphs {
@@ -1024,7 +1035,8 @@ impl Ui {
             let ix = x_dev.floor();
             let subpixel = (((x_dev - ix) * SUBPIXEL_VARIANTS) as u8).min(SUBPIXEL_VARIANTS as u8 - 1);
             let key = GlyphKey { font: g.font, glyph: g.id, size_bits: draw.size_bits, scale_bits: draw.scale_bits, subpixel };
-            let Some(a) = self.text.glyph(key) else { continue };
+            let place = if MEMO { self.glyph_memo.get(key, |key| self.text.glyph(key)) } else { self.text.glyph(key) };
+            let Some(a) = place else { continue };
             // An emoji sits on the device pixel nearest to its origin, as the system puts it.
             let (ix, kind, color) = if a.colored {
                 (x_dev.round(), KIND_COLOR_GLYPH, emoji_color)

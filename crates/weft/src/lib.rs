@@ -67,6 +67,7 @@ mod edit;
 mod el;
 mod focus;
 mod geom;
+mod glyph_memo;
 mod grid;
 mod grid_item;
 mod grid_layout;

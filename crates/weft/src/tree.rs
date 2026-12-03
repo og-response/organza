@@ -570,6 +570,7 @@ pub struct Ui {
     pub(crate) work: FrameStats,
     pub(crate) last_stats: FrameStats,
     pub(crate) scratch: Vec<Instance>,
+    pub(crate) glyph_memo: crate::glyph_memo::GlyphMemo,
     /// The buffers of a partial encode written in place. Kept, so a warm frame allocates nothing.
     pub(crate) in_place_job: crate::scene::InPlace,
     pub(crate) plan: Vec<crate::scene::DrawItem>,
@@ -655,6 +656,7 @@ impl Ui {
             work: FrameStats::default(),
             last_stats: FrameStats::default(),
             scratch: Vec::new(),
+            glyph_memo: Default::default(),
             in_place_job: Default::default(),
             plan: Vec::new(),
             paint_dirty: Vec::new(),
