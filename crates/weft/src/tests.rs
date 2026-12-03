@@ -1801,6 +1801,77 @@ fn handlers_set_in_any_order_share_one_node_and_a_later_cursor_wins() {
     assert_eq!(clicks.get(), 1);
 }
 
+fn tree_of(depth: usize) -> El {
+    (0..depth).fold(text("leaf"), |inner, _| div().child(inner).child(div()).child(text_input("x").child(div())))
+}
+
+#[test]
+fn an_el_counts_the_nodes_mounting_it_makes() {
+    for el in [div(), text("a"), text_input("a"), text_input("a").child(div()), tree_of(3)] {
+        let mut ui = ui(div());
+        let (before, count) = (ui.node_count(), el.count());
+        let root = ui.root();
+        ui.append(root, el);
+        assert_eq!(ui.node_count() - before, count);
+    }
+}
+
+#[test]
+fn mounting_a_tree_takes_freed_slots_first() {
+    let mut ui = ui(div());
+    let root = ui.root();
+    let old: Vec<NodeId> = (0..100).map(|_| ui.append(root, div()).unwrap()).collect();
+    for id in old {
+        ui.remove(id);
+    }
+    let capacity = ui.nodes.capacity();
+    let page = (0..100).fold(div(), |page, _| page.child(div()));
+    ui.append(root, page);
+    assert_eq!(ui.nodes.capacity(), capacity, "freed slots take the new nodes");
+}
+
+#[test]
+fn inserting_one_small_child_many_times_copies_the_arena_a_few_times_in_all() {
+    let mut ui = ui(div());
+    let root = ui.root();
+    let (mut copied, mut room) = (0, ui.nodes.capacity());
+    for _ in 0..4000 {
+        ui.append(root, div());
+        if ui.nodes.capacity() != room {
+            copied += room;
+            room = ui.nodes.capacity();
+        }
+    }
+    assert!(copied <= 6 * ui.nodes.len(), "{copied} nodes copied for {}", ui.nodes.len());
+}
+
+/// The room a vector has after `len` pushes: it doubles from 4.
+fn doubled(len: usize) -> usize {
+    len.next_power_of_two().max(4)
+}
+
+#[test]
+fn a_big_tree_gets_exactly_the_room_it_needs_in_a_fresh_arena() {
+    let mut ui = ui(div());
+    let root = ui.root();
+    ui.append(root, (0..1000).fold(div(), |page, _| page.child(div())));
+    assert_eq!(ui.nodes.capacity(), ui.nodes.len());
+}
+
+#[test]
+fn the_arena_never_holds_more_room_than_doubling_gives() {
+    for n in (0..=70).chain([100, 255, 256, 257, 1000, 4096, 4097, 5000]) {
+        let mut ui = ui(div());
+        let root = ui.root();
+        ui.append(root, (0..n).fold(div(), |page, _| page.child(div())));
+        assert!(ui.nodes.capacity() <= doubled(ui.nodes.len()), "{n} nodes: room for {} of {}", ui.nodes.capacity(), ui.nodes.len());
+        for _ in 0..70 {
+            ui.append(root, div());
+            assert!(ui.nodes.capacity() <= doubled(ui.nodes.len()), "{n} nodes, then small ones: room for {} of {}", ui.nodes.capacity(), ui.nodes.len());
+        }
+    }
+}
+
 fn picture(width: u32, height: u32) -> Image {
     Image { width, height, pixels: vec![255; (width * height * 4) as usize].into() }
 }

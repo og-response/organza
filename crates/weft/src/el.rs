@@ -254,6 +254,13 @@ pub struct El {
     pub(crate) access: Option<Box<Access>>,
 }
 
+impl El {
+    /// How many nodes mounting this element makes: itself, the field of a text input, and its descendants.
+    pub(crate) fn count(&self) -> usize {
+        1 + usize::from(self.input.is_some()) + self.children.iter().map(El::count).sum::<usize>()
+    }
+}
+
 /// An empty box with no paint, text or children. Build it with the methods of [`El`].
 pub fn div() -> El {
     El {

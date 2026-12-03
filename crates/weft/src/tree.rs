@@ -1005,6 +1005,18 @@ impl Ui {
         }
     }
 
+    /// Makes room in the arena for `n` more nodes, less the freed slots they take. The arena grows to
+    /// what they need, but by a quarter at least, so many small inserts copy it only a few times in
+    /// all, and by no more than pushing the nodes one at a time would reach (the next power of two).
+    fn reserve_nodes(&mut self, n: usize) {
+        let total = self.nodes.len() + n.saturating_sub(self.free.len());
+        let capacity = self.nodes.capacity();
+        if total > capacity {
+            let room = total.max(capacity + capacity / 4).min(total.next_power_of_two());
+            self.nodes.reserve_exact(room - self.nodes.len());
+        }
+    }
+
     /// Appends `el` as the last child of `parent` and returns its id. Returns
     /// None when `parent` is stale, or is a text input, whose one child is its field.
     /// Nesting past the depth limit of [`Ui`] overflows the stack.
@@ -1022,6 +1034,7 @@ impl Ui {
         let pn = &self.nodes[p as usize];
         let layer = pn.draw_layer();
         let ts = pn.ts.clone();
+        self.reserve_nodes(el.count());
         let c = self.mount(el, p, layer, &ts);
         let children = &mut self.nodes[p as usize].children;
         let index = index.min(children.len());
