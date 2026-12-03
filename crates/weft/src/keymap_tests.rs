@@ -33,7 +33,8 @@ fn log() -> Rc<RefCell<Vec<String>>> {
 fn parse_reads_modifiers_in_any_order_and_letter_case_then_one_key() {
     let want = Key { name: "p".into(), shift: true, command: true, ..Default::default() };
     assert_eq!(key("cmd-shift-p"), want);
-    assert_eq!(key("SHIFT-Cmd-P"), want);
+    assert_eq!(key("SHIFT-Cmd-p"), want);
+    assert_eq!(key("cmd-P").name, "P", "a character keeps its case");
     assert_eq!(key("ctrl-alt-enter"), Key { name: "enter".into(), control: true, option: true, ..Default::default() });
     assert_eq!(key("Escape"), Key { name: "escape".into(), ..Default::default() });
     assert_eq!(key("cmd--"), Key { name: "-".into(), command: true, ..Default::default() });
@@ -73,7 +74,7 @@ fn parse_errors_name_what_is_wrong() {
 fn display_writes_modifiers_in_a_fixed_order_and_parses_back_to_an_equal_key() {
     assert_eq!(key("cmd-shift-alt-ctrl-p").to_string(), "ctrl-alt-shift-cmd-p");
     assert_eq!(key("escape").to_string(), "escape");
-    for text in ["cmd--", "ctrl-alt-shift-cmd-pagedown", "shift-tab", "-", "alt-é"] {
+    for text in ["A", "cmd-P", "cmd--", "ctrl-alt-shift-cmd-pagedown", "shift-tab", "-", "alt-é"] {
         let k = key(text);
         assert_eq!(key(&k.to_string()), k);
     }

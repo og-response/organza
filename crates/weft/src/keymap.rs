@@ -48,8 +48,8 @@ impl std::error::Error for KeyParseError {}
 
 /// A key from text such as `cmd-shift-p`: modifiers (`cmd`, `ctrl`, `alt`,
 /// `shift`) in any order and letter case, each followed by `-`, then one key,
-/// which is one of [`KEY_NAMES`] or one character (`-` too: `cmd--`). Letters
-/// are kept in lower case. On Windows and Linux, `cmd` is the Ctrl key.
+/// which is one of [`KEY_NAMES`] (in any letter case, kept in lower case) or one
+/// character (`-` too: `cmd--`), whose case is kept. On Windows and Linux, `cmd` is the Ctrl key.
 impl FromStr for Key {
     type Err = KeyParseError;
 
@@ -76,14 +76,17 @@ impl FromStr for Key {
             }
             rest = tail;
         }
-        let name = rest.to_ascii_lowercase();
-        if rest.is_empty() || matches!(name.as_str(), "cmd" | "ctrl" | "alt" | "shift") {
+        let lower = rest.to_ascii_lowercase();
+        if rest.is_empty() || matches!(lower.as_str(), "cmd" | "ctrl" | "alt" | "shift") {
             return Err(KeyParseError::NoKey);
         }
-        if name.chars().count() != 1 && !KEY_NAMES.contains(&name.as_str()) {
+        key.name = if rest.chars().count() == 1 {
+            rest.into()
+        } else if KEY_NAMES.contains(&lower.as_str()) {
+            lower
+        } else {
             return Err(KeyParseError::UnknownName(rest.into()));
-        }
-        key.name = name;
+        };
         Ok(key)
     }
 }
@@ -124,7 +127,9 @@ enum Found {
 /// A sequence is one key (`cmd-s`) or a chord of several (`cmd-k cmd-s`).
 /// Keys match as menu shortcuts do. The last binding added for a sequence
 /// wins. A chord that waits for its next key ends after a second of Ui time
-/// (see [`Ui::advance_to`]).
+/// (see [`Ui::advance_to`]), counted from the last key of the chord. A plain
+/// Escape (no modifiers) cancels a waiting chord and is used, even when a text
+/// input has the focus.
 #[derive(Default)]
 pub struct Keymap {
     bindings: Vec<(Vec<Key>, Action)>,
