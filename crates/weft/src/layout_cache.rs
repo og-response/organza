@@ -156,7 +156,7 @@ impl LayoutCache {
 
     /// The answer kept for `input`, if one is. Only the last final layout
     /// answers. A measurement answers any question it was made for on the axis
-    /// asked, with the same parent width.
+    /// asked, with the same parent size.
     pub(crate) fn get(&mut self, input: &LayoutInput) -> Option<LayoutOutput> {
         if self.mode != mode_of(input) {
             return None;
@@ -311,10 +311,10 @@ fn same_key(a: &Question, b: &Question) -> bool {
     a.axis == b.axis && a.parent == b.parent && a.same_space(b) && a.same_definite(b)
 }
 
-/// Whether a measurement made for `entry` answers `q`. Only the parent's width counts,
-/// and an entry made for both axes answers either axis.
+/// Whether a measurement made for `entry` answers `q`. An entry made for both
+/// axes answers either axis.
 fn measure_hit(entry: &Question, q: &Question) -> bool {
-    entry.parent[0] == q.parent[0] && entry.same_space(q) && entry.same_definite(q) && (entry.axis == RequestedAxis::Both || entry.axis == q.axis)
+    entry.parent == q.parent && entry.same_space(q) && entry.same_definite(q) && (entry.axis == RequestedAxis::Both || entry.axis == q.axis)
 }
 
 /// Pushes, and makes room for `step` entries at a time instead of doubling, so

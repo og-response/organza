@@ -165,6 +165,14 @@ fn random_el(rng: &mut Rng, depth: u32) -> El {
     if rng.below(4) == 0 {
         el = el.flex_1();
     }
+    if rng.below(5) == 0 {
+        let (which, percent) = (rng.below(3), [0., 0.25, 0.5, 1.][rng.below(4)]);
+        el = el.style(|s| match which {
+            0 => s.size.height = taffy::Dimension::percent(percent),
+            1 => s.min_size.height = taffy::LengthPercentageAuto::percent(percent),
+            _ => s.max_size.height = taffy::LengthPercentageAuto::percent(percent),
+        });
+    }
     if rng.below(3) == 0 {
         el = el.p(rng.below(8) as f32).gap(rng.below(6) as f32);
     }
@@ -296,13 +304,16 @@ fn random_el(rng: &mut Rng, depth: u32) -> El {
         el = el.child(random_el(rng, depth - 1));
     }
     if rng.below(3) == 0 {
-        let words = ["alpha", "be", "gamma delta", "7.25", "x", "\u{1F600}ok"];
+        let words = ["alpha", "be", "gamma delta", "7.25", "x", "\u{1F600}ok", "a", " "];
         let mut t = text(words[rng.below(words.len())]);
         if rng.below(2) == 0 {
             t = t.line_clamp(1 + rng.below(2) as u32);
         }
         if rng.below(4) == 0 {
             t = t.whitespace_nowrap();
+        }
+        if rng.below(6) == 0 {
+            t = t.absolute();
         }
         if rng.below(2) == 0 {
             t = t.overflow_hidden().shadow(Color::BLACK.opacity(0.3), point(1., 1.), 3., 0.);
@@ -324,6 +335,12 @@ fn random_el(rng: &mut Rng, depth: u32) -> El {
         el = el.child(t);
     }
     el
+}
+
+/// A small node, in flow or not, to take the slot of one removed in the same frame.
+fn swapped_in(rng: &mut Rng) -> El {
+    let position = [taffy::Position::Fixed, taffy::Position::Absolute, taffy::Position::Relative][rng.below(3)];
+    div().style(move |s| s.position = position).w(50.).h(20.)
 }
 
 /// A text of `count` characters from a few letters, digits and spaces.
@@ -426,7 +443,7 @@ fn incremental_frames_match_a_full_rebuild() {
         for step in 0..40 {
             let nodes = all_nodes(&ui);
             let n = nodes[rng.below(nodes.len())];
-            let op = rng.below(44);
+            let op = rng.below(51);
             match op {
                 0 => ui.set_bg(n, rgb(rng.next() as u32 & 0xffffff)),
                 1 => ui.set_opacity(n, (rng.below(11) as f32) / 10.),
@@ -436,7 +453,7 @@ fn incremental_frames_match_a_full_rebuild() {
                     let same = ui.text(n).map(|old| old.chars().count());
                     let new = match same {
                         Some(count) if rng.below(3) != 0 => same_length_text(&mut rng, count),
-                        _ => ["a", "bb", "cc", "gamma delta", "7.50", "\u{1F642}", "x\ny"][rng.below(7)].to_owned(),
+                        _ => ["a", "bb", "cc", "gamma delta", "7.50", "\u{1F642}", "x\ny", " ", "  ", "a b"][rng.below(10)].to_owned(),
                     };
                     ui.set_text(n, &new);
                 }
@@ -636,6 +653,45 @@ fn incremental_frames_match_a_full_rebuild() {
                     s.flex_grow = rng.below(3) as f32;
                     s.flex_shrink = rng.below(2) as f32;
                 }),
+                // A height, a least height or a greatest height in percent of the parent's height, or none of them.
+                44 => {
+                    let percent = rng.below(4) as f32 / 3.;
+                    let which = rng.below(4);
+                    ui.set_style(n, |s| match which {
+                        0 => s.size.height = taffy::Dimension::percent(percent),
+                        1 => s.min_size.height = taffy::LengthPercentageAuto::percent(percent),
+                        2 => s.max_size.height = taffy::LengthPercentageAuto::percent(percent),
+                        _ => {
+                            s.size.height = taffy::Dimension::auto();
+                            s.min_size.height = taffy::LengthPercentageAuto::auto();
+                            s.max_size.height = taffy::LengthPercentageAuto::auto();
+                        }
+                    });
+                }
+                45 => {
+                    let ratio = [None, Some(1.), Some(2.), Some(0.5)][rng.below(4)];
+                    ui.set_style(n, |s| s.aspect_ratio = ratio);
+                }
+                // A window of another height and the same width, which a percent of its height follows.
+                46 => {
+                    let (width, scale) = (ui.viewport.w, ui.scale);
+                    ui.set_viewport(size(width, [0., 1., 100., 300., 600.][rng.below(5)]), scale);
+                }
+                // A node swapped for another in one frame: the new one takes the slot of the old one.
+                47 => {
+                    if let Some(parent) = ui.parent(n).filter(|_| n != ui.root() && !ui.overlays().contains(&n)) {
+                        ui.remove(n);
+                        ui.append(parent, swapped_in(&mut rng));
+                    }
+                }
+                48 => {
+                    ui.clear_children(n);
+                    ui.append(n, swapped_in(&mut rng));
+                }
+                // A box as narrow as a letter or less: texts wrap and are cut in it.
+                49 => ui.set_style(n, |s| s.size.width = taffy::Dimension::length([0., 1., 8., 20.][rng.below(4)])),
+                // A text of one character, a space now and then.
+                50 => ui.set_text(n, [" ", "a", "b", " "][rng.below(4)]),
                 _ if n != ui.root() => ui.set_style(n, |s| {
                     s.display = if s.display == taffy::Display::None { taffy::Display::Block } else { taffy::Display::None };
                 }),

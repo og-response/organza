@@ -13,7 +13,7 @@ use crate::input::Cursor;
 use crate::overlay::OpenOverlay;
 use crate::scene::{Cmd, Instance};
 use crate::edit::{Clipboard, MemoryClipboard};
-use crate::layout::{ellipsis_run, patches_in_place};
+use crate::layout::patches_in_place;
 use crate::layout_cache::{Asked, LayoutCache};
 use crate::text::{FontId, LineSpan, ShapeCache, ShapedRun, TextBackend, TextStyle};
 use crate::text_input::{Input, input_parts};
@@ -1402,8 +1402,7 @@ impl Ui {
         let run = self.shapes.shape(&mut *self.text, font, size, text, frame);
         self.work.shapes += 1;
         let t = self.nodes[n as usize].text.as_deref_mut().unwrap();
-        let ellipsis = ellipsis_run(t, &mut *self.text, &mut self.shapes, frame);
-        let in_place = patches_in_place(t, &run, text, ellipsis.as_deref());
+        let in_place = patches_in_place(t, &run, text);
         t.text = text.into();
         if in_place {
             t.lines.clear();

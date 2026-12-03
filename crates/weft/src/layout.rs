@@ -14,20 +14,31 @@ use taffy::{
 use std::rc::Rc;
 
 use crate::layout_cache::Answer;
-use crate::text::{LineSpan, ShapeCache, ShapedRun, TextBackend, TextStyle, limit_lines, min_content_width, wrap_lines};
-use crate::tree::{NONE, TextNode, Ui};
+use crate::text::{LineSpan, ShapeCache, ShapedRun, TextBackend, TextStyle, breaks_alike, limit_lines, min_content_width, wrap_lines};
+use crate::tree::{NONE, Node, TextNode, Ui};
 
-#[inline]
-fn ix(id: TaffyId) -> usize {
-    usize::from(id)
+/// The Taffy id of node `n`: its slot in the lower 32 bits, its generation in
+/// the upper 32. A node that takes a freed slot has another id, so an answer
+/// that lists nodes does not look the same when one is swapped for another.
+pub(crate) fn taffy_id(nodes: &[Node], n: u32) -> TaffyId {
+    TaffyId::from(u64::from(nodes[n as usize].generation) << 32 | u64::from(n))
 }
 
-pub struct ChildIter<'a>(std::slice::Iter<'a, u32>);
+/// The slot of the node a Taffy id names.
+#[inline]
+fn ix(id: TaffyId) -> usize {
+    u64::from(id) as u32 as usize
+}
+
+pub struct ChildIter<'a> {
+    nodes: &'a [Node],
+    children: std::slice::Iter<'a, u32>,
+}
 
 impl Iterator for ChildIter<'_> {
     type Item = TaffyId;
     fn next(&mut self) -> Option<TaffyId> {
-        self.0.next().map(|&c| TaffyId::from(c as usize))
+        self.children.next().map(|&c| taffy_id(self.nodes, c))
     }
 }
 
@@ -35,7 +46,7 @@ impl TraversePartialTree for Ui {
     type ChildIter<'a> = ChildIter<'a>;
 
     fn child_ids(&self, id: TaffyId) -> Self::ChildIter<'_> {
-        ChildIter(self.nodes[ix(id)].children.iter())
+        ChildIter { nodes: &self.nodes, children: self.nodes[ix(id)].children.iter() }
     }
 
     fn child_count(&self, id: TaffyId) -> usize {
@@ -43,7 +54,7 @@ impl TraversePartialTree for Ui {
     }
 
     fn get_child_id(&self, id: TaffyId, index: usize) -> TaffyId {
-        TaffyId::from(self.nodes[ix(id)].children[index] as usize)
+        taffy_id(&self.nodes, self.nodes[ix(id)].children[index])
     }
 }
 
@@ -209,33 +220,21 @@ fn min_content_limit(style: &TextStyle, text: &str, run: &ShapedRun, ellipsis: O
     }
 }
 
-/// The min-content width of a text with a line limit, cut where the limit cuts it.
-fn limited_min_content(style: &TextStyle, text: &str, run: &ShapedRun, ellipsis: &ShapedRun) -> f32 {
-    let limit = min_content_limit(style, text, run, Some(ellipsis));
-    let mut lines = Vec::new();
-    let cut = limit_lines(run, text, style.wrap, style.max_lines as usize, limit, ellipsis.width, &mut lines);
-    widest_line(&lines, cut, limit)
-}
-
 /// Whether `set_text` may give `t` the text `new_text`, shaped as `new_run`, by
 /// patching its one line and running no layout. A layout would then give the
 /// same box and the same one line. That holds when the old text is one whole
 /// line that is not cut, the new run has the same width, and the new text has
-/// no newline. A wrapping text also needs the new run to fit the width its line
-/// was laid out at. A text that wraps or has a line limit also needs the same
-/// min-content width: a row shrinks a text to its min-content width, so a
-/// different one can break or cut it elsewhere.
-pub(crate) fn patches_in_place(t: &TextNode, new_run: &ShapedRun, new_text: &str, ellipsis: Option<&ShapedRun>) -> bool {
+/// no newline. A text that wraps or has a line limit also needs its glyphs and
+/// spaces in the same places: it breaks or is cut at some width, and the
+/// answers kept for that width are for the old text.
+pub(crate) fn patches_in_place(t: &TextNode, new_run: &ShapedRun, new_text: &str) -> bool {
     let Some(old_run) = t.run.as_deref() else { return false };
     let one_whole_line = t.lines.len() == 1 && t.lines[0] == LineSpan::whole(old_run) && t.cut.is_none() && !t.lines_width.is_nan();
-    let same_width = new_run.width == old_run.width;
-    let fits = !t.style.wrap || new_run.width <= t.lines_width + 0.01;
-    let min_content = |run: &ShapedRun, text: &str| match ellipsis {
-        Some(ellipsis) => limited_min_content(&t.style, text, run, ellipsis),
-        None if t.style.wrap => min_content_width(run, text),
-        None => run.width,
-    };
-    one_whole_line && same_width && !new_text.contains('\n') && fits && min_content(old_run, &t.text) == min_content(new_run, new_text)
+    let breaks_with_width = t.style.wrap || t.style.max_lines > 0;
+    one_whole_line
+        && new_run.width == old_run.width
+        && !new_text.contains('\n')
+        && (!breaks_with_width || breaks_alike(old_run, &t.text, new_run, new_text))
 }
 
 impl LayoutContainingBlock for Ui {
@@ -254,13 +253,32 @@ impl LayoutContainingBlock for Ui {
     }
 }
 
+/// Whether the layout of a node with this style reads the height of its parent:
+/// a percent in its height, its least height or its greatest height. Taffy
+/// reads the parent's height nowhere else to lay a node out.
+fn reads_parent_height(style: &taffy::Style) -> bool {
+    let percent = |length: taffy::style::CompactLength| length.tag() == taffy::style::CompactLength::PERCENT_TAG;
+    percent(style.size.height.into_raw()) || percent(style.min_size.height.into_raw()) || percent(style.max_size.height.into_raw())
+}
+
+/// The question as the cache keeps it: the parent's height is in it only when the node reads it.
+fn keyed(style: &taffy::Style, input: &LayoutInput) -> LayoutInput {
+    let mut keyed = *input;
+    if !reads_parent_height(style) {
+        keyed.parent_size.height = None;
+    }
+    keyed
+}
+
 impl CacheTree for Ui {
     fn cache_get(&mut self, id: TaffyId, input: &LayoutInput) -> Option<LayoutOutput> {
-        self.nodes[ix(id)].cache.get(input)
+        let node = &mut self.nodes[ix(id)];
+        node.cache.get(&keyed(&node.style, input))
     }
 
     fn cache_store(&mut self, id: TaffyId, input: &LayoutInput, output: LayoutOutput) {
-        self.nodes[ix(id)].cache.store(input, output)
+        let node = &mut self.nodes[ix(id)];
+        node.cache.store(&keyed(&node.style, input), output)
     }
 
     fn cache_clear(&mut self, id: TaffyId) {
@@ -433,7 +451,7 @@ impl Ui {
     fn ask_again(&mut self, n: u32) -> bool {
         let mut asked = std::mem::take(&mut self.layout_asked);
         self.nodes[n as usize].cache.take(&mut asked);
-        let id = TaffyId::from(n as usize);
+        let id = taffy_id(&self.nodes, n);
         let last = asked.len().wrapping_sub(1);
         let mut differs = false;
         for (k, question) in asked.iter().enumerate() {
@@ -476,7 +494,7 @@ impl Ui {
     /// Sets the scrollable overflow of `n` as its own layout, through
     /// `set_unrounded_layout`, so that touching and counting stay in one place.
     fn set_own_overflow(&mut self, n: u32, rect: taffy::Rect<f32>) {
-        let id = TaffyId::from(n as usize);
+        let id = taffy_id(&self.nodes, n);
         let mut layout = self.nodes[n as usize].layout;
         layout.scrollable_overflow_rect = rect;
         LayoutPartialTree::set_unrounded_layout(self, id, &layout);
@@ -489,7 +507,7 @@ impl Ui {
             width: AvailableSpace::Definite(self.viewport.w),
             height: AvailableSpace::Definite(self.viewport.h),
         };
-        compute_root_layout(self, TaffyId::from(n as usize), size);
+        compute_root_layout(self, taffy_id(&self.nodes, n), size);
     }
 
     /// Marks every node for layout from scratch. For tests and for comparing
@@ -498,6 +516,9 @@ impl Ui {
     pub(crate) fn invalidate_all_layout(&mut self) {
         for n in &mut self.nodes {
             n.cache.clear();
+            if let Some(t) = n.text.as_deref_mut() {
+                t.lines_width = f32::NAN;
+            }
         }
         self.layout_changes.push(self.root);
         self.layout_changes.push(self.overlay_host);

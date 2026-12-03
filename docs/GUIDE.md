@@ -1008,8 +1008,8 @@ rest of the tree is left alone.
 | --- | --- | --- | --- |
 | `set_bg`, `set_opacity`, `set_paint`, a hover or pressed state | no | the node's layer is patched in place | Patched when the node keeps its instances. A new image id re-encodes the layer. A `set_opacity` on a node with little below it encodes that part of the layer again. With much below it (32 or more: a node counts 1, its text its bytes, a canvas 32), only the first change encodes. After it a fade costs one number per frame. A node with a layer of its own (a scroll container, `.layer()`, a node that moves) has its own paint patched, and the layer around it is encoded in part when its opacity reaches exactly 0 or leaves it. |
 | An eased or spring transition, or a timed animation | no | patched per frame | A paint change each frame, for the node that moves. When a node moves by a transform, its own box is drawn in the layer above it, so its own instances change, but the instances of its subtree do not. |
-| `set_text` on a single line whose width stays the same | no | patched | A change of width is a layout change. Use `tabular_numbers()` for digits. |
-| `set_style`, `append`, `insert`, `remove` | the node, its parent, and more ancestors while their sizes change | the parent's layer | Every other box keeps its layout. |
+| `set_text` on a single line whose width stays the same | no | patched | A change of width is a layout change. So is a change of where the spaces are in a text that wraps or has a line limit. Use `tabular_numbers()` for digits. |
+| `set_style`, `append`, `insert`, `remove` | the node, its parent, and more ancestors while their sizes change | the parent's layer | Every other box keeps its layout, and is not asked again. A percent height (`size`, `min_size` or `max_size`) is the exception: that node is asked again when its parent's height changes. |
 | Scrolling a container | no | no | The layer moves at draw time. |
 | An idle frame | no | no | The display link stops, and `wake_at` sleeps until a timer. |
 | `add_image` | no | no | The image is decoded when added and uploaded once. |

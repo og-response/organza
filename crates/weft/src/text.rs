@@ -330,6 +330,20 @@ pub(crate) fn min_content_width(run: &ShapedRun, text: &str) -> f32 {
     widest
 }
 
+/// Whether two runs of two texts break and are cut the same way at every
+/// width: their glyphs start at the same places, and their spaces and clusters
+/// are in the same places.
+pub(crate) fn breaks_alike(a: &ShapedRun, a_text: &str, b: &ShapedRun, b_text: &str) -> bool {
+    let starts_cluster = |run: &ShapedRun, i: usize| i > 0 && run.glyphs[i].cluster != run.glyphs[i - 1].cluster;
+    let is_space = |run: &ShapedRun, text: &str, i: usize| is_space_at(text.as_bytes(), run.glyphs[i].cluster as usize);
+    a.glyphs.len() == b.glyphs.len()
+        && (0..a.glyphs.len()).all(|i| {
+            a.glyphs[i].x == b.glyphs[i].x
+                && starts_cluster(a, i) == starts_cluster(b, i)
+                && is_space(a, a_text, i) == is_space(b, b_text, i)
+        })
+}
+
 /// The lines of `run` in at most `n` lines of `width`, the last one ending in
 /// `ellipsis` (its width) when text is left out. Returns whether text is left
 /// out. A text that does not wrap is one line, cut at `width`. `lines` is the

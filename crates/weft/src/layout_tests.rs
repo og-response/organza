@@ -84,7 +84,7 @@ fn plain(w: f32, h: f32) -> LayoutOutput {
 }
 
 #[test]
-fn a_measure_answers_its_axis_and_the_parent_width_only() {
+fn a_measure_answers_its_axis_and_the_parent_size_only() {
     let mut cache = LayoutCache::new();
     let mut made = measure_in(Some(5.), RequestedAxis::Horizontal);
     made.parent_size = taffy::Size { width: Some(100.), height: None };
@@ -92,7 +92,7 @@ fn a_measure_answers_its_axis_and_the_parent_width_only() {
 
     let mut other_height = made;
     other_height.parent_size = taffy::Size { width: Some(100.), height: Some(7.) };
-    assert_eq!(cache.get(&other_height), Some(plain(10., 3.)), "the parent's height does not count");
+    assert_eq!(cache.get(&other_height), None, "another parent height is another question");
 
     let mut other_width = made;
     other_width.parent_size = taffy::Size { width: Some(200.), height: None };
@@ -501,7 +501,7 @@ fn measuring_a_baseline_row_at_another_width_does_not_leave_its_insides_there() 
     let item = || div().w(100.).child(div().w_full().child(text("label")));
     let mut ui = ui(div().child(div().flex_row().items_baseline().child(item()).child(item())));
     let row = ui.children(ui.root())[0];
-    let id = taffy::NodeId::from(row.idx as usize);
+    let id = crate::layout::taffy_id(&ui.nodes, row.idx);
     let laid_out = final_in(200.);
     taffy::LayoutPartialTree::compute_child_layout(&mut ui, id, laid_out);
     let before = snapshot(&ui);
@@ -560,3 +560,210 @@ fn a_fixed_node_in_a_hidden_subtree_lays_out_nothing() {
     assert_full(&mut ui, "a hidden fixed node shown again");
 }
 
+
+fn fixed_or_absolute(position: taffy::Position) -> El {
+    div().style(move |s| s.position = position).w(50.).h(20.)
+}
+
+/// A node takes the slot of the one removed before the layout. Its answers
+/// look the same to the parent, so the parent has to tell the two apart.
+#[test]
+fn an_out_of_flow_node_that_takes_the_slot_of_a_removed_one_is_laid_out() {
+    for (position, parent_position) in [(taffy::Position::Fixed, taffy::Position::Relative), (taffy::Position::Absolute, taffy::Position::Static)] {
+        for clear in [false, true] {
+            let holder = div().style(move |s| s.position = parent_position).child(fixed_or_absolute(position));
+            let mut ui = ui(div().child(holder));
+            let holder = ui.children(ui.root())[0];
+            if clear {
+                ui.clear_children(holder);
+            } else {
+                let old = ui.children(holder)[0];
+                ui.remove(old);
+            }
+            let new = ui.append(holder, fixed_or_absolute(position)).unwrap();
+            assert_full(&mut ui, "an out-of-flow node swapped in one frame");
+            let size = ui.layout_size(new).unwrap();
+            assert_eq!((size.w, size.h), (50., 20.), "{position:?}, clear {clear}");
+        }
+    }
+}
+
+#[test]
+fn a_one_character_text_with_a_line_limit_that_turns_into_a_space_has_no_width() {
+    let mut ui = ui(div().flex_row().child(text("a").line_clamp(1).absolute()));
+    let t = ui.children(ui.root())[0];
+    ui.set_text(t, " ");
+    assert_full(&mut ui, "an absolute limited text");
+    assert_eq!(ui.layout_size(t).unwrap().w, 0.);
+
+    let mut narrow = Ui::new(Box::new(FakeText::default()), size(1., 300.), 1., div().flex_col().child(text("a").line_clamp(1)));
+    narrow.prepare();
+    let t = narrow.children(narrow.root())[0];
+    narrow.set_text(t, " ");
+    assert_full(&mut narrow, "a limited text in a window one pixel wide");
+    assert_eq!(narrow.layout_size(t).unwrap().w, 0.);
+}
+
+type StyleChange = fn(&mut taffy::Style);
+
+fn sized_in(width: f32, height: f32, root: El) -> Ui {
+    let mut ui = Ui::new(Box::new(FakeText::default()), size(width, height), 1., root);
+    ui.prepare();
+    ui
+}
+
+#[test]
+fn a_percent_height_follows_the_window_height() {
+    let cases: [(&str, StyleChange); 2] = [
+        ("height", |s| s.size.height = taffy::Dimension::percent(0.5)),
+        ("min height", |s| s.min_size.height = taffy::LengthPercentageAuto::percent(0.5)),
+    ];
+    for (name, set) in cases {
+        let mut ui = sized_in(400., 300., div().size_full().child(div().style(set).child(text("c"))));
+        let child = ui.children(ui.root())[0];
+        assert_eq!(ui.layout_size(child).unwrap().h, 150., "{name}");
+        ui.set_viewport(size(400., 600.), 1.);
+        assert_full(&mut ui, name);
+        assert_eq!(ui.layout_size(child).unwrap().h, 300., "{name}, after the window grew");
+    }
+}
+
+#[test]
+fn a_percent_max_height_follows_the_window_height_with_the_style_set_in_the_same_frame() {
+    let mut ui = sized_in(150., 300., div().size_full().child(div().absolute().child(text("bbb daafacfe  adeeaa adeeaa adeeaa adeeaa"))));
+    let child = ui.children(ui.root())[0];
+    ui.set_style(child, |s| s.max_size.height = taffy::LengthPercentageAuto::percent(0.5));
+    ui.set_viewport(size(0., 600.), 1.);
+    assert_full(&mut ui, "a max height set with the window");
+    assert!(ui.layout_size(child).unwrap().h <= 300.);
+    ui.set_viewport(size(150., 100.), 1.);
+    assert_full(&mut ui, "a smaller window");
+}
+
+#[test]
+fn a_percent_min_height_reads_an_indefinite_parent_height_as_none() {
+    let mut ui = sized_in(150., 300., div().size_full().items_center().child(div().style(|s| s.min_size.height = taffy::LengthPercentageAuto::percent(1.))));
+    let root = ui.root();
+    ui.set_style(root, |s| s.size.height = taffy::Dimension::auto());
+    assert_full(&mut ui, "the parent's height turns to auto");
+    assert_eq!(ui.layout_size(ui.children(root)[0]).unwrap().h, 0.);
+    assert_eq!(ui.layout_size(root).unwrap().h, 0.);
+}
+
+#[test]
+fn a_style_that_starts_to_read_the_parent_height_is_laid_out_with_it() {
+    let mut ui = sized_in(200., 300., div().size_full().child(div().child(text("c"))));
+    let child = ui.children(ui.root())[0];
+    ui.set_style(child, |s| s.size.height = taffy::Dimension::percent(0.5));
+    assert_full(&mut ui, "a height turned to a percent");
+    assert_eq!(ui.layout_size(child).unwrap().h, 150.);
+    ui.set_viewport(size(200., 100.), 1.);
+    assert_full(&mut ui, "the window shrinks");
+    assert_eq!(ui.layout_size(child).unwrap().h, 50.);
+    ui.set_style(child, |s| s.size.height = taffy::Dimension::auto());
+    ui.set_viewport(size(200., 500.), 1.);
+    assert_full(&mut ui, "the height turns back to auto");
+}
+
+#[test]
+fn a_percent_max_height_and_an_aspect_ratio_on_an_input_follow_the_row() {
+    let mut ui = sized_in(800., 300., div().child(div().child(text_input("b")).child(text("bcbe ").line_clamp(2))));
+    let input = ui.children(ui.children(ui.root())[0])[0];
+    ui.set_style(input, |s| {
+        s.max_size.height = taffy::LengthPercentageAuto::percent(0.25);
+        s.aspect_ratio = Some(2.);
+    });
+    assert_full(&mut ui, "a percent max height with an aspect ratio");
+}
+
+#[test]
+fn a_max_height_of_zero_percent_in_a_baseline_row_follows_the_window() {
+    let mut ui = sized_in(800., 300., div().child(div().items_baseline().child(div().style(|s| s.max_size.height = taffy::LengthPercentageAuto::percent(0.)).child(text("c")))));
+    ui.set_viewport(size(401.5, 0.), 1.);
+    assert_full(&mut ui, "a baseline row");
+}
+
+#[test]
+fn an_appended_row_lays_out_the_new_row_and_each_old_row_once() {
+    for n in [100, 10000] {
+        let mut ui = ui(rows(n, false));
+        let column = ui.children(ui.root())[0];
+        let new_row = div().flex_row().gap(8.).child(text("row number new")).child(div().child(text("value new")));
+        let laid = laid_out_by(&mut ui, |ui| {
+            ui.append(column, new_row);
+        });
+        assert!(laid as usize <= n + 4 + 20, "{laid} nodes laid out for a page of {n} rows");
+    }
+}
+
+#[test]
+fn the_parent_height_is_in_the_key_of_a_node_only_when_its_style_reads_it() {
+    let styles: [(bool, StyleChange); 5] = [
+        (false, |_| ()),
+        (false, |s| s.size.height = taffy::Dimension::length(10.)),
+        (true, |s| s.size.height = taffy::Dimension::percent(1.)),
+        (true, |s| s.min_size.height = taffy::LengthPercentageAuto::percent(1.)),
+        (true, |s| s.max_size.height = taffy::LengthPercentageAuto::percent(1.)),
+    ];
+    for (reads, set) in styles {
+        let mut ui = ui(div().child(div().style(set)));
+        let node = ui.children(ui.root())[0];
+        let id = crate::layout::taffy_id(&ui.nodes, node.idx);
+        let at = |height: f32| LayoutInput { parent_size: taffy::Size { width: None, height: Some(height) }, ..measure_in(None, RequestedAxis::Both) };
+        taffy::CacheTree::cache_store(&mut ui, id, &at(100.), plain(1., 1.));
+        let hit = taffy::CacheTree::cache_get(&mut ui, id, &at(200.)).is_some();
+        assert_eq!(hit, !reads, "a node that reads the parent's height: {reads}");
+    }
+}
+
+#[test]
+fn a_measure_at_another_parent_height_gives_the_size_for_that_height() {
+    let styles: [(StyleChange, f32, f32, f32); 3] = [
+        (|s| s.size.height = taffy::Dimension::percent(1.), 10., 100., 200.),
+        (|s| s.min_size.height = taffy::LengthPercentageAuto::percent(1.), 10., 100., 200.),
+        (|s| s.max_size.height = taffy::LengthPercentageAuto::percent(0.5), 150., 50., 100.),
+    ];
+    for (set, content, at_100, at_200) in styles {
+        let mut ui = ui(div().child(div().style(set).child(div().h(content))));
+        let node = ui.children(ui.root())[0];
+        let id = crate::layout::taffy_id(&ui.nodes, node.idx);
+        let mut height_at = |height: f32| {
+            let input = LayoutInput { parent_size: taffy::Size { width: Some(800.), height: Some(height) }, ..measure_in(None, RequestedAxis::Both) };
+            taffy::LayoutPartialTree::compute_child_layout(&mut ui, id, input).size.height
+        };
+        assert_eq!((height_at(100.), height_at(200.)), (at_100, at_200));
+    }
+}
+
+#[test]
+fn a_cut_text_whose_spaces_move_is_cut_again_at_a_width_it_was_cut_at_before() {
+    let page = div().size_full().child(text("da cae").whitespace_nowrap().line_clamp(1).absolute());
+    let mut ui = sized_in(25., 100., page);
+    let t = ui.children(ui.root())[0];
+    assert_eq!(ui.layout_size(t).unwrap().w, 24., "cut after \"da\"");
+    ui.set_viewport(size(400., 100.), 1.);
+    ui.prepare();
+    ui.set_text(t, "d  cae");
+    ui.set_viewport(size(25., 100.), 1.);
+    assert_full(&mut ui, "the window narrow again");
+    assert_eq!(ui.layout_size(t).unwrap().w, 16., "cut after \"d\"");
+}
+
+#[test]
+fn a_text_that_wraps_or_is_limited_is_patched_only_when_its_spaces_stay() {
+    for t in [text("ab cd"), text("ab cd").line_clamp(2), text("ab cd").whitespace_nowrap().line_clamp(1)] {
+        let mut ui = ui(div().child(t));
+        let t = ui.children(ui.root())[0];
+        ui.set_text(t, "ef gh");
+        ui.prepare();
+        assert_eq!((ui.stats().layout_runs, ui.stats().patches), (0, 1), "the spaces stay");
+        ui.set_text(t, "efg h");
+        ui.prepare();
+        assert_eq!(ui.stats().layout_runs, 1, "a space moved");
+    }
+    let mut ui = ui(div().child(text("ab cd").whitespace_nowrap()));
+    let t = ui.children(ui.root())[0];
+    ui.set_text(t, "efg h");
+    ui.prepare();
+    assert_eq!((ui.stats().layout_runs, ui.stats().patches), (0, 1), "a text that never breaks does not care where its spaces are");
+}

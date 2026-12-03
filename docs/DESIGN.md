@@ -208,6 +208,20 @@ questions its parent asked it and the answers it gave (`layout_cache.rs`):
 up to nine size measurements and four final layouts. Only the last final
 layout answers a question, because its run placed the children.
 
+A question is kept with the parent's width and height, and a kept answer
+serves a question with the same ones. The height counts only for a node whose
+style reads it, which is a percent in `size.height`, `min_size.height` or
+`max_size.height`: Taffy reads the parent's height nowhere else to lay a node
+out. Any other node gives the same answer at any parent height, so a row
+appended to a column asks nothing of the rows above it. A style that starts to
+read the height marks the node and its parent, and the old answers are asked
+again without a height, so they do not serve the new style.
+
+A node's Taffy id is its slot in the lower 32 bits and its generation in the
+upper 32. A node that takes the slot of a removed one then has another id, so
+an answer that lists a parent's fixed or absolute children (Taffy's out-of-flow
+candidates) is not the same when one is swapped for another in a frame.
+
 A change marks the node in `Ui::layout_changes`. It does not clear the
 ancestors. A pass (`lay_out_once`) takes the marked nodes deepest first and
 asks each one its old questions again:
@@ -233,6 +247,12 @@ the pass at the row, whether or not its cell has a fixed size.
 Taffy lays out the insides of baseline-aligned items even to measure their row.
 After such a measurement the row's last final layout does not answer any more, so
 the next one puts the insides back.
+
+`set_text` runs no layout when the old text is one whole line that is not cut,
+the new run has the same width, and the new text has no newline. A text that
+wraps or has a line limit also needs its glyphs and spaces in the same places
+(`breaks_alike`). Otherwise it breaks or is cut differently at some width, and the
+answers the node and its parent kept for that width would be wrong.
 
 ## How claims are checked
 
