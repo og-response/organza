@@ -407,6 +407,18 @@ copies of the same commit differed by up to 0.34 %:
 | `set_text` with the same string | +10 instructions, 102 to 112 |
 | Memory | 16 bytes a text |
 
+## What grid costs
+
+Grid (`815d9e6`) against the commit before it (`9393829`), pages without a grid,
+35 000 nodes, headless, instructions retired: build +0.1 %, resize under +0.3 %,
+append and remove +0.06 %, heap in use +0.4 to 0.6 %.
+
+`Auto` tracks that fill the grid change size with it, so every cell is laid out
+again. A grid of 10 000 text cells in 10 `Auto` columns takes 2.1 times the
+instructions of one whose columns keep their size in a window resize, and 6 %
+more in a text edit. Grids with thousands of `Auto` columns and different spans
+grow with the square of the columns.
+
 ## Icon rasterizer
 
 Measured: the mean time to rasterize one icon, over the 20 built-in icons
