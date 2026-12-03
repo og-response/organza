@@ -668,6 +668,11 @@ Where it loses:
 | 8000 texts in the same frame, bytes a renderer copies | 16 384 000 | 18 176 000 (+11 %) |
 | 1000 texts in the same frame, instances in the layer | 248 000 | 250 500 (+1 %) |
 
+The pages of weft-perf, 240 headless frames with CoreText, lowest of three runs: the three Workspace pages cost
+0.4 % more instructions and hold 4 % more instances, ScrollTable, RefreshTable, ScrollList and ScrollSidebar
+differ by 0.2 % or less, and Spinner and ScrollPage vary by 20 % from run to run, so they say nothing. None of these pages
+gains: their layers are small.
+
 The frame that gives a text its room costs what a whole encode of the layer cost before. A text that later
 needs less than a quarter of its room gives it back in a frame that encodes the layer. A text on a fade group,
 or one that is hidden and shown, still encodes the layer.

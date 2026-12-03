@@ -2807,6 +2807,24 @@ fn a_start_over_encodes_every_layer_again_so_no_instance_is_stale() {
 }
 
 #[test]
+fn a_text_with_room_is_placed_again_after_a_start_over() {
+    let label = Slot::default();
+    let (mut ui, generation) = tight(6, div().size_full().child(text("ab")).child(text("x").slot(&label)));
+    ui.prepare();
+    ui.set_text(label.get().unwrap(), "yz");
+    ui.prepare();
+    assert_eq!(generation.get(), 0);
+    assert!(raw_instances(&ui).iter().any(|(_, list)| list.iter().any(crate::scene::is_spare)), "the label keeps room");
+    ui.set_text(label.get().unwrap(), "yzwv");
+    ui.prepare();
+    assert_eq!(generation.get(), 1, "the sixth place was taken, so the atlas started over");
+    let data = glyph_data(&ui);
+    assert_eq!(data.len(), 6);
+    assert!(all_in(&data, 1), "{data:?}");
+    assert_frames_match_a_full_rebuild(&mut ui);
+}
+
+#[test]
 fn icons_are_placed_again_after_a_start_over() {
     let (mut ui, generation) = tight(3, div().size_full());
     let id = ui.add_icon(square_icon());
