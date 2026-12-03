@@ -1364,7 +1364,7 @@ impl Workspace {
             return;
         }
         self.next_tick = on.then(|| Instant::now() + STREAM_EVERY);
-        if on && std::env::args().any(|a| a == "--auto") {
+        if on && crate::has_flag("--auto") {
             eprintln!("Workspace quote interval: {} ms", STREAM_EVERY.as_millis());
         }
     }

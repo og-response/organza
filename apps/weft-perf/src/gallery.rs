@@ -11,7 +11,7 @@ use std::time::Duration;
 use weft::{Color, Cursor, El, Event, FONT_BOLD, FONT_MEDIUM, FONT_SEMIBOLD, Point, Slot, Ui, div, point, rgb, rgba, text};
 
 use crate::clock::ClockHold;
-use crate::metrics::{Cost, Sample, main_thread_cpu_time};
+use crate::metrics::{Cost, Sample, main_thread_cpu_time, percentile};
 
 /// The hover targets, in the order `--auto` visits them.
 pub const TARGETS: [&str; 6] = ["nav", "primary", "secondary", "card1", "card2", "card3"];
@@ -127,6 +127,18 @@ impl Fx {
     fn press(self, el: El) -> El {
         if self.plain { el } else { el.active_scale(0.97) }
     }
+
+    /// The gradient button with an accent shadow that deepens on hover.
+    /// `size` is height, side padding and radius; `shadow` is the resting
+    /// offset and blur, then the hovered ones.
+    fn accent_button(self, label: El, size: [f32; 3], shadow: [f32; 4], slot: &Slot) -> El {
+        let [h, px, radius] = size;
+        let button = div().h(h).px(px).rounded(radius).flex().items_center().child(label);
+        let button = ring(self.gradient(button, 90., ACCENT, ACCENT_2));
+        let button = self.accent_shadow(button, 0x59, point(0., shadow[0]), shadow[1]);
+        let button = self.hover_shadow(button, self.tint(ACCENT, 0x80), point(0., shadow[2]), shadow[3], 0.);
+        self.transition(self.press(button)).slot(slot).cursor(Cursor::Pointer)
+    }
 }
 
 /// The page, mounted under the root, and a slot per hover target.
@@ -177,19 +189,8 @@ fn nav(palette: Palette, fx: Fx, cta: &Slot) -> El {
     let links = div().flex().items_center().gap(28.).children(
         ["Docs", "Components", "Benchmarks", "Blog"].map(|link| text(link).text_sm().text_color(rgb(palette.muted))),
     );
-    let button = div()
-        .h(36.)
-        .px(16.)
-        .rounded(10.)
-        .flex()
-        .items_center()
-        .child(text("Get started").text_sm().font_weight(FONT_SEMIBOLD).text_color(Color::WHITE));
-    let button = fx.gradient(button, 90., ACCENT, ACCENT_2);
-    let button = ring(button);
-    let button = fx.accent_shadow(button, 0x59, point(0., 4.), 14.);
-    let button = fx.hover_shadow(button, fx.tint(ACCENT, 0x80), point(0., 8.), 22., 0.);
-    let button = fx.press(button);
-    let button = fx.transition(button).slot(cta).cursor(Cursor::Pointer);
+    let label = text("Get started").text_sm().font_weight(FONT_SEMIBOLD).text_color(Color::WHITE);
+    let button = fx.accent_button(label, [36., 16., 10.], [4., 14., 8., 22.], cta);
     div().h(48.).flex().items_center().justify_between().child(brand).child(links).child(button)
 }
 
@@ -232,19 +233,8 @@ fn hero(palette: Palette, fx: Fx, primary: &Slot, secondary: &Slot) -> El {
 }
 
 fn buttons(palette: Palette, fx: Fx, primary: &Slot, secondary: &Slot) -> El {
-    let start = div()
-        .h(44.)
-        .px(22.)
-        .rounded(12.)
-        .flex()
-        .items_center()
-        .child(text("Start building").text_base().font_weight(FONT_SEMIBOLD).text_color(Color::WHITE));
-    let start = fx.gradient(start, 90., ACCENT, ACCENT_2);
-    let start = ring(start);
-    let start = fx.accent_shadow(start, 0x59, point(0., 6.), 18.);
-    let start = fx.hover_shadow(start, fx.tint(ACCENT, 0x80), point(0., 12.), 28., 0.);
-    let start = fx.press(start);
-    let start = fx.transition(start).slot(primary).cursor(Cursor::Pointer);
+    let label = text("Start building").text_base().font_weight(FONT_SEMIBOLD).text_color(Color::WHITE);
+    let start = fx.accent_button(label, [44., 22., 12.], [6., 18., 12., 28.], primary);
 
     let benchmarks = div()
         .h(44.)
@@ -340,10 +330,6 @@ fn stats(fx: Fx) -> El {
 }
 
 /// The value at rank `p` (0 to 1) of an ascending list, as `--auto` picks it.
-fn percentile(sorted: &[f64], p: f64) -> f64 {
-    sorted.get(((sorted.len() as f64 - 1.) * p).round() as usize).copied().unwrap_or(0.)
-}
-
 /// Measures the page as `--auto` measures a scenario: warm-up, then one
 /// report. Each target is held for `HOLD_FRAMES` ticks.
 pub struct Auto {
@@ -491,18 +477,12 @@ impl weft_macos::App for Live {
 /// Runs `--gallery` with its flags: a PNG with `--shoot`, else a window,
 /// measured with `--auto`.
 pub fn run() {
-    use crate::{flag_value, has_flag};
+    use crate::{dark_flag, flag_value, has_flag, scale_flag, window, written};
 
-    let dark = if has_flag("--light") {
-        false
-    } else if has_flag("--dark") {
-        true
-    } else {
-        weft_macos::dark_appearance()
-    };
+    let dark = dark_flag();
     let plain = has_flag("--plain");
     let clear = rgb(Palette::new(dark).page);
-    let title = "Weft gallery".to_string();
+    let options = window("Weft gallery", clear);
 
     if let Some(path) = flag_value("--shoot") {
         let hover = flag_value("--hover").map(|name| {
@@ -511,20 +491,14 @@ pub fn run() {
                 std::process::exit(2)
             })
         });
-        let scale = flag_value("--scale").and_then(|s| s.parse::<f64>().ok()).unwrap_or(2.);
-        let options = weft_macos::WindowOptions { title, width: 1280., height: 820., clear, max_fps: None, activate: true, ..Default::default() };
-        let result = weft_macos::snapshot(&options, scale, WARMUP_FRAMES as u64, std::path::Path::new(&path), move |ui| {
+        let result = weft_macos::snapshot(&options, scale_flag(), WARMUP_FRAMES as u64, std::path::Path::new(&path), move |ui| {
             Box::new(Still { gallery: Gallery::new(ui, dark, plain), hover })
         });
-        if let Err(error) = result {
-            eprintln!("weft-perf: could not write {path}: {error}");
-            std::process::exit(1);
-        }
+        written(&path, result);
         return;
     }
 
     let frames = has_flag("--auto").then(|| flag_value("--frames").and_then(|f| f.parse::<usize>().ok()).unwrap_or(600));
-    let options = weft_macos::WindowOptions { title, width: 1280., height: 820., clear, max_fps: None, activate: true, ..Default::default() };
     weft_macos::run(options, move |ui| {
         let gallery = Gallery::new(ui, dark, plain);
         let auto = frames.map(|frames| Auto::new(plain, frames));
@@ -535,39 +509,11 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use weft::text::{AtlasGlyph, FontId, FontMetrics, FontSpec, GlyphKey, ShapedGlyph, ShapedRun, TextBackend};
+    use weft::text::FakeText;
     use weft::scene::{KIND_GRADIENT, KIND_SHADOW};
 
-    /// Advances of half the size, one glyph per character: enough for layout.
-    struct StubText;
-
-    impl TextBackend for StubText {
-        fn font(&mut self, spec: &FontSpec) -> FontId {
-            FontId(spec.weight as u32)
-        }
-
-        fn shape(&mut self, font: FontId, size: f32, text: &str) -> ShapedRun {
-            let advance = size * 0.5;
-            let glyphs = text
-                .char_indices()
-                .enumerate()
-                .map(|(i, (byte, ch))| ShapedGlyph { id: ch as u16, x: i as f32 * advance, y: 0., cluster: byte as u32, font })
-                .collect::<Vec<_>>();
-            let width = glyphs.len() as f32 * advance;
-            ShapedRun { glyphs, width, metrics: FontMetrics { ascent: size * 0.8, descent: size * 0.2 } }
-        }
-
-        fn glyph(&mut self, key: GlyphKey) -> Option<AtlasGlyph> {
-            (key.glyph != b' ' as u16).then_some(AtlasGlyph { atlas: [0, 0, 4, 8], left: 0, top: 8, colored: false })
-        }
-
-        fn mask(&mut self, width: usize, height: usize, _coverage: &[u8]) -> Option<[u16; 4]> {
-            Some([0, 0, width as u16, height as u16])
-        }
-    }
-
     fn laid_out(dark: bool, plain: bool) -> (Ui, Gallery) {
-        let mut ui = Ui::new(Box::new(StubText), weft::size(1280., 820.), 1., div().size_full());
+        let mut ui = Ui::new(Box::new(FakeText::default()), weft::size(1280., 820.), 1., div().size_full());
         let gallery = Gallery::new(&mut ui, dark, plain);
         ui.prepare();
         (ui, gallery)

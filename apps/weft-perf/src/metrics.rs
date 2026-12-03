@@ -6,6 +6,11 @@
 
 use std::time::{Duration, Instant};
 
+/// The value at rank `p` (0 to 1) of an ascending list, or 0 for none.
+pub fn percentile(sorted: &[f64], p: f64) -> f64 {
+    sorted.get(((sorted.len() as f64 - 1.) * p).round() as usize).copied().unwrap_or(0.)
+}
+
 fn clock_time(clock: libc::clockid_t) -> Duration {
     let mut time = std::mem::MaybeUninit::<libc::timespec>::uninit();
     // SAFETY: clock_gettime fills `time` when it returns 0.

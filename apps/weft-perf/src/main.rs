@@ -31,15 +31,44 @@ mod showcase;
 mod theme;
 mod workspace;
 
-#[cfg(target_os = "macos")]
 fn flag_value(name: &str) -> Option<String> {
     let args: Vec<String> = std::env::args().collect();
     args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned()
 }
 
-#[cfg(target_os = "macos")]
 fn has_flag(name: &str) -> bool {
     std::env::args().any(|a| a == name)
+}
+
+/// `--light` or `--dark`, else the system's appearance.
+#[cfg(target_os = "macos")]
+fn dark_flag() -> bool {
+    if has_flag("--light") {
+        false
+    } else if has_flag("--dark") {
+        true
+    } else {
+        weft_macos::dark_appearance()
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn scale_flag() -> f64 {
+    flag_value("--scale").and_then(|s| s.parse::<f64>().ok()).unwrap_or(2.)
+}
+
+#[cfg(target_os = "macos")]
+fn window(title: &str, clear: weft::Color) -> weft_macos::WindowOptions {
+    weft_macos::WindowOptions { title: title.into(), clear, ..Default::default() }
+}
+
+/// Exits with 1 when the snapshot could not be written.
+#[cfg(target_os = "macos")]
+fn written(path: &str, result: std::io::Result<()>) {
+    if let Err(error) = result {
+        eprintln!("weft-perf: could not write {path}: {error}");
+        std::process::exit(1);
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -47,7 +76,7 @@ fn main() {
     use weft::{Key, Ui};
     use weft_macos::{App, FrameInfo, WindowOptions};
 
-    if std::env::args().any(|a| a == clock::HOLD_CLOCK_FLAG) {
+    if has_flag(clock::HOLD_CLOCK_FLAG) {
         clock::hold();
     }
     if has_flag("--gallery") {
@@ -58,9 +87,9 @@ fn main() {
         icon_bench::run();
         return;
     }
-    let auto = std::env::args().any(|a| a == "--auto");
-    let demo = std::env::args().any(|a| a == "--demo");
-    if auto && std::env::args().any(|a| a == "--list") {
+    let auto = has_flag("--auto");
+    let demo = has_flag("--demo");
+    if auto && has_flag("--list") {
         auto::list();
         return;
     }
@@ -91,20 +120,11 @@ fn main() {
                 std::process::exit(2)
             })
         });
-        let dark = if has_flag("--light") {
-            false
-        } else if has_flag("--dark") {
-            true
-        } else {
-            weft_macos::dark_appearance()
-        };
-        let theme = if dark { theme::Theme::dark() } else { theme::Theme::light() };
+        let theme = if dark_flag() { theme::Theme::dark() } else { theme::Theme::light() };
         let clear = theme.background;
-        let scale = flag_value("--scale").and_then(|s| s.parse::<f64>().ok()).unwrap_or(2.);
         let frames = flag_value("--frames").and_then(|f| f.parse::<u64>().ok()).unwrap_or(30);
         let stream = has_flag("--stream");
-        let options = WindowOptions { title: "Weft showcase".into(), width: 1280., height: 820., clear, max_fps: None, activate: true, ..Default::default() };
-        let result = weft_macos::snapshot(&options, scale, frames, std::path::Path::new(&path), move |ui| {
+        let result = weft_macos::snapshot(&window("Weft showcase", clear), scale_flag(), frames, std::path::Path::new(&path), move |ui| {
             let mut showcase = showcase::Showcase::new(ui, theme);
             if let Some(page) = page {
                 showcase.select(ui, page);
@@ -114,21 +134,16 @@ fn main() {
             }
             Box::new(Perf { showcase, auto: None })
         });
-        if let Err(error) = result {
-            eprintln!("weft-perf: could not write {path}: {error}");
-            std::process::exit(1);
-        }
+        written(&path, result);
         return;
     }
 
-    let fps_flag = std::env::args().skip_while(|a| a != "--fps").nth(1).and_then(|f| f.parse::<f32>().ok());
     // Like gpui_perf, --auto runs at the display's rate unless --fps caps it.
-    let max_fps = fps_flag;
-    let dark = weft_macos::dark_appearance();
-    let theme = if dark { theme::Theme::dark() } else { theme::Theme::light() };
+    let max_fps = flag_value("--fps").and_then(|f| f.parse::<f32>().ok());
+    let theme = if weft_macos::dark_appearance() { theme::Theme::dark() } else { theme::Theme::light() };
     let clear = theme.background;
     weft_macos::run(
-        WindowOptions { title: "Weft showcase".into(), width: 1280., height: 820., clear, max_fps, activate: true, ..Default::default() },
+        WindowOptions { max_fps, ..window("Weft showcase", clear) },
         move |ui| {
             let mut showcase = showcase::Showcase::new(ui, theme);
             if demo {

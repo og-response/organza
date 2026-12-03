@@ -10,7 +10,7 @@ use std::time::Duration;
 use weft::Ui;
 
 use crate::clock::ClockHold;
-use crate::metrics::{Cost, Sample, main_thread_cpu_time, main_thread_instructions};
+use crate::metrics::{Cost, Sample, main_thread_cpu_time, main_thread_instructions, percentile};
 use crate::workspace::QUOTES_PER_TICK;
 use crate::showcase::{BUTTON_PAGE, Scroll, Showcase, list_page, table_page, workspace_page};
 
@@ -67,11 +67,6 @@ pub fn list() {
     }
 }
 
-fn flag(name: &str) -> Option<String> {
-    let args: Vec<String> = std::env::args().collect();
-    args.iter().position(|arg| arg == name).and_then(|ix| args.get(ix + 1)).cloned()
-}
-
 struct Result {
     scenario: Scenario,
     cost: Cost,
@@ -107,7 +102,7 @@ pub struct AutoRun {
 
 impl AutoRun {
     pub fn new() -> Self {
-        let only = flag("--only").map(|only| only.to_lowercase());
+        let only = crate::flag_value("--only").map(|only| only.to_lowercase());
         let runs: Vec<Scenario> = SCENARIOS
             .into_iter()
             .filter(|s| only.as_deref().is_none_or(|only| format!("{s:?}").to_lowercase() == only))
@@ -117,7 +112,7 @@ impl AutoRun {
         }
         AutoRun {
             runs,
-            measured_frames: flag("--frames").and_then(|f| f.parse().ok()).unwrap_or(240),
+            measured_frames: crate::flag_value("--frames").and_then(|f| f.parse().ok()).unwrap_or(240),
             index: 0,
             configured: false,
             last_drawn: 0,
@@ -206,17 +201,15 @@ impl AutoRun {
             let cost = Cost::between(self.started.as_ref().unwrap(), &Sample::take(showcase.frames));
             let mut frame_cpu = std::mem::take(&mut self.frame_cpu);
             frame_cpu.sort_by(f64::total_cmp);
-            let percentile =
-                |p: f64| frame_cpu.get(((frame_cpu.len() as f64 - 1.) * p).round() as usize).copied().unwrap_or(0.);
             let mut frame_instructions = std::mem::take(&mut self.frame_instructions);
             frame_instructions.sort_unstable();
             let n = self.drawn.max(1) as f64;
             self.results.push(Result {
                 scenario,
                 cost,
-                p50: percentile(0.5),
-                p95: percentile(0.95),
-                p99: percentile(0.99),
+                p50: percentile(&frame_cpu, 0.5),
+                p95: percentile(&frame_cpu, 0.95),
+                p99: percentile(&frame_cpu, 0.99),
                 max: frame_cpu.last().copied().unwrap_or(0.),
                 instructions_p50: frame_instructions.get(frame_instructions.len() / 2).map(|&n| n as f64),
                 laid_out: self.laid_out as f64 / n,

@@ -578,18 +578,6 @@ enum Page {
     Placeholder,
 }
 
-struct StatusBar {
-    fps: NodeId,
-    cpu: NodeId,
-    main: NodeId,
-    p_cores: NodeId,
-    memory: NodeId,
-    frame: NodeId,
-    laid_out: NodeId,
-    encoded: NodeId,
-    patched: NodeId,
-}
-
 pub struct Showcase {
     t: Rc<Theme>,
     commands: Commands,
@@ -604,7 +592,8 @@ pub struct Showcase {
     title: NodeId,
     description: NodeId,
     host: NodeId,
-    status: StatusBar,
+    /// The status bar's values: FPS, CPU, main thread, P-cores, memory, frame, laid out, encoded, patched.
+    status: [NodeId; 9],
     pub active: usize,
     page: Page,
     table: Table,
@@ -640,15 +629,7 @@ impl Showcase {
     pub fn new(ui: &mut Ui, theme: Theme) -> Showcase {
         let t = Rc::new(theme);
         let commands = Commands::default();
-        let toolbar = Slot::default();
-        let track = Slot::default();
-        let refresh_switch = Slot::default();
-        let stream_switch = Slot::default();
-        let sidebar_scroll = Slot::default();
-        let unread_text = Slot::default();
-        let title = Slot::default();
-        let description = Slot::default();
-        let host = Slot::default();
+        let [toolbar, track, refresh_switch, stream_switch, sidebar_scroll, unread_text, title, description, host]: [Slot; 9] = Default::default();
         let s: [Slot; 9] = Default::default();
         let row_slots: Vec<Slot> = (0..page_count()).map(|_| Slot::default()).collect();
         let border = t.border;
@@ -819,17 +800,7 @@ impl Showcase {
             title: get(&title),
             description: get(&description),
             host: get(&host),
-            status: StatusBar {
-                fps: get(&s[0]),
-                cpu: get(&s[1]),
-                main: get(&s[2]),
-                p_cores: get(&s[3]),
-                memory: get(&s[4]),
-                frame: get(&s[5]),
-                laid_out: get(&s[6]),
-                encoded: get(&s[7]),
-                patched: get(&s[8]),
-            },
+            status: s.each_ref().map(get),
             active: usize::MAX,
             page: Page::Placeholder,
             table: Table::new(),
@@ -1214,22 +1185,22 @@ impl Showcase {
         let now = Sample::take(self.frames);
         if let Some(last) = &self.last_sample {
             let cost = Cost::between(last, &now);
-            let s = &self.status;
-            ui.set_text(s.fps, &format!("{:.0}", cost.fps));
-            ui.set_text(s.cpu, &format!("{:.0}%", cost.process_cpu_percent));
-            ui.set_text(s.main, &format!("{:.0}%", cost.main_cpu_percent));
+            let [fps, cpu, main, p_cores, memory, frame, laid_out, encoded, patched] = self.status;
+            ui.set_text(fps, &format!("{:.0}", cost.fps));
+            ui.set_text(cpu, &format!("{:.0}%", cost.process_cpu_percent));
+            ui.set_text(main, &format!("{:.0}%", cost.main_cpu_percent));
             if let Some(p) = cost.performance_core_percent {
-                ui.set_text(s.p_cores, &format!("{p:.0}%"));
+                ui.set_text(p_cores, &format!("{p:.0}%"));
             }
             if let Some(m) = cost.memory_mib {
-                ui.set_text(s.memory, &format!("{m:.0}"));
+                ui.set_text(memory, &format!("{m:.0}"));
             }
-            ui.set_text(s.frame, &format!("{:.2}", cost.main_cpu_per_frame_ms));
+            ui.set_text(frame, &format!("{:.2}", cost.main_cpu_per_frame_ms));
             let n = (cost.fps * SAMPLE_EVERY.as_secs_f64()).max(1.);
             let d = |i: usize| (self.frame_stats[i] - self.sampled_stats[i]) as f64 / n;
-            ui.set_text(s.laid_out, &format!("{:.1}", d(0)));
-            ui.set_text(s.encoded, &format!("{:.0}", d(1)));
-            ui.set_text(s.patched, &format!("{:.1}", d(2)));
+            ui.set_text(laid_out, &format!("{:.1}", d(0)));
+            ui.set_text(encoded, &format!("{:.0}", d(1)));
+            ui.set_text(patched, &format!("{:.1}", d(2)));
         }
         self.sampled_stats = self.frame_stats;
         self.last_sample = Some(now);

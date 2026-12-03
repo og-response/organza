@@ -85,12 +85,7 @@ impl Theme {
             success_foreground: rgb(0x0a0a0a),
             danger_foreground: rgb(0x0a0a0a),
             series: [rgb(0xfacc15), rgb(0xc084fc), rgb(0x38bdf8)],
-            avatar_foreground: rgb(0xffffff),
-            build: rgb(0x2563eb),
-            build_foreground: rgb(0xffffff),
-            radius_sm: 4.,
-            radius: 6.,
-            radius_lg: 8.,
+            ..Theme::light()
         }
     }
 }
