@@ -112,13 +112,40 @@ fn pick_alpha_mode(modes: &[wgpu::CompositeAlphaMode]) -> wgpu::CompositeAlphaMo
     modes.first().copied().unwrap_or(wgpu::CompositeAlphaMode::Auto)
 }
 
-/// The device a renderer asks for, with the adapter's limits. On Windows it
-/// favours memory over speed: DX12 otherwise reserves large blocks up front, and
-/// the working set after `Renderer::new` falls from about 300 MB to about 120 MB.
-/// Other systems keep wgpu's default.
+/// The size of the DX12 descriptor heap on Windows. wgpu sizes the heap by
+/// `max_non_sampler_bindings`, one million by default, and the heap is paid for
+/// whether it is used or not. An image takes four descriptors (its three textures
+/// and a view of the buffer that holds its sampler's index), so this holds 16,384
+/// images at the same time.
+const DX12_BINDINGS: u32 = 65_536;
+
+/// The device a renderer asks for, with the adapter's limits. Windows asks for
+/// less memory, see [`device_descriptor_for`]. Other systems keep wgpu's defaults.
 fn device_descriptor(limits: wgpu::Limits) -> wgpu::DeviceDescriptor<'static> {
-    let memory_hints = if cfg!(windows) { wgpu::MemoryHints::MemoryUsage } else { wgpu::MemoryHints::default() };
+    device_descriptor_for(limits, cfg!(windows))
+}
+
+/// The device for `limits`. With `windows`, DX12 gets a descriptor heap of
+/// [`DX12_BINDINGS`] (a lower limit of the adapter stays) and device memory in
+/// blocks of 1 to 4 MiB, where wgpu reserves large blocks up front.
+///
+/// An app with more live images than the heap holds does not lose the device:
+/// the image that does not fit is not drawn, see `Renderer::upload_image`.
+fn device_descriptor_for(mut limits: wgpu::Limits, windows: bool) -> wgpu::DeviceDescriptor<'static> {
+    let mut memory_hints = wgpu::MemoryHints::default();
+    if windows {
+        limits.max_non_sampler_bindings = limits.max_non_sampler_bindings.min(DX12_BINDINGS);
+        memory_hints = wgpu::MemoryHints::Manual { suballocated_device_memory_block_size: (1 << 20)..(4 << 20) };
+    }
     wgpu::DeviceDescriptor { required_limits: limits, memory_hints, ..Default::default() }
+}
+
+/// `descriptor` without the validation of indirect draws. Weft draws no
+/// indirect, and the validation compiles extra shaders when the instance starts.
+/// Every other flag stays.
+pub(crate) fn without_indirect_validation(mut descriptor: wgpu::InstanceDescriptor) -> wgpu::InstanceDescriptor {
+    descriptor.flags.remove(wgpu::InstanceFlags::VALIDATION_INDIRECT_CALL);
+    descriptor
 }
 
 /// The window's size in device pixels: the viewport in logical pixels times the scale.
@@ -136,7 +163,7 @@ impl Renderer {
     pub fn new() -> io::Result<Renderer> {
         let instance = INSTANCE.get_or_init(|| {
             let _setup = SETUP.lock().unwrap_or_else(PoisonError::into_inner);
-            wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle())
+            wgpu::Instance::new(without_indirect_validation(wgpu::InstanceDescriptor::new_without_display_handle()))
         });
         Renderer::on(instance, None)
     }
@@ -399,7 +426,10 @@ impl Renderer {
     }
 
     /// Makes the texture group of an image, uploading its pixels the first
-    /// time it is drawn. An image that has no pixels is not drawn.
+    /// time it is drawn. An image that has no pixels is not drawn. An image
+    /// that the device has no room for (on DX12, no free descriptors in the
+    /// heap) is not drawn either, and is tried again the next frame. The other
+    /// images and the device are not affected.
     fn upload_image(&mut self, ui: &Ui, id: ImageId) {
         if self.images.contains_key(&id) {
             return;
@@ -410,15 +440,19 @@ impl Renderer {
             return;
         }
         let usage = wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST;
+        let scope = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let texture = texture(&self.device, "weft image", (width, height), wgpu::TextureFormat::Rgba8Unorm, usage);
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let group = texture_group(&self.device, &self.texture_layout, &self.sampler, &self.mask, &self.colour, &view);
+        if pollster::block_on(scope.pop()).is_some() {
+            return;
+        }
         self.queue.write_texture(
             wgpu::TexelCopyTextureInfo { texture: &texture, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
             &image.pixels,
             wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(width * 4), rows_per_image: Some(height) },
             wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
         );
-        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-        let group = texture_group(&self.device, &self.texture_layout, &self.sampler, &self.mask, &self.colour, &view);
         self.images.insert(id, GpuImage { group, picture: view });
         #[cfg(test)]
         {
@@ -784,11 +818,66 @@ mod tests {
     }
 
     #[test]
-    fn windows_asks_for_memory_over_speed_and_other_systems_keep_the_default() {
-        let descriptor = device_descriptor(wgpu::Limits::default());
-        assert_eq!(matches!(descriptor.memory_hints, wgpu::MemoryHints::MemoryUsage), cfg!(windows));
-        assert!(matches!(wgpu::MemoryHints::default(), wgpu::MemoryHints::Performance));
+    fn windows_asks_for_a_small_descriptor_heap_and_small_memory_blocks() {
+        let descriptor = device_descriptor_for(wgpu::Limits::default(), true);
+        assert_eq!(descriptor.required_limits.max_non_sampler_bindings, DX12_BINDINGS);
+        match descriptor.memory_hints {
+            wgpu::MemoryHints::Manual { suballocated_device_memory_block_size } => assert_eq!(suballocated_device_memory_block_size, (1 << 20)..(4 << 20)),
+            _ => panic!("Windows takes manual memory hints"),
+        }
+        let mut rest = descriptor.required_limits;
+        rest.max_non_sampler_bindings = wgpu::Limits::default().max_non_sampler_bindings;
+        assert_eq!(rest, wgpu::Limits::default(), "only the bindings differ");
+    }
+
+    #[test]
+    fn the_windows_limit_holds_sixteen_thousand_images_and_never_raises_a_lower_limit() {
+        const DX12_DESCRIPTORS_PER_IMAGE: usize = 4;
+        assert!(16_000 * DX12_DESCRIPTORS_PER_IMAGE <= DX12_BINDINGS as usize);
+        let mut small = wgpu::Limits::default();
+        small.max_non_sampler_bindings = 1_000;
+        assert_eq!(device_descriptor_for(small.clone(), true).required_limits, small);
+    }
+
+    #[test]
+    fn other_systems_keep_the_limits_and_hints_of_wgpu() {
+        let descriptor = device_descriptor_for(wgpu::Limits::default(), false);
         assert_eq!(descriptor.required_limits, wgpu::Limits::default());
+        assert!(matches!(descriptor.memory_hints, wgpu::MemoryHints::Performance));
+        assert!(matches!(wgpu::MemoryHints::default(), wgpu::MemoryHints::Performance));
+        assert_eq!(matches!(device_descriptor(wgpu::Limits::default()).memory_hints, wgpu::MemoryHints::Manual { .. }), cfg!(windows));
+    }
+
+    #[test]
+    fn the_instance_skips_indirect_call_validation_and_keeps_every_other_flag() {
+        let base = wgpu::InstanceDescriptor::new_without_display_handle();
+        assert!(base.flags.contains(wgpu::InstanceFlags::VALIDATION_INDIRECT_CALL), "wgpu still turns it on by default");
+        let before = base.flags;
+        let flags = without_indirect_validation(base).flags;
+        assert_eq!(flags, before - wgpu::InstanceFlags::VALIDATION_INDIRECT_CALL);
+    }
+
+    #[test]
+    fn sixteen_thousand_images_alive_at_once_draw_right_with_no_error() {
+        const SIDE: usize = 128;
+        const COUNT: usize = 16_000;
+        let mut renderer = Renderer::new().unwrap();
+        let colour = |n: usize| [(n % 251) as u8, (n / 251 % 251) as u8, 77, 255];
+        let mut ui = Ui::new(Box::new(FakeText::default()), size(SIDE as f32, SIDE as f32), 1., div());
+        for n in 0..COUNT {
+            let id = ui.add_image(Image::new(1, 1, colour(n).to_vec()).unwrap());
+            let (x, y) = ((n % SIDE) as f32, (n / SIDE) as f32);
+            ui.append(ui.root(), img(id).w(1.).h(1.).absolute().left(x).top(y));
+        }
+        ui.prepare();
+        let bytes = renderer.capture(&ui, SIDE, SIDE).unwrap();
+        assert_eq!(renderer.images.len(), COUNT);
+        for n in [0, 1, 127, 128, 5_000, COUNT - 1] {
+            let [r, g, b, a] = colour(n);
+            assert_eq!(pixel(&bytes, SIDE, n % SIDE, n / SIDE), [b, g, r, a], "image {n}");
+        }
+        assert_eq!(pixel(&bytes, SIDE, 0, COUNT / SIDE + 1), [0, 0, 0, 0], "below the last row");
+        assert!(renderer.take_errors().is_empty());
     }
 
     /// A UI whose root holds one cached layer of `quads` red quads, and the
