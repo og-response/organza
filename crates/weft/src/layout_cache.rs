@@ -161,10 +161,16 @@ impl LayoutCache {
         if self.mode != mode_of(input) {
             return None;
         }
-        let q = Question::new(input);
         match input.run_mode {
-            RunMode::PerformLayout => self.last.as_ref().filter(|f| same_key(&f.question, &q)).map(|f| f.output.clone()),
+            RunMode::PerformLayout => {
+                let last = self.last.as_ref()?;
+                same_key(&last.question, &Question::new(input)).then(|| last.output.clone())
+            }
             RunMode::ComputeSize => {
+                if self.measures.is_empty() {
+                    return None;
+                }
+                let q = Question::new(input);
                 let m = self.measures.iter_mut().find(|m| measure_hit(&m.question, &q))?;
                 m.recent = true;
                 Some(LayoutOutput::from_outer_size(m.size))
@@ -272,9 +278,11 @@ impl LayoutCache {
         self.forgot = false;
     }
 
+    /// Drops the entries but keeps their room: a node that is cleared and asked again
+    /// in the same pass needs no new allocation.
     fn drop_entries(&mut self) {
-        self.measures = Vec::new();
-        self.older = Vec::new();
+        self.measures.clear();
+        self.older.clear();
         self.last = None;
         self.next = 0;
     }

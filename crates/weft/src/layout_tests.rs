@@ -767,3 +767,90 @@ fn a_text_that_wraps_or_is_limited_is_patched_only_when_its_spaces_stay() {
     ui.prepare();
     assert_eq!((ui.stats().layout_runs, ui.stats().patches), (0, 1), "a text that never breaks does not care where its spaces are");
 }
+
+/// Runs `f` on a thread with room for the recursion of a deep tree in a debug build.
+fn on_deep_stack(f: impl FnOnce() -> u32 + Send + 'static) -> u32 {
+    std::thread::Builder::new().stack_size(64 << 20).spawn(f).unwrap().join().unwrap()
+}
+
+/// A chain of `depth` scroll containers. Each holds a box and the next container.
+fn nested_scrolls(depth: usize) -> El {
+    if depth == 0 {
+        return div();
+    }
+    div().overflow_y_scroll().w(200.).h(200.).child(div().h(10.)).child(nested_scrolls(depth - 1))
+}
+
+/// Layouts computed by one frame, not taken from a cache.
+fn computed_by(ui: &mut Ui, change: impl FnOnce(&mut Ui)) -> u32 {
+    ui.prepare();
+    ui.computed = 0;
+    change(ui);
+    ui.layout();
+    ui.computed
+}
+
+/// Layouts computed by one frame in which every container of a chain of `depth` changes width.
+fn computed_by_chain_change(depth: usize) -> u32 {
+    let mut ui = ui(nested_scrolls(depth));
+    let mut containers = Vec::new();
+    let mut n = ui.root();
+    for _ in 0..depth {
+        containers.push(n);
+        n = ui.children(n)[1];
+    }
+    computed_by(&mut ui, |ui| {
+        for &c in &containers {
+            ui.set_style(c, |s| s.size.width = taffy::Dimension::length(210.));
+        }
+    })
+}
+
+/// A chain of `depth` columns that ends in a column of `leaves` boxes.
+fn chain_of_columns(depth: usize, leaves: usize) -> El {
+    if depth == 0 {
+        return div().flex_col().children((0..leaves).map(|_| div().w(20.).h(10.)));
+    }
+    div().flex_col().child(chain_of_columns(depth - 1, leaves))
+}
+
+/// Layouts computed by one frame in which every leaf of a chain of `depth` columns changes width.
+fn computed_by_leaf_change(depth: usize, leaves: usize) -> u32 {
+    let mut ui = ui(chain_of_columns(depth, leaves));
+    let mut column = ui.root();
+    for _ in 0..depth {
+        column = ui.children(column)[0];
+    }
+    let leaf_ids = ui.children(column);
+    computed_by(&mut ui, |ui| {
+        for &leaf in &leaf_ids {
+            ui.set_style(leaf, |s| s.size.width = taffy::Dimension::length(30.));
+        }
+    })
+}
+
+#[test]
+fn a_frame_that_changes_every_container_of_a_deep_chain_computes_each_container_a_bounded_number_of_times() {
+    let (short, deep) = (on_deep_stack(|| computed_by_chain_change(200)), on_deep_stack(|| computed_by_chain_change(400)));
+    assert!(deep <= 2 * (400 + 2), "{deep} layouts computed for 400 levels: a container is computed more than twice");
+    assert!(deep <= 3 * short, "{deep} layouts computed for 400 levels and {short} for 200: the cost grows with the square of the depth");
+}
+
+#[test]
+fn changes_deep_in_the_tree_cost_linearly_in_the_depth() {
+    let (short, deep) = (on_deep_stack(|| computed_by_leaf_change(200, 200)), on_deep_stack(|| computed_by_leaf_change(400, 400)));
+    assert!(deep <= 3 * short, "{deep} layouts computed at depth 400 and {short} at depth 200: the cost grows with the square of the depth");
+}
+
+#[test]
+fn a_frame_that_changes_most_of_the_tree_lays_out_the_same_as_a_layout_from_scratch() {
+    let mut ui = ui(rows(60, false));
+    let column = ui.children(ui.root())[0];
+    let rows_of_page = ui.children(column);
+    ui.prepare();
+    for (i, &row) in rows_of_page.iter().enumerate() {
+        ui.set_style(row, |s| s.size.height = taffy::Dimension::length(if i % 2 == 0 { 30. } else { 25. }));
+        ui.set_text(ui.children(ui.children(row)[1])[0], &format!("a much longer value {i}"));
+    }
+    assert_full(&mut ui, "most rows changed in one frame");
+}

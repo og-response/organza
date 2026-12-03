@@ -546,6 +546,9 @@ pub struct Ui {
     pub(crate) layout_queue: BinaryHeap<(u32, u32)>,
     /// The questions a node held while a pass asks them again.
     pub(crate) layout_asked: Vec<Asked>,
+    /// Layouts computed in the tests, not from the cache. See `layout_tests`.
+    #[cfg(test)]
+    pub(crate) computed: u32,
     pub(crate) frame: u64,
     pub(crate) hovered: u32,
     pub(crate) pressed: u32,
@@ -634,6 +637,8 @@ impl Ui {
             layout_changes: Vec::new(),
             layout_queue: BinaryHeap::new(),
             layout_asked: Vec::new(),
+            #[cfg(test)]
+            computed: 0,
             frame: 0,
             hovered: NONE,
             pressed: NONE,

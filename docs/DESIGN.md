@@ -253,6 +253,12 @@ asks each one its old questions again:
   placed by an ancestor further up. Its place is not in its parent's
   answers, so the pass clears the ancestors and lays out from the top.
 
+When many nodes change at once, the queue is not used. If a pass marks more
+than one node, and one node in eight or more of the tree, the pass clears the
+caches from each marked node up to the page, once per node, and lays out from
+the top, as Weft did before the queue. A frame that changes a whole column or a
+deep chain then costs one walk of the tree, not one walk for each change.
+
 The page and the overlay host are laid out only when a pass reaches them. A
 measurement is kept as its size; one with margins that collapse is not kept, and
 the cache then counts it as lost.

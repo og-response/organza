@@ -104,6 +104,10 @@ impl LayoutPartialTree for Ui {
             return taffy::compute_hidden_layout(self, id);
         }
         compute_cached_layout(self, id, inputs, |ui, id, inputs| {
+            #[cfg(test)]
+            {
+                ui.computed += 1;
+            }
             let i = ix(id);
             if ui.nodes[i].text.is_some() {
                 let Ui { nodes, text, shapes, frame, work: stats, .. } = ui;
@@ -274,7 +278,7 @@ fn reads_parent_height(style: &taffy::Style) -> bool {
 /// The question as the cache keeps it: the parent's height is in it only when the node reads it.
 fn keyed(style: &taffy::Style, input: &LayoutInput) -> LayoutInput {
     let mut keyed = *input;
-    if !reads_parent_height(style) {
+    if keyed.parent_size.height.is_some() && !reads_parent_height(style) {
         keyed.parent_size.height = None;
     }
     keyed
@@ -322,6 +326,11 @@ impl LayoutBlockContainer for Ui {
     }
 }
 
+/// A pass that marks at least one node in this many lays out from the top,
+/// as a pass did before the queue. Queueing most of the nodes costs more than that walk.
+/// A single mark always takes the queue, so one change lays out only what it changed.
+const TOP_DOWN_SHARE: usize = 8;
+
 /// Most layout passes one call of [`Ui::layout`] runs. Opening an anchored
 /// overlay under another anchored overlay takes five: measure both, place the
 /// outer one, find the inner one placed from the outer one's old place,
@@ -349,15 +358,39 @@ impl Ui {
         self.layout_dirty = false;
         self.hover_stale = true;
         self.work.layout_runs += 1;
-        self.queue_changes();
-        let (root_reached, host_reached) = self.run_queue();
-        if root_reached {
+        let marks = self.layout_changes.len();
+        if marks > 1 && marks * TOP_DOWN_SHARE >= self.nodes.len() {
+            self.clear_marked_paths();
             self.lay_out_top(self.root);
-        }
-        if host_reached {
             self.lay_out_top(self.overlay_host);
+        } else {
+            self.queue_changes();
+            let (root_reached, host_reached) = self.run_queue();
+            if root_reached {
+                self.lay_out_top(self.root);
+            }
+            if host_reached {
+                self.lay_out_top(self.overlay_host);
+            }
         }
         self.clamp_scrolls();
+    }
+
+    /// Clears the caches from each marked node up to the page, for a pass from the top.
+    /// The walk stops where it meets a node already cleared, so each node is cleared once.
+    fn clear_marked_paths(&mut self) {
+        for i in 0..self.layout_changes.len() {
+            let mut a = self.layout_changes[i];
+            while a != NONE && !self.nodes[a as usize].layout_queued {
+                self.nodes[a as usize].layout_queued = true;
+                self.nodes[a as usize].cache.clear();
+                a = self.nodes[a as usize].parent;
+            }
+        }
+        self.layout_changes.clear();
+        for node in &mut self.nodes {
+            node.layout_queued = false;
+        }
     }
 
     /// Queues every node marked since the last pass. A node is queued once.
