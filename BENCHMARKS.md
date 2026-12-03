@@ -127,6 +127,94 @@ those scenes is mostly the part that is left out; use the table with windows.
   includes a Metal device and the atlases, GPUI's includes neither.
 - The patches to the other two frameworks are not in this repository.
 
+## Memory while a tree is built
+
+Measured on 3 December 2026 with Weft 4cb2742 (main) and this change, in a copy
+that runs the page with no window, with CoreText, at scale 2, 1280 × 820.
+30 warm-up frames, 240 measured. The plain page is 8000 rows of 5 nodes (a row
+and four cells with text) in a scroll box: 40 001 nodes.
+
+| | main | now | |
+| --- | --- | --- | --- |
+| `El` | 1560 bytes | 648 bytes | |
+| `Node` | 952 bytes | 952 bytes | |
+| Plain page, footprint of the process when it is mounted | 127.2 MiB | 66.4 MiB | −48 % |
+| Plain page, peak footprint of the process | 165.3 MiB | 88.6 MiB | −46 % |
+| Plain page, live heap after the first frame | 97.4 MiB | 71.1 MiB | −27 % |
+| WorkspaceQuotes, heap peak | 12.11 MiB | 10.39 MiB | −14.2 % |
+| WorkspaceScroll, heap peak | 11.96 MiB | 10.26 MiB | −14.2 % |
+| WorkspaceHover, heap peak | 12.14 MiB | 10.43 MiB | −14.1 % |
+
+An independent run of the same page with `FakeText`, no window and no GPU,
+counting the drawn plan only, reads the footprint of the process at the mount as
+62.6 MB, from 117.1 MB (−46.5 %), and after the first frame as 111.3 MB, from
+175.9 MB (−36.7 %). So the drop is 37 % to 47 %, by when it is read.
+
+The workspace page with `FakeText` in an 800 × 600 window, after the mount and two
+frames: the heap the allocator holds is 2.52 MB, from 2.94 MB (−14.3 %). While the
+page is built the heap it asks for peaks at 3.37 MB, from 2.94 MB (+14.8 %): the
+arena is reserved when the whole `El` tree is still alive.
+
+Footprint is the process's lifetime peak `phys_footprint` (`proc_pid_rusage`,
+version 4), so it includes the Metal device and the atlases. Heap is the peak of
+live bytes in a counting global allocator, by the size malloc really gives, and
+it counts room that is reserved and never written to.
+
+Instructions retired of one operation, the lowest of 15 rounds in 4 to 6 processes
+(a plain page of 8000 rows, fake text backend), now ÷ main:
+
+| Operation | Instructions |
+| --- | --- |
+| Build the `El` | 0.622 |
+| Mount | 0.650 |
+| First layout | 0.966 |
+| First encode | 0.968 |
+| Resize: layout / encode | 0.987 / 0.904 |
+| Full re-encode | 1.000 |
+| 1000 × `set_text` / `set_paint` / `set_style`, frame | 0.995 / 1.000 / 0.989 |
+| Drop of the `Ui` | 0.916 |
+
+Build and mount of the showcase scenes: WorkspaceQuotes 0.974, Spinner 0.952.
+A warm frame, median, in the nine scenarios: 0.9915 to 1.0007; the plain page
+reads 1.0008. No warm frame allocates more than before: the count a frame
+allocates is the same or lower, and the plain page and idle frames allocate
+nothing, as before.
+
+**The first update after a mount.** On a page of 1000 rows, 40 `set_text` and a
+`prepare` right after the warm-up read 9.32 M instructions on main and 10.47 M
+now (+12 %), with 3 page faults on main and 163 now. The second and the third
+update read the same as on main (0.99 and 0.99). With the `El` change alone the
+first update reads +8.8 %, with the reserve +12.3 %, and the shape cache adds
+nothing to either. The instruction counter of the process counts the kernel's work
+for a page fault, about 7 000 instructions each. Main faults the memory in during
+the mount and then reuses it, because the freed `El` tree leaves it resident; now
+the memory is first touched by the update. The whole run takes fewer faults (2208
+page reclaims against 2536 for the same run).
+
+### Heap only, against GPUI
+
+A footprint with a window is the window's floor in all three frameworks (see
+above). To compare what each one holds itself, this counts the bytes that Rust
+code allocates, with a counting global allocator in each framework's headless
+copy, and takes the peak over the run. Peak heap, MiB:
+
+| Scenario | Weft before | Weft now | GPUI Fast | GPUI |
+| --- | --- | --- | --- | --- |
+| Spinner | 5.3 | 4.9 | 11.5 | 14.3 |
+| ScrollSidebar | 5.3 | 4.7 | 12.9 | 14.0 |
+| ScrollPage | 5.3 | 4.7 | 16.2 | 13.8 |
+| ScrollTable | 5.8 | 4.9 | 28.5 | 14.4 |
+| RefreshTable | 5.8 | 4.9 | 13.1 | 14.3 |
+| ScrollList | 5.1 | 4.7 | 19.8 | 15.2 |
+| WorkspaceQuotes | 12.1 | 10.4 | 64.5 | 26.7 |
+| WorkspaceScroll | 12.0 | 10.3 | 90.8 | 27.5 |
+| WorkspaceHover | 12.1 | 10.4 | 64.8 | 26.7 |
+
+What it leaves out, for all three: CoreText, CoreFoundation, Metal and
+Objective-C allocations (they do not go through Rust's allocator), and all GPU
+memory. It is not the footprint, and the table above is not comparable with it.
+The patches to the other two frameworks are not in this repository.
+
 ## An earlier build at 240 Hz
 
 The same benchmark with Weft c7bd173, from before the widgets and tag

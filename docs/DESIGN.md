@@ -280,6 +280,43 @@ wraps or has a line limit also needs its glyphs and spaces in the same places
 (`breaks_alike`). Otherwise it breaks or is cut differently at some width, and the
 answers the node and its parent kept for that width would be wrong.
 
+## Memory while a tree is built
+
+An `El` is 648 bytes, from 1560. The parts few nodes use (hover, active and
+focus paint, text style, transition, animation, access, input, and all the
+handlers with the cursor and the drops) sit behind one `Option<Box<..>>` each,
+and the handlers behind one box together. A box that is not used is one
+pointer. `Node` is unchanged at 952 bytes. The setters make a box when it is
+first used, so the later of two calls on one part still wins, as before.
+The access of a node stays unset when it is set to its defaults.
+
+A page builds its whole `El` tree before it mounts it, so the `El` is the peak
+of memory while a page is built: 40 000 nodes were 62 MB of `El`. A smaller `El`
+lowers that peak, and the process keeps the peak as its footprint.
+
+`Ui::insert` makes room in the node arena for every node of the element once,
+before it mounts them (`El::count` counts them, with the field of a text
+input). Slots freed by `remove` are taken off the count first. The arena grows
+to what the tree needs, by a quarter of its size at least, so a single small
+child inserted again and again still copies it only a few times in all. It
+never grows past the next power of two of its length, which is where pushing
+the nodes one at a time would end, so it never holds more room than before.
+The room is asked for while the whole `El` is still alive, so the heap a build
+requests at its peak is higher than before (+15 % for the workspace page),
+although most of that room is never written to.
+
+The shape cache keeps a bucket with one entry in the map slot itself. A bucket
+becomes a `Vec` only when a second text has the same hash.
+
+The first update after a mount reads more instructions than before, because
+the memory it needs is new to the process: the freed `El` tree no longer leaves
+a large resident heap behind to reuse, and each page the update touches for the
+first time is a page fault, which the instruction counter of the process
+includes. The faults moved, they did not grow: the run as a whole takes fewer.
+The second update costs the same as before.
+
+The numbers are in [BENCHMARKS.md](../BENCHMARKS.md#memory-while-a-tree-is-built).
+
 ## How claims are checked
 
 `weft-perf --auto` runs the `gpui_perf --auto` scenarios with the same
