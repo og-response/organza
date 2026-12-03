@@ -307,12 +307,16 @@ fn sheet() -> weft::El {
 A node that has a `transition` and `enter_from` starts from the paint that
 `enter_from` makes, and moves to its own paint with the transition. The clock
 starts at the first frame that draws the node, so a node built long before it
-shows still enters. The enter does not change the image.
+shows still enters. A node is drawn when neither it nor an ancestor is hidden,
+and no ancestor shows opacity 0 or a scale of 0. Its own opacity and scale do
+not count. A node scrolled out of view is drawn, so it enters while off screen.
+A change of paint before that first frame keeps the enter waiting. The enter
+does not change the image.
 
 ```rust
 use std::time::Duration;
 
-use weft::{Curve, Timing, div, point, rgb, text};
+use weft::{Timing, div, point, rgb, text};
 
 fn toast(message: &str) -> weft::El {
     div()

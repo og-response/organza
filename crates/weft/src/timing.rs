@@ -43,6 +43,7 @@ impl Curve {
 }
 
 /// The value at `t` of the bezier curve whose time, at parameter `s`, is `t`.
+/// It is found in f64: where the time curve is flat, f32 rounding moves the parameter far.
 fn bezier(x1: f32, y1: f32, x2: f32, y2: f32, t: f32) -> f32 {
     if t <= 0. {
         return 0.;
@@ -50,19 +51,19 @@ fn bezier(x1: f32, y1: f32, x2: f32, y2: f32, t: f32) -> f32 {
     if t >= 1. {
         return 1.;
     }
-    let (x1, x2) = (x1.clamp(0., 1.), x2.clamp(0., 1.));
-    let at = |a: f32, b: f32, s: f32| 3. * (1. - s) * (1. - s) * s * a + 3. * (1. - s) * s * s * b + s * s * s;
+    let (x1, x2) = (f64::from(x1.clamp(0., 1.)), f64::from(x2.clamp(0., 1.)));
+    let at = |a: f64, b: f64, s: f64| 3. * (1. - s) * (1. - s) * s * a + 3. * (1. - s) * s * s * b + s * s * s;
     // Time rises with the parameter, so bisection finds the parameter of `t`.
-    let (mut lo, mut hi) = (0f32, 1f32);
+    let (mut lo, mut hi) = (0f64, 1f64);
     for _ in 0..60 {
         let mid = (lo + hi) / 2.;
-        if at(x1, x2, mid) < t {
+        if at(x1, x2, mid) < f64::from(t) {
             lo = mid;
         } else {
             hi = mid;
         }
     }
-    at(y1, y2, (lo + hi) / 2.)
+    at(f64::from(y1), f64::from(y2), (lo + hi) / 2.) as f32
 }
 
 /// How a change of paint runs: an ease over a duration, or a spring.
@@ -95,20 +96,25 @@ impl Timing {
         Timing::Spring { response, bounce }
     }
 
-    /// How long the change takes, in seconds. A spring takes as long as it
-    /// needs to settle. Zero means the change ends at once.
-    pub(crate) fn length(self) -> f32 {
+    /// How long the change takes. A spring takes as long as it needs to
+    /// settle. Zero means the change ends at once.
+    pub(crate) fn span(self) -> Duration {
         match self {
-            Timing::Ease { duration, .. } => duration.as_secs_f32(),
-            Timing::Spring { response, .. } if response.is_zero() => 0.,
-            Timing::Spring { response, bounce } => Spring::of(response, bounce).settle(),
+            Timing::Ease { duration, .. } => duration,
+            Timing::Spring { response, .. } if response.is_zero() => Duration::ZERO,
+            Timing::Spring { response, bounce } => Duration::try_from_secs_f32(Spring::of(response, bounce).settle()).unwrap_or(Duration::MAX),
         }
+    }
+
+    /// [`Self::span`] in seconds.
+    pub(crate) fn length(self) -> f32 {
+        self.span().as_secs_f32()
     }
 
     /// How far along the change is `secs` seconds after its start: 0 at the
     /// start and 1 at the end. A spring may pass 1 before it settles.
     pub(crate) fn position(self, secs: f32) -> f32 {
-        if self.length() <= 0. {
+        if self.span().is_zero() {
             return 1.;
         }
         match self {
@@ -406,8 +412,8 @@ impl Ui {
             return None;
         }
         let entry = &mut self.timed[i];
-        let length = entry.timing.length();
-        if length <= 0. {
+        let span = entry.timing.span();
+        if span.is_zero() {
             return Some((1., true));
         }
         if reduced {
@@ -426,10 +432,10 @@ impl Ui {
         }
         let elapsed = now.saturating_duration_since(*entry.start.get_or_insert(now));
         if entry.looping {
-            // The phase is taken in f64 from the Duration: f32 seconds lose steps after a long run.
-            let phase = (elapsed.as_secs_f64() % f64::from(length)) as f32;
-            Some((entry.timing.position(phase), false))
-        } else if elapsed.as_secs_f32() >= length {
+            // The round is taken from whole nanoseconds: f32 seconds lose steps after a long run.
+            let phase = (elapsed.as_nanos() % span.as_nanos()) as f64 / 1e9;
+            Some((entry.timing.position(phase as f32), false))
+        } else if elapsed >= span {
             Some((1., true))
         } else {
             Some((entry.timing.position(elapsed.as_secs_f32()), false))

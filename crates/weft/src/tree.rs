@@ -176,8 +176,10 @@ impl Default for Paint {
     }
 }
 
+/// `a` at 0 and `b` at 1. Equal ends give that value at every `t`: a change
+/// that leaves a value alone must not move it by rounding.
 fn mix(a: f32, b: f32, t: f32) -> f32 {
-    a * (1. - t) + b * t
+    if a == b { a } else { a * (1. - t) + b * t }
 }
 
 impl Paint {
@@ -517,6 +519,8 @@ pub struct Ui {
     /// Scroll containers whose offset a layout clamped, not yet settled by a frame.
     pub(crate) scroll_moved: Vec<NodeId>,
     pub(crate) wants_frame: bool,
+    /// Set by [`Ui::request_frame`]. A frame clears it at its start, so a request made during the frame is kept.
+    pub(crate) requested: bool,
     pub(crate) wake: Option<std::time::Instant>,
     pub(crate) wants_tick: bool,
     pub(crate) work: FrameStats,
@@ -592,6 +596,7 @@ impl Ui {
             hover_stale: false,
             scroll_moved: Vec::new(),
             wants_frame: true,
+            requested: false,
             wake: None,
             wants_tick: false,
             work: FrameStats::default(),
@@ -694,12 +699,15 @@ impl Ui {
         self.layers.len() - self.free_layers.len()
     }
 
-    /// Asks for one more frame, as an animation does each frame.
+    /// Asks for one more frame, as an animation does each frame. A request
+    /// made while [`Ui::prepare`] runs, in a handler or a timed call, asks for the frame after it.
     pub fn request_frame(&mut self) {
         self.wants_frame = true;
+        self.requested = true;
     }
 
-    /// Whether a frame is wanted: something changed, a transition runs, or a frame was requested.
+    /// Whether a frame is wanted: something changed, a transition runs, or a
+    /// frame was requested. What `prepare` changes and draws itself asks for none.
     pub fn wants_frame(&self) -> bool {
         self.wants_frame
     }
@@ -1295,7 +1303,9 @@ impl Ui {
             self.animating.retain(|&x| x != n);
             return;
         }
-        node.anim = Some(Box::new(Anim { from: from.paint, start: Some(now), timing, velocity }));
+        // A change before the node is first drawn keeps its enter waiting.
+        let start = node.anim.as_deref().is_none_or(|a| a.start.is_some()).then_some(now);
+        node.anim = Some(Box::new(Anim { from: from.paint, start, timing, velocity }));
         if !self.animating.contains(&n) {
             self.animating.push(n);
         }

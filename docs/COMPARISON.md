@@ -67,7 +67,7 @@ GPUI has more features than Weft. Weft is a smaller framework for one platform.
 | Opacity | yes | yes | W: `weft/src/el.rs:669`, `weft/src/tree.rs:1140`. G: `gpui/src/styled.rs:746` |
 | Transforms of an element | partly: scale and translate. No rotation found | not found for elements. Only for SVG and paths | W: `weft/src/el.rs:714`, `:721`. G: `gpui/src/scene.rs:960`, `:988`, `gpui/src/elements/svg.rs:69` |
 | Eased transitions between states | yes: hover, pressed, focus | not found in the sources | W: `weft/src/el.rs:695`, `:726`, `:743`, `:879` |
-| Timed and spring animations | yes: curves, springs, enter transitions, timed loops | yes | W: `weft/src/timing.rs:339`. G: `gpui/src/elements/animation.rs:15`, `:96`, `gpui/src/spring.rs:13`, `:472` |
+| Timed and spring animations | yes: curves, springs, enter transitions, timed loops | yes | W: `weft/src/timing.rs:343`. G: `gpui/src/elements/animation.rs:15`, `:96`, `gpui/src/spring.rs:13`, `:472` |
 | Custom drawing | yes: lines, polygons, arcs | yes: canvas element, paths | W: `weft/src/canvas.rs:18`, `weft/src/el.rs:267`. G: `gpui/src/elements/canvas.rs`, `gpui/src/window.rs:5315` |
 | Gradient text, text shadow | no (README says so) | not found in the sources | W: `README.md:83` |
 

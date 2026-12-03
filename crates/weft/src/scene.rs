@@ -136,7 +136,7 @@ impl Ui {
     /// calls. Call once per frame before drawing.
     pub fn prepare(&mut self) -> &[DrawItem] {
         self.frame += 1;
-        self.wants_frame = false;
+        self.requested = false;
         self.run_timed();
         self.layout();
         self.reveal_resized_focus();
@@ -155,6 +155,7 @@ impl Ui {
         self.encode_pending();
         self.build_plan();
         self.shapes.collect(self.frame, 120);
+        self.wants_frame = self.requested || self.transition_running() || self.timed_running();
         self.last_stats = std::mem::take(&mut self.work);
         &self.plan
     }
@@ -202,16 +203,24 @@ impl Ui {
 
     /// Moves the running transitions to the current time. Each one queues a
     /// patch, or an encode when its opacity moves over children in its layer.
-    /// One that has ended drops its start paint. `wants_frame` stays set
-    /// while any runs.
+    /// One that has ended drops its start paint. An enter waits, and wants no
+    /// frame, until its node is drawn: then its clock starts.
     fn step_transitions(&mut self) {
         let running = std::mem::take(&mut self.animating);
         for n in running {
             let node = &self.nodes[n as usize];
             let Some(anim) = node.anim.as_deref().filter(|_| node.live) else { continue };
             let done = self.reduced || anim.finished(self.now);
-            // An enter whose node is not drawn yet waits for its first draw, and moves nothing.
-            let waiting = anim.start.is_none() && !done;
+            if anim.start.is_none() && !done {
+                if !self.is_drawn(n) {
+                    self.animating.push(n);
+                    continue;
+                }
+                let now = self.now;
+                self.nodes[n as usize].anim.as_deref_mut().unwrap().start = Some(now);
+            }
+            let node = &self.nodes[n as usize];
+            let anim = node.anim.as_deref().unwrap();
             // A spring that still carries opacity speed moves it, even where it starts and ends alike.
             let opacity_changed = anim.from.opacity != node.paint().opacity || anim.velocity.opacity != 0.;
             if done {
@@ -219,21 +228,35 @@ impl Ui {
             } else {
                 self.animating.push(n);
             }
-            if !waiting {
-                self.queue_paint_change(n, opacity_changed);
-            }
+            self.queue_paint_change(n, opacity_changed);
         }
-        let moving = self.animating.iter().any(|&n| self.nodes[n as usize].anim.as_deref().is_some_and(|a| a.start.is_some()));
-        self.wants_frame = moving || self.timed_running();
     }
 
-    /// Starts the clock of a node's transition the first time the node is drawn.
-    fn start_drawn_clock(&mut self, n: u32) {
-        let now = self.now;
-        if let Some(anim) = self.nodes[n as usize].anim.as_deref_mut().filter(|a| a.start.is_none()) {
-            anim.start = Some(now);
-            self.wants_frame = true;
+    /// Whether a transition moves a node now. An enter that waits to be drawn does not.
+    fn transition_running(&self) -> bool {
+        self.animating.iter().any(|&n| self.nodes[n as usize].anim.as_deref().is_some_and(|a| a.start.is_some()))
+    }
+
+    /// Whether the node is drawn: neither it nor an ancestor is `display: none`,
+    /// and no ancestor shows opacity 0 or a scale that hides it. The node's own
+    /// opacity and scale do not count, as an enter often starts from them. A
+    /// node scrolled out of view is drawn.
+    fn is_drawn(&self, n: u32) -> bool {
+        let mut at = n;
+        while at != NONE {
+            let node = &self.nodes[at as usize];
+            if node.style.display == taffy::Display::None {
+                return false;
+            }
+            if at != n {
+                let shown = self.shown_paint(at);
+                if shown.opacity == 0. || !shown.transform.is_drawable() {
+                    return false;
+                }
+            }
+            at = node.parent;
         }
+        true
     }
 
     /// The draw calls of the last [`Ui::prepare`], in drawing order.
@@ -432,7 +455,6 @@ impl Ui {
             self.copy_subtree(n, enc);
             return;
         }
-        self.start_drawn_clock(n);
         let shown = self.shown_paint(n).opacity;
         self.dissolve_at_rest(n, opacity, shown);
         let group = self.nodes[n as usize].fades;

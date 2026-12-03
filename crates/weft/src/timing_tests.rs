@@ -60,6 +60,12 @@ fn a_bezier_on_the_diagonal_is_the_identity_and_its_ends_are_exact() {
 }
 
 #[test]
+fn a_bezier_is_right_where_its_time_curve_is_flat() {
+    let steep = Curve::Bezier(1., 0., 0., 1.);
+    assert!((steep.at(0.5) - 0.5).abs() < 1e-3, "was {}", steep.at(0.5));
+}
+
+#[test]
 fn a_bezier_y_may_leave_the_range_but_x_is_kept_inside_it() {
     let overshoot = Curve::Bezier(0.5, 1.5, 0.5, 1.5);
     assert!(overshoot.at(0.5) > 1.2, "the middle is about 1.25");
@@ -753,4 +759,203 @@ fn a_critical_spring_has_settled_after_13_radians_of_its_frequency() {
     assert!((spring.length() - u / TAU).abs() < 1e-3, "settles at {} s", spring.length());
     let at_end = 100. * (1. - (1. + u) * (-u).exp());
     assert!((100. - at_end).abs() < 0.01, "a move of 100 px is within 0.01 px: {at_end}");
+}
+
+fn entering() -> El {
+    div().h(20.).bg(rgb(0x0000ff)).transition(Timing::ease(ms(200), Curve::Linear)).enter_from(|p| {
+        p.opacity = 0.2;
+        p.transform.translate = point(80., 0.);
+    })
+}
+
+/// Checks that the node waits while it is not drawn, and that its clock starts
+/// at the first frame after `reveal` draws it.
+fn assert_enter_waits_to_be_drawn(mut ui: Ui, node: NodeId, reveal: impl FnOnce(&mut Ui)) {
+    let t0 = ui.now;
+    ui.prepare();
+    frame(&mut ui, t0 + Duration::from_secs(2));
+    assert!(!ui.wants_frame(), "a node that is not drawn wants no frame");
+    reveal(&mut ui);
+    frame(&mut ui, t0 + Duration::from_secs(3));
+    let start = shown(&ui, node);
+    assert_eq!((start.opacity, start.transform.translate.x), (0.2, 80.), "the first frame that draws it shows the start");
+    assert!(ui.wants_frame());
+    frame(&mut ui, t0 + Duration::from_secs(3) + ms(100));
+    let half = shown(&ui, node);
+    assert!((half.opacity - 0.6).abs() < 1e-3 && (half.transform.translate.x - 40.).abs() < 1e-3, "half way at half the time");
+}
+
+fn show(ui: &mut Ui, parent: NodeId) {
+    ui.set_style(parent, |s| s.display = taffy::Display::Block);
+}
+
+#[test]
+fn an_enter_under_a_hidden_node_waits_for_the_node_to_show() {
+    let (parent, node) = (Slot::default(), Slot::default());
+    let ui = Ui::new(Box::new(FakeText::default()), size(800., 600.), 1., div().size_full().child(div().hidden().slot(&parent).child(div().overflow_y_scroll().child(entering().slot(&node)))));
+    assert_enter_waits_to_be_drawn(ui, node.get().unwrap(), |ui| show(ui, parent.get().unwrap()));
+}
+
+#[test]
+fn an_enter_in_a_layer_or_under_a_transform_under_a_hidden_node_waits_for_the_node_to_show() {
+    let (parent, node) = (Slot::default(), Slot::default());
+    let ui = Ui::new(Box::new(FakeText::default()), size(800., 600.), 1., div().size_full().child(div().hidden().slot(&parent).child(div().layer().translate(4., 4.).child(entering().slot(&node)))));
+    assert_enter_waits_to_be_drawn(ui, node.get().unwrap(), |ui| show(ui, parent.get().unwrap()));
+}
+
+#[test]
+fn an_enter_that_is_hidden_itself_waits_for_itself_to_show() {
+    let node = Slot::default();
+    let ui = Ui::new(Box::new(FakeText::default()), size(800., 600.), 1., div().size_full().child(entering().hidden().slot(&node)));
+    assert_enter_waits_to_be_drawn(ui, node.get().unwrap(), |ui| show(ui, node.get().unwrap()));
+}
+
+#[test]
+fn an_enter_in_a_hidden_overlay_waits_for_the_overlay_to_show() {
+    let mut ui = Ui::new(Box::new(FakeText::default()), size(800., 600.), 1., div().size_full());
+    let node = Slot::default();
+    let overlay = ui.open_overlay(div().hidden().child(div().overflow_y_scroll().child(entering().slot(&node))), Overlay::default());
+    assert_enter_waits_to_be_drawn(ui, node.get().unwrap(), |ui| show(ui, overlay));
+}
+
+#[test]
+fn an_enter_under_a_parent_with_no_opacity_waits_for_it_to_show() {
+    let (parent, node) = (Slot::default(), Slot::default());
+    let ui = Ui::new(Box::new(FakeText::default()), size(800., 600.), 1., div().size_full().child(div().opacity(0.).slot(&parent).child(div().overflow_y_scroll().child(entering().slot(&node)))));
+    assert_enter_waits_to_be_drawn(ui, node.get().unwrap(), |ui| ui.set_opacity(parent.get().unwrap(), 1.));
+}
+
+#[test]
+fn an_enter_under_a_parent_with_no_scale_waits_for_it_to_show() {
+    let (parent, node) = (Slot::default(), Slot::default());
+    let ui = Ui::new(Box::new(FakeText::default()), size(800., 600.), 1., div().size_full().child(div().scale(0.).slot(&parent).child(div().overflow_y_scroll().child(entering().slot(&node)))));
+    assert_enter_waits_to_be_drawn(ui, node.get().unwrap(), |ui| ui.set_paint(parent.get().unwrap(), |p| p.transform.scale = 1.));
+}
+
+#[test]
+fn an_enter_with_its_own_opacity_at_zero_still_starts_when_drawn() {
+    let node = Slot::default();
+    let mut ui = Ui::new(Box::new(FakeText::default()), size(800., 600.), 1., div().size_full().child(entering().enter_from(|p| p.opacity = 0.).slot(&node)));
+    let t0 = ui.now;
+    frame(&mut ui, t0);
+    frame(&mut ui, t0 + ms(100));
+    assert!((shown(&ui, node.get().unwrap()).opacity - 0.5).abs() < 1e-3);
+}
+
+#[test]
+fn a_change_before_the_first_frame_keeps_the_enter_waiting() {
+    let mut ui = page(div().size_full());
+    let t0 = ui.now;
+    let root = ui.root();
+    let node = ui.append(root, div().h(20.).bg(rgb(0xff0000)).transition(Timing::ease(ms(160), Curve::Linear)).enter_from(|p| p.transform.translate = point(100., 0.))).unwrap();
+    ui.set_bg(node, rgb(0x00ff00));
+    frame(&mut ui, t0 + ms(50));
+    assert_eq!(shown(&ui, node).transform.translate.x, 100., "the first frame shows the start");
+    frame(&mut ui, t0 + ms(130));
+    assert!((shown(&ui, node).transform.translate.x - 50.).abs() < 1e-3, "the clock began at the first frame");
+    assert_eq!(ui.paint(node).unwrap().bg, rgb(0x00ff00));
+}
+
+#[test]
+fn a_focus_before_the_first_frame_keeps_the_enter_waiting() {
+    let mut ui = page(div().size_full());
+    let t0 = ui.now;
+    let root = ui.root();
+    let node = ui.append(root, div().h(20.).focusable().focus_bg(rgb(0x00ff00)).transition(Timing::ease(ms(160), Curve::Linear)).enter_from(|p| p.transform.translate = point(100., 0.))).unwrap();
+    ui.focus_visible(node);
+    frame(&mut ui, t0 + ms(50));
+    assert_eq!(shown(&ui, node).transform.translate.x, 100.);
+    frame(&mut ui, t0 + ms(130));
+    assert!((shown(&ui, node).transform.translate.x - 50.).abs() < 1e-3);
+}
+
+#[test]
+fn a_loop_of_a_length_that_f32_cannot_hold_keeps_its_phase_for_a_year() {
+    for secs in [86_400u64, 31_536_000] {
+        let a = Slot::default();
+        let mut ui = page(div().size_full().child(div().h(20.).slot(&a)));
+        let t0 = ui.now;
+        let last = Rc::new(RefCell::new(f32::NAN));
+        let log = last.clone();
+        ui.animate_loop(a.get().unwrap(), Timing::ease(ms(1800), Curve::Linear), move |_, _, t| *log.borrow_mut() = t);
+        frame(&mut ui, t0);
+        frame(&mut ui, t0 + Duration::from_secs(secs) + ms(900));
+        assert!((*last.borrow() - 0.5).abs() < 1e-4, "after {secs} s the round was at {}", *last.borrow());
+    }
+}
+
+/// A node that runs `change` over 100 ms: no frame is wanted after the frame that ends it,
+/// also when the end draws other instances than the steps before it.
+fn assert_no_frame_after_the_last_step(node: El, change: impl FnOnce(&mut Paint)) {
+    let a = Slot::default();
+    let mut ui = page(div().size_full().child(node.h(20.).transition(Timing::ease(ms(100), Curve::Linear)).slot(&a)));
+    let id = a.get().unwrap();
+    let t0 = ui.now;
+    ui.set_paint(id, change);
+    frame(&mut ui, t0);
+    frame(&mut ui, t0 + ms(50));
+    assert!(ui.wants_frame(), "it is still running");
+    frame(&mut ui, t0 + ms(100));
+    assert!(!ui.wants_frame(), "the last step asks for no frame");
+    let drawn = ui.layer_instances(0).0.to_vec();
+    ui.invalidate_all_layout();
+    ui.mark_all_for_encode();
+    ui.prepare();
+    assert_eq!(drawn, ui.layer_instances(0).0.to_vec());
+}
+
+#[test]
+fn the_last_step_that_drops_a_shadow_asks_for_no_frame() {
+    assert_no_frame_after_the_last_step(div().bg(rgb(0xff0000)).shadow(Color::BLACK, point(2., 2.), 4., 0.), |p| p.shadow = None);
+}
+
+#[test]
+fn the_last_step_that_drops_a_gradient_asks_for_no_frame() {
+    assert_no_frame_after_the_last_step(div().bg_gradient(90., rgb(0xff0000), rgb(0x0000ff)), |p| p.gradient = None);
+}
+
+#[test]
+fn the_last_step_that_reaches_no_opacity_asks_for_no_frame() {
+    assert_no_frame_after_the_last_step(div().bg(rgb(0xff0000)), |p| p.opacity = 0.);
+}
+
+#[test]
+fn the_last_step_that_leaves_no_opacity_asks_for_no_frame() {
+    assert_no_frame_after_the_last_step(div().bg(rgb(0xff0000)).opacity(0.), |p| p.opacity = 1.);
+}
+
+#[test]
+fn a_frame_requested_in_a_timed_call_is_not_lost() {
+    let a = Slot::default();
+    let mut ui = page(div().size_full().child(div().h(20.).slot(&a)));
+    let t0 = ui.now;
+    ui.animate(a.get().unwrap(), Timing::ease(ms(50), Curve::Linear), |ui, _, t| {
+        if t == 1. {
+            ui.request_frame();
+        }
+    });
+    frame(&mut ui, t0);
+    frame(&mut ui, t0 + ms(60));
+    assert!(ui.wants_frame(), "the call asked for one more frame");
+    frame(&mut ui, t0 + ms(70));
+    assert!(!ui.wants_frame());
+}
+
+#[test]
+fn a_frame_requested_in_a_handler_during_prepare_is_not_lost() {
+    let a = Slot::default();
+    let mut ui = page(div().size_full().child(div().h(50.).overflow_y_scroll().on_scroll_metrics(|ui, _, _| ui.request_frame()).child(div().h(200.).slot(&a))));
+    let t0 = ui.now;
+    ui.set_style(a.get().unwrap(), |s| s.size.height = taffy::Dimension::length(300.));
+    frame(&mut ui, t0 + ms(10));
+    assert!(ui.wants_frame(), "the metrics handler asked for one more frame");
+}
+
+#[test]
+fn a_paint_between_equal_opacities_keeps_them_exactly() {
+    let paint = Paint::default();
+    for k in 0..=3000 {
+        let t = k as f32 / 1000. - 1.;
+        assert_eq!(paint.lerp(&paint, t).opacity, 1., "at {t}");
+    }
 }
