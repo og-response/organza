@@ -70,6 +70,9 @@ impl LayoutPartialTree for Ui {
 
     fn set_unrounded_layout(&mut self, id: TaffyId, layout: &taffy::Layout) {
         self.work.nodes_laid_out += 1;
+        // Taffy takes a percent of a negative content box as a negative size, as in a flex item whose padding is larger than
+        // its row. A box is never negative, so the size is clamped here.
+        let layout = &taffy::Layout { size: taffy::Size { width: layout.size.width.max(0.), height: layout.size.height.max(0.) }, ..*layout };
         let node = &mut self.nodes[ix(id)];
         let moved = node.layout.location != layout.location
             || node.layout.size != layout.size

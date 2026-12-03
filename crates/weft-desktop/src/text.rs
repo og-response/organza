@@ -370,6 +370,10 @@ impl TextBackend for Text {
     }
 
     fn mask(&mut self, width: usize, height: usize, coverage: &[u8]) -> Option<[u16; 4]> {
+        // The coverage must be exactly width x height bytes, and the product must not overflow: the atlas write takes the length from it.
+        if width == 0 || height == 0 || width.checked_mul(height) != Some(coverage.len()) {
+            return None;
+        }
         let mut atlas = self.mask.borrow_mut();
         match atlas.allocate(width, height) {
             Room::At(x, y) => {
@@ -403,6 +407,16 @@ impl TextBackend for Text {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_mask_whose_bytes_do_not_match_its_size_is_refused_and_writes_nothing() {
+        let renderer = Renderer::new().unwrap();
+        let mut text = Text::new(&renderer);
+        assert_eq!(text.mask(2, 2, &[1, 2, 3]), None);
+        assert_eq!(text.mask(0, 4, &[]), None);
+        assert_eq!(text.mask(usize::MAX, 2, &[]), None, "the product overflows");
+        assert_eq!(text.mask(2, 2, &[1; 4]), Some([0, 0, 2, 2]), "nothing was allocated by the refused calls");
+    }
 
     #[test]
     fn the_emoji_font_comes_before_every_other_fallback_and_once() {

@@ -219,6 +219,7 @@ impl Refine {
         p.gradient = self.gradient.or(p.gradient);
         p.transform.scale = self.scale.unwrap_or(p.transform.scale);
         p.transform.translate = self.translate.unwrap_or(p.transform.translate);
+        p.make_finite();
         p
     }
 }
@@ -970,7 +971,9 @@ impl El {
     }
     /// Sets the distance between lines in logical pixels. Without it, a line is 1.618 times the font size.
     pub fn line_height(mut self, lh: f32) -> Self {
-        self.refine().line_height = Some(LineHeight::Px(lh));
+        if lh.is_finite() {
+            self.refine().line_height = Some(LineHeight::Px(lh));
+        }
         self
     }
     /// Keeps the text on one line. It then runs past the box rather than wrap.

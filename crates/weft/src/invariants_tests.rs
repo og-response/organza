@@ -194,10 +194,11 @@ pub(crate) fn check_invariants(ui: &Ui) {
         assert!(item.offset.x.is_finite() && item.offset.y.is_finite(), "PLAN-1: a draw call has an offset that is not finite");
     }
 
-    // LAY-1: laid out boxes are finite. Not negative is a COUNTEREXAMPLE (see `counterexamples`), so it is not checked here.
+    // LAY-1: laid out boxes are finite and not negative (COUNTEREXAMPLE history: see `counterexamples`).
     for (i, n) in ui.nodes.iter().enumerate().filter(|(_, n)| n.live) {
         let (s, p) = (n.layout.size, n.layout.location);
         assert!(s.width.is_finite() && s.height.is_finite() && p.x.is_finite() && p.y.is_finite(), "LAY-1: node {i} has a layout that is not finite");
+        assert!(s.width >= 0. && s.height >= 0., "LAY-1: node {i} has a negative size {s:?}");
     }
 }
 
@@ -364,6 +365,56 @@ mod probe {
         }
         println!("bad inputs: {bad}");
     }
+
+    /// ENC-2 and HOSTILE-1, for NaN, +inf and -inf: each setter of the survey, then a frame, leaves a checked frame with no
+    /// panic. The values of the survey that are finite but near f32::MAX are not here: they overflow, and are a known gap.
+    #[test]
+    fn every_setter_keeps_nan_and_infinity_out_of_the_frame() {
+        for (name, f) in cases() {
+            for v in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+                let r = catch_unwind(AssertUnwindSafe(|| {
+                    let (mut ui, a, b, c) = scene();
+                    f(&mut ui, a, b, c, v);
+                    ui.advance_to(ui.now + Duration::from_millis(50));
+                    ui.prepare();
+                    ui.prepare();
+                    check_invariants(&ui);
+                }));
+                assert!(r.is_ok(), "{name} = {v:e} leaves a bad frame");
+            }
+        }
+    }
+
+    /// The contract of a bad field with the viewport: a bad width or scale keeps the last good value, and at creation
+    /// the size is 0 and the scale 1.
+    #[test]
+    fn a_bad_viewport_field_keeps_the_last_good_one() {
+        let mut ui = Ui::new(Box::new(crate::text::FakeText::default()), size(f32::INFINITY, -5.), f32::NAN, div());
+        assert_eq!((ui.viewport, ui.scale), (size(0., 0.), 1.));
+        ui.set_viewport(size(800., 600.), 2.);
+        ui.set_viewport(size(f32::NAN, -1.), 0.);
+        assert_eq!((ui.viewport, ui.scale), (size(800., 600.), 2.));
+        ui.set_viewport(size(640., f32::NEG_INFINITY), f32::INFINITY);
+        assert_eq!((ui.viewport, ui.scale), (size(640., 600.), 2.));
+    }
+
+    /// HOSTILE-1, "acts as if not set": a width of NaN draws the same as no width, and a radius of -inf the same as none.
+    #[test]
+    fn a_non_finite_value_draws_as_the_value_not_set() {
+        let frame = |set: fn(&mut Ui, NodeId)| {
+            let b = Slot::default();
+            let mut ui = Ui::new(Box::new(crate::text::FakeText::default()), size(800., 600.), 1., div().size_full().child(div().h(40.).bg(rgb(0xff0000)).slot(&b)));
+            set(&mut ui, b.get().unwrap());
+            ui.prepare();
+            format!("{:?}", ui.layer_instances(0).0)
+        };
+        let unset_width = frame(|_, _| {});
+        let nan_width = frame(|ui, n| ui.set_style(n, |s| s.size.width = taffy::Dimension::length(f32::NAN)));
+        assert_eq!(nan_width, unset_width);
+        let unset_radius = frame(|_, _| {});
+        let inf_radius = frame(|ui, n| ui.set_paint(n, |p| p.radius = crate::geom::Corners { tl: f32::NEG_INFINITY, tr: f32::NEG_INFINITY, br: f32::NEG_INFINITY, bl: f32::NEG_INFINITY }));
+        assert_eq!(inf_radius, unset_radius);
+    }
 }
 
 #[cfg(test)]
@@ -377,17 +428,17 @@ mod counterexamples {
         ui
     }
 
-    /// LAY-1. Input: the tree `random_el(seed 219 * 0x9E3779B97F4A7C15, depth 4)` in a full-size column, laid out once.
-    /// Expected: every box is at least 0 high and wide, as CSS clamps a border box at its padding and border.
-    /// Got: a childless auto-sized column is -2.5 px high. Its `max-height` is 25 percent, its parent is a row with
-    /// padding 4, border 1 and a `min-height` of 0 percent, and 0.25 * (0 - 10) = -2.5: a percent resolved against a
-    /// negative content height. Not reduced by hand to fewer nodes (five attempts did not reproduce it). Severity: wrong
-    /// draw, a quad with a negative height; no memory risk.
+    /// LAY-1. Input: a 800 x 1 window; a row of padding 7, height 80 and min-height 25 percent; in it a column of width 68,
+    /// border 1, no height and max-height 100 percent. Flex shrink takes the row down to its padding, 14 px.
+    /// Expected: every box is at least 0 high and wide. A percent of a negative base counts as a percent of 0.
+    /// Got (before the fix): the column is -13 px high, a percent of the row's content box minus its padding (1 - 14).
+    /// Severity: a quad with a negative height. Found by the fuzz at seed 2298, step 6, op 46.
     #[test]
-    #[ignore = "COUNTEREXAMPLE LAY-1: a percent max-height against a negative content box gives a negative height"]
     fn a_percent_against_a_negative_content_box_gives_a_negative_height() {
-        let mut rng = crate::tests::Rng(219u64.wrapping_mul(0x9E37_79B9_7F4A_7C15));
-        let ui = fresh(div().size_full().flex_col().child(crate::tests::random_el(&mut rng, 4)));
+        let column = Slot::default();
+        let row = div().p(7.).flex().h(80.).style(|s| s.min_size.height = taffy::LengthPercentageAuto::percent(0.25)).child(div().w(68.).flex_col().border(1.).style(|s| s.max_size.height = taffy::LengthPercentageAuto::percent(1.)).slot(&column));
+        let mut ui = Ui::new(Box::new(FakeText::default()), size(800., 1.), 1., div().size_full().flex_col().child(row));
+        ui.prepare();
         for (i, n) in ui.nodes.iter().enumerate().filter(|(_, n)| n.live) {
             assert!(n.layout.size.height >= 0. && n.layout.size.width >= 0., "node {i} is {:?}", n.layout.size);
         }
@@ -395,11 +446,10 @@ mod counterexamples {
 
     /// PTR-3. Input: a node with `on_scroll_metrics` whose handler removes the node itself.
     /// Expected: `metric_nodes` (documented as "freeing a node removes it") holds no stale id afterwards.
-    /// Got: the id stays. `call_handler` takes the handler out of the node while it runs, so `free_subtree` sees
+    /// Got (before the fix): the id stays. `call_handler` takes the handler out of the node while it runs, so `free_subtree` sees
     /// `on_metrics == None` and skips the `retain`. Severity: leak of one NodeId per removal, and an O(n) scan
     /// in `metrics_pending` every frame; no memory risk.
     #[test]
-    #[ignore = "COUNTEREXAMPLE PTR-3: a handler that removes its own node leaves a stale entry in metric_nodes"]
     fn a_handler_that_removes_its_own_node_leaves_a_stale_metric_entry() {
         let mut ui = fresh(div().size_full().child(div().w(50.).h(50.).overflow_y_scroll().on_scroll_metrics(|ui, id, _| ui.remove(id)).child(div().h(200.))));
         ui.prepare();
@@ -412,7 +462,6 @@ mod counterexamples {
     /// Got: every instance has a NaN rect, since the encoder divides by the scale. Severity: wrong draw of the whole window, no memory risk.
     /// The same happens for a scale of NaN or infinity and, per node, for a width, margin, padding, inset, shadow blur or ring of NaN or infinity.
     #[test]
-    #[ignore = "COUNTEREXAMPLE ENC-2: a viewport scale of 0 makes every instance NaN"]
     fn a_zero_scale_makes_every_instance_not_finite() {
         let mut ui = fresh(div().size_full().child(div().w(40.).h(40.).bg(rgb(0xff0000))));
         ui.set_viewport(size(800., 600.), 0.);
@@ -424,7 +473,6 @@ mod counterexamples {
     /// ENC-2. Input: a 40 px box whose width is then set to f32::INFINITY, a frame.
     /// Expected: finite instances. Got: an instance with an infinite width. Severity: wrong draw of that box.
     #[test]
-    #[ignore = "COUNTEREXAMPLE ENC-2: an infinite width reaches the instances"]
     fn an_infinite_width_reaches_the_instances() {
         let b = Slot::default();
         let mut ui = fresh(div().size_full().child(div().w(40.).h(40.).bg(rgb(0xff0000)).slot(&b)));

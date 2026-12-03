@@ -567,7 +567,10 @@ impl TextBackend for FakeText {
         (key.glyph != ' ' as u16).then_some(AtlasGlyph { atlas: [0, 0, 4, 8], left: 0, top: 8, colored })
     }
 
-    fn mask(&mut self, width: usize, height: usize, _coverage: &[u8]) -> Option<[u16; 4]> {
+    fn mask(&mut self, width: usize, height: usize, coverage: &[u8]) -> Option<[u16; 4]> {
+        if width == 0 || height == 0 || width.checked_mul(height) != Some(coverage.len()) {
+            return None;
+        }
         Some([0, 0, width as u16, height as u16])
     }
 }

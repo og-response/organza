@@ -235,14 +235,22 @@ impl Frame {
     /// The frame for ink `bounds` drawn at sub-pixel `phase`. `None` when the
     /// glyph has no ink.
     fn new(bounds: CGRect, phase: u8) -> Option<Frame> {
-        if bounds.size.width <= 0. || bounds.size.height <= 0. {
+        let finite = [bounds.origin.x, bounds.origin.y, bounds.size.width, bounds.size.height].iter().all(|v| v.is_finite());
+        if !finite || bounds.size.width <= 0. || bounds.size.height <= 0. {
             return None;
         }
         let shift = phase as CGFloat / SUBPIXEL_VARIANTS as CGFloat;
-        let left = (bounds.origin.x + shift).floor() as i32 - 1;
-        let right = (bounds.origin.x + bounds.size.width + shift).ceil() as i32 + 1;
-        let bottom = bounds.origin.y.floor() as i32 - 1;
-        let top = (bounds.origin.y + bounds.size.height).ceil() as i32 + 1;
+        let edges = [
+            (bounds.origin.x + shift).floor() - 1.,
+            (bounds.origin.x + bounds.size.width + shift).ceil() + 1.,
+            bounds.origin.y.floor() - 1.,
+            (bounds.origin.y + bounds.size.height).ceil() + 1.,
+        ];
+        // The atlas keeps the edges in an i16, so a glyph box that is larger than that has no glyph.
+        if edges.iter().any(|e| e.abs() > i16::MAX as CGFloat || e.is_nan()) {
+            return None;
+        }
+        let [left, right, bottom, top] = edges.map(|e| e as i32);
         Some(Frame { width: (right - left) as usize, height: (top - bottom) as usize, left, bottom, top, shift })
     }
 }
@@ -396,6 +404,10 @@ impl TextBackend for CoreText {
     }
 
     fn mask(&mut self, width: usize, height: usize, coverage: &[u8]) -> Option<[u16; 4]> {
+        // The coverage must be exactly width x height bytes, and the product must not overflow: the atlas write takes the length from it.
+        if width == 0 || height == 0 || width.checked_mul(height) != Some(coverage.len()) {
+            return None;
+        }
         let mut atlas = self.mask.borrow_mut();
         match atlas.allocate(width, height) {
             Room::At(x, y) => {
@@ -467,6 +479,26 @@ mod tests {
             assert!(t.sized.len() <= MAX_SIZED);
         }
         assert_eq!(t.shape(face, 10., "Hag").width, width, "a font made again measures the same");
+    }
+
+    #[test]
+    fn a_mask_whose_bytes_do_not_match_its_size_is_refused_and_writes_nothing() {
+        let renderer = Renderer::new().unwrap();
+        let mut t = CoreText::new(&renderer);
+        assert_eq!(t.mask(2, 2, &[1, 2, 3]), None);
+        assert_eq!(t.mask(0, 4, &[]), None);
+        assert_eq!(t.mask(4, 0, &[]), None);
+        assert_eq!(t.mask(usize::MAX, 2, &[]), None, "the product overflows");
+        assert_eq!(t.mask(2, 2, &[1; 4]), Some([0, 0, 2, 2]), "nothing was allocated by the refused calls");
+    }
+
+    #[test]
+    fn a_glyph_box_that_does_not_fit_gives_no_frame() {
+        let box_of = |x: CGFloat, y: CGFloat, w: CGFloat, h: CGFloat| CGRect { origin: CGPoint { x, y }, size: CGSize { width: w, height: h } };
+        for bounds in [box_of(0., 0., f64::INFINITY, 10.), box_of(0., 0., f64::NAN, 10.), box_of(0., 0., 1e30, 10.), box_of(0., 1e30, 10., 10.), box_of(0., 0., 3e9, 3e9), box_of(f64::NAN, 0., 10., 10.)] {
+            assert!(Frame::new(bounds, 0).is_none(), "{bounds:?}");
+        }
+        assert!(Frame::new(box_of(0., 0., 10., 10.), 0).is_some());
     }
 
     #[test]

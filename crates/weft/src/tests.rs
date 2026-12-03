@@ -2032,6 +2032,16 @@ fn an_icon_is_fitted_and_centred_in_its_content_box() {
     assert_eq!(drawn[0].rect, [4., 12., 32., 16.]);
 }
 
+/// ICON-1: an icon whose device side is larger than a mask atlas can hold draws nothing, and rasterizes nothing.
+#[test]
+fn an_icon_larger_than_a_mask_atlas_side_draws_nothing() {
+    let mut ui = icon_ui(div().size_full(), 1.);
+    let id = ui.add_icon(square_icon());
+    ui.append(ui.root(), icon(id).w(4096.));
+    ui.prepare();
+    assert!(icon_drawn(&ui).is_empty());
+}
+
 #[test]
 fn an_icon_is_tinted_by_its_text_colour_and_inherits_it() {
     let red = rgb(0xff0000);

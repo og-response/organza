@@ -16,6 +16,8 @@ use rustc_hash::{FxHashMap, FxHashSet};
 /// How long the text atlas waits before it starts over again, after a start
 /// over that did not make room for everything.
 const ATLAS_HOLD: std::time::Duration = std::time::Duration::from_secs(1);
+/// The largest side of a mask that fits in the atlas of weft-macos and weft-desktop: 4096 pixels, less the one of padding.
+const MAX_MASK_SIDE: u32 = 4095;
 
 /// Where the lines of a text sit in their box, and whether they get rules.
 /// Text inputs use [`Placement::plain`]: their lines start at the left and have no rules.
@@ -943,6 +945,11 @@ impl Ui {
             return;
         }
         let (dw, dh) = (w as u32, h as u32);
+        // A mask atlas holds a side of at most MAX_MASK_SIDE pixels: a larger icon is not rasterized, which would allocate
+        // the whole raster first.
+        if dw > MAX_MASK_SIDE || dh > MAX_MASK_SIDE {
+            return;
+        }
         let key = (id.idx, dw, dh);
         let atlas = match self.icon_masks.get(&key) {
             Some(&at) => at,

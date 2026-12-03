@@ -65,6 +65,10 @@ impl Ui {
                     true
                 })
                 .unwrap_or(false);
+            // The handler was out while it ran, so `free_subtree` did not see its entry when the handler freed the node.
+            if !self.is_live(id) {
+                self.metric_nodes.retain(|&x| x != id);
+            }
         }
         called
     }
