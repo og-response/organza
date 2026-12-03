@@ -5,6 +5,10 @@ use std::rc::Rc;
 
 use weft::{Room, Shelves};
 
+use crate::renderer::texture;
+#[cfg(test)]
+use crate::renderer::read_back;
+
 /// The two atlases. The mask one holds letters and icons, one byte a pixel.
 /// The colour one holds emoji, four bytes a pixel.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -177,51 +181,15 @@ impl Atlas {
     #[cfg(test)]
     pub fn read(&self, x: usize, y: usize, w: usize, h: usize) -> Vec<u8> {
         let Some(texture) = &self.texture else { return Vec::new() };
-        let row = (w * self.kind.bytes()).next_multiple_of(256);
-        let staging = self.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("weft atlas readback"),
-            size: (row * h) as u64,
-            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-            mapped_at_creation: false,
-        });
-        let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("weft atlas readback") });
-        let source = wgpu::TexelCopyTextureInfo {
-            texture,
-            mip_level: 0,
-            origin: wgpu::Origin3d { x: x as u32, y: y as u32, z: 0 },
-            aspect: wgpu::TextureAspect::All,
-        };
-        let layout = wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row as u32), rows_per_image: Some(h as u32) };
-        let size = wgpu::Extent3d { width: w as u32, height: h as u32, depth_or_array_layers: 1 };
-        encoder.copy_texture_to_buffer(source, wgpu::TexelCopyBufferInfo { buffer: &staging, layout }, size);
-        self.queue.submit([encoder.finish()]);
-        let slice = staging.slice(..);
-        let (sender, receiver) = std::sync::mpsc::channel();
-        slice.map_async(wgpu::MapMode::Read, move |result| {
-            let _ = sender.send(result);
-        });
-        let _ = self.device.poll(wgpu::PollType::wait_indefinitely());
-        let _ = receiver.recv();
-        let mapped = slice.get_mapped_range().expect("a mapped readback");
-        let bytes = mapped.chunks_exact(row).take(h).flat_map(|line| line[..w * self.kind.bytes()].to_vec()).collect();
-        drop(mapped);
-        staging.unmap();
-        bytes
+        let encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("weft atlas readback") });
+        read_back(&self.device, &self.queue, encoder, texture, (x as u32, y as u32), (w as u32, h as u32), self.kind.bytes()).expect("a mapped readback")
     }
 
     /// Makes a texture of `size` pixels a side, empty, and makes it the one
     /// the atlas uses. Frames in flight keep the old one alive.
     fn install(&mut self, size: usize) {
-        let texture = self.device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("weft atlas"),
-            size: wgpu::Extent3d { width: size as u32, height: size as u32, depth_or_array_layers: 1 },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: self.kind.format(),
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::COPY_DST,
-            view_formats: &[],
-        });
+        let usage = wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::COPY_DST;
+        let texture = texture(&self.device, "weft atlas", (size as u32, size as u32), self.kind.format(), usage);
         self.view = Some(texture.create_view(&wgpu::TextureViewDescriptor::default()));
         self.texture = Some(texture);
         self.size = size;

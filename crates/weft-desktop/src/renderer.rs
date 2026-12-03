@@ -400,16 +400,8 @@ impl Renderer {
         if width == 0 || height == 0 {
             return;
         }
-        let texture = self.device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("weft image"),
-            size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba8Unorm,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            view_formats: &[],
-        });
+        let usage = wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST;
+        let texture = texture(&self.device, "weft image", (width, height), wgpu::TextureFormat::Rgba8Unorm, usage);
         self.queue.write_texture(
             wgpu::TexelCopyTextureInfo { texture: &texture, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
             &image.pixels,
@@ -439,53 +431,14 @@ impl Renderer {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, message));
         }
         let scope = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let target = self.device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("weft capture"),
-            size: wgpu::Extent3d { width: width as u32, height: height as u32, depth_or_array_layers: 1 },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: FORMAT,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-            view_formats: &[],
-        });
-        let row = padded_row(width);
-        let staging = self.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("weft readback"),
-            size: (row * height) as u64,
-            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-            mapped_at_creation: false,
-        });
+        let usage = wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC;
+        let target = texture(&self.device, "weft capture", (width as u32, height as u32), FORMAT, usage);
 
         self.release(ui);
         let view = target.create_view(&wgpu::TextureViewDescriptor::default());
         let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("weft") });
         self.record(ui, &view, &mut encoder, (width, height));
-        encoder.copy_texture_to_buffer(
-            wgpu::TexelCopyTextureInfo { texture: &target, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
-            wgpu::TexelCopyBufferInfo {
-                buffer: &staging,
-                layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row as u32), rows_per_image: Some(height as u32) },
-            },
-            wgpu::Extent3d { width: width as u32, height: height as u32, depth_or_array_layers: 1 },
-        );
-        self.queue.submit([encoder.finish()]);
-
-        let slice = staging.slice(..);
-        let (sender, receiver) = std::sync::mpsc::channel();
-        slice.map_async(wgpu::MapMode::Read, move |result| {
-            let _ = sender.send(result);
-        });
-        self.device.poll(wgpu::PollType::wait_indefinitely()).map_err(|e| io_error("the frame did not finish", e))?;
-        receiver.recv().map_err(|e| io_error("the readback did not run", e))?.map_err(|e| io_error("the readback failed", e))?;
-        let mut bytes = Vec::with_capacity(width * height * 4);
-        {
-            let mapped = slice.get_mapped_range().map_err(|e| io_error("the readback is not mapped", e))?;
-            for line in mapped.chunks_exact(row).take(height) {
-                bytes.extend_from_slice(&line[..width * 4]);
-            }
-        }
-        staging.unmap();
+        let bytes = read_back(&self.device, &self.queue, encoder, &target, (0, 0), (width as u32, height as u32), 4)?;
         if let Some(error) = pollster::block_on(scope.pop()) {
             return Err(io_error("wgpu reported an error", error));
         }
@@ -657,16 +610,7 @@ impl Renderer {
 
 /// A one-texel texture, clear. Stands in for an atlas or image that is not there.
 fn placeholder(device: &wgpu::Device, format: wgpu::TextureFormat) -> wgpu::TextureView {
-    let texture = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("weft placeholder"),
-        size: wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format,
-        usage: wgpu::TextureUsages::TEXTURE_BINDING,
-        view_formats: &[],
-    });
+    let texture = texture(device, "weft placeholder", (1, 1), format, wgpu::TextureUsages::TEXTURE_BINDING);
     texture.create_view(&wgpu::TextureViewDescriptor::default())
 }
 
@@ -692,9 +636,65 @@ fn texture_group(
     })
 }
 
-/// The bytes of a row of `width` BGRA pixels, padded to the copy alignment.
-fn padded_row(width: usize) -> usize {
-    (width * 4).next_multiple_of(256)
+/// An empty 2D texture of `width` by `height` pixels.
+pub(crate) fn texture(device: &wgpu::Device, label: &str, (width, height): (u32, u32), format: wgpu::TextureFormat, usage: wgpu::TextureUsages) -> wgpu::Texture {
+    device.create_texture(&wgpu::TextureDescriptor {
+        label: Some(label),
+        size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage,
+        view_formats: &[],
+    })
+}
+
+/// Finishes `encoder` with a copy of the `w` by `h` pixels at `origin` of `texture` (`pixel` bytes each)
+/// and returns their bytes from the GPU, rows packed tightly.
+pub(crate) fn read_back(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    mut encoder: wgpu::CommandEncoder,
+    texture: &wgpu::Texture,
+    (x, y): (u32, u32),
+    (w, h): (u32, u32),
+    pixel: usize,
+) -> io::Result<Vec<u8>> {
+    let (width, height) = (w as usize, h as usize);
+    let row = (width * pixel).next_multiple_of(256);
+    let staging = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("weft readback"),
+        size: (row * height) as u64,
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    encoder.copy_texture_to_buffer(
+        wgpu::TexelCopyTextureInfo { texture, mip_level: 0, origin: wgpu::Origin3d { x, y, z: 0 }, aspect: wgpu::TextureAspect::All },
+        wgpu::TexelCopyBufferInfo {
+            buffer: &staging,
+            layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row as u32), rows_per_image: Some(h) },
+        },
+        wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+    );
+    queue.submit([encoder.finish()]);
+
+    let slice = staging.slice(..);
+    let (sender, receiver) = std::sync::mpsc::channel();
+    slice.map_async(wgpu::MapMode::Read, move |result| {
+        let _ = sender.send(result);
+    });
+    device.poll(wgpu::PollType::wait_indefinitely()).map_err(|e| io_error("the frame did not finish", e))?;
+    receiver.recv().map_err(|e| io_error("the readback did not run", e))?.map_err(|e| io_error("the readback failed", e))?;
+    let mut bytes = Vec::with_capacity(width * height * pixel);
+    {
+        let mapped = slice.get_mapped_range().map_err(|e| io_error("the readback is not mapped", e))?;
+        for line in mapped.chunks_exact(row).take(height) {
+            bytes.extend_from_slice(&line[..width * pixel]);
+        }
+    }
+    staging.unmap();
+    Ok(bytes)
 }
 
 /// The bytes of each instance, as the vertex layout reads them.
