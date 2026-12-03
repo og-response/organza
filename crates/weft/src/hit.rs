@@ -156,14 +156,12 @@ impl Ui {
         !(p.x < origin.x + e.x.0 - s || p.x > origin.x + e.x.1 + s || p.y < origin.y + e.y.0 - s || p.y > origin.y + e.y.1 + s)
     }
 
-    /// Whether the children of `n` can be searched along an axis: none is skipped by the pointer, their spans
-    /// never go back from one child to the next, and the last starts past the end of the first. Without that
-    /// last condition a search would give every child, as it does for the cells of a row along the other axis.
+    /// Whether the children of `n` can be searched along an axis: their spans never go back from one child to the
+    /// next, and the last starts past the end of the first. Without that last condition a search would give every
+    /// child, as it does for the cells of a row along the other axis. A child the pointer skips has no span and is left out.
     fn ordered(&self, n: u32, span: impl Fn(Extent) -> Span) -> bool {
         let (mut first_end, mut before) = (f32::NAN, None::<Span>);
-        for &c in &self.nodes[n as usize].children {
-            let Some(e) = self.placed(c) else { return false };
-            let span = span(e);
+        for span in self.nodes[n as usize].children.iter().filter_map(|&c| self.placed(c)).map(span) {
             match before {
                 None => first_end = span.1,
                 Some(b) if !(span.0 >= b.0 && span.1 >= b.1) => return false,
@@ -176,12 +174,12 @@ impl Ui {
 
     /// The axis along which the children of `n` can be searched.
     pub(crate) fn order_of_children(&self, n: u32) -> Order {
-        // The order is kept with the extent: whatever makes one stale makes the other stale.
-        self.drawn(n);
         let memo = &self.nodes[n as usize].memo;
         if let Some(found) = memo.order.get() {
             return found;
         }
+        // The order is kept with the extent: whatever makes one stale makes the other stale.
+        self.drawn(n);
         let order = if self.ordered(n, |e| e.y) {
             Order::Y
         } else if self.ordered(n, |e| e.x) {
@@ -193,25 +191,43 @@ impl Ui {
         order
     }
 
-    /// The children in `kids` that a coordinate `at` can be in along one axis, as a range of indices.
-    fn run_along(&self, kids: &[u32], at: f32, slack: f32, span: impl Fn(Extent) -> Span) -> Range<usize> {
-        let span = |c: &u32| self.placed(*c).map_or(EVERYWHERE, &span);
-        let lo = kids.partition_point(|c| span(c).1 < at - slack);
-        let hi = kids.partition_point(|c| span(c).0 <= at + slack);
-        lo..hi.max(lo)
+    /// The first index of `kids` whose span along an axis does not satisfy `before`, when the spans are ordered so
+    /// that it holds for a run of children and then for none. A child the pointer skips counts as the child before
+    /// it, or as satisfying `before` when it comes first.
+    fn partition(&self, kids: &[u32], span: impl Fn(Extent) -> Span, before: impl Fn(Span) -> bool) -> usize {
+        let holds = |i: usize| kids[..=i].iter().rev().find_map(|&c| self.placed(c)).is_none_or(|e| before(span(e)));
+        let (mut lo, mut hi) = (0, kids.len());
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            if holds(mid) { lo = mid + 1 } else { hi = mid }
+        }
+        lo
     }
 
     /// The run of children of `n` that a point `q` can be over or in, as a range of indices. `origin` is the layout
     /// origin of `n` in the frame of `q`, and `scroll` how far its children are scrolled.
+    #[inline(always)]
     pub(crate) fn children_near(&self, n: u32, origin: Point, scroll: Point, q: Point) -> Range<usize> {
-        let kids = &self.nodes[n as usize].children;
-        let s = self.drawn(n).map_or(f32::INFINITY, |e| slack(q, origin, &e));
-        let at = Point { x: q.x - origin.x + scroll.x, y: q.y - origin.y + scroll.y };
-        match self.order_of_children(n) {
-            Order::Y => self.run_along(kids, at.y, s, |e| e.y),
-            Order::X => self.run_along(kids, at.x, s, |e| e.x),
-            Order::Neither => 0..kids.len(),
+        if self.nodes[n as usize].memo.order.get() == Some(Order::Neither) {
+            return 0..self.nodes[n as usize].children.len();
         }
+        self.search_children(n, origin, scroll, q)
+    }
+
+    #[inline(never)]
+    fn search_children(&self, n: u32, origin: Point, scroll: Point, q: Point) -> Range<usize> {
+        let kids = &self.nodes[n as usize].children;
+        let down = match self.order_of_children(n) {
+            Order::Y => true,
+            Order::X => false,
+            Order::Neither => return 0..kids.len(),
+        };
+        let axis = |e: Extent| if down { e.y } else { e.x };
+        let s = self.drawn(n).map_or(f32::INFINITY, |e| slack(q, origin, &e));
+        let at = if down { q.y - origin.y + scroll.y } else { q.x - origin.x + scroll.x };
+        let lo = self.partition(kids, axis, |e| e.1 < at - s);
+        let hi = self.partition(kids, axis, |e| e.0 <= at + s);
+        lo..hi.max(lo)
     }
 }
 

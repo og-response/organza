@@ -435,55 +435,57 @@ The target for `set_paint` was 35 more instructions, and it costs 41 to 58 more.
 `Ui::hit_test` finds the node under the pointer, and hover, press, click, wheel,
 drag, drop and the cursor all ask it. It used to visit every child of every node
 it entered, so a move over a scroll layer of 8000 rows of 5 nodes (a row and four
-texts) cost 2.5 to 4.8 million instructions, by where the pointer was. It now
-skips what the pointer cannot be over. Against the commit before it (`9393829`),
+texts) cost 2.4 to 4.8 million instructions, by where the pointer was. It now
+skips what the pointer cannot be over. Against main before it (`3b8bdea`),
 headless, fake text backend, release build, instructions retired by the main
-thread, median of 63 points over the window, except the rows marked "first":
+thread, lower quartile of 7 rounds:
 
 | Work | Before | After |
 | --- | --- | --- |
-| Hit test, warm, list at the top / scrolled to the middle | 4.77 M / 2.53 M | 8.6 k / 8.6 k |
-| Mouse move (`dispatch`), warm | 2.53 M | 9.0 k |
-| First hit after a row changed its height, before the frame | 2.53 M | 185 k |
-| One cell scaled elsewhere in the list: warm / first after a row changed | 4.77 M / 4.76 M | 8.6 k / 185 k |
-| First hit after a change of transform | 4.76 M | 185 k |
-| First hit after the first frame | 4.77 M | 3.12 M |
-| First hit after every row was laid out again (the window got wider) | 4.76 M | 2.23 M |
+| Hit test, warm, list at the top / scrolled to the middle | 4.77 M / 2.38 M | 8.2 k / 8.2 k |
+| Mouse move (`dispatch`) after `prepare`, pointer on the list, window got wider | 4.76 M | 8.7 k |
+| The same after one row changed its height | 4.76 M | 8.7 k |
+| `prepare` after the window got wider, pointer on the list | 206.6 M | 205.2 M |
+| `prepare` after one row changed its height, pointer on the list | 90.3 M | 86.0 M |
+| First `prepare` after a move made before any frame | 351.8 to 354.1 M | 353.5 M |
+| First hit after a row changed its height, no frame yet | 4.76 M | 225 k |
+| First hit, no pointer ever on the page, after the first frame | 4.76 M | 3.20 M |
+| The same, after a layout of every row (window wider) | 4.76 M | 2.31 M |
 
-The extent of a node is worked out when something first asks for it, so the
-last two rows pay for all 40 000 nodes once. The first hit after a change of one
-row pays for that row and for the search of the list, which is one pass over the
-8000 rows.
+With a pointer on the page, `prepare` refreshes the hover, which used to walk the
+page and now fills the extents once, so `prepare` costs the same or less and the
+move after it is warm. With no pointer, nothing asks until the first hit, and
+that hit works out the extents of all 40 000 nodes: **the very first hit after the
+first frame costs about 70 % of the old walk, and the first hit after a layout of
+every row about half of it.** Every hit after that is warm. A change of one row
+costs the hit that row, the search of the list (one pass over the 8000 rows) and
+nothing more.
 
-Pages where nothing can be skipped: 8000 overlapping boxes, each with one,
-two, or a tree of far-off nodes, so that the point is in the extent of every box
-and in no box. A leaf is now answered before its clip is mapped, which pays for
-the work that skipping adds.
+Pages where nothing can be skipped. 300 absolute children at one place, scaled
+and moved by a little each, with the point in all of them: the hit costs the same
+as before (a difference of under 60 instructions). The same for 8000 overlapping
+boxes, each with one or two far-off nodes so that the point is in the extent of
+every box and in no box (measured on `9393829`; a leaf is now answered before its
+clip is mapped, which pays for the work that skipping adds):
 
 | Page | Before | After |
 | --- | --- | --- |
-| One far node in each box, all scaled | 2.42 M | 2.12 M |
-| One far node in each box, no transforms | 2.09 M | 1.81 M |
-| Two far nodes in each box, all scaled | 3.52 M | 3.35 M |
-| Two far nodes in each box, no transforms | 3.01 M | 2.97 M |
+| One far node in each box, all scaled / no transforms | 2.42 M / 2.09 M | 2.12 M / 1.81 M |
+| Two far nodes in each box, all scaled / no transforms | 3.52 M / 3.01 M | 3.35 M / 2.97 M |
 | A tree of far nodes in each box, all scaled / no transforms | 12.2 M / 10.9 M | 5.0 M / 4.3 M |
 
-Other work on the same page of 8000 rows, instructions retired, the lowest of
-nine runs. Two runs of the same build differ by up to 0.7 %, and a node is
-16 bytes larger (944, from 928), which costs some page faults:
+Mount, paint and text changes were measured on `9393829`, the lowest of nine runs
+(two runs of the same build differ by up to 0.7 %): mount +0.5 %, `prepare` after
+one text change and after a paint change of 1 or 100 nodes unchanged. A node is
+16 bytes larger (952, from 936). That is about 640 kB more for 40 000 nodes, and
+the page faults it costs show in the first `prepare` of a page: it reads between
++0.4 % and +1.8 % over main by the run. Adding 16 bytes of padding to main alone
+reads +2.2 %, so the growth, not the hit code, is the cost.
 
-| Work | Before | After | Change |
-| --- | --- | --- | --- |
-| Mount (`Ui::new`) | 97.8 M | 98.3 M | +0.5 % |
-| First `prepare` | 354.5 M | 357.7 M | +0.9 % |
-| `prepare` after one row changed its height | 85.9 M | 86.1 M | +0.2 % |
-| `prepare` after the window got wider | 203.0 M | 203.3 M | +0.1 % |
-| `prepare` after a paint change of one node / of 100 nodes | 6.354 M / 6.638 M | 6.355 M / 6.638 M | 0 |
-| `prepare` after one text change | 6.338 M | 6.338 M | 0 |
-
-The search by position needs the children in order down, or across, the page.
-A column that is reversed, or a parent with a child that is hidden or ignores
-the pointer, is searched child by child instead, each child skipped by its extent.
+The search by position needs the children in order down, or across, the page; a
+child that is hidden or ignores the pointer is passed over. A column that is
+reversed, or a row of boxes that overlap, is searched child by child instead,
+each child skipped by its extent.
 
 ## Icon rasterizer
 

@@ -149,7 +149,7 @@ impl Rng {
 }
 
 /// Random tracks for a grid: a few pixel, fraction and auto tracks.
-fn grid_tracks(rng: &mut Rng) -> Vec<Track> {
+pub(crate) fn grid_tracks(rng: &mut Rng) -> Vec<Track> {
     (0..1 + rng.below(4))
         .map(|_| match rng.below(3) {
             0 => Track::Px(10. + rng.below(80) as f32),

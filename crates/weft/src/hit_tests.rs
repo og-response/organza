@@ -4,7 +4,7 @@
 
 use crate::geom::{Point, Rect};
 use crate::hit::{Order, SEARCH_MIN};
-use crate::tests::{Rng, all_nodes, random_el, ui};
+use crate::tests::{Rng, all_nodes, grid_tracks, random_el, ui};
 use crate::tree::NONE;
 use crate::*;
 
@@ -309,6 +309,29 @@ fn rows_of_many_widths_and_a_row_drawn_over_the_others() {
 }
 
 #[test]
+fn a_list_with_a_hidden_row_and_a_row_that_ignores_the_pointer() {
+    let (mut ui, scroller) = rows_in_a_scroller(400, |i| match i {
+        150 => plain_row(i).hidden(),
+        151 => plain_row(i).ignore_pointer(),
+        0 => plain_row(i).ignore_pointer(),
+        399 => plain_row(i).hidden(),
+        _ => plain_row(i),
+    });
+    let rows = ui.children(scroller);
+    assert!(ui.order_of_children(ui.resolve(scroller).unwrap()) != Order::Neither, "the list is searched");
+    for offset in [0., 1300., 1480., 1495., 3900.] {
+        ui.scroll_to(scroller, offset);
+        sweep(&ui, point(0., 0.), point(310., 200.), 2.5, "a list with skipped rows");
+    }
+    ui.scroll_to(scroller, 1460.);
+    assert_eq!(ui.hit_test(point(60., 5.)), Some(rows[146]));
+    ui.set_style(rows[153], |s| s.display = taffy::Display::None);
+    sweep(&ui, point(0., 0.), point(310., 200.), 2.5, "one more row hidden, before the frame");
+    ui.prepare();
+    sweep(&ui, point(0., 0.), point(310., 200.), 2.5, "after the frame");
+}
+
+#[test]
 fn overlays_over_a_long_list() {
     let (mut ui, scroller) = rows_in_a_scroller(300, plain_row);
     let modal = ui.open_overlay(div().size(60.).absolute().left(20.).top(30.), Overlay { modal: true, on_dismiss: None, owner: None, anchor: None });
@@ -375,6 +398,9 @@ fn many_children(rng: &mut Rng, mixed: bool) -> Vec<El> {
     (0..count)
         .map(|_| {
             let mut c = div().w(width as f32 + rng.below(3) as f32).h(height as f32 + rng.below(3) as f32).flex_shrink_0().bg(rgb(rng.next() as u32 & 0xffffff));
+            if rng.below(6) == 0 {
+                c = c.col_span(1 + rng.below(3)).row_span(1 + rng.below(2));
+            }
             if rng.below(8) == 0 {
                 c = c.child(div().size(10.).absolute().left(rng.below(200) as f32).top(rng.below(200) as f32));
             }
@@ -401,10 +427,11 @@ fn many_children(rng: &mut Rng, mixed: bool) -> Vec<El> {
 fn a_list(rng: &mut Rng) -> El {
     let mixed = rng.below(3) == 0;
     let mut list = div().w(20. + rng.below(300) as f32).h(20. + rng.below(300) as f32).children(many_children(rng, mixed));
-    list = match rng.below(3) {
+    list = match rng.below(4) {
         0 => list.flex_col(),
         1 => list.flex_row(),
-        _ => list.flex().flex_wrap(),
+        2 => list.flex().flex_wrap(),
+        _ => list.grid_columns(grid_tracks(rng)),
     };
     match rng.below(4) {
         0 => list.overflow_y_scroll(),
@@ -426,7 +453,7 @@ fn incremental_hits_match_a_walk_of_every_node() {
         for step in 0..40 {
             let nodes = all_nodes(&ui);
             let n = nodes[rng.below(nodes.len())];
-            let op = rng.below(27);
+            let op = rng.below(28);
             match op {
                 0 => ui.set_style(n, |s| s.size.width = taffy::Dimension::length(random_value(&mut rng))),
                 1 => ui.set_style(n, |s| s.size.height = taffy::Dimension::length(random_value(&mut rng))),
@@ -479,6 +506,7 @@ fn incremental_hits_match_a_walk_of_every_node() {
                 12 => ui.clear_children(n),
                 13 => ui.scroll_to(n, rng.below(600) as f32),
                 14 => ui.scroll_to_x(n, rng.below(600) as f32),
+                27 => ui.set_grid_columns(n, grid_tracks(&mut rng)),
                 15 => {
                     let at = point(rng.below(800) as f32, rng.below(600) as f32);
                     ui.dispatch(Event::Scroll { pos: at, delta: point(rng.below(100) as f32 - 50., rng.below(200) as f32 - 100.) });

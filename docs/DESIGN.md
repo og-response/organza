@@ -101,6 +101,8 @@ point, when their boxes come in order down or across the page. A change to a
 size, a place, a style, a transform or the children of a node makes its box and
 the boxes above it be worked out again when next asked for, so the answer stays
 that of a walk of every node, even between two frames.
+Extents are worked out when first asked for, so the first hit on a page with no
+pointer before it costs about 70 % of the old walk, and every hit after it is warm.
 
 ## Overlays and the second root
 
