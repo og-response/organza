@@ -256,16 +256,10 @@ impl Ui {
     /// not call `on_change`, and does nothing for a node that is not an input.
     pub fn set_input_selection(&mut self, id: NodeId, range: Range<usize>) {
         let Some(host) = self.resolve(id).filter(|&n| self.nodes[n as usize].input.is_some()) else { return };
-        let input = self.input_mut(host);
-        let before = input.edit.clone();
-        let (start, end) = (edit::snap(&input.edit.text, range.start), edit::snap(&input.edit.text, range.end));
-        input.edit.anchor = start;
-        input.edit.head = end;
-        input.edit.marked = None;
-        input.goal_x = None;
-        input.history.record(&before, &input.edit, None, Kind::Other);
-        self.restart_blink(host);
-        self.sync_field(host);
+        self.move_selection(host, |e| {
+            (e.anchor, e.head) = (edit::snap(&e.text, range.start), edit::snap(&e.text, range.end));
+            e.marked = None;
+        });
     }
 
     /// The focused node if it is a text input, or NONE.
@@ -396,15 +390,8 @@ impl Ui {
             _ if input.multiline => edit::paragraph_around(&input.edit.text, at),
             _ => 0..input.edit.text.len(),
         };
-        let input = self.input_mut(host);
-        let before = input.edit.clone();
-        input.edit.anchor = range.start;
-        input.edit.head = range.end;
-        input.goal_x = None;
-        input.history.record(&before, &input.edit, None, Kind::Other);
         self.drag_input = if count == 1 { host } else { NONE };
-        self.restart_blink(host);
-        self.sync_field(host);
+        self.move_selection(host, |e| (e.anchor, e.head) = (range.start, range.end));
         true
     }
 
@@ -418,13 +405,7 @@ impl Ui {
         if self.input_of(host).edit.head == at {
             return false;
         }
-        let input = self.input_mut(host);
-        let before = input.edit.clone();
-        input.edit.move_head(at, true);
-        input.goal_x = None;
-        input.history.record(&before, &input.edit, None, Kind::Other);
-        self.restart_blink(host);
-        self.sync_field(host);
+        self.move_selection(host, |e| e.move_head(at, true));
         true
     }
 
@@ -470,6 +451,17 @@ impl Ui {
     pub(crate) fn host_of_field(&self, n: u32) -> Option<u32> {
         let parent = self.nodes[n as usize].parent;
         (parent != NONE && self.nodes[parent as usize].input.is_some()).then_some(parent)
+    }
+
+    /// Changes the selection of `host` with `f`, records it in the history, shows the caret and redraws the field.
+    fn move_selection(&mut self, host: u32, f: impl FnOnce(&mut TextEdit)) {
+        let input = self.input_mut(host);
+        let before = input.edit.clone();
+        f(&mut input.edit);
+        input.goal_x = None;
+        input.history.record(&before, &input.edit, None, Kind::Other);
+        self.restart_blink(host);
+        self.sync_field(host);
     }
 
     fn restart_blink(&mut self, host: u32) {

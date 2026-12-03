@@ -965,9 +965,8 @@ impl Ui {
             data: atlas.map(|v| v as f32),
             clip,
             color: self.nodes[n as usize].ts.color.opacity(alpha).pack_premul(),
-            border_color: 0,
-            border: 0.,
             kind: KIND_GLYPH,
+            ..Default::default()
         });
     }
 
@@ -1042,9 +1041,8 @@ impl Ui {
                 data: [a.atlas[0] as f32, a.atlas[1] as f32, a.atlas[2] as f32, a.atlas[3] as f32],
                 clip: draw.clip,
                 color,
-                border_color: 0,
-                border: 0.,
                 kind,
+                ..Default::default()
             });
         }
     }

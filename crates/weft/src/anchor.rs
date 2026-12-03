@@ -185,11 +185,7 @@ impl Ui {
         };
         let now = Inputs { anchor: a, window };
         match state.phase {
-            Phase::Fresh => {
-                self.set_phase(i, Phase::Measuring);
-                self.restyle_measure(n, &state, a, window);
-                true
-            }
+            Phase::Fresh => self.remeasure(i, n, &state, a, window),
             Phase::Measuring => {
                 let may_cover = self.nodes[n as usize].ignores_pointer;
                 let p = place(a, self.laid_out_size(n), window, &state.anchor, may_cover);

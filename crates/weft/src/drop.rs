@@ -323,10 +323,7 @@ impl Ui {
         if !matches!(self.carry.held, Held::Files) {
             return;
         }
-        self.carry.held = Held::Nothing;
-        if let Some(id) = self.carry.target.take() {
-            self.call_over(id, false);
-        }
+        self.clear_carry();
     }
 
     /// The files were let go at `pos`. Returns true when a node took them.
