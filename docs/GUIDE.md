@@ -238,7 +238,8 @@ width with `tabular_numbers()`.
 A node has a base paint. Each state changes a few of its fields: hover changes
 the background, border colour, scale, translation and shadow; pressed changes the
 background, scale and translation; focus changes the background, border colour
-and shadow. `transition` eases the change over a duration.
+and shadow. `transition` eases the change over a duration, or springs with a
+`Timing`.
 
 ```rust
 use std::time::Duration;
@@ -270,6 +271,106 @@ Use `hover_bg`, `hover_border_color`, `hover_scale`, `hover_translate` and
 `hover_shadow` for hover, `active_bg`, `active_scale` and `active_translate` for
 pressed, and `focus_bg`, `focus_border_color`, `focus_shadow` and `focus_ring` for focus. From code, `Ui::set_hover` changes the hover
 refinement, and `Ui::set_paint` changes any field of the base paint.
+
+## Motion
+
+`transition` takes a duration, which eases with `Curve::Out`, or a `Timing`. A
+`Timing::ease` takes a duration and a `Curve`: `Linear`, `In`, `Out`, `InOut`,
+or `Bezier(x1, y1, x2, y2)` as a CSS `cubic-bezier`. A `Timing::spring` takes
+the period of the spring and its bounce, from 0 (no overshoot) to 0.9. A spring
+has no duration: it ends when it has settled, and it keeps its speed when a new
+change replaces it.
+
+```rust
+use std::time::Duration;
+
+use weft::{Curve, Timing, div, rgb};
+
+fn card() -> weft::El {
+    div()
+        .w(120.)
+        .h(40.)
+        .bg(rgb(0x2563eb))
+        .hover_scale(1.1)
+        .transition(Timing::spring(Duration::from_millis(300), 0.3))
+}
+
+fn sheet() -> weft::El {
+    div()
+        .w(120.)
+        .h(40.)
+        .bg(rgb(0x0f172a))
+        .transition(Timing::ease(Duration::from_millis(200), Curve::Bezier(0.2, 0., 0., 1.)))
+}
+```
+
+A node that has a `transition` and `enter_from` starts from the paint that
+`enter_from` makes, and moves to its own paint with the transition. The clock
+starts at the first frame that draws the node, so a node built long before it
+shows still enters. The enter does not change the image.
+
+```rust
+use std::time::Duration;
+
+use weft::{Curve, Timing, div, point, rgb, text};
+
+fn toast(message: &str) -> weft::El {
+    div()
+        .px(14.)
+        .py(8.)
+        .rounded(8.)
+        .bg(rgb(0x0f172a))
+        .transition(Timing::spring(Duration::from_millis(250), 0.2))
+        .enter_from(|p| {
+            p.opacity = 0.;
+            p.transform.translate = point(0., 12.);
+        })
+        .child(text(message))
+}
+```
+
+`Ui::animate` calls a function once a frame with the position of a timing, from
+0 on the first frame to exactly 1 on the last. The call comes before layout, so
+what it changes shows in that frame. `Ui::animate_loop` starts over at the end
+of each round and goes on until `stop_animation`. A node has one timed animation,
+and a new one replaces it. Removing the node ends it too. A hidden node's loop
+goes on and keeps asking for frames, so stop it with `stop_animation`.
+`El::animate` and `El::animate_loop` start one when the node is built.
+
+```rust
+use std::time::Duration;
+
+use weft::{Curve, NodeId, Timing, Ui};
+
+fn fade_in(ui: &mut Ui, banner: NodeId) {
+    ui.animate(banner, Duration::from_millis(300), |ui, id, t| ui.set_opacity(id, t));
+}
+
+fn start_pulse(ui: &mut Ui, dot: NodeId) {
+    ui.animate_loop(dot, Timing::ease(Duration::from_millis(1800), Curve::Linear), |ui, id, t| {
+        let there_and_back = 1. - (2. * t - 1.).abs();
+        ui.set_opacity(id, 1. - 0.5 * there_and_back);
+    });
+}
+
+fn stop_pulse(ui: &mut Ui, dot: NodeId) {
+    ui.stop_animation(dot);
+}
+```
+
+Reduced motion shows changes at once. On macOS the window reads the system
+setting when it opens and again when the setting changes. A headless `Ui` keeps
+it off. An app can set it with `Ui::set_reduced_motion`. While it is on, each
+timed animation ends at the next frame, after one call with 1. A loop makes one
+call with 0 and rests.
+
+```rust
+use weft::Ui;
+
+fn follow_the_user(ui: &mut Ui, reduce: bool) {
+    ui.set_reduced_motion(reduce);
+}
+```
 
 ## Input and focus
 
@@ -902,7 +1003,7 @@ rest of the tree is left alone.
 | Change | Layout | Encode | Notes |
 | --- | --- | --- | --- |
 | `set_bg`, `set_opacity`, `set_paint`, a hover or pressed state | no | the node's layer is patched in place | Patched when the node keeps its instances. A new image id re-encodes the layer. A `set_opacity` on a node with little below it encodes that part of the layer again. With much below it (32 or more: a node counts 1, its text its bytes, a canvas 32), only the first change encodes. After it a fade costs one number per frame. A node with a layer of its own (a scroll container, `.layer()`, a node that moves) has its own paint patched, and the layer around it is encoded in part when its opacity reaches exactly 0 or leaves it. |
-| An eased transition | no | patched per frame | A paint change each frame, for the node that moves. |
+| An eased or spring transition, or a timed animation | no | patched per frame | A paint change each frame, for the node that moves. When a node moves by a transform, its own box is drawn in the layer above it, so its own instances change, but the instances of its subtree do not. |
 | `set_text` on a single line whose width stays the same | no | patched | A change of width is a layout change. Use `tabular_numbers()` for digits. |
 | `set_style`, `append`, `insert`, `remove` | node and ancestors | the parent's layer | Taffy reuses every clean subtree from its cache. |
 | Scrolling a container | no | no | The layer moves at draw time. |

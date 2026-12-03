@@ -137,6 +137,7 @@ impl Ui {
     pub fn prepare(&mut self) -> &[DrawItem] {
         self.frame += 1;
         self.wants_frame = false;
+        self.run_timed();
         self.layout();
         self.reveal_resized_focus();
         self.settle();
@@ -208,16 +209,31 @@ impl Ui {
         for n in running {
             let node = &self.nodes[n as usize];
             let Some(anim) = node.anim.as_deref().filter(|_| node.live) else { continue };
-            let done = self.now.saturating_duration_since(anim.start) >= anim.duration;
-            let opacity_changed = anim.from.opacity != node.paint().opacity;
+            let done = self.reduced || anim.finished(self.now);
+            // An enter whose node is not drawn yet waits for its first draw, and moves nothing.
+            let waiting = anim.start.is_none() && !done;
+            // A spring that still carries opacity speed moves it, even where it starts and ends alike.
+            let opacity_changed = anim.from.opacity != node.paint().opacity || anim.velocity.opacity != 0.;
             if done {
                 self.nodes[n as usize].anim = None;
             } else {
                 self.animating.push(n);
             }
-            self.queue_paint_change(n, opacity_changed);
+            if !waiting {
+                self.queue_paint_change(n, opacity_changed);
+            }
         }
-        self.wants_frame = !self.animating.is_empty();
+        let moving = self.animating.iter().any(|&n| self.nodes[n as usize].anim.as_deref().is_some_and(|a| a.start.is_some()));
+        self.wants_frame = moving || self.timed_running();
+    }
+
+    /// Starts the clock of a node's transition the first time the node is drawn.
+    fn start_drawn_clock(&mut self, n: u32) {
+        let now = self.now;
+        if let Some(anim) = self.nodes[n as usize].anim.as_deref_mut().filter(|a| a.start.is_none()) {
+            anim.start = Some(now);
+            self.wants_frame = true;
+        }
     }
 
     /// The draw calls of the last [`Ui::prepare`], in drawing order.
@@ -416,6 +432,7 @@ impl Ui {
             self.copy_subtree(n, enc);
             return;
         }
+        self.start_drawn_clock(n);
         let shown = self.shown_paint(n).opacity;
         self.dissolve_at_rest(n, opacity, shown);
         let group = self.nodes[n as usize].fades;

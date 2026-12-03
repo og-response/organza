@@ -12,7 +12,8 @@ use objc2::runtime::{AnyObject, ProtocolObject, Sel};
 use objc2::{ClassType, DefinedClass, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
     NSApplicationDelegate, NSCursor, NSDragOperation, NSDraggingDestination, NSDraggingInfo, NSEvent, NSEventModifierFlags, NSMenuItem,
-    NSPasteboard, NSPasteboardTypeFileURL, NSTextInputClient, NSView, NSWindowDelegate,
+    NSPasteboard, NSPasteboardTypeFileURL, NSTextInputClient, NSView, NSWindowDelegate, NSWorkspace,
+    NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification,
 };
 use objc2_core_foundation::CGSize;
 use objc2_foundation::{
@@ -116,6 +117,12 @@ define_class!(
         #[unsafe(method(step:))]
         fn step(&self, _link: &CADisplayLink) {
             self.frame();
+        }
+
+        /// The system's display options changed: reduced motion may have changed with them.
+        #[unsafe(method(displayOptionsChanged:))]
+        fn display_options_changed(&self, _notification: &NSNotification) {
+            self.with_state(|st| st.ui.set_reduced_motion(system_reduces_motion()));
         }
 
         #[unsafe(method(wake:))]
@@ -462,6 +469,11 @@ fn dropped_files(pasteboard: &NSPasteboard) -> Vec<PathBuf> {
         .collect()
 }
 
+/// Whether the system asks for less motion: the Reduce Motion setting.
+fn system_reduces_motion() -> bool {
+    NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion()
+}
+
 /// Shows the system cursor of a weft cursor.
 fn show_cursor(cursor: Cursor) {
     match cursor {
@@ -508,6 +520,12 @@ impl WeftView {
     /// `max_fps` caps the link's rate below the display's.
     pub(crate) fn start(view: &Retained<Self>, state: State, max_fps: Option<f32>) {
         view.ivars().state.replace(Some(state));
+        if let Some(st) = view.ivars().state.borrow_mut().as_mut() {
+            st.ui.set_reduced_motion(system_reduces_motion());
+        }
+        let center = NSWorkspace::sharedWorkspace().notificationCenter();
+        // SAFETY: the view outlives the window, and the selector is the one `displayOptionsChanged:` defines.
+        unsafe { center.addObserver_selector_name_object(view, sel!(displayOptionsChanged:), Some(NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification), None) };
         let link = unsafe { view.displayLinkWithTarget_selector(view, sel!(step:)) };
         if let Some(fps) = max_fps {
             link.setPreferredFrameRateRange(CAFrameRateRange { minimum: fps, maximum: fps, preferred: fps });

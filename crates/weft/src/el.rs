@@ -1,7 +1,6 @@
 use std::any::{Any, TypeId};
 use std::cell::Cell;
 use std::rc::Rc;
-use std::time::Duration;
 
 use taffy::prelude::{Dimension, LengthPercentage, LengthPercentageAuto};
 use taffy::style::{AlignContent, AlignItems, Display, FlexDirection, FlexWrap, Overflow, Position};
@@ -16,6 +15,7 @@ use crate::input::{Cursor, DragEvent};
 use crate::scroll_metrics::ScrollMetrics;
 use crate::text::{LineHeight, TextAlign, TextStyle};
 use crate::text_input::InputSpec;
+use crate::timing::{Animation, EnterFn, Timing};
 use crate::tree::{Gradient, LayerKind, NodeId, Paint, Ring, Shadow, Ui};
 
 /// A callback for a node's event. It gets the `Ui` and the node's id.
@@ -230,7 +230,9 @@ pub struct El {
     pub(crate) paint: Paint,
     pub(crate) hover: Option<Refine>,
     pub(crate) active: Option<Refine>,
-    pub(crate) transition: Option<Duration>,
+    pub(crate) transition: Option<Timing>,
+    pub(crate) enter_from: Option<Box<EnterFn>>,
+    pub(crate) animation: Option<Animation>,
     pub(crate) text: Option<String>,
     pub(crate) text_style: Option<TextRefine>,
     pub(crate) children: Vec<El>,
@@ -263,6 +265,8 @@ pub fn div() -> El {
         hover: None,
         active: None,
         transition: None,
+        enter_from: None,
+        animation: None,
         text: None,
         text_style: None,
         children: Vec::new(),
@@ -729,9 +733,29 @@ impl El {
         self.paint.gradient = Some(Gradient { angle: angle_degrees, from, to });
         self
     }
-    /// Eases changes of paint over `duration`, such as hover paint.
-    pub fn transition(mut self, duration: Duration) -> Self {
-        self.transition = Some(duration);
+    /// Runs changes of paint over `timing`, such as hover paint. A duration
+    /// eases with [`crate::Curve::Out`]; [`Timing::spring`] springs instead.
+    pub fn transition(mut self, timing: impl Into<Timing>) -> Self {
+        self.transition = Some(timing.into());
+        self
+    }
+    /// Starts the node from the paint `f` makes of its own, and moves it to
+    /// its own paint with its transition. The start is shown from the first
+    /// frame that draws the node. Without a transition it does nothing, and
+    /// it does nothing under reduced motion. An image change is ignored.
+    pub fn enter_from(mut self, f: impl FnOnce(&mut Paint) + 'static) -> Self {
+        self.enter_from = Some(Box::new(f));
+        self
+    }
+    /// Calls `f` each frame with the position of `timing` from 0 to 1, from
+    /// the node's first frame. See [`Ui::animate`].
+    pub fn animate(mut self, timing: impl Into<Timing>, f: impl FnMut(&mut Ui, NodeId, f32) + 'static) -> Self {
+        self.animation = Some(Animation { timing: timing.into(), looping: false, call: Box::new(f) });
+        self
+    }
+    /// Like [`El::animate`], but starts over at the end of each round. See [`Ui::animate_loop`].
+    pub fn animate_loop(mut self, timing: impl Into<Timing>, f: impl FnMut(&mut Ui, NodeId, f32) + 'static) -> Self {
+        self.animation = Some(Animation { timing: timing.into(), looping: true, call: Box::new(f) });
         self
     }
     /// Gives the node its own layer, as `will-change: transform` does, so

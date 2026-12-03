@@ -16,6 +16,8 @@ acceptance check and a look at the running app. Speed claims are measured.
 - Input: hover, click, scroll, keys (non-Latin layouts too)
 - Canvas: strokes, polygons, arcs
 - Shadows (Gaussian, spread), linear gradients, eased transitions
+- Motion: curves, springs, enter transitions, and timed animations that run
+  each frame or loop. Reduced motion follows the system setting on macOS
 - Headless PNG snapshots; benchmarks against GPUI and GPUI Fast
 - Landing-page gallery with its cost measured
 - Transforms (scale, translate) eased on hover and press, pressed state,
@@ -84,3 +86,5 @@ acceptance check and a look at the running app. Speed claims are measured.
 3. Backdrop blur (frosted glass).
 4. Damage-rect drawing: the GPU redraws only the pixels that changed.
 5. Gallery v2 with every feature.
+6. Rotation of elements.
+7. Exit animations, and animating layout by itself.

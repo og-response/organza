@@ -256,7 +256,28 @@ fn random_el(rng: &mut Rng, depth: u32) -> El {
         el = el.bg_gradient(rng.below(360) as f32, rgb(rng.next() as u32 & 0xffffff), rgb(rng.next() as u32 & 0xffffff));
     }
     if rng.below(5) == 0 {
-        el = el.transition(Duration::from_millis(rng.below(300) as u64));
+        let timing = if rng.below(2) == 0 {
+            Timing::ease(Duration::from_millis(rng.below(300) as u64), [Curve::Linear, Curve::In, Curve::Out, Curve::InOut, Curve::Bezier(0.3, -0.2, 0.7, 1.4)][rng.below(5)])
+        } else {
+            Timing::spring(Duration::from_millis(rng.below(400) as u64), rng.below(12) as f32 / 10.)
+        };
+        el = el.transition(timing);
+        if rng.below(3) == 0 {
+            let (kind, v) = (rng.below(4), rng.below(10) as f32 / 10.);
+            el = el.enter_from(move |p| match kind {
+                0 => p.opacity = v,
+                1 => p.transform.scale = 0.5 + v,
+                2 => p.radius = Corners::all(v * 10.),
+                _ => p.shadow = Some(Shadow { color: Color::BLACK.opacity(0.3), offset: point(v * 4., 1.), blur: v * 8., spread: 0. }),
+            });
+        }
+    }
+    if depth > 0 && rng.below(6) == 0 {
+        let k = rng.below(5) as f32 / 4.;
+        let timing = Timing::ease(Duration::from_millis(rng.below(200) as u64), Curve::Out);
+        // A timed call writes a transform, which no handler writes: a handler writes opacity only when the hover changes.
+        let call = move |ui: &mut Ui, id: NodeId, t: f32| ui.set_paint(id, |p| p.transform.translate = point(k * t * 10., 0.));
+        el = if rng.below(2) == 0 { el.animate(timing, call) } else { el.animate_loop(timing, call) };
     }
     if rng.below(5) == 0 {
         el = el.scale(0.5 + rng.below(10) as f32 / 10.).translate(rng.below(9) as f32 - 4., rng.below(9) as f32 - 4.);
@@ -394,6 +415,7 @@ fn incremental_frames_match_a_full_rebuild() {
     let mut groups_seen = 0;
     let mut groups_with_text = 0;
     let mut ranges_used = 0;
+    let (mut springs_seen, mut enters_seen, mut timed_seen) = (0, 0, 0);
     for seed in 1..=seeds {
         let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15));
         let mut ui = ui(div().size_full().flex_col().child(random_el(&mut rng, 4)));
@@ -404,7 +426,7 @@ fn incremental_frames_match_a_full_rebuild() {
         for step in 0..40 {
             let nodes = all_nodes(&ui);
             let n = nodes[rng.below(nodes.len())];
-            let op = rng.below(34);
+            let op = rng.below(37);
             match op {
                 0 => ui.set_bg(n, rgb(rng.next() as u32 & 0xffffff)),
                 1 => ui.set_opacity(n, (rng.below(11) as f32) / 10.),
@@ -557,6 +579,19 @@ fn incremental_frames_match_a_full_rebuild() {
                         ui.close_overlay(open[rng.below(open.len())]);
                     }
                 }
+                34 => {
+                    // A timed animation of a random node, looping or not, on a spring or an ease.
+                    let timing = if rng.below(2) == 0 { Timing::spring(Duration::from_millis(rng.below(300) as u64), rng.below(10) as f32 / 10.) } else { Timing::ease(Duration::from_millis(rng.below(200) as u64), Curve::Linear) };
+                    let k = rng.below(5) as f32 / 4.;
+                    let call = move |ui: &mut Ui, id: NodeId, t: f32| ui.set_paint(id, |p| p.transform.translate = point(k * t * 10., 0.));
+                    if rng.below(2) == 0 {
+                        ui.animate(n, timing, call);
+                    } else {
+                        ui.animate_loop(n, timing, call);
+                    }
+                }
+                35 => ui.stop_animation(n),
+                36 => ui.set_reduced_motion(rng.below(4) == 0),
                 32 => {
                     // A change of scale: every layer is drawn again at the new scale.
                     let (viewport, scale) = (ui.viewport, if ui.scale == 1. { 2. } else { 1. });
@@ -572,6 +607,9 @@ fn incremental_frames_match_a_full_rebuild() {
             }
             ui.prepare();
             groups_seen += ui.nodes.iter().filter(|n| n.live && n.fades).count();
+            springs_seen += ui.animating.iter().filter(|&&n| matches!(ui.nodes[n as usize].anim.as_deref(), Some(a) if matches!(a.timing, Timing::Spring { .. }))).count();
+            enters_seen += ui.animating.iter().filter(|&&n| ui.nodes[n as usize].anim.as_deref().is_some_and(|a| a.start.is_none())).count();
+            timed_seen += ui.timed.len();
             groups_with_text += (0..ui.nodes.len() as u32).filter(|&i| ui.nodes[i as usize].live && ui.nodes[i as usize].fades && holds_text(&ui, i)).count();
             for (l, offset) in scroll_offsets(&ui) {
                 let id = ui.id(ui.layers[l as usize].root);
@@ -614,6 +652,9 @@ fn incremental_frames_match_a_full_rebuild() {
     assert!(groups_seen > 0, "the fuzz never made a fade group");
     assert!(groups_with_text > 0, "the fuzz never made a fade group that holds text");
     assert!(ranges_used > 0, "the fuzz never brought a copy up to date from ranges");
+    assert!(springs_seen > 0, "the fuzz never ran a spring");
+    assert!(enters_seen > 0, "the fuzz never built a node that enters");
+    assert!(timed_seen > 0, "the fuzz never started a timed animation");
 }
 
 fn list_ui(count: usize, row: impl Fn(usize) -> f32 + 'static) -> (Ui, VirtualList) {

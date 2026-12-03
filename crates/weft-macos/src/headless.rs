@@ -227,6 +227,13 @@ mod tests {
     }
 
     #[test]
+    fn a_headless_app_keeps_reduced_motion_off() {
+        let options = WindowOptions { width: 320., height: 200., ..Default::default() };
+        let mut headless = Headless::new(&options, 1., |_| Box::new(())).expect("a headless app");
+        assert!(!headless.ui().reduced_motion(), "nothing reads the system setting headless");
+    }
+
+    #[test]
     fn saving_the_same_page_again_and_again_keeps_no_memory() {
         let options = WindowOptions { width: 800., height: 600., ..Default::default() };
         let mut headless = Headless::new(&options, 2., |_| Box::new(())).expect("a headless app");

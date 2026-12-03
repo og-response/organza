@@ -57,9 +57,10 @@ and paint something on every frame where anything changes.
 Weft is a renderer, a layout engine and input routing, with a set of ready
 widgets on top. The core describes the page as an access tree, and the macOS
 crate hands it to VoiceOver. Missing so far: selecting text with VoiceOver,
-more than one window, Windows and Linux (only macOS has a platform crate),
-backdrop blur, and gradient text. The core's code size and dependency count are
-small partly for that reason; see BENCHMARKS.md for what is measured.
+accessibility on Windows and Linux, more than one window, backdrop blur,
+gradient text, rotation and exit animations. The core's code size and
+dependency count are small partly for that reason; see BENCHMARKS.md for what is
+measured.
 
 ## Glyph atlases
 
@@ -113,11 +114,12 @@ at any place.
 
 ## Layout rounds of a frame
 
-`Ui::prepare` lays out the tree and then settles it. Settling calls the handlers
+`Ui::prepare` first calls the timed animations that are due, so what they change
+is laid out. Then it lays out the tree and settles it. Settling calls the handlers
 that the layout made due, and lays out again after each round, so a handler's
 change shows in the same frame. The handlers are `on_scroll` for the containers
 that moved, `on_hover` for the nodes under the pointer that changed, and
-`on_scroll_metrics`. After the rounds, `prepare` steps the eased transitions and
+`on_scroll_metrics`. After the rounds, `prepare` steps the transitions and
 the caret blink, patches the paints that changed, encodes the layers that need
 it, and builds the draw plan. There are at most four such rounds. After
 the fourth, the pending moves are dropped: their offsets are already clamped,
@@ -133,7 +135,8 @@ Each state change is a paint change: the node's instances are patched in place,
 and no layout runs. With `transition`, the paint eases from one state to the
 next over the duration, a fraction of the way each frame; an image does not
 ease. A node with a hover paint emits the same instances in both states, so a
-hover patches in place.
+hover patches in place. A spring is a closed form of the time since its start, so
+the frames drawn do not change where it is.
 
 ## Focus
 

@@ -15,6 +15,7 @@ use crate::edit::{Clipboard, MemoryClipboard};
 use crate::layout::patches_in_place;
 use crate::text::{FontId, LineSpan, ShapeCache, ShapedRun, TextBackend, TextStyle};
 use crate::text_input::{Input, input_parts};
+use crate::timing::{Anim, Shown, Timed, Timing, Velocity};
 use rustc_hash::FxHashMap;
 
 pub(crate) const NONE: u32 = u32::MAX;
@@ -250,14 +251,6 @@ impl Paint {
     }
 }
 
-/// A transition in progress: the paint it started from, and when.
-#[derive(Clone, Debug)]
-pub(crate) struct Anim {
-    pub from: Paint,
-    pub start: std::time::Instant,
-    pub duration: std::time::Duration,
-}
-
 pub(crate) struct TextNode {
     pub text: Box<str>,
     pub style: Rc<TextStyle>,
@@ -383,8 +376,8 @@ pub(crate) struct Node {
     /// The paint shown while the node has the focus from the keyboard, if it sets one.
     pub focus: Option<Box<StatePaint>>,
     pub focused: bool,
-    /// How long changes to the paint take, if the node has a transition.
-    pub transition: Option<std::time::Duration>,
+    /// How changes to the paint run, if the node has a transition. Boxed to keep the node small.
+    pub transition: Option<Box<Timing>>,
     /// The transition running now, if any.
     pub anim: Option<Box<Anim>>,
     pub text: Option<Box<TextNode>>,
@@ -535,6 +528,11 @@ pub struct Ui {
     pub(crate) now: std::time::Instant,
     /// Nodes with a transition running, in no particular order.
     pub(crate) animating: Vec<u32>,
+    /// The timed animations, in the order they started.
+    pub(crate) timed: Vec<Timed>,
+    /// The serial of the last timed animation started.
+    pub(crate) timed_serial: u64,
+    pub(crate) reduced: bool,
     pub(crate) images: Vec<ImageSlot>,
     pub(crate) free_images: Vec<u32>,
     pub(crate) icons: Vec<Icon>,
@@ -603,6 +601,9 @@ impl Ui {
             paint_dirty: Vec::new(),
             now: std::time::Instant::now(),
             animating: Vec::new(),
+            timed: Vec::new(),
+            timed_serial: 0,
+            reduced: false,
             images: Vec::new(),
             free_images: Vec::new(),
             icons: Vec::new(),
@@ -792,7 +793,7 @@ impl Ui {
 
     /// Builds `el` under `parent` (NONE for the root) in `layer`.
     fn mount(&mut self, el: El, parent: u32, layer: u32, inherited: &Rc<TextStyle>) -> u32 {
-        let El { mut style, paint, hover, active, transition, text, text_style, children, layer: layer_kind, on_click, on_scroll, on_metrics, cursor, slots, painter, icon, input, focusable, ignores_pointer, focus, on_key, on_wheel, on_drag, on_hover, access, tab_index, drops } = el;
+        let El { mut style, paint, hover, active, transition, text, text_style, children, layer: layer_kind, on_click, on_scroll, on_metrics, cursor, slots, painter, icon, input, focusable, ignores_pointer, focus, on_key, on_wheel, on_drag, on_hover, access, tab_index, drops, enter_from, animation } = el;
         let focusable = focusable || input.is_some();
         let (children, input) = match input {
             Some(spec) => {
@@ -812,7 +813,20 @@ impl Ui {
         });
         let state = |refine: Option<Refine>| refine.map(|r| StatePaint::new(r, &paint));
         let (hover, active, focus) = (state(hover), state(active), state(focus));
-        let layer_kind = layer_kind.or_else(|| moves(&paint, hover.as_deref(), active.as_deref()).then_some(LayerKind::Cached));
+        // A node that enters from a paint with a transform moves as a layer, like one with a transform.
+        let enter = match (enter_from, transition) {
+            (Some(f), Some(timing)) if !self.reduced => {
+                let mut from = paint.clone();
+                f(&mut from);
+                // An enter changes no image: the node shows its own.
+                from.image = paint.image;
+                Some(Box::new(Anim { from, start: None, timing, velocity: Velocity::default() }))
+            }
+            _ => None,
+        };
+        let entering = enter.is_some();
+        let enter_moves = enter.as_deref().is_some_and(|a| !a.from.transform.is_identity());
+        let layer_kind = layer_kind.or_else(|| (enter_moves || moves(&paint, hover.as_deref(), active.as_deref())).then_some(LayerKind::Cached));
         let any_handler = on_click.is_some() || on_scroll.is_some() || on_metrics.is_some() || on_key.is_some() || on_wheel.is_some() || on_drag.is_some() || on_hover.is_some() || cursor.is_some() || drops.is_some();
         let handlers = any_handler.then(|| Box::new(Handlers { on_click, on_scroll, on_metrics: on_metrics.map(Box::new), on_key, on_wheel, on_drag, on_hover, on_dismiss: None, cursor, drops }));
         let idx = self.alloc_node(Node {
@@ -831,8 +845,8 @@ impl Ui {
             ignores_pointer,
             focus,
             focused: false,
-            transition,
-            anim: None,
+            transition: transition.map(Box::new),
+            anim: enter,
             text,
             icon,
             ts: ts.clone(),
@@ -857,6 +871,9 @@ impl Ui {
             paint_queued: false,
             access: (access != Access::default()).then(|| Box::new(access)),
         });
+        if entering {
+            self.animating.push(idx);
+        }
         let child_layer = match layer_kind {
             Some(kind) if parent != NONE => {
                 let l = self.alloc_layer(idx, kind);
@@ -871,6 +888,9 @@ impl Ui {
         }
         for slot in &slots {
             slot.set(Some(self.id(idx)));
+        }
+        if let Some(animation) = animation {
+            self.start_timed(self.id(idx), animation);
         }
         if self.nodes[idx as usize].handlers.as_ref().is_some_and(|h| h.on_metrics.is_some()) {
             self.metric_nodes.push(self.id(idx));
@@ -1011,6 +1031,10 @@ impl Ui {
         }
         if self.drag_input == n {
             self.drag_input = NONE;
+        }
+        // Only a node with a running change is queued, so only it needs taking out.
+        if self.nodes[n as usize].anim.is_some() {
+            self.animating.retain(|&x| x != n);
         }
         if self.node_drag == n {
             self.node_drag = NONE;
@@ -1235,37 +1259,43 @@ impl Ui {
     pub(crate) fn shown_paint(&self, n: u32) -> std::borrow::Cow<'_, Paint> {
         let node = &self.nodes[n as usize];
         let target = node.paint();
-        let Some(anim) = &node.anim else { return std::borrow::Cow::Borrowed(target) };
-        let t = if anim.duration.is_zero() {
-            1.
-        } else {
-            (self.now.saturating_duration_since(anim.start).as_secs_f32() / anim.duration.as_secs_f32()).min(1.)
-        };
-        std::borrow::Cow::Owned(anim.from.lerp(target, 1. - (1. - t).powi(3)))
+        match &node.anim {
+            Some(anim) => std::borrow::Cow::Owned(anim.paint_at(target, self.now)),
+            None => std::borrow::Cow::Borrowed(target),
+        }
     }
 
-    /// Before a change of target paint: the paint shown and the target, if
-    /// the node has a transition.
-    pub(crate) fn transition_from(&self, n: u32) -> Option<(Paint, Paint)> {
+    /// Before a change of target paint: what the node shows, its speed and
+    /// its target, if the node has a transition.
+    pub(crate) fn transition_from(&self, n: u32) -> Option<Shown> {
         let node = &self.nodes[n as usize];
-        node.transition.is_some().then(|| (self.shown_paint(n).into_owned(), node.paint().clone()))
+        node.transition.as_ref()?;
+        let target = node.paint().clone();
+        let velocity = node.anim.as_deref().map_or_else(Velocity::default, |a| a.velocity_at(&target, self.now));
+        Some(Shown { paint: self.shown_paint(n).into_owned(), velocity, target })
     }
 
     /// After a change of target paint: starts a transition from the paint
-    /// shown before it, unless the target did not move.
-    pub(crate) fn transition_to(&mut self, n: u32, from: Option<(Paint, Paint)>) {
-        let Some((shown, target)) = from else { return };
-        let now = self.now;
+    /// shown before it, unless the target did not move. A spring keeps the
+    /// speed it had. Under reduced motion the change shows at once.
+    pub(crate) fn transition_to(&mut self, n: u32, from: Option<Shown>) {
+        let Some(from) = from else { return };
+        let (now, reduced) = (self.now, self.reduced);
         let node = &mut self.nodes[n as usize];
-        if *node.paint() == target {
+        if *node.paint() == from.target {
             return;
         }
-        let Some(duration) = node.transition else { return };
-        if shown == *node.paint() {
+        let Some(timing) = node.transition.as_deref().copied() else { return };
+        let velocity = if matches!(timing, Timing::Spring { .. }) { from.velocity } else { Velocity::default() };
+        // A spring at its new target that still has speed keeps moving.
+        let at_rest = from.paint == *node.paint() && velocity == Velocity::default();
+        if reduced || at_rest {
             node.anim = None;
+            // Queued only while a change runs, so the node leaves the queue with its change.
+            self.animating.retain(|&x| x != n);
             return;
         }
-        node.anim = Some(Box::new(Anim { from: shown, start: now, duration }));
+        node.anim = Some(Box::new(Anim { from: from.paint, start: Some(now), timing, velocity }));
         if !self.animating.contains(&n) {
             self.animating.push(n);
         }

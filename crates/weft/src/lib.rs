@@ -83,6 +83,7 @@ mod scroll_metrics;
 mod shelves;
 pub mod text;
 mod text_input;
+mod timing;
 mod tree;
 
 pub use access::{Access, AccessNode, AccessValue, Role};
@@ -105,6 +106,7 @@ pub use path::{Path, Segment};
 pub use raster::FillRule;
 pub use scroll_metrics::ScrollMetrics;
 pub use shelves::{Room, Shelves};
+pub use timing::{Curve, Timing};
 pub use tree::{FrameStats, Gradient, LayerKind, NodeId, Paint, Ring, Shadow, Transform, Ui};
 
 pub use taffy;
@@ -129,3 +131,5 @@ mod scroll_metrics_tests;
 mod tests;
 #[cfg(test)]
 mod text_style_tests;
+#[cfg(test)]
+mod timing_tests;
