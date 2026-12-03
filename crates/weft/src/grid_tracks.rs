@@ -5,8 +5,6 @@
 //! maximise them, then expand the fractions. As in the grid algorithm, a gap
 //! is a track of its own between two tracks, and the lines at the two ends
 //! are tracks of no size: the lanes of an axis are gap, track, gap, ..., gap.
-//! A gap takes its part of the equal shares like every other track, so it can
-//! grow by a tiny amount. That keeps the sizes bit for bit those of the grid algorithm.
 
 use std::ops::Range;
 
@@ -23,12 +21,15 @@ pub(crate) struct Lane {
     extra: f32,
     base_plan: f32,
     limit_plan: f32,
+    /// A child of the batch takes this track: its growth limit is finite once the batch is done.
+    affected: bool,
+    /// The growth limit became finite in the last round, so the next round may grow it.
     growable: bool,
 }
 
 impl Lane {
     pub fn new(track: Track) -> Lane {
-        let mut lane = Lane { track, base: 0., limit: 0., extra: 0., base_plan: 0., limit_plan: 0., growable: false };
+        let mut lane = Lane { track, base: 0., limit: 0., extra: 0., base_plan: 0., limit_plan: 0., affected: false, growable: false };
         lane.reset();
         lane
     }
@@ -38,7 +39,7 @@ impl Lane {
             Track::Px(px) => (px.max(0.), px.max(0.)),
             Track::Fr(_) | Track::Auto => (0., f32::INFINITY),
         };
-        (self.extra, self.base_plan, self.limit_plan, self.growable) = (0., 0., 0., false);
+        (self.extra, self.base_plan, self.limit_plan, self.affected, self.growable) = (0., 0., 0., false, false);
     }
 
     /// A gap, or an end line, as a lane of the given size.
@@ -91,9 +92,9 @@ pub(crate) trait Ask {
     fn scrolls(&self, item: usize) -> bool;
 }
 
-/// The sum of `size` over the lanes.
+/// The sum of `size` over the lanes, added in double precision so that a hundred thousand lanes do not drift.
 pub(crate) fn sum(lanes: &[Lane], size: impl Fn(&Lane) -> f32) -> f32 {
-    lanes.iter().map(size).sum()
+    lanes.iter().map(|l| f64::from(size(l))).sum::<f64>() as f32
 }
 
 /// The size of the lanes in `range`, when every one of them is a pixel lane.
@@ -121,18 +122,10 @@ fn track_count(span: &Range<usize>) -> usize {
 /// The children that take no fraction track go first, by the number of tracks they take.
 /// The others come last, all together.
 fn batches(lanes: &[Lane], spans: &[Range<usize>]) -> Vec<(bool, Vec<usize>)> {
-    let flexible = |i: usize| lanes[spans[i].clone()].iter().any(Lane::is_fr);
+    let keys: Vec<(bool, usize)> = spans.iter().map(|span| if lanes[span.clone()].iter().any(Lane::is_fr) { (true, 0) } else { (false, track_count(span)) }).collect();
     let mut order: Vec<usize> = (0..spans.len()).collect();
-    order.sort_by_key(|&i| if flexible(i) { (true, 0) } else { (false, track_count(&spans[i])) });
-    let mut batches: Vec<(bool, Vec<usize>)> = Vec::new();
-    for i in order {
-        let key = (flexible(i), track_count(&spans[i]));
-        match batches.last_mut() {
-            Some((flex, items)) if *flex == key.0 && (*flex || track_count(&spans[items[0]]) == key.1) => items.push(i),
-            _ => batches.push((key.0, vec![i])),
-        }
-    }
-    batches
+    order.sort_by_key(|&i| keys[i]);
+    order.chunk_by(|&a, &b| keys[a] == keys[b]).map(|run| (keys[run[0]].0, run.to_vec())).collect()
 }
 
 fn resolve_intrinsic(lanes: &mut [Lane], spans: &[Range<usize>], room: &Room, ask: &mut impl Ask) {
@@ -166,12 +159,13 @@ fn single_track(lanes: &mut [Lane], spans: &[Range<usize>], items: &[usize], roo
         lanes[at].base = lanes[at].base.max(space);
         let max_content = ask.max_content(i, lanes);
         lanes[at].limit_plan = lanes[at].limit_plan.max(max_content);
+        lanes[at].affected = true;
     }
     for lane in lanes.iter_mut() {
-        if lane.limit_plan > 0. {
+        if lane.affected {
             lane.limit = if lane.limit == f32::INFINITY { lane.limit_plan } else { lane.limit.max(lane.limit_plan) };
         }
-        (lane.growable, lane.limit_plan) = (false, 0.);
+        (lane.growable, lane.affected, lane.limit_plan) = (false, false, 0.);
         lane.limit = lane.limit.max(lane.base);
     }
 }
@@ -230,13 +224,12 @@ fn flush_base(lanes: &mut [Lane]) {
 
 fn flush_limit(lanes: &mut [Lane], growable: bool) {
     for lane in lanes {
-        if lane.limit_plan > 0. {
-            lane.limit = if lane.limit == f32::INFINITY { lane.base + lane.limit_plan } else { lane.limit + lane.limit_plan };
-            lane.growable = growable;
-        } else {
-            lane.growable = false;
+        lane.growable = false;
+        if lane.affected {
+            lane.growable = growable && lane.limit == f32::INFINITY;
+            lane.limit = lane.limit_or_base() + lane.limit_plan;
         }
-        lane.limit_plan = 0.;
+        (lane.affected, lane.limit_plan) = (false, 0.);
     }
 }
 
@@ -260,7 +253,8 @@ fn grow_base(lanes: &mut [Lane], space: f32, affected: fn(&Lane) -> bool) {
 /// Plans the part of `space` that the growth limits of the tracks the child takes do not have
 /// yet for the auto tracks: equally, to the tracks that may grow, else to all of them.
 fn grow_limit(lanes: &mut [Lane], space: f32) {
-    if space <= 0. || !lanes.iter().any(Lane::is_auto) {
+    lanes.iter_mut().filter(|l| l.is_auto()).for_each(|l| l.affected = true);
+    if space <= 0. {
         return;
     }
     let have = sum(lanes, Lane::limit_or_base);
@@ -275,27 +269,21 @@ fn grow_limit(lanes: &mut [Lane], space: f32) {
 }
 
 /// Gives `space` in equal parts to the affected tracks, each only up to its limit, and returns what is left.
-/// A part is added to `extra` of each track. The gaps are tracks too, and take their part when it
-/// is within a hundredth of their size. The sums are made as a grid makes them, so that
-/// tracks that end an ulp short of their limits do the same here.
-fn spread(lanes: &mut [Lane], mut space: f32, affected: impl Fn(&Lane) -> bool, size: impl Fn(&Lane) -> f32, limit: impl Fn(&Lane) -> f32) -> f32 {
-    const STOP: f32 = 0.01;
-    for _ in 0..=lanes.len() {
-        if space <= STOP {
+/// A part is added to `extra` of each track. The tracks with the least room are filled first,
+/// so that each track is visited once.
+fn spread(lanes: &mut [Lane], space: f32, affected: impl Fn(&Lane) -> bool, size: impl Fn(&Lane) -> f32, limit: impl Fn(&Lane) -> f32) -> f32 {
+    let mut open: Vec<(f32, usize)> = lanes.iter().enumerate().filter(|(_, l)| affected(l)).map(|(i, l)| (limit(l) - size(l) - l.extra, i)).filter(|&(room, _)| room > 0.).collect();
+    open.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut left = space;
+    for (k, &(room, i)) in open.iter().enumerate() {
+        if left <= 0. {
             break;
         }
-        let open = |l: &Lane| size(l) + l.extra < limit(l) && affected(l);
-        let count = lanes.iter().filter(|l| open(l)).count();
-        let Some(least) = lanes.iter().filter(|l| open(l)).map(|l| limit(l) - size(l) - l.extra).min_by(f32::total_cmp) else { break };
-        let part = least.min(space / count as f32);
-        for lane in lanes.iter_mut().filter(|l| affected(l)) {
-            if part > 0. && size(lane) + lane.extra + part <= limit(lane) + STOP {
-                lane.extra += part;
-                space -= part;
-            }
-        }
+        let part = room.min(left / (open.len() - k) as f32);
+        lanes[i].extra += part;
+        left -= part;
     }
-    space
+    left.max(0.)
 }
 
 /// Gives the free space to the tracks up to their growth limits. With a max-content

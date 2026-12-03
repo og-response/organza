@@ -53,35 +53,38 @@ pub(crate) struct Fit {
 
 impl Fit {
     /// Resolves the sizes of `style` against `area`. The sizes of the box include its padding and border.
-    /// The aspect ratio gives the minimum size before the padding and the border make it
-    /// at least that big when the child is asked what it wants (`asked`), and after it when it is placed.
-    pub fn new(style: &Style, area: Size<Option<f32>>, asked: bool) -> Fit {
+    pub fn new(style: &Style, area: Size<Option<f32>>) -> Fit {
         let padding = style.padding.resolve_or_zero(area.width, zero);
         let border = style.border.resolve_or_zero(area.width, zero);
         let padding_border = (padding + border).sum_axes();
         let adjust = if style.box_sizing == BoxSizing::ContentBox { padding_border } else { Size::ZERO };
         let ratio = style.aspect_ratio;
-        let size = style.size.maybe_resolve(area, zero).maybe_apply_aspect_ratio(ratio).maybe_add(adjust);
-        let min = style.min_size.maybe_resolve(area, zero);
-        let min = if asked { min.maybe_apply_aspect_ratio(ratio).maybe_add(adjust) } else { min.maybe_add(adjust) };
+        let min = style.min_size.maybe_resolve(area, zero).maybe_add(adjust);
         let min = min.or(padding_border.map(Some)).maybe_max(padding_border);
-        let max = style.max_size.maybe_resolve(area, zero).maybe_apply_aspect_ratio(ratio).maybe_add(adjust);
-        Fit { size, min: if asked { min } else { min.maybe_apply_aspect_ratio(ratio) }, max, padding, border, ratio }
+        let max = style.max_size.maybe_resolve(area, zero).maybe_add(adjust);
+        let size = style.size.maybe_resolve(area, zero).maybe_add(adjust).maybe_clamp(min, max).maybe_apply_aspect_ratio(ratio);
+        Fit { size, min, max, padding, border, ratio }
     }
 
     /// The size a child takes in `room`: its own, or the room along an axis where it
-    /// stretches and has no auto margin. Its limits and its aspect ratio count.
+    /// stretches and has no auto margin. Its limits count first, then its aspect ratio gives
+    /// the size it has not, which its limits keep in turn.
     pub fn sized(&self, room: Size<Option<f32>>, stretch: Size<bool>, auto: Size<bool>) -> Size<Option<f32>> {
         let width = self.size.width.or(room.width.filter(|_| stretch.width && !auto.width));
-        let both = Size { width, height: self.size.height }.maybe_apply_aspect_ratio(self.ratio);
-        let height = both.height.or(room.height.filter(|_| stretch.height && !auto.height));
-        Size { width: both.width, height }.maybe_apply_aspect_ratio(self.ratio).maybe_clamp(self.min, self.max)
+        let height = self.size.height.or(room.height.filter(|_| stretch.height && !auto.height));
+        let first = Size { width, height }.maybe_clamp(self.min, self.max).maybe_apply_aspect_ratio(self.ratio);
+        first.maybe_clamp(self.min, self.max)
     }
 }
 
-/// Whether an alignment stretches a child along its axis.
-pub(crate) fn stretches(align: AlignItems) -> bool {
-    matches!(align.keyword, AlignItemsKeyword::Stretch | AlignItemsKeyword::Normal)
+/// Whether an alignment stretches a child along its axis. A child with an aspect ratio
+/// takes its height from its width, so it does not stretch in height unless it says so.
+pub(crate) fn stretches(align: AlignItems, ratio: bool) -> bool {
+    match align.keyword {
+        AlignItemsKeyword::Stretch => true,
+        AlignItemsKeyword::Normal => !ratio,
+        _ => false,
+    }
 }
 
 /// The sums of the margins of a child, with auto margins as 0. A percent margin of the sides
@@ -143,7 +146,7 @@ impl Asker<'_> {
         let margins = margin_sums(style, area.width);
         let room = area.maybe_sub(margins).maybe_max(Size::ZERO);
         let align = (style.justify_self.unwrap_or(self.items_align.0), style.align_self.unwrap_or(self.items_align.1));
-        Fit::new(style, area, true).sized(room, Size { width: stretches(align.0), height: stretches(align.1) }, auto_margins(style))
+        Fit::new(style, area).sized(room, Size { width: stretches(align.0, false), height: stretches(align.1, style.aspect_ratio.is_some()) }, auto_margins(style))
     }
 
     /// The size of a child on this axis at the given constraint, margins not included.
@@ -189,12 +192,9 @@ impl Asker<'_> {
         let ratio = style.aspect_ratio;
         let (padding, border) = (style.padding.resolve_or_zero(area.width, zero), style.border.resolve_or_zero(area.width, zero));
         let adjust = if style.box_sizing == BoxSizing::ContentBox { (padding + border).sum_axes() } else { Size::ZERO };
-        let basis = on(area, horizontal);
-        let (min, max) = if horizontal { (style.min_size.width, style.max_size.width) } else { (style.min_size.height, style.max_size.height) };
-        let extra = on(adjust.map(Some), horizontal);
-        let own = style.size.maybe_resolve(area, zero).maybe_apply_aspect_ratio(ratio).maybe_add(adjust);
-        if let Some(size) = on(own, horizontal) {
-            return Some(size.maybe_clamp(min.maybe_resolve(basis, zero).maybe_add(extra), max.maybe_resolve(basis, zero).maybe_add(extra)));
+        let none = Size { width: false, height: false };
+        if let Some(size) = on(Fit::new(style, area).sized(Size::NONE, none, none), horizontal) {
+            return Some(size);
         }
         let floor = style.min_size.maybe_resolve(area.map(|s| s.unwrap_or(0.)), zero).maybe_apply_aspect_ratio(ratio).maybe_add(adjust);
         on(floor, horizontal).or(self.scrolls(item).then_some(0.))

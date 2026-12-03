@@ -196,12 +196,12 @@ fn rerun(ui: &mut Ui, items: &mut [Item], tracks: &mut Tracks, frame: &Frame) ->
 
 /// Where each lane starts: the content start, then the sizes of the lanes before it.
 fn offsets(lanes: &[Lane], origin: f32) -> Vec<f32> {
-    let mut at = origin;
+    let mut at = f64::from(origin);
     lanes
         .iter()
         .map(|l| {
-            let here = at;
-            at += l.base;
+            let here = at as f32;
+            at += f64::from(l.base);
             here
         })
         .collect()
@@ -310,7 +310,7 @@ struct Setting {
 
 impl Setting {
     fn new(style: &Style, room: Size<f32>, items: (AlignItems, AlignItems)) -> Setting {
-        let fit = Fit::new(style, room.map(Some), false);
+        let fit = Fit::new(style, room.map(Some));
         let ltr = Direction::Ltr;
         let own_or = |align: AlignItems, own: bool| match (align.keyword, own) {
             (AlignItemsKeyword::Normal, true) => AlignItems::START,
@@ -386,6 +386,7 @@ fn align_in(area: Line<f32>, align: AlignItems, size: f32, start: Option<f32>, e
     let overflows = size + fixed.0 + fixed.1 > room;
     let keyword = if align.safety == AlignmentSafety::Safe && overflows { AlignItemsKeyword::Start } else { align.keyword };
     let offset = match keyword {
+        _ if autos > 0 => margin.0,
         AlignItemsKeyword::End | AlignItemsKeyword::FlexEnd => room - size - margin.1,
         AlignItemsKeyword::Center => (room - size + margin.0 - margin.1) / 2.,
         _ => margin.0,

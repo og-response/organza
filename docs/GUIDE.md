@@ -191,7 +191,7 @@ scroll it.
 of a `Track`: `Px` for pixels, `Fr` for a share of the free space, and `Auto`
 for the width of its content. `grid_rows` sets the first rows, and the rows
 after them are `Auto`. A child takes one cell. `col_span` and `row_span` let it
-take more, and `col_start` puts it in a column, counted from 1. Children fill
+take more (a `row_span` is at most 1000), and `col_start` puts it in a column, counted from 1. Children fill
 their cells in order, left to right, then to the next row.
 
 ```rust
@@ -212,7 +212,9 @@ fn dashboard(ui: &mut Ui) {
 }
 ```
 
-A narrow window can change the columns with `Ui::set_grid_columns`. A child
+A narrow window can change the columns with `Ui::set_grid_columns`. In
+`Ui::set_style`, `Display::Flex` turns a grid into a flex container,
+`Display::Block` makes it a grid again, and `Display::None` hides it. A child
 stretches to its cell unless it has a size or an alignment: `items_start`,
 `items_center` and `items_end` align the children in height, and the
 `justify_items` and `justify_self` of the Taffy style (`El::style`) in width. Margins take room in the cell, and

@@ -7,7 +7,7 @@ use crate::drop::{Carry, Drops};
 use crate::color::Color;
 use crate::el::{DragHandler, El, Handler, HoverHandler, KeyHandler, MetricsHandler, Refine, WheelHandler, div};
 use crate::geom::{Corners, Point, Rect, Size};
-use crate::grid::{Grid, Track};
+use crate::grid::{Grid, Track, clean_tracks};
 use crate::icon::{Icon, IconId};
 use crate::image::{ImageFill, ImageSlot};
 use crate::input::Cursor;
@@ -1426,7 +1426,7 @@ impl Ui {
     /// Does nothing on a node that is not a grid, or when the columns stay the same.
     pub fn set_grid_columns(&mut self, id: NodeId, tracks: impl IntoIterator<Item = Track>) {
         let Some(n) = self.resolve(id) else { return };
-        let tracks: Vec<Track> = tracks.into_iter().collect();
+        let tracks = clean_tracks(tracks);
         let Some(grid) = self.nodes[n as usize].grid.as_deref_mut().filter(|g| g.container) else { return };
         if grid.columns == tracks {
             return;

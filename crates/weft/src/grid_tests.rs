@@ -314,11 +314,11 @@ fn two_auto_columns_share_what_a_spanning_child_needs_in_equal_parts() {
 }
 
 #[test]
-fn a_spanning_child_gives_its_extra_to_the_track_that_can_still_grow() {
+fn a_spanning_child_shares_its_extra_beyond_the_limits_when_every_column_has_one() {
     let root = div().grid_columns([Track::Auto, Track::Auto]).children([div().w(40.).h(10.), div().h(10.), div().w(50.).h(10.).col_span(2), div().h(10.), div().h(10.)]);
     let ui = page(root);
-    assert_eq!(box_of(&ui, 3)[..3], [0., 20., 40.]);
-    assert_eq!(box_of(&ui, 4)[..3], [40., 20., 10.]);
+    assert_eq!(box_of(&ui, 3)[..3], [0., 20., 45.]);
+    assert_eq!(box_of(&ui, 4)[..3], [45., 20., 5.]);
 }
 
 #[test]
@@ -393,4 +393,210 @@ fn the_dashboard_of_the_guide_places_its_cells() {
     assert_eq!(box_of(&ui, 2)[..3], [212., 92., 288.]);
     assert_eq!(box_of(&ui, 3)[..3], [512., 92., 288.]);
     near(box_of(&ui, 4), [212., 92. + 25.888544 + 12., 588., 25.888544]);
+}
+
+fn column_widths(tracks: Vec<Track>, children: Vec<El>) -> Vec<f32> {
+    let n = tracks.len();
+    let probes = (0..n).map(|i| if i == 0 { div().h(10.).col_start(1) } else { div().h(10.) });
+    let ui = page(div().grid_columns(tracks).children(children.into_iter().chain(probes)));
+    let kids = ui.children(ui.root()).len();
+    (kids - n..kids).map(|i| box_of(&ui, i)[2]).collect()
+}
+
+#[test]
+fn a_spanning_child_shares_what_it_needs_over_columns_that_all_have_a_limit() {
+    let wide = |w: f32, span: usize| div().w(w).h(10.).col_span(span).col_start(1);
+    let got = column_widths(vec![Track::Auto; 3], vec![wide(50., 1), wide(100., 2), wide(180., 3)]);
+    assert_eq!(got.len(), 3);
+    for (g, w) in got.iter().zip([101.666664, 51.666664, 26.666672]) {
+        assert!((g - w).abs() < 1e-3, "{got:?}");
+    }
+}
+
+#[test]
+fn a_column_with_a_child_of_one_track_has_a_finite_limit_even_when_the_child_is_empty() {
+    let wide = |w: f32, span: usize| div().w(w).h(10.).col_span(span).col_start(1);
+    let ui = page(div().grid_columns([Track::Auto; 3]).children([wide(50., 1), wide(100., 2), wide(180., 3), div().h(10.).col_start(2)]));
+    assert_eq!(box_of(&ui, 3)[..3], [75., 30., 25.]);
+}
+
+/// A tiny xorshift generator, so that a failing grid can be rebuilt from its seed.
+struct Dice(u64);
+
+impl Dice {
+    fn below(&mut self, n: u64) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0 % n
+    }
+}
+
+/// The widths of columns of pixels (`Some`) and auto columns (`None`) as the CSS text gives them,
+/// for children of a known width, in a room of a known width. `items` are `(first column, columns, width)`.
+/// Written step by step from "Resolve Intrinsic Track Sizes" and "Distribute Extra Space", not for speed.
+fn css_columns(tracks: &[Option<f64>], gap: f64, room: f64, items: &[(usize, usize, f64)]) -> Vec<f64> {
+    let n = tracks.len();
+    let mut base: Vec<f64> = tracks.iter().map(|t| t.unwrap_or(0.)).collect();
+    let mut limit: Vec<f64> = tracks.iter().map(|t| t.unwrap_or(f64::INFINITY)).collect();
+    let auto = |t: usize| tracks[t].is_none();
+    for &(at, _, w) in items.iter().filter(|i| i.1 == 1 && auto(i.0)) {
+        base[at] = f64::max(base[at], w);
+        limit[at] = if limit[at].is_infinite() { w } else { f64::max(limit[at], w) };
+    }
+    (0..n).for_each(|t| limit[t] = limit[t].max(base[t]));
+    for span in 2..=items.iter().map(|i| i.1).max().unwrap_or(0) {
+        let batch: Vec<&(usize, usize, f64)> = items.iter().filter(|i| i.1 == span && (i.0..i.0 + i.1).any(auto)).collect();
+        let mut plan = vec![0.; n];
+        for &&(at, len, wanted) in &batch {
+            let tracks: Vec<usize> = (at..at + len).filter(|&t| auto(t)).collect();
+            let have: f64 = (at..at + len).map(|t| base[t]).sum::<f64>() + gap * (len - 1) as f64;
+            let mut part = vec![0.; n];
+            let left = fill(&mut part, &tracks, (wanted - have).max(0.), |t| limit[t] - base[t]);
+            fill(&mut part, &tracks, left, |_| f64::INFINITY);
+            tracks.iter().for_each(|&t| plan[t] = f64::max(plan[t], part[t]));
+        }
+        (0..n).for_each(|t| base[t] += plan[t]);
+        (0..n).for_each(|t| limit[t] = limit[t].max(base[t]));
+        let mut growable = vec![false; n];
+        for _ in 0..2 {
+            let mut plan = vec![0.; n];
+            let mut touched = vec![false; n];
+            for &&(at, len, wanted) in &batch {
+                let tracks: Vec<usize> = (at..at + len).filter(|&t| auto(t)).collect();
+                let size = |t: usize| if limit[t].is_finite() { limit[t] } else { base[t] };
+                let have: f64 = (at..at + len).map(size).sum::<f64>() + gap * (len - 1) as f64;
+                let targets: Vec<usize> = tracks.iter().copied().filter(|&t| growable[t] || limit[t].is_infinite()).collect();
+                let mut part = vec![0.; n];
+                let left = fill(&mut part, &targets, (wanted - have).max(0.), |_| f64::INFINITY);
+                fill(&mut part, &tracks, if targets.is_empty() { (wanted - have).max(0.) } else { left }, |_| f64::INFINITY);
+                tracks.iter().for_each(|&t| (plan[t], touched[t]) = (f64::max(plan[t], part[t]), true));
+            }
+            growable = vec![false; n];
+            for t in (0..n).filter(|&t| touched[t]) {
+                growable[t] = limit[t].is_infinite();
+                limit[t] = if limit[t].is_infinite() { base[t] + plan[t] } else { limit[t] + plan[t] };
+            }
+        }
+    }
+    (0..n).for_each(|t| limit[t] = if limit[t].is_infinite() { base[t] } else { limit[t] });
+    let free = room - base.iter().sum::<f64>() - gap * (n - 1) as f64;
+    let all: Vec<usize> = (0..n).collect();
+    let mut part = vec![0.; n];
+    fill(&mut part, &all, free.max(0.), |t| limit[t] - base[t]);
+    (0..n).map(|t| base[t] + part[t]).collect()
+}
+
+/// Gives `space` in equal parts to `tracks`, each up to its `room`, and returns what is left.
+fn fill(part: &mut [f64], tracks: &[usize], mut space: f64, room: impl Fn(usize) -> f64) -> f64 {
+    let mut open: Vec<usize> = tracks.iter().copied().filter(|&t| room(t) - part[t] > 1e-9).collect();
+    while space > 1e-9 && !open.is_empty() {
+        let step = open.iter().map(|&t| room(t) - part[t]).fold(space / open.len() as f64, f64::min);
+        open.iter().for_each(|&t| part[t] += step);
+        space -= step * open.len() as f64;
+        open.retain(|&t| room(t) - part[t] > 1e-9);
+    }
+    space
+}
+
+/// A random grid of pixel and auto columns, as `(columns, gap, room, children)`.
+type Sample = (Vec<Option<f64>>, f64, f64, Vec<(usize, usize, f64)>);
+
+fn random_grid(seed: u64) -> Sample {
+    let mut dice = Dice(seed * 2 + 0x9e37_79b9_7f4a_7c15);
+    let n = 1 + dice.below(6) as usize;
+    let tracks: Vec<Option<f64>> = (0..n).map(|_| (dice.below(3) == 0).then(|| dice.below(60) as f64)).collect();
+    let (gap, room) = (dice.below(3) as f64 * 4., 40. + dice.below(400) as f64);
+    let spans: Vec<usize> = (0..1 + dice.below(8)).map(|_| 1 + dice.below(n.min(4) as u64) as usize).collect();
+    let (cells, _) = place(&spans.iter().map(|&cols| span(cols, 1, 0)).collect::<Vec<_>>(), n);
+    let items = cells.iter().map(|c| (c.col, c.cols, dice.below(120) as f64)).collect();
+    (tracks, gap, room, items)
+}
+
+#[test]
+fn auto_columns_have_the_widths_the_css_text_gives_on_random_grids() {
+    for seed in 0..3000 {
+        let (tracks, gap, room, items) = random_grid(seed);
+        let with_probes: Vec<(usize, usize, f64)> = items.iter().copied().chain((0..tracks.len()).map(|i| (i, 1, 0.))).collect();
+        let want = css_columns(&tracks, gap, room, &with_probes);
+        let children = items.iter().map(|&(_, cols, w)| div().w(w as f32).h(10.).col_span(cols));
+        let template: Vec<Track> = tracks.iter().map(|t| t.map_or(Track::Auto, |px| Track::Px(px as f32))).collect();
+        let probes = (0..tracks.len()).map(|i| if i == 0 { div().h(10.).col_start(1) } else { div().h(10.) });
+        let ui = page(div().grid_columns(template).gap_x(gap as f32).w(room as f32).children(children.chain(probes)));
+        let kids = ui.children(ui.root()).len();
+        let got: Vec<f32> = (kids - tracks.len()..kids).map(|i| box_of(&ui, i)[2]).collect();
+        assert!(got.iter().zip(&want).all(|(g, w)| (f64::from(*g) - w).abs() < 0.01), "seed {seed}: {got:?} is not {want:?}, tracks {tracks:?}, gap {gap}, room {room}, items {items:?}");
+    }
+}
+
+fn height_of(grid: El) -> f32 {
+    let ui = page(grid);
+    ui.layout_size(ui.root()).expect("laid out").h
+}
+
+#[test]
+fn many_row_spans_add_up_to_the_height_they_ask_for() {
+    assert!((height_of(div().grid_cols(1).children((0..333).map(|_| div().row_span(3).h(10.)))) - 3330.).abs() < 0.01);
+    assert!((height_of(div().grid_cols(1).children((0..1000).map(|_| div().row_span(100).h(10.)))) - 10_000.).abs() < 0.1);
+}
+
+#[test]
+fn a_child_that_spans_thousands_of_rows_is_sized_in_linear_time() {
+    let rows = 30_000;
+    let heights = (0..rows).map(|i| div().h(10. + (i % 17) as f32));
+    let started = std::time::Instant::now();
+    let h = height_of(div().grid_columns([Track::Px(100.), Track::Fr(1.)]).children(std::iter::once(div().row_span(rows)).chain(heights)));
+    assert!(h > 0.);
+    assert!(started.elapsed() < std::time::Duration::from_secs(5), "sizing took {:?}", started.elapsed());
+}
+
+#[test]
+fn a_row_span_stops_at_a_thousand_rows() {
+    assert_eq!(height_of(div().grid_cols(1).gap_y(1.).child(div().row_span(1_000_000))), 999.);
+}
+
+#[test]
+fn display_in_set_style_turns_a_grid_into_flex_and_back_and_hides_it() {
+    let mut ui = page(div().grid_cols(2).children([div().h(10.), div().h(10.)]));
+    let root = ui.root();
+    assert_eq!(box_of(&ui, 1), [400., 0., 400., 10.]);
+    ui.set_style(root, |s| {
+        s.display = taffy::Display::Flex;
+        s.flex_direction = taffy::FlexDirection::Column;
+    });
+    ui.layout();
+    assert_eq!(box_of(&ui, 1)[..2], [0., 10.]);
+    ui.set_style(root, |s| s.display = taffy::Display::Block);
+    ui.layout();
+    assert_eq!(box_of(&ui, 1), [400., 0., 400., 10.]);
+    ui.set_style(root, |s| s.display = taffy::Display::None);
+    ui.layout();
+    assert_eq!(ui.layout_size(root), Some(size(0., 0.)));
+}
+
+#[test]
+fn the_same_tracks_with_a_nan_in_them_change_nothing() {
+    let mut ui = page(div().grid_columns([Track::Px(f32::NAN), Track::Fr(f32::NAN)]).grid_rows([Track::Px(f32::NAN)]).children([div().h(10.)]));
+    let root = ui.root();
+    ui.prepare();
+    ui.set_grid_columns(root, [Track::Px(f32::NAN), Track::Fr(f32::NAN)]);
+    ui.layout();
+    assert_eq!(ui.work.nodes_laid_out, 0);
+}
+
+#[test]
+fn an_aspect_ratio_keeps_the_size_a_child_states_and_clamps_the_size_it_derives() {
+    let ratio = |s: &mut taffy::Style| s.aspect_ratio = Some(2.);
+    assert_eq!(box_of(&one_cell(div().h(20.).max_w(14.).style(ratio)), 0), [0., 0., 14., 20.]);
+    assert_eq!(box_of(&one_cell(div().w(13.).max_h(5.).style(ratio)), 0), [0., 0., 13., 5.]);
+    assert_eq!(box_of(&one_cell(div().h(30.).max_h(17.).style(ratio)), 0), [0., 0., 34., 17.]);
+}
+
+#[test]
+fn an_auto_margin_has_no_room_to_take_in_a_cell_that_is_too_small() {
+    let cell = div().h(50.).items_end().style(|s| {
+        s.margin.top = taffy::LengthPercentageAuto::auto();
+        s.align_self = Some(taffy::AlignItems::END);
+    });
+    assert_eq!(box_of(&one_cell(cell), 0)[1], 0.);
 }

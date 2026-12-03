@@ -112,8 +112,8 @@ impl LayoutPartialTree for Ui {
             let is_grid = ui.nodes[i].grid.as_ref().is_some_and(|g| g.container);
             let mut output = match ui.nodes[i].style.display {
                 Display::None => return taffy::compute_hidden_layout(ui, id),
-                _ if is_grid => compute_grid(ui, id, inputs),
                 Display::Flex => compute_flexbox_layout(ui, id, inputs),
+                _ if is_grid => compute_grid(ui, id, inputs),
                 _ => compute_block_layout(ui, id, inputs, None),
             };
             if inputs.run_mode == RunMode::PerformLayout {

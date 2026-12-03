@@ -9,7 +9,7 @@ use crate::access::Access;
 use crate::color::Color;
 use crate::drop::{DropEntry, DropEvent, Drops};
 use crate::geom::{Corners, Point};
-use crate::grid::{Grid, Track};
+use crate::grid::{Grid, MAX_ROW_SPAN, Track, clean_tracks};
 use crate::image::{Fit, ImageFill, ImageId};
 use crate::focus::Key;
 use crate::input::{Cursor, DragEvent};
@@ -442,9 +442,6 @@ impl El {
         if self.style.display != Display::None {
             self.style.display = Display::Flex;
         }
-        if let Some(grid) = self.grid.as_deref_mut() {
-            grid.container = false;
-        }
     }
 
     /// Sets a flex property. A grid container keeps its display, so the property
@@ -488,7 +485,7 @@ impl El {
         }
         let grid = self.grid_part();
         grid.container = true;
-        grid.columns = tracks.into_iter().collect();
+        grid.columns = clean_tracks(tracks);
         self
     }
     /// Makes the node a grid container with `n` equal columns.
@@ -497,7 +494,7 @@ impl El {
     }
     /// Sets the first rows of the grid. The rows after them are auto.
     pub fn grid_rows(mut self, tracks: impl IntoIterator<Item = Track>) -> Self {
-        self.grid_part().rows = tracks.into_iter().collect();
+        self.grid_part().rows = clean_tracks(tracks);
         self
     }
     /// How many columns the node takes in its grid. The default is 1.
@@ -505,9 +502,9 @@ impl El {
         self.grid_part().col_span = saturate(n);
         self
     }
-    /// How many rows the node takes in its grid. The default is 1.
+    /// How many rows the node takes in its grid. The default is 1. At most 1000: more counts as 1000.
     pub fn row_span(mut self, n: usize) -> Self {
-        self.grid_part().row_span = saturate(n);
+        self.grid_part().row_span = saturate(n.min(MAX_ROW_SPAN));
         self
     }
     /// The column the node starts in, counted from 1, as in CSS. The default places it automatically.

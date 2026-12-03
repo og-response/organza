@@ -13,11 +13,24 @@ pub enum Track {
     Auto,
 }
 
+/// The most rows a child can take. A larger span counts as this many.
+pub(crate) const MAX_ROW_SPAN: usize = 1000;
+
+/// The tracks as a grid keeps them. A size of NaN or below 0 counts as 0, so that the same tracks are equal.
+pub(crate) fn clean_tracks(tracks: impl IntoIterator<Item = Track>) -> Vec<Track> {
+    let clean = |track| match track {
+        Track::Px(px) => Track::Px(px.max(0.)),
+        Track::Fr(share) => Track::Fr(share.max(0.)),
+        Track::Auto => Track::Auto,
+    };
+    tracks.into_iter().map(clean).collect()
+}
+
 /// The grid part of a node: the tracks of a grid the node is, and where the
 /// node goes in the grid it is in.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Grid {
-    /// Whether the node places its children in cells.
+    /// Whether the node is a grid. It lays out as one unless its display is flex or none.
     pub container: bool,
     pub columns: Vec<Track>,
     pub rows: Vec<Track>,
