@@ -901,9 +901,10 @@ arrow-right reaches 55, at its tip, where two outlines overlap.
 
 Measured on 3 December 2026 on the same Mac, with the wgpu text backend
 (`weft-desktop`, which also builds on the Mac), headless, before and after
-shaping simple text with harfrust directly. Base is fae5efe. **Windows and
-Linux were not measured**; their fonts are checked by the equality tests only
-when someone runs them there. Instructions retired of one `TextBackend::shape`
+shaping simple text with harfrust directly. Base is fae5efe. **The speed on
+Windows and Linux was not measured.** The results were compared there: the
+equality tests pass on both, and a separate check of 300 000 random texts and
+the fonts of the machine matches base on the Mac and on Windows. Instructions retired of one `TextBackend::shape`
 call (`proc_pid_rusage`, version 4), the lowest of 7 runs of 1500 new texts,
 default UI font at 14 px (Helvetica Neue), fonts and plans warm:
 
@@ -932,6 +933,8 @@ number before the bad character (`1234.56%`, two lines).
 First `Ui::prepare` of a page of 8000 rows of four numbers (32 000 texts, no
 window, no draw), the same run three times in turn: 1.327 G, 1.322 G, 1.322 G
 instructions on base and 0.776 G, 0.774 G, 0.776 G now (−41.5 %).
+A second program, written separately, reads 1.549–1.573 G and 0.955–0.969 G
+(−38 %), and +0.2 % for a page whose texts all take the old path.
 
 What it does not say: a text with a trailing or leading space, or with any
 other punctuation, is shaped as before, so a page of such text gains nothing.
