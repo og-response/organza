@@ -4291,3 +4291,6 @@ fn a_layer_that_is_mostly_dirty_is_walked_and_a_mostly_clean_one_is_written_in_p
     assert_frames_match_a_full_rebuild(&mut moved);
     assert!(moved.in_place_job.frames.is_empty(), "every row below the first moved, and they hold most of the instances, so the layer is walked");
 }
+
+#[path = "props.rs"]
+mod props;

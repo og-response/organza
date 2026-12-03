@@ -285,3 +285,30 @@ mod tests {
         assert_eq!(ui.scroll_y(outer.get().expect("mounted")), Some(30.), "the outer box scrolls");
     }
 }
+
+#[cfg(test)]
+mod props {
+    use weft::{Point, ScrollMetrics, Size};
+
+    use super::*;
+
+    // 8b28834: a thumb was longer than its track in a short view.
+    #[test]
+    fn the_thumb_is_never_longer_than_the_track_or_shorter_than_24_px_unless_the_track_is() {
+        let mut x = 0x2545_F491_4F6C_DD1Du64;
+        let mut next = move |n: u32| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            (x % u64::from(n)) as f32
+        };
+        for _ in 0..2000 {
+            let view = 1. + next(600);
+            let content = view + 1. + next(5000);
+            let m = ScrollMetrics { offset: Point { x: 0., y: 0. }, view: Size { w: 100., h: view }, content: Size { w: 100., h: content } };
+            let len = thumb_len(m);
+            assert!(len <= view + 1e-3 && len >= MIN_THUMB.min(view) - 1e-3, "view {view}, content {content}: thumb {len}");
+            assert!(len >= view * view / content - 1e-3 || len == view, "the thumb shows the share of the view");
+        }
+    }
+}

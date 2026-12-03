@@ -1024,3 +1024,25 @@ mod surface_policy_tests {
         assert_eq!(pick_alpha_mode(&[]), wgpu::CompositeAlphaMode::Auto);
     }
 }
+
+#[cfg(test)]
+mod props {
+    use super::clamp_range;
+
+    // 65aeb3d: a draw call asked for more instances than the layer had uploaded.
+    #[test]
+    fn a_draw_range_is_the_part_of_it_that_was_uploaded() {
+        let mut x = 0x2545_F491_4F6C_DD1Du64;
+        let mut next = move |n: u32| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            (x % u64::from(n)) as u32
+        };
+        for _ in 0..2000 {
+            let (start, len, count) = (next(50), next(50), next(50));
+            let want = (start < count && len > 0).then(|| (start, len.min(count - start)));
+            assert_eq!(clamp_range(start, len, count), want, "range {start}+{len} of {count}");
+        }
+    }
+}

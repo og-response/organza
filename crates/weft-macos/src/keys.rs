@@ -377,3 +377,28 @@ mod tests {
         assert_eq!(route(true, &shift), Route::TextSystem);
     }
 }
+
+#[cfg(test)]
+mod props {
+    use super::*;
+
+    // f6da4ed: a key that types a non-Latin letter did nothing as a shortcut.
+    #[test]
+    fn a_shortcut_key_is_the_us_key_at_its_place_for_non_latin_text_and_the_text_for_the_rest() {
+        let mut x = 0x9E37_79B9_7F4A_7C15u64;
+        let mut next = move |n: u32| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            (x % u64::from(n)) as u32
+        };
+        for _ in 0..2000 {
+            let code = next(60) as u16;
+            let (non_latin, latin) = (char::from_u32(0x0370 + next(0x300)).unwrap().to_string(), char::from_u32(0x20 + next(0x1d0)).unwrap().to_string());
+            let us = US_KEYS.get(code as usize).copied().filter(|&c| c != 0);
+            let want = us.map_or(non_latin.clone(), |c| (c as char).to_string());
+            assert_eq!(shortcut_key(non_latin.clone(), code), want, "{non_latin:?} on key {code}");
+            assert_eq!(shortcut_key(latin.clone(), code), latin, "{latin:?} on key {code}");
+        }
+    }
+}

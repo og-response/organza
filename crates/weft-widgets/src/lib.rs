@@ -35,6 +35,8 @@ mod tooltip;
 #[cfg(test)]
 mod access_tests;
 #[cfg(test)]
+mod props;
+#[cfg(test)]
 mod test_support;
 
 pub use theme::Theme;
