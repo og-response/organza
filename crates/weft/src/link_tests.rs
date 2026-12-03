@@ -388,3 +388,13 @@ fn the_guide_example_runs() {
     click(&mut ui, 80., 10.);
     assert_eq!(ui.text(slot.get().unwrap()), Some("Accepted."));
 }
+
+#[test]
+fn a_link_is_clickable_before_its_first_draw_when_the_box_is_sized_without_measuring() {
+    let seen = calls();
+    let mut ui = Ui::new(Box::new(FakeText::default()), size(200., 200.), 1., div().w(200.).child(sentence().w(100.).h(20.).on_span_click(recording(&seen))));
+    ui.layout();
+    ui.dispatch(Event::MouseDown { pos: at(20., 10.) });
+    ui.dispatch(Event::MouseUp { pos: at(20., 10.) });
+    assert_eq!(*seen.borrow(), [1]);
+}

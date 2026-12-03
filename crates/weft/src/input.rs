@@ -376,7 +376,8 @@ impl Ui {
 
     /// The index of the link span of the text `n` that is under the window point `pos`. None
     /// for a node that has no `on_span_click` handler, and for a text whose lines are not
-    /// laid out for its box: [`Self::ready_links`] makes them so before any pointer event.
+    /// laid out for its box: [`Self::ready_links`] makes them so at a press and a release, and a
+    /// frame does at its draw.
     fn link_at(&self, n: u32, pos: Point) -> Option<usize> {
         let node = &self.nodes[n as usize];
         node.handlers.as_ref()?.on_span.as_ref()?;
@@ -414,10 +415,11 @@ impl Ui {
     }
 
     /// The link a press at `pos` on node `hit` (or NONE) lands on.
-    fn press_link(&self, hit: u32, pos: Point) -> Option<PressedLink> {
+    fn press_link(&mut self, hit: u32, pos: Point) -> Option<PressedLink> {
         if hit == NONE {
             return None;
         }
+        self.ready_links(hit);
         let span = self.link_at(hit, pos)?;
         Some(PressedLink { id: self.id(hit), span, spans: self.nodes[hit as usize].text.as_deref()?.spans.clone() })
     }
@@ -427,7 +429,11 @@ impl Ui {
     /// link of the same text, and its span list has not changed in between.
     fn click_link(&mut self, pressed: Option<PressedLink>, hit: u32, pos: Point) -> bool {
         let Some(PressedLink { id, span, spans }) = pressed else { return false };
-        if hit == NONE || self.id(hit) != id || self.link_at(hit, pos) != Some(span) {
+        if hit == NONE || self.id(hit) != id {
+            return false;
+        }
+        self.ready_links(hit);
+        if self.link_at(hit, pos) != Some(span) {
             return false;
         }
         if self.nodes[hit as usize].text.as_deref().is_none_or(|t| t.spans != spans) {
@@ -532,9 +538,6 @@ impl Ui {
 
     pub(crate) fn update_hover(&mut self) -> bool {
         let hit = self.pointer.and_then(|p| self.hit_test(p));
-        if let Some(hit) = hit {
-            self.ready_links(hit.idx);
-        }
         self.update_enter(hit);
         let target = hit.map_or(NONE, |hit| self.nearest(hit.idx, |n| n.hover.is_some()));
         if target == self.hovered {
