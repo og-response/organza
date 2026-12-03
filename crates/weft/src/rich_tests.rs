@@ -497,3 +497,11 @@ fn an_underlined_element_puts_its_rule_under_the_ellipsis_in_its_own_colour() {
     assert_eq!(q[1].color, packed(red));
     assert_eq!(q[2].color, packed(Color::BLACK));
 }
+
+#[test]
+fn a_rule_is_drawn_under_an_ellipsis_that_is_alone_on_its_line() {
+    for el in [text("gamma").underline(), text("gamma").line_through(), rich_text([span("gamma")]).underline()] {
+        let ui = ui(div().w(16.).child(el.text_size(18.).truncate()));
+        assert!(instances(&ui).iter().any(|i| i.kind == KIND_QUAD));
+    }
+}

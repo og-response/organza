@@ -994,13 +994,16 @@ impl Ui {
         if !draw.spans.is_empty() {
             push_backgrounds(run, lines, draw, out);
         }
+        let rules = draw.placement.rules;
+        let underline = rules && (draw.style.underline || !draw.spans.is_empty());
+        let line_through = rules && (draw.style.line_through || !draw.spans.is_empty());
         for (k, line) in lines.iter().enumerate() {
             let at = line_at(draw, run.metrics, k, line);
-            if draw.placement.rules {
+            if underline {
                 push_rules(run, line, draw, at, Rule::Underline, out);
             }
             for_each_part(run, line, draw.spans, |span, from, to| self.push_part_glyphs(&run.glyphs[from..to], span, draw, at, out));
-            if draw.placement.rules {
+            if line_through {
                 push_rules(run, line, draw, at, Rule::LineThrough, out);
             }
         }

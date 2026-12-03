@@ -290,7 +290,8 @@ pub(crate) fn rule_pieces(run: &ShapedRun, line: &LineSpan, spans: &[StyledSpan]
         extend_rule(&mut pending, (a, b, c), &mut f);
     });
     let visible_end = x_at(line.end as usize) - line.x0;
-    if on_style && !spans.is_empty() && line.width > visible_end {
+    // A plain text's rule already spans the line, unless the line holds only the ellipsis.
+    if on_style && (!spans.is_empty() || line.start == line.end) && line.width > visible_end {
         extend_rule(&mut pending, (visible_end, line.width, style.color), &mut f);
     }
     if let Some(part) = pending {
