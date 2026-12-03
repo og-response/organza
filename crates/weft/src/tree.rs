@@ -415,6 +415,8 @@ pub(crate) struct Node {
     pub ts: Rc<TextStyle>,
     /// The questions the parent asked this node and the answers it gave.
     pub cache: LayoutCache,
+    /// Whether the node is in [`Ui::layout_changes`]: marked since the last pass.
+    pub layout_marked: bool,
     /// Whether the node waits in the layout queue of the running pass.
     pub layout_queued: bool,
     pub layout: taffy::Layout,
@@ -698,7 +700,8 @@ impl Ui {
         ui.nodes[host as usize].layer = host_layer;
         ui.nodes[host as usize].own_layer = host_layer;
         ui.layers[host_layer as usize].root = host;
-        ui.layout_changes = vec![top, host];
+        ui.mark_layout(top);
+        ui.mark_layout(host);
         ui
     }
 
@@ -921,6 +924,7 @@ impl Ui {
             icon,
             ts: ts.clone(),
             cache: LayoutCache::new(),
+            layout_marked: false,
             layout_queued: false,
             layout: taffy::Layout::new(),
             hoisted: Vec::new(),
@@ -1168,7 +1172,9 @@ impl Ui {
         }
         self.layout_dirty = true;
         self.wants_frame = true;
-        self.layout_changes.push(n);
+        if !std::mem::replace(&mut self.nodes[n as usize].layout_marked, true) {
+            self.layout_changes.push(n);
+        }
     }
 
     pub(crate) fn mark_encode(&mut self, layer: u32) {

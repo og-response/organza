@@ -326,11 +326,6 @@ impl LayoutBlockContainer for Ui {
     }
 }
 
-/// A pass that marks at least one node in this many lays out from the top,
-/// as a pass did before the queue. Queueing most of the nodes costs more than that walk.
-/// A single mark always takes the queue, so one change lays out only what it changed.
-const TOP_DOWN_SHARE: usize = 8;
-
 /// Most layout passes one call of [`Ui::layout`] runs. Opening an anchored
 /// overlay under another anchored overlay takes five: measure both, place the
 /// outer one, find the inner one placed from the outer one's old place,
@@ -358,49 +353,37 @@ impl Ui {
         self.layout_dirty = false;
         self.hover_stale = true;
         self.work.layout_runs += 1;
-        let marks = self.layout_changes.len();
-        if marks > 1 && marks * TOP_DOWN_SHARE >= self.nodes.len() {
-            self.clear_marked_paths();
+        self.queue_changes();
+        let (root_reached, host_reached) = self.run_queue();
+        if root_reached {
             self.lay_out_top(self.root);
+        }
+        if host_reached {
             self.lay_out_top(self.overlay_host);
-        } else {
-            self.queue_changes();
-            let (root_reached, host_reached) = self.run_queue();
-            if root_reached {
-                self.lay_out_top(self.root);
-            }
-            if host_reached {
-                self.lay_out_top(self.overlay_host);
-            }
         }
         self.clamp_scrolls();
     }
 
-    /// Clears the caches from each marked node up to the page, for a pass from the top.
-    /// The walk stops where it meets a node already cleared, so each node is cleared once.
-    fn clear_marked_paths(&mut self) {
-        for i in 0..self.layout_changes.len() {
-            let mut a = self.layout_changes[i];
-            while a != NONE && !self.nodes[a as usize].layout_queued {
-                self.nodes[a as usize].layout_queued = true;
-                self.nodes[a as usize].cache.clear();
-                a = self.nodes[a as usize].parent;
-            }
-        }
-        self.layout_changes.clear();
-        for node in &mut self.nodes {
-            node.layout_queued = false;
-        }
-    }
-
-    /// Queues every node marked since the last pass. A node is queued once.
+    /// Queues the nodes marked since the last pass, each once. A marked node
+    /// whose parent is marked too is not queued: the parent lays it out again,
+    /// so only its cache goes. A pass over a chain of marked nodes is then one
+    /// walk down the chain.
     fn queue_changes(&mut self) {
-        for n in std::mem::take(&mut self.layout_changes) {
-            if self.nodes[n as usize].layout_queued {
-                continue;
+        let marks = std::mem::take(&mut self.layout_changes);
+        let mut siblings = (NONE, 0);
+        for &n in &marks {
+            let parent = self.nodes[n as usize].parent;
+            if parent != NONE && self.nodes[parent as usize].layout_marked && !self.placed_by_ancestor(n) {
+                self.nodes[n as usize].cache.clear();
+            } else if !std::mem::replace(&mut self.nodes[n as usize].layout_queued, true) {
+                if parent != siblings.0 {
+                    siblings = (parent, self.depth_of(n));
+                }
+                self.layout_queue.push((siblings.1, n));
             }
-            let depth = self.depth_of(n);
-            self.enqueue(n, depth);
+        }
+        for n in marks {
+            self.nodes[n as usize].layout_marked = false;
         }
     }
 
@@ -441,7 +424,10 @@ impl Ui {
             self.lay_out_from_top(n);
             return false;
         }
-        if self.nodes[i].cache.forgot() || !self.nodes[i].cache.has_final() {
+        let parent = self.nodes[i].parent;
+        // A parent that waits in the queue is asked again, and lays this node out with its own questions.
+        let parent_waits = self.nodes[parent as usize].layout_queued;
+        if self.nodes[i].cache.forgot() || !self.nodes[i].cache.has_final() || parent_waits {
             self.nodes[i].cache.clear();
             return true;
         }
@@ -471,7 +457,7 @@ impl Ui {
     /// How many ancestors `n` has.
     fn depth_of(&self, mut n: u32) -> u32 {
         let mut depth = 0;
-        while n != NONE && self.nodes[n as usize].parent != NONE {
+        while self.nodes[n as usize].parent != NONE {
             n = self.nodes[n as usize].parent;
             depth += 1;
         }
@@ -566,9 +552,8 @@ impl Ui {
                 t.lines_width = f32::NAN;
             }
         }
-        self.layout_changes.push(self.root);
-        self.layout_changes.push(self.overlay_host);
-        self.layout_dirty = true;
+        self.mark_layout(self.root);
+        self.mark_layout(self.overlay_host);
     }
 }
 

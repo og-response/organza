@@ -790,11 +790,17 @@ fn computed_by(ui: &mut Ui, change: impl FnOnce(&mut Ui)) -> u32 {
     ui.computed
 }
 
-/// Layouts computed by one frame in which every container of a chain of `depth` changes width.
-fn computed_by_chain_change(depth: usize) -> u32 {
-    let mut ui = ui(nested_scrolls(depth));
+/// A page of `filler` boxes that never change, next to `page`.
+fn beside_filler(page: El, filler: usize) -> El {
+    div().child(page).child(div().flex_col().children((0..filler).map(|_| div().h(4.))))
+}
+
+/// Layouts computed by one frame in which every container of a chain of `depth` changes
+/// width, in a page with `filler` other nodes.
+fn computed_by_chain_change(depth: usize, filler: usize) -> u32 {
+    let mut ui = ui(beside_filler(nested_scrolls(depth), filler));
     let mut containers = Vec::new();
-    let mut n = ui.root();
+    let mut n = ui.children(ui.root())[0];
     for _ in 0..depth {
         containers.push(n);
         n = ui.children(n)[1];
@@ -814,10 +820,11 @@ fn chain_of_columns(depth: usize, leaves: usize) -> El {
     div().flex_col().child(chain_of_columns(depth - 1, leaves))
 }
 
-/// Layouts computed by one frame in which every leaf of a chain of `depth` columns changes width.
-fn computed_by_leaf_change(depth: usize, leaves: usize) -> u32 {
-    let mut ui = ui(chain_of_columns(depth, leaves));
-    let mut column = ui.root();
+/// Layouts computed by one frame in which every leaf of a chain of `depth` columns changes
+/// width, in a page with `filler` other nodes.
+fn computed_by_leaf_change(depth: usize, leaves: usize, filler: usize) -> u32 {
+    let mut ui = ui(beside_filler(chain_of_columns(depth, leaves), filler));
+    let mut column = ui.children(ui.root())[0];
     for _ in 0..depth {
         column = ui.children(column)[0];
     }
@@ -831,14 +838,14 @@ fn computed_by_leaf_change(depth: usize, leaves: usize) -> u32 {
 
 #[test]
 fn a_frame_that_changes_every_container_of_a_deep_chain_computes_each_container_a_bounded_number_of_times() {
-    let (short, deep) = (on_deep_stack(|| computed_by_chain_change(200)), on_deep_stack(|| computed_by_chain_change(400)));
+    let (short, deep) = (on_deep_stack(|| computed_by_chain_change(200, 0)), on_deep_stack(|| computed_by_chain_change(400, 0)));
     assert!(deep <= 2 * (400 + 2), "{deep} layouts computed for 400 levels: a container is computed more than twice");
     assert!(deep <= 3 * short, "{deep} layouts computed for 400 levels and {short} for 200: the cost grows with the square of the depth");
 }
 
 #[test]
 fn changes_deep_in_the_tree_cost_linearly_in_the_depth() {
-    let (short, deep) = (on_deep_stack(|| computed_by_leaf_change(200, 200)), on_deep_stack(|| computed_by_leaf_change(400, 400)));
+    let (short, deep) = (on_deep_stack(|| computed_by_leaf_change(200, 200, 0)), on_deep_stack(|| computed_by_leaf_change(400, 400, 0)));
     assert!(deep <= 3 * short, "{deep} layouts computed at depth 400 and {short} at depth 200: the cost grows with the square of the depth");
 }
 
@@ -853,4 +860,39 @@ fn a_frame_that_changes_most_of_the_tree_lays_out_the_same_as_a_layout_from_scra
         ui.set_text(ui.children(ui.children(row)[1])[0], &format!("a much longer value {i}"));
     }
     assert_full(&mut ui, "most rows changed in one frame");
+}
+
+#[test]
+fn changes_in_a_big_page_cost_what_they_cost_in_a_small_one() {
+    let (small_chain, big_chain) = (on_deep_stack(|| computed_by_chain_change(200, 0)), on_deep_stack(|| computed_by_chain_change(200, 9000)));
+    assert!(big_chain <= small_chain + 2, "{big_chain} layouts computed for a chain of changed containers in a big page, {small_chain} in a small one");
+    let (small_leaves, big_leaves) = (on_deep_stack(|| computed_by_leaf_change(200, 200, 0)), on_deep_stack(|| computed_by_leaf_change(200, 200, 9000)));
+    assert!(big_leaves <= small_leaves + 2, "{big_leaves} layouts computed for leaves deep in a big page, {small_leaves} in a small one");
+}
+
+#[test]
+fn many_changes_to_one_node_cost_what_one_change_costs() {
+    let laid_by = |changes: usize| {
+        let mut ui = ui(rows(50, true));
+        let cell = ui.children(row_of(&ui, 25))[1];
+        let width = |i: usize| if (changes - 1 - i).is_multiple_of(2) { 170. } else { 190. };
+        laid_out_by(&mut ui, |ui| (0..changes).for_each(|i| ui.set_style(cell, |s| s.size.width = taffy::Dimension::length(width(i)))))
+    };
+    assert_eq!(laid_by(501), laid_by(1), "501 changes of one node lay out the nodes that one change lays out");
+}
+
+#[test]
+fn texts_that_grow_inside_fixed_cells_lay_out_only_themselves() {
+    let mut ui = ui(rows(40, true));
+    let laid = laid_out_by(&mut ui, |ui| (0..40).for_each(|i| ui.set_text(cell_text(ui, i), &format!("a much longer value {i}"))));
+    assert!(laid <= 40, "{laid} nodes laid out for 40 texts that grow in cells that keep their size");
+}
+
+#[test]
+fn a_change_in_a_small_tree_lays_out_only_what_it_changes() {
+    let cell = div().w(100.).h(20.).overflow_hidden().child(div().w(10.).h(10.));
+    let mut ui = ui(div().flex_col().child(cell).child(div().w(10.).h(10.)).child(text("a")));
+    let inner = ui.children(ui.children(ui.root())[0])[0];
+    let laid = laid_out_by(&mut ui, |ui| ui.set_style(inner, |s| s.size.width = taffy::Dimension::length(12.)));
+    assert!(laid <= 2, "{laid} nodes laid out for one box in a cell that keeps its size, in a tree of five nodes");
 }
