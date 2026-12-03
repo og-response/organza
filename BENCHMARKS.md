@@ -338,7 +338,8 @@ app bundle. Leave the machine idle and on power while it runs.
 
 When a layer is encoded again because of a layout or text change, each subtree
 that no change reached is copied from the last encode. Only the rest is
-written again. `Ui::prepare` on a page of 1200 texts (60 rows of 20, each text
+written again. When the changed subtrees keep their number of instances, they
+are written in place, and nothing is copied. `Ui::prepare` on a page of 1200 texts (60 rows of 20, each text
 in its own box), headless, release build, median of five runs of 400 frames:
 
 | Scenario | Before (µs per frame) | After (µs per frame) |

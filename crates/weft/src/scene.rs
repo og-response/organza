@@ -10,6 +10,7 @@ use crate::image::{Fit, ImageFill, ImageId, fit};
 use crate::layout::{ellipsis_run, ensure_lines, ensure_run};
 use crate::text::{GlyphKey, LineSpan, ShapedRun, SUBPIXEL_VARIANTS, TextAlign, TextStyle, line_shift, usable_size};
 use crate::tree::{Gradient, LayerKind, NONE, Paint, Ring, Shadow, Transform, Ui};
+use rustc_hash::FxHashSet;
 
 /// How long the text atlas waits before it starts over again, after a start
 /// over that did not make room for everything.
@@ -393,6 +394,13 @@ impl Ui {
     /// instances of the last encode: it writes into the layer's spare buffer,
     /// and the two swap.
     fn encode_layer(&mut self, l: u32) {
+        let mut dirty = std::mem::take(&mut self.layers[l as usize].dirty);
+        let in_place = self.layers[l as usize].partial && self.write_in_place(l, &dirty);
+        dirty.clear();
+        self.layers[l as usize].dirty = dirty;
+        if in_place {
+            return;
+        }
         let partial = self.layers[l as usize].partial;
         if !partial {
             self.layers[l as usize].epoch = self.layers[l as usize].epoch.wrapping_add(1);
@@ -407,8 +415,8 @@ impl Ui {
             out.clear();
             (out, Vec::new())
         };
-        let mut cmds = std::mem::take(&mut self.layers[l as usize].cmds);
-        cmds.clear();
+        let old_cmds = std::mem::take(&mut self.layers[l as usize].cmds);
+        let cmds = Vec::new();
         let root = self.layers[l as usize].root;
         let mut enc = Encoding { old: &old, partial, epoch, out, cmds, seg: 0, copied: 0, changed: Vec::new() };
         if self.layers[l as usize].kind == LayerKind::Root {
@@ -427,13 +435,20 @@ impl Ui {
         self.work.layers_encoded += 1;
         self.work.instances_encoded += out.len() as u32 - copied;
         self.work.instances_copied += copied;
+        // A partial encode that wrote the same instances in the same draw calls
+        // keeps its version. It compares only what it wrote or moved.
+        let same = partial && out.len() == old.len() && cmds == old_cmds && changed.iter().all(|r| out[r.start as usize..r.end as usize] == old[r.start as usize..r.end as usize]);
         let layer = &mut self.layers[l as usize];
         layer.instances = out;
         layer.cmds = cmds;
-        layer.version += 1;
+        if !same {
+            layer.version += 1;
+        }
         if partial {
-            for range in changed {
-                layer.changes.add(layer.version, range);
+            if !same {
+                for range in changed {
+                    layer.changes.add(layer.version, range);
+                }
             }
             layer.spare = old;
             layer.spare.clear();
@@ -444,11 +459,169 @@ impl Ui {
         layer.partial = false;
     }
 
+    /// Writes the touched subtrees of layer `l` at their own places, when
+    /// each keeps its number of instances and has no image, fade group or
+    /// layer of its own. Nothing is written unless all of them can be. Returns
+    /// whether it wrote them.
+    fn write_in_place(&mut self, l: u32, dirty: &[u32]) -> bool {
+        let layer = &self.layers[l as usize];
+        let (epoch, root, emits_root) = (layer.epoch, layer.root, layer.kind == LayerKind::Root);
+        // The cheap tests of every dirty node come first, so nothing is emitted for a layer that cannot be written in place.
+        let fits = dirty.iter().all(|&d| {
+            let node = &self.nodes[d as usize];
+            !node.live || (node.layer == l && self.can_rewrite(d, epoch, d == root && emits_root))
+        });
+        if !fits {
+            return false;
+        }
+        let mut job = std::mem::take(&mut self.in_place_job);
+        job.clear(epoch);
+        let mut written = true;
+        for &d in dirty {
+            if job.covered.contains(&d) || !self.nodes[d as usize].live {
+                continue;
+            }
+            let (origin, clip) = self.drawn_frame(d, l);
+            let opacity = self.inherited_opacity(d);
+            if !self.in_place(d, origin, opacity, clip, d == root, &mut job) {
+                written = false;
+                break;
+            }
+        }
+        if written {
+            self.commit_in_place(l, &job, dirty);
+        }
+        self.in_place_job = job;
+        written
+    }
+
+    /// Stores the pieces and drawn places of a job, bumps the layer's version
+    /// when an instance changed, and clears the marks the job covered.
+    fn commit_in_place(&mut self, l: u32, job: &InPlace, dirty: &[u32]) {
+        let mut written = 0;
+        let layer = &mut self.layers[l as usize];
+        let mut bumped = false;
+        for (start, range) in &job.pieces {
+            let piece = &job.buf[range.start as usize..range.end as usize];
+            let at = *start as usize..*start as usize + piece.len();
+            written += piece.len() as u32;
+            if layer.instances[at.clone()] != *piece {
+                if !bumped {
+                    layer.version += 1;
+                    bumped = true;
+                }
+                layer.instances[at.clone()].copy_from_slice(piece);
+                layer.changes.add(layer.version, at.start as u32..at.end as u32);
+            }
+        }
+        layer.needs_encode = false;
+        layer.partial = false;
+        self.work.layers_encoded += 1;
+        self.work.instances_encoded += written;
+        for &(n, origin, opacity, clip) in &job.updates {
+            let node = &mut self.nodes[n as usize];
+            node.drawn_origin = origin;
+            node.drawn_opacity = opacity;
+            node.drawn_clip = clip;
+            node.touched = false;
+        }
+        for &d in dirty {
+            self.clear_marks_above(d, l);
+        }
+    }
+
+    /// Adds the subtree of `n` to `job`, emitted at `origin`, `opacity` and
+    /// `clip` in the place it has. Returns false when its instances do not
+    /// fit there. Children that can be copied are left where they are.
+    fn in_place(&mut self, n: u32, origin: Point, opacity: f32, clip: [f32; 4], is_layer_root: bool, job: &mut InPlace) -> bool {
+        let epoch = job.epoch;
+        if !self.can_rewrite(n, epoch, is_layer_root) || !self.children_fit(n, epoch) {
+            return false;
+        }
+        let node = &self.nodes[n as usize];
+        let (start, inst_len) = (node.inst_start, node.inst_len);
+        let from = job.buf.len();
+        if self.emit_own(n, origin, opacity, clip, &mut job.buf).is_some() || job.buf.len() - from != inst_len as usize {
+            job.buf.truncate(from);
+            return false;
+        }
+        job.pieces.push((start, from as u32..job.buf.len() as u32));
+        let below = self.paint_alpha(n, opacity, self.shown_paint(n).opacity);
+        let node = &self.nodes[n as usize];
+        let cut = node.clips().then(|| node.padding_box(origin));
+        let child_clip = cut.map_or(clip, |cut| intersect(clip, clip_of(cut)));
+        for k in 0..self.nodes[n as usize].children.len() {
+            let c = self.nodes[n as usize].children[k];
+            let child = &self.nodes[c as usize];
+            if child.style.display == taffy::Display::None || job.covered.contains(&c) {
+                continue;
+            }
+            let loc = child.layout.location;
+            let child_origin = Point { x: origin.x + loc.x, y: origin.y + loc.y };
+            if !self.can_copy(c, child_origin, below, child_clip, epoch) && !self.in_place(c, child_origin, below, child_clip, false, job) {
+                return false;
+            }
+        }
+        job.covered.insert(n);
+        job.updates.push((n, origin, opacity, clip));
+        true
+    }
+
+    /// Whether `n` can be written in place: it is shown, it was emitted in
+    /// `epoch`, and its subtree is plain. The layer's root may own its layer.
+    fn can_rewrite(&self, n: u32, epoch: u32, is_layer_root: bool) -> bool {
+        let node = &self.nodes[n as usize];
+        node.style.display != taffy::Display::None && node.inst_epoch == epoch && node.copyable && !node.fades && (node.own_layer == NONE || is_layer_root)
+    }
+
+    /// Whether the shown children of `n` take exactly the instances `n` had.
+    /// A child that was added or removed changes the length, so it has none.
+    fn children_fit(&self, n: u32, epoch: u32) -> bool {
+        let node = &self.nodes[n as usize];
+        let mut len = 0;
+        for &c in &node.children {
+            let child = &self.nodes[c as usize];
+            if child.style.display == taffy::Display::None {
+                if child.inst_epoch != 0 {
+                    return false;
+                }
+                continue;
+            }
+            if child.inst_epoch != epoch {
+                return false;
+            }
+            len += child.sub_len;
+        }
+        len == node.sub_len - node.inst_len
+    }
+
+    /// The origin of `n` in layer `l`, and the clip its own instances get from
+    /// its ancestors. The origins are added and the cuts taken from the root
+    /// down, as the encoder does, so the bits agree.
+    fn drawn_frame(&self, n: u32, l: u32) -> (Point, [f32; 4]) {
+        let layer = &self.layers[l as usize];
+        let parent = self.nodes[n as usize].parent;
+        if n == layer.root || parent == NONE {
+            return (Point::default(), NO_CLIP);
+        }
+        let (above, clip) = self.drawn_frame(parent, l);
+        let loc = self.nodes[n as usize].layout.location;
+        let origin = Point { x: above.x + loc.x, y: above.y + loc.y };
+        // A layer that is not a root layer gives its children no cut of its own root.
+        if parent == layer.root && layer.kind != LayerKind::Root {
+            return (origin, NO_CLIP);
+        }
+        let node = &self.nodes[parent as usize];
+        let clip = if node.clips() { intersect(clip, clip_of(node.padding_box(above))) } else { clip };
+        (origin, clip)
+    }
+
     /// Emits the subtree of `n` at `origin`, `opacity` and `clip` into `enc`,
     /// or copies it when `enc` is partial and nothing in it changed.
     fn encode_node(&mut self, n: u32, origin: Point, opacity: f32, clip: [f32; 4], is_layer_root: bool, enc: &mut Encoding) {
         if self.nodes[n as usize].style.display == taffy::Display::None {
             self.nodes[n as usize].touched = false;
+            self.forget_emitted(n);
             return;
         }
         if enc.partial && !is_layer_root && self.can_copy(n, origin, opacity, clip, enc.epoch) {
@@ -535,6 +708,20 @@ impl Ui {
             && node.drawn_origin.y.to_bits() == origin.y.to_bits()
             && node.drawn_opacity.to_bits() == opacity.to_bits()
             && node.drawn_clip.map(f32::to_bits) == clip.map(f32::to_bits)
+    }
+
+    /// Clears the epoch of a hidden subtree. Its instances leave the layer's
+    /// buffer, so no later partial encode may copy them from it.
+    fn forget_emitted(&mut self, n: u32) {
+        let node = &mut self.nodes[n as usize];
+        if node.inst_epoch == 0 {
+            return;
+        }
+        node.inst_epoch = 0;
+        for k in 0..node.children.len() {
+            let c = self.nodes[n as usize].children[k];
+            self.forget_emitted(c);
+        }
     }
 
     /// Copies the instances of the subtree of `n` from the last encode, and
@@ -919,6 +1106,30 @@ fn push_draw(plan: &mut Vec<DrawItem>, item: DrawItem) {
         return;
     }
     plan.push(item);
+}
+
+/// The writes of a partial encode done in place: the instances they write in
+/// `buf`, each piece as its start in the layer and its range in `buf`, the
+/// drawn place of each node written, and the nodes covered. Kept by the Ui, so
+/// a frame reuses its buffers.
+#[derive(Default)]
+pub(crate) struct InPlace {
+    epoch: u32,
+    buf: Vec<Instance>,
+    pieces: Vec<(u32, Range<u32>)>,
+    updates: Vec<(u32, Point, f32, [f32; 4])>,
+    covered: FxHashSet<u32>,
+}
+
+impl InPlace {
+    /// Empties the job for a new one in `epoch`, keeping its buffers.
+    fn clear(&mut self, epoch: u32) {
+        self.epoch = epoch;
+        self.buf.clear();
+        self.pieces.clear();
+        self.updates.clear();
+        self.covered.clear();
+    }
 }
 
 /// The state of one encode of a layer: the instances of the last encode,

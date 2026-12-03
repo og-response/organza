@@ -305,6 +305,9 @@ pub(crate) struct Layer {
     /// Which instances changed at which version, for the renderers' partial copies.
     pub changes: Changes,
     pub scroll: Point,
+    /// The nodes touched directly since the last encode. A partial encode
+    /// may write their subtrees in place.
+    pub dirty: Vec<u32>,
 }
 
 impl Layer {
@@ -537,6 +540,8 @@ pub struct Ui {
     pub(crate) work: FrameStats,
     pub(crate) last_stats: FrameStats,
     pub(crate) scratch: Vec<Instance>,
+    /// The buffers of a partial encode written in place. Kept, so a warm frame allocates nothing.
+    pub(crate) in_place_job: crate::scene::InPlace,
     pub(crate) plan: Vec<crate::scene::DrawItem>,
     pub(crate) paint_dirty: Vec<u32>,
     /// The time transitions run by, set by [`Ui::advance_to`].
@@ -616,6 +621,7 @@ impl Ui {
             work: FrameStats::default(),
             last_stats: FrameStats::default(),
             scratch: Vec::new(),
+            in_place_job: Default::default(),
             plan: Vec::new(),
             paint_dirty: Vec::new(),
             now: std::time::Instant::now(),
@@ -786,6 +792,7 @@ impl Ui {
             spare: Vec::new(),
             changes: Changes::default(),
             scroll: Point::default(),
+            dirty: Vec::new(),
         };
         let i = match self.free_layers.pop() {
             Some(i) => {
@@ -977,7 +984,8 @@ impl Ui {
         let index = index.min(children.len());
         children.insert(index, c);
         self.mark_layout(p);
-        self.mark_encode(layer);
+        self.touch(c);
+        self.mark_partial(layer);
         Some(self.id(c))
     }
 
@@ -1003,11 +1011,12 @@ impl Ui {
     pub(crate) fn free_node(&mut self, id: NodeId) {
         let Some(n) = self.resolve(id) else { return };
         let parent = self.nodes[n as usize].parent;
-        let layer = self.nodes[n as usize].layer;
         self.nodes[parent as usize].children.retain(|&c| c != n);
         self.free_subtree(n);
         self.mark_layout(parent);
-        self.mark_encode(layer);
+        let layer = self.nodes[parent as usize].draw_layer();
+        self.touch_in(parent, layer);
+        self.mark_partial(layer);
         self.drop_source_gone();
     }
 
@@ -1027,7 +1036,8 @@ impl Ui {
         let node = &self.nodes[n as usize];
         let layer = node.draw_layer();
         self.mark_layout(n);
-        self.mark_encode(layer);
+        self.touch_in(n, layer);
+        self.mark_partial(layer);
         self.drop_source_gone();
         self.close_orphans();
     }
@@ -1138,22 +1148,39 @@ impl Ui {
     /// has its ancestors marked too, so the walk stops there. The root of a
     /// layer that is not a root layer is not emitted in it, so it is not marked.
     pub(crate) fn touch(&mut self, n: u32) {
-        let layer = &self.layers[self.nodes[n as usize].layer as usize];
-        let (root, emits_root) = (layer.root, layer.kind == LayerKind::Root);
+        self.touch_in(n, self.nodes[n as usize].layer);
+    }
+
+    /// [`Ui::touch`] for the walk through `layer`, the layer that emits the
+    /// children of `n`. A node with its own layer emits its children there,
+    /// not in the layer its paint is in.
+    pub(crate) fn touch_in(&mut self, n: u32, layer: u32) {
+        self.layers[layer as usize].dirty.push(n);
         let mut cur = n;
-        while cur != NONE {
-            if cur == root && !emits_root {
-                break;
-            }
+        while self.in_layer_walk(cur, layer) {
             let node = &mut self.nodes[cur as usize];
             if node.touched {
                 break;
             }
             node.touched = true;
-            if cur == root {
-                break;
-            }
             cur = node.parent;
+        }
+    }
+
+    /// Whether a walk through `layer` covers `n`: every node of the layer, and
+    /// its root only when the layer emits its root. A walk stops at the root of
+    /// a layer that is not a root layer, so the marks of the layer above stay.
+    pub(crate) fn in_layer_walk(&self, n: u32, layer: u32) -> bool {
+        let layer = &self.layers[layer as usize];
+        n != NONE && (n != layer.root || layer.kind == LayerKind::Root)
+    }
+
+    /// Clears the marks that [`Ui::touch_in`] set above `n` in a walk through `layer`.
+    pub(crate) fn clear_marks_above(&mut self, n: u32, layer: u32) {
+        let mut cur = self.nodes[n as usize].parent;
+        while self.in_layer_walk(cur, layer) && self.nodes[cur as usize].touched {
+            self.nodes[cur as usize].touched = false;
+            cur = self.nodes[cur as usize].parent;
         }
     }
 
@@ -1180,9 +1207,10 @@ impl Ui {
             }
             self.promote(n);
             if image_changed {
-                // A texture is bound per draw call, so the node's layer is encoded again.
+                // A texture is bound per draw call, so the node is emitted again.
                 let layer = self.nodes[n as usize].layer;
-                self.mark_encode(layer);
+                self.touch(n);
+                self.mark_partial(layer);
             }
             self.queue_paint_change(n, opacity_changed);
         }
@@ -1374,7 +1402,8 @@ impl Ui {
             let (layer, parent) = (node.layer, node.parent);
             self.mark_layout(n);
             self.mark_layout(parent);
-            self.mark_encode(layer);
+            self.touch(n);
+            self.mark_partial(layer);
         }
         if display_changed && self.focused != NONE && !self.is_shown(self.focused) {
             self.blur();

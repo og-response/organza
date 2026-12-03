@@ -433,6 +433,7 @@ fn incremental_frames_match_a_full_rebuild() {
     let mut groups_with_text = 0;
     let mut ranges_used = 0;
     let (mut springs_seen, mut enters_seen, mut timed_seen) = (0, 0, 0);
+    let (mut in_place_frames, mut partial_frames) = (0, 0);
     for seed in 1..=seeds {
         let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15));
         let mut ui = ui(div().size_full().flex_col().child(random_el(&mut rng, 4)));
@@ -443,7 +444,7 @@ fn incremental_frames_match_a_full_rebuild() {
         for step in 0..40 {
             let nodes = all_nodes(&ui);
             let n = nodes[rng.below(nodes.len())];
-            let op = rng.below(51);
+            let op = rng.below(54);
             match op {
                 0 => ui.set_bg(n, rgb(rng.next() as u32 & 0xffffff)),
                 1 => ui.set_opacity(n, (rng.below(11) as f32) / 10.),
@@ -648,6 +649,20 @@ fn incremental_frames_match_a_full_rebuild() {
                     let (x, y) = (axis[rng.below(3)], axis[rng.below(3)]);
                     ui.set_style(n, |s| s.overflow = taffy::Point { x, y });
                 }
+                // A child inserted at a random index among many siblings.
+                51 => {
+                    let index = rng.below(ui.children(n).len() + 1);
+                    ui.insert(n, index, random_el(&mut rng, 2));
+                }
+                52 => ui.clear_children(n),
+                // Many siblings at once: a column of equal rows, and a row of boxes.
+                53 => {
+                    let column = rng.below(2) == 0;
+                    for k in 0..24 {
+                        let row = div().h(3. + (k % 3) as f32).bg(rgb(0x200000 + k as u32));
+                        ui.append(n, if column { row } else { row.w(4.) });
+                    }
+                }
                 // Grows or shrinks a flex child.
                 42 => ui.set_style(n, |s| {
                     s.flex_grow = rng.below(3) as f32;
@@ -710,6 +725,13 @@ fn incremental_frames_match_a_full_rebuild() {
                 let id = ui.id(ui.layers[l as usize].root);
                 assert!(offset.y <= ui.max_scroll(id).unwrap() && offset.x <= ui.max_scroll_x(id).unwrap(), "seed {seed} step {step} op {op}: a scroll past its content");
             }
+            let stats = ui.stats();
+            if stats.instances_encoded > 0 && stats.instances_copied == 0 {
+                in_place_frames += 1;
+            }
+            if stats.instances_copied > 0 {
+                partial_frames += 1;
+            }
             let incremental = instances(&ui);
             ranges_used += follow_changes(&ui, &mut copies);
             for (l, v) in &incremental {
@@ -750,6 +772,8 @@ fn incremental_frames_match_a_full_rebuild() {
     assert!(springs_seen > 0, "the fuzz never ran a spring");
     assert!(enters_seen > 0, "the fuzz never built a node that enters");
     assert!(timed_seen > 0, "the fuzz never started a timed animation");
+    assert!(in_place_frames > 0, "the fuzz never wrote a frame in place");
+    assert!(partial_frames > 0, "the fuzz never copied the rest of a layer");
 }
 
 fn list_ui(count: usize, row: impl Fn(usize) -> f32 + 'static) -> (Ui, VirtualList) {
@@ -3654,7 +3678,8 @@ fn a_small_subtree_fades_by_encoding_only_its_part() {
     ui.prepare();
     let stats = ui.stats();
     assert_eq!(stats.layers_encoded, 1);
-    assert!(stats.instances_copied >= 1, "the sibling is copied: {stats:?}");
+    assert_eq!(stats.instances_copied, 0, "the sibling is left where it is: {stats:?}");
+    assert_eq!(stats.instances_encoded, 3, "{stats:?}");
 }
 
 #[test]
@@ -3959,4 +3984,139 @@ fn the_log_of_a_layer_is_bounded_however_many_patches_happen_without_a_draw() {
     assert_eq!(ui.layer_changes(0, since), None, "the oldest version is forgotten");
     let now = ui.layer_instances(0).1;
     assert_eq!(ui.layer_changes(0, now - 1).unwrap().len(), 1);
+}
+
+/// A column of `count` rows, each a label and a value, the way a long list is built.
+fn list_of_rows(count: usize) -> Ui {
+    let rows: Vec<El> = (0..count).map(|i| div().flex_row().child(text(format!("row {i}"))).child(div().w(40.).child(text("value")))).collect();
+    ui(div().size_full().flex_col().children(rows))
+}
+
+#[test]
+fn a_style_of_one_row_encodes_that_row_and_copies_the_rest() {
+    let mut ui = list_of_rows(200);
+    let row = ui.children(ui.root())[100];
+    ui.set_style(row, |s| s.size.width = taffy::Dimension::length(150.));
+    ui.prepare();
+    let stats = ui.stats();
+    assert_eq!(stats.layers_encoded, 1);
+    assert!(stats.instances_encoded < 20, "{stats:?}");
+    assert_eq!(stats.instances_copied, 0, "{stats:?}");
+    assert_frames_match_a_full_rebuild(&mut ui);
+}
+
+#[test]
+fn appending_and_removing_a_row_encodes_that_row_only() {
+    let mut ui = list_of_rows(200);
+    let page = ui.root();
+    ui.append(page, div().flex_row().child(text("new")));
+    ui.prepare();
+    let stats = ui.stats();
+    assert!(stats.instances_encoded < 20 && stats.instances_copied > 1000, "append: {stats:?}");
+    let last = *ui.children(page).last().unwrap();
+    ui.remove(last);
+    ui.prepare();
+    let stats = ui.stats();
+    assert!(stats.instances_encoded < 20 && stats.instances_copied > 1000, "remove: {stats:?}");
+    assert_frames_match_a_full_rebuild(&mut ui);
+}
+
+#[test]
+fn inserting_and_clearing_children_keeps_the_frame_of_a_full_rebuild() {
+    let mut ui = list_of_rows(50);
+    let page = ui.root();
+    ui.insert(page, 10, div().flex_row().child(text("in front")).child(div().size(8.).bg(rgb(0x123456))));
+    assert_frames_match_a_full_rebuild(&mut ui);
+    let row = ui.children(page)[20];
+    ui.clear_children(row);
+    assert_frames_match_a_full_rebuild(&mut ui);
+}
+
+#[test]
+fn a_row_hidden_and_shown_again_is_drawn_like_a_full_rebuild() {
+    let mut ui = list_of_rows(50);
+    let page = ui.root();
+    let (a, b) = (ui.children(page)[3], ui.children(page)[30]);
+    ui.set_style(a, |s| s.display = taffy::Display::None);
+    assert_frames_match_a_full_rebuild(&mut ui);
+    ui.set_style(page, |s| s.padding.top = taffy::LengthPercentage::length(5.));
+    assert_frames_match_a_full_rebuild(&mut ui);
+    ui.set_style(a, |s| s.display = taffy::Display::Flex);
+    ui.set_style(b, |s| s.size.width = taffy::Dimension::length(90.));
+    assert_frames_match_a_full_rebuild(&mut ui);
+}
+
+#[test]
+fn a_row_that_moves_is_written_in_place_and_nothing_is_copied() {
+    let mut ui = list_of_rows(200);
+    let row = ui.children(ui.root())[10];
+    ui.set_style(row, |s| s.margin.top = taffy::LengthPercentageAuto::length(4.));
+    ui.prepare();
+    let stats = ui.stats();
+    assert_eq!(stats.layers_encoded, 1, "{stats:?}");
+    assert_eq!(stats.instances_copied, 0, "{stats:?}");
+    assert!(stats.instances_encoded > 0, "the rows below the moved one are written again: {stats:?}");
+    assert_frames_match_a_full_rebuild(&mut ui);
+}
+
+#[test]
+fn a_text_laid_out_again_with_the_same_glyph_count_is_written_in_place() {
+    let mut ui = list_of_rows(200);
+    let label = ui.children(ui.children(ui.root())[100])[0];
+    // Wider letters at the same places: the same glyphs, and spaces where they were.
+    let wider: String = ui.text(label).unwrap().chars().map(|c| if c == ' ' { ' ' } else { 'W' }).collect();
+    ui.set_text(label, &wider);
+    ui.prepare();
+    let stats = ui.stats();
+    assert_eq!(stats.instances_copied, 0, "{stats:?}");
+    assert!(stats.instances_encoded < 40, "{stats:?}");
+    assert_frames_match_a_full_rebuild(&mut ui);
+}
+
+#[test]
+fn a_change_in_the_number_of_instances_copies_the_rest_of_the_layer() {
+    let mut ui = list_of_rows(200);
+    let label = ui.children(ui.children(ui.root())[100])[0];
+    ui.set_text(label, "a much longer label than before, with many more glyphs");
+    ui.prepare();
+    let stats = ui.stats();
+    assert!(stats.instances_copied > 1000, "{stats:?}");
+    assert_frames_match_a_full_rebuild(&mut ui);
+}
+
+#[test]
+fn a_copy_that_writes_the_same_instances_raises_no_version() {
+    let mut ui = list_of_rows(50);
+    let page = ui.root();
+    // A node with a layer of its own is never copyable, so a change of its style copies the layer.
+    let layered = ui.append(page, div().layer().w(20.).h(10.)).unwrap();
+    ui.prepare();
+    let before = ui.layer_instances(0).1;
+    ui.set_style(layered, |s| s.align_self = Some(taffy::AlignSelf::START));
+    ui.prepare();
+    let stats = ui.stats();
+    assert_eq!(stats.layers_encoded, 1, "{stats:?}");
+    assert!(stats.instances_copied > 0, "the rows are copied: {stats:?}");
+    assert_eq!(ui.layer_instances(0).1, before, "the same instances in the same draw calls keep the version");
+    assert_frames_match_a_full_rebuild(&mut ui);
+}
+
+#[test]
+fn an_outer_layer_with_a_higher_index_is_copied_while_the_inner_one_is_written_in_place() {
+    // Frees layers 1 and 2, so the next layers take 2 for the outer one and 1 for the inner one.
+    let (a, b) = (Slot::default(), Slot::default());
+    let mut ui = ui(div().size_full().flex_col().child(div().layer().slot(&a)).child(div().layer().slot(&b)));
+    ui.remove(a.get().unwrap());
+    ui.remove(b.get().unwrap());
+    ui.prepare();
+    let (inner, label, outer) = (Slot::default(), Slot::default(), Slot::default());
+    let outer_el = div().layer().flex_col().slot(&outer).child(div().layer().overflow_hidden().w(50.).slot(&inner).child(text("value").slot(&label)));
+    ui.append(ui.root(), outer_el);
+    ui.prepare();
+    ui.set_text(label.get().unwrap(), "WWWWW");
+    ui.set_style(inner.get().unwrap(), |s| s.size.width = taffy::Dimension::length(60.));
+    ui.append(outer.get().unwrap(), div().h(4.));
+    ui.prepare();
+    assert!(ui.stats().layers_encoded >= 2, "{:?}", ui.stats());
+    assert_frames_match_a_full_rebuild(&mut ui);
 }
