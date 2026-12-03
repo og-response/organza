@@ -136,7 +136,7 @@ the ones that can corrupt memory or abort from an input a user controls.
 ## Kani harnesses
 
 Kani 0.68.0 (CBMC 6.11.0). Run all of them with `bench/proofs.sh [target-dir]`, two at a time, 10 minutes each
-(about 6 minutes in all on the owner's Mac). One harness: `cargo kani -p weft --harness <name>`. The harnesses live in
+(5 min 53 s in all on the owner's Mac; times below are of single runs, two at a time the two longest took about 270 s each). One harness: `cargo kani -p weft --harness <name>`. The harnesses live in
 `#[cfg(kani)] mod proofs` at the end of the file they check. They call the real functions. A normal build, test,
 clippy and doc run does not see them. Two lines of code are not the shipped ones under Kani: `MAX_ENTRIES` in
 `changes.rs` is 1 instead of 256 (so that 2 adds reach the drop), and the harnesses build `Changes` with
