@@ -511,6 +511,23 @@ fn measuring_a_baseline_row_at_another_width_does_not_leave_its_insides_there() 
     assert_eq!(before, snapshot(&ui), "the insides are back where the final layout puts them");
 }
 
+/// The least width of a text with a line limit is the width of its ellipsis,
+/// but a text of spaces only is never cut and can have no width.
+#[test]
+fn a_text_with_a_line_limit_that_becomes_spaces_changes_how_far_its_row_shrinks() {
+    let label = text("abc").whitespace_nowrap().line_clamp(2).flex_shrink_0();
+    let shrinking = div().flex_row().child(text("alpha").whitespace_nowrap()).child(label);
+    let mut ui = ui(div().child(div().w(40.).flex_row().child(shrinking).child(div().w(40.).flex_shrink_0())));
+    let row = ui.children(ui.root())[0];
+    let shrinking = ui.children(row)[0];
+    let label = ui.children(shrinking)[1];
+    let width = |ui: &Ui| ui.bounds(shrinking).unwrap().w;
+    let before = width(&ui);
+    ui.set_text(label, "   ");
+    assert_full(&mut ui, "spaces");
+    assert_eq!(width(&ui), before - 8., "narrower by the ellipsis");
+}
+
 #[test]
 fn a_fixed_node_whose_inset_changes_is_placed_again() {
     let fixed = div().style(|s| {
