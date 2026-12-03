@@ -85,7 +85,7 @@ impl Atlas {
     /// Metal cannot make it.
     pub fn make(&mut self) -> bool {
         if self.texture.is_none() {
-            self.texture = texture(&self.device, self.kind.format(), self.size);
+            self.texture = texture(&self.device, self.kind.format(), self.size, self.size);
         }
         self.texture.is_some()
     }
@@ -117,7 +117,7 @@ impl Atlas {
     /// same place. The old texture is dropped; frames in flight keep it.
     fn grow(&mut self) -> bool {
         let size = (self.size * 2).min(self.limit);
-        let Some(texture) = texture(&self.device, self.kind.format(), size) else { return false };
+        let Some(texture) = texture(&self.device, self.kind.format(), size, size) else { return false };
         if let Some(old) = &self.texture {
             let bytes = read(old, self.size, self.size, self.kind.bytes());
             write_region(&texture, 0, 0, self.size, self.size, &bytes);
@@ -135,7 +135,7 @@ impl Atlas {
         if !self.full {
             return false;
         }
-        let Some(texture) = texture(&self.device, self.kind.format(), self.size) else { return false };
+        let Some(texture) = texture(&self.device, self.kind.format(), self.size, self.size) else { return false };
         self.full = false;
         self.texture = Some(texture);
         self.shelves = Shelves::new(self.size);
@@ -152,17 +152,17 @@ impl Atlas {
     }
 }
 
-/// A square texture the shaders read.
-pub fn texture(device: &Device, format: MTLPixelFormat, size: usize) -> Option<Retained<Texture>> {
+/// A texture of `w` by `h` pixels the shaders read.
+pub fn texture(device: &Device, format: MTLPixelFormat, w: usize, h: usize) -> Option<Retained<Texture>> {
     let desc = unsafe {
-        MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(format, size, size, false)
+        MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(format, w, h, false)
     };
     desc.setUsage(MTLTextureUsage::ShaderRead);
     device.newTextureWithDescriptor(&desc)
 }
 
 /// The bytes of the top-left `w` by `h` pixels of `texture`, rows packed tightly.
-fn read(texture: &Texture, w: usize, h: usize, bytes_per_pixel: usize) -> Vec<u8> {
+pub(crate) fn read(texture: &Texture, w: usize, h: usize, bytes_per_pixel: usize) -> Vec<u8> {
     let mut bytes = vec![0u8; w * h * bytes_per_pixel];
     let region = MTLRegion { origin: MTLOrigin { x: 0, y: 0, z: 0 }, size: MTLSize { width: w, height: h, depth: 1 } };
     if let Some(pointer) = NonNull::new(bytes.as_mut_ptr().cast()) {
@@ -171,7 +171,8 @@ fn read(texture: &Texture, w: usize, h: usize, bytes_per_pixel: usize) -> Vec<u8
     bytes
 }
 
-fn write_region(texture: &Texture, x: usize, y: usize, w: usize, h: usize, bytes: &[u8]) {
+/// Writes `bytes`, `h` rows packed tightly, into the `w` pixel wide rectangle at (x, y) of `texture`.
+pub(crate) fn write_region(texture: &Texture, x: usize, y: usize, w: usize, h: usize, bytes: &[u8]) {
     let region = MTLRegion { origin: MTLOrigin { x, y, z: 0 }, size: MTLSize { width: w, height: h, depth: 1 } };
     unsafe {
         texture.replaceRegion_mipmapLevel_withBytes_bytesPerRow(

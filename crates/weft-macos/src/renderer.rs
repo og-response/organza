@@ -20,7 +20,7 @@ use rustc_hash::FxHashMap;
 use weft::scene::Instance;
 use weft::{Color, ImageId, Ui};
 
-use crate::atlas::{Atlas, Kind, SharedAtlas};
+use crate::atlas::{self, Atlas, Kind, SharedAtlas};
 
 pub const FRAMES_IN_FLIGHT: usize = 3;
 
@@ -230,23 +230,8 @@ impl Renderer {
         if width == 0 || height == 0 {
             return None;
         }
-        let desc = unsafe {
-            MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(MTLPixelFormat::RGBA8Unorm, width, height, false)
-        };
-        desc.setUsage(MTLTextureUsage::ShaderRead);
-        let texture = self.device.newTextureWithDescriptor(&desc)?;
-        let region = objc2_metal::MTLRegion {
-            origin: objc2_metal::MTLOrigin { x: 0, y: 0, z: 0 },
-            size: objc2_metal::MTLSize { width, height, depth: 1 },
-        };
-        unsafe {
-            texture.replaceRegion_mipmapLevel_withBytes_bytesPerRow(
-                region,
-                0,
-                NonNull::new(image.pixels.as_ptr() as *mut _).unwrap(),
-                width * 4,
-            );
-        }
+        let texture = atlas::texture(&self.device, MTLPixelFormat::RGBA8Unorm, width, height)?;
+        atlas::write_region(&texture, 0, 0, width, height, &image.pixels);
         self.images.insert(id, texture.clone());
         Some(texture)
     }
@@ -296,15 +281,7 @@ impl Renderer {
         }
         self.semaphore.signal();
 
-        let mut bytes = vec![0u8; width * height * 4];
-        let region = objc2_metal::MTLRegion {
-            origin: objc2_metal::MTLOrigin { x: 0, y: 0, z: 0 },
-            size: objc2_metal::MTLSize { width, height, depth: 1 },
-        };
-        if let Some(pointer) = NonNull::new(bytes.as_mut_ptr().cast()) {
-            unsafe { target.getBytes_bytesPerRow_fromRegion_mipmapLevel(pointer, width * 4, region, 0) };
-        }
-        bytes
+        atlas::read(&target, width, height, 4)
     }
 
     /// Records the plan into a command buffer that draws into `target`, and
