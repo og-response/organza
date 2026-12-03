@@ -361,8 +361,143 @@ impl From<String> for El {
     }
 }
 
+/// A number a frame can use: a finite one. Any other value acts as `default`, the value a field has when it is not set.
+pub(crate) fn finite_or(v: f32, default: f32) -> f32 {
+    if v.is_finite() { v } else { default }
+}
+
+/// A length a builder sets: a value that is not finite is not set, so the field keeps its default.
+fn dim(v: f32) -> Dimension {
+    if v.is_finite() { Dimension::length(v) } else { Dimension::auto() }
+}
+
+fn lpa(v: f32) -> LengthPercentageAuto {
+    if v.is_finite() { LengthPercentageAuto::length(v) } else { LengthPercentageAuto::auto() }
+}
+
+fn point(x: f32, y: f32) -> Point {
+    Point { x: finite_or(x, 0.), y: finite_or(y, 0.) }
+}
+
+fn shadow_of(color: Color, offset: Point, blur: f32, spread: f32) -> Shadow {
+    Shadow { color, offset: point(offset.x, offset.y), blur: finite_or(blur, 0.), spread: finite_or(spread, 0.) }
+}
+
+/// Replaces every length and percentage of a style that is not finite by the value it has when not set. `El::style` and
+/// `Ui::set_style` are the only ways a closure can set a style, so a bad value acts as if it had not been set. One sum
+/// over the numbers tests them all: it is not finite when a term is not (or when it overflows, which the repair then leaves
+/// alone). Returns whether the sum was bad, so a caller knows the style may have changed.
+pub(crate) fn finite_style(style: &mut taffy::Style) -> bool {
+    let v = |c: taffy::style::CompactLength| c.value();
+    let sum = v(style.size.width.into_raw()) + v(style.size.height.into_raw())
+        + v(style.min_size.width.into_raw()) + v(style.min_size.height.into_raw())
+        + v(style.max_size.width.into_raw()) + v(style.max_size.height.into_raw())
+        + v(style.flex_basis.into_raw())
+        + v(style.inset.left.into_raw()) + v(style.inset.right.into_raw()) + v(style.inset.top.into_raw()) + v(style.inset.bottom.into_raw())
+        + v(style.margin.left.into_raw()) + v(style.margin.right.into_raw()) + v(style.margin.top.into_raw()) + v(style.margin.bottom.into_raw())
+        + v(style.padding.left.into_raw()) + v(style.padding.right.into_raw()) + v(style.padding.top.into_raw()) + v(style.padding.bottom.into_raw())
+        + v(style.border.left.into_raw()) + v(style.border.right.into_raw()) + v(style.border.top.into_raw()) + v(style.border.bottom.into_raw())
+        + v(style.gap.width.into_raw()) + v(style.gap.height.into_raw())
+        + style.flex_grow + style.flex_shrink + style.scrollbar_width + style.aspect_ratio.unwrap_or(0.);
+    if sum.is_finite() {
+        return false;
+    }
+    repair_style(style);
+    true
+}
+
+#[cold]
+fn repair_style(style: &mut taffy::Style) {
+    use taffy::style::{ExpandedDimension as D, ExpandedLengthPercentage as P, ExpandedLengthPercentageAuto as A};
+    let bad = |v: f32| !v.is_finite();
+    let dim = |d: taffy::Dimension| match d.expand() {
+        D::Length(v) | D::Percent(v) if bad(v) => taffy::Dimension::auto(),
+        _ => d,
+    };
+    let auto = |d: taffy::LengthPercentageAuto| match d.expand() {
+        A::Length(v) | A::Percent(v) if bad(v) => taffy::LengthPercentageAuto::auto(),
+        _ => d,
+    };
+    let zero = |d: taffy::LengthPercentageAuto| match d.expand() {
+        A::Length(v) | A::Percent(v) if bad(v) => taffy::LengthPercentageAuto::length(0.),
+        _ => d,
+    };
+    let spacing = |d: taffy::LengthPercentage| match d.expand() {
+        P::Length(v) | P::Percent(v) if bad(v) => taffy::LengthPercentage::length(0.),
+        _ => d,
+    };
+    style.size.width = dim(style.size.width);
+    style.size.height = dim(style.size.height);
+    style.flex_basis = dim(style.flex_basis);
+    style.min_size.width = auto(style.min_size.width);
+    style.min_size.height = auto(style.min_size.height);
+    style.max_size.width = auto(style.max_size.width);
+    style.max_size.height = auto(style.max_size.height);
+    style.inset.left = auto(style.inset.left);
+    style.inset.right = auto(style.inset.right);
+    style.inset.top = auto(style.inset.top);
+    style.inset.bottom = auto(style.inset.bottom);
+    style.margin.left = zero(style.margin.left);
+    style.margin.right = zero(style.margin.right);
+    style.margin.top = zero(style.margin.top);
+    style.margin.bottom = zero(style.margin.bottom);
+    style.padding.left = spacing(style.padding.left);
+    style.padding.right = spacing(style.padding.right);
+    style.padding.top = spacing(style.padding.top);
+    style.padding.bottom = spacing(style.padding.bottom);
+    style.border.left = spacing(style.border.left);
+    style.border.right = spacing(style.border.right);
+    style.border.top = spacing(style.border.top);
+    style.border.bottom = spacing(style.border.bottom);
+    style.gap.width = spacing(style.gap.width);
+    style.gap.height = spacing(style.gap.height);
+    if style.aspect_ratio.is_some_and(bad) {
+        style.aspect_ratio = None;
+    }
+    style.flex_grow = finite_or(style.flex_grow, 0.);
+    style.flex_shrink = finite_or(style.flex_shrink, 1.);
+    style.scrollbar_width = finite_or(style.scrollbar_width, 0.);
+}
+
+impl Paint {
+    /// Replaces every number that is not finite by the value it has when not set. One sum over the numbers tests them all, as
+    /// in `finite_style`; the repair runs only when it is bad, and returns whether it ran. The scale is not in the sum: a node
+    /// scaled to 0, a negative number, NaN or infinity is skipped (tests in access_tests and tests), not drawn at 1.
+    pub(crate) fn make_finite(&mut self) -> bool {
+        let (t, r) = (self.transform.translate, &self.radius);
+        let (s, ring, g) = (self.shadow.unwrap_or_default(), self.ring.unwrap_or_default(), self.gradient.unwrap_or_default());
+        let sum = self.opacity + t.x + t.y + r.tl + r.tr + r.br + r.bl + s.offset.x + s.offset.y + s.blur + s.spread + ring.width + ring.gap + g.angle;
+        if sum.is_finite() {
+            return false;
+        }
+        self.repair();
+        true
+    }
+
+    #[cold]
+    fn repair(&mut self) {
+        let t = self.transform.translate;
+        self.opacity = finite_or(self.opacity, 1.);
+        self.transform.translate = point(t.x, t.y);
+        let r = &mut self.radius;
+        for c in [&mut r.tl, &mut r.tr, &mut r.br, &mut r.bl] {
+            *c = finite_or(*c, 0.);
+        }
+        if let Some(s) = &mut self.shadow {
+            *s = shadow_of(s.color, s.offset, s.blur, s.spread);
+        }
+        if let Some(ring) = &mut self.ring {
+            ring.width = finite_or(ring.width, 0.);
+            ring.gap = finite_or(ring.gap, 0.);
+        }
+        if let Some(g) = &mut self.gradient {
+            g.angle = finite_or(g.angle, 0.);
+        }
+    }
+}
+
 fn len(v: f32) -> LengthPercentage {
-    LengthPercentage::length(v)
+    LengthPercentage::length(finite_or(v, 0.))
 }
 
 macro_rules! edge_setters {
@@ -435,6 +570,7 @@ impl El {
     /// Changes the layout style directly, for the properties the other methods do not cover.
     pub fn style(mut self, f: impl FnOnce(&mut taffy::Style)) -> Self {
         f(&mut self.style);
+        finite_style(&mut self.style);
         self
     }
 
@@ -604,12 +740,12 @@ impl El {
     // Size.
     /// Sets the width in logical pixels.
     pub fn w(mut self, v: f32) -> Self {
-        self.style.size.width = Dimension::length(v);
+        self.style.size.width = dim(v);
         self
     }
     /// Sets the height in logical pixels.
     pub fn h(mut self, v: f32) -> Self {
-        self.style.size.height = Dimension::length(v);
+        self.style.size.height = dim(v);
         self
     }
     /// Sets the width and the height to `v` logical pixels each.
@@ -632,17 +768,17 @@ impl El {
     }
     /// Makes the width the fraction `f` of the parent's width: 0.5 is half, 1 is all of it.
     pub fn w_frac(mut self, f: f32) -> Self {
-        self.style.size.width = Dimension::percent(f);
+        self.style.size.width = if f.is_finite() { Dimension::percent(f) } else { Dimension::auto() };
         self
     }
     /// Sets the minimum width in logical pixels.
     pub fn min_w(mut self, v: f32) -> Self {
-        self.style.min_size.width = LengthPercentageAuto::length(v);
+        self.style.min_size.width = lpa(v);
         self
     }
     /// Sets the minimum height in logical pixels.
     pub fn min_h(mut self, v: f32) -> Self {
-        self.style.min_size.height = LengthPercentageAuto::length(v);
+        self.style.min_size.height = lpa(v);
         self
     }
     /// Lets the width shrink to 0, so a flex item can be narrower than its content.
@@ -655,12 +791,12 @@ impl El {
     }
     /// Sets the maximum width in logical pixels.
     pub fn max_w(mut self, v: f32) -> Self {
-        self.style.max_size.width = LengthPercentageAuto::length(v);
+        self.style.max_size.width = lpa(v);
         self
     }
     /// Sets the maximum height in logical pixels.
     pub fn max_h(mut self, v: f32) -> Self {
-        self.style.max_size.height = LengthPercentageAuto::length(v);
+        self.style.max_size.height = lpa(v);
         self
     }
 
@@ -686,22 +822,22 @@ impl El {
     }
     /// Sets the top inset in logical pixels: the distance from the top of the parent's box.
     pub fn top(mut self, v: f32) -> Self {
-        self.style.inset.top = LengthPercentageAuto::length(v);
+        self.style.inset.top = lpa(v);
         self
     }
     /// Sets the right inset in logical pixels: the distance from the right of the parent's box.
     pub fn right(mut self, v: f32) -> Self {
-        self.style.inset.right = LengthPercentageAuto::length(v);
+        self.style.inset.right = lpa(v);
         self
     }
     /// Sets the bottom inset in logical pixels: the distance from the bottom of the parent's box.
     pub fn bottom(mut self, v: f32) -> Self {
-        self.style.inset.bottom = LengthPercentageAuto::length(v);
+        self.style.inset.bottom = lpa(v);
         self
     }
     /// Sets the left inset in logical pixels: the distance from the left of the parent's box.
     pub fn left(mut self, v: f32) -> Self {
-        self.style.inset.left = LengthPercentageAuto::length(v);
+        self.style.inset.left = lpa(v);
         self
     }
 
@@ -754,7 +890,7 @@ impl El {
     }
     /// Rounds the corners with radius `r` in logical pixels. A radius is cut to half the smaller side.
     pub fn rounded(mut self, r: f32) -> Self {
-        self.paint.radius = Corners::all(r);
+        self.paint.radius = Corners::all(finite_or(r, 0.));
         self
     }
     /// Rounds the corners as far as they go, so a square becomes a circle.
@@ -763,7 +899,7 @@ impl El {
     }
     /// Sets the opacity, from 0 to 1. It multiplies with the opacity of the ancestors, so the subtree fades with it.
     pub fn opacity(mut self, o: f32) -> Self {
-        self.paint.opacity = o;
+        self.paint.opacity = finite_or(o, 1.);
         self
     }
     /// How the image fits the box: stretched by default, see [`Fit`]. Does
@@ -778,13 +914,13 @@ impl El {
     /// `spread` (negative shrinks it) and blurred by `blur`. The shadow is drawn
     /// under the whole box, so it shows through a box with no fill.
     pub fn shadow(mut self, color: Color, offset: Point, blur: f32, spread: f32) -> Self {
-        self.paint.shadow = Some(Shadow { color, offset, blur, spread });
+        self.paint.shadow = Some(shadow_of(color, offset, blur, spread));
         self
     }
     /// A linear gradient fill from `from` to `to`, as CSS: 0 degrees runs
     /// to the top, 90 to the right. It replaces the solid background.
     pub fn bg_gradient(mut self, angle_degrees: f32, from: Color, to: Color) -> Self {
-        self.paint.gradient = Some(Gradient { angle: angle_degrees, from, to });
+        self.paint.gradient = Some(Gradient { angle: finite_or(angle_degrees, 0.), from, to });
         self
     }
     /// Runs changes of paint over `timing`, such as hover paint. A duration
@@ -835,7 +971,7 @@ impl El {
     /// node gets its own layer, as [`El::scale`] does. Hit testing follows it,
     /// see [`Ui::hit_test`]. Not for the root.
     pub fn translate(mut self, x: f32, y: f32) -> Self {
-        self.paint.transform.translate = Point { x, y };
+        self.paint.transform.translate = point(x, y);
         self.moves()
     }
     /// The background shown while the pointer is over the node. It eases with [`El::transition`].

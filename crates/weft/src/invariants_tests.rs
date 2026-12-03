@@ -415,6 +415,21 @@ mod probe {
         let inf_radius = frame(|ui, n| ui.set_paint(n, |p| p.radius = crate::geom::Corners { tl: f32::NEG_INFINITY, tr: f32::NEG_INFINITY, br: f32::NEG_INFINITY, bl: f32::NEG_INFINITY }));
         assert_eq!(inf_radius, unset_radius);
     }
+
+    /// HOSTILE-1: `Ui::paint` is finite as soon as `set_paint` returns, before any frame, and a bad value that repairs to the
+    /// paint the node had is no change.
+    #[test]
+    fn set_paint_repairs_a_bad_value_before_the_next_frame() {
+        let b = Slot::default();
+        let mut ui = Ui::new(Box::new(crate::text::FakeText::default()), size(800., 600.), 1., div().size_full().child(div().h(40.).slot(&b)));
+        let n = b.get().unwrap();
+        ui.prepare();
+        ui.set_paint(n, |p| p.opacity = f32::NAN);
+        assert_eq!(ui.paint(n).unwrap().opacity, 1.);
+        assert!(!ui.wants_frame());
+        ui.set_paint(n, |p| p.shadow = Some(Shadow { blur: f32::INFINITY, ..Shadow::default() }));
+        assert_eq!(ui.paint(n).unwrap().shadow.unwrap().blur, 0.);
+    }
 }
 
 #[cfg(test)]

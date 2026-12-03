@@ -5,7 +5,7 @@ use crate::access::Access;
 use crate::changes::Changes;
 use crate::drop::{Carry, Drops};
 use crate::color::Color;
-use crate::el::{DragHandler, El, Handler, HoverHandler, KeyHandler, MetricsHandler, Refine, WheelHandler, div};
+use crate::el::{DragHandler, El, Handler, HoverHandler, KeyHandler, MetricsHandler, Refine, WheelHandler, div, finite_style};
 use crate::geom::{Corners, Point, Rect, Size};
 use crate::grid::{Grid, Track, clean_tracks};
 use crate::icon::{Icon, IconId};
@@ -180,11 +180,6 @@ impl Default for Paint {
     }
 }
 
-/// A number a frame can use: a finite one. Any other value acts as `default`, the value a field has when it is not set.
-fn finite_or(v: f32, default: f32) -> f32 {
-    if v.is_finite() { v } else { default }
-}
-
 /// A logical extent the layout can use: finite and not negative. Any other value keeps `last`.
 fn sane_extent(v: f32, last: f32) -> f32 {
     if v.is_finite() && v >= 0. { v } else { last }
@@ -193,85 +188,6 @@ fn sane_extent(v: f32, last: f32) -> f32 {
 /// A scale the encoder can use: finite and above 0. Any other value keeps `last`.
 fn sane_scale(v: f32, last: f32) -> f32 {
     if v.is_finite() && v > 0. { v } else { last }
-}
-
-/// Replaces every length and percentage of a style that is not finite by the value it has when not set. The style is where
-/// sizes and spacing enter the layout, so a bad value acts as if it had not been set.
-fn finite_style(style: &mut taffy::Style) {
-    use taffy::style::{ExpandedDimension as D, ExpandedLengthPercentage as P, ExpandedLengthPercentageAuto as A};
-    let bad = |v: f32| !v.is_finite();
-    let dim = |d: taffy::Dimension| match d.expand() {
-        D::Length(v) | D::Percent(v) if bad(v) => taffy::Dimension::auto(),
-        _ => d,
-    };
-    let auto = |d: taffy::LengthPercentageAuto| match d.expand() {
-        A::Length(v) | A::Percent(v) if bad(v) => taffy::LengthPercentageAuto::auto(),
-        _ => d,
-    };
-    let zero = |d: taffy::LengthPercentageAuto| match d.expand() {
-        A::Length(v) | A::Percent(v) if bad(v) => taffy::LengthPercentageAuto::length(0.),
-        _ => d,
-    };
-    let spacing = |d: taffy::LengthPercentage| match d.expand() {
-        P::Length(v) | P::Percent(v) if bad(v) => taffy::LengthPercentage::length(0.),
-        _ => d,
-    };
-    style.size.width = dim(style.size.width);
-    style.size.height = dim(style.size.height);
-    style.flex_basis = dim(style.flex_basis);
-    style.min_size.width = auto(style.min_size.width);
-    style.min_size.height = auto(style.min_size.height);
-    style.max_size.width = auto(style.max_size.width);
-    style.max_size.height = auto(style.max_size.height);
-    style.inset.left = auto(style.inset.left);
-    style.inset.right = auto(style.inset.right);
-    style.inset.top = auto(style.inset.top);
-    style.inset.bottom = auto(style.inset.bottom);
-    style.margin.left = zero(style.margin.left);
-    style.margin.right = zero(style.margin.right);
-    style.margin.top = zero(style.margin.top);
-    style.margin.bottom = zero(style.margin.bottom);
-    style.padding.left = spacing(style.padding.left);
-    style.padding.right = spacing(style.padding.right);
-    style.padding.top = spacing(style.padding.top);
-    style.padding.bottom = spacing(style.padding.bottom);
-    style.border.left = spacing(style.border.left);
-    style.border.right = spacing(style.border.right);
-    style.border.top = spacing(style.border.top);
-    style.border.bottom = spacing(style.border.bottom);
-    style.gap.width = spacing(style.gap.width);
-    style.gap.height = spacing(style.gap.height);
-    if style.aspect_ratio.is_some_and(bad) {
-        style.aspect_ratio = None;
-    }
-    style.flex_grow = finite_or(style.flex_grow, 0.);
-    style.flex_shrink = finite_or(style.flex_shrink, 1.);
-    style.scrollbar_width = finite_or(style.scrollbar_width, 0.);
-}
-
-impl Paint {
-    /// Replaces every number that is not finite by the value it has when not set. See [`finite_style`].
-    pub(crate) fn make_finite(&mut self) {
-        self.opacity = finite_or(self.opacity, 1.);
-        // The scale is not here: a node scaled to 0, a negative number, NaN or infinity is skipped (tests in access_tests and tests), not drawn at 1.
-        self.transform.translate = Point { x: finite_or(self.transform.translate.x, 0.), y: finite_or(self.transform.translate.y, 0.) };
-        let r = &mut self.radius;
-        for c in [&mut r.tl, &mut r.tr, &mut r.br, &mut r.bl] {
-            *c = finite_or(*c, 0.);
-        }
-        if let Some(s) = &mut self.shadow {
-            s.offset = Point { x: finite_or(s.offset.x, 0.), y: finite_or(s.offset.y, 0.) };
-            s.blur = finite_or(s.blur, 0.);
-            s.spread = finite_or(s.spread, 0.);
-        }
-        if let Some(ring) = &mut self.ring {
-            ring.width = finite_or(ring.width, 0.);
-            ring.gap = finite_or(ring.gap, 0.);
-        }
-        if let Some(g) = &mut self.gradient {
-            g.angle = finite_or(g.angle, 0.);
-        }
-    }
 }
 
 /// `a` at 0 and `b` at 1. Equal ends give that value at every `t`: a change
@@ -934,8 +850,7 @@ impl Ui {
 
     /// Builds `el` under `parent` (NONE for the root) in `layer`.
     fn mount(&mut self, el: El, parent: u32, layer: u32, inherited: &Rc<TextStyle>) -> u32 {
-        let El { mut style, grid, mut paint, hover, active, transition, text, rich, text_style, children, layer: layer_kind, on_click, on_scroll, on_metrics, cursor, slots, painter, icon, input, focusable, ignores_pointer, focus, on_key, on_wheel, on_drag, on_hover, access, tab_index, drops, enter_from, animation } = el;
-        paint.make_finite();
+        let El { mut style, grid, paint, hover, active, transition, text, rich, text_style, children, layer: layer_kind, on_click, on_scroll, on_metrics, cursor, slots, painter, icon, input, focusable, ignores_pointer, focus, on_key, on_wheel, on_drag, on_hover, access, tab_index, drops, enter_from, animation } = el;
         let focusable = focusable || input.is_some();
         let (children, input) = match input {
             Some(spec) => {
@@ -945,7 +860,6 @@ impl Ui {
             None => (children, None),
         };
         self.size_to_content(&paint, icon, &mut style);
-        finite_style(&mut style);
         let ts = match text_style {
             Some(refine) => Rc::new(refine.apply(inherited)),
             None => inherited.clone(),
@@ -1309,8 +1223,11 @@ impl Ui {
         // shown since the layer was encoded. Replacing it must encode again.
         let was_animating = node.anim.is_some();
         f(&mut node.paint);
-        node.paint.make_finite();
-        if node.paint != before {
+        let mut changed = node.paint != before;
+        if changed && node.paint.make_finite() {
+            changed = node.paint != before;
+        }
+        if changed {
             for state in [&mut node.hover, &mut node.active, &mut node.focus].into_iter().flatten() {
                 state.paint = state.refine.apply(&node.paint);
             }
@@ -1511,9 +1428,12 @@ impl Ui {
         let node = &mut self.nodes[n as usize];
         let before = node.style.clone();
         f(&mut node.style);
-        finite_style(&mut node.style);
+        let mut changed = node.style != before;
+        if changed && finite_style(&mut node.style) {
+            changed = node.style != before;
+        }
         let display_changed = node.style.display != before.display;
-        if node.style != before {
+        if changed {
             let (layer, parent) = (node.layer, node.parent);
             self.mark_layout(n);
             self.mark_layout(parent);
