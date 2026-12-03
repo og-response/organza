@@ -400,9 +400,9 @@ impl Ui {
             let node = &self.nodes[d as usize];
             node.live && (node.layer == l || node.own_layer == l)
         });
-        // Writing in place costs more a node than walking the layer, so it pays only while a quarter or less of the layer is dirty. A tiny layer counts as 32.
-        let few = dirty.len() * 4 <= self.layers[l as usize].instances.len().max(32);
-        let in_place = self.layers[l as usize].partial && few && self.write_in_place(l, &dirty);
+        // Writing in place costs more an instance than walking the layer, so it pays only while the dirty subtrees hold a quarter or less of it. A tiny layer counts as 32.
+        let room = self.layers[l as usize].instances.len().max(32);
+        let in_place = self.layers[l as usize].partial && self.dirty_work(&dirty) * 4 <= room && self.write_in_place(l, &dirty);
         dirty.clear();
         self.layers[l as usize].dirty = dirty;
         if in_place {
@@ -464,6 +464,34 @@ impl Ui {
         }
         layer.needs_encode = false;
         layer.partial = false;
+    }
+
+    /// The instances to write for the dirty nodes: the subtree of one with no
+    /// dirty child, which may have moved, and only the own instances of one
+    /// with a dirty child, which only changed its size.
+    fn dirty_work(&mut self, dirty: &[u32]) -> usize {
+        let mut has_dirty_child = std::mem::take(&mut self.in_place_job.has_dirty_child);
+        has_dirty_child.resize(self.nodes.len(), false);
+        let parent = |ui: &Self, d: u32| ui.nodes[d as usize].parent as usize;
+        for &d in dirty {
+            if let Some(mark) = has_dirty_child.get_mut(parent(self, d)) {
+                *mark = true;
+            }
+        }
+        let work = dirty
+            .iter()
+            .map(|&d| {
+                let node = &self.nodes[d as usize];
+                (if has_dirty_child[d as usize] { node.inst_len } else { node.sub_len }) as usize
+            })
+            .sum();
+        for &d in dirty {
+            if let Some(mark) = has_dirty_child.get_mut(parent(self, d)) {
+                *mark = false;
+            }
+        }
+        self.in_place_job.has_dirty_child = has_dirty_child;
+        work
     }
 
     /// Writes the touched subtrees of layer `l` at their own places, when
@@ -1131,6 +1159,8 @@ pub(crate) struct InPlace {
     covered: FxHashSet<u32>,
     /// The origin and clip found for the ancestors of the nodes written, so a walk to the root is made once.
     pub(crate) frames: FxHashMap<u32, (Point, [f32; 4])>,
+    /// Scratch for `dirty_work`: set for the parents of dirty nodes, and cleared again.
+    has_dirty_child: Vec<bool>,
 }
 
 impl InPlace {

@@ -4063,7 +4063,7 @@ fn a_row_hidden_and_shown_again_is_drawn_like_a_full_rebuild() {
 #[test]
 fn a_row_that_moves_is_written_in_place_and_nothing_is_copied() {
     let mut ui = list_of_rows(200);
-    let row = ui.children(ui.root())[10];
+    let row = ui.children(ui.root())[180];
     ui.set_style(row, |s| s.margin.top = taffy::LengthPercentageAuto::length(4.));
     ui.prepare();
     let stats = ui.stats();
@@ -4165,4 +4165,12 @@ fn a_layer_that_is_mostly_dirty_is_walked_and_a_mostly_clean_one_is_written_in_p
     big.set_style(cell.get().unwrap(), |s| s.size.width = taffy::Dimension::length(30.));
     assert_frames_match_a_full_rebuild(&mut big);
     assert!(!big.in_place_job.frames.is_empty(), "one cell changed, so it is written in place");
+
+    let first = Slot::default();
+    let row = |i: u32| div().h(20.).bg(rgb(0x100000 + i)).children((0..12).map(move |k| div().w(8.).h(8.).bg(rgb(0x200000 + i + k))));
+    let mut moved = ui(div().size_full().child(div().flex_col().child(row(0).slot(&first)).children((1..200).map(row))));
+    moved.prepare();
+    moved.set_style(first.get().unwrap(), |s| s.size.height = taffy::Dimension::length(22.));
+    assert_frames_match_a_full_rebuild(&mut moved);
+    assert!(moved.in_place_job.frames.is_empty(), "every row below the first moved, and they hold most of the instances, so the layer is walked");
 }
