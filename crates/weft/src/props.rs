@@ -1493,3 +1493,316 @@ fn an_input_whose_box_grows_shows_its_text_from_the_top() {
         assert!(top >= -0.01, "round {round}: the text starts {top} above the box");
     }
 }
+
+// 3333731: a text with an underline or a line-through drew no rule when its line held only the ellipsis.
+#[test]
+fn a_ruled_text_draws_a_rule_whenever_it_draws_a_glyph_even_a_lone_ellipsis() {
+    let mut rng = Rng(111);
+    for round in 0..150 {
+        let (w, px, word) = (rng.below(60) as f32, 10. + rng.below(12) as f32, ["gamma", "a bc", "x", "gamma delta"][rng.below(4)]);
+        let el = match round % 4 {
+            0 => text(word).underline(),
+            1 => text(word).line_through(),
+            2 => rich_text([span(word)]).underline(),
+            _ => rich_text([span(word), span(" z")]).line_through(),
+        };
+        let u = ui(div().w(w).child(el.text_size(px).truncate()));
+        let drawn: Vec<u32> = instances(&u).into_iter().flat_map(|(_, v)| v).map(|i| i.kind).collect();
+        let (glyphs, rules) = (drawn.iter().filter(|&&k| k == KIND_GLYPH).count(), drawn.iter().filter(|&&k| k == KIND_QUAD).count());
+        assert!(glyphs == 0 || rules > 0, "round {round}: {glyphs} glyphs and no rule at width {w}, size {px}, {word:?}");
+    }
+}
+
+/// A grid of one cell, `cell` px wide and high, in a page, with `child` in it. Gives the page and the child.
+fn in_a_cell(child: El, cell: (f32, f32)) -> (Ui, NodeId) {
+    let u = built(size(800., 600.), div().child(div().grid_columns([Track::Px(cell.0)]).grid_rows([Track::Px(cell.1)]).child(child)));
+    let child = u.children(u.children(u.root())[0])[0];
+    (u, child)
+}
+
+// ce82722: a grid child with an aspect ratio clamped before it was given its other side, and stretched in height.
+#[test]
+fn a_grid_child_with_a_ratio_keeps_the_sides_it_states_and_derives_the_other_inside_its_limits() {
+    let mut rng = Rng(113);
+    for round in 0..300 {
+        let ratio = [0.5, 1., 2., 3.][rng.below(4)];
+        let mut limits = || {
+            let (a, b) = ((rng.below(2) == 0).then(|| 10. + rng.below(90) as f32), (rng.below(2) == 0).then(|| 10. + rng.below(90) as f32));
+            match (a, b) {
+                (Some(a), Some(b)) => (Some(a.min(b)), Some(a.max(b))),
+                other => other,
+            }
+        };
+        let (w_lim, h_lim) = (limits(), limits());
+        let clamp = |v: f32, (lo, hi): (Option<f32>, Option<f32>)| v.max(lo.unwrap_or(0.)).min(hi.unwrap_or(f32::MAX));
+        let (w, h, stated) = (10. + rng.below(90) as f32, 10. + rng.below(90) as f32, rng.below(4));
+        let mut el = div().style(move |s| s.aspect_ratio = Some(ratio));
+        el = if stated != 1 && stated != 3 { el.w(w) } else { el };
+        el = if stated != 0 && stated != 3 { el.h(h) } else { el };
+        for (limit, set) in [(w_lim.0, El::min_w as fn(El, f32) -> El), (w_lim.1, El::max_w), (h_lim.0, El::min_h), (h_lim.1, El::max_h)] {
+            if let Some(v) = limit {
+                el = set(el, v);
+            }
+        }
+        let (ew, eh) = match stated {
+            0 => (clamp(w, w_lim), 0.),
+            1 => (0., clamp(h, h_lim)),
+            3 => (clamp(400., w_lim), 0.),
+            _ => (clamp(w, w_lim), clamp(h, h_lim)),
+        };
+        let (ew, eh) = match stated {
+            0 | 3 => (ew, clamp(ew / ratio, h_lim)),
+            1 => (clamp(eh * ratio, w_lim), eh),
+            _ => (ew, eh),
+        };
+        let (u, child) = in_a_cell(el, (400., 400.));
+        let b = u.bounds(child).unwrap();
+        assert!((b.w - ew).abs() < 0.01 && (b.h - eh).abs() < 0.01, "round {round}: {}x{} is not {ew}x{eh}: ratio {ratio}, stated {stated}, w {w} {w_lim:?}, h {h} {h_lim:?}", b.w, b.h);
+    }
+}
+
+// ce82722: an auto margin took room a small cell did not have, and put the child before the start of the cell.
+#[test]
+fn auto_margins_share_the_room_of_a_cell_and_never_put_a_child_before_its_start() {
+    let mut rng = Rng(115);
+    let aligns = [None, Some(taffy::AlignItems::START), Some(taffy::AlignItems::END), Some(taffy::AlignItems::CENTER)];
+    for round in 0..300 {
+        let (cell, kid) = ((20. + rng.below(100) as f32, 20. + rng.below(100) as f32), (10. + rng.below(110) as f32, 10. + rng.below(110) as f32));
+        let autos: [bool; 4] = std::array::from_fn(|_| rng.below(2) == 0);
+        let (justify, align) = (aligns[rng.below(4)], aligns[rng.below(4)]);
+        let side = |auto: bool| if auto { taffy::LengthPercentageAuto::auto() } else { taffy::LengthPercentageAuto::length(0.) };
+        let el = div().w(kid.0).h(kid.1).style(move |s| {
+            s.margin = taffy::Rect { left: side(autos[0]), right: side(autos[1]), top: side(autos[2]), bottom: side(autos[3]) };
+            (s.justify_self, s.align_self) = (justify, align);
+        });
+        let (u, child) = in_a_cell(el, cell);
+        let b = u.bounds(child).unwrap();
+        for (axis, at, room, size, (start, end)) in [("x", b.x, cell.0, kid.0, (autos[0], autos[1])), ("y", b.y, cell.1, kid.1, (autos[2], autos[3]))] {
+            let count = start as u8 + end as u8;
+            if count > 0 {
+                let want = if start { (room - size).max(0.) / count as f32 } else { 0. };
+                assert!((at - want).abs() < 0.01, "round {round}: {axis} is {at}, not {want}: cell {cell:?}, child {kid:?}, auto {autos:?}");
+            }
+        }
+    }
+}
+
+// ce82722: `set_style` could not turn a grid into a flex container, hide it, or make it a grid again.
+#[test]
+fn a_grid_lays_out_as_the_display_it_was_last_given() {
+    let mut rng = Rng(117);
+    for round in 0..40 {
+        let grid = div().w(300.).h(50.).grid_columns([Track::Px(100.), Track::Px(100.)]).children([div().w(30.).h(10.), div().w(30.).h(10.)]);
+        let mut u = built(size(800., 600.), div().child(grid));
+        let grid = u.children(u.root())[0];
+        for step in 0..5 {
+            let display = [taffy::Display::Flex, taffy::Display::Block, taffy::Display::None][rng.below(3)];
+            u.set_style(grid, |s| s.display = display);
+            u.prepare();
+            let second = u.bounds(u.children(grid)[1]).filter(|_| display != taffy::Display::None).map(|b| b.x);
+            let (own, want) = (u.layout_size(grid), match display { taffy::Display::Flex => Some(30.), taffy::Display::Block => Some(100.), _ => None });
+            assert_eq!(second, want, "round {round} step {step}: {display:?}");
+            assert_eq!(own == Some(size(0., 0.)), display == taffy::Display::None, "round {round} step {step}: {display:?} gives {own:?}");
+        }
+    }
+}
+
+// ce82722, 815d9e6: a track of NaN or infinity was not equal to itself, so setting it again laid out again, and it broke the boxes.
+#[test]
+fn tracks_of_any_number_give_boxes_that_are_finite_and_setting_them_again_lays_nothing_out() {
+    let mut rng = Rng(119);
+    let numbers = [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, -7., 0., 25., 1e30];
+    let tracks = |rng: &mut Rng| -> Vec<Track> {
+        (0..1 + rng.below(4)).map(|_| match rng.below(3) { 0 => Track::Px(numbers[rng.below(7)]), 1 => Track::Fr(numbers[rng.below(7)]), _ => Track::Auto }).collect()
+    };
+    for round in 0..120 {
+        let (columns, rows) = (tracks(&mut rng), tracks(&mut rng));
+        let mut u = built(size(400., 300.), div().grid_columns(columns.clone()).grid_rows(rows).gap(3.).children((0..5).map(|i| div().h(10.).w(20. + i as f32))));
+        for n in all_nodes(&u) {
+            let b = u.bounds(n).unwrap();
+            assert!([b.x, b.y, b.w, b.h].iter().all(|v| v.is_finite()) && b.w >= 0. && b.h >= 0., "round {round}: {b:?} for {columns:?}");
+        }
+        let root = u.root();
+        u.set_grid_columns(root, columns.clone());
+        u.layout();
+        assert_eq!(u.work.nodes_laid_out, 0, "round {round}: the same tracks {columns:?} laid out again");
+    }
+}
+
+// ce82722: a child could span a million rows, and the grid made them all.
+#[test]
+fn a_child_spans_at_most_a_thousand_rows() {
+    let mut rng = Rng(121);
+    for _ in 0..20 {
+        let n = 1 + rng.below(30_000);
+        let u = built(size(800., 600.), div().grid_cols(1).gap_y(1.).child(div().row_span(n)));
+        assert_eq!(u.layout_size(u.root()).unwrap().h, (n.min(1000) - 1) as f32, "a span of {n}");
+    }
+}
+
+// 815d9e6: `justify-content` did nothing in a grid, and auto tracks kept the size of their content in a room that was larger.
+#[test]
+fn a_grid_places_its_columns_as_justify_content_says_and_stretches_auto_columns_over_what_is_left() {
+    use taffy::AlignContent as A;
+    let mut rng = Rng(123);
+    let modes = [None, Some(A::START), Some(A::END), Some(A::CENTER), Some(A::SPACE_BETWEEN), Some(A::SPACE_AROUND), Some(A::SPACE_EVENLY), Some(A::STRETCH)];
+    for round in 0..400 {
+        let (n, gap) = (1 + rng.below(4), rng.below(3) as f32 * 4.);
+        let widths: Vec<(bool, f32)> = (0..n).map(|_| (rng.below(3) == 0, 20. + rng.below(50) as f32)).collect();
+        let used = widths.iter().map(|w| w.1).sum::<f32>() + gap * (n - 1) as f32;
+        let (room, mode) = (used + rng.below(150) as f32, rng.below(8));
+        let columns = widths.iter().map(|&(auto, w)| if auto { Track::Auto } else { Track::Px(w) });
+        let kids = widths.iter().map(|&(auto, w)| if auto { div().w(w).h(10.) } else { div().h(10.) });
+        let content = modes[mode];
+        let grid = div().w(room).h(40.).grid_columns(columns).gap_x(gap).style(move |s| s.justify_content = content.unwrap_or(s.justify_content)).children(kids);
+        let u = built(size(800., 600.), div().child(grid));
+        let (free, autos) = (room - used, widths.iter().filter(|w| w.0).count());
+        let stretch = matches!(mode, 0 | 7) && autos > 0;
+        let (lead, between) = match mode {
+            3 => (free / 2., 0.),
+            2 => (free, 0.),
+            4 if n > 1 => (0., free / (n - 1) as f32),
+            5 => (free / (2. * n as f32), free / n as f32),
+            6 => (free / (n + 1) as f32, free / (n + 1) as f32),
+            _ => (0., 0.),
+        };
+        let mut at = lead;
+        for (i, (&kid, &(auto, w))) in u.children(u.children(u.root())[0]).iter().zip(&widths).enumerate() {
+            let x = u.bounds(kid).unwrap().x;
+            assert!((x - at).abs() < 0.01, "round {round}, mode {mode}: column {i} starts at {x}, not {at}: widths {widths:?}, gap {gap}, room {room}");
+            at += w + gap + between + if stretch && auto { free / autos as f32 } else { 0. };
+        }
+    }
+}
+
+// f17d782: an icon with a side larger than a mask atlas asked for gigabytes to be rasterized.
+#[test]
+fn an_icon_wider_than_a_mask_atlas_draws_nothing_and_a_small_one_is_drawn() {
+    let mut rng = Rng(125);
+    for round in 0..24 {
+        let (w, scale) = ([3 + rng.below(30), 1500 + rng.below(3500)][round % 2] as f32, [1., 2.][rng.below(2)]);
+        let mut u = icon_ui(div().size_full(), scale);
+        let id = u.add_icon(square_icon());
+        u.append(u.root(), icon(id).w(w));
+        u.prepare();
+        let (drawn, device) = (icon_drawn(&u).len(), w * scale);
+        assert!(device <= 4095. || drawn == 0, "round {round}: an icon {device} device px wide is drawn");
+        assert!(device >= 1000. || drawn > 0, "round {round}: an icon {device} device px wide is not drawn");
+    }
+}
+
+// d2744d1: a rectangle with a side near `usize::MAX` overflowed `allocate`: a panic in debug, a wrong place in release.
+#[test]
+fn a_shelf_atlas_gives_a_place_inside_its_square_or_none_whatever_the_sides() {
+    let mut rng = Rng(127);
+    let side = |rng: &mut Rng| match rng.below(4) {
+        0 => usize::MAX - rng.below(3),
+        1 => usize::MAX / 2 + rng.below(3),
+        _ => rng.below(40),
+    };
+    for round in 0..300 {
+        let square = [usize::MAX - rng.below(2), 16 + rng.below(100), usize::MAX / 2][rng.below(3)];
+        let mut shelves = crate::shelves::Shelves::new(square);
+        for _ in 0..6 {
+            let (w, h) = (side(&mut rng), side(&mut rng));
+            if let Some((x, y)) = shelves.allocate(w, h) {
+                assert!(x.checked_add(w).is_some_and(|r| r <= square) && y.checked_add(h).is_some_and(|b| b <= square), "round {round}: {w}x{h} at {x},{y} in {square}");
+            }
+        }
+    }
+}
+
+// 01c09ae: parsing a key lower-cased its character, so a key written and read again was another key.
+#[test]
+fn a_key_written_and_read_again_is_the_same_key() {
+    let mut rng = Rng(129);
+    let chars = ['a', 'Z', 'Q', 'p', '\u{e9}', '\u{c9}', '\u{3a3}', '1', '-', '=', '/'];
+    for round in 0..500 {
+        let name = if rng.below(3) == 0 { KEY_NAMES[rng.below(KEY_NAMES.len())].to_string() } else { chars[rng.below(chars.len())].to_string() };
+        let key = Key { name, shift: rng.below(2) == 0, control: rng.below(2) == 0, option: rng.below(2) == 0, command: rng.below(2) == 0 };
+        assert_eq!(key.to_string().parse::<Key>().ok().as_ref(), Some(&key), "round {round}: {key} did not read back");
+    }
+}
+
+// f17d782: a handler that removed its own node left its id in `metric_nodes`.
+#[test]
+fn metric_handlers_that_remove_nodes_leave_no_dead_id_behind() {
+    for seed in 1..=SEEDS {
+        let mut w = world(seed);
+        let (root, kill) = (w.ui.root(), Rc::new(std::cell::Cell::new(false)));
+        for step in 0..STEPS {
+            kill.set(false);
+            let k = kill.clone();
+            let boxed = w.ui.append(root, div().w(50.).h(50.).overflow_y_scroll().on_scroll_metrics(move |ui, id, _| if k.get() { ui.remove(id) }).child(div().h(200.))).unwrap();
+            w.ui.prepare();
+            kill.set(w.rng.below(2) == 0);
+            let h = 20. + w.rng.below(60) as f32;
+            w.ui.set_style(boxed, |s| s.size.height = taffy::Dimension::length(h));
+            w.churn();
+            let stale = w.ui.metric_nodes.iter().filter(|id| w.ui.resolve(**id).is_none()).count();
+            assert_eq!(stale, 0, "seed {seed} step {step}: {stale} dead ids in metric_nodes");
+        }
+    }
+}
+
+// f17d782: a percent of a content box made negative by padding gave a box of negative size.
+#[test]
+fn no_box_is_negative_where_percent_limits_meet_padding_and_borders_in_a_short_window() {
+    let mut rng = Rng(131);
+    for round in 0..400 {
+        let pct = [0.1, 0.25, 0.5, 1.][rng.below(4)];
+        let (kind_row, kind_col, vh) = (rng.below(4), rng.below(4), 1. + rng.below(80) as f32);
+        let set = |kind: usize, s: &mut taffy::Style| match kind {
+            0 => s.size.height = taffy::Dimension::percent(pct),
+            1 => s.min_size.height = taffy::LengthPercentageAuto::percent(pct),
+            2 => s.max_size.height = taffy::LengthPercentageAuto::percent(pct),
+            _ => {}
+        };
+        let column = div().w(40. + rng.below(40) as f32).flex_col().border(rng.below(3) as f32).style(move |s| set(kind_col, s)).child(div().h(rng.below(30) as f32));
+        let row = div().p(rng.below(14) as f32).flex().h(20. + rng.below(100) as f32).style(move |s| set(kind_row, s)).child(column);
+        let mut u = Ui::new(Box::new(FakeText::default()), size(800., vh), 1., div().size_full().flex_col().child(row));
+        u.prepare();
+        for n in all_nodes(&u) {
+            let b = u.bounds(n).unwrap();
+            assert!(b.w >= 0. && b.h >= 0., "round {round}: {b:?}: row {kind_row}, column {kind_col}, {pct}, window {vh}");
+        }
+    }
+}
+
+// ce82722: the sums of many lanes were made in f32 and drifted, so spanning children did not add up to their height.
+#[test]
+fn children_that_span_rows_add_up_to_the_height_they_ask_for() {
+    let mut rng = Rng(133);
+    for round in 0..12 {
+        let (n, rows, h) = (60 + rng.below(500), 1 + rng.below(5), 3 + rng.below(30));
+        let u = built(size(800., 600.), div().grid_cols(1).children((0..n).map(|_| div().row_span(rows).h(h as f32))));
+        let got = u.layout_size(u.root()).unwrap().h;
+        assert!((got - (n * h) as f32).abs() < 0.01, "round {round}: {n} children of {h} over {rows} rows give {got}");
+    }
+}
+
+// f17d782, f7fb258: a number that is not finite set through a builder, a hover state or an enter paint reached the frame.
+#[test]
+fn bad_numbers_given_through_builders_leave_a_frame_of_finite_numbers() {
+    let mut rng = Rng(135);
+    let bad = [f32::NAN, f32::INFINITY, f32::NEG_INFINITY];
+    for round in 0..60 {
+        let v = bad[rng.below(3)];
+        let el = match round % 4 {
+            0 => div().w(40.).h(40.).bg(rgb(0xff0000)).style(move |s| s.size.width = taffy::Dimension::length(v)),
+            1 => div().w(40.).h(40.).bg(rgb(0xff0000)).hover_shadow(rgb(0), point(v, v), v, v),
+            2 => div().w(40.).h(40.).bg(rgb(0xff0000)).hover_translate(v, v),
+            _ => div().w(40.).h(40.).bg(rgb(0xff0000)).enter_from(move |p| {
+                p.opacity = v;
+                p.radius = Corners::all(v);
+            }),
+        };
+        let mut u = built(size(800., 600.), div().size_full().child(el));
+        let kid = u.children(u.root())[0];
+        let at = u.bounds(kid).unwrap().center();
+        u.dispatch(Event::MouseMove { pos: at });
+        u.advance_to(u.now + Duration::from_millis(50));
+        u.prepare();
+        crate::invariants_tests::check_invariants(&u);
+    }
+}

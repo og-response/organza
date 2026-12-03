@@ -853,3 +853,29 @@ mod tests {
     }
 
 }
+
+#[cfg(test)]
+mod props {
+    use super::*;
+
+    // f17d782: a glyph box that was not finite or was huge overflowed the integer edges of the frame.
+    #[test]
+    fn a_glyph_frame_has_edges_inside_the_atlas_range_or_no_glyph() {
+        let mut x = 0x9E37_79B9_7F4A_7C15u64;
+        let mut next = move |n: u64| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            x % n
+        };
+        let numbers = [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 0., -3., 1e30, 3e9, 32766., 40000.];
+        for round in 0..1000 {
+            let mut pick = || if next(2) == 0 { numbers[next(9) as usize] } else { next(200) as f64 - 60. + next(10) as f64 / 10. };
+            let bounds = CGRect { origin: CGPoint { x: pick(), y: pick() }, size: CGSize { width: pick(), height: pick() } };
+            if let Some(f) = Frame::new(bounds, next(SUBPIXEL_VARIANTS as u64) as u8) {
+                let (right, top) = (f.left + f.width as i32, f.bottom + f.height as i32);
+                assert!([f.left, right, f.bottom, top].iter().all(|e| e.abs() <= i16::MAX as i32) && f.width > 0 && f.height > 0 && top == f.top, "round {round}: {bounds:?}");
+            }
+        }
+    }
+}
