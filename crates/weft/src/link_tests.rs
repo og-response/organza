@@ -398,3 +398,20 @@ fn a_link_is_clickable_before_its_first_draw_when_the_box_is_sized_without_measu
     ui.dispatch(Event::MouseUp { pos: at(20., 10.) });
     assert_eq!(*seen.borrow(), [1]);
 }
+
+#[test]
+fn a_changed_text_with_the_same_styles_and_lengths_cancels_the_press() {
+    let seen = calls();
+    let slot = Slot::default();
+    let text = rich_text([span("go "), span("abc").link()]).text_size(10.).line_height(20.).slot(&slot).on_span_click(recording(&seen));
+    let mut ui = ui(div().w(200.).child(text));
+    let id = slot.get().unwrap();
+    press(&mut ui, at(20., 10.));
+    ui.set_rich_text(id, [span("go "), span("xyz").link()]);
+    release(&mut ui, at(20., 10.));
+    assert!(seen.borrow().is_empty());
+    press(&mut ui, at(20., 10.));
+    ui.set_text(id, "go xyz");
+    release(&mut ui, at(20., 10.));
+    assert!(seen.borrow().is_empty());
+}

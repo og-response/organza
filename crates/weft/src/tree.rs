@@ -1549,6 +1549,10 @@ impl Ui {
         if &*t.text == text && *t.spans == *spans {
             return;
         }
+        if self.pressed_link.as_ref().is_some_and(|p| p.id.idx == n) {
+            self.pressed_link = None;
+        }
+        let t = self.nodes[n as usize].text.as_deref().unwrap();
         let (font, size) = (t.font, t.style.size);
         if &*t.text == text && same_run(&t.spans, &spans, font, text.len()) {
             // The same pieces in the same fonts: the run and the lines stay, and only the paint changes.

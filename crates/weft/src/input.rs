@@ -2,7 +2,7 @@ use crate::geom::{Point, Rect, Size};
 use crate::hit::SEARCH_MIN;
 use crate::layout::{ellipsis_run, ensure_lines, ensure_run};
 use crate::overlay::Reach;
-use crate::rich::{StyledSpan, link_at};
+use crate::rich::link_at;
 use crate::text::line_shift;
 use crate::tree::{Handlers, LayerKind, NONE, Node, NodeId, Ui};
 
@@ -33,12 +33,11 @@ pub enum Cursor {
     ResizeY,
 }
 
-/// The link span a press landed on: its text, its index and the span list of the
-/// text then. A release counts only while the text still has that span list.
+/// The link span a press landed on: its text and its index. A change of the
+/// text's content drops it, see `set_text_node`.
 pub(crate) struct PressedLink {
-    id: NodeId,
+    pub(crate) id: NodeId,
     span: usize,
-    spans: Box<[StyledSpan]>,
 }
 
 /// A platform input event, in window coordinates in logical pixels.
@@ -421,22 +420,19 @@ impl Ui {
         }
         self.ready_links(hit);
         let span = self.link_at(hit, pos)?;
-        Some(PressedLink { id: self.id(hit), span, spans: self.nodes[hit as usize].text.as_deref()?.spans.clone() })
+        Some(PressedLink { id: self.id(hit), span })
     }
 
     /// Calls the `on_span_click` handler for a release at `pos` on node `hit` (or NONE) that
     /// ends `pressed`. Returns whether it ran: the press and the release are on the same
-    /// link of the same text, and its span list has not changed in between.
+    /// link of the same text, and the text has not changed in between.
     fn click_link(&mut self, pressed: Option<PressedLink>, hit: u32, pos: Point) -> bool {
-        let Some(PressedLink { id, span, spans }) = pressed else { return false };
+        let Some(PressedLink { id, span }) = pressed else { return false };
         if hit == NONE || self.id(hit) != id {
             return false;
         }
         self.ready_links(hit);
         if self.link_at(hit, pos) != Some(span) {
-            return false;
-        }
-        if self.nodes[hit as usize].text.as_deref().is_none_or(|t| t.spans != spans) {
             return false;
         }
         self.call_handler(hit, |h| &mut h.on_span, |ui, id, h| h(ui, id, span)).is_some()
