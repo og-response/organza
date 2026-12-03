@@ -386,8 +386,8 @@ fn shadow_of(color: Color, offset: Point, blur: f32, spread: f32) -> Shadow {
 /// Replaces every length and percentage of a style that is not finite by the value it has when not set. `El::style` and
 /// `Ui::set_style` are the only ways a closure can set a style, so a bad value acts as if it had not been set. One sum
 /// over the numbers tests them all: it is not finite when a term is not (or when it overflows, which the repair then leaves
-/// alone). Returns whether the sum was bad, so a caller knows the style may have changed.
-pub(crate) fn finite_style(style: &mut taffy::Style) -> bool {
+/// alone).
+pub(crate) fn finite_style(style: &mut taffy::Style) {
     let v = |c: taffy::style::CompactLength| c.value();
     let sum = v(style.size.width.into_raw()) + v(style.size.height.into_raw())
         + v(style.min_size.width.into_raw()) + v(style.min_size.height.into_raw())
@@ -399,11 +399,9 @@ pub(crate) fn finite_style(style: &mut taffy::Style) -> bool {
         + v(style.border.left.into_raw()) + v(style.border.right.into_raw()) + v(style.border.top.into_raw()) + v(style.border.bottom.into_raw())
         + v(style.gap.width.into_raw()) + v(style.gap.height.into_raw())
         + style.flex_grow + style.flex_shrink + style.scrollbar_width + style.aspect_ratio.unwrap_or(0.);
-    if sum.is_finite() {
-        return false;
+    if !sum.is_finite() {
+        repair_style(style);
     }
-    repair_style(style);
-    true
 }
 
 #[cold]
@@ -465,8 +463,16 @@ impl Paint {
     /// scaled to 0, a negative number, NaN or infinity is skipped (tests in access_tests and tests), not drawn at 1.
     pub(crate) fn make_finite(&mut self) -> bool {
         let (t, r) = (self.transform.translate, &self.radius);
-        let (s, ring, g) = (self.shadow.unwrap_or_default(), self.ring.unwrap_or_default(), self.gradient.unwrap_or_default());
-        let sum = self.opacity + t.x + t.y + r.tl + r.tr + r.br + r.bl + s.offset.x + s.offset.y + s.blur + s.spread + ring.width + ring.gap + g.angle;
+        let mut sum = self.opacity + t.x + t.y + r.tl + r.tr + r.br + r.bl;
+        if let Some(s) = &self.shadow {
+            sum += s.offset.x + s.offset.y + s.blur + s.spread;
+        }
+        if let Some(ring) = &self.ring {
+            sum += ring.width + ring.gap;
+        }
+        if let Some(g) = &self.gradient {
+            sum += g.angle;
+        }
         if sum.is_finite() {
             return false;
         }

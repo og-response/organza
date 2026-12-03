@@ -1428,9 +1428,10 @@ impl Ui {
         let node = &mut self.nodes[n as usize];
         let before = node.style.clone();
         f(&mut node.style);
-        let mut changed = node.style != before;
-        if changed && finite_style(&mut node.style) {
-            changed = node.style != before;
+        let changed = node.style != before;
+        if changed {
+            // Only a changed style can have a bad number. A repair that gives back the old style still counts as a change.
+            finite_style(&mut node.style);
         }
         let display_changed = node.style.display != before.display;
         if changed {
