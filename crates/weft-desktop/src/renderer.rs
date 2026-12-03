@@ -2,11 +2,11 @@
 //! the layer's version changes, one draw per plan item. Each frame is encoded
 //! and submitted at once, so one uniform buffer serves every item.
 
-use std::collections::HashMap;
 use std::io;
 use std::ops::Range;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
+use rustc_hash::FxHashMap;
 use weft::scene::Instance;
 use weft::{Color, ImageId, Ui};
 
@@ -71,7 +71,7 @@ pub struct Renderer {
     generations: (u64, u64),
     /// The texture group for items with no image.
     blank: wgpu::BindGroup,
-    images: HashMap<ImageId, GpuImage>,
+    images: FxHashMap<ImageId, GpuImage>,
     layers: Vec<GpuLayer>,
     uniforms: Option<(wgpu::Buffer, u64)>,
     clear: wgpu::Color,
@@ -298,7 +298,7 @@ impl Renderer {
             empty_colour,
             generations: (0, 0),
             blank,
-            images: HashMap::new(),
+            images: FxHashMap::default(),
             layers: Vec::new(),
             uniforms: None,
             clear: wgpu::Color { r: 1., g: 1., b: 1., a: 1. },
@@ -776,6 +776,12 @@ mod tests {
     use weft::{Image, Slot, div, img, rgb, size};
 
     use super::*;
+
+    #[test]
+    fn the_image_map_uses_the_workspace_hasher() {
+        fn fx<K, V>(_: &FxHashMap<K, V>) {}
+        fx(&Renderer::new().unwrap().images);
+    }
 
     #[test]
     fn windows_asks_for_memory_over_speed_and_other_systems_keep_the_default() {

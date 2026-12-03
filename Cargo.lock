@@ -2333,6 +2333,7 @@ dependencies = [
  "arboard",
  "cosmic-text",
  "pollster",
+ "rustc-hash 2.1.3",
  "unicode-script",
  "weft",
  "weft-macos",

@@ -7,7 +7,7 @@ use cosmic_text::{
     Attrs, AttrsList, CacheKey, CacheKeyFlags, Fallback, FeatureTag, Family, FontFeatures, FontSystem, Hinting,
     PlatformFallback, Shaping, ShapeLine, Style, SwashCache, SwashContent, SwashImage, Weight, Wrap,
 };
-use std::collections::HashMap;
+use rustc_hash::FxHashMap;
 use unicode_script::Script;
 use weft::Room;
 use weft::text::{AtlasGlyph, FontId, FontMetrics, FontSpec, GlyphKey, SUBPIXEL_VARIANTS, ShapedGlyph, ShapedRun, TextBackend};
@@ -80,9 +80,9 @@ pub struct Text {
     system: FontSystem,
     cache: SwashCache,
     faces: Vec<Face>,
-    by_spec: HashMap<FontSpec, FontId>,
-    by_face: HashMap<(fontdb::ID, u16), FontId>,
-    glyphs: HashMap<GlyphKey, Option<AtlasGlyph>>,
+    by_spec: FxHashMap<FontSpec, FontId>,
+    by_face: FxHashMap<(fontdb::ID, u16), FontId>,
+    glyphs: FxHashMap<GlyphKey, Option<AtlasGlyph>>,
     mask: SharedAtlas,
     colour: SharedAtlas,
     /// Set when an atlas had no room, and cleared by [`TextBackend::out_of_room`].
@@ -113,9 +113,9 @@ impl Text {
             system: FontSystem::new_with_locale_and_db_and_fallback(locale, db, EmojiFirst::new()),
             cache: SwashCache::new(),
             faces: Vec::new(),
-            by_spec: HashMap::new(),
-            by_face: HashMap::new(),
-            glyphs: HashMap::new(),
+            by_spec: FxHashMap::default(),
+            by_face: FxHashMap::default(),
+            glyphs: FxHashMap::default(),
             mask,
             colour,
             refused: false,
@@ -407,6 +407,15 @@ impl TextBackend for Text {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_glyph_and_font_maps_use_the_workspace_hasher() {
+        fn fx<K, V>(_: &FxHashMap<K, V>) {}
+        let text = Text::new(&Renderer::new().unwrap());
+        fx(&text.by_spec);
+        fx(&text.by_face);
+        fx(&text.glyphs);
+    }
 
     #[test]
     fn a_mask_whose_bytes_do_not_match_its_size_is_refused_and_writes_nothing() {
