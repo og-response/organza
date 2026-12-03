@@ -1,6 +1,7 @@
 use std::rc::Rc;
 
 use crate::access::Access;
+use crate::changes::Changes;
 use crate::color::Color;
 use crate::el::{DragHandler, El, Handler, HoverHandler, KeyHandler, MetricsHandler, Refine, WheelHandler, div};
 use crate::geom::{Corners, Point, Rect, Size};
@@ -303,6 +304,8 @@ pub(crate) struct Layer {
     /// The buffer a partial encode writes into before the swap. It belongs
     /// to this layer, so no layer keeps the capacity of another.
     pub spare: Vec<Instance>,
+    /// Which instances changed at which version, for the renderers' partial copies.
+    pub changes: Changes,
     pub scroll: Point,
 }
 
@@ -740,7 +743,7 @@ impl Ui {
     }
 
     fn alloc_layer(&mut self, root: u32, kind: LayerKind) -> u32 {
-        let layer = Layer {
+        let mut layer = Layer {
             live: true,
             root,
             kind,
@@ -751,16 +754,23 @@ impl Ui {
             needs_encode: true,
             partial: false,
             spare: Vec::new(),
+            changes: Changes::default(),
             scroll: Point::default(),
         };
-        if let Some(i) = self.free_layers.pop() {
-            let version = self.layers[i as usize].version + 1;
-            self.layers[i as usize] = Layer { version, ..layer };
-            i
-        } else {
-            self.layers.push(layer);
-            self.layers.len() as u32 - 1
-        }
+        let i = match self.free_layers.pop() {
+            Some(i) => {
+                layer.version = self.layers[i as usize].version + 1;
+                self.layers[i as usize] = layer;
+                i
+            }
+            None => {
+                self.layers.push(layer);
+                self.layers.len() as u32 - 1
+            }
+        };
+        let layer = &mut self.layers[i as usize];
+        layer.changes.reset(layer.version);
+        i
     }
 
     fn alloc_node(&mut self, node: Node) -> u32 {

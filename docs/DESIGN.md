@@ -32,6 +32,9 @@ and paint something on every frame where anything changes.
    So a fade costs one number per frame, and the instances do not change, not
    even at opacity 0. A group at rest at full opacity joins the draw
    calls around it and is dissolved by the next encode.
+   A layer logs which instance ranges changed at each version, so a renderer
+   copies only those into an older buffer: one patch copies one node's
+   instances, and a whole encode or a reused layer slot copies everything.
 4. **Clips per instance.** Every instance carries the rectangle of its
    clipping ancestors and the fragment shader cuts to it. `overflow_hidden`
    costs no layer and no draw call, so a table can clip every cell.

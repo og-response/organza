@@ -2,6 +2,7 @@
 //! when a layer's version changes, one instanced draw per plan item.
 
 use std::io;
+use std::ops::Range;
 use std::ptr::NonNull;
 
 use dispatch2::DispatchSemaphore;
@@ -56,6 +57,22 @@ fn recent(last: Option<usize>, frame: usize) -> bool {
     last.is_some_and(|last| last + 2 * FRAMES_IN_FLIGHT > frame)
 }
 
+/// Copies the instances in `ranges` into `buffer` at their own indices. The
+/// ranges lie inside `instances`.
+fn write_ranges(buffer: &Buffer, instances: &[Instance], ranges: &[Range<u32>]) {
+    let stride = std::mem::size_of::<Instance>();
+    let base = buffer.contents().as_ptr().cast::<u8>();
+    for range in ranges {
+        let start = range.start as usize;
+        // SAFETY: the buffer holds at least as many bytes as `instances`,
+        // the range lies inside `instances`, and no frame in flight reads
+        // the buffer: the semaphore was waited on for those frames.
+        unsafe {
+            std::ptr::copy_nonoverlapping(instances.as_ptr().add(start).cast::<u8>(), base.add(start * stride), range.len() * stride);
+        }
+    }
+}
+
 /// Draws a [`Ui`] with Metal. One `Renderer` draws one `Ui` for its whole
 /// life: it keeps the GPU buffers of that Ui's layers and its image textures.
 pub struct Renderer {
@@ -73,6 +90,9 @@ pub struct Renderer {
     /// The number of frames encoded so far.
     frame: usize,
     clear: [f64; 4],
+    /// The bytes uploaded to instance buffers, for the tests.
+    #[cfg(test)]
+    written_bytes: usize,
 }
 
 #[repr(C)]
@@ -129,6 +149,8 @@ impl Renderer {
             semaphore: DispatchSemaphore::new(FRAMES_IN_FLIGHT as isize),
             frame: 0,
             clear: [1., 1., 1., 1.],
+            #[cfg(test)]
+            written_bytes: 0,
         })
     }
 
@@ -144,7 +166,8 @@ impl Renderer {
 
     /// The buffer that holds `layer` as it is in `ui`, for frame `frame`. The
     /// instances are written only when their version is new, and then into a
-    /// buffer that no frame in flight reads.
+    /// buffer that no frame in flight reads. The buffer gets only the ranges
+    /// that changed since the version it holds; a new buffer gets all.
     fn upload(&mut self, ui: &Ui, layer: u32, frame: usize) -> Option<Retained<Buffer>> {
         let (instances, version) = ui.layer_instances(layer);
         if self.layers.len() <= layer as usize {
@@ -155,8 +178,7 @@ impl Renderer {
             entry.last_frame = Some(frame);
             return Some(entry.buffer.clone());
         }
-        let len = std::mem::size_of_val(instances);
-        let bytes = len.max(64);
+        let bytes = std::mem::size_of_val(instances).max(64);
         // A buffer much bigger than the instances is not reused: a layer that became small gets a small one.
         let free = gpu
             .buffers
@@ -172,16 +194,12 @@ impl Renderer {
             }
         };
         let entry = &mut gpu.buffers[index];
-        if len > 0 {
-            // SAFETY: the buffer holds at least `len` bytes, and no frame in
-            // flight reads it: the semaphore was waited on for those frames.
-            unsafe {
-                std::ptr::copy_nonoverlapping(
-                    instances.as_ptr().cast::<u8>(),
-                    entry.buffer.contents().as_ptr().cast::<u8>(),
-                    len,
-                );
-            }
+        // A new buffer has version 0, which has no answer: every instance is copied.
+        let ranges = ui.layer_changes(layer, entry.version).unwrap_or_else(|| std::iter::once(0..instances.len() as u32).collect());
+        write_ranges(&entry.buffer, instances, &ranges);
+        #[cfg(test)]
+        {
+            self.written_bytes += ranges.iter().map(|r| (r.end - r.start) as usize * std::mem::size_of::<Instance>()).sum::<usize>();
         }
         entry.version = version;
         entry.last_frame = Some(frame);
@@ -491,5 +509,44 @@ mod tests {
         assert_eq!(clamp_range(10, 5, 10), None);
         assert_eq!(clamp_range(12, 1, 10), None);
         assert_eq!(clamp_range(0, 4, 0), None);
+    }
+
+    #[test]
+    fn a_new_buffer_gets_every_instance() {
+        let mut renderer = Renderer::new().unwrap();
+        let (mut ui, _, _) = layered(3);
+        run(&mut renderer, &mut ui, 1);
+        assert_eq!(renderer.written_bytes, 3 * std::mem::size_of::<Instance>());
+    }
+
+    #[test]
+    fn a_patch_writes_only_the_bytes_of_its_instance_into_an_older_buffer() {
+        let mut renderer = Renderer::new().unwrap();
+        let (mut ui, quads, _) = layered(4000);
+        let quad = quads[1].get().unwrap();
+        for step in 0..=FRAMES_IN_FLIGHT as u32 {
+            ui.set_bg(quad, rgb(0x0a0a0a * step));
+            run(&mut renderer, &mut ui, 1);
+        }
+        renderer.written_bytes = 0;
+        ui.set_bg(quad, rgb(0x00ff00));
+        run(&mut renderer, &mut ui, 1);
+        assert_eq!(renderer.written_bytes, std::mem::size_of::<Instance>());
+    }
+
+    #[test]
+    fn pictures_after_partial_copies_equal_a_new_renderers_picture() {
+        let mut renderer = Renderer::new().unwrap();
+        let (mut ui, quads, _) = layered(4);
+        for step in 0..12u32 {
+            ui.set_bg(quads[step as usize % 4].get().unwrap(), rgb(step * 0x111111));
+            if step % 3 == 2 {
+                continue;
+            }
+            ui.prepare();
+            let partial = renderer.capture(&ui, 100, 100);
+            let whole = Renderer::new().unwrap().capture(&ui, 100, 100);
+            assert!(partial == whole, "step {step}");
+        }
     }
 }

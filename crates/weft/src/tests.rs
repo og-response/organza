@@ -354,6 +354,34 @@ fn bit_images(all: &[(u32, Vec<Instance>)]) -> Vec<(u32, Vec<u32>)> {
         .collect()
 }
 
+/// Keeps a copy of every layer the way a renderer keeps a buffer: copies
+/// the ranges `layer_changes` names since the copy's version, or everything
+/// when it names none. A range that misses an instance leaves a sentinel.
+/// Returns how many layers were brought up to date by the ranges alone.
+fn follow_changes(ui: &Ui, copies: &mut Vec<(u64, Vec<Instance>)>) -> usize {
+    copies.resize_with(ui.layer_slots(), || (0, Vec::new()));
+    let sentinel = Instance { kind: u32::MAX, ..Default::default() };
+    let mut by_ranges = 0;
+    for l in 0..ui.layer_slots() as u32 {
+        let (instances, version) = ui.layer_instances(l);
+        let copy = &mut copies[l as usize];
+        let ranges = match ui.layer_changes(l, copy.0) {
+            Some(ranges) => {
+                by_ranges += 1;
+                ranges
+            }
+            None => std::iter::once(0..instances.len() as u32).collect(),
+        };
+        copy.1.resize(instances.len(), sentinel);
+        for r in ranges {
+            let (a, b) = (r.start as usize, r.end as usize);
+            copy.1[a..b].copy_from_slice(&instances[a..b]);
+        }
+        copy.0 = version;
+    }
+    by_ranges
+}
+
 fn scroll_offsets(ui: &Ui) -> Vec<(u32, Point)> {
     (0..ui.layer_slots() as u32).filter(|&l| ui.layers[l as usize].live && ui.layers[l as usize].kind == LayerKind::Scroll).map(|l| (l, ui.layers[l as usize].scroll)).collect()
 }
@@ -365,12 +393,14 @@ fn incremental_frames_match_a_full_rebuild() {
     let seeds: u64 = std::env::var("WEFT_FUZZ_SEEDS").ok().and_then(|s| s.parse().ok()).unwrap_or(60);
     let mut groups_seen = 0;
     let mut groups_with_text = 0;
+    let mut ranges_used = 0;
     for seed in 1..=seeds {
         let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15));
         let mut ui = ui(div().size_full().flex_col().child(random_el(&mut rng, 4)));
         let mut images: Vec<ImageId> = (0..3).map(|i| ui.add_image(picture(8 + 4 * i, 6))).collect();
         let svg_icons: Vec<IconId> = [0, 7, 19].iter().map(|&i| ui.add_icon(Icon::from_svg(crate::icons::ALL[i].1).unwrap())).collect();
         let mut now = ui.now;
+        let mut copies: Vec<(u64, Vec<Instance>)> = Vec::new();
         for step in 0..40 {
             let nodes = all_nodes(&ui);
             let n = nodes[rng.below(nodes.len())];
@@ -548,6 +578,10 @@ fn incremental_frames_match_a_full_rebuild() {
                 assert!(offset.y <= ui.max_scroll(id).unwrap() && offset.x <= ui.max_scroll_x(id).unwrap(), "seed {seed} step {step} op {op}: a scroll past its content");
             }
             let incremental = instances(&ui);
+            ranges_used += follow_changes(&ui, &mut copies);
+            for (l, v) in &incremental {
+                assert!(bit_images(&[(*l, copies[*l as usize].1.clone())]) == bit_images(&[(*l, v.clone())]), "seed {seed} step {step} op {op}: a copy of layer {l} made from the changes differs");
+            }
             let ranges = drawn_ranges(&ui);
             let plan = ui.plan().to_vec();
             let (hovered, offsets) = (ui.hovered(), scroll_offsets(&ui));
@@ -559,6 +593,7 @@ fn incremental_frames_match_a_full_rebuild() {
             }
             ui.prepare();
             let full = instances(&ui);
+            follow_changes(&ui, &mut copies);
             assert_eq!((hovered, offsets), (ui.hovered(), scroll_offsets(&ui)), "seed {seed} step {step} op {op}: hover or scroll differs");
             if bit_images(&incremental) != bit_images(&full) {
                 for ((la, a), (_, b)) in incremental.iter().zip(&full) {
@@ -578,6 +613,7 @@ fn incremental_frames_match_a_full_rebuild() {
     }
     assert!(groups_seen > 0, "the fuzz never made a fade group");
     assert!(groups_with_text > 0, "the fuzz never made a fade group that holds text");
+    assert!(ranges_used > 0, "the fuzz never brought a copy up to date from ranges");
 }
 
 fn list_ui(count: usize, row: impl Fn(usize) -> f32 + 'static) -> (Ui, VirtualList) {
@@ -3644,4 +3680,136 @@ fn a_faded_text_whose_bytes_change_by_a_patch_matches_a_full_rebuild() {
     ui.prepare();
     ui.set_text(label.get().unwrap(), "\u{e9}b");
     assert_frames_match_a_full_rebuild(&mut ui);
+}
+
+/// The contract of `Ui::layer_changes`, checked against the instances the
+/// layer had at version `since`: the ranges are sorted, disjoint, non-empty
+/// and inside the layer, and every instance outside them is what it was at
+/// the same index.
+fn assert_changes_explain(before: &[Instance], since: u64, ui: &Ui, layer: u32) {
+    let (now, _) = ui.layer_instances(layer);
+    let ranges = ui.layer_changes(layer, since).expect("an answer for a version that is kept");
+    let mut end = 0;
+    for r in &ranges {
+        assert!(r.start < r.end && r.start >= end && r.end as usize <= now.len(), "bad range {r:?} in {ranges:?}");
+        end = r.end;
+    }
+    for (i, inst) in now.iter().enumerate() {
+        if ranges.iter().any(|r| r.contains(&(i as u32))) {
+            continue;
+        }
+        assert!(i < before.len(), "instance {i} is new but no range has it");
+        assert_eq!(bit_images(&[(0, vec![before[i]])]), bit_images(&[(0, vec![*inst])]), "instance {i} changed but no range has it");
+    }
+}
+
+#[test]
+fn a_layer_with_no_change_since_a_version_has_no_changes() {
+    let ui = ui(div().size_full().children(boxes(5)));
+    let (_, version) = ui.layer_instances(0);
+    assert_eq!(ui.layer_changes(0, version), Some(vec![]));
+}
+
+#[test]
+fn a_version_newer_than_the_current_one_or_never_written_has_no_answer() {
+    let mut ui = ui(div().size_full().children(boxes(5)));
+    let (_, version) = ui.layer_instances(0);
+    assert_eq!(ui.layer_changes(0, version + 1), None, "newer than the current version");
+    assert_eq!(ui.layer_changes(0, 0), None, "a buffer that was never written");
+    let second = ui.children(ui.root())[2];
+    ui.set_bg(second, rgb(0x00ff00));
+    ui.prepare();
+    assert_eq!(ui.layer_changes(0, 0), None, "still none after changes");
+}
+
+#[test]
+#[allow(clippy::single_range_in_vec_init)]
+fn a_patch_logs_only_the_instances_of_its_node() {
+    let a = Slot::default();
+    let mut ui = ui(div().size_full().flex_col().children(boxes(20)).child(div().w(10.).h(10.).bg(rgb(0x000000)).slot(&a)));
+    let target = a.get().unwrap();
+    let (before, since) = (ui.layer_instances(0).0.to_vec(), ui.layer_instances(0).1);
+    ui.set_bg(target, rgb(0x123456));
+    ui.prepare();
+    assert_eq!(ui.stats().patches, 1);
+    let node = ui.resolve(target).unwrap();
+    let (_, layer, start, len) = drawn_ranges(&ui).into_iter().find(|r| r.0 == node).unwrap();
+    assert_eq!(layer, 0);
+    assert_eq!(ui.layer_changes(0, since), Some(vec![start..start + len]));
+    assert_changes_explain(&before, since, &ui, 0);
+}
+
+#[test]
+#[allow(clippy::single_range_in_vec_init)]
+fn a_partial_encode_logs_what_it_wrote_and_not_what_stayed_in_place() {
+    let a = Slot::default();
+    let mut ui = ui(div().size_full().flex_col().children(boxes(3)).child(div().h(2.).bg(rgb(0x00ff00)).slot(&a)).children(boxes(10)));
+    let (before, since) = (ui.layer_instances(0).0.to_vec(), ui.layer_instances(0).1);
+    let shadow = Shadow { color: Color::BLACK.opacity(0.3), offset: point(2., 3.), blur: 4., spread: 0. };
+    ui.set_paint(a.get().unwrap(), move |p| p.shadow = Some(shadow));
+    ui.prepare();
+    assert!(ui.stats().instances_copied > 0, "the children before it were copied, not emitted");
+    let now = ui.layer_instances(0).0.len() as u32;
+    assert_eq!(ui.layer_changes(0, since), Some(vec![3..now]), "the first three stayed in place");
+    assert_changes_explain(&before, since, &ui, 0);
+}
+
+#[test]
+fn a_partial_encode_that_moves_every_later_instance_logs_them_all() {
+    let a = Slot::default();
+    let mut ui = ui(div().size_full().flex_col().child(div().h(2.).bg(rgb(0x010101)).slot(&a)).children(boxes(10)));
+    let (before, since) = (ui.layer_instances(0).0.to_vec(), ui.layer_instances(0).1);
+    let shadow = Shadow { color: Color::BLACK.opacity(0.3), offset: point(2., 3.), blur: 4., spread: 0. };
+    ui.set_paint(a.get().unwrap(), move |p| p.shadow = Some(shadow));
+    ui.prepare();
+    assert_changes_explain(&before, since, &ui, 0);
+    let written: u32 = ui.layer_changes(0, since).unwrap().iter().map(|r| r.end - r.start).sum();
+    assert_eq!(written as usize, ui.layer_instances(0).0.len(), "each box moved one index on");
+}
+
+#[test]
+fn a_whole_encode_gives_no_answer_for_any_older_version() {
+    let mut ui = ui(div().size_full().flex_col().children(boxes(8)));
+    let (_, since) = ui.layer_instances(0);
+    let second = ui.children(ui.root())[1];
+    ui.set_bg(second, rgb(0x00ff00));
+    ui.prepare();
+    ui.invalidate_all_layout();
+    ui.layers[0].mark_whole();
+    ui.prepare();
+    let (_, now) = ui.layer_instances(0);
+    assert_eq!(ui.layer_changes(0, since), None);
+    assert_eq!(ui.layer_changes(0, now), Some(vec![]));
+}
+
+#[test]
+fn a_reused_layer_slot_gives_no_answer_for_the_versions_of_its_earlier_life() {
+    let slot = Slot::default();
+    let holder = div().size_full();
+    let mut ui = ui(div().size_full().child(holder.child(div().layer().slot(&slot).child(div().h(2.).bg(rgb(0x111111))))));
+    let first = (1..ui.layer_slots() as u32).find(|&l| ui.layer_live(l)).unwrap();
+    let old_version = ui.layer_instances(first).1;
+    ui.remove(slot.get().unwrap());
+    ui.prepare();
+    let parent = ui.children(ui.root())[0];
+    ui.append(parent, div().layer().child(div().h(2.).bg(rgb(0x222222))));
+    ui.prepare();
+    assert_eq!(first, (1..ui.layer_slots() as u32).find(|&l| ui.layer_live(l)).unwrap(), "the slot is reused");
+    assert_eq!(ui.layer_changes(first, old_version), None);
+}
+
+#[test]
+fn the_log_of_a_layer_is_bounded_however_many_patches_happen_without_a_draw() {
+    let a = Slot::default();
+    let mut ui = ui(div().size_full().child(div().w(10.).h(10.).bg(rgb(0x000000)).slot(&a)));
+    let target = a.get().unwrap();
+    let since = ui.layer_instances(0).1;
+    for step in 0..2 * crate::changes::MAX_ENTRIES as u32 {
+        ui.set_bg(target, rgb(step + 1));
+        ui.prepare();
+    }
+    assert_eq!(ui.layers[0].changes.log.len(), crate::changes::MAX_ENTRIES);
+    assert_eq!(ui.layer_changes(0, since), None, "the oldest version is forgotten");
+    let now = ui.layer_instances(0).1;
+    assert_eq!(ui.layer_changes(0, now - 1).unwrap().len(), 1);
 }

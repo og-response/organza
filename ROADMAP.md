@@ -62,6 +62,9 @@ acceptance check and a look at the running app. Speed claims are measured.
   headless, not yet by hand with VoiceOver
 - Layer opacity as a draw parameter: fading a large subtree costs one number
   per frame, not an encode
+- Partial GPU uploads: a change of paint (a colour, a fade, a text of the same
+  size) copies only the instances it changed (`Ui::layer_changes`), in Metal and
+  wgpu. Adding, removing or resizing nodes still copies the whole layer
 
 ## Next: 0.1
 

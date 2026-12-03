@@ -60,6 +60,7 @@ mod access;
 mod anchor;
 mod app;
 mod canvas;
+mod changes;
 mod color;
 mod edit;
 mod el;

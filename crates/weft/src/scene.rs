@@ -2,6 +2,8 @@
 //! in place, and the per-frame draw plan: a platform renderer reads these to
 //! draw a page. An app that only builds and updates a tree does not need them.
 
+use std::ops::Range;
+
 use crate::color::Color;
 use crate::geom::{Corners, Edges, Point, Rect};
 use crate::image::{Fit, ImageFill, ImageId, fit};
@@ -230,6 +232,22 @@ impl Ui {
         (&l.instances, l.version)
     }
 
+    /// The ranges of instance indices of `layer` that may differ from what
+    /// they were at version `since`. The ranges are sorted, disjoint, not
+    /// empty and inside the current instances. An instance outside every
+    /// range is what it was at `since`, at the same index. No ranges means
+    /// nothing changed. `None` means unknown: copy every instance. That is
+    /// the answer for a `since` newer than the current version, or older
+    /// than what is kept, such as 0 for a buffer that was never written.
+    /// Panics when `layer` is not below [`Ui::layer_slots`].
+    pub fn layer_changes(&self, layer: u32, since: u64) -> Option<Vec<Range<u32>>> {
+        let l = &self.layers[layer as usize];
+        if since > l.version {
+            return None;
+        }
+        l.changes.since(since, l.instances.len() as u32)
+    }
+
     /// The number of layer slots, live or freed. Every layer index is below it. See [`Ui::layer_live`].
     pub fn layer_slots(&self) -> usize {
         self.layers.len()
@@ -282,6 +300,7 @@ impl Ui {
             if layer.instances[start..start + len] != scratch[..] {
                 layer.instances[start..start + len].copy_from_slice(&scratch);
                 layer.version += 1;
+                layer.changes.add(layer.version, start as u32..(start + len) as u32);
             }
             self.work.patches += 1;
         } else {
@@ -352,7 +371,7 @@ impl Ui {
         let mut cmds = std::mem::take(&mut self.layers[l as usize].cmds);
         cmds.clear();
         let root = self.layers[l as usize].root;
-        let mut enc = Encoding { old: &old, partial, epoch, out, cmds, seg: 0, copied: 0 };
+        let mut enc = Encoding { old: &old, partial, epoch, out, cmds, seg: 0, copied: 0, changed: Vec::new() };
         if self.layers[l as usize].kind == LayerKind::Root {
             self.encode_node(root, Point::default(), 1., NO_CLIP, true, &mut enc);
         } else {
@@ -364,7 +383,7 @@ impl Ui {
                 self.encode_node(c, origin, 1., NO_CLIP, false, &mut enc);
             }
         }
-        let Encoding { out, mut cmds, mut seg, copied, .. } = enc;
+        let Encoding { out, mut cmds, mut seg, copied, changed, .. } = enc;
         flush(&mut cmds, &mut seg, out.len());
         self.work.layers_encoded += 1;
         self.work.instances_encoded += out.len() as u32 - copied;
@@ -373,12 +392,17 @@ impl Ui {
         layer.instances = out;
         layer.cmds = cmds;
         layer.version += 1;
-        layer.needs_encode = false;
-        layer.partial = false;
         if partial {
+            for range in changed {
+                layer.changes.add(layer.version, range);
+            }
             layer.spare = old;
             layer.spare.clear();
+        } else {
+            layer.changes.reset(layer.version);
         }
+        layer.needs_encode = false;
+        layer.partial = false;
     }
 
     /// Emits the subtree of `n` at `origin`, `opacity` and `clip` into `enc`,
@@ -401,6 +425,7 @@ impl Ui {
         }
         let start = enc.out.len() as u32;
         let image = self.emit_own(n, origin, opacity, clip, &mut enc.out);
+        enc.wrote(start..enc.out.len() as u32);
         if let Some((at, image)) = image {
             isolate_image(&mut enc.cmds, &mut enc.seg, at, image);
         }
@@ -484,6 +509,7 @@ impl Ui {
         let delta = to.wrapping_sub(from);
         if delta != 0 {
             self.shift_starts(n, delta);
+            enc.wrote(to..to + len);
         }
     }
 
@@ -866,6 +892,22 @@ struct Encoding<'a> {
     cmds: Vec<Cmd>,
     seg: u32,
     copied: u32,
+    /// The ranges of `out` written or moved by a partial encode, in order.
+    changed: Vec<Range<u32>>,
+}
+
+impl Encoding<'_> {
+    /// Notes that `range` of `out` was written or moved. Only a partial
+    /// encode keeps the notes, and a range that touches the last one joins it.
+    fn wrote(&mut self, range: Range<u32>) {
+        if !self.partial || range.is_empty() {
+            return;
+        }
+        match self.changed.last_mut() {
+            Some(last) if range.start <= last.end => last.end = last.end.max(range.end),
+            _ => self.changed.push(range),
+        }
+    }
 }
 
 /// Moves and scales one emitted instance by a node's transform, about the

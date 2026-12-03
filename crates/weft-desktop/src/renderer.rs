@@ -4,6 +4,7 @@
 
 use std::collections::HashMap;
 use std::io;
+use std::ops::Range;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use weft::scene::Instance;
@@ -19,6 +20,9 @@ const UNIFORM_STRIDE: usize = 256;
 /// The smallest vertex buffer: a layer with no instances still gets one.
 const MIN_BUFFER: u64 = 64;
 const INSTANCE_SIZE: usize = std::mem::size_of::<Instance>();
+/// A write to a buffer costs about as much as copying this many more instances,
+/// so closer changes share one write.
+const WRITE_GAP: u32 = 256;
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8Unorm;
 
 const INSTANCE_ATTRIBUTES: [wgpu::VertexAttribute; 7] = wgpu::vertex_attr_array![
@@ -73,6 +77,8 @@ pub struct Renderer {
     errors: Arc<Mutex<Vec<String>>>,
     #[cfg(test)]
     layer_uploads: usize,
+    #[cfg(test)]
+    written_bytes: usize,
     #[cfg(test)]
     image_uploads: usize,
 }
@@ -288,6 +294,8 @@ impl Renderer {
             #[cfg(test)]
             layer_uploads: 0,
             #[cfg(test)]
+            written_bytes: 0,
+            #[cfg(test)]
             image_uploads: 0,
         })
     }
@@ -328,6 +336,8 @@ impl Renderer {
     /// Writes `layer`'s instances to its vertex buffer, unless the buffer
     /// already holds this version. The buffer grows to a power of two that
     /// fits, and is made smaller when the layer has shrunk by four times.
+    /// An old buffer gets the ranges that changed since its version, and a new
+    /// one gets every instance.
     fn upload(&mut self, ui: &Ui, layer: u32) {
         let (instances, version) = ui.layer_instances(layer);
         let gpu = &mut self.layers[layer as usize];
@@ -335,6 +345,7 @@ impl Renderer {
             return;
         }
         let bytes = (instances.len() * INSTANCE_SIZE).max(MIN_BUFFER as usize) as u64;
+        let mut since = gpu.version;
         if gpu.buffer.is_none() || gpu.capacity < bytes || gpu.capacity > 4 * bytes {
             gpu.capacity = bytes.next_power_of_two();
             gpu.buffer = Some(self.device.create_buffer(&wgpu::BufferDescriptor {
@@ -343,9 +354,19 @@ impl Renderer {
                 usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             }));
+            // No version of a new buffer is kept by the layer, so 0 has no answer: every instance is copied.
+            since = 0;
         }
-        if let Some(buffer) = &gpu.buffer && !instances.is_empty() {
-            self.queue.write_buffer(buffer, 0, &instance_bytes(instances));
+        let ranges = ui.layer_changes(layer, since).unwrap_or_else(|| std::iter::once(0..instances.len() as u32).collect());
+        if let Some(buffer) = &gpu.buffer {
+            for range in join_close(ranges).iter().filter(|r| !r.is_empty()) {
+                let bytes = instance_bytes(&instances[range.start as usize..range.end as usize]);
+                self.queue.write_buffer(buffer, range.start as u64 * INSTANCE_SIZE as u64, &bytes);
+                #[cfg(test)]
+                {
+                    self.written_bytes += bytes.len();
+                }
+            }
         }
         gpu.version = version;
         #[cfg(test)]
@@ -663,19 +684,34 @@ fn padded_row(width: usize) -> usize {
     (width * 4).next_multiple_of(256)
 }
 
-/// The bytes of each instance, field by field, as the vertex layout reads them.
+/// The bytes of each instance, as the vertex layout reads them.
 fn instance_bytes(instances: &[Instance]) -> Vec<u8> {
-    let mut bytes = Vec::with_capacity(instances.len() * INSTANCE_SIZE);
-    for i in instances {
-        for f in i.rect.iter().chain(&i.data).chain(&i.clip) {
-            bytes.extend_from_slice(&f.to_ne_bytes());
-        }
-        bytes.extend_from_slice(&i.color.to_ne_bytes());
-        bytes.extend_from_slice(&i.border_color.to_ne_bytes());
-        bytes.extend_from_slice(&i.border.to_ne_bytes());
-        bytes.extend_from_slice(&i.kind.to_ne_bytes());
+    instances.iter().flat_map(one_instance_bytes).collect()
+}
+
+/// The fields of an instance in order, as bytes. The fixed size lets the
+/// compiler turn this into plain copies.
+fn one_instance_bytes(i: &Instance) -> [u8; INSTANCE_SIZE] {
+    let floats = i.rect.iter().chain(&i.data).chain(&i.clip).map(|f| f.to_bits());
+    let words = floats.chain([i.color, i.border_color, i.border.to_bits(), i.kind]);
+    let mut bytes = [0; INSTANCE_SIZE];
+    for (out, word) in bytes.as_chunks_mut().0.iter_mut().zip(words) {
+        *out = word.to_ne_bytes();
     }
     bytes
+}
+
+/// Joins sorted `ranges` with less than [`WRITE_GAP`] instances between them.
+/// Copying what lies between is cheaper than one more write.
+fn join_close(ranges: Vec<Range<u32>>) -> Vec<Range<u32>> {
+    let mut joined: Vec<Range<u32>> = Vec::with_capacity(ranges.len());
+    for range in ranges {
+        match joined.last_mut() {
+            Some(last) if range.start - last.end < WRITE_GAP => last.end = range.end,
+            _ => joined.push(range),
+        }
+    }
+    joined
 }
 
 /// The uniforms of each plan item, each at its dynamic offset. Per item:
@@ -782,6 +818,56 @@ mod tests {
         run(&mut renderer, &mut ui, 8);
         assert_eq!(renderer.layer_uploads, uploads);
         assert!(renderer.take_errors().is_empty());
+    }
+
+    #[test]
+    fn a_new_buffer_gets_every_instance() {
+        let mut renderer = Renderer::new().unwrap();
+        let (mut ui, _, _) = layered(3);
+        run(&mut renderer, &mut ui, 1);
+        assert_eq!(renderer.written_bytes, 3 * INSTANCE_SIZE);
+    }
+
+    #[test]
+    fn a_patch_writes_only_the_bytes_of_its_instance() {
+        let mut renderer = Renderer::new().unwrap();
+        let (mut ui, quads, _) = layered(4000);
+        run(&mut renderer, &mut ui, 1);
+        renderer.written_bytes = 0;
+        ui.set_bg(quads[1].get().unwrap(), rgb(0x00ff00));
+        run(&mut renderer, &mut ui, 1);
+        assert_eq!(renderer.written_bytes, INSTANCE_SIZE);
+    }
+
+    #[test]
+    fn close_changes_share_one_write_and_far_ones_do_not() {
+        assert_eq!(join_close(vec![0..2, 4..5, 5 + WRITE_GAP..6 + WRITE_GAP]), vec![0..5, 5 + WRITE_GAP..6 + WRITE_GAP]);
+        assert!(join_close(Vec::new()).is_empty());
+    }
+
+    #[test]
+    fn instance_bytes_hold_the_fields_in_order() {
+        let i = Instance { rect: [1., 2., 3., 4.], data: [5., 6., 7., 8.], clip: [9., 10., 11., 12.], color: 13, border_color: 14, border: 15., kind: 16 };
+        let words: Vec<u32> = instance_bytes(&[i, i]).as_chunks().0.iter().map(|w| u32::from_ne_bytes(*w)).collect();
+        let floats = |from: u32| (from..from + 4).map(|k| (k as f32).to_bits());
+        let one: Vec<u32> = floats(1).chain(floats(5)).chain(floats(9)).chain([13, 14, 15f32.to_bits(), 16]).collect();
+        assert_eq!(words, [one.clone(), one].concat());
+    }
+
+    #[test]
+    fn pictures_after_partial_copies_equal_a_new_renderers_picture() {
+        let mut renderer = Renderer::new().unwrap();
+        let (mut ui, quads, _) = layered(4);
+        for step in 0..12u32 {
+            ui.set_bg(quads[step as usize % 4].get().unwrap(), rgb(step * 0x111111));
+            if step % 3 == 2 {
+                continue;
+            }
+            ui.prepare();
+            let partial = renderer.capture(&ui, 100, 100).unwrap();
+            let whole = Renderer::new().unwrap().capture(&ui, 100, 100).unwrap();
+            assert!(partial == whole, "step {step}");
+        }
     }
 
     #[test]
