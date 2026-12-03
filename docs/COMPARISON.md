@@ -107,7 +107,7 @@ GPUI has more features than Weft. Weft is a smaller framework for one platform.
 | Tab and Shift-Tab order | yes: tab index (negative skips Tab), then tree order | yes: tab index and tab stop | W: `weft/src/focus.rs:156`, `:114`. G: `gpui/src/elements/div.rs:824`, `:833`, `gpui/src/tab_stop.rs` |
 | Focus paint (ring, colours) | yes | yes (example) | W: `weft/src/el.rs:879`, `:897`. G: `gpui/examples/focus_visible.rs` |
 | Key handlers on nodes | yes: bubbling | yes | W: `weft/src/el.rs:905`, `weft/src/focus.rs:81`. G: `gpui/src/elements/div.rs:520`, `:1180` |
-| Key bindings and named actions | not found in the sources | yes | G: `gpui/src/action.rs:24`, `gpui/src/keymap/binding.rs:10`, `gpui/src/elements/div.rs:482`, `:854` |
+| Key bindings and named actions | partly: key sequences and chords that run closures, per node or per app (`Keymap`). No named actions, and no keymap file | yes | W: `weft/src/keymap.rs`. G: `gpui/src/action.rs:24`, `gpui/src/keymap/binding.rs:10`, `gpui/src/elements/div.rs:482`, `:854` |
 | Keys with non-Latin layouts | yes | yes (keyboard mapper) | W: `ROADMAP.md:16` (docs only), `weft-macos/src/keys.rs`. G: `gpui/src/platform/keyboard.rs` |
 
 ## Drag and drop
@@ -201,7 +201,7 @@ Each point is in the tables above.
 - More platforms: web and iOS, and Windows and Linux run by hand. Weft has macOS, and Windows and Linux are compiled and tested but not yet run by hand.
 - More than one window.
 - An ellipsis at the start or in the middle.
-- Key bindings, named actions and a keymap.
+- Named actions, so bindings can be listed and loaded from a file.
 - Drag preview pictures: the picture that follows the pointer during a drag.
 - Clipboard items other than text.
 - A dock menu, system notifications and file dialogs.
