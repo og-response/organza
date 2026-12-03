@@ -51,6 +51,8 @@ pub struct Renderer {
     queue: wgpu::Queue,
     /// The formats a window's surface can take, empty when there is no window.
     surface_formats: Vec<wgpu::TextureFormat>,
+    /// The surface has a size and wgpu took it, so it can be drawn.
+    configured: bool,
     alpha_mode: wgpu::CompositeAlphaMode,
     pipeline: wgpu::RenderPipeline,
     uniform_layout: wgpu::BindGroupLayout,
@@ -273,6 +275,7 @@ impl Renderer {
             device,
             queue,
             surface_formats,
+            configured: false,
             alpha_mode,
             pipeline,
             uniform_layout,
@@ -495,9 +498,11 @@ impl Renderer {
 
     /// Sizes `surface` to `width` by `height` pixels, with the pipeline's
     /// format and a frame latency of two, paced by the display (Fifo). A zero
-    /// size configures nothing. A surface that cannot take the pipeline's
-    /// format is an error.
-    pub(crate) fn configure(&self, surface: &wgpu::Surface<'_>, width: u32, height: u32) -> io::Result<()> {
+    /// size configures nothing, and nothing is drawn until a size that is not
+    /// zero. A surface that cannot take the pipeline's format is an error, and
+    /// so is a configuration wgpu refuses.
+    pub(crate) fn configure(&mut self, surface: &wgpu::Surface<'_>, width: u32, height: u32) -> io::Result<()> {
+        self.configured = false;
         if width == 0 || height == 0 {
             return Ok(());
         }
@@ -518,14 +523,22 @@ impl Renderer {
                 view_formats: vec![],
             },
         );
+        let refused = self.take_errors();
+        if !refused.is_empty() {
+            return Err(io::Error::other(format!("the window's surface cannot be configured: {}", refused.join("; "))));
+        }
+        self.configured = true;
         Ok(())
     }
 
     /// Draws the plan of `ui` into the surface's next texture and presents it.
-    /// Returns false when no texture was given this time (the surface was lost
-    /// or outdated, which is configured again, or the display is busy), so the
+    /// Returns false when no texture was given this time (the surface has no
+    /// size yet, it was lost or outdated, which is configured again, or the display is busy), so the
     /// caller asks for the frame again.
     pub(crate) fn present(&mut self, ui: &Ui, surface: &wgpu::Surface<'_>) -> io::Result<bool> {
+        if !self.configured {
+            return Ok(false);
+        }
         let texture = match surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(texture) | wgpu::CurrentSurfaceTexture::Suboptimal(texture) => texture,
             wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
