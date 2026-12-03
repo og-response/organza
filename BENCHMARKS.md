@@ -364,8 +364,9 @@ one process). Weft main → branch, and GPUI:
   the DX12 device is asked for a descriptor heap of 65,536 (`max_non_sampler_bindings`,
   wgpu's default is 1,000,000) and device memory in blocks of 1 to 4 MiB
   (`MemoryHints::Manual`) in place of `MemoryUsage`. An image takes four descriptors, so
-  the heap holds 16,384 images alive at once. An image past that is not drawn, and the
-  device and the other images are not affected. The instance also stops validating
+  the renderer allows 16,320 images alive at once (256 descriptors are kept for other
+  groups). An image past that is not drawn and is tried again later, and the device and
+  the other images are not affected. The instance also stops validating
   indirect draws, which Weft does not use, so fewer shaders are compiled at start.
 
   | When | `MemoryUsage` (now) | heap 65,536 and Manual blocks |

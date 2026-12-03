@@ -228,11 +228,16 @@ frames match a full rebuild over thousands of random trees and edits.
 smaller memory blocks than wgpu's default. The heap is sized by
 `max_non_sampler_bindings`, 65,536 here. Each image has its own bind group, and
 DX12 gives it four descriptors: three textures and a view of the buffer with its
-sampler's index. So 16,384 images fit at once, and a page with 16,000 draws
-right. When the heap is full, wgpu answers `create_bind_group` with an
-out-of-memory error. The renderer catches it in an error scope, leaves that
-image out of the page and tries it again on the next frame, so the device and
-the other images are fine. Device memory comes in blocks of 1 to 4 MiB. macOS
+sampler's index. So 16,384 fit in the heap, and a page with 16,000 draws
+right. When the heap is full, wgpu loses the device (a hal out-of-memory in
+`create_bind_group` is fatal, and an error scope cannot catch it). So the
+renderer keeps the count itself: `image_capacity` (the heap less 256 descriptors
+for the other groups, over four) is 16,320 images. An image past the cap is not
+drawn, and it is tried again on each frame until there is room. A removed image
+still counts until the GPU is done with the frames that could read it: its
+removal registers an `on_submitted_work_done` callback that gives the count back,
+and the renderer polls the device at the start of each frame. So images added
+and removed every frame stay under the cap too. Other backends have no cap. Device memory comes in blocks of 1 to 4 MiB. macOS
 and Linux keep wgpu's limits and hints. The instance leaves out the validation
 of indirect draws, because Weft has none.
 

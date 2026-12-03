@@ -4,6 +4,7 @@
 
 use std::io;
 use std::ops::Range;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use rustc_hash::FxHashMap;
@@ -72,6 +73,13 @@ pub struct Renderer {
     /// The texture group for items with no image.
     blank: wgpu::BindGroup,
     images: FxHashMap<ImageId, GpuImage>,
+    /// How many images may be alive at once: what the DX12 descriptor heap holds,
+    /// see [`image_capacity`]. No cap on other backends.
+    image_cap: usize,
+    /// Images removed whose bind groups the GPU may still read, so that their
+    /// descriptors are not free yet. Counted against the cap until the work
+    /// that could read them is done.
+    retiring: Arc<AtomicUsize>,
     layers: Vec<GpuLayer>,
     uniforms: Option<(wgpu::Buffer, u64)>,
     clear: wgpu::Color,
@@ -114,10 +122,23 @@ fn pick_alpha_mode(modes: &[wgpu::CompositeAlphaMode]) -> wgpu::CompositeAlphaMo
 
 /// The size of the DX12 descriptor heap on Windows. wgpu sizes the heap by
 /// `max_non_sampler_bindings`, one million by default, and the heap is paid for
-/// whether it is used or not. An image takes four descriptors (its three textures
-/// and a view of the buffer that holds its sampler's index), so this holds 16,384
-/// images at the same time.
+/// whether it is used or not. See [`image_capacity`] for the images it holds.
 const DX12_BINDINGS: u32 = 65_536;
+
+/// The descriptors one image takes on DX12: its three textures and a view of
+/// the buffer that holds its sampler's index.
+const DX12_DESCRIPTORS_PER_IMAGE: usize = 4;
+
+/// Descriptors kept free for the renderer's other bind groups (the blank one)
+/// and for what wgpu allocates beside them.
+const DX12_RESERVED_DESCRIPTORS: usize = 256;
+
+/// How many images may be alive at once with a DX12 descriptor heap of
+/// `bindings` descriptors. A full heap makes wgpu lose the device, so the
+/// renderer never asks for a bind group past this number.
+fn image_capacity(bindings: u32) -> usize {
+    (bindings as usize).saturating_sub(DX12_RESERVED_DESCRIPTORS) / DX12_DESCRIPTORS_PER_IMAGE
+}
 
 /// The device a renderer asks for, with the adapter's limits. Windows asks for
 /// less memory, see [`device_descriptor_for`]. Other systems keep wgpu's defaults.
@@ -130,7 +151,8 @@ fn device_descriptor(limits: wgpu::Limits) -> wgpu::DeviceDescriptor<'static> {
 /// blocks of 1 to 4 MiB, where wgpu reserves large blocks up front.
 ///
 /// An app with more live images than the heap holds does not lose the device:
-/// the image that does not fit is not drawn, see `Renderer::upload_image`.
+/// the renderer stops at [`image_capacity`] and the images past it are not
+/// drawn, see `Renderer::upload_image`.
 fn device_descriptor_for(mut limits: wgpu::Limits, windows: bool) -> wgpu::DeviceDescriptor<'static> {
     let mut memory_hints = wgpu::MemoryHints::default();
     if windows {
@@ -194,6 +216,7 @@ impl Renderer {
             None => (Vec::new(), wgpu::CompositeAlphaMode::Auto),
         };
         let descriptor = device_descriptor(adapter.limits());
+        let image_cap = if adapter.get_info().backend == wgpu::Backend::Dx12 { image_capacity(descriptor.required_limits.max_non_sampler_bindings) } else { usize::MAX };
         let (device, queue) = pollster::block_on(adapter.request_device(&descriptor)).map_err(|e| io_error("no GPU device", e))?;
         drop(setup);
         if surface.is_some() {
@@ -326,6 +349,8 @@ impl Renderer {
             generations: (0, 0),
             blank,
             images: FxHashMap::default(),
+            image_cap,
+            retiring: Arc::new(AtomicUsize::new(0)),
             layers: Vec::new(),
             uniforms: None,
             clear: wgpu::Color { r: 1., g: 1., b: 1., a: 1. },
@@ -422,14 +447,24 @@ impl Renderer {
                 *gpu = GpuLayer::default();
             }
         }
+        let before = self.images.len();
         self.images.retain(|id, _| ui.image(*id).is_some());
+        let removed = before - self.images.len();
+        if removed > 0 {
+            self.retiring.fetch_add(removed, Ordering::Relaxed);
+            let retiring = self.retiring.clone();
+            self.queue.on_submitted_work_done(move || {
+                retiring.fetch_sub(removed, Ordering::Relaxed);
+            });
+        }
     }
 
     /// Makes the texture group of an image, uploading its pixels the first
     /// time it is drawn. An image that has no pixels is not drawn. An image
-    /// that the device has no room for (on DX12, no free descriptors in the
-    /// heap) is not drawn either, and is tried again the next frame. The other
-    /// images and the device are not affected.
+    /// past the cap (on DX12, what the descriptor heap holds, counting the
+    /// removed images the GPU may still read) is not drawn either, and is tried
+    /// again on the next frame. The cap is ours because a full heap would make
+    /// wgpu lose the device. The other images are not affected.
     fn upload_image(&mut self, ui: &Ui, id: ImageId) {
         if self.images.contains_key(&id) {
             return;
@@ -439,14 +474,13 @@ impl Renderer {
         if width == 0 || height == 0 {
             return;
         }
+        if self.images.len() + self.retiring.load(Ordering::Relaxed) >= self.image_cap {
+            return;
+        }
         let usage = wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST;
-        let scope = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let texture = texture(&self.device, "weft image", (width, height), wgpu::TextureFormat::Rgba8Unorm, usage);
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
         let group = texture_group(&self.device, &self.texture_layout, &self.sampler, &self.mask, &self.colour, &view);
-        if pollster::block_on(scope.pop()).is_some() {
-            return;
-        }
         self.queue.write_texture(
             wgpu::TexelCopyTextureInfo { texture: &texture, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
             &image.pixels,
@@ -563,6 +597,7 @@ impl Renderer {
     /// first. Uploads what the plan needs before any pass borrows the buffers.
     fn record(&mut self, ui: &Ui, target: &wgpu::TextureView, encoder: &mut wgpu::CommandEncoder, size: (usize, usize)) {
         self.sync_atlases();
+        let _ = self.device.poll(wgpu::PollType::Poll);
         let plan = ui.plan();
         for item in plan {
             self.upload(ui, item.layer);
@@ -855,8 +890,76 @@ mod tests {
     }
 
     #[test]
+    fn the_image_capacity_of_a_heap_leaves_room_for_the_other_groups() {
+        assert_eq!(image_capacity(DX12_BINDINGS), 16_320);
+        assert!(image_capacity(DX12_BINDINGS) >= 16_000);
+        assert!(image_capacity(DX12_BINDINGS) * DX12_DESCRIPTORS_PER_IMAGE + DX12_RESERVED_DESCRIPTORS <= DX12_BINDINGS as usize);
+        assert_eq!(image_capacity(100), 0);
+        assert_eq!(image_capacity(0), 0);
+    }
+
+    #[test]
+    fn images_past_the_cap_are_not_drawn_and_one_is_drawn_when_another_goes() {
+        let mut renderer = Renderer::new().unwrap();
+        renderer.image_cap = 3;
+        let colour = |n: u8| [n * 40, 10, 200, 255];
+        let mut ui = Ui::new(Box::new(FakeText::default()), size(10., 2.), 1., div());
+        let ids: Vec<_> = (0..5u8)
+            .map(|n| {
+                let id = ui.add_image(Image::new(1, 1, colour(n + 1).to_vec()).unwrap());
+                ui.append(ui.root(), img(id).w(1.).h(1.).absolute().left(f32::from(n)).top(0.));
+                id
+            })
+            .collect();
+        let draw = |renderer: &mut Renderer, ui: &mut Ui| {
+            ui.prepare();
+            let bytes = renderer.capture(ui, 10, 2).unwrap();
+            (0..5).map(|x| pixel(&bytes, 10, x, 0)).collect::<Vec<_>>()
+        };
+        let exact = |n: u8| {
+            let [r, g, b, a] = colour(n + 1);
+            [b, g, r, a]
+        };
+        let white = [255, 255, 255, 255];
+        let first = draw(&mut renderer, &mut ui);
+        assert_eq!(&first[..3], &[exact(0), exact(1), exact(2)]);
+        assert_eq!(&first[3..], &[white, white], "past the cap");
+        assert_eq!(renderer.images.len(), 3);
+        assert_eq!(draw(&mut renderer, &mut ui), first, "the next frame is the same");
+        ui.remove_image(ids[1]);
+        draw(&mut renderer, &mut ui);
+        let after = draw(&mut renderer, &mut ui);
+        assert_eq!(after[0], exact(0));
+        assert_eq!(after[1], white, "the removed image");
+        assert_eq!(after[2], exact(2));
+        assert_eq!(after[3], exact(3), "drawn now that there is room");
+        assert_eq!(after[4], white);
+        assert_eq!(renderer.retiring.load(Ordering::Relaxed), 0);
+        assert!(renderer.take_errors().is_empty());
+    }
+
+    #[test]
+    fn images_added_and_removed_every_frame_stay_within_the_cap() {
+        let mut renderer = Renderer::new().unwrap();
+        renderer.image_cap = 3;
+        let mut ui = Ui::new(Box::new(FakeText::default()), size(10., 2.), 1., div());
+        let mut live = std::collections::VecDeque::new();
+        for frame in 0..40u8 {
+            let id = ui.add_image(Image::new(1, 1, vec![frame, 0, 0, 255]).unwrap());
+            ui.append(ui.root(), img(id).w(1.).h(1.));
+            live.push_back(id);
+            if live.len() > 3 {
+                ui.remove_image(live.pop_front().unwrap());
+            }
+            ui.prepare();
+            renderer.capture(&ui, 10, 2).unwrap();
+            assert!(renderer.images.len() + renderer.retiring.load(Ordering::Relaxed) <= 3 + 1, "frame {frame}");
+        }
+        assert!(renderer.take_errors().is_empty());
+    }
+
+    #[test]
     fn the_windows_limit_holds_sixteen_thousand_images_and_never_raises_a_lower_limit() {
-        const DX12_DESCRIPTORS_PER_IMAGE: usize = 4;
         assert!(16_000 * DX12_DESCRIPTORS_PER_IMAGE <= DX12_BINDINGS as usize);
         let small = wgpu::Limits { max_non_sampler_bindings: 1_000, ..wgpu::Limits::default() };
         assert_eq!(device_descriptor_for(small.clone(), true).required_limits, small);
