@@ -10,7 +10,7 @@ use crate::image::{Fit, ImageFill, ImageId, fit};
 use crate::layout::{ellipsis_run, ensure_lines, ensure_run};
 use crate::text::{GlyphKey, LineSpan, ShapedRun, SUBPIXEL_VARIANTS, TextAlign, TextStyle, line_shift, usable_size};
 use crate::tree::{Gradient, LayerKind, NONE, Paint, Ring, Shadow, Transform, Ui};
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 /// How long the text atlas waits before it starts over again, after a start
 /// over that did not make room for everything.
@@ -395,7 +395,14 @@ impl Ui {
     /// and the two swap.
     fn encode_layer(&mut self, l: u32) {
         let mut dirty = std::mem::take(&mut self.layers[l as usize].dirty);
-        let in_place = self.layers[l as usize].partial && self.write_in_place(l, &dirty);
+        // A removed node keeps its parent, and its slot may now hold a node of another layer.
+        dirty.retain(|&d| {
+            let node = &self.nodes[d as usize];
+            node.live && (node.layer == l || node.own_layer == l)
+        });
+        // Writing in place costs more a node than walking the layer, so it pays only while a quarter or less of the layer is dirty. A tiny layer counts as 32.
+        let few = dirty.len() * 4 <= self.layers[l as usize].instances.len().max(32);
+        let in_place = self.layers[l as usize].partial && few && self.write_in_place(l, &dirty);
         dirty.clear();
         self.layers[l as usize].dirty = dirty;
         if in_place {
@@ -467,10 +474,7 @@ impl Ui {
         let layer = &self.layers[l as usize];
         let (epoch, root, emits_root) = (layer.epoch, layer.root, layer.kind == LayerKind::Root);
         // The cheap tests of every dirty node come first, so nothing is emitted for a layer that cannot be written in place.
-        let fits = dirty.iter().all(|&d| {
-            let node = &self.nodes[d as usize];
-            !node.live || (node.layer == l && self.can_rewrite(d, epoch, d == root && emits_root))
-        });
+        let fits = dirty.iter().all(|&d| self.nodes[d as usize].layer == l && self.can_rewrite(d, epoch, d == root && emits_root));
         if !fits {
             return false;
         }
@@ -478,10 +482,10 @@ impl Ui {
         job.clear(epoch);
         let mut written = true;
         for &d in dirty {
-            if job.covered.contains(&d) || !self.nodes[d as usize].live {
+            if job.covered.contains(&d) {
                 continue;
             }
-            let (origin, clip) = self.drawn_frame(d, l);
+            let (origin, clip) = self.drawn_frame(d, l, &mut job.frames);
             let opacity = self.inherited_opacity(d);
             if !self.in_place(d, origin, opacity, clip, d == root, &mut job) {
                 written = false;
@@ -597,23 +601,29 @@ impl Ui {
 
     /// The origin of `n` in layer `l`, and the clip its own instances get from
     /// its ancestors. The origins are added and the cuts taken from the root
-    /// down, as the encoder does, so the bits agree.
-    fn drawn_frame(&self, n: u32, l: u32) -> (Point, [f32; 4]) {
+    /// down, as the encoder does, so the bits agree. `frames` keeps the answers
+    /// for the ancestors, so nodes that share them walk only once.
+    fn drawn_frame(&self, n: u32, l: u32, frames: &mut FxHashMap<u32, (Point, [f32; 4])>) -> (Point, [f32; 4]) {
         let layer = &self.layers[l as usize];
         let parent = self.nodes[n as usize].parent;
         if n == layer.root || parent == NONE {
             return (Point::default(), NO_CLIP);
         }
-        let (above, clip) = self.drawn_frame(parent, l);
+        if let Some(&frame) = frames.get(&n) {
+            return frame;
+        }
+        let (above, clip) = self.drawn_frame(parent, l, frames);
         let loc = self.nodes[n as usize].layout.location;
         let origin = Point { x: above.x + loc.x, y: above.y + loc.y };
         // A layer that is not a root layer gives its children no cut of its own root.
-        if parent == layer.root && layer.kind != LayerKind::Root {
-            return (origin, NO_CLIP);
-        }
-        let node = &self.nodes[parent as usize];
-        let clip = if node.clips() { intersect(clip, clip_of(node.padding_box(above))) } else { clip };
-        (origin, clip)
+        let frame = if parent == layer.root && layer.kind != LayerKind::Root {
+            (origin, NO_CLIP)
+        } else {
+            let node = &self.nodes[parent as usize];
+            (origin, if node.clips() { intersect(clip, clip_of(node.padding_box(above))) } else { clip })
+        };
+        frames.insert(n, frame);
+        frame
     }
 
     /// Emits the subtree of `n` at `origin`, `opacity` and `clip` into `enc`,
@@ -1119,6 +1129,8 @@ pub(crate) struct InPlace {
     pieces: Vec<(u32, Range<u32>)>,
     updates: Vec<(u32, Point, f32, [f32; 4])>,
     covered: FxHashSet<u32>,
+    /// The origin and clip found for the ancestors of the nodes written, so a walk to the root is made once.
+    pub(crate) frames: FxHashMap<u32, (Point, [f32; 4])>,
 }
 
 impl InPlace {
@@ -1129,6 +1141,7 @@ impl InPlace {
         self.pieces.clear();
         self.updates.clear();
         self.covered.clear();
+        self.frames.clear();
     }
 }
 

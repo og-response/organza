@@ -353,6 +353,9 @@ impl Ui {
     /// Queues every node marked since the last pass. A node is queued once.
     fn queue_changes(&mut self) {
         for n in std::mem::take(&mut self.layout_changes) {
+            if self.nodes[n as usize].layout_queued {
+                continue;
+            }
             let depth = self.depth_of(n);
             self.enqueue(n, depth);
         }

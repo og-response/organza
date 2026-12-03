@@ -311,6 +311,13 @@ pub(crate) struct Layer {
 }
 
 impl Layer {
+    /// Whether a walk through the layer covers `n`: every node of the layer, and
+    /// its root only when the layer emits its root. A walk stops at the root of
+    /// a layer that is not a root layer, so the marks of the layer above stay.
+    pub(crate) fn walks(&self, n: u32) -> bool {
+        n != NONE && (n != self.root || self.kind == LayerKind::Root)
+    }
+
     /// Asks for an encode of every node in the layer.
     pub(crate) fn mark_whole(&mut self) {
         self.needs_encode = true;
@@ -1155,9 +1162,10 @@ impl Ui {
     /// children of `n`. A node with its own layer emits its children there,
     /// not in the layer its paint is in.
     pub(crate) fn touch_in(&mut self, n: u32, layer: u32) {
-        self.layers[layer as usize].dirty.push(n);
+        let layer = &mut self.layers[layer as usize];
+        layer.dirty.push(n);
         let mut cur = n;
-        while self.in_layer_walk(cur, layer) {
+        while layer.walks(cur) {
             let node = &mut self.nodes[cur as usize];
             if node.touched {
                 break;
@@ -1167,18 +1175,11 @@ impl Ui {
         }
     }
 
-    /// Whether a walk through `layer` covers `n`: every node of the layer, and
-    /// its root only when the layer emits its root. A walk stops at the root of
-    /// a layer that is not a root layer, so the marks of the layer above stay.
-    pub(crate) fn in_layer_walk(&self, n: u32, layer: u32) -> bool {
-        let layer = &self.layers[layer as usize];
-        n != NONE && (n != layer.root || layer.kind == LayerKind::Root)
-    }
-
     /// Clears the marks that [`Ui::touch_in`] set above `n` in a walk through `layer`.
     pub(crate) fn clear_marks_above(&mut self, n: u32, layer: u32) {
+        let layer = &self.layers[layer as usize];
         let mut cur = self.nodes[n as usize].parent;
-        while self.in_layer_walk(cur, layer) && self.nodes[cur as usize].touched {
+        while layer.walks(cur) && self.nodes[cur as usize].touched {
             self.nodes[cur as usize].touched = false;
             cur = self.nodes[cur as usize].parent;
         }

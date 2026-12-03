@@ -444,7 +444,7 @@ fn incremental_frames_match_a_full_rebuild() {
         for step in 0..40 {
             let nodes = all_nodes(&ui);
             let n = nodes[rng.below(nodes.len())];
-            let op = rng.below(54);
+            let op = rng.below(55);
             match op {
                 0 => ui.set_bg(n, rgb(rng.next() as u32 & 0xffffff)),
                 1 => ui.set_opacity(n, (rng.below(11) as f32) / 10.),
@@ -661,6 +661,20 @@ fn incremental_frames_match_a_full_rebuild() {
                     for k in 0..24 {
                         let row = div().h(3. + (k % 3) as f32).bg(rgb(0x200000 + k as u32));
                         ui.append(n, if column { row } else { row.w(4.) });
+                    }
+                }
+                // A style change in a bare subtree, the subtree removed, and a node appended in another layer, in one frame.
+                54 => {
+                    let inner = Slot::default();
+                    if let Some(bare) = ui.append(n, div().absolute().child(div().slot(&inner))) {
+                        ui.prepare();
+                        ui.set_style(inner.get().unwrap(), |s| s.flex_grow = 1.);
+                        ui.remove(bare);
+                        let layer_of = |ui: &Ui, id: NodeId| ui.resolve(id).map(|i| ui.nodes[i as usize].layer);
+                        let others: Vec<NodeId> = all_nodes(&ui).into_iter().filter(|&o| layer_of(&ui, o) != layer_of(&ui, n)).collect();
+                        if !others.is_empty() {
+                            ui.append(others[rng.below(others.len())], swapped_in(&mut rng));
+                        }
                     }
                 }
                 // Grows or shrinks a flex child.
@@ -4119,4 +4133,36 @@ fn an_outer_layer_with_a_higher_index_is_copied_while_the_inner_one_is_written_i
     ui.prepare();
     assert!(ui.stats().layers_encoded >= 2, "{:?}", ui.stats());
     assert_frames_match_a_full_rebuild(&mut ui);
+}
+
+#[test]
+fn a_node_appended_after_a_dead_dirty_node_in_another_layer_is_drawn() {
+    let (p, x, mid) = (Slot::default(), Slot::default(), Slot::default());
+    let mut ui = ui(div()
+        .size_full()
+        .child(div().layer().w(50.).h(50.).child(div().w(40.).h(40.).bg(rgb(0x0000ff)).child(div().slot(&p).absolute().child(div().slot(&x)))))
+        .child(div().layer().w(50.).h(50.).child(div().w(50.).h(50.).child(div().w(40.).h(40.).slot(&mid).bg(rgb(0x888888))))));
+    ui.prepare();
+    ui.set_style(x.get().unwrap(), |s| s.flex_grow = 1.);
+    ui.remove(p.get().unwrap());
+    ui.append(mid.get().unwrap(), div().w(20.).h(10.).bg(rgb(0xff0000)).absolute());
+    assert_frames_match_a_full_rebuild(&mut ui);
+}
+
+#[test]
+fn a_layer_that_is_mostly_dirty_is_walked_and_a_mostly_clean_one_is_written_in_place() {
+    let leaf = Slot::default();
+    let mut nested = ui(div().size_full().child((0..100).fold(div().flex_col().child(div().w(10.).h(10.).bg(rgb(0xff0000)).slot(&leaf)), |inner, _| div().flex_col().bg(rgb(0x303030)).child(inner))));
+    nested.prepare();
+    nested.set_style(leaf.get().unwrap(), |s| s.size.height = taffy::Dimension::length(12.));
+    assert_frames_match_a_full_rebuild(&mut nested);
+    assert!(nested.in_place_job.frames.is_empty(), "every box moved, so the layer is walked");
+
+    let cell = Slot::default();
+    let rows = (0..1000).map(|i| div().h(10.).child(div().w(20.).h(10.).bg(rgb(0x100000 + i))));
+    let mut big = ui(div().size_full().child(div().flex_col().children(rows).child(div().w(20.).h(10.).bg(rgb(0x00ff00)).slot(&cell))));
+    big.prepare();
+    big.set_style(cell.get().unwrap(), |s| s.size.width = taffy::Dimension::length(30.));
+    assert_frames_match_a_full_rebuild(&mut big);
+    assert!(!big.in_place_job.frames.is_empty(), "one cell changed, so it is written in place");
 }
