@@ -94,6 +94,39 @@ and 2.4–2.8 ms in the three workspace ones. The worst frame in 10,800 is
 3.74 ms, under a quarter of a 60 Hz frame. `gpui_perf` does not print p99 or
 the worst frame.
 
+## Without a window
+
+Measured on 3 December 2026 on the same machine with Weft 23b8c8f, GPUI Fast and
+upstream GPUI (gpui-pre 0.3.7), each in a patched copy that runs the showcase
+with no window, with CoreText, at scale 2. Instructions of one frame's CPU work
+(timers, the scenario's event, layout, text, and the scene or instance buffers).
+30 warm-up frames, 240 measured, median of five processes run in turn, which
+differ by under 1 %. **Left out on all sides: GPU commands, atlas upload and
+present.** The workspace frames come in two sizes, so the mean is given too:
+
+| Scenario | Weft | GPUI Fast | GPUI | GPUI Fast ÷ Weft, median / mean | GPUI ÷ Weft, median / mean |
+| --- | --- | --- | --- | --- | --- |
+| ScrollTable | 0.82M | 5.17M | 44.17M | 6.3× / 6.6× | 54× / 53× |
+| RefreshTable | 0.94M | 5.45M | 45.55M | 5.8× / 6.0× | 48× / 46× |
+| ScrollList | 0.08M | 2.64M | 34.38M | 32× / 18× | 421× / 189× |
+| WorkspaceQuotes | 6.02M | 29.71M | 147.01M | 4.9× / 5.7× | 24× / 27× |
+| WorkspaceScroll | 6.13M | 31.04M | 149.23M | 5.1× / 5.5× | 24× / 24× |
+| WorkspaceHover | 5.70M | 29.71M | 146.01M | 5.2× / 6.1× | 26× / 28× |
+
+Spinner, ScrollSidebar and ScrollPage are left out of the table: Weft's share is
+8 to 21 thousand instructions there, so the ratio says little. What a user pays in
+those scenes is mostly the part that is left out; use the table with windows.
+
+- The GPUI Fast and GPUI numbers agree with the windowed ones within 6 %, where the
+  workspace is busy. GPUI Fast's RefreshTable is 33 % higher than with a window.
+- Weft's WorkspaceScroll and WorkspaceHover are higher than with a window (6.1M and
+  5.7M against 2.6M and 0.9M). The reason was not found. The likely one is the old
+  quote timer, which skipped frames there.
+- Node counts were not compared between the frameworks.
+- Memory without a window is not comparable with the table above: Weft's number
+  includes a Metal device and the atlases, GPUI's includes neither.
+- The patches to the other two frameworks are not in this repository.
+
 ## An earlier build at 240 Hz
 
 The same benchmark with Weft c7bd173, from before the widgets and tag
