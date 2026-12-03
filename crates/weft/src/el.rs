@@ -234,6 +234,8 @@ pub struct El {
     pub(crate) enter_from: Option<Box<EnterFn>>,
     pub(crate) animation: Option<Animation>,
     pub(crate) text: Option<String>,
+    /// The spans of a rich text. `text` is their joined text.
+    pub(crate) rich: Option<Box<[crate::rich::Span]>>,
     pub(crate) text_style: Option<TextRefine>,
     pub(crate) children: Vec<El>,
     pub(crate) layer: Option<LayerKind>,
@@ -268,6 +270,7 @@ pub fn div() -> El {
         enter_from: None,
         animation: None,
         text: None,
+        rich: None,
         text_style: None,
         children: Vec::new(),
         layer: None,

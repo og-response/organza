@@ -79,6 +79,7 @@ pub mod menu;
 mod overlay;
 mod path;
 mod raster;
+mod rich;
 pub mod scene;
 mod scroll_metrics;
 mod shelves;
@@ -105,6 +106,7 @@ pub use list::VirtualList;
 pub use overlay::Overlay;
 pub use path::{Path, Segment};
 pub use raster::FillRule;
+pub use rich::{Span, rich_text, span};
 pub use scroll_metrics::ScrollMetrics;
 pub use shelves::{Room, Shelves};
 pub use timing::{Curve, Timing};
@@ -132,6 +134,8 @@ mod scroll_metrics_tests;
 mod layout_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod rich_tests;
 #[cfg(test)]
 mod text_style_tests;
 #[cfg(test)]

@@ -13,6 +13,7 @@ acceptance check and a look at the running app. Speed claims are measured.
 
 - Retained tree, Taffy layout, layers (root, scroll, cached), patch in place
 - Text: shaping cache, wrapping, glyph atlas, line limits with an ellipsis (`line_clamp`, `truncate`), alignment, italic, underline and line-through
+- Rich text: one paragraph of spans with their own font, colour, background, underline and line-through (`rich_text`, `Ui::set_rich_text`)
 - Input: hover, click, scroll, keys (non-Latin layouts too)
 - Canvas: strokes, polygons, arcs
 - Shadows (Gaussian, spread), linear gradients, eased transitions

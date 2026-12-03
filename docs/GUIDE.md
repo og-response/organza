@@ -233,6 +233,42 @@ single line whose width stays the same costs no layout (see
 [What costs what](#what-costs-what)). Digits that change in a counter keep their
 width with `tabular_numbers()`.
 
+## Rich text
+
+`rich_text(spans)` is one text leaf whose parts have their own styles. Each
+span is a string, and sets only what it names: `font_weight`, `italic`,
+`font_family`, `tabular_numbers`, `text_color`, `bg`, `underline` and
+`line_through`. What a span does not set comes from the text's style, so a
+colour set on the leaf reaches every span without its own. A span has no size:
+the paragraph has one size and one line height.
+
+```rust
+use weft::{FONT_BOLD, Ui, div, rgb, rich_text, span, text};
+
+fn paragraph(ui: &mut Ui) {
+    let line = rich_text([
+        span("Plain, "),
+        span("bold").font_weight(FONT_BOLD),
+        span(", "),
+        span("red").text_color(rgb(0xdc2626)),
+        span(" and "),
+        span("highlighted").bg(rgb(0xfde68a)),
+        span(" words."),
+    ])
+    .text_size(16.)
+    .w(240.);
+    let code = rich_text(["Call ", "set_text"]).font_family("Menlo");
+    ui.append(ui.root(), div().flex_col().gap(8.).child(line).child(text("Plain text is still text.")).child(code));
+}
+```
+
+The text is the spans joined in order. It wraps, aligns and takes a line
+limit like any text. A rich text whose spans set nothing is drawn exactly as
+the same string in `text()`. A background covers the glyphs of its span on each
+line, and the spaces that hang at the end of a wrapped line are not covered.
+`Ui::set_rich_text(id, spans)` replaces the text and the styles, and
+`Ui::set_text` makes a rich text plain again.
+
 ## State paints and transitions
 
 A node has a base paint. Each state changes a few of its fields: hover changes

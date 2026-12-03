@@ -16,7 +16,7 @@ use crate::el::{El, Handler, text};
 use crate::geom::{Point, Rect, Size};
 use crate::history::{History, Kind};
 use crate::layout::{ensure_lines, ensure_run};
-use crate::scene::{Instance, Placement, intersect, quad};
+use crate::scene::{Instance, Placement, TextDraw, intersect, quad};
 use crate::text::{LineSpan, ShapedRun};
 use crate::tree::{NONE, NodeId, TextNode, Ui};
 
@@ -510,7 +510,7 @@ impl Ui {
     fn sync_field(&mut self, host: u32) {
         let field = self.field_of(host);
         let text = self.input_of(host).edit.text.clone();
-        self.set_text_node(field, &text);
+        self.set_text_node(field, &text, Box::default());
         self.reveal_caret(host);
         self.queue_paint(field);
     }
@@ -697,11 +697,13 @@ impl Ui {
             Some(p) => {
                 let run = self.shapes.shape(&mut *self.text, t.font, t.style.size, &p, self.frame);
                 let lines = [LineSpan::whole(&run)];
-                self.push_glyphs(&run, &lines, &t.style, at, Placement::plain(), alpha * 0.5, clip, out);
+                let draw = TextDraw::new(self.scale, &t.style, &[], at, Placement::plain(), alpha * 0.5, clip);
+                self.push_glyphs(&run, &lines, &draw, out);
             }
             None => {
                 let run = t.run.clone().expect("shaped");
-                self.push_glyphs(&run, &t.lines, &t.style, at, Placement::plain(), alpha, clip, out);
+                let draw = TextDraw::new(self.scale, &t.style, &[], at, Placement::plain(), alpha, clip);
+                self.push_glyphs(&run, &t.lines, &draw, out);
             }
         }
         if let Some(marked) = edit.marked.clone() {

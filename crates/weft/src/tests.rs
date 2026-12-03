@@ -305,7 +305,7 @@ fn random_el(rng: &mut Rng, depth: u32) -> El {
     }
     if rng.below(3) == 0 {
         let words = ["alpha", "be", "gamma delta", "7.25", "x", "\u{1F600}ok", "a", " "];
-        let mut t = text(words[rng.below(words.len())]);
+        let mut t = if rng.below(3) == 0 { rich_text(random_spans(rng)) } else { text(words[rng.below(words.len())]) };
         if rng.below(2) == 0 {
             t = t.line_clamp(1 + rng.below(2) as u32);
         }
@@ -341,6 +341,35 @@ fn random_el(rng: &mut Rng, depth: u32) -> El {
 fn swapped_in(rng: &mut Rng) -> El {
     let position = [taffy::Position::Fixed, taffy::Position::Absolute, taffy::Position::Relative][rng.below(3)];
     div().style(move |s| s.position = position).w(50.).h(20.)
+}
+
+/// Spans of a few words, each with some of the styles a span can set.
+fn random_spans(rng: &mut Rng) -> Vec<Span> {
+    let words = ["alpha ", "be", " gamma", "7.25", "x", "\u{1F600}", "\u{301}"];
+    (0..1 + rng.below(4))
+        .map(|_| {
+            let mut s = span(words[rng.below(words.len())]);
+            if rng.below(3) == 0 {
+                s = s.font_weight(700);
+            }
+            if rng.below(4) == 0 {
+                s = s.italic();
+            }
+            if rng.below(3) == 0 {
+                s = s.text_color(rgb(rng.next() as u32 & 0xffffff));
+            }
+            if rng.below(4) == 0 {
+                s = s.bg(rgb(0x00ff00));
+            }
+            if rng.below(4) == 0 {
+                s = s.underline();
+            }
+            if rng.below(5) == 0 {
+                s = s.line_through();
+            }
+            s
+        })
+        .collect()
 }
 
 /// A text of `count` characters from a few letters, digits and spaces.
@@ -444,7 +473,7 @@ fn incremental_frames_match_a_full_rebuild() {
         for step in 0..40 {
             let nodes = all_nodes(&ui);
             let n = nodes[rng.below(nodes.len())];
-            let op = rng.below(55);
+            let op = rng.below(56);
             match op {
                 0 => ui.set_bg(n, rgb(rng.next() as u32 & 0xffffff)),
                 1 => ui.set_opacity(n, (rng.below(11) as f32) / 10.),
@@ -481,6 +510,7 @@ fn incremental_frames_match_a_full_rebuild() {
                         ui.set_opacity(c, (rng.below(10) as f32) / 10.);
                     }
                 }
+                55 => ui.set_rich_text(n, random_spans(&mut rng)),
                 7 => {
                     let p = point(rng.below(800) as f32, rng.below(600) as f32);
                     ui.dispatch(Event::MouseMove { pos: p });
@@ -2054,7 +2084,9 @@ fn a_glyph_above_the_baseline_is_drawn_higher_on_whole_device_pixels() {
         run.glyphs[1].y = y;
         let lines = [LineSpan::whole(&run)];
         let mut out = Vec::new();
-        ui.push_glyphs(&run, &lines, &TextStyle::default(), Point::default(), crate::scene::Placement::plain(), 1., crate::scene::NO_CLIP, &mut out);
+        let style = TextStyle::default();
+        let draw = crate::scene::TextDraw::new(ui.scale(), &style, &[], Point::default(), crate::scene::Placement::plain(), 1., crate::scene::NO_CLIP);
+        ui.push_glyphs(&run, &lines, &draw, &mut out);
         (out[0].rect[1], out[1].rect[1])
     };
     let (base, raised) = tops(&mut ui, 3.);

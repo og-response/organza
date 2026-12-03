@@ -14,6 +14,7 @@ use taffy::{
 use std::rc::Rc;
 
 use crate::layout_cache::Answer;
+use crate::rich::shape_text;
 use crate::text::{LineSpan, ShapeCache, ShapedRun, TextBackend, TextStyle, breaks_alike, limit_lines, min_content_width, wrap_lines};
 use crate::tree::{NONE, Node, TextNode, Ui};
 
@@ -126,7 +127,7 @@ impl LayoutPartialTree for Ui {
 pub(crate) fn ensure_run(t: &mut TextNode, backend: &mut dyn TextBackend, shapes: &mut ShapeCache, frame: u64, count: &mut u32) {
     if t.run.is_none() {
         *count += 1;
-        t.run = Some(shapes.shape(backend, t.font, t.style.size, &t.text, frame));
+        t.run = Some(shape_text(t.font, t.style.size, &t.text, &t.spans, backend, shapes, frame));
     }
 }
 

@@ -8,7 +8,8 @@ use crate::color::Color;
 use crate::geom::{Corners, Edges, Point, Rect};
 use crate::image::{Fit, ImageFill, ImageId, fit};
 use crate::layout::{ellipsis_run, ensure_lines, ensure_run};
-use crate::text::{GlyphKey, LineSpan, ShapedRun, SUBPIXEL_VARIANTS, TextAlign, TextStyle, line_shift, usable_size};
+use crate::rich::{Rule, StyledSpan, bg_pieces, for_each_part, rule_pieces};
+use crate::text::{FontMetrics, GlyphKey, LineSpan, ShapedGlyph, ShapedRun, SUBPIXEL_VARIANTS, TextAlign, TextStyle, line_shift, usable_size};
 use crate::tree::{Gradient, LayerKind, NONE, Paint, Ring, Shadow, Transform, Ui};
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -973,80 +974,68 @@ impl Ui {
         let wrap_width = if t.style.wrap || t.style.max_lines > 0 { content_w } else { f32::INFINITY };
         ensure_lines(&mut t, wrap_width, ellipsis.as_ref());
         let run = t.run.clone().expect("shaped");
-        self.push_glyphs(&run, &t.lines, &t.style, content, Placement::of(&t.style, content_w), alpha, clip, out);
+        let draw = TextDraw::new(self.scale, &t.style, &t.spans, content, Placement::of(&t.style, content_w), alpha, clip);
+        self.push_glyphs(&run, &t.lines, &draw, out);
         if let (Some(cut), Some(last)) = (t.cut.clone(), t.lines.last().copied()) {
             // The ellipsis ends the last line, so it moves with that line. Its width includes the ellipsis, so it starts that much before the end.
             let top = content.y + (t.lines.len() - 1) as f32 * t.style.line_height_px();
             let x = content.x + line_shift(t.style.align, content_w, last.width) + last.width - cut.width;
-            self.push_glyphs(&cut, &[LineSpan::whole(&cut)], &t.style, Point { x, y: top }, Placement::plain(), alpha, clip, out);
+            let draw = TextDraw::new(self.scale, &t.style, &[], Point { x, y: top }, Placement::plain(), alpha, clip);
+            self.push_glyphs(&cut, &[LineSpan::whole(&cut)], &draw, out);
         }
         self.nodes[n as usize].text = Some(t);
     }
 
-    /// One glyph instance per glyph of `lines`, the first line at `at`, each
-    /// line `style.line_height_px()` below the last. Each line starts where
-    /// `placement` puts it, and has its rules around its glyphs.
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn push_glyphs(
-        &mut self,
-        run: &ShapedRun,
-        lines: &[LineSpan],
-        style: &TextStyle,
-        at: Point,
-        placement: Placement,
-        alpha: f32,
-        clip: [f32; 4],
-        out: &mut Vec<Instance>,
-    ) {
-        let s = self.scale;
-        let line_height = style.line_height_px();
-        let metrics = run.metrics;
-        let color = style.color.opacity(alpha).pack_premul();
-        let emoji_color = Color::WHITE.opacity(style.color.a * alpha).pack_premul();
-        let size = usable_size(style.size).unwrap_or(0.);
-        let (size_bits, scale_bits) = (size.to_bits(), s.to_bits());
-        let size_dev = size * s;
-        let thickness = (size_dev / 16.).round().max(1.);
-        let rules = placement.rules;
+    /// One glyph instance per glyph of `lines`, the first line at the draw's
+    /// place, each line `line_height` below the last. Each line has its rules
+    /// around its glyphs. With spans, the backgrounds of all lines come first,
+    /// under every glyph and rule.
+    pub(crate) fn push_glyphs(&mut self, run: &ShapedRun, lines: &[LineSpan], draw: &TextDraw, out: &mut Vec<Instance>) {
+        if !draw.spans.is_empty() {
+            push_backgrounds(run, lines, draw, out);
+        }
         for (k, line) in lines.iter().enumerate() {
-            let top = at.y + k as f32 * line_height;
-            let baseline = top + (line_height - (metrics.ascent + metrics.descent)) * 0.5 + metrics.ascent;
-            let baseline_dev = (baseline * s).round();
-            let line_x = at.x + line_shift(placement.align, placement.width, line.width);
-            let rule = |top_dev: f32| Rect::new(line_x, top_dev / s, line.width, thickness / s);
-            if rules && style.underline && line.width > 0. {
-                push_rule(out, rule(baseline_dev + (size_dev / 10.).round().max(1.)), style.color.opacity(alpha), clip);
+            let at = line_at(draw, run.metrics, k, line);
+            if draw.placement.rules {
+                push_rules(run, line, draw, at, Rule::Underline, out);
             }
-            for g in &run.glyphs[line.start as usize..line.end as usize] {
-                let x_dev = (line_x + g.x - line.x0) * s;
-                let ix = x_dev.floor();
-                let subpixel = (((x_dev - ix) * SUBPIXEL_VARIANTS) as u8).min(SUBPIXEL_VARIANTS as u8 - 1);
-                let key = GlyphKey { font: g.font, glyph: g.id, size_bits, scale_bits, subpixel };
-                let Some(a) = self.text.glyph(key) else { continue };
-                // An emoji sits on the device pixel nearest to its origin, as the system puts it.
-                let (ix, kind, color) = if a.colored {
-                    (x_dev.round(), KIND_COLOR_GLYPH, emoji_color)
-                } else {
-                    (ix, KIND_GLYPH, color)
-                };
-                out.push(Instance {
-                    rect: [
-                        (ix + a.left as f32) / s,
-                        (baseline_dev - (g.y * s).round() - a.top as f32) / s,
-                        a.atlas[2] as f32 / s,
-                        a.atlas[3] as f32 / s,
-                    ],
-                    data: [a.atlas[0] as f32, a.atlas[1] as f32, a.atlas[2] as f32, a.atlas[3] as f32],
-                    clip,
-                    color,
-                    border_color: 0,
-                    border: 0.,
-                    kind,
-                });
+            for_each_part(run, line, draw.spans, |span, from, to| self.push_part_glyphs(&run.glyphs[from..to], span, draw, at, out));
+            if draw.placement.rules {
+                push_rules(run, line, draw, at, Rule::LineThrough, out);
             }
-            if rules && style.line_through && line.width > 0. {
-                push_rule(out, rule(baseline_dev - (0.27 * size_dev).round() - (thickness / 2.).floor()), style.color.opacity(alpha), clip);
-            }
+        }
+    }
+
+    /// The glyphs of one part of a line, all in one span, so they share a colour.
+    fn push_part_glyphs(&mut self, glyphs: &[ShapedGlyph], span: Option<&StyledSpan>, draw: &TextDraw, at: LineAt, out: &mut Vec<Instance>) {
+        let (color, emoji_color) = ink(span.and_then(|s| s.color).unwrap_or(draw.style.color), draw.alpha);
+        let s = draw.scale;
+        for g in glyphs {
+            let x_dev = (at.line_x + g.x - at.x0) * s;
+            let ix = x_dev.floor();
+            let subpixel = (((x_dev - ix) * SUBPIXEL_VARIANTS) as u8).min(SUBPIXEL_VARIANTS as u8 - 1);
+            let key = GlyphKey { font: g.font, glyph: g.id, size_bits: draw.size_bits, scale_bits: draw.scale_bits, subpixel };
+            let Some(a) = self.text.glyph(key) else { continue };
+            // An emoji sits on the device pixel nearest to its origin, as the system puts it.
+            let (ix, kind, color) = if a.colored {
+                (x_dev.round(), KIND_COLOR_GLYPH, emoji_color)
+            } else {
+                (ix, KIND_GLYPH, color)
+            };
+            out.push(Instance {
+                rect: [
+                    (ix + a.left as f32) / s,
+                    (at.baseline_dev - (g.y * s).round() - a.top as f32) / s,
+                    a.atlas[2] as f32 / s,
+                    a.atlas[3] as f32 / s,
+                ],
+                data: [a.atlas[0] as f32, a.atlas[1] as f32, a.atlas[2] as f32, a.atlas[3] as f32],
+                clip: draw.clip,
+                color,
+                border_color: 0,
+                border: 0.,
+                kind,
+            });
         }
     }
 
@@ -1184,6 +1173,98 @@ impl InPlace {
         self.covered.clear();
         self.frames.clear();
     }
+}
+
+/// What stays the same for every line and glyph of one text draw.
+pub(crate) struct TextDraw<'a> {
+    style: &'a TextStyle,
+    spans: &'a [StyledSpan],
+    /// The top left of the first line, in logical pixels.
+    at: Point,
+    placement: Placement,
+    alpha: f32,
+    clip: [f32; 4],
+    scale: f32,
+    line_height: f32,
+    size_bits: u32,
+    scale_bits: u32,
+    size_dev: f32,
+    thickness: f32,
+}
+
+impl<'a> TextDraw<'a> {
+    /// The draw of `style` text, with its `spans` if any, at `at`, on a page
+    /// drawn at `scale`. A text's own spans are its `spans`; a plain text has none.
+    pub(crate) fn new(scale: f32, style: &'a TextStyle, spans: &'a [StyledSpan], at: Point, placement: Placement, alpha: f32, clip: [f32; 4]) -> Self {
+        let size = usable_size(style.size).unwrap_or(0.);
+        let size_dev = size * scale;
+        Self {
+            style,
+            spans,
+            at,
+            placement,
+            alpha,
+            clip,
+            scale,
+            line_height: style.line_height_px(),
+            size_bits: size.to_bits(),
+            scale_bits: scale.to_bits(),
+            size_dev,
+            thickness: (size_dev / 16.).round().max(1.),
+        }
+    }
+}
+
+/// Where one line of a text sits: its top, the left of the line and the x of
+/// its first glyph (both in logical pixels), and its baseline in device pixels.
+#[derive(Clone, Copy)]
+struct LineAt {
+    top: f32,
+    line_x: f32,
+    x0: f32,
+    baseline_dev: f32,
+}
+
+fn line_at(draw: &TextDraw, metrics: FontMetrics, k: usize, line: &LineSpan) -> LineAt {
+    let top = draw.at.y + k as f32 * draw.line_height;
+    let baseline = top + (draw.line_height - (metrics.ascent + metrics.descent)) * 0.5 + metrics.ascent;
+    LineAt {
+        top,
+        line_x: draw.at.x + line_shift(draw.placement.align, draw.placement.width, line.width),
+        x0: line.x0,
+        baseline_dev: (baseline * draw.scale).round(),
+    }
+}
+
+/// The background of each span on each line, one rectangle per span and line.
+fn push_backgrounds(run: &ShapedRun, lines: &[LineSpan], draw: &TextDraw, out: &mut Vec<Instance>) {
+    for (k, line) in lines.iter().enumerate() {
+        let at = line_at(draw, run.metrics, k, line);
+        bg_pieces(run, line, draw.spans, |from, to, color| {
+            if to > from {
+                out.push(quad(Rect::new(at.line_x + from, at.top, to - from, draw.line_height), [0.; 4], draw.clip, color.opacity(draw.alpha), Color::TRANSPARENT, 0.));
+            }
+        });
+    }
+}
+
+/// The underline or line-through of one line, with the part of it each span gets.
+fn push_rules(run: &ShapedRun, line: &LineSpan, draw: &TextDraw, at: LineAt, rule: Rule, out: &mut Vec<Instance>) {
+    let rule_dev = match rule {
+        Rule::Underline => at.baseline_dev + (draw.size_dev / 10.).round().max(1.),
+        Rule::LineThrough => at.baseline_dev - (0.27 * draw.size_dev).round() - (draw.thickness / 2.).floor(),
+    };
+    rule_pieces(run, line, draw.spans, draw.style, rule, |from, to, color| {
+        if to > from {
+            push_rule(out, Rect::new(at.line_x + from, rule_dev / draw.scale, to - from, draw.thickness / draw.scale), color.opacity(draw.alpha), draw.clip);
+        }
+    });
+}
+
+/// The colour of a glyph and the colour of an emoji drawn in the text's style.
+/// An emoji keeps its own colours, at the alpha of the colour it is set in.
+fn ink(color: Color, alpha: f32) -> (u32, u32) {
+    (color.opacity(alpha).pack_premul(), Color::WHITE.opacity(color.a * alpha).pack_premul())
 }
 
 /// The state of one encode of a layer: the instances of the last encode,

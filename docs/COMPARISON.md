@@ -29,7 +29,7 @@ GPUI has more features than Weft. Weft is a smaller framework for one platform.
 | Wrap, and no-wrap | yes | yes | W: `weft/src/text.rs:210`, `weft/src/el.rs:831`. G: `gpui/src/styled.rs:82` |
 | Ellipsis | yes: at the end | yes: end, start and middle | W: `weft/src/el.rs:846`, `weft/src/text.rs:302`. G: `gpui/src/styled.rs:89`, `:97`, `:105`, `gpui/src/style.rs:407` |
 | Line clamp | yes | yes | W: `weft/src/el.rs:841`. G: `gpui/src/styled.rs:145`, `gpui/src/style.rs:482` |
-| Rich text: several styles in one paragraph | no: one style for each text node | yes | W: `weft/src/text.rs:146`. G: `gpui/src/elements/text.rs:502`, `gpui/src/text_system.rs:1076` |
+| Rich text: several styles in one paragraph | yes: spans set their own font, colour, background, underline and line-through; the size and line height stay the element's | yes | W: `weft/src/rich.rs:98` (`rich_text`), `:14` (`Span`), `weft/src/tree.rs:1284` (`set_rich_text`). G: `gpui/src/elements/text.rs:502`, `gpui/src/text_system.rs:1076` |
 | Underline and strikethrough | yes: one rule per line. The IME marked underline is separate | yes | W: `weft/src/el.rs:851`, `:856`, `weft/src/scene.rs:792`. G: `gpui/src/styled.rs:608`, `:619`, `:655` |
 | Italic | yes: macOS uses the italic face of the system font and of a named family; a family with none is upright | yes | W: `weft/src/el.rs:846`, `weft-macos/src/coretext.rs:64`. G: `gpui/src/styled.rs:594` |
 | Text alignment | yes: left, centre and right per text | yes | W: `weft/src/el.rs:861`, `:865`, `weft/src/text.rs:228`. G: `gpui/src/styled.rs:117` |
@@ -201,7 +201,7 @@ Each point is in the tables above.
 - More platforms: web and iOS, and Windows and Linux run by hand. Weft has macOS, and Windows and Linux are compiled and tested but not yet run by hand.
 - More than one window.
 - Grid layout.
-- Rich text, and an ellipsis at the start or in the middle.
+- An ellipsis at the start or in the middle.
 - Key bindings, named actions and a keymap.
 - Drag preview pictures: the picture that follows the pointer during a drag.
 - Clipboard items other than text.

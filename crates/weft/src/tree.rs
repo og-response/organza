@@ -11,6 +11,7 @@ use crate::icon::{Icon, IconId};
 use crate::image::{ImageFill, ImageSlot};
 use crate::input::Cursor;
 use crate::overlay::OpenOverlay;
+use crate::rich::{Span, StyledSpan, joined, resolve_spans, same_run, shape_text};
 use crate::scene::{Cmd, Instance};
 use crate::edit::{Clipboard, MemoryClipboard};
 use crate::layout::patches_in_place;
@@ -259,6 +260,8 @@ pub(crate) struct TextNode {
     pub text: Box<str>,
     pub style: Rc<TextStyle>,
     pub font: FontId,
+    /// The spans of a rich text. Empty for a plain text.
+    pub spans: Box<[StyledSpan]>,
     pub run: Option<Rc<ShapedRun>>,
     pub lines: Vec<LineSpan>,
     /// The width `lines` were wrapped at; NaN when they are stale.
@@ -830,7 +833,7 @@ impl Ui {
 
     /// Builds `el` under `parent` (NONE for the root) in `layer`.
     fn mount(&mut self, el: El, parent: u32, layer: u32, inherited: &Rc<TextStyle>) -> u32 {
-        let El { mut style, paint, hover, active, transition, text, text_style, children, layer: layer_kind, on_click, on_scroll, on_metrics, cursor, slots, painter, icon, input, focusable, ignores_pointer, focus, on_key, on_wheel, on_drag, on_hover, access, tab_index, drops, enter_from, animation } = el;
+        let El { mut style, paint, hover, active, transition, text, rich, text_style, children, layer: layer_kind, on_click, on_scroll, on_metrics, cursor, slots, painter, icon, input, focusable, ignores_pointer, focus, on_key, on_wheel, on_drag, on_hover, access, tab_index, drops, enter_from, animation } = el;
         let focusable = focusable || input.is_some();
         let (children, input) = match input {
             Some(spec) => {
@@ -846,7 +849,11 @@ impl Ui {
         };
         let text = text.map(|t| {
             let font = self.text.font(&ts.font);
-            Box::new(TextNode { text: t.into(), style: ts.clone(), font, run: None, lines: Vec::new(), lines_width: f32::NAN, cut: None })
+            let spans = match rich {
+                Some(spans) => resolve_spans(&spans, &ts, font, &mut *self.text),
+                None => Box::default(),
+            };
+            Box::new(TextNode { text: t.into(), style: ts.clone(), font, spans, run: None, lines: Vec::new(), lines_width: f32::NAN, cut: None })
         });
         let state = |refine: Option<Refine>| refine.map(|r| StatePaint::new(r, &paint));
         let (hover, active, focus) = (state(hover), state(active), state(focus));
@@ -1419,21 +1426,49 @@ impl Ui {
         if self.host_of_field(n).is_some() {
             return;
         }
-        self.set_text_node(n, text);
+        self.set_text_node(n, text, Box::default());
     }
 
-    pub(crate) fn set_text_node(&mut self, n: u32, text: &str) {
+    /// Sets the text and the styles of a text node. A span sets only what it
+    /// names. A change that keeps the size is patched without layout, and the
+    /// same spans again change nothing. Does nothing for a stale id, for a node
+    /// that is not a text, and for the field of a text input.
+    pub fn set_rich_text<I, S>(&mut self, id: NodeId, spans: I)
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<Span>,
+    {
+        let Some(n) = self.resolve(id) else { return };
+        if self.host_of_field(n).is_some() {
+            return;
+        }
+        let spans: Vec<Span> = spans.into_iter().map(Into::into).collect();
+        let Some(t) = self.nodes[n as usize].text.as_deref() else { return };
+        let (style, font) = (t.style.clone(), t.font);
+        let text = joined(&spans);
+        let resolved = resolve_spans(&spans, &style, font, &mut *self.text);
+        self.set_text_node(n, &text, resolved);
+    }
+
+    pub(crate) fn set_text_node(&mut self, n: u32, text: &str, spans: Box<[StyledSpan]>) {
         let frame = self.frame;
         let Some(t) = self.nodes[n as usize].text.as_deref() else { return };
-        if &*t.text == text {
+        if &*t.text == text && *t.spans == *spans {
             return;
         }
         let (font, size) = (t.font, t.style.size);
-        let run = self.shapes.shape(&mut *self.text, font, size, text, frame);
+        if &*t.text == text && same_run(&t.spans, &spans, font, text.len()) {
+            // The same pieces in the same fonts: the run and the lines stay, and only the paint changes.
+            self.nodes[n as usize].text.as_deref_mut().unwrap().spans = spans;
+            self.queue_paint(n);
+            return;
+        }
+        let run = shape_text(font, size, text, &spans, &mut *self.text, &mut self.shapes, frame);
         self.work.shapes += 1;
         let t = self.nodes[n as usize].text.as_deref_mut().unwrap();
         let in_place = patches_in_place(t, &run, text);
         t.text = text.into();
+        t.spans = spans;
         if in_place {
             t.lines.clear();
             t.lines.push(LineSpan::whole(&run));
