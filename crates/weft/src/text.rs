@@ -9,6 +9,7 @@
 //! glyphs than the atlas holds at once, such as a long list of text, needs
 //! [`crate::VirtualList`] so that only the rows in view are built.
 
+use std::collections::hash_map::Entry;
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 
@@ -396,9 +397,53 @@ struct ShapeEntry {
     last_used: u64,
 }
 
+/// The entries that share one hash. Almost every bucket holds one, which
+/// takes no block of its own.
+enum Bucket {
+    One(ShapeEntry),
+    Many(Vec<ShapeEntry>),
+}
+
+impl Bucket {
+    fn entries(&mut self) -> &mut [ShapeEntry] {
+        match self {
+            Bucket::One(entry) => std::slice::from_mut(entry),
+            Bucket::Many(entries) => entries,
+        }
+    }
+
+    fn as_slice(&self) -> &[ShapeEntry] {
+        match self {
+            Bucket::One(entry) => std::slice::from_ref(entry),
+            Bucket::Many(entries) => entries,
+        }
+    }
+
+    fn push(&mut self, entry: ShapeEntry) {
+        match self {
+            Bucket::Many(entries) => entries.push(entry),
+            Bucket::One(_) => {
+                let Bucket::One(first) = std::mem::replace(self, Bucket::Many(Vec::new())) else { unreachable!() };
+                *self = Bucket::Many(vec![first, entry]);
+            }
+        }
+    }
+
+    /// Keeps the entries `keep` says yes to. Returns false when none is left.
+    fn retain(&mut self, mut keep: impl FnMut(&ShapeEntry) -> bool) -> bool {
+        match self {
+            Bucket::One(entry) => keep(entry),
+            Bucket::Many(entries) => {
+                entries.retain(|e| keep(e));
+                !entries.is_empty()
+            }
+        }
+    }
+}
+
 /// Shaped runs keyed by font, size and text, kept while recently used.
 pub(crate) struct ShapeCache {
-    entries: FxHashMap<u64, Vec<ShapeEntry>>,
+    entries: FxHashMap<u64, Bucket>,
     len: usize,
     bytes: usize,
     /// The bytes and entries the next collection waits for.
@@ -469,20 +514,31 @@ impl ShapeCache {
         font.hash(&mut h);
         size_bits.hash(&mut h);
         text.hash(&mut h);
-        let key = h.finish();
-        let bucket = self.entries.entry(key).or_default();
-        if let Some(e) = bucket
-            .iter_mut()
-            .find(|e| e.font == font && e.size_bits == size_bits && &*e.text == text)
-        {
-            e.last_used = frame;
-            self.hits += 1;
-            return e.run.clone();
+        self.shape_in(h.finish(), backend, font, size, text, frame)
+    }
+
+    /// `shape` for the bucket `key`. The tests give different texts one key.
+    fn shape_in(&mut self, key: u64, backend: &mut dyn TextBackend, font: FontId, size: f32, text: &str, frame: u64) -> Rc<ShapedRun> {
+        let size_bits = size.to_bits();
+        let mut slot = self.entries.entry(key);
+        if let Entry::Occupied(o) = &mut slot {
+            let found = o.get_mut().entries().iter_mut().find(|e| e.font == font && e.size_bits == size_bits && &*e.text == text);
+            if let Some(e) = found {
+                e.last_used = frame;
+                self.hits += 1;
+                return e.run.clone();
+            }
         }
         self.misses += 1;
         let run = Rc::new(backend.shape(font, size, text));
         self.bytes += entry_bytes(text, &run);
-        bucket.push(ShapeEntry { font, size_bits, text: text.into(), run: run.clone(), last_used: frame });
+        let entry = ShapeEntry { font, size_bits, text: text.into(), run: run.clone(), last_used: frame };
+        match slot {
+            Entry::Occupied(mut o) => o.get_mut().push(entry),
+            Entry::Vacant(v) => {
+                v.insert(Bucket::One(entry));
+            }
+        }
         self.len += 1;
         run
     }
@@ -504,10 +560,12 @@ impl ShapeCache {
         let keep = if over_bytes { SHAPE_CACHE_BYTE_KEEP_FRAMES } else { keep_frames };
         let (mut len, mut bytes) = (0, 0);
         self.entries.retain(|_, bucket| {
-            bucket.retain(|e| frame.saturating_sub(e.last_used) <= keep || Rc::strong_count(&e.run) > 1);
-            len += bucket.len();
-            bytes += bucket.iter().map(|e| entry_bytes(&e.text, &e.run)).sum::<usize>();
-            !bucket.is_empty()
+            let any = bucket.retain(|e| frame.saturating_sub(e.last_used) <= keep || Rc::strong_count(&e.run) > 1);
+            if any {
+                len += bucket.as_slice().len();
+                bytes += bucket.as_slice().iter().map(|e| entry_bytes(&e.text, &e.run)).sum::<usize>();
+            }
+            any
         });
         self.len = len;
         self.bytes = bytes;
@@ -847,6 +905,108 @@ mod shape_budget_tests {
         let hits = cache.hits;
         cache.shape(&mut fake, FontId(1), 10., &last, 100);
         assert_eq!(cache.hits, hits + 1, "the last shape is still cached");
+    }
+}
+
+#[cfg(test)]
+mod shape_bucket_tests {
+    use super::*;
+
+    const KEY: u64 = 7;
+
+    fn shape(cache: &mut ShapeCache, fake: &mut FakeText, key: u64, text: &str, frame: u64) -> Rc<ShapedRun> {
+        cache.shape_in(key, fake, FontId(1), 10., text, frame)
+    }
+
+    /// Fills the cache past its entry limit with entries of their own, used at `frame`.
+    fn fill(cache: &mut ShapeCache, fake: &mut FakeText, frame: u64) -> usize {
+        let n = SHAPE_CACHE_SOFT_CAP + 1;
+        for i in 0..n {
+            shape(cache, fake, 1000 + i as u64, &format!("f{i}"), frame);
+        }
+        n
+    }
+
+    fn bytes_of(cache: &ShapeCache) -> usize {
+        cache.entries.values().flat_map(|b| b.as_slice()).map(|e| entry_bytes(&e.text, &e.run)).sum()
+    }
+
+    #[test]
+    fn a_bucket_with_one_entry_holds_it_inline_and_a_second_makes_it_a_vec() {
+        let mut cache = ShapeCache::default();
+        let mut fake = FakeText::default();
+        shape(&mut cache, &mut fake, KEY, "a", 0);
+        assert!(matches!(cache.entries[&KEY], Bucket::One(_)));
+        shape(&mut cache, &mut fake, KEY, "b", 0);
+        assert!(matches!(&cache.entries[&KEY], Bucket::Many(v) if v.len() == 2));
+        shape(&mut cache, &mut fake, KEY, "c", 0);
+        assert_eq!(cache.entries[&KEY].as_slice().len(), 3);
+    }
+
+    #[test]
+    fn texts_with_one_hash_are_told_apart_and_counted() {
+        let mut cache = ShapeCache::default();
+        let mut fake = FakeText::default();
+        let a = shape(&mut cache, &mut fake, KEY, "a", 0);
+        let b = shape(&mut cache, &mut fake, KEY, "bb", 0);
+        assert!(!Rc::ptr_eq(&a, &b));
+        assert!(Rc::ptr_eq(&a, &shape(&mut cache, &mut fake, KEY, "a", 1)));
+        assert!(Rc::ptr_eq(&b, &shape(&mut cache, &mut fake, KEY, "bb", 1)));
+        assert_eq!((cache.len(), cache.hits, cache.misses, fake.shaped), (2, 2, 2, 2));
+        assert_eq!(cache.bytes(), bytes_of(&cache));
+    }
+
+    #[test]
+    fn a_font_or_size_that_differs_is_a_different_entry_under_one_hash() {
+        let mut cache = ShapeCache::default();
+        let mut fake = FakeText::default();
+        cache.shape_in(KEY, &mut fake, FontId(1), 10., "a", 0);
+        cache.shape_in(KEY, &mut fake, FontId(2), 10., "a", 0);
+        cache.shape_in(KEY, &mut fake, FontId(1), 12., "a", 0);
+        assert_eq!((cache.len(), cache.misses, cache.hits), (3, 3, 0));
+    }
+
+    #[test]
+    fn a_collection_drops_the_old_entry_of_a_bucket_and_keeps_the_one_in_use() {
+        let mut cache = ShapeCache::default();
+        let mut fake = FakeText::default();
+        drop(shape(&mut cache, &mut fake, KEY, "old", 0));
+        drop(shape(&mut cache, &mut fake, KEY, "new", 50));
+        let filler = fill(&mut cache, &mut fake, 50);
+        cache.collect(60, 20);
+        assert_eq!(cache.len(), filler + 1);
+        assert_eq!(cache.bytes(), bytes_of(&cache));
+        let misses = cache.misses;
+        shape(&mut cache, &mut fake, KEY, "new", 61);
+        assert_eq!(cache.misses, misses, "the new entry stayed");
+        shape(&mut cache, &mut fake, KEY, "old", 61);
+        assert_eq!(cache.misses, misses + 1, "the old entry went");
+    }
+
+    #[test]
+    fn a_collection_keeps_an_old_entry_that_a_run_still_uses() {
+        let mut cache = ShapeCache::default();
+        let mut fake = FakeText::default();
+        let held = shape(&mut cache, &mut fake, KEY, "held", 0);
+        drop(shape(&mut cache, &mut fake, KEY, "gone", 0));
+        fill(&mut cache, &mut fake, 50);
+        cache.collect(60, 20);
+        assert!(Rc::ptr_eq(&held, &shape(&mut cache, &mut fake, KEY, "held", 61)));
+        assert_eq!(cache.hits, 1);
+    }
+
+    #[test]
+    fn a_collection_removes_a_bucket_whose_entries_are_all_old() {
+        let mut cache = ShapeCache::default();
+        let mut fake = FakeText::default();
+        drop(shape(&mut cache, &mut fake, KEY, "one", 0));
+        drop(shape(&mut cache, &mut fake, KEY + 1, "two", 0));
+        drop(shape(&mut cache, &mut fake, KEY + 1, "three", 0));
+        let filler = fill(&mut cache, &mut fake, 50);
+        cache.collect(60, 20);
+        assert_eq!(cache.len(), filler);
+        assert!(!cache.entries.contains_key(&KEY) && !cache.entries.contains_key(&(KEY + 1)));
+        assert_eq!(cache.bytes(), bytes_of(&cache));
     }
 }
 
