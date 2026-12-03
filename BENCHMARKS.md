@@ -127,6 +127,56 @@ those scenes is mostly the part that is left out; use the table with windows.
   includes a Metal device and the atlases, GPUI's includes neither.
 - The patches to the other two frameworks are not in this repository.
 
+## With the GPU, without a window
+
+Measured on 3 December 2026 on the same machine (nobody logged in, load average about
+1 at the start), Weft fae5efe and the same two others, each in a patched copy that draws
+every frame with its real Metal renderer into one kept 2560 × 1640 texture. One frame in
+flight; the wait for the GPU is left out of the CPU numbers. 30 warm-up frames, 240
+measured, median of seven processes, the programs in rotating order. **Left out on all
+sides: the window, the drawable and the compositor.**
+
+Instructions per frame, whole process (they differ by at most 1 % between processes):
+
+| Scenario | Weft | GPUI Fast | GPUI | GPUI Fast ÷ Weft | GPUI ÷ Weft |
+| --- | --- | --- | --- | --- | --- |
+| Spinner | 0.09M | 7.81M | 78.0M | 83.0× | 829× |
+| ScrollSidebar | 0.11M | 8.96M | 78.5M | 82.4× | 721× |
+| ScrollPage | 0.10M | 2.20M | 78.2M | 21.1× | 750× |
+| ScrollTable | 1.01M | 5.37M | 44.4M | 5.3× | 44× |
+| RefreshTable | 1.11M | 5.65M | 45.7M | 5.1× | 41× |
+| ScrollList | 0.20M | 2.83M | 34.6M | 14.4× | 176× |
+| WorkspaceQuotes | 6.33M | 30.2M | 148.3M | 4.8× | 23× |
+| WorkspaceScroll | 6.42M | 31.4M | 150.4M | 4.9× | 23× |
+| WorkspaceHover | 6.00M | 30.1M | 147.2M | 5.0× | 25× |
+
+GPU time per drawn frame in µs, median of the per-process medians, with the lowest and
+the highest process in brackets:
+
+| Scenario | Weft | GPUI Fast | GPUI |
+| --- | --- | --- | --- |
+| Spinner | 184 (183–184) | 46 (46–67) | 158 (157–175) |
+| ScrollSidebar | 187 (186–187) | 47 (46–194) | 157 (156–401) |
+| ScrollPage | 183 (183–185) | 60 (60–247) | 158 (155–397) |
+| ScrollTable | 258 (258–350) | 73 (73–326) | 108 (108–494) |
+| RefreshTable | 257 (256–288) | 72 (71–316) | 166 (107–487) |
+| ScrollList | 156 (155–196) | 45 (45–47) | 86 (86–86) |
+| WorkspaceQuotes | 249 (248–619) | 61 (61–62) | 1129 (1025–1590) |
+| WorkspaceScroll | 249 (249–815) | 62 (61–261) | 1346 (1116–1630) |
+| WorkspaceHover | 249 (248–809) | 61 (61–260) | 1150 (1117–1615) |
+
+- **Worse: GPU time against GPUI Fast in all nine scenarios**, 2.6–4.2 times on these
+  medians, and against GPUI in six of nine; in the workspace Weft takes 4.5–5.4 times less
+  than GPUI. The GPU changes its clock on its own: the same program's median jumps by up
+  to 4 times between processes, so no GPU ratio here is exact. In an earlier run of the
+  same binaries on a busier machine GPUI Fast read 185–326 µs and Weft 177–560 µs. The
+  cause of the gap is not known yet.
+- Weft writes 2–169 KiB a frame to instance buffers, GPUI Fast 76–543 and GPUI 116–651.
+- Process memory at the end is 194–204 MiB for Weft, 194–276 for GPUI Fast and 195–239
+  for GPUI. In Spinner GPUI Fast is 0.5 MiB lower; in the eight others Weft is lowest.
+- GPUI Fast ran with retained views on. RefreshTable drew 124 frames of 240 in Weft and
+  126 in the other two; every other scene drew 240 in all three.
+
 ## Memory while a tree is built
 
 Measured on 3 December 2026 with Weft 4cb2742 (main) and this change, in a copy
