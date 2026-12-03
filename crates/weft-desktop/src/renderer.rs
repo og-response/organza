@@ -509,6 +509,7 @@ impl Renderer {
         if !self.surface_formats.contains(&FORMAT) {
             return Err(io::Error::other("the window has no BGRA8 surface format, which the renderer draws"));
         }
+        let scope = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
         surface.configure(
             &self.device,
             &wgpu::SurfaceConfiguration {
@@ -523,9 +524,8 @@ impl Renderer {
                 view_formats: vec![],
             },
         );
-        let refused = self.take_errors();
-        if !refused.is_empty() {
-            return Err(io::Error::other(format!("the window's surface cannot be configured: {}", refused.join("; "))));
+        if let Some(error) = pollster::block_on(scope.pop()) {
+            return Err(io_error("the window's surface cannot be configured", error));
         }
         self.configured = true;
         Ok(())
