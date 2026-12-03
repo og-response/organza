@@ -4,8 +4,8 @@
 
 use cosmic_text::fontdb::{self, Query, Stretch};
 use cosmic_text::{
-    Attrs, AttrsList, CacheKey, CacheKeyFlags, Fallback, FeatureTag, Family, FontFeatures, FontSystem, Hinting,
-    PlatformFallback, Shaping, ShapeLine, Style, SwashCache, SwashContent, SwashImage, Weight, Wrap,
+    Attrs, AttrsList, CacheKey, CacheKeyFlags, Ellipsize, Fallback, FeatureTag, Family, FontFeatures, FontSystem, Hinting, LayoutLine,
+    PlatformFallback, Shaping, ShapeBuffer, ShapeLine, Style, SwashCache, SwashContent, SwashImage, Weight, Wrap,
 };
 use rustc_hash::FxHashMap;
 use unicode_script::Script;
@@ -62,12 +62,21 @@ struct Request {
 }
 
 /// A face the text system uses: a face of the database at a weight, and,
-/// for a face a spec asked for, the spec.
-#[derive(Clone, Debug)]
+/// for a face a spec asked for, the attributes that shape it.
+#[derive(Debug)]
 struct Face {
     id: Option<fontdb::ID>,
     weight: Weight,
-    request: Option<Request>,
+    attrs: Option<AttrsList>,
+}
+
+/// What shaping keeps between calls, so that a run that changes every frame
+/// reuses the buffers of the last one.
+#[derive(Default)]
+struct Scratch {
+    line: Option<ShapeLine>,
+    buffer: ShapeBuffer,
+    laid: Vec<LayoutLine>,
 }
 
 /// The atlas is full for now.
@@ -80,6 +89,7 @@ pub struct Text {
     system: FontSystem,
     cache: SwashCache,
     faces: Vec<Face>,
+    scratch: Scratch,
     by_spec: FxHashMap<FontSpec, FontId>,
     by_face: FxHashMap<(fontdb::ID, u16), FontId>,
     glyphs: FxHashMap<GlyphKey, Option<AtlasGlyph>>,
@@ -113,6 +123,7 @@ impl Text {
             system: FontSystem::new_with_locale_and_db_and_fallback(locale, db, EmojiFirst::new()),
             cache: SwashCache::new(),
             faces: Vec::new(),
+            scratch: Scratch::default(),
             by_spec: FxHashMap::default(),
             by_face: FxHashMap::default(),
             glyphs: FxHashMap::default(),
@@ -135,16 +146,16 @@ impl Text {
             return font;
         }
         let font = FontId(self.faces.len() as u32);
-        self.faces.push(Face { id: Some(id), weight, request: None });
+        self.faces.push(Face { id: Some(id), weight, attrs: None });
         self.by_face.insert((id, weight.0), font);
         font
     }
 
     /// The ascent and descent of the font, at `size` logical pixels. Both are positive.
     fn metrics(&mut self, font: FontId, size: f32) -> FontMetrics {
-        let face = self.faces[font.0 as usize].clone();
-        let Some(id) = face.id else { return FontMetrics::default() };
-        let Some(loaded) = self.system.get_font(id, face.weight) else { return FontMetrics::default() };
+        let face = &self.faces[font.0 as usize];
+        let (weight, Some(id)) = (face.weight, face.id) else { return FontMetrics::default() };
+        let Some(loaded) = self.system.get_font(id, weight) else { return FontMetrics::default() };
         let m = loaded.metrics();
         let scale = size / m.units_per_em as f32;
         FontMetrics { ascent: (m.ascent * scale).abs(), descent: (m.descent * scale).abs() }
@@ -153,11 +164,10 @@ impl Text {
     /// The picture of the glyph, at the device size `size` and the
     /// quarter-pixel phase `subpixel`. It is not in an atlas yet.
     fn raster(&mut self, font: FontId, glyph: u16, size: f32, subpixel: u8) -> Option<SwashImage> {
-        let face = self.faces[font.0 as usize].clone();
-        let id = face.id?;
+        let face = &self.faces[font.0 as usize];
+        let (weight, id) = (face.weight, face.id?);
         let phase = subpixel as f32 / SUBPIXEL_VARIANTS;
-        let (key, _, _) =
-            CacheKey::new(id, glyph, size, (phase, 0.), face.weight, CacheKeyFlags::DISABLE_HINTING);
+        let (key, _, _) = CacheKey::new(id, glyph, size, (phase, 0.), weight, CacheKeyFlags::DISABLE_HINTING);
         self.cache.get_image_uncached(&mut self.system, key)
     }
 
@@ -233,21 +243,20 @@ fn is_separator(c: char) -> bool {
 
 /// The non-empty paragraphs of `text`, each with its byte offset. Separators
 /// are not part of any paragraph.
-fn paragraphs(text: &str) -> Vec<(usize, &str)> {
-    let mut out = Vec::new();
-    let mut start = 0;
-    for (at, c) in text.char_indices() {
-        if is_separator(c) {
-            if at > start {
-                out.push((start, &text[start..at]));
+fn paragraphs(text: &str) -> impl Iterator<Item = (usize, &str)> {
+    let mut at = 0;
+    std::iter::from_fn(move || {
+        while at < text.len() {
+            let start = at;
+            let rest = &text[start..];
+            let end = rest.find(is_separator).unwrap_or(rest.len());
+            at = start + end + rest[end..].chars().next().map_or(0, char::len_utf8);
+            if end > 0 {
+                return Some((start, &rest[..end]));
             }
-            start = at + c.len_utf8();
         }
-    }
-    if start < text.len() {
-        out.push((start, &text[start..]));
-    }
-    out
+        None
+    })
 }
 
 /// A size that shapes: finite and above zero.
@@ -306,31 +315,47 @@ impl TextBackend for Text {
         let id = if self.no_fonts() { None } else { self.system.db().query(&query) };
         let request = Request { family, weight: spec.weight, italic: spec.italic, tabular: spec.tabular };
         let font = FontId(self.faces.len() as u32);
-        self.faces.push(Face { id, weight: Weight(spec.weight), request: Some(request) });
+        let attrs = AttrsList::new(&attrs(&request));
+        self.faces.push(Face { id, weight: Weight(spec.weight), attrs: Some(attrs) });
         self.by_spec.insert(spec.clone(), font);
         font
     }
 
     fn shape(&mut self, font: FontId, size: f32, text: &str) -> ShapedRun {
-        let Some(request) = self.faces[font.0 as usize].request.clone() else {
+        if self.faces[font.0 as usize].attrs.is_none() {
             return ShapedRun::default();
-        };
+        }
         let Some(size) = usable_size(size) else { return ShapedRun::default() };
         let metrics = self.metrics(font, size);
         if self.no_fonts() {
             return ShapedRun { glyphs: Vec::new(), width: 0., metrics };
         }
-        let primary = self.faces[font.0 as usize].clone();
+        let primary = (self.faces[font.0 as usize].id, self.faces[font.0 as usize].weight);
+        let mut scratch = std::mem::take(&mut self.scratch);
         let mut glyphs = Vec::new();
         let mut width = 0.;
         for (base, paragraph) in paragraphs(text) {
-            let defaults = attrs(&request);
-            let list = AttrsList::new(&defaults);
-            let line = ShapeLine::new(&mut self.system, paragraph, &list, Shaping::Advanced, 4);
-            let laid = line.layout(size, None, Wrap::None, None, None, Hinting::default());
-            for laid_line in &laid {
+            let list = self.faces[font.0 as usize].attrs.as_ref().expect("checked above");
+            match &mut scratch.line {
+                Some(line) => line.build(&mut self.system, paragraph, list, Shaping::Advanced, 4),
+                line => *line = Some(ShapeLine::new(&mut self.system, paragraph, list, Shaping::Advanced, 4)),
+            }
+            let line = scratch.line.as_ref().expect("made above");
+            line.layout_to_buffer(
+                &mut scratch.buffer,
+                size,
+                None,
+                Wrap::None,
+                Ellipsize::None,
+                None,
+                &mut scratch.laid,
+                None,
+                Hinting::default(),
+            );
+            glyphs.reserve(scratch.laid.iter().map(|l| l.glyphs.len()).sum());
+            for laid_line in &scratch.laid {
                 for g in &laid_line.glyphs {
-                    let face = if Some(g.font_id) == primary.id && g.font_weight == primary.weight { font } else { self.face_font(g.font_id, g.font_weight) };
+                    let face = if Some(g.font_id) == primary.0 && g.font_weight == primary.1 { font } else { self.face_font(g.font_id, g.font_weight) };
                     glyphs.push(ShapedGlyph {
                         id: g.glyph_id,
                         x: width + g.x + g.x_offset * size,
@@ -342,7 +367,10 @@ impl TextBackend for Text {
                 width += laid_line.w;
             }
         }
-        glyphs.sort_by(|a, b| a.x.total_cmp(&b.x));
+        self.scratch = scratch;
+        if !glyphs.is_sorted_by(|a, b| a.x.total_cmp(&b.x).is_le()) {
+            glyphs.sort_by(|a, b| a.x.total_cmp(&b.x));
+        }
         ShapedRun { glyphs, width, metrics }
     }
 
@@ -415,6 +443,152 @@ mod tests {
         fx(&text.by_spec);
         fx(&text.by_face);
         fx(&text.glyphs);
+    }
+
+    /// `shape` as it was before the buffers were kept: every call builds its
+    /// own paragraphs, attributes, shaped line and layout.
+    fn shape_fresh(text: &mut Text, font: FontId, size: f32, source: &str) -> ShapedRun {
+        let Some(list) = text.faces[font.0 as usize].attrs.clone() else { return ShapedRun::default() };
+        let Some(size) = usable_size(size) else { return ShapedRun::default() };
+        let metrics = text.metrics(font, size);
+        if text.no_fonts() {
+            return ShapedRun { glyphs: Vec::new(), width: 0., metrics };
+        }
+        let primary = (text.faces[font.0 as usize].id, text.faces[font.0 as usize].weight);
+        let mut paragraphs = Vec::new();
+        let mut start = 0;
+        for (at, c) in source.char_indices() {
+            if is_separator(c) {
+                if at > start {
+                    paragraphs.push((start, &source[start..at]));
+                }
+                start = at + c.len_utf8();
+            }
+        }
+        if start < source.len() {
+            paragraphs.push((start, &source[start..]));
+        }
+        let mut glyphs = Vec::new();
+        let mut width = 0.;
+        for (base, paragraph) in paragraphs {
+            let line = ShapeLine::new(&mut text.system, paragraph, &list, Shaping::Advanced, 4);
+            let laid = line.layout(size, None, Wrap::None, None, None, Hinting::default());
+            for laid_line in &laid {
+                for g in &laid_line.glyphs {
+                    let face = if Some(g.font_id) == primary.0 && g.font_weight == primary.1 { font } else { text.face_font(g.font_id, g.font_weight) };
+                    glyphs.push(ShapedGlyph {
+                        id: g.glyph_id,
+                        x: width + g.x + g.x_offset * size,
+                        y: g.y_offset * size - g.y,
+                        cluster: (base + char_start(paragraph, g.start)) as u32,
+                        font: face,
+                    });
+                }
+                width += laid_line.w;
+            }
+        }
+        glyphs.sort_by(|a, b| a.x.total_cmp(&b.x));
+        ShapedRun { glyphs, width, metrics }
+    }
+
+    /// Every field of a run as bits, so that "equal" means the same bits.
+    fn bits(run: &ShapedRun) -> Vec<u32> {
+        let mut out = vec![run.width.to_bits(), run.metrics.ascent.to_bits(), run.metrics.descent.to_bits()];
+        for g in &run.glyphs {
+            out.extend([u32::from(g.id), g.x.to_bits(), g.y.to_bits(), g.cluster, g.font.0]);
+        }
+        out
+    }
+
+    const INPUTS: &[&str] = &[
+        "",
+        " ",
+        "0",
+        "$1,234.56",
+        "-0.07%",
+        "1,000,000 + 12.5",
+        "Hello, world",
+        "AVATAR To Wa fi ffl fl -> != <= ->> ...",
+        "\u{43f}\u{440}\u{438}\u{432}\u{435}\u{442} \u{43c}\u{438}\u{440} 1234",
+        "\u{645}\u{631}\u{62d}\u{628}\u{627} \u{628}\u{627}\u{644}\u{639}\u{627}\u{644}\u{645}",
+        "\u{5e9}\u{5dc}\u{5d5}\u{5dd} \u{5e2}\u{5d5}\u{5dc}\u{5dd}",
+        "e\u{301} a\u{308}\u{323} n\u{303}",
+        "\u{1F600} \u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467} \u{1F1E9}\u{1F1EA} x",
+        "\u{4f60}\u{597d}\u{ff0c}\u{4e16}\u{754c} \u{3053}\u{3093}\u{306b}\u{3061}\u{306f} \u{d55c}\u{ad6d}\u{c5b4}",
+        "abc \u{5e9}\u{5dc}\u{5d5}\u{5dd} 123 \u{645}\u{631}\u{62d}\u{628}\u{627} \u{43f}\u{440} \u{1F600} \u{4f60}",
+        "\u{0}a\u{7}b\u{1b}c\u{7f}d\u{200b}e\u{feff}f\u{202e}g\u{2066}h",
+        "a\tb\t\tc",
+        "one\ntwo\r\nthree\r\r\n\n\u{2029}four\u{85}five\u{1c}six",
+        "\n\n",
+        "x\n",
+        "a long line of ordinary words that goes on and on and on, with 12 numbers 3.14159 and some punctuation; done.",
+    ];
+
+    /// The fonts the equality runs with: the platform's UI font in its four
+    /// shapes, tabular figures, a family that is not installed (the fallback
+    /// choice), and a second family when one is installed.
+    fn specs() -> Vec<FontSpec> {
+        let family = |name: &str| Some(name.into());
+        let mut specs = vec![
+            FontSpec::default(),
+            FontSpec { weight: 700, ..FontSpec::default() },
+            FontSpec { italic: true, ..FontSpec::default() },
+            FontSpec { weight: 700, italic: true, ..FontSpec::default() },
+            FontSpec { tabular: true, ..FontSpec::default() },
+            FontSpec { family: family("No Such Family"), ..FontSpec::default() },
+        ];
+        for name in ["Times New Roman", "Arial", "Helvetica", "DejaVu Sans"] {
+            specs.push(FontSpec { family: family(name), ..FontSpec::default() });
+        }
+        specs
+    }
+
+    #[test]
+    fn kept_buffers_shape_exactly_what_fresh_ones_do() {
+        let renderer = Renderer::new().unwrap();
+        let mut kept = Text::new(&renderer);
+        let mut fresh = Text::new(&renderer);
+        let mut order: Vec<usize> = (0..INPUTS.len()).collect();
+        for pass in 0..3 {
+            if pass == 1 {
+                order.reverse();
+            }
+            if pass == 2 {
+                order.rotate_left(7);
+            }
+            for spec in specs() {
+                let (a, b) = (kept.font(&spec), fresh.font(&spec));
+                assert_eq!(a, b);
+                for size in [0.5, 11., 13., 17.5, 64., 400.] {
+                    for &i in &order {
+                        let (got, want) = (kept.shape(a, size, INPUTS[i]), shape_fresh(&mut fresh, b, size, INPUTS[i]));
+                        assert_eq!(bits(&got), bits(&want), "{spec:?} at {size}: {:?}", INPUTS[i]);
+                    }
+                }
+            }
+        }
+        for bad in [0., -1., f32::NAN, f32::INFINITY] {
+            let font = kept.font(&FontSpec::default());
+            assert_eq!(kept.shape(font, bad, "12"), shape_fresh(&mut fresh, font, bad, "12"));
+        }
+    }
+
+    #[test]
+    fn a_text_with_no_font_shapes_like_before() {
+        let renderer = Renderer::new().unwrap();
+        let mut kept = Text::with_fonts(&renderer, vec![b"not a font".to_vec()]);
+        let mut fresh = Text::with_fonts(&renderer, vec![b"not a font".to_vec()]);
+        let (a, b) = (kept.font(&FontSpec::default()), fresh.font(&FontSpec::default()));
+        assert_eq!(kept.shape(a, 14., "12"), shape_fresh(&mut fresh, b, 14., "12"));
+    }
+
+    #[test]
+    fn paragraphs_split_where_bidi_does_and_skip_empty_ones() {
+        let all: Vec<_> = paragraphs("a\n\nbc\r\nd\u{2029}").collect();
+        assert_eq!(all, [(0, "a"), (3, "bc"), (7, "d")]);
+        assert_eq!(paragraphs("").count(), 0);
+        assert_eq!(paragraphs("\n\u{85}").count(), 0);
+        assert_eq!(paragraphs("\u{e9}x").collect::<Vec<_>>(), [(0, "\u{e9}x")]);
     }
 
     #[test]
