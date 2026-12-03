@@ -9,6 +9,7 @@ use crate::access::Access;
 use crate::color::Color;
 use crate::drop::{DropEntry, DropEvent, Drops};
 use crate::geom::{Corners, Point};
+use crate::grid::{Grid, Track};
 use crate::image::{Fit, ImageFill, ImageId};
 use crate::focus::Key;
 use crate::input::{Cursor, DragEvent};
@@ -227,6 +228,7 @@ impl Refine {
 #[must_use]
 pub struct El {
     pub(crate) style: taffy::Style,
+    pub(crate) grid: Option<Box<Grid>>,
     pub(crate) paint: Paint,
     pub(crate) hover: Option<Refine>,
     pub(crate) active: Option<Refine>,
@@ -263,6 +265,7 @@ pub struct El {
 pub fn div() -> El {
     El {
         style: taffy::Style { display: Display::Block, position: Position::Relative, ..Default::default() },
+        grid: None,
         paint: Paint::default(),
         hover: None,
         active: None,
@@ -439,6 +442,17 @@ impl El {
         if self.style.display != Display::None {
             self.style.display = Display::Flex;
         }
+        if let Some(grid) = self.grid.as_deref_mut() {
+            grid.container = false;
+        }
+    }
+
+    /// Sets a flex property. A grid container keeps its display, so the property
+    /// applies to it as a grid, and a flex node stays flex.
+    fn tune_flex(&mut self) {
+        if !self.grid.as_ref().is_some_and(|g| g.container) {
+            self.make_flex();
+        }
     }
 
     // Display and flex.
@@ -466,6 +480,45 @@ impl El {
         self.style.flex_wrap = FlexWrap::Wrap;
         self
     }
+    /// Makes the node a grid container with these columns. Its rows are the
+    /// tracks of [`El::grid_rows`], then auto. A hidden node stays hidden.
+    pub fn grid_columns(mut self, tracks: impl IntoIterator<Item = Track>) -> Self {
+        if self.style.display != Display::None {
+            self.style.display = Display::Block;
+        }
+        let grid = self.grid_part();
+        grid.container = true;
+        grid.columns = tracks.into_iter().collect();
+        self
+    }
+    /// Makes the node a grid container with `n` equal columns.
+    pub fn grid_cols(self, n: usize) -> Self {
+        self.grid_columns(std::iter::repeat_n(Track::Fr(1.), n))
+    }
+    /// Sets the first rows of the grid. The rows after them are auto.
+    pub fn grid_rows(mut self, tracks: impl IntoIterator<Item = Track>) -> Self {
+        self.grid_part().rows = tracks.into_iter().collect();
+        self
+    }
+    /// How many columns the node takes in its grid. The default is 1.
+    pub fn col_span(mut self, n: usize) -> Self {
+        self.grid_part().col_span = saturate(n);
+        self
+    }
+    /// How many rows the node takes in its grid. The default is 1.
+    pub fn row_span(mut self, n: usize) -> Self {
+        self.grid_part().row_span = saturate(n);
+        self
+    }
+    /// The column the node starts in, counted from 1, as in CSS. The default places it automatically.
+    pub fn col_start(mut self, n: usize) -> Self {
+        self.grid_part().col_start = saturate(n);
+        self
+    }
+    /// The grid part of the node, made when it has none yet.
+    fn grid_part(&mut self) -> &mut Grid {
+        self.grid.get_or_insert_with(|| Box::new(Grid::new(false)))
+    }
     /// Hides the node and its subtree from layout and paint. Builders that make
     /// a node flex keep it hidden.
     pub fn hidden(mut self) -> Self {
@@ -489,63 +542,63 @@ impl El {
         self.style.flex_shrink = 0.;
         self
     }
-    /// Makes the node a flex container that centres its children across the cross axis.
+    /// Centres the children across the cross axis, or in height in a grid. Makes the node a flex container unless it is a grid.
     pub fn items_center(mut self) -> Self {
-        self.make_flex();
+        self.tune_flex();
         self.style.align_items = AlignItems::CENTER;
         self
     }
-    /// Makes the node a flex container that aligns its children to the start of the cross axis.
+    /// Aligns the children to the start of the cross axis, or of the height in a grid. Makes the node a flex container unless it is a grid.
     pub fn items_start(mut self) -> Self {
-        self.make_flex();
+        self.tune_flex();
         self.style.align_items = AlignItems::FLEX_START;
         self
     }
-    /// Makes the node a flex container that aligns its children to the end of the cross axis.
+    /// Aligns the children to the end of the cross axis, or of the height in a grid. Makes the node a flex container unless it is a grid.
     pub fn items_end(mut self) -> Self {
-        self.make_flex();
+        self.tune_flex();
         self.style.align_items = AlignItems::FLEX_END;
         self
     }
-    /// Makes the node a flex container that aligns its children on their text baselines.
+    /// Aligns the children on their text baselines. In a grid it acts as `items_start`. Makes the node a flex container unless it is a grid.
     pub fn items_baseline(mut self) -> Self {
-        self.make_flex();
+        self.tune_flex();
         self.style.align_items = AlignItems::BASELINE;
         self
     }
-    /// Makes the node a flex container that centres its children on the main axis.
+    /// Centres the children on the main axis. Makes the node a flex container unless it is a grid, where it does nothing.
     pub fn justify_center(mut self) -> Self {
-        self.make_flex();
+        self.tune_flex();
         self.style.justify_content = AlignContent::CENTER;
         self
     }
-    /// Makes the node a flex container that packs its children at the end of the main axis.
+    /// Packs the children at the end of the main axis. Makes the node a flex container unless it is a grid, where it does nothing.
     pub fn justify_end(mut self) -> Self {
-        self.make_flex();
+        self.tune_flex();
         self.style.justify_content = AlignContent::FLEX_END;
         self
     }
-    /// Makes the node a flex container that spreads its children apart, with the free space between them.
+    /// Spreads the children apart, with the free space between them. Makes the node a flex container unless it is a grid, where it does nothing.
     pub fn justify_between(mut self) -> Self {
-        self.make_flex();
+        self.tune_flex();
         self.style.justify_content = AlignContent::SPACE_BETWEEN;
         self
     }
-    /// Makes the node a flex container with a gap of `v` logical pixels between its children.
+    /// Sets a gap of `v` logical pixels between the children, and between the rows and the columns of a grid. Makes the node a flex container unless it is a grid.
     pub fn gap(mut self, v: f32) -> Self {
-        self.make_flex();
+        self.tune_flex();
         self.style.gap = taffy::Size { width: len(v), height: len(v) };
         self
     }
-    /// Makes the node a flex container with a gap of `v` logical pixels between columns.
+    /// Sets a gap of `v` logical pixels between columns. Makes the node a flex container unless it is a grid.
     pub fn gap_x(mut self, v: f32) -> Self {
-        self.make_flex();
+        self.tune_flex();
         self.style.gap.width = len(v);
         self
     }
-    /// Makes the node a flex container with a gap of `v` logical pixels between rows.
+    /// Sets a gap of `v` logical pixels between rows. Makes the node a flex container unless it is a grid.
     pub fn gap_y(mut self, v: f32) -> Self {
-        self.make_flex();
+        self.tune_flex();
         self.style.gap.height = len(v);
         self
     }
@@ -1117,3 +1170,8 @@ pub const FONT_MEDIUM: u16 = 500;
 pub const FONT_SEMIBOLD: u16 = 600;
 /// A bold font weight, 700, for [`El::font_weight`].
 pub const FONT_BOLD: u16 = 700;
+
+/// A count as the grid stores it, at most `u16::MAX`.
+fn saturate(n: usize) -> u16 {
+    u16::try_from(n).unwrap_or(u16::MAX)
+}

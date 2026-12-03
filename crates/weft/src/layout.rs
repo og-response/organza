@@ -13,6 +13,7 @@ use taffy::{
 
 use std::rc::Rc;
 
+use crate::grid_layout::compute_grid;
 use crate::layout_cache::Answer;
 use crate::rich::shape_text;
 use crate::text::{LineSpan, ShapeCache, ShapedRun, TextBackend, TextStyle, breaks_alike, limit_lines, min_content_width, wrap_lines};
@@ -27,7 +28,7 @@ pub(crate) fn taffy_id(nodes: &[Node], n: u32) -> TaffyId {
 
 /// The slot of the node a Taffy id names.
 #[inline]
-fn ix(id: TaffyId) -> usize {
+pub(crate) fn ix(id: TaffyId) -> usize {
     u64::from(id) as u32 as usize
 }
 
@@ -108,9 +109,11 @@ impl LayoutPartialTree for Ui {
                 });
             }
             let placed = ui.work.nodes_laid_out;
+            let is_grid = ui.nodes[i].grid.as_ref().is_some_and(|g| g.container);
             let mut output = match ui.nodes[i].style.display {
-                Display::Flex => compute_flexbox_layout(ui, id, inputs),
                 Display::None => return taffy::compute_hidden_layout(ui, id),
+                _ if is_grid => compute_grid(ui, id, inputs),
+                Display::Flex => compute_flexbox_layout(ui, id, inputs),
                 _ => compute_block_layout(ui, id, inputs, None),
             };
             if inputs.run_mode == RunMode::PerformLayout {

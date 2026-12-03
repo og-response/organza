@@ -67,6 +67,10 @@ mod edit;
 mod el;
 mod focus;
 mod geom;
+mod grid;
+mod grid_item;
+mod grid_layout;
+mod grid_tracks;
 mod history;
 mod icon;
 pub mod icons;
@@ -99,6 +103,7 @@ pub use el::{El, FONT_BOLD, FONT_MEDIUM, FONT_SEMIBOLD, Handler, Refine, Slot, c
 pub use focus::{KEY_NAMES, Key, is_key_name};
 pub use menu::{Menu, MenuItem};
 pub use geom::{Corners, Edges, Point, Rect, Size, point, size};
+pub use grid::Track;
 pub use icon::{Icon, IconId, Shape};
 pub use image::{Fit, Image, ImageFill, ImageId, MAX_IMAGE_SIDE};
 pub use input::{Cursor, DragEvent, DragPhase, Event};
@@ -122,6 +127,8 @@ mod drop_tests;
 mod anchor_tests;
 #[cfg(test)]
 mod focus_tests;
+#[cfg(test)]
+mod grid_tests;
 #[cfg(test)]
 mod input_tests;
 #[cfg(test)]

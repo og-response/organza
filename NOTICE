@@ -17,5 +17,9 @@ The blurred shadow of a rounded box in crates/weft-macos/src/shader.metal
 uses the method of Evan Wallace's "Fast Rounded Rectangle Shadows"
 (https://madebyevan.com/shaders/fast-rounded-rectangle-shadows/).
 
+The grid layout in crates/weft/src/grid_tracks.rs, grid_item.rs and
+grid_layout.rs follows the grid algorithm of Taffy
+(https://github.com/DioxusLabs/taffy), which is under the MIT licence.
+
 Weft's element builders use names that GPUI (https://www.gpui.rs) and
 Tailwind CSS (https://tailwindcss.com) use.

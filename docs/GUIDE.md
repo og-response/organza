@@ -185,6 +185,43 @@ node outside the flow, and `overflow_hidden` to clip the content. Use
 `overflow_y_scroll`, `overflow_x_scroll` or `overflow_scroll` (both ways) to
 scroll it.
 
+### Grid
+
+`grid_cols(n)` and `grid_columns(tracks)` make a node a grid, with columns
+of a `Track`: `Px` for pixels, `Fr` for a share of the free space, and `Auto`
+for the width of its content. `grid_rows` sets the first rows, and the rows
+after them are `Auto`. A child takes one cell. `col_span` and `row_span` let it
+take more, and `col_start` puts it in a column, counted from 1. Children fill
+their cells in order, left to right, then to the next row.
+
+```rust
+use weft::{Track, Ui, div, rgb, text};
+
+fn dashboard(ui: &mut Ui) {
+    let page = div()
+        .size_full()
+        .gap(12.)
+        .grid_columns([Track::Px(200.), Track::Fr(1.), Track::Fr(1.)])
+        .grid_rows([Track::Px(80.)])
+        .child(div().row_span(3).bg(rgb(0xf1f5f9)).child(text("Menu")))
+        .child(div().col_span(2).bg(rgb(0xe2e8f0)).child(text("Totals")))
+        .child(div().bg(rgb(0xdbeafe)).child(text("Sales")))
+        .child(div().bg(rgb(0xdcfce7)).child(text("Stock")))
+        .child(div().col_span(2).bg(rgb(0xfef3c7)).child(text("Orders")));
+    ui.append(ui.root(), page);
+}
+```
+
+A narrow window can change the columns with `Ui::set_grid_columns`. A child
+stretches to its cell unless it has a size or an alignment: `items_start`,
+`items_center` and `items_end` align the children in height, and the
+`justify_items` and `justify_self` of the Taffy style (`El::style`) in width. Margins take room in the cell, and
+auto margins take the room that is left. Gaps, padding, borders, sizes with
+their minimum and maximum, and aspect ratios work as they do in CSS. An
+absolute child takes no cell. Its place with no insets is the start of the
+content box. A grid may scroll. Its first baseline is that of the first child
+of the first row, and `items_baseline` acts as `items_start`.
+
 ## Text
 
 `text(s)` is a leaf. Its style sets the size, weight, colour, line height,
@@ -1046,6 +1083,7 @@ rest of the tree is left alone.
 | An eased or spring transition, or a timed animation | no | patched per frame | A paint change each frame, for the node that moves. When a node moves by a transform, its own box is drawn in the layer above it, so its own instances change, but the instances of its subtree do not. |
 | `set_text` on a single line whose width stays the same | no | patched | A change of width is a layout change. So is a change of where the spaces are in a text that wraps or has a line limit. Use `tabular_numbers()` for digits. |
 | `set_style`, `append`, `insert`, `remove` | the node, its parent, and more ancestors while their sizes change | only the changed nodes and the ones that moved, in the parent's layer | Every other box keeps its layout, and is not asked again. A percent height (`size`, `min_size` or `max_size`) is the exception: that node is asked again when its parent's height changes. Instances that did not change are copied, or left where they are when every changed subtree keeps its number of instances and a quarter or less of the layer changed. When most of the layer changed, it is walked instead, which is no slower than a whole encode. |
+| `set_grid_columns` | the grid, its parent, and more ancestors while their sizes change | only the changed cells, as with `set_style` | A grid's columns that stay the same change nothing. The other cells keep their layout. |
 | Scrolling a container | no | no | The layer moves at draw time. |
 | An idle frame | no | no | The display link stops, and `wake_at` sleeps until a timer. |
 | `add_image` | no | no | The image is decoded when added and uploaded once. |

@@ -7,6 +7,7 @@ use crate::drop::{Carry, Drops};
 use crate::color::Color;
 use crate::el::{DragHandler, El, Handler, HoverHandler, KeyHandler, MetricsHandler, Refine, WheelHandler, div};
 use crate::geom::{Corners, Point, Rect, Size};
+use crate::grid::{Grid, Track};
 use crate::icon::{Icon, IconId};
 use crate::image::{ImageFill, ImageSlot};
 use crate::input::Cursor;
@@ -378,6 +379,8 @@ pub(crate) struct Node {
     pub parent: u32,
     pub children: Vec<u32>,
     pub style: taffy::Style,
+    /// The grid part: the tracks of a grid container, and where the node goes in a grid. None for most nodes.
+    pub grid: Option<Box<Grid>>,
     pub paint: Paint,
     pub hover: Option<Box<StatePaint>>,
     pub hovered: bool,
@@ -833,7 +836,7 @@ impl Ui {
 
     /// Builds `el` under `parent` (NONE for the root) in `layer`.
     fn mount(&mut self, el: El, parent: u32, layer: u32, inherited: &Rc<TextStyle>) -> u32 {
-        let El { mut style, paint, hover, active, transition, text, rich, text_style, children, layer: layer_kind, on_click, on_scroll, on_metrics, cursor, slots, painter, icon, input, focusable, ignores_pointer, focus, on_key, on_wheel, on_drag, on_hover, access, tab_index, drops, enter_from, animation } = el;
+        let El { mut style, grid, paint, hover, active, transition, text, rich, text_style, children, layer: layer_kind, on_click, on_scroll, on_metrics, cursor, slots, painter, icon, input, focusable, ignores_pointer, focus, on_key, on_wheel, on_drag, on_hover, access, tab_index, drops, enter_from, animation } = el;
         let focusable = focusable || input.is_some();
         let (children, input) = match input {
             Some(spec) => {
@@ -879,6 +882,7 @@ impl Ui {
             parent,
             children: Vec::with_capacity(children.len()),
             style,
+            grid,
             paint,
             hover,
             hovered: false,
@@ -1416,6 +1420,23 @@ impl Ui {
         if display_changed && self.focused != NONE && !self.is_shown(self.focused) {
             self.blur();
         }
+    }
+
+    /// Changes the columns of a grid container, for example when the window gets narrow.
+    /// Does nothing on a node that is not a grid, or when the columns stay the same.
+    pub fn set_grid_columns(&mut self, id: NodeId, tracks: impl IntoIterator<Item = Track>) {
+        let Some(n) = self.resolve(id) else { return };
+        let tracks: Vec<Track> = tracks.into_iter().collect();
+        let Some(grid) = self.nodes[n as usize].grid.as_deref_mut().filter(|g| g.container) else { return };
+        if grid.columns == tracks {
+            return;
+        }
+        grid.columns = tracks;
+        let (layer, parent) = (self.nodes[n as usize].layer, self.nodes[n as usize].parent);
+        self.mark_layout(n);
+        self.mark_layout(parent);
+        self.touch(n);
+        self.mark_partial(layer);
     }
 
     /// Sets the text of a text node. A change that keeps the size is

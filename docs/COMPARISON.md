@@ -19,7 +19,7 @@ GPUI has more features than Weft. Weft is a smaller framework for one platform.
 | Flexbox | yes | yes | W: `weft/src/el.rs:414`, `weft/src/layout.rs:95`. G: `gpui/src/styled.rs:45` |
 | Block layout | yes (the default) | yes | W: `weft/src/el.rs:237`. G: `gpui/src/styled.rs:38` |
 | Absolute position | yes | yes | W: `weft/src/el.rs:599`. G: `gpui_macros/src/styles.rs:118` |
-| Grid | no: Taffy is built without its grid feature | yes | W: `Cargo.toml:17`, `weft/src/layout.rs:95`. G: `gpui/src/styled.rs:52`, `gpui/src/styled.rs:752` |
+| Grid | yes: Weft has its own, as Taffy is built without its grid feature. Baseline alignment acts as start | yes | W: `weft/src/el.rs:482`, `weft/src/layout.rs:114`. G: `gpui/src/styled.rs:52`, `gpui/src/styled.rs:752` |
 | Direct access to Taffy style | yes | not found in the sources | W: `weft/src/el.rs:399` |
 
 ## Text
@@ -200,7 +200,6 @@ Each point is in the tables above.
 
 - More platforms: web and iOS, and Windows and Linux run by hand. Weft has macOS, and Windows and Linux are compiled and tested but not yet run by hand.
 - More than one window.
-- Grid layout.
 - An ellipsis at the start or in the middle.
 - Key bindings, named actions and a keymap.
 - Drag preview pictures: the picture that follows the pointer during a drag.

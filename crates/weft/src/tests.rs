@@ -148,14 +148,59 @@ impl Rng {
     }
 }
 
+/// Random tracks for a grid: a few pixel, fraction and auto tracks.
+fn grid_tracks(rng: &mut Rng) -> Vec<Track> {
+    (0..1 + rng.below(4))
+        .map(|_| match rng.below(3) {
+            0 => Track::Px(10. + rng.below(80) as f32),
+            1 => Track::Fr(0.5 + rng.below(3) as f32),
+            _ => Track::Auto,
+        })
+        .collect()
+}
+
+/// Random margins: a few pixels, or auto.
+fn random_margin(rng: &mut Rng) -> taffy::Rect<taffy::LengthPercentageAuto> {
+    let mut side = || if rng.below(4) == 0 { taffy::LengthPercentageAuto::auto() } else { taffy::LengthPercentageAuto::length(rng.below(9) as f32) };
+    taffy::Rect { left: side(), right: side(), top: side(), bottom: side() }
+}
+
 fn random_el(rng: &mut Rng, depth: u32) -> El {
     let mut el = div();
-    el = match rng.below(4) {
+    el = match rng.below(5) {
         0 => el.flex(),
         1 => el.flex_col(),
         2 => el.flex().flex_wrap(),
+        3 => {
+            let grid = el.grid_columns(grid_tracks(rng));
+            if rng.below(2) == 0 { grid.grid_rows(grid_tracks(rng)) } else { grid }
+        }
         _ => el,
     };
+    if rng.below(6) == 0 {
+        el = el.col_span(1 + rng.below(3)).row_span(1 + rng.below(2));
+    }
+    if rng.below(8) == 0 {
+        el = el.col_start(1 + rng.below(4));
+    }
+    if rng.below(6) == 0 {
+        el = el.style(|s| s.margin = random_margin(rng));
+    }
+    if rng.below(8) == 0 {
+        let ratio = [0.5, 1., 2.][rng.below(3)];
+        el = el.style(|s| s.aspect_ratio = Some(ratio));
+    }
+    if rng.below(6) == 0 {
+        let aligns = [taffy::AlignItems::START, taffy::AlignItems::END, taffy::AlignItems::CENTER, taffy::AlignItems::STRETCH];
+        el = el.style(|s| {
+            s.justify_self = (rng.below(2) == 0).then(|| aligns[rng.below(4)]);
+            s.align_self = (rng.below(2) == 0).then(|| aligns[rng.below(4)]);
+            s.justify_items = aligns[rng.below(4)];
+        });
+    }
+    if rng.below(12) == 0 {
+        el = el.absolute().left(rng.below(20) as f32).top(rng.below(20) as f32);
+    }
     if rng.below(3) == 0 {
         el = el.w(10. + rng.below(200) as f32);
     }
@@ -473,7 +518,7 @@ fn incremental_frames_match_a_full_rebuild() {
         for step in 0..40 {
             let nodes = all_nodes(&ui);
             let n = nodes[rng.below(nodes.len())];
-            let op = rng.below(56);
+            let op = rng.below(60);
             match op {
                 0 => ui.set_bg(n, rgb(rng.next() as u32 & 0xffffff)),
                 1 => ui.set_opacity(n, (rng.below(11) as f32) / 10.),
@@ -510,7 +555,7 @@ fn incremental_frames_match_a_full_rebuild() {
                         ui.set_opacity(c, (rng.below(10) as f32) / 10.);
                     }
                 }
-                55 => ui.set_rich_text(n, random_spans(&mut rng)),
+                59 => ui.set_rich_text(n, random_spans(&mut rng)),
                 7 => {
                     let p = point(rng.below(800) as f32, rng.below(600) as f32);
                     ui.dispatch(Event::MouseMove { pos: p });
@@ -751,6 +796,16 @@ fn incremental_frames_match_a_full_rebuild() {
                 49 => ui.set_style(n, |s| s.size.width = taffy::Dimension::length([0., 1., 8., 20.][rng.below(4)])),
                 // A text of one character, a space now and then.
                 50 => ui.set_text(n, [" ", "a", "b", " "][rng.below(4)]),
+                58 => ui.set_grid_columns(n, grid_tracks(&mut rng)),
+                55 => {
+                    let margin = random_margin(&mut rng);
+                    ui.set_style(n, |s| s.margin = margin);
+                }
+                56 => ui.set_style(n, |s| s.aspect_ratio = [None, Some(1.), Some(2.)][rng.below(3)]),
+                57 => ui.set_style(n, |s| {
+                    s.min_size.width = taffy::LengthPercentageAuto::length(rng.below(60) as f32);
+                    s.max_size.height = taffy::LengthPercentageAuto::length(20. + rng.below(80) as f32);
+                }),
                 _ if n != ui.root() => ui.set_style(n, |s| {
                     s.display = if s.display == taffy::Display::None { taffy::Display::Block } else { taffy::Display::None };
                 }),
