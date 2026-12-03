@@ -119,7 +119,7 @@ impl Atlas {
         let size = (self.size * 2).min(self.limit);
         let Some(texture) = texture(&self.device, self.kind.format(), size, size) else { return false };
         if let Some(old) = &self.texture {
-            let bytes = read(old, self.size, self.size, self.kind.bytes());
+            let bytes = read(old, [0, 0, self.size, self.size], self.kind.bytes());
             write_region(&texture, 0, 0, self.size, self.size, &bytes);
         }
         self.texture = Some(texture);
@@ -161,10 +161,10 @@ pub fn texture(device: &Device, format: MTLPixelFormat, w: usize, h: usize) -> O
     device.newTextureWithDescriptor(&desc)
 }
 
-/// The bytes of the top-left `w` by `h` pixels of `texture`, rows packed tightly.
-pub(crate) fn read(texture: &Texture, w: usize, h: usize, bytes_per_pixel: usize) -> Vec<u8> {
+/// The bytes of the rectangle `[x, y, w, h]` of `texture`, rows packed tightly.
+pub(crate) fn read(texture: &Texture, [x, y, w, h]: [usize; 4], bytes_per_pixel: usize) -> Vec<u8> {
     let mut bytes = vec![0u8; w * h * bytes_per_pixel];
-    let region = MTLRegion { origin: MTLOrigin { x: 0, y: 0, z: 0 }, size: MTLSize { width: w, height: h, depth: 1 } };
+    let region = MTLRegion { origin: MTLOrigin { x, y, z: 0 }, size: MTLSize { width: w, height: h, depth: 1 } };
     if let Some(pointer) = NonNull::new(bytes.as_mut_ptr().cast()) {
         unsafe { texture.getBytes_bytesPerRow_fromRegion_mipmapLevel(pointer, w * bytes_per_pixel, region, 0) };
     }
@@ -194,12 +194,7 @@ mod tests {
 
     /// The bytes of the `w` by `h` pixels at (x, y) of the mask texture `atlas` holds.
     fn pixels(atlas: &Atlas, x: usize, y: usize, w: usize, h: usize) -> Vec<u8> {
-        let texture = atlas.texture().expect("a texture");
-        let mut bytes = vec![0u8; w * h];
-        let region = MTLRegion { origin: MTLOrigin { x, y, z: 0 }, size: MTLSize { width: w, height: h, depth: 1 } };
-        let pointer = NonNull::new(bytes.as_mut_ptr().cast()).unwrap();
-        unsafe { texture.getBytes_bytesPerRow_fromRegion_mipmapLevel(pointer, w, region, 0) };
-        bytes
+        read(atlas.texture().expect("a texture"), [x, y, w, h], 1)
     }
 
     fn at(room: Room) -> (usize, usize) {

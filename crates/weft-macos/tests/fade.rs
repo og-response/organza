@@ -3,7 +3,7 @@
 //! an emoji, a picture and a stroke must match within 3 of 255 in every
 //! channel of every pixel.
 
-include!("fade_support/page.rs");
+include!("support/page.rs");
 use weft_macos::{CoreText, Renderer};
 
 #[test]

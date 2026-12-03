@@ -446,10 +446,7 @@ fn never_joins(text: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use std::ptr::NonNull;
-
-    use objc2_metal::{MTLOrigin, MTLRegion, MTLSize, MTLTexture};
-    use crate::renderer::Texture;
+    use crate::atlas::read;
     use weft::text::wrap_lines;
 
     use super::*;
@@ -529,19 +526,6 @@ mod tests {
         keys(t, text, SIZE, 1.)[0].0
     }
 
-    /// The `bytes_per_pixel` bytes of a rectangle `[x, y, w, h]` of a texture.
-    fn read(texture: &Texture, [x, y, w, h]: [u16; 4], bytes_per_pixel: usize) -> Vec<u8> {
-        let (w, h) = (w as usize, h as usize);
-        let mut bytes = vec![0u8; w * h * bytes_per_pixel];
-        let region = MTLRegion {
-            origin: MTLOrigin { x: x as usize, y: y as usize, z: 0 },
-            size: MTLSize { width: w, height: h, depth: 1 },
-        };
-        let pointer = NonNull::new(bytes.as_mut_ptr().cast()).unwrap();
-        unsafe { texture.getBytes_bytesPerRow_fromRegion_mipmapLevel(pointer, w * bytes_per_pixel, region, 0) };
-        bytes
-    }
-
     /// The bytes CoreText draws for `glyph` itself: its font at the logical
     /// size, in a bitmap the size of its atlas rectangle, with the context
     /// scaled by `scale`. Nothing from the atlas is used.
@@ -571,7 +555,7 @@ mod tests {
         let at = t.glyph(key).expect("the glyph has pixels");
         let (atlas, bytes_per_pixel) = if at.colored { (&renderer.colour, 4) } else { (&renderer.atlas, 1) };
         let texture = atlas.borrow().texture().cloned().expect("the atlas texture");
-        let in_atlas = read(&texture, at.atlas, bytes_per_pixel);
+        let in_atlas = read(&texture, at.atlas.map(usize::from), bytes_per_pixel);
         assert!(in_atlas.iter().any(|&b| b != 0), "{text:?} has ink");
         assert!(in_atlas == drawn(&mut t, key, at, scale), "{text:?} at scale {scale} differs from CoreText's drawing");
     }
@@ -600,7 +584,7 @@ mod tests {
         let glyph = t.glyph(emoji).expect("an emoji has pixels");
         assert!(glyph.colored);
         let texture = renderer.colour.borrow().texture().cloned().expect("the colour atlas exists");
-        let pixels = read(&texture, glyph.atlas, 4);
+        let pixels = read(&texture, glyph.atlas.map(usize::from), 4);
         // A pixel is coloured when its opaque channels differ by more than a grey would.
         let coloured = pixels.as_chunks::<4>().0.iter().filter(|&&[r, g, b, a]| a >= 200 && r.max(g).max(b) - r.min(g).min(b) > 60).count();
         assert!(coloured > 50, "only {coloured} coloured pixels");

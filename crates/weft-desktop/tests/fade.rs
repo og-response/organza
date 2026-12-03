@@ -3,7 +3,7 @@
 //! an emoji, a picture and a stroke must match within 3 of 255 in every
 //! channel of every pixel. The wgpu renderer draws both.
 
-include!("../../weft-macos/tests/fade_support/page.rs");
+include!("../../weft-macos/tests/support/page.rs");
 use weft_desktop::{Renderer, Text};
 
 #[test]
