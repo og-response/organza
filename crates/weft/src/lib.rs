@@ -152,6 +152,8 @@ mod layout_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod spare_tests;
+#[cfg(test)]
 mod rich_tests;
 #[cfg(test)]
 mod text_style_tests;

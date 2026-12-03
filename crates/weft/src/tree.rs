@@ -442,6 +442,9 @@ pub(crate) struct Node {
     /// encoded at 1 and drawn with its opacity by the plan, so changing that
     /// opacity changes no instance.
     pub fades: bool,
+    /// What the node's text kept of its instances when it was last emitted: its
+    /// glyph count plus one, or its room with `scene::HELD_ROOM` set. See `scene::next_held`.
+    pub held: u16,
     pub handlers: Option<Box<Handlers>>,
     /// The state of a text input. Its one child is the field holding the text.
     pub input: Option<Box<Input>>,
@@ -940,6 +943,7 @@ impl Ui {
             touched: false,
             copyable: false,
             fades: false,
+            held: 0,
             handlers,
             input,
             painter,

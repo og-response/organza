@@ -13,7 +13,7 @@ fn ui(root: El) -> Ui {
 }
 
 fn all_instances(ui: &Ui) -> Vec<Instance> {
-    (0..ui.layer_slots() as u32).filter(|&l| ui.layer_live(l)).flat_map(|l| ui.layer_instances(l).0.to_vec()).collect()
+    (0..ui.layer_slots() as u32).filter(|&l| ui.layer_live(l)).flat_map(|l| ui.layer_instances(l).0.iter().filter(|i| !crate::scene::is_spare(i)).copied().collect::<Vec<_>>()).collect()
 }
 
 /// The x of every glyph, in drawing order.

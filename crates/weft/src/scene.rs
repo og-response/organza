@@ -14,6 +14,12 @@ use crate::text::{FontMetrics, GlyphKey, LineSpan, ShapedGlyph, ShapedRun, SUBPI
 use crate::tree::{Gradient, LayerKind, NONE, Paint, Ring, Shadow, Transform, Ui};
 use rustc_hash::{FxHashMap, FxHashSet};
 
+/// The instances a text's room is counted in.
+const SPARE_STEP: usize = 8;
+
+/// An instance that draws nothing: a glyph with no size. A text keeps some as room.
+const SPARE: Instance = Instance { rect: [0.; 4], data: [0.; 4], clip: NO_CLIP, color: 0, border_color: 0, border: 0., kind: KIND_GLYPH };
+
 /// How long the text atlas waits before it starts over again, after a start
 /// over that did not make room for everything.
 const ATLAS_HOLD: std::time::Duration = std::time::Duration::from_secs(1);
@@ -830,7 +836,7 @@ impl Ui {
             let node = &self.nodes[n as usize];
             let size = node.layout.size;
             let centre = Point { x: origin.x + size.width / 2., y: origin.y + size.height / 2. };
-            for inst in &mut out[start..] {
+            for inst in out[start..].iter_mut().filter(|i| !is_spare(i)) {
                 transform_instance(inst, centre, shown.transform, self.scale);
             }
         }
@@ -867,13 +873,42 @@ impl Ui {
                 // glyphs of a clipping text node are cut here, and a patch that
                 // starts from the first instance's clip still agrees with a rebuild.
                 let text_clip = if self.nodes[n as usize].clips() { self.box_clip(n, origin, clip) } else { clip };
+                let from = out.len();
                 self.emit_text(n, origin, alpha, text_clip, out);
+                self.keep_room(n, from, text_clip, out);
             }
         }
         if self.nodes[n as usize].icon.is_some() && alpha > 0. {
             self.emit_icon(n, origin, alpha, clip, out);
         }
         image_at
+    }
+
+    /// Keeps the room of the text instances of `n` written since `from`. A text
+    /// that draws as many as it did, and has no room, is left as it is.
+    #[inline]
+    fn keep_room(&mut self, n: u32, from: usize, clip: [f32; 4], out: &mut Vec<Instance>) {
+        let used = out.len() - from;
+        let node = &mut self.nodes[n as usize];
+        if node.held as usize == used + 1 {
+            return;
+        }
+        if node.held == 0 && used < ROOM_LIMIT {
+            node.held = used as u16 + 1;
+        } else {
+            self.settle_text(n, from, clip, out);
+        }
+    }
+
+    /// Pads the text instances of `n` written since `from` with instances that
+    /// draw nothing, up to the room the node keeps. A text gets room when its
+    /// glyph count changes, and so does not fit where it was.
+    #[inline(never)]
+    fn settle_text(&mut self, n: u32, from: usize, clip: [f32; 4], out: &mut Vec<Instance>) {
+        let node = &mut self.nodes[n as usize];
+        let (held, total) = next_held(node.held, out.len() - from);
+        node.held = held;
+        out.resize(from + total, Instance { clip, ..SPARE });
     }
 
     /// The box part of a node that shows `paint`, in the order its instances
@@ -1313,6 +1348,41 @@ impl Encoding<'_> {
             _ => self.changed.push(range),
         }
     }
+}
+
+/// Set in what a text node `held` when it keeps room, which is then the rest of the number.
+const HELD_ROOM: u16 = 0x8000;
+
+/// What a node holds for a text too big to keep room: its count would not fit.
+const NO_ROOM: u16 = HELD_ROOM - 1;
+
+/// A text this big keeps no room.
+const ROOM_LIMIT: usize = 0x7ff0;
+
+/// What a node's text holds after it draws `used` instances, given what it `held`
+/// before, and how many instances it takes then, room included. A text holds
+/// its instance count plus one, until the count changes. From then on it holds
+/// room in blocks of 8, which grows when the text needs it, and is given back at
+/// once when the text needs less than a quarter of it.
+pub(crate) fn next_held(held: u16, used: usize) -> (u16, usize) {
+    if used >= ROOM_LIMIT {
+        return (NO_ROOM, used);
+    }
+    let need = used.div_ceil(SPARE_STEP).max(1) * SPARE_STEP;
+    if held & HELD_ROOM != 0 {
+        let kept = (held & !HELD_ROOM) as usize;
+        if kept >= need && kept <= (4 * used).max(SPARE_STEP) {
+            return (held, kept);
+        }
+    } else if held == 0 || held as usize == used + 1 {
+        return (used as u16 + 1, used);
+    }
+    (need as u16 | HELD_ROOM, need)
+}
+
+/// Whether `inst` is room a text keeps: such an instance is never moved, so it stays at zero.
+pub(crate) fn is_spare(inst: &Instance) -> bool {
+    inst.kind == KIND_GLYPH && inst.rect == [0.; 4] && inst.data == [0.; 4] && inst.color == 0
 }
 
 /// Moves and scales one emitted instance by a node's transform, about the

@@ -1103,7 +1103,7 @@ fn built(viewport: Size, el: El) -> Ui {
 fn same_picture(live: &mut Ui, fresh: &Ui, what: &str) {
     live.prepare();
     assert_eq!(instances(live), instances(fresh), "{what}: the live page differs from a page built from scratch");
-    assert_eq!(live.plan(), fresh.plan(), "{what}: the plan differs from a page built from scratch");
+    assert_eq!(plan_of_drawn(live), plan_of_drawn(fresh), "{what}: the plan differs from a page built from scratch");
 }
 
 /// A text of one of six kinds in a container of one of two, `w` px wide.

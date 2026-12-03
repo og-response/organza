@@ -1,7 +1,7 @@
 use std::rc::Rc;
 use std::time::Duration;
 
-use crate::scene::{Instance, KIND_ARC, KIND_COLOR_GLYPH, KIND_GLYPH, KIND_GRADIENT, KIND_IMAGE, KIND_POLY4, KIND_QUAD, KIND_SEGMENT, KIND_SHADOW, NO_CLIP};
+use crate::scene::{DrawItem, Instance, KIND_ARC, KIND_COLOR_GLYPH, KIND_GLYPH, KIND_GRADIENT, KIND_IMAGE, KIND_POLY4, KIND_QUAD, KIND_SEGMENT, KIND_SHADOW, NO_CLIP, is_spare};
 use crate::text::{FakeText, FontId, GlyphKey, LineSpan, TextStyle};
 use crate::*;
 
@@ -11,10 +11,26 @@ pub(crate) fn ui(root: El) -> Ui {
     ui
 }
 
+/// Every instance of every live layer, the room a text keeps included.
+fn raw_instances(ui: &Ui) -> Vec<(u32, Vec<Instance>)> {
+    (0..ui.layer_slots() as u32).filter(|&l| ui.layers[l as usize].live).map(|l| (l, ui.layer_instances(l).0.to_vec())).collect()
+}
+
+/// The plan as if no room were kept: each call counts only the instances that draw, and a call that draws none is left out.
+pub(crate) fn plan_of_drawn(ui: &Ui) -> Vec<DrawItem> {
+    let drawn = |l: u32, range: std::ops::Range<usize>| ui.layer_instances(l).0[range].iter().filter(|i| !is_spare(i)).count() as u32;
+    ui.plan()
+        .iter()
+        .map(|item| DrawItem { start: drawn(item.layer, 0..item.start as usize), len: drawn(item.layer, item.start as usize..(item.start + item.len) as usize), ..*item })
+        .filter(|item| item.len > 0)
+        .collect()
+}
+
+/// The instances that draw, per live layer: the room a text keeps is left out.
 fn instances(ui: &Ui) -> Vec<(u32, Vec<Instance>)> {
     (0..ui.layer_slots() as u32)
         .filter(|&l| ui.layers[l as usize].live)
-        .map(|l| (l, ui.layer_instances(l).0.to_vec()))
+        .map(|l| (l, ui.layer_instances(l).0.iter().filter(|i| !is_spare(i)).copied().collect()))
         .collect()
 }
 
@@ -507,7 +523,7 @@ fn incremental_frames_match_a_full_rebuild() {
     let mut groups_with_text = 0;
     let mut ranges_used = 0;
     let (mut springs_seen, mut enters_seen, mut timed_seen) = (0, 0, 0);
-    let (mut in_place_frames, mut partial_frames) = (0, 0);
+    let (mut in_place_frames, mut partial_frames, mut spare_frames) = (0, 0, 0);
     for seed in 1..=seeds {
         let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15));
         let mut ui = ui(div().size_full().flex_col().child(random_el(&mut rng, 4)));
@@ -835,9 +851,12 @@ fn incremental_frames_match_a_full_rebuild() {
             if stats.instances_copied > 0 {
                 partial_frames += 1;
             }
+            if raw_instances(&ui).iter().any(|(_, v)| v.iter().any(is_spare)) {
+                spare_frames += 1;
+            }
             let incremental = instances(&ui);
             ranges_used += follow_changes(&ui, &mut copies);
-            for (l, v) in &incremental {
+            for (l, v) in &raw_instances(&ui) {
                 assert!(bit_images(&[(*l, copies[*l as usize].1.clone())]) == bit_images(&[(*l, v.clone())]), "seed {seed} step {step} op {op}: a copy of layer {l} made from the changes differs");
             }
             let ranges = drawn_ranges(&ui);
@@ -876,6 +895,7 @@ fn incremental_frames_match_a_full_rebuild() {
     assert!(enters_seen > 0, "the fuzz never built a node that enters");
     assert!(timed_seen > 0, "the fuzz never started a timed animation");
     assert!(in_place_frames > 0, "the fuzz never wrote a frame in place");
+    assert!(spare_frames > 0, "the fuzz never kept room for a text");
     assert!(partial_frames > 0, "the fuzz never copied the rest of a layer");
 }
 
