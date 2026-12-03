@@ -4150,6 +4150,36 @@ fn a_node_appended_after_a_dead_dirty_node_in_another_layer_is_drawn() {
 }
 
 #[test]
+fn a_node_that_is_dirty_twice_counts_once() {
+    let long = "a".repeat(400);
+    let mut ui = ui(div().size_full().flex_col().children((0..200).map(|_| div().w(500.).child(text(long.clone()).w(400.)))));
+    ui.prepare();
+    for &b in &ui.children(ui.root())[..20] {
+        ui.set_style(b, |s| s.size.width = taffy::Dimension::length(510.));
+        ui.set_style(b, |s| s.align_self = Some(taffy::AlignSelf::START));
+    }
+    ui.prepare();
+    assert_eq!(ui.stats().instances_copied, 0, "{:?}", ui.stats());
+    assert!(!ui.in_place_job.frames.is_empty(), "a tenth of the layer changed, so it is written in place");
+    assert_frames_match_a_full_rebuild(&mut ui);
+}
+
+#[test]
+fn a_moved_row_with_a_dirty_cell_is_counted_with_its_subtree() {
+    let first = Slot::default();
+    let row = |i: u32| div().h(20.).children((0..12).map(move |k| div().w(8.).h(8.).bg(rgb(0x200000 + i + k))));
+    let mut ui = ui(div().size_full().child(div().flex_col().child(row(0).slot(&first)).children((1..200).map(row))));
+    ui.prepare();
+    ui.set_style(first.get().unwrap(), |s| s.size.height = taffy::Dimension::length(22.));
+    for r in ui.children(ui.children(ui.root())[0]).to_vec() {
+        let c = ui.children(r)[0];
+        ui.set_style(c, |s| s.size.width = taffy::Dimension::length(9.));
+    }
+    assert_frames_match_a_full_rebuild(&mut ui);
+    assert!(ui.in_place_job.frames.is_empty(), "every row moved with its cells, so the layer is walked");
+}
+
+#[test]
 fn a_layer_that_is_mostly_dirty_is_walked_and_a_mostly_clean_one_is_written_in_place() {
     let leaf = Slot::default();
     let mut nested = ui(div().size_full().child((0..100).fold(div().flex_col().child(div().w(10.).h(10.).bg(rgb(0xff0000)).slot(&leaf)), |inner, _| div().flex_col().bg(rgb(0x303030)).child(inner))));

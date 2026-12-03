@@ -395,14 +395,16 @@ impl Ui {
     /// and the two swap.
     fn encode_layer(&mut self, l: u32) {
         let mut dirty = std::mem::take(&mut self.layers[l as usize].dirty);
-        // A removed node keeps its parent, and its slot may now hold a node of another layer.
-        dirty.retain(|&d| {
-            let node = &self.nodes[d as usize];
-            node.live && (node.layer == l || node.own_layer == l)
-        });
         // Writing in place costs more an instance than walking the layer, so it pays only while the dirty subtrees hold a quarter or less of it. A tiny layer counts as 32.
         let room = self.layers[l as usize].instances.len().max(32);
-        let in_place = self.layers[l as usize].partial && self.dirty_work(&dirty) * 4 <= room && self.write_in_place(l, &dirty);
+        let in_place = self.layers[l as usize].partial && self.dirty_work(&dirty, room / 4) <= room / 4 && {
+            // A removed node keeps its parent, and its slot may now hold a node of another layer.
+            dirty.retain(|&d| {
+                let node = &self.nodes[d as usize];
+                node.live && (node.layer == l || node.own_layer == l)
+            });
+            self.write_in_place(l, &dirty)
+        };
         dirty.clear();
         self.layers[l as usize].dirty = dirty;
         if in_place {
@@ -466,31 +468,39 @@ impl Ui {
         layer.partial = false;
     }
 
-    /// The instances to write for the dirty nodes: the subtree of one with no
-    /// dirty child, which may have moved, and only the own instances of one
-    /// with a dirty child, which only changed its size.
-    fn dirty_work(&mut self, dirty: &[u32]) -> usize {
-        let mut has_dirty_child = std::mem::take(&mut self.in_place_job.has_dirty_child);
-        has_dirty_child.resize(self.nodes.len(), false);
-        let parent = |ui: &Self, d: u32| ui.nodes[d as usize].parent as usize;
+    /// The instances to write for the dirty nodes, each counted once: the
+    /// subtree of one that has no dirty child or has moved, and only the own
+    /// instances of one that has a dirty child and changed its size. It stops
+    /// counting once the work passes `limit`.
+    fn dirty_work(&mut self, dirty: &[u32], limit: usize) -> usize {
+        let job = &mut self.in_place_job;
+        job.stamp += 2;
+        let (dirty_mark, counted) = (job.stamp, job.stamp + 1);
+        let mut marks = std::mem::take(&mut job.marks);
+        marks.resize(self.nodes.len(), 0);
         for &d in dirty {
-            if let Some(mark) = has_dirty_child.get_mut(parent(self, d)) {
-                *mark = true;
+            marks[d as usize] = dirty_mark;
+        }
+        let mut work = 0;
+        for &d in dirty {
+            if std::mem::replace(&mut marks[d as usize], counted) == counted {
+                continue;
+            }
+            let node = &self.nodes[d as usize];
+            let mut len = node.sub_len;
+            if node.children.iter().any(|&c| marks[c as usize] >= dirty_mark) {
+                // It only changed its size when its drawn origin is where its parent's drawn origin and its location put it.
+                let above = self.nodes.get(node.parent as usize).filter(|p| p.layer == node.layer).map_or(Point::default(), |p| p.drawn_origin);
+                if node.drawn_origin == (Point { x: above.x + node.layout.location.x, y: above.y + node.layout.location.y }) {
+                    len = node.inst_len;
+                }
+            }
+            work += len as usize;
+            if work > limit {
+                break;
             }
         }
-        let work = dirty
-            .iter()
-            .map(|&d| {
-                let node = &self.nodes[d as usize];
-                (if has_dirty_child[d as usize] { node.inst_len } else { node.sub_len }) as usize
-            })
-            .sum();
-        for &d in dirty {
-            if let Some(mark) = has_dirty_child.get_mut(parent(self, d)) {
-                *mark = false;
-            }
-        }
-        self.in_place_job.has_dirty_child = has_dirty_child;
+        self.in_place_job.marks = marks;
         work
     }
 
@@ -1159,8 +1169,9 @@ pub(crate) struct InPlace {
     covered: FxHashSet<u32>,
     /// The origin and clip found for the ancestors of the nodes written, so a walk to the root is made once.
     pub(crate) frames: FxHashMap<u32, (Point, [f32; 4])>,
-    /// Scratch for `dirty_work`: set for the parents of dirty nodes, and cleared again.
-    has_dirty_child: Vec<bool>,
+    /// Scratch for `dirty_work`: a node holds `stamp` when it is dirty, and `stamp + 1` once it is counted.
+    marks: Vec<u64>,
+    stamp: u64,
 }
 
 impl InPlace {
