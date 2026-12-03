@@ -419,6 +419,17 @@ instructions of one whose columns keep their size in a window resize, and 6 %
 more in a text edit. Grids with thousands of `Auto` columns and different spans
 grow with the square of the columns.
 
+## What guarding against bad numbers costs
+
+NaN and infinity do not reach layout or drawing. Instructions retired per call, on 10 000 children of a flat page, one call each, with no frame between, against a28c2a5 (lower quartile of 7 rounds):
+
+| Call | Weft's release profile | Cargo's default release profile |
+|---|---|---|
+| `set_style` that changes a height | 137 to 214 | 165 to 239 |
+| `set_paint` that changes the background | 254 to 312 | 301 to 342 |
+
+The target for `set_paint` was 35 more instructions, and it costs 41 to 58 more. Building 40 000 nodes, the first frame and a warm frame with one change stay within 1 %. Colors are not checked, and values near the largest `f32` can still give a number that is not finite (10 of the 376 inputs of the survey).
+
 ## Icon rasterizer
 
 Measured: the mean time to rasterize one icon, over the 20 built-in icons
