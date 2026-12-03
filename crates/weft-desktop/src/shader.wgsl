@@ -8,12 +8,14 @@ struct Uniforms {
     c: vec4<f32>,
 };
 
-@group(0) @binding(0) var<uniform> u: Uniforms;
-
-@group(1) @binding(0) var samp: sampler;
-@group(1) @binding(1) var atlas: texture_2d<f32>;
-@group(1) @binding(2) var picture: texture_2d<f32>;
-@group(1) @binding(3) var emoji: texture_2d<f32>;
+// One texture to a group, so that a group takes one DX12 descriptor. The groups
+// that change least come first: wgpu binds again every group from the first one
+// that is set, and the uniforms are set for each item, the picture for some.
+@group(0) @binding(0) var atlas: texture_2d<f32>;
+@group(1) @binding(0) var emoji: texture_2d<f32>;
+@group(2) @binding(0) var picture: texture_2d<f32>;
+@group(3) @binding(0) var<uniform> u: Uniforms;
+@group(3) @binding(1) var samp: sampler;
 
 struct VIn {
     @builtin(vertex_index) vid: u32,
@@ -40,6 +42,7 @@ struct VOut {
     @location(9) @interpolate(flat) kind: u32,
     @location(10) @interpolate(flat) scale: f32,
     @location(11) uv: vec2<f32>,
+    @location(12) @interpolate(flat) open: u32,
 };
 
 const PI: f32 = 3.14159265358979;
@@ -72,6 +75,8 @@ fn vs(i: VIn) -> VOut {
     o.local = corner * box.zw;
     o.size = box.zw;
     o.clip = (u.a.zwzw + i.clip * zoom) * u.b.x;
+    // The clip holds every pixel of the target, as NO_CLIP does: its test cannot discard.
+    o.open = u32(all(o.clip.xy <= vec2<f32>(0.0)) && all(o.clip.zw >= u.a.xy));
     o.color = unpack4x8unorm(i.color) * u.c.z;
     o.border_color = unpack4x8unorm(i.border_color) * u.c.z;
     o.radii = i.data;
@@ -141,7 +146,7 @@ fn shadow_alpha(p: vec2<f32>, half_size: vec2<f32>, corner: f32, sigma: f32) -> 
 
 @fragment
 fn fs(v: VOut) -> @location(0) vec4<f32> {
-    if (any(v.pos.xy < v.clip.xy) || any(v.pos.xy >= v.clip.zw)) {
+    if (v.open == 0u && (any(v.pos.xy < v.clip.xy) || any(v.pos.xy >= v.clip.zw))) {
         discard;
     }
     if (v.kind == 1u) {
@@ -249,6 +254,10 @@ fn fs(v: VOut) -> @location(0) vec4<f32> {
     }
     let r = corner_radius(p, v.radii);
     let d = rounded_box(p, half_size, r) * v.scale;
+    if (v.border <= 0.0 && d <= -0.6) {
+        // Well inside: the coverage is 1. The margin past -0.5 keeps rounding from putting it below 1.
+        return v.color;
+    }
     let coverage = clamp(0.5 - d, 0.0, 1.0);
     if (coverage <= 0.0) {
         discard;

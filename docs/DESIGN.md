@@ -222,6 +222,42 @@ glyph rasterisation). Tests use a fake backend, so the core runs headless.
 The core forbids `unsafe`; a differential fuzz test checks that patched
 frames match a full rebuild over thousands of random trees and edits.
 
+## The DX12 device on Windows
+
+`weft-desktop` asks wgpu for a DX12 device with a smaller descriptor heap and
+smaller memory blocks than wgpu's default. The heap is sized by
+`max_non_sampler_bindings`, 65,536 here. A full heap loses the device (a hal
+out-of-memory in `create_bind_group` is fatal, and an error scope cannot catch
+it), so the renderer is built to use few descriptors and to count them.
+
+The shader reads four bind groups. Three hold one texture each: 0 the mask
+atlas, 1 the colour atlas, 2 the picture of an item (an image, or a blank
+texture). Group 3 holds the uniform buffer (a dynamic offset per item) and the
+sampler. On DX12 a group takes one descriptor for each texture, and a group
+with a sampler takes one more, with a buffer made for it (a view of the
+sampler's index). A dynamic uniform takes none. So an image takes one
+descriptor and no extra buffer. An atlas change makes the group of that atlas
+again and nothing else: no image group is made again, so the old and the new
+groups of every image are never in the heap together. Every group is one
+descriptor, so the heap cannot be too fragmented to take the next group.
+
+The renderer keeps the count itself: `image_capacity` (the heap less 256
+descriptors for the other groups and for the ones that a change replaces until
+the GPU is done with the frames that read them) is 65,280 images. An image past
+the cap is not drawn, and it is tried again on each frame until there is room.
+A removed image still counts until the GPU is done with the frames that could
+read it: its removal registers an `on_submitted_work_done` callback that gives
+the count back, and the renderer polls the device at the start of each frame.
+So images added and removed every frame stay under the cap too. Other backends
+have no cap.
+
+The groups that change least have the lowest index. wgpu binds again every group
+from the lowest one that is set, so the uniforms (set for every item) are last,
+and the picture is set only when it differs from the one before. A draw with no
+image sets one group. Device memory comes in blocks of 1 to 4 MiB. macOS and
+Linux keep wgpu's limits and hints. The instance leaves out the validation of
+indirect draws, because Weft has none.
+
 ## Shaping simple text on Windows and Linux
 
 `weft-desktop` shapes with cosmic-text. For a text that is only words, digits

@@ -315,7 +315,7 @@ fn make_live<F: FnOnce(&mut Ui) -> Box<dyn App>>(event_loop: &ActiveEventLoop, w
     let scale = window.scale_factor();
     DARK.store(window.theme() == Some(Theme::Dark), Ordering::Relaxed);
     window.set_ime_allowed(true);
-    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_with_display_handle(Box::new(event_loop.owned_display_handle())));
+    let instance = wgpu::Instance::new(crate::renderer::without_indirect_validation(wgpu::InstanceDescriptor::new_with_display_handle(Box::new(event_loop.owned_display_handle()))));
     let surface = match instance.create_surface(window.clone()) {
         Ok(surface) => surface,
         Err(err) => fail(err),

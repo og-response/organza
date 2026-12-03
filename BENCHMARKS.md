@@ -360,6 +360,28 @@ one process). Weft main → branch, and GPUI:
 - The saving is one setting: the DX12 device is asked for memory over speed
   (`MemoryHints::MemoryUsage`). Without it, wgpu reserves about 180 MB of device memory in
   `request_device`. Only Windows has the setting; macOS and Linux keep wgpu's default.
+- A second step, measured on the PC on 4 December 2026 (median of seven processes; MiB):
+  the DX12 device is asked for a descriptor heap of 65,536 (`max_non_sampler_bindings`,
+  wgpu's default is 1,000,000) and device memory in blocks of 1 to 4 MiB
+  (`MemoryHints::Manual`) in place of `MemoryUsage`. The shader reads four bind groups with
+  one texture each (the two atlases, the picture, and the uniforms with the sampler), so an
+  image takes one descriptor, and no atlas change makes an image group again. The renderer
+  allows 65,280 images alive at once (256 descriptors are kept for other groups). An image
+  past that is not drawn and is tried again later, and the device and the other images are
+  not affected. The instance also stops validating
+  indirect draws, which Weft does not use, so fewer shaders are compiled at start.
+
+  | When | `MemoryUsage` (before) | heap 65,536 and Manual blocks |
+  | --- | --- | --- |
+  | After `Renderer::new` | 111 | 50 |
+  | After the first frame of 17 000 live images of 1 × 1 | 3709 | 1720 |
+
+  Start time and GPU time are not measured. The last row is still about 100 KiB an image.
+
+- The fragment shader skips the clip test when the clip holds the whole target, and
+  returns at once for a pixel well inside a box with no border. The pictures are
+  byte-equal to before (five scales, rounded corners, borders, opacity, a clip, a
+  gradient, a shadow and an image).
 - GPUI's number has no drawing device and no atlases in it: its harness draws nothing and
   makes only a small D3D11 device for emoji, while Weft's `Renderer::new` makes a real DX12 device. The two are not the same
   kind of memory, so do not read 111 against 42 as a like-for-like gap.
