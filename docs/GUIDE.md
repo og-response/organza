@@ -580,6 +580,35 @@ Key names are `tab`, `enter`, `space`, `escape`, `left`, `right`, `up`,
 key is named by its character. `Key` also has `shift`, `control`, `option` and
 `command` flags.
 
+### Key bindings
+
+A `Keymap` lists key sequences and the actions they run, so an app does not
+test `key.command && key.name == "k"` by hand. `"cmd-shift-p".parse::<Key>()`
+reads a key: the modifiers `cmd`, `ctrl`, `alt` and `shift` in any order and
+case, then one key name or character. On Windows and Linux, `cmd` is the Ctrl
+key. A binding is one key, or a chord of keys separated by white space, such as
+`cmd-k cmd-s`.
+
+```rust
+use weft::{KeyParseError, Keymap, Ui, div};
+
+fn editor(ui: &mut Ui) -> Result<(), KeyParseError> {
+    let keymap = Keymap::new()
+        .bind("cmd-s", |_ui: &mut Ui| println!("save"))?
+        .bind("cmd-k cmd-b", |ui: &mut Ui| ui.blur())?;
+    ui.append(ui.root(), div().focusable().w(200.).h(40.).keymap(keymap));
+    Ok(())
+}
+```
+
+`El::keymap` gives a node the keymap as one of its key handlers: it sees the
+keys while the node, or a node under it, has the focus, and an inner node wins.
+An app can also call `keymap.press(ui, key)` from `App::key`. Keys match as menu
+shortcuts do, and the last binding for a sequence wins. A chord waits for its
+next key for one second of Ui time (`Ui::advance_to`); a key that does not
+continue it cancels it, and Escape cancels it. While a text input has the
+focus, keys without Cmd or Ctrl are typed and run nothing.
+
 ### Undo and redo in text inputs
 
 Each text input keeps its own steps. `EditCommand::Undo` takes the last change

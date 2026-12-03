@@ -109,7 +109,7 @@ impl MenuItem {
 /// item runs for it, and the Command shortcuts that edit the input
 /// (Command-C, -V, -X, -A, -Z and -Shift-Z) run no item either.
 pub fn shortcut(menus: &[Menu], ui: &Ui, key: &Key) -> Option<Action> {
-    if ui.focused_input().is_some() && (!(key.command || key.control) || is_edit_shortcut(key)) {
+    if input_takes(ui, key) {
         return None;
     }
     menus
@@ -117,6 +117,12 @@ pub fn shortcut(menus: &[Menu], ui: &Ui, key: &Key) -> Option<Action> {
         .flat_map(|menu| &menu.items)
         .find(|item| item.key().is_some_and(|k| same_key(k, key)) && item.is_enabled(ui))
         .and_then(|item| item.action.clone())
+}
+
+/// Whether a focused text input takes `key` for itself: a key without Command
+/// or Control is typed, and the Command shortcuts that edit are edits.
+pub(crate) fn input_takes(ui: &Ui, key: &Key) -> bool {
+    ui.focused_input().is_some() && (!(key.command || key.control) || is_edit_shortcut(key))
 }
 
 /// Whether some item of `menus` has `key` as its shortcut, enabled or not.
@@ -127,7 +133,7 @@ pub fn has_shortcut(menus: &[Menu], key: &Key) -> bool {
 
 /// Whether `a` and `b` are the same key press: the same name, ignoring the
 /// case of letters, and the same modifiers.
-fn same_key(a: &Key, b: &Key) -> bool {
+pub(crate) fn same_key(a: &Key, b: &Key) -> bool {
     a.name.eq_ignore_ascii_case(&b.name) && a.shift == b.shift && a.control == b.control && a.option == b.option && a.command == b.command
 }
 

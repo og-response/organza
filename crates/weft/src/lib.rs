@@ -77,6 +77,7 @@ mod icon;
 pub mod icons;
 mod image;
 mod input;
+mod keymap;
 mod layout;
 mod layout_cache;
 mod list;
@@ -102,6 +103,7 @@ pub use drop::{DropEvent, Files};
 pub use edit::{Clipboard, EditCommand, MemoryClipboard, Motion};
 pub use el::{El, FONT_BOLD, FONT_MEDIUM, FONT_SEMIBOLD, Handler, Refine, Slot, canvas, div, icon, img, text, text_input};
 pub use focus::{KEY_NAMES, Key, is_key_name};
+pub use keymap::{KeyParseError, Keymap};
 pub use menu::{Menu, MenuItem};
 pub use geom::{Corners, Edges, Point, Rect, Size, point, size};
 pub use grid::Track;
@@ -134,6 +136,8 @@ mod grid_tests;
 mod hit_tests;
 #[cfg(test)]
 mod input_tests;
+#[cfg(test)]
+mod keymap_tests;
 #[cfg(test)]
 mod menu_tests;
 #[cfg(test)]

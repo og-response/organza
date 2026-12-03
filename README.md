@@ -60,6 +60,7 @@ dependencies. The full guide is in [docs/GUIDE.md](docs/GUIDE.md).
 - **States**: hover, pressed and focus paints, and eased transitions between them.
 - **Input**: mouse, scroll wheel, drag, keys, keyboard focus with Tab, and key
   and wheel handlers on any node. Keys that no node uses reach the app.
+  `Keymap` binds key sequences, chords included, to actions.
 - **Layers**: scroll containers and marked nodes draw in their own layer, so
   scrolling moves a layer and encodes nothing.
 - **Virtual lists**: `VirtualList` builds only the rows in view.
