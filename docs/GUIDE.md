@@ -224,6 +224,10 @@ absolute child takes no cell. Its place with no insets is the start of the
 content box. A grid may scroll. Its first baseline is that of the first child
 of the first row, and `items_baseline` acts as `items_start`.
 
+Layout differs from WebKit in some rare mixes: a child with `aspect_ratio` and
+`min`/`max` sizes or `align_self` stretch, a percent height in an auto row, and
+a child with a stated size in a grid narrower than its content.
+
 ## Text
 
 `text(s)` is a leaf. Its style sets the size, weight, colour, line height,
