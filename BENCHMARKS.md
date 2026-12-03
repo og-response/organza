@@ -604,6 +604,28 @@ to the end. The GPU then gets only what differs, and nothing when the picture
 is the same. A layer is still copied whole when a child without instances is
 appended, or when a node is removed and an equal one is added in the same frame.
 
+## A table of glyph places
+
+3 December 2026, the owner's Mac, no window, scale 2, 2000 rows of 32 characters or four
+boxes in one layer. A whole encode is the lowest of 15, and each cell is the lowest of
+three processes, as this version ÷ the version before (2aae2b2). Every page gave the same
+instances before and after. The desktop backend was measured on the Mac too, so its speed
+on Windows and Linux themselves is not measured.
+
+| Page | macOS: instructions | macOS: cycles | desktop: instructions | desktop: cycles |
+| --- | --- | --- | --- | --- |
+| Four short numbers a row | 0.869 | 0.803 | 0.855 | 0.765 |
+| One long line of digits a row | 0.796 | 0.698 | 0.777 | 0.665 |
+| Chinese, 4000 characters in turn | 1.002 | 1.009 | 1.002 | 0.998 |
+| Chinese, 2000 characters, common ones often | 1.002 | 1.014 | 1.002 | 1.001 |
+| Boxes, no text | 1.000 | 1.011 | 1.000 | 1.018 |
+| Empty texts | 1.000 | 1.003 | 1.000 | 1.008 |
+
+The cycles of the last four rows move by 1 to 2 % with the same instructions, which is noise.
+The table holds 512 places and costs about 20 KB a `Ui`. It is only read for text of under three bytes a glyph.
+Read for all text, it cost a page of 4000 Chinese characters 30 to 38 % more cycles.
+The pages of the table above encode a whole layer at once. A frame that changes a few nodes gains far less.
+
 ## What rich text costs a plain text
 
 Rich text (`3333731`) against the commit before it (`30c65a9`), plain texts only,
