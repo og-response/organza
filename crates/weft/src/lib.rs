@@ -138,6 +138,8 @@ mod overlay_tests;
 #[cfg(test)]
 mod scroll_metrics_tests;
 #[cfg(test)]
+mod invariants_tests;
+#[cfg(test)]
 mod layout_tests;
 #[cfg(test)]
 mod tests;

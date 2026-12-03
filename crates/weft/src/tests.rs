@@ -5,7 +5,7 @@ use crate::scene::{Instance, KIND_ARC, KIND_COLOR_GLYPH, KIND_GLYPH, KIND_GRADIE
 use crate::text::{FakeText, FontId, GlyphKey, LineSpan, TextStyle};
 use crate::*;
 
-fn ui(root: El) -> Ui {
+pub(crate) fn ui(root: El) -> Ui {
     let mut ui = Ui::new(Box::new(FakeText::default()), size(800., 600.), 1., root);
     ui.prepare();
     ui
@@ -134,7 +134,7 @@ fn removed_nodes_free_their_layers_and_stale_ids_are_ignored() {
     ui.prepare();
 }
 
-struct Rng(u64);
+pub(crate) struct Rng(pub(crate) u64);
 
 impl Rng {
     fn next(&mut self) -> u64 {
@@ -165,7 +165,7 @@ fn random_margin(rng: &mut Rng) -> taffy::Rect<taffy::LengthPercentageAuto> {
     taffy::Rect { left: side(), right: side(), top: side(), bottom: side() }
 }
 
-fn random_el(rng: &mut Rng, depth: u32) -> El {
+pub(crate) fn random_el(rng: &mut Rng, depth: u32) -> El {
     let mut el = div();
     el = match rng.below(5) {
         0 => el.flex(),
@@ -423,7 +423,7 @@ fn same_length_text(rng: &mut Rng, count: usize) -> String {
     (0..count).map(|_| CHARS[rng.below(CHARS.len())]).collect()
 }
 
-fn all_nodes(ui: &Ui) -> Vec<NodeId> {
+pub(crate) fn all_nodes(ui: &Ui) -> Vec<NodeId> {
     let mut out = vec![ui.root()];
     out.extend(ui.overlays());
     let mut i = 0;
@@ -815,6 +815,10 @@ fn incremental_frames_match_a_full_rebuild() {
                 continue;
             }
             ui.prepare();
+            if let Err(e) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| crate::invariants_tests::check_invariants(&ui))) {
+                let what = e.downcast_ref::<String>().cloned().or_else(|| e.downcast_ref::<&str>().map(|s| s.to_string())).unwrap_or_default();
+                panic!("seed {seed} step {step} op {op}: {what}");
+            }
             groups_seen += ui.nodes.iter().filter(|n| n.live && n.fades).count();
             springs_seen += ui.animating.iter().filter(|&&n| matches!(ui.nodes[n as usize].anim.as_deref(), Some(a) if matches!(a.timing, Timing::Spring { .. }))).count();
             enters_seen += ui.animating.iter().filter(|&&n| ui.nodes[n as usize].anim.as_deref().is_some_and(|a| a.start.is_none())).count();
@@ -2790,7 +2794,7 @@ fn a_one_line_text_that_turns_to_spaces_lays_out_again_in_a_wrapping_row() {
 }
 
 /// Asserts that the frame the Ui has now, and its plan, equal a full rebuild.
-fn assert_frames_match_a_full_rebuild(ui: &mut Ui) {
+pub(crate) fn assert_frames_match_a_full_rebuild(ui: &mut Ui) {
     ui.prepare();
     let incremental = instances(ui);
     let plan = ui.plan().to_vec();
