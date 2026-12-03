@@ -97,3 +97,5 @@ acceptance check and a look at the running app. Speed claims are measured.
 5. Gallery v2 with every feature.
 6. Rotation of elements.
 7. Exit animations, and animating layout by itself.
+8. Wrapping right-to-left paragraphs in reading order.
+9. Reaching the links of a rich text with the keyboard and VoiceOver.

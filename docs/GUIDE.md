@@ -339,7 +339,9 @@ after the last glyph of a line, the cut part of a clamped text and its ellipsis
 are not links. A link changes no style: add `underline()` and a colour to show
 it. The pointer is a hand over a link, and the text's own cursor elsewhere. A
 click on a link calls `on_span_click` instead of `on_click` of the text and its
-ancestors. A press whose span list changed before the release calls nothing.
+ancestors. A press whose spans changed before the release, also only in colour, does
+not call `on_span_click`. Then, and when the release is on another link,
+`on_click` runs as for any other press. Links are for the mouse: the keyboard does not reach them yet.
 
 ```rust
 use weft::{Ui, rich_text, span};
