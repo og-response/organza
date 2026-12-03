@@ -1014,7 +1014,7 @@ impl Ui {
         let content_w = content_box.w;
         ensure_run(&mut t, &mut *self.text, &mut self.shapes, self.frame, &mut self.work.shapes);
         let ellipsis = ellipsis_run(&t, &mut *self.text, &mut self.shapes, self.frame);
-        let wrap_width = if t.style.wrap || t.style.max_lines > 0 { content_w } else { f32::INFINITY };
+        let wrap_width = t.wrap_width(content_w);
         ensure_lines(&mut t, wrap_width, ellipsis.as_ref());
         let run = t.run.clone().expect("shaped");
         let draw = TextDraw::new(self.scale, &t.style, &t.spans, content, Placement::of(&t.style, content_w), alpha, clip);

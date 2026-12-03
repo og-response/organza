@@ -5,12 +5,12 @@ use crate::access::Access;
 use crate::changes::Changes;
 use crate::drop::{Carry, Drops};
 use crate::color::Color;
-use crate::el::{DragHandler, El, Handler, HoverHandler, KeyHandler, MetricsHandler, Refine, WheelHandler, div, finite_style};
+use crate::el::{DragHandler, El, Handler, HoverHandler, KeyHandler, MetricsHandler, Refine, SpanHandler, WheelHandler, div, finite_style};
 use crate::geom::{Corners, Point, Rect, Size};
 use crate::grid::{Grid, Track, clean_tracks};
 use crate::icon::{Icon, IconId};
 use crate::image::{ImageFill, ImageSlot};
-use crate::input::Cursor;
+use crate::input::{Cursor, PressedLink};
 use crate::overlay::OpenOverlay;
 use crate::rich::{Span, StyledSpan, joined, resolve_spans, same_run, shape_text};
 use crate::scene::{Cmd, Instance};
@@ -281,6 +281,13 @@ pub(crate) struct TextNode {
     pub cut: Option<Rc<ShapedRun>>,
 }
 
+impl TextNode {
+    /// The width the lines of the text are made for, in a content box `content_w` wide.
+    pub(crate) fn wrap_width(&self, content_w: f32) -> f32 {
+        if self.style.wrap || self.style.max_lines > 0 { content_w } else { f32::INFINITY }
+    }
+}
+
 /// What kind of layer a node roots: the page's, a scrolling one or a cached one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LayerKind {
@@ -357,6 +364,8 @@ pub(crate) struct Handlers {
     pub on_wheel: Option<WheelHandler>,
     pub on_drag: Option<DragHandler>,
     pub on_hover: Option<HoverHandler>,
+    /// Called with the index of the clicked link span of a rich text.
+    pub on_span: Option<Box<SpanHandler>>,
     /// Set by `open_overlay`: called when a press lands outside the overlay, or Escape is pressed.
     pub on_dismiss: Option<Handler>,
     pub cursor: Option<Cursor>,
@@ -557,6 +566,8 @@ pub struct Ui {
     pub(crate) frame: u64,
     pub(crate) hovered: u32,
     pub(crate) pressed: u32,
+    /// The link span the pointer went down on, until it is released.
+    pub(crate) pressed_link: Option<PressedLink>,
     /// The node whose pressed paint is shown.
     pub(crate) active_node: u32,
     pub(crate) pointer: Option<Point>,
@@ -648,6 +659,7 @@ impl Ui {
             frame: 0,
             hovered: NONE,
             pressed: NONE,
+            pressed_link: None,
             active_node: NONE,
             pointer: None,
             hover_stale: false,

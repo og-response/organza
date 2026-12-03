@@ -330,6 +330,28 @@ line, and the spaces that hang at the end of a wrapped line are not covered.
 `Ui::set_rich_text(id, spans)` replaces the text and the styles, and
 `Ui::set_text` makes a rich text plain again.
 
+`Span::link()` makes a span clickable, and `on_span_click(f)` on the text gets
+the click: `f(ui, id, i)` runs with the index `i` of the span in the list given
+to `rich_text` or `set_rich_text`. A click is a press and a release over the
+same link. A link covers its glyphs on each line, over the full height of the
+line, so it is right for wrapped, aligned, clamped and scaled text. The gap
+after the last glyph of a line, the cut part of a clamped text and its ellipsis
+are not links. A link changes no style: add `underline()` and a colour to show
+it. The pointer is a hand over a link, and the text's own cursor elsewhere. A
+click on a link calls `on_span_click` instead of `on_click` of the text and its
+ancestors. A press whose span list changed before the release calls nothing.
+
+```rust
+use weft::{Ui, rich_text, span};
+
+fn terms() -> weft::El {
+    rich_text([span("I accept the "), span("terms").link().underline()]).on_span_click(|ui: &mut Ui, id, i| {
+        assert_eq!(i, 1);
+        ui.set_text(id, "Accepted.");
+    })
+}
+```
+
 ## State paints and transitions
 
 A node has a base paint. Each state changes a few of its fields: hover changes

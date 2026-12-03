@@ -140,6 +140,8 @@ mod input_tests;
 #[cfg(test)]
 mod keymap_tests;
 #[cfg(test)]
+mod link_tests;
+#[cfg(test)]
 mod menu_tests;
 #[cfg(test)]
 mod overlay_tests;

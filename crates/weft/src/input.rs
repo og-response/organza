@@ -1,6 +1,9 @@
 use crate::geom::{Point, Rect, Size};
 use crate::hit::SEARCH_MIN;
+use crate::layout::{ellipsis_run, ensure_lines, ensure_run};
 use crate::overlay::Reach;
+use crate::rich::{StyledSpan, link_at};
+use crate::text::line_shift;
 use crate::tree::{Handlers, LayerKind, NONE, Node, NodeId, Ui};
 
 /// Most rounds of handler calls and layout in one frame.
@@ -28,6 +31,14 @@ pub enum Cursor {
     ResizeX,
     /// A two-headed arrow up and down, for resizing up and down.
     ResizeY,
+}
+
+/// The link span a press landed on: its text, its index and the span list of the
+/// text then. A release counts only while the text still has that span list.
+pub(crate) struct PressedLink {
+    id: NodeId,
+    span: usize,
+    spans: Box<[StyledSpan]>,
 }
 
 /// A platform input event, in window coordinates in logical pixels.
@@ -202,6 +213,7 @@ impl Ui {
                     return taken || moved;
                 }
                 let hit = self.hit_test(pos).map_or(NONE, |id| id.idx);
+                self.pressed_link = self.press_link(hit, pos);
                 let count = self.count_press(pos);
                 let focused = self.press_focus(hit);
                 let typed = self.press_text(hit, pos, count);
@@ -218,8 +230,13 @@ impl Ui {
                 let carried = self.release_value(pos);
                 self.release_drag();
                 let released = self.set_active_node(NONE);
-                let target = self.hit_test(pos).map_or(NONE, |id| self.clickable(id.idx));
+                let hit = self.hit_test(pos).map_or(NONE, |id| id.idx);
+                let target = self.clickable(hit);
                 let pressed = std::mem::replace(&mut self.pressed, NONE);
+                let link = self.pressed_link.take();
+                if !carried && self.click_link(link, hit, pos) {
+                    return true;
+                }
                 if !carried && target != NONE && target == pressed {
                     self.click(target);
                     return true;
@@ -317,7 +334,10 @@ impl Ui {
         if self.value_dragged() {
             return Cursor::Grabbing;
         }
-        let Some(hit) = self.pointer.and_then(|p| self.hit_test(p)) else { return Cursor::Default };
+        let Some((p, hit)) = self.pointer.and_then(|p| Some((p, self.hit_test(p)?))) else { return Cursor::Default };
+        if self.link_at(hit.idx, p).is_some() {
+            return Cursor::Pointer;
+        }
         let n = self.nearest(hit.idx, |node| node.cursor().is_some());
         self.nodes.get(n as usize).and_then(Node::cursor).unwrap_or_default()
     }
@@ -352,6 +372,68 @@ impl Ui {
             self.transition_to(new, new_from);
             self.queue_paint_change(new, was_animating);
         }
+    }
+
+    /// The index of the link span of the text `n` that is under the window point `pos`. None
+    /// for a node that has no `on_span_click` handler, and for a text whose lines are not
+    /// laid out for its box: [`Self::ready_links`] makes them so before any pointer event.
+    fn link_at(&self, n: u32, pos: Point) -> Option<usize> {
+        let node = &self.nodes[n as usize];
+        node.handlers.as_ref()?.on_span.as_ref()?;
+        let t = node.text.as_deref()?;
+        let content = node.content_box(Point::default());
+        if t.spans.is_empty() || t.lines_width != t.wrap_width(content.w) {
+            return None;
+        }
+        let local = self.local_point(n, pos)?;
+        let (x, y) = (local.x - content.x, local.y - content.y);
+        if y.is_nan() || y < 0. {
+            return None;
+        }
+        let line = t.lines.get((y / t.style.line_height_px()) as usize)?;
+        link_at(t.run.as_ref()?, line, &t.spans, x - line_shift(t.style.align, content.w, line.width))
+    }
+
+    /// Lays out the lines of the text `n` for its box if it has an `on_span_click` handler and
+    /// they are not: the box may be sized without them, and they are made when it is drawn.
+    fn ready_links(&mut self, n: u32) {
+        if !self.nodes[n as usize].handlers.as_ref().is_some_and(|h| h.on_span.is_some()) {
+            return;
+        }
+        let Ui { nodes, text, shapes, frame, work, .. } = self;
+        let node = &mut nodes[n as usize];
+        let width = node.content_box(Point::default()).w;
+        let Some(t) = node.text.as_deref_mut() else { return };
+        let width = t.wrap_width(width);
+        if t.lines_width == width {
+            return;
+        }
+        ensure_run(t, &mut **text, shapes, *frame, &mut work.shapes);
+        let ellipsis = ellipsis_run(t, &mut **text, shapes, *frame);
+        ensure_lines(t, width, ellipsis.as_ref());
+    }
+
+    /// The link a press at `pos` on node `hit` (or NONE) lands on.
+    fn press_link(&self, hit: u32, pos: Point) -> Option<PressedLink> {
+        if hit == NONE {
+            return None;
+        }
+        let span = self.link_at(hit, pos)?;
+        Some(PressedLink { id: self.id(hit), span, spans: self.nodes[hit as usize].text.as_deref()?.spans.clone() })
+    }
+
+    /// Calls the `on_span_click` handler for a release at `pos` on node `hit` (or NONE) that
+    /// ends `pressed`. Returns whether it ran: the press and the release are on the same
+    /// link of the same text, and its span list has not changed in between.
+    fn click_link(&mut self, pressed: Option<PressedLink>, hit: u32, pos: Point) -> bool {
+        let Some(PressedLink { id, span, spans }) = pressed else { return false };
+        if hit == NONE || self.id(hit) != id || self.link_at(hit, pos) != Some(span) {
+            return false;
+        }
+        if self.nodes[hit as usize].text.as_deref().is_none_or(|t| t.spans != spans) {
+            return false;
+        }
+        self.call_handler(hit, |h| &mut h.on_span, |ui, id, h| h(ui, id, span)).is_some()
     }
 
     /// Calls the click handler of node `n`. Returns whether it had one.
@@ -450,6 +532,9 @@ impl Ui {
 
     pub(crate) fn update_hover(&mut self) -> bool {
         let hit = self.pointer.and_then(|p| self.hit_test(p));
+        if let Some(hit) = hit {
+            self.ready_links(hit.idx);
+        }
         self.update_enter(hit);
         let target = hit.map_or(NONE, |hit| self.nearest(hit.idx, |n| n.hover.is_some()));
         if target == self.hovered {

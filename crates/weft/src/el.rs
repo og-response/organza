@@ -26,6 +26,8 @@ pub(crate) type KeyHandler = Box<dyn FnMut(&mut Ui, NodeId, &Key) -> bool>;
 /// A wheel handler: it gets the wheel delta, and returns true when it takes the wheel.
 pub(crate) type WheelHandler = Box<dyn FnMut(&mut Ui, NodeId, Point) -> bool>;
 pub(crate) type DragHandler = Box<dyn FnMut(&mut Ui, NodeId, DragEvent)>;
+/// Called with a rich text's node and the index of the link span that was clicked.
+pub(crate) type SpanHandler = dyn FnMut(&mut Ui, NodeId, usize);
 pub(crate) type HoverHandler = Box<dyn FnMut(&mut Ui, NodeId, bool)>;
 
 pub(crate) type MetricsCall = Box<dyn FnMut(&mut Ui, NodeId, ScrollMetrics)>;
@@ -1128,6 +1130,14 @@ impl El {
     pub fn on_click(mut self, f: impl FnMut(&mut Ui, NodeId) + 'static) -> Self {
         let h = self.handlers.get_or_insert_default();
         h.on_click = Some(then_call(h.on_click.take(), f));
+        self
+    }
+    /// Calls `f` with the node and the index of the span, in the list given to [`rich_text`](crate::rich_text)
+    /// or [`Ui::set_rich_text`], when a [`Span::link`] of this text is clicked: pressed and released over the
+    /// same link. It runs instead of the `on_click` of the text and its ancestors, and the pointer is a hand
+    /// over a link. A second call replaces the first handler.
+    pub fn on_span_click(mut self, f: impl FnMut(&mut Ui, NodeId, usize) + 'static) -> Self {
+        self.handlers.get_or_insert_default().on_span = Some(Box::new(f));
         self
     }
     /// Calls `f` when the node's scroll offset changes: by the wheel, by [`Ui::scroll_to`] or [`Ui::scroll_to_x`], or when a layout clamps it.

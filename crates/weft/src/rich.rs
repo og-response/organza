@@ -21,6 +21,7 @@ pub struct Span {
     bg: Option<Color>,
     underline: bool,
     line_through: bool,
+    link: bool,
 }
 
 /// A span with no style of its own: the text's style applies to it.
@@ -88,6 +89,13 @@ impl Span {
         self.line_through = true;
         self
     }
+
+    /// Makes the span clickable: a click on it calls the text's
+    /// [`crate::El::on_span_click`] handler. It changes no style of the span.
+    pub fn link(mut self) -> Span {
+        self.link = true;
+        self
+    }
 }
 
 /// A paragraph of spans, one text leaf. Its text is the spans joined in order.
@@ -123,6 +131,7 @@ pub(crate) struct StyledSpan {
     pub bg: Option<Color>,
     pub underline: bool,
     pub line_through: bool,
+    pub link: bool,
 }
 
 /// Resolves `spans` against the text's style and its font. A text whose spans
@@ -133,9 +142,9 @@ pub(crate) fn resolve_spans(spans: &[Span], base: &TextStyle, base_font: FontId,
     for s in spans {
         end += s.text.len();
         let font = font_of(s, &base.font, base_font, backend);
-        out.push(StyledSpan { end: end as u32, font, color: s.color, bg: s.bg, underline: s.underline, line_through: s.line_through });
+        out.push(StyledSpan { end: end as u32, font, color: s.color, bg: s.bg, underline: s.underline, line_through: s.line_through, link: s.link });
     }
-    let sets_nothing = |s: &StyledSpan| s.font == base_font && s.color.is_none() && s.bg.is_none() && !s.underline && !s.line_through;
+    let sets_nothing = |s: &StyledSpan| s.font == base_font && s.color.is_none() && s.bg.is_none() && !s.underline && !s.line_through && !s.link;
     if out.iter().all(sets_nothing) { Box::default() } else { out.into_boxed_slice() }
 }
 
@@ -226,6 +235,11 @@ pub(crate) fn span_at(spans: &[StyledSpan], cluster: u32) -> usize {
 /// Calls `f(span, from, to)` for each part of `line` that one span holds:
 /// `from..to` are glyph indices. A text with no spans is one part, with no span.
 pub(crate) fn for_each_part(run: &ShapedRun, line: &LineSpan, spans: &[StyledSpan], mut f: impl FnMut(Option<&StyledSpan>, usize, usize)) {
+    for_each_indexed_part(run, line, spans, |k, from, to| f(k.map(|k| &spans[k]), from, to));
+}
+
+/// [`for_each_part`] with the index of the span in `spans` in place of the span.
+fn for_each_indexed_part(run: &ShapedRun, line: &LineSpan, spans: &[StyledSpan], mut f: impl FnMut(Option<usize>, usize, usize)) {
     let (start, end) = (line.start as usize, line.end as usize);
     if spans.is_empty() {
         if start < end {
@@ -240,7 +254,7 @@ pub(crate) fn for_each_part(run: &ShapedRun, line: &LineSpan, spans: &[StyledSpa
         while to < end && span_at(spans, run.glyphs[to].cluster) == k {
             to += 1;
         }
-        f(Some(&spans[k]), from, to);
+        f(Some(k), from, to);
         from = to;
     }
 }
@@ -303,13 +317,35 @@ pub(crate) fn rule_pieces(run: &ShapedRun, line: &LineSpan, spans: &[StyledSpan]
 /// glyphs on `line`, in logical pixels from the line's left. A background stops
 /// at the last glyph, so the spaces that hang at the end of a line are not covered.
 pub(crate) fn bg_pieces(run: &ShapedRun, line: &LineSpan, spans: &[StyledSpan], mut f: impl FnMut(f32, f32, Color)) {
-    let x_at = |i: usize| if i < run.glyphs.len() { run.glyphs[i].x } else { run.width };
     for_each_part(run, line, spans, |span, from, to| {
         if let Some(c) = span.and_then(|s| s.bg) {
-            let a = if from == line.start as usize { 0. } else { x_at(from) - line.x0 };
-            f(a, x_at(to) - line.x0, c);
+            let (a, b) = part_extent(run, line, from, to);
+            f(a, b, c);
         }
     });
+}
+
+/// Where the glyphs `from..to` of `line` start and end, in logical pixels from the line's left.
+fn part_extent(run: &ShapedRun, line: &LineSpan, from: usize, to: usize) -> (f32, f32) {
+    let x_at = |i: usize| if i < run.glyphs.len() { run.glyphs[i].x } else { run.width };
+    let a = if from == line.start as usize { 0. } else { x_at(from) - line.x0 };
+    (a, x_at(to) - line.x0)
+}
+
+/// The index of the link span that holds `x` on `line`, in logical pixels from
+/// the line's left. A link covers the same pieces as its background would, so a
+/// click lands where a background is drawn.
+pub(crate) fn link_at(run: &ShapedRun, line: &LineSpan, spans: &[StyledSpan], x: f32) -> Option<usize> {
+    let mut found = None;
+    for_each_indexed_part(run, line, spans, |k, from, to| {
+        if let Some(k) = k.filter(|&k| spans[k].link) {
+            let (a, b) = part_extent(run, line, from, to);
+            if a <= x && x < b {
+                found = Some(k);
+            }
+        }
+    });
+    found
 }
 
 /// The runs `spans` shape to, as the pieces of one font each: a text with no
