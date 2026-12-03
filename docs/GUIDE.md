@@ -1006,7 +1006,7 @@ rest of the tree is left alone.
 
 | Change | Layout | Encode | Notes |
 | --- | --- | --- | --- |
-| `set_bg`, `set_opacity`, `set_paint`, a hover or pressed state | no | the node's layer is patched in place | Patched when the node keeps its instances. A new image id re-encodes the layer. A `set_opacity` on a node with little below it encodes that part of the layer again. With much below it (32 or more: a node counts 1, its text its bytes, a canvas 32), only the first change encodes. After it a fade costs one number per frame. A node with a layer of its own (a scroll container, `.layer()`, a node that moves) has its own paint patched, and the layer around it is encoded in part when its opacity reaches exactly 0 or leaves it. |
+| `set_bg`, `set_opacity`, `set_paint`, a hover or pressed state | no | the node's layer is patched in place | Patched when the node keeps its instances. A new image id writes the node again. A `set_opacity` on a node with little below it encodes that part of the layer again. With much below it (32 or more: a node counts 1, its text its bytes, a canvas 32), only the first change encodes. After it a fade costs one number per frame. A node with a layer of its own (a scroll container, `.layer()`, a node that moves) has its own paint patched, and the layer around it is encoded in part when its opacity reaches exactly 0 or leaves it. |
 | An eased or spring transition, or a timed animation | no | patched per frame | A paint change each frame, for the node that moves. When a node moves by a transform, its own box is drawn in the layer above it, so its own instances change, but the instances of its subtree do not. |
 | `set_text` on a single line whose width stays the same | no | patched | A change of width is a layout change. So is a change of where the spaces are in a text that wraps or has a line limit. Use `tabular_numbers()` for digits. |
 | `set_style`, `append`, `insert`, `remove` | the node, its parent, and more ancestors while their sizes change | only the changed nodes and the ones that moved, in the parent's layer | Every other box keeps its layout, and is not asked again. A percent height (`size`, `min_size` or `max_size`) is the exception: that node is asked again when its parent's height changes. Instances that did not change are copied, or left where they are when every changed subtree keeps its number of instances and a quarter or less of the layer changed. When most of the layer changed, it is walked instead, which is no slower than a whole encode. |
@@ -1018,5 +1018,6 @@ rest of the tree is left alone.
 Each node that is a scroll container or marked with `layer()` has its own
 layer, so a change inside it encodes that layer only, for a layer with a fixed
 size. A layer whose size follows its content encodes the parent layer too. An
-`append` or `remove` writes only the rows that changed or moved. Keep a frequently changing node in its own layer, and keep static
-content in another.
+`append` or `remove` writes the rows that changed or moved and copies the rest.
+Keep a frequently changing node in its own layer, and keep static content in
+another.

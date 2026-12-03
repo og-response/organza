@@ -36,6 +36,10 @@ and paint something on every frame where anything changes.
    A layer logs which instance ranges changed at each version, so a renderer
    copies only those into an older buffer: one patch copies one node's
    instances, and a whole encode or a reused layer slot copies everything.
+   A layout or text change is written over the old instances too, when each
+   changed or moved subtree keeps its number of instances and they hold a
+   quarter of the layer or less. Otherwise the layer is walked, and the
+   subtrees no change reached are copied from the last encode.
 4. **Clips per instance.** Every instance carries the rectangle of its
    clipping ancestors and the fragment shader cuts to it. `overflow_hidden`
    costs no layer and no draw call, so a table can clip every cell.

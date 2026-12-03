@@ -70,7 +70,11 @@ acceptance check and a look at the running app. Speed claims are measured.
   per frame, not an encode
 - Partial GPU uploads: a change of paint (a colour, a fade, a text of the same
   size) copies only the instances it changed (`Ui::layer_changes`), in Metal and
-  wgpu. Adding, removing or resizing nodes still copies the whole layer
+  wgpu. Adding or removing nodes, or resizing more than a quarter of a layer,
+  may still copy the whole layer
+- Encode in place: a layout or text change that keeps the number of instances
+  and touches a quarter of a layer or less rewrites only those instances. One
+  cell's style in 10 000 rows went from 1519 µs to 1.4 µs
 - Incremental layout: a change goes up only while the answers of the boxes
   change. A text in one of 10 000 rows lays out at most four boxes, not 10 007,
   and takes 0.1 to 3 us instead of 1.2 ms. See `docs/DESIGN.md`

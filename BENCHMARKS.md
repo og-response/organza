@@ -338,8 +338,7 @@ app bundle. Leave the machine idle and on power while it runs.
 
 When a layer is encoded again because of a layout or text change, each subtree
 that no change reached is copied from the last encode. Only the rest is
-written again. When the changed subtrees keep their number of instances, they
-are written in place, and nothing is copied. `Ui::prepare` on a page of 1200 texts (60 rows of 20, each text
+written again. `Ui::prepare` on a page of 1200 texts (60 rows of 20, each text
 in its own box), headless, release build, median of five runs of 400 frames:
 
 | Scenario | Before (µs per frame) | After (µs per frame) |
@@ -360,6 +359,37 @@ cargo test --release -p weft prepare_bench -- --ignored --nocapture
 ```
 
 It is a `#[test]` in `crates/weft/src/tests.rs`. It opens no window.
+
+When the changed subtrees keep their number of instances and hold a quarter of
+the layer or less, they are written in place, and nothing is copied. Core time
+per frame (layout and encode, no GPU), headless, release build, CPU time of one
+thread, best lower quartile of eight runs, the two builds in turn on a busy
+machine:
+
+| Frame | Before (bb3212e) | After (cb16d1b) |
+| --- | --- | --- |
+| One cell of 10 000 rows, style | 1519 µs | 1.4 µs |
+| First row's height and a cell's style in each of 10 000 rows | 9850 µs | 9672 µs |
+| First row's height and a cell's height in each of 10 000 rows | 11 662 µs | 11 494 µs |
+| First row's height and a cell's style in each of 1000 rows of 400 glyphs | 1841 µs | 1853 µs |
+| Append or remove the last of 10 000 rows | 1 | 0.55 of it |
+| Height of the first, 100, 500, 1000, 2000 of 10 000 rows | 1 | 1.06, 1.05, 0.95, 0.93, 0.96 of it |
+| A whole encode | 1 | 1.00 to 1.01 of it |
+
+Some frames are slower than before:
+
+| Frame | Before | After |
+| --- | --- | --- |
+| A change that draws the same picture, long texts | 10 to 430 µs | 20 to 670 µs |
+| 16 widths at depth 100 | 19.3 µs | 24.9 µs |
+| 16 `flex_grow` at depth 100 | 18.5 µs | 23.0 µs |
+| 8 widths at depth 100 | 14.6 µs | 16.9 µs |
+| 5 of 10 texts of 1800 characters, only the last glyph differs | 37.5 µs | 42.8 µs |
+
+In the first and the last one the new instances are compared with the old ones
+to the end. The GPU then gets only what differs, and nothing when the picture
+is the same. A layer is still copied whole when a child without instances is
+appended, or when a node is removed and an equal one is added in the same frame.
 
 ## Icon rasterizer
 
