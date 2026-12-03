@@ -430,6 +430,28 @@ NaN and infinity do not reach layout or drawing. Instructions retired per call, 
 
 The target for `set_paint` was 35 more instructions, and it costs 41 to 58 more. Building 40 000 nodes, the first frame and a warm frame with one change stay within 1 %. Colors are not checked, and values near the largest `f32` can still give a number that is not finite (10 of the 376 inputs of the survey).
 
+## What many changes in one frame cost
+
+Many nodes that change at once are laid out from the top, once. Thousands of
+instructions for `Ui::layout`, headless, lower quartile of 7 to 15 rounds,
+measured before the branch was moved onto today's main: "before" is main at
+`86ad252`, "older" is `e05f43c`, from before the layout cache was changed:
+
+| Frame | Older | Before | After | After ÷ older |
+| --- | --- | --- | --- | --- |
+| 200 nested scroll containers, all widths | 900 | 6652 | 1036 | 1.15 |
+| 200 nested scroll containers, all heights | 894 | 1108 | 776 | 0.87 |
+| 10 000 of 10 000 cells (2-node rows) | 117 011 | 154 065 | 114 241 | 0.98 |
+| 2000 of 10 000 cells (2-node rows) | 37 455 | 30 582 | 22 613 | 0.60 |
+| 1000 row heights of 10 000 (2-node rows) | 67 824 | 37 803 | 27 033 | 0.40 |
+| 1000 texts grow in auto-height rows | 39 482 | 44 033 | 43 673 | 1.11 |
+| 400 nested scroll containers, every third width | 1528 | 4691 | 1999 | 1.31 |
+
+The limit for this change was 1.10 of the older build. **It is not met** in some
+frames: 1.13 to 1.31 with many nested scroll containers whose widths change, and
+1.10 to 1.13 when texts in auto-height rows grow or thousands of rows are
+replaced. Every one of those frames is cheaper than in the build before.
+
 ## What hit testing costs
 
 `Ui::hit_test` finds the node under the pointer, and hover, press, click, wheel,
