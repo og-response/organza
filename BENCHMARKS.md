@@ -626,6 +626,52 @@ The table holds 512 places and costs about 20 KB a `Ui`. It is only read for tex
 Read for all text, it cost a page of 4000 Chinese characters 30 to 38 % more cycles.
 The pages of the table above encode a whole layer at once. A frame that changes a few nodes gains far less.
 
+## Room for a text that changes its glyph count
+
+3 December 2026, the owner's Mac, no window, scale 2, instructions retired of one `prepare` (not time),
+one layer of rows of four texts 100 px wide, each of 4 to 11 glyphs, as this version against the one before
+(48e068b). The change flips one text or many by one glyph in each frame, after six frames of warm-up. Every
+frame was also compared with a page built from scratch, and the instances that draw were the same.
+
+A text that changes its glyph count gets spare instances up to a multiple of 8, and the next change that fits
+is written in place.
+
+| Frame | Before | After |
+| --- | --- | --- |
+| 8000 rows, one text in the middle gets one glyph more or less | 4 944 000 | 17 000 (291 times fewer) |
+| 100 rows, the same | 81 400 | 17 000 |
+| 1000 rows, the same | 636 800 | 17 100 |
+| 8000 rows, one text at the start | 5 844 000 | 17 000 |
+| 8000 rows, 8 texts | 5 842 000 | 128 800 |
+| 8000 rows, 100 texts | 7 399 000 | 1 608 000 |
+| 8000 rows, 1000 texts | 21 769 000 | 16 226 000 |
+
+The same page costs about the same where nothing changes its count:
+
+| Frame | Before | After |
+| --- | --- | --- |
+| First `prepare`, 2000 rows, median of 9 | 59 136 000 | 59 168 000 (+0.05 %) |
+| First `prepare`, 8000 rows, median of 7 | 235 398 000 | 236 131 000 (+0.3 %) |
+| 200 text colours patched in a frame, 2000 rows, median of 5 | 474 908 | 478 133 (+0.7 %) |
+
+The 200-colour frame costs about 16 instructions more a patch. Runs of the same binary differ by 0.3 % in the
+first `prepare`, and a frame of one patch is too small to measure this: it varies by 50 instructions.
+
+Where it loses:
+
+| Case | Before | After |
+| --- | --- | --- |
+| One text changes by 40 glyphs each frame, so it leaves its room each time | 13 631 000 | 13 620 000, and 4 instances more in the layer |
+| Every text of 8000 rows changes its count in the same frame (a layer written whole) | 222 403 000 | 226 423 000 (+1.8 %) |
+| The same, instances in the layer | 248 000 | 392 000 (+58 %) |
+| The same, bytes a renderer copies | 17 920 000 | 25 088 000 (+40 %) |
+| 8000 texts in the same frame, bytes a renderer copies | 16 384 000 | 18 176 000 (+11 %) |
+| 1000 texts in the same frame, instances in the layer | 248 000 | 250 500 (+1 %) |
+
+The frame that gives a text its room costs what a whole encode of the layer cost before. A text that later
+needs less than a quarter of its room gives it back in a frame that encodes the layer. A text on a fade group,
+or one that is hidden and shown, still encodes the layer.
+
 ## What rich text costs a plain text
 
 Rich text (`3333731`) against the commit before it (`30c65a9`), plain texts only,

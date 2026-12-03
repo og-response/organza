@@ -40,6 +40,12 @@ and paint something on every frame where anything changes.
    changed or moved subtree keeps its number of instances and they hold a
    quarter of the layer or less. Otherwise the layer is walked, and the
    subtrees no change reached are copied from the last encode.
+   A text whose glyph count changed once keeps spare room: its instances are
+   rounded up to a multiple of 8 with instances of no size, which draw nothing.
+   Its next change of count that fits in the room is written in place, so a
+   price that gains a digit costs the text and not the layer. The room is given
+   back when the text needs less than a quarter of it. A text that never changes
+   its count has none, and a text input has none.
 4. **Clips per instance.** Every instance carries the rectangle of its
    clipping ancestors and the fragment shader cuts to it. `overflow_hidden`
    costs no layer and no draw call, so a table can clip every cell.
