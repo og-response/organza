@@ -8,12 +8,14 @@ struct Uniforms {
     c: vec4<f32>,
 };
 
-@group(0) @binding(0) var<uniform> u: Uniforms;
-
-@group(1) @binding(0) var samp: sampler;
-@group(1) @binding(1) var atlas: texture_2d<f32>;
-@group(1) @binding(2) var picture: texture_2d<f32>;
-@group(1) @binding(3) var emoji: texture_2d<f32>;
+// One texture to a group, so that a group takes one DX12 descriptor. The groups
+// that change least come first: wgpu binds again every group from the first one
+// that is set, and the uniforms are set for each item, the picture for some.
+@group(0) @binding(0) var atlas: texture_2d<f32>;
+@group(1) @binding(0) var emoji: texture_2d<f32>;
+@group(2) @binding(0) var picture: texture_2d<f32>;
+@group(3) @binding(0) var<uniform> u: Uniforms;
+@group(3) @binding(1) var samp: sampler;
 
 struct VIn {
     @builtin(vertex_index) vid: u32,
