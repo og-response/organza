@@ -191,6 +191,15 @@ the mount and then reuses it, because the freed `El` tree leaves it resident; no
 the memory is first touched by the update. The whole run takes fewer faults (2208
 page reclaims against 2536 for the same run).
 
+**What a whole app sees.** The real weft-perf pages, drawn with `--shoot` (525 pictures,
+all identical to main's, byte for byte): the process peaks at about 239 MB on main and is 0.4 to
+0.8 MB lower now (0.3 %), less than some runs differ. Graphics memory of the system hides the rest.
+So the saving shows on a page of tens of thousands of nodes, and not on an ordinary one.
+
+The workspace saving in the heap is mostly arena room that was reserved and never written to. The
+tighter growth has a price: a loop that inserts children one by one moves the arena twice as
+often (66 reallocations against 33 for 8 000 inserts).
+
 ### Heap only, against GPUI
 
 A footprint with a window is the window's floor in all three frameworks (see
