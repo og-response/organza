@@ -2332,6 +2332,7 @@ version = "0.1.0"
 dependencies = [
  "arboard",
  "cosmic-text",
+ "harfrust",
  "pollster",
  "rustc-hash 2.1.3",
  "unicode-script",

@@ -14,6 +14,7 @@ use weft::text::{AtlasGlyph, FontId, FontMetrics, FontSpec, GlyphKey, SUBPIXEL_V
 
 use crate::atlas::SharedAtlas;
 use crate::renderer::Renderer;
+use crate::words::{self, Direct};
 
 /// The family names that stand for the platform's UI font, in order.
 #[cfg(target_os = "windows")]
@@ -90,6 +91,7 @@ pub struct Text {
     cache: SwashCache,
     faces: Vec<Face>,
     scratch: Scratch,
+    direct: Direct,
     by_spec: FxHashMap<FontSpec, FontId>,
     by_face: FxHashMap<(fontdb::ID, u16), FontId>,
     glyphs: FxHashMap<GlyphKey, Option<AtlasGlyph>>,
@@ -124,6 +126,7 @@ impl Text {
             cache: SwashCache::new(),
             faces: Vec::new(),
             scratch: Scratch::default(),
+            direct: Direct::default(),
             by_spec: FxHashMap::default(),
             by_face: FxHashMap::default(),
             glyphs: FxHashMap::default(),
@@ -159,6 +162,21 @@ impl Text {
         let m = loaded.metrics();
         let scale = size / m.units_per_em as f32;
         FontMetrics { ascent: (m.ascent * scale).abs(), descent: (m.descent * scale).abs() }
+    }
+
+    /// `text` shaped by harfrust alone. It must qualify, see `words`. `None`
+    /// when a check fails, and the text is left to cosmic-text.
+    #[inline(never)]
+    fn shape_directly(&mut self, font: FontId, size: f32, text: &str, metrics: FontMetrics, primary: (Option<fontdb::ID>, Weight)) -> Option<ShapedRun> {
+        let list = self.faces[font.0 as usize].attrs.as_ref().expect("checked by the caller");
+        let done = self.direct.shape(&mut self.system, font, list, size, text)?;
+        let face = if Some(done.face) == primary.0 { font } else { self.face_font(done.face, primary.1) };
+        let mut glyphs: Vec<ShapedGlyph> =
+            self.direct.glyphs.iter().map(|g| ShapedGlyph { id: g.id, x: g.x, y: g.y, cluster: g.cluster, font: face }).collect();
+        if !glyphs.is_sorted_by(|a, b| a.x.total_cmp(&b.x).is_le()) {
+            glyphs.sort_by(|a, b| a.x.total_cmp(&b.x));
+        }
+        Some(ShapedRun { glyphs, width: done.width, metrics })
     }
 
     /// The picture of the glyph, at the device size `size` and the
@@ -331,6 +349,11 @@ impl TextBackend for Text {
             return ShapedRun { glyphs: Vec::new(), width: 0., metrics };
         }
         let primary = (self.faces[font.0 as usize].id, self.faces[font.0 as usize].weight);
+        if words::qualifies(text)
+            && let Some(run) = self.shape_directly(font, size, text, metrics, primary)
+        {
+            return run;
+        }
         let mut scratch = std::mem::take(&mut self.scratch);
         let mut glyphs = Vec::new();
         let mut width = 0.;
@@ -571,6 +594,134 @@ mod tests {
             let font = kept.font(&FontSpec::default());
             assert_eq!(kept.shape(font, bad, "12"), shape_fresh(&mut fresh, font, bad, "12"));
         }
+    }
+
+    /// Texts that qualify for the direct path, and some that come close.
+    const SIMPLE: &[&str] = &[
+        "0",
+        "7",
+        "1234.56",
+        "1,234,567.89",
+        "1.1.1.1",
+        "12 345 678",
+        "3D",
+        "a1.5b",
+        "Hello",
+        "Hello world",
+        "AVATAR To Wa Ty",
+        "fi ffi fl ffl fj",
+        "office affiliate waffle",
+        "The quick brown fox jumps",
+        "a long line of words with 12 nums",
+        "\u{3b1}\u{3b2}\u{3b3} \u{3b4} 12.5",
+        "\u{43f}\u{440}\u{438}\u{432}\u{435}\u{442} \u{43c}\u{438}\u{440} 1234",
+        "\u{42f}\u{43a}\u{43e}\u{440}",
+        "\u{c9}t\u{e9} \u{fc}ber \u{e0}\u{e9}\u{ee}\u{f5}\u{fc} \u{ff}",
+        "caf\u{e9} \u{3a9}mega \u{416}",
+        "\u{3b1}b \u{43f}r a\u{43f}",
+        "ab12 12ab",
+    ];
+
+    /// The families of the database, a bounded number of them spread evenly.
+    fn some_families(text: &Text, most: usize) -> Vec<String> {
+        let mut names = family_names(&text.system);
+        names.sort();
+        names.dedup();
+        let step = names.len().div_ceil(most).max(1);
+        names.into_iter().step_by(step).collect()
+    }
+
+    fn same(kept: &mut Text, fresh: &mut Text, spec: &FontSpec, size: f32, source: &str) {
+        let (a, b) = (kept.font(spec), fresh.font(spec));
+        assert_eq!(bits(&kept.shape(a, size, source)), bits(&shape_fresh(fresh, b, size, source)), "{spec:?} at {size}: {source:?}");
+    }
+
+    #[test]
+    fn direct_shaping_gives_the_bits_of_the_old_way_in_every_family_it_can_find() {
+        let renderer = Renderer::new().unwrap();
+        let mut kept = Text::new(&renderer);
+        let mut fresh = Text::new(&renderer);
+        let mut direct = 0;
+        let mut specs = specs();
+        for name in some_families(&kept, 24) {
+            for (weight, italic, tabular) in [(400, false, false), (700, false, false), (400, true, false), (400, false, true), (300, true, true)] {
+                specs.push(FontSpec { family: Some(name.as_str().into()), weight, italic, tabular });
+            }
+        }
+        for spec in &specs {
+            for size in [13., 17.5, 64.] {
+                for source in SIMPLE.iter().chain(INPUTS) {
+                    same(&mut kept, &mut fresh, spec, size, source);
+                }
+            }
+            let font = kept.font(spec);
+            let list = kept.faces[font.0 as usize].attrs.clone().unwrap();
+            direct += usize::from(kept.direct.shape(&mut kept.system, font, &list, 13., "1234.56").is_some());
+        }
+        assert!(direct > 0 || kept.no_fonts(), "no font took the direct path");
+    }
+
+    #[test]
+    fn direct_shaping_gives_the_bits_of_the_old_way_for_every_letter_that_qualifies() {
+        let renderer = Renderer::new().unwrap();
+        let mut kept = Text::new(&renderer);
+        let mut fresh = Text::new(&renderer);
+        let letters: Vec<char> = (0..0x600).filter_map(char::from_u32).filter(|&c| crate::words::qualifying_letter(c)).collect();
+        for spec in [FontSpec::default(), FontSpec { tabular: true, weight: 600, ..FontSpec::default() }, FontSpec { family: Some("Times New Roman".into()), italic: true, ..FontSpec::default() }] {
+            for &c in &letters {
+                for source in [format!("{c}"), format!("{c}{c} a{c} {c}1.5 {c}")] {
+                    same(&mut kept, &mut fresh, &spec, 15.25, &source);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn direct_shaping_gives_the_bits_of_the_old_way_for_made_up_texts() {
+        let renderer = Renderer::new().unwrap();
+        let mut kept = Text::new(&renderer);
+        let mut fresh = Text::new(&renderer);
+        let alphabet: Vec<char> = "abcfilotAVWTfi 0123456789 .,  \u{e9}\u{3b1}\u{43f}\u{416}\u{3a9}-$%:;'\u{301}\u{5d0}".chars().collect();
+        let mut state = 0x9e37_79b9_7f4a_7c15u64;
+        let mut next = move || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+        let texts: Vec<String> = (0..600).map(|_| (0..1 + next() % 24).map(|_| alphabet[(next() % alphabet.len() as u64) as usize]).collect()).collect();
+        for spec in [FontSpec::default(), FontSpec { tabular: true, ..FontSpec::default() }, FontSpec { weight: 700, italic: true, ..FontSpec::default() }] {
+            for source in &texts {
+                same(&mut kept, &mut fresh, &spec, 14.5, source);
+            }
+        }
+    }
+
+    #[test]
+    fn direct_shaping_keeps_a_bounded_number_of_plans_however_many_sizes_and_texts() {
+        let renderer = Renderer::new().unwrap();
+        let mut text = Text::new(&renderer);
+        let font = text.font(&FontSpec::default());
+        for i in 0..400 {
+            let size = 8. + i as f32 * 0.37;
+            for source in SIMPLE {
+                text.shape(font, size, source);
+            }
+            text.shape(font, size, &format!("{i}.{i} word{i}"));
+        }
+        assert!(text.direct.plans() <= 8, "{}", text.direct.plans());
+    }
+
+    #[test]
+    fn direct_shaping_gives_back_the_room_of_a_long_text_at_the_next_one() {
+        let renderer = Renderer::new().unwrap();
+        let mut text = Text::new(&renderer);
+        let font = text.font(&FontSpec::default());
+        let long = "ab ".repeat(20_000) + "ab";
+        let (a, b) = (text.shape(font, 14., &long), text.shape(font, 14., "12"));
+        assert_eq!(a.glyphs.len(), 60_002);
+        assert_eq!(b.glyphs.len(), 2);
+        assert!(text.direct.glyphs.capacity() < 4096, "{}", text.direct.glyphs.capacity());
     }
 
     #[test]

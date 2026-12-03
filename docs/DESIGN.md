@@ -222,6 +222,31 @@ glyph rasterisation). Tests use a fake backend, so the core runs headless.
 The core forbids `unsafe`; a differential fuzz test checks that patched
 frames match a full rebuild over thousands of random trees and edits.
 
+## Shaping simple text on Windows and Linux
+
+`weft-desktop` shapes with cosmic-text. For a text that is only words, digits
+and single spaces, cosmic-text's work (bidi, line breaks, a shaped line, the
+layout) ends in one result that can be made directly: harfrust shapes each
+word and each space on its own, and the advances are added in the order
+cosmic-text adds them (`words.rs`). The result has the same bits, as the tests
+check against `shape_fresh`, and it is checked again for every run:
+
+- The text qualifies when it is letters of ASCII, Latin-1, Greek and Cyrillic
+  (no combining marks, no word with both Greek and Cyrillic), ASCII digits,
+  single spaces between words, and '.' or ',' between digits. A leading or
+  trailing space, any other character, and anything not left to right take
+  the old path.
+- The face is the first font that cosmic-text's own `FontFallbackIter` gives
+  for the kind of word (Latin, Greek, Cyrillic), asked once for each font of
+  the text. Features, variations, script and language are those of
+  cosmic-text: the shaper of its `Font`, the features of the spec, a script
+  guessed by harfrust, no language.
+- When a word has a glyph 0, or when two words resolve to two faces, the text
+  takes the old path whole. There is no table of characters to keep.
+- What is kept for a font is at most 3 kinds of word, each with at most 8
+  shape plans, and one buffer and one glyph list for the whole text. The glyph
+  list gives back its room above 16 384 glyphs.
+
 ## Layout engine
 
 Weft uses Taffy, the same engine as GPUI, through Taffy's low-level tree

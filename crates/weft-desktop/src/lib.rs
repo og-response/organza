@@ -12,6 +12,7 @@ mod renderer;
 mod shell;
 mod text;
 mod window;
+mod words;
 
 pub use headless::Headless;
 pub use renderer::Renderer;

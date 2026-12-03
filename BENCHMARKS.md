@@ -896,3 +896,43 @@ The accuracy test checks two things against CoreGraphics. Over the pixels
 either one covers, the mean difference is under 4 %. At 96 px, no pixel
 differs by more than 60 of 255 levels. Most icons stay within 15. Only
 arrow-right reaches 55, at its tip, where two outlines overlap.
+
+## Shaping simple text on Windows and Linux (`weft-desktop`)
+
+Measured on 3 December 2026 on the same Mac, with the wgpu text backend
+(`weft-desktop`, which also builds on the Mac), headless, before and after
+shaping simple text with harfrust directly. Base is fae5efe. **Windows and
+Linux were not measured**; their fonts are checked by the equality tests only
+when someone runs them there. Instructions retired of one `TextBackend::shape`
+call (`proc_pid_rusage`, version 4), the lowest of 7 runs of 1500 new texts,
+default UI font at 14 px (Helvetica Neue), fonts and plans warm:
+
+| Text | Base | Now | |
+| --- | --- | --- | --- |
+| `1234.56` (a new number each time) | 23 257 | 6 431 | −72.3 % |
+| a number with groups, `12,345.6` | 21 526 | 5 671 | −73.7 % |
+| an English word | 26 093 | 8 302 | −68.2 % |
+| a Cyrillic word | 25 388 | 6 453 | −74.6 % |
+| a line of words, 32 characters | 63 349 | 27 409 | −56.7 % |
+| a line of four Cyrillic words | 80 295 | 30 305 | −62.3 % |
+| `$1,234.56` (does not qualify) | 22 606 | 22 648 | +0.2 % |
+| `1234.56%` | 22 604 | 22 722 | +0.5 % |
+| words with `,` `:` and `.` | 97 212 | 97 326 | +0.1 % |
+| a word and a trailing space | 30 575 | 30 637 | +0.2 % |
+| two lines | 51 927 | 52 156 | +0.4 % |
+| CJK, emoji, Arabic | | | +0.3 % at most |
+| 32 000 new numbers, one after the other | 768.5 M | 216.0 M | −71.9 % |
+
+The same run with Times New Roman at 17.5 px, Arial at 16 px, and tabular
+figures at 13 px reads −57 % to −76 % for what qualifies and −0.2 % to +0.6 %
+for what does not. The loss is the scan that refuses a text: it stops at the
+first character that does not fit, so the dearest refusals are a long word or
+number before the bad character (`1234.56%`, two lines).
+
+First `Ui::prepare` of a page of 8000 rows of four numbers (32 000 texts, no
+window, no draw), the same run three times in turn: 1.327 G, 1.322 G, 1.322 G
+instructions on base and 0.776 G, 0.774 G, 0.776 G now (−41.5 %).
+
+What it does not say: a text with a trailing or leading space, or with any
+other punctuation, is shaped as before, so a page of such text gains nothing.
+
