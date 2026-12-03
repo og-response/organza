@@ -62,6 +62,7 @@ mod app;
 mod canvas;
 mod changes;
 mod color;
+mod drop;
 mod edit;
 mod el;
 mod focus;
@@ -89,6 +90,7 @@ pub use anchor::{Anchor, AnchorAlign};
 pub use app::{App, FrameInfo, WindowOptions, press};
 pub use canvas::{Canvas, Painter};
 pub use color::{Color, hsla, rgb, rgba};
+pub use drop::{DropEvent, Files};
 pub use edit::{Clipboard, EditCommand, MemoryClipboard, Motion};
 pub use el::{El, FONT_BOLD, FONT_MEDIUM, FONT_SEMIBOLD, Handler, Refine, Slot, canvas, div, icon, img, text, text_input};
 pub use focus::{KEY_NAMES, Key, is_key_name};
@@ -109,6 +111,8 @@ pub use taffy;
 
 #[cfg(test)]
 mod access_tests;
+#[cfg(test)]
+mod drop_tests;
 #[cfg(test)]
 mod anchor_tests;
 #[cfg(test)]

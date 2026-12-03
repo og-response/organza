@@ -2,6 +2,7 @@ use std::rc::Rc;
 
 use crate::access::Access;
 use crate::changes::Changes;
+use crate::drop::{Carry, Drops};
 use crate::color::Color;
 use crate::el::{DragHandler, El, Handler, HoverHandler, KeyHandler, MetricsHandler, Refine, WheelHandler, div};
 use crate::geom::{Corners, Point, Rect, Size};
@@ -338,6 +339,8 @@ pub(crate) struct Handlers {
     /// Set by `open_overlay`: called when a press lands outside the overlay, or Escape is pressed.
     pub on_dismiss: Option<Handler>,
     pub cursor: Option<Cursor>,
+    /// The drag and drop of the node, if it has any.
+    pub drops: Option<Box<Drops>>,
 }
 
 /// Whether any state of a node moves it. Such a node roots a layer of its
@@ -552,6 +555,8 @@ pub struct Ui {
     pub(crate) node_drag: u32,
     /// The pointer's last position during a node drag.
     pub(crate) node_drag_at: Point,
+    /// The value a press holds, and the files over the window.
+    pub(crate) carry: Carry,
     pub(crate) clipboard: Box<dyn Clipboard>,
     /// The time, place and count of the last press.
     pub(crate) last_press: Option<(std::time::Instant, Point, u32)>,
@@ -609,6 +614,7 @@ impl Ui {
             drag_input: NONE,
             node_drag: NONE,
             node_drag_at: Point::default(),
+            carry: Carry::default(),
             clipboard: Box::new(MemoryClipboard::default()),
             last_press: None,
             overlay_host: NONE,
@@ -786,7 +792,7 @@ impl Ui {
 
     /// Builds `el` under `parent` (NONE for the root) in `layer`.
     fn mount(&mut self, el: El, parent: u32, layer: u32, inherited: &Rc<TextStyle>) -> u32 {
-        let El { mut style, paint, hover, active, transition, text, text_style, children, layer: layer_kind, on_click, on_scroll, on_metrics, cursor, slots, painter, icon, input, focusable, ignores_pointer, focus, on_key, on_wheel, on_drag, on_hover, access, tab_index } = el;
+        let El { mut style, paint, hover, active, transition, text, text_style, children, layer: layer_kind, on_click, on_scroll, on_metrics, cursor, slots, painter, icon, input, focusable, ignores_pointer, focus, on_key, on_wheel, on_drag, on_hover, access, tab_index, drops } = el;
         let focusable = focusable || input.is_some();
         let (children, input) = match input {
             Some(spec) => {
@@ -807,8 +813,8 @@ impl Ui {
         let state = |refine: Option<Refine>| refine.map(|r| StatePaint::new(r, &paint));
         let (hover, active, focus) = (state(hover), state(active), state(focus));
         let layer_kind = layer_kind.or_else(|| moves(&paint, hover.as_deref(), active.as_deref()).then_some(LayerKind::Cached));
-        let any_handler = on_click.is_some() || on_scroll.is_some() || on_metrics.is_some() || on_key.is_some() || on_wheel.is_some() || on_drag.is_some() || on_hover.is_some() || cursor.is_some();
-        let handlers = any_handler.then(|| Box::new(Handlers { on_click, on_scroll, on_metrics: on_metrics.map(Box::new), on_key, on_wheel, on_drag, on_hover, on_dismiss: None, cursor }));
+        let any_handler = on_click.is_some() || on_scroll.is_some() || on_metrics.is_some() || on_key.is_some() || on_wheel.is_some() || on_drag.is_some() || on_hover.is_some() || cursor.is_some() || drops.is_some();
+        let handlers = any_handler.then(|| Box::new(Handlers { on_click, on_scroll, on_metrics: on_metrics.map(Box::new), on_key, on_wheel, on_drag, on_hover, on_dismiss: None, cursor, drops }));
         let idx = self.alloc_node(Node {
             generation: 0,
             live: true,
@@ -958,6 +964,7 @@ impl Ui {
         self.free_subtree(n);
         self.mark_layout(parent);
         self.mark_encode(layer);
+        self.drop_source_gone();
     }
 
     /// Removes every child of the node, and the overlays that are owned by them.
@@ -977,6 +984,7 @@ impl Ui {
         let layer = node.draw_layer();
         self.mark_layout(n);
         self.mark_encode(layer);
+        self.drop_source_gone();
         self.close_orphans();
     }
 

@@ -4,18 +4,20 @@
 
 use std::cell::{Cell, RefCell};
 use std::ops::Range;
+use std::path::PathBuf;
 use std::time::Instant;
 
 use objc2::rc::Retained;
-use objc2::runtime::{AnyObject, Sel};
-use objc2::{DefinedClass, MainThreadOnly, define_class, msg_send, sel};
+use objc2::runtime::{AnyObject, ProtocolObject, Sel};
+use objc2::{ClassType, DefinedClass, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
-    NSApplicationDelegate, NSCursor, NSEvent, NSEventModifierFlags, NSMenuItem, NSTextInputClient, NSView, NSWindowDelegate,
+    NSApplicationDelegate, NSCursor, NSDragOperation, NSDraggingDestination, NSDraggingInfo, NSEvent, NSEventModifierFlags, NSMenuItem,
+    NSPasteboard, NSPasteboardTypeFileURL, NSTextInputClient, NSView, NSWindowDelegate,
 };
 use objc2_core_foundation::CGSize;
 use objc2_foundation::{
     MainThreadMarker, NSArray, NSAttributedString, NSAttributedStringKey, NSNotFound, NSNotification, NSObjectProtocol, NSPoint,
-    NSRange, NSRangePointer, NSRect, NSRunLoop, NSRunLoopCommonModes, NSSize, NSString, NSTimer,
+    NSRange, NSRangePointer, NSRect, NSRunLoop, NSRunLoopCommonModes, NSSize, NSString, NSTimer, NSURL,
 };
 use objc2_quartz_core::{CADisplayLink, CAFrameRateRange, CAMetalLayer};
 use weft::{Cursor, EditCommand, Event, Key, Menu, Point, Rect, Size, Ui};
@@ -58,6 +60,8 @@ pub(crate) struct ViewIvars {
     closed: Cell<bool>,
     /// What the system is told about the access tree.
     pub(crate) access: RefCell<Bridge>,
+    /// The file paths of the drag over the window, read when it entered.
+    files: RefCell<Vec<PathBuf>>,
 }
 
 thread_local! {
@@ -334,6 +338,36 @@ define_class!(
         }
     }
 
+    /// Finder file drags. The copy badge shows only over a node that takes
+    /// the files; a drop hands their paths to the page in the order given.
+    unsafe impl NSDraggingDestination for WeftView {
+        #[unsafe(method(draggingEntered:))]
+        fn dragging_entered(&self, sender: &ProtocolObject<dyn NSDraggingInfo>) -> NSDragOperation {
+            self.ivars().files.replace(dropped_files(&sender.draggingPasteboard()));
+            self.files_at(sender)
+        }
+
+        #[unsafe(method(draggingUpdated:))]
+        fn dragging_updated(&self, sender: &ProtocolObject<dyn NSDraggingInfo>) -> NSDragOperation {
+            self.files_at(sender)
+        }
+
+        #[unsafe(method(draggingExited:))]
+        fn dragging_exited(&self, _sender: Option<&ProtocolObject<dyn NSDraggingInfo>>) {
+            self.ivars().files.take();
+            self.act(|ui| ui.files_exit());
+        }
+
+        #[unsafe(method(performDragOperation:))]
+        fn perform_drag_operation(&self, sender: &ProtocolObject<dyn NSDraggingInfo>) -> bool {
+            let pos = self.drag_position(sender);
+            let files = self.ivars().files.take();
+            let mut took = false;
+            self.act(|ui| took = ui.files_drop(pos, files));
+            took
+        }
+    }
+
     unsafe impl NSWindowDelegate for WeftView {
         #[unsafe(method(windowWillClose:))]
         fn window_will_close(&self, _notification: &NSNotification) {
@@ -414,6 +448,20 @@ fn event_key(event: &NSEvent) -> Key {
     keys::weft_key(chars.as_deref().unwrap_or(""), event.keyCode(), event.modifierFlags())
 }
 
+/// The paths of the file URLs on a pasteboard, in the order it holds them.
+/// Other URLs, such as web links, are left out.
+fn dropped_files(pasteboard: &NSPasteboard) -> Vec<PathBuf> {
+    let classes = NSArray::from_slice(&[NSURL::class()]);
+    // SAFETY: the class array holds only NSURL, and no options are given.
+    let objects = unsafe { pasteboard.readObjectsForClasses_options(&classes, None) };
+    let Some(objects) = objects else { return Vec::new() };
+    objects
+        .iter()
+        .filter_map(|o| o.downcast_ref::<NSURL>().filter(|url| url.isFileURL()).and_then(NSURL::path))
+        .map(|p| PathBuf::from(p.to_string()))
+        .collect()
+}
+
 /// Shows the system cursor of a weft cursor.
 fn show_cursor(cursor: Cursor) {
     match cursor {
@@ -430,10 +478,29 @@ fn show_cursor(cursor: Cursor) {
 }
 
 impl WeftView {
-    /// A view of `frame` with no state yet.
+    /// A view of `frame` with no state yet. It takes file drags from the Finder.
     pub(crate) fn new(mtm: MainThreadMarker, frame: NSRect) -> Retained<Self> {
         let this = Self::alloc(mtm).set_ivars(ViewIvars::default());
-        unsafe { msg_send![super(this), initWithFrame: frame] }
+        let view: Retained<Self> = unsafe { msg_send![super(this), initWithFrame: frame] };
+        view.registerForDraggedTypes(&NSArray::from_slice(&[unsafe { NSPasteboardTypeFileURL }]));
+        view
+    }
+
+    /// The copy badge for the files over the window at the drag's place:
+    /// copy when a node takes them, none otherwise. The paths were read when
+    /// the drag entered.
+    fn files_at(&self, sender: &ProtocolObject<dyn NSDraggingInfo>) -> NSDragOperation {
+        let pos = self.drag_position(sender);
+        let files = self.ivars().files.borrow().clone();
+        let mut accepted = false;
+        self.act(|ui| accepted = ui.files_over(pos, &files));
+        if accepted { NSDragOperation::Copy } else { NSDragOperation::None }
+    }
+
+    /// Where a drag is, in the view's coordinates.
+    fn drag_position(&self, sender: &ProtocolObject<dyn NSDraggingInfo>) -> Point {
+        let p = self.convertPoint_fromView(sender.draggingLocation(), None);
+        Point { x: p.x as f32, y: p.y as f32 }
     }
 
     /// Gives the view its state, starts its display link paused until a frame
@@ -801,6 +868,16 @@ mod tests {
             ui.wake_at(self.0);
             ui.request_frame();
         }
+    }
+
+    #[test]
+    fn a_new_view_takes_file_url_drags_from_the_finder() {
+        // SAFETY: the test makes a view only to read its registration, with no window and no event loop.
+        let mtm = unsafe { MainThreadMarker::new_unchecked() };
+        let view = WeftView::new(mtm, NSRect::new(NSPoint::new(0., 0.), NSSize::new(800., 600.)));
+        let types = view.registeredDraggedTypes();
+        let file_url = unsafe { NSPasteboardTypeFileURL };
+        assert!(types.iter().any(|t| t.isEqualToString(file_url)), "the view registers the file URL type");
     }
 
     #[test]

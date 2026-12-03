@@ -453,6 +453,42 @@ fn drag_pad(readout: Slot) -> weft::El {
 }
 ```
 
+A value can be carried from one node to another. `drag_value` gives the node
+a value. A press on it, or on a node under it that has no value of its own,
+carries the value once the pointer moves more than 4 logical pixels. `on_drop`
+on another node, for the value's type, takes it on release, and `on_drop_over`
+says when the value comes over the node and when it leaves. Escape ends the
+drag without a drop, and so does the pointer leaving the window.
+
+```rust
+use weft::{DropEvent, Slot, div, rgb};
+
+#[derive(Clone)]
+struct Card(u32);
+
+fn card(id: u32) -> weft::El {
+    div().size(80.).bg(rgb(0xe2e8f0)).drag_value(Card(id))
+}
+
+fn column(lane: Slot) -> weft::El {
+    div()
+        .size(160.)
+        .bg(rgb(0xf8fafc))
+        .on_drop(|_, _, card: &Card, _: DropEvent| println!("moved card {}", card.0))
+        .on_drop_over(move |ui, id, entered| {
+            ui.set_bg(id, if entered { rgb(0xdbeafe) } else { rgb(0xf8fafc) });
+        })
+        .slot(&lane)
+}
+```
+
+Files from the system take the same route: `on_drop::<Files>` takes the
+paths that are dropped on the node, in the order the system gives them, and
+`on_drop_over` reports them held over it. macOS gives the place of the drag.
+On Windows and X11 winit gives none, so the last place of the pointer before
+the drag is used. On Wayland winit 0.30 sends no file events. Drag preview
+pictures are not drawn yet.
+
 ## Overlays and dialogs
 
 An overlay is a node drawn above the page and hit before it. It hangs from the

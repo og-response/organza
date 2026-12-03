@@ -89,8 +89,13 @@ impl Ui {
     /// returns true. When none does, Tab and Shift-Tab move the focus (Tab
     /// stays in a multi-line input), Enter and Space click the focused node,
     /// and Escape calls the dismiss handler of the topmost overlay that has
-    /// one, not reaching under a modal, or else blurs. Returns whether anything reacted.
+    /// one, not reaching under a modal, or else blurs. Escape while a value is
+    /// dragged cancels the drag first, and nothing else sees that Escape. Returns
+    /// whether anything reacted.
     pub fn key(&mut self, key: &Key) -> bool {
+        if key.name == "escape" && self.cancel_drag() {
+            return true;
+        }
         // The walk holds ids, not slots: a handler may remove nodes, and a
         // freed slot can be reused by a new node that must not get the key.
         let mut at = self.focused();

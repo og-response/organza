@@ -174,15 +174,17 @@ impl Ui {
                 self.pointer = Some(pos);
                 let dragged = self.drag_to(pos);
                 let moved = self.move_node_drag(pos);
-                self.update_hover() || dragged || moved
+                let carried = self.move_value(pos);
+                self.update_hover() || dragged || moved || carried
             }
             Event::MouseExit => {
                 self.pointer = None;
                 let ended = self.end_node_drag(self.node_drag_at);
+                let cancelled = self.leave_value();
                 self.release_drag();
                 let released = self.set_active_node(NONE);
                 let hovered = self.update_hover();
-                ended || released || hovered
+                ended || cancelled || released || hovered
             }
             Event::MouseDown { pos } => {
                 self.pointer = Some(pos);
@@ -197,21 +199,23 @@ impl Ui {
                 self.pressed = self.clickable(hit);
                 let pressing = self.set_active_node(self.nearest(hit, |n| n.active.is_some()));
                 let dragging = self.start_node_drag(hit, pos);
-                self.pressed != NONE || pressing || focused || typed || dragging || moved
+                let carrying = self.press_value(hit, pos);
+                self.pressed != NONE || pressing || focused || typed || dragging || carrying || moved
             }
             Event::MouseUp { pos } => {
                 self.pointer = Some(pos);
                 let ended = self.end_node_drag(pos);
                 let hovered = self.update_hover();
+                let carried = self.release_value(pos);
                 self.release_drag();
                 let released = self.set_active_node(NONE);
                 let target = self.hit_test(pos).map_or(NONE, |id| self.clickable(id.idx));
                 let pressed = std::mem::replace(&mut self.pressed, NONE);
-                if target != NONE && target == pressed {
+                if !carried && target != NONE && target == pressed {
                     self.click(target);
                     return true;
                 }
-                released || ended || hovered
+                released || ended || hovered || carried
             }
             Event::Scroll { pos, delta } => {
                 if !(delta.x.is_finite() && delta.y.is_finite()) {
@@ -219,10 +223,12 @@ impl Ui {
                 }
                 self.pointer = Some(pos);
                 self.update_hover();
+                self.refresh_target();
                 let Some(hit) = self.hit_test(pos) else { return false };
                 let took = self.wheel_walk(hit, delta);
                 if took {
                     self.update_hover();
+                    self.refresh_target();
                 }
                 took
             }
@@ -297,7 +303,11 @@ impl Ui {
     }
 
     /// The pointer shape under the pointer: the nearest node that sets one.
+    /// While a value is dragged it is [`Cursor::Grabbing`] over the whole window.
     pub fn cursor(&self) -> Cursor {
+        if self.value_dragged() {
+            return Cursor::Grabbing;
+        }
         let Some(hit) = self.pointer.and_then(|p| self.hit_test(p)) else { return Cursor::Default };
         let n = self.nearest(hit.idx, |node| node.cursor().is_some());
         self.nodes.get(n as usize).and_then(Node::cursor).unwrap_or_default()
@@ -583,6 +593,7 @@ impl Ui {
             }
             if hover_stale {
                 self.update_hover();
+                self.refresh_target();
             }
             self.fire_metrics();
             self.layout();

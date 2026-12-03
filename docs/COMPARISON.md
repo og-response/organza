@@ -114,8 +114,8 @@ GPUI has more features than Weft. Weft is a smaller framework for one platform.
 
 | Feature | Weft | GPUI | Where |
 | --- | --- | --- | --- |
-| Drag inside the app | partly: pointer drag events with start, move, end | yes: payload, drag view, drop target | W: `weft/src/el.rs:921`, `weft/src/input.rs:63`. G: `gpui/src/elements/div.rs:592`, `:639`, `:1238`, `gpui/examples/drag_drop.rs` |
-| Files dragged in from outside | not found in the sources | yes | G: `gpui/src/interactive.rs:715`, `:758`, `gpui/src/elements/div.rs:331` |
+| Drag inside the app | yes: a value with `drag_value`, `on_drop` by type, `on_drop_over`, Escape cancels; no drag view | yes: payload, drag view, drop target | W: `weft/src/drop.rs`, `weft/src/el.rs` (`drag_value`, `on_drop`). G: `gpui/src/elements/div.rs:592`, `:639`, `:1238`, `gpui/examples/drag_drop.rs` |
+| Files dragged in from outside | yes: `on_drop::<Files>` and `on_drop_over`; no drag view; no file events on Wayland, and no place on Windows and X11 (the last pointer place is used). The window code of each system compiles; not yet tried with a real drag from a file manager | yes | W: `weft/src/drop.rs`, `weft-macos/src/view.rs` (`performDragOperation:`), `weft-desktop/src/shell.rs` (`file_dropped`). G: `gpui/src/interactive.rs:715`, `:758`, `gpui/src/elements/div.rs:331` |
 
 ## Clipboard and cursors
 
@@ -203,7 +203,7 @@ Each point is in the tables above.
 - Grid layout.
 - Rich text, and an ellipsis at the start or in the middle.
 - Key bindings, named actions and a keymap.
-- Drag and drop with a payload, and files dragged in from outside.
+- Drag preview pictures: the picture that follows the pointer during a drag.
 - Clipboard items other than text.
 - A dock menu, system notifications and file dialogs.
 - Timed and spring animations.

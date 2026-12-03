@@ -42,6 +42,10 @@ acceptance check and a look at the running app. Speed claims are measured.
   `overflow_scroll`): the wheel's x and y go to different containers, reveal
   and Tab scroll both axes, and the differential fuzz covers them
 - Keyboard focus with focus rings, key and wheel handlers, drag
+- Drag and drop: a value carried between nodes (`drag_value`, `on_drop`,
+  `on_drop_over`), and files dragged in from the system on macOS, Windows and
+  X11 (tested headless, not yet with a real drag; no file events on Wayland).
+  No drag preview picture yet
 - Overlays anchored to a node: they follow it and stay in the window
 - Ready-made widgets: button, primary button, text field, checkbox, switch,
   slider, select, dialog, tooltip, scroll area (its thumb is the scrollbar)

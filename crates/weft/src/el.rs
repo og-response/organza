@@ -1,3 +1,4 @@
+use std::any::{Any, TypeId};
 use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
@@ -7,6 +8,7 @@ use taffy::style::{AlignContent, AlignItems, Display, FlexDirection, FlexWrap, O
 
 use crate::access::Access;
 use crate::color::Color;
+use crate::drop::{DropEntry, DropEvent, Drops};
 use crate::geom::{Corners, Point};
 use crate::image::{Fit, ImageFill, ImageId};
 use crate::focus::Key;
@@ -240,6 +242,7 @@ pub struct El {
     pub(crate) on_wheel: Option<WheelHandler>,
     pub(crate) on_drag: Option<DragHandler>,
     pub(crate) on_hover: Option<HoverHandler>,
+    pub(crate) drops: Option<Box<Drops>>,
     pub(crate) cursor: Option<Cursor>,
     pub(crate) focusable: bool,
     pub(crate) tab_index: i16,
@@ -271,6 +274,7 @@ pub fn div() -> El {
         on_wheel: None,
         on_drag: None,
         on_hover: None,
+        drops: None,
         cursor: None,
         focusable: false,
         tab_index: 0,
@@ -1009,6 +1013,41 @@ impl El {
     /// A second call adds another handler: all of them run, in the order added.
     pub fn on_hover(mut self, f: impl FnMut(&mut Ui, NodeId, bool) + 'static) -> Self {
         self.on_hover = Some(then_hover(self.on_hover.take(), f));
+        self
+    }
+
+    /// Lets a press on the node, or on a node under it that has no value of
+    /// its own, carry `value` once the pointer moves more than 4 logical
+    /// pixels. The release drops it on the nearest node that has an
+    /// [`El::on_drop`] for the value's type. A second call replaces the value.
+    pub fn drag_value<T: 'static>(mut self, value: T) -> Self {
+        let value: Rc<dyn Any> = Rc::new(value);
+        self.drops.get_or_insert_default().value = Some(value);
+        self
+    }
+
+    /// Calls `f` with a value of type `T` that is let go over the node, and
+    /// with the point of the drop. A second call adds another handler, and
+    /// several types can each have some: they run in the order added, for the
+    /// type that was dropped. See [`crate::Ui::dragged`].
+    pub fn on_drop<T: 'static>(mut self, mut f: impl FnMut(&mut Ui, NodeId, &T, DropEvent) + 'static) -> Self {
+        let call: crate::drop::DropHandler = Box::new(move |ui: &mut Ui, id: NodeId, value: &dyn Any, event: DropEvent| {
+            if let Some(value) = value.downcast_ref::<T>() {
+                f(ui, id, value, event);
+            }
+        });
+        let entry = DropEntry { ty: TypeId::of::<T>(), call: Some(call) };
+        self.drops.get_or_insert_default().entries.push(entry);
+        self
+    }
+
+    /// Calls `f` with true when a value or files that the node takes come
+    /// over it, and with false when they leave, are dropped or the drag ends.
+    /// Only the changes are reported. A second call adds another handler: all
+    /// of them run, in the order added.
+    pub fn on_drop_over(mut self, f: impl FnMut(&mut Ui, NodeId, bool) + 'static) -> Self {
+        let drops = self.drops.get_or_insert_default();
+        drops.over = Some(then_hover(drops.over.take(), f));
         self
     }
 

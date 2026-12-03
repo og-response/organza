@@ -269,6 +269,9 @@ impl<F: FnOnce(&mut Ui) -> Box<dyn App>> ApplicationHandler for WindowApp<F> {
             WindowEvent::Ime(Ime::Commit(text)) => live.shell.commit(&text),
             WindowEvent::Ime(Ime::Disabled) => live.shell.preedit("", None),
             WindowEvent::Focused(focused) => live.shell.focus_changed(focused),
+            WindowEvent::HoveredFile(path) => live.shell.file_hovered(path),
+            WindowEvent::DroppedFile(path) => live.shell.file_dropped(path),
+            WindowEvent::HoveredFileCancelled => live.shell.file_hover_cancelled(),
             WindowEvent::ThemeChanged(theme) => DARK.store(theme == Theme::Dark, Ordering::Relaxed),
             WindowEvent::RedrawRequested => live.shell.request_frame(),
             _ => {}
