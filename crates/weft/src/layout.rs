@@ -212,8 +212,8 @@ pub(crate) fn patches_in_place(t: &TextNode, new_run: &ShapedRun, new_text: &str
     let one_whole_line = t.lines.len() == 1 && t.lines[0] == LineSpan::whole(old_run) && t.cut.is_none() && !t.lines_width.is_nan();
     let same_width = new_run.width == old_run.width;
     let fits = !t.style.wrap || new_run.width <= t.lines_width + 0.01;
-    // Without wrapping, or with a limit of one line, the min-content width is the width of the run alone.
-    let same_min_content = !t.style.wrap || t.style.max_lines == 1 || min_content_width(old_run, &t.text) == min_content_width(new_run, new_text);
+    // Without wrapping, the min-content width is the width of the run alone.
+    let same_min_content = !t.style.wrap || min_content_width(old_run, &t.text) == min_content_width(new_run, new_text);
     one_whole_line && same_width && !new_text.contains('\n') && fits && same_min_content
 }
 

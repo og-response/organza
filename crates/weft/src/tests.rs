@@ -2558,6 +2558,17 @@ fn text_that_keeps_changing_never_leaves_a_visible_glyph_blank() {
     assert!(generation.get() >= 100, "the atlas started over {} times", generation.get());
 }
 
+#[test]
+fn a_one_line_text_that_turns_to_spaces_lays_out_again_in_a_wrapping_row() {
+    let label = Slot::default();
+    let grower = |h: f32| div().flex_1().h(h).bg(rgb(0x00ff00));
+    let row = div().w(200.).flex_row().flex_wrap().gap(3.).child(div().w(197.).bg(rgb(0xff0000))).child(grower(30.).flex_col().child(text("be").line_clamp(1).slot(&label))).child(grower(10.));
+    let mut ui = ui(div().size_full().child(row));
+    ui.prepare();
+    ui.set_text(label.get().unwrap(), "  ");
+    assert_frames_match_a_full_rebuild(&mut ui);
+}
+
 /// Asserts that the frame the Ui has now, and its plan, equal a full rebuild.
 fn assert_frames_match_a_full_rebuild(ui: &mut Ui) {
     ui.prepare();
