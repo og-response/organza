@@ -1125,6 +1125,46 @@ fn typed_text_reaches_the_field_and_enter_submits_it() {
 The picture writes the state of the first frame, and the test runs real
 `EditCommand`s on the focused input, the same calls the keyboard makes.
 
+## An allocator on Windows
+
+Weft sets no global allocator, and a library must not: the choice belongs to the
+app. On Windows the system allocator (the process heap) is slow for the many small
+blocks a frame makes. An app can set another one in its own `main.rs`. For example,
+with `mimalloc` (a dependency of the app, not of Weft):
+
+```toml
+[dependencies]
+mimalloc = "0.1"
+```
+
+```rust
+#[global_allocator]
+static ALLOC: mimalloc::MiMalloc = mimalloc::MiMalloc;
+```
+
+It needs a C compiler at build time (the MSVC build tools on Windows).
+
+Measured on 3 December 2026 on a Windows PC (integrated GPU,
+DirectX 12), with the no-window harness of [BENCHMARKS.md](../BENCHMARKS.md#on-windows-without-a-window):
+the cycles of the main thread per frame, median over 240 frames, the build with
+`mimalloc` against the same build without it, in the same round, eight rounds:
+
+| Scenario | with ÷ without (median, lowest–highest of the rounds) |
+| --- | --- |
+| ScrollTable | 0.75 (0.69–0.78) |
+| RefreshTable | 0.73 (0.69–0.76) |
+| ScrollList | 0.89 (0.83–0.93) |
+| WorkspaceQuotes | 0.78 (0.76–0.80) |
+| WorkspaceScroll | 0.80 (0.76–0.85) |
+| WorkspaceHover | 0.78 (0.75–0.83) |
+
+That is 11 to 27 % fewer cycles in the scenes that draw text and lists. Scenes with
+almost no work (Spinner, ScrollSidebar, ScrollPage) did not change within the noise.
+The working set was 0.8 MB larger after `Renderer::new` and 2.7 MB larger after the first
+frame. This was measured with Weft's own harness; your app's gain depends on how
+much it allocates per frame. Measure it in your app before you keep it. On macOS and
+Linux this was not measured.
+
 ## What costs what
 
 Weft keeps three kinds of work apart. A change costs one of these, and the
