@@ -5,9 +5,9 @@
 /// A column or a row of a grid.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Track {
-    /// A track of this many pixels. Below 0 counts as 0.
+    /// A track of this many pixels. Below 0, NaN or infinite counts as 0.
     Px(f32),
-    /// A share of the space left after the other tracks. Content never makes it wider.
+    /// A share of the space left after the other tracks. Content never makes it wider. Below 0, NaN or infinite counts as 0.
     Fr(f32),
     /// As big as its content wants. It shrinks towards its least size when the space is short.
     Auto,
@@ -16,11 +16,11 @@ pub enum Track {
 /// The most rows a child can take. A larger span counts as this many.
 pub(crate) const MAX_ROW_SPAN: usize = 1000;
 
-/// The tracks as a grid keeps them. A size of NaN or below 0 counts as 0, so that the same tracks are equal.
+/// The tracks as a grid keeps them. A size of NaN, infinite or below 0 counts as 0, so that the same tracks are equal.
 pub(crate) fn clean_tracks(tracks: impl IntoIterator<Item = Track>) -> Vec<Track> {
     let clean = |track| match track {
-        Track::Px(px) => Track::Px(px.max(0.)),
-        Track::Fr(share) => Track::Fr(share.max(0.)),
+        Track::Px(px) => Track::Px(if px.is_finite() { px.max(0.) } else { 0. }),
+        Track::Fr(share) => Track::Fr(if share.is_finite() { share.max(0.) } else { 0. }),
         Track::Auto => Track::Auto,
     };
     tracks.into_iter().map(clean).collect()

@@ -563,19 +563,19 @@ impl El {
         self.style.align_items = AlignItems::BASELINE;
         self
     }
-    /// Centres the children on the main axis. Makes the node a flex container unless it is a grid, where it does nothing.
+    /// Centres the children on the main axis. Makes the node a flex container unless it is a grid, where it centres the columns.
     pub fn justify_center(mut self) -> Self {
         self.tune_flex();
         self.style.justify_content = AlignContent::CENTER;
         self
     }
-    /// Packs the children at the end of the main axis. Makes the node a flex container unless it is a grid, where it does nothing.
+    /// Packs the children at the end of the main axis. Makes the node a flex container unless it is a grid, where it packs the columns at the end.
     pub fn justify_end(mut self) -> Self {
         self.tune_flex();
         self.style.justify_content = AlignContent::FLEX_END;
         self
     }
-    /// Spreads the children apart, with the free space between them. Makes the node a flex container unless it is a grid, where it does nothing.
+    /// Spreads the children apart, with the free space between them. Makes the node a flex container unless it is a grid, where it spreads the columns apart.
     pub fn justify_between(mut self) -> Self {
         self.tune_flex();
         self.style.justify_content = AlignContent::SPACE_BETWEEN;

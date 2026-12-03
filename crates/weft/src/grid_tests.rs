@@ -195,6 +195,12 @@ fn auto_margins() -> taffy::Rect<taffy::LengthPercentageAuto> {
     }
 }
 
+/// Packs the tracks at the start of the grid on both axes, so that auto tracks keep the size of their content.
+fn packed_at_start(s: &mut taffy::Style) {
+    s.justify_content = taffy::AlignContent::START;
+    s.align_content = taffy::AlignContent::START;
+}
+
 fn one_cell(cell: El) -> Ui {
     page(div().grid_columns([Track::Px(40.)]).grid_rows([Track::Px(30.)]).children([cell]))
 }
@@ -255,7 +261,7 @@ fn one_auto_margin_pushes_a_child_to_the_other_side() {
 #[test]
 fn margins_count_in_what_a_child_asks_of_an_auto_column() {
     let cell = div().w(20.).h(10.).style(|s| s.margin = margin(5., 0., 7., 0.));
-    let root = div().grid_columns([Track::Auto, Track::Px(10.)]).children([cell, div().h(10.)]);
+    let root = div().style(packed_at_start).grid_columns([Track::Auto, Track::Px(10.)]).children([cell, div().h(10.)]);
     let ui = page(root);
     assert_eq!(box_of(&ui, 0), [5., 0., 20., 10.]);
     assert_eq!(box_of(&ui, 1), [32., 0., 10., 10.]);
@@ -286,7 +292,7 @@ fn a_scrolling_grid_has_the_tracks_and_the_padding_in_its_content_extent() {
     let root = div().grid_columns([Track::Px(250.), Track::Px(250.)]).gap_x(40.).p(6.).w(300.).h(100.).overflow_hidden().children([div().h(10.)]);
     let ui = page(root);
     let e = extent(&ui, None);
-    assert_eq!((e.right, e.bottom), (552., 22.));
+    assert_eq!((e.right, e.bottom), (552., 100.), "the row stretches to the height of the grid");
 }
 
 #[test]
@@ -307,7 +313,7 @@ fn the_first_baseline_of_a_grid_is_that_of_the_first_child_of_the_first_row() {
 
 #[test]
 fn two_auto_columns_share_what_a_spanning_child_needs_in_equal_parts() {
-    let root = div().grid_columns([Track::Auto, Track::Auto]).children([div().w(50.).h(10.).col_span(2), div().h(10.), div().h(10.)]);
+    let root = div().style(packed_at_start).grid_columns([Track::Auto, Track::Auto]).children([div().w(50.).h(10.).col_span(2), div().h(10.), div().h(10.)]);
     let ui = page(root);
     assert_eq!(box_of(&ui, 1)[..3], [0., 10., 25.]);
     assert_eq!(box_of(&ui, 2)[..3], [25., 10., 25.]);
@@ -315,7 +321,7 @@ fn two_auto_columns_share_what_a_spanning_child_needs_in_equal_parts() {
 
 #[test]
 fn a_spanning_child_shares_its_extra_beyond_the_limits_when_every_column_has_one() {
-    let root = div().grid_columns([Track::Auto, Track::Auto]).children([div().w(40.).h(10.), div().h(10.), div().w(50.).h(10.).col_span(2), div().h(10.), div().h(10.)]);
+    let root = div().style(packed_at_start).grid_columns([Track::Auto, Track::Auto]).children([div().w(40.).h(10.), div().h(10.), div().w(50.).h(10.).col_span(2), div().h(10.), div().h(10.)]);
     let ui = page(root);
     assert_eq!(box_of(&ui, 3)[..3], [0., 20., 45.]);
     assert_eq!(box_of(&ui, 4)[..3], [45., 20., 5.]);
@@ -392,13 +398,14 @@ fn the_dashboard_of_the_guide_places_its_cells() {
     assert_eq!(box_of(&ui, 1), [212., 0., 588., 80.]);
     assert_eq!(box_of(&ui, 2)[..3], [212., 92., 288.]);
     assert_eq!(box_of(&ui, 3)[..3], [512., 92., 288.]);
-    near(box_of(&ui, 4), [212., 92. + 25.888544 + 12., 588., 25.888544]);
+    assert_eq!(box_of(&ui, 2)[3], 248., "the two auto rows share what the row of pixels leaves");
+    near(box_of(&ui, 4), [212., 92. + 248. + 12., 588., 248.]);
 }
 
 fn column_widths(tracks: Vec<Track>, children: Vec<El>) -> Vec<f32> {
     let n = tracks.len();
     let probes = (0..n).map(|i| if i == 0 { div().h(10.).col_start(1) } else { div().h(10.) });
-    let ui = page(div().grid_columns(tracks).children(children.into_iter().chain(probes)));
+    let ui = page(div().style(packed_at_start).grid_columns(tracks).children(children.into_iter().chain(probes)));
     let kids = ui.children(ui.root()).len();
     (kids - n..kids).map(|i| box_of(&ui, i)[2]).collect()
 }
@@ -416,7 +423,7 @@ fn a_spanning_child_shares_what_it_needs_over_columns_that_all_have_a_limit() {
 #[test]
 fn a_column_with_a_child_of_one_track_has_a_finite_limit_even_when_the_child_is_empty() {
     let wide = |w: f32, span: usize| div().w(w).h(10.).col_span(span).col_start(1);
-    let ui = page(div().grid_columns([Track::Auto; 3]).children([wide(50., 1), wide(100., 2), wide(180., 3), div().h(10.).col_start(2)]));
+    let ui = page(div().style(packed_at_start).grid_columns([Track::Auto; 3]).children([wide(50., 1), wide(100., 2), wide(180., 3), div().h(10.).col_start(2)]));
     assert_eq!(box_of(&ui, 3)[..3], [75., 30., 25.]);
 }
 
@@ -483,8 +490,9 @@ fn css_columns(tracks: &[Option<f64>], gap: f64, room: f64, items: &[(usize, usi
     let free = room - base.iter().sum::<f64>() - gap * (n - 1) as f64;
     let all: Vec<usize> = (0..n).collect();
     let mut part = vec![0.; n];
-    fill(&mut part, &all, free.max(0.), |t| limit[t] - base[t]);
-    (0..n).map(|t| base[t] + part[t]).collect()
+    let left = fill(&mut part, &all, free.max(0.), |t| limit[t] - base[t]);
+    let autos = (0..n).filter(|&t| auto(t)).count();
+    (0..n).map(|t| base[t] + part[t] + if auto(t) { left / autos as f64 } else { 0. }).collect()
 }
 
 /// Gives `space` in equal parts to `tracks`, each up to its `room`, and returns what is left.
@@ -599,4 +607,185 @@ fn an_auto_margin_has_no_room_to_take_in_a_cell_that_is_too_small() {
         s.align_self = Some(taffy::AlignItems::END);
     });
     assert_eq!(box_of(&one_cell(cell), 0)[1], 0.);
+}
+
+
+/// The boxes of the children of a grid that sits at the start of the page, as `x y w h`.
+fn cells_of(grid: El) -> Vec<[f32; 4]> {
+    let ui = page(div().child(grid));
+    let grid = ui.children(ui.root())[0];
+    ui.children(grid)
+        .iter()
+        .map(|&c| {
+            let b = ui.bounds(c).expect("laid out");
+            [b.x, b.y, b.w, b.h]
+        })
+        .collect()
+}
+
+fn same(got: &[[f32; 4]], want: &[[f32; 4]]) {
+    assert_eq!(got.len(), want.len());
+    for (g, w) in got.iter().zip(want) {
+        near(*g, *w);
+    }
+}
+
+#[test]
+fn auto_rows_share_the_height_of_a_grid_that_has_one() {
+    let ui = page(div().size_full().grid_cols(3).children((0..6).map(|_| div())));
+    for i in 0..6 {
+        near(box_of(&ui, i), [(i % 3) as f32 * 800. / 3., (i / 3) as f32 * 300., 800. / 3., 300.]);
+    }
+}
+
+#[test]
+fn an_auto_column_takes_the_width_that_is_left() {
+    let ui = page(div().size_full().grid_columns([Track::Px(200.), Track::Auto]).children([div().h(20.), div().h(20.)]));
+    assert_eq!(box_of(&ui, 0), [0., 0., 200., 20.]);
+    assert_eq!(box_of(&ui, 1), [200., 0., 600., 20.]);
+    let ui = page(div().grid_columns([Track::Auto]).child(div()));
+    assert_eq!(box_of(&ui, 0), [0., 0., 800., 0.]);
+}
+
+#[test]
+fn auto_tracks_share_the_room_in_equal_parts_whatever_they_hold() {
+    let ui = page(div().grid_columns([Track::Auto, Track::Auto, Track::Px(100.)]).gap_x(10.).children([div().w(50.).h(10.), div().w(150.).h(10.), div().h(10.)]));
+    assert_eq!(box_of(&ui, 0), [0., 0., 50., 10.]);
+    assert_eq!(box_of(&ui, 1), [300., 0., 150., 10.]);
+    assert_eq!(box_of(&ui, 2), [700., 0., 100., 10.]);
+}
+
+#[test]
+fn a_fraction_track_leaves_no_room_to_stretch_unless_its_share_is_below_one() {
+    let ui = page(div().grid_columns([Track::Fr(1.), Track::Auto]).children([div().h(10.), div().w(30.).h(10.)]));
+    assert_eq!(box_of(&ui, 1), [770., 0., 30., 10.]);
+    let ui = page(div().grid_columns([Track::Auto, Track::Fr(0.5)]).children([div().w(50.).h(10.), div().h(10.)]));
+    near(box_of(&ui, 1), [50. + 375., 0., 375., 10.]);
+}
+
+#[test]
+fn a_grid_with_no_height_of_its_own_stretches_its_rows_to_its_minimum_height() {
+    let grid = div().min_h(100.).grid_cols(1).grid_rows([Track::Px(10.)]).children([div(), div()]);
+    same(&cells_of(grid), &[[0., 0., 800., 10.], [0., 10., 800., 90.]]);
+}
+
+fn packed(content: impl Fn(&mut taffy::Style)) -> Vec<f32> {
+    let grid = div().w(300.).h(100.).grid_columns([Track::Auto; 3]).gap(5.).style(content).children((0..3).map(|_| div().w(50.).h(10.)));
+    cells_of(grid).iter().map(|b| b[0]).collect()
+}
+
+fn near_all(got: &[f32], want: &[f32]) {
+    assert!(got.len() == want.len() && got.iter().zip(want).all(|(g, w)| (g - w).abs() < 1e-3), "{got:?} is not {want:?}");
+}
+
+#[test]
+fn justify_content_places_the_columns_as_css_does() {
+    use taffy::AlignContent as A;
+    let stretched = [0., 5. + 290. / 3., 10. + 580. / 3.];
+    near_all(&packed(|_| {}), &stretched);
+    near_all(&packed(|s| s.justify_content = A::STRETCH), &stretched);
+    near_all(&packed(|s| s.justify_content = A::START), &[0., 55., 110.]);
+    near_all(&packed(|s| s.justify_content = A::END), &[140., 195., 250.]);
+    near_all(&packed(|s| s.justify_content = A::CENTER), &[70., 125., 180.]);
+    near_all(&packed(|s| s.justify_content = A::SPACE_BETWEEN), &[0., 125., 250.]);
+    near_all(&packed(|s| s.justify_content = A::SPACE_AROUND), &[140. / 6., 125., 300. - 140. / 6. - 50.]);
+    near_all(&packed(|s| s.justify_content = A::SPACE_EVENLY), &[35., 125., 215.]);
+}
+
+fn overflowing(content: impl Fn(&mut taffy::Style)) -> Vec<f32> {
+    let grid = div().w(300.).h(100.).grid_columns([Track::Px(200.); 2]).gap_x(5.).style(content).children((0..2).map(|_| div().h(10.)));
+    cells_of(grid).iter().map(|b| b[0]).collect()
+}
+
+#[test]
+fn columns_wider_than_the_grid_start_at_the_start_unless_they_end_or_center() {
+    use taffy::{AlignContent as A, AlignmentSafety};
+    near_all(&overflowing(|s| s.justify_content = A::END), &[-105., 100.]);
+    near_all(&overflowing(|s| s.justify_content = A::CENTER), &[-52.5, 152.5]);
+    let safe = A { safety: AlignmentSafety::Safe, ..A::END };
+    near_all(&overflowing(|s| s.justify_content = safe), &[0., 205.]);
+    for spread in [A::SPACE_BETWEEN, A::SPACE_AROUND, A::SPACE_EVENLY] {
+        near_all(&overflowing(|s| s.justify_content = spread), &[0., 205.]);
+    }
+}
+
+#[test]
+fn one_column_in_a_grid_that_spreads_its_columns() {
+    use taffy::AlignContent as A;
+    let one = |a: A| cells_of(div().w(300.).h(100.).grid_columns([Track::Px(50.)]).style(move |s| s.justify_content = a).child(div().h(10.)))[0][0];
+    assert_eq!([one(A::SPACE_BETWEEN), one(A::SPACE_AROUND), one(A::SPACE_EVENLY), one(A::END)], [0., 125., 125., 250.]);
+}
+
+fn lowered(content: impl Fn(&mut taffy::Style)) -> Vec<f32> {
+    let grid = div().w(300.).h(100.).grid_columns([Track::Px(50.); 2]).gap(5.).style(content).children((0..3).map(|_| div().h(10.)));
+    cells_of(grid).iter().map(|b| b[1]).collect()
+}
+
+#[test]
+fn align_content_places_the_rows_as_css_does() {
+    use taffy::AlignContent as A;
+    near_all(&lowered(|_| {}), &[0., 0., 52.5]);
+    near_all(&lowered(|s| s.align_content = A::START), &[0., 0., 15.]);
+    near_all(&lowered(|s| s.align_content = A::END), &[75., 75., 90.]);
+    near_all(&lowered(|s| s.align_content = A::CENTER), &[37.5, 37.5, 52.5]);
+    near_all(&lowered(|s| s.align_content = A::SPACE_BETWEEN), &[0., 0., 90.]);
+    near_all(&lowered(|s| s.align_content = A::SPACE_AROUND), &[18.75, 18.75, 71.25]);
+    near_all(&lowered(|s| s.align_content = A::SPACE_EVENLY), &[25., 25., 65.]);
+}
+
+#[test]
+fn changing_the_content_alignment_lays_out_what_a_layout_from_scratch_gives() {
+    let mut ui = page(div().grid_columns([Track::Auto, Track::Auto]).children((0..4).map(|_| div().h(10.).w(20.))));
+    let root = ui.root();
+    for (justify, align) in [(taffy::AlignContent::END, taffy::AlignContent::CENTER), (taffy::AlignContent::SPACE_EVENLY, taffy::AlignContent::START), (taffy::AlignContent::STRETCH, taffy::AlignContent::STRETCH)] {
+        ui.set_style(root, |s| (s.justify_content, s.align_content) = (justify, align));
+        ui.layout();
+        let incremental = boxes(&ui);
+        ui.invalidate_all_layout();
+        ui.layout();
+        assert_eq!(incremental, boxes(&ui));
+    }
+    assert_eq!(box_of(&ui, 1)[..3], [400., 0., 20.], "stretched columns of 400, children of 20");
+}
+
+#[test]
+fn a_child_that_spans_columns_covers_the_space_between_them() {
+    let grid = div().w(300.).h(100.).grid_columns([Track::Px(50.); 3]).style(|s| s.justify_content = taffy::AlignContent::SPACE_BETWEEN).children([div().h(10.).col_span(2), div().h(10.)]);
+    same(&cells_of(grid), &[[0., 0., 175., 10.], [250., 0., 50., 10.]]);
+}
+
+#[test]
+fn a_cell_is_never_narrower_than_its_track() {
+    let mut wrapped = Vec::new();
+    for width in 300..=1199 {
+        let row = div().flex_wrap().items_start().children([div().w(60.).h(20.), div().w(55.).h(20.)]);
+        let grid = div().w(width as f32).grid_columns([Track::Fr(3.), Track::Auto, Track::Fr(2.)]).items_start().children([div(), row, div()]);
+        let cell = cells_of(grid)[1];
+        if cell[2] < 115. || cell[3] != 20. {
+            wrapped.push((width, cell));
+        }
+    }
+    assert!(wrapped.is_empty(), "{} widths wrap the row, the first {:?}", wrapped.len(), wrapped.first());
+}
+
+#[test]
+fn row_spans_that_all_differ_cost_no_more_than_the_rows_they_cover() {
+    let started = std::time::Instant::now();
+    let h = height_of(div().grid_cols(1).children((1..=1000).map(|n| div().row_span(n).h(10.))));
+    assert!(h > 0.);
+    assert!(started.elapsed() < std::time::Duration::from_secs(5), "sizing took {:?}", started.elapsed());
+}
+
+#[test]
+fn an_infinite_track_counts_as_nothing_like_a_nan() {
+    let tracks = |a: f32, b: f32| div().grid_columns([Track::Px(a), Track::Fr(b), Track::Auto]).grid_rows([Track::Px(a)]).children([div().h(10.), div().h(10.), div().w(5.).h(10.)]);
+    let nan = cells_of(tracks(f32::NAN, f32::NAN));
+    same(&cells_of(tracks(f32::INFINITY, f32::INFINITY)), &nan);
+    same(&cells_of(tracks(f32::NEG_INFINITY, f32::NEG_INFINITY)), &nan);
+    let mut ui = page(div().grid_columns([Track::Px(f32::NAN), Track::Fr(f32::NAN)]).children([div().h(10.)]));
+    let root = ui.root();
+    ui.prepare();
+    ui.set_grid_columns(root, [Track::Px(f32::INFINITY), Track::Fr(f32::NEG_INFINITY)]);
+    ui.layout();
+    assert_eq!(ui.work.nodes_laid_out, 0);
 }

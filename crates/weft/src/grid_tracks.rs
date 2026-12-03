@@ -2,7 +2,8 @@
 //! a fraction track is `minmax(0, fr)` and an auto track is `minmax(auto, auto)`.
 //! The steps are those of CSS grid: initialise the tracks, size them to the
 //! children (spans of one track first, then spans in ascending order),
-//! maximise them, then expand the fractions. As in the grid algorithm, a gap
+//! maximise them, expand the fractions, then stretch the auto tracks over
+//! the room that is left. As in the grid algorithm, a gap
 //! is a track of its own between two tracks, and the lines at the two ends
 //! are tracks of no size: the lanes of an axis are gap, track, gap, ..., gap.
 
@@ -78,6 +79,8 @@ pub(crate) struct Room {
     pub min: Option<f32>,
     pub max: Option<f32>,
     pub horizontal: bool,
+    /// Whether the content is distributed as `normal` or `stretch`: the auto tracks then take the room that is left.
+    pub stretch: bool,
 }
 
 /// What the children want of the tracks they take. `lanes` are the tracks of the axis as they are now.
@@ -112,6 +115,9 @@ pub(crate) fn size_axis(lanes: &mut [Lane], spans: &[Range<usize>], room: &Room,
     resolve_intrinsic(lanes, spans, room, ask);
     maximise(lanes, room);
     expand_fractions(lanes, spans, room, ask);
+    if room.stretch {
+        stretch_auto(lanes, room);
+    }
 }
 
 /// How many tracks a span of lanes takes: the gaps between them are lanes too.
@@ -126,6 +132,13 @@ fn batches(lanes: &[Lane], spans: &[Range<usize>]) -> Vec<(bool, Vec<usize>)> {
     let mut order: Vec<usize> = (0..spans.len()).collect();
     order.sort_by_key(|&i| keys[i]);
     order.chunk_by(|&a, &b| keys[a] == keys[b]).map(|run| (keys[run[0]].0, run.to_vec())).collect()
+}
+
+/// The lanes from the start of the first span to the end of the last, for the children of one batch.
+fn reach(spans: &[Range<usize>], items: &[usize]) -> Range<usize> {
+    let start = items.iter().map(|&i| spans[i].start).min().unwrap_or(0);
+    let end = items.iter().map(|&i| spans[i].end).max().unwrap_or(0);
+    start..end
 }
 
 fn resolve_intrinsic(lanes: &mut [Lane], spans: &[Range<usize>], room: &Room, ask: &mut impl Ask) {
@@ -183,22 +196,23 @@ fn several_tracks(lanes: &mut [Lane], spans: &[Range<usize>], items: &[usize], f
         }
         return;
     }
+    let reach = reach(spans, &items);
     for &i in &items {
         let range = spans[i].clone();
         let minimum = ask.minimum(i, lanes);
         let space = if constrained(room) && !ask.scrolls(i) { limited(lanes, &range, ask.min_content(i, lanes)).max(minimum) } else { minimum };
         grow_base(&mut lanes[range], space, Lane::is_auto);
     }
-    flush_base(lanes);
+    flush_base(&mut lanes[reach.clone()]);
     if matches!(room.available, AvailableSpace::MaxContent) {
         for &i in &items {
             let range = spans[i].clone();
             let space = limited(lanes, &range, ask.max_content(i, lanes));
             grow_base(&mut lanes[range], space, Lane::is_auto);
         }
-        flush_base(lanes);
+        flush_base(&mut lanes[reach.clone()]);
     }
-    for lane in lanes.iter_mut() {
+    for lane in &mut lanes[reach.clone()] {
         lane.limit = lane.limit.max(lane.base);
     }
     for max_content in [false, true] {
@@ -206,7 +220,7 @@ fn several_tracks(lanes: &mut [Lane], spans: &[Range<usize>], items: &[usize], f
             let space = if max_content { ask.max_content(i, lanes) } else { ask.min_content(i, lanes) };
             grow_limit(&mut lanes[spans[i].clone()], space);
         }
-        flush_limit(lanes, !max_content);
+        flush_limit(&mut lanes[reach.clone()], !max_content);
     }
 }
 
@@ -331,6 +345,19 @@ fn expand_fractions(lanes: &mut [Lane], spans: &[Range<usize>], room: &Room, ask
     for lane in lanes.iter_mut().filter(|l| l.is_fr()) {
         lane.base = lane.base.max(lane.factor() * fraction);
     }
+}
+
+/// Gives the room that is left to the auto tracks, in equal parts. A container
+/// that has no size yet takes its minimum size as its room.
+fn stretch_auto(lanes: &mut [Lane], room: &Room) {
+    let Some(space) = room.inner.or(room.min) else { return };
+    let autos = lanes.iter().filter(|l| l.is_auto()).count();
+    let free = f64::from(space) - lanes.iter().map(|l| f64::from(l.base)).sum::<f64>();
+    if autos == 0 || free.is_nan() || free <= 0. {
+        return;
+    }
+    let part = (free / autos as f64) as f32;
+    lanes.iter_mut().filter(|l| l.is_auto()).for_each(|l| l.base += part);
 }
 
 /// The biggest size of one fraction that keeps the lanes inside `space`. A track that is

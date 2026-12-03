@@ -4,7 +4,7 @@
 use std::ops::Range;
 
 use taffy::prelude::{AvailableSpace, NodeId as TaffyId};
-use taffy::style::{AlignItems, AlignItemsKeyword, AlignmentSafety, BoxSizing, Direction, Overflow, Position};
+use taffy::style::{AlignContent, AlignContentKeyword, AlignItems, AlignItemsKeyword, AlignmentSafety, BoxSizing, Direction, Overflow, Position};
 use taffy::{
     AxisStaticPosition, Baselines, Layout, LayoutInput, LayoutOutput, LayoutPartialTree, Line, MaybeMath, MaybeResolve, OofCandidate, OofCandidates, OofPositioningArea,
     Point, Rect, RequestedAxis, ResolveOrZero, RunMode, Size, SizingMode, Style,
@@ -36,6 +36,8 @@ struct Frame {
     available: Size<AvailableSpace>,
     /// How the children sit in their cells along a row and along a column.
     items: (AlignItems, AlignItems),
+    /// How the tracks sit in the container along a row and along a column.
+    content: (Pack, Pack),
     scroll: bool,
     gap: Size<f32>,
 }
@@ -73,6 +75,7 @@ impl Frame {
             inner,
             available: Size { width: inside(offered.width, inset_sum.width), height: inside(offered.height, inset_sum.height) },
             items: (style.justify_items, style.align_items),
+            content: (Pack::of(style.justify_content), Pack::of(style.align_content)),
             scroll: matches!(style.overflow.x, Overflow::Hidden | Overflow::Scroll) || matches!(style.overflow.y, Overflow::Hidden | Overflow::Scroll),
             gap: Size { width: style.gap.width.resolve_or_zero(inner.width, zero), height: style.gap.height.resolve_or_zero(inner.height, zero) },
         }
@@ -87,6 +90,58 @@ impl Frame {
     /// The room inside the padding and the border for a box of this size.
     fn inside(&self, border_box: Size<f32>) -> Size<Option<f32>> {
         (border_box - self.inset_sum).map(|s| Some(s.max(0.)))
+    }
+}
+
+/// How the tracks of one axis sit in the room of the container.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Pack {
+    how: How,
+    /// Where the tracks overflow the room, they start at the start.
+    safe: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum How {
+    /// `normal` and `stretch`: the auto tracks grow to fill the room.
+    Stretch,
+    Start,
+    End,
+    Center,
+    Between,
+    Around,
+    Evenly,
+}
+
+impl Pack {
+    fn of(align: AlignContent) -> Pack {
+        let how = match align.keyword {
+            AlignContentKeyword::Start | AlignContentKeyword::FlexStart => How::Start,
+            AlignContentKeyword::End | AlignContentKeyword::FlexEnd => How::End,
+            AlignContentKeyword::Center => How::Center,
+            AlignContentKeyword::SpaceBetween => How::Between,
+            AlignContentKeyword::SpaceAround => How::Around,
+            AlignContentKeyword::SpaceEvenly => How::Evenly,
+            _ => How::Stretch,
+        };
+        Pack { how, safe: align.safety == AlignmentSafety::Safe }
+    }
+
+    /// Where the first track starts, and what each gap between two tracks takes on top of its size,
+    /// for `tracks` tracks that leave `free` of the room. The spaces need room to share.
+    fn split(self, free: f32, tracks: usize) -> (f64, f64) {
+        let (free, n) = (f64::from(free), tracks as f64);
+        let spaced = free > 0. && tracks > 0;
+        match self.how {
+            How::Stretch | How::Start => (0., 0.),
+            _ if self.safe && free < 0. => (0., 0.),
+            How::End => (free, 0.),
+            How::Center => (free / 2., 0.),
+            How::Between if spaced && tracks > 1 => (0., free / (n - 1.)),
+            How::Around if spaced => (free / (2. * n), free / n),
+            How::Evenly if spaced => (free / (n + 1.), free / (n + 1.)),
+            How::Between | How::Around | How::Evenly => (0., 0.),
+        }
     }
 }
 
@@ -173,6 +228,7 @@ fn size(ui: &mut Ui, items: &mut [Item], tracks: &mut Tracks, frame: &Frame, hor
         min: pick(frame.min.maybe_sub(frame.inset_sum.map(Some))),
         max: pick(frame.max.maybe_sub(frame.inset_sum.map(Some))),
         horizontal,
+        stretch: (if horizontal { frame.content.0 } else { frame.content.1 }).how == How::Stretch,
     };
     let mut ask = Asker { ui, items, horizontal, other, estimate, items_align: frame.items };
     size_axis(mine, &spans, &room, &mut ask);
@@ -194,17 +250,41 @@ fn rerun(ui: &mut Ui, items: &mut [Item], tracks: &mut Tracks, frame: &Frame) ->
     true
 }
 
-/// Where each lane starts: the content start, then the sizes of the lanes before it.
-fn offsets(lanes: &[Lane], origin: f32) -> Vec<f32> {
-    let mut at = f64::from(origin);
+/// Where each lane starts on one axis: the content start, the room the alignment puts before the
+/// first track, then the sizes of the lanes before it, and the room it puts between two tracks.
+/// Kept in double precision, so that the size of an area is the sum of its lanes and no less.
+fn offsets(lanes: &[Lane], origin: f32, pack: Pack, room: f32) -> Vec<f64> {
+    let tracks = lanes.len() / 2;
+    let free = room - sum(lanes, |l| l.base);
+    let (lead, between) = pack.split(free, tracks);
+    let mut at = f64::from(origin) + lead;
+    let last = lanes.len() - 1;
     lanes
         .iter()
-        .map(|l| {
-            let here = at as f32;
+        .enumerate()
+        .map(|(i, l)| {
+            let here = at;
             at += f64::from(l.base);
+            if i > 0 && i < last && i % 2 == 0 {
+                at += between;
+            }
             here
         })
         .collect()
+}
+
+/// The room of a cell: where it starts, and its size.
+struct Area {
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+}
+
+impl Area {
+    fn new(xs: &[f64], ys: &[f64], cols: &Range<usize>, rows: &Range<usize>) -> Area {
+        Area { x: xs[cols.start] as f32, y: ys[rows.start] as f32, w: (xs[cols.end] - xs[cols.start]).max(0.) as f32, h: (ys[rows.end] - ys[rows.start]).max(0.) as f32 }
+    }
 }
 
 /// What laying out a child in its cell leaves for the container.
@@ -219,13 +299,13 @@ struct Placed {
 
 /// Places the children in their cells and lays out the other children. The tracks have their final sizes.
 fn finish(ui: &mut Ui, n: usize, items: &mut [Item], tracks: &Tracks, frame: &Frame, border_box: Size<f32>) -> LayoutOutput {
-    let (xs, ys) = (offsets(&tracks.cols, frame.inset.left), offsets(&tracks.rows, frame.inset.top));
-    let total = tracks.total();
-    let mut extent = Rect { left: 0., top: 0., right: frame.inset.left + total.width, bottom: frame.inset.top + total.height };
+    let room = frame.inside(border_box).map(|s| s.unwrap_or(0.));
+    let (xs, ys) = (offsets(&tracks.cols, frame.inset.left, frame.content.0, room.width), offsets(&tracks.rows, frame.inset.top, frame.content.1, room.height));
+    let mut extent = Rect { left: 0., top: 0., right: xs[xs.len() - 1] as f32, bottom: ys[ys.len() - 1] as f32 };
     let mut first = None;
     for (order, item) in items.iter_mut().enumerate() {
         let (cols, rows) = (lanes_of(&item.cell, true), lanes_of(&item.cell, false));
-        let area = Rect { left: xs[cols.start], right: xs[cols.end], top: ys[rows.start], bottom: ys[rows.end] };
+        let area = Area::new(&xs, &ys, &cols, &rows);
         let placed = place_child(ui, item, order as u32, area, frame);
         extent = extent.union(placed.extent);
         first.get_or_insert(placed);
@@ -334,8 +414,8 @@ impl Setting {
 }
 
 /// Lays out one child in its area: it is sized, aligned in the area and moved by its insets.
-fn place_child(ui: &mut Ui, item: &mut Item, order: u32, area: Rect<f32>, frame: &Frame) -> Placed {
-    let room = Size { width: (area.right - area.left).max(0.), height: (area.bottom - area.top).max(0.) };
+fn place_child(ui: &mut Ui, item: &mut Item, order: u32, area: Area, frame: &Frame) -> Placed {
+    let room = Size { width: area.w, height: area.h };
     let set = Setting::new(&ui.nodes[item.node as usize].style, room, frame.items);
     let id = taffy_id(&ui.nodes, item.node);
     let input = LayoutInput {
@@ -350,8 +430,8 @@ fn place_child(ui: &mut Ui, item: &mut Item, order: u32, area: Rect<f32>, frame:
     };
     let mut output = LayoutPartialTree::compute_child_layout(ui, id, input);
     let size = set.sized.unwrap_or(output.size).maybe_clamp(set.fit.min, set.fit.max);
-    let (x, margin_x) = align_in(Line { start: area.left, end: area.right }, set.justify, size.width, set.margin.left, set.margin.right);
-    let (y, margin_y) = align_in(Line { start: area.top, end: area.bottom }, set.align, size.height, set.margin.top, set.margin.bottom);
+    let (x, margin_x) = align_in(area.x, area.w, set.justify, size.width, set.margin.left, set.margin.right);
+    let (y, margin_y) = align_in(area.y, area.h, set.align, size.height, set.margin.top, set.margin.bottom);
     let shift = |start: Option<f32>, end: Option<f32>| if set.relative { start.or(end.map(|e| -e)).unwrap_or(0.) } else { 0. };
     let location = Point { x: x + shift(set.inset.left, set.inset.right), y: y + shift(set.inset.top, set.inset.bottom) };
     let mut layout = Layout::with_order(order);
@@ -374,11 +454,10 @@ fn place_child(ui: &mut Ui, item: &mut Item, order: u32, area: Rect<f32>, frame:
     }
 }
 
-/// Where a child of `size` sits in `area` along an axis, and its margins there.
+/// Where a child of `size` sits in the area that starts at `at` and is `room` wide, along an axis, and its margins there.
 /// Auto margins take the room that is left, and win over the alignment.
-fn align_in(area: Line<f32>, align: AlignItems, size: f32, start: Option<f32>, end: Option<f32>) -> (f32, (f32, f32)) {
+fn align_in(at: f32, room: f32, align: AlignItems, size: f32, start: Option<f32>, end: Option<f32>) -> (f32, (f32, f32)) {
     let fixed = (start.unwrap_or(0.), end.unwrap_or(0.));
-    let room = (area.end - area.start).max(0.);
     let free = (room - size - fixed.0 - fixed.1).max(0.);
     let autos = usize::from(start.is_none()) + usize::from(end.is_none());
     let share = if autos > 0 { free / autos as f32 } else { 0. };
@@ -391,7 +470,7 @@ fn align_in(area: Line<f32>, align: AlignItems, size: f32, start: Option<f32>, e
         AlignItemsKeyword::Center => (room - size + margin.0 - margin.1) / 2.,
         _ => margin.0,
     };
-    (area.start + offset, margin)
+    (at + offset, margin)
 }
 
 /// The part of the content extent of a container that a child covers, from `at`, the

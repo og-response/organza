@@ -224,9 +224,27 @@ absolute child takes no cell. Its place with no insets is the start of the
 content box. A grid may scroll. Its first baseline is that of the first child
 of the first row, and `items_baseline` acts as `items_start`.
 
+By default the auto tracks share the room that is left in the grid, in equal
+parts, as CSS does with `justify-content: normal`. A grid of 800 by 600 with
+one auto column and empty children has a column of 800, and its auto rows share
+the 600. This happens where the grid has a size, or a minimum size, on that
+axis, and where no fraction track takes the room (a fraction below 1 leaves
+some). A grid of no size takes the size of its content, so its auto tracks do
+not grow. The `justify_content` of the Taffy style (`El::style`) places the
+columns, and its `align_content` the rows: `START`, `END`, `CENTER`,
+`SPACE_BETWEEN`, `SPACE_AROUND` and `SPACE_EVENLY` leave the auto tracks at
+the size of their content and share the room as CSS does, and `STRETCH` acts
+as the default. `justify_center`, `justify_end` and `justify_between` set the
+columns. When the tracks are wider than the grid, `END` and `CENTER` let them overflow
+at the start as CSS does, unless the alignment is `Safe`. The other values
+start the tracks at the start.
+A `Px` or `Fr` track that is NaN or infinite counts as 0.
+
 Layout differs from WebKit in some rare mixes: a child with `aspect_ratio` and
-`min`/`max` sizes or `align_self` stretch, a percent height in an auto row, and
-a child with a stated size in a grid narrower than its content.
+`min`/`max` sizes or `align_self` stretch, a percent height in an auto row, a
+child with a stated size in a grid narrower than its content, and a fraction
+track below 1 in a grid of no height (WebKit gives such a track a smaller size
+than the CSS text, by its fraction again).
 
 ## Text
 
