@@ -680,12 +680,12 @@ fn instance_bytes(instances: &[Instance]) -> Vec<u8> {
 
 /// The uniforms of each plan item, each at its dynamic offset. Per item:
 /// `a` is the target size and the layer offset, `b` the scale, the mask
-/// atlas size and the zoom, `c` the colour atlas size. Both atlases are square.
+/// atlas size and the zoom, `c` the colour atlas size and the opacity. Both atlases are square.
 fn uniform_bytes(plan: &[weft::scene::DrawItem], scale: f32, (tw, th): (usize, usize), (mask, colour): (usize, usize)) -> Vec<u8> {
     let mut bytes = vec![0u8; plan.len() * UNIFORM_STRIDE];
     for (index, item) in plan.iter().enumerate() {
         let (mask, colour) = (mask as f32, colour as f32);
-        let values = [tw as f32, th as f32, item.offset.x, item.offset.y, scale, mask, mask, item.zoom, colour, colour, 0., 0.];
+        let values = [tw as f32, th as f32, item.offset.x, item.offset.y, scale, mask, mask, item.zoom, colour, colour, item.opacity, 0.];
         let at = index * UNIFORM_STRIDE;
         for (k, v) in values.iter().enumerate() {
             bytes[at + 4 * k..at + 4 * k + 4].copy_from_slice(&v.to_ne_bytes());

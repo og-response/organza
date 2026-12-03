@@ -281,6 +281,10 @@ pub enum LayerKind {
     Cached,
 }
 
+/// What is drawn below a node in its layer must weigh at least this much for
+/// the node to become a fade group when its opacity changes. See [`Ui::is_large`].
+pub(crate) const FADE_MIN_WEIGHT: u32 = 32;
+
 pub(crate) struct Layer {
     pub live: bool,
     pub root: u32,
@@ -400,6 +404,10 @@ pub(crate) struct Node {
     pub touched: bool,
     /// Whether the subtree has no child layer and no image, so an encode may copy it.
     pub copyable: bool,
+    /// Whether the node is a fade group: its own paint and its children are
+    /// encoded at 1 and drawn with its opacity by the plan, so changing that
+    /// opacity changes no instance.
+    pub fades: bool,
     pub handlers: Option<Box<Handlers>>,
     /// The state of a text input. Its one child is the field holding the text.
     pub input: Option<Box<Input>>,
@@ -826,6 +834,7 @@ impl Ui {
             drawn_clip: crate::scene::NO_CLIP,
             touched: false,
             copyable: false,
+            fades: false,
             handlers,
             input,
             painter,
@@ -1124,6 +1133,7 @@ impl Ui {
         let parent_layer = node.layer;
         let own = self.alloc_layer(n, LayerKind::Cached);
         self.nodes[n as usize].own_layer = own;
+        self.nodes[n as usize].fades = false;
         self.move_paint_to_layer(n, parent_layer, own);
         self.mark_encode(parent_layer);
     }
@@ -1148,22 +1158,58 @@ impl Ui {
     }
 
     /// Queues a change of paint. The node is patched. When its opacity
-    /// changed, the layer holding its children is encoded, since they fade
-    /// with it.
+    /// changed, its children fade with it. A fade group and a node whose
+    /// children are in a layer of their own need no encode: the plan
+    /// multiplies the opacity in. Any other node becomes a fade group if it is
+    /// large, and its subtree is encoded again either way. The decision reads
+    /// only the tree, never the last encode, so it does not depend on what was
+    /// drawn before.
     pub(crate) fn queue_paint_change(&mut self, n: u32, opacity_changed: bool) {
-        let node = &self.nodes[n as usize];
-        if opacity_changed && !node.children.is_empty() {
-            if node.own_layer == NONE {
-                let layer = node.layer;
-                self.mark_encode(layer);
-            } else {
-                let own = node.own_layer;
-                self.mark_encode(own);
-                self.queue_paint(n);
-            }
-        } else {
-            self.queue_paint(n);
+        self.queue_paint(n);
+        if !opacity_changed || self.nodes[n as usize].children.is_empty() || self.has_child_layer(n) {
+            return;
         }
+        if self.nodes[n as usize].fades {
+            return;
+        }
+        self.nodes[n as usize].fades = self.is_large(n);
+        self.touch(n);
+        self.mark_partial(self.nodes[n as usize].layer);
+    }
+
+    /// Whether the children of `n` are drawn in a layer of their own.
+    fn has_child_layer(&self, n: u32) -> bool {
+        let own = self.nodes[n as usize].own_layer;
+        own != NONE && self.layers[own as usize].kind != LayerKind::Root
+    }
+
+    /// Whether what is drawn below `n` in its layer weighs at least
+    /// [`FADE_MIN_WEIGHT`]. A node weighs 1, plus the bytes of its text. A node
+    /// with a painter weighs the minimum by itself. The walk stops as soon as the
+    /// weight is reached, and it does not enter child layers.
+    pub(crate) fn is_large(&self, n: u32) -> bool {
+        let mut left = FADE_MIN_WEIGHT;
+        self.spend_below(n, &mut left)
+    }
+
+    /// Takes the weight of the nodes below `n` from `left`. Returns whether `left` ran out.
+    fn spend_below(&self, n: u32, left: &mut u32) -> bool {
+        for &c in &self.nodes[n as usize].children {
+            let node = &self.nodes[c as usize];
+            if node.style.display == taffy::Display::None {
+                continue;
+            }
+            let text = node.text.as_ref().map_or(0, |t| t.text.len().min(FADE_MIN_WEIGHT as usize) as u32);
+            let weight = if node.painter.is_some() { FADE_MIN_WEIGHT } else { 1 + text };
+            if weight >= *left {
+                return true;
+            }
+            *left -= weight;
+            if node.own_layer == NONE && self.spend_below(c, left) {
+                return true;
+            }
+        }
+        false
     }
 
     /// The paint the node shows now: its target, moved from the transition's

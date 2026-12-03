@@ -363,6 +363,8 @@ fn scroll_offsets(ui: &Ui) -> Vec<(u32, Point)> {
 #[test]
 fn incremental_frames_match_a_full_rebuild() {
     let seeds: u64 = std::env::var("WEFT_FUZZ_SEEDS").ok().and_then(|s| s.parse().ok()).unwrap_or(60);
+    let mut groups_seen = 0;
+    let mut groups_with_text = 0;
     for seed in 1..=seeds {
         let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15));
         let mut ui = ui(div().size_full().flex_col().child(random_el(&mut rng, 4)));
@@ -372,10 +374,10 @@ fn incremental_frames_match_a_full_rebuild() {
         for step in 0..40 {
             let nodes = all_nodes(&ui);
             let n = nodes[rng.below(nodes.len())];
-            let op = rng.below(33);
+            let op = rng.below(34);
             match op {
                 0 => ui.set_bg(n, rgb(rng.next() as u32 & 0xffffff)),
-                1 => ui.set_opacity(n, (rng.below(10) as f32) / 10.),
+                1 => ui.set_opacity(n, (rng.below(11) as f32) / 10.),
                 2 => ui.set_style(n, |s| s.size.width = taffy::Dimension::length(rng.below(300) as f32)),
                 3 => {
                     // Mostly a text of the same length, with spaces anywhere, so a patch can meet a line break or a shrink.
@@ -403,6 +405,12 @@ fn incremental_frames_match_a_full_rebuild() {
                     ui.scroll_to(n, y);
                 }
                 31 => ui.scroll_to_x(n, rng.below(300) as f32),
+                // A subtree large enough to be a fade group, with text in it, faded at once.
+                33 => {
+                    if let Some(c) = ui.append(n, div().flex_col().child(text("faded text in a large subtree")).children(boxes(40))) {
+                        ui.set_opacity(c, (rng.below(10) as f32) / 10.);
+                    }
+                }
                 7 => {
                     let p = point(rng.below(800) as f32, rng.below(600) as f32);
                     ui.dispatch(Event::MouseMove { pos: p });
@@ -533,6 +541,8 @@ fn incremental_frames_match_a_full_rebuild() {
                 continue;
             }
             ui.prepare();
+            groups_seen += ui.nodes.iter().filter(|n| n.live && n.fades).count();
+            groups_with_text += (0..ui.nodes.len() as u32).filter(|&i| ui.nodes[i as usize].live && ui.nodes[i as usize].fades && holds_text(&ui, i)).count();
             for (l, offset) in scroll_offsets(&ui) {
                 let id = ui.id(ui.layers[l as usize].root);
                 assert!(offset.y <= ui.max_scroll(id).unwrap() && offset.x <= ui.max_scroll_x(id).unwrap(), "seed {seed} step {step} op {op}: a scroll past its content");
@@ -566,6 +576,8 @@ fn incremental_frames_match_a_full_rebuild() {
             assert_eq!(plan, ui.plan(), "seed {seed} step {step}: plan differs");
         }
     }
+    assert!(groups_seen > 0, "the fuzz never made a fade group");
+    assert!(groups_with_text > 0, "the fuzz never made a fade group that holds text");
 }
 
 fn list_ui(count: usize, row: impl Fn(usize) -> f32 + 'static) -> (Ui, VirtualList) {
@@ -3345,4 +3357,291 @@ fn a_small_layer_keeps_no_buffer_of_a_large_one() {
         .sum();
     assert!(ui.layers[biggest].instances.len() >= 5000);
     assert!(small_caps <= 6 * 64, "the small layers keep {small_caps} instances of capacity");
+}
+
+/// The draw calls of the plan cover this many instances in total.
+fn planned_instances(ui: &Ui) -> u32 {
+    ui.plan().iter().map(|d| d.len).sum()
+}
+
+/// A column of `count` boxes, each one instance.
+fn boxes(count: usize) -> Vec<El> {
+    (0..count).map(|i| div().h(2.).bg(rgb(0x100000 + i as u32))).collect()
+}
+
+#[test]
+fn a_fade_of_a_node_whose_children_have_a_layer_of_their_own_encodes_nothing() {
+    let s = Slot::default();
+    let mut ui = ui(div().size_full().child(div().w(100.).h(100.).bg(rgb(0x111111)).layer().slot(&s).child(div().w(50.).h(50.).bg(rgb(0x222222)))));
+    ui.set_opacity(s.get().unwrap(), 0.5);
+    ui.prepare();
+    assert_eq!(ui.stats().layers_encoded, 0);
+    assert_eq!(ui.plan().iter().filter(|d| d.opacity == 0.5).count(), 1, "the layer is drawn at the fade");
+}
+
+#[test]
+fn a_large_subtree_fades_by_one_number_after_its_first_change() {
+    let (a, b) = (Slot::default(), Slot::default());
+    let mut ui = ui(div().size_full().flex_col().child(div().h(100.).slot(&a).children(boxes(40))).child(div().h(20.).bg(rgb(0x00ff00)).slot(&b)));
+    let node = a.get().unwrap();
+    ui.set_opacity(node, 0.5);
+    ui.prepare();
+    let first = ui.stats();
+    assert!(first.layers_encoded <= 1, "{first:?}");
+    assert!(first.instances_copied >= 40, "the 40 boxes are copied: {first:?}");
+    for opacity in [0.7, 0.2, 1., 0.4] {
+        ui.set_opacity(node, opacity);
+        ui.prepare();
+        assert_eq!(ui.stats().layers_encoded, 0, "opacity {opacity}");
+        assert!(ui.plan().iter().any(|d| d.opacity == opacity), "opacity {opacity} is in the plan");
+    }
+}
+
+/// 40 text rows, for a node with a large subtree.
+fn rows() -> Vec<El> {
+    (0..40).map(|i| text(format!("row {i}"))).collect()
+}
+
+/// Sets `node` to each opacity in turn, one frame each, and checks that none
+/// after the first two encodes a layer or changes the instances of layer 0.
+fn assert_steps_encode_nothing(ui: &mut Ui, node: NodeId, steps: &[f32]) {
+    for (k, &opacity) in steps.iter().enumerate() {
+        let before = ui.layer_instances(0).1;
+        ui.set_opacity(node, opacity);
+        ui.prepare();
+        if k >= 2 {
+            assert_eq!(ui.stats().layers_encoded, 0, "step {k}, opacity {opacity}");
+            assert_eq!(ui.layer_instances(0).1, before, "step {k}, opacity {opacity}: the layer changed");
+        }
+        assert!(ui.plan().iter().all(|d| (0. ..=1.).contains(&d.opacity) && d.opacity > 0.));
+    }
+}
+
+const FADE_STEPS: [f32; 12] = [0.9, 0.7, 0.5, 0.3, 0.1, 0., 0.2, 0.6, 1., 0.5, 0., 1.];
+
+#[test]
+fn a_large_subtree_with_a_background_and_a_shadow_fades_without_changing_its_layer() {
+    let a = Slot::default();
+    let mut ui = ui(div()
+        .size_full()
+        .child(div().w(300.).h(300.).flex_col().bg(rgb(0x335577)).shadow(rgb(0x000000), point(2., 4.), 8., 0.).slot(&a).children(rows())));
+    assert_steps_encode_nothing(&mut ui, a.get().unwrap(), &FADE_STEPS);
+    assert_frames_match_a_full_rebuild(&mut ui);
+}
+
+#[test]
+fn a_large_subtree_with_a_picture_fades_without_changing_its_layer() {
+    let a = Slot::default();
+    let mut ui = ui(div().size_full());
+    let image = ui.add_image(picture(4, 4));
+    ui.append(ui.root(), img(image).w(300.).h(300.).flex_col().slot(&a).children(rows()));
+    ui.prepare();
+    assert_steps_encode_nothing(&mut ui, a.get().unwrap(), &FADE_STEPS);
+    assert_frames_match_a_full_rebuild(&mut ui);
+}
+
+#[test]
+fn a_large_subtree_fades_without_changing_its_layer_by_paint_and_by_transition() {
+    let a = Slot::default();
+    let mut ui = ui(div()
+        .size_full()
+        .child(div().w(300.).h(300.).flex_col().bg(rgb(0x335577)).transition(Duration::from_millis(100)).slot(&a).children(rows())));
+    let node = a.get().unwrap();
+    for opacity in [0.5, 0.25] {
+        ui.set_paint(node, |p| p.opacity = opacity);
+        ui.prepare();
+    }
+    let before = ui.layer_instances(0).1;
+    for k in 1..=12 {
+        let at = ui.now + Duration::from_millis(10 * k);
+        ui.advance_to(at);
+        ui.set_paint(node, |p| p.opacity = if k % 2 == 0 { 0. } else { 1. });
+        ui.prepare();
+        assert_eq!(ui.stats().layers_encoded, 0, "step {k}");
+    }
+    assert_eq!(ui.layer_instances(0).1, before);
+    assert_frames_match_a_full_rebuild(&mut ui);
+}
+
+#[test]
+fn a_small_subtree_fades_by_encoding_only_its_part() {
+    let (a, b) = (Slot::default(), Slot::default());
+    let mut ui = ui(div().size_full().flex_col().child(div().h(10.).slot(&a).children(boxes(3))).child(div().h(20.).bg(rgb(0x00ff00)).slot(&b)));
+    ui.set_opacity(a.get().unwrap(), 0.5);
+    ui.prepare();
+    let stats = ui.stats();
+    assert_eq!(stats.layers_encoded, 1);
+    assert!(stats.instances_copied >= 1, "the sibling is copied: {stats:?}");
+}
+
+#[test]
+fn an_opacity_of_zero_is_not_in_the_plan() {
+    let a = Slot::default();
+    let mut ui = ui(div().size_full().flex_col().child(div().h(100.).slot(&a).children(boxes(40))).child(div().h(20.).bg(rgb(0x00ff00))));
+    ui.set_opacity(a.get().unwrap(), 0.);
+    ui.prepare();
+    assert_eq!(planned_instances(&ui), 1, "only the green box is drawn");
+    assert!(ui.plan().iter().all(|d| d.opacity > 0.));
+}
+
+#[test]
+fn a_node_that_never_faded_costs_no_draw_call_of_its_own() {
+    let ui = ui(div().size_full().flex_col().child(div().h(100.).opacity(0.5).children(boxes(40))).child(div().h(20.).bg(rgb(0x00ff00))));
+    assert_eq!(ui.plan().len(), 1, "one call for the whole layer");
+    assert_eq!(ui.plan()[0].opacity, 1.);
+}
+
+#[test]
+fn a_faded_subtree_back_at_one_costs_no_draw_call_of_its_own() {
+    let a = Slot::default();
+    let mut ui = ui(div().size_full().flex_col().child(div().h(100.).slot(&a).children(boxes(40))).child(div().h(20.).bg(rgb(0x00ff00))));
+    let node = a.get().unwrap();
+    ui.set_opacity(node, 0.5);
+    ui.prepare();
+    assert!(ui.plan().len() > 1, "the faded subtree has a call of its own");
+    ui.set_opacity(node, 1.);
+    ui.prepare();
+    assert_eq!(ui.plan().len(), 1, "the calls on both sides and its own are one again");
+    assert_eq!(ui.plan()[0].opacity, 1.);
+}
+
+#[test]
+fn a_fade_moves_no_instance_and_changes_no_clip() {
+    let build = |opacity: f32| {
+        let a = Slot::default();
+        let mut ui = ui(div().size_full().flex_col().child(div().h(100.).overflow_hidden().slot(&a).children(boxes(40))).child(div().h(20.).bg(rgb(0x00ff00))));
+        ui.set_opacity(a.get().unwrap(), opacity);
+        ui.prepare();
+        ui
+    };
+    let (full, faded) = (build(1.), build(0.5));
+    let geometry = |ui: &Ui| instances(ui).into_iter().map(|(l, v)| (l, v.into_iter().map(|i| (i.rect.map(f32::to_bits), i.data.map(f32::to_bits), i.clip.map(f32::to_bits), i.border.to_bits(), i.kind)).collect::<Vec<_>>())).collect::<Vec<_>>();
+    assert_eq!(geometry(&full), geometry(&faded));
+}
+
+#[test]
+fn an_opacity_outside_zero_to_one_or_not_a_number_stays_in_the_plan_range() {
+    let a = Slot::default();
+    let mut ui = ui(div().size_full().flex_col().child(div().h(100.).slot(&a).children(boxes(40))).child(div().h(20.).bg(rgb(0x00ff00))));
+    let node = a.get().unwrap();
+    for opacity in [2., -1., f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        ui.set_opacity(node, opacity);
+        ui.prepare();
+        assert!(ui.plan().iter().all(|d| (0. ..=1.).contains(&d.opacity)), "opacity {opacity}: {:?}", ui.plan());
+    }
+}
+
+/// Each node's effective colour, the colour of its own box times the plan's
+/// opacity for it, is the product of the opacities of it and all its ancestors.
+#[test]
+fn a_node_shows_the_product_of_its_ancestors_opacities() {
+    let mut checked = 0;
+    for seed in 1..=40u64 {
+        let mut rng = Rng(seed.wrapping_mul(0x2545_F491_4F6C_DD1D));
+        let mut ui = ui(faded_tree(&mut rng, 3, 3));
+        ui.prepare();
+        let mut all = Vec::new();
+        collect_products(&ui, ui.root(), 1., 0, &mut all);
+        for (id, product, depth) in all {
+            let Some(n) = ui.resolve(id) else { continue };
+            let node = &ui.nodes[n as usize];
+            if node.inst_len == 0 || product == 0. {
+                continue;
+            }
+            let (layer, at) = (node.layer, node.inst_start);
+            let Some(item) = ui.plan().iter().find(|d| d.layer == layer && d.start <= at && at < d.start + d.len) else { continue };
+            let alpha = (ui.layer_instances(layer).0[at as usize].color >> 24) as f32 / 255.;
+            let shown = alpha * item.opacity;
+            let tolerance = (depth as f32 + 2.) / 255.;
+            assert!((shown - product).abs() <= tolerance, "seed {seed}: node shows {shown}, the ancestors give {product} (depth {depth})");
+            checked += 1;
+        }
+    }
+    assert!(checked > 100, "{checked} nodes were checked");
+}
+
+fn faded_tree(rng: &mut Rng, depth: u32, max_depth: u32) -> El {
+    let opacity = [1., 0.75, 0.5, 0.25, 0.5][rng.below(5)];
+    let mut el = div().h(40.).bg(rgb(rng.next() as u32 & 0xffffff)).opacity(opacity);
+    if rng.below(3) == 0 {
+        el = el.layer();
+    }
+    if rng.below(4) == 0 {
+        el = el.overflow_y_scroll();
+    }
+    if depth == 0 {
+        return el;
+    }
+    let kids = if depth == max_depth && rng.below(2) == 0 { 40 } else { rng.below(3) };
+    for _ in 0..kids {
+        el = el.child(faded_tree(rng, depth - 1, max_depth));
+    }
+    el
+}
+
+fn collect_products(ui: &Ui, id: NodeId, above: f32, depth: u32, out: &mut Vec<(NodeId, f32, u32)>) {
+    let product = above * ui.paint(id).map_or(1., |p| p.opacity);
+    out.push((id, product, depth));
+    for c in ui.children(id) {
+        collect_products(ui, c, product, depth + 1, out);
+    }
+}
+
+#[test]
+fn a_fade_group_is_drawn_with_its_opacity_across_layers() {
+    let s = Slot::default();
+    let mut ui = ui(div().size_full().child(div().opacity(0.5).child(div().size_full().layer().slot(&s).children(boxes(40)))));
+    let inner = s.get().unwrap();
+    ui.set_opacity(inner, 0.5);
+    ui.prepare();
+    assert!(ui.plan().iter().any(|d| d.opacity == 0.25), "the layer is drawn at 0.5 times 0.5: {:?}", ui.plan());
+}
+
+/// Whether node `n` or something below it has text.
+fn holds_text(ui: &Ui, n: u32) -> bool {
+    let node = &ui.nodes[n as usize];
+    node.text.is_some() || node.children.iter().any(|&c| holds_text(ui, c))
+}
+
+#[test]
+fn a_faded_text_of_200_letters_encodes_nothing_after_the_first_change() {
+    let b = Slot::default();
+    let mut ui = ui(div().size_full().child(div().slot(&b).child(text("a".repeat(200)))).child(div().h(20.).bg(rgb(0x00ff00))));
+    let node = b.get().unwrap();
+    ui.set_opacity(node, 0.5);
+    ui.prepare();
+    for opacity in [0.4, 0.3, 0.2] {
+        ui.set_opacity(node, opacity);
+        ui.prepare();
+        assert_eq!(ui.stats().layers_encoded, 0, "opacity {opacity}");
+    }
+}
+
+#[test]
+fn a_faded_canvas_with_100_strokes_encodes_nothing_after_the_first_change() {
+    let b = Slot::default();
+    let strokes = canvas(|c| {
+        for i in 0..100 {
+            c.line(point(0., i as f32), point(100., i as f32), 1., rgb(0x123456));
+        }
+    });
+    let mut ui = ui(div().size_full().child(div().slot(&b).child(strokes)));
+    let node = b.get().unwrap();
+    ui.set_opacity(node, 0.5);
+    ui.prepare();
+    for opacity in [0.4, 0.3] {
+        ui.set_opacity(node, opacity);
+        ui.prepare();
+        assert_eq!(ui.stats().layers_encoded, 0, "opacity {opacity}");
+    }
+}
+
+#[test]
+fn a_faded_text_whose_bytes_change_by_a_patch_matches_a_full_rebuild() {
+    let (b, label) = (Slot::default(), Slot::default());
+    let mut ui = ui(div().size_full().child(div().slot(&b).child(text("ab").slot(&label)).children(boxes(3))).child(div().h(20.).bg(rgb(0x00ff00))));
+    ui.set_opacity(b.get().unwrap(), 0.5);
+    ui.prepare();
+    ui.set_text(label.get().unwrap(), "\u{e9}b");
+    assert_frames_match_a_full_rebuild(&mut ui);
 }

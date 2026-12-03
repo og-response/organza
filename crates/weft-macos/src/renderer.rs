@@ -352,7 +352,7 @@ impl Renderer {
             let uniforms = Uniforms {
                 a: [tw as f32, th as f32, item.offset.x, item.offset.y],
                 b: [scale, mask_size, mask_size, item.zoom],
-                c: [colour_size, colour_size, 0., 0.],
+                c: [colour_size, colour_size, item.opacity, 0.],
             };
             unsafe {
                 encoder.setVertexBuffer_offset_atIndex(Some(&buffer), start as usize * stride, 0);

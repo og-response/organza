@@ -24,7 +24,14 @@ and paint something on every frame where anything changes.
 3. **Layers.** The children of a scroll container or of a node marked
    `.layer()` are encoded into their own instance buffer. The parent layer
    only stores where the child layer goes. Scrolling changes a transform at
-   draw time: no layout, no encoding, no upload.
+   draw time: no layout, no encoding, no upload. Opacity works the same way.
+   A node whose opacity changes becomes a *fade group* when what is drawn
+   below it is large: 32 or more, where a node counts 1, its text its bytes
+   and a canvas 32. The node's own paint and its children are encoded at full
+   opacity, and the plan multiplies the group's opacity into their draw calls.
+   So a fade costs one number per frame, and the instances do not change, not
+   even at opacity 0. A group at rest at full opacity joins the draw
+   calls around it and is dissolved by the next encode.
 4. **Clips per instance.** Every instance carries the rectangle of its
    clipping ancestors and the fragment shader cuts to it. `overflow_hidden`
    costs no layer and no draw call, so a table can clip every cell.

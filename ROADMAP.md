@@ -60,6 +60,8 @@ acceptance check and a look at the running app. Speed claims are measured.
 - Accessibility on macOS: VoiceOver reads the page and presses, adjusts and
   edits its controls; the core's access tree and `Ui::access_at`. Tested
   headless, not yet by hand with VoiceOver
+- Layer opacity as a draw parameter: fading a large subtree costs one number
+  per frame, not an encode
 
 ## Next: 0.1
 
@@ -74,6 +76,4 @@ acceptance check and a look at the running app. Speed claims are measured.
 2. Gradient text and text shadow.
 3. Backdrop blur (frosted glass).
 4. Damage-rect drawing: the GPU redraws only the pixels that changed.
-5. Layer opacity as a draw parameter, like transforms: fading a large
-   subtree costs one number, not a re-encode.
-6. Gallery v2 with every feature.
+5. Gallery v2 with every feature.

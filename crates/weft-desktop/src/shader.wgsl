@@ -72,8 +72,8 @@ fn vs(i: VIn) -> VOut {
     o.local = corner * box.zw;
     o.size = box.zw;
     o.clip = (u.a.zwzw + i.clip * zoom) * u.b.x;
-    o.color = unpack4x8unorm(i.color);
-    o.border_color = unpack4x8unorm(i.border_color);
+    o.color = unpack4x8unorm(i.color) * u.c.z;
+    o.border_color = unpack4x8unorm(i.border_color) * u.c.z;
     o.radii = i.data;
     o.border = i.border;
     o.kind = i.kind;

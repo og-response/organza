@@ -865,7 +865,7 @@ rest of the tree is left alone.
 
 | Change | Layout | Encode | Notes |
 | --- | --- | --- | --- |
-| `set_bg`, `set_opacity`, `set_paint`, a hover or pressed state | no | the node's layer is patched in place | Patched when the node keeps its instances. A new image id re-encodes the layer. A `set_opacity` on a node with children encodes its layer again, since they fade with it. |
+| `set_bg`, `set_opacity`, `set_paint`, a hover or pressed state | no | the node's layer is patched in place | Patched when the node keeps its instances. A new image id re-encodes the layer. A `set_opacity` on a node with little below it encodes that part of the layer again. With much below it (32 or more: a node counts 1, its text its bytes, a canvas 32), only the first change encodes. After it a fade costs one number per frame. A node with a layer of its own (a scroll container, `.layer()`, a node that moves) has its own paint patched, and the layer around it is encoded in part when its opacity reaches exactly 0 or leaves it. |
 | An eased transition | no | patched per frame | A paint change each frame, for the node that moves. |
 | `set_text` on a single line whose width stays the same | no | patched | A change of width is a layout change. Use `tabular_numbers()` for digits. |
 | `set_style`, `append`, `insert`, `remove` | node and ancestors | the parent's layer | Taffy reuses every clean subtree from its cache. |

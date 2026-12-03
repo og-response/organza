@@ -92,14 +92,21 @@ pub(crate) enum Cmd {
     Draw { start: u32, len: u32, image: Option<ImageId> },
     /// A child layer. `clip` is the cut of the ancestors, in the parent layer's
     /// coordinates, and `cut` is the node's own padding box, if it clips. The
-    /// root's transform moves `cut` but not `clip`.
-    Child { layer: u32, origin: Point, clip: Rect, cut: Option<Rect> },
+    /// root's transform moves `cut` but not `clip`. `opacity` is the product of
+    /// the ancestors' opacities that are not fade groups, the root's excluded.
+    Child { layer: u32, origin: Point, clip: Rect, cut: Option<Rect>, opacity: f32 },
+    /// The start of the fade group `node`: its own paint and its children.
+    /// `opacity` is the product of the ancestors' opacities that are not fade
+    /// groups, above the node.
+    FadeStart { node: u32, opacity: f32 },
+    /// The end of a fade group, after its children.
+    FadeEnd,
 }
 
 /// One draw call: `len` instances of `layer` from `start`, scaled by `zoom`,
-/// translated by `offset` and clipped to `clip`, all in window coordinates.
-/// `zoom` is 1 unless a transform above the layer scales it. `image` is the
-/// image bound for the call: an image is drawn by a call of its own.
+/// translated by `offset`, clipped to `clip` and multiplied by `opacity`, all
+/// in window coordinates. `zoom` is 1 unless a transform above the layer scales
+/// it. `image` is the image bound for the call: an image is drawn by a call of its own.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct DrawItem {
     /// The layer the instances are in.
@@ -114,6 +121,10 @@ pub struct DrawItem {
     pub zoom: f32,
     /// The window rectangle the call is cut to, in logical pixels.
     pub clip: Rect,
+    /// What the colours of the call's instances are multiplied by, from 0 to
+    /// 1: the opacities that are not in the colours already. A call with 0 is
+    /// not in the plan.
+    pub opacity: f32,
     /// The image the call binds. An image is drawn by a call of its own.
     pub image: Option<ImageId>,
 }
@@ -297,21 +308,25 @@ impl Ui {
         Point { x: above.x + node.layout.location.x, y: above.y + node.layout.location.y }
     }
 
-    /// The opacity of the ancestors up to the root of the node's layer,
-    /// which is included.
+    /// The opacity the encoder gives node `n`: the product of the opacities
+    /// of its ancestors in its layer that are not fade groups. A fade group's
+    /// children start at 1, since the plan multiplies in the group's opacity.
+    /// A fade group's own paint is encoded at 1 as well: see `paint_alpha`.
+    /// The root of a layer that does not draw its root starts its children at
+    /// 1 too, as the plan multiplies in its opacity. The product is taken from
+    /// the root down, as the encoder takes it, so both give the same bits.
     fn inherited_opacity(&self, n: u32) -> f32 {
-        let layer = self.nodes[n as usize].layer;
-        let mut opacity = 1.;
-        let mut cur = self.nodes[n as usize].parent;
-        while cur != NONE {
-            let node = &self.nodes[cur as usize];
-            opacity *= self.shown_paint(cur).opacity;
-            if node.own_layer == layer {
-                break;
-            }
-            cur = node.parent;
+        let node = &self.nodes[n as usize];
+        let parent = node.parent;
+        if parent == NONE || self.nodes[parent as usize].layer != node.layer {
+            return 1.;
         }
-        opacity
+        let p = &self.nodes[parent as usize];
+        if p.fades {
+            1.
+        } else {
+            self.inherited_opacity(parent) * self.shown_paint(parent).opacity
+        }
     }
 
     /// Encodes layer `l`. A whole encode emits every node into the layer's own
@@ -341,13 +356,12 @@ impl Ui {
         if self.layers[l as usize].kind == LayerKind::Root {
             self.encode_node(root, Point::default(), 1., NO_CLIP, true, &mut enc);
         } else {
-            // The children fade with their layer's root, as they do in the root layer.
-            let opacity = self.shown_paint(root).opacity;
+            // The plan multiplies in the root's opacity, so the children start at 1.
             for k in 0..self.nodes[root as usize].children.len() {
                 let c = self.nodes[root as usize].children[k];
                 let loc = self.nodes[c as usize].layout.location;
                 let origin = Point { x: loc.x, y: loc.y };
-                self.encode_node(c, origin, opacity, NO_CLIP, false, &mut enc);
+                self.encode_node(c, origin, 1., NO_CLIP, false, &mut enc);
             }
         }
         let Encoding { out, mut cmds, mut seg, copied, .. } = enc;
@@ -378,12 +392,18 @@ impl Ui {
             self.copy_subtree(n, enc);
             return;
         }
+        let shown = self.shown_paint(n).opacity;
+        self.dissolve_at_rest(n, opacity, shown);
+        let group = self.nodes[n as usize].fades;
+        if group {
+            flush(&mut enc.cmds, &mut enc.seg, enc.out.len());
+            enc.cmds.push(Cmd::FadeStart { node: n, opacity });
+        }
         let start = enc.out.len() as u32;
         let image = self.emit_own(n, origin, opacity, clip, &mut enc.out);
         if let Some((at, image)) = image {
             isolate_image(&mut enc.cmds, &mut enc.seg, at, image);
         }
-        let shown_opacity = self.shown_paint(n).opacity;
         let node = &mut self.nodes[n as usize];
         node.inst_start = start;
         node.inst_len = enc.out.len() as u32 - start;
@@ -392,29 +412,51 @@ impl Ui {
         node.drawn_origin = origin;
         node.drawn_opacity = opacity;
         node.drawn_clip = clip;
-        let opacity = opacity * shown_opacity;
         let cut = node.clips().then(|| node.padding_box(origin));
-        let child_clip = cut.map_or(clip, |cut| intersect(clip, clip_of(cut)));
         if node.own_layer != NONE && !is_layer_root {
             let own = node.own_layer;
             node.copyable = false;
             node.sub_len = enc.out.len() as u32 - start;
             flush(&mut enc.cmds, &mut enc.seg, enc.out.len());
-            enc.cmds.push(Cmd::Child { layer: own, origin, clip: array_rect(clip), cut });
+            enc.cmds.push(Cmd::Child { layer: own, origin, clip: array_rect(clip), cut, opacity });
             return;
         }
-        let mut copyable = image.is_none();
+        let children_copyable = self.encode_children(n, origin, opacity, clip, cut, enc);
+        if group {
+            flush(&mut enc.cmds, &mut enc.seg, enc.out.len());
+            enc.cmds.push(Cmd::FadeEnd);
+        }
+        let node = &mut self.nodes[n as usize];
+        node.copyable = image.is_none() && !node.fades && children_copyable;
+        node.sub_len = enc.out.len() as u32 - start;
+    }
+
+    /// A fade group at rest stops being one. At rest means that no transition
+    /// runs on it and that its opacity and the one above it are 1. It would be
+    /// encoded at 1 either way, so the bits do not change.
+    fn dissolve_at_rest(&mut self, n: u32, opacity: f32, shown: f32) {
+        let node = &mut self.nodes[n as usize];
+        if node.fades && opacity == 1. && shown == 1. && node.anim.is_none() {
+            node.fades = false;
+        }
+    }
+
+    /// Encodes the children of `n` in order. When `n` is a fade group they are
+    /// encoded at 1, as its own paint is. Otherwise they fade with `n`'s
+    /// opacity, which is baked in. Returns whether every child can be copied.
+    fn encode_children(&mut self, n: u32, origin: Point, opacity: f32, clip: [f32; 4], cut: Option<Rect>, enc: &mut Encoding) -> bool {
+        let below = self.paint_alpha(n, opacity, self.shown_paint(n).opacity);
+        let child_clip = cut.map_or(clip, |cut| intersect(clip, clip_of(cut)));
+        let mut copyable = true;
         for k in 0..self.nodes[n as usize].children.len() {
             let c = self.nodes[n as usize].children[k];
             let loc = self.nodes[c as usize].layout.location;
             let origin = Point { x: origin.x + loc.x, y: origin.y + loc.y };
-            self.encode_node(c, origin, opacity, child_clip, false, enc);
+            self.encode_node(c, origin, below, child_clip, false, enc);
             let child = &self.nodes[c as usize];
             copyable &= child.style.display == taffy::Display::None || child.copyable;
         }
-        let node = &mut self.nodes[n as usize];
-        node.copyable = copyable;
-        node.sub_len = enc.out.len() as u32 - start;
+        copyable
     }
 
     /// Whether the subtree of `n` can be copied: none of it was touched, it
@@ -490,13 +532,20 @@ impl Ui {
         image
     }
 
+    /// The alpha the paint of `n` and its children are encoded at, given the
+    /// product `above` of its ancestors' opacities and its own `shown` opacity.
+    /// A fade group is encoded at 1: the plan multiplies its opacity in.
+    fn paint_alpha(&self, n: u32, above: f32, shown: f32) -> f32 {
+        if self.nodes[n as usize].fades { 1. } else { above * shown }
+    }
+
     fn emit_drawing(&mut self, n: u32, origin: Point, opacity: f32, clip: [f32; 4], out: &mut Vec<Instance>) -> Option<(usize, ImageId)> {
         // A field's instances all carry its box as their clip. A patch takes
         // the clip from the node's first instance, so they must agree.
         let is_field = self.host_of_field(n).is_some();
         let clip = if is_field { self.box_clip(n, origin, clip) } else { clip };
         let shown = self.shown_paint(n);
-        let alpha = opacity * shown.opacity;
+        let alpha = self.paint_alpha(n, opacity, shown.opacity);
         let image_at = self.emit_box(n, &shown, origin, alpha, clip, out);
         if alpha > 0.
             && let Some(painter) = self.nodes[n as usize].painter.clone()
@@ -706,32 +755,47 @@ impl Ui {
         plan.clear();
         let root_layer = self.nodes[self.root as usize].own_layer;
         let viewport = Rect::new(0., 0., self.viewport.w, self.viewport.h);
-        self.plan_layer(root_layer, Point::default(), 1., viewport, &mut plan);
+        self.plan_layer(root_layer, Point::default(), 1., viewport, 1., &mut plan);
         let host_layer = self.nodes[self.overlay_host as usize].own_layer;
-        self.plan_layer(host_layer, Point::default(), 1., viewport, &mut plan);
+        self.plan_layer(host_layer, Point::default(), 1., viewport, 1., &mut plan);
         self.plan = plan;
     }
 
-    /// Plans a layer drawn at `offset` in window coordinates, at `zoom`.
-    fn plan_layer(&self, l: u32, offset: Point, zoom: f32, clip: Rect, plan: &mut Vec<DrawItem>) {
+    /// Plans a layer drawn at `offset` in window coordinates, at `zoom`, and
+    /// multiplied by `opacity`: the opacity of the layer's ancestors.
+    fn plan_layer(&self, l: u32, offset: Point, zoom: f32, clip: Rect, opacity: f32, plan: &mut Vec<DrawItem>) {
+        let layer = &self.layers[l as usize];
         // A layer whose root has a zero, negative or not finite scale is not drawn, and neither is what it holds.
-        if !self.shown_paint(self.layers[l as usize].root).transform.is_drawable() {
+        if !self.shown_paint(layer.root).transform.is_drawable() {
             return;
         }
-        for cmd in &self.layers[l as usize].cmds {
+        // A layer that does not draw its root starts its children at 1, so its root's opacity is multiplied in here.
+        let mut top = if layer.kind == LayerKind::Root { opacity } else { fade(opacity, self.shown_paint(layer.root).opacity) };
+        // Nothing in a layer at opacity 0 is drawn, so its walk is skipped.
+        if top <= 0. {
+            return;
+        }
+        // The `top` of each enclosing fade group, to return to at its end.
+        let mut outer: Vec<f32> = Vec::new();
+        for cmd in &layer.cmds {
             match *cmd {
                 Cmd::Draw { start, len, image } => {
                     if len > 0 {
-                        plan.push(DrawItem { layer: l, start, len, offset, zoom, clip, image });
+                        push_draw(plan, DrawItem { layer: l, start, len, offset, zoom, clip, opacity: top, image });
                     }
                 }
-                Cmd::Child { layer, origin, clip: child_clip, cut } => {
-                    let (child_offset, child_zoom, window_clip) = self.place_child(layer, origin, child_clip, cut, offset, zoom);
+                Cmd::FadeStart { node, opacity: above } => {
+                    outer.push(top);
+                    top = fade(fade(top, above), self.shown_paint(node).opacity);
+                }
+                Cmd::FadeEnd => top = outer.pop().unwrap_or(top),
+                Cmd::Child { layer: child, origin, clip: child_clip, cut, opacity: above } => {
+                    let (child_offset, child_zoom, window_clip) = self.place_child(child, origin, child_clip, cut, offset, zoom);
                     let clip = clip.intersect(&window_clip);
                     if clip.is_empty() {
                         continue;
                     }
-                    self.plan_layer(layer, child_offset, child_zoom, clip, plan);
+                    self.plan_layer(child, child_offset, child_zoom, clip, fade(top, above), plan);
                 }
             }
         }
@@ -761,6 +825,35 @@ impl Ui {
         }
         (at, child_zoom, window_clip)
     }
+}
+
+/// `a * b` clamped to 0..=1. A NaN is 0, so an opacity that is not a number draws nothing.
+pub(crate) fn fade(a: f32, b: f32) -> f32 {
+    let v = a * b;
+    if v.is_nan() { 0. } else { v.clamp(0., 1.) }
+}
+
+/// Adds a draw call to the plan. A call with opacity 0 is not added. A call
+/// that goes on from the last one, with the same layer, place, cut and
+/// opacity, and no image, joins it, so a fade group that is back at 1 costs no call.
+fn push_draw(plan: &mut Vec<DrawItem>, item: DrawItem) {
+    if item.opacity <= 0. {
+        return;
+    }
+    if let Some(last) = plan.last_mut()
+        && item.image.is_none()
+        && last.image.is_none()
+        && last.layer == item.layer
+        && last.start + last.len == item.start
+        && last.offset == item.offset
+        && last.zoom == item.zoom
+        && last.clip == item.clip
+        && last.opacity == item.opacity
+    {
+        last.len += item.len;
+        return;
+    }
+    plan.push(item);
 }
 
 /// The state of one encode of a layer: the instances of the last encode,

@@ -13,7 +13,7 @@ struct Instance {
 
 // a: viewport width and height in device pixels, layer offset in logical pixels.
 // b: scale, mask atlas width, mask atlas height, zoom of the layer (1 unless a transform scales it).
-// c: colour atlas width and height, which is square.
+// c: colour atlas width and height, which is square, and the opacity the colours of the call are multiplied by.
 struct Uniforms {
     float4 a;
     float4 b;
@@ -68,8 +68,8 @@ vertex VOut vs(uint vid [[vertex_id]], uint iid [[instance_id]],
     o.local = corner * box.zw;
     o.size = box.zw;
     o.clip = (u.a.zwzw + i.clip * zoom) * u.b.x;
-    o.color = unpack_unorm4x8_to_float(i.color);
-    o.border_color = unpack_unorm4x8_to_float(i.border_color);
+    o.color = unpack_unorm4x8_to_float(i.color) * u.c.z;
+    o.border_color = unpack_unorm4x8_to_float(i.border_color) * u.c.z;
     o.radii = i.data;
     o.border = i.border;
     o.kind = i.kind;
