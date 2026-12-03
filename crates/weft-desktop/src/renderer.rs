@@ -830,12 +830,35 @@ mod tests {
         assert_eq!(rest, wgpu::Limits::default(), "only the bindings differ");
     }
 
+
+    #[test]
+    fn a_clip_cuts_a_box_and_a_box_without_a_clip_or_border_keeps_its_colour_and_its_soft_edge() {
+        let root = div()
+            .size_full()
+            .child(div().absolute().left(2.).top(2.).w(40.).h(40.).rounded(10.).bg(rgb(0xff0000)))
+            .child(div().absolute().left(50.).top(0.).w(20.).h(40.).overflow_hidden().child(div().absolute().left(-30.).top(0.).w(100.).h(40.).bg(rgb(0x0000ff))))
+            .child(div().absolute().left(0.).top(50.).w(30.).h(30.).border(4.).border_color(rgb(0x00ff00)).bg(rgb(0xff0000)));
+        let mut ui = Ui::new(Box::new(FakeText::default()), size(100., 100.), 1., root);
+        ui.prepare();
+        let mut renderer = Renderer::new().unwrap();
+        let bytes = renderer.capture(&ui, 100, 100).unwrap();
+        assert_eq!(pixel(&bytes, 100, 22, 22), [0x00, 0x00, 0xff, 0xff], "well inside the rounded box");
+        assert_eq!(pixel(&bytes, 100, 2, 2), [255, 255, 255, 255], "the cut corner shows the page");
+        let edge = pixel(&bytes, 100, 5, 4);
+        assert!(edge != [255, 255, 255, 255] && edge != [0x00, 0x00, 0xff, 0xff], "a soft pixel on the corner curve: {edge:?}");
+        assert_eq!(pixel(&bytes, 100, 60, 20), [0xff, 0x00, 0x00, 0xff], "inside the clip");
+        assert_eq!(pixel(&bytes, 100, 45, 20), [255, 255, 255, 255], "left of the clip");
+        assert_eq!(pixel(&bytes, 100, 75, 20), [255, 255, 255, 255], "right of the clip");
+        assert_eq!(pixel(&bytes, 100, 2, 65), [0x00, 0xff, 0x00, 0xff], "the border");
+        assert_eq!(pixel(&bytes, 100, 15, 65), [0x00, 0x00, 0xff, 0xff], "inside the border");
+        assert!(renderer.take_errors().is_empty());
+    }
+
     #[test]
     fn the_windows_limit_holds_sixteen_thousand_images_and_never_raises_a_lower_limit() {
         const DX12_DESCRIPTORS_PER_IMAGE: usize = 4;
         assert!(16_000 * DX12_DESCRIPTORS_PER_IMAGE <= DX12_BINDINGS as usize);
-        let mut small = wgpu::Limits::default();
-        small.max_non_sampler_bindings = 1_000;
+        let small = wgpu::Limits { max_non_sampler_bindings: 1_000, ..wgpu::Limits::default() };
         assert_eq!(device_descriptor_for(small.clone(), true).required_limits, small);
     }
 

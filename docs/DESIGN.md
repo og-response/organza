@@ -222,6 +222,20 @@ glyph rasterisation). Tests use a fake backend, so the core runs headless.
 The core forbids `unsafe`; a differential fuzz test checks that patched
 frames match a full rebuild over thousands of random trees and edits.
 
+## The DX12 device on Windows
+
+`weft-desktop` asks wgpu for a DX12 device with a smaller descriptor heap and
+smaller memory blocks than wgpu's default. The heap is sized by
+`max_non_sampler_bindings`, 65,536 here. Each image has its own bind group, and
+DX12 gives it four descriptors: three textures and a view of the buffer with its
+sampler's index. So 16,384 images fit at once, and a page with 16,000 draws
+right. When the heap is full, wgpu answers `create_bind_group` with an
+out-of-memory error. The renderer catches it in an error scope, leaves that
+image out of the page and tries it again on the next frame, so the device and
+the other images are fine. Device memory comes in blocks of 1 to 4 MiB. macOS
+and Linux keep wgpu's limits and hints. The instance leaves out the validation
+of indirect draws, because Weft has none.
+
 ## Shaping simple text on Windows and Linux
 
 `weft-desktop` shapes with cosmic-text. For a text that is only words, digits
