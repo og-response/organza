@@ -224,6 +224,69 @@ Objective-C allocations (they do not go through Rust's allocator), and all GPU
 memory. It is not the footprint, and the table above is not comparable with it.
 The patches to the other two frameworks are not in this repository.
 
+## On Windows, without a window
+
+Measured on 3 December 2026 on a Windows PC with an integrated GPU
+(DirectX 12). The
+same no-window harness as above: each frame is one step of a 60 Hz virtual
+clock, the scenario's timers and event, layout, text, and the instance buffers.
+**Left out on all sides: GPU commands, atlas upload and present.** 30 warm-up
+frames, 240 measured, one process per cell.
+
+Unit: CPU cycles of the main thread per frame (`QueryThreadCycleTime`, steps of
+about 310 cycles, the cost of the counter removed), median over the 240 frames.
+Each cell is the median of eight rounds (Weft) or six rounds (GPUI). The
+spread is (highest − lowest) ÷ median over the rounds. Weft main is 4cb2742;
+Weft branch has the changes of this section: memory hints, the fast hasher
+and kept shaping buffers. In each round the builds ran in a rotating order with
+the CPU under 15 % and no `cargo` or `rustc` running. The column "branch ÷ main"
+is the median of the eight in-round ratios.
+
+| Scenario | Weft main | Weft branch | spread % (main / branch) | branch ÷ main | GPUI | GPUI ÷ Weft branch |
+| --- | --- | --- | --- | --- | --- | --- |
+| ScrollTable | 306K | 277K | 9.0 / 9.8 | 0.90 | 15.74M | 57× |
+| RefreshTable | 263K | 220K | 8.1 / 7.3 | 0.83 | 14.79M | 67× |
+| ScrollList | 45.2K | 44.7K | 8.2 / 7.6 | 1.00 | 12.61M | 282× |
+| WorkspaceQuotes | 2.31M | 2.00M | 10.5 / 5.4 | 0.87 | 49.57M | 25× |
+| WorkspaceScroll | 2.57M | 2.23M | 8.1 / 6.7 | 0.88 | 48.55M | 22× |
+| WorkspaceHover | 2.23M | 1.94M | 17.4 / 6.0 | 0.87 | 47.86M | 25× |
+
+- GPUI Fast was not built on Windows. The GPUI column is upstream GPUI (gpui-pre
+  0.3.7) in a patched copy that runs the showcase with no window and no GPU
+  commands. Its spread over six rounds was 12–34 %. It was run in an earlier
+  session than the Weft rounds, so the last column compares two runs, not one round.
+- Spinner, ScrollSidebar and ScrollPage are left out, as above: Weft's share is
+  1.2K to 6.3K cycles, a few steps of the counter, so the ratio says little.
+- The text engines differ. Weft shapes with cosmic-text (harfrust) and draws
+  with swash; GPUI uses DirectWrite. Shaping was about a quarter of Weft's
+  WorkspaceQuotes cycles in an earlier profile, so the engine moves that row most.
+- Allocation count per frame, Weft main → branch (a counting build): WorkspaceQuotes
+  2658 → 2143, WorkspaceScroll 2873 → 2353, WorkspaceHover 2455 → 1989,
+  ScrollTable 496 → 383, RefreshTable 360 → 262.
+- Rounds 1 to 3 of the earlier GPUI run were 10–25 % slower than rounds 4 to 6
+  because other test runs used the PC. Use the in-round ratios, not single cells.
+
+### Memory on Windows
+
+Working set of the process, in MiB, median of 72 runs (a run is one scenario in
+one process). Weft main → branch, and GPUI:
+
+| When | Weft main | Weft branch | GPUI |
+| --- | --- | --- | --- |
+| After `Renderer::new` | 291 | 111 (−62 %) | not made |
+| After the first frame | 302 | 146 (−52 %) | |
+| At the end of a scenario, peak | 302 | 178 (145–189) | 42–55 |
+
+- The saving is one setting: the DX12 device is asked for memory over speed
+  (`MemoryHints::MemoryUsage`). Without it, wgpu reserves about 180 MB of device memory in
+  `request_device`. Only Windows has the setting; macOS and Linux keep wgpu's default.
+- GPUI's number has no drawing device and no atlases in it: its harness draws nothing and
+  makes only a small D3D11 device for emoji, while Weft's `Renderer::new` makes a real DX12 device. The two are not the same
+  kind of memory, so do not read 111 against 42 as a like-for-like gap.
+- The first frame costs the same: median in-round ratio 0.98 (range 0.76–1.19) over
+  nine scenarios and eight rounds. Uploading and drawing 240 changing texts per frame
+  with a capture each frame (a separate test program) took 0.98 of main's CPU cycles.
+
 ## An earlier build at 240 Hz
 
 The same benchmark with Weft c7bd173, from before the widgets and tag
