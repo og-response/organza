@@ -78,6 +78,28 @@ mod win {
         fn GetThreadTimes(thread: Handle, creation: *mut FileTime, exit: *mut FileTime, kernel: *mut FileTime, user: *mut FileTime) -> i32;
         fn GetProcessTimes(process: Handle, creation: *mut FileTime, exit: *mut FileTime, kernel: *mut FileTime, user: *mut FileTime) -> i32;
         fn K32GetProcessMemoryInfo(process: Handle, counters: *mut MemoryCounters, cb: u32) -> i32;
+        fn QueryThreadCycleTime(thread: Handle, cycles: *mut u64) -> i32;
+    }
+
+    /// CPU cycles the calling thread has run, counted at the processor's
+    /// constant reference rate.
+    pub fn thread_cycles() -> u64 {
+        let mut cycles = 0;
+        // SAFETY: the pseudo handle needs no closing, and the call writes one u64.
+        unsafe { QueryThreadCycleTime(GetCurrentThread(), &mut cycles) };
+        cycles
+    }
+
+    /// Thread cycles a second, measured once by spinning for 50 ms.
+    pub fn cycles_per_second() -> f64 {
+        static RATE: std::sync::OnceLock<f64> = std::sync::OnceLock::new();
+        *RATE.get_or_init(|| {
+            let (start, cycles) = (std::time::Instant::now(), thread_cycles());
+            while start.elapsed() < Duration::from_millis(50) {
+                std::hint::spin_loop();
+            }
+            (thread_cycles() - cycles) as f64 / start.elapsed().as_secs_f64()
+        })
     }
 
     /// Kernel and user time of the calling thread, or of the process.
@@ -102,9 +124,11 @@ mod win {
     }
 }
 
+/// `GetThreadTimes` moves in steps of a scheduler tick (15.6 ms), far longer
+/// than a frame, so the thread's cycles are counted and turned into time.
 #[cfg(windows)]
 pub fn main_thread_cpu_time() -> Duration {
-    win::cpu_time(true)
+    Duration::from_secs_f64(win::thread_cycles() as f64 / win::cycles_per_second())
 }
 
 #[cfg(windows)]

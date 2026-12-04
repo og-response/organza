@@ -421,7 +421,7 @@ device and the built showcase), the first frame, and memory: the footprint on ma
 resident set on Linux and the working set on Windows, at the end of each scenario and at
 its peak. `--json PATH` writes the same as JSON.
 
-The `bench` workflow (`.github/workflows/bench.yml`) builds it on Ubuntu 24.04, macOS 15
+The `bench` workflow (`.github/workflows/bench.yml`) builds it on Ubuntu 24.04, macOS 26
 and Windows Server 2025, runs it three times on each and puts the medians
 (`bench/ci_summary.py`) in the job summary; the reports are kept as artifacts. It runs on
 pushes to `main` that touch the code, on pull requests that touch `weft-perf` or
@@ -429,23 +429,30 @@ pushes to `main` that touch the code, on pull requests that touch `weft-perf` or
 draws with Mesa's software Vulkan, Windows with WARP), so compare a system with itself
 over time, not with another system or with the tables above.
 
-First run, 4 December 2026, a Linux container with 4 cores and Mesa's software Vulkan
-(lavapipe), one run of 240 frames per scenario:
+First CI run, 4 December 2026 (6356a84), hosted runners, median of three runs of 240
+frames per scenario. CPU is main-thread CPU per frame in ms, p50 / p95; memory is in MiB
+at the end of the scenario.
 
-Start: 1539 ms to a GPU device and the built showcase (most of it lavapipe), first frame
-9.6 ms. Memory after the first frame 109.2 MiB, peak 118.9 MiB.
+| Scenario | Linux CPU | macOS CPU | Windows CPU | Linux mem | macOS mem | Windows mem |
+| --- | --- | --- | --- | --- | --- | --- |
+| Spinner | 0.05 / 0.07 | 0.01 / 0.03 | 0.02 / 0.04 | 100 | 20 | 34 |
+| ScrollSidebar | 0.06 / 0.08 | 0.01 / 0.03 | 0.02 / 0.04 | 100 | 20 | 34 |
+| ScrollPage | 0.06 / 0.07 | 0.01 / 0.03 | 0.02 / 0.04 | 100 | 20 | 34 |
+| ScrollTable | 0.20 / 0.26 | 0.06 / 0.12 | 0.16 / 0.23 | 101 | 23 | 36 |
+| RefreshTable | 0.13 / 0.19 | 0.03 / 0.08 | 0.10 / 0.17 | 102 | 23 | 37 |
+| ScrollList | 0.11 / 0.25 | 0.03 / 0.12 | 0.07 / 0.23 | 102 | 24 | 38 |
+| WorkspaceQuotes | 0.83 / 1.02 | 0.28 / 0.55 | 0.82 / 1.29 | 109 | 38 | 48 |
+| WorkspaceScroll | 0.93 / 1.12 | 0.34 / 0.58 | 0.99 / 1.36 | 110 | 39 | 49 |
+| WorkspaceHover | 0.80 / 0.98 | 0.26 / 0.46 | 0.79 / 1.02 | 110 | 39 | 50 |
+| Start (device + showcase / first frame, ms) | 43 / 6.4 | 28 / 24.2 | 137 / 81.1 | | | |
+| Peak memory | | | | 110 | 39 | 50 |
 
-| Scenario | CPU p50 ms | CPU p95 ms | CPU p99 ms | Process CPU | Resident set MiB |
-| --- | --- | --- | --- | --- | --- |
-| Spinner | 0.03 | 0.06 | 0.35 | 0% | 109 |
-| ScrollSidebar | 0.05 | 0.09 | 0.25 | 0% | 109 |
-| ScrollPage | 0.04 | 0.07 | 0.21 | 0% | 109 |
-| ScrollTable | 0.15 | 0.26 | 0.34 | 1% | 110 |
-| RefreshTable | 0.08 | 0.20 | 0.25 | 1% | 111 |
-| ScrollList | 0.12 | 0.31 | 0.35 | 1% | 111 |
-| WorkspaceQuotes | 0.89 | 1.43 | 2.04 | 5% | 119 |
-| WorkspaceScroll | 0.96 | 1.58 | 1.99 | 5% | 119 |
-| WorkspaceHover | 0.73 | 1.22 | 2.92 | 4% | 119 |
+- Linux draws with lavapipe, a software GPU in the process, so its memory holds the
+  driver's own buffers; that is most of the gap to the other two.
+- On Windows CPU per frame comes from the thread's cycles (`QueryThreadCycleTime`) at a
+  rate measured once, since `GetThreadTimes` moves in 15.6 ms steps.
+- The same Linux job read WorkspaceQuotes at 0.56 ms one run earlier: shared runners
+  move by a third between runs, so look for steps larger than that.
 
 ## An earlier build at 240 Hz
 
