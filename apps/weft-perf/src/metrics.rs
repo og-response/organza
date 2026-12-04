@@ -11,6 +11,7 @@ pub fn percentile(sorted: &[f64], p: f64) -> f64 {
     sorted.get(((sorted.len() as f64 - 1.) * p).round() as usize).copied().unwrap_or(0.)
 }
 
+#[cfg(unix)]
 fn clock_time(clock: libc::clockid_t) -> Duration {
     let mut time = std::mem::MaybeUninit::<libc::timespec>::uninit();
     // SAFETY: clock_gettime fills `time` when it returns 0.
@@ -23,12 +24,92 @@ fn clock_time(clock: libc::clockid_t) -> Duration {
     }
 }
 
+#[cfg(unix)]
 pub fn main_thread_cpu_time() -> Duration {
     clock_time(libc::CLOCK_THREAD_CPUTIME_ID)
 }
 
+#[cfg(unix)]
 fn process_cpu_time() -> Duration {
     clock_time(libc::CLOCK_PROCESS_CPUTIME_ID)
+}
+
+/// The few kernel32 calls the numbers need on Windows.
+#[cfg(windows)]
+mod win {
+    use std::time::Duration;
+
+    #[repr(C)]
+    #[derive(Default)]
+    pub struct FileTime {
+        low: u32,
+        high: u32,
+    }
+
+    impl FileTime {
+        /// A FILETIME span is in steps of 100 ns.
+        pub fn duration(&self) -> Duration {
+            Duration::from_nanos(((self.high as u64) << 32 | self.low as u64) * 100)
+        }
+    }
+
+    /// `PROCESS_MEMORY_COUNTERS`.
+    #[repr(C)]
+    #[derive(Default)]
+    pub struct MemoryCounters {
+        pub cb: u32,
+        pub page_fault_count: u32,
+        pub peak_working_set_size: usize,
+        pub working_set_size: usize,
+        pub quota_peak_paged_pool_usage: usize,
+        pub quota_paged_pool_usage: usize,
+        pub quota_peak_non_paged_pool_usage: usize,
+        pub quota_non_paged_pool_usage: usize,
+        pub pagefile_usage: usize,
+        pub peak_pagefile_usage: usize,
+    }
+
+    type Handle = *mut core::ffi::c_void;
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetCurrentThread() -> Handle;
+        fn GetCurrentProcess() -> Handle;
+        fn GetThreadTimes(thread: Handle, creation: *mut FileTime, exit: *mut FileTime, kernel: *mut FileTime, user: *mut FileTime) -> i32;
+        fn GetProcessTimes(process: Handle, creation: *mut FileTime, exit: *mut FileTime, kernel: *mut FileTime, user: *mut FileTime) -> i32;
+        fn K32GetProcessMemoryInfo(process: Handle, counters: *mut MemoryCounters, cb: u32) -> i32;
+    }
+
+    /// Kernel and user time of the calling thread, or of the process.
+    pub fn cpu_time(thread: bool) -> Duration {
+        let (mut creation, mut exit, mut kernel, mut user) = Default::default();
+        // SAFETY: the pseudo handles need no closing, and the call fills the four times.
+        let ok = unsafe {
+            if thread {
+                GetThreadTimes(GetCurrentThread(), &mut creation, &mut exit, &mut kernel, &mut user)
+            } else {
+                GetProcessTimes(GetCurrentProcess(), &mut creation, &mut exit, &mut kernel, &mut user)
+            }
+        };
+        if ok == 0 { Duration::ZERO } else { kernel.duration() + user.duration() }
+    }
+
+    pub fn memory() -> Option<MemoryCounters> {
+        let mut counters = MemoryCounters { cb: size_of::<MemoryCounters>() as u32, ..Default::default() };
+        // SAFETY: `counters` is as large as `cb` says.
+        let ok = unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &mut counters, counters.cb) };
+        (ok != 0).then_some(counters)
+    }
+}
+
+#[cfg(windows)]
+pub fn main_thread_cpu_time() -> Duration {
+    win::cpu_time(true)
+}
+
+#[cfg(windows)]
+fn process_cpu_time() -> Duration {
+    win::cpu_time(false)
 }
 
 /// Instructions the calling thread has retired, from the kernel's per-thread
@@ -74,6 +155,11 @@ struct RusageInfo {
     rest: [u64; 18],
 }
 
+/// `ri_lifetime_max_phys_footprint` in `unread`: it is the 29th u64 after the
+/// uuid (from `ri_user_time`), and `unread` starts at the 9th.
+#[cfg(target_os = "macos")]
+const LIFETIME_MAX_FOOTPRINT: usize = 28 - 8;
+
 #[cfg(target_os = "macos")]
 fn rusage_info() -> Option<RusageInfo> {
     const RUSAGE_INFO_V6: libc::c_int = 6;
@@ -96,15 +182,57 @@ fn core_cpu_time() -> Option<CoreCpu> {
     None
 }
 
-/// The process's memory footprint: what Activity Monitor shows.
+/// The process's memory now: the footprint Activity Monitor shows on macOS,
+/// the resident set on Linux, the working set on Windows.
 #[cfg(target_os = "macos")]
 pub fn memory_footprint() -> Option<u64> {
     Some(rusage_info()?.phys_footprint)
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
+pub fn memory_footprint() -> Option<u64> {
+    proc_status_kib("VmRSS:").map(|kib| kib * 1024)
+}
+
+#[cfg(windows)]
+pub fn memory_footprint() -> Option<u64> {
+    win::memory().map(|m| m.working_set_size as u64)
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
 pub fn memory_footprint() -> Option<u64> {
     None
+}
+
+/// The highest [`memory_footprint`] of the process so far. On macOS it is the
+/// lifetime peak of the footprint, on Linux the resident set's high-water mark
+/// and on Windows the peak working set.
+#[cfg(target_os = "macos")]
+pub fn peak_memory() -> Option<u64> {
+    let info = rusage_info()?;
+    Some(info.unread[LIFETIME_MAX_FOOTPRINT])
+}
+
+#[cfg(target_os = "linux")]
+pub fn peak_memory() -> Option<u64> {
+    proc_status_kib("VmHWM:").map(|kib| kib * 1024)
+}
+
+#[cfg(windows)]
+pub fn peak_memory() -> Option<u64> {
+    win::memory().map(|m| m.peak_working_set_size as u64)
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
+pub fn peak_memory() -> Option<u64> {
+    None
+}
+
+#[cfg(target_os = "linux")]
+fn proc_status_kib(key: &str) -> Option<u64> {
+    let status = std::fs::read_to_string("/proc/self/status").ok()?;
+    let line = status.lines().find(|line| line.starts_with(key))?;
+    line[key.len()..].trim().trim_end_matches("kB").trim().parse().ok()
 }
 
 #[derive(Clone, Copy)]

@@ -9,6 +9,10 @@
 //! `--scale S`); with `--auto` it measures the page (`--frames N`); `--plain`
 //! draws it with flat colours and no transitions.
 //!
+//! `weft-perf --headless --auto` runs the scenarios with no window, through
+//! the wgpu renderer; it is the only mode on Windows and Linux. `--json PATH`
+//! also writes the report as JSON.
+//!
 //! `weft-perf --bench-icons` times the icon rasterizer against Core Graphics.
 //!
 //! `weft-perf --shoot PATH` writes a PNG of the showcase and exits, with no
@@ -24,6 +28,7 @@ mod auto;
 mod clock;
 #[cfg(target_os = "macos")]
 mod gallery;
+mod headless;
 #[cfg(target_os = "macos")]
 mod icon_bench;
 mod metrics;
@@ -76,8 +81,17 @@ fn main() {
     use weft::{Key, Ui};
     use weft_macos::{App, FrameInfo, WindowOptions};
 
+    let began = std::time::Instant::now();
     if has_flag(clock::HOLD_CLOCK_FLAG) {
         clock::hold();
+    }
+    if has_flag("--headless") {
+        if has_flag("--list") {
+            auto::list();
+        } else {
+            headless::run(began);
+        }
+        return;
     }
     if has_flag("--gallery") {
         gallery::run();
@@ -154,7 +168,19 @@ fn main() {
     );
 }
 
+/// Windows and Linux: the scenarios with no window, as `--headless --auto`.
 #[cfg(not(target_os = "macos"))]
 fn main() {
-    eprintln!("weft-perf runs on macOS for now");
+    let began = std::time::Instant::now();
+    if has_flag(clock::HOLD_CLOCK_FLAG) {
+        clock::hold();
+    }
+    if has_flag("--list") {
+        auto::list();
+    } else if has_flag("--auto") {
+        headless::run(began);
+    } else {
+        eprintln!("weft-perf opens no window here yet: run it with --headless --auto (or --list)");
+        std::process::exit(2);
+    }
 }

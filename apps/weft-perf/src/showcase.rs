@@ -101,6 +101,7 @@ fn page_name(page: usize) -> &'static str {
 }
 
 /// The index of the page whose name equals `name`, ignoring case.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub fn page_named(name: &str) -> Option<usize> {
     pages().position(|page| page.eq_ignore_ascii_case(name))
 }
@@ -913,6 +914,7 @@ impl Showcase {
 
     /// `--demo`: scrolls the sidebar, a page, the table and the list in
     /// turn, [`DEMO_STEP`] each, as gpui_perf's `--demo` does.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub fn start_demo(&mut self) {
         self.demo = Some(Instant::now());
     }

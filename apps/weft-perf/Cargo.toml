@@ -8,6 +8,7 @@ publish = false
 
 [dependencies]
 weft = { workspace = true }
+weft-desktop = { path = "../../crates/weft-desktop" }
 libc = "0.2"
 
 [target.'cfg(target_os = "macos")'.dependencies]

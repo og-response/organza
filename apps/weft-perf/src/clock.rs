@@ -40,8 +40,15 @@ impl Drop for ClockHold {
     }
 }
 
+/// The helper is only started on macOS.
+#[cfg(not(unix))]
+pub fn hold() -> ! {
+    std::process::exit(0)
+}
+
 /// The helper: spins at the main thread's quality of service until its
 /// parent exits.
+#[cfg(unix)]
 pub fn hold() -> ! {
     const QOS_CLASS_USER_INTERACTIVE: libc::c_uint = 0x21;
     #[cfg(target_os = "macos")]

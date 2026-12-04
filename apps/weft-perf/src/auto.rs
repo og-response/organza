@@ -98,6 +98,18 @@ pub struct AutoRun {
     encoded: u64,
     results: Vec<Result>,
     clock: ClockHold,
+    start: Option<Start>,
+}
+
+/// What it took to start, measured by the headless run.
+#[derive(Clone, Copy)]
+pub struct Start {
+    /// From `main` to an app with a GPU device and the showcase built.
+    pub build_ms: f64,
+    /// The first frame: layout, text and encoding of the first page.
+    pub first_frame_ms: f64,
+    /// The process's memory after the first frame, in bytes.
+    pub memory: Option<u64>,
 }
 
 impl AutoRun {
@@ -127,7 +139,12 @@ impl AutoRun {
             encoded: 0,
             results: Vec::new(),
             clock: ClockHold::start(),
+            start: None,
         }
+    }
+
+    pub fn set_start(&mut self, start: Start) {
+        self.start = Some(start);
     }
 
     /// Runs before each frame. Returns false once every scenario ran.
@@ -273,12 +290,74 @@ impl AutoRun {
             out,
             "\ncpu p50/p95/p99/max: main thread CPU per frame. instr p50: main thread instructions per frame. \
              proc: the whole process. p-cores: the share of the process's CPU time on performance cores. \
-             memory: the process's footprint at the end. nodes: live nodes at the end. laid out: nodes \
+             memory: the process's footprint (macOS), resident set (Linux) or working set (Windows) at the end. nodes: live nodes at the end. laid out: nodes \
              Taffy laid out per frame. encoded: instances encoded per frame (the rest are reused)."
         );
         if clock_held {
             let _ = writeln!(out, "Measured with a helper process holding the CPU's clock up; --no-hold-clock measures without it.");
         }
+        let mib = |bytes: Option<u64>| bytes.map_or("-".to_string(), |b| format!("{:.1} MiB", b as f64 / (1024. * 1024.)));
+        if let Some(start) = &self.start {
+            let _ = writeln!(
+                out,
+                "\nstart: {:.0} ms to a GPU device and the built showcase, then {:.1} ms for the first frame; memory after it {}",
+                start.build_ms,
+                start.first_frame_ms,
+                mib(start.memory)
+            );
+        }
+        let _ = writeln!(out, "peak memory: {}", mib(crate::metrics::peak_memory()));
         let _ = out.flush();
+        if let Some(path) = crate::flag_value("--json") {
+            if let Err(error) = std::fs::write(&path, self.json()) {
+                eprintln!("weft-perf: could not write {path}: {error}");
+                std::process::exit(1);
+            }
+        }
+    }
+
+    /// The report as JSON, for CI to keep and compare. Hand-written, so that
+    /// the benchmark needs no serializer.
+    fn json(&self) -> String {
+        let num = |v: f64| if v.is_finite() { format!("{v:.4}") } else { "null".into() };
+        let opt = |v: Option<f64>| v.map_or("null".to_string(), num);
+        let bytes = |v: Option<u64>| v.map_or("null".to_string(), |b| b.to_string());
+        let mut scenarios = Vec::new();
+        for r in &self.results {
+            let c = &r.cost;
+            scenarios.push(format!(
+                "    {{\"scenario\": \"{:?}\", \"fps\": {}, \"cpu_ms_p50\": {}, \"cpu_ms_p95\": {}, \"cpu_ms_p99\": {}, \"cpu_ms_max\": {},                  \"instructions_p50\": {}, \"process_cpu_percent\": {}, \"memory_mib\": {}, \"nodes\": {}, \"laid_out\": {}, \"encoded\": {}}}",
+                r.scenario,
+                num(c.fps),
+                num(r.p50),
+                num(r.p95),
+                num(r.p99),
+                num(r.max),
+                opt(r.instructions_p50),
+                num(c.process_cpu_percent),
+                opt(c.memory_mib),
+                r.nodes,
+                num(r.laid_out),
+                num(r.encoded),
+            ));
+        }
+        let start = self.start.map_or("null".to_string(), |s| {
+            format!(
+                "{{\"build_ms\": {}, \"first_frame_ms\": {}, \"memory_bytes\": {}}}",
+                num(s.build_ms),
+                num(s.first_frame_ms),
+                bytes(s.memory)
+            )
+        });
+        format!(
+            "{{\n  \"os\": \"{}\",\n  \"arch\": \"{}\",\n  \"mode\": \"{}\",\n  \"frames\": {},\n  \"start\": {},\n  \"peak_memory_bytes\": {},\n  \"scenarios\": [\n{}\n  ]\n}}\n",
+            std::env::consts::OS,
+            std::env::consts::ARCH,
+            if self.start.is_some() { "headless" } else { "window" },
+            self.measured_frames,
+            start,
+            bytes(crate::metrics::peak_memory()),
+            scenarios.join(",\n")
+        )
     }
 }

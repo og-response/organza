@@ -1,0 +1,58 @@
+# Speed and memory of the showcase scenarios on Linux, macOS and Windows:
+# `weft-perf --headless --auto`, three runs on each system, median of the three
+# in the job summary and every report kept as an artifact.
+#
+# Hosted runners share their machines and have no real GPU (Linux draws with
+# Mesa's software Vulkan, Windows with Microsoft's WARP adapter), so compare
+# numbers within one system over time, not across systems or with BENCHMARKS.md.
+name: bench
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["crates/**", "apps/**", "Cargo.toml", "Cargo.lock", "bench/ci_summary.py", ".github/workflows/bench.yml"]
+  pull_request:
+    paths: ["apps/weft-perf/**", "bench/**", ".github/workflows/bench.yml"]
+
+concurrency:
+  group: bench-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  RUNS: 3
+
+jobs:
+  bench:
+    name: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Vulkan software driver and fonts
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -y -q mesa-vulkan-drivers libvulkan1 fontconfig fonts-dejavu-core
+      - name: Build
+        run: cargo build --release --locked -p weft-perf
+      - name: Run
+        shell: bash
+        run: |
+          mkdir -p bench-out
+          bin=target/release/weft-perf
+          for i in $(seq 1 "$RUNS"); do
+            "$bin" --headless --auto --json "bench-out/${{ matrix.os }}-$i.json" | tee "bench-out/${{ matrix.os }}-$i.txt"
+          done
+      - name: Summary
+        shell: bash
+        run: $(command -v python3 || command -v python) bench/ci_summary.py bench-out/*.json | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bench-${{ matrix.os }}
+          path: bench-out/

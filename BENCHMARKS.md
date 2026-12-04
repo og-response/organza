@@ -409,6 +409,44 @@ column is main against a copy of itself, so it shows the noise.
 The heavy frame is cheaper. The light frame is inside the noise. The first frame
 is up to 1 % above the noise, too little to call either way.
 
+## On Linux, macOS and Windows, in CI
+
+`weft-perf --headless --auto` runs the nine scenarios with no window on every system,
+through `weft-desktop`'s wgpu renderer (Vulkan on Linux, Metal on macOS, DX12 on
+Windows). Frames are paced at 60 Hz of real time, so the showcase's timers fire as in a
+window; each frame runs the scenario's event, layout, text and the instance buffers.
+**Left out: GPU commands, atlas upload, present and the compositor.** The GPU device is
+made, so its memory is counted. Besides CPU per frame it prints the time to start (a GPU
+device and the built showcase), the first frame, and memory: the footprint on macOS, the
+resident set on Linux and the working set on Windows, at the end of each scenario and at
+its peak. `--json PATH` writes the same as JSON.
+
+The `bench` workflow (`.github/workflows/bench.yml`) builds it on Ubuntu 24.04, macOS 15
+and Windows Server 2025, runs it three times on each and puts the medians
+(`bench/ci_summary.py`) in the job summary; the reports are kept as artifacts. It runs on
+pushes to `main` that touch the code, on pull requests that touch `weft-perf` or
+`bench/`, and by hand. Hosted runners share their machines and have no real GPU (Linux
+draws with Mesa's software Vulkan, Windows with WARP), so compare a system with itself
+over time, not with another system or with the tables above.
+
+First run, 4 December 2026, a Linux container with 4 cores and Mesa's software Vulkan
+(lavapipe), one run of 240 frames per scenario:
+
+Start: 1539 ms to a GPU device and the built showcase (most of it lavapipe), first frame
+9.6 ms. Memory after the first frame 109.2 MiB, peak 118.9 MiB.
+
+| Scenario | CPU p50 ms | CPU p95 ms | CPU p99 ms | Process CPU | Resident set MiB |
+| --- | --- | --- | --- | --- | --- |
+| Spinner | 0.03 | 0.06 | 0.35 | 0% | 109 |
+| ScrollSidebar | 0.05 | 0.09 | 0.25 | 0% | 109 |
+| ScrollPage | 0.04 | 0.07 | 0.21 | 0% | 109 |
+| ScrollTable | 0.15 | 0.26 | 0.34 | 1% | 110 |
+| RefreshTable | 0.08 | 0.20 | 0.25 | 1% | 111 |
+| ScrollList | 0.12 | 0.31 | 0.35 | 1% | 111 |
+| WorkspaceQuotes | 0.89 | 1.43 | 2.04 | 5% | 119 |
+| WorkspaceScroll | 0.96 | 1.58 | 1.99 | 5% | 119 |
+| WorkspaceHover | 0.73 | 1.22 | 2.92 | 4% | 119 |
+
 ## An earlier build at 240 Hz
 
 The same benchmark with Weft c7bd173, from before the widgets and tag
@@ -637,6 +675,9 @@ GPUI_UPSTREAM=path/to/gpui_perf_upstream \
 ROUNDS=5 bench/compare.sh
 # Sizes: the same variables, plus GPUI_SRC=path/to/gpui-fast.
 bench/size.sh
+# No window, on Linux, macOS or Windows; also writes JSON.
+/tmp/target-weft/release/weft-perf --headless --auto --json report.json
+python3 bench/ci_summary.py report.json
 # Ten-minute soak of one showcase.
 bench/soak.sh weft /tmp/target-weft/release/weft-perf 10 15
 # The effects gallery, with and without effects, and a PNG of it.
