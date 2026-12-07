@@ -12,4 +12,4 @@ and the advisory is published, with credit to you if you want it.
 
 ## Supported versions
 
-Weft is before 1.0. Only the latest release gets security fixes.
+Organza is before 1.0. Only the latest release gets security fixes.

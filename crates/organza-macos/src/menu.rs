@@ -1,0 +1,402 @@
+//! The menu bar: one table of items as plain data, and the function that
+//! builds the AppKit menus from it. The table is tested without a window.
+
+use std::ffi::CString;
+
+use objc2::MainThreadOnly;
+use objc2::rc::Retained;
+use objc2::runtime::Sel;
+use objc2::sel;
+use objc2_app_kit::{NSApplication, NSEventModifierFlags, NSMenu, NSMenuItem};
+use objc2_foundation::{MainThreadMarker, NSString};
+use organza::{Key, Menu, MenuItem};
+
+/// The modifier keys of an item's key equivalent. Command is always held.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Modifiers {
+    Command,
+    CommandOption,
+    CommandShift,
+}
+
+/// One menu item: its title, its AppKit action, its key and modifiers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Item {
+    pub title: &'static str,
+    /// The action selector, such as `copy:`.
+    pub action: &'static str,
+    /// The key equivalent, lowercase. Empty for an item with no key.
+    pub key: &'static str,
+    pub modifiers: Modifiers,
+}
+
+/// A separator line between items.
+pub const SEPARATOR: Item = Item { title: "", action: "", key: "", modifiers: Modifiers::Command };
+
+/// The items of the menu named after the window. `{app}` in a title stands
+/// for the window title, as macOS writes "Quit Organza".
+pub const APP: &[Item] = &[
+    Item { title: "Hide {app}", action: "hide:", key: "h", modifiers: Modifiers::Command },
+    Item { title: "Hide Others", action: "hideOtherApplications:", key: "h", modifiers: Modifiers::CommandOption },
+    Item { title: "Show All", action: "unhideAllApplications:", key: "", modifiers: Modifiers::Command },
+    SEPARATOR,
+    Item { title: "Quit {app}", action: "terminate:", key: "q", modifiers: Modifiers::Command },
+];
+
+/// The Edit menu. Its actions go to the focused text input. Redo has the
+/// Shift modifier on the same lower-case key as Undo.
+pub const EDIT: &[Item] = &[
+    Item { title: "Undo", action: "undo:", key: "z", modifiers: Modifiers::Command },
+    Item { title: "Redo", action: "redo:", key: "z", modifiers: Modifiers::CommandShift },
+    SEPARATOR,
+    Item { title: "Cut", action: "cut:", key: "x", modifiers: Modifiers::Command },
+    Item { title: "Copy", action: "copy:", key: "c", modifiers: Modifiers::Command },
+    Item { title: "Paste", action: "paste:", key: "v", modifiers: Modifiers::Command },
+    Item { title: "Select All", action: "selectAll:", key: "a", modifiers: Modifiers::Command },
+];
+
+/// The Window menu.
+pub const WINDOW: &[Item] = &[
+    Item { title: "Minimize", action: "performMiniaturize:", key: "m", modifiers: Modifiers::Command },
+    Item { title: "Zoom", action: "performZoom:", key: "", modifiers: Modifiers::Command },
+    Item { title: "Close", action: "performClose:", key: "w", modifiers: Modifiers::Command },
+];
+
+/// Shows the menu bar: [`build_bar`] as the application's main menu.
+pub fn install(mtm: MainThreadMarker, app: &NSApplication, title: &str, menus: &[Menu]) {
+    app.setMainMenu(Some(&build_bar(mtm, title, menus)));
+}
+
+/// The menu bar, without showing it: the app menu, named `title`, then Edit,
+/// the app's `menus` in order, and Window. An item of the app's menus is
+/// tagged with its number across the menus, separators included, and its
+/// action is `organzaMenuItem:`.
+#[doc(hidden)]
+pub fn build_bar(mtm: MainThreadMarker, title: &str, menus: &[Menu]) -> Retained<NSMenu> {
+    let bar = NSMenu::new(mtm);
+    bar.addItem(&submenu(mtm, title, title, APP));
+    bar.addItem(&submenu(mtm, "Edit", title, EDIT));
+    let mut tag = 0;
+    for menu in menus {
+        bar.addItem(&app_submenu(mtm, menu, tag));
+        tag += menu.items.len();
+    }
+    bar.addItem(&submenu(mtm, "Window", title, WINDOW));
+    bar
+}
+
+/// A menu bar entry that opens a menu with `items`.
+fn submenu(mtm: MainThreadMarker, title: &str, app: &str, items: &[Item]) -> Retained<NSMenuItem> {
+    let menu = NSMenu::initWithTitle(NSMenu::alloc(mtm), &NSString::from_str(title));
+    for item in items {
+        menu.addItem(&entry(mtm, item, app));
+    }
+    holder(mtm, title, &menu)
+}
+
+/// A menu bar entry for one of the app's menus. Its items are numbered from
+/// `first_tag`, as [`item_at`] reads them.
+fn app_submenu(mtm: MainThreadMarker, menu: &Menu, first_tag: usize) -> Retained<NSMenuItem> {
+    let ns_menu = NSMenu::initWithTitle(NSMenu::alloc(mtm), &NSString::from_str(&menu.title));
+    for (i, item) in menu.items.iter().enumerate() {
+        ns_menu.addItem(&app_entry(mtm, item, first_tag + i));
+    }
+    holder(mtm, &menu.title, &ns_menu)
+}
+
+/// The bar entry that opens `menu`.
+fn holder(mtm: MainThreadMarker, title: &str, menu: &NSMenu) -> Retained<NSMenuItem> {
+    let holder = unsafe {
+        NSMenuItem::initWithTitle_action_keyEquivalent(
+            NSMenuItem::alloc(mtm),
+            &NSString::from_str(title),
+            None,
+            &NSString::new(),
+        )
+    };
+    holder.setSubmenu(Some(menu));
+    holder
+}
+
+/// The AppKit item for an app's menu item: it runs the view's `organzaMenuItem:`
+/// with its `tag`, and shows its shortcut.
+fn app_entry(mtm: MainThreadMarker, item: &MenuItem, tag: usize) -> Retained<NSMenuItem> {
+    if item.is_separator() {
+        return NSMenuItem::separatorItem(mtm);
+    }
+    let (key, flags) =
+        item.key().and_then(equivalent).unwrap_or_else(|| (String::new(), NSEventModifierFlags::empty()));
+    let menu_item = unsafe {
+        NSMenuItem::initWithTitle_action_keyEquivalent(
+            NSMenuItem::alloc(mtm),
+            &NSString::from_str(item.title()),
+            Some(sel!(organzaMenuItem:)),
+            &NSString::from_str(&key),
+        )
+    };
+    menu_item.setKeyEquivalentModifierMask(flags);
+    menu_item.setTag(tag as isize);
+    menu_item
+}
+
+/// The key equivalent text and modifier mask that show and match `key`. Letters
+/// are lower case, and the modifiers are in the mask. None for a name that
+/// is not a key organza names.
+pub fn equivalent(key: &Key) -> Option<(String, NSEventModifierFlags)> {
+    let mut flags = NSEventModifierFlags::empty();
+    for (held, flag) in [
+        (key.control, NSEventModifierFlags::Control),
+        (key.option, NSEventModifierFlags::Option),
+        (key.shift, NSEventModifierFlags::Shift),
+        (key.command, NSEventModifierFlags::Command),
+    ] {
+        if held {
+            flags |= flag;
+        }
+    }
+    Some((key_text(&key.name)?, flags))
+}
+
+/// The character AppKit matches for a key name: a letter in lower case, or
+/// the AppKit character of a named key.
+fn key_text(name: &str) -> Option<String> {
+    let mut chars = name.chars();
+    if let (Some(only), None) = (chars.next(), chars.next()) {
+        return Some(only.to_lowercase().collect());
+    }
+    let named = match name {
+        "enter" => '\r',
+        "escape" => '\u{1b}',
+        "tab" => '\t',
+        "space" => ' ',
+        "backspace" => '\u{7f}',
+        "delete" => '\u{f728}',
+        "up" => '\u{f700}',
+        "down" => '\u{f701}',
+        "left" => '\u{f702}',
+        "right" => '\u{f703}',
+        "home" => '\u{f729}',
+        "end" => '\u{f72b}',
+        "pageup" => '\u{f72c}',
+        "pagedown" => '\u{f72d}',
+        _ => return None,
+    };
+    Some(named.to_string())
+}
+
+/// The item of the app's `menus` with `tag`. Items are numbered across the
+/// menus in order, separators included, as the menu bar tags them.
+pub fn app_item(menus: &[Menu], tag: isize) -> Option<&MenuItem> {
+    let index = usize::try_from(tag).ok()?;
+    menus.iter().flat_map(|menu| &menu.items).nth(index)
+}
+
+/// The AppKit item for `item`: an action with its key, or a separator.
+fn entry(mtm: MainThreadMarker, item: &Item, app: &str) -> Retained<NSMenuItem> {
+    if item.title.is_empty() {
+        return NSMenuItem::separatorItem(mtm);
+    }
+    let action = CString::new(item.action).expect("menu actions have no NUL");
+    let menu_item = unsafe {
+        NSMenuItem::initWithTitle_action_keyEquivalent(
+            NSMenuItem::alloc(mtm),
+            &NSString::from_str(&item_title(item.title, app)),
+            Some(Sel::register(&action)),
+            &NSString::from_str(item.key),
+        )
+    };
+    menu_item.setKeyEquivalentModifierMask(item.modifiers.flags());
+    menu_item
+}
+
+/// The title an item shows: its template with `{app}` replaced by the window title.
+fn item_title(template: &str, app: &str) -> String {
+    template.replace("{app}", app)
+}
+
+impl Modifiers {
+    fn flags(self) -> NSEventModifierFlags {
+        match self {
+            Modifiers::Command => NSEventModifierFlags::Command,
+            Modifiers::CommandOption => NSEventModifierFlags::Command | NSEventModifierFlags::Option,
+            Modifiers::CommandShift => NSEventModifierFlags::Command | NSEventModifierFlags::Shift,
+        }
+    }
+}
+
+/// Whether the item with `action` is enabled. The Edit items need a focused
+/// text input. Undo and Redo need one that can undo or redo.
+pub fn item_enabled(action: &str, editing: bool, can_undo: bool, can_redo: bool) -> bool {
+    match action {
+        "undo:" => editing && can_undo,
+        "redo:" => editing && can_redo,
+        _ => editing,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_app_name_goes_into_the_hide_and_quit_titles() {
+        assert_eq!(item_title("Quit {app}", "Organza"), "Quit Organza");
+        assert_eq!(item_title("Hide {app}", "Organza"), "Hide Organza");
+        assert_eq!(item_title("Hide Others", "Organza"), "Hide Others");
+    }
+
+    fn titles(items: &[Item]) -> Vec<&'static str> {
+        items.iter().map(|item| item.title).collect()
+    }
+
+    fn find(items: &[Item], action: &str) -> Item {
+        items.iter().copied().find(|item| item.action == action).unwrap_or_else(|| panic!("no item for {action}"))
+    }
+
+    #[test]
+    fn the_app_menu_lists_hide_show_and_quit_in_order() {
+        assert_eq!(titles(APP), ["Hide {app}", "Hide Others", "Show All", "", "Quit {app}"]);
+    }
+
+    #[test]
+    fn hide_and_quit_use_the_standard_actions_and_keys() {
+        assert_eq!(
+            find(APP, "hide:"),
+            Item { title: "Hide {app}", action: "hide:", key: "h", modifiers: Modifiers::Command }
+        );
+        assert_eq!(
+            find(APP, "hideOtherApplications:"),
+            Item {
+                title: "Hide Others",
+                action: "hideOtherApplications:",
+                key: "h",
+                modifiers: Modifiers::CommandOption
+            }
+        );
+        assert_eq!(find(APP, "unhideAllApplications:").key, "");
+        assert_eq!(
+            find(APP, "terminate:"),
+            Item { title: "Quit {app}", action: "terminate:", key: "q", modifiers: Modifiers::Command }
+        );
+    }
+
+    #[test]
+    fn the_edit_menu_starts_with_undo_and_redo_then_cut_copy_paste_and_select_all() {
+        assert_eq!(titles(EDIT), ["Undo", "Redo", "", "Cut", "Copy", "Paste", "Select All"]);
+        assert_eq!(
+            find(EDIT, "undo:"),
+            Item { title: "Undo", action: "undo:", key: "z", modifiers: Modifiers::Command }
+        );
+        assert_eq!(
+            find(EDIT, "redo:"),
+            Item { title: "Redo", action: "redo:", key: "z", modifiers: Modifiers::CommandShift }
+        );
+        assert_eq!(find(EDIT, "cut:").key, "x");
+        assert_eq!(find(EDIT, "copy:").key, "c");
+        assert_eq!(find(EDIT, "paste:").key, "v");
+        assert_eq!(find(EDIT, "selectAll:").key, "a");
+        assert!(EDIT.iter().all(|item| item.modifiers == Modifiers::Command || item.action == "redo:"));
+    }
+
+    #[test]
+    fn undo_and_redo_are_enabled_only_when_the_focused_input_can_do_them() {
+        assert!(item_enabled("undo:", true, true, false));
+        assert!(!item_enabled("undo:", true, false, true));
+        assert!(!item_enabled("undo:", false, true, true));
+        assert!(item_enabled("redo:", true, false, true));
+        assert!(!item_enabled("redo:", true, true, false));
+        assert!(!item_enabled("redo:", false, true, true));
+    }
+
+    #[test]
+    fn the_other_edit_items_are_enabled_while_a_text_input_has_focus() {
+        assert!(item_enabled("cut:", true, false, false));
+        assert!(!item_enabled("copy:", false, true, true));
+    }
+
+    #[test]
+    fn the_window_menu_has_minimize_zoom_and_close() {
+        assert_eq!(titles(WINDOW), ["Minimize", "Zoom", "Close"]);
+        assert_eq!(find(WINDOW, "performMiniaturize:").key, "m");
+        assert_eq!(find(WINDOW, "performZoom:").key, "");
+        assert_eq!(find(WINDOW, "performClose:").key, "w");
+    }
+
+    #[test]
+    fn a_separator_is_an_item_with_no_title() {
+        assert!(SEPARATOR.title.is_empty());
+        assert!(APP.contains(&SEPARATOR));
+    }
+
+    fn shortcut(name: &str) -> Key {
+        Key { name: name.into(), ..Default::default() }
+    }
+
+    #[test]
+    fn a_letter_shortcut_is_lower_case_with_its_modifiers_in_the_mask() {
+        let key = Key { name: "S".into(), shift: true, command: true, ..Default::default() };
+        assert_eq!(equivalent(&key), Some(("s".into(), NSEventModifierFlags::Shift | NSEventModifierFlags::Command)));
+        assert_eq!(equivalent(&shortcut("k")).map(|(text, _)| text), Some("k".into()));
+    }
+
+    #[test]
+    fn every_modifier_reaches_the_mask() {
+        let key = Key { name: "a".into(), shift: true, control: true, option: true, command: true };
+        let all = NSEventModifierFlags::Shift
+            | NSEventModifierFlags::Control
+            | NSEventModifierFlags::Option
+            | NSEventModifierFlags::Command;
+        assert_eq!(equivalent(&key).map(|(_, flags)| flags), Some(all));
+        assert_eq!(equivalent(&shortcut("a")).map(|(_, flags)| flags), Some(NSEventModifierFlags::empty()));
+    }
+
+    #[test]
+    fn named_keys_give_their_appkit_equivalents() {
+        let expected = [
+            ("enter", "\r"),
+            ("escape", "\u{1b}"),
+            ("tab", "\t"),
+            ("space", " "),
+            ("backspace", "\u{7f}"),
+            ("delete", "\u{f728}"),
+            ("up", "\u{f700}"),
+            ("down", "\u{f701}"),
+            ("left", "\u{f702}"),
+            ("right", "\u{f703}"),
+            ("home", "\u{f729}"),
+            ("end", "\u{f72b}"),
+            ("pageup", "\u{f72c}"),
+            ("pagedown", "\u{f72d}"),
+        ];
+        for (name, text) in expected {
+            assert_eq!(equivalent(&shortcut(name)).map(|(t, _)| t), Some(text.to_string()), "{name}");
+        }
+    }
+
+    #[test]
+    fn every_key_name_organza_has_gives_an_appkit_character() {
+        for name in organza::KEY_NAMES {
+            assert!(equivalent(&shortcut(name)).is_some(), "{name}");
+        }
+        assert_eq!(organza::KEY_NAMES.len(), 14);
+    }
+
+    #[test]
+    fn an_unknown_key_name_gives_no_shortcut() {
+        assert_eq!(equivalent(&shortcut("f13")), None);
+        assert_eq!(equivalent(&shortcut("")), None);
+    }
+
+    #[test]
+    fn an_item_is_found_by_its_tag_across_the_menus_with_separators_counted() {
+        let menus = vec![
+            Menu::new("One").item(MenuItem::new("a", |_: &mut organza::Ui| {})).separator(),
+            Menu::new("Two").item(MenuItem::new("b", |_: &mut organza::Ui| {})),
+        ];
+        assert_eq!(app_item(&menus, 0).map(MenuItem::title), Some("a"));
+        assert!(app_item(&menus, 1).is_some_and(MenuItem::is_separator));
+        assert_eq!(app_item(&menus, 2).map(MenuItem::title), Some("b"));
+        assert!(app_item(&menus, 3).is_none());
+        assert!(app_item(&menus, -1).is_none());
+    }
+}

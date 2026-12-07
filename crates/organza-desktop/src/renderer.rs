@@ -1,0 +1,1452 @@
+//! wgpu: one pipeline, one vertex buffer per layer that is written only when
+//! the layer's version changes, one draw per plan item. Each frame is encoded
+//! and submitted at once, so one uniform buffer serves every item.
+
+use std::io;
+use std::ops::Range;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+
+use organza::scene::Instance;
+use organza::{Color, ImageId, Ui};
+use rustc_hash::FxHashMap;
+
+use crate::atlas::{Atlas, Kind, SharedAtlas};
+
+/// The bytes one item's uniforms take, and the stride they are placed at:
+/// a dynamic offset must be a multiple of the adapter's alignment, and 256
+/// is a multiple of every alignment an adapter reports.
+const UNIFORM_SIZE: usize = 48;
+const UNIFORM_STRIDE: usize = 256;
+/// The smallest vertex buffer: a layer with no instances still gets one.
+const MIN_BUFFER: u64 = 64;
+const INSTANCE_SIZE: usize = std::mem::size_of::<Instance>();
+/// A write to a buffer costs about as much as copying this many more instances,
+/// so closer changes share one write.
+const WRITE_GAP: u32 = 256;
+const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8Unorm;
+
+const INSTANCE_ATTRIBUTES: [wgpu::VertexAttribute; 7] = wgpu::vertex_attr_array![
+    0 => Float32x4, 1 => Float32x4, 2 => Float32x4, 3 => Uint32, 4 => Uint32, 5 => Float32, 6 => Uint32,
+];
+
+/// The vertex buffer of one layer, and the layer version it holds.
+#[derive(Default)]
+struct GpuLayer {
+    buffer: Option<wgpu::Buffer>,
+    capacity: u64,
+    version: u64,
+}
+
+/// Draws a [`Ui`] with wgpu. One `Renderer` draws one `Ui` for its whole
+/// life: it keeps the GPU buffers of that Ui's layers and its image textures.
+pub struct Renderer {
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    /// The formats a window's surface can take, empty when there is no window.
+    surface_formats: Vec<wgpu::TextureFormat>,
+    /// The surface has a size and wgpu took it, so it can be drawn.
+    configured: bool,
+    alpha_mode: wgpu::CompositeAlphaMode,
+    pipeline: wgpu::RenderPipeline,
+    uniform_layout: wgpu::BindGroupLayout,
+    texture_layout: wgpu::BindGroupLayout,
+    sampler: wgpu::Sampler,
+    /// The glyph atlases, shared with the text system that writes them.
+    mask_atlas: SharedAtlas,
+    colour_atlas: SharedAtlas,
+    /// The groups of the atlases (0 and 1), made again when an atlas changes.
+    /// Before an atlas is made its group reads a one-texel placeholder that
+    /// is clear, so glyph instances draw nothing.
+    mask_group: wgpu::BindGroup,
+    colour_group: wgpu::BindGroup,
+    empty_mask: wgpu::TextureView,
+    empty_colour: wgpu::TextureView,
+    /// The atlases' generations when their groups were last made.
+    generations: (u64, u64),
+    /// The picture group (2) for items with no image.
+    blank: wgpu::BindGroup,
+    /// The picture group of each image. A group holds its view, and the view
+    /// its texture. It is made once and no atlas change makes it again.
+    images: FxHashMap<ImageId, wgpu::BindGroup>,
+    /// How many images may be alive at once: what the DX12 descriptor heap holds,
+    /// see [`image_capacity`]. No cap on other backends.
+    image_cap: usize,
+    /// Images removed whose bind groups the GPU may still read, so that their
+    /// descriptors are not free yet. Counted against the cap until the work
+    /// that could read them is done.
+    retiring: Arc<AtomicUsize>,
+    layers: Vec<GpuLayer>,
+    /// The uniform buffer, its capacity and its group (3), which holds the
+    /// buffer and the sampler. Made again only when the buffer grows.
+    uniforms: Option<(wgpu::Buffer, u64, wgpu::BindGroup)>,
+    clear: wgpu::Color,
+    /// Uncaptured wgpu errors. Kept, not panicked on, so that they reach a test.
+    errors: Arc<Mutex<Vec<String>>>,
+    #[cfg(test)]
+    layer_uploads: usize,
+    #[cfg(test)]
+    written_bytes: usize,
+    #[cfg(test)]
+    image_uploads: usize,
+    #[cfg(test)]
+    atlas_groups: usize,
+}
+
+/// The instance of every renderer that has no window.
+static INSTANCE: OnceLock<wgpu::Instance> = OnceLock::new();
+
+/// Held while an adapter is requested and a device is made. On Linux the
+/// Vulkan loader crashes (SIGSEGV in `vkEnumeratePhysicalDevices`) when several
+/// threads enumerate adapters at once, so only one thread does it at a time.
+static SETUP: Mutex<()> = Mutex::new(());
+
+fn io_error(what: &str, error: impl std::fmt::Display) -> io::Error {
+    io::Error::other(format!("{what}: {error}"))
+}
+
+/// Whether a lost device ends the process. Only a device the app destroyed
+/// itself is left alone.
+fn exits_on_device_loss(reason: wgpu::DeviceLostReason) -> bool {
+    !matches!(reason, wgpu::DeviceLostReason::Destroyed)
+}
+
+/// The alpha mode of a surface: opaque when the surface offers it, since the
+/// window has no transparency, and otherwise the first mode it lists.
+fn pick_alpha_mode(modes: &[wgpu::CompositeAlphaMode]) -> wgpu::CompositeAlphaMode {
+    if modes.contains(&wgpu::CompositeAlphaMode::Opaque) {
+        return wgpu::CompositeAlphaMode::Opaque;
+    }
+    modes.first().copied().unwrap_or(wgpu::CompositeAlphaMode::Auto)
+}
+
+/// The size of the DX12 descriptor heap on Windows. wgpu sizes the heap by
+/// `max_non_sampler_bindings`, one million by default, and the heap is paid for
+/// whether it is used or not. See [`image_capacity`] for the images it holds.
+const DX12_BINDINGS: u32 = 65_536;
+
+/// Descriptors kept free for the other groups: the uniform group, the two atlas
+/// groups and the blank one take one each, and a group that an atlas change
+/// or a bigger uniform buffer replaces keeps its descriptor until the GPU is
+/// done with the frames that read it.
+const DX12_RESERVED_DESCRIPTORS: usize = 256;
+
+/// How many images may be alive at once with a DX12 descriptor heap of
+/// `bindings` descriptors. An image group holds one texture, so one descriptor
+/// (wgpu-hal 30.0.2 `dx12/device.rs` `create_bind_group`, line 1634: a texture
+/// takes one view; a sampler would add a view of a buffer of sampler indices,
+/// line 1762). Every group the renderer makes holds one descriptor, so the heap
+/// cannot be too fragmented to take the next one. A full heap makes wgpu lose
+/// the device, so the renderer never asks for a bind group past this number.
+fn image_capacity(bindings: u32) -> usize {
+    (bindings as usize).saturating_sub(DX12_RESERVED_DESCRIPTORS)
+}
+
+/// The device a renderer asks for, with the adapter's limits. Windows asks for
+/// less memory, see [`device_descriptor_for`]. Other systems keep wgpu's defaults.
+fn device_descriptor(limits: wgpu::Limits) -> wgpu::DeviceDescriptor<'static> {
+    device_descriptor_for(limits, cfg!(windows))
+}
+
+/// The device for `limits`. With `windows`, DX12 gets a descriptor heap of
+/// [`DX12_BINDINGS`] (a lower limit of the adapter stays) and device memory in
+/// blocks of 1 to 4 MiB, where wgpu reserves large blocks up front.
+///
+/// An app with more live images than the heap holds does not lose the device:
+/// the renderer stops at [`image_capacity`] and the images past it are not
+/// drawn, see `Renderer::upload_image`.
+fn device_descriptor_for(mut limits: wgpu::Limits, windows: bool) -> wgpu::DeviceDescriptor<'static> {
+    let mut memory_hints = wgpu::MemoryHints::default();
+    if windows {
+        limits.max_non_sampler_bindings = limits.max_non_sampler_bindings.min(DX12_BINDINGS);
+        memory_hints = wgpu::MemoryHints::Manual { suballocated_device_memory_block_size: (1 << 20)..(4 << 20) };
+    }
+    wgpu::DeviceDescriptor { required_limits: limits, memory_hints, ..Default::default() }
+}
+
+/// `descriptor` without the validation of indirect draws. Organza draws no
+/// indirect, and the validation compiles extra shaders when the instance starts.
+/// Every other flag stays.
+pub(crate) fn without_indirect_validation(mut descriptor: wgpu::InstanceDescriptor) -> wgpu::InstanceDescriptor {
+    descriptor.flags.remove(wgpu::InstanceFlags::VALIDATION_INDIRECT_CALL);
+    descriptor
+}
+
+/// The window's size in device pixels: the viewport in logical pixels times the scale.
+fn pixel_size(ui: &Ui) -> (usize, usize) {
+    let viewport = ui.viewport();
+    let scale = f64::from(ui.scale());
+    let pixels = |points: f32| (f64::from(points) * scale).round() as usize;
+    (pixels(viewport.w), pixels(viewport.h))
+}
+
+impl Renderer {
+    /// A renderer on the first GPU that wgpu finds. An error when there is no
+    /// usable adapter, device, shader or pipeline. Safe to call from several
+    /// threads at once: they share one instance and set up one at a time.
+    pub fn new() -> io::Result<Renderer> {
+        let instance = INSTANCE.get_or_init(|| {
+            let _setup = SETUP.lock().unwrap_or_else(PoisonError::into_inner);
+            wgpu::Instance::new(without_indirect_validation(wgpu::InstanceDescriptor::new_without_display_handle()))
+        });
+        Renderer::on(instance, None)
+    }
+
+    /// A renderer on a GPU that can present to `surface`, for a window. The
+    /// surface must have the format the pipeline draws, checked by
+    /// [`Renderer::configure`].
+    pub(crate) fn for_surface(instance: &wgpu::Instance, surface: &wgpu::Surface<'_>) -> io::Result<Renderer> {
+        Renderer::on(instance, Some(surface))
+    }
+
+    /// A renderer on the GPU that `instance` finds, compatible with `surface`
+    /// when one is given.
+    fn on(instance: &wgpu::Instance, surface: Option<&wgpu::Surface<'_>>) -> io::Result<Renderer> {
+        let setup = SETUP.lock().unwrap_or_else(PoisonError::into_inner);
+        let options = wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            force_fallback_adapter: false,
+            compatible_surface: surface,
+            apply_limit_buckets: false,
+        };
+        let adapter =
+            pollster::block_on(instance.request_adapter(&options)).map_err(|e| io_error("no usable GPU", e))?;
+        let (surface_formats, alpha_mode) = match surface {
+            Some(surface) => {
+                let caps = surface.get_capabilities(&adapter);
+                (caps.formats, pick_alpha_mode(&caps.alpha_modes))
+            }
+            None => (Vec::new(), wgpu::CompositeAlphaMode::Auto),
+        };
+        let descriptor = device_descriptor(adapter.limits());
+        let image_cap = if adapter.get_info().backend == wgpu::Backend::Dx12 {
+            image_capacity(descriptor.required_limits.max_non_sampler_bindings)
+        } else {
+            usize::MAX
+        };
+        let (device, queue) =
+            pollster::block_on(adapter.request_device(&descriptor)).map_err(|e| io_error("no GPU device", e))?;
+        drop(setup);
+        if surface.is_some() {
+            device.set_device_lost_callback(|reason, message| {
+                if exits_on_device_loss(reason) {
+                    eprintln!("organza: the GPU device was lost: {message}");
+                    std::process::exit(1);
+                }
+            });
+        }
+
+        let errors = Arc::new(Mutex::new(Vec::new()));
+        let sink = errors.clone();
+        device.on_uncaptured_error(Arc::new(move |error: wgpu::Error| {
+            if let Ok(mut list) = sink.lock() {
+                list.push(error.to_string());
+            }
+        }));
+
+        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("organza"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("shader.wgsl").into()),
+        });
+        let uniform_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("organza uniforms"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: true,
+                        min_binding_size: wgpu::BufferSize::new(UNIFORM_SIZE as u64),
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+            ],
+        });
+        let texture_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("organza texture"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            }],
+        });
+        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("organza"),
+            bind_group_layouts: &[
+                Some(&texture_layout),
+                Some(&texture_layout),
+                Some(&texture_layout),
+                Some(&uniform_layout),
+            ],
+            immediate_size: 0,
+        });
+        let instance_layout = wgpu::VertexBufferLayout {
+            array_stride: INSTANCE_SIZE as u64,
+            step_mode: wgpu::VertexStepMode::Instance,
+            attributes: &INSTANCE_ATTRIBUTES,
+        };
+        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("organza"),
+            layout: Some(&layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vs"),
+                compilation_options: Default::default(),
+                buffers: &[Some(instance_layout)],
+            },
+            primitive: wgpu::PrimitiveState { topology: wgpu::PrimitiveTopology::TriangleStrip, ..Default::default() },
+            depth_stencil: None,
+            multisample: Default::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fs"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: FORMAT,
+                    blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
+        if let Some(error) = pollster::block_on(scope.pop()) {
+            return Err(io_error("the shader does not build", error));
+        }
+
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            address_mode_w: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
+        let empty_mask = placeholder(&device, wgpu::TextureFormat::R8Unorm);
+        let empty_colour = placeholder(&device, wgpu::TextureFormat::Rgba8Unorm);
+        let blank = texture_group(&device, &texture_layout, &empty_mask);
+        let mask_group = texture_group(&device, &texture_layout, &empty_mask);
+        let colour_group = texture_group(&device, &texture_layout, &empty_colour);
+        let mask_atlas = Atlas::shared(&device, &queue, Kind::Mask);
+        let colour_atlas = Atlas::shared(&device, &queue, Kind::Colour);
+        Ok(Renderer {
+            device,
+            queue,
+            surface_formats,
+            configured: false,
+            alpha_mode,
+            pipeline,
+            uniform_layout,
+            texture_layout,
+            sampler,
+            mask_atlas,
+            colour_atlas,
+            mask_group,
+            colour_group,
+            empty_mask,
+            empty_colour,
+            generations: (0, 0),
+            blank,
+            images: FxHashMap::default(),
+            image_cap,
+            retiring: Arc::new(AtomicUsize::new(0)),
+            layers: Vec::new(),
+            uniforms: None,
+            clear: wgpu::Color { r: 1., g: 1., b: 1., a: 1. },
+            errors,
+            #[cfg(test)]
+            layer_uploads: 0,
+            #[cfg(test)]
+            written_bytes: 0,
+            #[cfg(test)]
+            image_uploads: 0,
+            #[cfg(test)]
+            atlas_groups: 0,
+        })
+    }
+
+    /// The device and queue the atlases are made and written with.
+    #[cfg(test)]
+    pub(crate) fn gpu(&self) -> (&wgpu::Device, &wgpu::Queue) {
+        (&self.device, &self.queue)
+    }
+
+    /// The two glyph atlases, for the text system to write into.
+    pub(crate) fn atlases(&self) -> (SharedAtlas, SharedAtlas) {
+        (self.mask_atlas.clone(), self.colour_atlas.clone())
+    }
+
+    /// Makes the group of an atlas again when its texture has changed: a new
+    /// texture, a grown one or one that started over. One group per changed
+    /// atlas, and no image group: an image's picture is a group of its own.
+    fn sync_atlases(&mut self) {
+        let generations = (self.mask_atlas.borrow().generation(), self.colour_atlas.borrow().generation());
+        if generations.0 != self.generations.0 {
+            let view = self.mask_atlas.borrow().view().cloned().unwrap_or_else(|| self.empty_mask.clone());
+            self.mask_group = texture_group(&self.device, &self.texture_layout, &view);
+            #[cfg(test)]
+            {
+                self.atlas_groups += 1;
+            }
+        }
+        if generations.1 != self.generations.1 {
+            let view = self.colour_atlas.borrow().view().cloned().unwrap_or_else(|| self.empty_colour.clone());
+            self.colour_group = texture_group(&self.device, &self.texture_layout, &view);
+            #[cfg(test)]
+            {
+                self.atlas_groups += 1;
+            }
+        }
+        self.generations = generations;
+    }
+
+    /// Sets the colour that each frame is cleared to before it is drawn.
+    pub fn set_clear(&mut self, colour: Color) {
+        self.clear = wgpu::Color { r: colour.r as f64, g: colour.g as f64, b: colour.b as f64, a: colour.a as f64 };
+    }
+
+    /// Writes `layer`'s instances to its vertex buffer, unless the buffer
+    /// already holds this version. The buffer grows to a power of two that
+    /// fits, and is made smaller when the layer has shrunk by four times.
+    /// An old buffer gets the ranges that changed since its version, and a new
+    /// one gets every instance.
+    fn upload(&mut self, ui: &Ui, layer: u32) {
+        let (instances, version) = ui.layer_instances(layer);
+        let gpu = &mut self.layers[layer as usize];
+        if gpu.buffer.is_some() && gpu.version == version {
+            return;
+        }
+        let bytes = (instances.len() * INSTANCE_SIZE).max(MIN_BUFFER as usize) as u64;
+        let mut since = gpu.version;
+        if gpu.buffer.is_none() || gpu.capacity < bytes || gpu.capacity > 4 * bytes {
+            gpu.capacity = bytes.next_power_of_two();
+            gpu.buffer = Some(self.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("organza layer"),
+                size: gpu.capacity,
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }));
+            // No version of a new buffer is kept by the layer, so 0 has no answer: every instance is copied.
+            since = 0;
+        }
+        let ranges =
+            ui.layer_changes(layer, since).unwrap_or_else(|| std::iter::once(0..instances.len() as u32).collect());
+        if let Some(buffer) = &gpu.buffer {
+            for range in join_close(ranges).iter().filter(|r| !r.is_empty()) {
+                let bytes = instance_bytes(&instances[range.start as usize..range.end as usize]);
+                self.queue.write_buffer(buffer, range.start as u64 * INSTANCE_SIZE as u64, &bytes);
+                #[cfg(test)]
+                {
+                    self.written_bytes += bytes.len();
+                }
+            }
+        }
+        gpu.version = version;
+        #[cfg(test)]
+        {
+            self.layer_uploads += 1;
+        }
+    }
+
+    /// Drops the buffers of removed layers and the textures of removed images.
+    fn release(&mut self, ui: &Ui) {
+        self.layers.resize_with(ui.layer_slots(), Default::default);
+        for (slot, gpu) in self.layers.iter_mut().enumerate() {
+            if !ui.layer_live(slot as u32) {
+                *gpu = GpuLayer::default();
+            }
+        }
+        let before = self.images.len();
+        self.images.retain(|id, _| ui.image(*id).is_some());
+        let removed = before - self.images.len();
+        if removed > 0 {
+            self.retiring.fetch_add(removed, Ordering::Relaxed);
+            let retiring = self.retiring.clone();
+            self.queue.on_submitted_work_done(move || {
+                retiring.fetch_sub(removed, Ordering::Relaxed);
+            });
+        }
+    }
+
+    /// Makes the picture group of an image, uploading its pixels the first
+    /// time it is drawn. An image that has no pixels is not drawn. An image
+    /// past the cap (on DX12, what the descriptor heap holds, counting the
+    /// removed images the GPU may still read) is not drawn either, and is tried
+    /// again on the next frame. The cap is ours because a full heap would make
+    /// wgpu lose the device. The other images are not affected.
+    fn upload_image(&mut self, ui: &Ui, id: ImageId) {
+        if self.images.contains_key(&id) {
+            return;
+        }
+        let Some(image) = ui.image(id) else { return };
+        let (width, height) = (image.width, image.height);
+        if width == 0 || height == 0 {
+            return;
+        }
+        if self.images.len() + self.retiring.load(Ordering::Relaxed) >= self.image_cap {
+            return;
+        }
+        let usage = wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST;
+        let texture = texture(&self.device, "organza image", (width, height), wgpu::TextureFormat::Rgba8Unorm, usage);
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let group = texture_group(&self.device, &self.texture_layout, &view);
+        self.queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            &image.pixels,
+            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(width * 4), rows_per_image: Some(height) },
+            wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+        );
+        self.images.insert(id, group);
+        #[cfg(test)]
+        {
+            self.image_uploads += 1;
+        }
+    }
+
+    /// Draws the plan of `ui` into a new texture of `width` by `height`
+    /// pixels and returns its bytes: BGRA, premultiplied, rows packed, top
+    /// first. An empty size gives no bytes. A size above the largest texture
+    /// is an `InvalidInput` error.
+    pub fn capture(&mut self, ui: &Ui, width: usize, height: usize) -> io::Result<Vec<u8>> {
+        if width == 0 || height == 0 {
+            return Ok(Vec::new());
+        }
+        let largest = self.device.limits().max_texture_dimension_2d as usize;
+        if width > largest || height > largest {
+            let message = format!("{width} by {height} is larger than the largest texture, {largest} by {largest}");
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, message));
+        }
+        let scope = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let usage = wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC;
+        let target = texture(&self.device, "organza capture", (width as u32, height as u32), FORMAT, usage);
+
+        self.release(ui);
+        let view = target.create_view(&wgpu::TextureViewDescriptor::default());
+        let mut encoder =
+            self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("organza") });
+        self.record(ui, &view, &mut encoder, (width, height));
+        let bytes = read_back(&self.device, &self.queue, encoder, &target, (0, 0), (width as u32, height as u32), 4)?;
+        if let Some(error) = pollster::block_on(scope.pop()) {
+            return Err(io_error("wgpu reported an error", error));
+        }
+        let uncaptured = self.take_errors();
+        if !uncaptured.is_empty() {
+            return Err(io::Error::other(format!("wgpu reported: {}", uncaptured.join("; "))));
+        }
+        Ok(bytes)
+    }
+
+    /// Sizes `surface` to `width` by `height` pixels, with the pipeline's
+    /// format and a frame latency of two, paced by the display (Fifo). A zero
+    /// size configures nothing, and nothing is drawn until a size that is not
+    /// zero. A surface that cannot take the pipeline's format is an error, and
+    /// so is a configuration wgpu refuses.
+    pub(crate) fn configure(&mut self, surface: &wgpu::Surface<'_>, width: u32, height: u32) -> io::Result<()> {
+        self.configured = false;
+        if width == 0 || height == 0 {
+            return Ok(());
+        }
+        if !self.surface_formats.contains(&FORMAT) {
+            return Err(io::Error::other("the window has no BGRA8 surface format, which the renderer draws"));
+        }
+        let scope = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        surface.configure(
+            &self.device,
+            &wgpu::SurfaceConfiguration {
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                format: FORMAT,
+                width,
+                height,
+                present_mode: wgpu::PresentMode::Fifo,
+                desired_maximum_frame_latency: 2,
+                alpha_mode: self.alpha_mode,
+                color_space: wgpu::SurfaceColorSpace::Auto,
+                view_formats: vec![],
+            },
+        );
+        if let Some(error) = pollster::block_on(scope.pop()) {
+            return Err(io_error("the window's surface cannot be configured", error));
+        }
+        self.configured = true;
+        Ok(())
+    }
+
+    /// Draws the plan of `ui` into the surface's next texture and presents it.
+    /// Returns false when no texture was given this time (the surface has no
+    /// size yet, it was lost or outdated, which is configured again, or the display is busy), so the
+    /// caller asks for the frame again.
+    pub(crate) fn present(&mut self, ui: &Ui, surface: &wgpu::Surface<'_>) -> io::Result<bool> {
+        if !self.configured {
+            return Ok(false);
+        }
+        let texture = match surface.get_current_texture() {
+            wgpu::CurrentSurfaceTexture::Success(texture) | wgpu::CurrentSurfaceTexture::Suboptimal(texture) => texture,
+            wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
+                let (width, height) = pixel_size(ui);
+                self.configure(surface, width as u32, height as u32)?;
+                return Ok(false);
+            }
+            wgpu::CurrentSurfaceTexture::Timeout | wgpu::CurrentSurfaceTexture::Occluded => return Ok(false),
+            other => return Err(io::Error::other(format!("the surface is unusable: {other:?}"))),
+        };
+        let (width, height) = pixel_size(ui);
+        self.release(ui);
+        let view = texture.texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let mut encoder =
+            self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("organza window") });
+        self.record(ui, &view, &mut encoder, (width, height));
+        self.queue.submit([encoder.finish()]);
+        self.queue.present(texture);
+        let uncaptured = self.take_errors();
+        if !uncaptured.is_empty() {
+            return Err(io::Error::other(format!("wgpu reported: {}", uncaptured.join("; "))));
+        }
+        Ok(true)
+    }
+
+    /// Records the draw calls of the plan into `encoder`, clearing `target`
+    /// first. Uploads what the plan needs before any pass borrows the buffers.
+    fn record(
+        &mut self,
+        ui: &Ui,
+        target: &wgpu::TextureView,
+        encoder: &mut wgpu::CommandEncoder,
+        size: (usize, usize),
+    ) {
+        self.sync_atlases();
+        let _ = self.device.poll(wgpu::PollType::Poll);
+        let plan = ui.plan();
+        for item in plan {
+            self.upload(ui, item.layer);
+            if let Some(id) = item.image {
+                self.upload_image(ui, id);
+            }
+        }
+        let scale = ui.scale();
+        let (tw, th) = size;
+        let atlas_sizes = (self.mask_atlas.borrow().size(), self.colour_atlas.borrow().size());
+        let uniform_group = self.uniform_group(&uniform_bytes(plan, scale, size, atlas_sizes));
+
+        let pass_descriptor = wgpu::RenderPassDescriptor {
+            label: Some("organza"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: target,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations { load: wgpu::LoadOp::Clear(self.clear), store: wgpu::StoreOp::Store },
+            })],
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        };
+        let stride = INSTANCE_SIZE as u64;
+        let mut pass = encoder.begin_render_pass(&pass_descriptor);
+        pass.set_pipeline(&self.pipeline);
+        pass.set_bind_group(0, &self.mask_group, &[]);
+        pass.set_bind_group(1, &self.colour_group, &[]);
+        let mut picture = None;
+        for (index, item) in plan.iter().enumerate() {
+            let Some(clip) = device_clip(item.clip, scale, (tw, th)) else { continue };
+            let Some(gpu) = self.layers.get(item.layer as usize).and_then(|l| l.buffer.as_ref()) else { continue };
+            let count = ui.layer_instances(item.layer).0.len() as u32;
+            let Some((start, len)) = clamp_range(item.start, item.len, count) else { continue };
+            let group = match item.image {
+                None => &self.blank,
+                Some(id) => match self.images.get(&id) {
+                    Some(group) => group,
+                    None => continue,
+                },
+            };
+            if picture != Some(item.image) {
+                pass.set_bind_group(2, group, &[]);
+                picture = Some(item.image);
+            }
+            pass.set_bind_group(3, &uniform_group, &[(index * UNIFORM_STRIDE) as u32]);
+            pass.set_vertex_buffer(0, gpu.slice(start as u64 * stride..));
+            let (x, y, w, h) = clip;
+            pass.set_scissor_rect(x, y, w, h);
+            pass.draw(0..4, 0..len);
+        }
+    }
+
+    /// The group (3) of the uniform buffer and the sampler, with `bytes`
+    /// written to the buffer for the dynamic offsets. The group is kept while
+    /// the buffer is.
+    fn uniform_group(&mut self, bytes: &[u8]) -> wgpu::BindGroup {
+        let needed = bytes.len().max(UNIFORM_STRIDE) as u64;
+        let (buffer, capacity, group) = match self.uniforms.take() {
+            Some(kept) if kept.1 >= needed => kept,
+            _ => {
+                let capacity = needed.next_power_of_two();
+                let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("organza uniforms"),
+                    size: capacity,
+                    usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                });
+                let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("organza uniforms"),
+                    layout: &self.uniform_layout,
+                    entries: &[
+                        wgpu::BindGroupEntry {
+                            binding: 0,
+                            resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                                buffer: &buffer,
+                                offset: 0,
+                                size: wgpu::BufferSize::new(UNIFORM_SIZE as u64),
+                            }),
+                        },
+                        wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&self.sampler) },
+                    ],
+                });
+                (buffer, capacity, group)
+            }
+        };
+        self.queue.write_buffer(&buffer, 0, bytes);
+        self.uniforms = Some((buffer, capacity, group.clone()));
+        group
+    }
+
+    /// The uncaptured wgpu errors since the last call, and forgets them.
+    fn take_errors(&self) -> Vec<String> {
+        self.errors.lock().map(|mut list| std::mem::take(&mut *list)).unwrap_or_default()
+    }
+}
+
+/// A one-texel texture, clear. Stands in for an atlas or image that is not there.
+fn placeholder(device: &wgpu::Device, format: wgpu::TextureFormat) -> wgpu::TextureView {
+    let texture = texture(device, "organza placeholder", (1, 1), format, wgpu::TextureUsages::TEXTURE_BINDING);
+    texture.create_view(&wgpu::TextureViewDescriptor::default())
+}
+
+/// A group of one texture: an atlas, or the picture of an image. One texture
+/// and nothing else, so that a group takes one DX12 descriptor.
+fn texture_group(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, view: &wgpu::TextureView) -> wgpu::BindGroup {
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("organza texture"),
+        layout,
+        entries: &[wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(view) }],
+    })
+}
+
+/// An empty 2D texture of `width` by `height` pixels.
+pub(crate) fn texture(
+    device: &wgpu::Device,
+    label: &str,
+    (width, height): (u32, u32),
+    format: wgpu::TextureFormat,
+    usage: wgpu::TextureUsages,
+) -> wgpu::Texture {
+    device.create_texture(&wgpu::TextureDescriptor {
+        label: Some(label),
+        size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage,
+        view_formats: &[],
+    })
+}
+
+/// Finishes `encoder` with a copy of the `w` by `h` pixels at `origin` of `texture` (`pixel` bytes each)
+/// and returns their bytes from the GPU, rows packed tightly.
+pub(crate) fn read_back(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    mut encoder: wgpu::CommandEncoder,
+    texture: &wgpu::Texture,
+    (x, y): (u32, u32),
+    (w, h): (u32, u32),
+    pixel: usize,
+) -> io::Result<Vec<u8>> {
+    let (width, height) = (w as usize, h as usize);
+    let row = (width * pixel).next_multiple_of(256);
+    let staging = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("organza readback"),
+        size: (row * height) as u64,
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    encoder.copy_texture_to_buffer(
+        wgpu::TexelCopyTextureInfo {
+            texture,
+            mip_level: 0,
+            origin: wgpu::Origin3d { x, y, z: 0 },
+            aspect: wgpu::TextureAspect::All,
+        },
+        wgpu::TexelCopyBufferInfo {
+            buffer: &staging,
+            layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row as u32), rows_per_image: Some(h) },
+        },
+        wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+    );
+    queue.submit([encoder.finish()]);
+
+    let slice = staging.slice(..);
+    let (sender, receiver) = std::sync::mpsc::channel();
+    slice.map_async(wgpu::MapMode::Read, move |result| {
+        let _ = sender.send(result);
+    });
+    device.poll(wgpu::PollType::wait_indefinitely()).map_err(|e| io_error("the frame did not finish", e))?;
+    receiver
+        .recv()
+        .map_err(|e| io_error("the readback did not run", e))?
+        .map_err(|e| io_error("the readback failed", e))?;
+    let mut bytes = Vec::with_capacity(width * height * pixel);
+    {
+        let mapped = slice.get_mapped_range().map_err(|e| io_error("the readback is not mapped", e))?;
+        for line in mapped.chunks_exact(row).take(height) {
+            bytes.extend_from_slice(&line[..width * pixel]);
+        }
+    }
+    staging.unmap();
+    Ok(bytes)
+}
+
+/// The bytes of each instance, as the vertex layout reads them.
+fn instance_bytes(instances: &[Instance]) -> Vec<u8> {
+    instances.iter().flat_map(one_instance_bytes).collect()
+}
+
+/// The fields of an instance in order, as bytes. The fixed size lets the
+/// compiler turn this into plain copies.
+fn one_instance_bytes(i: &Instance) -> [u8; INSTANCE_SIZE] {
+    let floats = i.rect.iter().chain(&i.data).chain(&i.clip).map(|f| f.to_bits());
+    let words = floats.chain([i.color, i.border_color, i.border.to_bits(), i.kind]);
+    let mut bytes = [0; INSTANCE_SIZE];
+    for (out, word) in bytes.as_chunks_mut().0.iter_mut().zip(words) {
+        *out = word.to_ne_bytes();
+    }
+    bytes
+}
+
+/// Joins sorted `ranges` with less than [`WRITE_GAP`] instances between them.
+/// Copying what lies between is cheaper than one more write.
+fn join_close(ranges: Vec<Range<u32>>) -> Vec<Range<u32>> {
+    let mut joined: Vec<Range<u32>> = Vec::with_capacity(ranges.len());
+    for range in ranges {
+        match joined.last_mut() {
+            Some(last) if range.start - last.end < WRITE_GAP => last.end = range.end,
+            _ => joined.push(range),
+        }
+    }
+    joined
+}
+
+/// The uniforms of each plan item, each at its dynamic offset. Per item:
+/// `a` is the target size and the layer offset, `b` the scale, the mask
+/// atlas size and the zoom, `c` the colour atlas size and the opacity. Both atlases are square.
+fn uniform_bytes(
+    plan: &[organza::scene::DrawItem],
+    scale: f32,
+    (tw, th): (usize, usize),
+    (mask, colour): (usize, usize),
+) -> Vec<u8> {
+    let mut bytes = vec![0u8; plan.len() * UNIFORM_STRIDE];
+    for (index, item) in plan.iter().enumerate() {
+        let (mask, colour) = (mask as f32, colour as f32);
+        let values = [
+            tw as f32,
+            th as f32,
+            item.offset.x,
+            item.offset.y,
+            scale,
+            mask,
+            mask,
+            item.zoom,
+            colour,
+            colour,
+            item.opacity,
+            0.,
+        ];
+        let at = index * UNIFORM_STRIDE;
+        for (k, v) in values.iter().enumerate() {
+            bytes[at + 4 * k..at + 4 * k + 4].copy_from_slice(&v.to_ne_bytes());
+        }
+    }
+    bytes
+}
+
+/// The device pixels a draw is cut to, as (x, y, width, height), or `None`
+/// when nothing of it lies inside the target.
+fn device_clip(clip: organza::Rect, scale: f32, (tw, th): (usize, usize)) -> Option<(u32, u32, u32, u32)> {
+    let x0 = (clip.x * scale).floor().max(0.) as usize;
+    let y0 = (clip.y * scale).floor().max(0.) as usize;
+    let x1 = ((clip.x + clip.w) * scale).ceil().max(0.) as usize;
+    let y1 = ((clip.y + clip.h) * scale).ceil().max(0.) as usize;
+    let (x0, y0, x1, y1) = (x0.min(tw), y0.min(th), x1.min(tw), y1.min(th));
+    (x1 > x0 && y1 > y0).then(|| (x0 as u32, y0 as u32, (x1 - x0) as u32, (y1 - y0) as u32))
+}
+
+/// A draw call's range of instances, cut to the `count` the layer holds.
+/// `None` when no instance is left to draw.
+fn clamp_range(start: u32, len: u32, count: u32) -> Option<(u32, u32)> {
+    let len = len.min(count.saturating_sub(start));
+    (len > 0).then_some((start, len))
+}
+
+#[cfg(test)]
+mod tests {
+    use organza::text::FakeText;
+    use organza::{Image, Slot, div, img, rgb, size};
+
+    use super::*;
+
+    #[test]
+    fn the_image_map_uses_the_workspace_hasher() {
+        fn fx<K, V>(_: &FxHashMap<K, V>) {}
+        fx(&Renderer::new().unwrap().images);
+    }
+
+    #[test]
+    fn windows_asks_for_a_small_descriptor_heap_and_small_memory_blocks() {
+        let descriptor = device_descriptor_for(wgpu::Limits::default(), true);
+        assert_eq!(descriptor.required_limits.max_non_sampler_bindings, DX12_BINDINGS);
+        match descriptor.memory_hints {
+            wgpu::MemoryHints::Manual { suballocated_device_memory_block_size } => {
+                assert_eq!(suballocated_device_memory_block_size, (1 << 20)..(4 << 20))
+            }
+            _ => panic!("Windows takes manual memory hints"),
+        }
+        let mut rest = descriptor.required_limits;
+        rest.max_non_sampler_bindings = wgpu::Limits::default().max_non_sampler_bindings;
+        assert_eq!(rest, wgpu::Limits::default(), "only the bindings differ");
+    }
+
+    #[test]
+    fn a_clip_cuts_a_box_and_a_box_without_a_clip_or_border_keeps_its_colour_and_its_soft_edge() {
+        let root = div()
+            .size_full()
+            .child(div().absolute().left(2.).top(2.).w(40.).h(40.).rounded(10.).bg(rgb(0xff0000)))
+            .child(
+                div()
+                    .absolute()
+                    .left(50.)
+                    .top(0.)
+                    .w(20.)
+                    .h(40.)
+                    .overflow_hidden()
+                    .child(div().absolute().left(-30.).top(0.).w(100.).h(40.).bg(rgb(0x0000ff))),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .left(0.)
+                    .top(50.)
+                    .w(30.)
+                    .h(30.)
+                    .border(4.)
+                    .border_color(rgb(0x00ff00))
+                    .bg(rgb(0xff0000)),
+            );
+        let mut ui = Ui::new(Box::new(FakeText::default()), size(100., 100.), 1., root);
+        ui.prepare();
+        let mut renderer = Renderer::new().unwrap();
+        let bytes = renderer.capture(&ui, 100, 100).unwrap();
+        assert_eq!(pixel(&bytes, 100, 22, 22), [0x00, 0x00, 0xff, 0xff], "well inside the rounded box");
+        assert_eq!(pixel(&bytes, 100, 2, 2), [255, 255, 255, 255], "the cut corner shows the page");
+        let edge = pixel(&bytes, 100, 5, 4);
+        assert!(
+            edge != [255, 255, 255, 255] && edge != [0x00, 0x00, 0xff, 0xff],
+            "a soft pixel on the corner curve: {edge:?}"
+        );
+        assert_eq!(pixel(&bytes, 100, 60, 20), [0xff, 0x00, 0x00, 0xff], "inside the clip");
+        assert_eq!(pixel(&bytes, 100, 45, 20), [255, 255, 255, 255], "left of the clip");
+        assert_eq!(pixel(&bytes, 100, 75, 20), [255, 255, 255, 255], "right of the clip");
+        assert_eq!(pixel(&bytes, 100, 2, 65), [0x00, 0xff, 0x00, 0xff], "the border");
+        assert_eq!(pixel(&bytes, 100, 15, 65), [0x00, 0x00, 0xff, 0xff], "inside the border");
+        assert!(renderer.take_errors().is_empty());
+    }
+
+    #[test]
+    fn the_image_capacity_of_a_heap_is_its_descriptors_less_the_reserve() {
+        assert_eq!(image_capacity(DX12_BINDINGS), 65_280);
+        assert_eq!(image_capacity(DX12_BINDINGS) + DX12_RESERVED_DESCRIPTORS, DX12_BINDINGS as usize);
+        assert_eq!(image_capacity(1_000_000), 1_000_000 - DX12_RESERVED_DESCRIPTORS);
+        assert_eq!(image_capacity(DX12_RESERVED_DESCRIPTORS as u32), 0);
+        assert_eq!(image_capacity(100), 0);
+        assert_eq!(image_capacity(0), 0);
+    }
+
+    #[test]
+    fn images_past_the_cap_are_not_drawn_and_one_is_drawn_when_another_goes() {
+        let mut renderer = Renderer::new().unwrap();
+        renderer.image_cap = 3;
+        let colour = |n: u8| [n * 40, 10, 200, 255];
+        let mut ui = Ui::new(Box::new(FakeText::default()), size(10., 2.), 1., div());
+        let ids: Vec<_> = (0..5u8)
+            .map(|n| {
+                let id = ui.add_image(Image::new(1, 1, colour(n + 1).to_vec()).unwrap());
+                ui.append(ui.root(), img(id).w(1.).h(1.).absolute().left(f32::from(n)).top(0.));
+                id
+            })
+            .collect();
+        let draw = |renderer: &mut Renderer, ui: &mut Ui| {
+            ui.prepare();
+            let bytes = renderer.capture(ui, 10, 2).unwrap();
+            (0..5).map(|x| pixel(&bytes, 10, x, 0)).collect::<Vec<_>>()
+        };
+        let exact = |n: u8| {
+            let [r, g, b, a] = colour(n + 1);
+            [b, g, r, a]
+        };
+        let white = [255, 255, 255, 255];
+        let first = draw(&mut renderer, &mut ui);
+        assert_eq!(&first[..3], &[exact(0), exact(1), exact(2)]);
+        assert_eq!(&first[3..], &[white, white], "past the cap");
+        assert_eq!(renderer.images.len(), 3);
+        assert_eq!(draw(&mut renderer, &mut ui), first, "the next frame is the same");
+        ui.remove_image(ids[1]);
+        draw(&mut renderer, &mut ui);
+        let after = draw(&mut renderer, &mut ui);
+        assert_eq!(after[0], exact(0));
+        assert_eq!(after[1], white, "the removed image");
+        assert_eq!(after[2], exact(2));
+        assert_eq!(after[3], exact(3), "drawn now that there is room");
+        assert_eq!(after[4], white);
+        assert_eq!(renderer.retiring.load(Ordering::Relaxed), 0);
+        assert!(renderer.take_errors().is_empty());
+    }
+
+    #[test]
+    fn images_added_and_removed_every_frame_stay_within_the_cap() {
+        let mut renderer = Renderer::new().unwrap();
+        renderer.image_cap = 3;
+        let mut ui = Ui::new(Box::new(FakeText::default()), size(10., 2.), 1., div());
+        let mut live = std::collections::VecDeque::new();
+        for frame in 0..40u8 {
+            let id = ui.add_image(Image::new(1, 1, vec![frame, 0, 0, 255]).unwrap());
+            ui.append(ui.root(), img(id).w(1.).h(1.).absolute().left(f32::from(frame % 10)).top(0.));
+            live.push_back(id);
+            if live.len() > 3 {
+                ui.remove_image(live.pop_front().unwrap());
+            }
+            ui.prepare();
+            let bytes = renderer.capture(&ui, 10, 2).unwrap();
+            let held = renderer.images.len() + renderer.retiring.load(Ordering::Relaxed);
+            assert!(held <= 3, "frame {frame}: {held} images held, live or still read by the GPU");
+            if frame > 0 {
+                assert_eq!(
+                    pixel(&bytes, 10, usize::from(frame - 1) % 10, 0),
+                    [0, 0, frame - 1, 255],
+                    "frame {frame}: the newest image but one"
+                );
+            }
+        }
+        assert!(renderer.take_errors().is_empty());
+    }
+
+    #[test]
+    fn an_atlas_change_makes_its_own_group_and_no_image_group_and_the_images_still_draw() {
+        let mut renderer = Renderer::new().unwrap();
+        let mut ui = Ui::new(Box::new(FakeText::default()), size(10., 2.), 1., div());
+        for n in 0..5u8 {
+            let id = ui.add_image(Image::new(1, 1, vec![n * 40, 10, 200, 255]).unwrap());
+            ui.append(ui.root(), img(id).w(1.).h(1.).absolute().left(f32::from(n)).top(0.));
+        }
+        let draw = |renderer: &mut Renderer, ui: &mut Ui| {
+            ui.prepare();
+            renderer.capture(ui, 10, 2).unwrap()
+        };
+        let first = draw(&mut renderer, &mut ui);
+        assert_eq!(pixel(&first, 10, 3, 0), [200, 10, 120, 255]);
+        assert_eq!((renderer.image_uploads, renderer.atlas_groups), (5, 0));
+        let (mask, colour) = renderer.atlases();
+        let mut expected = 0;
+        let mut after = |renderer: &mut Renderer, ui: &mut Ui, groups: usize| {
+            expected += groups;
+            assert_eq!(draw(renderer, ui), first);
+            assert_eq!(renderer.atlas_groups, expected);
+            assert_eq!(renderer.image_uploads, 5, "no image group is made again");
+        };
+        mask.borrow_mut().allocate(10, 10);
+        after(&mut renderer, &mut ui, 1);
+        after(&mut renderer, &mut ui, 0);
+        colour.borrow_mut().allocate(10, 10);
+        after(&mut renderer, &mut ui, 1);
+        mask.borrow_mut().allocate(600, 600);
+        after(&mut renderer, &mut ui, 1);
+        mask.borrow_mut().allocate(4000, 4000);
+        mask.borrow_mut().allocate(4000, 4000);
+        assert!(mask.borrow_mut().start_over_if_full());
+        colour.borrow_mut().allocate(600, 600);
+        after(&mut renderer, &mut ui, 2);
+        assert!(renderer.take_errors().is_empty());
+    }
+
+    #[test]
+    fn the_windows_limit_holds_sixteen_thousand_images_and_never_raises_a_lower_limit() {
+        assert!(image_capacity(DX12_BINDINGS) >= 16_000);
+        let small = wgpu::Limits { max_non_sampler_bindings: 1_000, ..wgpu::Limits::default() };
+        assert_eq!(device_descriptor_for(small.clone(), true).required_limits, small);
+    }
+
+    #[test]
+    fn other_systems_keep_the_limits_and_hints_of_wgpu() {
+        let descriptor = device_descriptor_for(wgpu::Limits::default(), false);
+        assert_eq!(descriptor.required_limits, wgpu::Limits::default());
+        assert!(matches!(descriptor.memory_hints, wgpu::MemoryHints::Performance));
+        assert!(matches!(wgpu::MemoryHints::default(), wgpu::MemoryHints::Performance));
+        assert_eq!(
+            matches!(device_descriptor(wgpu::Limits::default()).memory_hints, wgpu::MemoryHints::Manual { .. }),
+            cfg!(windows)
+        );
+    }
+
+    #[test]
+    fn the_instance_skips_indirect_call_validation_and_keeps_every_other_flag() {
+        let base = wgpu::InstanceDescriptor::new_without_display_handle();
+        assert!(
+            base.flags.contains(wgpu::InstanceFlags::VALIDATION_INDIRECT_CALL),
+            "wgpu still turns it on by default"
+        );
+        let before = base.flags;
+        let flags = without_indirect_validation(base).flags;
+        assert_eq!(flags, before - wgpu::InstanceFlags::VALIDATION_INDIRECT_CALL);
+    }
+
+    #[test]
+    fn sixteen_thousand_images_alive_at_once_draw_right_with_no_error() {
+        const SIDE: usize = 128;
+        const COUNT: usize = 16_000;
+        let mut renderer = Renderer::new().unwrap();
+        let colour = |n: usize| [(n % 251) as u8, (n / 251 % 251) as u8, 77, 255];
+        let mut ui = Ui::new(Box::new(FakeText::default()), size(SIDE as f32, SIDE as f32), 1., div());
+        for n in 0..COUNT {
+            let id = ui.add_image(Image::new(1, 1, colour(n).to_vec()).unwrap());
+            let (x, y) = ((n % SIDE) as f32, (n / SIDE) as f32);
+            ui.append(ui.root(), img(id).w(1.).h(1.).absolute().left(x).top(y));
+        }
+        ui.prepare();
+        let bytes = renderer.capture(&ui, SIDE, SIDE).unwrap();
+        assert_eq!(renderer.images.len(), COUNT);
+        for n in [0, 1, 127, 128, 5_000, COUNT - 1] {
+            let [r, g, b, a] = colour(n);
+            assert_eq!(pixel(&bytes, SIDE, n % SIDE, n / SIDE), [b, g, r, a], "image {n}");
+        }
+        assert_eq!(pixel(&bytes, SIDE, 0, COUNT / SIDE + 1), [255, 255, 255, 255], "below the last row");
+        assert!(renderer.take_errors().is_empty());
+    }
+
+    /// A UI whose root holds one cached layer of `quads` red quads, and the
+    /// slots of the quads and of the layer. The UI is prepared once.
+    fn layered(quads: usize) -> (Ui, Vec<Slot>, Slot) {
+        let quad_slots: Vec<Slot> = (0..quads).map(|_| Slot::default()).collect();
+        let layer_slot = Slot::default();
+        let mut layer = div().layer().slot(&layer_slot);
+        for slot in &quad_slots {
+            layer = layer.child(div().h(2.).bg(rgb(0xff0000)).slot(slot));
+        }
+        let root = div().size_full().child(layer);
+        let mut ui = Ui::new(Box::new(FakeText::default()), size(100., 100.), 1., root);
+        ui.prepare();
+        (ui, quad_slots, layer_slot)
+    }
+
+    /// The first live layer that is not the root.
+    fn cached_layer(ui: &Ui) -> usize {
+        (1..ui.layer_slots() as u32).find(|&l| ui.layer_live(l)).expect("a cached layer") as usize
+    }
+
+    /// Prepares and captures `frames` frames, each one after the last.
+    fn run(renderer: &mut Renderer, ui: &mut Ui, frames: usize) {
+        for _ in 0..frames {
+            ui.prepare();
+            renderer.capture(ui, 100, 100).unwrap();
+        }
+    }
+
+    /// The BGRA bytes of the pixel at (x, y) of a `width` pixel wide capture.
+    fn pixel(bytes: &[u8], width: usize, x: usize, y: usize) -> [u8; 4] {
+        let at = (y * width + x) * 4;
+        [bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]]
+    }
+
+    #[test]
+    fn renderers_made_on_several_threads_at_once_each_capture_a_page() {
+        std::thread::scope(|scope| {
+            let threads: Vec<_> = (0..8)
+                .map(|_| {
+                    scope.spawn(|| {
+                        let mut renderer = Renderer::new().unwrap();
+                        let (ui, _, _) = layered(3);
+                        let bytes = renderer.capture(&ui, 100, 100).unwrap();
+                        assert_eq!(bytes.len(), 100 * 100 * 4);
+                        assert_eq!(pixel(&bytes, 100, 50, 0), [0x00, 0x00, 0xff, 0xff], "the red quad");
+                    })
+                })
+                .collect();
+            for thread in threads {
+                thread.join().unwrap();
+            }
+        });
+    }
+
+    #[test]
+    fn a_layer_that_does_not_change_is_uploaded_once() {
+        let mut renderer = Renderer::new().unwrap();
+        let (mut ui, _, _) = layered(3);
+        run(&mut renderer, &mut ui, 1);
+        let uploads = renderer.layer_uploads;
+        run(&mut renderer, &mut ui, 8);
+        assert_eq!(renderer.layer_uploads, uploads);
+        assert!(renderer.take_errors().is_empty());
+    }
+
+    #[test]
+    fn a_new_buffer_gets_every_instance() {
+        let mut renderer = Renderer::new().unwrap();
+        let (mut ui, _, _) = layered(3);
+        run(&mut renderer, &mut ui, 1);
+        assert_eq!(renderer.written_bytes, 3 * INSTANCE_SIZE);
+    }
+
+    #[test]
+    fn a_patch_writes_only_the_bytes_of_its_instance() {
+        let mut renderer = Renderer::new().unwrap();
+        let (mut ui, quads, _) = layered(4000);
+        run(&mut renderer, &mut ui, 1);
+        renderer.written_bytes = 0;
+        ui.set_bg(quads[1].get().unwrap(), rgb(0x00ff00));
+        run(&mut renderer, &mut ui, 1);
+        assert_eq!(renderer.written_bytes, INSTANCE_SIZE);
+    }
+
+    #[test]
+    fn close_changes_share_one_write_and_far_ones_do_not() {
+        assert_eq!(
+            join_close(vec![0..2, 4..5, 5 + WRITE_GAP..6 + WRITE_GAP]),
+            vec![0..5, 5 + WRITE_GAP..6 + WRITE_GAP]
+        );
+        assert!(join_close(Vec::new()).is_empty());
+    }
+
+    #[test]
+    fn instance_bytes_hold_the_fields_in_order() {
+        let i = Instance {
+            rect: [1., 2., 3., 4.],
+            data: [5., 6., 7., 8.],
+            clip: [9., 10., 11., 12.],
+            color: 13,
+            border_color: 14,
+            border: 15.,
+            kind: 16,
+        };
+        let words: Vec<u32> = instance_bytes(&[i, i]).as_chunks().0.iter().map(|w| u32::from_ne_bytes(*w)).collect();
+        let floats = |from: u32| (from..from + 4).map(|k| (k as f32).to_bits());
+        let one: Vec<u32> = floats(1).chain(floats(5)).chain(floats(9)).chain([13, 14, 15f32.to_bits(), 16]).collect();
+        assert_eq!(words, [one.clone(), one].concat());
+    }
+
+    #[test]
+    fn pictures_after_partial_copies_equal_a_new_renderers_picture() {
+        let mut renderer = Renderer::new().unwrap();
+        let (mut ui, quads, _) = layered(4);
+        for step in 0..12u32 {
+            ui.set_bg(quads[step as usize % 4].get().unwrap(), rgb(step * 0x111111));
+            if step % 3 == 2 {
+                continue;
+            }
+            ui.prepare();
+            let partial = renderer.capture(&ui, 100, 100).unwrap();
+            let whole = Renderer::new().unwrap().capture(&ui, 100, 100).unwrap();
+            assert!(partial == whole, "step {step}");
+        }
+    }
+
+    #[test]
+    fn a_layer_that_changes_keeps_one_buffer_that_fits_it() {
+        let mut renderer = Renderer::new().unwrap();
+        let (mut ui, quads, _) = layered(3);
+        for step in 0..12u32 {
+            ui.set_bg(quads[0].get().unwrap(), rgb(step * 0x0a0a0a));
+            run(&mut renderer, &mut ui, 1);
+        }
+        let gpu = &renderer.layers[cached_layer(&ui)];
+        assert!(gpu.buffer.is_some());
+        assert_eq!(gpu.capacity, (3 * INSTANCE_SIZE as u64).next_power_of_two());
+    }
+
+    #[test]
+    fn a_layer_that_grew_gets_a_larger_buffer() {
+        let mut renderer = Renderer::new().unwrap();
+        let (mut ui, _, layer_slot) = layered(3);
+        run(&mut renderer, &mut ui, 1);
+        let layer = cached_layer(&ui);
+        let before = renderer.layers[layer].capacity;
+        let parent = layer_slot.get().unwrap();
+        for _ in 0..40 {
+            ui.append(parent, div().h(2.).bg(rgb(0x00ff00)));
+        }
+        run(&mut renderer, &mut ui, 1);
+        assert!(renderer.layers[layer].capacity > before);
+        assert_eq!(renderer.layers[layer].capacity, (43 * INSTANCE_SIZE as u64).next_power_of_two());
+    }
+
+    #[test]
+    fn a_removed_layer_releases_its_buffer() {
+        let mut renderer = Renderer::new().unwrap();
+        let (mut ui, _, layer_slot) = layered(3);
+        run(&mut renderer, &mut ui, 2);
+        let layer = cached_layer(&ui);
+        assert!(renderer.layers[layer].buffer.is_some());
+        ui.remove(layer_slot.get().unwrap());
+        run(&mut renderer, &mut ui, 1);
+        assert!(!ui.layer_live(layer as u32));
+        assert!(renderer.layers[layer].buffer.is_none());
+    }
+
+    #[test]
+    fn a_layer_that_became_much_smaller_gets_a_smaller_buffer() {
+        let mut renderer = Renderer::new().unwrap();
+        let (mut ui, quads, _) = layered(40);
+        run(&mut renderer, &mut ui, 1);
+        for slot in &quads[1..] {
+            ui.remove(slot.get().unwrap());
+        }
+        run(&mut renderer, &mut ui, 1);
+        let layer = cached_layer(&ui);
+        let bytes = std::mem::size_of_val(ui.layer_instances(layer as u32).0);
+        assert_eq!(renderer.layers[layer].capacity, bytes.max(64).next_power_of_two() as u64);
+    }
+
+    #[test]
+    fn capture_of_an_empty_size_is_empty_and_not_an_error() {
+        let mut renderer = Renderer::new().unwrap();
+        let mut ui = Ui::new(Box::new(FakeText::default()), size(10., 10.), 1., div());
+        ui.prepare();
+        assert!(renderer.capture(&ui, 0, 10).unwrap().is_empty());
+        assert!(renderer.capture(&ui, 10, 0).unwrap().is_empty());
+    }
+
+    #[test]
+    fn capture_above_the_largest_texture_is_invalid_input() {
+        let mut renderer = Renderer::new().unwrap();
+        let mut ui = Ui::new(Box::new(FakeText::default()), size(10., 10.), 1., div());
+        ui.prepare();
+        let largest = renderer.device.limits().max_texture_dimension_2d as usize;
+        let Err(err) = renderer.capture(&ui, largest + 1, 1) else { panic!("an error") };
+        assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+    }
+
+    #[test]
+    fn a_red_quad_is_captured_red_in_bgra() {
+        let mut renderer = Renderer::new().unwrap();
+        let root = div().size_full().child(div().w(10.).h(10.).bg(rgb(0xff0000)));
+        let mut ui = Ui::new(Box::new(FakeText::default()), size(20., 20.), 1., root);
+        ui.prepare();
+        let bytes = renderer.capture(&ui, 20, 20).unwrap();
+        assert_eq!(pixel(&bytes, 20, 5, 5), [0, 0, 255, 255]);
+        assert_eq!(pixel(&bytes, 20, 15, 15), [255, 255, 255, 255]);
+        assert!(renderer.take_errors().is_empty());
+    }
+
+    #[test]
+    fn an_image_is_uploaded_once_and_dropped_when_removed() {
+        let mut renderer = Renderer::new().unwrap();
+        let image = Image::new(2, 2, vec![255; 16]).unwrap();
+        let mut ui = Ui::new(Box::new(FakeText::default()), size(10., 10.), 1., div());
+        let id = ui.add_image(image);
+        ui.append(ui.root(), img(id).w(10.).h(10.));
+        for _ in 0..3 {
+            ui.prepare();
+            renderer.capture(&ui, 10, 10).unwrap();
+        }
+        assert_eq!(renderer.image_uploads, 1);
+        assert_eq!(renderer.images.len(), 1);
+        ui.remove_image(id);
+        ui.prepare();
+        renderer.capture(&ui, 10, 10).unwrap();
+        assert!(renderer.images.is_empty());
+    }
+
+    #[test]
+    fn a_glyph_kind_draws_nothing_and_causes_no_error() {
+        let mut renderer = Renderer::new().unwrap();
+        let mut ui = Ui::new(Box::new(FakeText::default()), size(20., 20.), 1., div());
+        ui.prepare();
+        let bytes = renderer.capture(&ui, 20, 20).unwrap();
+        assert!(bytes.iter().all(|&b| b == 0 || b == 255));
+        assert!(renderer.take_errors().is_empty());
+    }
+
+    #[test]
+    fn a_draw_range_is_cut_to_the_instances_uploaded() {
+        assert_eq!(clamp_range(2, 3, 10), Some((2, 3)));
+        assert_eq!(clamp_range(8, 5, 10), Some((8, 2)));
+        assert_eq!(clamp_range(10, 5, 10), None);
+        assert_eq!(clamp_range(12, 1, 10), None);
+        assert_eq!(clamp_range(0, 4, 0), None);
+    }
+
+    #[test]
+    fn an_instance_is_64_bytes_with_its_rect_first() {
+        assert_eq!(INSTANCE_SIZE, 64);
+        let instance = Instance { rect: [1., 2., 3., 4.], kind: 7, ..Default::default() };
+        let bytes = instance_bytes(&[instance, instance]);
+        assert_eq!(bytes.len(), 128);
+        assert_eq!(&bytes[0..4], &1f32.to_ne_bytes());
+        assert_eq!(&bytes[60..64], &7u32.to_ne_bytes());
+    }
+}
+
+#[cfg(test)]
+mod surface_policy_tests {
+    use super::*;
+
+    #[test]
+    fn only_a_device_destroyed_by_the_app_is_left_alone() {
+        assert!(!exits_on_device_loss(wgpu::DeviceLostReason::Destroyed));
+        assert!(exits_on_device_loss(wgpu::DeviceLostReason::Unknown));
+    }
+
+    #[test]
+    fn the_surface_is_opaque_when_it_can_be() {
+        use wgpu::CompositeAlphaMode::{Inherit, Opaque, PreMultiplied};
+        assert_eq!(pick_alpha_mode(&[PreMultiplied, Opaque]), Opaque);
+        assert_eq!(pick_alpha_mode(&[PreMultiplied, Inherit]), PreMultiplied);
+        assert_eq!(pick_alpha_mode(&[]), wgpu::CompositeAlphaMode::Auto);
+    }
+}
+
+#[cfg(test)]
+mod props {
+    use super::clamp_range;
+
+    // 65aeb3d: a draw call asked for more instances than the layer had uploaded.
+    #[test]
+    fn a_draw_range_is_the_part_of_it_that_was_uploaded() {
+        let mut x = 0x2545_F491_4F6C_DD1Du64;
+        let mut next = move |n: u32| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            (x % u64::from(n)) as u32
+        };
+        for _ in 0..2000 {
+            let (start, len, count) = (next(50), next(50), next(50));
+            let want = (start < count && len > 0).then(|| (start, len.min(count - start)));
+            assert_eq!(clamp_range(start, len, count), want, "range {start}+{len} of {count}");
+        }
+    }
+}

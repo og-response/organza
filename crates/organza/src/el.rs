@@ -1,0 +1,1347 @@
+use std::any::{Any, TypeId};
+use std::cell::Cell;
+use std::rc::Rc;
+
+use taffy::prelude::{Dimension, LengthPercentage, LengthPercentageAuto};
+use taffy::style::{AlignContent, AlignItems, Display, FlexDirection, FlexWrap, Overflow, Position};
+
+use crate::access::Access;
+use crate::color::Color;
+use crate::drop::{DropEntry, DropEvent};
+use crate::focus::Key;
+use crate::geom::{Corners, Point};
+use crate::grid::{Grid, MAX_ROW_SPAN, Track, clean_tracks};
+use crate::image::{Fit, ImageFill, ImageId};
+use crate::input::{Cursor, DragEvent};
+use crate::scroll_metrics::ScrollMetrics;
+use crate::text::{LineHeight, TextAlign, TextStyle};
+use crate::text_input::InputSpec;
+use crate::timing::{Animation, EnterFn, Timing};
+use crate::tree::{Gradient, LayerKind, NodeId, Paint, Ring, Shadow, Ui};
+
+/// A callback for a node's event. It gets the `Ui` and the node's id.
+/// It may change the tree, and may remove its own node.
+pub type Handler = Box<dyn FnMut(&mut Ui, NodeId)>;
+pub(crate) type KeyHandler = Box<dyn FnMut(&mut Ui, NodeId, &Key) -> bool>;
+/// A wheel handler: it gets the wheel delta, and returns true when it takes the wheel.
+pub(crate) type WheelHandler = Box<dyn FnMut(&mut Ui, NodeId, Point) -> bool>;
+pub(crate) type DragHandler = Box<dyn FnMut(&mut Ui, NodeId, DragEvent)>;
+/// Called with a rich text's node and the index of the link span that was clicked.
+pub(crate) type SpanHandler = dyn FnMut(&mut Ui, NodeId, usize);
+pub(crate) type HoverHandler = Box<dyn FnMut(&mut Ui, NodeId, bool)>;
+
+pub(crate) type MetricsCall = Box<dyn FnMut(&mut Ui, NodeId, ScrollMetrics)>;
+
+/// The `on_scroll_metrics` handler, with the metrics it was last called with.
+pub(crate) struct MetricsHandler {
+    pub call: MetricsCall,
+    pub last: Option<ScrollMetrics>,
+}
+
+/// Defines a helper that joins a handler that is already set to the next one:
+/// the first runs, then the next one, unless the first one removed the node.
+/// The arguments after the node are named and typed by the caller.
+macro_rules! chain_fn {
+    ($(#[$doc:meta])* $name:ident $(, $arg:ident : $ty:ty)*) => {
+        $(#[$doc])*
+        fn $name(
+            first: Option<Box<dyn FnMut(&mut Ui, NodeId $(, $ty)*)>>,
+            mut next: impl FnMut(&mut Ui, NodeId $(, $ty)*) + 'static,
+        ) -> Box<dyn FnMut(&mut Ui, NodeId $(, $ty)*)> {
+            match first {
+                None => Box::new(next),
+                Some(mut first) => Box::new(move |ui: &mut Ui, id: NodeId $(, $arg: $ty)*| {
+                    first(ui, id $(, $arg)*);
+                    if ui.is_live(id) {
+                        next(ui, id $(, $arg)*);
+                    }
+                }),
+            }
+        }
+    };
+}
+
+chain_fn!(
+    /// Joins two click handlers. See [`El::on_click`].
+    then_call
+);
+chain_fn!(
+    /// Joins two drag handlers. See [`El::on_drag`].
+    then_drag, e: DragEvent
+);
+chain_fn!(
+    /// Joins two hover handlers. See [`El::on_hover`].
+    then_hover, entered: bool
+);
+chain_fn!(
+    /// Joins two scroll metrics handlers. See [`El::on_scroll_metrics`].
+    then_metrics, m: ScrollMetrics
+);
+
+/// Joins a wheel handler to the next one. Both run; the result is true when either took the wheel.
+fn then_wheel(
+    first: Option<WheelHandler>,
+    mut next: impl FnMut(&mut Ui, NodeId, Point) -> bool + 'static,
+) -> WheelHandler {
+    match first {
+        None => Box::new(next),
+        Some(mut first) => Box::new(move |ui: &mut Ui, id: NodeId, delta: Point| {
+            let took = first(ui, id, delta);
+            let next_took = ui.is_live(id) && next(ui, id, delta);
+            took || next_took
+        }),
+    }
+}
+
+/// [`then_call`] for a key handler: `next` runs only when the first one returned false.
+fn then_key(first: Option<KeyHandler>, mut next: impl FnMut(&mut Ui, NodeId, &Key) -> bool + 'static) -> KeyHandler {
+    match first {
+        None => Box::new(next),
+        Some(mut first) => Box::new(move |ui: &mut Ui, id: NodeId, key: &Key| {
+            if first(ui, id, key) {
+                return true;
+            }
+            ui.is_live(id) && next(ui, id, key)
+        }),
+    }
+}
+
+/// A place to keep the id of a node, filled when the element that carries it is mounted.
+///
+/// Clones share the place. Read it with [`Slot::get`] after [`Ui::new`] or
+/// [`Ui::append`] has mounted the element.
+///
+/// ```
+/// use organza::text::FakeText;
+/// use organza::{Slot, Ui, div, size};
+///
+/// let slot = Slot::default();
+/// let page = div().child(div().slot(&slot));
+/// let ui = Ui::new(Box::new(FakeText::default()), size(100., 100.), 1., page);
+/// assert!(slot.get().is_some());
+/// ```
+#[derive(Clone, Default, Debug)]
+pub struct Slot(Rc<Cell<Option<NodeId>>>);
+
+impl Slot {
+    /// The id of the node this slot was given to at its latest mount, or None before one.
+    /// The id is not cleared when the node is removed. Setters then ignore it.
+    pub fn get(&self) -> Option<NodeId> {
+        self.0.get()
+    }
+
+    pub(crate) fn set(&self, id: Option<NodeId>) {
+        self.0.set(id);
+    }
+}
+
+#[derive(Clone, Default, Debug, PartialEq)]
+pub(crate) struct TextRefine {
+    pub size: Option<f32>,
+    pub weight: Option<u16>,
+    pub color: Option<Color>,
+    pub line_height: Option<LineHeight>,
+    pub family: Option<Rc<str>>,
+    pub tabular: Option<bool>,
+    pub italic: Option<bool>,
+    pub wrap: Option<bool>,
+    pub max_lines: Option<u32>,
+    pub align: Option<TextAlign>,
+    pub underline: Option<bool>,
+    pub line_through: Option<bool>,
+}
+
+impl TextRefine {
+    pub fn apply(&self, base: &TextStyle) -> TextStyle {
+        let mut s = base.clone();
+        if let Some(v) = self.size {
+            s.size = v;
+        }
+        if let Some(v) = self.weight {
+            s.font.weight = v;
+        }
+        if let Some(v) = self.color {
+            s.color = v;
+        }
+        if let Some(v) = &self.line_height {
+            s.line_height = v.clone();
+        }
+        if let Some(v) = &self.family {
+            s.font.family = Some(v.clone());
+        }
+        if let Some(v) = self.tabular {
+            s.font.tabular = v;
+        }
+        if let Some(v) = self.italic {
+            s.font.italic = v;
+        }
+        if let Some(v) = self.wrap {
+            s.wrap = v;
+        }
+        if let Some(v) = self.max_lines {
+            s.max_lines = v;
+        }
+        if let Some(v) = self.align {
+            s.align = v;
+        }
+        if let Some(v) = self.underline {
+            s.underline = v;
+        }
+        if let Some(v) = self.line_through {
+            s.line_through = v;
+        }
+        s
+    }
+}
+
+/// What a hover, pressed or focused state changes. `None` keeps the base paint's value.
+#[derive(Clone, Default, Debug, PartialEq)]
+pub struct Refine {
+    /// The background colour. `None` keeps the base background.
+    pub bg: Option<Color>,
+    /// The border colour. `None` keeps the base border colour.
+    pub border_color: Option<Color>,
+    /// The shadow. `None` keeps the base shadow.
+    pub shadow: Option<Shadow>,
+    /// The focus ring. `None` keeps the base ring.
+    pub ring: Option<Ring>,
+    /// The gradient fill. `None` keeps the base fill.
+    pub gradient: Option<Gradient>,
+    /// The scale about the box's centre, as [`El::scale`]. 1 is unchanged.
+    pub scale: Option<f32>,
+    /// The move in logical pixels, as [`El::translate`].
+    pub translate: Option<Point>,
+}
+
+impl Refine {
+    /// The base paint with the changes made.
+    pub(crate) fn apply(&self, base: &Paint) -> Paint {
+        let mut p = base.clone();
+        p.bg = self.bg.unwrap_or(p.bg);
+        p.border_color = self.border_color.unwrap_or(p.border_color);
+        p.shadow = self.shadow.or(p.shadow);
+        p.ring = self.ring.or(p.ring);
+        p.gradient = self.gradient.or(p.gradient);
+        p.transform.scale = self.scale.unwrap_or(p.transform.scale);
+        p.transform.translate = self.translate.unwrap_or(p.transform.translate);
+        p.make_finite();
+        p
+    }
+}
+
+/// A description of a node and its children, mounted once with
+/// [`Ui::append`]. Method names follow GPUI's and Tailwind's.
+#[must_use]
+pub struct El {
+    pub(crate) style: taffy::Style,
+    pub(crate) grid: Option<Box<Grid>>,
+    pub(crate) paint: Paint,
+    pub(crate) hover: Option<Box<Refine>>,
+    pub(crate) active: Option<Box<Refine>>,
+    pub(crate) transition: Option<Box<Timing>>,
+    pub(crate) enter_from: Option<Box<EnterFn>>,
+    pub(crate) animation: Option<Box<Animation>>,
+    pub(crate) text: Option<String>,
+    /// The spans of a rich text. `text` is their joined text.
+    pub(crate) rich: Option<Box<[crate::rich::Span]>>,
+    pub(crate) text_style: Option<Box<TextRefine>>,
+    pub(crate) children: Vec<El>,
+    pub(crate) layer: Option<LayerKind>,
+    pub(crate) handlers: Option<Box<crate::tree::Handlers>>,
+    pub(crate) focusable: bool,
+    pub(crate) tab_index: i16,
+    pub(crate) ignores_pointer: bool,
+    pub(crate) focus: Option<Box<Refine>>,
+    pub(crate) slots: Vec<Slot>,
+    pub(crate) painter: Option<crate::canvas::Painter>,
+    pub(crate) icon: Option<crate::icon::IconId>,
+    pub(crate) input: Option<Box<InputSpec>>,
+    pub(crate) access: Option<Box<Access>>,
+}
+
+impl El {
+    /// How many nodes mounting this element makes: itself, the field of a text input, and its descendants.
+    pub(crate) fn count(&self) -> usize {
+        1 + usize::from(self.input.is_some()) + self.children.iter().map(El::count).sum::<usize>()
+    }
+}
+
+/// An empty box with no paint, text or children. Build it with the methods of [`El`].
+pub fn div() -> El {
+    El {
+        style: taffy::Style { display: Display::Block, position: Position::Relative, ..Default::default() },
+        grid: None,
+        paint: Paint::default(),
+        hover: None,
+        active: None,
+        transition: None,
+        enter_from: None,
+        animation: None,
+        text: None,
+        rich: None,
+        text_style: None,
+        children: Vec::new(),
+        layer: None,
+        handlers: None,
+        focusable: false,
+        tab_index: 0,
+        ignores_pointer: false,
+        focus: None,
+        slots: Vec::new(),
+        painter: None,
+        icon: None,
+        input: None,
+        access: None,
+    }
+}
+
+/// A node drawn by `paint`: lines, shapes and arcs, see [`crate::Canvas`].
+/// Size it with styles like any other node.
+pub fn canvas(paint: impl Fn(&mut crate::Canvas) + 'static) -> El {
+    let mut el = div();
+    el.painter = Some(std::rc::Rc::new(paint));
+    el
+}
+
+/// An image drawn in the element's padding box. Without a width or a height
+/// in its style, each missing size is the image's own, in logical pixels.
+pub fn img(id: ImageId) -> El {
+    let mut el = div();
+    el.paint.image = Some(ImageFill { id, fit: Fit::Fill });
+    el
+}
+
+/// An icon drawn in the element's content box, fitted and centred with its
+/// aspect kept. It is tinted by the element's text colour. Without a width or
+/// a height in its style, each missing size is the icon's view box size, in
+/// logical pixels.
+pub fn icon(id: crate::icon::IconId) -> El {
+    let mut el = div();
+    el.icon = Some(id);
+    el
+}
+
+/// An editable text: one line, or a box of lines with [`El::multiline`].
+/// Its text is read with [`crate::Ui::input_text`]. It takes focus on a
+/// press, and shows the text cursor. Give it a width, as an input in a row
+/// or a column is otherwise as wide as its text.
+pub fn text_input(initial: &str) -> El {
+    let mut el = div().overflow_hidden().layer();
+    el.handlers.get_or_insert_default().cursor = Some(Cursor::Text);
+    el.input = Some(Box::new(InputSpec {
+        initial: initial.to_string(),
+        placeholder: None,
+        multiline: false,
+        on_change: None,
+        on_submit: None,
+    }));
+    el
+}
+
+/// A text leaf.
+pub fn text(s: impl Into<String>) -> El {
+    let mut el = div();
+    el.text = Some(s.into());
+    el
+}
+
+impl From<&str> for El {
+    fn from(s: &str) -> El {
+        text(s)
+    }
+}
+
+impl From<String> for El {
+    fn from(s: String) -> El {
+        text(s)
+    }
+}
+
+/// A number a frame can use: a finite one. Any other value acts as `default`, the value a field has when it is not set.
+pub(crate) fn finite_or(v: f32, default: f32) -> f32 {
+    if v.is_finite() { v } else { default }
+}
+
+/// A length a builder sets: a value that is not finite is not set, so the field keeps its default.
+fn dim(v: f32) -> Dimension {
+    if v.is_finite() { Dimension::length(v) } else { Dimension::auto() }
+}
+
+fn lpa(v: f32) -> LengthPercentageAuto {
+    if v.is_finite() { LengthPercentageAuto::length(v) } else { LengthPercentageAuto::auto() }
+}
+
+fn point(x: f32, y: f32) -> Point {
+    Point { x: finite_or(x, 0.), y: finite_or(y, 0.) }
+}
+
+fn shadow_of(color: Color, offset: Point, blur: f32, spread: f32) -> Shadow {
+    Shadow { color, offset: point(offset.x, offset.y), blur: finite_or(blur, 0.), spread: finite_or(spread, 0.) }
+}
+
+/// Replaces every length and percentage of a style that is not finite by the value it has when not set. `El::style` and
+/// `Ui::set_style` are the only ways a closure can set a style, so a bad value acts as if it had not been set. One sum
+/// over the numbers tests them all: it is not finite when a term is not (or when it overflows, which the repair then leaves
+/// alone).
+pub(crate) fn finite_style(style: &mut taffy::Style) {
+    let v = |c: taffy::style::CompactLength| c.value();
+    let sum = v(style.size.width.into_raw())
+        + v(style.size.height.into_raw())
+        + v(style.min_size.width.into_raw())
+        + v(style.min_size.height.into_raw())
+        + v(style.max_size.width.into_raw())
+        + v(style.max_size.height.into_raw())
+        + v(style.flex_basis.into_raw())
+        + v(style.inset.left.into_raw())
+        + v(style.inset.right.into_raw())
+        + v(style.inset.top.into_raw())
+        + v(style.inset.bottom.into_raw())
+        + v(style.margin.left.into_raw())
+        + v(style.margin.right.into_raw())
+        + v(style.margin.top.into_raw())
+        + v(style.margin.bottom.into_raw())
+        + v(style.padding.left.into_raw())
+        + v(style.padding.right.into_raw())
+        + v(style.padding.top.into_raw())
+        + v(style.padding.bottom.into_raw())
+        + v(style.border.left.into_raw())
+        + v(style.border.right.into_raw())
+        + v(style.border.top.into_raw())
+        + v(style.border.bottom.into_raw())
+        + v(style.gap.width.into_raw())
+        + v(style.gap.height.into_raw())
+        + style.flex_grow
+        + style.flex_shrink
+        + style.scrollbar_width
+        + style.aspect_ratio.unwrap_or(0.);
+    if !sum.is_finite() {
+        repair_style(style);
+    }
+}
+
+#[cold]
+fn repair_style(style: &mut taffy::Style) {
+    use taffy::style::{ExpandedDimension as D, ExpandedLengthPercentage as P, ExpandedLengthPercentageAuto as A};
+    let bad = |v: f32| !v.is_finite();
+    let dim = |d: taffy::Dimension| match d.expand() {
+        D::Length(v) | D::Percent(v) if bad(v) => taffy::Dimension::auto(),
+        _ => d,
+    };
+    let auto = |d: taffy::LengthPercentageAuto| match d.expand() {
+        A::Length(v) | A::Percent(v) if bad(v) => taffy::LengthPercentageAuto::auto(),
+        _ => d,
+    };
+    let zero = |d: taffy::LengthPercentageAuto| match d.expand() {
+        A::Length(v) | A::Percent(v) if bad(v) => taffy::LengthPercentageAuto::length(0.),
+        _ => d,
+    };
+    let spacing = |d: taffy::LengthPercentage| match d.expand() {
+        P::Length(v) | P::Percent(v) if bad(v) => taffy::LengthPercentage::length(0.),
+        _ => d,
+    };
+    style.size.width = dim(style.size.width);
+    style.size.height = dim(style.size.height);
+    style.flex_basis = dim(style.flex_basis);
+    style.min_size.width = auto(style.min_size.width);
+    style.min_size.height = auto(style.min_size.height);
+    style.max_size.width = auto(style.max_size.width);
+    style.max_size.height = auto(style.max_size.height);
+    style.inset.left = auto(style.inset.left);
+    style.inset.right = auto(style.inset.right);
+    style.inset.top = auto(style.inset.top);
+    style.inset.bottom = auto(style.inset.bottom);
+    style.margin.left = zero(style.margin.left);
+    style.margin.right = zero(style.margin.right);
+    style.margin.top = zero(style.margin.top);
+    style.margin.bottom = zero(style.margin.bottom);
+    style.padding.left = spacing(style.padding.left);
+    style.padding.right = spacing(style.padding.right);
+    style.padding.top = spacing(style.padding.top);
+    style.padding.bottom = spacing(style.padding.bottom);
+    style.border.left = spacing(style.border.left);
+    style.border.right = spacing(style.border.right);
+    style.border.top = spacing(style.border.top);
+    style.border.bottom = spacing(style.border.bottom);
+    style.gap.width = spacing(style.gap.width);
+    style.gap.height = spacing(style.gap.height);
+    if style.aspect_ratio.is_some_and(bad) {
+        style.aspect_ratio = None;
+    }
+    style.flex_grow = finite_or(style.flex_grow, 0.);
+    style.flex_shrink = finite_or(style.flex_shrink, 1.);
+    style.scrollbar_width = finite_or(style.scrollbar_width, 0.);
+}
+
+impl Paint {
+    /// Replaces every number that is not finite by the value it has when not set. One sum over the numbers tests them all, as
+    /// in `finite_style`; the repair runs only when it is bad, and returns whether it ran. The scale is not in the sum: a node
+    /// scaled to 0, a negative number, NaN or infinity is skipped (tests in access_tests and tests), not drawn at 1.
+    pub(crate) fn make_finite(&mut self) -> bool {
+        let (t, r) = (self.transform.translate, &self.radius);
+        let mut sum = self.opacity + t.x + t.y + r.tl + r.tr + r.br + r.bl;
+        if let Some(s) = &self.shadow {
+            sum += s.offset.x + s.offset.y + s.blur + s.spread;
+        }
+        if let Some(ring) = &self.ring {
+            sum += ring.width + ring.gap;
+        }
+        if let Some(g) = &self.gradient {
+            sum += g.angle;
+        }
+        if sum.is_finite() {
+            return false;
+        }
+        self.repair();
+        true
+    }
+
+    #[cold]
+    fn repair(&mut self) {
+        let t = self.transform.translate;
+        self.opacity = finite_or(self.opacity, 1.);
+        self.transform.translate = point(t.x, t.y);
+        let r = &mut self.radius;
+        for c in [&mut r.tl, &mut r.tr, &mut r.br, &mut r.bl] {
+            *c = finite_or(*c, 0.);
+        }
+        if let Some(s) = &mut self.shadow {
+            *s = shadow_of(s.color, s.offset, s.blur, s.spread);
+        }
+        if let Some(ring) = &mut self.ring {
+            ring.width = finite_or(ring.width, 0.);
+            ring.gap = finite_or(ring.gap, 0.);
+        }
+        if let Some(g) = &mut self.gradient {
+            g.angle = finite_or(g.angle, 0.);
+        }
+    }
+}
+
+fn len(v: f32) -> LengthPercentage {
+    LengthPercentage::length(finite_or(v, 0.))
+}
+
+macro_rules! edge_setters {
+    ($field:ident, $what:literal, $all:ident, $x:ident, $y:ident, $t:ident, $r:ident, $b:ident, $l:ident) => {
+        #[doc = concat!("Sets the ", $what, " on all four sides, in logical pixels.")]
+        pub fn $all(mut self, v: f32) -> Self {
+            self.style.$field = taffy::Rect { left: len(v), right: len(v), top: len(v), bottom: len(v) };
+            self
+        }
+        #[doc = concat!("Sets the ", $what, " on the left and right sides, in logical pixels.")]
+        pub fn $x(mut self, v: f32) -> Self {
+            self.style.$field.left = len(v);
+            self.style.$field.right = len(v);
+            self
+        }
+        #[doc = concat!("Sets the ", $what, " on the top and bottom sides, in logical pixels.")]
+        pub fn $y(mut self, v: f32) -> Self {
+            self.style.$field.top = len(v);
+            self.style.$field.bottom = len(v);
+            self
+        }
+        #[doc = concat!("Sets the ", $what, " on the top side, in logical pixels.")]
+        pub fn $t(mut self, v: f32) -> Self {
+            self.style.$field.top = len(v);
+            self
+        }
+        #[doc = concat!("Sets the ", $what, " on the right side, in logical pixels.")]
+        pub fn $r(mut self, v: f32) -> Self {
+            self.style.$field.right = len(v);
+            self
+        }
+        #[doc = concat!("Sets the ", $what, " on the bottom side, in logical pixels.")]
+        pub fn $b(mut self, v: f32) -> Self {
+            self.style.$field.bottom = len(v);
+            self
+        }
+        #[doc = concat!("Sets the ", $what, " on the left side, in logical pixels.")]
+        pub fn $l(mut self, v: f32) -> Self {
+            self.style.$field.left = len(v);
+            self
+        }
+    };
+}
+
+impl El {
+    /// Appends `child` as the last child.
+    pub fn child(mut self, child: impl Into<El>) -> Self {
+        self.children.push(child.into());
+        self
+    }
+
+    /// Appends each of `children`, in order.
+    pub fn children<I: IntoIterator<Item = E>, E: Into<El>>(mut self, children: I) -> Self {
+        self.children.extend(children.into_iter().map(Into::into));
+        self
+    }
+
+    /// Applies `f` when `condition` is true, and returns the element unchanged otherwise.
+    pub fn when(self, condition: bool, f: impl FnOnce(Self) -> Self) -> Self {
+        if condition { f(self) } else { self }
+    }
+
+    /// Stores the node's id in `slot` when the element is mounted. See [`Slot`].
+    /// Calling it again adds another slot: every one gets the id.
+    pub fn slot(mut self, slot: &Slot) -> Self {
+        self.slots.push(slot.clone());
+        self
+    }
+
+    /// Changes the layout style directly, for the properties the other methods do not cover.
+    pub fn style(mut self, f: impl FnOnce(&mut taffy::Style)) -> Self {
+        f(&mut self.style);
+        finite_style(&mut self.style);
+        self
+    }
+
+    /// Makes the node a flex container, unless it is hidden.
+    fn make_flex(&mut self) {
+        if self.style.display != Display::None {
+            self.style.display = Display::Flex;
+        }
+    }
+
+    /// Sets a flex property. A grid container keeps its display, so the property
+    /// applies to it as a grid, and a flex node stays flex.
+    fn tune_flex(&mut self) {
+        if !self.grid.as_ref().is_some_and(|g| g.container) {
+            self.make_flex();
+        }
+    }
+
+    // Display and flex.
+    /// Makes the node a flex container, with its children in a row unless [`El::flex_col`] is used.
+    /// A hidden node stays hidden.
+    pub fn flex(mut self) -> Self {
+        self.make_flex();
+        self
+    }
+    /// Makes the node a flex container whose children stack in a column.
+    pub fn flex_col(mut self) -> Self {
+        self.make_flex();
+        self.style.flex_direction = FlexDirection::Column;
+        self
+    }
+    /// Makes the node a flex container whose children lie in a row.
+    pub fn flex_row(mut self) -> Self {
+        self.make_flex();
+        self.style.flex_direction = FlexDirection::Row;
+        self
+    }
+    /// Makes the node a flex container whose children wrap onto new lines.
+    pub fn flex_wrap(mut self) -> Self {
+        self.make_flex();
+        self.style.flex_wrap = FlexWrap::Wrap;
+        self
+    }
+    /// Makes the node a grid container with these columns. Its rows are the
+    /// tracks of [`El::grid_rows`], then auto. A hidden node stays hidden.
+    pub fn grid_columns(mut self, tracks: impl IntoIterator<Item = Track>) -> Self {
+        if self.style.display != Display::None {
+            self.style.display = Display::Block;
+        }
+        let grid = self.grid_part();
+        grid.container = true;
+        grid.columns = clean_tracks(tracks);
+        self
+    }
+    /// Makes the node a grid container with `n` equal columns.
+    pub fn grid_cols(self, n: usize) -> Self {
+        self.grid_columns(std::iter::repeat_n(Track::Fr(1.), n))
+    }
+    /// Sets the first rows of the grid. The rows after them are auto.
+    pub fn grid_rows(mut self, tracks: impl IntoIterator<Item = Track>) -> Self {
+        self.grid_part().rows = clean_tracks(tracks);
+        self
+    }
+    /// How many columns the node takes in its grid. The default is 1.
+    pub fn col_span(mut self, n: usize) -> Self {
+        self.grid_part().col_span = saturate(n);
+        self
+    }
+    /// How many rows the node takes in its grid. The default is 1. At most 1000: more counts as 1000.
+    pub fn row_span(mut self, n: usize) -> Self {
+        self.grid_part().row_span = saturate(n.min(MAX_ROW_SPAN));
+        self
+    }
+    /// The column the node starts in, counted from 1, as in CSS. The default places it automatically.
+    pub fn col_start(mut self, n: usize) -> Self {
+        self.grid_part().col_start = saturate(n);
+        self
+    }
+    /// The grid part of the node, made when it has none yet.
+    fn grid_part(&mut self) -> &mut Grid {
+        self.grid.get_or_insert_with(|| Box::new(Grid::new(false)))
+    }
+    /// Hides the node and its subtree from layout and paint. Builders that make
+    /// a node flex keep it hidden.
+    pub fn hidden(mut self) -> Self {
+        self.style.display = Display::None;
+        self
+    }
+    /// Lets the node grow and shrink with the free space of its flex parent, from a basis of 0.
+    pub fn flex_1(mut self) -> Self {
+        self.style.flex_grow = 1.;
+        self.style.flex_shrink = 1.;
+        self.style.flex_basis = Dimension::percent(0.);
+        self
+    }
+    /// Lets the node take a share of the free space of its flex parent, with grow factor 1.
+    pub fn flex_grow(mut self) -> Self {
+        self.style.flex_grow = 1.;
+        self
+    }
+    /// Stops the node from shrinking in its flex parent.
+    pub fn flex_shrink_0(mut self) -> Self {
+        self.style.flex_shrink = 0.;
+        self
+    }
+    /// Centres the children across the cross axis, or in height in a grid. Makes the node a flex container unless it is a grid.
+    pub fn items_center(mut self) -> Self {
+        self.tune_flex();
+        self.style.align_items = AlignItems::CENTER;
+        self
+    }
+    /// Aligns the children to the start of the cross axis, or of the height in a grid. Makes the node a flex container unless it is a grid.
+    pub fn items_start(mut self) -> Self {
+        self.tune_flex();
+        self.style.align_items = AlignItems::FLEX_START;
+        self
+    }
+    /// Aligns the children to the end of the cross axis, or of the height in a grid. Makes the node a flex container unless it is a grid.
+    pub fn items_end(mut self) -> Self {
+        self.tune_flex();
+        self.style.align_items = AlignItems::FLEX_END;
+        self
+    }
+    /// Aligns the children on their text baselines. In a grid it acts as `items_start`. Makes the node a flex container unless it is a grid.
+    pub fn items_baseline(mut self) -> Self {
+        self.tune_flex();
+        self.style.align_items = AlignItems::BASELINE;
+        self
+    }
+    /// Centres the children on the main axis. Makes the node a flex container unless it is a grid, where it centres the columns.
+    pub fn justify_center(mut self) -> Self {
+        self.tune_flex();
+        self.style.justify_content = AlignContent::CENTER;
+        self
+    }
+    /// Packs the children at the end of the main axis. Makes the node a flex container unless it is a grid, where it packs the columns at the end.
+    pub fn justify_end(mut self) -> Self {
+        self.tune_flex();
+        self.style.justify_content = AlignContent::FLEX_END;
+        self
+    }
+    /// Spreads the children apart, with the free space between them. Makes the node a flex container unless it is a grid, where it spreads the columns apart.
+    pub fn justify_between(mut self) -> Self {
+        self.tune_flex();
+        self.style.justify_content = AlignContent::SPACE_BETWEEN;
+        self
+    }
+    /// Sets a gap of `v` logical pixels between the children, and between the rows and the columns of a grid. Makes the node a flex container unless it is a grid.
+    pub fn gap(mut self, v: f32) -> Self {
+        self.tune_flex();
+        self.style.gap = taffy::Size { width: len(v), height: len(v) };
+        self
+    }
+    /// Sets a gap of `v` logical pixels between columns. Makes the node a flex container unless it is a grid.
+    pub fn gap_x(mut self, v: f32) -> Self {
+        self.tune_flex();
+        self.style.gap.width = len(v);
+        self
+    }
+    /// Sets a gap of `v` logical pixels between rows. Makes the node a flex container unless it is a grid.
+    pub fn gap_y(mut self, v: f32) -> Self {
+        self.tune_flex();
+        self.style.gap.height = len(v);
+        self
+    }
+
+    // Size.
+    /// Sets the width in logical pixels.
+    pub fn w(mut self, v: f32) -> Self {
+        self.style.size.width = dim(v);
+        self
+    }
+    /// Sets the height in logical pixels.
+    pub fn h(mut self, v: f32) -> Self {
+        self.style.size.height = dim(v);
+        self
+    }
+    /// Sets the width and the height to `v` logical pixels each.
+    pub fn size(self, v: f32) -> Self {
+        self.w(v).h(v)
+    }
+    /// Makes the width the full width of the parent.
+    pub fn w_full(mut self) -> Self {
+        self.style.size.width = Dimension::percent(1.);
+        self
+    }
+    /// Makes the height the full height of the parent.
+    pub fn h_full(mut self) -> Self {
+        self.style.size.height = Dimension::percent(1.);
+        self
+    }
+    /// Makes the width and the height the full size of the parent.
+    pub fn size_full(self) -> Self {
+        self.w_full().h_full()
+    }
+    /// Makes the width the fraction `f` of the parent's width: 0.5 is half, 1 is all of it.
+    pub fn w_frac(mut self, f: f32) -> Self {
+        self.style.size.width = if f.is_finite() { Dimension::percent(f) } else { Dimension::auto() };
+        self
+    }
+    /// Sets the minimum width in logical pixels.
+    pub fn min_w(mut self, v: f32) -> Self {
+        self.style.min_size.width = lpa(v);
+        self
+    }
+    /// Sets the minimum height in logical pixels.
+    pub fn min_h(mut self, v: f32) -> Self {
+        self.style.min_size.height = lpa(v);
+        self
+    }
+    /// Lets the width shrink to 0, so a flex item can be narrower than its content.
+    pub fn min_w_0(self) -> Self {
+        self.min_w(0.)
+    }
+    /// Lets the height shrink to 0.
+    pub fn min_h_0(self) -> Self {
+        self.min_h(0.)
+    }
+    /// Sets the maximum width in logical pixels.
+    pub fn max_w(mut self, v: f32) -> Self {
+        self.style.max_size.width = lpa(v);
+        self
+    }
+    /// Sets the maximum height in logical pixels.
+    pub fn max_h(mut self, v: f32) -> Self {
+        self.style.max_size.height = lpa(v);
+        self
+    }
+
+    // Spacing.
+    edge_setters!(padding, "padding", p, px, py, pt, pr, pb, pl);
+    edge_setters!(border, "border width", border_all, border_x, border_y, border_t, border_r, border_b, border_l);
+
+    /// Sets the border width on all four sides, in logical pixels. Its colour is set with [`El::border_color`].
+    pub fn border(self, v: f32) -> Self {
+        self.border_all(v)
+    }
+
+    // Position.
+    /// Places the node in the normal flow, offset by its insets. This is the default.
+    pub fn relative(mut self) -> Self {
+        self.style.position = Position::Relative;
+        self
+    }
+    /// Takes the node out of the flow. It is placed by its insets, against its parent's box.
+    pub fn absolute(mut self) -> Self {
+        self.style.position = Position::Absolute;
+        self
+    }
+    /// Sets the top inset in logical pixels: the distance from the top of the parent's box.
+    pub fn top(mut self, v: f32) -> Self {
+        self.style.inset.top = lpa(v);
+        self
+    }
+    /// Sets the right inset in logical pixels: the distance from the right of the parent's box.
+    pub fn right(mut self, v: f32) -> Self {
+        self.style.inset.right = lpa(v);
+        self
+    }
+    /// Sets the bottom inset in logical pixels: the distance from the bottom of the parent's box.
+    pub fn bottom(mut self, v: f32) -> Self {
+        self.style.inset.bottom = lpa(v);
+        self
+    }
+    /// Sets the left inset in logical pixels: the distance from the left of the parent's box.
+    pub fn left(mut self, v: f32) -> Self {
+        self.style.inset.left = lpa(v);
+        self
+    }
+
+    // Overflow and layers.
+    /// Children scroll vertically in their own layer. X is hidden and does not scroll.
+    pub fn overflow_y_scroll(mut self) -> Self {
+        self.style.overflow = taffy::Point { x: Overflow::Hidden, y: Overflow::Scroll };
+        self.layer = Some(LayerKind::Scroll);
+        self
+    }
+    /// Children scroll sideways in their own layer. Y is hidden and does not scroll.
+    pub fn overflow_x_scroll(mut self) -> Self {
+        self.style.overflow = taffy::Point { x: Overflow::Scroll, y: Overflow::Hidden };
+        self.layer = Some(LayerKind::Scroll);
+        self
+    }
+    /// Children scroll both ways in their own layer.
+    pub fn overflow_scroll(mut self) -> Self {
+        self.style.overflow = taffy::Point { x: Overflow::Scroll, y: Overflow::Scroll };
+        self.layer = Some(LayerKind::Scroll);
+        self
+    }
+    /// Children are clipped to the padding box. This needs no layer: each
+    /// instance carries the clip rectangle of its clipping ancestors. On a text
+    /// node it cuts the text itself, by the node's own box. A transform on that
+    /// node does not move the cut: put the transform on a wrapper.
+    pub fn overflow_hidden(mut self) -> Self {
+        self.style.overflow = taffy::Point { x: Overflow::Hidden, y: Overflow::Hidden };
+        self
+    }
+    /// Children are encoded in their own layer: changes inside do not
+    /// re-encode the parent's layer.
+    pub fn layer(mut self) -> Self {
+        if self.layer.is_none() {
+            self.layer = Some(LayerKind::Cached);
+        }
+        self
+    }
+
+    // Paint.
+    /// Sets the background colour.
+    pub fn bg(mut self, c: Color) -> Self {
+        self.paint.bg = c;
+        self
+    }
+    /// Sets the border colour. Nothing is drawn without a border width.
+    pub fn border_color(mut self, c: Color) -> Self {
+        self.paint.border_color = c;
+        self
+    }
+    /// Rounds the corners with radius `r` in logical pixels. A radius is cut to half the smaller side.
+    pub fn rounded(mut self, r: f32) -> Self {
+        self.paint.radius = Corners::all(finite_or(r, 0.));
+        self
+    }
+    /// Rounds the corners as far as they go, so a square becomes a circle.
+    pub fn rounded_full(self) -> Self {
+        self.rounded(9999.)
+    }
+    /// Sets the opacity, from 0 to 1. It multiplies with the opacity of the ancestors, so the subtree fades with it.
+    pub fn opacity(mut self, o: f32) -> Self {
+        self.paint.opacity = finite_or(o, 1.);
+        self
+    }
+    /// How the image fits the box: stretched by default, see [`Fit`]. Does
+    /// nothing on a node without an image.
+    pub fn object_fit(mut self, fit: Fit) -> Self {
+        if let Some(image) = &mut self.paint.image {
+            image.fit = fit;
+        }
+        self
+    }
+    /// A soft shadow, as CSS `box-shadow`: the box moved by `offset`, grown by
+    /// `spread` (negative shrinks it) and blurred by `blur`. The shadow is drawn
+    /// under the whole box, so it shows through a box with no fill.
+    pub fn shadow(mut self, color: Color, offset: Point, blur: f32, spread: f32) -> Self {
+        self.paint.shadow = Some(shadow_of(color, offset, blur, spread));
+        self
+    }
+    /// A linear gradient fill from `from` to `to`, as CSS: 0 degrees runs
+    /// to the top, 90 to the right. It replaces the solid background.
+    pub fn bg_gradient(mut self, angle_degrees: f32, from: Color, to: Color) -> Self {
+        self.paint.gradient = Some(Gradient { angle: finite_or(angle_degrees, 0.), from, to });
+        self
+    }
+    /// Runs changes of paint over `timing`, such as hover paint. A duration
+    /// eases with [`crate::Curve::Out`]; [`Timing::spring`] springs instead.
+    pub fn transition(mut self, timing: impl Into<Timing>) -> Self {
+        self.transition = Some(Box::new(timing.into()));
+        self
+    }
+    /// Starts the node from the paint `f` makes of its own, and moves it to
+    /// its own paint with its transition. The start is shown from the first
+    /// frame that draws the node. Without a transition it does nothing, and
+    /// it does nothing under reduced motion. An image change is ignored.
+    pub fn enter_from(mut self, f: impl FnOnce(&mut Paint) + 'static) -> Self {
+        self.enter_from = Some(Box::new(f));
+        self
+    }
+    /// Calls `f` each frame with the position of `timing` from 0 to 1, from
+    /// the node's first frame. See [`Ui::animate`].
+    pub fn animate(mut self, timing: impl Into<Timing>, f: impl FnMut(&mut Ui, NodeId, f32) + 'static) -> Self {
+        self.animation = Some(Box::new(Animation { timing: timing.into(), looping: false, call: Box::new(f) }));
+        self
+    }
+    /// Like [`El::animate`], but starts over at the end of each round. See [`Ui::animate_loop`].
+    pub fn animate_loop(mut self, timing: impl Into<Timing>, f: impl FnMut(&mut Ui, NodeId, f32) + 'static) -> Self {
+        self.animation = Some(Box::new(Animation { timing: timing.into(), looping: true, call: Box::new(f) }));
+        self
+    }
+    /// Gives the node its own layer, as `will-change: transform` does, so
+    /// that a later transform change moves its subtree without encoding it.
+    /// Any transform builder calls this, whatever the value.
+    fn moves(self) -> Self {
+        self.layer()
+    }
+    /// Moves the node by `scale` about the centre of its box, and everything in
+    /// it. Layout does not change. Hit testing follows it, so the node is hit
+    /// where it is drawn, see [`Ui::hit_test`]. A scale that is zero, negative or
+    /// not finite hides the node and everything in it, from the drawing and the
+    /// pointer. The node gets its own layer, so changing the scale later does
+    /// not encode the subtree. Not for the root.
+    pub fn scale(mut self, scale: f32) -> Self {
+        self.paint.transform.scale = scale;
+        self.moves()
+    }
+    /// Moves the node and everything in it by `x` and `y` logical pixels. The
+    /// node gets its own layer, as [`El::scale`] does. Hit testing follows it,
+    /// see [`Ui::hit_test`]. Not for the root.
+    pub fn translate(mut self, x: f32, y: f32) -> Self {
+        self.paint.transform.translate = point(x, y);
+        self.moves()
+    }
+    /// The background shown while the pointer is over the node. It eases with [`El::transition`].
+    pub fn hover_bg(mut self, c: Color) -> Self {
+        self.hover.get_or_insert_with(Default::default).bg = Some(c);
+        self
+    }
+    /// The scale shown while the pointer is over the node. Eases with
+    /// [`El::transition`].
+    pub fn hover_scale(mut self, scale: f32) -> Self {
+        self.hover.get_or_insert_with(Default::default).scale = Some(scale);
+        self.moves()
+    }
+    /// The translation shown while the pointer is over the node.
+    pub fn hover_translate(mut self, x: f32, y: f32) -> Self {
+        self.hover.get_or_insert_with(Default::default).translate = Some(Point { x, y });
+        self.moves()
+    }
+    /// The background shown from a primary mouse down on the node, or on one
+    /// of its descendants, until the mouse goes up or leaves the window.
+    pub fn active_bg(mut self, c: Color) -> Self {
+        self.active.get_or_insert_with(Default::default).bg = Some(c);
+        self
+    }
+    /// The scale shown while the node is pressed. The nearest node that sets
+    /// a pressed paint is the one pressed.
+    pub fn active_scale(mut self, scale: f32) -> Self {
+        self.active.get_or_insert_with(Default::default).scale = Some(scale);
+        self.moves()
+    }
+    /// The translation shown while the node is pressed.
+    pub fn active_translate(mut self, x: f32, y: f32) -> Self {
+        self.active.get_or_insert_with(Default::default).translate = Some(Point { x, y });
+        self.moves()
+    }
+    /// The pointer shape over the node. Without it, the nearest ancestor's
+    /// shape applies.
+    pub fn cursor(mut self, cursor: Cursor) -> Self {
+        self.handlers.get_or_insert_default().cursor = Some(cursor);
+        self
+    }
+    /// The border colour shown while the pointer is over the node.
+    pub fn hover_border_color(mut self, c: Color) -> Self {
+        self.hover.get_or_insert_with(Default::default).border_color = Some(c);
+        self
+    }
+    /// The shadow shown while the pointer is over the node, as [`El::shadow`].
+    /// Without it the node keeps its base shadow on hover.
+    pub fn hover_shadow(mut self, color: Color, offset: Point, blur: f32, spread: f32) -> Self {
+        self.hover.get_or_insert_with(Default::default).shadow = Some(Shadow { color, offset, blur, spread });
+        self
+    }
+
+    // Text.
+    fn refine(&mut self) -> &mut TextRefine {
+        self.text_style.get_or_insert_with(Default::default)
+    }
+    /// Sets the font size in logical pixels. Sizes are rounded to 1/16 px when the text is shaped.
+    pub fn text_size(mut self, size: f32) -> Self {
+        self.refine().size = Some(size);
+        self
+    }
+    /// Sets the font size to 12 logical pixels.
+    pub fn text_xs(self) -> Self {
+        self.text_size(12.)
+    }
+    /// Sets the font size to 14 logical pixels.
+    pub fn text_sm(self) -> Self {
+        self.text_size(14.)
+    }
+    /// Sets the font size to 16 logical pixels.
+    pub fn text_base(self) -> Self {
+        self.text_size(16.)
+    }
+    /// Sets the font size to 18 logical pixels.
+    pub fn text_lg(self) -> Self {
+        self.text_size(18.)
+    }
+    /// Sets the font size to 20 logical pixels.
+    pub fn text_xl(self) -> Self {
+        self.text_size(20.)
+    }
+    /// Sets the colour of the text, or the tint of an icon.
+    pub fn text_color(mut self, c: Color) -> Self {
+        self.refine().color = Some(c);
+        self
+    }
+    /// Sets the font weight on the CSS scale: 400 is regular and 700 bold. See [`FONT_MEDIUM`], [`FONT_SEMIBOLD`] and [`FONT_BOLD`].
+    pub fn font_weight(mut self, w: u16) -> Self {
+        self.refine().weight = Some(w);
+        self
+    }
+    /// Sets the font family by name, as the text backend knows it. Without one, the platform's UI font is used.
+    pub fn font_family(mut self, family: &str) -> Self {
+        self.refine().family = Some(family.into());
+        self
+    }
+    /// Makes every digit take the same width, so columns of numbers line up.
+    pub fn tabular_numbers(mut self) -> Self {
+        self.refine().tabular = Some(true);
+        self
+    }
+    /// Sets the italic face of the font. A family with no italic face is drawn upright.
+    pub fn italic(mut self) -> Self {
+        self.refine().italic = Some(true);
+        self
+    }
+    /// Puts a rule under each line of the text, in the text's colour.
+    pub fn underline(mut self) -> Self {
+        self.refine().underline = Some(true);
+        self
+    }
+    /// Puts a rule through the middle of each line of the text, in the text's colour.
+    pub fn line_through(mut self) -> Self {
+        self.refine().line_through = Some(true);
+        self
+    }
+    /// Sets each line of the text at the left of its box. This is the default.
+    pub fn text_left(self) -> Self {
+        self.text_align(TextAlign::Left)
+    }
+    /// Centres each line of the text in its box.
+    pub fn text_center(self) -> Self {
+        self.text_align(TextAlign::Center)
+    }
+    /// Sets each line of the text at the right of its box.
+    pub fn text_right(self) -> Self {
+        self.text_align(TextAlign::Right)
+    }
+    fn text_align(mut self, align: TextAlign) -> Self {
+        self.refine().align = Some(align);
+        self
+    }
+    /// Sets the distance between lines in logical pixels. Without it, a line is 1.618 times the font size.
+    pub fn line_height(mut self, lh: f32) -> Self {
+        if lh.is_finite() {
+            self.refine().line_height = Some(LineHeight::Px(lh));
+        }
+        self
+    }
+    /// Keeps the text on one line. It then runs past the box rather than wrap.
+    pub fn whitespace_nowrap(mut self) -> Self {
+        self.refine().wrap = Some(false);
+        self
+    }
+    /// Limits the text to `n` lines. Text left out ends the last line in "…". 0 takes the limit away.
+    /// The limit is inherited, as `whitespace_nowrap` is, and a nearer setting wins.
+    pub fn line_clamp(mut self, n: u32) -> Self {
+        self.refine().max_lines = Some(n);
+        self
+    }
+    /// Keeps the text on one line, ending it in "…" when it does not fit. The same as `line_clamp(1)`.
+    pub fn truncate(self) -> Self {
+        self.line_clamp(1)
+    }
+
+    // Events.
+    /// Calls `f` when the node is clicked, or a descendant that has no click handler of its own is.
+    /// A second call adds another handler: all of them run, in the order added.
+    pub fn on_click(mut self, f: impl FnMut(&mut Ui, NodeId) + 'static) -> Self {
+        let h = self.handlers.get_or_insert_default();
+        h.on_click = Some(then_call(h.on_click.take(), f));
+        self
+    }
+    /// Calls `f` with the node and the index of the span, in the list given to [`rich_text`](crate::rich_text)
+    /// or [`Ui::set_rich_text`], when a [`Span::link`](crate::Span::link) of this text is clicked: pressed and released over the
+    /// same link. It runs instead of the `on_click` of the text and its ancestors, and the pointer is a hand
+    /// over a link. A second call replaces the first handler.
+    pub fn on_span_click(mut self, f: impl FnMut(&mut Ui, NodeId, usize) + 'static) -> Self {
+        self.handlers.get_or_insert_default().on_span = Some(Box::new(f));
+        self
+    }
+    /// Calls `f` when the node's scroll offset changes: by the wheel, by [`Ui::scroll_to`] or [`Ui::scroll_to_x`], or when a layout clamps it.
+    /// A second call adds another handler: all of them run, in the order added.
+    pub fn on_scroll(mut self, f: impl FnMut(&mut Ui, NodeId) + 'static) -> Self {
+        let h = self.handlers.get_or_insert_default();
+        h.on_scroll = Some(then_call(h.on_scroll.take(), f));
+        self
+    }
+    /// Calls `f` with the metrics of a scroll container when they differ from
+    /// the last call: once at the first frame, then after each change of the
+    /// offset, the content or the view. It runs in the frame's layout rounds, so
+    /// what it changes is laid out and drawn in that frame. A node that is not
+    /// a scroll container is never called. See [`crate::Ui::scroll_metrics`].
+    /// A second call adds another handler: all of them run, in the order added.
+    pub fn on_scroll_metrics(mut self, f: impl FnMut(&mut Ui, NodeId, ScrollMetrics) + 'static) -> Self {
+        let h = self.handlers.get_or_insert_default();
+        let (first, last) = match h.on_metrics.take() {
+            Some(m) => (Some(m.call), m.last),
+            None => (None, None),
+        };
+        h.on_metrics = Some(Box::new(MetricsHandler { call: then_metrics(first, f), last }));
+        self
+    }
+    /// Lets the node take the focus, by a press or with Tab. Text inputs always can.
+    /// A hidden node cannot take it, see [`Ui::focus`].
+    pub fn focusable(mut self) -> Self {
+        self.focusable = true;
+        self
+    }
+    /// The place of the node in Tab order within its focus root: a lower
+    /// index comes first, and nodes with the same index keep tree order. A
+    /// negative index leaves Tab, but a click or [`Ui::focus`] still takes the
+    /// focus. Does nothing on a node that is not focusable.
+    pub fn tab_index(mut self, index: i16) -> Self {
+        self.tab_index = index;
+        self
+    }
+    /// Makes the node and its subtree invisible to the pointer. Hover, presses,
+    /// clicks, drags and the wheel reach what lies below them.
+    pub fn ignore_pointer(mut self) -> Self {
+        self.ignores_pointer = true;
+        self
+    }
+    /// The background shown while the node has the focus from the keyboard,
+    /// which is by Tab or [`Ui::focus_next`]. A press over it shows its
+    /// pressed paint instead, and hover does not replace it. Eases with
+    /// [`El::transition`].
+    pub fn focus_bg(mut self, c: Color) -> Self {
+        self.focus.get_or_insert_with(Default::default).bg = Some(c);
+        self
+    }
+    /// The border colour shown while the node has the focus from the keyboard.
+    pub fn focus_border_color(mut self, c: Color) -> Self {
+        self.focus.get_or_insert_with(Default::default).border_color = Some(c);
+        self
+    }
+    /// The shadow shown while the node has the focus from the keyboard, as [`El::shadow`].
+    pub fn focus_shadow(mut self, color: Color, offset: Point, blur: f32, spread: f32) -> Self {
+        self.focus.get_or_insert_with(Default::default).shadow = Some(Shadow { color, offset, blur, spread });
+        self
+    }
+    /// A ring shown around the node while it has the focus from the keyboard:
+    /// `width` wide and `gap` px outside its border box, as CSS `outline` with
+    /// `outline-offset`. It changes no layout and no hit, and it eases with
+    /// [`El::transition`].
+    pub fn focus_ring(mut self, color: Color, width: f32, gap: f32) -> Self {
+        self.focus.get_or_insert_with(Default::default).ring = Some(Ring { color, width, gap });
+        self
+    }
+    /// Gives the node the keys that reach it: the focused node first, then
+    /// its ancestors. Return true when the key is used, which stops the
+    /// others. See [`Ui::key`].
+    /// A second call adds another handler. The first one that returns true stops the later ones.
+    pub fn on_key(mut self, f: impl FnMut(&mut Ui, NodeId, &Key) -> bool + 'static) -> Self {
+        let h = self.handlers.get_or_insert_default();
+        h.on_key = Some(then_key(h.on_key.take(), f));
+        self
+    }
+    /// Calls `f` with the node and the wheel delta in logical pixels when the
+    /// wheel turns over the node or a node under it. Return true when the wheel
+    /// is used: the walk to the ancestors stops there, and the node's own
+    /// scrolling does not get the wheel. Every handler of a node runs, in the
+    /// order added.
+    pub fn on_wheel(mut self, f: impl FnMut(&mut Ui, NodeId, Point) -> bool + 'static) -> Self {
+        let h = self.handlers.get_or_insert_default();
+        h.on_wheel = Some(then_wheel(h.on_wheel.take(), f));
+        self
+    }
+    /// Gives the node the steps of a drag from a press on it, or on a
+    /// descendant without a drag handler. See [`DragEvent`].
+    /// A second call adds another handler: all of them run, in the order added.
+    pub fn on_drag(mut self, f: impl FnMut(&mut Ui, NodeId, DragEvent) + 'static) -> Self {
+        let h = self.handlers.get_or_insert_default();
+        h.on_drag = Some(then_drag(h.on_drag.take(), f));
+        self
+    }
+    /// Calls `f` with true when the pointer enters the node, and with false when it leaves.
+    /// A second call adds another handler: all of them run, in the order added.
+    pub fn on_hover(mut self, f: impl FnMut(&mut Ui, NodeId, bool) + 'static) -> Self {
+        let h = self.handlers.get_or_insert_default();
+        h.on_hover = Some(then_hover(h.on_hover.take(), f));
+        self
+    }
+
+    /// Lets a press on the node, or on a node under it that has no value of
+    /// its own, carry `value` once the pointer moves more than 4 logical
+    /// pixels. The release drops it on the nearest node that has an
+    /// [`El::on_drop`] for the value's type. A second call replaces the value.
+    pub fn drag_value<T: 'static>(mut self, value: T) -> Self {
+        let value: Rc<dyn Any> = Rc::new(value);
+        self.handlers.get_or_insert_default().drops.get_or_insert_default().value = Some(value);
+        self
+    }
+
+    /// Calls `f` with a value of type `T` that is let go over the node, and
+    /// with the point of the drop. A second call adds another handler, and
+    /// several types can each have some: they run in the order added, for the
+    /// type that was dropped. See [`crate::Ui::dragged`].
+    pub fn on_drop<T: 'static>(mut self, mut f: impl FnMut(&mut Ui, NodeId, &T, DropEvent) + 'static) -> Self {
+        let call: crate::drop::DropHandler =
+            Box::new(move |ui: &mut Ui, id: NodeId, value: &dyn Any, event: DropEvent| {
+                if let Some(value) = value.downcast_ref::<T>() {
+                    f(ui, id, value, event);
+                }
+            });
+        let entry = DropEntry { ty: TypeId::of::<T>(), call: Some(call) };
+        self.handlers.get_or_insert_default().drops.get_or_insert_default().entries.push(entry);
+        self
+    }
+
+    /// Calls `f` with true when a value or files that the node takes come
+    /// over it, and with false when they leave, are dropped or the drag ends.
+    /// Only the changes are reported. A second call adds another handler: all
+    /// of them run, in the order added.
+    pub fn on_drop_over(mut self, f: impl FnMut(&mut Ui, NodeId, bool) + 'static) -> Self {
+        let drops = self.handlers.get_or_insert_default().drops.get_or_insert_default();
+        drops.over = Some(then_hover(drops.over.take(), f));
+        self
+    }
+
+    // Text inputs. These do nothing on other elements.
+
+    /// The text shown while the input is empty, at half opacity.
+    pub fn placeholder(mut self, s: &str) -> Self {
+        if let Some(spec) = &mut self.input {
+            spec.placeholder = Some(s.to_string());
+        }
+        self
+    }
+    /// Lets the input hold several lines: Enter inserts a newline and the
+    /// text wraps to the width.
+    pub fn multiline(mut self) -> Self {
+        if let Some(spec) = &mut self.input {
+            spec.multiline = true;
+        }
+        self
+    }
+    /// Called once for each change of the text, after it changed.
+    pub fn on_change(mut self, f: impl FnMut(&mut Ui, NodeId) + 'static) -> Self {
+        if let Some(spec) = &mut self.input {
+            spec.on_change = Some(Box::new(f));
+        }
+        self
+    }
+    /// Called when Enter is pressed in a single-line input.
+    pub fn on_submit(mut self, f: impl FnMut(&mut Ui, NodeId) + 'static) -> Self {
+        if let Some(spec) = &mut self.input {
+            spec.on_submit = Some(Box::new(f));
+        }
+        self
+    }
+}
+
+/// A medium font weight, 500, for [`El::font_weight`].
+pub const FONT_MEDIUM: u16 = 500;
+/// A semibold font weight, 600, for [`El::font_weight`].
+pub const FONT_SEMIBOLD: u16 = 600;
+/// A bold font weight, 700, for [`El::font_weight`].
+pub const FONT_BOLD: u16 = 700;
+
+/// A count as the grid stores it, at most `u16::MAX`.
+fn saturate(n: usize) -> u16 {
+    u16::try_from(n).unwrap_or(u16::MAX)
+}

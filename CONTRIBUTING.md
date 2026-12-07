@@ -1,6 +1,6 @@
-# Contributing to Weft
+# Contributing to Organza
 
-Thank you for helping. This file says how to build Weft, how to test a change
+Thank you for helping. This file says how to build Organza, how to test a change
 and how to send it.
 
 ## Before you start
@@ -18,9 +18,9 @@ cargo build --workspace
 cargo test --workspace
 ```
 
-- `weft` and `weft-widgets` test headless with a fake text backend, on any system.
-- `weft-macos` tests need macOS with a Metal device.
-- `weft-desktop` tests need a GPU that wgpu can use. On Linux without one,
+- `organza` and `organza-widgets` test headless with a fake text backend, on any system.
+- `organza-macos` tests need macOS with a Metal device.
+- `organza-desktop` tests need a GPU that wgpu can use. On Linux without one,
   install Mesa's software Vulkan driver (`mesa-vulkan-drivers` on Debian and
   Ubuntu). The text tests also want fontconfig, Noto Sans, a Chinese font and
   Noto Color Emoji (`fonts-noto-core`, `fonts-noto-cjk` and
@@ -39,17 +39,17 @@ RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
 - **Tests.** A bug fix comes with a test that fails without the fix. Where it
   fits, write a property test that states a rule and checks it on random
   input; see [docs/BUGS.md](docs/BUGS.md) for how the existing ones work and
-  `crates/weft/src/props.rs` for the shared generators.
+  `crates/organza/src/props.rs` for the shared generators.
 - **The invariants.** [docs/INVARIANTS.md](docs/INVARIANTS.md) lists what the
   core relies on; `check_invariants` checks it after every frame of the fuzz
   test. A change must keep them, or update the row and its check.
-- **No `unsafe` outside `weft-macos`.** `weft`, `weft-widgets` and
-  `weft-desktop` are `#![forbid(unsafe_code)]`. `weft-macos` calls the system
+- **No `unsafe` outside `organza-macos`.** `organza`, `organza-widgets` and
+  `organza-desktop` are `#![forbid(unsafe_code)]`. `organza-macos` calls the system
   through FFI; keep that code small and say why it is sound.
 - **Docs.** Public items have doc comments. A new feature gets a section in
   [docs/GUIDE.md](docs/GUIDE.md).
 - **Speed.** A change on a hot path (layout, encoding, patching, text) says what
-  it costs. `weft-perf` measures it; see [BENCHMARKS.md](BENCHMARKS.md).
+  it costs. `organza-perf` measures it; see [BENCHMARKS.md](BENCHMARKS.md).
 
 ## Commits and pull requests
 
@@ -61,5 +61,5 @@ RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
 
 ## Licence
 
-Weft is under the Apache License 2.0. Unless you say otherwise, a contribution
+Organza is under the Apache License 2.0. Unless you say otherwise, a contribution
 you submit is under the same licence, as section 5 of the licence says.

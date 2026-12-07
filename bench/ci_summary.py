@@ -1,4 +1,4 @@
-"""Markdown of `weft-perf --headless --auto --json` reports: the median of each
+"""Markdown of `organza-perf --headless --auto --json` reports: the median of each
 number over the given runs, one table per OS.
 
     python3 bench/ci_summary.py run-1.json run-2.json ...

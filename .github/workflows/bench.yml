@@ -1,7 +1,7 @@
-# macOS 26 because weft-macos needs its SDK (NSAccessibilityHeadingRole).
+# macOS 26 because organza-macos needs its SDK (NSAccessibilityHeadingRole).
 #
 # Speed and memory of the showcase scenarios on Linux, macOS and Windows:
-# `weft-perf --headless --auto`, three runs on each system, median of the three
+# `organza-perf --headless --auto`, three runs on each system, median of the three
 # in the job summary and every report kept as an artifact.
 #
 # Hosted runners share their machines and have no real GPU (Linux draws with
@@ -15,7 +15,7 @@ on:
     branches: [main]
     paths: ["crates/**", "apps/**", "Cargo.toml", "Cargo.lock", "bench/ci_summary.py", ".github/workflows/bench.yml"]
   pull_request:
-    paths: ["apps/weft-perf/**", "bench/**", ".github/workflows/bench.yml"]
+    paths: ["apps/organza-perf/**", "bench/**", ".github/workflows/bench.yml"]
 
 concurrency:
   group: bench-${{ github.ref }}
@@ -42,12 +42,12 @@ jobs:
         if: runner.os == 'Linux'
         run: sudo apt-get update -q && sudo apt-get install -y -q mesa-vulkan-drivers libvulkan1 fontconfig fonts-dejavu-core
       - name: Build
-        run: cargo build --release --locked -p weft-perf
+        run: cargo build --release --locked -p organza-perf
       - name: Run
         shell: bash
         run: |
           mkdir -p bench-out
-          bin=target/release/weft-perf
+          bin=target/release/organza-perf
           for i in $(seq 1 "$RUNS"); do
             "$bin" --headless --auto --json "bench-out/${{ matrix.os }}-$i.json" | tee "bench-out/${{ matrix.os }}-$i.txt"
           done

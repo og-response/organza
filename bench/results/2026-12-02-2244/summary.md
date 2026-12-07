@@ -2,12 +2,12 @@
 
 date: 2026-12-02T21:44:05Z
 rounds: 5, frames per scenario: 240, warm-up: 30
-weft: ffbb968
+organza: ffbb968
 
 
 ## fps (frames drawn a second), median of 5 rounds
 
-| scenario | weft | gpui-fast | gpui | gpui-fast / weft | gpui / weft |
+| scenario | organza | gpui-fast | gpui | gpui-fast / organza | gpui / organza |
 |---|---|---|---|---|---|
 | Spinner | 60.00 | 60.00 | 60.00 | - | - |
 | ScrollSidebar | 60.00 | 60.00 | 60.00 | - | - |
@@ -21,7 +21,7 @@ weft: ffbb968
 
 ## cpu p50 (ms), median of 5 rounds
 
-| scenario | weft | gpui-fast | gpui | gpui-fast / weft | gpui / weft |
+| scenario | organza | gpui-fast | gpui | gpui-fast / organza | gpui / organza |
 |---|---|---|---|---|---|
 | Spinner | 0.09 | 0.64 | 3.57 | 7.1x | 39.7x |
 | ScrollSidebar | 0.07 | 0.86 | 3.75 | 12.3x | 53.6x |
@@ -35,7 +35,7 @@ weft: ffbb968
 
 ## cpu p95 (ms), median of 5 rounds
 
-| scenario | weft | gpui-fast | gpui | gpui-fast / weft | gpui / weft |
+| scenario | organza | gpui-fast | gpui | gpui-fast / organza | gpui / organza |
 |---|---|---|---|---|---|
 | Spinner | 0.16 | 0.87 | 3.94 | 5.4x | 24.6x |
 | ScrollSidebar | 0.15 | 0.98 | 4.09 | 6.5x | 27.3x |
@@ -49,7 +49,7 @@ weft: ffbb968
 
 ## instr p50 (M), median of 5 rounds
 
-| scenario | weft | gpui-fast | gpui | gpui-fast / weft | gpui / weft |
+| scenario | organza | gpui-fast | gpui | gpui-fast / organza | gpui / organza |
 |---|---|---|---|---|---|
 | Spinner | 0.30 | 8.00 | 77.90 | 26.7x | 259.7x |
 | ScrollSidebar | 0.50 | 9.20 | 78.40 | 18.4x | 156.8x |
@@ -63,7 +63,7 @@ weft: ffbb968
 
 ## proc (%), median of 5 rounds
 
-| scenario | weft | gpui-fast | gpui | gpui-fast / weft | gpui / weft |
+| scenario | organza | gpui-fast | gpui | gpui-fast / organza | gpui / organza |
 |---|---|---|---|---|---|
 | Spinner | 2.00 | 5.00 | 23.00 | 2.5x | 11.5x |
 | ScrollSidebar | 1.00 | 7.00 | 24.00 | 7.0x | 24.0x |
@@ -77,7 +77,7 @@ weft: ffbb968
 
 ## memory (MB), median of 5 rounds
 
-| scenario | weft | gpui-fast | gpui | gpui-fast / weft | gpui / weft |
+| scenario | organza | gpui-fast | gpui | gpui-fast / organza | gpui / organza |
 |---|---|---|---|---|---|
 | Spinner | 193.00 | 197.00 | 199.00 | 1.0x | 1.0x |
 | ScrollSidebar | 194.00 | 210.00 | 199.00 | 1.1x | 1.0x |

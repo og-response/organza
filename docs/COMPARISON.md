@@ -1,152 +1,152 @@
-# Weft and GPUI: a feature comparison
+# Organza and GPUI: a feature comparison
 
-This page compares what Weft and GPUI have in their sources. It does not compare speed. For speed, see [BENCHMARKS.md](../BENCHMARKS.md).
+This page compares what Organza and GPUI have in their sources. It does not compare speed. For speed, see [BENCHMARKS.md](../BENCHMARKS.md).
 
 **What is compared.**
 
-- Weft: this repository at the commit that last changed this page; line numbers are from `62c112c` (2 December 2026) unless a row is newer. The crates are `weft`, `weft-macos` and `weft-widgets`. `weft-desktop` (Windows and Linux) draws text too, with cosmic-text and wgpu, and has a window (winit). Its rows are not checked here, and the window is compiled and tested but not yet run by hand on Windows or Linux.
+- Organza: this repository at the commit that last changed this page; line numbers are from `62c112c` (2 December 2026) unless a row is newer. The crates are `organza`, `organza-macos` and `organza-widgets`. `organza-desktop` (Windows and Linux) draws text too, with cosmic-text and wgpu, and has a window (winit). Its rows are not checked here, and the window is compiled and tested but not yet run by hand on Windows or Linux.
 - GPUI Fast: `gpui-fast` at commit `f0a91cf` (1 December 2026). The crates are `gpui`, `gpui_macos`, `gpui_platform` and the others in `crates/`.
 - GPUI Fast is a fork of Zed's GPUI. `UPSTREAM:5` names the Zed commit it imports (`a36d4850f3`). Its own code is in `crates/gpui/src/fast/`. When a claim is about the fork only, the row says "Fast". Otherwise the claim is about code that both have. Zed's own repository was not read, so this page does not say what Zed's GPUI lacks.
 
-**How to read it.** Each claim has a file and a line. Weft paths start in `crates/`. GPUI paths start in `crates/` of `gpui-fast`. "W:" is Weft and "G:" is GPUI. "Not found in the sources" means that a search found nothing. It does not prove that the feature is absent. A claim that the code does not show is marked "(docs only)".
+**How to read it.** Each claim has a file and a line. Organza paths start in `crates/`. GPUI paths start in `crates/` of `gpui-fast`. "W:" is Organza and "G:" is GPUI. "Not found in the sources" means that a search found nothing. It does not prove that the feature is absent. A claim that the code does not show is marked "(docs only)".
 
-GPUI has more features than Weft. Weft is a smaller framework for one platform.
+GPUI has more features than Organza. Organza is a smaller framework for one platform.
 
 ## Layout
 
-| Feature | Weft | GPUI | Where |
+| Feature | Organza | GPUI | Where |
 | --- | --- | --- | --- |
-| Flexbox | yes | yes | W: `weft/src/el.rs:414`, `weft/src/layout.rs:95`. G: `gpui/src/styled.rs:45` |
-| Block layout | yes (the default) | yes | W: `weft/src/el.rs:237`. G: `gpui/src/styled.rs:38` |
-| Absolute position | yes | yes | W: `weft/src/el.rs:599`. G: `gpui_macros/src/styles.rs:118` |
-| Grid | yes: Weft has its own, as Taffy is built without its grid feature. Baseline alignment acts as start | yes | W: `weft/src/el.rs:482`, `weft/src/layout.rs:114`. G: `gpui/src/styled.rs:52`, `gpui/src/styled.rs:752` |
-| Direct access to Taffy style | yes | not found in the sources | W: `weft/src/el.rs:399` |
+| Flexbox | yes | yes | W: `organza/src/el.rs:414`, `organza/src/layout.rs:95`. G: `gpui/src/styled.rs:45` |
+| Block layout | yes (the default) | yes | W: `organza/src/el.rs:237`. G: `gpui/src/styled.rs:38` |
+| Absolute position | yes | yes | W: `organza/src/el.rs:599`. G: `gpui_macros/src/styles.rs:118` |
+| Grid | yes: Organza has its own, as Taffy is built without its grid feature. Baseline alignment acts as start | yes | W: `organza/src/el.rs:482`, `organza/src/layout.rs:114`. G: `gpui/src/styled.rs:52`, `gpui/src/styled.rs:752` |
+| Direct access to Taffy style | yes | not found in the sources | W: `organza/src/el.rs:399` |
 
 ## Text
 
-| Feature | Weft | GPUI | Where |
+| Feature | Organza | GPUI | Where |
 | --- | --- | --- | --- |
-| Wrap, and no-wrap | yes | yes | W: `weft/src/text.rs:210`, `weft/src/el.rs:831`. G: `gpui/src/styled.rs:82` |
-| Ellipsis | yes: at the end | yes: end, start and middle | W: `weft/src/el.rs:846`, `weft/src/text.rs:302`. G: `gpui/src/styled.rs:89`, `:97`, `:105`, `gpui/src/style.rs:407` |
-| Line clamp | yes | yes | W: `weft/src/el.rs:841`. G: `gpui/src/styled.rs:145`, `gpui/src/style.rs:482` |
-| Rich text: several styles in one paragraph | yes: spans set their own font, colour, background, underline and line-through; the size and line height stay the element's | yes | W: `weft/src/rich.rs:98` (`rich_text`), `:14` (`Span`), `weft/src/tree.rs:1284` (`set_rich_text`). G: `gpui/src/elements/text.rs:502`, `gpui/src/text_system.rs:1076` |
-| Underline and strikethrough | yes: one rule per line. The IME marked underline is separate | yes | W: `weft/src/el.rs:851`, `:856`, `weft/src/scene.rs:792`. G: `gpui/src/styled.rs:608`, `:619`, `:655` |
-| Italic | yes: macOS uses the italic face of the system font and of a named family; a family with none is upright | yes | W: `weft/src/el.rs:846`, `weft-macos/src/coretext.rs:64`. G: `gpui/src/styled.rs:594` |
-| Text alignment | yes: left, centre and right per text | yes | W: `weft/src/el.rs:861`, `:865`, `weft/src/text.rs:228`. G: `gpui/src/styled.rs:117` |
-| Colour emoji | yes | yes | W: `weft-macos/src/atlas.rs:39`. G: `gpui_apple/src/text_system.rs:424`, `:476` |
+| Wrap, and no-wrap | yes | yes | W: `organza/src/text.rs:210`, `organza/src/el.rs:831`. G: `gpui/src/styled.rs:82` |
+| Ellipsis | yes: at the end | yes: end, start and middle | W: `organza/src/el.rs:846`, `organza/src/text.rs:302`. G: `gpui/src/styled.rs:89`, `:97`, `:105`, `gpui/src/style.rs:407` |
+| Line clamp | yes | yes | W: `organza/src/el.rs:841`. G: `gpui/src/styled.rs:145`, `gpui/src/style.rs:482` |
+| Rich text: several styles in one paragraph | yes: spans set their own font, colour, background, underline and line-through; the size and line height stay the element's | yes | W: `organza/src/rich.rs:98` (`rich_text`), `:14` (`Span`), `organza/src/tree.rs:1284` (`set_rich_text`). G: `gpui/src/elements/text.rs:502`, `gpui/src/text_system.rs:1076` |
+| Underline and strikethrough | yes: one rule per line. The IME marked underline is separate | yes | W: `organza/src/el.rs:851`, `:856`, `organza/src/scene.rs:792`. G: `gpui/src/styled.rs:608`, `:619`, `:655` |
+| Italic | yes: macOS uses the italic face of the system font and of a named family; a family with none is upright | yes | W: `organza/src/el.rs:846`, `organza-macos/src/coretext.rs:64`. G: `gpui/src/styled.rs:594` |
+| Text alignment | yes: left, centre and right per text | yes | W: `organza/src/el.rs:861`, `:865`, `organza/src/text.rs:228`. G: `gpui/src/styled.rs:117` |
+| Colour emoji | yes | yes | W: `organza-macos/src/atlas.rs:39`. G: `gpui_apple/src/text_system.rs:424`, `:476` |
 | Selecting plain text (not in an input) | not found in the sources | not found in the sources: only clickable ranges | G: `gpui/src/elements/text.rs:830` |
-| Right-to-left text | partly: the platform shapes it. No bidi reordering or wrapping found | partly: Fast wraps in reading order | W: `weft/src/text.rs:50`. G: `gpui/src/fast/bidi_wrap.rs:1` |
+| Right-to-left text | partly: the platform shapes it. No bidi reordering or wrapping found | partly: Fast wraps in reading order | W: `organza/src/text.rs:50`. G: `gpui/src/fast/bidi_wrap.rs:1` |
 
 ## Text input built in
 
-| Feature | Weft | GPUI | Where |
+| Feature | Organza | GPUI | Where |
 | --- | --- | --- | --- |
-| Single-line input | yes | partly: a trait and an example, no element | W: `weft/src/el.rs:295`, `weft-widgets/src/text_field.rs:19`. G: `gpui/src/input.rs:26`, `gpui/examples/input.rs:1` |
-| Multi-line input | yes | not found in the sources | W: `weft/src/el.rs:943`, `weft/src/text_input.rs:39`. G: the example has no newline handling |
-| IME (marked text) | yes | yes: the platform hooks are in the framework | W: `weft-macos/src/view.rs:228`, `:257`. G: `gpui/src/input.rs:45`, `:71`, `gpui/src/platform.rs:2449` |
-| Selection, word and line moves | yes | partly: the example has single-step moves | W: `weft/src/edit.rs:125`. G: `gpui/examples/input.rs:19` |
-| Undo and redo | yes: Command-Z and Command-Shift-Z in text inputs, and the Edit menu. Typing and deleting merge into steps; 100 are kept | not found in the sources: the doc in `key_dispatch.rs` only names `Undo` as an example action | W: `weft/src/history.rs:52`, `weft/src/text_input.rs:328`, `weft-macos/src/keys.rs:147`, `weft-macos/src/menu.rs:47`. G: `gpui/src/key_dispatch.rs:9` |
+| Single-line input | yes | partly: a trait and an example, no element | W: `organza/src/el.rs:295`, `organza-widgets/src/text_field.rs:19`. G: `gpui/src/input.rs:26`, `gpui/examples/input.rs:1` |
+| Multi-line input | yes | not found in the sources | W: `organza/src/el.rs:943`, `organza/src/text_input.rs:39`. G: the example has no newline handling |
+| IME (marked text) | yes | yes: the platform hooks are in the framework | W: `organza-macos/src/view.rs:228`, `:257`. G: `gpui/src/input.rs:45`, `:71`, `gpui/src/platform.rs:2449` |
+| Selection, word and line moves | yes | partly: the example has single-step moves | W: `organza/src/edit.rs:125`. G: `gpui/examples/input.rs:19` |
+| Undo and redo | yes: Command-Z and Command-Shift-Z in text inputs, and the Edit menu. Typing and deleting merge into steps; 100 are kept | not found in the sources: the doc in `key_dispatch.rs` only names `Undo` as an example action | W: `organza/src/history.rs:52`, `organza/src/text_input.rs:328`, `organza-macos/src/keys.rs:147`, `organza-macos/src/menu.rs:47`. G: `gpui/src/key_dispatch.rs:9` |
 
 ## Images and icons
 
-| Feature | Weft | GPUI | Where |
+| Feature | Organza | GPUI | Where |
 | --- | --- | --- | --- |
-| Raster images with fit (fill, contain, cover) | yes | yes (more fit modes not checked) | W: `weft/src/image.rs:33`, `weft/src/el.rs:275`. G: `gpui/src/elements/img.rs:155` |
-| Image sources and decoding | partly: system decoders, a file or bytes | yes: image cache, loading from URIs, GIF example | W: `weft-macos/src/decode.rs:20`. G: `gpui/src/elements/img.rs:38`, `gpui/src/elements/image_cache.rs`, `gpui/examples/gif_viewer.rs` |
-| SVG icons | partly: shapes only (path, circle, ellipse, rect, line, polyline, polygon). `transform` makes the load fail | yes: a full SVG renderer | W: `weft/src/icon.rs:49`. G: `gpui/src/elements/svg.rs:30`, `gpui/src/svg_renderer.rs:8`, `gpui/Cargo.toml:97` |
-| Built-in icon set | yes: 20 icons | not found in the sources | W: `weft/src/icons.rs:7`, `:48` |
+| Raster images with fit (fill, contain, cover) | yes | yes (more fit modes not checked) | W: `organza/src/image.rs:33`, `organza/src/el.rs:275`. G: `gpui/src/elements/img.rs:155` |
+| Image sources and decoding | partly: system decoders, a file or bytes | yes: image cache, loading from URIs, GIF example | W: `organza-macos/src/decode.rs:20`. G: `gpui/src/elements/img.rs:38`, `gpui/src/elements/image_cache.rs`, `gpui/examples/gif_viewer.rs` |
+| SVG icons | partly: shapes only (path, circle, ellipse, rect, line, polyline, polygon). `transform` makes the load fail | yes: a full SVG renderer | W: `organza/src/icon.rs:49`. G: `gpui/src/elements/svg.rs:30`, `gpui/src/svg_renderer.rs:8`, `gpui/Cargo.toml:97` |
+| Built-in icon set | yes: 20 icons | not found in the sources | W: `organza/src/icons.rs:7`, `:48` |
 | Animated or transformed SVG | no | yes | G: `gpui/src/elements/svg.rs:69`, `:264`, `:280` |
 
 ## Paint and motion
 
-| Feature | Weft | GPUI | Where |
+| Feature | Organza | GPUI | Where |
 | --- | --- | --- | --- |
-| Shadows | yes: blur and spread | yes | W: `weft/src/el.rs:684`. G: `gpui/src/style.rs:354`, `gpui/src/styled.rs:34` |
-| Gradients | partly: linear, two colours, one angle | partly: linear (other kinds not checked) | W: `weft/src/el.rs:690`. G: `gpui/src/color.rs:865` |
+| Shadows | yes: blur and spread | yes | W: `organza/src/el.rs:684`. G: `gpui/src/style.rs:354`, `gpui/src/styled.rs:34` |
+| Gradients | partly: linear, two colours, one angle | partly: linear (other kinds not checked) | W: `organza/src/el.rs:690`. G: `gpui/src/color.rs:865` |
 | Backdrop blur of an element | no (README says so) | not found in the sources. There is a window-level blur | W: `README.md:82`. G: `gpui/src/platform.rs:3013`, `:3028` |
-| Opacity | yes | yes | W: `weft/src/el.rs:669`, `weft/src/tree.rs:1140`. G: `gpui/src/styled.rs:746` |
-| Transforms of an element | partly: scale and translate. No rotation found | not found for elements. Only for SVG and paths | W: `weft/src/el.rs:714`, `:721`. G: `gpui/src/scene.rs:960`, `:988`, `gpui/src/elements/svg.rs:69` |
-| Eased transitions between states | yes: hover, pressed, focus | not found in the sources | W: `weft/src/el.rs:695`, `:726`, `:743`, `:879` |
-| Timed and spring animations | yes: curves, springs, enter transitions, timed loops | yes | W: `weft/src/timing.rs:343`. G: `gpui/src/elements/animation.rs:15`, `:96`, `gpui/src/spring.rs:13`, `:472` |
-| Custom drawing | yes: lines, polygons, arcs | yes: canvas element, paths | W: `weft/src/canvas.rs:18`, `weft/src/el.rs:267`. G: `gpui/src/elements/canvas.rs`, `gpui/src/window.rs:5315` |
+| Opacity | yes | yes | W: `organza/src/el.rs:669`, `organza/src/tree.rs:1140`. G: `gpui/src/styled.rs:746` |
+| Transforms of an element | partly: scale and translate. No rotation found | not found for elements. Only for SVG and paths | W: `organza/src/el.rs:714`, `:721`. G: `gpui/src/scene.rs:960`, `:988`, `gpui/src/elements/svg.rs:69` |
+| Eased transitions between states | yes: hover, pressed, focus | not found in the sources | W: `organza/src/el.rs:695`, `:726`, `:743`, `:879` |
+| Timed and spring animations | yes: curves, springs, enter transitions, timed loops | yes | W: `organza/src/timing.rs:343`. G: `gpui/src/elements/animation.rs:15`, `:96`, `gpui/src/spring.rs:13`, `:472` |
+| Custom drawing | yes: lines, polygons, arcs | yes: canvas element, paths | W: `organza/src/canvas.rs:18`, `organza/src/el.rs:267`. G: `gpui/src/elements/canvas.rs`, `gpui/src/window.rs:5315` |
 | Gradient text, text shadow | no (README says so) | not found in the sources | W: `README.md:83` |
 
 ## Layers and caching
 
-| Feature | Weft | GPUI | Where |
+| Feature | Organza | GPUI | Where |
 | --- | --- | --- | --- |
-| Retained tree, changed in place | yes: the whole model | Fast: retained views and a record of what each view read | W: `weft/src/tree.rs:1135`. G: `gpui/src/fast/retained.rs:1` |
-| Cached subtree you mark | yes: `.layer()` | yes: `cached` views | W: `weft/src/el.rs:641`. G: `gpui/src/view.rs:41`, `:254` |
-| Scroll content cached and moved by offset | yes | Fast: tiles | W: `weft/src/el.rs:626`. G: `gpui/src/fast/layers/mod.rs:1`, `gpui/src/fast/layers/tiles.rs` |
-| Idle frame is free | yes: the display link pauses | not found in the sources | W: `weft-macos/src/view.rs:624` |
+| Retained tree, changed in place | yes: the whole model | Fast: retained views and a record of what each view read | W: `organza/src/tree.rs:1135`. G: `gpui/src/fast/retained.rs:1` |
+| Cached subtree you mark | yes: `.layer()` | yes: `cached` views | W: `organza/src/el.rs:641`. G: `gpui/src/view.rs:41`, `:254` |
+| Scroll content cached and moved by offset | yes | Fast: tiles | W: `organza/src/el.rs:626`. G: `gpui/src/fast/layers/mod.rs:1`, `gpui/src/fast/layers/tiles.rs` |
+| Idle frame is free | yes: the display link pauses | not found in the sources | W: `organza-macos/src/view.rs:624` |
 
 ## Lists and scrolling
 
-| Feature | Weft | GPUI | Where |
+| Feature | Organza | GPUI | Where |
 | --- | --- | --- | --- |
-| Virtual list, rows of different height | yes | yes | W: `weft/src/list.rs:33`. G: `gpui/src/elements/list.rs:24` |
+| Virtual list, rows of different height | yes | yes | W: `organza/src/list.rs:33`. G: `gpui/src/elements/list.rs:24` |
 | Virtual list, rows of one height | no separate type | yes | G: `gpui/src/elements/uniform_list.rs:22` |
-| Vertical scroll container | yes | yes | W: `weft/src/el.rs:646`. G: `gpui/src/elements/div.rs:1583` |
-| Horizontal scroll container | yes | yes | W: `weft/src/el.rs:652` (`overflow_x_scroll`), `:658` (`overflow_scroll`, both ways). G: `gpui/src/elements/div.rs:1577` |
-| Scroll position from code, scroll events | yes | yes | W: `weft/src/input.rs:492` (`scroll_to`), `:499` (`scroll_to_x`), `weft/src/el.rs:918` (`on_scroll`). G: `gpui/src/elements/div.rs:1597`, `:4417` |
+| Vertical scroll container | yes | yes | W: `organza/src/el.rs:646`. G: `gpui/src/elements/div.rs:1583` |
+| Horizontal scroll container | yes | yes | W: `organza/src/el.rs:652` (`overflow_x_scroll`), `:658` (`overflow_scroll`, both ways). G: `gpui/src/elements/div.rs:1577` |
+| Scroll position from code, scroll events | yes | yes | W: `organza/src/input.rs:492` (`scroll_to`), `:499` (`scroll_to_x`), `organza/src/el.rs:918` (`on_scroll`). G: `gpui/src/elements/div.rs:1597`, `:4417` |
 
 ## Overlays
 
-| Feature | Weft | GPUI | Where |
+| Feature | Organza | GPUI | Where |
 | --- | --- | --- | --- |
-| Overlay above the page, modal or not | yes | yes: `deferred` | W: `weft/src/overlay.rs:14`, `:59`. G: `gpui/src/elements/deferred.rs:7` |
-| Anchored to a node, kept in the window | yes | yes | W: `weft/src/anchor.rs`, `weft/src/overlay.rs:22`. G: `gpui/src/elements/anchored.rs:39` |
-| Tooltip | yes | yes | W: `weft-widgets/src/tooltip.rs:48`. G: `gpui/src/elements/div.rs:722`, `:759` |
-| Dialog in the framework | yes: a widget | not found in the sources. There is a native prompt | W: `weft-widgets/src/dialog.rs:26`. G: `gpui/src/platform.rs:1329` |
-| Focus returns after a modal closes | yes | not found in the sources | W: `weft/src/overlay.rs:30`, `:67` |
+| Overlay above the page, modal or not | yes | yes: `deferred` | W: `organza/src/overlay.rs:14`, `:59`. G: `gpui/src/elements/deferred.rs:7` |
+| Anchored to a node, kept in the window | yes | yes | W: `organza/src/anchor.rs`, `organza/src/overlay.rs:22`. G: `gpui/src/elements/anchored.rs:39` |
+| Tooltip | yes | yes | W: `organza-widgets/src/tooltip.rs:48`. G: `gpui/src/elements/div.rs:722`, `:759` |
+| Dialog in the framework | yes: a widget | not found in the sources. There is a native prompt | W: `organza-widgets/src/dialog.rs:26`. G: `gpui/src/platform.rs:1329` |
+| Focus returns after a modal closes | yes | not found in the sources | W: `organza/src/overlay.rs:30`, `:67` |
 
 ## Focus and keyboard
 
-| Feature | Weft | GPUI | Where |
+| Feature | Organza | GPUI | Where |
 | --- | --- | --- | --- |
-| Tab and Shift-Tab order | yes: tab index (negative skips Tab), then tree order | yes: tab index and tab stop | W: `weft/src/focus.rs:156`, `:114`. G: `gpui/src/elements/div.rs:824`, `:833`, `gpui/src/tab_stop.rs` |
-| Focus paint (ring, colours) | yes | yes (example) | W: `weft/src/el.rs:879`, `:897`. G: `gpui/examples/focus_visible.rs` |
-| Key handlers on nodes | yes: bubbling | yes | W: `weft/src/el.rs:905`, `weft/src/focus.rs:81`. G: `gpui/src/elements/div.rs:520`, `:1180` |
-| Key bindings and named actions | partly: key sequences and chords that run closures, per node or per app (`Keymap`). No named actions, and no keymap file | yes | W: `weft/src/keymap.rs`. G: `gpui/src/action.rs:24`, `gpui/src/keymap/binding.rs:10`, `gpui/src/elements/div.rs:482`, `:854` |
-| Keys with non-Latin layouts | yes | yes (keyboard mapper) | W: `ROADMAP.md:16` (docs only), `weft-macos/src/keys.rs`. G: `gpui/src/platform/keyboard.rs` |
+| Tab and Shift-Tab order | yes: tab index (negative skips Tab), then tree order | yes: tab index and tab stop | W: `organza/src/focus.rs:156`, `:114`. G: `gpui/src/elements/div.rs:824`, `:833`, `gpui/src/tab_stop.rs` |
+| Focus paint (ring, colours) | yes | yes (example) | W: `organza/src/el.rs:879`, `:897`. G: `gpui/examples/focus_visible.rs` |
+| Key handlers on nodes | yes: bubbling | yes | W: `organza/src/el.rs:905`, `organza/src/focus.rs:81`. G: `gpui/src/elements/div.rs:520`, `:1180` |
+| Key bindings and named actions | partly: key sequences and chords that run closures, per node or per app (`Keymap`). No named actions, and no keymap file | yes | W: `organza/src/keymap.rs`. G: `gpui/src/action.rs:24`, `gpui/src/keymap/binding.rs:10`, `gpui/src/elements/div.rs:482`, `:854` |
+| Keys with non-Latin layouts | yes | yes (keyboard mapper) | W: `ROADMAP.md:16` (docs only), `organza-macos/src/keys.rs`. G: `gpui/src/platform/keyboard.rs` |
 
 ## Drag and drop
 
-| Feature | Weft | GPUI | Where |
+| Feature | Organza | GPUI | Where |
 | --- | --- | --- | --- |
-| Drag inside the app | yes: a value with `drag_value`, `on_drop` by type, `on_drop_over`, Escape cancels; no drag view | yes: payload, drag view, drop target | W: `weft/src/drop.rs`, `weft/src/el.rs` (`drag_value`, `on_drop`). G: `gpui/src/elements/div.rs:592`, `:639`, `:1238`, `gpui/examples/drag_drop.rs` |
-| Files dragged in from outside | yes: `on_drop::<Files>` and `on_drop_over`; no drag view; no file events on Wayland, and no place on Windows and X11 (the last pointer place is used). The window code of each system compiles; not yet tried with a real drag from a file manager | yes | W: `weft/src/drop.rs`, `weft-macos/src/view.rs` (`performDragOperation:`), `weft-desktop/src/shell.rs` (`file_dropped`). G: `gpui/src/interactive.rs:715`, `:758`, `gpui/src/elements/div.rs:331` |
+| Drag inside the app | yes: a value with `drag_value`, `on_drop` by type, `on_drop_over`, Escape cancels; no drag view | yes: payload, drag view, drop target | W: `organza/src/drop.rs`, `organza/src/el.rs` (`drag_value`, `on_drop`). G: `gpui/src/elements/div.rs:592`, `:639`, `:1238`, `gpui/examples/drag_drop.rs` |
+| Files dragged in from outside | yes: `on_drop::<Files>` and `on_drop_over`; no drag view; no file events on Wayland, and no place on Windows and X11 (the last pointer place is used). The window code of each system compiles; not yet tried with a real drag from a file manager | yes | W: `organza/src/drop.rs`, `organza-macos/src/view.rs` (`performDragOperation:`), `organza-desktop/src/shell.rs` (`file_dropped`). G: `gpui/src/interactive.rs:715`, `:758`, `gpui/src/elements/div.rs:331` |
 
 ## Clipboard and cursors
 
-| Feature | Weft | GPUI | Where |
+| Feature | Organza | GPUI | Where |
 | --- | --- | --- | --- |
-| Clipboard text | yes: for text inputs | yes | W: `weft/src/edit.rs:68`, `weft-macos/src/clipboard.rs:11`. G: `gpui/src/platform.rs:631`, `:632` |
-| Clipboard images, paths, rich items | not found in the sources: text only | yes | W: `weft-macos/src/clipboard.rs:6`. G: `gpui/src/platform.rs:3218`, `:3259`, `:3393` |
-| Cursor shapes | partly: 9 (arrow, hand, text, crosshair, grab, grabbing, not allowed, two resizes) | yes: many | W: `weft/src/input.rs:10`. G: `gpui/src/platform.rs:3130` |
+| Clipboard text | yes: for text inputs | yes | W: `organza/src/edit.rs:68`, `organza-macos/src/clipboard.rs:11`. G: `gpui/src/platform.rs:631`, `:632` |
+| Clipboard images, paths, rich items | not found in the sources: text only | yes | W: `organza-macos/src/clipboard.rs:6`. G: `gpui/src/platform.rs:3218`, `:3259`, `:3393` |
+| Cursor shapes | partly: 9 (arrow, hand, text, crosshair, grab, grabbing, not allowed, two resizes) | yes: many | W: `organza/src/input.rs:10`. G: `gpui/src/platform.rs:3130` |
 
 ## Ready-made widgets in the framework
 
-| Feature | Weft | GPUI | Where |
+| Feature | Organza | GPUI | Where |
 | --- | --- | --- | --- |
-| Widgets with a theme (button, text field, checkbox, switch, slider, select, dialog, tooltip, scroll area) | yes: light and dark | not found in the sources: GPUI ships elements, not widgets | W: `weft-widgets/src/lib.rs:40`, `weft-widgets/src/theme.rs:39`, `:57`. G: search of `gpui/src` found no button, checkbox, switch, slider or dialog type |
-| Dark appearance | yes | yes | W: `weft-macos/src/lib.rs:115`. G: `gpui/src/platform.rs:457` |
+| Widgets with a theme (button, text field, checkbox, switch, slider, select, dialog, tooltip, scroll area) | yes: light and dark | not found in the sources: GPUI ships elements, not widgets | W: `organza-widgets/src/lib.rs:40`, `organza-widgets/src/theme.rs:39`, `:57`. G: search of `gpui/src` found no button, checkbox, switch, slider or dialog type |
+| Dark appearance | yes | yes | W: `organza-macos/src/lib.rs:115`. G: `gpui/src/platform.rs:457` |
 
 ## Accessibility
 
-| Feature | Weft | GPUI | Where |
+| Feature | Organza | GPUI | Where |
 | --- | --- | --- | --- |
-| Access tree in the framework | yes: roles, labels, values, press, adjust, set text | yes: AccessKit tree | W: `weft/src/access.rs:163`, `:193`, `:200`, `:209`. G: `gpui/src/fast/a11y.rs:1`, `gpui/src/_accessibility.rs`, `gpui/Cargo.toml:64` |
-| Screen reader on macOS | partly: tested headless only. Not tried by hand | yes (AccessKit in the macOS crate). Hand tests not known | W: `weft-macos/src/access_element.rs:137`, `README.md:72`. G: `gpui_macos/Cargo.toml:27`, `gpui_macos/src/window.rs` |
+| Access tree in the framework | yes: roles, labels, values, press, adjust, set text | yes: AccessKit tree | W: `organza/src/access.rs:163`, `:193`, `:200`, `:209`. G: `gpui/src/fast/a11y.rs:1`, `gpui/src/_accessibility.rs`, `gpui/Cargo.toml:64` |
+| Screen reader on macOS | partly: tested headless only. Not tried by hand | yes (AccessKit in the macOS crate). Hand tests not known | W: `organza-macos/src/access_element.rs:137`, `README.md:72`. G: `gpui_macos/Cargo.toml:27`, `gpui_macos/src/window.rs` |
 | Screen reader on Windows and Linux | no (no platform crate) | yes (AccessKit used in both crates). Hand tests not known | G: `gpui_windows/src/window.rs`, `gpui_linux/src/linux/x11/window.rs` |
 | Selecting text with a screen reader | no (README says so) | not found in the sources | W: `README.md:73` |
 
 ## Windows, menus and the system
 
-| Feature | Weft | GPUI | Where |
+| Feature | Organza | GPUI | Where |
 | --- | --- | --- | --- |
-| More than one window | no (README says so, `README.md:80`; `run` opens one) | yes. On the web: one window | W: `weft-macos/src/lib.rs:126`. G: `gpui/src/app.rs:1696`, `gpui_web/src/gpui_web.rs:1` |
-| Menu bar | partly: the app adds menus between Edit and Window, with items, separators and shortcuts (macOS); the App, Edit and Window menus are fixed | yes: the app defines menus | W: `weft/src/menu.rs:17`, `weft-macos/src/menu.rs:67`. G: `gpui/src/platform/app_menu.rs:76`, `gpui/src/app.rs:3072` |
+| More than one window | no (README says so, `README.md:80`; `run` opens one) | yes. On the web: one window | W: `organza-macos/src/lib.rs:126`. G: `gpui/src/app.rs:1696`, `gpui_web/src/gpui_web.rs:1` |
+| Menu bar | partly: the app adds menus between Edit and Window, with items, separators and shortcuts (macOS); the App, Edit and Window menus are fixed | yes: the app defines menus | W: `organza/src/menu.rs:17`, `organza-macos/src/menu.rs:67`. G: `gpui/src/platform/app_menu.rs:76`, `gpui/src/app.rs:3072` |
 | Dock menu | not found in the sources | yes | G: `gpui/src/app.rs:3083` |
 | Context menu | not found in the sources | not found in the sources | n/a |
 | System notifications | not found in the sources | yes (macOS code found) | G: `gpui/src/platform.rs:575`, `gpui_macos/src/system_notifications.rs:1` |
@@ -155,36 +155,36 @@ GPUI has more features than Weft. Weft is a smaller framework for one platform.
 
 ## Async and state
 
-| Feature | Weft | GPUI | Where |
+| Feature | Organza | GPUI | Where |
 | --- | --- | --- | --- |
-| Async tasks and executors | partly: `on_main` sends a closure to the main thread. No executor | yes: foreground and background executors | W: `weft-macos/src/lib.rs:110`. G: `gpui/src/executor.rs:19`, `:27`, `:44` |
-| Timers | yes: `wake_at` | yes (executor timers; not checked in detail) | W: `weft/src/tree.rs:655`. G: `gpui/src/executor.rs` |
+| Async tasks and executors | partly: `on_main` sends a closure to the main thread. No executor | yes: foreground and background executors | W: `organza-macos/src/lib.rs:110`. G: `gpui/src/executor.rs:19`, `:27`, `:44` |
+| Timers | yes: `wake_at` | yes (executor timers; not checked in detail) | W: `organza/src/tree.rs:655`. G: `gpui/src/executor.rs` |
 | Entities, observers, events | no | yes | G: `gpui/src/app/entity_map.rs:521`, `gpui/src/app/context.rs:63`, `:93`, `:216` |
-| Setters on a retained tree | yes: this is the state model | no: views render again. Fast skips views whose inputs did not change | W: `weft/src/tree.rs:1135`, `:1140`, `:1182`, `weft/src/el.rs:116`. G: `gpui/src/fast/retained.rs:1` |
+| Setters on a retained tree | yes: this is the state model | no: views render again. Fast skips views whose inputs did not change | W: `organza/src/tree.rs:1135`, `:1140`, `:1182`, `organza/src/el.rs:116`. G: `gpui/src/fast/retained.rs:1` |
 
 ## Tests and tools
 
-| Feature | Weft | GPUI | Where |
+| Feature | Organza | GPUI | Where |
 | --- | --- | --- | --- |
-| Headless runs with keys and frames | yes | yes | W: `weft-macos/src/headless.rs:37`, `:58`, `:63`, `weft/src/lib.rs:20`. G: `gpui/src/app/test_context.rs:35`, `:624`, `:882` |
-| Fake text backend for tests | yes | yes: test platform | W: `weft/src/text.rs:447`. G: `gpui/src/platform/test.rs` |
-| Snapshot to an image | yes: PNG | yes: render to image, macOS visual tests | W: `weft-macos/src/lib.rs:215`, `weft-macos/src/png.rs:30`. G: `gpui/src/window.rs:3296`, `gpui/src/platform/visual_test.rs:1` |
+| Headless runs with keys and frames | yes | yes | W: `organza-macos/src/headless.rs:37`, `:58`, `:63`, `organza/src/lib.rs:20`. G: `gpui/src/app/test_context.rs:35`, `:624`, `:882` |
+| Fake text backend for tests | yes | yes: test platform | W: `organza/src/text.rs:447`. G: `gpui/src/platform/test.rs` |
+| Snapshot to an image | yes: PNG | yes: render to image, macOS visual tests | W: `organza-macos/src/lib.rs:215`, `organza-macos/src/png.rs:30`. G: `gpui/src/window.rs:3296`, `gpui/src/platform/visual_test.rs:1` |
 | Inspector, profiler, hot reload | not found in the sources | yes | G: `gpui/src/inspector.rs`, `gpui/src/profiler.rs`, `gpui/src/hot_reload.rs` |
-| `unsafe` in the core | none: `forbid(unsafe_code)` | not forbidden; `unsafe` appears in `window.rs` | W: `weft/src/lib.rs:56`. G: `gpui/src/window.rs` (2 uses) |
+| `unsafe` in the core | none: `forbid(unsafe_code)` | not forbidden; `unsafe` appears in `window.rs` | W: `organza/src/lib.rs:56`. G: `gpui/src/window.rs` (2 uses) |
 
 ## Platforms, licence, publishing
 
-| Feature | Weft | GPUI | Where |
+| Feature | Organza | GPUI | Where |
 | --- | --- | --- | --- |
-| macOS | yes | yes | W: `weft-macos/src/lib.rs`. G: `gpui_platform/src/gpui_platform.rs:65` |
-| Windows | compiled, not yet run by hand (`weft-desktop`) | yes | G: `gpui_platform/src/gpui_platform.rs:66` |
-| Linux (Wayland, X11) | compiled, not yet run by hand (`weft-desktop`) | yes | G: `gpui_platform/src/gpui_platform.rs:71` |
+| macOS | yes | yes | W: `organza-macos/src/lib.rs`. G: `gpui_platform/src/gpui_platform.rs:65` |
+| Windows | compiled, not yet run by hand (`organza-desktop`) | yes | G: `gpui_platform/src/gpui_platform.rs:66` |
+| Linux (Wayland, X11) | compiled, not yet run by hand (`organza-desktop`) | yes | G: `gpui_platform/src/gpui_platform.rs:71` |
 | Web | no | yes: one window | G: `gpui_web/src/gpui_web.rs:1` |
 | iOS | no | yes: a crate exists | G: `gpui_platform/src/gpui_platform.rs:64` |
 | Licence | Apache-2.0 | Apache-2.0 | W: `Cargo.toml:7`. G: `gpui/Cargo.toml:8`, `README.md` ("License") |
 | Crate published | no (README says so; version is `0.1.0`) | yes, as `gpui-fast`, by the README. The registry was not checked. `crates/gpui` has `publish = false` | W: `README.md:97`, `Cargo.toml:8`. G: `README.md:3`, `docs/releasing.md:3`, `gpui/Cargo.toml:7` |
 
-## Where Weft is ahead
+## Where Organza is ahead
 
 Each point is in the tables above.
 
@@ -198,7 +198,7 @@ Each point is in the tables above.
 
 ## Where GPUI is ahead
 
-- More platforms: web and iOS, and Windows and Linux run by hand. Weft has macOS, and Windows and Linux are compiled and tested but not yet run by hand.
+- More platforms: web and iOS, and Windows and Linux run by hand. Organza has macOS, and Windows and Linux are compiled and tested but not yet run by hand.
 - More than one window.
 - An ellipsis at the start or in the middle.
 - Named actions, so bindings can be listed and loaded from a file.

@@ -1,6 +1,6 @@
 # Roadmap
 
-Weft is written from scratch: the node tree, layers, encoding, patching,
+Organza is written from scratch: the node tree, layers, encoding, patching,
 input, text layout, the Metal renderer and its shaders. It uses Taffy for
 flexbox layout, `objc2` bindings to reach AppKit, Metal and CoreText, and
 CoreText to rasterize glyphs. The benchmark app is a rebuild of GPUI Fast's
@@ -27,7 +27,7 @@ acceptance check and a look at the running app. Speed claims are measured.
   draw parameter and is never re-emitted
 - Images: system decoders, uploaded to the GPU once, `object-fit` fill,
   contain and cover, rounded corners, drawn inside the border
-- Vector icons: SVG shapes drawn by Weft's own rasterizer, twice as fast as
+- Vector icons: SVG shapes drawn by Organza's own rasterizer, twice as fast as
   the system one at small sizes; 20 built-in icons, tinted like text
 - Text inputs: single and multi-line editing, selection by mouse and keys,
   word and line motions, a blinking caret, placeholder, IME composition,
@@ -54,13 +54,13 @@ acceptance check and a look at the running app. Speed claims are measured.
 - Ready-made widgets: button, primary button, text field, checkbox, switch,
   slider, select, dialog, tooltip, scroll area (its thumb is the scrollbar)
 - README, licence, a guide (`docs/GUIDE.md`) and a to-do example
-- `weft-desktop`, step 1: a wgpu renderer that draws every shader kind and
+- `organza-desktop`, step 1: a wgpu renderer that draws every shader kind and
   matches Metal within 4 of 255 on macOS.
-- `weft-desktop`, step 2: text. `Text` shapes with cosmic-text (system fonts, or
+- `organza-desktop`, step 2: text. `Text` shapes with cosmic-text (system fonts, or
   only the given font files), draws glyphs and colour emoji into the atlases, and
   `Headless` draws pages with text. Its tests pass on Windows (DirectX 12, an
   integrated GPU) and on Linux (Vulkan on the CPU, Mesa's lavapipe).
-- `weft-desktop`, step 3: a window. `run` opens it on Windows and Linux (winit,
+- `organza-desktop`, step 3: a window. `run` opens it on Windows and Linux (winit,
   X11 and Wayland) with the same app API as macOS: the key order and the
   shortcuts are the core's `press`, the events go through the same `Shell` that
   `Headless` uses, and the clipboard is the system's text. Its logic is tested;

@@ -1,4 +1,4 @@
-# Weft guide
+# Organza guide
 
 This guide makes a first app, then shows each feature with a short example.
 Each example is a whole function or program that compiles against this
@@ -6,11 +6,11 @@ repository. Sizes are in logical pixels.
 
 The examples use these crates:
 
-- `weft`: nodes, styles, text, input, and the `Ui` that holds them.
-- `weft-macos`: the window, the Metal renderer, and `App`.
-- `weft-desktop`: the same `App` in a window on Windows and Linux (winit and wgpu),
+- `organza`: nodes, styles, text, input, and the `Ui` that holds them.
+- `organza-macos`: the window, the Metal renderer, and `App`.
+- `organza-desktop`: the same `App` in a window on Windows and Linux (winit and wgpu),
   and `Headless`. Compiled and tested; not yet run by hand on Windows and Linux.
-- `weft-widgets`: buttons, fields and other widgets, drawn from a `Theme`.
+- `organza-widgets`: buttons, fields and other widgets, drawn from a `Theme`.
 
 ## Your first app
 
@@ -23,22 +23,22 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-weft = { path = "../weft/crates/weft" }
-weft-macos = { path = "../weft/crates/weft-macos" }
-weft-widgets = { path = "../weft/crates/weft-widgets" }
+organza = { path = "../organza/crates/organza" }
+organza-macos = { path = "../organza/crates/organza-macos" }
+organza-widgets = { path = "../organza/crates/organza-widgets" }
 ```
 
-Weft needs Rust 1.90 or newer and macOS with a Metal device.
+Organza needs Rust 1.90 or newer and macOS with a Metal device.
 
 ### 2. Open an empty window
 
 ```rust
-use weft::{Ui, div, rgb};
-use weft_macos::WindowOptions;
+use organza::{Ui, div, rgb};
+use organza_macos::WindowOptions;
 
 fn main() {
     let options = WindowOptions { title: "Hello".into(), width: 320., height: 200., ..Default::default() };
-    weft_macos::run(options, |ui: &mut Ui| {
+    organza_macos::run(options, |ui: &mut Ui| {
         ui.append(ui.root(), div().size_full().bg(rgb(0xf8fafc)));
         Box::new(())
     });
@@ -51,18 +51,18 @@ closure builds the page and returns the app. `run` never returns.
 ### 3. Add text
 
 ```rust
-use weft::{Ui, div, rgb, text};
-use weft_macos::WindowOptions;
+use organza::{Ui, div, rgb, text};
+use organza_macos::WindowOptions;
 
 fn main() {
     let options = WindowOptions { title: "Hello".into(), width: 320., height: 200., ..Default::default() };
-    weft_macos::run(options, |ui: &mut Ui| {
+    organza_macos::run(options, |ui: &mut Ui| {
         let page = div()
             .size_full()
             .flex_col()
             .items_center()
             .justify_center()
-            .child(text("Hello, Weft").text_size(24.).text_color(rgb(0x0f172a)));
+            .child(text("Hello, Organza").text_size(24.).text_color(rgb(0x0f172a)));
         ui.append(ui.root(), page);
         Box::new(())
     });
@@ -76,14 +76,14 @@ and returns the new node's `NodeId`.
 ### 4. Add a button
 
 ```rust
-use weft::{Ui, div};
-use weft_macos::WindowOptions;
-use weft_widgets::Theme;
+use organza::{Ui, div};
+use organza_macos::WindowOptions;
+use organza_widgets::Theme;
 
 fn main() {
     let theme = Theme::light();
     let options = WindowOptions { title: "Hello".into(), width: 320., height: 200., clear: theme.background, ..Default::default() };
-    weft_macos::run(options, move |ui: &mut Ui| {
+    organza_macos::run(options, move |ui: &mut Ui| {
         let page = div()
             .size_full()
             .flex_col()
@@ -106,14 +106,14 @@ the node's `Slot`. A `Slot` takes the `NodeId` of a node when it mounts.
 use std::cell::Cell;
 use std::rc::Rc;
 
-use weft::{Slot, Ui, div, text};
-use weft_macos::WindowOptions;
-use weft_widgets::Theme;
+use organza::{Slot, Ui, div, text};
+use organza_macos::WindowOptions;
+use organza_widgets::Theme;
 
 fn main() {
     let theme = Theme::light();
     let options = WindowOptions { title: "Counter".into(), width: 320., height: 200., clear: theme.background, ..Default::default() };
-    weft_macos::run(options, move |ui: &mut Ui| {
+    organza_macos::run(options, move |ui: &mut Ui| {
         let count = Rc::new(Cell::new(0));
         let label = Slot::default();
         let page = div()
@@ -139,9 +139,9 @@ A `Slot` is cheap to clone. It is `None` only until its node mounts. It is not
 cleared when the node is removed, so an old id can stay in it. Setters ignore a
 stale id, so a setter on a removed node does nothing.
 
-A handler may remove its own node, or rebuild the list it is in. Weft takes the
+A handler may remove its own node, or rebuild the list it is in. Organza takes the
 handler out while it runs, and puts it back only if its node is still live. The
-to-do example in `crates/weft-macos/examples/todo.rs` rebuilds its list from
+to-do example in `crates/organza-macos/examples/todo.rs` rebuilds its list from
 inside the Delete and checkbox handlers.
 
 A node may get more than one slot: each `slot` call adds one, and every slot
@@ -161,7 +161,7 @@ A node lays out its children as a block by default. `flex`, `flex_row` and
 apply to its children. Taffy computes the boxes.
 
 ```rust
-use weft::{FONT_SEMIBOLD, Ui, div, rgb, text};
+use organza::{FONT_SEMIBOLD, Ui, div, rgb, text};
 
 fn card(ui: &mut Ui) {
     let card = div()
@@ -195,7 +195,7 @@ take more (a `row_span` is at most 1000), and `col_start` puts it in a column, c
 their cells in order, left to right, then to the next row.
 
 ```rust
-use weft::{Track, Ui, div, rgb, text};
+use organza::{Track, Ui, div, rgb, text};
 
 fn dashboard(ui: &mut Ui) {
     let page = div()
@@ -254,7 +254,7 @@ and `FONT_BOLD`, or any `u16`. On macOS a named family uses the face nearest to
 the weight.
 
 ```rust
-use weft::{FONT_BOLD, Ui, div, rgb, text};
+use organza::{FONT_BOLD, Ui, div, rgb, text};
 
 fn samples(ui: &mut Ui) {
     let column = div()
@@ -304,7 +304,7 @@ colour set on the leaf reaches every span without its own. A span has no size:
 the paragraph has one size and one line height.
 
 ```rust
-use weft::{FONT_BOLD, Ui, div, rgb, rich_text, span, text};
+use organza::{FONT_BOLD, Ui, div, rgb, rich_text, span, text};
 
 fn paragraph(ui: &mut Ui) {
     let line = rich_text([
@@ -344,9 +344,9 @@ not call `on_span_click`. Then, and when the release is on another link,
 `on_click` runs as for any other press. Links are for the mouse: the keyboard does not reach them yet.
 
 ```rust
-use weft::{Ui, rich_text, span};
+use organza::{Ui, rich_text, span};
 
-fn terms() -> weft::El {
+fn terms() -> organza::El {
     rich_text([span("I accept the "), span("terms").link().underline()]).on_span_click(|ui: &mut Ui, id, i| {
         assert_eq!(i, 1);
         ui.set_text(id, "Accepted.");
@@ -365,9 +365,9 @@ and shadow. `transition` eases the change over a duration, or springs with a
 ```rust
 use std::time::Duration;
 
-use weft::{Ui, NodeId, div, rgb, text};
+use organza::{Ui, NodeId, div, rgb, text};
 
-fn chip(label: &str) -> weft::El {
+fn chip(label: &str) -> organza::El {
     div()
         .px(14.)
         .py(8.)
@@ -405,9 +405,9 @@ change replaces it.
 ```rust
 use std::time::Duration;
 
-use weft::{Curve, Timing, div, rgb};
+use organza::{Curve, Timing, div, rgb};
 
-fn card() -> weft::El {
+fn card() -> organza::El {
     div()
         .w(120.)
         .h(40.)
@@ -416,7 +416,7 @@ fn card() -> weft::El {
         .transition(Timing::spring(Duration::from_millis(300), 0.3))
 }
 
-fn sheet() -> weft::El {
+fn sheet() -> organza::El {
     div()
         .w(120.)
         .h(40.)
@@ -437,9 +437,9 @@ does not change the image.
 ```rust
 use std::time::Duration;
 
-use weft::{Timing, div, point, rgb, text};
+use organza::{Timing, div, point, rgb, text};
 
-fn toast(message: &str) -> weft::El {
+fn toast(message: &str) -> organza::El {
     div()
         .px(14.)
         .py(8.)
@@ -465,7 +465,7 @@ goes on and keeps asking for frames, so stop it with `stop_animation`.
 ```rust
 use std::time::Duration;
 
-use weft::{Curve, NodeId, Timing, Ui};
+use organza::{Curve, NodeId, Timing, Ui};
 
 fn fade_in(ui: &mut Ui, banner: NodeId) {
     ui.animate(banner, Duration::from_millis(300), |ui, id, t| ui.set_opacity(id, t));
@@ -490,7 +490,7 @@ timed animation ends at the next frame, after one call with 1. A loop makes one
 call with 0 and rests.
 
 ```rust
-use weft::Ui;
+use organza::Ui;
 
 fn follow_the_user(ui: &mut Ui, reduce: bool) {
     ui.set_reduced_motion(reduce);
@@ -523,7 +523,7 @@ its own scrolling, a scroll box or a multi-line input. The first node that takes
 the wheel ends the walk. A wheel with a delta that is not finite reaches no handler.
 
 ```rust
-use weft::{Ui, div, rgb, text};
+use organza::{Ui, div, rgb, text};
 
 fn choices(ui: &mut Ui) {
     let first = div()
@@ -567,8 +567,8 @@ focused node up. A handler returns `true` when it used the key, and the key goes
 no further. Keys that no node used reach `App::key`.
 
 ```rust
-use weft::{Key, Ui, div, rgb};
-use weft_macos::App;
+use organza::{Key, Ui, div, rgb};
+use organza_macos::App;
 
 struct Shortcuts;
 
@@ -614,7 +614,7 @@ key. A binding is one key, or a chord of keys separated by white space, such as
 `cmd-k cmd-s`.
 
 ```rust
-use weft::{KeyParseError, Keymap, Ui, div};
+use organza::{KeyParseError, Keymap, Ui, div};
 
 fn editor(ui: &mut Ui) -> Result<(), KeyParseError> {
     let keymap = Keymap::new()
@@ -655,7 +655,7 @@ and Window, with their items, separators, titles and shortcuts. Each item runs
 its handler once with the window's `Ui`, and the changes show in the next frame.
 
 ```rust
-use weft::{Key, Menu, MenuItem, Ui, WindowOptions};
+use organza::{Key, Menu, MenuItem, Ui, WindowOptions};
 
 let save = Key { name: "s".into(), command: true, ..Default::default() };
 let options = WindowOptions {
@@ -671,7 +671,7 @@ let options = WindowOptions {
 
 `enabled_when` is asked each time the menu opens or its shortcut is pressed. A
 disabled item's shortcut does nothing, and the key goes on to the page. A key
-name that Weft does not have (`weft::KEY_NAMES`, or one character) gives the item
+name that Organza does not have (`organza::KEY_NAMES`, or one character) gives the item
 no shortcut.
 
 A key press is given in this order: the focused text input, which types it or
@@ -689,9 +689,9 @@ without its own handler. `DragPhase::Start` is the press, `Move` each move, and
 `End` the release. `local` is the pointer in the node's border box.
 
 ```rust
-use weft::{DragPhase, Slot, div, rgb, text};
+use organza::{DragPhase, Slot, div, rgb, text};
 
-fn drag_pad(readout: Slot) -> weft::El {
+fn drag_pad(readout: Slot) -> organza::El {
     let shown = readout.clone();
     div()
         .size(160.)
@@ -716,16 +716,16 @@ says when the value comes over the node and when it leaves. Escape ends the
 drag without a drop, and so does the pointer leaving the window.
 
 ```rust
-use weft::{DropEvent, Slot, div, rgb};
+use organza::{DropEvent, Slot, div, rgb};
 
 #[derive(Clone)]
 struct Card(u32);
 
-fn card(id: u32) -> weft::El {
+fn card(id: u32) -> organza::El {
     div().size(80.).bg(rgb(0xe2e8f0)).drag_value(Card(id))
 }
 
-fn column(lane: Slot) -> weft::El {
+fn column(lane: Slot) -> organza::El {
     div()
         .size(160.)
         .bg(rgb(0xf8fafc))
@@ -753,7 +753,7 @@ until it closes. `on_dismiss` runs for a press outside it, and the handler
 decides whether to close it.
 
 ```rust
-use weft::{Color, NodeId, Overlay, Ui, div, rgb, text};
+use organza::{Color, NodeId, Overlay, Ui, div, rgb, text};
 
 fn saved_notice(ui: &mut Ui) -> NodeId {
     let panel = div()
@@ -794,7 +794,7 @@ it lies over the anchor instead, 8 px inside the window and at most the window l
 anchored inside another is in place after one `Ui::layout`, and a third level after `Ui::prepare`.
 
 ```rust
-use weft::{Anchor, AnchorAlign, NodeId, Overlay, Ui, div, rgb, text};
+use organza::{Anchor, AnchorAlign, NodeId, Overlay, Ui, div, rgb, text};
 
 fn menu_under(ui: &mut Ui, button: NodeId) -> NodeId {
     let menu = div().w(160.).h(120.).bg(rgb(0xffffff)).rounded(8.).child(text("Copy"));
@@ -805,15 +805,15 @@ fn menu_under(ui: &mut Ui, button: NodeId) -> NodeId {
 
 ## Widgets and themes
 
-`weft-widgets` draws its widgets from a `Theme`. `Theme::light()` and
-`Theme::dark()` are the two built-in themes, and `weft_macos::dark_appearance()`
+`organza-widgets` draws its widgets from a `Theme`. `Theme::light()` and
+`Theme::dark()` are the two built-in themes, and `organza_macos::dark_appearance()`
 tells which one the system shows. A widget keeps the colours it was made with,
 so a new theme does not restyle the widgets already on screen.
 
 ```rust
-use weft::{Ui, div};
-use weft_macos::dark_appearance;
-use weft_widgets::Theme;
+use organza::{Ui, div};
+use organza_macos::dark_appearance;
+use organza_widgets::Theme;
 
 fn settings(ui: &mut Ui) {
     let theme = if dark_appearance() { Theme::dark() } else { Theme::light() };
@@ -871,8 +871,8 @@ before the frame is prepared, and it builds the rows that came into view and
 drops the rest.
 
 ```rust
-use weft::{El, NodeId, Ui, VirtualList, div, text};
-use weft_macos::{App, FrameInfo};
+use organza::{El, NodeId, Ui, VirtualList, div, text};
+use organza_macos::{App, FrameInfo};
 
 fn row(mail: &str) -> El {
     div().h(32.).px(12.).items_center().child(text(mail))
@@ -911,8 +911,8 @@ image in its box, and `object_fit` picks how it fills the box.
 ```rust
 use std::path::Path;
 
-use weft::{Fit, Ui, div, img, rgb};
-use weft_macos::load_image;
+use organza::{Fit, Ui, div, img, rgb};
+use organza_macos::load_image;
 
 fn avatar(ui: &mut Ui, path: &Path) -> std::io::Result<()> {
     let photo = ui.add_image(load_image(path)?);
@@ -926,14 +926,14 @@ fn avatar(ui: &mut Ui, path: &Path) -> std::io::Result<()> {
 }
 ```
 
-Icons are SVG outlines. `weft::icons` has 20 built in, as constants such as
-`STAR` and `CHECK`, and `weft::icons::ALL` lists them by name. `Icon::from_svg`
+Icons are SVG outlines. `organza::icons` has 20 built in, as constants such as
+`STAR` and `CHECK`, and `organza::icons::ALL` lists them by name. `Icon::from_svg`
 reads your own SVG. `add_icon` returns an `IconId`, and `icon` draws it tinted
 by the element's text colour. An icon is rasterized into the glyph atlas at each
 device size it is drawn at.
 
 ```rust
-use weft::{Icon, Ui, div, icon, icons, rgb};
+use organza::{Icon, Ui, div, icon, icons, rgb};
 
 fn badges(ui: &mut Ui) {
     let star = ui.add_icon(Icon::from_svg(icons::STAR).expect("a valid icon"));
@@ -953,9 +953,9 @@ polylines, polygons and arcs. The painter runs when the layer of the node is
 encoded. Call `Ui::repaint` on the node when the data the painter reads changed.
 
 ```rust
-use weft::{Canvas, Point, canvas, point, rgb};
+use organza::{Canvas, Point, canvas, point, rgb};
 
-fn sparkline(values: Vec<f32>) -> weft::El {
+fn sparkline(values: Vec<f32>) -> organza::El {
     canvas(move |c: &mut Canvas| {
         let (w, h) = (c.size.w, c.size.h);
         let span = values.len().saturating_sub(1).max(1) as f32;
@@ -973,7 +973,7 @@ fn sparkline(values: Vec<f32>) -> weft::El {
 
 ## Updates from other threads
 
-`weft_macos::on_main` runs a closure on the main thread with the window's `Ui`,
+`organza_macos::on_main` runs a closure on the main thread with the window's `Ui`,
 and wakes the window so the change is drawn. Call it from any thread. Calls from
 one thread run in order. A call made before the window exists runs when it
 opens, and a call made after it closed is dropped. A `NodeId` is `Send`, so the
@@ -983,12 +983,12 @@ closure can carry the node it changes.
 use std::thread;
 use std::time::Duration;
 
-use weft::{Ui, text};
-use weft_macos::{WindowOptions, on_main};
+use organza::{Ui, text};
+use organza_macos::{WindowOptions, on_main};
 
 fn main() {
     let options = WindowOptions { title: "Status".into(), width: 320., height: 120., ..Default::default() };
-    weft_macos::run(options, |ui: &mut Ui| {
+    organza_macos::run(options, |ui: &mut Ui| {
         let status = ui.append(ui.root(), text("Working")).expect("the root is live");
         thread::spawn(move || {
             thread::sleep(Duration::from_secs(2));
@@ -1010,8 +1010,8 @@ frame at a given time and none before it, and the platform sleeps until then.
 ```rust
 use std::time::{Duration, Instant};
 
-use weft::{Slot, Ui, div, text};
-use weft_macos::{App, FrameInfo};
+use organza::{Slot, Ui, div, text};
+use organza_macos::{App, FrameInfo};
 
 struct Clock {
     ticks: u32,
@@ -1096,7 +1096,7 @@ changes what the app says about a node, and `Ui::access` reads it back.
 
 `Headless` runs the app without a window. It builds the app as `run` does, and
 `frame` runs one frame, `ui` gives the `Ui` to read or change, `key` gives it a
-key, and `save` writes the current state to a PNG. `weft_macos::snapshot` does
+key, and `save` writes the current state to a PNG. `organza_macos::snapshot` does
 the same in one call. The tests of the core use `FakeText` with `Ui::new` and
 need no Metal device at all.
 
@@ -1104,8 +1104,8 @@ need no Metal device at all.
 use std::io;
 use std::path::Path;
 
-use weft::{Slot, Ui, div, text};
-use weft_macos::{WindowOptions, snapshot};
+use organza::{Slot, Ui, div, text};
+use organza_macos::{WindowOptions, snapshot};
 
 fn counter_picture(path: &Path) -> io::Result<()> {
     let options = WindowOptions { title: "Counter".into(), width: 320., height: 200., ..Default::default() };
@@ -1121,8 +1121,8 @@ fn typed_text_reaches_the_field_and_enter_submits_it() {
     use std::cell::RefCell;
     use std::rc::Rc;
 
-    use weft::{EditCommand, text_input};
-    use weft_macos::Headless;
+    use organza::{EditCommand, text_input};
+    use organza_macos::Headless;
 
     let submitted = Rc::new(RefCell::new(String::new()));
     let sink = submitted.clone();
@@ -1151,10 +1151,10 @@ The picture writes the state of the first frame, and the test runs real
 
 ## An allocator on Windows
 
-Weft sets no global allocator, and a library must not: the choice belongs to the
+Organza sets no global allocator, and a library must not: the choice belongs to the
 app. On Windows the system allocator (the process heap) is slow for the many small
 blocks a frame makes. An app can set another one in its own `main.rs`. For example,
-with `mimalloc` (a dependency of the app, not of Weft):
+with `mimalloc` (a dependency of the app, not of Organza):
 
 ```toml
 [dependencies]
@@ -1185,13 +1185,13 @@ the cycles of the main thread per frame, median over 240 frames, the build with
 That is 11 to 27 % fewer cycles in the scenes that draw text and lists. Scenes with
 almost no work (Spinner, ScrollSidebar, ScrollPage) did not change within the noise.
 The working set was 0.8 MB larger after `Renderer::new` and 2.7 MB larger after the first
-frame. This was measured with Weft's own harness; your app's gain depends on how
+frame. This was measured with Organza's own harness; your app's gain depends on how
 much it allocates per frame. Measure it in your app before you keep it. On macOS and
 Linux this was not measured.
 
 ## What costs what
 
-Weft keeps three kinds of work apart. A change costs one of these, and the
+Organza keeps three kinds of work apart. A change costs one of these, and the
 rest of the tree is left alone.
 
 | Change | Layout | Encode | Notes |

@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Binary size (as built and stripped), crates linked in, and lines of the
-# framework's own code, for Weft and, when given, gpui_perf's two builds.
+# framework's own code, for Organza and, when given, gpui_perf's two builds.
 #
-#   WEFT=path/to/weft-perf GPUI_FAST=... GPUI_UPSTREAM=... GPUI_SRC=path/to/gpui-fast bench/size.sh
+#   ORGANZA=path/to/organza-perf GPUI_FAST=... GPUI_UPSTREAM=... GPUI_SRC=path/to/gpui-fast bench/size.sh
 set -euo pipefail
 cd "$(dirname "$0")/.."
-: "${WEFT:?set WEFT to the weft-perf binary}"
+: "${ORGANZA:?set ORGANZA to the organza-perf binary}"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
@@ -21,14 +21,14 @@ lines() { find "$@" \( -name '*.rs' -o -name '*.metal' \) -print0 | xargs -0 cat
 
 echo "| binary | as built | stripped |"
 echo "| --- | --- | --- |"
-size_row weft-perf "$WEFT"
+size_row organza-perf "$ORGANZA"
 size_row gpui_perf-fast "${GPUI_FAST:-}"
 size_row gpui_perf-upstream "${GPUI_UPSTREAM:-}"
 echo
 echo "| | crates linked (macOS) | framework lines |"
 echo "| --- | --- | --- |"
 target=aarch64-apple-darwin
-echo "| weft-perf | $(cargo tree -p weft-perf -e normal --prefix none --target $target | crates) | $(lines crates/weft crates/weft-macos) (weft, weft-macos) |"
+echo "| organza-perf | $(cargo tree -p organza-perf -e normal --prefix none --target $target | crates) | $(lines crates/organza crates/organza-macos) (organza, organza-macos) |"
 if [ -n "${GPUI_SRC:-}" ]; then
   (
     cd "$GPUI_SRC"

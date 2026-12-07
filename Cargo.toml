@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/weft", "crates/weft-desktop", "crates/weft-macos", "crates/weft-widgets", "apps/weft-perf"]
+members = ["crates/organza", "crates/organza-desktop", "crates/organza-macos", "crates/organza-widgets", "apps/organza-perf"]
 
 [workspace.package]
 edition = "2024"
@@ -12,8 +12,8 @@ keywords = ["gui", "gpu", "retained", "macos", "metal"]
 categories = ["gui", "rendering"]
 
 [workspace.dependencies]
-weft = { path = "crates/weft" }
-weft-widgets = { path = "crates/weft-widgets" }
+organza = { path = "crates/organza" }
+organza-widgets = { path = "crates/organza-widgets" }
 taffy = { version = "=0.15.1", default-features = false, features = ["std", "flexbox", "block_layout", "content_size"] }
 rustc-hash = "2.1"
 

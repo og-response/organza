@@ -10,10 +10,10 @@ labels: bug
 
 **How to reproduce**
 The smallest page that shows it, ideally as code. A headless test
-(`Headless` or `weft::Ui` with `FakeText`) is best.
+(`Headless` or `organza::Ui` with `FakeText`) is best.
 
 **System**
-- Weft version or commit:
-- Crate (`weft-macos` or `weft-desktop`):
+- Organza version or commit:
+- Crate (`organza-macos` or `organza-desktop`):
 - OS and version:
 - GPU:

@@ -1,0 +1,14 @@
+[package]
+name = "organza-widgets"
+description = "Ready-made widgets for Organza: buttons, fields, toggles, sliders, menus, dialogs, tooltips and scroll areas"
+edition.workspace = true
+readme = "../../README.md"
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+license.workspace = true
+version.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+organza.workspace = true

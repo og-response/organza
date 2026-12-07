@@ -1,0 +1,955 @@
+//! Shaping with CTLine and glyph rasterisation into the Metal atlases.
+
+use std::ptr::NonNull;
+
+use objc2::rc::Retained;
+use objc2_app_kit::NSFont;
+use objc2_core_foundation::{
+    CFArray, CFDictionary, CFNumber, CFRange, CFRetained, CFString, CFType, CGFloat, CGPoint, CGRect, CGSize,
+};
+use objc2_core_graphics::CGContext;
+use objc2_core_text::{
+    CTFont, CTFontDescriptor, CTFontOrientation, CTFontSymbolicTraits, CTLine, CTRun, kCTFontAttributeName,
+    kCTFontFamilyNameAttribute, kCTFontSymbolicTrait, kCTFontTraitsAttribute, kCTFontWeightTrait, kCTFontWidthTrait,
+};
+use objc2_foundation::NSString;
+use organza::text::{
+    AtlasGlyph, FontId, FontMetrics, FontSpec, GlyphKey, SUBPIXEL_VARIANTS, ShapedGlyph, ShapedRun, TextBackend,
+};
+use rustc_hash::FxHashMap;
+
+use organza::Room;
+
+use crate::atlas::SharedAtlas;
+use crate::bitmap::{Format, with_context};
+use crate::renderer::Renderer;
+
+enum Face {
+    System {
+        weight: CGFloat,
+        tabular: bool,
+        italic: bool,
+    },
+    Named {
+        name: CFRetained<CFString>,
+        weight: u16,
+        italic: bool,
+    },
+    /// A fallback font CoreText picked for characters the face lacks.
+    Concrete {
+        font: CFRetained<CTFont>,
+    },
+}
+
+/// How many fonts (one per face and size) are kept. A CTFont takes tens of
+/// kilobytes, and an animated text size asks for a new one every frame.
+const MAX_SIZED: usize = 512;
+
+/// Text for a [`Ui`](organza::Ui) on Core Text: it shapes runs, and rasterizes
+/// their glyphs into the atlases of the [`Renderer`] it was made from.
+pub struct CoreText {
+    faces: Vec<Face>,
+    by_spec: FxHashMap<FontSpec, FontId>,
+    by_name: FxHashMap<String, FontId>,
+    sized: FxHashMap<(FontId, u32), CFRetained<CTFont>>,
+    glyphs: FxHashMap<GlyphKey, Option<AtlasGlyph>>,
+    mask: SharedAtlas,
+    colour: SharedAtlas,
+    bitmap: Vec<u8>,
+    /// The number of glyphs drawn into an atlas so far.
+    rasterized: usize,
+    /// Set when a glyph or a mask found no room, until `out_of_room` reads it.
+    refused: bool,
+}
+
+/// The atlas has no room for the glyph now. It is not remembered, so a later frame tries again.
+struct NoRoom;
+
+/// The weights of CSS and the weights CoreText has for them.
+const WEIGHTS: [(u16, CGFloat); 9] =
+    [(100, -0.8), (200, -0.6), (300, -0.4), (400, 0.), (500, 0.23), (600, 0.3), (700, 0.4), (800, 0.56), (900, 0.62)];
+
+/// The CoreText weight of the hundred nearest to a CSS weight.
+fn ns_weight(css: u16) -> CGFloat {
+    let hundred = (css.min(900) + 49) / 100;
+    WEIGHTS[hundred.max(1) as usize - 1].1
+}
+
+/// The CSS weight nearest to a CoreText weight.
+fn css_weight(ns: CGFloat) -> u16 {
+    WEIGHTS.iter().min_by(|a, b| (a.1 - ns).abs().total_cmp(&(b.1 - ns).abs())).map_or(400, |w| w.0)
+}
+
+/// The italic face of `font`, or `font` itself when its family has none.
+fn italic_or_upright(font: CFRetained<CTFont>, italic: bool, size: CGFloat) -> CFRetained<CTFont> {
+    if !italic {
+        return font;
+    }
+    let traits = CTFontSymbolicTraits::TraitItalic;
+    let italic_face = unsafe { font.copy_with_symbolic_traits(size, std::ptr::null(), traits, traits) };
+    italic_face.unwrap_or(font)
+}
+
+/// The face of the named family nearest to `weight` on the CSS scale. A name
+/// that is no family (a face name, for one) is that face.
+fn named_face(name: &CFString, weight: u16, size: CGFloat) -> CFRetained<CTFont> {
+    match family_face(name, weight, size) {
+        Some(face) => face,
+        None => unsafe { CTFont::with_name(name, size, std::ptr::null()) },
+    }
+}
+
+/// The upright, normal-width face of the family `name` nearest to `weight`.
+/// Between two faces at the same distance, the lighter one up to 500 and the
+/// bolder one above it. `None` when the family has no such face, or the
+/// name is not the family's own.
+fn family_face(name: &CFString, weight: u16, size: CGFloat) -> Option<CFRetained<CTFont>> {
+    let attributes =
+        CFDictionary::<CFString, CFType>::from_slices(&[unsafe { kCTFontFamilyNameAttribute }], &[name as &CFType]);
+    let query = unsafe { CTFontDescriptor::with_attributes(attributes.as_opaque()) };
+    let faces: CFRetained<CFArray<CTFontDescriptor>> =
+        unsafe { CFRetained::cast_unchecked(query.matching_font_descriptors(None)?) };
+    let tie = |css: u16| if weight <= 500 { css } else { u16::MAX - css };
+    let (_, descriptor) = (0..faces.len())
+        .filter_map(|i| faces.get(i))
+        .filter_map(|face| Some((css_weight_of(&face)?, face)))
+        .min_by_key(|(css, _)| (css.abs_diff(weight), tie(*css)))?;
+    let font = unsafe { CTFont::with_font_descriptor(&descriptor, size, std::ptr::null()) };
+    (unsafe { font.family_name() }.to_string() == name.to_string()).then_some(font)
+}
+
+/// The face's weight on the CSS scale, or `None` for a face that is italic
+/// or not of normal width. The italic face is made from the upright one.
+fn css_weight_of(face: &CTFontDescriptor) -> Option<u16> {
+    let attribute = unsafe { face.attribute(kCTFontTraitsAttribute) }?;
+    let traits: CFRetained<CFDictionary<CFString, CFType>> = unsafe { CFRetained::cast_unchecked(attribute) };
+    let number = |key: &CFString| -> Option<f64> { traits.get(key)?.downcast::<CFNumber>().ok()?.as_cgfloat() };
+    let symbolic = number(unsafe { kCTFontSymbolicTrait })? as u32;
+    let width = number(unsafe { kCTFontWidthTrait })?;
+    if symbolic & CTFontSymbolicTraits::TraitItalic.0 != 0 || width.abs() > 0.05 {
+        return None;
+    }
+    Some(css_weight(number(unsafe { kCTFontWeightTrait })?))
+}
+
+impl CoreText {
+    /// Text that draws into the atlases of `renderer`.
+    pub fn new(renderer: &Renderer) -> Self {
+        CoreText {
+            faces: Vec::new(),
+            by_spec: FxHashMap::default(),
+            by_name: FxHashMap::default(),
+            sized: FxHashMap::default(),
+            glyphs: FxHashMap::default(),
+            mask: renderer.atlas.clone(),
+            colour: renderer.colour.clone(),
+            bitmap: Vec::new(),
+            rasterized: 0,
+            refused: false,
+        }
+    }
+
+    fn ctfont(&mut self, font: FontId, size: f32) -> CFRetained<CTFont> {
+        let key = (font, size.to_bits());
+        if let Some(f) = self.sized.get(&key) {
+            return f.clone();
+        }
+        let size_cg = size as CGFloat;
+        let ct = match &self.faces[font.0 as usize] {
+            Face::System { weight, tabular, italic } => {
+                let ns: Retained<NSFont> = if *tabular {
+                    NSFont::monospacedDigitSystemFontOfSize_weight(size_cg, *weight)
+                } else {
+                    NSFont::systemFontOfSize_weight(size_cg, *weight)
+                };
+                // SAFETY: NSFont is toll-free bridged with CTFont.
+                let upright = unsafe { CFRetained::retain(NonNull::from(&*ns).cast::<CTFont>()) };
+                italic_or_upright(upright, *italic, size_cg)
+            }
+            Face::Named { name, weight, italic } => {
+                let upright = named_face(name, *weight, size_cg);
+                italic_or_upright(upright, *italic, size_cg)
+            }
+            Face::Concrete { font } => unsafe { font.copy_with_attributes(size_cg, std::ptr::null(), None) },
+        };
+        if self.sized.len() == MAX_SIZED {
+            self.sized.clear();
+        }
+        self.sized.insert(key, ct.clone());
+        ct
+    }
+
+    fn concrete_face(&mut self, font: &CTFont) -> FontId {
+        let name = unsafe { font.post_script_name() }.to_string();
+        if let Some(&id) = self.by_name.get(&name) {
+            return id;
+        }
+        let id = FontId(self.faces.len() as u32);
+        self.faces.push(Face::Concrete { font: unsafe { CFRetained::retain(NonNull::from(font)) } });
+        self.by_name.insert(name, id);
+        id
+    }
+
+    /// Draws the glyph into its atlas. `Ok(None)` when it has no pixels or
+    /// never fits, `Err` when the atlas is full for now.
+    fn rasterize(&mut self, key: GlyphKey, colour: bool) -> Result<Option<AtlasGlyph>, NoRoom> {
+        let font = self.ctfont(key.font, f32::from_bits(key.size_bits));
+        let scale = f32::from_bits(key.scale_bits) as CGFloat;
+        let Some(frame) = Frame::new(scaled(glyph_bounds(&font, key.glyph), scale), key.subpixel) else {
+            return Ok(None);
+        };
+        let format = if colour { Format::Rgba } else { Format::Alpha };
+        let atlas = if colour { &self.colour } else { &self.mask };
+        let (x, y) = match atlas.borrow_mut().allocate(frame.width, frame.height) {
+            Room::At(x, y) => (x, y),
+            Room::Never => return Ok(None),
+            Room::Full => return Err(NoRoom),
+        };
+        self.bitmap.clear();
+        self.bitmap.resize(frame.width * frame.height * format.bytes_per_pixel(), 0);
+        if draw(&mut self.bitmap, &frame, format, &font, key.glyph, scale).is_none() {
+            return Ok(None);
+        }
+        atlas.borrow().write(x, y, frame.width, frame.height, &self.bitmap);
+        self.rasterized += 1;
+        Ok(Some(AtlasGlyph {
+            atlas: [x as u16, y as u16, frame.width as u16, frame.height as u16],
+            left: frame.left as i16,
+            top: frame.top as i16,
+            colored: colour,
+        }))
+    }
+
+    /// A colour glyph is drawn at sub-pixel phase 0 and sits on whole pixels,
+    /// so all its phases share one raster.
+    fn colour_glyph(&mut self, key: GlyphKey) -> Result<Option<AtlasGlyph>, NoRoom> {
+        let whole = GlyphKey { subpixel: 0, ..key };
+        if let Some(g) = self.glyphs.get(&whole) {
+            return Ok(*g);
+        }
+        let g = self.rasterize(whole, true)?;
+        self.glyphs.insert(whole, g);
+        Ok(g)
+    }
+
+    /// Forgets the glyphs placed in the atlas that started over. Blank glyphs
+    /// have no place in an atlas, so they stay.
+    fn forget(&mut self, colour: bool) {
+        self.glyphs.retain(|_, g| g.is_none_or(|g| g.colored != colour));
+    }
+}
+
+/// The bitmap that holds one glyph: its size, where its origin falls in it,
+/// and the sub-pixel shift it is drawn with. A margin of one pixel surrounds
+/// the ink.
+struct Frame {
+    width: usize,
+    height: usize,
+    left: i32,
+    bottom: i32,
+    top: i32,
+    shift: CGFloat,
+}
+
+impl Frame {
+    /// The frame for ink `bounds` drawn at sub-pixel `phase`. `None` when the
+    /// glyph has no ink.
+    fn new(bounds: CGRect, phase: u8) -> Option<Frame> {
+        let finite =
+            [bounds.origin.x, bounds.origin.y, bounds.size.width, bounds.size.height].iter().all(|v| v.is_finite());
+        if !finite || bounds.size.width <= 0. || bounds.size.height <= 0. {
+            return None;
+        }
+        let shift = phase as CGFloat / SUBPIXEL_VARIANTS as CGFloat;
+        let edges = [
+            (bounds.origin.x + shift).floor() - 1.,
+            (bounds.origin.x + bounds.size.width + shift).ceil() + 1.,
+            bounds.origin.y.floor() - 1.,
+            (bounds.origin.y + bounds.size.height).ceil() + 1.,
+        ];
+        // The atlas keeps the edges in an i16, so a glyph box that is larger than that has no glyph.
+        if edges.iter().any(|e| e.abs() > i16::MAX as CGFloat || e.is_nan()) {
+            return None;
+        }
+        let [left, right, bottom, top] = edges.map(|e| e as i32);
+        Some(Frame { width: (right - left) as usize, height: (top - bottom) as usize, left, bottom, top, shift })
+    }
+}
+
+fn scaled(r: CGRect, scale: CGFloat) -> CGRect {
+    CGRect {
+        origin: CGPoint { x: r.origin.x * scale, y: r.origin.y * scale },
+        size: CGSize { width: r.size.width * scale, height: r.size.height * scale },
+    }
+}
+
+fn glyph_bounds(font: &CTFont, glyph: u16) -> CGRect {
+    let mut glyph = glyph;
+    let mut bounds = CGRect::default();
+    unsafe {
+        font.bounding_rects_for_glyphs(CTFontOrientation::Default, NonNull::from(&mut glyph), &mut bounds, 1);
+    }
+    bounds
+}
+
+fn is_colour(font: &CTFont) -> bool {
+    unsafe { font.symbolic_traits() }.contains(CTFontSymbolicTraits::TraitColorGlyphs)
+}
+
+/// Draws `glyph` of `font`, at its logical size, into `pixels`, a frame of
+/// `format` in device pixels. The context is scaled by `scale`, so the glyph
+/// is drawn as the system draws it at that scale.
+fn draw(pixels: &mut [u8], frame: &Frame, format: Format, font: &CTFont, glyph: u16, scale: CGFloat) -> Option<()> {
+    let mut glyph = glyph;
+    // The origin is at (shift - left, -bottom) in device pixels; in logical ones it is divided by the scale.
+    let mut at = CGPoint { x: (frame.shift - frame.left as CGFloat) / scale, y: -frame.bottom as CGFloat / scale };
+    with_context(pixels, frame.width, frame.height, format, |cx| {
+        configure(cx);
+        CGContext::scale_ctm(Some(cx), scale, scale);
+        unsafe { font.draw_glyphs(NonNull::from(&mut glyph), NonNull::from(&mut at), 1, cx) };
+    })
+}
+
+/// Smooth, sub-pixel placed glyphs, with font smoothing off, as Organza draws text.
+fn configure(cx: &CGContext) {
+    CGContext::set_allows_antialiasing(Some(cx), true);
+    CGContext::set_should_antialias(Some(cx), true);
+    CGContext::set_allows_font_subpixel_positioning(Some(cx), true);
+    CGContext::set_should_subpixel_position_fonts(Some(cx), true);
+    CGContext::set_allows_font_subpixel_quantization(Some(cx), false);
+    CGContext::set_should_subpixel_quantize_fonts(Some(cx), false);
+    CGContext::set_should_smooth_fonts(Some(cx), false);
+    CGContext::set_gray_fill_color(Some(cx), 0., 1.);
+}
+
+impl TextBackend for CoreText {
+    fn font(&mut self, spec: &FontSpec) -> FontId {
+        if let Some(&id) = self.by_spec.get(spec) {
+            return id;
+        }
+        let id = FontId(self.faces.len() as u32);
+        let face = match &spec.family {
+            None => Face::System { weight: ns_weight(spec.weight), tabular: spec.tabular, italic: spec.italic },
+            Some(name) => Face::Named { name: CFString::from_str(name), weight: spec.weight, italic: spec.italic },
+        };
+        self.faces.push(face);
+        self.by_spec.insert(spec.clone(), id);
+        id
+    }
+
+    fn shape(&mut self, font: FontId, size: f32, text: &str) -> ShapedRun {
+        let ct = self.ctfont(font, size);
+        let metrics = unsafe { FontMetrics { ascent: ct.ascent() as f32, descent: ct.descent() as f32 } };
+        if text.is_empty() {
+            return ShapedRun { glyphs: Vec::new(), width: 0., metrics };
+        }
+        let string = CFString::from_str(text);
+        let key: &CFString = unsafe { kCTFontAttributeName };
+        let ct_any: &CFType = &ct;
+        let attrs = CFDictionary::<CFString, CFType>::from_slices(&[key], &[ct_any]);
+        let attributed =
+            unsafe { objc2_core_foundation::CFAttributedString::new(None, Some(&string), Some(attrs.as_opaque())) }
+                .expect("attributed string");
+        let line = unsafe { CTLine::with_attributed_string(&attributed) };
+        let utf16_to_byte: Vec<u32> = {
+            let mut map = Vec::with_capacity(text.len() + 1);
+            for (byte, ch) in text.char_indices() {
+                for _ in 0..ch.len_utf16() {
+                    map.push(byte as u32);
+                }
+            }
+            map.push(text.len() as u32);
+            map
+        };
+        // Only text that can join characters asks Foundation for composed sequences.
+        let composed = (!never_joins(text)).then(|| NSString::from_str(text));
+        let mut glyphs = Vec::with_capacity(text.len());
+        let runs = unsafe { line.glyph_runs() };
+        let count = runs.count();
+        for r in 0..count {
+            let run: &CTRun = unsafe { &*(runs.value_at_index(r) as *const CTRun) };
+            let n = unsafe { run.glyph_count() } as usize;
+            if n == 0 {
+                continue;
+            }
+            let run_font = unsafe {
+                let attrs = run.attributes();
+                let value = attrs.value((key as *const CFString).cast());
+                (!value.is_null()).then(|| &*(value as *const CTFont))
+            };
+            let face = match run_font {
+                Some(f)
+                    if !std::ptr::eq(f, &*ct)
+                        && unsafe { f.post_script_name() } != unsafe { ct.post_script_name() } =>
+                {
+                    self.concrete_face(f)
+                }
+                _ => font,
+            };
+            let mut ids = vec![0u16; n];
+            let mut positions = vec![CGPoint::default(); n];
+            let mut indices = vec![0isize; n];
+            let all = CFRange { location: 0, length: n as isize };
+            unsafe {
+                run.glyphs(all, NonNull::new(ids.as_mut_ptr()).unwrap());
+                run.positions(all, NonNull::new(positions.as_mut_ptr()).unwrap());
+                run.string_indices(all, NonNull::new(indices.as_mut_ptr()).unwrap());
+            }
+            for k in 0..n {
+                let index = indices[k] as usize;
+                let start = match &composed {
+                    Some(ns) if index + 1 < utf16_to_byte.len() => {
+                        ns.rangeOfComposedCharacterSequenceAtIndex(index).location
+                    }
+                    _ => index,
+                };
+                let cluster = utf16_to_byte.get(start).copied().unwrap_or(text.len() as u32);
+                glyphs.push(ShapedGlyph {
+                    id: ids[k],
+                    x: positions[k].x as f32,
+                    y: positions[k].y as f32,
+                    cluster,
+                    font: face,
+                });
+            }
+        }
+        let width =
+            unsafe { line.typographic_bounds(std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut()) } as f32;
+        ShapedRun { glyphs, width, metrics }
+    }
+
+    fn glyph(&mut self, key: GlyphKey) -> Option<AtlasGlyph> {
+        if let Some(g) = self.glyphs.get(&key) {
+            return *g;
+        }
+        let font = self.ctfont(key.font, f32::from_bits(key.size_bits));
+        let drawn = if is_colour(&font) { self.colour_glyph(key) } else { self.rasterize(key, false) };
+        let g = match drawn {
+            Ok(g) => g,
+            Err(NoRoom) => {
+                self.refused = true;
+                return None;
+            }
+        };
+        self.glyphs.insert(key, g);
+        g
+    }
+
+    fn mask(&mut self, width: usize, height: usize, coverage: &[u8]) -> Option<[u16; 4]> {
+        // The coverage must be exactly width x height bytes, and the product must not overflow: the atlas write takes the length from it.
+        if width == 0 || height == 0 || width.checked_mul(height) != Some(coverage.len()) {
+            return None;
+        }
+        let mut atlas = self.mask.borrow_mut();
+        match atlas.allocate(width, height) {
+            Room::At(x, y) => {
+                atlas.write(x, y, width, height, coverage);
+                Some([x as u16, y as u16, width as u16, height as u16])
+            }
+            Room::Never => None,
+            Room::Full => {
+                self.refused = true;
+                None
+            }
+        }
+    }
+
+    fn out_of_room(&mut self) -> bool {
+        std::mem::take(&mut self.refused)
+    }
+
+    /// Starts over each atlas that ran out of room, and forgets the glyphs
+    /// it held. The other atlas keeps its glyphs.
+    fn start_over(&mut self) {
+        if self.mask.borrow_mut().start_over_if_full() {
+            self.forget(false);
+        }
+        if self.colour.borrow_mut().start_over_if_full() {
+            self.forget(true);
+        }
+    }
+}
+
+/// True when no character of `text` can join another: Latin up to U+02FF,
+/// Greek and Cyrillic base letters, and Armenian.
+fn never_joins(text: &str) -> bool {
+    text.chars().all(|c| matches!(c as u32, 0..=0x2FF | 0x370..=0x482 | 0x48A..=0x58F))
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::atlas::read;
+    use organza::text::wrap_lines;
+
+    use super::*;
+
+    const SIZE: f32 = 24.;
+    /// 👩🏽‍❤️‍💋‍👨🏿: two skin tones, and CoreText draws it as two glyphs.
+    const KISS: &str = "\u{1F469}\u{1F3FD}\u{200D}\u{2764}\u{FE0F}\u{200D}\u{1F48B}\u{200D}\u{1F468}\u{1F3FF}";
+
+    #[test]
+    fn only_text_of_safe_ranges_skips_the_composed_lookup() {
+        assert!(never_joins("Hello, \u{00E9}\u{02FF}"));
+        assert!(never_joins("\u{0370}\u{03A9}\u{0482}\u{048A}\u{0416}\u{058F}"));
+        assert!(!never_joins("e\u{0301}"));
+        assert!(!never_joins("\u{0483}"));
+        assert!(!never_joins("\u{0590}"));
+        assert!(!never_joins("a\u{1F600}"));
+    }
+
+    #[test]
+    fn many_text_sizes_keep_a_bounded_number_of_fonts() {
+        let renderer = Renderer::new().unwrap();
+        let mut t = CoreText::new(&renderer);
+        let face = t.font(&FontSpec::default());
+        let width = t.shape(face, 10., "Hag").width;
+        for i in 0..2 * MAX_SIZED {
+            t.shape(face, 10. + i as f32 / 8., "Hag");
+            assert!(t.sized.len() <= MAX_SIZED);
+        }
+        assert_eq!(t.shape(face, 10., "Hag").width, width, "a font made again measures the same");
+    }
+
+    #[test]
+    fn a_mask_whose_bytes_do_not_match_its_size_is_refused_and_writes_nothing() {
+        let renderer = Renderer::new().unwrap();
+        let mut t = CoreText::new(&renderer);
+        assert_eq!(t.mask(2, 2, &[1, 2, 3]), None);
+        assert_eq!(t.mask(0, 4, &[]), None);
+        assert_eq!(t.mask(4, 0, &[]), None);
+        assert_eq!(t.mask(usize::MAX, 2, &[]), None, "the product overflows");
+        assert_eq!(t.mask(2, 2, &[1; 4]), Some([0, 0, 2, 2]), "nothing was allocated by the refused calls");
+    }
+
+    #[test]
+    fn a_glyph_box_that_does_not_fit_gives_no_frame() {
+        let box_of = |x: CGFloat, y: CGFloat, w: CGFloat, h: CGFloat| CGRect {
+            origin: CGPoint { x, y },
+            size: CGSize { width: w, height: h },
+        };
+        for bounds in [
+            box_of(0., 0., f64::INFINITY, 10.),
+            box_of(0., 0., f64::NAN, 10.),
+            box_of(0., 0., 1e30, 10.),
+            box_of(0., 1e30, 10., 10.),
+            box_of(0., 0., 3e9, 3e9),
+            box_of(f64::NAN, 0., 10., 10.),
+        ] {
+            assert!(Frame::new(bounds, 0).is_none(), "{bounds:?}");
+        }
+        assert!(Frame::new(box_of(0., 0., 10., 10.), 0).is_some());
+    }
+
+    #[test]
+    fn a_mark_keeps_its_vertical_offset() {
+        let renderer = Renderer::new().unwrap();
+        let mut t = CoreText::new(&renderer);
+        let face = t.font(&FontSpec::default());
+        let offsets =
+            |t: &mut CoreText, text: &str| t.shape(face, 40., text).glyphs.iter().map(|g| g.y).collect::<Vec<_>>();
+        assert!(offsets(&mut t, "दु").iter().any(|&y| y < 0.), "the vowel sign hangs below the letter");
+        assert!(offsets(&mut t, "Hag").iter().all(|&y| y == 0.));
+    }
+
+    /// The glyph keys of `text` at `size` and `scale`, with their clusters.
+    fn keys(t: &mut CoreText, text: &str, size: f32, scale: f32) -> Vec<(GlyphKey, u32)> {
+        let face = t.font(&FontSpec::default());
+        let run = t.shape(face, size, text);
+        run.glyphs
+            .iter()
+            .map(|g| {
+                let key = GlyphKey {
+                    font: g.font,
+                    glyph: g.id,
+                    size_bits: size.to_bits(),
+                    scale_bits: scale.to_bits(),
+                    subpixel: 0,
+                };
+                (key, g.cluster)
+            })
+            .collect()
+    }
+
+    /// The key of the first glyph of `text` at the size of `SIZE`, at scale 1.
+    fn first_key(t: &mut CoreText, text: &str) -> GlyphKey {
+        keys(t, text, SIZE, 1.)[0].0
+    }
+
+    /// The bytes CoreText draws for `glyph` itself: its font at the logical
+    /// size, in a bitmap the size of its atlas rectangle, with the context
+    /// scaled by `scale`. Nothing from the atlas is used.
+    fn drawn(t: &mut CoreText, key: GlyphKey, at: AtlasGlyph, scale: f32) -> Vec<u8> {
+        let font = t.ctfont(key.font, f32::from_bits(key.size_bits));
+        let (w, h) = (at.atlas[2] as usize, at.atlas[3] as usize);
+        let format = if at.colored { Format::Rgba } else { Format::Alpha };
+        let mut pixels = vec![0u8; w * h * format.bytes_per_pixel()];
+        let scale = scale as CGFloat;
+        let bottom = at.top as CGFloat - h as CGFloat;
+        let mut glyph = key.glyph;
+        let mut origin = CGPoint { x: -at.left as CGFloat / scale, y: -bottom / scale };
+        with_context(&mut pixels, w, h, format, |cx| {
+            configure(cx);
+            CGContext::scale_ctm(Some(cx), scale, scale);
+            unsafe { font.draw_glyphs(NonNull::from(&mut glyph), NonNull::from(&mut origin), 1, cx) };
+        })
+        .expect("a bitmap context");
+        pixels
+    }
+
+    /// Asserts that the first glyph of `text` is in the atlas exactly as CoreText draws it at `scale`.
+    fn assert_drawn_as_coretext_draws_it(text: &str, scale: f32) {
+        let renderer = Renderer::new().unwrap();
+        let mut t = CoreText::new(&renderer);
+        let key = keys(&mut t, text, SIZE, scale)[0].0;
+        let at = t.glyph(key).expect("the glyph has pixels");
+        let (atlas, bytes_per_pixel) = if at.colored { (&renderer.colour, 4) } else { (&renderer.atlas, 1) };
+        let texture = atlas.borrow().texture().cloned().expect("the atlas texture");
+        let in_atlas = read(&texture, at.atlas.map(usize::from), bytes_per_pixel);
+        assert!(in_atlas.iter().any(|&b| b != 0), "{text:?} has ink");
+        assert!(in_atlas == drawn(&mut t, key, at, scale), "{text:?} at scale {scale} differs from CoreText's drawing");
+    }
+
+    #[test]
+    fn letters_at_scale_two_are_drawn_from_the_logical_size_font() {
+        assert_drawn_as_coretext_draws_it("a", 2.);
+        assert_drawn_as_coretext_draws_it("m", 2.);
+    }
+
+    #[test]
+    fn an_emoji_at_scale_two_is_drawn_from_the_logical_size_font() {
+        assert_drawn_as_coretext_draws_it("\u{1F600}", 2.);
+    }
+
+    #[test]
+    fn at_scale_one_a_letter_is_the_direct_draw_of_its_font() {
+        assert_drawn_as_coretext_draws_it("m", 1.);
+    }
+
+    #[test]
+    fn an_emoji_is_drawn_in_its_own_colours() {
+        let renderer = Renderer::new().unwrap();
+        let mut t = CoreText::new(&renderer);
+        let emoji = first_key(&mut t, "\u{1F600}");
+        let glyph = t.glyph(emoji).expect("an emoji has pixels");
+        assert!(glyph.colored);
+        let texture = renderer.colour.borrow().texture().cloned().expect("the colour atlas exists");
+        let pixels = read(&texture, glyph.atlas.map(usize::from), 4);
+        // A pixel is coloured when its opaque channels differ by more than a grey would.
+        let coloured = pixels
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|&&[r, g, b, a]| a >= 200 && r.max(g).max(b) - r.min(g).min(b) > 60)
+            .count();
+        assert!(coloured > 50, "only {coloured} coloured pixels");
+    }
+
+    #[test]
+    fn plain_text_is_mask_only_and_makes_no_colour_atlas() {
+        let renderer = Renderer::new().unwrap();
+        let mut t = CoreText::new(&renderer);
+        let letter = first_key(&mut t, "a");
+        let glyph = t.glyph(letter).expect("a letter has pixels");
+        assert!(!glyph.colored);
+        assert!(renderer.colour.borrow().texture().is_none());
+    }
+
+    #[test]
+    fn an_emoji_is_one_raster_for_every_sub_pixel_phase() {
+        let renderer = Renderer::new().unwrap();
+        let mut t = CoreText::new(&renderer);
+        let base = first_key(&mut t, "\u{1F600}");
+        let glyphs: Vec<Option<AtlasGlyph>> =
+            (0..SUBPIXEL_VARIANTS as u8).map(|subpixel| t.glyph(GlyphKey { subpixel, ..base })).collect();
+        assert!(glyphs[0].is_some());
+        assert!(glyphs.iter().all(|g| *g == glyphs[0]));
+        assert_eq!(t.rasterized, 1);
+    }
+
+    #[test]
+    fn an_emoji_too_big_for_the_atlas_draws_nothing() {
+        let renderer = Renderer::new().unwrap();
+        let mut t = CoreText::new(&renderer);
+        let huge = keys(&mut t, "\u{1F600}", 3000., 1.)[0].0;
+        assert_eq!(t.glyph(huge), None);
+    }
+
+    #[test]
+    fn the_colour_atlas_is_made_with_the_first_emoji() {
+        let renderer = Renderer::new().unwrap();
+        let mut t = CoreText::new(&renderer);
+        let letter = first_key(&mut t, "a");
+        t.glyph(letter);
+        assert!(renderer.colour.borrow().texture().is_none());
+        let emoji = first_key(&mut t, "\u{1F600}");
+        t.glyph(emoji);
+        assert!(renderer.colour.borrow().texture().is_some());
+    }
+
+    #[test]
+    fn a_family_a_flag_a_skin_tone_and_a_keycap_are_one_glyph_on_one_cluster() {
+        let renderer = Renderer::new().unwrap();
+        let mut t = CoreText::new(&renderer);
+        for text in [
+            "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}",
+            "\u{1F1EB}\u{1F1F7}",
+            "\u{1F44D}\u{1F3FD}",
+            "1\u{FE0F}\u{20E3}",
+        ] {
+            let glyphs = keys(&mut t, text, SIZE, 1.);
+            assert_eq!(glyphs.len(), 1, "{text:?} is {} glyphs", glyphs.len());
+            assert_eq!(glyphs[0].1, 0, "{text:?} starts at its first byte");
+        }
+    }
+
+    /// A focused input on the real text system, with `text` in it and the caret at its end.
+    fn focused_input(renderer: &Renderer, text: &str) -> (organza::Ui, organza::NodeId) {
+        use organza::{Size, Slot, div, text_input};
+        let slot = Slot::default();
+        let root = div().size_full().child(text_input(text).slot(&slot));
+        let mut ui = organza::Ui::new(Box::new(CoreText::new(renderer)), Size { w: 300., h: 100. }, 1., root);
+        ui.prepare();
+        let id = slot.get().expect("mounted");
+        ui.focus(id);
+        (ui, id)
+    }
+
+    #[test]
+    fn the_caret_steps_over_a_family_and_backspace_deletes_it_whole() {
+        use organza::{EditCommand, Motion};
+        let family = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}";
+        let renderer = Renderer::new().unwrap();
+        let (mut ui, id) = focused_input(&renderer, &format!("a{family}"));
+        ui.edit(EditCommand::Move(Motion::Left, false));
+        ui.edit(EditCommand::Insert("X".into()));
+        assert_eq!(ui.input_text(id), Some(format!("aX{family}").as_str()), "one left step is over the whole family");
+        let (mut ui, id) = focused_input(&renderer, &format!("a{family}"));
+        ui.edit(EditCommand::Delete(Motion::Left));
+        assert_eq!(ui.input_text(id), Some("a"));
+    }
+
+    #[test]
+    fn a_kiss_with_two_skin_tones_is_one_character_to_the_caret_and_to_backspace() {
+        use organza::{EditCommand, Motion};
+        let renderer = Renderer::new().unwrap();
+        let mut t = CoreText::new(&renderer);
+        let clusters: Vec<u32> = keys(&mut t, KISS, SIZE, 1.).iter().map(|k| k.1).collect();
+        assert!(clusters.len() > 1, "CoreText draws the kiss as {} glyphs", clusters.len());
+        assert!(clusters.iter().all(|&c| c == 0), "the glyphs share one cluster: {clusters:?}");
+        let (mut ui, id) = focused_input(&renderer, &format!("a{KISS}"));
+        ui.edit(EditCommand::Move(Motion::Left, false));
+        ui.edit(EditCommand::Insert("X".into()));
+        assert_eq!(ui.input_text(id), Some(format!("aX{KISS}").as_str()));
+        let (mut ui, id) = focused_input(&renderer, &format!("a{KISS}"));
+        ui.edit(EditCommand::Delete(Motion::Left));
+        assert_eq!(ui.input_text(id), Some("a"));
+    }
+
+    #[test]
+    fn a_line_never_breaks_inside_a_kiss() {
+        let renderer = Renderer::new().unwrap();
+        let mut t = CoreText::new(&renderer);
+        let text = format!("a{KISS}b");
+        let face = t.font(&FontSpec::default());
+        let run = t.shape(face, SIZE, &text);
+        let mut lines = Vec::new();
+        wrap_lines(&run, &text, 0.5, &mut lines);
+        // a, the kiss and b are three characters: at the narrowest width, three lines.
+        assert_eq!(lines.len(), 3);
+    }
+
+    #[test]
+    fn e_with_a_combining_accent_is_one_character() {
+        use organza::{EditCommand, Motion};
+        let renderer = Renderer::new().unwrap();
+        let mut t = CoreText::new(&renderer);
+        let clusters: Vec<u32> = keys(&mut t, "e\u{301}", SIZE, 1.).iter().map(|k| k.1).collect();
+        assert!(clusters.iter().all(|&c| c == 0), "the accent starts no cluster: {clusters:?}");
+        let (mut ui, id) = focused_input(&renderer, "ae\u{301}");
+        ui.edit(EditCommand::Delete(Motion::Left));
+        assert_eq!(ui.input_text(id), Some("a"));
+    }
+
+    /// Fills the mask atlas at its largest size, so the next mask finds no room.
+    fn fill_mask_atlas(renderer: &Renderer) {
+        let mut atlas = renderer.atlas.borrow_mut();
+        assert!(matches!(atlas.allocate(4095, 4095), Room::At(..)));
+        assert_eq!(atlas.allocate(4095, 4095), Room::Full);
+    }
+
+    #[test]
+    fn a_mask_that_finds_no_room_is_reported_once() {
+        let renderer = Renderer::new().unwrap();
+        let mut t = CoreText::new(&renderer);
+        assert!(!t.out_of_room());
+        fill_mask_atlas(&renderer);
+        assert_eq!(t.mask(10, 10, &[0; 100]), None);
+        assert!(t.out_of_room(), "the refusal is reported");
+        assert!(!t.out_of_room(), "and reported once");
+    }
+
+    #[test]
+    fn a_mask_larger_than_the_largest_atlas_is_not_out_of_room() {
+        let renderer = Renderer::new().unwrap();
+        let mut t = CoreText::new(&renderer);
+        assert_eq!(t.mask(5000, 1, &[0; 5000]), None);
+        assert!(!t.out_of_room());
+    }
+
+    #[test]
+    fn a_full_colour_atlas_starts_over_and_the_letters_stay() {
+        let renderer = Renderer::new().unwrap();
+        let mut t = CoreText::new(&renderer);
+        let face = t.font(&FontSpec::default());
+        let run = t.shape(face, SIZE, "A");
+        let glyph = &run.glyphs[0];
+        let key = GlyphKey {
+            font: glyph.font,
+            glyph: glyph.id,
+            size_bits: SIZE.to_bits(),
+            scale_bits: 1f32.to_bits(),
+            subpixel: 0,
+        };
+        let letter = t.glyph(key).expect("a letter");
+        {
+            let mut colour = renderer.colour.borrow_mut();
+            assert!(matches!(colour.allocate(2047, 2047), Room::At(..)));
+            assert_eq!(colour.allocate(2047, 2047), Room::Full);
+        }
+        t.start_over();
+        assert_eq!(t.glyph(key), Some(letter), "the mask atlas did not start over, so the letter keeps its place");
+        assert!(!renderer.colour.borrow_mut().start_over_if_full(), "the colour atlas started over");
+    }
+
+    fn postscript(t: &mut CoreText, spec: FontSpec) -> String {
+        let id = t.font(&spec);
+        unsafe { t.ctfont(id, SIZE).post_script_name() }.to_string()
+    }
+
+    fn named(family: &str, weight: u16, italic: bool) -> FontSpec {
+        FontSpec { family: Some(family.into()), weight, italic, ..FontSpec::default() }
+    }
+
+    #[test]
+    fn italic_is_the_italic_face_of_the_system_font_at_every_weight() {
+        let renderer = Renderer::new().unwrap();
+        let mut t = CoreText::new(&renderer);
+        for weight in [400, 700] {
+            let upright = postscript(&mut t, FontSpec { weight, ..FontSpec::default() });
+            let italic = postscript(&mut t, FontSpec { weight, italic: true, ..FontSpec::default() });
+            assert!(italic.contains("Italic"), "weight {weight}: {italic}");
+            assert_ne!(upright, italic);
+        }
+    }
+
+    #[test]
+    fn italic_figures_of_the_system_font_keep_their_tabular_width() {
+        let renderer = Renderer::new().unwrap();
+        let mut t = CoreText::new(&renderer);
+        let spec = FontSpec { italic: true, tabular: true, ..FontSpec::default() };
+        assert!(postscript(&mut t, spec.clone()).contains("Italic"));
+        let face = t.font(&spec);
+        assert_eq!(t.shape(face, SIZE, "111").width, t.shape(face, SIZE, "888").width);
+    }
+
+    #[test]
+    fn a_named_family_without_an_italic_face_is_drawn_upright() {
+        let renderer = Renderer::new().unwrap();
+        let mut t = CoreText::new(&renderer);
+        let upright = postscript(&mut t, named("Zapfino", 400, false));
+        assert_eq!(postscript(&mut t, named("Zapfino", 400, true)), upright);
+    }
+
+    #[test]
+    fn a_named_family_uses_its_italic_face() {
+        let renderer = Renderer::new().unwrap();
+        let mut t = CoreText::new(&renderer);
+        assert_eq!(postscript(&mut t, named("Menlo", 400, true)), "Menlo-Italic");
+        assert_eq!(postscript(&mut t, named("Menlo", 700, true)), "Menlo-BoldItalic");
+    }
+
+    #[test]
+    fn a_named_family_uses_the_face_nearest_to_its_weight() {
+        let renderer = Renderer::new().unwrap();
+        let mut t = CoreText::new(&renderer);
+        assert_eq!(postscript(&mut t, named("Menlo", 400, false)), "Menlo-Regular");
+        assert_eq!(postscript(&mut t, named("Menlo", 700, false)), "Menlo-Bold");
+        assert_eq!(postscript(&mut t, named("Menlo", 650, false)), "Menlo-Bold");
+        assert_eq!(postscript(&mut t, named("Menlo", 300, false)), "Menlo-Regular");
+    }
+
+    #[test]
+    fn a_face_name_is_that_face_at_regular_weight() {
+        let renderer = Renderer::new().unwrap();
+        let mut t = CoreText::new(&renderer);
+        assert_eq!(postscript(&mut t, named("Menlo-Bold", 400, false)), "Menlo-Bold");
+        assert_eq!(postscript(&mut t, named("Menlo-Bold", 700, false)), "Menlo-Bold");
+    }
+
+    #[test]
+    fn a_weight_between_two_faces_takes_the_one_on_the_css_scale_that_is_nearer() {
+        let renderer = Renderer::new().unwrap();
+        let mut t = CoreText::new(&renderer);
+        assert_eq!(postscript(&mut t, named("Menlo", 500, false)), "Menlo-Regular");
+        assert_eq!(postscript(&mut t, named("Menlo", 600, false)), "Menlo-Bold");
+    }
+
+    #[test]
+    fn a_weight_halfway_between_two_faces_takes_the_lighter_up_to_500_and_the_bolder_above() {
+        let renderer = Renderer::new().unwrap();
+        let mut t = CoreText::new(&renderer);
+        assert_eq!(postscript(&mut t, named("Helvetica Neue", 450, false)), "HelveticaNeue");
+        assert_eq!(postscript(&mut t, named("Menlo", 550, false)), "Menlo-Bold");
+    }
+
+    #[test]
+    fn a_family_with_a_medium_face_gives_it_at_500() {
+        let renderer = Renderer::new().unwrap();
+        let mut t = CoreText::new(&renderer);
+        assert_eq!(postscript(&mut t, named("Helvetica Neue", 300, false)), "HelveticaNeue-Light");
+        assert_eq!(postscript(&mut t, named("Helvetica Neue", 500, false)), "HelveticaNeue-Medium");
+        assert_eq!(postscript(&mut t, named("Helvetica Neue", 700, false)), "HelveticaNeue-Bold");
+    }
+
+    #[test]
+    fn a_family_with_one_weight_keeps_it_at_any_weight() {
+        let renderer = Renderer::new().unwrap();
+        let mut t = CoreText::new(&renderer);
+        assert_eq!(postscript(&mut t, named("Zapfino", 700, false)), postscript(&mut t, named("Zapfino", 400, false)));
+    }
+}
+
+#[cfg(test)]
+mod props {
+    use super::*;
+
+    // f17d782: a glyph box that was not finite or was huge overflowed the integer edges of the frame.
+    #[test]
+    fn a_glyph_frame_has_edges_inside_the_atlas_range_or_no_glyph() {
+        let mut x = 0x9E37_79B9_7F4A_7C15u64;
+        let mut next = move |n: u64| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            x % n
+        };
+        let numbers = [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 0., -3., 1e30, 3e9, 32766., 40000.];
+        for round in 0..1000 {
+            let mut pick = || {
+                if next(2) == 0 { numbers[next(9) as usize] } else { next(200) as f64 - 60. + next(10) as f64 / 10. }
+            };
+            let bounds =
+                CGRect { origin: CGPoint { x: pick(), y: pick() }, size: CGSize { width: pick(), height: pick() } };
+            if let Some(f) = Frame::new(bounds, next(SUBPIXEL_VARIANTS as u64) as u8) {
+                let (right, top) = (f.left + f.width as i32, f.bottom + f.height as i32);
+                assert!(
+                    [f.left, right, f.bottom, top].iter().all(|e| e.abs() <= i16::MAX as i32)
+                        && f.width > 0
+                        && f.height > 0
+                        && top == f.top,
+                    "round {round}: {bounds:?}"
+                );
+            }
+        }
+    }
+}

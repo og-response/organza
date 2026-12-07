@@ -5,7 +5,7 @@ import re
 import statistics
 import sys
 
-FRAMEWORKS = ["weft", "gpui-fast", "gpui"]
+FRAMEWORKS = ["organza", "gpui-fast", "gpui"]
 METRICS = [("fps", "frames drawn a second"), ("cpu p50", "ms"), ("cpu p95", "ms"), ("instr p50", "M"), ("proc", "%"), ("memory", "MB")]
 
 
@@ -47,7 +47,7 @@ def main(folder):
     print((folder / "machine.txt").read_text())
     for name, unit in METRICS:
         print(f"\n## {name} ({unit}), median of {max(len(r) for r in runs.values())} rounds\n")
-        print("| scenario | " + " | ".join(runs) + " | gpui-fast / weft | gpui / weft |")
+        print("| scenario | " + " | ".join(runs) + " | gpui-fast / organza | gpui / organza |")
         print("|---" * (len(runs) + 3) + "|")
         for s in scenarios:
             med = {}
@@ -57,7 +57,7 @@ def main(folder):
             cells = [f"{med[f]:.2f}" if med[f] is not None else "-" for f in runs]
 
             def ratio(other):
-                a, b = med.get("weft"), med.get(other)
+                a, b = med.get("organza"), med.get(other)
                 return f"{b / a:.1f}x" if a and b else "-"
 
             # fps is not a cost: more is not worse, so it gets no ratio.

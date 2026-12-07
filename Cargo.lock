@@ -1355,6 +1355,67 @@ dependencies = [
 ]
 
 [[package]]
+name = "organza"
+version = "0.1.0"
+dependencies = [
+ "rustc-hash 2.1.3",
+ "taffy",
+]
+
+[[package]]
+name = "organza-desktop"
+version = "0.1.0"
+dependencies = [
+ "arboard",
+ "cosmic-text",
+ "harfrust",
+ "organza",
+ "organza-macos",
+ "organza-widgets",
+ "pollster",
+ "rustc-hash 2.1.3",
+ "unicode-script",
+ "wgpu",
+ "winit",
+]
+
+[[package]]
+name = "organza-macos"
+version = "0.1.0"
+dependencies = [
+ "block2 0.6.2",
+ "dispatch2",
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "objc2-core-foundation",
+ "objc2-core-graphics",
+ "objc2-core-text",
+ "objc2-foundation 0.3.2",
+ "objc2-metal 0.3.2",
+ "objc2-quartz-core 0.3.2",
+ "organza",
+ "organza-widgets",
+ "rustc-hash 2.1.3",
+]
+
+[[package]]
+name = "organza-perf"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "organza",
+ "organza-desktop",
+ "organza-macos",
+]
+
+[[package]]
+name = "organza-widgets"
+version = "0.1.0"
+dependencies = [
+ "organza",
+]
+
+[[package]]
 name = "os_pipe"
 version = "1.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2316,67 +2377,6 @@ checksum = "5a6580f308b1fad9207618087a65c04e7a10bc77e02c8e84e9b00dd4b12fa0bb"
 dependencies = [
  "js-sys",
  "wasm-bindgen",
-]
-
-[[package]]
-name = "weft"
-version = "0.1.0"
-dependencies = [
- "rustc-hash 2.1.3",
- "taffy",
-]
-
-[[package]]
-name = "weft-desktop"
-version = "0.1.0"
-dependencies = [
- "arboard",
- "cosmic-text",
- "harfrust",
- "pollster",
- "rustc-hash 2.1.3",
- "unicode-script",
- "weft",
- "weft-macos",
- "weft-widgets",
- "wgpu",
- "winit",
-]
-
-[[package]]
-name = "weft-macos"
-version = "0.1.0"
-dependencies = [
- "block2 0.6.2",
- "dispatch2",
- "objc2 0.6.5",
- "objc2-app-kit 0.3.2",
- "objc2-core-foundation",
- "objc2-core-graphics",
- "objc2-core-text",
- "objc2-foundation 0.3.2",
- "objc2-metal 0.3.2",
- "objc2-quartz-core 0.3.2",
- "rustc-hash 2.1.3",
- "weft",
- "weft-widgets",
-]
-
-[[package]]
-name = "weft-perf"
-version = "0.1.0"
-dependencies = [
- "libc",
- "weft",
- "weft-desktop",
- "weft-macos",
-]
-
-[[package]]
-name = "weft-widgets"
-version = "0.1.0"
-dependencies = [
- "weft",
 ]
 
 [[package]]

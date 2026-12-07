@@ -2,7 +2,7 @@
 #
 # Linux draws with Mesa's software Vulkan (lavapipe), Windows with Microsoft's
 # WARP adapter, macOS with the runner's Metal device. macOS 26 because
-# weft-macos needs its SDK (NSAccessibilityHeadingRole).
+# organza-macos needs its SDK (NSAccessibilityHeadingRole).
 name: ci
 
 on:

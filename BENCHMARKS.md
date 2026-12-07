@@ -1,8 +1,8 @@
 # Benchmarks
 
-Weft is measured against GPUI Fast (longbridge/gpui-fast, retained views on)
+Organza is measured against GPUI Fast (longbridge/gpui-fast, retained views on)
 and upstream GPUI (Zed's) with the showcase benchmark of GPUI Fast,
-`gpui_perf --auto`. `weft-perf --auto` rebuilds that showcase in Weft and
+`gpui_perf --auto`. `organza-perf --auto` rebuilds that showcase in Organza and
 runs the same scenarios the same way. The numbers below come from
 `bench/compare.sh`, which runs the three in turn, several rounds, on one
 machine, and keeps every report in `bench/results/`.
@@ -10,7 +10,7 @@ machine, and keeps every report in `bench/results/`.
 ## Results
 
 Measured on 2 December 2026 on the owner's Mac (Apple silicon),
-one display at 60 Hz. Weft is tag v0.10.0 (ffbb968). Five rounds; each round runs the three
+one display at 60 Hz. Organza is tag v0.10.0 (ffbb968). Five rounds; each round runs the three
 frameworks in a different order, with a 5 s pause between runs. Other programs
 ran on the machine at the same time (load 15 at the start, 7 at the end); the
 rotation spreads them over all three. Each cell is the median of the five.
@@ -18,7 +18,7 @@ Raw reports: [`bench/results/2026-12-02-2244/`](bench/results/2026-12-02-2244/).
 
 ### Main-thread CPU per frame, median (p50) and p95, in ms
 
-| Scenario | Weft | GPUI Fast | GPUI | GPUI Fast ÷ Weft | GPUI ÷ Weft |
+| Scenario | Organza | GPUI Fast | GPUI | GPUI Fast ÷ Organza | GPUI ÷ Organza |
 | --- | --- | --- | --- | --- | --- |
 | Spinner | 0.09 / 0.16 | 0.64 / 0.87 | 3.57 / 3.94 | 7.1× / 5.4× | 40× / 25× |
 | ScrollSidebar | 0.07 / 0.15 | 0.86 / 0.98 | 3.75 / 4.09 | 12× / 6.5× | 54× / 27× |
@@ -32,7 +32,7 @@ Raw reports: [`bench/results/2026-12-02-2244/`](bench/results/2026-12-02-2244/).
 
 ### Main-thread instructions per frame (p50, millions) and whole-process CPU
 
-| Scenario | Weft | GPUI Fast | GPUI | Process CPU: Weft / GPUI Fast / GPUI |
+| Scenario | Organza | GPUI Fast | GPUI | Process CPU: Organza / GPUI Fast / GPUI |
 | --- | --- | --- | --- | --- |
 | Spinner | 0.3M | 8.0M | 77.9M | 2% / 5% / 23% |
 | ScrollSidebar | 0.5M | 9.2M | 78.4M | 1% / 7% / 24% |
@@ -46,7 +46,7 @@ Raw reports: [`bench/results/2026-12-02-2244/`](bench/results/2026-12-02-2244/).
 
 ### Frames drawn a second and memory footprint
 
-| Scenario | fps: Weft / GPUI Fast / GPUI | Memory: Weft / GPUI Fast / GPUI |
+| Scenario | fps: Organza / GPUI Fast / GPUI | Memory: Organza / GPUI Fast / GPUI |
 | --- | --- | --- |
 | Spinner | 60 / 60 / 60 | 193 / 197 / 199 MB |
 | ScrollSidebar | 60 / 60 / 60 | 194 / 210 / 199 MB |
@@ -60,13 +60,13 @@ Raw reports: [`bench/results/2026-12-02-2244/`](bench/results/2026-12-02-2244/).
 
 ### What the numbers say
 
-- **Better: main-thread CPU**, in all nine scenarios. At the median Weft takes
+- **Better: main-thread CPU**, in all nine scenarios. At the median Organza takes
   1.8–12× less than GPUI Fast and 8–54× less than GPUI. At p95 it takes
   1.4–6.5× and 3.6–27× less. Instructions, which do not depend on the clock or
   the core, show the same order: 3.4–31× fewer than GPUI Fast and 23–260×
   fewer than GPUI.
 - **Better: process CPU**, 1.5–7× less than GPUI Fast and 5–24× less than GPUI.
-  Weft has no render thread: it encodes on the main thread and the GPU does
+  Organza has no render thread: it encodes on the main thread and the GPU does
   the rest.
 - **Equal: frames a second** in seven of the nine scenarios (within one frame).
 - **Worse: frames a second in WorkspaceQuotes** (52 against 59–60) and
@@ -78,17 +78,17 @@ Raw reports: [`bench/results/2026-12-02-2244/`](bench/results/2026-12-02-2244/).
   again. The cause in WorkspaceHover was not looked into.
 - **Single rounds were lower still**: WorkspaceQuotes drew 33 fps in round 1
   and WorkspaceScroll 34 in round 3. GPUI and GPUI Fast had no such round.
-- **The workspace ran on slow cores.** macOS kept Weft's main thread mostly on
+- **The workspace ran on slow cores.** macOS kept Organza's main thread mostly on
   efficiency cores there (P-core share 47–61 % in WorkspaceQuotes, 0–7 % in the
   other two) and GPUI's and GPUI Fast's on performance cores (83–100 %). That
-  raises Weft's CPU times in those three scenes; by how much is not known. The
+  raises Organza's CPU times in those three scenes; by how much is not known. The
   instructions are not affected.
-- **Memory** is the window's floor in all three; see below. Weft takes 2–32 %
+- **Memory** is the window's floor in all three; see below. Organza takes 2–32 %
   less than GPUI Fast, and 3–11 % less than GPUI.
 
 ### Frame-time tail
 
-Weft also prints the 99th percentile and the worst frame of each run. Over
+Organza also prints the 99th percentile and the worst frame of each run. Over
 all five rounds, the worst p99 is 0.30–0.44 ms in the six showcase scenarios
 and 2.4–2.8 ms in the three workspace ones. The worst frame in 10,800 is
 3.74 ms, under a quarter of a 60 Hz frame. `gpui_perf` does not print p99 or
@@ -96,7 +96,7 @@ the worst frame.
 
 ## Without a window
 
-Measured on 3 December 2026 on the same machine with Weft 23b8c8f, GPUI Fast and
+Measured on 3 December 2026 on the same machine with Organza 23b8c8f, GPUI Fast and
 upstream GPUI (gpui-pre 0.3.7), each in a patched copy that runs the showcase
 with no window, with CoreText, at scale 2. Instructions of one frame's CPU work
 (timers, the scenario's event, layout, text, and the scene or instance buffers).
@@ -104,7 +104,7 @@ with no window, with CoreText, at scale 2. Instructions of one frame's CPU work
 differ by under 1 %. **Left out on all sides: GPU commands, atlas upload and
 present.** The workspace frames come in two sizes, so the mean is given too:
 
-| Scenario | Weft | GPUI Fast | GPUI | GPUI Fast ÷ Weft, median / mean | GPUI ÷ Weft, median / mean |
+| Scenario | Organza | GPUI Fast | GPUI | GPUI Fast ÷ Organza, median / mean | GPUI ÷ Organza, median / mean |
 | --- | --- | --- | --- | --- | --- |
 | ScrollTable | 0.82M | 5.17M | 44.17M | 6.3× / 6.6× | 54× / 53× |
 | RefreshTable | 0.94M | 5.45M | 45.55M | 5.8× / 6.0× | 48× / 46× |
@@ -113,24 +113,24 @@ present.** The workspace frames come in two sizes, so the mean is given too:
 | WorkspaceScroll | 6.13M | 31.04M | 149.23M | 5.1× / 5.5× | 24× / 24× |
 | WorkspaceHover | 5.70M | 29.71M | 146.01M | 5.2× / 6.1× | 26× / 28× |
 
-Spinner, ScrollSidebar and ScrollPage are left out of the table: Weft's share is
+Spinner, ScrollSidebar and ScrollPage are left out of the table: Organza's share is
 8 to 21 thousand instructions there, so the ratio says little. What a user pays in
 those scenes is mostly the part that is left out; use the table with windows.
 
 - The GPUI Fast and GPUI numbers agree with the windowed ones within 6 %, where the
   workspace is busy. GPUI Fast's RefreshTable is 33 % higher than with a window.
-- Weft's WorkspaceScroll and WorkspaceHover are higher than with a window (6.1M and
+- Organza's WorkspaceScroll and WorkspaceHover are higher than with a window (6.1M and
   5.7M against 2.6M and 0.9M). The reason was not found. The likely one is the old
   quote timer, which skipped frames there.
 - Node counts were not compared between the frameworks.
-- Memory without a window is not comparable with the table above: Weft's number
+- Memory without a window is not comparable with the table above: Organza's number
   includes a Metal device and the atlases, GPUI's includes neither.
 - The patches to the other two frameworks are not in this repository.
 
 ## With the GPU, without a window
 
 Measured on 3 December 2026 on the same machine (nobody logged in, load average about
-1 at the start), Weft fae5efe and the same two others, each in a patched copy that draws
+1 at the start), Organza fae5efe and the same two others, each in a patched copy that draws
 every frame with its real Metal renderer into one kept 2560 × 1640 texture. One frame in
 flight; the wait for the GPU is left out of the CPU numbers. 30 warm-up frames, 240
 measured, median of seven processes, the programs in rotating order. **Left out on all
@@ -138,7 +138,7 @@ sides: the window, the drawable and the compositor.**
 
 Instructions per frame, whole process (they differ by at most 1 % between processes):
 
-| Scenario | Weft | GPUI Fast | GPUI | GPUI Fast ÷ Weft | GPUI ÷ Weft |
+| Scenario | Organza | GPUI Fast | GPUI | GPUI Fast ÷ Organza | GPUI ÷ Organza |
 | --- | --- | --- | --- | --- | --- |
 | Spinner | 0.09M | 7.81M | 78.0M | 83.0× | 829× |
 | ScrollSidebar | 0.11M | 8.96M | 78.5M | 82.4× | 721× |
@@ -153,7 +153,7 @@ Instructions per frame, whole process (they differ by at most 1 % between proces
 GPU time per drawn frame in µs, median of the per-process medians, with the lowest and
 the highest process in brackets:
 
-| Scenario | Weft | GPUI Fast | GPUI |
+| Scenario | Organza | GPUI Fast | GPUI |
 | --- | --- | --- | --- |
 | Spinner | 184 (183–184) | 46 (46–67) | 158 (157–175) |
 | ScrollSidebar | 187 (186–187) | 47 (46–194) | 157 (156–401) |
@@ -166,20 +166,20 @@ the highest process in brackets:
 | WorkspaceHover | 249 (248–809) | 61 (61–260) | 1150 (1117–1615) |
 
 - **Worse: GPU time against GPUI Fast in all nine scenarios**, 2.6–4.2 times on these
-  medians, and against GPUI in six of nine; in the workspace Weft takes 4.5–5.4 times less
+  medians, and against GPUI in six of nine; in the workspace Organza takes 4.5–5.4 times less
   than GPUI. The GPU changes its clock on its own: the same program's median jumps by up
   to 4 times between processes, so no GPU ratio here is exact. In an earlier run of the
-  same binaries on a busier machine GPUI Fast read 185–326 µs and Weft 177–560 µs. The
+  same binaries on a busier machine GPUI Fast read 185–326 µs and Organza 177–560 µs. The
   cause of the gap is not known yet.
-- Weft writes 2–169 KiB a frame to instance buffers, GPUI Fast 76–543 and GPUI 116–651.
-- Process memory at the end is 194–204 MiB for Weft, 194–276 for GPUI Fast and 195–239
-  for GPUI. In Spinner GPUI Fast is 0.5 MiB lower; in the eight others Weft is lowest.
-- GPUI Fast ran with retained views on. RefreshTable drew 124 frames of 240 in Weft and
+- Organza writes 2–169 KiB a frame to instance buffers, GPUI Fast 76–543 and GPUI 116–651.
+- Process memory at the end is 194–204 MiB for Organza, 194–276 for GPUI Fast and 195–239
+  for GPUI. In Spinner GPUI Fast is 0.5 MiB lower; in the eight others Organza is lowest.
+- GPUI Fast ran with retained views on. RefreshTable drew 124 frames of 240 in Organza and
   126 in the other two; every other scene drew 240 in all three.
 
 ## Memory while a tree is built
 
-Measured on 3 December 2026 with Weft 4cb2742 (main) and this change, in a copy
+Measured on 3 December 2026 with Organza 4cb2742 (main) and this change, in a copy
 that runs the page with no window, with CoreText, at scale 2, 1280 × 820.
 30 warm-up frames, 240 measured. The plain page is 8000 rows of 5 nodes (a row
 and four cells with text) in a scroll box: 40 001 nodes.
@@ -241,7 +241,7 @@ the mount and then reuses it, because the freed `El` tree leaves it resident; no
 the memory is first touched by the update. The whole run takes fewer faults (2208
 page reclaims against 2536 for the same run).
 
-**What a whole app sees.** The real weft-perf pages, drawn with `--shoot` (525 pictures,
+**What a whole app sees.** The real organza-perf pages, drawn with `--shoot` (525 pictures,
 all identical to main's, byte for byte): the process peaks at about 239 MB on main and is 0.4 to
 0.8 MB lower now (0.3 %), less than some runs differ. Graphics memory of the system hides the rest.
 So the saving shows on a page of tens of thousands of nodes, and not on an ordinary one.
@@ -257,7 +257,7 @@ above). To compare what each one holds itself, this counts the bytes that Rust
 code allocates, with a counting global allocator in each framework's headless
 copy, and takes the peak over the run. Peak heap, MiB:
 
-| Scenario | Weft before | Weft now | GPUI Fast | GPUI |
+| Scenario | Organza before | Organza now | GPUI Fast | GPUI |
 | --- | --- | --- | --- | --- |
 | Spinner | 5.3 | 4.9 | 11.5 | 14.3 |
 | ScrollSidebar | 5.3 | 4.7 | 12.9 | 14.0 |
@@ -285,14 +285,14 @@ frames, 240 measured, one process per cell.
 
 Unit: CPU cycles of the main thread per frame (`QueryThreadCycleTime`, steps of
 about 310 cycles, the cost of the counter removed), median over the 240 frames.
-Each cell is the median of eight rounds (Weft) or six rounds (GPUI). The
-spread is (highest − lowest) ÷ median over the rounds. Weft main is 4cb2742;
-Weft branch has the changes of this section: memory hints, the fast hasher
+Each cell is the median of eight rounds (Organza) or six rounds (GPUI). The
+spread is (highest − lowest) ÷ median over the rounds. Organza main is 4cb2742;
+Organza branch has the changes of this section: memory hints, the fast hasher
 and kept shaping buffers. In each round the builds ran in a rotating order with
 the CPU under 15 % and no `cargo` or `rustc` running. The column "branch ÷ main"
 is the median of the eight in-round ratios.
 
-| Scenario | Weft main | Weft branch | spread % (main / branch) | branch ÷ main | GPUI | GPUI ÷ Weft branch |
+| Scenario | Organza main | Organza branch | spread % (main / branch) | branch ÷ main | GPUI | GPUI ÷ Organza branch |
 | --- | --- | --- | --- | --- | --- | --- |
 | ScrollTable | 306K | 277K | 9.0 / 9.8 | 0.90 | 15.74M | 57× |
 | RefreshTable | 263K | 220K | 8.1 / 7.3 | 0.83 | 14.79M | 67× |
@@ -304,13 +304,13 @@ is the median of the eight in-round ratios.
 - GPUI Fast was not part of this run; it is in the next section. The GPUI column is upstream GPUI (gpui-pre
   0.3.7) in a patched copy that runs the showcase with no window and no GPU
   commands. Its spread over six rounds was 12–34 %. It was run in an earlier
-  session than the Weft rounds, so the last column compares two runs, not one round.
-- Spinner, ScrollSidebar and ScrollPage are left out, as above: Weft's share is
+  session than the Organza rounds, so the last column compares two runs, not one round.
+- Spinner, ScrollSidebar and ScrollPage are left out, as above: Organza's share is
   1.2K to 6.3K cycles, a few steps of the counter, so the ratio says little.
-- The text engines differ. Weft shapes with cosmic-text (harfrust) and draws
-  with swash; GPUI uses DirectWrite. Shaping was about a quarter of Weft's
+- The text engines differ. Organza shapes with cosmic-text (harfrust) and draws
+  with swash; GPUI uses DirectWrite. Shaping was about a quarter of Organza's
   WorkspaceQuotes cycles in an earlier profile, so the engine moves that row most.
-- Allocation count per frame, Weft main → branch (a counting build): WorkspaceQuotes
+- Allocation count per frame, Organza main → branch (a counting build): WorkspaceQuotes
   2658 → 2143, WorkspaceScroll 2873 → 2353, WorkspaceHover 2455 → 1989,
   ScrollTable 496 → 383, RefreshTable 360 → 262.
 - Rounds 1 to 3 of the earlier GPUI run were 10–25 % slower than rounds 4 to 6
@@ -319,12 +319,12 @@ is the median of the eight in-round ratios.
 ### Against GPUI Fast on Windows
 
 Measured on 3 December 2026 on the same PC with the same harness, all programs in the
-same rotating rounds: six rounds, one process per cell. Weft is fae5efe and GPUI
-Fast f0a91cf with retained views on; both run with a harness patch. Weft and GPUI are
+same rotating rounds: six rounds, one process per cell. Organza is fae5efe and GPUI
+Fast f0a91cf with retained views on; both run with a harness patch. Organza and GPUI are
 built with Rust 1.99.1, GPUI Fast with 1.100, which it needs. Cells are the median of
 six processes; the spread is (highest − lowest) ÷ median.
 
-| Scenario | Weft | GPUI Fast | GPUI | GPUI Fast ÷ Weft, median / mean | GPUI ÷ Weft, median | spread % (Weft / Fast / GPUI) |
+| Scenario | Organza | GPUI Fast | GPUI | GPUI Fast ÷ Organza, median / mean | GPUI ÷ Organza, median | spread % (Organza / Fast / GPUI) |
 | --- | --- | --- | --- | --- | --- | --- |
 | ScrollTable | 0.26M | 2.75M | 14.98M | 10.5× / 10.9× | 57× | 7 / 6 / 4 |
 | RefreshTable | 0.22M | 2.50M | 14.44M | 11.4× / 11.9× | 66× | 6 / 4 / 1 |
@@ -333,25 +333,25 @@ six processes; the spread is (highest − lowest) ÷ median.
 | WorkspaceScroll | 2.20M | 17.87M | 47.13M | 8.1× / 9.0× | 21× | 6 / 2 / 1 |
 | WorkspaceHover | 1.89M | 16.20M | 47.26M | 8.6× / 10.4× | 25× | 5 / 3 / 1 |
 
-- Spinner, ScrollSidebar and ScrollPage are left out again: Weft's share is 1.2K to
+- Spinner, ScrollSidebar and ScrollPage are left out again: Organza's share is 1.2K to
   6.3K cycles, a few steps of the counter.
-- At p95 GPUI Fast takes 7.1–11.4 times Weft's cycles in these six.
-- Weft and GPUI were also built with 1.100. Weft's medians in these six changed by −2.5 to
+- At p95 GPUI Fast takes 7.1–11.4 times Organza's cycles in these six.
+- Organza and GPUI were also built with 1.100. Organza's medians in these six changed by −2.5 to
   +3.1 %, GPUI's by −1.8 to 0 %.
-- **Worse: peak working set** in all nine scenarios. Weft 145–188 MiB, GPUI Fast
-  27–131 MiB, GPUI 42–56 MiB. Weft's process holds a DX12 device (111 MiB after
+- **Worse: peak working set** in all nine scenarios. Organza 145–188 MiB, GPUI Fast
+  27–131 MiB, GPUI 42–56 MiB. Organza's process holds a DX12 device (111 MiB after
   `Renderer::new`) and the other two do not, so the gap is not like for like. How much of
-  it is Weft's own was not measured.
-- **Start was not compared.** Weft needs 250–270 ms to its first frame, about 200 ms
+  it is Organza's own was not measured.
+- **Start was not compared.** Organza needs 250–270 ms to its first frame, about 200 ms
   of it in `Renderer::new`, which makes that device. The other harnesses have no such mark.
 - The PC was under 11 % CPU before each round, but not isolated during it.
 
 ### Memory on Windows
 
 Working set of the process, in MiB, median of 72 runs (a run is one scenario in
-one process). Weft main → branch, and GPUI:
+one process). Organza main → branch, and GPUI:
 
-| When | Weft main | Weft branch | GPUI |
+| When | Organza main | Organza branch | GPUI |
 | --- | --- | --- | --- |
 | After `Renderer::new` | 291 | 111 (−62 %) | not made |
 | After the first frame | 302 | 146 (−52 %) | |
@@ -369,7 +369,7 @@ one process). Weft main → branch, and GPUI:
   allows 65,280 images alive at once (256 descriptors are kept for other groups). An image
   past that is not drawn and is tried again later, and the device and the other images are
   not affected. The instance also stops validating
-  indirect draws, which Weft does not use, so fewer shaders are compiled at start.
+  indirect draws, which Organza does not use, so fewer shaders are compiled at start.
 
   | When | `MemoryUsage` (before) | heap 65,536 and Manual blocks |
   | --- | --- | --- |
@@ -383,7 +383,7 @@ one process). Weft main → branch, and GPUI:
   byte-equal to before (five scales, rounded corners, borders, opacity, a clip, a
   gradient, a shadow and an image).
 - GPUI's number has no drawing device and no atlases in it: its harness draws nothing and
-  makes only a small D3D11 device for emoji, while Weft's `Renderer::new` makes a real DX12 device. The two are not the same
+  makes only a small D3D11 device for emoji, while Organza's `Renderer::new` makes a real DX12 device. The two are not the same
   kind of memory, so do not read 111 against 42 as a like-for-like gap.
 - The first frame costs the same: median in-round ratio 0.98 (range 0.76–1.19) over
   nine scenarios and eight rounds. Uploading and drawing 240 changing texts per frame
@@ -411,8 +411,8 @@ is up to 1 % above the noise, too little to call either way.
 
 ## On Linux, macOS and Windows, in CI
 
-`weft-perf --headless --auto` runs the nine scenarios with no window on every system,
-through `weft-desktop`'s wgpu renderer (Vulkan on Linux, Metal on macOS, DX12 on
+`organza-perf --headless --auto` runs the nine scenarios with no window on every system,
+through `organza-desktop`'s wgpu renderer (Vulkan on Linux, Metal on macOS, DX12 on
 Windows). Frames are paced at 60 Hz of real time, so the showcase's timers fire as in a
 window; each frame runs the scenario's event, layout, text and the instance buffers.
 **Left out: GPU commands, atlas upload, present and the compositor.** The GPU device is
@@ -424,7 +424,7 @@ its peak. `--json PATH` writes the same as JSON.
 The `bench` workflow (`.github/workflows/bench.yml`) builds it on Ubuntu 24.04, macOS 26
 and Windows Server 2025, runs it three times on each and puts the medians
 (`bench/ci_summary.py`) in the job summary; the reports are kept as artifacts. It runs on
-pushes to `main` that touch the code, on pull requests that touch `weft-perf` or
+pushes to `main` that touch the code, on pull requests that touch `organza-perf` or
 `bench/`, and by hand. Hosted runners share their machines and have no real GPU (Linux
 draws with Mesa's software Vulkan, Windows with WARP), so compare a system with itself
 over time, not with another system or with the tables above.
@@ -456,7 +456,7 @@ at the end of the scenario.
 
 ## An earlier build at 240 Hz
 
-The same benchmark with Weft c7bd173, from before the widgets and tag
+The same benchmark with Organza c7bd173, from before the widgets and tag
 v0.10.0, on a 240 Hz display, same machine and day.
 The two runs are not comparable frame by frame: at 60 Hz every frame carries
 a tick of the quote stream and four times the idle time between frames.
@@ -464,7 +464,7 @@ Raw reports: [`bench/results/2026-12-02-1403/`](bench/results/2026-12-02-1403/).
 
 ### 240 Hz: main-thread CPU per frame, median (p50) and p95, in ms
 
-| Scenario | Weft | GPUI Fast | GPUI | GPUI Fast ÷ Weft | GPUI ÷ Weft |
+| Scenario | Organza | GPUI Fast | GPUI | GPUI Fast ÷ Organza | GPUI ÷ Organza |
 | --- | --- | --- | --- | --- | --- |
 | Spinner | 0.04 / 0.07 | 0.43 / 0.63 | 3.11 / 3.49 | 10.8× / 9.0× | 78× / 50× |
 | ScrollSidebar | 0.04 / 0.05 | 0.36 / 0.52 | 3.17 / 3.31 | 9.0× / 10.4× | 79× / 66× |
@@ -478,7 +478,7 @@ Raw reports: [`bench/results/2026-12-02-1403/`](bench/results/2026-12-02-1403/).
 
 ### 240 Hz: main-thread instructions per frame (p50, millions) and whole-process CPU
 
-| Scenario | Weft | GPUI Fast | GPUI | Process CPU: Weft / GPUI Fast / GPUI |
+| Scenario | Organza | GPUI Fast | GPUI | Process CPU: Organza / GPUI Fast / GPUI |
 | --- | --- | --- | --- | --- |
 | Spinner | 0.3M | 7.5M | 76.7M | 5% / 15% / 80% |
 | ScrollSidebar | 0.3M | 5.8M | 78.4M | 4% / 14% / 79% |
@@ -492,7 +492,7 @@ Raw reports: [`bench/results/2026-12-02-1403/`](bench/results/2026-12-02-1403/).
 
 ### 240 Hz: frames drawn a second and memory footprint
 
-| Scenario | fps: Weft / GPUI Fast / GPUI | Memory: Weft / GPUI Fast / GPUI |
+| Scenario | fps: Organza / GPUI Fast / GPUI | Memory: Organza / GPUI Fast / GPUI |
 | --- | --- | --- |
 | Spinner | 239 / 239 / 240 | 206 / 199 / 201 MB |
 | ScrollSidebar | 238 / 240 / 239 | 207 / 225 / 202 MB |
@@ -511,28 +511,28 @@ Raw reports: [`bench/results/2026-12-02-1403/`](bench/results/2026-12-02-1403/).
   GPUI's at the median, and 4–10× and 15–66× lower at p95. The
   instructions, which do not depend on the clock or the core, show the same
   order: 5–33× fewer than GPUI Fast.
-- **The workspace**, 2,578 nodes with a quote stream every 16 ms, costs Weft
+- **The workspace**, 2,578 nodes with a quote stream every 16 ms, costs Organza
   0.5 ms on its worst frames (p95) where GPUI Fast takes 2.0–2.3 ms and GPUI
   6.6–6.9 ms.
 - **RefreshTable and WorkspaceQuotes** draw about 30 and 60 frames a second
   while the display ticks 240 times, so their p50 is a tick that draws
   nothing in all three. Their p95, the frames that draw, is 3–4× lower than
   GPUI Fast's.
-- **Process CPU** counts render threads too. Weft has no render thread: it
+- **Process CPU** counts render threads too. Organza has no render thread: it
   encodes on the main thread and the GPU does the rest.
 - **fps** is noise at 240 Hz. The compositor holds the next drawable 4–8 ms
   now and then while the GPU's own work is under 0.5 ms, and every framework
   loses frames in a random run (GPUI Fast 204 in ScrollTable here, GPUI 205
-  in WorkspaceScroll, Weft 218 in WorkspaceHover). In an earlier run in a
-  fixed order Weft drew 197 fps in Spinner; with the order rotated it draws
+  in WorkspaceScroll, Organza 218 in WorkspaceHover). In an earlier run in a
+  fixed order Organza drew 197 fps in Spinner; with the order rotated it draws
   239. The fps column is no claim either way.
 - **Memory** is the window's floor in all three; see below. Upstream GPUI
-  takes 4–5 MB less than Weft on the six showcase pages and 14–16 MB more
+  takes 4–5 MB less than Organza on the six showcase pages and 14–16 MB more
   on the workspace.
 
 ### 240 Hz: frame-time tail
 
-Weft also prints the 99th percentile and the worst frame of each run. Over
+Organza also prints the 99th percentile and the worst frame of each run. Over
 all five rounds:
 
 | Scenario | worst p99 | worst frame |
@@ -547,27 +547,27 @@ all five rounds:
 | WorkspaceScroll | 0.71 ms | 0.85 ms |
 | WorkspaceHover | 0.56 ms | 0.65 ms |
 
-The worst Weft frame in 10,800 measured frames is 1.72 ms, a tenth of a
+The worst Organza frame in 10,800 measured frames is 1.72 ms, a tenth of a
 60 Hz frame. `gpui_perf` does not print p99 or the worst frame.
 
 ## Size
 
-`bench/size.sh`, with Weft at tag v0.10.0 and the same two `gpui_perf`
+`bench/size.sh`, with Organza at tag v0.10.0 and the same two `gpui_perf`
 binaries as above. The line counts include tests:
 
 | Binary | As built | Stripped | Crates linked (macOS) | Framework lines |
 | --- | --- | --- | --- | --- |
-| weft-perf | 1.49 MB | 1.19 MB | 22 | 20,602 (weft, weft-macos) |
+| organza-perf | 1.49 MB | 1.19 MB | 22 | 20,602 (organza, organza-macos) |
 | gpui_perf, GPUI Fast | 19.47 MB | 15.61 MB | 358 | 207,062 (gpui, gpui_macos, gpui_apple, gpui_platform, gpui_wgpu) |
 | gpui_perf, upstream GPUI | 8.82 MB | 6.73 MB | 342 | not counted |
 
 The two showcases hold the same pages, so the binaries compare like for
-like: Weft's is 13× smaller than GPUI Fast's and 5.7× smaller than GPUI's,
+like: Organza's is 13× smaller than GPUI Fast's and 5.7× smaller than GPUI's,
 stripped.
 
 ## Effects: what a polished page costs
 
-`weft-perf --gallery` is a landing page in the style of a React and
+`organza-perf --gallery` is a landing page in the style of a React and
 Tailwind site: 65 nodes with soft shadows, linear gradients, and buttons
 and cards whose shadow and border ease over 200 ms on hover.
 `--gallery --auto` moves the pointer to the next button or card every 12
@@ -596,11 +596,11 @@ and transitions are patches of a few instances: no layout, no re-encode.
 
   | | Footprint min–max | First third → last third | CPU |
   | --- | --- | --- | --- |
-  | Weft | 206–213 MB | 212 → 213 MB (+1.0 MB) | 7.2% of a core |
+  | Organza | 206–213 MB | 212 → 213 MB (+1.0 MB) | 7.2% of a core |
   | GPUI Fast | 220–288 MB | 253 → 272 MB (+18.8 MB) | 17.9% |
   | GPUI | 201–207 MB | 206 → 207 MB (+1.6 MB) | 57.4% |
 
-  Weft's footprint reaches 212.7 MB in the first minute and stays within
+  Organza's footprint reaches 212.7 MB in the first minute and stays within
   0.5 MB of it for the other nine. GPUI Fast's swings by 20 MB as pages
   change, and its low points rise from 243 to 267 MB.
 - **Differential fuzz.** `incremental_frames_match_a_full_rebuild` builds a
@@ -609,14 +609,14 @@ and transitions are patches of a few instances: no layout, no re-encode.
   clips) and after each frame checks that the incremental result, instance
   by instance, equals laying out and encoding everything from scratch. It
   runs 60 seeds in `cargo test`; 20,000 seeds pass with
-  `WEFT_FUZZ_SEEDS=20000`.
-- **No unsafe code in the core.** `weft` is `#![forbid(unsafe_code)]`. The
-  unsafe calls are in `weft-macos`, at the AppKit, Metal and Core Text
+  `ORGANZA_FUZZ_SEEDS=20000`.
+- **No unsafe code in the core.** `organza` is `#![forbid(unsafe_code)]`. The
+  unsafe calls are in `organza-macos`, at the AppKit, Metal and Core Text
   boundary.
 
 ## How the runs match
 
-| | `gpui_perf --auto` | `weft-perf --auto` |
+| | `gpui_perf --auto` | `organza-perf --auto` |
 | --- | --- | --- |
 | Window | 1280 × 820 logical px | same |
 | Frame rate | the display's, no cap | the display's, no cap (`--fps N` caps it) |
@@ -636,10 +636,10 @@ and transitions are patches of a few instances: no layout, no re-encode.
 
 ## Known differences
 
-- **Tooltips** are not built in Weft's showcase. No scenario shows one.
+- **Tooltips** are not built in Organza's showcase. No scenario shows one.
 - **Retention toggle.** GPUI Fast can turn its retained views off
-  (`--retention off`). Weft has no such switch: the tree is always retained.
-- **Workspace.** Weft builds what the workspace draws. It leaves out what
+  (`--retention off`). Organza has no such switch: the tree is always retained.
+- **Workspace.** Organza builds what the workspace draws. It leaves out what
   `gpui_perf` builds but does not draw: 16 hidden tab panels, which only
   count events there, and empty canvases (selection, overlay, bounds and the
   search field's input handler). Panels grow from a zero basis where
@@ -647,7 +647,7 @@ and transitions are patches of a few instances: no layout, no re-encode.
   the status bar get `.layer()` where `gpui_perf` uses `cached()`. Tabs do
   not switch. The stream ticks with the frames, at most one tick a frame:
   60 ticks a second on a 60 Hz display, where `gpui_perf` gets about 62.
-- **Memory floor.** An empty Weft window that draws frames already has a
+- **Memory floor.** An empty Organza window that draws frames already has a
   180 MB footprint, 145 MB of it the system's graphics memory for the window
   and its drawables. GPUI's footprint has the same floor, so memory differs
   by tens of MB at most in these scenes and is not a claim.
@@ -659,11 +659,11 @@ These compare with the 240 Hz run above.
 [`2026-12-02-1253`](bench/results/2026-12-02-1253/) (three rounds, the six
 showcase scenarios) and [`2026-12-02-1323`](bench/results/2026-12-02-1323/)
 (five rounds, nine scenarios, the same order every round) gave the same
-medians within 0.02 ms for Weft and 0.04 ms for GPUI Fast in every scenario.
+medians within 0.02 ms for Organza and 0.04 ms for GPUI Fast in every scenario.
 Medians this small move the ratios: ScrollPage reads 3.2× there and 5.7×
 here. They are kept as history.
 
-[`2026-12-02-1453`](bench/results/2026-12-02-1453/) is Weft alone, three
+[`2026-12-02-1453`](bench/results/2026-12-02-1453/) is Organza alone, three
 rounds, after shadows, gradients and transitions landed (5948ce4). Every
 scenario's CPU p50 is within 0.02 ms of the table above, and instructions
 per frame are the same, so the new effects cost nothing when a page does
@@ -672,25 +672,25 @@ not use them.
 ## Run it yourself
 
 ```sh
-CARGO_TARGET_DIR=/tmp/target-weft cargo build --release -p weft-perf
+CARGO_TARGET_DIR=/tmp/target-organza cargo build --release -p organza-perf
 # gpui_perf from https://github.com/longbridge/gpui-fast (measured at f0a91cf),
 # built twice: as is (GPUI Fast), and with `--no-default-features --features
 # upstream` (Zed's GPUI, the gpui-pre snapshot of zed a36d4850).
-WEFT=/tmp/target-weft/release/weft-perf \
+ORGANZA=/tmp/target-organza/release/organza-perf \
 GPUI_FAST=path/to/gpui_perf_fast \
 GPUI_UPSTREAM=path/to/gpui_perf_upstream \
 ROUNDS=5 bench/compare.sh
 # Sizes: the same variables, plus GPUI_SRC=path/to/gpui-fast.
 bench/size.sh
 # No window, on Linux, macOS or Windows; also writes JSON.
-/tmp/target-weft/release/weft-perf --headless --auto --json report.json
+/tmp/target-organza/release/organza-perf --headless --auto --json report.json
 python3 bench/ci_summary.py report.json
 # Ten-minute soak of one showcase.
-bench/soak.sh weft /tmp/target-weft/release/weft-perf 10 15
+bench/soak.sh organza /tmp/target-organza/release/organza-perf 10 15
 # The effects gallery, with and without effects, and a PNG of it.
-/tmp/target-weft/release/weft-perf --gallery --auto --frames 600
-/tmp/target-weft/release/weft-perf --gallery --auto --frames 600 --plain
-/tmp/target-weft/release/weft-perf --gallery --shoot gallery.png --light --hover card2
+/tmp/target-organza/release/organza-perf --gallery --auto --frames 600
+/tmp/target-organza/release/organza-perf --gallery --auto --frames 600 --plain
+/tmp/target-organza/release/organza-perf --gallery --shoot gallery.png --light --hover card2
 ```
 
 Each run opens a window and must be able to draw on screen. On macOS, a
@@ -718,10 +718,10 @@ macOS.
 Run it again with:
 
 ```
-cargo test --release -p weft prepare_bench -- --ignored --nocapture
+cargo test --release -p organza prepare_bench -- --ignored --nocapture
 ```
 
-It is a `#[test]` in `crates/weft/src/tests.rs`. It opens no window.
+It is a `#[test]` in `crates/organza/src/tests.rs`. It opens no window.
 
 When the changed subtrees keep their number of instances and hold a quarter of
 the layer or less, they are written in place, and nothing is copied. Core time
@@ -818,7 +818,7 @@ Where it loses:
 | 8000 texts in the same frame, bytes a renderer copies | 16 384 000 | 18 176 000 (+11 %) |
 | 1000 texts in the same frame, instances in the layer | 248 000 | 250 500 (+1 %) |
 
-The pages of weft-perf, 240 headless frames with CoreText, lowest of three runs: the three Workspace pages cost
+The pages of organza-perf, 240 headless frames with CoreText, lowest of three runs: the three Workspace pages cost
 0.4 % more instructions and hold 4 % more instances, ScrollTable, RefreshTable, ScrollList and ScrollSidebar
 differ by 0.2 % or less, and Spinner and ScrollPage vary by 20 % from run to run, so they say nothing. None of these pages
 gains: their layers are small.
@@ -859,7 +859,7 @@ grow with the square of the columns.
 
 NaN and infinity do not reach layout or drawing. Instructions retired per call, on 10 000 children of a flat page, one call each, with no frame between, against a28c2a5 (lower quartile of 7 rounds):
 
-| Call | Weft's release profile | Cargo's default release profile |
+| Call | Organza's release profile | Cargo's default release profile |
 |---|---|---|
 | `set_style` that changes a height | 137 to 214 | 165 to 239 |
 | `set_paint` that changes the background | 254 to 312 | 301 to 342 |
@@ -994,33 +994,33 @@ each child skipped by its extent.
 ## Icon rasterizer
 
 Measured: the mean time to rasterize one icon, over the 20 built-in icons
-in `weft::icons::ALL`, at 24 and 96 device pixels. Weft's rasterizer and
+in `organza::icons::ALL`, at 24 and 96 device pixels. Organza's rasterizer and
 CoreGraphics both draw the same outline into an alpha-only bitmap.
 CoreGraphics is the reference: the accuracy test checks that every icon
 differs from it by less than 4 % of full coverage at both sizes.
 
-Command: `cargo run --release -p weft-perf -- --bench-icons`. Each figure
+Command: `cargo run --release -p organza-perf -- --bench-icons`. Each figure
 is the mean over enough runs to last 0.1 s and includes the bitmap's
 allocation.
 
 Mean over the 20 icons:
 
-| px | Weft (µs) | CoreGraphics (µs) | CoreGraphics ÷ Weft |
+| px | Organza (µs) | CoreGraphics (µs) | CoreGraphics ÷ Organza |
 | --- | --- | --- | --- |
 | 24 | 1.69 | 3.48 | 2.06× |
 | 96 | 6.54 | 6.60 | 1.01× |
 
-Weft is twice as fast at small sizes and about equal at large ones.
+Organza is twice as fast at small sizes and about equal at large ones.
 
 The accuracy test checks two things against CoreGraphics. Over the pixels
 either one covers, the mean difference is under 4 %. At 96 px, no pixel
 differs by more than 60 of 255 levels. Most icons stay within 15. Only
 arrow-right reaches 55, at its tip, where two outlines overlap.
 
-## Shaping simple text on Windows and Linux (`weft-desktop`)
+## Shaping simple text on Windows and Linux (`organza-desktop`)
 
 Measured on 3 December 2026 on the same Mac, with the wgpu text backend
-(`weft-desktop`, which also builds on the Mac), headless, before and after
+(`organza-desktop`, which also builds on the Mac), headless, before and after
 shaping simple text with harfrust directly. Base is fae5efe. **The speed on
 Windows and Linux was not measured.** The results were compared there: the
 equality tests pass on both, and a separate check of 300 000 random texts and

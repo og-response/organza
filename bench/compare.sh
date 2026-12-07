@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Runs the showcase benchmark of Weft, GPUI Fast and upstream GPUI in turn,
+# Runs the showcase benchmark of Organza, GPUI Fast and upstream GPUI in turn,
 # ROUNDS times, so that the three share the machine's state, and keeps every
 # report in bench/results/<date>/ with a summary of the medians.
 #
-#   WEFT=path/to/weft-perf GPUI_FAST=path/to/gpui_perf GPUI_UPSTREAM=path/to/gpui_perf \
+#   ORGANZA=path/to/organza-perf GPUI_FAST=path/to/gpui_perf GPUI_UPSTREAM=path/to/gpui_perf \
 #     ROUNDS=3 bench/compare.sh
 #
 # Each binary must run from an app bundle or a terminal that can open
@@ -11,7 +11,7 @@
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
-: "${WEFT:?set WEFT to the weft-perf binary}"
+: "${ORGANZA:?set ORGANZA to the organza-perf binary}"
 ROUNDS=${ROUNDS:-3}
 FRAMES=${FRAMES:-240}
 out="bench/results/$(date +%Y-%m-%d-%H%M)"
@@ -27,7 +27,7 @@ mkdir -p "$out"
   echo "power: $(pmset -g batt | head -1 | sed "s/.*'\(.*\)'.*/\1/")"
   echo "displays: $(system_profiler SPDisplaysDataType 2>/dev/null | grep 'UI Looks like' | sed 's/.*: //' | paste -sd ',' -)"
   echo "rounds: $ROUNDS, frames per scenario: $FRAMES, warm-up: 30"
-  echo "weft: $(git rev-parse --short HEAD)$(git diff --quiet || echo '+dirty')"
+  echo "organza: $(git rev-parse --short HEAD)$(git diff --quiet || echo '+dirty')"
 } > "$out/machine.txt"
 
 run() {
@@ -43,7 +43,7 @@ run() {
 for r in $(seq 1 "$ROUNDS"); do
   for k in 0 1 2; do
     case $(( (r - 1 + k) % 3 )) in
-      0) run weft "$WEFT" ;;
+      0) run organza "$ORGANZA" ;;
       1) run gpui-fast "${GPUI_FAST:-}" --retention on ;;
       2) run gpui "${GPUI_UPSTREAM:-}" ;;
     esac

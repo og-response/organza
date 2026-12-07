@@ -1,25 +1,25 @@
-Weft
-Copyright 2026 The Weft Authors
+Organza
+Copyright 2026 The Organza Authors
 
 Licensed under the Apache License, Version 2.0. See LICENSE.
 
-The showcase and the benchmark in apps/weft-perf and bench/ are derived from
+The showcase and the benchmark in apps/organza-perf and bench/ are derived from
 gpui_perf, part of GPUI Fast (https://github.com/longbridge/gpui-fast):
 
     Copyright 2022 - 2025 Zed Industries, Inc.
     Copyright 2026 Longbridge.
     Licensed under the Apache License, Version 2.0.
 
-They were changed: rebuilt with Weft instead of GPUI, so that both are
+They were changed: rebuilt with Organza instead of GPUI, so that both are
 measured on the same pages, data and steps.
 
-The blurred shadow of a rounded box in crates/weft-macos/src/shader.metal
+The blurred shadow of a rounded box in crates/organza-macos/src/shader.metal
 uses the method of Evan Wallace's "Fast Rounded Rectangle Shadows"
 (https://madebyevan.com/shaders/fast-rounded-rectangle-shadows/).
 
-The grid layout in crates/weft/src/grid_tracks.rs, grid_item.rs and
+The grid layout in crates/organza/src/grid_tracks.rs, grid_item.rs and
 grid_layout.rs follows the grid algorithm of Taffy
 (https://github.com/DioxusLabs/taffy), which is under the MIT licence.
 
-Weft's element builders use names that GPUI (https://www.gpui.rs) and
+Organza's element builders use names that GPUI (https://www.gpui.rs) and
 Tailwind CSS (https://tailwindcss.com) use.

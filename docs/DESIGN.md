@@ -1,6 +1,6 @@
-# Weft design
+# Organza design
 
-Weft is a native GPU UI framework in Rust. The goal is a smaller CPU cost per
+Organza is a native GPU UI framework in Rust. The goal is a smaller CPU cost per
 frame than GPUI and GPUI Fast on the same screens, with fewer dependencies and
 no unsafe code in the core.
 
@@ -12,7 +12,7 @@ new scene, sorts the scene and sends it to the GPU. GPUI Fast adds retained
 views and cached scroll tiles, which cut 73-88% of that cost. Both still build
 and paint something on every frame where anything changes.
 
-## What Weft does instead
+## What Organza does instead
 
 1. **Retained tree, no rebuild.** The application builds nodes once and
    changes them with setters (`set_text`, `set_bg`, `set_opacity`). Nothing is
@@ -63,9 +63,9 @@ and paint something on every frame where anything changes.
 8. **Idle is free.** With no dirty node and no animation the display link
    stops. `Ui::wake_at` sleeps until a timer is due instead of ticking.
 
-## What Weft does not have yet
+## What Organza does not have yet
 
-Weft is a renderer, a layout engine and input routing, with a set of ready
+Organza is a renderer, a layout engine and input routing, with a set of ready
 widgets on top. The core describes the page as an access tree, and the macOS
 crate hands it to VoiceOver. Missing so far: selecting text with VoiceOver,
 accessibility on Windows and Linux, more than one window, backdrop blur,
@@ -196,11 +196,11 @@ UTF-16 offsets to byte offsets. The view implements `NSTextInputClient`:
 `firstRectForCharacterRange` reports the caret's rectangle so that the system
 places its candidate window beside it. Losing the focus ends a composition: the
 marked text becomes plain text in the field, as `blurring_ends_the_composition_and_keeps_its_text`
-checks in `crates/weft/src/input_tests.rs`.
+checks in `crates/organza/src/input_tests.rs`.
 
 ## Widgets
 
-`weft-widgets` is a set of functions on `Theme`. Each returns an `El` that the
+`organza-widgets` is a set of functions on `Theme`. Each returns an `El` that the
 app can chain builders on, such as `on_click`. A widget keeps the colours and
 sizes it was made with, so a theme that changes later does not restyle it.
 Widgets hold their own small state in shared cells, so a checkbox or a slider
@@ -213,9 +213,9 @@ same events the window sends.
 
 | Crate | Unsafe | What it holds |
 | --- | --- | --- |
-| `weft` | forbidden | tree, styles, layout (Taffy), text layout, layers, encoding, canvas, input, virtual lists |
-| `weft-macos` | yes (FFI) | AppKit window, CADisplayLink, Metal renderer, CoreText shaping and glyph atlas |
-| `weft-perf` | no | the benchmark showcase: the same scenarios as GPUI Fast's `gpui_perf` |
+| `organza` | forbidden | tree, styles, layout (Taffy), text layout, layers, encoding, canvas, input, virtual lists |
+| `organza-macos` | yes (FFI) | AppKit window, CADisplayLink, Metal renderer, CoreText shaping and glyph atlas |
+| `organza-perf` | no | the benchmark showcase: the same scenarios as GPUI Fast's `gpui_perf` |
 
 The core talks to the platform through one trait, `TextBackend` (shaping and
 glyph rasterisation). Tests use a fake backend, so the core runs headless.
@@ -224,7 +224,7 @@ frames match a full rebuild over thousands of random trees and edits.
 
 ## The DX12 device on Windows
 
-`weft-desktop` asks wgpu for a DX12 device with a smaller descriptor heap and
+`organza-desktop` asks wgpu for a DX12 device with a smaller descriptor heap and
 smaller memory blocks than wgpu's default. The heap is sized by
 `max_non_sampler_bindings`, 65,536 here. A full heap loses the device (a hal
 out-of-memory in `create_bind_group` is fatal, and an error scope cannot catch
@@ -256,11 +256,11 @@ from the lowest one that is set, so the uniforms (set for every item) are last,
 and the picture is set only when it differs from the one before. A draw with no
 image sets one group. Device memory comes in blocks of 1 to 4 MiB. macOS and
 Linux keep wgpu's limits and hints. The instance leaves out the validation of
-indirect draws, because Weft has none.
+indirect draws, because Organza has none.
 
 ## Shaping simple text on Windows and Linux
 
-`weft-desktop` shapes with cosmic-text. For a text that is only words, digits
+`organza-desktop` shapes with cosmic-text. For a text that is only words, digits
 and single spaces, cosmic-text's work (bidi, line breaks, a shaped line, the
 layout) ends in one result that can be made directly: harfrust shapes each
 word and each space on its own, and the advances are added in the order
@@ -285,8 +285,8 @@ check against `shape_fresh`, and it is checked again for every run:
 
 ## Layout engine
 
-Weft uses Taffy, the same engine as GPUI, through Taffy's low-level tree
-traits on Weft's own node storage. The same engine means the same boxes on
+Organza uses Taffy, the same engine as GPUI, through Taffy's low-level tree
+traits on Organza's own node storage. The same engine means the same boxes on
 screen, so the benchmark compares architecture, not layout rules.
 
 A box depends only on what its children answer. Each node keeps the
@@ -386,9 +386,9 @@ The numbers are in [BENCHMARKS.md](../BENCHMARKS.md#memory-while-a-tree-is-built
 
 ## How claims are checked
 
-`weft-perf --auto` runs the `gpui_perf --auto` scenarios with the same
+`organza-perf --auto` runs the `gpui_perf --auto` scenarios with the same
 content, window size, scroll speed (32 px a frame), warm-up (30 frames),
 measured frames (240), stepping (every display tick) and the same counters:
 main-thread CPU per frame (median and p95), instructions, process CPU and
-memory footprint, with a helper process holding the CPU clock up. `bench/compare.sh` runs GPUI, GPUI Fast and Weft
+memory footprint, with a helper process holding the CPU clock up. `bench/compare.sh` runs GPUI, GPUI Fast and Organza
 alternately on one machine and writes `bench/results/`.

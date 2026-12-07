@@ -1,6 +1,6 @@
-# Weft
+# Organza
 
-Weft is a GPU UI framework for macOS, Windows and Linux, written in Rust. The app
+Organza is a GPU UI framework for macOS, Windows and Linux, written in Rust. The app
 builds a tree of nodes once and changes it with setters, and the renderer patches
 only what changed. macOS has a native Metal renderer; Windows and Linux use wgpu
 (see [Crates](#crates)).
@@ -15,14 +15,14 @@ A counter: a label and a button in a window.
 use std::cell::Cell;
 use std::rc::Rc;
 
-use weft::{Slot, Ui, div, text};
-use weft_macos::WindowOptions;
-use weft_widgets::Theme;
+use organza::{Slot, Ui, div, text};
+use organza_macos::WindowOptions;
+use organza_widgets::Theme;
 
 fn main() {
     let theme = Theme::light();
     let options = WindowOptions { title: "Counter".into(), width: 320., height: 200., clear: theme.background, ..Default::default() };
-    weft_macos::run(options, move |ui: &mut Ui| {
+    organza_macos::run(options, move |ui: &mut Ui| {
         let count = Rc::new(Cell::new(0));
         let label = Slot::default();
         let page = div()
@@ -88,7 +88,7 @@ dependencies. The full guide is in [docs/GUIDE.md](docs/GUIDE.md).
 ## What it does not have yet
 
 - More than one window.
-- Windows and Linux: `weft-desktop` has a window (winit, on X11 and Wayland) with
+- Windows and Linux: `organza-desktop` has a window (winit, on X11 and Wayland) with
   the same app API as macOS. Its logic is tested; it is not yet run by hand on
   Windows and Linux.
 - Backdrop blur.
@@ -99,57 +99,57 @@ dependencies. The full guide is in [docs/GUIDE.md](docs/GUIDE.md).
 On the owner's Mac (Apple silicon), 2 December 2026, a 60 Hz display, the
 benchmark showcase takes 0.07–0.87 ms of main-thread CPU per
 frame (median, by scene). GPUI Fast takes 0.33–2.47 ms and GPUI 1.87–6.97 ms.
-Frames a second are the same in seven of nine scenes; in WorkspaceQuotes Weft
+Frames a second are the same in seven of nine scenes; in WorkspaceQuotes Organza
 drew 52 against 59–60, most likely because of the benchmark's own timer. The showcase
 binary is 1.49 MB as built; GPUI Fast's is 19.47 MB. The method, the machine,
-every scenario and where Weft is slower are in [BENCHMARKS.md](BENCHMARKS.md).
-In an offscreen run on the same Mac the GPU was busy 2.6–4.2 times longer per frame with Weft than with GPUI Fast; the cause is not known yet.
-On Windows (an integrated GPU with DirectX 12), without a window and without GPU commands, six of the nine scenes take 8–27 times fewer main-thread cycles than GPUI Fast and 21–270 times fewer than upstream GPUI. The peak working set was higher than theirs in all nine, but only Weft's process holds a GPU device there.
+every scenario and where Organza is slower are in [BENCHMARKS.md](BENCHMARKS.md).
+In an offscreen run on the same Mac the GPU was busy 2.6–4.2 times longer per frame with Organza than with GPUI Fast; the cause is not known yet.
+On Windows (an integrated GPU with DirectX 12), without a window and without GPU commands, six of the nine scenes take 8–27 times fewer main-thread cycles than GPUI Fast and 21–270 times fewer than upstream GPUI. The peak working set was higher than theirs in all nine, but only Organza's process holds a GPU device there.
 The process's working set after `Renderer::new` is 111 MiB, against 291 MiB before the DX12 memory setting.
 The Windows table, its units and its caveats are in [BENCHMARKS.md](BENCHMARKS.md#on-windows-without-a-window).
 
 ## Add it to a project
 
-Weft is not on crates.io. Depend on it by path, from a checkout:
+Organza is not on crates.io. Depend on it by path, from a checkout:
 
 ```toml
 [dependencies]
-weft = { path = "../weft/crates/weft" }
-weft-macos = { path = "../weft/crates/weft-macos" }
-weft-widgets = { path = "../weft/crates/weft-widgets" }
+organza = { path = "../organza/crates/organza" }
+organza-macos = { path = "../organza/crates/organza-macos" }
+organza-widgets = { path = "../organza/crates/organza-widgets" }
 ```
 
 Or by git:
 
 ```toml
 [dependencies]
-weft = { git = "https://github.com/og-orca/weft" }
-weft-macos = { git = "https://github.com/og-orca/weft" }
-weft-widgets = { git = "https://github.com/og-orca/weft" }
+organza = { git = "https://github.com/og-orca/weft" }
+organza-macos = { git = "https://github.com/og-orca/weft" }
+organza-widgets = { git = "https://github.com/og-orca/weft" }
 ```
 
 ## Crates
 
 | Crate | What it holds |
 | --- | --- |
-| `weft` | The platform-independent core: tree, styles, layout, text layout, layers, encoding, canvas, input, overlays and virtual lists. No `unsafe`. |
-| `weft-macos` | The macOS platform: AppKit window, CADisplayLink, Metal renderer, CoreText and the glyph atlas. Calls the system through FFI. |
-| `weft-desktop` | Windows and Linux (and macOS, for tests): a window (`run`) with the same app API as macOS, a wgpu renderer, and a headless app. Draws every shape, image, clip and transform, and text with the system's fonts. The window compiles and its logic is tested; not yet run by hand on Windows and Linux. |
-| `weft-widgets` | Ready-made widgets drawn from a `Theme`. |
-| `weft-perf` | The benchmark showcase, not published. See [BENCHMARKS.md](BENCHMARKS.md). |
+| `organza` | The platform-independent core: tree, styles, layout, text layout, layers, encoding, canvas, input, overlays and virtual lists. No `unsafe`. |
+| `organza-macos` | The macOS platform: AppKit window, CADisplayLink, Metal renderer, CoreText and the glyph atlas. Calls the system through FFI. |
+| `organza-desktop` | Windows and Linux (and macOS, for tests): a window (`run`) with the same app API as macOS, a wgpu renderer, and a headless app. Draws every shape, image, clip and transform, and text with the system's fonts. The window compiles and its logic is tested; not yet run by hand on Windows and Linux. |
+| `organza-widgets` | Ready-made widgets drawn from a `Theme`. |
+| `organza-perf` | The benchmark showcase, not published. See [BENCHMARKS.md](BENCHMARKS.md). |
 
 ## Requirements
 
 - Rust 1.90 or newer (edition 2024).
-- macOS with a Metal device, for `weft-macos`.
-- A GPU that wgpu can use (Metal on macOS, DirectX 12 on Windows, Vulkan on Linux), for `weft-desktop`.
+- macOS with a Metal device, for `organza-macos`.
+- A GPU that wgpu can use (Metal on macOS, DirectX 12 on Windows, Vulkan on Linux), for `organza-desktop`.
 
 ## Documents
 
 - [docs/GUIDE.md](docs/GUIDE.md): a first app, and each feature with an example.
 - [docs/DESIGN.md](docs/DESIGN.md): how the framework works and why.
 - [BENCHMARKS.md](BENCHMARKS.md): the measurements and how they were made.
-- [docs/COMPARISON.md](docs/COMPARISON.md): the features of Weft and GPUI, side by side.
+- [docs/COMPARISON.md](docs/COMPARISON.md): the features of Organza and GPUI, side by side.
 - [ROADMAP.md](ROADMAP.md): what is done and what comes next.
 - [THIRD-PARTY.md](THIRD-PARTY.md): the crates the library depends on, with licences.
 - [CHANGELOG.md](CHANGELOG.md): what changed in each release.

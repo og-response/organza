@@ -15,19 +15,19 @@ TARGET=${1:-${CARGO_TARGET_DIR:-target}}
 OUT=$(mktemp -d) || exit 2
 trap 'rm -rf "$OUT"' EXIT INT TERM
 LANE_A="
-weft changes_log_stays_ordered
-weft shelves_rectangles_are_apart_and_inside
-weft sane_extent_is_finite_and_not_negative
-weft pack_premul_accepts_every_float
-weft rgb_packs_to_its_own_bytes
-weft-macos clamp_range_stays_inside_the_layer
+organza changes_log_stays_ordered
+organza shelves_rectangles_are_apart_and_inside
+organza sane_extent_is_finite_and_not_negative
+organza pack_premul_accepts_every_float
+organza rgb_packs_to_its_own_bytes
+organza-macos clamp_range_stays_inside_the_layer
 "
 LANE_B="
-weft snap_lands_on_the_nearest_boundary_below
-weft pack_premul_channels_never_exceed_alpha
-weft changes_since_answers_exactly_from_known_from
-weft shelves_never_overflow
-weft sane_scale_is_finite_and_positive
+organza snap_lands_on_the_nearest_boundary_below
+organza pack_premul_channels_never_exceed_alpha
+organza changes_since_answers_exactly_from_known_from
+organza shelves_never_overflow
+organza sane_scale_is_finite_and_positive
 "
 run() {
     start=$(date +%s)

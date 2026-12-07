@@ -1,0 +1,130 @@
+//! Helpers for the widget tests: a headless window and the input that drives it.
+
+use organza::text::FakeText;
+use organza::{El, Event, Key, NodeId, Point, Ui, div, point, size};
+
+/// A window of 400 by 300 with `root` as its page, laid out once.
+pub(crate) fn ui_with(root: El) -> Ui {
+    let mut ui = Ui::new(Box::new(FakeText::default()), size(400., 300.), 1., div().size_full().child(root));
+    ui.prepare();
+    ui
+}
+
+/// The first child of the page, which is the widget under test.
+pub(crate) fn widget(ui: &Ui) -> NodeId {
+    ui.children(ui.root())[0]
+}
+
+/// The child `index` of `id`.
+pub(crate) fn child(ui: &Ui, id: NodeId, index: usize) -> NodeId {
+    ui.children(id)[index]
+}
+
+/// The centre of a node's box in the window.
+pub(crate) fn centre(ui: &Ui, id: NodeId) -> Point {
+    let b = ui.bounds(id).expect("laid out");
+    point(b.x + b.w / 2., b.y + b.h / 2.)
+}
+
+/// A press at `p`, then a frame.
+pub(crate) fn press(ui: &mut Ui, p: Point) {
+    ui.dispatch(Event::MouseDown { pos: p });
+    ui.prepare();
+}
+
+/// A release at `p`, then a frame.
+pub(crate) fn release(ui: &mut Ui, p: Point) {
+    ui.dispatch(Event::MouseUp { pos: p });
+    ui.prepare();
+}
+
+/// A press and a release at `p`.
+pub(crate) fn click(ui: &mut Ui, p: Point) {
+    press(ui, p);
+    release(ui, p);
+}
+
+/// A move to `p`, then a frame.
+pub(crate) fn move_to(ui: &mut Ui, p: Point) {
+    ui.dispatch(Event::MouseMove { pos: p });
+    ui.prepare();
+}
+
+/// A key press, then a frame. Returns whether a handler used it.
+pub(crate) fn key(ui: &mut Ui, name: &str) -> bool {
+    let used = ui.key(&Key { name: name.into(), ..Default::default() });
+    ui.prepare();
+    used
+}
+
+/// Moves the focus to the next focusable node, as Tab does, then a frame.
+pub(crate) fn tab(ui: &mut Ui) {
+    ui.focus_next();
+    ui.prepare();
+}
+
+/// Whether some drawn box sits at `id`'s box, to the device pixel, with the border colour `color`.
+pub(crate) fn border_is(ui: &Ui, id: NodeId, color: organza::Color) -> bool {
+    border_is_from(ui, id, color, point(0., 0.))
+}
+
+/// As [`border_is`], for a box drawn in a scroll layer: its instances are
+/// relative to the layer's origin `from`, which is the scroll container's box.
+pub(crate) fn border_is_from(ui: &Ui, id: NodeId, color: organza::Color, from: Point) -> bool {
+    let b = ui.bounds(id).expect("laid out");
+    let rect = [b.x - from.x, b.y - from.y, b.w, b.h];
+    let near = |a: [f32; 4]| a.iter().zip(rect).all(|(x, y)| (x - y).abs() <= 1.);
+    (0..ui.layer_slots() as u32)
+        .filter(|&l| ui.layer_live(l))
+        .any(|l| ui.layer_instances(l).0.iter().any(|i| near(i.rect) && i.border_color == color.pack_premul()))
+}
+
+/// A press and a release at the centre of `id`.
+pub(crate) fn click_on(ui: &mut Ui, id: NodeId) {
+    let p = centre(ui, id);
+    click(ui, p);
+}
+
+/// Whether any drawn instance carries `color` as its fill or its border.
+pub(crate) fn focus_drawn(ui: &Ui, color: organza::Color) -> bool {
+    let packed = color.pack_premul();
+    (0..ui.layer_slots() as u32)
+        .filter(|&l| ui.layer_live(l))
+        .any(|l| ui.layer_instances(l).0.iter().any(|i| i.border_color == packed || i.color == packed))
+}
+
+/// The corner radius of the focus ring of `color` drawn `d` px around `id`'s box, if there is one.
+pub(crate) fn ring_around(ui: &Ui, id: NodeId, color: organza::Color, d: f32) -> Option<f32> {
+    let b = ui.bounds(id).expect("laid out");
+    let rect = [b.x - d, b.y - d, b.w + 2. * d, b.h + 2. * d];
+    let near = |a: [f32; 4]| a.iter().zip(rect).all(|(x, y)| (x - y).abs() <= 1.);
+    let packed = color.pack_premul();
+    (0..ui.layer_slots() as u32)
+        .filter(|&l| ui.layer_live(l))
+        .flat_map(|l| ui.layer_instances(l).0.iter())
+        .find(|i| near(i.rect) && i.border_color == packed)
+        .map(|i| i.data[0])
+}
+
+/// Whether a focus ring of `color` surrounds `id`'s box, 2 px out.
+pub(crate) fn ring_is(ui: &Ui, id: NodeId, color: organza::Color) -> bool {
+    ring_around(ui, id, color, 2.).is_some()
+}
+
+/// Whether a drawn box sits at `id`'s box, to the device pixel, filled with `color`.
+pub(crate) fn filled_with(ui: &Ui, id: NodeId, color: organza::Color) -> bool {
+    let b = ui.bounds(id).expect("laid out");
+    let rect = [b.x, b.y, b.w, b.h];
+    let near = |a: [f32; 4]| a.iter().zip(rect).all(|(x, y)| (x - y).abs() <= 1.);
+    let packed = color.pack_premul();
+    (0..ui.layer_slots() as u32)
+        .filter(|&l| ui.layer_live(l))
+        .any(|l| ui.layer_instances(l).0.iter().any(|i| near(i.rect) && i.color == packed))
+}
+
+/// The centre of `id` as it is drawn when its parent `wrapper` is scaled by 2
+/// about its centre. Its layout box is not scaled, so this maps it.
+pub(crate) fn drawn_centre_at_2(ui: &Ui, wrapper: NodeId, id: NodeId) -> Point {
+    let (c, p) = (centre(ui, wrapper), centre(ui, id));
+    point(c.x + (p.x - c.x) * 2., c.y + (p.y - c.y) * 2.)
+}
