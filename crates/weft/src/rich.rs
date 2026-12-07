@@ -136,15 +136,30 @@ pub(crate) struct StyledSpan {
 
 /// Resolves `spans` against the text's style and its font. A text whose spans
 /// set nothing keeps no spans at all, so it is drawn as a plain text.
-pub(crate) fn resolve_spans(spans: &[Span], base: &TextStyle, base_font: FontId, backend: &mut dyn TextBackend) -> Box<[StyledSpan]> {
+pub(crate) fn resolve_spans(
+    spans: &[Span],
+    base: &TextStyle,
+    base_font: FontId,
+    backend: &mut dyn TextBackend,
+) -> Box<[StyledSpan]> {
     let mut end = 0usize;
     let mut out = Vec::with_capacity(spans.len());
     for s in spans {
         end += s.text.len();
         let font = font_of(s, &base.font, base_font, backend);
-        out.push(StyledSpan { end: end as u32, font, color: s.color, bg: s.bg, underline: s.underline, line_through: s.line_through, link: s.link });
+        out.push(StyledSpan {
+            end: end as u32,
+            font,
+            color: s.color,
+            bg: s.bg,
+            underline: s.underline,
+            line_through: s.line_through,
+            link: s.link,
+        });
     }
-    let sets_nothing = |s: &StyledSpan| s.font == base_font && s.color.is_none() && s.bg.is_none() && !s.underline && !s.line_through && !s.link;
+    let sets_nothing = |s: &StyledSpan| {
+        s.font == base_font && s.color.is_none() && s.bg.is_none() && !s.underline && !s.line_through && !s.link
+    };
     if out.iter().all(sets_nothing) { Box::default() } else { out.into_boxed_slice() }
 }
 
@@ -217,7 +232,11 @@ fn compose(
     let mut metrics = None;
     for (font, from, to) in parts {
         let run = shapes.shape(backend, font, size, &text[from..to], frame);
-        glyphs.extend(run.glyphs.iter().map(|g| ShapedGlyph { x: g.x + width, cluster: g.cluster + from as u32, ..*g }));
+        glyphs.extend(run.glyphs.iter().map(|g| ShapedGlyph {
+            x: g.x + width,
+            cluster: g.cluster + from as u32,
+            ..*g
+        }));
         width += run.width;
         if font == base {
             metrics.get_or_insert(run.metrics);
@@ -234,12 +253,22 @@ pub(crate) fn span_at(spans: &[StyledSpan], cluster: u32) -> usize {
 
 /// Calls `f(span, from, to)` for each part of `line` that one span holds:
 /// `from..to` are glyph indices. A text with no spans is one part, with no span.
-pub(crate) fn for_each_part(run: &ShapedRun, line: &LineSpan, spans: &[StyledSpan], mut f: impl FnMut(Option<&StyledSpan>, usize, usize)) {
+pub(crate) fn for_each_part(
+    run: &ShapedRun,
+    line: &LineSpan,
+    spans: &[StyledSpan],
+    mut f: impl FnMut(Option<&StyledSpan>, usize, usize),
+) {
     for_each_indexed_part(run, line, spans, |k, from, to| f(k.map(|k| &spans[k]), from, to));
 }
 
 /// [`for_each_part`] with the index of the span in `spans` in place of the span.
-fn for_each_indexed_part(run: &ShapedRun, line: &LineSpan, spans: &[StyledSpan], mut f: impl FnMut(Option<usize>, usize, usize)) {
+fn for_each_indexed_part(
+    run: &ShapedRun,
+    line: &LineSpan,
+    spans: &[StyledSpan],
+    mut f: impl FnMut(Option<usize>, usize, usize),
+) {
     let (start, end) = (line.start as usize, line.end as usize);
     if spans.is_empty() {
         if start < end {
@@ -268,7 +297,11 @@ pub(crate) enum Rule {
 
 /// Adds the part `a..b` in colour `c` to the rule being built. It joins the
 /// pending part when that one ends where this one starts and has the same colour.
-fn extend_rule(pending: &mut Option<(f32, f32, Color)>, (a, b, c): (f32, f32, Color), f: &mut impl FnMut(f32, f32, Color)) {
+fn extend_rule(
+    pending: &mut Option<(f32, f32, Color)>,
+    (a, b, c): (f32, f32, Color),
+    f: &mut impl FnMut(f32, f32, Color),
+) {
     match *pending {
         Some((pa, pb, pc)) if pc == c && pb == a => *pending = Some((pa, b, pc)),
         Some((pa, pb, pc)) => {
@@ -283,7 +316,14 @@ fn extend_rule(pending: &mut Option<(f32, f32, Color)>, (a, b, c): (f32, f32, Co
 /// the line's left. Each span's part ends at its own last glyph. An underlined
 /// or struck text also covers the ellipsis of a cut line, in its own colour.
 /// Neighbouring parts with one colour make one call.
-pub(crate) fn rule_pieces(run: &ShapedRun, line: &LineSpan, spans: &[StyledSpan], style: &TextStyle, rule: Rule, mut f: impl FnMut(f32, f32, Color)) {
+pub(crate) fn rule_pieces(
+    run: &ShapedRun,
+    line: &LineSpan,
+    spans: &[StyledSpan],
+    style: &TextStyle,
+    rule: Rule,
+    mut f: impl FnMut(f32, f32, Color),
+) {
     let on_style = match rule {
         Rule::Underline => style.underline,
         Rule::LineThrough => style.line_through,

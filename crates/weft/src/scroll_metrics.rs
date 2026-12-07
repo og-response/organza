@@ -43,7 +43,8 @@ impl Ui {
         self.metric_nodes.iter().any(|&id| {
             let Some(n) = self.resolve(id) else { return false };
             let Some(m) = self.metrics_of(n) else { return false };
-            let last = self.nodes[n as usize].handlers.as_ref().and_then(|h| h.on_metrics.as_ref()).and_then(|h| h.last);
+            let last =
+                self.nodes[n as usize].handlers.as_ref().and_then(|h| h.on_metrics.as_ref()).and_then(|h| h.last);
             last != Some(m)
         })
     }
@@ -56,14 +57,18 @@ impl Ui {
             let Some(n) = self.resolve(id) else { continue };
             let Some(m) = self.metrics_of(n) else { continue };
             called |= self
-                .call_handler(n, |h| &mut h.on_metrics, |ui, id, h| {
-                    if h.last == Some(m) {
-                        return false;
-                    }
-                    h.last = Some(m);
-                    (h.call)(ui, id, m);
-                    true
-                })
+                .call_handler(
+                    n,
+                    |h| &mut h.on_metrics,
+                    |ui, id, h| {
+                        if h.last == Some(m) {
+                            return false;
+                        }
+                        h.last = Some(m);
+                        (h.call)(ui, id, m);
+                        true
+                    },
+                )
                 .unwrap_or(false);
             // The handler was out while it ran, so `free_subtree` did not see its entry when the handler freed the node.
             if !self.is_live(id) {

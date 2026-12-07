@@ -63,11 +63,54 @@ enum PageKind {
 }
 
 const COMPONENTS: [&str; 48] = [
-    "Accordion", "Alert", "Avatar", "Badge", "Breadcrumb", "Button", "Calendar", "Card", "Checkbox", "Clipboard",
-    "Collapsible", "Combobox", "DataTable", "DatePicker", "Dialog", "Dropdown", "Editor", "Form", "GroupBox", "Icon",
-    "Image", "Input", "Kbd", "Label", "List", "Menu", "Notification", "NumberInput", "Pagination", "Popover",
-    "Progress", "Radio", "Rating", "Resizable", "Scrollbar", "Select", "Separator", "Settings", "Sheet", "Sidebar",
-    "Skeleton", "Slider", "Spinner", "Switch", "Table", "Tabs", "Tag", "Tooltip",
+    "Accordion",
+    "Alert",
+    "Avatar",
+    "Badge",
+    "Breadcrumb",
+    "Button",
+    "Calendar",
+    "Card",
+    "Checkbox",
+    "Clipboard",
+    "Collapsible",
+    "Combobox",
+    "DataTable",
+    "DatePicker",
+    "Dialog",
+    "Dropdown",
+    "Editor",
+    "Form",
+    "GroupBox",
+    "Icon",
+    "Image",
+    "Input",
+    "Kbd",
+    "Label",
+    "List",
+    "Menu",
+    "Notification",
+    "NumberInput",
+    "Pagination",
+    "Popover",
+    "Progress",
+    "Radio",
+    "Rating",
+    "Resizable",
+    "Scrollbar",
+    "Select",
+    "Separator",
+    "Settings",
+    "Sheet",
+    "Sidebar",
+    "Skeleton",
+    "Slider",
+    "Spinner",
+    "Switch",
+    "Table",
+    "Tabs",
+    "Tag",
+    "Tooltip",
 ];
 
 /// The sidebar's groups and their pages, as `gpui_perf` has them.
@@ -514,7 +557,8 @@ fn toggle(t: &Theme, item: usize) -> El {
             ui.set_bg(track, if on { primary } else { input });
             ui.set_bg(knob, if on { primary_fg } else { background });
             ui.set_style(track, |s| {
-                s.justify_content = if on { taffy::AlignContent::FLEX_END } else { taffy::Style::<String>::DEFAULT.justify_content };
+                s.justify_content =
+                    if on { taffy::AlignContent::FLEX_END } else { taffy::Style::<String>::DEFAULT.justify_content };
             });
         })
         .child(switch_track(t, on))
@@ -529,9 +573,7 @@ fn section(t: &Theme, seed: usize, section_ix: usize, unread: usize, badges: &mu
         Kind::Buttons => (format!("Buttons {n}"), "Default, outline and ghost buttons, at the medium size."),
         Kind::Avatars => (format!("Avatars {n}"), "Avatars with a count of unread messages."),
         Kind::Badges => (format!("Badges {n}"), "Neutral badges classifying an item."),
-        Kind::Inputs => {
-            (format!("Inputs {n}"), "Inputs holding their state in keyed entities; click one to focus it.")
-        }
+        Kind::Inputs => (format!("Inputs {n}"), "Inputs holding their state in keyed entities; click one to focus it."),
         Kind::Switches => {
             (format!("Switches {n}"), "Switches holding their state in keyed entities; click one to toggle it.")
         }
@@ -567,7 +609,17 @@ fn section(t: &Theme, seed: usize, section_ix: usize, unread: usize, badges: &mu
                 .rounded(t.radius_lg)
                 .border(1.)
                 .border_color(t.border)
-                .child(div().flex().flex_row().flex_wrap().w_full().justify_center().items_center().gap(16.).children(items)),
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .flex_wrap()
+                        .w_full()
+                        .justify_center()
+                        .items_center()
+                        .gap(16.)
+                        .children(items),
+                ),
         )
 }
 
@@ -669,8 +721,16 @@ impl Showcase {
                     .child(Self::track_el(&t, &commands, Scroll::Off).slot(&track)),
             )
             .child(div().w(1.).h(16.).bg(border))
-            .child(Self::switch_el(&t, "Refresh data", false).on_click(send(&commands, Command::ToggleRefresh)).slot(&refresh_switch))
-            .child(Self::switch_el(&t, "Stream quotes", false).on_click(send(&commands, Command::ToggleStream)).slot(&stream_switch));
+            .child(
+                Self::switch_el(&t, "Refresh data", false)
+                    .on_click(send(&commands, Command::ToggleRefresh))
+                    .slot(&refresh_switch),
+            )
+            .child(
+                Self::switch_el(&t, "Stream quotes", false)
+                    .on_click(send(&commands, Command::ToggleStream))
+                    .slot(&stream_switch),
+            );
 
         let mut index = 0;
         let sidebar_groups: Vec<El> = groups()
@@ -710,7 +770,16 @@ impl Showcase {
             .bg(t.sidebar)
             .border_r(1.)
             .border_color(border)
-            .child(div().flex_1().min_h_0().overflow_y_scroll().px(8.).pb(16.).slot(&sidebar_scroll).children(sidebar_groups))
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .px(8.)
+                    .pb(16.)
+                    .slot(&sidebar_scroll)
+                    .children(sidebar_groups),
+            )
             .child(
                 div()
                     .flex_shrink_0()
@@ -837,24 +906,28 @@ impl Showcase {
             (Scroll::List, "List"),
             (Scroll::Watchlist, "Watchlist"),
         ];
-        div().flex().items_center().gap(2.).p(2.).rounded(t.radius).bg(t.muted).children(options.map(|(scroll, label)| {
-            let on = scroll == selected;
-            div()
-                .flex()
-                .items_center()
-                .h(24.)
-                .px(8.)
-                .rounded(t.radius_sm)
-                .text_color(t.muted_foreground)
-                .when(on, |e| {
-                    e.bg(t.background)
-                        .text_color(t.foreground)
-                        .font_weight(FONT_MEDIUM)
-                        .shadow(rgba(0x0000000d), point(0., 1.), 2., 0.)
-                })
-                .on_click(send(commands, Command::Scroll(scroll)))
-                .child(label)
-        }))
+        div().flex().items_center().gap(2.).p(2.).rounded(t.radius).bg(t.muted).children(options.map(
+            |(scroll, label)| {
+                let on = scroll == selected;
+                div()
+                    .flex()
+                    .items_center()
+                    .h(24.)
+                    .px(8.)
+                    .rounded(t.radius_sm)
+                    .text_color(t.muted_foreground)
+                    .when(on, |e| {
+                        e.bg(t.background).text_color(t.foreground).font_weight(FONT_MEDIUM).shadow(
+                            rgba(0x0000000d),
+                            point(0., 1.),
+                            2.,
+                            0.,
+                        )
+                    })
+                    .on_click(send(commands, Command::Scroll(scroll)))
+                    .child(label)
+            },
+        ))
     }
 
     fn switch_el(t: &Theme, label: &'static str, on: bool) -> El {
@@ -940,7 +1013,8 @@ impl Showcase {
         }
         self.refreshing = refreshing;
         self.next_refresh = Instant::now() + REFRESH_EVERY;
-        let el = Self::switch_el(&self.t, "Refresh data", refreshing).on_click(send(&self.commands, Command::ToggleRefresh));
+        let el =
+            Self::switch_el(&self.t, "Refresh data", refreshing).on_click(send(&self.commands, Command::ToggleRefresh));
         self.refresh_switch = Self::replace(ui, self.refresh_switch, el);
         self.update_caption(ui);
     }
@@ -1000,7 +1074,9 @@ impl Showcase {
         let kind = page_kind(page);
         let description = match kind {
             PageKind::Chat => "Allsum Desktop's chat window: a cached 200-message transcript.".to_string(),
-            PageKind::Workspace => "Docked market panels, every one subscribed to a feed of streaming quotes.".to_string(),
+            PageKind::Workspace => {
+                "Docked market panels, every one subscribed to a feed of streaming quotes.".to_string()
+            }
             PageKind::Table => "A virtualized table of quotes that a timer keeps updating.".to_string(),
             PageKind::List => "A conversation of messages of different heights, in a gpui::list.".to_string(),
             PageKind::Components => format!("Examples of {name}, in sections of components."),

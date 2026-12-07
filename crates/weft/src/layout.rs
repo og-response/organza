@@ -6,8 +6,8 @@
 use taffy::prelude::{AvailableSpace, NodeId as TaffyId};
 use taffy::style::{Display, Position};
 use taffy::{
-    CacheTree, LayoutBlockContainer, LayoutContainingBlock, LayoutFlexboxContainer, LayoutInput,
-    LayoutOutput, LayoutPartialTree, RunMode, TraversePartialTree, compute_block_layout, compute_cached_layout,
+    CacheTree, LayoutBlockContainer, LayoutContainingBlock, LayoutFlexboxContainer, LayoutInput, LayoutOutput,
+    LayoutPartialTree, RunMode, TraversePartialTree, compute_block_layout, compute_cached_layout,
     compute_flexbox_layout, compute_leaf_layout, compute_oof_layout, compute_root_layout,
 };
 
@@ -16,7 +16,9 @@ use std::rc::Rc;
 use crate::grid_layout::compute_grid;
 use crate::layout_cache::Answer;
 use crate::rich::shape_text;
-use crate::text::{LineSpan, ShapeCache, ShapedRun, TextBackend, TextStyle, breaks_alike, limit_lines, min_content_width, wrap_lines};
+use crate::text::{
+    LineSpan, ShapeCache, ShapedRun, TextBackend, TextStyle, breaks_alike, limit_lines, min_content_width, wrap_lines,
+};
 use crate::tree::{NONE, Node, TextNode, Ui};
 
 /// The Taffy id of node `n`: its slot in the lower 32 bits, its generation in
@@ -72,7 +74,10 @@ impl LayoutPartialTree for Ui {
         self.work.nodes_laid_out += 1;
         // Taffy takes a percent of a negative content box as a negative size, as in a flex item whose padding is larger than
         // its row. A box is never negative, so the size is clamped here.
-        let layout = &taffy::Layout { size: taffy::Size { width: layout.size.width.max(0.), height: layout.size.height.max(0.) }, ..*layout };
+        let layout = &taffy::Layout {
+            size: taffy::Size { width: layout.size.width.max(0.), height: layout.size.height.max(0.) },
+            ..*layout
+        };
         let node = &mut self.nodes[ix(id)];
         let placed = node.layout.location != layout.location || node.layout.size != layout.size;
         let moved = placed || node.layout.scrollable_overflow_rect != layout.scrollable_overflow_rect;
@@ -114,9 +119,14 @@ impl LayoutPartialTree for Ui {
                 let node = &mut nodes[i];
                 let style = &node.style;
                 let t = node.text.as_deref_mut().unwrap();
-                return compute_leaf_layout(inputs, style, |_, _| 0., |known, available| {
-                    measure_text(t, &mut **text, shapes, *frame, &mut stats.shapes, known, available)
-                });
+                return compute_leaf_layout(
+                    inputs,
+                    style,
+                    |_, _| 0.,
+                    |known, available| {
+                        measure_text(t, &mut **text, shapes, *frame, &mut stats.shapes, known, available)
+                    },
+                );
             }
             let placed = ui.work.nodes_laid_out;
             let is_grid = ui.nodes[i].grid.as_ref().is_some_and(|g| g.container);
@@ -137,7 +147,13 @@ impl LayoutPartialTree for Ui {
     }
 }
 
-pub(crate) fn ensure_run(t: &mut TextNode, backend: &mut dyn TextBackend, shapes: &mut ShapeCache, frame: u64, count: &mut u32) {
+pub(crate) fn ensure_run(
+    t: &mut TextNode,
+    backend: &mut dyn TextBackend,
+    shapes: &mut ShapeCache,
+    frame: u64,
+    count: &mut u32,
+) {
     if t.run.is_none() {
         *count += 1;
         t.run = Some(shape_text(t.font, t.style.size, &t.text, &t.spans, backend, shapes, frame));
@@ -145,7 +161,12 @@ pub(crate) fn ensure_run(t: &mut TextNode, backend: &mut dyn TextBackend, shapes
 }
 
 /// The shaped "…" of a text with a line limit. `None` for a text without one.
-pub(crate) fn ellipsis_run(t: &TextNode, backend: &mut dyn TextBackend, shapes: &mut ShapeCache, frame: u64) -> Option<Rc<ShapedRun>> {
+pub(crate) fn ellipsis_run(
+    t: &TextNode,
+    backend: &mut dyn TextBackend,
+    shapes: &mut ShapeCache,
+    frame: u64,
+) -> Option<Rc<ShapedRun>> {
     (t.style.max_lines > 0).then(|| shapes.shape(backend, t.font, t.style.size, "\u{2026}", frame))
 }
 
@@ -243,7 +264,8 @@ fn min_content_limit(style: &TextStyle, text: &str, run: &ShapedRun, ellipsis: O
 /// answers kept for that width are for the old text.
 pub(crate) fn patches_in_place(t: &TextNode, new_run: &ShapedRun, new_text: &str) -> bool {
     let Some(old_run) = t.run.as_deref() else { return false };
-    let one_whole_line = t.lines.len() == 1 && t.lines[0] == LineSpan::whole(old_run) && t.cut.is_none() && !t.lines_width.is_nan();
+    let one_whole_line =
+        t.lines.len() == 1 && t.lines[0] == LineSpan::whole(old_run) && t.cut.is_none() && !t.lines_width.is_nan();
     let breaks_with_width = t.style.wrap || t.style.max_lines > 0;
     one_whole_line
         && new_run.width == old_run.width
@@ -272,7 +294,9 @@ impl LayoutContainingBlock for Ui {
 /// reads the parent's height nowhere else to lay a node out.
 fn reads_parent_height(style: &taffy::Style) -> bool {
     let percent = |length: taffy::style::CompactLength| length.tag() == taffy::style::CompactLength::PERCENT_TAG;
-    percent(style.size.height.into_raw()) || percent(style.min_size.height.into_raw()) || percent(style.max_size.height.into_raw())
+    percent(style.size.height.into_raw())
+        || percent(style.min_size.height.into_raw())
+        || percent(style.max_size.height.into_raw())
 }
 
 /// The question as the cache keeps it: the parent's height is in it only when the node reads it.
@@ -580,9 +604,14 @@ fn same_but_overflow(fresh: &LayoutOutput, kept: &LayoutOutput) -> bool {
 /// Taffy then places the contribution by the node's location. Two outputs with
 /// equal extents give the parent the same contribution wherever the parent places
 /// the node, so the parent is not asked again.
-fn overflow_reaching_parent(output: &LayoutOutput, overflow: taffy::Point<taffy::Overflow>, contain: taffy::Contain) -> [f32; 4] {
+fn overflow_reaching_parent(
+    output: &LayoutOutput,
+    overflow: taffy::Point<taffy::Overflow>,
+    contain: taffy::Contain,
+) -> [f32; 4] {
     let is_scroll = overflow.x.is_scroll_container() || overflow.y.is_scroll_container();
-    let escapes = |o: taffy::Overflow| !is_scroll && !contain.contains_scrollable_overflow() && o == taffy::Overflow::Visible;
+    let escapes =
+        |o: taffy::Overflow| !is_scroll && !contain.contains_scrollable_overflow() && o == taffy::Overflow::Visible;
     let (px, py) = (escapes(overflow.x), escapes(overflow.y));
     let rect = output.scrollable_overflow_rect;
     let (w, h) = (output.size.width, output.size.height);

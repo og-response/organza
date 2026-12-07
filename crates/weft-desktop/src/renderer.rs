@@ -209,7 +209,8 @@ impl Renderer {
             compatible_surface: surface,
             apply_limit_buckets: false,
         };
-        let adapter = pollster::block_on(instance.request_adapter(&options)).map_err(|e| io_error("no usable GPU", e))?;
+        let adapter =
+            pollster::block_on(instance.request_adapter(&options)).map_err(|e| io_error("no usable GPU", e))?;
         let (surface_formats, alpha_mode) = match surface {
             Some(surface) => {
                 let caps = surface.get_capabilities(&adapter);
@@ -218,8 +219,13 @@ impl Renderer {
             None => (Vec::new(), wgpu::CompositeAlphaMode::Auto),
         };
         let descriptor = device_descriptor(adapter.limits());
-        let image_cap = if adapter.get_info().backend == wgpu::Backend::Dx12 { image_capacity(descriptor.required_limits.max_non_sampler_bindings) } else { usize::MAX };
-        let (device, queue) = pollster::block_on(adapter.request_device(&descriptor)).map_err(|e| io_error("no GPU device", e))?;
+        let image_cap = if adapter.get_info().backend == wgpu::Backend::Dx12 {
+            image_capacity(descriptor.required_limits.max_non_sampler_bindings)
+        } else {
+            usize::MAX
+        };
+        let (device, queue) =
+            pollster::block_on(adapter.request_device(&descriptor)).map_err(|e| io_error("no GPU device", e))?;
         drop(setup);
         if surface.is_some() {
             device.set_device_lost_callback(|reason, message| {
@@ -279,7 +285,12 @@ impl Renderer {
         });
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("weft"),
-            bind_group_layouts: &[Some(&texture_layout), Some(&texture_layout), Some(&texture_layout), Some(&uniform_layout)],
+            bind_group_layouts: &[
+                Some(&texture_layout),
+                Some(&texture_layout),
+                Some(&texture_layout),
+                Some(&uniform_layout),
+            ],
             immediate_size: 0,
         });
         let instance_layout = wgpu::VertexBufferLayout {
@@ -431,7 +442,8 @@ impl Renderer {
             // No version of a new buffer is kept by the layer, so 0 has no answer: every instance is copied.
             since = 0;
         }
-        let ranges = ui.layer_changes(layer, since).unwrap_or_else(|| std::iter::once(0..instances.len() as u32).collect());
+        let ranges =
+            ui.layer_changes(layer, since).unwrap_or_else(|| std::iter::once(0..instances.len() as u32).collect());
         if let Some(buffer) = &gpu.buffer {
             for range in join_close(ranges).iter().filter(|r| !r.is_empty()) {
                 let bytes = instance_bytes(&instances[range.start as usize..range.end as usize]);
@@ -492,7 +504,12 @@ impl Renderer {
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
         let group = texture_group(&self.device, &self.texture_layout, &view);
         self.queue.write_texture(
-            wgpu::TexelCopyTextureInfo { texture: &texture, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+            wgpu::TexelCopyTextureInfo {
+                texture: &texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
             &image.pixels,
             wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(width * 4), rows_per_image: Some(height) },
             wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
@@ -592,7 +609,8 @@ impl Renderer {
         let (width, height) = pixel_size(ui);
         self.release(ui);
         let view = texture.texture.create_view(&wgpu::TextureViewDescriptor::default());
-        let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("weft window") });
+        let mut encoder =
+            self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("weft window") });
         self.record(ui, &view, &mut encoder, (width, height));
         self.queue.submit([encoder.finish()]);
         self.queue.present(texture);
@@ -605,7 +623,13 @@ impl Renderer {
 
     /// Records the draw calls of the plan into `encoder`, clearing `target`
     /// first. Uploads what the plan needs before any pass borrows the buffers.
-    fn record(&mut self, ui: &Ui, target: &wgpu::TextureView, encoder: &mut wgpu::CommandEncoder, size: (usize, usize)) {
+    fn record(
+        &mut self,
+        ui: &Ui,
+        target: &wgpu::TextureView,
+        encoder: &mut wgpu::CommandEncoder,
+        size: (usize, usize),
+    ) {
         self.sync_atlases();
         let _ = self.device.poll(wgpu::PollType::Poll);
         let plan = ui.plan();
@@ -724,7 +748,13 @@ fn texture_group(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, view: &w
 }
 
 /// An empty 2D texture of `width` by `height` pixels.
-pub(crate) fn texture(device: &wgpu::Device, label: &str, (width, height): (u32, u32), format: wgpu::TextureFormat, usage: wgpu::TextureUsages) -> wgpu::Texture {
+pub(crate) fn texture(
+    device: &wgpu::Device,
+    label: &str,
+    (width, height): (u32, u32),
+    format: wgpu::TextureFormat,
+    usage: wgpu::TextureUsages,
+) -> wgpu::Texture {
     device.create_texture(&wgpu::TextureDescriptor {
         label: Some(label),
         size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
@@ -757,7 +787,12 @@ pub(crate) fn read_back(
         mapped_at_creation: false,
     });
     encoder.copy_texture_to_buffer(
-        wgpu::TexelCopyTextureInfo { texture, mip_level: 0, origin: wgpu::Origin3d { x, y, z: 0 }, aspect: wgpu::TextureAspect::All },
+        wgpu::TexelCopyTextureInfo {
+            texture,
+            mip_level: 0,
+            origin: wgpu::Origin3d { x, y, z: 0 },
+            aspect: wgpu::TextureAspect::All,
+        },
         wgpu::TexelCopyBufferInfo {
             buffer: &staging,
             layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row as u32), rows_per_image: Some(h) },
@@ -772,7 +807,10 @@ pub(crate) fn read_back(
         let _ = sender.send(result);
     });
     device.poll(wgpu::PollType::wait_indefinitely()).map_err(|e| io_error("the frame did not finish", e))?;
-    receiver.recv().map_err(|e| io_error("the readback did not run", e))?.map_err(|e| io_error("the readback failed", e))?;
+    receiver
+        .recv()
+        .map_err(|e| io_error("the readback did not run", e))?
+        .map_err(|e| io_error("the readback failed", e))?;
     let mut bytes = Vec::with_capacity(width * height * pixel);
     {
         let mapped = slice.get_mapped_range().map_err(|e| io_error("the readback is not mapped", e))?;
@@ -817,11 +855,29 @@ fn join_close(ranges: Vec<Range<u32>>) -> Vec<Range<u32>> {
 /// The uniforms of each plan item, each at its dynamic offset. Per item:
 /// `a` is the target size and the layer offset, `b` the scale, the mask
 /// atlas size and the zoom, `c` the colour atlas size and the opacity. Both atlases are square.
-fn uniform_bytes(plan: &[weft::scene::DrawItem], scale: f32, (tw, th): (usize, usize), (mask, colour): (usize, usize)) -> Vec<u8> {
+fn uniform_bytes(
+    plan: &[weft::scene::DrawItem],
+    scale: f32,
+    (tw, th): (usize, usize),
+    (mask, colour): (usize, usize),
+) -> Vec<u8> {
     let mut bytes = vec![0u8; plan.len() * UNIFORM_STRIDE];
     for (index, item) in plan.iter().enumerate() {
         let (mask, colour) = (mask as f32, colour as f32);
-        let values = [tw as f32, th as f32, item.offset.x, item.offset.y, scale, mask, mask, item.zoom, colour, colour, item.opacity, 0.];
+        let values = [
+            tw as f32,
+            th as f32,
+            item.offset.x,
+            item.offset.y,
+            scale,
+            mask,
+            mask,
+            item.zoom,
+            colour,
+            colour,
+            item.opacity,
+            0.,
+        ];
         let at = index * UNIFORM_STRIDE;
         for (k, v) in values.iter().enumerate() {
             bytes[at + 4 * k..at + 4 * k + 4].copy_from_slice(&v.to_ne_bytes());
@@ -866,7 +922,9 @@ mod tests {
         let descriptor = device_descriptor_for(wgpu::Limits::default(), true);
         assert_eq!(descriptor.required_limits.max_non_sampler_bindings, DX12_BINDINGS);
         match descriptor.memory_hints {
-            wgpu::MemoryHints::Manual { suballocated_device_memory_block_size } => assert_eq!(suballocated_device_memory_block_size, (1 << 20)..(4 << 20)),
+            wgpu::MemoryHints::Manual { suballocated_device_memory_block_size } => {
+                assert_eq!(suballocated_device_memory_block_size, (1 << 20)..(4 << 20))
+            }
             _ => panic!("Windows takes manual memory hints"),
         }
         let mut rest = descriptor.required_limits;
@@ -874,14 +932,32 @@ mod tests {
         assert_eq!(rest, wgpu::Limits::default(), "only the bindings differ");
     }
 
-
     #[test]
     fn a_clip_cuts_a_box_and_a_box_without_a_clip_or_border_keeps_its_colour_and_its_soft_edge() {
         let root = div()
             .size_full()
             .child(div().absolute().left(2.).top(2.).w(40.).h(40.).rounded(10.).bg(rgb(0xff0000)))
-            .child(div().absolute().left(50.).top(0.).w(20.).h(40.).overflow_hidden().child(div().absolute().left(-30.).top(0.).w(100.).h(40.).bg(rgb(0x0000ff))))
-            .child(div().absolute().left(0.).top(50.).w(30.).h(30.).border(4.).border_color(rgb(0x00ff00)).bg(rgb(0xff0000)));
+            .child(
+                div()
+                    .absolute()
+                    .left(50.)
+                    .top(0.)
+                    .w(20.)
+                    .h(40.)
+                    .overflow_hidden()
+                    .child(div().absolute().left(-30.).top(0.).w(100.).h(40.).bg(rgb(0x0000ff))),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .left(0.)
+                    .top(50.)
+                    .w(30.)
+                    .h(30.)
+                    .border(4.)
+                    .border_color(rgb(0x00ff00))
+                    .bg(rgb(0xff0000)),
+            );
         let mut ui = Ui::new(Box::new(FakeText::default()), size(100., 100.), 1., root);
         ui.prepare();
         let mut renderer = Renderer::new().unwrap();
@@ -889,7 +965,10 @@ mod tests {
         assert_eq!(pixel(&bytes, 100, 22, 22), [0x00, 0x00, 0xff, 0xff], "well inside the rounded box");
         assert_eq!(pixel(&bytes, 100, 2, 2), [255, 255, 255, 255], "the cut corner shows the page");
         let edge = pixel(&bytes, 100, 5, 4);
-        assert!(edge != [255, 255, 255, 255] && edge != [0x00, 0x00, 0xff, 0xff], "a soft pixel on the corner curve: {edge:?}");
+        assert!(
+            edge != [255, 255, 255, 255] && edge != [0x00, 0x00, 0xff, 0xff],
+            "a soft pixel on the corner curve: {edge:?}"
+        );
         assert_eq!(pixel(&bytes, 100, 60, 20), [0xff, 0x00, 0x00, 0xff], "inside the clip");
         assert_eq!(pixel(&bytes, 100, 45, 20), [255, 255, 255, 255], "left of the clip");
         assert_eq!(pixel(&bytes, 100, 75, 20), [255, 255, 255, 255], "right of the clip");
@@ -966,7 +1045,11 @@ mod tests {
             let held = renderer.images.len() + renderer.retiring.load(Ordering::Relaxed);
             assert!(held <= 3, "frame {frame}: {held} images held, live or still read by the GPU");
             if frame > 0 {
-                assert_eq!(pixel(&bytes, 10, usize::from(frame - 1) % 10, 0), [0, 0, frame - 1, 255], "frame {frame}: the newest image but one");
+                assert_eq!(
+                    pixel(&bytes, 10, usize::from(frame - 1) % 10, 0),
+                    [0, 0, frame - 1, 255],
+                    "frame {frame}: the newest image but one"
+                );
             }
         }
         assert!(renderer.take_errors().is_empty());
@@ -1023,13 +1106,19 @@ mod tests {
         assert_eq!(descriptor.required_limits, wgpu::Limits::default());
         assert!(matches!(descriptor.memory_hints, wgpu::MemoryHints::Performance));
         assert!(matches!(wgpu::MemoryHints::default(), wgpu::MemoryHints::Performance));
-        assert_eq!(matches!(device_descriptor(wgpu::Limits::default()).memory_hints, wgpu::MemoryHints::Manual { .. }), cfg!(windows));
+        assert_eq!(
+            matches!(device_descriptor(wgpu::Limits::default()).memory_hints, wgpu::MemoryHints::Manual { .. }),
+            cfg!(windows)
+        );
     }
 
     #[test]
     fn the_instance_skips_indirect_call_validation_and_keeps_every_other_flag() {
         let base = wgpu::InstanceDescriptor::new_without_display_handle();
-        assert!(base.flags.contains(wgpu::InstanceFlags::VALIDATION_INDIRECT_CALL), "wgpu still turns it on by default");
+        assert!(
+            base.flags.contains(wgpu::InstanceFlags::VALIDATION_INDIRECT_CALL),
+            "wgpu still turns it on by default"
+        );
         let before = base.flags;
         let flags = without_indirect_validation(base).flags;
         assert_eq!(flags, before - wgpu::InstanceFlags::VALIDATION_INDIRECT_CALL);
@@ -1144,13 +1233,24 @@ mod tests {
 
     #[test]
     fn close_changes_share_one_write_and_far_ones_do_not() {
-        assert_eq!(join_close(vec![0..2, 4..5, 5 + WRITE_GAP..6 + WRITE_GAP]), vec![0..5, 5 + WRITE_GAP..6 + WRITE_GAP]);
+        assert_eq!(
+            join_close(vec![0..2, 4..5, 5 + WRITE_GAP..6 + WRITE_GAP]),
+            vec![0..5, 5 + WRITE_GAP..6 + WRITE_GAP]
+        );
         assert!(join_close(Vec::new()).is_empty());
     }
 
     #[test]
     fn instance_bytes_hold_the_fields_in_order() {
-        let i = Instance { rect: [1., 2., 3., 4.], data: [5., 6., 7., 8.], clip: [9., 10., 11., 12.], color: 13, border_color: 14, border: 15., kind: 16 };
+        let i = Instance {
+            rect: [1., 2., 3., 4.],
+            data: [5., 6., 7., 8.],
+            clip: [9., 10., 11., 12.],
+            color: 13,
+            border_color: 14,
+            border: 15.,
+            kind: 16,
+        };
         let words: Vec<u32> = instance_bytes(&[i, i]).as_chunks().0.iter().map(|w| u32::from_ne_bytes(*w)).collect();
         let floats = |from: u32| (from..from + 4).map(|k| (k as f32).to_bits());
         let one: Vec<u32> = floats(1).chain(floats(5)).chain(floats(9)).chain([13, 14, 15f32.to_bits(), 16]).collect();

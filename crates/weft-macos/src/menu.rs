@@ -107,7 +107,12 @@ fn app_submenu(mtm: MainThreadMarker, menu: &Menu, first_tag: usize) -> Retained
 /// The bar entry that opens `menu`.
 fn holder(mtm: MainThreadMarker, title: &str, menu: &NSMenu) -> Retained<NSMenuItem> {
     let holder = unsafe {
-        NSMenuItem::initWithTitle_action_keyEquivalent(NSMenuItem::alloc(mtm), &NSString::from_str(title), None, &NSString::new())
+        NSMenuItem::initWithTitle_action_keyEquivalent(
+            NSMenuItem::alloc(mtm),
+            &NSString::from_str(title),
+            None,
+            &NSString::new(),
+        )
     };
     holder.setSubmenu(Some(menu));
     holder
@@ -119,7 +124,8 @@ fn app_entry(mtm: MainThreadMarker, item: &MenuItem, tag: usize) -> Retained<NSM
     if item.is_separator() {
         return NSMenuItem::separatorItem(mtm);
     }
-    let (key, flags) = item.key().and_then(equivalent).unwrap_or_else(|| (String::new(), NSEventModifierFlags::empty()));
+    let (key, flags) =
+        item.key().and_then(equivalent).unwrap_or_else(|| (String::new(), NSEventModifierFlags::empty()));
     let menu_item = unsafe {
         NSMenuItem::initWithTitle_action_keyEquivalent(
             NSMenuItem::alloc(mtm),
@@ -254,20 +260,37 @@ mod tests {
 
     #[test]
     fn hide_and_quit_use_the_standard_actions_and_keys() {
-        assert_eq!(find(APP, "hide:"), Item { title: "Hide {app}", action: "hide:", key: "h", modifiers: Modifiers::Command });
+        assert_eq!(
+            find(APP, "hide:"),
+            Item { title: "Hide {app}", action: "hide:", key: "h", modifiers: Modifiers::Command }
+        );
         assert_eq!(
             find(APP, "hideOtherApplications:"),
-            Item { title: "Hide Others", action: "hideOtherApplications:", key: "h", modifiers: Modifiers::CommandOption }
+            Item {
+                title: "Hide Others",
+                action: "hideOtherApplications:",
+                key: "h",
+                modifiers: Modifiers::CommandOption
+            }
         );
         assert_eq!(find(APP, "unhideAllApplications:").key, "");
-        assert_eq!(find(APP, "terminate:"), Item { title: "Quit {app}", action: "terminate:", key: "q", modifiers: Modifiers::Command });
+        assert_eq!(
+            find(APP, "terminate:"),
+            Item { title: "Quit {app}", action: "terminate:", key: "q", modifiers: Modifiers::Command }
+        );
     }
 
     #[test]
     fn the_edit_menu_starts_with_undo_and_redo_then_cut_copy_paste_and_select_all() {
         assert_eq!(titles(EDIT), ["Undo", "Redo", "", "Cut", "Copy", "Paste", "Select All"]);
-        assert_eq!(find(EDIT, "undo:"), Item { title: "Undo", action: "undo:", key: "z", modifiers: Modifiers::Command });
-        assert_eq!(find(EDIT, "redo:"), Item { title: "Redo", action: "redo:", key: "z", modifiers: Modifiers::CommandShift });
+        assert_eq!(
+            find(EDIT, "undo:"),
+            Item { title: "Undo", action: "undo:", key: "z", modifiers: Modifiers::Command }
+        );
+        assert_eq!(
+            find(EDIT, "redo:"),
+            Item { title: "Redo", action: "redo:", key: "z", modifiers: Modifiers::CommandShift }
+        );
         assert_eq!(find(EDIT, "cut:").key, "x");
         assert_eq!(find(EDIT, "copy:").key, "c");
         assert_eq!(find(EDIT, "paste:").key, "v");
@@ -319,7 +342,10 @@ mod tests {
     #[test]
     fn every_modifier_reaches_the_mask() {
         let key = Key { name: "a".into(), shift: true, control: true, option: true, command: true };
-        let all = NSEventModifierFlags::Shift | NSEventModifierFlags::Control | NSEventModifierFlags::Option | NSEventModifierFlags::Command;
+        let all = NSEventModifierFlags::Shift
+            | NSEventModifierFlags::Control
+            | NSEventModifierFlags::Option
+            | NSEventModifierFlags::Command;
         assert_eq!(equivalent(&key).map(|(_, flags)| flags), Some(all));
         assert_eq!(equivalent(&shortcut("a")).map(|(_, flags)| flags), Some(NSEventModifierFlags::empty()));
     }

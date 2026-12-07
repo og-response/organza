@@ -7,7 +7,13 @@ use weft_widgets::Theme;
 
 fn main() {
     let theme = if dark_appearance() { Theme::dark() } else { Theme::light() };
-    let options = WindowOptions { title: "Widgets".into(), width: 520., height: 760., clear: theme.background, ..Default::default() };
+    let options = WindowOptions {
+        title: "Widgets".into(),
+        width: 520.,
+        height: 760.,
+        clear: theme.background,
+        ..Default::default()
+    };
     run(options, move |ui| {
         build(ui, &theme);
         Box::new(())
@@ -21,7 +27,12 @@ fn build(ui: &mut Ui, theme: &Theme) {
     let rows: Vec<El> = (0..12)
         .map(|i| {
             let fill = if i % 2 == 0 { theme.surface } else { theme.hover };
-            div().w_full().px(10.).py(6.).bg(fill).child(text(format!("Row {}", i + 1)).text_size(theme.text_size).text_color(theme.text))
+            div()
+                .w_full()
+                .px(10.)
+                .py(6.)
+                .bg(fill)
+                .child(text(format!("Row {}", i + 1)).text_size(theme.text_size).text_color(theme.text))
         })
         .collect();
     let page = div()
@@ -44,10 +55,31 @@ fn build(ui: &mut Ui, theme: &Theme) {
         .child(theme.text_field("").placeholder("Name").w(260.))
         .child(theme.text_field("Ada Lovelace").w(260.))
         .child(heading("Toggles"))
-        .child(div().flex_row().gap(24.).items_center().child(theme.checkbox("Notify me", true, |_, _| {})).child(theme.checkbox("Newsletter", false, |_, _| {})))
-        .child(div().flex_row().gap(24.).items_center().child(theme.switch(false, |_, _| {})).child(theme.switch(true, |_, _| {})))
+        .child(
+            div()
+                .flex_row()
+                .gap(24.)
+                .items_center()
+                .child(theme.checkbox("Notify me", true, |_, _| {}))
+                .child(theme.checkbox("Newsletter", false, |_, _| {})),
+        )
+        .child(
+            div()
+                .flex_row()
+                .gap(24.)
+                .items_center()
+                .child(theme.switch(false, |_, _| {}))
+                .child(theme.switch(true, |_, _| {})),
+        )
         .child(heading("Sliders"))
-        .child(div().flex_col().gap(10.).child(theme.slider(0., |_, _| {})).child(theme.slider(0.4, |_, _| {})).child(theme.slider(1., |_, _| {})))
+        .child(
+            div()
+                .flex_col()
+                .gap(10.)
+                .child(theme.slider(0., |_, _| {}))
+                .child(theme.slider(0.4, |_, _| {}))
+                .child(theme.slider(1., |_, _| {})),
+        )
         .child(heading("Select"))
         .child(theme.select(&["Small", "Medium", "Large"], 1, |_, _| {}).slot(&select))
         .child(heading("Scroll area"))

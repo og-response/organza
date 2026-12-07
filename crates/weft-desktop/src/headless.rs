@@ -136,7 +136,8 @@ mod tests {
     fn frames_are_numbered_from_one_and_run_at_60_hz() {
         let seen = Rc::new(RefCell::new(Vec::new()));
         let sink = seen.clone();
-        let mut app = Headless::with_text(&WindowOptions::default(), 1., fake, move |_| Box::new(Clock { seen: sink })).unwrap();
+        let mut app =
+            Headless::with_text(&WindowOptions::default(), 1., fake, move |_| Box::new(Clock { seen: sink })).unwrap();
         for _ in 0..3 {
             app.frame();
         }
@@ -160,10 +161,13 @@ mod tests {
         let runs = Rc::new(Cell::new(0));
         let counter = runs.clone();
         let save = Key { name: "s".into(), command: true, ..Default::default() };
-        let options = WindowOptions {
-            menus: vec![Menu::new("File").item(MenuItem::new("Save", move |_: &mut Ui| counter.set(counter.get() + 1)).shortcut(save.clone()))],
-            ..Default::default()
-        };
+        let options =
+            WindowOptions {
+                menus: vec![Menu::new("File").item(
+                    MenuItem::new("Save", move |_: &mut Ui| counter.set(counter.get() + 1)).shortcut(save.clone()),
+                )],
+                ..Default::default()
+            };
         let mut app = Headless::with_text(&options, 1., fake, |_| Box::new(())).unwrap();
         assert!(app.key(&save));
         assert_eq!(runs.get(), 1);
@@ -177,7 +181,9 @@ mod tests {
         let counter = runs.clone();
         let unknown = Key { name: "notarealkey".into(), command: true, ..Default::default() };
         let options = WindowOptions {
-            menus: vec![Menu::new("File").item(MenuItem::new("Nope", move |_: &mut Ui| counter.set(counter.get() + 1)).shortcut(unknown.clone()))],
+            menus: vec![Menu::new("File").item(
+                MenuItem::new("Nope", move |_: &mut Ui| counter.set(counter.get() + 1)).shortcut(unknown.clone()),
+            )],
             ..Default::default()
         };
         let mut app = Headless::with_text(&options, 1., fake, |_| Box::new(())).unwrap();
@@ -191,7 +197,10 @@ mod tests {
         let counter = runs.clone();
         let x = Key { name: "x".into(), command: true, ..Default::default() };
         let options = WindowOptions {
-            menus: vec![Menu::new("File").item(MenuItem::new("X", move |_: &mut Ui| counter.set(counter.get() + 1)).shortcut(x.clone()))],
+            menus: vec![
+                Menu::new("File")
+                    .item(MenuItem::new("X", move |_: &mut Ui| counter.set(counter.get() + 1)).shortcut(x.clone())),
+            ],
             ..Default::default()
         };
         let mut app = Headless::with_text(&options, 1., fake, |ui| {

@@ -549,7 +549,10 @@ fn a_multi_line_caret_wraps_onto_a_later_line() {
     insert(&mut ui, "abcdefghijklmnop");
     let bounds = ui.bounds(id).unwrap();
     let caret = ui.caret_rect(id).unwrap();
-    assert!((caret.y - (bounds.y + 3. * LINE)).abs() < 0.01, "16 characters, 5 to a line: caret on line 4 at {caret:?}");
+    assert!(
+        (caret.y - (bounds.y + 3. * LINE)).abs() < 0.01,
+        "16 characters, 5 to a line: caret on line 4 at {caret:?}"
+    );
 }
 
 // Painting.
@@ -766,13 +769,23 @@ fn the_wheel_stops_at_the_text_end_with_the_last_line_at_the_box_bottom() {
     let last = field_layer(&ui, id).last().unwrap().rect[1];
     // The text is 10 lines and the box 60 high: the last line's top is 9 lines
     // down from the first, less the 10 lines minus the box that scrolled away.
-    assert!((last - first - (bounds.h - LINE)).abs() < 1., "the last line is at the bottom: first {first}, last {last}");
+    assert!(
+        (last - first - (bounds.h - LINE)).abs() < 1.,
+        "the last line is at the bottom: first {first}, last {last}"
+    );
 }
 
 #[test]
 fn a_wheel_over_an_input_that_fits_scrolls_its_ancestor() {
     let (scroller, slot) = (Slot::default(), Slot::default());
-    let mut ui = ui_with(div().h(100.).overflow_y_scroll().slot(&scroller).child(boxed("one line", 60.).slot(&slot)).child(div().h(300.)));
+    let mut ui = ui_with(
+        div()
+            .h(100.)
+            .overflow_y_scroll()
+            .slot(&scroller)
+            .child(boxed("one line", 60.).slot(&slot))
+            .child(div().h(300.)),
+    );
     let (id, container) = (slot.get().unwrap(), scroller.get().unwrap());
     let bounds = ui.bounds(id).unwrap();
     ui.dispatch(Event::Scroll { pos: point(bounds.x + 5., bounds.y + 5.), delta: point(0., 30.) });
@@ -782,7 +795,14 @@ fn a_wheel_over_an_input_that_fits_scrolls_its_ancestor() {
 #[test]
 fn a_wheel_over_an_input_that_does_not_fit_leaves_its_ancestor_alone() {
     let (scroller, slot) = (Slot::default(), Slot::default());
-    let mut ui = ui_with(div().h(100.).overflow_y_scroll().slot(&scroller).child(boxed(&lines(10), 60.).slot(&slot)).child(div().h(300.)));
+    let mut ui = ui_with(
+        div()
+            .h(100.)
+            .overflow_y_scroll()
+            .slot(&scroller)
+            .child(boxed(&lines(10), 60.).slot(&slot))
+            .child(div().h(300.)),
+    );
     let (id, container) = (slot.get().unwrap(), scroller.get().unwrap());
     let bounds = ui.bounds(id).unwrap();
     ui.dispatch(Event::Scroll { pos: point(bounds.x + 5., bounds.y + 5.), delta: point(0., 30.) });
@@ -813,7 +833,6 @@ fn blurring_ends_the_composition_and_keeps_its_text() {
     assert_eq!(ui.input_marked(id), None);
     assert_eq!(text_of(&ui, id), "abxy");
 }
-
 
 // Selecting a range, as an input system does when it replaces text.
 
@@ -919,7 +938,14 @@ fn an_unfocused_input_that_gets_shorter_only_clamps_its_scroll() {
 #[test]
 fn the_wheel_goes_to_the_ancestor_once_the_input_is_at_its_end() {
     let (scroller, slot) = (Slot::default(), Slot::default());
-    let mut ui = ui_with(div().h(100.).overflow_y_scroll().slot(&scroller).child(boxed(&lines(10), 60.).slot(&slot)).child(div().h(300.)));
+    let mut ui = ui_with(
+        div()
+            .h(100.)
+            .overflow_y_scroll()
+            .slot(&scroller)
+            .child(boxed(&lines(10), 60.).slot(&slot))
+            .child(div().h(300.)),
+    );
     let (id, container) = (slot.get().unwrap(), scroller.get().unwrap());
     let bounds = ui.bounds(id).unwrap();
     let pos = point(bounds.x + 5., bounds.y + 5.);
@@ -933,15 +959,27 @@ fn the_wheel_goes_to_the_ancestor_once_the_input_is_at_its_end() {
 
 #[test]
 fn selection_rows_meet_on_device_pixels_at_a_fractional_origin() {
-    let mut ui = ui_with(div().flex_col().child(div().h(10.3)).child(text_input("aaaa\nbbbb").multiline().w(200.).slot(&Slot::default())));
+    let mut ui = ui_with(
+        div()
+            .flex_col()
+            .child(div().h(10.3))
+            .child(text_input("aaaa\nbbbb").multiline().w(200.).slot(&Slot::default())),
+    );
     let id = ui.children(ui.root())[0];
     let id = ui.children(id)[1];
     ui.set_input_selection(id, 0..9);
     ui.prepare();
-    let rows: Vec<Rect> = field_layer(&ui, id).iter().filter(|i| i.kind == KIND_QUAD).map(|i| Rect::new(i.rect[0], i.rect[1], i.rect[2], i.rect[3])).collect();
+    let rows: Vec<Rect> = field_layer(&ui, id)
+        .iter()
+        .filter(|i| i.kind == KIND_QUAD)
+        .map(|i| Rect::new(i.rect[0], i.rect[1], i.rect[2], i.rect[3]))
+        .collect();
     assert_eq!(rows.len(), 2, "one selection row per line");
     for r in &rows {
-        assert!((r.y - r.y.round()).abs() < 1e-4 && (r.bottom() - r.bottom().round()).abs() < 1e-4, "edges on pixels: {r:?}");
+        assert!(
+            (r.y - r.y.round()).abs() < 1e-4 && (r.bottom() - r.bottom().round()).abs() < 1e-4,
+            "edges on pixels: {r:?}"
+        );
     }
     assert_eq!(rows[0].bottom(), rows[1].y, "the first row ends where the second starts");
 }
@@ -1019,7 +1057,12 @@ fn focus_moves_through_the_focusable_nodes_in_tree_order_and_wraps() {
     let root = div()
         .flex_col()
         .child(div().focusable().slot(&slots[0]))
-        .child(div().child(div().focusable().slot(&slots[1])).child(text("plain")).child(div().focusable().slot(&slots[2])))
+        .child(
+            div()
+                .child(div().focusable().slot(&slots[1]))
+                .child(text("plain"))
+                .child(div().focusable().slot(&slots[2])),
+        )
         .child(div().focusable().slot(&slots[3]));
     let mut ui = ui_with(root);
     let [a, b, c, d]: [NodeId; 4] = ids(&slots).try_into().unwrap();
@@ -1043,7 +1086,8 @@ fn focus_moves_through_the_focusable_nodes_in_tree_order_and_wraps() {
 #[test]
 fn focus_moves_from_nothing_go_to_the_first_or_the_last() {
     let slots: Vec<Slot> = (0..2).map(|_| Slot::default()).collect();
-    let mut ui = ui_with(div().flex_col().child(div().focusable().slot(&slots[0])).child(div().focusable().slot(&slots[1])));
+    let mut ui =
+        ui_with(div().flex_col().child(div().focusable().slot(&slots[0])).child(div().focusable().slot(&slots[1])));
     let [first, last]: [NodeId; 2] = ids(&slots).try_into().unwrap();
     ui.focus_previous();
     assert_eq!(ui.focused(), Some(last));
@@ -1076,7 +1120,11 @@ fn a_node_focused_by_the_keyboard_is_scrolled_into_view_in_its_scroll_container(
     let (list_slot, item_slot) = (Slot::default(), Slot::default());
     let mut list = div().h(100.).flex_col().overflow_y_scroll().slot(&list_slot);
     for i in 0..10 {
-        let row = if i == 7 { div().h(30.).flex_shrink_0().focusable().slot(&item_slot) } else { div().h(30.).flex_shrink_0() };
+        let row = if i == 7 {
+            div().h(30.).flex_shrink_0().focusable().slot(&item_slot)
+        } else {
+            div().h(30.).flex_shrink_0()
+        };
         list = list.child(row);
     }
     let mut ui = ui_with(list);
@@ -1124,15 +1172,10 @@ fn a_key_goes_to_the_focused_node_then_up_the_tree_until_a_handler_takes_it() {
                         parent_log.borrow_mut().push("parent");
                         true
                     })
-                    .child(
-                        div()
-                            .focusable()
-                            .slot(&child)
-                            .on_key(move |_, _, _| {
-                                child_log.borrow_mut().push("child");
-                                false
-                            }),
-                    ),
+                    .child(div().focusable().slot(&child).on_key(move |_, _, _| {
+                        child_log.borrow_mut().push("child");
+                        false
+                    })),
             ),
     );
     let mut ui = ui_with(root);
@@ -1176,7 +1219,8 @@ fn enter_on_a_focused_node_without_a_click_handler_does_nothing() {
 #[test]
 fn tab_and_shift_tab_move_the_focus_unless_a_handler_takes_the_key() {
     let slots: Vec<Slot> = (0..2).map(|_| Slot::default()).collect();
-    let mut ui = ui_with(div().flex_col().child(div().focusable().slot(&slots[0])).child(div().focusable().slot(&slots[1])));
+    let mut ui =
+        ui_with(div().flex_col().child(div().focusable().slot(&slots[0])).child(div().focusable().slot(&slots[1])));
     let [a, b]: [NodeId; 2] = ids(&slots).try_into().unwrap();
     ui.focus(a);
     assert!(ui.key(&key("tab")));
@@ -1185,7 +1229,12 @@ fn tab_and_shift_tab_move_the_focus_unless_a_handler_takes_the_key() {
     assert_eq!(ui.focused(), Some(a));
 
     let taker = Slot::default();
-    let mut ui = ui_with(div().flex_col().child(div().focusable().slot(&taker).on_key(|_, _, k| k.name == "tab")).child(div().focusable()));
+    let mut ui = ui_with(
+        div()
+            .flex_col()
+            .child(div().focusable().slot(&taker).on_key(|_, _, k| k.name == "tab"))
+            .child(div().focusable()),
+    );
     let t = taker.get().unwrap();
     ui.focus(t);
     assert!(ui.key(&key("tab")));
@@ -1195,7 +1244,8 @@ fn tab_and_shift_tab_move_the_focus_unless_a_handler_takes_the_key() {
 #[test]
 fn tab_in_a_single_line_input_moves_the_focus_to_the_next_node() {
     let slots: Vec<Slot> = (0..2).map(|_| Slot::default()).collect();
-    let mut ui = ui_with(div().flex_col().child(text_input("ab").slot(&slots[0])).child(div().focusable().slot(&slots[1])));
+    let mut ui =
+        ui_with(div().flex_col().child(text_input("ab").slot(&slots[0])).child(div().focusable().slot(&slots[1])));
     let [field, button]: [NodeId; 2] = ids(&slots).try_into().unwrap();
     ui.focus(field);
     assert!(ui.key(&key("tab")));
@@ -1225,7 +1275,16 @@ fn a_key_handler_can_use_the_ui_it_is_given() {
 
 #[test]
 fn focus_paint_shows_only_for_keyboard_focus_and_patches_under_pressed_and_hover() {
-    let (mut ui, id) = node(div().w(40.).h(40.).focusable().bg(rgb(0x000000)).hover_bg(rgb(0x222222)).active_bg(rgb(0x333333)).focus_bg(rgb(0x111111)));
+    let (mut ui, id) = node(
+        div()
+            .w(40.)
+            .h(40.)
+            .focusable()
+            .bg(rgb(0x000000))
+            .hover_bg(rgb(0x222222))
+            .active_bg(rgb(0x333333))
+            .focus_bg(rgb(0x111111)),
+    );
     ui.focus(id);
     assert_eq!(shown_bg(&ui, id), rgb(0x000000), "a focus from code does not show the focus paint");
     ui.blur();
@@ -1253,7 +1312,13 @@ fn a_press_that_focuses_a_node_does_not_show_the_focus_paint() {
 
 #[test]
 fn focus_paint_sets_the_border_and_the_shadow_too() {
-    let (mut ui, id) = node(div().focusable().border_color(Color::BLACK).focus_border_color(rgb(0x0000ff)).focus_shadow(Color::BLACK, point(0., 2.), 4., 0.));
+    let (mut ui, id) =
+        node(div().focusable().border_color(Color::BLACK).focus_border_color(rgb(0x0000ff)).focus_shadow(
+            Color::BLACK,
+            point(0., 2.),
+            4.,
+            0.,
+        ));
     ui.focus_next();
     let paint = ui.nodes[ui.resolve(id).unwrap() as usize].paint().clone();
     assert_eq!(paint.border_color, rgb(0x0000ff));
@@ -1272,7 +1337,12 @@ fn a_drag_gets_start_move_and_one_end_with_window_and_local_points() {
     let log = Rc::new(RefCell::new(Vec::new()));
     let l = log.clone();
     let slot = Slot::default();
-    let mut ui = ui_with(div().flex_col().child(div().h(30.)).child(div().w(100.).h(50.).slot(&slot).on_drag(move |_, _, e| l.borrow_mut().push(e))));
+    let mut ui = ui_with(
+        div()
+            .flex_col()
+            .child(div().h(30.))
+            .child(div().w(100.).h(50.).slot(&slot).on_drag(move |_, _, e| l.borrow_mut().push(e))),
+    );
     press(&mut ui, point(10., 40.));
     ui.dispatch(Event::MouseMove { pos: point(150., 90.) });
     ui.dispatch(Event::MouseUp { pos: point(150., 90.) });
@@ -1303,7 +1373,13 @@ fn a_drag_that_leaves_the_window_ends_once() {
 fn a_drag_from_a_descendant_goes_to_the_nearest_drag_handler_above_it() {
     let log = Rc::new(RefCell::new(Vec::new()));
     let l = log.clone();
-    let (mut ui, id) = node(div().w(100.).h(100.).on_drag(move |_, _, e| l.borrow_mut().push((e.phase, e.local))).child(div().w(20.).h(20.)));
+    let (mut ui, id) = node(
+        div()
+            .w(100.)
+            .h(100.)
+            .on_drag(move |_, _, e| l.borrow_mut().push((e.phase, e.local)))
+            .child(div().w(20.).h(20.)),
+    );
     press(&mut ui, point(5., 5.));
     release(&mut ui, point(5., 5.));
     assert_eq!(ui.bounds(id).map(|b| (b.x, b.y)), Some((0., 0.)));
@@ -1329,7 +1405,11 @@ fn removing_the_focused_or_the_dragged_node_ends_its_focus_and_drag_without_a_pa
     let log = Rc::new(RefCell::new(0));
     let l = log.clone();
     let slot = Slot::default();
-    let mut ui = ui_with(div().flex_col().child(div().w(100.).h(50.).focusable().slot(&slot).on_drag(move |_, _, _| *l.borrow_mut() += 1)));
+    let mut ui = ui_with(
+        div()
+            .flex_col()
+            .child(div().w(100.).h(50.).focusable().slot(&slot).on_drag(move |_, _, _| *l.borrow_mut() += 1)),
+    );
     let id = slot.get().unwrap();
     press(&mut ui, point(10., 10.));
     assert_eq!((ui.focused(), *log.borrow()), (Some(id), 1));
@@ -1344,7 +1424,9 @@ fn removing_the_focused_or_the_dragged_node_ends_its_focus_and_drag_without_a_pa
 #[test]
 fn tab_in_a_multi_line_input_is_left_to_the_input_but_shift_tab_still_moves_the_focus() {
     let slots: Vec<Slot> = (0..2).map(|_| Slot::default()).collect();
-    let mut ui = ui_with(div().flex_col().child(text_input("ab").multiline().slot(&slots[0])).child(div().focusable().slot(&slots[1])));
+    let mut ui = ui_with(
+        div().flex_col().child(text_input("ab").multiline().slot(&slots[0])).child(div().focusable().slot(&slots[1])),
+    );
     let [field, button]: [NodeId; 2] = ids(&slots).try_into().unwrap();
     ui.focus(field);
     assert!(!ui.key(&key("tab")), "Tab is for the input, which inserts a tab");
@@ -1368,10 +1450,13 @@ fn a_handler_that_removes_its_ancestors_does_not_pass_the_key_to_a_node_that_reu
                     parent_log.borrow_mut().push("parent");
                     ui.remove(grand_of_parent.get().expect("mounted"));
                     let fresh_log = fresh_log.clone();
-                    ui.append(ui.root(), div().slot(&fresh).on_key(move |_, _, _| {
-                        fresh_log.borrow_mut().push("fresh");
-                        true
-                    }));
+                    ui.append(
+                        ui.root(),
+                        div().slot(&fresh).on_key(move |_, _, _| {
+                            fresh_log.borrow_mut().push("fresh");
+                            true
+                        }),
+                    );
                     false
                 })
                 .child(div().focusable().slot(&child)),
@@ -1480,7 +1565,9 @@ fn a_node_under_a_hidden_ancestor_does_not_take_the_focus_either_when_the_ancest
 fn focus_visible_shows_the_focus_paint_and_reveals_the_node() {
     let focus = rgb(0x333333);
     let (list, item) = (Slot::default(), Slot::default());
-    let mut ui = ui_with(div().w(100.).h(50.).overflow_y_scroll().slot(&list).child(div().h(200.).child(div().absolute().left(0.).top(150.).w(20.).h(20.).focusable().focus_bg(focus).slot(&item))));
+    let mut ui = ui_with(div().w(100.).h(50.).overflow_y_scroll().slot(&list).child(
+        div().h(200.).child(div().absolute().left(0.).top(150.).w(20.).h(20.).focusable().focus_bg(focus).slot(&item)),
+    ));
     let id = item.get().unwrap();
     ui.focus_visible(id);
     ui.prepare();
@@ -1514,8 +1601,18 @@ fn the_caret_is_reported_where_a_base_transform_draws_it() {
     scaled.prepare();
     let (caret, centre) = (plain.caret_rect(id).unwrap(), plain.bounds(id).unwrap().center());
     let drawn = scaled.caret_rect(sid).unwrap();
-    let expected = Rect::new(centre.x + (caret.x - centre.x) * 2., centre.y + (caret.y - centre.y) * 2., caret.w * 2., caret.h * 2.);
-    assert!((drawn.x - expected.x).abs() < 1e-3 && (drawn.y - expected.y).abs() < 1e-3 && (drawn.h - expected.h).abs() < 1e-3, "{drawn:?} vs {expected:?}");
+    let expected = Rect::new(
+        centre.x + (caret.x - centre.x) * 2.,
+        centre.y + (caret.y - centre.y) * 2.,
+        caret.w * 2.,
+        caret.h * 2.,
+    );
+    assert!(
+        (drawn.x - expected.x).abs() < 1e-3
+            && (drawn.y - expected.y).abs() < 1e-3
+            && (drawn.h - expected.h).abs() < 1e-3,
+        "{drawn:?} vs {expected:?}"
+    );
 }
 
 // The wheel handlers of `on_wheel`.
@@ -1523,7 +1620,9 @@ fn the_caret_is_reported_where_a_base_transform_draws_it() {
 /// A 100 by 100 scroll box of 300 px content, holding `inner` as its first child.
 fn scroll_box_with(inner: El) -> (Ui, NodeId, NodeId) {
     let (scroller, slot) = (Slot::default(), Slot::default());
-    let ui = ui_with(div().w(100.).h(100.).overflow_y_scroll().slot(&scroller).child(inner.slot(&slot)).child(div().h(300.)));
+    let ui = ui_with(
+        div().w(100.).h(100.).overflow_y_scroll().slot(&scroller).child(inner.slot(&slot)).child(div().h(300.)),
+    );
     (ui, slot.get().unwrap(), scroller.get().unwrap())
 }
 
@@ -1578,10 +1677,17 @@ fn the_wheel_walks_up_to_an_ancestor_handler_when_nothing_below_takes_it() {
     let outer = Slot::default();
     let (mut ui, id) = {
         let slot = Slot::default();
-        let ui = ui_with(div().w(100.).h(100.).on_wheel(move |_, n, _| {
-            s.set(Some(n));
-            true
-        }).slot(&outer).child(div().w(100.).h(40.).slot(&slot)));
+        let ui = ui_with(
+            div()
+                .w(100.)
+                .h(100.)
+                .on_wheel(move |_, n, _| {
+                    s.set(Some(n));
+                    true
+                })
+                .slot(&outer)
+                .child(div().w(100.).h(40.).slot(&slot)),
+        );
         (ui, slot.get().unwrap())
     };
     let bounds = ui.bounds(id).unwrap();
@@ -1594,10 +1700,16 @@ fn an_inner_scroll_box_that_moves_ends_the_walk_before_an_outer_handler() {
     let outer_called = Rc::new(Cell::new(false));
     let o = outer_called.clone();
     let (scroller, slot) = (Slot::default(), Slot::default());
-    let mut ui = ui_with(div().w(200.).h(200.).on_wheel(move |_, _, _| {
-        o.set(true);
-        true
-    }).child(div().w(100.).h(100.).overflow_y_scroll().slot(&scroller).child(div().h(300.).slot(&slot))));
+    let mut ui = ui_with(
+        div()
+            .w(200.)
+            .h(200.)
+            .on_wheel(move |_, _, _| {
+                o.set(true);
+                true
+            })
+            .child(div().w(100.).h(100.).overflow_y_scroll().slot(&scroller).child(div().h(300.).slot(&slot))),
+    );
     let id = slot.get().unwrap();
     let bounds = ui.bounds(id).unwrap();
     assert!(ui.dispatch(Event::Scroll { pos: point(bounds.x + 5., bounds.y + 5.), delta: point(0., 30.) }));
@@ -1611,13 +1723,20 @@ fn an_on_wheel_handler_may_remove_its_own_node() {
     let (s, slot) = (seen.clone(), Slot::default());
     let (mut ui, _) = {
         let outer = Slot::default();
-        let ui = ui_with(div().w(100.).h(100.).on_wheel(move |_, _, _| {
-            s.set(true);
-            true
-        }).slot(&outer).child(div().w(100.).h(40.).slot(&slot).on_wheel(|ui, id, _| {
-            ui.remove(id);
-            false
-        })));
+        let ui = ui_with(
+            div()
+                .w(100.)
+                .h(100.)
+                .on_wheel(move |_, _, _| {
+                    s.set(true);
+                    true
+                })
+                .slot(&outer)
+                .child(div().w(100.).h(40.).slot(&slot).on_wheel(|ui, id, _| {
+                    ui.remove(id);
+                    false
+                })),
+        );
         (ui, outer.get().unwrap())
     };
     let id = slot.get().unwrap();
@@ -1679,7 +1798,8 @@ fn undo_and_redo_call_on_change_once_each_and_nothing_to_undo_does_nothing() {
 #[test]
 fn can_undo_and_can_redo_are_false_for_a_node_that_is_not_an_input() {
     let (field, plain) = (Slot::default(), Slot::default());
-    let mut ui = ui_with(div().size_full().flex_col().child(text_input("").slot(&field)).child(text("label").slot(&plain)));
+    let mut ui =
+        ui_with(div().size_full().flex_col().child(text_input("").slot(&field)).child(text("label").slot(&plain)));
     let (id, other) = (field.get().unwrap(), plain.get().unwrap());
     ui.focus(id);
     insert(&mut ui, "a");
@@ -1962,7 +2082,15 @@ fn undo_returns_false_when_the_step_leaves_the_text_caret_and_selection_as_they_
 fn a_horizontal_wheel_moves_an_x_scroll_container_and_calls_on_scroll_once() {
     let (calls, slot) = (Rc::new(Cell::new(0)), Slot::default());
     let k = calls.clone();
-    let mut ui = ui_with(div().w(100.).h(50.).overflow_x_scroll().slot(&slot).on_scroll(move |_, _| k.set(k.get() + 1)).child(div().w(300.).h(20.)));
+    let mut ui = ui_with(
+        div()
+            .w(100.)
+            .h(50.)
+            .overflow_x_scroll()
+            .slot(&slot)
+            .on_scroll(move |_, _| k.set(k.get() + 1))
+            .child(div().w(300.).h(20.)),
+    );
     let id = slot.get().unwrap();
     let b = ui.bounds(id).unwrap();
     ui.dispatch(Event::Scroll { pos: point(b.x + 5., b.y + 5.), delta: point(30., 0.) });
@@ -1973,11 +2101,10 @@ fn a_horizontal_wheel_moves_an_x_scroll_container_and_calls_on_scroll_once() {
 #[test]
 fn one_wheel_event_moves_an_inner_container_sideways_and_an_outer_one_down() {
     let (inner, outer) = (Slot::default(), Slot::default());
-    let mut ui = ui_with(
-        div().w(200.).h(100.).overflow_y_scroll().slot(&outer).child(
+    let mut ui =
+        ui_with(div().w(200.).h(100.).overflow_y_scroll().slot(&outer).child(
             div().h(400.).child(div().w(200.).h(50.).overflow_x_scroll().slot(&inner).child(div().w(400.).h(20.))),
-        ),
-    );
+        ));
     let (x, y) = (inner.get().unwrap(), outer.get().unwrap());
     let b = ui.bounds(x).unwrap();
     ui.dispatch(Event::Scroll { pos: point(b.x + 5., b.y + 5.), delta: point(30., 30.) });
@@ -1988,11 +2115,9 @@ fn one_wheel_event_moves_an_inner_container_sideways_and_an_outer_one_down() {
 #[test]
 fn at_its_sideways_end_a_container_leaves_the_x_to_the_next_one_out() {
     let (inner, outer) = (Slot::default(), Slot::default());
-    let mut ui = ui_with(
-        div().w(200.).h(100.).overflow_scroll().slot(&outer).child(
-            div().w(400.).h(300.).child(div().w(200.).h(50.).overflow_x_scroll().slot(&inner).child(div().w(400.).h(20.))),
-        ),
-    );
+    let mut ui = ui_with(div().w(200.).h(100.).overflow_scroll().slot(&outer).child(
+        div().w(400.).h(300.).child(div().w(200.).h(50.).overflow_x_scroll().slot(&inner).child(div().w(400.).h(20.))),
+    ));
     let (x, y) = (inner.get().unwrap(), outer.get().unwrap());
     ui.scroll_to_x(x, 1e9);
     let b = ui.bounds(x).unwrap();
@@ -2005,7 +2130,15 @@ fn at_its_sideways_end_a_container_leaves_the_x_to_the_next_one_out() {
 fn a_container_that_moves_both_ways_for_one_event_calls_on_scroll_once() {
     let (calls, slot) = (Rc::new(Cell::new(0)), Slot::default());
     let k = calls.clone();
-    let mut ui = ui_with(div().w(100.).h(50.).overflow_scroll().slot(&slot).on_scroll(move |_, _| k.set(k.get() + 1)).child(div().w(300.).h(200.)));
+    let mut ui = ui_with(
+        div()
+            .w(100.)
+            .h(50.)
+            .overflow_scroll()
+            .slot(&slot)
+            .on_scroll(move |_, _| k.set(k.get() + 1))
+            .child(div().w(300.).h(200.)),
+    );
     let id = slot.get().unwrap();
     let b = ui.bounds(id).unwrap();
     ui.dispatch(Event::Scroll { pos: point(b.x + 5., b.y + 5.), delta: point(20., 20.) });
@@ -2026,7 +2159,15 @@ fn a_vertical_container_takes_no_sideways_wheel() {
 #[test]
 fn scroll_to_x_clamps_and_ignores_nan_infinity_a_stale_id_and_a_node_without_a_layer() {
     let (slot, plain) = (Slot::default(), Slot::default());
-    let mut ui = ui_with(div().w(100.).h(50.).overflow_x_scroll().slot(&slot).child(div().w(300.).h(20.)).child(div().w(10.).h(10.).slot(&plain)));
+    let mut ui = ui_with(
+        div()
+            .w(100.)
+            .h(50.)
+            .overflow_x_scroll()
+            .slot(&slot)
+            .child(div().w(300.).h(20.))
+            .child(div().w(10.).h(10.).slot(&plain)),
+    );
     let id = slot.get().unwrap();
     ui.scroll_to_x(id, 20.);
     ui.scroll_to_x(id, f32::NAN);
@@ -2058,7 +2199,15 @@ fn scroll_to_leaves_x_alone_and_scroll_to_x_leaves_y_alone() {
 fn a_layout_that_shortens_the_content_clamps_x_and_calls_on_scroll_once() {
     let (calls, slot, child) = (Rc::new(Cell::new(0)), Slot::default(), Slot::default());
     let k = calls.clone();
-    let mut ui = ui_with(div().w(100.).h(50.).overflow_x_scroll().slot(&slot).on_scroll(move |_, _| k.set(k.get() + 1)).child(div().w(300.).h(20.).slot(&child)));
+    let mut ui = ui_with(
+        div()
+            .w(100.)
+            .h(50.)
+            .overflow_x_scroll()
+            .slot(&slot)
+            .on_scroll(move |_, _| k.set(k.get() + 1))
+            .child(div().w(300.).h(20.).slot(&child)),
+    );
     let id = slot.get().unwrap();
     ui.scroll_to_x(id, 200.);
     ui.set_style(child.get().unwrap(), |s| s.size.width = taffy::Dimension::length(150.));
@@ -2072,7 +2221,11 @@ fn a_node_is_hit_and_placed_where_the_sideways_offset_draws_it() {
     let (slot, second) = (Slot::default(), Slot::default());
     let mut ui = ui_with(
         div().w(100.).h(50.).overflow_x_scroll().slot(&slot).child(
-            div().w(300.).h(20.).child(div().absolute().left(0.).top(0.).w(100.).h(20.)).child(div().absolute().left(200.).top(0.).w(100.).h(20.).slot(&second)),
+            div()
+                .w(300.)
+                .h(20.)
+                .child(div().absolute().left(0.).top(0.).w(100.).h(20.))
+                .child(div().absolute().left(200.).top(0.).w(100.).h(20.).slot(&second)),
         ),
     );
     let (container, b) = (slot.get().unwrap(), second.get().unwrap());
@@ -2084,7 +2237,8 @@ fn a_node_is_hit_and_placed_where_the_sideways_offset_draws_it() {
 
 #[test]
 fn the_pointer_shapes_are_shown_as_the_node_sets_them() {
-    let shapes = [Cursor::Crosshair, Cursor::Grab, Cursor::Grabbing, Cursor::NotAllowed, Cursor::ResizeX, Cursor::ResizeY];
+    let shapes =
+        [Cursor::Crosshair, Cursor::Grab, Cursor::Grabbing, Cursor::NotAllowed, Cursor::ResizeX, Cursor::ResizeY];
     for shape in shapes {
         let mut ui = ui_with(div().w(100.).h(100.).cursor(shape));
         ui.dispatch(Event::MouseMove { pos: point(50., 50.) });

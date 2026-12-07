@@ -1,0 +1,65 @@
+# Contributing to Weft
+
+Thank you for helping. This file says how to build Weft, how to test a change
+and how to send it.
+
+## Before you start
+
+For a bug fix or a small change, open a pull request. For a new feature or a
+change of the public API, open an issue first, so that we can agree on the
+shape before you write the code. [ROADMAP.md](ROADMAP.md) says what comes next.
+
+## Build and test
+
+You need Rust 1.90 or newer.
+
+```sh
+cargo build --workspace
+cargo test --workspace
+```
+
+- `weft` and `weft-widgets` test headless with a fake text backend, on any system.
+- `weft-macos` tests need macOS with a Metal device.
+- `weft-desktop` tests need a GPU that wgpu can use. On Linux without one,
+  install Mesa's software Vulkan driver (`mesa-vulkan-drivers` on Debian and
+  Ubuntu). The text tests also want fontconfig, Noto Sans, a Chinese font and
+  Noto Color Emoji (`fonts-noto-core`, `fonts-noto-cjk` and
+  `fonts-noto-color-emoji`), as CI installs them.
+
+Before you push, run what CI runs:
+
+```sh
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
+```
+
+## What a change needs
+
+- **Tests.** A bug fix comes with a test that fails without the fix. Where it
+  fits, write a property test that states a rule and checks it on random
+  input; see [docs/BUGS.md](docs/BUGS.md) for how the existing ones work and
+  `crates/weft/src/props.rs` for the shared generators.
+- **The invariants.** [docs/INVARIANTS.md](docs/INVARIANTS.md) lists what the
+  core relies on; `check_invariants` checks it after every frame of the fuzz
+  test. A change must keep them, or update the row and its check.
+- **No `unsafe` outside `weft-macos`.** `weft`, `weft-widgets` and
+  `weft-desktop` are `#![forbid(unsafe_code)]`. `weft-macos` calls the system
+  through FFI; keep that code small and say why it is sound.
+- **Docs.** Public items have doc comments. A new feature gets a section in
+  [docs/GUIDE.md](docs/GUIDE.md).
+- **Speed.** A change on a hot path (layout, encoding, patching, text) says what
+  it costs. `weft-perf` measures it; see [BENCHMARKS.md](BENCHMARKS.md).
+
+## Commits and pull requests
+
+- A commit subject names the part it changes, then what it does, in plain
+  words: `Text: shape simple new text with harfrust directly`.
+- Keep a pull request to one change. Pull requests are squash-merged.
+- Add a line to the `Unreleased` section of [CHANGELOG.md](CHANGELOG.md) when
+  users will notice the change.
+
+## Licence
+
+Weft is under the Apache License 2.0. Unless you say otherwise, a contribution
+you submit is under the same licence, as section 5 of the licence says.

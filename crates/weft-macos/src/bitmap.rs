@@ -63,7 +63,15 @@ pub fn with_context<R>(
     // SAFETY: `pixels` holds `bytes_per_row * height` bytes, checked above, and
     // outlives the context, which is dropped before this function returns.
     let context = unsafe {
-        CGBitmapContextCreate(pixels.as_mut_ptr().cast(), width, height, 8, bytes_per_row, Some(&space), format.bitmap_info())?
+        CGBitmapContextCreate(
+            pixels.as_mut_ptr().cast(),
+            width,
+            height,
+            8,
+            bytes_per_row,
+            Some(&space),
+            format.bitmap_info(),
+        )?
     };
     Some(draw(&context))
 }

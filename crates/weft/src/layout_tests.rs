@@ -4,7 +4,7 @@
 use crate::layout_cache::LayoutCache;
 use crate::text::FakeText;
 use crate::*;
-use taffy::{AvailableSpace, Line, LayoutInput, LayoutOutput, RequestedAxis, RunMode, SizingMode};
+use taffy::{AvailableSpace, LayoutInput, LayoutOutput, Line, RequestedAxis, RunMode, SizingMode};
 
 fn ui(root: El) -> Ui {
     let mut ui = Ui::new(Box::new(FakeText::default()), size(800., 600.), 1., root);
@@ -98,7 +98,11 @@ fn a_measure_answers_its_axis_and_the_parent_size_only() {
     other_width.parent_size = taffy::Size { width: Some(200.), height: None };
     assert_eq!(cache.get(&other_width), None, "another parent width is another question");
 
-    assert_eq!(cache.get(&measure_in(Some(5.), RequestedAxis::Vertical)), None, "an answer for one axis does not answer the other");
+    assert_eq!(
+        cache.get(&measure_in(Some(5.), RequestedAxis::Vertical)),
+        None,
+        "an answer for one axis does not answer the other"
+    );
 }
 
 #[test]
@@ -226,7 +230,10 @@ fn take_gives_the_measures_then_the_finals_in_the_order_kept_and_empties_the_cac
     let mut asked = Vec::new();
     cache.take(&mut asked);
     let inputs: Vec<LayoutInput> = asked.iter().map(|a| a.input).collect();
-    assert_eq!(inputs, vec![measure_in(Some(1.), RequestedAxis::Both), measure_in(Some(2.), RequestedAxis::Both), final_in(4.)]);
+    assert_eq!(
+        inputs,
+        vec![measure_in(Some(1.), RequestedAxis::Both), measure_in(Some(2.), RequestedAxis::Both), final_in(4.)]
+    );
     assert!(!cache.has_final());
     assert_eq!(cache.get(&measure_in(Some(1.), RequestedAxis::Both)), None);
     assert!(!cache.forgot(), "a new round of questions starts with nothing forgotten");
@@ -303,7 +310,11 @@ fn a_text_in_a_cell_without_a_fixed_size_lays_out_at_most_eight_nodes_for_100_an
 /// A column of `n` rows, each a label and a cell of `cell` in a row of width `row_width`. The cell's text does not wrap.
 fn rows_with_cell(n: usize, row_width: Option<f32>, cell: fn() -> El) -> El {
     let row = move |i: usize| {
-        let mut r = div().flex_row().gap(8.).child(text(format!("row number {i}"))).child(cell().child(text(format!("value {i}")).whitespace_nowrap()));
+        let mut r = div()
+            .flex_row()
+            .gap(8.)
+            .child(text(format!("row number {i}")))
+            .child(cell().child(text(format!("value {i}")).whitespace_nowrap()));
         if let Some(w) = row_width {
             r = r.w(w);
         }
@@ -560,7 +571,6 @@ fn a_fixed_node_in_a_hidden_subtree_lays_out_nothing() {
     assert_full(&mut ui, "a hidden fixed node shown again");
 }
 
-
 fn fixed_or_absolute(position: taffy::Position) -> El {
     div().style(move |s| s.position = position).w(50.).h(20.)
 }
@@ -569,7 +579,9 @@ fn fixed_or_absolute(position: taffy::Position) -> El {
 /// look the same to the parent, so the parent has to tell the two apart.
 #[test]
 fn an_out_of_flow_node_that_takes_the_slot_of_a_removed_one_is_laid_out() {
-    for (position, parent_position) in [(taffy::Position::Fixed, taffy::Position::Relative), (taffy::Position::Absolute, taffy::Position::Static)] {
+    for (position, parent_position) in
+        [(taffy::Position::Fixed, taffy::Position::Relative), (taffy::Position::Absolute, taffy::Position::Static)]
+    {
         for clear in [false, true] {
             let holder = div().style(move |s| s.position = parent_position).child(fixed_or_absolute(position));
             let mut ui = ui(div().child(holder));
@@ -596,7 +608,8 @@ fn a_one_character_text_with_a_line_limit_that_turns_into_a_space_has_no_width()
     assert_full(&mut ui, "an absolute limited text");
     assert_eq!(ui.layout_size(t).unwrap().w, 0.);
 
-    let mut narrow = Ui::new(Box::new(FakeText::default()), size(1., 300.), 1., div().flex_col().child(text("a").line_clamp(1)));
+    let mut narrow =
+        Ui::new(Box::new(FakeText::default()), size(1., 300.), 1., div().flex_col().child(text("a").line_clamp(1)));
     narrow.prepare();
     let t = narrow.children(narrow.root())[0];
     narrow.set_text(t, " ");
@@ -630,7 +643,11 @@ fn a_percent_height_follows_the_window_height() {
 
 #[test]
 fn a_percent_max_height_follows_the_window_height_with_the_style_set_in_the_same_frame() {
-    let mut ui = sized_in(150., 300., div().size_full().child(div().absolute().child(text("bbb daafacfe  adeeaa adeeaa adeeaa adeeaa"))));
+    let mut ui = sized_in(
+        150.,
+        300.,
+        div().size_full().child(div().absolute().child(text("bbb daafacfe  adeeaa adeeaa adeeaa adeeaa"))),
+    );
     let child = ui.children(ui.root())[0];
     ui.set_style(child, |s| s.max_size.height = taffy::LengthPercentageAuto::percent(0.5));
     ui.set_viewport(size(0., 600.), 1.);
@@ -642,7 +659,14 @@ fn a_percent_max_height_follows_the_window_height_with_the_style_set_in_the_same
 
 #[test]
 fn a_percent_min_height_reads_an_indefinite_parent_height_as_none() {
-    let mut ui = sized_in(150., 300., div().size_full().items_center().child(div().style(|s| s.min_size.height = taffy::LengthPercentageAuto::percent(1.))));
+    let mut ui = sized_in(
+        150.,
+        300.,
+        div()
+            .size_full()
+            .items_center()
+            .child(div().style(|s| s.min_size.height = taffy::LengthPercentageAuto::percent(1.))),
+    );
     let root = ui.root();
     ui.set_style(root, |s| s.size.height = taffy::Dimension::auto());
     assert_full(&mut ui, "the parent's height turns to auto");
@@ -678,7 +702,15 @@ fn a_percent_max_height_and_an_aspect_ratio_on_an_input_follow_the_row() {
 
 #[test]
 fn a_max_height_of_zero_percent_in_a_baseline_row_follows_the_window() {
-    let mut ui = sized_in(800., 300., div().child(div().items_baseline().child(div().style(|s| s.max_size.height = taffy::LengthPercentageAuto::percent(0.)).child(text("c")))));
+    let mut ui = sized_in(
+        800.,
+        300.,
+        div().child(
+            div()
+                .items_baseline()
+                .child(div().style(|s| s.max_size.height = taffy::LengthPercentageAuto::percent(0.)).child(text("c"))),
+        ),
+    );
     ui.set_viewport(size(401.5, 0.), 1.);
     assert_full(&mut ui, "a baseline row");
 }
@@ -709,7 +741,10 @@ fn the_parent_height_is_in_the_key_of_a_node_only_when_its_style_reads_it() {
         let mut ui = ui(div().child(div().style(set)));
         let node = ui.children(ui.root())[0];
         let id = crate::layout::taffy_id(&ui.nodes, node.idx);
-        let at = |height: f32| LayoutInput { parent_size: taffy::Size { width: None, height: Some(height) }, ..measure_in(None, RequestedAxis::Both) };
+        let at = |height: f32| LayoutInput {
+            parent_size: taffy::Size { width: None, height: Some(height) },
+            ..measure_in(None, RequestedAxis::Both)
+        };
         taffy::CacheTree::cache_store(&mut ui, id, &at(100.), plain(1., 1.));
         let hit = taffy::CacheTree::cache_get(&mut ui, id, &at(200.)).is_some();
         assert_eq!(hit, !reads, "a node that reads the parent's height: {reads}");
@@ -728,7 +763,10 @@ fn a_measure_at_another_parent_height_gives_the_size_for_that_height() {
         let node = ui.children(ui.root())[0];
         let id = crate::layout::taffy_id(&ui.nodes, node.idx);
         let mut height_at = |height: f32| {
-            let input = LayoutInput { parent_size: taffy::Size { width: Some(800.), height: Some(height) }, ..measure_in(None, RequestedAxis::Both) };
+            let input = LayoutInput {
+                parent_size: taffy::Size { width: Some(800.), height: Some(height) },
+                ..measure_in(None, RequestedAxis::Both)
+            };
             taffy::LayoutPartialTree::compute_child_layout(&mut ui, id, input).size.height
         };
         assert_eq!((height_at(100.), height_at(200.)), (at_100, at_200));
@@ -765,7 +803,11 @@ fn a_text_that_wraps_or_is_limited_is_patched_only_when_its_spaces_stay() {
     let t = ui.children(ui.root())[0];
     ui.set_text(t, "efg h");
     ui.prepare();
-    assert_eq!((ui.stats().layout_runs, ui.stats().patches), (0, 1), "a text that never breaks does not care where its spaces are");
+    assert_eq!(
+        (ui.stats().layout_runs, ui.stats().patches),
+        (0, 1),
+        "a text that never breaks does not care where its spaces are"
+    );
 }
 
 /// Runs `f` on a thread with room for the recursion of a deep tree in a debug build.
@@ -838,15 +880,25 @@ fn computed_by_leaf_change(depth: usize, leaves: usize, filler: usize) -> u32 {
 
 #[test]
 fn a_frame_that_changes_every_container_of_a_deep_chain_computes_each_container_a_bounded_number_of_times() {
-    let (short, deep) = (on_deep_stack(|| computed_by_chain_change(200, 0)), on_deep_stack(|| computed_by_chain_change(400, 0)));
+    let (short, deep) =
+        (on_deep_stack(|| computed_by_chain_change(200, 0)), on_deep_stack(|| computed_by_chain_change(400, 0)));
     assert!(deep <= 2 * (400 + 2), "{deep} layouts computed for 400 levels: a container is computed more than twice");
-    assert!(deep <= 3 * short, "{deep} layouts computed for 400 levels and {short} for 200: the cost grows with the square of the depth");
+    assert!(
+        deep <= 3 * short,
+        "{deep} layouts computed for 400 levels and {short} for 200: the cost grows with the square of the depth"
+    );
 }
 
 #[test]
 fn changes_deep_in_the_tree_cost_linearly_in_the_depth() {
-    let (short, deep) = (on_deep_stack(|| computed_by_leaf_change(200, 200, 0)), on_deep_stack(|| computed_by_leaf_change(400, 400, 0)));
-    assert!(deep <= 3 * short, "{deep} layouts computed at depth 400 and {short} at depth 200: the cost grows with the square of the depth");
+    let (short, deep) = (
+        on_deep_stack(|| computed_by_leaf_change(200, 200, 0)),
+        on_deep_stack(|| computed_by_leaf_change(400, 400, 0)),
+    );
+    assert!(
+        deep <= 3 * short,
+        "{deep} layouts computed at depth 400 and {short} at depth 200: the cost grows with the square of the depth"
+    );
 }
 
 #[test]
@@ -864,10 +916,20 @@ fn a_frame_that_changes_most_of_the_tree_lays_out_the_same_as_a_layout_from_scra
 
 #[test]
 fn changes_in_a_big_page_cost_what_they_cost_in_a_small_one() {
-    let (small_chain, big_chain) = (on_deep_stack(|| computed_by_chain_change(200, 0)), on_deep_stack(|| computed_by_chain_change(200, 9000)));
-    assert!(big_chain <= small_chain + 2, "{big_chain} layouts computed for a chain of changed containers in a big page, {small_chain} in a small one");
-    let (small_leaves, big_leaves) = (on_deep_stack(|| computed_by_leaf_change(200, 200, 0)), on_deep_stack(|| computed_by_leaf_change(200, 200, 9000)));
-    assert!(big_leaves <= small_leaves + 2, "{big_leaves} layouts computed for leaves deep in a big page, {small_leaves} in a small one");
+    let (small_chain, big_chain) =
+        (on_deep_stack(|| computed_by_chain_change(200, 0)), on_deep_stack(|| computed_by_chain_change(200, 9000)));
+    assert!(
+        big_chain <= small_chain + 2,
+        "{big_chain} layouts computed for a chain of changed containers in a big page, {small_chain} in a small one"
+    );
+    let (small_leaves, big_leaves) = (
+        on_deep_stack(|| computed_by_leaf_change(200, 200, 0)),
+        on_deep_stack(|| computed_by_leaf_change(200, 200, 9000)),
+    );
+    assert!(
+        big_leaves <= small_leaves + 2,
+        "{big_leaves} layouts computed for leaves deep in a big page, {small_leaves} in a small one"
+    );
 }
 
 #[test]
@@ -876,7 +938,9 @@ fn many_changes_to_one_node_cost_what_one_change_costs() {
         let mut ui = ui(rows(50, true));
         let cell = ui.children(row_of(&ui, 25))[1];
         let width = |i: usize| if (changes - 1 - i).is_multiple_of(2) { 170. } else { 190. };
-        laid_out_by(&mut ui, |ui| (0..changes).for_each(|i| ui.set_style(cell, |s| s.size.width = taffy::Dimension::length(width(i)))))
+        laid_out_by(&mut ui, |ui| {
+            (0..changes).for_each(|i| ui.set_style(cell, |s| s.size.width = taffy::Dimension::length(width(i))))
+        })
     };
     assert_eq!(laid_by(501), laid_by(1), "501 changes of one node lay out the nodes that one change lays out");
 }
@@ -884,7 +948,9 @@ fn many_changes_to_one_node_cost_what_one_change_costs() {
 #[test]
 fn texts_that_grow_inside_fixed_cells_lay_out_only_themselves() {
     let mut ui = ui(rows(40, true));
-    let laid = laid_out_by(&mut ui, |ui| (0..40).for_each(|i| ui.set_text(cell_text(ui, i), &format!("a much longer value {i}"))));
+    let laid = laid_out_by(&mut ui, |ui| {
+        (0..40).for_each(|i| ui.set_text(cell_text(ui, i), &format!("a much longer value {i}")))
+    });
     assert!(laid <= 40, "{laid} nodes laid out for 40 texts that grow in cells that keep their size");
 }
 

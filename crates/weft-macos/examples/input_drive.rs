@@ -172,7 +172,9 @@ fn main() {
         let string = NSString::from_str(text);
         let no_range = NSRange { location: NSNotFound as usize, length: 0 };
         with_view(|view| {
-            let _: () = unsafe { msg_send![view, setMarkedText: &*string, selectedRange: selected, replacementRange: no_range] };
+            let _: () = unsafe {
+                msg_send![view, setMarkedText: &*string, selectedRange: selected, replacementRange: no_range]
+            };
         });
     }
 
@@ -188,7 +190,9 @@ fn main() {
     fn caret_is_inside_the_window() -> Result<(), String> {
         let (caret, frame) = with_window(|window| {
             let view = window.contentView()?;
-            let caret: NSRect = unsafe { msg_send![&*view, firstRectForCharacterRange: range(0, 0), actualRange: std::ptr::null_mut::<NSRange>()] };
+            let caret: NSRect = unsafe {
+                msg_send![&*view, firstRectForCharacterRange: range(0, 0), actualRange: std::ptr::null_mut::<NSRange>()]
+            };
             Some((caret, window.frame()))
         })
         .flatten()
@@ -260,7 +264,15 @@ fn main() {
         ids.multi
     }
 
-    let options = WindowOptions { title: TITLE.into(), width: 420., height: 300., clear: Color::WHITE, max_fps: None, activate: false, ..Default::default() };
+    let options = WindowOptions {
+        title: TITLE.into(),
+        width: 420.,
+        height: 300.,
+        clear: Color::WHITE,
+        max_fps: None,
+        activate: false,
+        ..Default::default()
+    };
     weft_macos::run(options, |ui| {
         let (single_slot, multi_slot) = (Slot::default(), Slot::default());
         let items = [
@@ -276,21 +288,31 @@ fn main() {
             focus(single),
             key("h", H, false, false),
             key("i", I, false, false),
-            check("typing goes into the focused single-line input", |ui, ids, _| expect(text(ui, ids.single).as_str(), "hi")),
+            check("typing goes into the focused single-line input", |ui, ids, _| {
+                expect(text(ui, ids.single).as_str(), "hi")
+            }),
             key(LEFT_CHARS, LEFT, false, false),
-            check("Left moves the caret before the last character", |ui, ids, _| expect(ui.input_selection(ids.single), Some(1..1))),
+            check("Left moves the caret before the last character", |ui, ids, _| {
+                expect(ui.input_selection(ids.single), Some(1..1))
+            }),
             key(LEFT_CHARS, LEFT, false, true),
-            check("Shift-Left selects the character before the caret", |ui, ids, _| expect(ui.input_selection(ids.single), Some(0..1))),
+            check("Shift-Left selects the character before the caret", |ui, ids, _| {
+                expect(ui.input_selection(ids.single), Some(0..1))
+            }),
             key("\u{7f}", BACKSPACE, false, false),
             check("Backspace deletes the selection", |ui, ids, _| expect(text(ui, ids.single).as_str(), "i")),
             focus(multi),
             key("a", A, false, false),
             key("\r", RETURN, false, false),
             key("b", B, false, false),
-            check("Return starts a new line in the multi-line input", |ui, ids, _| expect(text(ui, ids.multi).as_str(), "a\nb")),
+            check("Return starts a new line in the multi-line input", |ui, ids, _| {
+                expect(text(ui, ids.multi).as_str(), "a\nb")
+            }),
             key("a", A, true, false),
             key("z", Z, false, false),
-            check("Command-A selects all, and typing replaces the selection", |ui, ids, _| expect(text(ui, ids.multi).as_str(), "z")),
+            check("Command-A selects all, and typing replaces the selection", |ui, ids, _| {
+                expect(text(ui, ids.multi).as_str(), "z")
+            }),
             key("a", A, true, false),
             key("c", C, true, false),
             key(RIGHT_CHARS, RIGHT, false, false),
@@ -303,11 +325,17 @@ fn main() {
             key("v", V, true, false),
             check("Command-V pastes what Command-X cut", |ui, ids, _| expect(text(ui, ids.multi).as_str(), "z\nz")),
             control_key("\u{5}", "e", CONTROL_E),
-            check("Control-E moves to the end of the paragraph", |ui, ids, _| expect(ui.input_selection(ids.multi), Some(3..3))),
+            check("Control-E moves to the end of the paragraph", |ui, ids, _| {
+                expect(ui.input_selection(ids.multi), Some(3..3))
+            }),
             control_key("\u{1}", "a", CONTROL_A),
-            check("Control-A moves to the start of the paragraph", |ui, ids, _| expect(ui.input_selection(ids.multi), Some(2..2))),
+            check("Control-A moves to the start of the paragraph", |ui, ids, _| {
+                expect(ui.input_selection(ids.multi), Some(2..2))
+            }),
             control_key("\u{b}", "k", CONTROL_K),
-            check("Control-K deletes to the end of the paragraph", |ui, ids, _| expect(text(ui, ids.multi).as_str(), "z\n")),
+            check("Control-K deletes to the end of the paragraph", |ui, ids, _| {
+                expect(text(ui, ids.multi).as_str(), "z\n")
+            }),
             Step::Ui(Box::new(|ui, _| ui.blur())),
             key("k", K, false, false),
             check("A key with nothing focused reaches App::key", |ui, ids, keys| {
@@ -322,7 +350,9 @@ fn main() {
             key("e", E, false, false),
             check("hold e: the e is typed", |ui, ids, _| expect(text(ui, ids.single).as_str(), "e")),
             Step::Send(Box::new(|| insert("\u{e9}", range(0, 1)))),
-            check("hold e, pick \u{e9}: the accent replaces the e before the caret", |ui, ids, _| expect(text(ui, ids.single).as_str(), "\u{e9}")),
+            check("hold e, pick \u{e9}: the accent replaces the e before the caret", |ui, ids, _| {
+                expect(text(ui, ids.single).as_str(), "\u{e9}")
+            }),
             set_text(multi, ""),
             focus(multi),
             appkit("the caret rectangle is on screen, inside the window", caret_is_inside_the_window),

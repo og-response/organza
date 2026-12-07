@@ -57,7 +57,8 @@ impl Changes {
         if version < self.known_from {
             return None;
         }
-        let mut found: Vec<Range<u32>> = self.log.iter().filter(|(v, _)| *v > version).map(|(_, r)| r.clone()).collect();
+        let mut found: Vec<Range<u32>> =
+            self.log.iter().filter(|(v, _)| *v > version).map(|(_, r)| r.clone()).collect();
         found.sort_by_key(|r| r.start);
         let mut merged: Vec<Range<u32>> = Vec::with_capacity(found.len());
         for r in found {

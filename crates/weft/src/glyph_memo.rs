@@ -45,7 +45,10 @@ pub(crate) fn small_alphabet(glyphs: &[ShapedGlyph]) -> bool {
 }
 
 fn slot_of(key: &GlyphKey) -> usize {
-    let mixed = (key.glyph as u32).wrapping_mul(0x9E37) ^ (key.subpixel as u32).wrapping_mul(0x51) ^ (key.size_bits >> 8).wrapping_mul(0x85EB) ^ key.font.0;
+    let mixed = (key.glyph as u32).wrapping_mul(0x9E37)
+        ^ (key.subpixel as u32).wrapping_mul(0x51)
+        ^ (key.size_bits >> 8).wrapping_mul(0x85EB)
+        ^ key.font.0;
     (mixed ^ (mixed >> 9)) as usize & (SLOTS - 1)
 }
 
@@ -78,7 +81,11 @@ mod tests {
 
     #[test]
     fn small_alphabets_are_under_three_bytes_a_glyph() {
-        let glyphs = |text: &str| -> Vec<ShapedGlyph> { text.char_indices().map(|(i, _)| ShapedGlyph { id: 1, x: 0., y: 0., cluster: i as u32, font: FontId(0) }).collect() };
+        let glyphs = |text: &str| -> Vec<ShapedGlyph> {
+            text.char_indices()
+                .map(|(i, _)| ShapedGlyph { id: 1, x: 0., y: 0., cluster: i as u32, font: FontId(0) })
+                .collect()
+        };
         for text in ["a", "Hello, 12", "Привет"] {
             assert!(small_alphabet(&glyphs(text)), "{text}");
         }
@@ -114,7 +121,9 @@ mod tests {
         let mut places = HashMap::new();
         for round in 0..3 {
             for glyph in 0..400 {
-                for (font, size, scale, subpixel) in [(0, 14., 2., 0), (1, 14., 2., 0), (0, 14.5, 2., 0), (0, 14., 1., 0), (0, 14., 2., 3)] {
+                for (font, size, scale, subpixel) in
+                    [(0, 14., 2., 0), (1, 14., 2., 0), (0, 14.5, 2., 0), (0, 14., 1., 0), (0, 14., 2., 3)]
+                {
                     let k = key(glyph, font, size, scale, subpixel);
                     let next = places.len() as u16;
                     let want = *places.entry(k).or_insert(next);

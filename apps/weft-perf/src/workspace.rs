@@ -44,11 +44,33 @@ const PRICE_AXIS: f32 = 64.;
 const TIME_AXIS: f32 = 18.;
 
 const NAME_WORDS: [&str; 16] = [
-    "Pacific", "Golden", "Northern", "Silver", "Eastern", "United", "Harbor", "Summit", "Crystal", "Pioneer", "Atlas",
-    "Meridian", "Evergreen", "Horizon", "Sterling", "Orion",
+    "Pacific",
+    "Golden",
+    "Northern",
+    "Silver",
+    "Eastern",
+    "United",
+    "Harbor",
+    "Summit",
+    "Crystal",
+    "Pioneer",
+    "Atlas",
+    "Meridian",
+    "Evergreen",
+    "Horizon",
+    "Sterling",
+    "Orion",
 ];
 const NAME_KINDS: [&str; 10] = [
-    "Technology", "Energy", "Holdings", "Motors", "Semiconductor", "Pharmaceuticals", "Bank", "Networks", "Materials",
+    "Technology",
+    "Energy",
+    "Holdings",
+    "Motors",
+    "Semiconductor",
+    "Pharmaceuticals",
+    "Bank",
+    "Networks",
+    "Materials",
     "Logistics",
 ];
 const MARKETS: [&str; 7] = ["US", "HK", "US", "SH", "US", "HK", "SG"];
@@ -75,16 +97,43 @@ const COLUMNS: [(&str, f32, bool); 15] = [
 const SORTED_BY: usize = 3;
 
 const STAT_LABELS: [&str; 24] = [
-    "Open", "Prev. Close", "High", "Low", "Volume", "Turnover", "52wk High", "52wk Low", "Mkt Cap", "Float Cap",
-    "Shares", "Float Shares", "P/E (TTM)", "P/E (Static)", "P/B", "Dividend (TTM)", "Div. Yield", "Turnover %",
-    "Vol Ratio", "Amplitude", "Avg Price", "Bid/Ask", "Lot Size", "Min Tick",
+    "Open",
+    "Prev. Close",
+    "High",
+    "Low",
+    "Volume",
+    "Turnover",
+    "52wk High",
+    "52wk Low",
+    "Mkt Cap",
+    "Float Cap",
+    "Shares",
+    "Float Shares",
+    "P/E (TTM)",
+    "P/E (Static)",
+    "P/B",
+    "Dividend (TTM)",
+    "Div. Yield",
+    "Turnover %",
+    "Vol Ratio",
+    "Amplitude",
+    "Avg Price",
+    "Bid/Ask",
+    "Lot Size",
+    "Min Tick",
 ];
 const BUCKETS: [&str; 6] = ["Large buy", "Medium buy", "Small buy", "Small sell", "Medium sell", "Large sell"];
 const INDICES: [&str; 6] = ["HSI", "HSCEI", "HSTECH", "SSE", "SPX", "IXIC"];
 
 /// Grow factor, whether in the last column, whether last in its column.
-const PANELS: [(f32, bool, bool); 6] =
-    [(1., false, true), (1., false, false), (1.2, false, true), (1., true, false), (1.6, true, false), (0.7, true, true)];
+const PANELS: [(f32, bool, bool); 6] = [
+    (1., false, true),
+    (1., false, false),
+    (1.2, false, true),
+    (1., true, false),
+    (1.6, true, false),
+    (0.7, true, true),
+];
 
 #[derive(Clone, Copy)]
 struct Quote {
@@ -282,8 +331,7 @@ impl Book {
     fn ratio_and_largest(&self) -> (f32, f64) {
         let depth = |bid: bool| -> f64 { (0..BOOK_LEVELS).map(|ix| self.size(ix, bid)).sum() };
         let (bids, asks) = (depth(true), depth(false));
-        let largest =
-            (0..BOOK_LEVELS).flat_map(|ix| [self.size(ix, true), self.size(ix, false)]).fold(1., f64::max);
+        let largest = (0..BOOK_LEVELS).flat_map(|ix| [self.size(ix, true), self.size(ix, false)]).fold(1., f64::max);
         ((bids / (bids + asks)) as f32, largest)
     }
 }
@@ -418,17 +466,9 @@ fn chart_texts(chart: &Chart) -> Vec<String> {
     let (low, high, _) = chart.bounds();
     let span = (high - low).max(0.0001);
     let last = chart.last();
-    let mut texts: Vec<String> = AVERAGES
-        .iter()
-        .map(|&p| format!("MA{p} {}", price(chart.averages(p).last().unwrap_or_default())))
-        .collect();
-    texts.push(format!(
-        "O {} H {} L {} C {}",
-        price(last.open),
-        price(last.high),
-        price(last.low),
-        price(last.close)
-    ));
+    let mut texts: Vec<String> =
+        AVERAGES.iter().map(|&p| format!("MA{p} {}", price(chart.averages(p).last().unwrap_or_default()))).collect();
+    texts.push(format!("O {} H {} L {} C {}", price(last.open), price(last.high), price(last.low), price(last.close)));
     texts.extend((0..=4).map(|line| price(high - span * (line as f64 / 4.))));
     texts.push(price(last.close));
     texts
@@ -870,7 +910,9 @@ fn watchlist_row(t: &Theme, store: &Rc<RefCell<Store>>, ix: usize) -> El {
         .child(
             cell(1)
                 .gap(8.)
-                .child(letter_icon(t, AVATARS[ix % AVATARS.len()], 1.125, t.secondary, t.muted_foreground).rounded_full())
+                .child(
+                    letter_icon(t, AVATARS[ix % AVATARS.len()], 1.125, t.secondary, t.muted_foreground).rounded_full(),
+                )
                 .child(div().flex_1().min_w_0().overflow_hidden().child(s.names[ix].as_str()))
                 .children(badges.into_iter().filter(|(shown, _)| *shown).map(|(_, letter)| {
                     div()
@@ -1049,7 +1091,8 @@ fn chart_panel(t: &Rc<Theme>, chart: &Rc<RefCell<Chart>>, marks: &mut Marks, plo
     };
     let mut next = || marks.text(texts.next().expect("a text for each value"));
     let painter = (chart.clone(), t.clone());
-    let plot_canvas = canvas(move |c| paint_chart(c, &painter.0.borrow(), &painter.1)).absolute().size_full().slot(plot);
+    let plot_canvas =
+        canvas(move |c| paint_chart(c, &painter.0.borrow(), &painter.1)).absolute().size_full().slot(plot);
     div()
         .size_full()
         .flex()
@@ -1114,17 +1157,15 @@ fn chart_panel(t: &Rc<Theme>, chart: &Rc<RefCell<Chart>>, marks: &mut Marks, plo
                                 .child(next()),
                         ),
                 )
-                .child(
-                    div().absolute().left(0.).right(PRICE_AXIS).bottom(0.).h(TIME_AXIS).children(
-                        MONTHS.iter().enumerate().map(|(ix, month)| {
-                            div()
-                                .absolute()
-                                .style(left_percent(ix as f32 / 5.))
-                                .text_color(t.muted_foreground)
-                                .child(*month)
-                        }),
-                    ),
-                ),
+                .child(div().absolute().left(0.).right(PRICE_AXIS).bottom(0.).h(TIME_AXIS).children(
+                    MONTHS.iter().enumerate().map(|(ix, month)| {
+                        div()
+                            .absolute()
+                            .style(left_percent(ix as f32 / 5.))
+                            .text_color(t.muted_foreground)
+                            .child(*month)
+                    }),
+                )),
         )
 }
 
@@ -1425,7 +1466,12 @@ impl Workspace {
         self.book.mid = e.last;
         self.book.updates += 1;
         let newest = self.trades[0];
-        let trade = Trade { time: newest.time + 1, price: e.last, size: 100 * (1 + e.volume % 60), buy: e.last >= newest.price };
+        let trade = Trade {
+            time: newest.time + 1,
+            price: e.last,
+            size: 100 * (1 + e.volume % 60),
+            buy: e.last >= newest.price,
+        };
         self.trades.insert(0, trade);
         self.trades.truncate(TRADES);
         let mut buckets = self.buckets.get();
@@ -1560,8 +1606,8 @@ impl Workspace {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use weft::text::FakeText;
     use weft::size;
+    use weft::text::FakeText;
 
     /// How often the stream ticks over `frames` frames that are `apart` from each other.
     fn ticks(frames: u32, apart: Duration) -> usize {

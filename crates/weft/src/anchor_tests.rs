@@ -92,7 +92,8 @@ fn an_overlay_that_ignores_the_pointer_lies_over_an_anchor_with_no_room_around_i
 fn an_overlay_that_ignores_the_pointer_still_goes_below_or_above_when_it_fits_there() {
     let a = Slot::default();
     let mut ui = ui_of(page_with_anchor(100., 560., &a));
-    let tip = ui.open_overlay(div().w(50.).h(40.).ignore_pointer(), anchored(a.get().unwrap(), AnchorAlign::Start, false));
+    let tip =
+        ui.open_overlay(div().w(50.).h(40.).ignore_pointer(), anchored(a.get().unwrap(), AnchorAlign::Start, false));
     ui.prepare();
     assert_eq!(bounds_of(&ui, tip).bottom(), 560. - GAP);
 }
@@ -199,7 +200,15 @@ fn it_follows_its_anchor_when_the_anchor_is_resized() {
 fn it_follows_its_anchor_when_the_anchor_scrolls() {
     let (list, a) = (Slot::default(), Slot::default());
     let root = div().size_full().child(
-        div().absolute().left(0.).top(0.).w(200.).h(100.).overflow_y_scroll().slot(&list).child(div().h(300.).child(div().absolute().left(0.).top(200.).w(80.).h(30.).slot(&a))),
+        div()
+            .absolute()
+            .left(0.)
+            .top(0.)
+            .w(200.)
+            .h(100.)
+            .overflow_y_scroll()
+            .slot(&list)
+            .child(div().h(300.).child(div().absolute().left(0.).top(200.).w(80.).h(30.).slot(&a))),
     );
     let mut ui = ui_of(root);
     let o = ui.open_overlay(div().w(50.).h(40.), anchored(a.get().unwrap(), AnchorAlign::Start, false));
@@ -226,7 +235,10 @@ fn it_follows_the_window_when_the_window_is_resized() {
 fn it_follows_its_own_content_when_that_changes_size() {
     let (a, inner) = (Slot::default(), Slot::default());
     let mut ui = ui_of(page_with_anchor(100., 560., &a));
-    let o = ui.open_overlay(div().w(50.).child(div().w(10.).h(20.).slot(&inner)), anchored(a.get().unwrap(), AnchorAlign::Start, false));
+    let o = ui.open_overlay(
+        div().w(50.).child(div().w(10.).h(20.).slot(&inner)),
+        anchored(a.get().unwrap(), AnchorAlign::Start, false),
+    );
     ui.prepare();
     assert_eq!(bounds_of(&ui, o).y, 560. - GAP - 20.);
     ui.set_style(inner.get().unwrap(), |s| s.size.height = taffy::Dimension::length(60.));
@@ -301,9 +313,15 @@ struct Nested {
 fn nested(y: f32, window_h: f32) -> Nested {
     let (list, button, inner) = (Slot::default(), Slot::default(), Slot::default());
     let page = div().size_full().child(
-        div().absolute().left(0.).top(0.).w(800.).h(600.).overflow_y_scroll().slot(&list).child(
-            div().h(1000.).child(div().absolute().left(100.).top(y).w(80.).h(30.).slot(&button)),
-        ),
+        div()
+            .absolute()
+            .left(0.)
+            .top(0.)
+            .w(800.)
+            .h(600.)
+            .overflow_y_scroll()
+            .slot(&list)
+            .child(div().h(1000.).child(div().absolute().left(100.).top(y).w(80.).h(30.).slot(&button))),
     );
     let mut ui = Ui::new(Box::new(FakeText::default()), size(800., window_h), 1., page);
     ui.prepare();
@@ -386,7 +404,6 @@ fn an_anchor_that_dies_before_the_first_placement_leaves_the_overlay_where_its_s
     assert_eq!(bounds_of(&ui, o), Rect::new(10., 20., 50., 40.));
 }
 
-
 #[test]
 fn an_overlay_is_placed_from_the_drawn_box_of_a_scaled_anchor() {
     let a = Slot::default();
@@ -411,7 +428,11 @@ fn an_anchor_fully_outside_the_window_counts_as_a_line_on_the_nearest_edge() {
     let mut ui = ui_of(page_with_anchor(900., -100., &a));
     let o = ui.open_overlay(div().w(50.).h(40.), anchored(a.get().unwrap(), AnchorAlign::Start, false));
     ui.prepare();
-    assert_eq!(bounds_of(&ui, o), Rect::new(742., 8., 50., 40.), "a line at x 800, y 0: the overlay keeps 8 px from the right and top edges");
+    assert_eq!(
+        bounds_of(&ui, o),
+        Rect::new(742., 8., 50., 40.),
+        "a line at x 800, y 0: the overlay keeps 8 px from the right and top edges"
+    );
 }
 
 #[test]
@@ -420,7 +441,11 @@ fn an_anchor_fully_below_the_window_puts_the_overlay_above_it_inside_the_window(
     let mut ui = ui_of(page_with_anchor(100., 600., &a));
     let o = ui.open_overlay(div().w(50.).h(40.), anchored(a.get().unwrap(), AnchorAlign::Start, false));
     ui.prepare();
-    assert_eq!(bounds_of(&ui, o), Rect::new(100., 552., 50., 40.), "a line at y 600: the overlay ends 8 px above the window's bottom");
+    assert_eq!(
+        bounds_of(&ui, o),
+        Rect::new(100., 552., 50., 40.),
+        "a line at y 600: the overlay ends 8 px above the window's bottom"
+    );
 }
 
 #[test]
@@ -499,9 +524,14 @@ fn a_pointer_ignoring_overlay_lies_over_an_anchor_with_room_on_neither_side_at_f
     let a = Slot::default();
     let mut ui = ui_of(div().size_full().child(div().absolute().left(20.).top(20.).w(100.).h(60.).slot(&a)));
     ui.set_viewport(size(300., 100.), 1.);
-    let tip = ui.open_overlay(div().w(50.).h(40.).ignore_pointer(), anchored(a.get().unwrap(), AnchorAlign::Start, false));
+    let tip =
+        ui.open_overlay(div().w(50.).h(40.).ignore_pointer(), anchored(a.get().unwrap(), AnchorAlign::Start, false));
     ui.prepare();
-    assert_eq!(bounds_of(&ui, tip), Rect::new(20., 52., 50., 40.), "whole, over the anchor, 8 px above the window's bottom");
+    assert_eq!(
+        bounds_of(&ui, tip),
+        Rect::new(20., 52., 50., 40.),
+        "whole, over the anchor, 8 px above the window's bottom"
+    );
 }
 
 #[test]

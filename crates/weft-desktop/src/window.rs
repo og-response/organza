@@ -250,13 +250,18 @@ impl<F: FnOnce(&mut Ui) -> Box<dyn App>> ApplicationHandler for WindowApp<F> {
                 live.scale = scale_factor;
                 live.resize(live.window.inner_size());
             }
-            WindowEvent::CursorMoved { position, .. } => live.shell.pointer_moved(logical(position.x, position.y, live.scale)),
+            WindowEvent::CursorMoved { position, .. } => {
+                live.shell.pointer_moved(logical(position.x, position.y, live.scale))
+            }
             WindowEvent::CursorLeft { .. } => live.shell.pointer_left(),
-            WindowEvent::MouseInput { state, button: MouseButton::Left, .. } => live.shell.button(state == ElementState::Pressed),
+            WindowEvent::MouseInput { state, button: MouseButton::Left, .. } => {
+                live.shell.button(state == ElementState::Pressed)
+            }
             WindowEvent::MouseWheel { delta, .. } => live.shell.wheel(wheel(delta, live.scale)),
             WindowEvent::ModifiersChanged(modifiers) => {
                 let state = modifiers.state();
-                live.modifiers = Modifiers { shift: state.shift_key(), control: state.control_key(), alt: state.alt_key() };
+                live.modifiers =
+                    Modifiers { shift: state.shift_key(), control: state.control_key(), alt: state.alt_key() };
                 live.shell.modifiers(live.modifiers);
             }
             WindowEvent::KeyboardInput { event, is_synthetic, .. } if key_is_typed(event.state, is_synthetic) => {
@@ -310,12 +315,19 @@ fn window_attributes(options: &WindowOptions) -> WindowAttributes {
 
 /// The window, its surface, the renderer and the shell, for a new window. The
 /// page has the size the window actually has, which a window manager may change.
-fn make_live<F: FnOnce(&mut Ui) -> Box<dyn App>>(event_loop: &ActiveEventLoop, window: Window, options: WindowOptions, build: F) -> Live {
+fn make_live<F: FnOnce(&mut Ui) -> Box<dyn App>>(
+    event_loop: &ActiveEventLoop,
+    window: Window,
+    options: WindowOptions,
+    build: F,
+) -> Live {
     let window = Arc::new(window);
     let scale = window.scale_factor();
     DARK.store(window.theme() == Some(Theme::Dark), Ordering::Relaxed);
     window.set_ime_allowed(true);
-    let instance = wgpu::Instance::new(crate::renderer::without_indirect_validation(wgpu::InstanceDescriptor::new_with_display_handle(Box::new(event_loop.owned_display_handle()))));
+    let instance = wgpu::Instance::new(crate::renderer::without_indirect_validation(
+        wgpu::InstanceDescriptor::new_with_display_handle(Box::new(event_loop.owned_display_handle())),
+    ));
     let surface = match instance.create_surface(window.clone()) {
         Ok(surface) => surface,
         Err(err) => fail(err),
@@ -336,7 +348,16 @@ fn make_live<F: FnOnce(&mut Ui) -> Box<dyn App>>(event_loop: &ActiveEventLoop, w
     let app = build(&mut ui);
     let mut shell = Shell::new(ui, app, options.menus);
     shell.set_max_fps(options.max_fps);
-    Live { window, surface, renderer, shell, scale, cursor: Cursor::Default, modifiers: Modifiers::default(), caret: None }
+    Live {
+        window,
+        surface,
+        renderer,
+        shell,
+        scale,
+        cursor: Cursor::Default,
+        modifiers: Modifiers::default(),
+        caret: None,
+    }
 }
 
 impl Live {
@@ -412,7 +433,10 @@ mod tests {
     #[test]
     fn a_wheel_line_is_forty_pixels_and_pixels_are_scaled_to_points() {
         assert_eq!(wheel(MouseScrollDelta::LineDelta(0., 1.), 2.), Wheel::Lines { x: 0., y: 1. });
-        assert_eq!(wheel(MouseScrollDelta::PixelDelta(winit::dpi::PhysicalPosition::new(4., 8.)), 2.), Wheel::Pixels(Point { x: 2., y: 4. }));
+        assert_eq!(
+            wheel(MouseScrollDelta::PixelDelta(winit::dpi::PhysicalPosition::new(4., 8.)), 2.),
+            Wheel::Pixels(Point { x: 2., y: 4. })
+        );
     }
 
     #[test]

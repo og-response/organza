@@ -43,8 +43,16 @@ pub(crate) fn check_invariants(ui: &Ui) {
     }
 
     // TREE-2: the free lists (private to Ui) are as long as the dead slots. Their content is checked by TREE-5 in the exhaustive test.
-    assert_eq!(ui.node_count(), ui.nodes.iter().filter(|n| n.live).count(), "TREE-2: node_count differs from the live nodes");
-    assert_eq!(ui.layer_count(), ui.layers.iter().filter(|l| l.live).count(), "TREE-2: layer_count differs from the live layers");
+    assert_eq!(
+        ui.node_count(),
+        ui.nodes.iter().filter(|n| n.live).count(),
+        "TREE-2: node_count differs from the live nodes"
+    );
+    assert_eq!(
+        ui.layer_count(),
+        ui.layers.iter().filter(|l| l.live).count(),
+        "TREE-2: layer_count differs from the live layers"
+    );
     for (i, layer) in ui.layers.iter().enumerate().filter(|(_, l)| !l.live) {
         assert!(layer.instances.is_empty() && layer.cmds.is_empty(), "TREE-2: freed layer {i} keeps instances");
     }
@@ -63,11 +71,18 @@ pub(crate) fn check_invariants(ui: &Ui) {
     let mut owners = vec![NONE; ui.layers.len()];
     for (i, node) in ui.nodes.iter().enumerate().filter(|(_, n)| n.live) {
         let i = i as u32;
-        assert!((node.layer as usize) < ui.layers.len() && ui.layers[node.layer as usize].live, "LAYER-1: node {i} is in a dead layer");
+        assert!(
+            (node.layer as usize) < ui.layers.len() && ui.layers[node.layer as usize].live,
+            "LAYER-1: node {i} is in a dead layer"
+        );
         if node.own_layer != NONE {
             let l = &ui.layers[node.own_layer as usize];
             assert!(l.live && l.root == i, "LAYER-1: own layer of {i} is dead or has another root");
-            assert_eq!(owners[node.own_layer as usize], NONE, "LAYER-1: layer {} is the own layer of two nodes", node.own_layer);
+            assert_eq!(
+                owners[node.own_layer as usize], NONE,
+                "LAYER-1: layer {} is the own layer of two nodes",
+                node.own_layer
+            );
             owners[node.own_layer as usize] = i;
         }
         if node.parent != NONE && node.parent != ui.overlay_host || node.parent == ui.overlay_host {
@@ -79,16 +94,34 @@ pub(crate) fn check_invariants(ui: &Ui) {
     }
     for (l, layer) in ui.layers.iter().enumerate().filter(|(_, l)| l.live) {
         assert!(live(layer.root) && owners[l] == layer.root, "LAYER-2: layer {l} has no node that owns it");
-        assert_eq!(layer.kind == LayerKind::Root, layer.root == ui.root || layer.root == ui.overlay_host, "LAYER-2: layer {l} kind Root only for the two top nodes");
+        assert_eq!(
+            layer.kind == LayerKind::Root,
+            layer.root == ui.root || layer.root == ui.overlay_host,
+            "LAYER-2: layer {l} kind Root only for the two top nodes"
+        );
     }
 
     // PTR-1: every stored node pointer of Ui is NONE or live, and the flag on the node agrees.
-    for (name, p) in [("hovered", ui.hovered), ("pressed", ui.pressed), ("active_node", ui.active_node), ("focused", ui.focused), ("drag_input", ui.drag_input), ("node_drag", ui.node_drag)] {
+    for (name, p) in [
+        ("hovered", ui.hovered),
+        ("pressed", ui.pressed),
+        ("active_node", ui.active_node),
+        ("focused", ui.focused),
+        ("drag_input", ui.drag_input),
+        ("node_drag", ui.node_drag),
+    ] {
         assert!(p == NONE || live(p), "PTR-1: {name} points to a dead node {p}");
     }
-    assert_eq!(ui.nodes.iter().filter(|n| n.live && n.focused).count(), (ui.focused != NONE && ui.focus_keyboard) as usize, "PTR-1: focused flags differ from Ui::focused with the keyboard");
+    assert_eq!(
+        ui.nodes.iter().filter(|n| n.live && n.focused).count(),
+        (ui.focused != NONE && ui.focus_keyboard) as usize,
+        "PTR-1: focused flags differ from Ui::focused with the keyboard"
+    );
     if ui.focused != NONE {
-        assert!(ui.nodes[ui.focused as usize].focused == ui.focus_keyboard && ui.is_shown(ui.focused), "PTR-1: the focused node is hidden or lacks its flag");
+        assert!(
+            ui.nodes[ui.focused as usize].focused == ui.focus_keyboard && ui.is_shown(ui.focused),
+            "PTR-1: the focused node is hidden or lacks its flag"
+        );
     }
     assert!(ui.focused != NONE || !ui.focus_keyboard, "PTR-1: keyboard focus without a focused node");
     for (name, list) in [("scroll_moved", &ui.scroll_moved)] {
@@ -98,7 +131,8 @@ pub(crate) fn check_invariants(ui: &Ui) {
     }
     // `entered` may hold a stale id after a handler removed a node (PTR-2, OPEN: seen only under re-entrant handlers, no public repro), so it is not checked.
     // PTR-3 is a COUNTEREXAMPLE (see `a_handler_that_removes_its_own_node_leaves_a_stale_metric_entry`): a handler that frees its own node leaves its id in metric_nodes. Stale entries are tolerated here; a live node must be listed once.
-    let live_metric: Vec<u32> = ui.metric_nodes.iter().filter(|id| ui.resolve(**id).is_some()).map(|id| id.idx).collect();
+    let live_metric: Vec<u32> =
+        ui.metric_nodes.iter().filter(|id| ui.resolve(**id).is_some()).map(|id| id.idx).collect();
     let metric: HashSet<u32> = live_metric.iter().copied().collect();
     assert_eq!(metric.len(), live_metric.len(), "PTR-3: metric_nodes holds a live node twice");
     for (i, n) in ui.nodes.iter().enumerate().filter(|(_, n)| n.live) {
@@ -110,13 +144,19 @@ pub(crate) fn check_invariants(ui: &Ui) {
     let animating: HashSet<u32> = ui.animating.iter().copied().collect();
     assert_eq!(animating.len(), ui.animating.len(), "ANIM-1: animating holds a node twice");
     for &n in &ui.animating {
-        assert!(live(n) && ui.nodes[n as usize].anim.is_some(), "ANIM-1: animating holds a dead node or one without a change");
+        assert!(
+            live(n) && ui.nodes[n as usize].anim.is_some(),
+            "ANIM-1: animating holds a dead node or one without a change"
+        );
     }
     for (i, n) in ui.nodes.iter().enumerate().filter(|(_, n)| n.live) {
         assert_eq!(n.anim.is_some(), animating.contains(&(i as u32)), "ANIM-1: anim and animating differ at {i}");
     }
     let serials: Vec<u64> = ui.timed.iter().map(|t| t.serial).collect();
-    assert!(serials.windows(2).all(|w| w[0] < w[1]) && serials.iter().all(|&s| s <= ui.timed_serial), "ANIM-2: timed serials are not increasing");
+    assert!(
+        serials.windows(2).all(|w| w[0] < w[1]) && serials.iter().all(|&s| s <= ui.timed_serial),
+        "ANIM-2: timed serials are not increasing"
+    );
 
     // OVL-1: open overlays are the children of the host, in order; owners are live.
     let host = &ui.nodes[ui.overlay_host as usize];
@@ -129,7 +169,10 @@ pub(crate) fn check_invariants(ui: &Ui) {
     }
 
     // QUIET-1: after prepare nothing is queued.
-    assert!(ui.paint_dirty.is_empty() && ui.layout_changes.is_empty() && ui.layout_queue.is_empty() && !ui.layout_dirty, "QUIET-1: a queue is not empty after prepare");
+    assert!(
+        ui.paint_dirty.is_empty() && ui.layout_changes.is_empty() && ui.layout_queue.is_empty() && !ui.layout_dirty,
+        "QUIET-1: a queue is not empty after prepare"
+    );
     for (i, n) in ui.nodes.iter().enumerate().filter(|(_, n)| n.live) {
         assert!(!n.paint_queued && !n.layout_queued, "QUIET-1: node {i} is still queued");
     }
@@ -158,7 +201,10 @@ pub(crate) fn check_invariants(ui: &Ui) {
         }
         assert_eq!(at, len, "ENC-1: draw calls of layer {l} do not cover its instances");
         for (k, inst) in layer.instances.iter().enumerate() {
-            assert!(finite4(inst.rect) && finite4(inst.data) && finite4(inst.clip) && inst.border.is_finite(), "ENC-2: instance {k} of layer {l} is not finite: {inst:?}");
+            assert!(
+                finite4(inst.rect) && finite4(inst.data) && finite4(inst.clip) && inst.border.is_finite(),
+                "ENC-2: instance {k} of layer {l} is not finite: {inst:?}"
+            );
         }
         // The nodes of the layer, in tree order, hold consecutive ranges.
         let (parent_of_top, mut cursor) = (layer.root, 0);
@@ -179,25 +225,47 @@ pub(crate) fn check_invariants(ui: &Ui) {
         // CHG-1: the log is in order, no newer than the layer, and answers its own version.
         let log = &layer.changes.log;
         assert!(log.iter().zip(log.iter().skip(1)).all(|(a, b)| a.0 <= b.0), "CHG-1: log of layer {l} is out of order");
-        assert!(log.iter().all(|(v, r)| *v <= layer.version && *v >= layer.changes.known_from && r.start < r.end), "CHG-1: log of layer {l} holds a bad entry");
+        assert!(
+            log.iter().all(|(v, r)| *v <= layer.version && *v >= layer.changes.known_from && r.start < r.end),
+            "CHG-1: log of layer {l} holds a bad entry"
+        );
         assert!(layer.changes.known_from <= layer.version, "CHG-1: known_from of layer {l} is newer than the layer");
-        assert_eq!(layer.changes.since(layer.version, len), Some(vec![]), "CHG-1: layer {l} has changes after its own version");
+        assert_eq!(
+            layer.changes.since(layer.version, len),
+            Some(vec![]),
+            "CHG-1: layer {l} has changes after its own version"
+        );
         let all = layer.changes.since(layer.changes.known_from, len).unwrap();
-        assert!(all.windows(2).all(|w| w[0].end < w[1].start) && all.iter().all(|r| r.start < r.end && r.end <= len), "CHG-1: since() of layer {l} is not sorted, disjoint and inside");
+        assert!(
+            all.windows(2).all(|w| w[0].end < w[1].start) && all.iter().all(|r| r.start < r.end && r.end <= len),
+            "CHG-1: since() of layer {l} is not sorted, disjoint and inside"
+        );
     }
 
     // PLAN-1: every draw call lies inside the instances of a live layer, with a visible opacity.
     for item in ui.plan() {
         let layer = &ui.layers[item.layer as usize];
-        assert!(layer.live && item.start as usize + item.len as usize <= layer.instances.len(), "PLAN-1: a draw call reaches past its layer");
-        assert!(item.len > 0 && item.opacity > 0. && item.opacity <= 1.0 + 1e-6 && item.zoom.is_finite() && item.zoom > 0., "PLAN-1: a draw call has a bad len, opacity or zoom: {item:?}");
-        assert!(item.offset.x.is_finite() && item.offset.y.is_finite(), "PLAN-1: a draw call has an offset that is not finite");
+        assert!(
+            layer.live && item.start as usize + item.len as usize <= layer.instances.len(),
+            "PLAN-1: a draw call reaches past its layer"
+        );
+        assert!(
+            item.len > 0 && item.opacity > 0. && item.opacity <= 1.0 + 1e-6 && item.zoom.is_finite() && item.zoom > 0.,
+            "PLAN-1: a draw call has a bad len, opacity or zoom: {item:?}"
+        );
+        assert!(
+            item.offset.x.is_finite() && item.offset.y.is_finite(),
+            "PLAN-1: a draw call has an offset that is not finite"
+        );
     }
 
     // LAY-1: laid out boxes are finite and not negative (COUNTEREXAMPLE history: see `counterexamples`).
     for (i, n) in ui.nodes.iter().enumerate().filter(|(_, n)| n.live) {
         let (s, p) = (n.layout.size, n.layout.location);
-        assert!(s.width.is_finite() && s.height.is_finite() && p.x.is_finite() && p.y.is_finite(), "LAY-1: node {i} has a layout that is not finite");
+        assert!(
+            s.width.is_finite() && s.height.is_finite() && p.x.is_finite() && p.y.is_finite(),
+            "LAY-1: node {i} has a layout that is not finite"
+        );
         assert!(s.width >= 0. && s.height >= 0., "LAY-1: node {i} has a negative size {s:?}");
     }
 }
@@ -211,10 +279,20 @@ fn check_range(ui: &Ui, n: u32, l: u32, cursor: &mut u32) {
     let layer = &ui.layers[l as usize];
     // ENC-3 (epoch) is violated under re-entrant handlers: see the doc row ENC-3. `RELAXED` lets that test go on to the other checks.
     if !RELAXED.with(|r| r.get()) {
-        assert_eq!(node.inst_epoch, layer.epoch, "ENC-3: shown node {n} was not emitted in the current epoch of layer {l}");
+        assert_eq!(
+            node.inst_epoch, layer.epoch,
+            "ENC-3: shown node {n} was not emitted in the current epoch of layer {l}"
+        );
     }
-    assert_eq!(node.inst_start, *cursor, "ENC-3: node {n} starts at {} but the previous one ended at {cursor}", node.inst_start);
-    assert!(node.inst_len <= node.sub_len && node.inst_start as usize + node.sub_len as usize <= layer.instances.len(), "ENC-3: node {n} reaches past its layer");
+    assert_eq!(
+        node.inst_start, *cursor,
+        "ENC-3: node {n} starts at {} but the previous one ended at {cursor}",
+        node.inst_start
+    );
+    assert!(
+        node.inst_len <= node.sub_len && node.inst_start as usize + node.sub_len as usize <= layer.instances.len(),
+        "ENC-3: node {n} reaches past its layer"
+    );
     let end = *cursor + node.sub_len;
     *cursor += node.inst_len;
     if node.own_layer == NONE || (node.own_layer == l && layer.kind == LayerKind::Root) {
@@ -227,7 +305,10 @@ fn check_range(ui: &Ui, n: u32, l: u32, cursor: &mut u32) {
         assert!(node.own_layer == NONE || node.own_layer == l, "ENC-4: node {n} is copyable and roots a child layer");
         for &c in &node.children {
             let ch = &ui.nodes[c as usize];
-            assert!(ch.style.display == taffy::Display::None || (ch.copyable && ch.own_layer == NONE), "ENC-4: copyable node {n} holds a child that is not");
+            assert!(
+                ch.style.display == taffy::Display::None || (ch.copyable && ch.own_layer == NONE),
+                "ENC-4: copyable node {n} holds a child that is not"
+            );
         }
     }
 }
@@ -236,15 +317,26 @@ fn check_range(ui: &Ui, n: u32, l: u32, cursor: &mut u32) {
 mod probe {
     use super::*;
     use crate::text::FakeText;
-    use std::panic::{catch_unwind, AssertUnwindSafe};
+    use std::panic::{AssertUnwindSafe, catch_unwind};
     use std::time::Duration;
 
     const VALUES: [f32; 8] = [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, f32::MAX, f32::MIN, 0., -1., 1e30];
 
     fn scene() -> (Ui, NodeId, NodeId, NodeId) {
         let (a, b, c) = (Slot::default(), Slot::default(), Slot::default());
-        let root = div().size_full().flex_col().child(div().h(80.).overflow_scroll().slot(&a).child(div().w(300.).h(300.).bg(rgb(0x336699))).child(text("hello world")))
-            .child(text("a text").slot(&b)).child(div().w(40.).h(40.).bg(rgb(0x993333)).slot(&c));
+        let root = div()
+            .size_full()
+            .flex_col()
+            .child(
+                div()
+                    .h(80.)
+                    .overflow_scroll()
+                    .slot(&a)
+                    .child(div().w(300.).h(300.).bg(rgb(0x336699)))
+                    .child(text("hello world")),
+            )
+            .child(text("a text").slot(&b))
+            .child(div().w(40.).h(40.).bg(rgb(0x993333)).slot(&c));
         let mut ui = Ui::new(Box::new(FakeText::default()), size(800., 600.), 1., root);
         ui.prepare();
         (ui, a.get().unwrap(), b.get().unwrap(), c.get().unwrap())
@@ -263,44 +355,127 @@ mod probe {
             ("style.width", |u, _, _, c, v| u.set_style(c, |s| s.size.width = taffy::Dimension::length(v))),
             ("style.height", |u, _, _, c, v| u.set_style(c, |s| s.size.height = taffy::Dimension::length(v))),
             ("style.percent", |u, _, _, c, v| u.set_style(c, |s| s.size.width = taffy::Dimension::percent(v))),
-            ("style.margin", |u, _, _, c, v| u.set_style(c, |s| s.margin.left = taffy::LengthPercentageAuto::length(v))),
+            ("style.margin", |u, _, _, c, v| {
+                u.set_style(c, |s| s.margin.left = taffy::LengthPercentageAuto::length(v))
+            }),
             ("style.padding", |u, a, _, _, v| u.set_style(a, |s| s.padding.left = taffy::LengthPercentage::length(v))),
             ("style.gap", |u, a, _, _, v| u.set_style(a, |s| s.gap.width = taffy::LengthPercentage::length(v))),
             ("style.flex_grow", |u, _, _, c, v| u.set_style(c, |s| s.flex_grow = v)),
             ("style.flex_shrink", |u, _, _, c, v| u.set_style(c, |s| s.flex_shrink = v)),
             ("style.aspect", |u, _, _, c, v| u.set_style(c, |s| s.aspect_ratio = Some(v))),
-            ("style.inset", |u, _, _, c, v| u.set_style(c, |s| { s.position = taffy::Position::Absolute; s.inset.left = taffy::LengthPercentageAuto::length(v) })),
+            ("style.inset", |u, _, _, c, v| {
+                u.set_style(c, |s| {
+                    s.position = taffy::Position::Absolute;
+                    s.inset.left = taffy::LengthPercentageAuto::length(v)
+                })
+            }),
             ("style.border", |u, _, _, c, v| u.set_style(c, |s| s.border.left = taffy::LengthPercentage::length(v))),
             ("paint.scale", |u, _, _, c, v| u.set_paint(c, |p| p.transform.scale = v)),
             ("paint.translate", |u, _, _, c, v| u.set_paint(c, |p| p.transform.translate = point(v, v))),
-            ("paint.radius", |u, _, _, c, v| u.set_paint(c, |p| p.radius = crate::geom::Corners { tl: v, tr: v, br: v, bl: v })),
-            ("paint.shadow.blur", |u, _, _, c, v| u.set_paint(c, |p| p.shadow = Some(Shadow { color: Color::BLACK, offset: point(1., 1.), blur: v, spread: 0. }))),
-            ("paint.shadow.spread", |u, _, _, c, v| u.set_paint(c, |p| p.shadow = Some(Shadow { color: Color::BLACK, offset: point(1., 1.), blur: 2., spread: v }))),
-            ("paint.shadow.offset", |u, _, _, c, v| u.set_paint(c, |p| p.shadow = Some(Shadow { color: Color::BLACK, offset: point(v, v), blur: 2., spread: 0. }))),
-            ("paint.ring", |u, _, _, c, v| u.set_paint(c, |p| p.ring = Some(Ring { color: Color::BLACK, width: v, gap: v }))),
-            ("paint.gradient", |u, _, _, c, v| u.set_paint(c, |p| p.gradient = Some(Gradient { angle: v, from: Color::BLACK, to: Color::WHITE }))),
+            ("paint.radius", |u, _, _, c, v| {
+                u.set_paint(c, |p| p.radius = crate::geom::Corners { tl: v, tr: v, br: v, bl: v })
+            }),
+            ("paint.shadow.blur", |u, _, _, c, v| {
+                u.set_paint(c, |p| {
+                    p.shadow = Some(Shadow { color: Color::BLACK, offset: point(1., 1.), blur: v, spread: 0. })
+                })
+            }),
+            ("paint.shadow.spread", |u, _, _, c, v| {
+                u.set_paint(c, |p| {
+                    p.shadow = Some(Shadow { color: Color::BLACK, offset: point(1., 1.), blur: 2., spread: v })
+                })
+            }),
+            ("paint.shadow.offset", |u, _, _, c, v| {
+                u.set_paint(c, |p| {
+                    p.shadow = Some(Shadow { color: Color::BLACK, offset: point(v, v), blur: 2., spread: 0. })
+                })
+            }),
+            ("paint.ring", |u, _, _, c, v| {
+                u.set_paint(c, |p| p.ring = Some(Ring { color: Color::BLACK, width: v, gap: v }))
+            }),
+            ("paint.gradient", |u, _, _, c, v| {
+                u.set_paint(c, |p| p.gradient = Some(Gradient { angle: v, from: Color::BLACK, to: Color::WHITE }))
+            }),
             ("hover.scale", |u, _, _, c, v| u.set_hover(c, |h| h.scale = Some(v))),
-            ("append.text_size", |u, a, _, _, v| { u.append(a, text("x y z").text_size(v)); }),
-            ("append.line_height", |u, a, _, _, v| { u.append(a, text("x y z").line_height(v)); }),
-            ("append.line_clamp", |u, a, _, _, _| { u.append(a, text("x y z").line_clamp(0)); }),
-            ("append.w", |u, a, _, _, v| { u.append(a, div().w(v).h(v).bg(rgb(1))); }),
-            ("append.opacity", |u, a, _, _, v| { u.append(a, div().w(9.).h(9.).opacity(v).bg(rgb(1))); }),
-            ("append.scale", |u, a, _, _, v| { u.append(a, div().w(9.).h(9.).scale(v).bg(rgb(1))); }),
-            ("append.border", |u, a, _, _, v| { u.append(a, div().w(9.).h(9.).border(v).border_color(Color::BLACK)); }),
-            ("append.rounded", |u, a, _, _, v| { u.append(a, div().w(9.).h(9.).rounded(v).bg(rgb(1))); }),
-            ("append.font_weight", |u, a, _, _, _| { u.append(a, text("q").font_weight(0)); u.append(a, text("q").font_weight(u16::MAX)); }),
-            ("append.transition", |u, a, _, _, v| { u.append(a, div().w(9.).bg(rgb(1)).transition(Timing::spring(Duration::from_millis(100), v))); }),
-            ("animate.timing", |u, a, _, _, v| { u.animate(a, Timing::ease(Duration::from_secs_f32(v.abs().min(1e5)), Curve::Linear), |_, _, _| {}); }),
-            ("duration.max.transition", |u, a, _, _, _| { let n = u.append(a, div().w(9.).h(9.).bg(rgb(1)).transition(Timing::ease(Duration::MAX, Curve::Linear))).unwrap(); u.set_bg(n, rgb(2)); }),
-            ("duration.max.spring", |u, a, _, _, _| { let n = u.append(a, div().w(9.).h(9.).bg(rgb(1)).transition(Timing::spring(Duration::MAX, 0.5))).unwrap(); u.set_bg(n, rgb(2)); }),
-            ("duration.max.animate", |u, a, _, _, _| { u.animate(a, Timing::ease(Duration::MAX, Curve::Linear), |_, _, _| {}); }),
-            ("duration.zero.loop", |u, a, _, _, _| { u.animate_loop(a, Timing::ease(Duration::ZERO, Curve::Linear), |_, _, _| {}); }),
-            ("duration.nano.loop", |u, a, _, _, _| { u.animate_loop(a, Timing::ease(Duration::from_nanos(1), Curve::Linear), |_, _, _| {}); }),
-            ("overlay.anchor.gap", |u, a, _, c, v| { u.open_overlay(div().w(20.).h(20.).bg(rgb(2)), Overlay { modal: false, on_dismiss: None, owner: None, anchor: Some(Anchor { node: c, gap: v, align: AnchorAlign::Center, match_width: false }) }); let _ = a; }),
-            ("dispatch.move", |u, _, _, _, v| { u.dispatch(Event::MouseMove { pos: point(v, v) }); }),
-            ("dispatch.down_up", |u, _, _, _, v| { u.dispatch(Event::MouseDown { pos: point(v, v) }); u.dispatch(Event::MouseUp { pos: point(v, v) }); }),
-            ("dispatch.scroll", |u, _, _, _, v| { u.dispatch(Event::Scroll { pos: point(10., 10.), delta: point(v, v) }); }),
-            ("dispatch.scroll.pos", |u, _, _, _, v| { u.dispatch(Event::Scroll { pos: point(v, v), delta: point(1., 1.) }); }),
+            ("append.text_size", |u, a, _, _, v| {
+                u.append(a, text("x y z").text_size(v));
+            }),
+            ("append.line_height", |u, a, _, _, v| {
+                u.append(a, text("x y z").line_height(v));
+            }),
+            ("append.line_clamp", |u, a, _, _, _| {
+                u.append(a, text("x y z").line_clamp(0));
+            }),
+            ("append.w", |u, a, _, _, v| {
+                u.append(a, div().w(v).h(v).bg(rgb(1)));
+            }),
+            ("append.opacity", |u, a, _, _, v| {
+                u.append(a, div().w(9.).h(9.).opacity(v).bg(rgb(1)));
+            }),
+            ("append.scale", |u, a, _, _, v| {
+                u.append(a, div().w(9.).h(9.).scale(v).bg(rgb(1)));
+            }),
+            ("append.border", |u, a, _, _, v| {
+                u.append(a, div().w(9.).h(9.).border(v).border_color(Color::BLACK));
+            }),
+            ("append.rounded", |u, a, _, _, v| {
+                u.append(a, div().w(9.).h(9.).rounded(v).bg(rgb(1)));
+            }),
+            ("append.font_weight", |u, a, _, _, _| {
+                u.append(a, text("q").font_weight(0));
+                u.append(a, text("q").font_weight(u16::MAX));
+            }),
+            ("append.transition", |u, a, _, _, v| {
+                u.append(a, div().w(9.).bg(rgb(1)).transition(Timing::spring(Duration::from_millis(100), v)));
+            }),
+            ("animate.timing", |u, a, _, _, v| {
+                u.animate(a, Timing::ease(Duration::from_secs_f32(v.abs().min(1e5)), Curve::Linear), |_, _, _| {});
+            }),
+            ("duration.max.transition", |u, a, _, _, _| {
+                let n = u
+                    .append(a, div().w(9.).h(9.).bg(rgb(1)).transition(Timing::ease(Duration::MAX, Curve::Linear)))
+                    .unwrap();
+                u.set_bg(n, rgb(2));
+            }),
+            ("duration.max.spring", |u, a, _, _, _| {
+                let n =
+                    u.append(a, div().w(9.).h(9.).bg(rgb(1)).transition(Timing::spring(Duration::MAX, 0.5))).unwrap();
+                u.set_bg(n, rgb(2));
+            }),
+            ("duration.max.animate", |u, a, _, _, _| {
+                u.animate(a, Timing::ease(Duration::MAX, Curve::Linear), |_, _, _| {});
+            }),
+            ("duration.zero.loop", |u, a, _, _, _| {
+                u.animate_loop(a, Timing::ease(Duration::ZERO, Curve::Linear), |_, _, _| {});
+            }),
+            ("duration.nano.loop", |u, a, _, _, _| {
+                u.animate_loop(a, Timing::ease(Duration::from_nanos(1), Curve::Linear), |_, _, _| {});
+            }),
+            ("overlay.anchor.gap", |u, a, _, c, v| {
+                u.open_overlay(
+                    div().w(20.).h(20.).bg(rgb(2)),
+                    Overlay {
+                        modal: false,
+                        on_dismiss: None,
+                        owner: None,
+                        anchor: Some(Anchor { node: c, gap: v, align: AnchorAlign::Center, match_width: false }),
+                    },
+                );
+                let _ = a;
+            }),
+            ("dispatch.move", |u, _, _, _, v| {
+                u.dispatch(Event::MouseMove { pos: point(v, v) });
+            }),
+            ("dispatch.down_up", |u, _, _, _, v| {
+                u.dispatch(Event::MouseDown { pos: point(v, v) });
+                u.dispatch(Event::MouseUp { pos: point(v, v) });
+            }),
+            ("dispatch.scroll", |u, _, _, _, v| {
+                u.dispatch(Event::Scroll { pos: point(10., 10.), delta: point(v, v) });
+            }),
+            ("dispatch.scroll.pos", |u, _, _, _, v| {
+                u.dispatch(Event::Scroll { pos: point(v, v), delta: point(1., 1.) });
+            }),
         ]
     }
 
@@ -315,7 +490,12 @@ mod probe {
                 std::thread::spawn(move || {
                     let r = catch_unwind(AssertUnwindSafe(|| {
                         let c = Slot::default();
-                        let mut ui = Ui::new(Box::new(FakeText::default()), size(800., 600.), 1., div().size_full().child(div().h(100.).overflow_y_scroll().slot(&c)));
+                        let mut ui = Ui::new(
+                            Box::new(FakeText::default()),
+                            size(800., 600.),
+                            1.,
+                            div().size_full().child(div().h(100.).overflow_y_scroll().slot(&c)),
+                        );
                         let mut list = crate::list::VirtualList::new(&mut ui, c.get().unwrap(), 5000, 20.);
                         list.update(&mut ui, &mut |_, _| div().h(row).bg(rgb(0x112233)));
                         ui.prepare();
@@ -353,7 +533,11 @@ mod probe {
                 }));
                 if let Err(e) = r {
                     bad += 1;
-                    let what = e.downcast_ref::<String>().cloned().or_else(|| e.downcast_ref::<&str>().map(|s| s.to_string())).unwrap_or_default();
+                    let what = e
+                        .downcast_ref::<String>()
+                        .cloned()
+                        .or_else(|| e.downcast_ref::<&str>().map(|s| s.to_string()))
+                        .unwrap_or_default();
                     let first = what.lines().next().unwrap_or("");
                     if first.starts_with("ENC-2") || first.starts_with("LAY-1") {
                         println!("NONFINITE {name} = {v:e}");
@@ -403,7 +587,12 @@ mod probe {
     fn a_non_finite_value_draws_as_the_value_not_set() {
         let frame = |set: fn(&mut Ui, NodeId)| {
             let b = Slot::default();
-            let mut ui = Ui::new(Box::new(crate::text::FakeText::default()), size(800., 600.), 1., div().size_full().child(div().h(40.).bg(rgb(0xff0000)).slot(&b)));
+            let mut ui = Ui::new(
+                Box::new(crate::text::FakeText::default()),
+                size(800., 600.),
+                1.,
+                div().size_full().child(div().h(40.).bg(rgb(0xff0000)).slot(&b)),
+            );
             set(&mut ui, b.get().unwrap());
             ui.prepare();
             format!("{:?}", ui.layer_instances(0).0)
@@ -412,7 +601,16 @@ mod probe {
         let nan_width = frame(|ui, n| ui.set_style(n, |s| s.size.width = taffy::Dimension::length(f32::NAN)));
         assert_eq!(nan_width, unset_width);
         let unset_radius = frame(|_, _| {});
-        let inf_radius = frame(|ui, n| ui.set_paint(n, |p| p.radius = crate::geom::Corners { tl: f32::NEG_INFINITY, tr: f32::NEG_INFINITY, br: f32::NEG_INFINITY, bl: f32::NEG_INFINITY }));
+        let inf_radius = frame(|ui, n| {
+            ui.set_paint(n, |p| {
+                p.radius = crate::geom::Corners {
+                    tl: f32::NEG_INFINITY,
+                    tr: f32::NEG_INFINITY,
+                    br: f32::NEG_INFINITY,
+                    bl: f32::NEG_INFINITY,
+                }
+            })
+        });
         assert_eq!(inf_radius, unset_radius);
     }
 
@@ -421,7 +619,12 @@ mod probe {
     #[test]
     fn set_paint_repairs_a_bad_value_before_the_next_frame() {
         let b = Slot::default();
-        let mut ui = Ui::new(Box::new(crate::text::FakeText::default()), size(800., 600.), 1., div().size_full().child(div().h(40.).slot(&b)));
+        let mut ui = Ui::new(
+            Box::new(crate::text::FakeText::default()),
+            size(800., 600.),
+            1.,
+            div().size_full().child(div().h(40.).slot(&b)),
+        );
         let n = b.get().unwrap();
         ui.prepare();
         ui.set_paint(n, |p| p.opacity = f32::NAN);
@@ -451,8 +654,17 @@ mod counterexamples {
     #[test]
     fn a_percent_against_a_negative_content_box_gives_a_negative_height() {
         let column = Slot::default();
-        let row = div().p(7.).flex().h(80.).style(|s| s.min_size.height = taffy::LengthPercentageAuto::percent(0.25)).child(div().w(68.).flex_col().border(1.).style(|s| s.max_size.height = taffy::LengthPercentageAuto::percent(1.)).slot(&column));
-        let mut ui = Ui::new(Box::new(FakeText::default()), size(800., 1.), 1., div().size_full().flex_col().child(row));
+        let row =
+            div().p(7.).flex().h(80.).style(|s| s.min_size.height = taffy::LengthPercentageAuto::percent(0.25)).child(
+                div()
+                    .w(68.)
+                    .flex_col()
+                    .border(1.)
+                    .style(|s| s.max_size.height = taffy::LengthPercentageAuto::percent(1.))
+                    .slot(&column),
+            );
+        let mut ui =
+            Ui::new(Box::new(FakeText::default()), size(800., 1.), 1., div().size_full().flex_col().child(row));
         ui.prepare();
         for (i, n) in ui.nodes.iter().enumerate().filter(|(_, n)| n.live) {
             assert!(n.layout.size.height >= 0. && n.layout.size.width >= 0., "node {i} is {:?}", n.layout.size);
@@ -466,7 +678,9 @@ mod counterexamples {
     /// in `metrics_pending` every frame; no memory risk.
     #[test]
     fn a_handler_that_removes_its_own_node_leaves_a_stale_metric_entry() {
-        let mut ui = fresh(div().size_full().child(div().w(50.).h(50.).overflow_y_scroll().on_scroll_metrics(|ui, id, _| ui.remove(id)).child(div().h(200.))));
+        let mut ui = fresh(div().size_full().child(
+            div().w(50.).h(50.).overflow_y_scroll().on_scroll_metrics(|ui, id, _| ui.remove(id)).child(div().h(200.)),
+        ));
         ui.prepare();
         let stale = ui.metric_nodes.iter().filter(|id| ui.resolve(**id).is_none()).count();
         assert_eq!(stale, 0, "{stale} stale ids in metric_nodes");
@@ -504,7 +718,13 @@ mod counterexamples {
     #[ignore = "probe EPOCH-1: prints whether the wrapped epoch changes the frame"]
     fn a_wrapped_layer_epoch_probe() {
         let (hidden, other) = (Slot::default(), Slot::default());
-        let mut ui = crate::tests::ui(div().size_full().flex_col().child(div().h(10.).bg(rgb(0xff0000)).slot(&hidden).child(div().h(4.).bg(rgb(0x00ff00)))).child(div().h(10.).bg(rgb(0x0000ff)).slot(&other)));
+        let mut ui = crate::tests::ui(
+            div()
+                .size_full()
+                .flex_col()
+                .child(div().h(10.).bg(rgb(0xff0000)).slot(&hidden).child(div().h(4.).bg(rgb(0x00ff00))))
+                .child(div().h(10.).bg(rgb(0x0000ff)).slot(&other)),
+        );
         ui.set_style(hidden.get().unwrap(), |s| s.display = taffy::Display::None);
         ui.prepare();
         ui.layers[0].epoch = u32::MAX;
@@ -512,8 +732,13 @@ mod counterexamples {
         ui.prepare();
         println!("epoch after the whole encode: {}", ui.layers[0].epoch);
         ui.set_style(hidden.get().unwrap(), |s| s.display = taffy::Display::Flex);
-        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| crate::tests::assert_frames_match_a_full_rebuild(&mut ui)));
-        println!("EPOCH-1 result: {}", if r.is_ok() { "frame equals a full rebuild" } else { "FRAME DIFFERS or panics" });
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            crate::tests::assert_frames_match_a_full_rebuild(&mut ui)
+        }));
+        println!(
+            "EPOCH-1 result: {}",
+            if r.is_ok() { "frame equals a full rebuild" } else { "FRAME DIFFERS or panics" }
+        );
     }
 }
 
@@ -540,10 +765,18 @@ mod exhaustive {
         for since in 0..7u64 {
             for len in 0..=4u32 {
                 match c.since(since, len) {
-                    None => assert!(since < c.known_from, "None for since={since} with known_from={}: {adds:?}", c.known_from),
+                    None => assert!(
+                        since < c.known_from,
+                        "None for since={since} with known_from={}: {adds:?}",
+                        c.known_from
+                    ),
                     Some(found) => {
                         assert!(since >= c.known_from);
-                        assert!(found.windows(2).all(|w| w[0].end < w[1].start) && found.iter().all(|r| r.start < r.end && r.end <= len), "{found:?} for {adds:?} since {since} len {len}");
+                        assert!(
+                            found.windows(2).all(|w| w[0].end < w[1].start)
+                                && found.iter().all(|r| r.start < r.end && r.end <= len),
+                            "{found:?} for {adds:?} since {since} len {len}"
+                        );
                         let (mut want, mut got) = ([false; 4], [false; 4]);
                         for (_, r) in adds.iter().filter(|(v, _)| *v > since) {
                             r.clone().for_each(|i| want[i as usize] = true);
@@ -603,7 +836,10 @@ mod exhaustive {
                 for since in 0..=version {
                     if let Some(found) = c.since(since, u32::MAX) {
                         for (v, at) in writes.iter().filter(|(v, _)| *v > since) {
-                            assert!(found.iter().any(|r| r.contains(at)), "write {at} at version {v} missing for since {since} (run {run}, i {i})");
+                            assert!(
+                                found.iter().any(|r| r.contains(at)),
+                                "write {at} at version {v} missing for since {since} (run {run}, i {i})"
+                            );
                         }
                     }
                 }
@@ -627,7 +863,10 @@ mod exhaustive {
                                 assert!(x + w <= size && y + h <= size, "{x},{y} {w}x{h} leaves {size}");
                                 for &(px, py, pw, ph) in &placed {
                                     let apart = x + w < px || px + pw < x || y + h < py || py + ph < y;
-                                    assert!(apart, "({x},{y},{w},{h}) touches ({px},{py},{pw},{ph}) in {size}: {a:?} {b:?} {c:?}");
+                                    assert!(
+                                        apart,
+                                        "({x},{y},{w},{h}) touches ({px},{py},{pw},{ph}) in {size}: {a:?} {b:?} {c:?}"
+                                    );
                                 }
                                 placed.push((x, y, w, h));
                             }
@@ -652,7 +891,16 @@ mod exhaustive {
         let root = div()
             .size_full()
             .flex_col()
-            .child(div().w(100.).h(60.).flex_col().bg(rgb(0x224466)).slot(&a).child(div().h(20.).bg(rgb(0x446688)).hover_bg(rgb(0x88aacc)).slot(&a1)).child(text("ab").slot(&a2)))
+            .child(
+                div()
+                    .w(100.)
+                    .h(60.)
+                    .flex_col()
+                    .bg(rgb(0x224466))
+                    .slot(&a)
+                    .child(div().h(20.).bg(rgb(0x446688)).hover_bg(rgb(0x88aacc)).slot(&a1))
+                    .child(text("ab").slot(&a2)),
+            )
             .child(div().w(80.).h(40.).overflow_y_scroll().slot(&b).child(div().h(100.).bg(rgb(0x668844))))
             .child(div().w(50.).h(50.).bg(rgb(0x884422)).focusable().slot(&c));
         World { ui: ui(root), a, a1, a2, b, c }
@@ -675,18 +923,28 @@ mod exhaustive {
             3 => a1.into_iter().for_each(|n| ui.remove(n)),
             4 => a.into_iter().for_each(|n| ui.clear_children(n)),
             5 => a.into_iter().for_each(|n| ui.set_opacity(n, if flip { 1. } else { 0.5 })),
-            6 => c.into_iter().for_each(|n| ui.set_paint(n, |p| p.transform = if flip { Transform::IDENTITY } else { Transform { scale: 0.5, translate: point(3., 0.) } })),
+            6 => c.into_iter().for_each(|n| {
+                ui.set_paint(n, |p| {
+                    p.transform =
+                        if flip { Transform::IDENTITY } else { Transform { scale: 0.5, translate: point(3., 0.) } }
+                })
+            }),
             7 => a2.into_iter().for_each(|n| ui.set_text(n, if flip { "ab" } else { "abc" })),
             8 => b.into_iter().for_each(|n| ui.scroll_to(n, if flip { 0. } else { 30. })),
             9 => {
-                ui.open_overlay(div().w(20.).h(20.).bg(rgb(0xcccc00)).absolute().left(5.).top(5.), Overlay { modal: flip, on_dismiss: None, owner: a, anchor: None });
+                ui.open_overlay(
+                    div().w(20.).h(20.).bg(rgb(0xcccc00)).absolute().left(5.).top(5.),
+                    Overlay { modal: flip, on_dismiss: None, owner: a, anchor: None },
+                );
             }
             10 => {
                 if let Some(&top) = ui.overlays().last() {
                     ui.close_overlay(top);
                 }
             }
-            11 => c.into_iter().for_each(|n| ui.set_style(n, |s| s.size.width = taffy::Dimension::length(if flip { 50. } else { 70. }))),
+            11 => c.into_iter().for_each(|n| {
+                ui.set_style(n, |s| s.size.width = taffy::Dimension::length(if flip { 50. } else { 70. }))
+            }),
             12 => a.into_iter().for_each(|n| ui.remove(n)),
             13 => {
                 ui.dispatch(Event::MouseMove { pos: if flip { point(10., 10.) } else { point(500., 500.) } });
@@ -727,7 +985,12 @@ mod exhaustive {
                         let fresh: Vec<NodeId> = now.iter().copied().filter(|id| !seen.contains(id)).collect();
                         seen.extend(fresh);
                         for id in &seen {
-                            assert_eq!(w.ui.is_live(*id), now.contains(id), "TREE-4: ops {:?} mask {mask}: an id resolves differently from its place in the tree", &ops[..len]);
+                            assert_eq!(
+                                w.ui.is_live(*id),
+                                now.contains(id),
+                                "TREE-4: ops {:?} mask {mask}: an id resolves differently from its place in the tree",
+                                &ops[..len]
+                            );
                         }
                     }
                     assert_frames_match_a_full_rebuild(&mut w.ui);
@@ -768,7 +1031,12 @@ mod exhaustive {
     fn every_short_edit_sequence_keeps_the_caret_valid_and_undo_returns_to_the_start() {
         let start = "a\u{e9}";
         let slot = Slot::default();
-        let mut ui = Ui::new(Box::new(crate::text::FakeText::default()), size(800., 600.), 1., div().size_full().child(text_input(start).multiline().slot(&slot)));
+        let mut ui = Ui::new(
+            Box::new(crate::text::FakeText::default()),
+            size(800., 600.),
+            1.,
+            div().size_full().child(text_input(start).multiline().slot(&slot)),
+        );
         ui.prepare();
         let id = slot.get().unwrap();
         let commands = menu();
@@ -787,9 +1055,15 @@ mod exhaustive {
                 for &k in seq.iter().take(len) {
                     ui.edit(commands[k].clone());
                     let (text, sel) = (ui.input_text(id).unwrap().to_string(), ui.input_selection(id).unwrap());
-                    assert!(sel.end <= text.len() && text.is_char_boundary(sel.start) && text.is_char_boundary(sel.end), "EDIT-1: {seq:?} leaves selection {sel:?} in {text:?}");
+                    assert!(
+                        sel.end <= text.len() && text.is_char_boundary(sel.start) && text.is_char_boundary(sel.end),
+                        "EDIT-1: {seq:?} leaves selection {sel:?} in {text:?}"
+                    );
                     if let Some(m) = ui.input_marked(id) {
-                        assert!(m.end <= text.len() && text.is_char_boundary(m.start) && text.is_char_boundary(m.end), "EDIT-1: {seq:?} leaves marked {m:?} in {text:?}");
+                        assert!(
+                            m.end <= text.len() && text.is_char_boundary(m.start) && text.is_char_boundary(m.end),
+                            "EDIT-1: {seq:?} leaves marked {m:?} in {text:?}"
+                        );
                     }
                 }
                 count += 1;
@@ -802,13 +1076,21 @@ mod exhaustive {
                     ui.edit(EditCommand::Undo);
                     guard += 1;
                 }
-                assert_eq!(ui.input_text(id).unwrap(), start, "HIST-1: {seq:?} (len {len}): undoing every step does not give the start; it was {end:?}");
+                assert_eq!(
+                    ui.input_text(id).unwrap(),
+                    start,
+                    "HIST-1: {seq:?} (len {len}): undoing every step does not give the start; it was {end:?}"
+                );
                 guard = 0;
                 while ui.can_redo(id) && guard < 20 {
                     ui.edit(EditCommand::Redo);
                     guard += 1;
                 }
-                assert_eq!(ui.input_text(id).unwrap(), end, "HIST-1: {seq:?} (len {len}): redoing every step does not give the end");
+                assert_eq!(
+                    ui.input_text(id).unwrap(),
+                    end,
+                    "HIST-1: {seq:?} (len {len}): redoing every step does not give the end"
+                );
             }
         }
         println!("EXHAUSTIVE edit sequences checked: {count}");
@@ -819,7 +1101,9 @@ mod exhaustive {
     use std::time::Duration;
 
     thread_local! { static TRACE: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) }; }
-    fn trace(s: String) { TRACE.with(|t| t.borrow_mut().push(s)); }
+    fn trace(s: String) {
+        TRACE.with(|t| t.borrow_mut().push(s));
+    }
     static ACTS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     static DEEP: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
@@ -871,7 +1155,18 @@ mod exhaustive {
                 6 => {
                     let c = self.clone();
                     let owner = (self.below(2) == 0).then_some(other);
-                    ui.open_overlay(self.el(2).absolute(), Overlay { modal: self.below(3) == 0, on_dismiss: Some(Box::new(move |ui: &mut Ui, id: NodeId| { c.act(ui, id); ui.close_overlay(id) })), owner, anchor: None });
+                    ui.open_overlay(
+                        self.el(2).absolute(),
+                        Overlay {
+                            modal: self.below(3) == 0,
+                            on_dismiss: Some(Box::new(move |ui: &mut Ui, id: NodeId| {
+                                c.act(ui, id);
+                                ui.close_overlay(id)
+                            })),
+                            owner,
+                            anchor: None,
+                        },
+                    );
                 }
                 7 => {
                     if let Some(&o) = ui.overlays().last() {
@@ -890,7 +1185,11 @@ mod exhaustive {
                     ui.dispatch(Event::MouseUp { pos: point(self.below(300) as f32, self.below(200) as f32) });
                 }
                 13 => {
-                    ui.key(&Key { name: ["tab", "enter", "escape", "a"][self.below(4)].into(), shift: self.below(2) == 0, ..Default::default() });
+                    ui.key(&Key {
+                        name: ["tab", "enter", "escape", "a"][self.below(4)].into(),
+                        shift: self.below(2) == 0,
+                        ..Default::default()
+                    });
                 }
                 14 => {
                     if std::env::var("WEFT_NESTED_PREPARE").is_ok() {
@@ -905,7 +1204,10 @@ mod exhaustive {
                 }
                 19 => ui.set_paint(other, |p| p.transform.scale = 0.5),
                 20 => {
-                    ui.dispatch(Event::Scroll { pos: point(self.below(300) as f32, self.below(200) as f32), delta: point(0., 20.) });
+                    ui.dispatch(Event::Scroll {
+                        pos: point(self.below(300) as f32, self.below(200) as f32),
+                        delta: point(0., 20.),
+                    });
                 }
                 _ => ui.set_text(other, "re"),
             }
@@ -914,7 +1216,8 @@ mod exhaustive {
         }
 
         fn el(&self, depth: u32) -> El {
-            let (a, b, c, d, e, f, g) = (self.clone(), self.clone(), self.clone(), self.clone(), self.clone(), self.clone(), self.clone());
+            let (a, b, c, d, e, f, g) =
+                (self.clone(), self.clone(), self.clone(), self.clone(), self.clone(), self.clone(), self.clone());
             let mut el = div()
                 .w(40. + self.below(60) as f32)
                 .h(20. + self.below(40) as f32)
@@ -954,7 +1257,15 @@ mod exhaustive {
         let seeds: u64 = std::env::var("WEFT_REENTRANT_SEEDS").ok().and_then(|s| s.parse().ok()).unwrap_or(150);
         for seed in 1..=seeds {
             let chaos = Chaos(Rc::new(Cell::new((seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1, 0))));
-            let mut ui = Ui::new(Box::new(crate::text::FakeText::default()), size(300., 200.), 1., div().size_full().flex_col().child(chaos.el(3)).child(chaos.el(2)).child(text_input("ab").on_change({ let c = chaos.clone(); move |ui, id| c.act(ui, id) })));
+            let mut ui = Ui::new(
+                Box::new(crate::text::FakeText::default()),
+                size(300., 200.),
+                1.,
+                div().size_full().flex_col().child(chaos.el(3)).child(chaos.el(2)).child(text_input("ab").on_change({
+                    let c = chaos.clone();
+                    move |ui, id| c.act(ui, id)
+                })),
+            );
             let mut now = ui.now;
             for step in 0..30 {
                 let nodes = all_nodes(&ui);
@@ -966,14 +1277,23 @@ mod exhaustive {
                     trace(format!("TOP {top} n={}", n.idx));
                     match top {
                         0 => {
-                            ui.dispatch(Event::MouseDown { pos: point(chaos.below(300) as f32, chaos.below(200) as f32) });
-                            ui.dispatch(Event::MouseUp { pos: point(chaos.below(300) as f32, chaos.below(200) as f32) });
+                            ui.dispatch(Event::MouseDown {
+                                pos: point(chaos.below(300) as f32, chaos.below(200) as f32),
+                            });
+                            ui.dispatch(Event::MouseUp {
+                                pos: point(chaos.below(300) as f32, chaos.below(200) as f32),
+                            });
                         }
                         1 => {
-                            ui.dispatch(Event::MouseMove { pos: point(chaos.below(300) as f32, chaos.below(200) as f32) });
+                            ui.dispatch(Event::MouseMove {
+                                pos: point(chaos.below(300) as f32, chaos.below(200) as f32),
+                            });
                         }
                         2 => {
-                            ui.dispatch(Event::Scroll { pos: point(chaos.below(300) as f32, chaos.below(200) as f32), delta: point(0., 30.) });
+                            ui.dispatch(Event::Scroll {
+                                pos: point(chaos.below(300) as f32, chaos.below(200) as f32),
+                                delta: point(0., 30.),
+                            });
                         }
                         3 => {
                             ui.focus(n);
@@ -987,8 +1307,12 @@ mod exhaustive {
                             ui.advance_to(now);
                         }
                         6 => {
-                            ui.dispatch(Event::MouseDown { pos: point(chaos.below(300) as f32, chaos.below(200) as f32) });
-                            ui.dispatch(Event::MouseMove { pos: point(chaos.below(300) as f32, chaos.below(200) as f32) });
+                            ui.dispatch(Event::MouseDown {
+                                pos: point(chaos.below(300) as f32, chaos.below(200) as f32),
+                            });
+                            ui.dispatch(Event::MouseMove {
+                                pos: point(chaos.below(300) as f32, chaos.below(200) as f32),
+                            });
                         }
                         _ => {
                             ui.key(&Key { name: "escape".into(), ..Default::default() });
@@ -999,13 +1323,18 @@ mod exhaustive {
                     check_invariants(&ui);
                 }));
                 if let Err(e) = r {
-                    let what = e.downcast_ref::<String>().cloned().or_else(|| e.downcast_ref::<&str>().map(|s| s.to_string())).unwrap_or_default();
+                    let what = e
+                        .downcast_ref::<String>()
+                        .cloned()
+                        .or_else(|| e.downcast_ref::<&str>().map(|s| s.to_string()))
+                        .unwrap_or_default();
                     let log = TRACE.with(|t| t.borrow().join("\n"));
                     panic!("{before}: {what}\n{log}");
                 }
             }
         }
-        let (acts, deep) = (ACTS.load(std::sync::atomic::Ordering::Relaxed), DEEP.load(std::sync::atomic::Ordering::Relaxed));
+        let (acts, deep) =
+            (ACTS.load(std::sync::atomic::Ordering::Relaxed), DEEP.load(std::sync::atomic::Ordering::Relaxed));
         RELAXED.with(|r| r.set(false));
         println!("REENT-1: {acts} handler actions, {deep} of them re-entrant");
         assert!(acts > seeds as usize && deep > 0, "the handlers hardly ran: {acts} actions, {deep} re-entrant");

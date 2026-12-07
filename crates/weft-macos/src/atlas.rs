@@ -5,7 +5,9 @@ use std::ptr::NonNull;
 use std::rc::Rc;
 
 use objc2::rc::Retained;
-use objc2_metal::{MTLDevice, MTLOrigin, MTLPixelFormat, MTLRegion, MTLSize, MTLTexture, MTLTextureDescriptor, MTLTextureUsage};
+use objc2_metal::{
+    MTLDevice, MTLOrigin, MTLPixelFormat, MTLRegion, MTLSize, MTLTexture, MTLTextureDescriptor, MTLTextureUsage,
+};
 
 use weft::{Room, Shelves};
 
@@ -64,7 +66,15 @@ impl Atlas {
     /// An atlas with no texture yet. `make` or the first rectangle makes it.
     pub fn new(device: &Retained<Device>, kind: Kind) -> Atlas {
         let (start, limit) = kind.sizes();
-        Atlas { device: device.clone(), kind, limit, size: start, texture: None, shelves: Shelves::new(start), full: false }
+        Atlas {
+            device: device.clone(),
+            kind,
+            limit,
+            size: start,
+            texture: None,
+            shelves: Shelves::new(start),
+            full: false,
+        }
     }
 
     pub fn shared(device: &Retained<Device>, kind: Kind) -> SharedAtlas {
@@ -154,9 +164,8 @@ impl Atlas {
 
 /// A texture of `w` by `h` pixels the shaders read.
 pub fn texture(device: &Device, format: MTLPixelFormat, w: usize, h: usize) -> Option<Retained<Texture>> {
-    let desc = unsafe {
-        MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(format, w, h, false)
-    };
+    let desc =
+        unsafe { MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(format, w, h, false) };
     desc.setUsage(MTLTextureUsage::ShaderRead);
     device.newTextureWithDescriptor(&desc)
 }

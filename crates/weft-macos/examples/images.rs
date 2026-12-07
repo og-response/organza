@@ -11,7 +11,6 @@ fn main() {
     use weft::{Color, El, Fit, Image, div, img, rgb, text};
     use weft_macos::{WindowOptions, decode_image, encode_png};
 
-
     /// A 240 by 120 gradient (2:1, so the 3:2 boxes show each fit) with a grid,
     /// a yellow disc at the centre and coloured corners, as premultiplied RGBA8.
     fn photo() -> Image {
@@ -49,14 +48,27 @@ fn main() {
     }
 
     let path = PathBuf::from(std::env::args().nth(1).expect("usage: images PATH.png"));
-    let options = WindowOptions { title: "Images".into(), width: 660., height: 400., clear: Color::WHITE, max_fps: None, activate: true, ..Default::default() };
+    let options = WindowOptions {
+        title: "Images".into(),
+        width: 660.,
+        height: 400.,
+        clear: Color::WHITE,
+        max_fps: None,
+        activate: true,
+        ..Default::default()
+    };
     weft_macos::snapshot(&options, 2., 2, &path, move |ui| {
         let original = photo();
         let round_trip = decode_image(&encode_png(&original).expect("encode")).expect("decode");
         let photo = ui.add_image(original);
         let card_image = ui.add_image(round_trip);
-        let fitted = |fit: Fit, label: &str| captioned(img(photo).w(180.).h(120.).bg(rgb(0xcbd5e1)).object_fit(fit), label);
-        let row_fits = div().flex().gap(20.).children([fitted(Fit::Fill, "Fill"), fitted(Fit::Contain, "Contain"), fitted(Fit::Cover, "Cover")]);
+        let fitted =
+            |fit: Fit, label: &str| captioned(img(photo).w(180.).h(120.).bg(rgb(0xcbd5e1)).object_fit(fit), label);
+        let row_fits = div().flex().gap(20.).children([
+            fitted(Fit::Fill, "Fill"),
+            fitted(Fit::Contain, "Contain"),
+            fitted(Fit::Cover, "Cover"),
+        ]);
         let card = captioned(img(card_image).w(180.).h(120.).rounded(16.).object_fit(Fit::Cover), "Rounded card");
         let avatar = captioned(img(photo).w(96.).h(96.).rounded_full().object_fit(Fit::Cover), "Avatar");
         let half = captioned(img(photo).w(120.).h(80.).opacity(0.5), "50 % opacity");

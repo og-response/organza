@@ -184,7 +184,10 @@ mod tests {
     fn caret_selectors_move_and_the_modify_variants_extend() {
         assert_eq!(command_for_selector("moveLeft:"), Some(EditCommand::Move(Motion::Left, false)));
         assert_eq!(command_for_selector("moveLeftAndModifySelection:"), Some(EditCommand::Move(Motion::Left, true)));
-        assert_eq!(command_for_selector("moveWordRightAndModifySelection:"), Some(EditCommand::Move(Motion::WordRight, true)));
+        assert_eq!(
+            command_for_selector("moveWordRightAndModifySelection:"),
+            Some(EditCommand::Move(Motion::WordRight, true))
+        );
         assert_eq!(command_for_selector("moveUp:"), Some(EditCommand::Move(Motion::Up, false)));
         assert_eq!(command_for_selector("moveDownAndModifySelection:"), Some(EditCommand::Move(Motion::Down, true)));
     }
@@ -193,20 +196,41 @@ mod tests {
     fn line_and_document_selectors_map_to_their_ends() {
         assert_eq!(command_for_selector("moveToBeginningOfLine:"), Some(EditCommand::Move(Motion::LineStart, false)));
         assert_eq!(command_for_selector("moveToLeftEndOfLine:"), Some(EditCommand::Move(Motion::LineStart, false)));
-        assert_eq!(command_for_selector("moveToRightEndOfLineAndModifySelection:"), Some(EditCommand::Move(Motion::LineEnd, true)));
-        assert_eq!(command_for_selector("moveToBeginningOfDocumentAndModifySelection:"), Some(EditCommand::Move(Motion::Start, true)));
+        assert_eq!(
+            command_for_selector("moveToRightEndOfLineAndModifySelection:"),
+            Some(EditCommand::Move(Motion::LineEnd, true))
+        );
+        assert_eq!(
+            command_for_selector("moveToBeginningOfDocumentAndModifySelection:"),
+            Some(EditCommand::Move(Motion::Start, true))
+        );
         assert_eq!(command_for_selector("moveToEndOfDocument:"), Some(EditCommand::Move(Motion::End, false)));
     }
 
     #[test]
     fn control_keys_move_by_word_and_paragraph_and_delete_to_the_paragraph_ends() {
         assert_eq!(command_for_selector("moveForward:"), Some(EditCommand::Move(Motion::Right, false)));
-        assert_eq!(command_for_selector("moveBackwardAndModifySelection:"), Some(EditCommand::Move(Motion::Left, true)));
+        assert_eq!(
+            command_for_selector("moveBackwardAndModifySelection:"),
+            Some(EditCommand::Move(Motion::Left, true))
+        );
         assert_eq!(command_for_selector("moveWordForward:"), Some(EditCommand::Move(Motion::WordRight, false)));
-        assert_eq!(command_for_selector("moveWordBackwardAndModifySelection:"), Some(EditCommand::Move(Motion::WordLeft, true)));
-        assert_eq!(command_for_selector("moveToBeginningOfParagraph:"), Some(EditCommand::Move(Motion::ParagraphStart, false)));
-        assert_eq!(command_for_selector("moveToEndOfParagraphAndModifySelection:"), Some(EditCommand::Move(Motion::ParagraphEnd, true)));
-        assert_eq!(command_for_selector("deleteToBeginningOfParagraph:"), Some(EditCommand::Delete(Motion::ParagraphStart)));
+        assert_eq!(
+            command_for_selector("moveWordBackwardAndModifySelection:"),
+            Some(EditCommand::Move(Motion::WordLeft, true))
+        );
+        assert_eq!(
+            command_for_selector("moveToBeginningOfParagraph:"),
+            Some(EditCommand::Move(Motion::ParagraphStart, false))
+        );
+        assert_eq!(
+            command_for_selector("moveToEndOfParagraphAndModifySelection:"),
+            Some(EditCommand::Move(Motion::ParagraphEnd, true))
+        );
+        assert_eq!(
+            command_for_selector("deleteToBeginningOfParagraph:"),
+            Some(EditCommand::Delete(Motion::ParagraphStart))
+        );
         assert_eq!(command_for_selector("deleteToEndOfParagraph:"), Some(EditCommand::Delete(Motion::ParagraphEnd)));
     }
 
@@ -394,7 +418,10 @@ mod props {
         };
         for _ in 0..2000 {
             let code = next(60) as u16;
-            let (non_latin, latin) = (char::from_u32(0x0370 + next(0x300)).unwrap().to_string(), char::from_u32(0x20 + next(0x1d0)).unwrap().to_string());
+            let (non_latin, latin) = (
+                char::from_u32(0x0370 + next(0x300)).unwrap().to_string(),
+                char::from_u32(0x20 + next(0x1d0)).unwrap().to_string(),
+            );
             let us = US_KEYS.get(code as usize).copied().filter(|&c| c != 0);
             let want = us.map_or(non_latin.clone(), |c| (c as char).to_string());
             assert_eq!(shortcut_key(non_latin.clone(), code), want, "{non_latin:?} on key {code}");

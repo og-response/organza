@@ -197,14 +197,26 @@ impl Direct {
     /// How many shape plans are kept, over all fonts.
     #[cfg(test)]
     pub(crate) fn plans(&self) -> usize {
-        self.entries.iter().flatten().flat_map(|e| &e.kinds).map(|k| if let Kind::Ready(r) = k { r.plans.len() } else { 0 }).sum()
+        self.entries
+            .iter()
+            .flatten()
+            .flat_map(|e| &e.kinds)
+            .map(|k| if let Kind::Ready(r) = k { r.plans.len() } else { 0 })
+            .sum()
     }
 
     /// Shapes `text`, which must qualify, into [`Direct::glyphs`], or `None`
     /// when cosmic-text would not shape it with the one face that the font
     /// resolves to. `font` is the key of the font in the text and
     /// `list` its attributes.
-    pub(crate) fn shape(&mut self, system: &mut FontSystem, font: FontId, list: &AttrsList, size: f32, text: &str) -> Option<Shaped> {
+    pub(crate) fn shape(
+        &mut self,
+        system: &mut FontSystem,
+        font: FontId,
+        list: &AttrsList,
+        size: f32,
+        text: &str,
+    ) -> Option<Shaped> {
         debug_assert!(qualifies(text));
         let at = font.0 as usize;
         if self.entries.len() <= at {
@@ -225,7 +237,19 @@ impl Direct {
             self.glyphs = Vec::new();
         }
         let mut buffer = self.buffer.take().unwrap_or_default();
-        let run = Run { entry, system, list, size, buffer: &mut buffer, glyphs: &mut self.glyphs, x: 0., y: 0., line: 0., at: 0, face: None };
+        let run = Run {
+            entry,
+            system,
+            list,
+            size,
+            buffer: &mut buffer,
+            glyphs: &mut self.glyphs,
+            x: 0.,
+            y: 0.,
+            line: 0.,
+            at: 0,
+            face: None,
+        };
         let shaped = run.text(text);
         buffer.clear();
         self.buffer = Some(buffer);
@@ -300,12 +324,22 @@ impl Run<'_> {
                 if ready.plans.len() >= MOST_PLANS {
                     return None;
                 }
-                let plan = ShapePlan::new(ready.font.shaper(), Direction::LeftToRight, Some(script), None, &self.entry.features);
+                let plan = ShapePlan::new(
+                    ready.font.shaper(),
+                    Direction::LeftToRight,
+                    Some(script),
+                    None,
+                    &self.entry.features,
+                );
                 ready.plans.push((script, plan));
                 ready.plans.len() - 1
             }
         };
-        let out = ready.font.shaper().shape_with_plan(&ready.plans[plan].1, std::mem::take(self.buffer), &self.entry.features);
+        let out = ready.font.shaper().shape_with_plan(
+            &ready.plans[plan].1,
+            std::mem::take(self.buffer),
+            &self.entry.features,
+        );
         let (em, size) = (ready.units_per_em, self.size);
         let mut width = 0f32;
         let mut complete = !out.glyph_infos().is_empty();
@@ -339,7 +373,18 @@ mod tests {
 
     #[test]
     fn text_of_words_digits_and_single_spaces_qualifies() {
-        for text in ["a", "1234.56", "1,234.56", "Hello world", "a1 b2", "\u{43f}\u{440}\u{438}\u{432}\u{435}\u{442} mir", "\u{3b1}\u{3b2}\u{3b3} 12", "\u{e9}t\u{e9}", "1.5.5", "3D"] {
+        for text in [
+            "a",
+            "1234.56",
+            "1,234.56",
+            "Hello world",
+            "a1 b2",
+            "\u{43f}\u{440}\u{438}\u{432}\u{435}\u{442} mir",
+            "\u{3b1}\u{3b2}\u{3b3} 12",
+            "\u{e9}t\u{e9}",
+            "1.5.5",
+            "3D",
+        ] {
             assert!(qualifies(text), "{text:?}");
         }
     }
@@ -347,8 +392,43 @@ mod tests {
     #[test]
     fn everything_else_is_left_to_cosmic_text() {
         for text in [
-            "", " ", "a ", " a", "a  b", "a.b", "a,b", ".5", "5.", "1..2", "1.,2", "1. 2", "$5", "-1", "50%", "a-b", "it's", "a\tb", "a\nb", "e\u{301}", "\u{5e9}\u{5dc}", "\u{645}", "\u{1f600}",
-            "\u{4f60}", "\u{3b1}\u{43f}", "ab \u{3b1}\u{43f}", "\u{d7}", "\u{f7}", "\u{a0}", "\u{387}", "\u{482}", "\u{483}", "\u{345}", "\u{3cf}", "\u{37e}", "a\u{200b}b", "1\u{660}",
+            "",
+            " ",
+            "a ",
+            " a",
+            "a  b",
+            "a.b",
+            "a,b",
+            ".5",
+            "5.",
+            "1..2",
+            "1.,2",
+            "1. 2",
+            "$5",
+            "-1",
+            "50%",
+            "a-b",
+            "it's",
+            "a\tb",
+            "a\nb",
+            "e\u{301}",
+            "\u{5e9}\u{5dc}",
+            "\u{645}",
+            "\u{1f600}",
+            "\u{4f60}",
+            "\u{3b1}\u{43f}",
+            "ab \u{3b1}\u{43f}",
+            "\u{d7}",
+            "\u{f7}",
+            "\u{a0}",
+            "\u{387}",
+            "\u{482}",
+            "\u{483}",
+            "\u{345}",
+            "\u{3cf}",
+            "\u{37e}",
+            "a\u{200b}b",
+            "1\u{660}",
         ] {
             assert!(!qualifies(text), "{text:?}");
         }
@@ -363,7 +443,10 @@ mod tests {
             seen[kind] += 1;
             let script = c.script();
             match kind {
-                LATIN => assert!(matches!(script, TextScript::Latin | TextScript::Common) && c.is_alphabetic(), "{c:?} {script:?}"),
+                LATIN => assert!(
+                    matches!(script, TextScript::Latin | TextScript::Common) && c.is_alphabetic(),
+                    "{c:?} {script:?}"
+                ),
                 GREEK => assert!(script == TextScript::Greek && c.is_alphabetic(), "{c:?} {script:?}"),
                 _ => assert!(script == TextScript::Cyrillic && c.is_alphabetic(), "{c:?} {script:?}"),
             }

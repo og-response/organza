@@ -61,7 +61,12 @@ pub(crate) enum Held {
     #[default]
     Nothing,
     /// A value, pressed on `source`, which becomes a drag once `started`.
-    Value { source: NodeId, value: Rc<dyn Any>, press: Point, started: bool },
+    Value {
+        source: NodeId,
+        value: Rc<dyn Any>,
+        press: Point,
+        started: bool,
+    },
     Files,
 }
 
@@ -248,7 +253,8 @@ impl Ui {
         let Some(target) = self.carry.target.take() else { return false };
         self.call_over(target, false);
         let ty = Any::type_id(&*value);
-        let count = self.resolve(target).map_or(0, |n| drops_of(&self.nodes[n as usize]).map_or(0, |d| d.entries.len()));
+        let count =
+            self.resolve(target).map_or(0, |n| drops_of(&self.nodes[n as usize]).map_or(0, |d| d.entries.len()));
         let mut took = false;
         for i in 0..count {
             let Some(n) = self.resolve(target) else { break };
@@ -263,7 +269,9 @@ impl Ui {
     /// Returns whether it ran.
     fn call_drop(&mut self, n: u32, i: usize, value: &dyn Any, pos: Point) -> bool {
         let id = self.id(n);
-        let Some(mut call) = self.drops_mut(n).and_then(|d| d.entries.get_mut(i)).and_then(|e| e.call.take()) else { return false };
+        let Some(mut call) = self.drops_mut(n).and_then(|d| d.entries.get_mut(i)).and_then(|e| e.call.take()) else {
+            return false;
+        };
         let local = self.local_point(n, pos).unwrap_or(pos);
         call(self, id, value, DropEvent { pos, local });
         if self.is_live(id)

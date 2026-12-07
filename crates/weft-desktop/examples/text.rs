@@ -28,9 +28,11 @@ fn page(ui: &mut Ui) {
         let el = text(*line).text_size(*size).text_color(rgb(0x1b2a3a)).absolute().left(20.).top(16. + i as f32 * 44.);
         ui.append(root, el);
     }
-    let heavy = text("Bold 700").font_weight(700).text_size(18.).text_color(rgb(0x1b2a3a)).absolute().left(20.).top(470.);
+    let heavy =
+        text("Bold 700").font_weight(700).text_size(18.).text_color(rgb(0x1b2a3a)).absolute().left(20.).top(470.);
     let italic = text("Italic").italic().text_size(18.).text_color(rgb(0x1b2a3a)).absolute().left(160.).top(470.);
-    let tabular = text("1111 1000").tabular_numbers().text_size(18.).text_color(rgb(0x1b2a3a)).absolute().left(260.).top(470.);
+    let tabular =
+        text("1111 1000").tabular_numbers().text_size(18.).text_color(rgb(0x1b2a3a)).absolute().left(260.).top(470.);
     ui.append(root, heavy);
     ui.append(root, italic);
     ui.append(root, tabular);

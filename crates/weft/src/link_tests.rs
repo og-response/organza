@@ -129,7 +129,10 @@ fn a_link_on_a_wrapped_text_is_clickable_on_each_line() {
 #[test]
 fn a_span_that_starts_on_the_second_line_is_clickable_there_only() {
     let seen = calls();
-    let text = rich_text([span("aa bb "), span("cc dd").link()]).text_size(10.).line_height(20.).on_span_click(recording(&seen));
+    let text = rich_text([span("aa bb "), span("cc dd").link()])
+        .text_size(10.)
+        .line_height(20.)
+        .on_span_click(recording(&seen));
     let mut ui = ui(div().w(40.).child(text));
     click(&mut ui, 5., 5.);
     click(&mut ui, 25., 5.);
@@ -142,7 +145,8 @@ fn a_span_that_starts_on_the_second_line_is_clickable_there_only() {
 fn centred_and_right_aligned_links_follow_their_line() {
     for (aligned, link_x) in [(true, 47.), (false, 97.)] {
         let seen = calls();
-        let text = rich_text([span("ab").link()]).text_size(10.).line_height(20.).w(100.).on_span_click(recording(&seen));
+        let text =
+            rich_text([span("ab").link()]).text_size(10.).line_height(20.).w(100.).on_span_click(recording(&seen));
         let text = if aligned { text.text_center() } else { text.text_right() };
         let mut ui = ui(div().w(200.).child(text));
         click(&mut ui, 5., 10.);
@@ -155,7 +159,11 @@ fn centred_and_right_aligned_links_follow_their_line() {
 #[test]
 fn the_part_a_line_clamp_cuts_and_the_ellipsis_are_not_links() {
     let seen = calls();
-    let text = rich_text([span("aa bb cc dd ee").link()]).text_size(10.).line_height(20.).line_clamp(1).on_span_click(recording(&seen));
+    let text = rich_text([span("aa bb cc dd ee").link()])
+        .text_size(10.)
+        .line_height(20.)
+        .line_clamp(1)
+        .on_span_click(recording(&seen));
     let mut ui = ui(div().w(40.).child(text));
     click(&mut ui, 34., 10.);
     assert_eq!(*seen.borrow(), [0]);
@@ -167,7 +175,11 @@ fn the_part_a_line_clamp_cuts_and_the_ellipsis_are_not_links() {
 #[test]
 fn a_link_that_is_cut_away_entirely_is_not_clickable() {
     let seen = calls();
-    let text = rich_text([span("aa bb cc dd "), span("ee").link()]).text_size(10.).line_height(20.).truncate().on_span_click(recording(&seen));
+    let text = rich_text([span("aa bb cc dd "), span("ee").link()])
+        .text_size(10.)
+        .line_height(20.)
+        .truncate()
+        .on_span_click(recording(&seen));
     let mut ui = ui(div().w(40.).child(text));
     for x in [2., 20., 34., 38.] {
         click(&mut ui, x, 10.);
@@ -178,7 +190,12 @@ fn a_link_that_is_cut_away_entirely_is_not_clickable() {
 #[test]
 fn a_scaled_text_is_hit_where_it_is_drawn() {
     let seen = calls();
-    let text = rich_text([span("ab"), span("cd").link()]).text_size(10.).line_height(20.).w(40.).scale(2.).on_span_click(recording(&seen));
+    let text = rich_text([span("ab"), span("cd").link()])
+        .text_size(10.)
+        .line_height(20.)
+        .w(40.)
+        .scale(2.)
+        .on_span_click(recording(&seen));
     let mut ui = ui(div().w(200.).child(text));
     click(&mut ui, 10., 25.);
     assert_eq!(*seen.borrow(), [1]);
@@ -193,8 +210,10 @@ fn a_scaled_text_is_hit_where_it_is_drawn() {
 fn a_scrolled_text_is_hit_where_it_is_drawn() {
     let seen = calls();
     let list = Slot::default();
-    let text = rich_text([span("go "), span("link").link()]).text_size(10.).line_height(20.).on_span_click(recording(&seen));
-    let root = div().w(200.).child(div().w(100.).h(40.).overflow_y_scroll().slot(&list).child(div().h(60.)).child(text));
+    let text =
+        rich_text([span("go "), span("link").link()]).text_size(10.).line_height(20.).on_span_click(recording(&seen));
+    let root =
+        div().w(200.).child(div().w(100.).h(40.).overflow_y_scroll().slot(&list).child(div().h(60.)).child(text));
     let mut ui = ui(root);
     ui.scroll_to(list.get().unwrap(), 40.);
     ui.prepare();
@@ -218,7 +237,10 @@ fn the_part_of_a_link_outside_a_clip_is_not_clickable() {
 #[test]
 fn links_work_at_window_scale_two() {
     let seen = calls();
-    let text = rich_text([span("aa bb "), span("cc dd").link()]).text_size(10.).line_height(20.).on_span_click(recording(&seen));
+    let text = rich_text([span("aa bb "), span("cc dd").link()])
+        .text_size(10.)
+        .line_height(20.)
+        .on_span_click(recording(&seen));
     let mut ui = ui_at(2., div().w(40.).child(text));
     click(&mut ui, 5., 25.);
     click(&mut ui, 5., 5.);
@@ -347,7 +369,9 @@ fn a_handler_may_change_the_text_it_was_called_for() {
 #[test]
 fn a_text_without_links_gives_no_index() {
     let seen = calls();
-    let mut ui = ui(div().w(200.).child(rich_text(["plain ", "bold"]).text_size(10.).line_height(20.).on_span_click(recording(&seen))));
+    let mut ui = ui(div()
+        .w(200.)
+        .child(rich_text(["plain ", "bold"]).text_size(10.).line_height(20.).on_span_click(recording(&seen))));
     click(&mut ui, 5., 10.);
     assert!(seen.borrow().is_empty());
 }
@@ -355,7 +379,10 @@ fn a_text_without_links_gives_no_index() {
 #[test]
 fn a_link_on_an_empty_span_list_and_on_a_zero_length_span_is_harmless() {
     let seen = calls();
-    let text = rich_text([span("").link(), span("ab"), span("").link(), span("cd").link()]).text_size(10.).line_height(20.).on_span_click(recording(&seen));
+    let text = rich_text([span("").link(), span("ab"), span("").link(), span("cd").link()])
+        .text_size(10.)
+        .line_height(20.)
+        .on_span_click(recording(&seen));
     let mut ui = ui(div().w(200.).child(text));
     click(&mut ui, 5., 10.);
     click(&mut ui, 15., 10.);
@@ -392,7 +419,12 @@ fn the_guide_example_runs() {
 #[test]
 fn a_link_is_clickable_before_its_first_draw_when_the_box_is_sized_without_measuring() {
     let seen = calls();
-    let mut ui = Ui::new(Box::new(FakeText::default()), size(200., 200.), 1., div().w(200.).child(sentence().w(100.).h(20.).on_span_click(recording(&seen))));
+    let mut ui = Ui::new(
+        Box::new(FakeText::default()),
+        size(200., 200.),
+        1.,
+        div().w(200.).child(sentence().w(100.).h(20.).on_span_click(recording(&seen))),
+    );
     ui.layout();
     ui.dispatch(Event::MouseDown { pos: at(20., 10.) });
     ui.dispatch(Event::MouseUp { pos: at(20., 10.) });
@@ -403,7 +435,11 @@ fn a_link_is_clickable_before_its_first_draw_when_the_box_is_sized_without_measu
 fn a_changed_text_with_the_same_styles_and_lengths_cancels_the_press() {
     let seen = calls();
     let slot = Slot::default();
-    let text = rich_text([span("go "), span("abc").link()]).text_size(10.).line_height(20.).slot(&slot).on_span_click(recording(&seen));
+    let text = rich_text([span("go "), span("abc").link()])
+        .text_size(10.)
+        .line_height(20.)
+        .slot(&slot)
+        .on_span_click(recording(&seen));
     let mut ui = ui(div().w(200.).child(text));
     let id = slot.get().unwrap();
     press(&mut ui, at(20., 10.));

@@ -2,6 +2,7 @@
 //! page built with that opacity: quads, borders, gradients, shadows, text,
 //! an emoji, a picture and a stroke must match within 3 of 255 in every
 //! channel of every pixel.
+#![cfg(target_os = "macos")]
 
 use weft::{Image, NodeId, Ui, canvas, div, hsla, img, point, rgb, size, text};
 use weft_macos::{CoreText, Renderer};
@@ -24,9 +25,15 @@ fn page(ui: &mut Ui, opacity: f32) -> NodeId {
     .w(WIDTH)
     .h(HEIGHT);
     let mut group = div().w(WIDTH).h(HEIGHT).opacity(opacity);
-    group = group.child(div().absolute().left(10.).top(80.).w(80.).h(40.).bg(red).rounded(12.).border(4.).border_color(blue));
+    group = group
+        .child(div().absolute().left(10.).top(80.).w(80.).h(40.).bg(red).rounded(12.).border(4.).border_color(blue));
     group = group.child(div().absolute().left(100.).top(80.).w(120.).h(30.).bg_gradient(45., red, blue).rounded(15.));
-    group = group.child(div().absolute().left(20.).top(130.).w(80.).h(40.).bg(rgb(0xdddddd)).shadow(hsla(0., 0., 0., 0.6), point(4., 6.), 12., 0.));
+    group = group.child(div().absolute().left(20.).top(130.).w(80.).h(40.).bg(rgb(0xdddddd)).shadow(
+        hsla(0., 0., 0., 0.6),
+        point(4., 6.),
+        12.,
+        0.,
+    ));
     group = group.child(text("Hi \u{1F642} 2026").absolute().left(120.).top(130.).text_size(18.).text_color(blue));
     group = group.child(img(picture).absolute().left(150.).top(170.).w(40.).h(20.).rounded(6.));
     group = group.child(stroke.absolute().left(0.).top(0.));

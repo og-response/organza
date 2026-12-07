@@ -89,7 +89,9 @@ impl Image {
     /// Whether the sides are at most [`MAX_IMAGE_SIDE`] and `pixels` holds
     /// exactly `width * height` RGBA pixels.
     pub fn is_well_formed(&self) -> bool {
-        self.width <= MAX_IMAGE_SIDE && self.height <= MAX_IMAGE_SIDE && pixel_bytes(self.width, self.height) == Some(self.pixels.len())
+        self.width <= MAX_IMAGE_SIDE
+            && self.height <= MAX_IMAGE_SIDE
+            && pixel_bytes(self.width, self.height) == Some(self.pixels.len())
     }
 }
 
@@ -201,9 +203,9 @@ mod tests {
 #[cfg(test)]
 mod pixel_tests {
     use super::*;
+    use crate::div;
     use crate::geom::Size;
     use crate::text::FakeText;
-    use crate::div;
 
     fn ui() -> Ui {
         Ui::new(Box::new(FakeText::default()), Size { w: 10., h: 10. }, 1., div())

@@ -102,16 +102,18 @@ pub use canvas::{Canvas, Painter};
 pub use color::{Color, hsla, rgb, rgba};
 pub use drop::{DropEvent, Files};
 pub use edit::{Clipboard, EditCommand, MemoryClipboard, Motion};
-pub use el::{El, FONT_BOLD, FONT_MEDIUM, FONT_SEMIBOLD, Handler, Refine, Slot, canvas, div, icon, img, text, text_input};
+pub use el::{
+    El, FONT_BOLD, FONT_MEDIUM, FONT_SEMIBOLD, Handler, Refine, Slot, canvas, div, icon, img, text, text_input,
+};
 pub use focus::{KEY_NAMES, Key, is_key_name};
-pub use keymap::{KeyParseError, Keymap};
-pub use menu::{Menu, MenuItem};
 pub use geom::{Corners, Edges, Point, Rect, Size, point, size};
 pub use grid::Track;
 pub use icon::{Icon, IconId, Shape};
 pub use image::{Fit, Image, ImageFill, ImageId, MAX_IMAGE_SIDE};
 pub use input::{Cursor, DragEvent, DragPhase, Event};
+pub use keymap::{KeyParseError, Keymap};
 pub use list::VirtualList;
+pub use menu::{Menu, MenuItem};
 pub use overlay::Overlay;
 pub use path::{Path, Segment};
 pub use raster::FillRule;
@@ -126,9 +128,9 @@ pub use taffy;
 #[cfg(test)]
 mod access_tests;
 #[cfg(test)]
-mod drop_tests;
-#[cfg(test)]
 mod anchor_tests;
+#[cfg(test)]
+mod drop_tests;
 #[cfg(test)]
 mod focus_tests;
 #[cfg(test)]
@@ -138,7 +140,11 @@ mod hit_tests;
 #[cfg(test)]
 mod input_tests;
 #[cfg(test)]
+mod invariants_tests;
+#[cfg(test)]
 mod keymap_tests;
+#[cfg(test)]
+mod layout_tests;
 #[cfg(test)]
 mod link_tests;
 #[cfg(test)]
@@ -146,17 +152,13 @@ mod menu_tests;
 #[cfg(test)]
 mod overlay_tests;
 #[cfg(test)]
+mod rich_tests;
+#[cfg(test)]
 mod scroll_metrics_tests;
-#[cfg(test)]
-mod invariants_tests;
-#[cfg(test)]
-mod layout_tests;
-#[cfg(test)]
-mod tests;
 #[cfg(test)]
 mod spare_tests;
 #[cfg(test)]
-mod rich_tests;
+mod tests;
 #[cfg(test)]
 mod text_style_tests;
 #[cfg(test)]

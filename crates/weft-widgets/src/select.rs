@@ -4,7 +4,10 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use weft::{AccessValue, Anchor, AnchorAlign, Canvas, Color, Cursor, El, Key, NodeId, Overlay, Role, Slot, Ui, canvas, div, point, text};
+use weft::{
+    AccessValue, Anchor, AnchorAlign, Canvas, Color, Cursor, El, Key, NodeId, Overlay, Role, Slot, Ui, canvas, div,
+    point, text,
+};
 
 use crate::Theme;
 use crate::callback::Callback;
@@ -42,7 +45,12 @@ impl Select {
             return;
         }
         let anchor = Anchor { node: field, gap: GAP, align: AnchorAlign::Start, match_width: true };
-        let overlay = Overlay { modal: true, on_dismiss: Some(Box::new(|ui: &mut Ui, id: NodeId| ui.close_overlay(id))), owner: Some(field), anchor: Some(anchor) };
+        let overlay = Overlay {
+            modal: true,
+            on_dismiss: Some(Box::new(|ui: &mut Ui, id: NodeId| ui.close_overlay(id))),
+            owner: Some(field),
+            anchor: Some(anchor),
+        };
         let menu = ui.open_overlay(self.menu(), overlay);
         self.open.set(Some(menu));
         ui.layout();
@@ -117,7 +125,9 @@ impl Select {
             .bg(fill)
             .hover_bg(self.theme.hover)
             .active_bg(self.theme.pressed)
-            .child(text(label).whitespace_nowrap().truncate().text_size(self.theme.text_size).text_color(self.theme.text))
+            .child(
+                text(label).whitespace_nowrap().truncate().text_size(self.theme.text_size).text_color(self.theme.text),
+            )
             .on_click(move |ui, id| {
                 if let Some(menu) = ui.parent(id) {
                     shared.choose(ui, index, menu);
@@ -189,7 +199,15 @@ impl Theme {
             open: Cell::new(None),
             on_change: Callback::new(on_change),
         });
-        let label = text(shown).whitespace_nowrap().truncate().flex_1().min_w_0().overflow_hidden().text_size(self.text_size).text_color(self.text).slot(&state.label);
+        let label = text(shown)
+            .whitespace_nowrap()
+            .truncate()
+            .flex_1()
+            .min_w_0()
+            .overflow_hidden()
+            .text_size(self.text_size)
+            .text_color(self.text)
+            .slot(&state.label);
         let ink = self.muted;
         let (click, key) = (state.clone(), state);
         div()
@@ -362,7 +380,10 @@ mod tests {
         let one_line = short.bounds(child(&short, widget(&short), 0)).expect("laid out").h;
         let text = ui.bounds(child(&ui, row, 0)).expect("laid out");
         assert!(text.h <= one_line + 0.01, "one line: {text:?}");
-        assert!(ui.bounds(row).expect("laid out").w <= ui.bounds(menu).expect("laid out").w, "the option is no wider than the menu");
+        assert!(
+            ui.bounds(row).expect("laid out").w <= ui.bounds(menu).expect("laid out").w,
+            "the option is no wider than the menu"
+        );
     }
 
     #[test]
@@ -432,15 +453,19 @@ mod tests {
         let log = Log::default();
         let field = weft::Slot::default();
         let (inner, seen) = (field.clone(), log.clone());
-        let mut ui = ui_with(Theme::light().select(&OPTIONS, 0, move |ui, i| {
-            seen.borrow_mut().push(i);
-            if let (1, Some(id)) = (i, inner.get()) {
-                ui.focus(id);
-                key(ui, "enter");
-                key(ui, "down");
-                key(ui, "enter");
-            }
-        }).slot(&field));
+        let mut ui = ui_with(
+            Theme::light()
+                .select(&OPTIONS, 0, move |ui, i| {
+                    seen.borrow_mut().push(i);
+                    if let (1, Some(id)) = (i, inner.get()) {
+                        ui.focus(id);
+                        key(ui, "enter");
+                        key(ui, "down");
+                        key(ui, "enter");
+                    }
+                })
+                .slot(&field),
+        );
         let t = widget(&ui);
         click_on(&mut ui, t);
         let menu = open_menu(&ui).expect("open");
@@ -549,7 +574,9 @@ mod tests {
         let extra = Rc::new(std::cell::Cell::new(0));
         let e = extra.clone();
         let log = Log::default();
-        let mut ui = ui_with(Theme::light().select(&OPTIONS, 0, logging(&log)).slot(&slot).on_click(move |_, _| e.set(e.get() + 1)));
+        let mut ui = ui_with(
+            Theme::light().select(&OPTIONS, 0, logging(&log)).slot(&slot).on_click(move |_, _| e.set(e.get() + 1)),
+        );
         let field = widget(&ui);
         assert_eq!(slot.get(), Some(field), "the caller's slot gets the select");
         click_on(&mut ui, field);

@@ -31,7 +31,14 @@ impl Theme {
     pub fn scroll_area(&self, content: El) -> El {
         let (view, thumb) = (Slot::default(), Slot::default());
         let drag: Rc<Cell<Option<(f32, f32)>>> = Rc::new(Cell::new(None));
-        let thumb_el = div().slot(&thumb).absolute().left(1.).w(THUMB).h(MIN_THUMB).rounded(THUMB / 2.).bg(self.muted.opacity(0.6));
+        let thumb_el = div()
+            .slot(&thumb)
+            .absolute()
+            .left(1.)
+            .w(THUMB)
+            .h(MIN_THUMB)
+            .rounded(THUMB / 2.)
+            .bg(self.muted.opacity(0.6));
         let viewport = div()
             .slot(&view)
             .flex_1()
@@ -218,7 +225,13 @@ mod tests {
 
     #[test]
     fn a_drag_under_a_scale_of_2_moves_the_thumb_with_the_pointer() {
-        let root = div().absolute().left(150.).top(100.).w(100.).scale(2.).child(Theme::light().scroll_area(div().w(50.).h(400.)).h(100.));
+        let root = div()
+            .absolute()
+            .left(150.)
+            .top(100.)
+            .w(100.)
+            .scale(2.)
+            .child(Theme::light().scroll_area(div().w(50.).h(400.)).h(100.));
         let mut ui = ui_with(root);
         let wrapper = widget(&ui);
         let scroll = child(&ui, wrapper, 0);
@@ -305,9 +318,16 @@ mod props {
         for _ in 0..2000 {
             let view = 1. + next(600);
             let content = view + 1. + next(5000);
-            let m = ScrollMetrics { offset: Point { x: 0., y: 0. }, view: Size { w: 100., h: view }, content: Size { w: 100., h: content } };
+            let m = ScrollMetrics {
+                offset: Point { x: 0., y: 0. },
+                view: Size { w: 100., h: view },
+                content: Size { w: 100., h: content },
+            };
             let len = thumb_len(m);
-            assert!(len <= view + 1e-3 && len >= MIN_THUMB.min(view) - 1e-3, "view {view}, content {content}: thumb {len}");
+            assert!(
+                len <= view + 1e-3 && len >= MIN_THUMB.min(view) - 1e-3,
+                "view {view}, content {content}: thumb {len}"
+            );
             assert!(len >= view * view / content - 1e-3 || len == view, "the thumb shows the share of the view");
         }
     }

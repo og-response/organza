@@ -161,7 +161,11 @@ mod tests {
         ui.prepare();
         let viewport = scroller(&ui, backdrop).expect("the content scrolls");
         let track = child(&ui, ui.parent(viewport).expect("in the scroll area"), 1);
-        assert_eq!(ui.style(child(&ui, track, 0)).map(|s| s.display), Some(weft::taffy::style::Display::Block), "the thumb shows");
+        assert_eq!(
+            ui.style(child(&ui, track, 0)).map(|s| s.display),
+            Some(weft::taffy::style::Display::Block),
+            "the thumb shows"
+        );
         let p = centre(&ui, viewport);
         ui.dispatch(weft::Event::Scroll { pos: p, delta: point(0., 50.) });
         ui.prepare();
@@ -224,7 +228,8 @@ mod tests {
     fn opening_a_dialog_focuses_its_first_focusable_widget_without_the_focus_look() {
         let mut ui = page();
         let theme = Theme::light();
-        let content = weft::div().flex_col().child(weft::text("Delete?")).child(theme.button("Cancel")).child(theme.button("OK"));
+        let content =
+            weft::div().flex_col().child(weft::text("Delete?")).child(theme.button("Cancel")).child(theme.button("OK"));
         let backdrop = theme.open_dialog(&mut ui, content);
         ui.prepare();
         let cancel = ui.children(dialog_content(&ui, backdrop))[1];

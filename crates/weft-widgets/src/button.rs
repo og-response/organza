@@ -14,7 +14,14 @@ impl Theme {
 
     /// A button in the accent colour, for the main action of a view.
     pub fn primary_button(&self, label: &str) -> El {
-        self.button_with(label, self.accent, self.on_accent, self.accent.opacity(0.85), self.accent.opacity(0.7), self.accent)
+        self.button_with(
+            label,
+            self.accent,
+            self.on_accent,
+            self.accent.opacity(0.85),
+            self.accent.opacity(0.7),
+            self.accent,
+        )
     }
 
     /// The box both buttons share, filled and inked as given.
@@ -66,7 +73,8 @@ mod tests {
     #[test]
     fn a_button_wider_than_its_label_shows_the_label_in_the_centre() {
         let ui = ui_with(Theme::light().button("Save").w(200.));
-        let (b, t) = (ui.bounds(widget(&ui)).expect("laid out"), ui.bounds(child(&ui, widget(&ui), 0)).expect("laid out"));
+        let (b, t) =
+            (ui.bounds(widget(&ui)).expect("laid out"), ui.bounds(child(&ui, widget(&ui), 0)).expect("laid out"));
         assert!((t.x + t.w / 2. - (b.x + b.w / 2.)).abs() < 0.5, "centred across: {t:?} in {b:?}");
     }
 
@@ -75,7 +83,13 @@ mod tests {
         let (clicks, extra) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(0)));
         let (c, e) = (clicks.clone(), extra.clone());
         let slot = weft::Slot::default();
-        let mut ui = ui_with(Theme::light().button("Save").slot(&slot).on_click(move |_, _| c.set(c.get() + 1)).on_click(move |_, _| e.set(e.get() + 1)));
+        let mut ui = ui_with(
+            Theme::light()
+                .button("Save")
+                .slot(&slot)
+                .on_click(move |_, _| c.set(c.get() + 1))
+                .on_click(move |_, _| e.set(e.get() + 1)),
+        );
         assert_eq!(slot.get(), Some(widget(&ui)));
         let b = widget(&ui);
         click_on(&mut ui, b);

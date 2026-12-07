@@ -13,7 +13,12 @@ fn ui(root: El) -> Ui {
 }
 
 fn all_instances(ui: &Ui) -> Vec<Instance> {
-    (0..ui.layer_slots() as u32).filter(|&l| ui.layer_live(l)).flat_map(|l| ui.layer_instances(l).0.iter().filter(|i| !crate::scene::is_spare(i)).copied().collect::<Vec<_>>()).collect()
+    (0..ui.layer_slots() as u32)
+        .filter(|&l| ui.layer_live(l))
+        .flat_map(|l| {
+            ui.layer_instances(l).0.iter().filter(|i| !crate::scene::is_spare(i)).copied().collect::<Vec<_>>()
+        })
+        .collect()
 }
 
 /// The x of every glyph, in drawing order.
@@ -68,7 +73,8 @@ fn alignment_is_inherited_and_a_nearer_setting_wins() {
 #[test]
 fn italic_underline_and_line_through_stay_on_for_the_texts_below() {
     let t = Slot::default();
-    let ui = ui(div().w(40.).italic().underline().line_through().child(div().child(text("aaaa").text_size(10.).slot(&t))));
+    let ui =
+        ui(div().w(40.).italic().underline().line_through().child(div().child(text("aaaa").text_size(10.).slot(&t))));
     let node = ui.nodes[t.get().unwrap().idx as usize].text.as_ref().unwrap();
     assert!(node.style.font.italic);
     assert!(node.style.underline && node.style.line_through);
@@ -110,7 +116,8 @@ fn a_large_size_has_a_thicker_rule() {
 #[test]
 fn a_rule_is_as_wide_as_its_line_without_the_hanging_space() {
     // "aa bb" is 25 px on its line. The space after it hangs and is not counted.
-    let widths: Vec<f32> = rules(&ui(div().w(30.).child(text("aa bb cc").text_size(10.).underline()))).iter().map(|r| r[2]).collect();
+    let widths: Vec<f32> =
+        rules(&ui(div().w(30.).child(text("aa bb cc").text_size(10.).underline()))).iter().map(|r| r[2]).collect();
     assert_eq!(widths, vec![25., 10.]);
 }
 

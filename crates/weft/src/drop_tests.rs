@@ -24,7 +24,8 @@ fn ui_of(root: El) -> Ui {
 /// A page with `source` above `target`, both 100 by 40, and their ids.
 fn lanes(source: El, target: El) -> (Ui, NodeId, NodeId) {
     let (s, t) = (Slot::default(), Slot::default());
-    let ui = ui_of(div().size_full().flex_col().child(source.w(100.).h(40.).slot(&s)).child(target.w(100.).h(40.).slot(&t)));
+    let ui =
+        ui_of(div().size_full().flex_col().child(source.w(100.).h(40.).slot(&s)).child(target.w(100.).h(40.).slot(&t)));
     (ui, s.get().expect("source"), t.get().expect("target"))
 }
 
@@ -90,9 +91,12 @@ fn a_move_past_four_pixels_starts_a_drag_and_the_release_clicks_nothing() {
 fn a_release_over_a_target_runs_its_handler_with_the_value_and_both_points() {
     let got = log();
     let g = got.clone();
-    let (mut ui, _, target) = lanes(div().drag_value(7u32), div().on_drop(move |_, _, v: &u32, e: DropEvent| {
-        g.borrow_mut().push(format!("{v} {:?} {:?}", e.pos, e.local));
-    }));
+    let (mut ui, _, target) = lanes(
+        div().drag_value(7u32),
+        div().on_drop(move |_, _, v: &u32, e: DropEvent| {
+            g.borrow_mut().push(format!("{v} {:?} {:?}", e.pos, e.local));
+        }),
+    );
     let local = Point { x: 20., y: 20. };
     let pos = Point { x: 20., y: 60. };
     let bounds = ui.bounds(target).unwrap();
@@ -106,7 +110,8 @@ fn a_release_over_a_target_runs_its_handler_with_the_value_and_both_points() {
 fn a_release_with_no_target_drops_nothing() {
     let got = log();
     let g = got.clone();
-    let (mut ui, _, _) = lanes(div().drag_value(7u32), div().on_drop(move |_, _, _: &u32, _| g.borrow_mut().push("drop".into())));
+    let (mut ui, _, _) =
+        lanes(div().drag_value(7u32), div().on_drop(move |_, _, _: &u32, _| g.borrow_mut().push("drop".into())));
     carry(&mut ui, Point { x: 300., y: 300. });
     up(&mut ui, Point { x: 300., y: 300. });
     assert!(got.borrow().is_empty());
@@ -140,7 +145,8 @@ fn a_node_with_a_handler_for_the_type_under_the_pointer_is_the_target() {
 fn the_source_can_be_its_own_target() {
     let got = log();
     let g = got.clone();
-    let (mut ui, _, _) = lanes(div().drag_value(1u32).on_drop(move |_, _, _: &u32, _| g.borrow_mut().push("self".into())), div());
+    let (mut ui, _, _) =
+        lanes(div().drag_value(1u32).on_drop(move |_, _, _: &u32, _| g.borrow_mut().push("self".into())), div());
     carry(&mut ui, Point { x: 60., y: 30. });
     up(&mut ui, Point { x: 60., y: 30. });
     assert_eq!(*got.borrow(), ["self"]);
@@ -164,7 +170,9 @@ fn several_handlers_for_one_type_run_in_order_and_each_type_takes_its_own() {
 fn on_drop_over_is_called_on_entering_and_on_leaving_only_on_changes() {
     let got = log();
     let g = got.clone();
-    let target = div().on_drop(|_, _, _: &u32, _| {}).on_drop_over(move |_, _, entered| g.borrow_mut().push(entered.to_string()));
+    let target = div()
+        .on_drop(|_, _, _: &u32, _| {})
+        .on_drop_over(move |_, _, entered| g.borrow_mut().push(entered.to_string()));
     let (mut ui, _, _) = lanes(div().drag_value(1u32), target);
     carry(&mut ui, over_target());
     move_to(&mut ui, Point { x: 60., y: 62. });
@@ -180,9 +188,10 @@ fn on_drop_over_is_called_on_entering_and_on_leaving_only_on_changes() {
 fn on_drop_over_false_runs_before_the_drop_handler() {
     let got = log();
     let (a, b) = (got.clone(), got.clone());
-    let target = div().on_drop(move |_, _, _: &u32, _| a.borrow_mut().push("drop".into())).on_drop_over(move |_, _, entered| {
-        b.borrow_mut().push(format!("over {entered}"));
-    });
+    let target =
+        div().on_drop(move |_, _, _: &u32, _| a.borrow_mut().push("drop".into())).on_drop_over(move |_, _, entered| {
+            b.borrow_mut().push(format!("over {entered}"));
+        });
     let (mut ui, _, _) = lanes(div().drag_value(1u32), target);
     carry(&mut ui, over_target());
     up(&mut ui, over_target());
@@ -193,7 +202,8 @@ fn on_drop_over_false_runs_before_the_drop_handler() {
 fn a_node_with_only_on_drop_over_is_never_called() {
     let got = log();
     let g = got.clone();
-    let (mut ui, _, _) = lanes(div().drag_value(1u32), div().on_drop_over(move |_, _, e| g.borrow_mut().push(e.to_string())));
+    let (mut ui, _, _) =
+        lanes(div().drag_value(1u32), div().on_drop_over(move |_, _, e| g.borrow_mut().push(e.to_string())));
     carry(&mut ui, over_target());
     up(&mut ui, over_target());
     assert!(got.borrow().is_empty());
@@ -204,7 +214,9 @@ fn escape_cancels_the_drag_and_the_release_clicks_nothing() {
     let got = log();
     let (a, b, clicks) = (got.clone(), got.clone(), counter());
     let c = clicks.clone();
-    let target = div().on_drop(move |_, _, _: &u32, _| a.borrow_mut().push("drop".into())).on_drop_over(move |_, _, e| b.borrow_mut().push(format!("over {e}")));
+    let target = div()
+        .on_drop(move |_, _, _: &u32, _| a.borrow_mut().push("drop".into()))
+        .on_drop_over(move |_, _, e| b.borrow_mut().push(format!("over {e}")));
     let (mut ui, _, _) = lanes(div().drag_value(1u32).on_click(move |_, _| *c.borrow_mut() += 1), target);
     carry(&mut ui, over_target());
     assert!(key(&mut ui, "escape"), "Escape is used by the drag");
@@ -221,7 +233,8 @@ fn escape_during_a_drag_does_not_close_an_overlay() {
     let d = dismissed.clone();
     let (mut ui, _, _) = lanes(div().drag_value(1u32), div());
     carry(&mut ui, over_target());
-    let overlay = Overlay { on_dismiss: Some(Box::new(move |_: &mut Ui, _| *d.borrow_mut() += 1)), ..Default::default() };
+    let overlay =
+        Overlay { on_dismiss: Some(Box::new(move |_: &mut Ui, _| *d.borrow_mut() += 1)), ..Default::default() };
     let _ = ui.open_overlay(div().absolute().right(0.).top(0.).w(10.).h(10.), overlay);
     ui.prepare();
     assert!(key(&mut ui, "escape"));
@@ -243,7 +256,9 @@ fn escape_before_a_drag_starts_is_not_used_by_the_drag() {
 fn leaving_the_window_cancels_the_drag() {
     let got = log();
     let (a, b) = (got.clone(), got.clone());
-    let target = div().on_drop(move |_, _, _: &u32, _| a.borrow_mut().push("drop".into())).on_drop_over(move |_, _, e| b.borrow_mut().push(format!("over {e}")));
+    let target = div()
+        .on_drop(move |_, _, _: &u32, _| a.borrow_mut().push("drop".into()))
+        .on_drop_over(move |_, _, e| b.borrow_mut().push(format!("over {e}")));
     let (mut ui, _, _) = lanes(div().drag_value(1u32), target);
     carry(&mut ui, over_target());
     ui.dispatch(Event::MouseExit);
@@ -308,7 +323,13 @@ fn a_drop_handler_can_remove_the_source() {
             }
         }
     });
-    let mut ui = ui_of(div().size_full().flex_col().child(div().drag_value(1u32).w(100.).h(40.).slot(&src)).child(target.w(100.).h(40.)));
+    let mut ui = ui_of(
+        div()
+            .size_full()
+            .flex_col()
+            .child(div().drag_value(1u32).w(100.).h(40.).slot(&src))
+            .child(target.w(100.).h(40.)),
+    );
     carry(&mut ui, over_target());
     up(&mut ui, over_target());
     assert_eq!(*got.borrow(), ["drop"]);
@@ -401,8 +422,10 @@ fn files_over_and_files_drop_give_the_paths_in_order() {
 fn files_over_reports_each_change_of_target_and_files_exit_ends_the_hold() {
     let got = log();
     let (a, b) = (got.clone(), got.clone());
-    let first = div().on_drop(|_, _, _: &Files, _| {}).on_drop_over(move |_, _, e| a.borrow_mut().push(format!("a {e}")));
-    let second = div().on_drop(|_, _, _: &Files, _| {}).on_drop_over(move |_, _, e| b.borrow_mut().push(format!("b {e}")));
+    let first =
+        div().on_drop(|_, _, _: &Files, _| {}).on_drop_over(move |_, _, e| a.borrow_mut().push(format!("a {e}")));
+    let second =
+        div().on_drop(|_, _, _: &Files, _| {}).on_drop_over(move |_, _, e| b.borrow_mut().push(format!("b {e}")));
     let (mut ui, _, _) = lanes(first, second);
     let paths = [PathBuf::from("/x")];
     assert!(ui.files_over(Point { x: 10., y: 10. }, &paths));
@@ -443,7 +466,11 @@ fn files_over_while_a_value_is_dragged_cancels_the_value_drag_first() {
     assert!(ui.files_over(over_target(), &[PathBuf::from("/x")]));
     assert_eq!(ui.dragged(), None, "only files are over the window now");
     up(&mut ui, over_target());
-    assert_eq!(*got.borrow(), ["over true", "over false", "over true"], "the value's drag ends, the files take the target");
+    assert_eq!(
+        *got.borrow(),
+        ["over true", "over false", "over true"],
+        "the value's drag ends, the files take the target"
+    );
 }
 
 #[test]
@@ -479,7 +506,8 @@ fn a_press_carries_the_nearest_value_above_the_hit() {
 fn files_drop_at_the_place_of_files_over_is_false_then_the_drop() {
     let got = log();
     let (a, b) = (got.clone(), got.clone());
-    let target = div().on_drop(move |_, _, files: &Files, _| a.borrow_mut().push(format!("drop {}", files.0.len())))
+    let target = div()
+        .on_drop(move |_, _, files: &Files, _| a.borrow_mut().push(format!("drop {}", files.0.len())))
         .on_drop_over(move |_, _, e| b.borrow_mut().push(format!("over {e}")));
     let (mut ui, _, _) = lanes(div(), target);
     let paths = [PathBuf::from("/x"), PathBuf::from("/y")];
@@ -492,7 +520,8 @@ fn files_drop_at_the_place_of_files_over_is_false_then_the_drop() {
 fn files_drop_at_another_place_moves_the_target_first() {
     let got = log();
     let (a, b, c) = (got.clone(), got.clone(), got.clone());
-    let first = div().on_drop(|_, _, _: &Files, _| {}).on_drop_over(move |_, _, e| a.borrow_mut().push(format!("first {e}")));
+    let first =
+        div().on_drop(|_, _, _: &Files, _| {}).on_drop_over(move |_, _, e| a.borrow_mut().push(format!("first {e}")));
     let second = div()
         .on_drop(move |_, _, files: &Files, _| c.borrow_mut().push(format!("drop {}", files.0.len())))
         .on_drop_over(move |_, _, e| b.borrow_mut().push(format!("second {e}")));
@@ -523,7 +552,8 @@ fn files_drop_while_a_value_is_dragged_cancels_the_value_drag_first() {
 fn an_empty_files_drop_ends_the_hold_as_files_exit_does() {
     let got = log();
     let (a, b) = (got.clone(), got.clone());
-    let target = div().on_drop(move |_, _, _: &Files, _| a.borrow_mut().push("drop".into()))
+    let target = div()
+        .on_drop(move |_, _, _: &Files, _| a.borrow_mut().push("drop".into()))
         .on_drop_over(move |_, _, e| b.borrow_mut().push(format!("over {e}")));
     let (mut ui, _, _) = lanes(div(), target);
     assert!(ui.files_over(over_target(), &[PathBuf::from("/x")]));
@@ -541,10 +571,12 @@ fn an_empty_files_drop_ends_the_hold_as_files_exit_does() {
 fn closing_an_overlay_that_holds_the_source_cancels_the_drag() {
     let got = log();
     let (a, b) = (got.clone(), got.clone());
-    let target = div().on_drop(move |_, _, _: &u32, _| a.borrow_mut().push("drop".into()))
+    let target = div()
+        .on_drop(move |_, _, _: &u32, _| a.borrow_mut().push("drop".into()))
         .on_drop_over(move |_, _, e| b.borrow_mut().push(format!("over {e}")));
     let (mut ui, _, _) = lanes(div(), target);
-    let overlay = ui.open_overlay(div().absolute().left(0.).top(0.).w(100.).h(40.).drag_value(1u32), Overlay::default());
+    let overlay =
+        ui.open_overlay(div().absolute().left(0.).top(0.).w(100.).h(40.).drag_value(1u32), Overlay::default());
     ui.prepare();
     carry(&mut ui, over_target());
     assert_eq!(ui.dragged(), Some(overlay));
@@ -582,10 +614,21 @@ fn over_logger(got: &Log, name: &'static str) -> impl FnMut(&mut Ui, NodeId, boo
 
 /// A source above a 100 by 40 scroll view that shows row `a`, with row `b` under it.
 fn scrolled_rows(got: &Log) -> Ui {
-    let row = |name| div().w(100.).h(40.).on_drop(|_, _, _: &u32, _| {}).on_drop(|_, _, _: &Files, _| {}).on_drop_over(over_logger(got, name));
-    ui_of(div().size_full().flex_col().child(div().w(100.).h(40.).drag_value(1u32)).child(
-        div().w(100.).h(40.).overflow_y_scroll().child(row("a")).child(row("b")),
-    ))
+    let row = |name| {
+        div()
+            .w(100.)
+            .h(40.)
+            .on_drop(|_, _, _: &u32, _| {})
+            .on_drop(|_, _, _: &Files, _| {})
+            .on_drop_over(over_logger(got, name))
+    };
+    ui_of(
+        div()
+            .size_full()
+            .flex_col()
+            .child(div().w(100.).h(40.).drag_value(1u32))
+            .child(div().w(100.).h(40.).overflow_y_scroll().child(row("a")).child(row("b"))),
+    )
 }
 
 #[test]
@@ -612,7 +655,8 @@ fn a_modal_overlay_opened_during_a_drag_takes_the_target_away_by_the_next_frame(
     let target = div().on_drop(|_, _, _: &u32, _| {}).on_drop_over(over_logger(&got, "over"));
     let (mut ui, _, _) = lanes(div().drag_value(1u32), target);
     carry(&mut ui, over_target());
-    let _ = ui.open_overlay(div().absolute().left(0.).top(40.).w(100.).h(40.), Overlay { modal: true, ..Overlay::default() });
+    let _ = ui
+        .open_overlay(div().absolute().left(0.).top(40.).w(100.).h(40.), Overlay { modal: true, ..Overlay::default() });
     ui.prepare();
     assert_eq!(*got.borrow(), ["over true", "over false"]);
 }
@@ -623,7 +667,12 @@ fn a_target_rebuilt_under_a_still_pointer_gets_true_by_the_next_frame() {
     let (page, old) = (Slot::default(), Slot::default());
     let target = |name| div().w(100.).h(40.).on_drop(|_, _, _: &u32, _| {}).on_drop_over(over_logger(&got, name));
     let mut ui = ui_of(
-        div().size_full().flex_col().slot(&page).child(div().w(100.).h(40.).drag_value(1u32)).child(target("old").slot(&old)),
+        div()
+            .size_full()
+            .flex_col()
+            .slot(&page)
+            .child(div().w(100.).h(40.).drag_value(1u32))
+            .child(target("old").slot(&old)),
     );
     carry(&mut ui, over_target());
     ui.remove(old.get().unwrap());

@@ -134,7 +134,11 @@ pub fn has_shortcut(menus: &[Menu], key: &Key) -> bool {
 /// Whether `a` and `b` are the same key press: the same name, ignoring the
 /// case of letters, and the same modifiers.
 pub(crate) fn same_key(a: &Key, b: &Key) -> bool {
-    a.name.eq_ignore_ascii_case(&b.name) && a.shift == b.shift && a.control == b.control && a.option == b.option && a.command == b.command
+    a.name.eq_ignore_ascii_case(&b.name)
+        && a.shift == b.shift
+        && a.control == b.control
+        && a.option == b.option
+        && a.command == b.command
 }
 
 /// The Command shortcuts that a text input takes as edits.

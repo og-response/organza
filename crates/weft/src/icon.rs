@@ -94,10 +94,8 @@ impl Icon {
         }
         let drawn = self.fitted(width, height);
         let scale = drawn.w / self.view_box.w;
-        let map = Map {
-            scale,
-            offset: Point { x: drawn.x - self.view_box.x * scale, y: drawn.y - self.view_box.y * scale },
-        };
+        let map =
+            Map { scale, offset: Point { x: drawn.x - self.view_box.x * scale, y: drawn.y - self.view_box.y * scale } };
         SCRATCH.with(|scratch| {
             let mut raster = scratch.borrow_mut();
             raster.reset(width as usize, height as usize);
@@ -198,7 +196,8 @@ impl<'a> Document<'a> {
         }
         let inherited = self.stack.last().map_or(Paint::INITIAL, |f| f.paint);
         let paint = inherited.with(&attrs);
-        if self.hidden == 0 && is_shape(name)
+        if self.hidden == 0
+            && is_shape(name)
             && let Some(shape) = outline(name, &attrs)?
         {
             self.shapes.push(Shape {
@@ -293,7 +292,9 @@ fn outline(name: &str, attrs: &[(&str, &str)]) -> Option<Option<Path>> {
             Path::rect(number(attrs, "x"), number(attrs, "y"), number(attrs, "width"), number(attrs, "height"), rx, ry)
         }
         "line" => Path::line(point("x1", "y1"), point("x2", "y2")),
-        "polyline" | "polygon" => Path::polyline(&parse_points(value(attrs, "points").unwrap_or("")), name == "polygon"),
+        "polyline" | "polygon" => {
+            Path::polyline(&parse_points(value(attrs, "points").unwrap_or("")), name == "polygon")
+        }
         _ => return Some(None),
     };
     Some(Some(path))
@@ -362,7 +363,9 @@ mod tests {
 
     #[test]
     fn stroke_width_and_fill_rule_are_read_and_default_to_one_and_nonzero() {
-        let s = only(r#"<svg viewBox="0 0 4 4"><path stroke="black" stroke-width="2.5" fill-rule="evenodd" d="M0 0 L4 0 L4 4 Z"/></svg>"#);
+        let s = only(
+            r#"<svg viewBox="0 0 4 4"><path stroke="black" stroke-width="2.5" fill-rule="evenodd" d="M0 0 L4 0 L4 4 Z"/></svg>"#,
+        );
         assert_eq!(s.stroke, Some(2.5));
         assert_eq!(s.fill, Some(FillRule::EvenOdd));
     }
@@ -379,14 +382,21 @@ mod tests {
         let shapes = icon(svg).shapes().to_vec();
         assert_eq!(shapes.len(), 3);
         assert_eq!((shapes[0].fill, shapes[0].stroke), (None, Some(3.)));
-        assert_eq!((shapes[1].fill, shapes[1].stroke), (Some(FillRule::EvenOdd), Some(3.)), "strokes are inherited too");
+        assert_eq!(
+            (shapes[1].fill, shapes[1].stroke),
+            (Some(FillRule::EvenOdd), Some(3.)),
+            "strokes are inherited too"
+        );
         assert_eq!((shapes[2].fill, shapes[2].stroke), (Some(FillRule::EvenOdd), None));
     }
 
     #[test]
     fn a_transform_anywhere_makes_the_icon_unreadable() {
         assert!(Icon::from_svg(r#"<svg viewBox="0 0 4 4" transform="scale(2)"></svg>"#).is_none());
-        assert!(Icon::from_svg(r#"<svg viewBox="0 0 4 4"><g><path transform="translate(1 1)" d="M0 0 L1 1"/></g></svg>"#).is_none());
+        assert!(
+            Icon::from_svg(r#"<svg viewBox="0 0 4 4"><g><path transform="translate(1 1)" d="M0 0 L1 1"/></g></svg>"#)
+                .is_none()
+        );
         assert!(Icon::from_svg(r#"<svg viewBox="0 0 4 4"><defs transform="x"/></svg>"#).is_none());
     }
 
@@ -430,7 +440,9 @@ mod tests {
     #[test]
     fn a_ring_drawn_twice_has_a_hole_only_with_evenodd() {
         let svg = |rule: &str| {
-            format!(r#"<svg viewBox="0 0 4 4"><path fill-rule="{rule}" d="M0 0 L4 0 L4 4 L0 4 Z M1 1 L3 1 L3 3 L1 3 Z"/></svg>"#)
+            format!(
+                r#"<svg viewBox="0 0 4 4"><path fill-rule="{rule}" d="M0 0 L4 0 L4 4 L0 4 Z M1 1 L3 1 L3 3 L1 3 Z"/></svg>"#
+            )
         };
         assert_eq!(icon(&svg("evenodd")).rasterize(4, 4)[5], 0);
         assert_eq!(icon(&svg("nonzero")).rasterize(4, 4)[5], 255);

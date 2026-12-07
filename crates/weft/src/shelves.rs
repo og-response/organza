@@ -43,7 +43,10 @@ impl Shelves {
     pub fn allocate(&mut self, w: usize, h: usize) -> Option<(usize, usize)> {
         let (w_pad, h_pad) = (w.checked_add(1)?, h.checked_add(1)?);
         for shelf in &mut self.shelves {
-            if h_pad <= shelf.h && shelf.h <= h_pad.saturating_add(h_pad / 2 + 2) && w_pad <= self.size.saturating_sub(shelf.x) {
+            if h_pad <= shelf.h
+                && shelf.h <= h_pad.saturating_add(h_pad / 2 + 2)
+                && w_pad <= self.size.saturating_sub(shelf.x)
+            {
                 let at = (shelf.x, shelf.y);
                 shelf.x += w_pad;
                 return Some(at);

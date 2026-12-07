@@ -6,12 +6,14 @@ use objc2::runtime::{AnyObject, Bool, Sel};
 use objc2::{AllocAnyThread, DefinedClass, define_class, msg_send};
 use objc2_app_kit::{
     NSAccessibilityButtonRole, NSAccessibilityCheckBoxRole, NSAccessibilityDialogSubrole, NSAccessibilityElement,
-    NSAccessibilityFocusedUIElementChangedNotification, NSAccessibilityGroupRole, NSAccessibilityHeadingRole, NSAccessibilityImageRole,
-    NSAccessibilityLayoutChangedNotification, NSAccessibilityLinkRole, NSAccessibilityMenuItemRole, NSAccessibilityMenuRole,
-    NSAccessibilityNotificationName, NSAccessibilityPopUpButtonRole, NSAccessibilityPostNotification, NSAccessibilityRole,
+    NSAccessibilityFocusedUIElementChangedNotification, NSAccessibilityGroupRole, NSAccessibilityHeadingRole,
+    NSAccessibilityImageRole, NSAccessibilityLayoutChangedNotification, NSAccessibilityLinkRole,
+    NSAccessibilityMenuItemRole, NSAccessibilityMenuRole, NSAccessibilityNotificationName,
+    NSAccessibilityPopUpButtonRole, NSAccessibilityPostNotification, NSAccessibilityRole,
     NSAccessibilityRoleDescription, NSAccessibilitySliderRole, NSAccessibilityStaticTextRole, NSAccessibilitySubrole,
-    NSAccessibilitySwitchSubrole, NSAccessibilityTextAreaRole, NSAccessibilityTextFieldRole, NSAccessibilityTitleChangedNotification,
-    NSAccessibilityUIElementDestroyedNotification, NSAccessibilityUnignoredAncestor, NSAccessibilityValueChangedNotification,
+    NSAccessibilitySwitchSubrole, NSAccessibilityTextAreaRole, NSAccessibilityTextFieldRole,
+    NSAccessibilityTitleChangedNotification, NSAccessibilityUIElementDestroyedNotification,
+    NSAccessibilityUnignoredAncestor, NSAccessibilityValueChangedNotification,
 };
 use objc2_foundation::{NSArray, NSNumber, NSPoint, NSRect, NSSize, NSString};
 use rustc_hash::FxHashMap;
@@ -183,7 +185,14 @@ impl WeftAccessElement {
     /// element answers. None for any other selector.
     fn own_action(&self, selector: Sel) -> Option<bool> {
         let name = selector.name().to_str().ok()?;
-        if !matches!(name, "accessibilityPerformPress" | "accessibilityPerformIncrement" | "accessibilityPerformDecrement" | "setAccessibilityFocused:" | "setAccessibilityValue:") {
+        if !matches!(
+            name,
+            "accessibilityPerformPress"
+                | "accessibilityPerformIncrement"
+                | "accessibilityPerformDecrement"
+                | "setAccessibilityFocused:"
+                | "setAccessibilityValue:"
+        ) {
             return None;
         }
         let Some(node) = self.node() else { return Some(false) };
@@ -329,7 +338,10 @@ impl WeftView {
     /// with the object it is posted on, and `next` becomes the last snapshot.
     /// Before the first request this is empty and nothing is kept. A node that
     /// goes leaves the cache, and only a node that had an element posts for it.
-    pub(crate) fn pending(&self, next: Snapshot) -> Vec<(Retained<AnyObject>, &'static NSAccessibilityNotificationName)> {
+    pub(crate) fn pending(
+        &self,
+        next: Snapshot,
+    ) -> Vec<(Retained<AnyObject>, &'static NSAccessibilityNotificationName)> {
         let delta = {
             let mut bridge = self.ivars().access.borrow_mut();
             if !bridge.active {
@@ -352,7 +364,9 @@ impl WeftView {
             }
             Change::Label(id) => Some((any(self.element_for(id)), unsafe { NSAccessibilityTitleChangedNotification })),
             Change::Value(id) => Some((any(self.element_for(id)), unsafe { NSAccessibilityValueChangedNotification })),
-            Change::Focus(id) => Some((any(self.element_for(id)), unsafe { NSAccessibilityFocusedUIElementChangedNotification })),
+            Change::Focus(id) => {
+                Some((any(self.element_for(id)), unsafe { NSAccessibilityFocusedUIElementChangedNotification }))
+            }
         }
     }
 
@@ -383,7 +397,8 @@ impl WeftView {
     /// The screen rectangle of a node's bounds, in view coordinates. Zero without a window.
     fn screen_rect(&self, bounds: weft::Rect) -> NSRect {
         let Some(window) = self.window() else { return NSRect::ZERO };
-        let in_view = NSRect::new(NSPoint::new(bounds.x as f64, bounds.y as f64), NSSize::new(bounds.w as f64, bounds.h as f64));
+        let in_view =
+            NSRect::new(NSPoint::new(bounds.x as f64, bounds.y as f64), NSSize::new(bounds.w as f64, bounds.h as f64));
         let in_window = self.convertRect_toView(in_view, None);
         window.convertRectToScreen(in_window)
     }
@@ -490,17 +505,27 @@ mod tests {
 
     #[test]
     fn the_first_request_lists_the_top_nodes_and_keeps_their_element_objects() {
-        let view = seeded(prepared(div().size_full().child(div().role(Role::Button).access_label("ok")).child(div().role(Role::Group).access_label("g"))));
+        let view = seeded(prepared(
+            div()
+                .size_full()
+                .child(div().role(Role::Button).access_label("ok"))
+                .child(div().role(Role::Group).access_label("g")),
+        ));
         let first = view.access_children().expect("the top nodes");
         assert_eq!(first.len(), 2);
         let again = view.access_children().expect("the top nodes");
-        assert!(std::ptr::eq(&*first.objectAtIndex(0), &*again.objectAtIndex(0)), "the same object while the node is listed");
+        assert!(
+            std::ptr::eq(&*first.objectAtIndex(0), &*again.objectAtIndex(0)),
+            "the same object while the node is listed"
+        );
         assert!(view.ivars().access.borrow().active);
     }
 
     #[test]
     fn a_switch_is_a_checkbox_with_the_switch_subrole_and_a_dialog_a_group() {
-        let view = seeded(prepared(div().child(div().role(Role::Switch).access_label("s")).child(div().role(Role::Dialog).access_label("d"))));
+        let view = seeded(prepared(
+            div().child(div().role(Role::Switch).access_label("s")).child(div().role(Role::Dialog).access_label("d")),
+        ));
         let (s, d) = (element(&view, top(&view)[0]), element(&view, top(&view)[1]));
         assert_eq!(s.role_name().as_deref(), Some(unsafe { NSAccessibilityCheckBoxRole }));
         assert_eq!(s.subrole_name().as_deref(), Some(unsafe { NSAccessibilitySwitchSubrole }));
@@ -512,11 +537,20 @@ mod tests {
 
     #[test]
     fn a_text_has_its_label_as_its_value_and_no_label_of_its_own() {
-        let view = seeded(prepared(div().child(div().role(Role::Text).access_label("hello")).child(div().role(Role::Button).access_label("ok"))));
+        let view = seeded(prepared(
+            div()
+                .child(div().role(Role::Text).access_label("hello"))
+                .child(div().role(Role::Button).access_label("ok")),
+        ));
         let text = element(&view, top(&view)[0]);
         let node = text.node().expect("listed");
         assert!(read(text.label(sel!(accessibilityLabel))).is_none(), "label is nil for a text");
-        assert_eq!(read(text.value(sel!(accessibilityValue))).and_then(|v| v.downcast::<NSString>().ok()).map(|s| s.to_string()), Some("hello".to_string()));
+        assert_eq!(
+            read(text.value(sel!(accessibilityValue)))
+                .and_then(|v| v.downcast::<NSString>().ok())
+                .map(|s| s.to_string()),
+            Some("hello".to_string())
+        );
         assert_eq!(node.role, Role::Text);
         assert_eq!(text.role_name().as_deref(), Some(unsafe { NSAccessibilityStaticTextRole }));
         let button = element(&view, top(&view)[1]);
@@ -525,9 +559,18 @@ mod tests {
 
     #[test]
     fn a_toggle_is_one_or_zero_and_a_number_is_its_now_with_min_and_max() {
-        let view = seeded(prepared(div().child(div().role(Role::CheckBox).access_label("c").access_value(AccessValue::Toggled(true))).child(div().role(Role::Slider).access_label("s").access_value(AccessValue::Number { now: 2.5, min: 0., max: 10. }))));
+        let view = seeded(prepared(
+            div().child(div().role(Role::CheckBox).access_label("c").access_value(AccessValue::Toggled(true))).child(
+                div().role(Role::Slider).access_label("s").access_value(AccessValue::Number {
+                    now: 2.5,
+                    min: 0.,
+                    max: 10.,
+                }),
+            ),
+        ));
         let (check, slider) = (element(&view, top(&view)[0]), element(&view, top(&view)[1]));
-        let number = |v: Option<Retained<AnyObject>>| v.and_then(|v| v.downcast_ref::<NSNumber>().map(|n| n.floatValue()));
+        let number =
+            |v: Option<Retained<AnyObject>>| v.and_then(|v| v.downcast_ref::<NSNumber>().map(|n| n.floatValue()));
         assert_eq!(number(read(check.value(sel!(accessibilityValue)))), Some(1.));
         assert_eq!(number(read(slider.value(sel!(accessibilityValue)))), Some(2.5));
         assert_eq!(number(read(slider.min_value(sel!(accessibilityMinValue)))), Some(0.));
@@ -538,7 +581,11 @@ mod tests {
     fn a_button_presses_through_the_element_and_only_a_pressable_node_offers_the_press() {
         let clicks = Rc::new(Cell::new(0));
         let c = clicks.clone();
-        let view = seeded(prepared(div().child(div().role(Role::Button).access_label("ok").on_click(move |_, _| c.set(c.get() + 1))).child(div().role(Role::Group).access_label("g"))));
+        let view = seeded(prepared(
+            div()
+                .child(div().role(Role::Button).access_label("ok").on_click(move |_, _| c.set(c.get() + 1)))
+                .child(div().role(Role::Group).access_label("g")),
+        ));
         let (button, group) = (element(&view, top(&view)[0]), element(&view, top(&view)[1]));
         assert_eq!(button.own_action(sel!(accessibilityPerformPress)), Some(true));
         assert_eq!(group.own_action(sel!(accessibilityPerformPress)), Some(false));
@@ -553,10 +600,11 @@ mod tests {
     fn a_slider_adjusts_up_and_down_and_offers_it_only_with_a_key_handler() {
         let keys = Rc::new(RefCell::new(Vec::new()));
         let k = keys.clone();
-        let view = seeded(prepared(div().child(div().role(Role::Slider).access_label("s").on_key(move |_, _, key: &Key| {
-            k.borrow_mut().push(key.name.clone());
-            true
-        }))));
+        let view =
+            seeded(prepared(div().child(div().role(Role::Slider).access_label("s").on_key(move |_, _, key: &Key| {
+                k.borrow_mut().push(key.name.clone());
+                true
+            }))));
         let slider = element(&view, top(&view)[0]);
         assert_eq!(slider.own_action(sel!(accessibilityPerformIncrement)), Some(true));
         assert!(slider.perform_increment(sel!(accessibilityPerformIncrement)).as_bool());
@@ -566,7 +614,9 @@ mod tests {
 
     #[test]
     fn a_focusable_node_takes_the_focus_and_a_text_field_takes_a_string_value() {
-        let view = seeded(prepared(div().child(div().focusable().access_label("f")).child(text_input("").placeholder("name"))));
+        let view = seeded(prepared(
+            div().child(div().focusable().access_label("f")).child(text_input("").placeholder("name")),
+        ));
         let (f, field) = (element(&view, top(&view)[0]), element(&view, top(&view)[1]));
         assert_eq!(f.own_action(sel!(setAccessibilityFocused:)), Some(true));
         f.set_focused(sel!(setAccessibilityFocused:), Bool::YES);
@@ -574,14 +624,19 @@ mod tests {
         assert_eq!(field.own_action(sel!(setAccessibilityValue:)), Some(true));
         let text = NSString::from_str("Ada");
         unsafe { field.set_value(sel!(setAccessibilityValue:), Some(&text)) };
-        assert_eq!(view.read_ui(|ui| ui.input_text(top(&view)[1]).map(str::to_string)).flatten(), Some("Ada".to_string()));
+        assert_eq!(
+            view.read_ui(|ui| ui.input_text(top(&view)[1]).map(str::to_string)).flatten(),
+            Some("Ada".to_string())
+        );
     }
 
     #[test]
     fn a_removed_node_answers_nothing_and_its_actions_do_nothing() {
         let clicks = Rc::new(Cell::new(0));
         let c = clicks.clone();
-        let mut ui = prepared(div().child(div().role(Role::Button).access_label("gone").on_click(move |_, _| c.set(c.get() + 1))));
+        let mut ui = prepared(
+            div().child(div().role(Role::Button).access_label("gone").on_click(move |_, _| c.set(c.get() + 1))),
+        );
         let gone = ui.children(ui.root())[0];
         ui.remove(gone);
         let view = seeded(ui);
@@ -643,7 +698,9 @@ mod tests {
 
     #[test]
     fn a_changed_layout_posts_layout_changed_on_the_view() {
-        let view = asked(prepared(div().child(div().role(Role::Button).access_label("a")).child(div().role(Role::Button).access_label("b"))));
+        let view = asked(prepared(
+            div().child(div().role(Role::Button).access_label("a")).child(div().role(Role::Button).access_label("b")),
+        ));
         let list = view.pending(edited(&view, |n| n.reverse()));
         assert_eq!(list.len(), 1);
         assert!(std::ptr::eq(list[0].1, unsafe { NSAccessibilityLayoutChangedNotification }));
@@ -662,7 +719,9 @@ mod tests {
 
     #[test]
     fn a_changed_value_posts_value_changed_on_that_element() {
-        let view = asked(prepared(div().child(div().role(Role::Slider).access_label("s").access_value(AccessValue::Number { now: 2., min: 0., max: 9. }))));
+        let view = asked(prepared(div().child(
+            div().role(Role::Slider).access_label("s").access_value(AccessValue::Number { now: 2., min: 0., max: 9. }),
+        )));
         let list = view.pending(edited(&view, |n| n[0].value = AccessValue::Number { now: 3., min: 0., max: 9. }));
         assert_eq!(list.len(), 1);
         assert!(std::ptr::eq(list[0].1, unsafe { NSAccessibilityValueChangedNotification }));
@@ -682,7 +741,9 @@ mod tests {
 
     #[test]
     fn a_gone_node_with_an_element_posts_destroyed_and_leaves_the_cache() {
-        let view = asked(prepared(div().child(div().role(Role::Button).access_label("a")).child(div().role(Role::Button).access_label("b"))));
+        let view = asked(prepared(
+            div().child(div().role(Role::Button).access_label("a")).child(div().role(Role::Button).access_label("b")),
+        ));
         let b = top(&view)[1];
         let element = any(element(&view, b));
         let list = view.pending(edited(&view, |n| {
@@ -697,7 +758,9 @@ mod tests {
 
     #[test]
     fn a_gone_node_that_never_had_an_element_makes_none_and_posts_nothing_for_it() {
-        let view = asked(prepared(div().child(div().role(Role::Button).access_label("a")).child(div().role(Role::Button).access_label("b"))));
+        let view = asked(prepared(
+            div().child(div().role(Role::Button).access_label("a")).child(div().role(Role::Button).access_label("b")),
+        ));
         assert!(view.ivars().access.borrow().elements.is_empty());
         let list = view.pending(edited(&view, |n| {
             n.remove(1);
@@ -712,6 +775,9 @@ mod tests {
         let view = seeded(prepared(div().child(div().role(Role::Button).access_label("ok"))));
         let _busy = view.hold_state();
         let children = view.access_children();
-        assert!(children.is_some_and(|c| c.len() == 1), "nothing new was read: the last snapshot, seeded before the borrow, still answers");
+        assert!(
+            children.is_some_and(|c| c.len() == 1),
+            "nothing new was read: the last snapshot, seeded before the borrow, still answers"
+        );
     }
 }

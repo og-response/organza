@@ -39,7 +39,9 @@ impl fmt::Display for KeyParseError {
             KeyParseError::UnknownModifier(m) => write!(f, "unknown modifier `{m}`: use cmd, ctrl, alt or shift"),
             KeyParseError::RepeatedModifier(m) => write!(f, "the modifier `{m}` is named twice"),
             KeyParseError::NoKey => f.write_str("the modifiers have no key after them"),
-            KeyParseError::UnknownName(n) => write!(f, "unknown key `{n}`: use a character or one of {}", KEY_NAMES.join(", ")),
+            KeyParseError::UnknownName(n) => {
+                write!(f, "unknown key `{n}`: use a character or one of {}", KEY_NAMES.join(", "))
+            }
         }
     }
 }
@@ -197,11 +199,18 @@ impl Keymap {
     }
 
     fn find(&self, keys: &[Key]) -> Found {
-        let same = |binding: &[Key], len: usize| binding.len() >= len && binding.iter().zip(keys).all(|(a, b)| same_key(a, b));
-        if let Some((_, action)) = self.bindings.iter().rev().find(|(b, _)| b.len() == keys.len() && same(b, keys.len())) {
+        let same =
+            |binding: &[Key], len: usize| binding.len() >= len && binding.iter().zip(keys).all(|(a, b)| same_key(a, b));
+        if let Some((_, action)) =
+            self.bindings.iter().rev().find(|(b, _)| b.len() == keys.len() && same(b, keys.len()))
+        {
             return Found::Run(action.clone());
         }
-        if self.bindings.iter().any(|(b, _)| b.len() > keys.len() && same(b, keys.len())) { Found::Wait } else { Found::Nothing }
+        if self.bindings.iter().any(|(b, _)| b.len() > keys.len() && same(b, keys.len())) {
+            Found::Wait
+        } else {
+            Found::Nothing
+        }
     }
 }
 

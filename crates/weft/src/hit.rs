@@ -99,7 +99,10 @@ impl Ui {
     /// clamped its scroll. Its extent is everywhere, and stays so until something makes it out of date: too large is safe.
     fn scrolls_children(&self, n: u32) -> bool {
         let node = &self.nodes[n as usize];
-        n != self.root && node.own_layer != NONE && !node.clips() && self.layers[node.own_layer as usize].scroll != Point::default()
+        n != self.root
+            && node.own_layer != NONE
+            && !node.clips()
+            && self.layers[node.own_layer as usize].scroll != Point::default()
     }
 
     /// The box of node `c` and what it holds, as drawn, relative to its layout origin. None when the pointer skips the node.
@@ -123,7 +126,10 @@ impl Ui {
         if c == self.root || !node.clips() {
             for &k in &node.children {
                 if let Some(k) = self.placed(k) {
-                    reach = Extent { x: (reach.x.0.min(k.x.0), reach.x.1.max(k.x.1)), y: (reach.y.0.min(k.y.0), reach.y.1.max(k.y.1)) };
+                    reach = Extent {
+                        x: (reach.x.0.min(k.x.0), reach.x.1.max(k.x.1)),
+                        y: (reach.y.0.min(k.y.0), reach.y.1.max(k.y.1)),
+                    };
                 }
             }
             if self.scrolls_children(c) {
@@ -138,7 +144,8 @@ impl Ui {
     fn keep(&self, c: u32, reach: Extent) -> Option<Extent> {
         let node = &self.nodes[c as usize];
         let t = node.paint.transform;
-        let skipped = node.style.display == taffy::Display::None || node.ignores_pointer || !(t.is_identity() || t.is_drawable());
+        let skipped =
+            node.style.display == taffy::Display::None || node.ignores_pointer || !(t.is_identity() || t.is_drawable());
         node.memo.reach.set(reach);
         node.memo.known.set(if skipped { Known::Skipped } else { Known::Drawn });
         (!skipped).then(|| self.extent_of(c, reach))
@@ -149,7 +156,10 @@ impl Ui {
     fn extent_of(&self, c: u32, reach: Extent) -> Extent {
         let node = &self.nodes[c as usize];
         let size = node.layout.size;
-        let e = Extent { x: (0f32.min(reach.x.0), size.width.max(reach.x.1)), y: (0f32.min(reach.y.0), size.height.max(reach.y.1)) };
+        let e = Extent {
+            x: (0f32.min(reach.x.0), size.width.max(reach.x.1)),
+            y: (0f32.min(reach.y.0), size.height.max(reach.y.1)),
+        };
         let t = node.paint.transform;
         if t.is_identity() {
             return e;
@@ -173,7 +183,10 @@ impl Ui {
         let Some(e) = self.drawn(n) else { return true };
         let s = slack(p, origin, &e);
         // Written so that a NaN keeps the node.
-        !(p.x < origin.x + e.x.0 - s || p.x > origin.x + e.x.1 + s || p.y < origin.y + e.y.0 - s || p.y > origin.y + e.y.1 + s)
+        !(p.x < origin.x + e.x.0 - s
+            || p.x > origin.x + e.x.1 + s
+            || p.y < origin.y + e.y.0 - s
+            || p.y > origin.y + e.y.1 + s)
     }
 
     /// Whether the children of `n` can be searched along an axis: their spans never go back from one child to the

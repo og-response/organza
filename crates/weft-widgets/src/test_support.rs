@@ -1,7 +1,7 @@
 //! Helpers for the widget tests: a headless window and the input that drives it.
 
 use weft::text::FakeText;
-use weft::{Event, Key, NodeId, Point, Ui, div, point, size, El};
+use weft::{El, Event, Key, NodeId, Point, Ui, div, point, size};
 
 /// A window of 400 by 300 with `root` as its page, laid out once.
 pub(crate) fn ui_with(root: El) -> Ui {
@@ -74,9 +74,9 @@ pub(crate) fn border_is_from(ui: &Ui, id: NodeId, color: weft::Color, from: Poin
     let b = ui.bounds(id).expect("laid out");
     let rect = [b.x - from.x, b.y - from.y, b.w, b.h];
     let near = |a: [f32; 4]| a.iter().zip(rect).all(|(x, y)| (x - y).abs() <= 1.);
-    (0..ui.layer_slots() as u32).filter(|&l| ui.layer_live(l)).any(|l| {
-        ui.layer_instances(l).0.iter().any(|i| near(i.rect) && i.border_color == color.pack_premul())
-    })
+    (0..ui.layer_slots() as u32)
+        .filter(|&l| ui.layer_live(l))
+        .any(|l| ui.layer_instances(l).0.iter().any(|i| near(i.rect) && i.border_color == color.pack_premul()))
 }
 
 /// A press and a release at the centre of `id`.
@@ -88,9 +88,9 @@ pub(crate) fn click_on(ui: &mut Ui, id: NodeId) {
 /// Whether any drawn instance carries `color` as its fill or its border.
 pub(crate) fn focus_drawn(ui: &Ui, color: weft::Color) -> bool {
     let packed = color.pack_premul();
-    (0..ui.layer_slots() as u32).filter(|&l| ui.layer_live(l)).any(|l| {
-        ui.layer_instances(l).0.iter().any(|i| i.border_color == packed || i.color == packed)
-    })
+    (0..ui.layer_slots() as u32)
+        .filter(|&l| ui.layer_live(l))
+        .any(|l| ui.layer_instances(l).0.iter().any(|i| i.border_color == packed || i.color == packed))
 }
 
 /// The corner radius of the focus ring of `color` drawn `d` px around `id`'s box, if there is one.
@@ -117,9 +117,9 @@ pub(crate) fn filled_with(ui: &Ui, id: NodeId, color: weft::Color) -> bool {
     let rect = [b.x, b.y, b.w, b.h];
     let near = |a: [f32; 4]| a.iter().zip(rect).all(|(x, y)| (x - y).abs() <= 1.);
     let packed = color.pack_premul();
-    (0..ui.layer_slots() as u32).filter(|&l| ui.layer_live(l)).any(|l| {
-        ui.layer_instances(l).0.iter().any(|i| near(i.rect) && i.color == packed)
-    })
+    (0..ui.layer_slots() as u32)
+        .filter(|&l| ui.layer_live(l))
+        .any(|l| ui.layer_instances(l).0.iter().any(|i| near(i.rect) && i.color == packed))
 }
 
 /// The centre of `id` as it is drawn when its parent `wrapper` is scaled by 2

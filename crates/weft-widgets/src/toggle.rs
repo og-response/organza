@@ -45,7 +45,16 @@ impl Theme {
             }
         };
         let check = canvas(move |c: &mut Canvas| check_mark(c, ink)).size_full().slot(&mark).when(!on, |c| c.hidden());
-        let box_el = div().slot(&boxed).flex_shrink_0().w(18.).h(18.).rounded(4.).border(1.).border_color(if on { accent } else { edge }).bg(if on { accent } else { surface }).child(check);
+        let box_el = div()
+            .slot(&boxed)
+            .flex_shrink_0()
+            .w(18.)
+            .h(18.)
+            .rounded(4.)
+            .border(1.)
+            .border_color(if on { accent } else { edge })
+            .bg(if on { accent } else { surface })
+            .child(check);
         let row = div()
             .role(Role::CheckBox)
             .access_value(AccessValue::Toggled(on))
@@ -79,7 +88,13 @@ impl Theme {
                 }
             }
         };
-        let puck_el = div().slot(&knob).size(KNOB).rounded_full().bg(puck).translate(if on { TRAVEL } else { 0. }, 0.).transition(EASE);
+        let puck_el = div()
+            .slot(&knob)
+            .size(KNOB)
+            .rounded_full()
+            .bg(puck)
+            .translate(if on { TRAVEL } else { 0. }, 0.)
+            .transition(EASE);
         div()
             .slot(&track)
             .role(Role::Switch)
@@ -103,7 +118,11 @@ impl Theme {
 
 /// The click handler of a checkbox or a switch: flips `state`, shows the new
 /// state with `show` and in the access tree, then calls `on_change` with it.
-fn toggled(state: Rc<Cell<bool>>, show: impl Fn(&mut Ui, bool) + 'static, mut on_change: impl FnMut(&mut Ui, bool) + 'static) -> impl FnMut(&mut Ui, NodeId) + 'static {
+fn toggled(
+    state: Rc<Cell<bool>>,
+    show: impl Fn(&mut Ui, bool) + 'static,
+    mut on_change: impl FnMut(&mut Ui, bool) + 'static,
+) -> impl FnMut(&mut Ui, NodeId) + 'static {
     move |ui, id| {
         let on = !state.get();
         state.set(on);
@@ -198,7 +217,14 @@ mod tests {
         let white = weft::Color::WHITE.pack_premul();
         (0..ui.layer_slots() as u32)
             .filter(|&l| ui.layer_live(l))
-            .flat_map(|l| ui.layer_instances(l).0.iter().filter(|i| i.rect[2] == 18. && i.rect[3] == 18. && i.color == white).map(|i| i.rect[0]).collect::<Vec<_>>())
+            .flat_map(|l| {
+                ui.layer_instances(l)
+                    .0
+                    .iter()
+                    .filter(|i| i.rect[2] == 18. && i.rect[3] == 18. && i.color == white)
+                    .map(|i| i.rect[0])
+                    .collect::<Vec<_>>()
+            })
             .collect()
     }
 
@@ -242,7 +268,9 @@ mod tests {
         let extra = Rc::new(std::cell::Cell::new(0));
         let e = extra.clone();
         let log = Log::default();
-        let mut ui = ui_with(theme.checkbox("Notify", false, logging(&log)).slot(&slot).on_click(move |_, _| e.set(e.get() + 1)));
+        let mut ui = ui_with(
+            theme.checkbox("Notify", false, logging(&log)).slot(&slot).on_click(move |_, _| e.set(e.get() + 1)),
+        );
         let row = widget(&ui);
         assert_eq!(slot.get(), Some(row), "the caller's slot gets the checkbox");
         click_on(&mut ui, row);
@@ -284,7 +312,14 @@ mod tests {
 
     #[test]
     fn a_checkbox_is_centred_across_a_flex_row_like_its_neighbours() {
-        let ui = ui_with(weft::div().flex_row().items_center().h(60.).child(Theme::light().checkbox("Notify", false, |_, _| {})).child(weft::div().w(10.).h(20.)));
+        let ui = ui_with(
+            weft::div()
+                .flex_row()
+                .items_center()
+                .h(60.)
+                .child(Theme::light().checkbox("Notify", false, |_, _| {}))
+                .child(weft::div().w(10.).h(20.)),
+        );
         let (row, neighbour) = (child(&ui, widget(&ui), 0), child(&ui, widget(&ui), 1));
         let (r, n) = (ui.bounds(row).expect("laid out"), ui.bounds(neighbour).expect("laid out"));
         assert!((r.y + r.h / 2. - (n.y + n.h / 2.)).abs() < 0.01, "{r:?} {n:?}");
@@ -293,7 +328,8 @@ mod tests {
     #[test]
     fn a_press_anywhere_in_the_row_toggles_it() {
         let log = Log::default();
-        let mut ui = ui_with(weft::div().w(120.).flex_col().child(Theme::light().checkbox("Notify", false, logging(&log))));
+        let mut ui =
+            ui_with(weft::div().w(120.).flex_col().child(Theme::light().checkbox("Notify", false, logging(&log))));
         let row = child(&ui, widget(&ui), 0);
         let b = ui.bounds(row).expect("laid out");
         click(&mut ui, weft::point(b.x + b.w - 3., b.y + b.h / 2.));
@@ -316,11 +352,19 @@ mod tests {
     #[test]
     fn in_a_narrow_row_a_checkbox_keeps_its_box_and_its_label_wraps() {
         let theme = Theme::light();
-        let ui = ui_with(weft::div().w(60.).flex_row().child(theme.checkbox("A long label that must wrap", false, |_, _| {})));
+        let ui = ui_with(weft::div().w(60.).flex_row().child(theme.checkbox(
+            "A long label that must wrap",
+            false,
+            |_, _| {},
+        )));
         let row = child(&ui, widget(&ui), 0);
         assert_eq!(ui.layout_size(child(&ui, row, 0)).map(|s| (s.w, s.h)), Some((18., 18.)));
         let label = child(&ui, row, 1);
-        assert!(ui.bounds(label).is_some_and(|b| b.h > theme.text_size * 1.5), "the label is on more than one line: {:?}", ui.bounds(label));
+        assert!(
+            ui.bounds(label).is_some_and(|b| b.h > theme.text_size * 1.5),
+            "the label is on more than one line: {:?}",
+            ui.bounds(label)
+        );
     }
 
     #[test]

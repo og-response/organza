@@ -17,7 +17,8 @@ impl Theme {
     /// border is muted while hovered, unless it has the focus. Chain
     /// `placeholder`, `on_change` and `on_submit` on it.
     pub fn text_field(&self, initial: &str) -> El {
-        let line = TextStyle { size: self.text_size, ..Default::default() }.line_height_px() + 2. * PADDING + 2. * BORDER;
+        let line =
+            TextStyle { size: self.text_size, ..Default::default() }.line_height_px() + 2. * PADDING + 2. * BORDER;
         text_input(initial)
             .min_h(line)
             .w(200.)

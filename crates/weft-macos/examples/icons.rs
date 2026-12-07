@@ -9,7 +9,6 @@ fn main() {
     use weft::{Color, El, Icon, IconId, Ui, div, icon, rgb, text};
     use weft_macos::WindowOptions;
 
-
     const SIZES: [f32; 3] = [16., 24., 48.];
 
     /// Colours of one background: the label's and the three icon tints.
@@ -34,15 +33,37 @@ fn main() {
     }
 
     let path = PathBuf::from(std::env::args().nth(1).expect("usage: icons PATH.png"));
-    let options = WindowOptions { title: "Icons".into(), width: 1260., height: 1340., clear: Color::WHITE, max_fps: None, activate: true, ..Default::default() };
+    let options = WindowOptions {
+        title: "Icons".into(),
+        width: 1260.,
+        height: 1340.,
+        clear: Color::WHITE,
+        max_fps: None,
+        activate: true,
+        ..Default::default()
+    };
     weft_macos::snapshot(&options, 2., 2, &path, move |ui: &mut Ui| {
         let icons: Vec<(&str, IconId)> = weft::icons::ALL
             .iter()
             .map(|(name, svg)| (*name, ui.add_icon(Icon::from_svg(svg).expect("the set reads"))))
             .collect();
-        let light = Theme { background: rgb(0xf8fafc), label: rgb(0x475569), inks: [rgb(0x0f172a), rgb(0x2563eb), rgb(0xdc2626)] };
-        let dark = Theme { background: rgb(0x0f172a), label: rgb(0x94a3b8), inks: [rgb(0xe2e8f0), rgb(0x60a5fa), rgb(0xf87171)] };
-        let page = div().size_full().bg(rgb(0xffffff)).p(24.).flex().gap(24.).children([panel(&icons, &light), panel(&icons, &dark)]);
+        let light = Theme {
+            background: rgb(0xf8fafc),
+            label: rgb(0x475569),
+            inks: [rgb(0x0f172a), rgb(0x2563eb), rgb(0xdc2626)],
+        };
+        let dark = Theme {
+            background: rgb(0x0f172a),
+            label: rgb(0x94a3b8),
+            inks: [rgb(0xe2e8f0), rgb(0x60a5fa), rgb(0xf87171)],
+        };
+        let page = div()
+            .size_full()
+            .bg(rgb(0xffffff))
+            .p(24.)
+            .flex()
+            .gap(24.)
+            .children([panel(&icons, &light), panel(&icons, &dark)]);
         ui.append(ui.root(), page);
         Box::new(())
     })

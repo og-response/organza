@@ -140,7 +140,10 @@ impl CaretMap {
         let x0 = self.lines[line].x0;
         let inside = (first..next).map(|i| (self.glyphs[i].0, self.glyphs[i].1 - x0));
         let end = (line + 1 == self.lines.len()).then_some((self.len, self.width - x0));
-        inside.chain(end).min_by(|a, b| (a.1 - x).abs().total_cmp(&(b.1 - x).abs())).map_or(self.line_start(line), |c| c.0)
+        inside
+            .chain(end)
+            .min_by(|a, b| (a.1 - x).abs().total_cmp(&(b.1 - x).abs()))
+            .map_or(self.line_start(line), |c| c.0)
     }
 
     fn line_start(&self, line: usize) -> usize {
@@ -164,7 +167,11 @@ impl CaretMap {
         (first..=last)
             .filter_map(|line| {
                 let from = if line == first { self.caret_at(range.start).1 } else { 0. };
-                let to = if line == last { self.caret_at(range.end).1 } else { self.lines[line].width.max(from + BLANK_ROW_WIDTH) };
+                let to = if line == last {
+                    self.caret_at(range.end).1
+                } else {
+                    self.lines[line].width.max(from + BLANK_ROW_WIDTH)
+                };
                 (to > from).then_some((line, from, to))
             })
             .collect()
@@ -172,7 +179,8 @@ impl CaretMap {
 
     /// Every caret stop: 0, the start of each glyph's cluster and the end.
     fn stops(&self) -> Vec<usize> {
-        let mut stops: Vec<usize> = std::iter::once(0).chain(self.glyphs.iter().map(|g| g.0)).chain(std::iter::once(self.len)).collect();
+        let mut stops: Vec<usize> =
+            std::iter::once(0).chain(self.glyphs.iter().map(|g| g.0)).chain(std::iter::once(self.len)).collect();
         stops.sort_unstable();
         stops.dedup();
         stops
@@ -310,7 +318,9 @@ impl Ui {
                 self.copy_selection(host);
                 false
             }
-            EditCommand::Cut => self.copy_selection(host) && self.change(host, EditCommand::Insert(String::new()), Kind::Other),
+            EditCommand::Cut => {
+                self.copy_selection(host) && self.change(host, EditCommand::Insert(String::new()), Kind::Other)
+            }
             EditCommand::Paste => match self.clipboard.read() {
                 Some(text) => self.change(host, EditCommand::Insert(text), Kind::Other),
                 None => false,
@@ -364,7 +374,8 @@ impl Ui {
         let now = self.now;
         let count = match self.last_press {
             Some((at, last, count))
-                if now.saturating_duration_since(at) <= CLICK_TIME && (last.x - pos.x).hypot(last.y - pos.y) <= CLICK_DISTANCE =>
+                if now.saturating_duration_since(at) <= CLICK_TIME
+                    && (last.x - pos.x).hypot(last.y - pos.y) <= CLICK_DISTANCE =>
             {
                 (count + 1).min(3)
             }
@@ -614,7 +625,9 @@ impl Ui {
     /// Calls the handler that `which` picks out of the input at `host`, if it
     /// has one. The handler is taken out while it runs, so it may use the Ui.
     pub(crate) fn fire(&mut self, host: u32, which: impl Fn(&mut Input) -> &mut Option<Handler>) {
-        let Some(mut handler) = self.nodes[host as usize].input.as_deref_mut().and_then(|i| which(i).take()) else { return };
+        let Some(mut handler) = self.nodes[host as usize].input.as_deref_mut().and_then(|i| which(i).take()) else {
+            return;
+        };
         let id = self.id(host);
         handler(self, id);
         if self.is_live(id)
@@ -682,7 +695,14 @@ impl Ui {
                 let top = self.snap_to_device(at.y + line as f32 * lh);
                 let bottom = self.snap_to_device(at.y + (line + 1) as f32 * lh);
                 let rect = Rect::new(at.x + from, top, to - from, bottom - top);
-                out.push(quad(rect, [0.; 4], clip, rgb(SELECTION).opacity(SELECTION_OPACITY * alpha), Color::TRANSPARENT, 0.));
+                out.push(quad(
+                    rect,
+                    [0.; 4],
+                    clip,
+                    rgb(SELECTION).opacity(SELECTION_OPACITY * alpha),
+                    Color::TRANSPARENT,
+                    0.,
+                ));
             }
         }
         match placeholder.filter(|p| t.text.is_empty() && !p.is_empty()) {
@@ -794,4 +814,3 @@ fn follow(scroll: f32, start: f32, end: f32, size: f32) -> f32 {
         scroll
     }
 }
-

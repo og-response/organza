@@ -195,7 +195,15 @@ impl History {
         if inserted == c.removed {
             return;
         }
-        self.push(Step { at: c.at, removed: c.removed, inserted, before: c.before, after: (state.anchor, state.head), kind: Kind::Other, open: false });
+        self.push(Step {
+            at: c.at,
+            removed: c.removed,
+            inserted,
+            before: c.before,
+            after: (state.anchor, state.head),
+            kind: Kind::Other,
+            open: false,
+        });
     }
 
     /// A change that replaced nothing ends the step when it moved the caret or the selection.
@@ -213,7 +221,9 @@ fn joins(last: &Step, before: &TextEdit, from: usize, removed: &str, inserted: &
     let caret_kept = !before.is_selecting() && before.head == last.after.1;
     caret_kept
         && match last.kind {
-            Kind::Typing => removed.is_empty() && from == last.at + last.inserted.len() && !word_after_space(before, from, inserted),
+            Kind::Typing => {
+                removed.is_empty() && from == last.at + last.inserted.len() && !word_after_space(before, from, inserted)
+            }
             Kind::Backspace => inserted.is_empty() && from + removed.len() == last.at,
             Kind::Forward => inserted.is_empty() && from == last.at,
             Kind::Other => false,
@@ -597,7 +607,10 @@ mod tests {
                 let now = snapshot(&e);
                 let back = (0..at).rev().find(|&j| states[j] == now);
                 let back = back.unwrap_or_else(|| panic!("seed {seed}: undo gave {now:?}, no state before {at}"));
-                assert!(states.iter().any(|s| s.0 == from.0 && (s.1, s.2) == after), "seed {seed}: recorded caret {after:?} is no state");
+                assert!(
+                    states.iter().any(|s| s.0 == from.0 && (s.1, s.2) == after),
+                    "seed {seed}: recorded caret {after:?} is no state"
+                );
                 left.push((from.0, after.0, after.1));
                 at = back;
             }

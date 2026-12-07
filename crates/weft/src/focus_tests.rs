@@ -72,7 +72,8 @@ fn a_negative_index_is_skipped_by_tab_but_takes_a_click_and_focus() {
 
 #[test]
 fn tab_from_a_skipped_node_goes_to_the_next_visited_node_in_tree_order() {
-    let (a, skipped, c, d, last) = (Slot::default(), Slot::default(), Slot::default(), Slot::default(), Slot::default());
+    let (a, skipped, c, d, last) =
+        (Slot::default(), Slot::default(), Slot::default(), Slot::default(), Slot::default());
     let mut ui = ui_of(
         div()
             .size_full()
@@ -82,7 +83,8 @@ fn tab_from_a_skipped_node_goes_to_the_next_visited_node_in_tree_order() {
             .child(div().w(50.).h(20.).focusable().slot(&d))
             .child(div().w(50.).h(20.).focusable().tab_index(-1).slot(&last)),
     );
-    let (a, skipped, c, d, last) = (a.get().unwrap(), skipped.get().unwrap(), c.get().unwrap(), d.get().unwrap(), last.get().unwrap());
+    let (a, skipped, c, d, last) =
+        (a.get().unwrap(), skipped.get().unwrap(), c.get().unwrap(), d.get().unwrap(), last.get().unwrap());
     ui.focus(skipped);
     assert_eq!(tab(&mut ui), Some(c), "the next node after it in tree order that Tab visits");
     ui.focus(skipped);
@@ -144,10 +146,7 @@ fn a_page_keeps_its_own_index_order_before_a_non_modal_overlay() {
             .child(div().w(50.).h(20.).focusable().slot(&page_late)),
     );
     let (page, page_late) = (page.get().unwrap(), page_late.get().unwrap());
-    ui.open_overlay(
-        div().w(50.).h(20.).focusable().slot(&overlay_node),
-        Overlay::default(),
-    );
+    ui.open_overlay(div().w(50.).h(20.).focusable().slot(&overlay_node), Overlay::default());
     let overlay_node = overlay_node.get().unwrap();
     assert_eq!(tab(&mut ui), Some(page_late));
     assert_eq!(tab(&mut ui), Some(page));

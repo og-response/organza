@@ -1,7 +1,11 @@
 # Weft
 
-Weft is a GPU UI framework for macOS, written in Rust. The app builds a tree of
-nodes once and changes it with setters, and the renderer patches only what changed.
+Weft is a GPU UI framework for macOS, Windows and Linux, written in Rust. The app
+builds a tree of nodes once and changes it with setters, and the renderer patches
+only what changed. macOS has a native Metal renderer; Windows and Linux use wgpu
+(see [Crates](#crates)).
+
+[![ci](https://github.com/og-orca/weft/actions/workflows/ci.yml/badge.svg)](https://github.com/og-orca/weft/actions/workflows/ci.yml)
 
 ## Example
 
@@ -93,7 +97,7 @@ dependencies. The full guide is in [docs/GUIDE.md](docs/GUIDE.md).
 ## Speed
 
 On the owner's Mac (Apple silicon), 2 December 2026, a 60 Hz display, the
-benchmark showcase (tag v0.10.0) takes 0.07–0.87 ms of main-thread CPU per
+benchmark showcase takes 0.07–0.87 ms of main-thread CPU per
 frame (median, by scene). GPUI Fast takes 0.33–2.47 ms and GPUI 1.87–6.97 ms.
 Frames a second are the same in seven of nine scenes; in WorkspaceQuotes Weft
 drew 52 against 59–60, most likely because of the benchmark's own timer. The showcase
@@ -148,6 +152,9 @@ weft-widgets = { git = "https://github.com/og-orca/weft" }
 - [docs/COMPARISON.md](docs/COMPARISON.md): the features of Weft and GPUI, side by side.
 - [ROADMAP.md](ROADMAP.md): what is done and what comes next.
 - [THIRD-PARTY.md](THIRD-PARTY.md): the crates the library depends on, with licences.
+- [CHANGELOG.md](CHANGELOG.md): what changed in each release.
+- [CONTRIBUTING.md](CONTRIBUTING.md): how to build, test and send a change.
+- [SECURITY.md](SECURITY.md): how to report a vulnerability.
 
 ## Licence
 

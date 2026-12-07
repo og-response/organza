@@ -116,9 +116,10 @@ fn main() {
     impl App for Perf {
         fn frame(&mut self, ui: &mut Ui, _info: &FrameInfo) {
             if let Some(run) = &mut self.auto
-                && !run.step(&mut self.showcase, ui) {
-                    std::process::exit(0);
-                }
+                && !run.step(&mut self.showcase, ui)
+            {
+                std::process::exit(0);
+            }
             self.showcase.frame(ui);
         }
 
@@ -138,16 +139,22 @@ fn main() {
         let clear = theme.background;
         let frames = flag_value("--frames").and_then(|f| f.parse::<u64>().ok()).unwrap_or(30);
         let stream = has_flag("--stream");
-        let result = weft_macos::snapshot(&window("Weft showcase", clear), scale_flag(), frames, std::path::Path::new(&path), move |ui| {
-            let mut showcase = showcase::Showcase::new(ui, theme);
-            if let Some(page) = page {
-                showcase.select(ui, page);
-            }
-            if stream {
-                showcase.set_streaming(ui, true);
-            }
-            Box::new(Perf { showcase, auto: None })
-        });
+        let result = weft_macos::snapshot(
+            &window("Weft showcase", clear),
+            scale_flag(),
+            frames,
+            std::path::Path::new(&path),
+            move |ui| {
+                let mut showcase = showcase::Showcase::new(ui, theme);
+                if let Some(page) = page {
+                    showcase.select(ui, page);
+                }
+                if stream {
+                    showcase.set_streaming(ui, true);
+                }
+                Box::new(Perf { showcase, auto: None })
+            },
+        );
         written(&path, result);
         return;
     }
@@ -156,16 +163,13 @@ fn main() {
     let max_fps = flag_value("--fps").and_then(|f| f.parse::<f32>().ok());
     let theme = if weft_macos::dark_appearance() { theme::Theme::dark() } else { theme::Theme::light() };
     let clear = theme.background;
-    weft_macos::run(
-        WindowOptions { max_fps, ..window("Weft showcase", clear) },
-        move |ui| {
-            let mut showcase = showcase::Showcase::new(ui, theme);
-            if demo {
-                showcase.start_demo();
-            }
-            Box::new(Perf { showcase, auto: auto.then(auto::AutoRun::new) })
-        },
-    );
+    weft_macos::run(WindowOptions { max_fps, ..window("Weft showcase", clear) }, move |ui| {
+        let mut showcase = showcase::Showcase::new(ui, theme);
+        if demo {
+            showcase.start_demo();
+        }
+        Box::new(Perf { showcase, auto: auto.then(auto::AutoRun::new) })
+    });
 }
 
 /// Windows and Linux: the scenarios with no window, as `--headless --auto`.

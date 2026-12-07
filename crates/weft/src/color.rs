@@ -39,12 +39,7 @@ impl Color {
             return Color { r: 0., g: 0., b: 0., a: 0. };
         }
         let channel = |x: f32, y: f32| mix(x * self.a, y * to.a) / a;
-        Color {
-            r: channel(self.r, to.r),
-            g: channel(self.g, to.g),
-            b: channel(self.b, to.b),
-            a,
-        }
+        Color { r: channel(self.r, to.r), g: channel(self.g, to.g), b: channel(self.b, to.b), a }
     }
 
     /// Packs to RGBA8 with premultiplied alpha, the layout the shader reads.

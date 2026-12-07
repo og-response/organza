@@ -3,20 +3,23 @@ use std::rc::Rc;
 
 use crate::access::Access;
 use crate::changes::Changes;
-use crate::drop::{Carry, Drops};
 use crate::color::Color;
-use crate::el::{DragHandler, El, Handler, HoverHandler, KeyHandler, MetricsHandler, Refine, SpanHandler, WheelHandler, div, finite_style};
+use crate::drop::{Carry, Drops};
+use crate::edit::{Clipboard, MemoryClipboard};
+use crate::el::{
+    DragHandler, El, Handler, HoverHandler, KeyHandler, MetricsHandler, Refine, SpanHandler, WheelHandler, div,
+    finite_style,
+};
 use crate::geom::{Corners, Point, Rect, Size};
 use crate::grid::{Grid, Track, clean_tracks};
 use crate::icon::{Icon, IconId};
 use crate::image::{ImageFill, ImageSlot};
 use crate::input::{Cursor, PressedLink};
+use crate::layout::patches_in_place;
+use crate::layout_cache::{Asked, LayoutCache};
 use crate::overlay::OpenOverlay;
 use crate::rich::{Span, StyledSpan, joined, resolve_spans, same_run, shape_text};
 use crate::scene::{Cmd, Instance};
-use crate::edit::{Clipboard, MemoryClipboard};
-use crate::layout::patches_in_place;
-use crate::layout_cache::{Asked, LayoutCache};
 use crate::text::{FontId, LineSpan, ShapeCache, ShapedRun, TextBackend, TextStyle};
 use crate::text_input::{Input, input_parts};
 use crate::timing::{Anim, Shown, Timed, Timing, Velocity};
@@ -250,7 +253,12 @@ impl Paint {
         Paint {
             bg: self.bg.lerp(to.bg, t),
             border_color: self.border_color.lerp(to.border_color, t),
-            radius: Corners { tl: mix(r.0.tl, r.1.tl, t), tr: mix(r.0.tr, r.1.tr, t), br: mix(r.0.br, r.1.br, t), bl: mix(r.0.bl, r.1.bl, t) },
+            radius: Corners {
+                tl: mix(r.0.tl, r.1.tl, t),
+                tr: mix(r.0.tr, r.1.tr, t),
+                br: mix(r.0.br, r.1.br, t),
+                bl: mix(r.0.bl, r.1.bl, t),
+            },
             shadow,
             ring,
             gradient,
@@ -816,7 +824,8 @@ impl Ui {
     /// Sets the window size in logical pixels and the device pixels per logical pixel.
     /// Layout runs again on the next frame. A new scale encodes every layer again.
     pub fn set_viewport(&mut self, viewport: Size, scale: f32) {
-        let viewport = Size { w: sane_extent(viewport.w, self.viewport.w), h: sane_extent(viewport.h, self.viewport.h) };
+        let viewport =
+            Size { w: sane_extent(viewport.w, self.viewport.w), h: sane_extent(viewport.h, self.viewport.h) };
         let scale = sane_scale(scale, self.scale);
         if viewport == self.viewport && scale == self.scale {
             return;
@@ -877,7 +886,31 @@ impl Ui {
 
     /// Builds `el` under `parent` (NONE for the root) in `layer`.
     fn mount(&mut self, el: El, parent: u32, layer: u32, inherited: &Rc<TextStyle>) -> u32 {
-        let El { mut style, grid, paint, hover, active, transition, text, rich, text_style, children, layer: layer_kind, handlers, slots, painter, icon, input, focusable, ignores_pointer, focus, access, tab_index, enter_from, animation } = el;
+        let El {
+            mut style,
+            grid,
+            paint,
+            hover,
+            active,
+            transition,
+            text,
+            rich,
+            text_style,
+            children,
+            layer: layer_kind,
+            handlers,
+            slots,
+            painter,
+            icon,
+            input,
+            focusable,
+            ignores_pointer,
+            focus,
+            access,
+            tab_index,
+            enter_from,
+            animation,
+        } = el;
         let focusable = focusable || input.is_some();
         let (children, input) = match input {
             Some(spec) => {
@@ -897,7 +930,16 @@ impl Ui {
                 Some(spans) => resolve_spans(&spans, &ts, font, &mut *self.text),
                 None => Box::default(),
             };
-            Box::new(TextNode { text: t.into(), style: ts.clone(), font, spans, run: None, lines: Vec::new(), lines_width: f32::NAN, cut: None })
+            Box::new(TextNode {
+                text: t.into(),
+                style: ts.clone(),
+                font,
+                spans,
+                run: None,
+                lines: Vec::new(),
+                lines_width: f32::NAN,
+                cut: None,
+            })
         });
         let state = |refine: Option<Box<Refine>>| refine.map(|r| StatePaint::new(*r, &paint));
         let (hover, active, focus) = (state(hover), state(active), state(focus));
@@ -915,7 +957,9 @@ impl Ui {
         };
         let entering = enter.is_some();
         let enter_moves = enter.as_deref().is_some_and(|a| !a.from.transform.is_identity());
-        let layer_kind = layer_kind.or_else(|| (enter_moves || moves(&paint, hover.as_deref(), active.as_deref())).then_some(LayerKind::Cached));
+        let layer_kind = layer_kind.or_else(|| {
+            (enter_moves || moves(&paint, hover.as_deref(), active.as_deref())).then_some(LayerKind::Cached)
+        });
         let idx = self.alloc_node(Node {
             generation: 0,
             live: true,
@@ -1008,7 +1052,9 @@ impl Ui {
         let Some((w, h)) = self.natural_size(paint, icon) else { return };
         let size = &mut style.size;
         match (size.width.is_auto(), size.height.is_auto()) {
-            (true, true) => *size = taffy::Size { width: taffy::Dimension::length(w), height: taffy::Dimension::length(h) },
+            (true, true) => {
+                *size = taffy::Size { width: taffy::Dimension::length(w), height: taffy::Dimension::length(h) }
+            }
             (false, true) => {
                 if let Some(width) = length_px(size.width) {
                     size.height = taffy::Dimension::length(width * h / w);
@@ -1632,7 +1678,6 @@ impl Ui {
         let Some(n) = self.resolve(id) else { return };
         self.nodes[n as usize].handlers.get_or_insert_with(Default::default).on_scroll = Some(handler);
     }
-
 }
 
 /// The value of a length dimension in pixels, `None` for percentages and keywords.

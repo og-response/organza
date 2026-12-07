@@ -107,7 +107,9 @@ fn rule_2_the_last_binding_for_a_sequence_wins() {
     assert!(map.press(&mut ui, &key("cmd-k")));
     assert_eq!(*hits.borrow(), ["second"]);
     let hits3 = hits.clone();
-    let chord = logging(&["cmd-k cmd-s"], &hits).bind("CMD-K cmd-S", move |_: &mut Ui| hits3.borrow_mut().push("later".into())).expect("binds");
+    let chord = logging(&["cmd-k cmd-s"], &hits)
+        .bind("CMD-K cmd-S", move |_: &mut Ui| hits3.borrow_mut().push("later".into()))
+        .expect("binds");
     hits.borrow_mut().clear();
     chord.press(&mut ui, &key("cmd-k"));
     chord.press(&mut ui, &key("cmd-s"));
@@ -265,7 +267,10 @@ fn field_ui() -> (Ui, NodeId) {
 #[test]
 fn rule_7_a_focused_text_input_takes_first_keys_without_cmd_or_ctrl_and_the_edit_shortcuts() {
     let hits = log();
-    let map = logging(&["k", "alt-k", "shift-k", "cmd-c", "cmd-v", "cmd-x", "cmd-a", "cmd-z", "cmd-shift-z", "cmd-f", "ctrl-g"], &hits);
+    let map = logging(
+        &["k", "alt-k", "shift-k", "cmd-c", "cmd-v", "cmd-x", "cmd-a", "cmd-z", "cmd-shift-z", "cmd-f", "ctrl-g"],
+        &hits,
+    );
     let (mut ui, _) = field_ui();
     for typed in ["k", "alt-k", "shift-k", "cmd-c", "cmd-v", "cmd-x", "cmd-a", "cmd-z", "cmd-shift-z"] {
         assert!(!map.press(&mut ui, &key(typed)), "{typed}");
@@ -313,13 +318,15 @@ fn rule_7_escape_still_cancels_a_chord_when_focus_moved_into_an_input() {
 fn rule_8_an_action_may_remove_the_node_that_has_the_keymap() {
     let node = Slot::default();
     let runs = Rc::new(Cell::new(0));
-    let map = Keymap::new().bind("cmd-w", {
-        let (node, runs) = (node.clone(), runs.clone());
-        move |ui: &mut Ui| {
-            runs.set(runs.get() + 1);
-            ui.remove(node.get().expect("node"));
-        }
-    }).expect("binds");
+    let map = Keymap::new()
+        .bind("cmd-w", {
+            let (node, runs) = (node.clone(), runs.clone());
+            move |ui: &mut Ui| {
+                runs.set(runs.get() + 1);
+                ui.remove(node.get().expect("node"));
+            }
+        })
+        .expect("binds");
     let mut ui = ui_of(div().child(div().focusable().slot(&node).keymap(map)));
     ui.focus(node.get().expect("node"));
     assert!(ui.key(&key("cmd-w")));
@@ -332,10 +339,12 @@ fn rule_8_an_action_may_remove_the_node_that_has_the_keymap() {
 #[test]
 fn rule_8_an_action_may_remove_the_node_while_a_chord_is_half_done() {
     let node = Slot::default();
-    let map = Keymap::new().bind("cmd-k cmd-w", {
-        let node = node.clone();
-        move |ui: &mut Ui| ui.remove(node.get().expect("node"))
-    }).expect("binds");
+    let map = Keymap::new()
+        .bind("cmd-k cmd-w", {
+            let node = node.clone();
+            move |ui: &mut Ui| ui.remove(node.get().expect("node"))
+        })
+        .expect("binds");
     let mut ui = ui_of(div().child(div().focusable().slot(&node).keymap(map)));
     ui.focus(node.get().expect("node"));
     assert!(ui.key(&key("cmd-k")));
@@ -346,10 +355,12 @@ fn rule_8_an_action_may_remove_the_node_while_a_chord_is_half_done() {
 #[test]
 fn rule_8_an_action_may_change_the_focus() {
     let (a, b) = (Slot::default(), Slot::default());
-    let map = Keymap::new().bind("cmd-k cmd-j", {
-        let b = b.clone();
-        move |ui: &mut Ui| ui.focus(b.get().expect("b"))
-    }).expect("binds");
+    let map = Keymap::new()
+        .bind("cmd-k cmd-j", {
+            let b = b.clone();
+            move |ui: &mut Ui| ui.focus(b.get().expect("b"))
+        })
+        .expect("binds");
     let mut ui = ui_of(div().child(div().focusable().slot(&a).keymap(map)).child(div().focusable().slot(&b)));
     ui.focus(a.get().expect("a"));
     assert!(ui.key(&key("cmd-k")));
@@ -392,13 +403,15 @@ fn rule_8_an_action_may_press_a_key_on_the_same_keymap_again() {
 fn rule_8_a_keymap_pressed_from_its_own_action_through_the_ui_is_skipped_without_a_panic() {
     let node = Slot::default();
     let hits = log();
-    let map = Keymap::new().bind("cmd-k", {
-        let hits = hits.clone();
-        move |ui: &mut Ui| {
-            hits.borrow_mut().push("run".into());
-            ui.key(&key("cmd-k"));
-        }
-    }).expect("binds");
+    let map = Keymap::new()
+        .bind("cmd-k", {
+            let hits = hits.clone();
+            move |ui: &mut Ui| {
+                hits.borrow_mut().push("run".into());
+                ui.key(&key("cmd-k"));
+            }
+        })
+        .expect("binds");
     let mut ui = ui_of(div().child(div().focusable().slot(&node).keymap(map)));
     ui.focus(node.get().expect("node"));
     assert!(ui.key(&key("cmd-k")));
@@ -412,10 +425,17 @@ fn keymap_on_a_node_gets_the_keys_of_the_focused_node_and_its_path_inner_nodes_w
     let hits = log();
     let outer_map = logging(&["cmd-k", "cmd-o"], &hits);
     let hits_in = hits.clone();
-    let inner_map = Keymap::new().bind("cmd-k", move |_: &mut Ui| hits_in.borrow_mut().push("inner".into())).expect("binds");
+    let inner_map =
+        Keymap::new().bind("cmd-k", move |_: &mut Ui| hits_in.borrow_mut().push("inner".into())).expect("binds");
     let mut ui = ui_of(
         div()
-            .child(div().focusable().slot(&outer).keymap(outer_map).child(div().focusable().slot(&inner).keymap(inner_map)))
+            .child(
+                div()
+                    .focusable()
+                    .slot(&outer)
+                    .keymap(outer_map)
+                    .child(div().focusable().slot(&inner).keymap(inner_map)),
+            )
             .child(div().focusable().slot(&other)),
     );
     ui.focus(inner.get().expect("inner"));

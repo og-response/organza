@@ -73,7 +73,10 @@ fn a_select_is_a_pop_up_button_showing_its_option_and_its_menu_lists_the_options
     let items: Vec<AccessNode> = ui.children(menu).into_iter().map(|c| node(&ui, c)).collect();
     assert_eq!(items.iter().map(|i| i.role).collect::<Vec<_>>(), vec![Role::MenuItem; 3]);
     assert_eq!(items.iter().map(|i| i.label.as_str()).collect::<Vec<_>>(), OPTIONS);
-    assert_eq!(items.iter().map(|i| i.value.clone()).collect::<Vec<_>>(), vec![AccessValue::Toggled(false), AccessValue::Toggled(true), AccessValue::Toggled(false)]);
+    assert_eq!(
+        items.iter().map(|i| i.value.clone()).collect::<Vec<_>>(),
+        vec![AccessValue::Toggled(false), AccessValue::Toggled(true), AccessValue::Toggled(false)]
+    );
     click_on(&mut ui, items[2].id);
     assert_eq!(node(&ui, field).value, AccessValue::Text("Large".into()));
 }

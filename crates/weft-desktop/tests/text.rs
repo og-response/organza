@@ -18,7 +18,8 @@ fn system_font() -> &'static [u8] {
     BYTES.get_or_init(|| {
         let system = FontSystem::new();
         let db = system.db();
-        let faces: Vec<_> = db.faces().map(|f| (f.id, f.families.first().map(|n| n.0.clone()).unwrap_or_default())).collect();
+        let faces: Vec<_> =
+            db.faces().map(|f| (f.id, f.families.first().map(|n| n.0.clone()).unwrap_or_default())).collect();
         let (id, _) = faces
             .iter()
             .find(|(_, name)| name.contains("Helvetica") || name.contains("Arial"))
@@ -44,11 +45,16 @@ fn page(scale: f64, el: impl Fn() -> weft::El + 'static) -> Headless {
 
 /// A headless app whose text comes from the fonts `Text::with_fonts` is given.
 fn page_with_fonts(fonts: Vec<Vec<u8>>, el: impl Fn() -> weft::El + 'static) -> Headless {
-    Headless::with_text(&options(), 1., move |r: &Renderer| Box::new(Text::with_fonts(r, fonts)), move |ui: &mut Ui| {
-        let root = ui.root();
-        ui.append(root, el().absolute().left(10.).top(10.));
-        Box::new(())
-    })
+    Headless::with_text(
+        &options(),
+        1.,
+        move |r: &Renderer| Box::new(Text::with_fonts(r, fonts)),
+        move |ui: &mut Ui| {
+            let root = ui.root();
+            ui.append(root, el().absolute().left(10.).top(10.));
+            Box::new(())
+        },
+    )
     .expect("a headless app")
 }
 
@@ -152,7 +158,10 @@ fn glyphs_are_in_visual_order_from_left_to_right() {
 #[test]
 fn right_to_left_and_mixed_runs_are_in_visual_order() {
     let (_renderer, mut text) = text_system();
-    for s in ["\u{5E9}\u{5DC}\u{5D5}\u{5DD}", "\u{200d}\u{627}\u{378}.\u{1F1F7}\u{5DC}.\u{202e}\u{627}\u{631}\u{645}\u{202e}"] {
+    for s in [
+        "\u{5E9}\u{5DC}\u{5D5}\u{5DD}",
+        "\u{200d}\u{627}\u{378}.\u{1F1F7}\u{5DC}.\u{202e}\u{627}\u{631}\u{645}\u{202e}",
+    ] {
         let run = shape_with(&mut text, spec(400), 96., s);
         assert!(run.glyphs.windows(2).all(|w| w[0].x <= w[1].x), "x never falls in {s:?}");
     }
@@ -180,7 +189,8 @@ fn a_right_to_left_word_has_its_first_character_at_the_right() {
 #[test]
 fn every_cluster_starts_a_character() {
     let (_renderer, mut text) = text_system();
-    for s in ["e\u{301}x", "\u{5E9}\u{5DC}\u{5D5}\u{5DD}", "a\u{1F642}b", "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}"] {
+    for s in ["e\u{301}x", "\u{5E9}\u{5DC}\u{5D5}\u{5DD}", "a\u{1F642}b", "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}"]
+    {
         let run = shape_with(&mut text, spec(400), 16., s);
         for g in &run.glyphs {
             let at = g.cluster as usize;
@@ -304,7 +314,13 @@ fn a_glyph_with_no_ink_gives_none() {
     let (_renderer, mut text) = text_system();
     let id = text.font(&FontSpec::default());
     let run = text.shape(id, 18., " ");
-    let key = GlyphKey { font: run.glyphs[0].font, glyph: run.glyphs[0].id, size_bits: 18f32.to_bits(), scale_bits: 1f32.to_bits(), subpixel: 0 };
+    let key = GlyphKey {
+        font: run.glyphs[0].font,
+        glyph: run.glyphs[0].id,
+        size_bits: 18f32.to_bits(),
+        scale_bits: 1f32.to_bits(),
+        subpixel: 0,
+    };
     assert_eq!(text.glyph(key), None);
 }
 
@@ -315,7 +331,15 @@ fn a_colour_glyph_is_one_picture_for_every_phase() {
     let run = text.shape(id, 24., "\u{1F600}");
     let glyph = run.glyphs[0];
     let pictures: Vec<_> = (0..SUBPIXEL_VARIANTS as u8)
-        .map(|subpixel| text.glyph(GlyphKey { font: glyph.font, glyph: glyph.id, size_bits: 24f32.to_bits(), scale_bits: 1f32.to_bits(), subpixel }))
+        .map(|subpixel| {
+            text.glyph(GlyphKey {
+                font: glyph.font,
+                glyph: glyph.id,
+                size_bits: 24f32.to_bits(),
+                scale_bits: 1f32.to_bits(),
+                subpixel,
+            })
+        })
         .collect();
     let first = pictures[0].expect("a picture");
     assert!(first.colored);
@@ -349,7 +373,13 @@ fn a_glyph_larger_than_the_atlas_gives_none_and_is_not_out_of_room() {
     let id = text.font(&FontSpec::default());
     let run = text.shape(id, 9000., "H");
     let glyph = run.glyphs[0];
-    let key = GlyphKey { font: glyph.font, glyph: glyph.id, size_bits: 9000f32.to_bits(), scale_bits: 1f32.to_bits(), subpixel: 0 };
+    let key = GlyphKey {
+        font: glyph.font,
+        glyph: glyph.id,
+        size_bits: 9000f32.to_bits(),
+        scale_bits: 1f32.to_bits(),
+        subpixel: 0,
+    };
     assert_eq!(text.glyph(key), None);
     assert!(!text.out_of_room());
 }
@@ -405,7 +435,12 @@ fn a_frame_after_the_atlas_grew_matches_a_fresh_app() {
         let root = ui.root();
         for i in from..to {
             let size = 8. + (i % 9) as f32 * 2.;
-            let el = text(format!("Glyph {i} grows")).text_size(size).text_color(rgb(0)).absolute().left(4.).top(4. + i as f32 * 2.);
+            let el = text(format!("Glyph {i} grows"))
+                .text_size(size)
+                .text_color(rgb(0))
+                .absolute()
+                .left(4.)
+                .top(4. + i as f32 * 2.);
             ui.append(root, el);
         }
     }
@@ -428,11 +463,16 @@ fn a_frame_after_the_atlas_grew_matches_a_fresh_app() {
 
 #[test]
 fn a_headless_app_with_the_fake_backend_draws() {
-    let mut app = Headless::with_text(&options(), 1., |_: &Renderer| Box::new(FakeText::default()), |ui| {
-        let root = ui.root();
-        ui.append(root, text("Hello").text_size(12.).absolute().left(4.).top(4.));
-        Box::new(())
-    })
+    let mut app = Headless::with_text(
+        &options(),
+        1.,
+        |_: &Renderer| Box::new(FakeText::default()),
+        |ui| {
+            let root = ui.root();
+            ui.append(root, text("Hello").text_size(12.).absolute().left(4.).top(4.));
+            Box::new(())
+        },
+    )
     .unwrap();
     assert_eq!(app.pixels().unwrap().len(), (WIDTH as usize) * (HEIGHT as usize) * 4);
 }

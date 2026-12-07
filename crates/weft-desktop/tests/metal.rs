@@ -11,7 +11,8 @@ const SCALES: [f32; 3] = [1., 1.5, 2.];
 const LIMIT: i32 = 4;
 
 /// The kinds a page can show: one per instance kind, and a mixed page.
-const PAGES: [&str; 11] = ["quad", "shadow", "stroke", "polygon", "arc", "gradient", "image", "opacity", "clip", "scroll", "mixed"];
+const PAGES: [&str; 11] =
+    ["quad", "shadow", "stroke", "polygon", "arc", "gradient", "image", "opacity", "clip", "scroll", "mixed"];
 
 fn place(ui: &mut Ui, x: f32, y: f32, el: weft::El) {
     let root = ui.root();
@@ -28,7 +29,12 @@ fn page(ui: &mut Ui, kind: &str) {
             place(ui, 110., 10., div().w(80.).h(60.).bg(red));
         }
         "shadow" => {
-            place(ui, 30., 30., div().w(80.).h(60.).bg(rgb(0xdddddd)).shadow(hsla(0., 0., 0., 0.6), point(4., 6.), 12., 0.));
+            place(
+                ui,
+                30.,
+                30.,
+                div().w(80.).h(60.).bg(rgb(0xdddddd)).shadow(hsla(0., 0., 0., 0.6), point(4., 6.), 12., 0.),
+            );
         }
         "stroke" => {
             let stroke = canvas(move |c| {
@@ -70,7 +76,8 @@ fn page(ui: &mut Ui, kind: &str) {
             place(ui, 20., 20., div().w(80.).h(40.).overflow_y_scroll().child(div().w(60.).h(200.).bg(red)));
         }
         "mixed" => {
-            for kind in ["quad", "shadow", "stroke", "polygon", "arc", "gradient", "image", "opacity", "clip", "scroll"] {
+            for kind in ["quad", "shadow", "stroke", "polygon", "arc", "gradient", "image", "opacity", "clip", "scroll"]
+            {
                 page(ui, kind);
             }
         }
@@ -97,7 +104,8 @@ fn compare(kind: &str, scale: f32) -> i32 {
     ui.prepare();
     let (width, height) = ((WIDTH * scale).round() as usize, (HEIGHT * scale).round() as usize);
     let metal = weft_macos::Renderer::new().expect("a Metal renderer").capture(&ui, width, height);
-    let desktop = weft_desktop::Renderer::new().expect("a wgpu renderer").capture(&ui, width, height).expect("a capture");
+    let desktop =
+        weft_desktop::Renderer::new().expect("a wgpu renderer").capture(&ui, width, height).expect("a capture");
     assert_eq!(metal.len(), desktop.len());
     let (diff, x, y, channel) = largest_difference(&metal, &desktop, width);
     let drawn = |bytes: &[u8]| bytes.as_chunks::<4>().0.iter().filter(|p| p[..3] != [255, 255, 255]).count();

@@ -4,15 +4,20 @@
 //! elements. [`ALL`] lists them as (name, svg).
 
 /// A check mark.
-pub const CHECK: &str = r#"<svg viewBox="0 0 24 24"><path fill="none" stroke="black" stroke-width="2.5" d="M4 12.5l5 5L20 6"/></svg>"#;
+pub const CHECK: &str =
+    r#"<svg viewBox="0 0 24 24"><path fill="none" stroke="black" stroke-width="2.5" d="M4 12.5l5 5L20 6"/></svg>"#;
 /// A cross, as on a close button.
-pub const CLOSE: &str = r#"<svg viewBox="0 0 24 24"><path fill="none" stroke="black" stroke-width="2.5" d="M6 6L18 18M18 6L6 18"/></svg>"#;
+pub const CLOSE: &str =
+    r#"<svg viewBox="0 0 24 24"><path fill="none" stroke="black" stroke-width="2.5" d="M6 6L18 18M18 6L6 18"/></svg>"#;
 /// A plus sign.
-pub const PLUS: &str = r#"<svg viewBox="0 0 24 24"><path fill="none" stroke="black" stroke-width="2.5" d="M12 5V19M5 12H19"/></svg>"#;
+pub const PLUS: &str =
+    r#"<svg viewBox="0 0 24 24"><path fill="none" stroke="black" stroke-width="2.5" d="M12 5V19M5 12H19"/></svg>"#;
 /// A chevron pointing down.
-pub const CHEVRON_DOWN: &str = r#"<svg viewBox="0 0 24 24"><path fill="none" stroke="black" stroke-width="2.5" d="M6 9l6 6 6-6"/></svg>"#;
+pub const CHEVRON_DOWN: &str =
+    r#"<svg viewBox="0 0 24 24"><path fill="none" stroke="black" stroke-width="2.5" d="M6 9l6 6 6-6"/></svg>"#;
 /// An arrow pointing right.
-pub const ARROW_RIGHT: &str = r#"<svg viewBox="0 0 24 24"><path fill="none" stroke="black" stroke-width="2" d="M5 12h14M13 6l6 6-6 6"/></svg>"#;
+pub const ARROW_RIGHT: &str =
+    r#"<svg viewBox="0 0 24 24"><path fill="none" stroke="black" stroke-width="2" d="M5 12h14M13 6l6 6-6 6"/></svg>"#;
 /// A heart.
 pub const HEART: &str = r#"<svg viewBox="0 0 24 24"><path d="M12 20.5C4 15 2.5 11 2.5 8a5 5 0 0 1 9.5-2.5 5 5 0 0 1 9.5 2.5S20 15 12 20.5z"/></svg>"#;
 /// A five-point star.
@@ -38,7 +43,8 @@ pub const USER: &str = r#"<svg viewBox="0 0 24 24"><ellipse cx="12" cy="8" rx="4
 /// A download arrow above a tray.
 pub const DOWNLOAD: &str = r#"<svg viewBox="0 0 24 24"><polyline fill="none" stroke="black" stroke-width="2" points="6 14 12 20 18 14"/><line fill="none" stroke="black" stroke-width="2" x1="12" y1="3" x2="12" y2="19"/></svg>"#;
 /// A warning triangle with an exclamation mark.
-pub const WARNING: &str = r#"<svg viewBox="0 0 24 24"><path fill-rule="evenodd" d="M12 2.5L22.5 21h-21zM11 9h2v6h-2zm0 7.5h2v2h-2z"/></svg>"#;
+pub const WARNING: &str =
+    r#"<svg viewBox="0 0 24 24"><path fill-rule="evenodd" d="M12 2.5L22.5 21h-21zM11 9h2v6h-2zm0 7.5h2v2h-2z"/></svg>"#;
 /// An envelope.
 pub const MAIL: &str = r#"<svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2" fill="none" stroke="black" stroke-width="2"/><polyline fill="none" stroke="black" stroke-width="2" points="3 7 12 13 21 7"/></svg>"#;
 /// A four-point sparkle.

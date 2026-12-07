@@ -506,7 +506,9 @@ mod tests {
         let runs = Rc::new(Cell::new(0));
         let counter = runs.clone();
         let at = Key { name: "@".into(), command: true, ..Default::default() };
-        let menus = vec![Menu::new("File").item(MenuItem::new("At", move |_: &mut Ui| counter.set(counter.get() + 1)).shortcut(at))];
+        let menus = vec![
+            Menu::new("File").item(MenuItem::new("At", move |_: &mut Ui| counter.set(counter.get() + 1)).shortcut(at)),
+        ];
         let (mut shell, input) = with_input_and_menus("", menus);
         shell.modifiers(Modifiers { control: true, alt: true, ..Default::default() });
         assert!(shell.key(&character("@")));
@@ -544,7 +546,10 @@ mod tests {
         let runs = Rc::new(Cell::new(0));
         let counter = runs.clone();
         let save = Key { name: "s".into(), command: true, ..Default::default() };
-        let menus = vec![Menu::new("File").item(MenuItem::new("Save", move |_: &mut Ui| counter.set(counter.get() + 1)).shortcut(save))];
+        let menus = vec![
+            Menu::new("File")
+                .item(MenuItem::new("Save", move |_: &mut Ui| counter.set(counter.get() + 1)).shortcut(save)),
+        ];
         let mut shell = shell_with(div().size_full(), Box::new(()), menus);
         shell.modifiers(control());
         assert!(shell.key(&character("s")));
@@ -605,7 +610,11 @@ mod tests {
         let mut shell = shell_with(div().size_full(), Box::new(Timer { at, frames: frames.clone() }), Vec::new());
         shell.ui().request_frame();
         assert_eq!(shell.turn(start), Turn::Draw);
-        assert_eq!(shell.turn(start), Turn::WaitUntil(at), "the frame after a draw runs once more, and it wants nothing");
+        assert_eq!(
+            shell.turn(start),
+            Turn::WaitUntil(at),
+            "the frame after a draw runs once more, and it wants nothing"
+        );
         assert_eq!(frames.get(), 2);
         assert_eq!(shell.turn(start), Turn::WaitUntil(at));
         assert_eq!(frames.get(), 2, "waiting runs no frame");
@@ -797,7 +806,14 @@ mod tests {
         let root = shell.ui().root();
         let button = shell
             .ui()
-            .append(root, div().w(100.).h(50.).cursor(Cursor::Pointer).on_click(move |_: &mut Ui, _: NodeId| counter.set(counter.get() + 1)))
+            .append(
+                root,
+                div()
+                    .w(100.)
+                    .h(50.)
+                    .cursor(Cursor::Pointer)
+                    .on_click(move |_: &mut Ui, _: NodeId| counter.set(counter.get() + 1)),
+            )
             .expect("appended");
         shell.ui().prepare();
         let centre = shell.ui().bounds(button).expect("laid out").center();

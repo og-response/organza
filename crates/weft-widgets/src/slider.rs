@@ -241,7 +241,8 @@ mod tests {
     #[test]
     fn a_drag_under_a_scale_of_2_moves_the_knob_with_the_pointer() {
         let log = Log::default();
-        let root = weft::div().absolute().left(150.).top(100.).scale(2.).child(Theme::light().slider(0., logging(&log)));
+        let root =
+            weft::div().absolute().left(150.).top(100.).scale(2.).child(Theme::light().slider(0., logging(&log)));
         let mut ui = ui_with(root);
         let wrapper = widget(&ui);
         let slider = child(&ui, wrapper, 0);

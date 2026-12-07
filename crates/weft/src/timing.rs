@@ -102,7 +102,9 @@ impl Timing {
         match self {
             Timing::Ease { duration, .. } => duration,
             Timing::Spring { response, .. } if response.is_zero() => Duration::ZERO,
-            Timing::Spring { response, bounce } => Duration::try_from_secs_f32(Spring::of(response, bounce).settle()).unwrap_or(Duration::MAX),
+            Timing::Spring { response, bounce } => {
+                Duration::try_from_secs_f32(Spring::of(response, bounce).settle()).unwrap_or(Duration::MAX)
+            }
         }
     }
 
@@ -352,7 +354,12 @@ impl Ui {
     /// Like [`Ui::animate`], but starts over at the end of each round and goes
     /// on until [`Ui::stop_animation`]. A spring's round is as long as it takes
     /// to settle. Each call is for the position in the current round.
-    pub fn animate_loop(&mut self, id: NodeId, timing: impl Into<Timing>, f: impl FnMut(&mut Ui, NodeId, f32) + 'static) {
+    pub fn animate_loop(
+        &mut self,
+        id: NodeId,
+        timing: impl Into<Timing>,
+        f: impl FnMut(&mut Ui, NodeId, f32) + 'static,
+    ) {
         self.start_timed(id, Animation { timing: timing.into(), looping: true, call: Box::new(f) });
     }
 
@@ -386,7 +393,15 @@ impl Ui {
         self.timed.retain(|t| t.node != id);
         self.timed_serial += 1;
         let Animation { timing, looping, call } = animation;
-        self.timed.push(Timed { serial: self.timed_serial, node: id, timing, looping, start: None, resting: false, call: Some(call) });
+        self.timed.push(Timed {
+            serial: self.timed_serial,
+            node: id,
+            timing,
+            looping,
+            start: None,
+            resting: false,
+            call: Some(call),
+        });
         self.wants_frame = true;
     }
 

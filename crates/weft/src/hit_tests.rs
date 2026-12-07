@@ -47,7 +47,10 @@ fn walked_extent(ui: &Ui, n: u32) -> Option<[f32; 4]> {
     let node = &ui.nodes[n as usize];
     let size = node.layout.size;
     let mut e = [0., size.width, 0., size.height];
-    let scrolls = n != ui.root && node.own_layer != NONE && !node.clips() && ui.layers[node.own_layer as usize].scroll != Point::default();
+    let scrolls = n != ui.root
+        && node.own_layer != NONE
+        && !node.clips()
+        && ui.layers[node.own_layer as usize].scroll != Point::default();
     if scrolls {
         e = [f32::NEG_INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::INFINITY];
     } else if !node.clips() || n == ui.root {
@@ -64,7 +67,8 @@ fn walked_extent(ui: &Ui, n: u32) -> Option<[f32; 4]> {
     }
     if !t.is_identity() {
         let (cx, cy) = (size.width / 2., size.height / 2.);
-        let (x, y) = (|v: f32| cx + (v - cx) * t.scale + t.translate.x, |v: f32| cy + (v - cy) * t.scale + t.translate.y);
+        let (x, y) =
+            (|v: f32| cx + (v - cx) * t.scale + t.translate.x, |v: f32| cy + (v - cy) * t.scale + t.translate.y);
         e = [x(e[0]), x(e[1]), y(e[2]), y(e[3])];
     }
     Some(e)
@@ -105,7 +109,10 @@ fn sweep(ui: &Ui, from: Point, to: Point, step: f32, what: &str) {
 
 fn rows_in_a_scroller(count: usize, row: impl Fn(usize) -> El) -> (Ui, NodeId) {
     let scroller = Slot::default();
-    let page = div().size_full().flex_col().child(div().h(200.).w(300.).overflow_y_scroll().flex_col().slot(&scroller).children((0..count).map(row)));
+    let page = div()
+        .size_full()
+        .flex_col()
+        .child(div().h(200.).w(300.).overflow_y_scroll().flex_col().slot(&scroller).children((0..count).map(row)));
     (ui(page), scroller.get().unwrap())
 }
 
@@ -123,7 +130,11 @@ fn a_long_list_gives_the_row_under_the_point() {
             let row = ((y + ui.scroll_y(scroller).unwrap()) / 10.) as usize;
             let target = ui.hit_test(point(60., y)).unwrap();
             assert_eq!(target, rows[row], "offset {offset}, y {y}: right of the cell, on the row");
-            assert_eq!(ui.parent(ui.hit_test(point(20., y)).unwrap()), Some(rows[row]), "offset {offset}, y {y}: on the cell");
+            assert_eq!(
+                ui.parent(ui.hit_test(point(20., y)).unwrap()),
+                Some(rows[row]),
+                "offset {offset}, y {y}: on the cell"
+            );
         }
         sweep(&ui, point(0., -3.), point(310., 205.), 2.5, "scrolled list");
     }
@@ -131,7 +142,12 @@ fn a_long_list_gives_the_row_under_the_point() {
 
 #[test]
 fn a_list_with_one_row_scaled_up_or_moved_away() {
-    for transform in [Transform { scale: 5., translate: point(0., 0.) }, Transform { scale: 1., translate: point(100., 400.) }, Transform { scale: 0., translate: point(0., 0.) }, Transform { scale: -1., translate: point(0., 0.) }] {
+    for transform in [
+        Transform { scale: 5., translate: point(0., 0.) },
+        Transform { scale: 1., translate: point(100., 400.) },
+        Transform { scale: 0., translate: point(0., 0.) },
+        Transform { scale: -1., translate: point(0., 0.) },
+    ] {
         let (mut ui, scroller) = rows_in_a_scroller(300, plain_row);
         let rows = ui.children(scroller);
         ui.set_paint(rows[150], |p| p.transform = transform);
@@ -145,7 +161,13 @@ fn a_list_with_one_row_scaled_up_or_moved_away() {
 
 #[test]
 fn a_transform_deep_in_a_row_reaches_beyond_the_row() {
-    let (mut ui, scroller) = rows_in_a_scroller(200, |i| if i == 40 { div().h(10.).flex_shrink_0().child(div().size(5.).scale(30.).translate(0., 2.)) } else { plain_row(i) });
+    let (mut ui, scroller) = rows_in_a_scroller(200, |i| {
+        if i == 40 {
+            div().h(10.).flex_shrink_0().child(div().size(5.).scale(30.).translate(0., 2.))
+        } else {
+            plain_row(i)
+        }
+    });
     ui.scroll_to(scroller, 300.);
     let rows = ui.children(scroller);
     let big = ui.children(rows[40])[0];
@@ -165,14 +187,24 @@ fn absolute_and_fixed_nodes_are_hit_outside_their_parent() {
         let id = stray.get().unwrap();
         let b = ui.bounds(id).unwrap();
         assert!(b.x >= 250., "the node is laid out away from its parent (fixed: {fixed}): {b:?}");
-        assert_eq!(ui.hit_test(point(b.x + 1., b.y + 1.)), Some(id), "the node is hit where it is drawn (fixed: {fixed})");
+        assert_eq!(
+            ui.hit_test(point(b.x + 1., b.y + 1.)),
+            Some(id),
+            "the node is hit where it is drawn (fixed: {fixed})"
+        );
         sweep(&ui, point(0., 0.), point(400., 300.), 2.5, "an absolute node outside its parent");
     }
 }
 
 #[test]
 fn a_clipping_parent_hides_what_sticks_out() {
-    let (mut ui, scroller) = rows_in_a_scroller(100, |i| if i == 20 { div().h(10.).flex_shrink_0().overflow_hidden().child(div().size(30.).absolute().left(100.).top(0.)) } else { plain_row(i) });
+    let (mut ui, scroller) = rows_in_a_scroller(100, |i| {
+        if i == 20 {
+            div().h(10.).flex_shrink_0().overflow_hidden().child(div().size(30.).absolute().left(100.).top(0.))
+        } else {
+            plain_row(i)
+        }
+    });
     ui.scroll_to(scroller, 150.);
     sweep(&ui, point(0., 0.), point(310., 200.), 2.5, "a clipped child");
 }
@@ -180,7 +212,15 @@ fn a_clipping_parent_hides_what_sticks_out() {
 #[test]
 fn a_row_of_cells_is_searched_sideways() {
     let scroller = Slot::default();
-    let page = div().size_full().child(div().w(300.).h(40.).overflow_x_scroll().flex_row().slot(&scroller).children((0..400).map(|i| div().w(10.).h(20.).flex_shrink_0().bg(rgb(0x100000 + i as u32)))));
+    let page = div().size_full().child(
+        div()
+            .w(300.)
+            .h(40.)
+            .overflow_x_scroll()
+            .flex_row()
+            .slot(&scroller)
+            .children((0..400).map(|i| div().w(10.).h(20.).flex_shrink_0().bg(rgb(0x100000 + i as u32)))),
+    );
     let mut ui = ui(page);
     let scroller = scroller.get().unwrap();
     let cells = ui.children(scroller);
@@ -194,13 +234,28 @@ fn a_row_of_cells_is_searched_sideways() {
 
 #[test]
 fn wrapped_and_reversed_flex_containers() {
-    for direction in [taffy::FlexDirection::Row, taffy::FlexDirection::RowReverse, taffy::FlexDirection::Column, taffy::FlexDirection::ColumnReverse] {
+    for direction in [
+        taffy::FlexDirection::Row,
+        taffy::FlexDirection::RowReverse,
+        taffy::FlexDirection::Column,
+        taffy::FlexDirection::ColumnReverse,
+    ] {
         for wrap in [taffy::FlexWrap::NoWrap, taffy::FlexWrap::Wrap, taffy::FlexWrap::WrapReverse] {
             let c = Slot::default();
-            let page = div().size_full().child(div().w(300.).h(200.).flex().slot(&c).style(move |s| {
-                s.flex_direction = direction;
-                s.flex_wrap = wrap;
-            }).children((0..80).map(|i| div().w(20. + (i % 3) as f32 * 5.).h(15. + (i % 4) as f32 * 4.).bg(rgb(0x100000 + i as u32)))));
+            let page = div().size_full().child(
+                div()
+                    .w(300.)
+                    .h(200.)
+                    .flex()
+                    .slot(&c)
+                    .style(move |s| {
+                        s.flex_direction = direction;
+                        s.flex_wrap = wrap;
+                    })
+                    .children((0..80).map(|i| {
+                        div().w(20. + (i % 3) as f32 * 5.).h(15. + (i % 4) as f32 * 4.).bg(rgb(0x100000 + i as u32))
+                    })),
+            );
             let ui = ui(page);
             sweep(&ui, point(0., 0.), point(310., 210.), 3., &format!("{direction:?} {wrap:?}"));
         }
@@ -209,9 +264,16 @@ fn wrapped_and_reversed_flex_containers() {
 
 #[test]
 fn negative_margins_overlap_siblings() {
-    let (ui, _) = rows_in_a_scroller(200, |i| plain_row(i).style(|s| s.margin.top = taffy::LengthPercentageAuto::length(-4.)));
+    let (ui, _) =
+        rows_in_a_scroller(200, |i| plain_row(i).style(|s| s.margin.top = taffy::LengthPercentageAuto::length(-4.)));
     sweep(&ui, point(0., 0.), point(310., 200.), 2.5, "rows pulled over each other");
-    let (ui, _) = rows_in_a_scroller(200, |i| if i % 7 == 0 { plain_row(i).style(|s| s.margin.top = taffy::LengthPercentageAuto::length(-300.)) } else { plain_row(i) });
+    let (ui, _) = rows_in_a_scroller(200, |i| {
+        if i % 7 == 0 {
+            plain_row(i).style(|s| s.margin.top = taffy::LengthPercentageAuto::length(-300.))
+        } else {
+            plain_row(i)
+        }
+    });
     sweep(&ui, point(0., 0.), point(310., 200.), 2.5, "some rows pulled far up");
 }
 
@@ -266,7 +328,12 @@ fn a_change_between_two_events_without_a_frame() {
 #[test]
 fn a_box_that_grows_is_found_beyond_its_parent() {
     let (a, b) = (Slot::default(), Slot::default());
-    let parent = div().w(50.).h(20.).flex_row().child(div().w(20.).h(20.).flex_shrink_0().slot(&a)).child(div().w(10.).h(10.).slot(&b));
+    let parent = div()
+        .w(50.)
+        .h(20.)
+        .flex_row()
+        .child(div().w(20.).h(20.).flex_shrink_0().slot(&a))
+        .child(div().w(10.).h(10.).slot(&b));
     let mut ui = ui(div().size_full().child(parent).child(div().w(10.).h(10.)));
     let (a, b) = (a.get().unwrap(), b.get().unwrap());
     assert_ne!(ui.hit_test(point(100., 5.)), Some(a));
@@ -283,14 +350,23 @@ fn a_box_that_grows_is_found_beyond_its_parent() {
 fn a_scroller_that_stops_clipping_keeps_its_offset_until_the_next_frame() {
     let scroller = Slot::default();
     let rows = (0..30).map(|i| div().h(10.).w(40. + (i % 3) as f32 * 20.).flex_shrink_0().bg(rgb(0x202020 + i)));
-    let page = div().size_full().flex_col().child(div().h(150.).w(100.)).child(div().h(100.).w(100.).overflow_y_scroll().flex_col().slot(&scroller).children(rows)).child(div().h(50.).w(100.));
+    let page = div()
+        .size_full()
+        .flex_col()
+        .child(div().h(150.).w(100.))
+        .child(div().h(100.).w(100.).overflow_y_scroll().flex_col().slot(&scroller).children(rows))
+        .child(div().h(50.).w(100.));
     let mut ui = ui(page);
     let scroller = scroller.get().unwrap();
     ui.scroll_to(scroller, 120.);
     ui.set_style(scroller, |s| s.overflow = taffy::Point { x: taffy::Overflow::Visible, y: taffy::Overflow::Visible });
     assert_eq!(ui.scroll_y(scroller), Some(120.), "the offset stays until the clamp of the next layout");
     sweep(&ui, point(-5., 0.), point(110., 330.), 4., "before the frame");
-    assert_eq!(ui.hit_test(point(10., 145.)), Some(ui.children(scroller)[11]), "a row drawn above the box that no longer clips it");
+    assert_eq!(
+        ui.hit_test(point(10., 145.)),
+        Some(ui.children(scroller)[11]),
+        "a row drawn above the box that no longer clips it"
+    );
     ui.prepare();
     sweep(&ui, point(-5., 0.), point(110., 330.), 4., "after the frame");
 }
@@ -298,7 +374,8 @@ fn a_scroller_that_stops_clipping_keeps_its_offset_until_the_next_frame() {
 #[test]
 fn rows_of_many_widths_and_a_row_drawn_over_the_others() {
     for at in [0, 120, 299] {
-        let (mut ui, scroller) = rows_in_a_scroller(300, |i| div().h(10.).w(100.).flex_shrink_0().bg(rgb(0x202020 + i as u32)));
+        let (mut ui, scroller) =
+            rows_in_a_scroller(300, |i| div().h(10.).w(100.).flex_shrink_0().bg(rgb(0x202020 + i as u32)));
         let rows = ui.children(scroller);
         ui.set_paint(rows[at], |p| p.transform = Transform { scale: 6., translate: point(0., 0.) });
         for offset in [0., 600., 1180., 2900.] {
@@ -334,12 +411,18 @@ fn a_list_with_a_hidden_row_and_a_row_that_ignores_the_pointer() {
 #[test]
 fn overlays_over_a_long_list() {
     let (mut ui, scroller) = rows_in_a_scroller(300, plain_row);
-    let modal = ui.open_overlay(div().size(60.).absolute().left(20.).top(30.), Overlay { modal: true, on_dismiss: None, owner: None, anchor: None });
+    let modal = ui.open_overlay(
+        div().size(60.).absolute().left(20.).top(30.),
+        Overlay { modal: true, on_dismiss: None, owner: None, anchor: None },
+    );
     ui.prepare();
     sweep(&ui, point(0., 0.), point(310., 200.), 4., "a modal over the list");
     ui.close_overlay(modal);
     ui.scroll_to(scroller, 900.);
-    ui.open_overlay(div().size(40.).absolute().left(200.).top(100.), Overlay { modal: false, on_dismiss: None, owner: None, anchor: None });
+    ui.open_overlay(
+        div().size(40.).absolute().left(200.).top(100.),
+        Overlay { modal: false, on_dismiss: None, owner: None, anchor: None },
+    );
     sweep(&ui, point(0., 0.), point(310., 200.), 4., "an overlay that is not modal");
 }
 
@@ -360,8 +443,18 @@ fn the_pointer_moves_over_a_long_list() {
 /// A flex column scroller as large as the page, in a flex column page, with rows that are flex rows of four texts.
 fn flex_rows(count: usize) -> (Ui, NodeId) {
     let scroller = Slot::default();
-    let row = |i: usize| div().h(20.).flex().items_center().gap(4.).children((0..4).map(move |k| text(format!("r{i} c{k}")).line_height(20.)));
-    let page = div().size_full().flex_col().child(div().size_full().flex_col().overflow_y_scroll().slot(&scroller).children((0..count).map(row)));
+    let row = |i: usize| {
+        div()
+            .h(20.)
+            .flex()
+            .items_center()
+            .gap(4.)
+            .children((0..4).map(move |k| text(format!("r{i} c{k}")).line_height(20.)))
+    };
+    let page = div()
+        .size_full()
+        .flex_col()
+        .child(div().size_full().flex_col().overflow_y_scroll().slot(&scroller).children((0..count).map(row)));
     (ui(page), scroller.get().unwrap())
 }
 
@@ -389,7 +482,10 @@ fn a_wider_window_makes_the_rows_move_but_not_their_texts() {
     let rows: Vec<u32> = ui.nodes[scroller as usize].children.clone();
     assert!(rows.iter().all(|&r| ui.nodes[r as usize].layout.size.width == 900.), "the rows are wider");
     let stale = out_of_date(&ui);
-    assert!(stale.iter().all(|n| !rows.contains(n) && !rows.iter().any(|&r| ui.nodes[r as usize].children.contains(n))), "a row, or a text, is out of date: {stale:?}");
+    assert!(
+        stale.iter().all(|n| !rows.contains(n) && !rows.iter().any(|&r| ui.nodes[r as usize].children.contains(n))),
+        "a row, or a text, is out of date: {stale:?}"
+    );
     assert_same(&ui, at, "after a wider window");
 }
 
@@ -408,7 +504,10 @@ fn a_taller_row_after_a_wider_window_leaves_the_other_rows_alone() {
     let scroller = ui.resolve(scroller).unwrap();
     let kids = ui.nodes[scroller as usize].children[1..].to_vec();
     let stale = out_of_date(&ui);
-    assert!(stale.iter().all(|n| !kids.contains(n) && !kids.iter().any(|&r| ui.nodes[r as usize].children.contains(n))), "a row, or a text, is out of date: {stale:?}");
+    assert!(
+        stale.iter().all(|n| !kids.contains(n) && !kids.iter().any(|&r| ui.nodes[r as usize].children.contains(n))),
+        "a row, or a text, is out of date: {stale:?}"
+    );
     assert_same(&ui, at, "after a taller row");
     ui.prepare();
     assert_eq!(out_of_date(&ui), []);
@@ -430,12 +529,16 @@ fn a_row_that_moves_makes_its_parent_out_of_date_and_not_itself() {
 /// Points over the window and on the edges of some nodes, where a wrong skip shows.
 fn probes(ui: &Ui, rng: &mut Rng) -> Vec<Point> {
     let (w, h) = (ui.viewport.w, ui.viewport.h);
-    let mut out: Vec<Point> = (0..6).map(|_| point(rng.below(w as usize + 40) as f32 - 20., rng.below(h as usize + 40) as f32 - 20.)).collect();
+    let mut out: Vec<Point> = (0..6)
+        .map(|_| point(rng.below(w as usize + 40) as f32 - 20., rng.below(h as usize + 40) as f32 - 20.))
+        .collect();
     let nodes = all_nodes(ui);
     for _ in 0..4 {
         let id = nodes[rng.below(nodes.len())];
         for r in [ui.bounds(id), ui.drawn_bounds(id)].into_iter().flatten() {
-            let across = |rng: &mut Rng, from: f32, len: f32| from + [-1., 0., 0.5, len / 2., len - 0.5, len, len + 1.][rng.below(7)];
+            let across = |rng: &mut Rng, from: f32, len: f32| {
+                from + [-1., 0., 0.5, len / 2., len - 0.5, len, len + 1.][rng.below(7)]
+            };
             for _ in 0..4 {
                 out.push(point(across(rng, r.x, r.w), across(rng, r.y, r.h)));
             }
@@ -448,7 +551,10 @@ fn probes(ui: &Ui, rng: &mut Rng) -> Vec<Point> {
             let id = kids[rng.below(kids.len())];
             for r in [ui.bounds(id), ui.drawn_bounds(id)].into_iter().flatten() {
                 for _ in 0..3 {
-                    out.push(point(r.x + [-1., 0., 0.5, r.w / 2., r.w - 0.5, r.w, r.w + 1.][rng.below(7)], r.y + [-1., 0., 0.5, r.h / 2., r.h - 0.5, r.h, r.h + 1.][rng.below(7)]));
+                    out.push(point(
+                        r.x + [-1., 0., 0.5, r.w / 2., r.w - 0.5, r.w, r.w + 1.][rng.below(7)],
+                        r.y + [-1., 0., 0.5, r.h / 2., r.h - 0.5, r.h, r.h + 1.][rng.below(7)],
+                    ));
                 }
             }
         }
@@ -467,7 +573,11 @@ fn many_children(rng: &mut Rng, mixed: bool) -> Vec<El> {
     let (width, height) = (5 + rng.below(40) as u32, 3 + rng.below(30) as u32);
     (0..count)
         .map(|_| {
-            let mut c = div().w(width as f32 + rng.below(3) as f32).h(height as f32 + rng.below(3) as f32).flex_shrink_0().bg(rgb(rng.next() as u32 & 0xffffff));
+            let mut c = div()
+                .w(width as f32 + rng.below(3) as f32)
+                .h(height as f32 + rng.below(3) as f32)
+                .flex_shrink_0()
+                .bg(rgb(rng.next() as u32 & 0xffffff));
             if rng.below(6) == 0 {
                 c = c.col_span(1 + rng.below(3)).row_span(1 + rng.below(2));
             }
@@ -475,12 +585,18 @@ fn many_children(rng: &mut Rng, mixed: bool) -> Vec<El> {
                 c = c.child(div().size(10.).absolute().left(rng.below(200) as f32).top(rng.below(200) as f32));
             }
             if rng.below(8) == 0 {
-                c = c.scale(1. + rng.below(12) as f32 / 4.).translate(rng.below(6) as f32 - 3., rng.below(6) as f32 - 3.);
+                c = c
+                    .scale(1. + rng.below(12) as f32 / 4.)
+                    .translate(rng.below(6) as f32 - 3., rng.below(6) as f32 - 3.);
             }
             if mixed {
                 match rng.below(10) {
                     0 => c = c.absolute().left(rng.below(300) as f32).top(rng.below(300) as f32),
-                    1 => c = c.scale(0.2 + rng.below(40) as f32 / 4.).translate(rng.below(60) as f32 - 30., rng.below(60) as f32 - 30.),
+                    1 => {
+                        c = c
+                            .scale(0.2 + rng.below(40) as f32 / 4.)
+                            .translate(rng.below(60) as f32 - 30., rng.below(60) as f32 - 30.)
+                    }
                     2 => c = c.hidden(),
                     3 => c = c.ignore_pointer(),
                     4 => c = c.overflow_hidden().child(random_el(rng, 2)),
@@ -496,7 +612,8 @@ fn many_children(rng: &mut Rng, mixed: bool) -> Vec<El> {
 /// A container of many children: a column, a row, or a wrapped row, scrolling or not.
 fn a_list(rng: &mut Rng) -> El {
     let mixed = rng.below(3) == 0;
-    let mut list = div().w(20. + rng.below(300) as f32).h(20. + rng.below(300) as f32).children(many_children(rng, mixed));
+    let mut list =
+        div().w(20. + rng.below(300) as f32).h(20. + rng.below(300) as f32).children(many_children(rng, mixed));
     list = match rng.below(4) {
         0 => list.flex_col(),
         1 => list.flex_row(),
@@ -535,7 +652,12 @@ fn incremental_hits_match_a_walk_of_every_node() {
                     });
                 }
                 3 => {
-                    let position = [taffy::Position::Static, taffy::Position::Relative, taffy::Position::Absolute, taffy::Position::Fixed][rng.below(4)];
+                    let position = [
+                        taffy::Position::Static,
+                        taffy::Position::Relative,
+                        taffy::Position::Absolute,
+                        taffy::Position::Fixed,
+                    ][rng.below(4)];
                     let (left, top) = (rng.below(300) as f32 - 50., rng.below(200) as f32 - 50.);
                     ui.set_style(n, |s| {
                         s.position = position;
@@ -544,14 +666,28 @@ fn incremental_hits_match_a_walk_of_every_node() {
                     });
                 }
                 4 => {
-                    let axis = [taffy::Overflow::Visible, taffy::Overflow::Hidden, taffy::Overflow::Scroll, taffy::Overflow::Clip];
+                    let axis = [
+                        taffy::Overflow::Visible,
+                        taffy::Overflow::Hidden,
+                        taffy::Overflow::Scroll,
+                        taffy::Overflow::Clip,
+                    ];
                     let (x, y) = (axis[rng.below(4)], axis[rng.below(4)]);
                     ui.set_style(n, |s| s.overflow = taffy::Point { x, y });
                 }
-                5 if n != ui.root() => ui.set_style(n, |s| s.display = if s.display == taffy::Display::None { taffy::Display::Flex } else { taffy::Display::None }),
+                5 if n != ui.root() => ui.set_style(n, |s| {
+                    s.display =
+                        if s.display == taffy::Display::None { taffy::Display::Flex } else { taffy::Display::None }
+                }),
                 6 => {
-                    let direction = [taffy::FlexDirection::Row, taffy::FlexDirection::RowReverse, taffy::FlexDirection::Column, taffy::FlexDirection::ColumnReverse][rng.below(4)];
-                    let wrap = [taffy::FlexWrap::NoWrap, taffy::FlexWrap::Wrap, taffy::FlexWrap::WrapReverse][rng.below(3)];
+                    let direction = [
+                        taffy::FlexDirection::Row,
+                        taffy::FlexDirection::RowReverse,
+                        taffy::FlexDirection::Column,
+                        taffy::FlexDirection::ColumnReverse,
+                    ][rng.below(4)];
+                    let wrap =
+                        [taffy::FlexWrap::NoWrap, taffy::FlexWrap::Wrap, taffy::FlexWrap::WrapReverse][rng.below(3)];
                     ui.set_style(n, |s| {
                         s.display = taffy::Display::Flex;
                         s.flex_direction = direction;
@@ -559,7 +695,10 @@ fn incremental_hits_match_a_walk_of_every_node() {
                     });
                 }
                 7 => {
-                    let transform = Transform { scale: [0.3, 1., 2., 6., 0., -1., f32::NAN, f32::INFINITY, 1e-3][rng.below(9)], translate: point([0., 3., -40., 500., f32::NAN][rng.below(5)], [0., 9., -200.][rng.below(3)]) };
+                    let transform = Transform {
+                        scale: [0.3, 1., 2., 6., 0., -1., f32::NAN, f32::INFINITY, 1e-3][rng.below(9)],
+                        translate: point([0., 3., -40., 500., f32::NAN][rng.below(5)], [0., 9., -200.][rng.below(3)]),
+                    };
                     ui.set_paint(n, move |p| p.transform = transform);
                 }
                 8 => {
@@ -579,10 +718,18 @@ fn incremental_hits_match_a_walk_of_every_node() {
                 27 => ui.set_grid_columns(n, grid_tracks(&mut rng)),
                 15 => {
                     let at = point(rng.below(800) as f32, rng.below(600) as f32);
-                    ui.dispatch(Event::Scroll { pos: at, delta: point(rng.below(100) as f32 - 50., rng.below(200) as f32 - 100.) });
+                    ui.dispatch(Event::Scroll {
+                        pos: at,
+                        delta: point(rng.below(100) as f32 - 50., rng.below(200) as f32 - 100.),
+                    });
                 }
                 16 => {
-                    let anchor = (rng.below(2) == 0).then(|| Anchor { node: nodes[rng.below(nodes.len())], gap: rng.below(12) as f32, align: if rng.below(2) == 0 { AnchorAlign::Start } else { AnchorAlign::Center }, match_width: rng.below(2) == 0 });
+                    let anchor = (rng.below(2) == 0).then(|| Anchor {
+                        node: nodes[rng.below(nodes.len())],
+                        gap: rng.below(12) as f32,
+                        align: if rng.below(2) == 0 { AnchorAlign::Start } else { AnchorAlign::Center },
+                        match_width: rng.below(2) == 0,
+                    });
                     let options = Overlay { modal: rng.below(3) == 0, on_dismiss: None, owner: None, anchor };
                     let el = random_el(&mut rng, 3).absolute().left(rng.below(300) as f32).top(rng.below(200) as f32);
                     ui.open_overlay(el, options);
@@ -608,29 +755,53 @@ fn incremental_hits_match_a_walk_of_every_node() {
                 }
                 21 => ui.set_text(n, ["a", "bb", "gamma delta", " "][rng.below(4)]),
                 22 => {
-                    let transform = Transform { scale: 0.5 + rng.below(10) as f32 / 4., translate: point(rng.below(9) as f32 - 4., 0.) };
+                    let transform = Transform {
+                        scale: 0.5 + rng.below(10) as f32 / 4.,
+                        translate: point(rng.below(9) as f32 - 4., 0.),
+                    };
                     ui.set_hover(n, move |h| {
                         h.scale = Some(transform.scale);
                         h.translate = Some(transform.translate);
                     });
                 }
                 _ => {
-                    ui.append(n, div().h(10. + rng.below(40) as f32).w(10. + rng.below(100) as f32).relative().child(div().size(20.).absolute().left(rng.below(400) as f32).top(rng.below(300) as f32)));
+                    ui.append(
+                        n,
+                        div()
+                            .h(10. + rng.below(40) as f32)
+                            .w(10. + rng.below(100) as f32)
+                            .relative()
+                            .child(div().size(20.).absolute().left(rng.below(400) as f32).top(rng.below(300) as f32)),
+                    );
                 }
             }
-            searched += (0..ui.nodes.len() as u32).filter(|&i| ui.nodes[i as usize].live && ui.nodes[i as usize].children.len() >= SEARCH_MIN && ui.order_of_children(i) != Order::Neither).count();
+            searched += (0..ui.nodes.len() as u32)
+                .filter(|&i| {
+                    ui.nodes[i as usize].live
+                        && ui.nodes[i as usize].children.len() >= SEARCH_MIN
+                        && ui.order_of_children(i) != Order::Neither
+                })
+                .count();
             for prepared in [false, true] {
                 if prepared {
                     ui.prepare();
                 }
                 for i in 0..ui.nodes.len() {
                     if let Some(kept) = ui.nodes[i].live.then(|| ui.kept(i as u32)).flatten() {
-                        assert_eq!(kept, walked_extent(&ui, i as u32).map(|e| e.map(f32::to_bits)), "seed {seed} step {step} op {op} prepared {prepared}: the extent kept for node {i} is out of date");
+                        assert_eq!(
+                            kept,
+                            walked_extent(&ui, i as u32).map(|e| e.map(f32::to_bits)),
+                            "seed {seed} step {step} op {op} prepared {prepared}: the extent kept for node {i} is out of date"
+                        );
                     }
                 }
                 for p in probes(&ui, &mut rng) {
                     let target = ui.hit_test(p);
-                    assert_eq!(target, walked(&ui, p), "seed {seed} step {step} op {op} prepared {prepared}: the target at {p:?}");
+                    assert_eq!(
+                        target,
+                        walked(&ui, p),
+                        "seed {seed} step {step} op {op} prepared {prepared}: the target at {p:?}"
+                    );
                     targets += target.is_some() as u32;
                     misses += target.is_none() as u32;
                 }

@@ -297,12 +297,7 @@ pub fn wrap_lines(run: &ShapedRun, text: &str, max_width: f32, out: &mut Vec<Lin
         while visible_end > start && is_space(visible_end - 1) {
             visible_end -= 1;
         }
-        out.push(LineSpan {
-            start: start as u32,
-            end: visible_end as u32,
-            x0,
-            width: x_at(visible_end) - x0,
-        });
+        out.push(LineSpan { start: start as u32, end: visible_end as u32, x0, width: x_at(visible_end) - x0 });
         if line_end >= n && !hard_break {
             break;
         }
@@ -349,7 +344,15 @@ pub(crate) fn breaks_alike(a: &ShapedRun, a_text: &str, b: &ShapedRun, b_text: &
 /// `ellipsis` (its width) when text is left out. Returns whether text is left
 /// out. A text that does not wrap is one line, cut at `width`. `lines` is the
 /// unlimited layout of the text when nothing is cut.
-pub(crate) fn limit_lines(run: &ShapedRun, text: &str, wrap: bool, n: usize, width: f32, ellipsis: f32, lines: &mut Vec<LineSpan>) -> bool {
+pub(crate) fn limit_lines(
+    run: &ShapedRun,
+    text: &str,
+    wrap: bool,
+    n: usize,
+    width: f32,
+    ellipsis: f32,
+    lines: &mut Vec<LineSpan>,
+) -> bool {
     if run.width <= width + 0.01 && !text.contains('\n') {
         lines.clear();
         lines.push(LineSpan::whole(run));
@@ -518,11 +521,23 @@ impl ShapeCache {
     }
 
     /// `shape` for the bucket `key`. The tests give different texts one key.
-    fn shape_in(&mut self, key: u64, backend: &mut dyn TextBackend, font: FontId, size: f32, text: &str, frame: u64) -> Rc<ShapedRun> {
+    fn shape_in(
+        &mut self,
+        key: u64,
+        backend: &mut dyn TextBackend,
+        font: FontId,
+        size: f32,
+        text: &str,
+        frame: u64,
+    ) -> Rc<ShapedRun> {
         let size_bits = size.to_bits();
         let mut slot = self.entries.entry(key);
         if let Entry::Occupied(o) = &mut slot {
-            let found = o.get_mut().entries().iter_mut().find(|e| e.font == font && e.size_bits == size_bits && &*e.text == text);
+            let found = o
+                .get_mut()
+                .entries()
+                .iter_mut()
+                .find(|e| e.font == font && e.size_bits == size_bits && &*e.text == text);
             if let Some(e) = found {
                 e.last_used = frame;
                 self.hits += 1;
@@ -614,7 +629,13 @@ impl TextBackend for FakeText {
         let glyphs = text
             .char_indices()
             .enumerate()
-            .map(|(i, (byte, ch))| ShapedGlyph { id: fake_glyph_id(ch), x: i as f32 * advance, y: 0., cluster: byte as u32, font })
+            .map(|(i, (byte, ch))| ShapedGlyph {
+                id: fake_glyph_id(ch),
+                x: i as f32 * advance,
+                y: 0.,
+                cluster: byte as u32,
+                font,
+            })
             .collect::<Vec<_>>();
         let width = glyphs.len() as f32 * advance;
         ShapedRun { glyphs, width, metrics: FontMetrics { ascent: size * 0.8, descent: size * 0.2 } }
@@ -707,7 +728,11 @@ mod tests {
     fn a_line_never_breaks_inside_a_cluster() {
         // Glyphs 0 and 1 are one character drawn as two glyphs: one cluster.
         let glyph = |x: f32, cluster: u32| ShapedGlyph { id: 1, x, y: 0., cluster, font: FontId(0) };
-        let run = ShapedRun { glyphs: vec![glyph(0., 0), glyph(12., 0), glyph(16., 1)], width: 20., metrics: FontMetrics::default() };
+        let run = ShapedRun {
+            glyphs: vec![glyph(0., 0), glyph(12., 0), glyph(16., 1)],
+            width: 20.,
+            metrics: FontMetrics::default(),
+        };
         let mut lines = Vec::new();
         wrap_lines(&run, "ab", 10., &mut lines);
         let spans: Vec<(u32, u32)> = lines.iter().map(|l| (l.start, l.end)).collect();
@@ -875,7 +900,8 @@ mod shape_budget_tests {
         let mut cache = ShapeCache::default();
         let mut fake = FakeText::default();
         let long = "z".repeat(100_000);
-        let kept: Vec<Rc<ShapedRun>> = (0..8).map(|i| cache.shape(&mut fake, FontId(1), 10., &format!("{i}{long}"), 0)).collect();
+        let kept: Vec<Rc<ShapedRun>> =
+            (0..8).map(|i| cache.shape(&mut fake, FontId(1), 10., &format!("{i}{long}"), 0)).collect();
         assert!(cache.bytes() >= 12 * MB);
         cache.collect(0, 120);
         for frame in 1..=120 {

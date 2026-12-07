@@ -27,7 +27,15 @@ pub struct WindowOptions {
 
 impl Default for WindowOptions {
     fn default() -> Self {
-        Self { title: "Weft".into(), width: 1280., height: 820., clear: Color::WHITE, max_fps: None, activate: true, menus: Vec::new() }
+        Self {
+            title: "Weft".into(),
+            width: 1280.,
+            height: 820.,
+            clear: Color::WHITE,
+            max_fps: None,
+            activate: true,
+            menus: Vec::new(),
+        }
     }
 }
 
@@ -115,7 +123,10 @@ mod tests {
 
     fn save_menu(runs: &Rc<Cell<u32>>, key: Key) -> Vec<Menu> {
         let counter = runs.clone();
-        vec![Menu::new("File").item(MenuItem::new("Save", move |_: &mut Ui| counter.set(counter.get() + 1)).shortcut(key))]
+        vec![
+            Menu::new("File")
+                .item(MenuItem::new("Save", move |_: &mut Ui| counter.set(counter.get() + 1)).shortcut(key)),
+        ]
     }
 
     #[test]
@@ -124,7 +135,8 @@ mod tests {
         let seen = Rc::new(RefCell::new(Vec::new()));
         let mut ui = ui_with(div().size_full());
         let root = ui.root();
-        let node = ui.append(root, div().focusable().on_key(|_: &mut Ui, _: NodeId, key: &Key| key.name == "s")).unwrap();
+        let node =
+            ui.append(root, div().focusable().on_key(|_: &mut Ui, _: NodeId, key: &Key| key.name == "s")).unwrap();
         ui.focus(node);
         let menus = save_menu(&runs, Key { name: "s".into(), command: true, ..Default::default() });
         let mut app = Recorder { seen: seen.clone() };

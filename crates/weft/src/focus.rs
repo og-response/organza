@@ -7,7 +7,20 @@ use crate::tree::{LayerKind, NONE, NodeId, Ui};
 /// The names of the keys that are not characters. A [`Key`] names any other
 /// key by its character.
 pub const KEY_NAMES: &[&str] = &[
-    "tab", "enter", "space", "escape", "left", "right", "up", "down", "backspace", "delete", "home", "end", "pageup", "pagedown",
+    "tab",
+    "enter",
+    "space",
+    "escape",
+    "left",
+    "right",
+    "up",
+    "down",
+    "backspace",
+    "delete",
+    "home",
+    "end",
+    "pageup",
+    "pagedown",
 ];
 
 /// Whether `name` is a key name that [`Key`] has: one character, or one of [`KEY_NAMES`].
@@ -38,14 +51,24 @@ impl Ui {
     /// outside the focus roots (the topmost modal and the overlays above it),
     /// cannot take it.
     pub fn focus(&mut self, id: NodeId) {
-        let Some(n) = self.resolve(id).filter(|&n| self.nodes[n as usize].focusable && self.is_shown(n) && self.in_focus_scope(n)) else { return };
+        let Some(n) = self
+            .resolve(id)
+            .filter(|&n| self.nodes[n as usize].focusable && self.is_shown(n) && self.in_focus_scope(n))
+        else {
+            return;
+        };
         self.set_focus(n, false);
     }
 
     /// Gives the focus to `id` as Tab does: it shows the focus paint and is
     /// scrolled into view. Does nothing when [`Ui::focus`] would do nothing.
     pub fn focus_visible(&mut self, id: NodeId) {
-        let Some(n) = self.resolve(id).filter(|&n| self.nodes[n as usize].focusable && self.is_shown(n) && self.in_focus_scope(n)) else { return };
+        let Some(n) = self
+            .resolve(id)
+            .filter(|&n| self.nodes[n as usize].focusable && self.is_shown(n) && self.in_focus_scope(n))
+        else {
+            return;
+        };
         self.focus_by_keyboard(n);
     }
 
@@ -148,7 +171,8 @@ impl Ui {
         let tree = self.focus_nodes_in_tree_order();
         if let Some(at) = tree.iter().position(|&n| n == self.focused) {
             let visited = |n: &&u32| self.nodes[**n as usize].tab_index >= 0;
-            let found = if forward { tree[at + 1..].iter().find(visited) } else { tree[..at].iter().rev().find(visited) };
+            let found =
+                if forward { tree[at + 1..].iter().find(visited) } else { tree[..at].iter().rev().find(visited) };
             if let Some(&n) = found {
                 return n;
             }

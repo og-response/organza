@@ -137,5 +137,3 @@ mod tests {
         assert_eq!(rasterize_icon(&nonzero, 4, 4)[5], 255);
     }
 }
-
-

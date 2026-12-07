@@ -4,9 +4,9 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use crate::menu::{has_shortcut, shortcut};
-use crate::{KEY_NAMES, is_key_name};
 use crate::text::FakeText;
 use crate::*;
+use crate::{KEY_NAMES, is_key_name};
 
 fn ui_of(root: El) -> Ui {
     let mut ui = Ui::new(Box::new(FakeText::default()), size(800., 600.), 1., root);
@@ -21,7 +21,10 @@ fn command(name: &str) -> Key {
 /// A menu with one item "Save" that counts its runs, with the shortcut Command-S.
 fn save_menu(runs: &Rc<Cell<u32>>) -> Vec<Menu> {
     let runs = runs.clone();
-    vec![Menu::new("File").item(MenuItem::new("Save", move |_: &mut Ui| runs.set(runs.get() + 1)).shortcut(command("s")))]
+    vec![
+        Menu::new("File")
+            .item(MenuItem::new("Save", move |_: &mut Ui| runs.set(runs.get() + 1)).shortcut(command("s"))),
+    ]
 }
 
 #[test]
@@ -37,13 +40,15 @@ fn a_shortcut_gives_the_handler_of_its_item_and_running_it_calls_it_once() {
 #[test]
 fn a_handler_gets_the_ui_and_its_changes_are_kept() {
     let label = Slot::default();
-    let menus = vec![Menu::new("File").item(
-        MenuItem::new("Rename", {
-            let label = label.clone();
-            move |ui: &mut Ui| ui.set_text(label.get().unwrap(), "renamed")
-        })
-        .shortcut(command("r")),
-    )];
+    let menus = vec![
+        Menu::new("File").item(
+            MenuItem::new("Rename", {
+                let label = label.clone();
+                move |ui: &mut Ui| ui.set_text(label.get().unwrap(), "renamed")
+            })
+            .shortcut(command("r")),
+        ),
+    ];
     let mut ui = ui_of(div().size_full().child(crate::text("old").slot(&label)));
     let run = shortcut(&menus, &ui, &command("r")).expect("the item");
     run(&mut ui);
@@ -57,7 +62,9 @@ fn a_disabled_item_does_not_match_so_its_key_is_left_to_the_page() {
     let menus = vec![Menu::new("File").item({
         let runs = runs.clone();
         let enabled = enabled.clone();
-        MenuItem::new("Save", move |_: &mut Ui| runs.set(runs.get() + 1)).shortcut(command("s")).enabled_when(move |_: &Ui| enabled.get())
+        MenuItem::new("Save", move |_: &mut Ui| runs.set(runs.get() + 1))
+            .shortcut(command("s"))
+            .enabled_when(move |_: &Ui| enabled.get())
     })];
     let ui = ui_of(div().size_full());
     assert!(shortcut(&menus, &ui, &command("s")).is_none());
@@ -70,9 +77,14 @@ fn the_first_enabled_item_with_the_key_wins_in_menu_order() {
     let hits = Rc::new(RefCell::new(Vec::new()));
     let item = |name: &'static str, enabled: bool| {
         let hits = hits.clone();
-        MenuItem::new(name, move |_: &mut Ui| hits.borrow_mut().push(name)).shortcut(command("k")).enabled_when(move |_: &Ui| enabled)
+        MenuItem::new(name, move |_: &mut Ui| hits.borrow_mut().push(name))
+            .shortcut(command("k"))
+            .enabled_when(move |_: &Ui| enabled)
     };
-    let menus = vec![Menu::new("A").item(item("first", false)).item(item("second", true)), Menu::new("B").item(item("third", true))];
+    let menus = vec![
+        Menu::new("A").item(item("first", false)).item(item("second", true)),
+        Menu::new("B").item(item("third", true)),
+    ];
     let mut ui = ui_of(div().size_full());
     shortcut(&menus, &ui, &command("k")).expect("an item")(&mut ui);
     assert_eq!(*hits.borrow(), ["second"]);
@@ -81,38 +93,64 @@ fn the_first_enabled_item_with_the_key_wins_in_menu_order() {
 #[test]
 fn a_key_matches_only_with_the_same_modifiers_and_ignores_letter_case() {
     let runs = Rc::new(Cell::new(0));
-    let menus = vec![Menu::new("File").item(MenuItem::new("Save As", {
-        let runs = runs.clone();
-        move |_: &mut Ui| runs.set(runs.get() + 1)
-    })
-    .shortcut(Key { name: "s".into(), command: true, shift: true, ..Default::default() }))];
+    let menus = vec![
+        Menu::new("File").item(
+            MenuItem::new("Save As", {
+                let runs = runs.clone();
+                move |_: &mut Ui| runs.set(runs.get() + 1)
+            })
+            .shortcut(Key { name: "s".into(), command: true, shift: true, ..Default::default() }),
+        ),
+    ];
     let ui = ui_of(div().size_full());
     assert!(shortcut(&menus, &ui, &command("s")).is_none(), "Command-S lacks Shift");
-    assert!(shortcut(&menus, &ui, &Key { name: "S".into(), command: true, shift: true, ..Default::default() }).is_some());
-    assert!(shortcut(&menus, &ui, &Key { name: "s".into(), command: true, shift: true, option: true, ..Default::default() }).is_none());
+    assert!(
+        shortcut(&menus, &ui, &Key { name: "S".into(), command: true, shift: true, ..Default::default() }).is_some()
+    );
+    assert!(
+        shortcut(
+            &menus,
+            &ui,
+            &Key { name: "s".into(), command: true, shift: true, option: true, ..Default::default() }
+        )
+        .is_none()
+    );
 }
 
 #[test]
 fn a_focused_text_input_keeps_its_edit_shortcuts() {
     let field = Slot::default();
-    let menus = vec![Menu::new("App").item(MenuItem::new("Copy Link", |_: &mut Ui| {}).shortcut(command("c")))
-        .item(MenuItem::new("Undo All", |_: &mut Ui| {}).shortcut(command("z")))
-        .item(MenuItem::new("Redo All", |_: &mut Ui| {}).shortcut(Key { name: "z".into(), command: true, shift: true, ..Default::default() }))
-        .item(MenuItem::new("Paste Here", |_: &mut Ui| {}).shortcut(command("v")))
-        .item(MenuItem::new("Find", |_: &mut Ui| {}).shortcut(command("f")))];
+    let menus = vec![
+        Menu::new("App")
+            .item(MenuItem::new("Copy Link", |_: &mut Ui| {}).shortcut(command("c")))
+            .item(MenuItem::new("Undo All", |_: &mut Ui| {}).shortcut(command("z")))
+            .item(MenuItem::new("Redo All", |_: &mut Ui| {}).shortcut(Key {
+                name: "z".into(),
+                command: true,
+                shift: true,
+                ..Default::default()
+            }))
+            .item(MenuItem::new("Paste Here", |_: &mut Ui| {}).shortcut(command("v")))
+            .item(MenuItem::new("Find", |_: &mut Ui| {}).shortcut(command("f"))),
+    ];
     let mut ui = ui_of(div().size_full().child(crate::text_input("").slot(&field)));
     ui.focus(field.get().unwrap_or_else(|| panic!("the field")));
     assert!(ui.focused_input().is_some());
     assert!(shortcut(&menus, &ui, &command("c")).is_none());
     assert!(shortcut(&menus, &ui, &command("z")).is_none());
-    assert!(shortcut(&menus, &ui, &Key { name: "z".into(), command: true, shift: true, ..Default::default() }).is_none());
+    assert!(
+        shortcut(&menus, &ui, &Key { name: "z".into(), command: true, shift: true, ..Default::default() }).is_none()
+    );
     assert!(shortcut(&menus, &ui, &command("v")).is_none());
     assert!(shortcut(&menus, &ui, &command("f")).is_some(), "other shortcuts still run");
 }
 
 #[test]
 fn an_item_without_a_handler_is_a_separator_and_matches_nothing() {
-    let menu = Menu::new("Edit").item(MenuItem::new("Cut", |_: &mut Ui| {})).separator().item(MenuItem::new("Paste", |_: &mut Ui| {}));
+    let menu = Menu::new("Edit")
+        .item(MenuItem::new("Cut", |_: &mut Ui| {}))
+        .separator()
+        .item(MenuItem::new("Paste", |_: &mut Ui| {}));
     assert_eq!(menu.items.len(), 3);
     assert!(!menu.items[0].is_separator());
     assert!(menu.items[1].is_separator());
@@ -153,10 +191,20 @@ fn an_unknown_key_name_gives_the_item_no_shortcut_so_nothing_runs() {
 #[test]
 fn a_focused_text_input_takes_plain_keys_for_typing_and_runs_no_item_for_them() {
     let field = Slot::default();
-    let menus = vec![Menu::new("App")
-        .item(MenuItem::new("Plain K", |_: &mut Ui| {}).shortcut(Key { name: "k".into(), ..Default::default() }))
-        .item(MenuItem::new("Option K", |_: &mut Ui| {}).shortcut(Key { name: "k".into(), option: true, ..Default::default() }))
-        .item(MenuItem::new("Control K", |_: &mut Ui| {}).shortcut(Key { name: "k".into(), control: true, ..Default::default() }))];
+    let menus = vec![
+        Menu::new("App")
+            .item(MenuItem::new("Plain K", |_: &mut Ui| {}).shortcut(Key { name: "k".into(), ..Default::default() }))
+            .item(MenuItem::new("Option K", |_: &mut Ui| {}).shortcut(Key {
+                name: "k".into(),
+                option: true,
+                ..Default::default()
+            }))
+            .item(MenuItem::new("Control K", |_: &mut Ui| {}).shortcut(Key {
+                name: "k".into(),
+                control: true,
+                ..Default::default()
+            })),
+    ];
     let mut ui = ui_of(div().size_full().child(crate::text_input("").slot(&field)));
     ui.focus(field.get().unwrap_or_else(|| panic!("the field")));
     assert!(shortcut(&menus, &ui, &Key { name: "k".into(), ..Default::default() }).is_none(), "the key types");
@@ -166,14 +214,32 @@ fn a_focused_text_input_takes_plain_keys_for_typing_and_runs_no_item_for_them() 
 
 #[test]
 fn has_shortcut_asks_about_the_item_whether_or_not_it_is_enabled() {
-    let menus = vec![Menu::new("File").item(MenuItem::new("Save", |_: &mut Ui| {}).shortcut(command("s")).enabled_when(|_: &Ui| false))];
+    let menus = vec![
+        Menu::new("File")
+            .item(MenuItem::new("Save", |_: &mut Ui| {}).shortcut(command("s")).enabled_when(|_: &Ui| false)),
+    ];
     assert!(has_shortcut(&menus, &command("s")));
     assert!(!has_shortcut(&menus, &command("t")));
 }
 
 #[test]
 fn the_key_names_are_single_characters_and_the_listed_names() {
-    for name in ["tab", "enter", "space", "escape", "left", "right", "up", "down", "backspace", "delete", "home", "end", "pageup", "pagedown"] {
+    for name in [
+        "tab",
+        "enter",
+        "space",
+        "escape",
+        "left",
+        "right",
+        "up",
+        "down",
+        "backspace",
+        "delete",
+        "home",
+        "end",
+        "pageup",
+        "pagedown",
+    ] {
         assert!(KEY_NAMES.contains(&name), "{name}");
     }
     assert_eq!(KEY_NAMES.len(), 14);

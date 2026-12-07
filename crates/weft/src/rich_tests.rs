@@ -115,11 +115,14 @@ fn rich_text_with_no_spans_is_an_empty_text() {
 #[test]
 fn spans_that_set_nothing_emit_the_instances_of_plain_text() {
     let plain = ui(div().w(30.).child(text("aa bb cc").text_size(10.)));
-    let splits: [Vec<&str>; 4] = [vec!["aa bb cc"], vec!["aa ", "bb cc"], vec!["a", "a bb", " cc"], vec!["", "aa bb cc", ""]];
+    let splits: [Vec<&str>; 4] =
+        [vec!["aa bb cc"], vec!["aa ", "bb cc"], vec!["a", "a bb", " cc"], vec!["", "aa bb cc", ""]];
     for split in splits {
         let rich = ui(div().w(30.).child(rich_text(split.clone()).text_size(10.)));
         assert_eq!(instances(&rich), instances(&plain), "split {split:?}");
-        let weighted = ui(div().w(30.).child(rich_text(split.iter().map(|s| span(*s).font_weight(400)).collect::<Vec<_>>()).text_size(10.)));
+        let weighted = ui(div()
+            .w(30.)
+            .child(rich_text(split.iter().map(|s| span(*s).font_weight(400)).collect::<Vec<_>>()).text_size(10.)));
         assert_eq!(instances(&weighted), instances(&plain), "split {split:?} at the element's own weight");
     }
 }
@@ -149,18 +152,28 @@ fn a_glyph_takes_the_colour_of_the_span_of_its_first_byte() {
 #[test]
 fn spans_with_other_fonts_follow_each_other_without_a_gap() {
     // Bold glyphs are 7.5 px wide, so "c" starts at 5 + 7.5 = 12.5, drawn at device pixel 12.
-    let rich = ui_with(Box::new(Faces::default()), div().w(100.).child(rich_text([span("a"), span("b").font_weight(700), span("c")]).text_size(10.)));
+    let rich = ui_with(
+        Box::new(Faces::default()),
+        div().w(100.).child(rich_text([span("a"), span("b").font_weight(700), span("c")]).text_size(10.)),
+    );
     assert_eq!(glyph_xs(&rich), vec![0., 5., 12.]);
 }
 
 #[test]
 fn line_height_and_baseline_come_from_the_elements_font() {
     let plain = ui_with(Box::new(Faces::default()), div().w(100.).child(text("abc").text_size(10.)));
-    let bold = ui_with(Box::new(Faces::default()), div().w(100.).child(rich_text([span("a"), span("b").font_weight(700), span("c")]).text_size(10.)));
+    let bold = ui_with(
+        Box::new(Faces::default()),
+        div().w(100.).child(rich_text([span("a"), span("b").font_weight(700), span("c")]).text_size(10.)),
+    );
     assert_eq!(glyph_ys(&bold), glyph_ys(&plain));
-    let italic = ui_with(Box::new(Faces::default()), div().w(100.).child(rich_text([span("a"), span("b").italic(), span("c")]).text_size(10.)));
+    let italic = ui_with(
+        Box::new(Faces::default()),
+        div().w(100.).child(rich_text([span("a"), span("b").italic(), span("c")]).text_size(10.)),
+    );
     assert_eq!(glyph_ys(&italic), glyph_ys(&plain));
-    let only_italic = ui_with(Box::new(Faces::default()), div().w(100.).child(rich_text([span("abc").italic()]).text_size(10.)));
+    let only_italic =
+        ui_with(Box::new(Faces::default()), div().w(100.).child(rich_text([span("abc").italic()]).text_size(10.)));
     assert_eq!(glyph_ys(&only_italic), glyph_ys(&plain));
 }
 
@@ -235,7 +248,10 @@ fn the_ellipsis_has_the_element_colour_and_font() {
     let red = rgb(0xff0000);
     let ui = ui(div().w(28.).child(rich_text([span("aa"), span("aaaa").text_color(red)]).text_size(10.).truncate()));
     let colors = glyph_colors(&ui);
-    assert_eq!(colors, vec![packed(Color::BLACK), packed(Color::BLACK), packed(red), packed(red), packed(Color::BLACK)]);
+    assert_eq!(
+        colors,
+        vec![packed(Color::BLACK), packed(Color::BLACK), packed(red), packed(red), packed(Color::BLACK)]
+    );
 }
 
 #[test]
@@ -276,7 +292,8 @@ fn set_rich_text_replaces_the_text_and_the_styles() {
 fn set_text_makes_a_rich_text_plain_even_with_the_same_string() {
     let s = Slot::default();
     let red = rgb(0xff0000);
-    let mut page = ui(div().w(100.).child(rich_text([span("ab").font_weight(700).text_color(red)]).text_size(10.).slot(&s)));
+    let mut page =
+        ui(div().w(100.).child(rich_text([span("ab").font_weight(700).text_color(red)]).text_size(10.).slot(&s)));
     let id = s.get().unwrap();
     page.set_text(id, "ab");
     page.prepare();
@@ -290,7 +307,8 @@ fn set_rich_text_ignores_stale_ids_non_texts_and_input_fields() {
     let s = Slot::default();
     let container = Slot::default();
     let input = Slot::default();
-    let mut ui = ui(div().w(100.).child(text("ab").slot(&s)).child(div().slot(&container)).child(text_input("cd").slot(&input)));
+    let mut ui =
+        ui(div().w(100.).child(text("ab").slot(&s)).child(div().slot(&container)).child(text_input("cd").slot(&input)));
     let id = s.get().unwrap();
     ui.remove(id);
     ui.set_rich_text(id, [span("zz")]);
@@ -334,7 +352,9 @@ fn inherited_colour_reaches_spans_without_their_own() {
     let green = rgb(0x00ff00);
     let red = rgb(0xff0000);
     let s = Slot::default();
-    let mut ui = ui(div().w(100.).child(rich_text([span("a"), span("b").text_color(red)]).text_size(10.).text_color(blue).slot(&s)));
+    let mut ui = ui(div()
+        .w(100.)
+        .child(rich_text([span("a"), span("b").text_color(red)]).text_size(10.).text_color(blue).slot(&s)));
     assert_eq!(glyph_colors(&ui), vec![packed(blue), packed(red)]);
     ui.set_text_color(s.get().unwrap(), green);
     ui.prepare();
@@ -344,7 +364,9 @@ fn inherited_colour_reaches_spans_without_their_own() {
 #[test]
 fn newlines_break_a_rich_text_like_a_plain_one() {
     let plain = ui(div().w(100.).child(text("a\nbb").text_size(10.)));
-    let rich = ui(div().w(100.).child(rich_text([span("a"), span("\n").text_color(rgb(0xff0000)), span("bb")]).text_size(10.)));
+    let rich = ui(div()
+        .w(100.)
+        .child(rich_text([span("a"), span("\n").text_color(rgb(0xff0000)), span("bb")]).text_size(10.)));
     assert_eq!(glyph_xs(&rich), glyph_xs(&plain));
     assert_eq!(glyph_ys(&rich), glyph_ys(&plain));
 }
@@ -427,7 +449,8 @@ fn a_nowrap_and_a_truncated_rich_text_cut_like_a_plain_one() {
 fn a_colour_change_in_a_wrapped_text_keeps_its_lines_and_runs() {
     let s = Slot::default();
     let green = rgb(0x00ff00);
-    let mut page = ui(div().w(30.).child(rich_text([span("aa "), span("bb cc")]).text_size(10.).line_height(20.).slot(&s)));
+    let mut page =
+        ui(div().w(30.).child(rich_text([span("aa "), span("bb cc")]).text_size(10.).line_height(20.).slot(&s)));
     let id = s.get().unwrap();
     let before = glyph_xs(&page);
     page.set_rich_text(id, [span("aa "), span("bb cc").bg(green)]);
@@ -450,14 +473,18 @@ fn a_colour_change_in_a_cut_text_keeps_its_lines_and_runs() {
     page.set_rich_text(id, [span("aa"), span("aaaa").text_color(red)]);
     page.prepare();
     assert_eq!(page.stats().layout_runs, 0);
-    assert_eq!(glyph_colors(&page), vec![packed(Color::BLACK), packed(Color::BLACK), packed(red), packed(red), packed(Color::BLACK)]);
+    assert_eq!(
+        glyph_colors(&page),
+        vec![packed(Color::BLACK), packed(Color::BLACK), packed(red), packed(red), packed(Color::BLACK)]
+    );
 }
 
 #[test]
 fn set_text_with_the_same_string_keeps_the_lines_of_a_rich_text_in_the_element_font() {
     let s = Slot::default();
     let red = rgb(0xff0000);
-    let mut page = ui(div().w(30.).child(rich_text([span("aa bb"), span(" cc").text_color(red)]).text_size(10.).slot(&s)));
+    let mut page =
+        ui(div().w(30.).child(rich_text([span("aa bb"), span(" cc").text_color(red)]).text_size(10.).slot(&s)));
     let id = s.get().unwrap();
     page.set_text(id, "aa bb cc");
     page.prepare();
@@ -468,7 +495,10 @@ fn set_text_with_the_same_string_keeps_the_lines_of_a_rich_text_in_the_element_f
 #[test]
 fn a_font_change_still_lays_out_the_text() {
     let s = Slot::default();
-    let mut page = ui_with(Box::new(Faces::default()), div().w(30.).child(rich_text([span("aa "), span("bb cc")]).text_size(10.).slot(&s)));
+    let mut page = ui_with(
+        Box::new(Faces::default()),
+        div().w(30.).child(rich_text([span("aa "), span("bb cc")]).text_size(10.).slot(&s)),
+    );
     let id = s.get().unwrap();
     page.set_rich_text(id, [span("aa "), span("bb cc").font_weight(700)]);
     page.prepare();
@@ -487,7 +517,9 @@ fn a_span_rule_stops_at_its_last_glyph_under_an_ellipsis() {
 #[test]
 fn an_underlined_element_puts_its_rule_under_the_ellipsis_in_its_own_colour() {
     let red = rgb(0xff0000);
-    let ui = ui(div().w(28.).child(rich_text([span("aa"), span("aaaa").text_color(red)]).text_size(10.).underline().truncate()));
+    let ui = ui(div()
+        .w(28.)
+        .child(rich_text([span("aa"), span("aaaa").text_color(red)]).text_size(10.).underline().truncate()));
     let r = rects(&ui);
     assert_eq!(r.len(), 3);
     assert_eq!(r[0][2], 10.);

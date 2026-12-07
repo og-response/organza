@@ -8,10 +8,10 @@ use taffy::style::{AlignContent, AlignItems, Display, FlexDirection, FlexWrap, O
 use crate::access::Access;
 use crate::color::Color;
 use crate::drop::{DropEntry, DropEvent};
+use crate::focus::Key;
 use crate::geom::{Corners, Point};
 use crate::grid::{Grid, MAX_ROW_SPAN, Track, clean_tracks};
 use crate::image::{Fit, ImageFill, ImageId};
-use crate::focus::Key;
 use crate::input::{Cursor, DragEvent};
 use crate::scroll_metrics::ScrollMetrics;
 use crate::text::{LineHeight, TextAlign, TextStyle};
@@ -79,7 +79,10 @@ chain_fn!(
 );
 
 /// Joins a wheel handler to the next one. Both run; the result is true when either took the wheel.
-fn then_wheel(first: Option<WheelHandler>, mut next: impl FnMut(&mut Ui, NodeId, Point) -> bool + 'static) -> WheelHandler {
+fn then_wheel(
+    first: Option<WheelHandler>,
+    mut next: impl FnMut(&mut Ui, NodeId, Point) -> bool + 'static,
+) -> WheelHandler {
     match first {
         None => Box::new(next),
         Some(mut first) => Box::new(move |ui: &mut Ui, id: NodeId, delta: Point| {
@@ -382,16 +385,35 @@ fn shadow_of(color: Color, offset: Point, blur: f32, spread: f32) -> Shadow {
 /// alone).
 pub(crate) fn finite_style(style: &mut taffy::Style) {
     let v = |c: taffy::style::CompactLength| c.value();
-    let sum = v(style.size.width.into_raw()) + v(style.size.height.into_raw())
-        + v(style.min_size.width.into_raw()) + v(style.min_size.height.into_raw())
-        + v(style.max_size.width.into_raw()) + v(style.max_size.height.into_raw())
+    let sum = v(style.size.width.into_raw())
+        + v(style.size.height.into_raw())
+        + v(style.min_size.width.into_raw())
+        + v(style.min_size.height.into_raw())
+        + v(style.max_size.width.into_raw())
+        + v(style.max_size.height.into_raw())
         + v(style.flex_basis.into_raw())
-        + v(style.inset.left.into_raw()) + v(style.inset.right.into_raw()) + v(style.inset.top.into_raw()) + v(style.inset.bottom.into_raw())
-        + v(style.margin.left.into_raw()) + v(style.margin.right.into_raw()) + v(style.margin.top.into_raw()) + v(style.margin.bottom.into_raw())
-        + v(style.padding.left.into_raw()) + v(style.padding.right.into_raw()) + v(style.padding.top.into_raw()) + v(style.padding.bottom.into_raw())
-        + v(style.border.left.into_raw()) + v(style.border.right.into_raw()) + v(style.border.top.into_raw()) + v(style.border.bottom.into_raw())
-        + v(style.gap.width.into_raw()) + v(style.gap.height.into_raw())
-        + style.flex_grow + style.flex_shrink + style.scrollbar_width + style.aspect_ratio.unwrap_or(0.);
+        + v(style.inset.left.into_raw())
+        + v(style.inset.right.into_raw())
+        + v(style.inset.top.into_raw())
+        + v(style.inset.bottom.into_raw())
+        + v(style.margin.left.into_raw())
+        + v(style.margin.right.into_raw())
+        + v(style.margin.top.into_raw())
+        + v(style.margin.bottom.into_raw())
+        + v(style.padding.left.into_raw())
+        + v(style.padding.right.into_raw())
+        + v(style.padding.top.into_raw())
+        + v(style.padding.bottom.into_raw())
+        + v(style.border.left.into_raw())
+        + v(style.border.right.into_raw())
+        + v(style.border.top.into_raw())
+        + v(style.border.bottom.into_raw())
+        + v(style.gap.width.into_raw())
+        + v(style.gap.height.into_raw())
+        + style.flex_grow
+        + style.flex_shrink
+        + style.scrollbar_width
+        + style.aspect_ratio.unwrap_or(0.);
     if !sum.is_finite() {
         repair_style(style);
     }
@@ -1133,7 +1155,7 @@ impl El {
         self
     }
     /// Calls `f` with the node and the index of the span, in the list given to [`rich_text`](crate::rich_text)
-    /// or [`Ui::set_rich_text`], when a [`Span::link`] of this text is clicked: pressed and released over the
+    /// or [`Ui::set_rich_text`], when a [`Span::link`](crate::Span::link) of this text is clicked: pressed and released over the
     /// same link. It runs instead of the `on_click` of the text and its ancestors, and the pointer is a hand
     /// over a link. A second call replaces the first handler.
     pub fn on_span_click(mut self, f: impl FnMut(&mut Ui, NodeId, usize) + 'static) -> Self {
@@ -1258,11 +1280,12 @@ impl El {
     /// several types can each have some: they run in the order added, for the
     /// type that was dropped. See [`crate::Ui::dragged`].
     pub fn on_drop<T: 'static>(mut self, mut f: impl FnMut(&mut Ui, NodeId, &T, DropEvent) + 'static) -> Self {
-        let call: crate::drop::DropHandler = Box::new(move |ui: &mut Ui, id: NodeId, value: &dyn Any, event: DropEvent| {
-            if let Some(value) = value.downcast_ref::<T>() {
-                f(ui, id, value, event);
-            }
-        });
+        let call: crate::drop::DropHandler =
+            Box::new(move |ui: &mut Ui, id: NodeId, value: &dyn Any, event: DropEvent| {
+                if let Some(value) = value.downcast_ref::<T>() {
+                    f(ui, id, value, event);
+                }
+            });
         let entry = DropEntry { ty: TypeId::of::<T>(), call: Some(call) };
         self.handlers.get_or_insert_default().drops.get_or_insert_default().entries.push(entry);
         self

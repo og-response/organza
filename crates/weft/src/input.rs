@@ -152,7 +152,11 @@ impl Ui {
         if !inside && node.children.len() >= 2 && !self.may_hold(n, origin, p) {
             return None;
         }
-        let kids = if node.children.len() < SEARCH_MIN { &node.children[..] } else { &node.children[self.children_near(n, origin, scroll, q)] };
+        let kids = if node.children.len() < SEARCH_MIN {
+            &node.children[..]
+        } else {
+            &node.children[self.children_near(n, origin, scroll, q)]
+        };
         for &c in kids.iter().rev() {
             let loc = self.nodes[c as usize].layout.location;
             let o = Point { x: origin.x + loc.x - scroll.x, y: origin.y + loc.y - scroll.y };
@@ -306,10 +310,7 @@ impl Ui {
         let before = self.layers[own as usize].scroll;
         self.set_scroll(id, Point { x: before.x + delta.x, y: before.y + delta.y });
         let Some(after) = self.scroll_at(id) else { return Point::default() };
-        Point {
-            x: if after.x != before.x { 0. } else { delta.x },
-            y: if after.y != before.y { 0. } else { delta.y },
-        }
+        Point { x: if after.x != before.x { 0. } else { delta.x }, y: if after.y != before.y { 0. } else { delta.y } }
     }
 
     /// The nearest of `n` and its ancestors that `has` accepts, or NONE.

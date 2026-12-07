@@ -8,7 +8,9 @@
 use std::io::Write;
 use std::time::Duration;
 
-use weft::{Color, Cursor, El, Event, FONT_BOLD, FONT_MEDIUM, FONT_SEMIBOLD, Point, Slot, Ui, div, point, rgb, rgba, text};
+use weft::{
+    Color, Cursor, El, Event, FONT_BOLD, FONT_MEDIUM, FONT_SEMIBOLD, Point, Slot, Ui, div, point, rgb, rgba, text,
+};
 
 use crate::clock::ClockHold;
 use crate::metrics::{Cost, Sample, main_thread_cpu_time, percentile};
@@ -203,8 +205,22 @@ fn ring(el: El) -> El {
 fn hero(palette: Palette, fx: Fx, primary: &Slot, secondary: &Slot) -> El {
     let headline = div()
         .flex_col()
-        .child(text("Native UI that feels").text_size(54.).line_height(60.).font_weight(FONT_BOLD).whitespace_nowrap().text_color(rgb(palette.text)))
-        .child(text("as smooth as the web").text_size(54.).line_height(60.).font_weight(FONT_BOLD).whitespace_nowrap().text_color(rgb(ACCENT)));
+        .child(
+            text("Native UI that feels")
+                .text_size(54.)
+                .line_height(60.)
+                .font_weight(FONT_BOLD)
+                .whitespace_nowrap()
+                .text_color(rgb(palette.text)),
+        )
+        .child(
+            text("as smooth as the web")
+                .text_size(54.)
+                .line_height(60.)
+                .font_weight(FONT_BOLD)
+                .whitespace_nowrap()
+                .text_color(rgb(ACCENT)),
+        );
     let badge = div()
         .h(26.)
         .px(12.)
@@ -214,7 +230,9 @@ fn hero(palette: Palette, fx: Fx, primary: &Slot, secondary: &Slot) -> El {
         .bg(fx.tint(ACCENT, 0x1a))
         .border(1.)
         .border_color(fx.tint(ACCENT, 0x40))
-        .child(text("New · shadows, gradients, transitions").text_xs().font_weight(FONT_MEDIUM).text_color(rgb(ACCENT)));
+        .child(
+            text("New · shadows, gradients, transitions").text_xs().font_weight(FONT_MEDIUM).text_color(rgb(ACCENT)),
+        );
     let subtitle = text("Soft shadows, gradients and eased hover, drawn on the GPU by a Rust UI framework that keeps the main thread quiet.")
         .text_lg()
         .line_height(28.)
@@ -435,7 +453,10 @@ impl Auto {
             self.patched as f64 / drawn,
         );
         if self.clock.is_holding() {
-            let _ = writeln!(out, "Measured with a helper process holding the CPU's clock up; --no-hold-clock measures without it.");
+            let _ = writeln!(
+                out,
+                "Measured with a helper process holding the CPU's clock up; --no-hold-clock measures without it."
+            );
         }
         let _ = out.flush();
         self.clock.stop();
@@ -491,14 +512,19 @@ pub fn run() {
                 std::process::exit(2)
             })
         });
-        let result = weft_macos::snapshot(&options, scale_flag(), WARMUP_FRAMES as u64, std::path::Path::new(&path), move |ui| {
-            Box::new(Still { gallery: Gallery::new(ui, dark, plain), hover })
-        });
+        let result = weft_macos::snapshot(
+            &options,
+            scale_flag(),
+            WARMUP_FRAMES as u64,
+            std::path::Path::new(&path),
+            move |ui| Box::new(Still { gallery: Gallery::new(ui, dark, plain), hover }),
+        );
         written(&path, result);
         return;
     }
 
-    let frames = has_flag("--auto").then(|| flag_value("--frames").and_then(|f| f.parse::<usize>().ok()).unwrap_or(600));
+    let frames =
+        has_flag("--auto").then(|| flag_value("--frames").and_then(|f| f.parse::<usize>().ok()).unwrap_or(600));
     weft_macos::run(options, move |ui| {
         let gallery = Gallery::new(ui, dark, plain);
         let auto = frames.map(|frames| Auto::new(plain, frames));
@@ -509,8 +535,8 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use weft::text::FakeText;
     use weft::scene::{KIND_GRADIENT, KIND_SHADOW};
+    use weft::text::FakeText;
 
     fn laid_out(dark: bool, plain: bool) -> (Ui, Gallery) {
         let mut ui = Ui::new(Box::new(FakeText::default()), weft::size(1280., 820.), 1., div().size_full());

@@ -1,7 +1,10 @@
 use std::rc::Rc;
 use std::time::Duration;
 
-use crate::scene::{DrawItem, Instance, KIND_ARC, KIND_COLOR_GLYPH, KIND_GLYPH, KIND_GRADIENT, KIND_IMAGE, KIND_POLY4, KIND_QUAD, KIND_SEGMENT, KIND_SHADOW, NO_CLIP, is_spare};
+use crate::scene::{
+    DrawItem, Instance, KIND_ARC, KIND_COLOR_GLYPH, KIND_GLYPH, KIND_GRADIENT, KIND_IMAGE, KIND_POLY4, KIND_QUAD,
+    KIND_SEGMENT, KIND_SHADOW, NO_CLIP, is_spare,
+};
 use crate::text::{FakeText, FontId, GlyphKey, LineSpan, TextStyle};
 use crate::*;
 
@@ -13,15 +16,24 @@ pub(crate) fn ui(root: El) -> Ui {
 
 /// Every instance of every live layer, the room a text keeps included.
 fn raw_instances(ui: &Ui) -> Vec<(u32, Vec<Instance>)> {
-    (0..ui.layer_slots() as u32).filter(|&l| ui.layers[l as usize].live).map(|l| (l, ui.layer_instances(l).0.to_vec())).collect()
+    (0..ui.layer_slots() as u32)
+        .filter(|&l| ui.layers[l as usize].live)
+        .map(|l| (l, ui.layer_instances(l).0.to_vec()))
+        .collect()
 }
 
 /// The plan as if no room were kept: each call counts only the instances that draw, and a call that draws none is left out.
 pub(crate) fn plan_of_drawn(ui: &Ui) -> Vec<DrawItem> {
-    let drawn = |l: u32, range: std::ops::Range<usize>| ui.layer_instances(l).0[range].iter().filter(|i| !is_spare(i)).count() as u32;
+    let drawn = |l: u32, range: std::ops::Range<usize>| {
+        ui.layer_instances(l).0[range].iter().filter(|i| !is_spare(i)).count() as u32
+    };
     ui.plan()
         .iter()
-        .map(|item| DrawItem { start: drawn(item.layer, 0..item.start as usize), len: drawn(item.layer, item.start as usize..(item.start + item.len) as usize), ..*item })
+        .map(|item| DrawItem {
+            start: drawn(item.layer, 0..item.start as usize),
+            len: drawn(item.layer, item.start as usize..(item.start + item.len) as usize),
+            ..*item
+        })
         .filter(|item| item.len > 0)
         .collect()
 }
@@ -37,11 +49,7 @@ fn instances(ui: &Ui) -> Vec<(u32, Vec<Instance>)> {
 #[test]
 fn row_with_flex_child_fills_the_rest() {
     let (a, b) = (Slot::default(), Slot::default());
-    let ui = ui(div()
-        .size_full()
-        .flex()
-        .child(div().w(100.).h(20.).slot(&a))
-        .child(div().flex_1().h(20.).slot(&b)));
+    let ui = ui(div().size_full().flex().child(div().w(100.).h(20.).slot(&a)).child(div().flex_1().h(20.).slot(&b)));
     assert_eq!(ui.bounds(a.get().unwrap()), Some(Rect::new(0., 0., 100., 20.)));
     assert_eq!(ui.bounds(b.get().unwrap()), Some(Rect::new(100., 0., 700., 20.)));
 }
@@ -49,7 +57,8 @@ fn row_with_flex_child_fills_the_rest() {
 #[test]
 fn paint_change_patches_without_layout_or_encoding() {
     let a = Slot::default();
-    let mut ui = ui(div().size_full().child(div().h(20.).bg(rgb(0xff0000)).slot(&a)).child(div().h(20.).bg(rgb(0x00ff00))));
+    let mut ui =
+        ui(div().size_full().child(div().h(20.).bg(rgb(0xff0000)).slot(&a)).child(div().h(20.).bg(rgb(0x00ff00))));
     let version = ui.layer_instances(0).1;
     ui.set_bg(a.get().unwrap(), rgb(0x0000ff));
     ui.prepare();
@@ -76,7 +85,11 @@ fn becoming_visible_falls_back_to_encoding() {
 fn scrolling_moves_the_layer_without_any_work() {
     let s = Slot::default();
     let rows = (0..100).map(|i| div().h(20.).bg(Color::BLACK).child(text(format!("row {i}")).line_height(20.)));
-    let mut ui = ui(div().size_full().flex().flex_col().child(div().flex_1().min_h_0().overflow_y_scroll().slot(&s).children(rows)));
+    let mut ui = ui(div()
+        .size_full()
+        .flex()
+        .flex_col()
+        .child(div().flex_1().min_h_0().overflow_y_scroll().slot(&s).children(rows)));
     let scroller = s.get().unwrap();
     assert_eq!(ui.max_scroll(scroller), Some(2000. - 600.));
     let before = ui.plan().to_vec();
@@ -116,10 +129,9 @@ fn text_wraps_to_its_container() {
 fn hover_and_click_route_to_the_right_node() {
     let (a, clicks) = (Slot::default(), std::rc::Rc::new(std::cell::Cell::new(0)));
     let c = clicks.clone();
-    let mut ui = ui(div()
-        .size_full()
-        .child(div().h(20.))
-        .child(div().h(20.).bg(rgb(0x111111)).hover_bg(rgb(0x222222)).slot(&a).on_click(move |_, _| c.set(c.get() + 1))));
+    let mut ui = ui(div().size_full().child(div().h(20.)).child(
+        div().h(20.).bg(rgb(0x111111)).hover_bg(rgb(0x222222)).slot(&a).on_click(move |_, _| c.set(c.get() + 1)),
+    ));
     let p = point(5., 25.);
     ui.dispatch(Event::MouseMove { pos: p });
     assert_eq!(ui.hovered(), a.get());
@@ -177,7 +189,13 @@ pub(crate) fn grid_tracks(rng: &mut Rng) -> Vec<Track> {
 
 /// Random margins: a few pixels, or auto.
 fn random_margin(rng: &mut Rng) -> taffy::Rect<taffy::LengthPercentageAuto> {
-    let mut side = || if rng.below(4) == 0 { taffy::LengthPercentageAuto::auto() } else { taffy::LengthPercentageAuto::length(rng.below(9) as f32) };
+    let mut side = || {
+        if rng.below(4) == 0 {
+            taffy::LengthPercentageAuto::auto()
+        } else {
+            taffy::LengthPercentageAuto::length(rng.below(9) as f32)
+        }
+    };
     taffy::Rect { left: side(), right: side(), top: side(), bottom: side() }
 }
 
@@ -207,7 +225,8 @@ pub(crate) fn random_el(rng: &mut Rng, depth: u32) -> El {
         el = el.style(|s| s.aspect_ratio = Some(ratio));
     }
     if rng.below(6) == 0 {
-        let aligns = [taffy::AlignItems::START, taffy::AlignItems::END, taffy::AlignItems::CENTER, taffy::AlignItems::STRETCH];
+        let aligns =
+            [taffy::AlignItems::START, taffy::AlignItems::END, taffy::AlignItems::CENTER, taffy::AlignItems::STRETCH];
         el = el.style(|s| {
             s.justify_self = (rng.below(2) == 0).then(|| aligns[rng.below(4)]);
             s.align_self = (rng.below(2) == 0).then(|| aligns[rng.below(4)]);
@@ -247,7 +266,11 @@ pub(crate) fn random_el(rng: &mut Rng, depth: u32) -> El {
         el = el.hover_bg(rgb(0x123456));
     }
     if rng.below(4) == 0 {
-        el = el.focusable().focus_bg(rgb(0x654321)).focus_border_color(rgb(rng.next() as u32 & 0xffffff)).focus_ring(rgb(0x2563eb), 1. + rng.below(3) as f32, rng.below(4) as f32);
+        el = el.focusable().focus_bg(rgb(0x654321)).focus_border_color(rgb(rng.next() as u32 & 0xffffff)).focus_ring(
+            rgb(0x2563eb),
+            1. + rng.below(3) as f32,
+            rng.below(4) as f32,
+        );
     }
     if rng.below(6) == 0 {
         el = el.on_key(|ui, id, k| {
@@ -277,7 +300,9 @@ pub(crate) fn random_el(rng: &mut Rng, depth: u32) -> El {
         el = el.overflow_y_scroll().h(80.).on_scroll_metrics(|ui, id, m| {
             if m.content.h > 400. {
                 ui.remove(id);
-            } else if m.content.h > m.view.h && let Some(&child) = ui.children(id).first() {
+            } else if m.content.h > m.view.h
+                && let Some(&child) = ui.children(id).first()
+            {
                 ui.set_style(child, |s| s.size.height = taffy::Dimension::length(12.));
             }
         });
@@ -287,7 +312,9 @@ pub(crate) fn random_el(rng: &mut Rng, depth: u32) -> El {
         el = scroller.h(80.).w(20. + rng.below(120) as f32).on_scroll_metrics(|ui, id, m| {
             if m.content.w > 400. {
                 ui.remove(id);
-            } else if m.content.w > m.view.w && let Some(&child) = ui.children(id).first() {
+            } else if m.content.w > m.view.w
+                && let Some(&child) = ui.children(id).first()
+            {
                 ui.set_style(child, |s| s.size.width = taffy::Dimension::length(12.));
             }
         });
@@ -322,11 +349,15 @@ pub(crate) fn random_el(rng: &mut Rng, depth: u32) -> El {
         el = el.shadow(Color::BLACK.opacity(0.4), offset, rng.below(12) as f32, rng.below(7) as f32 - 3.);
     }
     if rng.below(4) == 0 {
-        el = el.bg_gradient(rng.below(360) as f32, rgb(rng.next() as u32 & 0xffffff), rgb(rng.next() as u32 & 0xffffff));
+        el =
+            el.bg_gradient(rng.below(360) as f32, rgb(rng.next() as u32 & 0xffffff), rgb(rng.next() as u32 & 0xffffff));
     }
     if rng.below(5) == 0 {
         let timing = if rng.below(2) == 0 {
-            Timing::ease(Duration::from_millis(rng.below(300) as u64), [Curve::Linear, Curve::In, Curve::Out, Curve::InOut, Curve::Bezier(0.3, -0.2, 0.7, 1.4)][rng.below(5)])
+            Timing::ease(
+                Duration::from_millis(rng.below(300) as u64),
+                [Curve::Linear, Curve::In, Curve::Out, Curve::InOut, Curve::Bezier(0.3, -0.2, 0.7, 1.4)][rng.below(5)],
+            )
         } else {
             Timing::spring(Duration::from_millis(rng.below(400) as u64), rng.below(12) as f32 / 10.)
         };
@@ -337,7 +368,14 @@ pub(crate) fn random_el(rng: &mut Rng, depth: u32) -> El {
                 0 => p.opacity = v,
                 1 => p.transform.scale = 0.5 + v,
                 2 => p.radius = Corners::all(v * 10.),
-                _ => p.shadow = Some(Shadow { color: Color::BLACK.opacity(0.3), offset: point(v * 4., 1.), blur: v * 8., spread: 0. }),
+                _ => {
+                    p.shadow = Some(Shadow {
+                        color: Color::BLACK.opacity(0.3),
+                        offset: point(v * 4., 1.),
+                        blur: v * 8.,
+                        spread: 0.,
+                    })
+                }
             });
         }
     }
@@ -345,7 +383,8 @@ pub(crate) fn random_el(rng: &mut Rng, depth: u32) -> El {
         let k = rng.below(5) as f32 / 4.;
         let timing = Timing::ease(Duration::from_millis(rng.below(200) as u64), Curve::Out);
         // A timed call writes a transform, which no handler writes: a handler writes opacity only when the hover changes.
-        let call = move |ui: &mut Ui, id: NodeId, t: f32| ui.set_paint(id, |p| p.transform.translate = point(k * t * 10., 0.));
+        let call =
+            move |ui: &mut Ui, id: NodeId, t: f32| ui.set_paint(id, |p| p.transform.translate = point(k * t * 10., 0.));
         el = if rng.below(2) == 0 { el.animate(timing, call) } else { el.animate_loop(timing, call) };
     }
     if rng.below(5) == 0 {
@@ -475,7 +514,14 @@ fn bit_images(all: &[(u32, Vec<Instance>)]) -> Vec<(u32, Vec<u32>)> {
         .map(|(l, v)| {
             let bits = v
                 .iter()
-                .flat_map(|i| i.rect.iter().chain(&i.data).chain(&i.clip).map(|f| f.to_bits()).chain([i.color, i.border_color, i.border.to_bits(), i.kind]))
+                .flat_map(|i| {
+                    i.rect.iter().chain(&i.data).chain(&i.clip).map(|f| f.to_bits()).chain([
+                        i.color,
+                        i.border_color,
+                        i.border.to_bits(),
+                        i.kind,
+                    ])
+                })
                 .collect();
             (*l, bits)
         })
@@ -511,7 +557,10 @@ fn follow_changes(ui: &Ui, copies: &mut Vec<(u64, Vec<Instance>)>) -> usize {
 }
 
 fn scroll_offsets(ui: &Ui) -> Vec<(u32, Point)> {
-    (0..ui.layer_slots() as u32).filter(|&l| ui.layers[l as usize].live && ui.layers[l as usize].kind == LayerKind::Scroll).map(|l| (l, ui.layers[l as usize].scroll)).collect()
+    (0..ui.layer_slots() as u32)
+        .filter(|&l| ui.layers[l as usize].live && ui.layers[l as usize].kind == LayerKind::Scroll)
+        .map(|l| (l, ui.layers[l as usize].scroll))
+        .collect()
 }
 
 /// Incremental layout, patches and partial encoding must leave exactly what
@@ -528,7 +577,8 @@ fn incremental_frames_match_a_full_rebuild() {
         let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15));
         let mut ui = ui(div().size_full().flex_col().child(random_el(&mut rng, 4)));
         let mut images: Vec<ImageId> = (0..3).map(|i| ui.add_image(picture(8 + 4 * i, 6))).collect();
-        let svg_icons: Vec<IconId> = [0, 7, 19].iter().map(|&i| ui.add_icon(Icon::from_svg(crate::icons::ALL[i].1).unwrap())).collect();
+        let svg_icons: Vec<IconId> =
+            [0, 7, 19].iter().map(|&i| ui.add_icon(Icon::from_svg(crate::icons::ALL[i].1).unwrap())).collect();
         let mut now = ui.now;
         let mut copies: Vec<(u64, Vec<Instance>)> = Vec::new();
         for step in 0..40 {
@@ -544,16 +594,24 @@ fn incremental_frames_match_a_full_rebuild() {
                     let same = ui.text(n).map(|old| old.chars().count());
                     let new = match same {
                         Some(count) if rng.below(3) != 0 => same_length_text(&mut rng, count),
-                        _ => ["a", "bb", "cc", "gamma delta", "7.50", "\u{1F642}", "x\ny", " ", "  ", "a b"][rng.below(10)].to_owned(),
+                        _ => ["a", "bb", "cc", "gamma delta", "7.50", "\u{1F642}", "x\ny", " ", "  ", "a b"]
+                            [rng.below(10)]
+                        .to_owned(),
                     };
                     ui.set_text(n, &new);
                 }
                 4 => {
                     let el = if rng.below(3) == 0 {
                         let fit = [Fit::Fill, Fit::Contain, Fit::Cover][rng.below(3)];
-                        img(images[rng.below(images.len())]).w(10. + rng.below(80) as f32).h(10. + rng.below(40) as f32).rounded(rng.below(12) as f32).object_fit(fit)
+                        img(images[rng.below(images.len())])
+                            .w(10. + rng.below(80) as f32)
+                            .h(10. + rng.below(40) as f32)
+                            .rounded(rng.below(12) as f32)
+                            .object_fit(fit)
                     } else if rng.below(3) == 0 {
-                        icon(svg_icons[rng.below(svg_icons.len())]).w(10. + rng.below(60) as f32).text_color(rgb(rng.next() as u32 & 0xffffff))
+                        icon(svg_icons[rng.below(svg_icons.len())])
+                            .w(10. + rng.below(60) as f32)
+                            .text_color(rgb(rng.next() as u32 & 0xffffff))
                     } else {
                         random_el(&mut rng, 2)
                     };
@@ -567,7 +625,9 @@ fn incremental_frames_match_a_full_rebuild() {
                 31 => ui.scroll_to_x(n, rng.below(300) as f32),
                 // A subtree large enough to be a fade group, with text in it, faded at once.
                 33 => {
-                    if let Some(c) = ui.append(n, div().flex_col().child(text("faded text in a large subtree")).children(boxes(40))) {
+                    if let Some(c) =
+                        ui.append(n, div().flex_col().child(text("faded text in a large subtree")).children(boxes(40)))
+                    {
                         ui.set_opacity(c, (rng.below(10) as f32) / 10.);
                     }
                 }
@@ -583,8 +643,17 @@ fn incremental_frames_match_a_full_rebuild() {
                 }
                 11 => {
                     let c = rgb(rng.next() as u32 & 0xffffff);
-                    let shadow = Shadow { color: Color::BLACK.opacity(0.3), offset: point(2., 3.), blur: rng.below(10) as f32, spread: rng.below(5) as f32 - 2. };
-                    let gradient = (rng.below(2) == 0).then(|| Gradient { angle: rng.below(360) as f32, from: c, to: Color::WHITE });
+                    let shadow = Shadow {
+                        color: Color::BLACK.opacity(0.3),
+                        offset: point(2., 3.),
+                        blur: rng.below(10) as f32,
+                        spread: rng.below(5) as f32 - 2.,
+                    };
+                    let gradient = (rng.below(2) == 0).then(|| Gradient {
+                        angle: rng.below(360) as f32,
+                        from: c,
+                        to: Color::WHITE,
+                    });
                     if rng.below(2) == 0 {
                         ui.set_hover(n, move |h| {
                             h.bg = Some(c);
@@ -598,7 +667,10 @@ fn incremental_frames_match_a_full_rebuild() {
                     }
                 }
                 12 => {
-                    let transform = Transform { scale: 0.5 + rng.below(10) as f32 / 10., translate: point(rng.below(9) as f32 - 4., 0.) };
+                    let transform = Transform {
+                        scale: 0.5 + rng.below(10) as f32 / 10.,
+                        translate: point(rng.below(9) as f32 - 4., 0.),
+                    };
                     if rng.below(2) == 0 {
                         ui.set_paint(n, move |p| p.transform = transform);
                     } else {
@@ -615,7 +687,10 @@ fn incremental_frames_match_a_full_rebuild() {
                     ui.dispatch(Event::MouseUp { pos: point(rng.below(800) as f32, rng.below(600) as f32) });
                 }
                 15 => {
-                    let fill = (rng.below(3) > 0).then(|| ImageFill { id: images[rng.below(images.len())], fit: [Fit::Fill, Fit::Contain, Fit::Cover][rng.below(3)] });
+                    let fill = (rng.below(3) > 0).then(|| ImageFill {
+                        id: images[rng.below(images.len())],
+                        fit: [Fit::Fill, Fit::Contain, Fit::Cover][rng.below(3)],
+                    });
                     ui.set_paint(n, move |p| p.image = fill);
                 }
                 17 => ui.set_text_color(n, rgb(rng.next() as u32 & 0xffffff)),
@@ -626,7 +701,18 @@ fn incremental_frames_match_a_full_rebuild() {
                 }
                 18 => ui.focus(n),
                 19 => {
-                    let motion = [Motion::Left, Motion::Right, Motion::WordLeft, Motion::WordRight, Motion::Up, Motion::Down, Motion::LineStart, Motion::LineEnd, Motion::Start, Motion::End][rng.below(10)];
+                    let motion = [
+                        Motion::Left,
+                        Motion::Right,
+                        Motion::WordLeft,
+                        Motion::WordRight,
+                        Motion::Up,
+                        Motion::Down,
+                        Motion::LineStart,
+                        Motion::LineEnd,
+                        Motion::Start,
+                        Motion::End,
+                    ][rng.below(10)];
                     let command = match rng.below(11) {
                         0 => EditCommand::Insert(["a", "x y", "\n", "é"][rng.below(4)].into()),
                         1 => EditCommand::Enter,
@@ -659,7 +745,10 @@ fn incremental_frames_match_a_full_rebuild() {
                     ui.key(&Key { name: name.into(), shift: rng.below(2) == 0, ..Default::default() });
                 }
                 27 => {
-                    let (a, b) = (point(rng.below(800) as f32, rng.below(600) as f32), point(rng.below(800) as f32, rng.below(600) as f32));
+                    let (a, b) = (
+                        point(rng.below(800) as f32, rng.below(600) as f32),
+                        point(rng.below(800) as f32, rng.below(600) as f32),
+                    );
                     ui.dispatch(Event::MouseDown { pos: a });
                     ui.dispatch(Event::MouseMove { pos: b });
                     if rng.below(2) == 0 {
@@ -674,10 +763,16 @@ fn incremental_frames_match_a_full_rebuild() {
                     }
                 }
                 29 => {
-                    let on_dismiss: Option<Handler> = (rng.below(2) == 0).then(|| Box::new(|ui: &mut Ui, id: NodeId| ui.close_overlay(id)) as Handler);
+                    let on_dismiss: Option<Handler> = (rng.below(2) == 0)
+                        .then(|| Box::new(|ui: &mut Ui, id: NodeId| ui.close_overlay(id)) as Handler);
                     let owner = (rng.below(2) == 0).then(|| nodes[rng.below(nodes.len())]);
                     let align = if rng.below(2) == 0 { AnchorAlign::Start } else { AnchorAlign::Center };
-                    let anchor = (rng.below(2) == 0).then(|| Anchor { node: nodes[rng.below(nodes.len())], gap: rng.below(12) as f32, align, match_width: rng.below(2) == 0 });
+                    let anchor = (rng.below(2) == 0).then(|| Anchor {
+                        node: nodes[rng.below(nodes.len())],
+                        gap: rng.below(12) as f32,
+                        align,
+                        match_width: rng.below(2) == 0,
+                    });
                     let options = Overlay { modal: rng.below(3) == 0, on_dismiss, owner, anchor };
                     let el = random_el(&mut rng, 2).absolute().left(rng.below(300) as f32).top(rng.below(200) as f32);
                     ui.open_overlay(el, options);
@@ -690,9 +785,15 @@ fn incremental_frames_match_a_full_rebuild() {
                 }
                 34 => {
                     // A timed animation of a random node, looping or not, on a spring or an ease.
-                    let timing = if rng.below(2) == 0 { Timing::spring(Duration::from_millis(rng.below(300) as u64), rng.below(10) as f32 / 10.) } else { Timing::ease(Duration::from_millis(rng.below(200) as u64), Curve::Linear) };
+                    let timing = if rng.below(2) == 0 {
+                        Timing::spring(Duration::from_millis(rng.below(300) as u64), rng.below(10) as f32 / 10.)
+                    } else {
+                        Timing::ease(Duration::from_millis(rng.below(200) as u64), Curve::Linear)
+                    };
                     let k = rng.below(5) as f32 / 4.;
-                    let call = move |ui: &mut Ui, id: NodeId, t: f32| ui.set_paint(id, |p| p.transform.translate = point(k * t * 10., 0.));
+                    let call = move |ui: &mut Ui, id: NodeId, t: f32| {
+                        ui.set_paint(id, |p| p.transform.translate = point(k * t * 10., 0.))
+                    };
                     if rng.below(2) == 0 {
                         ui.animate(n, timing, call);
                     } else {
@@ -718,7 +819,12 @@ fn incremental_frames_match_a_full_rebuild() {
                 38 => ui.set_style(n, |s| s.size.width = taffy::Dimension::percent(0.2 + rng.below(9) as f32 / 10.)),
                 // Position through the style: in flow, relative, absolute or fixed, with an inset.
                 39 => {
-                    let position = [taffy::Position::Static, taffy::Position::Relative, taffy::Position::Absolute, taffy::Position::Fixed][rng.below(4)];
+                    let position = [
+                        taffy::Position::Static,
+                        taffy::Position::Relative,
+                        taffy::Position::Absolute,
+                        taffy::Position::Fixed,
+                    ][rng.below(4)];
                     let (left, bottom) = (rng.below(60) as f32, rng.below(40) as f32);
                     ui.set_style(n, |s| {
                         s.position = position;
@@ -727,7 +833,10 @@ fn incremental_frames_match_a_full_rebuild() {
                     });
                 }
                 // Baselines: a row whose children share a first line.
-                40 => ui.set_style(n, |s| s.align_items = [taffy::AlignItems::BASELINE, taffy::AlignItems::START, taffy::AlignItems::STRETCH][rng.below(3)]),
+                40 => ui.set_style(n, |s| {
+                    s.align_items = [taffy::AlignItems::BASELINE, taffy::AlignItems::START, taffy::AlignItems::STRETCH]
+                        [rng.below(3)]
+                }),
                 // A window of another size: the root and the overlay host lay out again.
                 41 => {
                     let (w, h) = (300. + rng.below(600) as f32, 200. + rng.below(500) as f32);
@@ -762,7 +871,8 @@ fn incremental_frames_match_a_full_rebuild() {
                         ui.set_style(inner.get().unwrap(), |s| s.flex_grow = 1.);
                         ui.remove(bare);
                         let layer_of = |ui: &Ui, id: NodeId| ui.resolve(id).map(|i| ui.nodes[i as usize].layer);
-                        let others: Vec<NodeId> = all_nodes(&ui).into_iter().filter(|&o| layer_of(&ui, o) != layer_of(&ui, n)).collect();
+                        let others: Vec<NodeId> =
+                            all_nodes(&ui).into_iter().filter(|&o| layer_of(&ui, o) != layer_of(&ui, n)).collect();
                         if !others.is_empty() {
                             ui.append(others[rng.below(others.len())], swapped_in(&mut rng));
                         }
@@ -823,7 +933,8 @@ fn incremental_frames_match_a_full_rebuild() {
                     s.max_size.height = taffy::LengthPercentageAuto::length(20. + rng.below(80) as f32);
                 }),
                 _ if n != ui.root() => ui.set_style(n, |s| {
-                    s.display = if s.display == taffy::Display::None { taffy::Display::Block } else { taffy::Display::None };
+                    s.display =
+                        if s.display == taffy::Display::None { taffy::Display::Block } else { taffy::Display::None };
                 }),
                 _ => {}
             }
@@ -831,18 +942,33 @@ fn incremental_frames_match_a_full_rebuild() {
                 continue;
             }
             ui.prepare();
-            if let Err(e) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| crate::invariants_tests::check_invariants(&ui))) {
-                let what = e.downcast_ref::<String>().cloned().or_else(|| e.downcast_ref::<&str>().map(|s| s.to_string())).unwrap_or_default();
+            if let Err(e) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                crate::invariants_tests::check_invariants(&ui)
+            })) {
+                let what = e
+                    .downcast_ref::<String>()
+                    .cloned()
+                    .or_else(|| e.downcast_ref::<&str>().map(|s| s.to_string()))
+                    .unwrap_or_default();
                 panic!("seed {seed} step {step} op {op}: {what}");
             }
             groups_seen += ui.nodes.iter().filter(|n| n.live && n.fades).count();
             springs_seen += ui.animating.iter().filter(|&&n| matches!(ui.nodes[n as usize].anim.as_deref(), Some(a) if matches!(a.timing, Timing::Spring { .. }))).count();
-            enters_seen += ui.animating.iter().filter(|&&n| ui.nodes[n as usize].anim.as_deref().is_some_and(|a| a.start.is_none())).count();
+            enters_seen += ui
+                .animating
+                .iter()
+                .filter(|&&n| ui.nodes[n as usize].anim.as_deref().is_some_and(|a| a.start.is_none()))
+                .count();
             timed_seen += ui.timed.len();
-            groups_with_text += (0..ui.nodes.len() as u32).filter(|&i| ui.nodes[i as usize].live && ui.nodes[i as usize].fades && holds_text(&ui, i)).count();
+            groups_with_text += (0..ui.nodes.len() as u32)
+                .filter(|&i| ui.nodes[i as usize].live && ui.nodes[i as usize].fades && holds_text(&ui, i))
+                .count();
             for (l, offset) in scroll_offsets(&ui) {
                 let id = ui.id(ui.layers[l as usize].root);
-                assert!(offset.y <= ui.max_scroll(id).unwrap() && offset.x <= ui.max_scroll_x(id).unwrap(), "seed {seed} step {step} op {op}: a scroll past its content");
+                assert!(
+                    offset.y <= ui.max_scroll(id).unwrap() && offset.x <= ui.max_scroll_x(id).unwrap(),
+                    "seed {seed} step {step} op {op}: a scroll past its content"
+                );
             }
             let stats = ui.stats();
             if stats.instances_encoded > 0 && stats.instances_copied == 0 {
@@ -857,7 +983,10 @@ fn incremental_frames_match_a_full_rebuild() {
             let incremental = instances(&ui);
             ranges_used += follow_changes(&ui, &mut copies);
             for (l, v) in &raw_instances(&ui) {
-                assert!(bit_images(&[(*l, copies[*l as usize].1.clone())]) == bit_images(&[(*l, v.clone())]), "seed {seed} step {step} op {op}: a copy of layer {l} made from the changes differs");
+                assert!(
+                    bit_images(&[(*l, copies[*l as usize].1.clone())]) == bit_images(&[(*l, v.clone())]),
+                    "seed {seed} step {step} op {op}: a copy of layer {l} made from the changes differs"
+                );
             }
             let ranges = drawn_ranges(&ui);
             let plan = ui.plan().to_vec();
@@ -871,20 +1000,31 @@ fn incremental_frames_match_a_full_rebuild() {
             ui.prepare();
             let full = instances(&ui);
             follow_changes(&ui, &mut copies);
-            assert_eq!((hovered, offsets), (ui.hovered(), scroll_offsets(&ui)), "seed {seed} step {step} op {op}: hover or scroll differs");
+            assert_eq!(
+                (hovered, offsets),
+                (ui.hovered(), scroll_offsets(&ui)),
+                "seed {seed} step {step} op {op}: hover or scroll differs"
+            );
             if bit_images(&incremental) != bit_images(&full) {
                 for ((la, a), (_, b)) in incremental.iter().zip(&full) {
                     if bit_images(&[(*la, a.clone())]) != bit_images(&[(*la, b.clone())]) {
                         let first = a.iter().zip(b).position(|(x, y)| x != y).unwrap_or(a.len().min(b.len()));
                         panic!(
                             "seed {seed} step {step} op {op}: layer {la} differs at {first} (len {} vs {})\n  inc  {:?}\n  full {:?}",
-                            a.len(), b.len(), a.get(first), b.get(first)
+                            a.len(),
+                            b.len(),
+                            a.get(first),
+                            b.get(first)
                         );
                     }
                 }
                 panic!("seed {seed} step {step}: layer sets differ");
             }
-            assert_eq!(ranges, drawn_ranges(&ui), "seed {seed} step {step} op {op}: a node's instances are not where its range says");
+            assert_eq!(
+                ranges,
+                drawn_ranges(&ui),
+                "seed {seed} step {step} op {op}: a node's instances are not where its range says"
+            );
             assert_eq!(plan, ui.plan(), "seed {seed} step {step}: plan differs");
         }
     }
@@ -961,9 +1101,9 @@ fn virtual_list_keeps_content_still_while_items_come_and_go() {
 #[test]
 fn hidden_nodes_lay_out_and_draw_nothing_with_text_inside() {
     let badge = Slot::default();
-    let mut ui = ui(div().size_full().child(div().w(40.).h(40.).bg(rgb(0x112233)).child(
-        div().bg(rgb(0xff0000)).hidden().slot(&badge).child("12"),
-    )));
+    let mut ui = ui(div()
+        .size_full()
+        .child(div().w(40.).h(40.).bg(rgb(0x112233)).child(div().bg(rgb(0xff0000)).hidden().slot(&badge).child("12"))));
     let drawn = |ui: &Ui| instances(ui).iter().map(|(_, v)| v.len()).sum::<usize>();
     assert_eq!(drawn(&ui), 1);
     let badge = badge.get().unwrap();
@@ -1024,7 +1164,9 @@ fn overflow_hidden_clips_each_instance_without_a_layer() {
 #[test]
 fn a_patch_keeps_the_clip_of_its_ancestors() {
     let a = Slot::default();
-    let mut ui = ui(div().size_full().child(div().w(40.).h(40.).overflow_hidden().child(div().w(80.).h(20.).bg(Color::BLACK).slot(&a))));
+    let mut ui = ui(div()
+        .size_full()
+        .child(div().w(40.).h(40.).overflow_hidden().child(div().w(80.).h(20.).bg(Color::BLACK).slot(&a))));
     ui.set_bg(a.get().unwrap(), rgb(0x00ff00));
     ui.prepare();
     assert_eq!(ui.stats().patches, 1);
@@ -1035,12 +1177,16 @@ fn a_patch_keeps_the_clip_of_its_ancestors() {
 #[test]
 fn a_canvas_draws_in_its_own_coordinates_with_the_clip_and_opacity_around_it() {
     let ui = ui(div().size_full().p(10.).child(
-        div().w(50.).h(50.).overflow_hidden().opacity(0.5).child(canvas(|c| {
-            assert_eq!(c.size, size(40., 20.));
-            c.line(point(0., 0.), point(40., 20.), 2., Color::BLACK);
-            c.triangle(point(0., 0.), point(6., 0.), point(3., 4.), Color::BLACK);
-            c.arc(point(20., 10.), 8., 0., 1., 4., Color::BLACK);
-        }).w(40.).h(20.)),
+        div().w(50.).h(50.).overflow_hidden().opacity(0.5).child(
+            canvas(|c| {
+                assert_eq!(c.size, size(40., 20.));
+                c.line(point(0., 0.), point(40., 20.), 2., Color::BLACK);
+                c.triangle(point(0., 0.), point(6., 0.), point(3., 4.), Color::BLACK);
+                c.arc(point(20., 10.), 8., 0., 1., 4., Color::BLACK);
+            })
+            .w(40.)
+            .h(20.),
+        ),
     ));
     let shapes = ui.layer_instances(0).0;
     assert_eq!(shapes.iter().map(|i| i.kind).collect::<Vec<_>>(), [KIND_SEGMENT, KIND_POLY4, KIND_ARC]);
@@ -1109,7 +1255,8 @@ fn a_negative_spread_shrinks_the_shape_and_its_corners_stop_at_zero() {
 
 #[test]
 fn a_shadow_is_one_instance_under_the_node() {
-    let ui = ui(div().size_full().child(div().w(100.).h(50.).bg(rgb(0xff0000)).shadow(Color::BLACK, point(0., 2.), 4., 0.)));
+    let ui =
+        ui(div().size_full().child(div().w(100.).h(50.).bg(rgb(0xff0000)).shadow(Color::BLACK, point(0., 2.), 4., 0.)));
     let kinds: Vec<u32> = instances(&ui)[0].1.iter().map(|i| i.kind).collect();
     assert_eq!(kinds, [KIND_SHADOW, KIND_QUAD]);
 }
@@ -1128,7 +1275,15 @@ fn a_gradient_is_one_instance_with_both_colours() {
 
 #[test]
 fn a_gradient_with_a_border_is_two_instances() {
-    let ui = ui(div().size_full().child(div().w(100.).h(50.).rounded(8.).bg_gradient(0., Color::BLACK, Color::WHITE).border(2.).border_color(rgb(0x333333))));
+    let ui = ui(div().size_full().child(
+        div()
+            .w(100.)
+            .h(50.)
+            .rounded(8.)
+            .bg_gradient(0., Color::BLACK, Color::WHITE)
+            .border(2.)
+            .border_color(rgb(0x333333)),
+    ));
     let v = &instances(&ui)[0].1;
     assert_eq!(v.iter().map(|i| i.kind).collect::<Vec<_>>(), [KIND_GRADIENT, KIND_QUAD]);
     assert_eq!(v[1].color, 0, "the border quad has no fill");
@@ -1139,7 +1294,9 @@ fn a_gradient_with_a_border_is_two_instances() {
 #[test]
 fn a_hover_transition_eases_the_shown_colour_and_only_patches() {
     let a = Slot::default();
-    let mut ui = ui(div().size_full().child(div().h(20.).bg(rgb(0xff0000)).hover_bg(rgb(0x0000ff)).transition(Duration::from_millis(200)).slot(&a)));
+    let mut ui = ui(div()
+        .size_full()
+        .child(div().h(20.).bg(rgb(0xff0000)).hover_bg(rgb(0x0000ff)).transition(Duration::from_millis(200)).slot(&a)));
     let t0 = ui.now;
     let (red, blue) = (rgb(0xff0000), rgb(0x0000ff));
     ui.advance_to(t0);
@@ -1164,7 +1321,9 @@ fn a_hover_transition_eases_the_shown_colour_and_only_patches() {
 
 #[test]
 fn a_change_during_a_transition_starts_from_the_paint_shown_then() {
-    let mut ui = ui(div().size_full().child(div().h(20.).bg(rgb(0xff0000)).hover_bg(rgb(0x0000ff)).transition(Duration::from_millis(200))));
+    let mut ui = ui(div()
+        .size_full()
+        .child(div().h(20.).bg(rgb(0xff0000)).hover_bg(rgb(0x0000ff)).transition(Duration::from_millis(200))));
     let t0 = ui.now;
     let (red, blue) = (rgb(0xff0000), rgb(0x0000ff));
     let mid = red.lerp(blue, HALF_EASED);
@@ -1187,7 +1346,8 @@ fn a_change_during_a_transition_starts_from_the_paint_shown_then() {
 #[test]
 fn set_bg_eases_and_a_zero_duration_jumps() {
     let a = Slot::default();
-    let mut ui = ui(div().size_full().child(div().h(20.).bg(rgb(0xff0000)).transition(Duration::from_millis(100)).slot(&a)));
+    let mut ui =
+        ui(div().size_full().child(div().h(20.).bg(rgb(0xff0000)).transition(Duration::from_millis(100)).slot(&a)));
     let t0 = ui.now;
     let id = a.get().unwrap();
     ui.advance_to(t0);
@@ -1239,7 +1399,12 @@ fn a_missing_shadow_or_gradient_moves_from_transparent_or_the_background() {
 #[test]
 fn a_hover_shadow_replaces_the_base_shadow_while_hovered() {
     let mut ui = ui(div().size_full().child(
-        div().w(100.).h(50.).bg(rgb(0xff0000)).shadow(Color::BLACK, point(0., 2.), 4., 0.).hover_shadow(Color::BLACK, point(0., 8.), 20., 0.),
+        div().w(100.).h(50.).bg(rgb(0xff0000)).shadow(Color::BLACK, point(0., 2.), 4., 0.).hover_shadow(
+            Color::BLACK,
+            point(0., 8.),
+            20.,
+            0.,
+        ),
     ));
     let blur = |ui: &Ui| instances(ui)[0].1.iter().find(|i| i.kind == KIND_SHADOW).expect("a shadow").border;
     assert_eq!(blur(&ui), 4.);
@@ -1253,7 +1418,12 @@ fn a_hover_shadow_replaces_the_base_shadow_while_hovered() {
 
 #[test]
 fn without_a_hover_shadow_the_base_shadow_stays_on_hover() {
-    let mut ui = ui(div().size_full().child(div().w(100.).h(50.).bg(rgb(0xff0000)).hover_bg(rgb(0x0000ff)).shadow(Color::BLACK, point(0., 2.), 4., 0.)));
+    let mut ui = ui(div().size_full().child(div().w(100.).h(50.).bg(rgb(0xff0000)).hover_bg(rgb(0x0000ff)).shadow(
+        Color::BLACK,
+        point(0., 2.),
+        4.,
+        0.,
+    )));
     ui.dispatch(Event::MouseMove { pos: point(5., 5.) });
     ui.prepare();
     let shadow = instances(&ui)[0].1.iter().find(|i| i.kind == KIND_SHADOW).expect("a shadow").border;
@@ -1281,9 +1451,17 @@ fn a_scale_maps_the_own_box_about_its_centre_and_keeps_the_layout() {
 
 #[test]
 fn a_transform_scales_radii_and_border_and_moves_the_box() {
-    let ui = ui(div()
-        .size_full()
-        .child(div().w(100.).h(50.).rounded(4.).border(1.).border_color(Color::BLACK).bg(rgb(0xff0000)).scale(2.).translate(10., 5.)));
+    let ui = ui(div().size_full().child(
+        div()
+            .w(100.)
+            .h(50.)
+            .rounded(4.)
+            .border(1.)
+            .border_color(Color::BLACK)
+            .bg(rgb(0xff0000))
+            .scale(2.)
+            .translate(10., 5.),
+    ));
     let quad = ui.layer_instances(0).0[0];
     assert_eq!(quad.kind, KIND_QUAD);
     assert_eq!(quad.rect, [-40., -20., 200., 100.]);
@@ -1301,7 +1479,10 @@ fn a_transform_scales_glyphs_about_the_text_box_centre() {
     let size = scaled.layout_size(scaled.children(scaled.root())[0]).unwrap();
     let c = Point { x: size.w / 2., y: size.h / 2. };
     for (a, b) in g.iter().zip(s) {
-        assert_eq!(b.rect, [c.x + (a.rect[0] - c.x) * 2., c.y + (a.rect[1] - c.y) * 2., a.rect[2] * 2., a.rect[3] * 2.]);
+        assert_eq!(
+            b.rect,
+            [c.x + (a.rect[0] - c.x) * 2., c.y + (a.rect[1] - c.y) * 2., a.rect[2] * 2., a.rect[3] * 2.]
+        );
         assert_eq!(b.data, a.data, "the atlas rectangle is not scaled");
     }
 }
@@ -1385,7 +1566,8 @@ fn a_glyph_moved_by_a_fractional_translate_lands_on_a_device_pixel() {
     let root = div().size_full().child(text("a").translate(0.25, 0.));
     let mut ui = Ui::new(Box::new(FakeText::default()), size(800., 600.), 2., root);
     ui.prepare();
-    let glyphs: Vec<Instance> = instances(&ui).into_iter().flat_map(|(_, v)| v).filter(|i| i.kind == KIND_GLYPH).collect();
+    let glyphs: Vec<Instance> =
+        instances(&ui).into_iter().flat_map(|(_, v)| v).filter(|i| i.kind == KIND_GLYPH).collect();
     assert_eq!(glyphs.len(), 1);
     let device_x = glyphs[0].rect[0] * 2.;
     assert!((device_x - device_x.round()).abs() < 1e-4, "x is {device_x} device pixels");
@@ -1394,9 +1576,17 @@ fn a_glyph_moved_by_a_fractional_translate_lands_on_a_device_pixel() {
 #[test]
 fn a_scaled_node_moves_its_subtree_in_its_own_layer_and_the_plan_places_it() {
     let a = Slot::default();
-    let ui = ui(div()
-        .size_full()
-        .child(div().absolute().left(100.).top(100.).w(100.).h(100.).scale(2.).slot(&a).child(div().size(10.).bg(rgb(0x00ff00)))));
+    let ui = ui(div().size_full().child(
+        div()
+            .absolute()
+            .left(100.)
+            .top(100.)
+            .w(100.)
+            .h(100.)
+            .scale(2.)
+            .slot(&a)
+            .child(div().size(10.).bg(rgb(0x00ff00))),
+    ));
     let root_layer = ui.nodes[ui.root as usize].own_layer;
     let item = ui.plan().iter().find(|d| d.layer != root_layer).expect("the subtree has a layer");
     assert_eq!((item.offset, item.zoom), (point(50., 50.), 2.));
@@ -1407,7 +1597,9 @@ fn a_scaled_node_moves_its_subtree_in_its_own_layer_and_the_plan_places_it() {
 #[test]
 fn a_transform_set_after_mount_moves_the_children_too() {
     let a = Slot::default();
-    let mut ui = ui(div().size_full().child(div().absolute().left(100.).top(100.).w(100.).h(100.).slot(&a).child(div().size(10.).bg(rgb(0x00ff00)))));
+    let mut ui = ui(div().size_full().child(
+        div().absolute().left(100.).top(100.).w(100.).h(100.).slot(&a).child(div().size(10.).bg(rgb(0x00ff00))),
+    ));
     let id = a.get().unwrap();
     ui.set_paint(id, |p| p.transform = Transform { scale: 2., translate: point(30., 0.) });
     ui.prepare();
@@ -1435,7 +1627,16 @@ fn visible_windows(ui: &Ui) -> Vec<Rect> {
 
 /// A 60 by 60 clipping parent at (60, 60) holding `child`, which holds a filled 60 by 60 box.
 fn clipping_parent_of(child: El) -> Ui {
-    ui(div().size_full().child(div().absolute().left(60.).top(60.).w(60.).h(60.).overflow_hidden().child(child.w(60.).h(60.).child(div().size(60.).bg(rgb(0x00ff00))))))
+    ui(div().size_full().child(
+        div()
+            .absolute()
+            .left(60.)
+            .top(60.)
+            .w(60.)
+            .h(60.)
+            .overflow_hidden()
+            .child(child.w(60.).h(60.).child(div().size(60.).bg(rgb(0x00ff00)))),
+    ))
 }
 
 #[test]
@@ -1454,7 +1655,17 @@ fn a_moved_child_of_a_clipping_parent_draws_nothing_outside_the_parent() {
 fn a_node_with_a_zero_negative_or_infinite_scale_is_never_hit_nor_is_anything_under_it() {
     for scale in [0., -1., f32::NAN, f32::INFINITY] {
         let (node, child) = (Slot::default(), Slot::default());
-        let ui = ui(div().size_full().child(div().absolute().left(100.).top(100.).w(100.).h(100.).scale(scale).slot(&node).child(div().size(50.).slot(&child))));
+        let ui = ui(div().size_full().child(
+            div()
+                .absolute()
+                .left(100.)
+                .top(100.)
+                .w(100.)
+                .h(100.)
+                .scale(scale)
+                .slot(&node)
+                .child(div().size(50.).slot(&child)),
+        ));
         assert_ne!(ui.hit_test(point(120., 120.)), node.get(), "scale {scale}");
         assert_ne!(ui.hit_test(point(150., 150.)), child.get(), "scale {scale}");
     }
@@ -1463,7 +1674,17 @@ fn a_node_with_a_zero_negative_or_infinite_scale_is_never_hit_nor_is_anything_un
 #[test]
 fn drawn_bounds_is_the_layout_box_with_the_base_transforms_of_the_node_and_its_ancestors() {
     let (outer, inner) = (Slot::default(), Slot::default());
-    let ui = ui(div().size_full().child(div().absolute().left(0.).top(0.).w(200.).h(200.).scale(0.5).slot(&outer).child(div().w(100.).h(100.).scale(2.).slot(&inner))));
+    let ui = ui(div().size_full().child(
+        div()
+            .absolute()
+            .left(0.)
+            .top(0.)
+            .w(200.)
+            .h(200.)
+            .scale(0.5)
+            .slot(&outer)
+            .child(div().w(100.).h(100.).scale(2.).slot(&inner)),
+    ));
     assert_eq!(ui.drawn_bounds(inner.get().unwrap()), Some(Rect::new(25., 25., 100., 100.)));
     assert_eq!(ui.drawn_bounds(outer.get().unwrap()), Some(Rect::new(50., 50., 100., 100.)));
 }
@@ -1513,7 +1734,18 @@ fn ring_of(ui: &Ui, id: NodeId) -> Instance {
 /// A focusable 40 by 30 box at (10, 20), with a focus ring of `width` and `gap`, focused from the keyboard.
 fn ringed(gap: f32, width: f32, radius: f32) -> (Ui, NodeId) {
     let a = Slot::default();
-    let mut ui = ui(div().size_full().child(div().absolute().left(10.).top(20.).w(40.).h(30.).rounded(radius).focusable().focus_ring(rgb(0x2563eb), width, gap).slot(&a)));
+    let mut ui = ui(div().size_full().child(
+        div()
+            .absolute()
+            .left(10.)
+            .top(20.)
+            .w(40.)
+            .h(30.)
+            .rounded(radius)
+            .focusable()
+            .focus_ring(rgb(0x2563eb), width, gap)
+            .slot(&a),
+    ));
     let id = a.get().unwrap();
     ui.focus_visible(id);
     ui.prepare();
@@ -1557,7 +1789,9 @@ fn moving_focus_with_tab_patches_the_rings_and_encodes_no_layer() {
     let mut ui = ui(div()
         .size_full()
         .child(div().absolute().left(10.).top(20.).w(40.).h(30.).focusable().focus_ring(rgb(0x2563eb), 1., 2.).slot(&a))
-        .child(div().absolute().left(100.).top(20.).w(40.).h(30.).focusable().focus_ring(rgb(0x2563eb), 1., 2.).slot(&b)));
+        .child(
+            div().absolute().left(100.).top(20.).w(40.).h(30.).focusable().focus_ring(rgb(0x2563eb), 1., 2.).slot(&b),
+        ));
     ui.focus_next();
     ui.prepare();
     ui.focus_next();
@@ -1570,7 +1804,18 @@ fn moving_focus_with_tab_patches_the_rings_and_encodes_no_layer() {
 #[test]
 fn a_focus_ring_eases_in_with_the_transition() {
     let a = Slot::default();
-    let mut ui = ui(div().size_full().child(div().absolute().left(10.).top(20.).w(40.).h(30.).focusable().focus_ring(rgb(0x2563eb), 1., 2.).transition(Duration::from_millis(100)).slot(&a)));
+    let mut ui = ui(div().size_full().child(
+        div()
+            .absolute()
+            .left(10.)
+            .top(20.)
+            .w(40.)
+            .h(30.)
+            .focusable()
+            .focus_ring(rgb(0x2563eb), 1., 2.)
+            .transition(Duration::from_millis(100))
+            .slot(&a),
+    ));
     let id = a.get().unwrap();
     let full = rgb(0x2563eb).pack_premul();
     let mut now = ui.now;
@@ -1590,7 +1835,18 @@ fn a_focus_ring_eases_in_with_the_transition() {
 #[test]
 fn a_focus_ring_moves_and_scales_with_the_node() {
     let a = Slot::default();
-    let mut ui = ui(div().size_full().child(div().absolute().left(10.).top(20.).w(40.).h(30.).scale(2.).focusable().focus_ring(rgb(0x2563eb), 1., 2.).slot(&a)));
+    let mut ui = ui(div().size_full().child(
+        div()
+            .absolute()
+            .left(10.)
+            .top(20.)
+            .w(40.)
+            .h(30.)
+            .scale(2.)
+            .focusable()
+            .focus_ring(rgb(0x2563eb), 1., 2.)
+            .slot(&a),
+    ));
     let id = a.get().unwrap();
     ui.focus_visible(id);
     ui.prepare();
@@ -1604,7 +1860,16 @@ fn a_focus_ring_is_cut_by_a_scrolling_ancestor_but_not_by_its_own_overflow() {
     let a = Slot::default();
     let mut ui = ui(div().size_full().child(
         div().absolute().left(0.).top(100.).w(100.).h(50.).overflow_y_scroll().child(
-            div().absolute().left(10.).top(0.).w(40.).h(30.).overflow_hidden().focusable().focus_ring(rgb(0x2563eb), 2., 2.).slot(&a),
+            div()
+                .absolute()
+                .left(10.)
+                .top(0.)
+                .w(40.)
+                .h(30.)
+                .overflow_hidden()
+                .focusable()
+                .focus_ring(rgb(0x2563eb), 2., 2.)
+                .slot(&a),
         ),
     ));
     ui.focus_visible(a.get().unwrap());
@@ -1657,7 +1922,9 @@ fn a_node_scaled_to_zero_is_never_hit() {
 #[test]
 fn a_subtree_moves_with_its_scaled_or_translated_parent() {
     let (a, b) = (Slot::default(), Slot::default());
-    let ui = ui(div().size_full().child(div().w(100.).h(100.).translate(30., 0.).slot(&a).child(div().w(20.).h(20.).slot(&b))));
+    let ui = ui(div()
+        .size_full()
+        .child(div().w(100.).h(100.).translate(30., 0.).slot(&a).child(div().w(20.).h(20.).slot(&b))));
     assert_eq!(ui.hit_test(point(40., 5.)), b.get(), "the child moved with its parent");
     assert_ne!(ui.hit_test(point(10., 5.)), b.get());
 }
@@ -1677,7 +1944,15 @@ fn hover_and_pressed_transforms_do_not_move_the_hit_area() {
 fn a_part_drawn_outside_a_clipping_ancestor_is_not_hit() {
     let (outer, inner) = (Slot::default(), Slot::default());
     let ui = ui(div().size_full().child(
-        div().absolute().left(0.).top(0.).w(100.).h(100.).overflow_hidden().slot(&outer).child(div().absolute().left(60.).top(60.).w(50.).h(50.).scale(2.).slot(&inner)),
+        div()
+            .absolute()
+            .left(0.)
+            .top(0.)
+            .w(100.)
+            .h(100.)
+            .overflow_hidden()
+            .slot(&outer)
+            .child(div().absolute().left(60.).top(60.).w(50.).h(50.).scale(2.).slot(&inner)),
     ));
     assert_eq!(ui.hit_test(point(40., 40.)), inner.get(), "drawn inside the clip");
     assert_eq!(ui.hit_test(point(120., 120.)), Some(ui.root()), "drawn past the clip, so the page under it is hit");
@@ -1688,13 +1963,11 @@ fn a_drag_reports_its_local_point_in_the_scaled_node() {
     let a = Slot::default();
     let seen = Rc::new(std::cell::Cell::new(None));
     let s = seen.clone();
-    let mut ui = ui(div().size_full().child(
-        div().w(100.).h(20.).scale(2.).slot(&a).on_drag(move |_, _, e| {
-            if e.phase == DragPhase::Start {
-                s.set(Some(e.local));
-            }
-        }),
-    ));
+    let mut ui = ui(div().size_full().child(div().w(100.).h(20.).scale(2.).slot(&a).on_drag(move |_, _, e| {
+        if e.phase == DragPhase::Start {
+            s.set(Some(e.local));
+        }
+    })));
     ui.dispatch(Event::MouseDown { pos: point(120., 10.) });
     assert_eq!(seen.get(), Some(point(85., 10.)));
 }
@@ -1730,7 +2003,9 @@ fn a_transform_builder_gives_a_layer_even_at_identity() {
 #[test]
 fn a_hover_transform_eases_and_only_patches() {
     let a = Slot::default();
-    let mut ui = ui(div().size_full().child(div().w(100.).h(20.).bg(rgb(0xff0000)).hover_scale(3.).transition(Duration::from_millis(200)).slot(&a)));
+    let mut ui = ui(div()
+        .size_full()
+        .child(div().w(100.).h(20.).bg(rgb(0xff0000)).hover_scale(3.).transition(Duration::from_millis(200)).slot(&a)));
     let id = a.get().unwrap();
     let t0 = ui.now;
     ui.advance_to(t0);
@@ -1750,7 +2025,8 @@ fn a_hover_transform_eases_and_only_patches() {
 #[test]
 fn a_press_shows_the_active_paint_until_the_mouse_goes_up_or_leaves() {
     let a = Slot::default();
-    let mut ui = ui(div().size_full().child(div().w(100.).h(20.).bg(rgb(0xff0000)).hover_scale(2.).active_scale(0.5).slot(&a)));
+    let mut ui =
+        ui(div().size_full().child(div().w(100.).h(20.).bg(rgb(0xff0000)).hover_scale(2.).active_scale(0.5).slot(&a)));
     let id = a.get().unwrap();
     ui.dispatch(Event::MouseMove { pos: point(5., 5.) });
     ui.prepare();
@@ -1769,9 +2045,9 @@ fn a_press_shows_the_active_paint_until_the_mouse_goes_up_or_leaves() {
 #[test]
 fn a_press_on_a_child_presses_its_nearest_ancestor_with_an_active_paint() {
     let (outer, inner) = (Slot::default(), Slot::default());
-    let mut ui = ui(div().size_full().child(
-        div().w(100.).h(100.).active_scale(0.5).slot(&outer).child(div().w(50.).h(50.).slot(&inner)),
-    ));
+    let mut ui = ui(div()
+        .size_full()
+        .child(div().w(100.).h(100.).active_scale(0.5).slot(&outer).child(div().w(50.).h(50.).slot(&inner))));
     press_at(&mut ui, point(10., 10.));
     assert_eq!(shown_transform(&ui, outer.get().unwrap()).scale, 0.5);
     ui.dispatch(Event::MouseUp { pos: point(10., 10.) });
@@ -1794,7 +2070,11 @@ fn only_the_nearest_node_with_an_active_paint_is_pressed() {
 fn the_cursor_is_the_nearest_one_set_above_the_pointer() {
     let card = Slot::default();
     let mut ui = ui(div().size_full().child(
-        div().w(100.).h(100.).cursor(Cursor::Pointer).slot(&card)
+        div()
+            .w(100.)
+            .h(100.)
+            .cursor(Cursor::Pointer)
+            .slot(&card)
             .child(div().w(50.).h(20.).cursor(Cursor::Text))
             .child(div().w(50.).h(20.)),
     ));
@@ -1884,10 +2164,20 @@ fn the_arena_never_holds_more_room_than_doubling_gives() {
         let mut ui = ui(div());
         let root = ui.root();
         ui.append(root, (0..n).fold(div(), |page, _| page.child(div())));
-        assert!(ui.nodes.capacity() <= doubled(ui.nodes.len()), "{n} nodes: room for {} of {}", ui.nodes.capacity(), ui.nodes.len());
+        assert!(
+            ui.nodes.capacity() <= doubled(ui.nodes.len()),
+            "{n} nodes: room for {} of {}",
+            ui.nodes.capacity(),
+            ui.nodes.len()
+        );
         for _ in 0..70 {
             ui.append(root, div());
-            assert!(ui.nodes.capacity() <= doubled(ui.nodes.len()), "{n} nodes, then small ones: room for {} of {}", ui.nodes.capacity(), ui.nodes.len());
+            assert!(
+                ui.nodes.capacity() <= doubled(ui.nodes.len()),
+                "{n} nodes, then small ones: room for {} of {}",
+                ui.nodes.capacity(),
+                ui.nodes.len()
+            );
         }
     }
 }
@@ -2040,7 +2330,19 @@ fn an_image_moves_and_scales_with_its_transform_and_keeps_its_uv() {
 fn hover_press_and_focus_paints_follow_a_change_of_the_base_paint() {
     let mut ui = ui(div().size_full());
     let (red, green, blue, grey) = (rgb(0xff0000), rgb(0x00ff00), rgb(0x0000ff), rgb(0x888888));
-    let node = ui.append(ui.root(), div().size(20.).bg(red).rounded(2.).focusable().hover_border_color(blue).active_bg(green).focus_border_color(green)).unwrap();
+    let node = ui
+        .append(
+            ui.root(),
+            div()
+                .size(20.)
+                .bg(red)
+                .rounded(2.)
+                .focusable()
+                .hover_border_color(blue)
+                .active_bg(green)
+                .focus_border_color(green),
+        )
+        .unwrap();
     ui.prepare();
     ui.set_paint(node, |p| {
         p.bg = grey;
@@ -2056,7 +2358,11 @@ fn hover_press_and_focus_paints_follow_a_change_of_the_base_paint() {
     assert_eq!(shown(&mut ui, Event::MouseDown { pos }), (green, Color::TRANSPARENT, round));
     ui.set_bg(node, red);
     ui.set_hover(node, |h| h.bg = Some(blue));
-    assert_eq!(shown(&mut ui, Event::MouseUp { pos }), (blue, blue, round), "a hover set from code keeps what was set before");
+    assert_eq!(
+        shown(&mut ui, Event::MouseUp { pos }),
+        (blue, blue, round),
+        "a hover set from code keeps what was set before"
+    );
     ui.dispatch(Event::MouseExit);
     ui.focus_next();
     assert_eq!(shown(&mut ui, Event::MouseExit), (red, green, round));
@@ -2077,7 +2383,10 @@ fn an_image_fills_the_padding_box_inside_the_border_with_the_radius_inset() {
 fn contain_fits_the_padding_box_and_a_radius_inside_the_border_stops_at_zero() {
     let mut ui = ui(div().size_full());
     let id = ui.add_image(picture(200, 100));
-    ui.append(ui.root(), img(id).w(100.).h(60.).border(4.).border_color(Color::BLACK).rounded(2.).object_fit(Fit::Contain));
+    ui.append(
+        ui.root(),
+        img(id).w(100.).h(60.).border(4.).border_color(Color::BLACK).rounded(2.).object_fit(Fit::Contain),
+    );
     ui.prepare();
     let image = the_image(&ui);
     assert_eq!(image.rect, [4., 7., 92., 46.]);
@@ -2205,7 +2514,6 @@ fn an_icon_at_zero_opacity_draws_nothing() {
     assert!(icon_drawn(&ui).is_empty());
 }
 
-
 /// A patch re-emits one node at its place in the layer. The place is the sum
 /// of the locations down from the layer root, added in that order, so a patch
 /// must match a full encode bit for bit, even with fractional locations.
@@ -2240,7 +2548,12 @@ fn a_half_pixel_translate_keeps_the_gaps_between_glyphs_at_scale_three() {
     let gaps = |el: El| {
         let mut ui = Ui::new(Box::new(FakeText::default()), size(800., 600.), 3., div().size_full().child(el));
         ui.prepare();
-        let xs: Vec<f32> = instances(&ui).into_iter().flat_map(|(_, v)| v).filter(|i| i.kind == KIND_GLYPH).map(|i| i.rect[0] * 3.).collect();
+        let xs: Vec<f32> = instances(&ui)
+            .into_iter()
+            .flat_map(|(_, v)| v)
+            .filter(|i| i.kind == KIND_GLYPH)
+            .map(|i| i.rect[0] * 3.)
+            .collect();
         xs.windows(2).map(|w| w[1] - w[0]).collect::<Vec<f32>>()
     };
     let (plain, moved) = (gaps(text(line).text_size(13.)), gaps(text(line).text_size(13.).translate(0.5, 0.)));
@@ -2259,7 +2572,15 @@ fn a_glyph_above_the_baseline_is_drawn_higher_on_whole_device_pixels() {
         let lines = [LineSpan::whole(&run)];
         let mut out = Vec::new();
         let style = TextStyle::default();
-        let draw = crate::scene::TextDraw::new(ui.scale(), &style, &[], Point::default(), crate::scene::Placement::plain(), 1., crate::scene::NO_CLIP);
+        let draw = crate::scene::TextDraw::new(
+            ui.scale(),
+            &style,
+            &[],
+            Point::default(),
+            crate::scene::Placement::plain(),
+            1.,
+            crate::scene::NO_CLIP,
+        );
         ui.push_glyphs(&run, &lines, &draw, &mut out);
         (out[0].rect[1], out[1].rect[1])
     };
@@ -2327,7 +2648,12 @@ fn a_scroll_past_shorter_content_moves_to_its_new_end_and_calls_on_scroll_once()
     let calls = Rc::new(std::cell::Cell::new(0));
     let k = calls.clone();
     let mut ui = ui(div().size_full().child(
-        div().h(100.).overflow_y_scroll().slot(&c).on_scroll(move |_, _| k.set(k.get() + 1)).child(div().h(500.).slot(&child)),
+        div()
+            .h(100.)
+            .overflow_y_scroll()
+            .slot(&c)
+            .on_scroll(move |_, _| k.set(k.get() + 1))
+            .child(div().h(500.).slot(&child)),
     ));
     let (c, child) = (c.get().unwrap(), child.get().unwrap());
     ui.scroll_to(c, 400.);
@@ -2346,13 +2672,17 @@ fn what_on_scroll_changes_is_laid_out_in_the_same_frame() {
     let (m, armed) = (marker.clone(), Rc::new(std::cell::Cell::new(false)));
     let a = armed.clone();
     let mut ui = ui(div().size_full().child(
-        div().h(100.).overflow_y_scroll().slot(&c).on_scroll(move |ui, _| {
-            if let (true, Some(n)) = (a.get(), m.get()) {
-                ui.set_style(n, |s| s.size.height = taffy::Dimension::length(77.));
-            }
-        })
-        .child(div().h(500.).slot(&child))
-        .child(div().h(10.).slot(&marker)),
+        div()
+            .h(100.)
+            .overflow_y_scroll()
+            .slot(&c)
+            .on_scroll(move |ui, _| {
+                if let (true, Some(n)) = (a.get(), m.get()) {
+                    ui.set_style(n, |s| s.size.height = taffy::Dimension::length(77.));
+                }
+            })
+            .child(div().h(500.).slot(&child))
+            .child(div().h(10.).slot(&marker)),
     ));
     let (c, child, marker) = (c.get().unwrap(), child.get().unwrap(), marker.get().unwrap());
     ui.scroll_to(c, 1e9);
@@ -2370,14 +2700,18 @@ fn a_handler_that_keeps_shrinking_the_content_runs_at_most_four_times_a_frame() 
     let steps = Rc::new(std::cell::Cell::new(0));
     let (k, ch) = (steps.clone(), child.clone());
     let mut ui = ui(div().size_full().child(
-        div().h(100.).overflow_y_scroll().slot(&c).on_scroll(move |ui, _| {
-            k.set(k.get() + 1);
-            if let Some(n) = ch.get() {
-                let h = 500. - 40. * k.get() as f32;
-                ui.set_style(n, |s| s.size.height = taffy::Dimension::length(h));
-            }
-        })
-        .child(div().h(500.).slot(&child)),
+        div()
+            .h(100.)
+            .overflow_y_scroll()
+            .slot(&c)
+            .on_scroll(move |ui, _| {
+                k.set(k.get() + 1);
+                if let Some(n) = ch.get() {
+                    let h = 500. - 40. * k.get() as f32;
+                    ui.set_style(n, |s| s.size.height = taffy::Dimension::length(h));
+                }
+            })
+            .child(div().h(500.).slot(&child)),
     ));
     let (c, child_id) = (c.get().unwrap(), child.get().unwrap());
     ui.scroll_to(c, 1e9);
@@ -2445,7 +2779,11 @@ fn a_hidden_node_under_a_still_pointer_is_not_hovered() {
 fn scrolling_under_a_still_pointer_moves_the_hover_to_the_row_now_there() {
     let rows: Vec<Slot> = (0..10).map(|_| Slot::default()).collect();
     let c = Slot::default();
-    let els: Vec<El> = rows.iter().enumerate().map(|(i, s)| div().h(20.).hover_bg(rgb(0x334455)).slot(s).child(format!("row {i}"))).collect();
+    let els: Vec<El> = rows
+        .iter()
+        .enumerate()
+        .map(|(i, s)| div().h(20.).hover_bg(rgb(0x334455)).slot(s).child(format!("row {i}")))
+        .collect();
     let mut ui = ui(div().size_full().child(div().h(100.).overflow_y_scroll().slot(&c).children(els)));
     ui.dispatch(Event::MouseMove { pos: point(5., 5.) });
     assert_eq!(ui.hovered(), rows[0].get());
@@ -2488,7 +2826,12 @@ fn a_clamp_made_by_a_layout_outside_prepare_calls_the_handler_in_the_next_prepar
     let calls = Rc::new(std::cell::Cell::new(0));
     let k = calls.clone();
     let mut ui = ui(div().size_full().child(
-        div().h(100.).overflow_y_scroll().slot(&c).on_scroll(move |_, _| k.set(k.get() + 1)).child(div().h(500.).slot(&child)),
+        div()
+            .h(100.)
+            .overflow_y_scroll()
+            .slot(&c)
+            .on_scroll(move |_, _| k.set(k.get() + 1))
+            .child(div().h(500.).slot(&child)),
     ));
     let (c, child) = (c.get().unwrap(), child.get().unwrap());
     ui.scroll_to(c, 400.);
@@ -2527,20 +2870,32 @@ fn a_handler_that_removes_a_container_clamped_in_the_same_frame_never_calls_the_
     let (a_child, b_child) = (Slot::default(), Slot::default());
     let (armed, new_calls) = (Rc::new(std::cell::Cell::new(false)), Rc::new(std::cell::Cell::new(0)));
     let (arm, bs, rs, nc) = (armed.clone(), b.clone(), root.clone(), new_calls.clone());
-    let mut ui = ui(div().size_full().slot(&root).child(
-        div().h(100.).overflow_y_scroll().slot(&a).on_scroll(move |ui, _| {
-            if !arm.get() {
-                return;
-            }
-            if let Some(gone) = bs.get() {
-                ui.remove(gone);
-            }
-            let calls = nc.clone();
-            let fresh = div().h(100.).overflow_y_scroll().on_scroll(move |_, _| calls.set(calls.get() + 1)).child(div().h(500.));
-            ui.append(rs.get().unwrap(), fresh);
-        })
-        .child(div().h(500.).slot(&a_child)),
-    ).child(div().h(100.).overflow_y_scroll().slot(&b).child(div().h(500.).slot(&b_child))));
+    let mut ui = ui(div()
+        .size_full()
+        .slot(&root)
+        .child(
+            div()
+                .h(100.)
+                .overflow_y_scroll()
+                .slot(&a)
+                .on_scroll(move |ui, _| {
+                    if !arm.get() {
+                        return;
+                    }
+                    if let Some(gone) = bs.get() {
+                        ui.remove(gone);
+                    }
+                    let calls = nc.clone();
+                    let fresh = div()
+                        .h(100.)
+                        .overflow_y_scroll()
+                        .on_scroll(move |_, _| calls.set(calls.get() + 1))
+                        .child(div().h(500.));
+                    ui.append(rs.get().unwrap(), fresh);
+                })
+                .child(div().h(500.).slot(&a_child)),
+        )
+        .child(div().h(100.).overflow_y_scroll().slot(&b).child(div().h(500.).slot(&b_child))));
     let (a, b, a_child, b_child) = (a.get().unwrap(), b.get().unwrap(), a_child.get().unwrap(), b_child.get().unwrap());
     ui.scroll_to(a, 400.);
     ui.scroll_to(b, 400.);
@@ -2678,7 +3033,12 @@ fn a_virtual_list_on_a_removed_container_stays_empty() {
 
 #[test]
 fn a_root_that_scrolls_answers_the_wheel_and_scroll_to() {
-    let mut u = Ui::new(Box::new(FakeText::default()), size(800., 600.), 1., div().h(100.).overflow_y_scroll().child(div().h(300.)));
+    let mut u = Ui::new(
+        Box::new(FakeText::default()),
+        size(800., 600.),
+        1.,
+        div().h(100.).overflow_y_scroll().child(div().h(300.)),
+    );
     u.prepare();
     let root = u.root();
     assert_eq!(u.max_scroll(root), Some(200.));
@@ -2691,7 +3051,12 @@ fn a_root_that_scrolls_answers_the_wheel_and_scroll_to() {
 #[test]
 fn a_root_with_a_layer_is_still_the_users_element_and_draws_its_children() {
     let slot = Slot::default();
-    let mut u = Ui::new(Box::new(FakeText::default()), size(800., 600.), 1., div().layer().slot(&slot).child(div().w(10.).h(10.).bg(rgb(0x000000))));
+    let mut u = Ui::new(
+        Box::new(FakeText::default()),
+        size(800., 600.),
+        1.,
+        div().layer().slot(&slot).child(div().w(10.).h(10.).bg(rgb(0x000000))),
+    );
     u.prepare();
     assert_eq!(u.root(), slot.get().unwrap());
     assert!(!u.plan().is_empty(), "the child is drawn");
@@ -2835,7 +3200,11 @@ fn icons_are_placed_again_after_a_start_over() {
     let data = glyph_data(&ui);
     assert_eq!(data.len(), 3, "the icon and two glyphs fit");
     assert!(all_in(&data, 1), "{data:?}");
-    assert_eq!(ui.stats().layers_encoded, 2 * 2, "the page and the empty overlay host, encoded before and after the start over");
+    assert_eq!(
+        ui.stats().layers_encoded,
+        2 * 2,
+        "the page and the empty overlay host, encoded before and after the start over"
+    );
 }
 
 #[test]
@@ -2919,7 +3288,14 @@ fn text_that_keeps_changing_never_leaves_a_visible_glyph_blank() {
 fn a_one_line_text_that_turns_to_spaces_lays_out_again_in_a_wrapping_row() {
     let label = Slot::default();
     let grower = |h: f32| div().flex_1().h(h).bg(rgb(0x00ff00));
-    let row = div().w(200.).flex_row().flex_wrap().gap(3.).child(div().w(197.).bg(rgb(0xff0000))).child(grower(30.).flex_col().child(text("be").line_clamp(1).slot(&label))).child(grower(10.));
+    let row = div()
+        .w(200.)
+        .flex_row()
+        .flex_wrap()
+        .gap(3.)
+        .child(div().w(197.).bg(rgb(0xff0000)))
+        .child(grower(30.).flex_col().child(text("be").line_clamp(1).slot(&label)))
+        .child(grower(10.));
     let mut ui = ui(div().size_full().child(row));
     ui.prepare();
     ui.set_text(label.get().unwrap(), "  ");
@@ -3042,7 +3418,9 @@ fn logged(log: &Log, name: &'static str) -> impl FnMut(&mut Ui, NodeId) + 'stati
 fn every_click_handler_runs_in_the_order_it_was_added() {
     let log = Log::default();
     let a = Slot::default();
-    let mut ui = ui(div().size_full().child(div().w(50.).h(50.).slot(&a).on_click(logged(&log, "first")).on_click(logged(&log, "second"))));
+    let mut ui = ui(div()
+        .size_full()
+        .child(div().w(50.).h(50.).slot(&a).on_click(logged(&log, "first")).on_click(logged(&log, "second"))));
     let c = ui.bounds(a.get().unwrap()).unwrap().center();
     ui.dispatch(Event::MouseDown { pos: c });
     ui.dispatch(Event::MouseUp { pos: c });
@@ -3060,7 +3438,8 @@ fn a_later_click_handler_does_not_run_once_an_earlier_one_removed_the_node() {
             ui.remove(id);
         }
     };
-    let mut ui = ui(div().size_full().child(div().w(50.).h(50.).slot(&a).on_click(remove).on_click(logged(&log, "later"))));
+    let mut ui =
+        ui(div().size_full().child(div().w(50.).h(50.).slot(&a).on_click(remove).on_click(logged(&log, "later"))));
     let c = ui.bounds(a.get().unwrap()).unwrap().center();
     ui.dispatch(Event::MouseDown { pos: c });
     ui.dispatch(Event::MouseUp { pos: c });
@@ -3072,7 +3451,14 @@ fn every_scroll_handler_runs_and_set_on_scroll_replaces_them_all() {
     let log = Log::default();
     let a = Slot::default();
     let mut ui = ui(div().size_full().child(
-        div().w(50.).h(50.).overflow_y_scroll().slot(&a).on_scroll(logged(&log, "first")).on_scroll(logged(&log, "second")).child(div().h(200.)),
+        div()
+            .w(50.)
+            .h(50.)
+            .overflow_y_scroll()
+            .slot(&a)
+            .on_scroll(logged(&log, "first"))
+            .on_scroll(logged(&log, "second"))
+            .child(div().h(200.)),
     ));
     let id = a.get().unwrap();
     ui.scroll_to(id, 10.);
@@ -3126,10 +3512,16 @@ fn every_scroll_metrics_handler_is_called_for_a_change() {
     let log = Log::default();
     let a = Slot::default();
     let _ui = ui(div().size_full().child(
-        div().w(50.).h(50.).overflow_y_scroll().slot(&a).on_scroll_metrics({
-            let log = log.clone();
-            move |_, _, _| log.borrow_mut().push("first")
-        }).on_scroll_metrics(logged_metrics(&log, "second")),
+        div()
+            .w(50.)
+            .h(50.)
+            .overflow_y_scroll()
+            .slot(&a)
+            .on_scroll_metrics({
+                let log = log.clone();
+                move |_, _, _| log.borrow_mut().push("first")
+            })
+            .on_scroll_metrics(logged_metrics(&log, "second")),
     ));
     assert_eq!(*log.borrow(), ["first", "second"]);
 }
@@ -3143,21 +3535,27 @@ fn logged_metrics(log: &Log, name: &'static str) -> impl FnMut(&mut Ui, NodeId, 
 fn the_first_key_handler_that_returns_true_stops_the_later_ones() {
     let log = Log::default();
     let a = Slot::default();
-    let mut ui = ui(div().size_full().child(div().w(50.).h(50.).focusable().slot(&a)
-        .on_key({
-            let log = log.clone();
-            move |_, _, _| {
-                log.borrow_mut().push("first");
-                true
-            }
-        })
-        .on_key({
-            let log = log.clone();
-            move |_, _, _| {
-                log.borrow_mut().push("second");
-                true
-            }
-        })));
+    let mut ui = ui(div().size_full().child(
+        div()
+            .w(50.)
+            .h(50.)
+            .focusable()
+            .slot(&a)
+            .on_key({
+                let log = log.clone();
+                move |_, _, _| {
+                    log.borrow_mut().push("first");
+                    true
+                }
+            })
+            .on_key({
+                let log = log.clone();
+                move |_, _, _| {
+                    log.borrow_mut().push("second");
+                    true
+                }
+            }),
+    ));
     ui.focus(a.get().unwrap());
     assert!(ui.key(&Key { name: "x".into(), ..Default::default() }));
     assert_eq!(*log.borrow(), ["first"]);
@@ -3167,21 +3565,27 @@ fn the_first_key_handler_that_returns_true_stops_the_later_ones() {
 fn a_key_handler_that_returns_false_lets_the_later_one_run() {
     let log = Log::default();
     let a = Slot::default();
-    let mut ui = ui(div().size_full().child(div().w(50.).h(50.).focusable().slot(&a)
-        .on_key({
-            let log = log.clone();
-            move |_, _, _| {
-                log.borrow_mut().push("first");
-                false
-            }
-        })
-        .on_key({
-            let log = log.clone();
-            move |_, _, _| {
-                log.borrow_mut().push("second");
-                true
-            }
-        })));
+    let mut ui = ui(div().size_full().child(
+        div()
+            .w(50.)
+            .h(50.)
+            .focusable()
+            .slot(&a)
+            .on_key({
+                let log = log.clone();
+                move |_, _, _| {
+                    log.borrow_mut().push("first");
+                    false
+                }
+            })
+            .on_key({
+                let log = log.clone();
+                move |_, _, _| {
+                    log.borrow_mut().push("second");
+                    true
+                }
+            }),
+    ));
     ui.focus(a.get().unwrap());
     assert!(ui.key(&Key { name: "x".into(), ..Default::default() }));
     assert_eq!(*log.borrow(), ["first", "second"]);
@@ -3192,7 +3596,9 @@ fn a_key_handler_that_returns_false_lets_the_later_one_run() {
 #[test]
 fn a_clipping_text_node_cuts_its_glyphs_at_its_border_box() {
     let a = Slot::default();
-    let ui = ui(div().size_full().child(text("one line that is far too long for its box").whitespace_nowrap().w(160.).overflow_hidden().slot(&a)));
+    let ui = ui(div().size_full().child(
+        text("one line that is far too long for its box").whitespace_nowrap().w(160.).overflow_hidden().slot(&a),
+    ));
     let glyphs: Vec<Instance> = ui.layer_instances(0).0.iter().copied().filter(|i| i.kind == KIND_GLYPH).collect();
     assert!(!glyphs.is_empty());
     assert!(glyphs.iter().all(|g| g.clip[2] == 160.), "every glyph is cut at the box's right edge");
@@ -3243,8 +3649,16 @@ fn a_text_within_its_line_limit_is_drawn_as_without_it() {
 fn a_line_limit_is_inherited_and_a_nearer_setting_wins() {
     let a = Slot::default();
     let one = height_of(div().size_full().child(text("x").text_size(10.).slot(&a)), &a);
-    let inherited = height_of(div().size_full().child(div().w(40.).line_clamp(1).child(text("aaa bbb ccc").text_size(10.).slot(&a))), &a);
-    let nearer = height_of(div().size_full().child(div().w(40.).line_clamp(1).child(text("aaa bbb ccc").text_size(10.).line_clamp(2).slot(&a))), &a);
+    let inherited = height_of(
+        div().size_full().child(div().w(40.).line_clamp(1).child(text("aaa bbb ccc").text_size(10.).slot(&a))),
+        &a,
+    );
+    let nearer = height_of(
+        div()
+            .size_full()
+            .child(div().w(40.).line_clamp(1).child(text("aaa bbb ccc").text_size(10.).line_clamp(2).slot(&a))),
+        &a,
+    );
     assert_eq!(inherited, one);
     assert_eq!(nearer, 2. * one);
 }
@@ -3260,7 +3674,8 @@ fn a_truncated_text_in_a_row_shrinks_without_min_w_0() {
 #[test]
 fn set_text_on_a_cut_text_gives_the_picture_of_a_new_build() {
     let a = Slot::default();
-    let mut page = ui(div().size_full().child(div().w(40.).child(text("aaa bbb ccc").text_size(10.).truncate().slot(&a))));
+    let mut page =
+        ui(div().size_full().child(div().w(40.).child(text("aaa bbb ccc").text_size(10.).truncate().slot(&a))));
     page.set_text(a.get().unwrap(), "ddd eee fff");
     page.prepare();
     let fresh = ui(div().size_full().child(div().w(40.).child(text("ddd eee fff").text_size(10.).truncate())));
@@ -3319,7 +3734,8 @@ fn set_text_to_a_text_with_a_newline_of_the_same_width_lays_it_out_in_lines() {
 #[test]
 fn a_text_input_ignores_the_line_limit_of_its_ancestors() {
     let plain = ui(div().size_full().child(div().w(60.).child(text_input("aaa bbb ccc ddd").text_size(10.))));
-    let inside = ui(div().size_full().line_clamp(1).child(div().w(60.).child(text_input("aaa bbb ccc ddd").text_size(10.))));
+    let inside =
+        ui(div().size_full().line_clamp(1).child(div().w(60.).child(text_input("aaa bbb ccc ddd").text_size(10.))));
     assert_eq!(glyph_rects(&plain), glyph_rects(&inside));
 }
 
@@ -3327,7 +3743,12 @@ fn a_text_input_ignores_the_line_limit_of_its_ancestors() {
 fn reveal_scrolls_a_node_into_view_and_does_nothing_for_a_stale_id() {
     let (list, item) = (Slot::default(), Slot::default());
     let mut ui = ui(div().size_full().child(
-        div().w(100.).h(50.).overflow_y_scroll().slot(&list).child(div().h(200.).child(div().absolute().left(0.).top(150.).w(20.).h(20.).slot(&item))),
+        div()
+            .w(100.)
+            .h(50.)
+            .overflow_y_scroll()
+            .slot(&list)
+            .child(div().h(200.).child(div().absolute().left(0.).top(150.).w(20.).h(20.).slot(&item))),
     ));
     let id = item.get().unwrap();
     assert_eq!(ui.scroll_y(list.get().unwrap()), Some(0.));
@@ -3345,7 +3766,13 @@ fn overflow_hidden_on_a_text_node_cuts_only_its_text_not_its_shadow_or_fill() {
     let a = Slot::default();
     let page = div().size_full().child(
         div().w(300.).h(100.).overflow_hidden().child(
-            text("one line that is far too long for its box").whitespace_nowrap().w(160.).bg(rgb(0x123456)).shadow(Color::BLACK, point(2., 2.), 4., 0.).overflow_hidden().slot(&a),
+            text("one line that is far too long for its box")
+                .whitespace_nowrap()
+                .w(160.)
+                .bg(rgb(0x123456))
+                .shadow(Color::BLACK, point(2., 2.), 4., 0.)
+                .overflow_hidden()
+                .slot(&a),
         ),
     );
     let mut ui = ui(page);
@@ -3359,7 +3786,11 @@ fn overflow_hidden_on_a_text_node_cuts_only_its_text_not_its_shadow_or_fill() {
         assert_eq!(fill.clip, parent_clip, "the fill keeps the parent's clip");
         let glyphs: Vec<Instance> = inst.iter().copied().filter(|i| i.kind == KIND_GLYPH).collect();
         assert!(!glyphs.is_empty(), "kinds {:?}", inst.iter().map(|i| i.kind).collect::<Vec<_>>());
-        assert!(glyphs.iter().all(|g| g.clip == [0., 0., 160., box_h]), "the glyphs are cut at the box: {:?}", glyphs[0].clip);
+        assert!(
+            glyphs.iter().all(|g| g.clip == [0., 0., 160., box_h]),
+            "the glyphs are cut at the box: {:?}",
+            glyphs[0].clip
+        );
     };
     let box_h = ui.layout_size(id).unwrap().h;
     check(&ui, box_h);
@@ -3380,7 +3811,14 @@ fn overflow_hidden_on_a_text_node_cuts_only_its_text_not_its_shadow_or_fill() {
 fn a_hover_patch_of_a_clipping_text_node_keeps_its_clips() {
     let a = Slot::default();
     let mut ui = ui(div().size_full().child(
-        text("one line that is far too long for its box").whitespace_nowrap().w(160.).bg(rgb(0x123456)).hover_bg(rgb(0x654321)).shadow(Color::BLACK, point(2., 2.), 4., 0.).overflow_hidden().slot(&a),
+        text("one line that is far too long for its box")
+            .whitespace_nowrap()
+            .w(160.)
+            .bg(rgb(0x123456))
+            .hover_bg(rgb(0x654321))
+            .shadow(Color::BLACK, point(2., 2.), 4., 0.)
+            .overflow_hidden()
+            .slot(&a),
     ));
     let id = a.get().unwrap();
     let box_h = ui.layout_size(id).unwrap().h;
@@ -3424,7 +3862,9 @@ fn panel_card_button(card_layer: bool, button_layer: bool, lift: f32) -> Ui {
     let card = if card_layer { card.layer() } else { card };
     let button = div().absolute().left(10.).top(10.).w(60.).h(30.).bg(rgb(0xff0000)).translate(0., -lift);
     let button = if button_layer { button.layer() } else { button };
-    ui(div().size_full().child(div().absolute().left(20.).top(20.).w(220.).h(100.).overflow_hidden().child(card.child(button))))
+    ui(div()
+        .size_full()
+        .child(div().absolute().left(20.).top(20.).w(220.).h(100.).overflow_hidden().child(card.child(button))))
 }
 
 #[test]
@@ -3449,7 +3889,14 @@ fn a_translated_layered_button_in_two_overlapping_cuts_is_drawn() {
 fn nested_cuts_that_do_not_meet_draw_nothing_of_what_is_inside_both() {
     let ui = ui(div().size_full().child(
         div().absolute().left(20.).top(20.).w(220.).h(100.).overflow_hidden().child(
-            div().absolute().left(0.).top(130.).w(200.).h(50.).overflow_hidden().child(div().absolute().left(10.).top(10.).w(60.).h(30.).bg(rgb(0xff0000)).translate(0., -6.)),
+            div()
+                .absolute()
+                .left(0.)
+                .top(130.)
+                .w(200.)
+                .h(50.)
+                .overflow_hidden()
+                .child(div().absolute().left(10.).top(10.).w(60.).h(30.).bg(rgb(0xff0000)).translate(0., -6.)),
         ),
     ));
     assert!(drawn_areas(&ui).is_empty(), "{:?}", drawn_areas(&ui));
@@ -3459,14 +3906,26 @@ fn nested_cuts_that_do_not_meet_draw_nothing_of_what_is_inside_both() {
 fn a_layered_child_in_nested_cuts_that_do_not_meet_draws_nothing() {
     let card = div().absolute().left(0.).top(130.).w(200.).h(50.).overflow_hidden();
     let button = div().absolute().left(10.).top(-30.).w(60.).h(30.).child(div().size(60.).bg(rgb(0xff0000))).layer();
-    let ui = ui(div().size_full().child(div().absolute().left(20.).top(20.).w(220.).h(100.).overflow_hidden().child(card.child(button))));
+    let ui = ui(div()
+        .size_full()
+        .child(div().absolute().left(20.).top(20.).w(220.).h(100.).overflow_hidden().child(card.child(button))));
     assert!(drawn_areas(&ui).is_empty(), "{:?}", drawn_areas(&ui));
 }
 
 #[test]
 fn a_node_with_a_zero_negative_nan_or_infinite_scale_draws_nothing_of_itself_or_its_subtree() {
     for scale in [0., -1., f32::NAN, f32::INFINITY] {
-        let ui = ui(div().size_full().child(div().absolute().left(100.).top(100.).w(100.).h(100.).bg(rgb(0xff0000)).scale(scale).child(div().size(50.).bg(rgb(0x00ff00)))));
+        let ui = ui(div().size_full().child(
+            div()
+                .absolute()
+                .left(100.)
+                .top(100.)
+                .w(100.)
+                .h(100.)
+                .bg(rgb(0xff0000))
+                .scale(scale)
+                .child(div().size(50.).bg(rgb(0x00ff00))),
+        ));
         assert!(!has_color(&ui, rgb(0xff0000)) && !has_color(&ui, rgb(0x00ff00)), "scale {scale}");
     }
 }
@@ -3475,7 +3934,14 @@ fn a_node_with_a_zero_negative_nan_or_infinite_scale_draws_nothing_of_itself_or_
 fn a_negative_scale_ancestor_hides_a_subtree_whatever_the_scale_of_its_child() {
     for inner in [-1., 1., 2.] {
         let ui = ui(div().size_full().child(
-            div().absolute().left(100.).top(100.).w(100.).h(100.).scale(-1.).child(div().absolute().left(0.).top(0.).w(50.).h(50.).bg(rgb(0x00ff00)).scale(inner)),
+            div()
+                .absolute()
+                .left(100.)
+                .top(100.)
+                .w(100.)
+                .h(100.)
+                .scale(-1.)
+                .child(div().absolute().left(0.).top(0.).w(50.).h(50.).bg(rgb(0x00ff00)).scale(inner)),
         ));
         assert!(!has_color(&ui, rgb(0x00ff00)), "inner scale {inner}");
     }
@@ -3483,19 +3949,36 @@ fn a_negative_scale_ancestor_hides_a_subtree_whatever_the_scale_of_its_child() {
 
 #[test]
 fn a_sibling_of_a_node_with_a_bad_scale_is_still_drawn() {
-    let ui = ui(div().size_full().child(div().absolute().left(0.).top(0.).w(50.).h(50.).bg(rgb(0x0000ff)).scale(0.)).child(div().absolute().left(100.).top(100.).w(50.).h(50.).bg(rgb(0x00ff00))));
+    let ui = ui(div()
+        .size_full()
+        .child(div().absolute().left(0.).top(0.).w(50.).h(50.).bg(rgb(0x0000ff)).scale(0.))
+        .child(div().absolute().left(100.).top(100.).w(50.).h(50.).bg(rgb(0x00ff00))));
     assert_eq!(drawn_areas(&ui), vec![Rect::new(100., 100., 50., 50.)]);
 }
 
 /// Whether any instance drawn in the plan has the packed colour of `c` as its fill.
 fn has_color(ui: &Ui, c: Color) -> bool {
-    ui.plan().iter().any(|d| ui.layer_instances(d.layer).0[d.start as usize..(d.start + d.len) as usize].iter().any(|i| i.color == c.pack_premul()))
+    ui.plan().iter().any(|d| {
+        ui.layer_instances(d.layer).0[d.start as usize..(d.start + d.len) as usize]
+            .iter()
+            .any(|i| i.color == c.pack_premul())
+    })
 }
 
 #[test]
 fn a_node_whose_scale_turns_drawable_again_is_drawn_with_its_subtree() {
     let a = Slot::default();
-    let mut ui = ui(div().size_full().child(div().absolute().left(100.).top(100.).w(100.).h(100.).bg(rgb(0xff0000)).slot(&a).child(div().size(50.).bg(rgb(0x00ff00)))));
+    let mut ui = ui(div().size_full().child(
+        div()
+            .absolute()
+            .left(100.)
+            .top(100.)
+            .w(100.)
+            .h(100.)
+            .bg(rgb(0xff0000))
+            .slot(&a)
+            .child(div().size(50.).bg(rgb(0x00ff00))),
+    ));
     let id = a.get().unwrap();
     ui.set_paint(id, |p| p.transform = Transform { scale: 0., translate: point(0., 0.) });
     ui.prepare();
@@ -3520,7 +4003,9 @@ fn scroll_rows(at: usize, ring: Option<(f32, f32)>, start: f32) -> (Ui, NodeId, 
             None => r,
         }
     });
-    let mut ui = ui(div().size_full().child(div().absolute().left(0.).top(0.).w(200.).h(100.).overflow_y_scroll().slot(&scroller).children(rows)));
+    let mut ui = ui(div()
+        .size_full()
+        .child(div().absolute().left(0.).top(0.).w(200.).h(100.).overflow_y_scroll().slot(&scroller).children(rows)));
     let scroller = scroller.get().unwrap();
     ui.scroll_to(scroller, start);
     ui.prepare();
@@ -3579,11 +4064,14 @@ fn a_negative_or_infinite_ring_value_counts_as_zero_room() {
 
 #[test]
 fn content_with_its_own_layer_in_nested_cuts_that_do_not_meet_draws_nothing() {
-    let kinds: [fn(El) -> El; 4] = [|b| b.layer(), |b| b.translate(0., -6.), |b| b.scale(2.), |b| b.overflow_y_scroll()];
+    let kinds: [fn(El) -> El; 4] =
+        [|b| b.layer(), |b| b.translate(0., -6.), |b| b.scale(2.), |b| b.overflow_y_scroll()];
     for (k, kind) in kinds.iter().enumerate() {
         let inner = kind(div().absolute().left(10.).top(-30.).w(60.).h(30.).child(div().size(60.).bg(rgb(0xff0000))));
         let card = div().absolute().left(0.).top(130.).w(200.).h(50.).overflow_hidden().child(inner);
-        let ui = ui(div().size_full().child(div().absolute().left(20.).top(20.).w(220.).h(100.).overflow_hidden().child(card)));
+        let ui = ui(div()
+            .size_full()
+            .child(div().absolute().left(20.).top(20.).w(220.).h(100.).overflow_hidden().child(card)));
         assert!(drawn_areas(&ui).is_empty(), "kind {k}: {:?}", drawn_areas(&ui));
     }
 }
@@ -3591,7 +4079,9 @@ fn content_with_its_own_layer_in_nested_cuts_that_do_not_meet_draws_nothing() {
 #[test]
 fn a_bare_node_whose_scale_turns_drawable_again_draws_its_subtree() {
     let a = Slot::default();
-    let mut ui = ui(div().size_full().child(div().absolute().left(100.).top(100.).w(100.).h(100.).slot(&a).child(div().size(50.).bg(rgb(0x00ff00)))));
+    let mut ui = ui(div().size_full().child(
+        div().absolute().left(100.).top(100.).w(100.).h(100.).slot(&a).child(div().size(50.).bg(rgb(0x00ff00))),
+    ));
     let id = a.get().unwrap();
     ui.set_paint(id, |p| p.transform = Transform { scale: 0., translate: point(0., 0.) });
     ui.prepare();
@@ -3605,22 +4095,39 @@ fn a_bare_node_whose_scale_turns_drawable_again_draws_its_subtree() {
 fn reveal_scrolls_both_axes_by_the_shorter_way_to_an_edge() {
     let (scroller, item) = (Slot::default(), Slot::default());
     let mut ui = ui(div().size_full().child(
-        div().w(100.).h(50.).overflow_scroll().slot(&scroller).child(div().w(300.).h(200.).child(div().absolute().left(250.).top(150.).w(20.).h(20.).slot(&item))),
+        div()
+            .w(100.)
+            .h(50.)
+            .overflow_scroll()
+            .slot(&scroller)
+            .child(div().w(300.).h(200.).child(div().absolute().left(250.).top(150.).w(20.).h(20.).slot(&item))),
     ));
     let (c, id) = (scroller.get().unwrap(), item.get().unwrap());
     ui.reveal(id);
     ui.prepare();
-    assert_eq!(ui.scroll_metrics(c).unwrap().offset, point(170., 120.), "the item's right and bottom edges meet the view's");
+    assert_eq!(
+        ui.scroll_metrics(c).unwrap().offset,
+        point(170., 120.),
+        "the item's right and bottom edges meet the view's"
+    );
     let view = ui.bounds(c).unwrap();
     let r = ui.bounds(id).unwrap();
-    assert!(view.contains(point(r.x, r.y)) && r.right() <= view.right() && r.bottom() <= view.bottom(), "{r:?} in {view:?}");
+    assert!(
+        view.contains(point(r.x, r.y)) && r.right() <= view.right() && r.bottom() <= view.bottom(),
+        "{r:?} in {view:?}"
+    );
 }
 
 #[test]
 fn reveal_of_a_node_wider_than_the_view_that_covers_it_leaves_the_sideways_offset() {
     let (scroller, item) = (Slot::default(), Slot::default());
     let mut ui = ui(div().size_full().child(
-        div().w(100.).h(50.).overflow_x_scroll().slot(&scroller).child(div().w(300.).h(20.).child(div().absolute().left(50.).top(0.).w(200.).h(20.).slot(&item))),
+        div()
+            .w(100.)
+            .h(50.)
+            .overflow_x_scroll()
+            .slot(&scroller)
+            .child(div().w(300.).h(20.).child(div().absolute().left(50.).top(0.).w(200.).h(20.).slot(&item))),
     ));
     let c = scroller.get().unwrap();
     ui.scroll_to_x(c, 80.);
@@ -3631,10 +4138,13 @@ fn reveal_of_a_node_wider_than_the_view_that_covers_it_leaves_the_sideways_offse
 #[test]
 fn a_fractional_sideways_offset_snaps_the_layer_to_device_pixels_at_zoom_one() {
     let slot = Slot::default();
-    let mut ui = ui(div().size_full().child(div().w(100.).h(50.).overflow_x_scroll().slot(&slot).child(div().w(300.).h(20.).bg(rgb(0xff0000)))));
+    let mut ui = ui(div()
+        .size_full()
+        .child(div().w(100.).h(50.).overflow_x_scroll().slot(&slot).child(div().w(300.).h(20.).bg(rgb(0xff0000)))));
     ui.scroll_to_x(slot.get().unwrap(), 0.4);
     ui.prepare();
-    let layer = ui.plan().iter().find(|d| ui.layers[d.layer as usize].kind == LayerKind::Scroll).expect("the scroll layer");
+    let layer =
+        ui.plan().iter().find(|d| ui.layers[d.layer as usize].kind == LayerKind::Scroll).expect("the scroll layer");
     assert_eq!(layer.offset.x.fract(), 0., "the layer lands on a device pixel: {:?}", layer.offset);
 }
 
@@ -3702,7 +4212,10 @@ fn prepare_bench() {
         v.sort_by(|a, b| a.partial_cmp(b).unwrap());
         v[v.len() / 2]
     };
-    println!("prepare, 8 texts change and one changes length: {:.1} us per frame (median of {REPEATS})", median(&mut a_times));
+    println!(
+        "prepare, 8 texts change and one changes length: {:.1} us per frame (median of {REPEATS})",
+        median(&mut a_times)
+    );
     println!("prepare, every text changes length: {:.1} us per frame (median of {REPEATS})", median(&mut b_times));
 }
 
@@ -3719,7 +4232,11 @@ fn a_text_that_gets_longer_encodes_its_own_part_and_copies_the_rest() {
     ui.prepare();
     let s = ui.stats();
     let page_layer = ui.nodes[ui.root as usize].layer;
-    assert_eq!(s.instances_encoded + s.instances_copied, ui.layer_instances(page_layer).0.len() as u32, "what is written and what is copied make the layer: {s:?}");
+    assert_eq!(
+        s.instances_encoded + s.instances_copied,
+        ui.layer_instances(page_layer).0.len() as u32,
+        "what is written and what is copied make the layer: {s:?}"
+    );
     assert_eq!(s.layers_encoded, 1, "the page's layer is encoded once, in part");
     assert!(s.instances_encoded > 0 && s.instances_encoded < 40, "only the text is written again: {s:?}");
     assert!(s.instances_copied > 10 * s.instances_encoded, "the other texts are copied: {s:?}");
@@ -3795,7 +4312,8 @@ fn a_small_layer_keeps_no_buffer_of_a_large_one() {
         ui.set_text(big_text, if round % 2 == 0 { "tt" } else { "t" });
         ui.prepare();
     }
-    let biggest = (0..ui.layer_slots()).filter(|&l| ui.layers[l].live).max_by_key(|&l| ui.layers[l].instances.len()).unwrap();
+    let biggest =
+        (0..ui.layer_slots()).filter(|&l| ui.layers[l].live).max_by_key(|&l| ui.layers[l].instances.len()).unwrap();
     let small_caps: usize = (0..ui.layer_slots())
         .filter(|&l| ui.layers[l].live && l != biggest)
         .map(|l| ui.layers[l].instances.capacity() + ui.layers[l].spare.capacity())
@@ -3817,7 +4335,9 @@ fn boxes(count: usize) -> Vec<El> {
 #[test]
 fn a_fade_of_a_node_whose_children_have_a_layer_of_their_own_encodes_nothing() {
     let s = Slot::default();
-    let mut ui = ui(div().size_full().child(div().w(100.).h(100.).bg(rgb(0x111111)).layer().slot(&s).child(div().w(50.).h(50.).bg(rgb(0x222222)))));
+    let mut ui = ui(div()
+        .size_full()
+        .child(div().w(100.).h(100.).bg(rgb(0x111111)).layer().slot(&s).child(div().w(50.).h(50.).bg(rgb(0x222222)))));
     ui.set_opacity(s.get().unwrap(), 0.5);
     ui.prepare();
     assert_eq!(ui.stats().layers_encoded, 0);
@@ -3827,7 +4347,11 @@ fn a_fade_of_a_node_whose_children_have_a_layer_of_their_own_encodes_nothing() {
 #[test]
 fn a_large_subtree_fades_by_one_number_after_its_first_change() {
     let (a, b) = (Slot::default(), Slot::default());
-    let mut ui = ui(div().size_full().flex_col().child(div().h(100.).slot(&a).children(boxes(40))).child(div().h(20.).bg(rgb(0x00ff00)).slot(&b)));
+    let mut ui = ui(div()
+        .size_full()
+        .flex_col()
+        .child(div().h(100.).slot(&a).children(boxes(40)))
+        .child(div().h(20.).bg(rgb(0x00ff00)).slot(&b)));
     let node = a.get().unwrap();
     ui.set_opacity(node, 0.5);
     ui.prepare();
@@ -3867,9 +4391,16 @@ const FADE_STEPS: [f32; 12] = [0.9, 0.7, 0.5, 0.3, 0.1, 0., 0.2, 0.6, 1., 0.5, 0
 #[test]
 fn a_large_subtree_with_a_background_and_a_shadow_fades_without_changing_its_layer() {
     let a = Slot::default();
-    let mut ui = ui(div()
-        .size_full()
-        .child(div().w(300.).h(300.).flex_col().bg(rgb(0x335577)).shadow(rgb(0x000000), point(2., 4.), 8., 0.).slot(&a).children(rows())));
+    let mut ui = ui(div().size_full().child(
+        div()
+            .w(300.)
+            .h(300.)
+            .flex_col()
+            .bg(rgb(0x335577))
+            .shadow(rgb(0x000000), point(2., 4.), 8., 0.)
+            .slot(&a)
+            .children(rows()),
+    ));
     assert_steps_encode_nothing(&mut ui, a.get().unwrap(), &FADE_STEPS);
     assert_frames_match_a_full_rebuild(&mut ui);
 }
@@ -3888,9 +4419,16 @@ fn a_large_subtree_with_a_picture_fades_without_changing_its_layer() {
 #[test]
 fn a_large_subtree_fades_without_changing_its_layer_by_paint_and_by_transition() {
     let a = Slot::default();
-    let mut ui = ui(div()
-        .size_full()
-        .child(div().w(300.).h(300.).flex_col().bg(rgb(0x335577)).transition(Duration::from_millis(100)).slot(&a).children(rows())));
+    let mut ui = ui(div().size_full().child(
+        div()
+            .w(300.)
+            .h(300.)
+            .flex_col()
+            .bg(rgb(0x335577))
+            .transition(Duration::from_millis(100))
+            .slot(&a)
+            .children(rows()),
+    ));
     let node = a.get().unwrap();
     for opacity in [0.5, 0.25] {
         ui.set_paint(node, |p| p.opacity = opacity);
@@ -3911,7 +4449,11 @@ fn a_large_subtree_fades_without_changing_its_layer_by_paint_and_by_transition()
 #[test]
 fn a_small_subtree_fades_by_encoding_only_its_part() {
     let (a, b) = (Slot::default(), Slot::default());
-    let mut ui = ui(div().size_full().flex_col().child(div().h(10.).slot(&a).children(boxes(3))).child(div().h(20.).bg(rgb(0x00ff00)).slot(&b)));
+    let mut ui = ui(div()
+        .size_full()
+        .flex_col()
+        .child(div().h(10.).slot(&a).children(boxes(3)))
+        .child(div().h(20.).bg(rgb(0x00ff00)).slot(&b)));
     ui.set_opacity(a.get().unwrap(), 0.5);
     ui.prepare();
     let stats = ui.stats();
@@ -3923,7 +4465,11 @@ fn a_small_subtree_fades_by_encoding_only_its_part() {
 #[test]
 fn an_opacity_of_zero_is_not_in_the_plan() {
     let a = Slot::default();
-    let mut ui = ui(div().size_full().flex_col().child(div().h(100.).slot(&a).children(boxes(40))).child(div().h(20.).bg(rgb(0x00ff00))));
+    let mut ui = ui(div()
+        .size_full()
+        .flex_col()
+        .child(div().h(100.).slot(&a).children(boxes(40)))
+        .child(div().h(20.).bg(rgb(0x00ff00))));
     ui.set_opacity(a.get().unwrap(), 0.);
     ui.prepare();
     assert_eq!(planned_instances(&ui), 1, "only the green box is drawn");
@@ -3932,7 +4478,11 @@ fn an_opacity_of_zero_is_not_in_the_plan() {
 
 #[test]
 fn a_node_that_never_faded_costs_no_draw_call_of_its_own() {
-    let ui = ui(div().size_full().flex_col().child(div().h(100.).opacity(0.5).children(boxes(40))).child(div().h(20.).bg(rgb(0x00ff00))));
+    let ui = ui(div()
+        .size_full()
+        .flex_col()
+        .child(div().h(100.).opacity(0.5).children(boxes(40)))
+        .child(div().h(20.).bg(rgb(0x00ff00))));
     assert_eq!(ui.plan().len(), 1, "one call for the whole layer");
     assert_eq!(ui.plan()[0].opacity, 1.);
 }
@@ -3940,7 +4490,11 @@ fn a_node_that_never_faded_costs_no_draw_call_of_its_own() {
 #[test]
 fn a_faded_subtree_back_at_one_costs_no_draw_call_of_its_own() {
     let a = Slot::default();
-    let mut ui = ui(div().size_full().flex_col().child(div().h(100.).slot(&a).children(boxes(40))).child(div().h(20.).bg(rgb(0x00ff00))));
+    let mut ui = ui(div()
+        .size_full()
+        .flex_col()
+        .child(div().h(100.).slot(&a).children(boxes(40)))
+        .child(div().h(20.).bg(rgb(0x00ff00))));
     let node = a.get().unwrap();
     ui.set_opacity(node, 0.5);
     ui.prepare();
@@ -3955,20 +4509,48 @@ fn a_faded_subtree_back_at_one_costs_no_draw_call_of_its_own() {
 fn a_fade_moves_no_instance_and_changes_no_clip() {
     let build = |opacity: f32| {
         let a = Slot::default();
-        let mut ui = ui(div().size_full().flex_col().child(div().h(100.).overflow_hidden().slot(&a).children(boxes(40))).child(div().h(20.).bg(rgb(0x00ff00))));
+        let mut ui = ui(div()
+            .size_full()
+            .flex_col()
+            .child(div().h(100.).overflow_hidden().slot(&a).children(boxes(40)))
+            .child(div().h(20.).bg(rgb(0x00ff00))));
         ui.set_opacity(a.get().unwrap(), opacity);
         ui.prepare();
         ui
     };
     let (full, faded) = (build(1.), build(0.5));
-    let geometry = |ui: &Ui| instances(ui).into_iter().map(|(l, v)| (l, v.into_iter().map(|i| (i.rect.map(f32::to_bits), i.data.map(f32::to_bits), i.clip.map(f32::to_bits), i.border.to_bits(), i.kind)).collect::<Vec<_>>())).collect::<Vec<_>>();
+    let geometry = |ui: &Ui| {
+        instances(ui)
+            .into_iter()
+            .map(|(l, v)| {
+                (
+                    l,
+                    v.into_iter()
+                        .map(|i| {
+                            (
+                                i.rect.map(f32::to_bits),
+                                i.data.map(f32::to_bits),
+                                i.clip.map(f32::to_bits),
+                                i.border.to_bits(),
+                                i.kind,
+                            )
+                        })
+                        .collect::<Vec<_>>(),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
     assert_eq!(geometry(&full), geometry(&faded));
 }
 
 #[test]
 fn an_opacity_outside_zero_to_one_or_not_a_number_stays_in_the_plan_range() {
     let a = Slot::default();
-    let mut ui = ui(div().size_full().flex_col().child(div().h(100.).slot(&a).children(boxes(40))).child(div().h(20.).bg(rgb(0x00ff00))));
+    let mut ui = ui(div()
+        .size_full()
+        .flex_col()
+        .child(div().h(100.).slot(&a).children(boxes(40)))
+        .child(div().h(20.).bg(rgb(0x00ff00))));
     let node = a.get().unwrap();
     for opacity in [2., -1., f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
         ui.set_opacity(node, opacity);
@@ -3995,11 +4577,17 @@ fn a_node_shows_the_product_of_its_ancestors_opacities() {
                 continue;
             }
             let (layer, at) = (node.layer, node.inst_start);
-            let Some(item) = ui.plan().iter().find(|d| d.layer == layer && d.start <= at && at < d.start + d.len) else { continue };
+            let Some(item) = ui.plan().iter().find(|d| d.layer == layer && d.start <= at && at < d.start + d.len)
+            else {
+                continue;
+            };
             let alpha = (ui.layer_instances(layer).0[at as usize].color >> 24) as f32 / 255.;
             let shown = alpha * item.opacity;
             let tolerance = (depth as f32 + 2.) / 255.;
-            assert!((shown - product).abs() <= tolerance, "seed {seed}: node shows {shown}, the ancestors give {product} (depth {depth})");
+            assert!(
+                (shown - product).abs() <= tolerance,
+                "seed {seed}: node shows {shown}, the ancestors give {product} (depth {depth})"
+            );
             checked += 1;
         }
     }
@@ -4036,7 +4624,8 @@ fn collect_products(ui: &Ui, id: NodeId, above: f32, depth: u32, out: &mut Vec<(
 #[test]
 fn a_fade_group_is_drawn_with_its_opacity_across_layers() {
     let s = Slot::default();
-    let mut ui = ui(div().size_full().child(div().opacity(0.5).child(div().size_full().layer().slot(&s).children(boxes(40)))));
+    let mut ui =
+        ui(div().size_full().child(div().opacity(0.5).child(div().size_full().layer().slot(&s).children(boxes(40)))));
     let inner = s.get().unwrap();
     ui.set_opacity(inner, 0.5);
     ui.prepare();
@@ -4052,7 +4641,8 @@ fn holds_text(ui: &Ui, n: u32) -> bool {
 #[test]
 fn a_faded_text_of_200_letters_encodes_nothing_after_the_first_change() {
     let b = Slot::default();
-    let mut ui = ui(div().size_full().child(div().slot(&b).child(text("a".repeat(200)))).child(div().h(20.).bg(rgb(0x00ff00))));
+    let mut ui =
+        ui(div().size_full().child(div().slot(&b).child(text("a".repeat(200)))).child(div().h(20.).bg(rgb(0x00ff00))));
     let node = b.get().unwrap();
     ui.set_opacity(node, 0.5);
     ui.prepare();
@@ -4085,7 +4675,10 @@ fn a_faded_canvas_with_100_strokes_encodes_nothing_after_the_first_change() {
 #[test]
 fn a_faded_text_whose_bytes_change_by_a_patch_matches_a_full_rebuild() {
     let (b, label) = (Slot::default(), Slot::default());
-    let mut ui = ui(div().size_full().child(div().slot(&b).child(text("ab").slot(&label)).children(boxes(3))).child(div().h(20.).bg(rgb(0x00ff00))));
+    let mut ui = ui(div()
+        .size_full()
+        .child(div().slot(&b).child(text("ab").slot(&label)).children(boxes(3)))
+        .child(div().h(20.).bg(rgb(0x00ff00))));
     ui.set_opacity(b.get().unwrap(), 0.5);
     ui.prepare();
     ui.set_text(label.get().unwrap(), "\u{e9}b");
@@ -4109,7 +4702,11 @@ fn assert_changes_explain(before: &[Instance], since: u64, ui: &Ui, layer: u32) 
             continue;
         }
         assert!(i < before.len(), "instance {i} is new but no range has it");
-        assert_eq!(bit_images(&[(0, vec![before[i]])]), bit_images(&[(0, vec![*inst])]), "instance {i} changed but no range has it");
+        assert_eq!(
+            bit_images(&[(0, vec![before[i]])]),
+            bit_images(&[(0, vec![*inst])]),
+            "instance {i} changed but no range has it"
+        );
     }
 }
 
@@ -4136,7 +4733,8 @@ fn a_version_newer_than_the_current_one_or_never_written_has_no_answer() {
 #[allow(clippy::single_range_in_vec_init)]
 fn a_patch_logs_only_the_instances_of_its_node() {
     let a = Slot::default();
-    let mut ui = ui(div().size_full().flex_col().children(boxes(20)).child(div().w(10.).h(10.).bg(rgb(0x000000)).slot(&a)));
+    let mut ui =
+        ui(div().size_full().flex_col().children(boxes(20)).child(div().w(10.).h(10.).bg(rgb(0x000000)).slot(&a)));
     let target = a.get().unwrap();
     let (before, since) = (ui.layer_instances(0).0.to_vec(), ui.layer_instances(0).1);
     ui.set_bg(target, rgb(0x123456));
@@ -4153,7 +4751,12 @@ fn a_patch_logs_only_the_instances_of_its_node() {
 #[allow(clippy::single_range_in_vec_init)]
 fn a_partial_encode_logs_what_it_wrote_and_not_what_stayed_in_place() {
     let a = Slot::default();
-    let mut ui = ui(div().size_full().flex_col().children(boxes(3)).child(div().h(2.).bg(rgb(0x00ff00)).slot(&a)).children(boxes(10)));
+    let mut ui = ui(div()
+        .size_full()
+        .flex_col()
+        .children(boxes(3))
+        .child(div().h(2.).bg(rgb(0x00ff00)).slot(&a))
+        .children(boxes(10)));
     let (before, since) = (ui.layer_instances(0).0.to_vec(), ui.layer_instances(0).1);
     let shadow = Shadow { color: Color::BLACK.opacity(0.3), offset: point(2., 3.), blur: 4., spread: 0. };
     ui.set_paint(a.get().unwrap(), move |p| p.shadow = Some(shadow));
@@ -4196,7 +4799,8 @@ fn a_whole_encode_gives_no_answer_for_any_older_version() {
 fn a_reused_layer_slot_gives_no_answer_for_the_versions_of_its_earlier_life() {
     let slot = Slot::default();
     let holder = div().size_full();
-    let mut ui = ui(div().size_full().child(holder.child(div().layer().slot(&slot).child(div().h(2.).bg(rgb(0x111111))))));
+    let mut ui =
+        ui(div().size_full().child(holder.child(div().layer().slot(&slot).child(div().h(2.).bg(rgb(0x111111))))));
     let first = (1..ui.layer_slots() as u32).find(|&l| ui.layer_live(l)).unwrap();
     let old_version = ui.layer_instances(first).1;
     ui.remove(slot.get().unwrap());
@@ -4226,7 +4830,9 @@ fn the_log_of_a_layer_is_bounded_however_many_patches_happen_without_a_draw() {
 
 /// A column of `count` rows, each a label and a value, the way a long list is built.
 fn list_of_rows(count: usize) -> Ui {
-    let rows: Vec<El> = (0..count).map(|i| div().flex_row().child(text(format!("row {i}"))).child(div().w(40.).child(text("value")))).collect();
+    let rows: Vec<El> = (0..count)
+        .map(|i| div().flex_row().child(text(format!("row {i}"))).child(div().w(40.).child(text("value"))))
+        .collect();
     ui(div().size_full().flex_col().children(rows))
 }
 
@@ -4348,7 +4954,11 @@ fn an_outer_layer_with_a_higher_index_is_copied_while_the_inner_one_is_written_i
     ui.remove(b.get().unwrap());
     ui.prepare();
     let (inner, label, outer) = (Slot::default(), Slot::default(), Slot::default());
-    let outer_el = div().layer().flex_col().slot(&outer).child(div().layer().overflow_hidden().w(50.).slot(&inner).child(text("value").slot(&label)));
+    let outer_el = div()
+        .layer()
+        .flex_col()
+        .slot(&outer)
+        .child(div().layer().overflow_hidden().w(50.).slot(&inner).child(text("value").slot(&label)));
     ui.append(ui.root(), outer_el);
     ui.prepare();
     ui.set_text(label.get().unwrap(), "WWWWW");
@@ -4362,10 +4972,21 @@ fn an_outer_layer_with_a_higher_index_is_copied_while_the_inner_one_is_written_i
 #[test]
 fn a_node_appended_after_a_dead_dirty_node_in_another_layer_is_drawn() {
     let (p, x, mid) = (Slot::default(), Slot::default(), Slot::default());
-    let mut ui = ui(div()
-        .size_full()
-        .child(div().layer().w(50.).h(50.).child(div().w(40.).h(40.).bg(rgb(0x0000ff)).child(div().slot(&p).absolute().child(div().slot(&x)))))
-        .child(div().layer().w(50.).h(50.).child(div().w(50.).h(50.).child(div().w(40.).h(40.).slot(&mid).bg(rgb(0x888888))))));
+    let mut ui =
+        ui(div()
+            .size_full()
+            .child(
+                div().layer().w(50.).h(50.).child(
+                    div().w(40.).h(40.).bg(rgb(0x0000ff)).child(div().slot(&p).absolute().child(div().slot(&x))),
+                ),
+            )
+            .child(
+                div()
+                    .layer()
+                    .w(50.)
+                    .h(50.)
+                    .child(div().w(50.).h(50.).child(div().w(40.).h(40.).slot(&mid).bg(rgb(0x888888)))),
+            ));
     ui.prepare();
     ui.set_style(x.get().unwrap(), |s| s.flex_grow = 1.);
     ui.remove(p.get().unwrap());
@@ -4376,7 +4997,8 @@ fn a_node_appended_after_a_dead_dirty_node_in_another_layer_is_drawn() {
 #[test]
 fn a_node_that_is_dirty_twice_counts_once() {
     let long = "a".repeat(400);
-    let mut ui = ui(div().size_full().flex_col().children((0..200).map(|_| div().w(500.).child(text(long.clone()).w(400.)))));
+    let mut ui =
+        ui(div().size_full().flex_col().children((0..200).map(|_| div().w(500.).child(text(long.clone()).w(400.)))));
     ui.prepare();
     for &b in &ui.children(ui.root())[..20] {
         ui.set_style(b, |s| s.size.width = taffy::Dimension::length(510.));
@@ -4406,7 +5028,11 @@ fn a_moved_row_with_a_dirty_cell_is_counted_with_its_subtree() {
 #[test]
 fn a_layer_that_is_mostly_dirty_is_walked_and_a_mostly_clean_one_is_written_in_place() {
     let leaf = Slot::default();
-    let mut nested = ui(div().size_full().child((0..100).fold(div().flex_col().child(div().w(10.).h(10.).bg(rgb(0xff0000)).slot(&leaf)), |inner, _| div().flex_col().bg(rgb(0x303030)).child(inner))));
+    let mut nested = ui(div().size_full().child(
+        (0..100).fold(div().flex_col().child(div().w(10.).h(10.).bg(rgb(0xff0000)).slot(&leaf)), |inner, _| {
+            div().flex_col().bg(rgb(0x303030)).child(inner)
+        }),
+    ));
     nested.prepare();
     nested.set_style(leaf.get().unwrap(), |s| s.size.height = taffy::Dimension::length(12.));
     assert_frames_match_a_full_rebuild(&mut nested);
@@ -4414,19 +5040,27 @@ fn a_layer_that_is_mostly_dirty_is_walked_and_a_mostly_clean_one_is_written_in_p
 
     let cell = Slot::default();
     let rows = (0..1000).map(|i| div().h(10.).child(div().w(20.).h(10.).bg(rgb(0x100000 + i))));
-    let mut big = ui(div().size_full().child(div().flex_col().children(rows).child(div().w(20.).h(10.).bg(rgb(0x00ff00)).slot(&cell))));
+    let mut big = ui(div()
+        .size_full()
+        .child(div().flex_col().children(rows).child(div().w(20.).h(10.).bg(rgb(0x00ff00)).slot(&cell))));
     big.prepare();
     big.set_style(cell.get().unwrap(), |s| s.size.width = taffy::Dimension::length(30.));
     assert_frames_match_a_full_rebuild(&mut big);
     assert!(!big.in_place_job.frames.is_empty(), "one cell changed, so it is written in place");
 
     let first = Slot::default();
-    let row = |i: u32| div().h(20.).bg(rgb(0x100000 + i)).children((0..12).map(move |k| div().w(8.).h(8.).bg(rgb(0x200000 + i + k))));
-    let mut moved = ui(div().size_full().child(div().flex_col().child(row(0).slot(&first)).children((1..200).map(row))));
+    let row = |i: u32| {
+        div().h(20.).bg(rgb(0x100000 + i)).children((0..12).map(move |k| div().w(8.).h(8.).bg(rgb(0x200000 + i + k))))
+    };
+    let mut moved =
+        ui(div().size_full().child(div().flex_col().child(row(0).slot(&first)).children((1..200).map(row))));
     moved.prepare();
     moved.set_style(first.get().unwrap(), |s| s.size.height = taffy::Dimension::length(22.));
     assert_frames_match_a_full_rebuild(&mut moved);
-    assert!(moved.in_place_job.frames.is_empty(), "every row below the first moved, and they hold most of the instances, so the layer is walked");
+    assert!(
+        moved.in_place_job.frames.is_empty(),
+        "every row below the first moved, and they hold most of the instances, so the layer is walked"
+    );
 }
 
 #[path = "props.rs"]

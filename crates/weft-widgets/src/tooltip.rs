@@ -48,7 +48,13 @@ impl Theme {
     pub fn tooltip(&self, el: El, text: &str) -> El {
         let el = if text.is_empty() { el } else { el.access_help(text) };
         let open: Rc<Cell<Option<NodeId>>> = Rc::new(Cell::new(None));
-        let bubble = Rc::new(Bubble { label: text.to_string(), fill: self.text, ink: self.background, radius: self.radius, size: self.text_size });
+        let bubble = Rc::new(Bubble {
+            label: text.to_string(),
+            fill: self.text,
+            ink: self.background,
+            radius: self.radius,
+            size: self.text_size,
+        });
         let (press, leave) = (open.clone(), open.clone());
         el.on_hover(move |ui, id, entered| {
             if entered {
@@ -154,7 +160,12 @@ mod tests {
 
     #[test]
     fn the_box_is_above_the_element_when_there_is_no_room_below() {
-        let mut ui = ui_with(weft::div().size_full().child(weft::div().h(270.)).child(Theme::light().tooltip(weft::div().w(100.).h(30.), "Copy")));
+        let mut ui = ui_with(
+            weft::div()
+                .size_full()
+                .child(weft::div().h(270.))
+                .child(Theme::light().tooltip(weft::div().w(100.).h(30.), "Copy")),
+        );
         move_to(&mut ui, point(50., 285.));
         let b = ui.bounds(tip(&ui)).unwrap();
         assert!(b.bottom() <= 270. + 30., "above: {b:?}");
@@ -197,7 +208,10 @@ mod tests {
         });
         ui.prepare();
         let at = ui.bounds(b).unwrap();
-        assert!(at.x <= 50. && 50. <= at.right() && at.y <= 15. && 15. <= at.bottom(), "the box covers the point: {at:?}");
+        assert!(
+            at.x <= 50. && 50. <= at.right() && at.y <= 15. && 15. <= at.bottom(),
+            "the box covers the point: {at:?}"
+        );
     }
 
     #[test]

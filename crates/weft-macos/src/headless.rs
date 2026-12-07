@@ -36,7 +36,11 @@ impl Headless {
     /// An app of the size in `options`, at `scale`, built as [`crate::run`]
     /// builds it. A size that gives no pixel is an `InvalidInput` error, and
     /// a Mac without a usable Metal device is the error of [`Renderer::new`].
-    pub fn new(options: &WindowOptions, scale: f64, build: impl FnOnce(&mut Ui) -> Box<dyn App>) -> io::Result<Headless> {
+    pub fn new(
+        options: &WindowOptions,
+        scale: f64,
+        build: impl FnOnce(&mut Ui) -> Box<dyn App>,
+    ) -> io::Result<Headless> {
         let (width, height) = (pixels(options.width, scale), pixels(options.height, scale));
         if width == 0 || height == 0 {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "the size gives no pixels"));
@@ -45,9 +49,19 @@ impl Headless {
         renderer.set_clear(options.clear);
         let text = CoreText::new(&renderer);
         let root: El = div().size_full();
-        let mut ui = Ui::new(Box::new(text), Size { w: options.width as f32, h: options.height as f32 }, scale as f32, root);
+        let mut ui =
+            Ui::new(Box::new(text), Size { w: options.width as f32, h: options.height as f32 }, scale as f32, root);
         let app = build(&mut ui);
-        Ok(Headless { ui, app, renderer, start: Instant::now(), frames: 0, width, height, menus: options.menus.clone() })
+        Ok(Headless {
+            ui,
+            app,
+            renderer,
+            start: Instant::now(),
+            frames: 0,
+            width,
+            height,
+            menus: options.menus.clone(),
+        })
     }
 
     /// The app's Ui, to read it or change it between frames, as a test does.
@@ -150,12 +164,15 @@ mod tests {
         let runs = Rc::new(std::cell::Cell::new(0));
         let counter = runs.clone();
         let save = Key { name: "s".into(), command: true, ..Default::default() };
-        let options = WindowOptions {
-            width: 100.,
-            height: 100.,
-            menus: vec![Menu::new("File").item(MenuItem::new("Save", move |_: &mut Ui| counter.set(counter.get() + 1)).shortcut(save.clone()))],
-            ..Default::default()
-        };
+        let options =
+            WindowOptions {
+                width: 100.,
+                height: 100.,
+                menus: vec![Menu::new("File").item(
+                    MenuItem::new("Save", move |_: &mut Ui| counter.set(counter.get() + 1)).shortcut(save.clone()),
+                )],
+                ..Default::default()
+            };
         let mut headless = Headless::new(&options, 1., |_| Box::new(())).expect("a headless app");
         assert!(headless.key(&save));
         assert_eq!(runs.get(), 1);

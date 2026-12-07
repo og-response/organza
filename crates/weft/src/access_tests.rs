@@ -176,19 +176,29 @@ fn a_set_label_wins_even_when_empty() {
 
 #[test]
 fn a_text_is_labelled_by_its_text_and_a_field_by_its_placeholder() {
-    let ui = ui_of(div().child(text("Hi")).child(text_input("").placeholder("Name")).child(text_input("").multiline().placeholder("Notes")));
+    let ui = ui_of(
+        div()
+            .child(text("Hi"))
+            .child(text_input("").placeholder("Name"))
+            .child(text_input("").multiline().placeholder("Notes")),
+    );
     assert_eq!(labels(&ui), vec!["Hi", "Name", "Notes"]);
 }
 
 #[test]
 fn a_button_is_labelled_by_its_shown_texts_joined_by_a_space() {
-    let ui = ui_of(div().child(div().on_click(|_, _| {}).child(text("Save")).child(text("now").access_hidden()).child(text("all"))));
+    let ui = ui_of(
+        div()
+            .child(div().on_click(|_, _| {}).child(text("Save")).child(text("now").access_hidden()).child(text("all"))),
+    );
     assert_eq!(labels(&ui), vec!["Save all"]);
 }
 
 #[test]
 fn a_heading_and_an_image_are_labelled_by_their_texts() {
-    let ui = ui_of(div().child(div().role(Role::Heading).child(text("Title"))).child(div().role(Role::Image).child(text("alt"))));
+    let ui = ui_of(
+        div().child(div().role(Role::Heading).child(text("Title"))).child(div().role(Role::Image).child(text("alt"))),
+    );
     assert_eq!(labels(&ui), vec!["Title", "alt"]);
 }
 
@@ -209,14 +219,22 @@ fn a_text_field_has_its_text_as_value_and_it_follows_the_text() {
 
 #[test]
 fn a_pop_up_button_has_its_shown_texts_as_value_and_none_when_empty() {
-    let ui = ui_of(div().child(div().role(Role::PopUpButton).focusable().on_click(|_, _| {}).child(text("Medium"))).child(div().role(Role::PopUpButton).focusable().child(text(""))));
+    let ui = ui_of(
+        div()
+            .child(div().role(Role::PopUpButton).focusable().on_click(|_, _| {}).child(text("Medium")))
+            .child(div().role(Role::PopUpButton).focusable().child(text(""))),
+    );
     let values: Vec<AccessValue> = ui.access_tree().into_iter().map(|n| n.value).collect();
     assert_eq!(values, vec![AccessValue::Text("Medium".into()), AccessValue::None]);
 }
 
 #[test]
 fn a_set_value_wins_and_other_roles_have_none() {
-    let ui = ui_of(div().child(div().role(Role::Group).access_value(AccessValue::Text("x".into()))).child(div().role(Role::Button).on_click(|_, _| {}).child(text("b"))));
+    let ui = ui_of(
+        div()
+            .child(div().role(Role::Group).access_value(AccessValue::Text("x".into())))
+            .child(div().role(Role::Button).on_click(|_, _| {}).child(text("b"))),
+    );
     let values: Vec<AccessValue> = ui.access_tree().into_iter().map(|n| n.value).collect();
     assert_eq!(values, vec![AccessValue::Text("x".into()), AccessValue::None]);
 }
@@ -266,7 +284,12 @@ fn can_press_is_true_for_a_node_with_an_on_click_handler() {
 
 #[test]
 fn can_adjust_is_true_for_a_slider_with_a_key_handler() {
-    let ui = ui_of(div().child(div().role(Role::Slider).on_key(|_, _, _| true)).child(div().role(Role::Slider)).child(div().role(Role::Group).on_key(|_, _, _| true)));
+    let ui = ui_of(
+        div()
+            .child(div().role(Role::Slider).on_key(|_, _, _| true))
+            .child(div().role(Role::Slider))
+            .child(div().role(Role::Group).on_key(|_, _, _| true)),
+    );
     let adjust: Vec<bool> = ui.access_tree().into_iter().map(|n| n.can_adjust).collect();
     assert_eq!(adjust, vec![true, false, false]);
 }
@@ -275,7 +298,11 @@ fn can_adjust_is_true_for_a_slider_with_a_key_handler() {
 fn access_press_clicks_without_moving_the_focus() {
     let clicks = Rc::new(Cell::new(0));
     let c = clicks.clone();
-    let mut ui = ui_of(div().child(div().role(Role::Button).focusable().on_click(move |_, _| c.set(c.get() + 1))).child(div().focusable().access_label("other")));
+    let mut ui = ui_of(
+        div()
+            .child(div().role(Role::Button).focusable().on_click(move |_, _| c.set(c.get() + 1)))
+            .child(div().focusable().access_label("other")),
+    );
     let (button, other) = (kid(&ui, ui.root(), 0), kid(&ui, ui.root(), 1));
     ui.focus(other);
     assert!(ui.access_press(button));
@@ -287,7 +314,12 @@ fn access_press_clicks_without_moving_the_focus() {
 fn access_press_is_false_for_a_node_that_is_not_listed_or_cannot_be_pressed() {
     let clicks = Rc::new(Cell::new(0));
     let c = clicks.clone();
-    let mut ui = ui_of(div().child(div().hidden().on_click(move |_, _| c.set(c.get() + 1))).child(labelled("g")).child(div().role(Role::Button).child(div().on_click(|_, _| {}))));
+    let mut ui = ui_of(
+        div()
+            .child(div().hidden().on_click(move |_, _| c.set(c.get() + 1)))
+            .child(labelled("g"))
+            .child(div().role(Role::Button).child(div().on_click(|_, _| {}))),
+    );
     let hidden = kid(&ui, ui.root(), 0);
     let group = kid(&ui, ui.root(), 1);
     assert!(!ui.access_press(hidden));
@@ -310,13 +342,17 @@ fn access_adjust_sends_right_for_up_and_left_for_down_to_the_own_handler_only() 
     let keys = Rc::new(RefCell::new(Vec::new()));
     let parent_calls = Rc::new(Cell::new(0));
     let (k, p) = (keys.clone(), parent_calls.clone());
-    let mut ui = ui_of(div().on_key(move |_, _, _| {
-        p.set(p.get() + 1);
-        true
-    }).child(div().role(Role::Slider).on_key(move |_, _, key| {
-        k.borrow_mut().push(key.name.clone());
-        true
-    })));
+    let mut ui = ui_of(
+        div()
+            .on_key(move |_, _, _| {
+                p.set(p.get() + 1);
+                true
+            })
+            .child(div().role(Role::Slider).on_key(move |_, _, key| {
+                k.borrow_mut().push(key.name.clone());
+                true
+            })),
+    );
     let slider = kid(&ui, ui.root(), 0);
     assert!(ui.access_adjust(slider, true));
     assert!(ui.access_adjust(slider, false));
@@ -326,7 +362,11 @@ fn access_adjust_sends_right_for_up_and_left_for_down_to_the_own_handler_only() 
 
 #[test]
 fn access_adjust_is_false_when_the_handler_does_not_use_the_key_or_the_node_cannot_adjust() {
-    let mut ui = ui_of(div().child(div().role(Role::Slider).on_key(|_, _, _| false)).child(div().role(Role::Group).on_key(|_, _, _| true)));
+    let mut ui = ui_of(
+        div()
+            .child(div().role(Role::Slider).on_key(|_, _, _| false))
+            .child(div().role(Role::Group).on_key(|_, _, _| true)),
+    );
     let (slider, group) = (kid(&ui, ui.root(), 0), kid(&ui, ui.root(), 1));
     assert!(!ui.access_adjust(slider, true));
     assert!(!ui.access_adjust(group, true));
@@ -406,10 +446,14 @@ fn access_returns_what_was_set_on_the_node() {
 
 #[test]
 fn a_handler_that_removes_a_sibling_during_a_press_does_not_panic() {
-    let mut ui = ui_of(div().child(div().role(Role::Button).on_click(|ui, _| {
-        let sibling = ui.children(ui.root())[1];
-        ui.remove(sibling);
-    })).child(labelled("sibling")));
+    let mut ui = ui_of(
+        div()
+            .child(div().role(Role::Button).on_click(|ui, _| {
+                let sibling = ui.children(ui.root())[1];
+                ui.remove(sibling);
+            }))
+            .child(labelled("sibling")),
+    );
     let b = kid(&ui, ui.root(), 0);
     assert!(ui.access_press(b));
     assert_eq!(ui.children(ui.root()).len(), 1);
@@ -444,10 +488,8 @@ fn a_page_root_with_a_label_is_a_group_and_with_a_role_keeps_it() {
 fn an_overlay_host_with_a_click_but_no_role_or_label_is_not_listed() {
     let mut ui = ui_of(labelled("page"));
     let host = ui.id(ui.overlay_host);
-    ui.nodes[ui.overlay_host as usize].handlers = Some(Box::new(crate::tree::Handlers {
-        on_click: Some(Box::new(|_, _| {})),
-        ..Default::default()
-    }));
+    ui.nodes[ui.overlay_host as usize].handlers =
+        Some(Box::new(crate::tree::Handlers { on_click: Some(Box::new(|_, _| {})), ..Default::default() }));
     let o = ui.open_overlay(labelled("o"), Overlay::default());
     let found: Vec<(NodeId, Option<NodeId>)> = ui.access_tree().iter().map(|n| (n.id, n.parent)).collect();
     assert!(!found.iter().any(|(id, _)| *id == host), "the host is not listed");
@@ -469,7 +511,11 @@ fn access_at_is_the_listed_node_under_the_point_or_its_nearest_listed_ancestor()
     let ui = ui_of(div().size_full().child(labelled("group").w(100.).h(100.).child(div().w(50.).h(50.))));
     let group = kid(&ui, ui.root(), 0);
     let before = ui.access_tree();
-    assert_eq!(ui.access_at(point(10., 10.)), Some(group), "the plain node under the point is not listed, so its group is");
+    assert_eq!(
+        ui.access_at(point(10., 10.)),
+        Some(group),
+        "the plain node under the point is not listed, so its group is"
+    );
     assert_eq!(ui.access_at(point(70., 70.)), Some(group), "the group itself");
     assert_eq!(ui.access_at(point(150., 150.)), None, "the page root under the point is not listed and has no parent");
     assert_eq!(ui.access_tree(), before, "changes nothing");
@@ -477,7 +523,11 @@ fn access_at_is_the_listed_node_under_the_point_or_its_nearest_listed_ancestor()
 
 #[test]
 fn access_at_skips_an_access_hidden_node_to_the_listed_ancestor() {
-    let ui = ui_of(div().size_full().child(labelled("group").w(100.).h(100.).child(div().w(50.).h(50.).role(Role::Button).access_hidden())));
+    let ui = ui_of(
+        div()
+            .size_full()
+            .child(labelled("group").w(100.).h(100.).child(div().w(50.).h(50.).role(Role::Button).access_hidden())),
+    );
     assert_eq!(ui.access_at(point(10., 10.)), Some(kid(&ui, ui.root(), 0)));
 }
 

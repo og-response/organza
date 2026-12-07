@@ -64,7 +64,8 @@ impl Ui {
         }
         let id = self.insert(host, usize::MAX, el).expect("the overlay host is live");
         let modal = options.modal;
-        let return_focus = self.focused().filter(|_| modal).map(|node| ReturnFocus { node, keyboard: self.focus_keyboard });
+        let return_focus =
+            self.focused().filter(|_| modal).map(|node| ReturnFocus { node, keyboard: self.focus_keyboard });
         if let (Some(handler), Some(n)) = (options.on_dismiss, self.resolve(id)) {
             self.nodes[n as usize].handlers.get_or_insert_with(Default::default).on_dismiss = Some(handler);
         }
@@ -83,7 +84,8 @@ impl Ui {
     /// Closes the overlays whose owner is no longer live, the first one at a
     /// time: each close may orphan more.
     pub(crate) fn close_orphans(&mut self) {
-        while let Some(id) = self.open_overlays.iter().find(|o| o.owner.is_some_and(|w| !self.is_live(w))).map(|o| o.id) {
+        while let Some(id) = self.open_overlays.iter().find(|o| o.owner.is_some_and(|w| !self.is_live(w))).map(|o| o.id)
+        {
             self.close_overlay(id);
         }
     }
@@ -123,7 +125,9 @@ impl Ui {
         if self.focused == NONE {
             return None;
         }
-        range.into_iter().find(|&j| self.resolve(self.open_overlays[j].id).is_some_and(|n| self.is_under(self.focused, n)))
+        range
+            .into_iter()
+            .find(|&j| self.resolve(self.open_overlays[j].id).is_some_and(|n| self.is_under(self.focused, n)))
     }
 
     /// Sets the focus back to the remembered node, with its look. Does nothing

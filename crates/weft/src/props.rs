@@ -18,8 +18,13 @@ struct World {
 fn world(seed: u64) -> World {
     let mut rng = Rng(seed.wrapping_mul(0xD1B5_4A32_D192_ED03) | 1);
     let slot = Slot::default();
-    let rows = (0..30).map(|i| div().h(20. + (i % 4) as f32 * 15.).bg(rgb(0x336699)).child(text("row"))).collect::<Vec<_>>();
-    let page = div().size_full().flex_col().child(div().w(200.).h(120.).overflow_scroll().slot(&slot).children(rows)).child(random_el(&mut rng, 4));
+    let rows =
+        (0..30).map(|i| div().h(20. + (i % 4) as f32 * 15.).bg(rgb(0x336699)).child(text("row"))).collect::<Vec<_>>();
+    let page = div()
+        .size_full()
+        .flex_col()
+        .child(div().w(200.).h(120.).overflow_scroll().slot(&slot).children(rows))
+        .child(random_el(&mut rng, 4));
     let ui = ui(page);
     World { ui, rng, scroller: slot.get().unwrap() }
 }
@@ -51,7 +56,9 @@ impl World {
                 let h = self.rng.below(200) as f32;
                 self.ui.set_style(n, |s| s.size.height = taffy::Dimension::length(h));
             }
-            2 if not_root => self.ui.set_style(n, |s| s.display = if s.display == taffy::Display::None { taffy::Display::Flex } else { taffy::Display::None }),
+            2 if not_root => self.ui.set_style(n, |s| {
+                s.display = if s.display == taffy::Display::None { taffy::Display::Flex } else { taffy::Display::None }
+            }),
             3 => {
                 let el = random_el(&mut self.rng, 2);
                 self.ui.append(n, el);
@@ -66,7 +73,8 @@ impl World {
                 self.ui.scroll_to(n, y);
             }
             7 => {
-                let (pos, delta) = (self.point(), point(self.rng.below(160) as f32 - 80., self.rng.below(160) as f32 - 80.));
+                let (pos, delta) =
+                    (self.point(), point(self.rng.below(160) as f32 - 80., self.rng.below(160) as f32 - 80.));
                 self.ui.dispatch(Event::Scroll { pos, delta });
             }
             8 => {
@@ -205,7 +213,10 @@ fn a_text_size_draws_glyphs_keyed_by_its_sixteenth_and_the_scale_or_draws_nothin
         let rounded = (px / 16f32.recip()).round() / 16.;
         if px.is_finite() && rounded > 0. && rounded <= 4096. {
             assert_eq!(keys.len(), 2, "size {px}");
-            assert!(keys.iter().all(|k| f32::from_bits(k.size_bits) == rounded && f32::from_bits(k.scale_bits) == scale), "size {px}: {keys:?}");
+            assert!(
+                keys.iter().all(|k| f32::from_bits(k.size_bits) == rounded && f32::from_bits(k.scale_bits) == scale),
+                "size {px}: {keys:?}"
+            );
         } else {
             assert!(keys.is_empty(), "size {px} drew {keys:?}");
         }
@@ -237,7 +248,13 @@ fn a_dashed_line_draws_one_solid_line_or_a_bounded_run_of_dashes() {
         let pick = |rng: &mut Rng| [f32::NAN, 0., -1., 0.001, 1., 5., 40.][rng.below(7)];
         let (dash, gap, len) = (pick(&mut rng), pick(&mut rng), 1. + rng.below(2000) as f32);
         let mut out = Vec::new();
-        let mut c = crate::canvas::Canvas { size: Size { w: 0., h: 0. }, origin: Point::default(), clip: NO_CLIP, alpha: 1., out: &mut out };
+        let mut c = crate::canvas::Canvas {
+            size: Size { w: 0., h: 0. },
+            origin: Point::default(),
+            clip: NO_CLIP,
+            alpha: 1.,
+            out: &mut out,
+        };
         c.dashed_line(point(0., 0.), point(len, 0.), 1., dash, gap, Color::BLACK);
         let shapes = out.len();
         let period = dash + gap;
@@ -260,10 +277,22 @@ fn the_root_is_the_node_the_app_gave_whether_it_has_a_layer_or_scrolls() {
         let mut root = div().h(h).w(100.);
         root = if layer { root.layer() } else { root };
         root = if scroll { root.overflow_y_scroll() } else { root };
-        let mut u = Ui::new(Box::new(FakeText::default()), size(800., 600.), 1., root.slot(&slot).child(div().w(10.).h(content).bg(rgb(0x00ff00))));
+        let mut u = Ui::new(
+            Box::new(FakeText::default()),
+            size(800., 600.),
+            1.,
+            root.slot(&slot).child(div().w(10.).h(content).bg(rgb(0x00ff00))),
+        );
         u.prepare();
         assert_eq!(u.root(), slot.get().unwrap());
-        assert!(u.plan().iter().any(|d| u.layer_instances(d.layer).0.iter().any(|i| i.color == rgb(0x00ff00).pack_premul())), "the child is drawn");
+        assert!(
+            u.plan().iter().any(|d| u
+                .layer_instances(d.layer)
+                .0
+                .iter()
+                .any(|i| i.color == rgb(0x00ff00).pack_premul())),
+            "the child is drawn"
+        );
         if scroll {
             let max = (content - h).max(0.);
             assert_eq!(u.max_scroll(u.root()), Some(max));
@@ -275,7 +304,21 @@ fn the_root_is_the_node_the_app_gave_whether_it_has_a_layer_or_scrolls() {
 
 /// A 60 by 40 card with a colour for each state, at (10, 10) of an 800 by 600 page.
 fn card(bg: Color, radius: f32, slot: &Slot) -> El {
-    div().size_full().child(div().absolute().left(10.).top(10.).w(60.).h(40.).bg(bg).rounded(radius).hover_bg(rgb(0x112233)).active_bg(rgb(0x223344)).focusable().focus_bg(rgb(0x334455)).slot(slot))
+    div().size_full().child(
+        div()
+            .absolute()
+            .left(10.)
+            .top(10.)
+            .w(60.)
+            .h(40.)
+            .bg(bg)
+            .rounded(radius)
+            .hover_bg(rgb(0x112233))
+            .active_bg(rgb(0x223344))
+            .focusable()
+            .focus_bg(rgb(0x334455))
+            .slot(slot),
+    )
 }
 
 fn enter_state(ui: &mut Ui, id: NodeId, state: usize) {
@@ -319,11 +362,27 @@ fn a_node_in_a_state_shows_what_a_fresh_node_with_the_new_base_shows() {
 
 /// A card at a random place with a random transform, and a child in it.
 fn moved_card(rng: &mut Rng, scale: f32) -> (Ui, NodeId, NodeId, Rect) {
-    let (x, y, w, h) = (50. + rng.below(300) as f32, 50. + rng.below(200) as f32, 40. + rng.below(120) as f32, 30. + rng.below(100) as f32);
+    let (x, y, w, h) = (
+        50. + rng.below(300) as f32,
+        50. + rng.below(200) as f32,
+        40. + rng.below(120) as f32,
+        30. + rng.below(100) as f32,
+    );
     let (dx, dy) = (rng.below(81) as f32 - 40., rng.below(81) as f32 - 40.);
     let (outer, inner) = (Slot::default(), Slot::default());
-    let card = div().absolute().left(x).top(y).w(w).h(h).bg(rgb(0x123456)).scale(scale).translate(dx, dy).slot(&outer).child(div().size_full().bg(rgb(0x654321)).slot(&inner));
-    let drawn = Rect::new(x + w / 2. + (-w / 2.) * scale + dx, y + h / 2. + (-h / 2.) * scale + dy, w * scale, h * scale);
+    let card = div()
+        .absolute()
+        .left(x)
+        .top(y)
+        .w(w)
+        .h(h)
+        .bg(rgb(0x123456))
+        .scale(scale)
+        .translate(dx, dy)
+        .slot(&outer)
+        .child(div().size_full().bg(rgb(0x654321)).slot(&inner));
+    let drawn =
+        Rect::new(x + w / 2. + (-w / 2.) * scale + dx, y + h / 2. + (-h / 2.) * scale + dy, w * scale, h * scale);
     (ui(div().size_full().child(card)), outer.get().unwrap(), inner.get().unwrap(), drawn)
 }
 
@@ -348,8 +407,18 @@ fn a_press_lands_where_the_node_is_drawn_and_a_node_that_cannot_be_drawn_is_neve
             let p = point(rng.below(800) as f32, rng.below(600) as f32);
             assert!(u.hit_test(p) != Some(outer) && u.hit_test(p) != Some(inner), "scale {scale} point {p:?}");
         }
-        let drawn_colours: Vec<u32> = u.plan().iter().flat_map(|d| u.layer_instances(d.layer).0[d.start as usize..(d.start + d.len) as usize].iter().map(|i| i.color)).collect();
-        assert!(!drawn_colours.contains(&rgb(0x123456).pack_premul()) && !drawn_colours.contains(&rgb(0x654321).pack_premul()), "scale {scale} drew its subtree");
+        let drawn_colours: Vec<u32> = u
+            .plan()
+            .iter()
+            .flat_map(|d| {
+                u.layer_instances(d.layer).0[d.start as usize..(d.start + d.len) as usize].iter().map(|i| i.color)
+            })
+            .collect();
+        assert!(
+            !drawn_colours.contains(&rgb(0x123456).pack_premul())
+                && !drawn_colours.contains(&rgb(0x654321).pack_premul()),
+            "scale {scale} drew its subtree"
+        );
     }
 }
 
@@ -456,14 +525,24 @@ fn an_anchored_overlay_stays_in_the_window_and_is_never_cut_to_a_strip() {
         let may_cover = i % 2 == 0;
         let align = if rng.below(2) == 0 { AnchorAlign::Start } else { AnchorAlign::Center };
         let a = Slot::default();
-        let mut u = Ui::new(Box::new(FakeText::default()), size(win_w, win_h), 1., div().size_full().child(div().absolute().left(ax).top(ay).w(aw).h(ah).scale(k).slot(&a)));
+        let mut u = Ui::new(
+            Box::new(FakeText::default()),
+            size(win_w, win_h),
+            1.,
+            div().size_full().child(div().absolute().left(ax).top(ay).w(aw).h(ah).scale(k).slot(&a)),
+        );
         u.prepare();
         let anchor = a.get().unwrap();
         let el = if may_cover { div().w(w).h(h).ignore_pointer() } else { div().w(w).h(h) };
-        let o = u.open_overlay(el, Overlay { anchor: Some(Anchor { node: anchor, gap: 4., align, match_width: false }), ..Default::default() });
+        let o = u.open_overlay(
+            el,
+            Overlay { anchor: Some(Anchor { node: anchor, gap: 4., align, match_width: false }), ..Default::default() },
+        );
         u.prepare();
         let b = u.bounds(o).unwrap();
-        let here = format!("window {win_w}x{win_h}, anchor {ax},{ay} {aw}x{ah} x{k}, overlay {w}x{h}, cover {may_cover}: {b:?}");
+        let here = format!(
+            "window {win_w}x{win_h}, anchor {ax},{ay} {aw}x{ah} x{k}, overlay {w}x{h}, cover {may_cover}: {b:?}"
+        );
         let e = 0.01;
         assert!(b.y >= EDGE - e && b.bottom() <= win_h - EDGE + e, "{here}");
         if w <= win_w - 2. * EDGE {
@@ -475,7 +554,8 @@ fn an_anchored_overlay_stays_in_the_window_and_is_never_cut_to_a_strip() {
             assert!((b.h - h.min(win_h - 2. * EDGE)).abs() <= e, "{here}");
         }
         let d = u.drawn_bounds(anchor).unwrap();
-        let (x0, x1, y0, y1) = (d.x.clamp(0., win_w), d.right().clamp(0., win_w), d.y.clamp(0., win_h), d.bottom().clamp(0., win_h));
+        let (x0, x1, y0, y1) =
+            (d.x.clamp(0., win_w), d.right().clamp(0., win_w), d.y.clamp(0., win_h), d.bottom().clamp(0., win_h));
         let below_room = win_h - EDGE - (y1 + 4.).max(EDGE);
         let above_room = (y0 - 4.).min(win_h - EDGE) - EDGE;
         if w <= win_w - 2. * EDGE {
@@ -502,7 +582,8 @@ fn reveal_leaves_room_for_the_ring_and_a_second_reveal_moves_nothing() {
             rows.push((h, ring + gap));
             els.push(div().h(h).bg(rgb(0x445566)).focusable().focus_ring(rgb(0x2563eb), ring, gap).slot(s));
         }
-        let mut u = ui(div().size_full().child(div().w(100.).h(100.).overflow_y_scroll().slot(&scroller).children(els)));
+        let mut u =
+            ui(div().size_full().child(div().w(100.).h(100.).overflow_y_scroll().slot(&scroller).children(els)));
         let view = scroller.get().unwrap();
         for _ in 0..12 {
             let k = rng.below(8);
@@ -516,7 +597,10 @@ fn reveal_leaves_room_for_the_ring_and_a_second_reveal_moves_nothing() {
             let (row, port) = (u.bounds(id).unwrap(), u.bounds(view).unwrap());
             if h + 2. * room <= port.h {
                 assert!(at == 0. || row.y - room >= port.y - 0.01, "row {k}: the ring is cut above");
-                assert!(at >= u.max_scroll(view).unwrap() - 0.01 || row.bottom() + room <= port.bottom() + 0.01, "row {k}: the ring is cut below");
+                assert!(
+                    at >= u.max_scroll(view).unwrap() - 0.01 || row.bottom() + room <= port.bottom() + 0.01,
+                    "row {k}: the ring is cut below"
+                );
             }
             let to = rng.below(500) as f32;
             u.scroll_to(view, to);
@@ -548,8 +632,19 @@ fn overlay_stack(rng: &mut Rng, ui: &mut Ui) -> Stack {
         let (modal, slots) = (rng.below(2) == 0, (0..rng.below(4)).map(|_| Slot::default()).collect::<Vec<_>>());
         let count = Rc::new(std::cell::Cell::new(0));
         let c = count.clone();
-        let on_dismiss: Option<Handler> = (!modal || rng.below(2) == 0).then(|| Box::new(move |_: &mut Ui, _: NodeId| c.set(c.get() + 1)) as Handler);
-        ui.open_overlay(div().absolute().left(100.).top(100.).w(60.).h(30.).flex().children(slots.iter().map(button).collect::<Vec<_>>()), Overlay { modal, on_dismiss, ..Default::default() });
+        let on_dismiss: Option<Handler> =
+            (!modal || rng.below(2) == 0).then(|| Box::new(move |_: &mut Ui, _: NodeId| c.set(c.get() + 1)) as Handler);
+        ui.open_overlay(
+            div()
+                .absolute()
+                .left(100.)
+                .top(100.)
+                .w(60.)
+                .h(30.)
+                .flex()
+                .children(slots.iter().map(button).collect::<Vec<_>>()),
+            Overlay { modal, on_dismiss, ..Default::default() },
+        );
         ui.prepare();
         groups.push((modal, slots.iter().map(|s| s.get().unwrap()).collect()));
         dismissed.push((count, modal));
@@ -583,12 +678,16 @@ fn tab_walks_the_page_or_the_top_modal_then_the_overlays_above_and_escape_stops_
             u.focus_next();
             seen.extend(u.focused());
         }
-        let expect: Vec<NodeId> = if order.is_empty() { Vec::new() } else { (0..=order.len()).map(|i| order[i % order.len()]).collect() };
+        let expect: Vec<NodeId> =
+            if order.is_empty() { Vec::new() } else { (0..=order.len()).map(|i| order[i % order.len()]).collect() };
         assert_eq!(seen, expect, "round {round}");
         u.blur();
         key_named(&mut u, "escape");
         if let Some(top) = stack.dismissed.iter().rposition(|d| d.1) {
-            assert!(stack.dismissed[..top].iter().all(|d| d.0.get() == 0), "round {round}: escape reached an overlay under the modal");
+            assert!(
+                stack.dismissed[..top].iter().all(|d| d.0.get() == 0),
+                "round {round}: escape reached an overlay under the modal"
+            );
         }
     }
 }
@@ -602,7 +701,10 @@ fn a_closed_modal_gives_back_the_focus_and_its_look_and_keeps_what_an_open_overl
         let focus = |u: &mut Ui, n: NodeId| if by_tab { u.focus_visible(n) } else { u.focus(n) };
         focus(&mut u, page[1]);
         let x = Slot::default();
-        let modal = u.open_overlay(div().absolute().left(100.).top(100.).w(60.).h(30.).child(button(&x)), Overlay { modal: true, ..Default::default() });
+        let modal = u.open_overlay(
+            div().absolute().left(100.).top(100.).w(60.).h(30.).child(button(&x)),
+            Overlay { modal: true, ..Default::default() },
+        );
         u.prepare();
         focus(&mut u, x.get().unwrap());
         u.close_overlay(modal);
@@ -611,8 +713,12 @@ fn a_closed_modal_gives_back_the_focus_and_its_look_and_keeps_what_an_open_overl
         assert_eq!(u.focus_keyboard, by_tab, "the focus look comes back as it was");
 
         let (y, z) = (Slot::default(), Slot::default());
-        let low = u.open_overlay(div().absolute().left(100.).top(100.).w(60.).h(30.).child(button(&z)), Overlay { modal: true, ..Default::default() });
-        let high = u.open_overlay(div().absolute().left(300.).top(100.).w(60.).h(30.).child(button(&y)), Overlay::default());
+        let low = u.open_overlay(
+            div().absolute().left(100.).top(100.).w(60.).h(30.).child(button(&z)),
+            Overlay { modal: true, ..Default::default() },
+        );
+        let high =
+            u.open_overlay(div().absolute().left(300.).top(100.).w(60.).h(30.).child(button(&y)), Overlay::default());
         u.prepare();
         u.focus(y.get().unwrap());
         u.close_overlay(low);
@@ -625,7 +731,8 @@ fn a_closed_modal_gives_back_the_focus_and_its_look_and_keeps_what_an_open_overl
 /// A page with a filler of `pad` px over a multi-line input of `text`, `w` px wide and `h` px high.
 fn input_page(pad: f32, text: &str, w: f32, h: f32) -> (Ui, NodeId) {
     let slot = Slot::default();
-    let u = ui(div().flex_col().child(div().h(pad)).child(text_input(text).multiline().w(w).h(h).slot(&slot)).size_full());
+    let u =
+        ui(div().flex_col().child(div().h(pad)).child(text_input(text).multiline().w(w).h(h).slot(&slot)).size_full());
     (u, slot.get().unwrap())
 }
 
@@ -635,7 +742,12 @@ fn random_text(rng: &mut Rng, len: usize, alphabet: &[char]) -> String {
 
 fn field_quads(u: &Ui, input: NodeId) -> Vec<Rect> {
     let f = u.resolve(u.children(input)[0]).unwrap();
-    u.layer_instances(u.nodes[f as usize].layer).0.iter().filter(|i| i.kind == KIND_QUAD).map(|i| Rect::new(i.rect[0], i.rect[1], i.rect[2], i.rect[3])).collect()
+    u.layer_instances(u.nodes[f as usize].layer)
+        .0
+        .iter()
+        .filter(|i| i.kind == KIND_QUAD)
+        .map(|i| Rect::new(i.rect[0], i.rect[1], i.rect[2], i.rect[3]))
+        .collect()
 }
 
 // df191f0: the caret after a space that hangs past a wrapped line was drawn outside the box.
@@ -651,7 +763,10 @@ fn the_caret_of_a_focused_input_stays_inside_its_box_through_edits_and_resizes()
         for _ in 0..12 {
             match rng.below(5) {
                 0 => drop(u.edit(EditCommand::Insert([" ", "a", "aa ", "\n"][rng.below(4)].into()))),
-                1 => drop(u.edit(EditCommand::Move([Motion::Left, Motion::Right, Motion::End, Motion::Start, Motion::Up, Motion::Down][rng.below(6)], false))),
+                1 => drop(u.edit(EditCommand::Move(
+                    [Motion::Left, Motion::Right, Motion::End, Motion::Start, Motion::Up, Motion::Down][rng.below(6)],
+                    false,
+                ))),
                 2 => {
                     let (nw, nh) = (16. + rng.below(160) as f32, 30. + rng.below(80) as f32);
                     u.set_style(id, |s| {
@@ -664,7 +779,13 @@ fn the_caret_of_a_focused_input_stays_inside_its_box_through_edits_and_resizes()
             }
             u.prepare();
             let (c, b) = (u.caret_rect(id).unwrap(), u.bounds(id).unwrap());
-            assert!(c.x >= b.x - 0.01 && c.right() <= b.right() + 0.01 && c.y >= b.y - 0.01 && c.bottom() <= b.bottom() + 0.01, "round {round}: the caret {c:?} is out of its box {b:?}");
+            assert!(
+                c.x >= b.x - 0.01
+                    && c.right() <= b.right() + 0.01
+                    && c.y >= b.y - 0.01
+                    && c.bottom() <= b.bottom() + 0.01,
+                "round {round}: the caret {c:?} is out of its box {b:?}"
+            );
         }
     }
 }
@@ -677,13 +798,17 @@ fn a_selection_is_one_whole_pixel_row_per_line_and_the_rows_meet() {
         let len = 1 + rng.below(12);
         let text = random_text(&mut rng, len, &['a', 'b', '\n', '\n']);
         let lines = text.split('\n').count();
-        let (mut u, id) = input_page(rng.below(30) as f32 + rng.below(10) as f32 / 10., &text, 200., 20. * lines as f32 + 10.);
+        let (mut u, id) =
+            input_page(rng.below(30) as f32 + rng.below(10) as f32 / 10., &text, 200., 20. * lines as f32 + 10.);
         u.set_input_selection(id, 0..text.len());
         u.prepare();
         let rows = field_quads(&u, id);
         assert_eq!(rows.len(), lines - usize::from(text.ends_with('\n')), "round {round}: {text:?}");
         for (i, r) in rows.iter().enumerate() {
-            assert!(r.w > 0. && (r.y - r.y.round()).abs() < 1e-3 && (r.bottom() - r.bottom().round()).abs() < 1e-3, "round {round}: {r:?}");
+            assert!(
+                r.w > 0. && (r.y - r.y.round()).abs() < 1e-3 && (r.bottom() - r.bottom().round()).abs() < 1e-3,
+                "round {round}: {r:?}"
+            );
             if i > 0 {
                 assert_eq!(rows[i - 1].bottom(), r.y, "round {round}: rows {i} do not meet");
             }
@@ -737,7 +862,12 @@ fn an_enter_starts_its_clock_at_the_first_frame_that_draws_its_node() {
         kinds[0] = rng.below(3);
         let mut wrappers = Vec::new();
         let node = Slot::default();
-        let mut el = div().h(20.).bg(rgb(0x0000ff)).transition(Timing::ease(ms(200), Curve::Linear)).enter_from(|p| p.opacity = 0.2).slot(&node);
+        let mut el = div()
+            .h(20.)
+            .bg(rgb(0x0000ff))
+            .transition(Timing::ease(ms(200), Curve::Linear))
+            .enter_from(|p| p.opacity = 0.2)
+            .slot(&node);
         for &k in kinds.iter().rev() {
             let s = Slot::default();
             let w = match k {
@@ -766,7 +896,10 @@ fn an_enter_starts_its_clock_at_the_first_frame_that_draws_its_node() {
         let t1 = t0 + Duration::from_secs(3);
         frame_at(&mut u, t1);
         let start = shown_opacity(&u, node.get().unwrap());
-        assert!((start - 0.2).abs() < 1e-3, "round {round} {kinds:?}: the first drawn frame shows the start, not {start}");
+        assert!(
+            (start - 0.2).abs() < 1e-3,
+            "round {round} {kinds:?}: the first drawn frame shows the start, not {start}"
+        );
         frame_at(&mut u, t1 + ms(100));
         let half = shown_opacity(&u, node.get().unwrap());
         assert!((half - 0.6).abs() < 1e-3, "round {round}: half way at half the time, not {half}");
@@ -779,7 +912,13 @@ fn a_frame_asked_for_while_drawing_is_kept_and_a_finished_ease_asks_for_none() {
     let mut rng = Rng(63);
     for round in 0..40 {
         let (a, dur) = (Slot::default(), 20 + rng.below(200) as u64);
-        let mut u = ui(div().size_full().child(div().h(20.).shadow(Color::BLACK, point(1., 1.), 4., 0.).transition(Timing::ease(ms(dur), Curve::Linear)).slot(&a)));
+        let mut u = ui(div().size_full().child(
+            div()
+                .h(20.)
+                .shadow(Color::BLACK, point(1., 1.), 4., 0.)
+                .transition(Timing::ease(ms(dur), Curve::Linear))
+                .slot(&a),
+        ));
         let id = a.get().unwrap();
         let t0 = u.now;
         let ask_at = rng.below(2) == 0;
@@ -802,7 +941,8 @@ fn a_frame_asked_for_while_drawing_is_kept_and_a_finished_ease_asks_for_none() {
 fn a_curve_follows_its_control_points_and_a_loop_keeps_its_round_for_a_year() {
     // A second reading of the curve in f64: find the parameter whose x is `t`, and take its y.
     let reference = |c: [f32; 4], t: f32| {
-        let (x1, y1, x2, y2) = (f64::from(c[0].clamp(0., 1.)), f64::from(c[1]), f64::from(c[2].clamp(0., 1.)), f64::from(c[3]));
+        let (x1, y1, x2, y2) =
+            (f64::from(c[0].clamp(0., 1.)), f64::from(c[1]), f64::from(c[2].clamp(0., 1.)), f64::from(c[3]));
         let b = |a: f64, c: f64, s: f64| 3. * (1. - s) * (1. - s) * s * a + 3. * (1. - s) * s * s * c + s * s * s;
         let (mut lo, mut hi) = (0f64, 1f64);
         for _ in 0..100 {
@@ -835,7 +975,11 @@ fn a_curve_follows_its_control_points_and_a_loop_keeps_its_round_for_a_year() {
         let whole = secs * 1000 / length * length;
         frame_at(&mut u, t0 + ms(whole + length * offset / 100));
         let want = (length * offset / 100) as f32 / length as f32;
-        assert!((last.get() - want).abs() < 2e-3, "after {secs} s of rounds of {length} ms the position was {}, not {want}", last.get());
+        assert!(
+            (last.get() - want).abs() < 2e-3,
+            "after {secs} s of rounds of {length} ms the position was {}, not {want}",
+            last.get()
+        );
     }
 }
 
@@ -859,11 +1003,17 @@ fn a_line_breaks_only_between_characters_and_leaves_none_out() {
         wrap_lines(&run, &text, 8. + rng.below(80) as f32, &mut lines);
         for pair in lines.windows(2) {
             let b = pair[1].start as usize;
-            assert!(pair[0].start < pair[1].start && (b == 0 || run.glyphs[b].cluster != run.glyphs[b - 1].cluster), "round {round} {text:?}: line breaks inside a character at glyph {b}");
+            assert!(
+                pair[0].start < pair[1].start && (b == 0 || run.glyphs[b].cluster != run.glyphs[b - 1].cluster),
+                "round {round} {text:?}: line breaks inside a character at glyph {b}"
+            );
         }
         for (i, g) in run.glyphs.iter().enumerate() {
             let is_space = text.as_bytes()[g.cluster as usize] == b' ';
-            assert!(is_space || lines.iter().any(|l| l.start as usize <= i && i < l.end as usize), "round {round} {text:?}: glyph {i} is on no line");
+            assert!(
+                is_space || lines.iter().any(|l| l.start as usize <= i && i < l.end as usize),
+                "round {round} {text:?}: glyph {i} is on no line"
+            );
         }
     }
 }
@@ -879,7 +1029,11 @@ fn a_node_that_takes_the_slot_of_a_pressed_or_fading_one_starts_clean() {
         let mut u = ui(div().size_full().flex_col());
         let page = u.root();
         let fading = rng.below(2) == 0;
-        let first = if fading { div().w(40.).h(40.).bg(rgb(0x111111)).transition(Timing::ease(ms(500), Curve::Linear)) } else { div().w(40.).h(40.).bg(rgb(0x111111)).active_bg(rgb(0x222222)) };
+        let first = if fading {
+            div().w(40.).h(40.).bg(rgb(0x111111)).transition(Timing::ease(ms(500), Curve::Linear))
+        } else {
+            div().w(40.).h(40.).bg(rgb(0x111111)).active_bg(rgb(0x222222))
+        };
         let a = u.append(page, first).unwrap();
         u.prepare();
         if fading {
@@ -919,7 +1073,14 @@ fn piece_el(kind: usize, rng: &mut Rng, images: &[ImageId], s: &[Slot]) -> El {
         // An image with a border: its paint changes move its parts about.
         0 => img(images[0]).w(30.).h(20.).border(1.).border_color(c(rng)).slot(&s[0]),
         // A layer that fades, with a press paint: a transition may end unseen.
-        1 => div().layer().transition(Timing::ease(ms(100), Curve::Linear)).active_bg(c(rng)).bg(c(rng)).slot(&s[0]).children(boxes(5)).child(text("fade").slot(&s[1])),
+        1 => div()
+            .layer()
+            .transition(Timing::ease(ms(100), Curve::Linear))
+            .active_bg(c(rng))
+            .bg(c(rng))
+            .slot(&s[0])
+            .children(boxes(5))
+            .child(text("fade").slot(&s[1])),
         // A wrapping row of texts that are cut or kept on one line.
         2 => {
             let t = |rng: &mut Rng, slot: &Slot, n: usize| match n {
@@ -927,20 +1088,51 @@ fn piece_el(kind: usize, rng: &mut Rng, images: &[ImageId], s: &[Slot]) -> El {
                 1 => text(word(rng)).line_clamp(2).whitespace_nowrap().flex_shrink_0().slot(slot),
                 _ => text(word(rng)).slot(slot),
             };
-            div().flex().flex_wrap().w(40. + rng.below(120) as f32).slot(&s[0]).child(t(rng, &s[1], 0)).child(t(rng, &s[2], 1)).child(t(rng, &s[3], 2))
+            div()
+                .flex()
+                .flex_wrap()
+                .w(40. + rng.below(120) as f32)
+                .slot(&s[0])
+                .child(t(rng, &s[1], 0))
+                .child(t(rng, &s[2], 1))
+                .child(t(rng, &s[3], 2))
         }
         // Nodes in and out of the flow, to be swapped.
-        3 => div().h(60.).w(200.).slot(&s[0]).child(div().w(20.).h(20.)).child(swapped_in(rng)).child(div().w(10.).h(10.)),
+        3 => div()
+            .h(60.)
+            .w(200.)
+            .slot(&s[0])
+            .child(div().w(20.).h(20.))
+            .child(swapped_in(rng))
+            .child(div().w(10.).h(10.)),
         // Rows that hide and show under a parent whose padding changes.
-        4 => div().flex_col().p(3.).slot(&s[0]).child(div().h(20.).bg(c(rng)).slot(&s[1])).child(div().h(20.).bg(c(rng)).slot(&s[2])).child(div().h(20.).bg(c(rng)).slot(&s[3])),
+        4 => div()
+            .flex_col()
+            .p(3.)
+            .slot(&s[0])
+            .child(div().h(20.).bg(c(rng)).slot(&s[1]))
+            .child(div().h(20.).bg(c(rng)).slot(&s[2]))
+            .child(div().h(20.).bg(c(rng)).slot(&s[3])),
         // A tree of padded nodes, to be moved into layers.
-        5 => div().p(0.1 + rng.below(30) as f32 * 0.1).slot(&s[0]).child(div().p(0.3).slot(&s[1]).child(div().p(0.7 + rng.below(9) as f32 * 0.1).slot(&s[2]).child(div().size(10.).bg(c(rng)).slot(&s[3])))),
+        5 => {
+            div().p(0.1 + rng.below(30) as f32 * 0.1).slot(&s[0]).child(div().p(0.3).slot(&s[1]).child(
+                div().p(0.7 + rng.below(9) as f32 * 0.1).slot(&s[2]).child(div().size(10.).bg(c(rng)).slot(&s[3])),
+            ))
+        }
         // An input that an ancestor moves.
-        6 => div().p(5.).slot(&s[0]).child(div().p(3.).slot(&s[1]).child(text_input("ab cd").multiline().w(80.).h(40.).slot(&s[2]))),
+        6 => div()
+            .p(5.)
+            .slot(&s[0])
+            .child(div().p(3.).slot(&s[1]).child(text_input("ab cd").multiline().w(80.).h(40.).slot(&s[2]))),
         // A text that clips, with a hover paint.
         7 => div().flex().w(80.).child(text("hello world").overflow_hidden().w(60.).hover_bg(c(rng)).slot(&s[0])),
         // Percent heights.
-        _ => div().h(200.).flex_col().slot(&s[0]).child(div().style(|st| st.size.height = taffy::Dimension::percent(0.5)).bg(c(rng))).child(div().style(|st| st.min_size.height = taffy::LengthPercentageAuto::percent(0.25)).bg(c(rng))),
+        _ => div()
+            .h(200.)
+            .flex_col()
+            .slot(&s[0])
+            .child(div().style(|st| st.size.height = taffy::Dimension::percent(0.5)).bg(c(rng)))
+            .child(div().style(|st| st.min_size.height = taffy::LengthPercentageAuto::percent(0.25)).bg(c(rng))),
     }
 }
 
@@ -964,8 +1156,16 @@ fn poke(u: &mut Ui, p: &Piece, rng: &mut Rng, images: &[ImageId], now: &mut std:
             match rng.below(5) {
                 0 => u.set_paint(id(0), |p| p.gradient = Some(Gradient { angle: 45., from: a, to: b })),
                 1 => u.set_paint(id(0), |p| p.gradient = None),
-                2 => u.set_paint(id(0), |p| p.border_color = if p.border_color == Color::TRANSPARENT { a } else { Color::TRANSPARENT }),
-                3 => u.set_paint(id(0), |p| p.shadow = if p.shadow.is_some() { None } else { Some(Shadow { color: a, offset: point(1., 1.), blur: 3., spread: 0. }) }),
+                2 => u.set_paint(id(0), |p| {
+                    p.border_color = if p.border_color == Color::TRANSPARENT { a } else { Color::TRANSPARENT }
+                }),
+                3 => u.set_paint(id(0), |p| {
+                    p.shadow = if p.shadow.is_some() {
+                        None
+                    } else {
+                        Some(Shadow { color: a, offset: point(1., 1.), blur: 3., spread: 0. })
+                    }
+                }),
                 _ => u.set_paint(id(0), |p| p.image = (pick != 0).then_some(ImageFill { id: images[pick], fit })),
             }
         }
@@ -1009,7 +1209,10 @@ fn poke(u: &mut Ui, p: &Piece, rng: &mut Rng, images: &[ImageId], now: &mut std:
         4 => match rng.below(3) {
             0 => {
                 let r = id(1 + rng.below(3));
-                u.set_style(r, |s| s.display = if s.display == taffy::Display::None { taffy::Display::Flex } else { taffy::Display::None });
+                u.set_style(r, |s| {
+                    s.display =
+                        if s.display == taffy::Display::None { taffy::Display::Flex } else { taffy::Display::None }
+                });
             }
             1 => {
                 let pad = rng.below(12) as f32;
@@ -1077,7 +1280,13 @@ fn changes_aimed_at_each_known_bug_match_a_full_rebuild() {
             pieces.push((kind, slots));
         }
         u.prepare();
-        let pieces: Vec<Piece> = pieces.into_iter().map(|(kind, s)| Piece { kind, ids: s.iter().map(|s| s.get().unwrap_or(NodeId { idx: 0, generation: 0 })).collect() }).collect();
+        let pieces: Vec<Piece> = pieces
+            .into_iter()
+            .map(|(kind, s)| Piece {
+                kind,
+                ids: s.iter().map(|s| s.get().unwrap_or(NodeId { idx: 0, generation: 0 })).collect(),
+            })
+            .collect();
         let mut now = u.now;
         for step in 0..40 {
             for _ in 0..1 + rng.below(3) {
@@ -1116,7 +1325,11 @@ fn text_page(variant: usize, w: f32, t: &str) -> El {
         4 => text(t).whitespace_nowrap().line_clamp(2).flex_shrink_0(),
         _ => text(t).whitespace_nowrap().w(160.).overflow_hidden().hover_bg(rgb(0x445566)),
     };
-    if variant.is_multiple_of(2) { div().size_full().child(div().w(w).flex().child(node)) } else { div().size_full().child(div().w(w).child(node)) }
+    if variant.is_multiple_of(2) {
+        div().size_full().child(div().w(w).flex().child(node))
+    } else {
+        div().size_full().child(div().w(w).child(node))
+    }
 }
 
 // 03bb6c5, 51f64bb, 99b1f04, bb3212e: `set_text` patched a line in place where a layout was due, so the
@@ -1138,12 +1351,20 @@ fn a_text_set_looks_like_the_same_text_built_from_scratch() {
                 live.set_viewport(size(300. + rng.below(2) as f32 * 40., 200.), 1.);
             }
             let fresh = built(live.viewport(), text_page(variant, w, &t));
-            same_picture(&mut live, &fresh, &format!("round {round} step {step} variant {variant} width {w} text {t:?}"));
+            same_picture(
+                &mut live,
+                &fresh,
+                &format!("round {round} step {step} variant {variant} width {w} text {t:?}"),
+            );
             if variant == 5 {
                 // A text that clips cuts its glyphs at its own box, whichever way they were drawn.
                 let b = live.bounds(id).unwrap();
                 for g in instances(&live).into_iter().flat_map(|(_, v)| v).filter(|i| i.kind == KIND_GLYPH) {
-                    assert!(g.clip[0] >= b.x - 0.01 && g.clip[2] <= b.right() + 0.01, "round {round} step {step}: a glyph is cut at {:?}, outside the box {b:?}", g.clip);
+                    assert!(
+                        g.clip[0] >= b.x - 0.01 && g.clip[2] <= b.right() + 0.01,
+                        "round {round} step {step}: a glyph is cut at {:?}, outside the box {b:?}",
+                        g.clip
+                    );
                 }
             }
         }
@@ -1153,11 +1374,16 @@ fn a_text_set_looks_like_the_same_text_built_from_scratch() {
 fn percent_page(heights: &[(usize, f32)], column: bool) -> El {
     let mut page = if column { div().size_full().flex_col() } else { div().size_full() };
     for &(kind, p) in heights {
-        page = page.child(div().style(move |s| match kind {
-            0 => s.size.height = taffy::Dimension::percent(p),
-            1 => s.min_size.height = taffy::LengthPercentageAuto::percent(p),
-            _ => s.max_size.height = taffy::LengthPercentageAuto::percent(p),
-        }).bg(rgb(0x335577)).child(text("c")));
+        page = page.child(
+            div()
+                .style(move |s| match kind {
+                    0 => s.size.height = taffy::Dimension::percent(p),
+                    1 => s.min_size.height = taffy::LengthPercentageAuto::percent(p),
+                    _ => s.max_size.height = taffy::LengthPercentageAuto::percent(p),
+                })
+                .bg(rgb(0x335577))
+                .child(text("c")),
+        );
     }
     page
 }
@@ -1167,13 +1393,18 @@ fn percent_page(heights: &[(usize, f32)], column: bool) -> El {
 fn percent_heights_follow_the_window_as_they_do_in_a_page_built_there() {
     let mut rng = Rng(83);
     for round in 0..120 {
-        let spec: Vec<(usize, f32)> = (0..1 + rng.below(3)).map(|_| (rng.below(3), [0.1, 0.25, 0.5, 1.][rng.below(4)])).collect();
+        let spec: Vec<(usize, f32)> =
+            (0..1 + rng.below(3)).map(|_| (rng.below(3), [0.1, 0.25, 0.5, 1.][rng.below(4)])).collect();
         let column = rng.below(2) == 0;
         let mut live = built(size(400., 100. + rng.below(500) as f32), percent_page(&spec, column));
         for step in 0..3 {
             let to = size(400., 100. + rng.below(500) as f32);
             live.set_viewport(to, 1.);
-            same_picture(&mut live, &built(to, percent_page(&spec, column)), &format!("round {round} step {step} {spec:?} column {column}"));
+            same_picture(
+                &mut live,
+                &built(to, percent_page(&spec, column)),
+                &format!("round {round} step {step} {spec:?} column {column}"),
+            );
         }
     }
 }
@@ -1181,7 +1412,11 @@ fn percent_heights_follow_the_window_as_they_do_in_a_page_built_there() {
 // bb3212e: a node that is out of the flow took the slot of one removed in the same frame and was not laid out.
 #[test]
 fn an_out_of_flow_node_swapped_in_a_frame_is_laid_out_as_a_page_built_with_it() {
-    let positions = [(taffy::Position::Fixed, taffy::Position::Relative), (taffy::Position::Absolute, taffy::Position::Static), (taffy::Position::Absolute, taffy::Position::Relative)];
+    let positions = [
+        (taffy::Position::Fixed, taffy::Position::Relative),
+        (taffy::Position::Absolute, taffy::Position::Static),
+        (taffy::Position::Absolute, taffy::Position::Relative),
+    ];
     let mut rng = Rng(85);
     for round in 0..60 {
         let (pos, holder_pos) = positions[rng.below(3)];
@@ -1205,7 +1440,8 @@ fn an_out_of_flow_node_swapped_in_a_frame_is_laid_out_as_a_page_built_with_it() 
 
 fn rows_page(hidden: &[bool], pad: f32, widths: &[f32]) -> El {
     let rows = (0..hidden.len()).map(|i| {
-        let row = div().flex_row().w(widths[i]).child(text(format!("row {i}"))).child(div().w(40.).child(text("value")));
+        let row =
+            div().flex_row().w(widths[i]).child(text(format!("row {i}"))).child(div().w(40.).child(text("value")));
         if hidden[i] { row.hidden() } else { row }
     });
     div().size_full().flex_col().p(pad).children(rows.collect::<Vec<_>>())
@@ -1228,7 +1464,9 @@ fn rows_hidden_shown_moved_and_resized_look_like_a_page_built_with_that_state() 
                         hidden[i] = !hidden[i];
                         let show = !hidden[i];
                         let row = live.children(live.root())[i];
-                        live.set_style(row, |s| s.display = if show { taffy::Display::Flex } else { taffy::Display::None });
+                        live.set_style(row, |s| {
+                            s.display = if show { taffy::Display::Flex } else { taffy::Display::None }
+                        });
                     }
                     1 => {
                         pad = rng.below(10) as f32;
@@ -1244,7 +1482,11 @@ fn rows_hidden_shown_moved_and_resized_look_like_a_page_built_with_that_state() 
             if rng.below(2) == 0 {
                 live.prepare();
             }
-            same_picture(&mut live, &built(size(400., 300.), rows_page(&hidden, pad, &widths)), &format!("round {round} step {step}"));
+            same_picture(
+                &mut live,
+                &built(size(400., 300.), rows_page(&hidden, pad, &widths)),
+                &format!("round {round} step {step}"),
+            );
         }
     }
 }
@@ -1255,7 +1497,21 @@ fn a_fading_layer_that_was_pressed_and_painted_ends_as_a_page_built_with_its_las
     let mut rng = Rng(89);
     let card = |opacity: f32, bg: Color, child: Color| {
         let s = (Slot::default(), Slot::default());
-        (div().size_full().child(div().w(100.).h(100.).layer().transition(ms(100)).opacity(opacity).bg(bg).active_bg(rgb(0xff0000)).slot(&s.0).child(div().w(50.).h(50.).bg(child).slot(&s.1))), s)
+        (
+            div().size_full().child(
+                div()
+                    .w(100.)
+                    .h(100.)
+                    .layer()
+                    .transition(ms(100))
+                    .opacity(opacity)
+                    .bg(bg)
+                    .active_bg(rgb(0xff0000))
+                    .slot(&s.0)
+                    .child(div().w(50.).h(50.).bg(child).slot(&s.1)),
+            ),
+            s,
+        )
     };
     for round in 0..60 {
         let (mut opacity, mut bg, mut child) = (1., rgb(0x112233), rgb(0x00ff00));
@@ -1333,17 +1589,32 @@ fn a_glyph_is_drawn_from_its_own_face_and_at_its_own_height() {
         let (scale, count) = ([1., 2., 3.][rng.below(3)], 3 + rng.below(8));
         let t = "x".repeat(count);
         let keys = Rc::new(std::cell::RefCell::new(Vec::new()));
-        let mut u = Ui::new(Box::new(Shaky { inner: FakeText::default(), keys: keys.clone() }), size(800., 600.), scale, div().size_full().child(text(t)));
+        let mut u = Ui::new(
+            Box::new(Shaky { inner: FakeText::default(), keys: keys.clone() }),
+            size(800., 600.),
+            scale,
+            div().size_full().child(text(t)),
+        );
         u.prepare();
         let mut fonts: Vec<u32> = keys.borrow().iter().map(|k| k.font.0).collect();
         fonts.sort();
         fonts.dedup();
         assert_eq!(fonts, (1..=count.min(3) as u32).collect::<Vec<_>>(), "every glyph asks for its own face");
-        let ys: Vec<f32> = instances(&u).into_iter().flat_map(|(_, v)| v).filter(|i| i.kind == KIND_GLYPH).map(|i| i.rect[1]).collect();
+        let ys: Vec<f32> = instances(&u)
+            .into_iter()
+            .flat_map(|(_, v)| v)
+            .filter(|i| i.kind == KIND_GLYPH)
+            .map(|i| i.rect[1])
+            .collect();
         assert_eq!(ys.len(), count);
         for (i, y) in ys.iter().enumerate() {
             let lift = |i: usize| ((i % 5) as f32 * 1.3 * scale).round() / scale;
-            assert!((ys[0] - y - (lift(i) - lift(0))).abs() < 1e-3, "glyph {i} sits {} above the first, not {}", ys[0] - y, lift(i) - lift(0));
+            assert!(
+                (ys[0] - y - (lift(i) - lift(0))).abs() < 1e-3,
+                "glyph {i} sits {} above the first, not {}",
+                ys[0] - y,
+                lift(i) - lift(0)
+            );
         }
     }
 }
@@ -1359,12 +1630,21 @@ fn a_text_moved_by_a_fraction_keeps_its_glyphs_on_device_pixels_and_their_gaps()
             let u = Ui::new(Box::new(FakeText::default()), size(800., 600.), scale, div().size_full().child(el));
             let mut u = u;
             u.prepare();
-            instances(&u).into_iter().flat_map(|(_, v)| v).filter(|i| i.kind == KIND_GLYPH).map(|i| i.rect).collect::<Vec<_>>()
+            instances(&u)
+                .into_iter()
+                .flat_map(|(_, v)| v)
+                .filter(|i| i.kind == KIND_GLYPH)
+                .map(|i| i.rect)
+                .collect::<Vec<_>>()
         };
         let (plain, moved) = (glyphs(text("abcdefg")), glyphs(text("abcdefg").translate(dx, dy)));
         assert_eq!(plain.len(), moved.len());
         for (m, p) in moved.iter().zip(&plain) {
-            assert!((m[0] * scale - (m[0] * scale).round()).abs() < 1e-3 && (m[1] * scale - (m[1] * scale).round()).abs() < 1e-3, "{m:?} is between device pixels at scale {scale}");
+            assert!(
+                (m[0] * scale - (m[0] * scale).round()).abs() < 1e-3
+                    && (m[1] * scale - (m[1] * scale).round()).abs() < 1e-3,
+                "{m:?} is between device pixels at scale {scale}"
+            );
             assert!(((m[0] - moved[0][0]) - (p[0] - plain[0][0])).abs() < 1e-3, "the gap between glyphs changed");
         }
     }
@@ -1412,11 +1692,14 @@ fn what_a_hover_handler_adds_has_its_place_in_the_frame_of_the_hover() {
         let mut u = ui(div().size_full());
         u.dispatch(Event::MouseMove { pos: point(30., 30.) });
         u.prepare();
-        u.append(u.root(), div().absolute().left(20.).top(20.).w(100.).h(60.).on_hover(move |ui, id, on| {
-            if on && a.get().is_none() {
-                a.set(ui.append(id, div().w(w).h(h)));
-            }
-        }));
+        u.append(
+            u.root(),
+            div().absolute().left(20.).top(20.).w(100.).h(60.).on_hover(move |ui, id, on| {
+                if on && a.get().is_none() {
+                    a.set(ui.append(id, div().w(w).h(h)));
+                }
+            }),
+        );
         u.prepare();
         let kid = added.get().expect("the handler ran");
         assert_eq!(u.layout_size(kid).map(|s| (s.w, s.h)), Some((w, h)), "round {round}");
@@ -1429,7 +1712,10 @@ fn an_overlay_never_outlives_its_owner() {
     each_step(|w, seed| {
         if w.rng.below(4) == 0 {
             let owner = w.node();
-            w.ui.open_overlay(div().absolute().left(5.).top(5.).w(20.).h(20.), Overlay { owner: Some(owner), ..Default::default() });
+            w.ui.open_overlay(
+                div().absolute().left(5.).top(5.).w(20.).h(20.),
+                Overlay { owner: Some(owner), ..Default::default() },
+            );
         }
         w.ui.prepare();
         for o in w.ui.open_overlays.iter() {
@@ -1444,11 +1730,27 @@ fn what_a_scaled_or_moved_child_of_a_clipping_parent_draws_stays_inside_the_pare
     let mut rng = Rng(99);
     for round in 0..60 {
         let (k, dx, dy) = ([0.4, 1., 2., 3.5][rng.below(4)], rng.below(120) as f32 - 60., rng.below(120) as f32 - 60.);
-        let child = if rng.below(2) == 0 { div().scale(k).translate(dx, dy) } else { div().layer().scale(k).translate(dx, dy) };
-        let u = ui(div().size_full().child(div().absolute().left(60.).top(60.).w(60.).h(60.).overflow_hidden().child(child.w(60.).h(60.).child(div().size(60.).bg(rgb(0x00ff00))))));
+        let child =
+            if rng.below(2) == 0 { div().scale(k).translate(dx, dy) } else { div().layer().scale(k).translate(dx, dy) };
+        let u = ui(div().size_full().child(
+            div()
+                .absolute()
+                .left(60.)
+                .top(60.)
+                .w(60.)
+                .h(60.)
+                .overflow_hidden()
+                .child(child.w(60.).h(60.).child(div().size(60.).bg(rgb(0x00ff00)))),
+        ));
         let parent = Rect::new(60., 60., 60., 60.);
         for r in drawn_areas(&u) {
-            assert!(r.x >= parent.x - 0.01 && r.y >= parent.y - 0.01 && r.right() <= parent.right() + 0.01 && r.bottom() <= parent.bottom() + 0.01, "round {round}: scale {k} move {dx},{dy} draws {r:?}");
+            assert!(
+                r.x >= parent.x - 0.01
+                    && r.y >= parent.y - 0.01
+                    && r.right() <= parent.right() + 0.01
+                    && r.bottom() <= parent.bottom() + 0.01,
+                "round {round}: scale {k} move {dx},{dy} draws {r:?}"
+            );
         }
     }
 }
@@ -1460,7 +1762,9 @@ fn the_caret_an_input_reports_is_where_a_scaled_input_draws_it() {
     for _ in 0..30 {
         let k = [0.5, 1., 1.5, 2.][rng.below(4)];
         let slot = Slot::default();
-        let mut u = ui(div().size_full().child(div().absolute().left(40.).top(30.).child(text_input("hello").w(120.).slot(&slot))));
+        let mut u = ui(div()
+            .size_full()
+            .child(div().absolute().left(40.).top(30.).child(text_input("hello").w(120.).slot(&slot))));
         let id = slot.get().unwrap();
         u.focus(id);
         u.prepare();
@@ -1469,7 +1773,12 @@ fn the_caret_an_input_reports_is_where_a_scaled_input_draws_it() {
         u.prepare();
         let (scaled, b) = (u.caret_rect(id).unwrap(), u.bounds(id).unwrap());
         let c = b.center();
-        assert!((scaled.x - (c.x + (plain.x - c.x) * k)).abs() < 1e-2 && (scaled.w - plain.w * k).abs() < 1e-2 && (scaled.h - plain.h * k).abs() < 1e-2, "{plain:?} at scale {k} became {scaled:?}");
+        assert!(
+            (scaled.x - (c.x + (plain.x - c.x) * k)).abs() < 1e-2
+                && (scaled.w - plain.w * k).abs() < 1e-2
+                && (scaled.h - plain.h * k).abs() < 1e-2,
+            "{plain:?} at scale {k} became {scaled:?}"
+        );
     }
 }
 
@@ -1489,7 +1798,13 @@ fn an_input_whose_box_grows_shows_its_text_from_the_top() {
         u.set_style(id, |s| s.size.height = taffy::Dimension::length(tall));
         u.prepare();
         let f = u.resolve(u.children(id)[0]).unwrap();
-        let top = u.layer_instances(u.nodes[f as usize].layer).0.iter().filter(|i| i.kind == KIND_GLYPH).map(|i| i.rect[1]).fold(f32::MAX, f32::min);
+        let top = u
+            .layer_instances(u.nodes[f as usize].layer)
+            .0
+            .iter()
+            .filter(|i| i.kind == KIND_GLYPH)
+            .map(|i| i.rect[1])
+            .fold(f32::MAX, f32::min);
         assert!(top >= -0.01, "round {round}: the text starts {top} above the box");
     }
 }
@@ -1499,7 +1814,8 @@ fn an_input_whose_box_grows_shows_its_text_from_the_top() {
 fn a_ruled_text_draws_a_rule_whenever_it_draws_a_glyph_even_a_lone_ellipsis() {
     let mut rng = Rng(111);
     for round in 0..150 {
-        let (w, px, word) = (rng.below(60) as f32, 10. + rng.below(12) as f32, ["gamma", "a bc", "x", "gamma delta"][rng.below(4)]);
+        let (w, px, word) =
+            (rng.below(60) as f32, 10. + rng.below(12) as f32, ["gamma", "a bc", "x", "gamma delta"][rng.below(4)]);
         let el = match round % 4 {
             0 => text(word).underline(),
             1 => text(word).line_through(),
@@ -1508,14 +1824,21 @@ fn a_ruled_text_draws_a_rule_whenever_it_draws_a_glyph_even_a_lone_ellipsis() {
         };
         let u = ui(div().w(w).child(el.text_size(px).truncate()));
         let drawn: Vec<u32> = instances(&u).into_iter().flat_map(|(_, v)| v).map(|i| i.kind).collect();
-        let (glyphs, rules) = (drawn.iter().filter(|&&k| k == KIND_GLYPH).count(), drawn.iter().filter(|&&k| k == KIND_QUAD).count());
-        assert!(glyphs == 0 || rules > 0, "round {round}: {glyphs} glyphs and no rule at width {w}, size {px}, {word:?}");
+        let (glyphs, rules) =
+            (drawn.iter().filter(|&&k| k == KIND_GLYPH).count(), drawn.iter().filter(|&&k| k == KIND_QUAD).count());
+        assert!(
+            glyphs == 0 || rules > 0,
+            "round {round}: {glyphs} glyphs and no rule at width {w}, size {px}, {word:?}"
+        );
     }
 }
 
 /// A grid of one cell, `cell` px wide and high, in a page, with `child` in it. Gives the page and the child.
 fn in_a_cell(child: El, cell: (f32, f32)) -> (Ui, NodeId) {
-    let u = built(size(800., 600.), div().child(div().grid_columns([Track::Px(cell.0)]).grid_rows([Track::Px(cell.1)]).child(child)));
+    let u = built(
+        size(800., 600.),
+        div().child(div().grid_columns([Track::Px(cell.0)]).grid_rows([Track::Px(cell.1)]).child(child)),
+    );
     let child = u.children(u.children(u.root())[0])[0];
     (u, child)
 }
@@ -1527,7 +1850,10 @@ fn a_grid_child_with_a_ratio_keeps_the_sides_it_states_and_derives_the_other_ins
     for round in 0..300 {
         let ratio = [0.5, 1., 2., 3.][rng.below(4)];
         let mut limits = || {
-            let (a, b) = ((rng.below(2) == 0).then(|| 10. + rng.below(90) as f32), (rng.below(2) == 0).then(|| 10. + rng.below(90) as f32));
+            let (a, b) = (
+                (rng.below(2) == 0).then(|| 10. + rng.below(90) as f32),
+                (rng.below(2) == 0).then(|| 10. + rng.below(90) as f32),
+            );
             match (a, b) {
                 (Some(a), Some(b)) => (Some(a.min(b)), Some(a.max(b))),
                 other => other,
@@ -1539,7 +1865,12 @@ fn a_grid_child_with_a_ratio_keeps_the_sides_it_states_and_derives_the_other_ins
         let mut el = div().style(move |s| s.aspect_ratio = Some(ratio));
         el = if stated != 1 && stated != 3 { el.w(w) } else { el };
         el = if stated != 0 && stated != 3 { el.h(h) } else { el };
-        for (limit, set) in [(w_lim.0, El::min_w as fn(El, f32) -> El), (w_lim.1, El::max_w), (h_lim.0, El::min_h), (h_lim.1, El::max_h)] {
+        for (limit, set) in [
+            (w_lim.0, El::min_w as fn(El, f32) -> El),
+            (w_lim.1, El::max_w),
+            (h_lim.0, El::min_h),
+            (h_lim.1, El::max_h),
+        ] {
             if let Some(v) = limit {
                 el = set(el, v);
             }
@@ -1557,7 +1888,12 @@ fn a_grid_child_with_a_ratio_keeps_the_sides_it_states_and_derives_the_other_ins
         };
         let (u, child) = in_a_cell(el, (400., 400.));
         let b = u.bounds(child).unwrap();
-        assert!((b.w - ew).abs() < 0.01 && (b.h - eh).abs() < 0.01, "round {round}: {}x{} is not {ew}x{eh}: ratio {ratio}, stated {stated}, w {w} {w_lim:?}, h {h} {h_lim:?}", b.w, b.h);
+        assert!(
+            (b.w - ew).abs() < 0.01 && (b.h - eh).abs() < 0.01,
+            "round {round}: {}x{} is not {ew}x{eh}: ratio {ratio}, stated {stated}, w {w} {w_lim:?}, h {h} {h_lim:?}",
+            b.w,
+            b.h
+        );
     }
 }
 
@@ -1567,21 +1903,36 @@ fn auto_margins_share_the_room_of_a_cell_and_never_put_a_child_before_its_start(
     let mut rng = Rng(115);
     let aligns = [None, Some(taffy::AlignItems::START), Some(taffy::AlignItems::END), Some(taffy::AlignItems::CENTER)];
     for round in 0..300 {
-        let (cell, kid) = ((20. + rng.below(100) as f32, 20. + rng.below(100) as f32), (10. + rng.below(110) as f32, 10. + rng.below(110) as f32));
+        let (cell, kid) = (
+            (20. + rng.below(100) as f32, 20. + rng.below(100) as f32),
+            (10. + rng.below(110) as f32, 10. + rng.below(110) as f32),
+        );
         let autos: [bool; 4] = std::array::from_fn(|_| rng.below(2) == 0);
         let (justify, align) = (aligns[rng.below(4)], aligns[rng.below(4)]);
-        let side = |auto: bool| if auto { taffy::LengthPercentageAuto::auto() } else { taffy::LengthPercentageAuto::length(0.) };
+        let side = |auto: bool| {
+            if auto { taffy::LengthPercentageAuto::auto() } else { taffy::LengthPercentageAuto::length(0.) }
+        };
         let el = div().w(kid.0).h(kid.1).style(move |s| {
-            s.margin = taffy::Rect { left: side(autos[0]), right: side(autos[1]), top: side(autos[2]), bottom: side(autos[3]) };
+            s.margin = taffy::Rect {
+                left: side(autos[0]),
+                right: side(autos[1]),
+                top: side(autos[2]),
+                bottom: side(autos[3]),
+            };
             (s.justify_self, s.align_self) = (justify, align);
         });
         let (u, child) = in_a_cell(el, cell);
         let b = u.bounds(child).unwrap();
-        for (axis, at, room, size, (start, end)) in [("x", b.x, cell.0, kid.0, (autos[0], autos[1])), ("y", b.y, cell.1, kid.1, (autos[2], autos[3]))] {
+        for (axis, at, room, size, (start, end)) in
+            [("x", b.x, cell.0, kid.0, (autos[0], autos[1])), ("y", b.y, cell.1, kid.1, (autos[2], autos[3]))]
+        {
             let count = start as u8 + end as u8;
             if count > 0 {
                 let want = if start { (room - size).max(0.) / count as f32 } else { 0. };
-                assert!((at - want).abs() < 0.01, "round {round}: {axis} is {at}, not {want}: cell {cell:?}, child {kid:?}, auto {autos:?}");
+                assert!(
+                    (at - want).abs() < 0.01,
+                    "round {round}: {axis} is {at}, not {want}: cell {cell:?}, child {kid:?}, auto {autos:?}"
+                );
             }
         }
     }
@@ -1592,7 +1943,11 @@ fn auto_margins_share_the_room_of_a_cell_and_never_put_a_child_before_its_start(
 fn a_grid_lays_out_as_the_display_it_was_last_given() {
     let mut rng = Rng(117);
     for round in 0..40 {
-        let grid = div().w(300.).h(50.).grid_columns([Track::Px(100.), Track::Px(100.)]).children([div().w(30.).h(10.), div().w(30.).h(10.)]);
+        let grid = div()
+            .w(300.)
+            .h(50.)
+            .grid_columns([Track::Px(100.), Track::Px(100.)])
+            .children([div().w(30.).h(10.), div().w(30.).h(10.)]);
         let mut u = built(size(800., 600.), div().child(grid));
         let grid = u.children(u.root())[0];
         for step in 0..5 {
@@ -1600,9 +1955,20 @@ fn a_grid_lays_out_as_the_display_it_was_last_given() {
             u.set_style(grid, |s| s.display = display);
             u.prepare();
             let second = u.bounds(u.children(grid)[1]).filter(|_| display != taffy::Display::None).map(|b| b.x);
-            let (own, want) = (u.layout_size(grid), match display { taffy::Display::Flex => Some(30.), taffy::Display::Block => Some(100.), _ => None });
+            let (own, want) = (
+                u.layout_size(grid),
+                match display {
+                    taffy::Display::Flex => Some(30.),
+                    taffy::Display::Block => Some(100.),
+                    _ => None,
+                },
+            );
             assert_eq!(second, want, "round {round} step {step}: {display:?}");
-            assert_eq!(own == Some(size(0., 0.)), display == taffy::Display::None, "round {round} step {step}: {display:?} gives {own:?}");
+            assert_eq!(
+                own == Some(size(0., 0.)),
+                display == taffy::Display::None,
+                "round {round} step {step}: {display:?} gives {own:?}"
+            );
         }
     }
 }
@@ -1613,14 +1979,30 @@ fn tracks_of_any_number_give_boxes_that_are_finite_and_setting_them_again_lays_n
     let mut rng = Rng(119);
     let numbers = [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, -7., 0., 25., 1e30];
     let tracks = |rng: &mut Rng| -> Vec<Track> {
-        (0..1 + rng.below(4)).map(|_| match rng.below(3) { 0 => Track::Px(numbers[rng.below(7)]), 1 => Track::Fr(numbers[rng.below(7)]), _ => Track::Auto }).collect()
+        (0..1 + rng.below(4))
+            .map(|_| match rng.below(3) {
+                0 => Track::Px(numbers[rng.below(7)]),
+                1 => Track::Fr(numbers[rng.below(7)]),
+                _ => Track::Auto,
+            })
+            .collect()
     };
     for round in 0..120 {
         let (columns, rows) = (tracks(&mut rng), tracks(&mut rng));
-        let mut u = built(size(400., 300.), div().grid_columns(columns.clone()).grid_rows(rows).gap(3.).children((0..5).map(|i| div().h(10.).w(20. + i as f32))));
+        let mut u = built(
+            size(400., 300.),
+            div()
+                .grid_columns(columns.clone())
+                .grid_rows(rows)
+                .gap(3.)
+                .children((0..5).map(|i| div().h(10.).w(20. + i as f32))),
+        );
         for n in all_nodes(&u) {
             let b = u.bounds(n).unwrap();
-            assert!([b.x, b.y, b.w, b.h].iter().all(|v| v.is_finite()) && b.w >= 0. && b.h >= 0., "round {round}: {b:?} for {columns:?}");
+            assert!(
+                [b.x, b.y, b.w, b.h].iter().all(|v| v.is_finite()) && b.w >= 0. && b.h >= 0.,
+                "round {round}: {b:?} for {columns:?}"
+            );
         }
         let root = u.root();
         u.set_grid_columns(root, columns.clone());
@@ -1645,7 +2027,16 @@ fn a_child_spans_at_most_a_thousand_rows() {
 fn a_grid_places_its_columns_as_justify_content_says_and_stretches_auto_columns_over_what_is_left() {
     use taffy::AlignContent as A;
     let mut rng = Rng(123);
-    let modes = [None, Some(A::START), Some(A::END), Some(A::CENTER), Some(A::SPACE_BETWEEN), Some(A::SPACE_AROUND), Some(A::SPACE_EVENLY), Some(A::STRETCH)];
+    let modes = [
+        None,
+        Some(A::START),
+        Some(A::END),
+        Some(A::CENTER),
+        Some(A::SPACE_BETWEEN),
+        Some(A::SPACE_AROUND),
+        Some(A::SPACE_EVENLY),
+        Some(A::STRETCH),
+    ];
     for round in 0..400 {
         let (n, gap) = (1 + rng.below(4), rng.below(3) as f32 * 4.);
         let widths: Vec<(bool, f32)> = (0..n).map(|_| (rng.below(3) == 0, 20. + rng.below(50) as f32)).collect();
@@ -1654,7 +2045,13 @@ fn a_grid_places_its_columns_as_justify_content_says_and_stretches_auto_columns_
         let columns = widths.iter().map(|&(auto, w)| if auto { Track::Auto } else { Track::Px(w) });
         let kids = widths.iter().map(|&(auto, w)| if auto { div().w(w).h(10.) } else { div().h(10.) });
         let content = modes[mode];
-        let grid = div().w(room).h(40.).grid_columns(columns).gap_x(gap).style(move |s| s.justify_content = content.unwrap_or(s.justify_content)).children(kids);
+        let grid = div()
+            .w(room)
+            .h(40.)
+            .grid_columns(columns)
+            .gap_x(gap)
+            .style(move |s| s.justify_content = content.unwrap_or(s.justify_content))
+            .children(kids);
         let u = built(size(800., 600.), div().child(grid));
         let (free, autos) = (room - used, widths.iter().filter(|w| w.0).count());
         let stretch = matches!(mode, 0 | 7) && autos > 0;
@@ -1669,7 +2066,10 @@ fn a_grid_places_its_columns_as_justify_content_says_and_stretches_auto_columns_
         let mut at = lead;
         for (i, (&kid, &(auto, w))) in u.children(u.children(u.root())[0]).iter().zip(&widths).enumerate() {
             let x = u.bounds(kid).unwrap().x;
-            assert!((x - at).abs() < 0.01, "round {round}, mode {mode}: column {i} starts at {x}, not {at}: widths {widths:?}, gap {gap}, room {room}");
+            assert!(
+                (x - at).abs() < 0.01,
+                "round {round}, mode {mode}: column {i} starts at {x}, not {at}: widths {widths:?}, gap {gap}, room {room}"
+            );
             at += w + gap + between + if stretch && auto { free / autos as f32 } else { 0. };
         }
     }
@@ -1706,7 +2106,10 @@ fn a_shelf_atlas_gives_a_place_inside_its_square_or_none_whatever_the_sides() {
         for _ in 0..6 {
             let (w, h) = (side(&mut rng), side(&mut rng));
             if let Some((x, y)) = shelves.allocate(w, h) {
-                assert!(x.checked_add(w).is_some_and(|r| r <= square) && y.checked_add(h).is_some_and(|b| b <= square), "round {round}: {w}x{h} at {x},{y} in {square}");
+                assert!(
+                    x.checked_add(w).is_some_and(|r| r <= square) && y.checked_add(h).is_some_and(|b| b <= square),
+                    "round {round}: {w}x{h} at {x},{y} in {square}"
+                );
             }
         }
     }
@@ -1718,8 +2121,18 @@ fn a_key_written_and_read_again_is_the_same_key() {
     let mut rng = Rng(129);
     let chars = ['a', 'Z', 'Q', 'p', '\u{e9}', '\u{c9}', '\u{3a3}', '1', '-', '=', '/'];
     for round in 0..500 {
-        let name = if rng.below(3) == 0 { KEY_NAMES[rng.below(KEY_NAMES.len())].to_string() } else { chars[rng.below(chars.len())].to_string() };
-        let key = Key { name, shift: rng.below(2) == 0, control: rng.below(2) == 0, option: rng.below(2) == 0, command: rng.below(2) == 0 };
+        let name = if rng.below(3) == 0 {
+            KEY_NAMES[rng.below(KEY_NAMES.len())].to_string()
+        } else {
+            chars[rng.below(chars.len())].to_string()
+        };
+        let key = Key {
+            name,
+            shift: rng.below(2) == 0,
+            control: rng.below(2) == 0,
+            option: rng.below(2) == 0,
+            command: rng.below(2) == 0,
+        };
         assert_eq!(key.to_string().parse::<Key>().ok().as_ref(), Some(&key), "round {round}: {key} did not read back");
     }
 }
@@ -1733,7 +2146,21 @@ fn metric_handlers_that_remove_nodes_leave_no_dead_id_behind() {
         for step in 0..STEPS {
             kill.set(false);
             let k = kill.clone();
-            let boxed = w.ui.append(root, div().w(50.).h(50.).overflow_y_scroll().on_scroll_metrics(move |ui, id, _| if k.get() { ui.remove(id) }).child(div().h(200.))).unwrap();
+            let boxed =
+                w.ui.append(
+                    root,
+                    div()
+                        .w(50.)
+                        .h(50.)
+                        .overflow_y_scroll()
+                        .on_scroll_metrics(move |ui, id, _| {
+                            if k.get() {
+                                ui.remove(id)
+                            }
+                        })
+                        .child(div().h(200.)),
+                )
+                .unwrap();
             w.ui.prepare();
             kill.set(w.rng.below(2) == 0);
             let h = 20. + w.rng.below(60) as f32;
@@ -1758,13 +2185,26 @@ fn no_box_is_negative_where_percent_limits_meet_padding_and_borders_in_a_short_w
             2 => s.max_size.height = taffy::LengthPercentageAuto::percent(pct),
             _ => {}
         };
-        let column = div().w(40. + rng.below(40) as f32).flex_col().border(rng.below(3) as f32).style(move |s| set(kind_col, s)).child(div().h(rng.below(30) as f32));
-        let row = div().p(rng.below(14) as f32).flex().h(20. + rng.below(100) as f32).style(move |s| set(kind_row, s)).child(column);
+        let column = div()
+            .w(40. + rng.below(40) as f32)
+            .flex_col()
+            .border(rng.below(3) as f32)
+            .style(move |s| set(kind_col, s))
+            .child(div().h(rng.below(30) as f32));
+        let row = div()
+            .p(rng.below(14) as f32)
+            .flex()
+            .h(20. + rng.below(100) as f32)
+            .style(move |s| set(kind_row, s))
+            .child(column);
         let mut u = Ui::new(Box::new(FakeText::default()), size(800., vh), 1., div().size_full().flex_col().child(row));
         u.prepare();
         for n in all_nodes(&u) {
             let b = u.bounds(n).unwrap();
-            assert!(b.w >= 0. && b.h >= 0., "round {round}: {b:?}: row {kind_row}, column {kind_col}, {pct}, window {vh}");
+            assert!(
+                b.w >= 0. && b.h >= 0.,
+                "round {round}: {b:?}: row {kind_row}, column {kind_col}, {pct}, window {vh}"
+            );
         }
     }
 }

@@ -10,12 +10,19 @@
 fn main() {
     use std::path::PathBuf;
 
-    use weft::{Color, El, EditCommand, Motion, Slot, div, rgb, text, text_input};
+    use weft::{Color, EditCommand, El, Motion, Slot, div, rgb, text, text_input};
     use weft_macos::WindowOptions;
 
-
     fn field(el: El) -> El {
-        el.w(340.).px(10.).py(7.).bg(rgb(0xffffff)).border(1.).border_color(rgb(0xcbd5e1)).rounded(6.).text_color(rgb(0x0f172a)).text_size(16.)
+        el.w(340.)
+            .px(10.)
+            .py(7.)
+            .bg(rgb(0xffffff))
+            .border(1.)
+            .border_color(rgb(0xcbd5e1))
+            .rounded(6.)
+            .text_color(rgb(0x0f172a))
+            .text_size(16.)
     }
 
     fn captioned(node: El, label: &str) -> El {
@@ -29,14 +36,32 @@ fn main() {
     }
 
     let path = PathBuf::from(std::env::args().nth(1).expect("usage: input PATH.png"));
-    let options = WindowOptions { title: "Inputs".into(), width: 400., height: 640., clear: Color::WHITE, max_fps: None, activate: true, ..Default::default() };
+    let options = WindowOptions {
+        title: "Inputs".into(),
+        width: 400.,
+        height: 640.,
+        clear: Color::WHITE,
+        max_fps: None,
+        activate: true,
+        ..Default::default()
+    };
     weft_macos::snapshot(&options, 2., 2, &path, move |ui| {
-        let (empty, short, word, long, boxed, marked) = (Slot::default(), Slot::default(), Slot::default(), Slot::default(), Slot::default(), Slot::default());
+        let (empty, short, word, long, boxed, marked) =
+            (Slot::default(), Slot::default(), Slot::default(), Slot::default(), Slot::default(), Slot::default());
         let items = [
             captioned(field(text_input("").placeholder("Name")).slot(&empty), "Empty, with a placeholder"),
             captioned(field(text_input("Hello brave world")).slot(&word), "Selected word"),
-            captioned(field(text_input("The quick brown fox jumps over the lazy dog, again and again and again")).slot(&long), "Scrolled to the caret at the end"),
-            captioned(field(text_input("The first line wraps onto a second line and a third one.\nA short line.").multiline()).slot(&boxed), "Wrapped, with a selection over two lines"),
+            captioned(
+                field(text_input("The quick brown fox jumps over the lazy dog, again and again and again")).slot(&long),
+                "Scrolled to the caret at the end",
+            ),
+            captioned(
+                field(
+                    text_input("The first line wraps onto a second line and a third one.\nA short line.").multiline(),
+                )
+                .slot(&boxed),
+                "Wrapped, with a selection over two lines",
+            ),
             captioned(field(text_input("")).slot(&marked), "Marked text, underlined"),
             captioned(field(text_input("Ada")).slot(&short), "Not focused, so no caret"),
         ];
@@ -44,7 +69,18 @@ fn main() {
         let id = |slot: &Slot| slot.get().expect("mounted");
 
         ui.focus(id(&word));
-        moves(ui, &[(Motion::Start, false), (Motion::Right, false), (Motion::Right, false), (Motion::Right, false), (Motion::Right, false), (Motion::Right, false), (Motion::Right, false)]);
+        moves(
+            ui,
+            &[
+                (Motion::Start, false),
+                (Motion::Right, false),
+                (Motion::Right, false),
+                (Motion::Right, false),
+                (Motion::Right, false),
+                (Motion::Right, false),
+                (Motion::Right, false),
+            ],
+        );
         moves(ui, &[(Motion::WordRight, true)]);
 
         ui.focus(id(&long));

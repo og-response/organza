@@ -28,11 +28,12 @@ fn main() {
     .text_color(ink)
     .line_height(24.)
     .w(420.);
-    let centred = rich_text([span("Centred, with "), span("one bold word").font_weight(FONT_BOLD), span(" in the middle.")])
-        .text_size(16.)
-        .text_color(ink)
-        .text_center()
-        .w(420.);
+    let centred =
+        rich_text([span("Centred, with "), span("one bold word").font_weight(FONT_BOLD), span(" in the middle.")])
+            .text_size(16.)
+            .text_color(ink)
+            .text_center()
+            .w(420.);
     let cut = rich_text([
         span("Cut at two lines: "),
         span("a long run of text in bold").font_weight(FONT_BOLD),
@@ -54,7 +55,15 @@ fn main() {
     .line_height(24.)
     .w(420.);
     let page = div().size_full().bg(Color::WHITE).p(32.).flex_col().gap(24.).children([wrapped, centred, cut, code]);
-    let options = WindowOptions { title: "Rich text".into(), width: 520., height: 420., clear: Color::WHITE, max_fps: None, activate: true, ..Default::default() };
+    let options = WindowOptions {
+        title: "Rich text".into(),
+        width: 520.,
+        height: 420.,
+        clear: Color::WHITE,
+        max_fps: None,
+        activate: true,
+        ..Default::default()
+    };
     weft_macos::snapshot(&options, 2., 2, &path, move |ui| {
         ui.append(ui.root(), page);
         Box::new(())

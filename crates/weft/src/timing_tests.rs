@@ -76,7 +76,8 @@ fn a_bezier_y_may_leave_the_range_but_x_is_kept_inside_it() {
 #[test]
 fn a_critical_spring_follows_its_closed_form() {
     let a = Slot::default();
-    let mut ui = page(div().size_full().child(div().h(20.).transition(Timing::spring(Duration::from_secs(1), 0.)).slot(&a)));
+    let mut ui =
+        page(div().size_full().child(div().h(20.).transition(Timing::spring(Duration::from_secs(1), 0.)).slot(&a)));
     let id = a.get().unwrap();
     let t0 = ui.now;
     ui.set_paint(id, |p| p.transform.translate = point(100., 0.));
@@ -108,12 +109,14 @@ fn a_spring_starts_at_rest_where_it_was_and_no_bounce_does_not_overshoot() {
 #[test]
 fn a_bouncy_spring_passes_its_target() {
     let a = Slot::default();
-    let mut ui = page(div().size_full().child(div().h(20.).transition(Timing::spring(Duration::from_secs(1), 0.5)).slot(&a)));
+    let mut ui =
+        page(div().size_full().child(div().h(20.).transition(Timing::spring(Duration::from_secs(1), 0.5)).slot(&a)));
     let id = a.get().unwrap();
     let t0 = ui.now;
     ui.set_paint(id, |p| p.transform.translate = point(100., 0.));
     ui.prepare();
-    let peak = (1..=300).map(|step| shown_at(&mut ui, id, t0 + ms(step * 10)).transform.translate.x).fold(f32::MIN, f32::max);
+    let peak =
+        (1..=300).map(|step| shown_at(&mut ui, id, t0 + ms(step * 10)).transform.translate.x).fold(f32::MIN, f32::max);
     // The peak of a damping ratio of 0.5 is about 16 % of the move.
     assert!(peak > 110., "the peak was {peak}");
 }
@@ -155,7 +158,11 @@ fn a_nan_bounce_is_no_bounce_and_a_bounce_above_0_9_is_0_9() {
 #[test]
 fn a_zero_response_spring_ends_at_once() {
     let a = Slot::default();
-    let mut ui = page(div().size_full().child(div().h(20.).bg(rgb(0xff0000)).transition(Timing::spring(Duration::ZERO, 0.4)).slot(&a)));
+    let mut ui = page(
+        div()
+            .size_full()
+            .child(div().h(20.).bg(rgb(0xff0000)).transition(Timing::spring(Duration::ZERO, 0.4)).slot(&a)),
+    );
     ui.set_bg(a.get().unwrap(), rgb(0x0000ff));
     ui.prepare();
     assert_eq!(shown(&ui, a.get().unwrap()).bg, rgb(0x0000ff));
@@ -179,7 +186,11 @@ fn a_spring_ends_on_its_target_exactly_and_wants_no_frame_after() {
 #[test]
 fn a_spring_past_its_target_keeps_opacity_and_radius_valid() {
     let a = Slot::default();
-    let mut ui = page(div().size_full().child(div().h(20.).rounded(8.).opacity(0.).transition(Timing::spring(ms(400), 0.85)).slot(&a)));
+    let mut ui = page(
+        div()
+            .size_full()
+            .child(div().h(20.).rounded(8.).opacity(0.).transition(Timing::spring(ms(400), 0.85)).slot(&a)),
+    );
     let id = a.get().unwrap();
     let t0 = ui.now;
     ui.set_paint(id, |p| {
@@ -219,7 +230,8 @@ fn a_translation_and_a_scale_do_pass_their_target_on_a_spring() {
 #[test]
 fn an_interrupted_spring_keeps_the_speed_of_its_translation() {
     let a = Slot::default();
-    let mut ui = page(div().size_full().child(div().h(20.).transition(Timing::spring(Duration::from_secs(1), 0.5)).slot(&a)));
+    let mut ui =
+        page(div().size_full().child(div().h(20.).transition(Timing::spring(Duration::from_secs(1), 0.5)).slot(&a)));
     let id = a.get().unwrap();
     let t0 = ui.now;
     ui.set_paint(id, |p| p.transform.translate = point(100., 0.));
@@ -254,7 +266,18 @@ fn an_ease_that_replaces_a_running_transition_starts_from_the_paint_shown() {
 
 #[test]
 fn an_enter_shows_the_changed_paint_first_then_moves_to_its_own() {
-    let mut ui = Ui::new(Box::new(FakeText::default()), size(800., 600.), 1., div().size_full().child(div().h(20.).bg(rgb(0x0000ff)).transition(Timing::ease(ms(200), Curve::Linear)).enter_from(|p| p.opacity = 0.)));
+    let mut ui = Ui::new(
+        Box::new(FakeText::default()),
+        size(800., 600.),
+        1.,
+        div().size_full().child(
+            div()
+                .h(20.)
+                .bg(rgb(0x0000ff))
+                .transition(Timing::ease(ms(200), Curve::Linear))
+                .enter_from(|p| p.opacity = 0.),
+        ),
+    );
     let t0 = ui.now;
     let node = ui.children(ui.root())[0];
     frame(&mut ui, t0);
@@ -268,7 +291,18 @@ fn an_enter_shows_the_changed_paint_first_then_moves_to_its_own() {
 
 #[test]
 fn an_enter_clock_starts_at_the_first_prepare_that_draws_the_node() {
-    let mut ui = Ui::new(Box::new(FakeText::default()), size(800., 600.), 1., div().size_full().child(div().h(20.).bg(rgb(0x0000ff)).transition(Timing::ease(ms(200), Curve::Linear)).enter_from(|p| p.opacity = 0.)));
+    let mut ui = Ui::new(
+        Box::new(FakeText::default()),
+        size(800., 600.),
+        1.,
+        div().size_full().child(
+            div()
+                .h(20.)
+                .bg(rgb(0x0000ff))
+                .transition(Timing::ease(ms(200), Curve::Linear))
+                .enter_from(|p| p.opacity = 0.),
+        ),
+    );
     let t0 = ui.now;
     let node = ui.children(ui.root())[0];
     frame(&mut ui, t0 + Duration::from_secs(5));
@@ -279,7 +313,12 @@ fn an_enter_clock_starts_at_the_first_prepare_that_draws_the_node() {
 
 #[test]
 fn an_enter_without_a_transition_changes_nothing() {
-    let mut ui = Ui::new(Box::new(FakeText::default()), size(800., 600.), 1., div().size_full().child(div().h(20.).bg(rgb(0x0000ff)).enter_from(|p| p.opacity = 0.)));
+    let mut ui = Ui::new(
+        Box::new(FakeText::default()),
+        size(800., 600.),
+        1.,
+        div().size_full().child(div().h(20.).bg(rgb(0x0000ff)).enter_from(|p| p.opacity = 0.)),
+    );
     ui.prepare();
     let node = ui.children(ui.root())[0];
     assert_eq!(shown(&ui, node).opacity, 1.);
@@ -292,7 +331,15 @@ fn an_enter_ignores_an_image_change() {
     let own = ui.add_image(Image { width: 2, height: 2, pixels: vec![255; 16].into() });
     let other = ui.add_image(Image { width: 1, height: 1, pixels: vec![255; 4].into() });
     let root = ui.root();
-    let node = ui.append(root, img(own).h(20.).transition(ms(100)).enter_from(move |p| p.image = Some(ImageFill { id: other, fit: Fit::Fill }))).unwrap();
+    let node = ui
+        .append(
+            root,
+            img(own)
+                .h(20.)
+                .transition(ms(100))
+                .enter_from(move |p| p.image = Some(ImageFill { id: other, fit: Fit::Fill })),
+        )
+        .unwrap();
     ui.prepare();
     assert_eq!(shown(&ui, node).image.map(|f| f.id), Some(own));
 }
@@ -564,7 +611,12 @@ fn an_idle_page_with_nothing_running_wants_no_frame() {
 #[test]
 fn a_spring_frame_equals_a_full_encode_of_the_same_state() {
     let a = Slot::default();
-    let mut ui = page(div().size_full().child(div().h(20.).bg(rgb(0xff0000)).transition(Timing::spring(ms(400), 0.4)).slot(&a)).child(div().h(20.)));
+    let mut ui = page(
+        div()
+            .size_full()
+            .child(div().h(20.).bg(rgb(0xff0000)).transition(Timing::spring(ms(400), 0.4)).slot(&a))
+            .child(div().h(20.)),
+    );
     let id = a.get().unwrap();
     let t0 = ui.now;
     ui.set_paint(id, |p| p.transform.translate = point(60., 0.));
@@ -584,7 +636,18 @@ fn a_spring_frame_equals_a_full_encode_of_the_same_state() {
 fn a_spring_on_a_large_subtree_changes_no_instance_for_its_opacity() {
     let a = Slot::default();
     let rows: Vec<El> = (0..40).map(|_| div().h(4.).bg(rgb(0x335577))).collect();
-    let mut ui = page(div().size_full().child(div().w(300.).h(300.).flex_col().bg(rgb(0x335577)).transition(Timing::spring(ms(300), 0.2)).slot(&a).children(rows)));
+    let mut ui = page(
+        div().size_full().child(
+            div()
+                .w(300.)
+                .h(300.)
+                .flex_col()
+                .bg(rgb(0x335577))
+                .transition(Timing::spring(ms(300), 0.2))
+                .slot(&a)
+                .children(rows),
+        ),
+    );
     let id = a.get().unwrap();
     let t0 = ui.now;
     ui.set_opacity(id, 0.);
@@ -637,7 +700,9 @@ fn a_timed_animation_stopped_in_its_own_call_is_not_called_again() {
 #[test]
 fn a_spring_colour_stays_a_colour_while_it_overshoots() {
     let a = Slot::default();
-    let mut ui = page(div().size_full().child(div().h(20.).bg(rgb(0xff0000)).transition(Timing::spring(ms(400), 0.85)).slot(&a)));
+    let mut ui = page(
+        div().size_full().child(div().h(20.).bg(rgb(0xff0000)).transition(Timing::spring(ms(400), 0.85)).slot(&a)),
+    );
     let id = a.get().unwrap();
     let t0 = ui.now;
     ui.set_bg(id, rgb(0x0000ff));
@@ -654,7 +719,18 @@ fn a_spring_colour_stays_a_colour_while_it_overshoots() {
 fn a_moving_node_leaves_the_instances_of_its_subtree_unchanged() {
     let a = Slot::default();
     let rows: Vec<El> = (0..40).map(|_| div().h(4.).bg(rgb(0x335577))).collect();
-    let mut ui = page(div().size_full().child(div().w(300.).h(300.).flex_col().bg(rgb(0x335577)).transition(Timing::spring(ms(300), 0.2)).slot(&a).children(rows)));
+    let mut ui = page(
+        div().size_full().child(
+            div()
+                .w(300.)
+                .h(300.)
+                .flex_col()
+                .bg(rgb(0x335577))
+                .transition(Timing::spring(ms(300), 0.2))
+                .slot(&a)
+                .children(rows),
+        ),
+    );
     let id = a.get().unwrap();
     let t0 = ui.now;
     ui.set_paint(id, |p| p.transform.translate = point(40., 0.));
@@ -672,7 +748,9 @@ fn a_loop_keeps_its_phase_after_a_very_long_run() {
     let t0 = ui.now;
     let last = Rc::new(RefCell::new(f32::NAN));
     let log = last.clone();
-    ui.animate_loop(a.get().unwrap(), Timing::ease(Duration::from_secs(1), Curve::Linear), move |_, _, t| *log.borrow_mut() = t);
+    ui.animate_loop(a.get().unwrap(), Timing::ease(Duration::from_secs(1), Curve::Linear), move |_, _, t| {
+        *log.borrow_mut() = t
+    });
     frame(&mut ui, t0);
     frame(&mut ui, t0 + Duration::from_secs(100_000) + ms(300));
     assert!((*last.borrow() - 0.3).abs() < 1e-3, "300 ms into a round, was {}", *last.borrow());
@@ -681,7 +759,8 @@ fn a_loop_keeps_its_phase_after_a_very_long_run() {
 #[test]
 fn a_spring_sent_to_the_place_it_is_passing_keeps_its_speed() {
     let a = Slot::default();
-    let mut ui = page(div().size_full().child(div().h(20.).transition(Timing::spring(Duration::from_secs(1), 0.5)).slot(&a)));
+    let mut ui =
+        page(div().size_full().child(div().h(20.).transition(Timing::spring(Duration::from_secs(1), 0.5)).slot(&a)));
     let id = a.get().unwrap();
     let t0 = ui.now;
     ui.set_paint(id, |p| p.transform.translate = point(100., 0.));
@@ -702,7 +781,18 @@ fn a_spring_sent_to_the_place_it_is_passing_keeps_its_speed() {
 fn a_spring_whose_opacity_is_moving_by_speed_alone_encodes_its_children_again() {
     let a = Slot::default();
     let rows: Vec<El> = (0..2).map(|_| div().h(4.).bg(rgb(0x335577))).collect();
-    let mut ui = page(div().size_full().child(div().w(300.).h(20.).flex_col().bg(rgb(0x335577)).transition(Timing::spring(ms(300), 0.5)).slot(&a).children(rows)));
+    let mut ui = page(
+        div().size_full().child(
+            div()
+                .w(300.)
+                .h(20.)
+                .flex_col()
+                .bg(rgb(0x335577))
+                .transition(Timing::spring(ms(300), 0.5))
+                .slot(&a)
+                .children(rows),
+        ),
+    );
     let id = a.get().unwrap();
     let t0 = ui.now;
     ui.set_opacity(id, 0.);
@@ -723,7 +813,9 @@ fn a_spring_whose_opacity_is_moving_by_speed_alone_encodes_its_children_again() 
 fn a_removed_entering_node_leaves_the_queue_and_a_rebuilt_one_is_queued_once() {
     let mut ui = Ui::new(Box::new(FakeText::default()), size(800., 600.), 1., div().size_full());
     let root = ui.root();
-    let kept: Vec<NodeId> = (0..3).map(|_| ui.append(root, div().h(20.).transition(ms(100)).enter_from(|p| p.opacity = 0.)).unwrap()).collect();
+    let kept: Vec<NodeId> = (0..3)
+        .map(|_| ui.append(root, div().h(20.).transition(ms(100)).enter_from(|p| p.opacity = 0.)).unwrap())
+        .collect();
     let gone = ui.append(root, div().h(20.).transition(ms(100)).enter_from(|p| p.opacity = 0.)).unwrap();
     let gone_at = ui.resolve(gone).unwrap();
     ui.remove(gone);
@@ -778,11 +870,18 @@ fn assert_enter_waits_to_be_drawn(mut ui: Ui, node: NodeId, reveal: impl FnOnce(
     reveal(&mut ui);
     frame(&mut ui, t0 + Duration::from_secs(3));
     let start = shown(&ui, node);
-    assert_eq!((start.opacity, start.transform.translate.x), (0.2, 80.), "the first frame that draws it shows the start");
+    assert_eq!(
+        (start.opacity, start.transform.translate.x),
+        (0.2, 80.),
+        "the first frame that draws it shows the start"
+    );
     assert!(ui.wants_frame());
     frame(&mut ui, t0 + Duration::from_secs(3) + ms(100));
     let half = shown(&ui, node);
-    assert!((half.opacity - 0.6).abs() < 1e-3 && (half.transform.translate.x - 40.).abs() < 1e-3, "half way at half the time");
+    assert!(
+        (half.opacity - 0.6).abs() < 1e-3 && (half.transform.translate.x - 40.).abs() < 1e-3,
+        "half way at half the time"
+    );
 }
 
 fn show(ui: &mut Ui, parent: NodeId) {
@@ -792,21 +891,40 @@ fn show(ui: &mut Ui, parent: NodeId) {
 #[test]
 fn an_enter_under_a_hidden_node_waits_for_the_node_to_show() {
     let (parent, node) = (Slot::default(), Slot::default());
-    let ui = Ui::new(Box::new(FakeText::default()), size(800., 600.), 1., div().size_full().child(div().hidden().slot(&parent).child(div().overflow_y_scroll().child(entering().slot(&node)))));
+    let ui = Ui::new(
+        Box::new(FakeText::default()),
+        size(800., 600.),
+        1.,
+        div()
+            .size_full()
+            .child(div().hidden().slot(&parent).child(div().overflow_y_scroll().child(entering().slot(&node)))),
+    );
     assert_enter_waits_to_be_drawn(ui, node.get().unwrap(), |ui| show(ui, parent.get().unwrap()));
 }
 
 #[test]
 fn an_enter_in_a_layer_or_under_a_transform_under_a_hidden_node_waits_for_the_node_to_show() {
     let (parent, node) = (Slot::default(), Slot::default());
-    let ui = Ui::new(Box::new(FakeText::default()), size(800., 600.), 1., div().size_full().child(div().hidden().slot(&parent).child(div().layer().translate(4., 4.).child(entering().slot(&node)))));
+    let ui = Ui::new(
+        Box::new(FakeText::default()),
+        size(800., 600.),
+        1.,
+        div()
+            .size_full()
+            .child(div().hidden().slot(&parent).child(div().layer().translate(4., 4.).child(entering().slot(&node)))),
+    );
     assert_enter_waits_to_be_drawn(ui, node.get().unwrap(), |ui| show(ui, parent.get().unwrap()));
 }
 
 #[test]
 fn an_enter_that_is_hidden_itself_waits_for_itself_to_show() {
     let node = Slot::default();
-    let ui = Ui::new(Box::new(FakeText::default()), size(800., 600.), 1., div().size_full().child(entering().hidden().slot(&node)));
+    let ui = Ui::new(
+        Box::new(FakeText::default()),
+        size(800., 600.),
+        1.,
+        div().size_full().child(entering().hidden().slot(&node)),
+    );
     assert_enter_waits_to_be_drawn(ui, node.get().unwrap(), |ui| show(ui, node.get().unwrap()));
 }
 
@@ -814,28 +932,52 @@ fn an_enter_that_is_hidden_itself_waits_for_itself_to_show() {
 fn an_enter_in_a_hidden_overlay_waits_for_the_overlay_to_show() {
     let mut ui = Ui::new(Box::new(FakeText::default()), size(800., 600.), 1., div().size_full());
     let node = Slot::default();
-    let overlay = ui.open_overlay(div().hidden().child(div().overflow_y_scroll().child(entering().slot(&node))), Overlay::default());
+    let overlay = ui.open_overlay(
+        div().hidden().child(div().overflow_y_scroll().child(entering().slot(&node))),
+        Overlay::default(),
+    );
     assert_enter_waits_to_be_drawn(ui, node.get().unwrap(), |ui| show(ui, overlay));
 }
 
 #[test]
 fn an_enter_under_a_parent_with_no_opacity_waits_for_it_to_show() {
     let (parent, node) = (Slot::default(), Slot::default());
-    let ui = Ui::new(Box::new(FakeText::default()), size(800., 600.), 1., div().size_full().child(div().opacity(0.).slot(&parent).child(div().overflow_y_scroll().child(entering().slot(&node)))));
+    let ui = Ui::new(
+        Box::new(FakeText::default()),
+        size(800., 600.),
+        1.,
+        div()
+            .size_full()
+            .child(div().opacity(0.).slot(&parent).child(div().overflow_y_scroll().child(entering().slot(&node)))),
+    );
     assert_enter_waits_to_be_drawn(ui, node.get().unwrap(), |ui| ui.set_opacity(parent.get().unwrap(), 1.));
 }
 
 #[test]
 fn an_enter_under_a_parent_with_no_scale_waits_for_it_to_show() {
     let (parent, node) = (Slot::default(), Slot::default());
-    let ui = Ui::new(Box::new(FakeText::default()), size(800., 600.), 1., div().size_full().child(div().scale(0.).slot(&parent).child(div().overflow_y_scroll().child(entering().slot(&node)))));
-    assert_enter_waits_to_be_drawn(ui, node.get().unwrap(), |ui| ui.set_paint(parent.get().unwrap(), |p| p.transform.scale = 1.));
+    let ui = Ui::new(
+        Box::new(FakeText::default()),
+        size(800., 600.),
+        1.,
+        div()
+            .size_full()
+            .child(div().scale(0.).slot(&parent).child(div().overflow_y_scroll().child(entering().slot(&node)))),
+    );
+    assert_enter_waits_to_be_drawn(ui, node.get().unwrap(), |ui| {
+        ui.set_paint(parent.get().unwrap(), |p| p.transform.scale = 1.)
+    });
 }
 
 #[test]
 fn an_enter_with_its_own_opacity_at_zero_still_starts_when_drawn() {
     let node = Slot::default();
-    let mut ui = Ui::new(Box::new(FakeText::default()), size(800., 600.), 1., div().size_full().child(entering().enter_from(|p| p.opacity = 0.).slot(&node)));
+    let mut ui = Ui::new(
+        Box::new(FakeText::default()),
+        size(800., 600.),
+        1.,
+        div().size_full().child(entering().enter_from(|p| p.opacity = 0.).slot(&node)),
+    );
     let t0 = ui.now;
     frame(&mut ui, t0);
     frame(&mut ui, t0 + ms(100));
@@ -847,7 +989,16 @@ fn a_change_before_the_first_frame_keeps_the_enter_waiting() {
     let mut ui = page(div().size_full());
     let t0 = ui.now;
     let root = ui.root();
-    let node = ui.append(root, div().h(20.).bg(rgb(0xff0000)).transition(Timing::ease(ms(160), Curve::Linear)).enter_from(|p| p.transform.translate = point(100., 0.))).unwrap();
+    let node = ui
+        .append(
+            root,
+            div()
+                .h(20.)
+                .bg(rgb(0xff0000))
+                .transition(Timing::ease(ms(160), Curve::Linear))
+                .enter_from(|p| p.transform.translate = point(100., 0.)),
+        )
+        .unwrap();
     ui.set_bg(node, rgb(0x00ff00));
     frame(&mut ui, t0 + ms(50));
     assert_eq!(shown(&ui, node).transform.translate.x, 100., "the first frame shows the start");
@@ -861,7 +1012,17 @@ fn a_focus_before_the_first_frame_keeps_the_enter_waiting() {
     let mut ui = page(div().size_full());
     let t0 = ui.now;
     let root = ui.root();
-    let node = ui.append(root, div().h(20.).focusable().focus_bg(rgb(0x00ff00)).transition(Timing::ease(ms(160), Curve::Linear)).enter_from(|p| p.transform.translate = point(100., 0.))).unwrap();
+    let node = ui
+        .append(
+            root,
+            div()
+                .h(20.)
+                .focusable()
+                .focus_bg(rgb(0x00ff00))
+                .transition(Timing::ease(ms(160), Curve::Linear))
+                .enter_from(|p| p.transform.translate = point(100., 0.)),
+        )
+        .unwrap();
     ui.focus_visible(node);
     frame(&mut ui, t0 + ms(50));
     assert_eq!(shown(&ui, node).transform.translate.x, 100.);
@@ -906,7 +1067,9 @@ fn assert_no_frame_after_the_last_step(node: El, change: impl FnOnce(&mut Paint)
 
 #[test]
 fn the_last_step_that_drops_a_shadow_asks_for_no_frame() {
-    assert_no_frame_after_the_last_step(div().bg(rgb(0xff0000)).shadow(Color::BLACK, point(2., 2.), 4., 0.), |p| p.shadow = None);
+    assert_no_frame_after_the_last_step(div().bg(rgb(0xff0000)).shadow(Color::BLACK, point(2., 2.), 4., 0.), |p| {
+        p.shadow = None
+    });
 }
 
 #[test]
@@ -944,7 +1107,9 @@ fn a_frame_requested_in_a_timed_call_is_not_lost() {
 #[test]
 fn a_frame_requested_in_a_handler_during_prepare_is_not_lost() {
     let a = Slot::default();
-    let mut ui = page(div().size_full().child(div().h(50.).overflow_y_scroll().on_scroll_metrics(|ui, _, _| ui.request_frame()).child(div().h(200.).slot(&a))));
+    let mut ui = page(div().size_full().child(
+        div().h(50.).overflow_y_scroll().on_scroll_metrics(|ui, _, _| ui.request_frame()).child(div().h(200.).slot(&a)),
+    ));
     let t0 = ui.now;
     ui.set_style(a.get().unwrap(), |s| s.size.height = taffy::Dimension::length(300.));
     frame(&mut ui, t0 + ms(10));

@@ -124,11 +124,8 @@ impl Path {
 
     /// A polyline through `points`, closed back to the first when `close`.
     pub(crate) fn polyline(points: &[Point], close: bool) -> Path {
-        let mut segments: Vec<Segment> = points
-            .iter()
-            .enumerate()
-            .map(|(i, &p)| if i == 0 { Segment::Move(p) } else { Segment::Line(p) })
-            .collect();
+        let mut segments: Vec<Segment> =
+            points.iter().enumerate().map(|(i, &p)| if i == 0 { Segment::Move(p) } else { Segment::Line(p) }).collect();
         if close && !points.is_empty() {
             segments.push(Segment::Close);
         }
@@ -545,7 +542,16 @@ mod tests {
         let p = parse("M1 2 L3 4 H5 V6 m1 1 l2 0 h3 v4 z");
         assert_eq!(
             ends(&p),
-            vec![point(1., 2.), point(3., 4.), point(5., 4.), point(5., 6.), point(6., 7.), point(8., 7.), point(11., 7.), point(11., 11.)]
+            vec![
+                point(1., 2.),
+                point(3., 4.),
+                point(5., 4.),
+                point(5., 6.),
+                point(6., 7.),
+                point(8., 7.),
+                point(11., 7.),
+                point(11., 11.)
+            ]
         );
         assert_eq!(p.segments.last(), Some(&Segment::Close));
     }
@@ -553,7 +559,10 @@ mod tests {
     #[test]
     fn coordinates_after_a_move_are_lines() {
         let p = parse("M0 0 10 10 20 0");
-        assert_eq!(p.segments, vec![Segment::Move(point(0., 0.)), Segment::Line(point(10., 10.)), Segment::Line(point(20., 0.))]);
+        assert_eq!(
+            p.segments,
+            vec![Segment::Move(point(0., 0.)), Segment::Line(point(10., 10.)), Segment::Line(point(20., 0.))]
+        );
     }
 
     #[test]
@@ -612,7 +621,17 @@ mod tests {
 
     #[test]
     fn bad_path_data_does_not_parse() {
-        for d in ["M", "L 1 2", "1 2 3 4", "M1 2 X3 4", "M1-", "M0 0 Z 5 5", "M0 0 A1 1 0 2 1 2 0", "M0 0 C1 2 3 4", "M0 0 a1 1 0 0 1 2"] {
+        for d in [
+            "M",
+            "L 1 2",
+            "1 2 3 4",
+            "M1 2 X3 4",
+            "M1-",
+            "M0 0 Z 5 5",
+            "M0 0 A1 1 0 2 1 2 0",
+            "M0 0 C1 2 3 4",
+            "M0 0 a1 1 0 0 1 2",
+        ] {
             assert!(Path::parse(d).is_none(), "{d:?}");
         }
     }

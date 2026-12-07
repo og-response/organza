@@ -11,14 +11,14 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject, Sel};
 use objc2::{ClassType, DefinedClass, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
-    NSApplicationDelegate, NSCursor, NSDragOperation, NSDraggingDestination, NSDraggingInfo, NSEvent, NSEventModifierFlags, NSMenuItem,
-    NSPasteboard, NSPasteboardTypeFileURL, NSTextInputClient, NSView, NSWindowDelegate, NSWorkspace,
-    NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification,
+    NSApplicationDelegate, NSCursor, NSDragOperation, NSDraggingDestination, NSDraggingInfo, NSEvent,
+    NSEventModifierFlags, NSMenuItem, NSPasteboard, NSPasteboardTypeFileURL, NSTextInputClient, NSView,
+    NSWindowDelegate, NSWorkspace, NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification,
 };
 use objc2_core_foundation::CGSize;
 use objc2_foundation::{
-    MainThreadMarker, NSArray, NSAttributedString, NSAttributedStringKey, NSNotFound, NSNotification, NSObjectProtocol, NSPoint,
-    NSRange, NSRangePointer, NSRect, NSRunLoop, NSRunLoopCommonModes, NSSize, NSString, NSTimer, NSURL,
+    MainThreadMarker, NSArray, NSAttributedString, NSAttributedStringKey, NSNotFound, NSNotification, NSObjectProtocol,
+    NSPoint, NSRange, NSRangePointer, NSRect, NSRunLoop, NSRunLoopCommonModes, NSSize, NSString, NSTimer, NSURL,
 };
 use objc2_quartz_core::{CADisplayLink, CAFrameRateRange, CAMetalLayer};
 use weft::{Cursor, EditCommand, Event, Key, Menu, Point, Rect, Size, Ui};
@@ -47,7 +47,13 @@ pub(crate) struct State {
 
 impl State {
     /// The state of a window that has not drawn a frame yet.
-    pub(crate) fn new(ui: Ui, app: Box<dyn App>, renderer: Renderer, layer: Retained<CAMetalLayer>, menus: Vec<Menu>) -> State {
+    pub(crate) fn new(
+        ui: Ui,
+        app: Box<dyn App>,
+        renderer: Renderer,
+        layer: Retained<CAMetalLayer>,
+        menus: Vec<Menu>,
+    ) -> State {
         State { ui, app, renderer, layer, link: None, timer: None, frames: 0, menus }
     }
 }
@@ -525,7 +531,14 @@ impl WeftView {
         }
         let center = NSWorkspace::sharedWorkspace().notificationCenter();
         // SAFETY: the view outlives the window, and the selector is the one `displayOptionsChanged:` defines.
-        unsafe { center.addObserver_selector_name_object(view, sel!(displayOptionsChanged:), Some(NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification), None) };
+        unsafe {
+            center.addObserver_selector_name_object(
+                view,
+                sel!(displayOptionsChanged:),
+                Some(NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification),
+                None,
+            )
+        };
         let link = unsafe { view.displayLinkWithTarget_selector(view, sel!(step:)) };
         if let Some(fps) = max_fps {
             link.setPreferredFrameRateRange(CAFrameRateRange { minimum: fps, maximum: fps, preferred: fps });
@@ -681,7 +694,8 @@ impl WeftView {
 
     /// Whether the app's menu item with `tag` is enabled now.
     fn app_item_enabled(&self, tag: isize) -> bool {
-        self.read_state(|st| menu::app_item(&st.menus, tag).is_some_and(|item| item.is_enabled(&st.ui))).unwrap_or(false)
+        self.read_state(|st| menu::app_item(&st.menus, tag).is_some_and(|item| item.is_enabled(&st.ui)))
+            .unwrap_or(false)
     }
 
     /// Runs the app's menu item with `tag` once with the Ui, and draws the change.
@@ -697,17 +711,22 @@ impl WeftView {
     /// event is one. Shortcuts with Control or Option are not edits.
     fn shortcut_command(&self, event: &NSEvent) -> Option<EditCommand> {
         let flags = event.modifierFlags();
-        let command = flags.contains(NSEventModifierFlags::Command) && !flags.intersects(NSEventModifierFlags::Control | NSEventModifierFlags::Option);
+        let command = flags.contains(NSEventModifierFlags::Command)
+            && !flags.intersects(NSEventModifierFlags::Control | NSEventModifierFlags::Option);
         if !command || !self.is_editing() {
             return None;
         }
         let chars = event.charactersIgnoringModifiers()?;
-        keys::shortcut_command(&keys::shortcut_key(chars.to_string(), event.keyCode()), flags.contains(NSEventModifierFlags::Shift))
+        keys::shortcut_command(
+            &keys::shortcut_key(chars.to_string(), event.keyCode()),
+            flags.contains(NSEventModifierFlags::Shift),
+        )
     }
 
     /// Whether the focused input can undo, and whether it can redo.
     fn undo_redo_state(&self) -> (bool, bool) {
-        self.read_ui(|ui| ui.focused_input().map_or((false, false), |id| (ui.can_undo(id), ui.can_redo(id)))).unwrap_or((false, false))
+        self.read_ui(|ui| ui.focused_input().map_or((false, false), |id| (ui.can_undo(id), ui.can_redo(id))))
+            .unwrap_or((false, false))
     }
 
     /// Whether the focused input has a composition under way.
@@ -791,7 +810,13 @@ impl WeftView {
                 let delay = at.saturating_duration_since(Instant::now()).as_secs_f64();
                 // SAFETY: the view outlives its timers: the window keeps it until the process exits.
                 let timer = unsafe {
-                    NSTimer::timerWithTimeInterval_target_selector_userInfo_repeats(delay, self, sel!(wake:), None, false)
+                    NSTimer::timerWithTimeInterval_target_selector_userInfo_repeats(
+                        delay,
+                        self,
+                        sel!(wake:),
+                        None,
+                        false,
+                    )
                 };
                 unsafe { NSRunLoop::mainRunLoop().addTimer_forMode(&timer, NSRunLoopCommonModes) };
                 st.timer = Some(timer);
@@ -841,7 +866,8 @@ fn select_replacement(ui: &mut Ui, range: NSRange) {
     }
     let Some(id) = ui.focused_input() else { return };
     let Some(bytes) = ui.input_text(id).map(|text| {
-        keys::utf16_to_byte(text, range.location)..keys::utf16_to_byte(text, range.location.saturating_add(range.length))
+        keys::utf16_to_byte(text, range.location)
+            ..keys::utf16_to_byte(text, range.location.saturating_add(range.length))
     }) else {
         return;
     };

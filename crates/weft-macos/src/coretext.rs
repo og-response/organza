@@ -4,12 +4,19 @@ use std::ptr::NonNull;
 
 use objc2::rc::Retained;
 use objc2_app_kit::NSFont;
-use objc2_core_foundation::{CFArray, CFDictionary, CFNumber, CFRange, CFRetained, CFString, CFType, CGFloat, CGPoint, CGRect, CGSize};
+use objc2_core_foundation::{
+    CFArray, CFDictionary, CFNumber, CFRange, CFRetained, CFString, CFType, CGFloat, CGPoint, CGRect, CGSize,
+};
 use objc2_core_graphics::CGContext;
+use objc2_core_text::{
+    CTFont, CTFontDescriptor, CTFontOrientation, CTFontSymbolicTraits, CTLine, CTRun, kCTFontAttributeName,
+    kCTFontFamilyNameAttribute, kCTFontSymbolicTrait, kCTFontTraitsAttribute, kCTFontWeightTrait, kCTFontWidthTrait,
+};
 use objc2_foundation::NSString;
-use objc2_core_text::{CTFont, CTFontDescriptor, CTFontOrientation, CTFontSymbolicTraits, CTLine, CTRun, kCTFontAttributeName, kCTFontFamilyNameAttribute, kCTFontSymbolicTrait, kCTFontTraitsAttribute, kCTFontWeightTrait, kCTFontWidthTrait};
 use rustc_hash::FxHashMap;
-use weft::text::{AtlasGlyph, FontId, FontMetrics, FontSpec, GlyphKey, ShapedGlyph, ShapedRun, SUBPIXEL_VARIANTS, TextBackend};
+use weft::text::{
+    AtlasGlyph, FontId, FontMetrics, FontSpec, GlyphKey, SUBPIXEL_VARIANTS, ShapedGlyph, ShapedRun, TextBackend,
+};
 
 use weft::Room;
 
@@ -18,10 +25,20 @@ use crate::bitmap::{Format, with_context};
 use crate::renderer::Renderer;
 
 enum Face {
-    System { weight: CGFloat, tabular: bool, italic: bool },
-    Named { name: CFRetained<CFString>, weight: u16, italic: bool },
+    System {
+        weight: CGFloat,
+        tabular: bool,
+        italic: bool,
+    },
+    Named {
+        name: CFRetained<CFString>,
+        weight: u16,
+        italic: bool,
+    },
     /// A fallback font CoreText picked for characters the face lacks.
-    Concrete { font: CFRetained<CTFont> },
+    Concrete {
+        font: CFRetained<CTFont>,
+    },
 }
 
 /// How many fonts (one per face and size) are kept. A CTFont takes tens of
@@ -49,7 +66,8 @@ pub struct CoreText {
 struct NoRoom;
 
 /// The weights of CSS and the weights CoreText has for them.
-const WEIGHTS: [(u16, CGFloat); 9] = [(100, -0.8), (200, -0.6), (300, -0.4), (400, 0.), (500, 0.23), (600, 0.3), (700, 0.4), (800, 0.56), (900, 0.62)];
+const WEIGHTS: [(u16, CGFloat); 9] =
+    [(100, -0.8), (200, -0.6), (300, -0.4), (400, 0.), (500, 0.23), (600, 0.3), (700, 0.4), (800, 0.56), (900, 0.62)];
 
 /// The CoreText weight of the hundred nearest to a CSS weight.
 fn ns_weight(css: u16) -> CGFloat {
@@ -86,9 +104,11 @@ fn named_face(name: &CFString, weight: u16, size: CGFloat) -> CFRetained<CTFont>
 /// bolder one above it. `None` when the family has no such face, or the
 /// name is not the family's own.
 fn family_face(name: &CFString, weight: u16, size: CGFloat) -> Option<CFRetained<CTFont>> {
-    let attributes = CFDictionary::<CFString, CFType>::from_slices(&[unsafe { kCTFontFamilyNameAttribute }], &[name as &CFType]);
+    let attributes =
+        CFDictionary::<CFString, CFType>::from_slices(&[unsafe { kCTFontFamilyNameAttribute }], &[name as &CFType]);
     let query = unsafe { CTFontDescriptor::with_attributes(attributes.as_opaque()) };
-    let faces: CFRetained<CFArray<CTFontDescriptor>> = unsafe { CFRetained::cast_unchecked(query.matching_font_descriptors(None)?) };
+    let faces: CFRetained<CFArray<CTFontDescriptor>> =
+        unsafe { CFRetained::cast_unchecked(query.matching_font_descriptors(None)?) };
     let tie = |css: u16| if weight <= 500 { css } else { u16::MAX - css };
     let (_, descriptor) = (0..faces.len())
         .filter_map(|i| faces.get(i))
@@ -235,7 +255,8 @@ impl Frame {
     /// The frame for ink `bounds` drawn at sub-pixel `phase`. `None` when the
     /// glyph has no ink.
     fn new(bounds: CGRect, phase: u8) -> Option<Frame> {
-        let finite = [bounds.origin.x, bounds.origin.y, bounds.size.width, bounds.size.height].iter().all(|v| v.is_finite());
+        let finite =
+            [bounds.origin.x, bounds.origin.y, bounds.size.width, bounds.size.height].iter().all(|v| v.is_finite());
         if !finite || bounds.size.width <= 0. || bounds.size.height <= 0. {
             return None;
         }
@@ -326,10 +347,9 @@ impl TextBackend for CoreText {
         let key: &CFString = unsafe { kCTFontAttributeName };
         let ct_any: &CFType = &ct;
         let attrs = CFDictionary::<CFString, CFType>::from_slices(&[key], &[ct_any]);
-        let attributed = unsafe {
-            objc2_core_foundation::CFAttributedString::new(None, Some(&string), Some(attrs.as_opaque()))
-        }
-        .expect("attributed string");
+        let attributed =
+            unsafe { objc2_core_foundation::CFAttributedString::new(None, Some(&string), Some(attrs.as_opaque())) }
+                .expect("attributed string");
         let line = unsafe { CTLine::with_attributed_string(&attributed) };
         let utf16_to_byte: Vec<u32> = {
             let mut map = Vec::with_capacity(text.len() + 1);
@@ -358,7 +378,10 @@ impl TextBackend for CoreText {
                 (!value.is_null()).then(|| &*(value as *const CTFont))
             };
             let face = match run_font {
-                Some(f) if !std::ptr::eq(f, &*ct) && unsafe { f.post_script_name() } != unsafe { ct.post_script_name() } => {
+                Some(f)
+                    if !std::ptr::eq(f, &*ct)
+                        && unsafe { f.post_script_name() } != unsafe { ct.post_script_name() } =>
+                {
                     self.concrete_face(f)
                 }
                 _ => font,
@@ -375,14 +398,23 @@ impl TextBackend for CoreText {
             for k in 0..n {
                 let index = indices[k] as usize;
                 let start = match &composed {
-                    Some(ns) if index + 1 < utf16_to_byte.len() => ns.rangeOfComposedCharacterSequenceAtIndex(index).location,
+                    Some(ns) if index + 1 < utf16_to_byte.len() => {
+                        ns.rangeOfComposedCharacterSequenceAtIndex(index).location
+                    }
                     _ => index,
                 };
                 let cluster = utf16_to_byte.get(start).copied().unwrap_or(text.len() as u32);
-                glyphs.push(ShapedGlyph { id: ids[k], x: positions[k].x as f32, y: positions[k].y as f32, cluster, font: face });
+                glyphs.push(ShapedGlyph {
+                    id: ids[k],
+                    x: positions[k].x as f32,
+                    y: positions[k].y as f32,
+                    cluster,
+                    font: face,
+                });
             }
         }
-        let width = unsafe { line.typographic_bounds(std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut()) } as f32;
+        let width =
+            unsafe { line.typographic_bounds(std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut()) } as f32;
         ShapedRun { glyphs, width, metrics }
     }
 
@@ -491,8 +523,18 @@ mod tests {
 
     #[test]
     fn a_glyph_box_that_does_not_fit_gives_no_frame() {
-        let box_of = |x: CGFloat, y: CGFloat, w: CGFloat, h: CGFloat| CGRect { origin: CGPoint { x, y }, size: CGSize { width: w, height: h } };
-        for bounds in [box_of(0., 0., f64::INFINITY, 10.), box_of(0., 0., f64::NAN, 10.), box_of(0., 0., 1e30, 10.), box_of(0., 1e30, 10., 10.), box_of(0., 0., 3e9, 3e9), box_of(f64::NAN, 0., 10., 10.)] {
+        let box_of = |x: CGFloat, y: CGFloat, w: CGFloat, h: CGFloat| CGRect {
+            origin: CGPoint { x, y },
+            size: CGSize { width: w, height: h },
+        };
+        for bounds in [
+            box_of(0., 0., f64::INFINITY, 10.),
+            box_of(0., 0., f64::NAN, 10.),
+            box_of(0., 0., 1e30, 10.),
+            box_of(0., 1e30, 10., 10.),
+            box_of(0., 0., 3e9, 3e9),
+            box_of(f64::NAN, 0., 10., 10.),
+        ] {
             assert!(Frame::new(bounds, 0).is_none(), "{bounds:?}");
         }
         assert!(Frame::new(box_of(0., 0., 10., 10.), 0).is_some());
@@ -503,7 +545,8 @@ mod tests {
         let renderer = Renderer::new().unwrap();
         let mut t = CoreText::new(&renderer);
         let face = t.font(&FontSpec::default());
-        let offsets = |t: &mut CoreText, text: &str| t.shape(face, 40., text).glyphs.iter().map(|g| g.y).collect::<Vec<_>>();
+        let offsets =
+            |t: &mut CoreText, text: &str| t.shape(face, 40., text).glyphs.iter().map(|g| g.y).collect::<Vec<_>>();
         assert!(offsets(&mut t, "दु").iter().any(|&y| y < 0.), "the vowel sign hangs below the letter");
         assert!(offsets(&mut t, "Hag").iter().all(|&y| y == 0.));
     }
@@ -515,7 +558,13 @@ mod tests {
         run.glyphs
             .iter()
             .map(|g| {
-                let key = GlyphKey { font: g.font, glyph: g.id, size_bits: size.to_bits(), scale_bits: scale.to_bits(), subpixel: 0 };
+                let key = GlyphKey {
+                    font: g.font,
+                    glyph: g.id,
+                    size_bits: size.to_bits(),
+                    scale_bits: scale.to_bits(),
+                    subpixel: 0,
+                };
                 (key, g.cluster)
             })
             .collect()
@@ -586,7 +635,12 @@ mod tests {
         let texture = renderer.colour.borrow().texture().cloned().expect("the colour atlas exists");
         let pixels = read(&texture, glyph.atlas.map(usize::from), 4);
         // A pixel is coloured when its opaque channels differ by more than a grey would.
-        let coloured = pixels.as_chunks::<4>().0.iter().filter(|&&[r, g, b, a]| a >= 200 && r.max(g).max(b) - r.min(g).min(b) > 60).count();
+        let coloured = pixels
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|&&[r, g, b, a]| a >= 200 && r.max(g).max(b) - r.min(g).min(b) > 60)
+            .count();
         assert!(coloured > 50, "only {coloured} coloured pixels");
     }
 
@@ -605,7 +659,8 @@ mod tests {
         let renderer = Renderer::new().unwrap();
         let mut t = CoreText::new(&renderer);
         let base = first_key(&mut t, "\u{1F600}");
-        let glyphs: Vec<Option<AtlasGlyph>> = (0..SUBPIXEL_VARIANTS as u8).map(|subpixel| t.glyph(GlyphKey { subpixel, ..base })).collect();
+        let glyphs: Vec<Option<AtlasGlyph>> =
+            (0..SUBPIXEL_VARIANTS as u8).map(|subpixel| t.glyph(GlyphKey { subpixel, ..base })).collect();
         assert!(glyphs[0].is_some());
         assert!(glyphs.iter().all(|g| *g == glyphs[0]));
         assert_eq!(t.rasterized, 1);
@@ -635,7 +690,12 @@ mod tests {
     fn a_family_a_flag_a_skin_tone_and_a_keycap_are_one_glyph_on_one_cluster() {
         let renderer = Renderer::new().unwrap();
         let mut t = CoreText::new(&renderer);
-        for text in ["\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}", "\u{1F1EB}\u{1F1F7}", "\u{1F44D}\u{1F3FD}", "1\u{FE0F}\u{20E3}"] {
+        for text in [
+            "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}",
+            "\u{1F1EB}\u{1F1F7}",
+            "\u{1F44D}\u{1F3FD}",
+            "1\u{FE0F}\u{20E3}",
+        ] {
             let glyphs = keys(&mut t, text, SIZE, 1.);
             assert_eq!(glyphs.len(), 1, "{text:?} is {} glyphs", glyphs.len());
             assert_eq!(glyphs[0].1, 0, "{text:?} starts at its first byte");
@@ -743,7 +803,13 @@ mod tests {
         let face = t.font(&FontSpec::default());
         let run = t.shape(face, SIZE, "A");
         let glyph = &run.glyphs[0];
-        let key = GlyphKey { font: glyph.font, glyph: glyph.id, size_bits: SIZE.to_bits(), scale_bits: 1f32.to_bits(), subpixel: 0 };
+        let key = GlyphKey {
+            font: glyph.font,
+            glyph: glyph.id,
+            size_bits: SIZE.to_bits(),
+            scale_bits: 1f32.to_bits(),
+            subpixel: 0,
+        };
         let letter = t.glyph(key).expect("a letter");
         {
             let mut colour = renderer.colour.borrow_mut();
@@ -851,7 +917,6 @@ mod tests {
         let mut t = CoreText::new(&renderer);
         assert_eq!(postscript(&mut t, named("Zapfino", 700, false)), postscript(&mut t, named("Zapfino", 400, false)));
     }
-
 }
 
 #[cfg(test)]
@@ -870,11 +935,20 @@ mod props {
         };
         let numbers = [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 0., -3., 1e30, 3e9, 32766., 40000.];
         for round in 0..1000 {
-            let mut pick = || if next(2) == 0 { numbers[next(9) as usize] } else { next(200) as f64 - 60. + next(10) as f64 / 10. };
-            let bounds = CGRect { origin: CGPoint { x: pick(), y: pick() }, size: CGSize { width: pick(), height: pick() } };
+            let mut pick = || {
+                if next(2) == 0 { numbers[next(9) as usize] } else { next(200) as f64 - 60. + next(10) as f64 / 10. }
+            };
+            let bounds =
+                CGRect { origin: CGPoint { x: pick(), y: pick() }, size: CGSize { width: pick(), height: pick() } };
             if let Some(f) = Frame::new(bounds, next(SUBPIXEL_VARIANTS as u64) as u8) {
                 let (right, top) = (f.left + f.width as i32, f.bottom + f.height as i32);
-                assert!([f.left, right, f.bottom, top].iter().all(|e| e.abs() <= i16::MAX as i32) && f.width > 0 && f.height > 0 && top == f.top, "round {round}: {bounds:?}");
+                assert!(
+                    [f.left, right, f.bottom, top].iter().all(|e| e.abs() <= i16::MAX as i32)
+                        && f.width > 0
+                        && f.height > 0
+                        && top == f.top,
+                    "round {round}: {bounds:?}"
+                );
             }
         }
     }

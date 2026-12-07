@@ -3,7 +3,10 @@
 
 use taffy::prelude::AvailableSpace;
 use taffy::style::{AlignItems, AlignItemsKeyword, BoxSizing, Overflow};
-use taffy::{Line, LayoutInput, LayoutPartialTree, MaybeMath, MaybeResolve, OofCandidates, Rect, RequestedAxis, ResolveOrZero, RunMode, Size, SizingMode, Style};
+use taffy::{
+    LayoutInput, LayoutPartialTree, Line, MaybeMath, MaybeResolve, OofCandidates, Rect, RequestedAxis, ResolveOrZero,
+    RunMode, Size, SizingMode, Style,
+};
 
 use crate::grid::Cell;
 use crate::grid_tracks::{Ask, Lane, fixed_span, sum};
@@ -62,7 +65,12 @@ impl Fit {
         let min = style.min_size.maybe_resolve(area, zero).maybe_add(adjust);
         let min = min.or(padding_border.map(Some)).maybe_max(padding_border);
         let max = style.max_size.maybe_resolve(area, zero).maybe_add(adjust);
-        let size = style.size.maybe_resolve(area, zero).maybe_add(adjust).maybe_clamp(min, max).maybe_apply_aspect_ratio(ratio);
+        let size = style
+            .size
+            .maybe_resolve(area, zero)
+            .maybe_add(adjust)
+            .maybe_clamp(min, max)
+            .maybe_apply_aspect_ratio(ratio);
         Fit { size, min, max, padding, border, ratio }
     }
 
@@ -146,7 +154,11 @@ impl Asker<'_> {
         let margins = margin_sums(style, area.width);
         let room = area.maybe_sub(margins).maybe_max(Size::ZERO);
         let align = (style.justify_self.unwrap_or(self.items_align.0), style.align_self.unwrap_or(self.items_align.1));
-        Fit::new(style, area).sized(room, Size { width: stretches(align.0, false), height: stretches(align.1, style.aspect_ratio.is_some()) }, auto_margins(style))
+        Fit::new(style, area).sized(
+            room,
+            Size { width: stretches(align.0, false), height: stretches(align.1, style.aspect_ratio.is_some()) },
+            auto_margins(style),
+        )
     }
 
     /// The size of a child on this axis at the given constraint, margins not included.
@@ -168,7 +180,11 @@ impl Asker<'_> {
     fn space(&self, item: usize, area: Size<Option<f32>>, max: bool) -> Size<AvailableSpace> {
         let open = if max { AvailableSpace::MaxContent } else { AvailableSpace::MinContent };
         let margin = self.style(item).margin.resolve_or_zero(area.width, zero);
-        let (room, taken) = if self.horizontal { (area.height, margin.top + margin.bottom) } else { (area.width, margin.left + margin.right) };
+        let (room, taken) = if self.horizontal {
+            (area.height, margin.top + margin.bottom)
+        } else {
+            (area.width, margin.left + margin.right)
+        };
         let other = room.map_or(open, |room| AvailableSpace::Definite((room - taken).max(0.)));
         if self.horizontal { Size { width: open, height: other } } else { Size { width: other, height: open } }
     }
@@ -190,13 +206,18 @@ impl Asker<'_> {
     fn stated_least(&self, item: usize, area: Size<Option<f32>>) -> Option<f32> {
         let (style, horizontal) = (self.style(item), self.horizontal);
         let ratio = style.aspect_ratio;
-        let (padding, border) = (style.padding.resolve_or_zero(area.width, zero), style.border.resolve_or_zero(area.width, zero));
+        let (padding, border) =
+            (style.padding.resolve_or_zero(area.width, zero), style.border.resolve_or_zero(area.width, zero));
         let adjust = if style.box_sizing == BoxSizing::ContentBox { (padding + border).sum_axes() } else { Size::ZERO };
         let none = Size { width: false, height: false };
         if let Some(size) = on(Fit::new(style, area).sized(Size::NONE, none, none), horizontal) {
             return Some(size);
         }
-        let floor = style.min_size.maybe_resolve(area.map(|s| s.unwrap_or(0.)), zero).maybe_apply_aspect_ratio(ratio).maybe_add(adjust);
+        let floor = style
+            .min_size
+            .maybe_resolve(area.map(|s| s.unwrap_or(0.)), zero)
+            .maybe_apply_aspect_ratio(ratio)
+            .maybe_add(adjust);
         on(floor, horizontal).or(self.scrolls(item).then_some(0.))
     }
 
@@ -209,7 +230,8 @@ impl Asker<'_> {
             return 0.;
         }
         let style = self.style(item);
-        let (padding, border) = (style.padding.resolve_or_zero(area.width, zero), style.border.resolve_or_zero(area.width, zero));
+        let (padding, border) =
+            (style.padding.resolve_or_zero(area.width, zero), style.border.resolve_or_zero(area.width, zero));
         let edges = on((padding + border).sum_axes().map(Some), self.horizontal).unwrap_or(0.);
         let limit = fixed_span(lanes, &range).map_or(f32::INFINITY, |limit| limit.max(edges));
         self.content(item, lanes, false).min(limit)
@@ -253,7 +275,14 @@ impl Asker<'_> {
 }
 
 /// The size a child has on one axis when it is laid out for the given constraints.
-fn measure(ui: &mut Ui, node: u32, horizontal: bool, known: Size<Option<f32>>, parent: Size<Option<f32>>, space: Size<AvailableSpace>) -> f32 {
+fn measure(
+    ui: &mut Ui,
+    node: u32,
+    horizontal: bool,
+    known: Size<Option<f32>>,
+    parent: Size<Option<f32>>,
+    space: Size<AvailableSpace>,
+) -> f32 {
     let axis = if horizontal { RequestedAxis::Horizontal } else { RequestedAxis::Vertical };
     let input = LayoutInput {
         run_mode: RunMode::ComputeSize,

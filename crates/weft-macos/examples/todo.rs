@@ -6,6 +6,9 @@
 //! `cargo run -p weft-macos --example todo -- --snapshot OUT.png` writes a
 //! picture with three items, one of them done, and opens no window.
 
+// The window is macOS only; elsewhere only the tests use the model.
+#![cfg_attr(not(target_os = "macos"), allow(dead_code))]
+
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -102,7 +105,14 @@ struct Page {
 
 impl Page {
     fn new(theme: Theme) -> Page {
-        Page { todo: Rc::default(), theme, input: Slot::default(), filter: Slot::default(), list: Slot::default(), count: Slot::default() }
+        Page {
+            todo: Rc::default(),
+            theme,
+            input: Slot::default(),
+            filter: Slot::default(),
+            list: Slot::default(),
+            count: Slot::default(),
+        }
     }
 
     /// Builds the window under the root and fills the list.
@@ -203,9 +213,16 @@ fn main() {
 
     use weft_macos::WindowOptions;
 
-
     let theme = Theme::light();
-    let options = WindowOptions { title: "To do".into(), width: 420., height: 560., clear: theme.background, max_fps: None, activate: true, ..Default::default() };
+    let options = WindowOptions {
+        title: "To do".into(),
+        width: 420.,
+        height: 560.,
+        clear: theme.background,
+        max_fps: None,
+        activate: true,
+        ..Default::default()
+    };
     let args: Vec<String> = std::env::args().collect();
     if let Some(at) = args.iter().position(|arg| arg == "--snapshot") {
         let path = PathBuf::from(args.get(at + 1).expect("usage: todo --snapshot OUT.png"));

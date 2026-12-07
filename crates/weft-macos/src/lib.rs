@@ -23,11 +23,11 @@ mod view;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use objc2::{AllocAnyThread, MainThreadOnly};
 use objc2::runtime::ProtocolObject;
+use objc2::{AllocAnyThread, MainThreadOnly};
 use objc2_app_kit::{
-    NSApplication, NSApplicationActivationPolicy, NSBackingStoreType, NSResponder, NSTrackingArea, NSTrackingAreaOptions, NSWindow,
-    NSWindowStyleMask,
+    NSApplication, NSApplicationActivationPolicy, NSBackingStoreType, NSResponder, NSTrackingArea,
+    NSTrackingAreaOptions, NSWindow, NSWindowStyleMask,
 };
 use objc2_core_foundation::CGSize;
 use objc2_foundation::{MainThreadMarker, NSPoint, NSRect, NSSize, NSString};
@@ -79,7 +79,11 @@ pub fn run(options: WindowOptions, build: impl FnOnce(&mut Ui) -> Box<dyn App>) 
     let menus = options.menus;
     let app = NSApplication::sharedApplication(mtm);
     // Without activation the app stays out of the Dock and the menu bar.
-    let policy = if options.activate { NSApplicationActivationPolicy::Regular } else { NSApplicationActivationPolicy::Accessory };
+    let policy = if options.activate {
+        NSApplicationActivationPolicy::Regular
+    } else {
+        NSApplicationActivationPolicy::Accessory
+    };
     app.setActivationPolicy(policy);
     if options.activate {
         menu::install(mtm, &app, &options.title, &menus);
@@ -108,7 +112,9 @@ pub fn run(options: WindowOptions, build: impl FnOnce(&mut Ui) -> Box<dyn App>) 
         NSTrackingArea::initWithRect_options_owner_userInfo(
             NSTrackingArea::alloc(),
             rect,
-            NSTrackingAreaOptions::MouseEnteredAndExited | NSTrackingAreaOptions::ActiveAlways | NSTrackingAreaOptions::InVisibleRect,
+            NSTrackingAreaOptions::MouseEnteredAndExited
+                | NSTrackingAreaOptions::ActiveAlways
+                | NSTrackingAreaOptions::InVisibleRect,
             Some(&view),
             None,
         )
@@ -131,7 +137,8 @@ pub fn run(options: WindowOptions, build: impl FnOnce(&mut Ui) -> Box<dyn App>) 
 
     let text = CoreText::new(&renderer);
     let root: El = div().size_full();
-    let mut ui = Ui::new(Box::new(text), Size { w: options.width as f32, h: options.height as f32 }, scale as f32, root);
+    let mut ui =
+        Ui::new(Box::new(text), Size { w: options.width as f32, h: options.height as f32 }, scale as f32, root);
     ui.set_clipboard(Box::new(SystemClipboard::general()));
     let application = build(&mut ui);
     WeftView::start(&view, State::new(ui, application, renderer, layer, menus), options.max_fps);

@@ -141,7 +141,11 @@ fn wrapping_ellipsis_rich_text_and_emoji_match_a_rebuild() {
         let words = ["aa bb", "aa bb cc dd ee", "x", "\u{1F642}\u{1F642}", "abcdefghijklmnop", "a"][step % 6];
         ui.set_text(wrapped.get().unwrap(), words);
         ui.set_text(clamped.get().unwrap(), words);
-        let spans = [span("one").bg(rgb(0xff0000)), span(words.chars().take(1).collect::<String>()).underline(), span(words).line_through()];
+        let spans = [
+            span("one").bg(rgb(0xff0000)),
+            span(words.chars().take(1).collect::<String>()).underline(),
+            span(words).line_through(),
+        ];
         ui.set_rich_text(rich.get().unwrap(), spans.into_iter().take(1 + step % 3));
         assert_frames_match_a_full_rebuild(&mut ui);
     }

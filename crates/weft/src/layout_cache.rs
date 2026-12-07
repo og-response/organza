@@ -5,7 +5,7 @@
 //! placed the children. Up to three older final layouts are kept too, so that a
 //! pass can ask them again.
 
-use taffy::{AvailableSpace, LayoutInput, LayoutOutput, Line, RequestedAxis, RunMode, SizingMode, Size};
+use taffy::{AvailableSpace, LayoutInput, LayoutOutput, Line, RequestedAxis, RunMode, Size, SizingMode};
 
 const MEASURES: usize = 9;
 /// Room for measurements is made two at a time: most nodes are asked one or two.
@@ -63,7 +63,9 @@ impl Question {
 
     /// Whether the two questions give the same known size or available space on both axes.
     fn same_space(&self, other: &Self) -> bool {
-        (0..2).all(|i| self.known[i] == other.known[i] && (self.known[i] != NONE_BITS || self.available[i] == other.available[i]))
+        (0..2).all(|i| {
+            self.known[i] == other.known[i] && (self.known[i] != NONE_BITS || self.available[i] == other.available[i])
+        })
     }
 
     /// Whether a known dimension counts as definite on an axis. An axis with no known size always does.
@@ -202,7 +204,10 @@ impl LayoutCache {
     }
 
     fn store_measure(&mut self, q: Question, output: LayoutOutput) {
-        if output.margins_can_collapse_through || output.top_margin != taffy::CollapsibleMarginSet::ZERO || output.bottom_margin != taffy::CollapsibleMarginSet::ZERO {
+        if output.margins_can_collapse_through
+            || output.top_margin != taffy::CollapsibleMarginSet::ZERO
+            || output.bottom_margin != taffy::CollapsibleMarginSet::ZERO
+        {
             self.forgot = true;
             return;
         }
@@ -322,7 +327,10 @@ fn same_key(a: &Question, b: &Question) -> bool {
 /// Whether a measurement made for `entry` answers `q`. An entry made for both
 /// axes answers either axis.
 fn measure_hit(entry: &Question, q: &Question) -> bool {
-    entry.parent == q.parent && entry.same_space(q) && entry.same_definite(q) && (entry.axis == RequestedAxis::Both || entry.axis == q.axis)
+    entry.parent == q.parent
+        && entry.same_space(q)
+        && entry.same_definite(q)
+        && (entry.axis == RequestedAxis::Both || entry.axis == q.axis)
 }
 
 /// Pushes, and makes room for `step` entries at a time instead of doubling, so

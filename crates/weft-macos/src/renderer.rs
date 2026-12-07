@@ -12,8 +12,8 @@ use objc2_foundation::{NSError, NSString};
 use objc2_metal::{
     MTLBlendFactor, MTLBuffer, MTLClearColor, MTLCommandBuffer, MTLCommandEncoder, MTLCommandQueue, MTLDevice,
     MTLDrawable, MTLLibrary, MTLLoadAction, MTLPixelFormat, MTLPrimitiveType, MTLRenderCommandEncoder,
-    MTLRenderPassDescriptor, MTLRenderPipelineDescriptor, MTLRenderPipelineState, MTLResourceOptions,
-    MTLScissorRect, MTLStorageMode, MTLStoreAction, MTLTexture, MTLTextureDescriptor, MTLTextureUsage,
+    MTLRenderPassDescriptor, MTLRenderPipelineDescriptor, MTLRenderPipelineState, MTLResourceOptions, MTLScissorRect,
+    MTLStorageMode, MTLStoreAction, MTLTexture, MTLTextureDescriptor, MTLTextureUsage,
 };
 use objc2_quartz_core::{CAMetalDrawable, CAMetalLayer};
 use rustc_hash::FxHashMap;
@@ -68,7 +68,11 @@ fn write_ranges(buffer: &Buffer, instances: &[Instance], ranges: &[Range<u32>]) 
         // the range lies inside `instances`, and no frame in flight reads
         // the buffer: the semaphore was waited on for those frames.
         unsafe {
-            std::ptr::copy_nonoverlapping(instances.as_ptr().add(start).cast::<u8>(), base.add(start * stride), range.len() * stride);
+            std::ptr::copy_nonoverlapping(
+                instances.as_ptr().add(start).cast::<u8>(),
+                base.add(start * stride),
+                range.len() * stride,
+            );
         }
     }
 }
@@ -118,8 +122,12 @@ impl Renderer {
         let library = device
             .newLibraryWithSource_options_error(&source, None)
             .map_err(|error| metal_error("the shader does not compile", &error))?;
-        let vs = library.newFunctionWithName(&NSString::from_str("vs")).ok_or_else(|| io::Error::other("no shader function vs"))?;
-        let fs = library.newFunctionWithName(&NSString::from_str("fs")).ok_or_else(|| io::Error::other("no shader function fs"))?;
+        let vs = library
+            .newFunctionWithName(&NSString::from_str("vs"))
+            .ok_or_else(|| io::Error::other("no shader function vs"))?;
+        let fs = library
+            .newFunctionWithName(&NSString::from_str("fs"))
+            .ok_or_else(|| io::Error::other("no shader function fs"))?;
         let desc = MTLRenderPipelineDescriptor::new();
         desc.setVertexFunction(Some(&vs));
         desc.setFragmentFunction(Some(&fs));
@@ -188,18 +196,22 @@ impl Renderer {
             Some(index) => index,
             None => {
                 let capacity = bytes.next_power_of_two();
-                let buffer = self.device.newBufferWithLength_options(capacity, MTLResourceOptions::StorageModeShared)?;
+                let buffer =
+                    self.device.newBufferWithLength_options(capacity, MTLResourceOptions::StorageModeShared)?;
                 gpu.buffers.push(GpuBuffer { buffer, capacity, version: 0, last_frame: None });
                 gpu.buffers.len() - 1
             }
         };
         let entry = &mut gpu.buffers[index];
         // A new buffer has version 0, which has no answer: every instance is copied.
-        let ranges = ui.layer_changes(layer, entry.version).unwrap_or_else(|| std::iter::once(0..instances.len() as u32).collect());
+        let ranges = ui
+            .layer_changes(layer, entry.version)
+            .unwrap_or_else(|| std::iter::once(0..instances.len() as u32).collect());
         write_ranges(&entry.buffer, instances, &ranges);
         #[cfg(test)]
         {
-            self.written_bytes += ranges.iter().map(|r| (r.end - r.start) as usize * std::mem::size_of::<Instance>()).sum::<usize>();
+            self.written_bytes +=
+                ranges.iter().map(|r| (r.end - r.start) as usize * std::mem::size_of::<Instance>()).sum::<usize>();
         }
         entry.version = version;
         entry.last_frame = Some(frame);
@@ -459,7 +471,11 @@ mod tests {
             run(&mut renderer, &mut ui, 1);
         }
         let layer = cached_layer(&ui);
-        assert!(renderer.layers[layer].buffers.len() <= FRAMES_IN_FLIGHT, "{} buffers", renderer.layers[layer].buffers.len());
+        assert!(
+            renderer.layers[layer].buffers.len() <= FRAMES_IN_FLIGHT,
+            "{} buffers",
+            renderer.layers[layer].buffers.len()
+        );
     }
 
     #[test]

@@ -9,10 +9,9 @@
 fn main() {
     use std::path::PathBuf;
 
-    use weft::{Event, FONT_SEMIBOLD, Key, El, Slot, Ui, div, point, text};
+    use weft::{El, Event, FONT_SEMIBOLD, Key, Slot, Ui, div, point, text};
     use weft_macos::WindowOptions;
     use weft_widgets::Theme;
-
 
     /// The state a sheet is drawn in.
     #[derive(Clone, Copy)]
@@ -25,7 +24,15 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let path = PathBuf::from(args.first().expect("usage: widgets OUT.png [--dark]"));
     let theme = if args.iter().any(|a| a == "--dark") { Theme::dark() } else { Theme::light() };
-    let options = WindowOptions { title: "Widgets".into(), width: 520., height: 760., clear: theme.background, max_fps: None, activate: false, ..Default::default() };
+    let options = WindowOptions {
+        title: "Widgets".into(),
+        width: 520.,
+        height: 760.,
+        clear: theme.background,
+        max_fps: None,
+        activate: false,
+        ..Default::default()
+    };
     let stem = path.file_stem().expect("a file name").to_string_lossy().into_owned();
     for (state, suffix) in [(State::Tooltip, ""), (State::Menu, "-menu"), (State::Dialog, "-dialog")] {
         let out = path.with_file_name(format!("{stem}{suffix}.png"));
@@ -43,7 +50,12 @@ fn main() {
         let rows: Vec<El> = (0..12)
             .map(|i| {
                 let fill = if i % 2 == 0 { theme.surface } else { theme.hover };
-                div().w_full().px(10.).py(6.).bg(fill).child(text(format!("Row {}", i + 1)).text_size(theme.text_size).text_color(theme.text))
+                div()
+                    .w_full()
+                    .px(10.)
+                    .py(6.)
+                    .bg(fill)
+                    .child(text(format!("Row {}", i + 1)).text_size(theme.text_size).text_color(theme.text))
             })
             .collect();
         let page = div()
@@ -66,10 +78,31 @@ fn main() {
             .child(theme.text_field("").placeholder("Name").w(260.))
             .child(theme.text_field("Ada Lovelace").w(260.))
             .child(heading("Toggles"))
-            .child(div().flex_row().gap(24.).items_center().child(theme.checkbox("Notify me", true, |_, _| {})).child(theme.checkbox("Newsletter", false, |_, _| {})))
-            .child(div().flex_row().gap(24.).items_center().child(theme.switch(false, |_, _| {})).child(theme.switch(true, |_, _| {})))
+            .child(
+                div()
+                    .flex_row()
+                    .gap(24.)
+                    .items_center()
+                    .child(theme.checkbox("Notify me", true, |_, _| {}))
+                    .child(theme.checkbox("Newsletter", false, |_, _| {})),
+            )
+            .child(
+                div()
+                    .flex_row()
+                    .gap(24.)
+                    .items_center()
+                    .child(theme.switch(false, |_, _| {}))
+                    .child(theme.switch(true, |_, _| {})),
+            )
             .child(heading("Sliders"))
-            .child(div().flex_col().gap(10.).child(theme.slider(0., |_, _| {})).child(theme.slider(0.4, |_, _| {})).child(theme.slider(1., |_, _| {})))
+            .child(
+                div()
+                    .flex_col()
+                    .gap(10.)
+                    .child(theme.slider(0., |_, _| {}))
+                    .child(theme.slider(0.4, |_, _| {}))
+                    .child(theme.slider(1., |_, _| {})),
+            )
             .child(heading("Select"))
             .child(theme.select(&["Small", "Medium", "Large"], 1, |_, _| {}).slot(&select))
             .child(heading("Scroll area"))
@@ -99,9 +132,21 @@ fn main() {
         div()
             .flex_col()
             .gap(16.)
-            .child(text("Delete this file?").text_size(theme.text_size + 5.).font_weight(FONT_SEMIBOLD).text_color(theme.text))
+            .child(
+                text("Delete this file?")
+                    .text_size(theme.text_size + 5.)
+                    .font_weight(FONT_SEMIBOLD)
+                    .text_color(theme.text),
+            )
             .child(text("This cannot be undone.").text_size(theme.text_size).text_color(theme.muted))
-            .child(div().flex_row().gap(8.).justify_end().child(theme.button("Cancel")).child(theme.primary_button("Delete")))
+            .child(
+                div()
+                    .flex_row()
+                    .gap(8.)
+                    .justify_end()
+                    .child(theme.button("Cancel"))
+                    .child(theme.primary_button("Delete")),
+            )
     }
 }
 

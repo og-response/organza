@@ -252,7 +252,9 @@ impl Ui {
     /// Whether `n` is skipped with all it holds: hidden, access-hidden or not drawable.
     fn access_shown(&self, n: u32) -> bool {
         let node = &self.nodes[n as usize];
-        node.style.display != taffy::Display::None && !self.access_of(n).is_some_and(|a| a.hidden) && node.paint.transform.is_drawable()
+        node.style.display != taffy::Display::None
+            && !self.access_of(n).is_some_and(|a| a.hidden)
+            && node.paint.transform.is_drawable()
     }
 
     fn access_of(&self, n: u32) -> Option<&Access> {
@@ -333,10 +335,16 @@ impl Ui {
         }
         match role {
             Role::Text => self.own_text(n).unwrap_or_default().to_string(),
-            Role::TextField | Role::TextArea => self.nodes[n as usize].input.as_deref().and_then(|i| i.placeholder.clone()).unwrap_or_default(),
-            Role::Button | Role::CheckBox | Role::Switch | Role::MenuItem | Role::Heading | Role::Link | Role::Image => {
-                self.own_text(n).map_or_else(|| self.shown_texts(n), str::to_string)
+            Role::TextField | Role::TextArea => {
+                self.nodes[n as usize].input.as_deref().and_then(|i| i.placeholder.clone()).unwrap_or_default()
             }
+            Role::Button
+            | Role::CheckBox
+            | Role::Switch
+            | Role::MenuItem
+            | Role::Heading
+            | Role::Link
+            | Role::Image => self.own_text(n).map_or_else(|| self.shown_texts(n), str::to_string),
             _ => String::new(),
         }
     }
@@ -348,7 +356,10 @@ impl Ui {
             _ => {}
         }
         match role {
-            Role::TextField | Role::TextArea => self.nodes[n as usize].input.as_deref().map_or(AccessValue::None, |i| AccessValue::Text(i.edit.text.clone())),
+            Role::TextField | Role::TextArea => self.nodes[n as usize]
+                .input
+                .as_deref()
+                .map_or(AccessValue::None, |i| AccessValue::Text(i.edit.text.clone())),
             Role::PopUpButton => match self.shown_texts(n) {
                 t if t.is_empty() => AccessValue::None,
                 t => AccessValue::Text(t),

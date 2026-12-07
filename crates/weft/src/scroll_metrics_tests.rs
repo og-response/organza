@@ -55,7 +55,11 @@ fn a_node_that_is_not_a_scroll_container_has_no_metrics() {
 #[test]
 fn the_handler_is_called_once_at_the_first_frame_and_not_again_without_a_change() {
     let log = Log::default();
-    let mut ui = ui_of(div().size_full().child(div().h(100.).overflow_y_scroll().on_scroll_metrics(logging(&log)).child(div().h(300.))));
+    let mut ui = ui_of(
+        div()
+            .size_full()
+            .child(div().h(100.).overflow_y_scroll().on_scroll_metrics(logging(&log)).child(div().h(300.))),
+    );
     assert_eq!(*log.borrow(), vec![metrics(0., 100., 300.)]);
     ui.prepare();
     ui.prepare();
@@ -67,7 +71,16 @@ fn the_handler_is_called_when_the_content_or_the_offset_changes() {
     let log = Log::default();
     let scroll = Slot::default();
     let child = Slot::default();
-    let mut ui = ui_of(div().size_full().child(div().h(100.).overflow_y_scroll().slot(&scroll).on_scroll_metrics(logging(&log)).child(div().h(300.).slot(&child))));
+    let mut ui = ui_of(
+        div().size_full().child(
+            div()
+                .h(100.)
+                .overflow_y_scroll()
+                .slot(&scroll)
+                .on_scroll_metrics(logging(&log))
+                .child(div().h(300.).slot(&child)),
+        ),
+    );
     ui.set_style(child.get().unwrap(), |s| s.size.height = taffy::Dimension::length(400.));
     ui.prepare();
     assert_eq!(log.borrow().last(), Some(&metrics(0., 100., 400.)));
@@ -82,11 +95,18 @@ fn what_the_handler_changes_is_laid_out_in_the_same_frame() {
     let scroll = Slot::default();
     let child = Slot::default();
     let c = child.clone();
-    let root = div().size_full().child(div().h(100.).overflow_y_scroll().slot(&scroll).on_scroll_metrics(move |ui, _, m| {
-        if let Some(c) = c.get() {
-            ui.set_style(c, |st| st.size.height = taffy::Dimension::length(m.view.h * 2.));
-        }
-    }).child(div().h(10.).slot(&child)));
+    let root = div().size_full().child(
+        div()
+            .h(100.)
+            .overflow_y_scroll()
+            .slot(&scroll)
+            .on_scroll_metrics(move |ui, _, m| {
+                if let Some(c) = c.get() {
+                    ui.set_style(c, |st| st.size.height = taffy::Dimension::length(m.view.h * 2.));
+                }
+            })
+            .child(div().h(10.).slot(&child)),
+    );
     let ui = ui_of(root);
     assert_eq!(ui.layout_size(child.get().unwrap()).map(|s| s.h), Some(200.));
     assert_eq!(ui.scroll_metrics(scroll.get().unwrap()), Some(metrics(0., 100., 200.)));
@@ -96,7 +116,16 @@ fn what_the_handler_changes_is_laid_out_in_the_same_frame() {
 fn a_handler_may_remove_its_node() {
     let slot = Slot::default();
     let s = slot.clone();
-    let mut ui = ui_of(div().size_full().child(div().h(100.).overflow_y_scroll().slot(&slot).on_scroll_metrics(move |ui, id, _| ui.remove(id)).child(div().h(300.))));
+    let mut ui = ui_of(
+        div().size_full().child(
+            div()
+                .h(100.)
+                .overflow_y_scroll()
+                .slot(&slot)
+                .on_scroll_metrics(move |ui, id, _| ui.remove(id))
+                .child(div().h(300.)),
+        ),
+    );
     ui.prepare();
     assert!(!ui.is_live(s.get().unwrap()));
 }
@@ -107,7 +136,17 @@ fn on_scroll_and_on_scroll_metrics_are_both_called_for_one_scroll() {
     let scrolled = Rc::new(RefCell::new(0));
     let count = scrolled.clone();
     let slot = Slot::default();
-    let mut ui = ui_of(div().size_full().child(div().h(100.).overflow_y_scroll().slot(&slot).on_scroll(move |_, _| *count.borrow_mut() += 1).on_scroll_metrics(logging(&log)).child(div().h(300.))));
+    let mut ui = ui_of(
+        div().size_full().child(
+            div()
+                .h(100.)
+                .overflow_y_scroll()
+                .slot(&slot)
+                .on_scroll(move |_, _| *count.borrow_mut() += 1)
+                .on_scroll_metrics(logging(&log))
+                .child(div().h(300.)),
+        ),
+    );
     ui.scroll_to(slot.get().unwrap(), 40.);
     ui.prepare();
     assert_eq!(*scrolled.borrow(), 1);
@@ -138,9 +177,14 @@ fn freed_nodes_leave_the_metrics_watch_list_so_it_does_not_grow_for_ever() {
 #[test]
 fn a_horizontal_scroll_container_reports_its_width_and_its_sideways_offset() {
     let slot = Slot::default();
-    let mut ui = ui_of(div().size_full().child(div().w(100.).h(50.).overflow_x_scroll().slot(&slot).child(div().w(300.).h(20.))));
+    let mut ui = ui_of(
+        div().size_full().child(div().w(100.).h(50.).overflow_x_scroll().slot(&slot).child(div().w(300.).h(20.))),
+    );
     let id = slot.get().unwrap();
-    assert_eq!(ui.scroll_metrics(id), Some(ScrollMetrics { offset: point(0., 0.), view: size(100., 50.), content: size(300., 50.) }));
+    assert_eq!(
+        ui.scroll_metrics(id),
+        Some(ScrollMetrics { offset: point(0., 0.), view: size(100., 50.), content: size(300., 50.) })
+    );
     ui.scroll_to_x(id, 150.);
     assert_eq!(ui.scroll_metrics(id).unwrap().offset, point(150., 0.));
     ui.scroll_to_x(id, 900.);
@@ -150,20 +194,29 @@ fn a_horizontal_scroll_container_reports_its_width_and_its_sideways_offset() {
 #[test]
 fn a_container_that_scrolls_both_ways_reports_both_axes() {
     let slot = Slot::default();
-    let mut ui = ui_of(div().size_full().child(div().w(100.).h(50.).overflow_scroll().slot(&slot).child(div().w(300.).h(200.))));
+    let mut ui =
+        ui_of(div().size_full().child(div().w(100.).h(50.).overflow_scroll().slot(&slot).child(div().w(300.).h(200.))));
     let id = slot.get().unwrap();
     ui.scroll_to(id, 1e9);
     ui.scroll_to_x(id, 1e9);
-    assert_eq!(ui.scroll_metrics(id), Some(ScrollMetrics { offset: point(200., 150.), view: size(100., 50.), content: size(300., 200.) }));
+    assert_eq!(
+        ui.scroll_metrics(id),
+        Some(ScrollMetrics { offset: point(200., 150.), view: size(100., 50.), content: size(300., 200.) })
+    );
 }
 
 #[test]
 fn a_vertical_container_never_scrolls_sideways_and_its_content_is_as_wide_as_its_view() {
     let slot = Slot::default();
-    let mut ui = ui_of(div().size_full().child(div().w(100.).h(50.).overflow_y_scroll().slot(&slot).child(div().w(300.).h(200.))));
+    let mut ui = ui_of(
+        div().size_full().child(div().w(100.).h(50.).overflow_y_scroll().slot(&slot).child(div().w(300.).h(200.))),
+    );
     let id = slot.get().unwrap();
     ui.scroll_to_x(id, 50.);
-    assert_eq!(ui.scroll_metrics(id), Some(ScrollMetrics { offset: point(0., 0.), view: size(100., 50.), content: size(100., 200.) }));
+    assert_eq!(
+        ui.scroll_metrics(id),
+        Some(ScrollMetrics { offset: point(0., 0.), view: size(100., 50.), content: size(100., 200.) })
+    );
 }
 
 #[test]
@@ -171,7 +224,17 @@ fn the_handler_hears_of_a_change_of_the_sideways_offset() {
     let log = Rc::new(RefCell::new(Vec::new()));
     let k = log.clone();
     let slot = Slot::default();
-    let mut ui = ui_of(div().size_full().child(div().w(100.).h(50.).overflow_x_scroll().slot(&slot).on_scroll_metrics(move |_, _, m| k.borrow_mut().push(m)).child(div().w(300.).h(20.))));
+    let mut ui = ui_of(
+        div().size_full().child(
+            div()
+                .w(100.)
+                .h(50.)
+                .overflow_x_scroll()
+                .slot(&slot)
+                .on_scroll_metrics(move |_, _, m| k.borrow_mut().push(m))
+                .child(div().w(300.).h(20.)),
+        ),
+    );
     ui.scroll_to_x(slot.get().unwrap(), 40.);
     ui.prepare();
     assert_eq!(log.borrow().last().map(|m| m.offset), Some(point(40., 0.)));

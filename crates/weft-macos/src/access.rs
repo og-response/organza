@@ -57,13 +57,18 @@ impl Snapshot {
 /// The changes from `old` to `new`, in the order the system needs them: the
 /// nodes that went, the layout, the labels, the values, and the focus.
 pub fn changes(old: &Snapshot, new: &Snapshot) -> Vec<Change> {
-    let mut out: Vec<Change> = old.nodes.iter().filter(|n| new.node(n.id).is_none()).map(|n| Change::Gone(n.id)).collect();
+    let mut out: Vec<Change> =
+        old.nodes.iter().filter(|n| new.node(n.id).is_none()).map(|n| Change::Gone(n.id)).collect();
     if !same_shape(old, new) {
         out.push(Change::Layout);
     }
     let both = || new.nodes.iter().filter_map(|n| old.node(n.id).map(|o| (o, n)));
     out.extend(both().filter(|(o, n)| o.label != n.label && !is_text_pair(o, n)).map(|(_, n)| Change::Label(n.id)));
-    out.extend(both().filter(|(o, n)| o.value != n.value || (is_text_pair(o, n) && o.label != n.label)).map(|(_, n)| Change::Value(n.id)));
+    out.extend(
+        both()
+            .filter(|(o, n)| o.value != n.value || (is_text_pair(o, n) && o.label != n.label))
+            .map(|(_, n)| Change::Value(n.id)),
+    );
     if let Some(id) = new.focused().filter(|&id| old.focused() != Some(id)) {
         out.push(Change::Focus(id));
     }
@@ -72,7 +77,8 @@ pub fn changes(old: &Snapshot, new: &Snapshot) -> Vec<Change> {
 
 /// Whether two snapshots list the same ids in the same order, with the same parents and roles.
 fn same_shape(old: &Snapshot, new: &Snapshot) -> bool {
-    old.nodes.len() == new.nodes.len() && old.nodes.iter().zip(&new.nodes).all(|(o, n)| o.id == n.id && o.parent == n.parent && o.role == n.role)
+    old.nodes.len() == new.nodes.len()
+        && old.nodes.iter().zip(&new.nodes).all(|(o, n)| o.id == n.id && o.parent == n.parent && o.role == n.role)
 }
 
 /// Whether a node is a text in both snapshots, whose label is its value.
@@ -116,7 +122,12 @@ mod tests {
     #[test]
     fn a_snapshot_finds_its_nodes_and_their_children_in_tree_order() {
         let [a, b, c, d, _] = ids()[..] else { unreachable!() };
-        let s = snap(vec![node(a, None, Role::Group), node(b, Some(a), Role::Button), node(c, Some(a), Role::Button), node(d, None, Role::Text)]);
+        let s = snap(vec![
+            node(a, None, Role::Group),
+            node(b, Some(a), Role::Button),
+            node(c, Some(a), Role::Button),
+            node(d, None, Role::Text),
+        ]);
         assert_eq!(s.node(b).map(|n| n.role), Some(Role::Button));
         assert_eq!(s.children(None), vec![a, d]);
         assert_eq!(s.children(Some(a)), vec![b, c]);
@@ -165,7 +176,8 @@ mod tests {
     #[test]
     fn a_node_only_in_the_old_snapshot_is_gone_in_old_order_and_the_layout_moves() {
         let [a, b, c, ..] = ids()[..] else { unreachable!() };
-        let old = snap(vec![node(a, None, Role::Group), node(b, Some(a), Role::Button), node(c, Some(a), Role::Button)]);
+        let old =
+            snap(vec![node(a, None, Role::Group), node(b, Some(a), Role::Button), node(c, Some(a), Role::Button)]);
         let new = snap(vec![node(a, None, Role::Group)]);
         assert_eq!(changes(&old, &new), vec![Change::Gone(b), Change::Gone(c), Change::Layout]);
     }
@@ -256,7 +268,10 @@ mod tests {
         let other = node(b, None, Role::Button);
         let mut now = other.clone();
         now.focused = true;
-        assert_eq!(changes(&snap(vec![was.clone(), other.clone()]), &snap(vec![plain.clone(), now])), vec![Change::Focus(b)]);
+        assert_eq!(
+            changes(&snap(vec![was.clone(), other.clone()]), &snap(vec![plain.clone(), now])),
+            vec![Change::Focus(b)]
+        );
         assert_eq!(changes(&snap(vec![was]), &snap(vec![plain])), vec![]);
     }
 
@@ -277,6 +292,9 @@ mod tests {
         let mut new_c = node(c, None, Role::Button);
         new_c.focused = true;
         let new = snap(vec![new_a, new_b, new_c]);
-        assert_eq!(changes(&old, &new), vec![Change::Gone(d), Change::Layout, Change::Label(a), Change::Value(b), Change::Focus(c)]);
+        assert_eq!(
+            changes(&old, &new),
+            vec![Change::Gone(d), Change::Layout, Change::Label(a), Change::Value(b), Change::Focus(c)]
+        );
     }
 }

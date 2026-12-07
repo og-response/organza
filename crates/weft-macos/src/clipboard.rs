@@ -1,8 +1,8 @@
 //! The system clipboard: the general pasteboard that every app shares, or a
 //! private pasteboard that only the holder sees.
 
-use objc2::rc::Retained;
 use objc2::msg_send;
+use objc2::rc::Retained;
 use objc2_app_kit::{NSPasteboard, NSPasteboardType, NSPasteboardTypeString};
 use objc2_foundation::NSString;
 use weft::Clipboard;

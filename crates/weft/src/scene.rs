@@ -10,7 +10,10 @@ use crate::glyph_memo::small_alphabet;
 use crate::image::{Fit, ImageFill, ImageId, fit};
 use crate::layout::{ellipsis_run, ensure_lines, ensure_run};
 use crate::rich::{Rule, StyledSpan, bg_pieces, for_each_part, rule_pieces};
-use crate::text::{FontMetrics, GlyphKey, LineSpan, ShapedGlyph, ShapedRun, SUBPIXEL_VARIANTS, TextAlign, TextStyle, line_shift, usable_size};
+use crate::text::{
+    FontMetrics, GlyphKey, LineSpan, SUBPIXEL_VARIANTS, ShapedGlyph, ShapedRun, TextAlign, TextStyle, line_shift,
+    usable_size,
+};
 use crate::tree::{Gradient, LayerKind, NONE, Paint, Ring, Shadow, Transform, Ui};
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -18,7 +21,8 @@ use rustc_hash::{FxHashMap, FxHashSet};
 const SPARE_STEP: usize = 8;
 
 /// An instance that draws nothing: a glyph with no size. A text keeps some as room.
-const SPARE: Instance = Instance { rect: [0.; 4], data: [0.; 4], clip: NO_CLIP, color: 0, border_color: 0, border: 0., kind: KIND_GLYPH };
+const SPARE: Instance =
+    Instance { rect: [0.; 4], data: [0.; 4], clip: NO_CLIP, color: 0, border_color: 0, border: 0., kind: KIND_GLYPH };
 
 /// How long the text atlas waits before it starts over again, after a start
 /// over that did not make room for everything.
@@ -345,7 +349,11 @@ impl Ui {
         // The draw calls of a layer are kept by position, and an image is a
         // draw call of its own. So the instances are copied in place only when
         // each one keeps its kind; otherwise the layer is encoded again.
-        let same_kinds = scratch.len() == len && self.layers[l as usize].instances[start..start + len].iter().zip(&scratch).all(|(a, b)| a.kind == b.kind);
+        let same_kinds = scratch.len() == len
+            && self.layers[l as usize].instances[start..start + len]
+                .iter()
+                .zip(&scratch)
+                .all(|(a, b)| a.kind == b.kind);
         if same_kinds {
             let layer = &mut self.layers[l as usize];
             if layer.instances[start..start + len] != scratch[..] {
@@ -392,11 +400,7 @@ impl Ui {
             return 1.;
         }
         let p = &self.nodes[parent as usize];
-        if p.fades {
-            1.
-        } else {
-            self.inherited_opacity(parent) * self.shown_paint(parent).opacity
-        }
+        if p.fades { 1. } else { self.inherited_opacity(parent) * self.shown_paint(parent).opacity }
     }
 
     /// Encodes layer `l`. A whole encode emits every node into the layer's own
@@ -457,7 +461,10 @@ impl Ui {
         self.work.instances_copied += copied;
         // A partial encode that wrote the same instances in the same draw calls
         // keeps its version. It compares only what it wrote or moved.
-        let same = partial && out.len() == old.len() && cmds == old_cmds && changed.iter().all(|r| out[r.start as usize..r.end as usize] == old[r.start as usize..r.end as usize]);
+        let same = partial
+            && out.len() == old.len()
+            && cmds == old_cmds
+            && changed.iter().all(|r| out[r.start as usize..r.end as usize] == old[r.start as usize..r.end as usize]);
         let layer = &mut self.layers[l as usize];
         layer.instances = out;
         layer.cmds = cmds;
@@ -501,8 +508,14 @@ impl Ui {
             let mut len = node.sub_len;
             if node.children.iter().any(|&c| marks[c as usize] >= dirty_mark) {
                 // It only changed its size when its drawn origin is where its parent's drawn origin and its location put it.
-                let above = self.nodes.get(node.parent as usize).filter(|p| p.layer == node.layer).map_or(Point::default(), |p| p.drawn_origin);
-                if node.drawn_origin == (Point { x: above.x + node.layout.location.x, y: above.y + node.layout.location.y }) {
+                let above = self
+                    .nodes
+                    .get(node.parent as usize)
+                    .filter(|p| p.layer == node.layer)
+                    .map_or(Point::default(), |p| p.drawn_origin);
+                if node.drawn_origin
+                    == (Point { x: above.x + node.layout.location.x, y: above.y + node.layout.location.y })
+                {
                     len = node.inst_len;
                 }
             }
@@ -523,7 +536,9 @@ impl Ui {
         let layer = &self.layers[l as usize];
         let (epoch, root, emits_root) = (layer.epoch, layer.root, layer.kind == LayerKind::Root);
         // The cheap tests of every dirty node come first, so nothing is emitted for a layer that cannot be written in place.
-        let fits = dirty.iter().all(|&d| self.nodes[d as usize].layer == l && self.can_rewrite(d, epoch, d == root && emits_root));
+        let fits = dirty
+            .iter()
+            .all(|&d| self.nodes[d as usize].layer == l && self.can_rewrite(d, epoch, d == root && emits_root));
         if !fits {
             return false;
         }
@@ -586,7 +601,15 @@ impl Ui {
     /// Adds the subtree of `n` to `job`, emitted at `origin`, `opacity` and
     /// `clip` in the place it has. Returns false when its instances do not
     /// fit there. Children that can be copied are left where they are.
-    fn in_place(&mut self, n: u32, origin: Point, opacity: f32, clip: [f32; 4], is_layer_root: bool, job: &mut InPlace) -> bool {
+    fn in_place(
+        &mut self,
+        n: u32,
+        origin: Point,
+        opacity: f32,
+        clip: [f32; 4],
+        is_layer_root: bool,
+        job: &mut InPlace,
+    ) -> bool {
         let epoch = job.epoch;
         if !self.can_rewrite(n, epoch, is_layer_root) || !self.children_fit(n, epoch) {
             return false;
@@ -594,7 +617,8 @@ impl Ui {
         let node = &self.nodes[n as usize];
         let (start, inst_len) = (node.inst_start, node.inst_len);
         let from = job.buf.len();
-        if self.emit_own(n, origin, opacity, clip, &mut job.buf).is_some() || job.buf.len() - from != inst_len as usize {
+        if self.emit_own(n, origin, opacity, clip, &mut job.buf).is_some() || job.buf.len() - from != inst_len as usize
+        {
             job.buf.truncate(from);
             return false;
         }
@@ -611,7 +635,9 @@ impl Ui {
             }
             let loc = child.layout.location;
             let child_origin = Point { x: origin.x + loc.x, y: origin.y + loc.y };
-            if !self.can_copy(c, child_origin, below, child_clip, epoch) && !self.in_place(c, child_origin, below, child_clip, false, job) {
+            if !self.can_copy(c, child_origin, below, child_clip, epoch)
+                && !self.in_place(c, child_origin, below, child_clip, false, job)
+            {
                 return false;
             }
         }
@@ -624,7 +650,11 @@ impl Ui {
     /// `epoch`, and its subtree is plain. The layer's root may own its layer.
     fn can_rewrite(&self, n: u32, epoch: u32, is_layer_root: bool) -> bool {
         let node = &self.nodes[n as usize];
-        node.style.display != taffy::Display::None && node.inst_epoch == epoch && node.copyable && !node.fades && (node.own_layer == NONE || is_layer_root)
+        node.style.display != taffy::Display::None
+            && node.inst_epoch == epoch
+            && node.copyable
+            && !node.fades
+            && (node.own_layer == NONE || is_layer_root)
     }
 
     /// Whether the shown children of `n` take exactly the instances `n` had.
@@ -677,7 +707,15 @@ impl Ui {
 
     /// Emits the subtree of `n` at `origin`, `opacity` and `clip` into `enc`,
     /// or copies it when `enc` is partial and nothing in it changed.
-    fn encode_node(&mut self, n: u32, origin: Point, opacity: f32, clip: [f32; 4], is_layer_root: bool, enc: &mut Encoding) {
+    fn encode_node(
+        &mut self,
+        n: u32,
+        origin: Point,
+        opacity: f32,
+        clip: [f32; 4],
+        is_layer_root: bool,
+        enc: &mut Encoding,
+    ) {
         if self.nodes[n as usize].style.display == taffy::Display::None {
             self.nodes[n as usize].touched = false;
             self.forget_emitted(n);
@@ -740,7 +778,15 @@ impl Ui {
     /// Encodes the children of `n` in order. When `n` is a fade group they are
     /// encoded at 1, as its own paint is. Otherwise they fade with `n`'s
     /// opacity, which is baked in. Returns whether every child can be copied.
-    fn encode_children(&mut self, n: u32, origin: Point, opacity: f32, clip: [f32; 4], cut: Option<Rect>, enc: &mut Encoding) -> bool {
+    fn encode_children(
+        &mut self,
+        n: u32,
+        origin: Point,
+        opacity: f32,
+        clip: [f32; 4],
+        cut: Option<Rect>,
+        enc: &mut Encoding,
+    ) -> bool {
         let below = self.paint_alpha(n, opacity, self.shown_paint(n).opacity);
         let child_clip = cut.map_or(clip, |cut| intersect(clip, clip_of(cut)));
         let mut copyable = true;
@@ -819,13 +865,25 @@ impl Ui {
     fn snapped_box(&self, origin: Point, size: taffy::Size<f32>) -> Rect {
         let x0 = self.snap_to_device(origin.x);
         let y0 = self.snap_to_device(origin.y);
-        Rect::new(x0, y0, self.snap_to_device(origin.x + size.width) - x0, self.snap_to_device(origin.y + size.height) - y0)
+        Rect::new(
+            x0,
+            y0,
+            self.snap_to_device(origin.x + size.width) - x0,
+            self.snap_to_device(origin.y + size.height) - y0,
+        )
     }
 
     /// The node's own shadow, gradient, quads and glyphs, moved by its
     /// transform. Returns the index of its image instance and the image's
     /// id, if it draws one.
-    fn emit_own(&mut self, n: u32, origin: Point, opacity: f32, clip: [f32; 4], out: &mut Vec<Instance>) -> Option<(usize, ImageId)> {
+    fn emit_own(
+        &mut self,
+        n: u32,
+        origin: Point,
+        opacity: f32,
+        clip: [f32; 4],
+        out: &mut Vec<Instance>,
+    ) -> Option<(usize, ImageId)> {
         if !self.shown_paint(n).transform.is_drawable() {
             return None;
         }
@@ -850,7 +908,14 @@ impl Ui {
         if self.nodes[n as usize].fades { 1. } else { above * shown }
     }
 
-    fn emit_drawing(&mut self, n: u32, origin: Point, opacity: f32, clip: [f32; 4], out: &mut Vec<Instance>) -> Option<(usize, ImageId)> {
+    fn emit_drawing(
+        &mut self,
+        n: u32,
+        origin: Point,
+        opacity: f32,
+        clip: [f32; 4],
+        out: &mut Vec<Instance>,
+    ) -> Option<(usize, ImageId)> {
         // A field's instances all carry its box as their clip. A patch takes
         // the clip from the node's first instance, so they must agree.
         let is_field = self.host_of_field(n).is_some();
@@ -914,7 +979,15 @@ impl Ui {
     /// The box part of a node that shows `paint`, in the order its instances
     /// must keep: shadow, gradient or fill, image, then border. Returns the
     /// index of its image instance and the image's id, if it draws one.
-    fn emit_box(&self, n: u32, paint: &Paint, origin: Point, alpha: f32, clip: [f32; 4], out: &mut Vec<Instance>) -> Option<(usize, ImageId)> {
+    fn emit_box(
+        &self,
+        n: u32,
+        paint: &Paint,
+        origin: Point,
+        alpha: f32,
+        clip: [f32; 4],
+        out: &mut Vec<Instance>,
+    ) -> Option<(usize, ImageId)> {
         let node = &self.nodes[n as usize];
         let rect = self.snapped_box(origin, node.layout.size);
         let visible = alpha > 0. && !rect.is_empty();
@@ -928,7 +1001,9 @@ impl Ui {
         // starts from. So hovering and transitions patch and never encode.
         let states = [&node.hover, &node.active, &node.focus];
         let from = node.anim.as_deref().map(|a| &a.from);
-        let either = |f: fn(&Paint) -> bool| f(&node.paint) || states.iter().any(|s| s.as_deref().is_some_and(|s| f(&s.paint))) || from.is_some_and(f);
+        let either = |f: fn(&Paint) -> bool| {
+            f(&node.paint) || states.iter().any(|s| s.as_deref().is_some_and(|s| f(&s.paint))) || from.is_some_and(f)
+        };
         if either(|p| p.shadow.is_some_and(|s| s.color.is_visible())) {
             push_shadow(out, rect, radii, paint.shadow.unwrap_or_default(), clip, alpha);
         }
@@ -942,7 +1017,8 @@ impl Ui {
         // No state changes the image, so only the base is read.
         let image = node.paint.image.and_then(|f| self.image(f.id).map(|im| (f, (im.width, im.height))));
         let b = node.layout.border;
-        let border_visible = either(|p| p.border_color.is_visible()) && (b.top > 0. || b.right > 0. || b.bottom > 0. || b.left > 0.);
+        let border_visible =
+            either(|p| p.border_color.is_visible()) && (b.top > 0. || b.right > 0. || b.bottom > 0. || b.left > 0.);
         let c = paint.border_color.opacity(alpha);
         let mut image_at = None;
         if uniform_border(b) && border_visible && !gradient && image.is_none() {
@@ -1017,7 +1093,8 @@ impl Ui {
         let wrap_width = t.wrap_width(content_w);
         ensure_lines(&mut t, wrap_width, ellipsis.as_ref());
         let run = t.run.clone().expect("shaped");
-        let draw = TextDraw::new(self.scale, &t.style, &t.spans, content, Placement::of(&t.style, content_w), alpha, clip);
+        let draw =
+            TextDraw::new(self.scale, &t.style, &t.spans, content, Placement::of(&t.style, content_w), alpha, clip);
         self.push_glyphs(&run, &t.lines, &draw, out);
         if let (Some(cut), Some(last)) = (t.cut.clone(), t.lines.last().copied()) {
             // The ellipsis ends the last line, so it moves with that line. Its width includes the ellipsis, so it starts that much before the end.
@@ -1033,7 +1110,13 @@ impl Ui {
     /// place, each line `line_height` below the last. Each line has its rules
     /// around its glyphs. With spans, the backgrounds of all lines come first,
     /// under every glyph and rule.
-    pub(crate) fn push_glyphs(&mut self, run: &ShapedRun, lines: &[LineSpan], draw: &TextDraw, out: &mut Vec<Instance>) {
+    pub(crate) fn push_glyphs(
+        &mut self,
+        run: &ShapedRun,
+        lines: &[LineSpan],
+        draw: &TextDraw,
+        out: &mut Vec<Instance>,
+    ) {
         if !draw.spans.is_empty() {
             push_backgrounds(run, lines, draw, out);
         }
@@ -1045,7 +1128,9 @@ impl Ui {
             if underline {
                 push_rules(run, line, draw, at, Rule::Underline, out);
             }
-            for_each_part(run, line, draw.spans, |span, from, to| self.push_part_glyphs(&run.glyphs[from..to], span, draw, at, out));
+            for_each_part(run, line, draw.spans, |span, from, to| {
+                self.push_part_glyphs(&run.glyphs[from..to], span, draw, at, out)
+            });
             if line_through {
                 push_rules(run, line, draw, at, Rule::LineThrough, out);
             }
@@ -1053,7 +1138,14 @@ impl Ui {
     }
 
     /// The glyphs of one part of a line, all in one span, so they share a colour.
-    fn push_part_glyphs(&mut self, glyphs: &[ShapedGlyph], span: Option<&StyledSpan>, draw: &TextDraw, at: LineAt, out: &mut Vec<Instance>) {
+    fn push_part_glyphs(
+        &mut self,
+        glyphs: &[ShapedGlyph],
+        span: Option<&StyledSpan>,
+        draw: &TextDraw,
+        at: LineAt,
+        out: &mut Vec<Instance>,
+    ) {
         if small_alphabet(glyphs) {
             self.push_part_with::<true>(glyphs, span, draw, at, out);
         } else {
@@ -1062,22 +1154,32 @@ impl Ui {
     }
 
     /// `MEMO` is chosen per part, not per glyph: a test in the loop cost Chinese text 5 to 10 % of its encode.
-    fn push_part_with<const MEMO: bool>(&mut self, glyphs: &[ShapedGlyph], span: Option<&StyledSpan>, draw: &TextDraw, at: LineAt, out: &mut Vec<Instance>) {
+    fn push_part_with<const MEMO: bool>(
+        &mut self,
+        glyphs: &[ShapedGlyph],
+        span: Option<&StyledSpan>,
+        draw: &TextDraw,
+        at: LineAt,
+        out: &mut Vec<Instance>,
+    ) {
         let (color, emoji_color) = ink(span.and_then(|s| s.color).unwrap_or(draw.style.color), draw.alpha);
         let s = draw.scale;
         for g in glyphs {
             let x_dev = (at.line_x + g.x - at.x0) * s;
             let ix = x_dev.floor();
             let subpixel = (((x_dev - ix) * SUBPIXEL_VARIANTS) as u8).min(SUBPIXEL_VARIANTS as u8 - 1);
-            let key = GlyphKey { font: g.font, glyph: g.id, size_bits: draw.size_bits, scale_bits: draw.scale_bits, subpixel };
+            let key = GlyphKey {
+                font: g.font,
+                glyph: g.id,
+                size_bits: draw.size_bits,
+                scale_bits: draw.scale_bits,
+                subpixel,
+            };
             let place = if MEMO { self.glyph_memo.get(key, |key| self.text.glyph(key)) } else { self.text.glyph(key) };
             let Some(a) = place else { continue };
             // An emoji sits on the device pixel nearest to its origin, as the system puts it.
-            let (ix, kind, color) = if a.colored {
-                (x_dev.round(), KIND_COLOR_GLYPH, emoji_color)
-            } else {
-                (ix, KIND_GLYPH, color)
-            };
+            let (ix, kind, color) =
+                if a.colored { (x_dev.round(), KIND_COLOR_GLYPH, emoji_color) } else { (ix, KIND_GLYPH, color) };
             out.push(Instance {
                 rect: [
                     (ix + a.left as f32) / s,
@@ -1114,7 +1216,8 @@ impl Ui {
             return;
         }
         // A layer that does not draw its root starts its children at 1, so its root's opacity is multiplied in here.
-        let mut top = if layer.kind == LayerKind::Root { opacity } else { fade(opacity, self.shown_paint(layer.root).opacity) };
+        let mut top =
+            if layer.kind == LayerKind::Root { opacity } else { fade(opacity, self.shown_paint(layer.root).opacity) };
         // Nothing in a layer at opacity 0 is drawn, so its walk is skipped.
         if top <= 0. {
             return;
@@ -1134,7 +1237,8 @@ impl Ui {
                 }
                 Cmd::FadeEnd => top = outer.pop().unwrap_or(top),
                 Cmd::Child { layer: child, origin, clip: child_clip, cut, opacity: above } => {
-                    let (child_offset, child_zoom, window_clip) = self.place_child(child, origin, child_clip, cut, offset, zoom);
+                    let (child_offset, child_zoom, window_clip) =
+                        self.place_child(child, origin, child_clip, cut, offset, zoom);
                     let clip = clip.intersect(&window_clip);
                     if clip.is_empty() {
                         continue;
@@ -1150,7 +1254,15 @@ impl Ui {
     /// cut about the root's centre, so the layer is drawn scaled and moved. The
     /// cut of the ancestors stays where it is. At zoom 1 the origin snaps to
     /// device pixels, as text needs.
-    fn place_child(&self, layer: u32, origin: Point, clip: Rect, cut: Option<Rect>, offset: Point, zoom: f32) -> (Point, f32, Rect) {
+    fn place_child(
+        &self,
+        layer: u32,
+        origin: Point,
+        clip: Rect,
+        cut: Option<Rect>,
+        offset: Point,
+        zoom: f32,
+    ) -> (Point, f32, Rect) {
         let child = &self.layers[layer as usize];
         let root = child.root;
         let xf = self.shown_paint(root).transform;
@@ -1250,7 +1362,15 @@ pub(crate) struct TextDraw<'a> {
 impl<'a> TextDraw<'a> {
     /// The draw of `style` text, with its `spans` if any, at `at`, on a page
     /// drawn at `scale`. A text's own spans are its `spans`; a plain text has none.
-    pub(crate) fn new(scale: f32, style: &'a TextStyle, spans: &'a [StyledSpan], at: Point, placement: Placement, alpha: f32, clip: [f32; 4]) -> Self {
+    pub(crate) fn new(
+        scale: f32,
+        style: &'a TextStyle,
+        spans: &'a [StyledSpan],
+        at: Point,
+        placement: Placement,
+        alpha: f32,
+        clip: [f32; 4],
+    ) -> Self {
         let size = usable_size(style.size).unwrap_or(0.);
         let size_dev = size * scale;
         Self {
@@ -1297,7 +1417,14 @@ fn push_backgrounds(run: &ShapedRun, lines: &[LineSpan], draw: &TextDraw, out: &
         let at = line_at(draw, run.metrics, k, line);
         bg_pieces(run, line, draw.spans, |from, to, color| {
             if to > from {
-                out.push(quad(Rect::new(at.line_x + from, at.top, to - from, draw.line_height), [0.; 4], draw.clip, color.opacity(draw.alpha), Color::TRANSPARENT, 0.));
+                out.push(quad(
+                    Rect::new(at.line_x + from, at.top, to - from, draw.line_height),
+                    [0.; 4],
+                    draw.clip,
+                    color.opacity(draw.alpha),
+                    Color::TRANSPARENT,
+                    0.,
+                ));
             }
         });
     }
@@ -1311,7 +1438,12 @@ fn push_rules(run: &ShapedRun, line: &LineSpan, draw: &TextDraw, at: LineAt, rul
     };
     rule_pieces(run, line, draw.spans, draw.style, rule, |from, to, color| {
         if to > from {
-            push_rule(out, Rect::new(at.line_x + from, rule_dev / draw.scale, to - from, draw.thickness / draw.scale), color.opacity(draw.alpha), draw.clip);
+            push_rule(
+                out,
+                Rect::new(at.line_x + from, rule_dev / draw.scale, to - from, draw.thickness / draw.scale),
+                color.opacity(draw.alpha),
+                draw.clip,
+            );
         }
     });
 }

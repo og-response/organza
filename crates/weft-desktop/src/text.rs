@@ -4,13 +4,16 @@
 
 use cosmic_text::fontdb::{self, Query, Stretch};
 use cosmic_text::{
-    Attrs, AttrsList, CacheKey, CacheKeyFlags, Ellipsize, Fallback, FeatureTag, Family, FontFeatures, FontSystem, Hinting, LayoutLine,
-    PlatformFallback, Shaping, ShapeBuffer, ShapeLine, Style, SwashCache, SwashContent, SwashImage, Weight, Wrap,
+    Attrs, AttrsList, CacheKey, CacheKeyFlags, Ellipsize, Fallback, Family, FeatureTag, FontFeatures, FontSystem,
+    Hinting, LayoutLine, PlatformFallback, ShapeBuffer, ShapeLine, Shaping, Style, SwashCache, SwashContent,
+    SwashImage, Weight, Wrap,
 };
 use rustc_hash::FxHashMap;
 use unicode_script::Script;
 use weft::Room;
-use weft::text::{AtlasGlyph, FontId, FontMetrics, FontSpec, GlyphKey, SUBPIXEL_VARIANTS, ShapedGlyph, ShapedRun, TextBackend};
+use weft::text::{
+    AtlasGlyph, FontId, FontMetrics, FontSpec, GlyphKey, SUBPIXEL_VARIANTS, ShapedGlyph, ShapedRun, TextBackend,
+};
 
 use crate::atlas::SharedAtlas;
 use crate::renderer::Renderer;
@@ -167,12 +170,23 @@ impl Text {
     /// `text` shaped by harfrust alone. It must qualify, see `words`. `None`
     /// when a check fails, and the text is left to cosmic-text.
     #[inline(never)]
-    fn shape_directly(&mut self, font: FontId, size: f32, text: &str, metrics: FontMetrics, primary: (Option<fontdb::ID>, Weight)) -> Option<ShapedRun> {
+    fn shape_directly(
+        &mut self,
+        font: FontId,
+        size: f32,
+        text: &str,
+        metrics: FontMetrics,
+        primary: (Option<fontdb::ID>, Weight),
+    ) -> Option<ShapedRun> {
         let list = self.faces[font.0 as usize].attrs.as_ref().expect("checked by the caller");
         let done = self.direct.shape(&mut self.system, font, list, size, text)?;
         let face = if Some(done.face) == primary.0 { font } else { self.face_font(done.face, primary.1) };
-        let mut glyphs: Vec<ShapedGlyph> =
-            self.direct.glyphs.iter().map(|g| ShapedGlyph { id: g.id, x: g.x, y: g.y, cluster: g.cluster, font: face }).collect();
+        let mut glyphs: Vec<ShapedGlyph> = self
+            .direct
+            .glyphs
+            .iter()
+            .map(|g| ShapedGlyph { id: g.id, x: g.x, y: g.y, cluster: g.cluster, font: face })
+            .collect();
         if !glyphs.is_sorted_by(|a, b| a.x.total_cmp(&b.x).is_le()) {
             glyphs.sort_by(|a, b| a.x.total_cmp(&b.x));
         }
@@ -329,7 +343,8 @@ impl TextBackend for Text {
         }
         let family = choose_family(&family_names(&self.system), spec.family.as_deref()).unwrap_or_default();
         let style = if spec.italic { Style::Italic } else { Style::Normal };
-        let query = Query { families: &[Family::Name(&family)], weight: Weight(spec.weight), stretch: Stretch::Normal, style };
+        let query =
+            Query { families: &[Family::Name(&family)], weight: Weight(spec.weight), stretch: Stretch::Normal, style };
         let id = if self.no_fonts() { None } else { self.system.db().query(&query) };
         let request = Request { family, weight: spec.weight, italic: spec.italic, tabular: spec.tabular };
         let font = FontId(self.faces.len() as u32);
@@ -378,7 +393,11 @@ impl TextBackend for Text {
             glyphs.reserve(scratch.laid.iter().map(|l| l.glyphs.len()).sum());
             for laid_line in &scratch.laid {
                 for g in &laid_line.glyphs {
-                    let face = if Some(g.font_id) == primary.0 && g.font_weight == primary.1 { font } else { self.face_font(g.font_id, g.font_weight) };
+                    let face = if Some(g.font_id) == primary.0 && g.font_weight == primary.1 {
+                        font
+                    } else {
+                        self.face_font(g.font_id, g.font_weight)
+                    };
                     glyphs.push(ShapedGlyph {
                         id: g.glyph_id,
                         x: width + g.x + g.x_offset * size,
@@ -498,7 +517,11 @@ mod tests {
             let laid = line.layout(size, None, Wrap::None, None, None, Hinting::default());
             for laid_line in &laid {
                 for g in &laid_line.glyphs {
-                    let face = if Some(g.font_id) == primary.0 && g.font_weight == primary.1 { font } else { text.face_font(g.font_id, g.font_weight) };
+                    let face = if Some(g.font_id) == primary.0 && g.font_weight == primary.1 {
+                        font
+                    } else {
+                        text.face_font(g.font_id, g.font_weight)
+                    };
                     glyphs.push(ShapedGlyph {
                         id: g.glyph_id,
                         x: width + g.x + g.x_offset * size,
@@ -633,7 +656,11 @@ mod tests {
 
     fn same(kept: &mut Text, fresh: &mut Text, spec: &FontSpec, size: f32, source: &str) {
         let (a, b) = (kept.font(spec), fresh.font(spec));
-        assert_eq!(bits(&kept.shape(a, size, source)), bits(&shape_fresh(fresh, b, size, source)), "{spec:?} at {size}: {source:?}");
+        assert_eq!(
+            bits(&kept.shape(a, size, source)),
+            bits(&shape_fresh(fresh, b, size, source)),
+            "{spec:?} at {size}: {source:?}"
+        );
     }
 
     #[test]
@@ -644,7 +671,9 @@ mod tests {
         let mut direct = 0;
         let mut specs = specs();
         for name in some_families(&kept, 24) {
-            for (weight, italic, tabular) in [(400, false, false), (700, false, false), (400, true, false), (400, false, true), (300, true, true)] {
+            for (weight, italic, tabular) in
+                [(400, false, false), (700, false, false), (400, true, false), (400, false, true), (300, true, true)]
+            {
                 specs.push(FontSpec { family: Some(name.as_str().into()), weight, italic, tabular });
             }
         }
@@ -666,8 +695,13 @@ mod tests {
         let renderer = Renderer::new().unwrap();
         let mut kept = Text::new(&renderer);
         let mut fresh = Text::new(&renderer);
-        let letters: Vec<char> = (0..0x600).filter_map(char::from_u32).filter(|&c| crate::words::qualifying_letter(c)).collect();
-        for spec in [FontSpec::default(), FontSpec { tabular: true, weight: 600, ..FontSpec::default() }, FontSpec { family: Some("Times New Roman".into()), italic: true, ..FontSpec::default() }] {
+        let letters: Vec<char> =
+            (0..0x600).filter_map(char::from_u32).filter(|&c| crate::words::qualifying_letter(c)).collect();
+        for spec in [
+            FontSpec::default(),
+            FontSpec { tabular: true, weight: 600, ..FontSpec::default() },
+            FontSpec { family: Some("Times New Roman".into()), italic: true, ..FontSpec::default() },
+        ] {
             for &c in &letters {
                 for source in [format!("{c}"), format!("{c}{c} a{c} {c}1.5 {c}")] {
                     same(&mut kept, &mut fresh, &spec, 15.25, &source);
@@ -681,7 +715,8 @@ mod tests {
         let renderer = Renderer::new().unwrap();
         let mut kept = Text::new(&renderer);
         let mut fresh = Text::new(&renderer);
-        let alphabet: Vec<char> = "abcfilotAVWTfi 0123456789 .,  \u{e9}\u{3b1}\u{43f}\u{416}\u{3a9}-$%:;'\u{301}\u{5d0}".chars().collect();
+        let alphabet: Vec<char> =
+            "abcfilotAVWTfi 0123456789 .,  \u{e9}\u{3b1}\u{43f}\u{416}\u{3a9}-$%:;'\u{301}\u{5d0}".chars().collect();
         let mut state = 0x9e37_79b9_7f4a_7c15u64;
         let mut next = move || {
             state ^= state << 13;
@@ -689,8 +724,14 @@ mod tests {
             state ^= state << 17;
             state
         };
-        let texts: Vec<String> = (0..600).map(|_| (0..1 + next() % 24).map(|_| alphabet[(next() % alphabet.len() as u64) as usize]).collect()).collect();
-        for spec in [FontSpec::default(), FontSpec { tabular: true, ..FontSpec::default() }, FontSpec { weight: 700, italic: true, ..FontSpec::default() }] {
+        let texts: Vec<String> = (0..600)
+            .map(|_| (0..1 + next() % 24).map(|_| alphabet[(next() % alphabet.len() as u64) as usize]).collect())
+            .collect();
+        for spec in [
+            FontSpec::default(),
+            FontSpec { tabular: true, ..FontSpec::default() },
+            FontSpec { weight: 700, italic: true, ..FontSpec::default() },
+        ] {
             for source in &texts {
                 same(&mut kept, &mut fresh, &spec, 14.5, source);
             }
@@ -766,12 +807,21 @@ mod tests {
         let mut text = Text::new(&renderer);
         let id = text.font(&FontSpec::default());
         let glyph = text.shape(id, 32., "\u{1F600}").glyphs[0];
-        let key = GlyphKey { font: glyph.font, glyph: glyph.id, size_bits: 32f32.to_bits(), scale_bits: 1f32.to_bits(), subpixel: 0 };
+        let key = GlyphKey {
+            font: glyph.font,
+            glyph: glyph.id,
+            size_bits: 32f32.to_bits(),
+            scale_bits: 1f32.to_bits(),
+            subpixel: 0,
+        };
         let picture = text.glyph(key).expect("a picture");
         let [x, y, w, h] = picture.atlas.map(usize::from);
         let bytes = text.colour.borrow().read(x, y, w, h);
         assert_eq!(bytes.len(), w * h * 4);
-        assert!(bytes.as_chunks::<4>().0.iter().all(|p| p[0] <= p[3] && p[1] <= p[3] && p[2] <= p[3]), "colours are premultiplied");
+        assert!(
+            bytes.as_chunks::<4>().0.iter().all(|p| p[0] <= p[3] && p[1] <= p[3] && p[2] <= p[3]),
+            "colours are premultiplied"
+        );
         assert!(bytes.as_chunks::<4>().0.iter().any(|p| p[3] > 0));
     }
 }

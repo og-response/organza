@@ -122,7 +122,8 @@ mod tests {
 
     fn dashes(dash: f32, gap: f32, len: f32) -> usize {
         let mut out = Vec::new();
-        let mut canvas = Canvas { size: Size { w: 0., h: 0. }, origin: Point::default(), clip: NO_CLIP, alpha: 1., out: &mut out };
+        let mut canvas =
+            Canvas { size: Size { w: 0., h: 0. }, origin: Point::default(), clip: NO_CLIP, alpha: 1., out: &mut out };
         canvas.dashed_line(point(0., 0.), point(len, 0.), 1., dash, gap, Color::BLACK);
         out.len()
     }

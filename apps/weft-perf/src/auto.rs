@@ -11,8 +11,8 @@ use weft::Ui;
 
 use crate::clock::ClockHold;
 use crate::metrics::{Cost, Sample, main_thread_cpu_time, main_thread_instructions, percentile};
-use crate::workspace::QUOTES_PER_TICK;
 use crate::showcase::{BUTTON_PAGE, Scroll, Showcase, list_page, table_page, workspace_page};
+use crate::workspace::QUOTES_PER_TICK;
 
 #[derive(Clone, Copy, Debug)]
 pub enum Scenario {
@@ -294,9 +294,13 @@ impl AutoRun {
              Taffy laid out per frame. encoded: instances encoded per frame (the rest are reused)."
         );
         if clock_held {
-            let _ = writeln!(out, "Measured with a helper process holding the CPU's clock up; --no-hold-clock measures without it.");
+            let _ = writeln!(
+                out,
+                "Measured with a helper process holding the CPU's clock up; --no-hold-clock measures without it."
+            );
         }
-        let mib = |bytes: Option<u64>| bytes.map_or("-".to_string(), |b| format!("{:.1} MiB", b as f64 / (1024. * 1024.)));
+        let mib =
+            |bytes: Option<u64>| bytes.map_or("-".to_string(), |b| format!("{:.1} MiB", b as f64 / (1024. * 1024.)));
         if let Some(start) = &self.start {
             let _ = writeln!(
                 out,
@@ -308,11 +312,11 @@ impl AutoRun {
         }
         let _ = writeln!(out, "peak memory: {}", mib(crate::metrics::peak_memory()));
         let _ = out.flush();
-        if let Some(path) = crate::flag_value("--json") {
-            if let Err(error) = std::fs::write(&path, self.json()) {
-                eprintln!("weft-perf: could not write {path}: {error}");
-                std::process::exit(1);
-            }
+        if let Some(path) = crate::flag_value("--json")
+            && let Err(error) = std::fs::write(&path, self.json())
+        {
+            eprintln!("weft-perf: could not write {path}: {error}");
+            std::process::exit(1);
         }
     }
 

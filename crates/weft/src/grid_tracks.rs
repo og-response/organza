@@ -30,7 +30,16 @@ pub(crate) struct Lane {
 
 impl Lane {
     pub fn new(track: Track) -> Lane {
-        let mut lane = Lane { track, base: 0., limit: 0., extra: 0., base_plan: 0., limit_plan: 0., affected: false, growable: false };
+        let mut lane = Lane {
+            track,
+            base: 0.,
+            limit: 0.,
+            extra: 0.,
+            base_plan: 0.,
+            limit_plan: 0.,
+            affected: false,
+            growable: false,
+        };
         lane.reset();
         lane
     }
@@ -128,7 +137,10 @@ fn track_count(span: &Range<usize>) -> usize {
 /// The children that take no fraction track go first, by the number of tracks they take.
 /// The others come last, all together.
 fn batches(lanes: &[Lane], spans: &[Range<usize>]) -> Vec<(bool, Vec<usize>)> {
-    let keys: Vec<(bool, usize)> = spans.iter().map(|span| if lanes[span.clone()].iter().any(Lane::is_fr) { (true, 0) } else { (false, track_count(span)) }).collect();
+    let keys: Vec<(bool, usize)> = spans
+        .iter()
+        .map(|span| if lanes[span.clone()].iter().any(Lane::is_fr) { (true, 0) } else { (false, track_count(span)) })
+        .collect();
     let mut order: Vec<usize> = (0..spans.len()).collect();
     order.sort_by_key(|&i| keys[i]);
     order.chunk_by(|&a, &b| keys[a] == keys[b]).map(|run| (keys[run[0]].0, run.to_vec())).collect()
@@ -186,8 +198,16 @@ fn single_track(lanes: &mut [Lane], spans: &[Range<usize>], items: &[usize], roo
 /// Children of several tracks. A child that takes a fraction track adds nothing to the
 /// tracks: a fraction track never grows with its content, and the extra of the child is
 /// not given to the auto tracks next to it. It still notes its min-content size.
-fn several_tracks(lanes: &mut [Lane], spans: &[Range<usize>], items: &[usize], flex: bool, room: &Room, ask: &mut impl Ask) {
-    let items: Vec<usize> = items.iter().copied().filter(|&i| lanes[spans[i].clone()].iter().any(Lane::is_auto)).collect();
+fn several_tracks(
+    lanes: &mut [Lane],
+    spans: &[Range<usize>],
+    items: &[usize],
+    flex: bool,
+    room: &Room,
+    ask: &mut impl Ask,
+) {
+    let items: Vec<usize> =
+        items.iter().copied().filter(|&i| lanes[spans[i].clone()].iter().any(Lane::is_auto)).collect();
     if flex {
         for &i in &items {
             if constrained(room) && !ask.scrolls(i) {
@@ -200,7 +220,11 @@ fn several_tracks(lanes: &mut [Lane], spans: &[Range<usize>], items: &[usize], f
     for &i in &items {
         let range = spans[i].clone();
         let minimum = ask.minimum(i, lanes);
-        let space = if constrained(room) && !ask.scrolls(i) { limited(lanes, &range, ask.min_content(i, lanes)).max(minimum) } else { minimum };
+        let space = if constrained(room) && !ask.scrolls(i) {
+            limited(lanes, &range, ask.min_content(i, lanes)).max(minimum)
+        } else {
+            minimum
+        };
         grow_base(&mut lanes[range], space, Lane::is_auto);
     }
     flush_base(&mut lanes[reach.clone()]);
@@ -272,7 +296,13 @@ fn grow_limit(lanes: &mut [Lane], space: f32) {
         return;
     }
     let have = sum(lanes, Lane::limit_or_base);
-    let left = spread(lanes, (space - have).max(0.), |l| l.is_auto() && (l.growable || l.limit == f32::INFINITY), Lane::limit_or_base, |_| f32::INFINITY);
+    let left = spread(
+        lanes,
+        (space - have).max(0.),
+        |l| l.is_auto() && (l.growable || l.limit == f32::INFINITY),
+        Lane::limit_or_base,
+        |_| f32::INFINITY,
+    );
     if left > 0. {
         spread(lanes, left, Lane::is_auto, Lane::limit_or_base, |_| f32::INFINITY);
     }
@@ -285,8 +315,20 @@ fn grow_limit(lanes: &mut [Lane], space: f32) {
 /// Gives `space` in equal parts to the affected tracks, each only up to its limit, and returns what is left.
 /// A part is added to `extra` of each track. The tracks with the least room are filled first,
 /// so that each track is visited once.
-fn spread(lanes: &mut [Lane], space: f32, affected: impl Fn(&Lane) -> bool, size: impl Fn(&Lane) -> f32, limit: impl Fn(&Lane) -> f32) -> f32 {
-    let mut open: Vec<(f32, usize)> = lanes.iter().enumerate().filter(|(_, l)| affected(l)).map(|(i, l)| (limit(l) - size(l) - l.extra, i)).filter(|&(room, _)| room > 0.).collect();
+fn spread(
+    lanes: &mut [Lane],
+    space: f32,
+    affected: impl Fn(&Lane) -> bool,
+    size: impl Fn(&Lane) -> f32,
+    limit: impl Fn(&Lane) -> f32,
+) -> f32 {
+    let mut open: Vec<(f32, usize)> = lanes
+        .iter()
+        .enumerate()
+        .filter(|(_, l)| affected(l))
+        .map(|(i, l)| (limit(l) - size(l) - l.extra, i))
+        .filter(|&(room, _)| room > 0.)
+        .collect();
     open.sort_by(|a, b| a.0.total_cmp(&b.0));
     let mut left = space;
     for (k, &(room, i)) in open.iter().enumerate() {
@@ -379,7 +421,8 @@ fn fraction_of(lanes: &[Lane], space: f32) -> f32 {
         });
         let before = fraction;
         fraction = (space - used) / shares.max(1.);
-        let settled = lanes.iter().all(|l| !l.is_fr() || l.factor() * fraction >= l.base || l.factor() * before < l.base);
+        let settled =
+            lanes.iter().all(|l| !l.is_fr() || l.factor() * fraction >= l.base || l.factor() * before < l.base);
         if settled {
             break;
         }

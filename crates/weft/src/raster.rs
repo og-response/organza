@@ -58,7 +58,19 @@ const ARC_TOLERANCE: f32 = 0.02;
 
 impl Raster {
     pub fn new(width: usize, height: usize) -> Raster {
-        let mut raster = Raster { width: 0, height: 0, stride: 2, cells: Vec::new(), values: Vec::new(), top: 0, bottom: 0, left: 0, right: 0, points: Vec::new(), back: Vec::new() };
+        let mut raster = Raster {
+            width: 0,
+            height: 0,
+            stride: 2,
+            cells: Vec::new(),
+            values: Vec::new(),
+            top: 0,
+            bottom: 0,
+            left: 0,
+            right: 0,
+            points: Vec::new(),
+            back: Vec::new(),
+        };
         raster.reset(width, height);
         raster
     }
