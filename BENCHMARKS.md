@@ -170,7 +170,7 @@ the highest process in brackets:
   than GPUI. The GPU changes its clock on its own: the same program's median jumps by up
   to 4 times between processes, so no GPU ratio here is exact. In another run of the
   same binaries on a busier machine GPUI Fast read 185–326 µs and Organza 177–560 µs.
-  "Drawing less on the GPU" below cuts part of the gap.
+  "Drawing less on the GPU" and "Less GPU time on Apple's GPU" below cut part of the gap.
 - Organza writes 2–169 KiB a frame to instance buffers, GPUI Fast 76–543 and GPUI 116–651.
 - Process memory at the end is 194–204 MiB for Organza, 194–276 for GPUI Fast and 195–239
   for GPUI. In Spinner GPUI Fast is 0.5 MiB lower; in the eight others Organza is lowest.
@@ -418,6 +418,85 @@ the mean of two runs of 120 frames:
 | WorkspaceScroll | 24.9 | 18.5 | −26 % |
 | WorkspaceHover | 24.9 | 18.9 | −24 % |
 
+### Less GPU time on Apple's GPU
+
+Measured on 8 December 2026 on the owner's Mac (Apple GPU), with
+`organza-perf --headless --auto --gpu --metal`: each frame drawn by `organza-macos`'s Metal
+renderer, the one a window uses, into one kept 2560 × 1640 texture, and waited for. The
+time is the GPU's own, the command buffer's end on the GPU less its start, so the CPU's
+encoding and the wait are left out. 30 warm-up frames, 240 measured; the median of each
+process's p50, over seven processes of each build, run in turn. The processes agreed
+within 1 % on this machine, but the GPU sets its clock on its own, so the absolute numbers
+are not comparable with the table of 3 December above, only with each other.
+
+Where the GPU time went, from variants of the shader timed the same way (Spinner and
+ScrollTable, before):
+
+- The clear and the store of the target alone: 25 µs. A shader that returns the colour at
+  once: 160–240 µs. The rest, more than half, is the work of the fragment shader.
+- The size of the shader. One shader draws all nine kinds of instance. With the quads'
+  code returning at its top, the code of the other eight still cost 150 µs, though no
+  pixel ran it: the GPU pays for the largest path on every pixel.
+- The values passed from the vertex to each pixel. Each one read costs every pixel that
+  reads it: one more `float4`, with a test on it, cost 30–90 µs. Values that are passed but
+  not read cost nothing.
+- Borders with no fill. A card is a quad with a border and a clear fill, and the shader
+  ran on every pixel of its empty middle to discard it: 140 µs in Spinner and 240 µs in
+  ScrollTable, whose table is one large card.
+- Little: text (under 10 µs), and the shader's `discard`s, which cost about what
+  returning a clear colour costs. One render pass draws each frame; the target is cleared
+  on load and stored once. Blending, the instance buffers and the number of draw calls
+  were not measured apart.
+
+What changed:
+
+- **Smaller pipelines.** The fragment shader takes the kinds it draws as a function
+  constant and leaves out the code of the others. There are four pipelines: boxes and
+  text; with shadows; with lines, polygons and arcs; every kind. Each layer's buffer keeps
+  the kinds in it, found when its instances are copied, and a draw call runs the first
+  pipeline that holds them.
+- **Fewer values per pixel.** The colours are passed packed and faded in the shader, the
+  scale comes from the uniforms, and the instance's clip is read only when it can cut the
+  box: the vertex shader marks that in the kind.
+- **A depth pass for borders with no fill.** When a layer holds one whose middle is 128 ×
+  128 logical pixels or more, a depth-only pass first draws the middle of each such
+  border at a depth of its own. In the colour pass the depth test then rejects that
+  border's own pixels there before the shader runs, and no pixel of anything else. The
+  middle is inset by the border or the largest corner and one more device pixel, so every
+  pixel it covers is one the shader discarded. A frame without such a border has no depth
+  target, since the test costs up to 30 µs across the target.
+
+No pixel changes: a test draws a page with every kind of instance, in layers that run
+each pipeline, with borders with no fill of every shape, at four scales on two
+backgrounds, with each change on and off, and compares every byte.
+
+GPU time per frame in µs, the median of the per-process medians, with the lowest and the
+highest process in brackets:
+
+| Scenario | Before | After | |
+| --- | --- | --- | --- |
+| Spinner | 446 (446–447) | 272 (272–272) | −39 % |
+| ScrollSidebar | 461 (460–461) | 277 (276–277) | −40 % |
+| ScrollPage | 456 (456–456) | 275 (274–276) | −40 % |
+| ScrollTable | 797 (797–799) | 396 (395–396) | −50 % |
+| RefreshTable | 794 (793–795) | 394 (393–394) | −50 % |
+| ScrollList | 341 (340–341) | 235 (235–236) | −31 % |
+| WorkspaceQuotes | 740 (740–741) | 461 (460–461) | −38 % |
+| WorkspaceScroll | 742 (741–742) | 461 (461–462) | −38 % |
+| WorkspaceHover | 739 (739–740) | 453 (452–454) | −39 % |
+
+- **Against GPUI Fast, estimated, not measured.** Other people's code is not run here, so
+  GPUI Fast was not measured again. Applied to Organza's numbers of 3 December, these drops
+  would put it at 1.8–2.5 times GPUI Fast's GPU time there, from 2.6–4.2 times.
+- Main-thread CPU time per frame did not change beyond the noise. Instructions per frame
+  rose by up to 0.2M (ScrollTable 1.0M to 1.1M, WorkspaceQuotes 6.4M to 6.5M): the kinds are
+  found when a layer is copied, and the calls are listed once for both passes. Process
+  memory at the end was 8 MiB lower in every scenario; why was not looked into.
+- **Not done.** The wgpu renderer (`organza-desktop`, `shader.wgsl`) has none of this: the
+  shared shader code is unchanged. What is left on the Mac is mostly the shading of filled
+  boxes, about 100–150 µs of the remaining time in these scenes, and the pixels drawn more
+  than once, where boxes lie on boxes.
+
 ## Size
 
 `bench/size.sh`, with Organza at tag v0.10.0 and the same two `gpui_perf`
@@ -533,6 +612,8 @@ GPUI_UPSTREAM=path/to/gpui_perf_upstream \
 ROUNDS=5 bench/compare.sh
 # Sizes: the same variables, plus GPUI_SRC=path/to/gpui-fast.
 bench/size.sh
+# On macOS: the Metal renderer's own GPU time per frame, no window.
+target/release/organza-perf --headless --auto --gpu --metal
 # No window, on Linux, macOS or Windows; also writes JSON.
 target/release/organza-perf --headless --auto --json report.json
 python3 bench/ci_summary.py report.json
