@@ -1,4 +1,4 @@
-//! Properties of the widgets: sizes that hold in any parent. `docs/BUGS.md` names the bug behind each.
+//! Properties of the widgets: sizes that hold in any parent.
 
 use organza::{El, Size, div};
 

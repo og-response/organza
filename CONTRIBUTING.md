@@ -38,8 +38,8 @@ RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
 
 - **Tests.** A bug fix comes with a test that fails without the fix. Where it
   fits, write a property test that states a rule and checks it on random
-  input; see [docs/BUGS.md](docs/BUGS.md) for how the existing ones work and
-  `crates/organza/src/props.rs` for the shared generators.
+  input; see `crates/organza/src/props.rs` for the existing ones and the
+  shared generators.
 - **The invariants.** [docs/INVARIANTS.md](docs/INVARIANTS.md) lists what the
   core relies on; `check_invariants` checks it after every frame of the fuzz
   test. A change must keep them, or update the row and its check.

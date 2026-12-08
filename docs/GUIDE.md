@@ -9,7 +9,7 @@ The examples use these crates:
 - `organza`: nodes, styles, text, input, and the `Ui` that holds them.
 - `organza-macos`: the window, the Metal renderer, and `App`.
 - `organza-desktop`: the same `App` in a window on Windows and Linux (winit and wgpu),
-  and `Headless`. Compiled and tested; not yet run by hand on Windows and Linux.
+  and `Headless`. Tested; the window runs in CI on Windows and Linux with software GPUs; not yet tried on a desktop with a real GPU.
 - `organza-widgets`: buttons, fields and other widgets, drawn from a `Theme`.
 
 ## Your first app

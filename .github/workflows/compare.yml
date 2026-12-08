@@ -1,0 +1,108 @@
+# Organza against GPUI Fast and upstream GPUI, with windows, on Linux, macOS and
+# Windows: `bench/compare.sh` on each, the three in turn, ROUNDS rounds.
+#
+# GPUI Fast and GPUI are both `gpui_perf` from longbridge/gpui-fast, built once
+# as is and once with `--features upstream` (the gpui-pre snapshot it pins).
+#
+# Hosted runners share their machines and have no real GPU: Linux draws with
+# Mesa's software Vulkan under Xvfb, Windows with Microsoft's WARP adapter,
+# macOS with the runner's virtual GPU. The three frameworks run on the same
+# runner in turn, so compare the frameworks within one job; the absolute
+# numbers say little about real hardware. By hand only: a run takes about an
+# hour of macOS and Windows minutes.
+name: compare
+
+on:
+  workflow_dispatch:
+    inputs:
+      rounds:
+        description: Rounds of the three
+        default: "3"
+      gpui_fast_ref:
+        description: longbridge/gpui-fast commit or branch
+        default: "0790213d2756c158fd254fabfdd1e05550b05173"
+
+concurrency:
+  group: compare-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  compare:
+    name: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-26, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/checkout@v5
+        with:
+          repository: longbridge/gpui-fast
+          ref: ${{ inputs.gpui_fast_ref || '0790213d2756c158fd254fabfdd1e05550b05173' }}
+          path: gpui-fast
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            . -> target
+            gpui-fast -> target-fast
+            gpui-fast -> target-up
+      - name: Linux packages
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q mesa-vulkan-drivers libvulkan1 libvulkan-dev vulkan-tools xvfb \
+            fontconfig fonts-dejavu-core libfontconfig-dev libfreetype-dev libxkbcommon-dev \
+            libxkbcommon-x11-dev libwayland-dev libxcb1-dev libx11-xcb-dev libxcb-xkb-dev \
+            libxcb-randr0-dev libxcb-shape0-dev libxcb-xfixes0-dev libssl-dev libzstd-dev libasound2-dev
+      - name: Build Organza
+        run: cargo build --release --locked -p organza-perf
+      - name: Build GPUI Fast
+        working-directory: gpui-fast
+        run: cargo build --release -p gpui_perf --target-dir target-fast
+      - name: Build GPUI
+        working-directory: gpui-fast
+        run: cargo build --release -p gpui_perf --no-default-features --features upstream --target-dir target-up
+      - name: Probe
+        shell: bash
+        run: |
+          # One short scene of each, so a slow one shows before the long run.
+          exe=""; [ "$RUNNER_OS" = Windows ] && exe=.exe
+          limit() { if command -v timeout > /dev/null; then timeout 120 "$@"; else "$@"; fi; }
+          run() { if [ "$RUNNER_OS" = Linux ]; then xvfb-run -a -s "-screen 0 1920x1080x24" "$@"; else limit "$@"; fi; }
+          for bin in target/release/organza-perf$exe gpui-fast/target-fast/release/gpui_perf$exe gpui-fast/target-up/release/gpui_perf$exe; do
+            echo "== $bin"
+            run "$bin" --auto --frames 20 --only Spinner 2>&1 | grep -E "^(scenario|Spinner)" || echo "no report"
+          done
+      - name: Compare
+        shell: bash
+        run: |
+          exe=""; [ "$RUNNER_OS" = Windows ] && exe=.exe
+          export ORGANZA=$PWD/target/release/organza-perf$exe
+          export GPUI_FAST=$PWD/gpui-fast/target-fast/release/gpui_perf$exe
+          export GPUI_UPSTREAM=$PWD/gpui-fast/target-up/release/gpui_perf$exe
+          # macOS has no `timeout`; a run that hangs elsewhere is stopped after 15 min.
+          [ "$RUNNER_OS" != macOS ] && export RUN_TIMEOUT=900
+          # WARP shades every pixel on the CPU: 60 frames a scene keep the run under an hour.
+          [ "$RUNNER_OS" = Windows ] && export FRAMES=60
+          export ROUNDS=${{ inputs.rounds || '3' }}
+          if [ "$RUNNER_OS" = Linux ]; then
+            # Xvfb has no vsync; cap Organza at the 60 Hz GPUI paces itself to.
+            export ORGANZA_ARGS="--fps 60"
+            # Upstream GPUI draws ~3 fps on lavapipe; 30 frames keep it under an hour.
+            export GPUI_FRAMES=30
+            xvfb-run -a -s "-screen 0 1920x1080x24" bench/compare.sh
+          else
+            bench/compare.sh
+          fi
+          cat bench/results/*/summary.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: compare-${{ matrix.os }}
+          path: bench/results/

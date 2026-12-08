@@ -6,8 +6,8 @@ flexbox layout, `objc2` bindings to reach AppKit, Metal and CoreText, and
 CoreText to rasterize glyphs. The benchmark app is a rebuild of GPUI Fast's
 `gpui_perf`; see NOTICE.
 
-Each step lands with tests, the differential fuzz, an independent
-acceptance check and a look at the running app. Speed claims are measured.
+Each step lands with tests, the differential fuzz and a look at the running
+app. Speed claims are measured.
 
 ## Done
 
@@ -64,7 +64,7 @@ acceptance check and a look at the running app. Speed claims are measured.
   X11 and Wayland) with the same app API as macOS: the key order and the
   shortcuts are the core's `press`, the events go through the same `Shell` that
   `Headless` uses, and the clipboard is the system's text. Its logic is tested;
-  not yet run by hand on Windows and Linux.
+  it runs in CI on Windows and Linux with software GPUs; not yet tried on a desktop with a real GPU.
 - Accessibility on macOS: VoiceOver reads the page and presses, adjusts and
   edits its controls; the core's access tree and `Ui::access_at`. Tested
   headless, not yet by hand with VoiceOver

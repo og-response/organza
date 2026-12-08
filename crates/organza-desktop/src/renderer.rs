@@ -81,8 +81,14 @@ pub struct Renderer {
     /// buffer and the sampler. Made again only when the buffer grows.
     uniforms: Option<(wgpu::Buffer, u64, wgpu::BindGroup)>,
     clear: wgpu::Color,
+    /// The texture [`Renderer::draw_offscreen`] draws into, kept between calls.
+    offscreen: Option<(wgpu::Texture, wgpu::TextureView, (usize, usize))>,
     /// Uncaptured wgpu errors. Kept, not panicked on, so that they reach a test.
     errors: Arc<Mutex<Vec<String>>>,
+    /// Off in a test that draws the same page without the shortcuts that must
+    /// not change a pixel: the backdrop clear and the shader's early returns.
+    #[cfg(test)]
+    shortcuts: Shortcuts,
     #[cfg(test)]
     layer_uploads: usize,
     #[cfg(test)]
@@ -247,7 +253,7 @@ impl Renderer {
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("organza"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("shader.wgsl").into()),
+            source: wgpu::ShaderSource::Wgsl(shader_source()),
         });
         let uniform_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("organza uniforms"),
@@ -366,7 +372,10 @@ impl Renderer {
             layers: Vec::new(),
             uniforms: None,
             clear: wgpu::Color { r: 1., g: 1., b: 1., a: 1. },
+            offscreen: None,
             errors,
+            #[cfg(test)]
+            shortcuts: SHORTCUTS.get(),
             #[cfg(test)]
             layer_uploads: 0,
             #[cfg(test)]
@@ -554,6 +563,35 @@ impl Renderer {
         Ok(bytes)
     }
 
+    /// Draws the plan into a kept texture of `width` by `height` pixels and
+    /// waits until the GPU is done, reading nothing back. A benchmark of the
+    /// GPU's share of a frame times this call.
+    pub fn draw_offscreen(&mut self, ui: &Ui, width: usize, height: usize) -> io::Result<()> {
+        if width == 0 || height == 0 {
+            return Ok(());
+        }
+        if self.offscreen.as_ref().is_none_or(|(_, _, size)| *size != (width, height)) {
+            let usage = wgpu::TextureUsages::RENDER_ATTACHMENT;
+            let target = texture(&self.device, "organza offscreen", (width as u32, height as u32), FORMAT, usage);
+            let view = target.create_view(&wgpu::TextureViewDescriptor::default());
+            self.offscreen = Some((target, view, (width, height)));
+        }
+        self.release(ui);
+        let mut encoder =
+            self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("organza offscreen") });
+        let view = self.offscreen.as_ref().map(|(_, view, _)| view.clone()).expect("made above");
+        self.record(ui, &view, &mut encoder, (width, height));
+        self.queue.submit([encoder.finish()]);
+        self.device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .map_err(|error| io::Error::other(format!("wgpu could not wait: {error}")))?;
+        let uncaptured = self.take_errors();
+        if !uncaptured.is_empty() {
+            return Err(io::Error::other(format!("wgpu reported: {}", uncaptured.join("; "))));
+        }
+        Ok(())
+    }
+
     /// Sizes `surface` to `width` by `height` pixels, with the pipeline's
     /// format and a frame latency of two, paced by the display (Fifo). A zero
     /// size configures nothing, and nothing is drawn until a size that is not
@@ -644,6 +682,15 @@ impl Renderer {
         let (tw, th) = size;
         let atlas_sizes = (self.mask_atlas.borrow().size(), self.colour_atlas.borrow().size());
         let uniform_group = self.uniform_group(&uniform_bytes(plan, scale, size, atlas_sizes));
+        // A page's background usually covers the whole target first: the clear
+        // takes its colour, and the quad is not drawn, so no pixel is shaded twice.
+        let backdrop = ui.backdrop(tw, th);
+        #[cfg(test)]
+        let backdrop = backdrop.filter(|_| self.shortcuts.backdrop);
+        let clear = backdrop.map_or(self.clear, |c| {
+            let channel = |shift: u32| f64::from((c >> shift) & 0xff) / 255.;
+            wgpu::Color { r: channel(0), g: channel(8), b: channel(16), a: 1. }
+        });
 
         let pass_descriptor = wgpu::RenderPassDescriptor {
             label: Some("organza"),
@@ -651,7 +698,7 @@ impl Renderer {
                 view: target,
                 depth_slice: None,
                 resolve_target: None,
-                ops: wgpu::Operations { load: wgpu::LoadOp::Clear(self.clear), store: wgpu::StoreOp::Store },
+                ops: wgpu::Operations { load: wgpu::LoadOp::Clear(clear), store: wgpu::StoreOp::Store },
             })],
             depth_stencil_attachment: None,
             timestamp_writes: None,
@@ -668,7 +715,14 @@ impl Renderer {
             let Some(clip) = device_clip(item.clip, scale, (tw, th)) else { continue };
             let Some(gpu) = self.layers.get(item.layer as usize).and_then(|l| l.buffer.as_ref()) else { continue };
             let count = ui.layer_instances(item.layer).0.len() as u32;
-            let Some((start, len)) = clamp_range(item.start, item.len, count) else { continue };
+            let Some((mut start, mut len)) = clamp_range(item.start, item.len, count) else { continue };
+            if index == 0 && backdrop.is_some() {
+                start += 1;
+                len -= 1;
+                if len == 0 {
+                    continue;
+                }
+            }
             let group = match item.image {
                 None => &self.blank,
                 Some(id) => match self.images.get(&id) {
@@ -746,6 +800,51 @@ fn texture_group(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, view: &w
         layout,
         entries: &[wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(view) }],
     })
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The shortcuts a renderer made on this thread takes.
+    static SHORTCUTS: std::cell::Cell<Shortcuts> = const { std::cell::Cell::new(Shortcuts::ALL) };
+}
+
+/// The shortcuts that must not change a pixel, each of which a test can turn off.
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Shortcuts {
+    /// The page's background becomes the clear.
+    backdrop: bool,
+    /// The shader's early returns.
+    shader: bool,
+}
+
+#[cfg(test)]
+impl Shortcuts {
+    const ALL: Shortcuts = Shortcuts { backdrop: true, shader: true };
+}
+
+/// The shader. A test can make one without the shortcuts, the code between
+/// `// shortcut:` and `// end shortcut` lines, to check they change no pixel.
+fn shader_source() -> std::borrow::Cow<'static, str> {
+    let source = include_str!("shader.wgsl");
+    #[cfg(test)]
+    if !SHORTCUTS.get().shader {
+        let mut kept = String::new();
+        let mut skipping = false;
+        for line in source.lines() {
+            let trimmed = line.trim();
+            if trimmed.starts_with("// shortcut:") {
+                skipping = true;
+            } else if trimmed == "// end shortcut" {
+                skipping = false;
+            } else if !skipping {
+                kept.push_str(line);
+                kept.push('\n');
+            }
+        }
+        return kept.into();
+    }
+    source.into()
 }
 
 /// An empty 2D texture of `width` by `height` pixels.
@@ -976,6 +1075,102 @@ mod tests {
         assert_eq!(pixel(&bytes, 100, 2, 65), [0x00, 0xff, 0x00, 0xff], "the border");
         assert_eq!(pixel(&bytes, 100, 15, 65), [0x00, 0x00, 0xff, 0xff], "inside the border");
         assert!(renderer.take_errors().is_empty());
+    }
+
+    /// A page like an app's: a background over the whole window, cards with
+    /// a border and no fill, filled cards with borders, at whole and
+    /// fractional places, in a clip, under a backdrop that is not opaque, at
+    /// three scales.
+    fn shortcut_page(backdrop: u32, alpha: f32) -> organza::El {
+        let mut root = div().size_full().bg(rgb(backdrop).opacity(alpha));
+        for (n, (x, y)) in [(4., 4.), (60.5, 7.25), (10.3, 70.6), (90., 90.)].into_iter().enumerate() {
+            let w = 40. + n as f32 * 7.5;
+            root = root
+                .child(
+                    div()
+                        .absolute()
+                        .left(x)
+                        .top(y)
+                        .w(w)
+                        .h(36.5)
+                        .rounded(2. + n as f32 * 3.)
+                        .border(1. + n as f32 * 0.5)
+                        .border_color(rgb(0x3060c0)),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .left(x + 3.)
+                        .top(y + 45.)
+                        .w(w - 6.)
+                        .h(20.)
+                        .rounded(4.)
+                        .border(1.)
+                        .border_color(rgb(0x202020).opacity(0.4))
+                        .bg(rgb(0xf0e0d0)),
+                );
+        }
+        root.child(div().absolute().left(120.).top(10.).w(30.).h(50.).overflow_hidden().child(
+            div().absolute().left(-10.).top(-5.).w(60.).h(70.).rounded(6.).border(2.).border_color(rgb(0x00a000)),
+        ))
+    }
+
+    #[test]
+    fn the_shortcuts_change_no_pixel() {
+        for (backdrop, alpha) in [(0xfafafa, 1.), (0xfafafa, 0.5), (0x101418, 1.)] {
+            for scale in [1., 1.5, 2.] {
+                let (w, h) = (160., 140.);
+                let (pw, ph) = ((w * scale) as usize, (h * scale) as usize);
+                let draw = |shortcuts: Shortcuts| {
+                    SHORTCUTS.set(shortcuts);
+                    let mut renderer = Renderer::new().unwrap();
+                    SHORTCUTS.set(Shortcuts::ALL);
+                    let mut ui =
+                        Ui::new(Box::new(FakeText::default()), size(w, h), scale, shortcut_page(backdrop, alpha));
+                    ui.prepare();
+                    let bytes = renderer.capture(&ui, pw, ph).unwrap();
+                    assert!(renderer.take_errors().is_empty());
+                    bytes
+                };
+                let without = draw(Shortcuts { backdrop: false, shader: false });
+                for shortcuts in
+                    [Shortcuts { backdrop: true, shader: false }, Shortcuts { backdrop: false, shader: true }]
+                {
+                    let with = draw(shortcuts);
+                    // Inside the window every byte is the same. A GPU may compute
+                    // the coverage of the background's outermost pixels a hair
+                    // under 1, so that the clear showed through by up to 1/255
+                    // there; drawn by the clear they are the background exactly.
+                    let mut inside = Vec::new();
+                    for (at, (a, b)) in with.chunks(4).zip(without.chunks(4)).enumerate() {
+                        let (x, y) = (at % pw, at / pw);
+                        let on_edge = x == 0 || y == 0 || x == pw - 1 || y == ph - 1;
+                        let off_by_one = a.iter().zip(b).all(|(p, q)| p.abs_diff(*q) <= 1);
+                        if a != b && !(on_edge && off_by_one) {
+                            inside.push((x, y, a.to_vec(), b.to_vec()));
+                        }
+                    }
+                    assert!(
+                        inside.is_empty(),
+                        "{shortcuts:?}, backdrop {backdrop:06x} alpha {alpha} scale {scale}: {} pixels differ, \
+                         the first (x, y, with, without): {:?}",
+                        inside.len(),
+                        &inside[..inside.len().min(8)]
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn an_opaque_background_over_the_whole_window_becomes_the_clear() {
+        let mut ui = Ui::new(Box::new(FakeText::default()), size(50., 40.), 2., shortcut_page(0x204060, 1.));
+        ui.prepare();
+        assert_eq!(ui.backdrop(100, 80), Some(0xff60_4020), "the page's background");
+        assert_eq!(ui.backdrop(102, 80), None, "a target wider than the quad");
+        let mut ui = Ui::new(Box::new(FakeText::default()), size(50., 40.), 2., shortcut_page(0x204060, 0.5));
+        ui.prepare();
+        assert_eq!(ui.backdrop(100, 80), None, "a background that is not opaque");
     }
 
     #[test]

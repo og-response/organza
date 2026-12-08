@@ -5,7 +5,7 @@ builds a tree of nodes once and changes it with setters, and the renderer patche
 only what changed. macOS has a native Metal renderer; Windows and Linux use wgpu
 (see [Crates](#crates)).
 
-[![ci](https://github.com/og-orca/weft/actions/workflows/ci.yml/badge.svg)](https://github.com/og-orca/weft/actions/workflows/ci.yml)
+[![ci](https://github.com/o-gojayev/weft/actions/workflows/ci.yml/badge.svg)](https://github.com/o-gojayev/weft/actions/workflows/ci.yml)
 
 ## Example
 
@@ -89,8 +89,8 @@ dependencies. The full guide is in [docs/GUIDE.md](docs/GUIDE.md).
 
 - More than one window.
 - Windows and Linux: `organza-desktop` has a window (winit, on X11 and Wayland) with
-  the same app API as macOS. Its logic is tested; it is not yet run by hand on
-  Windows and Linux.
+  the same app API as macOS. Its logic is tested, and it
+  runs in CI on Windows and Linux with software GPUs, but not yet tried on a desktop with a real GPU.
 - Backdrop blur.
 - Gradient text.
 
@@ -123,9 +123,9 @@ Or by git:
 
 ```toml
 [dependencies]
-organza = { git = "https://github.com/og-orca/weft" }
-organza-macos = { git = "https://github.com/og-orca/weft" }
-organza-widgets = { git = "https://github.com/og-orca/weft" }
+organza = { git = "https://github.com/o-gojayev/weft" }
+organza-macos = { git = "https://github.com/o-gojayev/weft" }
+organza-widgets = { git = "https://github.com/o-gojayev/weft" }
 ```
 
 ## Crates
@@ -134,7 +134,7 @@ organza-widgets = { git = "https://github.com/og-orca/weft" }
 | --- | --- |
 | `organza` | The platform-independent core: tree, styles, layout, text layout, layers, encoding, canvas, input, overlays and virtual lists. No `unsafe`. |
 | `organza-macos` | The macOS platform: AppKit window, CADisplayLink, Metal renderer, CoreText and the glyph atlas. Calls the system through FFI. |
-| `organza-desktop` | Windows and Linux (and macOS, for tests): a window (`run`) with the same app API as macOS, a wgpu renderer, and a headless app. Draws every shape, image, clip and transform, and text with the system's fonts. The window compiles and its logic is tested; not yet run by hand on Windows and Linux. |
+| `organza-desktop` | Windows and Linux (and macOS, for tests): a window (`run`) with the same app API as macOS, a wgpu renderer, and a headless app. Draws every shape, image, clip and transform, and text with the system's fonts. The window runs in CI on Windows and Linux with software GPUs; not yet tried on a desktop with a real GPU. |
 | `organza-widgets` | Ready-made widgets drawn from a `Theme`. |
 | `organza-perf` | The benchmark showcase, not published. See [BENCHMARKS.md](BENCHMARKS.md). |
 

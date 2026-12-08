@@ -89,6 +89,13 @@ impl Headless {
         self.shell.ui().prepare();
     }
 
+    /// Draws the current state on the GPU into a kept texture and waits for
+    /// the GPU to finish, reading nothing back: what a window's frame costs
+    /// the GPU, without the present.
+    pub fn draw(&mut self) -> io::Result<()> {
+        self.renderer.draw_offscreen(self.shell.ui(), self.width, self.height)
+    }
+
     /// Draws the current state, including changes made since the last frame,
     /// and returns its pixels: BGRA, premultiplied, rows packed, top first.
     pub fn pixels(&mut self) -> io::Result<Vec<u8>> {

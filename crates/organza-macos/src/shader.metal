@@ -230,6 +230,10 @@ fragment float4 fs(VOut in [[stage_in]], texture2d<float> atlas [[texture(0)]], 
     }
     float r = corner_radius(p, in.radii);
     float d = rounded_box(p, half_size, r) * in.scale;
+    if (in.border <= 0.0 && d <= -0.6) {
+        // Well inside: the coverage is 1. The margin past -0.5 keeps rounding from putting it below 1.
+        return in.color;
+    }
     float coverage = clamp(0.5 - d, 0.0, 1.0);
     if (coverage <= 0.0) {
         discard_fragment();
@@ -238,6 +242,14 @@ fragment float4 fs(VOut in [[stage_in]], texture2d<float> atlas [[texture(0)]], 
     if (in.border > 0.0) {
         float inner_r = max(r - in.border, 0.0);
         float di = rounded_box(p, half_size - in.border, inner_r) * in.scale;
+        if (d <= -0.6 && di <= -0.6) {
+            // Well inside the inner edge: the border adds nothing. The fill,
+            // and with no fill nothing to blend at all.
+            if (all(in.color == float4(0.0))) {
+                discard_fragment();
+            }
+            return in.color;
+        }
         float in_border = clamp(0.5 + di, 0.0, 1.0);
         color = mix(in.color, in.border_color, in_border);
     }

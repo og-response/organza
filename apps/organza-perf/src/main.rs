@@ -10,8 +10,8 @@
 //! draws it with flat colours and no transitions.
 //!
 //! `organza-perf --headless --auto` runs the scenarios with no window, through
-//! the wgpu renderer; it is the only mode on Windows and Linux. `--json PATH`
-//! also writes the report as JSON.
+//! the wgpu renderer. `--json PATH` also writes the report as JSON. On Windows
+//! and Linux the showcase, `--auto` and `--demo` open a winit window.
 //!
 //! `organza-perf --bench-icons` times the icon rasterizer against Core Graphics.
 //!
@@ -172,19 +172,57 @@ fn main() {
     });
 }
 
-/// Windows and Linux: the scenarios with no window, as `--headless --auto`.
+/// Windows and Linux: `--auto` runs the scenarios in a window, as on macOS
+/// and as `gpui_perf --auto` does; `--headless --auto` runs them with no window.
 #[cfg(not(target_os = "macos"))]
 fn main() {
+    use organza::{App, FrameInfo, Key, Ui, WindowOptions};
+
     let began = std::time::Instant::now();
     if has_flag(clock::HOLD_CLOCK_FLAG) {
         clock::hold();
     }
     if has_flag("--list") {
         auto::list();
-    } else if has_flag("--auto") {
-        headless::run(began);
-    } else {
-        eprintln!("organza-perf opens no window here yet: run it with --headless --auto (or --list)");
-        std::process::exit(2);
+        return;
     }
+    if has_flag("--headless") {
+        headless::run(began);
+        return;
+    }
+
+    struct Perf {
+        showcase: showcase::Showcase,
+        auto: Option<auto::AutoRun>,
+    }
+
+    impl App for Perf {
+        fn frame(&mut self, ui: &mut Ui, _info: &FrameInfo) {
+            if let Some(run) = &mut self.auto
+                && !run.step(&mut self.showcase, ui)
+            {
+                std::process::exit(0);
+            }
+            self.showcase.frame(ui);
+        }
+
+        fn key(&mut self, ui: &mut Ui, key: &Key) -> bool {
+            self.showcase.key(ui, &key.name)
+        }
+    }
+
+    let auto = has_flag("--auto");
+    let demo = has_flag("--demo");
+    // Like gpui_perf, --auto runs at the display's rate unless --fps caps it.
+    let max_fps = flag_value("--fps").and_then(|f| f.parse::<f32>().ok());
+    let theme = if has_flag("--dark") { theme::Theme::dark() } else { theme::Theme::light() };
+    let options =
+        WindowOptions { title: "Organza showcase".into(), clear: theme.background, max_fps, ..Default::default() };
+    organza_desktop::run(options, move |ui| {
+        let mut showcase = showcase::Showcase::new(ui, theme);
+        if demo {
+            showcase.start_demo();
+        }
+        Box::new(Perf { showcase, auto: auto.then(auto::AutoRun::new) })
+    });
 }

@@ -313,7 +313,16 @@ impl Renderer {
         color.setTexture(Some(target));
         color.setLoadAction(MTLLoadAction::Clear);
         color.setStoreAction(MTLStoreAction::Store);
-        let [r, g, b, a] = self.clear;
+        // A page's background usually covers the whole target first: the clear
+        // takes its colour, and the quad is not drawn, so no pixel is shaded twice.
+        let backdrop = ui.backdrop(tw, th);
+        let [r, g, b, a] = match backdrop {
+            Some(c) => {
+                let channel = |shift: u32| f64::from((c >> shift) & 0xff) / 255.;
+                [channel(0), channel(8), channel(16), 1.]
+            }
+            None => self.clear,
+        };
         color.setClearColor(MTLClearColor { red: r, green: g, blue: b, alpha: a });
 
         // Textures of images that were removed are no longer drawn: drop them.
@@ -333,7 +342,7 @@ impl Renderer {
 
         let mut bound: Option<(u32, Retained<Buffer>)> = None;
         let stride = std::mem::size_of::<Instance>();
-        for item in ui.plan() {
+        for (index, item) in ui.plan().iter().enumerate() {
             let x0 = (item.clip.x * scale).floor().max(0.) as usize;
             let y0 = (item.clip.y * scale).floor().max(0.) as usize;
             let x1 = ((item.clip.x + item.clip.w) * scale).ceil().max(0.) as usize;
@@ -351,7 +360,14 @@ impl Renderer {
                 }
             };
             let count = ui.layer_instances(item.layer).0.len() as u32;
-            let Some((start, len)) = clamp_range(item.start, item.len, count) else { continue };
+            let Some((mut start, mut len)) = clamp_range(item.start, item.len, count) else { continue };
+            if index == 0 && backdrop.is_some() {
+                start += 1;
+                len -= 1;
+                if len == 0 {
+                    continue;
+                }
+            }
             if let Some(id) = item.image {
                 let Some(texture) = self.image_texture(ui, id) else { continue };
                 unsafe { encoder.setFragmentTexture_atIndex(Some(&texture), 1) };

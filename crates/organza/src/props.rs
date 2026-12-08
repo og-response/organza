@@ -1,7 +1,6 @@
 //! Properties: each test states a rule that held after a bug was fixed and
 //! checks it on random input. One generator, `world`, builds a random page
 //! with `random_el`; `churn` changes it at random; the properties read it.
-//! `docs/BUGS.md` lists the bug behind each property.
 
 use super::*;
 

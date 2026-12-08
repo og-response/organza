@@ -143,6 +143,11 @@ impl AutoRun {
         }
     }
 
+    /// The scenario that runs now and whether its warm-up is over, if any runs.
+    pub fn measuring(&self) -> Option<(String, bool)> {
+        self.runs.get(self.index).map(|s| (format!("{s:?}"), self.frame > WARMUP_FRAMES))
+    }
+
     pub fn set_start(&mut self, start: Start) {
         self.start = Some(start);
     }

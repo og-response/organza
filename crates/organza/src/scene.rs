@@ -280,6 +280,34 @@ impl Ui {
         &self.plan
     }
 
+    /// The colour of the plan's backdrop, premultiplied RGBA8 as
+    /// [`Instance::color`], when it has one for a target of `width` by
+    /// `height` device pixels: the first instance of the first call is an
+    /// opaque, square, borderless quad over every pixel, drawn as it is. A
+    /// renderer may clear to that colour and start at the next instance; the
+    /// pixels are the same, and none is shaded twice.
+    pub fn backdrop(&self, width: usize, height: usize) -> Option<u32> {
+        let item = self.plan.first()?;
+        if item.image.is_some() || item.opacity != 1. || item.zoom != 1. || item.len == 0 {
+            return None;
+        }
+        let instance = self.layer_instances(item.layer).0.get(item.start as usize)?;
+        let (tw, th) = (width as f32 / self.scale(), height as f32 / self.scale());
+        let (dx, dy) = (item.offset.x, item.offset.y);
+        let covers = |[x0, y0, x1, y1]: [f32; 4]| x0 <= 0. && y0 <= 0. && x1 >= tw && y1 >= th;
+        let [x, y, w, h] = instance.rect;
+        let [cx0, cy0, cx1, cy1] = instance.clip;
+        let clip = item.clip;
+        let usable = instance.kind == KIND_QUAD
+            && instance.color >> 24 == 0xff
+            && instance.data == [0.; 4]
+            && instance.border <= 0.
+            && covers([x + dx, y + dy, x + w + dx, y + h + dy])
+            && covers([cx0 + dx, cy0 + dy, cx1 + dx, cy1 + dy])
+            && covers([clip.x, clip.y, clip.x + clip.w, clip.y + clip.h]);
+        usable.then_some(instance.color)
+    }
+
     /// A layer's instances and a version that changes whenever they do.
     /// Panics when `layer` is not below [`Ui::layer_slots`].
     pub fn layer_instances(&self, layer: u32) -> (&[Instance], u64) {

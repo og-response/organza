@@ -266,6 +266,16 @@ fn fs(v: VOut) -> @location(0) vec4<f32> {
     if (v.border > 0.0) {
         let inner_r = max(r - v.border, 0.0);
         let di = rounded_box(p, half_size - v.border, inner_r) * v.scale;
+        // shortcut: no pixel changes without it.
+        if (d <= -0.6 && di <= -0.6) {
+            // Well inside the inner edge: the border adds nothing. The fill,
+            // and with no fill nothing to blend at all.
+            if (all(v.color == vec4<f32>(0.0))) {
+                discard;
+            }
+            return v.color;
+        }
+        // end shortcut
         let in_border = clamp(0.5 + di, 0.0, 1.0);
         color = mix(v.color, v.border_color, in_border);
     }
