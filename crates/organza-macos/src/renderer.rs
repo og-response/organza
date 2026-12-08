@@ -94,6 +94,8 @@ pub struct Renderer {
     /// The number of frames encoded so far.
     frame: usize,
     clear: [f64; 4],
+    /// The texture [`Renderer::draw_offscreen`] draws into, kept between frames.
+    offscreen: Option<Retained<Texture>>,
     /// The bytes uploaded to instance buffers, for the tests.
     #[cfg(test)]
     written_bytes: usize,
@@ -157,6 +159,7 @@ impl Renderer {
             semaphore: DispatchSemaphore::new(FRAMES_IN_FLIGHT as isize),
             frame: 0,
             clear: [1., 1., 1., 1.],
+            offscreen: None,
             #[cfg(test)]
             written_bytes: 0,
         })
@@ -294,6 +297,39 @@ impl Renderer {
         self.semaphore.signal();
 
         atlas::read(&target, [0, 0, width, height], 4)
+    }
+
+    /// Draws the plan into a kept texture of `width` by `height` pixels, that
+    /// only the GPU reads, waits until the GPU is done and returns the GPU's
+    /// time for the frame in seconds, from its start to its end. A benchmark
+    /// of the GPU's share of a frame reads this. `None` for a size with no
+    /// pixels, and when Metal gives no texture, buffer or encoder.
+    pub fn draw_offscreen(&mut self, ui: &Ui, width: usize, height: usize) -> Option<f64> {
+        if width == 0 || height == 0 {
+            return None;
+        }
+        if self.offscreen.as_ref().is_none_or(|t| (t.width(), t.height()) != (width, height)) {
+            let desc = unsafe {
+                MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(
+                    MTLPixelFormat::BGRA8Unorm,
+                    width,
+                    height,
+                    false,
+                )
+            };
+            desc.setUsage(MTLTextureUsage::RenderTarget);
+            desc.setStorageMode(MTLStorageMode::Private);
+            self.offscreen = Some(self.device.newTextureWithDescriptor(&desc)?);
+        }
+        let target = self.offscreen.clone()?;
+        self.semaphore.wait(dispatch2::DispatchTime::FOREVER);
+        let commands = self.encode(ui, &target);
+        if let Some(commands) = &commands {
+            commands.commit();
+            commands.waitUntilCompleted();
+        }
+        self.semaphore.signal();
+        commands.map(|c| c.GPUEndTime() - c.GPUStartTime())
     }
 
     /// Records the plan into a command buffer that draws into `target`, and
