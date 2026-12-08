@@ -27,32 +27,38 @@ mkdir -p "$out"
 
 {
   echo "date: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
-  case "$(uname -s)" in
-    Darwin)
-      echo "model: $(sysctl -n hw.model)"
-      echo "cpu: $(sysctl -n machdep.cpu.brand_string)"
-      echo "cores: $(sysctl -n hw.perflevel0.physicalcpu 2>/dev/null) performance, $(sysctl -n hw.perflevel1.physicalcpu 2>/dev/null) efficiency"
-      echo "memory: $(( $(sysctl -n hw.memsize) / 1073741824 )) GB"
-      echo "macos: $(sw_vers -productVersion) ($(sw_vers -buildVersion))"
-      echo "power: $(pmset -g batt | head -1 | sed "s/.*'\(.*\)'.*/\1/")"
-      echo "displays: $(system_profiler SPDisplaysDataType 2>/dev/null | grep 'UI Looks like' | sed 's/.*: //' | paste -sd ',' -)"
-      ;;
-    Linux)
-      echo "cpu: $(grep -m1 'model name' /proc/cpuinfo | sed 's/.*: //')"
-      echo "threads: $(nproc)"
-      echo "memory: $(( $(grep MemTotal /proc/meminfo | awk '{print $2}') / 1048576 )) GB"
-      echo "linux: $(. /etc/os-release 2>/dev/null; echo "${PRETTY_NAME:-?}"), kernel $(uname -r)"
-      echo "session: ${XDG_SESSION_TYPE:-?}, DISPLAY=${DISPLAY:-}, WAYLAND_DISPLAY=${WAYLAND_DISPLAY:-}"
-      echo "gpu: $( (vulkaninfo --summary 2>/dev/null | grep -m1 deviceName | sed 's/.*= //') || echo '?')"
-      ;;
-    MINGW*|MSYS*|CYGWIN*)
-      echo "cpu: $(powershell -NoProfile -Command '(Get-CimInstance Win32_Processor).Name' | tr -d '\r')"
-      echo "threads: $(powershell -NoProfile -Command '(Get-CimInstance Win32_Processor).NumberOfLogicalProcessors' | tr -d '\r')"
-      echo "memory: $(powershell -NoProfile -Command '[math]::Round((Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory / 1GB)' | tr -d '\r') GB"
-      echo "windows: $(powershell -NoProfile -Command '(Get-CimInstance Win32_OperatingSystem).Caption + \" \" + (Get-CimInstance Win32_OperatingSystem).BuildNumber' | tr -d '\r')"
-      echo "gpu: $(powershell -NoProfile -Command '(Get-CimInstance Win32_VideoController | ForEach-Object Name) -join \", \"' | tr -d '\r')"
-      ;;
-  esac
+  # The hardware is written only on CI runners. A local run is on someone's own
+  # computer, and its details must not end up in the public results.
+  if [ -n "${CI:-}" ]; then
+    case "$(uname -s)" in
+      Darwin)
+        echo "model: $(sysctl -n hw.model)"
+        echo "cpu: $(sysctl -n machdep.cpu.brand_string)"
+        echo "cores: $(sysctl -n hw.perflevel0.physicalcpu 2>/dev/null) performance, $(sysctl -n hw.perflevel1.physicalcpu 2>/dev/null) efficiency"
+        echo "memory: $(( $(sysctl -n hw.memsize) / 1073741824 )) GB"
+        echo "macos: $(sw_vers -productVersion) ($(sw_vers -buildVersion))"
+        echo "power: $(pmset -g batt | head -1 | sed "s/.*'\(.*\)'.*/\1/")"
+        echo "displays: $(system_profiler SPDisplaysDataType 2>/dev/null | grep 'UI Looks like' | sed 's/.*: //' | paste -sd ',' -)"
+        ;;
+      Linux)
+        echo "cpu: $(grep -m1 'model name' /proc/cpuinfo | sed 's/.*: //')"
+        echo "threads: $(nproc)"
+        echo "memory: $(( $(grep MemTotal /proc/meminfo | awk '{print $2}') / 1048576 )) GB"
+        echo "linux: $(. /etc/os-release 2>/dev/null; echo "${PRETTY_NAME:-?}"), kernel $(uname -r)"
+        echo "session: ${XDG_SESSION_TYPE:-?}, DISPLAY=${DISPLAY:-}, WAYLAND_DISPLAY=${WAYLAND_DISPLAY:-}"
+        echo "gpu: $( (vulkaninfo --summary 2>/dev/null | grep -m1 deviceName | sed 's/.*= //') || echo '?')"
+        ;;
+      MINGW*|MSYS*|CYGWIN*)
+        echo "cpu: $(powershell -NoProfile -Command '(Get-CimInstance Win32_Processor).Name' | tr -d '\r')"
+        echo "threads: $(powershell -NoProfile -Command '(Get-CimInstance Win32_Processor).NumberOfLogicalProcessors' | tr -d '\r')"
+        echo "memory: $(powershell -NoProfile -Command '[math]::Round((Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory / 1GB)' | tr -d '\r') GB"
+        echo "windows: $(powershell -NoProfile -Command '(Get-CimInstance Win32_OperatingSystem).Caption + \" \" + (Get-CimInstance Win32_OperatingSystem).BuildNumber' | tr -d '\r')"
+        echo "gpu: $(powershell -NoProfile -Command '(Get-CimInstance Win32_VideoController | ForEach-Object Name) -join \", \"' | tr -d '\r')"
+        ;;
+    esac
+  else
+    echo "machine: local, not recorded"
+  fi
   echo "rounds: $ROUNDS, frames per scenario: $FRAMES, warm-up: 30"
   echo "organza: $(git rev-parse --short HEAD)$(git diff --quiet || echo '+dirty')"
 } > "$out/machine.txt"
