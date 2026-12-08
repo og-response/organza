@@ -1,6 +1,12 @@
 //! wgpu: one pipeline, one vertex buffer per layer that is written only when
 //! the layer's version changes, one draw per plan item. Each frame is encoded
 //! and submitted at once, so one uniform buffer serves every item.
+//!
+//! On a software adapter (WARP, lavapipe, llvmpipe) the CPU shades every
+//! pixel, and three things change: the kinds that read no texture draw with a
+//! second pipeline whose shader reads none, each call's instances are drawn in
+//! batches of one pipeline ([`crate::batch`]), and a frame is drawn over the
+//! last one only where it changed ([`crate::damage`]). None changes a pixel.
 
 use std::io;
 use std::ops::Range;
@@ -12,6 +18,7 @@ use organza::{Color, ImageId, Ui};
 use rustc_hash::FxHashMap;
 
 use crate::atlas::{Atlas, Kind, SharedAtlas};
+use crate::damage::{Frame, Px, Tracker};
 
 /// The bytes one item's uniforms take, and the stride they are placed at:
 /// a dynamic offset must be a multiple of the adapter's alignment, and 256
@@ -36,7 +43,17 @@ struct GpuLayer {
     buffer: Option<wgpu::Buffer>,
     capacity: u64,
     version: u64,
+    /// On a software adapter: the instance each position of the buffer holds
+    /// (the layer's instances in batch order, see [`crate::batch`]), and the
+    /// batches of each draw call, by its first instance: its length and its
+    /// batches as (from, to, reads a texture), positions in the buffer.
+    order: Vec<u32>,
+    batches: Batches,
 }
+
+/// The batches of a layer's draw calls, by their first instance: the call's
+/// length and its batches as (from, to, reads a texture), buffer positions.
+type Batches = FxHashMap<u32, (u32, Vec<(u32, u32, bool)>)>;
 
 /// Draws a [`Ui`] with wgpu. One `Renderer` draws one `Ui` for its whole
 /// life: it keeps the GPU buffers of that Ui's layers and its image textures.
@@ -49,6 +66,9 @@ pub struct Renderer {
     configured: bool,
     alpha_mode: wgpu::CompositeAlphaMode,
     pipeline: wgpu::RenderPipeline,
+    /// On a software adapter, the pipeline of the kinds that read no texture
+    /// (`fs_shape`): see [`crate::batch`].
+    shape_pipeline: Option<wgpu::RenderPipeline>,
     uniform_layout: wgpu::BindGroupLayout,
     texture_layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
@@ -85,6 +105,8 @@ pub struct Renderer {
     offscreen: Option<(wgpu::Texture, wgpu::TextureView, (usize, usize))>,
     /// Uncaptured wgpu errors. Kept, not panicked on, so that they reach a test.
     errors: Arc<Mutex<Vec<String>>>,
+    /// Partial redraw, on a software adapter only: see [`crate::damage`].
+    partial: Option<Partial>,
     /// Off in a test that draws the same page without the shortcuts that must
     /// not change a pixel: the backdrop clear and the shader's early returns.
     #[cfg(test)]
@@ -97,6 +119,47 @@ pub struct Renderer {
     image_uploads: usize,
     #[cfg(test)]
     atlas_groups: usize,
+    #[cfg(test)]
+    partial_frames: usize,
+}
+
+/// What a renderer that redraws only the damage keeps between frames.
+struct Partial {
+    tracker: Tracker,
+    /// The last frame of the window, drawn over and copied to the surface.
+    canvas: Option<(wgpu::Texture, wgpu::TextureView, (usize, usize))>,
+    /// One instance, the backdrop's colour over the whole target, that
+    /// stands in for the clear inside the damage.
+    ground: wgpu::Buffer,
+    /// The target the tracker follows: the window (true) or the offscreen texture.
+    window: bool,
+}
+
+/// Whether a renderer on a `software` adapter redraws only what changed: on a
+/// software adapter (WARP, lavapipe, llvmpipe) every pixel shaded costs CPU
+/// time; on a GPU a whole frame costs less than the bookkeeping saves.
+/// `ORGANZA_PARTIAL_REDRAW=1` turns it on everywhere, `=0` off.
+fn wants_partial(software: bool) -> bool {
+    setting("ORGANZA_PARTIAL_REDRAW").unwrap_or(software)
+}
+
+/// Whether `info` is a software adapter, which shades on the CPU: WARP,
+/// lavapipe, llvmpipe. `ORGANZA_SOFTWARE=1` treats any adapter as one, `=0` none.
+fn is_software(info: &wgpu::AdapterInfo) -> bool {
+    setting("ORGANZA_SOFTWARE").unwrap_or(info.device_type == wgpu::DeviceType::Cpu)
+}
+
+/// `name` set to 1 (true) or 0 (false). In tests, the test's own setting:
+/// tests run alike on every adapter, and turn these on themselves.
+fn setting(name: &str) -> Option<bool> {
+    #[cfg(test)]
+    return Some(if name == "ORGANZA_SOFTWARE" { SOFTWARE.get() } else { PARTIAL.get() });
+    #[cfg(not(test))]
+    match std::env::var(name).as_deref() {
+        Ok("1") => Some(true),
+        Ok("0") => Some(false),
+        _ => None,
+    }
 }
 
 /// The instance of every renderer that has no window.
@@ -217,13 +280,16 @@ impl Renderer {
         };
         let adapter =
             pollster::block_on(instance.request_adapter(&options)).map_err(|e| io_error("no usable GPU", e))?;
-        let (surface_formats, alpha_mode) = match surface {
+        let (surface_formats, alpha_mode, copies_in) = match surface {
             Some(surface) => {
                 let caps = surface.get_capabilities(&adapter);
-                (caps.formats, pick_alpha_mode(&caps.alpha_modes))
+                let copies_in = caps.usages.contains(wgpu::TextureUsages::COPY_DST);
+                (caps.formats, pick_alpha_mode(&caps.alpha_modes), copies_in)
             }
-            None => (Vec::new(), wgpu::CompositeAlphaMode::Auto),
+            None => (Vec::new(), wgpu::CompositeAlphaMode::Auto, true),
         };
+        let software = is_software(&adapter.get_info());
+        let partial = wants_partial(software) && copies_in;
         let descriptor = device_descriptor(adapter.limits());
         let image_cap = if adapter.get_info().backend == wgpu::Backend::Dx12 {
             image_capacity(descriptor.required_limits.max_non_sampler_bindings)
@@ -304,31 +370,38 @@ impl Renderer {
             step_mode: wgpu::VertexStepMode::Instance,
             attributes: &INSTANCE_ATTRIBUTES,
         };
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("organza"),
-            layout: Some(&layout),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vs"),
-                compilation_options: Default::default(),
-                buffers: &[Some(instance_layout)],
-            },
-            primitive: wgpu::PrimitiveState { topology: wgpu::PrimitiveTopology::TriangleStrip, ..Default::default() },
-            depth_stencil: None,
-            multisample: Default::default(),
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("fs"),
-                compilation_options: Default::default(),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: FORMAT,
-                    blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-            }),
-            multiview_mask: None,
-            cache: None,
-        });
+        let make_pipeline = |fragment: &str| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("organza"),
+                layout: Some(&layout),
+                vertex: wgpu::VertexState {
+                    module: &shader,
+                    entry_point: Some("vs"),
+                    compilation_options: Default::default(),
+                    buffers: &[Some(instance_layout.clone())],
+                },
+                primitive: wgpu::PrimitiveState {
+                    topology: wgpu::PrimitiveTopology::TriangleStrip,
+                    ..Default::default()
+                },
+                depth_stencil: None,
+                multisample: Default::default(),
+                fragment: Some(wgpu::FragmentState {
+                    module: &shader,
+                    entry_point: Some(fragment),
+                    compilation_options: Default::default(),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: FORMAT,
+                        blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                }),
+                multiview_mask: None,
+                cache: None,
+            })
+        };
+        let pipeline = make_pipeline("fs");
+        let shape_pipeline = software.then(|| make_pipeline("fs_shape"));
         if let Some(error) = pollster::block_on(scope.pop()) {
             return Err(io_error("the shader does not build", error));
         }
@@ -346,6 +419,17 @@ impl Renderer {
         let blank = texture_group(&device, &texture_layout, &empty_mask);
         let mask_group = texture_group(&device, &texture_layout, &empty_mask);
         let colour_group = texture_group(&device, &texture_layout, &empty_colour);
+        let partial = partial.then(|| Partial {
+            tracker: Tracker::default(),
+            canvas: None,
+            ground: device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("organza ground"),
+                size: INSTANCE_SIZE as u64,
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }),
+            window: false,
+        });
         let mask_atlas = Atlas::shared(&device, &queue, Kind::Mask);
         let colour_atlas = Atlas::shared(&device, &queue, Kind::Colour);
         Ok(Renderer {
@@ -355,6 +439,7 @@ impl Renderer {
             configured: false,
             alpha_mode,
             pipeline,
+            shape_pipeline,
             uniform_layout,
             texture_layout,
             sampler,
@@ -374,6 +459,7 @@ impl Renderer {
             clear: wgpu::Color { r: 1., g: 1., b: 1., a: 1. },
             offscreen: None,
             errors,
+            partial,
             #[cfg(test)]
             shortcuts: SHORTCUTS.get(),
             #[cfg(test)]
@@ -384,6 +470,8 @@ impl Renderer {
             image_uploads: 0,
             #[cfg(test)]
             atlas_groups: 0,
+            #[cfg(test)]
+            partial_frames: 0,
         })
     }
 
@@ -432,7 +520,7 @@ impl Renderer {
     /// fits, and is made smaller when the layer has shrunk by four times.
     /// An old buffer gets the ranges that changed since its version, and a new
     /// one gets every instance.
-    fn upload(&mut self, ui: &Ui, layer: u32) {
+    fn upload(&mut self, ui: &Ui, layer: u32, plan: &[organza::scene::DrawItem]) {
         let (instances, version) = ui.layer_instances(layer);
         let gpu = &mut self.layers[layer as usize];
         if gpu.buffer.is_some() && gpu.version == version {
@@ -450,6 +538,19 @@ impl Renderer {
             }));
             // No version of a new buffer is kept by the layer, so 0 has no answer: every instance is copied.
             since = 0;
+        }
+        if self.shape_pipeline.is_some() {
+            // In batch order the whole layer is written again: on a software
+            // adapter that copy is a small part of the frame.
+            let calls = plan.iter().filter(|item| item.layer == layer);
+            let (order, batches) = batch_order(instances, calls, ui.scale());
+            let ordered: Vec<Instance> = order.iter().map(|&i| instances[i as usize]).collect();
+            if let Some(buffer) = &gpu.buffer {
+                self.queue.write_buffer(buffer, 0, &instance_bytes(&ordered));
+            }
+            (gpu.order, gpu.batches) = (order, batches);
+            gpu.version = version;
+            return;
         }
         let ranges =
             ui.layer_changes(layer, since).unwrap_or_else(|| std::iter::once(0..instances.len() as u32).collect());
@@ -551,7 +652,7 @@ impl Renderer {
         let view = target.create_view(&wgpu::TextureViewDescriptor::default());
         let mut encoder =
             self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("organza") });
-        self.record(ui, &view, &mut encoder, (width, height));
+        self.record(ui, &view, &mut encoder, (width, height), None);
         let bytes = read_back(&self.device, &self.queue, encoder, &target, (0, 0), (width as u32, height as u32), 4)?;
         if let Some(error) = pollster::block_on(scope.pop()) {
             return Err(io_error("wgpu reported an error", error));
@@ -571,7 +672,7 @@ impl Renderer {
             return Ok(());
         }
         if self.offscreen.as_ref().is_none_or(|(_, _, size)| *size != (width, height)) {
-            let usage = wgpu::TextureUsages::RENDER_ATTACHMENT;
+            let usage = wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC;
             let target = texture(&self.device, "organza offscreen", (width as u32, height as u32), FORMAT, usage);
             let view = target.create_view(&wgpu::TextureViewDescriptor::default());
             self.offscreen = Some((target, view, (width, height)));
@@ -580,7 +681,18 @@ impl Renderer {
         let mut encoder =
             self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("organza offscreen") });
         let view = self.offscreen.as_ref().map(|(_, view, _)| view.clone()).expect("made above");
-        self.record(ui, &view, &mut encoder, (width, height));
+        match self.partial.take() {
+            Some(mut partial) => {
+                if partial.window {
+                    partial.tracker = Tracker::default();
+                    partial.window = false;
+                }
+                let frame = self.next_frame(&mut partial.tracker, ui, (width, height));
+                self.record(ui, &view, &mut encoder, (width, height), Some((&partial, &frame)));
+                self.partial = Some(partial);
+            }
+            None => self.record(ui, &view, &mut encoder, (width, height), None),
+        }
         self.queue.submit([encoder.finish()]);
         self.device
             .poll(wgpu::PollType::wait_indefinitely())
@@ -609,7 +721,11 @@ impl Renderer {
         surface.configure(
             &self.device,
             &wgpu::SurfaceConfiguration {
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                usage: if self.partial.is_some() {
+                    wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_DST
+                } else {
+                    wgpu::TextureUsages::RENDER_ATTACHMENT
+                },
                 format: FORMAT,
                 width,
                 height,
@@ -647,10 +763,39 @@ impl Renderer {
         };
         let (width, height) = pixel_size(ui);
         self.release(ui);
-        let view = texture.texture.create_view(&wgpu::TextureViewDescriptor::default());
         let mut encoder =
             self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("organza window") });
-        self.record(ui, &view, &mut encoder, (width, height));
+        match self.partial.take() {
+            Some(mut partial) => {
+                if !partial.window {
+                    partial.tracker = Tracker::default();
+                    partial.window = true;
+                }
+                // The canvas has the surface's size, so that the copy covers it.
+                let size = texture.texture.size();
+                let size = (size.width as usize, size.height as usize);
+                if partial.canvas.as_ref().is_none_or(|(_, _, at)| *at != size) {
+                    let usage = wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC;
+                    let canvas =
+                        self::texture(&self.device, "organza canvas", (size.0 as u32, size.1 as u32), FORMAT, usage);
+                    let view = canvas.create_view(&wgpu::TextureViewDescriptor::default());
+                    partial.canvas = Some((canvas, view, size));
+                }
+                let (canvas, view, _) = partial.canvas.clone().expect("made above");
+                let frame = self.next_frame(&mut partial.tracker, ui, size);
+                self.record(ui, &view, &mut encoder, size, Some((&partial, &frame)));
+                encoder.copy_texture_to_texture(
+                    canvas.as_image_copy(),
+                    texture.texture.as_image_copy(),
+                    wgpu::Extent3d { width: size.0 as u32, height: size.1 as u32, depth_or_array_layers: 1 },
+                );
+                self.partial = Some(partial);
+            }
+            None => {
+                let view = texture.texture.create_view(&wgpu::TextureViewDescriptor::default());
+                self.record(ui, &view, &mut encoder, (width, height), None);
+            }
+        }
         self.queue.submit([encoder.finish()]);
         self.queue.present(texture);
         let uncaptured = self.take_errors();
@@ -668,12 +813,13 @@ impl Renderer {
         target: &wgpu::TextureView,
         encoder: &mut wgpu::CommandEncoder,
         size: (usize, usize),
+        partial: Option<(&Partial, &Frame)>,
     ) {
         self.sync_atlases();
         let _ = self.device.poll(wgpu::PollType::Poll);
         let plan = ui.plan();
         for item in plan {
-            self.upload(ui, item.layer);
+            self.upload(ui, item.layer, plan);
             if let Some(id) = item.image {
                 self.upload_image(ui, id);
             }
@@ -692,13 +838,42 @@ impl Renderer {
             wgpu::Color { r: channel(0), g: channel(8), b: channel(16), a: 1. }
         });
 
+        // A partial frame draws over the last one, inside its damage only. The
+        // ground, the backdrop's colour well past every edge, stands in for the
+        // clear there: each pixel of it is its colour exactly, as the clear's are.
+        let damage = match partial {
+            Some((partial, Frame::Rects(rects))) if backdrop.is_some() && !plan.is_empty() => {
+                if let (Some(colour), Some(first)) = (backdrop, plan.first()) {
+                    let margin = 2.;
+                    let ground = Instance {
+                        rect: [
+                            -first.offset.x - margin,
+                            -first.offset.y - margin,
+                            tw as f32 / scale + 2. * margin,
+                            th as f32 / scale + 2. * margin,
+                        ],
+                        clip: organza::scene::NO_CLIP,
+                        color: colour,
+                        ..Default::default()
+                    };
+                    self.queue.write_buffer(&partial.ground, 0, &one_instance_bytes(&ground));
+                }
+                Some((partial, rects.as_slice()))
+            }
+            _ => None,
+        };
+        let load = if damage.is_some() { wgpu::LoadOp::Load } else { wgpu::LoadOp::Clear(clear) };
+        #[cfg(test)]
+        {
+            self.partial_frames += usize::from(damage.is_some());
+        }
         let pass_descriptor = wgpu::RenderPassDescriptor {
             label: Some("organza"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                 view: target,
                 depth_slice: None,
                 resolve_target: None,
-                ops: wgpu::Operations { load: wgpu::LoadOp::Clear(clear), store: wgpu::StoreOp::Store },
+                ops: wgpu::Operations { load, store: wgpu::StoreOp::Store },
             })],
             depth_stencil_attachment: None,
             timestamp_writes: None,
@@ -708,38 +883,86 @@ impl Renderer {
         let stride = INSTANCE_SIZE as u64;
         let mut pass = encoder.begin_render_pass(&pass_descriptor);
         pass.set_pipeline(&self.pipeline);
+        let mut bound = &self.pipeline;
         pass.set_bind_group(0, &self.mask_group, &[]);
         pass.set_bind_group(1, &self.colour_group, &[]);
-        let mut picture = None;
-        for (index, item) in plan.iter().enumerate() {
-            let Some(clip) = device_clip(item.clip, scale, (tw, th)) else { continue };
-            let Some(gpu) = self.layers.get(item.layer as usize).and_then(|l| l.buffer.as_ref()) else { continue };
-            let count = ui.layer_instances(item.layer).0.len() as u32;
-            let Some((mut start, mut len)) = clamp_range(item.start, item.len, count) else { continue };
-            if index == 0 && backdrop.is_some() {
-                start += 1;
-                len -= 1;
-                if len == 0 {
-                    continue;
+        let whole = [(0, 0, tw as u32, th as u32)];
+        let rects: &[Px] = damage.map_or(&whole, |(_, rects)| rects);
+        pass.set_bind_group(2, &self.blank, &[]);
+        let mut picture = Some(None);
+        for &rect in rects {
+            if let Some((partial, _)) = damage {
+                pass.set_bind_group(3, &uniform_group, &[0]);
+                pass.set_vertex_buffer(0, partial.ground.slice(..));
+                pass.set_scissor_rect(rect.0, rect.1, rect.2, rect.3);
+                pass.draw(0..4, 0..1);
+            }
+            for (index, item) in plan.iter().enumerate() {
+                let Some(clip) = device_clip(item.clip, scale, (tw, th)) else { continue };
+                let Some(clip) = meet(clip, rect) else { continue };
+                let Some(gpu) = self.layers.get(item.layer as usize).and_then(|l| l.buffer.as_ref()) else { continue };
+                let count = ui.layer_instances(item.layer).0.len() as u32;
+                let Some((start, len)) = clamp_range(item.start, item.len, count) else { continue };
+                let layer = &self.layers[item.layer as usize];
+                // On a software adapter the call's batches, each with its pipeline; else one draw of every kind.
+                let batched = self.shape_pipeline.as_ref().and(layer.batches.get(&item.start));
+                let one = [(start, start + len, true)];
+                let segments = match batched {
+                    Some((n, batches)) if *n == item.len => batches.as_slice(),
+                    _ => &one,
+                };
+                let group = match item.image {
+                    None => &self.blank,
+                    Some(id) => match self.images.get(&id) {
+                        Some(group) => group,
+                        None => continue,
+                    },
+                };
+                if picture != Some(item.image) {
+                    pass.set_bind_group(2, group, &[]);
+                    picture = Some(item.image);
+                }
+                pass.set_bind_group(3, &uniform_group, &[(index * UNIFORM_STRIDE) as u32]);
+                let (x, y, w, h) = clip;
+                pass.set_scissor_rect(x, y, w, h);
+                for &(from, to, reads) in segments {
+                    let (mut from, mut to) = (from.max(start), to.min(start + len));
+                    if let Some((partial, _)) = damage {
+                        // Only the instances that reach into the damage.
+                        let Some(reach) = partial.tracker.reach(item, scale, clip, (from, to), &layer.order) else {
+                            continue;
+                        };
+                        (from, to) = reach;
+                    }
+                    if index == 0 && backdrop.is_some() && from == item.start {
+                        from += 1;
+                    }
+                    if from >= to {
+                        continue;
+                    }
+                    let wants = match &self.shape_pipeline {
+                        Some(shape) if !reads => shape,
+                        _ => &self.pipeline,
+                    };
+                    if !std::ptr::eq(wants, bound) {
+                        pass.set_pipeline(wants);
+                        bound = wants;
+                    }
+                    pass.set_vertex_buffer(0, gpu.slice(from as u64 * stride..));
+                    pass.draw(0..4, 0..to - from);
                 }
             }
-            let group = match item.image {
-                None => &self.blank,
-                Some(id) => match self.images.get(&id) {
-                    Some(group) => group,
-                    None => continue,
-                },
-            };
-            if picture != Some(item.image) {
-                pass.set_bind_group(2, group, &[]);
-                picture = Some(item.image);
-            }
-            pass.set_bind_group(3, &uniform_group, &[(index * UNIFORM_STRIDE) as u32]);
-            pass.set_vertex_buffer(0, gpu.slice(start as u64 * stride..));
-            let (x, y, w, h) = clip;
-            pass.set_scissor_rect(x, y, w, h);
-            pass.draw(0..4, 0..len);
         }
+    }
+
+    /// What to draw of the next frame of `ui` on a target of `size`: whole
+    /// when the page has no backdrop to stand in for the clear.
+    fn next_frame(&self, tracker: &mut Tracker, ui: &Ui, size: (usize, usize)) -> Frame {
+        let generations = (self.mask_atlas.borrow().generation(), self.colour_atlas.borrow().generation());
+        let backdrop = ui.backdrop(size.0, size.1);
+        let state = [generations.0 ^ generations.1.rotate_left(32), backdrop.map_or(u64::MAX, u64::from)];
+        let frame = tracker.next(ui, size, state);
+        if backdrop.is_none() { Frame::Whole } else { frame }
     }
 
     /// The group (3) of the uniform buffer and the sampler, with `bytes`
@@ -800,6 +1023,16 @@ fn texture_group(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, view: &w
         layout,
         entries: &[wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(view) }],
     })
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Whether a renderer made on this thread redraws only the damage. Off
+    /// unless a test turns it on, so that tests run alike on every adapter.
+    static PARTIAL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Whether a renderer made on this thread takes its adapter for a software
+    /// one. Off unless a test turns it on.
+    static SOFTWARE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 #[cfg(test)]
@@ -997,6 +1230,40 @@ fn device_clip(clip: organza::Rect, scale: f32, (tw, th): (usize, usize)) -> Opt
     (x1 > x0 && y1 > y0).then(|| (x0 as u32, y0 as u32, (x1 - x0) as u32, (y1 - y0) as u32))
 }
 
+/// The order a software adapter draws a layer's `instances` in, as the
+/// instance at each position, and the batches of each of its draw calls in
+/// `calls`, by their first instance (see [`crate::batch`]). Instances that no
+/// call draws keep their place.
+fn batch_order<'a>(
+    instances: &[Instance],
+    calls: impl Iterator<Item = &'a organza::scene::DrawItem>,
+    scale: f32,
+) -> (Vec<u32>, Batches) {
+    let mut order: Vec<u32> = (0..instances.len() as u32).collect();
+    let mut batches = FxHashMap::default();
+    for item in calls {
+        let Some((start, len)) = clamp_range(item.start, item.len, instances.len() as u32) else { continue };
+        if batches.contains_key(&start) {
+            continue;
+        }
+        let margin = 1.5 / (scale * item.zoom).max(1e-3);
+        let (within, runs) = crate::batch::batches(&instances[start as usize..(start + len) as usize], margin);
+        for (at, i) in within.iter().enumerate() {
+            order[start as usize + at] = start + i;
+        }
+        let runs = runs.into_iter().map(|(from, to, reads)| (start + from, start + to, reads)).collect();
+        batches.insert(start, (item.len, runs));
+    }
+    (order, batches)
+}
+
+/// The pixels two rectangles share, or `None` when they share none.
+fn meet(a: Px, b: Px) -> Option<Px> {
+    let (x0, y0) = (a.0.max(b.0), a.1.max(b.1));
+    let (x1, y1) = ((a.0 + a.2).min(b.0 + b.2), (a.1 + a.3).min(b.1 + b.3));
+    (x1 > x0 && y1 > y0).then(|| (x0, y0, x1 - x0, y1 - y0))
+}
+
 /// A draw call's range of instances, cut to the `count` the layer holds.
 /// `None` when no instance is left to draw.
 fn clamp_range(start: u32, len: u32, count: u32) -> Option<(u32, u32)> {
@@ -1159,6 +1426,124 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    /// A page with a scrolled list of rows, cards with shadows and borders,
+    /// text and a small square that a spinner would be.
+    fn damage_page(list: &Slot, card: &Slot, square: &Slot, row: &Slot, label: &Slot) -> organza::El {
+        let mut rows = div().absolute().left(8.).top(8.).w(90.).h(110.).overflow_y_scroll().slot(list);
+        for n in 0..30 {
+            let mut item =
+                div().h(9.5).bg(rgb(0x204060 + n * 0x030507)).rounded(2.).border(0.5).border_color(rgb(0x808080));
+            if n == 3 {
+                item = item.slot(row);
+            }
+            rows = rows.child(item);
+        }
+        div()
+            .size_full()
+            .bg(rgb(0xf4f2ee))
+            .child(rows)
+            .child(
+                div()
+                    .absolute()
+                    .left(110.)
+                    .top(14.)
+                    .w(70.)
+                    .h(40.)
+                    .rounded(6.)
+                    .bg(rgb(0xffffff))
+                    .shadow(rgb(0x000000).opacity(0.3), organza::point(0., 2.), 6., 0.)
+                    .slot(card)
+                    .child(organza::text("Price 101.25").slot(label)),
+            )
+            .child(div().absolute().left(130.).top(90.).w(12.).h(12.).rounded(6.).bg(rgb(0x3060c0)).slot(square))
+    }
+
+    #[test]
+    fn split_draws_on_a_software_adapter_change_no_pixel() {
+        let slots: Vec<Slot> = (0..5).map(|_| Slot::default()).collect();
+        let pages = [shortcut_page(0xfafafa, 1.), damage_page(&slots[0], &slots[1], &slots[2], &slots[3], &slots[4])];
+        for page in pages {
+            let mut ui = Ui::new(Box::new(FakeText::default()), size(200., 140.), 1.5, page);
+            ui.prepare();
+            let draw = |software: bool| {
+                SOFTWARE.set(software);
+                PARTIAL.set(false);
+                let mut renderer = Renderer::new().unwrap();
+                SOFTWARE.set(false);
+                PARTIAL.set(false);
+                assert_eq!(renderer.shape_pipeline.is_some(), software);
+                let bytes = renderer.capture(&ui, 300, 210).unwrap();
+                assert!(renderer.take_errors().is_empty());
+                bytes
+            };
+            assert!(draw(true) == draw(false));
+        }
+    }
+
+    #[test]
+    fn frames_drawn_over_the_damage_equal_whole_frames() {
+        for scale in [1., 1.5] {
+            let (w, h) = (200., 130.);
+            let (pw, ph) = ((w * scale) as usize, (h * scale) as usize);
+            let slots: Vec<Slot> = (0..5).map(|_| Slot::default()).collect();
+            let mut ui = Ui::new(
+                Box::new(FakeText::default()),
+                size(w, h),
+                scale,
+                damage_page(&slots[0], &slots[1], &slots[2], &slots[3], &slots[4]),
+            );
+            PARTIAL.set(true);
+            SOFTWARE.set(true);
+            let mut renderer = Renderer::new().unwrap();
+            PARTIAL.set(false);
+            SOFTWARE.set(false);
+            let [list, card, square, row, label] = [0, 1, 2, 3, 4].map(|k| slots[k].get().unwrap());
+            for step in 0..14 {
+                match step {
+                    1 => ui.set_bg(row, rgb(0xc03020)),
+                    2 => ui.scroll_to(list, 13.5),
+                    3 => ui.scroll_to(list, 40.),
+                    4 => ui.set_paint(square, |p| p.bg = rgb(0x30c060)),
+                    5 => ui.set_text(label, "Price 99.5"),
+                    6 => ui.set_paint(card, |p| p.opacity = 0.5),
+                    7 => ui.set_style(square, |s| s.inset.left = organza::taffy::LengthPercentageAuto::length(150.)),
+                    8 => ui.set_paint(card, |p| p.shadow = None),
+                    9 => ui.set_style(card, |s| s.size.width = organza::taffy::Dimension::length(60.)),
+                    10 => ui.set_style(square, |s| s.display = organza::taffy::Display::None),
+                    12 => ui.scroll_to(list, 0.),
+                    _ => {}
+                }
+                ui.prepare();
+                renderer.draw_offscreen(&ui, pw, ph).unwrap();
+                let (target, _, _) = renderer.offscreen.as_ref().unwrap();
+                let encoder = renderer.device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+                let drawn =
+                    read_back(&renderer.device, &renderer.queue, encoder, target, (0, 0), (pw as u32, ph as u32), 4)
+                        .unwrap();
+                PARTIAL.set(false);
+                SOFTWARE.set(false);
+                let whole = Renderer::new().unwrap().capture(&ui, pw, ph).unwrap();
+                PARTIAL.set(false);
+                SOFTWARE.set(false);
+                let differ: Vec<(usize, usize)> = drawn
+                    .chunks(4)
+                    .zip(whole.chunks(4))
+                    .enumerate()
+                    .filter(|(_, (a, b))| a != b)
+                    .map(|(at, _)| (at % pw, at / pw))
+                    .collect();
+                assert!(
+                    differ.is_empty(),
+                    "scale {scale} step {step}: {} pixels differ, first {:?}",
+                    differ.len(),
+                    &differ[..differ.len().min(8)]
+                );
+                assert!(renderer.take_errors().is_empty());
+            }
+            assert!(renderer.partial_frames >= 8, "only {} frames were partial", renderer.partial_frames);
         }
     }
 
