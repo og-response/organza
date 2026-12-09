@@ -358,31 +358,81 @@ Two runs of the compare after the change, against one before.
 
 ### Windows
 
-The windows-2025 runner: 2 threads of an AMD EPYC 9V74, 8 GB, no GPU: Organza draws
+The windows-2025 runner: 4 threads of an AMD EPYC 7763, 16 GB, no GPU. Organza draws
 through DX12 on WARP, Microsoft's software rasterizer, and both GPUIs through Direct3D 11
-on WARP. Three rounds of 60 frames a scene, after the change below. `gpui_perf` reports
-no CPU time or memory on Windows, so only frames a second compare here.
+on WARP. Three rounds of 60 frames a scene, after "Drawing faster on a software adapter"
+below. `gpui_perf` reports no CPU time or memory on Windows, so only frames a second
+compare here.
 
-| Scenario | fps: Organza / GPUI Fast / GPUI | Organza: CPU p50 / p95 ms, process CPU, memory MB |
+| Scenario | fps: Organza / GPUI Fast / GPUI | Organza: CPU p50 ms, process CPU, memory MB |
 | --- | --- | --- |
-| Spinner | 8 / 28 / 24 | 0.62 / 0.89, 192 %, 61 |
-| ScrollSidebar | 8 / 29 / 24 | 0.60 / 0.81, 193 %, 62 |
-| ScrollPage | 7 / 29 / 24 | 0.59 / 0.80, 192 %, 62 |
-| ScrollTable | 4 / 31 / 22 | 1.27 / 1.39, 194 %, 67 |
-| RefreshTable | 4 / 24 / 19 | 1.24 / 1.35, 193 %, 67 |
-| ScrollList | 11 / 28 / 26 | 0.81 / 1.02, 189 %, 67 |
-| WorkspaceQuotes | 3 / 22 / 14 | 2.78 / 3.16, 185 %, 72 |
-| WorkspaceScroll | 3 / 23 / 14 | 2.78 / 3.05, 187 %, 71 |
-| WorkspaceHover | 3 / 23 / 14 | 2.46 / 2.74, 186 %, 70 |
+| Spinner | **63** / 59 / 37 | 1.20, 33 %, 71 |
+| ScrollSidebar | 20 / 59 / 36 | 1.59, 195 %, 71 |
+| ScrollPage | 44 / 57 / 38 | 0.61, 315 %, 70 |
+| ScrollTable | 31 / 57 / 34 | 1.77, 318 %, 77 |
+| RefreshTable | **32** / 22 / 21 | 0.02, 34 %, 75 |
+| ScrollList | 41 / 57 / 42 | 1.07, 340 %, 78 |
+| WorkspaceQuotes | 17 / 32 / 22 | 4.15, 221 %, 94 |
+| WorkspaceScroll | 17 / 32 / 22 | 4.26, 258 %, 95 |
+| WorkspaceHover | 17 / 36 / 21 | 3.97, 231 %, 96 |
 
-- **Worse: frames a second on a machine without a GPU**, 3–7 times fewer than GPUI and
-  GPUI Fast. Both CPU threads are busy with WARP's shading; Organza's main thread takes
-  under 3 ms a frame. GPUI Fast redraws only what changed on a software adapter
-  (`gpui_d3d11/src/fast/partial.rs`), and both GPUIs use Direct3D 11, which WARP runs
-  faster than DX12. Organza on lavapipe, also a software rasterizer, holds 58–60 frames a
-  second on a 4-thread machine, so DX12 on WARP is the first suspect.
-- This is the hosted runner's case, not a PC with a GPU: see "On Windows, without a
-  window" for a PC with an integrated GPU.
+- **Better than before, still worse than GPUI Fast in seven scenes of nine.** Organza
+  draws more frames than GPUI Fast only where little changes (Spinner, RefreshTable).
+  The workspace scenes, full of text, draw about half as many.
+- The earlier run (2 threads of an AMD EPYC 9V74, 8 GB) gave Organza 3–11 frames a second
+  against GPUI Fast's 22–31. Runners differ from run to run, so the fair before and after
+  is the table in "Drawing faster on a software adapter", from runners of one kind.
+
+### Drawing faster on a software adapter
+
+On a software adapter (WARP, lavapipe, llvmpipe) the CPU shades every pixel. Timing each
+frame on WARP (`organza-perf --headless --auto --gpu`) found where the time went:
+
+- **Not the backend.** wgpu has only DX12 on the runner: Vulkan and GL find no adapter.
+  DXC instead of FXC, and every present mode, changed nothing.
+- **Texture reads.** The fragment shader reads three textures (glyph masks, emoji,
+  pictures) in branches. The compiler hoists the reads out of the branches, so WARP ran
+  all three for every pixel of every quad. Without them a Spinner frame took 8 ms
+  instead of 115, and a WorkspaceQuotes frame 56 instead of 262.
+- **Draw calls.** Each costs about 25 µs on WARP.
+
+What changed, on software adapters only (`ORGANZA_SOFTWARE=0|1` turns it off or on
+anywhere):
+
+- Quads, shadows, lines and arcs draw with a second entry point, `fs_shape`, that reads
+  no texture.
+- Each draw call's instances are reordered into batches of one pipeline. An instance
+  moves past another only where their bounds do not meet, so each pixel blends in the
+  same order. Most calls become 2–3 draws instead of hundreds.
+- A frame whose damage covers 15 % of the window or less is drawn over the last one,
+  in that damage only, as GPUI Fast does on a software adapter
+  (`ORGANZA_PARTIAL_REDRAW=0|1`). Above that, one whole pass costs WARP less than many
+  clipped ones: a scrolled table drew 37 frames a second whole and 11 in parts.
+
+No pixel changes: tests compare frames drawn each way with whole frames, byte by byte.
+
+Frames a second on windows-2025 runners of one kind (4 threads of an AMD EPYC 9V45),
+two runs with each mode in turn, the mean of two rounds. "Before" is main:
+
+| Scenario | Before | Split pipelines | + batches | + partial redraw |
+| --- | --- | --- | --- | --- |
+| Spinner | 8 | 42 | 52 | 59 |
+| ScrollSidebar | 7 | 19 | 21 | 15 |
+| ScrollPage | 8 | 40 | 48 | 46 |
+| ScrollTable | 4 | 33 | 37 | 11 |
+| RefreshTable | 4 | 31 | 31 | 32 |
+| ScrollList | 12 | 37 | 39 | 41 |
+| WorkspaceQuotes | 4 | 14 | 15 | 17 |
+| WorkspaceScroll | 4 | 15 | 16 | 12 |
+| WorkspaceHover | 4 | 15 | 15 | 18 |
+
+Partial redraw here was still on up to 60 % of the window; the 15 % limit keeps it only
+for Spinner and RefreshTable, which the compare run above shows.
+
+What is left: the workspace scenes still shade every glyph through the shader that reads
+textures, and scrolling redraws the whole scrolled area. GPUI Fast also skips pixels
+that opaque quads cover (`occlusion.rs`) and copies scrolled pixels instead of drawing
+them again (`partial.rs`).
 
 ### Drawing less on the GPU
 

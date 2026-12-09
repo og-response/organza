@@ -1,0 +1,402 @@
+//! Partial redraw on software adapters: a frame that differs little from the
+//! last one is drawn over it, only where something changed.
+//!
+//! On a GPU a whole frame is cheap. On a software rasterizer (WARP on a
+//! Windows machine without a GPU, lavapipe or llvmpipe on Linux) the cost of a
+//! frame is the pixels it shades, and most frames change a few of them: a
+//! spinner, a hovered row, a cell's price. The renderer keeps the last frame
+//! in a canvas and redraws only the *damage*, the pixels where the new frame
+//! may differ from it, scissored, then copies the canvas to the window.
+//!
+//! Organza knows what changed without comparing pixels or primitives: each
+//! layer has a version and the ranges of its instances that changed since an
+//! older one (`Ui::layer_changes`), and the plan says where each layer is
+//! drawn. The damage is
+//!
+//! - where an instance that changed was and is, through each draw call that
+//!   draws it (its bounds, cut by its own clip and by the call's, and a margin
+//!   for the antialiased edge and rounding),
+//! - the whole cut of a draw call that is not the call at the same place in
+//!   the last plan (a layer scrolled, faded, came or went, or the calls moved).
+//!
+//! A pixel outside the damage is covered by the same calls, in the same order,
+//! drawing the same instances as in the last frame, so it keeps its value.
+//! Anything the tracker cannot follow (the target's size or scale, an atlas
+//! that changed, the backdrop) draws the frame whole, and so does damage over
+//! more than a small share of the target, where one pass costs less than many.
+
+use organza::Ui;
+use organza::scene::{DrawItem, Instance};
+
+/// The side of a damage tile, in device pixels.
+const TILE: u32 = 32;
+/// More damage than this share of the target: the frame is drawn whole. On
+/// WARP a redraw of a fifth of the window (a scrolled sidebar) already cost
+/// more than a whole frame, and one of a hundredth (a spinner) a few times less.
+#[cfg(not(test))]
+const MAX_SHARE: f32 = 0.15;
+/// Tests draw small pages, where most changes cover more than that: they
+/// check the pixels of partial frames, so they let more frames be partial.
+#[cfg(test)]
+const MAX_SHARE: f32 = 0.6;
+/// The most rectangles a frame is redrawn in. Each one is a pass over the
+/// plan's calls, so more rectangles cost more draw calls.
+pub(crate) const MAX_RECTS: usize = 12;
+/// Device pixels added around a changed instance: its antialiased edge
+/// reaches half a pixel out, and rounding to pixels one more.
+const MARGIN: f32 = 2.;
+
+/// A rectangle of device pixels: x, y, width, height.
+pub(crate) type Px = (u32, u32, u32, u32);
+
+/// What to draw this frame.
+#[derive(Debug, PartialEq)]
+pub(crate) enum Frame {
+    /// Everything, over a clear.
+    Whole,
+    /// Only inside these rectangles, over the last frame. Empty when nothing changed.
+    Rects(Vec<Px>),
+}
+
+/// What the tracker knows of one layer: the version it saw and the bounds of
+/// its instances then, in layer coordinates (x0, y0, x1, y1).
+#[derive(Default)]
+struct Seen {
+    version: u64,
+    bounds: Vec<[f32; 4]>,
+}
+
+/// Follows the frames a renderer draws and says what changed since the last.
+#[derive(Default)]
+pub(crate) struct Tracker {
+    plan: Vec<DrawItem>,
+    layers: Vec<Seen>,
+    /// What draws the frame whole when it changes: the target, the scale,
+    /// the atlases, the clear. `None` before the first frame.
+    key: Option<[u64; 4]>,
+}
+
+impl Tracker {
+    /// The next frame of `ui` on a target of `size` device pixels, whose
+    /// atlases, clear and backdrop are summed up in `state`. The tracker then
+    /// holds this frame as the last one.
+    pub(crate) fn next(&mut self, ui: &Ui, size: (usize, usize), state: [u64; 2]) -> Frame {
+        let scale = ui.scale();
+        let key = [size.0 as u64, size.1 as u64 | (u64::from(scale.to_bits()) << 32), state[0], state[1]];
+        let whole = self.key != Some(key) || ui.plan().is_empty();
+        self.key = Some(key);
+        let mut tiles = Tiles::new(size);
+        let plan = ui.plan();
+
+        // Calls that are not the last plan's call at the same place: their whole cut.
+        for index in 0..plan.len().max(self.plan.len()) {
+            let (old, new) = (self.plan.get(index), plan.get(index));
+            if old != new {
+                for item in [old, new].into_iter().flatten() {
+                    tiles.mark(cut(item, scale, size));
+                }
+            }
+        }
+
+        self.layers.resize_with(ui.layer_slots(), Seen::default);
+        for (slot, seen) in self.layers.iter_mut().enumerate() {
+            let layer = slot as u32;
+            if !ui.layer_live(layer) {
+                *seen = Seen::default();
+                continue;
+            }
+            let (instances, version) = ui.layer_instances(layer);
+            if seen.version == version {
+                continue;
+            }
+            let ranges = if seen.version == 0 { None } else { ui.layer_changes(layer, seen.version) };
+            let old_len = seen.bounds.len();
+            let changed: Vec<std::ops::Range<usize>> = match ranges {
+                Some(ranges) => {
+                    let mut changed: Vec<_> = ranges.iter().map(|r| r.start as usize..r.end as usize).collect();
+                    // Instances past the new end are gone.
+                    if old_len > instances.len() {
+                        changed.push(instances.len()..old_len);
+                    }
+                    changed
+                }
+                // Unknown, or a layer the tracker has not seen: all it held and holds.
+                None => std::iter::once(0..old_len.max(instances.len())).collect(),
+            };
+            let calls: Vec<&DrawItem> = plan.iter().filter(|item| item.layer == layer).collect();
+            for range in &changed {
+                // Where they were.
+                let end = range.end.min(old_len);
+                for (i, b) in seen.bounds.iter().enumerate().take(end).skip(range.start) {
+                    mark_through(&mut tiles, &calls, i, *b, scale, size);
+                }
+            }
+            seen.bounds.resize(instances.len(), [0.; 4]);
+            for range in &changed {
+                for i in range.start..range.end.min(instances.len()) {
+                    seen.bounds[i] = bounds(&instances[i]);
+                    // Where they are.
+                    mark_through(&mut tiles, &calls, i, seen.bounds[i], scale, size);
+                }
+            }
+            seen.version = version;
+        }
+        self.plan.clear();
+        self.plan.extend_from_slice(plan);
+        if whole || tiles.share() > MAX_SHARE {
+            return Frame::Whole;
+        }
+        Frame::Rects(tiles.rects())
+    }
+
+    /// The positions from `range` of a call's buffer that reach into `rect`,
+    /// as (first, end), or `None` when none does. `order` is the instance at
+    /// each position of the layer's buffer, or empty when the buffer holds
+    /// the instances in order. Draw order is kept: the positions run from the
+    /// first that reaches in to the last.
+    pub(crate) fn reach(
+        &self,
+        item: &DrawItem,
+        scale: f32,
+        rect: Px,
+        range: (u32, u32),
+        order: &[u32],
+    ) -> Option<(u32, u32)> {
+        let seen = self.layers.get(item.layer as usize)?;
+        let r = [rect.0 as f32, rect.1 as f32, (rect.0 + rect.2) as f32, (rect.1 + rect.3) as f32];
+        let touches = |at: &u32| {
+            let i = order.get(*at as usize).copied().unwrap_or(*at) as usize;
+            let Some(&b) = seen.bounds.get(i) else { return false };
+            let b = window(item, b, scale);
+            b[0] < r[2] && r[0] < b[2] && b[1] < r[3] && r[1] < b[3]
+        };
+        let first = (range.0..range.1).find(touches)?;
+        let last = (first..range.1).rev().find(touches)?;
+        Some((first, last + 1))
+    }
+}
+
+/// The bounds of what an instance may touch, in its layer's coordinates,
+/// cut by its clip: the shape of its kind, as the vertex shader places it.
+pub(crate) fn bounds(i: &Instance) -> [f32; 4] {
+    let [x, y, z, w] = i.rect;
+    let b = match i.kind {
+        // A line from (x, y) to (z, w), data.x thick.
+        3 => {
+            let pad = i.data[0];
+            [x.min(z) - pad, y.min(w) - pad, x.max(z) + pad, y.max(w) + pad]
+        }
+        // A quadrilateral of four corners.
+        4 => {
+            let d = i.data;
+            [
+                x.min(z).min(d[0]).min(d[2]),
+                y.min(w).min(d[1]).min(d[3]),
+                x.max(z).max(d[0]).max(d[2]),
+                y.max(w).max(d[1]).max(d[3]),
+            ]
+        }
+        // An arc around (x, y), of radius z and width w.
+        5 => {
+            let r = z + w;
+            [x - r, y - r, x + r, y + r]
+        }
+        _ => [x, y, x + z, y + w],
+    };
+    let c = i.clip;
+    [b[0].max(c[0]), b[1].max(c[1]), b[2].min(c[2]), b[3].min(c[3])]
+}
+
+/// Layer bounds in device pixels of the window, through `item`, with the margin.
+fn window(item: &DrawItem, b: [f32; 4], scale: f32) -> [f32; 4] {
+    let at = |v: f32, o: f32| (o + v * item.zoom) * scale;
+    [
+        at(b[0], item.offset.x) - MARGIN,
+        at(b[1], item.offset.y) - MARGIN,
+        at(b[2], item.offset.x) + MARGIN,
+        at(b[3], item.offset.y) + MARGIN,
+    ]
+}
+
+/// Marks instance `i` of bounds `b` through every call in `calls` that draws it.
+fn mark_through(tiles: &mut Tiles, calls: &[&DrawItem], i: usize, b: [f32; 4], scale: f32, size: (usize, usize)) {
+    if !(b[2] > b[0] && b[3] > b[1]) {
+        return;
+    }
+    for item in calls.iter().filter(|item| (item.start as usize..(item.start + item.len) as usize).contains(&i)) {
+        let w = window(item, b, scale);
+        let c = cut(item, scale, size);
+        tiles.mark([w[0].max(c[0]), w[1].max(c[1]), w[2].min(c[2]), w[3].min(c[3])]);
+    }
+}
+
+/// The cut of a call in device pixels, within the target.
+fn cut(item: &DrawItem, scale: f32, (tw, th): (usize, usize)) -> [f32; 4] {
+    let c = item.clip;
+    [
+        (c.x * scale).floor().max(0.),
+        (c.y * scale).floor().max(0.),
+        ((c.x + c.w) * scale).ceil().min(tw as f32),
+        ((c.y + c.h) * scale).ceil().min(th as f32),
+    ]
+}
+
+/// The target cut in tiles of [`TILE`] pixels, each damaged or not.
+struct Tiles {
+    size: (u32, u32),
+    cols: usize,
+    rows: usize,
+    marked: Vec<bool>,
+}
+
+impl Tiles {
+    fn new((w, h): (usize, usize)) -> Tiles {
+        let cols = (w as u32).div_ceil(TILE) as usize;
+        let rows = (h as u32).div_ceil(TILE) as usize;
+        Tiles { size: (w as u32, h as u32), cols, rows, marked: vec![false; cols * rows] }
+    }
+
+    /// Damages the tiles that `r` (x0, y0, x1, y1 in device pixels) touches.
+    fn mark(&mut self, r: [f32; 4]) {
+        let x0 = (r[0].max(0.).floor() as usize / TILE as usize).min(self.cols);
+        let y0 = (r[1].max(0.).floor() as usize / TILE as usize).min(self.rows);
+        let x1 = (r[2].min(self.size.0 as f32).ceil() as usize).div_ceil(TILE as usize).min(self.cols);
+        let y1 = (r[3].min(self.size.1 as f32).ceil() as usize).div_ceil(TILE as usize).min(self.rows);
+        if !(r[2] > r[0] && r[3] > r[1]) {
+            return;
+        }
+        for row in y0..y1 {
+            self.marked[row * self.cols + x0..row * self.cols + x1.max(x0)].fill(true);
+        }
+    }
+
+    /// The damaged share of the tiles.
+    fn share(&self) -> f32 {
+        self.marked.iter().filter(|m| **m).count() as f32 / self.marked.len().max(1) as f32
+    }
+
+    /// The damaged tiles as at most [`MAX_RECTS`] rectangles of pixels within
+    /// the target: runs along each row, joined with the same run in the row
+    /// below. Past the cap each row's runs become one, and past it again the
+    /// rectangles become their box.
+    fn rects(&self) -> Vec<Px> {
+        let mut rects = self.join(false);
+        if rects.len() > MAX_RECTS {
+            rects = self.join(true);
+        }
+        if rects.len() > MAX_RECTS {
+            let x0 = rects.iter().map(|r| r[0]).min().unwrap_or(0);
+            let y0 = rects.iter().map(|r| r[1]).min().unwrap_or(0);
+            let x1 = rects.iter().map(|r| r[2]).max().unwrap_or(0);
+            let y1 = rects.iter().map(|r| r[3]).max().unwrap_or(0);
+            rects = vec![[x0, y0, x1, y1]];
+        }
+        rects
+            .into_iter()
+            .map(|[x0, y0, x1, y1]| {
+                let (x0, y0) = (x0 as u32 * TILE, y0 as u32 * TILE);
+                let (x1, y1) = ((x1 as u32 * TILE).min(self.size.0), (y1 as u32 * TILE).min(self.size.1));
+                (x0, y0, x1 - x0, y1 - y0)
+            })
+            .collect()
+    }
+
+    /// Rectangles of tiles (x0, y0, x1, y1), the runs of each row joined
+    /// downwards. `span`: a row's runs are one run, first to last.
+    fn join(&self, span: bool) -> Vec<[usize; 4]> {
+        let mut done: Vec<[usize; 4]> = Vec::new();
+        let mut open: Vec<[usize; 4]> = Vec::new();
+        for row in 0..self.rows {
+            let line = &self.marked[row * self.cols..(row + 1) * self.cols];
+            let mut runs = Vec::new();
+            let mut col = 0;
+            while col < self.cols {
+                if line[col] {
+                    let start = col;
+                    while col < self.cols && line[col] {
+                        col += 1;
+                    }
+                    runs.push((start, col));
+                } else {
+                    col += 1;
+                }
+            }
+            if span && !runs.is_empty() {
+                runs = vec![(runs[0].0, runs[runs.len() - 1].1)];
+            }
+            let mut next = Vec::new();
+            for (x0, x1) in runs {
+                match open.iter().position(|r| r[0] == x0 && r[2] == x1) {
+                    Some(at) => {
+                        let mut r = open.swap_remove(at);
+                        r[3] = row + 1;
+                        next.push(r);
+                    }
+                    None => next.push([x0, row, x1, row + 1]),
+                }
+            }
+            done.append(&mut open);
+            open = next;
+        }
+        done.append(&mut open);
+        done
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tiles_of_two_far_spots_are_two_rectangles_on_the_tile_grid() {
+        let mut tiles = Tiles::new((640, 480));
+        tiles.mark([10., 10., 20., 20.]);
+        tiles.mark([500., 400., 540., 470.]);
+        assert_eq!(tiles.rects(), vec![(0, 0, 32, 32), (480, 384, 64, 96)]);
+    }
+
+    #[test]
+    fn a_rectangle_at_the_edge_stays_inside_the_target() {
+        let mut tiles = Tiles::new((100, 50));
+        tiles.mark([90., 40., 200., 200.]);
+        assert_eq!(tiles.rects(), vec![(64, 32, 36, 18)]);
+    }
+
+    #[test]
+    fn an_empty_or_outside_rectangle_marks_nothing() {
+        let mut tiles = Tiles::new((100, 100));
+        tiles.mark([50., 50., 50., 60.]);
+        tiles.mark([-30., -30., -10., -10.]);
+        tiles.mark([200., 200., 300., 300.]);
+        assert!(tiles.rects().is_empty());
+        assert_eq!(tiles.share(), 0.);
+    }
+
+    #[test]
+    fn many_spots_are_joined_to_at_most_the_cap() {
+        let mut tiles = Tiles::new((1280, 820));
+        for k in 0..20 {
+            tiles.mark([(k * 64) as f32 + 1., (k * 40) as f32 + 1., (k * 64) as f32 + 5., (k * 40) as f32 + 5.]);
+        }
+        let rects = tiles.rects();
+        assert!(rects.len() <= MAX_RECTS, "{rects:?}");
+        for k in 0..20u32 {
+            let (x, y) = (k * 64 + 2, k * 40 + 2);
+            assert!(rects.iter().any(|r| r.0 <= x && x < r.0 + r.2 && r.1 <= y && y < r.1 + r.3), "{k} not covered");
+        }
+    }
+
+    #[test]
+    fn the_bounds_of_a_line_and_an_arc_hold_their_thickness_and_are_cut_by_the_clip() {
+        let line = Instance {
+            rect: [10., 10., 30., 20.],
+            data: [2., 0., 0., 0.],
+            clip: organza::scene::NO_CLIP,
+            kind: 3,
+            ..Default::default()
+        };
+        assert_eq!(bounds(&line), [8., 8., 32., 22.]);
+        let arc = Instance { rect: [50., 50., 10., 2.], clip: [0., 0., 55., 100.], kind: 5, ..Default::default() };
+        assert_eq!(bounds(&arc), [38., 38., 55., 62.]);
+    }
+}

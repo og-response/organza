@@ -144,9 +144,15 @@ fn shadow_alpha(p: vec2<f32>, half_size: vec2<f32>, corner: f32, sigma: f32) -> 
     return value;
 }
 
+// Whether the pixel is outside the instance's clip.
+fn clipped(v: VOut) -> bool {
+    return v.open == 0u && (any(v.pos.xy < v.clip.xy) || any(v.pos.xy >= v.clip.zw));
+}
+
+// Every kind. The kinds that read a texture come first.
 @fragment
 fn fs(v: VOut) -> @location(0) vec4<f32> {
-    if (v.open == 0u && (any(v.pos.xy < v.clip.xy) || any(v.pos.xy >= v.clip.zw))) {
+    if (clipped(v)) {
         discard;
     }
     if (v.kind == 1u) {
@@ -167,6 +173,24 @@ fn fs(v: VOut) -> @location(0) vec4<f32> {
         let uv = mix(v.radii.xy, v.radii.zw, v.local / v.size);
         return textureSampleLevel(picture, samp, uv, 0.0) * (coverage * v.color.a);
     }
+    return shape(v);
+}
+
+// The kinds that read no texture: quads, shadows, gradients, lines, quadrilaterals
+// and arcs. A software rasterizer runs a texture read for every pixel when the
+// shader holds one, even in a branch the pixel does not take (the compiler
+// hoists it): on WARP a frame of the showcase took 115 ms with `fs` and 8 ms
+// without the reads. A renderer on a software adapter draws these kinds with
+// this entry point; the pixels are the same.
+@fragment
+fn fs_shape(v: VOut) -> @location(0) vec4<f32> {
+    if (clipped(v)) {
+        discard;
+    }
+    return shape(v);
+}
+
+fn shape(v: VOut) -> vec4<f32> {
     if (v.kind == 6u) {
         let half_gradient = v.size * 0.5;
         let q = v.local - half_gradient;

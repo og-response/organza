@@ -4,7 +4,9 @@
 #![warn(missing_docs)]
 
 mod atlas;
+mod batch;
 mod clipboard;
+mod damage;
 mod headless;
 mod keys;
 mod queue;
