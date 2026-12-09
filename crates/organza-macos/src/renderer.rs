@@ -1,5 +1,6 @@
-//! Metal: one pipeline, per-layer instance buffers that are uploaded only
-//! when a layer's version changes, one instanced draw per plan item.
+//! Metal: a few pipelines of one shader, per-layer instance buffers that are
+//! uploaded only when a layer's version changes, one instanced draw per plan
+//! item, and before them a depth pass for the middles of borders with no fill.
 
 use std::io;
 use std::ops::Range;
@@ -10,19 +11,106 @@ use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2_foundation::{NSError, NSString};
 use objc2_metal::{
-    MTLBlendFactor, MTLBuffer, MTLClearColor, MTLCommandBuffer, MTLCommandEncoder, MTLCommandQueue, MTLDevice,
-    MTLDrawable, MTLLibrary, MTLLoadAction, MTLPixelFormat, MTLPrimitiveType, MTLRenderCommandEncoder,
-    MTLRenderPassDescriptor, MTLRenderPipelineDescriptor, MTLRenderPipelineState, MTLResourceOptions, MTLScissorRect,
-    MTLStorageMode, MTLStoreAction, MTLTexture, MTLTextureDescriptor, MTLTextureUsage,
+    MTLBlendFactor, MTLBuffer, MTLClearColor, MTLColorWriteMask, MTLCommandBuffer, MTLCommandEncoder, MTLCommandQueue,
+    MTLCompareFunction, MTLDataType, MTLDepthStencilDescriptor, MTLDepthStencilState, MTLDevice, MTLDrawable,
+    MTLFunctionConstantValues, MTLGPUFamily, MTLLibrary, MTLLoadAction, MTLPixelFormat, MTLPrimitiveType,
+    MTLRenderCommandEncoder, MTLRenderPassDescriptor, MTLRenderPipelineDescriptor, MTLRenderPipelineState,
+    MTLResourceOptions, MTLScissorRect, MTLStorageMode, MTLStoreAction, MTLTexture, MTLTextureDescriptor,
+    MTLTextureUsage,
 };
 use objc2_quartz_core::{CAMetalDrawable, CAMetalLayer};
-use organza::scene::Instance;
+use organza::scene::{Instance, KIND_ARC, KIND_GLYPH, KIND_POLY4, KIND_QUAD, KIND_SEGMENT, KIND_SHADOW};
 use organza::{Color, ImageId, Ui};
 use rustc_hash::FxHashMap;
 
 use crate::atlas::{self, Atlas, Kind, SharedAtlas};
 
 pub const FRAMES_IN_FLIGHT: usize = 3;
+
+/// The bit of a kind of instance in a set of kinds.
+const fn bit(kind: u32) -> u32 {
+    1 << kind
+}
+
+/// The sets of kinds there is a pipeline for, smallest first. A draw call
+/// runs the first that holds every kind in its layer. Its shader has no code
+/// for the kinds left out, and a smaller shader shades a pixel faster: boxes
+/// and text, which most layers hold, take about a fifth less GPU time alone.
+/// The last holds every kind, and everything else.
+const PIPELINE_KINDS: [u32; 4] = [
+    bit(KIND_QUAD) | bit(KIND_GLYPH),
+    bit(KIND_QUAD) | bit(KIND_GLYPH) | bit(KIND_SHADOW),
+    bit(KIND_QUAD) | bit(KIND_GLYPH) | bit(KIND_SEGMENT) | bit(KIND_POLY4) | bit(KIND_ARC),
+    u32::MAX,
+];
+
+/// In a set of kinds: a border with no fill and a large middle is among the
+/// instances. A frame with such a layer draws the middles of its borders
+/// with no fill in a depth pass first. Past every kind there is.
+const HOLLOW: u32 = 1 << 31;
+
+/// The area of a middle, in logical pixels, that is worth a depth pass: a
+/// square of 128. The pass and the depth test cost some GPU time across the
+/// whole target, so a frame whose borders have small middles does without.
+const LARGE_MIDDLE: f32 = 128. * 128.;
+
+/// The index in [`PIPELINE_KINDS`] of the pipeline that draws `kinds`.
+fn pipeline_for(kinds: u32) -> usize {
+    let kinds = kinds & !HOLLOW;
+    PIPELINE_KINDS.iter().position(|&p| kinds & !p == 0).unwrap_or(PIPELINE_KINDS.len() - 1)
+}
+
+/// Whether the shader discards the whole middle of `instance`: a quad with a
+/// border and no fill. The shader's `hollow` says the same.
+fn hollow(instance: &Instance) -> bool {
+    instance.kind == KIND_QUAD && instance.color == 0 && instance.border > 0.
+}
+
+/// The area of the middle the depth pass draws for a hollow `instance`, in
+/// logical pixels: inset by its border or its largest corner, as the shader's
+/// `vs_hole` insets it, less its last device pixel, which is left out here.
+fn middle_area(instance: &Instance) -> f32 {
+    let inset = instance.data.iter().fold(instance.border, |a, &r| a.max(r));
+    let (w, h) = (instance.rect[2] - 2. * inset, instance.rect[3] - 2. * inset);
+    if w > 0. && h > 0. { w * h } else { 0. }
+}
+
+/// The kinds of the instances in `ranges` of `instances`, one bit each, and
+/// [`HOLLOW`] when one is hollow with a large middle. A kind past 30 sets
+/// every bit, so it gets the pipeline of every kind.
+fn kinds_in(instances: &[Instance], ranges: &[Range<u32>]) -> u32 {
+    let mut kinds = 0;
+    for range in ranges {
+        for instance in &instances[range.start as usize..range.end as usize] {
+            kinds |= if instance.kind < 31 { 1 << instance.kind } else { u32::MAX };
+            if hollow(instance) && middle_area(instance) >= LARGE_MIDDLE {
+                kinds |= HOLLOW;
+            }
+        }
+    }
+    kinds
+}
+
+/// The depth of a pixel no hollow border has claimed. The shader gives a
+/// hollow border a depth between 0 and 1, and every other instance 0.
+const CLEAR_DEPTH: f64 = 1.;
+
+/// The depth numbers a frame can give hollow borders: one for each instance
+/// drawn, while a float holds the number exactly.
+const DEPTH_NUMBERS: usize = 1 << 24;
+
+/// A draw call of the plan, with all it needs, so that the depth pass and
+/// the colour pass draw the same.
+struct Draw {
+    buffer: Retained<Buffer>,
+    /// The byte offset of the call's first instance in `buffer`.
+    offset: usize,
+    len: usize,
+    kinds: u32,
+    scissor: MTLScissorRect,
+    uniforms: Uniforms,
+    image: Option<Retained<Texture>>,
+}
 
 pub type Device = ProtocolObject<dyn MTLDevice>;
 type Buffer = ProtocolObject<dyn MTLBuffer>;
@@ -34,6 +122,8 @@ struct GpuBuffer {
     capacity: usize,
     /// The layer version the instances in it have.
     version: u64,
+    /// The kinds of the instances in it, or more: a change only adds kinds.
+    kinds: u32,
     /// `None` before the first upload.
     last_frame: Option<usize>,
 }
@@ -82,7 +172,18 @@ fn write_ranges(buffer: &Buffer, instances: &[Instance], ranges: &[Range<u32>]) 
 pub struct Renderer {
     device: Retained<Device>,
     queue: Retained<ProtocolObject<dyn MTLCommandQueue>>,
-    pipeline: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
+    /// One for each set of kinds in [`PIPELINE_KINDS`]: the first for a
+    /// pass with no depth target, the second for one with.
+    pipelines: [Vec<Retained<ProtocolObject<dyn MTLRenderPipelineState>>>; 2],
+    /// The depth pass: it writes depth in the middle of hollow borders, and no colour.
+    hole_pipeline: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
+    /// Writes the depth pass's depth.
+    depth_write: Retained<ProtocolObject<dyn MTLDepthStencilState>>,
+    /// Lets a pixel through unless the depth there is its own.
+    depth_test: Retained<ProtocolObject<dyn MTLDepthStencilState>>,
+    /// The depth target, the size of the last target drawn. Only the GPU's
+    /// tile memory holds it where the GPU can do that.
+    depth: Option<Retained<Texture>>,
     /// Mask glyphs, icons: one byte a pixel.
     pub(crate) atlas: SharedAtlas,
     /// Emoji, drawn in their own colours. Made by the first emoji.
@@ -94,13 +195,28 @@ pub struct Renderer {
     /// The number of frames encoded so far.
     frame: usize,
     clear: [f64; 4],
+    /// The texture [`Renderer::draw_offscreen`] draws into, kept between frames.
+    offscreen: Option<Retained<Texture>>,
     /// The bytes uploaded to instance buffers, for the tests.
     #[cfg(test)]
     written_bytes: usize,
+    /// Whether a draw call runs the smallest pipeline for its kinds, and
+    /// whether the depth pass runs. Off in the tests that check they change
+    /// no pixel.
+    #[cfg(test)]
+    shortcuts: Shortcuts,
+}
+
+/// The shortcuts a test can turn off.
+#[cfg(test)]
+#[derive(Clone, Copy, Debug)]
+struct Shortcuts {
+    specialize: bool,
+    holes: bool,
 }
 
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 struct Uniforms {
     a: [f32; 4],
     b: [f32; 4],
@@ -125,12 +241,8 @@ impl Renderer {
         let vs = library
             .newFunctionWithName(&NSString::from_str("vs"))
             .ok_or_else(|| io::Error::other("no shader function vs"))?;
-        let fs = library
-            .newFunctionWithName(&NSString::from_str("fs"))
-            .ok_or_else(|| io::Error::other("no shader function fs"))?;
         let desc = MTLRenderPipelineDescriptor::new();
         desc.setVertexFunction(Some(&vs));
-        desc.setFragmentFunction(Some(&fs));
         let attachment = unsafe { desc.colorAttachments().objectAtIndexedSubscript(0) };
         attachment.setPixelFormat(MTLPixelFormat::BGRA8Unorm);
         attachment.setBlendingEnabled(true);
@@ -138,9 +250,46 @@ impl Renderer {
         attachment.setSourceAlphaBlendFactor(MTLBlendFactor::One);
         attachment.setDestinationRGBBlendFactor(MTLBlendFactor::OneMinusSourceAlpha);
         attachment.setDestinationAlphaBlendFactor(MTLBlendFactor::OneMinusSourceAlpha);
-        let pipeline = device
+        let mut pipelines = [Vec::new(), Vec::new()];
+        for kinds in PIPELINE_KINDS {
+            let constants = MTLFunctionConstantValues::new();
+            unsafe { constants.setConstantValue_type_atIndex(NonNull::from(&kinds).cast(), MTLDataType::UInt, 0) };
+            for (depth, set) in pipelines.iter_mut().enumerate() {
+                let (name, format) = if depth == 1 {
+                    ("fs_depth", MTLPixelFormat::Depth32Float)
+                } else {
+                    ("fs", MTLPixelFormat::Invalid)
+                };
+                let fs = library
+                    .newFunctionWithName_constantValues_error(&NSString::from_str(name), &constants)
+                    .map_err(|error| metal_error("no fragment shader", &error))?;
+                desc.setFragmentFunction(Some(&fs));
+                desc.setDepthAttachmentPixelFormat(format);
+                let pipeline = device
+                    .newRenderPipelineStateWithDescriptor_error(&desc)
+                    .map_err(|error| metal_error("no render pipeline", &error))?;
+                set.push(pipeline);
+            }
+        }
+        let vs_hole = library
+            .newFunctionWithName(&NSString::from_str("vs_hole"))
+            .ok_or_else(|| io::Error::other("no shader function vs_hole"))?;
+        desc.setVertexFunction(Some(&vs_hole));
+        desc.setFragmentFunction(None);
+        desc.setDepthAttachmentPixelFormat(MTLPixelFormat::Depth32Float);
+        attachment.setBlendingEnabled(false);
+        attachment.setWriteMask(MTLColorWriteMask::None);
+        let hole_pipeline = device
             .newRenderPipelineStateWithDescriptor_error(&desc)
-            .map_err(|error| metal_error("no render pipeline", &error))?;
+            .map_err(|error| metal_error("no depth pipeline", &error))?;
+        let depth_state = |compare: MTLCompareFunction, write: bool| {
+            let desc = MTLDepthStencilDescriptor::new();
+            desc.setDepthCompareFunction(compare);
+            desc.setDepthWriteEnabled(write);
+            device.newDepthStencilStateWithDescriptor(&desc).ok_or_else(|| io::Error::other("no depth state"))
+        };
+        let depth_write = depth_state(MTLCompareFunction::Always, true)?;
+        let depth_test = depth_state(MTLCompareFunction::NotEqual, false)?;
         let atlas = Atlas::shared(&device, Kind::Mask);
         if !atlas.borrow_mut().make() {
             return Err(io::Error::other("no mask atlas texture"));
@@ -149,7 +298,11 @@ impl Renderer {
         Ok(Renderer {
             device,
             queue,
-            pipeline,
+            pipelines,
+            hole_pipeline,
+            depth_write,
+            depth_test,
+            depth: None,
             atlas,
             colour,
             images: FxHashMap::default(),
@@ -157,9 +310,53 @@ impl Renderer {
             semaphore: DispatchSemaphore::new(FRAMES_IN_FLIGHT as isize),
             frame: 0,
             clear: [1., 1., 1., 1.],
+            offscreen: None,
             #[cfg(test)]
             written_bytes: 0,
+            #[cfg(test)]
+            shortcuts: Shortcuts { specialize: true, holes: true },
         })
+    }
+
+    /// Whether a draw call runs the smallest pipeline for its kinds: always,
+    /// but a test can make every call run the pipeline of every kind.
+    fn specialize(&self) -> bool {
+        #[cfg(test)]
+        return self.shortcuts.specialize;
+        #[cfg(not(test))]
+        true
+    }
+
+    /// Whether the depth pass runs: always, but a test can turn it off.
+    fn holes(&self) -> bool {
+        #[cfg(test)]
+        return self.shortcuts.holes;
+        #[cfg(not(test))]
+        true
+    }
+
+    /// The depth target for a target of `width` by `height` pixels: the kept
+    /// one, or a new one when the size changed. In tile memory only on a GPU
+    /// that has it, as Apple's GPUs do.
+    fn depth_target(&mut self, width: usize, height: usize) -> Option<Retained<Texture>> {
+        if let Some(depth) = &self.depth
+            && (depth.width(), depth.height()) == (width, height)
+        {
+            return Some(depth.clone());
+        }
+        let desc = unsafe {
+            MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(
+                MTLPixelFormat::Depth32Float,
+                width,
+                height,
+                false,
+            )
+        };
+        desc.setUsage(MTLTextureUsage::RenderTarget);
+        let tiled = self.device.supportsFamily(MTLGPUFamily::Apple1);
+        desc.setStorageMode(if tiled { MTLStorageMode::Memoryless } else { MTLStorageMode::Private });
+        self.depth = self.device.newTextureWithDescriptor(&desc);
+        self.depth.clone()
     }
 
     /// Sets the colour that each frame is cleared to before it is drawn.
@@ -176,7 +373,7 @@ impl Renderer {
     /// instances are written only when their version is new, and then into a
     /// buffer that no frame in flight reads. The buffer gets only the ranges
     /// that changed since the version it holds; a new buffer gets all.
-    fn upload(&mut self, ui: &Ui, layer: u32, frame: usize) -> Option<Retained<Buffer>> {
+    fn upload(&mut self, ui: &Ui, layer: u32, frame: usize) -> Option<(Retained<Buffer>, u32)> {
         let (instances, version) = ui.layer_instances(layer);
         if self.layers.len() <= layer as usize {
             self.layers.resize_with(layer as usize + 1, Default::default);
@@ -184,7 +381,7 @@ impl Renderer {
         let gpu = &mut self.layers[layer as usize];
         if let Some(entry) = gpu.buffers.iter_mut().find(|b| b.version == version) {
             entry.last_frame = Some(frame);
-            return Some(entry.buffer.clone());
+            return Some((entry.buffer.clone(), entry.kinds));
         }
         let bytes = std::mem::size_of_val(instances).max(64);
         // A buffer much bigger than the instances is not reused: a layer that became small gets a small one.
@@ -198,16 +395,19 @@ impl Renderer {
                 let capacity = bytes.next_power_of_two();
                 let buffer =
                     self.device.newBufferWithLength_options(capacity, MTLResourceOptions::StorageModeShared)?;
-                gpu.buffers.push(GpuBuffer { buffer, capacity, version: 0, last_frame: None });
+                gpu.buffers.push(GpuBuffer { buffer, capacity, version: 0, kinds: 0, last_frame: None });
                 gpu.buffers.len() - 1
             }
         };
         let entry = &mut gpu.buffers[index];
         // A new buffer has version 0, which has no answer: every instance is copied.
-        let ranges = ui
-            .layer_changes(layer, entry.version)
-            .unwrap_or_else(|| std::iter::once(0..instances.len() as u32).collect());
+        let changes = ui.layer_changes(layer, entry.version);
+        if changes.is_none() {
+            entry.kinds = 0;
+        }
+        let ranges = changes.unwrap_or_else(|| std::iter::once(0..instances.len() as u32).collect());
         write_ranges(&entry.buffer, instances, &ranges);
+        entry.kinds |= kinds_in(instances, &ranges);
         #[cfg(test)]
         {
             self.written_bytes +=
@@ -215,7 +415,7 @@ impl Renderer {
         }
         entry.version = version;
         entry.last_frame = Some(frame);
-        Some(entry.buffer.clone())
+        Some((entry.buffer.clone(), entry.kinds))
     }
 
     /// Drops the buffers no frame in flight reads and that are not needed:
@@ -296,26 +496,61 @@ impl Renderer {
         atlas::read(&target, [0, 0, width, height], 4)
     }
 
+    /// Draws the plan into a kept texture of `width` by `height` pixels, that
+    /// only the GPU reads, waits until the GPU is done and returns the GPU's
+    /// time for the frame in seconds, from its start to its end. A benchmark
+    /// of the GPU's share of a frame reads this. `None` for a size with no
+    /// pixels, and when Metal gives no texture, buffer or encoder.
+    pub fn draw_offscreen(&mut self, ui: &Ui, width: usize, height: usize) -> Option<f64> {
+        if width == 0 || height == 0 {
+            return None;
+        }
+        if self.offscreen.as_ref().is_none_or(|t| (t.width(), t.height()) != (width, height)) {
+            let desc = unsafe {
+                MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(
+                    MTLPixelFormat::BGRA8Unorm,
+                    width,
+                    height,
+                    false,
+                )
+            };
+            desc.setUsage(MTLTextureUsage::RenderTarget);
+            desc.setStorageMode(MTLStorageMode::Private);
+            self.offscreen = Some(self.device.newTextureWithDescriptor(&desc)?);
+        }
+        let target = self.offscreen.clone()?;
+        self.semaphore.wait(dispatch2::DispatchTime::FOREVER);
+        let commands = self.encode(ui, &target);
+        if let Some(commands) = &commands {
+            commands.commit();
+            commands.waitUntilCompleted();
+        }
+        self.semaphore.signal();
+        commands.map(|c| c.GPUEndTime() - c.GPUStartTime())
+    }
+
     /// Records the plan into a command buffer that draws into `target`, and
-    /// returns it uncommitted. `None` when Metal gives no buffer or encoder.
+    /// returns it uncommitted. `None` when Metal gives no buffer, encoder or
+    /// depth target.
     fn encode(&mut self, ui: &Ui, target: &Texture) -> Option<Retained<ProtocolObject<dyn MTLCommandBuffer>>> {
         let frame = self.frame;
         self.frame += 1;
         self.release(ui, frame);
-        let scale = ui.scale();
         let (tw, th) = (target.width(), target.height());
-        let mask = self.atlas.borrow().texture().cloned();
-        let (mask_size, colour_size) = (self.atlas.borrow().size() as f32, self.colour.borrow().size() as f32);
-        let colour = self.colour.borrow().texture().cloned();
+        // Textures of images that were removed are no longer drawn: drop them.
+        self.images.retain(|id, _| ui.image(*id).is_some());
+        // A page's background usually covers the whole target first: the clear
+        // takes its colour, and the quad is not drawn, so no pixel is shaded twice.
+        let backdrop = ui.backdrop(tw, th);
+        let draws = self.draws(ui, frame, (tw, th), backdrop.is_some());
+        let holes = self.holes() && draws.iter().any(|d| d.kinds & HOLLOW != 0);
+        let depth = if holes { Some(self.depth_target(tw, th)?) } else { None };
 
         let pass = MTLRenderPassDescriptor::new();
         let color = unsafe { pass.colorAttachments().objectAtIndexedSubscript(0) };
         color.setTexture(Some(target));
         color.setLoadAction(MTLLoadAction::Clear);
         color.setStoreAction(MTLStoreAction::Store);
-        // A page's background usually covers the whole target first: the clear
-        // takes its colour, and the quad is not drawn, so no pixel is shaded twice.
-        let backdrop = ui.backdrop(tw, th);
         let [r, g, b, a] = match backdrop {
             Some(c) => {
                 let channel = |shift: u32| f64::from((c >> shift) & 0xff) / 255.;
@@ -324,24 +559,84 @@ impl Renderer {
             None => self.clear,
         };
         color.setClearColor(MTLClearColor { red: r, green: g, blue: b, alpha: a });
+        if let Some(depth) = &depth {
+            let attachment = pass.depthAttachment();
+            attachment.setTexture(Some(depth));
+            attachment.setLoadAction(MTLLoadAction::Clear);
+            attachment.setStoreAction(MTLStoreAction::DontCare);
+            attachment.setClearDepth(CLEAR_DEPTH);
+        }
 
-        // Textures of images that were removed are no longer drawn: drop them.
-        self.images.retain(|id, _| ui.image(*id).is_some());
         let commands = self.queue.commandBuffer()?;
         let encoder = commands.renderCommandEncoderWithDescriptor(&pass)?;
-        encoder.setRenderPipelineState(&self.pipeline);
+        let mask = self.atlas.borrow().texture().cloned();
         if let Some(mask) = &mask {
             unsafe {
                 encoder.setFragmentTexture_atIndex(Some(mask), 0);
                 encoder.setFragmentTexture_atIndex(Some(mask), 1);
             }
         }
-        if let Some(colour) = &colour {
+        if let Some(colour) = &self.colour.borrow().texture().cloned() {
             unsafe { encoder.setFragmentTexture_atIndex(Some(colour), 2) };
         }
 
-        let mut bound: Option<(u32, Retained<Buffer>)> = None;
+        let set = |draw: &Draw| unsafe {
+            encoder.setVertexBuffer_offset_atIndex(Some(&draw.buffer), draw.offset, 0);
+            let uniforms = NonNull::from(&draw.uniforms).cast();
+            encoder.setVertexBytes_length_atIndex(uniforms, std::mem::size_of::<Uniforms>(), 1);
+            encoder.setScissorRect(draw.scissor);
+        };
+        let strip = |draw: &Draw| unsafe {
+            encoder.drawPrimitives_vertexStart_vertexCount_instanceCount(
+                MTLPrimitiveType::TriangleStrip,
+                0,
+                4,
+                draw.len,
+            );
+        };
+        if holes {
+            encoder.setRenderPipelineState(&self.hole_pipeline);
+            encoder.setDepthStencilState(Some(&self.depth_write));
+            for draw in draws.iter().filter(|d| d.kinds & HOLLOW != 0) {
+                set(draw);
+                strip(draw);
+            }
+            encoder.setDepthStencilState(Some(&self.depth_test));
+        }
+        let pipelines = &self.pipelines[usize::from(holes)];
+        let mut pipeline = None;
+        for draw in &draws {
+            let wanted = if self.specialize() { pipeline_for(draw.kinds) } else { PIPELINE_KINDS.len() - 1 };
+            if pipeline != Some(wanted) {
+                encoder.setRenderPipelineState(&pipelines[wanted]);
+                pipeline = Some(wanted);
+            }
+            if let Some(texture) = &draw.image {
+                unsafe { encoder.setFragmentTexture_atIndex(Some(texture), 1) };
+            }
+            set(draw);
+            unsafe {
+                let uniforms = NonNull::from(&draw.uniforms).cast();
+                encoder.setFragmentBytes_length_atIndex(uniforms, std::mem::size_of::<Uniforms>(), 1);
+            }
+            strip(draw);
+        }
+        encoder.endEncoding();
+        Some(commands)
+    }
+
+    /// The draw calls of the plan for a target of `size` pixels: their
+    /// layers uploaded, their images made, and those that draw nothing left
+    /// out. With `backdrop` the first call skips its first instance, which
+    /// the clear draws.
+    fn draws(&mut self, ui: &Ui, frame: usize, (tw, th): (usize, usize), backdrop: bool) -> Vec<Draw> {
+        let scale = ui.scale();
+        let (mask_size, colour_size) = (self.atlas.borrow().size() as f32, self.colour.borrow().size() as f32);
         let stride = std::mem::size_of::<Instance>();
+        let mut draws = Vec::with_capacity(ui.plan().len());
+        let mut bound: Option<(u32, Retained<Buffer>, u32)> = None;
+        // The instances drawn before the call: hollow borders number theirs from it.
+        let mut drawn = 0;
         for (index, item) in ui.plan().iter().enumerate() {
             let x0 = (item.clip.x * scale).floor().max(0.) as usize;
             let y0 = (item.clip.y * scale).floor().max(0.) as usize;
@@ -351,50 +646,49 @@ impl Renderer {
             if x1 <= x0 || y1 <= y0 {
                 continue;
             }
-            let buffer = match &bound {
-                Some((l, buf)) if *l == item.layer => buf.clone(),
+            let (buffer, kinds) = match &bound {
+                Some((l, buf, kinds)) if *l == item.layer => (buf.clone(), *kinds),
                 _ => {
-                    let Some(buf) = self.upload(ui, item.layer, frame) else { continue };
-                    bound = Some((item.layer, buf.clone()));
-                    buf
+                    let Some((buf, kinds)) = self.upload(ui, item.layer, frame) else { continue };
+                    bound = Some((item.layer, buf.clone(), kinds));
+                    (buf, kinds)
                 }
             };
             let count = ui.layer_instances(item.layer).0.len() as u32;
             let Some((mut start, mut len)) = clamp_range(item.start, item.len, count) else { continue };
-            if index == 0 && backdrop.is_some() {
+            if index == 0 && backdrop {
                 start += 1;
                 len -= 1;
                 if len == 0 {
                     continue;
                 }
             }
-            if let Some(id) = item.image {
-                let Some(texture) = self.image_texture(ui, id) else { continue };
-                unsafe { encoder.setFragmentTexture_atIndex(Some(&texture), 1) };
-            }
-            let uniforms = Uniforms {
-                a: [tw as f32, th as f32, item.offset.x, item.offset.y],
-                b: [scale, mask_size, mask_size, item.zoom],
-                c: [colour_size, colour_size, item.opacity, 0.],
+            let image = match item.image {
+                Some(id) => match self.image_texture(ui, id) {
+                    Some(texture) => Some(texture),
+                    None => continue,
+                },
+                None => None,
             };
-            unsafe {
-                encoder.setVertexBuffer_offset_atIndex(Some(&buffer), start as usize * stride, 0);
-                encoder.setVertexBytes_length_atIndex(
-                    NonNull::from(&uniforms).cast(),
-                    std::mem::size_of::<Uniforms>(),
-                    1,
-                );
-                encoder.setScissorRect(MTLScissorRect { x: x0, y: y0, width: x1 - x0, height: y1 - y0 });
-                encoder.drawPrimitives_vertexStart_vertexCount_instanceCount(
-                    MTLPrimitiveType::TriangleStrip,
-                    0,
-                    4,
-                    len as usize,
-                );
-            }
+            let len = len as usize;
+            // Past the numbers a float holds, borders get no depth and are drawn whole.
+            let numbered = if drawn + len < DEPTH_NUMBERS { drawn as f32 } else { -1. };
+            drawn += len;
+            draws.push(Draw {
+                buffer,
+                offset: start as usize * stride,
+                len,
+                kinds,
+                scissor: MTLScissorRect { x: x0, y: y0, width: x1 - x0, height: y1 - y0 },
+                uniforms: Uniforms {
+                    a: [tw as f32, th as f32, item.offset.x, item.offset.y],
+                    b: [scale, mask_size, mask_size, item.zoom],
+                    c: [colour_size, colour_size, item.opacity, numbered],
+                },
+                image,
+            });
         }
-        encoder.endEncoding();
-        Some(commands)
+        draws
     }
 }
 
@@ -428,8 +722,9 @@ mod proofs {
 
 #[cfg(test)]
 mod tests {
+    use organza::scene::{KIND_IMAGE, KIND_SHADOW};
     use organza::text::FakeText;
-    use organza::{Slot, Ui, div, rgb, size};
+    use organza::{El, Slot, Ui, canvas, div, img, point, rgb, size, text};
 
     use super::*;
 
@@ -578,6 +873,170 @@ mod tests {
             let whole = Renderer::new().unwrap().capture(&ui, 100, 100);
             assert!(partial == whole, "step {step}");
         }
+    }
+
+    /// A page with every kind of instance, in layers that hold different sets
+    /// of kinds, so that draw calls run each pipeline: boxes and text; boxes
+    /// and shadows; lines, polygons and arcs; gradients, an image and emoji.
+    /// Borders with no fill have small and large middles, thin and thick
+    /// borders, small and large corners, at whole and fractional places, cut
+    /// by a clip, faded, scaled and moved by a fraction, over filled boxes and
+    /// under a fill drawn after them.
+    fn every_kind_page(image: ImageId, backdrop: u32) -> El {
+        let card = |w: f32, h: f32, r: f32, b: f32| {
+            div().absolute().w(w).h(h).rounded(r).border(b).border_color(rgb(0x3060c0).opacity(0.8))
+        };
+        let mut boxes = div().absolute().size_full().layer().child(card(170., 160., 8., 1.).left(30.5).top(40.25));
+        for (n, (x, y)) in [(4., 4.), (60.5, 7.25), (10.3, 70.6), (90., 90.), (3.7, 120.1)].into_iter().enumerate() {
+            let n = n as f32;
+            boxes = boxes
+                .child(div().absolute().left(x + 6.).top(y + 4.).w(20.).h(8.).bg(rgb(0xe02020)))
+                .child(card(40. + n * 7.5, 30.5 + n, 2. + n * 4., 1. + n * 0.75).left(x).top(y))
+                .child(div().absolute().left(x + 2.).top(y + 20.).w(12.).h(4.).bg(rgb(0x20a020)))
+                .child(text("Ag 12").absolute().left(x + 3.).top(y + 8.).text_color(rgb(0x202020)));
+        }
+        let boxes = boxes
+            .child(card(5., 5., 1., 2.).left(140.).top(4.))
+            .child(card(30., 12., 20., 1.).left(130.).top(130.))
+            .child(card(20., 30., 2., 6.).left(150.).top(100.))
+            .child(
+                div()
+                    .absolute()
+                    .left(120.)
+                    .top(10.)
+                    .w(30.)
+                    .h(50.)
+                    .overflow_hidden()
+                    .child(card(60., 70., 6., 2.).left(-10.).top(-5.)),
+            )
+            .child(div().absolute().left(100.).top(60.).w(50.).h(30.).opacity(0.5).child(card(48., 28., 5., 1.5)))
+            .child(div().absolute().left(20.).top(140.).w(60.).h(30.).scale(1.37).child(card(56., 26., 7., 1.)))
+            .child(
+                div()
+                    .absolute()
+                    .left(100.)
+                    .top(150.)
+                    .w(60.)
+                    .h(30.)
+                    .translate(0.3, 0.6)
+                    .child(card(50.5, 20.25, 4., 1.25)),
+            );
+        let shadows = div()
+            .absolute()
+            .size_full()
+            .layer()
+            .child(div().absolute().left(150.5).top(170.).w(40.).h(25.).rounded(6.).bg(rgb(0xffffff)).shadow(
+                rgb(0x000000).opacity(0.3),
+                point(0., 2.),
+                8.,
+                0.,
+            ))
+            .child(card(30., 20., 4., 1.).left(160.).top(172.));
+        let shapes = div().absolute().left(5.).top(170.).w(60.).h(40.).layer().child(
+            canvas(|c| {
+                c.line(point(0., 0.), point(60., 30.), 2.5, rgb(0x8020a0));
+                c.triangle(point(5., 35.), point(25., 10.), point(40., 38.), rgb(0x20a080).opacity(0.7));
+                c.arc(point(45., 15.), 10., 0.5, 4., 3., rgb(0xc06000));
+            })
+            .size_full(),
+        );
+        let pictures = div()
+            .absolute()
+            .left(70.)
+            .top(195.)
+            .w(140.)
+            .h(24.)
+            .layer()
+            .child(div().absolute().left(0.).top(0.).w(50.).h(20.).rounded(5.).bg_gradient(
+                30.,
+                rgb(0xff0000),
+                rgb(0x0000ff),
+            ))
+            .child(img(image).absolute().left(55.5).top(1.).w(30.).h(20.).rounded(4.))
+            .child(text("\u{1F600}\u{1F680}").absolute().left(90.).top(0.));
+        div().size_full().bg(rgb(backdrop)).child(boxes).child(shadows).child(shapes).child(pictures)
+    }
+
+    #[test]
+    fn the_smaller_pipelines_and_the_depth_pass_change_no_pixel() {
+        let pixels: Vec<u8> = (0..16 * 16).flat_map(|i: u32| [(i * 16) as u8, (255 - i) as u8, 90, 255]).collect();
+        for backdrop in [0xfafafa, 0x101418] {
+            for scale in [1., 1.5, 2., 3.] {
+                let (w, h) = (220., 225.);
+                let (pw, ph) = ((w * scale) as usize, (h * scale) as usize);
+                let draw = |shortcuts: Shortcuts| {
+                    let mut renderer = Renderer::new().unwrap();
+                    renderer.shortcuts = shortcuts;
+                    let text = crate::CoreText::new(&renderer);
+                    let mut ui = Ui::new(Box::new(text), size(w, h), scale, div().size_full());
+                    let image = ui.add_image(organza::Image::new(16, 16, pixels.clone()).unwrap());
+                    let root = ui.root();
+                    ui.append(root, every_kind_page(image, backdrop));
+                    ui.prepare();
+                    let bytes = renderer.capture(&ui, pw, ph);
+                    (bytes, renderer)
+                };
+                let (without, _) = draw(Shortcuts { specialize: false, holes: false });
+                assert_eq!(without.len(), pw * ph * 4);
+                for shortcuts in [
+                    Shortcuts { specialize: true, holes: false },
+                    Shortcuts { specialize: false, holes: true },
+                    Shortcuts { specialize: true, holes: true },
+                ] {
+                    let (with, renderer) = draw(shortcuts);
+                    let kinds: Vec<u32> = renderer.layers.iter().flat_map(|l| &l.buffers).map(|b| b.kinds).collect();
+                    for pipeline in 0..PIPELINE_KINDS.len() {
+                        assert!(kinds.iter().any(|&k| pipeline_for(k) == pipeline), "no call runs pipeline {pipeline}");
+                    }
+                    assert!(kinds.iter().any(|&k| k & HOLLOW != 0), "no layer has a large middle");
+                    let differ: Vec<_> = with
+                        .chunks(4)
+                        .zip(without.chunks(4))
+                        .enumerate()
+                        .filter(|(_, (a, b))| a != b)
+                        .map(|(at, (a, b))| (at % pw, at / pw, a.to_vec(), b.to_vec()))
+                        .collect();
+                    assert!(
+                        differ.is_empty(),
+                        "{shortcuts:?}, backdrop {backdrop:06x} scale {scale}: {} pixels differ, the first (x, y, \
+                         with, without): {:?}",
+                        differ.len(),
+                        &differ[..differ.len().min(8)]
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_call_runs_the_first_pipeline_that_holds_its_kinds() {
+        assert_eq!(pipeline_for(bit(KIND_QUAD)), 0);
+        assert_eq!(pipeline_for(bit(KIND_GLYPH) | HOLLOW), 0);
+        assert_eq!(pipeline_for(bit(KIND_QUAD) | bit(KIND_SHADOW)), 1);
+        assert_eq!(pipeline_for(bit(KIND_ARC)), 2);
+        assert_eq!(pipeline_for(bit(KIND_SHADOW) | bit(KIND_ARC)), 3);
+        assert_eq!(pipeline_for(bit(KIND_IMAGE)), 3);
+        assert_eq!(pipeline_for(0), 0);
+    }
+
+    #[test]
+    fn only_a_border_with_no_fill_and_a_large_middle_marks_its_layer_hollow() {
+        let quad = |w: f32, h: f32, color: u32, border: f32, r: f32| Instance {
+            rect: [0., 0., w, h],
+            data: [r; 4],
+            clip: organza::scene::NO_CLIP,
+            color,
+            border_color: 0xff00_0000,
+            border,
+            kind: KIND_QUAD,
+        };
+        let kinds = |i: Instance| kinds_in(&[i], &[Range { start: 0, end: 1 }]);
+        assert_eq!(kinds(quad(200., 200., 0, 1., 4.)), bit(KIND_QUAD) | HOLLOW);
+        assert_eq!(kinds(quad(200., 200., 0xff00_0000, 1., 4.)), bit(KIND_QUAD), "a fill");
+        assert_eq!(kinds(quad(200., 200., 0, 0., 4.)), bit(KIND_QUAD), "no border");
+        assert_eq!(kinds(quad(200., 60., 0, 1., 4.)), bit(KIND_QUAD), "a small middle");
+        assert_eq!(kinds(quad(200., 200., 0, 1., 40.)), bit(KIND_QUAD), "a large corner makes the middle small");
+        assert_eq!(kinds(Instance { kind: 40, ..quad(1., 1., 0, 0., 0.) }), u32::MAX, "a kind past the bits");
     }
 }
 

@@ -89,6 +89,13 @@ impl Headless {
         });
     }
 
+    /// Draws the current state into a kept texture the size of the app, waits
+    /// for the GPU and returns its time for the frame in seconds. `None` when
+    /// Metal gave no texture or command buffer.
+    pub fn draw(&mut self) -> Option<f64> {
+        objc2::rc::autoreleasepool(|_| self.renderer.draw_offscreen(&self.ui, self.width, self.height))
+    }
+
     /// Draws the current state, including changes made since the last frame,
     /// and writes it to `path` as a PNG.
     pub fn save(&mut self, path: &Path) -> io::Result<()> {

@@ -13,28 +13,78 @@ struct Instance {
 
 // a: viewport width and height in device pixels, layer offset in logical pixels.
 // b: scale, mask atlas width, mask atlas height, zoom of the layer (1 unless a transform scales it).
-// c: colour atlas width and height, which is square, and the opacity the colours of the call are multiplied by.
+// c: colour atlas width and height, which is square, the opacity the colours of the call are multiplied by,
+//    and the number of instances drawn before the call, or -1 when its borders get no depth (see `hole_depth`).
 struct Uniforms {
     float4 a;
     float4 b;
     float4 c;
 };
 
+// The kinds of instance a pipeline draws, one bit for each `KIND_*`. A draw
+// call runs a pipeline whose kinds hold all of its instances' kinds; the
+// code for the other kinds is left out of its shader, which makes it faster.
+constant uint kinds [[function_constant(0)]];
+
+bool has(uint kind) {
+    return ((kinds >> kind) & 1u) != 0u;
+}
+
 struct VOut {
     float4 pos [[position]];
     float2 local;
     float2 size [[flat]];
     float4 clip [[flat]];
-    float4 color [[flat]];
-    float4 border_color [[flat]];
+    uint color [[flat]];
+    uint border_color [[flat]];
     float4 radii [[flat]];
     float4 extra [[flat]];
     float2 world;
     float border [[flat]];
     uint kind [[flat]];
-    float scale [[flat]];
     float2 uv;
 };
+
+// A border with no fill, whose middle the shader would discard all of.
+bool hollow(Instance i) {
+    return i.kind == 0 && i.color == 0 && i.border > 0.0;
+}
+
+// The depth of a hollow border: its own number in the frame, over 2^24, so
+// that no two have the same. 0 for every other instance, and for the
+// instances of a call whose number of instances before it is -1.
+float hole_depth(Instance i, uint iid, constant Uniforms& u) {
+    return hollow(i) && u.c.w >= 0.0 ? (u.c.w + float(iid) + 1.0) / 16777216.0 : 0.0;
+}
+
+// A point in layer coordinates, in the target's clip space.
+float4 clip_position(float2 world, constant Uniforms& u) {
+    float2 p = (u.a.zw + world * u.b.w) * u.b.x;
+    return float4(p.x / u.a.x * 2.0 - 1.0, 1.0 - p.y / u.a.y * 2.0, 0.0, 1.0);
+}
+
+// The depth pass: the middle of each hollow border, at its depth, before the
+// colour pass. There the depth test then rejects the border's own pixels
+// before the shader runs, and no pixel of another instance. Inset by the
+// border or the largest corner and one more device pixel, so every pixel it
+// covers is one the shader would discard. Other instances cover nothing.
+vertex float4 vs_hole(uint vid [[vertex_id]], uint iid [[instance_id]],
+                      const device Instance* instances [[buffer(0)]],
+                      constant Uniforms& u [[buffer(1)]]) {
+    Instance i = instances[iid];
+    float2 corner = float2(float(vid & 1), float(vid >> 1));
+    float px = 1.0 / (u.b.x * u.b.w);
+    float rmax = max(max(i.data.x, i.data.y), max(i.data.z, i.data.w));
+    float inset = max(rmax, i.border) + px;
+    float2 hole = i.rect.zw - 2.0 * inset;
+    float depth = hole_depth(i, iid, u);
+    if (depth == 0.0 || any(hole <= 0.0)) {
+        hole = float2(0.0);
+    }
+    float4 pos = clip_position(i.rect.xy + inset + corner * hole, u);
+    pos.z = depth;
+    return pos;
+}
 
 vertex VOut vs(uint vid [[vertex_id]], uint iid [[instance_id]],
                const device Instance* instances [[buffer(0)]],
@@ -62,18 +112,22 @@ vertex VOut vs(uint vid [[vertex_id]], uint iid [[instance_id]],
     float2 world = box.xy + corner * box.zw;
     float2 p = (u.a.zw + world * zoom) * u.b.x;
     VOut o;
-    o.pos = float4(p.x / u.a.x * 2.0 - 1.0, 1.0 - p.y / u.a.y * 2.0, 0.0, 1.0);
+    o.pos = float4(p.x / u.a.x * 2.0 - 1.0, 1.0 - p.y / u.a.y * 2.0, hole_depth(i, iid, u), 1.0);
     o.world = world;
     o.extra = i.rect;
     o.local = corner * box.zw;
     o.size = box.zw;
     o.clip = (u.a.zwzw + i.clip * zoom) * u.b.x;
-    o.color = unpack_unorm4x8_to_float(i.color) * u.c.z;
-    o.border_color = unpack_unorm4x8_to_float(i.border_color) * u.c.z;
+    o.color = i.color;
+    o.border_color = i.border_color;
     o.radii = i.data;
     o.border = i.border;
-    o.kind = i.kind;
-    o.scale = u.b.x * zoom;
+    // Bit 8 of the kind: the clip cuts the box. A clip a device pixel or more
+    // outside it on every side cuts no pixel the box covers, so the shader
+    // does not read it.
+    float4 device_box = (u.a.zwzw + float4(box.xy, box.xy + box.zw) * zoom) * u.b.x;
+    bool cut = any(o.clip.xy > device_box.xy - 1.0) || any(o.clip.zw < device_box.zw + 1.0);
+    o.kind = i.kind | (cut ? 256u : 0u);
     float2 atlas_size = i.kind == 8 ? float2(u.c.x) : u.b.yz;
     o.uv = (i.data.xy + corner * i.data.zw) / atlas_size;
     return o;
@@ -128,34 +182,46 @@ float shadow_alpha(float2 p, float2 half_size, float corner, float sigma) {
     return value;
 }
 
-fragment float4 fs(VOut in [[stage_in]], texture2d<float> atlas [[texture(0)]], texture2d<float> picture [[texture(1)]],
-                   texture2d<float> emoji [[texture(2)]]) {
-    if (any(in.pos.xy < in.clip.xy) || any(in.pos.xy >= in.clip.zw)) {
+// A colour of an instance, premultiplied RGBA8, as floats faded by the call's opacity.
+float4 faded(uint colour, constant Uniforms& u) {
+    return unpack_unorm4x8_to_float(colour) * u.c.z;
+}
+
+// The colour of a pixel of an instance.
+static inline float4 shade(VOut in, texture2d<float> atlas, texture2d<float> picture, texture2d<float> emoji,
+                           constant Uniforms& u) {
+    // The colour, faded, and device pixels per logical pixel: made here from
+    // the packed colour and the uniforms, as each value the vertex passes
+    // costs every pixel.
+    float4 in_color = faded(in.color, u);
+    float in_scale = u.b.x * u.b.w;
+    uint kind = in.kind & 255u;
+    if ((in.kind & 256u) != 0u && (any(in.pos.xy < in.clip.xy) || any(in.pos.xy >= in.clip.zw))) {
         discard_fragment();
     }
-    if (in.kind == 1) {
+    if (has(1) && kind == 1) {
         // Linear, so that text a transform scales stays smooth. At zoom 1 it reads whole texels.
         constexpr sampler s(filter::linear, address::clamp_to_edge);
-        return in.color * atlas.sample(s, in.uv).r;
+        return in_color * atlas.sample(s, in.uv).r;
     }
-    if (in.kind == 8) {
+    if (has(8) && kind == 8) {
         // An emoji: its premultiplied colours, faded by the alpha of the text colour and the opacity.
         constexpr sampler s(filter::linear, address::clamp_to_edge);
-        return emoji.sample(s, in.uv) * in.color.a;
+        return emoji.sample(s, in.uv) * in_color.a;
     }
-    if (in.kind == 7) {
+    if (has(7) && kind == 7) {
         // The image fills the box, cut to the rounded corner. `radii` holds the UV rectangle shown.
         constexpr sampler s(filter::linear, address::clamp_to_edge);
         float2 half_size = in.size * 0.5;
-        float d = rounded_box(in.local - half_size, half_size, in.border) * in.scale;
+        float d = rounded_box(in.local - half_size, half_size, in.border) * in_scale;
         float coverage = clamp(0.5 - d, 0.0, 1.0);
         if (coverage <= 0.0) {
             discard_fragment();
         }
         float2 uv = mix(in.radii.xy, in.radii.zw, in.local / in.size);
-        return picture.sample(s, uv) * (coverage * in.color.a);
+        return picture.sample(s, uv) * (coverage * in_color.a);
     }
-    if (in.kind == 6) {
+    if (has(6) && kind == 6) {
         // The gradient line is as long as CSS's: it runs through the centre along dir.
         float2 half_gradient = in.size * 0.5;
         float2 q = in.local - half_gradient;
@@ -164,23 +230,23 @@ fragment float4 fs(VOut in [[stage_in]], texture2d<float> atlas [[texture(0)]], 
         float len = abs(in.size.x * sin(a)) + abs(in.size.y * cos(a));
         float t = clamp(dot(q, dir) / max(len, 1e-4) + 0.5, 0.0, 1.0);
         float r = corner_radius(q, in.radii);
-        float d = rounded_box(q, half_gradient, r) * in.scale;
+        float d = rounded_box(q, half_gradient, r) * in_scale;
         float coverage = clamp(0.5 - d, 0.0, 1.0);
         if (coverage <= 0.0) {
             discard_fragment();
         }
-        return mix(in.color, in.border_color, t) * coverage;
+        return mix(in_color, faded(in.border_color, u), t) * coverage;
     }
-    if (in.kind >= 3) {
+    if ((has(3) || has(4) || has(5)) && kind >= 3) {
         // d: distance outside the shape in device pixels.
         float d;
-        if (in.kind == 3) {
+        if (kind == 3) {
             float2 a = in.extra.xy;
             float2 ba = in.extra.zw - a;
             float2 pa = in.world - a;
             float h = clamp(dot(pa, ba) / max(dot(ba, ba), 1e-6), 0.0, 1.0);
-            d = (length(pa - ba * h) - in.radii.x) * in.scale;
-        } else if (in.kind == 4) {
+            d = (length(pa - ba * h) - in.radii.x) * in_scale;
+        } else if (kind == 4) {
             float2 p[4] = { in.extra.xy, in.extra.zw, in.radii.xy, in.radii.zw };
             float area = 0.0;
             for (int k = 0; k < 4; k++) {
@@ -196,7 +262,7 @@ fragment float4 fs(VOut in [[stage_in]], texture2d<float> atlas [[texture(0)]], 
                     continue;
                 }
                 float2 q = in.world - p[k];
-                float out_dist = -side * (e.x * q.y - e.y * q.x) / len * in.scale;
+                float out_dist = -side * (e.x * q.y - e.y * q.x) / len * in_scale;
                 // Vertical edges are cut hard so that neighbours share them without a seam.
                 if (abs(e.x) < 1e-4) {
                     out_dist = out_dist > 0.0 ? 1e9 : -1e9;
@@ -206,52 +272,67 @@ fragment float4 fs(VOut in [[stage_in]], texture2d<float> atlas [[texture(0)]], 
         } else {
             float2 q = in.world - in.extra.xy;
             float len = length(q);
-            float ring = (abs(len - in.extra.z) - in.extra.w) * in.scale;
+            float ring = (abs(len - in.extra.z) - in.extra.w) * in_scale;
             float t = atan2(q.x, -q.y) - in.radii.x;
             t -= 2.0 * M_PI_F * floor(t / (2.0 * M_PI_F));
             float sweep = in.radii.y;
             float edge = t <= sweep ? -min(t, sweep - t) : min(t - sweep, 2.0 * M_PI_F - t);
-            d = max(ring, edge * len * in.scale);
+            d = max(ring, edge * len * in_scale);
         }
         float coverage = clamp(0.5 - d, 0.0, 1.0);
         if (coverage <= 0.0) {
             discard_fragment();
         }
-        return in.color * coverage;
+        return in_color * coverage;
     }
     float2 half_size = in.size * 0.5;
     float2 p = in.local - half_size;
-    if (in.kind == 2) {
+    if (has(2) && kind == 2) {
         // The box is the instance less its 1.5 sigma padding; sigma is half the blur radius.
         float2 half_shape = half_size - 1.5 * in.border;
-        float sigma = max(in.border * 0.5, 0.5 / in.scale);
+        float sigma = max(in.border * 0.5, 0.5 / in_scale);
         float corner = min(corner_radius(p, in.radii), min(half_shape.x, half_shape.y));
-        return in.color * shadow_alpha(p, half_shape, corner, sigma);
+        return in_color * shadow_alpha(p, half_shape, corner, sigma);
     }
     float r = corner_radius(p, in.radii);
-    float d = rounded_box(p, half_size, r) * in.scale;
+    float d = rounded_box(p, half_size, r) * in_scale;
     if (in.border <= 0.0 && d <= -0.6) {
         // Well inside: the coverage is 1. The margin past -0.5 keeps rounding from putting it below 1.
-        return in.color;
+        return in_color;
     }
     float coverage = clamp(0.5 - d, 0.0, 1.0);
     if (coverage <= 0.0) {
         discard_fragment();
     }
-    float4 color = in.color;
+    float4 color = in_color;
     if (in.border > 0.0) {
         float inner_r = max(r - in.border, 0.0);
-        float di = rounded_box(p, half_size - in.border, inner_r) * in.scale;
+        float di = rounded_box(p, half_size - in.border, inner_r) * in_scale;
         if (d <= -0.6 && di <= -0.6) {
             // Well inside the inner edge: the border adds nothing. The fill,
             // and with no fill nothing to blend at all.
-            if (all(in.color == float4(0.0))) {
+            if (all(in_color == float4(0.0))) {
                 discard_fragment();
             }
-            return in.color;
+            return in_color;
         }
         float in_border = clamp(0.5 + di, 0.0, 1.0);
-        color = mix(in.color, in.border_color, in_border);
+        color = mix(in_color, faded(in.border_color, u), in_border);
     }
     return color * coverage;
+}
+
+fragment float4 fs(VOut in [[stage_in]], texture2d<float> atlas [[texture(0)]], texture2d<float> picture [[texture(1)]],
+                   texture2d<float> emoji [[texture(2)]], constant Uniforms& u [[buffer(1)]]) {
+    return shade(in, atlas, picture, emoji, u);
+}
+
+// The same, for a pass with a depth target: the depth test runs before the
+// shader, so a pixel in the middle of a hollow border is never shaded. A
+// pass without one runs `fs`, which is faster there.
+[[early_fragment_tests]] fragment float4 fs_depth(VOut in [[stage_in]], texture2d<float> atlas [[texture(0)]],
+                                                  texture2d<float> picture [[texture(1)]],
+                                                  texture2d<float> emoji [[texture(2)]],
+                                                  constant Uniforms& u [[buffer(1)]]) {
+    return shade(in, atlas, picture, emoji, u);
 }
