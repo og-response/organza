@@ -12,7 +12,6 @@ rust-version.workspace = true
 
 [dependencies]
 organza.workspace = true
-rustc-hash.workspace = true
 
 [dev-dependencies]
 organza-widgets.workspace = true

@@ -13,10 +13,10 @@ use objc2_core_text::{
     kCTFontFamilyNameAttribute, kCTFontSymbolicTrait, kCTFontTraitsAttribute, kCTFontWeightTrait, kCTFontWidthTrait,
 };
 use objc2_foundation::NSString;
+use organza::hash::FastMap;
 use organza::text::{
     AtlasGlyph, FontId, FontMetrics, FontSpec, GlyphKey, SUBPIXEL_VARIANTS, ShapedGlyph, ShapedRun, TextBackend,
 };
-use rustc_hash::FxHashMap;
 
 use organza::Room;
 
@@ -49,10 +49,10 @@ const MAX_SIZED: usize = 512;
 /// their glyphs into the atlases of the [`Renderer`] it was made from.
 pub struct CoreText {
     faces: Vec<Face>,
-    by_spec: FxHashMap<FontSpec, FontId>,
-    by_name: FxHashMap<String, FontId>,
-    sized: FxHashMap<(FontId, u32), CFRetained<CTFont>>,
-    glyphs: FxHashMap<GlyphKey, Option<AtlasGlyph>>,
+    by_spec: FastMap<FontSpec, FontId>,
+    by_name: FastMap<String, FontId>,
+    sized: FastMap<(FontId, u32), CFRetained<CTFont>>,
+    glyphs: FastMap<GlyphKey, Option<AtlasGlyph>>,
     mask: SharedAtlas,
     colour: SharedAtlas,
     bitmap: Vec<u8>,
@@ -137,10 +137,10 @@ impl CoreText {
     pub fn new(renderer: &Renderer) -> Self {
         CoreText {
             faces: Vec::new(),
-            by_spec: FxHashMap::default(),
-            by_name: FxHashMap::default(),
-            sized: FxHashMap::default(),
-            glyphs: FxHashMap::default(),
+            by_spec: FastMap::default(),
+            by_name: FastMap::default(),
+            sized: FastMap::default(),
+            glyphs: FastMap::default(),
             mask: renderer.atlas.clone(),
             colour: renderer.colour.clone(),
             bitmap: Vec::new(),

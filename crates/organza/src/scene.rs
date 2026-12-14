@@ -7,6 +7,7 @@ use std::ops::Range;
 use crate::color::Color;
 use crate::geom::{Corners, Edges, Point, Rect};
 use crate::glyph_memo::small_alphabet;
+use crate::hash::{FastMap, FastSet};
 use crate::image::{Fit, ImageFill, ImageId, fit};
 use crate::layout::{ellipsis_run, ensure_lines, ensure_run};
 use crate::rich::{Rule, StyledSpan, bg_pieces, for_each_part, rule_pieces};
@@ -15,7 +16,6 @@ use crate::text::{
     usable_size,
 };
 use crate::tree::{Gradient, LayerKind, NONE, Paint, Ring, Shadow, Transform, Ui};
-use rustc_hash::{FxHashMap, FxHashSet};
 
 /// The instances a text's room is counted in.
 const SPARE_STEP: usize = 8;
@@ -710,7 +710,7 @@ impl Ui {
     /// its ancestors. The origins are added and the cuts taken from the root
     /// down, as the encoder does, so the bits agree. `frames` keeps the answers
     /// for the ancestors, so nodes that share them walk only once.
-    fn drawn_frame(&self, n: u32, l: u32, frames: &mut FxHashMap<u32, (Point, [f32; 4])>) -> (Point, [f32; 4]) {
+    fn drawn_frame(&self, n: u32, l: u32, frames: &mut FastMap<u32, (Point, [f32; 4])>) -> (Point, [f32; 4]) {
         let layer = &self.layers[l as usize];
         let parent = self.nodes[n as usize].parent;
         if n == layer.root || parent == NONE {
@@ -1350,9 +1350,9 @@ pub(crate) struct InPlace {
     buf: Vec<Instance>,
     pieces: Vec<(u32, Range<u32>)>,
     updates: Vec<(u32, Point, f32, [f32; 4])>,
-    covered: FxHashSet<u32>,
+    covered: FastSet<u32>,
     /// The origin and clip found for the ancestors of the nodes written, so a walk to the root is made once.
-    pub(crate) frames: FxHashMap<u32, (Point, [f32; 4])>,
+    pub(crate) frames: FastMap<u32, (Point, [f32; 4])>,
     /// Scratch for `dirty_work`: a node holds `stamp` when it is dirty, and `stamp + 1` once it is counted.
     marks: Vec<u64>,
     stamp: u64,

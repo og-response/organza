@@ -24,7 +24,6 @@ declares. Dev-dependencies and the benchmark app are not listed.
 | `objc2-foundation` | 0.3.2 | MIT |
 | `objc2-metal` | 0.3.2 | Zlib OR Apache-2.0 OR MIT |
 | `objc2-quartz-core` | 0.3.2 | Zlib OR Apache-2.0 OR MIT |
-| `rustc-hash` | 2.1.3 | Apache-2.0 OR MIT |
 | `taffy` | 0.15.1 | MIT |
 
 ## How this list is made

@@ -1358,7 +1358,6 @@ dependencies = [
 name = "organza"
 version = "0.1.0"
 dependencies = [
- "rustc-hash 2.1.3",
  "taffy",
 ]
 
@@ -1373,7 +1372,6 @@ dependencies = [
  "organza-macos",
  "organza-widgets",
  "pollster",
- "rustc-hash 2.1.3",
  "unicode-script",
  "wgpu",
  "winit",
@@ -1395,7 +1393,6 @@ dependencies = [
  "objc2-quartz-core 0.3.2",
  "organza",
  "organza-widgets",
- "rustc-hash 2.1.3",
 ]
 
 [[package]]

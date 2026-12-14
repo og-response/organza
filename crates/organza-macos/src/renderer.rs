@@ -19,9 +19,9 @@ use objc2_metal::{
     MTLStorageMode, MTLStoreAction, MTLTexture, MTLTextureDescriptor, MTLTextureUsage,
 };
 use objc2_quartz_core::{CAMetalDrawable, CAMetalLayer};
+use organza::hash::FastMap;
 use organza::scene::{Instance, KIND_ARC, KIND_GLYPH, KIND_POLY4, KIND_QUAD, KIND_SEGMENT, KIND_SHADOW};
 use organza::{Color, ImageId, Ui};
-use rustc_hash::FxHashMap;
 
 use crate::atlas::{self, Atlas, Kind, SharedAtlas};
 
@@ -274,7 +274,7 @@ pub struct Renderer {
     /// Emoji, drawn in their own colours. Made by the first emoji.
     pub(crate) colour: SharedAtlas,
     /// One texture per image in use. Images never change, so each is written once.
-    images: FxHashMap<ImageId, Retained<Texture>>,
+    images: FastMap<ImageId, Retained<Texture>>,
     layers: Vec<GpuLayer>,
     semaphore: dispatch2::DispatchRetained<DispatchSemaphore>,
     /// The number of frames encoded so far.
@@ -392,7 +392,7 @@ impl Renderer {
             depth: None,
             atlas,
             colour,
-            images: FxHashMap::default(),
+            images: FastMap::default(),
             layers: Vec::new(),
             semaphore: DispatchSemaphore::new(FRAMES_IN_FLIGHT as isize),
             frame: 0,
