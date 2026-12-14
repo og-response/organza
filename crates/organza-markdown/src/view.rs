@@ -8,7 +8,15 @@ use organza_widgets::Theme;
 use pulldown_cmark::Alignment;
 
 use crate::highlight::{CodeColors, highlight};
-use crate::model::{Block, Inline, Item, parse};
+use crate::model::{Block, Inline, Item, Source};
+
+/// A font of one width that the system comes with.
+#[cfg(target_os = "macos")]
+const MONO: &str = "Menlo";
+#[cfg(target_os = "windows")]
+const MONO: &str = "Consolas";
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+const MONO: &str = "DejaVu Sans Mono";
 
 type LinkHandler = Rc<dyn Fn(&mut Ui, &str)>;
 /// The addresses of a text's spans, by span. The handler of the text reads them.
@@ -31,7 +39,8 @@ pub struct MarkdownStyle {
     pub hover: Color,
     /// The colours of the parts of code.
     pub code: CodeColors,
-    /// The font of code.
+    /// The font of code: Menlo on macOS, Consolas on Windows and DejaVu Sans
+    /// Mono elsewhere. Set another one where that is not installed.
     pub mono: Rc<str>,
     /// The size of the text, in logical pixels. Headings are larger.
     pub size: f32,
@@ -56,7 +65,7 @@ impl MarkdownStyle {
             border: theme.border,
             hover: theme.hover,
             code: if dark { CodeColors::dark() } else { CodeColors::light() },
-            mono: "Menlo".into(),
+            mono: MONO.into(),
             size: theme.text_size,
             line_height: (theme.text_size * 1.55).round(),
             copy_label: Some("Copy".into()),
@@ -93,13 +102,14 @@ struct Drawn {
 pub struct MarkdownView {
     style: MarkdownStyle,
     root: Slot,
+    source: Source,
     drawn: Vec<Drawn>,
 }
 
 impl MarkdownView {
     /// A view with nothing drawn yet.
     pub fn new(style: MarkdownStyle) -> MarkdownView {
-        MarkdownView { style, root: Slot::default(), drawn: Vec::new() }
+        MarkdownView { style, root: Slot::default(), source: Source::default(), drawn: Vec::new() }
     }
 
     /// The element that shows `source`. Building again, after a virtual list
@@ -110,7 +120,8 @@ impl MarkdownView {
         let mut root = div().flex_col().w_full().min_w_0().selectable().slot(&self.root);
         root = root.gap(self.style.size * 0.75).text_size(self.style.size).line_height(self.style.line_height);
         root = root.text_color(self.style.text);
-        for block in parse(source) {
+        self.source = Source::default();
+        for block in self.source.set(source).1 {
             let (el, drawn) = self.draw(block);
             root = root.child(el);
             self.drawn.push(drawn);
@@ -122,10 +133,10 @@ impl MarkdownView {
     /// when the element is not in the page.
     pub fn set(&mut self, ui: &mut Ui, source: &str) {
         let Some(root) = self.root.get().filter(|&id| ui.is_live(id)) else { return };
-        let blocks = parse(source);
-        let same = self.drawn.iter().zip(&blocks).take_while(|(d, b)| d.block == **b).count();
+        let (kept, blocks) = self.source.set(source);
+        let same = self.drawn[kept..].iter().zip(&blocks).take_while(|(d, b)| d.block == **b).count();
         let mut blocks = blocks.into_iter().skip(same).peekable();
-        let mut at = same;
+        let mut at = kept + same;
         // The block that grows keeps its node, and so the selection in it.
         if let (Some(drawn), Some(block)) = (self.drawn.get_mut(at), blocks.peek())
             && self.style.change(ui, drawn, block)

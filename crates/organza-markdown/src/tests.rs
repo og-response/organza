@@ -6,7 +6,7 @@ use organza::{Event, NodeId, Point, Ui, div, size};
 use organza_widgets::Theme;
 
 use crate::highlight::{CodeColors, highlight};
-use crate::model::{Block, parse};
+use crate::model::{Block, Source, parse};
 use crate::{MarkdownStyle, MarkdownView};
 
 /// Every kind of block and inline, with letters of more than one byte.
@@ -187,4 +187,98 @@ fn a_deep_nesting_is_cut_and_does_not_overflow_the_stack() {
 fn emphasis_nested_thousands_deep_does_not_overflow_the_stack() {
     let source = "*a ".repeat(20_000) + &"b* ".repeat(20_000);
     assert!(!parse(&source).is_empty());
+}
+
+/// Reading only the end of a source that grows must give what reading all of it gives.
+#[test]
+fn a_source_read_as_it_grows_has_the_blocks_of_one_read_at_once() {
+    let pieces = [
+        "# a",
+        "text",
+        "\n",
+        "\n",
+        "\n\n",
+        " ",
+        "    ",
+        "- ",
+        "* ",
+        "1. ",
+        "2) ",
+        "> ",
+        "```",
+        "~~~",
+        "```rust\n",
+        "---",
+        "===",
+        "| a | b |",
+        "|---|---|",
+        "**",
+        "*",
+        "`",
+        "<div>",
+        "</div>",
+        "<!--",
+        "-->",
+        "<b>",
+        "[x]",
+        "[x]: /u",
+        "](u)",
+        "[",
+        "é",
+        "\t",
+        "\\",
+        "\r\n",
+        "- [ ] ",
+        "&amp;",
+        "![",
+        "~~",
+        "0",
+    ];
+    let mut seed = 1u64;
+    let mut random = |n: usize| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed % n as u64) as usize
+    };
+    for _ in 0..4000 {
+        let mut text = String::new();
+        let mut source = Source::default();
+        let mut blocks: Vec<Block> = Vec::new();
+        for _ in 0..25 {
+            text.push_str(pieces[random(pieces.len())]);
+            let (kept, new) = source.set(&text);
+            blocks.truncate(kept);
+            blocks.extend(new);
+            assert_eq!(blocks, parse(&text), "{text:?}");
+        }
+    }
+}
+
+#[test]
+fn a_long_source_that_grows_is_read_from_its_last_block() {
+    let mut text = "Some **text** here.\n\n".repeat(100);
+    let mut source = Source::default();
+    source.set(&text);
+    text.push_str("more");
+    let (kept, new) = source.set(&text);
+    assert_eq!((kept, new.len()), (99, 2));
+}
+
+#[test]
+fn sql_words_have_their_colour_in_both_cases() {
+    let colors = CodeColors::light();
+    let first = |lang: &str, code: &str| format!("{:?}", highlight(lang, code, &colors)[0]);
+    let keyword = format!("{:?}", organza::span("SELECT").text_color(colors.keyword));
+    assert_eq!(first("sql", "SELECT a"), keyword);
+    assert_eq!(first("sql", "select a"), keyword.replace("SELECT", "select"));
+    assert_ne!(first("python", "IF a"), keyword.replace("SELECT", "IF"));
+}
+
+#[test]
+fn a_row_that_turns_out_to_be_no_table_joins_the_text_above_it() {
+    let mut source = Source::default();
+    source.set("text\n| a |\n|---|");
+    let (kept, new) = source.set("text\n| a |\n|---| b");
+    assert_eq!((kept, new), (0, parse("text\n| a |\n|---| b")));
 }

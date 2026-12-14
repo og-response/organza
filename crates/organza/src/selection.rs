@@ -72,8 +72,9 @@ impl Ui {
     /// The selected text of the page, or None when none is selected. It is
     /// the text of a [`crate::El::selectable`] region, not of an input. Texts one
     /// below the other are joined with a newline, and texts side by side with a tab.
+    /// While the region or a node around it is hidden, nothing is selected.
     pub fn selected_text(&self) -> Option<String> {
-        let selection = self.selection.as_ref()?;
+        let selection = self.selection.as_ref().filter(|s| self.is_shown(s.region.idx))?;
         let leaves = self.texts_of(selection.region.idx);
         let mut parts: Vec<(u32, Range<usize>)> =
             leaves.into_iter().filter_map(|n| Some((n, selection.parts.get(&n)?.clone()))).collect();
@@ -123,7 +124,7 @@ impl Ui {
     }
 
     fn has_selected_text(&self) -> bool {
-        self.selection.as_ref().is_some_and(|s| s.parts.values().any(|r| !r.is_empty()))
+        self.selection.as_ref().is_some_and(|s| self.is_shown(s.region.idx) && s.parts.values().any(|r| !r.is_empty()))
     }
 
     /// Copies the selected text of the page. Returns whether there was any.
@@ -135,6 +136,9 @@ impl Ui {
 
     /// Selects the whole region that text is selected in. Returns whether there was one.
     pub(crate) fn select_whole_region(&mut self) -> bool {
+        if !self.has_selected_text() {
+            return false;
+        }
         let Some(region) = self.selection.as_ref().map(|s| s.region) else { return false };
         self.select_text(region);
         true

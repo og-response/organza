@@ -82,9 +82,18 @@ impl VirtualList {
     /// item was built or removed.
     pub fn update(&mut self, ui: &mut Ui, build: &mut dyn FnMut(&mut Ui, usize) -> El) -> bool {
         let mut changed = false;
-        for _ in 0..32 {
+        let mut at_end = false;
+        for round in 0..32 {
+            // The layout clamps the scroll to the content, so it is read before.
+            let before = ui.scroll_y(self.container).unwrap_or(0.);
             ui.layout();
-            self.measure(ui);
+            self.measure(ui, before);
+            if round == 0 {
+                at_end = self.is_at_end(ui);
+            } else if at_end {
+                // The rows built for the end are not as high as estimated: the end is elsewhere now.
+                ui.scroll_to(self.container, f32::MAX);
+            }
             let Some(view) = ui.layout_size(self.container) else { return changed };
             let scroll = ui.scroll_y(self.container).unwrap_or(0.);
             let lo = (scroll - self.overscan).max(0.);
@@ -100,9 +109,9 @@ impl VirtualList {
 
     /// Takes the heights of the built items from the layout. Where an item above
     /// the view is not as high as it was taken to be, the scroll moves by the
-    /// difference, so what is in view stays where it is.
-    fn measure(&mut self, ui: &mut Ui) {
-        let scroll = ui.scroll_y(self.container).unwrap_or(0.);
+    /// difference, so what is in view stays where it is. `scroll` is the
+    /// offset from before the layout.
+    fn measure(&mut self, ui: &mut Ui, scroll: f32) {
         let above = std::mem::take(&mut self.above);
         let mut bottom = self.top_h;
         let mut moved = 0.;
@@ -119,6 +128,14 @@ impl VirtualList {
         if moved != 0. && scroll > 0. {
             ui.scroll_to(self.container, scroll + moved);
         }
+    }
+
+    /// Whether the list has more than fits in the view, and shows its end.
+    fn is_at_end(&self, ui: &Ui) -> bool {
+        ui.scroll_metrics(self.container).is_some_and(|m| {
+            let max = m.content.h - m.view.h;
+            max > 0.5 && m.offset.y >= max - 0.5
+        })
     }
 
     fn step(&mut self, ui: &mut Ui, build: &mut dyn FnMut(&mut Ui, usize) -> El, lo: f32, hi: f32) -> bool {

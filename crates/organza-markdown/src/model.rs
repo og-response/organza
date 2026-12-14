@@ -1,6 +1,9 @@
 //! The source as a list of blocks, which the view compares and draws.
 
-use pulldown_cmark::{Alignment, CodeBlockKind, CowStr, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
+use std::cell::Cell;
+use std::rc::Rc;
+
+use pulldown_cmark::{Alignment, CodeBlockKind, CowStr, Event, HeadingLevel, OffsetIter, Options, Parser, Tag, TagEnd};
 
 /// A run of text with one style.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -46,14 +49,80 @@ pub(crate) enum Block {
 const MAX_DEPTH: usize = 24;
 
 struct Reader<'a> {
-    events: std::iter::Peekable<Parser<'a>>,
+    events: std::iter::Peekable<Events<'a>>,
     depth: usize,
 }
 
+/// The events of a source. It keeps where the last one that was read starts.
+struct Events<'a> {
+    parser: OffsetIter<'a>,
+    at: Rc<Cell<usize>>,
+}
+
+impl<'a> Iterator for Events<'a> {
+    type Item = Event<'a>;
+
+    fn next(&mut self) -> Option<Event<'a>> {
+        let (event, range) = self.parser.next()?;
+        self.at.set(range.start);
+        Some(event)
+    }
+}
+
+/// A source that is read again as it grows.
+#[derive(Default)]
+pub(crate) struct Source {
+    text: String,
+    /// How many blocks come before the last one whose first two lines are complete, and where that one starts.
+    last: (usize, usize),
+}
+
+impl Source {
+    /// Takes `text` as the source now. Returns how many blocks stay as they
+    /// were, and the blocks after them. When the source only grew, blocks that
+    /// can no longer change are not read again.
+    pub fn set(&mut self, text: &str) -> (usize, Vec<Block>) {
+        // The address of a link can stand anywhere below it, so then all is read.
+        let grew = text.starts_with(&self.text) && !text.contains("]:");
+        let (kept, from) = if grew { self.last } else { (0, 0) };
+        let (blocks, (before, start)) = read(&text[from..]);
+        self.last = (kept + before, from + start);
+        self.text.clear();
+        self.text.push_str(text);
+        (kept, blocks)
+    }
+}
+
 /// The blocks of `source`.
+#[cfg(test)]
 pub(crate) fn parse(source: &str) -> Vec<Block> {
+    read(source).0
+}
+
+/// The blocks of `source`, how many of them come before the last one whose
+/// first two lines are complete, and the start of that one.
+fn read(source: &str) -> (Vec<Block>, (usize, usize)) {
     let options = Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
-    Reader { events: Parser::new_ext(source, options).peekable(), depth: 0 }.blocks().0
+    let at = Rc::new(Cell::new(0));
+    let events = Events { parser: Parser::new_ext(source, options).into_offset_iter(), at: at.clone() };
+    let mut reader = Reader { events: events.peekable(), depth: 0 };
+    let mut out = Vec::new();
+    let mut last = (0, 0);
+    // At the top every block is a tag or a rule, so each round reads one.
+    while reader.events.peek().is_some() {
+        let start = source[..at.get()].rfind('\n').map_or(0, |i| i + 1);
+        // Until its first two lines are complete, it can still join the block
+        // before it: the second line is what makes a table.
+        if source[start..].matches('\n').nth(1).is_some() {
+            last = (out.len(), start);
+        }
+        match reader.events.next() {
+            Some(Event::Start(tag)) => reader.block(tag, &mut out, &mut None),
+            Some(Event::Rule) => out.push(Block::Rule),
+            _ => {}
+        }
+    }
+    (out, last)
 }
 
 impl Reader<'_> {

@@ -149,6 +149,20 @@ fn a_centred_text_is_selected_where_it_is_drawn() {
 }
 
 #[test]
+fn text_in_a_hidden_page_is_not_copied() {
+    let page = crate::Slot::default();
+    let root = div().w(200.).child(div().slot(&page).child(div().selectable().child(line("secret"))));
+    let mut ui = ui(root);
+    drag(&mut ui, at(0., 10.), at(100., 10.));
+    assert_eq!(ui.selected_text().as_deref(), Some("secret"));
+    ui.set_style(page.get().unwrap(), |s| s.display = taffy::Display::None);
+    ui.prepare();
+    assert_eq!(ui.selected_text(), None);
+    assert!(!ui.takes_edit(&EditCommand::Copy) && !ui.takes_edit(&EditCommand::SelectAll));
+    assert!(!ui.edit(EditCommand::SelectAll));
+}
+
+#[test]
 fn accents_and_emoji_are_never_cut() {
     let source = "Grüßen 🙂 été";
     let mut ui = ui(div().w(200.).selectable().child(line(source)));

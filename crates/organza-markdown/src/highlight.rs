@@ -57,6 +57,8 @@ struct Language {
     words: &'static [&'static str],
     /// Whether `'` starts a string. In Rust it also starts a lifetime.
     single_quotes: bool,
+    /// Whether the words may also be in upper case.
+    any_case: bool,
 }
 
 const C_LIKE: &[&str] = &[
@@ -224,17 +226,21 @@ const SQL: &[&str] = &[
 fn language(lang: &str) -> Option<Language> {
     let slashes: &[&str] = &["//"];
     Some(match lang {
-        "rust" | "rs" => Language { line: slashes, block: Some(("/*", "*/")), words: RUST, single_quotes: false },
+        "rust" | "rs" => {
+            Language { line: slashes, block: Some(("/*", "*/")), words: RUST, single_quotes: false, any_case: false }
+        }
         "js" | "jsx" | "ts" | "tsx" | "javascript" | "typescript" | "c" | "cpp" | "c++" | "h" | "cs" | "csharp"
         | "java" | "kotlin" | "kt" | "swift" | "go" | "dart" | "php" | "scala" | "json" | "jsonc" | "css" | "scss" => {
-            Language { line: slashes, block: Some(("/*", "*/")), words: C_LIKE, single_quotes: true }
+            Language { line: slashes, block: Some(("/*", "*/")), words: C_LIKE, single_quotes: true, any_case: false }
         }
         "python" | "py" | "ruby" | "rb" | "sh" | "bash" | "zsh" | "shell" | "console" | "yaml" | "yml" | "toml"
         | "ini" | "dockerfile" | "makefile" | "r" | "elixir" | "fish" => {
-            Language { line: &["#"], block: None, words: SCRIPT, single_quotes: true }
+            Language { line: &["#"], block: None, words: SCRIPT, single_quotes: true, any_case: false }
         }
-        "sql" => Language { line: &["--"], block: Some(("/*", "*/")), words: SQL, single_quotes: true },
-        "lua" | "haskell" | "hs" => Language { line: &["--"], block: None, words: SCRIPT, single_quotes: true },
+        "sql" => Language { line: &["--"], block: Some(("/*", "*/")), words: SQL, single_quotes: true, any_case: true },
+        "lua" | "haskell" | "hs" => {
+            Language { line: &["--"], block: None, words: SCRIPT, single_quotes: true, any_case: false }
+        }
         _ => return None,
     })
 }
@@ -309,7 +315,7 @@ fn token(rest: &str, language: &Language, colors: &CodeColors, before: Option<ch
         let end = rest.find(|c: char| !(c.is_alphanumeric() || c == '_')).unwrap_or(rest.len());
         let word = &rest[..end];
         let known = language.words.contains(&word)
-            || (std::ptr::eq(language.words, SQL) && language.words.contains(&word.to_lowercase().as_str()));
+            || (language.any_case && language.words.contains(&word.to_lowercase().as_str()));
         let called = rest[end..].starts_with('(') || rest[end..].starts_with("!(");
         let color = if known { Some(colors.keyword) } else { (called || first.is_uppercase()).then_some(colors.name) };
         return (end, color);
