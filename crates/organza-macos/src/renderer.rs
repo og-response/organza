@@ -138,24 +138,21 @@ fn around(whole: [usize; 4], hole: [usize; 4]) -> [[usize; 4]; 4] {
 
 /// Cuts the range of a draw call around the borders in `rings`, which are in
 /// order: each part is a start, a length and whether it is one ring.
-fn parts(start: u32, len: u32, rings: &[u32]) -> Vec<(u32, u32, bool)> {
+fn parts(start: u32, len: u32, rings: &[u32]) -> impl Iterator<Item = (u32, u32, bool)> {
     let end = start + len;
-    let mut parts = Vec::new();
+    let mut rings = rings[rings.partition_point(|&r| r < start)..].iter().copied().take_while(move |&r| r < end);
+    let mut ring = rings.next();
     let mut at = start;
-    for &ring in &rings[rings.partition_point(|&r| r < start)..] {
-        if ring >= end {
-            break;
+    std::iter::from_fn(move || {
+        if ring == Some(at) {
+            ring = rings.next();
+            at += 1;
+            return Some((at - 1, 1, true));
         }
-        if ring > at {
-            parts.push((at, ring - at, false));
-        }
-        parts.push((ring, 1, true));
-        at = ring + 1;
-    }
-    if at < end {
-        parts.push((at, end - at, false));
-    }
-    parts
+        let from = at;
+        at = ring.unwrap_or(end);
+        (from < at).then_some((from, at - from, false))
+    })
 }
 
 /// The depth of a pixel no solid middle covers: under every instance's.
@@ -271,6 +268,12 @@ pub struct Renderer {
     /// One texture per image in use. Images never change, so each is written once.
     images: FastMap<ImageId, Retained<MTLTexture>>,
     layers: Vec<GpuLayer>,
+    /// The memory of a frame's draw calls, empty between frames.
+    calls: Vec<Draw>,
+    /// The memory of the changed ranges of one layer, while it is uploaded.
+    ranges: Vec<Range<u32>>,
+    /// The targets of a frame's pass. It holds no texture between frames.
+    pass: Retained<MTLRenderPassDescriptor>,
     semaphore: Retained<Semaphore>,
     /// What every command buffer runs when the GPU is done with it: the
     /// signal of the semaphore. One block serves every frame.
@@ -393,6 +396,9 @@ impl Renderer {
             colour,
             images: FastMap::default(),
             layers: Vec::new(),
+            calls: Vec::new(),
+            ranges: Vec::new(),
+            pass: MTLRenderPassDescriptor::new(),
             semaphore,
             done,
             frame: 0,
@@ -469,6 +475,7 @@ impl Renderer {
         self.offscreen = None;
         self.depth = None;
         self.layers = Vec::new();
+        (self.calls, self.ranges) = (Vec::new(), Vec::new());
         if how == Trim::Hidden {
             self.images = FastMap::default();
         }
@@ -517,14 +524,14 @@ impl Renderer {
         };
         let entry = &mut gpu.buffers[index];
         // A new buffer has version 0, which has no answer: every instance is copied.
-        let changes = ui.layer_changes(layer, entry.version);
-        if changes.is_none() {
+        let ranges = &mut self.ranges;
+        if !ui.layer_changes_into(layer, entry.version, ranges) {
             entry.kinds = 0;
             entry.rings = Rc::default();
+            ranges.push(0..instances.len() as u32);
         }
-        let ranges = changes.unwrap_or_else(|| std::iter::once(0..instances.len() as u32).collect());
-        write_ranges(&entry.buffer, instances, &ranges);
-        entry.kinds |= kinds_in(instances, &ranges, Rc::make_mut(&mut entry.rings));
+        write_ranges(&entry.buffer, instances, ranges);
+        entry.kinds |= kinds_in(instances, ranges, Rc::make_mut(&mut entry.rings));
         #[cfg(test)]
         {
             self.written_bytes +=
@@ -640,14 +647,14 @@ impl Renderer {
         // A page's background usually covers the whole target first: the clear
         // takes its colour, and the quad is not drawn, so no pixel is shaded twice.
         let backdrop = ui.backdrop(tw, th);
-        let draws = self.draws(ui, frame, (tw, th), backdrop.is_some());
+        let mut draws = std::mem::take(&mut self.calls);
+        self.draws(ui, frame, (tw, th), backdrop.is_some(), &mut draws);
         // A faded call has no opaque box, and the middle of a turned box is not cut along the pixels.
         let solid = |d: &Draw| d.kinds & SOLID != 0 && d.uniforms.c[2] == 1. && d.uniforms.turn[2] == 0.;
         let solids = self.solids() && draws.iter().any(solid);
         let depth = if solids { Some(self.depth_target(tw, th)?) } else { None };
 
-        let pass = MTLRenderPassDescriptor::new();
-        let color = pass.color_attachments().at(0);
+        let color = self.pass.color_attachments().at(0);
         color.set_texture(Some(target));
         color.set_load_action(MTLLoadAction::Clear);
         color.set_store_action(MTLStoreAction::Store);
@@ -660,8 +667,8 @@ impl Renderer {
             None => self.clear,
         };
         color.set_clear_color(MTLClearColor { red: r, green: g, blue: b, alpha: a });
+        let attachment = self.pass.depth_attachment();
         if let Some(depth) = &depth {
-            let attachment = pass.depth_attachment();
             attachment.set_texture(Some(depth));
             attachment.set_load_action(MTLLoadAction::Clear);
             attachment.set_store_action(MTLStoreAction::DontCare);
@@ -669,7 +676,11 @@ impl Renderer {
         }
 
         let commands = self.queue.command_buffer()?;
-        let encoder = commands.render_encoder(&pass)?;
+        let encoder = commands.render_encoder(&self.pass);
+        // The encoder has read the targets. The drawable's texture is the layer's to reuse.
+        color.set_texture(None);
+        attachment.set_texture(None);
+        let encoder = encoder?;
         let mask = self.atlas.borrow().texture().cloned();
         if let Some(mask) = &mask {
             // SAFETY: the shader reads flat textures at 0, 1 and 2.
@@ -719,18 +730,19 @@ impl Renderer {
             strip(draw);
         }
         encoder.end();
+        draws.clear();
+        self.calls = draws;
         Some(commands)
     }
 
-    /// The draw calls of the plan for a target of `size` pixels: their
+    /// Adds to `draws` the calls of the plan for a target of `size` pixels: their
     /// layers uploaded, their images made, and those that draw nothing left
     /// out. With `backdrop` the first call skips its first instance, which
     /// the clear draws.
-    fn draws(&mut self, ui: &Ui, frame: usize, (tw, th): (usize, usize), backdrop: bool) -> Vec<Draw> {
+    fn draws(&mut self, ui: &Ui, frame: usize, (tw, th): (usize, usize), backdrop: bool, draws: &mut Vec<Draw>) {
         let scale = ui.scale();
         let (mask_size, colour_size) = (self.atlas.borrow().size() as f32, self.colour.borrow().size() as f32);
         let stride = std::mem::size_of::<Instance>();
-        let mut draws = Vec::with_capacity(ui.plan().len());
         let mut bound: Option<(u32, Uploaded)> = None;
         // The instances drawn before the call: it numbers its own from there.
         let mut drawn = 0;
@@ -803,7 +815,6 @@ impl Renderer {
                 }
             }
         }
-        draws
     }
 }
 
@@ -1378,6 +1389,7 @@ mod tests {
 
     #[test]
     fn a_call_is_cut_around_its_rings_and_draws_every_instance_once() {
+        let parts = |start, len, rings: &[u32]| super::parts(start, len, rings).collect::<Vec<_>>();
         assert_eq!(parts(3, 4, &[]), [(3, 4, false)]);
         assert_eq!(parts(3, 4, &[0, 2, 7]), [(3, 4, false)], "rings outside the call");
         assert_eq!(parts(3, 4, &[3]), [(3, 1, true), (4, 3, false)]);
