@@ -1,25 +1,16 @@
 //! The AppKit side of the access tree: one `NSAccessibilityElement` for each
 //! listed node, the view's answers to the system, and the posting of changes.
 
-use objc2::rc::{Retained, Weak};
-use objc2::runtime::{AnyObject, Bool, Sel};
-use objc2::{AllocAnyThread, DefinedClass, define_class, msg_send};
-use objc2_app_kit::{
-    NSAccessibilityButtonRole, NSAccessibilityCheckBoxRole, NSAccessibilityDialogSubrole, NSAccessibilityElement,
-    NSAccessibilityFocusedUIElementChangedNotification, NSAccessibilityGroupRole, NSAccessibilityHeadingRole,
-    NSAccessibilityImageRole, NSAccessibilityLayoutChangedNotification, NSAccessibilityLinkRole,
-    NSAccessibilityMenuItemRole, NSAccessibilityMenuRole, NSAccessibilityNotificationName,
-    NSAccessibilityPopUpButtonRole, NSAccessibilityPostNotification, NSAccessibilityRole,
-    NSAccessibilityRoleDescription, NSAccessibilitySliderRole, NSAccessibilityStaticTextRole, NSAccessibilitySubrole,
-    NSAccessibilitySwitchSubrole, NSAccessibilityTextAreaRole, NSAccessibilityTextFieldRole,
-    NSAccessibilityTitleChangedNotification, NSAccessibilityUIElementDestroyedNotification,
-    NSAccessibilityUnignoredAncestor, NSAccessibilityValueChangedNotification,
-};
-use objc2_foundation::{NSArray, NSNumber, NSPoint, NSRect, NSSize, NSString};
 use organza::hash::FastMap;
 use organza::{AccessNode, AccessValue, NodeId, Role};
 
 use crate::access::{Change, Snapshot, changes};
+use crate::sys::appkit::{self, NSAccessibilityElement, change, role};
+use crate::sys::foundation::{NSArray, NSNumber, NSString};
+use crate::sys::geometry::{CGPoint, CGRect};
+use crate::sys::runtime::ObjectType;
+use crate::sys::subclass::Subclass;
+use crate::sys::{Object, Retained, Sel, Weak, messages, subclass};
 use crate::view::OrganzaView;
 
 /// What the view keeps for the system: whether the system has asked yet, the
@@ -32,153 +23,138 @@ pub(crate) struct Bridge {
 }
 
 /// The node an element stands for, and the view it answers through.
-pub(crate) struct ElementIvars {
+pub(crate) struct ElementState {
     id: NodeId,
     view: Weak<OrganzaView>,
 }
 
-define_class!(
-    #[unsafe(super(NSAccessibilityElement))]
-    #[name = "OrganzaAccessElement"]
-    #[ivars = ElementIvars]
-    pub(crate) struct OrganzaAccessElement;
+subclass! {
+    /// What a screen reader reads of one node.
+    pub(crate) struct OrganzaAccessElement: NSAccessibilityElement, state: ElementState, protocols: [];
+    /// What the tests ask the runtime about.
+    const ELEMENT_METHODS;
 
-    impl OrganzaAccessElement {
-        #[unsafe(method(accessibilityRole))]
-        fn role(&self) -> *mut NSString {
-            autorelease(self.role_name())
-        }
+    override "accessibilityRole" fn role(&self) -> Option<Retained<NSString>> {
+        self.role_name()
+    }
 
-        #[unsafe(method(accessibilitySubrole))]
-        fn subrole(&self) -> *mut NSString {
-            autorelease(self.subrole_name())
-        }
+    override "accessibilitySubrole" fn subrole(&self) -> Option<Retained<NSString>> {
+        self.subrole_name()
+    }
 
-        #[unsafe(method(accessibilityRoleDescription))]
-        fn role_description(&self) -> *mut NSString {
-            autorelease(self.node().and_then(|n| {
-                let (role, subrole) = ax_role(n.role);
-                NSAccessibilityRoleDescription(role, subrole)
-            }))
-        }
+    override "accessibilityRoleDescription" fn role_description(&self) -> Option<Retained<NSString>> {
+        self.node().and_then(|n| {
+            let (role, subrole) = ax_role(n.role);
+            appkit::role_description(role, subrole)
+        })
+    }
 
-        #[unsafe(method(accessibilityLabel))]
-        fn label(&self) -> *mut NSString {
-            autorelease(self.node().and_then(|n| (!n.label.is_empty() && n.role != Role::Text).then(|| NSString::from_str(&n.label))))
-        }
+    override "accessibilityLabel" fn label(&self) -> Option<Retained<NSString>> {
+        self.node().and_then(|n| (!n.label.is_empty() && n.role != Role::Text).then(|| NSString::from_text(&n.label)))
+    }
 
-        #[unsafe(method(accessibilityValue))]
-        fn value(&self) -> *mut AnyObject {
-            autorelease(self.node().and_then(|n| ax_value(&n)))
-        }
+    override "accessibilityValue" fn value(&self) -> Option<Retained<Object>> {
+        self.node().and_then(|n| ax_value(&n))
+    }
 
-        #[unsafe(method(accessibilityMinValue))]
-        fn min_value(&self) -> *mut AnyObject {
-            autorelease(self.node().and_then(|n| match n.value {
-                AccessValue::Number { min, .. } => Some(number(min)),
-                _ => None,
-            }))
-        }
+    override "accessibilityMinValue" fn min_value(&self) -> Option<Retained<Object>> {
+        self.node().and_then(|n| match n.value {
+            AccessValue::Number { min, .. } => Some(number(min)),
+            _ => None,
+        })
+    }
 
-        #[unsafe(method(accessibilityMaxValue))]
-        fn max_value(&self) -> *mut AnyObject {
-            autorelease(self.node().and_then(|n| match n.value {
-                AccessValue::Number { max, .. } => Some(number(max)),
-                _ => None,
-            }))
-        }
+    override "accessibilityMaxValue" fn max_value(&self) -> Option<Retained<Object>> {
+        self.node().and_then(|n| match n.value {
+            AccessValue::Number { max, .. } => Some(number(max)),
+            _ => None,
+        })
+    }
 
-        #[unsafe(method(accessibilityHelp))]
-        fn help(&self) -> *mut NSString {
-            autorelease(self.node().and_then(|n| (!n.help.is_empty()).then(|| NSString::from_str(&n.help))))
-        }
+    override "accessibilityHelp" fn help(&self) -> Option<Retained<NSString>> {
+        self.node().and_then(|n| (!n.help.is_empty()).then(|| NSString::from_text(&n.help)))
+    }
 
-        #[unsafe(method(isAccessibilityEnabled))]
-        fn enabled(&self) -> bool {
-            true
-        }
+    override "isAccessibilityEnabled" fn enabled(&self) -> bool {
+        true
+    }
 
-        #[unsafe(method(isAccessibilityFocused))]
-        fn focused(&self) -> bool {
-            self.node().is_some_and(|n| n.focused)
-        }
+    override "isAccessibilityFocused" fn focused(&self) -> bool {
+        self.node().is_some_and(|n| n.focused)
+    }
 
-        #[unsafe(method(isAccessibilityModal))]
-        fn modal(&self) -> bool {
-            self.node().is_some_and(|n| n.role == Role::Dialog)
-        }
+    override "isAccessibilityModal" fn modal(&self) -> bool {
+        self.node().is_some_and(|n| n.role == Role::Dialog)
+    }
 
-        #[unsafe(method(accessibilityChildren))]
-        fn children(&self) -> *mut NSArray {
-            autorelease(self.child_elements())
-        }
+    override "accessibilityChildren" fn children(&self) -> Option<Retained<NSArray>> {
+        self.child_elements()
+    }
 
-        #[unsafe(method(accessibilityParent))]
-        fn parent(&self) -> *mut AnyObject {
-            autorelease(self.parent_object())
-        }
+    override "accessibilityParent" fn parent(&self) -> Option<Retained<Object>> {
+        self.parent_object()
+    }
 
-        #[unsafe(method(accessibilityWindow))]
-        fn window(&self) -> *mut AnyObject {
-            autorelease(self.view().and_then(|v| v.window()).map(any))
-        }
+    override "accessibilityWindow" fn window(&self) -> Option<Retained<Object>> {
+        self.view().and_then(|v| v.window()).map(any)
+    }
 
-        #[unsafe(method(accessibilityTopLevelUIElement))]
-        fn top_level(&self) -> *mut AnyObject {
-            autorelease(self.view().and_then(|v| v.window()).map(any))
-        }
+    override "accessibilityTopLevelUIElement" fn top_level(&self) -> Option<Retained<Object>> {
+        self.view().and_then(|v| v.window()).map(any)
+    }
 
-        #[unsafe(method(accessibilityFrame))]
-        fn frame(&self) -> NSRect {
-            match (self.view(), self.node()) {
-                (Some(view), Some(node)) => view.screen_rect(node.bounds),
-                _ => NSRect::ZERO,
-            }
-        }
-
-        #[unsafe(method(accessibilityPerformPress))]
-        fn perform_press(&self) -> bool {
-            self.act_on(|ui, id| ui.access_press(id))
-        }
-
-        #[unsafe(method(accessibilityPerformIncrement))]
-        fn perform_increment(&self) -> bool {
-            self.act_on(|ui, id| ui.access_adjust(id, true))
-        }
-
-        #[unsafe(method(accessibilityPerformDecrement))]
-        fn perform_decrement(&self) -> bool {
-            self.act_on(|ui, id| ui.access_adjust(id, false))
-        }
-
-        #[unsafe(method(setAccessibilityFocused:))]
-        fn set_focused(&self, focused: bool) {
-            if focused {
-                self.act_on(|ui, id| {
-                    ui.focus_visible(id);
-                    true
-                });
-            }
-        }
-
-        #[unsafe(method(setAccessibilityValue:))]
-        unsafe fn set_value(&self, value: Option<&AnyObject>) {
-            let Some(text) = value.and_then(|v| v.downcast_ref::<NSString>()).map(|s| s.to_string()) else { return };
-            self.act_on(|ui, id| ui.access_set_text(id, &text));
-        }
-
-        #[unsafe(method(isAccessibilitySelectorAllowed:))]
-        fn selector_allowed(&self, selector: Sel) -> bool {
-            match self.own_action(selector) {
-                Some(allowed) => allowed,
-                None => {
-                    let answer: Bool = unsafe { msg_send![super(self), isAccessibilitySelectorAllowed: selector] };
-                    answer.as_bool()
-                }
-            }
+    override "accessibilityFrame" fn frame(&self) -> CGRect {
+        match (self.view(), self.node()) {
+            (Some(view), Some(node)) => view.screen_rect(node.bounds),
+            _ => CGRect::ZERO,
         }
     }
-);
+
+    override "accessibilityPerformPress" fn perform_press(&self) -> bool {
+        self.act_on(|ui, id| ui.access_press(id))
+    }
+
+    override "accessibilityPerformIncrement" fn perform_increment(&self) -> bool {
+        self.act_on(|ui, id| ui.access_adjust(id, true))
+    }
+
+    override "accessibilityPerformDecrement" fn perform_decrement(&self) -> bool {
+        self.act_on(|ui, id| ui.access_adjust(id, false))
+    }
+
+    override "setAccessibilityFocused:" fn set_focused(&self, focused: bool) {
+        if focused {
+            self.act_on(|ui, id| {
+                ui.focus_visible(id);
+                true
+            });
+        }
+    }
+
+    override "setAccessibilityValue:" fn set_value(&self, value: Option<&Object>) {
+        let Some(text) = value.and_then(|v| v.downcast_ref::<NSString>()).map(|s| s.to_string()) else { return };
+        self.act_on(|ui, id| ui.access_set_text(id, &text));
+    }
+
+    override "isAccessibilitySelectorAllowed:" fn selector_allowed(&self, selector: Sel) -> bool {
+        match self.own_action(selector) {
+            Some(allowed) => allowed,
+            None => self.allowed_by_element(selector),
+        }
+    }
+}
+
+messages! {
+    /// What the tests ask the runtime about.
+    const ELEMENT_SENT;
+
+    impl OrganzaAccessElement {
+        /// An element with this state.
+        super_init with_state() -> Retained<OrganzaAccessElement> = "init";
+        /// Whether the system may send `selector`, as an element answers by itself.
+        super_call allowed_by_element(selector: Sel) -> bool = "isAccessibilitySelectorAllowed:";
+    }
+}
 
 impl OrganzaAccessElement {
     /// Whether the node offers the action `selector`, for the actions this
@@ -208,17 +184,16 @@ impl OrganzaAccessElement {
 impl OrganzaAccessElement {
     /// An element for the node `id`, answering through `view`.
     fn new(id: NodeId, view: &OrganzaView) -> Retained<Self> {
-        let this = Self::alloc().set_ivars(ElementIvars { id, view: Weak::new(view) });
-        unsafe { msg_send![super(this), init] }
+        OrganzaAccessElement::with_state(ElementState { id, view: Weak::new(view) })
     }
 
     /// The node this element stands for, as the view's snapshot has it now.
     fn node(&self) -> Option<AccessNode> {
-        self.view()?.snapshot_node(self.ivars().id)
+        self.view()?.snapshot_node(self.state().id)
     }
 
     fn view(&self) -> Option<Retained<OrganzaView>> {
-        self.ivars().view.load()
+        self.state().view.load()
     }
 
     fn role_name(&self) -> Option<Retained<NSString>> {
@@ -233,15 +208,15 @@ impl OrganzaAccessElement {
     fn child_elements(&self) -> Option<Retained<NSArray>> {
         let view = self.view()?;
         self.node()?;
-        Some(view.elements_of(view.snapshot_children(Some(self.ivars().id))))
+        Some(view.elements_of(view.snapshot_children(Some(self.state().id))))
     }
 
     /// The parent element, or for a top node the unignored ancestor of the view.
-    fn parent_object(&self) -> Option<Retained<AnyObject>> {
+    fn parent_object(&self) -> Option<Retained<Object>> {
         let view = self.view()?;
         match self.node()?.parent {
             Some(id) => Some(any(view.element_for(id))),
-            None => unsafe { NSAccessibilityUnignoredAncestor(&view) },
+            None => appkit::unignored_ancestor(view.as_object()),
         }
     }
 
@@ -249,70 +224,61 @@ impl OrganzaAccessElement {
     /// is gone or the state is busy.
     fn act_on(&self, act: impl FnOnce(&mut organza::Ui, NodeId) -> bool) -> bool {
         let Some(view) = self.view() else { return false };
-        let id = self.ivars().id;
+        let id = self.state().id;
         let mut done = false;
         view.act(|ui| done = act(ui, id));
         done
     }
 }
 
-/// The autoreleased pointer AppKit expects from a method that returns an
-/// object, or nil.
-pub(crate) fn autorelease<T: objc2::Message>(object: Option<Retained<T>>) -> *mut T {
-    object.map_or(std::ptr::null_mut(), Retained::autorelease_return)
-}
-
 /// The system's role and subrole for a node's role.
-fn ax_role(role: Role) -> (&'static NSAccessibilityRole, Option<&'static NSAccessibilitySubrole>) {
-    // SAFETY: the system's role and subrole constants live for the whole process.
-    unsafe {
-        match role {
-            Role::Group => (NSAccessibilityGroupRole, None),
-            Role::Button => (NSAccessibilityButtonRole, None),
-            Role::CheckBox => (NSAccessibilityCheckBoxRole, None),
-            Role::Switch => (NSAccessibilityCheckBoxRole, Some(NSAccessibilitySwitchSubrole)),
-            Role::Slider => (NSAccessibilitySliderRole, None),
-            Role::PopUpButton => (NSAccessibilityPopUpButtonRole, None),
-            Role::Menu => (NSAccessibilityMenuRole, None),
-            Role::MenuItem => (NSAccessibilityMenuItemRole, None),
-            Role::Dialog => (NSAccessibilityGroupRole, Some(NSAccessibilityDialogSubrole)),
-            Role::Image => (NSAccessibilityImageRole, None),
-            Role::Text => (NSAccessibilityStaticTextRole, None),
-            Role::Heading => (NSAccessibilityHeadingRole, None),
-            Role::Link => (NSAccessibilityLinkRole, None),
-            Role::TextField => (NSAccessibilityTextFieldRole, None),
-            Role::TextArea => (NSAccessibilityTextAreaRole, None),
-        }
+fn ax_role(role: Role) -> (&'static NSString, Option<&'static NSString>) {
+    match role {
+        Role::Group => (role::group(), None),
+        Role::Button => (role::button(), None),
+        Role::CheckBox => (role::check_box(), None),
+        Role::Switch => (role::check_box(), Some(role::switch())),
+        Role::Slider => (role::slider(), None),
+        Role::PopUpButton => (role::pop_up_button(), None),
+        Role::Menu => (role::menu(), None),
+        Role::MenuItem => (role::menu_item(), None),
+        Role::Dialog => (role::group(), Some(role::dialog())),
+        Role::Image => (role::image(), None),
+        Role::Text => (role::static_text(), None),
+        Role::Heading => (role::heading(), None),
+        Role::Link => (role::link(), None),
+        Role::TextField => (role::text_field(), None),
+        Role::TextArea => (role::text_area(), None),
     }
 }
 
 /// The value the system reads: a text's label, a toggle as 1 or 0, a number
 /// as its current value, a text as itself, and nothing otherwise.
-fn ax_value(node: &AccessNode) -> Option<Retained<AnyObject>> {
+fn ax_value(node: &AccessNode) -> Option<Retained<Object>> {
     if node.role == Role::Text {
-        return Some(any(NSString::from_str(&node.label)));
+        return Some(any(NSString::from_text(&node.label)));
     }
     match &node.value {
         AccessValue::None => None,
         AccessValue::Toggled(on) => Some(number(if *on { 1. } else { 0. })),
         AccessValue::Number { now, .. } => Some(number(*now)),
-        AccessValue::Text(text) => Some(any(NSString::from_str(text))),
+        AccessValue::Text(text) => Some(any(NSString::from_text(text))),
     }
 }
 
-fn number(value: f32) -> Retained<AnyObject> {
-    any(NSNumber::numberWithFloat(value))
+fn number(value: f32) -> Retained<Object> {
+    any(NSNumber::with_f32(value))
 }
 
 /// The same object seen as its superclass, which every value the system reads is.
-fn any<T: objc2::Message>(object: Retained<T>) -> Retained<AnyObject> {
-    unsafe { Retained::cast_unchecked(object) }
+fn any<T: ObjectType>(object: Retained<T>) -> Retained<Object> {
+    object.into_object()
 }
 
 impl OrganzaView {
     /// Makes the first snapshot the first time the system asks. Nothing is posted for it.
     fn activate(&self) {
-        let mut bridge = self.ivars().access.borrow_mut();
+        let mut bridge = self.state().access.borrow_mut();
         if bridge.active {
             return;
         }
@@ -325,7 +291,7 @@ impl OrganzaView {
     /// Takes a new snapshot and posts what changed since the last one. Called
     /// after an event or a frame, when no borrow of the state is held.
     pub(crate) fn sync_access(&self) {
-        if !self.ivars().access.borrow().active {
+        if !self.state().access.borrow().active {
             return;
         }
         let Some(next) = self.read_ui(|ui| Snapshot::new(ui.access_tree())) else { return };
@@ -338,12 +304,9 @@ impl OrganzaView {
     /// with the object it is posted on, and `next` becomes the last snapshot.
     /// Before the first request this is empty and nothing is kept. A node that
     /// goes leaves the cache, and only a node that had an element posts for it.
-    pub(crate) fn pending(
-        &self,
-        next: Snapshot,
-    ) -> Vec<(Retained<AnyObject>, &'static NSAccessibilityNotificationName)> {
+    pub(crate) fn pending(&self, next: Snapshot) -> Vec<(Retained<Object>, &'static NSString)> {
         let delta = {
-            let mut bridge = self.ivars().access.borrow_mut();
+            let mut bridge = self.state().access.borrow_mut();
             if !bridge.active {
                 return Vec::new();
             }
@@ -355,52 +318,49 @@ impl OrganzaView {
     }
 
     /// The object and the notification for one change, if there is one to post.
-    fn notification(&self, change: Change) -> Option<(Retained<AnyObject>, &'static NSAccessibilityNotificationName)> {
+    fn notification(&self, change: Change) -> Option<(Retained<Object>, &'static NSString)> {
         match change {
-            Change::Layout => Some((self.as_any(), unsafe { NSAccessibilityLayoutChangedNotification })),
+            Change::Layout => Some((self.as_any(), change::layout())),
             Change::Gone(id) => {
-                let element = self.ivars().access.borrow_mut().elements.remove(&id)?;
-                Some((any(element), unsafe { NSAccessibilityUIElementDestroyedNotification }))
+                let element = self.state().access.borrow_mut().elements.remove(&id)?;
+                Some((any(element), change::destroyed()))
             }
-            Change::Label(id) => Some((any(self.element_for(id)), unsafe { NSAccessibilityTitleChangedNotification })),
-            Change::Value(id) => Some((any(self.element_for(id)), unsafe { NSAccessibilityValueChangedNotification })),
-            Change::Focus(id) => {
-                Some((any(self.element_for(id)), unsafe { NSAccessibilityFocusedUIElementChangedNotification }))
-            }
+            Change::Label(id) => Some((any(self.element_for(id)), change::title())),
+            Change::Value(id) => Some((any(self.element_for(id)), change::value())),
+            Change::Focus(id) => Some((any(self.element_for(id)), change::focus())),
         }
     }
 
     /// The element of `id`, made on first use and then kept as long as the node is listed.
     fn element_for(&self, id: NodeId) -> Retained<OrganzaAccessElement> {
-        if let Some(element) = self.ivars().access.borrow().elements.get(&id) {
+        if let Some(element) = self.state().access.borrow().elements.get(&id) {
             return element.clone();
         }
         let element = OrganzaAccessElement::new(id, self);
-        self.ivars().access.borrow_mut().elements.insert(id, element.clone());
+        self.state().access.borrow_mut().elements.insert(id, element.clone());
         element
     }
 
     /// The elements of `ids`, in order.
     fn elements_of(&self, ids: Vec<NodeId>) -> Retained<NSArray> {
-        let elements: Vec<Retained<AnyObject>> = ids.into_iter().map(|id| any(self.element_for(id))).collect();
-        NSArray::from_retained_slice(&elements)
+        let elements: Vec<Retained<Object>> = ids.into_iter().map(|id| any(self.element_for(id))).collect();
+        NSArray::from_retained(&elements)
     }
 
     fn snapshot_children(&self, parent: Option<NodeId>) -> Vec<NodeId> {
-        self.ivars().access.borrow().snapshot.children(parent)
+        self.state().access.borrow().snapshot.children(parent)
     }
 
     fn snapshot_node(&self, id: NodeId) -> Option<AccessNode> {
-        self.ivars().access.borrow().snapshot.node(id).cloned()
+        self.state().access.borrow().snapshot.node(id).cloned()
     }
 
     /// The screen rectangle of a node's bounds, in view coordinates. Zero without a window.
-    fn screen_rect(&self, bounds: organza::Rect) -> NSRect {
-        let Some(window) = self.window() else { return NSRect::ZERO };
-        let in_view =
-            NSRect::new(NSPoint::new(bounds.x as f64, bounds.y as f64), NSSize::new(bounds.w as f64, bounds.h as f64));
-        let in_window = self.convertRect_toView(in_view, None);
-        window.convertRectToScreen(in_window)
+    fn screen_rect(&self, bounds: organza::Rect) -> CGRect {
+        let Some(window) = self.window() else { return CGRect::ZERO };
+        let in_view = CGRect::new(bounds.x as f64, bounds.y as f64, bounds.w as f64, bounds.h as f64);
+        let in_window = self.rect_to(in_view, None);
+        window.rect_to_screen(in_window)
     }
 
     /// The system's first request: a snapshot is made, and the answer is the top nodes.
@@ -410,11 +370,11 @@ impl OrganzaView {
     }
 
     /// The element under a screen point, or the view when there is none.
-    pub(crate) fn access_hit_test(&self, screen: NSPoint) -> Retained<AnyObject> {
+    pub(crate) fn access_hit_test(&self, screen: CGPoint) -> Retained<Object> {
         self.activate();
         let Some(window) = self.window() else { return self.as_any() };
-        let in_window = window.convertPointFromScreen(screen);
-        let local = self.convertPoint_fromView(in_window, None);
+        let in_window = window.point_from_screen(screen);
+        let local = self.point_from(in_window, None);
         let point = organza::point(local.x as f32, local.y as f32);
         match self.read_ui(|ui| ui.access_at(point)).flatten() {
             Some(id) => any(self.element_for(id)),
@@ -423,9 +383,9 @@ impl OrganzaView {
     }
 
     /// The focused element, or the view when none has the focus.
-    pub(crate) fn access_focused(&self) -> Retained<AnyObject> {
+    pub(crate) fn access_focused(&self) -> Retained<Object> {
         self.activate();
-        let focused = self.ivars().access.borrow().snapshot.focused();
+        let focused = self.state().access.borrow().snapshot.focused();
         match focused {
             Some(id) => any(self.element_for(id)),
             None => self.as_any(),
@@ -433,15 +393,15 @@ impl OrganzaView {
     }
 
     /// The view as an object: its own retained reference.
-    fn as_any(&self) -> Retained<AnyObject> {
+    fn as_any(&self) -> Retained<Object> {
         let view: Retained<OrganzaView> = Retained::from(self);
         any(view)
     }
 }
 
 /// Posts a notification on an object, as AppKit wants it.
-fn post_on(object: &AnyObject, name: &NSAccessibilityNotificationName) {
-    unsafe { NSAccessibilityPostNotification(object, name) };
+fn post_on(object: &Object, name: &NSString) {
+    appkit::post_notification(object, name);
 }
 
 #[cfg(test)]
@@ -449,15 +409,13 @@ mod tests {
     use std::cell::{Cell, RefCell};
     use std::rc::Rc;
 
-    use objc2::runtime::Bool;
-    use objc2::sel;
-    use objc2_foundation::{MainThreadMarker, NSNumber, NSPoint, NSSize};
-    use objc2_quartz_core::CAMetalLayer;
     use organza::text::FakeText;
     use organza::{Key, Role, Ui, div, size, text_input};
 
     use super::*;
     use crate::renderer::Renderer;
+    use crate::sys::quartz::CAMetalLayer;
+    use crate::sys::{MainThreadMarker, selector};
     use crate::view::State;
 
     struct Idle;
@@ -478,7 +436,7 @@ mod tests {
     /// A view with `ui` as its state and the snapshot of `ui` already taken, but
     /// not activated: the view posts nothing, as it would not before a system request.
     fn blank() -> Retained<OrganzaView> {
-        OrganzaView::new(main_thread(), NSRect::new(NSPoint::new(0., 0.), NSSize::new(800., 600.)))
+        OrganzaView::new(main_thread(), CGRect::new(0., 0., 800., 600.))
     }
 
     fn seeded(ui: Ui) -> Retained<OrganzaView> {
@@ -486,7 +444,7 @@ mod tests {
         let renderer = Renderer::new().expect("a Metal device");
         view.install(State::new(ui, Box::new(Idle), renderer, CAMetalLayer::new(), Vec::new()));
         let snapshot = view.read_ui(|ui| Snapshot::new(ui.access_tree())).expect("the state is free");
-        view.ivars().access.borrow_mut().snapshot = snapshot;
+        view.state().access.borrow_mut().snapshot = snapshot;
         view
     }
 
@@ -494,13 +452,8 @@ mod tests {
         view.element_for(id)
     }
 
-    /// The object a method returned as an autoreleased pointer, or None for nil.
-    fn read<T>(ptr: *mut T) -> Option<Retained<AnyObject>> {
-        unsafe { Retained::retain_autoreleased(ptr.cast()) }
-    }
-
     fn top(view: &OrganzaView) -> Vec<NodeId> {
-        view.ivars().access.borrow().snapshot.children(None)
+        view.state().access.borrow().snapshot.children(None)
     }
 
     #[test]
@@ -514,11 +467,8 @@ mod tests {
         let first = view.access_children().expect("the top nodes");
         assert_eq!(first.len(), 2);
         let again = view.access_children().expect("the top nodes");
-        assert!(
-            std::ptr::eq(&*first.objectAtIndex(0), &*again.objectAtIndex(0)),
-            "the same object while the node is listed"
-        );
-        assert!(view.ivars().access.borrow().active);
+        assert!(std::ptr::eq(&*first.object_at(0), &*again.object_at(0)), "the same object while the node is listed");
+        assert!(view.state().access.borrow().active);
     }
 
     #[test]
@@ -527,12 +477,12 @@ mod tests {
             div().child(div().role(Role::Switch).access_label("s")).child(div().role(Role::Dialog).access_label("d")),
         ));
         let (s, d) = (element(&view, top(&view)[0]), element(&view, top(&view)[1]));
-        assert_eq!(s.role_name().as_deref(), Some(unsafe { NSAccessibilityCheckBoxRole }));
-        assert_eq!(s.subrole_name().as_deref(), Some(unsafe { NSAccessibilitySwitchSubrole }));
-        assert_eq!(d.role_name().as_deref(), Some(unsafe { NSAccessibilityGroupRole }));
-        assert_eq!(d.subrole_name().as_deref(), Some(unsafe { NSAccessibilityDialogSubrole }));
-        assert!(d.modal(sel!(isAccessibilityModal)).as_bool());
-        assert!(!s.modal(sel!(isAccessibilityModal)).as_bool());
+        assert_eq!(s.role_name().as_deref(), Some(role::check_box()));
+        assert_eq!(s.subrole_name().as_deref(), Some(role::switch()));
+        assert_eq!(d.role_name().as_deref(), Some(role::group()));
+        assert_eq!(d.subrole_name().as_deref(), Some(role::dialog()));
+        assert!(d.modal());
+        assert!(!s.modal());
     }
 
     #[test]
@@ -544,17 +494,15 @@ mod tests {
         ));
         let text = element(&view, top(&view)[0]);
         let node = text.node().expect("listed");
-        assert!(read(text.label(sel!(accessibilityLabel))).is_none(), "label is nil for a text");
+        assert!(text.label().is_none(), "label is nil for a text");
         assert_eq!(
-            read(text.value(sel!(accessibilityValue)))
-                .and_then(|v| v.downcast::<NSString>().ok())
-                .map(|s| s.to_string()),
+            text.value().and_then(|v| v.downcast::<NSString>().ok()).map(|s| s.to_string()),
             Some("hello".to_string())
         );
         assert_eq!(node.role, Role::Text);
-        assert_eq!(text.role_name().as_deref(), Some(unsafe { NSAccessibilityStaticTextRole }));
+        assert_eq!(text.role_name().as_deref(), Some(role::static_text()));
         let button = element(&view, top(&view)[1]);
-        assert_eq!(button.role_name().as_deref(), Some(unsafe { NSAccessibilityButtonRole }));
+        assert_eq!(button.role_name().as_deref(), Some(role::button()));
     }
 
     #[test]
@@ -569,12 +517,11 @@ mod tests {
             ),
         ));
         let (check, slider) = (element(&view, top(&view)[0]), element(&view, top(&view)[1]));
-        let number =
-            |v: Option<Retained<AnyObject>>| v.and_then(|v| v.downcast_ref::<NSNumber>().map(|n| n.floatValue()));
-        assert_eq!(number(read(check.value(sel!(accessibilityValue)))), Some(1.));
-        assert_eq!(number(read(slider.value(sel!(accessibilityValue)))), Some(2.5));
-        assert_eq!(number(read(slider.min_value(sel!(accessibilityMinValue)))), Some(0.));
-        assert_eq!(number(read(slider.max_value(sel!(accessibilityMaxValue)))), Some(10.));
+        let number = |v: Option<Retained<Object>>| v.and_then(|v| v.downcast_ref::<NSNumber>().map(|n| n.f32_value()));
+        assert_eq!(number(check.value()), Some(1.));
+        assert_eq!(number(slider.value()), Some(2.5));
+        assert_eq!(number(slider.min_value()), Some(0.));
+        assert_eq!(number(slider.max_value()), Some(10.));
     }
 
     #[test]
@@ -587,12 +534,12 @@ mod tests {
                 .child(div().role(Role::Group).access_label("g")),
         ));
         let (button, group) = (element(&view, top(&view)[0]), element(&view, top(&view)[1]));
-        assert_eq!(button.own_action(sel!(accessibilityPerformPress)), Some(true));
-        assert_eq!(group.own_action(sel!(accessibilityPerformPress)), Some(false));
-        assert_eq!(button.own_action(sel!(description)), None, "another selector is the superclass's to answer");
-        assert!(button.perform_press(sel!(accessibilityPerformPress)).as_bool());
+        assert_eq!(button.own_action(selector!("accessibilityPerformPress")), Some(true));
+        assert_eq!(group.own_action(selector!("accessibilityPerformPress")), Some(false));
+        assert_eq!(button.own_action(selector!("description")), None, "another selector is the superclass's to answer");
+        assert!(button.perform_press());
         assert_eq!(clicks.get(), 1);
-        assert!(!group.perform_press(sel!(accessibilityPerformPress)).as_bool());
+        assert!(!group.perform_press());
         assert_eq!(clicks.get(), 1);
     }
 
@@ -606,9 +553,9 @@ mod tests {
                 true
             }))));
         let slider = element(&view, top(&view)[0]);
-        assert_eq!(slider.own_action(sel!(accessibilityPerformIncrement)), Some(true));
-        assert!(slider.perform_increment(sel!(accessibilityPerformIncrement)).as_bool());
-        assert!(slider.perform_decrement(sel!(accessibilityPerformDecrement)).as_bool());
+        assert_eq!(slider.own_action(selector!("accessibilityPerformIncrement")), Some(true));
+        assert!(slider.perform_increment());
+        assert!(slider.perform_decrement());
         assert_eq!(*keys.borrow(), vec!["right".to_string(), "left".to_string()]);
     }
 
@@ -618,12 +565,12 @@ mod tests {
             div().child(div().focusable().access_label("f")).child(text_input("").placeholder("name")),
         ));
         let (f, field) = (element(&view, top(&view)[0]), element(&view, top(&view)[1]));
-        assert_eq!(f.own_action(sel!(setAccessibilityFocused:)), Some(true));
-        f.set_focused(sel!(setAccessibilityFocused:), Bool::YES);
+        assert_eq!(f.own_action(selector!("setAccessibilityFocused:")), Some(true));
+        f.set_focused(true);
         assert_eq!(view.read_ui(|ui| ui.focused()).flatten(), Some(top(&view)[0]));
-        assert_eq!(field.own_action(sel!(setAccessibilityValue:)), Some(true));
-        let text = NSString::from_str("Ada");
-        unsafe { field.set_value(sel!(setAccessibilityValue:), Some(&text)) };
+        assert_eq!(field.own_action(selector!("setAccessibilityValue:")), Some(true));
+        let text = NSString::from_text("Ada");
+        field.set_value(Some(text.as_object()));
         assert_eq!(
             view.read_ui(|ui| ui.input_text(top(&view)[1]).map(str::to_string)).flatten(),
             Some("Ada".to_string())
@@ -644,8 +591,8 @@ mod tests {
         assert!(stale.node().is_none());
         assert!(stale.role_name().is_none());
         assert!(stale.child_elements().is_none());
-        assert_eq!(stale.own_action(sel!(accessibilityPerformPress)), Some(false));
-        assert!(!stale.perform_press(sel!(accessibilityPerformPress)).as_bool());
+        assert_eq!(stale.own_action(selector!("accessibilityPerformPress")), Some(false));
+        assert!(!stale.perform_press());
         assert_eq!(clicks.get(), 0);
     }
 
@@ -653,8 +600,8 @@ mod tests {
     fn an_element_without_a_window_has_a_zero_frame_and_the_view_answers_for_no_hit_and_no_focus() {
         let view = seeded(prepared(div().child(div().role(Role::Button).access_label("ok"))));
         let button = element(&view, top(&view)[0]);
-        assert_eq!(button.frame(sel!(accessibilityFrame)).size.width, 0.);
-        let hit = view.access_hit_test(NSPoint::new(5., 5.));
+        assert_eq!(button.frame().size.width, 0.);
+        let hit = view.access_hit_test(CGPoint { x: 5., y: 5. });
         assert_eq!(Retained::as_ptr(&hit), Retained::as_ptr(&view.as_any()));
         let focused = view.access_focused();
         assert_eq!(Retained::as_ptr(&focused), Retained::as_ptr(&view.as_any()));
@@ -677,7 +624,7 @@ mod tests {
     /// A view that has been asked once, so its changes are kept. Nothing is posted by these tests.
     fn asked(ui: Ui) -> Retained<OrganzaView> {
         let view = seeded(ui);
-        view.ivars().access.borrow_mut().active = true;
+        view.state().access.borrow_mut().active = true;
         view
     }
 
@@ -693,7 +640,7 @@ mod tests {
         let view = blank();
         let next = Snapshot::new(prepared(div().child(div().role(Role::Button).access_label("ok"))).access_tree());
         assert!(view.pending(next).is_empty());
-        assert!(view.ivars().access.borrow().snapshot.children(None).is_empty(), "nothing was kept");
+        assert!(view.state().access.borrow().snapshot.children(None).is_empty(), "nothing was kept");
     }
 
     #[test]
@@ -703,7 +650,7 @@ mod tests {
         ));
         let list = view.pending(edited(&view, |n| n.reverse()));
         assert_eq!(list.len(), 1);
-        assert!(std::ptr::eq(list[0].1, unsafe { NSAccessibilityLayoutChangedNotification }));
+        assert!(std::ptr::eq(list[0].1, change::layout()));
         assert_eq!(Retained::as_ptr(&list[0].0), Retained::as_ptr(&view.as_any()));
     }
 
@@ -712,9 +659,9 @@ mod tests {
         let view = asked(prepared(div().child(div().role(Role::Button).access_label("ok"))));
         let list = view.pending(edited(&view, |n| n[0].label = "saved".into()));
         assert_eq!(list.len(), 1);
-        assert!(std::ptr::eq(list[0].1, unsafe { NSAccessibilityTitleChangedNotification }));
+        assert!(std::ptr::eq(list[0].1, change::title()));
         let children = view.access_children().expect("the top nodes");
-        assert_eq!(Retained::as_ptr(&list[0].0), Retained::as_ptr(&children.objectAtIndex(0)));
+        assert_eq!(Retained::as_ptr(&list[0].0), Retained::as_ptr(&children.object_at(0)));
     }
 
     #[test]
@@ -724,9 +671,9 @@ mod tests {
         )));
         let list = view.pending(edited(&view, |n| n[0].value = AccessValue::Number { now: 3., min: 0., max: 9. }));
         assert_eq!(list.len(), 1);
-        assert!(std::ptr::eq(list[0].1, unsafe { NSAccessibilityValueChangedNotification }));
+        assert!(std::ptr::eq(list[0].1, change::value()));
         let children = view.access_children().expect("the top nodes");
-        assert_eq!(Retained::as_ptr(&list[0].0), Retained::as_ptr(&children.objectAtIndex(0)));
+        assert_eq!(Retained::as_ptr(&list[0].0), Retained::as_ptr(&children.object_at(0)));
     }
 
     #[test]
@@ -734,9 +681,9 @@ mod tests {
         let view = asked(prepared(div().child(div().focusable().access_label("f"))));
         let list = view.pending(edited(&view, |n| n[0].focused = true));
         assert_eq!(list.len(), 1);
-        assert!(std::ptr::eq(list[0].1, unsafe { NSAccessibilityFocusedUIElementChangedNotification }));
+        assert!(std::ptr::eq(list[0].1, change::focus()));
         let children = view.access_children().expect("the top nodes");
-        assert_eq!(Retained::as_ptr(&list[0].0), Retained::as_ptr(&children.objectAtIndex(0)));
+        assert_eq!(Retained::as_ptr(&list[0].0), Retained::as_ptr(&children.object_at(0)));
     }
 
     #[test]
@@ -750,10 +697,10 @@ mod tests {
             n.remove(1);
         }));
         assert_eq!(list.len(), 2, "the node goes, and the layout changes");
-        assert!(std::ptr::eq(list[0].1, unsafe { NSAccessibilityUIElementDestroyedNotification }));
+        assert!(std::ptr::eq(list[0].1, change::destroyed()));
         assert_eq!(Retained::as_ptr(&list[0].0), Retained::as_ptr(&element));
-        assert!(std::ptr::eq(list[1].1, unsafe { NSAccessibilityLayoutChangedNotification }));
-        assert!(!view.ivars().access.borrow().elements.contains_key(&b), "the element left the cache");
+        assert!(std::ptr::eq(list[1].1, change::layout()));
+        assert!(!view.state().access.borrow().elements.contains_key(&b), "the element left the cache");
     }
 
     #[test]
@@ -761,13 +708,13 @@ mod tests {
         let view = asked(prepared(
             div().child(div().role(Role::Button).access_label("a")).child(div().role(Role::Button).access_label("b")),
         ));
-        assert!(view.ivars().access.borrow().elements.is_empty());
+        assert!(view.state().access.borrow().elements.is_empty());
         let list = view.pending(edited(&view, |n| {
             n.remove(1);
         }));
         assert_eq!(list.len(), 1, "only the layout changes");
-        assert!(std::ptr::eq(list[0].1, unsafe { NSAccessibilityLayoutChangedNotification }));
-        assert!(view.ivars().access.borrow().elements.is_empty(), "no element was made to say goodbye");
+        assert!(std::ptr::eq(list[0].1, change::layout()));
+        assert!(view.state().access.borrow().elements.is_empty(), "no element was made to say goodbye");
     }
 
     #[test]

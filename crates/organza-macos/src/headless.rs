@@ -11,6 +11,7 @@ use organza::{El, Key, Menu, Size, Ui, div};
 use crate::coretext::CoreText;
 use crate::png;
 use crate::renderer::Renderer;
+use crate::sys::autoreleasepool;
 use crate::{App, FrameInfo, WindowOptions, frame_time};
 use organza::press;
 
@@ -78,7 +79,7 @@ impl Headless {
 
     /// Runs one application frame, at the next step of 60 Hz.
     pub fn frame(&mut self) {
-        objc2::rc::autoreleasepool(|_| {
+        autoreleasepool(|| {
             self.frames += 1;
             let now = frame_time(self.start, self.frames);
             self.ui.advance_to(now);
@@ -93,13 +94,13 @@ impl Headless {
     /// for the GPU and returns its time for the frame in seconds. `None` when
     /// Metal gave no texture or command buffer.
     pub fn draw(&mut self) -> Option<f64> {
-        objc2::rc::autoreleasepool(|_| self.renderer.draw_offscreen(&self.ui, self.width, self.height))
+        autoreleasepool(|| self.renderer.draw_offscreen(&self.ui, self.width, self.height))
     }
 
     /// Gives memory back, as a window does by itself: at rest with
     /// [`organza::Trim::Idle`], hidden with [`organza::Trim::Hidden`].
     pub fn trim(&mut self, how: organza::Trim) {
-        objc2::rc::autoreleasepool(|_| {
+        autoreleasepool(|| {
             self.ui.trim_memory(how);
             self.renderer.trim(how);
         });
@@ -108,7 +109,7 @@ impl Headless {
     /// Draws the current state, including changes made since the last frame,
     /// and writes it to `path` as a PNG.
     pub fn save(&mut self, path: &Path) -> io::Result<()> {
-        objc2::rc::autoreleasepool(|_| {
+        autoreleasepool(|| {
             self.ui.prepare();
             let mut pixels = self.renderer.capture(&self.ui, self.width, self.height);
             png::write(path, &mut pixels, self.width, self.height)

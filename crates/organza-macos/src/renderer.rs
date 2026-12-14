@@ -4,26 +4,25 @@
 
 use std::io;
 use std::ops::Range;
-use std::ptr::NonNull;
 use std::rc::Rc;
 
-use dispatch2::DispatchSemaphore;
-use objc2::rc::Retained;
-use objc2::runtime::ProtocolObject;
-use objc2_foundation::{NSError, NSString};
-use objc2_metal::{
-    MTLBlendFactor, MTLBuffer, MTLClearColor, MTLCommandBuffer, MTLCommandEncoder, MTLCommandQueue, MTLCompareFunction,
-    MTLDataType, MTLDepthStencilDescriptor, MTLDepthStencilState, MTLDevice, MTLDrawable, MTLFunctionConstantValues,
-    MTLGPUFamily, MTLLibrary, MTLLoadAction, MTLPixelFormat, MTLPrimitiveType, MTLRenderCommandEncoder,
-    MTLRenderPassDescriptor, MTLRenderPipelineDescriptor, MTLRenderPipelineState, MTLResourceOptions, MTLScissorRect,
-    MTLStorageMode, MTLStoreAction, MTLTexture, MTLTextureDescriptor, MTLTextureUsage,
-};
-use objc2_quartz_core::{CAMetalDrawable, CAMetalLayer};
 use organza::hash::FastMap;
 use organza::scene::{Instance, KIND_ARC, KIND_GLYPH, KIND_POLY4, KIND_QUAD, KIND_SEGMENT, KIND_SHADOW, buffer_room};
 use organza::{Color, ImageId, Trim, Ui};
 
 use crate::atlas::{self, Atlas, Kind, SharedAtlas};
+use crate::sys::block::Block;
+use crate::sys::dispatch::Semaphore;
+use crate::sys::foundation::{NSError, NSString};
+use crate::sys::geometry::{MTLClearColor, MTLScissorRect};
+use crate::sys::metal::{
+    MTLBlendFactor, MTLBuffer, MTLCommandBuffer, MTLCommandQueue, MTLCompareFunction, MTLDataType,
+    MTLDepthStencilDescriptor, MTLDepthStencilState, MTLDevice, MTLFunctionConstantValues, MTLGPUFamily, MTLLoadAction,
+    MTLPixelFormat, MTLPrimitiveType, MTLRenderPassDescriptor, MTLRenderPipelineDescriptor, MTLRenderPipelineState,
+    MTLResourceOptions, MTLStorageMode, MTLStoreAction, MTLTexture, MTLTextureDescriptor, MTLTextureUsage,
+};
+use crate::sys::quartz::CAMetalLayer;
+use crate::sys::{Object, Retained};
 
 pub const FRAMES_IN_FLIGHT: usize = 3;
 
@@ -169,7 +168,7 @@ const DEPTH_NUMBERS: usize = 1 << 24;
 /// A draw call of the plan, with all it needs, so that the solid pass and
 /// the colour pass draw the same.
 struct Draw {
-    buffer: Retained<Buffer>,
+    buffer: Retained<MTLBuffer>,
     /// The byte offset of the call's first instance in `buffer`.
     offset: usize,
     len: usize,
@@ -178,16 +177,12 @@ struct Draw {
     ring: bool,
     scissor: MTLScissorRect,
     uniforms: Uniforms,
-    image: Option<Retained<Texture>>,
+    image: Option<Retained<MTLTexture>>,
 }
-
-pub type Device = ProtocolObject<dyn MTLDevice>;
-type Buffer = ProtocolObject<dyn MTLBuffer>;
-pub type Texture = ProtocolObject<dyn MTLTexture>;
 
 /// One buffer of a layer's instances, and the frame that last drew from it.
 struct GpuBuffer {
-    buffer: Retained<Buffer>,
+    buffer: Retained<MTLBuffer>,
     capacity: usize,
     /// The layer version the instances in it have.
     version: u64,
@@ -202,7 +197,7 @@ struct GpuBuffer {
 /// A layer's instances on the GPU, as a draw call needs them.
 #[derive(Clone)]
 struct Uploaded {
-    buffer: Retained<Buffer>,
+    buffer: Retained<MTLBuffer>,
     kinds: u32,
     rings: Rc<Vec<u32>>,
 }
@@ -234,9 +229,9 @@ fn recent(last: Option<usize>, frame: usize) -> bool {
 
 /// Copies the instances in `ranges` into `buffer` at their own indices. The
 /// ranges lie inside `instances`.
-fn write_ranges(buffer: &Buffer, instances: &[Instance], ranges: &[Range<u32>]) {
+fn write_ranges(buffer: &MTLBuffer, instances: &[Instance], ranges: &[Range<u32>]) {
     let stride = std::mem::size_of::<Instance>();
-    let base = buffer.contents().as_ptr().cast::<u8>();
+    let base = buffer.contents().cast::<u8>();
     for range in ranges {
         let start = range.start as usize;
         // SAFETY: the buffer holds at least as many bytes as `instances`,
@@ -255,35 +250,38 @@ fn write_ranges(buffer: &Buffer, instances: &[Instance], ranges: &[Range<u32>]) 
 /// Draws a [`Ui`] with Metal. One `Renderer` draws one `Ui` for its whole
 /// life: it keeps the GPU buffers of that Ui's layers and its image textures.
 pub struct Renderer {
-    device: Retained<Device>,
-    queue: Retained<ProtocolObject<dyn MTLCommandQueue>>,
+    device: Retained<MTLDevice>,
+    queue: Retained<MTLCommandQueue>,
     /// One for each set of kinds in [`PIPELINE_KINDS`]: the first for a
     /// pass with no depth target, the second for one with.
-    pipelines: [Vec<Retained<ProtocolObject<dyn MTLRenderPipelineState>>>; 2],
+    pipelines: [Vec<Retained<MTLRenderPipelineState>>; 2],
     /// The solid pass: the colour and the depth of the middles of opaque boxes.
-    solid_pipeline: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
+    solid_pipeline: Retained<MTLRenderPipelineState>,
     /// Keeps the nearest solid middle, and writes its depth.
-    depth_write: Retained<ProtocolObject<dyn MTLDepthStencilState>>,
+    depth_write: Retained<MTLDepthStencilState>,
     /// Lets a pixel through unless a solid middle there is its own or nearer.
-    depth_test: Retained<ProtocolObject<dyn MTLDepthStencilState>>,
+    depth_test: Retained<MTLDepthStencilState>,
     /// The depth target, the size of the last target drawn. Only the GPU's
     /// tile memory holds it where the GPU can do that.
-    depth: Option<Retained<Texture>>,
+    depth: Option<Retained<MTLTexture>>,
     /// Mask glyphs, icons: one byte a pixel.
     pub(crate) atlas: SharedAtlas,
     /// Emoji, drawn in their own colours. Made by the first emoji.
     pub(crate) colour: SharedAtlas,
     /// One texture per image in use. Images never change, so each is written once.
-    images: FastMap<ImageId, Retained<Texture>>,
+    images: FastMap<ImageId, Retained<MTLTexture>>,
     layers: Vec<GpuLayer>,
-    semaphore: dispatch2::DispatchRetained<DispatchSemaphore>,
+    semaphore: Retained<Semaphore>,
+    /// What every command buffer runs when the GPU is done with it: the
+    /// signal of the semaphore. One block serves every frame.
+    done: Retained<Block<*const Object>>,
     /// The number of frames encoded so far.
     frame: usize,
     clear: [f64; 4],
     /// Whether what the page does not cover stays clear, for the glass behind it.
     see_through: bool,
     /// The texture [`Renderer::draw_offscreen`] draws into, kept between frames.
-    offscreen: Option<Retained<Texture>>,
+    offscreen: Option<Retained<MTLTexture>>,
     /// The bytes uploaded to instance buffers, for the tests.
     #[cfg(test)]
     written_bytes: usize,
@@ -315,35 +313,33 @@ struct Uniforms {
 
 /// An error for a Metal call that failed, with the reason Metal gives.
 fn metal_error(what: &str, error: &NSError) -> io::Error {
-    io::Error::other(format!("{what}: {}", error.localizedDescription()))
+    io::Error::other(format!("{what}: {}", error.localized_description()))
 }
 
 impl Renderer {
     /// A renderer on the system's Metal device. An error when the Mac has no
     /// device, command queue, shader, pipeline or atlas texture.
     pub fn new() -> io::Result<Renderer> {
-        let device = objc2_metal::MTLCreateSystemDefaultDevice().ok_or_else(|| io::Error::other("no Metal device"))?;
-        let queue = device.newCommandQueue().ok_or_else(|| io::Error::other("no Metal command queue"))?;
-        let source = NSString::from_str(include_str!("shader.metal"));
-        let library = device
-            .newLibraryWithSource_options_error(&source, None)
-            .map_err(|error| metal_error("the shader does not compile", &error))?;
-        let vs = library
-            .newFunctionWithName(&NSString::from_str("vs"))
-            .ok_or_else(|| io::Error::other("no shader function vs"))?;
+        let device = MTLDevice::system_default().ok_or_else(|| io::Error::other("no Metal device"))?;
+        let queue = device.new_command_queue().ok_or_else(|| io::Error::other("no Metal command queue"))?;
+        let source = NSString::from_text(include_str!("shader.metal"));
+        let library = device.compile(&source).map_err(|error| metal_error("the shader does not compile", &error))?;
+        let vs =
+            library.function(&NSString::from_text("vs")).ok_or_else(|| io::Error::other("no shader function vs"))?;
         let desc = MTLRenderPipelineDescriptor::new();
-        desc.setVertexFunction(Some(&vs));
-        let attachment = unsafe { desc.colorAttachments().objectAtIndexedSubscript(0) };
-        attachment.setPixelFormat(MTLPixelFormat::BGRA8Unorm);
-        attachment.setBlendingEnabled(true);
-        attachment.setSourceRGBBlendFactor(MTLBlendFactor::One);
-        attachment.setSourceAlphaBlendFactor(MTLBlendFactor::One);
-        attachment.setDestinationRGBBlendFactor(MTLBlendFactor::OneMinusSourceAlpha);
-        attachment.setDestinationAlphaBlendFactor(MTLBlendFactor::OneMinusSourceAlpha);
+        desc.set_vertex_function(Some(&vs));
+        let attachment = desc.color_attachments().at(0);
+        attachment.set_pixel_format(MTLPixelFormat::BGRA8Unorm);
+        attachment.set_blending(true);
+        attachment.set_source_rgb_factor(MTLBlendFactor::One);
+        attachment.set_source_alpha_factor(MTLBlendFactor::One);
+        attachment.set_destination_rgb_factor(MTLBlendFactor::OneMinusSourceAlpha);
+        attachment.set_destination_alpha_factor(MTLBlendFactor::OneMinusSourceAlpha);
         let mut pipelines = [Vec::new(), Vec::new()];
         for kinds in PIPELINE_KINDS {
             let constants = MTLFunctionConstantValues::new();
-            unsafe { constants.setConstantValue_type_atIndex(NonNull::from(&kinds).cast(), MTLDataType::UInt, 0) };
+            // SAFETY: `kinds` is a `u32`, which is the shader's `uint`.
+            unsafe { constants.set_value((&raw const kinds).cast(), MTLDataType::UInt, 0) };
             for (depth, set) in pipelines.iter_mut().enumerate() {
                 let (name, format) = if depth == 1 {
                     ("fs_depth", MTLPixelFormat::Depth32Float)
@@ -351,33 +347,29 @@ impl Renderer {
                     ("fs", MTLPixelFormat::Invalid)
                 };
                 let fs = library
-                    .newFunctionWithName_constantValues_error(&NSString::from_str(name), &constants)
+                    .specialized(&NSString::from_text(name), &constants)
                     .map_err(|error| metal_error("no fragment shader", &error))?;
-                desc.setFragmentFunction(Some(&fs));
-                desc.setDepthAttachmentPixelFormat(format);
-                let pipeline = device
-                    .newRenderPipelineStateWithDescriptor_error(&desc)
-                    .map_err(|error| metal_error("no render pipeline", &error))?;
+                desc.set_fragment_function(Some(&fs));
+                desc.set_depth_format(format);
+                let pipeline = device.pipeline(&desc).map_err(|error| metal_error("no render pipeline", &error))?;
                 set.push(pipeline);
             }
         }
         let function = |name: &str| {
             library
-                .newFunctionWithName(&NSString::from_str(name))
+                .function(&NSString::from_text(name))
                 .ok_or_else(|| io::Error::other(format!("no shader function {name}")))
         };
-        desc.setVertexFunction(Some(&*function("vs_solid")?));
-        desc.setFragmentFunction(Some(&*function("fs_solid")?));
-        desc.setDepthAttachmentPixelFormat(MTLPixelFormat::Depth32Float);
-        attachment.setBlendingEnabled(false);
-        let solid_pipeline = device
-            .newRenderPipelineStateWithDescriptor_error(&desc)
-            .map_err(|error| metal_error("no solid pipeline", &error))?;
+        desc.set_vertex_function(Some(&*function("vs_solid")?));
+        desc.set_fragment_function(Some(&*function("fs_solid")?));
+        desc.set_depth_format(MTLPixelFormat::Depth32Float);
+        attachment.set_blending(false);
+        let solid_pipeline = device.pipeline(&desc).map_err(|error| metal_error("no solid pipeline", &error))?;
         let depth_state = |compare: MTLCompareFunction, write: bool| {
             let desc = MTLDepthStencilDescriptor::new();
-            desc.setDepthCompareFunction(compare);
-            desc.setDepthWriteEnabled(write);
-            device.newDepthStencilStateWithDescriptor(&desc).ok_or_else(|| io::Error::other("no depth state"))
+            desc.set_compare(compare);
+            desc.set_write(write);
+            device.new_depth_state(&desc).ok_or_else(|| io::Error::other("no depth state"))
         };
         let depth_write = depth_state(MTLCompareFunction::Greater, true)?;
         let depth_test = depth_state(MTLCompareFunction::Greater, false)?;
@@ -386,6 +378,9 @@ impl Renderer {
             return Err(io::Error::other("no mask atlas texture"));
         }
         let colour = Atlas::shared(&device, Kind::Colour);
+        let semaphore = Semaphore::new(FRAMES_IN_FLIGHT as u8);
+        let signalled = semaphore.clone();
+        let done = Block::new(move |_: *const Object| signalled.signal());
         Ok(Renderer {
             device,
             queue,
@@ -398,7 +393,8 @@ impl Renderer {
             colour,
             images: FastMap::default(),
             layers: Vec::new(),
-            semaphore: DispatchSemaphore::new(FRAMES_IN_FLIGHT as isize),
+            semaphore,
+            done,
             frame: 0,
             clear: [1., 1., 1., 1.],
             see_through: false,
@@ -438,24 +434,17 @@ impl Renderer {
     /// The depth target for a target of `width` by `height` pixels: the kept
     /// one, or a new one when the size changed. In tile memory only on a GPU
     /// that has it, as Apple's GPUs do.
-    fn depth_target(&mut self, width: usize, height: usize) -> Option<Retained<Texture>> {
+    fn depth_target(&mut self, width: usize, height: usize) -> Option<Retained<MTLTexture>> {
         if let Some(depth) = &self.depth
             && (depth.width(), depth.height()) == (width, height)
         {
             return Some(depth.clone());
         }
-        let desc = unsafe {
-            MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(
-                MTLPixelFormat::Depth32Float,
-                width,
-                height,
-                false,
-            )
-        };
-        desc.setUsage(MTLTextureUsage::RenderTarget);
-        let tiled = self.device.supportsFamily(MTLGPUFamily::Apple1);
-        desc.setStorageMode(if tiled { MTLStorageMode::Memoryless } else { MTLStorageMode::Private });
-        self.depth = self.device.newTextureWithDescriptor(&desc);
+        let desc = MTLTextureDescriptor::flat(MTLPixelFormat::Depth32Float, width, height, false);
+        desc.set_usage(MTLTextureUsage::RenderTarget);
+        let tiled = self.device.supports_family(MTLGPUFamily::Apple1);
+        desc.set_storage_mode(if tiled { MTLStorageMode::Memoryless } else { MTLStorageMode::Private });
+        self.depth = self.device.new_texture(&desc);
         self.depth.clone()
     }
 
@@ -486,7 +475,7 @@ impl Renderer {
     }
 
     /// The Metal device this renderer draws with, for a layer that the app makes itself.
-    pub fn device(&self) -> &Device {
+    pub fn device(&self) -> &MTLDevice {
         &self.device
     }
 
@@ -514,8 +503,7 @@ impl Renderer {
             Some(index) => index,
             None => {
                 let capacity = buffer_room(bytes);
-                let buffer =
-                    self.device.newBufferWithLength_options(capacity, MTLResourceOptions::StorageModeShared)?;
+                let buffer = self.device.new_buffer(capacity, MTLResourceOptions::StorageModeShared)?;
                 gpu.buffers.push(GpuBuffer {
                     buffer,
                     capacity,
@@ -562,7 +550,7 @@ impl Renderer {
     }
 
     /// The texture of an image, made and filled the first time it is drawn.
-    fn image_texture(&mut self, ui: &Ui, id: ImageId) -> Option<Retained<Texture>> {
+    fn image_texture(&mut self, ui: &Ui, id: ImageId) -> Option<Retained<MTLTexture>> {
         if let Some(texture) = self.images.get(&id) {
             return Some(texture.clone());
         }
@@ -579,8 +567,8 @@ impl Renderer {
 
     /// Draws the plan `ui.prepare()` returned into the layer's next drawable.
     pub fn draw(&mut self, ui: &Ui, layer: &CAMetalLayer) {
-        self.semaphore.wait(dispatch2::DispatchTime::FOREVER);
-        let Some(drawable) = layer.nextDrawable() else {
+        self.semaphore.wait();
+        let Some(drawable) = layer.next_drawable() else {
             self.semaphore.signal();
             return;
         };
@@ -588,13 +576,8 @@ impl Renderer {
             self.semaphore.signal();
             return;
         };
-        let semaphore = self.semaphore.clone();
-        let done = block2::RcBlock::new(move |_: NonNull<ProtocolObject<dyn MTLCommandBuffer>>| {
-            semaphore.signal();
-        });
-        unsafe { commands.addCompletedHandler(block2::RcBlock::as_ptr(&done)) };
-        let drawable: &ProtocolObject<dyn MTLDrawable> = ProtocolObject::from_ref(&*drawable);
-        commands.presentDrawable(drawable);
+        commands.on_completed(&self.done);
+        commands.present(&drawable);
         commands.commit();
     }
 
@@ -604,21 +587,14 @@ impl Renderer {
         if width == 0 || height == 0 {
             return Vec::new();
         }
-        self.semaphore.wait(dispatch2::DispatchTime::FOREVER);
-        let desc = unsafe {
-            MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(
-                MTLPixelFormat::BGRA8Unorm,
-                width,
-                height,
-                false,
-            )
-        };
-        desc.setUsage(MTLTextureUsage::RenderTarget);
-        desc.setStorageMode(MTLStorageMode::Shared);
-        let target = self.device.newTextureWithDescriptor(&desc).expect("capture texture");
+        self.semaphore.wait();
+        let desc = MTLTextureDescriptor::flat(MTLPixelFormat::BGRA8Unorm, width, height, false);
+        desc.set_usage(MTLTextureUsage::RenderTarget);
+        desc.set_storage_mode(MTLStorageMode::Shared);
+        let target = self.device.new_texture(&desc).expect("capture texture");
         if let Some(commands) = self.encode(ui, &target) {
             commands.commit();
-            commands.waitUntilCompleted();
+            commands.wait_until_completed();
         }
         self.semaphore.signal();
 
@@ -635,33 +611,26 @@ impl Renderer {
             return None;
         }
         if self.offscreen.as_ref().is_none_or(|t| (t.width(), t.height()) != (width, height)) {
-            let desc = unsafe {
-                MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(
-                    MTLPixelFormat::BGRA8Unorm,
-                    width,
-                    height,
-                    false,
-                )
-            };
-            desc.setUsage(MTLTextureUsage::RenderTarget);
-            desc.setStorageMode(MTLStorageMode::Private);
-            self.offscreen = Some(self.device.newTextureWithDescriptor(&desc)?);
+            let desc = MTLTextureDescriptor::flat(MTLPixelFormat::BGRA8Unorm, width, height, false);
+            desc.set_usage(MTLTextureUsage::RenderTarget);
+            desc.set_storage_mode(MTLStorageMode::Private);
+            self.offscreen = Some(self.device.new_texture(&desc)?);
         }
         let target = self.offscreen.clone()?;
-        self.semaphore.wait(dispatch2::DispatchTime::FOREVER);
+        self.semaphore.wait();
         let commands = self.encode(ui, &target);
         if let Some(commands) = &commands {
             commands.commit();
-            commands.waitUntilCompleted();
+            commands.wait_until_completed();
         }
         self.semaphore.signal();
-        commands.map(|c| c.GPUEndTime() - c.GPUStartTime())
+        commands.map(|c| c.gpu_end() - c.gpu_start())
     }
 
     /// Records the plan into a command buffer that draws into `target`, and
     /// returns it uncommitted. `None` when Metal gives no buffer, encoder or
     /// depth target.
-    fn encode(&mut self, ui: &Ui, target: &Texture) -> Option<Retained<ProtocolObject<dyn MTLCommandBuffer>>> {
+    fn encode(&mut self, ui: &Ui, target: &MTLTexture) -> Option<Retained<MTLCommandBuffer>> {
         let frame = self.frame;
         self.frame += 1;
         self.release(ui, frame);
@@ -678,10 +647,10 @@ impl Renderer {
         let depth = if solids { Some(self.depth_target(tw, th)?) } else { None };
 
         let pass = MTLRenderPassDescriptor::new();
-        let color = unsafe { pass.colorAttachments().objectAtIndexedSubscript(0) };
-        color.setTexture(Some(target));
-        color.setLoadAction(MTLLoadAction::Clear);
-        color.setStoreAction(MTLStoreAction::Store);
+        let color = pass.color_attachments().at(0);
+        color.set_texture(Some(target));
+        color.set_load_action(MTLLoadAction::Clear);
+        color.set_store_action(MTLStoreAction::Store);
         let [r, g, b, a] = match backdrop {
             Some(c) => {
                 let channel = |shift: u32| f64::from((c >> shift) & 0xff) / 255.;
@@ -690,70 +659,66 @@ impl Renderer {
             None if self.see_through => [0.; 4],
             None => self.clear,
         };
-        color.setClearColor(MTLClearColor { red: r, green: g, blue: b, alpha: a });
+        color.set_clear_color(MTLClearColor { red: r, green: g, blue: b, alpha: a });
         if let Some(depth) = &depth {
-            let attachment = pass.depthAttachment();
-            attachment.setTexture(Some(depth));
-            attachment.setLoadAction(MTLLoadAction::Clear);
-            attachment.setStoreAction(MTLStoreAction::DontCare);
-            attachment.setClearDepth(CLEAR_DEPTH);
+            let attachment = pass.depth_attachment();
+            attachment.set_texture(Some(depth));
+            attachment.set_load_action(MTLLoadAction::Clear);
+            attachment.set_store_action(MTLStoreAction::DontCare);
+            attachment.set_clear_depth(CLEAR_DEPTH);
         }
 
-        let commands = self.queue.commandBuffer()?;
-        let encoder = commands.renderCommandEncoderWithDescriptor(&pass)?;
+        let commands = self.queue.command_buffer()?;
+        let encoder = commands.render_encoder(&pass)?;
         let mask = self.atlas.borrow().texture().cloned();
         if let Some(mask) = &mask {
+            // SAFETY: the shader reads flat textures at 0, 1 and 2.
             unsafe {
-                encoder.setFragmentTexture_atIndex(Some(mask), 0);
-                encoder.setFragmentTexture_atIndex(Some(mask), 1);
+                encoder.set_fragment_texture(Some(mask), 0);
+                encoder.set_fragment_texture(Some(mask), 1);
             }
         }
         if let Some(colour) = &self.colour.borrow().texture().cloned() {
-            unsafe { encoder.setFragmentTexture_atIndex(Some(colour), 2) };
+            // SAFETY: as above.
+            unsafe { encoder.set_fragment_texture(Some(colour), 2) };
         }
 
+        // SAFETY: the shaders read the instances of the call at 0, which are in the buffer, and the
+        // uniforms at 1, which are as the shader has them. `draws` cut the rectangle to the target.
         let set = |draw: &Draw| unsafe {
-            encoder.setVertexBuffer_offset_atIndex(Some(&draw.buffer), draw.offset, 0);
-            let uniforms = NonNull::from(&draw.uniforms).cast();
-            encoder.setVertexBytes_length_atIndex(uniforms, std::mem::size_of::<Uniforms>(), 1);
-            encoder.setScissorRect(draw.scissor);
+            encoder.set_vertex_buffer(Some(&draw.buffer), draw.offset, 0);
+            encoder.set_vertex_bytes((&raw const draw.uniforms).cast(), size_of::<Uniforms>(), 1);
+            encoder.set_scissor(draw.scissor);
         };
-        let strip = |draw: &Draw| unsafe {
-            encoder.drawPrimitives_vertexStart_vertexCount_instanceCount(
-                MTLPrimitiveType::TriangleStrip,
-                0,
-                4,
-                draw.len,
-            );
-        };
+        // SAFETY: `set` ran for this call, and the textures are set.
+        let strip = |draw: &Draw| unsafe { encoder.draw(MTLPrimitiveType::TriangleStrip, 0, 4, draw.len) };
         if solids {
-            encoder.setRenderPipelineState(&self.solid_pipeline);
-            encoder.setDepthStencilState(Some(&self.depth_write));
+            encoder.set_pipeline(&self.solid_pipeline);
+            encoder.set_depth_state(Some(&self.depth_write));
             for draw in draws.iter().filter(|d| solid(d) && !d.ring) {
                 set(draw);
                 strip(draw);
             }
-            encoder.setDepthStencilState(Some(&self.depth_test));
+            encoder.set_depth_state(Some(&self.depth_test));
         }
         let pipelines = &self.pipelines[usize::from(solids)];
         let mut pipeline = None;
         for draw in &draws {
             let wanted = if self.specialize() { pipeline_for(draw.kinds) } else { PIPELINE_KINDS.len() - 1 };
             if pipeline != Some(wanted) {
-                encoder.setRenderPipelineState(&pipelines[wanted]);
+                encoder.set_pipeline(&pipelines[wanted]);
                 pipeline = Some(wanted);
             }
             if let Some(texture) = &draw.image {
-                unsafe { encoder.setFragmentTexture_atIndex(Some(texture), 1) };
+                // SAFETY: the shader reads a flat texture at 1.
+                unsafe { encoder.set_fragment_texture(Some(texture), 1) };
             }
             set(draw);
-            unsafe {
-                let uniforms = NonNull::from(&draw.uniforms).cast();
-                encoder.setFragmentBytes_length_atIndex(uniforms, std::mem::size_of::<Uniforms>(), 1);
-            }
+            // SAFETY: the uniforms are as the shader has them.
+            unsafe { encoder.set_fragment_bytes((&raw const draw.uniforms).cast(), size_of::<Uniforms>(), 1) };
             strip(draw);
         }
-        encoder.endEncoding();
+        encoder.end();
         Some(commands)
     }
 

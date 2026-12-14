@@ -4,25 +4,22 @@
 use std::io;
 use std::path::Path;
 
-use objc2::AnyThread;
-use objc2_app_kit::{NSBitmapImageFileType, NSBitmapImageRep};
-use objc2_core_graphics::CGBitmapContextCreateImage;
-use objc2_foundation::NSDictionary;
-
 use crate::bitmap::{Format, with_context};
+use crate::sys::appkit::{NSBitmapImageFileType, NSBitmapImageRep};
+use crate::sys::core_graphics::CGContext;
+use crate::sys::foundation::NSDictionary;
 
 /// Encodes `bgra` (`width * height` pixels, four bytes each, premultiplied)
 /// as PNG bytes.
 pub fn encode(bgra: &mut [u8], width: usize, height: usize) -> io::Result<Vec<u8>> {
     let failed = |what: &str| io::Error::other(format!("could not make the PNG: {what}"));
-    let image = with_context(bgra, width, height, Format::Bgra, |cx| CGBitmapContextCreateImage(Some(cx)))
+    let image = with_context(bgra, width, height, Format::Bgra, CGContext::image)
         .ok_or_else(|| failed("no bitmap context"))?
         .ok_or_else(|| failed("no image"))?;
-    let rep = NSBitmapImageRep::initWithCGImage(NSBitmapImageRep::alloc(), &image);
+    let rep = NSBitmapImageRep::from_image(&image);
     let properties = NSDictionary::new();
     // SAFETY: the PNG type takes no properties, so the empty dictionary is valid.
-    let data = unsafe { rep.representationUsingType_properties(NSBitmapImageFileType::PNG, &properties) }
-        .ok_or_else(|| failed("no PNG data"))?;
+    let data = unsafe { rep.file(NSBitmapImageFileType::PNG, &properties) }.ok_or_else(|| failed("no PNG data"))?;
     Ok(data.to_vec())
 }
 

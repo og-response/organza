@@ -2,11 +2,10 @@
 //! checked against and timed against. The same outline, fitted the same way,
 //! into an alpha-only bitmap whose rows run from the top.
 
-use objc2_core_foundation::CGFloat;
-use objc2_core_graphics::{
-    CGBitmapContextCreate, CGColorSpace, CGContext, CGImageAlphaInfo, CGLineCap, CGLineJoin, CGPathDrawingMode,
-};
 use organza::{FillRule, Icon, Path, Segment};
+
+use crate::sys::core_graphics::{CGColorSpace, CGContext, CGImageAlphaInfo, CGLineCap, CGLineJoin, CGPathDrawingMode};
+use crate::sys::geometry::CGFloat;
 
 /// The icon's coverage in a `width` by `height` alpha-only bitmap drawn by
 /// Core Graphics, one byte per pixel, row by row from the top. Empty when
@@ -17,13 +16,11 @@ pub fn rasterize_icon(icon: &Icon, width: u32, height: u32) -> Vec<u8> {
     if w == 0 || h == 0 {
         return bytes;
     }
-    let Some(gray) = CGColorSpace::new_device_gray() else { return bytes };
-    // SAFETY: `bytes` holds `w * h` bytes and outlives the context, which is
-    // dropped at the end of this block.
+    let Some(gray) = CGColorSpace::device_gray() else { return bytes };
     {
-        let context = unsafe {
-            CGBitmapContextCreate(bytes.as_mut_ptr().cast(), w, h, 8, w, Some(&gray), CGImageAlphaInfo::Only.0)
-        };
+        // SAFETY: `bytes` holds `w * h` bytes and outlives the context, which is
+        // dropped at the end of this block.
+        let context = unsafe { CGContext::bitmap(bytes.as_mut_ptr(), w, h, w, &gray, CGImageAlphaInfo::Only.0) };
         let Some(context) = context else { return bytes };
         draw(&context, icon, w, h);
     }
@@ -51,35 +48,34 @@ fn draw(context: &CGContext, icon: &Icon, w: usize, h: usize) {
             (Some(FillRule::EvenOdd), true) => CGPathDrawingMode::EOFillStroke,
         };
         if let Some(width) = shape.stroke {
-            CGContext::set_line_width(Some(context), (width * scale) as CGFloat);
-            CGContext::set_line_cap(Some(context), CGLineCap::Round);
-            CGContext::set_line_join(Some(context), CGLineJoin::Round);
+            context.set_line_width((width * scale) as CGFloat);
+            context.set_line_cap(CGLineCap::Round);
+            context.set_line_join(CGLineJoin::Round);
         }
         build(context, &shape.path, &at);
-        CGContext::draw_path(Some(context), mode);
+        context.draw_path(mode);
     }
 }
 
 /// Adds a Organza path to the context's current path.
 fn build(context: &CGContext, path: &Path, at: &impl Fn(f32, f32) -> (CGFloat, CGFloat)) {
-    let cx = Some(context);
     for segment in &path.segments {
         match *segment {
             Segment::Move(p) => {
                 let (x, y) = at(p.x, p.y);
-                CGContext::move_to_point(cx, x, y);
+                context.move_to(x, y);
             }
             Segment::Line(p) => {
                 let (x, y) = at(p.x, p.y);
-                CGContext::add_line_to_point(cx, x, y);
+                context.line_to(x, y);
             }
             Segment::Cubic(c1, c2, p) => {
                 let (x1, y1) = at(c1.x, c1.y);
                 let (x2, y2) = at(c2.x, c2.y);
                 let (x, y) = at(p.x, p.y);
-                CGContext::add_curve_to_point(cx, x1, y1, x2, y2, x, y);
+                context.curve_to(x1, y1, x2, y2, x, y);
             }
-            Segment::Close => CGContext::close_path(cx),
+            Segment::Close => context.close_path(),
         }
     }
 }

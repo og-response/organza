@@ -3,13 +3,11 @@
 
 use std::ffi::CString;
 
-use objc2::MainThreadOnly;
-use objc2::rc::Retained;
-use objc2::runtime::Sel;
-use objc2::sel;
-use objc2_app_kit::{NSApplication, NSEventModifierFlags, NSMenu, NSMenuItem};
-use objc2_foundation::{MainThreadMarker, NSString};
 use organza::{Key, Menu, MenuItem};
+
+use crate::sys::appkit::{NSApplication, NSEventModifierFlags, NSMenu, NSMenuItem};
+use crate::sys::foundation::NSString;
+use crate::sys::{MainThreadMarker, Retained, Sel, selector};
 
 /// The modifier keys of an item's key equivalent. Command is always held.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -64,7 +62,7 @@ pub const WINDOW: &[Item] = &[
 
 /// Shows the menu bar: [`build_bar`] as the application's main menu.
 pub fn install(mtm: MainThreadMarker, app: &NSApplication, title: &str, menus: &[Menu]) {
-    app.setMainMenu(Some(&build_bar(mtm, title, menus)));
+    app.set_main_menu(Some(&build_bar(mtm, title, menus)));
 }
 
 /// The menu bar, without showing it: the app menu, named `title`, then Edit,
@@ -74,22 +72,22 @@ pub fn install(mtm: MainThreadMarker, app: &NSApplication, title: &str, menus: &
 #[doc(hidden)]
 pub fn build_bar(mtm: MainThreadMarker, title: &str, menus: &[Menu]) -> Retained<NSMenu> {
     let bar = NSMenu::new(mtm);
-    bar.addItem(&submenu(mtm, title, title, APP));
-    bar.addItem(&submenu(mtm, "Edit", title, EDIT));
+    bar.add_item(&submenu(mtm, title, title, APP));
+    bar.add_item(&submenu(mtm, "Edit", title, EDIT));
     let mut tag = 0;
     for menu in menus {
-        bar.addItem(&app_submenu(mtm, menu, tag));
+        bar.add_item(&app_submenu(mtm, menu, tag));
         tag += menu.items.len();
     }
-    bar.addItem(&submenu(mtm, "Window", title, WINDOW));
+    bar.add_item(&submenu(mtm, "Window", title, WINDOW));
     bar
 }
 
 /// A menu bar entry that opens a menu with `items`.
 fn submenu(mtm: MainThreadMarker, title: &str, app: &str, items: &[Item]) -> Retained<NSMenuItem> {
-    let menu = NSMenu::initWithTitle(NSMenu::alloc(mtm), &NSString::from_str(title));
+    let menu = NSMenu::with_title(mtm, &NSString::from_text(title));
     for item in items {
-        menu.addItem(&entry(mtm, item, app));
+        menu.add_item(&entry(mtm, item, app));
     }
     holder(mtm, title, &menu)
 }
@@ -97,24 +95,18 @@ fn submenu(mtm: MainThreadMarker, title: &str, app: &str, items: &[Item]) -> Ret
 /// A menu bar entry for one of the app's menus. Its items are numbered from
 /// `first_tag`, as [`item_at`] reads them.
 fn app_submenu(mtm: MainThreadMarker, menu: &Menu, first_tag: usize) -> Retained<NSMenuItem> {
-    let ns_menu = NSMenu::initWithTitle(NSMenu::alloc(mtm), &NSString::from_str(&menu.title));
+    let ns_menu = NSMenu::with_title(mtm, &NSString::from_text(&menu.title));
     for (i, item) in menu.items.iter().enumerate() {
-        ns_menu.addItem(&app_entry(mtm, item, first_tag + i));
+        ns_menu.add_item(&app_entry(mtm, item, first_tag + i));
     }
     holder(mtm, &menu.title, &ns_menu)
 }
 
 /// The bar entry that opens `menu`.
 fn holder(mtm: MainThreadMarker, title: &str, menu: &NSMenu) -> Retained<NSMenuItem> {
-    let holder = unsafe {
-        NSMenuItem::initWithTitle_action_keyEquivalent(
-            NSMenuItem::alloc(mtm),
-            &NSString::from_str(title),
-            None,
-            &NSString::new(),
-        )
-    };
-    holder.setSubmenu(Some(menu));
+    // SAFETY: the item has no action.
+    let holder = unsafe { NSMenuItem::new(mtm, &NSString::from_text(title), None, &NSString::new()) };
+    holder.set_submenu(Some(menu));
     holder
 }
 
@@ -122,20 +114,14 @@ fn holder(mtm: MainThreadMarker, title: &str, menu: &NSMenu) -> Retained<NSMenuI
 /// with its `tag`, and shows its shortcut.
 fn app_entry(mtm: MainThreadMarker, item: &MenuItem, tag: usize) -> Retained<NSMenuItem> {
     if item.is_separator() {
-        return NSMenuItem::separatorItem(mtm);
+        return NSMenuItem::separator(mtm);
     }
-    let (key, flags) =
-        item.key().and_then(equivalent).unwrap_or_else(|| (String::new(), NSEventModifierFlags::empty()));
-    let menu_item = unsafe {
-        NSMenuItem::initWithTitle_action_keyEquivalent(
-            NSMenuItem::alloc(mtm),
-            &NSString::from_str(item.title()),
-            Some(sel!(organzaMenuItem:)),
-            &NSString::from_str(&key),
-        )
-    };
-    menu_item.setKeyEquivalentModifierMask(flags);
-    menu_item.setTag(tag as isize);
+    let (key, flags) = item.key().and_then(equivalent).unwrap_or_else(|| (String::new(), NSEventModifierFlags::EMPTY));
+    let (title, action) = (NSString::from_text(item.title()), selector!("organzaMenuItem:"));
+    // SAFETY: the view's method takes the item and answers nothing.
+    let menu_item = unsafe { NSMenuItem::new(mtm, &title, Some(action), &NSString::from_text(&key)) };
+    menu_item.set_modifiers(flags);
+    menu_item.set_tag(tag as isize);
     menu_item
 }
 
@@ -143,7 +129,7 @@ fn app_entry(mtm: MainThreadMarker, item: &MenuItem, tag: usize) -> Retained<NSM
 /// are lower case, and the modifiers are in the mask. None for a name that
 /// is not a key organza names.
 pub fn equivalent(key: &Key) -> Option<(String, NSEventModifierFlags)> {
-    let mut flags = NSEventModifierFlags::empty();
+    let mut flags = NSEventModifierFlags::EMPTY;
     for (held, flag) in [
         (key.control, NSEventModifierFlags::Control),
         (key.option, NSEventModifierFlags::Option),
@@ -151,7 +137,7 @@ pub fn equivalent(key: &Key) -> Option<(String, NSEventModifierFlags)> {
         (key.command, NSEventModifierFlags::Command),
     ] {
         if held {
-            flags |= flag;
+            flags = flags | flag;
         }
     }
     Some((key_text(&key.name)?, flags))
@@ -194,18 +180,14 @@ pub fn app_item(menus: &[Menu], tag: isize) -> Option<&MenuItem> {
 /// The AppKit item for `item`: an action with its key, or a separator.
 fn entry(mtm: MainThreadMarker, item: &Item, app: &str) -> Retained<NSMenuItem> {
     if item.title.is_empty() {
-        return NSMenuItem::separatorItem(mtm);
+        return NSMenuItem::separator(mtm);
     }
     let action = CString::new(item.action).expect("menu actions have no NUL");
-    let menu_item = unsafe {
-        NSMenuItem::initWithTitle_action_keyEquivalent(
-            NSMenuItem::alloc(mtm),
-            &NSString::from_str(&item_title(item.title, app)),
-            Some(Sel::register(&action)),
-            &NSString::from_str(item.key),
-        )
-    };
-    menu_item.setKeyEquivalentModifierMask(item.modifiers.flags());
+    let title = NSString::from_text(&item_title(item.title, app));
+    // SAFETY: every action in the tables takes its sender and answers nothing.
+    let menu_item =
+        unsafe { NSMenuItem::new(mtm, &title, Some(Sel::register(&action)), &NSString::from_text(item.key)) };
+    menu_item.set_modifiers(item.modifiers.flags());
     menu_item
 }
 
@@ -347,7 +329,7 @@ mod tests {
             | NSEventModifierFlags::Option
             | NSEventModifierFlags::Command;
         assert_eq!(equivalent(&key).map(|(_, flags)| flags), Some(all));
-        assert_eq!(equivalent(&shortcut("a")).map(|(_, flags)| flags), Some(NSEventModifierFlags::empty()));
+        assert_eq!(equivalent(&shortcut("a")).map(|(_, flags)| flags), Some(NSEventModifierFlags::EMPTY));
     }
 
     #[test]

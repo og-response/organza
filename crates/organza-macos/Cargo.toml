@@ -17,18 +17,6 @@ organza.workspace = true
 organza-markdown.workspace = true
 organza-widgets.workspace = true
 
-[target.'cfg(target_os = "macos")'.dependencies]
-objc2 = "0.6.3"
-block2 = "0.6.2"
-dispatch2 = "0.3.1"
-objc2-foundation = "0.3.2"
-objc2-app-kit = "0.3.2"
-objc2-metal = "0.3.2"
-objc2-quartz-core = "0.3.2"
-objc2-core-foundation = "0.3.2"
-objc2-core-graphics = "0.3.2"
-objc2-core-text = "0.3.2"
-
 [[example]]
 name = "todo"
 test = true
