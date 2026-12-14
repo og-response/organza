@@ -213,7 +213,7 @@ same events the window sends.
 
 | Crate | Unsafe | What it holds |
 | --- | --- | --- |
-| `organza` | forbidden | tree, styles, layout (Taffy), text layout, layers, encoding, canvas, input, virtual lists |
+| `organza` | forbidden | tree, styles, layout, text layout, layers, encoding, canvas, input, virtual lists |
 | `organza-macos` | yes (FFI) | AppKit window, CADisplayLink, Metal renderer, CoreText shaping and glyph atlas |
 | `organza-perf` | no | the benchmark showcase: the same scenarios as GPUI Fast's `gpui_perf` |
 
@@ -285,9 +285,44 @@ check against `shape_fresh`, and it is checked again for every run:
 
 ## Layout engine
 
-Organza uses Taffy, the same engine as GPUI, through Taffy's low-level tree
-traits on Organza's own node storage. The same engine means the same boxes on
-screen, so the benchmark compares architecture, not layout rules.
+Organza has its own flexbox, block, grid and absolute layout, on its own node
+storage. It follows the code of Taffy 0.15.1, the engine of GPUI, step by step
+where the result depends on it, and gives the same boxes to the last bit. So
+the benchmark compares architecture, not layout rules. `layout_record.txt` keeps
+boxes recorded from Taffy, and a test compares with them.
+
+| File | What it holds |
+| --- | --- |
+| `style.rs` | the public style of a node |
+| `layout.rs` | the pass: which nodes are asked again, and the text measurement |
+| `layout_types.rs` | the question a parent asks, the answer, the box |
+| `layout_cache.rs` | the questions and answers a node keeps |
+| `layout_math.rs` | lengths, limits, alignment and overflow, for all the layouts |
+| `layout_scratch.rs` | the working memory |
+| `flex_layout.rs`, `block_layout.rs`, `grid_layout.rs`, `leaf_layout.rs`, `absolute_layout.rs`, `root_layout.rs` | one kind of layout each |
+
+### Working memory
+
+The working memory of the layout belongs to the `Ui` (`Ui::layout_scratch`) and
+is used again by every pass. A pass over a page that was laid out before
+allocates nothing, for nested flex, block, grid and absolute boxes too.
+
+The layout of a box runs inside the layout of the box around it. So each kind of
+item has one stack. A container pushes its items on top, names them by their
+index, and cuts the stack back before it returns. It copies an item out of the
+stack while it asks the item's node, because that layout may move the stack. A
+grid needs several lists that grow at the same time, so it takes a set of lists
+from a pool: the pool has as many sets as grids were nested.
+
+An answer (`LayoutOutput`) owns no memory. The boxes out of the flow that still
+look for the box that places them are on a stack too. The answer says how many
+of the last ones are its own, and whoever asked takes them over or cuts them
+off. The cache keeps those of a final layout next to it.
+
+A stack gives its room back (`Keeper` in `layout_scratch.rs`). When 64 passes in
+a row needed a quarter of the room or less, it shrinks to what the largest of
+them needed. Room above 64 KB is given back at once, unless one of the last 64
+passes also needed that much. So one large page does not keep its peak.
 
 A box depends only on what its children answer. Each node keeps the
 questions its parent asked it and the answers it gave (`layout_cache.rs`):
@@ -297,16 +332,16 @@ layout answers a question, because its run placed the children.
 A question is kept with the parent's width and height, and a kept answer
 serves a question with the same ones. The height counts only for a node whose
 style reads it, which is a percent in `size.height`, `min_size.height` or
-`max_size.height`: Taffy reads the parent's height nowhere else to lay a node
+`max_size.height`: the parent's height is read nowhere else to lay a node
 out. Any other node gives the same answer at any parent height, so a row
 appended to a column asks nothing of the rows above it. A style that starts to
 read the height marks the node and its parent, and the old answers are asked
 again without a height, so they do not serve the new style.
 
-A node's Taffy id is its slot in the lower 32 bits and its generation in the
-upper 32. A node that takes the slot of a removed one then has another id, so
-an answer that lists a parent's fixed or absolute children (Taffy's out-of-flow
-candidates) is not the same when one is swapped for another in a frame.
+An answer lists the fixed and absolute boxes below a node that it does not place
+(`Candidate`) by their `NodeId`: the slot and its generation. A node that takes
+the slot of a removed one has another id, so the answer is not the same when one
+is swapped for another in a frame.
 
 A change marks the node in `Ui::layout_changes`. It does not clear the
 ancestors. A pass (`lay_out_once`) takes the marked nodes deepest first and
@@ -331,13 +366,14 @@ The page and the overlay host are laid out only when a pass reaches them. A
 measurement is kept as its size; one with margins that collapse is not kept, and
 the cache then counts it as lost.
 
-Taffy's scrollable overflow is one of the answers, and it moves with every change
+The scrollable overflow is one of the answers, and it moves with every change
 of a text. Two answers that differ only there are the same to the parent when the
-part that reaches the parent is the same. The node then keeps its new overflow for
+part that reaches the parent is the same. A grid may give a child another size
+than the child answered, so there the size the child got decides. The node then keeps its new overflow for
 itself, and the pass ends. So a text in a row that the column gives its width ends
 the pass at the row, whether or not its cell has a fixed size.
 
-Taffy lays out the insides of baseline-aligned items even to measure their row.
+A flex row lays out the insides of baseline-aligned items even to measure itself.
 After such a measurement the row's last final layout does not answer any more, so
 the next one puts the insides back.
 
@@ -353,7 +389,7 @@ An `El` is 648 bytes, from 1560. The parts few nodes use (hover, active and
 focus paint, text style, transition, animation, access, input, and all the
 handlers with the cursor and the drops) sit behind one `Option<Box<..>>` each,
 and the handlers behind one box together. A box that is not used is one
-pointer. `Node` is unchanged at 952 bytes. The setters make a box when it is
+pointer. `Node` is 904 bytes. The setters make a box when it is
 first used, so the later of two calls on one part still wins, as before.
 The access of a node stays unset when it is set to its defaults.
 

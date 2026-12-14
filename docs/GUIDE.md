@@ -158,7 +158,23 @@ the handlers of their kind.
 
 A node lays out its children as a block by default. `flex`, `flex_row` and
 `flex_col` make it a flex container, and then `gap` and the alignment builders
-apply to its children. Taffy computes the boxes.
+apply to its children.
+
+`El::style` and `Ui::set_style` give the whole `organza::style::Style`, with a
+field for each CSS property that Organza knows. Use them for what has no
+builder, such as a percent or an automatic margin:
+
+```rust
+use organza::style::{Dimension, LengthPercentageAuto};
+use organza::{El, div};
+
+fn half_at_the_right() -> El {
+    div().h(20.).style(|s| {
+        s.size.width = Dimension::Percent(0.5);
+        s.margin.left = LengthPercentageAuto::Auto;
+    })
+}
+```
 
 ```rust
 use organza::{FONT_SEMIBOLD, Ui, div, rgb, text};
@@ -217,7 +233,7 @@ A narrow window can change the columns with `Ui::set_grid_columns`. In
 `Display::Block` makes it a grid again, and `Display::None` hides it. A child
 stretches to its cell unless it has a size or an alignment: `items_start`,
 `items_center` and `items_end` align the children in height, and the
-`justify_items` and `justify_self` of the Taffy style (`El::style`) in width. Margins take room in the cell, and
+`justify_items` and `justify_self` of the style (`El::style`) in width. Margins take room in the cell, and
 auto margins take the room that is left. Gaps, padding, borders, sizes with
 their minimum and maximum, and aspect ratios work as they do in CSS. An
 absolute child takes no cell. Its place with no insets is the start of the
@@ -230,7 +246,7 @@ one auto column and empty children has a column of 800, and its auto rows share
 the 600. This happens where the grid has a size, or a minimum size, on that
 axis, and where no fraction track takes the room (a fraction below 1 leaves
 some). A grid of no size takes the size of its content, so its auto tracks do
-not grow. The `justify_content` of the Taffy style (`El::style`) places the
+not grow. The `justify_content` of the style (`El::style`) places the
 columns, and its `align_content` the rows: `START`, `END`, `CENTER`,
 `SPACE_BETWEEN`, `SPACE_AROUND` and `SPACE_EVENLY` leave the auto tracks at
 the size of their content and share the room as CSS does, and `STRETCH` acts

@@ -1,8 +1,8 @@
 # Roadmap
 
 Organza is written from scratch: the node tree, layers, encoding, patching,
-input, text layout, the Metal renderer and its shaders. It uses Taffy for
-flexbox layout, `objc2` bindings to reach AppKit, Metal and CoreText, and
+layout, text layout, the Metal renderer and its shaders. The layout follows
+the code of Taffy. Organza uses `objc2` bindings to reach AppKit, Metal and CoreText, and
 CoreText to rasterize glyphs. The benchmark app is a rebuild of GPUI Fast's
 `gpui_perf`; see NOTICE.
 
@@ -11,7 +11,7 @@ app. Speed claims are measured.
 
 ## Done
 
-- Retained tree, Taffy layout, layers (root, scroll, cached), patch in place
+- Retained tree, flexbox and block layout, layers (root, scroll, cached), patch in place
 - Text: shaping cache, wrapping, glyph atlas, line limits with an ellipsis (`line_clamp`, `truncate`), alignment, italic, underline and line-through
 - Rich text: one paragraph of spans with their own font, colour, background, underline and line-through (`rich_text`, `Ui::set_rich_text`), clickable spans (`Span::link`, `El::on_span_click`)
 - Grid: px, fr and auto columns and rows, spans, `col_start`, gaps, margins, alignment, absolute children, and `set_grid_columns`

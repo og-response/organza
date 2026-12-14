@@ -49,7 +49,7 @@ dependencies. The full guide is in [docs/GUIDE.md](docs/GUIDE.md).
 
 ## What it has
 
-- **Layout**: flexbox and block layout through Taffy, grid layout of its own, sizes, padding, gaps,
+- **Layout**: flexbox, block and grid layout of its own, with the rules of CSS, sizes, padding, gaps,
   borders and clipping (`overflow_hidden`), and scroll containers in y, x or both
   (`overflow_y_scroll`, `overflow_x_scroll`, `overflow_scroll`).
 - **Text**: shaping and wrapping with a shaping cache, a glyph atlas that grows,
