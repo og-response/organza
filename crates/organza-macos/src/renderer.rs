@@ -611,6 +611,16 @@ impl Renderer {
     /// returns it uncommitted. `None` when Metal gives no buffer, encoder or
     /// depth target.
     fn encode(&mut self, ui: &Ui, target: &MTLTexture) -> Option<Retained<MTLCommandBuffer>> {
+        let mut draws = std::mem::take(&mut self.calls);
+        let commands = self.record(ui, target, &mut draws);
+        // The memory stays for the next frame, whether this one came to anything or not.
+        draws.clear();
+        self.calls = draws;
+        commands
+    }
+
+    /// [`Renderer::encode`], with `draws` as the empty memory for the draw calls.
+    fn record(&mut self, ui: &Ui, target: &MTLTexture, draws: &mut Vec<Draw>) -> Option<Retained<MTLCommandBuffer>> {
         let frame = self.frame;
         self.frame += 1;
         self.release(ui, frame);
@@ -620,13 +630,14 @@ impl Renderer {
         // A page's background usually covers the whole target first: the clear
         // takes its colour, and the quad is not drawn, so no pixel is shaded twice.
         let backdrop = ui.backdrop(tw, th);
-        let mut draws = std::mem::take(&mut self.calls);
-        self.draws(ui, frame, (tw, th), backdrop.is_some(), &mut draws);
+        self.draws(ui, frame, (tw, th), backdrop.is_some(), draws);
         // A faded call has no opaque box.
         let solid = |d: &Draw| d.kinds & SOLID != 0 && d.uniforms.c[2] == 1.;
         let solids = self.solids() && draws.iter().any(solid);
         let depth = if solids { Some(self.depth_target(tw, th)?) } else { None };
+        let commands = self.queue.command_buffer()?;
 
+        // The kept pass gets its targets only here, and nothing returns before they are taken away.
         let color = self.pass.color_attachments().at(0);
         color.set_texture(Some(target));
         color.set_load_action(MTLLoadAction::Clear);
@@ -647,7 +658,6 @@ impl Renderer {
             attachment.set_clear_depth(CLEAR_DEPTH);
         }
 
-        let commands = self.queue.command_buffer()?;
         let encoder = commands.render_encoder(&self.pass);
         // The encoder has read the targets. The drawable's texture is the layer's to reuse.
         color.set_texture(None);
@@ -686,7 +696,7 @@ impl Renderer {
         }
         let pipelines = &self.pipelines[usize::from(solids)];
         let mut pipeline = None;
-        for draw in &draws {
+        for draw in &*draws {
             let wanted = if self.specialize() { pipeline_for(draw.kinds) } else { PIPELINE_KINDS.len() - 1 };
             if pipeline != Some(wanted) {
                 encoder.set_pipeline(&pipelines[wanted]);
@@ -702,8 +712,6 @@ impl Renderer {
             strip(draw);
         }
         encoder.end();
-        draws.clear();
-        self.calls = draws;
         Some(commands)
     }
 
@@ -822,6 +830,9 @@ mod tests {
     use organza::{El, Slot, Ui, canvas, div, img, point, rgb, size, text};
 
     use super::*;
+    use crate::sys::foundation::NSObject;
+    use crate::sys::metal::MTLRenderPassAttachmentDescriptor;
+    use crate::sys::{messages, subclass};
 
     /// A UI whose root holds one cached layer of `quads` red quads, and the
     /// slots of the quads and of the layer. The UI is prepared once.
@@ -849,6 +860,59 @@ mod tests {
             ui.prepare();
             renderer.capture(ui, 100, 100);
         }
+    }
+
+    subclass! {
+        /// A command queue that never has a buffer.
+        struct OrganzaEmptyQueue: NSObject, state: (), protocols: [];
+        const QUEUE_METHODS;
+
+        own "commandBuffer" fn command_buffer(&self) -> Option<Retained<Object>> {
+            None
+        }
+    }
+
+    messages! {
+        const QUEUE_SENT;
+
+        impl OrganzaEmptyQueue {
+            super_init with_state() -> Retained<OrganzaEmptyQueue> = "init";
+        }
+
+        impl MTLRenderPassAttachmentDescriptor {
+            /// The target that the pass holds.
+            call texture() -> Option<Retained<MTLTexture>> = "texture";
+        }
+    }
+
+    #[test]
+    fn a_frame_that_metal_gives_no_buffer_for_leaves_no_target_and_keeps_the_memory() {
+        let mut renderer = Renderer::new().unwrap();
+        // The second box is not the backdrop, so the frame has a solid pass and a depth target.
+        let root = div().size_full().bg(rgb(0x202020)).child(div().w(300.).h(300.).bg(rgb(0xff0000)));
+        let mut ui = Ui::new(Box::new(FakeText::default()), size(400., 400.), 1., root);
+        ui.prepare();
+        let held = |renderer: &Renderer| {
+            let color = renderer.pass.color_attachments().at(0).texture().is_some();
+            (color, renderer.pass.depth_attachment().texture().is_some())
+        };
+        assert!(renderer.draw_offscreen(&ui, 400, 400).is_some());
+        assert!(renderer.depth.is_some(), "the frame has both targets");
+        assert_eq!(held(&renderer), (false, false));
+        let memory = renderer.calls.capacity();
+        assert!(memory > 0);
+
+        // SAFETY: the renderer only asks its queue for a buffer, and this answers that.
+        let empty = unsafe { OrganzaEmptyQueue::with_state(()).cast() };
+        let queue = std::mem::replace(&mut renderer.queue, empty);
+        assert!(renderer.draw_offscreen(&ui, 400, 400).is_none());
+        assert_eq!(held(&renderer), (false, false), "a target of the lost frame is still held");
+        assert_eq!(renderer.calls.capacity(), memory, "the memory of the draw calls is lost");
+        assert!(renderer.calls.is_empty());
+
+        renderer.queue = queue;
+        assert!(renderer.draw_offscreen(&ui, 400, 400).is_some(), "the next frame is drawn");
+        assert_eq!((QUEUE_METHODS.len(), QUEUE_SENT.len()), (1, 2));
     }
 
     #[test]
