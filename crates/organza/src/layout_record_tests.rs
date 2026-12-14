@@ -211,3 +211,16 @@ fn every_box_is_the_one_taffy_gave() {
         assert_eq!(record(seed as u64), line, "page {seed}");
     }
 }
+
+/// The licence of Taffy asks for its notice in every copy of the code that follows it. The package of this crate
+/// has no file from outside its folder, so the notice is here too.
+#[test]
+fn the_package_of_the_crate_has_the_notice_of_the_repository() {
+    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let read = |path: &str| std::fs::read_to_string(folder.join(path)).unwrap_or_else(|e| panic!("{path}: {e}"));
+    let own = read("NOTICE");
+    assert_eq!(own, read("../../NOTICE"), "crates/organza/NOTICE is a copy of NOTICE");
+    for part in ["Taffy", "MIT License", "Permission is hereby granted", "THE SOFTWARE IS PROVIDED \"AS IS\""] {
+        assert!(own.contains(part), "{part}");
+    }
+}

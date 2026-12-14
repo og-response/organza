@@ -380,7 +380,10 @@ item has one stack. A container pushes its items on top, names them by their
 index, and cuts the stack back before it returns. It copies an item out of the
 stack while it asks the item's node, because that layout may move the stack. A
 grid needs several lists that grow at the same time, so it takes a set of lists
-from a pool: the pool has as many sets as grids were nested.
+from a pool (`GridPool`): the pool has as many sets as grids were nested. The
+grid empties the lists when it puts the set back, and each list notes how many
+entries it had, so a small grid after a large one does not hide what the large
+one needed. The set is on the heap and not on the call stack of the grid.
 
 An answer (`LayoutOutput`) owns no memory. The boxes out of the flow that still
 look for the box that places them are on a stack too. The answer says how many
@@ -390,7 +393,8 @@ off. The cache keeps those of a final layout next to it.
 A stack gives its room back (`Keeper` in `layout_scratch.rs`). When 64 passes in
 a row needed a quarter of the room or less, it shrinks to what the largest of
 them needed. Room above 64 KB is given back at once, unless one of the last 64
-passes also needed that much. So one large page does not keep its peak.
+passes also needed that much. So one large page does not keep its peak. The pool
+gives back sets by the same rule, those of the deepest grids first.
 
 A box depends only on what its children answer. Each node keeps the
 questions its parent asked it and the answers it gave (`layout_cache.rs`):
@@ -432,12 +436,14 @@ one layout of the row. A node marked many times counts once.
 
 The page and the overlay host are laid out only when a pass reaches them. A
 measurement is kept as its size; one with margins that collapse is not kept, and
-the cache then counts it as lost.
+the cache then counts it as lost. When a kept measurement is asked again and the
+answer now has such margins, that is a different answer, also at the same size.
 
 The scrollable overflow is one of the answers, and it moves with every change
 of a text. Two answers that differ only there are the same to the parent when the
 part that reaches the parent is the same. A grid may give a child another size
-than the child answered, so there the size the child got decides. The node then keeps its new overflow for
+than the child answered, and so may whatever places a box out of the flow, so
+there the size the box got decides. The node then keeps its new overflow for
 itself, and the pass ends. So a text in a row that the column gives its width ends
 the pass at the row, whether or not its cell has a fixed size.
 
