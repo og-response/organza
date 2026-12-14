@@ -289,6 +289,33 @@ pub fn autoreleasepool<R>(f: impl FnOnce() -> R) -> R {
     f()
 }
 
+/// Runs the Rust side of a call that the system makes: of a method, a block or
+/// the work of a queue. Each of them is an `extern "C-unwind"` function with its
+/// whole body in here.
+///
+/// An exception of the system passes through, so what the system does with one
+/// stays as it is in any application: the caller may catch it, and when no one
+/// does, the process ends with the exception's name and reason. What Rust holds
+/// on the way is dropped. A panic does not pass: it ends the process here.
+#[inline(always)]
+pub fn called_by_system<R>(work: impl FnOnce() -> R) -> R {
+    /// Dropped only when something unwinds through this call.
+    struct Border;
+    impl Drop for Border {
+        fn drop(&mut self) {
+            // An exception is no panic, and does not count as one.
+            if std::thread::panicking() {
+                eprintln!("organza: a panic does not unwind into the system, so the process ends");
+                std::process::abort();
+            }
+        }
+    }
+    let border = Border;
+    let answer = work();
+    std::mem::forget(border);
+    answer
+}
+
 /// Proof that this is the main thread. AppKit's windows, views and menus are
 /// made only with one. It cannot go to another thread.
 #[derive(Clone, Copy, Debug)]

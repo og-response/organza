@@ -102,18 +102,25 @@ cf_types! {
     CTRun;
 }
 
-/// Gives each constant string of Core Text as a function.
+/// Gives each constant string of Core Text as a function, and the list of them
+/// for the test that compares each with its text.
 macro_rules! strings {
-    ($( $(#[$doc:meta])* $name:ident = $constant:ident; )*) => { $(
+    (const $list:ident; $( $(#[$doc:meta])* $name:ident = $constant:ident; )*) => {
+        #[cfg(test)]
+        pub(crate) const $list: &[(&str, fn() -> &'static CFString)] = &[$( (stringify!($name), $name) ),*];
+        $(
         $(#[$doc])*
         pub fn $name() -> &'static CFString {
             // SAFETY: Core Text sets this constant before any code of the program runs.
             unsafe { $constant }
         }
-    )* };
+        )*
+    };
 }
 
 strings! {
+    const TEXT_STRINGS;
+
     /// The attribute of text that is its font.
     font_attribute = kCTFontAttributeName;
     /// The attribute of a descriptor that is the family's name.

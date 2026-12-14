@@ -8,7 +8,7 @@ use std::ptr::NonNull;
 
 use super::message::{Encode, Super, super_entry};
 use super::rc::Retained;
-use super::runtime::{Bool, Class, ClassType, Object, ObjectType, Sel};
+use super::runtime::{Bool, Class, ClassType, Object, ObjectType, Sel, called_by_system};
 
 #[link(name = "objc", kind = "dylib")]
 unsafe extern "C-unwind" {
@@ -146,10 +146,10 @@ pub fn allocate<T: Subclass>(state: T::State) -> *const Object {
 }
 
 /// The `dealloc` of every class of ours: drops the state, then runs the superclass's.
-unsafe extern "C" fn dealloc<T: Subclass>(this: NonNull<Object>, selector: Sel) {
+unsafe extern "C-unwind" fn dealloc<T: Subclass>(this: NonNull<Object>, selector: Sel) {
     // SAFETY: the runtime calls this once, with an instance of the class that no
     // one refers to. A state that was never written is not dropped.
-    unsafe {
+    called_by_system(|| unsafe {
         let slot = &*slot::<T>(this.as_ptr());
         if slot.present.replace(false) {
             (*slot.state.get()).assume_init_drop();
@@ -159,7 +159,7 @@ unsafe extern "C" fn dealloc<T: Subclass>(this: NonNull<Object>, selector: Sel) 
             super_entry::<()>(),
         );
         entry(&target, selector);
-    }
+    });
 }
 
 /// A class of ours as the runtime has it: itself, and where its state is.
@@ -211,7 +211,7 @@ impl ClassBuilder {
     ///
     /// # Safety
     ///
-    /// `implementation` is an `extern "C"` function of the receiver, the selector
+    /// `implementation` is an `extern "C-unwind"` function of the receiver, the selector
     /// and arguments of the codes in `arguments`, with an answer of the code `reply`.
     pub unsafe fn method(&mut self, sel: Sel, implementation: *const c_void, reply: &str, arguments: &[&str]) {
         let types = CString::new(format!("{reply}@:{}", arguments.concat())).expect("the codes have no NUL");
@@ -261,8 +261,8 @@ pub struct Defined {
 /// `own` method is not: a target's action, for one. The test of the list
 /// compares the first kind with the runtime.
 ///
-/// A panic in a method ends the process: the system calls it through an
-/// `extern "C"` function, which nothing unwinds out of.
+/// A panic in a method ends the process, and an exception of the system passes
+/// through it: see [`called_by_system`].
 #[doc(hidden)]
 #[macro_export]
 macro_rules! subclass {
@@ -300,6 +300,7 @@ macro_rules! subclass {
                             Err(_) => panic!("a class name has no NUL"),
                         }
                     };
+                    #[allow(unused_mut, reason = "a class may have neither protocols nor methods")]
                     let mut builder = $crate::sys::subclass::ClassBuilder::new::<$class>(name);
                     $( builder.protocol(const {
                         match std::ffi::CStr::from_bytes_with_nul(concat!($protocol, "\0").as_bytes()) {
@@ -309,15 +310,17 @@ macro_rules! subclass {
                     }); )*
                     $( {
                         use $crate::sys::subclass::Answer;
-                        extern "C" fn implementation(
+                        extern "C-unwind" fn implementation(
                             this: std::ptr::NonNull<$class>,
                             _selector: $crate::sys::Sel
                             $(, $arg: <$ty as $crate::sys::subclass::Received>::Raw)*
                         ) -> <$crate::subclass!(@type $($ret)?) as Answer>::Raw {
-                            // SAFETY: the runtime calls this with a live instance of the class
-                            // and with the arguments of the method's signature.
-                            let (this, $($arg,)*) = unsafe { (this.as_ref(), $(<$ty as $crate::sys::subclass::Received>::receive($arg),)*) };
-                            Answer::answer(this.$name($($arg),*))
+                            $crate::sys::runtime::called_by_system(|| {
+                                // SAFETY: the runtime calls this with a live instance of the class
+                                // and with the arguments of the method's signature.
+                                let (this, $($arg,)*) = unsafe { (this.as_ref(), $(<$ty as $crate::sys::subclass::Received>::receive($arg),)*) };
+                                Answer::answer(this.$name($($arg),*))
+                            })
                         }
                         const {
                             let given: &[&str] = &[$(stringify!($arg)),*];

@@ -84,6 +84,21 @@ pub unsafe trait Reply {
     unsafe fn take(raw: Self::Raw, owned: bool) -> Self;
 }
 
+// SAFETY: `unichar` is an unsigned short, and a C array of them is a pointer to the first.
+#[cfg(test)]
+unsafe impl Encode for *const u16 {
+    const CODE: &'static str = "^S";
+}
+
+// SAFETY: the pointer is the argument itself. Its method says what it points to.
+#[cfg(test)]
+unsafe impl Argument for *const u16 {
+    type Raw = *const u16;
+    fn raw(self) -> *const u16 {
+        self
+    }
+}
+
 /// Declares C values that are the same in Rust: they go to a method, come back
 /// from one, and pass through a method Organza defines, as they are.
 macro_rules! plain {

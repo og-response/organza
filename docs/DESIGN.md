@@ -225,6 +225,11 @@ allocates nothing for a message, and an object is counted by one type,
 `Retained`. What a frame needs is kept for the next one: the instance buffers,
 the list of draw calls, the pass and the block that ends a frame.
 
+A panic never unwinds through the system's frames: a panic in an event handler,
+a frame or a job for the main thread prints its message and aborts the process.
+An exception that AppKit raises is not a panic. It passes through Organza's
+methods to AppKit, which reports it as in any application.
+
 The core talks to the platform through one trait, `TextBackend` (shaping and
 glyph rasterisation). Tests use a fake backend, so the core runs headless.
 The core forbids `unsafe`; a differential fuzz test checks that patched

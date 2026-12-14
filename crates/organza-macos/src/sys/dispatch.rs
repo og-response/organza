@@ -5,11 +5,12 @@ use std::marker::{PhantomData, PhantomPinned};
 use std::ptr::NonNull;
 
 use super::rc::{Counted, Retained};
+use super::runtime::called_by_system;
 
 // Dispatch is in libSystem, which every program links.
-unsafe extern "C" {
+unsafe extern "C-unwind" {
     static _dispatch_main_q: Queue;
-    fn dispatch_async_f(queue: *const Queue, context: *mut c_void, work: extern "C" fn(*mut c_void));
+    fn dispatch_async_f(queue: *const Queue, context: *mut c_void, work: extern "C-unwind" fn(*mut c_void));
     fn dispatch_semaphore_create(value: isize) -> *mut Semaphore;
     fn dispatch_semaphore_wait(semaphore: *const Semaphore, timeout: u64) -> isize;
     fn dispatch_semaphore_signal(semaphore: *const Semaphore) -> isize;
@@ -85,10 +86,12 @@ impl Semaphore {
 /// panic in it ends the process. A closure that captures nothing, as a function
 /// is, takes no memory.
 pub fn on_main_queue<F: FnOnce() + Send + 'static>(work: F) {
-    extern "C" fn run<F: FnOnce()>(context: *mut c_void) {
-        // SAFETY: the context is the box below, and the queue runs its work once.
-        let work = unsafe { Box::from_raw(context.cast::<F>()) };
-        work();
+    extern "C-unwind" fn run<F: FnOnce()>(context: *mut c_void) {
+        called_by_system(|| {
+            // SAFETY: the context is the box below, and the queue runs its work once.
+            let work = unsafe { Box::from_raw(context.cast::<F>()) };
+            work();
+        });
     }
     // SAFETY: the main queue is always there, and `run` takes the box over.
     unsafe { dispatch_async_f(&raw const _dispatch_main_q, Box::into_raw(Box::new(work)).cast(), run::<F>) };

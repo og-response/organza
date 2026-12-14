@@ -7,12 +7,13 @@ use std::cell::Cell;
 use organza::{Key, Menu, MenuItem, Ui};
 use organza_macos::build_bar;
 use organza_macos::sys::appkit::{
-    NSApplication, NSApplicationActivationPolicy, NSEvent, NSEventModifierFlags, NSEventType, NSMenu, NSMenuItem,
+    NSApplication, NSApplicationActivationPolicy, NSBackingStoreType, NSEvent, NSEventModifierFlags, NSEventType,
+    NSMenu, NSMenuItem, NSWindow, NSWindowStyleMask,
 };
 use organza_macos::sys::foundation::{NSObject, NSString};
-use organza_macos::sys::geometry::CGPoint;
+use organza_macos::sys::geometry::{CGPoint, CGRect};
 use organza_macos::sys::runtime::ObjectType;
-use organza_macos::sys::{MainThreadMarker, Retained, messages, subclass};
+use organza_macos::sys::{MainThreadMarker, Retained, Weak, autoreleasepool, messages, subclass};
 
 thread_local! {
     /// The tag of the last item the bar chose.
@@ -154,6 +155,16 @@ fn check_keys(bar: &NSMenu, target: &OrganzaMenuBarTestTarget) {
     let _ = target;
 }
 
+/// Closing a window must not release what Rust still owns. The window is never shown.
+fn check_window(mtm: MainThreadMarker) {
+    let content = CGRect::new(0., 0., 80., 60.);
+    let window = NSWindow::with_content(mtm, content, NSWindowStyleMask::Titled, NSBackingStoreType::Buffered, true);
+    check(!window.is_released_when_closed(), "a window is not released by closing it");
+    let weak = Weak::new(&*window);
+    autoreleasepool(|| window.close());
+    check(weak.load().is_some_and(|same| same.content_view().is_some()), "a closed window is still there");
+}
+
 pub fn main() {
     let mtm = MainThreadMarker::new().expect("the test runs on the main thread");
     // Creates the shared application, which key equivalents send their
@@ -177,5 +188,6 @@ pub fn main() {
     }
     check_structure(&bar);
     check_keys(&bar, &target);
+    check_window(mtm);
     println!("menu bar: 1 test passed");
 }
