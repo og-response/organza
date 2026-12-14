@@ -138,7 +138,7 @@ organza-widgets = { git = "https://github.com/og-response/organza" }
 | Crate | What it holds |
 | --- | --- |
 | `organza` | The platform-independent core: tree, styles, layout, text layout, layers, encoding, canvas, input, overlays and virtual lists. No `unsafe`. |
-| `organza-macos` | The macOS platform: AppKit window, CADisplayLink, Metal renderer, CoreText and the glyph atlas. Calls the system through FFI. |
+| `organza-macos` | The macOS platform: AppKit window, CADisplayLink, Metal renderer, CoreText and the glyph atlas. Calls the system through its own FFI layer. |
 | `organza-desktop` | Windows and Linux (and macOS, for tests): a window (`run`) with the same app API as macOS, a wgpu renderer, and a headless app. Draws every shape, image, clip and transform, and text with the system's fonts. The window runs in CI on Windows and Linux with software GPUs; not yet tried on a desktop with a real GPU. |
 | `organza-widgets` | Ready-made widgets drawn from a `Theme`. |
 | `organza-markdown` | Markdown as selectable text, also while it streams in. |

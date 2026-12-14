@@ -272,6 +272,14 @@ same events the window sends.
 | `organza-macos` | yes (FFI) | AppKit window, CADisplayLink, Metal renderer, CoreText shaping and glyph atlas |
 | `organza-perf` | no | the benchmark showcase: the same scenarios as GPUI Fast's `gpui_perf` |
 
+`organza-macos` reaches the system through its own layer, `src/sys`, and through
+no other crate. A message to an Objective-C object is one call with the method's
+own signature. Each is declared once, and the declaration makes both the Rust
+function and the entry that a test compares with the running system. The layer
+allocates nothing for a message, and an object is counted by one type,
+`Retained`. What a frame needs is kept for the next one: the instance buffers,
+the list of draw calls, the pass and the block that ends a frame.
+
 The core talks to the platform through one trait, `TextBackend` (shaping and
 glyph rasterisation). Tests use a fake backend, so the core runs headless.
 The core forbids `unsafe`; a differential fuzz test checks that patched

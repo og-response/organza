@@ -1051,6 +1051,52 @@ mod tests {
     }
 
     #[test]
+    fn the_files_of_a_drag_are_read_in_order_and_other_text_is_not_a_file() {
+        let pasteboard = NSPasteboard::unique();
+        assert!(dropped_files(&pasteboard).is_empty());
+        pasteboard.clear();
+        assert!(pasteboard.set_string(&NSString::from_text("file:///tmp/a%20b.txt"), appkit::pasteboard_file_url()));
+        assert_eq!(dropped_files(&pasteboard), [PathBuf::from("/tmp/a b.txt")]);
+        pasteboard.clear();
+        assert!(pasteboard.set_string(&NSString::from_text("/tmp/a"), appkit::pasteboard_text()));
+        assert!(dropped_files(&pasteboard).is_empty());
+        pasteboard.release_globally();
+    }
+
+    /// The messages that the input system sends while a user types, with no window.
+    #[test]
+    fn the_input_system_types_and_composes_through_its_messages() {
+        // SAFETY: the test makes a view only to send it messages, with no window and no event loop.
+        let mtm = unsafe { MainThreadMarker::new_unchecked() };
+        let view = OrganzaView::new(mtm, CGRect::new(0., 0., 800., 600.));
+        let root = div().child(organza::text_input(""));
+        let mut ui = Ui::new(Box::new(FakeText::default()), size(800., 600.), 1., root);
+        ui.prepare();
+        let input = ui.children(ui.root())[0];
+        ui.focus(input);
+        let renderer = Renderer::new().expect("a Metal device");
+        view.install(State::new(ui, Box::new(()), renderer, CAMetalLayer::new(), Vec::new()));
+        let typed = || view.read_ui(|ui| ui.input_text(input).map(str::to_string)).flatten().expect("an input");
+        // SAFETY: the view follows the protocol.
+        let client = unsafe { view.as_text_client() };
+        let string = NSString::from_text;
+        let range = |location, length| NSRange { location, length };
+        // SAFETY: every text is a string.
+        unsafe {
+            client.insert_text(string("e").as_object(), no_range());
+            client.insert_text(string("\u{e9}").as_object(), range(0, 1));
+            assert_eq!(typed(), "\u{e9}", "the accent replaces the letter");
+            assert!(!client.has_marked_text());
+            client.set_marked_text(string("ni").as_object(), range(2, 0), no_range());
+            assert!(client.has_marked_text());
+            assert_eq!(typed(), "\u{e9}ni");
+            client.insert_text(string("\u{4f60}").as_object(), no_range());
+        }
+        assert!(!client.has_marked_text());
+        assert_eq!(typed(), "\u{e9}\u{4f60}");
+    }
+
+    #[test]
     fn a_wake_asked_in_a_frame_that_draws_stays_in_the_ui() {
         // SAFETY: the test makes a view only to run a frame on it, with no window and no event loop.
         let mtm = unsafe { MainThreadMarker::new_unchecked() };
