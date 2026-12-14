@@ -38,17 +38,35 @@ enum Face {
 /// kilobytes, and an animated text size asks for a new one every frame.
 const MAX_SIZED: usize = 512;
 
+/// The most offsets whose memory is kept after a text is shaped. A longer
+/// text, such as a large file in an input, gives its memory back.
+const MAX_KEPT: usize = 1 << 16;
+
+/// The glyphs read from a run at a time, into memory on the stack.
+const CHUNK: usize = 64;
+
+/// A face at one size, with what every text in it needs.
+#[derive(Clone)]
+struct AtSize {
+    font: Retained<CTFont>,
+    /// The attributes of a text: the font alone.
+    attributes: Retained<CFDictionary>,
+    metrics: FontMetrics,
+}
+
 /// Text for a [`Ui`](organza::Ui) on Core Text: it shapes runs, and rasterizes
 /// their glyphs into the atlases of the [`Renderer`] it was made from.
 pub struct CoreText {
     faces: Vec<Face>,
     by_spec: FastMap<FontSpec, FontId>,
     by_name: FastMap<String, FontId>,
-    sized: FastMap<(FontId, u32), Retained<CTFont>>,
+    sized: FastMap<(FontId, u32), AtSize>,
     glyphs: FastMap<GlyphKey, Option<AtlasGlyph>>,
     mask: SharedAtlas,
     colour: SharedAtlas,
     bitmap: Vec<u8>,
+    /// The byte of each UTF-16 unit of the text being shaped. Only its memory is kept.
+    bytes: Vec<u32>,
     /// The number of glyphs drawn into an atlas so far.
     rasterized: usize,
     /// Set when a glyph or a mask found no room, until `out_of_room` reads it.
@@ -133,16 +151,30 @@ impl CoreText {
             mask: renderer.atlas.clone(),
             colour: renderer.colour.clone(),
             bitmap: Vec::new(),
+            bytes: Vec::new(),
             rasterized: 0,
             refused: false,
         }
     }
 
     fn ctfont(&mut self, font: FontId, size: f32) -> Retained<CTFont> {
+        self.sized(font, size).font.clone()
+    }
+
+    /// The face at this size, made the first time it is asked for.
+    fn sized(&mut self, font: FontId, size: f32) -> &AtSize {
         let key = (font, size.to_bits());
-        if let Some(f) = self.sized.get(&key) {
-            return f.clone();
+        if !self.sized.contains_key(&key) {
+            let sized = self.make_sized(font, size);
+            if self.sized.len() == MAX_SIZED {
+                self.sized.clear();
+            }
+            self.sized.insert(key, sized);
         }
+        &self.sized[&key]
+    }
+
+    fn make_sized(&self, font: FontId, size: f32) -> AtSize {
         let size_cg = size as CGFloat;
         let ct = match &self.faces[font.0 as usize] {
             Face::System { weight, tabular, italic } => {
@@ -156,11 +188,11 @@ impl CoreText {
             }
             Face::Concrete { font } => font.resized(size_cg),
         };
-        if self.sized.len() == MAX_SIZED {
-            self.sized.clear();
+        AtSize {
+            attributes: CFDictionary::pair(core_text::font_attribute(), &ct),
+            metrics: FontMetrics { ascent: ct.ascent() as f32, descent: ct.descent() as f32 },
+            font: ct,
         }
-        self.sized.insert(key, ct.clone());
-        ct
     }
 
     fn concrete_face(&mut self, font: &CTFont) -> FontId {
@@ -312,24 +344,19 @@ impl TextBackend for CoreText {
     }
 
     fn shape(&mut self, font: FontId, size: f32, text: &str) -> ShapedRun {
-        let ct = self.ctfont(font, size);
-        let metrics = FontMetrics { ascent: ct.ascent() as f32, descent: ct.descent() as f32 };
+        let AtSize { font: ct, attributes, metrics } = self.sized(font, size).clone();
         if text.is_empty() {
             return ShapedRun { glyphs: Vec::new(), width: 0., metrics };
         }
         let string = CFString::from_text(text);
-        let attributes = CFDictionary::pair(core_text::font_attribute(), &ct);
         let line = CTLine::new(&CFAttributedString::new(&string, &attributes));
-        let utf16_to_byte: Vec<u32> = {
-            let mut map = Vec::with_capacity(text.len() + 1);
-            for (byte, ch) in text.char_indices() {
-                for _ in 0..ch.len_utf16() {
-                    map.push(byte as u32);
-                }
-            }
-            map.push(text.len() as u32);
-            map
-        };
+        let mut utf16_to_byte = std::mem::take(&mut self.bytes);
+        utf16_to_byte.clear();
+        utf16_to_byte.reserve(text.len() + 1);
+        for (byte, ch) in text.char_indices() {
+            utf16_to_byte.extend(std::iter::repeat_n(byte as u32, ch.len_utf16()));
+        }
+        utf16_to_byte.push(text.len() as u32);
         // Only text that can join characters asks Foundation for composed sequences.
         let composed = (!never_joins(text)).then(|| string.as_ns());
         let mut glyphs = Vec::with_capacity(text.len());
@@ -344,25 +371,29 @@ impl TextBackend for CoreText {
                 }
                 _ => font,
             };
-            let mut ids = vec![0u16; n];
-            let mut positions = vec![CGPoint::default(); n];
-            let mut indices = vec![0isize; n];
-            run.read(0, &mut ids, &mut positions, &mut indices);
-            for k in 0..n {
-                let index = indices[k] as usize;
-                let start = match composed {
-                    Some(string) if index + 1 < utf16_to_byte.len() => string.composed_character_at(index).location,
-                    _ => index,
-                };
-                let cluster = utf16_to_byte.get(start).copied().unwrap_or(text.len() as u32);
-                glyphs.push(ShapedGlyph {
-                    id: ids[k],
-                    x: positions[k].x as f32,
-                    y: positions[k].y as f32,
-                    cluster,
-                    font: face,
-                });
+            let (mut ids, mut positions, mut indices) = ([0; CHUNK], [CGPoint::default(); CHUNK], [0; CHUNK]);
+            for first in (0..n).step_by(CHUNK) {
+                let count = (n - first).min(CHUNK);
+                run.read(first, &mut ids[..count], &mut positions[..count], &mut indices[..count]);
+                for k in 0..count {
+                    let index = indices[k] as usize;
+                    let start = match composed {
+                        Some(string) if index + 1 < utf16_to_byte.len() => string.composed_character_at(index).location,
+                        _ => index,
+                    };
+                    let cluster = utf16_to_byte.get(start).copied().unwrap_or(text.len() as u32);
+                    glyphs.push(ShapedGlyph {
+                        id: ids[k],
+                        x: positions[k].x as f32,
+                        y: positions[k].y as f32,
+                        cluster,
+                        font: face,
+                    });
+                }
             }
+        }
+        if utf16_to_byte.capacity() <= MAX_KEPT {
+            self.bytes = utf16_to_byte;
         }
         let width = line.width() as f32;
         ShapedRun { glyphs, width, metrics }
@@ -488,6 +519,44 @@ mod tests {
             assert!(Frame::new(bounds, 0).is_none(), "{bounds:?}");
         }
         assert!(Frame::new(box_of(0., 0., 10., 10.), 0).is_some());
+    }
+
+    #[test]
+    fn a_run_longer_than_a_chunk_is_read_whole_and_in_order() {
+        let renderer = Renderer::new().unwrap();
+        let mut t = CoreText::new(&renderer);
+        let face = t.font(&FontSpec::default());
+        for len in [1, CHUNK - 1, CHUNK, CHUNK + 1, 3 * CHUNK + 7] {
+            let text: String = ('a'..='z').cycle().take(len).collect();
+            let shaped = t.shape(face, SIZE, &text);
+            let line = CTLine::new(&CFAttributedString::new(
+                &CFString::from_text(&text),
+                &CFDictionary::pair(core_text::font_attribute(), &t.ctfont(face, SIZE)),
+            ));
+            let run = line.runs().next().expect("one run");
+            let (mut ids, mut places, mut at) = (vec![0; len], vec![CGPoint::default(); len], vec![0; len]);
+            run.read(0, &mut ids, &mut places, &mut at);
+            assert_eq!(shaped.glyphs.iter().map(|g| g.id).collect::<Vec<_>>(), ids);
+            assert_eq!(
+                shaped.glyphs.iter().map(|g| g.x).collect::<Vec<_>>(),
+                places.iter().map(|p| p.x as f32).collect::<Vec<_>>()
+            );
+            assert_eq!(shaped.glyphs.iter().map(|g| g.cluster as isize).collect::<Vec<_>>(), at);
+        }
+    }
+
+    #[test]
+    fn the_offsets_of_a_very_long_text_are_not_kept() {
+        let renderer = Renderer::new().unwrap();
+        let mut t = CoreText::new(&renderer);
+        let face = t.font(&FontSpec::default());
+        t.shape(face, SIZE, "short");
+        let kept = t.bytes.capacity();
+        assert!(kept >= 6);
+        t.shape(face, SIZE, "tiny");
+        assert_eq!(t.bytes.capacity(), kept, "the memory is used again");
+        t.shape(face, SIZE, &"x ".repeat(MAX_KEPT));
+        assert_eq!(t.bytes.capacity(), 0);
     }
 
     #[test]

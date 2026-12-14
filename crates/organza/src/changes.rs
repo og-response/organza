@@ -54,24 +54,31 @@ impl Changes {
     /// The ranges written after `version`, sorted, merged and cut to `len`.
     /// `None` when `version` is older than what is kept.
     pub(crate) fn since(&self, version: u64, len: u32) -> Option<Vec<Range<u32>>> {
+        let mut ranges = Vec::new();
+        self.since_into(version, len, &mut ranges).then_some(ranges)
+    }
+
+    /// [`Changes::since`] into a vector that the caller keeps. False, with no
+    /// ranges, for `None`.
+    pub(crate) fn since_into(&self, version: u64, len: u32, ranges: &mut Vec<Range<u32>>) -> bool {
+        ranges.clear();
         if version < self.known_from {
-            return None;
+            return false;
         }
-        let mut found: Vec<Range<u32>> =
-            self.log.iter().filter(|(v, _)| *v > version).map(|(_, r)| r.clone()).collect();
-        found.sort_by_key(|r| r.start);
-        let mut merged: Vec<Range<u32>> = Vec::with_capacity(found.len());
-        for r in found {
-            match merged.last_mut() {
-                Some(last) if r.start <= last.end => last.end = last.end.max(r.end),
-                _ => merged.push(r),
+        ranges.extend(self.log.iter().filter(|(v, _)| *v > version).map(|(_, r)| r.clone()));
+        ranges.sort_by_key(|r| r.start);
+        ranges.dedup_by(|r, last| {
+            let joins = r.start <= last.end;
+            if joins {
+                last.end = last.end.max(r.end);
             }
-        }
-        for r in &mut merged {
+            joins
+        });
+        for r in ranges.iter_mut() {
             r.end = r.end.min(len);
         }
-        merged.retain(|r| r.start < r.end);
-        Some(merged)
+        ranges.retain(|r| r.start < r.end);
+        true
     }
 }
 
@@ -115,6 +122,19 @@ mod tests {
         c.add(2, 4..12);
         assert_eq!(c.since(1, 6), Some(vec![4..6]));
         assert_eq!(c.since(1, 3), Some(vec![]));
+    }
+
+    #[test]
+    fn a_kept_vector_gets_the_same_answer_whatever_it_held() {
+        let mut c = Changes::default();
+        c.reset(1);
+        c.add(2, 5..8);
+        c.add(3, 0..2);
+        let mut kept = vec![7..9, 40..50];
+        assert!(c.since_into(1, 20, &mut kept));
+        assert_eq!(kept, [0..2, 5..8]);
+        assert!(!c.since_into(0, 20, &mut kept));
+        assert_eq!(kept, []);
     }
 
     #[test]

@@ -331,6 +331,19 @@ impl Ui {
         l.changes.since(since, l.instances.len() as u32)
     }
 
+    /// [`Ui::layer_changes`] into `ranges`, whose memory is used again, for a
+    /// renderer that asks in every frame. What `ranges` held is gone. False,
+    /// with no ranges, stands for `None`.
+    /// Panics when `layer` is not below [`Ui::layer_slots`].
+    pub fn layer_changes_into(&self, layer: u32, since: u64, ranges: &mut Vec<Range<u32>>) -> bool {
+        let l = &self.layers[layer as usize];
+        if since > l.version {
+            ranges.clear();
+            return false;
+        }
+        l.changes.since_into(since, l.instances.len() as u32, ranges)
+    }
+
     /// The number of layer slots, live or freed. Every layer index is below it. See [`Ui::layer_live`].
     pub fn layer_slots(&self) -> usize {
         self.layers.len()
