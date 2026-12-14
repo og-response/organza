@@ -161,6 +161,10 @@ mod invariants_tests;
 #[cfg(test)]
 mod keymap_tests;
 #[cfg(test)]
+mod layout_record_tests;
+#[cfg(test)]
+mod layout_scratch_tests;
+#[cfg(test)]
 mod layout_tests;
 #[cfg(test)]
 mod link_tests;

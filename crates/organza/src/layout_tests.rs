@@ -4,7 +4,8 @@
 use crate::layout::keyed;
 use crate::layout_cache::LayoutCache;
 use crate::layout_types::{
-    AvailableSpace, LayoutInput, LayoutOutput, Line, MarginSet, RequestedAxis, RunMode, SizingMode,
+    AvailableSpace, Candidate, LayoutInput, LayoutOutput, Line, MarginSet, RequestedAxis, RunMode, SizingMode,
+    StaticEdge, StaticPosition,
 };
 use crate::style;
 use crate::text::FakeText;
@@ -981,4 +982,35 @@ fn a_change_in_a_small_tree_lays_out_only_what_it_changes() {
     let inner = ui.children(ui.children(ui.root())[0])[0];
     let laid = laid_out_by(&mut ui, |ui| ui.set_style(inner, |s| s.size.width = style::Dimension::Length(12.)));
     assert!(laid <= 2, "{laid} nodes laid out for one box in a cell that keeps its size, in a tree of five nodes");
+}
+
+#[test]
+fn the_boxes_out_of_the_flow_stay_with_the_final_layout_that_handed_them_up() {
+    let page = ui(div().child(div().absolute().w(1.)).child(div().absolute().w(2.)).child(div().absolute().w(3.)));
+    let start = StaticPosition::at(Line { start: 0., end: 10. }, StaticEdge::Start);
+    let place = style::Point { x: start, y: start };
+    let boxes: Vec<Candidate> = page
+        .children(page.root())
+        .into_iter()
+        .map(|node| Candidate { node, position: style::Position::Absolute, place })
+        .collect();
+    let answer = |n: u32| LayoutOutput { candidates: n, ..plain(1., 10.) };
+    let mut cache = LayoutCache::new();
+    cache.store(&final_in(1.), answer(2), &boxes[..2]);
+    cache.store(&final_in(2.), answer(1), &boxes[2..]);
+
+    let mut up = vec![boxes[0]];
+    assert_eq!(cache.get(&final_in(2.), &mut up), Some(answer(1)));
+    assert_eq!(up, [boxes[0], boxes[2]], "they go on top of those that are there");
+
+    cache.store(&final_in(2.), answer(2), &boxes[1..]);
+    up.clear();
+    cache.get(&final_in(2.), &mut up);
+    assert_eq!(up, boxes[1..], "a replaced answer takes its boxes with it");
+
+    up.clear();
+    let mut asked = Vec::new();
+    cache.take(&mut asked, &mut up);
+    assert_eq!(asked.len(), 2);
+    assert_eq!(up, [boxes[0], boxes[1], boxes[1], boxes[2]], "those of the oldest answer first");
 }
