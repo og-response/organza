@@ -432,7 +432,8 @@ impl Ui {
 
     /// Asks `n` its questions again and returns whether an answer the parent
     /// relies on differs from the one kept. The questions stop at the first
-    /// that differs. A final layout whose scrollable overflow differs, but
+    /// that differs. A measurement is kept as its size, so one that now has margins to
+    /// collapse differs too. A final layout whose scrollable overflow differs, but
     /// reaches the parent the same way, is not a difference: the node keeps its
     /// new overflow for itself, if it is the last question.
     fn ask_again(&mut self, n: u32) -> bool {
@@ -445,7 +446,7 @@ impl Ui {
             let fresh = self.layout_child(n, &question.input);
             match &question.answer {
                 Answer::Size(size) => {
-                    if !same_size(fresh.size, *size, question.input.axis) {
+                    if fresh.has_margins() || !same_size(fresh.size, *size, question.input.axis) {
                         differs = true;
                         break;
                     }
@@ -481,15 +482,17 @@ impl Ui {
 
     /// Whether the two outputs give their parent the same scrollable overflow
     /// contribution: the same extents, on the axes the node's overflow lets reach
-    /// the parent. See [`overflow_reaching_parent`]. A grid may give a child another
-    /// size than the child answered, and takes its overflow whatever `contain` says.
+    /// the parent. See [`overflow_reaching_parent`]. A grid, and whatever places a box out of
+    /// the flow, may give it another size than it answered, and the overflow counts from that
+    /// size. A grid takes the overflow of its children whatever `contain` says.
     fn reaches_parent_alike(&self, n: u32, fresh: &LayoutOutput, kept: &LayoutOutput) -> bool {
         let node = &self.nodes[n as usize];
         let in_grid =
             node.parent != NONE && self.nodes[node.parent as usize].grid.as_ref().is_some_and(|g| g.container);
         let contained = !in_grid && node.style.contain.contains_scrollable_overflow();
+        let sized_outside = in_grid || node.style.position.is_out_of_flow();
         let reach = |o: &LayoutOutput| {
-            let size = if in_grid { node.layout.size } else { o.size };
+            let size = if sized_outside { node.layout.size } else { o.size };
             overflow_reaching_parent(node.style.overflow, contained, size, o.scrollable_overflow_rect)
         };
         reach(fresh) == reach(kept)

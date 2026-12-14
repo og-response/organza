@@ -251,6 +251,11 @@ impl LayoutOutput {
             candidates: 0,
         }
     }
+
+    /// Whether the answer says how margins collapse, so that its size is not the whole answer of a measurement.
+    pub fn has_margins(&self) -> bool {
+        self.margins_can_collapse_through || self.top_margin != MarginSet::ZERO || self.bottom_margin != MarginSet::ZERO
+    }
 }
 
 /// The box of a node, in the coordinates of the box it is placed in.

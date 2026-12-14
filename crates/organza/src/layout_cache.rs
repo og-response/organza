@@ -6,7 +6,7 @@
 //! pass can ask them again.
 
 use crate::layout_types::{
-    AvailableSpace, Candidate, LayoutInput, LayoutOutput, Line, MarginSet, RequestedAxis, RunMode, SizingMode,
+    AvailableSpace, Candidate, LayoutInput, LayoutOutput, Line, RequestedAxis, RunMode, SizingMode,
 };
 use crate::style::Size;
 
@@ -16,13 +16,13 @@ const MEASURE_STEP: usize = 2;
 /// Final layouts kept: the last one and up to this many older ones.
 const FINALS: usize = 4;
 
-/// The bits of "no known size" in a known dimension. A quiet NaN with a bit
-/// pattern no layout produces.
-const NONE_BITS: u32 = 0x7fc0_0000;
+/// The bits of "no known size" in a known dimension. Like the two below, a NaN
+/// that [`number_bits`] gives for no number.
+const NONE_BITS: u32 = 0x7fff_fffd;
 /// The bits of `AvailableSpace::MinContent`.
-const MIN_CONTENT_BITS: u32 = 0x7fc0_0001;
+const MIN_CONTENT_BITS: u32 = 0x7fff_fffe;
 /// The bits of `AvailableSpace::MaxContent`.
-const MAX_CONTENT_BITS: u32 = 0x7fc0_0002;
+const MAX_CONTENT_BITS: u32 = 0x7fff_ffff;
 
 /// A layout question in 32 bytes. Its floats are kept as bits, so that
 /// [`Question::input`] gives back the exact [`LayoutInput`] it came from.
@@ -81,8 +81,14 @@ impl Question {
     }
 }
 
+/// The bits of a number. A sum of huge sizes can be a NaN, with any of many bit
+/// patterns. All of them are kept as one, so none is taken for a size that is not known.
+fn number_bits(v: f32) -> u32 {
+    if v.is_nan() { f32::NAN.to_bits() } else { v.to_bits() }
+}
+
 fn opt_bits(v: Option<f32>) -> u32 {
-    v.map_or(NONE_BITS, f32::to_bits)
+    v.map_or(NONE_BITS, number_bits)
 }
 
 fn opt_from(bits: u32) -> Option<f32> {
@@ -91,7 +97,7 @@ fn opt_from(bits: u32) -> Option<f32> {
 
 fn avail_bits(a: AvailableSpace) -> u32 {
     match a {
-        AvailableSpace::Definite(v) => v.to_bits(),
+        AvailableSpace::Definite(v) => number_bits(v),
         AvailableSpace::MinContent => MIN_CONTENT_BITS,
         AvailableSpace::MaxContent => MAX_CONTENT_BITS,
     }
@@ -223,10 +229,7 @@ impl LayoutCache {
     }
 
     fn store_measure(&mut self, q: Question, output: LayoutOutput) {
-        if output.margins_can_collapse_through
-            || output.top_margin != MarginSet::ZERO
-            || output.bottom_margin != MarginSet::ZERO
-        {
+        if output.has_margins() {
             self.forgot = true;
             return;
         }
