@@ -8,7 +8,7 @@ use super::geometry::{CGFloat, CGPoint, CGRect, NSRange, bits, constants};
 use super::messages;
 use super::quartz::{CADisplayLink, CALayer};
 use super::rc::Retained;
-use super::runtime::{Object, Sel, object_types};
+use super::runtime::{MainThreadMarker, Object, Sel, object_types};
 
 #[link(name = "AppKit", kind = "framework")]
 unsafe extern "C-unwind" {
@@ -45,18 +45,25 @@ unsafe extern "C-unwind" {
     fn NSAccessibilityPostNotification(element: *const Object, notification: *const NSString);
 }
 
-/// Gives each constant string of AppKit as a function.
+/// Gives each constant string of AppKit as a function, and the list of them
+/// for the test that compares each with its text.
 macro_rules! strings {
-    ($( $(#[$doc:meta])* $name:ident = $constant:ident; )*) => { $(
+    (const $list:ident; $( $(#[$doc:meta])* $name:ident = $constant:ident; )*) => {
+        #[cfg(test)]
+        pub(crate) const $list: &[(&str, fn() -> &'static NSString)] = &[$( (stringify!($name), $name) ),*];
+        $(
         $(#[$doc])*
         pub fn $name() -> &'static NSString {
             // SAFETY: AppKit sets this constant before any code of the program runs.
             unsafe { $constant }
         }
-    )* };
+        )*
+    };
 }
 
 strings! {
+    const APPKIT_STRINGS;
+
     /// The pasteboard type of plain text.
     pasteboard_text = NSPasteboardTypeString;
     /// The pasteboard type of a file's URL.
@@ -74,6 +81,8 @@ pub mod role {
     use super::*;
 
     strings! {
+        const ROLES;
+
         group = NSAccessibilityGroupRole;
         button = NSAccessibilityButtonRole;
         check_box = NSAccessibilityCheckBoxRole;
@@ -99,6 +108,8 @@ pub mod change {
     use super::*;
 
     strings! {
+        const CHANGES;
+
         focus = NSAccessibilityFocusedUIElementChangedNotification;
         layout = NSAccessibilityLayoutChangedNotification;
         title = NSAccessibilityTitleChangedNotification;
@@ -246,15 +257,27 @@ messages! {
     }
 
     impl NSWindow {
-        /// A window of `content` inside its frame, not shown yet.
-        main_init with_content(content: CGRect, style: NSWindowStyleMask, backing: NSBackingStoreType, later: bool)
-            -> Retained<NSWindow> = "initWithContentRect:styleMask:backing:defer:";
+        /// A window of `content` inside its frame, not shown yet. Closing it
+        /// releases it once more. [`NSWindow::with_content`] makes one that stays.
+        ///
+        /// # Safety
+        ///
+        /// The window is told not to release itself before it can close.
+        unsafe_main_init init_with_content(
+            content: CGRect,
+            style: NSWindowStyleMask,
+            backing: NSBackingStoreType,
+            later: bool,
+        ) -> Retained<NSWindow> = "initWithContentRect:styleMask:backing:defer:";
         /// Whether closing the window releases it once more.
         ///
         /// # Safety
         ///
         /// With `true`, the window is not used once it closed.
         unsafe_call set_released_when_closed(released: bool) = "setReleasedWhenClosed:";
+        call is_released_when_closed() -> bool = "isReleasedWhenClosed";
+        /// Takes the window from the screen, for good.
+        call close() = "close";
         call title() -> Retained<NSString> = "title";
         call set_title(title: &NSString) = "setTitle:";
         call set_accepts_mouse_moved(accepts: bool) = "setAcceptsMouseMovedEvents:";
@@ -545,6 +568,25 @@ messages! {
         /// The system's font, with figures of one width.
         class_call system_tabular(size: CGFloat, weight: CGFloat) -> Retained<NSFont>
             = "monospacedDigitSystemFontOfSize:weight:";
+    }
+}
+
+impl NSWindow {
+    /// A window of `content` inside its frame, not shown yet. It lives as long as
+    /// something owns it, closed or not.
+    pub fn with_content(
+        mtm: MainThreadMarker,
+        content: CGRect,
+        style: NSWindowStyleMask,
+        backing: NSBackingStoreType,
+        later: bool,
+    ) -> Retained<NSWindow> {
+        // SAFETY: the window is new, and is told at once that closing does not release it.
+        unsafe {
+            let window = NSWindow::init_with_content(mtm, content, style, backing, later);
+            window.set_released_when_closed(false);
+            window
+        }
     }
 }
 

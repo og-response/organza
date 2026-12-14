@@ -52,4 +52,7 @@ and [ROADMAP.md](ROADMAP.md#done).
   16,128 images can be drawn at once there, not 65,280.
 - A frame on macOS takes less GPU time, 28 to 45 % in the nine scenes of `organza-perf`: the middles of opaque boxes
   are drawn first, and nothing under them is shaded.
+- `organza-macos` calls the system through its own declarations, without `objc2` and the crates it needs. An app that
+  gives `Renderer` its own layer or device uses `CAMetalLayer`, `MTLDevice` and `Retained` of `organza_macos`.
+- An exception that AppKit raises while it calls Organza is reported with its name and reason, as in any app.
 - The caret stops blinking, shown, ten seconds after the last edit or move.

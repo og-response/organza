@@ -471,6 +471,33 @@ mod tests {
         assert!(view.state().access.borrow().active);
     }
 
+    /// By the strings a screen reader gets, so that a wrong line in either table shows.
+    #[test]
+    fn every_role_is_the_systems_role_for_it() {
+        let expected = [
+            (Role::Group, "AXGroup", None),
+            (Role::Button, "AXButton", None),
+            (Role::CheckBox, "AXCheckBox", None),
+            (Role::Switch, "AXCheckBox", Some("AXSwitch")),
+            (Role::Slider, "AXSlider", None),
+            (Role::PopUpButton, "AXPopUpButton", None),
+            (Role::Menu, "AXMenu", None),
+            (Role::MenuItem, "AXMenuItem", None),
+            (Role::Dialog, "AXGroup", Some("AXDialog")),
+            (Role::Image, "AXImage", None),
+            (Role::Text, "AXStaticText", None),
+            (Role::Heading, "AXHeading", None),
+            (Role::Link, "AXLink", None),
+            (Role::TextField, "AXTextField", None),
+            (Role::TextArea, "AXTextArea", None),
+        ];
+        for (role, name, subrole) in expected {
+            let (ours, our_subrole) = ax_role(role);
+            assert_eq!(ours.to_string(), name, "{role:?}");
+            assert_eq!(our_subrole.map(ToString::to_string).as_deref(), subrole, "{role:?}");
+        }
+    }
+
     #[test]
     fn a_switch_is_a_checkbox_with_the_switch_subrole_and_a_dialog_a_group() {
         let view = seeded(prepared(

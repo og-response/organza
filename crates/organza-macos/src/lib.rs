@@ -78,6 +78,10 @@ fn is_dark(c: organza::Color) -> bool {
 /// receives the empty root (full window size) and returns the application.
 /// Without a usable Metal device it prints the error to stderr and exits with
 /// status 1.
+///
+/// A panic in the application, in a frame or in a handler of an event, prints
+/// its message and aborts the process. It does not unwind out of this function:
+/// the system's event loop is between the two, and a panic must not pass it.
 pub fn run(options: WindowOptions, build: impl FnOnce(&mut Ui) -> Box<dyn App>) -> ! {
     let mtm = MainThreadMarker::new().expect("run on the main thread");
     let mut renderer = match Renderer::new() {
@@ -106,8 +110,6 @@ pub fn run(options: WindowOptions, build: impl FnOnce(&mut Ui) -> Box<dyn App>) 
         | NSWindowStyleMask::Miniaturizable
         | NSWindowStyleMask::Resizable;
     let window = NSWindow::with_content(mtm, rect, style, NSBackingStoreType::Buffered, false);
-    // SAFETY: the window is released once, by this function's reference.
-    unsafe { window.set_released_when_closed(false) };
     window.set_title(&NSString::from_text(&options.title));
     window.set_accepts_mouse_moved(true);
     let view = OrganzaView::new(mtm, rect);

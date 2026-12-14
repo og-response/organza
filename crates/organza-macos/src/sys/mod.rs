@@ -19,8 +19,9 @@
 //! - A selector, its arguments and its answer are written once, in [`messages!`],
 //!   which makes the Rust function and an entry of a list. A test compares every
 //!   entry with what the running system says of that method.
-//! - A panic in a method that the system calls ends the process. It never unwinds
-//!   through the system's frames.
+//! - A panic in anything that the system calls ends the process, as a panic never
+//!   unwinds through the system's frames. An exception of the system passes through
+//!   the Rust frames, and stays the system's to catch or to report.
 //!
 //! On x86_64 a struct of more than 16 bytes comes back through another entry of
 //! the runtime, and `BOOL` is a signed char. Both are in [`message`] and
@@ -43,7 +44,7 @@ pub mod metal;
 pub mod quartz;
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 pub use crate::{messages, selector, subclass};
 pub use rc::{Retained, Weak};

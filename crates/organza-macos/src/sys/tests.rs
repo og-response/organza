@@ -21,7 +21,7 @@ use super::metal::{
     MTLDepthStencilDescriptor, MTLPixelFormat, MTLRenderPassDescriptor, MTLRenderPipelineDescriptor,
     MTLTextureDescriptor,
 };
-use super::runtime::{Bool, Class, ClassType, Object, ObjectType, Owner, allocate};
+use super::runtime::{Bool, Class, ClassType, Object, ObjectType, Owner, allocate, object_types};
 use super::subclass::{Defined, Protocol, Subclass, objc_getProtocol};
 use super::{MainThreadMarker, Retained, Sel, Weak, autoreleasepool, messages, selector, subclass};
 use crate::{access_element, menu, view};
@@ -371,6 +371,58 @@ fn every_constant_is_the_one_of_the_headers() {
     assert_eq!(ours, SDK);
 }
 
+/// The strings behind the names, as a program that reads the same constants in
+/// Objective-C printed them (macOS 27.2). `AXRoleConstants.h` has the same roles.
+#[test]
+fn every_constant_string_is_the_one_its_name_says() {
+    use super::appkit::{APPKIT_STRINGS, change, role};
+
+    let mut ours: Vec<(&str, String)> = Vec::new();
+    for (name, string) in [APPKIT_STRINGS, role::ROLES, change::CHANGES].into_iter().flatten() {
+        ours.push((name, string().to_string()));
+    }
+    ours.push(("run_loop_common_modes", foundation::run_loop_common_modes().to_string()));
+    for (name, string) in super::core_text::TEXT_STRINGS {
+        ours.push((name, string().to_string()));
+    }
+    let expected = [
+        ("pasteboard_text", "public.utf8-plain-text"),
+        ("pasteboard_file_url", "public.file-url"),
+        ("display_options_changed", "NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification"),
+        ("light_look", "NSAppearanceNameAqua"),
+        ("dark_look", "NSAppearanceNameDarkAqua"),
+        ("group", "AXGroup"),
+        ("button", "AXButton"),
+        ("check_box", "AXCheckBox"),
+        ("slider", "AXSlider"),
+        ("pop_up_button", "AXPopUpButton"),
+        ("menu", "AXMenu"),
+        ("menu_item", "AXMenuItem"),
+        ("image", "AXImage"),
+        ("static_text", "AXStaticText"),
+        ("heading", "AXHeading"),
+        ("link", "AXLink"),
+        ("text_field", "AXTextField"),
+        ("text_area", "AXTextArea"),
+        ("switch", "AXSwitch"),
+        ("dialog", "AXDialog"),
+        ("focus", "AXFocusedUIElementChanged"),
+        ("layout", "AXLayoutChanged"),
+        ("title", "AXTitleChanged"),
+        ("destroyed", "AXUIElementDestroyed"),
+        ("value", "AXValueChanged"),
+        ("run_loop_common_modes", "kCFRunLoopCommonModes"),
+        ("font_attribute", "NSFont"),
+        ("ligature_attribute", "NSLigature"),
+        ("family_name_attribute", "NSFontFamilyAttribute"),
+        ("traits_attribute", "NSCTFontTraitsAttribute"),
+        ("symbolic_trait", "NSCTFontSymbolicTrait"),
+        ("weight_trait", "NSCTFontWeightTrait"),
+        ("width_trait", "NSCTFontProportionTrait"),
+    ];
+    assert_eq!(ours, expected.map(|(name, string)| (name, string.to_string())));
+}
+
 #[test]
 fn every_struct_is_laid_out_as_in_the_headers() {
     macro_rules! layout {
@@ -429,6 +481,30 @@ subclass! {
     own "end:" fn end(&self, _sender: Option<&Object>) {
         panic!("a panic in a method");
     }
+
+    own "raise:" fn raise(&self, _sender: Option<&Object>) {
+        self.send_unknown(selector!("organzaHasNoSuchMethod"));
+    }
+}
+
+/// A state that panics when its object goes.
+struct Ending;
+
+impl Drop for Ending {
+    fn drop(&mut self) {
+        panic!("a panic in a dealloc");
+    }
+}
+
+subclass! {
+    /// A class whose objects do not go quietly.
+    struct OrganzaEndingObject: NSObject, state: Ending, protocols: [];
+    const ENDING_METHODS;
+}
+
+object_types! {
+    /// A thread of the system.
+    class NSThread: NSObject = "OBJC_CLASS_$_NSThread";
 }
 
 messages! {
@@ -438,6 +514,23 @@ messages! {
         super_init with_state() -> Retained<OrganzaTestObject> = "init";
         call send_count(sender: Option<&Object>) = "count:";
         call send_end(sender: Option<&Object>) = "end:";
+        call send_raise(sender: Option<&Object>) = "raise:";
+        /// Raises an exception that names `selector`.
+        call send_unknown(selector: Sel) = "doesNotRecognizeSelector:";
+    }
+
+    impl NSThread {
+        /// Starts a thread on which the system sends `selector` to `target`.
+        ///
+        /// # Safety
+        ///
+        /// `selector` is a method of `target` that takes one object and answers nothing.
+        unsafe_class_call start(selector: Sel, target: &Object, argument: Option<&Object>)
+            = "detachNewThreadSelector:toTarget:withObject:";
+    }
+
+    impl OrganzaEndingObject {
+        super_init with_state() -> Retained<OrganzaEndingObject> = "init";
     }
 }
 
@@ -457,32 +550,103 @@ fn the_state_of_an_object_is_dropped_with_its_last_reference() {
 fn a_message_reaches_the_rust_method() {
     let state = Rc::new(Cell::new(0));
     let object = OrganzaTestObject::with_state(state.clone());
+    OrganzaEndingObject::class();
     object.send_count(None);
     object.send_count(Some(object.as_object()));
     assert_eq!(state.get(), 2);
     check_methods::<OrganzaTestObject>(TEST_METHODS, &[]);
-    assert!(TEST_SENT.iter().all(|sent| types_of(sent).is_some()));
+    check_methods::<OrganzaEndingObject>(ENDING_METHODS, &[]);
+    for sent in TEST_SENT {
+        let types = types_of(sent).map(|types| split(&types));
+        assert_eq!(types, Some(declared(sent.reply, sent.arguments)), "{}", sent.selector);
+    }
 }
 
-/// The test below starts this one in a process of its own, with the variable set.
+/// Says when it is dropped.
+struct Witness(&'static str);
+
+impl Drop for Witness {
+    fn drop(&mut self) {
+        eprintln!("{}", self.0);
+    }
+}
+
+/// The tests below start this one in a process of its own, with the variable set.
 #[test]
-fn panic_in_a_method() {
-    if std::env::var_os("ORGANZA_PANIC_IN_A_METHOD").is_some() {
-        let object = OrganzaTestObject::with_state(Rc::new(Cell::new(0)));
-        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| object.send_end(None)));
-        std::process::exit(0);
+fn end_in_a_call_of_the_system() {
+    let Ok(way) = std::env::var("ORGANZA_END_IN_A_CALL") else { return };
+    let object = OrganzaTestObject::with_state(Rc::new(Cell::new(0)));
+    let caught = |send: &dyn Fn()| {
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _witness = Witness("unwound to the caller");
+            send();
+        }));
+    };
+    match way.as_str() {
+        "panic in a method" => caught(&|| object.send_end(None)),
+        "panic in a block" => caught(&|| {
+            let block = Block::new(|_: *const Object| panic!("a panic in a block"));
+            NSArray::from_slice(&[&*object]).each_at_once(0, &block);
+        }),
+        "panic in a dealloc" => caught(&|| {
+            let ends = OrganzaEndingObject::with_state(Ending);
+            drop(ends);
+        }),
+        "exception in a method" => caught(&|| object.send_raise(None)),
+        "exception in a block" => caught(&|| {
+            let block = Block::new(|object: *const Object| {
+                // SAFETY: the array gives its one object, which is of this class.
+                unsafe { &*object.cast::<OrganzaTestObject>() }.send_raise(None);
+            });
+            NSArray::from_slice(&[&*object]).each_at_once(0, &block);
+        }),
+        "exception that no one catches" => {
+            // SAFETY: the method takes one object. The thread retains the target.
+            unsafe { NSThread::start(selector!("raise:"), object.as_object(), None) };
+            std::thread::sleep(std::time::Duration::from_secs(60));
+        }
+        _ => panic!("there is no {way}"),
+    }
+    std::process::exit(0);
+}
+
+/// What the test above printed in its own process, which must have aborted.
+fn end_of(way: &str) -> String {
+    use std::os::unix::process::ExitStatusExt;
+    let output = Command::new(std::env::current_exe().expect("the test's own path"))
+        .args(["--exact", "sys::tests::end_in_a_call_of_the_system", "--nocapture"])
+        .env("ORGANZA_END_IN_A_CALL", way)
+        .output()
+        .expect("the test starts");
+    let printed = String::from_utf8_lossy(&output.stderr).into_owned();
+    assert_eq!(output.status.signal(), Some(6), "{way}: {printed}");
+    printed
+}
+
+#[test]
+fn a_panic_in_a_call_of_the_system_ends_the_process_there() {
+    for way in ["panic in a method", "panic in a block", "panic in a dealloc"] {
+        let printed = end_of(way);
+        assert!(printed.contains(&way.replace("panic in", "a panic in")), "the panic's own message: {printed}");
+        assert!(!printed.contains("unwound to the caller"), "{way}: {printed}");
+    }
+}
+
+/// Rust's own `catch_unwind` stands in for a caller that catches: it stops an
+/// exception too, and then ends the process.
+#[test]
+fn an_exception_of_the_system_passes_through_rust_to_its_caller() {
+    for way in ["exception in a method", "exception in a block"] {
+        let printed = end_of(way);
+        assert!(printed.contains("unwound to the caller"), "{way}: {printed}");
     }
 }
 
 #[test]
-fn a_panic_in_a_method_ends_the_process() {
-    use std::os::unix::process::ExitStatusExt;
-    let output = Command::new(std::env::current_exe().expect("the test's own path"))
-        .args(["--exact", "sys::tests::panic_in_a_method", "--nocapture"])
-        .env("ORGANZA_PANIC_IN_A_METHOD", "1")
-        .output()
-        .expect("the test starts");
-    assert_eq!(output.status.signal(), Some(6), "the process aborts, and nothing unwinds to the caller");
+fn an_exception_that_no_one_catches_ends_the_process_with_its_reason() {
+    let printed = end_of("exception that no one catches");
+    assert!(printed.contains("NSInvalidArgumentException"), "the name: {printed}");
+    assert!(printed.contains("organzaHasNoSuchMethod"), "the reason: {printed}");
 }
 
 #[test]
@@ -521,6 +685,33 @@ fn text_goes_to_the_system_and_back() {
         assert_eq!(CFString::from_text(text).to_string(), text);
         assert_eq!(CFString::from_text(text).as_ns(), &*NSString::from_text(text));
     }
+}
+
+messages! {
+    const UNITS_SENT;
+
+    impl NSString {
+        /// A string of UTF-16 units, which need not be text.
+        ///
+        /// # Safety
+        ///
+        /// `units` points to `length` units.
+        unsafe_init from_units(units: *const u16, length: usize) -> Retained<NSString> = "initWithCharacters:length:";
+    }
+}
+
+/// A string with two halves of UTF-16 pairs that have no other half.
+pub(crate) fn broken_text() -> Retained<NSString> {
+    let units = [0x61, 0xd83d, 0x62, 0xdc4d];
+    // SAFETY: the pointer and the length are those of the array.
+    unsafe { NSString::from_units(units.as_ptr(), units.len()) }
+}
+
+/// The text around it stays, and every UTF-16 position with it.
+#[test]
+fn half_a_pair_reads_as_the_replacement_character() {
+    assert_eq!(broken_text().to_string(), "a\u{fffd}b\u{fffd}");
+    assert_eq!(types_of(&UNITS_SENT[0]).map(|types| split(&types)), Some(declared("@", UNITS_SENT[0].arguments)));
 }
 
 #[test]

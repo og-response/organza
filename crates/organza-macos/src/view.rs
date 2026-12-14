@@ -1094,6 +1094,10 @@ mod tests {
         }
         assert!(!client.has_marked_text());
         assert_eq!(typed(), "\u{e9}\u{4f60}");
+        // Half a UTF-16 pair does not take the rest of the text with it.
+        // SAFETY: the text is a string.
+        unsafe { client.insert_text(crate::sys::tests::broken_text().as_object(), range(0, 2)) };
+        assert_eq!(typed(), "a\u{fffd}b\u{fffd}");
     }
 
     #[test]

@@ -8,10 +8,10 @@ use std::ptr::NonNull;
 
 use super::message::{Argument, Encode};
 use super::rc::{Counted, Retained};
-use super::runtime::Object;
+use super::runtime::{Object, called_by_system};
 
 // The block runtime is in libSystem, which every program links.
-unsafe extern "C" {
+unsafe extern "C-unwind" {
     static _NSConcreteStackBlock: [*const c_void; 32];
     fn _Block_copy(block: *const c_void) -> *mut c_void;
     fn _Block_release(block: *const c_void);
@@ -26,7 +26,7 @@ struct Literal<A: 'static, F: 'static> {
     isa: *const c_void,
     flags: c_int,
     reserved: c_int,
-    invoke: extern "C" fn(NonNull<Literal<A, F>>, A),
+    invoke: extern "C-unwind" fn(NonNull<Literal<A, F>>, A),
     descriptor: &'static Descriptor<A, F>,
     closure: ManuallyDrop<F>,
 }
@@ -36,8 +36,8 @@ struct Literal<A: 'static, F: 'static> {
 struct Descriptor<A: 'static, F: 'static> {
     reserved: usize,
     size: usize,
-    copy: extern "C" fn(*mut Literal<A, F>, *const Literal<A, F>),
-    dispose: unsafe extern "C" fn(*mut Literal<A, F>),
+    copy: extern "C-unwind" fn(*mut Literal<A, F>, *const Literal<A, F>),
+    dispose: unsafe extern "C-unwind" fn(*mut Literal<A, F>),
 }
 
 /// A block on the heap that takes one argument and answers nothing. It is
@@ -63,16 +63,16 @@ impl<A: Encode + 'static> Block<A> {
     /// A block that runs `closure`. The system may call it from any thread,
     /// more than once and at once. A panic in it ends the process.
     pub fn new<F: Fn(A) + Send + Sync + 'static>(closure: F) -> Retained<Block<A>> {
-        extern "C" fn invoke<A: 'static, F: Fn(A) + 'static>(block: NonNull<Literal<A, F>>, argument: A) {
+        extern "C-unwind" fn invoke<A: 'static, F: Fn(A) + 'static>(block: NonNull<Literal<A, F>>, argument: A) {
             // SAFETY: the system calls the block while it holds a reference to it.
             let block = unsafe { block.as_ref() };
-            (block.closure)(argument);
+            called_by_system(|| (block.closure)(argument));
         }
         // The runtime moved the bytes of the block to the heap, the closure among them.
-        extern "C" fn copy<A: 'static, F: 'static>(_to: *mut Literal<A, F>, _from: *const Literal<A, F>) {}
-        unsafe extern "C" fn dispose<A: 'static, F: 'static>(block: *mut Literal<A, F>) {
+        extern "C-unwind" fn copy<A: 'static, F: 'static>(_to: *mut Literal<A, F>, _from: *const Literal<A, F>) {}
+        unsafe extern "C-unwind" fn dispose<A: 'static, F: 'static>(block: *mut Literal<A, F>) {
             // SAFETY: the runtime calls this once, when the last reference is gone.
-            unsafe { ManuallyDrop::drop(&mut (*block).closure) };
+            called_by_system(|| unsafe { ManuallyDrop::drop(&mut (*block).closure) });
         }
         struct Described<A, F>(PhantomData<(A, F)>);
         impl<A: 'static, F: Fn(A) + 'static> Described<A, F> {
