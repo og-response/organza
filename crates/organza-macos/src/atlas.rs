@@ -1,17 +1,13 @@
 //! Atlas space: rectangles packed into shelves, and the textures they live in.
 
 use std::cell::RefCell;
-use std::ptr::NonNull;
 use std::rc::Rc;
-
-use objc2::rc::Retained;
-use objc2_metal::{
-    MTLDevice, MTLOrigin, MTLPixelFormat, MTLRegion, MTLSize, MTLTexture, MTLTextureDescriptor, MTLTextureUsage,
-};
 
 use organza::{Room, Shelves};
 
-use crate::renderer::{Device, Texture};
+use crate::sys::Retained;
+use crate::sys::geometry::{MTLOrigin, MTLRegion, MTLSize};
+use crate::sys::metal::{MTLDevice, MTLPixelFormat, MTLTexture, MTLTextureDescriptor, MTLTextureUsage};
 
 /// The two atlases. The mask one holds letters and icons, one byte a pixel.
 /// The colour one holds emoji, four bytes a pixel.
@@ -49,11 +45,11 @@ impl Kind {
 /// grows by doubling, up to its largest size, and when it is full there it
 /// starts over empty.
 pub struct Atlas {
-    device: Retained<Device>,
+    device: Retained<MTLDevice>,
     kind: Kind,
     limit: usize,
     size: usize,
-    texture: Option<Retained<Texture>>,
+    texture: Option<Retained<MTLTexture>>,
     shelves: Shelves,
     /// Set when a rectangle found no room at the largest size.
     full: bool,
@@ -64,7 +60,7 @@ pub type SharedAtlas = Rc<RefCell<Atlas>>;
 
 impl Atlas {
     /// An atlas with no texture yet. `make` or the first rectangle makes it.
-    pub fn new(device: &Retained<Device>, kind: Kind) -> Atlas {
+    pub fn new(device: &Retained<MTLDevice>, kind: Kind) -> Atlas {
         let (start, limit) = kind.sizes();
         Atlas {
             device: device.clone(),
@@ -77,12 +73,12 @@ impl Atlas {
         }
     }
 
-    pub fn shared(device: &Retained<Device>, kind: Kind) -> SharedAtlas {
+    pub fn shared(device: &Retained<MTLDevice>, kind: Kind) -> SharedAtlas {
         Rc::new(RefCell::new(Atlas::new(device, kind)))
     }
 
     /// The texture, once it is made.
-    pub fn texture(&self) -> Option<&Retained<Texture>> {
+    pub fn texture(&self) -> Option<&Retained<MTLTexture>> {
         self.texture.as_ref()
     }
 
@@ -163,42 +159,35 @@ impl Atlas {
 }
 
 /// A texture of `w` by `h` pixels the shaders read.
-pub fn texture(device: &Device, format: MTLPixelFormat, w: usize, h: usize) -> Option<Retained<Texture>> {
-    let desc =
-        unsafe { MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(format, w, h, false) };
-    desc.setUsage(MTLTextureUsage::ShaderRead);
-    device.newTextureWithDescriptor(&desc)
+pub fn texture(device: &MTLDevice, format: MTLPixelFormat, w: usize, h: usize) -> Option<Retained<MTLTexture>> {
+    let desc = MTLTextureDescriptor::flat(format, w, h, false);
+    desc.set_usage(MTLTextureUsage::ShaderRead);
+    device.new_texture(&desc)
 }
 
 /// The bytes of the rectangle `[x, y, w, h]` of `texture`, rows packed tightly.
-pub(crate) fn read(texture: &Texture, [x, y, w, h]: [usize; 4], bytes_per_pixel: usize) -> Vec<u8> {
+pub(crate) fn read(texture: &MTLTexture, [x, y, w, h]: [usize; 4], bytes_per_pixel: usize) -> Vec<u8> {
     let mut bytes = vec![0u8; w * h * bytes_per_pixel];
     let region = MTLRegion { origin: MTLOrigin { x, y, z: 0 }, size: MTLSize { width: w, height: h, depth: 1 } };
-    if let Some(pointer) = NonNull::new(bytes.as_mut_ptr().cast()) {
-        unsafe { texture.getBytes_bytesPerRow_fromRegion_mipmapLevel(pointer, w * bytes_per_pixel, region, 0) };
-    }
+    // SAFETY: the buffer has room for `h` rows of `w` pixels. Metal checks the region.
+    unsafe { texture.read(bytes.as_mut_ptr().cast(), w * bytes_per_pixel, region, 0) };
     bytes
 }
 
 /// Writes `bytes`, `h` rows packed tightly, into the `w` pixel wide rectangle at (x, y) of `texture`.
-pub(crate) fn write_region(texture: &Texture, x: usize, y: usize, w: usize, h: usize, bytes: &[u8]) {
+pub(crate) fn write_region(texture: &MTLTexture, x: usize, y: usize, w: usize, h: usize, bytes: &[u8]) {
     let region = MTLRegion { origin: MTLOrigin { x, y, z: 0 }, size: MTLSize { width: w, height: h, depth: 1 } };
-    unsafe {
-        texture.replaceRegion_mipmapLevel_withBytes_bytesPerRow(
-            region,
-            0,
-            NonNull::new(bytes.as_ptr() as *mut _).unwrap(),
-            bytes.len() / h,
-        );
-    }
+    // SAFETY: `bytes` holds `h` rows, each a whole part of it. The callers write only where no
+    // frame in flight reads.
+    unsafe { texture.write(region, 0, bytes.as_ptr().cast(), bytes.len() / h) };
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn device() -> Retained<Device> {
-        objc2_metal::MTLCreateSystemDefaultDevice().expect("a Metal device")
+    fn device() -> Retained<MTLDevice> {
+        MTLDevice::system_default().expect("a Metal device")
     }
 
     /// The bytes of the `w` by `h` pixels at (x, y) of the mask texture `atlas` holds.

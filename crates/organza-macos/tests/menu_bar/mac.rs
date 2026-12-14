@@ -4,33 +4,38 @@
 
 use std::cell::Cell;
 
-use objc2::rc::Retained;
-use objc2::runtime::NSObject;
-use objc2::{ClassType, define_class, msg_send};
-use objc2_app_kit::{
-    NSApplication, NSApplicationActivationPolicy, NSEvent, NSEventModifierFlags, NSEventType, NSMenu, NSMenuItem,
-};
-use objc2_foundation::{MainThreadMarker, NSPoint, NSString};
 use organza::{Key, Menu, MenuItem, Ui};
 use organza_macos::build_bar;
+use organza_macos::sys::appkit::{
+    NSApplication, NSApplicationActivationPolicy, NSEvent, NSEventModifierFlags, NSEventType, NSMenu, NSMenuItem,
+};
+use organza_macos::sys::foundation::{NSObject, NSString};
+use organza_macos::sys::geometry::CGPoint;
+use organza_macos::sys::runtime::ObjectType;
+use organza_macos::sys::{MainThreadMarker, Retained, messages, subclass};
 
 thread_local! {
     /// The tag of the last item the bar chose.
     static CHOSEN: Cell<Option<isize>> = const { Cell::new(None) };
 }
 
-define_class!(
-    #[unsafe(super(NSObject))]
-    #[name = "OrganzaMenuBarTestTarget"]
-    struct Target;
+subclass! {
+    /// Takes the actions of the bar's items.
+    struct OrganzaMenuBarTestTarget: NSObject, state: (), protocols: [];
+    const METHODS;
 
-    impl Target {
-        #[unsafe(method(organzaMenuItem:))]
-        fn chosen(&self, item: &NSMenuItem) {
-            CHOSEN.with(|chosen| chosen.set(Some(item.tag())));
-        }
+    own "organzaMenuItem:" fn chosen(&self, item: &NSMenuItem) {
+        CHOSEN.with(|chosen| chosen.set(Some(item.tag())));
     }
-);
+}
+
+messages! {
+    const SENT;
+
+    impl OrganzaMenuBarTestTarget {
+        super_init with_state() -> Retained<OrganzaMenuBarTestTarget> = "init";
+    }
+}
 
 /// A named key, the characters AppKit sends for it and its key code.
 struct NamedKey {
@@ -62,20 +67,9 @@ fn check(condition: bool, what: &str) {
 
 /// A key-down event as AppKit makes one, with `flags` held.
 fn key_down(characters: &str, code: u16, flags: NSEventModifierFlags) -> Retained<NSEvent> {
-    let text = NSString::from_str(characters);
-    NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(
-        NSEventType::KeyDown,
-        NSPoint::new(0., 0.),
-        flags,
-        0.,
-        0,
-        None,
-        &text,
-        &text,
-        false,
-        code,
-    )
-    .expect("a key event")
+    let text = NSString::from_text(characters);
+    NSEvent::key_event(NSEventType::KeyDown, CGPoint { x: 0., y: 0. }, flags, 0., 0, None, &text, &text, false, code)
+        .expect("a key event")
 }
 
 fn title_of(item: &NSMenuItem) -> String {
@@ -110,56 +104,52 @@ fn menus() -> Vec<Menu> {
 
 /// Checks the bar's order, titles, separators, tags and key equivalents.
 fn check_structure(bar: &NSMenu) {
-    let titles: Vec<String> =
-        (0..bar.numberOfItems()).map(|i| title_of(&bar.itemAtIndex(i).expect("a bar item"))).collect();
+    let titles: Vec<String> = (0..bar.count()).map(|i| title_of(&bar.item_at(i).expect("a bar item"))).collect();
     check(titles == ["Organza", "Edit", "Keys", "Tools", "Window"], &format!("bar order {titles:?}"));
-    let app = bar.itemAtIndex(0).and_then(|item| item.submenu()).expect("the app menu");
-    check(title_of(&app.itemAtIndex(0).expect("hide")) == "Hide Organza", "app menu title is filled in");
-    let edit = bar.itemAtIndex(1).and_then(|item| item.submenu()).expect("the Edit menu");
-    check(title_of(&edit.itemAtIndex(0).expect("undo")) == "Undo", "Edit starts with Undo");
+    let app = bar.item_at(0).and_then(|item| item.submenu()).expect("the app menu");
+    check(title_of(&app.item_at(0).expect("hide")) == "Hide Organza", "app menu title is filled in");
+    let edit = bar.item_at(1).and_then(|item| item.submenu()).expect("the Edit menu");
+    check(title_of(&edit.item_at(0).expect("undo")) == "Undo", "Edit starts with Undo");
 
-    let keys = bar.itemAtIndex(2).and_then(|item| item.submenu()).expect("the Keys menu");
-    check(keys.numberOfItems() == 14 + 1 + 1 + 1 + 1, "Keys has its items and one separator");
+    let keys = bar.item_at(2).and_then(|item| item.submenu()).expect("the Keys menu");
+    check(keys.count() == 14 + 1 + 1 + 1 + 1, "Keys has its items and one separator");
     for (i, named) in NAMED_KEYS.iter().enumerate() {
-        let item = keys.itemAtIndex(i as isize).expect("a key item");
+        let item = keys.item_at(i as isize).expect("a key item");
         check(title_of(&item) == named.name, &format!("title of {}", named.name));
         check(item.tag() == i as isize, &format!("tag of {}", named.name));
-        check(item.keyEquivalent().to_string() == named.characters, &format!("key equivalent of {}", named.name));
+        check(item.key_equivalent().to_string() == named.characters, &format!("key equivalent of {}", named.name));
     }
-    let separator = keys.itemAtIndex(14).expect("the separator");
-    check(separator.isSeparatorItem(), "a separator between the groups");
-    let empty = keys.itemAtIndex(15).expect("the empty-title item");
-    check(!empty.isSeparatorItem() && title_of(&empty).is_empty(), "an empty title still gives an item");
-    let save = keys.itemAtIndex(16).expect("Save Copy");
+    let separator = keys.item_at(14).expect("the separator");
+    check(separator.is_separator(), "a separator between the groups");
+    let empty = keys.item_at(15).expect("the empty-title item");
+    check(!empty.is_separator() && title_of(&empty).is_empty(), "an empty title still gives an item");
+    let save = keys.item_at(16).expect("Save Copy");
     check(save.tag() == 16, "tags count the separator and the empty item");
-    check(save.keyEquivalent().to_string() == "s", "a letter key equivalent is lower case");
-    check(
-        save.keyEquivalentModifierMask() == NSEventModifierFlags::Command | NSEventModifierFlags::Option,
-        "modifier mask",
-    );
-    let unknown = keys.itemAtIndex(17).expect("Unknown");
-    check(unknown.keyEquivalent().to_string().is_empty(), "an unknown key name gives no shortcut");
+    check(save.key_equivalent().to_string() == "s", "a letter key equivalent is lower case");
+    check(save.modifiers() == NSEventModifierFlags::Command | NSEventModifierFlags::Option, "modifier mask");
+    let unknown = keys.item_at(17).expect("Unknown");
+    check(unknown.key_equivalent().to_string().is_empty(), "an unknown key name gives no shortcut");
 
-    let tools = bar.itemAtIndex(3).and_then(|item| item.submenu()).expect("the Tools menu");
-    check(tools.itemAtIndex(0).is_some_and(|item| item.tag() == 18), "tags continue into the next menu");
+    let tools = bar.item_at(3).and_then(|item| item.submenu()).expect("the Tools menu");
+    check(tools.item_at(0).is_some_and(|item| item.tag() == 18), "tags continue into the next menu");
 }
 
 /// Sends each key press to the bar as AppKit does, and checks that the item with its tag runs.
-fn check_keys(bar: &NSMenu, target: &Target) {
+fn check_keys(bar: &NSMenu, target: &OrganzaMenuBarTestTarget) {
     for (i, named) in NAMED_KEYS.iter().enumerate() {
         CHOSEN.with(|chosen| chosen.set(None));
         let event = key_down(named.characters, named.code, NSEventModifierFlags::Command);
-        let handled = bar.performKeyEquivalent(&event);
+        let handled = bar.perform_key_equivalent(&event);
         check(handled, &format!("{} is matched by the bar", named.name));
         check(CHOSEN.with(Cell::get) == Some(i as isize), &format!("{} runs its own item", named.name));
     }
     CHOSEN.with(|chosen| chosen.set(None));
     let save = key_down("s", 1, NSEventModifierFlags::Command | NSEventModifierFlags::Option);
-    check(bar.performKeyEquivalent(&save), "Option-Command-S is matched");
+    check(bar.perform_key_equivalent(&save), "Option-Command-S is matched");
     check(CHOSEN.with(Cell::get) == Some(16), "Option-Command-S runs Save Copy");
     CHOSEN.with(|chosen| chosen.set(None));
     let unmatched = key_down("\u{f718}", 105, NSEventModifierFlags::Command);
-    check(!bar.performKeyEquivalent(&unmatched), "F13 has no item here");
+    check(!bar.perform_key_equivalent(&unmatched), "F13 has no item here");
     check(CHOSEN.with(Cell::get).is_none(), "nothing ran for F13");
     let _ = target;
 }
@@ -168,18 +158,19 @@ pub fn main() {
     let mtm = MainThreadMarker::new().expect("the test runs on the main thread");
     // Creates the shared application, which key equivalents send their
     // actions through. It is never run, shown or activated.
-    let app = NSApplication::sharedApplication(mtm);
-    app.setActivationPolicy(NSApplicationActivationPolicy::Prohibited);
-    let target: Retained<Target> = unsafe { msg_send![Target::class(), new] };
+    let app = NSApplication::shared(mtm);
+    app.set_activation_policy(NSApplicationActivationPolicy::Prohibited);
+    let target = OrganzaMenuBarTestTarget::with_state(());
     let menus = menus();
     let bar = build_bar(mtm, "Organza", &menus);
-    bar.setAutoenablesItems(false);
-    for i in 0..bar.numberOfItems() {
-        if let Some(submenu) = bar.itemAtIndex(i).and_then(|item| item.submenu()) {
-            submenu.setAutoenablesItems(false);
-            for j in 0..submenu.numberOfItems() {
-                if let Some(item) = submenu.itemAtIndex(j) {
-                    unsafe { item.setTarget(Some(&target)) };
+    bar.set_autoenables_items(false);
+    for i in 0..bar.count() {
+        if let Some(submenu) = bar.item_at(i).and_then(|item| item.submenu()) {
+            submenu.set_autoenables_items(false);
+            for j in 0..submenu.count() {
+                if let Some(item) = submenu.item_at(j) {
+                    // SAFETY: the target lives until the test ends.
+                    unsafe { item.set_target(Some(target.as_object())) };
                 }
             }
         }

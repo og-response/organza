@@ -2,8 +2,9 @@
 //! a key press goes first, and converts between UTF-16 offsets (AppKit's) and
 //! byte offsets (organza's). Plain functions, so they are tested without a window.
 
-use objc2_app_kit::NSEventModifierFlags;
 use organza::{EditCommand, Key, Motion};
+
+use crate::sys::appkit::NSEventModifierFlags;
 
 /// The US keyboard's characters by virtual key code, `0` where a code is no
 /// character key.

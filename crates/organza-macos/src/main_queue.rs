@@ -8,6 +8,8 @@ use std::sync::{Mutex, MutexGuard};
 
 use organza::Ui;
 
+use crate::sys::dispatch::on_main_queue;
+
 /// A closure for the window's Ui, run on the main thread.
 pub type Job = Box<dyn FnOnce(&mut Ui) + Send>;
 
@@ -91,7 +93,7 @@ pub fn push(job: Job) {
 
 /// Asks the main thread to run the queue after the current event.
 pub fn schedule() {
-    dispatch2::DispatchQueue::main().exec_async(crate::view::drain_main_queue);
+    on_main_queue(crate::view::drain_main_queue);
 }
 
 pub fn pop() -> Option<Job> {

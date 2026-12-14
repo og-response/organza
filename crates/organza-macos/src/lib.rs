@@ -18,21 +18,13 @@ mod png;
 #[doc(hidden)]
 pub mod reference;
 mod renderer;
+#[doc(hidden)]
+pub mod sys;
 mod view;
 
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use objc2::runtime::ProtocolObject;
-use objc2::{AllocAnyThread, MainThreadOnly};
-use objc2_app_kit::{
-    NSApplication, NSApplicationActivationPolicy, NSBackingStoreType, NSResponder, NSTrackingArea,
-    NSTrackingAreaOptions, NSWindow, NSWindowStyleMask,
-};
-use objc2_core_foundation::CGSize;
-use objc2_foundation::{MainThreadMarker, NSPoint, NSRect, NSSize, NSString};
-use objc2_metal::MTLPixelFormat;
-use objc2_quartz_core::CAMetalLayer;
 use organza::{El, Size, Ui, div};
 
 pub use organza::{App, FrameInfo, WindowOptions};
@@ -44,6 +36,18 @@ pub use headless::Headless;
 #[doc(hidden)]
 pub use menu::build_bar;
 pub use renderer::Renderer;
+use sys::MainThreadMarker;
+pub use sys::Retained;
+use sys::appkit::{
+    NSApplication, NSApplicationActivationPolicy, NSBackingStoreType, NSTrackingArea, NSTrackingAreaOptions, NSWindow,
+    NSWindowStyleMask,
+};
+use sys::foundation::NSString;
+use sys::geometry::{CGRect, CGSize};
+pub use sys::metal::MTLDevice;
+use sys::metal::MTLPixelFormat;
+pub use sys::quartz::CAMetalLayer;
+use sys::runtime::ObjectType;
 use view::{OrganzaView, State};
 
 /// Runs `f` on the main thread with the window's Ui, and wakes the window so
@@ -57,8 +61,8 @@ pub fn on_main(f: impl FnOnce(&mut Ui) + Send + 'static) {
 /// Whether the system shows dark windows.
 pub fn dark_appearance() -> bool {
     let Some(mtm) = MainThreadMarker::new() else { return false };
-    let app = NSApplication::sharedApplication(mtm);
-    let appearance = app.effectiveAppearance();
+    let app = NSApplication::shared(mtm);
+    let appearance = app.appearance();
     appearance.name().to_string().contains("Dark")
 }
 
@@ -77,63 +81,53 @@ pub fn run(options: WindowOptions, build: impl FnOnce(&mut Ui) -> Box<dyn App>) 
     };
     renderer.set_clear(options.clear);
     let menus = options.menus;
-    let app = NSApplication::sharedApplication(mtm);
+    let app = NSApplication::shared(mtm);
     // Without activation the app stays out of the Dock and the menu bar.
     let policy = if options.activate {
         NSApplicationActivationPolicy::Regular
     } else {
         NSApplicationActivationPolicy::Accessory
     };
-    app.setActivationPolicy(policy);
+    app.set_activation_policy(policy);
     if options.activate {
         menu::install(mtm, &app, &options.title, &menus);
     }
-    let rect = NSRect::new(NSPoint::new(0., 0.), NSSize::new(options.width, options.height));
-    let window = unsafe {
-        NSWindow::initWithContentRect_styleMask_backing_defer(
-            NSWindow::alloc(mtm),
-            rect,
-            NSWindowStyleMask::Titled
-                | NSWindowStyleMask::Closable
-                | NSWindowStyleMask::Miniaturizable
-                | NSWindowStyleMask::Resizable,
-            NSBackingStoreType::Buffered,
-            false,
-        )
-    };
-    unsafe { window.setReleasedWhenClosed(false) };
-    window.setTitle(&NSString::from_str(&options.title));
-    window.setAcceptsMouseMovedEvents(true);
+    let rect = CGRect::new(0., 0., options.width, options.height);
+    let style = NSWindowStyleMask::Titled
+        | NSWindowStyleMask::Closable
+        | NSWindowStyleMask::Miniaturizable
+        | NSWindowStyleMask::Resizable;
+    let window = NSWindow::with_content(mtm, rect, style, NSBackingStoreType::Buffered, false);
+    // SAFETY: the window is released once, by this function's reference.
+    unsafe { window.set_released_when_closed(false) };
+    window.set_title(&NSString::from_text(&options.title));
+    window.set_accepts_mouse_moved(true);
     let view = OrganzaView::new(mtm, rect);
-    window.setContentView(Some(&view));
-    let responder: &NSResponder = &view;
-    window.makeFirstResponder(Some(responder));
-    let area = unsafe {
-        NSTrackingArea::initWithRect_options_owner_userInfo(
-            NSTrackingArea::alloc(),
-            rect,
-            NSTrackingAreaOptions::MouseEnteredAndExited
-                | NSTrackingAreaOptions::ActiveAlways
-                | NSTrackingAreaOptions::InVisibleRect,
-            Some(&view),
-            None,
-        )
-    };
-    view.addTrackingArea(&area);
-    window.setDelegate(Some(ProtocolObject::from_ref(&*view)));
-    app.setDelegate(Some(ProtocolObject::from_ref(&*view)));
+    window.set_content_view(Some(&**view));
+    window.make_first_responder(Some(&view));
+    let tracking = NSTrackingAreaOptions::MouseEnteredAndExited
+        | NSTrackingAreaOptions::ActiveAlways
+        | NSTrackingAreaOptions::InVisibleRect;
+    // SAFETY: the view is a responder, which has the methods for the pointer, and the area is its own.
+    let area = unsafe { NSTrackingArea::new(rect, tracking, Some(view.as_object()), None) };
+    view.add_tracking_area(&area);
+    // SAFETY: the view follows both protocols, and this function keeps it until the process ends.
+    unsafe {
+        window.set_delegate(Some(view.as_object()));
+        app.set_delegate(Some(view.as_object()));
+    }
     window.center();
-    let scale = window.backingScaleFactor();
+    let scale = window.scale();
 
     let layer = CAMetalLayer::new();
-    layer.setDevice(Some(renderer.device()));
-    layer.setPixelFormat(MTLPixelFormat::BGRA8Unorm);
-    layer.setFramebufferOnly(true);
-    layer.setOpaque(true);
-    layer.setContentsScale(scale);
-    layer.setDrawableSize(CGSize { width: options.width * scale, height: options.height * scale });
-    view.setLayer(Some(&layer));
-    view.setWantsLayer(true);
+    layer.set_device(Some(renderer.device()));
+    layer.set_pixel_format(MTLPixelFormat::BGRA8Unorm);
+    layer.set_framebuffer_only(true);
+    layer.set_opaque(true);
+    layer.set_contents_scale(scale);
+    layer.set_drawable_size(CGSize { width: options.width * scale, height: options.height * scale });
+    view.set_layer(Some(&layer));
+    view.set_wants_layer(true);
 
     let text = CoreText::new(&renderer);
     let root: El = div().size_full();
@@ -144,11 +138,11 @@ pub fn run(options: WindowOptions, build: impl FnOnce(&mut Ui) -> Box<dyn App>) 
     OrganzaView::start(&view, State::new(ui, application, renderer, layer, menus), options.max_fps);
 
     if options.activate {
-        window.makeKeyAndOrderFront(None);
+        window.make_key_and_order_front(None);
         app.activate();
     } else {
         // Shown in front of the other apps' windows, but never key: the keyboard stays where it was.
-        window.orderFrontRegardless();
+        window.order_front_regardless();
     }
     app.run();
     std::process::exit(0)
