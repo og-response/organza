@@ -328,6 +328,16 @@ fn the_first_baseline_of_a_grid_is_that_of_the_first_child_of_the_first_row() {
     near([0., box_of(&ui, 1)[1], 0., 0.], [0., 10., 0., 0.]);
 }
 
+/// A baseline that a sum of huge sizes made NaN stays NaN in a child that scrolls, as it did with Taffy.
+#[test]
+fn a_baseline_that_is_nan_is_not_turned_into_a_number() {
+    let far = div().style(|s| s.margin.top = style::LengthPercentageAuto::Percent(f32::MIN));
+    let inner = div().grid_cols(1).overflow_y_scroll().child(far);
+    let grid = div().grid_columns([Track::Px(95.)]).child(inner);
+    let ui = page(div().flex().items_baseline().child(grid).child(div()));
+    assert!(box_of(&ui, 0)[1].is_nan(), "{:?}", box_of(&ui, 0));
+}
+
 #[test]
 fn two_auto_columns_share_what_a_spanning_child_needs_in_equal_parts() {
     let root = div().style(packed_at_start).grid_columns([Track::Auto, Track::Auto]).children([

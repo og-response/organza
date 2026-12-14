@@ -1014,3 +1014,72 @@ fn the_boxes_out_of_the_flow_stay_with_the_final_layout_that_handed_them_up() {
     assert_eq!(asked.len(), 2);
     assert_eq!(up, [boxes[0], boxes[1], boxes[1], boxes[2]], "those of the oldest answer first");
 }
+
+/// A measurement is kept as its size only. When the node gets a margin that collapses with its own, the size stays
+/// and the answer is another one all the same.
+#[test]
+fn a_measured_block_that_gets_a_margin_to_hand_up_asks_its_parent_again() {
+    let last = Slot::default();
+    let tall = div().style(|s| s.min_size.height = style::LengthPercentageAuto::Percent(1.)).slot(&last);
+    let square = div().style(|s| s.aspect_ratio = Some(1.));
+    let cell = div().child(div()).child(square).child(tall);
+    let page = div().child(div().child(div().grid_cols(1).child(cell)));
+    let mut ui = Ui::new(Box::new(FakeText::default()), size(100., 100.), 1., page);
+    ui.layout();
+    let last = last.get().unwrap();
+    assert_eq!(ui.nodes[last.idx as usize].layout.size.height, 100.);
+    ui.append(last, div().style(|s| s.margin.bottom = style::LengthPercentageAuto::Length(1.)));
+    assert_full(&mut ui, "an empty block with a margin below it");
+    assert_eq!(ui.nodes[last.idx as usize].layout.size.height, 101.);
+}
+
+/// What places a box out of the flow keeps its size between its own limits, so the size can be another one than the
+/// box answered. The overflow that reaches out of the box counts from the size it was given.
+#[test]
+fn the_overflow_of_a_box_out_of_the_flow_counts_from_the_size_it_was_given() {
+    let holder = Slot::default();
+    let odd = div().flex().absolute().slot(&holder).style(|s| {
+        s.padding.top = style::LengthPercentage::Percent(1.);
+        s.padding.left = style::LengthPercentage::Length(-1e30);
+        s.min_size.width = style::LengthPercentageAuto::Length(1.);
+    });
+    let page = div().child(div()).child(div().children([div(), div(), div(), odd]));
+    let mut ui = Ui::new(Box::new(FakeText::default()), size(100., 100.), 1., page);
+    ui.layout();
+    let inner = div().absolute().style(|s| {
+        s.min_size.height = style::LengthPercentageAuto::Percent(1.);
+        s.aspect_ratio = Some(1.);
+    });
+    ui.append(holder.get().unwrap(), inner);
+    assert_full(&mut ui, "a box far to the left");
+}
+
+/// Sums of huge sizes can be NaN. Such a size is a known one, and not the mark for one that is not.
+#[test]
+fn a_size_that_is_nan_is_not_taken_for_one_that_is_not_known() {
+    // The bits that a computation gives on one processor or another, and those the cache uses as marks.
+    for bits in [0x7fc0_0000, 0xffc0_0000, 0x7fc0_0001, 0x7fc0_0002, 0x7fff_fffd, 0x7fff_fffe, 0x7fff_ffff] {
+        let nan = f32::from_bits(bits);
+        let unknown = measure_in(None, RequestedAxis::Both);
+        let known = measure_in(Some(nan), RequestedAxis::Both);
+        let mut offered = unknown;
+        offered.available_space.width = AvailableSpace::Definite(nan);
+        let mut least = unknown;
+        least.available_space.width = AvailableSpace::MinContent;
+        let questions = [unknown, known, offered, least];
+        let mut cache = LayoutCache::new();
+        for (i, q) in questions.iter().enumerate() {
+            assert_eq!(cache.answer(q), None, "{bits:x}: question {i} is new");
+            cache.keep(q, plain(i as f32, 1.));
+        }
+        for (i, q) in questions.iter().enumerate() {
+            assert_eq!(cache.answer(q), Some(plain(i as f32, 1.)), "{bits:x}: question {i}");
+        }
+        let mut asked = Vec::new();
+        cache.take(&mut asked, &mut Vec::new());
+        assert!(asked[0].input.known_dimensions.width.is_none());
+        assert!(asked[1].input.known_dimensions.width.is_some_and(f32::is_nan), "{bits:x}");
+        assert!(matches!(asked[2].input.available_space.width, AvailableSpace::Definite(v) if v.is_nan()), "{bits:x}");
+        assert_eq!(asked[3].input.available_space.width, AvailableSpace::MinContent);
+    }
+}

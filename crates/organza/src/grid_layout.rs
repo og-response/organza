@@ -7,7 +7,7 @@ use crate::absolute_layout::finish_container;
 use crate::grid::{Cell, Span, Track, place};
 use crate::grid_item::{Asker, Estimate, Fit, Item, auto_margins, lanes_of};
 use crate::grid_tracks::{Lane, Room, Work, size_axis, sum};
-use crate::layout_math::{Resolve, Sizes, child_baseline, extent_in_parent, overflow_reaching_parent};
+use crate::layout_math::{Resolve, Sizes, extent_in_parent, overflow_reaching_parent};
 use crate::layout_scratch::Stack;
 use crate::layout_types::{
     AvailableSpace, Candidate, Layout, LayoutInput, LayoutOutput, Line, PlacingArea, RequestedAxis, RunMode,
@@ -603,7 +603,12 @@ fn place_child(ui: &mut Ui, item: &mut Item, area: Area, frame: &Frame) -> Place
         ),
         y,
         height: size.height,
-        baseline: child_baseline(output.baseline, size.height, set.overflow.y),
+        baseline: if set.overflow.y.is_scroll_container() {
+            // `clamp` keeps a baseline that is NaN, where `child_baseline` makes a number of it.
+            Some(output.baseline.unwrap_or(size.height).clamp(0., size.height.max(0.)))
+        } else {
+            output.baseline
+        },
     }
 }
 
