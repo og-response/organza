@@ -132,6 +132,10 @@ vertex VOut vs(uint vid [[vertex_id]], uint iid [[instance_id]],
         float r = i.rect.z + i.rect.w + px;
         box = float4(i.rect.xy - r, 2.0 * r, 2.0 * r);
     }
+    if (i.kind == 0 && i.color == 0 && (i.border <= 0.0 || i.border_color == 0)) {
+        // A box that shows nothing, such as the place of a hover fill: no pixel to shade.
+        box.zw = float2(0.0);
+    }
     float2 local = corner * box.zw;
     bool is_turned = u.turn.z > 0.0;
     if (is_turned) {

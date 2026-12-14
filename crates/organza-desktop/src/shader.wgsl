@@ -70,6 +70,10 @@ fn vs(i: VIn) -> VOut {
         let r = i.rect.z + i.rect.w + px;
         box = vec4<f32>(i.rect.xy - r, 2.0 * r, 2.0 * r);
     }
+    if (i.kind == 0u && i.color == 0u && (i.border <= 0.0 || i.border_color == 0u)) {
+        // A box that shows nothing, such as the place of a hover fill: no pixel to shade.
+        box = vec4<f32>(box.xy, 0.0, 0.0);
+    }
     var local = corner * box.zw;
     var world = box.xy + local;
     var placed = world * zoom;
