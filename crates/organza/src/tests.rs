@@ -5,6 +5,7 @@ use crate::scene::{
     DrawItem, Instance, KIND_ARC, KIND_COLOR_GLYPH, KIND_GLYPH, KIND_GRADIENT, KIND_IMAGE, KIND_POLY4, KIND_QUAD,
     KIND_SEGMENT, KIND_SHADOW, NO_CLIP, is_spare,
 };
+use crate::style;
 use crate::text::{FakeText, FontId, GlyphKey, LineSpan, TextStyle};
 use crate::*;
 
@@ -188,15 +189,15 @@ pub(crate) fn grid_tracks(rng: &mut Rng) -> Vec<Track> {
 }
 
 /// Random margins: a few pixels, or auto.
-fn random_margin(rng: &mut Rng) -> taffy::Rect<taffy::LengthPercentageAuto> {
+fn random_margin(rng: &mut Rng) -> style::Rect<style::LengthPercentageAuto> {
     let mut side = || {
         if rng.below(4) == 0 {
-            taffy::LengthPercentageAuto::auto()
+            style::LengthPercentageAuto::Auto
         } else {
-            taffy::LengthPercentageAuto::length(rng.below(9) as f32)
+            style::LengthPercentageAuto::Length(rng.below(9) as f32)
         }
     };
-    taffy::Rect { left: side(), right: side(), top: side(), bottom: side() }
+    style::Rect { left: side(), right: side(), top: side(), bottom: side() }
 }
 
 pub(crate) fn random_el(rng: &mut Rng, depth: u32) -> El {
@@ -226,7 +227,7 @@ pub(crate) fn random_el(rng: &mut Rng, depth: u32) -> El {
     }
     if rng.below(6) == 0 {
         let aligns =
-            [taffy::AlignItems::START, taffy::AlignItems::END, taffy::AlignItems::CENTER, taffy::AlignItems::STRETCH];
+            [style::AlignItems::START, style::AlignItems::END, style::AlignItems::CENTER, style::AlignItems::STRETCH];
         el = el.style(|s| {
             s.justify_self = (rng.below(2) == 0).then(|| aligns[rng.below(4)]);
             s.align_self = (rng.below(2) == 0).then(|| aligns[rng.below(4)]);
@@ -248,9 +249,9 @@ pub(crate) fn random_el(rng: &mut Rng, depth: u32) -> El {
     if rng.below(5) == 0 {
         let (which, percent) = (rng.below(3), [0., 0.25, 0.5, 1.][rng.below(4)]);
         el = el.style(|s| match which {
-            0 => s.size.height = taffy::Dimension::percent(percent),
-            1 => s.min_size.height = taffy::LengthPercentageAuto::percent(percent),
-            _ => s.max_size.height = taffy::LengthPercentageAuto::percent(percent),
+            0 => s.size.height = style::Dimension::Percent(percent),
+            1 => s.min_size.height = style::LengthPercentageAuto::Percent(percent),
+            _ => s.max_size.height = style::LengthPercentageAuto::Percent(percent),
         });
     }
     if rng.below(3) == 0 {
@@ -303,7 +304,7 @@ pub(crate) fn random_el(rng: &mut Rng, depth: u32) -> El {
             } else if m.content.h > m.view.h
                 && let Some(&child) = ui.children(id).first()
             {
-                ui.set_style(child, |s| s.size.height = taffy::Dimension::length(12.));
+                ui.set_style(child, |s| s.size.height = style::Dimension::Length(12.));
             }
         });
     }
@@ -315,7 +316,7 @@ pub(crate) fn random_el(rng: &mut Rng, depth: u32) -> El {
             } else if m.content.w > m.view.w
                 && let Some(&child) = ui.children(id).first()
             {
-                ui.set_style(child, |s| s.size.width = taffy::Dimension::length(12.));
+                ui.set_style(child, |s| s.size.width = style::Dimension::Length(12.));
             }
         });
     }
@@ -439,7 +440,7 @@ pub(crate) fn random_el(rng: &mut Rng, depth: u32) -> El {
 
 /// A small node, in flow or not, to take the slot of one removed in the same frame.
 fn swapped_in(rng: &mut Rng) -> El {
-    let position = [taffy::Position::Fixed, taffy::Position::Absolute, taffy::Position::Relative][rng.below(3)];
+    let position = [style::Position::Fixed, style::Position::Absolute, style::Position::Relative][rng.below(3)];
     div().style(move |s| s.position = position).w(50.).h(20.)
 }
 
@@ -493,7 +494,7 @@ pub(crate) fn all_nodes(ui: &Ui) -> Vec<NodeId> {
 fn drawn_ranges(ui: &Ui) -> Vec<(u32, u32, u32, u32)> {
     fn walk(ui: &Ui, n: u32, out: &mut Vec<(u32, u32, u32, u32)>) {
         let node = &ui.nodes[n as usize];
-        if node.style.display == taffy::Display::None {
+        if node.style.display == style::Display::None {
             return;
         }
         out.push((n, node.layer, node.inst_start, node.inst_len));
@@ -588,7 +589,7 @@ fn incremental_frames_match_a_full_rebuild() {
             match op {
                 0 => ui.set_bg(n, rgb(rng.next() as u32 & 0xffffff)),
                 1 => ui.set_opacity(n, (rng.below(11) as f32) / 10.),
-                2 => ui.set_style(n, |s| s.size.width = taffy::Dimension::length(rng.below(300) as f32)),
+                2 => ui.set_style(n, |s| s.size.width = style::Dimension::Length(rng.below(300) as f32)),
                 3 => {
                     // Mostly a text of the same length, with spaces anywhere, so a patch can meet a line break or a shrink.
                     let same = ui.text(n).map(|old| old.chars().count());
@@ -636,7 +637,7 @@ fn incremental_frames_match_a_full_rebuild() {
                     let p = point(rng.below(800) as f32, rng.below(600) as f32);
                     ui.dispatch(Event::MouseMove { pos: p });
                 }
-                8 => ui.set_style(n, |s| s.padding.left = taffy::LengthPercentage::length(rng.below(10) as f32)),
+                8 => ui.set_style(n, |s| s.padding.left = style::LengthPercentage::Length(rng.below(10) as f32)),
                 10 => {
                     now += Duration::from_millis(rng.below(150) as u64);
                     ui.advance_to(now);
@@ -733,8 +734,8 @@ fn incremental_frames_match_a_full_rebuild() {
                     if let Some(f) = ui.focused() {
                         let (w, h) = (20. + rng.below(200) as f32, 10. + rng.below(120) as f32);
                         ui.set_style(f, |s| {
-                            s.size.width = taffy::Dimension::length(w);
-                            s.size.height = taffy::Dimension::length(h);
+                            s.size.width = style::Dimension::Length(w);
+                            s.size.height = style::Dimension::Length(h);
                         });
                     }
                 }
@@ -755,7 +756,7 @@ fn incremental_frames_match_a_full_rebuild() {
                         ui.dispatch(Event::MouseUp { pos: b });
                     }
                 }
-                28 => ui.set_style(n, |s| s.size.height = taffy::Dimension::length(rng.below(40) as f32)),
+                28 => ui.set_style(n, |s| s.size.height = style::Dimension::Length(rng.below(40) as f32)),
                 22 => {
                     let (dx, dy) = (rng.below(120) as f32 - 60., rng.below(120) as f32 - 60.);
                     if let Some(b) = ui.bounds(n) {
@@ -809,32 +810,32 @@ fn incremental_frames_match_a_full_rebuild() {
                 }
                 // A margin of a node: its box and its siblings move.
                 37 => {
-                    let m = taffy::LengthPercentageAuto::length(rng.below(30) as f32 - 6.);
+                    let m = style::LengthPercentageAuto::Length(rng.below(30) as f32 - 6.);
                     ui.set_style(n, |s| {
                         s.margin.top = m;
                         s.margin.left = m;
                     });
                 }
                 // A size in percent of the parent, which a change of the parent moves.
-                38 => ui.set_style(n, |s| s.size.width = taffy::Dimension::percent(0.2 + rng.below(9) as f32 / 10.)),
+                38 => ui.set_style(n, |s| s.size.width = style::Dimension::Percent(0.2 + rng.below(9) as f32 / 10.)),
                 // Position through the style: in flow, relative, absolute or fixed, with an inset.
                 39 => {
                     let position = [
-                        taffy::Position::Static,
-                        taffy::Position::Relative,
-                        taffy::Position::Absolute,
-                        taffy::Position::Fixed,
+                        style::Position::Static,
+                        style::Position::Relative,
+                        style::Position::Absolute,
+                        style::Position::Fixed,
                     ][rng.below(4)];
                     let (left, bottom) = (rng.below(60) as f32, rng.below(40) as f32);
                     ui.set_style(n, |s| {
                         s.position = position;
-                        s.inset.left = taffy::LengthPercentageAuto::length(left);
-                        s.inset.bottom = taffy::LengthPercentageAuto::length(bottom);
+                        s.inset.left = style::LengthPercentageAuto::Length(left);
+                        s.inset.bottom = style::LengthPercentageAuto::Length(bottom);
                     });
                 }
                 // Baselines: a row whose children share a first line.
                 40 => ui.set_style(n, |s| {
-                    s.align_items = [taffy::AlignItems::BASELINE, taffy::AlignItems::START, taffy::AlignItems::STRETCH]
+                    s.align_items = [style::AlignItems::BASELINE, style::AlignItems::START, style::AlignItems::STRETCH]
                         [rng.below(3)]
                 }),
                 // A window of another size: the root and the overlay host lay out again.
@@ -845,9 +846,9 @@ fn incremental_frames_match_a_full_rebuild() {
                 }
                 // An overflow of a node: what its content reaches the parent or clips.
                 43 => {
-                    let axis = [taffy::Overflow::Visible, taffy::Overflow::Hidden, taffy::Overflow::Scroll];
+                    let axis = [style::Overflow::Visible, style::Overflow::Hidden, style::Overflow::Scroll];
                     let (x, y) = (axis[rng.below(3)], axis[rng.below(3)]);
-                    ui.set_style(n, |s| s.overflow = taffy::Point { x, y });
+                    ui.set_style(n, |s| s.overflow = style::Point { x, y });
                 }
                 // A child inserted at a random index among many siblings.
                 51 => {
@@ -888,13 +889,13 @@ fn incremental_frames_match_a_full_rebuild() {
                     let percent = rng.below(4) as f32 / 3.;
                     let which = rng.below(4);
                     ui.set_style(n, |s| match which {
-                        0 => s.size.height = taffy::Dimension::percent(percent),
-                        1 => s.min_size.height = taffy::LengthPercentageAuto::percent(percent),
-                        2 => s.max_size.height = taffy::LengthPercentageAuto::percent(percent),
+                        0 => s.size.height = style::Dimension::Percent(percent),
+                        1 => s.min_size.height = style::LengthPercentageAuto::Percent(percent),
+                        2 => s.max_size.height = style::LengthPercentageAuto::Percent(percent),
                         _ => {
-                            s.size.height = taffy::Dimension::auto();
-                            s.min_size.height = taffy::LengthPercentageAuto::auto();
-                            s.max_size.height = taffy::LengthPercentageAuto::auto();
+                            s.size.height = style::Dimension::Auto;
+                            s.min_size.height = style::LengthPercentageAuto::Auto;
+                            s.max_size.height = style::LengthPercentageAuto::Auto;
                         }
                     });
                 }
@@ -919,7 +920,7 @@ fn incremental_frames_match_a_full_rebuild() {
                     ui.append(n, swapped_in(&mut rng));
                 }
                 // A box as narrow as a letter or less: texts wrap and are cut in it.
-                49 => ui.set_style(n, |s| s.size.width = taffy::Dimension::length([0., 1., 8., 20.][rng.below(4)])),
+                49 => ui.set_style(n, |s| s.size.width = style::Dimension::Length([0., 1., 8., 20.][rng.below(4)])),
                 // A text of one character, a space now and then.
                 50 => ui.set_text(n, [" ", "a", "b", " "][rng.below(4)]),
                 58 => ui.set_grid_columns(n, grid_tracks(&mut rng)),
@@ -929,12 +930,12 @@ fn incremental_frames_match_a_full_rebuild() {
                 }
                 56 => ui.set_style(n, |s| s.aspect_ratio = [None, Some(1.), Some(2.)][rng.below(3)]),
                 57 => ui.set_style(n, |s| {
-                    s.min_size.width = taffy::LengthPercentageAuto::length(rng.below(60) as f32);
-                    s.max_size.height = taffy::LengthPercentageAuto::length(20. + rng.below(80) as f32);
+                    s.min_size.width = style::LengthPercentageAuto::Length(rng.below(60) as f32);
+                    s.max_size.height = style::LengthPercentageAuto::Length(20. + rng.below(80) as f32);
                 }),
                 _ if n != ui.root() => ui.set_style(n, |s| {
                     s.display =
-                        if s.display == taffy::Display::None { taffy::Display::Block } else { taffy::Display::None };
+                        if s.display == style::Display::None { style::Display::Block } else { style::Display::None };
                 }),
                 _ => {}
             }
@@ -1107,10 +1108,10 @@ fn hidden_nodes_lay_out_and_draw_nothing_with_text_inside() {
     let drawn = |ui: &Ui| instances(ui).iter().map(|(_, v)| v.len()).sum::<usize>();
     assert_eq!(drawn(&ui), 1);
     let badge = badge.get().unwrap();
-    ui.set_style(badge, |s| s.display = taffy::Display::Block);
+    ui.set_style(badge, |s| s.display = style::Display::Block);
     ui.prepare();
     assert_eq!(drawn(&ui), 1 + 1 + 2);
-    ui.set_style(badge, |s| s.display = taffy::Display::None);
+    ui.set_style(badge, |s| s.display = style::Display::None);
     ui.prepare();
     assert_eq!(drawn(&ui), 1);
 }
@@ -1710,12 +1711,12 @@ fn a_focused_node_that_is_hidden_loses_the_focus_and_does_not_get_it_back() {
     let mut ui = ui(div().size_full().child(div().focusable().slot(&parent).child(div().focusable().slot(&child))));
     let (parent, child) = (parent.get().unwrap(), child.get().unwrap());
     ui.focus(child);
-    ui.set_style(parent, |s| s.display = taffy::Display::None);
+    ui.set_style(parent, |s| s.display = style::Display::None);
     assert_eq!(ui.focused(), None, "the focused node is hidden with its ancestor");
-    ui.set_style(parent, |s| s.display = taffy::Display::Flex);
+    ui.set_style(parent, |s| s.display = style::Display::Flex);
     assert_eq!(ui.focused(), None, "showing it again does not focus it");
     ui.focus(parent);
-    ui.set_style(parent, |s| s.display = taffy::Display::None);
+    ui.set_style(parent, |s| s.display = style::Display::None);
     assert_eq!(ui.focused(), None, "a hidden node is focused by no one");
 }
 
@@ -2609,7 +2610,7 @@ fn flex_setters_make_the_node_a_flex_container() {
     for el in each {
         let s = Slot::default();
         let ui = ui(div().size_full().child(el.slot(&s)));
-        assert_eq!(ui.style(s.get().unwrap()).unwrap().display, taffy::Display::Flex);
+        assert_eq!(ui.style(s.get().unwrap()).unwrap().display, style::Display::Flex);
     }
 }
 
@@ -2628,7 +2629,7 @@ fn hidden_wins_over_the_flex_setters_in_any_order() {
     for el in each {
         let s = Slot::default();
         let ui = ui(div().size_full().child(el.slot(&s)));
-        assert_eq!(ui.style(s.get().unwrap()).unwrap().display, taffy::Display::None);
+        assert_eq!(ui.style(s.get().unwrap()).unwrap().display, style::Display::None);
     }
 }
 
@@ -2658,7 +2659,7 @@ fn a_scroll_past_shorter_content_moves_to_its_new_end_and_calls_on_scroll_once()
     let (c, child) = (c.get().unwrap(), child.get().unwrap());
     ui.scroll_to(c, 400.);
     assert_eq!(calls.get(), 1);
-    ui.set_style(child, |s| s.size.height = taffy::Dimension::length(150.));
+    ui.set_style(child, |s| s.size.height = style::Dimension::Length(150.));
     ui.prepare();
     assert_eq!(ui.scroll_y(c), Some(50.));
     assert_eq!(calls.get(), 2);
@@ -2678,7 +2679,7 @@ fn what_on_scroll_changes_is_laid_out_in_the_same_frame() {
             .slot(&c)
             .on_scroll(move |ui, _| {
                 if let (true, Some(n)) = (a.get(), m.get()) {
-                    ui.set_style(n, |s| s.size.height = taffy::Dimension::length(77.));
+                    ui.set_style(n, |s| s.size.height = style::Dimension::Length(77.));
                 }
             })
             .child(div().h(500.).slot(&child))
@@ -2686,7 +2687,7 @@ fn what_on_scroll_changes_is_laid_out_in_the_same_frame() {
     ));
     let (c, child, marker) = (c.get().unwrap(), child.get().unwrap(), marker.get().unwrap());
     ui.scroll_to(c, 1e9);
-    ui.set_style(child, |s| s.size.height = taffy::Dimension::length(150.));
+    ui.set_style(child, |s| s.size.height = style::Dimension::Length(150.));
     armed.set(true);
     ui.prepare();
     assert_eq!(ui.layout_size(marker).unwrap().h, 77.);
@@ -2708,7 +2709,7 @@ fn a_handler_that_keeps_shrinking_the_content_runs_at_most_four_times_a_frame() 
                 k.set(k.get() + 1);
                 if let Some(n) = ch.get() {
                     let h = 500. - 40. * k.get() as f32;
-                    ui.set_style(n, |s| s.size.height = taffy::Dimension::length(h));
+                    ui.set_style(n, |s| s.size.height = style::Dimension::Length(h));
                 }
             })
             .child(div().h(500.).slot(&child)),
@@ -2770,7 +2771,7 @@ fn a_hidden_node_under_a_still_pointer_is_not_hovered() {
     let mut ui = ui(div().size_full().child(div().h(20.).hover_bg(rgb(0x222222)).slot(&a)));
     ui.dispatch(Event::MouseMove { pos: point(5., 5.) });
     assert_eq!(ui.hovered(), a.get());
-    ui.set_style(a.get().unwrap(), |s| s.display = taffy::Display::None);
+    ui.set_style(a.get().unwrap(), |s| s.display = style::Display::None);
     ui.prepare();
     assert_eq!(ui.hovered(), None);
 }
@@ -2835,7 +2836,7 @@ fn a_clamp_made_by_a_layout_outside_prepare_calls_the_handler_in_the_next_prepar
     ));
     let (c, child) = (c.get().unwrap(), child.get().unwrap());
     ui.scroll_to(c, 400.);
-    ui.set_style(child, |s| s.size.height = taffy::Dimension::length(150.));
+    ui.set_style(child, |s| s.size.height = style::Dimension::Length(150.));
     ui.layout();
     assert_eq!(ui.scroll_y(c), Some(50.), "the layout clamps");
     assert_eq!(calls.get(), 1, "the handler waits for the frame");
@@ -2899,8 +2900,8 @@ fn a_handler_that_removes_a_container_clamped_in_the_same_frame_never_calls_the_
     let (a, b, a_child, b_child) = (a.get().unwrap(), b.get().unwrap(), a_child.get().unwrap(), b_child.get().unwrap());
     ui.scroll_to(a, 400.);
     ui.scroll_to(b, 400.);
-    ui.set_style(a_child, |s| s.size.height = taffy::Dimension::length(150.));
-    ui.set_style(b_child, |s| s.size.height = taffy::Dimension::length(150.));
+    ui.set_style(a_child, |s| s.size.height = style::Dimension::Length(150.));
+    ui.set_style(b_child, |s| s.size.height = style::Dimension::Length(150.));
     armed.set(true);
     ui.prepare();
     assert!(!ui.is_live(b), "the first handler removed the second container");
@@ -3706,7 +3707,7 @@ fn set_text_that_lets_a_flex_item_shrink_gives_the_picture_of_a_new_build() {
 fn a_wrapping_text_measured_without_a_width_is_as_wide_as_its_whole_text_after_a_narrow_layout() {
     let (a, boxed) = (Slot::default(), Slot::default());
     let mut page = ui(div().size_full().flex().child(div().w(43.).flex().slot(&boxed).child(text("aaaaa ").slot(&a))));
-    page.set_style(boxed.get().unwrap(), |s| s.size.width = taffy::Dimension::auto());
+    page.set_style(boxed.get().unwrap(), |s| s.size.width = style::Dimension::Auto);
     page.prepare();
     assert_eq!(page.layout_size(a.get().unwrap()).unwrap().w, 48.);
 }
@@ -4276,7 +4277,7 @@ fn a_paint_queued_in_the_frame_of_a_copy_is_drawn() {
 fn a_node_that_is_hidden_asks_for_a_whole_encode() {
     let (mut ui, texts) = bench_page();
     let row = ui.parent(ui.parent(texts[0]).unwrap()).unwrap();
-    ui.set_style(row, |s| s.display = taffy::Display::None);
+    ui.set_style(row, |s| s.display = style::Display::None);
     ui.prepare();
     assert_eq!(ui.stats().instances_copied, 0, "nothing is copied when a row goes");
     assert_frames_match_a_full_rebuild(&mut ui);
@@ -4307,7 +4308,7 @@ fn a_small_layer_keeps_no_buffer_of_a_large_one() {
         for (k, &t) in small_texts.iter().enumerate() {
             ui.set_text(t, if round % 2 == 0 { "tt" } else { "t" });
             let child = ui.children(smalls[k].get().unwrap())[1];
-            ui.set_style(child, |s| s.size.height = taffy::Dimension::length(1. + (round % 3) as f32));
+            ui.set_style(child, |s| s.size.height = style::Dimension::Length(1. + (round % 3) as f32));
         }
         ui.set_text(big_text, if round % 2 == 0 { "tt" } else { "t" });
         ui.prepare();
@@ -4840,7 +4841,7 @@ fn list_of_rows(count: usize) -> Ui {
 fn a_style_of_one_row_encodes_that_row_and_copies_the_rest() {
     let mut ui = list_of_rows(200);
     let row = ui.children(ui.root())[100];
-    ui.set_style(row, |s| s.size.width = taffy::Dimension::length(150.));
+    ui.set_style(row, |s| s.size.width = style::Dimension::Length(150.));
     ui.prepare();
     let stats = ui.stats();
     assert_eq!(stats.layers_encoded, 1);
@@ -4881,12 +4882,12 @@ fn a_row_hidden_and_shown_again_is_drawn_like_a_full_rebuild() {
     let mut ui = list_of_rows(50);
     let page = ui.root();
     let (a, b) = (ui.children(page)[3], ui.children(page)[30]);
-    ui.set_style(a, |s| s.display = taffy::Display::None);
+    ui.set_style(a, |s| s.display = style::Display::None);
     assert_frames_match_a_full_rebuild(&mut ui);
-    ui.set_style(page, |s| s.padding.top = taffy::LengthPercentage::length(5.));
+    ui.set_style(page, |s| s.padding.top = style::LengthPercentage::Length(5.));
     assert_frames_match_a_full_rebuild(&mut ui);
-    ui.set_style(a, |s| s.display = taffy::Display::Flex);
-    ui.set_style(b, |s| s.size.width = taffy::Dimension::length(90.));
+    ui.set_style(a, |s| s.display = style::Display::Flex);
+    ui.set_style(b, |s| s.size.width = style::Dimension::Length(90.));
     assert_frames_match_a_full_rebuild(&mut ui);
 }
 
@@ -4894,7 +4895,7 @@ fn a_row_hidden_and_shown_again_is_drawn_like_a_full_rebuild() {
 fn a_row_that_moves_is_written_in_place_and_nothing_is_copied() {
     let mut ui = list_of_rows(200);
     let row = ui.children(ui.root())[180];
-    ui.set_style(row, |s| s.margin.top = taffy::LengthPercentageAuto::length(4.));
+    ui.set_style(row, |s| s.margin.top = style::LengthPercentageAuto::Length(4.));
     ui.prepare();
     let stats = ui.stats();
     assert_eq!(stats.layers_encoded, 1, "{stats:?}");
@@ -4936,7 +4937,7 @@ fn a_copy_that_writes_the_same_instances_raises_no_version() {
     let layered = ui.append(page, div().layer().w(20.).h(10.)).unwrap();
     ui.prepare();
     let before = ui.layer_instances(0).1;
-    ui.set_style(layered, |s| s.align_self = Some(taffy::AlignSelf::START));
+    ui.set_style(layered, |s| s.align_self = Some(style::AlignItems::START));
     ui.prepare();
     let stats = ui.stats();
     assert_eq!(stats.layers_encoded, 1, "{stats:?}");
@@ -4962,7 +4963,7 @@ fn an_outer_layer_with_a_higher_index_is_copied_while_the_inner_one_is_written_i
     ui.append(ui.root(), outer_el);
     ui.prepare();
     ui.set_text(label.get().unwrap(), "WWWWW");
-    ui.set_style(inner.get().unwrap(), |s| s.size.width = taffy::Dimension::length(60.));
+    ui.set_style(inner.get().unwrap(), |s| s.size.width = style::Dimension::Length(60.));
     ui.append(outer.get().unwrap(), div().h(4.));
     ui.prepare();
     assert!(ui.stats().layers_encoded >= 2, "{:?}", ui.stats());
@@ -5001,8 +5002,8 @@ fn a_node_that_is_dirty_twice_counts_once() {
         ui(div().size_full().flex_col().children((0..200).map(|_| div().w(500.).child(text(long.clone()).w(400.)))));
     ui.prepare();
     for &b in &ui.children(ui.root())[..20] {
-        ui.set_style(b, |s| s.size.width = taffy::Dimension::length(510.));
-        ui.set_style(b, |s| s.align_self = Some(taffy::AlignSelf::START));
+        ui.set_style(b, |s| s.size.width = style::Dimension::Length(510.));
+        ui.set_style(b, |s| s.align_self = Some(style::AlignItems::START));
     }
     ui.prepare();
     assert_eq!(ui.stats().instances_copied, 0, "{:?}", ui.stats());
@@ -5016,10 +5017,10 @@ fn a_moved_row_with_a_dirty_cell_is_counted_with_its_subtree() {
     let row = |i: u32| div().h(20.).children((0..12).map(move |k| div().w(8.).h(8.).bg(rgb(0x200000 + i + k))));
     let mut ui = ui(div().size_full().child(div().flex_col().child(row(0).slot(&first)).children((1..200).map(row))));
     ui.prepare();
-    ui.set_style(first.get().unwrap(), |s| s.size.height = taffy::Dimension::length(22.));
+    ui.set_style(first.get().unwrap(), |s| s.size.height = style::Dimension::Length(22.));
     for r in ui.children(ui.children(ui.root())[0]).to_vec() {
         let c = ui.children(r)[0];
-        ui.set_style(c, |s| s.size.width = taffy::Dimension::length(9.));
+        ui.set_style(c, |s| s.size.width = style::Dimension::Length(9.));
     }
     assert_frames_match_a_full_rebuild(&mut ui);
     assert!(ui.in_place_job.frames.is_empty(), "every row moved with its cells, so the layer is walked");
@@ -5034,7 +5035,7 @@ fn a_layer_that_is_mostly_dirty_is_walked_and_a_mostly_clean_one_is_written_in_p
         }),
     ));
     nested.prepare();
-    nested.set_style(leaf.get().unwrap(), |s| s.size.height = taffy::Dimension::length(12.));
+    nested.set_style(leaf.get().unwrap(), |s| s.size.height = style::Dimension::Length(12.));
     assert_frames_match_a_full_rebuild(&mut nested);
     assert!(nested.in_place_job.frames.is_empty(), "every box moved, so the layer is walked");
 
@@ -5044,7 +5045,7 @@ fn a_layer_that_is_mostly_dirty_is_walked_and_a_mostly_clean_one_is_written_in_p
         .size_full()
         .child(div().flex_col().children(rows).child(div().w(20.).h(10.).bg(rgb(0x00ff00)).slot(&cell))));
     big.prepare();
-    big.set_style(cell.get().unwrap(), |s| s.size.width = taffy::Dimension::length(30.));
+    big.set_style(cell.get().unwrap(), |s| s.size.width = style::Dimension::Length(30.));
     assert_frames_match_a_full_rebuild(&mut big);
     assert!(!big.in_place_job.frames.is_empty(), "one cell changed, so it is written in place");
 
@@ -5055,7 +5056,7 @@ fn a_layer_that_is_mostly_dirty_is_walked_and_a_mostly_clean_one_is_written_in_p
     let mut moved =
         ui(div().size_full().child(div().flex_col().child(row(0).slot(&first)).children((1..200).map(row))));
     moved.prepare();
-    moved.set_style(first.get().unwrap(), |s| s.size.height = taffy::Dimension::length(22.));
+    moved.set_style(first.get().unwrap(), |s| s.size.height = style::Dimension::Length(22.));
     assert_frames_match_a_full_rebuild(&mut moved);
     assert!(
         moved.in_place_job.frames.is_empty(),

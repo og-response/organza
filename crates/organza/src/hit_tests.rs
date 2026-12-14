@@ -4,6 +4,7 @@
 
 use crate::geom::{Point, Rect};
 use crate::hit::{Order, SEARCH_MIN};
+use crate::style;
 use crate::tests::{Rng, all_nodes, grid_tracks, random_el, ui};
 use crate::tree::NONE;
 use crate::*;
@@ -11,7 +12,7 @@ use crate::*;
 /// The topmost node under `p` in the subtree of `n`, found by visiting every child of every node.
 fn walk(ui: &Ui, n: u32, origin: Point, clip: Rect, p: Point) -> Option<u32> {
     let node = &ui.nodes[n as usize];
-    if node.style.display == taffy::Display::None || node.ignores_pointer {
+    if node.style.display == style::Display::None || node.ignores_pointer {
         return None;
     }
     let size = node.layout.size;
@@ -62,7 +63,7 @@ fn walked_extent(ui: &Ui, n: u32) -> Option<[f32; 4]> {
         }
     }
     let t = node.paint.transform;
-    if node.style.display == taffy::Display::None || node.ignores_pointer || !(t.is_identity() || t.is_drawable()) {
+    if node.style.display == style::Display::None || node.ignores_pointer || !(t.is_identity() || t.is_drawable()) {
         return None;
     }
     if !t.is_identity() {
@@ -180,7 +181,7 @@ fn absolute_and_fixed_nodes_are_hit_outside_their_parent() {
     for fixed in [false, true] {
         let stray = Slot::default();
         let node = div().size(30.).left(250.).top(150.).slot(&stray);
-        let node = if fixed { node.style(|s| s.position = taffy::Position::Fixed) } else { node.absolute() };
+        let node = if fixed { node.style(|s| s.position = style::Position::Fixed) } else { node.absolute() };
         let mut rows: Vec<El> = (0..100).map(|_| div().h(10.).w(100.).flex_shrink_0()).collect();
         rows[5] = div().h(10.).w(100.).flex_shrink_0().relative().child(div().h(2.).child(node));
         let ui = ui(div().size_full().flex_col().child(div().h(200.).w(300.).flex_col().children(rows)));
@@ -235,12 +236,12 @@ fn a_row_of_cells_is_searched_sideways() {
 #[test]
 fn wrapped_and_reversed_flex_containers() {
     for direction in [
-        taffy::FlexDirection::Row,
-        taffy::FlexDirection::RowReverse,
-        taffy::FlexDirection::Column,
-        taffy::FlexDirection::ColumnReverse,
+        style::FlexDirection::Row,
+        style::FlexDirection::RowReverse,
+        style::FlexDirection::Column,
+        style::FlexDirection::ColumnReverse,
     ] {
-        for wrap in [taffy::FlexWrap::NoWrap, taffy::FlexWrap::Wrap, taffy::FlexWrap::WrapReverse] {
+        for wrap in [style::FlexWrap::NoWrap, style::FlexWrap::Wrap, style::FlexWrap::WrapReverse] {
             let c = Slot::default();
             let page = div().size_full().child(
                 div()
@@ -265,11 +266,11 @@ fn wrapped_and_reversed_flex_containers() {
 #[test]
 fn negative_margins_overlap_siblings() {
     let (ui, _) =
-        rows_in_a_scroller(200, |i| plain_row(i).style(|s| s.margin.top = taffy::LengthPercentageAuto::length(-4.)));
+        rows_in_a_scroller(200, |i| plain_row(i).style(|s| s.margin.top = style::LengthPercentageAuto::Length(-4.)));
     sweep(&ui, point(0., 0.), point(310., 200.), 2.5, "rows pulled over each other");
     let (ui, _) = rows_in_a_scroller(200, |i| {
         if i % 7 == 0 {
-            plain_row(i).style(|s| s.margin.top = taffy::LengthPercentageAuto::length(-300.))
+            plain_row(i).style(|s| s.margin.top = style::LengthPercentageAuto::Length(-300.))
         } else {
             plain_row(i)
         }
@@ -282,8 +283,8 @@ fn sizes_and_scales_that_are_not_finite() {
     for value in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 1e30, -5.] {
         let (mut ui, scroller) = rows_in_a_scroller(120, plain_row);
         let rows = ui.children(scroller);
-        ui.set_style(rows[30], |s| s.size.height = taffy::Dimension::length(value));
-        ui.set_style(rows[60], |s| s.size.width = taffy::Dimension::length(value));
+        ui.set_style(rows[30], |s| s.size.height = style::Dimension::Length(value));
+        ui.set_style(rows[60], |s| s.size.width = style::Dimension::Length(value));
         ui.set_paint(rows[90], |p| p.transform = Transform { scale: value, translate: point(0., 0.) });
         ui.set_paint(rows[100], |p| p.transform = Transform { scale: 1., translate: point(value, 3.) });
         for step in 0..2 {
@@ -305,11 +306,11 @@ fn a_change_between_two_events_without_a_frame() {
     check(&ui, "before a change");
     ui.set_paint(rows[52], |p| p.transform = Transform { scale: 4., translate: point(0., 0.) });
     check(&ui, "a transform");
-    ui.set_style(rows[53], |s| s.display = taffy::Display::None);
+    ui.set_style(rows[53], |s| s.display = style::Display::None);
     check(&ui, "a hidden row");
-    ui.set_style(scroller, |s| s.overflow = taffy::Point { x: taffy::Overflow::Visible, y: taffy::Overflow::Visible });
+    ui.set_style(scroller, |s| s.overflow = style::Point { x: style::Overflow::Visible, y: style::Overflow::Visible });
     check(&ui, "a scroller that stops clipping");
-    ui.set_style(rows[54], |s| s.position = taffy::Position::Absolute);
+    ui.set_style(rows[54], |s| s.position = style::Position::Absolute);
     check(&ui, "a row that leaves the flow");
     ui.remove(rows[55]);
     check(&ui, "a row removed");
@@ -337,7 +338,7 @@ fn a_box_that_grows_is_found_beyond_its_parent() {
     let mut ui = ui(div().size_full().child(parent).child(div().w(10.).h(10.)));
     let (a, b) = (a.get().unwrap(), b.get().unwrap());
     assert_ne!(ui.hit_test(point(100., 5.)), Some(a));
-    ui.set_style(a, |s| s.size.width = taffy::Dimension::length(200.));
+    ui.set_style(a, |s| s.size.width = style::Dimension::Length(200.));
     assert_ne!(ui.hit_test(point(100., 5.)), Some(a), "the layout has not run yet");
     ui.prepare();
     assert_eq!(ui.bounds(a).unwrap().x, 0., "the box grew in place");
@@ -359,7 +360,7 @@ fn a_scroller_that_stops_clipping_keeps_its_offset_until_the_next_frame() {
     let mut ui = ui(page);
     let scroller = scroller.get().unwrap();
     ui.scroll_to(scroller, 120.);
-    ui.set_style(scroller, |s| s.overflow = taffy::Point { x: taffy::Overflow::Visible, y: taffy::Overflow::Visible });
+    ui.set_style(scroller, |s| s.overflow = style::Point { x: style::Overflow::Visible, y: style::Overflow::Visible });
     assert_eq!(ui.scroll_y(scroller), Some(120.), "the offset stays until the clamp of the next layout");
     sweep(&ui, point(-5., 0.), point(110., 330.), 4., "before the frame");
     assert_eq!(
@@ -402,7 +403,7 @@ fn a_list_with_a_hidden_row_and_a_row_that_ignores_the_pointer() {
     }
     ui.scroll_to(scroller, 1460.);
     assert_eq!(ui.hit_test(point(60., 5.)), Some(rows[146]));
-    ui.set_style(rows[153], |s| s.display = taffy::Display::None);
+    ui.set_style(rows[153], |s| s.display = style::Display::None);
     sweep(&ui, point(0., 0.), point(310., 200.), 2.5, "one more row hidden, before the frame");
     ui.prepare();
     sweep(&ui, point(0., 0.), point(310., 200.), 2.5, "after the frame");
@@ -499,7 +500,7 @@ fn a_taller_row_after_a_wider_window_leaves_the_other_rows_alone() {
     ui.set_viewport(size(900., 600.), 1.);
     ui.prepare();
     let rows = ui.children(scroller);
-    ui.set_style(rows[0], |s| s.size.height = taffy::style::Dimension::length(30.));
+    ui.set_style(rows[0], |s| s.size.height = style::Dimension::Length(30.));
     ui.layout();
     let scroller = ui.resolve(scroller).unwrap();
     let kids = ui.nodes[scroller as usize].children[1..].to_vec();
@@ -519,7 +520,7 @@ fn a_row_that_moves_makes_its_parent_out_of_date_and_not_itself() {
     ui.dispatch(Event::MouseMove { pos: point(100., 300.) });
     ui.prepare();
     let rows = ui.children(scroller);
-    ui.set_style(rows[5], |s| s.size.height = taffy::style::Dimension::length(30.));
+    ui.set_style(rows[5], |s| s.size.height = style::Dimension::Length(30.));
     ui.layout();
     let (scroller, moved) = (ui.resolve(scroller).unwrap(), ui.resolve(rows[6]).unwrap());
     assert!(ui.kept(moved).is_some(), "a row that moved keeps its extent");
@@ -642,10 +643,10 @@ fn incremental_hits_match_a_walk_of_every_node() {
             let n = nodes[rng.below(nodes.len())];
             let op = rng.below(28);
             match op {
-                0 => ui.set_style(n, |s| s.size.width = taffy::Dimension::length(random_value(&mut rng))),
-                1 => ui.set_style(n, |s| s.size.height = taffy::Dimension::length(random_value(&mut rng))),
+                0 => ui.set_style(n, |s| s.size.width = style::Dimension::Length(random_value(&mut rng))),
+                1 => ui.set_style(n, |s| s.size.height = style::Dimension::Length(random_value(&mut rng))),
                 2 => {
-                    let m = taffy::LengthPercentageAuto::length(rng.below(40) as f32 - 20.);
+                    let m = style::LengthPercentageAuto::Length(rng.below(40) as f32 - 20.);
                     ui.set_style(n, |s| {
                         s.margin.top = m;
                         s.margin.left = m;
@@ -653,43 +654,43 @@ fn incremental_hits_match_a_walk_of_every_node() {
                 }
                 3 => {
                     let position = [
-                        taffy::Position::Static,
-                        taffy::Position::Relative,
-                        taffy::Position::Absolute,
-                        taffy::Position::Fixed,
+                        style::Position::Static,
+                        style::Position::Relative,
+                        style::Position::Absolute,
+                        style::Position::Fixed,
                     ][rng.below(4)];
                     let (left, top) = (rng.below(300) as f32 - 50., rng.below(200) as f32 - 50.);
                     ui.set_style(n, |s| {
                         s.position = position;
-                        s.inset.left = taffy::LengthPercentageAuto::length(left);
-                        s.inset.top = taffy::LengthPercentageAuto::length(top);
+                        s.inset.left = style::LengthPercentageAuto::Length(left);
+                        s.inset.top = style::LengthPercentageAuto::Length(top);
                     });
                 }
                 4 => {
                     let axis = [
-                        taffy::Overflow::Visible,
-                        taffy::Overflow::Hidden,
-                        taffy::Overflow::Scroll,
-                        taffy::Overflow::Clip,
+                        style::Overflow::Visible,
+                        style::Overflow::Hidden,
+                        style::Overflow::Scroll,
+                        style::Overflow::Clip,
                     ];
                     let (x, y) = (axis[rng.below(4)], axis[rng.below(4)]);
-                    ui.set_style(n, |s| s.overflow = taffy::Point { x, y });
+                    ui.set_style(n, |s| s.overflow = style::Point { x, y });
                 }
                 5 if n != ui.root() => ui.set_style(n, |s| {
                     s.display =
-                        if s.display == taffy::Display::None { taffy::Display::Flex } else { taffy::Display::None }
+                        if s.display == style::Display::None { style::Display::Flex } else { style::Display::None }
                 }),
                 6 => {
                     let direction = [
-                        taffy::FlexDirection::Row,
-                        taffy::FlexDirection::RowReverse,
-                        taffy::FlexDirection::Column,
-                        taffy::FlexDirection::ColumnReverse,
+                        style::FlexDirection::Row,
+                        style::FlexDirection::RowReverse,
+                        style::FlexDirection::Column,
+                        style::FlexDirection::ColumnReverse,
                     ][rng.below(4)];
                     let wrap =
-                        [taffy::FlexWrap::NoWrap, taffy::FlexWrap::Wrap, taffy::FlexWrap::WrapReverse][rng.below(3)];
+                        [style::FlexWrap::NoWrap, style::FlexWrap::Wrap, style::FlexWrap::WrapReverse][rng.below(3)];
                     ui.set_style(n, |s| {
-                        s.display = taffy::Display::Flex;
+                        s.display = style::Display::Flex;
                         s.flex_direction = direction;
                         s.flex_wrap = wrap;
                     });

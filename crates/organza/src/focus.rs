@@ -2,6 +2,7 @@
 //! view, and the keys that the focused node and its ancestors are given.
 
 use crate::geom::Point;
+use crate::style;
 use crate::tree::{LayerKind, NONE, NodeId, Ui};
 
 /// The names of the keys that are not characters. A [`Key`] names any other
@@ -214,7 +215,7 @@ impl Ui {
     /// The focusable nodes under `n` in tree order, skipping hidden subtrees.
     fn collect_focusable(&self, n: u32, out: &mut Vec<u32>) {
         let node = &self.nodes[n as usize];
-        if node.style.display == taffy::Display::None {
+        if node.style.display == style::Display::None {
             return;
         }
         if node.focusable {
@@ -256,7 +257,7 @@ impl Ui {
     /// Whether `n` and its ancestors are all shown: none is display none.
     pub(crate) fn is_shown(&self, mut n: u32) -> bool {
         while n != NONE {
-            if self.nodes[n as usize].style.display == taffy::Display::None {
+            if self.nodes[n as usize].style.display == style::Display::None {
                 return false;
             }
             n = self.nodes[n as usize].parent;

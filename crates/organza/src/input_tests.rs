@@ -8,6 +8,7 @@ use std::time::Duration;
 use crate::edit::{Clipboard, EditCommand, Motion};
 use crate::geom::Point;
 use crate::scene::{Instance, KIND_COLOR_GLYPH, KIND_QUAD, NO_CLIP};
+use crate::style;
 use crate::text::FakeText;
 use crate::*;
 
@@ -904,7 +905,7 @@ fn a_focused_input_that_narrows_keeps_its_caret_line_in_view() {
     let paragraphs = ["the quick brown fox jumps over the lazy dog"; 3].join("\n");
     let (mut ui, id) = input(boxed(&paragraphs, 100.).w(240.));
     ui.focus(id);
-    ui.set_style(id, |s| s.size.width = taffy::Dimension::length(150.));
+    ui.set_style(id, |s| s.size.width = style::Dimension::Length(150.));
     ui.prepare();
     assert!(caret_in(&ui, id));
 }
@@ -913,7 +914,7 @@ fn a_focused_input_that_narrows_keeps_its_caret_line_in_view() {
 fn a_focused_input_that_gets_shorter_keeps_its_caret_line_in_view() {
     let (mut ui, id) = input(boxed(&lines(10), 124.));
     ui.focus(id);
-    ui.set_style(id, |s| s.size.height = taffy::Dimension::length(70.));
+    ui.set_style(id, |s| s.size.height = style::Dimension::Length(70.));
     ui.prepare();
     assert!(caret_in(&ui, id));
 }
@@ -924,7 +925,7 @@ fn an_unfocused_input_that_gets_shorter_only_clamps_its_scroll() {
     let bounds = ui.bounds(id).unwrap();
     let first = field_layer(&ui, id)[0].rect[1];
     ui.dispatch(Event::Scroll { pos: point(bounds.x + 5., bounds.y + 5.), delta: point(0., 1e6) });
-    ui.set_style(id, |s| s.size.height = taffy::Dimension::length(70.));
+    ui.set_style(id, |s| s.size.height = style::Dimension::Length(70.));
     ui.prepare();
     // The wheel put the text 10 lines less the 124 of the box up. That is still in range
     // for the 70 box, so it stays: nothing is revealed for an input without the focus.
@@ -1555,7 +1556,7 @@ fn a_hidden_node_does_not_take_the_focus_from_code() {
 fn a_node_under_a_hidden_ancestor_does_not_take_the_focus_either_when_the_ancestor_is_hidden_later() {
     let (outer, inner) = (Slot::default(), Slot::default());
     let mut ui = ui_with(div().child(div().slot(&outer).child(div().focusable().slot(&inner))));
-    ui.set_style(outer.get().unwrap(), |s| s.display = taffy::Display::None);
+    ui.set_style(outer.get().unwrap(), |s| s.display = style::Display::None);
     ui.prepare();
     ui.focus(inner.get().unwrap());
     assert_eq!(ui.focused(), None);
@@ -2210,7 +2211,7 @@ fn a_layout_that_shortens_the_content_clamps_x_and_calls_on_scroll_once() {
     );
     let id = slot.get().unwrap();
     ui.scroll_to_x(id, 200.);
-    ui.set_style(child.get().unwrap(), |s| s.size.width = taffy::Dimension::length(150.));
+    ui.set_style(child.get().unwrap(), |s| s.size.width = style::Dimension::Length(150.));
     ui.prepare();
     assert_eq!(ui.scroll_x(id), Some(50.));
     assert_eq!(calls.get(), 2, "one call for the scroll and one for the clamp");

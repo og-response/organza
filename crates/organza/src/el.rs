@@ -2,8 +2,10 @@ use std::any::{Any, TypeId};
 use std::cell::Cell;
 use std::rc::Rc;
 
-use taffy::prelude::{Dimension, LengthPercentage, LengthPercentageAuto};
-use taffy::style::{AlignContent, AlignItems, Display, FlexDirection, FlexWrap, Overflow, Position};
+use crate::style::{
+    self, AlignContent, AlignItems, Dimension, Display, FlexDirection, FlexWrap, LengthPercentage,
+    LengthPercentageAuto, Overflow, Position, Style,
+};
 
 use crate::access::Access;
 use crate::color::Color;
@@ -233,7 +235,7 @@ impl Refine {
 /// [`Ui::append`]. Method names follow GPUI's and Tailwind's.
 #[must_use]
 pub struct El {
-    pub(crate) style: taffy::Style,
+    pub(crate) style: Style,
     pub(crate) grid: Option<Box<Grid>>,
     pub(crate) paint: Paint,
     pub(crate) hover: Option<Box<Refine>>,
@@ -269,7 +271,7 @@ impl El {
 /// An empty box with no paint, text or children. Build it with the methods of [`El`].
 pub fn div() -> El {
     El {
-        style: taffy::Style { display: Display::Block, position: Position::Relative, ..Default::default() },
+        style: Style { display: Display::Block, position: Position::Relative, ..Default::default() },
         grid: None,
         paint: Paint::default(),
         hover: None,
@@ -364,11 +366,11 @@ pub(crate) fn finite_or(v: f32, default: f32) -> f32 {
 
 /// A length a builder sets: a value that is not finite is not set, so the field keeps its default.
 fn dim(v: f32) -> Dimension {
-    if v.is_finite() { Dimension::length(v) } else { Dimension::auto() }
+    if v.is_finite() { Dimension::Length(v) } else { Dimension::Auto }
 }
 
 fn lpa(v: f32) -> LengthPercentageAuto {
-    if v.is_finite() { LengthPercentageAuto::length(v) } else { LengthPercentageAuto::auto() }
+    if v.is_finite() { LengthPercentageAuto::Length(v) } else { LengthPercentageAuto::Auto }
 }
 
 fn point(x: f32, y: f32) -> Point {
@@ -383,33 +385,32 @@ fn shadow_of(color: Color, offset: Point, blur: f32, spread: f32) -> Shadow {
 /// `Ui::set_style` are the only ways a closure can set a style, so a bad value acts as if it had not been set. One sum
 /// over the numbers tests them all: it is not finite when a term is not (or when it overflows, which the repair then leaves
 /// alone).
-pub(crate) fn finite_style(style: &mut taffy::Style) {
-    let v = |c: taffy::style::CompactLength| c.value();
-    let sum = v(style.size.width.into_raw())
-        + v(style.size.height.into_raw())
-        + v(style.min_size.width.into_raw())
-        + v(style.min_size.height.into_raw())
-        + v(style.max_size.width.into_raw())
-        + v(style.max_size.height.into_raw())
-        + v(style.flex_basis.into_raw())
-        + v(style.inset.left.into_raw())
-        + v(style.inset.right.into_raw())
-        + v(style.inset.top.into_raw())
-        + v(style.inset.bottom.into_raw())
-        + v(style.margin.left.into_raw())
-        + v(style.margin.right.into_raw())
-        + v(style.margin.top.into_raw())
-        + v(style.margin.bottom.into_raw())
-        + v(style.padding.left.into_raw())
-        + v(style.padding.right.into_raw())
-        + v(style.padding.top.into_raw())
-        + v(style.padding.bottom.into_raw())
-        + v(style.border.left.into_raw())
-        + v(style.border.right.into_raw())
-        + v(style.border.top.into_raw())
-        + v(style.border.bottom.into_raw())
-        + v(style.gap.width.into_raw())
-        + v(style.gap.height.into_raw())
+pub(crate) fn finite_style(style: &mut Style) {
+    let sum = style.size.width.number()
+        + style.size.height.number()
+        + style.min_size.width.number()
+        + style.min_size.height.number()
+        + style.max_size.width.number()
+        + style.max_size.height.number()
+        + style.flex_basis.number()
+        + style.inset.left.number()
+        + style.inset.right.number()
+        + style.inset.top.number()
+        + style.inset.bottom.number()
+        + style.margin.left.number()
+        + style.margin.right.number()
+        + style.margin.top.number()
+        + style.margin.bottom.number()
+        + style.padding.left.number()
+        + style.padding.right.number()
+        + style.padding.top.number()
+        + style.padding.bottom.number()
+        + style.border.left.number()
+        + style.border.right.number()
+        + style.border.top.number()
+        + style.border.bottom.number()
+        + style.gap.width.number()
+        + style.gap.height.number()
         + style.flex_grow
         + style.flex_shrink
         + style.scrollbar_width
@@ -420,23 +421,24 @@ pub(crate) fn finite_style(style: &mut taffy::Style) {
 }
 
 #[cold]
-fn repair_style(style: &mut taffy::Style) {
-    use taffy::style::{ExpandedDimension as D, ExpandedLengthPercentage as P, ExpandedLengthPercentageAuto as A};
+fn repair_style(style: &mut Style) {
     let bad = |v: f32| !v.is_finite();
-    let dim = |d: taffy::Dimension| match d.expand() {
-        D::Length(v) | D::Percent(v) if bad(v) => taffy::Dimension::auto(),
+    let dim = |d: Dimension| match d {
+        Dimension::Length(v) | Dimension::Percent(v) if bad(v) => Dimension::Auto,
         _ => d,
     };
-    let auto = |d: taffy::LengthPercentageAuto| match d.expand() {
-        A::Length(v) | A::Percent(v) if bad(v) => taffy::LengthPercentageAuto::auto(),
+    let auto = |d: LengthPercentageAuto| match d {
+        LengthPercentageAuto::Length(v) | LengthPercentageAuto::Percent(v) if bad(v) => LengthPercentageAuto::Auto,
         _ => d,
     };
-    let zero = |d: taffy::LengthPercentageAuto| match d.expand() {
-        A::Length(v) | A::Percent(v) if bad(v) => taffy::LengthPercentageAuto::length(0.),
+    let zero = |d: LengthPercentageAuto| match d {
+        LengthPercentageAuto::Length(v) | LengthPercentageAuto::Percent(v) if bad(v) => {
+            LengthPercentageAuto::Length(0.)
+        }
         _ => d,
     };
-    let spacing = |d: taffy::LengthPercentage| match d.expand() {
-        P::Length(v) | P::Percent(v) if bad(v) => taffy::LengthPercentage::length(0.),
+    let spacing = |d: LengthPercentage| match d {
+        LengthPercentage::Length(v) | LengthPercentage::Percent(v) if bad(v) => LengthPercentage::Length(0.),
         _ => d,
     };
     style.size.width = dim(style.size.width);
@@ -518,14 +520,14 @@ impl Paint {
 }
 
 fn len(v: f32) -> LengthPercentage {
-    LengthPercentage::length(finite_or(v, 0.))
+    LengthPercentage::Length(finite_or(v, 0.))
 }
 
 macro_rules! edge_setters {
     ($field:ident, $what:literal, $all:ident, $x:ident, $y:ident, $t:ident, $r:ident, $b:ident, $l:ident) => {
         #[doc = concat!("Sets the ", $what, " on all four sides, in logical pixels.")]
         pub fn $all(mut self, v: f32) -> Self {
-            self.style.$field = taffy::Rect { left: len(v), right: len(v), top: len(v), bottom: len(v) };
+            self.style.$field = style::Rect { left: len(v), right: len(v), top: len(v), bottom: len(v) };
             self
         }
         #[doc = concat!("Sets the ", $what, " on the left and right sides, in logical pixels.")]
@@ -589,7 +591,7 @@ impl El {
     }
 
     /// Changes the layout style directly, for the properties the other methods do not cover.
-    pub fn style(mut self, f: impl FnOnce(&mut taffy::Style)) -> Self {
+    pub fn style(mut self, f: impl FnOnce(&mut Style)) -> Self {
         f(&mut self.style);
         finite_style(&mut self.style);
         self
@@ -684,7 +686,7 @@ impl El {
     pub fn flex_1(mut self) -> Self {
         self.style.flex_grow = 1.;
         self.style.flex_shrink = 1.;
-        self.style.flex_basis = Dimension::percent(0.);
+        self.style.flex_basis = Dimension::Percent(0.);
         self
     }
     /// Lets the node take a share of the free space of its flex parent, with grow factor 1.
@@ -742,7 +744,7 @@ impl El {
     /// Sets a gap of `v` logical pixels between the children, and between the rows and the columns of a grid. Makes the node a flex container unless it is a grid.
     pub fn gap(mut self, v: f32) -> Self {
         self.tune_flex();
-        self.style.gap = taffy::Size { width: len(v), height: len(v) };
+        self.style.gap = style::Size { width: len(v), height: len(v) };
         self
     }
     /// Sets a gap of `v` logical pixels between columns. Makes the node a flex container unless it is a grid.
@@ -775,12 +777,12 @@ impl El {
     }
     /// Makes the width the full width of the parent.
     pub fn w_full(mut self) -> Self {
-        self.style.size.width = Dimension::percent(1.);
+        self.style.size.width = Dimension::Percent(1.);
         self
     }
     /// Makes the height the full height of the parent.
     pub fn h_full(mut self) -> Self {
-        self.style.size.height = Dimension::percent(1.);
+        self.style.size.height = Dimension::Percent(1.);
         self
     }
     /// Makes the width and the height the full size of the parent.
@@ -789,7 +791,7 @@ impl El {
     }
     /// Makes the width the fraction `f` of the parent's width: 0.5 is half, 1 is all of it.
     pub fn w_frac(mut self, f: f32) -> Self {
-        self.style.size.width = if f.is_finite() { Dimension::percent(f) } else { Dimension::auto() };
+        self.style.size.width = if f.is_finite() { Dimension::Percent(f) } else { Dimension::Auto };
         self
     }
     /// Sets the minimum width in logical pixels.
@@ -865,19 +867,19 @@ impl El {
     // Overflow and layers.
     /// Children scroll vertically in their own layer. X is hidden and does not scroll.
     pub fn overflow_y_scroll(mut self) -> Self {
-        self.style.overflow = taffy::Point { x: Overflow::Hidden, y: Overflow::Scroll };
+        self.style.overflow = style::Point { x: Overflow::Hidden, y: Overflow::Scroll };
         self.layer = Some(LayerKind::Scroll);
         self
     }
     /// Children scroll sideways in their own layer. Y is hidden and does not scroll.
     pub fn overflow_x_scroll(mut self) -> Self {
-        self.style.overflow = taffy::Point { x: Overflow::Scroll, y: Overflow::Hidden };
+        self.style.overflow = style::Point { x: Overflow::Scroll, y: Overflow::Hidden };
         self.layer = Some(LayerKind::Scroll);
         self
     }
     /// Children scroll both ways in their own layer.
     pub fn overflow_scroll(mut self) -> Self {
-        self.style.overflow = taffy::Point { x: Overflow::Scroll, y: Overflow::Scroll };
+        self.style.overflow = style::Point { x: Overflow::Scroll, y: Overflow::Scroll };
         self.layer = Some(LayerKind::Scroll);
         self
     }
@@ -886,7 +888,7 @@ impl El {
     /// node it cuts the text itself, by the node's own box. A transform on that
     /// node does not move the cut: put the transform on a wrapper.
     pub fn overflow_hidden(mut self) -> Self {
-        self.style.overflow = taffy::Point { x: Overflow::Hidden, y: Overflow::Hidden };
+        self.style.overflow = style::Point { x: Overflow::Hidden, y: Overflow::Hidden };
         self
     }
     /// Children are encoded in their own layer: changes inside do not

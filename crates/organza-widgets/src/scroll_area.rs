@@ -4,8 +4,8 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use organza::taffy::prelude::Dimension;
-use organza::taffy::style::Display;
+use organza::style::Dimension;
+use organza::style::Display;
 use organza::{DragEvent, DragPhase, El, NodeId, ScrollMetrics, Slot, Ui, div, point};
 
 use crate::Theme;
@@ -88,7 +88,7 @@ fn place_thumb(ui: &mut Ui, thumb: Option<NodeId>, m: ScrollMetrics) {
     let top = travel * m.offset.y / (m.content.h - m.view.h);
     ui.set_style(thumb, |s| {
         s.display = Display::Block;
-        s.size.height = Dimension::length(len);
+        s.size.height = Dimension::Length(len);
     });
     ui.set_paint(thumb, |p| p.transform.translate = point(0., top));
 }
@@ -158,7 +158,7 @@ mod tests {
     #[test]
     fn the_thumb_is_hidden_when_the_content_fits() {
         let (ui, _, thumb) = area(50.);
-        assert_eq!(ui.style(thumb).map(|s| s.display), Some(organza::taffy::Display::None));
+        assert_eq!(ui.style(thumb).map(|s| s.display), Some(organza::style::Display::None));
     }
 
     #[test]
@@ -260,7 +260,7 @@ mod tests {
         let mut ui = ui_with(Theme::light().scroll_area(content).h(100.));
         let thumb = child(&ui, child(&ui, widget(&ui), 1), 0);
         assert_eq!(thumb_height(&ui, thumb), 25.);
-        ui.set_style(slot.get().unwrap(), |s| s.size.height = organza::taffy::Dimension::length(200.));
+        ui.set_style(slot.get().unwrap(), |s| s.size.height = organza::style::Dimension::Length(200.));
         ui.prepare();
         assert_eq!(thumb_height(&ui, thumb), 50.);
     }

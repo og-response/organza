@@ -14,7 +14,6 @@ categories = ["gui", "rendering"]
 [workspace.dependencies]
 organza = { path = "crates/organza" }
 organza-widgets = { path = "crates/organza-widgets" }
-taffy = { version = "=0.15.1", default-features = false, features = ["std", "flexbox", "block_layout", "content_size"] }
 
 [profile.release]
 debug = "line-tables-only"

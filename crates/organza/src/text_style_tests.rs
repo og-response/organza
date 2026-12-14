@@ -1,4 +1,5 @@
 use crate::scene::{Instance, KIND_GLYPH, KIND_QUAD};
+use crate::style;
 use crate::text::{FakeText, TextAlign, TextStyle};
 use crate::*;
 
@@ -182,7 +183,7 @@ fn a_change_of_the_box_width_moves_centred_lines() {
     let (d, t) = (Slot::default(), Slot::default());
     let mut ui = ui(div().w(40.).slot(&d).child(text("aa").text_size(10.).text_center().slot(&t)));
     assert_eq!(glyph_xs(&ui), vec![15., 20.]);
-    ui.set_style(d.get().unwrap(), |s| s.size.width = taffy::Dimension::length(60.));
+    ui.set_style(d.get().unwrap(), |s| s.size.width = style::Dimension::Length(60.));
     ui.prepare();
     assert_eq!(glyph_xs(&ui), vec![25., 30.]);
 }

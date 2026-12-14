@@ -216,7 +216,7 @@ pub(crate) fn check_invariants(ui: &Ui) {
             assert_eq!(cursor, len, "ENC-3: the root of layer {l} does not account for its instances");
         } else {
             for &c in &ui.nodes[parent_of_top as usize].children {
-                if ui.nodes[c as usize].style.display != taffy::Display::None {
+                if ui.nodes[c as usize].style.display != style::Display::None {
                     check_range(ui, c, l, &mut cursor);
                 }
             }
@@ -273,7 +273,7 @@ pub(crate) fn check_invariants(ui: &Ui) {
 /// ENC-3: the instances of a shown node start at `cursor` and are followed by those of its shown children in the same layer.
 fn check_range(ui: &Ui, n: u32, l: u32, cursor: &mut u32) {
     let node = &ui.nodes[n as usize];
-    if node.style.display == taffy::Display::None {
+    if node.style.display == style::Display::None {
         return;
     }
     let layer = &ui.layers[l as usize];
@@ -306,7 +306,7 @@ fn check_range(ui: &Ui, n: u32, l: u32, cursor: &mut u32) {
         for &c in &node.children {
             let ch = &ui.nodes[c as usize];
             assert!(
-                ch.style.display == taffy::Display::None || (ch.copyable && ch.own_layer == NONE),
+                ch.style.display == style::Display::None || (ch.copyable && ch.own_layer == NONE),
                 "ENC-4: copyable node {n} holds a child that is not"
             );
         }
@@ -352,24 +352,24 @@ mod probe {
             ("set_viewport.scale", |u, _, _, _, v| u.set_viewport(size(800., 600.), v)),
             ("scroll_to", |u, a, _, _, v| u.scroll_to(a, v)),
             ("scroll_to_x", |u, a, _, _, v| u.scroll_to_x(a, v)),
-            ("style.width", |u, _, _, c, v| u.set_style(c, |s| s.size.width = taffy::Dimension::length(v))),
-            ("style.height", |u, _, _, c, v| u.set_style(c, |s| s.size.height = taffy::Dimension::length(v))),
-            ("style.percent", |u, _, _, c, v| u.set_style(c, |s| s.size.width = taffy::Dimension::percent(v))),
+            ("style.width", |u, _, _, c, v| u.set_style(c, |s| s.size.width = style::Dimension::Length(v))),
+            ("style.height", |u, _, _, c, v| u.set_style(c, |s| s.size.height = style::Dimension::Length(v))),
+            ("style.percent", |u, _, _, c, v| u.set_style(c, |s| s.size.width = style::Dimension::Percent(v))),
             ("style.margin", |u, _, _, c, v| {
-                u.set_style(c, |s| s.margin.left = taffy::LengthPercentageAuto::length(v))
+                u.set_style(c, |s| s.margin.left = style::LengthPercentageAuto::Length(v))
             }),
-            ("style.padding", |u, a, _, _, v| u.set_style(a, |s| s.padding.left = taffy::LengthPercentage::length(v))),
-            ("style.gap", |u, a, _, _, v| u.set_style(a, |s| s.gap.width = taffy::LengthPercentage::length(v))),
+            ("style.padding", |u, a, _, _, v| u.set_style(a, |s| s.padding.left = style::LengthPercentage::Length(v))),
+            ("style.gap", |u, a, _, _, v| u.set_style(a, |s| s.gap.width = style::LengthPercentage::Length(v))),
             ("style.flex_grow", |u, _, _, c, v| u.set_style(c, |s| s.flex_grow = v)),
             ("style.flex_shrink", |u, _, _, c, v| u.set_style(c, |s| s.flex_shrink = v)),
             ("style.aspect", |u, _, _, c, v| u.set_style(c, |s| s.aspect_ratio = Some(v))),
             ("style.inset", |u, _, _, c, v| {
                 u.set_style(c, |s| {
-                    s.position = taffy::Position::Absolute;
-                    s.inset.left = taffy::LengthPercentageAuto::length(v)
+                    s.position = style::Position::Absolute;
+                    s.inset.left = style::LengthPercentageAuto::Length(v)
                 })
             }),
-            ("style.border", |u, _, _, c, v| u.set_style(c, |s| s.border.left = taffy::LengthPercentage::length(v))),
+            ("style.border", |u, _, _, c, v| u.set_style(c, |s| s.border.left = style::LengthPercentage::Length(v))),
             ("paint.scale", |u, _, _, c, v| u.set_paint(c, |p| p.transform.scale = v)),
             ("paint.translate", |u, _, _, c, v| u.set_paint(c, |p| p.transform.translate = point(v, v))),
             ("paint.radius", |u, _, _, c, v| {
@@ -598,7 +598,7 @@ mod probe {
             format!("{:?}", ui.layer_instances(0).0)
         };
         let unset_width = frame(|_, _| {});
-        let nan_width = frame(|ui, n| ui.set_style(n, |s| s.size.width = taffy::Dimension::length(f32::NAN)));
+        let nan_width = frame(|ui, n| ui.set_style(n, |s| s.size.width = style::Dimension::Length(f32::NAN)));
         assert_eq!(nan_width, unset_width);
         let unset_radius = frame(|_, _| {});
         let inf_radius = frame(|ui, n| {
@@ -655,12 +655,12 @@ mod counterexamples {
     fn a_percent_against_a_negative_content_box_gives_a_negative_height() {
         let column = Slot::default();
         let row =
-            div().p(7.).flex().h(80.).style(|s| s.min_size.height = taffy::LengthPercentageAuto::percent(0.25)).child(
+            div().p(7.).flex().h(80.).style(|s| s.min_size.height = style::LengthPercentageAuto::Percent(0.25)).child(
                 div()
                     .w(68.)
                     .flex_col()
                     .border(1.)
-                    .style(|s| s.max_size.height = taffy::LengthPercentageAuto::percent(1.))
+                    .style(|s| s.max_size.height = style::LengthPercentageAuto::Percent(1.))
                     .slot(&column),
             );
         let mut ui =
@@ -705,7 +705,7 @@ mod counterexamples {
     fn an_infinite_width_reaches_the_instances() {
         let b = Slot::default();
         let mut ui = fresh(div().size_full().child(div().w(40.).h(40.).bg(rgb(0xff0000)).slot(&b)));
-        ui.set_style(b.get().unwrap(), |s| s.size.width = taffy::Dimension::length(f32::INFINITY));
+        ui.set_style(b.get().unwrap(), |s| s.size.width = style::Dimension::Length(f32::INFINITY));
         ui.prepare();
         let bad = ui.layer_instances(0).0.iter().filter(|i| !i.rect.iter().all(|v| v.is_finite())).count();
         assert_eq!(bad, 0, "{bad} instances are not finite");
@@ -725,13 +725,13 @@ mod counterexamples {
                 .child(div().h(10.).bg(rgb(0xff0000)).slot(&hidden).child(div().h(4.).bg(rgb(0x00ff00))))
                 .child(div().h(10.).bg(rgb(0x0000ff)).slot(&other)),
         );
-        ui.set_style(hidden.get().unwrap(), |s| s.display = taffy::Display::None);
+        ui.set_style(hidden.get().unwrap(), |s| s.display = style::Display::None);
         ui.prepare();
         ui.layers[0].epoch = u32::MAX;
         ui.set_viewport(size(800., 600.), 2.);
         ui.prepare();
         println!("epoch after the whole encode: {}", ui.layers[0].epoch);
-        ui.set_style(hidden.get().unwrap(), |s| s.display = taffy::Display::Flex);
+        ui.set_style(hidden.get().unwrap(), |s| s.display = style::Display::Flex);
         let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             crate::tests::assert_frames_match_a_full_rebuild(&mut ui)
         }));
@@ -911,7 +911,7 @@ mod exhaustive {
     fn apply(w: &mut World, op: usize, flip: bool) {
         let (a, a1, a2, b, c) = (w.a.get(), w.a1.get(), w.a2.get(), w.b.get(), w.c.get());
         let ui = &mut w.ui;
-        let shown = |on: bool| if on { taffy::Display::Flex } else { taffy::Display::None };
+        let shown = |on: bool| if on { style::Display::Flex } else { style::Display::None };
         match op {
             0 => a.into_iter().for_each(|n| ui.set_style(n, |s| s.display = shown(flip))),
             1 => a1.into_iter().for_each(|n| ui.set_style(n, |s| s.display = shown(flip))),
@@ -943,7 +943,7 @@ mod exhaustive {
                 }
             }
             11 => c.into_iter().for_each(|n| {
-                ui.set_style(n, |s| s.size.width = taffy::Dimension::length(if flip { 50. } else { 70. }))
+                ui.set_style(n, |s| s.size.width = style::Dimension::Length(if flip { 50. } else { 70. }))
             }),
             12 => a.into_iter().for_each(|n| ui.remove(n)),
             13 => {
@@ -1150,8 +1150,8 @@ mod exhaustive {
                 3 => {
                     ui.append(other, self.el(2));
                 }
-                4 => ui.set_style(other, |s| s.display = taffy::Display::None),
-                5 => ui.set_style(other, |s| s.display = taffy::Display::Flex),
+                4 => ui.set_style(other, |s| s.display = style::Display::None),
+                5 => ui.set_style(other, |s| s.display = style::Display::Flex),
                 6 => {
                     let c = self.clone();
                     let owner = (self.below(2) == 0).then_some(other);

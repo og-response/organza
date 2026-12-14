@@ -613,8 +613,8 @@ mod tests {
     #[test]
     fn the_menu_opens_above_when_there_is_no_room_below() {
         let mut ui = ui_with(Theme::light().select(&OPTIONS, 0, |_, _| {}));
-        ui.set_style(widget(&ui), |s| s.position = organza::taffy::style::Position::Absolute);
-        ui.set_style(widget(&ui), |s| s.inset.top = organza::taffy::prelude::LengthPercentageAuto::length(280.));
+        ui.set_style(widget(&ui), |s| s.position = organza::style::Position::Absolute);
+        ui.set_style(widget(&ui), |s| s.inset.top = organza::style::LengthPercentageAuto::Length(280.));
         ui.prepare();
         let t = widget(&ui);
         click_on(&mut ui, t);

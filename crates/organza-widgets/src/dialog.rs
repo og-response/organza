@@ -1,6 +1,6 @@
 //! Dialogs: modal panels over a dimmed backdrop.
 
-use organza::taffy::prelude::LengthPercentageAuto;
+use organza::style::LengthPercentageAuto;
 use organza::{Color, El, Handler, NodeId, Overlay, Role, Ui, div, point};
 
 use crate::Theme;
@@ -29,7 +29,7 @@ impl Theme {
             .flex_col()
             .min_w_0()
             .max_w(480.)
-            .style(|s| s.max_size.height = LengthPercentageAuto::percent(1.))
+            .style(|s| s.max_size.height = LengthPercentageAuto::Percent(1.))
             .rounded(RADIUS)
             .bg(self.surface)
             .shadow(Color::BLACK.opacity(0.3), point(0., 8.), 24., 0.)
@@ -163,7 +163,7 @@ mod tests {
         let track = child(&ui, ui.parent(viewport).expect("in the scroll area"), 1);
         assert_eq!(
             ui.style(child(&ui, track, 0)).map(|s| s.display),
-            Some(organza::taffy::style::Display::Block),
+            Some(organza::style::Display::Block),
             "the thumb shows"
         );
         let p = centre(&ui, viewport);

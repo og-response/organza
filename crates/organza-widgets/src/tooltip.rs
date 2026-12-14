@@ -207,8 +207,8 @@ mod tests {
     fn put_box_over_the_element(ui: &mut Ui) {
         let b = tip(ui);
         ui.set_style(b, |s| {
-            s.inset.left = organza::taffy::prelude::LengthPercentageAuto::length(20.);
-            s.inset.top = organza::taffy::prelude::LengthPercentageAuto::length(5.);
+            s.inset.left = organza::style::LengthPercentageAuto::Length(20.);
+            s.inset.top = organza::style::LengthPercentageAuto::Length(5.);
         });
         ui.prepare();
         let at = ui.bounds(b).unwrap();

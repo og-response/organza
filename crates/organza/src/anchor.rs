@@ -4,8 +4,7 @@
 //! window or the overlay's size sends it back to the measure. A round writes
 //! a style only when a value differs, so a still frame runs no layout.
 
-use taffy::prelude::LengthPercentageAuto;
-use taffy::style::{CompactLength, Position};
+use crate::style::{self, LengthPercentageAuto, Position};
 
 use crate::geom::{Rect, Size};
 use crate::tree::{NodeId, Ui};
@@ -93,12 +92,12 @@ pub(crate) struct AnchorState {
     phase: Phase,
     /// The overlay's style as it was last left by a placement, or as it was
     /// opened. An anchor that dies before a placement leaves it this way.
-    keep: taffy::Style,
+    keep: style::Style,
 }
 
 impl AnchorState {
     /// The state of an overlay that has not been measured yet.
-    pub(crate) fn new(anchor: Anchor, own: Own, style: taffy::Style) -> Self {
+    pub(crate) fn new(anchor: Anchor, own: Own, style: style::Style) -> Self {
         Self { anchor, own, phase: Phase::Fresh, keep: style }
     }
 }
@@ -262,8 +261,8 @@ impl Ui {
     fn restyle_measure(&mut self, n: u32, state: &AnchorState, a: Rect, window: Size) {
         let limits = limits(state, a, window, None);
         self.restyle(n, |s| {
-            s.inset.left = LengthPercentageAuto::auto();
-            s.inset.top = LengthPercentageAuto::auto();
+            s.inset.left = LengthPercentageAuto::Auto;
+            s.inset.top = LengthPercentageAuto::Auto;
             set_limits(s, limits);
         });
     }
@@ -273,8 +272,8 @@ impl Ui {
         let limits = limits(state, a, window, Some(p.room));
         self.restyle(n, |s| {
             s.position = Position::Absolute;
-            s.inset.left = LengthPercentageAuto::length(p.left);
-            s.inset.top = LengthPercentageAuto::length(p.top);
+            s.inset.left = LengthPercentageAuto::Length(p.left);
+            s.inset.top = LengthPercentageAuto::Length(p.top);
             set_limits(s, limits);
         });
     }
@@ -286,7 +285,7 @@ impl Ui {
     }
 
     /// Changes the layout style of node `n`.
-    fn restyle(&mut self, n: u32, f: impl FnOnce(&mut taffy::Style)) {
+    fn restyle(&mut self, n: u32, f: impl FnOnce(&mut style::Style)) {
         self.set_style(self.id(n), f);
     }
 }
@@ -305,18 +304,17 @@ fn limits(state: &AnchorState, a: Rect, window: Size, room: Option<f32>) -> Limi
     let max_w = state.own.max_w.map_or(cap_w, |m| m.min(cap_w));
     let cap_h = room.unwrap_or(window.h).max(0.);
     let max_h = state.own.max_h.map_or(cap_h, |m| m.min(cap_h));
-    let min_w = if state.anchor.match_width { LengthPercentageAuto::length(a.w.min(max_w)) } else { state.own.min_w };
+    let min_w = if state.anchor.match_width { LengthPercentageAuto::Length(a.w.min(max_w)) } else { state.own.min_w };
     Limits { max_w, max_h, min_w }
 }
 
-fn set_limits(s: &mut taffy::Style, l: Limits) {
-    s.max_size.width = LengthPercentageAuto::length(l.max_w);
-    s.max_size.height = LengthPercentageAuto::length(l.max_h);
+fn set_limits(s: &mut style::Style, l: Limits) {
+    s.max_size.width = LengthPercentageAuto::Length(l.max_w);
+    s.max_size.height = LengthPercentageAuto::Length(l.max_h);
     s.min_size.width = l.min_w;
 }
 
 /// The length a style value holds in pixels, or None when it is auto or a percentage.
 fn length_of(d: LengthPercentageAuto) -> Option<f32> {
-    let raw = d.into_raw();
-    (raw.tag() == CompactLength::LENGTH_TAG).then(|| raw.value())
+    if let LengthPercentageAuto::Length(v) = d { Some(v) } else { None }
 }
