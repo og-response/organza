@@ -12,7 +12,6 @@ rust-version.workspace = true
 
 [dependencies]
 taffy.workspace = true
-rustc-hash.workspace = true
 
 [dev-dependencies]
 

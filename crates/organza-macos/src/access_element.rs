@@ -16,8 +16,8 @@ use objc2_app_kit::{
     NSAccessibilityUnignoredAncestor, NSAccessibilityValueChangedNotification,
 };
 use objc2_foundation::{NSArray, NSNumber, NSPoint, NSRect, NSSize, NSString};
+use organza::hash::FastMap;
 use organza::{AccessNode, AccessValue, NodeId, Role};
-use rustc_hash::FxHashMap;
 
 use crate::access::{Change, Snapshot, changes};
 use crate::view::OrganzaView;
@@ -28,7 +28,7 @@ use crate::view::OrganzaView;
 pub(crate) struct Bridge {
     active: bool,
     snapshot: Snapshot,
-    elements: FxHashMap<NodeId, Retained<OrganzaAccessElement>>,
+    elements: FastMap<NodeId, Retained<OrganzaAccessElement>>,
 }
 
 /// The node an element stands for, and the view it answers through.

@@ -13,7 +13,7 @@ use std::collections::hash_map::Entry;
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 
-use rustc_hash::{FxHashMap, FxHasher};
+use crate::hash::{FastHasher, FastMap};
 
 use crate::color::Color;
 
@@ -222,7 +222,7 @@ impl TextStyle {
 /// the start of the next cluster. Each glyph moves with the first of its cluster.
 pub(crate) fn letter_spaced(run: &ShapedRun, text: &str, spacing: f32) -> ShapedRun {
     let mut spaced = run.clone();
-    let mut moved: FxHashMap<u32, f32> = FxHashMap::default();
+    let mut moved: FastMap<u32, f32> = FastMap::default();
     let mut shift = 0.;
     let mut last = None;
     // The space after the cluster `last`, its byte and its start, when the next one starts at `to`.
@@ -500,7 +500,7 @@ impl Bucket {
 
 /// Shaped runs keyed by font, size and text, kept while recently used.
 pub(crate) struct ShapeCache {
-    entries: FxHashMap<u64, Bucket>,
+    entries: FastMap<u64, Bucket>,
     len: usize,
     bytes: usize,
     /// The bytes and entries the next collection waits for.
@@ -516,7 +516,7 @@ pub(crate) struct ShapeCache {
 impl Default for ShapeCache {
     fn default() -> Self {
         Self {
-            entries: FxHashMap::default(),
+            entries: FastMap::default(),
             len: 0,
             bytes: 0,
             byte_limit: SHAPE_CACHE_BYTE_CAP,
@@ -567,7 +567,7 @@ impl ShapeCache {
     ) -> Rc<ShapedRun> {
         let Some(size) = usable_size(size) else { return Rc::new(ShapedRun::default()) };
         let size_bits = size.to_bits();
-        let mut h = FxHasher::default();
+        let mut h = FastHasher::default();
         font.hash(&mut h);
         size_bits.hash(&mut h);
         text.hash(&mut h);

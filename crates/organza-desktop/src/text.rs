@@ -12,10 +12,10 @@ use cosmic_text::{
     SwashImage, Weight, Wrap,
 };
 use organza::Room;
+use organza::hash::FastMap;
 use organza::text::{
     AtlasGlyph, FontId, FontMetrics, FontSpec, GlyphKey, SUBPIXEL_VARIANTS, ShapedGlyph, ShapedRun, TextBackend,
 };
-use rustc_hash::FxHashMap;
 use unicode_script::Script;
 
 use crate::atlas::SharedAtlas;
@@ -99,9 +99,9 @@ pub struct Text {
     faces: Vec<Face>,
     scratch: Scratch,
     direct: Direct,
-    by_spec: FxHashMap<FontSpec, FontId>,
-    by_face: FxHashMap<(fontdb::ID, u16), FontId>,
-    glyphs: FxHashMap<GlyphKey, Option<AtlasGlyph>>,
+    by_spec: FastMap<FontSpec, FontId>,
+    by_face: FastMap<(fontdb::ID, u16), FontId>,
+    glyphs: FastMap<GlyphKey, Option<AtlasGlyph>>,
     mask: SharedAtlas,
     colour: SharedAtlas,
     /// Set when an atlas had no room, and cleared by [`TextBackend::out_of_room`].
@@ -155,9 +155,9 @@ impl Text {
             faces: Vec::new(),
             scratch: Scratch::default(),
             direct: Direct::default(),
-            by_spec: FxHashMap::default(),
-            by_face: FxHashMap::default(),
-            glyphs: FxHashMap::default(),
+            by_spec: FastMap::default(),
+            by_face: FastMap::default(),
+            glyphs: FastMap::default(),
             mask,
             colour,
             refused: false,
@@ -529,7 +529,7 @@ impl TextBackend for Text {
     fn release(&mut self) {
         self.mask.borrow_mut().release();
         self.colour.borrow_mut().release();
-        self.glyphs = FxHashMap::default();
+        self.glyphs = FastMap::default();
         self.cache = SwashCache::new();
         self.scratch = Scratch::default();
     }
@@ -541,7 +541,7 @@ mod tests {
 
     #[test]
     fn the_glyph_and_font_maps_use_the_workspace_hasher() {
-        fn fx<K, V>(_: &FxHashMap<K, V>) {}
+        fn fx<K, V>(_: &FastMap<K, V>) {}
         let text = Text::new(&Renderer::new().unwrap());
         fx(&text.by_spec);
         fx(&text.by_face);

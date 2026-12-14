@@ -16,7 +16,6 @@ organza = { path = "crates/organza" }
 organza-markdown = { path = "crates/organza-markdown" }
 organza-widgets = { path = "crates/organza-widgets" }
 taffy = { version = "=0.15.1", default-features = false, features = ["std", "flexbox", "block_layout", "content_size"] }
-rustc-hash = "2.1"
 
 [profile.release]
 debug = "line-tables-only"
