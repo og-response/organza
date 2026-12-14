@@ -171,9 +171,9 @@ impl Tracks {
     }
 }
 
-/// The lists one grid works with. See [`Scratch::grids`](crate::layout_scratch::Scratch::grids).
+/// The lists one grid works with. See [`GridPool`](crate::layout_scratch::GridPool).
 #[derive(Default)]
-pub(crate) struct GridScratch {
+struct GridScratch {
     items: Stack<Item>,
     tracks: Tracks,
     spans: Stack<Span>,
@@ -193,18 +193,56 @@ struct Sizing {
     work: Work,
 }
 
-impl GridScratch {
+/// A set of lists, on the heap.
+#[derive(Default)]
+pub(crate) struct GridLists(Box<GridScratch>);
+
+impl GridLists {
+    /// The bytes of a set without the entries of its lists.
+    pub const BYTES: usize = size_of::<GridScratch>();
+
+    pub fn clear(&mut self) {
+        let GridScratch { items, tracks, spans, cells, busy, sizing, xs, ys } = &mut *self.0;
+        items.clear();
+        tracks.cols.clear();
+        tracks.rows.clear();
+        spans.clear();
+        cells.clear();
+        busy.clear();
+        sizing.spans.clear();
+        sizing.work.clear();
+        xs.clear();
+        ys.clear();
+    }
+
     pub fn settle(&mut self) {
-        self.items.settle();
-        self.tracks.cols.settle();
-        self.tracks.rows.settle();
-        self.spans.settle();
-        self.cells.settle();
-        self.busy.settle();
-        self.sizing.spans.settle();
-        self.sizing.work.settle();
-        self.xs.settle();
-        self.ys.settle();
+        let GridScratch { items, tracks, spans, cells, busy, sizing, xs, ys } = &mut *self.0;
+        items.settle();
+        tracks.cols.settle();
+        tracks.rows.settle();
+        spans.settle();
+        cells.settle();
+        busy.settle();
+        sizing.spans.settle();
+        sizing.work.settle();
+        xs.settle();
+        ys.settle();
+    }
+
+    #[cfg(test)]
+    pub fn bytes(&self) -> usize {
+        let GridScratch { items, tracks, spans, cells, busy, sizing, xs, ys } = &*self.0;
+        Self::BYTES
+            + items.bytes()
+            + tracks.cols.bytes()
+            + tracks.rows.bytes()
+            + spans.bytes()
+            + cells.bytes()
+            + busy.bytes()
+            + sizing.spans.bytes()
+            + sizing.work.bytes()
+            + xs.bytes()
+            + ys.bytes()
     }
 }
 
@@ -219,9 +257,9 @@ pub(crate) fn compute_grid(ui: &mut Ui, n: u32, inputs: &LayoutInput) -> LayoutO
         }
         _ => {}
     }
-    let mut lists = ui.layout_scratch.grids.pop().unwrap_or_default();
-    let output = lay_out(ui, n, inputs, frame, &mut lists);
-    ui.layout_scratch.grids.push(lists);
+    let mut lists = ui.layout_scratch.grids.take();
+    let output = lay_out(ui, n, inputs, frame, &mut lists.0);
+    ui.layout_scratch.grids.put(lists);
     output
 }
 

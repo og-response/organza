@@ -123,9 +123,19 @@ pub(crate) struct Work {
 }
 
 impl Work {
+    pub fn clear(&mut self) {
+        self.batches.clear();
+        self.open.clear();
+    }
+
     pub fn settle(&mut self) {
         self.batches.settle();
         self.open.settle();
+    }
+
+    #[cfg(test)]
+    pub fn bytes(&self) -> usize {
+        self.batches.bytes() + self.open.bytes()
     }
 }
 
@@ -162,7 +172,7 @@ fn track_count(span: &Range<usize>) -> usize {
 
 /// Puts the children in the order they are taken: those that take no fraction track go first, by the number of
 /// tracks they take. The others come last, all together.
-fn sort_batches(lanes: &[Lane], spans: &[Range<usize>], batches: &mut Vec<Batched>) {
+fn sort_batches(lanes: &[Lane], spans: &[Range<usize>], batches: &mut Stack<Batched>) {
     batches.clear();
     batches.extend(spans.iter().enumerate().map(|(item, span)| {
         let taken = &lanes[span.clone()];
@@ -245,7 +255,7 @@ fn several_tracks(
     batch: &[Batched],
     room: &Room,
     ask: &mut impl Ask,
-    open: &mut Vec<(f32, usize)>,
+    open: &mut Stack<(f32, usize)>,
 ) {
     let reach = reach(spans, autos(batch));
     for i in autos(batch) {
@@ -304,7 +314,7 @@ fn flush_limit(lanes: &mut [Lane], growable: bool) {
 
 /// Plans the part of `space` that the tracks the child takes do not have yet for the affected
 /// tracks: equally, each up to its growth limit, then equally beyond the limits.
-fn grow_base(lanes: &mut [Lane], space: f32, affected: fn(&Lane) -> bool, open: &mut Vec<(f32, usize)>) {
+fn grow_base(lanes: &mut [Lane], space: f32, affected: fn(&Lane) -> bool, open: &mut Stack<(f32, usize)>) {
     if space <= 0. || !lanes.iter().any(affected) {
         return;
     }
@@ -321,7 +331,7 @@ fn grow_base(lanes: &mut [Lane], space: f32, affected: fn(&Lane) -> bool, open: 
 
 /// Plans the part of `space` that the growth limits of the tracks the child takes do not have
 /// yet for the auto tracks: equally, to the tracks that may grow, else to all of them.
-fn grow_limit(lanes: &mut [Lane], space: f32, open: &mut Vec<(f32, usize)>) {
+fn grow_limit(lanes: &mut [Lane], space: f32, open: &mut Stack<(f32, usize)>) {
     lanes.iter_mut().filter(|l| l.is_auto()).for_each(|l| l.affected = true);
     if space <= 0. {
         return;
@@ -353,7 +363,7 @@ fn spread(
     affected: impl Fn(&Lane) -> bool,
     size: impl Fn(&Lane) -> f32,
     limit: impl Fn(&Lane) -> f32,
-    open: &mut Vec<(f32, usize)>,
+    open: &mut Stack<(f32, usize)>,
 ) -> f32 {
     let affected = lanes.iter().enumerate().filter(|(_, l)| affected(l));
     open.clear();
@@ -373,7 +383,7 @@ fn spread(
 
 /// Gives the free space to the tracks up to their growth limits. With a max-content
 /// constraint the free space has no end, so each track takes its whole limit.
-fn maximise(lanes: &mut [Lane], room: &Room, open: &mut Vec<(f32, usize)>) {
+fn maximise(lanes: &mut [Lane], room: &Room, open: &mut Stack<(f32, usize)>) {
     let used = sum(lanes, |l| l.base);
     let free = match room.available {
         AvailableSpace::Definite(space) => space - used,

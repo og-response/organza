@@ -73,17 +73,15 @@ fn the_entries_of_the_lists_around_are_counted_and_kept() {
 
 /// The bytes the layout keeps between two passes.
 fn kept(ui: &Ui) -> usize {
-    fn bytes<T>(list: &Vec<T>) -> usize {
-        list.capacity() * size_of::<T>()
-    }
     let s = &ui.layout_scratch;
-    bytes(&s.flex_items)
-        + bytes(&s.flex_lines)
-        + bytes(&s.block_items)
-        + bytes(&s.candidates)
-        + bytes(&s.placed)
-        + bytes(&s.asked)
-        + bytes(&ui.layout_changes)
+    s.flex_items.bytes()
+        + s.flex_lines.bytes()
+        + s.block_items.bytes()
+        + s.candidates.bytes()
+        + s.placed.bytes()
+        + s.asked.bytes()
+        + s.grids.bytes()
+        + ui.layout_changes.bytes()
         + ui.layout_queue.capacity() * size_of::<(u32, u32)>()
 }
 
@@ -102,6 +100,47 @@ fn a_page_that_was_large_once_does_not_keep_the_working_memory() {
         ui.prepare();
     }
     assert!(kept(&ui) <= 16 << 10, "{} bytes for a page of three rows", kept(&ui));
+}
+
+/// Lays the page out once for each of `passes`, each time at another width than the time before.
+fn at_other_widths(ui: &mut Ui, page: NodeId, passes: std::ops::Range<usize>) {
+    for i in passes {
+        ui.set_style(page, |s| s.size.width = Dimension::Length(300. + (i % 3) as f32 * 50.));
+        ui.layout();
+    }
+}
+
+fn grid_of(cells: usize) -> El {
+    let cell = |i: usize| div().h(3. + (i % 5) as f32).child(text("ab cd"));
+    div().grid_columns([Track::Auto, Track::Auto, Track::Fr(1.), Track::Px(9.)]).children((0..cells).map(cell))
+}
+
+/// Grids next to each other use the same lists. The last one is not the one that says how much room they need.
+#[test]
+fn the_lists_of_a_large_grid_keep_their_room_when_a_small_one_comes_after_it() {
+    let slot = Slot::default();
+    let page = div().size_full().flex_col().slot(&slot).child(grid_of(40)).child(grid_of(2));
+    let mut ui = Ui::new(Box::new(FakeText::default()), size(800., 600.), 1., page);
+    at_other_widths(&mut ui, slot.get().unwrap(), 0..200);
+    let room = ui.layout_scratch.grids.bytes();
+    for i in 200..400 {
+        at_other_widths(&mut ui, slot.get().unwrap(), i..i + 1);
+        assert_eq!(ui.layout_scratch.grids.bytes(), room, "pass {i}");
+    }
+}
+
+#[test]
+fn the_lists_of_grids_that_are_gone_are_given_back() {
+    let slot = Slot::default();
+    let deep = (0..40).fold(grid_of(1), |el, _| div().grid_cols(1).child(el));
+    let page = div().size_full().flex_col().slot(&slot).child(grid_of(400)).child(deep).child(div().h(3.));
+    let mut ui = Ui::new(Box::new(FakeText::default()), size(800., 600.), 1., page);
+    at_other_widths(&mut ui, slot.get().unwrap(), 0..70);
+    assert_eq!(ui.layout_scratch.grids.sets(), 41, "one set for each grid inside another");
+    ui.children(slot.get().unwrap()).into_iter().take(2).for_each(|grid| ui.remove(grid));
+    at_other_widths(&mut ui, slot.get().unwrap(), 0..70);
+    assert!(ui.layout_scratch.grids.sets() <= 8, "{} sets", ui.layout_scratch.grids.sets());
+    assert!(ui.layout_scratch.grids.bytes() <= 16 << 10, "{} bytes", ui.layout_scratch.grids.bytes());
 }
 
 /// A grid may give a child another size than the child answered, and takes the overflow of the child whatever its

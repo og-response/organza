@@ -154,6 +154,35 @@ fn a_table_where_many_rows_change_at_once() {
     });
 }
 
+/// Grids next to each other use the same lists, and so do grids at the same depth inside others. The last one of a
+/// pass may be far smaller than the largest.
+#[test]
+fn grids_of_many_sizes_next_to_each_other() {
+    let grid = |cells: usize| {
+        let cell = |i: usize| div().h(3. + (i % 5) as f32).child(text("ab cd"));
+        div().grid_columns([Track::Auto, Track::Auto, Track::Fr(1.), Track::Px(9.)]).children((0..cells).map(cell))
+    };
+    let spans =
+        |cols: usize| div().grid_columns(vec![Track::Auto; cols]).child(div().col_span(cols).child(text("a b")));
+    let around = |el: El| div().grid_cols(1).child(el);
+    let grids = [grid(400), grid(40), around(grid(90)), around(grid(1)), spans(70), spans(2), grid(2)];
+    let mut ui = ui(div().size_full().child(div().flex_col().children(grids)));
+    let page = ui.children(ui.root())[0];
+    assert_warm_passes_allocate_nothing(&mut ui, "grids", |ui, i| width(ui, page, 300. + i as f32 * 50.));
+}
+
+/// A container makes room for all its children, also for those that are not shown and take no place in its list.
+#[test]
+fn containers_with_many_hidden_children() {
+    let hidden = || (0..50).map(|_| div().h(5.).style(|s| s.display = Display::None));
+    let block = div().child(text("a b c")).children(hidden());
+    let flex = div().flex_row().child(text("a b c")).children(hidden());
+    let grid = div().grid_cols(2).child(text("a b c")).children(hidden());
+    let mut ui = ui(div().size_full().child(div().children([block, flex, grid])));
+    let page = ui.children(ui.root())[0];
+    assert_warm_passes_allocate_nothing(&mut ui, "hidden", |ui, i| width(ui, page, 300. + i as f32 * 50.));
+}
+
 #[test]
 fn boxes_that_are_hidden_shown_and_contained() {
     let leaf = Slot::default();
