@@ -15,6 +15,7 @@ organza.workspace = true
 rustc-hash.workspace = true
 
 [dev-dependencies]
+organza-markdown.workspace = true
 organza-widgets.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]

@@ -62,6 +62,7 @@ pub fn edit_command(press: &KeyPress, modifiers: Modifiers) -> Option<EditComman
         "end" => EditCommand::Move(Motion::LineEnd, shift),
         "backspace" => EditCommand::Delete(Motion::Left),
         "delete" => EditCommand::Delete(Motion::Right),
+        "enter" if shift => EditCommand::LineBreak,
         "enter" => EditCommand::Enter,
         _ => return None,
     })
@@ -189,5 +190,7 @@ mod tests {
         assert_eq!(edit_command(&named("pageup"), Modifiers::default()), None);
         assert_eq!(edit_command(&named("pagedown"), Modifiers::default()), None);
         assert_eq!(edit_command(&named("enter"), Modifiers::default()), Some(EditCommand::Enter));
+        let shift = Modifiers { shift: true, ..Default::default() };
+        assert_eq!(edit_command(&named("enter"), shift), Some(EditCommand::LineBreak));
     }
 }

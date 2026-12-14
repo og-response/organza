@@ -195,7 +195,7 @@ impl Ui {
         match event {
             Event::MouseMove { pos } => {
                 self.pointer = Some(pos);
-                let dragged = self.drag_to(pos);
+                let dragged = self.drag_to(pos) | self.drag_selection(pos);
                 let moved = self.move_node_drag(pos);
                 let carried = self.move_value(pos);
                 self.update_hover() || dragged || moved || carried
@@ -220,31 +220,33 @@ impl Ui {
                 let count = self.count_press(pos);
                 let focused = self.press_focus(hit);
                 let typed = self.press_text(hit, pos, count);
+                let selecting = self.press_selection(hit, pos, count);
                 self.pressed = self.clickable(hit);
                 let pressing = self.set_active_node(self.nearest(hit, |n| n.active.is_some()));
                 let dragging = self.start_node_drag(hit, pos);
                 let carrying = self.press_value(hit, pos);
-                self.pressed != NONE || pressing || focused || typed || dragging || carrying || moved
+                self.pressed != NONE || pressing || focused || typed || selecting || dragging || carrying || moved
             }
             Event::MouseUp { pos } => {
                 self.pointer = Some(pos);
                 let ended = self.end_node_drag(pos);
                 let hovered = self.update_hover();
                 let carried = self.release_value(pos);
+                let selected = self.release_selection();
                 self.release_drag();
                 let released = self.set_active_node(NONE);
                 let hit = self.hit_test(pos).map_or(NONE, |id| id.idx);
                 let target = self.clickable(hit);
                 let pressed = std::mem::replace(&mut self.pressed, NONE);
                 let link = self.pressed_link.take();
-                if !carried && self.click_link(link, hit, pos) {
+                if !carried && !selected && self.click_link(link, hit, pos) {
                     return true;
                 }
-                if !carried && target != NONE && target == pressed {
+                if !carried && !selected && target != NONE && target == pressed {
                     self.click(target);
                     return true;
                 }
-                released || ended || hovered || carried
+                released || ended || hovered || carried || selected
             }
             Event::Scroll { pos, delta } => {
                 if !(delta.x.is_finite() && delta.y.is_finite()) {
@@ -338,8 +340,16 @@ impl Ui {
         if self.link_at(hit.idx, p).is_some() {
             return Cursor::Pointer;
         }
-        let n = self.nearest(hit.idx, |node| node.cursor().is_some());
-        self.nodes.get(n as usize).and_then(Node::cursor).unwrap_or_default()
+        let n = self.nearest(hit.idx, |node| node.cursor().is_some() || node.selectable());
+        let own = self.nodes.get(n as usize).and_then(Node::cursor);
+        own.or_else(|| self.selection_cursor(hit.idx)).or_else(|| self.cursor_above(n)).unwrap_or_default()
+    }
+
+    /// The shape of the nearest node above `n` that sets one.
+    fn cursor_above(&self, n: u32) -> Option<Cursor> {
+        let parent = self.nodes.get(n as usize)?.parent;
+        let n = self.nearest(parent, |node| node.cursor().is_some());
+        self.nodes.get(n as usize)?.cursor()
     }
 
     /// Makes `target` the node whose pressed paint is shown. Returns whether

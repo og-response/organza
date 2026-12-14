@@ -34,7 +34,7 @@ GPUI has more features than Organza. Organza is a smaller framework for one plat
 | Italic | yes: macOS uses the italic face of the system font and of a named family; a family with none is upright | yes | W: `organza/src/el.rs:846`, `organza-macos/src/coretext.rs:64`. G: `gpui/src/styled.rs:594` |
 | Text alignment | yes: left, centre and right per text | yes | W: `organza/src/el.rs:861`, `:865`, `organza/src/text.rs:228`. G: `gpui/src/styled.rs:117` |
 | Colour emoji | yes | yes | W: `organza-macos/src/atlas.rs:39`. G: `gpui_apple/src/text_system.rs:424`, `:476` |
-| Selecting plain text (not in an input) | not found in the sources | not found in the sources: only clickable ranges | G: `gpui/src/elements/text.rs:830` |
+| Selecting plain text (not in an input) | yes: `El::selectable`, across elements | not found in the sources: only clickable ranges | W: `organza/src/selection.rs`. G: `gpui/src/elements/text.rs:830` |
 | Right-to-left text | partly: the platform shapes it. No bidi reordering or wrapping found | partly: Fast wraps in reading order | W: `organza/src/text.rs:50`. G: `gpui/src/fast/bidi_wrap.rs:1` |
 
 ## Text input built in

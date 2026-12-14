@@ -53,6 +53,9 @@ app. Speed claims are measured.
 - Overlays anchored to a node: they follow it and stay in the window
 - Ready-made widgets: button, primary button, text field, checkbox, switch,
   slider, select, dialog, tooltip, scroll area (its thumb is the scrollbar)
+- Selecting and copying text outside inputs, across elements (`El::selectable`)
+- Markdown with code colours and tables, updated in place while it streams in
+  (`organza-markdown`)
 - README, licence, a guide (`docs/GUIDE.md`) and a to-do example
 - `organza-desktop`, step 1: a wgpu renderer that draws every shader kind and
   matches Metal within 4 of 255 on macOS.

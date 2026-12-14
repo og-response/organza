@@ -157,7 +157,8 @@ impl Shell {
     }
 
     /// A key was pressed. With a text input focused, the key edits it or types
-    /// into it. Otherwise, or when the input does not use the key, it goes to
+    /// into it. Without one, copy and select all act on the text selected on the
+    /// page. Otherwise, or when the input does not use the key, it goes to
     /// [`Ui::key`], then [`App::key`], then the menu item with its shortcut.
     /// Returns whether one of them used it.
     pub fn key(&mut self, press: &KeyPress) -> bool {
@@ -171,6 +172,10 @@ impl Shell {
                 self.ui.edit(EditCommand::Insert(text));
                 return true;
             }
+        }
+        if let Some(command) = keys::edit_command(press, self.modifiers).filter(|c| self.ui.takes_edit(c)) {
+            self.ui.edit(command);
+            return true;
         }
         self.press_key(&keys::organza_key(press, self.modifiers))
     }

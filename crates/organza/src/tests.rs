@@ -233,6 +233,9 @@ pub(crate) fn random_el(rng: &mut Rng, depth: u32) -> El {
             s.justify_items = aligns[rng.below(4)];
         });
     }
+    if rng.below(4) == 0 {
+        el = el.selectable();
+    }
     if rng.below(12) == 0 {
         el = el.absolute().left(rng.below(20) as f32).top(rng.below(20) as f32);
     }
@@ -1096,6 +1099,60 @@ fn virtual_list_keeps_content_still_while_items_come_and_go() {
             assert_eq!(w[0].bottom(), w[1].y, "step {step}: items overlap or leave a gap");
         }
     }
+}
+
+#[test]
+fn a_jump_to_the_end_of_a_long_list_builds_only_what_is_in_view() {
+    let (mut ui, mut list) = list_ui(100_000, |_| 30.);
+    let mut built = 0;
+    for _ in 0..4 {
+        ui.scroll_to(list.container(), 1e9);
+        list.update(&mut ui, &mut |_, _| {
+            built += 1;
+            div().h(30.)
+        });
+        ui.prepare();
+    }
+    assert!(list.item(99_999).is_some());
+    assert!(built < 30, "{built} rows were built");
+}
+
+/// A list that opens at its end, as a chat does, knows no height above it.
+#[test]
+fn virtual_list_keeps_content_still_when_rows_above_are_not_as_high_as_estimated() {
+    let mut steps = 0;
+    for tall in [20., 130., 700.] {
+        let height = move |i: usize| if i.is_multiple_of(3) { tall } else { 45. };
+        let mut ui = ui(div().size_full());
+        let scroller = ui.append(ui.root(), div().w(400.).h(300.).overflow_y_scroll()).unwrap();
+        let mut list = VirtualList::new(&mut ui, scroller, 200, 80.);
+        let mut build = move |_: &mut Ui, i: usize| div().h(height(i)).w_full();
+        for _ in 0..6 {
+            ui.scroll_to(scroller, 1e7);
+            list.update(&mut ui, &mut build);
+            ui.prepare();
+        }
+        assert!(list.item(199).is_some() && list.item(0).is_none());
+        loop {
+            let (index, node) = list.items().next().unwrap();
+            let (before, at) = (ui.bounds(node).unwrap().y, ui.scroll_y(scroller).unwrap());
+            if at < 37. {
+                break;
+            }
+            ui.scroll_to(scroller, at - 37.);
+            list.update(&mut ui, &mut build);
+            ui.prepare();
+            let after = ui.bounds(list.item(index).unwrap()).unwrap().y;
+            assert!((after - before - 37.).abs() < 0.1, "tall {tall}: row {index} went from {before} to {after}");
+            steps += 1;
+            assert!(steps < 10_000, "the list never reaches its start");
+        }
+        ui.scroll_to(scroller, 0.);
+        list.update(&mut ui, &mut build);
+        ui.prepare();
+        assert_eq!(ui.bounds(list.item(0).unwrap()).unwrap().y, 0., "tall {tall}");
+    }
+    assert!(steps > 300);
 }
 
 #[test]

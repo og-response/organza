@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/organza", "crates/organza-desktop", "crates/organza-macos", "crates/organza-widgets", "apps/organza-perf"]
+members = ["crates/organza", "crates/organza-desktop", "crates/organza-macos", "crates/organza-markdown", "crates/organza-widgets", "apps/organza-perf"]
 
 [workspace.package]
 edition = "2024"
@@ -13,6 +13,7 @@ categories = ["gui", "rendering"]
 
 [workspace.dependencies]
 organza = { path = "crates/organza" }
+organza-markdown = { path = "crates/organza-markdown" }
 organza-widgets = { path = "crates/organza-widgets" }
 taffy = { version = "=0.15.1", default-features = false, features = ["std", "flexbox", "block_layout", "content_size"] }
 rustc-hash = "2.1"

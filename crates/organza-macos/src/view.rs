@@ -65,6 +65,8 @@ pub(crate) struct ViewIvars {
     cursor: Cell<Cursor>,
     /// Set once the window has closed, so `App::closing` runs once.
     closed: Cell<bool>,
+    /// Whether Shift is held in the key press that the text system is given now.
+    shift: Cell<bool>,
     /// What the system is told about the access tree.
     pub(crate) access: RefCell<Bridge>,
     /// The file paths of the drag over the window, read when it entered.
@@ -231,12 +233,21 @@ define_class!(
         }
 
         /// The Edit items are enabled only while a text input has focus, and
-        /// Undo and Redo only when the focused input can undo or redo.
+        /// Undo and Redo only when the focused input can undo or redo. Copy
+        /// and Select All are also enabled while text of the page is selected.
         #[unsafe(method(validateMenuItem:))]
         fn validate_menu_item(&self, item: &NSMenuItem) -> bool {
             let action = item.action().and_then(|sel| sel.name().to_str().ok()).unwrap_or_default();
             if action == "organzaMenuItem:" {
                 return self.app_item_enabled(item.tag()).into();
+            }
+            let page_edit = match action {
+                "copy:" => self.takes_edit(&EditCommand::Copy),
+                "selectAll:" => self.takes_edit(&EditCommand::SelectAll),
+                _ => false,
+            };
+            if page_edit {
+                return true.into();
             }
             let (can_undo, can_redo) = self.undo_redo_state();
             menu::item_enabled(action, self.is_editing(), can_undo, can_redo)
@@ -287,7 +298,9 @@ define_class!(
                     });
                 }
             } else if let Some(command) = keys::command_for_selector(name) {
-                self.edit(command);
+                // AppKit has one selector for Enter with and without Shift.
+                let line_break = command == EditCommand::Enter && self.ivars().shift.get();
+                self.edit(if line_break { EditCommand::LineBreak } else { command });
             }
         }
 
@@ -664,7 +677,9 @@ impl OrganzaView {
     /// focused input. The system answers through the text input client, which
     /// borrows the state, so no borrow is held here.
     fn interpret(&self, event: &NSEvent) {
+        self.ivars().shift.set(event.modifierFlags().contains(NSEventModifierFlags::Shift));
         self.interpretKeyEvents(&NSArray::from_slice(&[event]));
+        self.ivars().shift.set(false);
     }
 
     fn edit(&self, command: EditCommand) {
@@ -707,13 +722,13 @@ impl OrganzaView {
         }));
     }
 
-    /// The edit that a Command shortcut makes in the focused input, if the
-    /// event is one. Shortcuts with Control or Option are not edits.
+    /// The edit that a Command shortcut makes in the focused input, or in the
+    /// text selected on the page, if the event is one. Shortcuts with Control or Option are not edits.
     fn shortcut_command(&self, event: &NSEvent) -> Option<EditCommand> {
         let flags = event.modifierFlags();
         let command = flags.contains(NSEventModifierFlags::Command)
             && !flags.intersects(NSEventModifierFlags::Control | NSEventModifierFlags::Option);
-        if !command || !self.is_editing() {
+        if !command {
             return None;
         }
         let chars = event.charactersIgnoringModifiers()?;
@@ -721,6 +736,12 @@ impl OrganzaView {
             &keys::shortcut_key(chars.to_string(), event.keyCode()),
             flags.contains(NSEventModifierFlags::Shift),
         )
+        .filter(|command| self.takes_edit(command))
+    }
+
+    /// Whether the page has something to do for `command` now. See [`Ui::takes_edit`].
+    fn takes_edit(&self, command: &EditCommand) -> bool {
+        self.read_ui(|ui| ui.takes_edit(command)).unwrap_or(false)
     }
 
     /// Whether the focused input can undo, and whether it can redo.

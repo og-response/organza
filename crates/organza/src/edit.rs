@@ -38,8 +38,12 @@ pub enum Motion {
 pub enum EditCommand {
     /// Replaces the selection or the marked text. Newlines become spaces in a single-line input.
     Insert(String),
-    /// Enter: inserts a newline in a multi-line input. In a single-line input it submits.
+    /// Enter: inserts a newline in a multi-line input. In a single-line input,
+    /// and in one with [`El::enter_submits`](crate::El::enter_submits), it submits.
     Enter,
+    /// Shift-Enter, and Option-Enter on macOS: inserts a newline in every
+    /// multi-line input. In a single-line input it submits.
+    LineBreak,
     /// Moves the caret. With `extend`, the selection grows from its anchor.
     Move(Motion, bool),
     /// Deletes the selection, or the text from the caret to the motion's target.

@@ -334,6 +334,7 @@ pub fn text_input(initial: &str) -> El {
         multiline: false,
         on_change: None,
         on_submit: None,
+        enter_submits: false,
     }));
     el
 }
@@ -1204,6 +1205,24 @@ impl El {
         self.ignores_pointer = true;
         self
     }
+    /// Lets the pointer select the text below the node, over all its texts in
+    /// tree order: a drag selects, a double press selects a word and a triple
+    /// press a paragraph. [`crate::EditCommand::Copy`] copies the selection, and
+    /// [`Ui::selected_text`] reads it. A node inside that is clicked or
+    /// dragged, and a text input, keep their presses, and their text is left out.
+    ///
+    /// The selection is dropped when a node that holds an end of it is
+    /// removed. In a [`crate::VirtualList`], make each row selectable, not the list.
+    pub fn selectable(mut self) -> Self {
+        self.handlers.get_or_insert_default().selectable = true;
+        self
+    }
+    /// Leaves the node and what is below it out of the [`El::selectable`]
+    /// region around it: a press in it selects nothing, and its text is not copied.
+    pub fn unselectable(mut self) -> Self {
+        self.handlers.get_or_insert_default().unselectable = true;
+        self
+    }
     /// The background shown while the node has the focus from the keyboard,
     /// which is by Tab or [`Ui::focus_next`]. A press over it shows its
     /// pressed paint instead, and hover does not replace it. Eases with
@@ -1318,6 +1337,14 @@ impl El {
         }
         self
     }
+    /// Makes Enter call [`El::on_submit`] in a multi-line input, as in a chat.
+    /// Shift-Enter still inserts a newline.
+    pub fn enter_submits(mut self) -> Self {
+        if let Some(spec) = &mut self.input {
+            spec.enter_submits = true;
+        }
+        self
+    }
     /// Called once for each change of the text, after it changed.
     pub fn on_change(mut self, f: impl FnMut(&mut Ui, NodeId) + 'static) -> Self {
         if let Some(spec) = &mut self.input {
@@ -1325,7 +1352,8 @@ impl El {
         }
         self
     }
-    /// Called when Enter is pressed in a single-line input.
+    /// Called when Enter is pressed in a single-line input, or in a
+    /// multi-line one with [`El::enter_submits`].
     pub fn on_submit(mut self, f: impl FnMut(&mut Ui, NodeId) + 'static) -> Self {
         if let Some(spec) = &mut self.input {
             spec.on_submit = Some(Box::new(f));

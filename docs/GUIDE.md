@@ -11,6 +11,7 @@ The examples use these crates:
 - `organza-desktop`: the same `App` in a window on Windows and Linux (winit and wgpu),
   and `Headless`. Tested; the window runs in CI on Windows and Linux with software GPUs; not yet tried on a desktop with a real GPU.
 - `organza-widgets`: buttons, fields and other widgets, drawn from a `Theme`.
+- `organza-markdown`: Markdown as selectable text, also while it streams in.
 
 ## Your first app
 
@@ -354,6 +355,61 @@ fn terms() -> organza::El {
 }
 ```
 
+## Selecting text
+
+`El::selectable` lets the user select the text in an element with the mouse and
+copy it. A drag runs across all the texts in it, in tree order. A double press
+selects a word, a triple press a paragraph. Copied texts are joined with a
+newline, or with a tab where they stand side by side. Labels of nodes that take
+clicks and text inputs are left out, and so is what `El::unselectable` marks.
+
+```rust
+use organza::{El, div, text};
+
+fn answer() -> El {
+    div()
+        .flex_col()
+        .selectable()
+        .child(div().unselectable().child(text("rust")))
+        .child(text("fn main() {}"))
+        .child(text("The program does nothing."))
+}
+```
+
+Once some of it is selected and no text input has the focus, Command-C copies it
+and Command-A selects the rest, or Control-C and Control-A off macOS. `Ui::selected_text` reads the selection,
+`Ui::select_text` selects all the text of a node, and
+`Ui::clear_text_selection` ends it. `Ui::copy_text` puts any text on the
+clipboard. The selection ends when a node that holds one of its ends is removed,
+so in a `VirtualList` make each row selectable, not the list.
+
+## Markdown
+
+`organza-markdown` draws Markdown: headings, paragraphs, lists, tasks, quotes,
+tables, and code with colours and a copy button. `markdown` is for a source that
+stays. `MarkdownView` is for one that grows, such as an answer that streams in:
+`set` touches only the blocks that changed, so a selection above them stays.
+
+```rust
+use organza::{El, Ui};
+use organza_markdown::{MarkdownStyle, MarkdownView};
+use organza_widgets::Theme;
+
+fn answer(theme: &Theme) -> (MarkdownView, El) {
+    let style = MarkdownStyle::new(theme).on_link(|_, url| println!("open {url}"));
+    let mut view = MarkdownView::new(style);
+    let el = view.build("# Hello");
+    (view, el)
+}
+
+fn more(view: &mut MarkdownView, ui: &mut Ui) {
+    view.set(ui, "# Hello\n\nSome **bold** text.");
+}
+```
+
+`on_link` gets the address as it is in the source. Check it before you open it:
+a link can name a file or a program. HTML is shown as text, and an image as a link.
+
 ## State paints and transitions
 
 A node has a base paint. Each state changes a few of its fields: hover changes
@@ -633,6 +689,12 @@ next key for one second of Ui time (`Ui::advance_to`); a key that does not
 continue it cancels it, and Escape cancels it. While a text input has the
 focus, keys without Cmd or Ctrl are typed and run nothing.
 
+### Enter in a multi-line input
+
+Enter inserts a newline in a multi-line input. With `El::enter_submits` it calls
+`on_submit` instead, as in a chat, and Shift-Enter inserts the newline. On macOS
+Option-Enter does too.
+
 ### Undo and redo in text inputs
 
 Each text input keeps its own steps. `EditCommand::Undo` takes the last change
@@ -899,6 +961,8 @@ impl App for Inbox {
 ```
 
 `set_count` changes the number of items, and the rows that stay do not move.
+Rows above the view that are not as high as the estimate do not move it either, so
+a list can open at its end: call `Ui::scroll_to` with a large offset, then `update`.
 Build the list once and keep it in the app, as above.
 
 ## Images and icons

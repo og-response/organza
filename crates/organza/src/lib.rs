@@ -89,6 +89,7 @@ mod raster;
 mod rich;
 pub mod scene;
 mod scroll_metrics;
+mod selection;
 mod shelves;
 pub mod text;
 mod text_input;
@@ -155,6 +156,8 @@ mod overlay_tests;
 mod rich_tests;
 #[cfg(test)]
 mod scroll_metrics_tests;
+#[cfg(test)]
+mod selection_tests;
 #[cfg(test)]
 mod spare_tests;
 #[cfg(test)]
