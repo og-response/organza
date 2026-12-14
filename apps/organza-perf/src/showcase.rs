@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use organza::{
     Color, El, Event, FONT_MEDIUM, FONT_SEMIBOLD, FrameStats, NodeId, Slot, Ui, VirtualList, div, hsla, point, rgba,
-    taffy, text,
+    style, text,
 };
 
 use crate::metrics::{Cost, Sample};
@@ -558,7 +558,7 @@ fn toggle(t: &Theme, item: usize) -> El {
             ui.set_bg(knob, if on { primary_fg } else { background });
             ui.set_style(track, |s| {
                 s.justify_content =
-                    if on { taffy::AlignContent::FLEX_END } else { taffy::Style::<String>::DEFAULT.justify_content };
+                    if on { style::AlignContent::FLEX_END } else { style::Style::DEFAULT.justify_content };
             });
         })
         .child(switch_track(t, on))
@@ -1216,7 +1216,7 @@ impl Showcase {
                 for badge in badges {
                     let value = badge_value(badge.item, unread);
                     ui.set_text(badge.text, &badge_text(value));
-                    let display = if value == 0 { taffy::Display::None } else { taffy::Display::Block };
+                    let display = if value == 0 { style::Display::None } else { style::Display::Block };
                     ui.set_style(badge.node, |s| s.display = display);
                 }
             }

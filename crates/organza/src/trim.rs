@@ -37,6 +37,7 @@ impl Ui {
         self.scratch = Vec::new();
         self.in_place_job = Default::default();
         self.layout_asked.shrink_to_fit();
+        self.layout_scratch = Default::default();
         self.paint_dirty.shrink_to_fit();
         self.layout_changes.shrink_to_fit();
         for layer in &mut self.layers {
@@ -112,7 +113,6 @@ impl Node {
     pub(crate) fn let_go(&mut self) {
         self.live = false;
         self.children = Vec::new();
-        self.hoisted = Vec::new();
         self.grid = None;
         self.hover = None;
         self.active = None;

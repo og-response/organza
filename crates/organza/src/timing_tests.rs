@@ -3,6 +3,7 @@ use std::f32::consts::TAU;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use crate::style;
 use crate::text::FakeText;
 use crate::tree::NONE;
 use crate::*;
@@ -885,7 +886,7 @@ fn assert_enter_waits_to_be_drawn(mut ui: Ui, node: NodeId, reveal: impl FnOnce(
 }
 
 fn show(ui: &mut Ui, parent: NodeId) {
-    ui.set_style(parent, |s| s.display = taffy::Display::Block);
+    ui.set_style(parent, |s| s.display = style::Display::Block);
 }
 
 #[test]
@@ -1111,7 +1112,7 @@ fn a_frame_requested_in_a_handler_during_prepare_is_not_lost() {
         div().h(50.).overflow_y_scroll().on_scroll_metrics(|ui, _, _| ui.request_frame()).child(div().h(200.).slot(&a)),
     ));
     let t0 = ui.now;
-    ui.set_style(a.get().unwrap(), |s| s.size.height = taffy::Dimension::length(300.));
+    ui.set_style(a.get().unwrap(), |s| s.size.height = style::Dimension::Length(300.));
     frame(&mut ui, t0 + ms(10));
     assert!(ui.wants_frame(), "the metrics handler asked for one more frame");
 }

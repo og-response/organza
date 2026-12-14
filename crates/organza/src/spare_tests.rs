@@ -4,6 +4,7 @@
 use std::time::Duration;
 
 use crate::scene::is_spare;
+use crate::style;
 use crate::tests::{assert_frames_match_a_full_rebuild, ui};
 use crate::*;
 
@@ -184,9 +185,9 @@ fn a_text_hidden_shown_removed_and_added_again_matches_a_rebuild() {
     ui.set_text(a.get().unwrap(), "1");
     ui.set_opacity(a.get().unwrap(), 1.);
     assert_frames_match_a_full_rebuild(&mut ui);
-    ui.set_style(a.get().unwrap(), |s| s.display = taffy::Display::None);
+    ui.set_style(a.get().unwrap(), |s| s.display = style::Display::None);
     ui.prepare();
-    ui.set_style(a.get().unwrap(), |s| s.display = taffy::Display::Flex);
+    ui.set_style(a.get().unwrap(), |s| s.display = style::Display::Flex);
     ui.set_text(a.get().unwrap(), "123456789");
     assert_frames_match_a_full_rebuild(&mut ui);
     ui.remove(a.get().unwrap());

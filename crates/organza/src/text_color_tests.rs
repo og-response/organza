@@ -180,7 +180,7 @@ fn a_hidden_layer_shown_later_has_the_colour_of_now() {
     let inner = div().layer().child(text("a"));
     let mut ui = page(row().child(div().child(inner).slot(&panel)));
     let hide = |ui: &mut Ui, hidden: bool| {
-        let display = if hidden { taffy::Display::None } else { taffy::Display::Flex };
+        let display = if hidden { crate::style::Display::None } else { crate::style::Display::Flex };
         ui.set_style(panel.get().unwrap(), |s| s.display = display);
         ui.prepare();
     };

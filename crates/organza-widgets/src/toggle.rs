@@ -4,7 +4,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
 
-use organza::taffy::style::Display;
+use organza::style::Display;
 use organza::{AccessValue, Canvas, Color, Cursor, El, NodeId, Role, Slot, Ui, canvas, div, point, text};
 
 use crate::Theme;
@@ -195,7 +195,7 @@ mod tests {
 
     /// Whether the check mark in the box `boxed` is shown.
     fn mark_shown(ui: &organza::Ui, boxed: organza::NodeId) -> bool {
-        ui.style(child(ui, boxed, 0)).is_some_and(|s| s.display != organza::taffy::style::Display::None)
+        ui.style(child(ui, boxed, 0)).is_some_and(|s| s.display != organza::style::Display::None)
     }
 
     #[test]

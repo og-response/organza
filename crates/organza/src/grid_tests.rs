@@ -2,6 +2,7 @@
 //! the boxes of a grid on the page.
 
 use crate::grid::{Span, place};
+use crate::style;
 use crate::text::FakeText;
 use crate::*;
 
@@ -14,7 +15,9 @@ fn auto() -> Span {
 }
 
 fn cells(spans: &[Span], ncols: usize) -> Vec<(usize, usize, usize, usize)> {
-    place(spans, ncols).0.iter().map(|c| (c.col, c.row, c.cols, c.rows)).collect()
+    let mut cells = Vec::new();
+    place(spans, ncols, &mut Vec::new(), &mut cells);
+    cells.iter().map(|c| (c.col, c.row, c.cols, c.rows)).collect()
 }
 
 #[test]
@@ -184,24 +187,24 @@ fn hidden_stays_hidden_and_the_last_display_call_wins() {
     assert_eq!(box_of(&grid_again, 1), [400., 0., 400., 10.]);
 }
 
-fn margin(left: f32, top: f32, right: f32, bottom: f32) -> taffy::Rect<taffy::LengthPercentageAuto> {
-    use taffy::LengthPercentageAuto as L;
-    taffy::Rect { left: L::length(left), right: L::length(right), top: L::length(top), bottom: L::length(bottom) }
+fn margin(left: f32, top: f32, right: f32, bottom: f32) -> style::Rect<style::LengthPercentageAuto> {
+    use crate::style::LengthPercentageAuto as L;
+    style::Rect { left: L::Length(left), right: L::Length(right), top: L::Length(top), bottom: L::Length(bottom) }
 }
 
-fn auto_margins() -> taffy::Rect<taffy::LengthPercentageAuto> {
-    taffy::Rect {
-        left: taffy::LengthPercentageAuto::auto(),
-        right: taffy::LengthPercentageAuto::auto(),
-        top: taffy::LengthPercentageAuto::auto(),
-        bottom: taffy::LengthPercentageAuto::auto(),
+fn auto_margins() -> style::Rect<style::LengthPercentageAuto> {
+    style::Rect {
+        left: style::LengthPercentageAuto::Auto,
+        right: style::LengthPercentageAuto::Auto,
+        top: style::LengthPercentageAuto::Auto,
+        bottom: style::LengthPercentageAuto::Auto,
     }
 }
 
 /// Packs the tracks at the start of the grid on both axes, so that auto tracks keep the size of their content.
-fn packed_at_start(s: &mut taffy::Style) {
-    s.justify_content = taffy::AlignContent::START;
-    s.align_content = taffy::AlignContent::START;
+fn packed_at_start(s: &mut style::Style) {
+    s.justify_content = style::AlignContent::START;
+    s.align_content = style::AlignContent::START;
 }
 
 fn one_cell(cell: El) -> Ui {
@@ -223,7 +226,7 @@ fn a_child_with_a_size_of_its_own_is_clamped_by_its_minimum_and_maximum_sizes() 
 #[test]
 fn percent_sizes_of_a_child_are_of_its_cell() {
     assert_eq!(
-        box_of(&one_cell(div().w_frac(0.5).style(|s| s.size.height = taffy::Dimension::percent(0.5))), 0),
+        box_of(&one_cell(div().w_frac(0.5).style(|s| s.size.height = style::Dimension::Percent(0.5))), 0),
         [0., 0., 20., 15.]
     );
 }
@@ -249,8 +252,8 @@ fn margins_take_room_in_the_cell() {
 fn auto_margins_center_a_child_and_win_over_alignment() {
     let cell = div().w(20.).h(10.).items_end().style(|s| {
         s.margin = auto_margins();
-        s.justify_self = Some(taffy::AlignItems::END);
-        s.align_self = Some(taffy::AlignItems::END);
+        s.justify_self = Some(style::AlignItems::END);
+        s.align_self = Some(style::AlignItems::END);
     });
     assert_eq!(box_of(&one_cell(cell), 0), [10., 10., 20., 10.]);
 }
@@ -259,7 +262,7 @@ fn auto_margins_center_a_child_and_win_over_alignment() {
 fn one_auto_margin_pushes_a_child_to_the_other_side() {
     let cell = div().w(20.).h(10.).style(|s| {
         s.margin = margin(0., 0., 0., 0.);
-        s.margin.left = taffy::LengthPercentageAuto::auto();
+        s.margin.left = style::LengthPercentageAuto::Auto;
     });
     assert_eq!(box_of(&one_cell(cell), 0), [20., 0., 20., 10.]);
 }
@@ -289,7 +292,7 @@ fn an_absolute_child_with_insets_is_placed_by_them() {
     assert_eq!(box_of(&ui, 0), [800. - 3. - 4. - 20., 200. - 3. - 6. - 20., 20., 20.]);
 }
 
-fn extent(ui: &Ui, i: Option<usize>) -> taffy::Rect<f32> {
+fn extent(ui: &Ui, i: Option<usize>) -> style::Rect<f32> {
     let id = i.map_or(ui.root(), |i| ui.children(ui.root())[i]);
     ui.nodes[ui.resolve(id).unwrap() as usize].layout.scrollable_overflow_rect
 }
@@ -400,7 +403,8 @@ fn placing_ten_thousand_children_with_starts_and_long_spans_is_quick() {
     let spans: Vec<Span> =
         (0..10_000).map(|i| span(1 + i % 3, 1 + i % 7 * 50, if i % 2 == 0 { 1 + i % 100 } else { 0 })).collect();
     let started = std::time::Instant::now();
-    let (cells, rows) = place(&spans, 100);
+    let (mut busy, mut cells) = (Vec::new(), Vec::new());
+    let rows = place(&spans, 100, &mut busy, &mut cells);
     assert_eq!(cells.len(), 10_000);
     assert!(rows > 100);
     assert!(started.elapsed() < std::time::Duration::from_secs(1), "placing took {:?}", started.elapsed());
@@ -409,7 +413,7 @@ fn placing_ten_thousand_children_with_starts_and_long_spans_is_quick() {
 #[test]
 fn a_node_that_is_no_grid_pays_one_pointer_for_the_grid_part() {
     assert!(
-        std::mem::size_of::<crate::tree::Node>() <= 952,
+        std::mem::size_of::<crate::tree::Node>() <= 904,
         "a node is {} bytes",
         std::mem::size_of::<crate::tree::Node>()
     );
@@ -560,7 +564,8 @@ fn random_grid(seed: u64) -> Sample {
     let tracks: Vec<Option<f64>> = (0..n).map(|_| (dice.below(3) == 0).then(|| dice.below(60) as f64)).collect();
     let (gap, room) = (dice.below(3) as f64 * 4., 40. + dice.below(400) as f64);
     let spans: Vec<usize> = (0..1 + dice.below(8)).map(|_| 1 + dice.below(n.min(4) as u64) as usize).collect();
-    let (cells, _) = place(&spans.iter().map(|&cols| span(cols, 1, 0)).collect::<Vec<_>>(), n);
+    let mut cells = Vec::new();
+    place(&spans.iter().map(|&cols| span(cols, 1, 0)).collect::<Vec<_>>(), n, &mut Vec::new(), &mut cells);
     let items = cells.iter().map(|c| (c.col, c.cols, dice.below(120) as f64)).collect();
     (tracks, gap, room, items)
 }
@@ -623,15 +628,15 @@ fn display_in_set_style_turns_a_grid_into_flex_and_back_and_hides_it() {
     let root = ui.root();
     assert_eq!(box_of(&ui, 1), [400., 0., 400., 10.]);
     ui.set_style(root, |s| {
-        s.display = taffy::Display::Flex;
-        s.flex_direction = taffy::FlexDirection::Column;
+        s.display = style::Display::Flex;
+        s.flex_direction = style::FlexDirection::Column;
     });
     ui.layout();
     assert_eq!(box_of(&ui, 1)[..2], [0., 10.]);
-    ui.set_style(root, |s| s.display = taffy::Display::Block);
+    ui.set_style(root, |s| s.display = style::Display::Block);
     ui.layout();
     assert_eq!(box_of(&ui, 1), [400., 0., 400., 10.]);
-    ui.set_style(root, |s| s.display = taffy::Display::None);
+    ui.set_style(root, |s| s.display = style::Display::None);
     ui.layout();
     assert_eq!(ui.layout_size(root), Some(size(0., 0.)));
 }
@@ -653,7 +658,7 @@ fn the_same_tracks_with_a_nan_in_them_change_nothing() {
 
 #[test]
 fn an_aspect_ratio_keeps_the_size_a_child_states_and_clamps_the_size_it_derives() {
-    let ratio = |s: &mut taffy::Style| s.aspect_ratio = Some(2.);
+    let ratio = |s: &mut style::Style| s.aspect_ratio = Some(2.);
     assert_eq!(box_of(&one_cell(div().h(20.).max_w(14.).style(ratio)), 0), [0., 0., 14., 20.]);
     assert_eq!(box_of(&one_cell(div().w(13.).max_h(5.).style(ratio)), 0), [0., 0., 13., 5.]);
     assert_eq!(box_of(&one_cell(div().h(30.).max_h(17.).style(ratio)), 0), [0., 0., 34., 17.]);
@@ -662,8 +667,8 @@ fn an_aspect_ratio_keeps_the_size_a_child_states_and_clamps_the_size_it_derives(
 #[test]
 fn an_auto_margin_has_no_room_to_take_in_a_cell_that_is_too_small() {
     let cell = div().h(50.).items_end().style(|s| {
-        s.margin.top = taffy::LengthPercentageAuto::auto();
-        s.align_self = Some(taffy::AlignItems::END);
+        s.margin.top = style::LengthPercentageAuto::Auto;
+        s.align_self = Some(style::AlignItems::END);
     });
     assert_eq!(box_of(&one_cell(cell), 0)[1], 0.);
 }
@@ -732,7 +737,7 @@ fn a_grid_with_no_height_of_its_own_stretches_its_rows_to_its_minimum_height() {
     same(&cells_of(grid), &[[0., 0., 800., 10.], [0., 10., 800., 90.]]);
 }
 
-fn packed(content: impl Fn(&mut taffy::Style)) -> Vec<f32> {
+fn packed(content: impl Fn(&mut style::Style)) -> Vec<f32> {
     let grid = div()
         .w(300.)
         .h(100.)
@@ -752,7 +757,7 @@ fn near_all(got: &[f32], want: &[f32]) {
 
 #[test]
 fn justify_content_places_the_columns_as_css_does() {
-    use taffy::AlignContent as A;
+    use crate::style::AlignContent as A;
     let stretched = [0., 5. + 290. / 3., 10. + 580. / 3.];
     near_all(&packed(|_| {}), &stretched);
     near_all(&packed(|s| s.justify_content = A::STRETCH), &stretched);
@@ -764,7 +769,7 @@ fn justify_content_places_the_columns_as_css_does() {
     near_all(&packed(|s| s.justify_content = A::SPACE_EVENLY), &[35., 125., 215.]);
 }
 
-fn overflowing(content: impl Fn(&mut taffy::Style)) -> Vec<f32> {
+fn overflowing(content: impl Fn(&mut style::Style)) -> Vec<f32> {
     let grid = div()
         .w(300.)
         .h(100.)
@@ -777,7 +782,7 @@ fn overflowing(content: impl Fn(&mut taffy::Style)) -> Vec<f32> {
 
 #[test]
 fn columns_wider_than_the_grid_start_at_the_start_unless_they_end_or_center() {
-    use taffy::{AlignContent as A, AlignmentSafety};
+    use crate::style::{AlignContent as A, AlignmentSafety};
     near_all(&overflowing(|s| s.justify_content = A::END), &[-105., 100.]);
     near_all(&overflowing(|s| s.justify_content = A::CENTER), &[-52.5, 152.5]);
     let safe = A { safety: AlignmentSafety::Safe, ..A::END };
@@ -789,7 +794,7 @@ fn columns_wider_than_the_grid_start_at_the_start_unless_they_end_or_center() {
 
 #[test]
 fn one_column_in_a_grid_that_spreads_its_columns() {
-    use taffy::AlignContent as A;
+    use crate::style::AlignContent as A;
     let one = |a: A| {
         cells_of(
             div()
@@ -806,7 +811,7 @@ fn one_column_in_a_grid_that_spreads_its_columns() {
     );
 }
 
-fn lowered(content: impl Fn(&mut taffy::Style)) -> Vec<f32> {
+fn lowered(content: impl Fn(&mut style::Style)) -> Vec<f32> {
     let grid = div()
         .w(300.)
         .h(100.)
@@ -819,7 +824,7 @@ fn lowered(content: impl Fn(&mut taffy::Style)) -> Vec<f32> {
 
 #[test]
 fn align_content_places_the_rows_as_css_does() {
-    use taffy::AlignContent as A;
+    use crate::style::AlignContent as A;
     near_all(&lowered(|_| {}), &[0., 0., 52.5]);
     near_all(&lowered(|s| s.align_content = A::START), &[0., 0., 15.]);
     near_all(&lowered(|s| s.align_content = A::END), &[75., 75., 90.]);
@@ -834,9 +839,9 @@ fn changing_the_content_alignment_lays_out_what_a_layout_from_scratch_gives() {
     let mut ui = page(div().grid_columns([Track::Auto, Track::Auto]).children((0..4).map(|_| div().h(10.).w(20.))));
     let root = ui.root();
     for (justify, align) in [
-        (taffy::AlignContent::END, taffy::AlignContent::CENTER),
-        (taffy::AlignContent::SPACE_EVENLY, taffy::AlignContent::START),
-        (taffy::AlignContent::STRETCH, taffy::AlignContent::STRETCH),
+        (style::AlignContent::END, style::AlignContent::CENTER),
+        (style::AlignContent::SPACE_EVENLY, style::AlignContent::START),
+        (style::AlignContent::STRETCH, style::AlignContent::STRETCH),
     ] {
         ui.set_style(root, |s| (s.justify_content, s.align_content) = (justify, align));
         ui.layout();
@@ -854,7 +859,7 @@ fn a_child_that_spans_columns_covers_the_space_between_them() {
         .w(300.)
         .h(100.)
         .grid_columns([Track::Px(50.); 3])
-        .style(|s| s.justify_content = taffy::AlignContent::SPACE_BETWEEN)
+        .style(|s| s.justify_content = style::AlignContent::SPACE_BETWEEN)
         .children([div().h(10.).col_span(2), div().h(10.)]);
     same(&cells_of(grid), &[[0., 0., 175., 10.], [250., 0., 50., 10.]]);
 }

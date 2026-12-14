@@ -3,6 +3,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use crate::style;
 use crate::text::FakeText;
 use crate::*;
 
@@ -81,7 +82,7 @@ fn the_handler_is_called_when_the_content_or_the_offset_changes() {
                 .child(div().h(300.).slot(&child)),
         ),
     );
-    ui.set_style(child.get().unwrap(), |s| s.size.height = taffy::Dimension::length(400.));
+    ui.set_style(child.get().unwrap(), |s| s.size.height = style::Dimension::Length(400.));
     ui.prepare();
     assert_eq!(log.borrow().last(), Some(&metrics(0., 100., 400.)));
     ui.scroll_to(scroll.get().unwrap(), 60.);
@@ -102,7 +103,7 @@ fn what_the_handler_changes_is_laid_out_in_the_same_frame() {
             .slot(&scroll)
             .on_scroll_metrics(move |ui, _, m| {
                 if let Some(c) = c.get() {
-                    ui.set_style(c, |st| st.size.height = taffy::Dimension::length(m.view.h * 2.));
+                    ui.set_style(c, |st| st.size.height = style::Dimension::Length(m.view.h * 2.));
                 }
             })
             .child(div().h(10.).slot(&child)),

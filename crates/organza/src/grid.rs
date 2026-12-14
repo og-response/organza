@@ -66,7 +66,7 @@ pub(crate) struct Cell {
 }
 
 /// Places the children, in order, into the cells of a grid of `ncols` columns.
-/// Returns the cell of each child and how many rows the children take.
+/// Writes the cell of each child to `cells` and returns how many rows the children take.
 ///
 /// A child with a column start goes to that column, and to the next row when
 /// the cursor is already past it. An automatic child goes to the first free
@@ -76,11 +76,13 @@ pub(crate) struct Cell {
 /// Children are placed in reading order, so every earlier child starts at or
 /// above the cursor row. The rows of a column from the cursor down are then
 /// covered in one run, and `busy` keeps where that run ends for each column.
-pub(crate) fn place(spans: &[Span], ncols: usize) -> (Vec<Cell>, usize) {
+/// Both are lists to work with: what they held before does not count.
+pub(crate) fn place(spans: &[Span], ncols: usize, busy: &mut Vec<usize>, cells: &mut Vec<Cell>) -> usize {
     let ncols = ncols.max(1);
-    let mut busy = vec![0usize; ncols];
+    busy.clear();
+    busy.resize(ncols, 0);
     let (mut row, mut col) = (0, 0);
-    let mut cells = Vec::with_capacity(spans.len());
+    cells.clear();
     let mut used = 0;
     for span in spans {
         let (cols, rows) = (span.cols.clamp(1, ncols), span.rows.max(1));
@@ -106,5 +108,5 @@ pub(crate) fn place(spans: &[Span], ncols: usize) -> (Vec<Cell>, usize) {
         used = used.max(row + rows);
         col += cols;
     }
-    (cells, used)
+    used
 }

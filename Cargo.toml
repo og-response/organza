@@ -15,7 +15,6 @@ categories = ["gui", "rendering"]
 organza = { path = "crates/organza" }
 organza-markdown = { path = "crates/organza-markdown" }
 organza-widgets = { path = "crates/organza-widgets" }
-taffy = { version = "=0.15.1", default-features = false, features = ["std", "flexbox", "block_layout", "content_size"] }
 
 [profile.release]
 debug = "line-tables-only"

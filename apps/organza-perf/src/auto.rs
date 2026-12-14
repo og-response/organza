@@ -296,7 +296,7 @@ impl AutoRun {
             "\ncpu p50/p95/p99/max: main thread CPU per frame. instr p50: main thread instructions per frame. \
              proc: the whole process. p-cores: the share of the process's CPU time on performance cores. \
              memory: the process's footprint (macOS), resident set (Linux) or working set (Windows) at the end. nodes: live nodes at the end. laid out: nodes \
-             Taffy laid out per frame. encoded: instances encoded per frame (the rest are reused)."
+             laid out per frame. encoded: instances encoded per frame (the rest are reused)."
         );
         if clock_held {
             let _ = writeln!(

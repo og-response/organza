@@ -155,7 +155,7 @@ fn text_in_a_hidden_page_is_not_copied() {
     let mut ui = ui(root);
     drag(&mut ui, at(0., 10.), at(100., 10.));
     assert_eq!(ui.selected_text().as_deref(), Some("secret"));
-    ui.set_style(page.get().unwrap(), |s| s.display = taffy::Display::None);
+    ui.set_style(page.get().unwrap(), |s| s.display = crate::style::Display::None);
     ui.prepare();
     assert_eq!(ui.selected_text(), None);
     assert!(!ui.takes_edit(&EditCommand::Copy) && !ui.takes_edit(&EditCommand::SelectAll));

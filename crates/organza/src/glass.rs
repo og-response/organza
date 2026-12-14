@@ -145,10 +145,10 @@ mod tests {
         let mut ui = page(&slot);
         ui.set_native_glass(true);
         let id = slot.get().unwrap();
-        ui.set_style(id, |s| s.display = taffy::Display::None);
+        ui.set_style(id, |s| s.display = crate::style::Display::None);
         ui.prepare();
         assert!(ui.glass_panels().is_empty());
-        ui.set_style(id, |s| s.display = taffy::Display::Block);
+        ui.set_style(id, |s| s.display = crate::style::Display::Block);
         ui.prepare();
         assert_eq!(ui.glass_panels().len(), 1);
         ui.remove(id);

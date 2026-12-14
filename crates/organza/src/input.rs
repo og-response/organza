@@ -3,6 +3,7 @@ use crate::hit::SEARCH_MIN;
 use crate::layout::{ellipsis_run, ensure_lines, ensure_run};
 use crate::overlay::Reach;
 use crate::rich::link_at;
+use crate::style;
 use crate::text::line_shift;
 use crate::tree::{Handlers, LayerKind, NONE, Node, NodeId, Ui};
 
@@ -158,7 +159,7 @@ impl Ui {
     /// the result is the one a walk of every node gives: see [`crate::hit`].
     pub(crate) fn hit(&self, n: u32, origin: Point, clip: Rect, p: Point) -> Option<u32> {
         let node = &self.nodes[n as usize];
-        if node.style.display == taffy::Display::None || node.ignores_pointer {
+        if node.style.display == style::Display::None || node.ignores_pointer {
             return None;
         }
         let size = node.layout.size;
@@ -615,8 +616,8 @@ impl Ui {
         let content = node.layout.scrollable_overflow_rect;
         let view = self.scroll_view(n);
         Point {
-            x: if node.style.overflow.x == taffy::Overflow::Scroll { (content.right - view.w).max(0.) } else { 0. },
-            y: if node.style.overflow.y == taffy::Overflow::Scroll { (content.bottom - view.h).max(0.) } else { 0. },
+            x: if node.style.overflow.x == style::Overflow::Scroll { (content.right - view.w).max(0.) } else { 0. },
+            y: if node.style.overflow.y == style::Overflow::Scroll { (content.bottom - view.h).max(0.) } else { 0. },
         }
     }
 

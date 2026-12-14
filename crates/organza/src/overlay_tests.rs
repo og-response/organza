@@ -3,6 +3,7 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
+use crate::style;
 use crate::text::FakeText;
 use crate::*;
 
@@ -768,7 +769,7 @@ fn a_remembered_focus_is_not_given_to_a_node_that_is_hidden_now() {
     let mut ui = ui_of(div().size_full().child(focusable_box(&page)));
     ui.focus_next();
     let m = ui.open_overlay(div().size_full(), modal());
-    ui.set_style(page.get().unwrap(), |s| s.display = taffy::Display::None);
+    ui.set_style(page.get().unwrap(), |s| s.display = style::Display::None);
     ui.prepare();
     ui.close_overlay(m);
     assert_eq!(ui.focused(), None);
