@@ -112,7 +112,8 @@ pub fn command_for_selector(selector: &str) -> Option<EditCommand> {
         "deleteToEndOfLine" => EditCommand::Delete(Motion::LineEnd),
         "deleteToBeginningOfParagraph" => EditCommand::Delete(Motion::ParagraphStart),
         "deleteToEndOfParagraph" => EditCommand::Delete(Motion::ParagraphEnd),
-        "insertNewline" | "insertNewlineIgnoringFieldEditor" => EditCommand::Enter,
+        "insertNewline" => EditCommand::Enter,
+        "insertNewlineIgnoringFieldEditor" => EditCommand::LineBreak,
         "insertTab" => EditCommand::Insert("\t".into()),
         "selectAll" => EditCommand::SelectAll,
         _ => return None,
@@ -241,7 +242,7 @@ mod tests {
         assert_eq!(command_for_selector("deleteWordBackward:"), Some(EditCommand::Delete(Motion::WordLeft)));
         assert_eq!(command_for_selector("deleteToEndOfLine:"), Some(EditCommand::Delete(Motion::LineEnd)));
         assert_eq!(command_for_selector("insertNewline:"), Some(EditCommand::Enter));
-        assert_eq!(command_for_selector("insertNewlineIgnoringFieldEditor:"), Some(EditCommand::Enter));
+        assert_eq!(command_for_selector("insertNewlineIgnoringFieldEditor:"), Some(EditCommand::LineBreak));
         assert_eq!(command_for_selector("selectAll:"), Some(EditCommand::SelectAll));
     }
 
@@ -309,8 +310,8 @@ mod tests {
 
     #[test]
     fn a_non_latin_layout_undoes_on_the_z_key_too() {
-        assert_eq!(shortcut_command(&shortcut_key("я".into(), 6), false), Some(EditCommand::Undo));
-        assert_eq!(shortcut_command(&shortcut_key("Я".into(), 6), true), Some(EditCommand::Redo));
+        assert_eq!(shortcut_command(&shortcut_key("\u{44f}".into(), 6), false), Some(EditCommand::Undo));
+        assert_eq!(shortcut_command(&shortcut_key("\u{42f}".into(), 6), true), Some(EditCommand::Redo));
     }
 
     #[test]
@@ -350,9 +351,9 @@ mod tests {
 
     #[test]
     fn a_non_latin_layout_gives_the_us_key_and_latin_layouts_keep_theirs() {
-        assert_eq!(shortcut_key("й".into(), 12), "q");
-        assert_eq!(shortcut_key("к".into(), 15), "r");
-        assert_eq!(shortcut_key("х".into(), 33), "[");
+        assert_eq!(shortcut_key("\u{439}".into(), 12), "q");
+        assert_eq!(shortcut_key("\u{43a}".into(), 15), "r");
+        assert_eq!(shortcut_key("\u{445}".into(), 33), "[");
         assert_eq!(shortcut_key("q".into(), 12), "q");
         assert_eq!(shortcut_key("o".into(), 1), "o");
         assert_eq!(shortcut_key("ö".into(), 41), "ö");

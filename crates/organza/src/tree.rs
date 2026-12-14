@@ -377,6 +377,10 @@ pub(crate) struct Handlers {
     /// Set by `open_overlay`: called when a press lands outside the overlay, or Escape is pressed.
     pub on_dismiss: Option<Handler>,
     pub cursor: Option<Cursor>,
+    /// Whether a drag in the node selects the text below it.
+    pub selectable: bool,
+    /// Whether the text of the node is left out of the region around it.
+    pub unselectable: bool,
     /// The drag and drop of the node, if it has any.
     pub drops: Option<Box<Drops>>,
 }
@@ -517,6 +521,11 @@ impl Node {
         moves(&self.paint, self.hover.as_deref(), self.active.as_deref())
     }
 
+    /// Whether a drag in the node selects the text below it.
+    pub fn selectable(&self) -> bool {
+        self.handlers.as_ref().is_some_and(|h| h.selectable)
+    }
+
     pub fn cursor(&self) -> Option<Cursor> {
         self.handlers.as_ref().and_then(|h| h.cursor)
     }
@@ -629,6 +638,8 @@ pub struct Ui {
     /// The value a press holds, and the files over the window.
     pub(crate) carry: Carry,
     pub(crate) clipboard: Box<dyn Clipboard>,
+    /// The text selected on the page, outside the inputs.
+    pub(crate) selection: Option<crate::selection::TextSelection>,
     /// The time, place and count of the last press.
     pub(crate) last_press: Option<(std::time::Instant, Point, u32)>,
     /// The root of the overlays. It is the size of the window, and its children are the overlays.
@@ -701,6 +712,7 @@ impl Ui {
             node_drag_at: Point::default(),
             carry: Carry::default(),
             clipboard: Box::new(MemoryClipboard::default()),
+            selection: None,
             last_press: None,
             overlay_host: NONE,
             open_overlays: Vec::new(),
@@ -1107,6 +1119,7 @@ impl Ui {
         self.mark_layout(p);
         self.touch(c);
         self.mark_partial(layer);
+        self.selection_grew(p);
         Some(self.id(c))
     }
 
@@ -1189,6 +1202,7 @@ impl Ui {
         if self.drag_input == n {
             self.drag_input = NONE;
         }
+        self.selection_node_gone(n);
         // Only a node with a running change is queued, so only it needs taking out.
         if self.nodes[n as usize].anim.is_some() {
             self.animating.retain(|&x| x != n);
@@ -1625,6 +1639,7 @@ impl Ui {
             self.touch(n);
             self.mark_partial(layer);
         }
+        self.selection_text_changed(n);
     }
 
     /// Sets the text colour of a text node or the tint of an icon node.

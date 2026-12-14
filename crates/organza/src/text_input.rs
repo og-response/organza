@@ -27,8 +27,8 @@ const CARET_WIDTH: f32 = 1.5;
 /// How wide a selected blank line is shown, in logical pixels.
 const BLANK_ROW_WIDTH: f32 = 4.;
 /// The fill of a selection: #3b82f6 at 30 %.
-const SELECTION: u32 = 0x3b82f6;
-const SELECTION_OPACITY: f32 = 0.3;
+pub(crate) const SELECTION: u32 = 0x3b82f6;
+pub(crate) const SELECTION_OPACITY: f32 = 0.3;
 /// Presses this close in time and place are one double or triple click.
 const CLICK_TIME: Duration = Duration::from_millis(500);
 const CLICK_DISTANCE: f32 = 4.;
@@ -38,6 +38,8 @@ pub(crate) struct InputSpec {
     pub initial: String,
     pub placeholder: Option<String>,
     pub multiline: bool,
+    /// Whether Enter submits although the input is multi-line.
+    pub enter_submits: bool,
     pub on_change: Option<Handler>,
     pub on_submit: Option<Handler>,
 }
@@ -47,6 +49,8 @@ pub(crate) struct Input {
     pub edit: TextEdit,
     pub placeholder: Option<String>,
     pub multiline: bool,
+    /// Whether Enter submits although the input is multi-line.
+    pub enter_submits: bool,
     pub on_change: Option<Handler>,
     pub on_submit: Option<Handler>,
     /// How far the text is scrolled, in logical pixels: left for a single
@@ -62,6 +66,13 @@ pub(crate) struct Input {
     pub caret_on: bool,
     /// The steps that undo and redo take back and make again.
     pub history: History,
+}
+
+impl Input {
+    /// Whether `command`, which is Enter or a line break, submits instead of inserting a newline.
+    fn submits_on(&self, command: &EditCommand) -> bool {
+        !self.multiline || (self.enter_submits && *command == EditCommand::Enter)
+    }
 }
 
 /// Splits a spec into the field to mount under the outer node and the state
@@ -81,6 +92,7 @@ pub(crate) fn input_parts(spec: InputSpec, now: Instant) -> (El, Box<Input>) {
         edit: TextEdit::new(&initial),
         placeholder: spec.placeholder,
         multiline: spec.multiline,
+        enter_submits: spec.enter_submits,
         on_change: spec.on_change,
         on_submit: spec.on_submit,
         scroll: Point::default(),
@@ -110,7 +122,7 @@ pub(crate) struct CaretMap {
 }
 
 impl CaretMap {
-    fn of(t: &TextNode) -> Option<CaretMap> {
+    pub(crate) fn of(t: &TextNode) -> Option<CaretMap> {
         let run: &ShapedRun = t.run.as_deref()?;
         Some(CaretMap {
             glyphs: run.glyphs.iter().map(|g| (g.cluster as usize, g.x)).collect(),
@@ -146,6 +158,11 @@ impl CaretMap {
             .map_or(self.line_start(line), |c| c.0)
     }
 
+    /// The byte nearest to `x` on `line`, where a point past the line's end is its end.
+    pub(crate) fn byte_or_end(&self, line: usize, x: f32) -> usize {
+        if x >= self.lines[line].width { self.line_end(line) } else { self.byte_on_line(line, x) }
+    }
+
     fn line_start(&self, line: usize) -> usize {
         let s = self.lines[line].start as usize;
         self.glyphs.get(s).map_or(self.len, |g| g.0)
@@ -162,7 +179,7 @@ impl CaretMap {
 
     /// The parts of `range` on each line it crosses: the line, and the x
     /// where the part starts and ends on it.
-    fn spans(&self, range: std::ops::Range<usize>) -> Vec<(usize, f32, f32)> {
+    pub(crate) fn spans(&self, range: std::ops::Range<usize>) -> Vec<(usize, f32, f32)> {
         let (first, last) = (self.line_of(range.start), self.line_of(range.end));
         (first..=last)
             .filter_map(|line| {
@@ -306,12 +323,25 @@ impl Ui {
         self.clipboard = clipboard;
     }
 
+    /// Puts `text` on the clipboard that copy, cut and paste use.
+    pub fn copy_text(&mut self, text: &str) {
+        self.clipboard.write(text);
+    }
+
     /// Applies `command` to the focused input. Returns whether its text,
     /// caret or selection changed. A change of text calls `on_change` once.
+    ///
+    /// Copy takes the text selected on the page (see [`El::selectable`]) when
+    /// the input has no selection or none is focused. Select all without a
+    /// focused input selects the whole region that has a selection.
     pub fn edit(&mut self, command: EditCommand) -> bool {
         let host = self.focused_host();
-        if host == NONE {
+        let selecting = host != NONE && self.input_of(host).edit.is_selecting();
+        if command == EditCommand::Copy && !selecting && self.copy_page_text() {
             return false;
+        }
+        if host == NONE {
+            return command == EditCommand::SelectAll && self.select_whole_region();
         }
         match command {
             EditCommand::Copy => {
@@ -325,7 +355,7 @@ impl Ui {
                 Some(text) => self.change(host, EditCommand::Insert(text), Kind::Other),
                 None => false,
             },
-            EditCommand::Enter if !self.input_of(host).multiline => {
+            EditCommand::Enter | EditCommand::LineBreak if self.input_of(host).submits_on(&command) => {
                 self.fire(host, |i| &mut i.on_submit);
                 true
             }
@@ -743,7 +773,7 @@ fn apply(input: &mut Input, map: &CaretMap, command: EditCommand) -> Option<Rang
     let edit = &mut input.edit;
     match command {
         EditCommand::Insert(text) => Some(edit.insert(&one_line(&text, multiline))),
-        EditCommand::Enter => multiline.then(|| edit.insert("\n")),
+        EditCommand::Enter | EditCommand::LineBreak => multiline.then(|| edit.insert("\n")),
         EditCommand::Move(motion, extend) => {
             if !extend && matches!(motion, Motion::Left | Motion::Right) && edit.is_selecting() {
                 let range = edit.selection();

@@ -1,0 +1,368 @@
+//! Selecting page text on the headless `FakeText` backend: at size 10 every
+//! character is 5 logical pixels wide, and the tests set the line height to 20.
+
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+use crate::geom::Point;
+use crate::scene::{Instance, KIND_GLYPH};
+use crate::text::FakeText;
+use crate::text_input::{SELECTION, SELECTION_OPACITY};
+use crate::*;
+
+fn ui(root: El) -> Ui {
+    let mut ui = Ui::new(Box::new(FakeText::default()), size(200., 200.), 1., root);
+    ui.prepare();
+    ui
+}
+
+fn at(x: f32, y: f32) -> Point {
+    Point { x, y }
+}
+
+fn line(s: &str) -> El {
+    text(s).text_size(10.).line_height(20.)
+}
+
+fn drag(ui: &mut Ui, from: Point, to: Point) {
+    ui.dispatch(Event::MouseDown { pos: from });
+    ui.prepare();
+    ui.dispatch(Event::MouseMove { pos: to });
+    ui.prepare();
+    ui.dispatch(Event::MouseUp { pos: to });
+    ui.prepare();
+}
+
+fn fills(ui: &Ui) -> Vec<[f32; 4]> {
+    let fill = rgb(SELECTION).opacity(SELECTION_OPACITY).pack_premul();
+    let mut out = Vec::new();
+    for l in 0..ui.layer_slots() as u32 {
+        out.extend(ui.layer_instances(l).0.iter().filter(|i| i.color == fill && i.kind != KIND_GLYPH).map(|i| i.rect));
+    }
+    out
+}
+
+/// Records what is copied.
+#[derive(Clone, Default)]
+struct Board(Rc<RefCell<Option<String>>>);
+
+impl Clipboard for Board {
+    fn read(&mut self) -> Option<String> {
+        self.0.borrow().clone()
+    }
+    fn write(&mut self, text: &str) {
+        *self.0.borrow_mut() = Some(text.into());
+    }
+}
+
+/// "hello world" at y 0, "second" at 20 and "third" at 40.
+fn three() -> El {
+    div().w(200.).flex_col().selectable().child(line("hello world")).child(line("second")).child(line("third"))
+}
+
+#[test]
+fn a_drag_in_one_text_selects_its_characters_and_fills_behind_them() {
+    let mut ui = ui(three());
+    drag(&mut ui, at(10., 10.), at(25., 10.));
+    assert_eq!(ui.selected_text().as_deref(), Some("llo"));
+    assert_eq!(fills(&ui), [[10., 0., 15., 20.]]);
+}
+
+#[test]
+fn a_drag_backwards_selects_the_same_text() {
+    let mut ui = ui(three());
+    drag(&mut ui, at(25., 10.), at(10., 10.));
+    assert_eq!(ui.selected_text().as_deref(), Some("llo"));
+}
+
+#[test]
+fn a_drag_over_texts_joins_them_with_newlines_in_both_directions() {
+    for (from, to) in [(at(30., 10.), at(15., 50.)), (at(15., 50.), at(30., 10.))] {
+        let mut ui = ui(three());
+        drag(&mut ui, from, to);
+        assert_eq!(ui.selected_text().as_deref(), Some("world\nsecond\nthi"));
+        assert_eq!(fills(&ui).len(), 3);
+    }
+}
+
+#[test]
+fn texts_side_by_side_are_joined_with_a_tab() {
+    let cells = |a, b| div().flex().child(line(a).w(50.)).child(line(b).w(50.));
+    let mut ui = ui(div().w(200.).selectable().child(cells("a", "b")).child(cells("c", "d")));
+    drag(&mut ui, at(0., 10.), at(90., 30.));
+    assert_eq!(ui.selected_text().as_deref(), Some("a\tb\nc\td"));
+}
+
+#[test]
+fn text_outside_a_region_is_not_selected() {
+    let mut ui = ui(div().w(200.).child(line("plain")));
+    drag(&mut ui, at(0., 10.), at(20., 10.));
+    assert_eq!(ui.selected_text(), None);
+    assert!(fills(&ui).is_empty());
+}
+
+#[test]
+fn a_press_that_does_not_move_leaves_nothing_selected() {
+    let mut ui = ui(three());
+    drag(&mut ui, at(10., 10.), at(25., 10.));
+    drag(&mut ui, at(60., 30.), at(60., 30.));
+    assert_eq!(ui.selected_text(), None);
+    assert!(fills(&ui).is_empty());
+}
+
+#[test]
+fn a_double_press_selects_a_word_and_a_triple_press_the_paragraph() {
+    let mut ui = ui(three());
+    let pos = at(35., 10.);
+    for _ in 0..2 {
+        ui.dispatch(Event::MouseDown { pos });
+        ui.dispatch(Event::MouseUp { pos });
+    }
+    assert_eq!(ui.selected_text().as_deref(), Some("world"));
+    ui.dispatch(Event::MouseDown { pos });
+    ui.dispatch(Event::MouseUp { pos });
+    assert_eq!(ui.selected_text().as_deref(), Some("hello world"));
+}
+
+#[test]
+fn a_wrapped_text_is_filled_line_by_line_and_copied_whole() {
+    let mut ui = ui(div().w(32.).selectable().child(line("hello world")));
+    drag(&mut ui, at(5., 10.), at(100., 30.));
+    assert_eq!(ui.selected_text().as_deref(), Some("ello world"));
+    assert_eq!(fills(&ui), [[5., 0., 20., 20.], [0., 20., 25., 20.]]);
+}
+
+#[test]
+fn the_last_letter_of_a_line_broken_inside_a_word_can_be_selected() {
+    let mut ui = ui(div().w(20.).selectable().child(line("abcdefgh")));
+    drag(&mut ui, at(0., 10.), at(30., 10.));
+    assert_eq!(ui.selected_text().as_deref(), Some("abcd"));
+}
+
+#[test]
+fn a_centred_text_is_selected_where_it_is_drawn() {
+    let mut ui = ui(div().w(100.).selectable().child(line("abcd").text_center()));
+    drag(&mut ui, at(45., 10.), at(55., 10.));
+    assert_eq!(ui.selected_text().as_deref(), Some("bc"));
+    assert_eq!(fills(&ui), [[45., 0., 10., 20.]]);
+}
+
+#[test]
+fn text_in_a_hidden_page_is_not_copied() {
+    let page = crate::Slot::default();
+    let root = div().w(200.).child(div().slot(&page).child(div().selectable().child(line("secret"))));
+    let mut ui = ui(root);
+    drag(&mut ui, at(0., 10.), at(100., 10.));
+    assert_eq!(ui.selected_text().as_deref(), Some("secret"));
+    ui.set_style(page.get().unwrap(), |s| s.display = taffy::Display::None);
+    ui.prepare();
+    assert_eq!(ui.selected_text(), None);
+    assert!(!ui.takes_edit(&EditCommand::Copy) && !ui.takes_edit(&EditCommand::SelectAll));
+    assert!(!ui.edit(EditCommand::SelectAll));
+}
+
+#[test]
+fn accents_and_emoji_are_never_cut() {
+    let source = "Grüßen 🙂 été";
+    let mut ui = ui(div().w(200.).selectable().child(line(source)));
+    for a in 0..14 {
+        for b in 0..14 {
+            drag(&mut ui, at(a as f32 * 5., 10.), at(b as f32 * 5., 10.));
+            if let Some(s) = ui.selected_text() {
+                assert!(source.contains(&s), "{s:?}");
+            }
+        }
+    }
+    drag(&mut ui, at(0., 10.), at(30., 10.));
+    assert_eq!(ui.selected_text().as_deref(), Some("Grüßen"));
+}
+
+#[test]
+fn a_rich_text_fills_over_the_span_background_and_under_the_glyphs() {
+    let rich = rich_text([span("ab"), span("cd").bg(rgb(0xff0000))]).text_size(10.).line_height(20.);
+    let mut ui = ui(div().w(200.).selectable().child(rich));
+    drag(&mut ui, at(0., 10.), at(20., 10.));
+    assert_eq!(ui.selected_text().as_deref(), Some("abcd"));
+    let fill = rgb(SELECTION).opacity(SELECTION_OPACITY).pack_premul();
+    let all: Vec<Instance> =
+        (0..ui.layer_slots() as u32).flat_map(|l| ui.layer_instances(l).0.to_vec()).filter(|i| i.color != 0).collect();
+    let place = |f: &dyn Fn(&Instance) -> bool| all.iter().position(f).unwrap();
+    let selected = place(&|i| i.color == fill);
+    assert!(place(&|i| i.color == rgb(0xff0000).pack_premul()) < selected);
+    assert!(selected < place(&|i| i.kind == KIND_GLYPH));
+}
+
+#[test]
+fn copy_takes_the_page_text_and_leaves_the_clipboard_alone_without_one() {
+    let board = Board::default();
+    let mut ui = ui(three());
+    ui.set_clipboard(Box::new(board.clone()));
+    assert!(!ui.takes_edit(&EditCommand::Copy));
+    ui.edit(EditCommand::Copy);
+    assert_eq!(*board.0.borrow(), None);
+    drag(&mut ui, at(10., 10.), at(25., 10.));
+    assert!(ui.takes_edit(&EditCommand::Copy) && !ui.takes_edit(&EditCommand::Paste));
+    ui.edit(EditCommand::Copy);
+    assert_eq!(board.0.borrow().as_deref(), Some("llo"));
+    assert_eq!(ui.selected_text().as_deref(), Some("llo"));
+}
+
+#[test]
+fn select_all_takes_the_whole_region_that_has_a_selection() {
+    let mut ui = ui(three());
+    assert!(!ui.edit(EditCommand::SelectAll));
+    drag(&mut ui, at(10., 10.), at(25., 10.));
+    assert!(ui.edit(EditCommand::SelectAll));
+    assert_eq!(ui.selected_text().as_deref(), Some("hello world\nsecond\nthird"));
+}
+
+#[test]
+fn a_focused_input_copies_its_own_selection_first_and_the_page_text_without_one() {
+    let board = Board::default();
+    let input = Slot::default();
+    let root = div()
+        .flex_col()
+        .child(div().w(200.).selectable().child(line("page text")))
+        .child(text_input("typed").w(100.).h(20.).slot(&input));
+    let mut ui = ui(root);
+    ui.set_clipboard(Box::new(board.clone()));
+    drag(&mut ui, at(0., 10.), at(20., 10.));
+    ui.focus(input.get().unwrap());
+    ui.edit(EditCommand::Copy);
+    assert_eq!(board.0.borrow().as_deref(), Some("page"));
+    ui.edit(EditCommand::SelectAll);
+    ui.edit(EditCommand::Copy);
+    assert_eq!(board.0.borrow().as_deref(), Some("typed"));
+    // A press in the input drops the selection of the page.
+    ui.dispatch(Event::MouseDown { pos: at(10., 30.) });
+    assert_eq!(ui.selected_text(), None);
+}
+
+#[test]
+fn a_button_in_a_region_keeps_its_click_the_selection_and_its_label_out_of_the_copy() {
+    let clicks = Rc::new(Cell::new(0));
+    let counter = clicks.clone();
+    let button = div().h(20.).child(line("Copy")).on_click(move |_, _| counter.set(counter.get() + 1));
+    let root = div().w(200.).flex_col().selectable().child(line("one")).child(button).child(line("two"));
+    let mut ui = ui(root);
+    drag(&mut ui, at(0., 10.), at(100., 50.));
+    assert_eq!(ui.selected_text().as_deref(), Some("one\ntwo"));
+    drag(&mut ui, at(5., 30.), at(5., 30.));
+    assert_eq!(clicks.get(), 1);
+    assert_eq!(ui.selected_text().as_deref(), Some("one\ntwo"));
+}
+
+#[test]
+fn an_unselectable_node_is_left_out_and_starts_no_selection() {
+    let root = div().w(200.).flex_col().selectable();
+    let mut ui = ui(root.child(line("one")).child(div().unselectable().child(line("label"))).child(line("two")));
+    drag(&mut ui, at(0., 30.), at(20., 50.));
+    assert_eq!(ui.selected_text(), None);
+    drag(&mut ui, at(0., 10.), at(100., 50.));
+    assert_eq!(ui.selected_text().as_deref(), Some("one\ntwo"));
+}
+
+#[test]
+fn a_drag_that_selects_does_not_click_a_link_or_the_card_around_it() {
+    let clicks = Rc::new(Cell::new(0));
+    let (card, link) = (clicks.clone(), clicks.clone());
+    let rich = rich_text([span("linked").link()]).text_size(10.).line_height(20.);
+    let rich = rich.on_span_click(move |_, _, _| link.set(link.get() + 1));
+    let root = div().on_click(move |_, _| card.set(card.get() + 100)).child(div().w(200.).selectable().child(rich));
+    let mut ui = ui(root);
+    drag(&mut ui, at(0., 10.), at(20., 10.));
+    assert_eq!(ui.selected_text().as_deref(), Some("link"));
+    assert_eq!(clicks.get(), 0);
+    drag(&mut ui, at(5., 10.), at(5., 10.));
+    assert_eq!(clicks.get(), 1);
+}
+
+#[test]
+fn a_selection_stays_while_its_text_grows() {
+    let mut ui = ui(three());
+    drag(&mut ui, at(0., 30.), at(30., 30.));
+    let node = ui.children(ui.root())[1];
+    ui.set_text(node, "second line, longer");
+    ui.prepare();
+    assert_eq!(ui.selected_text().as_deref(), Some("second"));
+    ui.set_text(node, "sé");
+    ui.prepare();
+    assert_eq!(ui.selected_text().as_deref(), Some("sé"));
+    ui.set_text(node, "");
+    ui.prepare();
+    assert_eq!(ui.selected_text(), None);
+}
+
+#[test]
+fn a_text_added_between_the_ends_is_selected_and_one_removed_is_not() {
+    let mut ui = ui(three());
+    drag(&mut ui, at(0., 10.), at(100., 50.));
+    let root = ui.root();
+    let added = ui.insert(root, 1, line("new")).unwrap();
+    ui.prepare();
+    assert_eq!(ui.selected_text().as_deref(), Some("hello world\nnew\nsecond\nthird"));
+    ui.remove(added);
+    ui.prepare();
+    assert_eq!(ui.selected_text().as_deref(), Some("hello world\nsecond\nthird"));
+    assert_eq!(fills(&ui).len(), 3);
+}
+
+#[test]
+fn removing_a_text_with_an_end_drops_the_selection() {
+    let mut ui = ui(three());
+    drag(&mut ui, at(0., 10.), at(100., 50.));
+    let last = ui.children(ui.root())[2];
+    ui.remove(last);
+    ui.prepare();
+    assert_eq!(ui.selected_text(), None);
+    assert!(fills(&ui).is_empty());
+}
+
+#[test]
+fn the_cursor_is_a_beam_over_selectable_text_only() {
+    let root = div()
+        .flex_col()
+        .child(div().w(200.).selectable().child(line("text")).child(div().h(20.)))
+        .child(line("plain").w(200.));
+    let mut ui = ui(root);
+    for (y, cursor) in [(10., Cursor::Text), (30., Cursor::Default), (50., Cursor::Default)] {
+        ui.dispatch(Event::MouseMove { pos: at(5., y) });
+        assert_eq!(ui.cursor(), cursor, "y {y}");
+    }
+}
+
+#[test]
+fn a_drag_past_the_edge_scrolls_and_selects_until_the_end() {
+    let rows = (0..40).map(|i| line(&format!("row {i}")));
+    let scroller = Slot::default();
+    let page = div().w(200.).h(100.).overflow_y_scroll().slot(&scroller);
+    let mut ui = ui(page.child(div().w(200.).flex_col().selectable().children(rows)));
+    let start = Instant::now();
+    ui.advance_to(start);
+    ui.dispatch(Event::MouseDown { pos: at(0., 10.) });
+    ui.dispatch(Event::MouseMove { pos: at(150., 130.) });
+    for i in 1..400 {
+        ui.advance_to(start + Duration::from_millis(16 * i));
+        ui.prepare();
+    }
+    let id = scroller.get().unwrap();
+    assert_eq!(ui.scroll_y(id), ui.max_scroll(id));
+    assert!(!ui.wants_frame(), "a drag at the end of the box asks for no more frames");
+    let text = ui.selected_text().unwrap();
+    assert!(text.starts_with("row 0\nrow 1\n") && text.ends_with("\nrow 39"), "{text}");
+}
+
+#[test]
+fn a_drag_that_keeps_its_lines_only_patches() {
+    let mut ui = ui(three());
+    ui.dispatch(Event::MouseDown { pos: at(0., 10.) });
+    for x in [10., 20.] {
+        ui.dispatch(Event::MouseMove { pos: at(x, 10.) });
+        ui.prepare();
+    }
+    ui.dispatch(Event::MouseMove { pos: at(40., 10.) });
+    ui.prepare();
+    let stats = ui.stats();
+    assert_eq!((stats.layers_encoded, stats.nodes_laid_out, stats.patches), (0, 0, 1));
+}

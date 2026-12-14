@@ -25,6 +25,8 @@ pub struct VirtualList {
     overscan: f32,
     /// The height of the items before `first`.
     top_h: f32,
+    /// How many items at the front were built above the ones in view and are not laid out yet.
+    above: usize,
 }
 
 impl VirtualList {
@@ -45,6 +47,7 @@ impl VirtualList {
             estimate,
             overscan: 0.,
             top_h: 0.,
+            above: 0,
         }
     }
 
@@ -79,12 +82,17 @@ impl VirtualList {
     /// item was built or removed.
     pub fn update(&mut self, ui: &mut Ui, build: &mut dyn FnMut(&mut Ui, usize) -> El) -> bool {
         let mut changed = false;
-        for _ in 0..32 {
+        let mut at_end = false;
+        for round in 0..32 {
+            // The layout clamps the scroll to the content, so it is read before.
+            let before = ui.scroll_y(self.container).unwrap_or(0.);
             ui.layout();
-            for (i, &n) in self.items.iter().enumerate() {
-                if let Some(size) = ui.layout_size(n) {
-                    self.heights[self.first + i] = size.h;
-                }
+            self.measure(ui, before);
+            if round == 0 {
+                at_end = self.is_at_end(ui);
+            } else if at_end {
+                // The rows built for the end are not as high as estimated: the end is elsewhere now.
+                ui.scroll_to(self.container, f32::MAX);
             }
             let Some(view) = ui.layout_size(self.container) else { return changed };
             let scroll = ui.scroll_y(self.container).unwrap_or(0.);
@@ -99,14 +107,39 @@ impl VirtualList {
         changed
     }
 
-    fn step(&mut self, ui: &mut Ui, build: &mut dyn FnMut(&mut Ui, usize) -> El, lo: f32, hi: f32) -> bool {
-        let mut stepped = false;
-        if self.items.is_empty() {
-            while self.first < self.count && self.top_h + self.height(self.first) <= lo {
-                self.top_h += self.height(self.first);
-                self.first += 1;
+    /// Takes the heights of the built items from the layout. Where an item above
+    /// the view is not as high as it was taken to be, the scroll moves by the
+    /// difference, so what is in view stays where it is. `scroll` is the
+    /// offset from before the layout.
+    fn measure(&mut self, ui: &mut Ui, scroll: f32) {
+        let above = std::mem::take(&mut self.above);
+        let mut bottom = self.top_h;
+        let mut moved = 0.;
+        for (i, &n) in self.items.iter().enumerate() {
+            let index = self.first + i;
+            let taken = self.height(index);
+            bottom += taken;
+            let Some(size) = ui.layout_size(n) else { continue };
+            self.heights[index] = size.h;
+            if i < above || bottom <= scroll {
+                moved += size.h - taken;
             }
         }
+        if moved != 0. && scroll > 0. {
+            ui.scroll_to(self.container, scroll + moved);
+        }
+    }
+
+    /// Whether the list has more than fits in the view, and shows its end.
+    fn is_at_end(&self, ui: &Ui) -> bool {
+        ui.scroll_metrics(self.container).is_some_and(|m| {
+            let max = m.content.h - m.view.h;
+            max > 0.5 && m.offset.y >= max - 0.5
+        })
+    }
+
+    fn step(&mut self, ui: &mut Ui, build: &mut dyn FnMut(&mut Ui, usize) -> El, lo: f32, hi: f32) -> bool {
+        let mut stepped = false;
         while let Some(&front) = self.items.front() {
             let h = self.heights[self.first];
             if h.is_nan() || self.top_h + h > lo {
@@ -117,6 +150,24 @@ impl VirtualList {
             self.top_h += h;
             self.first += 1;
             stepped = true;
+        }
+        // After a jump nothing that is built is in view: the items between are passed over, not built.
+        if self.first > 0 && self.top_h >= hi {
+            for item in self.items.drain(..) {
+                ui.remove(item);
+            }
+            self.above = 0;
+            while self.first > 0 && self.top_h > lo {
+                self.first -= 1;
+                self.top_h = (self.top_h - self.height(self.first)).max(0.);
+            }
+            stepped = true;
+        }
+        if self.items.is_empty() {
+            while self.first < self.count && self.top_h + self.height(self.first) <= lo {
+                self.top_h += self.height(self.first);
+                self.first += 1;
+            }
         }
         let mut y = self.top_h;
         let mut keep = 0;
@@ -147,6 +198,7 @@ impl VirtualList {
             let el = build(ui, self.first);
             let Some(n) = ui.insert(self.container, 1, el) else { break };
             self.items.push_front(n);
+            self.above += 1;
             stepped = true;
         }
         stepped

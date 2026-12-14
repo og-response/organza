@@ -151,6 +151,26 @@ fn newline_inserts_a_line_break_in_a_multi_line_input() {
 }
 
 #[test]
+fn enter_submits_a_multi_line_input_that_asks_for_it_and_a_line_break_does_not() {
+    let (submits, submit) = counter();
+    let (mut ui, id) = input(text_input("ab").multiline().enter_submits().on_submit(submit));
+    ui.focus(id);
+    ui.edit(EditCommand::Enter);
+    assert_eq!((submits.get(), text_of(&ui, id).as_str()), (1, "ab"));
+    ui.edit(EditCommand::LineBreak);
+    assert_eq!((submits.get(), text_of(&ui, id).as_str()), (1, "ab\n"));
+}
+
+#[test]
+fn a_line_break_submits_a_single_line_input() {
+    let (submits, submit) = counter();
+    let (mut ui, id) = input(text_input("ab").on_submit(submit));
+    ui.focus(id);
+    ui.edit(EditCommand::LineBreak);
+    assert_eq!((submits.get(), text_of(&ui, id).as_str()), (1, "ab"));
+}
+
+#[test]
 fn a_newline_in_inserted_text_becomes_a_space_in_a_single_line_input() {
     let (mut ui, id) = input(text_input("ab"));
     ui.focus(id);

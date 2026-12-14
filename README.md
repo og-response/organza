@@ -59,6 +59,10 @@ dependencies. The full guide is in [docs/GUIDE.md](docs/GUIDE.md).
 - **Text input**: single and multi-line editing, selection, word and line
   motions, a caret, placeholders, the system clipboard, undo and redo, and IME
   composition.
+- **Selecting text**: text outside inputs is selected with the mouse across
+  elements, and copied.
+- **Markdown**: headings, lists, tables and coloured code, updated in place while
+  it streams in.
 - **Paint**: colours, borders, rounded corners, shadows, linear gradients,
   opacity and transforms.
 - **States**: hover, pressed and focus paints, and eased transitions between them.
@@ -136,6 +140,7 @@ organza-widgets = { git = "https://github.com/o-gojayev/weft" }
 | `organza-macos` | The macOS platform: AppKit window, CADisplayLink, Metal renderer, CoreText and the glyph atlas. Calls the system through FFI. |
 | `organza-desktop` | Windows and Linux (and macOS, for tests): a window (`run`) with the same app API as macOS, a wgpu renderer, and a headless app. Draws every shape, image, clip and transform, and text with the system's fonts. The window runs in CI on Windows and Linux with software GPUs; not yet tried on a desktop with a real GPU. |
 | `organza-widgets` | Ready-made widgets drawn from a `Theme`. |
+| `organza-markdown` | Markdown as selectable text, also while it streams in. |
 | `organza-perf` | The benchmark showcase, not published. See [BENCHMARKS.md](BENCHMARKS.md). |
 
 ## Requirements

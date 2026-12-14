@@ -233,6 +233,9 @@ pub(crate) fn random_el(rng: &mut Rng, depth: u32) -> El {
             s.justify_items = aligns[rng.below(4)];
         });
     }
+    if rng.below(4) == 0 {
+        el = el.selectable();
+    }
     if rng.below(12) == 0 {
         el = el.absolute().left(rng.below(20) as f32).top(rng.below(20) as f32);
     }
@@ -1096,6 +1099,162 @@ fn virtual_list_keeps_content_still_while_items_come_and_go() {
             assert_eq!(w[0].bottom(), w[1].y, "step {step}: items overlap or leave a gap");
         }
     }
+}
+
+#[test]
+fn a_jump_to_the_end_of_a_long_list_builds_only_what_is_in_view() {
+    let (mut ui, mut list) = list_ui(100_000, |_| 30.);
+    let mut built = 0;
+    for _ in 0..4 {
+        ui.scroll_to(list.container(), 1e9);
+        list.update(&mut ui, &mut |_, _| {
+            built += 1;
+            div().h(30.)
+        });
+        ui.prepare();
+    }
+    assert!(list.item(99_999).is_some());
+    assert!(built < 30, "{built} rows were built");
+}
+
+/// One jump, as a drag of the scrollbar makes, with rows lower and higher than the estimate.
+#[test]
+fn one_jump_to_the_end_of_a_list_reaches_the_end() {
+    for (estimate, tall) in [(200., 10.), (120., 45.), (80., 60.), (50., 400.), (30., 30.)] {
+        for overscan in [0., 100.] {
+            let case = format!("estimate {estimate}, tall {tall}, overscan {overscan}");
+            let mut ui = ui(div().size_full());
+            let scroller = ui.append(ui.root(), div().w(400.).h(300.).overflow_y_scroll()).unwrap();
+            let mut list = VirtualList::new(&mut ui, scroller, 300, estimate).with_overscan(overscan);
+            let built = Rc::new(std::cell::Cell::new(0));
+            let count = built.clone();
+            let mut build = move |_: &mut Ui, _: usize| {
+                count.set(count.get() + 1);
+                div().h(tall).w_full()
+            };
+            list.update(&mut ui, &mut build);
+            ui.prepare();
+            built.set(0);
+            ui.scroll_to(scroller, 1e7);
+            list.update(&mut ui, &mut build);
+            ui.prepare();
+            let m = ui.scroll_metrics(scroller).unwrap();
+            let gap = m.content.h - m.view.h - m.offset.y;
+            assert!(gap.abs() < 0.5 && list.item(299).is_some(), "{case}: {gap} before the end");
+            let fit = ((300. + overscan) / tall).ceil() as usize + 3;
+            assert!(built.get() <= 2 * fit, "{case}: {} rows were built, and {fit} fit", built.get());
+            // From there a small step up moves what is in view by just that step.
+            for _ in 0..40 {
+                let at = ui.scroll_y(scroller).unwrap();
+                let (index, node) = list.items().next().unwrap();
+                let before = ui.bounds(node).unwrap().y;
+                ui.scroll_to(scroller, at - 7.);
+                list.update(&mut ui, &mut build);
+                ui.prepare();
+                let after = ui.bounds(list.item(index).unwrap()).unwrap().y;
+                assert!((after - before - 7.).abs() < 0.1, "{case}: row {index} went from {before} to {after}");
+            }
+        }
+    }
+}
+
+/// A jump up passes over the rows between, as a jump down does.
+#[test]
+fn a_jump_up_a_list_builds_only_what_is_in_view() {
+    for (estimate, tall) in [(30., 30.), (80., 60.), (200., 10.), (50., 400.)] {
+        for part in [0., 0.25, 0.5] {
+            let case = format!("estimate {estimate}, tall {tall}, to {part} of the way");
+            let mut ui = ui(div().size_full());
+            let scroller = ui.append(ui.root(), div().w(400.).h(300.).overflow_y_scroll()).unwrap();
+            let mut list = VirtualList::new(&mut ui, scroller, 5000, estimate).with_overscan(100.);
+            let built = Rc::new(std::cell::Cell::new(0));
+            let count = built.clone();
+            let mut build = move |_: &mut Ui, _: usize| {
+                count.set(count.get() + 1);
+                div().h(tall).w_full()
+            };
+            ui.prepare();
+            ui.scroll_to(scroller, 1e9);
+            list.update(&mut ui, &mut build);
+            ui.prepare();
+            built.set(0);
+            let to = ui.scroll_y(scroller).unwrap() * part;
+            ui.scroll_to(scroller, to);
+            list.update(&mut ui, &mut build);
+            ui.prepare();
+            // Rows are built by the estimate until they are measured.
+            let fit = (500. / estimate.min(tall)).ceil() as usize + 3;
+            assert!(built.get() <= 2 * fit, "{case}: {} rows were built, and {fit} fit", built.get());
+            let view = ui.bounds(scroller).unwrap();
+            // The scroll may move with the heights above, but the row asked for is at the top.
+            let asked = (to / estimate) as usize;
+            let top = list.items().find(|&(_, n)| {
+                let row = ui.bounds(n).unwrap();
+                row.y + row.h > view.y + 0.1
+            });
+            let top = top.unwrap().0;
+            // The place asked for can be anywhere in the estimated height of its row.
+            let slack = (estimate / tall).ceil() as usize;
+            assert!(top >= asked && top - asked <= slack, "{case}: row {top} is at the top, not {asked}");
+            let first = ui.bounds(list.items().next().unwrap().1).unwrap();
+            let last = ui.bounds(list.items().last().unwrap().1).unwrap();
+            assert!(first.y <= view.y + 0.1 && last.y + last.h >= view.y + view.h - 0.1, "{case}: a gap");
+        }
+    }
+}
+
+/// A row that is added does not pull the view down: the app decides whether to follow.
+#[test]
+fn a_row_added_to_a_list_at_its_end_does_not_scroll_it() {
+    let (mut ui, mut list) = list_ui(50, |_| 30.);
+    let mut build = |_: &mut Ui, _: usize| div().h(30.);
+    let id = list.container();
+    ui.scroll_to(id, 1e7);
+    list.update(&mut ui, &mut build);
+    ui.prepare();
+    let at = ui.scroll_y(id);
+    list.set_count(&mut ui, 51);
+    list.update(&mut ui, &mut build);
+    ui.prepare();
+    assert_eq!(ui.scroll_y(id), at);
+}
+
+/// A list that opens at its end, as a chat does, knows no height above it.
+#[test]
+fn virtual_list_keeps_content_still_when_rows_above_are_not_as_high_as_estimated() {
+    let mut steps = 0;
+    for tall in [20., 130., 700.] {
+        let height = move |i: usize| if i.is_multiple_of(3) { tall } else { 45. };
+        let mut ui = ui(div().size_full());
+        let scroller = ui.append(ui.root(), div().w(400.).h(300.).overflow_y_scroll()).unwrap();
+        let mut list = VirtualList::new(&mut ui, scroller, 200, 80.);
+        let mut build = move |_: &mut Ui, i: usize| div().h(height(i)).w_full();
+        for _ in 0..6 {
+            ui.scroll_to(scroller, 1e7);
+            list.update(&mut ui, &mut build);
+            ui.prepare();
+        }
+        assert!(list.item(199).is_some() && list.item(0).is_none());
+        loop {
+            let (index, node) = list.items().next().unwrap();
+            let (before, at) = (ui.bounds(node).unwrap().y, ui.scroll_y(scroller).unwrap());
+            if at < 37. {
+                break;
+            }
+            ui.scroll_to(scroller, at - 37.);
+            list.update(&mut ui, &mut build);
+            ui.prepare();
+            let after = ui.bounds(list.item(index).unwrap()).unwrap().y;
+            assert!((after - before - 37.).abs() < 0.1, "tall {tall}: row {index} went from {before} to {after}");
+            steps += 1;
+            assert!(steps < 10_000, "the list never reaches its start");
+        }
+        ui.scroll_to(scroller, 0.);
+        list.update(&mut ui, &mut build);
+        ui.prepare();
+        assert_eq!(ui.bounds(list.item(0).unwrap()).unwrap().y, 0., "tall {tall}");
+    }
+    assert!(steps > 300);
 }
 
 #[test]

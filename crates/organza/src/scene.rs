@@ -4,16 +4,18 @@
 
 use std::ops::Range;
 
-use crate::color::Color;
+use crate::color::{Color, rgb};
 use crate::geom::{Corners, Edges, Point, Rect};
 use crate::glyph_memo::small_alphabet;
 use crate::image::{Fit, ImageFill, ImageId, fit};
 use crate::layout::{ellipsis_run, ensure_lines, ensure_run};
 use crate::rich::{Rule, StyledSpan, bg_pieces, for_each_part, rule_pieces};
+use crate::selection::SelectedRow;
 use crate::text::{
     FontMetrics, GlyphKey, LineSpan, SUBPIXEL_VARIANTS, ShapedGlyph, ShapedRun, TextAlign, TextStyle, line_shift,
     usable_size,
 };
+use crate::text_input::{SELECTION, SELECTION_OPACITY};
 use crate::tree::{Gradient, LayerKind, NONE, Paint, Ring, Shadow, Transform, Ui};
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -153,6 +155,7 @@ impl Ui {
         self.frame += 1;
         self.requested = false;
         self.run_timed();
+        self.scroll_for_selection();
         self.layout();
         self.reveal_resized_focus();
         self.settle();
@@ -1121,8 +1124,10 @@ impl Ui {
         let wrap_width = t.wrap_width(content_w);
         ensure_lines(&mut t, wrap_width, ellipsis.as_ref());
         let run = t.run.clone().expect("shaped");
-        let draw =
+        let selected = self.selected_rows(n, &t);
+        let mut draw =
             TextDraw::new(self.scale, &t.style, &t.spans, content, Placement::of(&t.style, content_w), alpha, clip);
+        draw.selected = &selected;
         self.push_glyphs(&run, &t.lines, &draw, out);
         if let (Some(cut), Some(last)) = (t.cut.clone(), t.lines.last().copied()) {
             // The ellipsis ends the last line, so it moves with that line. Its width includes the ellipsis, so it starts that much before the end.
@@ -1148,6 +1153,9 @@ impl Ui {
         if !draw.spans.is_empty() {
             push_backgrounds(run, lines, draw, out);
         }
+        if !draw.selected.is_empty() {
+            self.push_selected(run, lines, draw, out);
+        }
         let rules = draw.placement.rules;
         let underline = rules && (draw.style.underline || !draw.spans.is_empty());
         let line_through = rules && (draw.style.line_through || !draw.spans.is_empty());
@@ -1162,6 +1170,17 @@ impl Ui {
             if line_through {
                 push_rules(run, line, draw, at, Rule::LineThrough, out);
             }
+        }
+    }
+
+    /// The fill behind the selected part of each line. Rows share their edges, on a device pixel.
+    fn push_selected(&self, run: &ShapedRun, lines: &[LineSpan], draw: &TextDraw, out: &mut Vec<Instance>) {
+        let fill = rgb(SELECTION).opacity(SELECTION_OPACITY * draw.alpha);
+        for &(k, from, to) in draw.selected {
+            let at = line_at(draw, run.metrics, k, &lines[k]);
+            let (top, bottom) = (self.snap_to_device(at.top), self.snap_to_device(at.top + draw.line_height));
+            let rect = Rect::new(at.line_x + from, top, to - from, bottom - top);
+            out.push(quad(rect, [0.; 4], draw.clip, fill, Color::TRANSPARENT, 0.));
         }
     }
 
@@ -1377,6 +1396,8 @@ pub(crate) struct TextDraw<'a> {
     /// The top left of the first line, in logical pixels.
     at: Point,
     placement: Placement,
+    /// The selected part of each line, filled behind the glyphs.
+    selected: &'a [SelectedRow],
     alpha: f32,
     clip: [f32; 4],
     scale: f32,
@@ -1406,6 +1427,7 @@ impl<'a> TextDraw<'a> {
             spans,
             at,
             placement,
+            selected: &[],
             alpha,
             clip,
             scale,

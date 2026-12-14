@@ -468,24 +468,27 @@ mod tests {
 
     #[test]
     fn control_c_on_a_cyrillic_layout_is_the_latin_c() {
-        let cyrillic = WinitKey::Character("с".into());
+        let cyrillic = WinitKey::Character("\u{441}".into());
         let name = key_name(&cyrillic, PhysicalKey::Code(KeyCode::KeyC), true);
         assert_eq!(name, Some(KeyName::Character("c".into())));
     }
 
     #[test]
     fn without_control_or_for_ascii_the_layout_types_its_own_letter() {
-        let cyrillic = WinitKey::Character("с".into());
-        assert_eq!(key_name(&cyrillic, PhysicalKey::Code(KeyCode::KeyC), false), Some(KeyName::Character("с".into())));
+        let cyrillic = WinitKey::Character("\u{441}".into());
+        assert_eq!(
+            key_name(&cyrillic, PhysicalKey::Code(KeyCode::KeyC), false),
+            Some(KeyName::Character("\u{441}".into()))
+        );
         let ascii = WinitKey::Character("q".into());
         assert_eq!(key_name(&ascii, PhysicalKey::Code(KeyCode::KeyA), true), Some(KeyName::Character("q".into())));
         let unknown = PhysicalKey::Unidentified(winit::keyboard::NativeKeyCode::Unidentified);
-        assert_eq!(key_name(&cyrillic, unknown, true), Some(KeyName::Character("с".into())));
+        assert_eq!(key_name(&cyrillic, unknown, true), Some(KeyName::Character("\u{441}".into())));
     }
 
     #[test]
     fn an_upper_case_non_latin_letter_gives_an_upper_case_latin_one() {
-        let upper = WinitKey::Character("С".into());
+        let upper = WinitKey::Character("\u{421}".into());
         assert_eq!(key_name(&upper, PhysicalKey::Code(KeyCode::KeyC), true), Some(KeyName::Character("C".into())));
     }
 

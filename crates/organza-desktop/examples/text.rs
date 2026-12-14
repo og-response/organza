@@ -14,7 +14,7 @@ fn page(ui: &mut Ui) {
     let root = ui.root();
     let lines = [
         ("Latin: The quick brown fox jumps over the lazy dog.", 20.),
-        ("Cyrillic: Съешь же ещё этих мягких французских булок.", 20.),
+        ("Cyrillic: \u{410}\u{411}\u{412}\u{413} \u{430}\u{431}\u{432}\u{433}", 20.),
         ("Greek: Ξεσκεπάζω την ψυχοφθόρα βδελυγμία.", 20.),
         ("Hebrew: \u{5E9}\u{5DC}\u{5D5}\u{5DD} \u{5E2}\u{5D5}\u{5DC}\u{5DD}", 22.),
         ("Arabic: \u{645}\u{631}\u{62D}\u{628}\u{627} \u{628}\u{627}\u{644}\u{639}\u{627}\u{644}\u{645}", 22.),

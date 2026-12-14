@@ -1,0 +1,16 @@
+[package]
+name = "organza-markdown"
+description = "Markdown for Organza: text that can be selected, code with colours, lists, quotes and tables, updated block by block as it streams in"
+edition.workspace = true
+readme = "../../README.md"
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+license.workspace = true
+version.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+organza.workspace = true
+organza-widgets.workspace = true
+pulldown-cmark = { version = "0.13.6", default-features = false }
