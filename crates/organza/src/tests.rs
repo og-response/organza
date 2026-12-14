@@ -1158,6 +1158,51 @@ fn one_jump_to_the_end_of_a_list_reaches_the_end() {
     }
 }
 
+/// A jump up passes over the rows between, as a jump down does.
+#[test]
+fn a_jump_up_a_list_builds_only_what_is_in_view() {
+    for (estimate, tall) in [(30., 30.), (80., 60.), (200., 10.), (50., 400.)] {
+        for part in [0., 0.25, 0.5] {
+            let case = format!("estimate {estimate}, tall {tall}, to {part} of the way");
+            let mut ui = ui(div().size_full());
+            let scroller = ui.append(ui.root(), div().w(400.).h(300.).overflow_y_scroll()).unwrap();
+            let mut list = VirtualList::new(&mut ui, scroller, 5000, estimate).with_overscan(100.);
+            let built = Rc::new(std::cell::Cell::new(0));
+            let count = built.clone();
+            let mut build = move |_: &mut Ui, _: usize| {
+                count.set(count.get() + 1);
+                div().h(tall).w_full()
+            };
+            ui.prepare();
+            ui.scroll_to(scroller, 1e9);
+            list.update(&mut ui, &mut build);
+            ui.prepare();
+            built.set(0);
+            let to = ui.scroll_y(scroller).unwrap() * part;
+            ui.scroll_to(scroller, to);
+            list.update(&mut ui, &mut build);
+            ui.prepare();
+            // Rows are built by the estimate until they are measured.
+            let fit = (500. / estimate.min(tall)).ceil() as usize + 3;
+            assert!(built.get() <= 2 * fit, "{case}: {} rows were built, and {fit} fit", built.get());
+            let view = ui.bounds(scroller).unwrap();
+            // The scroll may move with the heights above, but the row asked for is at the top.
+            let asked = (to / estimate) as usize;
+            let top = list.items().find(|&(_, n)| {
+                let row = ui.bounds(n).unwrap();
+                row.y + row.h > view.y + 0.1
+            });
+            let top = top.unwrap().0;
+            // The place asked for can be anywhere in the estimated height of its row.
+            let slack = (estimate / tall).ceil() as usize;
+            assert!(top >= asked && top - asked <= slack, "{case}: row {top} is at the top, not {asked}");
+            let first = ui.bounds(list.items().next().unwrap().1).unwrap();
+            let last = ui.bounds(list.items().last().unwrap().1).unwrap();
+            assert!(first.y <= view.y + 0.1 && last.y + last.h >= view.y + view.h - 0.1, "{case}: a gap");
+        }
+    }
+}
+
 /// A row that is added does not pull the view down: the app decides whether to follow.
 #[test]
 fn a_row_added_to_a_list_at_its_end_does_not_scroll_it() {

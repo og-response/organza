@@ -152,6 +152,17 @@ impl VirtualList {
             stepped = true;
         }
         // After a jump nothing that is built is in view: the items between are passed over, not built.
+        if self.first > 0 && self.top_h >= hi {
+            for item in self.items.drain(..) {
+                ui.remove(item);
+            }
+            self.above = 0;
+            while self.first > 0 && self.top_h > lo {
+                self.first -= 1;
+                self.top_h = (self.top_h - self.height(self.first)).max(0.);
+            }
+            stepped = true;
+        }
         if self.items.is_empty() {
             while self.first < self.count && self.top_h + self.height(self.first) <= lo {
                 self.top_h += self.height(self.first);
