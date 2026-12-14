@@ -8,7 +8,7 @@ use std::ops::{Deref, DerefMut};
 
 use crate::block_layout::BlockItem;
 use crate::flex_layout::{FlexItem, FlexLine};
-use crate::grid_layout::GridScratch;
+use crate::grid_layout::GridLists;
 use crate::layout_types::Candidate;
 
 /// Passes in a row that must need a quarter of the room or less before the rest is given back.
@@ -56,7 +56,7 @@ impl Keeper {
 /// A list that keeps its room between the passes, as long as the passes need it.
 pub(crate) struct Stack<T> {
     list: Vec<T>,
-    /// The most entries of this pass, as far as the list was cut back.
+    /// The most entries of this pass, as far as the list was cut back or had room made for them.
     peak: usize,
     keeper: Keeper,
 }
@@ -87,6 +87,23 @@ impl<T> Stack<T> {
         self.list.truncate(len);
     }
 
+    /// Removes all the entries, and notes how many there were. It stands in for `Vec::clear`, which would not.
+    pub fn clear(&mut self) {
+        self.cut(0);
+    }
+
+    /// Makes room for `more` entries. The room counts as needed in this pass, also where fewer entries come.
+    pub fn reserve(&mut self, more: usize) {
+        self.peak = self.peak.max(self.list.len() + more);
+        self.list.reserve(more);
+    }
+
+    /// The bytes of the room.
+    #[cfg(test)]
+    pub fn bytes(&self) -> usize {
+        self.list.capacity() * size_of::<T>()
+    }
+
     /// Gives back the room the last passes did not need. Called once after each pass.
     pub fn settle(&mut self) {
         let used = self.peak.max(self.list.len());
@@ -94,6 +111,58 @@ impl<T> Stack<T> {
         if let Some(keep) = self.keeper.settle(used, self.list.capacity(), size_of::<T>()) {
             self.list.shrink_to(keep);
         }
+    }
+}
+
+/// The sets of lists for the grids, one for each grid inside another. Each list of a set is in use at the same time
+/// as the others, so a grid takes a whole set out and puts it back.
+#[derive(Default)]
+pub(crate) struct GridPool {
+    /// The sets nobody uses, that of the outermost grid last. A set is on the heap, so that a grid, whose layout runs
+    /// inside that of another one, does not carry it on the call stack.
+    free: Vec<GridLists>,
+    /// The sets in use, and the most there were in this pass.
+    taken: usize,
+    peak: usize,
+    keeper: Keeper,
+}
+
+impl GridPool {
+    pub fn take(&mut self) -> GridLists {
+        self.taken += 1;
+        self.peak = self.peak.max(self.taken);
+        self.free.pop().unwrap_or_default()
+    }
+
+    /// Takes a set back. Its lists are emptied, so that they note how many entries this grid had.
+    pub fn put(&mut self, mut lists: GridLists) {
+        lists.clear();
+        self.taken -= 1;
+        self.free.push(lists);
+    }
+
+    fn settle(&mut self) {
+        self.free.iter_mut().for_each(GridLists::settle);
+        // No grid is being laid out between two passes. A layout that a panic ended did not put its sets back.
+        self.taken = 0;
+        let used = std::mem::take(&mut self.peak);
+        if let Some(keep) = self.keeper.settle(used, self.free.len(), GridLists::BYTES) {
+            // The sets of the deepest grids come first, and they are the ones not needed.
+            self.free.drain(..self.free.len().saturating_sub(keep));
+            self.free.shrink_to(keep);
+        }
+    }
+
+    /// The bytes of the sets and their lists.
+    #[cfg(test)]
+    pub fn bytes(&self) -> usize {
+        self.free.capacity() * size_of::<GridLists>() + self.free.iter().map(GridLists::bytes).sum::<usize>()
+    }
+
+    /// How many sets are kept.
+    #[cfg(test)]
+    pub fn sets(&self) -> usize {
+        self.free.len()
     }
 }
 
@@ -110,8 +179,7 @@ pub(crate) struct Scratch {
     pub placed: Stack<Candidate>,
     /// The boxes that the answers kept by a node handed up, while the node is asked again.
     pub asked: Stack<Candidate>,
-    /// One set of lists for each grid inside another. A grid takes the last one out and puts it back.
-    pub grids: Vec<GridScratch>,
+    pub grids: GridPool,
 }
 
 impl Scratch {
@@ -122,6 +190,6 @@ impl Scratch {
         self.candidates.settle();
         self.placed.settle();
         self.asked.settle();
-        self.grids.iter_mut().for_each(GridScratch::settle);
+        self.grids.settle();
     }
 }
