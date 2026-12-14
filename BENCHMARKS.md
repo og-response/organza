@@ -547,6 +547,52 @@ highest process in brackets:
   boxes, about 100–150 µs of the remaining time in these scenes, and the pixels drawn more
   than once, where boxes lie on boxes.
 
+### Opaque boxes first, and no pixel for nothing
+
+Measured on 14 December 2026 on an Apple GPU, in windows, with no change to any of the
+three programs: a small library loaded into each reads the GPU's start and end time of
+every command buffer. Before each frame it runs one fixed compute job and waits for it, and
+the frame's time is given relative to that job's, scaled to the job's time at the highest
+clock seen. So the GPU's changes of clock, up to 2 times between processes, mostly cancel
+out. GPUI Fast is 0790213 with retained views on, GPUI is gpui-pre 0.3.7. All are built
+with Rust 1.100.1; both GPUIs compile their shaders at run time, as Organza does.
+
+GPU time per frame in µs at one clock, the median of the processes' medians: five processes
+at 2560 × 1640 (scale 2), three at 1280 × 820 (scale 1):
+
+| Scenario | Organza before → after, 2× | GPUI Fast | GPUI | before → after, 1× | GPUI Fast | GPUI |
+| --- | --- | --- | --- | --- | --- | --- |
+| Spinner | 80 → 59 | 56 | 112 | 42 → 36 | 29 | 46 |
+| ScrollSidebar | 81 → 60 | 57 | 109 | 48 → 37 | 29 | 48 |
+| ScrollPage | 81 → 64 | 72 | 110 | 43 → 40 | 29 | 48 |
+| ScrollTable | 118 → 67 | 89 | 139 | 50 → 38 | 38 | 61 |
+| RefreshTable | 104 → 62 | 86 | 135 | 42 → 36 | 38 | 57 |
+| ScrollList | 77 → 58 | 54 | 106 | 37 → 33 | 30 | 49 |
+| WorkspaceQuotes | 126 → 80 | 73 | 458 | 57 → 50 | 56 | 167 |
+| WorkspaceScroll | 124 → 81 | 74 | 461 | 57 → 50 | 54 | 166 |
+| WorkspaceHover | 145 → 99 | 71 | 466 | 88 → 83 | 55 | 165 |
+
+- **Better than GPUI in all nine scenes at both scales**: GPUI takes 1.7–5.8 times as long
+  at scale 2 and 1.2–3.3 times at scale 1.
+- **Against GPUI Fast, mixed.** At scale 2 Organza is faster in three scenes and slower in
+  six; at scale 1 it is faster in three, the same in one and slower in five. WorkspaceHover
+  is the worst, and its processes differ the most (85–147 µs at scale 2).
+
+What changed:
+
+- **A solid pass** draws the middle of each box with an opaque fill first, with a shader
+  that returns a colour, keeping the nearest. The colour pass then skips those pixels and
+  all that lie under them. It runs when a box has an opaque middle of 128 × 128 logical
+  pixels or more.
+- **Large borders with no fill** are cut to the four sides of their ring by the scissor. This
+  replaces the depth pass for them described above.
+- **Boxes that show nothing** get no size. A node with a hover fill keeps an instance for it
+  while it is not hovered, and the shader blended nothing over all of its pixels: one page
+  had 244 of them. `shader.wgsl` has this change too; it has not been timed on Windows.
+
+No pixel changes: 288 pictures of the showcase (48 pages, light and dark, scales 1, 1.5 and
+2) are byte for byte those of the commit before.
+
 ## Size
 
 `bench/size.sh`, with Organza at tag v0.10.0 and the same two `gpui_perf`
