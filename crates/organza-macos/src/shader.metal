@@ -14,7 +14,7 @@ struct Instance {
 // a: viewport width and height in device pixels, layer offset in logical pixels.
 // b: scale, mask atlas width, mask atlas height, zoom of the layer (1 unless a transform scales it).
 // c: colour atlas width and height, which is square, the opacity the colours of the call are multiplied by,
-//    and the number of instances drawn before the call, or -1 when its borders get no depth (see `hole_depth`).
+//    and the number of instances drawn before the call, or -1 past the numbers a float holds (see `depth_of`).
 // cut: the cut of a turned call, in layer coordinates, as its corners.
 // turn: the cosine and sine of the call's angle, then 1 for a turned call.
 struct Uniforms {
@@ -49,16 +49,17 @@ struct VOut {
     float2 uv;
 };
 
-// A border with no fill, whose middle the shader would discard all of.
-bool hollow(Instance i) {
-    return i.kind == 0 && i.color == 0 && i.border > 0.0;
+// The depth of an instance: its own number in the frame, over 2^24, so that a
+// later instance is nearer. Past the numbers a float holds, the nearest of all.
+float depth_of(uint iid, constant Uniforms& u) {
+    return u.c.w >= 0.0 ? (u.c.w + float(iid) + 1.0) / 16777216.0 : 1.0;
 }
 
-// The depth of a hollow border: its own number in the frame, over 2^24, so
-// that no two have the same. 0 for every other instance, and for the
-// instances of a call whose number of instances before it is -1.
-float hole_depth(Instance i, uint iid, constant Uniforms& u) {
-    return hollow(i) && u.c.w >= 0.0 ? (u.c.w + float(iid) + 1.0) / 16777216.0 : 0.0;
+// How far inside a quad's edges the border and the corners end, and one more
+// device pixel: past it every pixel has the fill's colour, whole.
+float middle_inset(Instance i, float px) {
+    float rmax = max(max(i.data.x, i.data.y), max(i.data.z, i.data.w));
+    return max(rmax, i.border) + px;
 }
 
 // A point in layer coordinates, in device pixels.
@@ -69,33 +70,43 @@ float2 device_position(float2 world, constant Uniforms& u) {
     return (u.a.zw + world * u.b.w) * u.b.x;
 }
 
-// A point in layer coordinates, in the target's clip space.
-float4 clip_position(float2 world, constant Uniforms& u) {
-    float2 p = device_position(world, u);
-    return float4(p.x / u.a.x * 2.0 - 1.0, 1.0 - p.y / u.a.y * 2.0, 0.0, 1.0);
-}
+struct SolidOut {
+    float4 pos [[position]];
+    float4 color [[flat]];
+};
 
-// The depth pass: the middle of each hollow border, at its depth, before the
-// colour pass. There the depth test then rejects the border's own pixels
-// before the shader runs, and no pixel of another instance. Inset by the
-// border or the largest corner and one more device pixel, so every pixel it
-// covers is one the shader would discard. Other instances cover nothing.
-vertex float4 vs_hole(uint vid [[vertex_id]], uint iid [[instance_id]],
-                      const device Instance* instances [[buffer(0)]],
-                      constant Uniforms& u [[buffer(1)]]) {
+// The solid pass: the middle of each quad with an opaque fill, at its depth
+// and with no blending, before the colour pass. The GPU shades only the
+// nearest of them, with a shader that returns a colour. In the colour pass the
+// depth test then rejects the quad's own pixels there, and those of every
+// instance under it, before their shader runs. Cut to the instance's clip, as
+// the colour pass cuts each pixel. Other instances cover nothing, and so does
+// every instance of a turned call, whose edges and cuts do not lie along the pixels.
+vertex SolidOut vs_solid(uint vid [[vertex_id]], uint iid [[instance_id]],
+                         const device Instance* instances [[buffer(0)]],
+                         constant Uniforms& u [[buffer(1)]]) {
     Instance i = instances[iid];
     float2 corner = float2(float(vid & 1), float(vid >> 1));
-    float px = 1.0 / (u.b.x * u.b.w);
-    float rmax = max(max(i.data.x, i.data.y), max(i.data.z, i.data.w));
-    float inset = max(rmax, i.border) + px;
-    float2 hole = i.rect.zw - 2.0 * inset;
-    float depth = hole_depth(i, iid, u);
-    if (depth == 0.0 || any(hole <= 0.0)) {
-        hole = float2(0.0);
+    float scale = u.b.x * u.b.w;
+    float inset = middle_inset(i, 1.0 / scale);
+    float2 lo = (u.a.zw + (i.rect.xy + inset) * u.b.w) * u.b.x;
+    float2 hi = (u.a.zw + (i.rect.xy + i.rect.zw - inset) * u.b.w) * u.b.x;
+    float4 clip = (u.a.zwzw + i.clip * u.b.w) * u.b.x;
+    lo = max(lo, clip.xy);
+    hi = min(hi, clip.zw);
+    bool solid = i.kind == 0 && (i.color >> 24) == 255u && u.c.z == 1.0 && u.c.w >= 0.0 && u.turn.z == 0.0;
+    if (!solid || any(hi <= lo)) {
+        hi = lo;
     }
-    float4 pos = clip_position(i.rect.xy + inset + corner * hole, u);
-    pos.z = depth;
-    return pos;
+    float2 p = mix(lo, hi, corner);
+    SolidOut o;
+    o.pos = float4(p.x / u.a.x * 2.0 - 1.0, 1.0 - p.y / u.a.y * 2.0, depth_of(iid, u), 1.0);
+    o.color = unpack_unorm4x8_to_float(i.color);
+    return o;
+}
+
+fragment float4 fs_solid(SolidOut in [[stage_in]]) {
+    return in.color;
 }
 
 vertex VOut vs(uint vid [[vertex_id]], uint iid [[instance_id]],
@@ -138,7 +149,7 @@ vertex VOut vs(uint vid [[vertex_id]], uint iid [[instance_id]],
     float2 world = box.xy + local;
     float2 p = device_position(world, u);
     VOut o;
-    o.pos = float4(p.x / u.a.x * 2.0 - 1.0, 1.0 - p.y / u.a.y * 2.0, hole_depth(i, iid, u), 1.0);
+    o.pos = float4(p.x / u.a.x * 2.0 - 1.0, 1.0 - p.y / u.a.y * 2.0, depth_of(iid, u), 1.0);
     o.world = world;
     o.extra = i.rect;
     o.local = local;
@@ -412,7 +423,7 @@ fragment float4 fs(VOut in [[stage_in]], texture2d<float> atlas [[texture(0)]], 
 }
 
 // The same, for a pass with a depth target: the depth test runs before the
-// shader, so a pixel in the middle of a hollow border is never shaded. A
+// shader, so a pixel under a solid middle is never shaded. A
 // pass without one runs `fs`, which is faster there.
 [[early_fragment_tests]] fragment float4 fs_depth(VOut in [[stage_in]], texture2d<float> atlas [[texture(0)]],
                                                   texture2d<float> picture [[texture(1)]],
