@@ -86,7 +86,7 @@ mod tests {
                 .map(|(i, _)| ShapedGlyph { id: 1, x: 0., y: 0., cluster: i as u32, font: FontId(0) })
                 .collect()
         };
-        for text in ["a", "Hello, 12", "Привет"] {
+        for text in ["a", "Hello, 12", "\u{410}\u{411}\u{412}"] {
             assert!(small_alphabet(&glyphs(text)), "{text}");
         }
         for text in ["", "\u{4E00}\u{4E01}\u{4E02}", "\u{1F600}\u{1F601}"] {
