@@ -7,7 +7,7 @@ use super::core_foundation::{
     CFArray, CFAttributedString, CFData, CFDictionary, CFIndex, CFRange, CFString, CFType, cf_types,
 };
 use super::core_graphics::CGContext;
-use super::geometry::{CGFloat, CGPoint, CGRect, bits, constants};
+use super::geometry::{CGFloat, CGPoint, CGRect, CGSize, bits, constants};
 use super::rc::Retained;
 
 #[link(name = "CoreText", kind = "framework")]
@@ -87,6 +87,7 @@ unsafe extern "C-unwind" {
     fn CTRunGetGlyphs(run: *const CTRun, range: CFRange, buffer: *mut u16);
     fn CTRunGetPositions(run: *const CTRun, range: CFRange, buffer: *mut CGPoint);
     fn CTRunGetStringIndices(run: *const CTRun, range: CFRange, buffer: *mut CFIndex);
+    fn CTRunGetAdvances(run: *const CTRun, range: CFRange, buffer: *mut CGSize);
 }
 
 constants! {
@@ -326,5 +327,15 @@ impl CTRun {
             CTRunGetPositions(self, range, positions.as_mut_ptr());
             CTRunGetStringIndices(self, range, indices.as_mut_ptr());
         }
+    }
+
+    /// Writes the advance of each glyph from `start` on, as the line added them
+    /// up, to `advances`. The run has as many glyphs from `start`.
+    pub fn read_advances(&self, start: usize, advances: &mut [CGSize]) {
+        let count = advances.len();
+        assert!(count > 0 && start + count <= self.len(), "the glyphs are in the run");
+        let range = CFRange { location: start as CFIndex, length: count as CFIndex };
+        // SAFETY: the range is inside the run and is not empty, and the buffer has room for it.
+        unsafe { CTRunGetAdvances(self, range, advances.as_mut_ptr()) };
     }
 }
