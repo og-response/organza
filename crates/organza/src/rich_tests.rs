@@ -19,7 +19,13 @@ impl TextBackend for Faces {
     }
 
     fn shape(&mut self, font: FontId, size: f32, text: &str) -> ShapedRun {
-        let mut run = self.inner.shape(font, size, text);
+        let mut run = ShapedRun::default();
+        self.shape_into(font, size, text, &mut run);
+        run
+    }
+
+    fn shape_into(&mut self, font: FontId, size: f32, text: &str, run: &mut ShapedRun) {
+        self.inner.shape_into(font, size, text, run);
         if font == BOLD {
             for g in &mut run.glyphs {
                 g.x *= 1.5;
@@ -29,7 +35,6 @@ impl TextBackend for Faces {
         if font == ITALIC {
             run.metrics.ascent += 3.;
         }
-        run
     }
 
     fn glyph(&mut self, key: GlyphKey) -> Option<AtlasGlyph> {

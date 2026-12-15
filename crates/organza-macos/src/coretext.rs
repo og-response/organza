@@ -344,9 +344,20 @@ impl TextBackend for CoreText {
     }
 
     fn shape(&mut self, font: FontId, size: f32, text: &str) -> ShapedRun {
+        let mut run = ShapedRun { glyphs: Vec::with_capacity(text.len()), ..ShapedRun::default() };
+        self.shape_into(font, size, text, &mut run);
+        run
+    }
+
+    /// Writes the glyphs into `out.glyphs`, which keeps its memory. The Rust side then allocates nothing for a
+    /// text whose glyphs fit and that needs no fallback face it has not seen before.
+    fn shape_into(&mut self, font: FontId, size: f32, text: &str, out: &mut ShapedRun) {
         let AtSize { font: ct, attributes, metrics } = self.sized(font, size).clone();
+        out.glyphs.clear();
+        out.width = 0.;
+        out.metrics = metrics;
         if text.is_empty() {
-            return ShapedRun { glyphs: Vec::new(), width: 0., metrics };
+            return;
         }
         let string = CFString::from_text(text);
         let line = CTLine::new(&CFAttributedString::new(&string, &attributes));
@@ -359,7 +370,7 @@ impl TextBackend for CoreText {
         utf16_to_byte.push(text.len() as u32);
         // Only text that can join characters asks Foundation for composed sequences.
         let composed = (!never_joins(text)).then(|| string.as_ns());
-        let mut glyphs = Vec::with_capacity(text.len());
+        let glyphs = &mut out.glyphs;
         for run in line.runs() {
             let n = run.len();
             if n == 0 {
@@ -395,8 +406,7 @@ impl TextBackend for CoreText {
         if utf16_to_byte.capacity() <= MAX_KEPT {
             self.bytes = utf16_to_byte;
         }
-        let width = line.width() as f32;
-        ShapedRun { glyphs, width, metrics }
+        out.width = line.width() as f32;
     }
 
     fn glyph(&mut self, key: GlyphKey) -> Option<AtlasGlyph> {

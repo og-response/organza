@@ -1565,12 +1565,16 @@ impl crate::text::TextBackend for Shaky {
         self.inner.font(spec)
     }
     fn shape(&mut self, font: FontId, size: f32, text: &str) -> crate::text::ShapedRun {
-        let mut run = self.inner.shape(font, size, text);
+        let mut run = crate::text::ShapedRun::default();
+        self.shape_into(font, size, text, &mut run);
+        run
+    }
+    fn shape_into(&mut self, font: FontId, size: f32, text: &str, run: &mut crate::text::ShapedRun) {
+        self.inner.shape_into(font, size, text, run);
         for (i, g) in run.glyphs.iter_mut().enumerate() {
             g.font = FontId(1 + (i % 3) as u32);
             g.y = (i % 5) as f32 * 1.3;
         }
-        run
     }
     fn glyph(&mut self, key: GlyphKey) -> Option<crate::text::AtlasGlyph> {
         self.keys.borrow_mut().push(key);
