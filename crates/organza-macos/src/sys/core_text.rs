@@ -3,7 +3,9 @@
 use std::ffi::c_void;
 use std::ptr::{null, null_mut};
 
-use super::core_foundation::{CFArray, CFAttributedString, CFDictionary, CFIndex, CFRange, CFString, CFType, cf_types};
+use super::core_foundation::{
+    CFArray, CFAttributedString, CFData, CFDictionary, CFIndex, CFRange, CFString, CFType, cf_types,
+};
 use super::core_graphics::CGContext;
 use super::geometry::{CGFloat, CGPoint, CGRect, bits, constants};
 use super::rc::Retained;
@@ -39,6 +41,14 @@ unsafe extern "C-unwind" {
     fn CTFontCopyPostScriptName(font: *const CTFont) -> *const CFString;
     fn CTFontCopyFamilyName(font: *const CTFont) -> *const CFString;
     fn CTFontGetSymbolicTraits(font: *const CTFont) -> CTFontSymbolicTraits;
+    fn CTFontCopyTable(font: *const CTFont, tag: u32, options: u32) -> *const CFData;
+    fn CTFontCopyAvailableTables(font: *const CTFont, options: u32) -> *const CFArray;
+    fn CTFontGetGlyphsForCharacters(
+        font: *const CTFont,
+        characters: *const u16,
+        glyphs: *mut u16,
+        count: CFIndex,
+    ) -> bool;
     fn CTFontGetAscent(font: *const CTFont) -> CGFloat;
     fn CTFontGetDescent(font: *const CTFont) -> CGFloat;
     fn CTFontGetBoundingRectsForGlyphs(
@@ -176,6 +186,33 @@ impl CTFont {
     pub fn symbolic_traits(&self) -> CTFontSymbolicTraits {
         // SAFETY: the font is live.
         unsafe { CTFontGetSymbolicTraits(self) }
+    }
+
+    /// The bytes of the font's table `tag`, such as `*b"GSUB"`, if it has one.
+    pub fn table(&self, tag: [u8; 4]) -> Option<Retained<CFData>> {
+        // SAFETY: the font is live, and 0 is kCTFontTableOptionNoOptions. The answer is
+        // owned, and a copy that nothing changes.
+        unsafe { Retained::from_owned(CTFontCopyTable(self, u32::from_be_bytes(tag), 0)) }
+    }
+
+    /// The tags of the font's tables.
+    pub fn table_tags(&self) -> Vec<[u8; 4]> {
+        // SAFETY: the font is live, and 0 is kCTFontTableOptionNoOptions. The answer is owned.
+        let Some(tags) = (unsafe { Retained::from_owned(CTFontCopyAvailableTables(self, 0)) }) else {
+            return Vec::new();
+        };
+        (0..tags.len()).map(|i| (tags.number_at(i) as u32).to_be_bytes()).collect()
+    }
+
+    /// Writes the glyph of each UTF-16 unit of `characters` to `glyphs`, 0 where
+    /// the font has none, and says whether it has every one. The second unit of a
+    /// pair gets 0.
+    pub fn glyphs_for(&self, characters: &[u16], glyphs: &mut [u16]) -> bool {
+        assert_eq!(characters.len(), glyphs.len(), "a glyph for each unit");
+        // SAFETY: the font is live, and both buffers hold `characters.len()` units, as asserted above.
+        unsafe {
+            CTFontGetGlyphsForCharacters(self, characters.as_ptr(), glyphs.as_mut_ptr(), characters.len() as CFIndex)
+        }
     }
 
     /// How far the font goes above the baseline.

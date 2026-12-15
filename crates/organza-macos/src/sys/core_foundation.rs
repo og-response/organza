@@ -58,6 +58,9 @@ unsafe extern "C-unwind" {
     ) -> *const CFDictionary;
     fn CFDictionaryGetValue(dictionary: *const CFDictionary, key: *const c_void) -> *const c_void;
 
+    fn CFDataGetLength(data: *const CFData) -> CFIndex;
+    fn CFDataGetBytePtr(data: *const CFData) -> *const u8;
+
     fn CFArrayGetCount(array: *const CFArray) -> CFIndex;
     fn CFArrayGetValueAtIndex(array: *const CFArray, index: CFIndex) -> *const c_void;
 
@@ -127,6 +130,8 @@ cf_types! {
     CFDictionary;
     /// Values in order.
     CFArray;
+    /// Bytes.
+    CFData;
     /// A number as an object.
     CFNumber;
     /// Text with attributes.
@@ -245,6 +250,29 @@ impl CFArray {
         assert!(index < self.len(), "value {index} of an array of {}", self.len());
         // SAFETY: the index is inside the array, which keeps its values as long as it lives.
         unsafe { &*CFArrayGetValueAtIndex(self, index as CFIndex).cast::<T>() }
+    }
+
+    /// The value at `index` as the number it is, for an array that holds plain
+    /// numbers in place of objects, such as the tags of a font's tables.
+    pub fn number_at(&self, index: usize) -> usize {
+        assert!(index < self.len(), "value {index} of an array of {}", self.len());
+        // SAFETY: the index is inside the array. The value is only read as a number.
+        unsafe { CFArrayGetValueAtIndex(self, index as CFIndex) as usize }
+    }
+}
+
+impl CFData {
+    /// The bytes, which live as long as the data. A `CFData` that is not mutable
+    /// never changes them.
+    pub fn bytes(&self) -> &[u8] {
+        // SAFETY: the data is live.
+        let length = unsafe { CFDataGetLength(self) } as usize;
+        if length == 0 {
+            return &[];
+        }
+        // SAFETY: the pointer is to `length` bytes that the data owns as long as it
+        // lives. Only a mutable data changes them, and this crate makes none.
+        unsafe { std::slice::from_raw_parts(CFDataGetBytePtr(self), length) }
     }
 }
 

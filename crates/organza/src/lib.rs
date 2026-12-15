@@ -69,6 +69,7 @@ mod edit;
 mod el;
 mod flex_layout;
 mod focus;
+pub mod font_tables;
 mod geom;
 mod glyph_memo;
 mod grid;
