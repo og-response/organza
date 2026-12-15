@@ -7,7 +7,7 @@ use std::mem::MaybeUninit;
 use std::ptr::NonNull;
 
 use super::message::{Encode, Super, super_entry};
-use super::rc::Retained;
+use super::rc::{Counted, Retained};
 use super::runtime::{Bool, Class, ClassType, Object, ObjectType, Sel, called_by_system};
 
 #[link(name = "objc", kind = "dylib")]
@@ -85,6 +85,37 @@ impl<T: ObjectType> Answer for Option<Retained<T>> {
     /// Autoreleased, as the callers of a method expect its answer, or nil.
     fn answer(self) -> *const Object {
         self.map_or(std::ptr::null(), |object| Retained::autorelease_return(object).cast_const().cast())
+    }
+}
+
+/// An object answered without a reference for the caller, as a getter answers
+/// one that the receiver keeps: the caller retains it to keep it longer. Or nil.
+/// Nothing goes to the autorelease pool.
+pub struct Lent(*const Object);
+
+impl Lent {
+    /// Lends `object`, which the receiver keeps alive after the method returns.
+    /// Whatever the system counts references of is an object, Core Foundation's too.
+    pub fn of<T: Counted>(object: Option<&T>) -> Lent {
+        Lent(object.map_or(std::ptr::null(), |object| std::ptr::from_ref(object).cast()))
+    }
+}
+
+impl Answer for Lent {
+    type Raw = *const Object;
+    fn answer(self) -> *const Object {
+        self.0
+    }
+}
+
+/// An object answered with a reference for the caller, as the methods of the
+/// copy, new and init families answer.
+pub struct Given<T: ObjectType>(pub Retained<T>);
+
+impl<T: ObjectType> Answer for Given<T> {
+    type Raw = *const Object;
+    fn answer(self) -> *const Object {
+        Retained::into_ptr(self.0).cast_const().cast()
     }
 }
 

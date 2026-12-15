@@ -12,6 +12,7 @@ mod coretext;
 mod decode;
 mod headless;
 mod keys;
+mod line_text;
 mod main_queue;
 mod menu;
 mod png;
