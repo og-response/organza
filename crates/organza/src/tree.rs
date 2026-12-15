@@ -278,6 +278,17 @@ impl Paint {
     }
 }
 
+/// The most text parts of removed nodes kept for new texts.
+pub(crate) const SPARE_TEXTS: usize = 512;
+/// A removed text part whose lines have room for more than this is not kept.
+const SPARE_TEXT_LINES: usize = 16;
+/// A freed node keeps the room of its children for the node that takes its place, up to this many.
+const KEPT_CHILDREN: usize = 16;
+/// Freed layers keep the room of their lists for the layers that take their places: this many of them, each with
+/// room for up to `KEPT_LAYER_INSTANCES` instances.
+pub(crate) const KEPT_LAYERS: usize = 64;
+const KEPT_LAYER_INSTANCES: usize = 256;
+
 pub(crate) struct TextNode {
     /// The text. A new text is written into its buffer, which keeps its room.
     pub text: String,
@@ -335,6 +346,8 @@ pub(crate) struct Layer {
     /// The buffer a partial encode writes into before the swap. It belongs
     /// to this layer, so no layer keeps the capacity of another.
     pub spare: Vec<Instance>,
+    /// The draw calls of the encode before the last, kept for their room.
+    pub spare_cmds: Vec<Cmd>,
     /// Which instances changed at which version, for the renderers' partial copies.
     pub changes: Changes,
     pub scroll: Point,
@@ -553,8 +566,18 @@ pub struct FrameStats {
 pub struct Ui {
     pub(crate) nodes: Vec<Node>,
     free: Vec<u32>,
+    /// The text parts of removed nodes, kept for the next texts that are mounted. They stay in their boxes, which a
+    /// node holds.
+    #[allow(clippy::vec_box)]
+    pub(crate) spare_texts: Vec<Box<TextNode>>,
+    /// Text styles of removed nodes that nothing else held, kept for new nodes that refine their style.
+    pub(crate) spare_styles: Vec<Rc<TextStyle>>,
+    /// The text style of the root. A removed node holds it in place of its own.
+    base_style: Rc<TextStyle>,
     pub(crate) layers: Vec<Layer>,
     free_layers: Vec<u32>,
+    /// How many freed layers kept the room of their lists.
+    pub(crate) kept_layers: usize,
     /// The top node: the root layer's root. It is the user's element, or a
     /// full-size parent of it when the element asks for a layer.
     pub(crate) root: u32,
@@ -603,6 +626,8 @@ pub struct Ui {
     pub(crate) glyph_memo: crate::glyph_memo::GlyphMemo,
     /// The buffers of a partial encode written in place. Kept, so a warm frame allocates nothing.
     pub(crate) in_place_job: crate::scene::InPlace,
+    /// The ranges a partial encode wrote, kept for their room between encodes.
+    pub(crate) encode_changed: Vec<std::ops::Range<u32>>,
     pub(crate) plan: Vec<crate::scene::DrawItem>,
     pub(crate) paint_dirty: Vec<u32>,
     /// The time transitions run by, set by [`Ui::advance_to`].
@@ -658,8 +683,12 @@ impl Ui {
         let mut ui = Ui {
             nodes: Vec::new(),
             free: Vec::new(),
+            spare_texts: Vec::new(),
+            spare_styles: Vec::new(),
+            base_style: Rc::new(TextStyle::default()),
             layers: Vec::new(),
             free_layers: Vec::new(),
+            kept_layers: 0,
             root: NONE,
             page: NONE,
             text,
@@ -692,6 +721,7 @@ impl Ui {
             scratch: Vec::new(),
             glyph_memo: Default::default(),
             in_place_job: Default::default(),
+            encode_changed: Vec::new(),
             plan: Vec::new(),
             paint_dirty: Vec::new(),
             now: std::time::Instant::now(),
@@ -719,7 +749,7 @@ impl Ui {
             metric_nodes: Vec::new(),
         };
         let root_layer = ui.alloc_layer(NONE, LayerKind::Root);
-        let ts = Rc::new(TextStyle::default());
+        let ts = ui.base_style.clone();
         // A root that asks for a layer goes under a full-size parent, so that
         // its layer is its own, as it is for any other node.
         let wrapped = root.layer.is_some();
@@ -864,14 +894,27 @@ impl Ui {
             needs_encode: true,
             partial: false,
             spare: Vec::new(),
+            spare_cmds: Vec::new(),
             changes: Changes::default(),
             scroll: Point::default(),
             dirty: Vec::new(),
         };
         let i = match self.free_layers.pop() {
             Some(i) => {
-                layer.version = self.layers[i as usize].version + 1;
-                self.layers[i as usize] = layer;
+                let old = &mut self.layers[i as usize];
+                layer.version = old.version + 1;
+                layer.changes = std::mem::take(&mut old.changes);
+                layer.dirty = std::mem::take(&mut old.dirty);
+                layer.dirty.clear();
+                if old.instances.capacity() > 0 {
+                    // The freed layer emptied its lists and kept them for this one.
+                    self.kept_layers -= 1;
+                    layer.instances = std::mem::take(&mut old.instances);
+                    layer.cmds = std::mem::take(&mut old.cmds);
+                    layer.spare = std::mem::take(&mut old.spare);
+                    layer.spare_cmds = std::mem::take(&mut old.spare_cmds);
+                }
+                *old = layer;
                 i
             }
             None => {
@@ -884,10 +927,18 @@ impl Ui {
         i
     }
 
-    fn alloc_node(&mut self, node: Node) -> u32 {
+    /// Puts `node` in a freed slot, or at the end. In a freed slot it takes the room of the old node's children and
+    /// layout cache.
+    fn alloc_node(&mut self, mut node: Node) -> u32 {
         if let Some(i) = self.free.pop() {
-            let generation = self.nodes[i as usize].generation.wrapping_add(1);
-            self.nodes[i as usize] = Node { generation, ..node };
+            let old = &mut self.nodes[i as usize];
+            let generation = old.generation.wrapping_add(1);
+            if node.children.capacity() == 0 {
+                node.children = std::mem::take(&mut old.children);
+            }
+            node.cache = std::mem::take(&mut old.cache);
+            node.cache.reset();
+            *old = Node { generation, ..node };
             i
         } else {
             self.nodes.push(node);
@@ -932,7 +983,7 @@ impl Ui {
         };
         self.size_to_content(&paint, icon, &mut style);
         let ts = match text_style {
-            Some(refine) => Rc::new(refine.apply(inherited)),
+            Some(refine) => self.text_style(refine.apply(inherited)),
             None => inherited.clone(),
         };
         let text = text.map(|t| {
@@ -941,16 +992,7 @@ impl Ui {
                 Some(spans) => resolve_spans(&spans, &ts, font, &mut *self.text),
                 None => Box::default(),
             };
-            Box::new(TextNode {
-                text: t,
-                style: ts.clone(),
-                font,
-                spans,
-                run: None,
-                lines: Vec::new(),
-                lines_width: f32::NAN,
-                cut: None,
-            })
+            self.text_node(t, &ts, font, spans)
         });
         let state = |refine: Option<Box<Refine>>| refine.map(|r| StatePaint::new(*r, &paint));
         let (hover, active, focus) = (state(hover), state(active), state(focus));
@@ -975,7 +1017,7 @@ impl Ui {
             generation: 0,
             live: true,
             parent,
-            children: Vec::with_capacity(children.len()),
+            children: Vec::new(),
             style,
             grid,
             paint,
@@ -1020,6 +1062,7 @@ impl Ui {
         if entering {
             self.animating.push(idx);
         }
+        self.nodes[idx as usize].children.reserve_exact(children.len());
         let child_layer = match layer_kind {
             Some(kind) if parent != NONE => {
                 let l = self.alloc_layer(idx, kind);
@@ -1042,6 +1085,60 @@ impl Ui {
             self.metric_nodes.push(self.id(idx));
         }
         idx
+    }
+
+    /// A node's own text style, in the block of a removed node's style if one is kept.
+    fn text_style(&mut self, style: TextStyle) -> Rc<TextStyle> {
+        match self.spare_styles.pop() {
+            Some(mut kept) => {
+                *Rc::get_mut(&mut kept).expect("a kept style is held by nothing else") = style;
+                kept
+            }
+            None => Rc::new(style),
+        }
+    }
+
+    /// The text part of a new text node: a removed node's, if one is kept, so that its box and the room of its
+    /// lines are used again.
+    fn text_node(
+        &mut self,
+        text: String,
+        style: &Rc<TextStyle>,
+        font: FontId,
+        spans: Box<[StyledSpan]>,
+    ) -> Box<TextNode> {
+        let Some(mut t) = self.spare_texts.pop() else {
+            return Box::new(TextNode {
+                text,
+                style: style.clone(),
+                font,
+                spans,
+                run: None,
+                lines: Vec::new(),
+                lines_width: f32::NAN,
+                cut: None,
+            });
+        };
+        t.text = text;
+        t.style = style.clone();
+        t.font = font;
+        t.spans = spans;
+        t.lines_width = f32::NAN;
+        t
+    }
+
+    /// Keeps the text part of a removed node for a new text, without its run, so that the shape cache can drop that.
+    fn keep_text_node(&mut self, mut t: Box<TextNode>) {
+        if self.spare_texts.len() >= SPARE_TEXTS || t.lines.capacity() > SPARE_TEXT_LINES {
+            return;
+        }
+        t.text = String::new();
+        t.style = self.base_style.clone();
+        t.spans = Box::default();
+        t.run = None;
+        t.cut = None;
+        t.lines.clear();
+        self.spare_texts.push(t);
     }
 
     /// The natural size of an image or icon node in logical pixels: the
@@ -1174,9 +1271,13 @@ impl Ui {
     }
 
     fn free_subtree(&mut self, n: u32) {
-        let children = std::mem::take(&mut self.nodes[n as usize].children);
-        for c in children {
+        let mut children = std::mem::take(&mut self.nodes[n as usize].children);
+        for &c in &children {
             self.free_subtree(c);
+        }
+        if children.capacity() <= KEPT_CHILDREN {
+            children.clear();
+            self.nodes[n as usize].children = children;
         }
         if self.nodes[n as usize].handlers.as_ref().is_some_and(|h| h.on_metrics.is_some()) {
             self.metric_nodes.retain(|id| id.idx != n);
@@ -1208,18 +1309,38 @@ impl Ui {
         node.live = false;
         node.handlers = None;
         node.input = None;
-        node.text = None;
+        let text = node.text.take();
         node.hover = None;
         node.active = None;
         node.focus = None;
         node.anim = None;
         let own = node.own_layer;
+        let mut style = std::mem::replace(&mut node.ts, self.base_style.clone());
+        if let Some(t) = text {
+            self.keep_text_node(t);
+        }
+        // The node's children were freed first, so a style of its own is held by nothing else now.
+        if self.spare_styles.len() < SPARE_TEXTS && Rc::get_mut(&mut style).is_some() {
+            self.spare_styles.push(style);
+        }
         if own != NONE {
             let l = &mut self.layers[own as usize];
             l.live = false;
-            l.instances = Vec::new();
-            l.cmds = Vec::new();
-            l.spare = Vec::new();
+            let small = [l.instances.capacity(), l.spare.capacity(), l.cmds.capacity(), l.spare_cmds.capacity()]
+                .iter()
+                .all(|&c| c <= KEPT_LAYER_INSTANCES);
+            if self.kept_layers < KEPT_LAYERS && small && l.instances.capacity() > 0 {
+                self.kept_layers += 1;
+                l.instances.clear();
+                l.cmds.clear();
+                l.spare.clear();
+                l.spare_cmds.clear();
+            } else {
+                l.instances = Vec::new();
+                l.cmds = Vec::new();
+                l.spare = Vec::new();
+                l.spare_cmds = Vec::new();
+            }
             self.free_layers.push(own);
         }
         self.free.push(n);

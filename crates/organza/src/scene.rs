@@ -482,9 +482,12 @@ impl Ui {
             (out, Vec::new())
         };
         let old_cmds = std::mem::take(&mut self.layers[l as usize].cmds);
-        let cmds = Vec::new();
+        let mut cmds = std::mem::take(&mut self.layers[l as usize].spare_cmds);
+        cmds.clear();
         let root = self.layers[l as usize].root;
-        let mut enc = Encoding { old: &old, partial, epoch, out, cmds, seg: 0, copied: 0, changed: Vec::new() };
+        let mut changed = std::mem::take(&mut self.encode_changed);
+        changed.clear();
+        let mut enc = Encoding { old: &old, partial, epoch, out, cmds, seg: 0, copied: 0, changed };
         if self.layers[l as usize].kind == LayerKind::Root {
             self.encode_node(root, Point::default(), 1., NO_CLIP, true, &mut enc);
         } else {
@@ -510,13 +513,14 @@ impl Ui {
         let layer = &mut self.layers[l as usize];
         layer.instances = out;
         layer.cmds = cmds;
+        layer.spare_cmds = old_cmds;
         if !same {
             layer.version += 1;
         }
         if partial {
             if !same {
-                for range in changed {
-                    layer.changes.add(layer.version, range);
+                for range in &changed {
+                    layer.changes.add(layer.version, range.clone());
                 }
             }
             layer.spare = old;
@@ -526,6 +530,7 @@ impl Ui {
         }
         layer.needs_encode = false;
         layer.partial = false;
+        self.encode_changed = changed;
     }
 
     /// The instances to write for the dirty nodes, each counted once: the
