@@ -346,9 +346,14 @@ nothing.
 - A character's glyph is the one a CTLine gives it alone, which carries the
   features the face asks for, such as tabular figures, unless a context of the
   plan changes it. An advance is kept for the character, its glyph, the next
-  character and glyph, and whether a glyph of the line is not the font's own:
-  Core Text gives one glyph two advances for µ and μ, and shifts every advance
-  of a line a little when it substitutes a glyph.
+  character and glyph, the script of the text, and whether a glyph of the line
+  is not the font's own: Core Text gives one glyph two advances for µ and μ,
+  and shifts every advance of a line a little when it substitutes a glyph.
+- Core Text gives punctuation, digits and spaces the script of a letter near
+  them, and some fonts kern such a pair otherwise in Latin, Greek and Cyrillic
+  (Rockwell's `«Y` is 0.52 pt wider after `Да ` at 13 pt; Tahoma's dashes
+  likewise). A text whose letters are of one script gives every character that
+  script, which is in the key; a text of two scripts is not taken.
 - x is the sum of the advances before it, added in `f64` from 0 and then cast;
   the width is the whole sum.
 - A text the plan takes but whose pairs are not all known is drawn from its
@@ -359,9 +364,16 @@ nothing.
   no advance that disagrees with one learned before), or nothing is learned.
 - Texts longer than 4096 bytes are not taken: Core Text kerns no pair of a line
   longer than 10 240 UTF-16 units.
-- A size keeps at most 16 384 advances, and all sizes together 65 536 (about
-  2 MB): past that, the size or all sizes start over. They go with the font of
-  their size when the backend drops it.
+- A size learns only once it has been in use for 256 shapes after its first:
+  a size asked for while a text size is animated, or a page zoomed, would
+  learn what no later text uses, and takes a CTLine alone.
+- A size keeps at most 16 384 glyphs and advances, past which it starts over,
+  and all sizes together 65 536 (about 2.5 MB of tables). When they would be
+  more, sizes not used for 4096 shapes give up theirs; if that is not enough,
+  the text teaches nothing. The sizes in use keep what they know, and the
+  others take a CTLine as if there were no fast path, so many sizes never cost
+  more than Core Text alone. What a size learned goes with its font when the
+  backend drops it.
 
 Every other text takes a CTLine made from one attributed string of Organza's
 own, used again for every line: its string reads the UTF-16 units where the
@@ -371,9 +383,11 @@ by its pointer before its name.
 The tests compare the fast path with a fresh CTLine for SF at 400, 500, 600 and
 700, with tabular figures and in italic, Menlo and Helvetica Neue, at sizes 11
 to 32, on 19 200 texts in a normal run (each the first time it is shaped fast
-and again after all the others) and on 2.56 million in an ignored test. With
-`malloc_logger`, a new simple text takes no `malloc` once warm
-(`tests/shape_malloc.rs`); texts of other scripts still take Core Text's own.
+and again after all the others) and on 2.56 million in an ignored test, and
+for SF, Rockwell and Tahoma on short texts of a few characters, whose pairs are
+soon known, before each is first shaped. With `malloc_logger`, a new simple
+text takes no `malloc` once warm (`tests/shape_malloc.rs`); texts of other
+scripts still take Core Text's own.
 
 ## Layout engine
 
