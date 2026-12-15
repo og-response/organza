@@ -52,13 +52,23 @@ const TAGS: [[u8; 4]; 8] = [*b"cmap", *b"GSUB", *b"GPOS", *b"GDEF", *b"morx", *b
 /// them their own glyphs in a line has no fast path.
 const LOCAL_FORMS: [char; 5] = ['б', 'г', 'д', 'п', 'т'];
 
-/// The most advances kept for one face at one size. A size that has learned
-/// this many starts over.
+/// The most glyphs and advances kept for one face at one size. A size that
+/// has learned this many starts over.
 pub(crate) const MAX_PER_SIZE: usize = 1 << 14;
 
-/// The most advances kept for all sizes together. When they are more, every
-/// size starts over.
+/// The most glyphs and advances kept for all sizes together, about 2.5 MB. When
+/// they would be more, a size not used for a while gives up what it learned, or
+/// else nothing more is learned.
 pub(crate) const MAX_LEARNED: usize = 1 << 16;
+
+/// The shapes after the first at a size before the size learns. A size asked
+/// for only while a text size is animated, or while a page is zoomed, would
+/// learn what no later text uses: such a size takes Core Text's path alone.
+pub(crate) const LEARN_AFTER: u64 = 256;
+
+/// The shapes after which a size not used since gives up what it learned, if
+/// another needs the room.
+pub(crate) const STALE: u64 = 4096;
 
 /// The longest text in bytes that the fast path takes. Core Text kerns no pair
 /// of a line longer than 10 240 UTF-16 units, so such a line would teach
@@ -84,9 +94,9 @@ pub(crate) struct Learned {
 }
 
 impl Learned {
-    /// The advances known.
+    /// The glyphs and advances known.
     pub fn len(&self) -> usize {
-        self.advances.len()
+        self.glyphs.len() + self.advances.len()
     }
 }
 
@@ -172,8 +182,14 @@ pub(crate) struct SimpleShaper {
     /// The plans made, by a digest of their tables. The faces of one font file
     /// have the same tables and share one plan.
     files: Vec<(u64, Rc<SimplePlan>)>,
-    /// The advances known in all sizes.
+    /// The glyphs and advances known in all sizes.
     pub learned: usize,
+    /// The texts shaped so far, which tell how long ago a size was used.
+    pub shapes: u64,
+    /// Before this many shapes, no size is old enough to give up its room.
+    pub full_until: u64,
+    /// The shapes at a size before it learns: [`LEARN_AFTER`], or 0 in the tests of the fast path's results.
+    pub learn_after: u64,
     /// The glyphs of the text being shaped, one for each character, at most [`MAX_TEXT`]. Only the memory is kept.
     pub(crate) glyphs: Vec<u16>,
     /// The advances of the line being learned from. Only the memory is kept.
@@ -181,9 +197,17 @@ pub(crate) struct SimpleShaper {
     /// Lines whose advances disagreed with those learned before.
     #[cfg(test)]
     pub(crate) disagreed: usize,
+    /// Lines made to learn from.
+    #[cfg(test)]
+    pub(crate) lines: usize,
 }
 
 impl SimpleShaper {
+    /// A shaper that has made no plan and learned nothing.
+    pub fn new() -> Self {
+        SimpleShaper { learn_after: LEARN_AFTER, ..SimpleShaper::default() }
+    }
+
     /// The plan of `face`, whose font is `font` with `attributes` at some size,
     /// made the first time it is asked for. `None` when the face has no fast path.
     pub fn plan(
@@ -296,7 +320,7 @@ impl SimpleShaper {
     /// Learns the glyphs and advances of `text`, which the plan takes, from Core
     /// Text: its characters alone, then a line of the whole text. Call it after
     /// the line the text is drawn from, so that this one is the second. Returns
-    /// the number of advances it added.
+    /// the number of glyphs and advances it added.
     pub fn learn(
         &mut self,
         plan: &SimplePlan,
@@ -306,25 +330,34 @@ impl SimpleShaper {
         line_text: &OrganzaLineText,
         text: &str,
     ) -> usize {
+        let before = learned.len();
         for c in text.chars() {
             if learned.glyphs.contains_key(&(c as u16)) {
                 continue;
             }
+            #[cfg(test)]
+            {
+                self.lines += 1;
+            }
             let Some(glyph) = glyph_alone(font, attributes, line_text, c.encode_utf8(&mut [0; 4])) else {
-                return 0;
+                return learned.len() - before;
             };
             learned.glyphs.insert(c as u16, glyph);
         }
         let Ok(whole) = self.glyphs_of(plan, learned, text) else {
-            return 0;
+            return learned.len() - before;
         };
+        #[cfg(test)]
+        {
+            self.lines += 1;
+        }
         let line = CTLine::new(line_text.set(text, attributes));
         if !self.read_advances(&line, font) || self.advances.len() != self.glyphs.len() {
-            return 0;
+            return learned.len() - before;
         }
         let sum = self.advances.iter().sum::<f64>();
         if line.width() as f32 != sum as f32 {
-            return 0;
+            return learned.len() - before;
         }
         // An advance known already that the line does not have means that Core Text shaped this line otherwise
         // than the one it was learned from, for a reason the plan does not know: the line teaches nothing.
@@ -340,9 +373,8 @@ impl SimpleShaper {
             {
                 self.disagreed += 1;
             }
-            return 0;
+            return learned.len() - before;
         }
-        let before = learned.len();
         learned.advances.extend(keys());
         learned.len() - before
     }
