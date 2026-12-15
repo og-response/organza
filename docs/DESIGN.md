@@ -371,7 +371,8 @@ shape a string itself when the system would do nothing it cannot repeat:
   make their first glyphs unsafe. A ligature of fast characters is kept as a
   sequence to refuse. A context of one glyph before and one after, changing one
   glyph by single substitutions, is kept as a `Ctx1` and applied in lookup
-  order. A rule that no string can match is ignored.
+  order. A rule that no string can match is ignored. A substitution into a
+  glyph that is already unsafe makes its source unsafe too.
 - GPOS may only kern pairs by the first glyph's advance. kern and kerx may only
   hold pairs. In morx, a subtable on by default must stay still: the glyphs of
   the fewest classes that keep it still are made unsafe.
