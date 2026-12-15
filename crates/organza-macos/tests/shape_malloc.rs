@@ -87,7 +87,7 @@ fn a_new_simple_text_takes_no_malloc_once_warm() {
     ];
     let mut run = spare();
     let mut rng = Rng(0x2545_F491_4F6C_DD1D);
-    for _ in 0..4000 {
+    for _ in 0..12_000 {
         let text = quote(&mut rng);
         for &face in &faces {
             for size in [12., 14.] {

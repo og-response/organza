@@ -11,10 +11,15 @@
 //!   features the face asks for, such as tabular figures, unless a context of
 //!   the plan changes it.
 //! - The advance of a glyph is known by its character, its glyph, the character
-//!   and glyph after it, and whether any glyph of the line is not the font's
-//!   own. Core Text gives one glyph a different advance for two characters, and
-//!   all advances of a line shift a little when a glyph is substituted, so all
-//!   of them are in the key.
+//!   and glyph after it, the script of the text, and whether any glyph of the
+//!   line is not the font's own. Core Text gives one glyph a different advance
+//!   for two characters, and all advances of a line shift a little when a glyph
+//!   is substituted, so all of them are in the key.
+//! - Core Text gives punctuation, digits and spaces the script of a letter near
+//!   them, and a font may kern a pair otherwise in each script. A text of
+//!   letters of one script, Latin, Greek or Cyrillic, gives every character of it
+//!   that script, so its advances are known by it. A text of two scripts is not
+//!   taken.
 //! - Core Text gives a pair a slightly different advance in the first line that
 //!   uses it than in every line after. The advances are learned from a second
 //!   line of the same text, so they are those of every later line.
@@ -60,8 +65,11 @@ pub(crate) const MAX_LEARNED: usize = 1 << 16;
 /// advances that a short text does not have.
 pub(crate) const MAX_TEXT: usize = 4096;
 
-/// The character and the glyph after the last one.
-const END: u16 = 0xFFFF;
+/// The character after the last one. Every fast character is below it.
+pub(crate) const END: u16 = 0x3FFF;
+
+/// The glyph after the last one, which no font has.
+const END_GLYPH: u16 = 0xFFFF;
 
 /// The glyphs read from a run at a time, into memory on the stack.
 const CHUNK: usize = 64;
@@ -82,14 +90,65 @@ impl Learned {
     }
 }
 
-/// The key of an advance: the character, whether a glyph of the line is not
-/// the font's own, the glyph, and the character and glyph after it. A fast
-/// character is below U+8000, so its top bit is free.
-fn key(c: u16, changed: bool, glyph: u16, next: u16, next_glyph: u16) -> u64 {
+/// The script Core Text gives every character of a text: that of its letters.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Script {
+    /// A text of punctuation, digits, spaces and symbols alone.
+    Common,
+    Latin,
+    Greek,
+    Cyrillic,
+}
+
+impl Script {
+    /// The script of a fast character, `Common` for one that takes the script
+    /// of the letters near it. `None` for a Coptic letter and the places of
+    /// Greek with no character, whose script is neither.
+    pub(crate) fn of(c: char) -> Option<Script> {
+        match c as u32 {
+            0x41..=0x5A | 0x61..=0x7A | 0xAA | 0xBA | 0xC0..=0xD6 | 0xD8..=0xF6 | 0xF8..=0x24F => Some(Script::Latin),
+            0x374 | 0x37E | 0x385 | 0x387 => Some(Script::Common),
+            0x378..=0x379 | 0x380..=0x383 | 0x38B | 0x38D | 0x3A2 | 0x3E2..=0x3EF => None,
+            0x370..=0x3FF => Some(Script::Greek),
+            0x400..=0x4FF => Some(Script::Cyrillic),
+            _ => Some(Script::Common),
+        }
+    }
+
+    /// The script of a text of fast characters, `None` when its letters are of
+    /// two scripts.
+    pub(crate) fn of_text(text: &str) -> Option<Script> {
+        let mut script = Script::Common;
+        for c in text.chars() {
+            match Script::of(c)? {
+                Script::Common => {}
+                own if script == Script::Common => script = own,
+                own if own != script => return None,
+                _ => {}
+            }
+        }
+        Some(script)
+    }
+}
+
+/// How a text is shaped as a whole: the script of its characters, and whether a
+/// glyph of it is not the font's own.
+#[derive(Clone, Copy)]
+struct Whole {
+    script: Script,
+    changed: bool,
+}
+
+/// The key of an advance: the character, the script of the text, the glyph,
+/// the character after it, whether a glyph of the text is not the font's own,
+/// and the glyph after it. Every fast character is below U+4000, so the top two
+/// bits of each character are free.
+fn key(c: u16, whole: Whole, glyph: u16, next: u16, next_glyph: u16) -> u64 {
     u64::from(c)
-        | u64::from(changed) << 15
+        | (whole.script as u64) << 14
         | u64::from(glyph) << 16
         | u64::from(next) << 32
+        | u64::from(whole.changed) << 46
         | u64::from(next_glyph) << 48
 }
 
@@ -195,16 +254,16 @@ impl SimpleShaper {
         text: &str,
         out: &mut ShapedRun,
     ) -> Fast {
-        let changed = match self.glyphs_of(plan, learned, text) {
-            Ok(changed) => changed,
+        let whole = match self.glyphs_of(plan, learned, text) {
+            Ok(whole) => whole,
             Err(fast) => return fast,
         };
         out.glyphs.clear();
         let mut x = 0f64;
         let mut after = text.chars().skip(1).zip(self.glyphs.iter().skip(1));
         for ((byte, c), &glyph) in text.char_indices().zip(&self.glyphs) {
-            let (next, next_glyph) = after.next().map_or((END, END), |(c, &g)| (c as u16, g));
-            let Some(&advance) = learned.advances.get(&key(c as u16, changed, glyph, next, next_glyph)) else {
+            let (next, next_glyph) = after.next().map_or((END, END_GLYPH), |(c, &g)| (c as u16, g));
+            let Some(&advance) = learned.advances.get(&key(c as u16, whole, glyph, next, next_glyph)) else {
                 out.glyphs.clear();
                 return Fast::Unknown;
             };
@@ -215,13 +274,14 @@ impl SimpleShaper {
         Fast::Shaped
     }
 
-    /// Writes the glyphs of `text` to `self.glyphs`, and says whether one is not
-    /// the font's own. An error when the plan does not take the text, or when
-    /// the glyph of a character is not known yet.
-    fn glyphs_of(&mut self, plan: &SimplePlan, learned: &Learned, text: &str) -> Result<bool, Fast> {
+    /// Writes the glyphs of `text` to `self.glyphs`, and says how the text is
+    /// shaped as a whole. An error when the plan does not take the text, or the
+    /// text is of two scripts, or when the glyph of a character is not known yet.
+    fn glyphs_of(&mut self, plan: &SimplePlan, learned: &Learned, text: &str) -> Result<Whole, Fast> {
         if text.len() > MAX_TEXT || !plan.glyphs(text, &mut self.glyphs) {
             return Err(Fast::Refused);
         }
+        let script = Script::of_text(text).ok_or(Fast::Refused)?;
         let mut changed = false;
         for (glyph, c) in self.glyphs.iter_mut().zip(text.chars()) {
             let own = plan.glyph(c).ok_or(Fast::Refused)?;
@@ -230,7 +290,7 @@ impl SimpleShaper {
             }
             changed |= *glyph != own;
         }
-        Ok(changed)
+        Ok(Whole { script, changed })
     }
 
     /// Learns the glyphs and advances of `text`, which the plan takes, from Core
@@ -255,7 +315,7 @@ impl SimpleShaper {
             };
             learned.glyphs.insert(c as u16, glyph);
         }
-        let Ok(changed) = self.glyphs_of(plan, learned, text) else {
+        let Ok(whole) = self.glyphs_of(plan, learned, text) else {
             return 0;
         };
         let line = CTLine::new(line_text.set(text, attributes));
@@ -271,8 +331,8 @@ impl SimpleShaper {
         let keys = || {
             let mut after = text.chars().skip(1).zip(self.glyphs.iter().skip(1));
             text.chars().zip(&self.glyphs).zip(&self.advances).map(move |((c, &glyph), &advance)| {
-                let (next, next_glyph) = after.next().map_or((END, END), |(c, &g)| (c as u16, g));
-                (key(c as u16, changed, glyph, next, next_glyph), advance)
+                let (next, next_glyph) = after.next().map_or((END, END_GLYPH), |(c, &g)| (c as u16, g));
+                (key(c as u16, whole, glyph, next, next_glyph), advance)
             })
         };
         if keys().any(|(key, advance)| learned.advances.get(&key).is_some_and(|&known| known != advance)) {
