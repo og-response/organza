@@ -296,6 +296,41 @@ check against `shape_fresh`, and it is checked again for every run:
   shape plans, and one buffer and one glyph list for the whole text. The glyph
   list gives back its room above 16 384 glyphs.
 
+## Reading a font's tables for simple text
+
+`organza::font_tables` reads the bytes of a font's cmap, GSUB, GPOS, GDEF,
+morx, kern and kerx, which the backend hands over, and makes a `SimplePlan`
+once for each font file. A backend that shapes with the system may use it to
+shape a string itself when the system would do nothing it cannot repeat:
+
+- Only fast characters are taken: Latin, Greek and Cyrillic without combining
+  marks, common punctuation, currency signs and a few symbols, and only those
+  the font maps. The subtables of cmap for Unicode must agree.
+- The lookups read are those of the default language systems of `latn`,
+  `cyrl`, `grek` and `DFLT` (with HarfBuzz's fallbacks), in the features
+  `ccmp`, `rlig`, `calt`, `liga`, `clig`, `rclt` and `rvrn`. A lookup that only
+  some of the four apply, or of a feature that is neither one of these nor one
+  that is only applied when asked for, has its first glyphs made unsafe.
+- Multiple, alternate and reverse substitutions, contexts longer than one
+  glyph on each side, and lookups that would skip a glyph a string may hold
+  make their first glyphs unsafe. A ligature of fast characters is kept as a
+  sequence to refuse. A context of one glyph before and one after, changing one
+  glyph by single substitutions, is kept as a `Ctx1` and applied in lookup
+  order. A rule that no string can match is ignored.
+- GPOS may only kern pairs by the first glyph's advance. kern and kerx may only
+  hold pairs. In morx, a subtable on by default must stay still: the glyphs of
+  the fewest classes that keep it still are made unsafe.
+- What is not understood makes the plan take less: a table that cannot be
+  read, or that takes more than a fixed amount of work, gives no fast
+  characters. Every offset is checked, and nothing recurses.
+
+Its tests build tiny tables byte by byte for each lookup type, change their
+bytes at random (3000 fonts in a normal run, millions in an ignored test), and
+in `organza-macos` read the system's fonts through Core Text: the unsafe
+characters are those the measurements found (SF splits Ĳ, Ŀ, ǅ and their kin
+in two and joins two em dashes; Helvetica Neue joins 'f'), and the glyphs of
+every string a plan takes are those of a CTLine.
+
 ## Layout engine
 
 Organza has its own flexbox, block, grid and absolute layout, on its own node
