@@ -482,7 +482,8 @@ The room is asked for while the whole `El` is still alive, so the heap a build
 requests at its peak is higher than before (+15 % for the workspace page),
 although most of that room is never written to.
 
-The shape cache keeps a bucket with one entry in the map slot itself. A bucket
+The shape cache keeps its entries in one list, and a bucket of its map holds
+where they are. A bucket with one entry holds it in the map slot itself. It
 becomes a `Vec` only when a second text has the same hash.
 
 The first update after a mount reads more instructions than before, because
@@ -493,6 +494,36 @@ includes. The faults moved, they did not grow: the run as a whole takes fewer.
 The second update costs the same as before.
 
 The numbers are in [BENCHMARKS.md](../BENCHMARKS.md#memory-while-a-tree-is-built).
+
+## Memory of a new text
+
+Once a page is warm, a text never seen before takes no Rust allocation, with
+FakeText and with Core Text (`crates/organza-macos/tests/text_memory.rs`).
+Core Text's own `malloc`s for the line are not counted there.
+
+- `TextBackend::shape_into` shapes into a run the caller has. Core Text,
+  FakeText and cosmic-text write the glyphs into its list. A backend that does
+  not override it falls back to `shape` and still allocates.
+- An entry the shape cache drops leaves its text buffer and its run as a
+  spare, unless they hold more than 256 bytes or glyphs. A miss shapes into a
+  spare with room for its text: spares wait in lists by room, 16 to 256.
+  New entries get room in powers of two, at least 16, so a spare fits most
+  later texts. An entry of a short text holds up to about 300 bytes more for it.
+- At its entry limit a miss first drops one entry that was not used for the
+  frames the cache keeps and that no node holds, found by a clock hand. A scan
+  at the end of the frame then drops the rest of the old entries as before.
+  Entries and spares together stay within the entry and byte limits, and
+  spares no miss took for 64 frames are given back.
+- A text node writes a new text into its `String`. A removed node leaves its
+  text part (up to 512), its own text style (up to 512), the room of its
+  children and its layout cache, and the lists of its layer (up to 64 layers)
+  for the next node that is mounted.
+- A rich text composes into a run that a text let go and nothing holds.
+
+Exact zero needs the spares to last until the cache is full again. At 200
+new texts a frame the byte limit stops the spares short, and those frames take
+about 44 blocks on average, where they took 1000. A mix of text lengths that
+moves to larger rooms grows some spares until the larger ones come back.
 
 ## How claims are checked
 
