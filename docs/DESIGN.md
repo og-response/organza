@@ -506,13 +506,17 @@ Core Text's own `malloc`s for the line are not counted there.
   not override it falls back to `shape` and still allocates.
 - An entry the shape cache drops leaves its text buffer and its run as a
   spare, unless they hold more than 256 bytes or glyphs. A miss shapes into a
-  spare with room for its text: spares wait in lists by room, 16 to 256.
-  New entries get room in powers of two, at least 16, so a spare fits most
-  later texts. An entry of a short text holds up to about 300 bytes more for it.
+  spare with room for its text, but not more than four times as much: spares
+  wait in lists by room, 16 to 256. When only larger spares are left, the miss
+  gives one back, so short texts do not keep the rooms long texts left. A text
+  longer than 256 bytes takes no spare. New entries get room in powers of two,
+  at least 16, so a spare fits most later texts. An entry of a short text holds
+  up to about 300 bytes more for it.
 - At its entry limit a miss first drops one entry that was not used for the
   frames the cache keeps and that no node holds, found by a clock hand. A scan
   at the end of the frame then drops the rest of the old entries as before.
-  Entries and spares together stay within the entry and byte limits, and
+  Entries and spares together stay within the entry and byte limits, which
+  count the rooms of their texts and glyphs, not their lengths, and
   spares no miss took for 64 frames are given back.
 - A text node writes a new text into its `String`. A removed node leaves its
   text part (up to 512), its own text style (up to 512), the room of its

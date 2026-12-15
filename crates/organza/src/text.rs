@@ -531,6 +531,15 @@ fn spare_class(room: usize) -> usize {
     ((room.max(SPARE_LEAST).ilog2() - SPARE_LEAST.ilog2()) as usize).min(SPARE_CLASSES - 1)
 }
 
+/// Whether the blocks of an entry would make a spare for a text of `len` bytes
+/// that `Spares::take` gives it: one with room for the text, but not more than
+/// four times as much.
+fn fits(len: usize, text: &String, run: &ShapedRun) -> bool {
+    let room = text.capacity().min(run.glyphs.capacity());
+    let most = text.capacity().max(run.glyphs.capacity());
+    most <= SPARE_MOST && room >= len && spare_class(room) <= spare_class(len.next_power_of_two()) + 1
+}
+
 /// The blocks of dropped entries, in lists by their room, so that a miss takes
 /// one with room for its text when there is one.
 #[derive(Default)]
@@ -544,27 +553,46 @@ struct Spares {
 impl Spares {
     fn push(&mut self, spare: Spare) {
         self.len += 1;
-        self.bytes += spare_bytes(&spare.text, &spare.run);
+        self.bytes += block_bytes(&spare.text, &spare.run);
         let room = spare.text.capacity().min(spare.run.glyphs.capacity());
         self.lists[spare_class(room)].push(spare);
     }
 
-    /// A spare for a text of `len` bytes: one of the smallest that have room
-    /// for it, or else one of the largest there are.
+    /// A spare for a text of `len` bytes: one with room for it, but not more
+    /// than four times as much, or else one of the largest with less room.
+    /// When there is none, one spare with too much room is given back, so
+    /// that short texts do not keep the rooms long texts left. A text longer
+    /// than any spare takes none.
     fn take(&mut self, len: usize) -> Option<Spare> {
+        if len > SPARE_MOST {
+            return None;
+        }
         let want = spare_class(len.next_power_of_two());
-        let fits = want + usize::from(len > SPARE_MOST);
-        let list =
-            (fits..SPARE_CLASSES).chain((0..fits.min(SPARE_CLASSES)).rev()).find(|&c| !self.lists[c].is_empty())?;
+        let near = want..(want + 2).min(SPARE_CLASSES);
+        let less = (0..want).rev();
+        if let Some(list) = near.chain(less).find(|&c| !self.lists[c].is_empty()) {
+            return self.pop(list);
+        }
+        let far = (want + 2..SPARE_CLASSES).rev().find(|&c| !self.lists[c].is_empty())?;
+        drop(self.pop(far));
+        None
+    }
+
+    /// The last spare of the list `list`.
+    fn pop(&mut self, list: usize) -> Option<Spare> {
         let spare = self.lists[list].pop()?;
         self.len -= 1;
-        self.bytes -= spare_bytes(&spare.text, &spare.run);
+        self.bytes -= block_bytes(&spare.text, &spare.run);
         Some(spare)
     }
 
-    /// Whether a spare has room for a text of `len` bytes.
+    /// Whether a spare has room for a text of `len` bytes, but not more than
+    /// four times as much. Every spare is as good for a text longer than any spare.
     fn has_room(&self, len: usize) -> bool {
-        len <= SPARE_MOST && self.lists[spare_class(len.next_power_of_two())..].iter().any(|l| !l.is_empty())
+        len > SPARE_MOST || {
+            let want = spare_class(len.next_power_of_two());
+            self.lists[want..(want + 2).min(SPARE_CLASSES)].iter().any(|l| !l.is_empty())
+        }
     }
 
     #[cfg(test)]
@@ -650,14 +678,10 @@ const SPARE_SEARCH: usize = 64;
 /// given back.
 const SPARE_QUIET_FRAMES: u8 = 64;
 
-/// The bytes a cached shape holds: its text and its glyphs.
-fn entry_bytes(text: &str, run: &ShapedRun) -> usize {
-    text.len() + run.glyphs.len() * std::mem::size_of::<ShapedGlyph>()
-}
-
-/// About the bytes of the blocks a spare holds: the room of its text and of its
-/// glyphs, and the run with the counts of its `Rc`.
-fn spare_bytes(text: &String, run: &ShapedRun) -> usize {
+/// About the bytes of the blocks a cached shape or a spare holds: the room of
+/// its text and of its glyphs, and the run with the counts of its `Rc`. Rooms
+/// are counted, not lengths, so that the cache's byte limit bounds its memory.
+fn block_bytes(text: &String, run: &ShapedRun) -> usize {
     text.capacity()
         + run.glyphs.capacity() * std::mem::size_of::<ShapedGlyph>()
         + std::mem::size_of::<ShapedRun>()
@@ -748,7 +772,7 @@ impl ShapeCache {
             out.glyphs.reserve_exact(room);
         }
         backend.shape_into(font, size, text, out);
-        self.bytes += entry_bytes(text, &run);
+        self.bytes += block_bytes(&buffer, &run);
         let at = self.entries.len() as u32;
         self.entries.push(ShapeEntry { hash: key, font, size_bits, text: buffer, run: run.clone(), last_used: frame });
         match self.buckets.entry(key) {
@@ -761,9 +785,9 @@ impl ShapeCache {
     }
 
     /// Drops the next entry from the clock hand on that was not used in the
-    /// last `keep_frames` frames and that no node holds. When no spare has room
-    /// for a text of `len` bytes, the hand looks a little further for such an
-    /// entry with that room. A hand that goes round and finds none waits for
+    /// last `keep_frames` frames and that no node holds. When no spare fits a
+    /// text of `len` bytes, the hand looks a little further for such an entry
+    /// that fits it. A hand that goes round and finds none waits for
     /// the next collection.
     fn drop_one(&mut self, frame: u64, len: usize) {
         if self.hand_stuck {
@@ -777,7 +801,7 @@ impl ShapeCache {
             }
             let e = &self.entries[self.hand];
             if frame.saturating_sub(e.last_used) > self.keep_frames && Rc::strong_count(&e.run) == 1 {
-                if spare_fits || (e.text.capacity() >= len && e.run.glyphs.capacity() >= len) {
+                if spare_fits || fits(len, &e.text, &e.run) {
                     self.remove(self.hand);
                     return;
                 }
@@ -808,14 +832,14 @@ impl ShapeCache {
             let from = self.entries.len() as u32;
             self.buckets.get_mut(&moved.hash).expect("an entry is in its bucket").moved(from, at as u32);
         }
-        self.bytes -= entry_bytes(&gone.text, &gone.run);
+        self.bytes -= block_bytes(&gone.text, &gone.run);
         self.keep_spare(gone.text, gone.run);
     }
 
     /// Keeps the blocks of a dropped entry for a later miss, if they are small,
     /// and if the entries and spares together stay within the cache's limits.
     fn keep_spare(&mut self, text: String, mut run: Rc<ShapedRun>) {
-        let bytes = spare_bytes(&text, &run);
+        let bytes = block_bytes(&text, &run);
         let small = text.capacity() <= SPARE_MOST && run.glyphs.capacity() <= SPARE_MOST;
         let room = self.entries.len() + self.spares.len < self.len_limit
             && self.bytes + self.spares.bytes + bytes <= self.byte_limit;
@@ -905,7 +929,7 @@ impl ShapeCache {
         self.entries.len()
     }
 
-    /// The bytes of the text and glyphs of the cached runs.
+    /// About the bytes of the blocks of the cached runs.
     #[cfg(test)]
     pub(crate) fn bytes(&self) -> usize {
         self.bytes
@@ -1269,7 +1293,7 @@ mod shape_bucket_tests {
     }
 
     fn bytes_of(cache: &ShapeCache) -> usize {
-        cache.entries.iter().map(|e| entry_bytes(&e.text, &e.run)).sum()
+        cache.entries.iter().map(|e| block_bytes(&e.text, &e.run)).sum()
     }
 
     #[test]
@@ -1365,9 +1389,9 @@ mod shape_spare_tests {
         }
         let pointed: usize = cache.buckets.values().map(|b| b.as_slice().len()).sum();
         assert_eq!(pointed, cache.entries.len());
-        let bytes: usize = cache.entries.iter().map(|e| entry_bytes(&e.text, &e.run)).sum();
+        let bytes: usize = cache.entries.iter().map(|e| block_bytes(&e.text, &e.run)).sum();
         assert_eq!(cache.bytes, bytes);
-        let spare: usize = cache.spares.iter().map(|s| spare_bytes(&s.text, &s.run)).sum();
+        let spare: usize = cache.spares.iter().map(|s| block_bytes(&s.text, &s.run)).sum();
         assert_eq!(cache.spares.bytes, spare);
         assert_eq!(cache.spares.len, cache.spares.iter().count());
         assert!(cache.spares.iter().all(|s| Rc::strong_count(&s.run) == 1));
@@ -1507,6 +1531,45 @@ mod shape_spare_tests {
         cache.collect(200, 10);
         assert_eq!((cache.spares.len, cache.spares.bytes), (0, 0));
         assert!(cache.spares.lists.iter().all(|l| l.capacity() == 0));
+    }
+
+    #[test]
+    fn a_text_longer_than_a_spare_takes_none() {
+        let (mut cache, mut fake) = (ShapeCache::default(), FakeText::default());
+        let spare = Rc::as_ptr(&cache.shape(&mut fake, FontId(1), 10., &"s".repeat(SPARE_MOST), 0));
+        cache.remove(0);
+        let long = cache.shape(&mut fake, FontId(1), 10., &"l".repeat(SPARE_MOST + 1), 1);
+        assert_ne!(Rc::as_ptr(&long), spare);
+        assert_eq!(cache.spares.len, 1, "the spare waits for a text it has room for");
+        assert_eq!(Rc::as_ptr(&cache.shape(&mut fake, FontId(1), 10., &"t".repeat(200), 1)), spare);
+        check(&cache);
+    }
+
+    #[test]
+    fn short_texts_do_not_keep_the_rooms_long_texts_left() {
+        let (mut cache, mut fake) = (ShapeCache::default(), FakeText::default());
+        let glyph = std::mem::size_of::<ShapedGlyph>();
+        let room = |text: &String, run: &ShapedRun| text.capacity() + run.glyphs.capacity() * glyph;
+        let mut n = 0;
+        for i in 0..1500 {
+            cache.shape(&mut fake, FontId(1), 10., &format!("{i:0>200}"), 0);
+        }
+        cache.collect(0, 120);
+        for frame in 1..600 {
+            for _ in 0..70 {
+                n += 1;
+                cache.shape(&mut fake, FontId(1), 10., &format!("{}", n + 100_000), frame);
+            }
+            cache.collect(frame, 120);
+            let rooms: usize = cache.entries.iter().map(|e| room(&e.text, &e.run)).sum::<usize>()
+                + cache.spares.iter().map(|s| room(&s.text, &s.run)).sum::<usize>();
+            assert!(cache.bytes + cache.spares.bytes >= rooms, "frame {frame}: the counted bytes cover the rooms");
+            assert!(cache.bytes + cache.spares.bytes <= cache.byte_limit);
+        }
+        assert!(cache.entries.iter().all(|e| e.text.len() == 6));
+        let most = cache.entries.iter().map(|e| e.text.capacity().max(e.run.glyphs.capacity())).max();
+        assert!(most.is_some_and(|most| most <= 2 * SPARE_LEAST), "a short text has room for at most twice its own");
+        check(&cache);
     }
 
     #[test]
