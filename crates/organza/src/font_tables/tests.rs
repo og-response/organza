@@ -547,6 +547,38 @@ fn a_change_into_a_glyph_that_is_then_unsafe_makes_its_source_unsafe() {
 }
 
 #[test]
+fn a_change_into_a_glyph_that_is_already_unsafe_makes_its_source_unsafe() {
+    // Lookup 0 splits 'b', so 'b' is unsafe. Lookup 1 turns 'a' into b's glyph, and
+    // lookup 2 then splits it again, or joins it with 'c'.
+    let multiple = || b().u16(1).off16(coverage(&[g('b')])).u16(1).off16(b().u16s(&[2, 1, 2]));
+    let a_into_b = || lookup(1, 0, vec![single(&[g('a')], &[g('b')])]);
+    let split = layout(
+        &[(b"ccmp", &[0]), (b"calt", &[1, 2])],
+        vec![lookup(2, 0, vec![multiple()]), a_into_b(), lookup(2, 0, vec![multiple()])],
+    );
+    let plan = font().gsub(split).plan();
+    assert_eq!(unsafe_chars(&plan), "ab");
+    assert!(!plan.check("a"));
+    let joined = layout(
+        &[(b"ccmp", &[0]), (b"calt", &[1]), (b"liga", &[2])],
+        vec![lookup(2, 0, vec![multiple()]), a_into_b(), lookup(4, 0, vec![ligatures(&[(&gs("bc"), 800)])])],
+    );
+    let plan = font().gsub(joined).plan();
+    assert_eq!(unsafe_chars(&plan), "ab");
+    assert!(!plan.check("ac"));
+    // One lookup turns 'a' into 'b' and 'b' into the unsafe 'c': refusing 'b'
+    // refuses 'a' with it.
+    let chained = layout(
+        &[(b"ccmp", &[0]), (b"calt", &[1])],
+        vec![
+            lookup(2, 0, vec![b().u16(1).off16(coverage(&[g('c')])).u16(1).off16(b().u16s(&[2, 1, 2]))]),
+            lookup(1, 0, vec![single(&gs("ab"), &gs("bc"))]),
+        ],
+    );
+    assert_eq!(unsafe_chars(&font().gsub(chained).plan()), "abc");
+}
+
+#[test]
 fn an_extension_lookup_is_read_as_the_lookup_it_holds() {
     let extension = b().u16(1).u16(1).off32(single(&[g('a')], &[200]));
     let plan = font().gsub(layout(&[(b"ccmp", &[0])], vec![lookup(7, 0, vec![extension])])).plan();

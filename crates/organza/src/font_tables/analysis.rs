@@ -243,26 +243,30 @@ fn context_rule(layout: &Layout, rule: context::Rule, live: &Glyphs, state: &Sta
     Ok(Outcome::Simple(pairs, set(&rule.backtrack)?, set(&rule.lookahead)?))
 }
 
-/// A rule of the plan from `pairs`, after refusing the glyphs it would turn into marks.
+/// A rule of the plan from `pairs`, after refusing the glyphs it would turn
+/// into marks or into glyphs that are already refused. Later lookups do not see
+/// a refused glyph, so a change into one is refused here or never.
 fn rule(
     mut pairs: Vec<(u16, u16)>,
     prev: Option<GlyphSet>,
     next: Option<GlyphSet>,
     state: &mut State,
 ) -> Read<Option<Rule>> {
-    for &(from, to) in &pairs {
-        if from != to && state.gdef.class(to) == MARK {
-            state.refuse(from)?;
-        }
-    }
-    pairs.retain(|&(from, to)| from == to || state.gdef.class(to) != MARK);
+    // The edges come first, so that refusing a glyph also refuses what this rule
+    // turns into it.
     for &(from, to) in &pairs {
         state.work.spend(state.edges.len())?;
-        if from != to && !state.edges.contains(&(from, to)) {
+        if from != to && state.gdef.class(to) != MARK && !state.edges.contains(&(from, to)) {
             state.edges.push((from, to));
             state.reach.insert(to);
         }
     }
+    for &(from, to) in &pairs {
+        if from != to && (state.gdef.class(to) == MARK || state.bad.contains(to)) {
+            state.refuse(from)?;
+        }
+    }
+    pairs.retain(|&(from, _)| !state.bad.contains(from));
     if pairs.is_empty() {
         return Ok(None);
     }
