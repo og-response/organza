@@ -4,23 +4,22 @@
 use std::io;
 use std::path::Path;
 
-use objc2::AnyThread;
-use objc2_app_kit::NSBitmapImageRep;
-use objc2_core_foundation::{CGPoint, CGRect, CGSize};
-use objc2_core_graphics::{CGContext, CGImage};
-use objc2_foundation::NSData;
 use organza::{Image, MAX_IMAGE_SIDE};
 
 use crate::bitmap::{Format, with_context};
 use crate::png;
+use crate::sys::appkit::NSBitmapImageRep;
+use crate::sys::core_graphics::CGImage;
+use crate::sys::foundation::NSData;
+use crate::sys::geometry::CGRect;
 
 /// Decodes PNG, JPEG, GIF, TIFF or HEIC bytes. `None` when the system cannot
 /// decode them, or when the image has a side above [`MAX_IMAGE_SIDE`] or more
 /// than 64 million pixels.
 pub fn decode_image(bytes: &[u8]) -> Option<Image> {
-    let rep = NSBitmapImageRep::initWithData(NSBitmapImageRep::alloc(), &NSData::with_bytes(bytes))?;
-    let source = rep.CGImage()?;
-    let (width, height) = (CGImage::width(Some(&source)), CGImage::height(Some(&source)));
+    let rep = NSBitmapImageRep::from_data(&NSData::from_slice(bytes))?;
+    let source = rep.image()?;
+    let (width, height) = (source.width(), source.height());
     if !fits_decode_limit(width, height) {
         return None;
     }
@@ -59,8 +58,8 @@ pub fn encode_png(image: &Image) -> io::Result<Vec<u8>> {
 /// Draws `source` into a new buffer of premultiplied RGBA8 pixels.
 fn premultiplied_rgba(source: &CGImage, width: usize, height: usize) -> Option<Vec<u8>> {
     let mut pixels = vec![0u8; width * height * 4];
-    let rect = CGRect { origin: CGPoint { x: 0., y: 0. }, size: CGSize { width: width as f64, height: height as f64 } };
-    with_context(&mut pixels, width, height, Format::Rgba, |cx| CGContext::draw_image(Some(cx), rect, Some(source)))?;
+    let rect = CGRect::new(0., 0., width as f64, height as f64);
+    with_context(&mut pixels, width, height, Format::Rgba, |cx| cx.draw_image(rect, source))?;
     Some(pixels)
 }
 

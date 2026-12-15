@@ -1,18 +1,5 @@
 //! Shaping with CTLine and glyph rasterisation into the Metal atlases.
 
-use std::ptr::NonNull;
-
-use objc2::rc::Retained;
-use objc2_app_kit::NSFont;
-use objc2_core_foundation::{
-    CFArray, CFDictionary, CFNumber, CFRange, CFRetained, CFString, CFType, CGFloat, CGPoint, CGRect, CGSize,
-};
-use objc2_core_graphics::CGContext;
-use objc2_core_text::{
-    CTFont, CTFontDescriptor, CTFontOrientation, CTFontSymbolicTraits, CTLine, CTRun, kCTFontAttributeName,
-    kCTFontFamilyNameAttribute, kCTFontSymbolicTrait, kCTFontTraitsAttribute, kCTFontWeightTrait, kCTFontWidthTrait,
-};
-use objc2_foundation::NSString;
 use organza::hash::FastMap;
 use organza::text::{
     AtlasGlyph, FontId, FontMetrics, FontSpec, GlyphKey, SUBPIXEL_VARIANTS, ShapedGlyph, ShapedRun, TextBackend,
@@ -23,6 +10,12 @@ use organza::Room;
 use crate::atlas::SharedAtlas;
 use crate::bitmap::{Format, with_context};
 use crate::renderer::Renderer;
+use crate::sys::Retained;
+use crate::sys::appkit::NSFont;
+use crate::sys::core_foundation::{CFAttributedString, CFDictionary, CFString};
+use crate::sys::core_graphics::CGContext;
+use crate::sys::core_text::{self, CTFont, CTFontDescriptor, CTFontSymbolicTraits, CTLine};
+use crate::sys::geometry::{CGFloat, CGPoint, CGRect, CGSize};
 
 enum Face {
     System {
@@ -31,13 +24,13 @@ enum Face {
         italic: bool,
     },
     Named {
-        name: CFRetained<CFString>,
+        name: Retained<CFString>,
         weight: u16,
         italic: bool,
     },
     /// A fallback font CoreText picked for characters the face lacks.
     Concrete {
-        font: CFRetained<CTFont>,
+        font: Retained<CTFont>,
     },
 }
 
@@ -45,17 +38,35 @@ enum Face {
 /// kilobytes, and an animated text size asks for a new one every frame.
 const MAX_SIZED: usize = 512;
 
+/// The most offsets whose memory is kept after a text is shaped. A longer
+/// text, such as a large file in an input, gives its memory back.
+const MAX_KEPT: usize = 1 << 16;
+
+/// The glyphs read from a run at a time, into memory on the stack.
+const CHUNK: usize = 64;
+
+/// A face at one size, with what every text in it needs.
+#[derive(Clone)]
+struct AtSize {
+    font: Retained<CTFont>,
+    /// The attributes of a text: the font alone.
+    attributes: Retained<CFDictionary>,
+    metrics: FontMetrics,
+}
+
 /// Text for a [`Ui`](organza::Ui) on Core Text: it shapes runs, and rasterizes
 /// their glyphs into the atlases of the [`Renderer`] it was made from.
 pub struct CoreText {
     faces: Vec<Face>,
     by_spec: FastMap<FontSpec, FontId>,
     by_name: FastMap<String, FontId>,
-    sized: FastMap<(FontId, u32), CFRetained<CTFont>>,
+    sized: FastMap<(FontId, u32), AtSize>,
     glyphs: FastMap<GlyphKey, Option<AtlasGlyph>>,
     mask: SharedAtlas,
     colour: SharedAtlas,
     bitmap: Vec<u8>,
+    /// The byte of each UTF-16 unit of the text being shaped. Only its memory is kept.
+    bytes: Vec<u32>,
     /// The number of glyphs drawn into an atlas so far.
     rasterized: usize,
     /// Set when a glyph or a mask found no room, until `out_of_room` reads it.
@@ -81,21 +92,19 @@ fn css_weight(ns: CGFloat) -> u16 {
 }
 
 /// The italic face of `font`, or `font` itself when its family has none.
-fn italic_or_upright(font: CFRetained<CTFont>, italic: bool, size: CGFloat) -> CFRetained<CTFont> {
+fn italic_or_upright(font: Retained<CTFont>, italic: bool, size: CGFloat) -> Retained<CTFont> {
     if !italic {
         return font;
     }
-    let traits = CTFontSymbolicTraits::TraitItalic;
-    let italic_face = unsafe { font.copy_with_symbolic_traits(size, std::ptr::null(), traits, traits) };
-    italic_face.unwrap_or(font)
+    font.with_traits(size, CTFontSymbolicTraits::Italic).unwrap_or(font)
 }
 
 /// The face of the named family nearest to `weight` on the CSS scale. A name
 /// that is no family (a face name, for one) is that face.
-fn named_face(name: &CFString, weight: u16, size: CGFloat) -> CFRetained<CTFont> {
+fn named_face(name: &CFString, weight: u16, size: CGFloat) -> Retained<CTFont> {
     match family_face(name, weight, size) {
         Some(face) => face,
-        None => unsafe { CTFont::with_name(name, size, std::ptr::null()) },
+        None => CTFont::with_name(name, size),
     }
 }
 
@@ -103,33 +112,31 @@ fn named_face(name: &CFString, weight: u16, size: CGFloat) -> CFRetained<CTFont>
 /// Between two faces at the same distance, the lighter one up to 500 and the
 /// bolder one above it. `None` when the family has no such face, or the
 /// name is not the family's own.
-fn family_face(name: &CFString, weight: u16, size: CGFloat) -> Option<CFRetained<CTFont>> {
-    let attributes =
-        CFDictionary::<CFString, CFType>::from_slices(&[unsafe { kCTFontFamilyNameAttribute }], &[name as &CFType]);
-    let query = unsafe { CTFontDescriptor::with_attributes(attributes.as_opaque()) };
-    let faces: CFRetained<CFArray<CTFontDescriptor>> =
-        unsafe { CFRetained::cast_unchecked(query.matching_font_descriptors(None)?) };
+fn family_face(name: &CFString, weight: u16, size: CGFloat) -> Option<Retained<CTFont>> {
+    let query = CTFontDescriptor::with_attributes(&CFDictionary::pair(core_text::family_name_attribute(), name));
+    let faces = query.matching()?;
     let tie = |css: u16| if weight <= 500 { css } else { u16::MAX - css };
     let (_, descriptor) = (0..faces.len())
-        .filter_map(|i| faces.get(i))
-        .filter_map(|face| Some((css_weight_of(&face)?, face)))
+        // SAFETY: the array holds descriptors.
+        .map(|i| unsafe { faces.get::<CTFontDescriptor>(i) })
+        .filter_map(|face| Some((css_weight_of(face)?, face)))
         .min_by_key(|(css, _)| (css.abs_diff(weight), tie(*css)))?;
-    let font = unsafe { CTFont::with_font_descriptor(&descriptor, size, std::ptr::null()) };
-    (unsafe { font.family_name() }.to_string() == name.to_string()).then_some(font)
+    let font = CTFont::with_descriptor(descriptor, size);
+    (font.family_name().to_string() == name.to_string()).then_some(font)
 }
 
 /// The face's weight on the CSS scale, or `None` for a face that is italic
 /// or not of normal width. The italic face is made from the upright one.
 fn css_weight_of(face: &CTFontDescriptor) -> Option<u16> {
-    let attribute = unsafe { face.attribute(kCTFontTraitsAttribute) }?;
-    let traits: CFRetained<CFDictionary<CFString, CFType>> = unsafe { CFRetained::cast_unchecked(attribute) };
-    let number = |key: &CFString| -> Option<f64> { traits.get(key)?.downcast::<CFNumber>().ok()?.as_cgfloat() };
-    let symbolic = number(unsafe { kCTFontSymbolicTrait })? as u32;
-    let width = number(unsafe { kCTFontWidthTrait })?;
-    if symbolic & CTFontSymbolicTraits::TraitItalic.0 != 0 || width.abs() > 0.05 {
+    let traits = face.traits()?;
+    // SAFETY: the traits are objects of Core Foundation.
+    let number = |key: &CFString| unsafe { traits.get(key) }?.as_number();
+    let symbolic = CTFontSymbolicTraits(number(core_text::symbolic_trait())? as u32);
+    let width = number(core_text::width_trait())?;
+    if symbolic.contains(CTFontSymbolicTraits::Italic) || width.abs() > 0.05 {
         return None;
     }
-    Some(css_weight(number(unsafe { kCTFontWeightTrait })?))
+    Some(css_weight(number(core_text::weight_trait())?))
 }
 
 impl CoreText {
@@ -144,48 +151,57 @@ impl CoreText {
             mask: renderer.atlas.clone(),
             colour: renderer.colour.clone(),
             bitmap: Vec::new(),
+            bytes: Vec::new(),
             rasterized: 0,
             refused: false,
         }
     }
 
-    fn ctfont(&mut self, font: FontId, size: f32) -> CFRetained<CTFont> {
+    fn ctfont(&mut self, font: FontId, size: f32) -> Retained<CTFont> {
+        self.sized(font, size).font.clone()
+    }
+
+    /// The face at this size, made the first time it is asked for.
+    fn sized(&mut self, font: FontId, size: f32) -> &AtSize {
         let key = (font, size.to_bits());
-        if let Some(f) = self.sized.get(&key) {
-            return f.clone();
+        if !self.sized.contains_key(&key) {
+            let sized = self.make_sized(font, size);
+            if self.sized.len() == MAX_SIZED {
+                self.sized.clear();
+            }
+            self.sized.insert(key, sized);
         }
+        &self.sized[&key]
+    }
+
+    fn make_sized(&self, font: FontId, size: f32) -> AtSize {
         let size_cg = size as CGFloat;
         let ct = match &self.faces[font.0 as usize] {
             Face::System { weight, tabular, italic } => {
-                let ns: Retained<NSFont> = if *tabular {
-                    NSFont::monospacedDigitSystemFontOfSize_weight(size_cg, *weight)
-                } else {
-                    NSFont::systemFontOfSize_weight(size_cg, *weight)
-                };
-                // SAFETY: NSFont is toll-free bridged with CTFont.
-                let upright = unsafe { CFRetained::retain(NonNull::from(&*ns).cast::<CTFont>()) };
-                italic_or_upright(upright, *italic, size_cg)
+                let upright =
+                    if *tabular { NSFont::system_tabular(size_cg, *weight) } else { NSFont::system(size_cg, *weight) };
+                italic_or_upright(NSFont::into_ct(upright), *italic, size_cg)
             }
             Face::Named { name, weight, italic } => {
                 let upright = named_face(name, *weight, size_cg);
                 italic_or_upright(upright, *italic, size_cg)
             }
-            Face::Concrete { font } => unsafe { font.copy_with_attributes(size_cg, std::ptr::null(), None) },
+            Face::Concrete { font } => font.resized(size_cg),
         };
-        if self.sized.len() == MAX_SIZED {
-            self.sized.clear();
+        AtSize {
+            attributes: CFDictionary::pair(core_text::font_attribute(), &ct),
+            metrics: FontMetrics { ascent: ct.ascent() as f32, descent: ct.descent() as f32 },
+            font: ct,
         }
-        self.sized.insert(key, ct.clone());
-        ct
     }
 
     fn concrete_face(&mut self, font: &CTFont) -> FontId {
-        let name = unsafe { font.post_script_name() }.to_string();
+        let name = font.postscript_name().to_string();
         if let Some(&id) = self.by_name.get(&name) {
             return id;
         }
         let id = FontId(self.faces.len() as u32);
-        self.faces.push(Face::Concrete { font: unsafe { CFRetained::retain(NonNull::from(font)) } });
+        self.faces.push(Face::Concrete { font: Retained::from(font) });
         self.by_name.insert(name, id);
         id
     }
@@ -195,7 +211,7 @@ impl CoreText {
     fn rasterize(&mut self, key: GlyphKey, colour: bool) -> Result<Option<AtlasGlyph>, NoRoom> {
         let font = self.ctfont(key.font, f32::from_bits(key.size_bits));
         let scale = f32::from_bits(key.scale_bits) as CGFloat;
-        let Some(frame) = Frame::new(scaled(glyph_bounds(&font, key.glyph), scale), key.subpixel) else {
+        let Some(frame) = Frame::new(scaled(font.glyph_bounds(key.glyph), scale), key.subpixel) else {
             return Ok(None);
         };
         let format = if colour { Format::Rgba } else { Format::Alpha };
@@ -283,43 +299,33 @@ fn scaled(r: CGRect, scale: CGFloat) -> CGRect {
     }
 }
 
-fn glyph_bounds(font: &CTFont, glyph: u16) -> CGRect {
-    let mut glyph = glyph;
-    let mut bounds = CGRect::default();
-    unsafe {
-        font.bounding_rects_for_glyphs(CTFontOrientation::Default, NonNull::from(&mut glyph), &mut bounds, 1);
-    }
-    bounds
-}
-
 fn is_colour(font: &CTFont) -> bool {
-    unsafe { font.symbolic_traits() }.contains(CTFontSymbolicTraits::TraitColorGlyphs)
+    font.symbolic_traits().contains(CTFontSymbolicTraits::ColorGlyphs)
 }
 
 /// Draws `glyph` of `font`, at its logical size, into `pixels`, a frame of
 /// `format` in device pixels. The context is scaled by `scale`, so the glyph
 /// is drawn as the system draws it at that scale.
 fn draw(pixels: &mut [u8], frame: &Frame, format: Format, font: &CTFont, glyph: u16, scale: CGFloat) -> Option<()> {
-    let mut glyph = glyph;
     // The origin is at (shift - left, -bottom) in device pixels; in logical ones it is divided by the scale.
-    let mut at = CGPoint { x: (frame.shift - frame.left as CGFloat) / scale, y: -frame.bottom as CGFloat / scale };
+    let at = CGPoint { x: (frame.shift - frame.left as CGFloat) / scale, y: -frame.bottom as CGFloat / scale };
     with_context(pixels, frame.width, frame.height, format, |cx| {
         configure(cx);
-        CGContext::scale_ctm(Some(cx), scale, scale);
-        unsafe { font.draw_glyphs(NonNull::from(&mut glyph), NonNull::from(&mut at), 1, cx) };
+        cx.scale(scale, scale);
+        font.draw_glyph(glyph, at, cx);
     })
 }
 
 /// Smooth, sub-pixel placed glyphs, with font smoothing off, as Organza draws text.
 fn configure(cx: &CGContext) {
-    CGContext::set_allows_antialiasing(Some(cx), true);
-    CGContext::set_should_antialias(Some(cx), true);
-    CGContext::set_allows_font_subpixel_positioning(Some(cx), true);
-    CGContext::set_should_subpixel_position_fonts(Some(cx), true);
-    CGContext::set_allows_font_subpixel_quantization(Some(cx), false);
-    CGContext::set_should_subpixel_quantize_fonts(Some(cx), false);
-    CGContext::set_should_smooth_fonts(Some(cx), false);
-    CGContext::set_gray_fill_color(Some(cx), 0., 1.);
+    cx.set_allows_antialiasing(true);
+    cx.set_should_antialias(true);
+    cx.set_allows_font_subpixel_positioning(true);
+    cx.set_should_subpixel_position_fonts(true);
+    cx.set_allows_font_subpixel_quantization(false);
+    cx.set_should_subpixel_quantize_fonts(false);
+    cx.set_should_smooth_fonts(false);
+    cx.set_gray_fill(0., 1.);
 }
 
 impl TextBackend for CoreText {
@@ -330,7 +336,7 @@ impl TextBackend for CoreText {
         let id = FontId(self.faces.len() as u32);
         let face = match &spec.family {
             None => Face::System { weight: ns_weight(spec.weight), tabular: spec.tabular, italic: spec.italic },
-            Some(name) => Face::Named { name: CFString::from_str(name), weight: spec.weight, italic: spec.italic },
+            Some(name) => Face::Named { name: CFString::from_text(name), weight: spec.weight, italic: spec.italic },
         };
         self.faces.push(face);
         self.by_spec.insert(spec.clone(), id);
@@ -338,83 +344,58 @@ impl TextBackend for CoreText {
     }
 
     fn shape(&mut self, font: FontId, size: f32, text: &str) -> ShapedRun {
-        let ct = self.ctfont(font, size);
-        let metrics = unsafe { FontMetrics { ascent: ct.ascent() as f32, descent: ct.descent() as f32 } };
+        let AtSize { font: ct, attributes, metrics } = self.sized(font, size).clone();
         if text.is_empty() {
             return ShapedRun { glyphs: Vec::new(), width: 0., metrics };
         }
-        let string = CFString::from_str(text);
-        let key: &CFString = unsafe { kCTFontAttributeName };
-        let ct_any: &CFType = &ct;
-        let attrs = CFDictionary::<CFString, CFType>::from_slices(&[key], &[ct_any]);
-        let attributed =
-            unsafe { objc2_core_foundation::CFAttributedString::new(None, Some(&string), Some(attrs.as_opaque())) }
-                .expect("attributed string");
-        let line = unsafe { CTLine::with_attributed_string(&attributed) };
-        let utf16_to_byte: Vec<u32> = {
-            let mut map = Vec::with_capacity(text.len() + 1);
-            for (byte, ch) in text.char_indices() {
-                for _ in 0..ch.len_utf16() {
-                    map.push(byte as u32);
-                }
-            }
-            map.push(text.len() as u32);
-            map
-        };
+        let string = CFString::from_text(text);
+        let line = CTLine::new(&CFAttributedString::new(&string, &attributes));
+        let mut utf16_to_byte = std::mem::take(&mut self.bytes);
+        utf16_to_byte.clear();
+        utf16_to_byte.reserve(text.len() + 1);
+        for (byte, ch) in text.char_indices() {
+            utf16_to_byte.extend(std::iter::repeat_n(byte as u32, ch.len_utf16()));
+        }
+        utf16_to_byte.push(text.len() as u32);
         // Only text that can join characters asks Foundation for composed sequences.
-        let composed = (!never_joins(text)).then(|| NSString::from_str(text));
+        let composed = (!never_joins(text)).then(|| string.as_ns());
         let mut glyphs = Vec::with_capacity(text.len());
-        let runs = unsafe { line.glyph_runs() };
-        let count = runs.count();
-        for r in 0..count {
-            let run: &CTRun = unsafe { &*(runs.value_at_index(r) as *const CTRun) };
-            let n = unsafe { run.glyph_count() } as usize;
+        for run in line.runs() {
+            let n = run.len();
             if n == 0 {
                 continue;
             }
-            let run_font = unsafe {
-                let attrs = run.attributes();
-                let value = attrs.value((key as *const CFString).cast());
-                (!value.is_null()).then(|| &*(value as *const CTFont))
-            };
-            let face = match run_font {
-                Some(f)
-                    if !std::ptr::eq(f, &*ct)
-                        && unsafe { f.post_script_name() } != unsafe { ct.post_script_name() } =>
-                {
+            let face = match run.font() {
+                Some(f) if !std::ptr::eq(f, &*ct) && f.postscript_name() != ct.postscript_name() => {
                     self.concrete_face(f)
                 }
                 _ => font,
             };
-            let mut ids = vec![0u16; n];
-            let mut positions = vec![CGPoint::default(); n];
-            let mut indices = vec![0isize; n];
-            let all = CFRange { location: 0, length: n as isize };
-            unsafe {
-                run.glyphs(all, NonNull::new(ids.as_mut_ptr()).unwrap());
-                run.positions(all, NonNull::new(positions.as_mut_ptr()).unwrap());
-                run.string_indices(all, NonNull::new(indices.as_mut_ptr()).unwrap());
-            }
-            for k in 0..n {
-                let index = indices[k] as usize;
-                let start = match &composed {
-                    Some(ns) if index + 1 < utf16_to_byte.len() => {
-                        ns.rangeOfComposedCharacterSequenceAtIndex(index).location
-                    }
-                    _ => index,
-                };
-                let cluster = utf16_to_byte.get(start).copied().unwrap_or(text.len() as u32);
-                glyphs.push(ShapedGlyph {
-                    id: ids[k],
-                    x: positions[k].x as f32,
-                    y: positions[k].y as f32,
-                    cluster,
-                    font: face,
-                });
+            let (mut ids, mut positions, mut indices) = ([0; CHUNK], [CGPoint::default(); CHUNK], [0; CHUNK]);
+            for first in (0..n).step_by(CHUNK) {
+                let count = (n - first).min(CHUNK);
+                run.read(first, &mut ids[..count], &mut positions[..count], &mut indices[..count]);
+                for k in 0..count {
+                    let index = indices[k] as usize;
+                    let start = match composed {
+                        Some(string) if index + 1 < utf16_to_byte.len() => string.composed_character_at(index).location,
+                        _ => index,
+                    };
+                    let cluster = utf16_to_byte.get(start).copied().unwrap_or(text.len() as u32);
+                    glyphs.push(ShapedGlyph {
+                        id: ids[k],
+                        x: positions[k].x as f32,
+                        y: positions[k].y as f32,
+                        cluster,
+                        font: face,
+                    });
+                }
             }
         }
-        let width =
-            unsafe { line.typographic_bounds(std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut()) } as f32;
+        if utf16_to_byte.capacity() <= MAX_KEPT {
+            self.bytes = utf16_to_byte;
+        }
+        let width = line.width() as f32;
         ShapedRun { glyphs, width, metrics }
     }
 
@@ -541,6 +522,44 @@ mod tests {
     }
 
     #[test]
+    fn a_run_longer_than_a_chunk_is_read_whole_and_in_order() {
+        let renderer = Renderer::new().unwrap();
+        let mut t = CoreText::new(&renderer);
+        let face = t.font(&FontSpec::default());
+        for len in [1, CHUNK - 1, CHUNK, CHUNK + 1, 3 * CHUNK + 7] {
+            let text: String = ('a'..='z').cycle().take(len).collect();
+            let shaped = t.shape(face, SIZE, &text);
+            let line = CTLine::new(&CFAttributedString::new(
+                &CFString::from_text(&text),
+                &CFDictionary::pair(core_text::font_attribute(), &t.ctfont(face, SIZE)),
+            ));
+            let run = line.runs().next().expect("one run");
+            let (mut ids, mut places, mut at) = (vec![0; len], vec![CGPoint::default(); len], vec![0; len]);
+            run.read(0, &mut ids, &mut places, &mut at);
+            assert_eq!(shaped.glyphs.iter().map(|g| g.id).collect::<Vec<_>>(), ids);
+            assert_eq!(
+                shaped.glyphs.iter().map(|g| g.x).collect::<Vec<_>>(),
+                places.iter().map(|p| p.x as f32).collect::<Vec<_>>()
+            );
+            assert_eq!(shaped.glyphs.iter().map(|g| g.cluster as isize).collect::<Vec<_>>(), at);
+        }
+    }
+
+    #[test]
+    fn the_offsets_of_a_very_long_text_are_not_kept() {
+        let renderer = Renderer::new().unwrap();
+        let mut t = CoreText::new(&renderer);
+        let face = t.font(&FontSpec::default());
+        t.shape(face, SIZE, "short");
+        let kept = t.bytes.capacity();
+        assert!(kept >= 6);
+        t.shape(face, SIZE, "tiny");
+        assert_eq!(t.bytes.capacity(), kept, "the memory is used again");
+        t.shape(face, SIZE, &"x ".repeat(MAX_KEPT));
+        assert_eq!(t.bytes.capacity(), 0);
+    }
+
+    #[test]
     fn a_mark_keeps_its_vertical_offset() {
         let renderer = Renderer::new().unwrap();
         let mut t = CoreText::new(&renderer);
@@ -585,12 +604,11 @@ mod tests {
         let mut pixels = vec![0u8; w * h * format.bytes_per_pixel()];
         let scale = scale as CGFloat;
         let bottom = at.top as CGFloat - h as CGFloat;
-        let mut glyph = key.glyph;
-        let mut origin = CGPoint { x: -at.left as CGFloat / scale, y: -bottom / scale };
+        let origin = CGPoint { x: -at.left as CGFloat / scale, y: -bottom / scale };
         with_context(&mut pixels, w, h, format, |cx| {
             configure(cx);
-            CGContext::scale_ctm(Some(cx), scale, scale);
-            unsafe { font.draw_glyphs(NonNull::from(&mut glyph), NonNull::from(&mut origin), 1, cx) };
+            cx.scale(scale, scale);
+            font.draw_glyph(key.glyph, origin, cx);
         })
         .expect("a bitmap context");
         pixels
@@ -823,7 +841,7 @@ mod tests {
 
     fn postscript(t: &mut CoreText, spec: FontSpec) -> String {
         let id = t.font(&spec);
-        unsafe { t.ctfont(id, SIZE).post_script_name() }.to_string()
+        t.ctfont(id, SIZE).postscript_name().to_string()
     }
 
     fn named(family: &str, weight: u16, italic: bool) -> FontSpec {

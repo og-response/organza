@@ -1,9 +1,9 @@
 # Roadmap
 
 Organza is written from scratch: the node tree, layers, encoding, patching,
-layout, text layout, the Metal renderer and its shaders. The layout follows
-the code of Taffy. Organza uses `objc2` bindings to reach AppKit, Metal and CoreText, and
-CoreText to rasterize glyphs. The benchmark app is a rebuild of GPUI Fast's
+input, layout, text layout, the Metal renderer and its shaders, and the bindings
+that reach AppKit, Metal and CoreText on macOS. The layout follows the code of
+Taffy. CoreText rasterizes glyphs. The benchmark app is a rebuild of GPUI Fast's
 `gpui_perf`; see NOTICE.
 
 Each step lands with tests, the differential fuzz and a look at the running
