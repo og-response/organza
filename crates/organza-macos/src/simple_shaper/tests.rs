@@ -3,7 +3,7 @@
 //! shapes the text and after many others.
 
 use super::*;
-use crate::simple_shaper::{Fast, MAX_LEARNED, MAX_PER_SIZE, MAX_TEXT};
+use crate::simple_shaper::{END, Fast, MAX_LEARNED, MAX_PER_SIZE, MAX_TEXT, Script};
 use crate::sys::core_foundation::CFAttributedString;
 
 /// The faces of the measurements: SF at four weights, with tabular figures and
@@ -151,15 +151,21 @@ const MARKS: &[&str] = &[".", ",", ":", "!", "?", ";", " —", "…", " – ", "
 
 /// A text such as an interface shows: words in four scripts, numbers, prices,
 /// percents, times, dates and codes. One in seventeen is a paragraph of such
-/// texts, of up to [`MAX_TEXT`] bytes.
+/// texts of one script, of up to [`MAX_TEXT`] bytes.
 fn text(rng: &mut Rng) -> String {
     if rng.below(17) > 0 {
         return short_text(rng);
     }
     let mut s = String::new();
+    let mut script = Script::Common;
     let most = 64 + rng.below(MAX_TEXT - 64);
     loop {
         let more = short_text(rng);
+        match Script::of_text(&more) {
+            Some(Script::Common) => {}
+            Some(own) if script == Script::Common || own == script => script = own,
+            _ => continue,
+        }
         if s.len() + more.len() + 1 > most {
             return s;
         }
@@ -168,7 +174,8 @@ fn text(rng: &mut Rng) -> String {
     }
 }
 
-/// A text of a few words. One in sixteen is of characters from all the fast
+/// A text of a few words. One in sixteen is of words of three scripts, which
+/// the fast path does not take, and one of characters from all the fast
 /// ranges, which fonts lack, split or join more often.
 fn short_text(rng: &mut Rng) -> String {
     let words = |rng: &mut Rng, list: &[&str], most: usize| {
@@ -203,7 +210,8 @@ fn short_text(rng: &mut Rng) -> String {
         10 => format!("{}{}", rng.pick(&["Row ", "#", "No. ", "v", "ID-", "S", "№ "]), rng.below(100_000)),
         11 => format!("{}.{}{}", rng.below(1000), rng.below(100), rng.pick(&["M", "K", "B", " shares", ""])),
         12 => format!("{} {}{}", rng.pick(ENGLISH), rng.below(1000), rng.pick(MARKS)),
-        13 | 14 => format!("{} {} {}", rng.pick(RUSSIAN), rng.pick(GREEK), rng.pick(LATIN)),
+        13 => format!("{} {} {}", rng.pick(RUSSIAN), rng.pick(GREEK), rng.pick(LATIN)),
+        14 => format!("{} {}, {}", rng.pick(GREEK), rng.below(100), rng.pick(GREEK)),
         _ => {
             let fast: Vec<char> =
                 (0x20..0x2213).filter_map(char::from_u32).filter(|&c| organza::font_tables::is_fast_char(c)).collect();
@@ -364,7 +372,7 @@ fn a_text_the_plan_refuses_takes_core_texts_path_and_learns_nothing() {
     assert_eq!(t.sized[&(face, 13f32.to_bits())].learned.len(), 0);
 }
 
-/// Texts of random characters, almost each pair new, make a size start over in three sizes, and all sizes in six.
+/// Texts of random Latin letters, almost each pair new, make a size start over in three sizes, and all sizes in six.
 #[test]
 fn the_learned_advances_are_bounded_for_each_size_and_for_all() {
     let renderer = Renderer::new().unwrap();
@@ -374,7 +382,7 @@ fn the_learned_advances_are_bounded_for_each_size_and_for_all() {
     let font = t.ctfont(face, 13.);
     let attributes = CFDictionary::pair(core_text::font_attribute(), &font);
     let plan = t.simple.plan(face, &font, &attributes, &t.line_text).expect("SF has a plan");
-    let letters: Vec<char> = plan.safe_chars().filter(|c| c.is_alphabetic()).collect();
+    let letters: Vec<char> = plan.safe_chars().filter(|&c| Script::of(c) == Some(Script::Latin)).collect();
     let mut rng = Rng(7);
     let (mut most, mut fullest, mut started_over) = (0, 0, 0);
     for i in 0..4000 {
@@ -392,4 +400,103 @@ fn the_learned_advances_are_bounded_for_each_size_and_for_all() {
     }
     eprintln!("at most {most} advances, {fullest} in one size; {started_over} times a size or all started over");
     assert!(fullest > MAX_PER_SIZE * 9 / 10 && most > MAX_LEARNED * 9 / 10 && started_over > 3);
+}
+
+/// Core Text gives punctuation, digits and spaces the script of a letter near them, and Rockwell kerns `«Y` in a
+/// Cyrillic run otherwise than in a Latin one. A text of two scripts teaches nothing, and so `«Yes»` after `Да «Yes»`
+/// is as Core Text shapes it alone.
+#[test]
+fn the_advances_of_punctuation_are_those_of_the_script_of_its_text() {
+    let renderer = Renderer::new().unwrap();
+    let mut t = CoreText::new(&renderer);
+    let face = t.font(&FontSpec { family: Some("Rockwell".into()), ..FontSpec::default() });
+    assert_eq!(t.ctfont(face, 13.).family_name().to_string(), "Rockwell", "Rockwell ships with macOS");
+    for text in ["Да «Yes»", "Да «Yes»", "«Yes»", "«Yes»"] {
+        let run = t.shape(face, 13., text);
+        assert_as_core_text(&mut t, face, 13., text, &run, "Rockwell at 13");
+    }
+    assert!(fast(&mut t, face, 13., "Да «Yes»").is_none(), "a text of two scripts is not taken");
+    let run = fast(&mut t, face, 13., "«Yes»").expect("a text of one script is");
+    assert_as_core_text(&mut t, face, 13., "«Yes»", &run, "Rockwell at 13");
+}
+
+/// Every fast character packs into the key of an advance, and has the script Unicode gives it.
+#[test]
+fn every_fast_character_fits_the_key_and_has_its_script() {
+    for c in (0..0x3000).filter_map(char::from_u32).filter(|&c| organza::font_tables::is_fast_char(c)) {
+        assert!((c as u32) < u32::from(END), "{c:?}");
+        let script = Script::of(c);
+        if c.is_ascii() || matches!(c as u32, 0xA0..=0x24F) {
+            let latin = c.is_alphabetic() && c != 'µ';
+            assert_eq!(script == Some(Script::Latin), latin, "{c:?}");
+        }
+    }
+    let cases = [
+        ('A', Some(Script::Latin)),
+        ('ª', Some(Script::Latin)),
+        ('µ', Some(Script::Common)),
+        ('×', Some(Script::Common)),
+        ('Ω', Some(Script::Greek)),
+        ('\u{375}', Some(Script::Greek)),
+        ('\u{374}', Some(Script::Common)),
+        ('\u{387}', Some(Script::Common)),
+        ('\u{3E2}', None),
+        ('Ж', Some(Script::Cyrillic)),
+        ('\u{482}', Some(Script::Cyrillic)),
+        ('«', Some(Script::Common)),
+        ('€', Some(Script::Common)),
+        ('№', Some(Script::Common)),
+    ];
+    for (c, script) in cases {
+        assert_eq!(Script::of(c), script, "{c:?}");
+    }
+    assert_eq!(Script::of_text("12:30, «»"), Some(Script::Common));
+    assert_eq!(Script::of_text("«Yes» 12"), Some(Script::Latin));
+    assert_eq!(Script::of_text("Да, 12"), Some(Script::Cyrillic));
+    assert_eq!(Script::of_text("Да «Yes»"), None);
+    assert_eq!(Script::of_text("Ρ2’V"), None);
+}
+
+/// Short texts drawn from a few characters at a time, so that pairs are soon known and new texts of known pairs reach
+/// the fast path the first time they are shaped. Rockwell and Tahoma kern punctuation and digits otherwise in Latin,
+/// Greek and Cyrillic runs. Each text is compared with a fresh CTLine before it is shaped and after.
+#[test]
+fn new_texts_of_known_pairs_are_as_core_text_shapes_them() {
+    const POOL: &str =
+        "AVTWYLPFKJkvwyoaefiltrj.,:;-–—'’\"“”«»()[]/0123456789 АВТУГДЬЪЫЯавтугдбп ΑΤΥΡΛΔαβγό€$£%№…‹›‚„•′″";
+    let pool: Vec<char> = POOL.chars().collect();
+    let renderer = Renderer::new().unwrap();
+    let mut t = CoreText::new(&renderer);
+    let named = |family: &str, weight| FontSpec { family: Some(family.into()), weight, ..FontSpec::default() };
+    let faces = [
+        ("SF 400", FontSpec::default()),
+        ("Rockwell 400", named("Rockwell", 400)),
+        ("Rockwell 700", named("Rockwell", 700)),
+        ("Tahoma 400", named("Tahoma", 400)),
+    ];
+    let (mut all, mut shaped) = (0, 0);
+    for (name, spec) in faces {
+        let face = t.font(&spec);
+        for size in [9f32, 13., 22.] {
+            let what = format!("{name} at {size}");
+            let mut rng = Rng(0x1234_5678 ^ (face.0 as u64) << 32 ^ size.to_bits() as u64);
+            for _ in 0..30 {
+                let alphabet: Vec<char> = (0..3 + rng.below(8)).map(|_| pool[rng.below(pool.len())]).collect();
+                for _ in 0..40 {
+                    let s: String = (0..1 + rng.below(9)).map(|_| alphabet[rng.below(alphabet.len())]).collect();
+                    if let Some(run) = fast(&mut t, face, size, &s) {
+                        assert_as_core_text(&mut t, face, size, &s, &run, &format!("{what}, new"));
+                        shaped += 1;
+                    }
+                    t.shape(face, size, &s);
+                    if let Some(run) = fast(&mut t, face, size, &s) {
+                        assert_as_core_text(&mut t, face, size, &s, &run, &format!("{what}, learned"));
+                    }
+                    all += 1;
+                }
+            }
+        }
+    }
+    eprintln!("{all} texts: {shaped} on the fast path the first time they were shaped");
+    assert!(shaped * 5 > all, "only {shaped} of {all} new texts on the fast path");
 }
