@@ -183,17 +183,25 @@ fn substitutions(layout: &Layout, lookup: &Lookup, state: &mut State) -> Read<(V
         }
         5 | 6 => {
             for &subtable in &lookup.subtables {
-                let mut found = Vec::new();
+                // The glyphs to refuse are a set, as the rules of a class set share them.
+                let (mut refused, mut simple) = (Glyphs::default(), Vec::new());
                 context::rules(subtable, lookup.kind == 6, &live, &state.work, |r| {
-                    found.push(context_rule(layout, r, &live, state)?);
+                    match context_rule(layout, &r, &live, state)? {
+                        Outcome::Dead => {}
+                        Outcome::Refuse => {
+                            for &glyph in r.first {
+                                refused.insert(glyph);
+                            }
+                        }
+                        Outcome::Simple(pairs, prev, next) => simple.push((pairs, prev, next)),
+                    }
                     Ok(())
                 })?;
-                for outcome in found {
-                    match outcome {
-                        Outcome::Dead => {}
-                        Outcome::Refuse(first) => first.into_iter().try_for_each(|g| state.refuse(g))?,
-                        Outcome::Simple(pairs, prev, next) => rules.extend(rule(pairs, prev, next, state)?),
-                    }
+                for glyph in refused.iter() {
+                    state.refuse(glyph)?;
+                }
+                for (pairs, prev, next) in simple {
+                    rules.extend(rule(pairs, prev, next, state)?);
                 }
             }
         }
@@ -207,14 +215,16 @@ enum Outcome {
     /// No string the plan takes matches it.
     Dead,
     /// It does what the plan cannot: its first glyphs are refused.
-    Refuse(Vec<u16>),
+    Refuse,
     /// One glyph changed by the glyph before and the one after.
     Simple(Vec<(u16, u16)>, Option<GlyphSet>, Option<GlyphSet>),
 }
 
-fn context_rule(layout: &Layout, rule: context::Rule, live: &Glyphs, state: &State) -> Read<Outcome> {
+fn context_rule(layout: &Layout, rule: &context::Rule, live: &Glyphs, state: &State) -> Read<Outcome> {
     let parts = || rule.input.iter().chain(&rule.backtrack).chain(&rule.lookahead);
-    state.work.spend(1 + rule.input.len() + rule.backtrack.len() + rule.lookahead.len())?;
+    // The first glyphs count too: every rule of a class set starts at all of them.
+    let len = rule.first.len() + rule.input.len() + rule.backtrack.len() + rule.lookahead.len();
+    state.work.spend(1 + len)?;
     for part in parts() {
         if !part.alive(live, &state.work)? {
             return Ok(Outcome::Dead);
@@ -225,15 +235,15 @@ fn context_rule(layout: &Layout, rule: context::Rule, live: &Glyphs, state: &Sta
         && rule.lookahead.len() <= 1
         && rule.records.iter().all(|r| r.0 == 0);
     if !simple {
-        return Ok(Outcome::Refuse(rule.first));
+        return Ok(Outcome::Refuse);
     }
     let mut pairs = Vec::with_capacity(rule.first.len());
-    for &glyph in &rule.first {
+    for &glyph in rule.first {
         let mut out = glyph;
         for &(_, index) in &rule.records {
             let nested = layout.lookup(index as usize, &state.work)?;
             if nested.kind != 1 || state.gdef.skips(nested.flag, out) {
-                return Ok(Outcome::Refuse(rule.first));
+                return Ok(Outcome::Refuse);
             }
             out = single_lookup(&nested, out, &state.work)?.unwrap_or(out);
         }

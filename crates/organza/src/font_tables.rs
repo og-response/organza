@@ -257,7 +257,7 @@ impl SimplePlan {
         let cmap = within("cmap", tables.cmap.ok_or(read::fail("no table")).and_then(|t| cmap::Cmap::read(t, &work)))?;
         let mut glyphs = Glyphs::default();
         for (slot, c) in fast_chars() {
-            let glyph = within("cmap", cmap.glyph(c))?;
+            let glyph = within("cmap", cmap.glyph(c, &work))?;
             self.cmap[slot] = glyph;
             if glyph != 0 {
                 glyphs.insert(glyph);

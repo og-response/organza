@@ -39,7 +39,9 @@ impl<'a> Cmap<'a> {
     }
 
     /// The glyph of `c`, or 0 when the font has none or its subtables disagree.
-    pub fn glyph(&self, c: char) -> Read<u16> {
+    /// Each subtable read is work: a hostile font can point many records at one.
+    pub fn glyph(&self, c: char, work: &Work) -> Read<u16> {
+        work.spend(self.subtables.len())?;
         let mut found = None;
         for &subtable in &self.subtables {
             let glyph = glyph(subtable, c as u32)?;

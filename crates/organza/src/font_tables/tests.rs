@@ -603,6 +603,23 @@ fn a_feature_variation_makes_its_lookups_unsafe() {
     assert_eq!(unsafe_chars(&plan), "a");
 }
 
+#[test]
+fn many_changes_of_feature_variations_are_read_in_a_moment() {
+    // A language system of 65,535 features that are all feature 0, which latn,
+    // cyrl and grek fall back to, and one record of 65,535 changes to feature 1.
+    let n = u16::MAX;
+    let langsys = b().u16(0).u16(0xFFFF).u16(n).u16s(&vec![0; n as usize]);
+    let scripts = b().u16(1).tag(b"DFLT").off16(b().off16(langsys).u16(0));
+    let features = b().u16(1).tag(b"kern").off16(b().u16(0).u16(0));
+    let substitution = (0..n).fold(b().u16s(&[1, 0]).u16(n), |s, _| s.u16(1).u32(0));
+    let variations = b().u16s(&[1, 0]).u32(1).u32(0).off32(substitution);
+    let table = b().u16s(&[1, 1]).off16(scripts).off16(features).off16(b().u16(0)).off32(variations).build();
+    let start = std::time::Instant::now();
+    let plan = font().gsub(table).plan();
+    assert_eq!(plan.refused(), None);
+    assert!(start.elapsed() < std::time::Duration::from_secs(2), "read in {:?}", start.elapsed());
+}
+
 fn gpos_font(lookups: Vec<B>) -> Font {
     Font { gpos: Some(layout(&[(b"kern", &(0..lookups.len() as u16).collect::<Vec<_>>())], lookups)), ..font() }
 }
@@ -747,6 +764,35 @@ fn many_records_on_one_large_part_run_out_of_work() {
     assert_eq!(plan.refused().map(|r| r.reason), Some("the tables take too long to read"));
     assert_eq!(plan.safe_chars().count(), 0);
     eprintln!("ran out of work in {:?}", start.elapsed());
+}
+
+#[test]
+fn many_rules_on_many_first_glyphs_run_out_of_work() {
+    // About a thousand characters, each its own glyph, and a chained context by
+    // classes whose one class takes them all: 32,000 rules that are one rule.
+    let groups = [(0x20, 0x7E, 1), (0xA0, 0x24F, 100), (0x370, 0x4FF, 600)];
+    let subtable = groups.iter().fold(b().u16s(&[12, 0]).u32(16 + 12 * 3).u32(0).u32(3), |s, &(first, last, glyph)| {
+        s.u32(first).u32(last).u32(glyph)
+    });
+    let cmap = b().u16s(&[0, 1, 3, 10]).off32(subtable).build();
+    let n = 32_000u16;
+    // Two glyphs before, so that the plan refuses the rule.
+    let set = b().u16(n).u16s(&vec![2 + 2 * n; n as usize]).u16s(&[2, 0, 0, 1, 0, 0]);
+    let chain = b().u16(2).off16(b().u16s(&[2, 1, 0, 0xFFFF, 0])).u16s(&[0, 0, 0]).u16(1).off16(set);
+    let gsub = layout(&[(b"calt", &[0])], vec![lookup(6, 0, vec![chain])]);
+    let plan = SimplePlan::new(&FontTables { cmap: Some(&cmap), gsub: Some(&gsub), ..FontTables::default() });
+    assert_eq!(plan.refused().map(|r| r.reason), Some("the tables take too long to read"));
+}
+
+#[test]
+fn many_cmap_records_on_one_subtable_run_out_of_work() {
+    let n = u16::MAX;
+    let subtable_at = 4 + 8 * n as u32;
+    let mut cmap = (0..n).fold(b().u16(0).u16(n), |t, _| t.u16s(&[3, 1]).u32(subtable_at)).build();
+    cmap.extend(b().u16s(&[0, 262, 0]).build());
+    cmap.extend((0..=255u8).map(|c| c.wrapping_add(3)));
+    let plan = SimplePlan::new(&FontTables { cmap: Some(&cmap), ..FontTables::default() });
+    assert_eq!(plan.refused().map(|r| r.reason), Some("the tables take too long to read"));
 }
 
 #[test]

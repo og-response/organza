@@ -40,7 +40,7 @@ pub(super) fn within<T>(table: &'static str, read: Read<T>) -> Read<T> {
 pub(super) struct Work(Cell<u64>);
 
 /// Enough for the system's fonts a hundred times over: a plan for SF takes about
-/// 25,000. Running out takes a fraction of a second.
+/// 33,000. Running out takes a fraction of a second.
 pub(super) const WORK: u64 = 1 << 22;
 
 impl Work {

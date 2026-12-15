@@ -50,9 +50,10 @@ impl Part<'_> {
 }
 
 /// One rule: the live glyphs it may start at, what the other positions match,
-/// and the nested lookups as (position, lookup index).
+/// and the nested lookups as (position, lookup index). The rules of a class set
+/// share their first glyphs.
 pub(super) struct Rule<'s> {
-    pub first: Vec<u16>,
+    pub first: &'s [u16],
     /// The input positions after the first.
     pub input: Vec<Part<'s>>,
     /// The glyphs before, nearest first.
@@ -83,7 +84,7 @@ pub(super) fn rules(
                     let lists = lists(rule, chain, work)?;
                     let parts = |values: Vec<u16>| values.into_iter().map(Part::Glyph).collect();
                     each(Rule {
-                        first: vec![glyph],
+                        first: std::slice::from_ref(&glyph),
                         input: parts(lists.input),
                         backtrack: parts(lists.backtrack),
                         lookahead: parts(lists.lookahead),
@@ -127,7 +128,7 @@ pub(super) fn rules(
                     let parts =
                         |values: Vec<u16>, classes| values.into_iter().map(|c| Part::Class(classes, c)).collect();
                     each(Rule {
-                        first: first.clone(),
+                        first: &first,
                         input: parts(lists.input, &input_classes),
                         backtrack: parts(lists.backtrack, &backtrack_classes),
                         lookahead: parts(lists.lookahead, &lookahead_classes),
@@ -161,7 +162,7 @@ pub(super) fn rules(
                 return Ok(());
             }
             each(Rule {
-                first,
+                first: &first,
                 input: input.into_iter().map(coverage).collect::<Read<_>>()?,
                 backtrack: backtrack.into_iter().map(coverage).collect::<Read<_>>()?,
                 lookahead: lookahead.into_iter().map(coverage).collect::<Read<_>>()?,
