@@ -332,6 +332,49 @@ characters are those the measurements found (SF splits Ĳ, Ŀ, ǅ and their kin
 in two and joins two em dashes; Helvetica Neue joins 'f'), and the glyphs of
 every string a plan takes are those of a CTLine.
 
+## Shaping simple text on macOS
+
+`CoreText` shapes a text without a CTLine when the plan of its face takes the
+text and every glyph and advance in it was learned (`simple_shaper.rs`). Its
+glyphs, x of each glyph, y and width are then those of a fresh CTLine, bit for
+bit after the cast to `f32`, and it calls no system function and allocates
+nothing.
+
+- The plan is made once for each face, from its tables, and the faces of one
+  font file share it. A face whose Cyrillic б, г, д, п or т a line does not
+  give its own glyph (a `locl` the plan does not read) has no fast path.
+- A character's glyph is the one a CTLine gives it alone, which carries the
+  features the face asks for, such as tabular figures, unless a context of the
+  plan changes it. An advance is kept for the character, its glyph, the next
+  character and glyph, and whether a glyph of the line is not the font's own:
+  Core Text gives one glyph two advances for µ and μ, and shifts every advance
+  of a line a little when it substitutes a glyph.
+- x is the sum of the advances before it, added in `f64` from 0 and then cast;
+  the width is the whole sum.
+- A text the plan takes but whose pairs are not all known is drawn from its
+  CTLine, as before, and then learned from a second CTLine: Core Text gives a
+  pair a slightly different advance the first time it uses it. That line is
+  checked whole first (one run of the face asked for, the glyphs the fast path
+  would give, y of 0, each x equal to the sum, the width equal as an `f32`, and
+  no advance that disagrees with one learned before), or nothing is learned.
+- Texts longer than 4096 bytes are not taken: Core Text kerns no pair of a line
+  longer than 10 240 UTF-16 units.
+- A size keeps at most 16 384 advances, and all sizes together 65 536 (about
+  2 MB): past that, the size or all sizes start over. They go with the font of
+  their size when the backend drops it.
+
+Every other text takes a CTLine made from one attributed string of Organza's
+own, used again for every line: its string reads the UTF-16 units where the
+object keeps them, and its copy is itself. A run's font is matched to its face
+by its pointer before its name.
+
+The tests compare the fast path with a fresh CTLine for SF at 400, 500, 600 and
+700, with tabular figures and in italic, Menlo and Helvetica Neue, at sizes 11
+to 32, on 19 200 texts in a normal run (each the first time it is shaped fast
+and again after all the others) and on 2.56 million in an ignored test. With
+`malloc_logger`, a new simple text takes no `malloc` once warm
+(`tests/shape_malloc.rs`); texts of other scripts still take Core Text's own.
+
 ## Layout engine
 
 Organza has its own flexbox, block, grid and absolute layout, on its own node
@@ -480,7 +523,8 @@ The numbers are in [BENCHMARKS.md](../BENCHMARKS.md#memory-while-a-tree-is-built
 
 Once a page is warm, a text never seen before takes no Rust allocation, with
 FakeText and with Core Text (`crates/organza-macos/tests/text_memory.rs`).
-Core Text's own `malloc`s for the line are not counted there.
+Core Text's own `malloc`s for the line are not counted there; a simple text on
+the fast path above takes none.
 
 - `TextBackend::shape_into` shapes into a run the caller has. Core Text,
   FakeText and cosmic-text write the glyphs into its list. A backend that does
