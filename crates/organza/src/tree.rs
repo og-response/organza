@@ -1135,7 +1135,9 @@ impl Ui {
         t.text = String::new();
         t.style = self.base_style.clone();
         t.spans = Box::default();
-        t.run = None;
+        if let Some(run) = t.run.take() {
+            self.shapes.keep_composed(run);
+        }
         t.cut = None;
         t.lines.clear();
         self.spare_texts.push(t);
@@ -1744,11 +1746,15 @@ impl Ui {
         if in_place {
             t.lines.clear();
             t.lines.push(LineSpan::whole(&run));
-            t.run = Some(run);
+        } else {
+            t.lines_width = f32::NAN;
+        }
+        if let Some(old) = t.run.replace(run) {
+            self.shapes.keep_composed(old);
+        }
+        if in_place {
             self.queue_paint(n);
         } else {
-            t.run = Some(run);
-            t.lines_width = f32::NAN;
             let layer = self.nodes[n as usize].layer;
             self.mark_layout(n);
             self.touch(n);

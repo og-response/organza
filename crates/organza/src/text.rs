@@ -493,6 +493,8 @@ pub(crate) struct ShapeCache {
     took_spare: bool,
     /// Collections in a row since a miss last took a spare.
     quiet: u8,
+    /// A run a rich text composed that nothing holds any more, kept for the next one.
+    composed: Option<Rc<ShapedRun>>,
     bytes: usize,
     /// The bytes and entries the next collection waits for.
     byte_limit: usize,
@@ -516,6 +518,7 @@ impl Default for ShapeCache {
             spare_bytes: 0,
             took_spare: false,
             quiet: 0,
+            composed: None,
             bytes: 0,
             byte_limit: SHAPE_CACHE_BYTE_CAP,
             len_limit: SHAPE_CACHE_SOFT_CAP,
@@ -702,6 +705,19 @@ impl ShapeCache {
         if small && room && Rc::get_mut(&mut run).is_some() {
             self.spare_bytes += bytes;
             self.spares.push(Spare { text, run });
+        }
+    }
+
+    /// A run for a rich text to compose into: the one kept, or a new one. Nothing else holds it.
+    pub(crate) fn take_composed(&mut self) -> Rc<ShapedRun> {
+        self.composed.take().unwrap_or_default()
+    }
+
+    /// Keeps a text's run that it no longer shows for the next rich text, if nothing else holds it and its glyphs
+    /// take little room. Such a run is no entry of the cache, which holds its own, so a rich text composed it.
+    pub(crate) fn keep_composed(&mut self, mut run: Rc<ShapedRun>) {
+        if Rc::get_mut(&mut run).is_some_and(|r| r.glyphs.capacity() <= SPARE_MOST) {
+            self.composed = Some(run);
         }
     }
 
