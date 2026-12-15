@@ -115,6 +115,13 @@ pub trait TextBackend {
     fn font(&mut self, spec: &FontSpec) -> FontId;
     /// Shapes `text` at `size` logical pixels into a run of glyphs.
     fn shape(&mut self, font: FontId, size: f32, text: &str) -> ShapedRun;
+    /// Shapes `text` into `out`, in place of the run it held. A backend that
+    /// writes the glyphs into `out.glyphs` keeps that list's memory, so a run
+    /// whose glyphs fit in it allocates nothing. By default this is
+    /// [`TextBackend::shape`], which makes a new list.
+    fn shape_into(&mut self, font: FontId, size: f32, text: &str, out: &mut ShapedRun) {
+        *out = self.shape(font, size, text);
+    }
     /// Rasterises the glyph into the atlas on first use. `None` when the
     /// glyph has no pixels.
     fn glyph(&mut self, key: GlyphKey) -> Option<AtlasGlyph>;
@@ -695,21 +702,24 @@ impl TextBackend for FakeText {
     }
 
     fn shape(&mut self, font: FontId, size: f32, text: &str) -> ShapedRun {
+        let mut run = ShapedRun::default();
+        self.shape_into(font, size, text, &mut run);
+        run
+    }
+
+    fn shape_into(&mut self, font: FontId, size: f32, text: &str, out: &mut ShapedRun) {
         self.shaped += 1;
         let advance = size * 0.5;
-        let glyphs = text
-            .char_indices()
-            .enumerate()
-            .map(|(i, (byte, ch))| ShapedGlyph {
-                id: fake_glyph_id(ch),
-                x: i as f32 * advance,
-                y: 0.,
-                cluster: byte as u32,
-                font,
-            })
-            .collect::<Vec<_>>();
-        let width = glyphs.len() as f32 * advance;
-        ShapedRun { glyphs, width, metrics: FontMetrics { ascent: size * 0.8, descent: size * 0.2 } }
+        out.glyphs.clear();
+        out.glyphs.extend(text.char_indices().enumerate().map(|(i, (byte, ch))| ShapedGlyph {
+            id: fake_glyph_id(ch),
+            x: i as f32 * advance,
+            y: 0.,
+            cluster: byte as u32,
+            font,
+        }));
+        out.width = out.glyphs.len() as f32 * advance;
+        out.metrics = FontMetrics { ascent: size * 0.8, descent: size * 0.2 };
     }
 
     fn glyph(&mut self, key: GlyphKey) -> Option<AtlasGlyph> {

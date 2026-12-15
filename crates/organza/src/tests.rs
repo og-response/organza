@@ -1876,6 +1876,9 @@ impl crate::text::TextBackend for Recording {
     fn shape(&mut self, font: crate::text::FontId, size: f32, text: &str) -> crate::text::ShapedRun {
         self.inner.shape(font, size, text)
     }
+    fn shape_into(&mut self, font: crate::text::FontId, size: f32, text: &str, out: &mut crate::text::ShapedRun) {
+        self.inner.shape_into(font, size, text, out)
+    }
     fn glyph(&mut self, key: GlyphKey) -> Option<crate::text::AtlasGlyph> {
         self.keys.borrow_mut().push(key);
         self.inner.glyph(key)
@@ -3443,6 +3446,9 @@ impl crate::text::TextBackend for Tight {
     fn shape(&mut self, font: crate::text::FontId, size: f32, text: &str) -> crate::text::ShapedRun {
         self.inner.shape(font, size, text)
     }
+    fn shape_into(&mut self, font: crate::text::FontId, size: f32, text: &str, out: &mut crate::text::ShapedRun) {
+        self.inner.shape_into(font, size, text, out)
+    }
     fn glyph(&mut self, key: GlyphKey) -> Option<crate::text::AtlasGlyph> {
         if key.glyph == ' ' as u16 {
             return None;
@@ -3716,6 +3722,9 @@ impl crate::text::TextBackend for KeyLog {
     }
     fn shape(&mut self, font: FontId, size: f32, text: &str) -> crate::text::ShapedRun {
         self.inner.shape(font, size, text)
+    }
+    fn shape_into(&mut self, font: FontId, size: f32, text: &str, out: &mut crate::text::ShapedRun) {
+        self.inner.shape_into(font, size, text, out)
     }
     fn glyph(&mut self, key: GlyphKey) -> Option<crate::text::AtlasGlyph> {
         self.keys.borrow_mut().push(key);
