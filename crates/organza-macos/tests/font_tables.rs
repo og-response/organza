@@ -306,7 +306,9 @@ fn mutate(bytes: &mut Vec<u8>, rng: &mut Rng) {
 }
 
 /// The real tables of the system's fonts, each changed a little, never make a
-/// plan panic, and a plan of them takes only characters the font has.
+/// plan panic. Where the cmap is not changed, a plan takes only characters the
+/// font has, with the glyphs Core Text gives them; Core Text reads the font as
+/// it is, so a changed cmap has nothing to be checked against.
 #[test]
 fn changed_system_tables_never_make_a_plan_panic() {
     let count: usize = std::env::var("ORGANZA_FONT_FUZZ").ok().and_then(|s| s.parse().ok()).unwrap_or(60);
@@ -323,10 +325,12 @@ fn changed_system_tables_never_make_a_plan_panic() {
     for _ in 0..count {
         let (font, tables) = &fonts[rng.below(fonts.len())];
         let mut tables = tables.clone();
-        let present: Vec<usize> = (1..tables.len()).filter(|&i| tables[i].is_some()).collect();
+        let present: Vec<usize> = (0..tables.len()).filter(|&i| tables[i].is_some()).collect();
+        let mut cmap_changed = false;
         for _ in 0..1 + rng.below(3) {
             let pick = present[rng.below(present.len())];
             mutate(tables[pick].as_mut().unwrap(), &mut rng);
+            cmap_changed |= pick == 0;
         }
         let table = |i: usize| tables[i].as_deref();
         let start = Instant::now();
@@ -342,6 +346,9 @@ fn changed_system_tables_never_make_a_plan_panic() {
         });
         slowest = slowest.max(start.elapsed());
         refused += plan.refused().is_some() as usize;
+        if cmap_changed {
+            continue;
+        }
         for c in plan.safe_chars() {
             let (mut unit, mut glyph) = ([0; 2], [0; 1]);
             c.encode_utf16(&mut unit);
