@@ -392,10 +392,11 @@ fn a_plain_text_keeps_no_spans() {
 }
 
 #[test]
-fn a_text_node_grows_by_at_most_sixteen_bytes() {
-    // Before rich text the fields made 72 bytes. The span slice adds 16.
+fn a_text_node_grows_by_at_most_twenty_four_bytes() {
+    // Before rich text the fields made 72 bytes. The span slice adds 16, and the text, a `String` in place of a
+    // `Box<str>` so that a new text is written into the room of the old one, adds 8 for its capacity.
     const BEFORE: usize = 72;
-    assert!(std::mem::size_of::<TextNode>() <= BEFORE + 16);
+    assert!(std::mem::size_of::<TextNode>() <= BEFORE + 24);
 }
 
 #[test]
