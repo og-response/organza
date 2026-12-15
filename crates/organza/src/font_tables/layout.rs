@@ -139,7 +139,9 @@ impl<'a> Layout<'a> {
         let count = self.lookup_count()?;
         let mut on = [vec![false; count], vec![false; count], vec![false; count], vec![false; count]];
         let mut active = vec![false; count];
-        let mut used = Vec::new();
+        // The features that some script applies, by index: a list may name one
+        // many times, and each change of a variation asks after one.
+        let mut used = vec![false; 1 << 16];
         for (script, on) in SCRIPTS.iter().zip(&mut on) {
             let Some(langsys) = self.langsys(script)? else { continue };
             let required = langsys.u16(2)?;
@@ -157,7 +159,7 @@ impl<'a> Layout<'a> {
                 if kind == Kind::Off {
                     continue;
                 }
-                used.push(index);
+                used[index as usize] = true;
                 self.each_lookup(feature, work, |lookup| {
                     *active.get_mut(lookup).ok_or(fail("a lookup index past the list"))? = true;
                     on[lookup] |= kind == Kind::On;
@@ -176,7 +178,7 @@ impl<'a> Layout<'a> {
                 substitution.records(6, changes, 6, work)?;
                 for c in 0..changes {
                     let index = substitution.u16(6 + 6 * c)?;
-                    if !used.contains(&index) {
+                    if !used[index as usize] {
                         continue;
                     }
                     let (_, feature) = self.feature(index)?;
