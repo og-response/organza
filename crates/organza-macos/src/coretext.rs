@@ -1,5 +1,7 @@
 //! Shaping with CTLine and glyph rasterisation into the Metal atlases.
 
+use std::fmt::Write;
+
 use organza::hash::{FastMap, FastSet};
 use organza::text::{
     AtlasGlyph, FontId, FontMetrics, FontSpec, GlyphKey, SUBPIXEL_VARIANTS, ShapedGlyph, ShapedRun, TextBackend,
@@ -62,6 +64,8 @@ pub struct CoreText {
     /// The fonts asked for without ligatures.
     unjoined: FastSet<FontId>,
     by_name: FastMap<String, FontId>,
+    /// The name of the fallback font being looked up. Only its memory is kept.
+    name: String,
     sized: FastMap<(FontId, u32), AtSize>,
     glyphs: FastMap<GlyphKey, Option<AtlasGlyph>>,
     mask: SharedAtlas,
@@ -149,6 +153,7 @@ impl CoreText {
             by_spec: FastMap::default(),
             unjoined: FastSet::default(),
             by_name: FastMap::default(),
+            name: String::new(),
             sized: FastMap::default(),
             glyphs: FastMap::default(),
             mask: renderer.atlas.clone(),
@@ -206,14 +211,23 @@ impl CoreText {
         }
     }
 
+    /// The face of a fallback font, found by its name. The name is written into a buffer the backend keeps, so a
+    /// face seen before costs no allocation.
     fn concrete_face(&mut self, font: &CTFont) -> FontId {
-        let name = font.postscript_name().to_string();
-        if let Some(&id) = self.by_name.get(&name) {
-            return id;
-        }
-        let id = FontId(self.faces.len() as u32);
-        self.faces.push(Face::Concrete { font: Retained::from(font) });
-        self.by_name.insert(name, id);
+        let mut name = std::mem::take(&mut self.name);
+        name.clear();
+        // Writing into a String cannot fail.
+        let _ = write!(name, "{}", font.postscript_name());
+        let id = match self.by_name.get(name.as_str()) {
+            Some(&id) => id,
+            None => {
+                let id = FontId(self.faces.len() as u32);
+                self.faces.push(Face::Concrete { font: Retained::from(font) });
+                self.by_name.insert(name.clone(), id);
+                id
+            }
+        };
+        self.name = name;
         id
     }
 
