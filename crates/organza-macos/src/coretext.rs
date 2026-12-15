@@ -11,10 +11,11 @@ use organza::Room;
 
 use crate::atlas::SharedAtlas;
 use crate::bitmap::{Format, with_context};
+use crate::line_text::OrganzaLineText;
 use crate::renderer::Renderer;
 use crate::sys::Retained;
 use crate::sys::appkit::NSFont;
-use crate::sys::core_foundation::{CFAttributedString, CFDictionary, CFNumber, CFString};
+use crate::sys::core_foundation::{CFDictionary, CFNumber, CFString};
 use crate::sys::core_graphics::CGContext;
 use crate::sys::core_text::{self, CTFont, CTFontDescriptor, CTFontSymbolicTraits, CTLine};
 use crate::sys::geometry::{CGFloat, CGPoint, CGRect, CGSize};
@@ -47,6 +48,10 @@ const MAX_KEPT: usize = 1 << 16;
 /// The glyphs read from a run at a time, into memory on the stack.
 const CHUNK: usize = 64;
 
+/// How many fonts of runs are remembered by their pointer. Core Text may make a
+/// fallback font again for each line, so they are forgotten when there are more.
+const MAX_RUN_FONTS: usize = 256;
+
 /// A face at one size, with what every text in it needs.
 #[derive(Clone)]
 struct AtSize {
@@ -66,6 +71,11 @@ pub struct CoreText {
     by_name: FastMap<String, FontId>,
     /// The name of the fallback font being looked up. Only its memory is kept.
     name: String,
+    /// The face each font of a run stands for, by the font's pointer and the face asked for. The font is kept, so
+    /// that its pointer names no other font while it is here.
+    by_run_font: FastMap<(usize, FontId), (Retained<CTFont>, FontId)>,
+    /// The attributed string every line is made from.
+    line_text: Retained<OrganzaLineText>,
     sized: FastMap<(FontId, u32), AtSize>,
     glyphs: FastMap<GlyphKey, Option<AtlasGlyph>>,
     mask: SharedAtlas,
@@ -154,6 +164,8 @@ impl CoreText {
             unjoined: FastSet::default(),
             by_name: FastMap::default(),
             name: String::new(),
+            by_run_font: FastMap::default(),
+            line_text: OrganzaLineText::new(),
             sized: FastMap::default(),
             glyphs: FastMap::default(),
             mask: renderer.atlas.clone(),
@@ -229,6 +241,28 @@ impl CoreText {
         };
         self.name = name;
         id
+    }
+
+    /// The face of a run drawn with `run_font` when `asked` was asked for, at the size of `asked_font`: that face
+    /// itself, or a fallback face. A font seen before is found by its pointer, without looking at its name.
+    fn run_face(&mut self, run_font: &CTFont, asked: FontId, asked_font: &CTFont) -> FontId {
+        if std::ptr::eq(run_font, asked_font) {
+            return asked;
+        }
+        let key = (std::ptr::from_ref(run_font) as usize, asked);
+        if let Some(&(_, face)) = self.by_run_font.get(&key) {
+            return face;
+        }
+        let face = if run_font.postscript_name() == asked_font.postscript_name() {
+            asked
+        } else {
+            self.concrete_face(run_font)
+        };
+        if self.by_run_font.len() == MAX_RUN_FONTS {
+            self.by_run_font.clear();
+        }
+        self.by_run_font.insert(key, (Retained::from(run_font), face));
+        face
     }
 
     /// Draws the glyph into its atlas. `Ok(None)` when it has no pixels or
@@ -387,8 +421,8 @@ impl TextBackend for CoreText {
         if text.is_empty() {
             return;
         }
-        let string = CFString::from_text(text);
-        let line = CTLine::new(&CFAttributedString::new(&string, &attributes));
+        let line_text = self.line_text.clone();
+        let line = CTLine::new(line_text.set(text, &attributes));
         let mut utf16_to_byte = std::mem::take(&mut self.bytes);
         utf16_to_byte.clear();
         utf16_to_byte.reserve(text.len() + 1);
@@ -397,7 +431,7 @@ impl TextBackend for CoreText {
         }
         utf16_to_byte.push(text.len() as u32);
         // Only text that can join characters asks Foundation for composed sequences.
-        let composed = (!never_joins(text)).then(|| string.as_ns());
+        let composed = (!never_joins(text)).then(|| line_text.characters().as_ns());
         let glyphs = &mut out.glyphs;
         for run in line.runs() {
             let n = run.len();
@@ -405,10 +439,8 @@ impl TextBackend for CoreText {
                 continue;
             }
             let face = match run.font() {
-                Some(f) if !std::ptr::eq(f, &*ct) && f.postscript_name() != ct.postscript_name() => {
-                    self.concrete_face(f)
-                }
-                _ => font,
+                Some(f) => self.run_face(f, font, &ct),
+                None => font,
             };
             let (mut ids, mut positions, mut indices) = ([0; CHUNK], [CGPoint::default(); CHUNK], [0; CHUNK]);
             for first in (0..n).step_by(CHUNK) {
@@ -435,6 +467,8 @@ impl TextBackend for CoreText {
             self.bytes = utf16_to_byte;
         }
         out.width = line.width() as f32;
+        drop(line);
+        line_text.trim();
     }
 
     fn glyph(&mut self, key: GlyphKey) -> Option<AtlasGlyph> {
@@ -493,6 +527,7 @@ impl TextBackend for CoreText {
         self.colour.borrow_mut().release();
         self.glyphs = FastMap::default();
         self.sized = FastMap::default();
+        self.by_run_font = FastMap::default();
         self.bitmap = Vec::new();
     }
 }
@@ -506,6 +541,7 @@ fn never_joins(text: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use crate::atlas::read;
+    use crate::sys::core_foundation::CFAttributedString;
     use organza::text::wrap_lines;
 
     use super::*;
