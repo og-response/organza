@@ -212,7 +212,7 @@ impl CTFont {
     /// pair gets 0.
     pub fn glyphs_for(&self, characters: &[u16], glyphs: &mut [u16]) -> bool {
         assert_eq!(characters.len(), glyphs.len(), "a glyph for each unit");
-        // SAFETY: both buffers have `count` units.
+        // SAFETY: the font is live, and both buffers hold `characters.len()` units, as asserted above.
         unsafe {
             CTFontGetGlyphsForCharacters(self, characters.as_ptr(), glyphs.as_mut_ptr(), characters.len() as CFIndex)
         }
