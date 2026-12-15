@@ -14,7 +14,7 @@ use crate::atlas::SharedAtlas;
 use crate::bitmap::{Format, with_context};
 use crate::line_text::OrganzaLineText;
 use crate::renderer::Renderer;
-use crate::simple_shaper::{Fast, Learned, MAX_LEARNED, MAX_PER_SIZE, SimpleShaper};
+use crate::simple_shaper::{Fast, Learned, MAX_LEARNED, MAX_PER_SIZE, STALE, SimpleShaper};
 use crate::sys::Retained;
 use crate::sys::appkit::NSFont;
 use crate::sys::core_foundation::{CFDictionary, CFString};
@@ -62,6 +62,9 @@ struct AtSize {
     metrics: FontMetrics,
     /// What the fast path learned of simple text in it.
     learned: Learned,
+    /// The count of shapes when the size was made, and when it last shaped a text.
+    born: u64,
+    used: u64,
 }
 
 /// Text for a [`Ui`](organza::Ui) on Core Text: it shapes runs, and rasterizes
@@ -169,7 +172,7 @@ impl CoreText {
             by_run_font: FastMap::default(),
             line_text: OrganzaLineText::new(),
             sized: FastMap::default(),
-            simple: SimpleShaper::default(),
+            simple: SimpleShaper::new(),
             glyphs: FastMap::default(),
             mask: renderer.atlas.clone(),
             colour: renderer.colour.clone(),
@@ -185,17 +188,18 @@ impl CoreText {
     }
 
     /// The face at this size, made the first time it is asked for.
-    fn sized(&mut self, font: FontId, size: f32) -> &AtSize {
+    fn sized(&mut self, font: FontId, size: f32) -> &mut AtSize {
         let key = (font, size.to_bits());
         if !self.sized.contains_key(&key) {
             let sized = self.make_sized(font, size);
             if self.sized.len() == MAX_SIZED {
                 self.sized.clear();
                 self.simple.learned = 0;
+                self.simple.full_until = 0;
             }
             self.sized.insert(key, sized);
         }
-        &self.sized[&key]
+        self.sized.get_mut(&key).expect("the size was just made")
     }
 
     fn make_sized(&self, font: FontId, size: f32) -> AtSize {
@@ -217,6 +221,8 @@ impl CoreText {
             metrics: FontMetrics { ascent: ct.ascent() as f32, descent: ct.descent() as f32 },
             font: ct,
             learned: Learned::default(),
+            born: self.simple.shapes,
+            used: self.simple.shapes,
         }
     }
 
@@ -314,22 +320,51 @@ impl CoreText {
         line_text.trim();
     }
 
-    /// Learns the glyphs and advances of `text`, which `plan` takes, at the size of `key`. A size that has learned
-    /// too much starts over, and so do all sizes when they have together.
+    /// Learns the glyphs and advances of `text`, which `plan` takes, at the size of `key`, once the size has been in
+    /// use for a while. A size that has learned too much starts over. When all sizes together have, the sizes not
+    /// used for a while give up what they learned, and if that is not enough this text teaches nothing: the sizes in
+    /// use keep what they know, and the others take Core Text's path as if there were no fast path.
     fn learn(&mut self, plan: &SimplePlan, key: (FontId, u32), ct: &CTFont, attributes: &CFDictionary, text: &str) {
         let Some(at) = self.sized.get_mut(&key) else { return };
-        // A text adds at most one advance for each byte.
-        if at.learned.len() + text.len() > MAX_PER_SIZE {
+        if self.simple.shapes - at.born < self.simple.learn_after {
+            return;
+        }
+        // A text adds at most one glyph and one advance for each byte.
+        let most = 2 * text.len();
+        if at.learned.len() + most > MAX_PER_SIZE {
             self.simple.learned -= at.learned.len();
             at.learned = Learned::default();
         }
+        if self.simple.learned + most > MAX_LEARNED && !self.make_room(most) {
+            return;
+        }
+        let Some(at) = self.sized.get_mut(&key) else { return };
         let added = self.simple.learn(plan, &mut at.learned, ct, attributes, &self.line_text, text);
         self.simple.learned += added;
-        if self.simple.learned > MAX_LEARNED {
-            self.sized.values_mut().for_each(|at| at.learned = Learned::default());
-            self.simple.learned = 0;
-        }
         self.line_text.trim();
+    }
+
+    /// Makes room for `most` more glyphs and advances, if it can, from the sizes not used for [`STALE`] shapes.
+    /// When it cannot, it does not look again before one of them could be that old.
+    fn make_room(&mut self, most: usize) -> bool {
+        let now = self.simple.shapes;
+        if now < self.simple.full_until {
+            return false;
+        }
+        let mut next = u64::MAX;
+        for at in self.sized.values_mut().filter(|at| at.learned.len() > 0) {
+            if now - at.used >= STALE {
+                self.simple.learned -= at.learned.len();
+                at.learned = Learned::default();
+            } else {
+                next = next.min(at.used + STALE);
+            }
+        }
+        let room = self.simple.learned + most <= MAX_LEARNED;
+        if !room {
+            self.simple.full_until = next;
+        }
+        room
     }
 
     /// Draws the glyph into its atlas. `Ok(None)` when it has no pixels or
@@ -479,8 +514,11 @@ impl TextBackend for CoreText {
     /// learned is shaped without Core Text, and allocates nothing once its glyphs fit. Another text takes a CTLine,
     /// and the Rust side allocates nothing for it when its glyphs fit and it needs no fallback face not seen before.
     fn shape_into(&mut self, font: FontId, size: f32, text: &str, out: &mut ShapedRun) {
+        self.simple.shapes += 1;
+        let now = self.simple.shapes;
         let (ct, attributes, metrics) = {
             let at = self.sized(font, size);
+            at.used = now;
             (at.font.clone(), at.attributes.clone(), at.metrics)
         };
         out.glyphs.clear();
