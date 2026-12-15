@@ -1,6 +1,9 @@
 //! Every `malloc` of the system that shaping a text takes, Core Text's own among them, counted through the system's
 //! `malloc_logger` hook on the thread of the test. Once warm, a new text of simple characters takes none. Texts of
 //! other scripts still take Core Text's, and the counts are printed.
+//!
+//! The test runs on its own main thread (`harness = false`): the hook is set before any other thread exists, and the
+//! checks run one after the other, so no other check is counted with one.
 
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
@@ -31,13 +34,18 @@ unsafe extern "C" fn log(kind: u32, _zone: usize, _a: usize, _b: usize, _answer:
     }
 }
 
+fn main() {
+    // SAFETY: no other thread exists yet to read the hook while it is written. It stays set: a plain function that
+    // only touches atomics.
+    unsafe { malloc_logger = Some(log) };
+    a_new_simple_text_takes_no_malloc_once_warm();
+    texts_of_other_scripts_take_core_texts_mallocs();
+}
+
 /// The blocks that `f` makes on this thread.
 fn mallocs(f: impl FnOnce()) -> usize {
-    // SAFETY: the hook is set before any test counts, and stays set: it is a plain function that only touches atomics.
-    // A test that runs at the same time on another thread is not counted.
-    unsafe { malloc_logger = Some(log) };
     MADE.store(0, Ordering::Relaxed);
-    // SAFETY: as above.
+    // SAFETY: `pthread_self` only reads the thread's own pointer.
     COUNTED.store(unsafe { pthread_self() } as u64, Ordering::Relaxed);
     f();
     COUNTED.store(0, Ordering::Relaxed);
@@ -75,7 +83,6 @@ fn spare() -> ShapedRun {
     ShapedRun { glyphs: Vec::with_capacity(256), ..ShapedRun::default() }
 }
 
-#[test]
 fn a_new_simple_text_takes_no_malloc_once_warm() {
     let renderer = Renderer::new().unwrap();
     let mut t = CoreText::new(&renderer);
@@ -112,7 +119,6 @@ fn a_new_simple_text_takes_no_malloc_once_warm() {
 }
 
 /// The mallocs of texts that go to Core Text, each new: a base with a number no text had before.
-#[test]
 fn texts_of_other_scripts_take_core_texts_mallocs() {
     let renderer = Renderer::new().unwrap();
     let mut t = CoreText::new(&renderer);
@@ -121,7 +127,7 @@ fn texts_of_other_scripts_take_core_texts_mallocs() {
     let bases =
         ["Hi \u{1F44B}\u{1F3FD} team \u{1F389}", "مرحبا بالعالم", "नमस्ते दुनिया", "שלום עולם", "Hello 世界", "12:30"];
     for (i, base) in bases.iter().enumerate() {
-        for k in 0..20 {
+        for k in 0..50 {
             t.shape_into(face, 13., &format!("{base} {}", 1000 * i + k), &mut run);
         }
     }
