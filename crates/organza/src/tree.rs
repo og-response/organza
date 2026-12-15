@@ -305,7 +305,8 @@ impl Paint {
 }
 
 pub(crate) struct TextNode {
-    pub text: Box<str>,
+    /// The text. A new text is written into its buffer, which keeps its room.
+    pub text: String,
     pub style: Rc<TextStyle>,
     pub font: FontId,
     /// The spans of a rich text. Empty for a plain text.
@@ -1026,7 +1027,7 @@ impl Ui {
                 None => Box::default(),
             };
             Box::new(TextNode {
-                text: t.into(),
+                text: t,
                 style: ts.clone(),
                 font,
                 spans,
@@ -1784,7 +1785,8 @@ impl Ui {
         self.work.shapes += 1;
         let t = self.nodes[n as usize].text.as_deref_mut().unwrap();
         let in_place = patches_in_place(t, &run, text);
-        t.text = text.into();
+        t.text.clear();
+        t.text.push_str(text);
         t.spans = spans;
         if in_place {
             t.lines.clear();
@@ -1812,18 +1814,15 @@ impl Ui {
                 self.nodes[n as usize].own_text_color = true;
                 return;
             }
-            let mut style = (*t.style).clone();
-            style.color = color;
-            t.style = Rc::new(style);
+            // The first change copies a style the node shares; later ones change its own.
+            Rc::make_mut(&mut t.style).color = color;
         } else if self.nodes[n as usize].icon.is_some() {
             let node = &mut self.nodes[n as usize];
             if node.ts.color == color && !inherits {
                 node.own_text_color = true;
                 return;
             }
-            let mut style = (*node.ts).clone();
-            style.color = color;
-            node.ts = Rc::new(style);
+            Rc::make_mut(&mut node.ts).color = color;
         } else {
             return;
         }

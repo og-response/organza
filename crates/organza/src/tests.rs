@@ -2818,6 +2818,23 @@ fn an_icon_is_tinted_by_its_text_colour_and_inherits_it() {
 }
 
 #[test]
+fn set_text_color_changes_only_its_node_and_a_second_change_copies_no_style() {
+    let (a, b) = (Slot::default(), Slot::default());
+    let mut ui = ui(div().size_full().text_color(rgb(0x0000ff)).child(text("a").slot(&a)).child(text("b").slot(&b)));
+    let (a, b) = (a.get().unwrap(), b.get().unwrap());
+    let style = |ui: &Ui, n: NodeId| ui.nodes[n.idx as usize].text.as_ref().unwrap().style.clone();
+    assert!(Rc::ptr_eq(&style(&ui, a), &style(&ui, b)), "the two texts share their style");
+    ui.set_text_color(a, rgb(0xff0000));
+    let own = Rc::as_ptr(&style(&ui, a));
+    assert_eq!(style(&ui, a).color, rgb(0xff0000));
+    assert_eq!(style(&ui, b).color, rgb(0x0000ff), "the other text keeps the shared style");
+    ui.set_text_color(a, rgb(0x00ff00));
+    assert_eq!(Rc::as_ptr(&style(&ui, a)), own, "the node's own style is changed in place");
+    assert_eq!(style(&ui, a).color, rgb(0x00ff00));
+    ui.prepare();
+}
+
+#[test]
 fn set_text_color_on_an_icon_patches_and_keeps_its_opacity() {
     let mut ui = icon_ui(div().size_full(), 1.);
     let id = ui.add_icon(square_icon());
