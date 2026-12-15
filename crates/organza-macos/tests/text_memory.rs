@@ -66,8 +66,26 @@ fn ui(backend: Box<dyn TextBackend>, root: El) -> Ui {
     Ui::new(backend, size(800., 600.), 1., root)
 }
 
+/// Prices of 5 to 9 characters.
+fn price(n: usize) -> String {
+    format!("{:.3}", n as f64 * 0.017 + 1.)
+}
+
+/// Words in other scripts, with emoji: Core Text draws them with fallback fonts. The number has 6 digits all
+/// through the test, so each word keeps its length. A text that moves to a larger room, as "مرحبا 99999" does when
+/// it becomes "مرحبا 100000", makes a few misses grow their spare until the spares of the larger room come back.
+fn greeting(n: usize) -> String {
+    let words = ["Привет", "世界", "مرحبا", "שלום", "नमस्ते", "👋🏽", "café"];
+    format!("{} {}", words[n % words.len()], 100_000 + n)
+}
+
 /// The blocks taken in each measured frame by `labels` labels, each set to a text never seen before in every frame.
 fn labels_set_to_new_texts(backend: Box<dyn TextBackend>, labels: usize) -> Vec<usize> {
+    labels_set_to(backend, labels, price)
+}
+
+/// The blocks taken in each measured frame by `labels` labels, each set to `make(n)` for an `n` never used before.
+fn labels_set_to(backend: Box<dyn TextBackend>, labels: usize, make: fn(usize) -> String) -> Vec<usize> {
     let slots: Vec<Slot> = (0..labels).map(|_| Slot::default()).collect();
     let rows: Vec<El> = slots
         .chunks(8)
@@ -81,9 +99,7 @@ fn labels_set_to_new_texts(backend: Box<dyn TextBackend>, labels: usize) -> Vec<
     let ids: Vec<NodeId> = slots.iter().map(|s| s.get().unwrap()).collect();
     let mut frames = Vec::new();
     for frame in 0..WARM + MEASURED {
-        // Prices of 5 to 9 characters, each one new.
-        let texts: Vec<String> =
-            (0..labels).map(|i| format!("{:.3}", (frame * labels + i) as f64 * 0.017 + 1.)).collect();
+        let texts: Vec<String> = (0..labels).map(|i| make(frame * labels + i)).collect();
         let before = taken();
         for (&id, t) in ids.iter().zip(&texts) {
             ui.set_text(id, t);
@@ -169,4 +185,6 @@ fn core_text_shapes_new_texts_with_no_rust_allocation_once_warm() {
     assert_nothing_taken("Core Text, 40 labels", &frames);
     let frames = rows_with_new_texts(Box::new(CoreText::new(&renderer)));
     assert_nothing_taken("Core Text, rows", &frames);
+    let frames = labels_set_to(Box::new(CoreText::new(&renderer)), 40, greeting);
+    assert_nothing_taken("Core Text, 40 labels in other scripts", &frames);
 }
