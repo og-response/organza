@@ -5435,3 +5435,66 @@ fn a_layer_that_is_mostly_dirty_is_walked_and_a_mostly_clean_one_is_written_in_p
 
 #[path = "props.rs"]
 mod props;
+
+/// A row of texts with styles of their own: plain, rich, cut to one line and with a line limit. Every third row is
+/// in a layer of its own.
+fn reuse_row(i: usize) -> El {
+    let cells = (0..4).map(|k| {
+        let t = format!("{i}-{k} {}", "x".repeat((i * 7 + k) % 13));
+        let cell = div().w(60.).px(2.);
+        match (i + k) % 4 {
+            0 => cell.child(text(t).text_size(12.).text_color(rgb(0x112233))),
+            1 => cell.child(rich_text([span(t).font_weight(FONT_BOLD), span("!").text_color(rgb(0x00ff00))])),
+            2 => cell.overflow_hidden().whitespace_nowrap().child(t),
+            _ => cell.child(text(t).line_clamp(1).text_color(rgb(0xff0000))),
+        }
+    });
+    let row = div().flex_row().h(20.).children(cells.collect::<Vec<_>>());
+    if i.is_multiple_of(3) { row.layer() } else { row }
+}
+
+/// The instances of every live layer, sorted, so that pages whose layers sit in other slots compare.
+fn sorted_instances(ui: &Ui) -> Vec<String> {
+    let mut all: Vec<String> = instances(ui).into_iter().flat_map(|(_, l)| l).map(|i| format!("{i:?}")).collect();
+    all.sort();
+    all
+}
+
+#[test]
+fn texts_mounted_into_what_removed_ones_left_draw_as_on_a_new_page() {
+    let body = Slot::default();
+    let page = || div().size_full().flex_col();
+    let mut ui = ui(page().slot(&body));
+    let body = body.get().unwrap();
+    let mut rng = Rng(5);
+    let mut live: Vec<(usize, NodeId)> = Vec::new();
+    for _ in 0..80 {
+        if !live.is_empty() && rng.below(3) > 0 {
+            let (_, id) = live.remove(rng.below(live.len()));
+            ui.remove(id);
+        }
+        let i = rng.below(1000);
+        let at = rng.below(live.len() + 1);
+        live.insert(at, (i, ui.insert(body, at, reuse_row(i)).unwrap()));
+        ui.prepare();
+    }
+    let fresh = crate::tests::ui(page().children(live.iter().map(|&(i, _)| reuse_row(i)).collect::<Vec<_>>()));
+    assert_eq!(sorted_instances(&ui), sorted_instances(&fresh));
+    assert_frames_match_a_full_rebuild(&mut ui);
+}
+
+#[test]
+fn what_removed_nodes_leave_for_new_ones_is_bounded() {
+    let body = Slot::default();
+    let mut ui = ui(div().size_full().flex_col().slot(&body));
+    let body = body.get().unwrap();
+    let rows: Vec<NodeId> = (0..300).map(|i| ui.append(body, reuse_row(i)).unwrap()).collect();
+    ui.prepare();
+    for row in rows {
+        ui.remove(row);
+    }
+    assert_eq!(ui.spare_texts.len(), crate::tree::SPARE_TEXTS);
+    assert_eq!(ui.spare_styles.len(), crate::tree::SPARE_TEXTS);
+    assert_eq!(ui.kept_layers, crate::tree::KEPT_LAYERS);
+    assert!(ui.spare_texts.iter().all(|t| t.run.is_none() && t.cut.is_none() && t.text.capacity() == 0));
+}

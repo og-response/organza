@@ -315,6 +315,15 @@ impl LayoutCache {
         self.forgot = false;
     }
 
+    /// Makes the cache as a new one, for a new node in the slot of a freed one. The room of its lists stays.
+    pub(crate) fn reset(&mut self) {
+        let measures = std::mem::take(&mut self.measures);
+        let older = std::mem::take(&mut self.older);
+        let candidates = std::mem::take(&mut self.candidates);
+        *self = Self { measures, older, candidates, ..Self::new() };
+        self.drop_entries();
+    }
+
     /// Drops every entry. The answers it held are not asked for again.
     pub(crate) fn clear(&mut self) {
         self.drop_entries();
