@@ -1,0 +1,395 @@
+//! The fast path against Core Text: every text it shapes has the glyphs, places,
+//! clusters and width of a fresh CTLine of the same text, the first time it
+//! shapes the text and after many others.
+
+use super::*;
+use crate::simple_shaper::{Fast, MAX_LEARNED, MAX_PER_SIZE, MAX_TEXT};
+use crate::sys::core_foundation::CFAttributedString;
+
+/// The faces of the measurements: SF at four weights, with tabular figures and
+/// in italic, Menlo, and Helvetica Neue, which has morx and kern in place of GSUB and GPOS.
+fn faces() -> Vec<(&'static str, FontSpec)> {
+    let named = |family: &str| FontSpec { family: Some(family.into()), ..FontSpec::default() };
+    vec![
+        ("SF 400", FontSpec::default()),
+        ("SF 500", FontSpec { weight: 500, ..FontSpec::default() }),
+        ("SF 600", FontSpec { weight: 600, ..FontSpec::default() }),
+        ("SF 700", FontSpec { weight: 700, ..FontSpec::default() }),
+        ("SF tabular", FontSpec { tabular: true, ..FontSpec::default() }),
+        ("SF italic", FontSpec { italic: true, ..FontSpec::default() }),
+        ("Menlo", named("Menlo")),
+        ("Helvetica Neue", named("Helvetica Neue")),
+    ]
+}
+
+const SIZES: [f32; 8] = [11., 12., 13., 14., 16., 20., 24., 32.];
+
+/// A tiny xorshift generator, so that a failing text can be made again from its seed.
+struct Rng(u64);
+
+impl Rng {
+    fn below(&mut self, n: usize) -> usize {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        (self.0 % n as u64) as usize
+    }
+
+    fn pick<'a>(&mut self, from: &[&'a str]) -> &'a str {
+        from[self.below(from.len())]
+    }
+}
+
+const ENGLISH: &[&str] = &[
+    "the",
+    "quarterly",
+    "revenue",
+    "report",
+    "for",
+    "EMEA",
+    "Office",
+    "official",
+    "finance",
+    "flow",
+    "fjord",
+    "AVATAR",
+    "Type",
+    "To",
+    "Yo",
+    "We",
+    "Vy",
+    "Ta",
+    "P.",
+    "workspace",
+    "table",
+    "Settings",
+    "Profile",
+    "effect",
+    "staff",
+    "Wi-Fi",
+    "Total",
+    "Status",
+    "Pending",
+    "Approved",
+    "Invoice",
+    "Deadline",
+    "Hello",
+    "World",
+    "quick",
+    "brown",
+    "fox",
+    "jumps",
+    "over",
+    "lazy",
+    "dog",
+    "Kerning",
+    "WAVE",
+    "Tokyo",
+    "Yvette",
+    "Pacific",
+    "Bank",
+    "Holdings",
+    "Motors",
+];
+const LATIN: &[&str] = &[
+    "Fjäll",
+    "naïve",
+    "café",
+    "résumé",
+    "Zürich",
+    "Ångström",
+    "Łódź",
+    "Kraków",
+    "Dvořák",
+    "Škoda",
+    "Øresund",
+    "façade",
+    "Ærø",
+    "São",
+    "Paulo",
+    "Ĳssel",
+    "señor",
+    "über",
+    "Straße",
+    "€",
+    "£",
+    "¥",
+    "©",
+    "°C",
+    "±",
+    "×",
+    "÷",
+];
+const RUSSIAN: &[&str] = &[
+    "Офис",
+    "в",
+    "Москве",
+    "Привет",
+    "мир",
+    "Отчёт",
+    "за",
+    "квартал",
+    "Таблица",
+    "строка",
+    "Настройки",
+    "Профиль",
+    "Сохранить",
+    "Отмена",
+    "ГОСТ",
+    "Ульяновск",
+    "Шёлк",
+    "Щука",
+    "Українська",
+    "Ґанок",
+    "Їжак",
+    "Ђорђе",
+    "Љубав",
+];
+const GREEK: &[&str] =
+    &["Ελλάδα", "Αθήνα", "καλημέρα", "ΑΥΤΟ", "Ψυχή", "ώρα", "άνθρωπος", "Ώρα", "λόγος", "ΆΓΓΕΛΟΣ", "σοφία"];
+const MARKS: &[&str] = &[".", ",", ":", "!", "?", ";", " —", "…", " – ", "/", "(", ")", "«", "»", "“", "”", "’"];
+
+/// A text such as an interface shows: words in four scripts, numbers, prices,
+/// percents, times, dates and codes. One in seventeen is a paragraph of such
+/// texts, of up to [`MAX_TEXT`] bytes.
+fn text(rng: &mut Rng) -> String {
+    if rng.below(17) > 0 {
+        return short_text(rng);
+    }
+    let mut s = String::new();
+    let most = 64 + rng.below(MAX_TEXT - 64);
+    loop {
+        let more = short_text(rng);
+        if s.len() + more.len() + 1 > most {
+            return s;
+        }
+        s.push_str(&more);
+        s.push(' ');
+    }
+}
+
+/// A text of a few words. One in sixteen is of characters from all the fast
+/// ranges, which fonts lack, split or join more often.
+fn short_text(rng: &mut Rng) -> String {
+    let words = |rng: &mut Rng, list: &[&str], most: usize| {
+        let mut s = String::new();
+        for i in 0..1 + rng.below(most) {
+            if i > 0 {
+                s.push(' ');
+            }
+            s.push_str(rng.pick(list));
+        }
+        s
+    };
+    match rng.below(16) {
+        0 | 1 => words(rng, ENGLISH, 6) + rng.pick(&["", "", ".", ",", ":", "?", "!"]),
+        2 => words(rng, LATIN, 4),
+        3 => words(rng, RUSSIAN, 5),
+        4 => words(rng, GREEK, 4),
+        5 => format!(
+            "{}{},{:03}.{:02}",
+            rng.pick(&["$", "€", "£", "", "−", "-", "+"]),
+            rng.below(10_000),
+            rng.below(1000),
+            rng.below(100)
+        ),
+        6 => format!("{:+}.{:02}%", rng.below(40) as i64 - 20, rng.below(100)),
+        7 => {
+            let seconds = if rng.below(2) == 0 { format!(":{:02}", rng.below(60)) } else { String::new() };
+            format!("{}:{:02}{seconds}{}", rng.below(24), rng.below(60), rng.pick(&["", "", " AM", " PM"]))
+        }
+        8 => format!("{:04}-{:02}-{:02}", 1990 + rng.below(50), 1 + rng.below(12), 1 + rng.below(31)),
+        9 => format!("{:02}.{:02}.{}", 1 + rng.below(31), 1 + rng.below(12), 2000 + rng.below(30)),
+        10 => format!("{}{}", rng.pick(&["Row ", "#", "No. ", "v", "ID-", "S", "№ "]), rng.below(100_000)),
+        11 => format!("{}.{}{}", rng.below(1000), rng.below(100), rng.pick(&["M", "K", "B", " shares", ""])),
+        12 => format!("{} {}{}", rng.pick(ENGLISH), rng.below(1000), rng.pick(MARKS)),
+        13 | 14 => format!("{} {} {}", rng.pick(RUSSIAN), rng.pick(GREEK), rng.pick(LATIN)),
+        _ => {
+            let fast: Vec<char> =
+                (0x20..0x2213).filter_map(char::from_u32).filter(|&c| organza::font_tables::is_fast_char(c)).collect();
+            (0..1 + rng.below(10)).map(|_| fast[rng.below(fast.len())]).collect()
+        }
+    }
+}
+
+/// A run as Core Text makes it for `text` in `font`, in a line of its own:
+/// each glyph with its place and the byte its character starts at, and the width.
+fn fresh_line(font: &CTFont, text: &str) -> (Vec<(u16, f32, f32, u32)>, f32) {
+    let attributes = CFDictionary::pair(core_text::font_attribute(), font);
+    let line = CTLine::new(&CFAttributedString::new(&CFString::from_text(text), &attributes));
+    let bytes: Vec<u32> =
+        text.char_indices().flat_map(|(at, c)| std::iter::repeat_n(at as u32, c.len_utf16())).collect();
+    let mut glyphs = Vec::new();
+    for run in line.runs() {
+        assert!(run.font().is_some_and(|f| std::ptr::eq(f, font)), "{text:?} falls back");
+        let n = run.len();
+        if n == 0 {
+            continue;
+        }
+        let (mut ids, mut at, mut indices) = (vec![0; n], vec![CGPoint::default(); n], vec![0; n]);
+        run.read(0, &mut ids, &mut at, &mut indices);
+        glyphs.extend((0..n).map(|i| (ids[i], at[i].x as f32, at[i].y as f32, bytes[indices[i] as usize])));
+    }
+    (glyphs, line.width() as f32)
+}
+
+/// The run of the fast path, if it shapes the text now. Nothing is learned.
+fn fast(t: &mut CoreText, face: FontId, size: f32, text: &str) -> Option<ShapedRun> {
+    let (font, attributes) = {
+        let at = t.sized(face, size);
+        (at.font.clone(), at.attributes.clone())
+    };
+    let plan = t.simple.plan(face, &font, &attributes, &t.line_text)?;
+    let mut run = ShapedRun::default();
+    let learned = &t.sized[&(face, size.to_bits())].learned;
+    (t.simple.shape(&plan, learned, face, text, &mut run) == Fast::Shaped).then_some(run)
+}
+
+/// Asserts that `run` is the run of a fresh CTLine of `text`.
+fn assert_as_core_text(t: &mut CoreText, face: FontId, size: f32, text: &str, run: &ShapedRun, what: &str) {
+    let font = t.ctfont(face, size);
+    let ours: Vec<_> = run.glyphs.iter().map(|g| (g.id, g.x, g.y, g.cluster)).collect();
+    let (theirs, width) = fresh_line(&font, text);
+    assert_eq!(ours, theirs, "{what}: {text:?}");
+    assert_eq!(run.width.to_bits(), width.to_bits(), "{what}: the width of {text:?}");
+    assert!(run.glyphs.iter().all(|g| g.font == face), "{what}: {text:?}");
+}
+
+/// Shapes `count` texts in every face and size, each first through the backend,
+/// then by the fast path alone, and every one of them again by the fast path
+/// after all the others. Returns the texts the fast path shaped, first and again.
+fn shape_and_compare(count: usize, seed: u64) -> (usize, usize) {
+    let renderer = Renderer::new().unwrap();
+    let mut t = CoreText::new(&renderer);
+    let (mut first, mut again) = (0, 0);
+    for (name, spec) in faces() {
+        let face = t.font(&spec);
+        for size in SIZES {
+            let what = format!("{name} at {size}");
+            let mut rng = Rng(seed ^ (face.0 as u64) << 32 ^ size.to_bits() as u64);
+            let texts: Vec<String> = (0..count).map(|_| text(&mut rng)).collect();
+            let (mut cold, mut warm) = (0, 0);
+            for s in &texts {
+                t.shape(face, size, s);
+                if let Some(run) = fast(&mut t, face, size, s) {
+                    assert_as_core_text(&mut t, face, size, s, &run, &what);
+                    cold += 1;
+                }
+            }
+            for s in &texts {
+                if let Some(run) = fast(&mut t, face, size, s) {
+                    assert_as_core_text(&mut t, face, size, s, &run, &what);
+                    warm += 1;
+                }
+            }
+            // Helvetica Neue takes no text with an 'f', SF none with Ĳ, and every face falls back for some.
+            assert!(warm * 3 > count * 2, "{what}: only {warm} of {count} texts on the fast path");
+            if size == 13. {
+                eprintln!("{what}: {cold} of {count} texts on the fast path at once, {warm} again");
+            }
+            first += cold;
+            again += warm;
+        }
+    }
+    assert_eq!(t.simple.disagreed, 0, "no line disagreed with the advances learned before");
+    (first, again)
+}
+
+#[test]
+fn the_fast_path_gives_what_a_fresh_ct_line_gives() {
+    let count: usize = std::env::var("ORGANZA_SHAPE_STRINGS").ok().and_then(|s| s.parse().ok()).unwrap_or(300);
+    let (first, again) = shape_and_compare(count, 0x2545_F491_4F6C_DD1D);
+    let all = count * faces().len() * SIZES.len();
+    eprintln!(
+        "{all} texts: {first} on the fast path at once, {again} after all the others, each as Core Text shapes it"
+    );
+}
+
+/// Millions of texts: `cargo test --release -p organza-macos --lib fast_path_for_long -- --ignored`, with
+/// `ORGANZA_SHAPE_STRINGS` texts in each face and size (20 000 by default).
+#[test]
+#[ignore = "long"]
+fn the_fast_path_gives_what_a_fresh_ct_line_gives_for_long() {
+    let count: usize = std::env::var("ORGANZA_SHAPE_STRINGS").ok().and_then(|s| s.parse().ok()).unwrap_or(20_000);
+    let (first, again) = shape_and_compare(count, 0x9E37_79B9_7F4A_7C15);
+    let all = count * faces().len() * SIZES.len();
+    eprintln!(
+        "{all} texts: {first} on the fast path at once, {again} after all the others, each as Core Text shapes it"
+    );
+}
+
+/// Core Text kerns no pair of a line longer than 10 240 UTF-16 units. Such a line is not learned from, so a short
+/// text keeps its kerning, and is not shaped by the fast path.
+#[test]
+fn a_text_longer_than_core_text_kerns_takes_core_texts_path_and_teaches_nothing() {
+    let renderer = Renderer::new().unwrap();
+    let mut t = CoreText::new(&renderer);
+    let face = t.font(&FontSpec::default());
+    let short = "Total 12:30, To";
+    t.shape(face, 13., short);
+    let long = short.repeat(1000);
+    for _ in 0..2 {
+        let run = t.shape(face, 13., &long);
+        assert_as_core_text(&mut t, face, 13., &long, &run, "a long text");
+        assert!(fast(&mut t, face, 13., &long).is_none());
+    }
+    let run = fast(&mut t, face, 13., short).expect("the short text is known");
+    assert_as_core_text(&mut t, face, 13., short, &run, "a short text after a long one");
+    assert!(t.simple.glyphs.capacity() <= MAX_TEXT && t.simple.advances.capacity() <= MAX_TEXT);
+}
+
+#[test]
+fn a_face_of_one_font_file_shares_its_plan() {
+    let renderer = Renderer::new().unwrap();
+    let mut t = CoreText::new(&renderer);
+    for weight in [400, 500, 600, 700] {
+        let face = t.font(&FontSpec { weight, ..FontSpec::default() });
+        t.shape(face, 13., "a");
+    }
+    let menlo = t.font(&FontSpec { family: Some("Menlo".into()), ..FontSpec::default() });
+    t.shape(menlo, 13., "a");
+    assert_eq!(t.simple.files(), 2, "SF upright and Menlo");
+}
+
+#[test]
+fn a_text_the_plan_refuses_takes_core_texts_path_and_learns_nothing() {
+    let renderer = Renderer::new().unwrap();
+    let mut t = CoreText::new(&renderer);
+    let face = t.font(&FontSpec::default());
+    for text in ["Ĳssel", "a——b", "ﬁ", "Hi 👋", "مرحبا", "e\u{301}"] {
+        let run = t.shape(face, 13., text);
+        assert!(!run.glyphs.is_empty());
+        assert!(fast(&mut t, face, 13., text).is_none(), "{text:?}");
+    }
+    assert_eq!(t.sized[&(face, 13f32.to_bits())].learned.len(), 0);
+}
+
+/// Texts of random characters, almost each pair new, make a size start over in three sizes, and all sizes in six.
+#[test]
+fn the_learned_advances_are_bounded_for_each_size_and_for_all() {
+    let renderer = Renderer::new().unwrap();
+    let mut t = CoreText::new(&renderer);
+    let face = t.font(&FontSpec::default());
+    t.shape(face, 13., "a");
+    let font = t.ctfont(face, 13.);
+    let attributes = CFDictionary::pair(core_text::font_attribute(), &font);
+    let plan = t.simple.plan(face, &font, &attributes, &t.line_text).expect("SF has a plan");
+    let letters: Vec<char> = plan.safe_chars().filter(|c| c.is_alphabetic()).collect();
+    let mut rng = Rng(7);
+    let (mut most, mut fullest, mut started_over) = (0, 0, 0);
+    for i in 0..4000 {
+        let size = 10. + (i % if i < 1500 { 3 } else { 6 }) as f32;
+        let text: String = (0..60).map(|_| letters[rng.below(letters.len())]).collect();
+        let before = t.simple.learned;
+        t.shape(face, size, &text);
+        started_over += (t.simple.learned < before) as usize;
+        let sum: usize = t.sized.values().map(|at| at.learned.len()).sum();
+        assert_eq!(t.simple.learned, sum, "the count is of what the sizes hold");
+        assert!(t.sized.values().all(|at| at.learned.len() <= MAX_PER_SIZE));
+        assert!(sum <= MAX_LEARNED);
+        most = most.max(sum);
+        fullest = fullest.max(t.sized.values().map(|at| at.learned.len()).max().unwrap_or(0));
+    }
+    eprintln!("at most {most} advances, {fullest} in one size; {started_over} times a size or all started over");
+    assert!(fullest > MAX_PER_SIZE * 9 / 10 && most > MAX_LEARNED * 9 / 10 && started_over > 3);
+}

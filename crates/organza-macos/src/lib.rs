@@ -19,6 +19,7 @@ mod png;
 #[doc(hidden)]
 pub mod reference;
 mod renderer;
+mod simple_shaper;
 #[doc(hidden)]
 pub mod sys;
 mod view;
