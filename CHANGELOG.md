@@ -19,4 +19,6 @@ and [ROADMAP.md](ROADMAP.md#done).
   renderers and on `Headless`. A hidden window draws nothing.
 - `PageAlloc` in `organza-macos`: an allocator the app can turn on, which gives large blocks back to the kernel at once.
 - `El::glass`: Liquid Glass, or the system's material on an older macOS, under a panel or the whole window.
+- A layer that does not change takes less memory: its GPU buffer is dropped when the window rests, has at most an
+  eighth to spare when it is big, and its second encode buffer is freed while other things animate.
 - The caret stops blinking, shown, ten seconds after the last edit or move.
