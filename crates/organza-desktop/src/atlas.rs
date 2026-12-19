@@ -145,6 +145,20 @@ impl Atlas {
         );
     }
 
+    /// Gives the texture back and starts over, empty and at the starting
+    /// size. Frames in flight keep the texture they read.
+    pub fn release(&mut self) {
+        if self.texture.is_none() {
+            return;
+        }
+        self.size = self.kind.sizes().0.min(self.limit);
+        self.texture = None;
+        self.view = None;
+        self.shelves = Shelves::new(self.size);
+        self.full = false;
+        self.generation += 1;
+    }
+
     /// Starts over, empty, when an allocation found no room at the largest
     /// size. The texture is made again: frames in flight still read the old
     /// one. Returns whether it did.

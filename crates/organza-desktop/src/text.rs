@@ -472,6 +472,14 @@ impl TextBackend for Text {
             self.forget(true);
         }
     }
+
+    fn release(&mut self) {
+        self.mask.borrow_mut().release();
+        self.colour.borrow_mut().release();
+        self.glyphs = FxHashMap::default();
+        self.cache = SwashCache::new();
+        self.scratch = Scratch::default();
+    }
 }
 
 #[cfg(test)]

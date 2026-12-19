@@ -584,7 +584,14 @@ fn incremental_frames_match_a_full_rebuild() {
             [0, 7, 19].iter().map(|&i| ui.add_icon(Icon::from_svg(crate::icons::ALL[i].1).unwrap())).collect();
         let mut now = ui.now;
         let mut copies: Vec<(u64, Vec<Instance>)> = Vec::new();
+        // Trims come from their own numbers, so the edits of a seed stay what they were.
+        let mut trims = Rng(seed.wrapping_mul(0xD6E8_FEB8_6659_FD93));
         for step in 0..40 {
+            match trims.below(8) {
+                0 => ui.trim_memory(Trim::Idle),
+                1 => ui.trim_memory(Trim::Hidden),
+                _ => {}
+            }
             let nodes = all_nodes(&ui);
             let n = nodes[rng.below(nodes.len())];
             let op = rng.below(60);
@@ -943,6 +950,9 @@ fn incremental_frames_match_a_full_rebuild() {
             }
             if rng.below(3) == 0 {
                 continue;
+            }
+            if trims.below(8) == 0 {
+                ui.trim_memory([Trim::Idle, Trim::Hidden][trims.below(2)]);
             }
             ui.prepare();
             if let Err(e) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {

@@ -377,6 +377,8 @@ pub(crate) struct Handlers {
     /// Set by `open_overlay`: called when a press lands outside the overlay, or Escape is pressed.
     pub on_dismiss: Option<Handler>,
     pub cursor: Option<Cursor>,
+    /// The system's glass behind the node.
+    pub glass: Option<crate::glass::Glass>,
     /// Whether a drag in the node selects the text below it.
     pub selectable: bool,
     /// Whether the text of the node is left out of the region around it.
@@ -558,7 +560,9 @@ pub struct FrameStats {
 /// build overflows near 570 levels and a release build near 2 100.
 pub struct Ui {
     pub(crate) nodes: Vec<Node>,
-    free: Vec<u32>,
+    pub(crate) free: Vec<u32>,
+    /// The generation a node in a new slot starts with: above that of every slot a trim cut off.
+    pub(crate) first_generation: u32,
     pub(crate) layers: Vec<Layer>,
     free_layers: Vec<u32>,
     /// The top node: the root layer's root. It is the user's element, or a
@@ -650,6 +654,10 @@ pub struct Ui {
     pub(crate) entered: Vec<NodeId>,
     /// The nodes with an `on_scroll_metrics` handler. Freeing a node removes it.
     pub(crate) metric_nodes: Vec<NodeId>,
+    /// The nodes with glass. Freeing a node removes it.
+    pub(crate) glass_nodes: Vec<NodeId>,
+    /// Whether the platform draws the glass.
+    pub(crate) native_glass: bool,
 }
 
 impl Ui {
@@ -661,6 +669,7 @@ impl Ui {
         let mut ui = Ui {
             nodes: Vec::new(),
             free: Vec::new(),
+            first_generation: 0,
             layers: Vec::new(),
             free_layers: Vec::new(),
             root: NONE,
@@ -718,6 +727,8 @@ impl Ui {
             open_overlays: Vec::new(),
             entered: Vec::new(),
             metric_nodes: Vec::new(),
+            glass_nodes: Vec::new(),
+            native_glass: false,
         };
         let root_layer = ui.alloc_layer(NONE, LayerKind::Root);
         let ts = Rc::new(TextStyle::default());
@@ -891,7 +902,7 @@ impl Ui {
             self.nodes[i as usize] = Node { generation, ..node };
             i
         } else {
-            self.nodes.push(node);
+            self.nodes.push(Node { generation: self.first_generation, ..node });
             self.nodes.len() as u32 - 1
         }
     }
@@ -1043,6 +1054,9 @@ impl Ui {
         if self.nodes[idx as usize].handlers.as_ref().is_some_and(|h| h.on_metrics.is_some()) {
             self.metric_nodes.push(self.id(idx));
         }
+        if self.glass_of(idx).is_some() {
+            self.glass_nodes.push(self.id(idx));
+        }
         idx
     }
 
@@ -1186,6 +1200,9 @@ impl Ui {
         if self.nodes[n as usize].handlers.as_ref().is_some_and(|h| h.on_metrics.is_some()) {
             self.metric_nodes.retain(|id| id.idx != n);
         }
+        if self.glass_of(n).is_some() {
+            self.glass_nodes.retain(|id| id.idx != n);
+        }
         if self.hovered == n {
             self.hovered = NONE;
         }
@@ -1211,15 +1228,7 @@ impl Ui {
             self.node_drag = NONE;
         }
         let node = &mut self.nodes[n as usize];
-        node.live = false;
-        node.handlers = None;
-        node.input = None;
-        node.text = None;
-        node.hover = None;
-        node.active = None;
-        node.focus = None;
-        node.anim = None;
-        node.hoisted.clear();
+        node.let_go();
         let own = node.own_layer;
         if own != NONE {
             let l = &mut self.layers[own as usize];
@@ -1227,6 +1236,7 @@ impl Ui {
             l.instances = Vec::new();
             l.cmds = Vec::new();
             l.spare = Vec::new();
+            l.dirty = Vec::new();
             self.free_layers.push(own);
         }
         self.free.push(n);

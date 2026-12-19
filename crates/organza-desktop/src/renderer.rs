@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use organza::scene::Instance;
-use organza::{Color, ImageId, Ui};
+use organza::{Color, ImageId, Trim, Ui};
 use rustc_hash::FxHashMap;
 
 use crate::atlas::{Atlas, Kind, SharedAtlas};
@@ -582,6 +582,11 @@ impl Renderer {
         let before = self.images.len();
         self.images.retain(|id, _| ui.image(*id).is_some());
         let removed = before - self.images.len();
+        self.retire(removed);
+    }
+
+    /// Counts `removed` images against the cap until the GPU is done with them.
+    fn retire(&self, removed: usize) {
         if removed > 0 {
             self.retiring.fetch_add(removed, Ordering::Relaxed);
             let retiring = self.retiring.clone();
@@ -589,6 +594,28 @@ impl Renderer {
                 retiring.fetch_sub(removed, Ordering::Relaxed);
             });
         }
+    }
+
+    /// Gives GPU memory back that a window at rest does not need: the
+    /// offscreen target, and for [`Trim::Hidden`] the buffers, the images and
+    /// the kept canvas too. The next frame makes again what it draws. Call it
+    /// right after [`Ui::trim_memory`], which empties the atlases.
+    pub fn trim(&mut self, how: Trim) {
+        self.offscreen = None;
+        if how == Trim::Hidden {
+            self.layers = Vec::new();
+            self.uniforms = None;
+            let images = std::mem::take(&mut self.images).len();
+            self.retire(images);
+            if let Some(partial) = &mut self.partial {
+                partial.canvas = None;
+                partial.tracker = Tracker::default();
+            }
+            self.sync_atlases();
+        }
+        // wgpu frees what was dropped when it next looks, and no frame comes to make it look.
+        // An error here is a lost device, which the next frame reports.
+        let _ = self.device.poll(wgpu::PollType::Poll);
     }
 
     /// Makes the picture group of an image, uploading its pixels the first

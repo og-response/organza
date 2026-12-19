@@ -96,6 +96,13 @@ impl Headless {
         self.renderer.draw_offscreen(self.shell.ui(), self.width, self.height)
     }
 
+    /// Gives memory back, as a window does by itself: at rest with
+    /// [`organza::Trim::Idle`], hidden with [`organza::Trim::Hidden`].
+    pub fn trim(&mut self, how: organza::Trim) {
+        self.shell.ui().trim_memory(how);
+        self.renderer.trim(how);
+    }
+
     /// Draws the current state, including changes made since the last frame,
     /// and returns its pixels: BGRA, premultiplied, rows packed, top first.
     pub fn pixels(&mut self) -> io::Result<Vec<u8>> {
@@ -126,6 +133,26 @@ mod tests {
         let options = WindowOptions { height: f64::NAN, ..Default::default() };
         let Err(err) = Headless::with_text(&options, 2., fake, |_| Box::new(())) else { panic!("an error") };
         assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+    }
+
+    #[test]
+    fn a_frame_after_a_trim_has_the_same_pixels() {
+        use organza::{Image, Trim, img, rgb, text};
+        let options = WindowOptions { width: 300., height: 200., ..Default::default() };
+        let mut app = Headless::new(&options, 2., |ui| {
+            let picture = ui.add_image(Image::new(2, 2, vec![200u8; 16]).expect("an image"));
+            let words = text("Text in the atlas").text_color(rgb(0x0f172a));
+            let page = div().size_full().flex_col().bg(rgb(0xf1f5f9)).child(words).child(img(picture).w(40.).h(20.));
+            ui.append(ui.root(), page);
+            Box::new(())
+        })
+        .expect("a headless app");
+        let before = app.pixels().unwrap();
+        assert!(before.chunks(4).any(|p| p != &before[..4]), "the page is blank");
+        for how in [Trim::Idle, Trim::Hidden, Trim::Hidden, Trim::Idle] {
+            app.trim(how);
+            assert!(app.pixels().unwrap() == before, "{how:?} changed a pixel");
+        }
     }
 
     /// Records the frame numbers and times it is run for.

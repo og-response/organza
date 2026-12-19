@@ -67,6 +67,7 @@ mod edit;
 mod el;
 mod focus;
 mod geom;
+mod glass;
 mod glyph_memo;
 mod grid;
 mod grid_item;
@@ -95,6 +96,7 @@ pub mod text;
 mod text_input;
 mod timing;
 mod tree;
+mod trim;
 
 pub use access::{Access, AccessNode, AccessValue, Role};
 pub use anchor::{Anchor, AnchorAlign};
@@ -108,6 +110,7 @@ pub use el::{
 };
 pub use focus::{KEY_NAMES, Key, is_key_name};
 pub use geom::{Corners, Edges, Point, Rect, Size, point, size};
+pub use glass::{Glass, GlassPanel};
 pub use grid::Track;
 pub use icon::{Icon, IconId, Shape};
 pub use image::{Fit, Image, ImageFill, ImageId, MAX_IMAGE_SIDE};
@@ -123,6 +126,7 @@ pub use scroll_metrics::ScrollMetrics;
 pub use shelves::{Room, Shelves};
 pub use timing::{Curve, Timing};
 pub use tree::{FrameStats, Gradient, LayerKind, NodeId, Paint, Ring, Shadow, Transform, Ui};
+pub use trim::Trim;
 
 pub use taffy;
 

@@ -953,7 +953,11 @@ impl Ui {
         let clip = if is_field { self.box_clip(n, origin, clip) } else { clip };
         let shown = self.shown_paint(n);
         let alpha = self.paint_alpha(n, opacity, shown.opacity);
-        let image_at = self.emit_box(n, &shown, origin, alpha, clip, out);
+        let image_at = if self.native_glass && self.glass_of(n).is_some() {
+            self.emit_box(n, &crate::glass::over_glass(&shown), origin, alpha, clip, out)
+        } else {
+            self.emit_box(n, &shown, origin, alpha, clip, out)
+        };
         if alpha > 0.
             && let Some(painter) = self.nodes[n as usize].painter.clone()
         {

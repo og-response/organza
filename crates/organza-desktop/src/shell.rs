@@ -6,7 +6,7 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use organza::{App, EditCommand, Event, FrameInfo, Key, Menu, Point, Size, Ui};
+use organza::{App, EditCommand, Event, FrameInfo, Key, Menu, Point, Size, Trim, Ui};
 
 use crate::keys;
 
@@ -15,6 +15,10 @@ const LINE: f32 = 40.;
 
 /// The frame interval of a wheel that is not running a frame: a display tick.
 const TICK: Duration = Duration::from_micros(16_667);
+
+/// How long a window rests, or is hidden, before it gives memory back. Long
+/// enough that a pause in typing or a switch between windows costs nothing.
+const REST: Duration = Duration::from_secs(2);
 
 /// A key the platform reports: its name and the text it types, if any.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -85,6 +89,12 @@ pub struct Shell {
     min_interval: Option<Duration>,
     /// The files dropped on the window, which reach the page together at the next event or frame.
     dropped: Vec<PathBuf>,
+    /// Whether the platform says that some part of the window is on the screen.
+    visible: bool,
+    /// Whether the last turn found the page hidden.
+    was_hidden: bool,
+    /// When to look whether there is memory to give back.
+    trim_at: Option<Instant>,
 }
 
 impl Shell {
@@ -103,6 +113,9 @@ impl Shell {
             last_draw: None,
             min_interval: None,
             dropped: Vec::new(),
+            visible: true,
+            was_hidden: false,
+            trim_at: None,
         }
     }
 
@@ -224,6 +237,52 @@ impl Shell {
         self.ui.request_frame();
     }
 
+    /// The window can be seen, or no longer: it is covered or minimized. A
+    /// hidden one runs the app for its wake times and ticks and draws nothing.
+    pub fn set_visible(&mut self, visible: bool) {
+        if self.visible != visible {
+            self.visible = visible;
+            self.trim_at = None;
+            self.ui.request_frame();
+        }
+    }
+
+    /// Whether nobody can see the page.
+    fn hidden(&self) -> bool {
+        !self.visible || !has_pixels(self.ui.viewport())
+    }
+
+    /// Runs a job that the app queued for the page.
+    pub(crate) fn run_job(&mut self, job: impl FnOnce(&mut Ui)) {
+        job(&mut self.ui);
+        if self.hidden() {
+            // No frame comes to clean up after what it changed.
+            self.trim_at.get_or_insert_with(|| Instant::now() + REST);
+        }
+    }
+
+    /// When [`Shell::trim`] has something to do. The window sleeps no longer than that.
+    pub fn trim_at(&self) -> Option<Instant> {
+        self.trim_at
+    }
+
+    /// Gives the memory of the page back when that is due at `now`: a moment
+    /// after the last frame, or after the window was hidden. Returns how much
+    /// the renderer gives back with it.
+    pub fn trim(&mut self, now: Instant) -> Option<Trim> {
+        self.trim_at.take_if(|at| *at <= now)?;
+        let how = if self.hidden() {
+            Trim::Hidden
+        } else if self.ui.wants_frame() || self.running {
+            // The frame to come sets the next time.
+            return None;
+        } else {
+            Trim::Idle
+        };
+        self.ui.trim_memory(how);
+        Some(how)
+    }
+
     /// The window must draw its page again, as when it was uncovered.
     pub fn request_frame(&mut self) {
         self.flush_dropped();
@@ -239,12 +298,18 @@ impl Shell {
         self.flush_dropped();
         self.collect_wake();
         let due = self.wake.is_some_and(|at| at <= now);
-        if !has_pixels(self.ui.viewport()) {
-            if due || self.tick {
+        if self.hidden() {
+            let first = !std::mem::replace(&mut self.was_hidden, true);
+            let runs = due || self.tick;
+            if runs {
                 self.run_frame(now);
+            }
+            if first || runs {
+                self.trim_at.get_or_insert(now + REST);
             }
             return if self.tick { Turn::WaitUntil(now + TICK) } else { self.idle() };
         }
+        self.was_hidden = false;
         let frame_wanted = self.ui.wants_frame() || self.running;
         if !(frame_wanted || self.tick || due) {
             return self.idle();
@@ -257,6 +322,7 @@ impl Shell {
         if self.ui.wants_frame() {
             self.ui.prepare();
             self.last_draw = Some(now);
+            self.trim_at = Some(now + REST);
             return Turn::Draw;
         }
         if self.tick {
@@ -595,6 +661,51 @@ mod tests {
         assert_ne!(shell.turn(now), Turn::Draw, "a laid-out page with no change is not drawn again");
         shell.key(&character("a"));
         assert_eq!(shell.turn(now), Turn::Draw);
+    }
+
+    #[test]
+    fn a_page_at_rest_gives_memory_back_once() {
+        let mut shell = empty();
+        shell.ui().request_frame();
+        let start = Instant::now();
+        assert_eq!(shell.turn(start), Turn::Draw);
+        shell.turn(start);
+        assert_eq!(shell.trim_at(), Some(start + REST));
+        assert_eq!(shell.trim(start), None, "it only just drew");
+        assert_eq!(shell.trim(start + REST), Some(Trim::Idle));
+        assert_eq!(shell.trim_at(), None, "a page at rest does not wake the process again");
+        assert_eq!(shell.turn(start + REST), Turn::Wait, "the trim asks for no frame");
+    }
+
+    #[test]
+    fn a_hidden_window_draws_nothing_gives_all_back_and_draws_when_shown() {
+        let mut shell = empty();
+        shell.ui().request_frame();
+        let start = Instant::now();
+        shell.turn(start);
+        shell.set_visible(false);
+        assert_eq!(shell.turn(start), Turn::Wait);
+        assert_eq!(shell.trim(start + REST), Some(Trim::Hidden));
+        assert_eq!(shell.turn(start + REST), Turn::Wait);
+        assert_eq!(shell.trim_at(), None, "it is asked once");
+        shell.run_job(|ui| {
+            let root = ui.root();
+            ui.append(root, div().size(10.));
+        });
+        assert!(shell.trim_at().is_some(), "a change behind the scenes is cleaned up after");
+        shell.set_visible(true);
+        assert_eq!(shell.turn(start + REST), Turn::Draw);
+    }
+
+    #[test]
+    fn a_minimized_window_with_no_size_gives_all_back() {
+        let mut shell = empty();
+        let start = Instant::now();
+        shell.resized(size(0., 0.), 1.);
+        assert_eq!(shell.turn(start), Turn::Wait);
+        assert_eq!(shell.trim(start + REST), Some(Trim::Hidden));
+        shell.resized(size(400., 300.), 1.);
+        assert_eq!(shell.turn(start + REST), Turn::Draw);
     }
 
     #[test]

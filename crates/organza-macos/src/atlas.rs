@@ -152,6 +152,15 @@ impl Atlas {
         true
     }
 
+    /// Gives the texture back and starts over, empty and at the starting
+    /// size. Frames in flight keep the texture they read.
+    pub fn release(&mut self) {
+        self.size = self.kind.sizes().0;
+        self.texture = None;
+        self.shelves = Shelves::new(self.size);
+        self.full = false;
+    }
+
     /// Writes `bytes`, `h` rows packed tightly, into the rectangle at (x, y)
     /// that is `w` pixels wide. The rectangle was just allocated, so no frame
     /// in flight reads it.

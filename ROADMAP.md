@@ -83,6 +83,7 @@ app. Speed claims are measured.
 - Incremental layout: a change goes up only while the answers of the boxes
   change. A text in one of 10 000 rows lays out at most four boxes, not 10 007,
   and takes 0.1 to 3 us instead of 1.2 ms. See `docs/DESIGN.md`
+- Memory given back at rest and when hidden, and system glass on macOS.
 
 ## Next: 0.1
 

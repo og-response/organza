@@ -21,8 +21,13 @@ use crate::renderer::Renderer;
 use crate::shell::{KeyName, KeyPress, Modifiers, Shell, Turn, Wheel};
 use crate::text::Text;
 
-/// How long a frame that the surface could not take waits before it is asked again.
+/// How long a frame that the surface could not take waits before it is asked
+/// again. Each refusal in a row doubles it, up to [`LONGEST_RETRY`]: a surface
+/// may refuse for as long as its window is covered.
 const RETRY: Duration = Duration::from_millis(16);
+
+/// The longest wait between two tries.
+const LONGEST_RETRY: Duration = Duration::from_millis(512);
 
 /// Whether the system shows dark windows, as the last window reported.
 static DARK: AtomicBool = AtomicBool::new(false);
@@ -191,6 +196,8 @@ struct Live {
     cursor: Cursor,
     modifiers: Modifiers,
     caret: Option<[f32; 4]>,
+    /// The wait before a refused frame is tried again.
+    retry: Duration,
 }
 
 /// The application handler: the options and the build until the window
@@ -277,6 +284,7 @@ impl<F: FnOnce(&mut Ui) -> Box<dyn App>> ApplicationHandler for WindowApp<F> {
             WindowEvent::HoveredFile(path) => live.shell.file_hovered(path),
             WindowEvent::DroppedFile(path) => live.shell.file_dropped(path),
             WindowEvent::HoveredFileCancelled => live.shell.file_hover_cancelled(),
+            WindowEvent::Occluded(covered) => live.shell.set_visible(!covered),
             WindowEvent::ThemeChanged(theme) => DARK.store(theme == Theme::Dark, Ordering::Relaxed),
             WindowEvent::RedrawRequested => live.shell.request_frame(),
             _ => {}
@@ -291,13 +299,26 @@ impl<F: FnOnce(&mut Ui) -> Box<dyn App>> ApplicationHandler for WindowApp<F> {
             return;
         };
         for job in queue::take_all() {
-            job(live.shell.ui());
+            live.shell.run_job(job);
         }
         live.show_cursor_and_ime();
-        match live.shell.turn(Instant::now()) {
-            Turn::Draw => live.draw(event_loop),
-            Turn::Wait => event_loop.set_control_flow(ControlFlow::Wait),
-            Turn::WaitUntil(at) => event_loop.set_control_flow(ControlFlow::WaitUntil(at)),
+        let now = Instant::now();
+        let turn = live.shell.turn(now);
+        if turn != Turn::Draw
+            && let Some(how) = live.shell.trim(now)
+        {
+            live.renderer.trim(how);
+        }
+        let trim_at = live.shell.trim_at();
+        let wake = match turn {
+            Turn::Draw => None,
+            Turn::Wait => trim_at,
+            Turn::WaitUntil(at) => Some(trim_at.map_or(at, |trim| trim.min(at))),
+        };
+        if turn == Turn::Draw {
+            live.draw(event_loop);
+        } else {
+            event_loop.set_control_flow(wake.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
         }
         if queue::pending() {
             event_loop.set_control_flow(ControlFlow::WaitUntil(Instant::now()));
@@ -357,6 +378,7 @@ fn make_live<F: FnOnce(&mut Ui) -> Box<dyn App>>(
         cursor: Cursor::Default,
         modifiers: Modifiers::default(),
         caret: None,
+        retry: RETRY,
     }
 }
 
@@ -390,10 +412,14 @@ impl Live {
     /// Presents the page. A frame the surface could not take is asked for again.
     fn draw(&mut self, event_loop: &ActiveEventLoop) {
         match self.renderer.present(self.shell.ui(), &self.surface) {
-            Ok(true) => event_loop.set_control_flow(ControlFlow::WaitUntil(Instant::now())),
+            Ok(true) => {
+                self.retry = RETRY;
+                event_loop.set_control_flow(ControlFlow::WaitUntil(Instant::now()));
+            }
             Ok(false) => {
                 self.shell.request_frame();
-                event_loop.set_control_flow(ControlFlow::WaitUntil(Instant::now() + RETRY));
+                event_loop.set_control_flow(ControlFlow::WaitUntil(Instant::now() + self.retry));
+                self.retry = (self.retry * 2).min(LONGEST_RETRY);
             }
             Err(err) => fail(err),
         }

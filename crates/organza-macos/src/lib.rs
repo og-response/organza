@@ -5,11 +5,13 @@
 
 mod access;
 mod access_element;
+mod alloc;
 mod atlas;
 mod bitmap;
 mod clipboard;
 mod coretext;
 mod decode;
+mod glass;
 mod headless;
 mod keys;
 mod main_queue;
@@ -26,8 +28,8 @@ use std::time::{Duration, Instant};
 use objc2::runtime::ProtocolObject;
 use objc2::{AllocAnyThread, MainThreadOnly};
 use objc2_app_kit::{
-    NSApplication, NSApplicationActivationPolicy, NSBackingStoreType, NSResponder, NSTrackingArea,
-    NSTrackingAreaOptions, NSWindow, NSWindowStyleMask,
+    NSApplication, NSApplicationActivationPolicy, NSAutoresizingMaskOptions, NSBackingStoreType, NSColor, NSResponder,
+    NSTrackingArea, NSTrackingAreaOptions, NSView, NSWindow, NSWindowStyleMask,
 };
 use objc2_core_foundation::CGSize;
 use objc2_foundation::{MainThreadMarker, NSPoint, NSRect, NSSize, NSString};
@@ -35,6 +37,7 @@ use objc2_metal::MTLPixelFormat;
 use objc2_quartz_core::CAMetalLayer;
 use organza::{El, Size, Ui, div};
 
+pub use alloc::PageAlloc;
 pub use organza::{App, FrameInfo, WindowOptions};
 
 pub use clipboard::SystemClipboard;
@@ -60,6 +63,11 @@ pub fn dark_appearance() -> bool {
     let app = NSApplication::sharedApplication(mtm);
     let appearance = app.effectiveAppearance();
     appearance.name().to_string().contains("Dark")
+}
+
+/// Whether a window of this colour is dark, so that its glass is too.
+fn is_dark(c: organza::Color) -> bool {
+    0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b < 0.5
 }
 
 /// Opens the window and runs the application until it closes. `build`
@@ -105,7 +113,20 @@ pub fn run(options: WindowOptions, build: impl FnOnce(&mut Ui) -> Box<dyn App>) 
     window.setTitle(&NSString::from_str(&options.title));
     window.setAcceptsMouseMovedEvents(true);
     let view = OrganzaView::new(mtm, rect);
-    window.setContentView(Some(&view));
+    // The page sits in a plain view, so that the system's glass can go under it.
+    let content = NSView::initWithFrame(NSView::alloc(mtm), rect);
+    view.setAutoresizingMask(
+        NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable,
+    );
+    content.addSubview(&view);
+    window.setContentView(Some(&content));
+    let c = options.clear;
+    window.setBackgroundColor(Some(&NSColor::colorWithSRGBRed_green_blue_alpha(
+        c.r.into(),
+        c.g.into(),
+        c.b.into(),
+        c.a.into(),
+    )));
     let responder: &NSResponder = &view;
     window.makeFirstResponder(Some(responder));
     let area = unsafe {
@@ -140,8 +161,13 @@ pub fn run(options: WindowOptions, build: impl FnOnce(&mut Ui) -> Box<dyn App>) 
     let mut ui =
         Ui::new(Box::new(text), Size { w: options.width as f32, h: options.height as f32 }, scale as f32, root);
     ui.set_clipboard(Box::new(SystemClipboard::general()));
+    ui.set_native_glass(true);
     let application = build(&mut ui);
-    OrganzaView::start(&view, State::new(ui, application, renderer, layer, menus), options.max_fps);
+    OrganzaView::start(
+        &view,
+        State::new(ui, application, renderer, layer, menus).with_dark_glass(is_dark(c)),
+        options.max_fps,
+    );
 
     if options.activate {
         window.makeKeyAndOrderFront(None);
