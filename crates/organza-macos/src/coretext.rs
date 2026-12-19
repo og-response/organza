@@ -468,6 +468,14 @@ impl TextBackend for CoreText {
             self.forget(true);
         }
     }
+
+    fn release(&mut self) {
+        self.mask.borrow_mut().release();
+        self.colour.borrow_mut().release();
+        self.glyphs = FxHashMap::default();
+        self.sized = FxHashMap::default();
+        self.bitmap = Vec::new();
+    }
 }
 
 /// True when no character of `text` can join another: Latin up to U+02FF,

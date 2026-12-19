@@ -20,7 +20,7 @@ use objc2_metal::{
 };
 use objc2_quartz_core::{CAMetalDrawable, CAMetalLayer};
 use organza::scene::{Instance, KIND_ARC, KIND_GLYPH, KIND_POLY4, KIND_QUAD, KIND_SEGMENT, KIND_SHADOW};
-use organza::{Color, ImageId, Ui};
+use organza::{Color, ImageId, Trim, Ui};
 use rustc_hash::FxHashMap;
 
 use crate::atlas::{self, Atlas, Kind, SharedAtlas};
@@ -195,6 +195,8 @@ pub struct Renderer {
     /// The number of frames encoded so far.
     frame: usize,
     clear: [f64; 4],
+    /// Whether what the page does not cover stays clear, for the glass behind it.
+    see_through: bool,
     /// The texture [`Renderer::draw_offscreen`] draws into, kept between frames.
     offscreen: Option<Retained<Texture>>,
     /// The bytes uploaded to instance buffers, for the tests.
@@ -310,6 +312,7 @@ impl Renderer {
             semaphore: DispatchSemaphore::new(FRAMES_IN_FLIGHT as isize),
             frame: 0,
             clear: [1., 1., 1., 1.],
+            see_through: false,
             offscreen: None,
             #[cfg(test)]
             written_bytes: 0,
@@ -362,6 +365,35 @@ impl Renderer {
     /// Sets the colour that each frame is cleared to before it is drawn.
     pub fn set_clear(&mut self, colour: Color) {
         self.clear = [colour.r as f64, colour.g as f64, colour.b as f64, colour.a as f64];
+    }
+
+    /// Leaves the pixels that the page does not cover clear, so that what is
+    /// behind the window's layer shows there.
+    pub(crate) fn set_see_through(&mut self, see_through: bool) {
+        self.see_through = see_through;
+    }
+
+    /// Gives GPU memory back that a window at rest does not need: the spare
+    /// buffers of each layer and the targets, and for [`Trim::Hidden`] every
+    /// buffer and image. The next frame makes again what it draws. Call it
+    /// with [`Ui::trim_memory`]. A command buffer keeps what it reads, so
+    /// frames in flight still finish.
+    pub fn trim(&mut self, how: Trim) {
+        self.offscreen = None;
+        self.depth = None;
+        match how {
+            Trim::Idle => {
+                for layer in &mut self.layers {
+                    let newest = layer.buffers.iter().map(|b| b.version).max();
+                    layer.buffers.retain(|b| Some(b.version) == newest);
+                    layer.buffers.shrink_to_fit();
+                }
+            }
+            Trim::Hidden => {
+                self.layers = Vec::new();
+                self.images = FxHashMap::default();
+            }
+        }
     }
 
     /// The Metal device this renderer draws with, for a layer that the app makes itself.
@@ -556,6 +588,7 @@ impl Renderer {
                 let channel = |shift: u32| f64::from((c >> shift) & 0xff) / 255.;
                 [channel(0), channel(8), channel(16), 1.]
             }
+            None if self.see_through => [0.; 4],
             None => self.clear,
         };
         color.setClearColor(MTLClearColor { red: r, green: g, blue: b, alpha: a });

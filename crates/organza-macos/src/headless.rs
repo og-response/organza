@@ -96,6 +96,15 @@ impl Headless {
         objc2::rc::autoreleasepool(|_| self.renderer.draw_offscreen(&self.ui, self.width, self.height))
     }
 
+    /// Gives memory back, as a window does by itself: at rest with
+    /// [`organza::Trim::Idle`], hidden with [`organza::Trim::Hidden`].
+    pub fn trim(&mut self, how: organza::Trim) {
+        objc2::rc::autoreleasepool(|_| {
+            self.ui.trim_memory(how);
+            self.renderer.trim(how);
+        });
+    }
+
     /// Draws the current state, including changes made since the last frame,
     /// and writes it to `path` as a PNG.
     pub fn save(&mut self, path: &Path) -> io::Result<()> {
@@ -195,6 +204,34 @@ mod tests {
         let (mut headless, calls) = app_with_a_focused_node(false);
         assert!(!headless.key(&press("y")));
         assert_eq!(*calls.borrow(), ["y"]);
+    }
+
+    #[test]
+    fn a_frame_after_a_trim_has_the_same_pixels() {
+        use organza::{Image, Trim, div, icon, icons, img, rgb, text};
+        let options = WindowOptions { width: 300., height: 200., ..Default::default() };
+        let mut app = Headless::new(&options, 2., |ui| {
+            let picture = ui.add_image(Image::new(2, 2, vec![200u8; 16]).expect("an image"));
+            let mark = ui.add_icon(organza::Icon::from_svg(icons::ALL[0].1).expect("an icon"));
+            let page = div().size_full().flex_col().bg(rgb(0xf1f5f9)).children([
+                text("Text and \u{1F642} emoji").text_color(rgb(0x0f172a)),
+                img(picture).w(40.).h(20.),
+                icon(mark).w(24.).h(24.),
+            ]);
+            ui.append(ui.root(), page);
+            Box::new(())
+        })
+        .expect("a headless app");
+        let shot = |app: &mut Headless| {
+            app.ui.prepare();
+            app.renderer.capture(&app.ui, app.width, app.height)
+        };
+        let before = shot(&mut app);
+        assert!(before.chunks(4).any(|p| p != &before[..4]), "the page is blank");
+        for how in [Trim::Idle, Trim::Hidden, Trim::Hidden, Trim::Idle] {
+            app.trim(how);
+            assert!(shot(&mut app) == before, "{how:?} changed a pixel");
+        }
     }
 
     /// The process's physical memory footprint in bytes, as Activity Monitor shows it.

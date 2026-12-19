@@ -622,6 +622,27 @@ fn an_edit_shows_the_caret_and_asks_for_a_wake_at_the_next_blink() {
 }
 
 #[test]
+fn a_caret_left_alone_stops_blinking_shown_and_an_edit_starts_it_again() {
+    let (mut ui, id) = input(text_input("abc").w(100.));
+    ui.focus(id);
+    ui.prepare();
+    let start = ui.now;
+    let mut wakes = 0;
+    while let Some(at) = ui.take_wake() {
+        ui.advance_to(at);
+        ui.prepare();
+        wakes += 1;
+        assert!(wakes <= 20, "the caret still blinks");
+    }
+    assert_eq!(ui.now, start + Duration::from_secs(10));
+    assert_eq!(field_layer(&ui, id).last().unwrap().color, Color::BLACK.pack_premul());
+    assert!(!ui.wants_frame());
+    insert(&mut ui, "d");
+    ui.prepare();
+    assert_eq!(ui.take_wake(), Some(start + Duration::from_millis(10_500)));
+}
+
+#[test]
 fn typing_re_encodes_only_the_inputs_own_layer() {
     let slot = Slot::default();
     let mut ui = ui_with(div().flex_col().child(text("static text")).child(text_input("abc").slot(&slot)));

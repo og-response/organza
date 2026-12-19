@@ -15,3 +15,8 @@ and [ROADMAP.md](ROADMAP.md#done).
 - `El::enter_submits`: Enter submits a multi-line input, and Shift-Enter inserts a newline (`EditCommand::LineBreak`).
 - `VirtualList` keeps the view still when rows above it are not as high as estimated, and a jump builds only the
   rows in view.
+- A window gives memory back when it rests and when it is hidden: `Ui::trim_memory`, `Trim`, and `trim` on the
+  renderers and on `Headless`. A hidden window draws nothing.
+- `PageAlloc` in `organza-macos`: an allocator the app can turn on, which gives large blocks back to the kernel at once.
+- `El::glass`: Liquid Glass, or the system's material on an older macOS, under a panel or the whole window.
+- The caret stops blinking, shown, ten seconds after the last edit or move.

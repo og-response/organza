@@ -22,6 +22,10 @@ use crate::tree::{NONE, NodeId, TextNode, Ui};
 
 /// How long the caret is shown, and then hidden, in turn.
 const BLINK: Duration = Duration::from_millis(500);
+/// How long the caret blinks after the last edit or move. Then it stays shown
+/// and the page rests: each blink is a frame, and on macOS a frame every half
+/// second keeps 137 MB of the GPU driver's memory from being given back.
+const BLINK_FOR: Duration = Duration::from_secs(10);
 /// The width of the caret, in logical pixels.
 const CARET_WIDTH: f32 = 1.5;
 /// How wide a selected blank line is shown, in logical pixels.
@@ -463,12 +467,16 @@ impl Ui {
         }
         let now = self.now;
         let input = self.input_mut(host);
-        let half = now.saturating_duration_since(input.blink_from).as_nanos() / BLINK.as_nanos();
-        let on = half.is_multiple_of(2);
+        let since = now.saturating_duration_since(input.blink_from);
+        let rests = since >= BLINK_FOR;
+        let half = since.as_nanos() / BLINK.as_nanos();
+        let on = rests || half.is_multiple_of(2);
         let changed = on != input.caret_on;
         input.caret_on = on;
-        let next = input.blink_from + BLINK * (half as u32 + 1);
-        self.wake_at(next);
+        let next = (!rests).then(|| input.blink_from + BLINK * (half as u32 + 1));
+        if let Some(next) = next {
+            self.wake_at(next);
+        }
         if changed {
             let field = self.field_of(host);
             self.queue_paint(field);

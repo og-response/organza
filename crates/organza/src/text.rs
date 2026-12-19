@@ -128,6 +128,9 @@ pub trait TextBackend {
     /// Empties every atlas that found no room since it last started over.
     /// The places handed out before are then stale.
     fn start_over(&mut self) {}
+    /// Gives back every atlas and what else can be made again. The places
+    /// handed out before are then stale. See [`crate::Trim::Hidden`].
+    fn release(&mut self) {}
 }
 
 /// The number of horizontal phases a glyph is rasterised at within one device pixel.
@@ -584,6 +587,23 @@ impl ShapeCache {
         });
         self.len = len;
         self.bytes = bytes;
+        self.byte_limit = SHAPE_CACHE_BYTE_CAP.max(bytes / 2 * 3);
+        self.len_limit = SHAPE_CACHE_SOFT_CAP.max(len / 2 * 3);
+    }
+
+    /// Drops the entries that no node shows, and the room they took.
+    pub(crate) fn drop_unused(&mut self) {
+        let (mut len, mut bytes) = (0, 0);
+        self.entries.retain(|_, bucket| {
+            let any = bucket.retain(|e| Rc::strong_count(&e.run) > 1);
+            if any {
+                len += bucket.as_slice().len();
+                bytes += bucket.as_slice().iter().map(|e| entry_bytes(&e.text, &e.run)).sum::<usize>();
+            }
+            any
+        });
+        self.entries.shrink_to_fit();
+        (self.len, self.bytes) = (len, bytes);
         self.byte_limit = SHAPE_CACHE_BYTE_CAP.max(bytes / 2 * 3);
         self.len_limit = SHAPE_CACHE_SOFT_CAP.max(len / 2 * 3);
     }

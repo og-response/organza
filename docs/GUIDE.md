@@ -924,6 +924,33 @@ so give its content 4 px of padding to show the focus rings at its edge. The
 scroll area scrolls down only. For a sideways or two-way scroll, put
 `overflow_x_scroll` or `overflow_scroll` on an `El`.
 
+## System glass
+
+`El::glass` puts the system's own material behind a node. On macOS 26 and newer
+`Glass::Panel` is Liquid Glass, and on an older macOS the sidebar material.
+`Glass::Window` is the back of the window, which shows what is behind the window, blurred.
+
+```rust
+use organza::{El, Glass, div, rgba};
+
+fn page(sidebar: El, main: El) -> El {
+    let panel = div().w(200.).h_full().rounded(18.).bg(rgba(0x7f7f7f22)).glass(Glass::Panel).child(sidebar);
+    div().size_full().flex().p(12.).gap(12.).glass(Glass::Window).child(panel).child(main)
+}
+```
+
+The buttons, fields and text on it are still drawn by Organza. The background, gradient
+and shadow of a glass node are drawn only where the system has no glass: on Windows,
+on Linux and without a window. Know these limits:
+
+- The glass is under the whole page. It does not blur what Organza draws, and a background
+  that another node paints there covers it. Put the page's colour in `WindowOptions::clear`.
+- Each glass node is one view of the system. Use it for a few large panels, not for rows.
+- The corners are one radius, the largest of the four. A scroll container does not cut the glass.
+- It is light or dark by the brightness of `WindowOptions::clear`, once, when the window opens.
+
+`cargo run -p organza-macos --example glass` shows both.
+
 ## Lists
 
 `VirtualList` builds only the rows that are in view. It keeps a spacer above and
@@ -1212,6 +1239,49 @@ fn typed_text_reaches_the_field_and_enter_submits_it() {
 
 The picture writes the state of the first frame, and the test runs real
 `EditCommand`s on the focused input, the same calls the keyboard makes.
+
+## Memory at rest
+
+A window gives memory back by itself, two seconds after its last frame and two
+seconds after it can no longer be seen. An app calls nothing for it.
+
+| The window | What goes |
+| --- | --- |
+| is shown and still (`Trim::Idle`) | spare GPU buffers, shaped text that no node shows, the room of removed nodes |
+| is hidden (`Trim::Hidden`) | that, and all that the tree can make again: instances, GPU buffers, image textures, and the glyph and icon atlases |
+
+A hidden window runs `App::frame` for `wake_at` and draws nothing. When it is shown
+again the next frame makes everything anew, with the same pixels. The images you added
+keep their decoded pixels, since nothing else has them: remove the ones you do not need.
+
+A window knows that it is hidden on macOS and on X11. On Windows it knows when it is
+minimized, not when it is covered. On Wayland it is not told.
+
+The caret of an input blinks for ten seconds after the last edit or move and then stays
+shown, so that an input nobody types in draws no frames.
+
+An app that draws with no window, or wants memory back at another time, can call
+`Ui::trim_memory` and then `trim` of the renderer or of `Headless`.
+
+### Large blocks on macOS
+
+The allocator of macOS keeps large freed blocks for later, and they count as the app's
+memory. `PageAlloc` maps blocks of 1 MiB and more from the kernel and gives them back when
+they are freed. The app turns it on:
+
+```rust
+#[global_allocator]
+static ALLOC: organza_macos::PageAlloc = organza_macos::PageAlloc;
+```
+
+Measured on 19 December 2026 on one Mac: a page of 40 000 nodes is opened, closed, and
+the window is then hidden. The footprint of the process, in three runs:
+
+| Build | After the page closed | Hidden |
+| --- | --- | --- |
+| before the trims | 179–181 MB | 176–178 MB |
+| with the trims | 122–179 MB | 119–176 MB |
+| with the trims and `PageAlloc` | 68–103 MB | 64 MB |
 
 ## An allocator on Windows
 

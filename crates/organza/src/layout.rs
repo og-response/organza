@@ -479,7 +479,7 @@ impl Ui {
     }
 
     /// How many ancestors `n` has.
-    fn depth_of(&self, mut n: u32) -> u32 {
+    pub(crate) fn depth_of(&self, mut n: u32) -> u32 {
         let mut depth = 0;
         while self.nodes[n as usize].parent != NONE {
             n = self.nodes[n as usize].parent;

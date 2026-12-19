@@ -5,7 +5,7 @@
 use std::cell::{Cell, RefCell};
 use std::ops::Range;
 use std::path::PathBuf;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject, Sel};
@@ -13,7 +13,7 @@ use objc2::{ClassType, DefinedClass, MainThreadOnly, define_class, msg_send, sel
 use objc2_app_kit::{
     NSApplicationDelegate, NSCursor, NSDragOperation, NSDraggingDestination, NSDraggingInfo, NSEvent,
     NSEventModifierFlags, NSMenuItem, NSPasteboard, NSPasteboardTypeFileURL, NSTextInputClient, NSView,
-    NSWindowDelegate, NSWorkspace, NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification,
+    NSWindowDelegate, NSWindowOcclusionState, NSWorkspace, NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification,
 };
 use objc2_core_foundation::CGSize;
 use objc2_foundation::{
@@ -21,15 +21,20 @@ use objc2_foundation::{
     NSPoint, NSRange, NSRangePointer, NSRect, NSRunLoop, NSRunLoopCommonModes, NSSize, NSString, NSTimer, NSURL,
 };
 use objc2_quartz_core::{CADisplayLink, CAFrameRateRange, CAMetalLayer};
-use organza::{Cursor, EditCommand, Event, Key, Menu, Point, Rect, Size, Ui};
+use organza::{Cursor, EditCommand, Event, Key, Menu, Point, Rect, Size, Trim, Ui};
 
 use crate::access_element::{Bridge, autorelease};
+use crate::glass::Panes;
 use crate::keys::{self, Route};
 use crate::main_queue::{self, Turn, Window};
 use crate::menu;
 use crate::renderer::Renderer;
 use crate::{App, FrameInfo};
 use organza::press;
+
+/// How long a window rests, or is hidden, before it gives memory back. Long
+/// enough that a pause in typing or a switch between windows costs nothing.
+const REST: Duration = Duration::from_secs(2);
 
 /// What the window drives: the Ui, the app, the renderer and its layer, and
 /// the display link and timer that pace the frames.
@@ -43,9 +48,26 @@ pub(crate) struct State {
     frames: u64,
     /// The app's menus, whose items the menu bar and the keys run.
     menus: Vec<Menu>,
+    /// The system's glass behind the page.
+    panes: Panes,
+    dark_glass: bool,
+    /// Whether some part of the window is on the screen.
+    visible: bool,
+    /// When the last frame was drawn. None once an idle trim followed it.
+    drawn: Option<Instant>,
+    /// Set while a hidden window holds nothing to draw with.
+    released: bool,
+    /// Waits to trim the memory.
+    trim: Option<Retained<NSTimer>>,
 }
 
 impl State {
+    /// Sets whether the glass of the window is dark.
+    pub(crate) fn with_dark_glass(mut self, dark: bool) -> State {
+        self.dark_glass = dark;
+        self
+    }
+
     /// The state of a window that has not drawn a frame yet.
     pub(crate) fn new(
         ui: Ui,
@@ -54,7 +76,22 @@ impl State {
         layer: Retained<CAMetalLayer>,
         menus: Vec<Menu>,
     ) -> State {
-        State { ui, app, renderer, layer, link: None, timer: None, frames: 0, menus }
+        State {
+            ui,
+            app,
+            renderer,
+            layer,
+            link: None,
+            timer: None,
+            frames: 0,
+            menus,
+            panes: Panes::default(),
+            dark_glass: false,
+            visible: true,
+            drawn: None,
+            released: false,
+            trim: None,
+        }
     }
 }
 
@@ -141,6 +178,14 @@ define_class!(
             if let Some(link) = &st.link {
                 link.setPaused(false);
             }
+        }
+
+        #[unsafe(method(trimMemory:))]
+        fn trim_memory(&self, _timer: &NSTimer) {
+            let Ok(mut guard) = self.ivars().state.try_borrow_mut() else { return };
+            let Some(st) = guard.as_mut() else { return };
+            st.trim = None;
+            self.trim(st);
         }
 
         #[unsafe(method(mouseMoved:))]
@@ -395,6 +440,14 @@ define_class!(
     }
 
     unsafe impl NSWindowDelegate for OrganzaView {
+        /// The window was covered, minimized or hidden, or it can be seen again.
+        #[unsafe(method(windowDidChangeOcclusionState:))]
+        fn window_did_change_occlusion(&self, _notification: &NSNotification) {
+            let visible =
+                self.window().is_none_or(|w| w.occlusionState().contains(NSWindowOcclusionState::Visible));
+            self.set_visible(visible);
+        }
+
         #[unsafe(method(windowWillClose:))]
         fn window_will_close(&self, _notification: &NSNotification) {
             self.run_closing();
@@ -426,7 +479,8 @@ impl OrganzaView {
 
 /// Unpauses the display link when the Ui wants a frame.
 fn wake_link(st: &State) {
-    if st.ui.wants_frame()
+    if st.visible
+        && st.ui.wants_frame()
         && let Some(link) = &st.link
     {
         link.setPaused(false);
@@ -573,6 +627,10 @@ impl OrganzaView {
         let Some(st) = guard.as_mut() else { return };
         f(st);
         wake_link(st);
+        if !st.visible {
+            // No frame comes to clean up after what changed.
+            self.trim_in(st, REST);
+        }
     }
 
     /// Runs `App::closing` once. Later calls to [`crate::on_main`] are dropped. The
@@ -789,10 +847,10 @@ impl OrganzaView {
         let scale = self.scale();
         self.with_state(|st| {
             st.layer.setContentsScale(scale);
-            st.layer.setDrawableSize(CGSize {
-                width: (bounds.size.width * scale).round(),
-                height: (bounds.size.height * scale).round(),
-            });
+            // The targets of a hidden window are made again when it is shown.
+            if !st.released {
+                st.layer.setDrawableSize(pixel_size(bounds, scale));
+            }
             st.ui.set_viewport(Size { w: bounds.size.width as f32, h: bounds.size.height as f32 }, scale as f32);
         });
     }
@@ -815,8 +873,8 @@ impl OrganzaView {
         let info = FrameInfo { frame: st.frames, time: Instant::now() };
         st.ui.advance_to(info.time);
         st.app.frame(&mut st.ui, &info);
-        let tick = st.ui.take_tick();
-        if !st.ui.wants_frame() {
+        let tick = st.ui.take_tick() && st.visible;
+        if !st.ui.wants_frame() || !st.visible {
             if tick {
                 return;
             }
@@ -829,18 +887,11 @@ impl OrganzaView {
             }
             if let Some(at) = wake {
                 let delay = at.saturating_duration_since(Instant::now()).as_secs_f64();
-                // SAFETY: the view outlives its timers: the window keeps it until the process exits.
-                let timer = unsafe {
-                    NSTimer::timerWithTimeInterval_target_selector_userInfo_repeats(
-                        delay,
-                        self,
-                        sel!(wake:),
-                        None,
-                        false,
-                    )
-                };
-                unsafe { NSRunLoop::mainRunLoop().addTimer_forMode(&timer, NSRunLoopCommonModes) };
-                st.timer = Some(timer);
+                // SAFETY: `wake:` is a method of this view that takes the timer.
+                st.timer = Some(unsafe { self.timer(delay, sel!(wake:)) });
+            }
+            if st.drawn.is_some() {
+                self.trim_in(st, REST);
             }
             return;
         }
@@ -848,9 +899,93 @@ impl OrganzaView {
             return;
         }
         st.ui.prepare();
+        let panels = st.ui.glass_panels();
+        st.panes.sync(self, &panels, st.dark_glass);
+        st.layer.setOpaque(panels.is_empty());
+        st.renderer.set_see_through(!panels.is_empty());
         st.renderer.draw(&st.ui, &st.layer);
+        st.drawn = Some(Instant::now());
         self.refresh_cursor(&st.ui);
     }
+
+    /// A timer that calls `selector` of this view once, `delay` seconds from now.
+    ///
+    /// # Safety
+    ///
+    /// `selector` names a method of this view that takes an `NSTimer`.
+    unsafe fn timer(&self, delay: f64, selector: Sel) -> Retained<NSTimer> {
+        // SAFETY: the view outlives its timers: the window keeps it until the process exits.
+        let timer = unsafe {
+            NSTimer::timerWithTimeInterval_target_selector_userInfo_repeats(delay, self, selector, None, false)
+        };
+        unsafe { NSRunLoop::mainRunLoop().addTimer_forMode(&timer, NSRunLoopCommonModes) };
+        timer
+    }
+
+    /// Looks `delay` from now whether there is memory to give back, unless a
+    /// look is due already.
+    fn trim_in(&self, st: &mut State, delay: Duration) {
+        if st.trim.is_none() {
+            // SAFETY: `trimMemory:` is a method of this view that takes the timer.
+            st.trim = Some(unsafe { self.timer(delay.as_secs_f64(), sel!(trimMemory:)) });
+        }
+    }
+
+    /// Gives memory back: all that can be made again when the window is
+    /// hidden, and the spare parts when it has rested. A window that drew a
+    /// moment ago is looked at again later, and one that still draws when it stops.
+    fn trim(&self, st: &mut State) {
+        if !st.visible {
+            st.ui.trim_memory(Trim::Hidden);
+            st.renderer.trim(Trim::Hidden);
+            // The system shows the last frame until the next one: only the spare targets go.
+            st.layer.setDrawableSize(CGSize { width: 1., height: 1. });
+            (st.released, st.drawn) = (true, None);
+            return return_free_pages();
+        }
+        let Some(drawn) = st.drawn.filter(|_| !st.ui.wants_frame()) else { return };
+        let rested = drawn.elapsed();
+        if rested < REST {
+            return self.trim_in(st, REST - rested);
+        }
+        st.ui.trim_memory(Trim::Idle);
+        st.renderer.trim(Trim::Idle);
+        st.drawn = None;
+        return_free_pages();
+    }
+
+    /// The window can be seen, or no longer. A hidden one stops drawing and
+    /// gives its memory back soon; one that is shown again draws at once.
+    fn set_visible(&self, visible: bool) {
+        let (bounds, scale) = (self.bounds(), self.scale());
+        self.with_state(|st| {
+            st.visible = visible;
+            if !visible {
+                // `with_state` plans the trim, counted from now.
+                if let Some(timer) = st.trim.take() {
+                    timer.invalidate();
+                }
+            } else if std::mem::take(&mut st.released) {
+                st.layer.setDrawableSize(pixel_size(bounds, scale));
+                st.ui.request_frame();
+            }
+        });
+    }
+}
+
+/// The size in device pixels of a view of `bounds` at `scale`.
+fn pixel_size(bounds: NSRect, scale: f64) -> CGSize {
+    CGSize { width: (bounds.size.width * scale).round(), height: (bounds.size.height * scale).round() }
+}
+
+/// Asks the allocator to hand the pages that hold nothing back to the system.
+/// It keeps them otherwise, and they count as the app's memory.
+fn return_free_pages() {
+    unsafe extern "C" {
+        fn malloc_zone_pressure_relief(zone: *mut std::ffi::c_void, goal: usize) -> usize;
+    }
+    // SAFETY: a null zone means every zone, and a goal of 0 means as much as there is. It frees no live block.
+    unsafe { malloc_zone_pressure_relief(std::ptr::null_mut(), 0) };
 }
 
 /// Whether a window of this size has no area to draw into.
