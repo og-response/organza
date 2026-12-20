@@ -215,21 +215,25 @@ impl TextStyle {
 
 /// `run` with `spacing` logical pixels after each cluster, so that everything
 /// that reads the places of glyphs and the width follows it: wrapping, the line
-/// limit, the caret and the selection. No cluster gets an advance below 0.
+/// limit, the caret and the selection. No cluster gets an advance below 0, and a
+/// character that shows nothing gets no spacing, as in CSS.
 ///
 /// The glyphs are in the order of their places, so a wide mark can come after
 /// the start of the next cluster. Each glyph moves with the first of its cluster.
-pub(crate) fn letter_spaced(run: &ShapedRun, spacing: f32) -> ShapedRun {
+pub(crate) fn letter_spaced(run: &ShapedRun, text: &str, spacing: f32) -> ShapedRun {
     let mut spaced = run.clone();
     let mut moved: FxHashMap<u32, f32> = FxHashMap::default();
     let mut shift = 0.;
     let mut last = None;
-    // The space after the cluster that starts at `from`, when the next one starts at `to`.
-    let after = |from: Option<f32>, to: f32| from.map_or(0., |from| spacing.max(-(to - from).max(0.)));
+    // The space after the cluster `last`, its byte and its start, when the next one starts at `to`.
+    let after = |last: Option<(u32, f32)>, to: f32| match last {
+        Some((byte, from)) if !shows_nothing(text, byte as usize) => spacing.max(-(to - from).max(0.)),
+        _ => 0.,
+    };
     for g in &mut spaced.glyphs {
-        let x = g.x;
-        g.x += *moved.entry(g.cluster).or_insert_with(|| {
-            shift += after(last.replace(x), x);
+        let (cluster, x) = (g.cluster, g.x);
+        g.x += *moved.entry(cluster).or_insert_with(|| {
+            shift += after(last.replace((cluster, x)), x);
             shift
         });
     }
@@ -242,6 +246,16 @@ pub(crate) fn letter_spaced(run: &ShapedRun, spacing: f32) -> ShapedRun {
         spaced.glyphs.sort_by(|a, b| a.x.total_cmp(&b.x));
     }
     spaced
+}
+
+/// Whether the character at `byte` is a format character with no width: a soft
+/// hyphen, a zero-width space or joiner, a mark of direction.
+fn shows_nothing(text: &str, byte: usize) -> bool {
+    let c = text.get(byte..).and_then(|rest| rest.chars().next());
+    c.is_some_and(|c| {
+        matches!(c, '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}'
+            | '\u{2060}'..='\u{206f}' | '\u{feff}')
+    })
 }
 
 /// A line of a wrapped run: glyphs `start..end`, shifted left by `x0`.

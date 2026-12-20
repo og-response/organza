@@ -195,7 +195,7 @@ pub(crate) fn shape_text(
     } else {
         compose(spans, text, font, style.size, backend, shapes, frame)
     };
-    if style.letter_spacing == 0. { run } else { Rc::new(letter_spaced(&run, style.letter_spacing)) }
+    if style.letter_spacing == 0. { run } else { Rc::new(letter_spaced(&run, text, style.letter_spacing)) }
 }
 
 /// The byte ranges of neighbouring spans with one font, each with its font.

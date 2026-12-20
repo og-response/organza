@@ -293,9 +293,19 @@ fn a_mark_drawn_past_the_next_letter_keeps_its_place_on_its_own() {
     let glyphs = vec![glyph(0, 0.), glyph(3, 8.5), glyph(0, 8.75), glyph(4, 17.5)];
     let run = ShapedRun { glyphs, width: 25.5, ..Default::default() };
     let seen = |spacing| {
-        let spaced = letter_spaced(&run, spacing);
+        let spaced = letter_spaced(&run, "x\u{302}yz", spacing);
         (spaced.glyphs.iter().map(|g| (g.cluster, g.x)).collect::<Vec<_>>(), spaced.width)
     };
     assert_eq!(seen(4.), (vec![(0, 0.), (0, 8.75), (3, 12.5), (4, 25.5)], 37.5), "three characters, three spaces");
     assert_eq!(seen(-50.), (vec![(0, 0.), (3, 0.), (4, 0.), (0, 8.75)], 0.));
+}
+
+#[test]
+fn a_character_that_shows_nothing_gets_no_spacing() {
+    for hidden in ['\u{200b}', '\u{ad}', '\u{200d}', '\u{2060}'] {
+        let word = format!("a{hidden}b");
+        let ui = ui(div().flex_row().child(text(&word).text_size(10.).letter_spacing(2.)));
+        // The fake font gives the character 5 px as any other, and no space after it.
+        assert_eq!(glyph_xs(&ui), vec![0., 7., 12.], "{hidden:?}");
+    }
 }
