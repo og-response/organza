@@ -284,3 +284,18 @@ fn only_spaced_text_gives_up_its_ligatures() {
     };
     assert!(font(text("fi")) && !font(text("fi").letter_spacing(1.)) && font(text("fi").letter_spacing(0.)));
 }
+
+#[test]
+fn a_mark_drawn_past_the_next_letter_keeps_its_place_on_its_own() {
+    use crate::text::{FontId, ShapedGlyph, ShapedRun, letter_spaced};
+    // "x", "y", the circumflex of the "x" and "z", in the order of their places, as a backend gives them.
+    let glyph = |cluster, x| ShapedGlyph { id: 1, x, y: 0., cluster, font: FontId(0) };
+    let glyphs = vec![glyph(0, 0.), glyph(3, 8.5), glyph(0, 8.75), glyph(4, 17.5)];
+    let run = ShapedRun { glyphs, width: 25.5, ..Default::default() };
+    let seen = |spacing| {
+        let spaced = letter_spaced(&run, spacing);
+        (spaced.glyphs.iter().map(|g| (g.cluster, g.x)).collect::<Vec<_>>(), spaced.width)
+    };
+    assert_eq!(seen(4.), (vec![(0, 0.), (0, 8.75), (3, 12.5), (4, 25.5)], 37.5), "three characters, three spaces");
+    assert_eq!(seen(-50.), (vec![(0, 0.), (3, 0.), (4, 0.), (0, 8.75)], 0.));
+}

@@ -216,24 +216,32 @@ impl TextStyle {
 /// `run` with `spacing` logical pixels after each cluster, so that everything
 /// that reads the places of glyphs and the width follows it: wrapping, the line
 /// limit, the caret and the selection. No cluster gets an advance below 0.
+///
+/// The glyphs are in the order of their places, so a wide mark can come after
+/// the start of the next cluster. Each glyph moves with the first of its cluster.
 pub(crate) fn letter_spaced(run: &ShapedRun, spacing: f32) -> ShapedRun {
     let mut spaced = run.clone();
+    let mut moved: FxHashMap<u32, f32> = FxHashMap::default();
     let mut shift = 0.;
-    let mut start = 0;
-    for i in 1..=run.glyphs.len() {
-        let next = run.glyphs.get(i);
-        if next.is_none_or(|g| g.cluster != run.glyphs[start].cluster) {
-            let advance = next.map_or(run.width, |g| g.x) - run.glyphs[start].x;
-            shift += spacing.max(-advance.max(0.));
-            start = i;
-        }
-        if let Some(g) = spaced.glyphs.get_mut(i) {
-            g.x += shift;
-        }
+    let mut last = None;
+    // The space after the cluster that starts at `from`, when the next one starts at `to`.
+    let after = |from: Option<f32>, to: f32| from.map_or(0., |from| spacing.max(-(to - from).max(0.)));
+    for g in &mut spaced.glyphs {
+        let x = g.x;
+        g.x += *moved.entry(g.cluster).or_insert_with(|| {
+            shift += after(last.replace(x), x);
+            shift
+        });
     }
-    spaced.width += shift;
+    spaced.width += shift + after(last, run.width);
     // A spacing near the largest f32 has no sum.
-    if spaced.width.is_finite() { spaced } else { run.clone() }
+    if !spaced.width.is_finite() {
+        return run.clone();
+    }
+    if !spaced.glyphs.is_sorted_by(|a, b| a.x <= b.x) {
+        spaced.glyphs.sort_by(|a, b| a.x.total_cmp(&b.x));
+    }
+    spaced
 }
 
 /// A line of a wrapped run: glyphs `start..end`, shifted left by `x0`.

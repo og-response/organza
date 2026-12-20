@@ -203,6 +203,21 @@ fn letter_spacing_moves_the_drawn_letters_apart() {
     }
 }
 
+#[test]
+fn an_accent_stays_over_its_letter_in_spaced_text() {
+    let word = |s: &str| {
+        let el = text(s).font_family("Calibri").text_size(20.).text_color(Color::WHITE).letter_spacing(8.);
+        picture(1., el.absolute().left(5.).top(5.))
+    };
+    let (alone, inside) = (word("x\u{302}"), word("x\u{302}yz"));
+    let end = *alone.inked_columns().last().unwrap() + 4;
+    for x in 0..end {
+        for y in 0..alone.side {
+            assert_eq!(alone.at(x, y), inside.at(x, y), "({x}, {y})");
+        }
+    }
+}
+
 /// The device pixels, as left, top, right and bottom, where `channel` has ink on a black page.
 fn ink_box(app: &mut Headless, size: (f64, f64), scale: f64, channel: usize) -> [f64; 4] {
     let (w, h) = (px(size.0, scale), px(size.1, scale));
