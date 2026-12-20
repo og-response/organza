@@ -391,7 +391,7 @@ fn a_link_on_an_empty_span_list_and_on_a_zero_length_span_is_harmless() {
 
 #[test]
 fn a_link_changes_no_paint_and_no_size_of_a_node() {
-    assert_eq!(std::mem::size_of::<crate::tree::Node>(), 952);
+    assert_eq!(std::mem::size_of::<crate::tree::Node>(), 928);
     let plain = ui(div().w(200.).child(rich_text(["go ", "link"]).text_size(10.)));
     let linked = ui(div().w(200.).child(rich_text([span("go "), span("link").link()]).text_size(10.)));
     let instances = |ui: &Ui| ui.layer_instances(0).0.to_vec();

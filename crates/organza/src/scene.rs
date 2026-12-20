@@ -11,12 +11,13 @@ use crate::image::{Fit, ImageFill, ImageId, fit};
 use crate::layout::{ellipsis_run, ensure_lines, ensure_run};
 use crate::rich::{Rule, StyledSpan, bg_pieces, for_each_part, rule_pieces};
 use crate::selection::SelectedRow;
+use crate::shadow::Shadow;
 use crate::text::{
     FontMetrics, GlyphKey, LineSpan, SUBPIXEL_VARIANTS, ShapedGlyph, ShapedRun, TextAlign, TextStyle, line_shift,
     usable_size,
 };
 use crate::text_input::{SELECTION, SELECTION_OPACITY};
-use crate::tree::{Gradient, LayerKind, NONE, Paint, Ring, Shadow, Transform, Ui};
+use crate::tree::{Gradient, LayerKind, NONE, Paint, Ring, Transform, Ui};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 /// The instances a text's room is counted in.
@@ -1012,8 +1013,8 @@ impl Ui {
     }
 
     /// The box part of a node that shows `paint`, in the order its instances
-    /// must keep: shadow, gradient or fill, image, then border. Returns the
-    /// index of its image instance and the image's id, if it draws one.
+    /// must keep: shadows, gradient or fill, image, border,
+    /// then ring. Returns the index of its image instance and the image's id, if it draws one.
     fn emit_box(
         &self,
         n: u32,
@@ -1039,8 +1040,13 @@ impl Ui {
         let either = |f: fn(&Paint) -> bool| {
             f(&node.paint) || states.iter().any(|s| s.as_deref().is_some_and(|s| f(&s.paint))) || from.is_some_and(f)
         };
-        if either(|p| p.shadow.is_some_and(|s| s.color.is_visible())) {
-            push_shadow(out, rect, radii, paint.shadow.unwrap_or_default(), clip, alpha);
+        let mut slots = 0;
+        if either(|p| !p.shadows.is_empty()) {
+            let states = states.iter().filter_map(|s| s.as_deref()).map(|s| &s.paint);
+            slots = states.chain(from).fold(node.paint.shadows.slots(), |max, p| max.max(p.shadows.slots()));
+        }
+        for k in (0..slots).rev() {
+            push_shadow(out, rect, radii, paint.shadows.at(k), clip, alpha);
         }
         // A gradient replaces the solid fill. Where only another state has
         // one, it is flat in the background colour.

@@ -297,7 +297,7 @@ impl Paint {
         }
         self.bg = clamp_color(self.bg);
         self.border_color = clamp_color(self.border_color);
-        if let Some(s) = &mut self.shadow {
+        for s in self.shadows.iter_mut() {
             s.blur = s.blur.max(0.);
             s.color = clamp_color(s.color);
         }

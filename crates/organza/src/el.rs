@@ -14,10 +14,11 @@ use crate::grid::{Grid, MAX_ROW_SPAN, Track, clean_tracks};
 use crate::image::{Fit, ImageFill, ImageId};
 use crate::input::{Cursor, DragEvent};
 use crate::scroll_metrics::ScrollMetrics;
+use crate::shadow::{Shadow, Shadows};
 use crate::text::{LineHeight, TextAlign, TextStyle};
 use crate::text_input::InputSpec;
 use crate::timing::{Animation, EnterFn, Timing};
-use crate::tree::{Gradient, LayerKind, NodeId, Paint, Ring, Shadow, Ui};
+use crate::tree::{Gradient, LayerKind, NodeId, Paint, Ring, Ui};
 
 /// A callback for a node's event. It gets the `Ui` and the node's id.
 /// It may change the tree, and may remove its own node.
@@ -201,8 +202,8 @@ pub struct Refine {
     pub bg: Option<Color>,
     /// The border colour. `None` keeps the base border colour.
     pub border_color: Option<Color>,
-    /// The shadow. `None` keeps the base shadow.
-    pub shadow: Option<Shadow>,
+    /// The shadows, in place of the base ones. `None` keeps the base shadows, and an empty list shows none.
+    pub shadows: Option<Shadows>,
     /// The focus ring. `None` keeps the base ring.
     pub ring: Option<Ring>,
     /// The gradient fill. `None` keeps the base fill.
@@ -219,7 +220,9 @@ impl Refine {
         let mut p = base.clone();
         p.bg = self.bg.unwrap_or(p.bg);
         p.border_color = self.border_color.unwrap_or(p.border_color);
-        p.shadow = self.shadow.or(p.shadow);
+        if let Some(shadows) = &self.shadows {
+            p.shadows = shadows.clone();
+        }
         p.ring = self.ring.or(p.ring);
         p.gradient = self.gradient.or(p.gradient);
         p.transform.scale = self.scale.unwrap_or(p.transform.scale);
@@ -376,10 +379,6 @@ fn point(x: f32, y: f32) -> Point {
     Point { x: finite_or(x, 0.), y: finite_or(y, 0.) }
 }
 
-fn shadow_of(color: Color, offset: Point, blur: f32, spread: f32) -> Shadow {
-    Shadow { color, offset: point(offset.x, offset.y), blur: finite_or(blur, 0.), spread: finite_or(spread, 0.) }
-}
-
 /// Replaces every length and percentage of a style that is not finite by the value it has when not set. `El::style` and
 /// `Ui::set_style` are the only ways a closure can set a style, so a bad value acts as if it had not been set. One sum
 /// over the numbers tests them all: it is not finite when a term is not (or when it overflows, which the repair then leaves
@@ -480,9 +479,7 @@ impl Paint {
     pub(crate) fn make_finite(&mut self) -> bool {
         let (t, r) = (self.transform.translate, &self.radius);
         let mut sum = self.opacity + t.x + t.y + r.tl + r.tr + r.br + r.bl;
-        if let Some(s) = &self.shadow {
-            sum += s.offset.x + s.offset.y + s.blur + s.spread;
-        }
+        sum += self.shadows.sum();
         if let Some(ring) = &self.ring {
             sum += ring.width + ring.gap;
         }
@@ -505,9 +502,7 @@ impl Paint {
         for c in [&mut r.tl, &mut r.tr, &mut r.br, &mut r.bl] {
             *c = finite_or(*c, 0.);
         }
-        if let Some(s) = &mut self.shadow {
-            *s = shadow_of(s.color, s.offset, s.blur, s.spread);
-        }
+        self.shadows.repair();
         if let Some(ring) = &mut self.ring {
             ring.width = finite_or(ring.width, 0.);
             ring.gap = finite_or(ring.gap, 0.);
@@ -934,9 +929,19 @@ impl El {
     }
     /// A soft shadow, as CSS `box-shadow`: the box moved by `offset`, grown by
     /// `spread` (negative shrinks it) and blurred by `blur`. The shadow is drawn
-    /// under the whole box, so it shows through a box with no fill.
-    pub fn shadow(mut self, color: Color, offset: Point, blur: f32, spread: f32) -> Self {
-        self.paint.shadow = Some(shadow_of(color, offset, blur, spread));
+    /// under the whole box, so it shows through a box with no fill. It takes the
+    /// place of every shadow set before: [`El::shadows`] sets several.
+    pub fn shadow(self, color: Color, offset: Point, blur: f32, spread: f32) -> Self {
+        self.shadows(Shadow::new(color, offset, blur, spread))
+    }
+    /// The shadows of the box, as CSS `box-shadow` with a list: the first is on
+    /// top.
+    /// It takes the place of every shadow set before.
+    pub fn shadows(mut self, shadows: impl Into<Shadows>) -> Self {
+        self.paint.shadows = shadows.into();
+        if !self.paint.shadows.sum().is_finite() {
+            self.paint.shadows.repair();
+        }
         self
     }
     /// A linear gradient fill from `from` to `to`, as CSS: 0 degrees runs
@@ -1026,6 +1031,12 @@ impl El {
         self.active.get_or_insert_with(Default::default).translate = Some(Point { x, y });
         self.moves()
     }
+    /// The shadows shown while the node is pressed, in place of all the base
+    /// ones. An empty list shows none.
+    pub fn active_shadows(mut self, shadows: impl Into<Shadows>) -> Self {
+        self.active.get_or_insert_with(Default::default).shadows = Some(shadows.into());
+        self
+    }
     /// The pointer shape over the node. Without it, the nearest ancestor's
     /// shape applies.
     pub fn cursor(mut self, cursor: Cursor) -> Self {
@@ -1039,8 +1050,13 @@ impl El {
     }
     /// The shadow shown while the pointer is over the node, as [`El::shadow`].
     /// Without it the node keeps its base shadow on hover.
-    pub fn hover_shadow(mut self, color: Color, offset: Point, blur: f32, spread: f32) -> Self {
-        self.hover.get_or_insert_with(Default::default).shadow = Some(Shadow { color, offset, blur, spread });
+    pub fn hover_shadow(self, color: Color, offset: Point, blur: f32, spread: f32) -> Self {
+        self.hover_shadows(Shadow::new(color, offset, blur, spread))
+    }
+    /// The shadows shown while the pointer is over the node, in place of all the
+    /// base ones. An empty list shows none.
+    pub fn hover_shadows(mut self, shadows: impl Into<Shadows>) -> Self {
+        self.hover.get_or_insert_with(Default::default).shadows = Some(shadows.into());
         self
     }
 
@@ -1237,8 +1253,13 @@ impl El {
         self
     }
     /// The shadow shown while the node has the focus from the keyboard, as [`El::shadow`].
-    pub fn focus_shadow(mut self, color: Color, offset: Point, blur: f32, spread: f32) -> Self {
-        self.focus.get_or_insert_with(Default::default).shadow = Some(Shadow { color, offset, blur, spread });
+    pub fn focus_shadow(self, color: Color, offset: Point, blur: f32, spread: f32) -> Self {
+        self.focus_shadows(Shadow::new(color, offset, blur, spread))
+    }
+    /// The shadows shown while the node has the focus from the keyboard, in
+    /// place of all the base ones. An empty list shows none.
+    pub fn focus_shadows(mut self, shadows: impl Into<Shadows>) -> Self {
+        self.focus.get_or_insert_with(Default::default).shadows = Some(shadows.into());
         self
     }
     /// A ring shown around the node while it has the focus from the keyboard:

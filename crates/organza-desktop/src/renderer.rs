@@ -1537,7 +1537,7 @@ mod tests {
                     5 => ui.set_text(label, "Price 99.5"),
                     6 => ui.set_paint(card, |p| p.opacity = 0.5),
                     7 => ui.set_style(square, |s| s.inset.left = organza::taffy::LengthPercentageAuto::length(150.)),
-                    8 => ui.set_paint(card, |p| p.shadow = None),
+                    8 => ui.set_paint(card, |p| p.shadows = Default::default()),
                     9 => ui.set_style(card, |s| s.size.width = organza::taffy::Dimension::length(60.)),
                     10 => ui.set_style(square, |s| s.display = organza::taffy::Display::None),
                     12 => ui.scroll_to(list, 0.),

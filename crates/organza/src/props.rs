@@ -926,7 +926,7 @@ fn a_frame_asked_for_while_drawing_is_kept_and_a_finished_ease_asks_for_none() {
                 ui.request_frame();
             }
         });
-        u.set_paint(id, |p| p.shadow = None);
+        u.set_paint(id, |p| p.shadows = Default::default());
         frame_at(&mut u, t0);
         frame_at(&mut u, t0 + ms(dur + 10));
         assert_eq!(u.wants_frame(), ask_at, "round {round}");
@@ -1159,10 +1159,10 @@ fn poke(u: &mut Ui, p: &Piece, rng: &mut Rng, images: &[ImageId], now: &mut std:
                     p.border_color = if p.border_color == Color::TRANSPARENT { a } else { Color::TRANSPARENT }
                 }),
                 3 => u.set_paint(id(0), |p| {
-                    p.shadow = if p.shadow.is_some() {
-                        None
+                    p.shadows = if p.shadows.is_empty() {
+                        Shadow::new(a, point(1., 1.), 3., 0.).into()
                     } else {
-                        Some(Shadow { color: a, offset: point(1., 1.), blur: 3., spread: 0. })
+                        Default::default()
                     }
                 }),
                 _ => u.set_paint(id(0), |p| p.image = (pick != 0).then_some(ImageFill { id: images[pick], fit })),

@@ -20,6 +20,7 @@ use crate::layout_cache::{Asked, LayoutCache};
 use crate::overlay::OpenOverlay;
 use crate::rich::{Span, StyledSpan, joined, resolve_spans, same_run, shape_text};
 use crate::scene::{Cmd, Instance};
+use crate::shadow::Shadows;
 use crate::text::{FontId, LineSpan, ShapeCache, ShapedRun, TextBackend, TextStyle};
 use crate::text_input::{Input, input_parts};
 use crate::timing::{Anim, Shown, Timed, Timing, Velocity};
@@ -32,20 +33,6 @@ pub(crate) const NONE: u32 = u32::MAX;
 pub struct NodeId {
     pub(crate) idx: u32,
     pub(crate) generation: u32,
-}
-
-/// A soft shadow, as CSS `box-shadow`: the box moved by `offset` and grown by
-/// `spread` on every side, blurred by `blur`.
-#[derive(Clone, Copy, Debug, PartialEq, Default)]
-pub struct Shadow {
-    /// The colour of the shadow.
-    pub color: Color,
-    /// How far the shadow moves, in logical pixels.
-    pub offset: Point,
-    /// The blur radius, in logical pixels.
-    pub blur: f32,
-    /// How far the shadow grows on each side, in logical pixels. A negative value shrinks it.
-    pub spread: f32,
 }
 
 /// A ring drawn around the node's border box, outside it, as CSS `outline`
@@ -153,8 +140,8 @@ pub struct Paint {
     pub border_color: Color,
     /// The corner radii, in logical pixels.
     pub radius: Corners,
-    /// The shadow, if any.
-    pub shadow: Option<Shadow>,
+    /// The shadows, the first on top. They are drawn under the box.
+    pub shadows: Shadows,
     /// The focus ring, if any.
     pub ring: Option<Ring>,
     /// The gradient fill, if any. It replaces the background.
@@ -173,7 +160,7 @@ impl Default for Paint {
             bg: Color::TRANSPARENT,
             border_color: Color::TRANSPARENT,
             radius: Corners::default(),
-            shadow: None,
+            shadows: Shadows::default(),
             ring: None,
             gradient: None,
             image: None,
@@ -195,34 +182,16 @@ fn sane_scale(v: f32, last: f32) -> f32 {
 
 /// `a` at 0 and `b` at 1. Equal ends give that value at every `t`: a change
 /// that leaves a value alone must not move it by rounding.
-fn mix(a: f32, b: f32, t: f32) -> f32 {
+pub(crate) fn mix(a: f32, b: f32, t: f32) -> f32 {
     if a == b { a } else { a * (1. - t) + b * t }
 }
 
 impl Paint {
     /// The paint a fraction `t` of the way to `to`: 0 is this paint, 1 is
-    /// `to`. A missing shadow moves as the other shadow in a transparent
-    /// colour. A missing gradient moves as a flat gradient in the background
+    /// `to`. Each shadow moves to the one at its place. A missing shadow moves as the other shadow
+    /// in a transparent colour. A missing gradient moves as a flat gradient in the background
     /// colour. The image is `to`'s: images do not ease.
     pub fn lerp(&self, to: &Paint, t: f32) -> Paint {
-        let clear = |s: Shadow| Shadow { color: Color::TRANSPARENT, ..s };
-        let shadow = match (self.shadow, to.shadow) {
-            (None, None) => None,
-            (a, b) => {
-                let (a, b) = match (a, b) {
-                    (Some(a), Some(b)) => (a, b),
-                    (Some(a), None) => (a, clear(a)),
-                    (None, Some(b)) => (clear(b), b),
-                    (None, None) => unreachable!(),
-                };
-                Some(Shadow {
-                    color: a.color.lerp(b.color, t),
-                    offset: Point { x: mix(a.offset.x, b.offset.x, t), y: mix(a.offset.y, b.offset.y, t) },
-                    blur: mix(a.blur, b.blur, t),
-                    spread: mix(a.spread, b.spread, t),
-                })
-            }
-        };
         let gradient = match (self.gradient, to.gradient) {
             (None, None) => None,
             (a, b) => {
@@ -259,7 +228,7 @@ impl Paint {
                 br: mix(r.0.br, r.1.br, t),
                 bl: mix(r.0.bl, r.1.bl, t),
             },
-            shadow,
+            shadows: self.shadows.lerp(&to.shadows, t),
             ring,
             gradient,
             image: to.image,

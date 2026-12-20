@@ -376,19 +376,13 @@ mod probe {
                 u.set_paint(c, |p| p.radius = crate::geom::Corners { tl: v, tr: v, br: v, bl: v })
             }),
             ("paint.shadow.blur", |u, _, _, c, v| {
-                u.set_paint(c, |p| {
-                    p.shadow = Some(Shadow { color: Color::BLACK, offset: point(1., 1.), blur: v, spread: 0. })
-                })
+                u.set_paint(c, |p| p.shadows = Shadow::new(Color::BLACK, point(1., 1.), v, 0.).into())
             }),
             ("paint.shadow.spread", |u, _, _, c, v| {
-                u.set_paint(c, |p| {
-                    p.shadow = Some(Shadow { color: Color::BLACK, offset: point(1., 1.), blur: 2., spread: v })
-                })
+                u.set_paint(c, |p| p.shadows = Shadow::new(Color::BLACK, point(1., 1.), 2., v).into())
             }),
             ("paint.shadow.offset", |u, _, _, c, v| {
-                u.set_paint(c, |p| {
-                    p.shadow = Some(Shadow { color: Color::BLACK, offset: point(v, v), blur: 2., spread: 0. })
-                })
+                u.set_paint(c, |p| p.shadows = Shadow::new(Color::BLACK, point(v, v), 2., 0.).into())
             }),
             ("paint.ring", |u, _, _, c, v| {
                 u.set_paint(c, |p| p.ring = Some(Ring { color: Color::BLACK, width: v, gap: v }))
@@ -630,8 +624,8 @@ mod probe {
         ui.set_paint(n, |p| p.opacity = f32::NAN);
         assert_eq!(ui.paint(n).unwrap().opacity, 1.);
         assert!(!ui.wants_frame());
-        ui.set_paint(n, |p| p.shadow = Some(Shadow { blur: f32::INFINITY, ..Shadow::default() }));
-        assert_eq!(ui.paint(n).unwrap().shadow.unwrap().blur, 0.);
+        ui.set_paint(n, |p| p.shadows = Shadow { blur: f32::INFINITY, ..Shadow::default() }.into());
+        assert_eq!(ui.paint(n).unwrap().shadows[0].blur, 0.);
     }
 }
 
