@@ -757,7 +757,7 @@ mod proofs {
 mod tests {
     use organza::scene::{KIND_IMAGE, KIND_SHADOW};
     use organza::text::FakeText;
-    use organza::{El, Slot, Ui, canvas, div, img, point, rgb, size, text};
+    use organza::{El, Shadow, Slot, Ui, canvas, div, img, point, rgb, size, text};
 
     use super::*;
 
@@ -964,7 +964,12 @@ mod tests {
                 8.,
                 0.,
             ))
-            .child(card(30., 20., 4., 1.).left(160.).top(172.));
+            .child(card(30., 20., 4., 1.).left(160.).top(172.))
+            .child(card(40., 24., 7., 1.5).left(105.).top(172.).bg(rgb(0xe0e0e0)).shadows([
+                Shadow::new(rgb(0xffffff), point(0., 1.), 0., 0.).inset(),
+                Shadow::new(rgb(0x000000).opacity(0.4), point(1., 2.), 6., 1.).inset(),
+                Shadow::new(rgb(0x000000).opacity(0.3), point(0., 1.), 3., 0.),
+            ]));
         let shapes = div().absolute().left(5.).top(170.).w(60.).h(40.).layer().child(
             canvas(|c| {
                 c.line(point(0., 0.), point(60., 30.), 2.5, rgb(0x8020a0));

@@ -182,6 +182,33 @@ float shadow_alpha(float2 p, float2 half_size, float corner, float sigma) {
     return value;
 }
 
+// A shadow inside the box: what the box has outside its hole, which is the box
+// moved by the offset (radii.xy) and shrunk by the spread (radii.z), blurred by radii.w.
+// Each corner is a share of the largest, `border`, packed in `border_color`.
+// How much of the shadow's colour the pixel has.
+static inline float inset_shadow(VOut in, float scale) {
+    float4 corners = unpack_unorm4x8_to_float(in.border_color) * in.border;
+    float2 half_size = in.size * 0.5;
+    float2 p = in.local - half_size;
+    float inside = clamp(0.5 - rounded_box(p, half_size, corner_radius(p, corners)) * scale, 0.0, 1.0);
+    float2 half_hole = half_size - in.radii.z;
+    float least = min(half_hole.x, half_hole.y);
+    if (least <= 0.0) {
+        return inside;
+    }
+    float2 q = p - in.radii.xy;
+    // A square corner stays square, also when a negative spread grows the hole.
+    float r = corner_radius(q, corners);
+    float corner = r > 0.0 ? clamp(r - in.radii.z, 0.0, least) : 0.0;
+    if (in.radii.w <= 0.0) {
+        // The part of the box's own coverage that the hole leaves, so an edge they share shows nothing.
+        float hole = clamp(0.5 - rounded_box(q, half_hole, corner) * scale, 0.0, 1.0);
+        return inside - min(inside, hole);
+    }
+    float sigma = max(in.radii.w * 0.5, 0.5 / scale);
+    return inside * (1.0 - clamp(shadow_alpha(q, half_hole, corner, sigma), 0.0, 1.0));
+}
+
 // A colour of an instance, premultiplied RGBA8, as floats faded by the call's opacity.
 float4 faded(uint colour, constant Uniforms& u) {
     return unpack_unorm4x8_to_float(colour) * u.c.z;
@@ -236,6 +263,13 @@ static inline float4 shade(VOut in, texture2d<float> atlas, texture2d<float> pic
             discard_fragment();
         }
         return mix(in_color, faded(in.border_color, u), t) * coverage;
+    }
+    if (has(9) && kind == 9) {
+        float coverage = inset_shadow(in, in_scale);
+        if (coverage <= 0.0) {
+            discard_fragment();
+        }
+        return in_color * coverage;
     }
     if ((has(3) || has(4) || has(5)) && kind >= 3) {
         // d: distance outside the shape in device pixels.
