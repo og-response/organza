@@ -30,4 +30,8 @@ and [ROADMAP.md](ROADMAP.md#done).
 - `El::letter_spacing`: space after each character, in logical pixels, inherited by the texts inside.
 - `El::hover_text_color`, `El::active_text_color` and `El::focus_text_color`: a text colour of a state, inherited by
   the texts and icons inside and eased with the transition.
+- A variable font asked for a weight past the end of its weight axis is drawn at that end, not at its regular weight.
+- A window resized while it is minimized on Linux keeps its size, so it is not blank when it is shown again.
+- `App::frame` no longer runs after `App::closing` in `organza-desktop`.
+- A window without decorations can be resized by its edges again after a press whose release went to another window.
 - The caret stops blinking, shown, ten seconds after the last edit or move.

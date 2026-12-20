@@ -866,6 +866,10 @@ A window without decorations is resized from inside the page: by the outer 5 pix
 each side, and by the corners 14 pixels along. The page does not see the pointer
 there. A maximized window has no such edges. On Windows the window keeps its shadow.
 
+On Windows, a maximized window without decorations fills the screen except the taskbar.
+When the taskbar hides itself, that is the whole screen, so the page also covers the edge
+that brings the taskbar back by mouse. The Windows key still shows it.
+
 ### Zoom
 
 `Ui::set_zoom(0.875)` draws the whole page at seven eighths of its size, on top of the
