@@ -173,6 +173,8 @@ mod spare_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod text_color_tests;
+#[cfg(test)]
 mod text_style_tests;
 #[cfg(test)]
 mod timing_tests;

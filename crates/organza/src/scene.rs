@@ -358,7 +358,11 @@ impl Ui {
         let node = &mut self.nodes[n as usize];
         if !node.paint_queued {
             node.paint_queued = true;
+            let tints = node.tints;
             self.paint_dirty.push(n);
+            if tints {
+                self.queue_tinted(n);
+            }
         }
     }
 
@@ -1147,7 +1151,7 @@ impl Ui {
             rect: [x0 / s, y0 / s, w / s, h / s],
             data: atlas.map(|v| v as f32),
             clip,
-            color: self.nodes[n as usize].ts.color.opacity(alpha).pack_premul(),
+            color: self.tinted(n).unwrap_or(self.nodes[n as usize].ts.color).opacity(alpha).pack_premul(),
             kind: KIND_GLYPH,
             ..Default::default()
         });
@@ -1164,15 +1168,17 @@ impl Ui {
         ensure_lines(&mut t, wrap_width, ellipsis.as_ref());
         let run = t.run.clone().expect("shaped");
         let selected = self.selected_rows(n, &t);
+        let tinted = self.tinted(n).map(|color| TextStyle { color, ..(*t.style).clone() });
+        let style = tinted.as_ref().unwrap_or(&t.style);
         let mut draw =
-            TextDraw::new(self.scale, &t.style, &t.spans, content, Placement::of(&t.style, content_w), alpha, clip);
+            TextDraw::new(self.scale, style, &t.spans, content, Placement::of(&t.style, content_w), alpha, clip);
         draw.selected = &selected;
         self.push_glyphs(&run, &t.lines, &draw, out);
         if let (Some(cut), Some(last)) = (t.cut.clone(), t.lines.last().copied()) {
             // The ellipsis ends the last line, so it moves with that line. Its width includes the ellipsis, so it starts that much before the end.
             let top = content.y + (t.lines.len() - 1) as f32 * t.style.line_height_px();
             let x = content.x + line_shift(t.style.align, content_w, last.width) + last.width - cut.width;
-            let draw = TextDraw::new(self.scale, &t.style, &[], Point { x, y: top }, Placement::plain(), alpha, clip);
+            let draw = TextDraw::new(self.scale, style, &[], Point { x, y: top }, Placement::plain(), alpha, clip);
             self.push_glyphs(&cut, &[LineSpan::whole(&cut)], &draw, out);
         }
         self.nodes[n as usize].text = Some(t);

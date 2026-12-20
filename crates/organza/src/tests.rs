@@ -360,6 +360,15 @@ pub(crate) fn random_el(rng: &mut Rng, depth: u32) -> El {
     if rng.below(8) == 0 {
         el = el.active_shadows(random_shadows(rng));
     }
+    if rng.below(6) == 0 {
+        el = el.hover_text_color(rgb(rng.next() as u32 & 0xffffff));
+    }
+    if rng.below(10) == 0 {
+        el = el.active_text_color(rgb(rng.next() as u32 & 0xffffff));
+    }
+    if rng.below(10) == 0 {
+        el = el.text_color(rgb(rng.next() as u32 & 0xffffff));
+    }
     if rng.below(10) == 0 {
         el = el.letter_spacing(rng.below(9) as f32 / 2. - 1.);
     }
@@ -611,7 +620,7 @@ fn incremental_frames_match_a_full_rebuild() {
             }
             let nodes = all_nodes(&ui);
             let n = nodes[rng.below(nodes.len())];
-            let op = rng.below(61);
+            let op = rng.below(63);
             match op {
                 0 => ui.set_bg(n, rgb(rng.next() as u32 & 0xffffff)),
                 1 => ui.set_opacity(n, (rng.below(11) as f32) / 10.),
@@ -665,6 +674,14 @@ fn incremental_frames_match_a_full_rebuild() {
                         ui.set_hover(n, move |h| h.shadows = Some(shadows));
                     } else {
                         ui.set_paint(n, move |p| p.shadows = shadows);
+                    }
+                }
+                61 | 62 => {
+                    let color = (rng.below(3) > 0).then(|| rgb(rng.next() as u32 & 0xffffff));
+                    if rng.below(2) == 0 {
+                        ui.set_hover(n, move |h| h.text_color = color);
+                    } else {
+                        ui.set_paint(n, move |p| p.text_color = color);
                     }
                 }
                 7 => {

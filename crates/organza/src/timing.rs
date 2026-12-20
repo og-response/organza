@@ -259,6 +259,15 @@ impl Anim {
         paint
     }
 
+    /// The colour at `now` on the way from `from` to `to`.
+    pub fn color_at(&self, from: Color, to: Color, now: Instant) -> Color {
+        let secs = self.secs(now);
+        if secs >= self.timing.length() {
+            return to;
+        }
+        clamp_color(from.lerp(to, self.timing.position(secs)))
+    }
+
     /// The speed of the translation, scale and opacity at `now`. Zero for an
     /// ease, and once the change has ended.
     pub fn velocity_at(&self, target: &Paint, now: Instant) -> Velocity {

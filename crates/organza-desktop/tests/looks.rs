@@ -1,7 +1,9 @@
-//! The pixels of shadow lists, inset shadows, and letter spacing, as
+//! The pixels of shadow lists, inset shadows, letter spacing and the hover text colour, as
 //! the wgpu renderer draws them with no window, at the display scales people use.
 
-use organza::{Color, El, Shadow, Slot, Ui, WindowOptions, div, point, rgb, text, text_input};
+use std::time::Duration;
+
+use organza::{Color, Curve, El, Event, Shadow, Slot, Timing, Ui, WindowOptions, div, point, rgb, text, text_input};
 use organza_desktop::Headless;
 
 const SCALES: [f64; 6] = [0.64, 0.875, 1., 1.25, 1.5, 2.];
@@ -281,4 +283,33 @@ fn the_caret_stands_after_the_spacing_of_the_last_letter() {
         app.ui().caret_rect(input.get().unwrap()).expect("a caret").x
     };
     assert!((caret(4.) - caret(0.) - 12.).abs() < 0.01);
+}
+
+#[test]
+fn a_hover_eases_the_drawn_colour_of_the_text_inside() {
+    let timing = Timing::ease(Duration::from_millis(200), Curve::Linear);
+    let word = text("\u{2588}\u{2588}").text_size(30.);
+    let row = card().bg(BG).text_color(rgb(0x00ff00)).hover_text_color(rgb(0xff0000)).transition(timing).child(word);
+    let mut app = app(1., |ui| {
+        ui.append(ui.root(), row);
+    });
+    // The fullest pixel of the text, which is a solid block.
+    let ink = |app: &mut Headless| {
+        let p = capture(app, 1.);
+        let all = (0..p.side * p.side).map(|i| p.at(i % p.side, i / p.side));
+        all.max_by_key(|c| c[0].max(c[1]) as i32 - c[2] as i32).unwrap()
+    };
+    app.frame();
+    assert_eq!(ink(&mut app), [0, 255, 0]);
+    app.ui().dispatch(Event::MouseMove { pos: point(50., 40.) });
+    app.frame();
+    for _ in 0..6 {
+        app.frame();
+    }
+    let [r, g, b] = ink(&mut app);
+    assert!(r > 60 && g > 60 && b < 20, "between the two after 100 ms: {:?}", [r, g, b]);
+    for _ in 0..12 {
+        app.frame();
+    }
+    assert_eq!(ink(&mut app), [255, 0, 0]);
 }

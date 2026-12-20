@@ -207,6 +207,8 @@ pub struct Refine {
     pub bg: Option<Color>,
     /// The border colour. `None` keeps the base border colour.
     pub border_color: Option<Color>,
+    /// The colour of the text and the icons in the node. `None` keeps the one they have.
+    pub text_color: Option<Color>,
     /// The shadows, in place of the base ones. `None` keeps the base shadows, and an empty list shows none.
     pub shadows: Option<Shadows>,
     /// The focus ring. `None` keeps the base ring.
@@ -228,6 +230,7 @@ impl Refine {
         if let Some(shadows) = &self.shadows {
             p.shadows = shadows.clone();
         }
+        p.text_color = self.text_color.or(p.text_color);
         p.ring = self.ring.or(p.ring);
         p.gradient = self.gradient.or(p.gradient);
         p.transform.scale = self.scale.unwrap_or(p.transform.scale);
@@ -1062,6 +1065,27 @@ impl El {
     /// base ones. An empty list shows none.
     pub fn hover_shadows(mut self, shadows: impl Into<Shadows>) -> Self {
         self.hover.get_or_insert_with(Default::default).shadows = Some(shadows.into());
+        self
+    }
+
+    /// The colour of the text and the icons in the node while the pointer is over
+    /// it. They inherit it as they inherit [`El::text_color`]: one with a colour
+    /// of its own, or inside an element with one, keeps that. It eases with the
+    /// transition of this node.
+    pub fn hover_text_color(mut self, c: Color) -> Self {
+        self.hover.get_or_insert_with(Default::default).text_color = Some(c);
+        self
+    }
+    /// The colour of the text and the icons in the node while it is pressed, as
+    /// [`El::hover_text_color`].
+    pub fn active_text_color(mut self, c: Color) -> Self {
+        self.active.get_or_insert_with(Default::default).text_color = Some(c);
+        self
+    }
+    /// The colour of the text and the icons in the node while it has the focus
+    /// from the keyboard, as [`El::hover_text_color`].
+    pub fn focus_text_color(mut self, c: Color) -> Self {
+        self.focus.get_or_insert_with(Default::default).text_color = Some(c);
         self
     }
 

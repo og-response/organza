@@ -148,6 +148,10 @@ pub struct Paint {
     pub gradient: Option<Gradient>,
     /// The image drawn over the background.
     pub image: Option<ImageFill>,
+    /// The colour of the text and the icons of the node and of what is in it, in
+    /// place of the one they inherit. Text, icons and elements inside with a
+    /// colour of their own keep it. `None` leaves the inherited colour.
+    pub text_color: Option<Color>,
     /// The opacity, from 0 to 1.
     pub opacity: f32,
     /// The transform of the node and its subtree.
@@ -164,6 +168,7 @@ impl Default for Paint {
             ring: None,
             gradient: None,
             image: None,
+            text_color: None,
             opacity: 1.,
             transform: Transform::IDENTITY,
         }
@@ -191,7 +196,8 @@ impl Paint {
     /// `to`. Outer shadows move to outer ones and inset shadows to inset ones,
     /// each to the one at its place. A missing shadow moves as the other shadow
     /// in a transparent colour. A missing gradient moves as a flat gradient in the background
-    /// colour. The image is `to`'s: images do not ease.
+    /// colour. The image is `to`'s: images do not ease. So is the text colour
+    /// when only one of the two sets it, as the other end is what the node inherits.
     pub fn lerp(&self, to: &Paint, t: f32) -> Paint {
         let gradient = match (self.gradient, to.gradient) {
             (None, None) => None,
@@ -233,6 +239,10 @@ impl Paint {
             ring,
             gradient,
             image: to.image,
+            text_color: match (self.text_color, to.text_color) {
+                (Some(a), Some(b)) => Some(a.lerp(b, t)),
+                (_, b) => b,
+            },
             opacity: mix(self.opacity, to.opacity, t),
             transform: Transform {
                 scale: mix(self.transform.scale, to.transform.scale, t),
@@ -408,6 +418,13 @@ pub(crate) struct Node {
     pub text: Option<Box<TextNode>>,
     pub icon: Option<IconId>,
     pub ts: Rc<TextStyle>,
+    /// Whether an ancestor may change the text colour this node inherits: the
+    /// nearest one that `tints`. See [`Ui::text_color_of`].
+    pub tinted: bool,
+    /// Whether a paint of the node sets a text colour.
+    pub tints: bool,
+    /// Whether the node sets its own text colour, so it inherits none.
+    pub own_text_color: bool,
     /// The questions the parent asked this node and the answers it gave.
     pub cache: LayoutCache,
     /// Whether the node is in [`Ui::layout_changes`]: marked since the last pass.
@@ -489,6 +506,14 @@ impl Node {
             (_, _, Some(h)) if self.hovered => &h.paint,
             _ => &self.paint,
         }
+    }
+
+    /// Whether a paint the node may show sets a text colour.
+    fn sets_text_color(&self) -> bool {
+        let states = [&self.hover, &self.active, &self.focus];
+        self.paint.text_color.is_some()
+            || states.into_iter().flatten().any(|s| s.paint.text_color.is_some())
+            || self.anim.as_deref().is_some_and(|a| a.from.text_color.is_some())
     }
 
     pub fn moves(&self) -> bool {
@@ -918,6 +943,11 @@ impl Ui {
             None => (children, None),
         };
         self.size_to_content(&paint, icon, &mut style);
+        let own_text_color = text_style.as_ref().is_some_and(|t| t.color.is_some());
+        let tinted = parent != NONE && !own_text_color && {
+            let p = &self.nodes[parent as usize];
+            p.tints || p.tinted
+        };
         let ts = match text_style {
             Some(refine) => Rc::new(refine.apply(inherited)),
             None => inherited.clone(),
@@ -980,6 +1010,9 @@ impl Ui {
             text,
             icon,
             ts: ts.clone(),
+            tinted,
+            tints: false,
+            own_text_color,
             cache: LayoutCache::new(),
             layout_marked: false,
             layout_queued: false,
@@ -1005,6 +1038,8 @@ impl Ui {
             access: access.filter(|a| **a != Access::default()),
             memo: Default::default(),
         });
+        let node = &mut self.nodes[idx as usize];
+        node.tints = node.sets_text_color();
         if entering {
             self.animating.push(idx);
         }
@@ -1336,6 +1371,7 @@ impl Ui {
                 self.mark_partial(layer);
             }
             self.queue_paint_change(n, opacity_changed);
+            self.note_text_color(n);
         }
         self.transition_to(n, from);
     }
@@ -1447,7 +1483,12 @@ impl Ui {
         node.transition.as_ref()?;
         let target = node.paint().clone();
         let velocity = node.anim.as_deref().map_or_else(Velocity::default, |a| a.velocity_at(&target, self.now));
-        Some(Shown { paint: self.shown_paint(n).into_owned(), velocity, target })
+        let mut paint = self.shown_paint(n).into_owned();
+        if node.tints && node.anim.is_some() {
+            // Between two colours, the inherited one among them: what it shows now is the start of the next change.
+            paint.text_color = Some(self.text_color_of(n));
+        }
+        Some(Shown { paint, velocity, target })
     }
 
     /// After a change of target paint: starts a transition from the paint
@@ -1475,6 +1516,74 @@ impl Ui {
         node.anim = Some(Box::new(Anim { from: from.paint, start, timing, velocity }));
         if !self.animating.contains(&n) {
             self.animating.push(n);
+        }
+    }
+
+    /// The colour of the text or the icon of `n`, or the one that what is in it
+    /// inherits: its own, else the one the paint of an ancestor sets now.
+    pub(crate) fn text_color_of(&self, n: u32) -> Color {
+        let node = &self.nodes[n as usize];
+        let inherited = if node.tinted {
+            self.text_color_of(node.parent)
+        } else {
+            node.text.as_ref().map_or(node.ts.color, |t| t.style.color)
+        };
+        if !node.tints {
+            return inherited;
+        }
+        let target = node.paint().text_color.unwrap_or(inherited);
+        match &node.anim {
+            Some(anim) => anim.color_at(anim.from.text_color.unwrap_or(inherited), target, self.now),
+            None => target,
+        }
+    }
+
+    /// [`Ui::text_color_of`] when the paint of the node or of an ancestor may
+    /// change it, and `None` when the colour in its style holds.
+    pub(crate) fn tinted(&self, n: u32) -> Option<Color> {
+        let node = &self.nodes[n as usize];
+        (node.tints || node.tinted).then(|| self.text_color_of(n))
+    }
+
+    /// After a change of the paints of `n`: when one sets a text colour for the
+    /// first time, the nodes that inherit the colour get to know it may change.
+    fn note_text_color(&mut self, n: u32) {
+        if self.nodes[n as usize].tints || !self.nodes[n as usize].sets_text_color() {
+            return;
+        }
+        self.nodes[n as usize].tints = true;
+        self.set_tinted_below(n, true);
+        self.queue_tinted(n);
+    }
+
+    /// Says of everything below `n` that inherits its text colour whether an ancestor may change it.
+    fn set_tinted_below(&mut self, n: u32, tinted: bool) {
+        for k in 0..self.nodes[n as usize].children.len() {
+            let c = self.nodes[n as usize].children[k];
+            let child = &mut self.nodes[c as usize];
+            if child.own_text_color || child.tinted == tinted {
+                continue;
+            }
+            child.tinted = tinted;
+            // What is below a node that tints follows that node either way.
+            if !child.tints {
+                self.set_tinted_below(c, tinted);
+            }
+        }
+    }
+
+    /// Queues the texts and the icons below `n` that inherit their colour from it.
+    pub(crate) fn queue_tinted(&mut self, n: u32) {
+        for k in 0..self.nodes[n as usize].children.len() {
+            let c = self.nodes[n as usize].children[k];
+            let child = &self.nodes[c as usize];
+            if child.own_text_color {
+                continue;
+            }
+            if child.text.is_some() || child.icon.is_some() {
+                self.queue_paint(c);
+            }
+            self.queue_tinted(c);
         }
     }
 
@@ -1510,6 +1619,7 @@ impl Ui {
         // hovered, so the node is always queued.
         self.transition_to(n, from);
         self.queue_paint(n);
+        self.note_text_color(n);
     }
 
     /// Changes the layout style: the node and its parent are laid out again, and
@@ -1627,11 +1737,13 @@ impl Ui {
         self.selection_text_changed(n);
     }
 
-    /// Sets the text colour of a text node or the tint of an icon node.
+    /// Sets the text colour of a text node or the tint of an icon node. It is then
+    /// the node's own colour, so a hover text colour of an ancestor does not change it.
     pub fn set_text_color(&mut self, id: NodeId, color: Color) {
         let Some(n) = self.resolve(id) else { return };
+        let inherits = self.nodes[n as usize].tinted;
         if let Some(t) = self.nodes[n as usize].text.as_deref_mut() {
-            if t.style.color == color {
+            if t.style.color == color && !inherits {
                 return;
             }
             let mut style = (*t.style).clone();
@@ -1639,7 +1751,7 @@ impl Ui {
             t.style = Rc::new(style);
         } else if self.nodes[n as usize].icon.is_some() {
             let node = &mut self.nodes[n as usize];
-            if node.ts.color == color {
+            if node.ts.color == color && !inherits {
                 return;
             }
             let mut style = (*node.ts).clone();
@@ -1648,7 +1760,13 @@ impl Ui {
         } else {
             return;
         }
+        let node = &mut self.nodes[n as usize];
+        (node.own_text_color, node.tinted) = (true, false);
         self.queue_paint(n);
+        if inherits && !self.nodes[n as usize].tints {
+            self.set_tinted_below(n, false);
+            self.queue_tinted(n);
+        }
     }
 
     /// The text of a text node, or None for any other node or a stale id.
