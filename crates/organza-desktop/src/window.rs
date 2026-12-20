@@ -187,10 +187,11 @@ pub fn size_in_points(width: u32, height: u32, scale: f64) -> Size {
     Size { w: (f64::from(width) / scale) as f32, h: (f64::from(height) / scale) as f32 }
 }
 
-/// The size the page is drawn at: none while the window is minimized. Windows
+/// The size the page is drawn at: none while the window is minimized on Windows, which
 /// gives a minimized window without decorations the size of a title in a corner of the screen.
+/// It tells the size again when the window is restored. Other systems may not, so there the size stays.
 fn shown_size(size: PhysicalSize<u32>, minimized: Option<bool>) -> PhysicalSize<u32> {
-    if minimized == Some(true) { PhysicalSize::new(0, 0) } else { size }
+    if cfg!(windows) && minimized == Some(true) { PhysicalSize::new(0, 0) } else { size }
 }
 
 /// A point in logical pixels, from device pixels at `scale`.
@@ -596,9 +597,10 @@ mod tests {
     }
 
     #[test]
-    fn a_minimized_window_has_no_size_to_draw() {
+    fn a_minimized_window_has_no_size_to_draw_on_windows_and_keeps_it_elsewhere() {
         let left = PhysicalSize::new(160, 28);
-        assert_eq!(shown_size(left, Some(true)), PhysicalSize::new(0, 0));
+        let minimized = if cfg!(windows) { PhysicalSize::new(0, 0) } else { left };
+        assert_eq!(shown_size(left, Some(true)), minimized);
         assert_eq!(shown_size(left, Some(false)), left);
         assert_eq!(shown_size(left, None), left, "a system that does not say");
     }
