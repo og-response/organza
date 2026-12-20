@@ -313,3 +313,59 @@ fn a_hover_eases_the_drawn_colour_of_the_text_inside() {
     }
     assert_eq!(ink(&mut app), [255, 0, 0]);
 }
+
+/// A card with a list of shadows and spaced text on it, in a page of `side` window pixels.
+fn zoomed_page(side: f64, scale: f64, zoom: f32) -> Headless {
+    let options = WindowOptions { width: side, height: side, ..Default::default() };
+    Headless::new(&options, scale, |ui| {
+        ui.set_bg(ui.root(), BG);
+        ui.set_zoom(zoom);
+        let shadows = [
+            Shadow::new(Color::WHITE, point(0., 1.), 0., 0.).inset(),
+            Shadow::new(Color::BLACK.opacity(0.5), point(0., 2.), 6., 1.).inset(),
+            Shadow::new(Color::BLACK, point(0., 8.), 16., -4.),
+            Shadow::new(rgb(0xff0000), point(0., 0.), 0., 1.),
+        ];
+        let words = text("SPACED words in a card").text_size(11.).text_color(Color::WHITE).letter_spacing(0.88);
+        ui.append(ui.root(), card().rounded(8.).shadows(shadows).child(words));
+        Box::new(())
+    })
+    .expect("a headless app")
+}
+
+#[test]
+fn shadows_and_spacing_under_a_page_zoom_are_those_of_the_scale_it_makes() {
+    const PIXELS: f64 = 140.;
+    for zoom in [0.64f32, 0.875] {
+        for display in [1., 1.25, 1.5, 2.] {
+            let whole = f64::from(zoom) * display;
+            let expect = zoomed_page(PIXELS / whole, whole, 1.).pixels().expect("pixels");
+            let mut page = zoomed_page(PIXELS / display, display, zoom);
+            assert!(page.pixels().expect("pixels") == expect, "zoom {zoom} at scale {display}");
+            // The same when the zoom changes on a page that was drawn already.
+            let mut later = zoomed_page(PIXELS / display, display, 1.);
+            assert!(later.pixels().expect("pixels") != expect, "zoom {zoom} at scale {display}: the zoom shows");
+            later.ui().set_zoom(zoom);
+            later.frame();
+            assert!(later.pixels().expect("pixels") == expect, "zoom {zoom} at scale {display}, set later");
+        }
+    }
+}
+
+#[test]
+fn a_one_pixel_inset_line_is_sharp_under_a_page_zoom() {
+    for zoom in [0.64, 0.875] {
+        let line = Shadow::new(Color::WHITE, point(0., 1.), 0., 0.).inset();
+        let mut app = app(1., |ui| {
+            ui.set_zoom(zoom);
+            ui.append(ui.root(), card().shadows(line));
+        });
+        let p = capture(&mut app, 1.);
+        let at = |y: f64| px(y, f64::from(zoom));
+        let (x, top, bottom) = (at(50.), at(20.), at(60.));
+        let column: Vec<u8> = (top - 1..=bottom).map(|y| p.at(x, y)[0]).collect();
+        let mut expect = vec![0x40; column.len()];
+        (expect[0], expect[1], expect[column.len() - 1]) = (0x20, 255, 0x20);
+        assert_eq!(column, expect, "zoom {zoom}: the page, one white row, the fill, the page");
+    }
+}
