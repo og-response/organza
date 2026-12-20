@@ -164,7 +164,8 @@ impl Text {
     }
 
     /// The weight the face `id` draws `wanted` with: `wanted` when its weight
-    /// axis reaches it, else its own. The shaper takes a face of the family only
+    /// axis reaches it, else the nearest end of the axis, and its own weight
+    /// when it has no axis. The shaper takes a face of the family only
     /// at a weight it has, and another family otherwise.
     fn nearest_weight(&mut self, id: fontdb::ID, wanted: Weight) -> Weight {
         let Some(own) = self.system.db().face(id).map(|face| face.weight) else { return wanted };
@@ -175,8 +176,7 @@ impl Text {
             let axis = font.as_swash().variations().find_by_tag(u32::from_be_bytes(*b"wght"))?;
             Some((axis.min_value(), axis.max_value()))
         });
-        let reached = axis.is_some_and(|(min, max)| (min..=max).contains(&f32::from(wanted.0)));
-        if reached { wanted } else { own }
+        axis.map_or(own, |(min, max)| Weight(f32::from(wanted.0).min(max.floor()).max(min.ceil()) as u16))
     }
 
     /// Whether the database holds no face, so that nothing can be shaped.

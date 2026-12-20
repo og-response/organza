@@ -114,6 +114,8 @@ pub struct Shell {
     pointer: Point,
     /// Whether the main button is down.
     held: bool,
+    /// Whether the window lost the focus since the press, so that its release may never come.
+    lost: bool,
     /// Whether the user resizes the window by the edges of the page.
     edges: bool,
     /// The edge the pointer is on. The page does not see the pointer there.
@@ -148,6 +150,7 @@ impl Shell {
             scale,
             pointer: Point { x: 0., y: 0. },
             held: false,
+            lost: false,
             edges: false,
             edge: None,
             closed: false,
@@ -188,7 +191,7 @@ impl Shell {
     }
 
     /// The edge the pointer is on, when the window is resized by its edges. It
-    /// has none while it is maximized, or while a press on the page is held.
+    /// has none while it is maximized, or while a press on the page is held and the window has the focus.
     pub fn edge(&self) -> Option<Edge> {
         self.edge
     }
@@ -223,7 +226,7 @@ impl Shell {
     pub fn pointer_moved(&mut self, pos: Point) {
         self.flush_dropped();
         self.pointer = pos;
-        let resizes = self.edges && !self.held && !self.ui.window_maximized();
+        let resizes = self.edges && (!self.held || self.lost) && !self.ui.window_maximized();
         let edge = if resizes { edge_at(self.size, pos) } else { None };
         let was = std::mem::replace(&mut self.edge, edge);
         if edge.is_none() {
@@ -243,16 +246,23 @@ impl Shell {
     /// on an edge is not for the page: it returns the edge, and the window
     /// starts to be resized by it.
     pub fn button(&mut self, pressed: bool) -> Option<Edge> {
-        if self.edge.is_some() {
+        // A press of the page whose release comes after all ends on the page, even on an edge.
+        let ends = !pressed && self.held;
+        if self.edge.is_some() && !ends {
+            self.held = false;
             return self.edge.filter(|_| pressed);
         }
         self.held = pressed;
+        self.lost = false;
         let pos = self.place();
         if pressed {
             self.end_composition_away_from(pos);
             self.dispatch(Event::MouseDown { pos });
         } else {
             self.dispatch(Event::MouseUp { pos });
+            if self.edge.is_some() {
+                self.dispatch(Event::MouseExit);
+            }
         }
         None
     }
@@ -330,6 +340,7 @@ impl Shell {
     pub fn focus_changed(&mut self, focused: bool) {
         self.flush_dropped();
         if !focused {
+            self.lost = true;
             self.end_composition();
         }
     }
@@ -401,8 +412,11 @@ impl Shell {
     /// while a frame is wanted, while the last frame wanted one, when a tick was
     /// asked for, or when a wake time is due. A page with no pixels runs a frame
     /// only for a due wake time or a tick, and then waits for the next one. A [`Turn::Draw`]
-    /// comes with the page laid out, ready to be drawn.
+    /// comes with the page laid out, ready to be drawn. Nothing runs after [`Shell::close`].
     pub fn turn(&mut self, now: Instant) -> Turn {
+        if self.closed {
+            return Turn::Wait;
+        }
         self.flush_dropped();
         self.fit_page();
         self.collect_wake();
@@ -704,6 +718,31 @@ mod tests {
         shell.button(false);
         assert_eq!(clicks.get(), 1);
         assert_eq!(shell.take_commands(), [WindowCommand::Close]);
+    }
+
+    #[test]
+    fn the_edges_work_again_after_a_press_whose_release_went_to_another_window() {
+        let (mut shell, _) = chrome();
+        at(&mut shell, 200., 150.);
+        shell.button(true);
+        assert_eq!(at(&mut shell, 2., 150.), None);
+        shell.focus_changed(false);
+        shell.focus_changed(true);
+        assert_eq!(at(&mut shell, 2., 150.), Some(Edge::Left));
+        assert_eq!(shell.button(true), Some(Edge::Left));
+    }
+
+    #[test]
+    fn a_release_that_comes_on_an_edge_after_the_focus_went_ends_the_press() {
+        let (mut shell, clicks) = chrome();
+        at(&mut shell, 380., 15.);
+        shell.button(true);
+        shell.focus_changed(false);
+        assert_eq!(at(&mut shell, 390., 2.), Some(Edge::TopRight));
+        assert_eq!(shell.button(false), None);
+        assert_eq!(clicks.get(), 1, "the release is for the page, where the press was");
+        assert!(shell.ui().pointer().is_none());
+        assert_eq!(shell.button(true), Some(Edge::TopRight));
     }
 
     #[test]
@@ -1289,6 +1328,15 @@ mod tests {
         shell.close();
         shell.close();
         assert_eq!(closed.get(), 1);
+    }
+
+    #[test]
+    fn no_frame_runs_after_the_app_is_closed() {
+        let mut shell = empty();
+        shell.request_frame();
+        shell.close();
+        assert_eq!(shell.turn(Instant::now()), Turn::Wait);
+        assert_eq!(shell.frames(), 0);
     }
 
     /// A page with a column of two 100 by 40 boxes. The second takes files,
