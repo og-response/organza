@@ -658,6 +658,8 @@ pub struct Ui {
     pub(crate) glass_nodes: Vec<NodeId>,
     /// Whether the platform draws the glass.
     pub(crate) native_glass: bool,
+    /// The window around the page: what the page asks of it.
+    pub(crate) window: crate::window::Window,
 }
 
 impl Ui {
@@ -729,6 +731,7 @@ impl Ui {
             metric_nodes: Vec::new(),
             glass_nodes: Vec::new(),
             native_glass: false,
+            window: Default::default(),
         };
         let root_layer = ui.alloc_layer(NONE, LayerKind::Root);
         let ts = Rc::new(TextStyle::default());

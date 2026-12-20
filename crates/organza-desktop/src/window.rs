@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use organza::{App, Cursor, Point, Size, Ui, WindowIcon, WindowOptions, div};
+use organza::{App, Cursor, Point, Size, Ui, WindowCommand, WindowIcon, WindowOptions, div};
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalPosition, LogicalSize, PhysicalSize};
 use winit::event::{ElementState, Ime, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent};
@@ -248,10 +248,7 @@ impl<F: FnOnce(&mut Ui) -> Box<dyn App>> ApplicationHandler for WindowApp<F> {
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
         let Some(live) = &mut self.live else { return };
         match event {
-            WindowEvent::CloseRequested => {
-                live.shell.close();
-                event_loop.exit();
-            }
+            WindowEvent::CloseRequested => live.close(event_loop),
             WindowEvent::Resized(size) => live.resize(size),
             WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
                 live.scale = scale_factor;
@@ -301,9 +298,14 @@ impl<F: FnOnce(&mut Ui) -> Box<dyn App>> ApplicationHandler for WindowApp<F> {
         for job in queue::take_all() {
             live.shell.run_job(job);
         }
+        live.run_commands(event_loop);
         live.show_cursor_and_ime();
         let now = Instant::now();
         let turn = live.shell.turn(now);
+        live.run_commands(event_loop);
+        if event_loop.exiting() {
+            return;
+        }
         if turn != Turn::Draw
             && let Some(how) = live.shell.trim(now)
         {
@@ -397,6 +399,7 @@ fn make_live<F: FnOnce(&mut Ui) -> Box<dyn App>>(
     let size = size_in_points(physical.width, physical.height, scale);
     let mut ui = Ui::new(Box::new(Text::with_app_fonts(&renderer, options.fonts)), size, scale as f32, root);
     ui.set_clipboard(Box::new(SystemClipboard::open()));
+    ui.set_window_maximized(window.is_maximized());
     let app = build(&mut ui);
     let mut shell = Shell::new(ui, app, options.menus);
     shell.set_max_fps(options.max_fps);
@@ -414,8 +417,29 @@ fn make_live<F: FnOnce(&mut Ui) -> Box<dyn App>>(
 }
 
 impl Live {
+    /// Runs the app's closing callback and ends the event loop.
+    fn close(&mut self, event_loop: &ActiveEventLoop) {
+        self.shell.close();
+        event_loop.exit();
+    }
+
+    /// Does what the page asked of the window.
+    fn run_commands(&mut self, event_loop: &ActiveEventLoop) {
+        for command in self.shell.take_commands() {
+            match command {
+                WindowCommand::Minimize => self.window.set_minimized(true),
+                WindowCommand::ToggleMaximize => self.window.set_maximized(!self.window.is_maximized()),
+                WindowCommand::Close => self.close(event_loop),
+            }
+        }
+    }
+
     /// The window's size changed: layout runs again and the surface follows.
     fn resize(&mut self, size: PhysicalSize<u32>) {
+        if size.width > 0 && size.height > 0 {
+            // While it is minimized, winit forgets that it will be maximized again.
+            self.shell.set_maximized(self.window.is_maximized());
+        }
         self.shell.resized(size_in_points(size.width, size.height, self.scale), self.scale);
         if let Err(err) = self.renderer.configure(&self.surface, size.width, size.height) {
             fail(err);

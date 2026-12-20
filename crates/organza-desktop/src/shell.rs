@@ -6,7 +6,7 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use organza::{App, EditCommand, Event, FrameInfo, Key, Menu, Point, Size, Trim, Ui};
+use organza::{App, EditCommand, Event, FrameInfo, Key, Menu, Point, Size, Trim, Ui, WindowCommand};
 
 use crate::keys;
 
@@ -80,7 +80,9 @@ pub struct Shell {
     app: Box<dyn App>,
     menus: Vec<Menu>,
     modifiers: Modifiers,
+    /// The pointer's last place in the window.
     pointer: Point,
+    closed: bool,
     frames: u64,
     wake: Option<Instant>,
     tick: bool,
@@ -106,6 +108,7 @@ impl Shell {
             menus,
             modifiers: Modifiers::default(),
             pointer: Point { x: 0., y: 0. },
+            closed: false,
             frames: 0,
             wake: None,
             tick: false,
@@ -132,6 +135,16 @@ impl Shell {
     /// Caps how often [`Shell::turn`] draws at `fps` frames a second. None is no cap.
     pub fn set_max_fps(&mut self, fps: Option<f32>) {
         self.min_interval = fps.filter(|fps| *fps > 0.).map(|fps| Duration::from_secs_f64(1. / f64::from(fps)));
+    }
+
+    /// What the page asked of the window since the last call.
+    pub fn take_commands(&mut self) -> Vec<WindowCommand> {
+        self.ui.take_window_commands()
+    }
+
+    /// Whether the window is maximized now.
+    pub fn set_maximized(&mut self, maximized: bool) {
+        self.ui.set_window_maximized(maximized);
     }
 
     /// The pointer moved to `pos`, in logical pixels.
@@ -347,7 +360,9 @@ impl Shell {
 
     /// Runs the app's closing callback, once, before the window or process ends.
     pub fn close(&mut self) {
-        self.app.closing(&mut self.ui);
+        if !std::mem::replace(&mut self.closed, true) {
+            self.app.closing(&mut self.ui);
+        }
     }
 
     fn idle(&self) -> Turn {
@@ -1016,6 +1031,7 @@ mod tests {
         }
         let closed = Rc::new(Cell::new(0));
         let mut shell = shell_with(div().size_full(), Box::new(Closer(closed.clone())), Vec::new());
+        shell.close();
         shell.close();
         assert_eq!(closed.get(), 1);
     }

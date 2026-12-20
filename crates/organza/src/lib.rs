@@ -97,6 +97,7 @@ mod text_input;
 mod timing;
 mod tree;
 mod trim;
+mod window;
 
 pub use access::{Access, AccessNode, AccessValue, Role};
 pub use anchor::{Anchor, AnchorAlign};
@@ -127,6 +128,7 @@ pub use shelves::{Room, Shelves};
 pub use timing::{Curve, Timing};
 pub use tree::{FrameStats, Gradient, LayerKind, NodeId, Paint, Ring, Shadow, Transform, Ui};
 pub use trim::Trim;
+pub use window::WindowCommand;
 
 pub use taffy;
 
