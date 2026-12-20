@@ -24,4 +24,10 @@ and [ROADMAP.md](ROADMAP.md#done).
 - `Ui::set_zoom`: the zoom of the whole page, in `organza-desktop`.
 - `WindowOptions::fonts` and `Text::with_app_fonts`: fonts the app ships, with the system's fonts for what they lack.
 - `organza-desktop` draws a named family at its nearest weight when it lacks the one asked for, not with another family.
+- Several shadows on one element, in the order of CSS, and inset ones: `El::shadows`, `El::hover_shadows`,
+  `El::active_shadows`, `El::focus_shadows`, `Shadow::new`, `Shadow::inset`, `Shadows`. `Paint::shadow` and
+  `Refine::shadow` are now the lists `Paint::shadows` and `Refine::shadows`.
+- `El::letter_spacing`: space after each character, in logical pixels, inherited by the texts inside.
+- `El::hover_text_color`, `El::active_text_color` and `El::focus_text_color`: a text colour of a state, inherited by
+  the texts and icons inside and eased with the transition.
 - The caret stops blinking, shown, ten seconds after the last edit or move.

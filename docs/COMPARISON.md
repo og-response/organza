@@ -61,7 +61,7 @@ GPUI has more features than Organza. Organza is a smaller framework for one plat
 
 | Feature | Organza | GPUI | Where |
 | --- | --- | --- | --- |
-| Shadows | yes: blur and spread | yes | W: `organza/src/el.rs:684`. G: `gpui/src/style.rs:354`, `gpui/src/styled.rs:34` |
+| Shadows | yes: blur and spread, several on a box, inset | yes | W: `organza/src/el.rs:948`, `organza/src/shadow.rs:18`. G: `gpui/src/style.rs:354`, `gpui/src/styled.rs:34` |
 | Gradients | partly: linear, two colours, one angle | partly: linear (other kinds not checked) | W: `organza/src/el.rs:690`. G: `gpui/src/color.rs:865` |
 | Backdrop blur of an element | no (README says so) | not found in the sources. There is a window-level blur | W: `README.md:82`. G: `gpui/src/platform.rs:3013`, `:3028` |
 | Opacity | yes | yes | W: `organza/src/el.rs:669`, `organza/src/tree.rs:1140`. G: `gpui/src/styled.rs:746` |
