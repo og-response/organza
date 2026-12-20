@@ -274,6 +274,12 @@ pub(crate) fn random_el(rng: &mut Rng, depth: u32) -> El {
             1. + rng.below(3) as f32,
             rng.below(4) as f32,
         );
+        if rng.below(2) == 0 {
+            el = el.focus_text_color(rgb(rng.next() as u32 & 0xffffff));
+        }
+        if rng.below(2) == 0 {
+            el = el.focus_shadows(random_shadows(rng));
+        }
     }
     if rng.below(6) == 0 {
         el = el.on_key(|ui, id, k| {
