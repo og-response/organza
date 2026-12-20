@@ -35,7 +35,7 @@ pub struct Headless {
 
 impl Headless {
     /// An app of the size in `options`, at `scale`, that shapes its text with
-    /// the system's fonts. `build` makes the app from the Ui, as a window's
+    /// the system's fonts and the fonts in `options`. `build` makes the app from the Ui, as a window's
     /// build does. A size that gives no pixel is an `InvalidInput` error, and
     /// a machine without a usable GPU is the error of [`Renderer::new`].
     pub fn new(
@@ -43,7 +43,8 @@ impl Headless {
         scale: f64,
         build: impl FnOnce(&mut Ui) -> Box<dyn App>,
     ) -> io::Result<Headless> {
-        Headless::with_text(options, scale, |renderer| Box::new(Text::new(renderer)), build)
+        let text = |renderer: &Renderer| Box::new(Text::with_app_fonts(renderer, options.fonts.clone())) as _;
+        Headless::with_text(options, scale, text, build)
     }
 
     /// Like [`Headless::new`], but the text is shaped by the backend that

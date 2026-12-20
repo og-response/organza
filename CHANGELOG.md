@@ -20,6 +20,6 @@ and [ROADMAP.md](ROADMAP.md#done).
 - `PageAlloc` in `organza-macos`: an allocator the app can turn on, which gives large blocks back to the kernel at once.
 - `El::glass`: Liquid Glass, or the system's material on an older macOS, under a panel or the whole window.
 - `WindowOptions::min_size`, `icon` and `maximized`, in `organza-desktop`.
-- `Text::with_app_fonts`: fonts the app ships, with the system's fonts for what they lack.
+- `WindowOptions::fonts` and `Text::with_app_fonts`: fonts the app ships, with the system's fonts for what they lack.
 - `organza-desktop` draws a named family at its nearest weight when it lacks the one asked for, not with another family.
 - The caret stops blinking, shown, ten seconds after the last edit or move.

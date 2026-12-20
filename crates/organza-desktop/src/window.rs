@@ -395,7 +395,7 @@ fn make_live<F: FnOnce(&mut Ui) -> Box<dyn App>>(
     }
     let root = div().size_full();
     let size = size_in_points(physical.width, physical.height, scale);
-    let mut ui = Ui::new(Box::new(Text::new(&renderer)), size, scale as f32, root);
+    let mut ui = Ui::new(Box::new(Text::with_app_fonts(&renderer, options.fonts)), size, scale as f32, root);
     ui.set_clipboard(Box::new(SystemClipboard::open()));
     let app = build(&mut ui);
     let mut shell = Shell::new(ui, app, options.menus);

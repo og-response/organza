@@ -1,6 +1,7 @@
 //! The application shell that organza-macos and organza-desktop share: how a window
 //! is made, the frame the app is run for, and the App trait.
 
+use std::borrow::Cow;
 use std::time::Instant;
 
 use crate::{Color, Key, Menu, Ui};
@@ -31,6 +32,11 @@ pub struct WindowOptions {
     /// Whether the window opens maximized. `width` and `height` are then the
     /// size it has when it is given its size back.
     pub maximized: bool,
+    /// Font files the app ships, each the bytes of a font: `include_bytes!("a.ttf").into()`.
+    /// Name one by its family with [`crate::El::font_family`]. It comes before
+    /// an installed font of the same name, and what it has no glyph for is
+    /// drawn with the system's fonts.
+    pub fonts: Vec<Cow<'static, [u8]>>,
 }
 
 /// The icon of a window: RGBA pixels, 8 bits a channel, rows from the top.
@@ -74,6 +80,7 @@ impl Default for WindowOptions {
             min_size: None,
             icon: None,
             maximized: false,
+            fonts: Vec::new(),
         }
     }
 }
