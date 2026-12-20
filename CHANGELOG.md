@@ -26,4 +26,5 @@ and [ROADMAP.md](ROADMAP.md#done).
 - `organza-desktop` draws a named family at its nearest weight when it lacks the one asked for, not with another family.
 - A variable font asked for a weight past the end of its weight axis is drawn at that end, not at its regular weight.
 - A window resized while it is minimized on Linux keeps its size, so it is not blank when it is shown again.
+- `App::frame` no longer runs after `App::closing` in `organza-desktop`.
 - The caret stops blinking, shown, ten seconds after the last edit or move.

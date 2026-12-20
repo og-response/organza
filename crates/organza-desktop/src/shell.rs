@@ -401,8 +401,11 @@ impl Shell {
     /// while a frame is wanted, while the last frame wanted one, when a tick was
     /// asked for, or when a wake time is due. A page with no pixels runs a frame
     /// only for a due wake time or a tick, and then waits for the next one. A [`Turn::Draw`]
-    /// comes with the page laid out, ready to be drawn.
+    /// comes with the page laid out, ready to be drawn. Nothing runs after [`Shell::close`].
     pub fn turn(&mut self, now: Instant) -> Turn {
+        if self.closed {
+            return Turn::Wait;
+        }
         self.flush_dropped();
         self.fit_page();
         self.collect_wake();
@@ -1289,6 +1292,15 @@ mod tests {
         shell.close();
         shell.close();
         assert_eq!(closed.get(), 1);
+    }
+
+    #[test]
+    fn no_frame_runs_after_the_app_is_closed() {
+        let mut shell = empty();
+        shell.request_frame();
+        shell.close();
+        assert_eq!(shell.turn(Instant::now()), Turn::Wait);
+        assert_eq!(shell.frames(), 0);
     }
 
     /// A page with a column of two 100 by 40 boxes. The second takes files,
