@@ -336,6 +336,38 @@ fn a_font_of_the_app_is_found_by_name_and_the_system_fills_in_what_it_lacks() {
     }
 }
 
+/// A family of one upright variable font whose weight changes its widths, and
+/// the greatest weight of its axis, which is below 1000.
+fn variable_family(text: &mut Text) -> Option<(String, u16)> {
+    let mut system = FontSystem::new();
+    let faces: Vec<_> = system.db().faces().map(|f| (f.id, f.weight, f.families[0].0.clone())).collect();
+    faces.iter().find_map(|(id, own, name)| {
+        if faces.iter().filter(|(_, _, other)| other == name).count() != 1 {
+            return None;
+        }
+        let font = system.get_font(*id, *own)?;
+        let max = font.as_swash().variations().find_by_tag(u32::from_be_bytes(*b"wght"))?.max_value() as u16;
+        let mut width = |weight| {
+            let spec = FontSpec { family: Some(name.as_str().into()), weight, ..Default::default() };
+            shape_with(text, spec, 100., "Hamburg").width
+        };
+        (max < 1000 && width(max) != width(own.0)).then(|| (name.clone(), max))
+    })
+}
+
+#[test]
+fn a_weight_past_the_axis_of_a_variable_font_is_the_end_of_the_axis() {
+    let (_renderer, mut text) = text_system();
+    let found = variable_family(&mut text);
+    assert!(found.is_some() || !cfg!(windows), "Windows ships a variable font");
+    let Some((name, max)) = found else { return };
+    let mut width = |weight| {
+        let spec = FontSpec { family: Some(name.as_str().into()), weight, ..Default::default() };
+        shape_with(&mut text, spec, 100., "Hamburg").width
+    };
+    assert_eq!(width(1000), width(max), "{name}");
+}
+
 #[test]
 fn a_family_of_the_app_hides_the_installed_one_of_the_same_name() {
     let renderer = Renderer::new().unwrap();

@@ -24,4 +24,5 @@ and [ROADMAP.md](ROADMAP.md#done).
 - `Ui::set_zoom`: the zoom of the whole page, in `organza-desktop`.
 - `WindowOptions::fonts` and `Text::with_app_fonts`: fonts the app ships, with the system's fonts for what they lack.
 - `organza-desktop` draws a named family at its nearest weight when it lacks the one asked for, not with another family.
+- A variable font asked for a weight past the end of its weight axis is drawn at that end, not at its regular weight.
 - The caret stops blinking, shown, ten seconds after the last edit or move.
