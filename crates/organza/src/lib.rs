@@ -91,6 +91,7 @@ mod rich;
 pub mod scene;
 mod scroll_metrics;
 mod selection;
+mod shadow;
 mod shelves;
 pub mod text;
 mod text_input;
@@ -124,9 +125,10 @@ pub use path::{Path, Segment};
 pub use raster::FillRule;
 pub use rich::{Span, rich_text, span};
 pub use scroll_metrics::ScrollMetrics;
+pub use shadow::{Shadow, Shadows};
 pub use shelves::{Room, Shelves};
 pub use timing::{Curve, Timing};
-pub use tree::{FrameStats, Gradient, LayerKind, NodeId, Paint, Ring, Shadow, Transform, Ui};
+pub use tree::{FrameStats, Gradient, LayerKind, NodeId, Paint, Ring, Transform, Ui};
 pub use trim::Trim;
 pub use window::WindowCommand;
 
@@ -165,9 +167,13 @@ mod scroll_metrics_tests;
 #[cfg(test)]
 mod selection_tests;
 #[cfg(test)]
+mod shadow_tests;
+#[cfg(test)]
 mod spare_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod text_color_tests;
 #[cfg(test)]
 mod text_style_tests;
 #[cfg(test)]

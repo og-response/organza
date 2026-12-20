@@ -271,7 +271,8 @@ fn samples(ui: &mut Ui) {
         .child(text("One line, ending in an ellipsis").truncate().w(160.))
         .child(text("Centred in its box").text_center().w(240.))
         .child(text("Right, in italic").text_right().italic().w(240.))
-        .child(text("Underlined and struck through").underline().line_through());
+        .child(text("Underlined and struck through").underline().line_through())
+        .child(text("SPACED HEADING").text_size(11.).letter_spacing(11. * 0.08));
     ui.append(ui.root(), column);
 }
 ```
@@ -288,6 +289,16 @@ is drawn upright. `underline()` and `line_through()` put a rule under or through
 each line, in the text's colour. These are text styles too: the texts under an
 element inherit them, and a nearer alignment wins. A text input ignores the
 alignment and the rules, and takes the italic.
+
+`letter_spacing(px)` adds space after each character. It is in logical pixels,
+as every number of an element is. A design that gives it in `em` multiplies by
+the text size: `0.08em` at 11 px is `11. * 0.08`. The texts under an element
+inherit the length, as in CSS, so a larger text inside gets the same pixels and
+not a larger share. `letter_spacing(0.)` takes it away, and a negative value sets
+the characters closer, until they meet. The space counts in the width of the
+text, after its last character too, so wrapping, the ellipsis, the caret and
+the selection follow it. Spaced text has no ligatures. Do not space a script
+whose letters join, such as Arabic: the joins would break.
 
 The shaping of a string is cached. Glyphs live in an atlas that grows as it
 fills, and starts over when it is full at its largest size. A text change on a
@@ -413,9 +424,9 @@ a link can name a file or a program. HTML is shown as text, and an image as a li
 ## State paints and transitions
 
 A node has a base paint. Each state changes a few of its fields: hover changes
-the background, border colour, scale, translation and shadow; pressed changes the
-background, scale and translation; focus changes the background, border colour
-and shadow. `transition` eases the change over a duration, or springs with a
+the background, border colour, text colour, scale, translation and shadows;
+pressed changes the background, text colour, scale, translation and shadows;
+focus changes the background, border colour, text colour, shadows and ring. `transition` eases the change over a duration, or springs with a
 `Timing`.
 
 ```rust
@@ -444,10 +455,78 @@ fn fade(ui: &mut Ui, id: NodeId) {
 }
 ```
 
-Use `hover_bg`, `hover_border_color`, `hover_scale`, `hover_translate` and
-`hover_shadow` for hover, `active_bg`, `active_scale` and `active_translate` for
-pressed, and `focus_bg`, `focus_border_color`, `focus_shadow` and `focus_ring` for focus. From code, `Ui::set_hover` changes the hover
+Use `hover_bg`, `hover_border_color`, `hover_text_color`, `hover_scale`,
+`hover_translate`, `hover_shadow` and `hover_shadows` for hover, `active_bg`,
+`active_text_color`, `active_scale`, `active_translate` and `active_shadows` for
+pressed, and `focus_bg`, `focus_border_color`, `focus_text_color`,
+`focus_shadow`, `focus_shadows` and `focus_ring` for focus. From code, `Ui::set_hover` changes the hover
 refinement, and `Ui::set_paint` changes any field of the base paint.
+
+### Text colour of a state
+
+`hover_text_color`, `active_text_color` and `focus_text_color` are set on an
+element, and the texts and icons inside inherit them, as they inherit
+`text_color`. One with a colour of its own, or inside an element with one, keeps
+that colour, and so does a text given one with `Ui::set_text_color`. The colour
+eases with the `transition` of the element that sets it.
+
+```rust
+use std::time::Duration;
+
+use organza::{El, IconId, div, icon, rgb, text};
+
+fn menu_row(glyph: IconId, label: &str, shortcut: &str) -> El {
+    div()
+        .flex_row()
+        .gap(8.)
+        .text_color(rgb(0x94a3b8))
+        .hover_text_color(rgb(0xffffff))
+        .transition(Duration::from_millis(120))
+        .child(icon(glyph).w(16.).h(16.))
+        .child(text(label))
+        .child(text(shortcut).text_color(rgb(0x64748b)))
+}
+```
+
+Here the icon and the label turn white, and the shortcut keeps its grey.
+
+### Shadows
+
+`shadow(color, offset, blur, spread)` gives an element one shadow.
+`shadows(list)` gives it several, in the order of CSS `box-shadow`: the first is
+on top. `Shadow::new` takes the same four values, and `.inset()` puts the shadow
+inside the box, on its fill and within its border.
+
+```rust
+use organza::{Color, El, Shadow, div, point, rgb};
+
+fn card() -> El {
+    div()
+        .rounded(12.)
+        .bg(rgb(0x1c1f26))
+        .shadows([
+            Shadow::new(Color::WHITE.opacity(0.035), point(0., 1.), 0., 0.).inset(),
+            Shadow::new(Color::BLACK.opacity(0.3), point(0., 1.), 2., 0.),
+            Shadow::new(Color::BLACK.opacity(0.25), point(0., 8.), 24., -4.),
+        ])
+        .hover_shadows([Shadow::new(Color::BLACK.opacity(0.5), point(0., 12.), 32., -4.)])
+}
+```
+
+An inset shadow with no blur is sharp at every display scale: its offset and its
+spread cover whole device pixels, rounded down but at least one, as a CSS border
+does. One logical pixel is one device pixel at 100%, 125% and 150%, and two at
+200%. It follows rounded corners. The border of an element with an inset shadow
+is drawn at whole device pixels by the same rule, so that the shadow starts where
+the border ends. The layout keeps the width that was set.
+
+A state's list replaces the whole list of the element, and `hover_shadows([])`
+takes the shadows away. In a transition the first outer shadow moves to the
+first outer one and the second to the second, and the inset ones do the same
+among themselves. One with no partner fades in or out.
+
+Each shadow is one instance for the GPU, and a blurred one costs the most to
+fill, so prefer two or three to ten on a large box.
 
 ## Motion
 
@@ -1411,6 +1490,7 @@ rest of the tree is left alone.
 | --- | --- | --- | --- |
 | `set_bg`, `set_opacity`, `set_paint`, a hover or pressed state | no | the node's layer is patched in place | Patched when the node keeps its instances. A new image id writes the node again. A `set_opacity` on a node with little below it encodes that part of the layer again. With much below it (32 or more: a node counts 1, its text its bytes, a canvas 32), only the first change encodes. After it a fade costs one number per frame. A node with a layer of its own (a scroll container, `.layer()`, a node that moves) has its own paint patched, and the layer around it is encoded in part when its opacity reaches exactly 0 or leaves it. |
 | An eased or spring transition, or a timed animation | no | patched per frame | A paint change each frame, for the node that moves. When a node moves by a transform, its own box is drawn in the layer above it, so its own instances change, but the instances of its subtree do not. |
+| A hover, pressed or focus text colour | no | the texts and icons that inherit it are patched | The walk below the element visits its whole subtree, at each frame of a transition. An element without such a colour is not walked. |
 | `set_text` on a single line whose width stays the same | no | patched | A change of width is a layout change. So is a change of where the spaces are in a text that wraps or has a line limit. Use `tabular_numbers()` for digits. |
 | `set_style`, `append`, `insert`, `remove` | the node, its parent, and more ancestors while their sizes change | only the changed nodes and the ones that moved, in the parent's layer | Every other box keeps its layout, and is not asked again. A percent height (`size`, `min_size` or `max_size`) is the exception: that node is asked again when its parent's height changes. Instances that did not change are copied, or left where they are when every changed subtree keeps its number of instances and a quarter or less of the layer changed. When most of the layer changed, it is walked instead, which is no slower than a whole encode. |
 | `set_grid_columns` | the grid, its parent, and more ancestors while their sizes change | only the changed cells, as with `set_style` | A grid's columns that stay the same change nothing. The other cells keep their layout. |

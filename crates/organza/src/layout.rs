@@ -156,7 +156,7 @@ pub(crate) fn ensure_run(
 ) {
     if t.run.is_none() {
         *count += 1;
-        t.run = Some(shape_text(t.font, t.style.size, &t.text, &t.spans, backend, shapes, frame));
+        t.run = Some(shape_text(t.font, &t.style, &t.text, &t.spans, backend, shapes, frame));
     }
 }
 
@@ -167,7 +167,7 @@ pub(crate) fn ellipsis_run(
     shapes: &mut ShapeCache,
     frame: u64,
 ) -> Option<Rc<ShapedRun>> {
-    (t.style.max_lines > 0).then(|| shapes.shape(backend, t.font, t.style.size, "\u{2026}", frame))
+    (t.style.max_lines > 0).then(|| shape_text(t.font, &t.style, "\u{2026}", &[], backend, shapes, frame))
 }
 
 /// Lines for `width`. With `ellipsis`, the text's line limit applies and the

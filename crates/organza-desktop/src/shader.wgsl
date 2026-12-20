@@ -80,6 +80,10 @@ fn vs(i: VIn) -> VOut {
     o.color = unpack4x8unorm(i.color) * u.c.z;
     o.border_color = unpack4x8unorm(i.border_color) * u.c.z;
     o.radii = i.data;
+    if (i.kind == 9u) {
+        // An inset shadow has its corners here: each is a share of the largest, `border`.
+        o.border_color = unpack4x8unorm(i.border_color) * i.border;
+    }
     o.border = i.border;
     o.kind = i.kind;
     o.scale = u.b.x * zoom;
@@ -144,6 +148,32 @@ fn shadow_alpha(p: vec2<f32>, half_size: vec2<f32>, corner: f32, sigma: f32) -> 
     return value;
 }
 
+// A shadow inside the box: what the box has outside its hole, which is the box
+// moved by the offset (data.xy) and shrunk by the spread (data.z), blurred by data.w.
+fn inset_shadow(v: VOut) -> vec4<f32> {
+    let half_size = v.size * 0.5;
+    let p = v.local - half_size;
+    let inside = clamp(0.5 - rounded_box(p, half_size, corner_radius(p, v.border_color)) * v.scale, 0.0, 1.0);
+    if (inside <= 0.0) {
+        discard;
+    }
+    let half_hole = half_size - v.radii.z;
+    if (min(half_hole.x, half_hole.y) <= 0.0) {
+        return v.color * inside;
+    }
+    let q = p - v.radii.xy;
+    // A square corner stays square, also when a negative spread grows the hole.
+    let r = corner_radius(q, v.border_color);
+    let corner = select(0.0, clamp(r - v.radii.z, 0.0, min(half_hole.x, half_hole.y)), r > 0.0);
+    if (v.radii.w <= 0.0) {
+        // The part of the box's own coverage that the hole leaves, so an edge they share shows nothing.
+        let hole = clamp(0.5 - rounded_box(q, half_hole, corner) * v.scale, 0.0, 1.0);
+        return v.color * (inside - min(inside, hole));
+    }
+    let sigma = max(v.radii.w * 0.5, 0.5 / v.scale);
+    return v.color * (inside * (1.0 - clamp(shadow_alpha(q, half_hole, corner, sigma), 0.0, 1.0)));
+}
+
 // Whether the pixel is outside the instance's clip.
 fn clipped(v: VOut) -> bool {
     return v.open == 0u && (any(v.pos.xy < v.clip.xy) || any(v.pos.xy >= v.clip.zw));
@@ -205,6 +235,9 @@ fn shape(v: VOut) -> vec4<f32> {
             discard;
         }
         return mix(v.color, v.border_color, t) * coverage;
+    }
+    if (v.kind == 9u) {
+        return inset_shadow(v);
     }
     if (v.kind >= 3u) {
         // d: distance outside the shape in device pixels.

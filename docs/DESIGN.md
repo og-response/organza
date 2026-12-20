@@ -154,14 +154,26 @@ is skipped, and a node that takes the slot of a removed one is not called.
 
 ## State paints
 
-A node has a base paint: background, border colour, radius, shadow, gradient,
-image, opacity and transform. Hover, pressed and focus each carry a refinement
+A node has a base paint: background, border colour, radius, shadows,
+gradient, image, text colour, opacity and transform. Hover, pressed and focus each carry a refinement
 of a few of those fields, and `Refine::apply` gives the paint for the state.
 Each state change is a paint change: the node's instances are patched in place,
 and no layout runs. With `transition`, the paint eases from one state to the
 next over the duration, a fraction of the way each frame; an image does not
 ease. A node with a hover paint emits the same instances in both states, so a
-hover patches in place. A spring is a closed form of the time since its start, so
+hover patches in place: it keeps a place for each shadow of each state, outer and
+inset ones apart, and one that a state lacks draws nothing.
+
+The text colour of a paint is the one field that other nodes read. A text or an
+icon below such a node is marked `tinted` when it is mounted and has no colour of
+its own, and looks its colour up through its parents when it is emitted. A change
+of the paint queues the marked nodes below. A node that is not marked reads one
+flag.
+
+Letter spacing is added to a run after it is shaped, so the shape cache holds each
+text once for all spacings, and all that reads the places of glyphs follows it.
+
+A spring is a closed form of the time since its start, so
 the frames drawn do not change where it is.
 
 ## Focus

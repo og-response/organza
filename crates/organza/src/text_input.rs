@@ -16,8 +16,9 @@ use crate::el::{El, Handler, text};
 use crate::geom::{Point, Rect, Size};
 use crate::history::{History, Kind};
 use crate::layout::{ensure_lines, ensure_run};
+use crate::rich::shape_text;
 use crate::scene::{Instance, Placement, TextDraw, intersect, quad};
-use crate::text::{LineSpan, ShapedRun};
+use crate::text::{LineSpan, ShapedRun, TextStyle};
 use crate::tree::{NONE, NodeId, TextNode, Ui};
 
 /// How long the caret is shown, and then hidden, in turn.
@@ -726,7 +727,9 @@ impl Ui {
         let focused = self.focused == host;
         let lh = map.line_height;
         let at = Point { x: origin.x - scroll.x, y: origin.y - scroll.y };
-        let color = t.style.color;
+        let tinted = self.tinted(n).map(|color| TextStyle { color, ..(*t.style).clone() });
+        let style = tinted.as_ref().unwrap_or(&t.style);
+        let color = style.color;
         if edit.is_selecting() {
             for (line, from, to) in map.spans(edit.selection()) {
                 // Rows share their edges: a row ends where the next one starts, on a device pixel.
@@ -745,14 +748,14 @@ impl Ui {
         }
         match placeholder.filter(|p| t.text.is_empty() && !p.is_empty()) {
             Some(p) => {
-                let run = self.shapes.shape(&mut *self.text, t.font, t.style.size, &p, self.frame);
+                let run = shape_text(t.font, &t.style, &p, &[], &mut *self.text, &mut self.shapes, self.frame);
                 let lines = [LineSpan::whole(&run)];
-                let draw = TextDraw::new(self.scale, &t.style, &[], at, Placement::plain(), alpha * 0.5, clip);
+                let draw = TextDraw::new(self.scale, style, &[], at, Placement::plain(), alpha * 0.5, clip);
                 self.push_glyphs(&run, &lines, &draw, out);
             }
             None => {
                 let run = t.run.clone().expect("shaped");
-                let draw = TextDraw::new(self.scale, &t.style, &[], at, Placement::plain(), alpha, clip);
+                let draw = TextDraw::new(self.scale, style, &[], at, Placement::plain(), alpha, clip);
                 self.push_glyphs(&run, &t.lines, &draw, out);
             }
         }

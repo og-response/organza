@@ -11,12 +11,13 @@ use crate::image::{Fit, ImageFill, ImageId, fit};
 use crate::layout::{ellipsis_run, ensure_lines, ensure_run};
 use crate::rich::{Rule, StyledSpan, bg_pieces, for_each_part, rule_pieces};
 use crate::selection::SelectedRow;
+use crate::shadow::{Shadow, Slots, inset_instance, snap_width};
 use crate::text::{
     FontMetrics, GlyphKey, LineSpan, SUBPIXEL_VARIANTS, ShapedGlyph, ShapedRun, TextAlign, TextStyle, line_shift,
     usable_size,
 };
 use crate::text_input::{SELECTION, SELECTION_OPACITY};
-use crate::tree::{Gradient, LayerKind, NONE, Paint, Ring, Shadow, Transform, Ui};
+use crate::tree::{Gradient, LayerKind, NONE, Paint, Ring, Transform, Ui};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 /// The instances a text's room is counted in.
@@ -78,6 +79,11 @@ pub const KIND_IMAGE: u32 = 7;
 /// An emoji: like [`KIND_GLYPH`], but drawn from the colour atlas with its own
 /// colours. `color` is white at the alpha the text is shown with.
 pub const KIND_COLOR_GLYPH: u32 = 8;
+/// A shadow inside a box, on the padding box `rect`: `data` holds the offset
+/// (x, y), the spread and the blur radius, and `border` the largest corner
+/// radius. `border_color` holds the share of it that each corner has, from 0 to
+/// 255: tl, tr, br, bl from the low byte.
+pub const KIND_INSET_SHADOW: u32 = 9;
 
 /// One quad, glyph or shadow. The layout matches the Metal shader's.
 #[repr(C)]
@@ -87,6 +93,7 @@ pub struct Instance {
     pub rect: [f32; 4],
     /// Quads, shadows and gradients: corner radii (tl, tr, br, bl). Glyphs:
     /// the atlas rectangle in device pixels. Images: the UV rectangle shown.
+    /// Inset shadows: offset x and y, spread and blur.
     pub data: [f32; 4],
     /// x0, y0, x1, y1 in layer coordinates: the instance is cut to it.
     /// [`NO_CLIP`] when no ancestor in the layer clips.
@@ -94,9 +101,10 @@ pub struct Instance {
     /// Premultiplied RGBA8.
     pub color: u32,
     /// The second colour, premultiplied RGBA8: a quad's border colour, or a gradient's end colour.
+    /// Inset shadows: the share of `border` each corner has.
     pub border_color: u32,
     /// Quads: border width. Shadows: blur radius. Gradients: the angle.
-    /// Images: the corner radius.
+    /// Images: the corner radius. Inset shadows: the largest corner radius.
     pub border: f32,
     /// What the instance draws: one of the `KIND_*` constants.
     pub kind: u32,
@@ -350,7 +358,11 @@ impl Ui {
         let node = &mut self.nodes[n as usize];
         if !node.paint_queued {
             node.paint_queued = true;
+            let tints = node.tints;
             self.paint_dirty.push(n);
+            if tints {
+                self.queue_tinted(n);
+            }
         }
     }
 
@@ -1012,8 +1024,8 @@ impl Ui {
     }
 
     /// The box part of a node that shows `paint`, in the order its instances
-    /// must keep: shadow, gradient or fill, image, then border. Returns the
-    /// index of its image instance and the image's id, if it draws one.
+    /// must keep: outer shadows, gradient or fill, image, border, inset shadows,
+    /// then ring. Returns the index of its image instance and the image's id, if it draws one.
     fn emit_box(
         &self,
         n: u32,
@@ -1039,8 +1051,13 @@ impl Ui {
         let either = |f: fn(&Paint) -> bool| {
             f(&node.paint) || states.iter().any(|s| s.as_deref().is_some_and(|s| f(&s.paint))) || from.is_some_and(f)
         };
-        if either(|p| p.shadow.is_some_and(|s| s.color.is_visible())) {
-            push_shadow(out, rect, radii, paint.shadow.unwrap_or_default(), clip, alpha);
+        let mut slots = Slots::default();
+        if either(|p| !p.shadows.is_empty()) {
+            let states = states.iter().filter_map(|s| s.as_deref()).map(|s| &s.paint);
+            slots = states.chain(from).fold(node.paint.shadows.slots(), |max, p| max.max(p.shadows.slots()));
+        }
+        for k in (0..slots.outer).rev() {
+            push_shadow(out, rect, radii, paint.shadows.at(false, k), clip, alpha);
         }
         // A gradient replaces the solid fill. Where only another state has
         // one, it is flat in the background colour.
@@ -1051,7 +1068,11 @@ impl Ui {
         }
         // No state changes the image, so only the base is read.
         let image = node.paint.image.and_then(|f| self.image(f.id).map(|im| (f, (im.width, im.height))));
-        let b = node.layout.border;
+        let mut b = node.layout.border;
+        if slots.inset > 0 {
+            // An inset shadow starts where the border ends, so that edge is on a device pixel.
+            b = b.map(|w| snap_width(w, self.scale));
+        }
         let border_visible =
             either(|p| p.border_color.is_visible()) && (b.top > 0. || b.right > 0. || b.bottom > 0. || b.left > 0.);
         let c = paint.border_color.opacity(alpha);
@@ -1072,10 +1093,32 @@ impl Ui {
                 push_border(out, rect, data, clip, c, b);
             }
         }
+        if slots.inset > 0 {
+            let (inside, radii) = self.padding_shape(rect, b, data);
+            for k in (0..slots.inset).rev() {
+                out.push(inset_instance(inside, radii, paint.shadows.at(true, k), clip, alpha, self.scale));
+            }
+        }
         if either(|p| p.ring.is_some()) {
             push_ring(out, rect, data, clip, paint.ring.unwrap_or_default(), alpha);
         }
         image_at
+    }
+
+    /// The box inside the border `b` of `rect`, with its edges on device pixels,
+    /// and its corners: `radii` less the wider border at each.
+    fn padding_shape(&self, rect: Rect, b: taffy::Rect<f32>, radii: [f32; 4]) -> (Rect, Corners) {
+        let inner = inside_border(rect, b);
+        let (x, y) = (self.snap_to_device(inner.x), self.snap_to_device(inner.y));
+        let (right, bottom) = (self.snap_to_device(inner.right()), self.snap_to_device(inner.bottom()));
+        let [tl, tr, br, bl] = radii;
+        let corners = Corners {
+            tl: (tl - b.top.max(b.left)).max(0.),
+            tr: (tr - b.top.max(b.right)).max(0.),
+            br: (br - b.bottom.max(b.right)).max(0.),
+            bl: (bl - b.bottom.max(b.left)).max(0.),
+        };
+        (Rect::new(x, y, (right - x).max(0.), (bottom - y).max(0.)), corners)
     }
 
     /// One instance for the icon of node `n`: its mask from the atlas, fitted
@@ -1112,7 +1155,7 @@ impl Ui {
             rect: [x0 / s, y0 / s, w / s, h / s],
             data: atlas.map(|v| v as f32),
             clip,
-            color: self.nodes[n as usize].ts.color.opacity(alpha).pack_premul(),
+            color: self.tinted(n).unwrap_or(self.nodes[n as usize].ts.color).opacity(alpha).pack_premul(),
             kind: KIND_GLYPH,
             ..Default::default()
         });
@@ -1129,15 +1172,17 @@ impl Ui {
         ensure_lines(&mut t, wrap_width, ellipsis.as_ref());
         let run = t.run.clone().expect("shaped");
         let selected = self.selected_rows(n, &t);
+        let tinted = self.tinted(n).map(|color| TextStyle { color, ..(*t.style).clone() });
+        let style = tinted.as_ref().unwrap_or(&t.style);
         let mut draw =
-            TextDraw::new(self.scale, &t.style, &t.spans, content, Placement::of(&t.style, content_w), alpha, clip);
+            TextDraw::new(self.scale, style, &t.spans, content, Placement::of(&t.style, content_w), alpha, clip);
         draw.selected = &selected;
         self.push_glyphs(&run, &t.lines, &draw, out);
         if let (Some(cut), Some(last)) = (t.cut.clone(), t.lines.last().copied()) {
             // The ellipsis ends the last line, so it moves with that line. Its width includes the ellipsis, so it starts that much before the end.
             let top = content.y + (t.lines.len() - 1) as f32 * t.style.line_height_px();
             let x = content.x + line_shift(t.style.align, content_w, last.width) + last.width - cut.width;
-            let draw = TextDraw::new(self.scale, &t.style, &[], Point { x, y: top }, Placement::plain(), alpha, clip);
+            let draw = TextDraw::new(self.scale, style, &[], Point { x, y: top }, Placement::plain(), alpha, clip);
             self.push_glyphs(&cut, &[LineSpan::whole(&cut)], &draw, out);
         }
         self.nodes[n as usize].text = Some(t);
@@ -1605,10 +1650,10 @@ fn transform_instance(inst: &mut Instance, c: Point, xf: Transform, device: f32)
         }
         _ => inst.rect = [x, y, z * s, w * s],
     }
-    if matches!(inst.kind, KIND_QUAD | KIND_SHADOW | KIND_GRADIENT) {
+    if matches!(inst.kind, KIND_QUAD | KIND_SHADOW | KIND_GRADIENT | KIND_INSET_SHADOW) {
         inst.data = inst.data.map(|r| r * s);
     }
-    if matches!(inst.kind, KIND_QUAD | KIND_SHADOW | KIND_IMAGE) {
+    if matches!(inst.kind, KIND_QUAD | KIND_SHADOW | KIND_IMAGE | KIND_INSET_SHADOW) {
         inst.border *= s;
     }
 }

@@ -274,6 +274,12 @@ pub(crate) fn random_el(rng: &mut Rng, depth: u32) -> El {
             1. + rng.below(3) as f32,
             rng.below(4) as f32,
         );
+        if rng.below(2) == 0 {
+            el = el.focus_text_color(rgb(rng.next() as u32 & 0xffffff));
+        }
+        if rng.below(2) == 0 {
+            el = el.focus_shadows(random_shadows(rng));
+        }
     }
     if rng.below(6) == 0 {
         el = el.on_key(|ui, id, k| {
@@ -351,6 +357,27 @@ pub(crate) fn random_el(rng: &mut Rng, depth: u32) -> El {
         let offset = point(rng.below(6) as f32 - 2., rng.below(6) as f32 - 2.);
         el = el.shadow(Color::BLACK.opacity(0.4), offset, rng.below(12) as f32, rng.below(7) as f32 - 3.);
     }
+    if rng.below(5) == 0 {
+        el = el.shadows(random_shadows(rng));
+    }
+    if rng.below(8) == 0 {
+        el = el.hover_shadows(random_shadows(rng));
+    }
+    if rng.below(8) == 0 {
+        el = el.active_shadows(random_shadows(rng));
+    }
+    if rng.below(6) == 0 {
+        el = el.hover_text_color(rgb(rng.next() as u32 & 0xffffff));
+    }
+    if rng.below(10) == 0 {
+        el = el.active_text_color(rgb(rng.next() as u32 & 0xffffff));
+    }
+    if rng.below(10) == 0 {
+        el = el.text_color(rgb(rng.next() as u32 & 0xffffff));
+    }
+    if rng.below(10) == 0 {
+        el = el.letter_spacing(rng.below(9) as f32 / 2. - 1.);
+    }
     if rng.below(4) == 0 {
         el =
             el.bg_gradient(rng.below(360) as f32, rgb(rng.next() as u32 & 0xffffff), rgb(rng.next() as u32 & 0xffffff));
@@ -371,14 +398,7 @@ pub(crate) fn random_el(rng: &mut Rng, depth: u32) -> El {
                 0 => p.opacity = v,
                 1 => p.transform.scale = 0.5 + v,
                 2 => p.radius = Corners::all(v * 10.),
-                _ => {
-                    p.shadow = Some(Shadow {
-                        color: Color::BLACK.opacity(0.3),
-                        offset: point(v * 4., 1.),
-                        blur: v * 8.,
-                        spread: 0.,
-                    })
-                }
+                _ => p.shadows = Shadow::new(Color::BLACK.opacity(0.3), point(v * 4., 1.), v * 8., 0.).into(),
             });
         }
     }
@@ -444,6 +464,18 @@ pub(crate) fn random_el(rng: &mut Rng, depth: u32) -> El {
 fn swapped_in(rng: &mut Rng) -> El {
     let position = [taffy::Position::Fixed, taffy::Position::Absolute, taffy::Position::Relative][rng.below(3)];
     div().style(move |s| s.position = position).w(50.).h(20.)
+}
+
+/// Up to three shadows, inset or not, some of them invisible.
+fn random_shadows(rng: &mut Rng) -> Vec<Shadow> {
+    (0..rng.below(4))
+        .map(|_| {
+            let color = Color::BLACK.opacity(rng.below(4) as f32 / 4.);
+            let offset = point(rng.below(6) as f32 - 2., rng.below(6) as f32 - 2.);
+            let shadow = Shadow::new(color, offset, rng.below(8) as f32, rng.below(5) as f32 - 2.);
+            if rng.below(2) == 0 { shadow.inset() } else { shadow }
+        })
+        .collect()
 }
 
 /// Spans of a few words, each with some of the styles a span can set.
@@ -594,7 +626,7 @@ fn incremental_frames_match_a_full_rebuild() {
             }
             let nodes = all_nodes(&ui);
             let n = nodes[rng.below(nodes.len())];
-            let op = rng.below(60);
+            let op = rng.below(63);
             match op {
                 0 => ui.set_bg(n, rgb(rng.next() as u32 & 0xffffff)),
                 1 => ui.set_opacity(n, (rng.below(11) as f32) / 10.),
@@ -642,6 +674,22 @@ fn incremental_frames_match_a_full_rebuild() {
                     }
                 }
                 59 => ui.set_rich_text(n, random_spans(&mut rng)),
+                60 => {
+                    let shadows: Shadows = random_shadows(&mut rng).into();
+                    if rng.below(2) == 0 {
+                        ui.set_hover(n, move |h| h.shadows = Some(shadows));
+                    } else {
+                        ui.set_paint(n, move |p| p.shadows = shadows);
+                    }
+                }
+                61 | 62 => {
+                    let color = (rng.below(3) > 0).then(|| rgb(rng.next() as u32 & 0xffffff));
+                    if rng.below(2) == 0 {
+                        ui.set_hover(n, move |h| h.text_color = color);
+                    } else {
+                        ui.set_paint(n, move |p| p.text_color = color);
+                    }
+                }
                 7 => {
                     let p = point(rng.below(800) as f32, rng.below(600) as f32);
                     ui.dispatch(Event::MouseMove { pos: p });
@@ -653,12 +701,12 @@ fn incremental_frames_match_a_full_rebuild() {
                 }
                 11 => {
                     let c = rgb(rng.next() as u32 & 0xffffff);
-                    let shadow = Shadow {
-                        color: Color::BLACK.opacity(0.3),
-                        offset: point(2., 3.),
-                        blur: rng.below(10) as f32,
-                        spread: rng.below(5) as f32 - 2.,
-                    };
+                    let shadow = Shadow::new(
+                        Color::BLACK.opacity(0.3),
+                        point(2., 3.),
+                        rng.below(10) as f32,
+                        rng.below(5) as f32 - 2.,
+                    );
                     let gradient = (rng.below(2) == 0).then(|| Gradient {
                         angle: rng.below(360) as f32,
                         from: c,
@@ -671,7 +719,7 @@ fn incremental_frames_match_a_full_rebuild() {
                         });
                     } else {
                         ui.set_paint(n, move |p| {
-                            p.shadow = Some(shadow);
+                            p.shadows = shadow.into();
                             p.gradient = gradient;
                         });
                     }
@@ -1548,12 +1596,12 @@ fn a_missing_shadow_or_gradient_moves_from_transparent_or_the_background() {
     let plain = Paint { bg: rgb(0xff0000), ..Default::default() };
     let shadowed = Paint {
         bg: rgb(0xff0000),
-        shadow: Some(Shadow { color: Color::BLACK, offset: point(0., 4.), blur: 8., spread: 2. }),
+        shadows: Shadow::new(Color::BLACK, point(0., 4.), 8., 2.).into(),
         gradient: Some(Gradient { angle: 90., from: rgb(0x00ff00), to: rgb(0x0000ff) }),
         ..Default::default()
     };
     let mid = plain.lerp(&shadowed, 0.5);
-    let s = mid.shadow.unwrap();
+    let s = mid.shadows[0];
     assert_eq!(s.color.a, 0.5);
     assert_eq!((s.offset.y, s.blur, s.spread), (4., 8., 2.), "the missing shadow keeps the other one's shape");
     let g = mid.gradient.unwrap();
@@ -1561,7 +1609,7 @@ fn a_missing_shadow_or_gradient_moves_from_transparent_or_the_background() {
     assert_eq!(g.from, rgb(0xff0000).lerp(rgb(0x00ff00), 0.5));
     assert_eq!(g.to, rgb(0xff0000).lerp(rgb(0x0000ff), 0.5));
     let end = shadowed.lerp(&plain, 1.);
-    assert_eq!(end.shadow.unwrap().color.a, 0.);
+    assert_eq!(end.shadows[0].color.a, 0.);
     assert_eq!(end.gradient.unwrap().from, rgb(0xff0000));
 }
 
@@ -4927,8 +4975,8 @@ fn a_partial_encode_logs_what_it_wrote_and_not_what_stayed_in_place() {
         .child(div().h(2.).bg(rgb(0x00ff00)).slot(&a))
         .children(boxes(10)));
     let (before, since) = (ui.layer_instances(0).0.to_vec(), ui.layer_instances(0).1);
-    let shadow = Shadow { color: Color::BLACK.opacity(0.3), offset: point(2., 3.), blur: 4., spread: 0. };
-    ui.set_paint(a.get().unwrap(), move |p| p.shadow = Some(shadow));
+    let shadow = Shadow::new(Color::BLACK.opacity(0.3), point(2., 3.), 4., 0.);
+    ui.set_paint(a.get().unwrap(), move |p| p.shadows = shadow.into());
     ui.prepare();
     assert!(ui.stats().instances_copied > 0, "the children before it were copied, not emitted");
     let now = ui.layer_instances(0).0.len() as u32;
@@ -4941,8 +4989,8 @@ fn a_partial_encode_that_moves_every_later_instance_logs_them_all() {
     let a = Slot::default();
     let mut ui = ui(div().size_full().flex_col().child(div().h(2.).bg(rgb(0x010101)).slot(&a)).children(boxes(10)));
     let (before, since) = (ui.layer_instances(0).0.to_vec(), ui.layer_instances(0).1);
-    let shadow = Shadow { color: Color::BLACK.opacity(0.3), offset: point(2., 3.), blur: 4., spread: 0. };
-    ui.set_paint(a.get().unwrap(), move |p| p.shadow = Some(shadow));
+    let shadow = Shadow::new(Color::BLACK.opacity(0.3), point(2., 3.), 4., 0.);
+    ui.set_paint(a.get().unwrap(), move |p| p.shadows = shadow.into());
     ui.prepare();
     assert_changes_explain(&before, since, &ui, 0);
     let written: u32 = ui.layer_changes(0, since).unwrap().iter().map(|r| r.end - r.start).sum();

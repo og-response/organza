@@ -1068,7 +1068,7 @@ fn assert_no_frame_after_the_last_step(node: El, change: impl FnOnce(&mut Paint)
 #[test]
 fn the_last_step_that_drops_a_shadow_asks_for_no_frame() {
     assert_no_frame_after_the_last_step(div().bg(rgb(0xff0000)).shadow(Color::BLACK, point(2., 2.), 4., 0.), |p| {
-        p.shadow = None
+        p.shadows = Default::default()
     });
 }
 
