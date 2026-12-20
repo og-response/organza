@@ -133,8 +133,8 @@ impl Tracker {
             }
             seen.bounds.resize(instances.len(), [0.; 4]);
             for range in &changed {
-                for i in range.start..range.end.min(instances.len()) {
-                    seen.bounds[i] = bounds(&instances[i]);
+                for (i, instance) in instances.iter().enumerate().take(range.end).skip(range.start) {
+                    seen.bounds[i] = bounds(instance);
                     // Where they are.
                     mark_through(&mut tiles, &calls, i, seen.bounds[i], scale, size);
                 }

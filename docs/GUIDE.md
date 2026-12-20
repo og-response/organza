@@ -744,6 +744,81 @@ item runs for them. On macOS an app item's shortcut is handled through the same
 order, so the menu bar never runs it by key; choosing it with the mouse runs it
 too. `Headless::key` follows the same order.
 
+## A window with its own title bar
+
+`WindowOptions` says how an `organza-desktop` window is made. `organza-macos` does not
+read these fields yet, and nothing in this section works there.
+
+| Field | Default | What it does |
+| --- | --- | --- |
+| `decorations` | `true` | `false` leaves out the system's title bar and borders |
+| `min_size` | none | the least width and height the user can give the window |
+| `icon` | none | a `WindowIcon` of straight RGBA pixels, for the title bar and the taskbar |
+| `maximized` | `false` | opens the window maximized |
+| `fonts` | none | font files the app ships, see below |
+
+`El::window_drag` makes a node move the window: a press on it that moves drags the
+window, and a double press maximizes it or gives it its size back. A child that takes
+the press itself, such as a button or an input, keeps it. `Ui::minimize_window`,
+`Ui::toggle_maximize_window` and `Ui::close_window` work from any handler, and
+closing runs `App::closing` first. A frame runs when the window is maximized or is no
+longer, so `App::frame` can read `Ui::window_maximized` and change the button's picture.
+
+```rust
+use organza::{El, Ui, WindowOptions, div, rgb, text};
+
+fn title_bar() -> El {
+    let button = |label: &str| div().px(12.).h_full().hover_bg(rgb(0xe2e8f0)).child(text(label));
+    div()
+        .window_drag()
+        .w_full()
+        .h(32.)
+        .flex_row()
+        .child(text("My app").flex_1())
+        .child(button("_").on_click(|ui: &mut Ui, _| ui.minimize_window()))
+        .child(button("[]").on_click(|ui: &mut Ui, _| ui.toggle_maximize_window()))
+        .child(button("x").on_click(|ui: &mut Ui, _| ui.close_window()))
+}
+
+fn options() -> WindowOptions {
+    WindowOptions { decorations: false, min_size: Some((420., 240.)), ..Default::default() }
+}
+```
+
+A window without decorations is resized from inside the page: by the outer 5 pixels of
+each side, and by the corners 14 pixels along. The page does not see the pointer
+there. A maximized window has no such edges. On Windows the window keeps its shadow.
+
+### Zoom
+
+`Ui::set_zoom(0.875)` draws the whole page at seven eighths of its size, on top of the
+display's scale. The window keeps its size, so the page gets more logical pixels: layout,
+text, the pointer, pixel scrolling and the input method follow. `WindowOptions` and the
+edges above are not zoomed. A new zoom lays the page out and encodes every layer again,
+as a new display scale does. A zoom from 0.25 to 5 is taken.
+
+### Fonts the app ships
+
+Put the files in `WindowOptions::fonts`, as `include_bytes!("Inter.ttf").into()`, and name
+the family with `font_family` on the page. The bytes are not copied. The family hides an
+installed one of the same name, so a page looks the same everywhere. What the fonts have
+no glyph for, such as Chinese, is drawn with the system's fonts. A weight they do not have
+is drawn with the nearest one they have.
+
+The fallback needs the list of the system's fonts, which every window reads at its start.
+Measured on 20 December 2026 on one Windows PC, seven runs of a release build each:
+
+| Text | Made in | First run of text |
+| --- | --- | --- |
+| the system's fonts (`Text::new`) | 22–35 ms | 7–12 ms |
+| and a font of the app, 0.9 MB (`Text::with_app_fonts`) | 21–25 ms | 7–9 ms |
+| only the font of the app (`Text::with_fonts`) | under 0.1 ms | 0.2–0.3 ms |
+
+So a font of the app adds nothing that shows, and the fallback costs about 30 ms at the
+start. `Text::with_fonts` saves them in an app that draws with `Headless::with_text`.
+
+`cargo run -p organza-desktop --example chrome` shows all of this.
+
 ## Drag
 
 `on_drag` gets the steps of a drag that starts on the node or on a descendant
