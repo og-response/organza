@@ -1,7 +1,14 @@
 //! The page's part of the window around it: what a handler asks the window to
-//! do. The platform takes the commands with [`Ui::take_window_commands`].
+//! do, and the nodes that move it. The platform takes the commands with
+//! [`Ui::take_window_commands`].
 
-use crate::tree::Ui;
+use std::time::Instant;
+
+use crate::el::El;
+use crate::geom::Point;
+use crate::input::Event;
+use crate::text_input::{CLICK_DISTANCE, CLICK_TIME};
+use crate::tree::{NONE, Node, Ui};
 
 /// What the page asks its window to do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -12,6 +19,15 @@ pub enum WindowCommand {
     ToggleMaximize,
     /// Close the window, as the system's close button does.
     Close,
+    /// Move the window with the pointer, whose button is down.
+    Move,
+}
+
+/// A press on a node that moves the window, until it is released or becomes a move.
+struct Press {
+    at: Point,
+    time: Instant,
+    held: bool,
 }
 
 /// The window as the page knows it.
@@ -19,6 +35,38 @@ pub enum WindowCommand {
 pub(crate) struct Window {
     commands: Vec<WindowCommand>,
     maximized: bool,
+    press: Option<Press>,
+}
+
+impl El {
+    /// Makes the node move the window, as a title bar does: a press on it that
+    /// moves drags the window, and a double press maximizes the window or gives
+    /// it its size back. What is under it moves the window too, except a node
+    /// that takes the press itself: one with a click or drag handler, a link, a
+    /// text input, and a node that is focusable, selectable or carries a value.
+    ///
+    /// `organza-desktop` windows do this. `organza-macos` does not yet.
+    pub fn window_drag(mut self) -> Self {
+        self.handlers.get_or_insert_default().window_drag = true;
+        self
+    }
+}
+
+/// Whether the node moves the window.
+fn drags(node: &Node) -> bool {
+    node.handlers.as_ref().is_some_and(|h| h.window_drag)
+}
+
+/// Whether a press on the node is its own, so that it does not move the window.
+fn takes_press(node: &Node) -> bool {
+    node.input.is_some()
+        || node.focusable
+        || node.handlers.as_ref().is_some_and(|h| {
+            h.selectable
+                || h.on_click.is_some()
+                || h.on_drag.is_some()
+                || h.drops.as_ref().is_some_and(|d| d.value.is_some())
+        })
 }
 
 /// What an app asks of its window, from any handler. `organza-desktop` windows
@@ -73,18 +121,218 @@ impl Ui {
             None => self.window.commands.push(command),
         }
     }
+
+    /// Whether a press at `pos` moves the window: the nearest node there that
+    /// takes a press is one with [`El::window_drag`].
+    fn moves_window(&self, pos: Point) -> bool {
+        let Some(hit) = self.hit_test(pos) else { return false };
+        if self.link_at(hit.idx, pos).is_some() {
+            return false;
+        }
+        let n = self.nearest(hit.idx, |n| takes_press(n) || drags(n));
+        n != NONE && !takes_press(&self.nodes[n as usize])
+    }
+
+    /// A press at `pos`, before the page gets it. The second one in a row on a
+    /// node that moves the window toggles the maximized state.
+    pub(crate) fn press_window(&mut self, pos: Point) {
+        let last = self.window.press.take();
+        if !self.moves_window(pos) {
+            return;
+        }
+        let second = last.is_some_and(|last| {
+            self.now.saturating_duration_since(last.time) <= CLICK_TIME
+                && (last.at.x - pos.x).hypot(last.at.y - pos.y) <= CLICK_DISTANCE
+        });
+        if second {
+            self.ask_window(WindowCommand::ToggleMaximize);
+        } else {
+            self.window.press = Some(Press { at: pos, time: self.now, held: true });
+        }
+    }
+
+    /// The pointer moved to `pos`. Returns whether that starts a move of the
+    /// window, which ends the press for the page: no click follows it.
+    pub(crate) fn move_window(&mut self, pos: Point) -> bool {
+        let starts = |p: &mut Press| p.held && (pos.x - p.at.x).hypot(pos.y - p.at.y) > CLICK_DISTANCE;
+        if self.window.press.take_if(starts).is_none() {
+            return false;
+        }
+        self.ask_window(WindowCommand::Move);
+        self.pressed = NONE;
+        self.pressed_link = None;
+        self.dispatch(Event::MouseExit);
+        true
+    }
+
+    /// The button was released: a later move moves no window, and neither does
+    /// one the platform has not taken yet, as the system moves a window only
+    /// while the button is down.
+    pub(crate) fn release_window(&mut self) {
+        self.window.commands.retain(|c| *c != WindowCommand::Move);
+        if let Some(press) = &mut self.window.press {
+            press.held = false;
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
+    use std::rc::Rc;
+    use std::time::Duration;
+
     use super::*;
     use crate::text::FakeText;
-    use crate::{El, div, size};
+    use crate::{Cursor, DragPhase, Overlay, div, point, rich_text, size, span, text, text_input};
+
+    const BAR: Point = Point { x: 200., y: 10. };
 
     fn ui(page: El) -> Ui {
         let mut ui = Ui::new(Box::new(FakeText::default()), size(400., 300.), 1., page);
         ui.prepare();
         ui
+    }
+
+    /// A page with a title bar of 400 by 30, with `child` at its left.
+    fn page(child: El) -> El {
+        div().size_full().child(div().w_full().h(30.).window_drag().child(child))
+    }
+
+    fn down(ui: &mut Ui, pos: Point) {
+        ui.dispatch(Event::MouseMove { pos });
+        ui.dispatch(Event::MouseDown { pos });
+    }
+
+    fn press_and_move(ui: &mut Ui, pos: Point) -> Vec<WindowCommand> {
+        down(ui, pos);
+        ui.dispatch(Event::MouseMove { pos: point(pos.x + 20., pos.y) });
+        ui.take_window_commands()
+    }
+
+    #[test]
+    fn a_press_that_moves_drags_the_window_once() {
+        let mut ui = ui(page(div()));
+        down(&mut ui, BAR);
+        ui.dispatch(Event::MouseMove { pos: point(BAR.x + 3., BAR.y) });
+        assert!(ui.take_window_commands().is_empty(), "a hand that shakes moves nothing");
+        ui.dispatch(Event::MouseMove { pos: point(BAR.x + 5., BAR.y) });
+        assert_eq!(ui.take_window_commands(), [WindowCommand::Move]);
+        ui.dispatch(Event::MouseMove { pos: point(BAR.x + 50., BAR.y) });
+        assert!(ui.take_window_commands().is_empty());
+    }
+
+    #[test]
+    fn a_move_without_the_button_or_below_the_bar_moves_no_window() {
+        let mut ui = ui(page(div()));
+        down(&mut ui, BAR);
+        ui.dispatch(Event::MouseUp { pos: BAR });
+        ui.dispatch(Event::MouseMove { pos: point(300., 10.) });
+        assert!(ui.take_window_commands().is_empty());
+        assert!(press_and_move(&mut ui, point(200., 100.)).is_empty());
+    }
+
+    #[test]
+    fn a_move_released_before_the_platform_takes_it_is_none() {
+        let mut ui = ui(page(div()));
+        down(&mut ui, BAR);
+        let pos = point(BAR.x + 40., BAR.y);
+        ui.dispatch(Event::MouseMove { pos });
+        ui.dispatch(Event::MouseUp { pos });
+        assert!(ui.take_window_commands().is_empty());
+        assert_eq!(press_and_move(&mut ui, BAR), [WindowCommand::Move]);
+    }
+
+    #[test]
+    fn a_double_press_toggles_and_a_slow_or_far_one_does_not() {
+        let start = Instant::now();
+        let double = |gap: u64, second: Point| {
+            let mut ui = ui(page(div()));
+            ui.advance_to(start);
+            down(&mut ui, BAR);
+            ui.dispatch(Event::MouseUp { pos: BAR });
+            ui.advance_to(start + Duration::from_millis(gap));
+            down(&mut ui, second);
+            let asked = ui.take_window_commands();
+            ui.dispatch(Event::MouseMove { pos: point(300., 10.) });
+            (asked, ui.take_window_commands())
+        };
+        assert_eq!(double(200, BAR), (vec![WindowCommand::ToggleMaximize], vec![]), "and it does not drag");
+        assert_eq!(double(900, BAR), (vec![], vec![WindowCommand::Move]));
+        assert_eq!(double(200, point(BAR.x + 20., BAR.y)), (vec![], vec![WindowCommand::Move]));
+    }
+
+    #[test]
+    fn four_fast_presses_toggle_twice() {
+        let mut ui = ui(page(div()));
+        let mut toggles = 0;
+        for _ in 0..4 {
+            down(&mut ui, BAR);
+            ui.dispatch(Event::MouseUp { pos: BAR });
+            toggles += ui.take_window_commands().len();
+        }
+        assert_eq!(toggles, 2);
+    }
+
+    #[test]
+    fn a_child_that_takes_the_press_keeps_it() {
+        let at = point(10., 10.);
+        let sized = |el: El| el.w(40.).h(20.);
+        let takers = [
+            sized(div()).on_click(|_, _| {}),
+            sized(div()).on_drag(|_, _, _| {}),
+            sized(div()).focusable(),
+            sized(div()).drag_value(1u32),
+            sized(text("words")).selectable(),
+            sized(text_input("")),
+            rich_text([span("a link").link()]).on_span_click(|_, _, _| {}),
+        ];
+        for (i, taker) in takers.into_iter().enumerate() {
+            assert!(press_and_move(&mut ui(page(taker)), at).is_empty(), "taker {i}");
+        }
+        let plain = sized(text("Title")).cursor(Cursor::Default);
+        assert_eq!(press_and_move(&mut ui(page(plain)), at), [WindowCommand::Move]);
+    }
+
+    #[test]
+    fn a_click_on_a_button_in_the_bar_runs_and_a_drag_clicks_nothing() {
+        let clicks = Rc::new(Cell::new(0));
+        let (button, whole) = (clicks.clone(), clicks.clone());
+        let close = div().w(40.).h(20.).on_click(move |_, _| button.set(button.get() + 1));
+        let mut ui = ui(page(close).on_click(move |_, _| whole.set(whole.get() + 100)));
+        down(&mut ui, point(10., 10.));
+        ui.dispatch(Event::MouseUp { pos: point(10., 10.) });
+        assert_eq!(clicks.get(), 1);
+        assert_eq!(press_and_move(&mut ui, BAR), [WindowCommand::Move]);
+        ui.dispatch(Event::MouseUp { pos: BAR });
+        assert_eq!(clicks.get(), 1, "the page around the bar is not clicked by the end of a move");
+    }
+
+    #[test]
+    fn a_move_ends_the_drag_of_an_ancestor() {
+        let phases = Rc::new(Cell::new((0, 0)));
+        let seen = phases.clone();
+        let mut ui = ui(page(div()).on_drag(move |_, _, e| {
+            let (starts, ends) = seen.get();
+            seen.set((starts + i32::from(e.phase == DragPhase::Start), ends + i32::from(e.phase == DragPhase::End)));
+        }));
+        press_and_move(&mut ui, BAR);
+        assert_eq!(phases.get(), (1, 1));
+    }
+
+    #[test]
+    fn the_bar_of_a_selectable_page_selects_nothing() {
+        let mut ui = ui(page(text("Title")).selectable());
+        assert_eq!(press_and_move(&mut ui, point(10., 10.)), [WindowCommand::Move]);
+        assert_eq!(ui.selected_text(), None);
+    }
+
+    #[test]
+    fn a_modal_covers_the_bar() {
+        let mut ui = ui(page(div()));
+        ui.open_overlay(div().size(20.), Overlay { modal: true, ..Default::default() });
+        ui.prepare();
+        assert!(press_and_move(&mut ui, BAR).is_empty());
     }
 
     #[test]

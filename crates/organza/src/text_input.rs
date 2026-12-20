@@ -34,8 +34,8 @@ const BLANK_ROW_WIDTH: f32 = 4.;
 pub(crate) const SELECTION: u32 = 0x3b82f6;
 pub(crate) const SELECTION_OPACITY: f32 = 0.3;
 /// Presses this close in time and place are one double or triple click.
-const CLICK_TIME: Duration = Duration::from_millis(500);
-const CLICK_DISTANCE: f32 = 4.;
+pub(crate) const CLICK_TIME: Duration = Duration::from_millis(500);
+pub(crate) const CLICK_DISTANCE: f32 = 4.;
 
 /// What `text_input` gives the outer node: the initial text and the settings.
 pub(crate) struct InputSpec {

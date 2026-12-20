@@ -430,6 +430,9 @@ impl Live {
                 WindowCommand::Minimize => self.window.set_minimized(true),
                 WindowCommand::ToggleMaximize => self.window.set_maximized(!self.window.is_maximized()),
                 WindowCommand::Close => self.close(event_loop),
+                WindowCommand::Move => {
+                    report(self.window.drag_window());
+                }
             }
         }
     }

@@ -194,6 +194,9 @@ impl Ui {
     pub fn dispatch(&mut self, event: Event) -> bool {
         match event {
             Event::MouseMove { pos } => {
+                if self.move_window(pos) {
+                    return true;
+                }
                 self.pointer = Some(pos);
                 let dragged = self.drag_to(pos) | self.drag_selection(pos);
                 let moved = self.move_node_drag(pos);
@@ -211,6 +214,7 @@ impl Ui {
             }
             Event::MouseDown { pos } => {
                 self.pointer = Some(pos);
+                self.press_window(pos);
                 let moved = self.update_hover();
                 if let Some(taken) = self.press_overlays(pos) {
                     return taken || moved;
@@ -229,6 +233,7 @@ impl Ui {
             }
             Event::MouseUp { pos } => {
                 self.pointer = Some(pos);
+                self.release_window();
                 let ended = self.end_node_drag(pos);
                 let hovered = self.update_hover();
                 let carried = self.release_value(pos);
@@ -388,7 +393,7 @@ impl Ui {
     /// for a node that has no `on_span_click` handler, and for a text whose lines are not
     /// laid out for its box: [`Self::ready_links`] makes them so at a press and a release, and a
     /// frame does at its draw.
-    fn link_at(&self, n: u32, pos: Point) -> Option<usize> {
+    pub(crate) fn link_at(&self, n: u32, pos: Point) -> Option<usize> {
         let node = &self.nodes[n as usize];
         node.handlers.as_ref()?.on_span.as_ref()?;
         let t = node.text.as_deref()?;

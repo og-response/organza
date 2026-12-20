@@ -62,6 +62,7 @@ fn takes_press(node: &Node) -> bool {
     node.input.is_some()
         || node.handlers.as_ref().is_some_and(|h| {
             h.unselectable
+                || h.window_drag
                 || h.on_click.is_some()
                 || h.on_drag.is_some()
                 || h.drops.as_ref().is_some_and(|d| d.value.is_some())
