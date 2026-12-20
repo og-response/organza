@@ -122,9 +122,8 @@ fn an_inset_line_follows_round_corners_and_stays_in_the_box() {
 fn an_inset_ring_is_inside_the_border_with_the_inner_radius() {
     for scale in SCALES {
         let ring = Shadow::new(rgb(0xff0000), point(0., 0.), 0., 2.).inset();
-        // A border of whole device pixels, so that its inner edge is sharp.
-        let border = px(4., scale);
-        let p = picture(scale, card().border((border as f64 / scale) as f32).border_color(rgb(0x0000ff)).shadows(ring));
+        let border = thickness(4., scale);
+        let p = picture(scale, card().border(4.).border_color(rgb(0x0000ff)).shadows(ring));
         let y = px(40., scale);
         let left = px(20., scale);
         let ring = thickness(2., scale);
@@ -132,6 +131,22 @@ fn an_inset_ring_is_inside_the_border_with_the_inner_radius() {
         assert_eq!(p.at(left + border, y), [255, 0, 0], "scale {scale}");
         assert_eq!(p.at(left + border + ring - 1, y), [255, 0, 0], "scale {scale}");
         assert_eq!(p.at(left + border + ring, y), [0x40; 3], "scale {scale}");
+    }
+}
+
+#[test]
+fn an_inset_line_starts_where_the_border_ends() {
+    for scale in SCALES {
+        let line = Shadow::new(Color::WHITE, point(0., 1.), 0., 0.).inset();
+        let p = picture(scale, card().border(1.).border_color(rgb(0x0000ff)).shadows(line));
+        let (x, top) = (px(50., scale), px(20., scale));
+        let thick = thickness(1., scale);
+        let rows: Vec<[u8; 3]> = (top..top + 2 * thick + 1).map(|y| p.at(x, y)).collect();
+        let mut expect = vec![[0, 0, 255]; thick];
+        expect.extend(vec![[255; 3]; thick]);
+        expect.push([0x40; 3]);
+        assert_eq!(rows, expect, "scale {scale}: the border, the line, the fill, and no mix of two");
+        assert_eq!(p.at(x, px(60., scale) - 1), [0, 0, 255], "scale {scale}: the border at the bottom");
     }
 }
 

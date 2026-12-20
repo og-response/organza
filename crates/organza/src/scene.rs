@@ -11,7 +11,7 @@ use crate::image::{Fit, ImageFill, ImageId, fit};
 use crate::layout::{ellipsis_run, ensure_lines, ensure_run};
 use crate::rich::{Rule, StyledSpan, bg_pieces, for_each_part, rule_pieces};
 use crate::selection::SelectedRow;
-use crate::shadow::{Shadow, Slots, inset_instance};
+use crate::shadow::{Shadow, Slots, inset_instance, snap_width};
 use crate::text::{
     FontMetrics, GlyphKey, LineSpan, SUBPIXEL_VARIANTS, ShapedGlyph, ShapedRun, TextAlign, TextStyle, line_shift,
     usable_size,
@@ -1068,7 +1068,11 @@ impl Ui {
         }
         // No state changes the image, so only the base is read.
         let image = node.paint.image.and_then(|f| self.image(f.id).map(|im| (f, (im.width, im.height))));
-        let b = node.layout.border;
+        let mut b = node.layout.border;
+        if slots.inset > 0 {
+            // An inset shadow starts where the border ends, so that edge is on a device pixel.
+            b = b.map(|w| snap_width(w, self.scale));
+        }
         let border_visible =
             either(|p| p.border_color.is_visible()) && (b.top > 0. || b.right > 0. || b.bottom > 0. || b.left > 0.);
         let c = paint.border_color.opacity(alpha);

@@ -176,7 +176,7 @@ const LARGEST_SNAPPED: f32 = 8_388_608.;
 /// `v` logical pixels as whole device pixels, rounded towards 0 but at least
 /// one when `v` is not 0: how CSS snaps the width of a border. The margin
 /// keeps a product such as 10 x 1.1 from losing a pixel to rounding.
-fn snap_width(v: f32, scale: f32) -> f32 {
+pub(crate) fn snap_width(v: f32, scale: f32) -> f32 {
     let device = v.abs() * scale;
     if device == 0. || device > LARGEST_SNAPPED {
         return v;

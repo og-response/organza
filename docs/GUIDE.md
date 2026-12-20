@@ -516,7 +516,9 @@ fn card() -> El {
 An inset shadow with no blur is sharp at every display scale: its offset and its
 spread cover whole device pixels, rounded down but at least one, as a CSS border
 does. One logical pixel is one device pixel at 100%, 125% and 150%, and two at
-200%. It follows rounded corners.
+200%. It follows rounded corners. The border of an element with an inset shadow
+is drawn at whole device pixels by the same rule, so that the shadow starts where
+the border ends. The layout keeps the width that was set.
 
 A state's list replaces the whole list of the element, and `hover_shadows([])`
 takes the shadows away. In a transition the first outer shadow moves to the
