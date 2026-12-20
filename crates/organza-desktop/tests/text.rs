@@ -295,6 +295,72 @@ fn text_from_given_fonts_never_falls_back_to_a_system_font() {
     assert!(run.glyphs.iter().all(|g| g.font == id), "only the given font is used");
 }
 
+/// The bytes of [`system_font`] with its family renamed, so that no installed
+/// font has the name: the names of the file are UTF-16, and the new one is as long.
+fn app_font() -> (Vec<u8>, String) {
+    let mut db = FontSystem::new_with_locale_and_db("en-US".into(), Default::default());
+    db.db_mut().load_font_data(system_font().to_vec());
+    let name = db.db().faces().next().expect("a face").families[0].0.clone();
+    let renamed = format!("Q{}", &name[name.chars().next().expect("a name").len_utf8()..]);
+    let utf16 = |s: &str| s.encode_utf16().flat_map(u16::to_be_bytes).collect::<Vec<u8>>();
+    let (from, to) = (utf16(&name), utf16(&renamed));
+    assert_eq!(from.len(), to.len());
+    let mut bytes = system_font().to_vec();
+    let places: Vec<usize> =
+        bytes.windows(from.len()).enumerate().filter(|(_, w)| *w == from).map(|(i, _)| i).collect();
+    for at in places {
+        bytes[at..at + to.len()].copy_from_slice(&to);
+    }
+    (bytes, renamed)
+}
+
+#[test]
+fn a_font_of_the_app_is_found_by_name_and_the_system_fills_in_what_it_lacks() {
+    let (bytes, name) = app_font();
+    let renderer = Renderer::new().unwrap();
+    let mut text = Text::with_app_fonts(&renderer, vec![bytes.into(), b"not a font".into()]);
+    let mut alone = Text::with_fonts(&renderer, vec![system_font().to_vec()]);
+    let ours = FontSpec { family: Some(name.as_str().into()), ..Default::default() };
+    let id = text.font(&ours);
+    let run = text.shape(id, 18., "Hamburg");
+    let expected = shape_with(&mut alone, spec(400), 18., "Hamburg");
+    let ids = |run: &ShapedRun| run.glyphs.iter().map(|g| g.id).collect::<Vec<_>>();
+    assert!(run.glyphs.iter().all(|g| g.font == id), "the app's font draws its own letters");
+    assert_eq!((ids(&run), run.width), (ids(&expected), expected.width));
+    let medium = text.font(&FontSpec { weight: 500, ..ours });
+    let run = text.shape(medium, 18., "Hamburg, 5%");
+    assert!(run.glyphs.iter().all(|g| g.font == medium), "a weight the app does not ship is its nearest one");
+    for lacks in ["\u{4E2D}\u{6587}", "\u{1F600}"] {
+        let run = text.shape(id, 18., lacks);
+        assert!(!run.glyphs.is_empty() && run.glyphs.iter().all(|g| g.id != 0), "{lacks} is drawn");
+    }
+}
+
+#[test]
+fn a_family_of_the_app_hides_the_installed_one_of_the_same_name() {
+    let renderer = Renderer::new().unwrap();
+    let system = FontSystem::new();
+    let name = system
+        .db()
+        .faces()
+        .map(|f| f.families[0].0.clone())
+        .find(|name| name.contains("Helvetica") || name.contains("Arial"))
+        .or_else(|| system.db().faces().next().map(|f| f.families[0].0.clone()))
+        .expect("a font");
+    let bold = |text: &mut Text| {
+        shape_with(
+            text,
+            FontSpec { family: Some(name.as_str().into()), weight: 700, ..Default::default() },
+            18.,
+            "Hamburg",
+        )
+        .width
+    };
+    let alone = bold(&mut Text::with_fonts(&renderer, vec![system_font().to_vec()]));
+    let hidden = bold(&mut Text::with_app_fonts(&renderer, vec![system_font().into()]));
+    assert_eq!(hidden, alone, "the installed bold face is not mixed in");
+}
+
 #[test]
 fn with_no_font_every_run_is_empty_and_a_page_still_draws() {
     let renderer = Renderer::new().unwrap();

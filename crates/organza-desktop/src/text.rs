@@ -2,6 +2,9 @@
 //! into the atlases of the renderer. It implements the trait that the macOS
 //! crate implements with Core Text.
 
+use std::borrow::Cow;
+use std::sync::Arc;
+
 use cosmic_text::fontdb::{self, Query, Stretch};
 use cosmic_text::{
     Attrs, AttrsList, CacheKey, CacheKeyFlags, Ellipsize, Fallback, Family, FeatureTag, FontFeatures, FontSystem,
@@ -87,8 +90,8 @@ struct Scratch {
 struct NoRoom;
 
 /// Text that draws into the atlases of a [`Renderer`]. Build it with
-/// [`Text::new`] for the system's fonts, or [`Text::with_fonts`] for fonts
-/// the app ships.
+/// [`Text::new`] for the system's fonts, [`Text::with_app_fonts`] to add fonts
+/// the app ships, or [`Text::with_fonts`] for those alone.
 pub struct Text {
     system: FontSystem,
     cache: SwashCache,
@@ -107,7 +110,28 @@ pub struct Text {
 impl Text {
     /// Text with the system's fonts, drawing into the atlases of `renderer`.
     pub fn new(renderer: &Renderer) -> Text {
-        let (locale, db) = FontSystem::new().into_locale_and_db();
+        Text::with_app_fonts(renderer, Vec::new())
+    }
+
+    /// Text with the system's fonts and the given font files, each the bytes
+    /// of a font. A family of the app hides an installed one of the same name,
+    /// and text it has no glyph for falls back to the system's fonts. Bytes
+    /// that are not a font are skipped.
+    pub fn with_app_fonts(renderer: &Renderer, fonts: Vec<Cow<'static, [u8]>>) -> Text {
+        let (locale, mut db) = FontSystem::new().into_locale_and_db();
+        for bytes in fonts {
+            let added = db.load_font_source(fontdb::Source::Binary(Arc::new(bytes)));
+            let names: Vec<String> = added.iter().filter_map(|id| db.face(*id)).flat_map(family_of).collect();
+            let hidden: Vec<fontdb::ID> = db
+                .faces()
+                .filter(|face| !matches!(face.source, fontdb::Source::Binary(_)))
+                .filter(|face| family_of(face).any(|name| names.contains(&name)))
+                .map(|face| face.id)
+                .collect();
+            for id in hidden {
+                db.remove_face(id);
+            }
+        }
         Text::from_db(renderer, locale, db)
     }
 
@@ -137,6 +161,22 @@ impl Text {
             colour,
             refused: false,
         }
+    }
+
+    /// The weight the face `id` draws `wanted` with: `wanted` when its weight
+    /// axis reaches it, else its own. The shaper takes a face of the family only
+    /// at a weight it has, and another family otherwise.
+    fn nearest_weight(&mut self, id: fontdb::ID, wanted: Weight) -> Weight {
+        let Some(own) = self.system.db().face(id).map(|face| face.weight) else { return wanted };
+        if own == wanted {
+            return wanted;
+        }
+        let axis = self.system.get_font(id, wanted).and_then(|font| {
+            let axis = font.as_swash().variations().find_by_tag(u32::from_be_bytes(*b"wght"))?;
+            Some((axis.min_value(), axis.max_value()))
+        });
+        let reached = axis.is_some_and(|(min, max)| (min..=max).contains(&f32::from(wanted.0)));
+        if reached { wanted } else { own }
     }
 
     /// Whether the database holds no face, so that nothing can be shaped.
@@ -319,9 +359,14 @@ fn choose_family(installed: &[String], requested: Option<&str>) -> Option<String
     installed.iter().find(|f| f.contains("Sans")).or(installed.first()).cloned()
 }
 
+/// The family names of `face`.
+fn family_of(face: &fontdb::FaceInfo) -> impl Iterator<Item = String> + '_ {
+    face.families.iter().map(|(name, _)| name.clone())
+}
+
 /// The family names of every face in `system`'s database.
 fn family_names(system: &FontSystem) -> Vec<String> {
-    system.db().faces().flat_map(|face| face.families.iter().map(|(name, _)| name.clone())).collect()
+    system.db().faces().flat_map(family_of).collect()
 }
 
 /// The attributes that shape a run of `request`.
@@ -346,10 +391,11 @@ impl TextBackend for Text {
         let query =
             Query { families: &[Family::Name(&family)], weight: Weight(spec.weight), stretch: Stretch::Normal, style };
         let id = if self.no_fonts() { None } else { self.system.db().query(&query) };
-        let request = Request { family, weight: spec.weight, italic: spec.italic, tabular: spec.tabular };
+        let weight = id.map_or(Weight(spec.weight), |id| self.nearest_weight(id, Weight(spec.weight)));
+        let request = Request { family, weight: weight.0, italic: spec.italic, tabular: spec.tabular };
         let font = FontId(self.faces.len() as u32);
         let attrs = AttrsList::new(&attrs(&request));
-        self.faces.push(Face { id, weight: Weight(spec.weight), attrs: Some(attrs) });
+        self.faces.push(Face { id, weight, attrs: Some(attrs) });
         self.by_spec.insert(spec.clone(), font);
         font
     }
