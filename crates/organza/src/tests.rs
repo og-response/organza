@@ -448,13 +448,14 @@ fn swapped_in(rng: &mut Rng) -> El {
     div().style(move |s| s.position = position).w(50.).h(20.)
 }
 
-/// Up to three shadows, some of them invisible.
+/// Up to three shadows, inset or not, some of them invisible.
 fn random_shadows(rng: &mut Rng) -> Vec<Shadow> {
     (0..rng.below(4))
         .map(|_| {
             let color = Color::BLACK.opacity(rng.below(4) as f32 / 4.);
             let offset = point(rng.below(6) as f32 - 2., rng.below(6) as f32 - 2.);
-            Shadow::new(color, offset, rng.below(8) as f32, rng.below(5) as f32 - 2.)
+            let shadow = Shadow::new(color, offset, rng.below(8) as f32, rng.below(5) as f32 - 2.);
+            if rng.below(2) == 0 { shadow.inset() } else { shadow }
         })
         .collect()
 }

@@ -1,4 +1,4 @@
-//! The pixels of shadow lists, as
+//! The pixels of shadow lists and inset shadows, as
 //! the wgpu renderer draws them with no window, at the display scales people use.
 
 use organza::{Color, El, Shadow, Ui, WindowOptions, div, point, rgb};
@@ -51,9 +51,102 @@ fn px(logical: f64, scale: f64) -> usize {
     (logical * scale).round() as usize
 }
 
+/// The device pixels a line of `logical` pixels covers: rounded down, but at least one.
+fn thickness(logical: f64, scale: f64) -> usize {
+    ((logical * scale).floor() as usize).max(1)
+}
+
+#[test]
+fn a_one_pixel_inset_line_is_sharp_at_every_scale() {
+    for scale in SCALES {
+        let line = Shadow::new(Color::WHITE, point(0., 1.), 0., 0.).inset();
+        let p = picture(scale, card().shadows(line));
+        let (x, top) = (px(50., scale), px(20., scale));
+        let thick = thickness(1., scale);
+        for y in top..px(60., scale) {
+            let expect = if y < top + thick { [255; 3] } else { [0x40; 3] };
+            assert_eq!(p.at(x, y), expect, "scale {scale}, row {} of the box", y - top);
+        }
+        assert_eq!(p.at(x, top - 1), [0x20; 3], "scale {scale}: nothing above the box");
+        // From edge to edge, with square corners.
+        for x in [px(20., scale), px(80., scale) - 1] {
+            assert_eq!(p.at(x, top), [255; 3], "scale {scale}");
+        }
+    }
+}
+
+#[test]
+fn a_faint_inset_line_blends_over_the_fill() {
+    for scale in SCALES {
+        let line = Shadow::new(Color::WHITE.opacity(0.035), point(0., 1.), 0., 0.).inset();
+        let p = picture(scale, card().shadows(line));
+        let (x, top) = (px(50., scale), px(20., scale));
+        // 0x40 + (255 - 0x40) * 0.035 = 70.7
+        assert!((70..=71).contains(&p.at(x, top)[0]), "scale {scale}: {:?}", p.at(x, top));
+        assert_eq!(p.at(x, top + thickness(1., scale)), [0x40; 3], "scale {scale}");
+    }
+}
+
+#[test]
+fn an_inset_line_follows_round_corners_and_stays_in_the_box() {
+    for scale in SCALES {
+        let line = Shadow::new(Color::WHITE, point(0., 1.), 0., 0.).inset();
+        let plain = picture(scale, card().rounded(12.));
+        let lined = picture(scale, card().rounded(12.).shadows(line));
+        for y in 0..plain.side {
+            for x in 0..plain.side {
+                if plain.at(x, y) == [0x20; 3] {
+                    assert_eq!(lined.at(x, y), [0x20; 3], "scale {scale}: ({x}, {y}) is outside the box");
+                }
+            }
+        }
+        // On the diagonal of the corner the arc is 12 - 12 / sqrt 2 = 3.5 px in. The line is there, and not at the tip.
+        let brightest = |from: f64, to: f64| {
+            let x = px(23.5, scale);
+            (px(from, scale)..px(to, scale)).map(|y| lined.at(x, y)[0]).max().unwrap()
+        };
+        assert!(brightest(22., 26.) > 0x80, "scale {scale}: the line turns with the corner");
+        assert!(brightest(28., 59.) <= 0x41, "scale {scale}: and is thin");
+        assert_eq!(lined.at(px(50., scale), px(57., scale)), [0x40; 3], "scale {scale}: none at the bottom");
+    }
+}
+
+#[test]
+fn an_inset_ring_is_inside_the_border_with_the_inner_radius() {
+    for scale in SCALES {
+        let ring = Shadow::new(rgb(0xff0000), point(0., 0.), 0., 2.).inset();
+        // A border of whole device pixels, so that its inner edge is sharp.
+        let border = px(4., scale);
+        let p = picture(scale, card().border((border as f64 / scale) as f32).border_color(rgb(0x0000ff)).shadows(ring));
+        let y = px(40., scale);
+        let left = px(20., scale);
+        let ring = thickness(2., scale);
+        assert_eq!(p.at(left + border - 1, y), [0, 0, 255], "scale {scale}: the border is not covered");
+        assert_eq!(p.at(left + border, y), [255, 0, 0], "scale {scale}");
+        assert_eq!(p.at(left + border + ring - 1, y), [255, 0, 0], "scale {scale}");
+        assert_eq!(p.at(left + border + ring, y), [0x40; 3], "scale {scale}");
+    }
+}
+
+#[test]
+fn a_blurred_inset_shadow_fades_inwards() {
+    for scale in SCALES {
+        let p =
+            picture(scale, card().bg(Color::WHITE).shadows(Shadow::new(Color::BLACK, point(0., 0.), 12., 0.).inset()));
+        let y = px(40., scale);
+        let row: Vec<u8> = (px(20., scale)..px(50., scale)).map(|x| p.at(x, y)[0]).collect();
+        assert!(row.windows(2).all(|w| w[0] <= w[1]), "scale {scale}: {row:?}");
+        assert!((110..=150).contains(&row[0]), "scale {scale}: about half at the edge, was {}", row[0]);
+        assert!(*row.last().unwrap() >= 254, "scale {scale}: none in the middle");
+    }
+}
+
 #[test]
 fn the_first_shadow_covers_the_second() {
     for scale in SCALES {
+        let lines = |a: Color, b: Color| [a, b].map(|c| Shadow::new(c, point(0., 6.), 0., 0.).inset());
+        let p = picture(scale, card().shadows(lines(rgb(0xff0000), rgb(0x00ff00))));
+        assert_eq!(p.at(px(50., scale), px(20., scale)), [255, 0, 0], "scale {scale}");
         let outer =
             [Shadow::new(rgb(0xff0000), point(0., 8.), 0., 0.), Shadow::new(rgb(0x00ff00), point(0., 16.), 0., 0.)];
         let p = picture(scale, card().shadows(outer));
@@ -63,10 +156,15 @@ fn the_first_shadow_covers_the_second() {
 }
 
 #[test]
-fn a_blurred_shadow_fades_under_the_box_and_not_on_it() {
+fn a_card_shows_its_inset_line_its_fill_and_its_blurred_shadow_together() {
     for scale in SCALES {
-        let p = picture(scale, card().shadows(Shadow::new(Color::BLACK, point(0., 8.), 16., -4.)));
-        let (x, bottom) = (px(50., scale), px(60., scale));
+        let list = [
+            Shadow::new(Color::WHITE, point(0., 1.), 0., 0.).inset(),
+            Shadow::new(Color::BLACK, point(0., 8.), 16., -4.),
+        ];
+        let p = picture(scale, card().shadows(list));
+        let (x, top, bottom) = (px(50., scale), px(20., scale), px(60., scale));
+        assert_eq!(p.at(x, top), [255; 3], "scale {scale}: the line");
         assert_eq!(p.at(x, px(40., scale)), [0x40; 3], "scale {scale}: the fill, with no shadow on it");
         let below: Vec<u8> = (bottom..p.side).map(|y| p.at(x, y)[0]).collect();
         assert!(below[0] < 0x14, "scale {scale}: dark under the box, was {}", below[0]);

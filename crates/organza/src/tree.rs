@@ -140,7 +140,7 @@ pub struct Paint {
     pub border_color: Color,
     /// The corner radii, in logical pixels.
     pub radius: Corners,
-    /// The shadows, the first on top. They are drawn under the box.
+    /// The shadows, the first on top. Outer ones are drawn under the box, inset ones on its fill, image and border.
     pub shadows: Shadows,
     /// The focus ring, if any.
     pub ring: Option<Ring>,
@@ -188,7 +188,8 @@ pub(crate) fn mix(a: f32, b: f32, t: f32) -> f32 {
 
 impl Paint {
     /// The paint a fraction `t` of the way to `to`: 0 is this paint, 1 is
-    /// `to`. Each shadow moves to the one at its place. A missing shadow moves as the other shadow
+    /// `to`. Outer shadows move to outer ones and inset shadows to inset ones,
+    /// each to the one at its place. A missing shadow moves as the other shadow
     /// in a transparent colour. A missing gradient moves as a flat gradient in the background
     /// colour. The image is `to`'s: images do not ease.
     pub fn lerp(&self, to: &Paint, t: f32) -> Paint {

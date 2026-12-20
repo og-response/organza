@@ -935,7 +935,7 @@ impl El {
         self.shadows(Shadow::new(color, offset, blur, spread))
     }
     /// The shadows of the box, as CSS `box-shadow` with a list: the first is on
-    /// top.
+    /// top. Each one is outside the box or, with [`Shadow::inset`], inside it.
     /// It takes the place of every shadow set before.
     pub fn shadows(mut self, shadows: impl Into<Shadows>) -> Self {
         self.paint.shadows = shadows.into();
