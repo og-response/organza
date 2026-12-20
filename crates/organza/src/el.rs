@@ -1011,6 +1011,13 @@ impl El {
         self.hover.get_or_insert_with(Default::default).bg = Some(c);
         self
     }
+    /// The gradient shown while the pointer is over the node, as
+    /// [`El::bg_gradient`]. It eases with [`El::transition`].
+    pub fn hover_bg_gradient(mut self, angle_degrees: f32, from: Color, to: Color) -> Self {
+        let gradient = Gradient { angle: finite_or(angle_degrees, 0.), from, to };
+        self.hover.get_or_insert_with(Default::default).gradient = Some(gradient);
+        self
+    }
     /// The scale shown while the pointer is over the node. Eases with
     /// [`El::transition`].
     pub fn hover_scale(mut self, scale: f32) -> Self {
@@ -1026,6 +1033,17 @@ impl El {
     /// of its descendants, until the mouse goes up or leaves the window.
     pub fn active_bg(mut self, c: Color) -> Self {
         self.active.get_or_insert_with(Default::default).bg = Some(c);
+        self
+    }
+    /// The gradient shown while the node is pressed, as [`El::bg_gradient`].
+    pub fn active_bg_gradient(mut self, angle_degrees: f32, from: Color, to: Color) -> Self {
+        let gradient = Gradient { angle: finite_or(angle_degrees, 0.), from, to };
+        self.active.get_or_insert_with(Default::default).gradient = Some(gradient);
+        self
+    }
+    /// The border colour shown while the node is pressed.
+    pub fn active_border_color(mut self, c: Color) -> Self {
+        self.active.get_or_insert_with(Default::default).border_color = Some(c);
         self
     }
     /// The scale shown while the node is pressed. The nearest node that sets

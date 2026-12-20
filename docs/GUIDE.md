@@ -455,9 +455,9 @@ fn fade(ui: &mut Ui, id: NodeId) {
 }
 ```
 
-Use `hover_bg`, `hover_border_color`, `hover_text_color`, `hover_scale`,
-`hover_translate`, `hover_shadow` and `hover_shadows` for hover, `active_bg`,
-`active_text_color`, `active_scale`, `active_translate` and `active_shadows` for
+Use `hover_bg`, `hover_bg_gradient`, `hover_border_color`, `hover_text_color`, `hover_scale`,
+`hover_translate`, `hover_shadow` and `hover_shadows` for hover, `active_bg`, `active_bg_gradient`,
+`active_border_color`, `active_text_color`, `active_scale`, `active_translate` and `active_shadows` for
 pressed, and `focus_bg`, `focus_border_color`, `focus_text_color`,
 `focus_shadow`, `focus_shadows` and `focus_ring` for focus. From code, `Ui::set_hover` changes the hover
 refinement, and `Ui::set_paint` changes any field of the base paint.
@@ -834,6 +834,7 @@ read these fields yet, and nothing in this section works there.
 | `min_size` | none | the least width and height the user can give the window |
 | `icon` | none | a `WindowIcon` of straight RGBA pixels, for the title bar and the taskbar |
 | `maximized` | `false` | opens the window maximized |
+| `fit_screen` | `false` | opens the window maximized when the main screen has no room for its size |
 | `fonts` | none | font files the app ships, see below |
 
 `El::window_drag` makes a node move the window: a press on it that moves drags the

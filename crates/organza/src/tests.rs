@@ -1491,6 +1491,33 @@ fn a_gradient_is_one_instance_with_both_colours() {
 }
 
 #[test]
+fn a_state_has_its_own_gradient_and_border() {
+    let (rest, over, held) = (rgb(0xff0000), rgb(0x00ff00), rgb(0x0000ff));
+    let mut ui = ui(div().size_full().child(
+        div()
+            .w(100.)
+            .h(50.)
+            .border(1.)
+            .bg_gradient(90., rest, rest)
+            .hover_bg_gradient(90., over, over)
+            .active_bg_gradient(90., held, held)
+            .active_border_color(held),
+    ));
+    let colors = |ui: &Ui| instances(ui).iter().flat_map(|(_, v)| v.iter().map(|i| i.color)).collect::<Vec<_>>();
+    ui.prepare();
+    assert!(colors(&ui).contains(&rest.pack_premul()));
+    ui.dispatch(Event::MouseMove { pos: point(10., 10.) });
+    ui.prepare();
+    assert!(colors(&ui).contains(&over.pack_premul()) && !colors(&ui).contains(&rest.pack_premul()));
+    ui.dispatch(Event::MouseDown { pos: point(10., 10.) });
+    ui.prepare();
+    assert!(colors(&ui).contains(&held.pack_premul()) && !colors(&ui).contains(&over.pack_premul()));
+    let pressed = held.pack_premul();
+    let border = instances(&ui).iter().flat_map(|(_, v)| v).any(|i| i.border_color == pressed && i.color != pressed);
+    assert!(border, "the pressed border");
+}
+
+#[test]
 fn a_gradient_with_a_border_is_two_instances() {
     let ui = ui(div().size_full().child(
         div()
