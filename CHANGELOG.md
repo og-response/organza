@@ -19,4 +19,6 @@ and [ROADMAP.md](ROADMAP.md#done).
   renderers and on `Headless`. A hidden window draws nothing.
 - `PageAlloc` in `organza-macos`: an allocator the app can turn on, which gives large blocks back to the kernel at once.
 - `El::glass`: Liquid Glass, or the system's material on an older macOS, under a panel or the whole window.
+- A window on Windows takes about 3 MB less: its DX12 descriptor heap holds 16,384 descriptors, not 65,536. At most
+  16,128 images can be drawn at once there, not 65,280.
 - The caret stops blinking, shown, ten seconds after the last edit or move.

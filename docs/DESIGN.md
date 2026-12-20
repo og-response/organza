@@ -226,7 +226,7 @@ frames match a full rebuild over thousands of random trees and edits.
 
 `organza-desktop` asks wgpu for a DX12 device with a smaller descriptor heap and
 smaller memory blocks than wgpu's default. The heap is sized by
-`max_non_sampler_bindings`, 65,536 here. A full heap loses the device (a hal
+`max_non_sampler_bindings`, 16,384 here. A full heap loses the device (a hal
 out-of-memory in `create_bind_group` is fatal, and an error scope cannot catch
 it), so the renderer is built to use few descriptors and to count them.
 
@@ -243,7 +243,7 @@ descriptor, so the heap cannot be too fragmented to take the next group.
 
 The renderer keeps the count itself: `image_capacity` (the heap less 256
 descriptors for the other groups and for the ones that a change replaces until
-the GPU is done with the frames that read them) is 65,280 images. An image past
+the GPU is done with the frames that read them) is 16,128 images. An image past
 the cap is not drawn, and it is tried again on each frame until there is room.
 A removed image still counts until the GPU is done with the frames that could
 read it: its removal registers an `on_submitted_work_done` callback that gives
@@ -254,9 +254,9 @@ have no cap.
 The groups that change least have the lowest index. wgpu binds again every group
 from the lowest one that is set, so the uniforms (set for every item) are last,
 and the picture is set only when it differs from the one before. A draw with no
-image sets one group. Device memory comes in blocks of 1 to 4 MiB. macOS and
-Linux keep wgpu's limits and hints. The instance leaves out the validation of
-indirect draws, because Organza has none.
+image sets one group. Device memory comes in blocks of 4 MiB, the smallest wgpu
+takes. macOS and Linux keep wgpu's limits and hints. The instance leaves out the
+validation of indirect draws, because Organza has none.
 
 ## Shaping simple text on Windows and Linux
 
