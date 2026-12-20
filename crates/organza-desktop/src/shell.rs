@@ -63,6 +63,33 @@ pub enum Wheel {
     Pixels(Point),
 }
 
+/// How far from its edge a window without decorations is resized, in logical pixels.
+const EDGE: f32 = 5.;
+
+/// How far along an edge its corners reach.
+const CORNER: f32 = 14.;
+
+/// An edge or a corner of the window, by which the user resizes it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Edge {
+    /// The top edge.
+    Top,
+    /// The bottom edge.
+    Bottom,
+    /// The left edge.
+    Left,
+    /// The right edge.
+    Right,
+    /// The top left corner.
+    TopLeft,
+    /// The top right corner.
+    TopRight,
+    /// The bottom left corner.
+    BottomLeft,
+    /// The bottom right corner.
+    BottomRight,
+}
+
 /// What the window does next.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Turn {
@@ -82,6 +109,12 @@ pub struct Shell {
     modifiers: Modifiers,
     /// The pointer's last place in the window.
     pointer: Point,
+    /// Whether the main button is down.
+    held: bool,
+    /// Whether the user resizes the window by the edges of the page.
+    edges: bool,
+    /// The edge the pointer is on. The page does not see the pointer there.
+    edge: Option<Edge>,
     closed: bool,
     frames: u64,
     wake: Option<Instant>,
@@ -108,6 +141,9 @@ impl Shell {
             menus,
             modifiers: Modifiers::default(),
             pointer: Point { x: 0., y: 0. },
+            held: false,
+            edges: false,
+            edge: None,
             closed: false,
             frames: 0,
             wake: None,
@@ -137,13 +173,31 @@ impl Shell {
         self.min_interval = fps.filter(|fps| *fps > 0.).map(|fps| Duration::from_secs_f64(1. / f64::from(fps)));
     }
 
+    /// Whether the window has no border of its own, so that the user resizes it
+    /// by the edges and corners of the page. False until this is called.
+    pub fn set_edges(&mut self, edges: bool) {
+        self.edges = edges;
+    }
+
+    /// The edge the pointer is on, when the window is resized by its edges. It
+    /// has none while it is maximized, or while a press on the page is held.
+    pub fn edge(&self) -> Option<Edge> {
+        self.edge
+    }
+
     /// What the page asked of the window since the last call.
     pub fn take_commands(&mut self) -> Vec<WindowCommand> {
-        self.ui.take_window_commands()
+        let commands = self.ui.take_window_commands();
+        if commands.contains(&WindowCommand::Move) {
+            // The system has the button now, and may not say when it is released.
+            self.held = false;
+        }
+        commands
     }
 
     /// Whether the window is maximized now.
     pub fn set_maximized(&mut self, maximized: bool) {
+        self.edge = self.edge.filter(|_| !maximized);
         self.ui.set_window_maximized(maximized);
     }
 
@@ -151,16 +205,30 @@ impl Shell {
     pub fn pointer_moved(&mut self, pos: Point) {
         self.flush_dropped();
         self.pointer = pos;
-        self.dispatch(Event::MouseMove { pos });
+        let resizes = self.edges && !self.held && !self.ui.window_maximized();
+        let edge = if resizes { edge_at(self.ui.viewport(), pos) } else { None };
+        let was = std::mem::replace(&mut self.edge, edge);
+        if edge.is_none() {
+            self.dispatch(Event::MouseMove { pos });
+        } else if was.is_none() {
+            self.dispatch(Event::MouseExit);
+        }
     }
 
     /// The pointer left the window.
     pub fn pointer_left(&mut self) {
+        self.edge = None;
         self.dispatch(Event::MouseExit);
     }
 
-    /// A button was pressed or released at the pointer's place.
-    pub fn button(&mut self, pressed: bool) {
+    /// The main button was pressed or released at the pointer's place. A press
+    /// on an edge is not for the page: it returns the edge, and the window
+    /// starts to be resized by it.
+    pub fn button(&mut self, pressed: bool) -> Option<Edge> {
+        if self.edge.is_some() {
+            return self.edge.filter(|_| pressed);
+        }
+        self.held = pressed;
         let pos = self.pointer;
         if pressed {
             self.end_composition_away_from(pos);
@@ -168,6 +236,7 @@ impl Shell {
         } else {
             self.dispatch(Event::MouseUp { pos });
         }
+        None
     }
 
     /// The wheel moved. Shift turns a vertical movement sideways.
@@ -246,6 +315,8 @@ impl Shell {
     /// The window's size and scale changed. Layout runs again, and a frame is drawn.
     pub fn resized(&mut self, size: Size, scale: f64) {
         self.flush_dropped();
+        // The pointer may not have moved, as after a resize by the left edge.
+        self.edge = self.edge.and_then(|_| edge_at(size, self.pointer));
         self.ui.set_viewport(size, scale as f32);
         self.ui.request_frame();
     }
@@ -447,6 +518,39 @@ fn wheel_delta(wheel: Wheel, shift: bool) -> Point {
     Point { x, y }
 }
 
+/// The edge or corner of a window of `size` that `pos` is on, if any.
+fn edge_at(size: Size, pos: Point) -> Option<Edge> {
+    let Point { x, y } = pos;
+    if !(x >= 0. && y >= 0. && x < size.w && y < size.h) {
+        return None;
+    }
+    let (right, bottom) = (size.w - x, size.h - y);
+    if x.min(y).min(right).min(bottom) >= EDGE {
+        return None;
+    }
+    // On an edge, a corner is as near as `CORNER` to both of its edges.
+    Some(match (x.min(right) < CORNER, y.min(bottom) < CORNER, x < right, y < bottom) {
+        (true, true, true, true) => Edge::TopLeft,
+        (true, true, false, true) => Edge::TopRight,
+        (true, true, true, false) => Edge::BottomLeft,
+        (true, true, false, false) => Edge::BottomRight,
+        (true, false, left, _) => {
+            if left {
+                Edge::Left
+            } else {
+                Edge::Right
+            }
+        }
+        (_, _, _, top) => {
+            if top {
+                Edge::Top
+            } else {
+                Edge::Bottom
+            }
+        }
+    })
+}
+
 /// Whether a page of this size has any pixels to draw into.
 fn has_pixels(size: Size) -> bool {
     size.w > 0. && size.h > 0.
@@ -501,6 +605,101 @@ mod tests {
 
     fn text_of(shell: &mut Shell, input: NodeId) -> String {
         shell.ui().input_text(input).unwrap_or_default().to_string()
+    }
+
+    /// A page of 400 by 300 with a bar that moves the window and, in its right
+    /// corner, a button of 40 by 30 that counts its clicks. The window has no border.
+    fn chrome() -> (Shell, Rc<Cell<u32>>) {
+        let clicks = Rc::new(Cell::new(0));
+        let counter = clicks.clone();
+        let close = div().absolute().right(0.).top(0.).w(40.).h(30.).on_click(move |ui: &mut Ui, _| {
+            counter.set(counter.get() + 1);
+            ui.close_window();
+        });
+        let bar = div().w_full().h(30.).window_drag().child(close);
+        let mut shell = shell_with(div().size_full().child(bar), Box::new(()), Vec::new());
+        shell.set_edges(true);
+        (shell, clicks)
+    }
+
+    fn at(shell: &mut Shell, x: f32, y: f32) -> Option<Edge> {
+        shell.pointer_moved(Point { x, y });
+        shell.edge()
+    }
+
+    #[test]
+    fn the_window_is_resized_by_its_edges_and_corners() {
+        let (mut shell, _) = chrome();
+        let places = [
+            (200., 2., Some(Edge::Top)),
+            (200., 298., Some(Edge::Bottom)),
+            (2., 150., Some(Edge::Left)),
+            (398., 150., Some(Edge::Right)),
+            (2., 10., Some(Edge::TopLeft)),
+            (10., 2., Some(Edge::TopLeft)),
+            (390., 1., Some(Edge::TopRight)),
+            (1., 290., Some(Edge::BottomLeft)),
+            (399., 299., Some(Edge::BottomRight)),
+            (10., 10., None),
+            (200., 150., None),
+            (-1., 150., None),
+            (400., 150., None),
+        ];
+        for (x, y, edge) in places {
+            assert_eq!(at(&mut shell, x, y), edge, "at {x}, {y}");
+            assert_eq!(shell.button(true), edge, "a press at {x}, {y}");
+            shell.button(false);
+        }
+    }
+
+    #[test]
+    fn a_window_with_a_border_or_a_maximized_one_has_no_edges() {
+        let (mut shell, _) = chrome();
+        shell.set_edges(false);
+        assert_eq!(at(&mut shell, 2., 150.), None);
+        shell.set_edges(true);
+        assert_eq!(at(&mut shell, 2., 150.), Some(Edge::Left));
+        shell.set_maximized(true);
+        assert_eq!(shell.edge(), None);
+        assert_eq!(at(&mut shell, 3., 150.), None);
+    }
+
+    #[test]
+    fn a_press_on_an_edge_is_not_for_the_page_and_a_held_press_keeps_it() {
+        let (mut shell, clicks) = chrome();
+        at(&mut shell, 390., 2.);
+        shell.button(true);
+        shell.button(false);
+        assert_eq!(clicks.get(), 0);
+        assert!(shell.ui().pointer().is_none(), "nothing is hovered under the edge");
+        at(&mut shell, 380., 15.);
+        assert_eq!(shell.button(true), None);
+        assert_eq!(at(&mut shell, 390., 2.), None, "the press began on the page");
+        shell.button(false);
+        assert_eq!(clicks.get(), 1);
+        assert_eq!(shell.take_commands(), [WindowCommand::Close]);
+    }
+
+    #[test]
+    fn a_resize_keeps_the_edge_that_the_pointer_is_still_on() {
+        let (mut shell, _) = chrome();
+        at(&mut shell, 2., 150.);
+        shell.button(true);
+        shell.resized(size(500., 300.), 1.);
+        assert_eq!(shell.button(true), Some(Edge::Left));
+        at(&mut shell, 498., 150.);
+        shell.resized(size(600., 300.), 1.);
+        assert_eq!(shell.edge(), None, "the right edge went away from the pointer");
+    }
+
+    #[test]
+    fn the_edges_work_again_after_a_move_whose_release_never_came() {
+        let (mut shell, _) = chrome();
+        at(&mut shell, 200., 15.);
+        shell.button(true);
+        at(&mut shell, 220., 15.);
+        assert_eq!(shell.take_commands(), [WindowCommand::Move]);
+        assert_eq!(at(&mut shell, 2., 150.), Some(Edge::Left));
     }
 
     #[test]

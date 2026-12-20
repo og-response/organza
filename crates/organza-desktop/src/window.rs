@@ -13,12 +13,12 @@ use winit::dpi::{LogicalPosition, LogicalSize, PhysicalSize};
 use winit::event::{ElementState, Ime, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{Key as WinitKey, KeyCode, NamedKey, PhysicalKey};
-use winit::window::{CursorIcon, Icon, Theme, Window, WindowAttributes, WindowId};
+use winit::window::{CursorIcon, Icon, ResizeDirection, Theme, Window, WindowAttributes, WindowId};
 
 use crate::clipboard::SystemClipboard;
 use crate::queue;
 use crate::renderer::Renderer;
-use crate::shell::{KeyName, KeyPress, Modifiers, Shell, Turn, Wheel};
+use crate::shell::{Edge, KeyName, KeyPress, Modifiers, Shell, Turn, Wheel};
 use crate::text::Text;
 
 /// How long a frame that the surface could not take waits before it is asked
@@ -54,6 +54,20 @@ pub fn cursor_icon(cursor: Cursor) -> CursorIcon {
         Cursor::NotAllowed => CursorIcon::NotAllowed,
         Cursor::ResizeX => CursorIcon::EwResize,
         Cursor::ResizeY => CursorIcon::NsResize,
+    }
+}
+
+/// The direction winit resizes the window in by an edge. It knows the pointer shape of each.
+pub fn direction(edge: Edge) -> ResizeDirection {
+    match edge {
+        Edge::Top => ResizeDirection::North,
+        Edge::Bottom => ResizeDirection::South,
+        Edge::Left => ResizeDirection::West,
+        Edge::Right => ResizeDirection::East,
+        Edge::TopLeft => ResizeDirection::NorthWest,
+        Edge::TopRight => ResizeDirection::NorthEast,
+        Edge::BottomLeft => ResizeDirection::SouthWest,
+        Edge::BottomRight => ResizeDirection::SouthEast,
     }
 }
 
@@ -173,6 +187,12 @@ pub fn size_in_points(width: u32, height: u32, scale: f64) -> Size {
     Size { w: (f64::from(width) / scale) as f32, h: (f64::from(height) / scale) as f32 }
 }
 
+/// The size the page is drawn at: none while the window is minimized. Windows
+/// gives a minimized window without decorations the size of a title in a corner of the screen.
+fn shown_size(size: PhysicalSize<u32>, minimized: Option<bool>) -> PhysicalSize<u32> {
+    if minimized == Some(true) { PhysicalSize::new(0, 0) } else { size }
+}
+
 /// A point in logical pixels, from device pixels at `scale`.
 fn logical(x: f64, y: f64, scale: f64) -> Point {
     Point { x: (x / scale) as f32, y: (y / scale) as f32 }
@@ -193,7 +213,7 @@ struct Live {
     renderer: Renderer,
     shell: Shell,
     scale: f64,
-    cursor: Cursor,
+    cursor: CursorIcon,
     modifiers: Modifiers,
     caret: Option<[f32; 4]>,
     /// The wait before a refused frame is tried again.
@@ -259,7 +279,9 @@ impl<F: FnOnce(&mut Ui) -> Box<dyn App>> ApplicationHandler for WindowApp<F> {
             }
             WindowEvent::CursorLeft { .. } => live.shell.pointer_left(),
             WindowEvent::MouseInput { state, button: MouseButton::Left, .. } => {
-                live.shell.button(state == ElementState::Pressed)
+                if let Some(edge) = live.shell.button(state == ElementState::Pressed) {
+                    report(live.window.drag_resize_window(direction(edge)));
+                }
             }
             WindowEvent::MouseWheel { delta, .. } => live.shell.wheel(wheel(delta, live.scale)),
             WindowEvent::ModifiersChanged(modifiers) => {
@@ -340,24 +362,26 @@ fn window_attributes(options: &WindowOptions) -> WindowAttributes {
         .with_title(options.title.as_str())
         .with_inner_size(LogicalSize::new(options.width, options.height))
         .with_active(options.activate)
+        .with_decorations(options.decorations)
         .with_maximized(options.maximized)
         .with_window_icon(icon.clone());
     let attributes = match options.min_size {
         Some((width, height)) => attributes.with_min_inner_size(LogicalSize::new(width, height)),
         None => attributes,
     };
-    on_platform(attributes, icon)
+    on_platform(attributes, options, icon)
 }
 
-/// What only Windows has: the large icon of the taskbar.
+/// What only Windows has: the large icon of the taskbar, and the shadow of a
+/// window without decorations.
 #[cfg(windows)]
-fn on_platform(attributes: WindowAttributes, icon: Option<Icon>) -> WindowAttributes {
+fn on_platform(attributes: WindowAttributes, options: &WindowOptions, icon: Option<Icon>) -> WindowAttributes {
     use winit::platform::windows::WindowAttributesExtWindows;
-    attributes.with_taskbar_icon(icon)
+    attributes.with_taskbar_icon(icon).with_undecorated_shadow(!options.decorations)
 }
 
 #[cfg(not(windows))]
-fn on_platform(attributes: WindowAttributes, _: Option<Icon>) -> WindowAttributes {
+fn on_platform(attributes: WindowAttributes, _: &WindowOptions, _: Option<Icon>) -> WindowAttributes {
     attributes
 }
 
@@ -403,13 +427,14 @@ fn make_live<F: FnOnce(&mut Ui) -> Box<dyn App>>(
     let app = build(&mut ui);
     let mut shell = Shell::new(ui, app, options.menus);
     shell.set_max_fps(options.max_fps);
+    shell.set_edges(!options.decorations);
     Live {
         window,
         surface,
         renderer,
         shell,
         scale,
-        cursor: Cursor::Default,
+        cursor: CursorIcon::Default,
         modifiers: Modifiers::default(),
         caret: None,
         retry: RETRY,
@@ -439,6 +464,7 @@ impl Live {
 
     /// The window's size changed: layout runs again and the surface follows.
     fn resize(&mut self, size: PhysicalSize<u32>) {
+        let size = shown_size(size, self.window.is_minimized());
         if size.width > 0 && size.height > 0 {
             // While it is minimized, winit forgets that it will be maximized again.
             self.shell.set_maximized(self.window.is_maximized());
@@ -452,11 +478,12 @@ impl Live {
     /// Shows the pointer shape of the Ui, and puts the input method's candidate
     /// window under the focused input's caret, when either changed.
     fn show_cursor_and_ime(&mut self) {
+        let edge = self.shell.edge();
         let ui = self.shell.ui();
-        let cursor = ui.cursor();
+        let cursor = edge.map_or_else(|| cursor_icon(ui.cursor()), |edge| direction(edge).into());
         let caret = ui.focused_input().and_then(|id| ui.caret_rect(id));
         if cursor != self.cursor {
-            self.window.set_cursor(cursor_icon(cursor));
+            self.window.set_cursor(cursor);
             self.cursor = cursor;
         }
         if let Some(rect) = caret.filter(|rect| caret_moved(&mut self.caret, [rect.x, rect.y, rect.w, rect.h])) {
@@ -507,18 +534,36 @@ mod tests {
     }
 
     #[test]
+    fn every_edge_has_its_own_pointer_shape() {
+        let shapes = [
+            (Edge::Top, CursorIcon::NResize),
+            (Edge::Bottom, CursorIcon::SResize),
+            (Edge::Left, CursorIcon::WResize),
+            (Edge::Right, CursorIcon::EResize),
+            (Edge::TopLeft, CursorIcon::NwResize),
+            (Edge::TopRight, CursorIcon::NeResize),
+            (Edge::BottomLeft, CursorIcon::SwResize),
+            (Edge::BottomRight, CursorIcon::SeResize),
+        ];
+        for (edge, icon) in shapes {
+            assert_eq!(CursorIcon::from(direction(edge)), icon);
+        }
+    }
+
+    #[test]
     fn the_window_is_made_as_the_options_ask_and_plain_by_default() {
         let plain = window_attributes(&WindowOptions::default());
-        assert!(!plain.maximized);
+        assert!(plain.decorations && !plain.maximized);
         assert!(plain.min_inner_size.is_none() && plain.window_icon.is_none());
         let options = WindowOptions {
+            decorations: false,
             maximized: true,
             min_size: Some((320., 200.)),
             icon: WindowIcon::new(1, 1, vec![255; 4]),
             ..Default::default()
         };
         let own = window_attributes(&options);
-        assert!(own.maximized && own.window_icon.is_some());
+        assert!(!own.decorations && own.maximized && own.window_icon.is_some());
         assert_eq!(own.min_inner_size, Some(LogicalSize::new(320., 200.).into()));
     }
 
@@ -548,6 +593,14 @@ mod tests {
     fn the_page_has_the_window_size_in_points() {
         assert_eq!(size_in_points(3000, 1500, 2.), Size { w: 1500., h: 750. });
         assert_eq!(size_in_points(300, 150, 1.5), Size { w: 200., h: 100. });
+    }
+
+    #[test]
+    fn a_minimized_window_has_no_size_to_draw() {
+        let left = PhysicalSize::new(160, 28);
+        assert_eq!(shown_size(left, Some(true)), PhysicalSize::new(0, 0));
+        assert_eq!(shown_size(left, Some(false)), left);
+        assert_eq!(shown_size(left, None), left, "a system that does not say");
     }
 
     #[test]

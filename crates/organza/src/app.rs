@@ -24,8 +24,14 @@ pub struct WindowOptions {
     /// The app's own menus, shown between Edit and Window on macOS. Their
     /// shortcuts run them on every platform. Empty by default.
     pub menus: Vec<Menu>,
-    /// The least width and height the user can give the window, in points. Only
+    /// Whether the system draws its title bar and borders around the page.
+    /// Without them the page is the whole window: give it a title bar with
+    /// [`crate::El::window_drag`] and its buttons with [`Ui::minimize_window`],
+    /// [`Ui::toggle_maximize_window`] and [`Ui::close_window`]. The window is
+    /// then resized by its edges and corners, from inside the page. Only
     /// `organza-desktop` reads this and the fields below; `organza-macos` does not yet.
+    pub decorations: bool,
+    /// The least width and height the user can give the window, in points.
     pub min_size: Option<(f64, f64)>,
     /// The icon of the window in its title bar and the taskbar, on Windows and X11.
     pub icon: Option<WindowIcon>,
@@ -77,6 +83,7 @@ impl Default for WindowOptions {
             max_fps: None,
             activate: true,
             menus: Vec::new(),
+            decorations: true,
             min_size: None,
             icon: None,
             maximized: false,
