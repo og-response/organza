@@ -161,3 +161,9 @@ fn numbers_that_are_not_finite_are_dropped_from_every_shadow() {
     ui.prepare();
     assert!(drawn(&ui).iter().all(|i| i.rect.iter().chain(&i.data).all(|v| v.is_finite())));
 }
+
+#[test]
+fn a_paint_can_go_to_another_thread() {
+    fn shared<T: Send + Sync>() {}
+    shared::<(Shadows, Paint, Refine)>();
+}

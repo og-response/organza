@@ -2,7 +2,7 @@
 //! moves to another one, and what an inset shadow is drawn with.
 
 use std::ops::{Deref, DerefMut};
-use std::rc::Rc;
+use std::sync::Arc;
 
 use crate::color::Color;
 use crate::el::finite_or;
@@ -63,7 +63,7 @@ impl Shadow {
 /// slice. It is one pointer: an empty list takes no memory of its own, and a
 /// clone shares it.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct Shadows(Option<Rc<Vec<Shadow>>>);
+pub struct Shadows(Option<Arc<Vec<Shadow>>>);
 
 impl Deref for Shadows {
     type Target = [Shadow];
@@ -74,7 +74,7 @@ impl Deref for Shadows {
 
 impl DerefMut for Shadows {
     fn deref_mut(&mut self) -> &mut [Shadow] {
-        self.0.as_mut().map_or(&mut [], |list| Rc::<Vec<Shadow>>::make_mut(list).as_mut_slice())
+        self.0.as_mut().map_or(&mut [], |list| Arc::<Vec<Shadow>>::make_mut(list).as_mut_slice())
     }
 }
 
@@ -92,7 +92,7 @@ impl<const N: usize> From<[Shadow; N]> for Shadows {
 
 impl From<Vec<Shadow>> for Shadows {
     fn from(list: Vec<Shadow>) -> Shadows {
-        Shadows((!list.is_empty()).then(|| Rc::new(list)))
+        Shadows((!list.is_empty()).then(|| Arc::new(list)))
     }
 }
 
