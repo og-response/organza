@@ -834,6 +834,7 @@ read these fields yet, and nothing in this section works there.
 | `min_size` | none | the least width and height the user can give the window |
 | `icon` | none | a `WindowIcon` of straight RGBA pixels, for the title bar and the taskbar |
 | `maximized` | `false` | opens the window maximized |
+| `fit_screen` | `false` | opens the window maximized when the main screen has no room for its size |
 | `fonts` | none | font files the app ships, see below |
 
 `El::window_drag` makes a node move the window: a press on it that moves drags the

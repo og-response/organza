@@ -38,6 +38,10 @@ pub struct WindowOptions {
     /// Whether the window opens maximized. `width` and `height` are then the
     /// size it has when it is given its size back.
     pub maximized: bool,
+    /// Opens the window maximized when the main screen has no room for `width`
+    /// and `height` with 40 points to spare, so its right and lower edges are
+    /// never off the screen. False by default.
+    pub fit_screen: bool,
     /// Font files the app ships, each the bytes of a font: `include_bytes!("a.ttf").into()`.
     /// Name one by its family with [`crate::El::font_family`]. It comes before
     /// an installed font of the same name, and what it has no glyph for is
@@ -87,6 +91,7 @@ impl Default for WindowOptions {
             min_size: None,
             icon: None,
             maximized: false,
+            fit_screen: false,
             fonts: Vec::new(),
         }
     }

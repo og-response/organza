@@ -255,7 +255,13 @@ fn fail(error: impl std::fmt::Display) -> ! {
 
 impl<F: FnOnce(&mut Ui) -> Box<dyn App>> ApplicationHandler for WindowApp<F> {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-        let (Some(options), Some(build)) = (self.options.take(), self.build.take()) else { return };
+        let (Some(mut options), Some(build)) = (self.options.take(), self.build.take()) else { return };
+        if options.fit_screen
+            && let Some(screen) = event_loop.primary_monitor().or_else(|| event_loop.available_monitors().next())
+        {
+            let (size, scale) = (screen.size(), screen.scale_factor());
+            options.maximized |= !has_room(&options, size.to_logical(scale));
+        }
         let window = match event_loop.create_window(window_attributes(&options)) {
             Ok(window) => window,
             Err(err) => fail(err),
@@ -354,6 +360,14 @@ impl<F: FnOnce(&mut Ui) -> Box<dyn App>> ApplicationHandler for WindowApp<F> {
 /// Prints what the window system refused to stderr. The window goes on without it.
 fn report<T>(asked: Result<T, impl std::fmt::Display>) -> Option<T> {
     asked.map_err(|err| eprintln!("organza: {err}")).ok()
+}
+
+/// The points a window that fits leaves free on its screen, for the taskbar and the title bar.
+const SPARE: f64 = 40.;
+
+/// Whether the window that `options` asks for fits on a screen of this size.
+fn has_room(options: &WindowOptions, screen: LogicalSize<f64>) -> bool {
+    options.width + SPARE <= screen.width && options.height + SPARE <= screen.height
 }
 
 /// The attributes of the window that `options` asks for.
@@ -572,6 +586,17 @@ mod tests {
         let own = window_attributes(&options);
         assert!(!own.decorations && own.maximized && own.window_icon.is_some());
         assert_eq!(own.min_inner_size, Some(LogicalSize::new(320., 200.).into()));
+    }
+
+    #[test]
+    fn a_screen_has_room_for_a_window_with_points_to_spare() {
+        let options = WindowOptions { width: 1400., height: 900., ..Default::default() };
+        let room = |width, height, scale| {
+            has_room(&options, winit::dpi::PhysicalSize::<u32>::new(width, height).to_logical(scale))
+        };
+        assert!(room(1920, 1080, 1.) && room(2560, 1440, 1.25) && room(1440, 940, 1.));
+        assert!(!room(1439, 940, 1.) && !room(1440, 939, 1.));
+        assert!(!room(1366, 768, 1.) && !room(1024, 768, 1.) && !room(1920, 1080, 1.5));
     }
 
     #[test]
