@@ -63,7 +63,7 @@ pub enum Wheel {
     Pixels(Point),
 }
 
-/// How far from its edge a window without decorations is resized, in logical pixels.
+/// How far from its edge a window without decorations is resized, in logical pixels of the display.
 const EDGE: f32 = 5.;
 
 /// How far along an edge its corners reach.
@@ -107,7 +107,10 @@ pub struct Shell {
     app: Box<dyn App>,
     menus: Vec<Menu>,
     modifiers: Modifiers,
-    /// The pointer's last place in the window.
+    /// The size and scale of the window, without the zoom of the page.
+    size: Size,
+    scale: f32,
+    /// The pointer's last place in the window, without the zoom of the page.
     pointer: Point,
     /// Whether the main button is down.
     held: bool,
@@ -135,11 +138,14 @@ pub struct Shell {
 impl Shell {
     /// A shell for `ui`, which runs `app` and has the shortcuts of `menus`.
     pub fn new(ui: Ui, app: Box<dyn App>, menus: Vec<Menu>) -> Shell {
-        Shell {
+        let (size, scale) = (ui.viewport(), ui.scale());
+        let mut shell = Shell {
             ui,
             app,
             menus,
             modifiers: Modifiers::default(),
+            size,
+            scale,
             pointer: Point { x: 0., y: 0. },
             held: false,
             edges: false,
@@ -155,7 +161,9 @@ impl Shell {
             visible: true,
             was_hidden: false,
             trim_at: None,
-        }
+        };
+        shell.fit_page();
+        shell
     }
 
     /// The page, to read it or change it between events, as a test does.
@@ -201,15 +209,25 @@ impl Shell {
         self.ui.set_window_maximized(maximized);
     }
 
-    /// The pointer moved to `pos`, in logical pixels.
+    /// Lays the page out for the size of the window and the zoom the app asked for.
+    pub(crate) fn fit_page(&mut self) {
+        self.ui.set_window(self.size, self.scale);
+    }
+
+    /// The pointer's last place on the page.
+    fn place(&self) -> Point {
+        self.ui.window_to_page(self.pointer)
+    }
+
+    /// The pointer moved to `pos`, in logical pixels of the display.
     pub fn pointer_moved(&mut self, pos: Point) {
         self.flush_dropped();
         self.pointer = pos;
         let resizes = self.edges && !self.held && !self.ui.window_maximized();
-        let edge = if resizes { edge_at(self.ui.viewport(), pos) } else { None };
+        let edge = if resizes { edge_at(self.size, pos) } else { None };
         let was = std::mem::replace(&mut self.edge, edge);
         if edge.is_none() {
-            self.dispatch(Event::MouseMove { pos });
+            self.dispatch(Event::MouseMove { pos: self.place() });
         } else if was.is_none() {
             self.dispatch(Event::MouseExit);
         }
@@ -229,7 +247,7 @@ impl Shell {
             return self.edge.filter(|_| pressed);
         }
         self.held = pressed;
-        let pos = self.pointer;
+        let pos = self.place();
         if pressed {
             self.end_composition_away_from(pos);
             self.dispatch(Event::MouseDown { pos });
@@ -241,8 +259,12 @@ impl Shell {
 
     /// The wheel moved. Shift turns a vertical movement sideways.
     pub fn wheel(&mut self, wheel: Wheel) {
+        let wheel = match wheel {
+            Wheel::Pixels(p) => Wheel::Pixels(self.ui.window_to_page(p)),
+            lines => lines,
+        };
         let delta = wheel_delta(wheel, self.modifiers.shift);
-        let pos = self.pointer;
+        let pos = self.place();
         self.dispatch(Event::Scroll { pos, delta });
     }
 
@@ -312,12 +334,14 @@ impl Shell {
         }
     }
 
-    /// The window's size and scale changed. Layout runs again, and a frame is drawn.
+    /// The window's size in logical pixels of the display and its scale
+    /// changed. Layout runs again, and a frame is drawn.
     pub fn resized(&mut self, size: Size, scale: f64) {
         self.flush_dropped();
+        (self.size, self.scale) = (size, scale as f32);
         // The pointer may not have moved, as after a resize by the left edge.
         self.edge = self.edge.and_then(|_| edge_at(size, self.pointer));
-        self.ui.set_viewport(size, scale as f32);
+        self.fit_page();
         self.ui.request_frame();
     }
 
@@ -380,6 +404,7 @@ impl Shell {
     /// comes with the page laid out, ready to be drawn.
     pub fn turn(&mut self, now: Instant) -> Turn {
         self.flush_dropped();
+        self.fit_page();
         self.collect_wake();
         let due = self.wake.is_some_and(|at| at <= now);
         if self.hidden() {
@@ -427,6 +452,7 @@ impl Shell {
         self.collect_wake();
         self.tick = self.ui.take_tick();
         self.running = self.ui.wants_frame();
+        self.fit_page();
     }
 
     /// Runs the app's closing callback, once, before the window or process ends.
@@ -458,7 +484,7 @@ impl Shell {
     /// sends no place with it.
     pub fn file_hovered(&mut self, path: PathBuf) {
         self.flush_dropped();
-        self.ui.files_over(self.pointer, &[path]);
+        self.ui.files_over(self.place(), &[path]);
     }
 
     /// The files held over the window left it, or the system ended the drag.
@@ -478,7 +504,7 @@ impl Shell {
     fn flush_dropped(&mut self) {
         if !self.dropped.is_empty() {
             let files = std::mem::take(&mut self.dropped);
-            self.ui.files_drop(self.pointer, files);
+            self.ui.files_drop(self.place(), files);
         }
     }
 
@@ -700,6 +726,36 @@ mod tests {
         at(&mut shell, 220., 15.);
         assert_eq!(shell.take_commands(), [WindowCommand::Move]);
         assert_eq!(at(&mut shell, 2., 150.), Some(Edge::Left));
+    }
+
+    #[test]
+    fn the_page_is_zoomed_and_the_pointer_the_wheel_and_the_edges_follow() {
+        let (mut shell, clicks) = chrome();
+        shell.ui().set_zoom(0.5);
+        assert_eq!(shell.turn(Instant::now()), Turn::Draw);
+        assert_eq!((shell.ui().viewport(), shell.ui().scale()), (size(800., 600.), 0.5));
+        at(&mut shell, 390., 8.);
+        assert_eq!(shell.ui().pointer(), Some(Point { x: 780., y: 16. }));
+        shell.button(true);
+        shell.button(false);
+        assert_eq!(clicks.get(), 1, "the button is half as large on the screen");
+        assert_eq!(at(&mut shell, 397., 150.), Some(Edge::Right), "an edge is as wide as without the zoom");
+        shell.resized(size(200., 100.), 2.);
+        assert_eq!((shell.ui().viewport(), shell.ui().scale()), (size(400., 200.), 1.));
+    }
+
+    #[test]
+    fn a_zoom_set_in_a_frame_shows_in_that_frame() {
+        struct Zooms;
+        impl App for Zooms {
+            fn frame(&mut self, ui: &mut Ui, _: &FrameInfo) {
+                ui.set_zoom(2.);
+            }
+        }
+        let mut shell = shell_with(div().size_full(), Box::new(Zooms), Vec::new());
+        shell.request_frame();
+        assert_eq!(shell.turn(Instant::now()), Turn::Draw);
+        assert_eq!(shell.ui().viewport(), size(200., 150.));
     }
 
     #[test]

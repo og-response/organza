@@ -481,7 +481,7 @@ impl Live {
         let edge = self.shell.edge();
         let ui = self.shell.ui();
         let cursor = edge.map_or_else(|| cursor_icon(ui.cursor()), |edge| direction(edge).into());
-        let caret = ui.focused_input().and_then(|id| ui.caret_rect(id));
+        let caret = ui.focused_input().and_then(|id| ui.caret_rect(id)).map(|rect| ui.page_to_window(rect));
         if cursor != self.cursor {
             self.window.set_cursor(cursor);
             self.cursor = cursor;

@@ -21,6 +21,7 @@ and [ROADMAP.md](ROADMAP.md#done).
 - `El::glass`: Liquid Glass, or the system's material on an older macOS, under a panel or the whole window.
 - `organza-desktop` windows with their own title bar: `WindowOptions::decorations`, `min_size`, `icon` and `maximized`,
   `El::window_drag`, `Ui::minimize_window`, `Ui::toggle_maximize_window`, `Ui::close_window` and `Ui::window_maximized`.
+- `Ui::set_zoom`: the zoom of the whole page, in `organza-desktop`.
 - `WindowOptions::fonts` and `Text::with_app_fonts`: fonts the app ships, with the system's fonts for what they lack.
 - `organza-desktop` draws a named family at its nearest weight when it lacks the one asked for, not with another family.
 - The caret stops blinking, shown, ten seconds after the last edit or move.

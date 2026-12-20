@@ -1,14 +1,18 @@
 //! The page's part of the window around it: what a handler asks the window to
-//! do, and the nodes that move it. The platform takes the commands with
-//! [`Ui::take_window_commands`].
+//! do, the nodes that move it, and the zoom of the interface. The platform
+//! takes the commands with [`Ui::take_window_commands`] and tells the page
+//! its size with [`Ui::set_window`].
 
 use std::time::Instant;
 
 use crate::el::El;
-use crate::geom::Point;
+use crate::geom::{Point, Rect, Size};
 use crate::input::Event;
 use crate::text_input::{CLICK_DISTANCE, CLICK_TIME};
 use crate::tree::{NONE, Node, Ui};
+
+/// The least and the greatest zoom of [`Ui::set_zoom`].
+const ZOOM_RANGE: (f32, f32) = (0.25, 5.);
 
 /// What the page asks its window to do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -31,11 +35,20 @@ struct Press {
 }
 
 /// The window as the page knows it.
-#[derive(Default)]
 pub(crate) struct Window {
     commands: Vec<WindowCommand>,
     maximized: bool,
+    /// The zoom the app asked for.
+    zoom: f32,
+    /// The zoom the page is laid out with: the last one asked for when [`Ui::set_window`] ran.
+    applied: f32,
     press: Option<Press>,
+}
+
+impl Default for Window {
+    fn default() -> Window {
+        Window { commands: Vec::new(), maximized: false, zoom: 1., applied: 1., press: None }
+    }
 }
 
 impl El {
@@ -92,6 +105,27 @@ impl Ui {
     pub fn window_maximized(&self) -> bool {
         self.window.maximized
     }
+
+    /// Draws the whole page `zoom` times as large, on top of the display's
+    /// scale: 1 is the normal size. A logical pixel becomes `zoom` times as
+    /// large, so [`Ui::viewport`] holds fewer of them, and the window keeps its
+    /// size. The page follows at the next frame. It is held between 0.25 and
+    /// 5, and a value that is not finite changes nothing.
+    pub fn set_zoom(&mut self, zoom: f32) {
+        if !zoom.is_finite() {
+            return;
+        }
+        let zoom = zoom.clamp(ZOOM_RANGE.0, ZOOM_RANGE.1);
+        if zoom != self.window.zoom {
+            self.window.zoom = zoom;
+            self.request_frame();
+        }
+    }
+
+    /// The zoom the app asked for with [`Ui::set_zoom`].
+    pub fn zoom(&self) -> f32 {
+        self.window.zoom
+    }
 }
 
 /// For a platform crate: the other side of the window.
@@ -107,6 +141,35 @@ impl Ui {
             self.window.maximized = maximized;
             self.request_frame();
         }
+    }
+
+    /// Tells the page the size of its window and the device pixels per pixel of
+    /// `size`, both without the zoom, and applies the zoom asked for. A
+    /// platform that zooms calls it in place of [`Ui::set_viewport`], at each
+    /// change of the size and before each frame. Without a change it costs nothing.
+    pub fn set_window(&mut self, size: Size, scale: f32) {
+        let zoom = self.window.zoom;
+        let moved = self.window.applied / zoom;
+        self.window.applied = zoom;
+        self.set_viewport(Size { w: size.w / zoom, h: size.h / zoom }, scale * zoom);
+        if moved != 1. {
+            // The pointer stays where it is on the screen, so it is over another place of the page.
+            let at = |p: Point| Point { x: p.x * moved, y: p.y * moved };
+            self.pointer = self.pointer.map(at);
+            self.node_drag_at = at(self.node_drag_at);
+        }
+    }
+
+    /// The place on the page of the point `p` of the window, which is given without the zoom.
+    pub fn window_to_page(&self, p: Point) -> Point {
+        let zoom = self.window.applied;
+        Point { x: p.x / zoom, y: p.y / zoom }
+    }
+
+    /// Where the rectangle `r` of the page is in the window, without the zoom.
+    pub fn page_to_window(&self, r: Rect) -> Rect {
+        let zoom = self.window.applied;
+        Rect::new(r.x * zoom, r.y * zoom, r.w * zoom, r.h * zoom)
     }
 
     /// Keeps `command` for the platform. A command that waits already is not
@@ -184,7 +247,7 @@ mod tests {
 
     use super::*;
     use crate::text::FakeText;
-    use crate::{Cursor, DragPhase, Overlay, div, point, rich_text, size, span, text, text_input};
+    use crate::{Cursor, DragPhase, Overlay, Slot, div, point, rich_text, size, span, text, text_input};
 
     const BAR: Point = Point { x: 200., y: 10. };
 
@@ -353,5 +416,41 @@ mod tests {
         assert!(!ui.window_maximized() && !ui.wants_frame());
         ui.set_window_maximized(true);
         assert!(ui.window_maximized() && ui.wants_frame());
+    }
+
+    #[test]
+    fn zoom_divides_the_viewport_and_multiplies_the_scale() {
+        let half = Slot::default();
+        let mut ui = ui(div().size_full().child(div().w_full().h(50.).slot(&half)));
+        ui.set_zoom(0.5);
+        assert!(ui.wants_frame());
+        assert_eq!(ui.viewport(), size(400., 300.), "until the next frame");
+        ui.set_window(size(400., 300.), 1.5);
+        ui.prepare();
+        assert_eq!((ui.viewport(), ui.scale()), (size(800., 600.), 0.75));
+        let box_ = ui.bounds(half.get().unwrap()).unwrap();
+        assert_eq!((box_.w, box_.h), (800., 50.));
+        assert_eq!(ui.page_to_window(box_), Rect::new(0., 0., 400., 25.));
+        assert_eq!(ui.window_to_page(point(100., 10.)), point(200., 20.));
+    }
+
+    #[test]
+    fn a_zoom_out_of_range_is_held_and_one_that_is_no_number_is_ignored() {
+        let mut ui = ui(div());
+        for (asked, got) in [(0.01, 0.25), (f32::NAN, 0.25), (99., 5.), (f32::INFINITY, 5.), (0.875, 0.875)] {
+            ui.set_zoom(asked);
+            assert_eq!(ui.zoom(), got);
+        }
+    }
+
+    #[test]
+    fn the_pointer_stays_at_its_place_on_the_screen() {
+        let mut ui = ui(div().size_full());
+        ui.dispatch(Event::MouseMove { pos: point(100., 60.) });
+        ui.set_zoom(2.);
+        ui.set_window(size(400., 300.), 1.);
+        assert_eq!(ui.pointer(), Some(point(50., 30.)));
+        ui.set_window(size(400., 300.), 1.);
+        assert_eq!(ui.pointer(), Some(point(50., 30.)), "it moves once");
     }
 }
