@@ -26,8 +26,11 @@ and [ROADMAP.md](ROADMAP.md#done).
 - `organza-desktop` draws a named family at its nearest weight when it lacks the one asked for, not with another family.
 - Several shadows on one element, in the order of CSS, and inset ones: `El::shadows`, `El::hover_shadows`,
   `El::active_shadows`, `El::focus_shadows`, `Shadow::new`, `Shadow::inset`, `Shadows`. `Paint::shadow` and
-  `Refine::shadow` are now the lists `Paint::shadows` and `Refine::shadows`.
-- `El::letter_spacing`: space after each character, in logical pixels, inherited by the texts inside.
+  `Refine::shadow` are now the lists `Paint::shadows` and `Refine::shadows`, and `Shadow` has a new field, `inset`:
+  code that writes a `Shadow` out field by field names it, or calls `Shadow::new`.
+- `El::letter_spacing`: space after each character, in logical pixels, inherited by the texts inside. Two public
+  structs have a new field for it: `TextStyle::letter_spacing`, and `FontSpec::ligatures`, which a `TextBackend` should
+  follow.
 - `El::hover_text_color`, `El::active_text_color` and `El::focus_text_color`: a text colour of a state, inherited by
   the texts and icons inside and eased with the transition.
 - A variable font asked for a weight past the end of its weight axis is drawn at that end, not at its regular weight.
