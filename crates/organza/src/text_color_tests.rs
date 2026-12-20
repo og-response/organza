@@ -98,6 +98,21 @@ fn pressed_and_focus_colours_follow_their_states() {
 }
 
 #[test]
+fn a_colour_of_one_state_alone_reaches_the_text_inside() {
+    let mut pressed = page(div().w(100.).h(50.).active_text_color(HOVER).child(text("a")));
+    pressed.dispatch(Event::MouseDown { pos: point(10., 10.) });
+    pressed.prepare();
+    assert_eq!(inks(&pressed), packed([HOVER]), "pressed");
+    let mut focused = page(div().w(100.).h(50.).focusable().focus_text_color(HOVER).child(text("a")));
+    focused.focus_next();
+    focused.prepare();
+    assert_eq!(inks(&focused), packed([HOVER]), "focused");
+    focused.blur();
+    focused.prepare();
+    assert_eq!(inks(&focused), packed([INK]), "not focused any more");
+}
+
+#[test]
 fn the_colour_eases_with_the_transition_and_turns_back_from_where_it_is() {
     let ms = Duration::from_millis;
     let mut ui = page(row().transition(Timing::ease(ms(100), Curve::Linear)).child(text("a")));
