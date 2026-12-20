@@ -7,13 +7,13 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use organza::{App, Cursor, Point, Size, Ui, WindowOptions, div};
+use organza::{App, Cursor, Point, Size, Ui, WindowIcon, WindowOptions, div};
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalPosition, LogicalSize, PhysicalSize};
 use winit::event::{ElementState, Ime, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{Key as WinitKey, KeyCode, NamedKey, PhysicalKey};
-use winit::window::{CursorIcon, Theme, Window, WindowAttributes, WindowId};
+use winit::window::{CursorIcon, Icon, Theme, Window, WindowAttributes, WindowId};
 
 use crate::clipboard::SystemClipboard;
 use crate::queue;
@@ -326,12 +326,43 @@ impl<F: FnOnce(&mut Ui) -> Box<dyn App>> ApplicationHandler for WindowApp<F> {
     }
 }
 
+/// Prints what the window system refused to stderr. The window goes on without it.
+fn report<T>(asked: Result<T, impl std::fmt::Display>) -> Option<T> {
+    asked.map_err(|err| eprintln!("organza: {err}")).ok()
+}
+
 /// The attributes of the window that `options` asks for.
 fn window_attributes(options: &WindowOptions) -> WindowAttributes {
-    WindowAttributes::default()
+    let icon = options.icon.as_ref().and_then(window_icon);
+    let attributes = WindowAttributes::default()
         .with_title(options.title.as_str())
         .with_inner_size(LogicalSize::new(options.width, options.height))
         .with_active(options.activate)
+        .with_maximized(options.maximized)
+        .with_window_icon(icon.clone());
+    let attributes = match options.min_size {
+        Some((width, height)) => attributes.with_min_inner_size(LogicalSize::new(width, height)),
+        None => attributes,
+    };
+    on_platform(attributes, icon)
+}
+
+/// What only Windows has: the large icon of the taskbar.
+#[cfg(windows)]
+fn on_platform(attributes: WindowAttributes, icon: Option<Icon>) -> WindowAttributes {
+    use winit::platform::windows::WindowAttributesExtWindows;
+    attributes.with_taskbar_icon(icon)
+}
+
+#[cfg(not(windows))]
+fn on_platform(attributes: WindowAttributes, _: Option<Icon>) -> WindowAttributes {
+    attributes
+}
+
+/// The icon as winit takes it.
+fn window_icon(icon: &WindowIcon) -> Option<Icon> {
+    let (width, height) = icon.size();
+    report(Icon::from_rgba(icon.rgba().to_vec(), width, height))
 }
 
 /// The window, its surface, the renderer and the shell, for a new window. The
@@ -446,6 +477,22 @@ mod tests {
         for (cursor, icon) in shapes {
             assert_eq!(cursor_icon(cursor), icon);
         }
+    }
+
+    #[test]
+    fn the_window_is_made_as_the_options_ask_and_plain_by_default() {
+        let plain = window_attributes(&WindowOptions::default());
+        assert!(!plain.maximized);
+        assert!(plain.min_inner_size.is_none() && plain.window_icon.is_none());
+        let options = WindowOptions {
+            maximized: true,
+            min_size: Some((320., 200.)),
+            icon: WindowIcon::new(1, 1, vec![255; 4]),
+            ..Default::default()
+        };
+        let own = window_attributes(&options);
+        assert!(own.maximized && own.window_icon.is_some());
+        assert_eq!(own.min_inner_size, Some(LogicalSize::new(320., 200.).into()));
     }
 
     #[test]

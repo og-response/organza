@@ -23,6 +23,42 @@ pub struct WindowOptions {
     /// The app's own menus, shown between Edit and Window on macOS. Their
     /// shortcuts run them on every platform. Empty by default.
     pub menus: Vec<Menu>,
+    /// The least width and height the user can give the window, in points. Only
+    /// `organza-desktop` reads this and the fields below; `organza-macos` does not yet.
+    pub min_size: Option<(f64, f64)>,
+    /// The icon of the window in its title bar and the taskbar, on Windows and X11.
+    pub icon: Option<WindowIcon>,
+    /// Whether the window opens maximized. `width` and `height` are then the
+    /// size it has when it is given its size back.
+    pub maximized: bool,
+}
+
+/// The icon of a window: RGBA pixels, 8 bits a channel, rows from the top.
+/// The alpha is straight, as in a PNG: the colours are not multiplied by it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WindowIcon {
+    width: u32,
+    height: u32,
+    rgba: Vec<u8>,
+}
+
+impl WindowIcon {
+    /// An icon from its size and pixels. `None` when a side is 0 or `rgba` is
+    /// not `width * height * 4` bytes.
+    pub fn new(width: u32, height: u32, rgba: Vec<u8>) -> Option<WindowIcon> {
+        let bytes = u128::from(width) * u128::from(height) * 4;
+        (bytes > 0 && rgba.len() as u128 == bytes).then_some(WindowIcon { width, height, rgba })
+    }
+
+    /// The width and height in pixels.
+    pub fn size(&self) -> (u32, u32) {
+        (self.width, self.height)
+    }
+
+    /// The pixels.
+    pub fn rgba(&self) -> &[u8] {
+        &self.rgba
+    }
 }
 
 impl Default for WindowOptions {
@@ -35,6 +71,9 @@ impl Default for WindowOptions {
             max_fps: None,
             activate: true,
             menus: Vec::new(),
+            min_size: None,
+            icon: None,
+            maximized: false,
         }
     }
 }
@@ -127,6 +166,14 @@ mod tests {
             Menu::new("File")
                 .item(MenuItem::new("Save", move |_: &mut Ui| counter.set(counter.get() + 1)).shortcut(key)),
         ]
+    }
+
+    #[test]
+    fn an_icon_has_exactly_the_pixels_of_its_size() {
+        assert_eq!(WindowIcon::new(2, 1, vec![0; 8]).map(|icon| icon.size()), Some((2, 1)));
+        assert_eq!(WindowIcon::new(2, 1, vec![0; 7]), None);
+        assert_eq!(WindowIcon::new(0, 0, vec![]), None);
+        assert_eq!(WindowIcon::new(u32::MAX, u32::MAX, vec![0; 4]), None);
     }
 
     #[test]

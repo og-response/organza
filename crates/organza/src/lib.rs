@@ -100,7 +100,7 @@ mod trim;
 
 pub use access::{Access, AccessNode, AccessValue, Role};
 pub use anchor::{Anchor, AnchorAlign};
-pub use app::{App, FrameInfo, WindowOptions, press};
+pub use app::{App, FrameInfo, WindowIcon, WindowOptions, press};
 pub use canvas::{Canvas, Painter};
 pub use color::{Color, hsla, rgb, rgba};
 pub use drop::{DropEvent, Files};
