@@ -16,6 +16,7 @@ use crate::el::{El, Handler, text};
 use crate::geom::{Point, Rect, Size};
 use crate::history::{History, Kind};
 use crate::layout::{ensure_lines, ensure_run};
+use crate::rich::shape_text;
 use crate::scene::{Instance, Placement, TextDraw, intersect, quad};
 use crate::text::{LineSpan, ShapedRun};
 use crate::tree::{NONE, NodeId, TextNode, Ui};
@@ -745,7 +746,7 @@ impl Ui {
         }
         match placeholder.filter(|p| t.text.is_empty() && !p.is_empty()) {
             Some(p) => {
-                let run = self.shapes.shape(&mut *self.text, t.font, t.style.size, &p, self.frame);
+                let run = shape_text(t.font, &t.style, &p, &[], &mut *self.text, &mut self.shapes, self.frame);
                 let lines = [LineSpan::whole(&run)];
                 let draw = TextDraw::new(self.scale, &t.style, &[], at, Placement::plain(), alpha * 0.5, clip);
                 self.push_glyphs(&run, &lines, &draw, out);

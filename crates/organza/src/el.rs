@@ -142,6 +142,7 @@ pub(crate) struct TextRefine {
     pub weight: Option<u16>,
     pub color: Option<Color>,
     pub line_height: Option<LineHeight>,
+    pub letter_spacing: Option<f32>,
     pub family: Option<Rc<str>>,
     pub tabular: Option<bool>,
     pub italic: Option<bool>,
@@ -166,6 +167,10 @@ impl TextRefine {
         }
         if let Some(v) = &self.line_height {
             s.line_height = v.clone();
+        }
+        if let Some(v) = self.letter_spacing {
+            s.letter_spacing = v;
+            s.font.ligatures = v == 0.;
         }
         if let Some(v) = &self.family {
             s.font.family = Some(v.clone());
@@ -1145,6 +1150,16 @@ impl El {
         if lh.is_finite() {
             self.refine().line_height = Some(LineHeight::Px(lh));
         }
+        self
+    }
+    /// Adds `px` logical pixels after each character, the last one of a line
+    /// included, as CSS `letter-spacing`. It is a length like every other number
+    /// of an element: multiply a design's `em` by the text size. The texts inside
+    /// inherit the length, not a share of their own size, and 0 takes it away. A
+    /// negative value sets the characters closer. Spaced text has no ligatures.
+    /// Do not space text in a script whose letters join, such as Arabic.
+    pub fn letter_spacing(mut self, px: f32) -> Self {
+        self.refine().letter_spacing = Some(finite_or(px, 0.));
         self
     }
     /// Keeps the text on one line. It then runs past the box rather than wrap.

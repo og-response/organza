@@ -1,7 +1,7 @@
-//! The pixels of shadow lists and inset shadows, as
+//! The pixels of shadow lists, inset shadows, and letter spacing, as
 //! the wgpu renderer draws them with no window, at the display scales people use.
 
-use organza::{Color, El, Shadow, Ui, WindowOptions, div, point, rgb};
+use organza::{Color, El, Shadow, Slot, Ui, WindowOptions, div, point, rgb, text, text_input};
 use organza_desktop::Headless;
 
 const SCALES: [f64; 6] = [0.64, 0.875, 1., 1.25, 1.5, 2.];
@@ -18,6 +18,11 @@ impl Picture {
     fn at(&self, x: usize, y: usize) -> [u8; 3] {
         let i = (y * self.side + x) * 4;
         [self.pixels[i + 2], self.pixels[i + 1], self.pixels[i]]
+    }
+
+    /// The columns that hold a pixel other than the background.
+    fn inked_columns(&self) -> Vec<usize> {
+        (0..self.side).filter(|&x| (0..self.side).any(|y| self.at(x, y) != [0x20; 3])).collect()
     }
 }
 
@@ -171,4 +176,109 @@ fn a_card_shows_its_inset_line_its_fill_and_its_blurred_shadow_together() {
         assert!(below.windows(2).all(|w| w[0] <= w[1]), "scale {scale}: it fades: {below:?}");
         assert!(*below.last().unwrap() >= 0x1f, "scale {scale}: to the background");
     }
+}
+
+#[test]
+fn letter_spacing_moves_the_drawn_letters_apart() {
+    for scale in SCALES {
+        let word = |spacing: f32| {
+            let el = text("lll").text_size(20.).text_color(Color::WHITE).letter_spacing(spacing);
+            let columns = picture(scale, el.absolute().left(5.).top(5.)).inked_columns();
+            let starts: Vec<usize> = columns
+                .iter()
+                .enumerate()
+                .filter(|&(i, &x)| i == 0 || columns[i - 1] + 1 != x)
+                .map(|(_, &x)| x)
+                .collect();
+            starts
+        };
+        let (plain, spaced) = (word(0.), word(8.));
+        assert_eq!((plain.len(), spaced.len()), (3, 3), "scale {scale}: three letters");
+        for (i, (a, b)) in plain.iter().zip(&spaced).enumerate() {
+            let moved = (b - a) as f64;
+            assert!((moved - i as f64 * 8. * scale).abs() <= 1., "scale {scale}: letter {i} moved {moved}");
+        }
+    }
+}
+
+/// The device pixels, as left, top, right and bottom, where `channel` has ink on a black page.
+fn ink_box(app: &mut Headless, size: (f64, f64), scale: f64, channel: usize) -> [f64; 4] {
+    let (w, h) = (px(size.0, scale), px(size.1, scale));
+    let pixels = app.pixels().expect("pixels");
+    let mut ink = [f64::MAX, f64::MAX, f64::MIN, f64::MIN];
+    for (i, p) in pixels.as_chunks::<4>().0.iter().enumerate().take(w * h) {
+        if p[channel] > 24 {
+            let (x, y) = ((i % w) as f64, (i / w) as f64);
+            ink = [ink[0].min(x), ink[1].min(y), ink[2].max(x + 1.), ink[3].max(y + 1.)];
+        }
+    }
+    assert!(ink[0] < ink[2], "scale {scale}: the text is drawn");
+    ink
+}
+
+#[test]
+fn spaced_text_stays_in_its_box_and_off_its_neighbour() {
+    const SIZE: (f64, f64) = (240., 160.);
+    const BLUE: usize = 0;
+    const RED: usize = 2;
+    let long = "Field notes \u{418}\u{43d}\u{432}\u{435}\u{43d}\u{442}\u{430}\u{440}\u{44c} 12 840.50 office affluent";
+    type Scene = fn(El, El) -> El;
+    let scenes: [(&str, &str, Scene); 4] = [
+        ("side by side", "ITEMS", |a, b| div().flex_row().child(a).child(b)),
+        ("cut short", long, |a, b| {
+            div().flex_row().w(150.).child(div().flex_1().min_w(0.).child(a.truncate())).child(b)
+        }),
+        ("wrapped", long, |a, b| div().flex_col().w(110.).child(a).child(b)),
+        ("centred in a button", "SELL ALL", |a, b| {
+            div().flex_col().items_start().child(div().px(8.).border(1.).child(a.text_center())).child(b)
+        }),
+    ];
+    for scale in SCALES {
+        let options = WindowOptions { width: SIZE.0, height: SIZE.1, ..Default::default() };
+        let mut app = Headless::new(&options, scale, |ui| {
+            ui.set_bg(ui.root(), Color::BLACK);
+            Box::new(())
+        })
+        .expect("a headless app");
+        for spacing in [-0.5, 0.88, 2., 6.] {
+            for (name, words, scene) in scenes {
+                let (first, second) = (Slot::default(), Slot::default());
+                let word = |s: &str, c: u32| text(s).text_size(11.).text_color(rgb(c)).letter_spacing(spacing);
+                let both = scene(word(words, 0xff0000).slot(&first), word("HIM", 0x0000ff).slot(&second));
+                let root = app.ui().root();
+                app.ui().clear_children(root);
+                app.ui().append(root, div().absolute().left(10.).top(10.).child(both));
+                let case = format!("{name}, scale {scale}, spacing {spacing}");
+                let mut boxes = Vec::new();
+                for (slot, channel) in [(&first, RED), (&second, BLUE)] {
+                    let ink = ink_box(&mut app, SIZE, scale, channel);
+                    let r = app.ui().bounds(slot.get().unwrap()).expect("bounds");
+                    let of = [r.x, r.y, r.x + r.w, r.y + r.h].map(|v| f64::from(v) * scale);
+                    // Anti-aliasing and the rounding of a glyph to a pixel reach at most one pixel out. Negative
+                    // spacing also pulls the end of the box under the last letter, as in CSS.
+                    let right = 1. + f64::from(-spacing).max(0.) * scale;
+                    let inside =
+                        ink[0] >= of[0] - 1. && ink[1] >= of[1] - 1. && ink[2] <= of[2] + right && ink[3] <= of[3] + 1.;
+                    assert!(inside, "{case}: ink {ink:?} in the box {of:?}");
+                    boxes.push(ink);
+                }
+                let (a, b) = (boxes[0], boxes[1]);
+                assert!(a[2] <= b[0] || a[3] <= b[1], "{case}: {a:?} overlaps {b:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn the_caret_stands_after_the_spacing_of_the_last_letter() {
+    let caret = |spacing: f32| {
+        let input = Slot::default();
+        let mut app = app(1., |ui| {
+            ui.append(ui.root(), text_input("lll").text_size(20.).letter_spacing(spacing).w(90.).slot(&input));
+            ui.focus(input.get().unwrap());
+        });
+        app.frame();
+        app.ui().caret_rect(input.get().unwrap()).expect("a caret").x
+    };
+    assert!((caret(4.) - caret(0.) - 12.).abs() < 0.01);
 }

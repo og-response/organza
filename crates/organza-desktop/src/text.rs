@@ -66,6 +66,7 @@ struct Request {
     weight: u16,
     italic: bool,
     tabular: bool,
+    ligatures: bool,
 }
 
 /// A face the text system uses: a face of the database at a weight, and,
@@ -373,9 +374,14 @@ fn family_names(system: &FontSystem) -> Vec<String> {
 fn attrs(request: &Request) -> Attrs<'_> {
     let style = if request.italic { Style::Italic } else { Style::Normal };
     let mut attrs = Attrs::new().family(Family::Name(&request.family)).weight(Weight(request.weight)).style(style);
-    if request.tabular {
+    if request.tabular || !request.ligatures {
         let mut features = FontFeatures::new();
-        features.enable(FeatureTag::new(b"tnum"));
+        if request.tabular {
+            features.enable(FeatureTag::new(b"tnum"));
+        }
+        if !request.ligatures {
+            features.disable(FeatureTag::STANDARD_LIGATURES).disable(FeatureTag::CONTEXTUAL_LIGATURES);
+        }
         attrs = attrs.font_features(features);
     }
     attrs
@@ -392,7 +398,8 @@ impl TextBackend for Text {
             Query { families: &[Family::Name(&family)], weight: Weight(spec.weight), stretch: Stretch::Normal, style };
         let id = if self.no_fonts() { None } else { self.system.db().query(&query) };
         let weight = id.map_or(Weight(spec.weight), |id| self.nearest_weight(id, Weight(spec.weight)));
-        let request = Request { family, weight: weight.0, italic: spec.italic, tabular: spec.tabular };
+        let request =
+            Request { family, weight: weight.0, italic: spec.italic, tabular: spec.tabular, ligatures: spec.ligatures };
         let font = FontId(self.faces.len() as u32);
         let attrs = AttrsList::new(&attrs(&request));
         self.faces.push(Face { id, weight, attrs: Some(attrs) });
@@ -635,6 +642,7 @@ mod tests {
             FontSpec { italic: true, ..FontSpec::default() },
             FontSpec { weight: 700, italic: true, ..FontSpec::default() },
             FontSpec { tabular: true, ..FontSpec::default() },
+            FontSpec { ligatures: false, ..FontSpec::default() },
             FontSpec { family: family("No Such Family"), ..FontSpec::default() },
         ];
         for name in ["Times New Roman", "Arial", "Helvetica", "DejaVu Sans"] {
@@ -728,7 +736,7 @@ mod tests {
             for (weight, italic, tabular) in
                 [(400, false, false), (700, false, false), (400, true, false), (400, false, true), (300, true, true)]
             {
-                specs.push(FontSpec { family: Some(name.as_str().into()), weight, italic, tabular });
+                specs.push(FontSpec { family: Some(name.as_str().into()), weight, italic, tabular, ligatures: true });
             }
         }
         for spec in &specs {

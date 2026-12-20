@@ -21,7 +21,7 @@ use crate::color::Color;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
 pub struct FontId(pub u32);
 
-/// A font to shape with: a family, a weight, italic and tabular figures.
+/// A font to shape with: a family, a weight, italic, tabular figures and ligatures.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct FontSpec {
     /// `None` is the platform's UI font.
@@ -32,11 +32,13 @@ pub struct FontSpec {
     pub italic: bool,
     /// Tabular figures (`tnum`): every digit has the same advance.
     pub tabular: bool,
+    /// The common ligatures (`liga` and `clig`), on unless the text has letter spacing.
+    pub ligatures: bool,
 }
 
 impl Default for FontSpec {
     fn default() -> Self {
-        Self { family: None, weight: 400, italic: false, tabular: false }
+        Self { family: None, weight: 400, italic: false, tabular: false, ligatures: true }
     }
 }
 
@@ -166,6 +168,9 @@ pub struct TextStyle {
     pub size: f32,
     /// The height of a line.
     pub line_height: LineHeight,
+    /// The space added after each character, in logical pixels. [`crate::El::letter_spacing`]
+    /// sets it, and turns the ligatures of the font off with it.
+    pub letter_spacing: f32,
     /// The colour of the text.
     pub color: Color,
     /// Whether the text wraps at the width of its box. When false, it stays on one line.
@@ -186,6 +191,7 @@ impl Default for TextStyle {
             font: FontSpec::default(),
             size: 16.,
             line_height: LineHeight::Relative(1.618_034),
+            letter_spacing: 0.,
             color: Color::BLACK,
             wrap: true,
             max_lines: 0,
@@ -205,6 +211,29 @@ impl TextStyle {
             LineHeight::Px(px) => px,
         }
     }
+}
+
+/// `run` with `spacing` logical pixels after each cluster, so that everything
+/// that reads the places of glyphs and the width follows it: wrapping, the line
+/// limit, the caret and the selection. No cluster gets an advance below 0.
+pub(crate) fn letter_spaced(run: &ShapedRun, spacing: f32) -> ShapedRun {
+    let mut spaced = run.clone();
+    let mut shift = 0.;
+    let mut start = 0;
+    for i in 1..=run.glyphs.len() {
+        let next = run.glyphs.get(i);
+        if next.is_none_or(|g| g.cluster != run.glyphs[start].cluster) {
+            let advance = next.map_or(run.width, |g| g.x) - run.glyphs[start].x;
+            shift += spacing.max(-advance.max(0.));
+            start = i;
+        }
+        if let Some(g) = spaced.glyphs.get_mut(i) {
+            g.x += shift;
+        }
+    }
+    spaced.width += shift;
+    // A spacing near the largest f32 has no sum.
+    if spaced.width.is_finite() { spaced } else { run.clone() }
 }
 
 /// A line of a wrapped run: glyphs `start..end`, shifted left by `x0`.

@@ -1598,14 +1598,14 @@ impl Ui {
             self.pressed_link = None;
         }
         let t = self.nodes[n as usize].text.as_deref().unwrap();
-        let (font, size) = (t.font, t.style.size);
+        let (font, style) = (t.font, t.style.clone());
         if &*t.text == text && same_run(&t.spans, &spans, font, text.len()) {
             // The same pieces in the same fonts: the run and the lines stay, and only the paint changes.
             self.nodes[n as usize].text.as_deref_mut().unwrap().spans = spans;
             self.queue_paint(n);
             return;
         }
-        let run = shape_text(font, size, text, &spans, &mut *self.text, &mut self.shapes, frame);
+        let run = shape_text(font, &style, text, &spans, &mut *self.text, &mut self.shapes, frame);
         self.work.shapes += 1;
         let t = self.nodes[n as usize].text.as_deref_mut().unwrap();
         let in_place = patches_in_place(t, &run, text);

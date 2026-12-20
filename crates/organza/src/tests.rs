@@ -360,6 +360,9 @@ pub(crate) fn random_el(rng: &mut Rng, depth: u32) -> El {
     if rng.below(8) == 0 {
         el = el.active_shadows(random_shadows(rng));
     }
+    if rng.below(10) == 0 {
+        el = el.letter_spacing(rng.below(9) as f32 / 2. - 1.);
+    }
     if rng.below(4) == 0 {
         el =
             el.bg_gradient(rng.below(360) as f32, rgb(rng.next() as u32 & 0xffffff), rgb(rng.next() as u32 & 0xffffff));

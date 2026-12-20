@@ -186,3 +186,101 @@ fn a_change_of_the_box_width_moves_centred_lines() {
     ui.prepare();
     assert_eq!(glyph_xs(&ui), vec![25., 30.]);
 }
+
+/// "aaaa" at size 10, so 5 px a glyph, with `el` around it.
+fn spaced(spacing: f32) -> El {
+    text("aaaa").text_size(10.).letter_spacing(spacing)
+}
+
+#[test]
+fn letter_spacing_follows_each_character_and_is_part_of_the_width() {
+    let t = Slot::default();
+    let ui = ui(div().flex_row().child(spaced(2.).slot(&t)));
+    assert_eq!(glyph_xs(&ui), vec![0., 7., 14., 21.]);
+    assert_eq!(ui.bounds(t.get().unwrap()).unwrap().w, 28., "the last character has its space too");
+}
+
+#[test]
+fn letter_spacing_is_inherited_as_a_length_and_zero_takes_it_away() {
+    let big = ui(div().text_size(10.).letter_spacing(2.).child(div().child(text("aa").text_size(20.))));
+    assert_eq!(glyph_xs(&big), vec![0., 12.]);
+    let none = ui(div().letter_spacing(2.).child(spaced(0.)));
+    assert_eq!(glyph_xs(&none), vec![0., 5., 10., 15.]);
+}
+
+#[test]
+fn a_negative_spacing_stops_where_the_characters_meet() {
+    assert_eq!(glyph_xs(&ui(div().child(spaced(-1.)))), vec![0., 4., 8., 12.]);
+    assert_eq!(glyph_xs(&ui(div().child(spaced(-50.)))), vec![0.; 4]);
+    assert_eq!(glyph_xs(&ui(div().child(spaced(f32::NAN)))), vec![0., 5., 10., 15.]);
+}
+
+#[test]
+fn letter_spacing_moves_the_wrap_and_the_ellipsis() {
+    let lines = |spacing: f32, width: f32| {
+        let t = Slot::default();
+        let el = text("aa bb").text_size(10.).line_height(10.).letter_spacing(spacing);
+        let ui = ui(div().w(width).child(el.slot(&t)));
+        ui.bounds(t.get().unwrap()).unwrap().h / 10.
+    };
+    assert_eq!((lines(0., 30.), lines(2., 30.), lines(2., 35.)), (1., 2., 1.));
+    // Ten glyphs and their spaces are 70 px. The ellipsis is spaced as well: five glyphs and it are 42 px.
+    let cut = text("aaaaaaaaaa").text_size(10.).letter_spacing(2.).line_clamp(1);
+    let ui = ui(div().w(43.).child(cut));
+    assert_eq!(glyph_xs(&ui), vec![0., 7., 14., 21., 28., 35.]);
+}
+
+#[test]
+fn a_centred_line_and_the_rule_under_it_count_the_spacing() {
+    let ui = ui(div().w(40.).child(spaced(2.).text_center().underline()));
+    assert_eq!(glyph_xs(&ui)[0], 6.);
+    assert_eq!((rules(&ui)[0][0], rules(&ui)[0][2]), (6., 28.));
+}
+
+#[test]
+fn the_caret_and_the_selection_of_an_input_follow_the_spacing() {
+    let input = text_input("aaaa").text_size(10.).line_height(20.).letter_spacing(2.).w(100.);
+    let mut ui = ui(div().child(input));
+    let id = ui.children(ui.root())[0];
+    let left = glyph_xs(&ui)[0];
+    ui.focus(id);
+    ui.prepare();
+    assert_eq!(ui.caret_rect(id).unwrap().x - left, 28.);
+    ui.dispatch(Event::MouseDown { pos: point(left + 15., 10.) });
+    ui.prepare();
+    assert_eq!(ui.caret_rect(id).unwrap().x - left, 14., "the nearest stop is after the second character");
+    ui.edit(EditCommand::Insert("b".into()));
+    ui.prepare();
+    assert_eq!(ui.caret_rect(id).unwrap().x - left, 21.);
+}
+
+#[test]
+fn a_text_selection_covers_the_spaced_characters() {
+    let mut ui = ui(div().selectable().child(spaced(2.).line_height(20.)));
+    ui.dispatch(Event::MouseDown { pos: point(1., 10.) });
+    ui.dispatch(Event::MouseMove { pos: point(15., 10.) });
+    ui.prepare();
+    assert_eq!(ui.selected_text().as_deref(), Some("aa"));
+    assert_eq!(rules(&ui)[0][2], 14.);
+}
+
+#[test]
+fn spaces_between_spans_and_changed_text_keep_the_spacing() {
+    let t = Slot::default();
+    let spans = [span("aa"), span("aa").font_weight(700)];
+    let mut ui = ui(div().letter_spacing(2.).child(rich_text(spans).text_size(10.).slot(&t)));
+    assert_eq!(glyph_xs(&ui), vec![0., 7., 14., 21.]);
+    ui.set_text(t.get().unwrap(), "bbb");
+    ui.prepare();
+    assert_eq!(glyph_xs(&ui), vec![0., 7., 14.]);
+}
+
+#[test]
+fn only_spaced_text_gives_up_its_ligatures() {
+    let font = |el: El| {
+        let t = Slot::default();
+        let ui = ui(div().child(el.slot(&t)));
+        ui.nodes[t.get().unwrap().idx as usize].text.as_ref().unwrap().style.font.ligatures
+    };
+    assert!(font(text("fi")) && !font(text("fi").letter_spacing(1.)) && font(text("fi").letter_spacing(0.)));
+}
