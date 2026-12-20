@@ -1744,6 +1744,7 @@ impl Ui {
         let inherits = self.nodes[n as usize].tinted;
         if let Some(t) = self.nodes[n as usize].text.as_deref_mut() {
             if t.style.color == color && !inherits {
+                self.nodes[n as usize].own_text_color = true;
                 return;
             }
             let mut style = (*t.style).clone();
@@ -1752,6 +1753,7 @@ impl Ui {
         } else if self.nodes[n as usize].icon.is_some() {
             let node = &mut self.nodes[n as usize];
             if node.ts.color == color && !inherits {
+                node.own_text_color = true;
                 return;
             }
             let mut style = (*node.ts).clone();

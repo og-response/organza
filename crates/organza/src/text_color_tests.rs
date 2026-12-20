@@ -186,3 +186,29 @@ fn what_is_inside_a_text_given_its_own_colour_stops_following_too() {
     ui.prepare();
     assert_eq!(inks(&ui), packed([OTHER, INK]));
 }
+
+#[test]
+fn a_text_given_the_colour_it_inherits_makes_it_its_own() {
+    let (parent, t) = (Slot::default(), Slot::default());
+    let mut ui = page(div().w(100.).h(50.).slot(&parent).child(text("a").slot(&t)));
+    ui.set_text_color(t.get().unwrap(), INK);
+    ui.set_hover(parent.get().unwrap(), |h| h.text_color = Some(HOVER));
+    point_at(&mut ui, 10., 10.);
+    assert_eq!(inks(&ui), packed([INK]));
+}
+
+#[test]
+fn an_icon_given_the_colour_it_inherits_makes_it_its_own() {
+    let (parent, i) = (Slot::default(), Slot::default());
+    let mut ui = page(div());
+    let glyph = ui.add_icon(Icon::from_svg(ICON).expect("an icon"));
+    let el = div().w(100.).h(50.).slot(&parent).child(icon(glyph).w(16.).h(16.).slot(&i));
+    let root = ui.root();
+    ui.clear_children(root);
+    ui.append(root, el);
+    let own = ui.nodes[ui.resolve(i.get().unwrap()).unwrap() as usize].ts.color;
+    ui.set_text_color(i.get().unwrap(), own);
+    ui.set_hover(parent.get().unwrap(), |h| h.text_color = Some(HOVER));
+    point_at(&mut ui, 10., 10.);
+    assert_eq!(inks(&ui), packed([own]));
+}
