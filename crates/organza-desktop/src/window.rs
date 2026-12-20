@@ -386,6 +386,12 @@ fn on_platform(attributes: WindowAttributes, _: &WindowOptions, _: Option<Icon>)
     attributes
 }
 
+/// Whether the edges of the page resize the window. macOS resizes a window
+/// without decorations itself, and winit cannot start a resize there.
+fn resized_by_the_page(decorations: bool) -> bool {
+    !decorations && !cfg!(target_os = "macos")
+}
+
 /// The icon as winit takes it.
 fn window_icon(icon: &WindowIcon) -> Option<Icon> {
     let (width, height) = icon.size();
@@ -428,7 +434,7 @@ fn make_live<F: FnOnce(&mut Ui) -> Box<dyn App>>(
     let app = build(&mut ui);
     let mut shell = Shell::new(ui, app, options.menus);
     shell.set_max_fps(options.max_fps);
-    shell.set_edges(!options.decorations);
+    shell.set_edges(resized_by_the_page(options.decorations));
     Live {
         window,
         surface,
@@ -594,6 +600,12 @@ mod tests {
     fn the_page_has_the_window_size_in_points() {
         assert_eq!(size_in_points(3000, 1500, 2.), Size { w: 1500., h: 750. });
         assert_eq!(size_in_points(300, 150, 1.5), Size { w: 200., h: 100. });
+    }
+
+    #[test]
+    fn the_page_resizes_a_window_without_decorations_except_on_macos() {
+        assert!(!resized_by_the_page(true));
+        assert_eq!(resized_by_the_page(false), cfg!(not(target_os = "macos")));
     }
 
     #[test]
