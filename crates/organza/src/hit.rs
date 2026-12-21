@@ -166,8 +166,8 @@ impl Ui {
         }
         let (cx, cy) = (size.width / 2., size.height / 2.);
         if t.rotate != 0. {
-            let r = Rect::new(e.x.0, e.y.0, e.x.1 - e.x.0, e.y.1 - e.y.0);
-            let r = Rect::around(r.corners().map(|p| t.apply(Point { x: cx, y: cy }, p)));
+            let corners = [(e.x.0, e.y.0), (e.x.1, e.y.0), (e.x.1, e.y.1), (e.x.0, e.y.1)];
+            let r = Rect::around(corners.map(|(x, y)| t.apply(Point { x: cx, y: cy }, Point { x, y })));
             // An endless reach turned is endless too.
             let endless = !(r.x + r.y + r.w + r.h).is_finite();
             return if endless {

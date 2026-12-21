@@ -896,7 +896,7 @@ impl Ui {
 
     /// Whether the paint of `n`, or what a transition of it starts from, is
     /// rotated. The states keep the rotation of the base paint.
-    fn rotates(&self, n: u32) -> bool {
+    pub(crate) fn rotates(&self, n: u32) -> bool {
         let node = &self.nodes[n as usize];
         node.paint.transform.rotate != 0. || node.anim.as_deref().is_some_and(|a| a.from.transform.rotate != 0.)
     }
@@ -1543,9 +1543,14 @@ impl Ui {
     fn askew(&self, above: Place, xf: Transform, offset: Point, pivot: Point, clip: Rect, cut: Option<Rect>) -> Place {
         let turn = xf.turn();
         let zoom = zoomed(above, xf);
-        let arm = turned(turn, Point { x: offset.x - pivot.x, y: offset.y - pivot.y });
         let mut place = Place {
-            offset: Point { x: pivot.x + arm.x, y: pivot.y + arm.y },
+            // At the angle 0 the point itself, and not one a rounding away.
+            offset: if turn == NO_TURN {
+                offset
+            } else {
+                let arm = turned(turn, Point { x: offset.x - pivot.x, y: offset.y - pivot.y });
+                Point { x: pivot.x + arm.x, y: pivot.y + arm.y }
+            },
             zoom,
             turn: {
                 let both = turned(turn, Point { x: above.turn[0], y: above.turn[1] });

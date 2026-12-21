@@ -539,11 +539,12 @@ pub(crate) struct FrameSeen {
 
 impl FrameSeen {
     pub(crate) fn of(ui: &Ui) -> FrameSeen {
-        let own = ui.nodes.iter().filter(|n| n.live && n.inst_epoch != 0 && n.turns);
+        let own = (0..ui.nodes.len() as u32).filter(|&i| {
+            let n = &ui.nodes[i as usize];
+            n.live && n.inst_epoch != 0 && n.turns && !ui.rotates(i)
+        });
         let rested = own
-            .filter(|n| {
-                n.paint.transform.rotate == 0. && n.anim.as_deref().is_none_or(|a| a.from.transform.rotate == 0.)
-            })
+            .map(|i| &ui.nodes[i as usize])
             .map(|n| (n.layer, n.inst_start as usize..(n.inst_start + n.inst_len) as usize))
             .collect();
         let drawn = ui.plan().iter().flat_map(|item| {
@@ -620,7 +621,8 @@ fn cuts(item: &DrawItem, i: &Instance) -> Option<[f32; 8]> {
     let clip = item.cut.map_or(clip, |cut| cut.intersect(&clip));
     let seen = Rect::around(clip.corners().map(|p| item.to_window(p))).intersect(&item.clip);
     let own = if item.is_turned() { clip } else { Rect::default() };
-    (seen.w > 1e-2 && seen.h > 1e-2).then_some([seen.x, seen.y, seen.w, seen.h, own.x, own.y, own.w, own.h])
+    (clip.w > 1e-2 && clip.h > 1e-2 && seen.w > 1e-2 && seen.h > 1e-2)
+        .then_some([seen.x, seen.y, seen.w, seen.h, own.x, own.y, own.w, own.h])
 }
 
 /// Where every shown node keeps its own instances: its layer, its first instance and how many.
