@@ -1284,7 +1284,8 @@ fn batch_order<'a>(
             continue;
         }
         let margin = 1.5 / (scale * item.zoom).max(1e-3);
-        let (within, runs) = crate::batch::batches(&instances[start as usize..(start + len) as usize], margin);
+        let (within, runs) =
+            crate::batch::batches(&instances[start as usize..(start + len) as usize], margin, item.is_turned());
         for (at, i) in within.iter().enumerate() {
             order[start as usize + at] = start + i;
         }
@@ -1580,11 +1581,109 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_box_of_no_width_in_a_turned_one_cuts_away_all_it_holds() {
+        for (w, h) in [(0., 40.), (40., 0.), (0., 0.)] {
+            for degrees in [17., 45., 90.] {
+                let cut = div().absolute().left(20.).top(10.).w(w).h(h).overflow_hidden();
+                let held = div().absolute().left(-20.).top(-20.).w(80.).h(80.).bg(rgb(0x000000));
+                let turned = div().absolute().left(20.).top(20.).size(60.).rotate(degrees).child(cut.child(held));
+                let page = div().size_full().bg(rgb(0xffffff)).child(turned);
+                let mut ui = Ui::new(Box::new(FakeText::default()), size(100., 100.), 1., page);
+                ui.prepare();
+                for software in [false, true] {
+                    SOFTWARE.set(software);
+                    let mut renderer = Renderer::new().unwrap();
+                    SOFTWARE.set(false);
+                    let bytes = renderer.capture(&ui, 100, 100).unwrap();
+                    let least = bytes.iter().min().unwrap();
+                    assert_eq!(*least, 255, "{w} by {h}, {degrees} degrees, software {software}");
+                }
+            }
+        }
+    }
+
     /// The pixels `renderer` holds after it drew a frame offscreen.
     fn last_frame(renderer: &Renderer) -> Vec<u8> {
         let (target, _, (w, h)) = renderer.offscreen.as_ref().unwrap();
         let encoder = renderer.device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         read_back(&renderer.device, &renderer.queue, encoder, target, (0, 0), (*w as u32, *h as u32), 4).unwrap()
+    }
+
+    #[test]
+    fn a_thin_cut_in_a_turned_box_leaves_no_more_than_its_width() {
+        for (w, h) in [(0.05, 40.), (40., 0.05), (0.05, 0.05)] {
+            for degrees in [17., 45., 90.] {
+                let cut = div().absolute().left(20.).top(10.).w(w).h(h).overflow_hidden();
+                let held = div().absolute().left(-20.).top(-20.).w(80.).h(80.).bg(rgb(0x000000));
+                let turned = div().absolute().left(20.).top(20.).size(60.).rotate(degrees).child(cut.child(held));
+                let page = div().size_full().bg(rgb(0xffffff)).child(turned);
+                let mut ui = Ui::new(Box::new(FakeText::default()), size(100., 100.), 1., page);
+                ui.prepare();
+                for software in [false, true] {
+                    SOFTWARE.set(software);
+                    let mut renderer = Renderer::new().unwrap();
+                    SOFTWARE.set(false);
+                    let bytes = renderer.capture(&ui, 100, 100).unwrap();
+                    let least = *bytes.iter().min().unwrap();
+                    // A twentieth of a pixel, and one step of rounding.
+                    assert!(least >= 241, "{w} by {h}, {degrees} degrees, software {software}: {least}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn what_fades_into_its_clip_from_outside_of_it_leaves_no_trail() {
+        let square = r#"<svg viewBox="0 0 8 8"><rect width="8" height="8"/></svg>"#;
+        for mask in [true, false] {
+            for degrees in [45., 90., 200.] {
+                let page = |renderer: &Renderer, color: u32| {
+                    let text = Box::new(crate::Text::new(renderer));
+                    let mut ui = Ui::new(text, size(200., 200.), 1., div().size_full().bg(rgb(0xffffff)));
+                    let id = ui.add_icon(organza::Icon::from_svg(square).unwrap());
+                    // Its right edge is the left edge of the clip.
+                    let ink = if mask {
+                        organza::icon(id).size(8.).left(-40.).top(36.).scale(9.).text_color(rgb(color))
+                    } else {
+                        div().size(72.).left(-72.).top(4.).bg(rgb(color))
+                    };
+                    let clip = div().absolute().left(100.).top(0.).w(90.).h(80.).overflow_hidden();
+                    let turned = div().absolute().left(10.).top(60.).w(190.).h(80.).rotate(degrees);
+                    ui.append(ui.root(), turned.child(clip.child(ink.absolute())));
+                    ui.prepare();
+                    ui
+                };
+                PARTIAL.set(true);
+                SOFTWARE.set(true);
+                let mut renderer = Renderer::new().unwrap();
+                PARTIAL.set(false);
+                SOFTWARE.set(false);
+                let mut ui = page(&renderer, 0x000000);
+                let clip = ui.children(ui.children(ui.root())[0])[0];
+                let ink = ui.children(clip)[0];
+                for color in [0x000000, 0xd02020, 0x2020d0] {
+                    ui.set_paint(ink, |p| {
+                        if mask {
+                            p.text_color = Some(rgb(color));
+                        } else {
+                            p.bg = rgb(color);
+                        }
+                    });
+                    ui.prepare();
+                    renderer.draw_offscreen(&ui, 200, 200).unwrap();
+                    let mut fresh = Renderer::new().unwrap();
+                    let whole = page(&fresh, color);
+                    let whole = fresh.capture(&whole, 200, 200).unwrap();
+                    // At 90 degrees the edge of a box is on the pixel grid.
+                    let fades = mask || degrees != 90.;
+                    assert_eq!(whole.iter().any(|&v| v != 255), fades, "mask {mask}, {degrees} degrees");
+                    let differ = far(&last_frame(&renderer), &whole, 200, 0);
+                    assert!(differ.is_empty(), "mask {mask}, {degrees} degrees, {color:x}: {} pixels", differ.len());
+                }
+                assert_eq!(renderer.partial_frames, 2, "mask {mask}, {degrees} degrees");
+            }
+        }
     }
 
     #[test]

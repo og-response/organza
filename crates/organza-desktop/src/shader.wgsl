@@ -207,10 +207,13 @@ fn clipped(v: VOut) -> bool {
     return v.open == 0u && (any(v.pos.xy < v.clip.xy) || any(v.pos.xy >= v.clip.zw));
 }
 
-// How much of the pixel the clip of a turned call leaves.
+// How much of the pixel the clip of a turned call leaves. On each axis that is no
+// more than the clip is wide, as the two smoothed edges of a thin one would leave half.
 fn cut_coverage(v: VOut) -> f32 {
     let inside = min(v.world - v.clip.xy, v.clip.zw - v.world) * v.scale;
-    return clamp(0.5 + inside.x, 0.0, 1.0) * clamp(0.5 + inside.y, 0.0, 1.0);
+    let wide = max((v.clip.zw - v.clip.xy) * v.scale, vec2<f32>(0.0));
+    let left = min(clamp(0.5 + inside, vec2<f32>(0.0), vec2<f32>(1.0)), wide);
+    return left.x * left.y;
 }
 
 @fragment

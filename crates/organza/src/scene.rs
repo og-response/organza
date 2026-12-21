@@ -1214,28 +1214,34 @@ impl Ui {
         (Rect::new(x, y, (right - x).max(0.), (bottom - y).max(0.)), corners)
     }
 
-    /// The device pixels the icon of node `n` covers, as x, y, width and height, for the node at `origin`.
-    fn icon_pixels(&self, n: u32, origin: Point) -> Option<[f32; 4]> {
+    /// The box the icon of node `n` is laid out in, for the node at `origin`, before it is put on device pixels.
+    fn fitted_icon(&self, n: u32, origin: Point) -> Option<Rect> {
         let node = &self.nodes[n as usize];
         let view = self.icon_of(node.icon?)?.view_box();
-        let drawn = fit(node.content_box(origin), (view.w, view.h), Fit::Contain).0;
+        Some(fit(node.content_box(origin), (view.w, view.h), Fit::Contain).0)
+    }
+
+    /// The device pixels the icon of node `n` covers, as x, y, width and height, for the node at `origin`.
+    fn icon_pixels(&self, n: u32, origin: Point) -> Option<[f32; 4]> {
+        let drawn = self.fitted_icon(n, origin)?;
         let s = self.scale;
         let (x0, y0) = ((drawn.x * s).round(), (drawn.y * s).round());
         Some([x0, y0, (drawn.right() * s).round() - x0, (drawn.bottom() * s).round() - y0])
     }
 
-    /// The centre of what node `n` at `origin` draws, which its own paint turns
-    /// about. An icon and a box are drawn on whole device pixels, so their centre
-    /// can be up to half a pixel from that of the layout box, and turned about
-    /// that one they would go round it. A canvas is drawn where it is laid out.
-    fn drawn_centre(&self, n: u32, origin: Point, xf: Transform) -> Point {
+    /// What the own paint of node `n` at `origin` turns about: the centre of its
+    /// box, moved by as much as putting what it draws on whole device pixels
+    /// moved that, which is up to half a pixel. About the centre itself an icon
+    /// or a box would go round its place. A canvas is drawn where it is laid out.
+    fn turning_centre(&self, n: u32, origin: Point, xf: Transform) -> Point {
         let node = &self.nodes[n as usize];
         let size = node.layout.size;
         let centre = Point { x: origin.x + size.width / 2., y: origin.y + size.height / 2. };
-        if let Some(pixels) = self.icon_pixels(n, origin) {
+        if let (Some(laid), Some(pixels)) = (self.fitted_icon(n, origin), self.icon_pixels(n, origin)) {
             let [x, y, w, h] = pixels.map(|v| v / self.scale);
             let (x, y) = moved_mask(x, y, centre, xf, self.scale);
-            Point { x: x + w * xf.scale / 2., y: y + h * xf.scale / 2. }
+            let (about, laid) = (xf.moved(centre, centre), xf.moved(centre, laid.center()));
+            Point { x: about.x + x + w * xf.scale / 2. - laid.x, y: about.y + y + h * xf.scale / 2. - laid.y }
         } else if node.painter.is_some() {
             xf.moved(centre, centre)
         } else {
@@ -1510,7 +1516,7 @@ impl Ui {
 
     /// Where the own paint of `node` is drawn, in the layer at `above` that it
     /// is encoded in. Its instances are scaled and moved by its transform, so
-    /// what is left is the rotation, about the centre of what it draws.
+    /// what is left is the rotation, about the centre of its box.
     fn place_turned(&self, node: u32, origin: Point, clip: Rect, above: Place) -> Place {
         let xf = self.shown_paint(node).transform;
         let rotation = Transform { rotate: xf.rotate, ..Transform::IDENTITY };
@@ -1518,7 +1524,7 @@ impl Ui {
             let clip = above.clip.intersect(&clip.mapped(|p| above.to_window(p)));
             return Place { clip, ..above };
         }
-        let pivot = above.to_window(self.drawn_centre(node, origin, xf));
+        let pivot = above.to_window(self.turning_centre(node, origin, xf));
         self.askew(above, rotation, above.offset, pivot, clip, None)
     }
 
@@ -1565,6 +1571,8 @@ impl Ui {
         } else {
             from_above = join_cuts(from_above, Some(clip));
         }
+        // An empty cut stays empty, and the box around it when it is turned does not.
+        let nothing_left = from_above.is_some_and(|r| r.is_empty());
         let from_above = from_above.map(|r| Rect::around(r.corners().map(|p| place.to_layer(above.to_window(p)))));
         place.cut = join_cuts(from_above, cut);
         if let Some(cut) = place.cut {
@@ -1572,7 +1580,10 @@ impl Ui {
             let edge = 1. / self.scale;
             let r = Rect::around(cut.corners().map(|p| place.to_window(p)));
             let r = Rect::new(r.x - edge, r.y - edge, r.w + 2. * edge, r.h + 2. * edge);
-            place.clip = if cut.is_empty() { Rect::default() } else { place.clip.intersect(&r) };
+            place.clip = place.clip.intersect(&r);
+        }
+        if nothing_left || place.cut.is_some_and(|cut| cut.is_empty()) {
+            place.clip = Rect::default();
         }
         place
     }

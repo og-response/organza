@@ -435,3 +435,131 @@ fn a_drag_past_the_edge_of_a_turned_box_scrolls_it_along_its_own_side() {
     let text = ui.selected_text().unwrap();
     assert!(text.starts_with("row 0\nrow 1\n") && text.ends_with("\nrow 39"), "{text}");
 }
+
+#[test]
+fn a_turned_label_does_not_take_the_selection_from_the_upright_row_beside_it() {
+    // The label is drawn from 20 to 40 across and from 20 to 80 down.
+    let label = line("label").absolute().left(0.).top(40.).w(60.).rotate(90.);
+    let row = line("row five").absolute().left(150.).top(5.);
+    let page = div().size_full().child(div().size_full().selectable().child(label).child(row));
+    let mut ui = Ui::new(Box::new(FakeText::default()), size(400., 200.), 1., page);
+    ui.prepare();
+    drag(&mut ui, at(30., 15.), at(340., 15.));
+    assert_eq!(ui.selected_text().as_deref(), Some("row five"));
+}
+
+#[test]
+fn a_press_on_a_row_of_a_turned_box_in_an_upright_region_lands_in_that_row() {
+    let names = ["row 0", "row 1", "row 2", "row 3", "row 4"];
+    let rows = div().absolute().left(100.).top(150.).rotate(30.).children(names.map(|name| line(name).w(200.)));
+    let page = div().size_full().child(div().size_full().selectable().child(rows));
+    let mut ui = Ui::new(Box::new(FakeText::default()), size(400., 400.), 1., page);
+    ui.prepare();
+    let (sin, cos) = f32::to_radians(30.).sin_cos();
+    let window = |x: f32, k: usize| {
+        let y = k as f32 * 20. - 40.;
+        at(200. + x * cos - y * sin, 200. + x * sin + y * cos)
+    };
+    for (k, name) in names.iter().enumerate() {
+        drag(&mut ui, window(-99., k), window(90., k));
+        assert_eq!(ui.selected_text().as_deref(), Some(*name));
+        ui.advance_to(ui.now + Duration::from_secs(1));
+    }
+}
+
+#[test]
+fn the_rows_of_a_turned_box_are_told_apart_beside_their_texts_too() {
+    const ROWS: usize = 5;
+    for degrees in [0., 15., 30., 45., 90., 135., 200., 300., -30.] {
+        for gap in [0., 8.] {
+            let rows = (0..ROWS).map(|k| line(&format!("row {k}")).w(200.));
+            let rows = div().absolute().left(200.).top(230.).flex_col().gap(gap).rotate(degrees).children(rows);
+            let page = div().size_full().child(div().size_full().selectable().child(rows));
+            let mut ui = Ui::new(Box::new(FakeText::default()), size(600., 600.), 1., page);
+            ui.prepare();
+            let height = ROWS as f32 * 20. + (ROWS - 1) as f32 * gap;
+            let (sin, cos) = f32::to_radians(degrees).sin_cos();
+            let window = |x: f32, y: f32| {
+                let (x, y) = (x - 100., y - height / 2.);
+                at(300. + x * cos - y * sin, 230. + height / 2. + x * sin + y * cos)
+            };
+            for k in 0..ROWS {
+                let top = k as f32 * (20. + gap);
+                // On the row, and in the half of each gap that is nearer to it.
+                for y in [top + 10., top + 0.1 - gap * 0.4, top + 19.9 + gap * 0.4] {
+                    for (from, to) in [(-20., 220.), (2., 198.)] {
+                        drag(&mut ui, window(from, y), window(to, y));
+                        let want = format!("row {k}");
+                        assert_eq!(
+                            ui.selected_text(),
+                            Some(want),
+                            "{degrees} degrees, gap {gap}, {from} to {to} at {y}"
+                        );
+                        ui.advance_to(ui.now + Duration::from_secs(1));
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn the_empty_corner_of_the_box_around_a_turned_label_is_not_the_label() {
+    // The label is drawn 24 away from the pointer, and the row 1 below it.
+    let label = line("label").absolute().left(70.).top(90.).w(60.).rotate(45.);
+    let row = line("row five").absolute().left(110.).top(77.);
+    let page = div().size_full().child(div().size_full().selectable().child(label).child(row));
+    let mut ui = Ui::new(Box::new(FakeText::default()), size(400., 200.), 1., page);
+    ui.prepare();
+    drag(&mut ui, at(112., 76.), at(124., 76.));
+    assert_eq!(ui.selected_text().as_deref(), Some("row"));
+}
+
+#[test]
+fn a_text_that_is_not_drawn_takes_no_press_and_stops_no_drag() {
+    for scale in [0., -1., f32::NAN] {
+        let gone = line("gone").absolute().left(0.).top(0.).w(60.).scale(scale);
+        let row = line("row").absolute().left(0.).top(30.);
+        let page = div().size_full().child(div().size_full().selectable().child(gone).child(row));
+        let mut ui = ui(page);
+        drag(&mut ui, at(0., 10.), at(60., 10.));
+        assert_eq!(ui.selected_text().as_deref(), Some("row"), "scale {scale}");
+    }
+}
+
+#[test]
+fn on_an_upright_page_a_press_lands_in_the_text_nearest_up_and_down_and_then_sideways() {
+    let mut rng = crate::tests::Rng(7);
+    let mut some = |n: usize| (rng.next() as usize % n) as f32;
+    for page in 0..60 {
+        let slots: Vec<Slot> = (0..8).map(|_| Slot::default()).collect();
+        let texts = slots.iter().enumerate().map(|(k, slot)| {
+            let el = line(&format!("word{k}")).absolute().left(some(300)).top(some(300)).w(20. + some(60));
+            el.scale([1., 2., 0.5][some(3) as usize]).slot(slot)
+        });
+        let region = div().size_full().selectable().children(texts.collect::<Vec<_>>());
+        let mut ui = Ui::new(Box::new(FakeText::default()), size(400., 400.), 1., div().size_full().child(region));
+        ui.prepare();
+        for _ in 0..20 {
+            let pos = at(some(400) + 0.375, some(400) + 0.375);
+            let far = |slot: &Slot| {
+                let b = ui.drawn_bounds(slot.get().unwrap()).unwrap();
+                let past = |v: f32, from: f32, to: f32| (from - v).max(v - to).max(0.);
+                (past(pos.y, b.y, b.bottom()), past(pos.x, b.x, b.right()))
+            };
+            let mut want = 0;
+            for k in 1..slots.len() {
+                if far(&slots[k]) < far(&slots[want]) {
+                    want = k;
+                }
+            }
+            // The second press selects the word.
+            for _ in 0..2 {
+                ui.dispatch(Event::MouseDown { pos });
+                ui.dispatch(Event::MouseUp { pos });
+            }
+            assert_eq!(ui.selected_text(), Some(format!("word{want}")), "page {page}, at {pos:?}");
+            ui.advance_to(ui.now + Duration::from_secs(1));
+        }
+    }
+}

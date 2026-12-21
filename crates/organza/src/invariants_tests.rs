@@ -885,9 +885,11 @@ mod exhaustive {
                 assert!(c.log.len() <= MAX_ENTRIES);
                 for since in 0..=version {
                     if let Some(found) = c.since(since, u32::MAX) {
+                        let mut covered = vec![false; writes.len() * 2];
+                        found.iter().for_each(|r| covered[r.start as usize..r.end as usize].fill(true));
                         for (v, at) in writes.iter().filter(|(v, _)| *v > since) {
                             assert!(
-                                found.iter().any(|r| r.contains(at)),
+                                covered[*at as usize],
                                 "write {at} at version {v} missing for since {since} (run {run}, i {i})"
                             );
                         }

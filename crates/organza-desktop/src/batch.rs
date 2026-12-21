@@ -32,11 +32,12 @@ pub(crate) fn reads_texture(kind: u32) -> bool {
 
 /// The order to draw `instances` in, as their indices, and the batches of
 /// that order as (from, to, reads a texture), positions in the order.
-/// `margin` is a pixel and a half of the target in the layer's units.
-pub(crate) fn batches(instances: &[Instance], margin: f32) -> (Vec<u32>, Vec<(u32, u32, bool)>) {
+/// `margin` is a pixel and a half of the target in the layer's units, and
+/// `turned` says whether the call is.
+pub(crate) fn batches(instances: &[Instance], margin: f32, turned: bool) -> (Vec<u32>, Vec<(u32, u32, bool)>) {
     let Some(first) = instances.first() else { return (Vec::new(), Vec::new()) };
     let first_reads = reads_texture(first.kind);
-    let boxes: Vec<[f32; 4]> = instances.iter().map(bounds).collect();
+    let boxes: Vec<[f32; 4]> = instances.iter().map(|i| bounds(i).drawn(turned, margin / 1.5)).collect();
     let grid = Grid::over(&boxes, margin);
     // The earlier instances in each cell, with their batches.
     let mut cells: Vec<Vec<(u32, u32)>> = vec![Vec::new(); grid.cols * grid.rows];
@@ -142,7 +143,7 @@ mod tests {
                 instances.push(at(KIND_GLYPH, x + 12., y + 4., 8., 12.));
             }
         }
-        let (order, runs) = batches(&instances, 1.5);
+        let (order, runs) = batches(&instances, 1.5, false);
         assert_eq!(runs, vec![(0, 120, false), (120, 360, true)]);
         assert!(order[..120].iter().all(|&i| instances[i as usize].kind == KIND_QUAD));
         // Within a batch the order is the call's.
@@ -160,7 +161,7 @@ mod tests {
             // Far away: it joins the first batch.
             at(KIND_QUAD, 500., 500., 10., 10.),
         ];
-        let (order, runs) = batches(&instances, 1.5);
+        let (order, runs) = batches(&instances, 1.5, false);
         assert_eq!(order, vec![0, 3, 1, 2]);
         assert_eq!(runs, vec![(0, 2, false), (2, 3, true), (3, 4, false)]);
     }
@@ -170,8 +171,8 @@ mod tests {
         // The mask has 8 texels in 80 units, so turned it reaches 5 past its box.
         let mask = Instance { data: [0., 0., 8., 8.], ..at(KIND_GLYPH, 10., 10., 80., 80.) };
         let instances = [at(KIND_QUAD, 0., 0., 9., 9.), mask, at(KIND_QUAD, 93., 10., 20., 20.)];
-        let (order, _) = batches(&instances, 1.5);
-        assert_eq!(order, vec![0, 1, 2]);
+        assert_eq!(batches(&instances, 1.5, true).0, vec![0, 1, 2]);
+        assert_eq!(batches(&instances, 1.5, false).0, vec![0, 2, 1], "upright the two do not meet");
     }
 
     #[test]
@@ -187,7 +188,7 @@ mod tests {
                 )
             })
             .collect();
-        let (mut order, runs) = batches(&instances, 1.5);
+        let (mut order, runs) = batches(&instances, 1.5, false);
         assert_eq!(runs.first().map(|r| r.0), Some(0));
         assert_eq!(runs.last().map(|r| r.1), Some(500));
         assert!(runs.windows(2).all(|w| w[0].1 == w[1].0 && w[0].2 != w[1].2));
@@ -197,6 +198,6 @@ mod tests {
 
     #[test]
     fn no_instances_make_no_batches() {
-        assert_eq!(batches(&[], 1.5), (vec![], vec![]));
+        assert_eq!(batches(&[], 1.5, false), (vec![], vec![]));
     }
 }
