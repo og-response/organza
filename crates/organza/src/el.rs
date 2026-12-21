@@ -1007,8 +1007,10 @@ impl El {
     /// [`Ui::hit_test`]. A value that is not finite counts as 0. The node gets its
     /// own layer, as [`El::scale`] does. A change of the angle lays out nothing.
     /// The first angle other than 0 encodes the part of the layer the node is
-    /// in, and no later one encodes anything, 0 included, so it can run every
-    /// frame, as from [`El::animate_loop`]. Not for the root.
+    /// in, and no later one encodes anything, so it can run every frame, as from
+    /// [`El::animate_loop`]. Coming back to 0 encodes nothing either, but when
+    /// that part of the layer is encoded for another reason while the angle is
+    /// 0, the next angle other than 0 is a first one again. Not for the root.
     ///
     /// ```
     /// use std::time::Duration;
