@@ -37,7 +37,7 @@ pub(crate) fn reads_texture(kind: u32) -> bool {
 pub(crate) fn batches(instances: &[Instance], margin: f32, turned: bool) -> (Vec<u32>, Vec<(u32, u32, bool)>) {
     let Some(first) = instances.first() else { return (Vec::new(), Vec::new()) };
     let first_reads = reads_texture(first.kind);
-    let boxes: Vec<[f32; 4]> = instances.iter().map(|i| bounds(i).drawn(turned)).collect();
+    let boxes: Vec<[f32; 4]> = instances.iter().map(|i| bounds(i).drawn(turned, margin / 1.5)).collect();
     let grid = Grid::over(&boxes, margin);
     // The earlier instances in each cell, with their batches.
     let mut cells: Vec<Vec<(u32, u32)>> = vec![Vec::new(); grid.cols * grid.rows];

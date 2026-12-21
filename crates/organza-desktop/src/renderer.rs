@@ -1611,6 +1611,59 @@ mod tests {
     }
 
     #[test]
+    fn what_fades_into_its_clip_from_outside_of_it_leaves_no_trail() {
+        let square = r#"<svg viewBox="0 0 8 8"><rect width="8" height="8"/></svg>"#;
+        for mask in [true, false] {
+            for degrees in [45., 90., 200.] {
+                let page = |renderer: &Renderer, color: u32| {
+                    let text = Box::new(crate::Text::new(renderer));
+                    let mut ui = Ui::new(text, size(200., 200.), 1., div().size_full().bg(rgb(0xffffff)));
+                    let id = ui.add_icon(organza::Icon::from_svg(square).unwrap());
+                    // Its right edge is the left edge of the clip.
+                    let ink = if mask {
+                        organza::icon(id).size(8.).left(-40.).top(36.).scale(9.).text_color(rgb(color))
+                    } else {
+                        div().size(72.).left(-72.).top(4.).bg(rgb(color))
+                    };
+                    let clip = div().absolute().left(100.).top(0.).w(90.).h(80.).overflow_hidden();
+                    let turned = div().absolute().left(10.).top(60.).w(190.).h(80.).rotate(degrees);
+                    ui.append(ui.root(), turned.child(clip.child(ink.absolute())));
+                    ui.prepare();
+                    ui
+                };
+                PARTIAL.set(true);
+                SOFTWARE.set(true);
+                let mut renderer = Renderer::new().unwrap();
+                PARTIAL.set(false);
+                SOFTWARE.set(false);
+                let mut ui = page(&renderer, 0x000000);
+                let clip = ui.children(ui.children(ui.root())[0])[0];
+                let ink = ui.children(clip)[0];
+                for color in [0x000000, 0xd02020, 0x2020d0] {
+                    ui.set_paint(ink, |p| {
+                        if mask {
+                            p.text_color = Some(rgb(color));
+                        } else {
+                            p.bg = rgb(color);
+                        }
+                    });
+                    ui.prepare();
+                    renderer.draw_offscreen(&ui, 200, 200).unwrap();
+                    let mut fresh = Renderer::new().unwrap();
+                    let whole = page(&fresh, color);
+                    let whole = fresh.capture(&whole, 200, 200).unwrap();
+                    // At 90 degrees the edge of a box is on the pixel grid.
+                    let fades = mask || degrees != 90.;
+                    assert_eq!(whole.iter().any(|&v| v != 255), fades, "mask {mask}, {degrees} degrees");
+                    let differ = far(&last_frame(&renderer), &whole, 200, 0);
+                    assert!(differ.is_empty(), "mask {mask}, {degrees} degrees, {color:x}: {} pixels", differ.len());
+                }
+                assert_eq!(renderer.partial_frames, 2, "mask {mask}, {degrees} degrees");
+            }
+        }
+    }
+
+    #[test]
     fn an_enlarged_icon_that_turns_leaves_no_trail() {
         let square = r#"<svg viewBox="0 0 8 8"><rect width="8" height="8"/></svg>"#;
         // The icon is enlarged by its own transform, or by that of the box around it.

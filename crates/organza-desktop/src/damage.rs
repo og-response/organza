@@ -178,7 +178,7 @@ impl Tracker {
         let touches = |at: &u32| {
             let i = order.get(*at as usize).copied().unwrap_or(*at) as usize;
             let Some(&b) = seen.bounds.get(i) else { return false };
-            let b = window(item, b.drawn(item.is_turned()), scale);
+            let b = window(item, b.through(item, scale), scale);
             b[0] < r[2] && r[0] < b[2] && b[1] < r[3] && r[1] < b[3]
         };
         let first = (range.0..range.1).find(touches)?;
@@ -190,26 +190,44 @@ impl Tracker {
 /// The bounds of an instance.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct Bounds {
-    /// In a call that is not turned.
-    upright: [f32; 4],
-    /// How much further a turned call reaches: half a texel of a mask, which is any
-    /// number of device pixels when it is drawn larger than it was made.
+    shape: [f32; 4],
+    clip: [f32; 4],
+    /// Half a texel of a mask, which is any number of device pixels when it is
+    /// drawn larger than it was made: a turned call reaches as much further.
     pad: f32,
 }
 
 impl Bounds {
-    /// The bounds in a call that is `turned` or not. Empty ones stay empty.
-    pub(crate) fn drawn(&self, turned: bool) -> [f32; 4] {
-        let ([x0, y0, x1, y1], pad) = (self.upright, self.pad);
-        if turned && x1 > x0 && y1 > y0 { [x0 - pad, y0 - pad, x1 + pad, y1 + pad] } else { self.upright }
+    /// The bounds in a call that is `turned` or not, whose device pixel is `px`. A
+    /// turned call smooths the edge of the shape and that of the clip, so a shape
+    /// just outside of its clip shows in it. Empty bounds stay empty.
+    pub(crate) fn drawn(&self, turned: bool, px: f32) -> [f32; 4] {
+        if turned && !is_empty(self.shape) && !is_empty(self.clip) {
+            meet(grown(self.shape, self.pad.max(px)), grown(self.clip, px))
+        } else {
+            meet(self.shape, self.clip)
+        }
+    }
+
+    /// The bounds in the call `item`.
+    fn through(&self, item: &DrawItem, scale: f32) -> [f32; 4] {
+        self.drawn(item.is_turned(), 1. / (scale * item.zoom).max(1e-3))
     }
 }
 
-/// The bounds of what an instance may touch, in its layer's coordinates,
-/// cut by its clip: the shape of its kind, as the vertex shader places it.
+fn is_empty(b: [f32; 4]) -> bool {
+    !(b[2] > b[0] && b[3] > b[1])
+}
+
+fn grown([x0, y0, x1, y1]: [f32; 4], by: f32) -> [f32; 4] {
+    [x0 - by, y0 - by, x1 + by, y1 + by]
+}
+
+/// The bounds of what an instance may touch, in its layer's coordinates: the
+/// shape of its kind, as the vertex shader places it, and its clip.
 pub(crate) fn bounds(i: &Instance) -> Bounds {
     let [x, y, z, w] = i.rect;
-    let b = match i.kind {
+    let shape = match i.kind {
         // A line from (x, y) to (z, w), data.x thick.
         3 => {
             let pad = i.data[0];
@@ -232,12 +250,11 @@ pub(crate) fn bounds(i: &Instance) -> Bounds {
         }
         _ => [x, y, x + z, y + w],
     };
-    let c = i.clip;
     let texel = match i.kind {
         KIND_GLYPH | KIND_COLOR_GLYPH => (z / i.data[2].max(1.)).max(w / i.data[3].max(1.)),
         _ => 0.,
     };
-    Bounds { upright: [b[0].max(c[0]), b[1].max(c[1]), b[2].min(c[2]), b[3].min(c[3])], pad: 0.5 * texel }
+    Bounds { shape, clip: i.clip, pad: 0.5 * texel }
 }
 
 /// Layer bounds in device pixels of the window, through `item`, with the margin.
@@ -280,7 +297,7 @@ fn whole_call(
 ) -> [f32; 4] {
     let c = cut(item, scale, size);
     let Some(drawn) = drawn else { return c };
-    let drawn = drawn.map(|b| b.drawn(item.is_turned())).filter(|b| b[2] > b[0] && b[3] > b[1]);
+    let drawn = drawn.map(|b| b.through(item, scale)).filter(|b| !is_empty(*b));
     let Some(all) = drawn.reduce(|a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]) else {
         return [0.; 4];
     };
@@ -294,11 +311,11 @@ fn meet(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
 
 /// Marks instance `i` of bounds `b` through every call in `calls` that draws it.
 fn mark_through(tiles: &mut Tiles, calls: &[&DrawItem], i: usize, b: Bounds, scale: f32, size: (usize, usize)) {
-    if !(b.upright[2] > b.upright[0] && b.upright[3] > b.upright[1]) {
-        return;
-    }
     for item in calls.iter().filter(|item| (item.start as usize..(item.start + item.len) as usize).contains(&i)) {
-        tiles.mark(meet(window(item, b.drawn(item.is_turned()), scale), cut(item, scale, size)));
+        let drawn = b.through(item, scale);
+        if !is_empty(drawn) {
+            tiles.mark(meet(window(item, drawn, scale), cut(item, scale, size)));
+        }
     }
 }
 
@@ -467,9 +484,9 @@ mod tests {
             kind: 3,
             ..Default::default()
         };
-        assert_eq!(bounds(&line).drawn(true), [8., 8., 32., 22.]);
+        assert_eq!(bounds(&line).drawn(true, 0.), [8., 8., 32., 22.]);
         let arc = Instance { rect: [50., 50., 10., 2.], clip: [0., 0., 55., 100.], kind: 5, ..Default::default() };
-        assert_eq!(bounds(&arc).drawn(true), [38., 38., 55., 62.]);
+        assert_eq!(bounds(&arc).drawn(true, 0.), [38., 38., 55., 62.]);
     }
 
     #[test]
@@ -479,9 +496,25 @@ mod tests {
             bounds(&Instance { rect, data, clip: organza::scene::NO_CLIP, kind, ..Default::default() })
         };
         for kind in [KIND_GLYPH, KIND_COLOR_GLYPH] {
-            assert_eq!(mask([10., 10., 80., 80.], kind).drawn(true), [5., 5., 95., 95.]);
-            assert_eq!(mask([10., 10., 80., 80.], kind).drawn(false), [10., 10., 90., 90.]);
-            assert_eq!(mask([10., 10., 0., 0.], kind).drawn(true), [10.; 4], "a spare draws nothing");
+            assert_eq!(mask([10., 10., 80., 80.], kind).drawn(true, 0.), [5., 5., 95., 95.]);
+            assert_eq!(mask([10., 10., 80., 80.], kind).drawn(false, 0.), [10., 10., 90., 90.]);
+            assert_eq!(mask([10., 10., 0., 0.], kind).drawn(true, 0.), [10.; 4], "a spare draws nothing");
+        }
+    }
+
+    #[test]
+    fn a_shape_beside_its_clip_shows_in_it_in_a_turned_call_only() {
+        let at = |kind, w| Instance { rect: [0., 0., w, 80.], data: [0., 0., 8., 8.], kind, ..Default::default() };
+        let beside = |i: Instance| bounds(&Instance { clip: [80., 0., 200., 80.], ..i });
+        // Half a texel is 5 here, and a device pixel 1.
+        assert_eq!(beside(at(KIND_GLYPH, 80.)).drawn(true, 1.), [79., -1., 85., 81.]);
+        assert_eq!(beside(at(0, 80.)).drawn(true, 1.), [79., -1., 81., 81.]);
+        for kind in [0, KIND_GLYPH] {
+            assert!(is_empty(beside(at(kind, 80.)).drawn(false, 1.)));
+            assert!(is_empty(beside(at(kind, 60.)).drawn(true, 1.)), "too far from it");
+            assert!(is_empty(beside(at(kind, 0.)).drawn(true, 1.)), "a spare draws nothing");
+            let closed = Instance { clip: [40., 0., 40., 80.], ..at(kind, 80.) };
+            assert!(is_empty(bounds(&closed).drawn(true, 1.)), "an empty clip leaves nothing");
         }
     }
 
