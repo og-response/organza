@@ -105,10 +105,12 @@ the calls apart, so a chevron that opens and closes, or a spinner that passes
 for another reason while the angle is 0. A software adapter repaints a changed call
 whole, but only around its instances when it is turned in one of the two frames.
 
-Boxes and icons are drawn on whole device pixels, so the centre of what is drawn can be
-half a pixel from that of the layout box. The own paint turns about the centre of
-what it draws, and the node's layer about the centre of its box on whole pixels. So an icon,
-turned itself or filling a box that turns, stays in its place at every angle.
+A node turns about the centre of its box, padding included. Boxes and icons are drawn on whole
+device pixels, up to half a pixel from where they are laid out, and the centre moves with them: the
+own paint of a node with an icon turns about the centre of the box plus the rounding of the icon, that of
+another node, and the node's layer, about the centre of the box on whole pixels. So an
+icon in the middle of its box stays in its place at every angle, and hit testing, which
+turns about the layout centre, is never more than that half pixel off.
 
 A rectangle that cuts is upright in the layer it comes from. The cut of what is
 above a turned node is upright in the window, so it stays in `DrawItem::clip`. The

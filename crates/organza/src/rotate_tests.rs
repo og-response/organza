@@ -285,12 +285,14 @@ fn what_is_drawn_stays_in_its_place_while_it_turns() {
                     let mut ui = Ui::new(Box::new(FakeText::default()), size(100., 100.), scale, div().size_full());
                     let square = r#"<svg viewBox="0 0 24 24"><rect x="2" y="2" width="20" height="20"/></svg>"#;
                     let id = ui.add_icon(Icon::from_svg(square).expect("an icon"));
-                    let el = match what {
-                        "icon" => icon(id).size(16.),
-                        "padded icon" => icon(id).size(23.).pl(3.3).pt(1.6),
-                        "box" => div().size(16.3).bg(rgb(1)),
-                        _ => div().size(16.3).child(icon(id).size_full()),
+                    // With how far the middle of what is drawn is laid out from that of the box.
+                    let (el, off) = match what {
+                        "icon" => (icon(id).size(16.), point(0., 0.)),
+                        "padded icon" => (icon(id).size(23.).pl(3.3).pt(1.6), point(1.65, 0.8)),
+                        "box" => (div().size(16.3).bg(rgb(1)), point(0., 0.)),
+                        _ => (div().size(16.3).child(icon(id).size_full()), point(0., 0.)),
                     };
+                    let off = point(off.x * zoomed * scale, off.y * zoomed * scale);
                     let el = el.absolute().left(at).top(at + 0.15).translate(moved, -moved).scale(zoomed);
                     ui.append(ui.root(), el.rotate(0.).slot(&a));
                     ui.prepare();
@@ -299,12 +301,46 @@ fn what_is_drawn_stays_in_its_place_while_it_turns() {
                         ui.set_paint(a.get().unwrap(), |p| p.transform.rotate = 45. * eighth as f32);
                         ui.prepare();
                         let now = middle_drawn(&ui);
+                        let (sin, cos) = f32::to_radians(45. * eighth as f32).sin_cos();
+                        let want = point(
+                            rest.x - off.x + off.x * cos - off.y * sin,
+                            rest.y - off.y + off.x * sin + off.y * cos,
+                        );
                         assert!(
-                            (now.x - rest.x).abs() < 1e-3 && (now.y - rest.y).abs() < 1e-3,
-                            "{what} at {at}, scale {scale}, moved {moved}, zoomed {zoomed}, eighth {eighth}: {rest:?} to {now:?}"
+                            (now.x - want.x).abs() < 1e-3 && (now.y - want.y).abs() < 1e-3,
+                            "{what} at {at}, scale {scale}, moved {moved}, zoomed {zoomed}, eighth {eighth}: {want:?} to {now:?}"
                         );
                     }
                 }
+            }
+        }
+    }
+}
+
+#[test]
+fn an_icon_with_uneven_padding_turns_about_its_box_as_its_hits_do() {
+    for scale in [1., 1.25, 2.] {
+        let a = Slot::default();
+        let mut ui = Ui::new(Box::new(FakeText::default()), size(400., 300.), scale, div().size_full());
+        let square = r#"<svg viewBox="0 0 24 24"><rect x="2" y="2" width="20" height="20"/></svg>"#;
+        let id = ui.add_icon(Icon::from_svg(square).expect("an icon"));
+        let el = icon(id).w(56.).h(16.).pl(40.).bg(rgb(1)).absolute().left(100.3).top(100.).rotate(0.);
+        ui.append(ui.root(), el.slot(&a));
+        let node = a.get().unwrap();
+        for degrees in [0., 30., 90., 180., 270.] {
+            ui.set_paint(node, |p| p.transform.rotate = degrees);
+            ui.prepare();
+            let item = ui.plan().iter().find(|item| item.len == 2).expect("the fill and the icon");
+            let fill = rect_of(&ui.layer_instances(item.layer).0[item.start as usize]);
+            let drawn = Rect::around(fill.corners().map(|p| item.to_window(p)));
+            let said = ui.drawn_bounds(node).unwrap();
+            for (a, b) in [(drawn.x, said.x), (drawn.y, said.y), (drawn.w, said.w), (drawn.h, said.h)] {
+                assert!((a - b).abs() <= 1.5 / scale, "scale {scale}, {degrees} degrees: {drawn:?} and not {said:?}");
+            }
+            // Near both ends of the fill as it is drawn.
+            for x in [fill.x + 3., fill.x + fill.w - 3.] {
+                let p = item.to_window(point(x, fill.y + 8.));
+                assert_eq!(ui.hit_test(p), Some(node), "scale {scale}, {degrees} degrees, at {p:?}");
             }
         }
     }
