@@ -19,7 +19,7 @@ use objc2_metal::{
     MTLTextureUsage,
 };
 use objc2_quartz_core::{CAMetalDrawable, CAMetalLayer};
-use organza::scene::{Instance, KIND_ARC, KIND_GLYPH, KIND_POLY4, KIND_QUAD, KIND_SEGMENT, KIND_SHADOW};
+use organza::scene::{Instance, KIND_ARC, KIND_GLYPH, KIND_POLY4, KIND_QUAD, KIND_SEGMENT, KIND_SHADOW, buffer_room};
 use organza::{Color, ImageId, Trim, Ui};
 use rustc_hash::FxHashMap;
 
@@ -375,26 +375,18 @@ impl Renderer {
         self.see_through = see_through;
     }
 
-    /// Gives GPU memory back that a window at rest does not need: the spare
-    /// buffers of each layer and the targets, and for [`Trim::Hidden`] every
-    /// buffer and image. The next frame makes again what it draws. Call it
-    /// with [`Ui::trim_memory`]. A command buffer keeps what it reads, so
+    /// Gives GPU memory back that a window at rest does not need: the targets
+    /// and the buffers of every layer, and for [`Trim::Hidden`] the images too.
+    /// The screen keeps the last frame, and the next one copies the instances
+    /// it draws from the `Ui` again. Call it with [`Ui::trim_memory`].
+    /// A command buffer keeps what it reads, so
     /// frames in flight still finish.
     pub fn trim(&mut self, how: Trim) {
         self.offscreen = None;
         self.depth = None;
-        match how {
-            Trim::Idle => {
-                for layer in &mut self.layers {
-                    let newest = layer.buffers.iter().map(|b| b.version).max();
-                    layer.buffers.retain(|b| Some(b.version) == newest);
-                    layer.buffers.shrink_to_fit();
-                }
-            }
-            Trim::Hidden => {
-                self.layers = Vec::new();
-                self.images = FxHashMap::default();
-            }
+        self.layers = Vec::new();
+        if how == Trim::Hidden {
+            self.images = FxHashMap::default();
         }
     }
 
@@ -426,7 +418,7 @@ impl Renderer {
         let index = match free {
             Some(index) => index,
             None => {
-                let capacity = bytes.next_power_of_two();
+                let capacity = buffer_room(bytes);
                 let buffer =
                     self.device.newBufferWithLength_options(capacity, MTLResourceOptions::StorageModeShared)?;
                 gpu.buffers.push(GpuBuffer { buffer, capacity, version: 0, kinds: 0, last_frame: None });
@@ -824,6 +816,21 @@ mod tests {
             "{} buffers",
             renderer.layers[layer].buffers.len()
         );
+    }
+
+    #[test]
+    fn a_window_at_rest_holds_no_layer_buffer_and_the_next_frame_is_the_same() {
+        let mut renderer = Renderer::new().unwrap();
+        let (mut ui, quads, _) = layered(4000);
+        run(&mut renderer, &mut ui, 2);
+        ui.trim_memory(Trim::Idle);
+        renderer.trim(Trim::Idle);
+        assert!(renderer.layers.is_empty());
+        ui.set_bg(quads[1].get().unwrap(), rgb(0x00ff00));
+        ui.prepare();
+        let after = renderer.capture(&ui, 100, 100);
+        let new = Renderer::new().unwrap().capture(&ui, 100, 100);
+        assert!(after == new, "a change after the rest is drawn");
     }
 
     #[test]

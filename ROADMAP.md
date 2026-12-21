@@ -84,13 +84,13 @@ app. Speed claims are measured.
   change. A text in one of 10 000 rows lays out at most four boxes, not 10 007,
   and takes 0.1 to 3 us instead of 1.2 ms. See `docs/DESIGN.md`
 - Memory given back at rest and when hidden, and system glass on macOS.
+- Less memory for layers that do not change.
 
 ## Next: 0.1
 
-1. Less memory for layers that do not change.
-2. Final benchmarks, hand checks (with VoiceOver too), and what the new-user
+1. Final benchmarks, hand checks (with VoiceOver too), and what the new-user
    trial and the code review found.
-3. Publishing.
+2. Publishing.
 
 ## After 0.1
 

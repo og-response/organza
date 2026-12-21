@@ -357,6 +357,8 @@ pub(crate) struct Layer {
     /// The buffer a partial encode writes into before the swap. It belongs
     /// to this layer, so no layer keeps the capacity of another.
     pub spare: Vec<Instance>,
+    /// The frame that last wrote into `spare`. See [`Ui::drop_old_spares`].
+    pub spare_frame: u64,
     /// Which instances changed at which version, for the renderers' partial copies.
     pub changes: Changes,
     pub scroll: Point,
@@ -930,6 +932,7 @@ impl Ui {
             needs_encode: true,
             partial: false,
             spare: Vec::new(),
+            spare_frame: 0,
             changes: Changes::default(),
             scroll: Point::default(),
             dirty: Vec::new(),

@@ -13,7 +13,7 @@ use std::ops::Range;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
-use organza::scene::Instance;
+use organza::scene::{Instance, buffer_room};
 use organza::{Color, ImageId, Trim, Ui};
 use rustc_hash::FxHashMap;
 
@@ -516,8 +516,8 @@ impl Renderer {
     }
 
     /// Writes `layer`'s instances to its vertex buffer, unless the buffer
-    /// already holds this version. The buffer grows to a power of two that
-    /// fits, and is made smaller when the layer has shrunk by four times.
+    /// already holds this version. The buffer grows to [`buffer_room`],
+    /// and is made smaller when the layer has shrunk by four times.
     /// An old buffer gets the ranges that changed since its version, and a new
     /// one gets every instance.
     fn upload(&mut self, ui: &Ui, layer: u32, plan: &[organza::scene::DrawItem]) {
@@ -529,7 +529,7 @@ impl Renderer {
         let bytes = (instances.len() * INSTANCE_SIZE).max(MIN_BUFFER as usize) as u64;
         let mut since = gpu.version;
         if gpu.buffer.is_none() || gpu.capacity < bytes || gpu.capacity > 4 * bytes {
-            gpu.capacity = bytes.next_power_of_two();
+            gpu.capacity = buffer_room(bytes as usize) as u64;
             gpu.buffer = Some(self.device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("organza layer"),
                 size: gpu.capacity,
@@ -597,13 +597,14 @@ impl Renderer {
     }
 
     /// Gives GPU memory back that a window at rest does not need: the
-    /// offscreen target, and for [`Trim::Hidden`] the buffers, the images and
-    /// the kept canvas too. The next frame makes again what it draws. Call it
+    /// offscreen target and the buffers of every layer, and for
+    /// [`Trim::Hidden`] the images and the kept canvas too. The next frame
+    /// copies the instances it draws from the `Ui` again. Call it
     /// right after [`Ui::trim_memory`], which empties the atlases.
     pub fn trim(&mut self, how: Trim) {
         self.offscreen = None;
+        self.layers = Vec::new();
         if how == Trim::Hidden {
-            self.layers = Vec::new();
             self.uniforms = None;
             let images = std::mem::take(&mut self.images).len();
             self.retire(images);
@@ -2179,6 +2180,21 @@ mod tests {
         run(&mut renderer, &mut ui, 1);
         assert!(renderer.layers[layer].capacity > before);
         assert_eq!(renderer.layers[layer].capacity, (43 * INSTANCE_SIZE as u64).next_power_of_two());
+    }
+
+    #[test]
+    fn a_window_at_rest_holds_no_layer_buffer_and_the_next_frame_is_the_same() {
+        let mut renderer = Renderer::new().unwrap();
+        let (mut ui, quads, _) = layered(4000);
+        run(&mut renderer, &mut ui, 2);
+        ui.trim_memory(Trim::Idle);
+        renderer.trim(Trim::Idle);
+        assert!(renderer.layers.is_empty());
+        ui.set_bg(quads[1].get().unwrap(), rgb(0x00ff00));
+        ui.prepare();
+        let after = renderer.capture(&ui, 100, 100).unwrap();
+        let new = Renderer::new().unwrap().capture(&ui, 100, 100).unwrap();
+        assert!(after == new, "a change after the rest is drawn");
     }
 
     #[test]

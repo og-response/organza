@@ -85,6 +85,18 @@ pub const KIND_COLOR_GLYPH: u32 = 8;
 /// 255: tl, tr, br, bl from the low byte.
 pub const KIND_INSET_SHADOW: u32 = 9;
 
+/// For how many frames what is not used is kept, in case it is used again.
+const SPARE_FRAMES: u64 = 120;
+
+/// The size in bytes to give a GPU buffer for `bytes` bytes of a layer's
+/// instances, so that a layer which grows a little does not need a new one.
+/// Up to 64 KiB it is a power of two. A bigger buffer has at most an eighth
+/// to spare, since the layer may never grow and its room is memory too.
+pub fn buffer_room(bytes: usize) -> usize {
+    let whole = bytes.next_power_of_two();
+    if whole <= 64 << 10 { whole } else { bytes.next_multiple_of(whole / 16) }
+}
+
 /// One quad, glyph or shadow. The layout matches the Metal shader's.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -248,7 +260,8 @@ impl Ui {
         self.paint_dirty.clear();
         self.encode_pending();
         self.build_plan();
-        self.shapes.collect(self.frame, 120);
+        self.shapes.collect(self.frame, SPARE_FRAMES);
+        self.drop_old_spares();
         self.wants_frame = self.requested || self.transition_running() || self.timed_running();
         self.last_stats = std::mem::take(&mut self.work);
         &self.plan
@@ -277,6 +290,20 @@ impl Ui {
         self.encode_changed_layers();
         let still_out_of_room = self.text.out_of_room();
         self.atlas_hold = still_out_of_room.then(|| self.now + ATLAS_HOLD);
+    }
+
+    /// Frees the second buffer of each layer that no partial encode used for a
+    /// while. A window that animates one thing never rests, so no trim comes
+    /// for the layers around it. Looks only now and then, as it visits every layer.
+    fn drop_old_spares(&mut self) {
+        if !self.frame.is_multiple_of(SPARE_FRAMES / 2) {
+            return;
+        }
+        for layer in &mut self.layers {
+            if layer.spare.capacity() > 0 && self.frame - layer.spare_frame > SPARE_FRAMES {
+                layer.spare = Vec::new();
+            }
+        }
     }
 
     /// Encodes every live layer that needs it.
@@ -597,6 +624,7 @@ impl Ui {
             }
             layer.spare = old;
             layer.spare.clear();
+            layer.spare_frame = self.frame;
         } else {
             layer.changes.reset(layer.version);
         }

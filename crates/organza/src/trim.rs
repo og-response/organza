@@ -11,7 +11,8 @@ use crate::tree::{NONE, Node, Ui};
 pub enum Trim {
     /// The window is shown and nothing has moved for a while. Drops the spare
     /// buffers, the shaped text that no node shows and the room of removed
-    /// nodes. The next frame encodes nothing more than it would have.
+    /// nodes. The next frame encodes nothing more than it would have. A
+    /// renderer drops its GPU buffers too, and copies them anew for that frame.
     Idle,
     /// Nobody sees the window. Drops, on top of [`Trim::Idle`], everything that
     /// can be made again from the tree: the instances of every layer, and the
@@ -133,7 +134,7 @@ mod tests {
     use std::rc::Rc;
 
     use super::*;
-    use crate::scene::Instance;
+    use crate::scene::{Instance, buffer_room};
     use crate::text::FakeText;
     use crate::{El, NodeId, canvas, div, rgb, size, text};
 
@@ -235,6 +236,45 @@ mod tests {
         assert_eq!(Rc::strong_count(&held), 2);
         ui.remove(id);
         assert_eq!(Rc::strong_count(&held), 1);
+    }
+
+    #[test]
+    fn a_still_layer_gives_its_second_buffer_back_while_the_window_animates() {
+        let mut ui = ui(div());
+        let page = add(&mut ui, rows(200).layer());
+        let hot = add(&mut ui, div().w(5.).h(5.).bg(rgb(1)));
+        ui.prepare();
+        // More rows than are written in place, so the encode is a partial one.
+        for n in ui.children(page).iter().take(120).copied().collect::<Vec<_>>() {
+            ui.set_text(n, "a longer row than it was");
+        }
+        ui.prepare();
+        let layer = ui.nodes[page.idx as usize].own_layer as usize;
+        let before = ui.layer_instances(layer as u32).0.to_vec();
+        assert!(ui.layers[layer].spare.capacity() > 0, "a partial encode keeps the old buffer");
+        for step in 0..60 {
+            ui.set_bg(hot, rgb(step));
+            ui.prepare();
+        }
+        assert!(ui.layers[layer].spare.capacity() > 0, "it may be used again soon");
+        for step in 0..180 {
+            ui.set_bg(hot, rgb(step));
+            ui.prepare();
+        }
+        assert_eq!(ui.layers[layer].spare.capacity(), 0);
+        assert!(ui.layer_instances(layer as u32).0 == before);
+    }
+
+    #[test]
+    fn a_big_buffer_has_at_most_an_eighth_to_spare() {
+        assert_eq!(buffer_room(64), 64);
+        assert_eq!(buffer_room(65), 128);
+        assert_eq!(buffer_room(64 << 10), 64 << 10);
+        for bytes in [(64 << 10) + 64, 100_000, 1 << 20, (1 << 20) + 64, 41_529_024] {
+            let room = buffer_room(bytes);
+            assert!(room >= bytes && room - bytes <= bytes / 8, "{room} bytes for {bytes}");
+            assert_eq!(room % 4, 0, "wgpu wants whole words");
+        }
     }
 
     #[test]

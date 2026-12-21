@@ -1476,8 +1476,23 @@ seconds after it can no longer be seen. An app calls nothing for it.
 
 | The window | What goes |
 | --- | --- |
-| is shown and still (`Trim::Idle`) | spare GPU buffers, shaped text that no node shows, the room of removed nodes |
-| is hidden (`Trim::Hidden`) | that, and all that the tree can make again: instances, GPU buffers, image textures, and the glyph and icon atlases |
+| is shown and still (`Trim::Idle`) | the GPU buffers of every layer, spare buffers, shaped text that no node shows, the room of removed nodes |
+| is hidden (`Trim::Hidden`) | that, and all that the tree can make again: instances, image textures, and the glyph and icon atlases |
+
+The instances of a layer are kept twice while a window draws: by the `Ui`, which patches
+them, and in a GPU buffer. The GPU reads nothing while nothing is drawn, so a window at
+rest keeps the first copy only. The next frame copies it again. Measured on 19 December
+2026 on one Mac (a page of text rows in one layer, at rest, footprint of the process):
+
+| Rows | Instances | Metal before | Metal now | wgpu before | wgpu now | First frame after the rest, Metal |
+| --- | --- | --- | --- | --- | --- | --- |
+| 300 | 0.6 MB | 19 MB | 18 MB | 27 MB | 26 MB | about the same |
+| 4000 | 7.7 MB | 60 MB | 52 MB | 80 MB | 73 MB | 1.2 to 2.3 ms |
+| 20 000 | 39.6 MB | 214 MB | 150 MB | 277 MB | 213 MB | 1.2 to 4.8 ms |
+
+A window that animates never rests. There, a layer that has not changed for about 120
+frames gives up its second buffer for encoding, and a GPU buffer over 64 KiB has at most
+an eighth to spare, not up to its own size again.
 
 A hidden window runs `App::frame` for `wake_at` and draws nothing. When it is shown
 again the next frame makes everything anew, with the same pixels. The images you added
