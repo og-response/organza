@@ -714,7 +714,7 @@ fn row(index: usize, anchor: Rc<Cell<usize>>) -> El {
 They are the keys held at the event the handler runs for: a click runs at the
 release, so it sees a Shift that went down after the press, and not one that was let
 go before the release, as on the web. A click made with Enter or Space has the
-modifiers of that key press. On Windows and Linux Control is `command`, as in `Key`.
+modifiers of that key press, and one made by a screen reader has none. On Windows and Linux Control is `command`, as in `Key`.
 A window that loses the keyboard lets go of them all. A test sets them with
 `Ui::set_modifiers` before it dispatches the click.
 

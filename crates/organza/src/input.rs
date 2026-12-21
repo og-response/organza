@@ -119,7 +119,9 @@ impl Ui {
     /// else with one, as a Shift-click that selects a range. A click runs at
     /// the release of the button, so its handler gets the keys held then, as on
     /// the web, and not those of the press. Enter and Space click with the
-    /// modifiers of the key press. None are held once the window lost the keyboard.
+    /// modifiers of the key press, and a press by a screen reader
+    /// ([`Ui::access_press`]) with none. None are held once the window lost the
+    /// keyboard.
     pub fn modifiers(&self) -> KeyModifiers {
         self.modifiers
     }

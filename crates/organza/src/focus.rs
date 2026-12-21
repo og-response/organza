@@ -125,10 +125,15 @@ impl Ui {
     /// the handlers run, [`Ui::modifiers`] gives the modifiers of `key`. Returns
     /// whether anything reacted.
     pub fn key(&mut self, key: &Key) -> bool {
-        let held = std::mem::replace(&mut self.modifiers, key.modifiers());
-        let used = self.route_key(key);
+        self.with_modifiers(key.modifiers(), |ui| ui.route_key(key))
+    }
+
+    /// Runs `act` with [`Ui::modifiers`] at `modifiers`, and then puts back the ones that are held.
+    pub(crate) fn with_modifiers(&mut self, modifiers: KeyModifiers, act: impl FnOnce(&mut Ui) -> bool) -> bool {
+        let held = std::mem::replace(&mut self.modifiers, modifiers);
+        let done = act(self);
         self.modifiers = held;
-        used
+        done
     }
 
     fn route_key(&mut self, key: &Key) -> bool {
