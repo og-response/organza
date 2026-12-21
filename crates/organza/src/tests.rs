@@ -524,6 +524,105 @@ pub(crate) fn all_nodes(ui: &Ui) -> Vec<NodeId> {
     out
 }
 
+/// A frame, to compare with the one a full rebuild gives.
+///
+/// A node whose angle is 0 again keeps draw calls of its own, with the clip from its ancestors in the call and not
+/// in its instances. A rebuild gives it neither. So where there is such a node, its clips are left out of the
+/// instances, and each instance is compared with the place it is drawn at and what is left of it by every cut.
+pub(crate) struct FrameSeen {
+    /// The own instances of the nodes with calls of their own and no angle, as their layer and range.
+    rested: Vec<(u32, std::ops::Range<usize>)>,
+    instances: Vec<(u32, Vec<Instance>)>,
+    plan: Vec<DrawItem>,
+    drawn: Vec<(DrawItem, Instance, [f32; 8])>,
+}
+
+impl FrameSeen {
+    pub(crate) fn of(ui: &Ui) -> FrameSeen {
+        let own = ui.nodes.iter().filter(|n| n.live && n.inst_epoch != 0 && n.turns);
+        let rested = own
+            .filter(|n| {
+                n.paint.transform.rotate == 0. && n.anim.as_deref().is_none_or(|a| a.from.transform.rotate == 0.)
+            })
+            .map(|n| (n.layer, n.inst_start as usize..(n.inst_start + n.inst_len) as usize))
+            .collect();
+        let drawn = ui.plan().iter().flat_map(|item| {
+            let own = &ui.layer_instances(item.layer).0[item.start as usize..][..item.len as usize];
+            own.iter().filter(|i| !is_spare(i)).filter_map(|i| Some((what(item), unclipped(i), cuts(item, i)?)))
+        });
+        FrameSeen { rested, instances: raw_instances(ui), plan: ui.plan().to_vec(), drawn: drawn.collect() }
+    }
+
+    /// Whether a node had calls of its own and no angle.
+    pub(crate) fn has_rested(&self) -> bool {
+        !self.rested.is_empty()
+    }
+
+    /// The instances that draw, without the clips of the ranges in `rested`.
+    fn instances_without(&self, rested: &[(u32, std::ops::Range<usize>)]) -> Vec<(u32, Vec<Instance>)> {
+        let mut all = self.instances.clone();
+        for (layer, own) in &mut all {
+            for (_, range) in rested.iter().filter(|(l, _)| l == layer) {
+                own[range.clone()].iter_mut().filter(|i| !is_spare(i)).for_each(|i| *i = unclipped(i));
+            }
+            own.retain(|i| !is_spare(i));
+        }
+        all
+    }
+
+    /// Panics when `full`, a full rebuild of this frame, does not draw the same.
+    #[track_caller]
+    pub(crate) fn assert_rebuilt_as(&self, full: &FrameSeen, what: &str) {
+        assert!(full.rested.is_empty(), "{what}: a rebuild left calls of its own to a node that is not rotated");
+        let (a, b) = (self.instances_without(&self.rested), full.instances_without(&self.rested));
+        for ((la, a), (_, b)) in a.iter().zip(&b) {
+            if bit_images(&[(*la, a.clone())]) != bit_images(&[(*la, b.clone())]) {
+                let first = a.iter().zip(b).position(|(x, y)| x != y).unwrap_or(a.len().min(b.len()));
+                panic!(
+                    "{what}: layer {la} differs at {first} (len {} vs {})\n  inc  {:?}\n  full {:?}",
+                    a.len(),
+                    b.len(),
+                    a.get(first),
+                    b.get(first)
+                );
+            }
+        }
+        assert_eq!(a.len(), b.len(), "{what}: layer sets differ");
+        if !self.has_rested() {
+            assert_eq!(self.plan, full.plan, "{what}: plan differs");
+            return;
+        }
+        assert_eq!(self.drawn.len(), full.drawn.len(), "{what}: not as many instances are drawn");
+        for ((item, i, cuts), (item_b, i_b, cuts_b)) in self.drawn.iter().zip(&full.drawn) {
+            assert_eq!((item, i), (item_b, i_b), "{what}: an instance is drawn elsewhere");
+            assert!(
+                cuts.iter().zip(cuts_b).all(|(a, b)| (a - b).abs() <= 1e-3 * a.abs().max(1.)),
+                "{what}: {i:?} is cut by {cuts:?} and not {cuts_b:?}"
+            );
+        }
+    }
+}
+
+/// What a draw call says of each of its instances, without what cuts it.
+fn what(item: &DrawItem) -> DrawItem {
+    DrawItem { start: 0, len: 1, clip: Rect::default(), cut: None, ..*item }
+}
+
+fn unclipped(i: &Instance) -> Instance {
+    Instance { clip: [0.; 4], ..*i }
+}
+
+/// What the cuts of a call and the clip of an instance leave of it: a rectangle in the window, and for a turned call
+/// the one in the layer too. None when that is nothing.
+fn cuts(item: &DrawItem, i: &Instance) -> Option<[f32; 8]> {
+    let [x0, y0, x1, y1] = i.clip;
+    let clip = Rect::new(x0, y0, x1 - x0, y1 - y0);
+    let clip = item.cut.map_or(clip, |cut| cut.intersect(&clip));
+    let seen = Rect::around(clip.corners().map(|p| item.to_window(p))).intersect(&item.clip);
+    let own = if item.is_turned() { clip } else { Rect::default() };
+    (seen.w > 1e-2 && seen.h > 1e-2).then_some([seen.x, seen.y, seen.w, seen.h, own.x, own.y, own.w, own.h])
+}
+
 /// Where every shown node keeps its own instances: its layer, its first instance and how many.
 fn drawn_ranges(ui: &Ui) -> Vec<(u32, u32, u32, u32)> {
     fn walk(ui: &Ui, n: u32, out: &mut Vec<(u32, u32, u32, u32)>) {
@@ -605,6 +704,7 @@ fn incremental_frames_match_a_full_rebuild() {
     let seeds: u64 = std::env::var("ORGANZA_FUZZ_SEEDS").ok().and_then(|s| s.parse().ok()).unwrap_or(60);
     let mut groups_seen = 0;
     let mut groups_with_text = 0;
+    let mut rested_seen = 0;
     let mut ranges_used = 0;
     let (mut springs_seen, mut enters_seen, mut timed_seen) = (0, 0, 0);
     let (mut in_place_frames, mut partial_frames, mut spare_frames) = (0, 0, 0);
@@ -618,7 +718,19 @@ fn incremental_frames_match_a_full_rebuild() {
         let mut copies: Vec<(u64, Vec<Instance>)> = Vec::new();
         // Trims come from their own numbers, so the edits of a seed stay what they were.
         let mut trims = Rng(seed.wrapping_mul(0xD6E8_FEB8_6659_FD93));
+        // So do the nodes turned to an angle and back to 0.
+        let mut angles = Rng(seed.wrapping_mul(0xA076_1D64_78BD_642F));
         for step in 0..40 {
+            if angles.below(3) == 0 {
+                let rotated = |&id: &NodeId| ui.paint(id).is_some_and(|p| p.transform.rotate != 0.);
+                let all = all_nodes(&ui);
+                let back: Vec<NodeId> = all.iter().copied().filter(rotated).collect();
+                let (from, degrees) = if back.is_empty() { (&all, 30.) } else { (&back, 0.) };
+                let id = from[angles.below(from.len())];
+                if id != ui.root() {
+                    ui.set_paint(id, |p| p.transform.rotate = degrees);
+                }
+            }
             match trims.below(8) {
                 0 => ui.trim_memory(Trim::Idle),
                 1 => ui.trim_memory(Trim::Hidden),
@@ -1042,7 +1154,8 @@ fn incremental_frames_match_a_full_rebuild() {
             if raw_instances(&ui).iter().any(|(_, v)| v.iter().any(is_spare)) {
                 spare_frames += 1;
             }
-            let incremental = instances(&ui);
+            let incremental = FrameSeen::of(&ui);
+            rested_seen += usize::from(incremental.has_rested());
             ranges_used += follow_changes(&ui, &mut copies);
             for (l, v) in &raw_instances(&ui) {
                 assert!(
@@ -1051,7 +1164,6 @@ fn incremental_frames_match_a_full_rebuild() {
                 );
             }
             let ranges = drawn_ranges(&ui);
-            let plan = ui.plan().to_vec();
             let (hovered, offsets) = (ui.hovered(), scroll_offsets(&ui));
             ui.invalidate_all_layout();
             for l in 0..ui.layers.len() {
@@ -1060,38 +1172,24 @@ fn incremental_frames_match_a_full_rebuild() {
                 }
             }
             ui.prepare();
-            let full = instances(&ui);
+            let full = FrameSeen::of(&ui);
             follow_changes(&ui, &mut copies);
             assert_eq!(
                 (hovered, offsets),
                 (ui.hovered(), scroll_offsets(&ui)),
                 "seed {seed} step {step} op {op}: hover or scroll differs"
             );
-            if bit_images(&incremental) != bit_images(&full) {
-                for ((la, a), (_, b)) in incremental.iter().zip(&full) {
-                    if bit_images(&[(*la, a.clone())]) != bit_images(&[(*la, b.clone())]) {
-                        let first = a.iter().zip(b).position(|(x, y)| x != y).unwrap_or(a.len().min(b.len()));
-                        panic!(
-                            "seed {seed} step {step} op {op}: layer {la} differs at {first} (len {} vs {})\n  inc  {:?}\n  full {:?}",
-                            a.len(),
-                            b.len(),
-                            a.get(first),
-                            b.get(first)
-                        );
-                    }
-                }
-                panic!("seed {seed} step {step}: layer sets differ");
-            }
+            incremental.assert_rebuilt_as(&full, &format!("seed {seed} step {step} op {op}"));
             assert_eq!(
                 ranges,
                 drawn_ranges(&ui),
                 "seed {seed} step {step} op {op}: a node's instances are not where its range says"
             );
-            assert_eq!(plan, ui.plan(), "seed {seed} step {step}: plan differs");
         }
     }
     assert!(groups_seen > 0, "the fuzz never made a fade group");
     assert!(groups_with_text > 0, "the fuzz never made a fade group that holds text");
+    assert!(rested_seen > 0, "the fuzz never turned a node back to 0");
     assert!(ranges_used > 0, "the fuzz never brought a copy up to date from ranges");
     assert!(springs_seen > 0, "the fuzz never ran a spring");
     assert!(enters_seen > 0, "the fuzz never built a node that enters");
@@ -3550,8 +3648,7 @@ fn a_one_line_text_that_turns_to_spaces_lays_out_again_in_a_wrapping_row() {
 /// Asserts that the frame the Ui has now, and its plan, equal a full rebuild.
 pub(crate) fn assert_frames_match_a_full_rebuild(ui: &mut Ui) {
     ui.prepare();
-    let incremental = instances(ui);
-    let plan = ui.plan().to_vec();
+    let incremental = FrameSeen::of(ui);
     ui.invalidate_all_layout();
     for l in 0..ui.layers.len() {
         if ui.layers[l].live {
@@ -3559,8 +3656,7 @@ pub(crate) fn assert_frames_match_a_full_rebuild(ui: &mut Ui) {
         }
     }
     ui.prepare();
-    assert_eq!(incremental, instances(ui), "instances differ from a full rebuild");
-    assert_eq!(plan, ui.plan(), "plan differs from a full rebuild");
+    incremental.assert_rebuilt_as(&FrameSeen::of(ui), "not the frame of a full rebuild");
 }
 
 #[test]

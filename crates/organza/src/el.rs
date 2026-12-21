@@ -1005,9 +1005,10 @@ impl El {
     /// children, with the cut of the node if it clips. What clips the node from
     /// outside stays upright. Layout does not change. Hit testing follows it, see
     /// [`Ui::hit_test`]. A value that is not finite counts as 0. The node gets its
-    /// own layer, as [`El::scale`] does, and a change of the angle encodes and
-    /// lays out nothing, so it can run every frame, as from
-    /// [`El::animate_loop`]. Not for the root.
+    /// own layer, as [`El::scale`] does. A change of the angle lays out nothing.
+    /// The first angle other than 0 encodes the part of the layer the node is
+    /// in, and no later one encodes anything, 0 included, so it can run every
+    /// frame, as from [`El::animate_loop`]. Not for the root.
     ///
     /// ```
     /// use std::time::Duration;

@@ -1642,9 +1642,11 @@ mod tests {
             let mut renderer = Renderer::new().unwrap();
             PARTIAL.set(false);
             SOFTWARE.set(false);
-            for step in 0..24 {
+            for step in 0..30 {
                 let turning = nodes[step % nodes.len()];
-                ui.set_paint(turning, |p| p.transform.rotate = step as f32 * 37.);
+                // In the end each node goes back to 0, away from it, and back.
+                let degrees = if step < 12 { step as f32 * 37. } else { (step / 6 % 2) as f32 * 90. };
+                ui.set_paint(turning, |p| p.transform.rotate = degrees);
                 ui.prepare();
                 renderer.draw_offscreen(&ui, w, h).unwrap();
                 let whole = Renderer::new().unwrap().capture(&ui, w, h).unwrap();
@@ -1654,7 +1656,7 @@ mod tests {
             }
             // The first frame is whole, and so is the first that turns each of
             // the six nodes, as its paint gets draw calls of its own.
-            assert_eq!(renderer.partial_frames, 24 - 1 - 6);
+            assert_eq!(renderer.partial_frames, 30 - 1 - 6);
         }
     }
 

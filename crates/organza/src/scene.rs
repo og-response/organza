@@ -447,8 +447,9 @@ impl Ui {
             }
             return;
         }
-        if self.rotates(n) != self.nodes[n as usize].turns {
-            // Only a node that turns has draw calls of its own.
+        if self.rotates(n) && !self.nodes[n as usize].turns {
+            // Its own paint needs draw calls of its own. It keeps them at the angle 0, until
+            // something else encodes it, so an angle that comes and goes encodes nothing.
             self.touch(n);
             self.mark_partial(l);
             return;
@@ -1439,6 +1440,9 @@ impl Ui {
         let mut outer: Vec<f32> = Vec::new();
         // Where the own paint of a node that turns is drawn, while it is.
         let mut own: Option<Place> = None;
+        // Whether the next call is the first of the own paint of such a node, or the first after it. It does
+        // not join the call before it, so the calls are the same ones when the node passes the angle 0.
+        let mut apart = false;
         for cmd in &layer.cmds {
             match *cmd {
                 Cmd::Draw { start, len, image } => {
@@ -1447,11 +1451,19 @@ impl Ui {
                         push_draw(
                             plan,
                             DrawItem { layer: l, start, len, offset, zoom, turn, clip, cut, opacity: top, image },
+                            apart,
                         );
+                        apart = false;
                     }
                 }
-                Cmd::TurnStart { node, origin, clip } => own = Some(self.place_turned(node, origin, clip, at)),
-                Cmd::TurnEnd => own = None,
+                Cmd::TurnStart { node, origin, clip } => {
+                    own = Some(self.place_turned(node, origin, clip, at));
+                    apart = true;
+                }
+                Cmd::TurnEnd => {
+                    own = None;
+                    apart = true;
+                }
                 Cmd::FadeStart { node, opacity: above } => {
                     outer.push(top);
                     top = fade(fade(top, above), self.shown_paint(node).opacity);
@@ -1574,12 +1586,13 @@ pub(crate) fn fade(a: f32, b: f32) -> f32 {
 
 /// Adds a draw call to the plan. A call with opacity 0 is not added. A call
 /// that goes on from the last one, with the same layer, place, cut and
-/// opacity, and no image, joins it, so a fade group that is back at 1 costs no call.
-fn push_draw(plan: &mut Vec<DrawItem>, item: DrawItem) {
+/// opacity, and no image, joins it unless it is `apart`, so a fade group that is back at 1 costs no call.
+fn push_draw(plan: &mut Vec<DrawItem>, item: DrawItem, apart: bool) {
     if item.opacity <= 0. {
         return;
     }
     if let Some(last) = plan.last_mut()
+        && !apart
         && item.image.is_none()
         && last.image.is_none()
         && last.layer == item.layer

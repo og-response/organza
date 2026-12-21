@@ -501,7 +501,9 @@ pub(crate) struct Node {
     /// opacity changes no instance.
     pub fades: bool,
     /// Whether the node's own paint is drawn by calls of its own, which the plan
-    /// turns: a rotation changes no instance. Set by an encode, see `Ui::rotates`.
+    /// turns: a rotation changes no instance. An encode sets it when the node is
+    /// rotated, see `Ui::rotates`, and clears it when it is not. Between two
+    /// encodes a node whose angle is 0 again keeps it.
     pub turns: bool,
     /// What the node's text kept of its instances when it was last emitted: its
     /// glyph count plus one, or its room with `scene::HELD_ROOM` set. See `scene::next_held`.

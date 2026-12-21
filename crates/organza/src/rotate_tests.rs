@@ -132,24 +132,33 @@ fn an_icon_that_turns_every_frame_is_neither_laid_out_nor_encoded() {
 }
 
 #[test]
-fn a_node_turned_back_shares_a_draw_call_again() {
-    let a = Slot::default();
+fn a_node_turned_back_shares_a_draw_call_again_once_its_layer_is_encoded() {
+    let (a, last) = (Slot::default(), Slot::default());
     let page = || {
         div()
             .size_full()
             .child(div().h(10.).bg(rgb(1)))
             .child(div().h(10.).bg(rgb(2)).rotate(0.).slot(&a))
-            .child(div().h(10.).bg(rgb(3)))
+            .child(div().h(10.).bg(rgb(3)).slot(&last))
     };
     let mut ui = ui(page());
     let calls = ui.plan().to_vec();
     let id = a.get().unwrap();
     ui.set_paint(id, |p| p.transform.rotate = 20.);
     ui.prepare();
-    assert!(ui.plan().len() > calls.len());
-    ui.set_paint(id, |p| p.transform.rotate = 0.);
+    let turned = ui.plan().len();
+    assert!(turned > calls.len());
+    for degrees in [0., 90., 0.] {
+        ui.set_paint(id, |p| p.transform.rotate = degrees);
+        ui.prepare();
+        assert_eq!(ui.stats().instances_encoded, 0, "{degrees} degrees encodes nothing");
+        assert_eq!(ui.plan().len(), turned, "{degrees} degrees keeps the calls");
+    }
+    assert!(ui.plan().iter().all(|item| !item.is_turned()));
+    ui.remove(last.get().unwrap());
+    ui.append(ui.root(), div().h(10.).bg(rgb(3)));
     ui.prepare();
-    assert_eq!(ui.plan(), calls);
+    assert_eq!(ui.plan().len(), calls.len());
 }
 
 #[test]

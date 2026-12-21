@@ -18,8 +18,8 @@
 //!   for the antialiased edge and rounding),
 //! - the whole cut of a draw call that is not the call at the same place in
 //!   the last plan (a layer scrolled, faded, came or went, or the calls moved).
-//!   Of a turned call only the box around its instances, so that an icon that
-//!   turns every frame costs its own place and not the window.
+//!   Of a call that is or was turned only the box around its instances, so that an
+//!   icon that turns every frame costs its own place and not the window.
 //!
 //! A pixel outside the damage is covered by the same calls, in the same order,
 //! drawing the same instances as in the last frame, so it keeps its value.
@@ -90,17 +90,21 @@ impl Tracker {
         let mut tiles = Tiles::new(size);
         let plan = ui.plan();
 
-        // Calls that are not the last plan's call at the same place: their whole cut.
+        // Calls that are not the last plan's call at the same place: their whole
+        // cut, or where their instances are when one of the two is turned.
         for index in 0..plan.len().max(self.plan.len()) {
             let (old, new) = (self.plan.get(index), plan.get(index));
             if old != new {
+                let turned = old.into_iter().chain(new).any(DrawItem::is_turned);
                 if let Some(item) = old {
                     let seen = self.layers.get(item.layer as usize).map_or(&[][..], |seen| &seen.bounds);
-                    tiles.mark(whole_call(item, held_by(item, seen).iter().copied(), scale, size));
+                    let drawn = turned.then(|| held_by(item, seen).iter().copied());
+                    tiles.mark(whole_call(item, drawn, scale, size));
                 }
                 if let Some(item) = new {
                     let instances = ui.layer_instances(item.layer).0;
-                    tiles.mark(whole_call(item, held_by(item, instances).iter().map(bounds), scale, size));
+                    let drawn = turned.then(|| held_by(item, instances).iter().map(bounds));
+                    tiles.mark(whole_call(item, drawn, scale, size));
                 }
             }
         }
@@ -250,14 +254,17 @@ fn held_by<'a, T>(item: &DrawItem, of: &'a [T]) -> &'a [T] {
     &of[(item.start as usize).min(end)..end]
 }
 
-/// The device pixels a call may touch: its cut, and for a turned one the box
-/// around its instances in it, whose bounds are in `bounds`.
-fn whole_call(item: &DrawItem, bounds: impl Iterator<Item = [f32; 4]>, scale: f32, size: (usize, usize)) -> [f32; 4] {
+/// The device pixels a call may touch: its cut, and when `drawn` has the
+/// bounds of its instances, only the box around them in it.
+fn whole_call(
+    item: &DrawItem,
+    drawn: Option<impl Iterator<Item = [f32; 4]>>,
+    scale: f32,
+    size: (usize, usize),
+) -> [f32; 4] {
     let c = cut(item, scale, size);
-    if !item.is_turned() {
-        return c;
-    }
-    let drawn = bounds.filter(|b| b[2] > b[0] && b[3] > b[1]);
+    let Some(drawn) = drawn else { return c };
+    let drawn = drawn.filter(|b| b[2] > b[0] && b[3] > b[1]);
     let Some(all) = drawn.reduce(|a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]) else {
         return [0.; 4];
     };
