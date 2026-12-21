@@ -201,6 +201,9 @@ impl Ui {
         let mut best: Option<((bool, f32, f32), u32)> = None;
         for n in self.texts_of(region) {
             let Some((b, askew)) = self.drawn_in(n, region) else { continue };
+            if self.local_point(n, pos).is_none() {
+                continue; // It is not drawn.
+            }
             let (up, side) = (outside(p.y, b.y, b.y + b.h), outside(p.x, b.x, b.x + b.w));
             // The upright box around a turned text holds more than the text.
             let beside = askew && (up, side) == (0., 0.) && !self.under(n, pos);

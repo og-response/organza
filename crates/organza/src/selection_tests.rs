@@ -466,3 +466,15 @@ fn a_press_on_a_row_of_a_turned_box_in_an_upright_region_lands_in_that_row() {
         ui.advance_to(ui.now + Duration::from_secs(1));
     }
 }
+
+#[test]
+fn a_text_that_is_not_drawn_takes_no_press_and_stops_no_drag() {
+    for scale in [0., -1., f32::NAN] {
+        let gone = line("gone").absolute().left(0.).top(0.).w(60.).scale(scale);
+        let row = line("row").absolute().left(0.).top(30.);
+        let page = div().size_full().child(div().size_full().selectable().child(gone).child(row));
+        let mut ui = ui(page);
+        drag(&mut ui, at(0., 10.), at(60., 10.));
+        assert_eq!(ui.selected_text().as_deref(), Some("row"), "scale {scale}");
+    }
+}
