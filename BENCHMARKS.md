@@ -595,6 +595,31 @@ What changed:
 No pixel changes: 288 pictures of the showcase (48 pages, light and dark, scales 1, 1.5 and
 2) are byte for byte those of the commit before.
 
+Measured again on 22 December 2026 on an M5 Max, after the change was moved onto a `main`
+with rotation and inset shadows: `organza-perf --headless --auto --gpu --metal --frames 60`,
+four runs of each build in turn, the median of the runs' medians. The clock of the GPU was
+not held, and single runs differ by 2 times and more, so read the ratios as rough.
+
+| Scenario | GPU, before → after, µs | Main thread CPU, before → after, µs |
+| --- | --- | --- |
+| Spinner | 298 → 215 | 55 → 70 |
+| ScrollSidebar | 312 → 196 | 45 → 65 |
+| ScrollPage | 311 → 220 | 45 → 65 |
+| ScrollTable | 452 → 249 | 185 → 205 |
+| RefreshTable | 452 → 254 | 130 → 135 |
+| ScrollList | 258 → 182 | 85 → 80 |
+| WorkspaceQuotes | 531 → 302 | 555 → 610 |
+| WorkspaceScroll | 533 → 300 | 570 → 610 |
+| WorkspaceHover | 532 → 298 | 475 → 480 |
+
+- **Less GPU time in all nine scenes**, by 28–45 %.
+- **It costs CPU time**: up to 0.2 million more instructions per frame, 15–20 µs in the
+  lightest scenes, since a large border with no fill is four draw calls and not one.
+- Memory is the same.
+- A turned call takes no part in the solid pass, and its borders are drawn whole.
+- 336 pictures of the showcase through Metal, 336 through wgpu on the same Mac and 18 of the
+  gallery are byte for byte those of `main`.
+
 ## Size
 
 `bench/size.sh`, with Organza at tag v0.10.0 and the same two `gpui_perf`

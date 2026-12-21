@@ -50,4 +50,6 @@ and [ROADMAP.md](ROADMAP.md#done).
   renderer of its own follows `DrawItem::turn` and `DrawItem::cut`.
 - A window on Windows takes about 3 MB less: its DX12 descriptor heap holds 16,384 descriptors, not 65,536. At most
   16,128 images can be drawn at once there, not 65,280.
+- A frame on macOS takes less GPU time, 28 to 45 % in the nine scenes of `organza-perf`: the middles of opaque boxes
+  are drawn first, and nothing under them is shaded.
 - The caret stops blinking, shown, ten seconds after the last edit or move.
