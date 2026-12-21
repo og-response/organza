@@ -435,3 +435,34 @@ fn a_drag_past_the_edge_of_a_turned_box_scrolls_it_along_its_own_side() {
     let text = ui.selected_text().unwrap();
     assert!(text.starts_with("row 0\nrow 1\n") && text.ends_with("\nrow 39"), "{text}");
 }
+
+#[test]
+fn a_turned_label_does_not_take_the_selection_from_the_upright_row_beside_it() {
+    // The label is drawn from 20 to 40 across and from 20 to 80 down.
+    let label = line("label").absolute().left(0.).top(40.).w(60.).rotate(90.);
+    let row = line("row five").absolute().left(150.).top(5.);
+    let page = div().size_full().child(div().size_full().selectable().child(label).child(row));
+    let mut ui = Ui::new(Box::new(FakeText::default()), size(400., 200.), 1., page);
+    ui.prepare();
+    drag(&mut ui, at(30., 15.), at(340., 15.));
+    assert_eq!(ui.selected_text().as_deref(), Some("row five"));
+}
+
+#[test]
+fn a_press_on_a_row_of_a_turned_box_in_an_upright_region_lands_in_that_row() {
+    let names = ["row 0", "row 1", "row 2", "row 3", "row 4"];
+    let rows = div().absolute().left(100.).top(150.).rotate(30.).children(names.map(|name| line(name).w(200.)));
+    let page = div().size_full().child(div().size_full().selectable().child(rows));
+    let mut ui = Ui::new(Box::new(FakeText::default()), size(400., 400.), 1., page);
+    ui.prepare();
+    let (sin, cos) = f32::to_radians(30.).sin_cos();
+    let window = |x: f32, k: usize| {
+        let y = k as f32 * 20. - 40.;
+        at(200. + x * cos - y * sin, 200. + x * sin + y * cos)
+    };
+    for (k, name) in names.iter().enumerate() {
+        drag(&mut ui, window(-99., k), window(90., k));
+        assert_eq!(ui.selected_text().as_deref(), Some(*name));
+        ui.advance_to(ui.now + Duration::from_secs(1));
+    }
+}

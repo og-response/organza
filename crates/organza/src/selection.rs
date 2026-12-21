@@ -190,22 +190,47 @@ impl Ui {
         self.nodes[n as usize].text.as_deref().map_or(0, |t| t.text.len())
     }
 
-    /// The place in the text of `region` nearest to the window point `pos`:
-    /// in the text nearest to it up and down, and then sideways. Up is that of
-    /// the text itself, so the rows of a turned region are told apart as upright ones are.
+    /// The place in the text of `region` nearest to the window point `pos`: in a
+    /// text that is drawn under it, or else in the text nearest to it up and down,
+    /// and then sideways. Up is that of the region, so the rows of a turned region
+    /// are told apart as upright ones are, and all texts are measured along the same axes.
     fn place_at(&mut self, region: u32, pos: Point) -> Option<Place> {
         self.layout();
-        let mut best: Option<((f32, f32), u32, Point)> = None;
+        let (local, frame) = (self.local_point(region, pos)?, self.bounds(self.id(region))?);
+        let p = Point { x: frame.x + local.x, y: frame.y + local.y };
+        let mut best: Option<((bool, f32, f32), u32)> = None;
         for n in self.texts_of(region) {
-            let Some(p) = self.local_point(n, pos) else { continue };
-            let (size, zoom) = (self.nodes[n as usize].layout.size, self.zoom_of(n));
-            let far = (outside(p.y, 0., size.height) * zoom, outside(p.x, 0., size.width) * zoom);
-            if best.is_none_or(|(least, ..)| far < least) {
-                best = Some((far, n, p));
+            let Some((b, askew)) = self.drawn_in(n, region) else { continue };
+            let (up, side) = (outside(p.y, b.y, b.y + b.h), outside(p.x, b.x, b.x + b.w));
+            // The upright box around a turned text holds more than the text.
+            let beside = askew && (up, side) == (0., 0.) && !self.under(n, pos);
+            let far = (beside || (up, side) != (0., 0.), up, side);
+            if best.is_none_or(|(least, _)| far < least) {
+                best = Some((far, n));
             }
         }
-        let (_, n, local) = best?;
+        let n = best?.1;
+        let local = self.local_point(n, pos)?;
         Some(Place { node: self.id(n), at: self.byte_at(n, local)? })
+    }
+
+    /// The upright box around `n` in the layout frame of its ancestor `region`, and whether a node between them,
+    /// or `n`, is rotated. None when it is not drawn.
+    fn drawn_in(&self, n: u32, region: u32) -> Option<(Rect, bool)> {
+        let b = self.map_up(n, self.bounds(self.id(n))?, region)?;
+        let (mut askew, mut a) = (false, n);
+        while a != region {
+            let node = &self.nodes[a as usize];
+            askew |= node.paint.transform.rotate != 0.;
+            a = node.parent;
+        }
+        Some((b, askew))
+    }
+
+    /// Whether the window point `pos` is in the box of `n` as it is drawn.
+    fn under(&self, n: u32, pos: Point) -> bool {
+        let size = self.nodes[n as usize].layout.size;
+        self.local_point(n, pos).is_some_and(|p| Rect::new(0., 0., size.width, size.height).contains(p))
     }
 
     /// How many times larger `n` is drawn than laid out, by its base transforms and those of its ancestors.
