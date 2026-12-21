@@ -5,7 +5,7 @@ builds a tree of nodes once and changes it with setters, and the renderer patche
 only what changed. macOS has a native Metal renderer; Windows and Linux use wgpu
 (see [Crates](#crates)).
 
-[![ci](https://github.com/o-gojayev/weft/actions/workflows/ci.yml/badge.svg)](https://github.com/o-gojayev/weft/actions/workflows/ci.yml)
+[![ci](https://github.com/og-response/organza/actions/workflows/ci.yml/badge.svg)](https://github.com/og-response/organza/actions/workflows/ci.yml)
 
 ## Example
 
@@ -128,9 +128,9 @@ Or by git:
 
 ```toml
 [dependencies]
-organza = { git = "https://github.com/o-gojayev/weft" }
-organza-macos = { git = "https://github.com/o-gojayev/weft" }
-organza-widgets = { git = "https://github.com/o-gojayev/weft" }
+organza = { git = "https://github.com/og-response/organza" }
+organza-macos = { git = "https://github.com/og-response/organza" }
+organza-widgets = { git = "https://github.com/og-response/organza" }
 ```
 
 ## Crates

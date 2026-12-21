@@ -7,7 +7,7 @@ edition = "2024"
 license = "Apache-2.0"
 version = "0.1.0"
 rust-version = "1.90"
-repository = "https://github.com/o-gojayev/weft"
+repository = "https://github.com/og-response/organza"
 keywords = ["gui", "gpu", "retained", "macos", "metal"]
 categories = ["gui", "rendering"]
 
