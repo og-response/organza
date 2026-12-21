@@ -191,20 +191,32 @@ impl Ui {
     }
 
     /// The place in the text of `region` nearest to the window point `pos`:
-    /// in the text nearest to it up and down, and then sideways.
+    /// in the text nearest to it up and down, and then sideways. Up is that of
+    /// the text itself, so the rows of a turned region are told apart as upright ones are.
     fn place_at(&mut self, region: u32, pos: Point) -> Option<Place> {
         self.layout();
-        let mut best: Option<((f32, f32), u32)> = None;
+        let mut best: Option<((f32, f32), u32, Point)> = None;
         for n in self.texts_of(region) {
-            let Some(b) = self.drawn_bounds(self.id(n)) else { continue };
-            let far = (outside(pos.y, b.y, b.y + b.h), outside(pos.x, b.x, b.x + b.w));
-            if best.is_none_or(|(least, _)| far < least) {
-                best = Some((far, n));
+            let Some(p) = self.local_point(n, pos) else { continue };
+            let (size, zoom) = (self.nodes[n as usize].layout.size, self.zoom_of(n));
+            let far = (outside(p.y, 0., size.height) * zoom, outside(p.x, 0., size.width) * zoom);
+            if best.is_none_or(|(least, ..)| far < least) {
+                best = Some((far, n, p));
             }
         }
-        let n = best?.1;
-        let local = self.local_point(n, pos)?;
+        let (_, n, local) = best?;
         Some(Place { node: self.id(n), at: self.byte_at(n, local)? })
+    }
+
+    /// How many times larger `n` is drawn than laid out, by its base transforms and those of its ancestors.
+    fn zoom_of(&self, n: u32) -> f32 {
+        let (mut zoom, mut a) = (1., n);
+        while a != NONE {
+            let node = &self.nodes[a as usize];
+            zoom *= node.paint.transform.scale;
+            a = node.parent;
+        }
+        zoom
     }
 
     /// The byte of the text `n` nearest to `local`, a point in its border box.
@@ -401,17 +413,18 @@ impl Ui {
     }
 
     /// How far `pos` is past the top (negative) or the bottom of the view of
-    /// the scroll box `n`. 0 inside it, for NONE, and where it cannot scroll further.
+    /// the scroll box `n`, along the sides of the box when it is turned. 0 inside it, for NONE, and where it cannot scroll further.
     fn edge_distance(&self, n: u32, pos: Point) -> f32 {
         if n == NONE || self.layers[self.nodes[n as usize].own_layer as usize].kind != LayerKind::Scroll {
             return 0.;
         }
         let id = self.id(n);
-        let (Some(b), Some(y)) = (self.drawn_bounds(id), self.scroll_y(id)) else { return 0. };
-        if pos.y < b.y && y > 0. {
-            pos.y - b.y
-        } else if pos.y > b.y + b.h && y < self.max_scroll_of(n).y {
-            pos.y - (b.y + b.h)
+        let (Some(p), Some(y)) = (self.local_point(n, pos), self.scroll_y(id)) else { return 0. };
+        let height = self.nodes[n as usize].layout.size.height;
+        if p.y < 0. && y > 0. {
+            p.y * self.zoom_of(n)
+        } else if p.y > height && y < self.max_scroll_of(n).y {
+            (p.y - height) * self.zoom_of(n)
         } else {
             0.
         }

@@ -383,3 +383,55 @@ fn a_shift_held_changes_nothing_of_a_selection_by_the_mouse() {
     assert!(plain.0.0.is_some());
     assert_eq!(select(true), plain);
 }
+
+#[test]
+fn a_press_in_a_turned_region_lands_in_the_row_drawn_there() {
+    for degrees in [0., 5., 30., 90., 180., -45.] {
+        for scale in [1., 1.5] {
+            let names = ["row 0", "row 1", "row 2", "row 3", "row 4"];
+            let rows = names.map(|name| line(name).w(200.));
+            let page = div()
+                .size_full()
+                .child(div().absolute().left(100.).top(150.).selectable().rotate(degrees).scale(scale).children(rows));
+            let mut ui = Ui::new(Box::new(FakeText::default()), size(400., 400.), 1., page);
+            ui.prepare();
+            // The centre of the region, which it turns about.
+            let c = at(200., 200.);
+            let window = |x: f32, k: usize| {
+                let (x, y) = (x * scale, (k as f32 * 20. + 10. - 50.) * scale);
+                let (sin, cos) = f32::to_radians(degrees).sin_cos();
+                at(c.x + x * cos - y * sin, c.y + x * sin + y * cos)
+            };
+            for (k, name) in names.iter().enumerate() {
+                // From before the first letter to anywhere past the last one.
+                for end in [-60., 0., 96.] {
+                    drag(&mut ui, window(-99., k), window(end, k));
+                    let got = ui.selected_text();
+                    assert_eq!(got.as_deref(), Some(*name), "{degrees} degrees, scale {scale}, row {k}, to {end}");
+                    // Past the time of a double click.
+                    ui.advance_to(ui.now + Duration::from_secs(1));
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_drag_past_the_edge_of_a_turned_box_scrolls_it_along_its_own_side() {
+    let rows = (0..40).map(|i| line(&format!("row {i}")));
+    let scroller = Slot::default();
+    let page = div().absolute().top(50.).w(200.).h(100.).rotate(90.).overflow_y_scroll().slot(&scroller);
+    let mut ui = ui(div().size_full().child(page.child(div().w(200.).flex_col().selectable().children(rows))));
+    let start = ui.now;
+    // The top of the box is on the right now, and its bottom at 50 from the left.
+    ui.dispatch(Event::MouseDown { pos: at(140., 1.) });
+    ui.dispatch(Event::MouseMove { pos: at(20., 150.) });
+    for i in 1..400 {
+        ui.advance_to(start + Duration::from_millis(16 * i));
+        ui.prepare();
+    }
+    let id = scroller.get().unwrap();
+    assert_eq!(ui.scroll_y(id), ui.max_scroll(id));
+    let text = ui.selected_text().unwrap();
+    assert!(text.starts_with("row 0\nrow 1\n") && text.ends_with("\nrow 39"), "{text}");
+}
