@@ -236,8 +236,10 @@ six processes; the spread is (highest − lowest) ÷ median.
 - **Start was not compared.** Organza needs 250–270 ms to its first frame, about 200 ms
   of it in `Renderer::new`, which makes that device. The other harnesses have no such mark.
 - The PC was under 11 % CPU before each round, but not isolated during it.
-- Since then the DX12 device asks for a descriptor heap of 65,536 and for device memory
-  in blocks of 1 to 4 MiB, so `Renderer::new` leaves the process at 50 MiB instead of 111.
+- Since then the DX12 device asks for a smaller descriptor heap and for device memory in
+  blocks of 1 to 4 MiB. With a heap of 65,536 descriptors `Renderer::new` left the process
+  at 50 MiB instead of 111. The heap holds 16,384 now, so a window takes about 3 MB less;
+  `Renderer::new` was not measured again.
 
 ## On Linux, macOS and Windows, in CI
 

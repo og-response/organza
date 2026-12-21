@@ -48,4 +48,6 @@ and [ROADMAP.md](ROADMAP.md#done).
   new angle lays out and encodes nothing, so a loading icon can turn every frame. `Transform` and
   `scene::DrawItem` have new fields: code that writes a `Transform` out field by field adds `rotate: 0.`, and a
   renderer of its own follows `DrawItem::turn` and `DrawItem::cut`.
+- A window on Windows takes about 3 MB less: its DX12 descriptor heap holds 16,384 descriptors, not 65,536. At most
+  16,128 images can be drawn at once there, not 65,280.
 - The caret stops blinking, shown, ten seconds after the last edit or move.

@@ -192,7 +192,7 @@ fn pick_alpha_mode(modes: &[wgpu::CompositeAlphaMode]) -> wgpu::CompositeAlphaMo
 /// The size of the DX12 descriptor heap on Windows. wgpu sizes the heap by
 /// `max_non_sampler_bindings`, one million by default, and the heap is paid for
 /// whether it is used or not. See [`image_capacity`] for the images it holds.
-const DX12_BINDINGS: u32 = 65_536;
+const DX12_BINDINGS: u32 = 16_384;
 
 /// Descriptors kept free for the other groups: the uniform group, the two atlas
 /// groups and the blank one take one each, and a group that an atlas change
@@ -1859,7 +1859,7 @@ mod tests {
 
     #[test]
     fn the_image_capacity_of_a_heap_is_its_descriptors_less_the_reserve() {
-        assert_eq!(image_capacity(DX12_BINDINGS), 65_280);
+        assert_eq!(image_capacity(DX12_BINDINGS), 16_128);
         assert_eq!(image_capacity(DX12_BINDINGS) + DX12_RESERVED_DESCRIPTORS, DX12_BINDINGS as usize);
         assert_eq!(image_capacity(1_000_000), 1_000_000 - DX12_RESERVED_DESCRIPTORS);
         assert_eq!(image_capacity(DX12_RESERVED_DESCRIPTORS as u32), 0);
