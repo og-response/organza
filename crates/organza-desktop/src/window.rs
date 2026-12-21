@@ -7,18 +7,18 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use organza::{App, Cursor, Point, Size, Ui, WindowOptions, div};
+use organza::{App, Cursor, Point, Size, Ui, WindowCommand, WindowIcon, WindowOptions, div};
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalPosition, LogicalSize, PhysicalSize};
 use winit::event::{ElementState, Ime, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{Key as WinitKey, KeyCode, NamedKey, PhysicalKey};
-use winit::window::{CursorIcon, Theme, Window, WindowAttributes, WindowId};
+use winit::window::{CursorIcon, Icon, ResizeDirection, Theme, Window, WindowAttributes, WindowId};
 
 use crate::clipboard::SystemClipboard;
 use crate::queue;
 use crate::renderer::Renderer;
-use crate::shell::{KeyName, KeyPress, Modifiers, Shell, Turn, Wheel};
+use crate::shell::{Edge, KeyName, KeyPress, Modifiers, Shell, Turn, Wheel};
 use crate::text::Text;
 
 /// How long a frame that the surface could not take waits before it is asked
@@ -54,6 +54,20 @@ pub fn cursor_icon(cursor: Cursor) -> CursorIcon {
         Cursor::NotAllowed => CursorIcon::NotAllowed,
         Cursor::ResizeX => CursorIcon::EwResize,
         Cursor::ResizeY => CursorIcon::NsResize,
+    }
+}
+
+/// The direction winit resizes the window in by an edge. It knows the pointer shape of each.
+pub fn direction(edge: Edge) -> ResizeDirection {
+    match edge {
+        Edge::Top => ResizeDirection::North,
+        Edge::Bottom => ResizeDirection::South,
+        Edge::Left => ResizeDirection::West,
+        Edge::Right => ResizeDirection::East,
+        Edge::TopLeft => ResizeDirection::NorthWest,
+        Edge::TopRight => ResizeDirection::NorthEast,
+        Edge::BottomLeft => ResizeDirection::SouthWest,
+        Edge::BottomRight => ResizeDirection::SouthEast,
     }
 }
 
@@ -173,6 +187,13 @@ pub fn size_in_points(width: u32, height: u32, scale: f64) -> Size {
     Size { w: (f64::from(width) / scale) as f32, h: (f64::from(height) / scale) as f32 }
 }
 
+/// The size the page is drawn at: none while the window is minimized on Windows, which
+/// gives a minimized window without decorations the size of a title in a corner of the screen.
+/// It tells the size again when the window is restored. Other systems may not, so there the size stays.
+fn shown_size(size: PhysicalSize<u32>, minimized: Option<bool>) -> PhysicalSize<u32> {
+    if cfg!(windows) && minimized == Some(true) { PhysicalSize::new(0, 0) } else { size }
+}
+
 /// A point in logical pixels, from device pixels at `scale`.
 fn logical(x: f64, y: f64, scale: f64) -> Point {
     Point { x: (x / scale) as f32, y: (y / scale) as f32 }
@@ -193,7 +214,7 @@ struct Live {
     renderer: Renderer,
     shell: Shell,
     scale: f64,
-    cursor: Cursor,
+    cursor: CursorIcon,
     modifiers: Modifiers,
     caret: Option<[f32; 4]>,
     /// The wait before a refused frame is tried again.
@@ -234,7 +255,13 @@ fn fail(error: impl std::fmt::Display) -> ! {
 
 impl<F: FnOnce(&mut Ui) -> Box<dyn App>> ApplicationHandler for WindowApp<F> {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-        let (Some(options), Some(build)) = (self.options.take(), self.build.take()) else { return };
+        let (Some(mut options), Some(build)) = (self.options.take(), self.build.take()) else { return };
+        if options.fit_screen
+            && let Some(screen) = event_loop.primary_monitor().or_else(|| event_loop.available_monitors().next())
+        {
+            let (size, scale) = (screen.size(), screen.scale_factor());
+            options.maximized |= !has_room(&options, size.to_logical(scale));
+        }
         let window = match event_loop.create_window(window_attributes(&options)) {
             Ok(window) => window,
             Err(err) => fail(err),
@@ -248,10 +275,7 @@ impl<F: FnOnce(&mut Ui) -> Box<dyn App>> ApplicationHandler for WindowApp<F> {
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
         let Some(live) = &mut self.live else { return };
         match event {
-            WindowEvent::CloseRequested => {
-                live.shell.close();
-                event_loop.exit();
-            }
+            WindowEvent::CloseRequested => live.close(event_loop),
             WindowEvent::Resized(size) => live.resize(size),
             WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
                 live.scale = scale_factor;
@@ -262,7 +286,9 @@ impl<F: FnOnce(&mut Ui) -> Box<dyn App>> ApplicationHandler for WindowApp<F> {
             }
             WindowEvent::CursorLeft { .. } => live.shell.pointer_left(),
             WindowEvent::MouseInput { state, button: MouseButton::Left, .. } => {
-                live.shell.button(state == ElementState::Pressed)
+                if let Some(edge) = live.shell.button(state == ElementState::Pressed) {
+                    report(live.window.drag_resize_window(direction(edge)));
+                }
             }
             WindowEvent::MouseWheel { delta, .. } => live.shell.wheel(wheel(delta, live.scale)),
             WindowEvent::ModifiersChanged(modifiers) => {
@@ -280,7 +306,12 @@ impl<F: FnOnce(&mut Ui) -> Box<dyn App>> ApplicationHandler for WindowApp<F> {
             WindowEvent::Ime(Ime::Preedit(text, cursor)) => live.shell.preedit(&text, cursor),
             WindowEvent::Ime(Ime::Commit(text)) => live.shell.commit(&text),
             WindowEvent::Ime(Ime::Disabled) => live.shell.preedit("", None),
-            WindowEvent::Focused(focused) => live.shell.focus_changed(focused),
+            WindowEvent::Focused(focused) => {
+                if !focused {
+                    live.modifiers = Modifiers::default();
+                }
+                live.shell.focus_changed(focused);
+            }
             WindowEvent::HoveredFile(path) => live.shell.file_hovered(path),
             WindowEvent::DroppedFile(path) => live.shell.file_dropped(path),
             WindowEvent::HoveredFileCancelled => live.shell.file_hover_cancelled(),
@@ -301,9 +332,14 @@ impl<F: FnOnce(&mut Ui) -> Box<dyn App>> ApplicationHandler for WindowApp<F> {
         for job in queue::take_all() {
             live.shell.run_job(job);
         }
+        live.run_commands(event_loop);
         live.show_cursor_and_ime();
         let now = Instant::now();
         let turn = live.shell.turn(now);
+        live.run_commands(event_loop);
+        if event_loop.exiting() {
+            return;
+        }
         if turn != Turn::Draw
             && let Some(how) = live.shell.trim(now)
         {
@@ -326,12 +362,59 @@ impl<F: FnOnce(&mut Ui) -> Box<dyn App>> ApplicationHandler for WindowApp<F> {
     }
 }
 
+/// Prints what the window system refused to stderr. The window goes on without it.
+fn report<T>(asked: Result<T, impl std::fmt::Display>) -> Option<T> {
+    asked.map_err(|err| eprintln!("organza: {err}")).ok()
+}
+
+/// The points a window that fits leaves free on its screen, for the taskbar and the title bar.
+const SPARE: f64 = 40.;
+
+/// Whether the window that `options` asks for fits on a screen of this size.
+fn has_room(options: &WindowOptions, screen: LogicalSize<f64>) -> bool {
+    options.width + SPARE <= screen.width && options.height + SPARE <= screen.height
+}
+
 /// The attributes of the window that `options` asks for.
 fn window_attributes(options: &WindowOptions) -> WindowAttributes {
-    WindowAttributes::default()
+    let icon = options.icon.as_ref().and_then(window_icon);
+    let attributes = WindowAttributes::default()
         .with_title(options.title.as_str())
         .with_inner_size(LogicalSize::new(options.width, options.height))
         .with_active(options.activate)
+        .with_decorations(options.decorations)
+        .with_maximized(options.maximized)
+        .with_window_icon(icon.clone());
+    let attributes = match options.min_size {
+        Some((width, height)) => attributes.with_min_inner_size(LogicalSize::new(width, height)),
+        None => attributes,
+    };
+    on_platform(attributes, options, icon)
+}
+
+/// What only Windows has: the large icon of the taskbar, and the shadow of a
+/// window without decorations.
+#[cfg(windows)]
+fn on_platform(attributes: WindowAttributes, options: &WindowOptions, icon: Option<Icon>) -> WindowAttributes {
+    use winit::platform::windows::WindowAttributesExtWindows;
+    attributes.with_taskbar_icon(icon).with_undecorated_shadow(!options.decorations)
+}
+
+#[cfg(not(windows))]
+fn on_platform(attributes: WindowAttributes, _: &WindowOptions, _: Option<Icon>) -> WindowAttributes {
+    attributes
+}
+
+/// Whether the edges of the page resize the window. macOS resizes a window
+/// without decorations itself, and winit cannot start a resize there.
+fn resized_by_the_page(decorations: bool) -> bool {
+    !decorations && !cfg!(target_os = "macos")
+}
+
+/// The icon as winit takes it.
+fn window_icon(icon: &WindowIcon) -> Option<Icon> {
+    let (width, height) = icon.size();
+    report(Icon::from_rgba(icon.rgba().to_vec(), width, height))
 }
 
 /// The window, its surface, the renderer and the shell, for a new window. The
@@ -364,18 +447,20 @@ fn make_live<F: FnOnce(&mut Ui) -> Box<dyn App>>(
     }
     let root = div().size_full();
     let size = size_in_points(physical.width, physical.height, scale);
-    let mut ui = Ui::new(Box::new(Text::new(&renderer)), size, scale as f32, root);
+    let mut ui = Ui::new(Box::new(Text::with_app_fonts(&renderer, options.fonts)), size, scale as f32, root);
     ui.set_clipboard(Box::new(SystemClipboard::open()));
+    ui.set_window_maximized(window.is_maximized());
     let app = build(&mut ui);
     let mut shell = Shell::new(ui, app, options.menus);
     shell.set_max_fps(options.max_fps);
+    shell.set_edges(resized_by_the_page(options.decorations));
     Live {
         window,
         surface,
         renderer,
         shell,
         scale,
-        cursor: Cursor::Default,
+        cursor: CursorIcon::Default,
         modifiers: Modifiers::default(),
         caret: None,
         retry: RETRY,
@@ -383,8 +468,33 @@ fn make_live<F: FnOnce(&mut Ui) -> Box<dyn App>>(
 }
 
 impl Live {
+    /// Runs the app's closing callback and ends the event loop.
+    fn close(&mut self, event_loop: &ActiveEventLoop) {
+        self.shell.close();
+        event_loop.exit();
+    }
+
+    /// Does what the page asked of the window.
+    fn run_commands(&mut self, event_loop: &ActiveEventLoop) {
+        for command in self.shell.take_commands() {
+            match command {
+                WindowCommand::Minimize => self.window.set_minimized(true),
+                WindowCommand::ToggleMaximize => self.window.set_maximized(!self.window.is_maximized()),
+                WindowCommand::Close => self.close(event_loop),
+                WindowCommand::Move => {
+                    report(self.window.drag_window());
+                }
+            }
+        }
+    }
+
     /// The window's size changed: layout runs again and the surface follows.
     fn resize(&mut self, size: PhysicalSize<u32>) {
+        let size = shown_size(size, self.window.is_minimized());
+        if size.width > 0 && size.height > 0 {
+            // While it is minimized, winit forgets that it will be maximized again.
+            self.shell.set_maximized(self.window.is_maximized());
+        }
         self.shell.resized(size_in_points(size.width, size.height, self.scale), self.scale);
         if let Err(err) = self.renderer.configure(&self.surface, size.width, size.height) {
             fail(err);
@@ -394,11 +504,12 @@ impl Live {
     /// Shows the pointer shape of the Ui, and puts the input method's candidate
     /// window under the focused input's caret, when either changed.
     fn show_cursor_and_ime(&mut self) {
+        let edge = self.shell.edge();
         let ui = self.shell.ui();
-        let cursor = ui.cursor();
-        let caret = ui.focused_input().and_then(|id| ui.caret_rect(id));
+        let cursor = edge.map_or_else(|| cursor_icon(ui.cursor()), |edge| direction(edge).into());
+        let caret = ui.focused_input().and_then(|id| ui.caret_rect(id)).map(|rect| ui.page_to_window(rect));
         if cursor != self.cursor {
-            self.window.set_cursor(cursor_icon(cursor));
+            self.window.set_cursor(cursor);
             self.cursor = cursor;
         }
         if let Some(rect) = caret.filter(|rect| caret_moved(&mut self.caret, [rect.x, rect.y, rect.w, rect.h])) {
@@ -449,6 +560,51 @@ mod tests {
     }
 
     #[test]
+    fn every_edge_has_its_own_pointer_shape() {
+        let shapes = [
+            (Edge::Top, CursorIcon::NResize),
+            (Edge::Bottom, CursorIcon::SResize),
+            (Edge::Left, CursorIcon::WResize),
+            (Edge::Right, CursorIcon::EResize),
+            (Edge::TopLeft, CursorIcon::NwResize),
+            (Edge::TopRight, CursorIcon::NeResize),
+            (Edge::BottomLeft, CursorIcon::SwResize),
+            (Edge::BottomRight, CursorIcon::SeResize),
+        ];
+        for (edge, icon) in shapes {
+            assert_eq!(CursorIcon::from(direction(edge)), icon);
+        }
+    }
+
+    #[test]
+    fn the_window_is_made_as_the_options_ask_and_plain_by_default() {
+        let plain = window_attributes(&WindowOptions::default());
+        assert!(plain.decorations && !plain.maximized);
+        assert!(plain.min_inner_size.is_none() && plain.window_icon.is_none());
+        let options = WindowOptions {
+            decorations: false,
+            maximized: true,
+            min_size: Some((320., 200.)),
+            icon: WindowIcon::new(1, 1, vec![255; 4]),
+            ..Default::default()
+        };
+        let own = window_attributes(&options);
+        assert!(!own.decorations && own.maximized && own.window_icon.is_some());
+        assert_eq!(own.min_inner_size, Some(LogicalSize::new(320., 200.).into()));
+    }
+
+    #[test]
+    fn a_screen_has_room_for_a_window_with_points_to_spare() {
+        let options = WindowOptions { width: 1400., height: 900., ..Default::default() };
+        let room = |width, height, scale| {
+            has_room(&options, winit::dpi::PhysicalSize::<u32>::new(width, height).to_logical(scale))
+        };
+        assert!(room(1920, 1080, 1.) && room(2560, 1440, 1.25) && room(1440, 940, 1.));
+        assert!(!room(1439, 940, 1.) && !room(1440, 939, 1.));
+        assert!(!room(1366, 768, 1.) && !room(1024, 768, 1.) && !room(1920, 1080, 1.5));
+    }
+
+    #[test]
     fn the_keys_organza_names_are_named_and_others_are_not() {
         assert_eq!(named_key(NamedKey::ArrowLeft), Some("left"));
         assert_eq!(named_key(NamedKey::PageDown), Some("pagedown"));
@@ -474,6 +630,21 @@ mod tests {
     fn the_page_has_the_window_size_in_points() {
         assert_eq!(size_in_points(3000, 1500, 2.), Size { w: 1500., h: 750. });
         assert_eq!(size_in_points(300, 150, 1.5), Size { w: 200., h: 100. });
+    }
+
+    #[test]
+    fn the_page_resizes_a_window_without_decorations_except_on_macos() {
+        assert!(!resized_by_the_page(true));
+        assert_eq!(resized_by_the_page(false), cfg!(not(target_os = "macos")));
+    }
+
+    #[test]
+    fn a_minimized_window_has_no_size_to_draw_on_windows_and_keeps_it_elsewhere() {
+        let left = PhysicalSize::new(160, 28);
+        let minimized = if cfg!(windows) { PhysicalSize::new(0, 0) } else { left };
+        assert_eq!(shown_size(left, Some(true)), minimized);
+        assert_eq!(shown_size(left, Some(false)), left);
+        assert_eq!(shown_size(left, None), left, "a system that does not say");
     }
 
     #[test]

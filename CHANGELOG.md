@@ -19,6 +19,33 @@ and [ROADMAP.md](ROADMAP.md#done).
   renderers and on `Headless`. A hidden window draws nothing.
 - `PageAlloc` in `organza-macos`: an allocator the app can turn on, which gives large blocks back to the kernel at once.
 - `El::glass`: Liquid Glass, or the system's material on an older macOS, under a panel or the whole window.
+- `organza-desktop` windows with their own title bar: `WindowOptions::decorations`, `min_size`, `icon` and `maximized`,
+  `El::window_drag`, `Ui::minimize_window`, `Ui::toggle_maximize_window`, `Ui::close_window` and `Ui::window_maximized`.
+- `WindowOptions::fit_screen`: a window larger than the main screen opens maximized, in `organza-desktop`.
+- `El::hover_bg_gradient`, `El::active_bg_gradient` and `El::active_border_color`: more of a state's own paint.
+- `Ui::set_zoom`: the zoom of the whole page, in `organza-desktop`.
+- `WindowOptions::fonts` and `Text::with_app_fonts`: fonts the app ships, with the system's fonts for what they lack.
+- `organza-desktop` draws a named family at its nearest weight when it lacks the one asked for, not with another family.
+- Several shadows on one element, in the order of CSS, and inset ones: `El::shadows`, `El::hover_shadows`,
+  `El::active_shadows`, `El::focus_shadows`, `Shadow::new`, `Shadow::inset`, `Shadows`. `Paint::shadow` and
+  `Refine::shadow` are now the lists `Paint::shadows` and `Refine::shadows`, and `Shadow` has a new field, `inset`:
+  code that writes a `Shadow` out field by field names it, or calls `Shadow::new`.
+- `El::letter_spacing`: space after each character, in logical pixels, inherited by the texts inside. Two public
+  structs have a new field for it: `TextStyle::letter_spacing`, and `FontSpec::ligatures`, which a `TextBackend` should
+  follow.
+- `El::hover_text_color`, `El::active_text_color` and `El::focus_text_color`: a text colour of a state, inherited by
+  the texts and icons inside and eased with the transition.
+- A variable font asked for a weight past the end of its weight axis is drawn at that end, not at its regular weight.
+- A window resized while it is minimized on Linux keeps its size, so it is not blank when it is shown again.
+- `App::frame` no longer runs after `App::closing` in `organza-desktop`.
+- A window without decorations can be resized by its edges again after a press whose release went to another window.
+- `Ui::modifiers`: the modifier keys held, for a handler such as a Shift-click that selects a range. `KeyModifiers`,
+  `Key::modifiers` and `Ui::set_modifiers` come with it.
+- A window that loses the keyboard while Shift or Control is held lets go of it in `organza-desktop`.
+- `El::rotate` and `Transform::rotate`: a node and what is in it turned about its centre, and hit where it is drawn. A
+  new angle lays out and encodes nothing, so a loading icon can turn every frame. `Transform` and
+  `scene::DrawItem` have new fields: code that writes a `Transform` out field by field adds `rotate: 0.`, and a
+  renderer of its own follows `DrawItem::turn` and `DrawItem::cut`.
 - A window on Windows takes about 3 MB less: its DX12 descriptor heap holds 16,384 descriptors, not 65,536. At most
   16,128 images can be drawn at once there, not 65,280.
 - The caret stops blinking, shown, ten seconds after the last edit or move.

@@ -43,7 +43,12 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
+      # The action's own key does not see the profiles in Cargo.toml. Without
+      # this, a changed profile finds the old cache, builds every dependency
+      # again and never saves them.
       - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ hashFiles('Cargo.toml') }}
       - name: Vulkan software driver and fonts
         if: runner.os == 'Linux'
         run: sudo apt-get update -q && sudo apt-get install -y -q mesa-vulkan-drivers libvulkan1 fontconfig fonts-dejavu-core fonts-noto-core fonts-noto-cjk fonts-noto-color-emoji

@@ -53,8 +53,8 @@ dependencies. The full guide is in [docs/GUIDE.md](docs/GUIDE.md).
   borders and clipping (`overflow_hidden`), and scroll containers in y, x or both
   (`overflow_y_scroll`, `overflow_x_scroll`, `overflow_scroll`).
 - **Text**: shaping and wrapping with a shaping cache, a glyph atlas that grows,
-  colour emoji, sizes, weights, italic, line heights, alignment, underline and
-  strikethrough, tabular numbers and line limits with an ellipsis (`line_clamp`,
+  colour emoji, sizes, weights, italic, line heights, letter spacing, alignment,
+  underline and strikethrough, tabular numbers and line limits with an ellipsis (`line_clamp`,
   `truncate`).
 - **Text input**: single and multi-line editing, selection, word and line
   motions, a caret, placeholders, the system clipboard, undo and redo, and IME
@@ -63,9 +63,10 @@ dependencies. The full guide is in [docs/GUIDE.md](docs/GUIDE.md).
   elements, and copied.
 - **Markdown**: headings, lists, tables and coloured code, updated in place while
   it streams in.
-- **Paint**: colours, borders, rounded corners, shadows, linear gradients,
-  opacity and transforms.
-- **States**: hover, pressed and focus paints, and eased transitions between them.
+- **Paint**: colours, borders, rounded corners, shadows (several on one element, and
+  inset ones), linear gradients, opacity and transforms
+  (move, scale and rotate).
+- **States**: hover, pressed and focus paints, the text colour among them, and eased transitions between them.
 - **Input**: mouse, scroll wheel, drag, keys, keyboard focus with Tab, and key
   and wheel handlers on any node. Keys that no node uses reach the app.
   `Keymap` binds key sequences, chords included, to actions.

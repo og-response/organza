@@ -11,8 +11,8 @@ const SCALES: [f32; 3] = [1., 1.5, 2.];
 const LIMIT: i32 = 4;
 
 /// The kinds a page can show: one per instance kind, and a mixed page.
-const PAGES: [&str; 11] =
-    ["quad", "shadow", "stroke", "polygon", "arc", "gradient", "image", "opacity", "clip", "scroll", "mixed"];
+const PAGES: [&str; 12] =
+    ["quad", "shadow", "stroke", "polygon", "arc", "gradient", "image", "opacity", "clip", "scroll", "turned", "mixed"];
 
 fn place(ui: &mut Ui, x: f32, y: f32, el: organza::El) {
     let root = ui.root();
@@ -74,6 +74,27 @@ fn page(ui: &mut Ui, kind: &str) {
         }
         "scroll" => {
             place(ui, 20., 20., div().w(80.).h(40.).overflow_y_scroll().child(div().w(60.).h(200.).bg(red)));
+        }
+        "turned" => {
+            let bordered = div().w(50.).h(34.).bg(red).rounded(8.).border(3.).border_color(blue);
+            place(ui, 10., 14., bordered.shadow(hsla(0., 0., 0., 0.5), point(2., 4.), 8., 0.).rotate(30.));
+            place(ui, 74., 14., div().w(50.).h(34.).bg_gradient(45., red, blue).rounded(6.).rotate(-70.));
+            let pixels: Vec<u8> = (0..16).flat_map(|i| [i * 16, 255 - i * 16, 128, 255]).collect();
+            let id = ui.add_image(Image::new(4, 4, pixels).expect("a 4 by 4 image"));
+            place(ui, 138., 14., img(id).w(50.).h(34.).rounded(6.).rotate(200.));
+            let cut = div().w(60.).h(40.).overflow_y_scroll().child(div().w(90.).h(200.).bg(blue));
+            place(ui, 20., 90., cut.rotate(20.));
+            // A cut of no width leaves nothing of what it holds, and a thin one little.
+            for (x, w) in [(90., 0.), (40., 0.2)] {
+                let thin = div().w(w).h(30.).overflow_hidden().child(div().w(30.).h(30.).bg(red));
+                place(ui, x, 60., div().w(20.).h(30.).rotate(40.).child(thin));
+            }
+            place(
+                ui,
+                110.,
+                90.,
+                canvas(move |c| c.line(point(10., 10.), point(60., 30.), 3., red)).w(70.).h(40.).rotate(75.),
+            );
         }
         "mixed" => {
             for kind in ["quad", "shadow", "stroke", "polygon", "arc", "gradient", "image", "opacity", "clip", "scroll"]

@@ -6,7 +6,9 @@ use std::rc::Rc;
 
 use crate::color::Color;
 use crate::el::{El, div};
-use crate::text::{FontId, FontSpec, LineSpan, ShapeCache, ShapedGlyph, ShapedRun, TextBackend, TextStyle};
+use crate::text::{
+    FontId, FontSpec, LineSpan, ShapeCache, ShapedGlyph, ShapedRun, TextBackend, TextStyle, letter_spaced,
+};
 
 /// A string with its own styles, for [`rich_text`] and [`crate::Ui::set_rich_text`].
 /// A span sets only what it names. Anything else comes from the text's style.
@@ -172,24 +174,28 @@ fn font_of(s: &Span, base: &FontSpec, base_font: FontId, backend: &mut dyn TextB
         weight: s.weight.unwrap_or(base.weight),
         italic: base.italic || s.italic,
         tabular: base.tabular || s.tabular,
+        ligatures: base.ligatures,
     };
     backend.font(&spec)
 }
 
-/// The text's run: plain when it has no spans, otherwise the spans composed.
+/// The text's run: plain when it has no spans, otherwise the spans composed. The
+/// letter spacing of `style` is in it.
 pub(crate) fn shape_text(
     font: FontId,
-    size: f32,
+    style: &TextStyle,
     text: &str,
     spans: &[StyledSpan],
     backend: &mut dyn TextBackend,
     shapes: &mut ShapeCache,
     frame: u64,
 ) -> Rc<ShapedRun> {
-    if spans.is_empty() {
-        return shapes.shape(backend, font, size, text, frame);
-    }
-    compose(spans, text, font, size, backend, shapes, frame)
+    let run = if spans.is_empty() {
+        shapes.shape(backend, font, style.size, text, frame)
+    } else {
+        compose(spans, text, font, style.size, backend, shapes, frame)
+    };
+    if style.letter_spacing == 0. { run } else { Rc::new(letter_spaced(&run, text, style.letter_spacing)) }
 }
 
 /// The byte ranges of neighbouring spans with one font, each with its font.

@@ -274,6 +274,12 @@ pub(crate) fn random_el(rng: &mut Rng, depth: u32) -> El {
             1. + rng.below(3) as f32,
             rng.below(4) as f32,
         );
+        if rng.below(2) == 0 {
+            el = el.focus_text_color(rgb(rng.next() as u32 & 0xffffff));
+        }
+        if rng.below(2) == 0 {
+            el = el.focus_shadows(random_shadows(rng));
+        }
     }
     if rng.below(6) == 0 {
         el = el.on_key(|ui, id, k| {
@@ -351,6 +357,27 @@ pub(crate) fn random_el(rng: &mut Rng, depth: u32) -> El {
         let offset = point(rng.below(6) as f32 - 2., rng.below(6) as f32 - 2.);
         el = el.shadow(Color::BLACK.opacity(0.4), offset, rng.below(12) as f32, rng.below(7) as f32 - 3.);
     }
+    if rng.below(5) == 0 {
+        el = el.shadows(random_shadows(rng));
+    }
+    if rng.below(8) == 0 {
+        el = el.hover_shadows(random_shadows(rng));
+    }
+    if rng.below(8) == 0 {
+        el = el.active_shadows(random_shadows(rng));
+    }
+    if rng.below(6) == 0 {
+        el = el.hover_text_color(rgb(rng.next() as u32 & 0xffffff));
+    }
+    if rng.below(10) == 0 {
+        el = el.active_text_color(rgb(rng.next() as u32 & 0xffffff));
+    }
+    if rng.below(10) == 0 {
+        el = el.text_color(rgb(rng.next() as u32 & 0xffffff));
+    }
+    if rng.below(10) == 0 {
+        el = el.letter_spacing(rng.below(9) as f32 / 2. - 1.);
+    }
     if rng.below(4) == 0 {
         el =
             el.bg_gradient(rng.below(360) as f32, rgb(rng.next() as u32 & 0xffffff), rgb(rng.next() as u32 & 0xffffff));
@@ -371,14 +398,7 @@ pub(crate) fn random_el(rng: &mut Rng, depth: u32) -> El {
                 0 => p.opacity = v,
                 1 => p.transform.scale = 0.5 + v,
                 2 => p.radius = Corners::all(v * 10.),
-                _ => {
-                    p.shadow = Some(Shadow {
-                        color: Color::BLACK.opacity(0.3),
-                        offset: point(v * 4., 1.),
-                        blur: v * 8.,
-                        spread: 0.,
-                    })
-                }
+                _ => p.shadows = Shadow::new(Color::BLACK.opacity(0.3), point(v * 4., 1.), v * 8., 0.).into(),
             });
         }
     }
@@ -446,6 +466,18 @@ fn swapped_in(rng: &mut Rng) -> El {
     div().style(move |s| s.position = position).w(50.).h(20.)
 }
 
+/// Up to three shadows, inset or not, some of them invisible.
+fn random_shadows(rng: &mut Rng) -> Vec<Shadow> {
+    (0..rng.below(4))
+        .map(|_| {
+            let color = Color::BLACK.opacity(rng.below(4) as f32 / 4.);
+            let offset = point(rng.below(6) as f32 - 2., rng.below(6) as f32 - 2.);
+            let shadow = Shadow::new(color, offset, rng.below(8) as f32, rng.below(5) as f32 - 2.);
+            if rng.below(2) == 0 { shadow.inset() } else { shadow }
+        })
+        .collect()
+}
+
 /// Spans of a few words, each with some of the styles a span can set.
 fn random_spans(rng: &mut Rng) -> Vec<Span> {
     let words = ["alpha ", "be", " gamma", "7.25", "x", "\u{1F600}", "\u{301}"];
@@ -490,6 +522,107 @@ pub(crate) fn all_nodes(ui: &Ui) -> Vec<NodeId> {
         i += 1;
     }
     out
+}
+
+/// A frame, to compare with the one a full rebuild gives.
+///
+/// A node whose angle is 0 again keeps draw calls of its own, with the clip from its ancestors in the call and not
+/// in its instances. A rebuild gives it neither. So where there is such a node, its clips are left out of the
+/// instances, and each instance is compared with the place it is drawn at and what is left of it by every cut.
+pub(crate) struct FrameSeen {
+    /// The own instances of the nodes with calls of their own and no angle, as their layer and range.
+    rested: Vec<(u32, std::ops::Range<usize>)>,
+    instances: Vec<(u32, Vec<Instance>)>,
+    plan: Vec<DrawItem>,
+    drawn: Vec<(DrawItem, Instance, [f32; 8])>,
+}
+
+impl FrameSeen {
+    pub(crate) fn of(ui: &Ui) -> FrameSeen {
+        let own = (0..ui.nodes.len() as u32).filter(|&i| {
+            let n = &ui.nodes[i as usize];
+            n.live && n.inst_epoch != 0 && n.turns && !ui.rotates(i)
+        });
+        let rested = own
+            .map(|i| &ui.nodes[i as usize])
+            .map(|n| (n.layer, n.inst_start as usize..(n.inst_start + n.inst_len) as usize))
+            .collect();
+        let drawn = ui.plan().iter().flat_map(|item| {
+            let own = &ui.layer_instances(item.layer).0[item.start as usize..][..item.len as usize];
+            own.iter().filter(|i| !is_spare(i)).filter_map(|i| Some((what(item), unclipped(i), cuts(item, i)?)))
+        });
+        FrameSeen { rested, instances: raw_instances(ui), plan: ui.plan().to_vec(), drawn: drawn.collect() }
+    }
+
+    /// Whether a node had calls of its own and no angle.
+    pub(crate) fn has_rested(&self) -> bool {
+        !self.rested.is_empty()
+    }
+
+    /// The instances that draw, without the clips of the ranges in `rested`.
+    fn instances_without(&self, rested: &[(u32, std::ops::Range<usize>)]) -> Vec<(u32, Vec<Instance>)> {
+        let mut all = self.instances.clone();
+        for (layer, own) in &mut all {
+            for (_, range) in rested.iter().filter(|(l, _)| l == layer) {
+                own[range.clone()].iter_mut().filter(|i| !is_spare(i)).for_each(|i| *i = unclipped(i));
+            }
+            own.retain(|i| !is_spare(i));
+        }
+        all
+    }
+
+    /// Panics when `full`, a full rebuild of this frame, does not draw the same.
+    #[track_caller]
+    pub(crate) fn assert_rebuilt_as(&self, full: &FrameSeen, what: &str) {
+        assert!(full.rested.is_empty(), "{what}: a rebuild left calls of its own to a node that is not rotated");
+        let (a, b) = (self.instances_without(&self.rested), full.instances_without(&self.rested));
+        for ((la, a), (_, b)) in a.iter().zip(&b) {
+            if bit_images(&[(*la, a.clone())]) != bit_images(&[(*la, b.clone())]) {
+                let first = a.iter().zip(b).position(|(x, y)| x != y).unwrap_or(a.len().min(b.len()));
+                panic!(
+                    "{what}: layer {la} differs at {first} (len {} vs {})\n  inc  {:?}\n  full {:?}",
+                    a.len(),
+                    b.len(),
+                    a.get(first),
+                    b.get(first)
+                );
+            }
+        }
+        assert_eq!(a.len(), b.len(), "{what}: layer sets differ");
+        if !self.has_rested() {
+            assert_eq!(self.plan, full.plan, "{what}: plan differs");
+            return;
+        }
+        assert_eq!(self.drawn.len(), full.drawn.len(), "{what}: not as many instances are drawn");
+        for ((item, i, cuts), (item_b, i_b, cuts_b)) in self.drawn.iter().zip(&full.drawn) {
+            assert_eq!((item, i), (item_b, i_b), "{what}: an instance is drawn elsewhere");
+            assert!(
+                cuts.iter().zip(cuts_b).all(|(a, b)| (a - b).abs() <= 1e-3 * a.abs().max(1.)),
+                "{what}: {i:?} is cut by {cuts:?} and not {cuts_b:?}"
+            );
+        }
+    }
+}
+
+/// What a draw call says of each of its instances, without what cuts it.
+fn what(item: &DrawItem) -> DrawItem {
+    DrawItem { start: 0, len: 1, clip: Rect::default(), cut: None, ..*item }
+}
+
+fn unclipped(i: &Instance) -> Instance {
+    Instance { clip: [0.; 4], ..*i }
+}
+
+/// What the cuts of a call and the clip of an instance leave of it: a rectangle in the window, and for a turned call
+/// the one in the layer too. None when that is nothing.
+fn cuts(item: &DrawItem, i: &Instance) -> Option<[f32; 8]> {
+    let [x0, y0, x1, y1] = i.clip;
+    let clip = Rect::new(x0, y0, x1 - x0, y1 - y0);
+    let clip = item.cut.map_or(clip, |cut| cut.intersect(&clip));
+    let seen = Rect::around(clip.corners().map(|p| item.to_window(p))).intersect(&item.clip);
+    let own = if item.is_turned() { clip } else { Rect::default() };
+    (clip.w > 1e-2 && clip.h > 1e-2 && seen.w > 1e-2 && seen.h > 1e-2)
+        .then_some([seen.x, seen.y, seen.w, seen.h, own.x, own.y, own.w, own.h])
 }
 
 /// Where every shown node keeps its own instances: its layer, its first instance and how many.
@@ -573,6 +706,7 @@ fn incremental_frames_match_a_full_rebuild() {
     let seeds: u64 = std::env::var("ORGANZA_FUZZ_SEEDS").ok().and_then(|s| s.parse().ok()).unwrap_or(60);
     let mut groups_seen = 0;
     let mut groups_with_text = 0;
+    let mut rested_seen = 0;
     let mut ranges_used = 0;
     let (mut springs_seen, mut enters_seen, mut timed_seen) = (0, 0, 0);
     let (mut in_place_frames, mut partial_frames, mut spare_frames) = (0, 0, 0);
@@ -586,7 +720,19 @@ fn incremental_frames_match_a_full_rebuild() {
         let mut copies: Vec<(u64, Vec<Instance>)> = Vec::new();
         // Trims come from their own numbers, so the edits of a seed stay what they were.
         let mut trims = Rng(seed.wrapping_mul(0xD6E8_FEB8_6659_FD93));
+        // So do the nodes turned to an angle and back to 0.
+        let mut angles = Rng(seed.wrapping_mul(0xA076_1D64_78BD_642F));
         for step in 0..40 {
+            if angles.below(3) == 0 {
+                let rotated = |&id: &NodeId| ui.paint(id).is_some_and(|p| p.transform.rotate != 0.);
+                let all = all_nodes(&ui);
+                let back: Vec<NodeId> = all.iter().copied().filter(rotated).collect();
+                let (from, degrees) = if back.is_empty() { (&all, 30.) } else { (&back, 0.) };
+                let id = from[angles.below(from.len())];
+                if id != ui.root() {
+                    ui.set_paint(id, |p| p.transform.rotate = degrees);
+                }
+            }
             match trims.below(8) {
                 0 => ui.trim_memory(Trim::Idle),
                 1 => ui.trim_memory(Trim::Hidden),
@@ -594,7 +740,7 @@ fn incremental_frames_match_a_full_rebuild() {
             }
             let nodes = all_nodes(&ui);
             let n = nodes[rng.below(nodes.len())];
-            let op = rng.below(60);
+            let op = rng.below(63);
             match op {
                 0 => ui.set_bg(n, rgb(rng.next() as u32 & 0xffffff)),
                 1 => ui.set_opacity(n, (rng.below(11) as f32) / 10.),
@@ -642,6 +788,22 @@ fn incremental_frames_match_a_full_rebuild() {
                     }
                 }
                 59 => ui.set_rich_text(n, random_spans(&mut rng)),
+                60 => {
+                    let shadows: Shadows = random_shadows(&mut rng).into();
+                    if rng.below(2) == 0 {
+                        ui.set_hover(n, move |h| h.shadows = Some(shadows));
+                    } else {
+                        ui.set_paint(n, move |p| p.shadows = shadows);
+                    }
+                }
+                61 | 62 => {
+                    let color = (rng.below(3) > 0).then(|| rgb(rng.next() as u32 & 0xffffff));
+                    if rng.below(2) == 0 {
+                        ui.set_hover(n, move |h| h.text_color = color);
+                    } else {
+                        ui.set_paint(n, move |p| p.text_color = color);
+                    }
+                }
                 7 => {
                     let p = point(rng.below(800) as f32, rng.below(600) as f32);
                     ui.dispatch(Event::MouseMove { pos: p });
@@ -653,12 +815,12 @@ fn incremental_frames_match_a_full_rebuild() {
                 }
                 11 => {
                     let c = rgb(rng.next() as u32 & 0xffffff);
-                    let shadow = Shadow {
-                        color: Color::BLACK.opacity(0.3),
-                        offset: point(2., 3.),
-                        blur: rng.below(10) as f32,
-                        spread: rng.below(5) as f32 - 2.,
-                    };
+                    let shadow = Shadow::new(
+                        Color::BLACK.opacity(0.3),
+                        point(2., 3.),
+                        rng.below(10) as f32,
+                        rng.below(5) as f32 - 2.,
+                    );
                     let gradient = (rng.below(2) == 0).then(|| Gradient {
                         angle: rng.below(360) as f32,
                         from: c,
@@ -671,7 +833,7 @@ fn incremental_frames_match_a_full_rebuild() {
                         });
                     } else {
                         ui.set_paint(n, move |p| {
-                            p.shadow = Some(shadow);
+                            p.shadows = shadow.into();
                             p.gradient = gradient;
                         });
                     }
@@ -680,6 +842,7 @@ fn incremental_frames_match_a_full_rebuild() {
                     let transform = Transform {
                         scale: 0.5 + rng.below(10) as f32 / 10.,
                         translate: point(rng.below(9) as f32 - 4., 0.),
+                        rotate: [0., 0., 90., 45., -720.5][rng.below(5)],
                     };
                     if rng.below(2) == 0 {
                         ui.set_paint(n, move |p| p.transform = transform);
@@ -993,7 +1156,8 @@ fn incremental_frames_match_a_full_rebuild() {
             if raw_instances(&ui).iter().any(|(_, v)| v.iter().any(is_spare)) {
                 spare_frames += 1;
             }
-            let incremental = instances(&ui);
+            let incremental = FrameSeen::of(&ui);
+            rested_seen += usize::from(incremental.has_rested());
             ranges_used += follow_changes(&ui, &mut copies);
             for (l, v) in &raw_instances(&ui) {
                 assert!(
@@ -1002,7 +1166,6 @@ fn incremental_frames_match_a_full_rebuild() {
                 );
             }
             let ranges = drawn_ranges(&ui);
-            let plan = ui.plan().to_vec();
             let (hovered, offsets) = (ui.hovered(), scroll_offsets(&ui));
             ui.invalidate_all_layout();
             for l in 0..ui.layers.len() {
@@ -1011,38 +1174,24 @@ fn incremental_frames_match_a_full_rebuild() {
                 }
             }
             ui.prepare();
-            let full = instances(&ui);
+            let full = FrameSeen::of(&ui);
             follow_changes(&ui, &mut copies);
             assert_eq!(
                 (hovered, offsets),
                 (ui.hovered(), scroll_offsets(&ui)),
                 "seed {seed} step {step} op {op}: hover or scroll differs"
             );
-            if bit_images(&incremental) != bit_images(&full) {
-                for ((la, a), (_, b)) in incremental.iter().zip(&full) {
-                    if bit_images(&[(*la, a.clone())]) != bit_images(&[(*la, b.clone())]) {
-                        let first = a.iter().zip(b).position(|(x, y)| x != y).unwrap_or(a.len().min(b.len()));
-                        panic!(
-                            "seed {seed} step {step} op {op}: layer {la} differs at {first} (len {} vs {})\n  inc  {:?}\n  full {:?}",
-                            a.len(),
-                            b.len(),
-                            a.get(first),
-                            b.get(first)
-                        );
-                    }
-                }
-                panic!("seed {seed} step {step}: layer sets differ");
-            }
+            incremental.assert_rebuilt_as(&full, &format!("seed {seed} step {step} op {op}"));
             assert_eq!(
                 ranges,
                 drawn_ranges(&ui),
                 "seed {seed} step {step} op {op}: a node's instances are not where its range says"
             );
-            assert_eq!(plan, ui.plan(), "seed {seed} step {step}: plan differs");
         }
     }
     assert!(groups_seen > 0, "the fuzz never made a fade group");
     assert!(groups_with_text > 0, "the fuzz never made a fade group that holds text");
+    assert!(rested_seen > 0, "the fuzz never turned a node back to 0");
     assert!(ranges_used > 0, "the fuzz never brought a copy up to date from ranges");
     assert!(springs_seen > 0, "the fuzz never ran a spring");
     assert!(enters_seen > 0, "the fuzz never built a node that enters");
@@ -1443,6 +1592,33 @@ fn a_gradient_is_one_instance_with_both_colours() {
 }
 
 #[test]
+fn a_state_has_its_own_gradient_and_border() {
+    let (rest, over, held) = (rgb(0xff0000), rgb(0x00ff00), rgb(0x0000ff));
+    let mut ui = ui(div().size_full().child(
+        div()
+            .w(100.)
+            .h(50.)
+            .border(1.)
+            .bg_gradient(90., rest, rest)
+            .hover_bg_gradient(90., over, over)
+            .active_bg_gradient(90., held, held)
+            .active_border_color(held),
+    ));
+    let colors = |ui: &Ui| instances(ui).iter().flat_map(|(_, v)| v.iter().map(|i| i.color)).collect::<Vec<_>>();
+    ui.prepare();
+    assert!(colors(&ui).contains(&rest.pack_premul()));
+    ui.dispatch(Event::MouseMove { pos: point(10., 10.) });
+    ui.prepare();
+    assert!(colors(&ui).contains(&over.pack_premul()) && !colors(&ui).contains(&rest.pack_premul()));
+    ui.dispatch(Event::MouseDown { pos: point(10., 10.) });
+    ui.prepare();
+    assert!(colors(&ui).contains(&held.pack_premul()) && !colors(&ui).contains(&over.pack_premul()));
+    let pressed = held.pack_premul();
+    let border = instances(&ui).iter().flat_map(|(_, v)| v).any(|i| i.border_color == pressed && i.color != pressed);
+    assert!(border, "the pressed border");
+}
+
+#[test]
 fn a_gradient_with_a_border_is_two_instances() {
     let ui = ui(div().size_full().child(
         div()
@@ -1548,12 +1724,12 @@ fn a_missing_shadow_or_gradient_moves_from_transparent_or_the_background() {
     let plain = Paint { bg: rgb(0xff0000), ..Default::default() };
     let shadowed = Paint {
         bg: rgb(0xff0000),
-        shadow: Some(Shadow { color: Color::BLACK, offset: point(0., 4.), blur: 8., spread: 2. }),
+        shadows: Shadow::new(Color::BLACK, point(0., 4.), 8., 2.).into(),
         gradient: Some(Gradient { angle: 90., from: rgb(0x00ff00), to: rgb(0x0000ff) }),
         ..Default::default()
     };
     let mid = plain.lerp(&shadowed, 0.5);
-    let s = mid.shadow.unwrap();
+    let s = mid.shadows[0];
     assert_eq!(s.color.a, 0.5);
     assert_eq!((s.offset.y, s.blur, s.spread), (4., 8., 2.), "the missing shadow keeps the other one's shape");
     let g = mid.gradient.unwrap();
@@ -1561,7 +1737,7 @@ fn a_missing_shadow_or_gradient_moves_from_transparent_or_the_background() {
     assert_eq!(g.from, rgb(0xff0000).lerp(rgb(0x00ff00), 0.5));
     assert_eq!(g.to, rgb(0xff0000).lerp(rgb(0x0000ff), 0.5));
     let end = shadowed.lerp(&plain, 1.);
-    assert_eq!(end.shadow.unwrap().color.a, 0.);
+    assert_eq!(end.shadows[0].color.a, 0.);
     assert_eq!(end.gradient.unwrap().from, rgb(0xff0000));
 }
 
@@ -1770,7 +1946,7 @@ fn a_transform_set_after_mount_moves_the_children_too() {
         div().absolute().left(100.).top(100.).w(100.).h(100.).slot(&a).child(div().size(10.).bg(rgb(0x00ff00))),
     ));
     let id = a.get().unwrap();
-    ui.set_paint(id, |p| p.transform = Transform { scale: 2., translate: point(30., 0.) });
+    ui.set_paint(id, |p| p.transform = Transform { scale: 2., translate: point(30., 0.), rotate: 0. });
     ui.prepare();
     let root_layer = ui.nodes[ui.root as usize].own_layer;
     let item = ui.plan().iter().find(|d| d.layer != root_layer).expect("the subtree has a layer");
@@ -2160,13 +2336,13 @@ fn a_transform_builder_gives_a_layer_even_at_identity() {
     let kids = (0..300).map(|i| div().h(10.).bg(rgb(0x123456)).child(text(format!("n{i}"))));
     let mut ui = ui(div().size_full().child(div().bg(rgb(0xff0000)).scale(1.).slot(&a).children(kids)));
     let id = a.get().unwrap();
-    ui.set_paint(id, |p| p.transform = Transform { scale: 1.5, translate: point(10., 10.) });
+    ui.set_paint(id, |p| p.transform = Transform { scale: 1.5, translate: point(10., 10.), rotate: 0. });
     ui.prepare();
     let s = ui.stats();
     assert_eq!(s.layers_encoded, 0);
     assert_eq!(s.instances_encoded, 0);
     assert!(s.patches <= 1);
-    assert_eq!(shown_transform(&ui, id), Transform { scale: 1.5, translate: point(10., 10.) });
+    assert_eq!(shown_transform(&ui, id), Transform { scale: 1.5, translate: point(10., 10.), rotate: 0. });
 }
 
 #[test]
@@ -3474,8 +3650,7 @@ fn a_one_line_text_that_turns_to_spaces_lays_out_again_in_a_wrapping_row() {
 /// Asserts that the frame the Ui has now, and its plan, equal a full rebuild.
 pub(crate) fn assert_frames_match_a_full_rebuild(ui: &mut Ui) {
     ui.prepare();
-    let incremental = instances(ui);
-    let plan = ui.plan().to_vec();
+    let incremental = FrameSeen::of(ui);
     ui.invalidate_all_layout();
     for l in 0..ui.layers.len() {
         if ui.layers[l].live {
@@ -3483,8 +3658,7 @@ pub(crate) fn assert_frames_match_a_full_rebuild(ui: &mut Ui) {
         }
     }
     ui.prepare();
-    assert_eq!(incremental, instances(ui), "instances differ from a full rebuild");
-    assert_eq!(plan, ui.plan(), "plan differs from a full rebuild");
+    incremental.assert_rebuilt_as(&FrameSeen::of(ui), "not the frame of a full rebuild");
 }
 
 #[test]
@@ -3968,7 +4142,7 @@ fn overflow_hidden_on_a_text_node_cuts_only_its_text_not_its_shadow_or_fill() {
     ui.prepare();
     check(&ui, box_h);
 
-    ui.set_paint(id, |p| p.transform = Transform { scale: 1.5, translate: point(4., 0.) });
+    ui.set_paint(id, |p| p.transform = Transform { scale: 1.5, translate: point(4., 0.), rotate: 0. });
     ui.prepare();
     let inst = ui.layer_instances(0).0;
     let glyphs: Vec<Instance> = inst.iter().copied().filter(|i| i.kind == KIND_GLYPH).collect();
@@ -4149,7 +4323,7 @@ fn a_node_whose_scale_turns_drawable_again_is_drawn_with_its_subtree() {
             .child(div().size(50.).bg(rgb(0x00ff00))),
     ));
     let id = a.get().unwrap();
-    ui.set_paint(id, |p| p.transform = Transform { scale: 0., translate: point(0., 0.) });
+    ui.set_paint(id, |p| p.transform = Transform { scale: 0., translate: point(0., 0.), rotate: 0. });
     ui.prepare();
     assert!(!has_color(&ui, rgb(0xff0000)) && !has_color(&ui, rgb(0x00ff00)));
     ui.set_paint(id, |p| p.transform = Transform::IDENTITY);
@@ -4252,7 +4426,7 @@ fn a_bare_node_whose_scale_turns_drawable_again_draws_its_subtree() {
         div().absolute().left(100.).top(100.).w(100.).h(100.).slot(&a).child(div().size(50.).bg(rgb(0x00ff00))),
     ));
     let id = a.get().unwrap();
-    ui.set_paint(id, |p| p.transform = Transform { scale: 0., translate: point(0., 0.) });
+    ui.set_paint(id, |p| p.transform = Transform { scale: 0., translate: point(0., 0.), rotate: 0. });
     ui.prepare();
     assert!(!has_color(&ui, rgb(0x00ff00)));
     ui.set_paint(id, |p| p.transform = Transform::IDENTITY);
@@ -4927,8 +5101,8 @@ fn a_partial_encode_logs_what_it_wrote_and_not_what_stayed_in_place() {
         .child(div().h(2.).bg(rgb(0x00ff00)).slot(&a))
         .children(boxes(10)));
     let (before, since) = (ui.layer_instances(0).0.to_vec(), ui.layer_instances(0).1);
-    let shadow = Shadow { color: Color::BLACK.opacity(0.3), offset: point(2., 3.), blur: 4., spread: 0. };
-    ui.set_paint(a.get().unwrap(), move |p| p.shadow = Some(shadow));
+    let shadow = Shadow::new(Color::BLACK.opacity(0.3), point(2., 3.), 4., 0.);
+    ui.set_paint(a.get().unwrap(), move |p| p.shadows = shadow.into());
     ui.prepare();
     assert!(ui.stats().instances_copied > 0, "the children before it were copied, not emitted");
     let now = ui.layer_instances(0).0.len() as u32;
@@ -4941,8 +5115,8 @@ fn a_partial_encode_that_moves_every_later_instance_logs_them_all() {
     let a = Slot::default();
     let mut ui = ui(div().size_full().flex_col().child(div().h(2.).bg(rgb(0x010101)).slot(&a)).children(boxes(10)));
     let (before, since) = (ui.layer_instances(0).0.to_vec(), ui.layer_instances(0).1);
-    let shadow = Shadow { color: Color::BLACK.opacity(0.3), offset: point(2., 3.), blur: 4., spread: 0. };
-    ui.set_paint(a.get().unwrap(), move |p| p.shadow = Some(shadow));
+    let shadow = Shadow::new(Color::BLACK.opacity(0.3), point(2., 3.), 4., 0.);
+    ui.set_paint(a.get().unwrap(), move |p| p.shadows = shadow.into());
     ui.prepare();
     assert_changes_explain(&before, since, &ui, 0);
     let written: u32 = ui.layer_changes(0, since).unwrap().iter().map(|r| r.end - r.start).sum();

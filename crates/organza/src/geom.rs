@@ -113,6 +113,21 @@ impl Rect {
         Rect::new(a.x.min(b.x), a.y.min(b.y), (a.x - b.x).abs(), (a.y - b.y).abs())
     }
 
+    /// The corners: top left, top right, bottom right and bottom left.
+    pub(crate) fn corners(&self) -> [Point; 4] {
+        let (r, b) = (self.right(), self.bottom());
+        [(self.x, self.y), (r, self.y), (r, b), (self.x, b)].map(|(x, y)| Point { x, y })
+    }
+
+    /// The smallest box around `points`.
+    pub(crate) fn around(points: [Point; 4]) -> Rect {
+        let [a, b, c, d] = points;
+        let least = |f: fn(Point) -> f32| f(a).min(f(b)).min(f(c)).min(f(d));
+        let most = |f: fn(Point) -> f32| f(a).max(f(b)).max(f(c)).max(f(d));
+        let (x, y) = (least(|p| p.x), least(|p| p.y));
+        Rect::new(x, y, most(|p| p.x) - x, most(|p| p.y) - y)
+    }
+
     /// Whether the width or the height is zero or less.
     pub fn is_empty(&self) -> bool {
         self.w <= 0. || self.h <= 0.

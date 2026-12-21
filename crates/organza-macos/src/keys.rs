@@ -3,7 +3,7 @@
 //! byte offsets (organza's). Plain functions, so they are tested without a window.
 
 use objc2_app_kit::NSEventModifierFlags;
-use organza::{EditCommand, Key, Motion};
+use organza::{EditCommand, Key, KeyModifiers, Motion};
 
 /// The US keyboard's characters by virtual key code, `0` where a code is no
 /// character key.
@@ -18,6 +18,16 @@ pub fn shortcut_key(chars: String, key_code: u16) -> String {
     match US_KEYS.get(key_code as usize) {
         Some(&us) if us != 0 && !chars.chars().all(latin) => (us as char).to_string(),
         _ => chars,
+    }
+}
+
+/// The modifiers of an event, as the page has them.
+pub fn held(flags: NSEventModifierFlags) -> KeyModifiers {
+    KeyModifiers {
+        shift: flags.contains(NSEventModifierFlags::Shift),
+        control: flags.contains(NSEventModifierFlags::Control),
+        option: flags.contains(NSEventModifierFlags::Option),
+        command: flags.contains(NSEventModifierFlags::Command),
     }
 }
 
@@ -180,6 +190,14 @@ mod tests {
     use organza::{EditCommand, Motion};
 
     use super::*;
+
+    #[test]
+    fn the_page_has_the_modifiers_of_the_event() {
+        let flags = NSEventModifierFlags::Shift | NSEventModifierFlags::Command | NSEventModifierFlags::CapsLock;
+        assert_eq!(held(flags), KeyModifiers { shift: true, command: true, ..Default::default() });
+        assert_eq!(held(flags), organza_key("a", 0, flags).modifiers());
+        assert_eq!(held(NSEventModifierFlags::empty()), KeyModifiers::default());
+    }
 
     #[test]
     fn caret_selectors_move_and_the_modify_variants_extend() {

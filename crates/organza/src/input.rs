@@ -69,6 +69,21 @@ pub enum Event {
     MouseExit,
 }
 
+/// The modifier keys held during an event: see [`Ui::modifiers`]. They are
+/// named as in [`crate::Key`]: on Windows and Linux Control is `command`, the
+/// main shortcut key, and Alt is `option`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct KeyModifiers {
+    /// Whether Shift is held.
+    pub shift: bool,
+    /// Whether Control is held, on macOS.
+    pub control: bool,
+    /// Whether Option (Alt) is held.
+    pub option: bool,
+    /// Whether Command (Control on Windows and Linux) is held.
+    pub command: bool,
+}
+
 /// Where a drag is in its course: the press, each move, and the end.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DragPhase {
@@ -100,10 +115,28 @@ impl Ui {
         self.pointer.filter(|&p| viewport.contains(p))
     }
 
+    /// The modifier keys that are held now, for a handler that does something
+    /// else with one, as a Shift-click that selects a range. A click runs at
+    /// the release of the button, so its handler gets the keys held then, as on
+    /// the web, and not those of the press. Enter and Space click with the
+    /// modifiers of the key press, and a press by a screen reader
+    /// ([`Ui::access_press`]) with none. None are held once the window lost the
+    /// keyboard.
+    pub fn modifiers(&self) -> KeyModifiers {
+        self.modifiers
+    }
+
+    /// Says which modifier keys are held. A platform calls it when they change,
+    /// before the events that come after; a test calls it before
+    /// [`Ui::dispatch`]. It calls no handler and wants no frame.
+    pub fn set_modifiers(&mut self, modifiers: KeyModifiers) {
+        self.modifiers = modifiers;
+    }
+
     /// The topmost node under `p`, in window coordinates. Overlays come
     /// first, and a modal overlay hides what is under it. Each node is tested
     /// where it is drawn: its base transform, from [`crate::El::scale`],
-    /// [`crate::El::translate`] or [`Ui::set_paint`], moves its subtree. Hover,
+    /// [`crate::El::rotate`], [`crate::El::translate`] or [`Ui::set_paint`], moves its subtree. Hover,
     /// pressed and focus transforms do not. A node scaled to zero is never
     /// hit. [`Ui::bounds`] still gives the layout box.
     pub fn hit_test(&self, p: Point) -> Option<NodeId> {
@@ -137,7 +170,7 @@ impl Ui {
         if node.children.is_empty() {
             return inside.then_some(n);
         }
-        let mut child_clip = transform.inverse_rect(centre, clip)?;
+        let mut child_clip = transform.inverse_cut(centre, clip, p)?;
         let mut scroll = Point::default();
         if node.clips() && n != self.root {
             child_clip = child_clip.intersect(&node.padding_box(origin));
@@ -194,6 +227,9 @@ impl Ui {
     pub fn dispatch(&mut self, event: Event) -> bool {
         match event {
             Event::MouseMove { pos } => {
+                if self.move_window(pos) {
+                    return true;
+                }
                 self.pointer = Some(pos);
                 let dragged = self.drag_to(pos) | self.drag_selection(pos);
                 let moved = self.move_node_drag(pos);
@@ -211,6 +247,7 @@ impl Ui {
             }
             Event::MouseDown { pos } => {
                 self.pointer = Some(pos);
+                self.press_window(pos);
                 let moved = self.update_hover();
                 if let Some(taken) = self.press_overlays(pos) {
                     return taken || moved;
@@ -229,6 +266,7 @@ impl Ui {
             }
             Event::MouseUp { pos } => {
                 self.pointer = Some(pos);
+                self.release_window();
                 let ended = self.end_node_drag(pos);
                 let hovered = self.update_hover();
                 let carried = self.release_value(pos);
@@ -388,7 +426,7 @@ impl Ui {
     /// for a node that has no `on_span_click` handler, and for a text whose lines are not
     /// laid out for its box: [`Self::ready_links`] makes them so at a press and a release, and a
     /// frame does at its draw.
-    fn link_at(&self, n: u32, pos: Point) -> Option<usize> {
+    pub(crate) fn link_at(&self, n: u32, pos: Point) -> Option<usize> {
         let node = &self.nodes[n as usize];
         node.handlers.as_ref()?.on_span.as_ref()?;
         let t = node.text.as_deref()?;
@@ -707,7 +745,8 @@ impl Ui {
     }
 
     /// Where the node's layout box is drawn in the window: [`Ui::bounds`] with
-    /// the base transforms of the node and of its ancestors applied. Hover,
+    /// the base transforms of the node and of its ancestors applied. Under a
+    /// rotation it is the smallest upright box around it. Hover,
     /// pressed and focus transforms are not applied. None for a stale id, or
     /// when a base scale is not finite, since nothing is drawn then.
     pub fn drawn_bounds(&self, id: NodeId) -> Option<Rect> {
@@ -716,10 +755,11 @@ impl Ui {
     }
 
     /// Maps the box `r`, given in the layout frame of node `n`, through the
-    /// base transforms of `n` and of its ancestors, from `n` upwards. Each
-    /// centre is the untransformed centre of its node's box.
+    /// base transforms of `n` and of its ancestors, from `n` upwards, and gives
+    /// the smallest upright box around it. Each centre is the untransformed
+    /// centre of its node's box.
     pub(crate) fn map_drawn(&self, n: u32, r: Rect) -> Option<Rect> {
-        let mut r = r;
+        let mut corners = r.corners();
         let mut cur = n;
         while cur != NONE {
             let transform = self.nodes[cur as usize].paint.transform;
@@ -728,11 +768,11 @@ impl Ui {
                     return None;
                 }
                 let centre = self.bounds(self.id(cur))?.center();
-                r = r.mapped(|p| transform.apply(centre, p));
+                corners = corners.map(|p| transform.apply(centre, p));
             }
             cur = self.nodes[cur as usize].parent;
         }
-        Some(r)
+        Some(Rect::around(corners))
     }
 
     /// Where the node's layout box is in the window, after scrolling. Transforms

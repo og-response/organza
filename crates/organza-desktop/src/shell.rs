@@ -6,7 +6,7 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use organza::{App, EditCommand, Event, FrameInfo, Key, Menu, Point, Size, Trim, Ui};
+use organza::{App, EditCommand, Event, FrameInfo, Key, Menu, Point, Size, Trim, Ui, WindowCommand};
 
 use crate::keys;
 
@@ -63,6 +63,33 @@ pub enum Wheel {
     Pixels(Point),
 }
 
+/// How far from its edge a window without decorations is resized, in logical pixels of the display.
+const EDGE: f32 = 5.;
+
+/// How far along an edge its corners reach.
+const CORNER: f32 = 14.;
+
+/// An edge or a corner of the window, by which the user resizes it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Edge {
+    /// The top edge.
+    Top,
+    /// The bottom edge.
+    Bottom,
+    /// The left edge.
+    Left,
+    /// The right edge.
+    Right,
+    /// The top left corner.
+    TopLeft,
+    /// The top right corner.
+    TopRight,
+    /// The bottom left corner.
+    BottomLeft,
+    /// The bottom right corner.
+    BottomRight,
+}
+
 /// What the window does next.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Turn {
@@ -80,7 +107,20 @@ pub struct Shell {
     app: Box<dyn App>,
     menus: Vec<Menu>,
     modifiers: Modifiers,
+    /// The size and scale of the window, without the zoom of the page.
+    size: Size,
+    scale: f32,
+    /// The pointer's last place in the window, without the zoom of the page.
     pointer: Point,
+    /// Whether the main button is down.
+    held: bool,
+    /// Whether the window lost the focus since the press, so that its release may never come.
+    lost: bool,
+    /// Whether the user resizes the window by the edges of the page.
+    edges: bool,
+    /// The edge the pointer is on. The page does not see the pointer there.
+    edge: Option<Edge>,
+    closed: bool,
     frames: u64,
     wake: Option<Instant>,
     tick: bool,
@@ -100,12 +140,20 @@ pub struct Shell {
 impl Shell {
     /// A shell for `ui`, which runs `app` and has the shortcuts of `menus`.
     pub fn new(ui: Ui, app: Box<dyn App>, menus: Vec<Menu>) -> Shell {
-        Shell {
+        let (size, scale) = (ui.viewport(), ui.scale());
+        let mut shell = Shell {
             ui,
             app,
             menus,
             modifiers: Modifiers::default(),
+            size,
+            scale,
             pointer: Point { x: 0., y: 0. },
+            held: false,
+            lost: false,
+            edges: false,
+            edge: None,
+            closed: false,
             frames: 0,
             wake: None,
             tick: false,
@@ -116,7 +164,9 @@ impl Shell {
             visible: true,
             was_hidden: false,
             trim_at: None,
-        }
+        };
+        shell.fit_page();
+        shell
     }
 
     /// The page, to read it or change it between events, as a test does.
@@ -134,39 +184,104 @@ impl Shell {
         self.min_interval = fps.filter(|fps| *fps > 0.).map(|fps| Duration::from_secs_f64(1. / f64::from(fps)));
     }
 
-    /// The pointer moved to `pos`, in logical pixels.
+    /// Whether the window has no border of its own, so that the user resizes it
+    /// by the edges and corners of the page. False until this is called.
+    pub fn set_edges(&mut self, edges: bool) {
+        self.edges = edges;
+    }
+
+    /// The edge the pointer is on, when the window is resized by its edges. It
+    /// has none while it is maximized, or while a press on the page is held and the window has the focus.
+    pub fn edge(&self) -> Option<Edge> {
+        self.edge
+    }
+
+    /// What the page asked of the window since the last call.
+    pub fn take_commands(&mut self) -> Vec<WindowCommand> {
+        let commands = self.ui.take_window_commands();
+        if commands.contains(&WindowCommand::Move) {
+            // The system has the button now, and may not say when it is released.
+            self.held = false;
+        }
+        commands
+    }
+
+    /// Whether the window is maximized now.
+    pub fn set_maximized(&mut self, maximized: bool) {
+        self.edge = self.edge.filter(|_| !maximized);
+        self.ui.set_window_maximized(maximized);
+    }
+
+    /// Lays the page out for the size of the window and the zoom the app asked for.
+    pub(crate) fn fit_page(&mut self) {
+        self.ui.set_window(self.size, self.scale);
+    }
+
+    /// The pointer's last place on the page.
+    fn place(&self) -> Point {
+        self.ui.window_to_page(self.pointer)
+    }
+
+    /// The pointer moved to `pos`, in logical pixels of the display.
     pub fn pointer_moved(&mut self, pos: Point) {
         self.flush_dropped();
         self.pointer = pos;
-        self.dispatch(Event::MouseMove { pos });
+        let resizes = self.edges && (!self.held || self.lost) && !self.ui.window_maximized();
+        let edge = if resizes { edge_at(self.size, pos) } else { None };
+        let was = std::mem::replace(&mut self.edge, edge);
+        if edge.is_none() {
+            self.dispatch(Event::MouseMove { pos: self.place() });
+        } else if was.is_none() {
+            self.dispatch(Event::MouseExit);
+        }
     }
 
     /// The pointer left the window.
     pub fn pointer_left(&mut self) {
+        self.edge = None;
         self.dispatch(Event::MouseExit);
     }
 
-    /// A button was pressed or released at the pointer's place.
-    pub fn button(&mut self, pressed: bool) {
-        let pos = self.pointer;
+    /// The main button was pressed or released at the pointer's place. A press
+    /// on an edge is not for the page: it returns the edge, and the window
+    /// starts to be resized by it.
+    pub fn button(&mut self, pressed: bool) -> Option<Edge> {
+        // A press of the page whose release comes after all ends on the page, even on an edge.
+        let ends = !pressed && self.held;
+        if self.edge.is_some() && !ends {
+            self.held = false;
+            return self.edge.filter(|_| pressed);
+        }
+        self.held = pressed;
+        self.lost = false;
+        let pos = self.place();
         if pressed {
             self.end_composition_away_from(pos);
             self.dispatch(Event::MouseDown { pos });
         } else {
             self.dispatch(Event::MouseUp { pos });
+            if self.edge.is_some() {
+                self.dispatch(Event::MouseExit);
+            }
         }
+        None
     }
 
     /// The wheel moved. Shift turns a vertical movement sideways.
     pub fn wheel(&mut self, wheel: Wheel) {
+        let wheel = match wheel {
+            Wheel::Pixels(p) => Wheel::Pixels(self.ui.window_to_page(p)),
+            lines => lines,
+        };
         let delta = wheel_delta(wheel, self.modifiers.shift);
-        let pos = self.pointer;
+        let pos = self.place();
         self.dispatch(Event::Scroll { pos, delta });
     }
 
-    /// The modifier keys that are held now.
+    /// The modifier keys that are held now. The page has them in [`Ui::modifiers`].
     pub fn modifiers(&mut self, modifiers: Modifiers) {
         self.modifiers = modifiers;
+        self.ui.set_modifiers(keys::held(modifiers));
     }
 
     /// A key was pressed. With a text input focused, the key edits it or types
@@ -222,18 +337,25 @@ impl Shell {
         self.ui.edit(EditCommand::Insert(text.to_string()));
     }
 
-    /// The window's focus changed. Losing it ends a composition, which keeps its text.
+    /// The window's focus changed. Losing it ends a composition, which keeps its
+    /// text, and lets go of the modifier keys: their release goes to another window.
     pub fn focus_changed(&mut self, focused: bool) {
         self.flush_dropped();
         if !focused {
+            self.lost = true;
+            self.modifiers(Modifiers::default());
             self.end_composition();
         }
     }
 
-    /// The window's size and scale changed. Layout runs again, and a frame is drawn.
+    /// The window's size in logical pixels of the display and its scale
+    /// changed. Layout runs again, and a frame is drawn.
     pub fn resized(&mut self, size: Size, scale: f64) {
         self.flush_dropped();
-        self.ui.set_viewport(size, scale as f32);
+        (self.size, self.scale) = (size, scale as f32);
+        // The pointer may not have moved, as after a resize by the left edge.
+        self.edge = self.edge.and_then(|_| edge_at(size, self.pointer));
+        self.fit_page();
         self.ui.request_frame();
     }
 
@@ -293,9 +415,13 @@ impl Shell {
     /// while a frame is wanted, while the last frame wanted one, when a tick was
     /// asked for, or when a wake time is due. A page with no pixels runs a frame
     /// only for a due wake time or a tick, and then waits for the next one. A [`Turn::Draw`]
-    /// comes with the page laid out, ready to be drawn.
+    /// comes with the page laid out, ready to be drawn. Nothing runs after [`Shell::close`].
     pub fn turn(&mut self, now: Instant) -> Turn {
+        if self.closed {
+            return Turn::Wait;
+        }
         self.flush_dropped();
+        self.fit_page();
         self.collect_wake();
         let due = self.wake.is_some_and(|at| at <= now);
         if self.hidden() {
@@ -343,11 +469,14 @@ impl Shell {
         self.collect_wake();
         self.tick = self.ui.take_tick();
         self.running = self.ui.wants_frame();
+        self.fit_page();
     }
 
     /// Runs the app's closing callback, once, before the window or process ends.
     pub fn close(&mut self) {
-        self.app.closing(&mut self.ui);
+        if !std::mem::replace(&mut self.closed, true) {
+            self.app.closing(&mut self.ui);
+        }
     }
 
     fn idle(&self) -> Turn {
@@ -372,7 +501,7 @@ impl Shell {
     /// sends no place with it.
     pub fn file_hovered(&mut self, path: PathBuf) {
         self.flush_dropped();
-        self.ui.files_over(self.pointer, &[path]);
+        self.ui.files_over(self.place(), &[path]);
     }
 
     /// The files held over the window left it, or the system ended the drag.
@@ -392,7 +521,7 @@ impl Shell {
     fn flush_dropped(&mut self) {
         if !self.dropped.is_empty() {
             let files = std::mem::take(&mut self.dropped);
-            self.ui.files_drop(self.pointer, files);
+            self.ui.files_drop(self.place(), files);
         }
     }
 
@@ -432,6 +561,39 @@ fn wheel_delta(wheel: Wheel, shift: bool) -> Point {
     Point { x, y }
 }
 
+/// The edge or corner of a window of `size` that `pos` is on, if any.
+fn edge_at(size: Size, pos: Point) -> Option<Edge> {
+    let Point { x, y } = pos;
+    if !(x >= 0. && y >= 0. && x < size.w && y < size.h) {
+        return None;
+    }
+    let (right, bottom) = (size.w - x, size.h - y);
+    if x.min(y).min(right).min(bottom) >= EDGE {
+        return None;
+    }
+    // On an edge, a corner is as near as `CORNER` to both of its edges.
+    Some(match (x.min(right) < CORNER, y.min(bottom) < CORNER, x < right, y < bottom) {
+        (true, true, true, true) => Edge::TopLeft,
+        (true, true, false, true) => Edge::TopRight,
+        (true, true, true, false) => Edge::BottomLeft,
+        (true, true, false, false) => Edge::BottomRight,
+        (true, false, left, _) => {
+            if left {
+                Edge::Left
+            } else {
+                Edge::Right
+            }
+        }
+        (_, _, _, top) => {
+            if top {
+                Edge::Top
+            } else {
+                Edge::Bottom
+            }
+        }
+    })
+}
+
 /// Whether a page of this size has any pixels to draw into.
 fn has_pixels(size: Size) -> bool {
     size.w > 0. && size.h > 0.
@@ -444,7 +606,7 @@ mod tests {
     use std::rc::Rc;
 
     use organza::text::FakeText;
-    use organza::{Cursor, Files, MenuItem, NodeId, div, size, text_input};
+    use organza::{Cursor, Files, KeyModifiers, MenuItem, NodeId, div, size, text_input};
 
     use super::*;
 
@@ -486,6 +648,156 @@ mod tests {
 
     fn text_of(shell: &mut Shell, input: NodeId) -> String {
         shell.ui().input_text(input).unwrap_or_default().to_string()
+    }
+
+    /// A page of 400 by 300 with a bar that moves the window and, in its right
+    /// corner, a button of 40 by 30 that counts its clicks. The window has no border.
+    fn chrome() -> (Shell, Rc<Cell<u32>>) {
+        let clicks = Rc::new(Cell::new(0));
+        let counter = clicks.clone();
+        let close = div().absolute().right(0.).top(0.).w(40.).h(30.).on_click(move |ui: &mut Ui, _| {
+            counter.set(counter.get() + 1);
+            ui.close_window();
+        });
+        let bar = div().w_full().h(30.).window_drag().child(close);
+        let mut shell = shell_with(div().size_full().child(bar), Box::new(()), Vec::new());
+        shell.set_edges(true);
+        (shell, clicks)
+    }
+
+    fn at(shell: &mut Shell, x: f32, y: f32) -> Option<Edge> {
+        shell.pointer_moved(Point { x, y });
+        shell.edge()
+    }
+
+    #[test]
+    fn the_window_is_resized_by_its_edges_and_corners() {
+        let (mut shell, _) = chrome();
+        let places = [
+            (200., 2., Some(Edge::Top)),
+            (200., 298., Some(Edge::Bottom)),
+            (2., 150., Some(Edge::Left)),
+            (398., 150., Some(Edge::Right)),
+            (2., 10., Some(Edge::TopLeft)),
+            (10., 2., Some(Edge::TopLeft)),
+            (390., 1., Some(Edge::TopRight)),
+            (1., 290., Some(Edge::BottomLeft)),
+            (399., 299., Some(Edge::BottomRight)),
+            (10., 10., None),
+            (200., 150., None),
+            (-1., 150., None),
+            (400., 150., None),
+        ];
+        for (x, y, edge) in places {
+            assert_eq!(at(&mut shell, x, y), edge, "at {x}, {y}");
+            assert_eq!(shell.button(true), edge, "a press at {x}, {y}");
+            shell.button(false);
+        }
+    }
+
+    #[test]
+    fn a_window_with_a_border_or_a_maximized_one_has_no_edges() {
+        let (mut shell, _) = chrome();
+        shell.set_edges(false);
+        assert_eq!(at(&mut shell, 2., 150.), None);
+        shell.set_edges(true);
+        assert_eq!(at(&mut shell, 2., 150.), Some(Edge::Left));
+        shell.set_maximized(true);
+        assert_eq!(shell.edge(), None);
+        assert_eq!(at(&mut shell, 3., 150.), None);
+    }
+
+    #[test]
+    fn a_press_on_an_edge_is_not_for_the_page_and_a_held_press_keeps_it() {
+        let (mut shell, clicks) = chrome();
+        at(&mut shell, 390., 2.);
+        shell.button(true);
+        shell.button(false);
+        assert_eq!(clicks.get(), 0);
+        assert!(shell.ui().pointer().is_none(), "nothing is hovered under the edge");
+        at(&mut shell, 380., 15.);
+        assert_eq!(shell.button(true), None);
+        assert_eq!(at(&mut shell, 390., 2.), None, "the press began on the page");
+        shell.button(false);
+        assert_eq!(clicks.get(), 1);
+        assert_eq!(shell.take_commands(), [WindowCommand::Close]);
+    }
+
+    #[test]
+    fn the_edges_work_again_after_a_press_whose_release_went_to_another_window() {
+        let (mut shell, _) = chrome();
+        at(&mut shell, 200., 150.);
+        shell.button(true);
+        assert_eq!(at(&mut shell, 2., 150.), None);
+        shell.focus_changed(false);
+        shell.focus_changed(true);
+        assert_eq!(at(&mut shell, 2., 150.), Some(Edge::Left));
+        assert_eq!(shell.button(true), Some(Edge::Left));
+    }
+
+    #[test]
+    fn a_release_that_comes_on_an_edge_after_the_focus_went_ends_the_press() {
+        let (mut shell, clicks) = chrome();
+        at(&mut shell, 380., 15.);
+        shell.button(true);
+        shell.focus_changed(false);
+        assert_eq!(at(&mut shell, 390., 2.), Some(Edge::TopRight));
+        assert_eq!(shell.button(false), None);
+        assert_eq!(clicks.get(), 1, "the release is for the page, where the press was");
+        assert!(shell.ui().pointer().is_none());
+        assert_eq!(shell.button(true), Some(Edge::TopRight));
+    }
+
+    #[test]
+    fn a_resize_keeps_the_edge_that_the_pointer_is_still_on() {
+        let (mut shell, _) = chrome();
+        at(&mut shell, 2., 150.);
+        shell.button(true);
+        shell.resized(size(500., 300.), 1.);
+        assert_eq!(shell.button(true), Some(Edge::Left));
+        at(&mut shell, 498., 150.);
+        shell.resized(size(600., 300.), 1.);
+        assert_eq!(shell.edge(), None, "the right edge went away from the pointer");
+    }
+
+    #[test]
+    fn the_edges_work_again_after_a_move_whose_release_never_came() {
+        let (mut shell, _) = chrome();
+        at(&mut shell, 200., 15.);
+        shell.button(true);
+        at(&mut shell, 220., 15.);
+        assert_eq!(shell.take_commands(), [WindowCommand::Move]);
+        assert_eq!(at(&mut shell, 2., 150.), Some(Edge::Left));
+    }
+
+    #[test]
+    fn the_page_is_zoomed_and_the_pointer_the_wheel_and_the_edges_follow() {
+        let (mut shell, clicks) = chrome();
+        shell.ui().set_zoom(0.5);
+        assert_eq!(shell.turn(Instant::now()), Turn::Draw);
+        assert_eq!((shell.ui().viewport(), shell.ui().scale()), (size(800., 600.), 0.5));
+        at(&mut shell, 390., 8.);
+        assert_eq!(shell.ui().pointer(), Some(Point { x: 780., y: 16. }));
+        shell.button(true);
+        shell.button(false);
+        assert_eq!(clicks.get(), 1, "the button is half as large on the screen");
+        assert_eq!(at(&mut shell, 397., 150.), Some(Edge::Right), "an edge is as wide as without the zoom");
+        shell.resized(size(200., 100.), 2.);
+        assert_eq!((shell.ui().viewport(), shell.ui().scale()), (size(400., 200.), 1.));
+    }
+
+    #[test]
+    fn a_zoom_set_in_a_frame_shows_in_that_frame() {
+        struct Zooms;
+        impl App for Zooms {
+            fn frame(&mut self, ui: &mut Ui, _: &FrameInfo) {
+                ui.set_zoom(2.);
+            }
+        }
+        let mut shell = shell_with(div().size_full(), Box::new(Zooms), Vec::new());
+        shell.request_frame();
+        assert_eq!(shell.turn(Instant::now()), Turn::Draw);
+        assert_eq!(shell.ui().viewport(), size(200., 150.));
     }
 
     #[test]
@@ -559,6 +871,63 @@ mod tests {
         shell.key(&named("right"));
         shell.key(&named("right"));
         assert_eq!(shell.ui().input_selection(input), Some(0..2));
+    }
+
+    /// A page that is one button, and the modifiers each click of it saw.
+    fn clicked_modifiers() -> (Shell, Rc<RefCell<Vec<KeyModifiers>>>) {
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let log = seen.clone();
+        let button =
+            div().size_full().focusable().on_click(move |ui: &mut Ui, _| log.borrow_mut().push(ui.modifiers()));
+        let mut shell = shell_with(div().size_full().child(button), Box::new(()), Vec::new());
+        at(&mut shell, 200., 150.);
+        (shell, seen)
+    }
+
+    const SHIFT: Modifiers = Modifiers { shift: true, control: false, alt: false };
+
+    #[test]
+    fn a_click_sees_the_modifiers_held_at_its_release() {
+        let (mut shell, seen) = clicked_modifiers();
+        let none = Modifiers::default();
+        let all = Modifiers { shift: true, control: true, alt: true };
+        for (press, release) in [(none, none), (SHIFT, SHIFT), (none, SHIFT), (SHIFT, none), (all, control())] {
+            shell.modifiers(press);
+            shell.button(true);
+            shell.modifiers(release);
+            shell.button(false);
+        }
+        let shift = KeyModifiers { shift: true, ..Default::default() };
+        let command = KeyModifiers { command: true, ..Default::default() };
+        assert_eq!(*seen.borrow(), [Default::default(), shift, shift, Default::default(), command]);
+    }
+
+    #[test]
+    fn a_window_that_loses_the_keyboard_lets_go_of_the_modifiers() {
+        let (mut shell, seen) = clicked_modifiers();
+        shell.modifiers(SHIFT);
+        shell.focus_changed(false);
+        shell.focus_changed(true);
+        shell.button(true);
+        shell.button(false);
+        assert_eq!(*seen.borrow(), [KeyModifiers::default()]);
+        assert!(!shell.modifiers.shift, "the wheel does not go sideways either");
+        shell.modifiers(SHIFT);
+        shell.button(true);
+        shell.button(false);
+        assert!(seen.borrow()[1].shift, "a Shift pressed after that counts");
+    }
+
+    #[test]
+    fn enter_and_space_click_with_the_modifiers_held() {
+        let (mut shell, seen) = clicked_modifiers();
+        shell.ui().focus_next();
+        shell.modifiers(SHIFT);
+        assert!(shell.key(&named("enter")) && shell.key(&named("space")));
+        shell.modifiers(Modifiers::default());
+        assert!(shell.key(&named("enter")));
+        let shift = KeyModifiers { shift: true, ..Default::default() };
+        assert_eq!(*seen.borrow(), [shift, shift, Default::default()]);
     }
 
     #[test]
@@ -1017,7 +1386,17 @@ mod tests {
         let closed = Rc::new(Cell::new(0));
         let mut shell = shell_with(div().size_full(), Box::new(Closer(closed.clone())), Vec::new());
         shell.close();
+        shell.close();
         assert_eq!(closed.get(), 1);
+    }
+
+    #[test]
+    fn no_frame_runs_after_the_app_is_closed() {
+        let mut shell = empty();
+        shell.request_frame();
+        shell.close();
+        assert_eq!(shell.turn(Instant::now()), Turn::Wait);
+        assert_eq!(shell.frames(), 0);
     }
 
     /// A page with a column of two 100 by 40 boxes. The second takes files,

@@ -271,7 +271,8 @@ fn samples(ui: &mut Ui) {
         .child(text("One line, ending in an ellipsis").truncate().w(160.))
         .child(text("Centred in its box").text_center().w(240.))
         .child(text("Right, in italic").text_right().italic().w(240.))
-        .child(text("Underlined and struck through").underline().line_through());
+        .child(text("Underlined and struck through").underline().line_through())
+        .child(text("SPACED HEADING").text_size(11.).letter_spacing(11. * 0.08));
     ui.append(ui.root(), column);
 }
 ```
@@ -288,6 +289,16 @@ is drawn upright. `underline()` and `line_through()` put a rule under or through
 each line, in the text's colour. These are text styles too: the texts under an
 element inherit them, and a nearer alignment wins. A text input ignores the
 alignment and the rules, and takes the italic.
+
+`letter_spacing(px)` adds space after each character. It is in logical pixels,
+as every number of an element is. A design that gives it in `em` multiplies by
+the text size: `0.08em` at 11 px is `11. * 0.08`. The texts under an element
+inherit the length, as in CSS, so a larger text inside gets the same pixels and
+not a larger share. `letter_spacing(0.)` takes it away, and a negative value sets
+the characters closer, until they meet. The space counts in the width of the
+text, after its last character too, so wrapping, the ellipsis, the caret and
+the selection follow it. Spaced text has no ligatures. Do not space a script
+whose letters join, such as Arabic: the joins would break.
 
 The shaping of a string is cached. Glyphs live in an atlas that grows as it
 fills, and starts over when it is full at its largest size. A text change on a
@@ -413,9 +424,9 @@ a link can name a file or a program. HTML is shown as text, and an image as a li
 ## State paints and transitions
 
 A node has a base paint. Each state changes a few of its fields: hover changes
-the background, border colour, scale, translation and shadow; pressed changes the
-background, scale and translation; focus changes the background, border colour
-and shadow. `transition` eases the change over a duration, or springs with a
+the background, border colour, text colour, scale, translation and shadows;
+pressed changes the background, text colour, scale, translation and shadows;
+focus changes the background, border colour, text colour, shadows and ring. `transition` eases the change over a duration, or springs with a
 `Timing`.
 
 ```rust
@@ -444,10 +455,78 @@ fn fade(ui: &mut Ui, id: NodeId) {
 }
 ```
 
-Use `hover_bg`, `hover_border_color`, `hover_scale`, `hover_translate` and
-`hover_shadow` for hover, `active_bg`, `active_scale` and `active_translate` for
-pressed, and `focus_bg`, `focus_border_color`, `focus_shadow` and `focus_ring` for focus. From code, `Ui::set_hover` changes the hover
+Use `hover_bg`, `hover_bg_gradient`, `hover_border_color`, `hover_text_color`, `hover_scale`,
+`hover_translate`, `hover_shadow` and `hover_shadows` for hover, `active_bg`, `active_bg_gradient`,
+`active_border_color`, `active_text_color`, `active_scale`, `active_translate` and `active_shadows` for
+pressed, and `focus_bg`, `focus_border_color`, `focus_text_color`,
+`focus_shadow`, `focus_shadows` and `focus_ring` for focus. From code, `Ui::set_hover` changes the hover
 refinement, and `Ui::set_paint` changes any field of the base paint.
+
+### Text colour of a state
+
+`hover_text_color`, `active_text_color` and `focus_text_color` are set on an
+element, and the texts and icons inside inherit them, as they inherit
+`text_color`. One with a colour of its own, or inside an element with one, keeps
+that colour, and so does a text given one with `Ui::set_text_color`. The colour
+eases with the `transition` of the element that sets it.
+
+```rust
+use std::time::Duration;
+
+use organza::{El, IconId, div, icon, rgb, text};
+
+fn menu_row(glyph: IconId, label: &str, shortcut: &str) -> El {
+    div()
+        .flex_row()
+        .gap(8.)
+        .text_color(rgb(0x94a3b8))
+        .hover_text_color(rgb(0xffffff))
+        .transition(Duration::from_millis(120))
+        .child(icon(glyph).w(16.).h(16.))
+        .child(text(label))
+        .child(text(shortcut).text_color(rgb(0x64748b)))
+}
+```
+
+Here the icon and the label turn white, and the shortcut keeps its grey.
+
+### Shadows
+
+`shadow(color, offset, blur, spread)` gives an element one shadow.
+`shadows(list)` gives it several, in the order of CSS `box-shadow`: the first is
+on top. `Shadow::new` takes the same four values, and `.inset()` puts the shadow
+inside the box, on its fill and within its border.
+
+```rust
+use organza::{Color, El, Shadow, div, point, rgb};
+
+fn card() -> El {
+    div()
+        .rounded(12.)
+        .bg(rgb(0x1c1f26))
+        .shadows([
+            Shadow::new(Color::WHITE.opacity(0.035), point(0., 1.), 0., 0.).inset(),
+            Shadow::new(Color::BLACK.opacity(0.3), point(0., 1.), 2., 0.),
+            Shadow::new(Color::BLACK.opacity(0.25), point(0., 8.), 24., -4.),
+        ])
+        .hover_shadows([Shadow::new(Color::BLACK.opacity(0.5), point(0., 12.), 32., -4.)])
+}
+```
+
+An inset shadow with no blur is sharp at every display scale: its offset and its
+spread cover whole device pixels, rounded down but at least one, as a CSS border
+does. One logical pixel is one device pixel at 100%, 125% and 150%, and two at
+200%. It follows rounded corners. The border of an element with an inset shadow
+is drawn at whole device pixels by the same rule, so that the shadow starts where
+the border ends. The layout keeps the width that was set.
+
+A state's list replaces the whole list of the element, and `hover_shadows([])`
+takes the shadows away. In a transition the first outer shadow moves to the
+first outer one and the second to the second, and the inset ones do the same
+among themselves. One with no partner fades in or out.
+
+Each shadow is one instance for the GPU, and a blurred one costs the most to
+fill, so prefer two or three to ten on a large box.
 
 ## Motion
 
@@ -539,6 +618,48 @@ fn stop_pulse(ui: &mut Ui, dot: NodeId) {
 }
 ```
 
+`rotate` turns a node about the centre of its box, in degrees clockwise, and
+`Paint::transform` changes the angle later. A loading icon turns with a loop. The
+curve is `Linear`, so that it does not slow down at the end of each round:
+
+```rust
+use std::time::Duration;
+
+use organza::{Curve, El, IconId, Timing, icon};
+
+fn loading(id: IconId) -> El {
+    let round = Timing::ease(Duration::from_millis(900), Curve::Linear);
+    icon(id).size(16.).animate_loop(round, |ui, id, t| ui.set_paint(id, |p| p.transform.rotate = 360. * t))
+}
+
+fn chevron(id: IconId, open: bool) -> El {
+    icon(id).size(12.).rotate(if open { 90. } else { 0. }).transition(Duration::from_millis(150))
+}
+```
+
+What a rotation does:
+
+- Everything the node draws turns, and so do its children: fills, borders,
+  shadows, gradients, images, icons, texts and canvases. Layout does not change,
+  so a turned box can cover its neighbours. `Ui::drawn_bounds` is the upright box
+  around it.
+- The order is that of CSS's `translate`, `rotate` and `scale`: scaled and turned
+  about the centre, then moved. An angle that is not finite counts as 0.
+- An ease goes through the angles between: from 350 to 370 it turns by 20 degrees,
+  and from 350 to 10 it turns back by 340.
+- The pointer hits the node where it is drawn. `DragEvent::local` is in the
+  node's own, unturned box.
+- A node that clips or scrolls turns whole, with its cut. The wheel still scrolls it
+  along its own axes: a list turned by 90 degrees moves sideways for a wheel turned down.
+- What clips the node from outside stays as it is. One case is not exact: when a
+  clipping node lies askew, and a node in it is turned once more by an angle that
+  is not a quarter turn, the inner node is cut to the upright box, in its own
+  frame, around that cut. It can show past the edge, and nothing that should show is cut.
+- Turned text is smoothed as a picture, so at rest text reads best upright.
+- The system's glass and the area of a text input that the system knows, such as the
+  place of the candidate window, are the upright box around the node.
+- It is not for the root, as `scale` is not.
+
 Reduced motion shows changes at once. On macOS the window reads the system
 setting when it opens and again when the setting changes. A headless `Ui` keeps
 it off. An app can set it with `Ui::set_reduced_motion`. While it is on, each
@@ -568,6 +689,34 @@ until it is inside them. A node with a focus ring is revealed with room for the
 ring: the ring's width and gap stay free between the node and the top and bottom
 edge of each container, as far as the content's ends allow. A hidden node, or one
 that cannot take the focus, is left alone.
+
+A handler reads the modifier keys that are held with `Ui::modifiers`, as for a
+Shift-click that selects a range of a list:
+
+```rust
+use std::cell::Cell;
+use std::rc::Rc;
+
+use organza::{El, div, text};
+
+fn row(index: usize, anchor: Rc<Cell<usize>>) -> El {
+    div().h(24.).child(text(&format!("Row {index}"))).on_click(move |ui, _| {
+        if ui.modifiers().shift {
+            let (from, to) = (anchor.get().min(index), anchor.get().max(index));
+            println!("rows {from} to {to}");
+        } else {
+            anchor.set(index);
+        }
+    })
+}
+```
+
+They are the keys held at the event the handler runs for: a click runs at the
+release, so it sees a Shift that went down after the press, and not one that was let
+go before the release, as on the web. A click made with Enter or Space has the
+modifiers of that key press, and one made by a screen reader has none. On Windows and Linux Control is `command`, as in `Key`.
+A window that loses the keyboard lets go of them all. A test sets them with
+`Ui::set_modifiers` before it dispatches the click.
 
 `El::cursor` sets the pointer shape over a node: `Default`, `Pointer`, `Text`,
 `Crosshair`, `Grab`, `Grabbing`, `NotAllowed`, `ResizeX` or `ResizeY`.
@@ -743,6 +892,86 @@ Control types, and Command-C, -V, -X, -A, -Z and -Shift-Z edit the input, so no
 item runs for them. On macOS an app item's shortcut is handled through the same
 order, so the menu bar never runs it by key; choosing it with the mouse runs it
 too. `Headless::key` follows the same order.
+
+## A window with its own title bar
+
+`WindowOptions` says how an `organza-desktop` window is made. `organza-macos` does not
+read these fields yet, and nothing in this section works there.
+
+| Field | Default | What it does |
+| --- | --- | --- |
+| `decorations` | `true` | `false` leaves out the system's title bar and borders |
+| `min_size` | none | the least width and height the user can give the window |
+| `icon` | none | a `WindowIcon` of straight RGBA pixels, for the title bar and the taskbar |
+| `maximized` | `false` | opens the window maximized |
+| `fit_screen` | `false` | opens the window maximized when the main screen has no room for its size |
+| `fonts` | none | font files the app ships, see below |
+
+`El::window_drag` makes a node move the window: a press on it that moves drags the
+window, and a double press maximizes it or gives it its size back. A child that takes
+the press itself, such as a button or an input, keeps it. `Ui::minimize_window`,
+`Ui::toggle_maximize_window` and `Ui::close_window` work from any handler, and
+closing runs `App::closing` first. A frame runs when the window is maximized or is no
+longer, so `App::frame` can read `Ui::window_maximized` and change the button's picture.
+
+```rust
+use organza::{El, Ui, WindowOptions, div, rgb, text};
+
+fn title_bar() -> El {
+    let button = |label: &str| div().px(12.).h_full().hover_bg(rgb(0xe2e8f0)).child(text(label));
+    div()
+        .window_drag()
+        .w_full()
+        .h(32.)
+        .flex_row()
+        .child(text("My app").flex_1())
+        .child(button("_").on_click(|ui: &mut Ui, _| ui.minimize_window()))
+        .child(button("[]").on_click(|ui: &mut Ui, _| ui.toggle_maximize_window()))
+        .child(button("x").on_click(|ui: &mut Ui, _| ui.close_window()))
+}
+
+fn options() -> WindowOptions {
+    WindowOptions { decorations: false, min_size: Some((420., 240.)), ..Default::default() }
+}
+```
+
+A window without decorations is resized from inside the page: by the outer 5 pixels of
+each side, and by the corners 14 pixels along. The page does not see the pointer
+there. A maximized window has no such edges. On Windows the window keeps its shadow.
+
+On Windows, a maximized window without decorations fills the screen except the taskbar.
+When the taskbar hides itself, that is the whole screen, so the page also covers the edge
+that brings the taskbar back by mouse. The Windows key still shows it.
+
+### Zoom
+
+`Ui::set_zoom(0.875)` draws the whole page at seven eighths of its size, on top of the
+display's scale. The window keeps its size, so the page gets more logical pixels: layout,
+text, the pointer, pixel scrolling and the input method follow. `WindowOptions` and the
+edges above are not zoomed. A new zoom lays the page out and encodes every layer again,
+as a new display scale does. A zoom from 0.25 to 5 is taken.
+
+### Fonts the app ships
+
+Put the files in `WindowOptions::fonts`, as `include_bytes!("Inter.ttf").into()`, and name
+the family with `font_family` on the page. The bytes are not copied. The family hides an
+installed one of the same name, so a page looks the same everywhere. What the fonts have
+no glyph for, such as Chinese, is drawn with the system's fonts. A weight they do not have
+is drawn with the nearest one they have.
+
+The fallback needs the list of the system's fonts, which every window reads at its start.
+Measured on 20 December 2026 on one Windows PC, seven runs of a release build each:
+
+| Text | Made in | First run of text |
+| --- | --- | --- |
+| the system's fonts (`Text::new`) | 22–35 ms | 7–12 ms |
+| and a font of the app, 0.9 MB (`Text::with_app_fonts`) | 21–25 ms | 7–9 ms |
+| only the font of the app (`Text::with_fonts`) | under 0.1 ms | 0.2–0.3 ms |
+
+So a font of the app adds nothing that shows, and the fallback costs about 30 ms at the
+start. `Text::with_fonts` saves them in an app that draws with `Headless::with_text`.
+
+`cargo run -p organza-desktop --example chrome` shows all of this.
 
 ## Drag
 
@@ -1332,6 +1561,8 @@ rest of the tree is left alone.
 | --- | --- | --- | --- |
 | `set_bg`, `set_opacity`, `set_paint`, a hover or pressed state | no | the node's layer is patched in place | Patched when the node keeps its instances. A new image id writes the node again. A `set_opacity` on a node with little below it encodes that part of the layer again. With much below it (32 or more: a node counts 1, its text its bytes, a canvas 32), only the first change encodes. After it a fade costs one number per frame. A node with a layer of its own (a scroll container, `.layer()`, a node that moves) has its own paint patched, and the layer around it is encoded in part when its opacity reaches exactly 0 or leaves it. |
 | An eased or spring transition, or a timed animation | no | patched per frame | A paint change each frame, for the node that moves. When a node moves by a transform, its own box is drawn in the layer above it, so its own instances change, but the instances of its subtree do not. |
+| A rotation, eased or from a timed animation | no | no | The angle is applied at draw time, and no instance changes. The first angle other than 0 gives the node's own paint a draw call of its own, and that part of its layer is encoded once. The node keeps the call when it comes back to 0, until its part of the layer is encoded for another reason. A software adapter draws that first frame whole, and repaints only the box around the node after it. |
+| A hover, pressed or focus text colour | no | the texts and icons that inherit it are patched | The walk below the element visits its whole subtree, at each frame of a transition. An element without such a colour is not walked. |
 | `set_text` on a single line whose width stays the same | no | patched | A change of width is a layout change. So is a change of where the spaces are in a text that wraps or has a line limit. Use `tabular_numbers()` for digits. |
 | `set_style`, `append`, `insert`, `remove` | the node, its parent, and more ancestors while their sizes change | only the changed nodes and the ones that moved, in the parent's layer | Every other box keeps its layout, and is not asked again. A percent height (`size`, `min_size` or `max_size`) is the exception: that node is asked again when its parent's height changes. Instances that did not change are copied, or left where they are when every changed subtree keeps its number of instances and a quarter or less of the layer changed. When most of the layer changed, it is walked instead, which is no slower than a whole encode. |
 | `set_grid_columns` | the grid, its parent, and more ancestors while their sizes change | only the changed cells, as with `set_style` | A grid's columns that stay the same change nothing. The other cells keep their layout. |
