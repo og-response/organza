@@ -1571,6 +1571,8 @@ impl Ui {
         } else {
             from_above = join_cuts(from_above, Some(clip));
         }
+        // An empty cut stays empty, and the box around it when it is turned does not.
+        let nothing_left = from_above.is_some_and(|r| r.is_empty());
         let from_above = from_above.map(|r| Rect::around(r.corners().map(|p| place.to_layer(above.to_window(p)))));
         place.cut = join_cuts(from_above, cut);
         if let Some(cut) = place.cut {
@@ -1578,7 +1580,10 @@ impl Ui {
             let edge = 1. / self.scale;
             let r = Rect::around(cut.corners().map(|p| place.to_window(p)));
             let r = Rect::new(r.x - edge, r.y - edge, r.w + 2. * edge, r.h + 2. * edge);
-            place.clip = if cut.is_empty() { Rect::default() } else { place.clip.intersect(&r) };
+            place.clip = place.clip.intersect(&r);
+        }
+        if nothing_left || place.cut.is_some_and(|cut| cut.is_empty()) {
+            place.clip = Rect::default();
         }
         place
     }

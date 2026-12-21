@@ -345,3 +345,33 @@ fn an_icon_with_uneven_padding_turns_about_its_box_as_its_hits_do() {
         }
     }
 }
+
+#[test]
+fn an_empty_cut_of_a_turned_box_leaves_nothing_of_a_node_with_a_transform_of_its_own() {
+    let inks: [fn(El) -> El; 3] =
+        [|el| el.rotate(30.), |el| el.scale(1.3).translate(3.3, 1.7), |el| el.rotate(30.).scale(0.7)];
+    for (w, h) in [(0., 40.), (40., 0.), (0., 0.)] {
+        for degrees in [17., 45., 90., 123.] {
+            for (at, transformed) in inks.iter().enumerate() {
+                for own in [true, false] {
+                    let ink = div().absolute().left(-10.).top(-10.).size(60.).bg(rgb(0x123456));
+                    let held = if own { transformed(ink) } else { transformed(div().size(20.)).child(ink) };
+                    let cut = div().absolute().left(31.3).top(12.7).w(w).h(h).overflow_hidden().child(held);
+                    let page = div().absolute().left(80.).top(60.).size(90.).rotate(degrees).child(cut);
+                    let ui = ui(div().size_full().child(page));
+                    let ink = rgb(0x123456).pack_premul();
+                    let drawn = ui.plan().iter().filter(|item| !item.clip.is_empty()).any(|item| {
+                        let calls = item.start as usize..(item.start + item.len) as usize;
+                        ui.layer_instances(item.layer).0[calls].iter().any(|i| {
+                            let cut = item.cut.unwrap_or(Rect::new(-1e7, -1e7, 2e7, 2e7));
+                            let [x0, y0, x1, y1] = i.clip;
+                            let left = Rect::new(x0, y0, x1 - x0, y1 - y0).intersect(&cut).intersect(&rect_of(i));
+                            i.color == ink && !left.is_empty()
+                        })
+                    });
+                    assert!(!drawn, "{w} by {h}, {degrees} degrees, transform {at}, own paint {own}");
+                }
+            }
+        }
+    }
+}
