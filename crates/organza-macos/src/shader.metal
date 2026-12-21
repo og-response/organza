@@ -390,13 +390,17 @@ static inline float4 shade(VOut in, texture2d<float> atlas, texture2d<float> pic
     return color * coverage;
 }
 
-// How much of the pixel the clip of a turned call leaves.
+// How much of the pixel the clip of a turned call leaves. An empty clip leaves
+// nothing: its two smoothed edges would leave half of a line.
 static inline float cut_coverage(VOut in, constant Uniforms& u) {
     if ((in.kind & 512u) == 0u) {
         return 1.0;
     }
     float2 inside = min(in.world - in.clip.xy, in.clip.zw - in.world) * (u.b.x * u.b.w);
     float left = clamp(0.5 + inside.x, 0.0, 1.0) * clamp(0.5 + inside.y, 0.0, 1.0);
+    if (any(in.clip.zw <= in.clip.xy)) {
+        left = 0.0;
+    }
     if (left <= 0.0) {
         discard_fragment();
     }

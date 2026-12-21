@@ -1581,6 +1581,28 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_box_of_no_width_in_a_turned_one_cuts_away_all_it_holds() {
+        for (w, h) in [(0., 40.), (40., 0.), (0., 0.)] {
+            for degrees in [17., 45., 90.] {
+                let cut = div().absolute().left(20.).top(10.).w(w).h(h).overflow_hidden();
+                let held = div().absolute().left(-20.).top(-20.).w(80.).h(80.).bg(rgb(0x000000));
+                let turned = div().absolute().left(20.).top(20.).size(60.).rotate(degrees).child(cut.child(held));
+                let page = div().size_full().bg(rgb(0xffffff)).child(turned);
+                let mut ui = Ui::new(Box::new(FakeText::default()), size(100., 100.), 1., page);
+                ui.prepare();
+                for software in [false, true] {
+                    SOFTWARE.set(software);
+                    let mut renderer = Renderer::new().unwrap();
+                    SOFTWARE.set(false);
+                    let bytes = renderer.capture(&ui, 100, 100).unwrap();
+                    let least = bytes.iter().min().unwrap();
+                    assert_eq!(*least, 255, "{w} by {h}, {degrees} degrees, software {software}");
+                }
+            }
+        }
+    }
+
     /// The pixels `renderer` holds after it drew a frame offscreen.
     fn last_frame(renderer: &Renderer) -> Vec<u8> {
         let (target, _, (w, h)) = renderer.offscreen.as_ref().unwrap();
