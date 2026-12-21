@@ -166,6 +166,15 @@ mod tests {
     }
 
     #[test]
+    fn a_quad_over_the_edge_of_an_enlarged_mask_stays_after_it() {
+        // The mask has 8 texels in 80 units, so turned it reaches 5 past its box.
+        let mask = Instance { data: [0., 0., 8., 8.], ..at(KIND_GLYPH, 10., 10., 80., 80.) };
+        let instances = [at(KIND_QUAD, 0., 0., 9., 9.), mask, at(KIND_QUAD, 93., 10., 20., 20.)];
+        let (order, _) = batches(&instances, 1.5);
+        assert_eq!(order, vec![0, 1, 2]);
+    }
+
+    #[test]
     fn every_instance_is_drawn_once() {
         let instances: Vec<Instance> = (0..500)
             .map(|k| {

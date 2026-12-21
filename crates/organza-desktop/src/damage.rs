@@ -27,7 +27,7 @@
 //! that changed, the backdrop) draws the frame whole, and so does damage over
 //! more than a small share of the target, where one pass costs less than many.
 
-use organza::scene::{DrawItem, Instance};
+use organza::scene::{DrawItem, Instance, KIND_COLOR_GLYPH, KIND_GLYPH};
 use organza::{Point, Ui};
 
 /// The side of a damage tile, in device pixels.
@@ -184,7 +184,9 @@ impl Tracker {
 }
 
 /// The bounds of what an instance may touch, in its layer's coordinates,
-/// cut by its clip: the shape of its kind, as the vertex shader places it.
+/// cut by its clip: the shape of its kind, as the vertex shader places it. In a
+/// turned call a mask reaches half a texel further, which is any number of
+/// device pixels when it is drawn larger than it was made.
 pub(crate) fn bounds(i: &Instance) -> [f32; 4] {
     let [x, y, z, w] = i.rect;
     let b = match i.kind {
@@ -202,6 +204,10 @@ pub(crate) fn bounds(i: &Instance) -> [f32; 4] {
                 x.max(z).max(d[0]).max(d[2]),
                 y.max(w).max(d[1]).max(d[3]),
             ]
+        }
+        KIND_GLYPH | KIND_COLOR_GLYPH if z > 0. && w > 0. => {
+            let (px, py) = (0.5 * z / i.data[2].max(1.), 0.5 * w / i.data[3].max(1.));
+            [x - px, y - py, x + z + px, y + w + py]
         }
         // An arc around (x, y), of radius z and width w.
         5 => {
@@ -441,6 +447,18 @@ mod tests {
         assert_eq!(bounds(&line), [8., 8., 32., 22.]);
         let arc = Instance { rect: [50., 50., 10., 2.], clip: [0., 0., 55., 100.], kind: 5, ..Default::default() };
         assert_eq!(bounds(&arc), [38., 38., 55., 62.]);
+    }
+
+    #[test]
+    fn the_bounds_of_a_mask_hold_half_a_texel_more() {
+        let mask = |rect: [f32; 4], kind| {
+            let data = [0., 0., 8., 16.];
+            bounds(&Instance { rect, data, clip: organza::scene::NO_CLIP, kind, ..Default::default() })
+        };
+        for kind in [KIND_GLYPH, KIND_COLOR_GLYPH] {
+            assert_eq!(mask([10., 10., 80., 80.], kind), [5., 7.5, 95., 92.5]);
+            assert_eq!(mask([10., 10., 0., 0.], kind), [10., 10., 10., 10.], "a spare draws nothing");
+        }
     }
 
     #[test]

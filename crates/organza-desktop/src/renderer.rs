@@ -1580,6 +1580,57 @@ mod tests {
         }
     }
 
+    /// The pixels `renderer` holds after it drew a frame offscreen.
+    fn last_frame(renderer: &Renderer) -> Vec<u8> {
+        let (target, _, (w, h)) = renderer.offscreen.as_ref().unwrap();
+        let encoder = renderer.device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        read_back(&renderer.device, &renderer.queue, encoder, target, (0, 0), (*w as u32, *h as u32), 4).unwrap()
+    }
+
+    #[test]
+    fn an_enlarged_icon_that_turns_leaves_no_trail() {
+        let square = r#"<svg viewBox="0 0 8 8"><rect width="8" height="8"/></svg>"#;
+        // The icon is enlarged by its own transform, or by that of the box around it.
+        for own in [true, false] {
+            for zoom in [5., 9.] {
+                let page = |renderer: &Renderer, degrees: f32| {
+                    let text = Box::new(crate::Text::new(renderer));
+                    let mut ui = Ui::new(text, size(200., 200.), 1., div().size_full().bg(rgb(0xffffff)));
+                    let id = ui.add_icon(organza::Icon::from_svg(square).unwrap());
+                    let picture = organza::icon(id).size(8.).text_color(rgb(0x202020));
+                    let place = |el: organza::El| el.absolute().left(96.).top(96.).scale(zoom);
+                    let el = if own {
+                        place(picture).rotate(degrees)
+                    } else {
+                        place(div().w(8.).h(8.)).child(picture.rotate(degrees))
+                    };
+                    ui.append(ui.root(), el);
+                    ui.prepare();
+                    ui
+                };
+                PARTIAL.set(true);
+                SOFTWARE.set(true);
+                let mut renderer = Renderer::new().unwrap();
+                PARTIAL.set(false);
+                SOFTWARE.set(false);
+                let mut ui = page(&renderer, 1.);
+                let outer = ui.children(ui.root())[0];
+                let turning = if own { outer } else { ui.children(outer)[0] };
+                for degrees in [1., 46., 91., 20., 60., 5.] {
+                    ui.set_paint(turning, |p| p.transform.rotate = degrees);
+                    ui.prepare();
+                    renderer.draw_offscreen(&ui, 200, 200).unwrap();
+                    let mut fresh = Renderer::new().unwrap();
+                    let whole = page(&fresh, degrees);
+                    let whole = fresh.capture(&whole, 200, 200).unwrap();
+                    let differ = far(&last_frame(&renderer), &whole, 200, 0);
+                    assert!(differ.is_empty(), "own {own}, zoom {zoom}, {degrees} degrees: {} pixels", differ.len());
+                }
+                assert_eq!(renderer.partial_frames, 5);
+            }
+        }
+    }
+
     #[test]
     fn turning_nodes_leave_no_trail_and_repaint_only_around_them() {
         for scale in [1., 1.5] {
@@ -1596,13 +1647,8 @@ mod tests {
                 ui.set_paint(turning, |p| p.transform.rotate = step as f32 * 37.);
                 ui.prepare();
                 renderer.draw_offscreen(&ui, w, h).unwrap();
-                let (target, _, _) = renderer.offscreen.as_ref().unwrap();
-                let encoder = renderer.device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-                let drawn =
-                    read_back(&renderer.device, &renderer.queue, encoder, target, (0, 0), (w as u32, h as u32), 4)
-                        .unwrap();
                 let whole = Renderer::new().unwrap().capture(&ui, w, h).unwrap();
-                let differ = far(&drawn, &whole, w, 0);
+                let differ = far(&last_frame(&renderer), &whole, w, 0);
                 assert!(differ.is_empty(), "scale {scale} step {step}: {:?}", &differ[..differ.len().min(8)]);
                 assert!(renderer.take_errors().is_empty());
             }
