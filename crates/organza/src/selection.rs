@@ -226,7 +226,8 @@ impl Ui {
     /// nearest to it up and down, and then sideways. A page may have texts at several angles,
     /// so one of them says which way up is, and only those at its angle count: the text drawn
     /// under `pos`, or else one that stands as the region does and has `pos` beside it, or else
-    /// the text drawn nearest to `pos`.
+    /// the text drawn nearest to `pos`. So a point just past the end of a turned row, in the
+    /// band of an upright text however far away, lands in that upright text.
     fn place_at(&mut self, region: u32, pos: Point) -> Option<Place> {
         self.layout();
         let mut texts = Vec::new();
