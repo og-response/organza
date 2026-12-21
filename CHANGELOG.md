@@ -42,4 +42,8 @@ and [ROADMAP.md](ROADMAP.md#done).
 - `Ui::modifiers`: the modifier keys held, for a handler such as a Shift-click that selects a range. `KeyModifiers`,
   `Key::modifiers` and `Ui::set_modifiers` come with it.
 - A window that loses the keyboard while Shift or Control is held lets go of it in `organza-desktop`.
+- `El::rotate` and `Transform::rotate`: a node and what is in it turned about its centre, and hit where it is drawn. A
+  new angle lays out and encodes nothing, so a loading icon can turn every frame. `Transform` and
+  `scene::DrawItem` have new fields: code that writes a `Transform` out field by field adds `rotate: 0.`, and a
+  renderer of its own follows `DrawItem::turn` and `DrawItem::cut`.
 - The caret stops blinking, shown, ten seconds after the last edit or move.

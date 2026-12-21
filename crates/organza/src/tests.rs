@@ -728,6 +728,7 @@ fn incremental_frames_match_a_full_rebuild() {
                     let transform = Transform {
                         scale: 0.5 + rng.below(10) as f32 / 10.,
                         translate: point(rng.below(9) as f32 - 4., 0.),
+                        rotate: [0., 0., 90., 45., -720.5][rng.below(5)],
                     };
                     if rng.below(2) == 0 {
                         ui.set_paint(n, move |p| p.transform = transform);
@@ -1845,7 +1846,7 @@ fn a_transform_set_after_mount_moves_the_children_too() {
         div().absolute().left(100.).top(100.).w(100.).h(100.).slot(&a).child(div().size(10.).bg(rgb(0x00ff00))),
     ));
     let id = a.get().unwrap();
-    ui.set_paint(id, |p| p.transform = Transform { scale: 2., translate: point(30., 0.) });
+    ui.set_paint(id, |p| p.transform = Transform { scale: 2., translate: point(30., 0.), rotate: 0. });
     ui.prepare();
     let root_layer = ui.nodes[ui.root as usize].own_layer;
     let item = ui.plan().iter().find(|d| d.layer != root_layer).expect("the subtree has a layer");
@@ -2235,13 +2236,13 @@ fn a_transform_builder_gives_a_layer_even_at_identity() {
     let kids = (0..300).map(|i| div().h(10.).bg(rgb(0x123456)).child(text(format!("n{i}"))));
     let mut ui = ui(div().size_full().child(div().bg(rgb(0xff0000)).scale(1.).slot(&a).children(kids)));
     let id = a.get().unwrap();
-    ui.set_paint(id, |p| p.transform = Transform { scale: 1.5, translate: point(10., 10.) });
+    ui.set_paint(id, |p| p.transform = Transform { scale: 1.5, translate: point(10., 10.), rotate: 0. });
     ui.prepare();
     let s = ui.stats();
     assert_eq!(s.layers_encoded, 0);
     assert_eq!(s.instances_encoded, 0);
     assert!(s.patches <= 1);
-    assert_eq!(shown_transform(&ui, id), Transform { scale: 1.5, translate: point(10., 10.) });
+    assert_eq!(shown_transform(&ui, id), Transform { scale: 1.5, translate: point(10., 10.), rotate: 0. });
 }
 
 #[test]
@@ -4043,7 +4044,7 @@ fn overflow_hidden_on_a_text_node_cuts_only_its_text_not_its_shadow_or_fill() {
     ui.prepare();
     check(&ui, box_h);
 
-    ui.set_paint(id, |p| p.transform = Transform { scale: 1.5, translate: point(4., 0.) });
+    ui.set_paint(id, |p| p.transform = Transform { scale: 1.5, translate: point(4., 0.), rotate: 0. });
     ui.prepare();
     let inst = ui.layer_instances(0).0;
     let glyphs: Vec<Instance> = inst.iter().copied().filter(|i| i.kind == KIND_GLYPH).collect();
@@ -4224,7 +4225,7 @@ fn a_node_whose_scale_turns_drawable_again_is_drawn_with_its_subtree() {
             .child(div().size(50.).bg(rgb(0x00ff00))),
     ));
     let id = a.get().unwrap();
-    ui.set_paint(id, |p| p.transform = Transform { scale: 0., translate: point(0., 0.) });
+    ui.set_paint(id, |p| p.transform = Transform { scale: 0., translate: point(0., 0.), rotate: 0. });
     ui.prepare();
     assert!(!has_color(&ui, rgb(0xff0000)) && !has_color(&ui, rgb(0x00ff00)));
     ui.set_paint(id, |p| p.transform = Transform::IDENTITY);
@@ -4327,7 +4328,7 @@ fn a_bare_node_whose_scale_turns_drawable_again_draws_its_subtree() {
         div().absolute().left(100.).top(100.).w(100.).h(100.).slot(&a).child(div().size(50.).bg(rgb(0x00ff00))),
     ));
     let id = a.get().unwrap();
-    ui.set_paint(id, |p| p.transform = Transform { scale: 0., translate: point(0., 0.) });
+    ui.set_paint(id, |p| p.transform = Transform { scale: 0., translate: point(0., 0.), rotate: 0. });
     ui.prepare();
     assert!(!has_color(&ui, rgb(0x00ff00)));
     ui.set_paint(id, |p| p.transform = Transform::IDENTITY);

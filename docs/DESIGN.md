@@ -87,10 +87,38 @@ for `ATLAS_HOLD` before it runs again. Frames in flight keep reading the old
 texture until they finish. A glyph larger than the largest size never fits, so
 it draws nothing.
 
+## Rotation
+
+A node's own instances carry its scale and its move, and not its rotation: an
+instance is an upright rectangle. The rotation is applied by the plan. The
+own paint of a node that is turned stands between `Cmd::TurnStart` and
+`Cmd::TurnEnd` in its layer, so it is a draw call of its own, and its children are in
+the node's layer, as those of every node with a transform. A `DrawItem` has the
+cosine and sine of its angle in `turn`: a point `p` of the layer lands at
+`offset + zoom * turn(p)`. So a new angle changes numbers in the plan and
+nothing else.
+
+A rectangle that cuts is upright in the layer it comes from. The cut of what is
+above a turned node is upright in the window, so it stays in `DrawItem::clip`. The
+cut of a turned node that clips is upright in the node's own layer, so it is given
+there, in `DrawItem::cut`, and the vertex shader joins it with the clip of each
+instance. A call has one such cut. When a cut is askew in the layer it reaches, as
+one from a clipping node turned by another angle further up, the upright box
+around it is taken.
+
+The shaders take another path when `turn.z` is set, and the path of an unturned call
+does not change. There the quad reaches one device pixel past the box, or half a
+texel past a glyph's mask, as the edge is not on the pixel grid and its smoothed half lies
+outside. The clip is tested in layer coordinates, with a smoothed edge.
+
+A call that is turned is upright in none of its bounds. The damage of a frame on a software
+adapter takes the upright box around the four corners of an instance, and for a
+call whose angle changed the box around all its instances, before and after.
+
 ## Hit testing
 
 A node is hit where it is drawn, not where its layout box is. Each node's base
-transform (from `El::scale`, `El::translate` or `set_paint`) moves its subtree. The
+transform (from `El::scale`, `El::rotate`, `El::translate` or `set_paint`) moves its subtree. The
 hit walk maps the point into each node's frame by the inverse transform, from
 the top down, and tests the node's box and clip there. Hover, pressed and focus
 transforms are not base transforms, so a hover look never moves the hit area and

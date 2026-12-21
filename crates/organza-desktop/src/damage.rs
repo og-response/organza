@@ -18,6 +18,8 @@
 //!   for the antialiased edge and rounding),
 //! - the whole cut of a draw call that is not the call at the same place in
 //!   the last plan (a layer scrolled, faded, came or went, or the calls moved).
+//!   Of a turned call only the box around its instances, so that an icon that
+//!   turns every frame costs its own place and not the window.
 //!
 //! A pixel outside the damage is covered by the same calls, in the same order,
 //! drawing the same instances as in the last frame, so it keeps its value.
@@ -25,8 +27,8 @@
 //! that changed, the backdrop) draws the frame whole, and so does damage over
 //! more than a small share of the target, where one pass costs less than many.
 
-use organza::Ui;
 use organza::scene::{DrawItem, Instance};
+use organza::{Point, Ui};
 
 /// The side of a damage tile, in device pixels.
 const TILE: u32 = 32;
@@ -92,8 +94,13 @@ impl Tracker {
         for index in 0..plan.len().max(self.plan.len()) {
             let (old, new) = (self.plan.get(index), plan.get(index));
             if old != new {
-                for item in [old, new].into_iter().flatten() {
-                    tiles.mark(cut(item, scale, size));
+                if let Some(item) = old {
+                    let seen = self.layers.get(item.layer as usize).map_or(&[][..], |seen| &seen.bounds);
+                    tiles.mark(whole_call(item, seen.iter().copied(), scale, size));
+                }
+                if let Some(item) = new {
+                    let instances = ui.layer_instances(item.layer).0;
+                    tiles.mark(whole_call(item, instances.iter().map(bounds), scale, size));
                 }
             }
         }
@@ -209,6 +216,19 @@ pub(crate) fn bounds(i: &Instance) -> [f32; 4] {
 
 /// Layer bounds in device pixels of the window, through `item`, with the margin.
 fn window(item: &DrawItem, b: [f32; 4], scale: f32) -> [f32; 4] {
+    if item.is_turned() {
+        let corners = [(b[0], b[1]), (b[2], b[1]), (b[2], b[3]), (b[0], b[3])];
+        let corners = corners.map(|(x, y)| item.to_window(Point { x, y }));
+        let around = |pick: fn(f32, f32) -> f32, axis: fn(&Point) -> f32| {
+            corners.iter().map(axis).reduce(pick).unwrap_or_default() * scale
+        };
+        return [
+            around(f32::min, |p| p.x) - MARGIN,
+            around(f32::min, |p| p.y) - MARGIN,
+            around(f32::max, |p| p.x) + MARGIN,
+            around(f32::max, |p| p.y) + MARGIN,
+        ];
+    }
     let at = |v: f32, o: f32| (o + v * item.zoom) * scale;
     [
         at(b[0], item.offset.x) - MARGIN,
@@ -218,15 +238,32 @@ fn window(item: &DrawItem, b: [f32; 4], scale: f32) -> [f32; 4] {
     ]
 }
 
+/// The device pixels a call may touch: its cut, and for a turned one the box
+/// around its instances in it. `bounds` has those of the instances of its layer.
+fn whole_call(item: &DrawItem, bounds: impl Iterator<Item = [f32; 4]>, scale: f32, size: (usize, usize)) -> [f32; 4] {
+    let c = cut(item, scale, size);
+    if !item.is_turned() {
+        return c;
+    }
+    let drawn = bounds.skip(item.start as usize).take(item.len as usize).filter(|b| b[2] > b[0] && b[3] > b[1]);
+    let Some(all) = drawn.reduce(|a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]) else {
+        return [0.; 4];
+    };
+    meet(window(item, all, scale), c)
+}
+
+/// What two boxes share, which is empty when an end comes before a start.
+fn meet(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
+    [a[0].max(b[0]), a[1].max(b[1]), a[2].min(b[2]), a[3].min(b[3])]
+}
+
 /// Marks instance `i` of bounds `b` through every call in `calls` that draws it.
 fn mark_through(tiles: &mut Tiles, calls: &[&DrawItem], i: usize, b: [f32; 4], scale: f32, size: (usize, usize)) {
     if !(b[2] > b[0] && b[3] > b[1]) {
         return;
     }
     for item in calls.iter().filter(|item| (item.start as usize..(item.start + item.len) as usize).contains(&i)) {
-        let w = window(item, b, scale);
-        let c = cut(item, scale, size);
-        tiles.mark([w[0].max(c[0]), w[1].max(c[1]), w[2].min(c[2]), w[3].min(c[3])]);
+        tiles.mark(meet(window(item, b, scale), cut(item, scale, size)));
     }
 }
 

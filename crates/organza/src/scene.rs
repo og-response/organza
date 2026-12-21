@@ -17,7 +17,7 @@ use crate::text::{
     usable_size,
 };
 use crate::text_input::{SELECTION, SELECTION_OPACITY};
-use crate::tree::{Gradient, LayerKind, NONE, Paint, Ring, Transform, Ui};
+use crate::tree::{Gradient, LayerKind, NO_TURN, NONE, Paint, Ring, Transform, Ui, turned};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 /// The instances a text's room is counted in.
@@ -128,12 +128,18 @@ pub(crate) enum Cmd {
     FadeStart { node: u32, opacity: f32 },
     /// The end of a fade group, after its children.
     FadeEnd,
+    /// The start of the own paint of `node`, whose border box is at `origin`:
+    /// the plan turns it. `clip` is the cut of the ancestors, which stays upright,
+    /// so the instances do not have it.
+    TurnStart { node: u32, origin: Point, clip: Rect },
+    /// The end of the own paint of a node that turns, before its children.
+    TurnEnd,
 }
 
 /// One draw call: `len` instances of `layer` from `start`, scaled by `zoom`,
-/// translated by `offset`, clipped to `clip` and multiplied by `opacity`, all
-/// in window coordinates. `zoom` is 1 unless a transform above the layer scales
-/// it. `image` is the image bound for the call: an image is drawn by a call of its own.
+/// turned by `turn`, translated by `offset`, clipped to `clip` and `cut` and multiplied by
+/// `opacity`. `zoom` is 1 and there is no `turn` unless a transform above the
+/// layer scales or turns it. `image` is the image bound for the call: an image is drawn by a call of its own.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct DrawItem {
     /// The layer the instances are in.
@@ -146,14 +152,69 @@ pub struct DrawItem {
     pub offset: Point,
     /// The scale the layer is drawn at: 1 unless a transform above it scales.
     pub zoom: f32,
+    /// The cosine and sine of the angle the layer is turned by about its
+    /// origin, clockwise: `[1., 0.]` unless a transform above it turns.
+    pub turn: [f32; 2],
     /// The window rectangle the call is cut to, in logical pixels.
     pub clip: Rect,
+    /// A rectangle in the layer's coordinates that the call is cut to as
+    /// well: the cut of a clipping node that is turned, so it lies askew in the window.
+    pub cut: Option<Rect>,
     /// What the colours of the call's instances are multiplied by, from 0 to
     /// 1: the opacities that are not in the colours already. A call with 0 is
     /// not in the plan.
     pub opacity: f32,
     /// The image the call binds. An image is drawn by a call of its own.
     pub image: Option<ImageId>,
+}
+
+impl DrawItem {
+    /// Whether the call is turned or has a cut that is, so that its shapes and
+    /// cuts do not lie along the pixels.
+    pub fn is_turned(&self) -> bool {
+        self.turn != NO_TURN || self.cut.is_some()
+    }
+
+    /// Where the point `p` of the layer lands in window coordinates.
+    pub fn to_window(&self, p: Point) -> Point {
+        place(self.offset, self.zoom, self.turn, p)
+    }
+}
+
+/// Where the point `p` of a layer with this place lands in window coordinates.
+fn place(offset: Point, zoom: f32, turn: [f32; 2], p: Point) -> Point {
+    let p = Point { x: zoom * p.x, y: zoom * p.y };
+    let p = if turn == NO_TURN { p } else { turned(turn, p) };
+    Point { x: offset.x + p.x, y: offset.y + p.y }
+}
+
+/// Where a layer is drawn, as a [`DrawItem`] says.
+#[derive(Clone, Copy)]
+struct Place {
+    offset: Point,
+    zoom: f32,
+    turn: [f32; 2],
+    clip: Rect,
+    cut: Option<Rect>,
+}
+
+impl Place {
+    fn upright(&self) -> bool {
+        self.turn == NO_TURN && self.cut.is_none()
+    }
+
+    fn to_window(self, p: Point) -> Point {
+        place(self.offset, self.zoom, self.turn, p)
+    }
+}
+
+/// The overlap of two cuts, either of which may be missing. A `b` that cuts nothing counts as missing.
+fn join_cuts(a: Option<Rect>, b: Option<Rect>) -> Option<Rect> {
+    let b = b.filter(|b| b.w < 1e7 || b.h < 1e7);
+    match (a, b) {
+        (Some(a), Some(b)) => Some(a.intersect(&b)),
+        (a, b) => a.or(b),
+    }
 }
 
 impl Ui {
@@ -299,7 +360,7 @@ impl Ui {
     /// pixels are the same, and none is shaded twice.
     pub fn backdrop(&self, width: usize, height: usize) -> Option<u32> {
         let item = self.plan.first()?;
-        if item.image.is_some() || item.opacity != 1. || item.zoom != 1. || item.len == 0 {
+        if item.image.is_some() || item.opacity != 1. || item.zoom != 1. || item.is_turned() || item.len == 0 {
             return None;
         }
         let instance = self.layer_instances(item.layer).0.get(item.start as usize)?;
@@ -377,6 +438,12 @@ impl Ui {
             if layer.needs_encode {
                 self.touch(n);
             }
+            return;
+        }
+        if self.rotates(n) != self.nodes[n as usize].turns {
+            // Only a node that turns has draw calls of its own.
+            self.touch(n);
+            self.mark_partial(l);
             return;
         }
         let origin = self.origin_in_layer(n);
@@ -697,6 +764,7 @@ impl Ui {
             && node.inst_epoch == epoch
             && node.copyable
             && !node.fades
+            && !self.rotates(n)
             && (node.own_layer == NONE || is_layer_root)
     }
 
@@ -775,11 +843,21 @@ impl Ui {
             flush(&mut enc.cmds, &mut enc.seg, enc.out.len());
             enc.cmds.push(Cmd::FadeStart { node: n, opacity });
         }
+        let turns = self.rotates(n);
+        self.nodes[n as usize].turns = turns;
+        if turns {
+            flush(&mut enc.cmds, &mut enc.seg, enc.out.len());
+            enc.cmds.push(Cmd::TurnStart { node: n, origin, clip: array_rect(clip) });
+        }
         let start = enc.out.len() as u32;
-        let image = self.emit_own(n, origin, opacity, clip, &mut enc.out);
+        let image = self.emit_own(n, origin, opacity, if turns { NO_CLIP } else { clip }, &mut enc.out);
         enc.wrote(start..enc.out.len() as u32);
         if let Some((at, image)) = image {
             isolate_image(&mut enc.cmds, &mut enc.seg, at, image);
+        }
+        if turns {
+            flush(&mut enc.cmds, &mut enc.seg, enc.out.len());
+            enc.cmds.push(Cmd::TurnEnd);
         }
         let node = &mut self.nodes[n as usize];
         node.inst_start = start;
@@ -804,8 +882,15 @@ impl Ui {
             enc.cmds.push(Cmd::FadeEnd);
         }
         let node = &mut self.nodes[n as usize];
-        node.copyable = image.is_none() && !node.fades && children_copyable;
+        node.copyable = image.is_none() && !node.fades && !turns && children_copyable;
         node.sub_len = enc.out.len() as u32 - start;
+    }
+
+    /// Whether the paint of `n`, or what a transition of it starts from, is
+    /// rotated. The states keep the rotation of the base paint.
+    fn rotates(&self, n: u32) -> bool {
+        let node = &self.nodes[n as usize];
+        node.paint.transform.rotate != 0. || node.anim.as_deref().is_some_and(|a| a.from.transform.rotate != 0.)
     }
 
     /// A fade group at rest stops being one. At rest means that no transition
@@ -917,7 +1002,7 @@ impl Ui {
     }
 
     /// The node's own shadow, gradient, quads and glyphs, moved by its
-    /// transform. Returns the index of its image instance and the image's
+    /// transform, but not turned by it: the plan does that. Returns the index of its image instance and the image's
     /// id, if it draws one.
     fn emit_own(
         &mut self,
@@ -1297,15 +1382,15 @@ impl Ui {
         plan.clear();
         let root_layer = self.nodes[self.root as usize].own_layer;
         let viewport = Rect::new(0., 0., self.viewport.w, self.viewport.h);
-        self.plan_layer(root_layer, Point::default(), 1., viewport, 1., &mut plan);
+        let at = Place { offset: Point::default(), zoom: 1., turn: NO_TURN, clip: viewport, cut: None };
+        self.plan_layer(root_layer, at, 1., &mut plan);
         let host_layer = self.nodes[self.overlay_host as usize].own_layer;
-        self.plan_layer(host_layer, Point::default(), 1., viewport, 1., &mut plan);
+        self.plan_layer(host_layer, at, 1., &mut plan);
         self.plan = plan;
     }
 
-    /// Plans a layer drawn at `offset` in window coordinates, at `zoom`, and
-    /// multiplied by `opacity`: the opacity of the layer's ancestors.
-    fn plan_layer(&self, l: u32, offset: Point, zoom: f32, clip: Rect, opacity: f32, plan: &mut Vec<DrawItem>) {
+    /// Plans a layer drawn at `at` and multiplied by `opacity`: the opacity of the layer's ancestors.
+    fn plan_layer(&self, l: u32, at: Place, opacity: f32, plan: &mut Vec<DrawItem>) {
         let layer = &self.layers[l as usize];
         // A layer whose root has a zero, negative or not finite scale is not drawn, and neither is what it holds.
         if !self.shown_paint(layer.root).transform.is_drawable() {
@@ -1320,63 +1405,147 @@ impl Ui {
         }
         // The `top` of each enclosing fade group, to return to at its end.
         let mut outer: Vec<f32> = Vec::new();
+        // Where the own paint of a node that turns is drawn, while it is.
+        let mut own: Option<Place> = None;
         for cmd in &layer.cmds {
             match *cmd {
                 Cmd::Draw { start, len, image } => {
-                    if len > 0 {
-                        push_draw(plan, DrawItem { layer: l, start, len, offset, zoom, clip, opacity: top, image });
+                    let Place { offset, zoom, turn, clip, cut } = own.unwrap_or(at);
+                    if len > 0 && !(own.is_some() && clip.is_empty()) {
+                        push_draw(
+                            plan,
+                            DrawItem { layer: l, start, len, offset, zoom, turn, clip, cut, opacity: top, image },
+                        );
                     }
                 }
+                Cmd::TurnStart { node, origin, clip } => own = Some(self.place_turned(node, origin, clip, at)),
+                Cmd::TurnEnd => own = None,
                 Cmd::FadeStart { node, opacity: above } => {
                     outer.push(top);
                     top = fade(fade(top, above), self.shown_paint(node).opacity);
                 }
                 Cmd::FadeEnd => top = outer.pop().unwrap_or(top),
-                Cmd::Child { layer: child, origin, clip: child_clip, cut, opacity: above } => {
-                    let (child_offset, child_zoom, window_clip) =
-                        self.place_child(child, origin, child_clip, cut, offset, zoom);
-                    let clip = clip.intersect(&window_clip);
-                    if clip.is_empty() {
+                Cmd::Child { layer: child, origin, clip, cut, opacity: above } => {
+                    let place = self.place_child(child, origin, clip, cut, at);
+                    if place.clip.is_empty() {
                         continue;
                     }
-                    self.plan_layer(child, child_offset, child_zoom, clip, fade(top, above), plan);
+                    self.plan_layer(child, place, fade(top, above), plan);
                 }
             }
         }
     }
 
-    /// Where a child layer lands: its origin in window coordinates, its zoom
-    /// and its clip. The root's transform maps the layer's origin and its own
-    /// cut about the root's centre, so the layer is drawn scaled and moved. The
-    /// cut of the ancestors stays where it is. At zoom 1 the origin snaps to
-    /// device pixels, as text needs.
-    fn place_child(
+    /// Where a child layer lands in the layer at `above`. The root's transform
+    /// maps the layer's origin and its own cut about the root's centre, so the
+    /// layer is drawn scaled, turned and moved. The cut of the ancestors stays
+    /// where it is. At zoom 1 the origin snaps to device pixels, as text needs.
+    fn place_child(&self, layer: u32, origin: Point, clip: Rect, cut: Option<Rect>, above: Place) -> Place {
+        let child = &self.layers[layer as usize];
+        let xf = self.shown_paint(child.root).transform;
+        let size = self.nodes[child.root as usize].layout.size;
+        let centre = Point { x: origin.x + size.width / 2., y: origin.y + size.height / 2. };
+        let scrolled = Point { x: origin.x - child.scroll.x, y: origin.y - child.scroll.y };
+        let offset = self.snapped_offset(above, zoomed(above, xf), xf.moved(centre, scrolled));
+        if above.upright() && xf.turn() == NO_TURN {
+            let mut window_clip = clip.mapped(|p| above.to_window(p));
+            if let Some(cut) = cut {
+                window_clip = window_clip.intersect(&cut.mapped(|p| above.to_window(xf.moved(centre, p))));
+            }
+            let clip = above.clip.intersect(&window_clip);
+            return Place { offset, zoom: zoomed(above, xf), turn: NO_TURN, clip, cut: None };
+        }
+        self.askew(above, xf, centre, scrolled, offset, clip, cut)
+    }
+
+    /// Where the own paint of `node` is drawn, in the layer at `above` that it
+    /// is encoded in. Its instances are scaled and moved by its transform, so
+    /// what is left is the rotation, about its moved centre.
+    fn place_turned(&self, node: u32, origin: Point, clip: Rect, above: Place) -> Place {
+        let xf = self.shown_paint(node).transform;
+        let size = self.nodes[node as usize].layout.size;
+        let centre =
+            Point { x: origin.x + size.width / 2. + xf.translate.x, y: origin.y + size.height / 2. + xf.translate.y };
+        let rotation = Transform { rotate: xf.rotate, ..Transform::IDENTITY };
+        if above.upright() && xf.turn() == NO_TURN {
+            let clip = above.clip.intersect(&clip.mapped(|p| above.to_window(p)));
+            return Place { clip, ..above };
+        }
+        self.askew(above, rotation, centre, Point::default(), above.offset, clip, None)
+    }
+
+    /// The window point that the point `p` of the layer at `above` lands on,
+    /// on a device pixel when what is drawn there has zoom 1 and is not turned by a layer above.
+    fn snapped_offset(&self, above: Place, zoom: f32, p: Point) -> Point {
+        let at = above.to_window(p);
+        if zoom == 1. && above.turn == NO_TURN {
+            Point { x: self.snap_to_device(at.x), y: self.snap_to_device(at.y) }
+        } else {
+            at
+        }
+    }
+
+    /// The place of a layer whose origin is the point `start` of the layer at
+    /// `above`, moved by `xf` about `centre`, when one of the two is turned.
+    /// `offset` is where the origin lands before the rotation of `xf`. The cut
+    /// of the ancestors, `clip`, is upright in `above`, and `cut`, given before
+    /// `xf`, is upright in the layer itself.
+    ///
+    /// A layer has one cut in its own coordinates. A cut that is askew in them, as that of
+    /// a clipping node turned by another angle further up, becomes the box around it.
+    #[allow(clippy::too_many_arguments)]
+    fn askew(
         &self,
-        layer: u32,
-        origin: Point,
+        above: Place,
+        xf: Transform,
+        centre: Point,
+        start: Point,
+        offset: Point,
         clip: Rect,
         cut: Option<Rect>,
-        offset: Point,
-        zoom: f32,
-    ) -> (Point, f32, Rect) {
-        let child = &self.layers[layer as usize];
-        let root = child.root;
-        let xf = self.shown_paint(root).transform;
-        let size = self.nodes[root as usize].layout.size;
-        let centre = Point { x: origin.x + size.width / 2., y: origin.y + size.height / 2. };
-        let to_window = |p: Point| Point { x: offset.x + zoom * p.x, y: offset.y + zoom * p.y };
-        let child_zoom = zoom * xf.scale;
-        let scrolled = Point { x: origin.x - child.scroll.x, y: origin.y - child.scroll.y };
-        let mut at = to_window(xf.apply(centre, scrolled));
-        if child_zoom == 1. {
-            at = Point { x: self.snap_to_device(at.x), y: self.snap_to_device(at.y) };
+    ) -> Place {
+        let turn = xf.turn();
+        let zoom = zoomed(above, xf);
+        let pivot = above.to_window(xf.moved(centre, centre));
+        let arm = turned(turn, Point { x: offset.x - pivot.x, y: offset.y - pivot.y });
+        let mut place = Place {
+            offset: Point { x: pivot.x + arm.x, y: pivot.y + arm.y },
+            zoom,
+            turn: {
+                let both = turned(turn, Point { x: above.turn[0], y: above.turn[1] });
+                [both.x, both.y]
+            },
+            clip: above.clip,
+            cut: None,
+        };
+        let mut from_above = above.cut;
+        if above.upright() {
+            place.clip = place.clip.intersect(&clip.mapped(|p| above.to_window(p)));
+        } else {
+            from_above = join_cuts(from_above, Some(clip));
         }
-        let mut window_clip = clip.mapped(to_window);
-        if let Some(cut) = cut {
-            window_clip = window_clip.intersect(&cut.mapped(|p| to_window(xf.apply(centre, p))));
+        let from_above = from_above.map(|r| {
+            let inside = |p: Point| {
+                let p = xf.inverse(centre, p).unwrap_or(p);
+                Point { x: p.x - start.x, y: p.y - start.y }
+            };
+            Rect::around(r.corners().map(inside))
+        });
+        place.cut = join_cuts(from_above, cut.map(|c| Rect::new(c.x - start.x, c.y - start.y, c.w, c.h)));
+        if let Some(cut) = place.cut {
+            // The smoothed edge of the cut reaches half a device pixel out.
+            let edge = 1. / self.scale;
+            let r = Rect::around(cut.corners().map(|p| place.to_window(p)));
+            let r = Rect::new(r.x - edge, r.y - edge, r.w + 2. * edge, r.h + 2. * edge);
+            place.clip = if cut.is_empty() { Rect::default() } else { place.clip.intersect(&r) };
         }
-        (at, child_zoom, window_clip)
+        place
     }
+}
+
+/// The zoom of what `xf` moves in the layer at `above`.
+fn zoomed(above: Place, xf: Transform) -> f32 {
+    above.zoom * xf.scale
 }
 
 /// `a * b` clamped to 0..=1. A NaN is 0, so an opacity that is not a number draws nothing.
@@ -1399,7 +1568,9 @@ fn push_draw(plan: &mut Vec<DrawItem>, item: DrawItem) {
         && last.start + last.len == item.start
         && last.offset == item.offset
         && last.zoom == item.zoom
+        && last.turn == item.turn
         && last.clip == item.clip
+        && last.cut == item.cut
         && last.opacity == item.opacity
     {
         last.len += item.len;
@@ -1617,14 +1788,14 @@ pub(crate) fn is_spare(inst: &Instance) -> bool {
 }
 
 /// Moves and scales one emitted instance by a node's transform, about the
-/// centre `c` of its box. Points map as [`Transform::apply`]. Lengths scale,
+/// centre `c` of its box. Points map as [`Transform::moved`]: the plan turns them. Lengths scale,
 /// except a gradient's angle. The clip is kept: it comes from the ancestors.
 /// A glyph that is only moved, not scaled, lands on a device pixel, as an
 /// unmoved one does; `device` is the device pixels per logical pixel.
 fn transform_instance(inst: &mut Instance, c: Point, xf: Transform, device: f32) {
     let s = xf.scale;
     let map = |x: f32, y: f32| {
-        let p = xf.apply(c, Point { x, y });
+        let p = xf.moved(c, Point { x, y });
         (p.x, p.y)
     };
     let [x, y, z, w] = inst.rect;

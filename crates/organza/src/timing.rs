@@ -197,12 +197,13 @@ impl Spring {
     }
 }
 
-/// The speed of a spring's translation, scale and opacity, per second.
+/// The speed of a spring's translation, scale, rotation and opacity, per second.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct Velocity {
     pub opacity: f32,
     pub scale: f32,
     pub translate: Point,
+    pub rotate: f32,
 }
 
 /// A change of paint in progress: the paint it started from, when its clock
@@ -254,6 +255,7 @@ impl Anim {
                 x: through(from.transform.translate.x, target.transform.translate.x, v.translate.x),
                 y: through(from.transform.translate.y, target.transform.translate.y, v.translate.y),
             };
+            paint.transform.rotate = through(from.transform.rotate, target.transform.rotate, v.rotate);
         }
         paint.clamp_valid();
         paint
@@ -268,7 +270,7 @@ impl Anim {
         clamp_color(from.lerp(to, self.timing.position(secs)))
     }
 
-    /// The speed of the translation, scale and opacity at `now`. Zero for an
+    /// The speed of the translation, scale, rotation and opacity at `now`. Zero for an
     /// ease, and once the change has ended.
     pub fn velocity_at(&self, target: &Paint, now: Instant) -> Velocity {
         let secs = self.secs(now);
@@ -286,6 +288,7 @@ impl Anim {
                 x: rate(from.transform.translate.x, target.transform.translate.x, v.translate.x),
                 y: rate(from.transform.translate.y, target.transform.translate.y, v.translate.y),
             },
+            rotate: rate(from.transform.rotate, target.transform.rotate, v.rotate),
         }
     }
 }

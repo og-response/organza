@@ -257,6 +257,11 @@ pub(crate) fn check_invariants(ui: &Ui) {
             item.offset.x.is_finite() && item.offset.y.is_finite(),
             "PLAN-1: a draw call has an offset that is not finite"
         );
+        let [cos, sin] = item.turn;
+        assert!(
+            (cos * cos + sin * sin - 1.).abs() < 1e-3,
+            "PLAN-1: the turn of a draw call has not length 1: {item:?}"
+        );
     }
 
     // LAY-1: laid out boxes are finite and not negative (COUNTEREXAMPLE history: see `counterexamples`).
@@ -371,6 +376,7 @@ mod probe {
             }),
             ("style.border", |u, _, _, c, v| u.set_style(c, |s| s.border.left = taffy::LengthPercentage::length(v))),
             ("paint.scale", |u, _, _, c, v| u.set_paint(c, |p| p.transform.scale = v)),
+            ("paint.rotate", |u, _, _, c, v| u.set_paint(c, |p| p.transform.rotate = v)),
             ("paint.translate", |u, _, _, c, v| u.set_paint(c, |p| p.transform.translate = point(v, v))),
             ("paint.radius", |u, _, _, c, v| {
                 u.set_paint(c, |p| p.radius = crate::geom::Corners { tl: v, tr: v, br: v, bl: v })
@@ -919,8 +925,11 @@ mod exhaustive {
             5 => a.into_iter().for_each(|n| ui.set_opacity(n, if flip { 1. } else { 0.5 })),
             6 => c.into_iter().for_each(|n| {
                 ui.set_paint(n, |p| {
-                    p.transform =
-                        if flip { Transform::IDENTITY } else { Transform { scale: 0.5, translate: point(3., 0.) } }
+                    p.transform = if flip {
+                        Transform::IDENTITY
+                    } else {
+                        Transform { scale: 0.5, translate: point(3., 0.), rotate: 0. }
+                    }
                 })
             }),
             7 => a2.into_iter().for_each(|n| ui.set_text(n, if flip { "ab" } else { "abc" })),

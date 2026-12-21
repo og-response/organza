@@ -134,7 +134,7 @@ impl Ui {
     /// The topmost node under `p`, in window coordinates. Overlays come
     /// first, and a modal overlay hides what is under it. Each node is tested
     /// where it is drawn: its base transform, from [`crate::El::scale`],
-    /// [`crate::El::translate`] or [`Ui::set_paint`], moves its subtree. Hover,
+    /// [`crate::El::rotate`], [`crate::El::translate`] or [`Ui::set_paint`], moves its subtree. Hover,
     /// pressed and focus transforms do not. A node scaled to zero is never
     /// hit. [`Ui::bounds`] still gives the layout box.
     pub fn hit_test(&self, p: Point) -> Option<NodeId> {
@@ -168,7 +168,7 @@ impl Ui {
         if node.children.is_empty() {
             return inside.then_some(n);
         }
-        let mut child_clip = transform.inverse_rect(centre, clip)?;
+        let mut child_clip = transform.inverse_cut(centre, clip, p)?;
         let mut scroll = Point::default();
         if node.clips() && n != self.root {
             child_clip = child_clip.intersect(&node.padding_box(origin));
@@ -743,7 +743,8 @@ impl Ui {
     }
 
     /// Where the node's layout box is drawn in the window: [`Ui::bounds`] with
-    /// the base transforms of the node and of its ancestors applied. Hover,
+    /// the base transforms of the node and of its ancestors applied. Under a
+    /// rotation it is the smallest upright box around it. Hover,
     /// pressed and focus transforms are not applied. None for a stale id, or
     /// when a base scale is not finite, since nothing is drawn then.
     pub fn drawn_bounds(&self, id: NodeId) -> Option<Rect> {
@@ -752,10 +753,11 @@ impl Ui {
     }
 
     /// Maps the box `r`, given in the layout frame of node `n`, through the
-    /// base transforms of `n` and of its ancestors, from `n` upwards. Each
-    /// centre is the untransformed centre of its node's box.
+    /// base transforms of `n` and of its ancestors, from `n` upwards, and gives
+    /// the smallest upright box around it. Each centre is the untransformed
+    /// centre of its node's box.
     pub(crate) fn map_drawn(&self, n: u32, r: Rect) -> Option<Rect> {
-        let mut r = r;
+        let mut corners = r.corners();
         let mut cur = n;
         while cur != NONE {
             let transform = self.nodes[cur as usize].paint.transform;
@@ -764,11 +766,11 @@ impl Ui {
                     return None;
                 }
                 let centre = self.bounds(self.id(cur))?.center();
-                r = r.mapped(|p| transform.apply(centre, p));
+                corners = corners.map(|p| transform.apply(centre, p));
             }
             cur = self.nodes[cur as usize].parent;
         }
-        Some(r)
+        Some(Rect::around(corners))
     }
 
     /// Where the node's layout box is in the window, after scrolling. Transforms

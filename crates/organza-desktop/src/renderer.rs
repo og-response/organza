@@ -23,7 +23,7 @@ use crate::damage::{Frame, Px, Tracker};
 /// The bytes one item's uniforms take, and the stride they are placed at:
 /// a dynamic offset must be a multiple of the adapter's alignment, and 256
 /// is a multiple of every alignment an adapter reports.
-const UNIFORM_SIZE: usize = 48;
+const UNIFORM_SIZE: usize = 80;
 const UNIFORM_STRIDE: usize = 256;
 /// The smallest vertex buffer: a layer with no instances still gets one.
 const MIN_BUFFER: u64 = 64;
@@ -1214,7 +1214,8 @@ fn join_close(ranges: Vec<Range<u32>>) -> Vec<Range<u32>> {
 
 /// The uniforms of each plan item, each at its dynamic offset. Per item:
 /// `a` is the target size and the layer offset, `b` the scale, the mask
-/// atlas size and the zoom, `c` the colour atlas size and the opacity. Both atlases are square.
+/// atlas size and the zoom, `c` the colour atlas size and the opacity, `cut` the cut of a turned
+/// call as its corners, and `turn` the cosine and sine, then 1 for a turned call. Both atlases are square.
 fn uniform_bytes(
     plan: &[organza::scene::DrawItem],
     scale: f32,
@@ -1224,6 +1225,7 @@ fn uniform_bytes(
     let mut bytes = vec![0u8; plan.len() * UNIFORM_STRIDE];
     for (index, item) in plan.iter().enumerate() {
         let (mask, colour) = (mask as f32, colour as f32);
+        let [x0, y0, x1, y1] = item.cut.map_or(organza::scene::NO_CLIP, |c| [c.x, c.y, c.right(), c.bottom()]);
         let values = [
             tw as f32,
             th as f32,
@@ -1236,6 +1238,14 @@ fn uniform_bytes(
             colour,
             colour,
             item.opacity,
+            0.,
+            x0,
+            y0,
+            x1,
+            y1,
+            item.turn[0],
+            item.turn[1],
+            f32::from(u8::from(item.is_turned())),
             0.,
         ];
         let at = index * UNIFORM_STRIDE;
@@ -1486,6 +1496,120 @@ mod tests {
                     .child(organza::text("Price 101.25").slot(label)),
             )
             .child(div().absolute().left(130.).top(90.).w(12.).h(12.).rounded(6.).bg(rgb(0x3060c0)).slot(square))
+    }
+
+    /// A page of what a node draws, each turned: a filled and bordered box, a
+    /// gradient, a shadow, an image, a text, and a box that cuts its child.
+    fn turned_page(ui: &mut Ui, degrees: f32) {
+        let pixels: Vec<u8> =
+            (0..64u32).flat_map(|i| [(i * 4) as u8, 255 - (i * 3) as u8, (i % 8 * 30) as u8, 255]).collect();
+        let picture = ui.add_image(Image::new(8, 8, pixels).unwrap());
+        let at = |x: f32, y: f32| div().absolute().left(x).top(y).w(40.).h(24.).rotate(degrees);
+        let page = div()
+            .size_full()
+            .bg(rgb(0xf4f2ee))
+            .child(at(12., 20.).rounded(5.).border(2.).border_color(rgb(0x3060c0)).bg(rgb(0xf0e0d0)))
+            .child(at(76., 20.).bg_gradient(90., rgb(0xff0000), rgb(0x0000ff)))
+            .child(at(140., 20.).bg(rgb(0xffffff)).shadow(rgb(0x000000).opacity(0.4), organza::point(0., 2.), 6., 0.))
+            .child(img(picture).absolute().left(12.).top(84.).w(40.).h(24.).rounded(4.).rotate(degrees))
+            .child(at(76., 84.).child(organza::text("Turn")))
+            .child(
+                at(140., 84.)
+                    .overflow_hidden()
+                    .child(div().absolute().left(-10.).top(6.).w(90.).h(60.).bg(rgb(0x30a060))),
+            );
+        ui.append(ui.root(), page);
+    }
+
+    fn turned_ui(scale: f32, degrees: f32) -> Ui {
+        let mut ui = Ui::new(Box::new(FakeText::default()), size(200., 130.), scale, div().size_full());
+        turned_page(&mut ui, degrees);
+        ui.prepare();
+        ui
+    }
+
+    /// Every pixel `a` has more than `off` away from `b`.
+    fn far(a: &[u8], b: &[u8], width: usize, off: u8) -> Vec<(usize, usize)> {
+        let pixels = a.chunks(4).zip(b.chunks(4)).enumerate();
+        pixels
+            .filter(|(_, (a, b))| a.iter().zip(*b).any(|(p, q)| p.abs_diff(*q) > off))
+            .map(|(at, _)| (at % width, at / width))
+            .collect()
+    }
+
+    #[test]
+    fn a_half_turn_draws_each_box_upside_down_pixel_for_pixel() {
+        for scale in [1., 2.] {
+            let (w, h) = ((200. * scale) as usize, (130. * scale) as usize);
+            let mut renderer = Renderer::new().unwrap();
+            let upright = renderer.capture(&turned_ui(scale, 0.), w, h).unwrap();
+            let turned = renderer.capture(&turned_ui(scale, 180.), w, h).unwrap();
+            assert!(renderer.take_errors().is_empty());
+            for (x, y) in [(12, 20), (76, 20), (12, 84), (140, 84)] {
+                let s = scale as usize;
+                let (x, y, bw, bh) = (x * s, y * s, 40 * s, 24 * s);
+                for i in 0..bw {
+                    for j in 0..bh {
+                        let a = pixel(&upright, w, x + i, y + j);
+                        let b = pixel(&turned, w, x + bw - 1 - i, y + bh - 1 - j);
+                        let same = a.iter().zip(&b).all(|(p, q)| p.abs_diff(*q) <= 2);
+                        assert!(same, "scale {scale}, box at {x}, {y}, pixel {i}, {j}: {a:?} and {b:?}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_software_adapter_draws_turned_nodes_as_the_gpu_path_does() {
+        for scale in [1., 1.5, 2.] {
+            let (w, h) = ((200. * scale) as usize, (130. * scale) as usize);
+            for degrees in [17., 45., 90., 251.] {
+                let ui = turned_ui(scale, degrees);
+                let draw = |software: bool| {
+                    SOFTWARE.set(software);
+                    let mut renderer = Renderer::new().unwrap();
+                    SOFTWARE.set(false);
+                    let bytes = renderer.capture(&ui, w, h).unwrap();
+                    assert!(renderer.take_errors().is_empty());
+                    bytes
+                };
+                let differ = far(&draw(true), &draw(false), w, 0);
+                assert!(differ.is_empty(), "scale {scale}, {degrees} degrees: {:?}", &differ[..differ.len().min(8)]);
+            }
+        }
+    }
+
+    #[test]
+    fn turning_nodes_leave_no_trail_and_repaint_only_around_them() {
+        for scale in [1., 1.5] {
+            let (w, h) = ((200. * scale) as usize, (130. * scale) as usize);
+            let mut ui = turned_ui(scale, 0.);
+            let nodes = ui.children(ui.children(ui.root())[0]);
+            PARTIAL.set(true);
+            SOFTWARE.set(true);
+            let mut renderer = Renderer::new().unwrap();
+            PARTIAL.set(false);
+            SOFTWARE.set(false);
+            for step in 0..24 {
+                let turning = nodes[step % nodes.len()];
+                ui.set_paint(turning, |p| p.transform.rotate = step as f32 * 37.);
+                ui.prepare();
+                renderer.draw_offscreen(&ui, w, h).unwrap();
+                let (target, _, _) = renderer.offscreen.as_ref().unwrap();
+                let encoder = renderer.device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+                let drawn =
+                    read_back(&renderer.device, &renderer.queue, encoder, target, (0, 0), (w as u32, h as u32), 4)
+                        .unwrap();
+                let whole = Renderer::new().unwrap().capture(&ui, w, h).unwrap();
+                let differ = far(&drawn, &whole, w, 0);
+                assert!(differ.is_empty(), "scale {scale} step {step}: {:?}", &differ[..differ.len().min(8)]);
+                assert!(renderer.take_errors().is_empty());
+            }
+            // The first frame is whole, and so is the first that turns each of
+            // the six nodes, as its paint gets draw calls of its own.
+            assert_eq!(renderer.partial_frames, 24 - 1 - 6);
+        }
     }
 
     #[test]

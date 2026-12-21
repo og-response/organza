@@ -6,6 +6,8 @@ struct Uniforms {
     a: vec4<f32>,
     b: vec4<f32>,
     c: vec4<f32>,
+    cut: vec4<f32>,
+    turn: vec4<f32>,
 };
 
 // One texture to a group, so that a group takes one DX12 descriptor. The groups
@@ -42,6 +44,8 @@ struct VOut {
     @location(9) @interpolate(flat) kind: u32,
     @location(10) @interpolate(flat) scale: f32,
     @location(11) uv: vec2<f32>,
+    // 0: the pixel is tested against the clip. 1: the clip cuts nothing. 2: the
+    // call is turned, and the clip is in layer coordinates, with a smoothed edge.
     @location(12) @interpolate(flat) open: u32,
 };
 
@@ -66,17 +70,38 @@ fn vs(i: VIn) -> VOut {
         let r = i.rect.z + i.rect.w + px;
         box = vec4<f32>(i.rect.xy - r, 2.0 * r, 2.0 * r);
     }
-    let world = box.xy + corner * box.zw;
-    let p = (u.a.zw + world * zoom) * u.b.x;
+    var local = corner * box.zw;
+    var world = box.xy + local;
+    var placed = world * zoom;
+    if (u.turn.z > 0.0) {
+        // The edges do not lie along the pixels, so the smoothed half of one is
+        // outside the box: half a texel of a mask, whose padding is empty, or a pixel of a shape.
+        var pad = vec2<f32>(px);
+        if (i.kind == 1u || i.kind == 8u) {
+            pad = 0.5 * box.zw / max(i.data.zw, vec2<f32>(1.0));
+        } else if (i.kind >= 2u && i.kind <= 5u) {
+            pad = vec2<f32>(0.0);
+        }
+        pad = select(vec2<f32>(0.0), pad, all(box.zw > vec2<f32>(0.0)));
+        local = corner * (box.zw + 2.0 * pad) - pad;
+        world = box.xy + local;
+        placed = vec2<f32>(world.x * u.turn.x - world.y * u.turn.y, world.x * u.turn.y + world.y * u.turn.x) * zoom;
+    }
+    let p = (u.a.zw + placed) * u.b.x;
     var o: VOut;
     o.pos = vec4<f32>(p.x / u.a.x * 2.0 - 1.0, 1.0 - p.y / u.a.y * 2.0, 0.0, 1.0);
     o.world = world;
     o.extra = i.rect;
-    o.local = corner * box.zw;
+    o.local = local;
     o.size = box.zw;
     o.clip = (u.a.zwzw + i.clip * zoom) * u.b.x;
     // The clip holds every pixel of the target, as NO_CLIP does: its test cannot discard.
     o.open = u32(all(o.clip.xy <= vec2<f32>(0.0)) && all(o.clip.zw >= u.a.xy));
+    if (u.turn.z > 0.0) {
+        o.clip = vec4<f32>(max(i.clip.xy, u.cut.xy), min(i.clip.zw, u.cut.zw));
+        let cuts = any(o.clip.xy > box.xy - 2.0 * px) || any(o.clip.zw < box.xy + box.zw + 2.0 * px);
+        o.open = select(1u, 2u, cuts);
+    }
     o.color = unpack4x8unorm(i.color) * u.c.z;
     o.border_color = unpack4x8unorm(i.border_color) * u.c.z;
     o.radii = i.data;
@@ -89,6 +114,9 @@ fn vs(i: VIn) -> VOut {
     o.scale = u.b.x * zoom;
     let atlas_size = select(u.b.yz, vec2<f32>(u.c.x), i.kind == 8u);
     o.uv = (i.data.xy + corner * i.data.zw) / atlas_size;
+    if (u.turn.z > 0.0) {
+        o.uv = (i.data.xy + local / max(box.zw, vec2<f32>(1e-6)) * i.data.zw) / atlas_size;
+    }
     return o;
 }
 
@@ -179,12 +207,29 @@ fn clipped(v: VOut) -> bool {
     return v.open == 0u && (any(v.pos.xy < v.clip.xy) || any(v.pos.xy >= v.clip.zw));
 }
 
-// Every kind. The kinds that read a texture come first.
+// How much of the pixel the clip of a turned call leaves.
+fn cut_coverage(v: VOut) -> f32 {
+    let inside = min(v.world - v.clip.xy, v.clip.zw - v.world) * v.scale;
+    return clamp(0.5 + inside.x, 0.0, 1.0) * clamp(0.5 + inside.y, 0.0, 1.0);
+}
+
 @fragment
 fn fs(v: VOut) -> @location(0) vec4<f32> {
+    if (v.open == 2u) {
+        let left = cut_coverage(v);
+        if (left <= 0.0) {
+            discard;
+        }
+        return every_kind(v) * left;
+    }
     if (clipped(v)) {
         discard;
     }
+    return every_kind(v);
+}
+
+// Every kind. The kinds that read a texture come first.
+fn every_kind(v: VOut) -> vec4<f32> {
     if (v.kind == 1u) {
         // Glyph masks: their atlas comes in a later step, so this draws nothing yet.
         return v.color * textureSampleLevel(atlas, samp, v.uv, 0.0).r;
@@ -214,6 +259,13 @@ fn fs(v: VOut) -> @location(0) vec4<f32> {
 // this entry point; the pixels are the same.
 @fragment
 fn fs_shape(v: VOut) -> @location(0) vec4<f32> {
+    if (v.open == 2u) {
+        let left = cut_coverage(v);
+        if (left <= 0.0) {
+            discard;
+        }
+        return shape(v) * left;
+    }
     if (clipped(v)) {
         discard;
     }

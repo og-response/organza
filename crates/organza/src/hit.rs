@@ -8,7 +8,7 @@
 use std::cell::Cell;
 use std::ops::Range;
 
-use crate::geom::Point;
+use crate::geom::{Point, Rect};
 use crate::tree::{NONE, Ui};
 
 /// A start and an end along one axis.
@@ -165,6 +165,17 @@ impl Ui {
             return e;
         }
         let (cx, cy) = (size.width / 2., size.height / 2.);
+        if t.rotate != 0. {
+            let r = Rect::new(e.x.0, e.y.0, e.x.1 - e.x.0, e.y.1 - e.y.0);
+            let r = Rect::around(r.corners().map(|p| t.apply(Point { x: cx, y: cy }, p)));
+            // An endless reach turned is endless too.
+            let endless = !(r.x + r.y + r.w + r.h).is_finite();
+            return if endless {
+                Extent { x: EVERYWHERE, y: EVERYWHERE }
+            } else {
+                Extent { x: (r.x, r.right()), y: (r.y, r.bottom()) }
+            };
+        }
         let x = |v: f32| cx + (v - cx) * t.scale + t.translate.x;
         let y = |v: f32| cy + (v - cy) * t.scale + t.translate.y;
         Extent { x: (x(e.x.0), x(e.x.1)), y: (y(e.y.0), y(e.y.1)) }

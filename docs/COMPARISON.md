@@ -65,7 +65,7 @@ GPUI has more features than Organza. Organza is a smaller framework for one plat
 | Gradients | partly: linear, two colours, one angle | partly: linear (other kinds not checked) | W: `organza/src/el.rs:690`. G: `gpui/src/color.rs:865` |
 | Backdrop blur of an element | no (README says so) | not found in the sources. There is a window-level blur | W: `README.md:82`. G: `gpui/src/platform.rs:3013`, `:3028` |
 | Opacity | yes | yes | W: `organza/src/el.rs:669`, `organza/src/tree.rs:1140`. G: `gpui/src/styled.rs:746` |
-| Transforms of an element | partly: scale and translate. No rotation found | not found for elements. Only for SVG and paths | W: `organza/src/el.rs:714`, `:721`. G: `gpui/src/scene.rs:960`, `:988`, `gpui/src/elements/svg.rs:69` |
+| Transforms of an element | yes: scale, translate and rotate | not found for elements. Only for SVG and paths | W: `organza/src/el.rs:714`, `:721`. G: `gpui/src/scene.rs:960`, `:988`, `gpui/src/elements/svg.rs:69` |
 | Eased transitions between states | yes: hover, pressed, focus | not found in the sources | W: `organza/src/el.rs:695`, `:726`, `:743`, `:879` |
 | Timed and spring animations | yes: curves, springs, enter transitions, timed loops | yes | W: `organza/src/timing.rs:343`. G: `gpui/src/elements/animation.rs:15`, `:96`, `gpui/src/spring.rs:13`, `:472` |
 | Custom drawing | yes: lines, polygons, arcs | yes: canvas element, paths | W: `organza/src/canvas.rs:18`, `organza/src/el.rs:267`. G: `gpui/src/elements/canvas.rs`, `gpui/src/window.rs:5315` |
@@ -191,7 +191,7 @@ Each point is in the tables above.
 - Ready-made themed widgets (button, text field, checkbox, switch, slider, select, dialog, tooltip, scroll area) are in the framework. None were found in GPUI.
 - A text input is an element, with single-line and multi-line editing, IME and the system clipboard. GPUI has the trait and a single-line example.
 - Eased transitions between hover, pressed and focus paints are one call. No equivalent was found in GPUI.
-- Elements can be scaled and translated. Hit testing follows the transform. GPUI has transforms only for SVG and paths.
+- Elements can be scaled, turned and translated. Hit testing follows the transform. GPUI has transforms only for SVG and paths.
 - The core forbids `unsafe` code.
 - The tree is changed in place with setters, with no view that renders again.
 - The focus returns to its place when a modal overlay closes.

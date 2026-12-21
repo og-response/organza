@@ -163,6 +163,8 @@ mod overlay_tests;
 #[cfg(test)]
 mod rich_tests;
 #[cfg(test)]
+mod rotate_tests;
+#[cfg(test)]
 mod scroll_metrics_tests;
 #[cfg(test)]
 mod selection_tests;

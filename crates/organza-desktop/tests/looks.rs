@@ -3,7 +3,9 @@
 
 use std::time::Duration;
 
-use organza::{Color, Curve, El, Event, Shadow, Slot, Timing, Ui, WindowOptions, div, point, rgb, text, text_input};
+use organza::{
+    Color, Curve, El, Event, Icon, Shadow, Slot, Timing, Ui, WindowOptions, div, icon, point, rgb, text, text_input,
+};
 use organza_desktop::Headless;
 
 const SCALES: [f64; 6] = [0.64, 0.875, 1., 1.25, 1.5, 2.];
@@ -398,4 +400,43 @@ fn a_one_pixel_inset_line_is_sharp_under_a_page_zoom() {
         (expect[0], expect[1], expect[column.len() - 1]) = (0x20, 255, 0x20);
         assert_eq!(column, expect, "zoom {zoom}: the page, one white row, the fill, the page");
     }
+}
+
+/// An arrow in a square, as an icon: pointing up, or already turned to the right.
+fn arrow(turned: bool, degrees: f32) -> Picture {
+    let up = r#"<svg viewBox="0 0 24 24"><path d="M12 2 L20 12 H15 V22 H9 V12 H4 Z"/></svg>"#;
+    let right = r#"<svg viewBox="0 0 24 24"><path d="M22 12 L12 20 V15 H2 V9 H12 V4 Z"/></svg>"#;
+    let mut app = app(1., |ui| {
+        let id = ui.add_icon(Icon::from_svg(if turned { right } else { up }).expect("an icon"));
+        let el = icon(id).size(48.).text_color(rgb(0xffffff));
+        ui.append(ui.root(), el.absolute().left(26.).top(26.).rotate(degrees));
+    });
+    capture(&mut app, 1.)
+}
+
+#[test]
+fn an_icon_turned_by_90_degrees_is_the_icon_drawn_turned() {
+    let (turned, drawn, upright) = (arrow(false, 90.), arrow(true, 0.), arrow(false, 0.));
+    let off = |a: &Picture, b: &Picture| {
+        let pixels = (0..a.side * a.side).map(|i| (i % a.side, i / a.side));
+        pixels.filter(|&(x, y)| a.at(x, y)[0].abs_diff(b.at(x, y)[0]) > 24).count()
+    };
+    assert_eq!(off(&turned, &drawn), 0);
+    assert!(off(&upright, &drawn) > 200, "the two arrows differ");
+}
+
+#[test]
+fn a_turned_text_keeps_its_ink_inside_its_turned_box() {
+    let words = |degrees: f32| {
+        let label = text("Turned").text_size(16.).text_color(rgb(0xffffff));
+        picture(2., div().absolute().left(20.).top(38.).w(60.).h(24.).rotate(degrees).child(label))
+    };
+    let ink =
+        |p: &Picture| -> u64 { (0..p.side * p.side).map(|i| u64::from(p.at(i % p.side, i / p.side)[0] - 0x20)).sum() };
+    let (upright, turned) = (words(0.), words(90.));
+    let columns = turned.inked_columns();
+    // The box is 24 wide once turned, from 38 to 62.
+    assert!(columns[0] >= 76 && *columns.last().unwrap() < 124, "{columns:?}");
+    let share = ink(&turned) as f64 / ink(&upright) as f64;
+    assert!((0.97..1.03).contains(&share), "the turned text has {share} of the ink");
 }
