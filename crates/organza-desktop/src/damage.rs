@@ -96,11 +96,11 @@ impl Tracker {
             if old != new {
                 if let Some(item) = old {
                     let seen = self.layers.get(item.layer as usize).map_or(&[][..], |seen| &seen.bounds);
-                    tiles.mark(whole_call(item, seen.iter().copied(), scale, size));
+                    tiles.mark(whole_call(item, held_by(item, seen).iter().copied(), scale, size));
                 }
                 if let Some(item) = new {
                     let instances = ui.layer_instances(item.layer).0;
-                    tiles.mark(whole_call(item, instances.iter().map(bounds), scale, size));
+                    tiles.mark(whole_call(item, held_by(item, instances).iter().map(bounds), scale, size));
                 }
             }
         }
@@ -238,14 +238,20 @@ fn window(item: &DrawItem, b: [f32; 4], scale: f32) -> [f32; 4] {
     ]
 }
 
+/// What `of`, which has one entry for each instance of the layer of `item`, holds for those the call draws.
+fn held_by<'a, T>(item: &DrawItem, of: &'a [T]) -> &'a [T] {
+    let end = (item.start as usize).saturating_add(item.len as usize).min(of.len());
+    &of[(item.start as usize).min(end)..end]
+}
+
 /// The device pixels a call may touch: its cut, and for a turned one the box
-/// around its instances in it. `bounds` has those of the instances of its layer.
+/// around its instances in it, whose bounds are in `bounds`.
 fn whole_call(item: &DrawItem, bounds: impl Iterator<Item = [f32; 4]>, scale: f32, size: (usize, usize)) -> [f32; 4] {
     let c = cut(item, scale, size);
     if !item.is_turned() {
         return c;
     }
-    let drawn = bounds.skip(item.start as usize).take(item.len as usize).filter(|b| b[2] > b[0] && b[3] > b[1]);
+    let drawn = bounds.filter(|b| b[2] > b[0] && b[3] > b[1]);
     let Some(all) = drawn.reduce(|a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]) else {
         return [0.; 4];
     };
@@ -435,5 +441,25 @@ mod tests {
         assert_eq!(bounds(&line), [8., 8., 32., 22.]);
         let arc = Instance { rect: [50., 50., 10., 2.], clip: [0., 0., 55., 100.], kind: 5, ..Default::default() };
         assert_eq!(bounds(&arc), [38., 38., 55., 62.]);
+    }
+
+    #[test]
+    fn a_call_looks_only_at_its_own_instances() {
+        let item = |start, len| DrawItem {
+            layer: 0,
+            start,
+            len,
+            offset: Point { x: 0., y: 0. },
+            zoom: 1.,
+            turn: [0., 1.],
+            clip: organza::Rect::new(0., 0., 100., 100.),
+            cut: None,
+            opacity: 1.,
+            image: None,
+        };
+        let all = [0, 1, 2, 3, 4];
+        assert_eq!(held_by(&item(1, 3), &all), [1, 2, 3]);
+        assert_eq!(held_by(&item(3, 9), &all), [3, 4]);
+        assert!(held_by(&item(7, 2), &all).is_empty());
     }
 }
