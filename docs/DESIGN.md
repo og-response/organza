@@ -98,6 +98,11 @@ cosine and sine of its angle in `turn`: a point `p` of the layer lands at
 `offset + zoom * turn(p)`. So a new angle changes numbers in the plan and
 nothing else.
 
+Boxes and icons are drawn on whole device pixels, so the centre of what is drawn can be
+half a pixel from that of the layout box. The own paint turns about the centre of
+what it draws, and the node's layer about the centre of its box on whole pixels. So an icon,
+turned itself or filling a box that turns, stays in its place at every angle.
+
 A rectangle that cuts is upright in the layer it comes from. The cut of what is
 above a turned node is upright in the window, so it stays in `DrawItem::clip`. The
 cut of a turned node that clips is upright in the node's own layer, so it is given

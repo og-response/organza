@@ -7,7 +7,7 @@ use crate::geom::{Point, Rect, point, size};
 use crate::scene::{DrawItem, Instance};
 use crate::tests::Rng;
 use crate::text::FakeText;
-use crate::{Color, Curve, El, NodeId, Slot, Timing, Transform, Ui, div, rgb, text};
+use crate::{Color, Curve, El, Icon, NodeId, Slot, Timing, Transform, Ui, div, icon, rgb, text};
 
 fn ui(root: El) -> Ui {
     let mut ui = Ui::new(Box::new(FakeText::default()), size(400., 300.), 1., root);
@@ -257,4 +257,46 @@ fn the_pointer_finds_what_is_drawn_under_it() {
         }
     }
     assert!(turned > 500 && cut > 100, "{turned} turned calls and {cut} cuts are too few to say much");
+}
+
+/// Where the middle of the only thing drawn lands, in device pixels.
+fn middle_drawn(ui: &Ui) -> Point {
+    let item = ui.plan().iter().find(|item| item.len > 0).expect("something is drawn");
+    let p = item.to_window(rect_of(&ui.layer_instances(item.layer).0[item.start as usize]).center());
+    point(p.x * ui.scale(), p.y * ui.scale())
+}
+
+#[test]
+fn what_is_drawn_stays_in_its_place_while_it_turns() {
+    for scale in [1., 1.25, 1.5, 2.] {
+        for at in [10., 10.3, 10.45, 10.8] {
+            for (moved, zoomed) in [(0., 1.), (3.4, 1.), (3.4, 1.7)] {
+                for what in ["icon", "padded icon", "box", "child"] {
+                    let a = Slot::default();
+                    let mut ui = Ui::new(Box::new(FakeText::default()), size(100., 100.), scale, div().size_full());
+                    let square = r#"<svg viewBox="0 0 24 24"><rect x="2" y="2" width="20" height="20"/></svg>"#;
+                    let id = ui.add_icon(Icon::from_svg(square).expect("an icon"));
+                    let el = match what {
+                        "icon" => icon(id).size(16.),
+                        "padded icon" => icon(id).size(23.).pl(3.3).pt(1.6),
+                        "box" => div().size(16.3).bg(rgb(1)),
+                        _ => div().size(16.3).child(icon(id).size_full()),
+                    };
+                    let el = el.absolute().left(at).top(at + 0.15).translate(moved, -moved).scale(zoomed);
+                    ui.append(ui.root(), el.rotate(0.).slot(&a));
+                    ui.prepare();
+                    let rest = middle_drawn(&ui);
+                    for eighth in 1..=8 {
+                        ui.set_paint(a.get().unwrap(), |p| p.transform.rotate = 45. * eighth as f32);
+                        ui.prepare();
+                        let now = middle_drawn(&ui);
+                        assert!(
+                            (now.x - rest.x).abs() < 1e-3 && (now.y - rest.y).abs() < 1e-3,
+                            "{what} at {at}, scale {scale}, moved {moved}, zoomed {zoomed}, eighth {eighth}: {rest:?} to {now:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
 }

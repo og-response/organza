@@ -206,6 +206,13 @@ impl Place {
     fn to_window(self, p: Point) -> Point {
         place(self.offset, self.zoom, self.turn, p)
     }
+
+    /// The point of the layer that lands on the window point `p`. The zoom is not 0, as such a layer is not drawn.
+    fn to_layer(self, p: Point) -> Point {
+        let [cos, sin] = self.turn;
+        let p = turned([cos, -sin], Point { x: p.x - self.offset.x, y: p.y - self.offset.y });
+        Point { x: p.x / self.zoom, y: p.y / self.zoom }
+    }
 }
 
 /// The overlap of two cuts, either of which may be missing. A `b` that cuts nothing counts as missing.
@@ -1206,17 +1213,42 @@ impl Ui {
         (Rect::new(x, y, (right - x).max(0.), (bottom - y).max(0.)), corners)
     }
 
+    /// The device pixels the icon of node `n` covers, as x, y, width and height, for the node at `origin`.
+    fn icon_pixels(&self, n: u32, origin: Point) -> Option<[f32; 4]> {
+        let node = &self.nodes[n as usize];
+        let view = self.icon_of(node.icon?)?.view_box();
+        let drawn = fit(node.content_box(origin), (view.w, view.h), Fit::Contain).0;
+        let s = self.scale;
+        let (x0, y0) = ((drawn.x * s).round(), (drawn.y * s).round());
+        Some([x0, y0, (drawn.right() * s).round() - x0, (drawn.bottom() * s).round() - y0])
+    }
+
+    /// The centre of what node `n` at `origin` draws, which its own paint turns
+    /// about. An icon and a box are drawn on whole device pixels, so their centre
+    /// can be up to half a pixel from that of the layout box, and turned about
+    /// that one they would go round it. A canvas is drawn where it is laid out.
+    fn drawn_centre(&self, n: u32, origin: Point, xf: Transform) -> Point {
+        let node = &self.nodes[n as usize];
+        let size = node.layout.size;
+        let centre = Point { x: origin.x + size.width / 2., y: origin.y + size.height / 2. };
+        if let Some(pixels) = self.icon_pixels(n, origin) {
+            let [x, y, w, h] = pixels.map(|v| v / self.scale);
+            let (x, y) = moved_mask(x, y, centre, xf, self.scale);
+            Point { x: x + w * xf.scale / 2., y: y + h * xf.scale / 2. }
+        } else if node.painter.is_some() {
+            xf.moved(centre, centre)
+        } else {
+            xf.moved(centre, self.snapped_box(origin, size).center())
+        }
+    }
+
     /// One instance for the icon of node `n`: its mask from the atlas, fitted
     /// and centred in the content box, and snapped to whole device pixels. It
     /// is tinted by the node's text colour.
     fn emit_icon(&mut self, n: u32, origin: Point, alpha: f32, clip: [f32; 4], out: &mut Vec<Instance>) {
         let Some(id) = self.nodes[n as usize].icon else { return };
-        let Some(view) = self.icon_of(id).map(|icon| icon.view_box()) else { return };
-        let content = self.nodes[n as usize].content_box(origin);
-        let drawn = fit(content, (view.w, view.h), Fit::Contain).0;
+        let Some([x0, y0, w, h]) = self.icon_pixels(n, origin) else { return };
         let s = self.scale;
-        let (x0, y0) = ((drawn.x * s).round(), (drawn.y * s).round());
-        let (w, h) = ((drawn.right() * s).round() - x0, (drawn.bottom() * s).round() - y0);
         if w < 1. || h < 1. {
             return;
         }
@@ -1455,23 +1487,27 @@ impl Ui {
             let clip = above.clip.intersect(&window_clip);
             return Place { offset, zoom: zoomed(above, xf), turn: NO_TURN, clip, cut: None };
         }
-        self.askew(above, xf, centre, scrolled, offset, clip, cut)
+        // The box of the layer, on whole device pixels as its content is, so that
+        // a child that fills it turns about its own centre.
+        let corner = self.snapped_offset(above, zoomed(above, xf), xf.moved(centre, origin));
+        let middle = self.snapped_box(Point::default(), size).center();
+        let pivot = place(corner, zoomed(above, xf), above.turn, middle);
+        let cut = cut.map(|c| Rect::new(c.x - scrolled.x, c.y - scrolled.y, c.w, c.h));
+        self.askew(above, xf, offset, pivot, clip, cut)
     }
 
     /// Where the own paint of `node` is drawn, in the layer at `above` that it
     /// is encoded in. Its instances are scaled and moved by its transform, so
-    /// what is left is the rotation, about its moved centre.
+    /// what is left is the rotation, about the centre of what it draws.
     fn place_turned(&self, node: u32, origin: Point, clip: Rect, above: Place) -> Place {
         let xf = self.shown_paint(node).transform;
-        let size = self.nodes[node as usize].layout.size;
-        let centre =
-            Point { x: origin.x + size.width / 2. + xf.translate.x, y: origin.y + size.height / 2. + xf.translate.y };
         let rotation = Transform { rotate: xf.rotate, ..Transform::IDENTITY };
         if above.upright() && xf.turn() == NO_TURN {
             let clip = above.clip.intersect(&clip.mapped(|p| above.to_window(p)));
             return Place { clip, ..above };
         }
-        self.askew(above, rotation, centre, Point::default(), above.offset, clip, None)
+        let pivot = above.to_window(self.drawn_centre(node, origin, xf));
+        self.askew(above, rotation, above.offset, pivot, clip, None)
     }
 
     /// The window point that the point `p` of the layer at `above` lands on,
@@ -1485,28 +1521,16 @@ impl Ui {
         }
     }
 
-    /// The place of a layer whose origin is the point `start` of the layer at
-    /// `above`, moved by `xf` about `centre`, when one of the two is turned.
-    /// `offset` is where the origin lands before the rotation of `xf`. The cut
-    /// of the ancestors, `clip`, is upright in `above`, and `cut`, given before
-    /// `xf`, is upright in the layer itself.
+    /// The place of a layer in the layer at `above`, scaled and turned by `xf`,
+    /// when one of the two is turned. In the window, `offset` is where its origin
+    /// lands before the rotation of `xf`, and `pivot` what that turns about. The cut
+    /// of the ancestors, `clip`, is upright in `above`, and `cut` in the layer itself.
     ///
     /// A layer has one cut in its own coordinates. A cut that is askew in them, as that of
     /// a clipping node turned by another angle further up, becomes the box around it.
-    #[allow(clippy::too_many_arguments)]
-    fn askew(
-        &self,
-        above: Place,
-        xf: Transform,
-        centre: Point,
-        start: Point,
-        offset: Point,
-        clip: Rect,
-        cut: Option<Rect>,
-    ) -> Place {
+    fn askew(&self, above: Place, xf: Transform, offset: Point, pivot: Point, clip: Rect, cut: Option<Rect>) -> Place {
         let turn = xf.turn();
         let zoom = zoomed(above, xf);
-        let pivot = above.to_window(xf.moved(centre, centre));
         let arm = turned(turn, Point { x: offset.x - pivot.x, y: offset.y - pivot.y });
         let mut place = Place {
             offset: Point { x: pivot.x + arm.x, y: pivot.y + arm.y },
@@ -1524,14 +1548,8 @@ impl Ui {
         } else {
             from_above = join_cuts(from_above, Some(clip));
         }
-        let from_above = from_above.map(|r| {
-            let inside = |p: Point| {
-                let p = xf.inverse(centre, p).unwrap_or(p);
-                Point { x: p.x - start.x, y: p.y - start.y }
-            };
-            Rect::around(r.corners().map(inside))
-        });
-        place.cut = join_cuts(from_above, cut.map(|c| Rect::new(c.x - start.x, c.y - start.y, c.w, c.h)));
+        let from_above = from_above.map(|r| Rect::around(r.corners().map(|p| place.to_layer(above.to_window(p)))));
+        place.cut = join_cuts(from_above, cut);
         if let Some(cut) = place.cut {
             // The smoothed edge of the cut reaches half a device pixel out.
             let edge = 1. / self.scale;
@@ -1799,13 +1817,8 @@ fn transform_instance(inst: &mut Instance, c: Point, xf: Transform, device: f32)
         (p.x, p.y)
     };
     let [x, y, z, w] = inst.rect;
-    let (x, y) = if s == 1. && matches!(inst.kind, KIND_GLYPH | KIND_COLOR_GLYPH) {
-        // The glyph is already on a device pixel: move it by whole device pixels.
-        let step = |t: f32| (t * device).round() / device;
-        (x + step(xf.translate.x), y + step(xf.translate.y))
-    } else {
-        map(x, y)
-    };
+    let (x, y) =
+        if matches!(inst.kind, KIND_GLYPH | KIND_COLOR_GLYPH) { moved_mask(x, y, c, xf, device) } else { map(x, y) };
     match inst.kind {
         KIND_SEGMENT => {
             let (z, w) = map(z, w);
@@ -1826,6 +1839,18 @@ fn transform_instance(inst: &mut Instance, c: Point, xf: Transform, device: f32)
     }
     if matches!(inst.kind, KIND_QUAD | KIND_SHADOW | KIND_IMAGE | KIND_INSET_SHADOW) {
         inst.border *= s;
+    }
+}
+
+/// Where `xf`, about the centre `c`, moves the top left of a glyph or an icon.
+/// At scale 1 it is on a device pixel already, and moves by whole device pixels.
+fn moved_mask(x: f32, y: f32, c: Point, xf: Transform, device: f32) -> (f32, f32) {
+    if xf.scale == 1. {
+        let step = |t: f32| (t * device).round() / device;
+        (x + step(xf.translate.x), y + step(xf.translate.y))
+    } else {
+        let p = xf.moved(c, Point { x, y });
+        (p.x, p.y)
     }
 }
 

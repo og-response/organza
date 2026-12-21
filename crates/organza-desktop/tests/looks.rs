@@ -440,3 +440,31 @@ fn a_turned_text_keeps_its_ink_inside_its_turned_box() {
     let share = ink(&turned) as f64 / ink(&upright) as f64;
     assert!((0.97..1.03).contains(&share), "the turned text has {share} of the ink");
 }
+
+#[test]
+fn a_turning_icon_does_not_wobble() {
+    let disc = r#"<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="11"/></svg>"#;
+    for (scale, at) in [(1., 10.45), (1.25, 10.), (1.5, 10.3), (2., 10.3)] {
+        let middle = |degrees: f32| {
+            let mut app = app(scale, |ui| {
+                let id = ui.add_icon(Icon::from_svg(disc).expect("an icon"));
+                let el = icon(id).size(16.).text_color(rgb(0xffffff)).absolute().left(at).top(at);
+                ui.append(ui.root(), el.rotate(degrees));
+            });
+            let p = capture(&mut app, scale);
+            let (mut x, mut y, mut ink) = (0., 0., 0.);
+            for i in 0..p.side * p.side {
+                let (px, py) = (i % p.side, i / p.side);
+                let v = f64::from(p.at(px, py)[0] - 0x20);
+                (x, y, ink) = (x + v * px as f64, y + v * py as f64, ink + v);
+            }
+            (x / ink, y / ink)
+        };
+        let rest = middle(0.);
+        for eighth in 1..8 {
+            let now = middle(45. * eighth as f32);
+            let off = (now.0 - rest.0).hypot(now.1 - rest.1);
+            assert!(off < 0.1, "scale {scale} at {at}, eighth {eighth}: the ink moved by {off} pixels");
+        }
+    }
+}
