@@ -52,6 +52,38 @@ pub(crate) struct TextSelection {
 /// A part of a selected line: the line, and the x where it starts and ends, from the line's left.
 pub(crate) type SelectedRow = (usize, f32, f32);
 
+/// A text and where a point is from it.
+struct Near {
+    n: u32,
+    /// The point in the border box of the text.
+    local: Point,
+    /// How far the point is from the text up or down and sideways, along the text's own axes, as drawn.
+    up: f32,
+    side: f32,
+    /// The angle of the text in its region, in degrees.
+    turn: f32,
+}
+
+impl Near {
+    /// How far the text is from being the one that says which way up is: the distance to it as drawn, but
+    /// less than any other when the point is on it, and then when it is beside it and the text is not turned.
+    fn lead(&self) -> f32 {
+        if (self.up, self.side) == (0., 0.) {
+            -2.
+        } else if self.up == 0. && same_turn(self.turn, 0.) {
+            -1.
+        } else {
+            self.up.hypot(self.side)
+        }
+    }
+}
+
+/// Whether two angles in degrees are the same but for rounding and whole turns.
+fn same_turn(a: f32, b: f32) -> bool {
+    let apart = (a - b).rem_euclid(360.);
+    apart.min(360. - apart) < 0.01
+}
+
 /// How far `v` is outside `from..to`.
 fn outside(v: f32, from: f32, to: f32) -> f32 {
     (from - v).max(v - to).max(0.)
@@ -190,50 +222,39 @@ impl Ui {
         self.nodes[n as usize].text.as_deref().map_or(0, |t| t.text.len())
     }
 
-    /// The place in the text of `region` nearest to the window point `pos`: in a
-    /// text that is drawn under it, or else in the text nearest to it up and down,
-    /// and then sideways. Up is that of the region, so the rows of a turned region
-    /// are told apart as upright ones are, and all texts are measured along the same axes.
+    /// The place in the text of `region` nearest to the window point `pos`: in the text
+    /// nearest to it up and down, and then sideways. A page may have texts at several angles,
+    /// so one of them says which way up is, and only those at its angle count: the text drawn
+    /// under `pos`, or else one that stands as the region does and has `pos` beside it, or else
+    /// the text drawn nearest to `pos`.
     fn place_at(&mut self, region: u32, pos: Point) -> Option<Place> {
         self.layout();
-        let (local, frame) = (self.local_point(region, pos)?, self.bounds(self.id(region))?);
-        let p = Point { x: frame.x + local.x, y: frame.y + local.y };
-        let mut best: Option<((bool, f32, f32), u32)> = None;
+        let mut texts = Vec::new();
         for n in self.texts_of(region) {
-            let Some((b, askew)) = self.drawn_in(n, region) else { continue };
-            if self.local_point(n, pos).is_none() {
-                continue; // It is not drawn.
-            }
-            let (up, side) = (outside(p.y, b.y, b.y + b.h), outside(p.x, b.x, b.x + b.w));
-            // The upright box around a turned text holds more than the text.
-            let beside = askew && (up, side) == (0., 0.) && !self.under(n, pos);
-            let far = (beside || (up, side) != (0., 0.), up, side);
-            if best.is_none_or(|(least, _)| far < least) {
-                best = Some((far, n));
-            }
+            // A text that is not drawn has no place.
+            let Some(local) = self.local_point(n, pos) else { continue };
+            let (size, zoom) = (self.nodes[n as usize].layout.size, self.zoom_of(n));
+            let up = outside(local.y, 0., size.height) * zoom;
+            let side = outside(local.x, 0., size.width) * zoom;
+            texts.push(Near { n, local, up, side, turn: self.turn_in(n, region) });
         }
-        let n = best?.1;
-        let local = self.local_point(n, pos)?;
+        let nearest = texts.iter().min_by(|a, b| a.lead().total_cmp(&b.lead()))?;
+        let turn = nearest.turn;
+        let alike = texts.iter().filter(|t| same_turn(t.turn, turn));
+        let best = alike.min_by(|a, b| a.up.total_cmp(&b.up).then(a.side.total_cmp(&b.side)))?;
+        let (n, local) = (best.n, best.local);
         Some(Place { node: self.id(n), at: self.byte_at(n, local)? })
     }
 
-    /// The upright box around `n` in the layout frame of its ancestor `region`, and whether a node between them,
-    /// or `n`, is rotated. None when it is not drawn.
-    fn drawn_in(&self, n: u32, region: u32) -> Option<(Rect, bool)> {
-        let b = self.map_up(n, self.bounds(self.id(n))?, region)?;
-        let (mut askew, mut a) = (false, n);
+    /// The angle `n` is turned by in the frame of its ancestor `region`, in degrees.
+    fn turn_in(&self, n: u32, region: u32) -> f32 {
+        let (mut turn, mut a) = (0., n);
         while a != region {
             let node = &self.nodes[a as usize];
-            askew |= node.paint.transform.rotate != 0.;
+            turn += node.paint.transform.rotate;
             a = node.parent;
         }
-        Some((b, askew))
-    }
-
-    /// Whether the window point `pos` is in the box of `n` as it is drawn.
-    fn under(&self, n: u32, pos: Point) -> bool {
-        let size = self.nodes[n as usize].layout.size;
-        self.local_point(n, pos).is_some_and(|p| Rect::new(0., 0., size.width, size.height).contains(p))
+        turn
     }
 
     /// How many times larger `n` is drawn than laid out, by its base transforms and those of its ancestors.

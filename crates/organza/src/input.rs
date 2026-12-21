@@ -759,14 +759,9 @@ impl Ui {
     /// the smallest upright box around it. Each centre is the untransformed
     /// centre of its node's box.
     pub(crate) fn map_drawn(&self, n: u32, r: Rect) -> Option<Rect> {
-        self.map_up(n, r, NONE)
-    }
-
-    /// Maps as [`Ui::map_drawn`] does, up to the ancestor `top` of `n`, whose own transform is left out.
-    pub(crate) fn map_up(&self, n: u32, r: Rect, top: u32) -> Option<Rect> {
         let mut corners = r.corners();
         let mut cur = n;
-        while cur != top {
+        while cur != NONE {
             let transform = self.nodes[cur as usize].paint.transform;
             if !transform.is_identity() {
                 if !transform.scale.is_finite() {
