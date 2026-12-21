@@ -24,6 +24,13 @@ codegen-units = 1
 lto = "thin"
 panic = "unwind"
 
+# The tests shape text, fill atlases and compile shaders in these crates, and
+# without optimisation that is most of their time. Organza's own crates stay
+# unoptimised: they are built anew on every run of CI, which would cost more
+# than their tests gain.
+[profile.test.package."*"]
+opt-level = 1
+
 [profile.bench-size]
 inherits = "release"
 debug = false

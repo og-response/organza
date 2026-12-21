@@ -4,6 +4,7 @@
 use crate::color::Color;
 use crate::el::El;
 use crate::geom::{Corners, Rect};
+use crate::shadow::Shadows;
 use crate::tree::{NodeId, Paint, Ui};
 
 /// The material of a glass node. See [`El::glass`].
@@ -82,7 +83,7 @@ impl Ui {
 
 /// `paint` without what the glass takes the place of.
 pub(crate) fn over_glass(paint: &Paint) -> Paint {
-    Paint { bg: Color::TRANSPARENT, gradient: None, shadow: None, ..paint.clone() }
+    Paint { bg: Color::TRANSPARENT, gradient: None, shadows: Shadows::default(), ..paint.clone() }
 }
 
 #[cfg(test)]

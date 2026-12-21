@@ -35,7 +35,7 @@ pub struct Headless {
 
 impl Headless {
     /// An app of the size in `options`, at `scale`, that shapes its text with
-    /// the system's fonts. `build` makes the app from the Ui, as a window's
+    /// the system's fonts and the fonts in `options`. `build` makes the app from the Ui, as a window's
     /// build does. A size that gives no pixel is an `InvalidInput` error, and
     /// a machine without a usable GPU is the error of [`Renderer::new`].
     pub fn new(
@@ -43,7 +43,8 @@ impl Headless {
         scale: f64,
         build: impl FnOnce(&mut Ui) -> Box<dyn App>,
     ) -> io::Result<Headless> {
-        Headless::with_text(options, scale, |renderer| Box::new(Text::new(renderer)), build)
+        let text = |renderer: &Renderer| Box::new(Text::with_app_fonts(renderer, options.fonts.clone())) as _;
+        Headless::with_text(options, scale, text, build)
     }
 
     /// Like [`Headless::new`], but the text is shaped by the backend that
@@ -106,6 +107,7 @@ impl Headless {
     /// Draws the current state, including changes made since the last frame,
     /// and returns its pixels: BGRA, premultiplied, rows packed, top first.
     pub fn pixels(&mut self) -> io::Result<Vec<u8>> {
+        self.shell.fit_page();
         self.shell.ui().prepare();
         self.renderer.capture(self.shell.ui(), self.width, self.height)
     }
@@ -133,6 +135,31 @@ mod tests {
         let options = WindowOptions { height: f64::NAN, ..Default::default() };
         let Err(err) = Headless::with_text(&options, 2., fake, |_| Box::new(())) else { panic!("an error") };
         assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+    }
+
+    #[test]
+    fn a_page_zoomed_at_one_scale_has_the_pixels_of_the_same_page_at_the_other() {
+        use organza::{rgb, text};
+        let options = WindowOptions { width: 300., height: 200., ..Default::default() };
+        let picture = |scale: f64, zoom: f32| {
+            let mut app = Headless::new(&options, scale, |ui| {
+                ui.set_zoom(zoom);
+                let words = text("Text in a box").text_color(rgb(0x0f172a));
+                ui.append(ui.root(), div().w(120.).p(7.).rounded(6.).bg(rgb(0xdbeafe)).child(words));
+                Box::new(())
+            })
+            .expect("a headless app");
+            app.pixels().unwrap()
+        };
+        let plain = picture(1., 1.);
+        let zoomed = picture(1., 2.);
+        assert!(plain != zoomed, "the zoom changes the picture");
+        // The window is twice as large at scale 2, and its first rows and columns are the same.
+        let twice = picture(2., 1.);
+        for y in 0..200 {
+            let (row, wide) = (y * 300 * 4, y * 600 * 4);
+            assert!(zoomed[row..row + 1200] == twice[wide..wide + 1200], "row {y}");
+        }
     }
 
     #[test]

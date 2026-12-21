@@ -2,7 +2,7 @@
 //! functions with no window, so they are tested headless. Control is the main
 //! shortcut key: the page and the app see it as Command, as on macOS.
 
-use organza::{EditCommand, Key, Motion};
+use organza::{EditCommand, Key, KeyModifiers, Motion};
 
 use crate::shell::{KeyName, KeyPress, Modifiers};
 
@@ -24,6 +24,11 @@ fn name_of(key: &KeyName) -> &str {
         KeyName::Named(name) => name,
         KeyName::Character(text) => text,
     }
+}
+
+/// The modifiers as the page has them. Control becomes Command.
+pub fn held(modifiers: Modifiers) -> KeyModifiers {
+    KeyModifiers { shift: modifiers.shift, control: false, option: modifiers.alt, command: modifiers.control }
 }
 
 /// The organza key of a press with `modifiers`. Control becomes Command.

@@ -19,7 +19,7 @@ fn walk(ui: &Ui, n: u32, origin: Point, clip: Rect, p: Point) -> Option<u32> {
     let centre = Point { x: origin.x + size.width / 2., y: origin.y + size.height / 2. };
     let transform = node.paint.transform;
     let q = transform.inverse(centre, p)?;
-    let mapped_clip = transform.inverse_rect(centre, clip)?;
+    let mapped_clip = transform.inverse_cut(centre, clip, p)?;
     let inside = rect.contains(q) && clip.contains(p);
     let mut child_clip = mapped_clip;
     let mut scroll = Point::default();
@@ -67,6 +67,13 @@ fn walked_extent(ui: &Ui, n: u32) -> Option<[f32; 4]> {
     }
     if !t.is_identity() {
         let (cx, cy) = (size.width / 2., size.height / 2.);
+        if t.rotate != 0. {
+            let corners = [(e[0], e[2]), (e[1], e[2]), (e[1], e[3]), (e[0], e[3])];
+            let r = Rect::around(corners.map(|(x, y)| t.apply(point(cx, cy), point(x, y))));
+            let r = [r.x, r.x + r.w, r.y, r.y + r.h];
+            let endless = [f32::NEG_INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::INFINITY];
+            return Some(if r.iter().all(|v| v.is_finite()) { r } else { endless });
+        }
         let (x, y) =
             (|v: f32| cx + (v - cx) * t.scale + t.translate.x, |v: f32| cy + (v - cy) * t.scale + t.translate.y);
         e = [x(e[0]), x(e[1]), y(e[2]), y(e[3])];
@@ -143,10 +150,10 @@ fn a_long_list_gives_the_row_under_the_point() {
 #[test]
 fn a_list_with_one_row_scaled_up_or_moved_away() {
     for transform in [
-        Transform { scale: 5., translate: point(0., 0.) },
-        Transform { scale: 1., translate: point(100., 400.) },
-        Transform { scale: 0., translate: point(0., 0.) },
-        Transform { scale: -1., translate: point(0., 0.) },
+        Transform { scale: 5., translate: point(0., 0.), rotate: 0. },
+        Transform { scale: 1., translate: point(100., 400.), rotate: 0. },
+        Transform { scale: 0., translate: point(0., 0.), rotate: 0. },
+        Transform { scale: -1., translate: point(0., 0.), rotate: 0. },
     ] {
         let (mut ui, scroller) = rows_in_a_scroller(300, plain_row);
         let rows = ui.children(scroller);
@@ -284,8 +291,8 @@ fn sizes_and_scales_that_are_not_finite() {
         let rows = ui.children(scroller);
         ui.set_style(rows[30], |s| s.size.height = taffy::Dimension::length(value));
         ui.set_style(rows[60], |s| s.size.width = taffy::Dimension::length(value));
-        ui.set_paint(rows[90], |p| p.transform = Transform { scale: value, translate: point(0., 0.) });
-        ui.set_paint(rows[100], |p| p.transform = Transform { scale: 1., translate: point(value, 3.) });
+        ui.set_paint(rows[90], |p| p.transform = Transform { scale: value, translate: point(0., 0.), rotate: 0. });
+        ui.set_paint(rows[100], |p| p.transform = Transform { scale: 1., translate: point(value, 3.), rotate: 0. });
         for step in 0..2 {
             for offset in [0., 290., 590., 900.] {
                 ui.scroll_to(scroller, offset);
@@ -303,7 +310,7 @@ fn a_change_between_two_events_without_a_frame() {
     let rows = ui.children(scroller);
     let check = |ui: &Ui, what: &str| sweep(ui, point(0., 0.), point(310., 200.), 6., what);
     check(&ui, "before a change");
-    ui.set_paint(rows[52], |p| p.transform = Transform { scale: 4., translate: point(0., 0.) });
+    ui.set_paint(rows[52], |p| p.transform = Transform { scale: 4., translate: point(0., 0.), rotate: 0. });
     check(&ui, "a transform");
     ui.set_style(rows[53], |s| s.display = taffy::Display::None);
     check(&ui, "a hidden row");
@@ -377,7 +384,7 @@ fn rows_of_many_widths_and_a_row_drawn_over_the_others() {
         let (mut ui, scroller) =
             rows_in_a_scroller(300, |i| div().h(10.).w(100.).flex_shrink_0().bg(rgb(0x202020 + i as u32)));
         let rows = ui.children(scroller);
-        ui.set_paint(rows[at], |p| p.transform = Transform { scale: 6., translate: point(0., 0.) });
+        ui.set_paint(rows[at], |p| p.transform = Transform { scale: 6., translate: point(0., 0.), rotate: 0. });
         for offset in [0., 600., 1180., 2900.] {
             ui.scroll_to(scroller, offset);
             sweep(&ui, point(0., 0.), point(310., 200.), 3., "a row drawn over the others");
@@ -635,6 +642,7 @@ fn incremental_hits_match_a_walk_of_every_node() {
     let (mut targets, mut misses, mut searched) = (0, 0, 0);
     for seed in 1..=seeds {
         let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15));
+        let mut angles = Rng(seed);
         let mut ui = ui(div().size_full().flex_col().child(random_el(&mut rng, 4)));
         let mut now = ui.now;
         for step in 0..40 {
@@ -698,6 +706,7 @@ fn incremental_hits_match_a_walk_of_every_node() {
                     let transform = Transform {
                         scale: [0.3, 1., 2., 6., 0., -1., f32::NAN, f32::INFINITY, 1e-3][rng.below(9)],
                         translate: point([0., 3., -40., 500., f32::NAN][rng.below(5)], [0., 9., -200.][rng.below(3)]),
+                        rotate: [0., 0., 30., 180., -90., 1e9, f32::NAN][angles.below(7)],
                     };
                     ui.set_paint(n, move |p| p.transform = transform);
                 }
@@ -758,6 +767,7 @@ fn incremental_hits_match_a_walk_of_every_node() {
                     let transform = Transform {
                         scale: 0.5 + rng.below(10) as f32 / 4.,
                         translate: point(rng.below(9) as f32 - 4., 0.),
+                        rotate: 0.,
                     };
                     ui.set_hover(n, move |h| {
                         h.scale = Some(transform.scale);

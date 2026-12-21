@@ -223,6 +223,8 @@ struct Uniforms {
     a: [f32; 4],
     b: [f32; 4],
     c: [f32; 4],
+    cut: [f32; 4],
+    turn: [f32; 4],
 }
 
 /// An error for a Metal call that failed, with the reason Metal gives.
@@ -709,6 +711,8 @@ impl Renderer {
                     a: [tw as f32, th as f32, item.offset.x, item.offset.y],
                     b: [scale, mask_size, mask_size, item.zoom],
                     c: [colour_size, colour_size, item.opacity, numbered],
+                    cut: item.cut.map_or(organza::scene::NO_CLIP, |c| [c.x, c.y, c.right(), c.bottom()]),
+                    turn: [item.turn[0], item.turn[1], f32::from(u8::from(item.is_turned())), 0.],
                 },
                 image,
             });
@@ -749,7 +753,7 @@ mod proofs {
 mod tests {
     use organza::scene::{KIND_IMAGE, KIND_SHADOW};
     use organza::text::FakeText;
-    use organza::{El, Slot, Ui, canvas, div, img, point, rgb, size, text};
+    use organza::{El, Shadow, Slot, Ui, canvas, div, img, point, rgb, size, text};
 
     use super::*;
 
@@ -917,7 +921,7 @@ mod tests {
 
     /// A page with every kind of instance, in layers that hold different sets
     /// of kinds, so that draw calls run each pipeline: boxes and text; boxes
-    /// and shadows; lines, polygons and arcs; gradients, an image and emoji.
+    /// and shadows; inset shadows; lines, polygons and arcs; gradients, an image and emoji.
     /// Borders with no fill have small and large middles, thin and thick
     /// borders, small and large corners, at whole and fractional places, cut
     /// by a clip, faded, scaled and moved by a fraction, over filled boxes and
@@ -972,6 +976,13 @@ mod tests {
                 0.,
             ))
             .child(card(30., 20., 4., 1.).left(160.).top(172.));
+        let insets = div().absolute().size_full().layer().child(
+            card(40., 24., 7., 1.5).left(105.).top(172.).bg(rgb(0xe0e0e0)).shadows([
+                Shadow::new(rgb(0xffffff), point(0., 1.), 0., 0.).inset(),
+                Shadow::new(rgb(0x000000).opacity(0.4), point(1., 2.), 6., 1.).inset(),
+                Shadow::new(rgb(0x000000).opacity(0.3), point(0., 1.), 3., 0.),
+            ]),
+        );
         let shapes = div().absolute().left(5.).top(170.).w(60.).h(40.).layer().child(
             canvas(|c| {
                 c.line(point(0., 0.), point(60., 30.), 2.5, rgb(0x8020a0));
@@ -994,7 +1005,39 @@ mod tests {
             ))
             .child(img(image).absolute().left(55.5).top(1.).w(30.).h(20.).rounded(4.))
             .child(text("\u{1F600}\u{1F680}").absolute().left(90.).top(0.));
-        div().size_full().bg(rgb(backdrop)).child(boxes).child(shadows).child(shapes).child(pictures)
+        div().size_full().bg(rgb(backdrop)).child(boxes).child(shadows).child(insets).child(shapes).child(pictures)
+    }
+
+    #[test]
+    fn an_inset_line_is_sharp_and_a_blurred_one_fades_inwards() {
+        for scale in [0.64f32, 0.875, 1., 1.25, 1.5, 2.] {
+            let side = (100. * scale).round() as usize;
+            // The red of the column through the middle of a box from 20 to 60.
+            let column = |shadow: Shadow| -> Vec<u8> {
+                let card = div().absolute().left(20.).top(20.).w(60.).h(40.).bg(rgb(0x404040)).shadows(shadow);
+                let page = div().size_full().bg(rgb(0x202020)).child(card);
+                let mut ui = Ui::new(Box::new(FakeText::default()), size(100., 100.), scale, page);
+                ui.prepare();
+                let pixels = Renderer::new().unwrap().capture(&ui, side, side);
+                let x = (50. * scale).round() as usize;
+                (0..side).map(|y| pixels[(y * side + x) * 4 + 2]).collect()
+            };
+            let (top, bottom) = ((20. * scale).round() as usize, (60. * scale).round() as usize);
+            let line = column(Shadow::new(rgb(0xffffff), point(0., 1.), 0., 0.).inset());
+            let thick = (scale.floor() as usize).max(1);
+            for (y, &red) in line.iter().enumerate() {
+                let expect = match y {
+                    _ if y < top || y >= bottom => 0x20,
+                    _ if y < top + thick => 0xff,
+                    _ => 0x40,
+                };
+                assert_eq!(red, expect, "scale {scale}, row {y} of a box from {top} to {bottom}");
+            }
+            let soft = column(Shadow::new(rgb(0x000000), point(0., 0.), 12., 0.).inset());
+            let half = &soft[top..(top + bottom) / 2];
+            assert!(half.windows(2).all(|w| w[0] <= w[1]), "scale {scale}: it fades inwards: {half:?}");
+            assert!(half[0] < 0x28 && half[half.len() - 1] >= 0x3e, "scale {scale}: from dark to the fill: {half:?}");
+        }
     }
 
     #[test]

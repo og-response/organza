@@ -91,16 +91,18 @@ mod rich;
 pub mod scene;
 mod scroll_metrics;
 mod selection;
+mod shadow;
 mod shelves;
 pub mod text;
 mod text_input;
 mod timing;
 mod tree;
 mod trim;
+mod window;
 
 pub use access::{Access, AccessNode, AccessValue, Role};
 pub use anchor::{Anchor, AnchorAlign};
-pub use app::{App, FrameInfo, WindowOptions, press};
+pub use app::{App, FrameInfo, WindowIcon, WindowOptions, press};
 pub use canvas::{Canvas, Painter};
 pub use color::{Color, hsla, rgb, rgba};
 pub use drop::{DropEvent, Files};
@@ -114,7 +116,7 @@ pub use glass::{Glass, GlassPanel};
 pub use grid::Track;
 pub use icon::{Icon, IconId, Shape};
 pub use image::{Fit, Image, ImageFill, ImageId, MAX_IMAGE_SIDE};
-pub use input::{Cursor, DragEvent, DragPhase, Event};
+pub use input::{Cursor, DragEvent, DragPhase, Event, KeyModifiers};
 pub use keymap::{KeyParseError, Keymap};
 pub use list::VirtualList;
 pub use menu::{Menu, MenuItem};
@@ -123,10 +125,12 @@ pub use path::{Path, Segment};
 pub use raster::FillRule;
 pub use rich::{Span, rich_text, span};
 pub use scroll_metrics::ScrollMetrics;
+pub use shadow::{Shadow, Shadows};
 pub use shelves::{Room, Shelves};
 pub use timing::{Curve, Timing};
-pub use tree::{FrameStats, Gradient, LayerKind, NodeId, Paint, Ring, Shadow, Transform, Ui};
+pub use tree::{FrameStats, Gradient, LayerKind, NodeId, Paint, Ring, Transform, Ui};
 pub use trim::Trim;
+pub use window::WindowCommand;
 
 pub use taffy;
 
@@ -159,13 +163,19 @@ mod overlay_tests;
 #[cfg(test)]
 mod rich_tests;
 #[cfg(test)]
+mod rotate_tests;
+#[cfg(test)]
 mod scroll_metrics_tests;
 #[cfg(test)]
 mod selection_tests;
 #[cfg(test)]
+mod shadow_tests;
+#[cfg(test)]
 mod spare_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod text_color_tests;
 #[cfg(test)]
 mod text_style_tests;
 #[cfg(test)]

@@ -2,6 +2,7 @@
 //! view, and the keys that the focused node and its ancestors are given.
 
 use crate::geom::Point;
+use crate::input::KeyModifiers;
 use crate::tree::{LayerKind, NONE, NodeId, Ui};
 
 /// The names of the keys that are not characters. A [`Key`] names any other
@@ -43,6 +44,13 @@ pub struct Key {
     pub option: bool,
     /// Whether Command is held.
     pub command: bool,
+}
+
+impl Key {
+    /// The modifier keys held during the press.
+    pub fn modifiers(&self) -> KeyModifiers {
+        KeyModifiers { shift: self.shift, control: self.control, option: self.option, command: self.command }
+    }
 }
 
 impl Ui {
@@ -113,9 +121,22 @@ impl Ui {
     /// stays in a multi-line input), Enter and Space click the focused node,
     /// and Escape calls the dismiss handler of the topmost overlay that has
     /// one, not reaching under a modal, or else blurs. Escape while a value is
-    /// dragged cancels the drag first, and nothing else sees that Escape. Returns
+    /// dragged cancels the drag first, and nothing else sees that Escape. While
+    /// the handlers run, [`Ui::modifiers`] gives the modifiers of `key`. Returns
     /// whether anything reacted.
     pub fn key(&mut self, key: &Key) -> bool {
+        self.with_modifiers(key.modifiers(), |ui| ui.route_key(key))
+    }
+
+    /// Runs `act` with [`Ui::modifiers`] at `modifiers`, and then puts back the ones that are held.
+    pub(crate) fn with_modifiers(&mut self, modifiers: KeyModifiers, act: impl FnOnce(&mut Ui) -> bool) -> bool {
+        let held = std::mem::replace(&mut self.modifiers, modifiers);
+        let done = act(self);
+        self.modifiers = held;
+        done
+    }
+
+    fn route_key(&mut self, key: &Key) -> bool {
         if key.name == "escape" && self.cancel_drag() {
             return true;
         }

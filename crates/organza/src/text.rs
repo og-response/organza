@@ -21,7 +21,7 @@ use crate::color::Color;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
 pub struct FontId(pub u32);
 
-/// A font to shape with: a family, a weight, italic and tabular figures.
+/// A font to shape with: a family, a weight, italic, tabular figures and ligatures.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct FontSpec {
     /// `None` is the platform's UI font.
@@ -32,11 +32,13 @@ pub struct FontSpec {
     pub italic: bool,
     /// Tabular figures (`tnum`): every digit has the same advance.
     pub tabular: bool,
+    /// The common ligatures (`liga` and `clig`), on unless the text has letter spacing.
+    pub ligatures: bool,
 }
 
 impl Default for FontSpec {
     fn default() -> Self {
-        Self { family: None, weight: 400, italic: false, tabular: false }
+        Self { family: None, weight: 400, italic: false, tabular: false, ligatures: true }
     }
 }
 
@@ -166,6 +168,9 @@ pub struct TextStyle {
     pub size: f32,
     /// The height of a line.
     pub line_height: LineHeight,
+    /// The space added after each character, in logical pixels. [`crate::El::letter_spacing`]
+    /// sets it, and turns the ligatures of the font off with it.
+    pub letter_spacing: f32,
     /// The colour of the text.
     pub color: Color,
     /// Whether the text wraps at the width of its box. When false, it stays on one line.
@@ -186,6 +191,7 @@ impl Default for TextStyle {
             font: FontSpec::default(),
             size: 16.,
             line_height: LineHeight::Relative(1.618_034),
+            letter_spacing: 0.,
             color: Color::BLACK,
             wrap: true,
             max_lines: 0,
@@ -205,6 +211,51 @@ impl TextStyle {
             LineHeight::Px(px) => px,
         }
     }
+}
+
+/// `run` with `spacing` logical pixels after each cluster, so that everything
+/// that reads the places of glyphs and the width follows it: wrapping, the line
+/// limit, the caret and the selection. No cluster gets an advance below 0, and a
+/// character that shows nothing gets no spacing, as in CSS.
+///
+/// The glyphs are in the order of their places, so a wide mark can come after
+/// the start of the next cluster. Each glyph moves with the first of its cluster.
+pub(crate) fn letter_spaced(run: &ShapedRun, text: &str, spacing: f32) -> ShapedRun {
+    let mut spaced = run.clone();
+    let mut moved: FxHashMap<u32, f32> = FxHashMap::default();
+    let mut shift = 0.;
+    let mut last = None;
+    // The space after the cluster `last`, its byte and its start, when the next one starts at `to`.
+    let after = |last: Option<(u32, f32)>, to: f32| match last {
+        Some((byte, from)) if !shows_nothing(text, byte as usize) => spacing.max(-(to - from).max(0.)),
+        _ => 0.,
+    };
+    for g in &mut spaced.glyphs {
+        let (cluster, x) = (g.cluster, g.x);
+        g.x += *moved.entry(cluster).or_insert_with(|| {
+            shift += after(last.replace((cluster, x)), x);
+            shift
+        });
+    }
+    spaced.width += shift + after(last, run.width);
+    // A spacing near the largest f32 has no sum.
+    if !spaced.width.is_finite() {
+        return run.clone();
+    }
+    if !spaced.glyphs.is_sorted_by(|a, b| a.x <= b.x) {
+        spaced.glyphs.sort_by(|a, b| a.x.total_cmp(&b.x));
+    }
+    spaced
+}
+
+/// Whether the character at `byte` is a format character with no width: a soft
+/// hyphen, a zero-width space or joiner, a mark of direction.
+fn shows_nothing(text: &str, byte: usize) -> bool {
+    let c = text.get(byte..).and_then(|rest| rest.chars().next());
+    c.is_some_and(|c| {
+        matches!(c, '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}'
+            | '\u{2060}'..='\u{206f}' | '\u{feff}')
+    })
 }
 
 /// A line of a wrapped run: glyphs `start..end`, shifted left by `x0`.

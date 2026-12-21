@@ -20,6 +20,7 @@ use crate::layout_cache::{Asked, LayoutCache};
 use crate::overlay::OpenOverlay;
 use crate::rich::{Span, StyledSpan, joined, resolve_spans, same_run, shape_text};
 use crate::scene::{Cmd, Instance};
+use crate::shadow::Shadows;
 use crate::text::{FontId, LineSpan, ShapeCache, ShapedRun, TextBackend, TextStyle};
 use crate::text_input::{Input, input_parts};
 use crate::timing::{Anim, Shown, Timed, Timing, Velocity};
@@ -32,20 +33,6 @@ pub(crate) const NONE: u32 = u32::MAX;
 pub struct NodeId {
     pub(crate) idx: u32,
     pub(crate) generation: u32,
-}
-
-/// A soft shadow, as CSS `box-shadow`: the box moved by `offset` and grown by
-/// `spread` on every side, blurred by `blur`.
-#[derive(Clone, Copy, Debug, PartialEq, Default)]
-pub struct Shadow {
-    /// The colour of the shadow.
-    pub color: Color,
-    /// How far the shadow moves, in logical pixels.
-    pub offset: Point,
-    /// The blur radius, in logical pixels.
-    pub blur: f32,
-    /// How far the shadow grows on each side, in logical pixels. A negative value shrinks it.
-    pub spread: f32,
 }
 
 /// A ring drawn around the node's border box, outside it, as CSS `outline`
@@ -79,20 +66,44 @@ pub struct Gradient {
     pub to: Color,
 }
 
-/// How a node and its subtree are moved: scaled about the centre of the
-/// node's border box, then moved by `translate` logical pixels. Layout does
+/// How a node and its subtree are moved: scaled and turned about the centre of
+/// the node's border box, then moved by `translate` logical pixels. Layout does
 /// not change.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Transform {
     /// The scale about the centre of the box. 1 is unchanged.
     pub scale: f32,
-    /// The move in logical pixels, applied after the scale.
+    /// The move in logical pixels, applied after the scale and the rotation.
     pub translate: Point,
+    /// The rotation about the centre of the box, in degrees clockwise. 0 is unchanged.
+    pub rotate: f32,
+}
+
+/// The cosine and sine of a rotation by `degrees`, exact for the quarter turns.
+fn turn_of(degrees: f32) -> [f32; 2] {
+    match degrees.rem_euclid(360.) {
+        0. | 360. => NO_TURN,
+        90. => [0., 1.],
+        180. => [-1., 0.],
+        270. => [0., -1.],
+        d => {
+            let (sin, cos) = d.to_radians().sin_cos();
+            [cos, sin]
+        }
+    }
+}
+
+/// The cosine and sine of no rotation.
+pub(crate) const NO_TURN: [f32; 2] = [1., 0.];
+
+/// `v` turned about the origin by the rotation with this cosine and sine.
+pub(crate) fn turned([cos, sin]: [f32; 2], v: Point) -> Point {
+    Point { x: v.x * cos - v.y * sin, y: v.x * sin + v.y * cos }
 }
 
 impl Transform {
-    /// No scale and no move.
-    pub const IDENTITY: Transform = Transform { scale: 1., translate: Point { x: 0., y: 0. } };
+    /// No scale, no move and no rotation.
+    pub const IDENTITY: Transform = Transform { scale: 1., translate: Point { x: 0., y: 0. }, rotate: 0. };
 
     /// Whether the transform changes nothing.
     pub fn is_identity(&self) -> bool {
@@ -104,9 +115,24 @@ impl Transform {
         self.scale > 0. && self.scale.is_finite()
     }
 
+    /// The cosine and sine of the rotation.
+    pub(crate) fn turn(self) -> [f32; 2] {
+        if self.rotate == 0. { NO_TURN } else { turn_of(self.rotate) }
+    }
+
     /// Maps a point of the node's box, `centre` being the centre of the box.
     pub(crate) fn apply(self, centre: Point, p: Point) -> Point {
-        if self.is_identity() {
+        let turn = self.turn();
+        if turn == NO_TURN {
+            return self.moved(centre, p);
+        }
+        let v = turned(turn, Point { x: (p.x - centre.x) * self.scale, y: (p.y - centre.y) * self.scale });
+        Point { x: centre.x + v.x + self.translate.x, y: centre.y + v.y + self.translate.y }
+    }
+
+    /// Maps a point as [`Self::apply`] does, without the rotation.
+    pub(crate) fn moved(self, centre: Point, p: Point) -> Point {
+        if self.scale == 1. && self.translate == Point::default() {
             return p;
         }
         Point {
@@ -124,14 +150,20 @@ impl Transform {
         if !self.is_drawable() {
             return None;
         }
-        Some(Point {
-            x: centre.x + (p.x - centre.x - self.translate.x) / self.scale,
-            y: centre.y + (p.y - centre.y - self.translate.y) / self.scale,
-        })
+        let v = Point { x: p.x - centre.x - self.translate.x, y: p.y - centre.y - self.translate.y };
+        let [cos, sin] = self.turn();
+        let v = if [cos, sin] == NO_TURN { v } else { turned([cos, -sin], v) };
+        Some(Point { x: centre.x + v.x / self.scale, y: centre.y + v.y / self.scale })
     }
 
-    /// The box that [`Self::inverse`] maps the box `r` to, for the same `centre`.
-    pub(crate) fn inverse_rect(self, centre: Point, r: Rect) -> Option<Rect> {
+    /// The cut `r` of what is above the node, as the content of the node has it
+    /// for the point `p` above: the box that [`Self::inverse`] maps `r` to, for
+    /// the same `centre`. Under a rotation the box would lie askew, so `p` is
+    /// tested here: outside `r` nothing is left, and inside it all is.
+    pub(crate) fn inverse_cut(self, centre: Point, r: Rect, p: Point) -> Option<Rect> {
+        if self.turn() != NO_TURN {
+            return r.contains(p).then_some(Rect::new(-1e7, -1e7, 2e7, 2e7));
+        }
         let a = self.inverse(centre, Point { x: r.x, y: r.y })?;
         let b = self.inverse(centre, Point { x: r.right(), y: r.bottom() })?;
         Some(Rect::new(a.x.min(b.x), a.y.min(b.y), (a.x - b.x).abs(), (a.y - b.y).abs()))
@@ -153,14 +185,18 @@ pub struct Paint {
     pub border_color: Color,
     /// The corner radii, in logical pixels.
     pub radius: Corners,
-    /// The shadow, if any.
-    pub shadow: Option<Shadow>,
+    /// The shadows, the first on top. Outer ones are drawn under the box, inset ones on its fill, image and border.
+    pub shadows: Shadows,
     /// The focus ring, if any.
     pub ring: Option<Ring>,
     /// The gradient fill, if any. It replaces the background.
     pub gradient: Option<Gradient>,
     /// The image drawn over the background.
     pub image: Option<ImageFill>,
+    /// The colour of the text and the icons of the node and of what is in it, in
+    /// place of the one they inherit. Text, icons and elements inside with a
+    /// colour of their own keep it. `None` leaves the inherited colour.
+    pub text_color: Option<Color>,
     /// The opacity, from 0 to 1.
     pub opacity: f32,
     /// The transform of the node and its subtree.
@@ -173,10 +209,11 @@ impl Default for Paint {
             bg: Color::TRANSPARENT,
             border_color: Color::TRANSPARENT,
             radius: Corners::default(),
-            shadow: None,
+            shadows: Shadows::default(),
             ring: None,
             gradient: None,
             image: None,
+            text_color: None,
             opacity: 1.,
             transform: Transform::IDENTITY,
         }
@@ -195,34 +232,18 @@ fn sane_scale(v: f32, last: f32) -> f32 {
 
 /// `a` at 0 and `b` at 1. Equal ends give that value at every `t`: a change
 /// that leaves a value alone must not move it by rounding.
-fn mix(a: f32, b: f32, t: f32) -> f32 {
+pub(crate) fn mix(a: f32, b: f32, t: f32) -> f32 {
     if a == b { a } else { a * (1. - t) + b * t }
 }
 
 impl Paint {
     /// The paint a fraction `t` of the way to `to`: 0 is this paint, 1 is
-    /// `to`. A missing shadow moves as the other shadow in a transparent
-    /// colour. A missing gradient moves as a flat gradient in the background
-    /// colour. The image is `to`'s: images do not ease.
+    /// `to`. Outer shadows move to outer ones and inset shadows to inset ones,
+    /// each to the one at its place. A missing shadow moves as the other shadow
+    /// in a transparent colour. A missing gradient moves as a flat gradient in the background
+    /// colour. The image is `to`'s: images do not ease. So is the text colour
+    /// when only one of the two sets it, as the other end is what the node inherits.
     pub fn lerp(&self, to: &Paint, t: f32) -> Paint {
-        let clear = |s: Shadow| Shadow { color: Color::TRANSPARENT, ..s };
-        let shadow = match (self.shadow, to.shadow) {
-            (None, None) => None,
-            (a, b) => {
-                let (a, b) = match (a, b) {
-                    (Some(a), Some(b)) => (a, b),
-                    (Some(a), None) => (a, clear(a)),
-                    (None, Some(b)) => (clear(b), b),
-                    (None, None) => unreachable!(),
-                };
-                Some(Shadow {
-                    color: a.color.lerp(b.color, t),
-                    offset: Point { x: mix(a.offset.x, b.offset.x, t), y: mix(a.offset.y, b.offset.y, t) },
-                    blur: mix(a.blur, b.blur, t),
-                    spread: mix(a.spread, b.spread, t),
-                })
-            }
-        };
         let gradient = match (self.gradient, to.gradient) {
             (None, None) => None,
             (a, b) => {
@@ -259,10 +280,14 @@ impl Paint {
                 br: mix(r.0.br, r.1.br, t),
                 bl: mix(r.0.bl, r.1.bl, t),
             },
-            shadow,
+            shadows: self.shadows.lerp(&to.shadows, t),
             ring,
             gradient,
             image: to.image,
+            text_color: match (self.text_color, to.text_color) {
+                (Some(a), Some(b)) => Some(a.lerp(b, t)),
+                (_, b) => b,
+            },
             opacity: mix(self.opacity, to.opacity, t),
             transform: Transform {
                 scale: mix(self.transform.scale, to.transform.scale, t),
@@ -270,6 +295,7 @@ impl Paint {
                     x: mix(self.transform.translate.x, to.transform.translate.x, t),
                     y: mix(self.transform.translate.y, to.transform.translate.y, t),
                 },
+                rotate: mix(self.transform.rotate, to.transform.rotate, t),
             },
         }
     }
@@ -385,6 +411,8 @@ pub(crate) struct Handlers {
     pub selectable: bool,
     /// Whether the text of the node is left out of the region around it.
     pub unselectable: bool,
+    /// Whether a press on the node moves the window. See [`El::window_drag`].
+    pub window_drag: bool,
     /// The drag and drop of the node, if it has any.
     pub drops: Option<Box<Drops>>,
 }
@@ -438,6 +466,13 @@ pub(crate) struct Node {
     pub text: Option<Box<TextNode>>,
     pub icon: Option<IconId>,
     pub ts: Rc<TextStyle>,
+    /// Whether an ancestor may change the text colour this node inherits: the
+    /// nearest one that `tints`. See [`Ui::text_color_of`].
+    pub tinted: bool,
+    /// Whether a paint of the node sets a text colour.
+    pub tints: bool,
+    /// Whether the node sets its own text colour, so it inherits none.
+    pub own_text_color: bool,
     /// The questions the parent asked this node and the answers it gave.
     pub cache: LayoutCache,
     /// Whether the node is in [`Ui::layout_changes`]: marked since the last pass.
@@ -467,6 +502,11 @@ pub(crate) struct Node {
     /// encoded at 1 and drawn with its opacity by the plan, so changing that
     /// opacity changes no instance.
     pub fades: bool,
+    /// Whether the node's own paint is drawn by calls of its own, which the plan
+    /// turns: a rotation changes no instance. An encode sets it when the node is
+    /// rotated, see `Ui::rotates`, and clears it when it is not. Between two
+    /// encodes a node whose angle is 0 again keeps it.
+    pub turns: bool,
     /// What the node's text kept of its instances when it was last emitted: its
     /// glyph count plus one, or its room with `scene::HELD_ROOM` set. See `scene::next_held`.
     pub held: u16,
@@ -519,6 +559,14 @@ impl Node {
             (_, _, Some(h)) if self.hovered => &h.paint,
             _ => &self.paint,
         }
+    }
+
+    /// Whether a paint the node may show sets a text colour.
+    fn sets_text_color(&self) -> bool {
+        let states = [&self.hover, &self.active, &self.focus];
+        self.paint.text_color.is_some()
+            || states.into_iter().flatten().any(|s| s.paint.text_color.is_some())
+            || self.anim.as_deref().is_some_and(|a| a.from.text_color.is_some())
     }
 
     pub fn moves(&self) -> bool {
@@ -594,6 +642,8 @@ pub struct Ui {
     /// The node whose pressed paint is shown.
     pub(crate) active_node: u32,
     pub(crate) pointer: Option<Point>,
+    /// The modifier keys held, as the platform last said.
+    pub(crate) modifiers: crate::input::KeyModifiers,
     /// Set when layout, a scroll or a transform may have moved what is under
     /// the pointer. The next frame hit-tests again and clears it.
     pub(crate) hover_stale: bool,
@@ -660,6 +710,8 @@ pub struct Ui {
     pub(crate) glass_nodes: Vec<NodeId>,
     /// Whether the platform draws the glass.
     pub(crate) native_glass: bool,
+    /// The window around the page: its zoom, and what the page asks of it.
+    pub(crate) window: crate::window::Window,
 }
 
 impl Ui {
@@ -692,6 +744,7 @@ impl Ui {
             pressed_link: None,
             active_node: NONE,
             pointer: None,
+            modifiers: Default::default(),
             hover_stale: false,
             scroll_moved: Vec::new(),
             wants_frame: true,
@@ -731,6 +784,7 @@ impl Ui {
             metric_nodes: Vec::new(),
             glass_nodes: Vec::new(),
             native_glass: false,
+            window: Default::default(),
         };
         let root_layer = ui.alloc_layer(NONE, LayerKind::Root);
         let ts = Rc::new(TextStyle::default());
@@ -946,6 +1000,11 @@ impl Ui {
             None => (children, None),
         };
         self.size_to_content(&paint, icon, &mut style);
+        let own_text_color = text_style.as_ref().is_some_and(|t| t.color.is_some());
+        let tinted = parent != NONE && !own_text_color && {
+            let p = &self.nodes[parent as usize];
+            p.tints || p.tinted
+        };
         let ts = match text_style {
             Some(refine) => Rc::new(refine.apply(inherited)),
             None => inherited.clone(),
@@ -1008,6 +1067,9 @@ impl Ui {
             text,
             icon,
             ts: ts.clone(),
+            tinted,
+            tints: false,
+            own_text_color,
             cache: LayoutCache::new(),
             layout_marked: false,
             layout_queued: false,
@@ -1025,6 +1087,7 @@ impl Ui {
             touched: false,
             copyable: false,
             fades: false,
+            turns: false,
             held: 0,
             handlers,
             input,
@@ -1033,6 +1096,8 @@ impl Ui {
             access: access.filter(|a| **a != Access::default()),
             memo: Default::default(),
         });
+        let node = &mut self.nodes[idx as usize];
+        node.tints = node.sets_text_color();
         if entering {
             self.animating.push(idx);
         }
@@ -1364,6 +1429,7 @@ impl Ui {
                 self.mark_partial(layer);
             }
             self.queue_paint_change(n, opacity_changed);
+            self.note_text_color(n);
         }
         self.transition_to(n, from);
     }
@@ -1475,7 +1541,12 @@ impl Ui {
         node.transition.as_ref()?;
         let target = node.paint().clone();
         let velocity = node.anim.as_deref().map_or_else(Velocity::default, |a| a.velocity_at(&target, self.now));
-        Some(Shown { paint: self.shown_paint(n).into_owned(), velocity, target })
+        let mut paint = self.shown_paint(n).into_owned();
+        if node.tints && node.anim.is_some() {
+            // Between two colours, the inherited one among them: what it shows now is the start of the next change.
+            paint.text_color = Some(self.text_color_of(n));
+        }
+        Some(Shown { paint, velocity, target })
     }
 
     /// After a change of target paint: starts a transition from the paint
@@ -1503,6 +1574,74 @@ impl Ui {
         node.anim = Some(Box::new(Anim { from: from.paint, start, timing, velocity }));
         if !self.animating.contains(&n) {
             self.animating.push(n);
+        }
+    }
+
+    /// The colour of the text or the icon of `n`, or the one that what is in it
+    /// inherits: its own, else the one the paint of an ancestor sets now.
+    pub(crate) fn text_color_of(&self, n: u32) -> Color {
+        let node = &self.nodes[n as usize];
+        let inherited = if node.tinted {
+            self.text_color_of(node.parent)
+        } else {
+            node.text.as_ref().map_or(node.ts.color, |t| t.style.color)
+        };
+        if !node.tints {
+            return inherited;
+        }
+        let target = node.paint().text_color.unwrap_or(inherited);
+        match &node.anim {
+            Some(anim) => anim.color_at(anim.from.text_color.unwrap_or(inherited), target, self.now),
+            None => target,
+        }
+    }
+
+    /// [`Ui::text_color_of`] when the paint of the node or of an ancestor may
+    /// change it, and `None` when the colour in its style holds.
+    pub(crate) fn tinted(&self, n: u32) -> Option<Color> {
+        let node = &self.nodes[n as usize];
+        (node.tints || node.tinted).then(|| self.text_color_of(n))
+    }
+
+    /// After a change of the paints of `n`: when one sets a text colour for the
+    /// first time, the nodes that inherit the colour get to know it may change.
+    fn note_text_color(&mut self, n: u32) {
+        if self.nodes[n as usize].tints || !self.nodes[n as usize].sets_text_color() {
+            return;
+        }
+        self.nodes[n as usize].tints = true;
+        self.set_tinted_below(n, true);
+        self.queue_tinted(n);
+    }
+
+    /// Says of everything below `n` that inherits its text colour whether an ancestor may change it.
+    fn set_tinted_below(&mut self, n: u32, tinted: bool) {
+        for k in 0..self.nodes[n as usize].children.len() {
+            let c = self.nodes[n as usize].children[k];
+            let child = &mut self.nodes[c as usize];
+            if child.own_text_color || child.tinted == tinted {
+                continue;
+            }
+            child.tinted = tinted;
+            // What is below a node that tints follows that node either way.
+            if !child.tints {
+                self.set_tinted_below(c, tinted);
+            }
+        }
+    }
+
+    /// Queues the texts and the icons below `n` that inherit their colour from it.
+    pub(crate) fn queue_tinted(&mut self, n: u32) {
+        for k in 0..self.nodes[n as usize].children.len() {
+            let c = self.nodes[n as usize].children[k];
+            let child = &self.nodes[c as usize];
+            if child.own_text_color {
+                continue;
+            }
+            if child.text.is_some() || child.icon.is_some() {
+                self.queue_paint(c);
+            }
+            self.queue_tinted(c);
         }
     }
 
@@ -1538,6 +1677,7 @@ impl Ui {
         // hovered, so the node is always queued.
         self.transition_to(n, from);
         self.queue_paint(n);
+        self.note_text_color(n);
     }
 
     /// Changes the layout style: the node and its parent are laid out again, and
@@ -1626,14 +1766,14 @@ impl Ui {
             self.pressed_link = None;
         }
         let t = self.nodes[n as usize].text.as_deref().unwrap();
-        let (font, size) = (t.font, t.style.size);
+        let (font, style) = (t.font, t.style.clone());
         if &*t.text == text && same_run(&t.spans, &spans, font, text.len()) {
             // The same pieces in the same fonts: the run and the lines stay, and only the paint changes.
             self.nodes[n as usize].text.as_deref_mut().unwrap().spans = spans;
             self.queue_paint(n);
             return;
         }
-        let run = shape_text(font, size, text, &spans, &mut *self.text, &mut self.shapes, frame);
+        let run = shape_text(font, &style, text, &spans, &mut *self.text, &mut self.shapes, frame);
         self.work.shapes += 1;
         let t = self.nodes[n as usize].text.as_deref_mut().unwrap();
         let in_place = patches_in_place(t, &run, text);
@@ -1655,11 +1795,14 @@ impl Ui {
         self.selection_text_changed(n);
     }
 
-    /// Sets the text colour of a text node or the tint of an icon node.
+    /// Sets the text colour of a text node or the tint of an icon node. It is then
+    /// the node's own colour, so a hover text colour of an ancestor does not change it.
     pub fn set_text_color(&mut self, id: NodeId, color: Color) {
         let Some(n) = self.resolve(id) else { return };
+        let inherits = self.nodes[n as usize].tinted;
         if let Some(t) = self.nodes[n as usize].text.as_deref_mut() {
-            if t.style.color == color {
+            if t.style.color == color && !inherits {
+                self.nodes[n as usize].own_text_color = true;
                 return;
             }
             let mut style = (*t.style).clone();
@@ -1667,7 +1810,8 @@ impl Ui {
             t.style = Rc::new(style);
         } else if self.nodes[n as usize].icon.is_some() {
             let node = &mut self.nodes[n as usize];
-            if node.ts.color == color {
+            if node.ts.color == color && !inherits {
+                node.own_text_color = true;
                 return;
             }
             let mut style = (*node.ts).clone();
@@ -1676,7 +1820,13 @@ impl Ui {
         } else {
             return;
         }
+        let node = &mut self.nodes[n as usize];
+        (node.own_text_color, node.tinted) = (true, false);
         self.queue_paint(n);
+        if inherits && !self.nodes[n as usize].tints {
+            self.set_tinted_below(n, false);
+            self.queue_tinted(n);
+        }
     }
 
     /// The text of a text node, or None for any other node or a stale id.

@@ -15,10 +15,14 @@ struct Instance {
 // b: scale, mask atlas width, mask atlas height, zoom of the layer (1 unless a transform scales it).
 // c: colour atlas width and height, which is square, the opacity the colours of the call are multiplied by,
 //    and the number of instances drawn before the call, or -1 when its borders get no depth (see `hole_depth`).
+// cut: the cut of a turned call, in layer coordinates, as its corners.
+// turn: the cosine and sine of the call's angle, then 1 for a turned call.
 struct Uniforms {
     float4 a;
     float4 b;
     float4 c;
+    float4 cut;
+    float4 turn;
 };
 
 // The kinds of instance a pipeline draws, one bit for each `KIND_*`. A draw
@@ -57,9 +61,17 @@ float hole_depth(Instance i, uint iid, constant Uniforms& u) {
     return hollow(i) && u.c.w >= 0.0 ? (u.c.w + float(iid) + 1.0) / 16777216.0 : 0.0;
 }
 
+// A point in layer coordinates, in device pixels.
+float2 device_position(float2 world, constant Uniforms& u) {
+    if (u.turn.z > 0.0) {
+        world = float2(world.x * u.turn.x - world.y * u.turn.y, world.x * u.turn.y + world.y * u.turn.x);
+    }
+    return (u.a.zw + world * u.b.w) * u.b.x;
+}
+
 // A point in layer coordinates, in the target's clip space.
 float4 clip_position(float2 world, constant Uniforms& u) {
-    float2 p = (u.a.zw + world * u.b.w) * u.b.x;
+    float2 p = device_position(world, u);
     return float4(p.x / u.a.x * 2.0 - 1.0, 1.0 - p.y / u.a.y * 2.0, 0.0, 1.0);
 }
 
@@ -109,13 +121,27 @@ vertex VOut vs(uint vid [[vertex_id]], uint iid [[instance_id]],
         float r = i.rect.z + i.rect.w + px;
         box = float4(i.rect.xy - r, 2.0 * r, 2.0 * r);
     }
-    float2 world = box.xy + corner * box.zw;
-    float2 p = (u.a.zw + world * zoom) * u.b.x;
+    float2 local = corner * box.zw;
+    bool is_turned = u.turn.z > 0.0;
+    if (is_turned) {
+        // The edges do not lie along the pixels, so the smoothed half of one is
+        // outside the box: half a texel of a mask, whose padding is empty, or a pixel of a shape.
+        float2 pad = float2(px);
+        if (i.kind == 1 || i.kind == 8) {
+            pad = 0.5 * box.zw / max(i.data.zw, float2(1.0));
+        } else if (i.kind >= 2 && i.kind <= 5) {
+            pad = float2(0.0);
+        }
+        pad = all(box.zw > 0.0) ? pad : float2(0.0);
+        local = corner * (box.zw + 2.0 * pad) - pad;
+    }
+    float2 world = box.xy + local;
+    float2 p = device_position(world, u);
     VOut o;
     o.pos = float4(p.x / u.a.x * 2.0 - 1.0, 1.0 - p.y / u.a.y * 2.0, hole_depth(i, iid, u), 1.0);
     o.world = world;
     o.extra = i.rect;
-    o.local = corner * box.zw;
+    o.local = local;
     o.size = box.zw;
     o.clip = (u.a.zwzw + i.clip * zoom) * u.b.x;
     o.color = i.color;
@@ -130,6 +156,14 @@ vertex VOut vs(uint vid [[vertex_id]], uint iid [[instance_id]],
     o.kind = i.kind | (cut ? 256u : 0u);
     float2 atlas_size = i.kind == 8 ? float2(u.c.x) : u.b.yz;
     o.uv = (i.data.xy + corner * i.data.zw) / atlas_size;
+    if (is_turned) {
+        // Bit 9 of the kind: the clip cuts the box of a turned call. It is in
+        // layer coordinates and has a smoothed edge.
+        o.clip = float4(max(i.clip.xy, u.cut.xy), min(i.clip.zw, u.cut.zw));
+        bool cuts = any(o.clip.xy > box.xy - 2.0 * px) || any(o.clip.zw < box.xy + box.zw + 2.0 * px);
+        o.kind = i.kind | (cuts ? 512u : 0u);
+        o.uv = (i.data.xy + local / max(box.zw, float2(1e-6)) * i.data.zw) / atlas_size;
+    }
     return o;
 }
 
@@ -180,6 +214,33 @@ float shadow_alpha(float2 p, float2 half_size, float corner, float sigma) {
         y += step;
     }
     return value;
+}
+
+// A shadow inside the box: what the box has outside its hole, which is the box
+// moved by the offset (radii.xy) and shrunk by the spread (radii.z), blurred by radii.w.
+// Each corner is a share of the largest, `border`, packed in `border_color`.
+// How much of the shadow's colour the pixel has.
+static inline float inset_shadow(VOut in, float scale) {
+    float4 corners = unpack_unorm4x8_to_float(in.border_color) * in.border;
+    float2 half_size = in.size * 0.5;
+    float2 p = in.local - half_size;
+    float inside = clamp(0.5 - rounded_box(p, half_size, corner_radius(p, corners)) * scale, 0.0, 1.0);
+    float2 half_hole = half_size - in.radii.z;
+    float least = min(half_hole.x, half_hole.y);
+    if (least <= 0.0) {
+        return inside;
+    }
+    float2 q = p - in.radii.xy;
+    // A square corner stays square, also when a negative spread grows the hole.
+    float r = corner_radius(q, corners);
+    float corner = r > 0.0 ? clamp(r - in.radii.z, 0.0, least) : 0.0;
+    if (in.radii.w <= 0.0) {
+        // The part of the box's own coverage that the hole leaves, so an edge they share shows nothing.
+        float hole = clamp(0.5 - rounded_box(q, half_hole, corner) * scale, 0.0, 1.0);
+        return inside - min(inside, hole);
+    }
+    float sigma = max(in.radii.w * 0.5, 0.5 / scale);
+    return inside * (1.0 - clamp(shadow_alpha(q, half_hole, corner, sigma), 0.0, 1.0));
 }
 
 // A colour of an instance, premultiplied RGBA8, as floats faded by the call's opacity.
@@ -236,6 +297,13 @@ static inline float4 shade(VOut in, texture2d<float> atlas, texture2d<float> pic
             discard_fragment();
         }
         return mix(in_color, faded(in.border_color, u), t) * coverage;
+    }
+    if (has(9) && kind == 9) {
+        float coverage = inset_shadow(in, in_scale);
+        if (coverage <= 0.0) {
+            discard_fragment();
+        }
+        return in_color * coverage;
     }
     if ((has(3) || has(4) || has(5)) && kind >= 3) {
         // d: distance outside the shape in device pixels.
@@ -322,9 +390,25 @@ static inline float4 shade(VOut in, texture2d<float> atlas, texture2d<float> pic
     return color * coverage;
 }
 
+// How much of the pixel the clip of a turned call leaves. On each axis that is no
+// more than the clip is wide, as the two smoothed edges of a thin one would leave half.
+static inline float cut_coverage(VOut in, constant Uniforms& u) {
+    if ((in.kind & 512u) == 0u) {
+        return 1.0;
+    }
+    float scale = u.b.x * u.b.w;
+    float2 inside = min(in.world - in.clip.xy, in.clip.zw - in.world) * scale;
+    float2 on_axis = min(clamp(0.5 + inside, 0.0, 1.0), max((in.clip.zw - in.clip.xy) * scale, 0.0));
+    float left = on_axis.x * on_axis.y;
+    if (left <= 0.0) {
+        discard_fragment();
+    }
+    return left;
+}
+
 fragment float4 fs(VOut in [[stage_in]], texture2d<float> atlas [[texture(0)]], texture2d<float> picture [[texture(1)]],
                    texture2d<float> emoji [[texture(2)]], constant Uniforms& u [[buffer(1)]]) {
-    return shade(in, atlas, picture, emoji, u);
+    return shade(in, atlas, picture, emoji, u) * cut_coverage(in, u);
 }
 
 // The same, for a pass with a depth target: the depth test runs before the
@@ -334,5 +418,5 @@ fragment float4 fs(VOut in [[stage_in]], texture2d<float> atlas [[texture(0)]], 
                                                   texture2d<float> picture [[texture(1)]],
                                                   texture2d<float> emoji [[texture(2)]],
                                                   constant Uniforms& u [[buffer(1)]]) {
-    return shade(in, atlas, picture, emoji, u);
+    return shade(in, atlas, picture, emoji, u) * cut_coverage(in, u);
 }

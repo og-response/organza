@@ -1363,7 +1363,7 @@ fn focus_paint_sets_the_border_and_the_shadow_too() {
     ui.focus_next();
     let paint = ui.nodes[ui.resolve(id).unwrap() as usize].paint().clone();
     assert_eq!(paint.border_color, rgb(0x0000ff));
-    assert_eq!(paint.shadow.map(|s| s.blur), Some(4.));
+    assert_eq!(paint.shadows.iter().map(|s| s.blur).collect::<Vec<_>>(), [4.]);
 }
 
 #[test]

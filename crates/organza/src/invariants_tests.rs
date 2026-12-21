@@ -222,6 +222,7 @@ pub(crate) fn check_invariants(ui: &Ui) {
             }
             assert_eq!(cursor, len, "ENC-3: the children of the root of layer {l} do not account for its instances");
         }
+        check_turns(ui, l, layer.kind != LayerKind::Root);
         // CHG-1: the log is in order, no newer than the layer, and answers its own version.
         let log = &layer.changes.log;
         assert!(log.iter().zip(log.iter().skip(1)).all(|(a, b)| a.0 <= b.0), "CHG-1: log of layer {l} is out of order");
@@ -257,6 +258,11 @@ pub(crate) fn check_invariants(ui: &Ui) {
             item.offset.x.is_finite() && item.offset.y.is_finite(),
             "PLAN-1: a draw call has an offset that is not finite"
         );
+        let [cos, sin] = item.turn;
+        assert!(
+            (cos * cos + sin * sin - 1.).abs() < 1e-3,
+            "PLAN-1: the turn of a draw call has not length 1: {item:?}"
+        );
     }
 
     // LAY-1: laid out boxes are finite and not negative (COUNTEREXAMPLE history: see `counterexamples`).
@@ -268,6 +274,51 @@ pub(crate) fn check_invariants(ui: &Ui) {
         );
         assert!(s.width >= 0. && s.height >= 0., "LAY-1: node {i} has a negative size {s:?}");
     }
+}
+
+/// ENC-9: the nodes of layer `l` that hold `turns` are those with a `TurnStart` and a `TurnEnd`, in tree order, and the
+/// draws between the two are the node's own instances. A rotated node holds `turns`, and one that does is not copyable.
+fn check_turns(ui: &Ui, l: u32, skip_root: bool) {
+    let layer = &ui.layers[l as usize];
+    let mut pairs = Vec::new();
+    let mut open: Option<(u32, u32)> = None;
+    let mut drawn = 0;
+    for cmd in &layer.cmds {
+        match *cmd {
+            Cmd::Draw { start, len, .. } => drawn = start + len,
+            Cmd::TurnStart { node, .. } => {
+                assert!(open.is_none(), "ENC-9: node {node} turns inside the own paint of another in layer {l}");
+                open = Some((node, drawn));
+            }
+            Cmd::TurnEnd => {
+                let (node, from) = open.take().expect("ENC-9: a TurnEnd without a TurnStart");
+                pairs.push((node, from, drawn));
+            }
+            Cmd::FadeStart { .. } | Cmd::FadeEnd | Cmd::Child { .. } => {
+                assert!(open.is_none(), "ENC-9: the own paint of a turned node of layer {l} holds more than its draws");
+            }
+        }
+    }
+    assert!(open.is_none(), "ENC-9: a TurnStart without a TurnEnd in layer {l}");
+    let mut turning = Vec::new();
+    let mut walk: Vec<u32> = vec![layer.root];
+    while let Some(n) = walk.pop() {
+        let node = &ui.nodes[n as usize];
+        if node.style.display == taffy::Display::None {
+            continue;
+        }
+        if n != layer.root || !skip_root {
+            assert!(node.turns || !ui.rotates(n), "ENC-9: node {n} is rotated and has no draw calls of its own");
+            if node.turns {
+                assert!(!node.copyable, "ENC-9: node {n} has draw calls of its own and is copyable");
+                turning.push((n, node.inst_start, node.inst_start + node.inst_len));
+            }
+        }
+        if n == layer.root || node.own_layer == NONE {
+            walk.extend(node.children.iter().rev());
+        }
+    }
+    assert_eq!(pairs, turning, "ENC-9: the turned draw calls of layer {l} are not those of its nodes");
 }
 
 /// ENC-3: the instances of a shown node start at `cursor` and are followed by those of its shown children in the same layer.
@@ -302,6 +353,10 @@ fn check_range(ui: &Ui, n: u32, l: u32, cursor: &mut u32) {
     }
     assert_eq!(*cursor, end, "ENC-3: the subtree of node {n} does not hold sub_len instances");
     if node.copyable {
+        assert!(!node.fades && !node.turns, "ENC-4: node {n} is copyable and has draw calls of its own");
+        let own = node.inst_start..node.inst_start + node.inst_len;
+        let image = |cmd: &Cmd| matches!(cmd, Cmd::Draw { start, image: Some(_), .. } if own.contains(start));
+        assert!(!layer.cmds.iter().any(image), "ENC-4: node {n} is copyable and draws an image");
         assert!(node.own_layer == NONE || node.own_layer == l, "ENC-4: node {n} is copyable and roots a child layer");
         for &c in &node.children {
             let ch = &ui.nodes[c as usize];
@@ -371,24 +426,19 @@ mod probe {
             }),
             ("style.border", |u, _, _, c, v| u.set_style(c, |s| s.border.left = taffy::LengthPercentage::length(v))),
             ("paint.scale", |u, _, _, c, v| u.set_paint(c, |p| p.transform.scale = v)),
+            ("paint.rotate", |u, _, _, c, v| u.set_paint(c, |p| p.transform.rotate = v)),
             ("paint.translate", |u, _, _, c, v| u.set_paint(c, |p| p.transform.translate = point(v, v))),
             ("paint.radius", |u, _, _, c, v| {
                 u.set_paint(c, |p| p.radius = crate::geom::Corners { tl: v, tr: v, br: v, bl: v })
             }),
             ("paint.shadow.blur", |u, _, _, c, v| {
-                u.set_paint(c, |p| {
-                    p.shadow = Some(Shadow { color: Color::BLACK, offset: point(1., 1.), blur: v, spread: 0. })
-                })
+                u.set_paint(c, |p| p.shadows = Shadow::new(Color::BLACK, point(1., 1.), v, 0.).into())
             }),
             ("paint.shadow.spread", |u, _, _, c, v| {
-                u.set_paint(c, |p| {
-                    p.shadow = Some(Shadow { color: Color::BLACK, offset: point(1., 1.), blur: 2., spread: v })
-                })
+                u.set_paint(c, |p| p.shadows = Shadow::new(Color::BLACK, point(1., 1.), 2., v).into())
             }),
             ("paint.shadow.offset", |u, _, _, c, v| {
-                u.set_paint(c, |p| {
-                    p.shadow = Some(Shadow { color: Color::BLACK, offset: point(v, v), blur: 2., spread: 0. })
-                })
+                u.set_paint(c, |p| p.shadows = Shadow::new(Color::BLACK, point(v, v), 2., 0.).into())
             }),
             ("paint.ring", |u, _, _, c, v| {
                 u.set_paint(c, |p| p.ring = Some(Ring { color: Color::BLACK, width: v, gap: v }))
@@ -630,8 +680,8 @@ mod probe {
         ui.set_paint(n, |p| p.opacity = f32::NAN);
         assert_eq!(ui.paint(n).unwrap().opacity, 1.);
         assert!(!ui.wants_frame());
-        ui.set_paint(n, |p| p.shadow = Some(Shadow { blur: f32::INFINITY, ..Shadow::default() }));
-        assert_eq!(ui.paint(n).unwrap().shadow.unwrap().blur, 0.);
+        ui.set_paint(n, |p| p.shadows = Shadow { blur: f32::INFINITY, ..Shadow::default() }.into());
+        assert_eq!(ui.paint(n).unwrap().shadows[0].blur, 0.);
     }
 }
 
@@ -835,9 +885,11 @@ mod exhaustive {
                 assert!(c.log.len() <= MAX_ENTRIES);
                 for since in 0..=version {
                     if let Some(found) = c.since(since, u32::MAX) {
+                        let mut covered = vec![false; writes.len() * 2];
+                        found.iter().for_each(|r| covered[r.start as usize..r.end as usize].fill(true));
                         for (v, at) in writes.iter().filter(|(v, _)| *v > since) {
                             assert!(
-                                found.iter().any(|r| r.contains(at)),
+                                covered[*at as usize],
                                 "write {at} at version {v} missing for since {since} (run {run}, i {i})"
                             );
                         }
@@ -906,7 +958,7 @@ mod exhaustive {
         World { ui: ui(root), a, a1, a2, b, c }
     }
 
-    const OPS: usize = 15;
+    const OPS: usize = 16;
 
     fn apply(w: &mut World, op: usize, flip: bool) {
         let (a, a1, a2, b, c) = (w.a.get(), w.a1.get(), w.a2.get(), w.b.get(), w.c.get());
@@ -925,8 +977,11 @@ mod exhaustive {
             5 => a.into_iter().for_each(|n| ui.set_opacity(n, if flip { 1. } else { 0.5 })),
             6 => c.into_iter().for_each(|n| {
                 ui.set_paint(n, |p| {
-                    p.transform =
-                        if flip { Transform::IDENTITY } else { Transform { scale: 0.5, translate: point(3., 0.) } }
+                    p.transform = if flip {
+                        Transform::IDENTITY
+                    } else {
+                        Transform { scale: 0.5, translate: point(3., 0.), rotate: 0. }
+                    }
                 })
             }),
             7 => a2.into_iter().for_each(|n| ui.set_text(n, if flip { "ab" } else { "abc" })),
@@ -949,11 +1004,12 @@ mod exhaustive {
             13 => {
                 ui.dispatch(Event::MouseMove { pos: if flip { point(10., 10.) } else { point(500., 500.) } });
             }
-            _ => c.into_iter().for_each(|n| ui.focus(n)),
+            14 => c.into_iter().for_each(|n| ui.focus(n)),
+            _ => a.into_iter().for_each(|n| ui.set_paint(n, |p| p.transform.rotate = if flip { 0. } else { 40. })),
         }
     }
 
-    /// TREE-4 and the whole of `check_invariants`: for every sequence of up to `depth()` operations out of 15 on a small
+    /// TREE-4 and the whole of `check_invariants`: for every sequence of up to `depth()` operations out of 16 on a small
     /// tree, with a frame after every operation or only after the last (every subset of the earlier frames), the
     /// invariants hold, the frame equals a full rebuild, and a NodeId ever issued resolves exactly when its node is
     /// still in the tree.

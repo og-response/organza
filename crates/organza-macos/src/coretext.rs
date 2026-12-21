@@ -11,12 +11,13 @@ use objc2_core_graphics::CGContext;
 use objc2_core_text::{
     CTFont, CTFontDescriptor, CTFontOrientation, CTFontSymbolicTraits, CTLine, CTRun, kCTFontAttributeName,
     kCTFontFamilyNameAttribute, kCTFontSymbolicTrait, kCTFontTraitsAttribute, kCTFontWeightTrait, kCTFontWidthTrait,
+    kCTLigatureAttributeName,
 };
 use objc2_foundation::NSString;
 use organza::text::{
     AtlasGlyph, FontId, FontMetrics, FontSpec, GlyphKey, SUBPIXEL_VARIANTS, ShapedGlyph, ShapedRun, TextBackend,
 };
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use organza::Room;
 
@@ -50,6 +51,8 @@ const MAX_SIZED: usize = 512;
 pub struct CoreText {
     faces: Vec<Face>,
     by_spec: FxHashMap<FontSpec, FontId>,
+    /// The fonts asked for without ligatures.
+    unjoined: FxHashSet<FontId>,
     by_name: FxHashMap<String, FontId>,
     sized: FxHashMap<(FontId, u32), CFRetained<CTFont>>,
     glyphs: FxHashMap<GlyphKey, Option<AtlasGlyph>>,
@@ -138,6 +141,7 @@ impl CoreText {
         CoreText {
             faces: Vec::new(),
             by_spec: FxHashMap::default(),
+            unjoined: FxHashSet::default(),
             by_name: FxHashMap::default(),
             sized: FxHashMap::default(),
             glyphs: FxHashMap::default(),
@@ -333,6 +337,9 @@ impl TextBackend for CoreText {
             Some(name) => Face::Named { name: CFString::from_str(name), weight: spec.weight, italic: spec.italic },
         };
         self.faces.push(face);
+        if !spec.ligatures {
+            self.unjoined.insert(id);
+        }
         self.by_spec.insert(spec.clone(), id);
         id
     }
@@ -346,7 +353,13 @@ impl TextBackend for CoreText {
         let string = CFString::from_str(text);
         let key: &CFString = unsafe { kCTFontAttributeName };
         let ct_any: &CFType = &ct;
-        let attrs = CFDictionary::<CFString, CFType>::from_slices(&[key], &[ct_any]);
+        let attrs = if self.unjoined.contains(&font) {
+            let none = CFNumber::new_i32(0);
+            let ligatures: &CFString = unsafe { kCTLigatureAttributeName };
+            CFDictionary::<CFString, CFType>::from_slices(&[key, ligatures], &[ct_any, &none])
+        } else {
+            CFDictionary::<CFString, CFType>::from_slices(&[key], &[ct_any])
+        };
         let attributed =
             unsafe { objc2_core_foundation::CFAttributedString::new(None, Some(&string), Some(attrs.as_opaque())) }
                 .expect("attributed string");
@@ -858,6 +871,16 @@ mod tests {
         assert!(postscript(&mut t, spec.clone()).contains("Italic"));
         let face = t.font(&spec);
         assert_eq!(t.shape(face, SIZE, "111").width, t.shape(face, SIZE, "888").width);
+    }
+
+    #[test]
+    fn a_font_without_ligatures_keeps_each_letter_its_own_glyph() {
+        let renderer = Renderer::new().unwrap();
+        let mut t = CoreText::new(&renderer);
+        let joined = t.font(&named("Hoefler Text", 400, false));
+        let apart = t.font(&FontSpec { ligatures: false, ..named("Hoefler Text", 400, false) });
+        assert_eq!(t.shape(joined, SIZE, "fi").glyphs.len(), 1);
+        assert_eq!(t.shape(apart, SIZE, "fi").glyphs.len(), 2);
     }
 
     #[test]

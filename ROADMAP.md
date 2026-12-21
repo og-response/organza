@@ -12,17 +12,17 @@ app. Speed claims are measured.
 ## Done
 
 - Retained tree, Taffy layout, layers (root, scroll, cached), patch in place
-- Text: shaping cache, wrapping, glyph atlas, line limits with an ellipsis (`line_clamp`, `truncate`), alignment, italic, underline and line-through
+- Text: shaping cache, wrapping, glyph atlas, line limits with an ellipsis (`line_clamp`, `truncate`), alignment, italic, letter spacing, underline and line-through
 - Rich text: one paragraph of spans with their own font, colour, background, underline and line-through (`rich_text`, `Ui::set_rich_text`), clickable spans (`Span::link`, `El::on_span_click`)
 - Grid: px, fr and auto columns and rows, spans, `col_start`, gaps, margins, alignment, absolute children, and `set_grid_columns`
 - Input: hover, click, scroll, keys (non-Latin layouts too)
 - Canvas: strokes, polygons, arcs
-- Shadows (Gaussian, spread), linear gradients, eased transitions
+- Shadows (Gaussian, spread, inset, several on one node), linear gradients, eased transitions
 - Motion: curves, springs, enter transitions, and timed animations that run
   each frame or loop. Reduced motion follows the system setting on macOS
 - Headless PNG snapshots; benchmarks against GPUI and GPUI Fast
 - Landing-page gallery with its cost measured
-- Transforms (scale, translate) eased on hover and press, pressed state,
+- Transforms (scale, translate, rotate) eased on hover and press, pressed state,
   cursors. A moving node gets its own layer, so its subtree moves by one
   draw parameter and is never re-emitted
 - Images: system decoders, uploaded to the GPU once, `object-fit` fill,
