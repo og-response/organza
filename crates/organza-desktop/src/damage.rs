@@ -65,7 +65,7 @@ pub(crate) enum Frame {
 #[derive(Default)]
 struct Seen {
     version: u64,
-    bounds: Vec<[f32; 4]>,
+    bounds: Vec<Bounds>,
 }
 
 /// Follows the frames a renderer draws and says what changed since the last.
@@ -142,7 +142,7 @@ impl Tracker {
                     mark_through(&mut tiles, &calls, i, *b, scale, size);
                 }
             }
-            seen.bounds.resize(instances.len(), [0.; 4]);
+            seen.bounds.resize(instances.len(), Bounds::default());
             for range in &changed {
                 for (i, instance) in instances.iter().enumerate().take(range.end).skip(range.start) {
                     seen.bounds[i] = bounds(instance);
@@ -178,7 +178,7 @@ impl Tracker {
         let touches = |at: &u32| {
             let i = order.get(*at as usize).copied().unwrap_or(*at) as usize;
             let Some(&b) = seen.bounds.get(i) else { return false };
-            let b = window(item, b, scale);
+            let b = window(item, b.drawn(item.is_turned()), scale);
             b[0] < r[2] && r[0] < b[2] && b[1] < r[3] && r[1] < b[3]
         };
         let first = (range.0..range.1).find(touches)?;
@@ -187,11 +187,27 @@ impl Tracker {
     }
 }
 
+/// The bounds of an instance.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Bounds {
+    /// In a call that is not turned.
+    upright: [f32; 4],
+    /// How much further a turned call reaches: half a texel of a mask, which is any
+    /// number of device pixels when it is drawn larger than it was made.
+    pad: f32,
+}
+
+impl Bounds {
+    /// The bounds in a call that is `turned` or not. Empty ones stay empty.
+    pub(crate) fn drawn(&self, turned: bool) -> [f32; 4] {
+        let ([x0, y0, x1, y1], pad) = (self.upright, self.pad);
+        if turned && x1 > x0 && y1 > y0 { [x0 - pad, y0 - pad, x1 + pad, y1 + pad] } else { self.upright }
+    }
+}
+
 /// The bounds of what an instance may touch, in its layer's coordinates,
-/// cut by its clip: the shape of its kind, as the vertex shader places it. In a
-/// turned call a mask reaches half a texel further, which is any number of
-/// device pixels when it is drawn larger than it was made.
-pub(crate) fn bounds(i: &Instance) -> [f32; 4] {
+/// cut by its clip: the shape of its kind, as the vertex shader places it.
+pub(crate) fn bounds(i: &Instance) -> Bounds {
     let [x, y, z, w] = i.rect;
     let b = match i.kind {
         // A line from (x, y) to (z, w), data.x thick.
@@ -209,10 +225,6 @@ pub(crate) fn bounds(i: &Instance) -> [f32; 4] {
                 y.max(w).max(d[1]).max(d[3]),
             ]
         }
-        KIND_GLYPH | KIND_COLOR_GLYPH if z > 0. && w > 0. => {
-            let (px, py) = (0.5 * z / i.data[2].max(1.), 0.5 * w / i.data[3].max(1.));
-            [x - px, y - py, x + z + px, y + w + py]
-        }
         // An arc around (x, y), of radius z and width w.
         5 => {
             let r = z + w;
@@ -221,7 +233,11 @@ pub(crate) fn bounds(i: &Instance) -> [f32; 4] {
         _ => [x, y, x + z, y + w],
     };
     let c = i.clip;
-    [b[0].max(c[0]), b[1].max(c[1]), b[2].min(c[2]), b[3].min(c[3])]
+    let texel = match i.kind {
+        KIND_GLYPH | KIND_COLOR_GLYPH => (z / i.data[2].max(1.)).max(w / i.data[3].max(1.)),
+        _ => 0.,
+    };
+    Bounds { upright: [b[0].max(c[0]), b[1].max(c[1]), b[2].min(c[2]), b[3].min(c[3])], pad: 0.5 * texel }
 }
 
 /// Layer bounds in device pixels of the window, through `item`, with the margin.
@@ -258,13 +274,13 @@ fn held_by<'a, T>(item: &DrawItem, of: &'a [T]) -> &'a [T] {
 /// bounds of its instances, only the box around them in it.
 fn whole_call(
     item: &DrawItem,
-    drawn: Option<impl Iterator<Item = [f32; 4]>>,
+    drawn: Option<impl Iterator<Item = Bounds>>,
     scale: f32,
     size: (usize, usize),
 ) -> [f32; 4] {
     let c = cut(item, scale, size);
     let Some(drawn) = drawn else { return c };
-    let drawn = drawn.filter(|b| b[2] > b[0] && b[3] > b[1]);
+    let drawn = drawn.map(|b| b.drawn(item.is_turned())).filter(|b| b[2] > b[0] && b[3] > b[1]);
     let Some(all) = drawn.reduce(|a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]) else {
         return [0.; 4];
     };
@@ -277,12 +293,12 @@ fn meet(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
 }
 
 /// Marks instance `i` of bounds `b` through every call in `calls` that draws it.
-fn mark_through(tiles: &mut Tiles, calls: &[&DrawItem], i: usize, b: [f32; 4], scale: f32, size: (usize, usize)) {
-    if !(b[2] > b[0] && b[3] > b[1]) {
+fn mark_through(tiles: &mut Tiles, calls: &[&DrawItem], i: usize, b: Bounds, scale: f32, size: (usize, usize)) {
+    if !(b.upright[2] > b.upright[0] && b.upright[3] > b.upright[1]) {
         return;
     }
     for item in calls.iter().filter(|item| (item.start as usize..(item.start + item.len) as usize).contains(&i)) {
-        tiles.mark(meet(window(item, b, scale), cut(item, scale, size)));
+        tiles.mark(meet(window(item, b.drawn(item.is_turned()), scale), cut(item, scale, size)));
     }
 }
 
@@ -451,20 +467,21 @@ mod tests {
             kind: 3,
             ..Default::default()
         };
-        assert_eq!(bounds(&line), [8., 8., 32., 22.]);
+        assert_eq!(bounds(&line).drawn(true), [8., 8., 32., 22.]);
         let arc = Instance { rect: [50., 50., 10., 2.], clip: [0., 0., 55., 100.], kind: 5, ..Default::default() };
-        assert_eq!(bounds(&arc), [38., 38., 55., 62.]);
+        assert_eq!(bounds(&arc).drawn(true), [38., 38., 55., 62.]);
     }
 
     #[test]
-    fn the_bounds_of_a_mask_hold_half_a_texel_more() {
+    fn the_bounds_of_a_mask_hold_half_a_texel_more_in_a_turned_call_only() {
         let mask = |rect: [f32; 4], kind| {
             let data = [0., 0., 8., 16.];
             bounds(&Instance { rect, data, clip: organza::scene::NO_CLIP, kind, ..Default::default() })
         };
         for kind in [KIND_GLYPH, KIND_COLOR_GLYPH] {
-            assert_eq!(mask([10., 10., 80., 80.], kind), [5., 7.5, 95., 92.5]);
-            assert_eq!(mask([10., 10., 0., 0.], kind), [10., 10., 10., 10.], "a spare draws nothing");
+            assert_eq!(mask([10., 10., 80., 80.], kind).drawn(true), [5., 5., 95., 95.]);
+            assert_eq!(mask([10., 10., 80., 80.], kind).drawn(false), [10., 10., 90., 90.]);
+            assert_eq!(mask([10., 10., 0., 0.], kind).drawn(true), [10.; 4], "a spare draws nothing");
         }
     }
 

@@ -1284,7 +1284,8 @@ fn batch_order<'a>(
             continue;
         }
         let margin = 1.5 / (scale * item.zoom).max(1e-3);
-        let (within, runs) = crate::batch::batches(&instances[start as usize..(start + len) as usize], margin);
+        let (within, runs) =
+            crate::batch::batches(&instances[start as usize..(start + len) as usize], margin, item.is_turned());
         for (at, i) in within.iter().enumerate() {
             order[start as usize + at] = start + i;
         }
