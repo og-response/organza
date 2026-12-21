@@ -5,6 +5,7 @@
 use crate::el::El;
 use crate::focus::Key;
 use crate::geom::{Point, Rect};
+use crate::input::KeyModifiers;
 use crate::tree::{NodeId, Ui};
 
 /// What a node is, to a screen reader.
@@ -189,18 +190,22 @@ impl Ui {
 
     /// Clicks the node, as Enter does on the focused node, without moving the
     /// focus. Returns whether the node is in the access tree and can be
-    /// pressed; false otherwise.
+    /// pressed; false otherwise. [`Ui::modifiers`] gives none while the
+    /// handlers run: a key held then belongs to the shortcut of a screen reader.
     pub fn access_press(&mut self, id: NodeId) -> bool {
         let Some(n) = self.listed_with(id, |a| a.can_press) else { return false };
-        self.click(n)
+        self.with_modifiers(KeyModifiers::default(), |ui| ui.click(n))
     }
 
     /// Adjusts a slider in the access tree up (`up`) or down, by the key its
-    /// own handler reads. Returns whether that handler used the key.
+    /// own handler reads. Returns whether that handler used the key. Like
+    /// [`Ui::access_press`], it holds no modifier keys.
     pub fn access_adjust(&mut self, id: NodeId, up: bool) -> bool {
         let Some(n) = self.listed_with(id, |a| a.can_adjust) else { return false };
         let key = Key { name: if up { "right" } else { "left" }.into(), ..Default::default() };
-        self.call_handler(n, |h| &mut h.on_key, |ui, id, h| h(ui, id, &key)) == Some(true)
+        self.with_modifiers(key.modifiers(), |ui| {
+            ui.call_handler(n, |h| &mut h.on_key, |ui, id, h| h(ui, id, &key)) == Some(true)
+        })
     }
 
     /// Replaces the whole text of a text input in the access tree, as typing

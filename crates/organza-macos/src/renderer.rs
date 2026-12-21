@@ -223,6 +223,8 @@ struct Uniforms {
     a: [f32; 4],
     b: [f32; 4],
     c: [f32; 4],
+    cut: [f32; 4],
+    turn: [f32; 4],
 }
 
 /// An error for a Metal call that failed, with the reason Metal gives.
@@ -717,6 +719,8 @@ impl Renderer {
                     a: [tw as f32, th as f32, item.offset.x, item.offset.y],
                     b: [scale, mask_size, mask_size, item.zoom],
                     c: [colour_size, colour_size, item.opacity, numbered],
+                    cut: item.cut.map_or(organza::scene::NO_CLIP, |c| [c.x, c.y, c.right(), c.bottom()]),
+                    turn: [item.turn[0], item.turn[1], f32::from(u8::from(item.is_turned())), 0.],
                 },
                 image,
             });

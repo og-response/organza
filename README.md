@@ -64,7 +64,8 @@ dependencies. The full guide is in [docs/GUIDE.md](docs/GUIDE.md).
 - **Markdown**: headings, lists, tables and coloured code, updated in place while
   it streams in.
 - **Paint**: colours, borders, rounded corners, shadows (several on one element, and
-  inset ones), linear gradients, opacity and transforms.
+  inset ones), linear gradients, opacity and transforms
+  (move, scale and rotate).
 - **States**: hover, pressed and focus paints, the text colour among them, and eased transitions between them.
 - **Input**: mouse, scroll wheel, drag, keys, keyboard focus with Tab, and key
   and wheel handlers on any node. Keys that no node uses reach the app.

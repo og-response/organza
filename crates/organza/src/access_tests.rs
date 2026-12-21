@@ -536,3 +536,32 @@ fn access_at_of_a_stale_or_unhit_point_is_none() {
     let ui = ui_of(div().w(10.).h(10.));
     assert_eq!(ui.access_at(point(500., 500.)), None);
 }
+
+#[test]
+fn a_press_and_an_adjustment_by_a_screen_reader_hold_no_modifiers() {
+    let seen: Rc<RefCell<Vec<KeyModifiers>>> = Rc::default();
+    let (press, slide) = (Slot::default(), Slot::default());
+    let (clicks, keys) = (seen.clone(), seen.clone());
+    let mut ui = ui_of(
+        div()
+            .size_full()
+            .child(div().size(20.).on_click(move |ui, _| clicks.borrow_mut().push(ui.modifiers())).slot(&press))
+            .child(
+                div()
+                    .size(20.)
+                    .role(Role::Slider)
+                    .focusable()
+                    .on_key(move |ui, _, _| {
+                        keys.borrow_mut().push(ui.modifiers());
+                        true
+                    })
+                    .slot(&slide),
+            ),
+    );
+    let held = KeyModifiers { shift: true, option: true, ..Default::default() };
+    ui.set_modifiers(held);
+    assert!(ui.access_press(press.get().unwrap()));
+    assert!(ui.access_adjust(slide.get().unwrap(), true));
+    assert_eq!(*seen.borrow(), [KeyModifiers::default(); 2]);
+    assert_eq!(ui.modifiers(), held, "the keys are still held for the next click");
+}

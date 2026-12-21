@@ -18,6 +18,8 @@
 //!   for the antialiased edge and rounding),
 //! - the whole cut of a draw call that is not the call at the same place in
 //!   the last plan (a layer scrolled, faded, came or went, or the calls moved).
+//!   Of a call that is or was turned only the box around its instances, so that an
+//!   icon that turns every frame costs its own place and not the window.
 //!
 //! A pixel outside the damage is covered by the same calls, in the same order,
 //! drawing the same instances as in the last frame, so it keeps its value.
@@ -25,8 +27,8 @@
 //! that changed, the backdrop) draws the frame whole, and so does damage over
 //! more than a small share of the target, where one pass costs less than many.
 
-use organza::Ui;
-use organza::scene::{DrawItem, Instance};
+use organza::scene::{DrawItem, Instance, KIND_COLOR_GLYPH, KIND_GLYPH};
+use organza::{Point, Ui};
 
 /// The side of a damage tile, in device pixels.
 const TILE: u32 = 32;
@@ -88,12 +90,21 @@ impl Tracker {
         let mut tiles = Tiles::new(size);
         let plan = ui.plan();
 
-        // Calls that are not the last plan's call at the same place: their whole cut.
+        // Calls that are not the last plan's call at the same place: their whole
+        // cut, or where their instances are when one of the two is turned.
         for index in 0..plan.len().max(self.plan.len()) {
             let (old, new) = (self.plan.get(index), plan.get(index));
             if old != new {
-                for item in [old, new].into_iter().flatten() {
-                    tiles.mark(cut(item, scale, size));
+                let turned = old.into_iter().chain(new).any(DrawItem::is_turned);
+                if let Some(item) = old {
+                    let seen = self.layers.get(item.layer as usize).map_or(&[][..], |seen| &seen.bounds);
+                    let drawn = turned.then(|| held_by(item, seen).iter().copied());
+                    tiles.mark(whole_call(item, drawn, scale, size));
+                }
+                if let Some(item) = new {
+                    let instances = ui.layer_instances(item.layer).0;
+                    let drawn = turned.then(|| held_by(item, instances).iter().map(bounds));
+                    tiles.mark(whole_call(item, drawn, scale, size));
                 }
             }
         }
@@ -177,7 +188,9 @@ impl Tracker {
 }
 
 /// The bounds of what an instance may touch, in its layer's coordinates,
-/// cut by its clip: the shape of its kind, as the vertex shader places it.
+/// cut by its clip: the shape of its kind, as the vertex shader places it. In a
+/// turned call a mask reaches half a texel further, which is any number of
+/// device pixels when it is drawn larger than it was made.
 pub(crate) fn bounds(i: &Instance) -> [f32; 4] {
     let [x, y, z, w] = i.rect;
     let b = match i.kind {
@@ -196,6 +209,10 @@ pub(crate) fn bounds(i: &Instance) -> [f32; 4] {
                 y.max(w).max(d[1]).max(d[3]),
             ]
         }
+        KIND_GLYPH | KIND_COLOR_GLYPH if z > 0. && w > 0. => {
+            let (px, py) = (0.5 * z / i.data[2].max(1.), 0.5 * w / i.data[3].max(1.));
+            [x - px, y - py, x + z + px, y + w + py]
+        }
         // An arc around (x, y), of radius z and width w.
         5 => {
             let r = z + w;
@@ -209,6 +226,19 @@ pub(crate) fn bounds(i: &Instance) -> [f32; 4] {
 
 /// Layer bounds in device pixels of the window, through `item`, with the margin.
 fn window(item: &DrawItem, b: [f32; 4], scale: f32) -> [f32; 4] {
+    if item.is_turned() {
+        let corners = [(b[0], b[1]), (b[2], b[1]), (b[2], b[3]), (b[0], b[3])];
+        let corners = corners.map(|(x, y)| item.to_window(Point { x, y }));
+        let around = |pick: fn(f32, f32) -> f32, axis: fn(&Point) -> f32| {
+            corners.iter().map(axis).reduce(pick).unwrap_or_default() * scale
+        };
+        return [
+            around(f32::min, |p| p.x) - MARGIN,
+            around(f32::min, |p| p.y) - MARGIN,
+            around(f32::max, |p| p.x) + MARGIN,
+            around(f32::max, |p| p.y) + MARGIN,
+        ];
+    }
     let at = |v: f32, o: f32| (o + v * item.zoom) * scale;
     [
         at(b[0], item.offset.x) - MARGIN,
@@ -218,15 +248,41 @@ fn window(item: &DrawItem, b: [f32; 4], scale: f32) -> [f32; 4] {
     ]
 }
 
+/// What `of`, which has one entry for each instance of the layer of `item`, holds for those the call draws.
+fn held_by<'a, T>(item: &DrawItem, of: &'a [T]) -> &'a [T] {
+    let end = (item.start as usize).saturating_add(item.len as usize).min(of.len());
+    &of[(item.start as usize).min(end)..end]
+}
+
+/// The device pixels a call may touch: its cut, and when `drawn` has the
+/// bounds of its instances, only the box around them in it.
+fn whole_call(
+    item: &DrawItem,
+    drawn: Option<impl Iterator<Item = [f32; 4]>>,
+    scale: f32,
+    size: (usize, usize),
+) -> [f32; 4] {
+    let c = cut(item, scale, size);
+    let Some(drawn) = drawn else { return c };
+    let drawn = drawn.filter(|b| b[2] > b[0] && b[3] > b[1]);
+    let Some(all) = drawn.reduce(|a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]) else {
+        return [0.; 4];
+    };
+    meet(window(item, all, scale), c)
+}
+
+/// What two boxes share, which is empty when an end comes before a start.
+fn meet(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
+    [a[0].max(b[0]), a[1].max(b[1]), a[2].min(b[2]), a[3].min(b[3])]
+}
+
 /// Marks instance `i` of bounds `b` through every call in `calls` that draws it.
 fn mark_through(tiles: &mut Tiles, calls: &[&DrawItem], i: usize, b: [f32; 4], scale: f32, size: (usize, usize)) {
     if !(b[2] > b[0] && b[3] > b[1]) {
         return;
     }
     for item in calls.iter().filter(|item| (item.start as usize..(item.start + item.len) as usize).contains(&i)) {
-        let w = window(item, b, scale);
-        let c = cut(item, scale, size);
-        tiles.mark([w[0].max(c[0]), w[1].max(c[1]), w[2].min(c[2]), w[3].min(c[3])]);
+        tiles.mark(meet(window(item, b, scale), cut(item, scale, size)));
     }
 }
 
@@ -398,5 +454,37 @@ mod tests {
         assert_eq!(bounds(&line), [8., 8., 32., 22.]);
         let arc = Instance { rect: [50., 50., 10., 2.], clip: [0., 0., 55., 100.], kind: 5, ..Default::default() };
         assert_eq!(bounds(&arc), [38., 38., 55., 62.]);
+    }
+
+    #[test]
+    fn the_bounds_of_a_mask_hold_half_a_texel_more() {
+        let mask = |rect: [f32; 4], kind| {
+            let data = [0., 0., 8., 16.];
+            bounds(&Instance { rect, data, clip: organza::scene::NO_CLIP, kind, ..Default::default() })
+        };
+        for kind in [KIND_GLYPH, KIND_COLOR_GLYPH] {
+            assert_eq!(mask([10., 10., 80., 80.], kind), [5., 7.5, 95., 92.5]);
+            assert_eq!(mask([10., 10., 0., 0.], kind), [10., 10., 10., 10.], "a spare draws nothing");
+        }
+    }
+
+    #[test]
+    fn a_call_looks_only_at_its_own_instances() {
+        let item = |start, len| DrawItem {
+            layer: 0,
+            start,
+            len,
+            offset: Point { x: 0., y: 0. },
+            zoom: 1.,
+            turn: [0., 1.],
+            clip: organza::Rect::new(0., 0., 100., 100.),
+            cut: None,
+            opacity: 1.,
+            image: None,
+        };
+        let all = [0, 1, 2, 3, 4];
+        assert_eq!(held_by(&item(1, 3), &all), [1, 2, 3]);
+        assert_eq!(held_by(&item(3, 9), &all), [3, 4]);
+        assert!(held_by(&item(7, 2), &all).is_empty());
     }
 }

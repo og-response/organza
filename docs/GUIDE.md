@@ -618,6 +618,48 @@ fn stop_pulse(ui: &mut Ui, dot: NodeId) {
 }
 ```
 
+`rotate` turns a node about the centre of its box, in degrees clockwise, and
+`Paint::transform` changes the angle later. A loading icon turns with a loop. The
+curve is `Linear`, so that it does not slow down at the end of each round:
+
+```rust
+use std::time::Duration;
+
+use organza::{Curve, El, IconId, Timing, icon};
+
+fn loading(id: IconId) -> El {
+    let round = Timing::ease(Duration::from_millis(900), Curve::Linear);
+    icon(id).size(16.).animate_loop(round, |ui, id, t| ui.set_paint(id, |p| p.transform.rotate = 360. * t))
+}
+
+fn chevron(id: IconId, open: bool) -> El {
+    icon(id).size(12.).rotate(if open { 90. } else { 0. }).transition(Duration::from_millis(150))
+}
+```
+
+What a rotation does:
+
+- Everything the node draws turns, and so do its children: fills, borders,
+  shadows, gradients, images, icons, texts and canvases. Layout does not change,
+  so a turned box can cover its neighbours. `Ui::drawn_bounds` is the upright box
+  around it.
+- The order is that of CSS's `translate`, `rotate` and `scale`: scaled and turned
+  about the centre, then moved. An angle that is not finite counts as 0.
+- An ease goes through the angles between: from 350 to 370 it turns by 20 degrees,
+  and from 350 to 10 it turns back by 340.
+- The pointer hits the node where it is drawn. `DragEvent::local` is in the
+  node's own, unturned box.
+- A node that clips or scrolls turns whole, with its cut. The wheel still scrolls it
+  along its own axes: a list turned by 90 degrees moves sideways for a wheel turned down.
+- What clips the node from outside stays as it is. One case is not exact: when a
+  clipping node lies askew, and a node in it is turned once more by an angle that
+  is not a quarter turn, the inner node is cut to the upright box, in its own
+  frame, around that cut. It can show past the edge, and nothing that should show is cut.
+- Turned text is smoothed as a picture, so at rest text reads best upright.
+- The system's glass and the area of a text input that the system knows, such as the
+  place of the candidate window, are the upright box around the node.
+- It is not for the root, as `scale` is not.
+
 Reduced motion shows changes at once. On macOS the window reads the system
 setting when it opens and again when the setting changes. A headless `Ui` keeps
 it off. An app can set it with `Ui::set_reduced_motion`. While it is on, each
@@ -647,6 +689,34 @@ until it is inside them. A node with a focus ring is revealed with room for the
 ring: the ring's width and gap stay free between the node and the top and bottom
 edge of each container, as far as the content's ends allow. A hidden node, or one
 that cannot take the focus, is left alone.
+
+A handler reads the modifier keys that are held with `Ui::modifiers`, as for a
+Shift-click that selects a range of a list:
+
+```rust
+use std::cell::Cell;
+use std::rc::Rc;
+
+use organza::{El, div, text};
+
+fn row(index: usize, anchor: Rc<Cell<usize>>) -> El {
+    div().h(24.).child(text(&format!("Row {index}"))).on_click(move |ui, _| {
+        if ui.modifiers().shift {
+            let (from, to) = (anchor.get().min(index), anchor.get().max(index));
+            println!("rows {from} to {to}");
+        } else {
+            anchor.set(index);
+        }
+    })
+}
+```
+
+They are the keys held at the event the handler runs for: a click runs at the
+release, so it sees a Shift that went down after the press, and not one that was let
+go before the release, as on the web. A click made with Enter or Space has the
+modifiers of that key press, and one made by a screen reader has none. On Windows and Linux Control is `command`, as in `Key`.
+A window that loses the keyboard lets go of them all. A test sets them with
+`Ui::set_modifiers` before it dispatches the click.
 
 `El::cursor` sets the pointer shape over a node: `Default`, `Pointer`, `Text`,
 `Crosshair`, `Grab`, `Grabbing`, `NotAllowed`, `ResizeX` or `ResizeY`.
@@ -1491,6 +1561,7 @@ rest of the tree is left alone.
 | --- | --- | --- | --- |
 | `set_bg`, `set_opacity`, `set_paint`, a hover or pressed state | no | the node's layer is patched in place | Patched when the node keeps its instances. A new image id writes the node again. A `set_opacity` on a node with little below it encodes that part of the layer again. With much below it (32 or more: a node counts 1, its text its bytes, a canvas 32), only the first change encodes. After it a fade costs one number per frame. A node with a layer of its own (a scroll container, `.layer()`, a node that moves) has its own paint patched, and the layer around it is encoded in part when its opacity reaches exactly 0 or leaves it. |
 | An eased or spring transition, or a timed animation | no | patched per frame | A paint change each frame, for the node that moves. When a node moves by a transform, its own box is drawn in the layer above it, so its own instances change, but the instances of its subtree do not. |
+| A rotation, eased or from a timed animation | no | no | The angle is applied at draw time, and no instance changes. The first angle other than 0 gives the node's own paint a draw call of its own, and that part of its layer is encoded once. The node keeps the call when it comes back to 0, until its part of the layer is encoded for another reason. A software adapter draws that first frame whole, and repaints only the box around the node after it. |
 | A hover, pressed or focus text colour | no | the texts and icons that inherit it are patched | The walk below the element visits its whole subtree, at each frame of a transition. An element without such a colour is not walked. |
 | `set_text` on a single line whose width stays the same | no | patched | A change of width is a layout change. So is a change of where the spaces are in a text that wraps or has a line limit. Use `tabular_numbers()` for digits. |
 | `set_style`, `append`, `insert`, `remove` | the node, its parent, and more ancestors while their sizes change | only the changed nodes and the ones that moved, in the parent's layer | Every other box keeps its layout, and is not asked again. A percent height (`size`, `min_size` or `max_size`) is the exception: that node is asked again when its parent's height changes. Instances that did not change are copied, or left where they are when every changed subtree keeps its number of instances and a quarter or less of the layer changed. When most of the layer changed, it is walked instead, which is no slower than a whole encode. |

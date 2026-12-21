@@ -66,20 +66,44 @@ pub struct Gradient {
     pub to: Color,
 }
 
-/// How a node and its subtree are moved: scaled about the centre of the
-/// node's border box, then moved by `translate` logical pixels. Layout does
+/// How a node and its subtree are moved: scaled and turned about the centre of
+/// the node's border box, then moved by `translate` logical pixels. Layout does
 /// not change.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Transform {
     /// The scale about the centre of the box. 1 is unchanged.
     pub scale: f32,
-    /// The move in logical pixels, applied after the scale.
+    /// The move in logical pixels, applied after the scale and the rotation.
     pub translate: Point,
+    /// The rotation about the centre of the box, in degrees clockwise. 0 is unchanged.
+    pub rotate: f32,
+}
+
+/// The cosine and sine of a rotation by `degrees`, exact for the quarter turns.
+fn turn_of(degrees: f32) -> [f32; 2] {
+    match degrees.rem_euclid(360.) {
+        0. | 360. => NO_TURN,
+        90. => [0., 1.],
+        180. => [-1., 0.],
+        270. => [0., -1.],
+        d => {
+            let (sin, cos) = d.to_radians().sin_cos();
+            [cos, sin]
+        }
+    }
+}
+
+/// The cosine and sine of no rotation.
+pub(crate) const NO_TURN: [f32; 2] = [1., 0.];
+
+/// `v` turned about the origin by the rotation with this cosine and sine.
+pub(crate) fn turned([cos, sin]: [f32; 2], v: Point) -> Point {
+    Point { x: v.x * cos - v.y * sin, y: v.x * sin + v.y * cos }
 }
 
 impl Transform {
-    /// No scale and no move.
-    pub const IDENTITY: Transform = Transform { scale: 1., translate: Point { x: 0., y: 0. } };
+    /// No scale, no move and no rotation.
+    pub const IDENTITY: Transform = Transform { scale: 1., translate: Point { x: 0., y: 0. }, rotate: 0. };
 
     /// Whether the transform changes nothing.
     pub fn is_identity(&self) -> bool {
@@ -91,9 +115,24 @@ impl Transform {
         self.scale > 0. && self.scale.is_finite()
     }
 
+    /// The cosine and sine of the rotation.
+    pub(crate) fn turn(self) -> [f32; 2] {
+        if self.rotate == 0. { NO_TURN } else { turn_of(self.rotate) }
+    }
+
     /// Maps a point of the node's box, `centre` being the centre of the box.
     pub(crate) fn apply(self, centre: Point, p: Point) -> Point {
-        if self.is_identity() {
+        let turn = self.turn();
+        if turn == NO_TURN {
+            return self.moved(centre, p);
+        }
+        let v = turned(turn, Point { x: (p.x - centre.x) * self.scale, y: (p.y - centre.y) * self.scale });
+        Point { x: centre.x + v.x + self.translate.x, y: centre.y + v.y + self.translate.y }
+    }
+
+    /// Maps a point as [`Self::apply`] does, without the rotation.
+    pub(crate) fn moved(self, centre: Point, p: Point) -> Point {
+        if self.scale == 1. && self.translate == Point::default() {
             return p;
         }
         Point {
@@ -111,14 +150,20 @@ impl Transform {
         if !self.is_drawable() {
             return None;
         }
-        Some(Point {
-            x: centre.x + (p.x - centre.x - self.translate.x) / self.scale,
-            y: centre.y + (p.y - centre.y - self.translate.y) / self.scale,
-        })
+        let v = Point { x: p.x - centre.x - self.translate.x, y: p.y - centre.y - self.translate.y };
+        let [cos, sin] = self.turn();
+        let v = if [cos, sin] == NO_TURN { v } else { turned([cos, -sin], v) };
+        Some(Point { x: centre.x + v.x / self.scale, y: centre.y + v.y / self.scale })
     }
 
-    /// The box that [`Self::inverse`] maps the box `r` to, for the same `centre`.
-    pub(crate) fn inverse_rect(self, centre: Point, r: Rect) -> Option<Rect> {
+    /// The cut `r` of what is above the node, as the content of the node has it
+    /// for the point `p` above: the box that [`Self::inverse`] maps `r` to, for
+    /// the same `centre`. Under a rotation the box would lie askew, so `p` is
+    /// tested here: outside `r` nothing is left, and inside it all is.
+    pub(crate) fn inverse_cut(self, centre: Point, r: Rect, p: Point) -> Option<Rect> {
+        if self.turn() != NO_TURN {
+            return r.contains(p).then_some(Rect::new(-1e7, -1e7, 2e7, 2e7));
+        }
         let a = self.inverse(centre, Point { x: r.x, y: r.y })?;
         let b = self.inverse(centre, Point { x: r.right(), y: r.bottom() })?;
         Some(Rect::new(a.x.min(b.x), a.y.min(b.y), (a.x - b.x).abs(), (a.y - b.y).abs()))
@@ -250,6 +295,7 @@ impl Paint {
                     x: mix(self.transform.translate.x, to.transform.translate.x, t),
                     y: mix(self.transform.translate.y, to.transform.translate.y, t),
                 },
+                rotate: mix(self.transform.rotate, to.transform.rotate, t),
             },
         }
     }
@@ -454,6 +500,11 @@ pub(crate) struct Node {
     /// encoded at 1 and drawn with its opacity by the plan, so changing that
     /// opacity changes no instance.
     pub fades: bool,
+    /// Whether the node's own paint is drawn by calls of its own, which the plan
+    /// turns: a rotation changes no instance. An encode sets it when the node is
+    /// rotated, see `Ui::rotates`, and clears it when it is not. Between two
+    /// encodes a node whose angle is 0 again keeps it.
+    pub turns: bool,
     /// What the node's text kept of its instances when it was last emitted: its
     /// glyph count plus one, or its room with `scene::HELD_ROOM` set. See `scene::next_held`.
     pub held: u16,
@@ -589,6 +640,8 @@ pub struct Ui {
     /// The node whose pressed paint is shown.
     pub(crate) active_node: u32,
     pub(crate) pointer: Option<Point>,
+    /// The modifier keys held, as the platform last said.
+    pub(crate) modifiers: crate::input::KeyModifiers,
     /// Set when layout, a scroll or a transform may have moved what is under
     /// the pointer. The next frame hit-tests again and clears it.
     pub(crate) hover_stale: bool,
@@ -689,6 +742,7 @@ impl Ui {
             pressed_link: None,
             active_node: NONE,
             pointer: None,
+            modifiers: Default::default(),
             hover_stale: false,
             scroll_moved: Vec::new(),
             wants_frame: true,
@@ -1030,6 +1084,7 @@ impl Ui {
             touched: false,
             copyable: false,
             fades: false,
+            turns: false,
             held: 0,
             handlers,
             input,

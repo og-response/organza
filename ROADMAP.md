@@ -22,7 +22,7 @@ app. Speed claims are measured.
   each frame or loop. Reduced motion follows the system setting on macOS
 - Headless PNG snapshots; benchmarks against GPUI and GPUI Fast
 - Landing-page gallery with its cost measured
-- Transforms (scale, translate) eased on hover and press, pressed state,
+- Transforms (scale, translate, rotate) eased on hover and press, pressed state,
   cursors. A moving node gets its own layer, so its subtree moves by one
   draw parameter and is never re-emitted
 - Images: system decoders, uploaded to the GPU once, `object-fit` fill,

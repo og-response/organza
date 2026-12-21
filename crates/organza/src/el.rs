@@ -486,7 +486,7 @@ impl Paint {
     /// scaled to 0, a negative number, NaN or infinity is skipped (tests in access_tests and tests), not drawn at 1.
     pub(crate) fn make_finite(&mut self) -> bool {
         let (t, r) = (self.transform.translate, &self.radius);
-        let mut sum = self.opacity + t.x + t.y + r.tl + r.tr + r.br + r.bl;
+        let mut sum = self.opacity + t.x + t.y + self.transform.rotate + r.tl + r.tr + r.br + r.bl;
         sum += self.shadows.sum();
         if let Some(ring) = &self.ring {
             sum += ring.width + ring.gap;
@@ -506,6 +506,7 @@ impl Paint {
         let t = self.transform.translate;
         self.opacity = finite_or(self.opacity, 1.);
         self.transform.translate = point(t.x, t.y);
+        self.transform.rotate = finite_or(self.transform.rotate, 0.);
         let r = &mut self.radius;
         for c in [&mut r.tl, &mut r.tr, &mut r.br, &mut r.bl] {
             *c = finite_or(*c, 0.);
@@ -997,6 +998,30 @@ impl El {
     /// not encode the subtree. Not for the root.
     pub fn scale(mut self, scale: f32) -> Self {
         self.paint.transform.scale = scale;
+        self.moves()
+    }
+    /// Turns the node and everything in it by `degrees` clockwise about the centre
+    /// of its box: its fill, border and shadows, its text, icons and images, and its
+    /// children, with the cut of the node if it clips. What clips the node from
+    /// outside stays upright. Layout does not change. Hit testing follows it, see
+    /// [`Ui::hit_test`]. A value that is not finite counts as 0. The node gets its
+    /// own layer, as [`El::scale`] does. A change of the angle lays out nothing.
+    /// The first angle other than 0 encodes the part of the layer the node is
+    /// in, and no later one encodes anything, 0 included, so it can run every
+    /// frame, as from [`El::animate_loop`]. Not for the root.
+    ///
+    /// ```
+    /// use std::time::Duration;
+    ///
+    /// use organza::{Curve, El, IconId, Timing, icon};
+    ///
+    /// fn loading(id: IconId) -> El {
+    ///     let round = Timing::ease(Duration::from_millis(900), Curve::Linear);
+    ///     icon(id).size(16.).animate_loop(round, |ui, id, t| ui.set_paint(id, |p| p.transform.rotate = 360. * t))
+    /// }
+    /// ```
+    pub fn rotate(mut self, degrees: f32) -> Self {
+        self.paint.transform.rotate = finite_or(degrees, 0.);
         self.moves()
     }
     /// Moves the node and everything in it by `x` and `y` logical pixels. The
