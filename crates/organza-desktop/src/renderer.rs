@@ -1611,6 +1611,29 @@ mod tests {
     }
 
     #[test]
+    fn a_thin_cut_in_a_turned_box_leaves_no_more_than_its_width() {
+        for (w, h) in [(0.05, 40.), (40., 0.05), (0.05, 0.05)] {
+            for degrees in [17., 45., 90.] {
+                let cut = div().absolute().left(20.).top(10.).w(w).h(h).overflow_hidden();
+                let held = div().absolute().left(-20.).top(-20.).w(80.).h(80.).bg(rgb(0x000000));
+                let turned = div().absolute().left(20.).top(20.).size(60.).rotate(degrees).child(cut.child(held));
+                let page = div().size_full().bg(rgb(0xffffff)).child(turned);
+                let mut ui = Ui::new(Box::new(FakeText::default()), size(100., 100.), 1., page);
+                ui.prepare();
+                for software in [false, true] {
+                    SOFTWARE.set(software);
+                    let mut renderer = Renderer::new().unwrap();
+                    SOFTWARE.set(false);
+                    let bytes = renderer.capture(&ui, 100, 100).unwrap();
+                    let least = *bytes.iter().min().unwrap();
+                    // A twentieth of a pixel, and one step of rounding.
+                    assert!(least >= 241, "{w} by {h}, {degrees} degrees, software {software}: {least}");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn what_fades_into_its_clip_from_outside_of_it_leaves_no_trail() {
         let square = r#"<svg viewBox="0 0 8 8"><rect width="8" height="8"/></svg>"#;
         for mask in [true, false] {

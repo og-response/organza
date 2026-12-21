@@ -84,9 +84,11 @@ fn page(ui: &mut Ui, kind: &str) {
             place(ui, 138., 14., img(id).w(50.).h(34.).rounded(6.).rotate(200.));
             let cut = div().w(60.).h(40.).overflow_y_scroll().child(div().w(90.).h(200.).bg(blue));
             place(ui, 20., 90., cut.rotate(20.));
-            // A cut of no width leaves nothing of what it holds.
-            let closed = div().w(0.).h(30.).overflow_hidden().child(div().w(30.).h(30.).bg(red));
-            place(ui, 90., 70., div().w(20.).h(30.).rotate(40.).child(closed));
+            // A cut of no width leaves nothing of what it holds, and a thin one little.
+            for (x, w) in [(90., 0.), (40., 0.2)] {
+                let thin = div().w(w).h(30.).overflow_hidden().child(div().w(30.).h(30.).bg(red));
+                place(ui, x, 60., div().w(20.).h(30.).rotate(40.).child(thin));
+            }
             place(
                 ui,
                 110.,
