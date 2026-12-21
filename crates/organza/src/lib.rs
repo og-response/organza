@@ -116,7 +116,7 @@ pub use glass::{Glass, GlassPanel};
 pub use grid::Track;
 pub use icon::{Icon, IconId, Shape};
 pub use image::{Fit, Image, ImageFill, ImageId, MAX_IMAGE_SIDE};
-pub use input::{Cursor, DragEvent, DragPhase, Event};
+pub use input::{Cursor, DragEvent, DragPhase, Event, KeyModifiers};
 pub use keymap::{KeyParseError, Keymap};
 pub use list::VirtualList;
 pub use menu::{Menu, MenuItem};

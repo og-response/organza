@@ -589,6 +589,8 @@ pub struct Ui {
     /// The node whose pressed paint is shown.
     pub(crate) active_node: u32,
     pub(crate) pointer: Option<Point>,
+    /// The modifier keys held, as the platform last said.
+    pub(crate) modifiers: crate::input::KeyModifiers,
     /// Set when layout, a scroll or a transform may have moved what is under
     /// the pointer. The next frame hit-tests again and clears it.
     pub(crate) hover_stale: bool,
@@ -689,6 +691,7 @@ impl Ui {
             pressed_link: None,
             active_node: NONE,
             pointer: None,
+            modifiers: Default::default(),
             hover_stale: false,
             scroll_moved: Vec::new(),
             wants_frame: true,

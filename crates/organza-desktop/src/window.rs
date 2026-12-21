@@ -306,7 +306,12 @@ impl<F: FnOnce(&mut Ui) -> Box<dyn App>> ApplicationHandler for WindowApp<F> {
             WindowEvent::Ime(Ime::Preedit(text, cursor)) => live.shell.preedit(&text, cursor),
             WindowEvent::Ime(Ime::Commit(text)) => live.shell.commit(&text),
             WindowEvent::Ime(Ime::Disabled) => live.shell.preedit("", None),
-            WindowEvent::Focused(focused) => live.shell.focus_changed(focused),
+            WindowEvent::Focused(focused) => {
+                if !focused {
+                    live.modifiers = Modifiers::default();
+                }
+                live.shell.focus_changed(focused);
+            }
             WindowEvent::HoveredFile(path) => live.shell.file_hovered(path),
             WindowEvent::DroppedFile(path) => live.shell.file_dropped(path),
             WindowEvent::HoveredFileCancelled => live.shell.file_hover_cancelled(),

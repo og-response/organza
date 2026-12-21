@@ -69,6 +69,21 @@ pub enum Event {
     MouseExit,
 }
 
+/// The modifier keys held during an event: see [`Ui::modifiers`]. They are
+/// named as in [`crate::Key`]: on Windows and Linux Control is `command`, the
+/// main shortcut key, and Alt is `option`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct KeyModifiers {
+    /// Whether Shift is held.
+    pub shift: bool,
+    /// Whether Control is held, on macOS.
+    pub control: bool,
+    /// Whether Option (Alt) is held.
+    pub option: bool,
+    /// Whether Command (Control on Windows and Linux) is held.
+    pub command: bool,
+}
+
 /// Where a drag is in its course: the press, each move, and the end.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DragPhase {
@@ -98,6 +113,22 @@ impl Ui {
     pub fn pointer(&self) -> Option<Point> {
         let viewport = Rect::new(0., 0., self.viewport.w, self.viewport.h);
         self.pointer.filter(|&p| viewport.contains(p))
+    }
+
+    /// The modifier keys that are held now, for a handler that does something
+    /// else with one, as a Shift-click that selects a range. A click runs at
+    /// the release of the button, so its handler gets the keys held then, as on
+    /// the web, and not those of the press. Enter and Space click with the
+    /// modifiers of the key press. None are held once the window lost the keyboard.
+    pub fn modifiers(&self) -> KeyModifiers {
+        self.modifiers
+    }
+
+    /// Says which modifier keys are held. A platform calls it when they change,
+    /// before the events that come after; a test calls it before
+    /// [`Ui::dispatch`]. It calls no handler and wants no frame.
+    pub fn set_modifiers(&mut self, modifiers: KeyModifiers) {
+        self.modifiers = modifiers;
     }
 
     /// The topmost node under `p`, in window coordinates. Overlays come

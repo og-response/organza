@@ -21,7 +21,7 @@ use objc2_foundation::{
     NSPoint, NSRange, NSRangePointer, NSRect, NSRunLoop, NSRunLoopCommonModes, NSSize, NSString, NSTimer, NSURL,
 };
 use objc2_quartz_core::{CADisplayLink, CAFrameRateRange, CAMetalLayer};
-use organza::{Cursor, EditCommand, Event, Key, Menu, Point, Rect, Size, Trim, Ui};
+use organza::{Cursor, EditCommand, Event, Key, KeyModifiers, Menu, Point, Rect, Size, Trim, Ui};
 
 use crate::access_element::{Bridge, autorelease};
 use crate::glass::Panes;
@@ -191,30 +191,30 @@ define_class!(
         #[unsafe(method(mouseMoved:))]
         fn mouse_moved(&self, event: &NSEvent) {
             let pos = self.position(event);
-            self.dispatch(Event::MouseMove { pos });
+            self.dispatch(event, Event::MouseMove { pos });
         }
 
         #[unsafe(method(mouseDragged:))]
         fn mouse_dragged(&self, event: &NSEvent) {
             let pos = self.position(event);
-            self.dispatch(Event::MouseMove { pos });
+            self.dispatch(event, Event::MouseMove { pos });
         }
 
         #[unsafe(method(mouseExited:))]
-        fn mouse_exited(&self, _event: &NSEvent) {
-            self.dispatch(Event::MouseExit);
+        fn mouse_exited(&self, event: &NSEvent) {
+            self.dispatch(event, Event::MouseExit);
         }
 
         #[unsafe(method(mouseDown:))]
         fn mouse_down(&self, event: &NSEvent) {
             let pos = self.position(event);
-            self.dispatch(Event::MouseDown { pos });
+            self.dispatch(event, Event::MouseDown { pos });
         }
 
         #[unsafe(method(mouseUp:))]
         fn mouse_up(&self, event: &NSEvent) {
             let pos = self.position(event);
-            self.dispatch(Event::MouseUp { pos });
+            self.dispatch(event, Event::MouseUp { pos });
         }
 
         #[unsafe(method(scrollWheel:))]
@@ -222,7 +222,14 @@ define_class!(
             let pos = self.position(event);
             let (dx, dy) = (event.scrollingDeltaX(), event.scrollingDeltaY());
             let factor = if event.hasPreciseScrollingDeltas() { 1. } else { 20. };
-            self.dispatch(Event::Scroll { pos, delta: Point { x: -(dx * factor) as f32, y: -(dy * factor) as f32 } });
+            let delta = Point { x: -(dx * factor) as f32, y: -(dy * factor) as f32 };
+            self.dispatch(event, Event::Scroll { pos, delta });
+        }
+
+        #[unsafe(method(flagsChanged:))]
+        fn flags_changed(&self, event: &NSEvent) {
+            let held = keys::held(event.modifierFlags());
+            self.act(|ui| ui.set_modifiers(held));
         }
 
         #[unsafe(method(keyDown:))]
@@ -448,6 +455,12 @@ define_class!(
             self.set_visible(visible);
         }
 
+        /// The keyboard went to another window, and the release of the modifier keys with it.
+        #[unsafe(method(windowDidResignKey:))]
+        fn window_did_resign_key(&self, _notification: &NSNotification) {
+            self.act(|ui| ui.set_modifiers(KeyModifiers::default()));
+        }
+
         #[unsafe(method(windowWillClose:))]
         fn window_will_close(&self, _notification: &NSNotification) {
             self.run_closing();
@@ -650,8 +663,11 @@ impl OrganzaView {
         }
     }
 
-    fn dispatch(&self, event: Event) {
+    /// Gives `event` to the page, with the modifiers held in the system's event `from`.
+    fn dispatch(&self, from: &NSEvent, event: Event) {
+        let held = keys::held(from.modifierFlags());
         self.act(|ui| {
+            ui.set_modifiers(held);
             ui.dispatch(event);
         });
     }

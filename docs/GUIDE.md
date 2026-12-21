@@ -648,6 +648,34 @@ ring: the ring's width and gap stay free between the node and the top and bottom
 edge of each container, as far as the content's ends allow. A hidden node, or one
 that cannot take the focus, is left alone.
 
+A handler reads the modifier keys that are held with `Ui::modifiers`, as for a
+Shift-click that selects a range of a list:
+
+```rust
+use std::cell::Cell;
+use std::rc::Rc;
+
+use organza::{El, div, text};
+
+fn row(index: usize, anchor: Rc<Cell<usize>>) -> El {
+    div().h(24.).child(text(&format!("Row {index}"))).on_click(move |ui, _| {
+        if ui.modifiers().shift {
+            let (from, to) = (anchor.get().min(index), anchor.get().max(index));
+            println!("rows {from} to {to}");
+        } else {
+            anchor.set(index);
+        }
+    })
+}
+```
+
+They are the keys held at the event the handler runs for: a click runs at the
+release, so it sees a Shift that went down after the press, and not one that was let
+go before the release, as on the web. A click made with Enter or Space has the
+modifiers of that key press. On Windows and Linux Control is `command`, as in `Key`.
+A window that loses the keyboard lets go of them all. A test sets them with
+`Ui::set_modifiers` before it dispatches the click.
+
 `El::cursor` sets the pointer shape over a node: `Default`, `Pointer`, `Text`,
 `Crosshair`, `Grab`, `Grabbing`, `NotAllowed`, `ResizeX` or `ResizeY`.
 

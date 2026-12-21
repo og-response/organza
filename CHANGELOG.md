@@ -39,4 +39,7 @@ and [ROADMAP.md](ROADMAP.md#done).
 - A window resized while it is minimized on Linux keeps its size, so it is not blank when it is shown again.
 - `App::frame` no longer runs after `App::closing` in `organza-desktop`.
 - A window without decorations can be resized by its edges again after a press whose release went to another window.
+- `Ui::modifiers`: the modifier keys held, for a handler such as a Shift-click that selects a range. `KeyModifiers`,
+  `Key::modifiers` and `Ui::set_modifiers` come with it.
+- A window that loses the keyboard while Shift or Control is held lets go of it in `organza-desktop`.
 - The caret stops blinking, shown, ten seconds after the last edit or move.

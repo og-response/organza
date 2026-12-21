@@ -152,3 +152,29 @@ fn a_page_keeps_its_own_index_order_before_a_non_modal_overlay() {
     assert_eq!(tab(&mut ui), Some(page));
     assert_eq!(tab(&mut ui), Some(overlay_node));
 }
+
+#[test]
+fn a_click_by_the_keyboard_has_the_modifiers_of_its_key_and_leaves_the_held_ones() {
+    let (seen, button) = (std::rc::Rc::new(std::cell::RefCell::new(Vec::new())), Slot::default());
+    let log = seen.clone();
+    let mut ui = ui_of(
+        div().size_full().child(
+            div()
+                .w(50.)
+                .h(20.)
+                .focusable()
+                .slot(&button)
+                .on_click(move |ui: &mut Ui, _| log.borrow_mut().push(ui.modifiers())),
+        ),
+    );
+    ui.focus(button.get().unwrap());
+    let held = KeyModifiers { option: true, ..Default::default() };
+    ui.set_modifiers(held);
+    let shift = KeyModifiers { shift: true, ..Default::default() };
+    for name in ["enter", "space"] {
+        assert!(ui.key(&Key { name: name.into(), shift: true, ..Default::default() }));
+        assert!(ui.key(&Key { name: name.into(), ..Default::default() }));
+    }
+    assert_eq!(*seen.borrow(), [shift, KeyModifiers::default(), shift, KeyModifiers::default()]);
+    assert_eq!(ui.modifiers(), held);
+}

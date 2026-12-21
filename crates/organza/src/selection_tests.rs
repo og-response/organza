@@ -366,3 +366,20 @@ fn a_drag_that_keeps_its_lines_only_patches() {
     let stats = ui.stats();
     assert_eq!((stats.layers_encoded, stats.nodes_laid_out, stats.patches), (0, 0, 1));
 }
+
+#[test]
+fn a_shift_held_changes_nothing_of_a_selection_by_the_mouse() {
+    let select = |shift: bool| {
+        let mut ui = ui(three());
+        ui.set_modifiers(KeyModifiers { shift, ..Default::default() });
+        drag(&mut ui, at(12., 10.), at(16., 30.));
+        let dragged = (ui.selected_text(), fills(&ui));
+        ui.dispatch(Event::MouseDown { pos: at(2., 50.) });
+        ui.dispatch(Event::MouseUp { pos: at(2., 50.) });
+        ui.prepare();
+        (dragged, ui.selected_text(), fills(&ui))
+    };
+    let plain = select(false);
+    assert!(plain.0.0.is_some());
+    assert_eq!(select(true), plain);
+}

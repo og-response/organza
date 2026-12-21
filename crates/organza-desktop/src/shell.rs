@@ -278,9 +278,10 @@ impl Shell {
         self.dispatch(Event::Scroll { pos, delta });
     }
 
-    /// The modifier keys that are held now.
+    /// The modifier keys that are held now. The page has them in [`Ui::modifiers`].
     pub fn modifiers(&mut self, modifiers: Modifiers) {
         self.modifiers = modifiers;
+        self.ui.set_modifiers(keys::held(modifiers));
     }
 
     /// A key was pressed. With a text input focused, the key edits it or types
@@ -336,11 +337,13 @@ impl Shell {
         self.ui.edit(EditCommand::Insert(text.to_string()));
     }
 
-    /// The window's focus changed. Losing it ends a composition, which keeps its text.
+    /// The window's focus changed. Losing it ends a composition, which keeps its
+    /// text, and lets go of the modifier keys: their release goes to another window.
     pub fn focus_changed(&mut self, focused: bool) {
         self.flush_dropped();
         if !focused {
             self.lost = true;
+            self.modifiers(Modifiers::default());
             self.end_composition();
         }
     }
@@ -603,7 +606,7 @@ mod tests {
     use std::rc::Rc;
 
     use organza::text::FakeText;
-    use organza::{Cursor, Files, MenuItem, NodeId, div, size, text_input};
+    use organza::{Cursor, Files, KeyModifiers, MenuItem, NodeId, div, size, text_input};
 
     use super::*;
 
@@ -868,6 +871,63 @@ mod tests {
         shell.key(&named("right"));
         shell.key(&named("right"));
         assert_eq!(shell.ui().input_selection(input), Some(0..2));
+    }
+
+    /// A page that is one button, and the modifiers each click of it saw.
+    fn clicked_modifiers() -> (Shell, Rc<RefCell<Vec<KeyModifiers>>>) {
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let log = seen.clone();
+        let button =
+            div().size_full().focusable().on_click(move |ui: &mut Ui, _| log.borrow_mut().push(ui.modifiers()));
+        let mut shell = shell_with(div().size_full().child(button), Box::new(()), Vec::new());
+        at(&mut shell, 200., 150.);
+        (shell, seen)
+    }
+
+    const SHIFT: Modifiers = Modifiers { shift: true, control: false, alt: false };
+
+    #[test]
+    fn a_click_sees_the_modifiers_held_at_its_release() {
+        let (mut shell, seen) = clicked_modifiers();
+        let none = Modifiers::default();
+        let all = Modifiers { shift: true, control: true, alt: true };
+        for (press, release) in [(none, none), (SHIFT, SHIFT), (none, SHIFT), (SHIFT, none), (all, control())] {
+            shell.modifiers(press);
+            shell.button(true);
+            shell.modifiers(release);
+            shell.button(false);
+        }
+        let shift = KeyModifiers { shift: true, ..Default::default() };
+        let command = KeyModifiers { command: true, ..Default::default() };
+        assert_eq!(*seen.borrow(), [Default::default(), shift, shift, Default::default(), command]);
+    }
+
+    #[test]
+    fn a_window_that_loses_the_keyboard_lets_go_of_the_modifiers() {
+        let (mut shell, seen) = clicked_modifiers();
+        shell.modifiers(SHIFT);
+        shell.focus_changed(false);
+        shell.focus_changed(true);
+        shell.button(true);
+        shell.button(false);
+        assert_eq!(*seen.borrow(), [KeyModifiers::default()]);
+        assert!(!shell.modifiers.shift, "the wheel does not go sideways either");
+        shell.modifiers(SHIFT);
+        shell.button(true);
+        shell.button(false);
+        assert!(seen.borrow()[1].shift, "a Shift pressed after that counts");
+    }
+
+    #[test]
+    fn enter_and_space_click_with_the_modifiers_held() {
+        let (mut shell, seen) = clicked_modifiers();
+        shell.ui().focus_next();
+        shell.modifiers(SHIFT);
+        assert!(shell.key(&named("enter")) && shell.key(&named("space")));
+        shell.modifiers(Modifiers::default());
+        assert!(shell.key(&named("enter")));
+        let shift = KeyModifiers { shift: true, ..Default::default() };
+        assert_eq!(*seen.borrow(), [shift, shift, Default::default()]);
     }
 
     #[test]
