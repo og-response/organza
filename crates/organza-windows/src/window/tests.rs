@@ -715,8 +715,10 @@ fn the_page_is_drawn_while_the_system_moves_and_resizes_the_window() {
             assert_eq!(stage.window().depth.get(), 0);
             assert!(GetCapture().is_null());
         }
-        stage.click(BUTTON);
-        assert_eq!(stage.log.borrow().clicks, 1, "the page has the button again");
+        // The system resized the window if the real pointer moved meanwhile. The button is at its right end.
+        let page = stage.page();
+        stage.click((page.width() as f32 / stage.scale() - 20., BUTTON.1));
+        assert_eq!(stage.log.borrow().clicks, 1, "the page has the button again, in {page:?}");
     });
 }
 
@@ -819,7 +821,8 @@ fn a_window_goes_to_a_screen_with_another_scale() {
         assert_eq!(stage.send(WM_GETDPISCALEDSIZE, 192, ptr::from_mut(&mut size) as isize), 1);
         let ratio = 192. / GetDpiForWindow(stage.handle()) as f32;
         assert!(size.x as f32 >= page.width() as f32 * ratio && size.y as f32 > page.height() as f32 * ratio);
-        let place = RECT { left: 50, top: 60, right: 950, bottom: 860 };
+        // The system makes no window larger than its screen, which may be a small one.
+        let place = RECT { left: 50, top: 60, right: 750, bottom: 660 };
         stage.send(WM_DPICHANGED, 192 | 192 << 16, ptr::from_ref(&place) as isize);
         assert_eq!(stage.place(), place);
         let page = stage.page();
