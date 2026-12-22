@@ -18,13 +18,15 @@ mod keyboard;
 #[cfg(any(target_os = "linux", windows))]
 #[allow(unsafe_code)]
 mod renderer;
-#[cfg(any(target_os = "linux", test))]
+#[cfg(any(target_os = "linux", all(windows, test)))]
 mod settings;
 #[cfg(any(target_os = "linux", windows))]
 #[allow(unsafe_code)]
 mod sys;
 #[cfg(any(target_os = "linux", windows))]
 mod text;
+#[cfg(any(target_os = "linux", all(windows, test)))]
+mod title_bar;
 mod uris;
 #[cfg(target_os = "linux")]
 mod wayland;

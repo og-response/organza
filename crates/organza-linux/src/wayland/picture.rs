@@ -2,6 +2,7 @@
 //! icon of the window.
 
 use std::os::fd::AsFd;
+use std::rc::Rc;
 
 use organza::WindowIcon;
 
@@ -37,7 +38,7 @@ pub(super) fn number_of(shape: Shape) -> u32 {
 pub(super) struct Pictures {
     shm: Option<Proxy>,
     /// The surface that the pointer is drawn on.
-    pointer: Proxy,
+    pointer: Rc<Proxy>,
     theme: Option<Theme>,
     /// The pictures that the compositor may still read.
     shown: Vec<Proxy>,
@@ -45,7 +46,7 @@ pub(super) struct Pictures {
 
 impl Pictures {
     pub fn new(globals: &Globals, compositor: &Proxy) -> Pictures {
-        let pointer = compositor.make(p::compositor::CREATE_SURFACE, &[Arg::New]);
+        let pointer = Rc::new(compositor.make(p::compositor::CREATE_SURFACE, &[Arg::New]));
         Pictures { shm: globals.one(&p::SHM), pointer, theme: None, shown: Vec::new() }
     }
 
@@ -64,6 +65,14 @@ impl Pictures {
         Some(buffer)
     }
 
+    /// Attaches a picture to `surface`, whose next commit shows it.
+    pub fn show(&mut self, surface: &Proxy, size: (u32, u32), pixels: &[u8]) {
+        let Some(buffer) = self.buffer(size, pixels) else { return };
+        surface.send(p::surface::ATTACH, &[Arg::Object(&buffer), Arg::Int(0), Arg::Int(0)]);
+        surface.send(p::surface::DAMAGE, &[Arg::Int(0), Arg::Int(0), Arg::Int(i32::MAX), Arg::Int(i32::MAX)]);
+        self.shown.push(buffer);
+    }
+
     /// Gives a picture back that the compositor has read.
     pub fn hear(&mut self, said: &Said) {
         if let Some(at) = self.shown.iter().position(|buffer| buffer.id() == said.from) {
@@ -79,17 +88,14 @@ impl Pictures {
         let Some(picture) = theme.picture(shape, scale) else { return };
         // A side that the scale does not divide is refused.
         let picture = picture.with_sides_of(scale);
-        let Some(buffer) = self.buffer(picture.size, &picture.pixels) else { return };
+        self.show(&self.pointer.clone(), picture.size, &picture.pixels);
         let surface = &self.pointer;
         if surface.version() >= 3 {
             surface.send(p::surface::SET_BUFFER_SCALE, &[Arg::Int(scale as i32)]);
         }
-        surface.send(p::surface::ATTACH, &[Arg::Object(&buffer), Arg::Int(0), Arg::Int(0)]);
-        surface.send(p::surface::DAMAGE, &[Arg::Int(0), Arg::Int(0), Arg::Int(i32::MAX), Arg::Int(i32::MAX)]);
         surface.send(p::surface::COMMIT, &[]);
         let [x, y] = [picture.point.0, picture.point.1].map(|side| Arg::Int((side / scale) as i32));
         pointer.send(p::pointer::SET_CURSOR, &[Arg::Uint(serial), Arg::Object(surface), x, y]);
-        self.shown.push(buffer);
     }
 
     /// Gives the window its icon, if the compositor shows icons that programs bring.

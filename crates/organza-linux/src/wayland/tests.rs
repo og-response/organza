@@ -26,6 +26,18 @@ fn stage(options: WindowOptions) -> (Stage, Rc<Window>) {
     (stage, window)
 }
 
+/// A page in a window that draws its title bar itself, as if the compositor drew none. The bar is at (100, 100).
+fn framed() -> (Stage, Rc<Window>) {
+    let connection = connect().expect("a compositor");
+    let mut globals = Globals::of(connection).unwrap();
+    globals.list.retain(|global| global.1.as_bytes() != p::DECORATION_MANAGER.name().to_bytes());
+    let window = Window::with(connection, globals, &options()).expect("a window");
+    let mut stage = Stage::new(window.clone(), options());
+    sway("move position 100 100");
+    stage.run_until("the page on the screen", |_| pixel((400., 337.)) == testing::PAGE);
+    (stage, window)
+}
+
 /// The same, with a focused input.
 fn focused(user: &mut User) -> (Stage, Rc<Window>) {
     let (mut stage, window) = stage(options());
@@ -246,4 +258,71 @@ fn files_are_dropped_on_the_page() {
         assert_eq!(stage.log.borrow().dropped.len(), if lets_go { 2 } else { 0 });
     }
     assert_eq!(stage.log.borrow().dropped, ["/tmp/a file", "/tmp/other"].map(PathBuf::from));
+}
+
+#[test]
+#[ignore = "needs Sway"]
+fn a_window_draws_its_title_bar_where_the_compositor_draws_none() {
+    /// The desktop, a bar, and a bar whose window has not the keyboard.
+    const DESKTOP: u32 = 0x808080;
+    const BAR: u32 = 0xffffff;
+    let mut user = User::new();
+    let (mut stage, window) = framed();
+    assert_eq!(stage.size(), (400., 300.), "the page has the size that was asked for");
+    assert_eq!((pixel((101., 138.)), pixel((499., 436.))), (testing::BAR, testing::PAGE), "it starts below the bar");
+    stage.run_until("a bar", |_| pixel((150., 110.)) == BAR);
+    let shade = pixel((96., 300.)) & 0xff;
+    assert!(shade < 0x7c, "{shade:x} is no shadow");
+    assert_eq!((pixel((50., 300.)), pixel((100., 100.)) != BAR), (DESKTOP, true), "a corner is round");
+
+    // The close button lights up under the pointer.
+    const CLOSE: (f32, f32) = (482., 109.);
+    let plain = pixel(CLOSE);
+    user.move_to((482., 118.));
+    stage.run_until("a button that lights up", |_| pixel(CLOSE) != plain);
+    user.move_to((200., 118.));
+    stage.run_until("a button that does not", |_| pixel(CLOSE) == plain);
+
+    // The bar moves the window, and the shadow resizes it.
+    user.button(true);
+    for step in 1..=10 {
+        user.move_to((200. + 5. * step as f32, 118. + 2. * step as f32));
+        stage.run_for(Duration::from_millis(10));
+    }
+    user.button(false);
+    stage.run_until("a window elsewhere", |_| pixel((549., 456.)) == testing::PAGE);
+    assert_eq!(pixel((120., 300.)), DESKTOP);
+    user.move_to((553., 460.));
+    stage.run_for(Duration::from_millis(50));
+    user.button(true);
+    stage.run_for(Duration::from_millis(50));
+    user.move_to((603., 490.));
+    stage.run_until("a larger window", |stage| {
+        let (width, height) = stage.size();
+        (width - 450.).abs() < 6. && (height - 330.).abs() < 6.
+    });
+    user.button(false);
+    stage.run_until("its new bar", |_| pixel((590., 125.)) == BAR);
+
+    sway("fullscreen enable");
+    stage.run_until("a page without a bar", |stage| stage.size() == (1280., 800.));
+    stage.run_until("its pixels", |_| pixel((10., 10.)) == testing::BAR && pixel((640., 700.)) == testing::PAGE);
+    sway("fullscreen disable");
+    stage.run_until("a bar again", |_| pixel((590., 125.)) == BAR);
+
+    // A press on the close button ends the window when it is let go there, and not before.
+    let (width, _) = stage.size();
+    let close = (150. + width - 18., 138.);
+    user.move_to(close);
+    stage.run_for(Duration::from_millis(50));
+    user.button(true);
+    stage.run_for(Duration::from_millis(50));
+    user.move_to((300., 138.));
+    stage.run_for(Duration::from_millis(50));
+    user.button(false);
+    stage.run_for(Duration::from_millis(50));
+    assert!(!stage.is_closed());
+    user.click(close);
+    stage.run_until("the end", |stage| stage.is_closed());
+    drop((stage, window));
 }

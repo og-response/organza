@@ -5,10 +5,12 @@
 //!
 //! - `seat`: the pointer, the keyboard and the input method.
 //! - `data`: the clipboard, and files that are dragged over the window.
+//! - `frame`: the title bar and the shadow, for a compositor that draws neither.
 //! - `picture`: what is shown from memory instead of by the GPU: the pointer and the icon.
 //! - `protocol`: the interfaces, made from their descriptions.
 
 mod data;
+mod frame;
 mod picture;
 pub mod protocol;
 mod seat;
@@ -24,10 +26,12 @@ use organza::{Clipboard, Cursor, Rect, WindowOptions};
 use organza_shell::Edge;
 
 use self::data::Data;
+use self::frame::Frame;
 use self::picture::Pictures;
 use self::protocol::{self as p, Kind};
 use self::seat::Seat;
 use crate::renderer::Renderer;
+use crate::settings;
 use crate::sys::poll::Wait;
 use crate::sys::vulkan;
 pub use crate::sys::wayland::Connection;
@@ -154,11 +158,16 @@ impl Asked {
 struct State {
     connection: &'static Connection,
     globals: Globals,
+    compositor: Proxy,
     surface: Proxy,
     wm: Proxy,
     shell: Proxy,
     toplevel: Proxy,
     decoration: Option<Proxy>,
+    /// What the window draws around its page itself, and whether it would if the compositor does not. The title is
+    /// kept for that.
+    frame: Option<Frame>,
+    title: Option<String>,
     /// How the picture is stretched to the size in points. Without it the scale is whole.
     viewport: Option<Proxy>,
     /// What says the scale.
@@ -181,8 +190,8 @@ struct State {
     /// The scale that the compositor prefers, if it says one.
     preferred: Option<f64>,
     scale: f64,
-    /// The size and scale that the surface was last given.
-    fitted: Option<((i32, i32), f64)>,
+    /// The size and scale that the surface was last given, and the height of the bar then.
+    fitted: Option<((i32, i32), f64, i32)>,
     /// What says that the window can take the next frame, and whether it went with a frame already.
     callback: Option<Proxy>,
     is_sent: bool,
@@ -200,7 +209,10 @@ pub struct Window {
 impl Window {
     /// Opens the window that `options` ask for. It has its size then, and shows nothing yet.
     pub fn open(connection: &'static Connection, options: &WindowOptions) -> io::Result<Rc<Window>> {
-        let globals = Globals::of(connection)?;
+        Window::with(connection, Globals::of(connection)?, options)
+    }
+
+    fn with(connection: &'static Connection, globals: Globals, options: &WindowOptions) -> io::Result<Rc<Window>> {
         let (compositor, wm) = (globals.needed(&p::COMPOSITOR)?, globals.needed(&p::WM_BASE)?);
         let outputs: Vec<Output> = globals.all(&p::OUTPUT).into_iter().map(Output::new).collect();
         let surface = compositor.make(p::compositor::CREATE_SURFACE, &[Arg::New]);
@@ -229,11 +241,14 @@ impl Window {
             data: Data::new(&globals, seat.as_ref().map(Seat::proxy)),
             pictures: Pictures::new(&globals, &compositor),
             globals,
+            compositor,
             surface,
             wm,
             shell,
             toplevel,
             decoration,
+            frame: None,
+            title: options.decorations.then(|| options.title.clone()),
             viewport,
             fraction,
             outputs,
@@ -257,6 +272,9 @@ impl Window {
         // What the displays, the pointer and the keyboard are.
         connection.roundtrip()?;
         state.hear_all();
+        if state.decoration.is_none() {
+            state.follow_decorations(BY_THE_PAGE);
+        }
         state.describe(options);
         state.surface.send(p::surface::COMMIT, &[]);
         while !state.is_configured {
@@ -286,7 +304,8 @@ impl State {
             window.send(toplevel::SET_APP_ID, &[Arg::Text(name)]);
         }
         if let Some((width, height)) = options.min_size {
-            window.send(toplevel::SET_MIN_SIZE, &[Arg::Int(points(width)), Arg::Int(points(height))]);
+            let height = points(height) + self.bar_height();
+            window.send(toplevel::SET_MIN_SIZE, &[Arg::Int(points(width)), Arg::Int(height)]);
         }
         let is_too_large = options.fit_screen && self.outputs.first().is_some_and(|screen| !screen.has_room(options));
         if options.maximized || is_too_large {
@@ -329,6 +348,7 @@ impl State {
                 p::toplevel::ON_CLOSE => self.events.push_back(Event::Close),
                 _ => {}
             },
+            Kind::ToplevelDecoration => self.follow_decorations(said.uint(0)),
             Kind::XdgSurface => self.be_what_is_asked(said.uint(0)),
             Kind::Callback if self.callback.as_ref().is_some_and(|callback| callback.id() == said.from) => {
                 self.callback = None;
@@ -343,6 +363,20 @@ impl State {
             Kind::DataDevice => self.hear_data_device(said),
             Kind::DataOffer | Kind::DataSource => self.data.hear(said),
             _ => {}
+        }
+    }
+
+    /// The compositor says that it draws the title bar, or that the page does.
+    fn follow_decorations(&mut self, by: u32) {
+        let Some(title) = self.title.as_ref().filter(|_| by == BY_THE_PAGE) else {
+            if let Some(frame) = self.frame.take() {
+                frame.end();
+            }
+            return;
+        };
+        if self.frame.is_none() {
+            settings::ask();
+            self.frame = Frame::new(&self.globals, &self.compositor, &self.surface, title);
         }
     }
 
@@ -401,7 +435,7 @@ impl State {
     /// The end of an asking: the window is from now on what it said.
     fn be_what_is_asked(&mut self, serial: u32) {
         self.shell.send(p::xdg_surface::ACK_CONFIGURE, &[Arg::Uint(serial)]);
-        let (width, height) = self.asked.size;
+        let (width, height) = (self.asked.size.0, (self.asked.size.1 - self.bar_height()).max(0));
         let size = (if width > 0 { width } else { self.own_size.0 }, if height > 0 { height } else { self.own_size.1 });
         let has_its_own = !self.asked.states.iter().any(|&s| s == MAXIMIZED || s == FULLSCREEN || TILED.contains(&s));
         if has_its_own {
@@ -423,7 +457,8 @@ impl State {
 
     /// Tells the compositor how large the next frame is seen. It holds from that frame on.
     fn fit(&mut self) {
-        let now = Some((self.size, self.scale));
+        self.draw_frame(true);
+        let now = Some((self.size, self.scale, self.bar_height()));
         if std::mem::replace(&mut self.fitted, now) == now {
             return;
         }
@@ -436,13 +471,18 @@ impl State {
             }
             None => {}
         }
-        self.shell.send(p::xdg_surface::SET_WINDOW_GEOMETRY, &[Arg::Int(0), Arg::Int(0), width, height]);
+        let bar = self.bar_height();
+        let window = [Arg::Int(0), Arg::Int(-bar), width, Arg::Int(self.size.1 + bar)];
+        self.shell.send(p::xdg_surface::SET_WINDOW_GEOMETRY, &window);
     }
 }
 
 impl Drop for State {
     fn drop(&mut self) {
         // Each is made of the next one, and has to go before it.
+        if let Some(frame) = &self.frame {
+            frame.end();
+        }
         if let Some(decoration) = &self.decoration {
             decoration.send(p::toplevel_decoration::DESTROY, &[]);
         }
@@ -502,6 +542,7 @@ impl Host for Window {
                 return Some(event);
             }
             let Some(mut said) = self.connection.next() else {
+                state.draw_frame(false);
                 return state.seat.as_mut().and_then(|seat| seat.repeat(Instant::now()));
             };
             state.hear(&mut said);
@@ -531,18 +572,11 @@ impl Host for Window {
     }
 
     fn move_by_pointer(&self) {
-        let state = self.state.borrow();
-        if let Some(seat) = &state.seat {
-            state.toplevel.send(p::toplevel::MOVE, &[Arg::Object(seat.proxy()), Arg::Uint(seat.pressed())]);
-        }
+        self.state.borrow().move_by_pointer();
     }
 
     fn resize_by_pointer(&self, edge: Edge) {
-        let state = self.state.borrow();
-        if let Some(seat) = &state.seat {
-            let args = [Arg::Object(seat.proxy()), Arg::Uint(seat.pressed()), Arg::Uint(number_of(edge))];
-            state.toplevel.send(p::toplevel::RESIZE, &args);
-        }
+        self.state.borrow().resize_by_pointer(edge);
     }
 
     fn minimize(&self) {
@@ -550,10 +584,7 @@ impl Host for Window {
     }
 
     fn toggle_maximize(&self) {
-        let state = self.state.borrow();
-        let is_large = state.asked.is(MAXIMIZED);
-        let request = if is_large { p::toplevel::UNSET_MAXIMIZED } else { p::toplevel::SET_MAXIMIZED };
-        state.toplevel.send(request, &[]);
+        self.state.borrow().toggle_maximize();
     }
 
     fn show_shape(&self, shape: Shape) {

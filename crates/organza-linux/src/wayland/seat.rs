@@ -6,14 +6,16 @@ use std::time::{Duration, Instant};
 use organza::{Point, Rect};
 use organza_shell::Wheel;
 
+use super::frame::Frame;
 use super::protocol::{self as p, Kind};
 use super::{Arg, Globals, Id, Proxy, Said, State};
 use crate::keyboard::{FIRST_CODE, Keyboard};
 use crate::sys::xkb::Held;
 use crate::window::Event;
 
-/// The main button, as the kernel counts them.
+/// The main button and the one for menus, as the kernel counts them.
 const MAIN_BUTTON: u32 = 0x110;
+const OTHER_BUTTON: u32 = 0x111;
 
 /// How many of these a wheel turns by in a step.
 const STEP: f64 = 120.;
@@ -237,29 +239,37 @@ impl State {
         let Some(seat) = &mut self.seat else { return };
         let Some(pointer) = seat.pointer.as_mut().filter(|pointer| pointer.proxy.id() == said.from) else { return };
         let place = |at| Point { x: said.fixed(at) as f32, y: said.fixed(at + 1) as f32 };
-        let is_here = pointer.over.is_some_and(|over| over.0 == main);
+        let on_frame = |id, at| Some((id, (said.fixed(at), said.fixed(at + 1))));
+        let over = pointer.over.map(|over| over.0);
+        let is_here = over == Some(main);
         match said.code {
             pointer::ON_ENTER => {
                 pointer.over = said.object(1).map(|surface| (surface, said.uint(0)));
                 if said.object(1) == Some(main) {
                     self.events.push_back(Event::Moved(place(2)));
                 }
+                self.point_at_frame(said.object(1).and_then(|id| on_frame(id, 2)));
                 self.show_shape();
             }
             pointer::ON_LEAVE => {
                 pointer.over = None;
+                self.point_at_frame(None);
                 if is_here {
                     self.events.push_back(Event::Left);
                 }
             }
             pointer::ON_MOTION if is_here => self.events.push_back(Event::Moved(place(1))),
+            pointer::ON_MOTION => self.point_at_frame(over.and_then(|id| on_frame(id, 1))),
             pointer::ON_BUTTON => {
                 let is_down = said.uint(3) == 1;
                 seat.last = said.uint(0);
                 if is_down {
                     seat.pressed = said.uint(0);
                 }
-                if is_here && said.uint(2) == MAIN_BUTTON {
+                let is_main = said.uint(2) == MAIN_BUTTON;
+                if !is_here && (is_main || said.uint(2) == OTHER_BUTTON) {
+                    self.press_on_frame(is_main, is_down, said.uint(1));
+                } else if is_here && is_main {
                     self.events.push_back(Event::Button(is_down));
                 }
             }
@@ -291,16 +301,17 @@ impl State {
         self.events.extend(turned.wheel().filter(|_| is_here).map(Event::Wheel));
     }
 
-    /// Gives the pointer the shape of the page while it is over the window.
+    /// Gives the pointer the shape of the page while it is over that, and of the frame while it is over that.
     pub(super) fn show_shape(&mut self) {
         let Some(pointer) = self.seat.as_ref().and_then(|seat| seat.pointer.as_ref()) else { return };
         let Some((_, serial)) = pointer.over else { return };
+        let shape = self.frame.as_ref().and_then(Frame::shape).unwrap_or(self.shape);
         match &pointer.shapes {
             Some(shapes) => {
-                let number = super::picture::number_of(self.shape);
+                let number = super::picture::number_of(shape);
                 shapes.send(p::cursor_shape_device::SET_SHAPE, &[Arg::Uint(serial), Arg::Uint(number)]);
             }
-            None => self.pictures.show_shape(&pointer.proxy, serial, self.shape, self.scale),
+            None => self.pictures.show_shape(&pointer.proxy, serial, shape, self.scale),
         }
     }
 

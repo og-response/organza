@@ -15,6 +15,8 @@ mod scale;
 mod shape;
 
 use std::borrow::Cow;
+#[cfg(any(target_os = "linux", test))]
+use std::{cell::RefCell, rc::Rc};
 
 use organza::Room;
 use organza::text::{AtlasGlyph, FontId, FontSpec, GlyphKey, ShapedRun, TextBackend};
@@ -50,6 +52,30 @@ impl Text {
 
     fn with(renderer: &Renderer, fonts: Fonts) -> Text {
         Text(organza_shell::text::Text::new(Libraries::new(fonts), renderer.atlases()))
+    }
+}
+
+/// Text for pixels that no renderer draws, in atlases of another kind.
+#[cfg(any(target_os = "linux", test))]
+pub struct Glyphs<A: organza_shell::text::Atlas>(organza_shell::text::Text<Libraries, A>);
+
+#[cfg(any(target_os = "linux", test))]
+impl<A: organza_shell::text::Atlas> Glyphs<A> {
+    /// Text with the fonts of the system. The first atlas is for letters, the second for emoji.
+    pub fn of_the_system(atlases: (Rc<RefCell<A>>, Rc<RefCell<A>>)) -> Glyphs<A> {
+        Glyphs(organza_shell::text::Text::new(Libraries::new(Fonts::new(Vec::new(), true)), atlases))
+    }
+
+    pub fn font(&mut self, spec: &FontSpec) -> FontId {
+        self.0.font(spec)
+    }
+
+    pub fn shape(&mut self, font: FontId, size: f32, text: &str) -> ShapedRun {
+        self.0.shape(font, size, text)
+    }
+
+    pub fn glyph(&mut self, key: GlyphKey) -> Option<AtlasGlyph> {
+        self.0.glyph(key)
     }
 }
 
