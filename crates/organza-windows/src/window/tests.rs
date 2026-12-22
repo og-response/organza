@@ -4,7 +4,7 @@
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 
 use organza::text::FakeText;
-use organza::{FrameInfo, Size, text_input};
+use organza::{FrameInfo, Key, NodeId, Size, Slot, text_input};
 
 use super::*;
 use crate::testing::{in_own_program, on_hidden_desktop};
@@ -21,6 +21,8 @@ unsafe extern "system" {
     safe fn GetCapture() -> Hwnd;
     safe fn GetWindowTextLengthW(window: Hwnd) -> i32;
     safe fn GetGUIThreadInfo(thread: u32, info: &mut GUITHREADINFO) -> i32;
+    safe fn GetKeyboardLayoutList(count: i32, layouts: &mut [Handle; 32]) -> i32;
+    safe fn ActivateKeyboardLayout(layout: Handle, flags: u32) -> Handle;
 }
 
 #[allow(non_snake_case)]
@@ -41,6 +43,7 @@ struct GUITHREADINFO {
 }
 
 const WM_XBUTTONUP: u32 = 0x020c;
+const VK_F4: u16 = 0x73;
 const VK_LBUTTON: u16 = 0x01;
 const SC_KEYMENU: usize = 0xf100;
 
@@ -52,6 +55,7 @@ struct Log {
     /// The size of the page in each frame that was drawn, and whether the window was shown then.
     frames: Vec<(Size, bool)>,
     trims: Vec<Trim>,
+    keys: Vec<Key>,
     clicks: u32,
     closings: u32,
     /// How many frames the canvas still refuses.
@@ -73,6 +77,11 @@ impl App for Page {
         if let Some(run) = self.on_frame.borrow_mut().as_mut() {
             run(ui);
         }
+    }
+
+    fn key(&mut self, _: &mut Ui, key: &Key) -> bool {
+        self.log.borrow_mut().keys.push(key.clone());
+        true
     }
 
     fn closing(&mut self, _: &mut Ui) {
@@ -119,6 +128,7 @@ struct Stage {
     opened: Opened,
     log: SharedLog,
     on_frame: Rc<RefCell<Option<OnFrame>>>,
+    input: NodeId,
     signal: Option<Rc<OwnedHandle>>,
 }
 
@@ -140,7 +150,7 @@ impl Stage {
     }
 
     fn with_signal(options: WindowOptions, signal: Option<Rc<OwnedHandle>>) -> Stage {
-        let (log, on_frame) = (SharedLog::default(), Rc::<RefCell<Option<OnFrame>>>::default());
+        let (log, on_frame, slot) = (SharedLog::default(), Rc::<RefCell<Option<OnFrame>>>::default(), Slot::default());
         let opened = Opened::new(&options).expect("a window");
         let stand = Stand { window: opened.window.handle(), log: log.clone(), signal: signal.clone() };
         opened.start(options, Box::new(stand), Box::new(FakeText::default()), |ui| {
@@ -148,11 +158,12 @@ impl Stage {
             let button = div().absolute().right(0.).top(0.).w(40.).h(30.);
             let button = button.on_click(move |_, _| clicks.borrow_mut().clicks += 1);
             let bar = div().w_full().h(30.).window_drag().child(button);
-            let input = text_input("").w(200.).h(40.);
+            let input = text_input("").w(200.).h(40.).slot(&slot);
             ui.append(ui.root(), div().size_full().flex_col().child(bar).child(input));
             Box::new(Page { log: log.clone(), on_frame: on_frame.clone() })
         });
-        let stage = Stage { opened, log, on_frame, signal };
+        let input = slot.get().expect("the page has an input");
+        let stage = Stage { opened, log, on_frame, input, signal };
         stage.settle();
         stage
     }
@@ -230,6 +241,31 @@ impl Stage {
         ask(self.window().live.borrow_mut().as_mut().expect("a page").shell.ui())
     }
 
+    fn typed(&self) -> String {
+        self.ask(|ui| ui.input_text(self.input).unwrap_or_default().to_string())
+    }
+
+    /// Presses a key and lets it go, with these keys held.
+    fn press(&self, key: u16, scan: u8, held: &[u16]) {
+        self.press_as(WM_KEYDOWN, key, scan, held);
+    }
+
+    fn press_as(&self, message: u32, key: u16, scan: u8, held: &[u16]) {
+        let mut keys = [0; 256];
+        for held in held {
+            keys[usize::from(*held)] = 0x80;
+        }
+        SetKeyboardState(&keys);
+        // A system key says that Alt is down.
+        let alt = if message == WM_SYSKEYDOWN { 1 << 29 } else { 0 };
+        let place = isize::from(scan) << 16 | 1;
+        self.post(message, usize::from(key), place | alt);
+        self.settle();
+        SetKeyboardState(&[0; 256]);
+        self.post(message + 1, usize::from(key), place | 0xc000_0000);
+        self.settle();
+    }
+
     fn frames(&self) -> usize {
         self.log.borrow().frames.len()
     }
@@ -279,6 +315,10 @@ fn in_a_menu() -> bool {
         GUITHREADINFO { size: size_of::<GUITHREADINFO>() as u32, flags: 0, windows: [0; 6], caret: RECT::default() };
     assert_ne!(GetGUIThreadInfo(GetCurrentThreadId(), &mut info), 0);
     info.flags & GUI_INMENUMODE != 0
+}
+
+fn key(name: &str) -> Key {
+    Key { name: name.into(), ..Default::default() }
 }
 
 #[test]
@@ -716,6 +756,10 @@ fn closing_runs_once_however_the_window_is_closed() {
         assert!(stage.window().closed.get());
         assert_eq!(stage.log.borrow().closings, 1);
 
+        let stage = Stage::new(WindowOptions { activate: true, ..options() });
+        stage.press_as(WM_SYSKEYDOWN, VK_F4, 0x3e, &[VK_MENU]);
+        assert_eq!(stage.log.borrow().closings, 1, "Alt and F4");
+
         let stage = Stage::new(options());
         stage.ask(|ui| ui.close_window());
         stage.settle();
@@ -726,6 +770,115 @@ fn closing_runs_once_however_the_window_is_closed() {
         assert_eq!(stage.log.borrow().closings, 0, "the user stays after all");
         stage.send(WM_ENDSESSION, 1, 0);
         assert_eq!(stage.log.borrow().closings, 1, "before the system goes on");
+    });
+}
+
+/// A key: its virtual code and its place.
+type KeyAt = (u16, u8);
+
+const C: KeyAt = (0x43, 0x2e);
+const X: KeyAt = (0x58, 0x2d);
+const EIGHT: KeyAt = (0x38, 0x09);
+
+/// Uses the layout of a language on this thread, when the user has it. No layout
+/// is loaded for a test: that would change the user's list.
+fn use_layout(language: u16) -> bool {
+    let mut layouts = [ptr::null_mut(); 32];
+    let count = GetKeyboardLayoutList(32, &mut layouts);
+    let found = layouts.iter().take(count as usize).find(|layout| halves(layout.addr()).0 == language);
+    found.is_some_and(|layout| !ActivateKeyboardLayout(*layout, 0).is_null())
+}
+
+#[test]
+fn keys_have_their_names_and_the_letters_of_the_layout() {
+    on_hidden_desktop(|| {
+        let stage = Stage::new(options());
+        let keys = || std::mem::take(&mut stage.log.borrow_mut().keys);
+        let command = |name: &str| Key { command: true, ..key(name) };
+        stage.press(VK_LEFT, 0x4b, &[VK_SHIFT]);
+        stage.press(VK_NEXT, 0x51, &[]);
+        assert_eq!(keys(), [Key { shift: true, ..key("left") }, key("pagedown")]);
+        if use_layout(0x409) {
+            stage.press(C.0, C.1, &[]);
+            stage.press(C.0, C.1, &[VK_SHIFT]);
+            stage.press(C.0, C.1, &[VK_CONTROL]);
+            assert_eq!(keys(), [key("c"), Key { shift: true, ..key("C") }, command("c")]);
+            stage.press_as(WM_SYSKEYDOWN, C.0, C.1, &[VK_MENU]);
+            assert_eq!(keys(), [Key { option: true, ..key("c") }]);
+        }
+        if use_layout(0x419) {
+            stage.press(C.0, C.1, &[]);
+            stage.press(C.0, C.1, &[VK_CONTROL]);
+            assert_eq!(keys(), [key("с"), command("c")], "a shortcut works on every layout");
+            stage.press(EIGHT.0, EIGHT.1, &[VK_CONTROL, VK_LCONTROL, VK_MENU, VK_RMENU]);
+            assert_eq!(keys(), [key("₽")], "with AltGr, neither Control nor Alt is held");
+        }
+    });
+}
+
+#[test]
+fn text_that_comes_in_parts_is_typed_whole() {
+    /// A key that types nothing by itself, so that the test gives its characters.
+    const F24: u16 = 0x87;
+    on_hidden_desktop(|| {
+        let stage = Stage::new(options());
+        stage.click(INPUT);
+        let types = |message: u32, text: &str| {
+            stage.post(WM_KEYDOWN, F24.into(), 0x76 << 16 | 1);
+            for unit in text.encode_utf16() {
+                stage.post(message, unit.into(), 1);
+            }
+            stage.settle();
+        };
+        types(WM_DEADCHAR, "´");
+        assert_eq!(stage.typed(), "", "an accent waits for its letter");
+        types(WM_CHAR, "é");
+        types(WM_DEADCHAR, "´");
+        types(WM_CHAR, "´x");
+        assert_eq!(stage.typed(), "é´x");
+        stage.press(VK_BACK, 0x0e, &[]);
+        assert_eq!(stage.typed(), "é´");
+        types(WM_CHAR, "😀");
+        // Characters that no key typed, one of them in two halves.
+        for unit in "ß😀".encode_utf16() {
+            stage.post(WM_CHAR, unit.into(), 1);
+        }
+        stage.settle();
+        assert_eq!(stage.typed(), "é´😀ß😀");
+        assert_eq!(stage.log.borrow().keys, [], "the input takes them all");
+    });
+}
+
+#[test]
+fn a_held_key_types_again_and_again() {
+    on_hidden_desktop(|| {
+        let stage = Stage::new(options());
+        stage.click(INPUT);
+        use_layout(0x409);
+        let place = isize::from(X.1) << 16 | 1;
+        stage.post(WM_KEYDOWN, X.0.into(), place);
+        for _ in 0..3 {
+            stage.post(WM_KEYDOWN, X.0.into(), place | 1 << 30);
+        }
+        stage.settle();
+        assert_eq!(stage.typed().chars().count(), 4);
+    });
+}
+
+#[test]
+fn modifiers_are_let_go_with_the_focus() {
+    on_hidden_desktop(|| {
+        let stage = Stage::new(options());
+        let mut keys = [0; 256];
+        keys[usize::from(VK_CONTROL)] = 0x80;
+        SetKeyboardState(&keys);
+        stage.send(WM_SETFOCUS, 0, 0);
+        stage.settle();
+        assert!(stage.ask(|ui| ui.modifiers()).command, "they may be held already");
+        stage.send(WM_KILLFOCUS, 0, 0);
+        stage.settle();
+        assert_eq!(stage.ask(|ui| ui.modifiers()), Default::default());
+        SetKeyboardState(&[0; 256]);
     });
 }
 

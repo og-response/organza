@@ -9,6 +9,7 @@ mod border;
 mod clipboard;
 mod clock;
 mod headless;
+mod keys;
 mod messages;
 mod pointer;
 mod renderer;

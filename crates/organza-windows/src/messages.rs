@@ -16,7 +16,7 @@
 use std::ptr;
 
 use organza::Point;
-use organza_shell::Wheel;
+use organza_shell::{KeyPress, Modifiers, Wheel};
 
 use crate::border;
 use crate::pointer;
@@ -47,6 +47,12 @@ pub(crate) enum Event {
     ButtonLost,
     /// The wheel moved.
     Wheel(Wheel),
+    /// These modifier keys are held now.
+    Held(Modifiers),
+    /// A key was pressed.
+    Key(KeyPress),
+    /// The window got the keyboard, or lost it.
+    Focus(bool),
     /// The window closes.
     Close,
 }
@@ -141,6 +147,31 @@ impl Window {
                 self.tell(Event::Close);
                 self.step();
             }
+            WM_SETFOCUS => {
+                self.ask_modifiers();
+                self.tell(Event::Focus(true));
+            }
+            WM_KILLFOCUS => {
+                self.modifiers.set(Modifiers::default());
+                self.tell(Event::Focus(false));
+            }
+            WM_KEYDOWN | WM_SYSKEYDOWN => {
+                self.ask_modifiers();
+                if let Some(press) = self.keyboard.read(window, message, w, l) {
+                    self.tell(Event::Key(press));
+                }
+                // Alt with F4 is the system's.
+                return (message == WM_KEYDOWN).then_some(0);
+            }
+            WM_KEYUP | WM_SYSKEYUP => self.ask_modifiers(),
+            WM_CHAR => {
+                if let Some(press) = self.keyboard.lone(w as u16) {
+                    self.tell(Event::Key(press));
+                }
+            }
+            // The system would look for a menu, and beep.
+            WM_SYSCHAR | WM_DEADCHAR | WM_SYSDEADCHAR => {}
+            WM_MENUCHAR => return Some(MNC_CLOSE << 16),
             WM_MOUSEMOVE => {
                 if w & MK_LBUTTON == 0 && self.pressed.take() {
                     ReleaseCapture();
@@ -156,17 +187,20 @@ impl Window {
             }
             WM_LBUTTONDOWN => {
                 self.pointer_at(point_in(l));
+                self.ask_modifiers();
                 SetCapture(window);
                 self.pressed.set(true);
                 self.tell(Event::Button(true));
             }
             WM_LBUTTONUP => {
                 self.pointer_at(point_in(l));
+                self.ask_modifiers();
                 self.pressed.set(false);
                 ReleaseCapture();
                 self.tell(Event::Button(false));
             }
             WM_MOUSEWHEEL | WM_MOUSEHWHEEL => {
+                self.ask_modifiers();
                 self.tell(Event::Wheel(pointer::wheel(message, w)));
             }
             WM_SETCURSOR if halves(l as usize).0 == HTCLIENT => {
@@ -218,6 +252,14 @@ impl Window {
         self.ask_step_when_nested();
     }
 
+    /// Tells the page which modifier keys are held, when that changed.
+    fn ask_modifiers(&self) {
+        let held = self.keyboard.held();
+        if self.modifiers.replace(held) != held {
+            self.tell(Event::Held(held));
+        }
+    }
+
     /// The pointer is at `at` in the page, in device pixels.
     fn pointer_at(&self, at: POINT) {
         let window = self.handle();
@@ -235,6 +277,7 @@ impl Window {
         }
         // The system repeats the last place when a window near it changes.
         if self.pointer.replace(Some(at)) != Some(at) {
+            self.ask_modifiers();
             self.tell(Event::Moved(border::point_in_points(at, border::scale(GetDpiForWindow(window)))));
         }
     }

@@ -159,6 +159,8 @@ pub(crate) const RDW_INTERNALPAINT: u32 = 0x0002;
 // Messages.
 pub(crate) const WM_DESTROY: u32 = 0x0002;
 pub(crate) const WM_SIZE: u32 = 0x0005;
+pub(crate) const WM_SETFOCUS: u32 = 0x0007;
+pub(crate) const WM_KILLFOCUS: u32 = 0x0008;
 pub(crate) const WM_PAINT: u32 = 0x000f;
 pub(crate) const WM_CLOSE: u32 = 0x0010;
 pub(crate) const WM_ERASEBKGND: u32 = 0x0014;
@@ -172,8 +174,17 @@ pub(crate) const WM_NCCALCSIZE: u32 = 0x0083;
 pub(crate) const WM_NCACTIVATE: u32 = 0x0086;
 pub(crate) const WM_NCLBUTTONDOWN: u32 = 0x00a1;
 pub(crate) const WM_NCRBUTTONDOWN: u32 = 0x00a4;
+pub(crate) const WM_KEYDOWN: u32 = 0x0100;
+pub(crate) const WM_KEYUP: u32 = 0x0101;
+pub(crate) const WM_CHAR: u32 = 0x0102;
+pub(crate) const WM_DEADCHAR: u32 = 0x0103;
+pub(crate) const WM_SYSKEYDOWN: u32 = 0x0104;
+pub(crate) const WM_SYSKEYUP: u32 = 0x0105;
+pub(crate) const WM_SYSCHAR: u32 = 0x0106;
+pub(crate) const WM_SYSDEADCHAR: u32 = 0x0107;
 pub(crate) const WM_SYSCOMMAND: u32 = 0x0112;
 pub(crate) const WM_TIMER: u32 = 0x0113;
+pub(crate) const WM_MENUCHAR: u32 = 0x0120;
 pub(crate) const WM_ENTERIDLE: u32 = 0x0121;
 pub(crate) const WM_MOUSEMOVE: u32 = 0x0200;
 pub(crate) const WM_LBUTTONDOWN: u32 = 0x0201;
@@ -188,6 +199,7 @@ pub(crate) const WM_GETDPISCALEDSIZE: u32 = 0x02e4;
 /// The first message that a window class has for itself.
 pub(crate) const WM_APP: u32 = 0x8000;
 
+pub(crate) const MNC_CLOSE: isize = 1;
 pub(crate) const MK_LBUTTON: usize = 1;
 pub(crate) const WHEEL_DELTA: f32 = 120.;
 pub(crate) const PM_NOREMOVE: u32 = 0;
@@ -216,6 +228,34 @@ pub(crate) const IDC_SIZENS: u16 = 32645;
 pub(crate) const IDC_SIZEALL: u16 = 32646;
 pub(crate) const IDC_NO: u16 = 32648;
 pub(crate) const IDC_HAND: u16 = 32649;
+
+// Keys.
+pub(crate) const VK_BACK: u16 = 0x08;
+pub(crate) const VK_TAB: u16 = 0x09;
+pub(crate) const VK_RETURN: u16 = 0x0d;
+pub(crate) const VK_SHIFT: u16 = 0x10;
+pub(crate) const VK_CONTROL: u16 = 0x11;
+pub(crate) const VK_MENU: u16 = 0x12;
+pub(crate) const VK_ESCAPE: u16 = 0x1b;
+pub(crate) const VK_SPACE: u16 = 0x20;
+pub(crate) const VK_PRIOR: u16 = 0x21;
+pub(crate) const VK_NEXT: u16 = 0x22;
+pub(crate) const VK_END: u16 = 0x23;
+pub(crate) const VK_HOME: u16 = 0x24;
+pub(crate) const VK_LEFT: u16 = 0x25;
+pub(crate) const VK_UP: u16 = 0x26;
+pub(crate) const VK_RIGHT: u16 = 0x27;
+pub(crate) const VK_DOWN: u16 = 0x28;
+pub(crate) const VK_DELETE: u16 = 0x2e;
+pub(crate) const VK_LCONTROL: u16 = 0xa2;
+pub(crate) const VK_RCONTROL: u16 = 0xa3;
+pub(crate) const VK_LMENU: u16 = 0xa4;
+pub(crate) const VK_RMENU: u16 = 0xa5;
+pub(crate) const VK_OEM_102: u16 = 0xe2;
+/// A key that the input method took.
+pub(crate) const VK_PROCESSKEY: u16 = 0xe5;
+/// Turns a key's virtual code into its place on the keyboard.
+pub(crate) const MAPVK_VK_TO_VSC: u32 = 0;
 
 // Waiting.
 pub(crate) const INFINITE: u32 = u32::MAX;
@@ -289,6 +329,20 @@ unsafe extern "system" {
     pub(crate) safe fn GetQueueStatus(flags: u32) -> u32;
     pub(crate) fn SetTimer(window: Hwnd, timer: usize, milliseconds: u32, procedure: *const c_void) -> usize;
     pub(crate) safe fn KillTimer(window: Hwnd, timer: usize) -> i32;
+
+    pub(crate) safe fn GetKeyState(key: i32) -> i16;
+    pub(crate) safe fn GetKeyboardState(keys: &mut [u8; 256]) -> i32;
+    pub(crate) safe fn GetKeyboardLayout(thread: u32) -> Handle;
+    pub(crate) safe fn MapVirtualKeyExW(code: u32, how: u32, layout: Handle) -> u32;
+    pub(crate) fn ToUnicodeEx(
+        key: u32,
+        scan: u32,
+        keys: *const u8,
+        text: *mut u16,
+        length: i32,
+        flags: u32,
+        layout: Handle,
+    ) -> i32;
 
     pub(crate) safe fn SetCapture(window: Hwnd) -> Hwnd;
     pub(crate) safe fn ReleaseCapture() -> i32;

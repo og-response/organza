@@ -3,7 +3,7 @@
 //! The parts, each in its own module:
 //!
 //! - `messages`: the window procedure. It turns messages into events.
-//! - `pointer`: what the user does.
+//! - `keys` and `pointer`: what the user does.
 //! - `border`: sizes, scales, and a window without decorations.
 //! - `clock`: how the thread sleeps.
 //!
@@ -27,11 +27,12 @@ use std::time::{Duration, Instant};
 use std::{io, process, ptr};
 
 use organza::{App, Point, Trim, Ui, WindowCommand, WindowOptions, div};
-use organza_shell::{Shell, Turn, queue};
+use organza_shell::{Modifiers, Shell, Turn, queue};
 
 use crate::border::{self, Border};
 use crate::clipboard::SystemClipboard;
 use crate::clock::{self, Clock};
+use crate::keys::Keyboard;
 use crate::messages::{self, Event};
 use crate::pointer;
 use crate::renderer::Renderer;
@@ -134,6 +135,7 @@ pub(crate) enum Rest {
 pub(crate) struct Window {
     handle: Cell<Hwnd>,
     pub(crate) border: Border,
+    pub(crate) keyboard: Keyboard,
     /// What the page was not told yet.
     pub(crate) events: RefCell<VecDeque<Event>>,
     /// How many calls of the window procedure are under way. Each one after the
@@ -141,6 +143,8 @@ pub(crate) struct Window {
     pub(crate) depth: Cell<u32>,
     /// Whether one of those calls shows a menu of the system.
     pub(crate) menu: Cell<bool>,
+    /// The modifier keys the page knows of.
+    pub(crate) modifiers: Cell<Modifiers>,
     /// The pointer's last place, in device pixels of the page.
     pub(crate) pointer: Cell<Option<POINT>>,
     pub(crate) inside: Cell<bool>,
@@ -164,9 +168,11 @@ impl Window {
         Window {
             handle: Cell::new(ptr::null_mut()),
             border,
+            keyboard: Keyboard::default(),
             events: RefCell::default(),
             depth: Cell::new(0),
             menu: Cell::new(false),
+            modifiers: Cell::default(),
             pointer: Cell::new(None),
             inside: Cell::new(false),
             shape: Cell::new(IDC_ARROW),
@@ -320,6 +326,7 @@ impl Live {
             Event::Moved(at) => self.shell.pointer_moved(at),
             Event::Left => self.shell.pointer_left(),
             Event::Wheel(wheel) => self.shell.wheel(wheel),
+            Event::Held(modifiers) => self.shell.modifiers(modifiers),
             Event::Button(pressed) => {
                 if let Some(edge) = self.shell.button(pressed) {
                     window.hand_over(pointer::frame_part(edge));
@@ -331,6 +338,10 @@ impl Live {
                 self.shell.pointer_moved(Point { x: -1., y: -1. });
                 self.shell.button(false);
             }
+            Event::Key(press) => {
+                self.shell.key(&press);
+            }
+            Event::Focus(focused) => self.shell.focus_changed(focused),
         }
     }
 
