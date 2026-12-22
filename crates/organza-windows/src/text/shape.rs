@@ -22,6 +22,7 @@ use organza::text::{FontId, ShapedGlyph, ShapedRun};
 use super::faces::{Face, Faces, Features, features_of};
 use super::fonts::Fonts;
 use super::script::Script;
+use super::words::Words;
 use crate::sys::com::{Com, HResult, IUnknown, Object};
 use crate::sys::dwrite::{
     self, Feature, GlyphOffset, IDWriteFactory, IDWriteTextAnalysisSink, IDWriteTextAnalysisSinkVtable,
@@ -68,9 +69,9 @@ pub(super) struct Run {
     /// The UTF-16 units of the paragraph.
     pub units: Range<usize>,
     pub font: FontId,
-    script: ScriptAnalysis,
+    pub script: ScriptAnalysis,
     /// The level of direction: odd is right to left.
-    level: u8,
+    pub level: u8,
     /// Its glyphs in the shaper's lists, in the order of the text.
     pub glyphs: Range<usize>,
 }
@@ -116,6 +117,9 @@ pub(super) struct Shaper {
     pub glyphs: Vec<Glyph>,
     /// The runs in the order they are seen in.
     order: Vec<usize>,
+    words: Words,
+    /// Whether the words of this text are kept.
+    keep: bool,
     answer: Answer,
 }
 
@@ -153,11 +157,15 @@ impl Shaper {
             runs: Vec::new(),
             glyphs: Vec::new(),
             order: Vec::new(),
+            words: Words::default(),
+            keep: false,
             answer: Answer::default(),
         }
     }
 
-    /// Writes the glyphs of `text` at `size` to `out`, whose glyphs are empty, and its width.
+    /// Writes the glyphs of `text` at `size` to `out`, whose glyphs are empty, and its width. With `keep` its words
+    /// are kept for the texts after it.
+    #[allow(clippy::too_many_arguments)]
     pub fn shape(
         &mut self,
         fonts: &Fonts,
@@ -165,8 +173,10 @@ impl Shaper {
         font: FontId,
         size: f32,
         text: &str,
+        keep: bool,
         out: &mut ShapedRun,
     ) {
+        self.keep = keep;
         let mut x = 0.;
         let mut rest = 0..text.len();
         while !rest.is_empty() {
@@ -194,7 +204,7 @@ impl Shaper {
 
     /// Gives back all that can be made again.
     pub fn release(&mut self) {
-        (self.chosen, self.key) = Default::default();
+        (self.chosen, self.key, self.words) = Default::default();
         self.forget();
     }
 
@@ -204,10 +214,10 @@ impl Shaper {
         (self.spans, self.runs, self.glyphs, self.order, self.answer) = Default::default();
     }
 
-    /// The units whose memory is kept, and the groups whose font is.
+    /// The units whose memory is kept, the groups whose font is, and the words.
     #[cfg(test)]
-    pub fn kept(&self) -> [usize; 2] {
-        [self.units.capacity(), self.chosen.capacity()]
+    pub fn kept(&self) -> [usize; 3] {
+        [self.units.capacity(), self.chosen.capacity(), self.words.len()]
     }
 
     /// Shapes `text`, which has no separators and starts at `byte` of the whole, and writes its glyphs from `x` on.
@@ -489,6 +499,14 @@ impl Shaper {
         let first = self.glyphs.len();
         let units = &self.units[run.units.clone()];
         let groups = &self.groups[run.units.clone()];
+        let in_text = |glyph: &Glyph| Glyph { cluster: groups[glyph.cluster as usize], ..*glyph };
+        if !run.hidden()
+            && self.keep
+            && let Some(word) = self.words.find(run, units)
+        {
+            self.glyphs.extend(word.iter().map(in_text));
+            return first..self.glyphs.len();
+        }
         if run.hidden() || !self.answer.shape(&self.analyzer, units, run, face) {
             // One glyph with no ink for each character.
             let [from, to] =
@@ -513,9 +531,13 @@ impl Shaper {
                 id,
                 advance: answer.advances[i],
                 offset: answer.offsets[i],
-                cluster: groups[unit],
+                cluster: unit as u32,
             });
         }
+        if self.keep {
+            self.words.keep(&self.glyphs[first..]);
+        }
+        self.glyphs[first..].iter_mut().for_each(|glyph| *glyph = in_text(glyph));
         first..self.glyphs.len()
     }
 

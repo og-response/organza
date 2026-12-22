@@ -28,7 +28,7 @@ fn bits(run: &ShapedRun) -> Vec<u32> {
 fn ordinary(text: &mut Text, font: FontId, size: f32, source: &str) -> ShapedRun {
     let metrics = text.faces.get(font).map_or(FontMetrics::default(), |face| face.metrics(size));
     let mut run = ShapedRun { metrics, ..ShapedRun::default() };
-    text.shaper.shape(&text.fonts, &mut text.faces, font, size, source, &mut run);
+    text.shaper.shape(&text.fonts, &mut text.faces, font, size, source, false, &mut run);
     run
 }
 
@@ -228,11 +228,11 @@ fn a_long_text_gives_its_memory_back() {
     let (_renderer, mut text) = text_system();
     let font = text.font(&FontSpec::default());
     text.shape(font, 14., &"word ".repeat(20_000));
-    assert_eq!(text.shaper.kept(), [0; 2]);
+    assert_eq!(text.shaper.kept(), [0; 3]);
     text.shape(font, 14., "a\nb");
     assert!(text.shaper.kept()[0] > 0, "a short one keeps it");
     text.release();
-    assert_eq!(text.shaper.kept(), [0; 2]);
+    assert_eq!(text.shaper.kept(), [0; 3]);
 }
 
 /// The first and the last character of blocks that no font of text has whole, and of two that run to the left.
@@ -271,7 +271,7 @@ fn what_is_kept_of_the_texts_before_changes_nothing_in_a_text() {
     let mut fresh = Text::new(&renderer);
     let mut random = Random(11);
     let mut seen: Vec<String> = Vec::new();
-    let mut most = [0; 2];
+    let mut most = [0; 3];
     for round in 0..3000 {
         let blocks = [0; 2].map(|_| BLOCKS[random.next(BLOCKS.len())]);
         let letters = 1 + random.next(5);
@@ -299,7 +299,7 @@ fn what_is_kept_of_the_texts_before_changes_nothing_in_a_text() {
         }
         fresh.shaper.release();
     }
-    assert!(most[1] > 1000, "{most:?}");
+    assert!(most[1] > 1000 && (1000..=words::MAX_WORDS).contains(&most[2]), "{most:?}");
 }
 
 /// The name of a table of a font, and its bytes.
@@ -478,7 +478,7 @@ fn a_release_gives_back_all_that_can_be_made_again() {
     }
     assert!(text.glyphs.len() > 5 && text.simple.known(font) > 0);
     text.release();
-    assert_eq!((text.glyphs.capacity(), text.simple.known(font), text.shaper.kept()), (0, 0, [0; 2]));
+    assert_eq!((text.glyphs.capacity(), text.simple.known(font), text.shaper.kept()), (0, 0, [0; 3]));
     let (mask, colour) = renderer.atlases();
     assert!(mask.borrow().read(0, 0, 1, 1).is_empty() && colour.borrow().read(0, 0, 1, 1).is_empty());
 }

@@ -7,6 +7,7 @@
 //!   text lacks.
 //! - `faces` holds the faces in use, and what is read from each.
 //! - `shape` splits a text into runs, has DirectWrite shape them, and puts their glyphs in the order they are seen in.
+//! - `words` keeps the glyphs of the words that `shape` has shaped.
 //! - `simple` shapes text of Latin, Greek and Cyrillic letters, digits and signs without a call to the system or an
 //!   allocation, from advances it learned from DirectWrite's answers.
 //! - `outline` reads the outline of a glyph, and `raster` draws it: grey, without hints, at a quarter of a pixel.
@@ -23,6 +24,7 @@ mod raster;
 mod script;
 mod shape;
 mod simple;
+mod words;
 
 use std::borrow::Cow;
 
@@ -177,7 +179,7 @@ impl TextBackend for Text {
         if fast == Fast::Shaped {
             return;
         }
-        self.shaper.shape(&self.fonts, &mut self.faces, font, size, text, out);
+        self.shaper.shape(&self.fonts, &mut self.faces, font, size, text, fast == Fast::Refused, out);
         if fast == Fast::Unknown
             && let Some(plan) = self.faces.get(font).and_then(|face| face.plan())
         {
