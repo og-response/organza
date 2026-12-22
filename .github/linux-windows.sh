@@ -1,14 +1,29 @@
 #!/bin/sh
 # Runs the tests that need a window: those of X11 on a server without a screen,
-# and those of Wayland in Sway without one.
+# those of Wayland in Sway without one, and what a screen reader finds in a window.
 set -eu
+if [ "${1-}" = each ]; then
+    # Each test has a process of its own: one that crashes does not hide the others.
+    answer=0
+    for name in $(cargo test -q -p organza-linux --lib --locked -- --ignored --list "$2" | sed -n 's/: test$//p'); do
+        cargo test -q -p organza-linux --lib --locked -- --ignored --exact --nocapture "$name" || {
+            answer=$?
+            echo "FAILED: $name"
+        }
+    done
+    exit "$answer"
+fi
 cargo test -p organza-linux --lib --locked --no-run
+cargo build -p organza-desktop --example window --locked
 # The pointers that the tests look at.
 export XCURSOR_THEME=DMZ-White
 answer=0
 echo '::group::X11'
+xvfb-run -a -s '-screen 0 1280x800x24' sh "$0" each x11::tests || answer=$?
+echo '::endgroup::'
+echo '::group::A screen reader'
 xvfb-run -a -s '-screen 0 1280x800x24' \
-    cargo test -p organza-linux --lib --locked -- --ignored --test-threads=1 --nocapture x11::tests || answer=$?
+    dbus-run-session -- python3 .github/screen-reader.py target/debug/examples/window || answer=$?
 echo '::endgroup::'
 echo '::group::Wayland'
 XDG_RUNTIME_DIR=$(mktemp -d)
@@ -35,7 +50,7 @@ for _ in $(seq 100); do
     sleep 0.1
 done
 swaymsg -t get_outputs
-cargo test -p organza-linux --lib --locked -- --ignored --test-threads=1 --nocapture wayland::tests || answer=$?
+sh "$0" each wayland::tests || answer=$?
 kill "$sway" || true
 echo '::endgroup::'
 if [ "$answer" != 0 ]; then

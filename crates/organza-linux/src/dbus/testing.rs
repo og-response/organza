@@ -2,7 +2,7 @@
 
 use std::io::{self, PipeReader, PipeWriter, Read, Write, pipe};
 
-use super::{Kind, Message, Value};
+use super::{Message, Value};
 
 /// The two directions of a socket.
 pub struct Duplex(PipeReader, PipeWriter);
@@ -45,7 +45,7 @@ impl Duplex {
     }
 
     pub fn answer(&mut self, call: &Message, body: Vec<Value>) {
-        self.say(&Message { serial: 1, reply_to: Some(call.serial), body, ..Message::new(Kind::Answer) });
+        self.say(&Message { serial: 1, ..call.answer(body) });
     }
 
     pub fn say(&mut self, message: &Message) {
@@ -58,5 +58,5 @@ pub fn text(text: &str) -> Value {
 }
 
 pub fn signal(path: &str, interface: &str, member: &str, body: Vec<Value>) -> Message {
-    Message { kind: Kind::Signal, serial: 9, ..Message::call("", path, interface, member, body) }
+    Message { serial: 9, ..Message::signal(path, interface, member, body) }
 }

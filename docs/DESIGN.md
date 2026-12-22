@@ -67,9 +67,9 @@ and paint something on every frame where anything changes.
 
 Organza is a renderer, a layout engine and input routing, with a set of ready
 widgets on top. The core describes the page as an access tree, which the macOS
-crate hands to VoiceOver and the Windows crate to UI Automation. Missing so far:
-selecting text with a screen reader, accessibility on Linux, more than one window,
-backdrop blur, gradient text and exit animations. The core's code size and
+crate hands to VoiceOver, the Windows crate to UI Automation and the Linux crate to
+AT-SPI. Missing so far: selecting text with a screen reader on macOS and Windows,
+more than one window, backdrop blur, gradient text and exit animations. The core's code size and
 dependency count are small partly for that reason; see BENCHMARKS.md for what is
 measured.
 
@@ -338,7 +338,15 @@ draws one itself, with a shadow that resizes it (`title_bar.rs`, `wayland/frame.
 surfaces around that of the page. The page and its renderer know nothing of them.
 
 What the desktop offers over D-Bus goes through a client of a few hundred lines
-(`dbus.rs`): the dialogs that choose files, and whether windows are dark.
+(`dbus.rs`): the dialogs that choose files, whether windows are dark, and the bus on
+which programs describe themselves to a screen reader (`access.rs`).
+
+That description has a thread of its own (`access/link.rs`), which starts after the first
+frame and sleeps until the desktop says that somebody wants to know. From then on the
+window hands it the access tree after each frame that may have changed it. The thread
+keeps the last one, answers what is asked from it, and says what differs from the one
+before. So a question waits for no frame, and a frame for no question; only what a
+reader changes or looks up by its place goes to the window, as a job of its queue.
 
 ## Shaping simple text with cosmic-text
 

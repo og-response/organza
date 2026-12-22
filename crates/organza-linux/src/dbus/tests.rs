@@ -39,7 +39,8 @@ fn everything() -> Vec<Value> {
 
 #[test]
 fn every_value_comes_back_as_it_was_written() {
-    let message = Message { serial: 5, ..Message::call("to.me", "/a", "in.ter", "Face", everything()) };
+    let call = Message::call("to.me", "/a", "in.ter", "Face", everything());
+    let message = Message { serial: 5, flags: Message::NO_ANSWER | Message::NO_START, ..call };
     let bytes = message.to_bytes().unwrap();
     let mut stream = Cursor::new([bytes.clone(), bytes].concat());
     assert_eq!(Message::read(&mut stream).unwrap(), message);

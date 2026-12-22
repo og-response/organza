@@ -31,6 +31,8 @@ pub enum Kind {
 pub struct Message {
     /// What it is.
     pub kind: Kind,
+    /// How it is to be taken: [`Message::NO_ANSWER`] and [`Message::NO_START`].
+    pub flags: u8,
     /// Its number among those of the sender. [`super::Bus::send`] gives it.
     pub serial: u32,
     /// The number of the call that it answers.
@@ -52,10 +54,16 @@ pub struct Message {
 }
 
 impl Message {
+    /// The flag of a call whose sender waits for no answer.
+    pub const NO_ANSWER: u8 = 1;
+    /// The flag of a call that starts no program that is not running.
+    pub const NO_START: u8 = 2;
+
     /// A message of `kind` with nothing in it.
     pub fn new(kind: Kind) -> Message {
         Message {
             kind,
+            flags: 0,
             serial: 0,
             reply_to: None,
             path: String::new(),
@@ -78,6 +86,23 @@ impl Message {
             body,
             ..Message::new(Kind::Call)
         }
+    }
+
+    /// Tells everyone who listens the signal `member` of `interface` of the object at `path`.
+    pub fn signal(path: &str, interface: &str, member: &str, body: Vec<Value>) -> Message {
+        Message { kind: Kind::Signal, ..Message::call("", path, interface, member, body) }
+    }
+
+    /// Answers this call with `body`.
+    pub fn answer(&self, body: Vec<Value>) -> Message {
+        let (reply_to, destination) = (Some(self.serial), self.sender.clone());
+        Message { reply_to, destination, body, ..Message::new(Kind::Answer) }
+    }
+
+    /// Answers this call, which fails with the error `name` and says why.
+    pub fn refusal(&self, name: &str, why: &str) -> Message {
+        let error = name.into();
+        Message { kind: Kind::Error, error, ..self.answer(vec![Value::Text(why.into())]) }
     }
 
     /// Whether it is the signal `member` of `interface`.
@@ -103,7 +128,7 @@ impl Message {
         let field = |(code, value): (u8, Option<Value>)| {
             Some(Value::Struct(vec![Value::Byte(code), Value::Variant(Box::new(value?))]))
         };
-        let mut message = Writer { bytes: vec![b'l', self.kind as u8, 0, VERSION] };
+        let mut message = Writer { bytes: vec![b'l', self.kind as u8, self.flags, VERSION] };
         message.u32(u32::try_from(body.bytes.len()).unwrap_or(u32::MAX));
         message.u32(self.serial);
         message.value(&Value::Array("(yv)".into(), fields.into_iter().filter_map(field).collect()))?;
@@ -140,7 +165,7 @@ impl Message {
             return Err(io::ErrorKind::UnexpectedEof.into());
         }
         let kind = [Kind::Call, Kind::Answer, Kind::Error, Kind::Signal].into_iter().find(|k| *k as u8 == bytes[1]);
-        let mut message = Message { serial, ..Message::new(kind.unwrap_or(Kind::Unknown)) };
+        let mut message = Message { serial, flags: bytes[2], ..Message::new(kind.unwrap_or(Kind::Unknown)) };
         let mut types = String::new();
         let mut reader = Reader { bytes: &bytes, at: 12, big };
         let fields = reader.values("a(yv)")?;

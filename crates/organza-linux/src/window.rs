@@ -4,6 +4,7 @@
 //!
 //! - `wayland` and `x11`: the two systems that show windows, each a [`Host`].
 //! - `keyboard`: the keys of the user, which both give as numbers.
+//! - `access`: the page for a screen reader.
 //!
 //! [`Live`] is the page and what draws it. One step of the loop gives it what the
 //! host heard, the closures that other threads queued, and then a turn, which
@@ -28,6 +29,7 @@ use organza::{
 };
 use organza_shell::{Edge, KeyPress, Modifiers, Shell, Turn, Wheel, queue};
 
+use crate::access::{self, Place, link::Link};
 use crate::renderer::Renderer;
 use crate::sys::poll::Wait;
 use crate::text::Text;
@@ -149,6 +151,9 @@ pub trait Host {
 
     fn page(&self) -> Page;
 
+    /// Where the page is on the screen.
+    fn place(&self) -> Place;
+
     /// Sends what was asked, and hears what the system says. It sleeps until then, or until one of
     /// `others` has something to read, or as long as `until` says. It does not when an event waits already.
     fn wait(&self, others: &[RawFd], until: Wait) -> io::Result<()>;
@@ -246,6 +251,19 @@ pub struct Live {
     composing: bool,
     shape: Shape,
     caret: Option<Rect>,
+    readers: Readers,
+}
+
+/// What screen readers are told of the window.
+struct Readers {
+    /// The thread that tells them, once the window is there. An error: there is none.
+    link: Option<io::Result<Link>>,
+    title: String,
+    /// Whether the window has the keyboard.
+    has_keyboard: bool,
+    /// The place that they were told last, when somebody listens, and whether something may have changed since.
+    shown_at: Option<Place>,
+    is_new: bool,
 }
 
 impl Live {
@@ -260,6 +278,7 @@ impl Live {
         let page = host.page();
         renderer.resize(page.width, page.height);
         let text = Text::with_app_fonts(&renderer, options.fonts);
+        let title = options.title;
         let mut ui = Ui::new(Box::new(text), size_in_points(&page), page.scale as f32, div().size_full());
         ui.set_clipboard(host.clipboard());
         ui.set_window_maximized(page.maximized);
@@ -283,6 +302,7 @@ impl Live {
             composing: false,
             shape: Shape::Of(Cursor::Default),
             caret: None,
+            readers: Readers { link: None, title, has_keyboard: false, shown_at: None, is_new: false },
         })
     }
 
@@ -290,11 +310,33 @@ impl Live {
     fn run(&mut self) -> io::Result<()> {
         while !self.closed {
             let rest = self.step()?;
+            // It costs the first frame nothing.
+            self.listen_to_readers();
             if !self.closed {
                 self.host.wait(&[self.alarm.end.as_raw_fd()], rest)?;
             }
         }
         Ok(())
+    }
+
+    /// From now on a screen reader is told of the window, when there is one.
+    pub fn listen_to_readers(&mut self) {
+        self.readers.link.get_or_insert_with(Link::start);
+    }
+
+    /// Shows screen readers the page, when something may have changed.
+    fn tell_readers(&mut self) {
+        let Some(Ok(link)) = &self.readers.link else { return };
+        if !link.is_wanted() {
+            self.readers.shown_at = None;
+            return;
+        }
+        let place = Some(self.host.place());
+        if std::mem::replace(&mut self.readers.shown_at, place) != place || self.readers.is_new {
+            self.readers.is_new = false;
+            let (title, has_keyboard) = (&self.readers.title, self.readers.has_keyboard);
+            link.show(access::Page::new(self.shell.ui(), title, has_keyboard, self.host.place()));
+        }
     }
 
     /// One step of the loop: the page hears what happened, and draws if it has to. Says how long to sleep then.
@@ -305,6 +347,7 @@ impl Live {
         }
         self.alarm.stop();
         for job in queue::take_all() {
+            self.readers.is_new = true;
             self.shell.run_job(job);
         }
         self.follow_composition();
@@ -316,6 +359,7 @@ impl Live {
         let late = self.drawn + LONGEST_FRAME;
         self.see(self.visible && (self.ready || now < late));
         let rest = if self.ready || !self.seen { self.turn(now)? } else { Wait::Until(late) };
+        self.tell_readers();
         Ok(if queue::pending() { Wait::Not } else { rest })
     }
 
@@ -336,6 +380,7 @@ impl Live {
     }
 
     fn take(&mut self, event: Event) {
+        self.readers.is_new |= !matches!(event, Event::Ready | Event::Moved(_));
         match event {
             Event::Resized => return self.resize(),
             Event::Redraw => return self.shell.request_frame(),
@@ -371,7 +416,10 @@ impl Live {
             Event::Key(press) => {
                 self.shell.key(&press);
             }
-            Event::Focus(focused) => self.shell.focus_changed(focused),
+            Event::Focus(focused) => {
+                self.readers.has_keyboard = focused;
+                self.shell.focus_changed(focused);
+            }
             Event::FilesOver(at, files) => {
                 let ui = self.shell.ui();
                 ui.files_over(ui.window_to_page(at), &files);
@@ -466,6 +514,7 @@ impl Live {
         self.host.frame();
         if self.renderer.present(self.shell.ui())? {
             self.host.drawn();
+            self.readers.is_new = true;
             (self.retry, self.ready, self.drawn) = (RETRY, false, Instant::now());
             return Ok(Wait::Until(self.drawn + LONGEST_FRAME));
         }

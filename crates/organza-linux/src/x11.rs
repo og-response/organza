@@ -32,6 +32,7 @@ use self::pointer::{Did, Place, Pointer};
 use self::screens::Screens;
 use self::server::Stream;
 use self::wire::{Extension, Request, i16_at, u8_at, u16_at, u32_at, u32s};
+use crate::access;
 use crate::keyboard::Keyboard;
 use crate::renderer::Renderer;
 use crate::sys::poll::{self, Wait};
@@ -681,6 +682,13 @@ impl Host for Window {
 
     fn page(&self) -> Page {
         self.state.borrow().page()
+    }
+
+    fn place(&self) -> access::Place {
+        let state = self.state.borrow();
+        let [x, y] = [(state.middle.0, state.size.0), (state.middle.1, state.size.1)]
+            .map(|(middle, side)| f64::from(middle) - f64::from(side / 2));
+        access::Place { x, y, unit: state.scale }
     }
 
     fn wait(&self, others: &[RawFd], until: Wait) -> io::Result<()> {

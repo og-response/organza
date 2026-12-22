@@ -75,7 +75,8 @@ and [ROADMAP.md](ROADMAP.md#done).
   - a window that others cover draws nothing and gives memory back;
   - files are dropped on the node under the pointer, not at the last place it had before the drag;
   - without a GPU the page is drawn by the system's software adapter, only where it changed.
-- Screen readers on Windows, such as Narrator, read the page, press, adjust and edit its controls, and hear what changes.
+- Screen readers on Windows, such as Narrator, and on Linux, such as Orca, read the page, press, adjust and edit its
+  controls, and hear what changes. On Linux they select text as well.
 - The system's dialogs that open and save files and choose a folder, on macOS, Windows and Linux: `Ui::choose_files`,
   `FileDialog`. A window of your own takes them with `Ui::take_file_dialog` and answers with `Ui::answer_file_dialog`.
 - New crate `organza-linux`: Linux without another crate, through Organza's own declarations of Vulkan, Wayland, X11,

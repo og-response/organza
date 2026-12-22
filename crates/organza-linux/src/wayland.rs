@@ -30,6 +30,7 @@ use self::frame::Frame;
 use self::picture::Pictures;
 use self::protocol::{self as p, Kind};
 use self::seat::Seat;
+use crate::access::Place;
 use crate::renderer::Renderer;
 use crate::settings;
 use crate::sys::poll::Wait;
@@ -518,6 +519,11 @@ impl Host for Window {
 
     fn page(&self) -> Page {
         self.state.borrow().page()
+    }
+
+    /// The compositor does not say where a window is.
+    fn place(&self) -> Place {
+        Place { x: 0., y: 0., unit: 1. }
     }
 
     fn wait(&self, others: &[RawFd], until: Wait) -> io::Result<()> {

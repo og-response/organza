@@ -94,6 +94,11 @@ impl<S: Read + Write> Bus<S> {
         self.call_bus("AddMatch", vec![Value::Text(rule.into())]).map(drop)
     }
 
+    /// Whether a message came while a call waited for its answer.
+    pub fn has_early(&self) -> bool {
+        !self.early.is_empty()
+    }
+
     /// The next message that is no answer to a call of this connection. It waits for one.
     pub fn receive(&mut self) -> io::Result<Message> {
         match self.early.pop_front() {

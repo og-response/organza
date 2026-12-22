@@ -4,6 +4,8 @@
 #![deny(unsafe_code)]
 #![warn(missing_docs)]
 
+#[cfg(any(target_os = "linux", all(windows, test)))]
+mod access;
 #[cfg(any(target_os = "linux", windows))]
 mod atlas;
 #[cfg(target_os = "linux")]

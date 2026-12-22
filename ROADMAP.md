@@ -62,8 +62,8 @@ app. Speed claims are measured.
   and the system's file dialogs. `organza-desktop` is this crate on Windows
 - The system's dialogs that choose files, on macOS, Windows and Linux (`Ui::choose_files`)
 - `organza-linux`: Linux without another crate. A window of Wayland or X11, a Vulkan renderer,
-  text with HarfBuzz, FreeType and fontconfig, and the desktop's settings and file dialogs over
-  D-Bus. `organza-desktop` is this crate on Linux. It runs in CI with a software GPU; not yet
+  text with HarfBuzz, FreeType and fontconfig, and the desktop's settings, file dialogs and
+  screen readers over D-Bus. `organza-desktop` is this crate on Linux. It runs in CI with a software GPU; not yet
   tried on a desktop with a real one
 - `organza-desktop`: the crate of the system on Windows and Linux. On macOS, for tests, a wgpu
   renderer that matches Metal within 4 of 255, in a window of winit
@@ -93,12 +93,11 @@ app. Speed claims are measured.
 
 ## After 0.1
 
-1. Accessibility on Linux, over AT-SPI.
-2. Selecting text with a screen reader.
-3. Gradient text and text shadow.
-4. Backdrop blur (frosted glass).
-5. Damage-rect drawing: the GPU redraws only the pixels that changed.
-6. Gallery v2 with every feature.
-7. Exit animations, and animating layout by itself.
+1. Selecting text with a screen reader on macOS and Windows.
+2. Gradient text and text shadow.
+3. Backdrop blur (frosted glass).
+4. Damage-rect drawing: the GPU redraws only the pixels that changed.
+5. Gallery v2 with every feature.
+6. Exit animations, and animating layout by itself.
 8. Wrapping right-to-left paragraphs in reading order.
 9. Reaching the links of a rich text with the keyboard and VoiceOver.

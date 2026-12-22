@@ -139,8 +139,8 @@ GPUI has more features than Organza. Organza is a smaller framework for one plat
 | Access tree in the framework | yes: roles, labels, values, press, adjust, set text | yes: AccessKit tree | W: `organza/src/access.rs:163`, `:193`, `:200`, `:209`. G: `gpui/src/fast/a11y.rs:1`, `gpui/src/_accessibility.rs`, `gpui/Cargo.toml:64` |
 | Screen reader on macOS | partly: tested headless only. Not tried by hand | yes (AccessKit in the macOS crate). Hand tests not known | W: `organza-macos/src/access_element.rs:137`, `README.md:72`. G: `gpui_macos/Cargo.toml:27`, `gpui_macos/src/window.rs` |
 | Screen reader on Windows | partly: UI Automation, tested against the system's client. Not tried by hand with Narrator | yes (AccessKit). Hand tests not known | W: `organza-windows/src/access.rs`. G: `gpui_windows/src/window.rs` |
-| Screen reader on Linux | no | yes (AccessKit). Hand tests not known | G: `gpui_linux/src/linux/x11/window.rs` |
-| Selecting text with a screen reader | no (README says so) | not found in the sources | W: `README.md:73` |
+| Screen reader on Linux | partly: AT-SPI, tested through the library that screen readers use. Not tried by hand with Orca | yes (AccessKit). Hand tests not known | W: `organza-linux/src/access.rs`. G: `gpui_linux/src/linux/x11/window.rs` |
+| Selecting text with a screen reader | on Linux only | not found in the sources | W: `organza-linux/src/access.rs` |
 
 ## Windows, menus and the system
 
@@ -208,6 +208,5 @@ Each point is in the tables above.
 - A dock menu and system notifications.
 - A full SVG renderer and an image cache with loading from URIs.
 - Executors for async work, and entities with observers.
-- Accessibility on Linux as well as macOS and Windows.
 - Embedding a native view.
 - Inspector, profiler and hot reload.

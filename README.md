@@ -86,17 +86,17 @@ dependencies. The full guide is in [docs/GUIDE.md](docs/GUIDE.md).
   from other threads, timers with `Ui::wake_at`, and `dark_appearance`.
 - **File dialogs**: the system's own dialogs to open and save files and to choose a
   folder, with `Ui::choose_files`, on macOS, Windows and Linux.
-- **Screen readers**, on macOS and Windows, read the page and press, adjust and edit
-  its controls. Selecting text with one is not there yet. Tested against the system's
-  own interfaces; not yet tried by hand with VoiceOver or Narrator.
+- **Screen readers**, on macOS, Windows and Linux, read the page and press, adjust and
+  edit its controls. Selecting text with one works on Linux only. Tested against the
+  system's own interfaces; not yet tried by hand with VoiceOver, Narrator or Orca.
 - **Tests and pictures**: `Headless` runs frames and keys without a window and
   saves a PNG. The core runs headless in tests with a fake text backend.
 
 ## What it does not have yet
 
 - More than one window.
-- Linux: support for screen readers. The window, on Wayland and X11, runs in CI with a
-  software GPU, and was not yet tried on a desktop with a real GPU.
+- Linux: the window, on Wayland and X11, runs in CI with a software GPU, and was not yet
+  tried on a desktop with a real GPU.
 - Backdrop blur.
 - Gradient text.
 
