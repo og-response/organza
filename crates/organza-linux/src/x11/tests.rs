@@ -328,14 +328,14 @@ fn a_window_follows_its_size_its_scale_and_whether_it_is_shown() {
     let (mut stage, _window, number) = stage(options());
     let mut other = Other::new();
     const SIDES: u16 = 1 << 2 | 1 << 3;
-    other.wire.send(Request::new(CONFIGURE_WINDOW, 0).u32(number).u16(SIDES).u16(0).u32(500).u32(350));
+    other.wire.send(Request::new(CONFIGURE_WINDOW, 0).u32(number).u16(SIDES).u16(0).u32(600).u32(500));
     other.wire.flush().unwrap();
-    stage.run_until("a larger page", |stage| stage.size() == (500., 350.));
-    stage.run_until("its pixels", |_| other.pixel(number, (499., 349.)) == Some(testing::PAGE));
+    stage.run_until("a larger page", |stage| stage.size() == (600., 500.));
+    stage.run_until("its pixels", |_| other.pixel(number, (599., 499.)) == Some(testing::PAGE));
     let root = other.wire.setup.root;
     change_property(&mut other.wire, root, RESOURCES, TEXT, 8, b"Xft.dpi:\t192\n");
     other.wire.flush().unwrap();
-    stage.run_until("a page of another scale", |stage| stage.size() == (250., 175.));
+    stage.run_until("a page of another scale", |stage| stage.size() == (300., 250.));
     stage.run_until("a bar twice as high", |_| other.pixel(number, (10., 55.)) == Some(testing::BAR));
     change_property(&mut other.wire, root, RESOURCES, TEXT, 8, b"");
     other.wire.send(Request::new(UNMAP_WINDOW, 0).u32(number));
