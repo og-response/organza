@@ -260,6 +260,7 @@ impl Ui {
         self.paint_dirty = dirty;
         self.paint_dirty.clear();
         self.encode_pending();
+        self.freed_instances = Vec::new();
         self.build_plan();
         self.shapes.collect(self.frame, SPARE_FRAMES);
         self.drop_old_spares();
@@ -590,12 +591,16 @@ impl Ui {
             self.layers[l as usize].epoch = self.layers[l as usize].epoch.wrapping_add(1);
         }
         let epoch = self.layers[l as usize].epoch;
+        // A new layer is encoded into the list a freed one left, which has grown already.
+        let reused =
+            !partial && self.layers[l as usize].instances.capacity() == 0 && self.freed_instances.capacity() > 0;
         let (out, old) = if partial {
             let mut spare = std::mem::take(&mut self.layers[l as usize].spare);
             spare.clear();
             (spare, std::mem::take(&mut self.layers[l as usize].instances))
         } else {
-            let mut out = std::mem::take(&mut self.layers[l as usize].instances);
+            let list = if reused { &mut self.freed_instances } else { &mut self.layers[l as usize].instances };
+            let mut out = std::mem::take(list);
             out.clear();
             (out, Vec::new())
         };
@@ -617,7 +622,11 @@ impl Ui {
                 self.encode_node(c, origin, 1., NO_CLIP, false, &mut enc);
             }
         }
-        let Encoding { out, mut cmds, mut seg, copied, changed, .. } = enc;
+        let Encoding { mut out, mut cmds, mut seg, copied, changed, .. } = enc;
+        if reused && out.len() < out.capacity() / 2 {
+            let own = out.to_vec();
+            self.freed_instances = std::mem::replace(&mut out, own);
+        }
         flush(&mut cmds, &mut seg, out.len());
         self.work.layers_encoded += 1;
         self.work.instances_encoded += out.len() as u32 - copied;

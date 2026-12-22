@@ -649,6 +649,9 @@ pub struct Ui {
     free_layers: Vec<u32>,
     /// How many freed layers kept the room of their lists.
     pub(crate) kept_layers: usize,
+    /// The largest list of a layer freed since the last frame that kept none. A layer that is new in the next frame is
+    /// encoded into it, and the frame drops it.
+    pub(crate) freed_instances: Vec<Instance>,
     /// The top node: the root layer's root. It is the user's element, or a
     /// full-size parent of it when the element asks for a layer.
     pub(crate) root: u32,
@@ -771,6 +774,7 @@ impl Ui {
             layers: Vec::new(),
             free_layers: Vec::new(),
             kept_layers: 0,
+            freed_instances: Vec::new(),
             root: NONE,
             page: NONE,
             text,
@@ -1446,9 +1450,12 @@ impl Ui {
                 l.spare_cmds.clear();
                 l.dirty.clear();
             } else {
-                l.instances = Vec::new();
+                for list in [std::mem::take(&mut l.instances), std::mem::take(&mut l.spare)] {
+                    if list.capacity() > self.freed_instances.capacity() {
+                        self.freed_instances = list;
+                    }
+                }
                 l.cmds = Vec::new();
-                l.spare = Vec::new();
                 l.spare_cmds = Vec::new();
                 l.dirty = Vec::new();
             }
