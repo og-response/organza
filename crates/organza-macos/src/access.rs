@@ -15,6 +15,8 @@ pub enum Change {
     Label(NodeId),
     /// The value of the node differs, or a text's label does.
     Value(NodeId),
+    /// Other children of the node are selected.
+    Selection(NodeId),
     /// The focus moved to the node.
     Focus(NodeId),
 }
@@ -55,7 +57,7 @@ impl Snapshot {
 }
 
 /// The changes from `old` to `new`, in the order the system needs them: the
-/// nodes that went, the layout, the labels, the values, and the focus.
+/// nodes that went, the layout, the labels, the values, the selections and the focus.
 pub fn changes(old: &Snapshot, new: &Snapshot) -> Vec<Change> {
     let mut out: Vec<Change> =
         old.nodes.iter().filter(|n| new.node(n.id).is_none()).map(|n| Change::Gone(n.id)).collect();
@@ -69,6 +71,17 @@ pub fn changes(old: &Snapshot, new: &Snapshot) -> Vec<Change> {
             .filter(|(o, n)| o.value != n.value || (is_text_pair(o, n) && o.label != n.label))
             .map(|(_, n)| Change::Value(n.id)),
     );
+    // A chosen item may come, go or change.
+    let chosen = |s: &Snapshot, n: &AccessNode| s.node(n.id).is_some_and(|n| n.selected);
+    let came = new.nodes.iter().filter(|n| n.selected && !chosen(old, n));
+    let went = old.nodes.iter().filter(|n| n.selected && !chosen(new, n));
+    let mut lists: Vec<NodeId> = Vec::new();
+    for list in came.chain(went).filter_map(|n| n.parent) {
+        if new.node(list).is_some() && !lists.contains(&list) {
+            lists.push(list);
+        }
+    }
+    out.extend(lists.into_iter().map(Change::Selection));
     if let Some(id) = new.focused().filter(|&id| old.focused() != Some(id)) {
         out.push(Change::Focus(id));
     }
@@ -110,6 +123,8 @@ mod tests {
             bounds: Rect::default(),
             focusable: false,
             focused: false,
+            disabled: false,
+            selected: false,
             can_press: false,
             can_adjust: false,
         }
@@ -225,6 +240,34 @@ mod tests {
         let mut new = old.clone();
         new.value = AccessValue::Number { now: 2., min: 0., max: 4. };
         assert_eq!(changes(&snap(vec![old]), &snap(vec![new])), vec![Change::Value(a)]);
+    }
+
+    #[test]
+    fn items_that_are_selected_give_one_change_of_their_list() {
+        let [list, a, b, c, _] = ids()[..] else { unreachable!() };
+        let item = |id, on| AccessNode { selected: on, ..node(id, Some(list), Role::ListItem) };
+        let page =
+            |on: [bool; 3]| snap(vec![node(list, None, Role::List), item(a, on[0]), item(b, on[1]), item(c, on[2])]);
+        assert_eq!(changes(&page([true, false, false]), &page([false, false, true])), vec![Change::Selection(list)]);
+        assert_eq!(changes(&page([true, false, false]), &page([true, false, false])), vec![]);
+    }
+
+    #[test]
+    fn a_chosen_item_that_comes_or_goes_changes_the_selection_of_its_list() {
+        let [list, a, b, ..] = ids()[..] else { unreachable!() };
+        let page = |chosen: &[(NodeId, bool)]| {
+            let item = |&(id, on)| AccessNode { selected: on, ..node(id, Some(list), Role::ListItem) };
+            snap(std::iter::once(node(list, None, Role::List)).chain(chosen.iter().map(item)).collect())
+        };
+        let (one, both) = (page(&[(a, false)]), page(&[(a, false), (b, true)]));
+        assert_eq!(changes(&one, &both), vec![Change::Layout, Change::Selection(list)]);
+        assert_eq!(changes(&both, &one), vec![Change::Gone(b), Change::Layout, Change::Selection(list)]);
+        let two = page(&[(a, false), (b, false)]);
+        assert_eq!(changes(&one, &two), vec![Change::Layout], "an item that is not chosen changes no selection");
+        let gone = [list, b].map(Change::Gone).to_vec();
+        let rest = snap(vec![node(a, None, Role::Text)]);
+        assert_eq!(changes(&both, &rest)[..2], gone, "a list that went has no selection");
+        assert!(!changes(&both, &rest).contains(&Change::Selection(list)));
     }
 
     #[test]

@@ -79,3 +79,5 @@ and [ROADMAP.md](ROADMAP.md#done).
   `Rc`. `decode_image` keeps nothing of the images before on such a thread.
 - `load_image_within` and `decode_image_within` in `organza-macos`: an image decoded at the size it is shown in,
   upright. A photo of 24 million pixels takes 7 to 16 MB on its way from its file to 512 pixels, not 220 to 330 MB.
+- `Role::List` and `Role::ListItem`, `El::access_selected` and `El::access_disabled`: a screen reader hears which items
+  of a list are chosen, and which controls cannot be used now.

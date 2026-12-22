@@ -31,6 +31,8 @@ unsafe extern "C-unwind" {
     static NSAccessibilityLinkRole: &'static NSString;
     static NSAccessibilityTextFieldRole: &'static NSString;
     static NSAccessibilityTextAreaRole: &'static NSString;
+    static NSAccessibilityListRole: &'static NSString;
+    static NSAccessibilityRowRole: &'static NSString;
     static NSAccessibilitySwitchSubrole: &'static NSString;
     static NSAccessibilityDialogSubrole: &'static NSString;
 
@@ -39,6 +41,7 @@ unsafe extern "C-unwind" {
     static NSAccessibilityTitleChangedNotification: &'static NSString;
     static NSAccessibilityUIElementDestroyedNotification: &'static NSString;
     static NSAccessibilityValueChangedNotification: &'static NSString;
+    static NSAccessibilitySelectedChildrenChangedNotification: &'static NSString;
 
     fn NSAccessibilityRoleDescription(role: *const NSString, subrole: *const NSString) -> *const NSString;
     fn NSAccessibilityUnignoredAncestor(element: *const Object) -> *const Object;
@@ -96,6 +99,8 @@ pub mod role {
         link = NSAccessibilityLinkRole;
         text_field = NSAccessibilityTextFieldRole;
         text_area = NSAccessibilityTextAreaRole;
+        list = NSAccessibilityListRole;
+        row = NSAccessibilityRowRole;
         /// A subrole, of a check box.
         switch = NSAccessibilitySwitchSubrole;
         /// A subrole, of a group.
@@ -115,6 +120,7 @@ pub mod change {
         title = NSAccessibilityTitleChangedNotification;
         destroyed = NSAccessibilityUIElementDestroyedNotification;
         value = NSAccessibilityValueChangedNotification;
+        selected_children = NSAccessibilitySelectedChildrenChangedNotification;
     }
 }
 

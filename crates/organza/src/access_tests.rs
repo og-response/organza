@@ -565,3 +565,38 @@ fn a_press_and_an_adjustment_by_a_screen_reader_hold_no_modifiers() {
     assert_eq!(*seen.borrow(), [KeyModifiers::default(); 2]);
     assert_eq!(ui.modifiers(), held, "the keys are still held for the next click");
 }
+
+#[test]
+fn a_disabled_node_is_listed_and_takes_no_press() {
+    let pressed = Rc::new(Cell::new(false));
+    let press = pressed.clone();
+    let slot = Slot::default();
+    let save = div().role(Role::Button).access_label("Save").on_click(move |_, _| press.set(true)).slot(&slot);
+    let mut ui = ui_of(div().child(save.access_disabled()));
+    let id = slot.get().unwrap();
+    let node = listed(&ui, id).unwrap();
+    assert!(node.disabled && !node.can_press);
+    assert!(!ui.access_press(id) && !pressed.get());
+    ui.set_access(id, |a| a.disabled = false);
+    assert!(ui.access_press(id) && pressed.get());
+}
+
+#[test]
+fn a_list_says_which_of_its_items_are_selected() {
+    let item = |name: &str, on: bool| div().role(Role::ListItem).access_selected(on).child(text(name));
+    let mut ui = ui_of(div().child(div().role(Role::List).child(item("a", true)).child(item("b", false))));
+    let list = kid(&ui, ui.root(), 0);
+    let chosen = |ui: &Ui| ui.access_tree().iter().filter(|n| n.selected).map(|n| n.label.clone()).collect::<Vec<_>>();
+    assert_eq!(roles(&ui), [Role::List, Role::ListItem, Role::ListItem]);
+    assert_eq!(chosen(&ui), ["a"]);
+    ui.set_access(kid(&ui, list, 1), |a| a.selected = true);
+    assert_eq!(chosen(&ui), ["a", "b"]);
+}
+
+#[test]
+fn a_list_item_lists_what_is_under_it_only_when_it_holds_a_control() {
+    let plain = div().role(Role::ListItem).child(text("name")).child(text("size"));
+    let busy = div().role(Role::ListItem).child(text("name")).child(div().on_click(|_, _| {}).child(text("Remove")));
+    let ui = ui_of(div().role(Role::List).child(plain).child(busy));
+    assert_eq!(labels(&ui), ["", "name size", "name Remove", "name", "Remove"]);
+}

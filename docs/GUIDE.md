@@ -1465,8 +1465,8 @@ system when it asks, so VoiceOver can read the page and press, adjust and edit
 its controls. An app that no screen reader asks pays one pointer per node.
 
 Each listed node has a role: Group, Button, CheckBox, Switch, Slider,
-PopUpButton, Menu, MenuItem, Dialog, Image, Text, Heading, Link, TextField or
-TextArea. Set one with `El::role`.
+PopUpButton, Menu, MenuItem, Dialog, List, ListItem, Image, Text, Heading, Link,
+TextField or TextArea. Set one with `El::role`.
 
 What the core works out by itself:
 
@@ -1478,9 +1478,11 @@ What the core works out by itself:
 - A focusable node, or one with a label, is a Group. Other nodes are not
   listed, and their children belong to the nearest listed ancestor.
 - A leaf role (Button, CheckBox, Switch, Slider, PopUpButton, MenuItem, Image,
-  Text, Heading, Link, TextField, TextArea) lists nothing under it.
+  Text, Heading, Link, TextField, TextArea) lists nothing under it. A ListItem
+  lists what is under it only when it holds a focusable node, a clickable node or
+  a node with a role.
 - A label is the one set with `El::access_label`, else the text of the node.
-  A text field has its placeholder. A Button, CheckBox, Switch, MenuItem,
+  A text field has its placeholder. A Button, CheckBox, Switch, MenuItem, ListItem,
   Heading, Link or Image has the shown texts under it, joined by a space.
 - A value is the one set with `El::access_value`, else the text of a text
   input, or the shown option of a select.
@@ -1493,6 +1495,9 @@ What the app should add:
 - `access_label` on an image.
 - `access_label` on a switch, a slider and a select, since their labels are
   not in the tree.
+- `access_selected` on the chosen items of a List, and `access_disabled` on a
+  control that is shown and cannot be used now. Neither changes the look or the
+  handlers, but a screen reader cannot press what is disabled.
 
 Widgets set their own roles and values. A button is a Button, a checkbox a
 CheckBox and a switch a Switch, both with `Toggled` that follows each change.

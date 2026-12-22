@@ -30,6 +30,11 @@ pub enum Role {
     MenuItem,
     /// A panel that asks the user something and blocks the page.
     Dialog,
+    /// Items one under the other or side by side, such as files or messages.
+    List,
+    /// One item of a list. What is under it is listed only when it holds a
+    /// focusable node, a clickable node or a node with a role.
+    ListItem,
     /// A picture.
     Image,
     /// A run of text.
@@ -79,6 +84,10 @@ pub struct Access {
     pub help: Option<String>,
     /// Whether the node, and all it holds, is left out of the tree.
     pub hidden: bool,
+    /// Whether the node is shown but cannot be used now. It takes no press.
+    pub disabled: bool,
+    /// Whether the node is one of those chosen in its list.
+    pub selected: bool,
 }
 
 /// A node of the access tree, as a screen reader sees it.
@@ -102,6 +111,10 @@ pub struct AccessNode {
     pub focusable: bool,
     /// Whether the node has the keyboard focus.
     pub focused: bool,
+    /// Whether the node is shown but cannot be used now.
+    pub disabled: bool,
+    /// Whether the node is one of those chosen in its list.
+    pub selected: bool,
     /// Whether [`Ui::access_press`] clicks the node.
     pub can_press: bool,
     /// Whether [`Ui::access_adjust`] changes the node.
@@ -138,11 +151,19 @@ impl El {
         self.access.get_or_insert_default().hidden = true;
         self
     }
-}
 
-/// Whether a role holds no listed node: nothing under it is listed.
-fn is_leaf(role: Role) -> bool {
-    !matches!(role, Role::Group | Role::Menu | Role::Dialog)
+    /// Tells a screen reader that the node cannot be used now. It changes
+    /// neither the look nor the handlers.
+    pub fn access_disabled(mut self) -> Self {
+        self.access.get_or_insert_default().disabled = true;
+        self
+    }
+
+    /// Tells a screen reader whether the node is chosen in its list.
+    pub fn access_selected(mut self, selected: bool) -> Self {
+        self.access.get_or_insert_default().selected = selected;
+        self
+    }
 }
 
 impl Ui {
@@ -238,13 +259,22 @@ impl Ui {
         let mut inside = parent;
         if let Some(role) = self.access_role(n) {
             out.push(self.access_node(n, parent, role));
-            if is_leaf(role) {
+            if self.is_leaf(n, role) {
                 return;
             }
             inside = Some(self.id(n));
         }
         for &c in self.access_children(n) {
             self.list(c, inside, out);
+        }
+    }
+
+    /// Whether nothing under `n` is listed.
+    fn is_leaf(&self, n: u32, role: Role) -> bool {
+        match role {
+            Role::Group | Role::Menu | Role::Dialog | Role::List => false,
+            Role::ListItem => !self.holds_target(n),
+            _ => true,
         }
     }
 
@@ -319,6 +349,7 @@ impl Ui {
     fn access_node(&self, n: u32, parent: Option<NodeId>, role: Role) -> AccessNode {
         let node = &self.nodes[n as usize];
         let id = self.id(n);
+        let (disabled, selected) = self.access_of(n).map_or((false, false), |a| (a.disabled, a.selected));
         AccessNode {
             id,
             parent,
@@ -329,8 +360,10 @@ impl Ui {
             bounds: self.drawn_bounds(id).unwrap_or_default(),
             focusable: node.focusable,
             focused: self.focused == n,
-            can_press: self.has_on_click(n),
-            can_adjust: role == Role::Slider && self.has_on_key(n),
+            disabled,
+            selected,
+            can_press: !disabled && self.has_on_click(n),
+            can_adjust: !disabled && role == Role::Slider && self.has_on_key(n),
         }
     }
 
@@ -348,6 +381,7 @@ impl Ui {
             | Role::CheckBox
             | Role::Switch
             | Role::MenuItem
+            | Role::ListItem
             | Role::Heading
             | Role::Link
             | Role::Image => self.own_text(n).map_or_else(|| self.shown_texts(n), str::to_string),
