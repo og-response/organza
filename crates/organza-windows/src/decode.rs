@@ -7,8 +7,10 @@ use std::ptr;
 
 use organza::{Image, MAX_IMAGE_SIDE};
 
+use crate::sys::com::allow_any_thread;
 use crate::sys::wic::{
-    CONTAINER_PNG, DECODE_ON_DEMAND, DITHER_NONE, ENCODE_NO_CACHE, IStream, IWICBitmapSource, IWICFormatConverter,
+    COLOR_EXIF, COLOR_PROFILE, CONTAINER_PNG, DECODE_ON_DEMAND, DITHER_NONE, ENCODE_NO_CACHE, EXIF_ADOBE_RGB,
+    EXIF_SRGB, IStream, IWICBitmapFrameDecode, IWICBitmapSource, IWICColorContext, IWICFormatConverter,
     IWICImagingFactory, PALETTE_CUSTOM, PIXELS_BGRA, PIXELS_PRGBA, SEEK_FROM_END, SEEK_FROM_START, SHCreateMemStream,
     WICCreateImagingFactory_Proxy, WINCODEC_SDK_VERSION,
 };
@@ -17,7 +19,8 @@ use crate::sys::{Com, Failed, Guid, HResult};
 /// Decodes the first picture of PNG, JPEG, GIF, TIFF, BMP or ICO bytes, and of
 /// WebP, HEIC and AVIF ones where Windows has their extension. `None` when the
 /// system cannot decode them, or when the image has a side above
-/// [`MAX_IMAGE_SIDE`] or more than 64 million pixels. Callable from any thread.
+/// [`MAX_IMAGE_SIDE`] or more than 64 million pixels. The colours are those of
+/// sRGB, whatever profile the file has. Callable from any thread.
 pub fn decode_image(bytes: &[u8]) -> Option<Image> {
     decode(bytes).ok().flatten()
 }
@@ -91,15 +94,152 @@ fn decode(bytes: &[u8]) -> Result<Option<Image>, Failed> {
         let frame = Com::made("GetFrame", |out| decoder.GetFrame(0, out))?;
         let (mut width, mut height) = (0, 0);
         frame.GetSize(&mut width, &mut height).ok("GetSize")?;
-        if !fits_decode_limit(width as usize, height as usize) {
+        let canvas = gif_canvas(bytes).unwrap_or(Canvas { width, height, left: 0, top: 0 });
+        let fits = |width: u32, height: u32| fits_decode_limit(width as usize, height as usize);
+        if !fits(width, height) || !fits(canvas.width, canvas.height) {
             return Ok(None);
         }
-        let pixels = converted(&factory, &frame, &PIXELS_PRGBA)?;
-        // At most 64 million pixels of four bytes, so the size is far below 4 GB.
-        let mut rgba = vec![0u8; width as usize * height as usize * 4];
-        pixels.CopyPixels(ptr::null(), width * 4, rgba.len() as u32, rgba.as_mut_ptr()).ok("CopyPixels")?;
-        Ok(Image::new(width, height, rgba))
+        let rgba = match in_srgb(&factory, &frame, width, height) {
+            Some(rgba) => rgba,
+            None => premultiplied(&factory, &frame, width, height)?,
+        };
+        let whole = Canvas { width, height, left: 0, top: 0 };
+        let rgba = if canvas == whole { rgba } else { canvas.with(&rgba, width) };
+        Ok(Image::new(canvas.width, canvas.height, rgba))
     }
+}
+
+/// The pixels of `source`, premultiplied, red first. The size is within the limit.
+fn premultiplied(
+    factory: &IWICImagingFactory,
+    source: &IWICBitmapSource,
+    width: u32,
+    height: u32,
+) -> Result<Vec<u8>, Failed> {
+    let pixels = converted(factory, source, &PIXELS_PRGBA)?;
+    // At most 64 million pixels of four bytes, so the size is far below 4 GB.
+    let mut rgba = vec![0u8; width as usize * height as usize * 4];
+    // SAFETY: the buffer has the size that the call is told, which is that of all rows.
+    unsafe { pixels.CopyPixels(ptr::null(), width * 4, rgba.len() as u32, rgba.as_mut_ptr()) }.ok("CopyPixels")?;
+    Ok(rgba)
+}
+
+/// The pixels of `frame` with its colours brought to sRGB. `None` when the file
+/// does not say that they are others, or the system cannot make use of what it says.
+fn in_srgb(factory: &IWICImagingFactory, frame: &IWICBitmapFrameDecode, width: u32, height: u32) -> Option<Vec<u8>> {
+    let from = colours_of(factory, frame).ok().flatten()?;
+    // Unlike the decoders, the transform needs an apartment.
+    allow_any_thread();
+    let transformed = |source: &IWICBitmapSource| {
+        // SAFETY: the transform keeps its own references to what it is given.
+        let transform = unsafe {
+            let to = Com::made("CreateColorContext", |out| factory.CreateColorContext(out))?;
+            to.InitializeFromExifColorSpace(EXIF_SRGB).ok("InitializeFromExifColorSpace")?;
+            let transform = Com::made("CreateColorTransformer", |out| factory.CreateColorTransformer(out))?;
+            transform.Initialize(source, &*from, &*to, &PIXELS_BGRA).ok("IWICColorTransform::Initialize")?;
+            transform
+        };
+        premultiplied(factory, &transform, width, height)
+    };
+    // A picture with a palette has to have its colours written out first. One for
+    // print must not: its four inks are what the profile is about.
+    transformed(frame).or_else(|_| transformed(&**converted(factory, frame, &PIXELS_BGRA)?)).ok()
+}
+
+/// What the file says about the colours of `frame`. `None` when that is nothing, or sRGB.
+fn colours_of(
+    factory: &IWICImagingFactory,
+    frame: &IWICBitmapFrameDecode,
+) -> Result<Option<Com<IWICColorContext>>, Failed> {
+    /// More than a file has: it may say so by a profile and by a number.
+    const MOST: u32 = 16;
+    // SAFETY: the contexts are made before the call that fills them, and it is told how many there are.
+    unsafe {
+        let mut count = 0;
+        frame.GetColorContexts(0, ptr::null(), &mut count).ok("GetColorContexts")?;
+        let contexts = (0..count.min(MOST))
+            .map(|_| Com::made("CreateColorContext", |out| factory.CreateColorContext(out)))
+            .collect::<Result<Vec<_>, _>>()?;
+        let places: Vec<_> = contexts.iter().map(Com::as_ptr).collect();
+        frame.GetColorContexts(places.len() as u32, places.as_ptr(), &mut count).ok("GetColorContexts")?;
+        let kind = |context: &IWICColorContext| {
+            let (mut kind, mut space) = (0, 0);
+            context.GetType(&mut kind).ok("GetType").ok()?;
+            if kind == COLOR_EXIF {
+                context.GetExifColorSpace(&mut space).ok("GetExifColorSpace").ok()?;
+            }
+            Some((kind, space))
+        };
+        let of = |wanted| contexts.iter().find(|context| kind(context) == Some(wanted)).cloned();
+        match of((COLOR_PROFILE, 0)) {
+            Some(profile) if is_srgb(&profile)? => Ok(None),
+            Some(profile) => Ok(Some(profile)),
+            None => Ok(of((COLOR_EXIF, EXIF_ADOBE_RGB))),
+        }
+    }
+}
+
+/// Whether an ICC profile names itself as the one of sRGB. The system does not
+/// look further at such a profile either, but takes three times as long to do nothing.
+fn is_srgb(profile: &IWICColorContext) -> Result<bool, Failed> {
+    let mut size = 0;
+    // SAFETY: the first call only asks for the size, and the second one gets a buffer of that size.
+    let bytes = unsafe {
+        profile.GetProfileBytes(0, ptr::null_mut(), &mut size).ok("GetProfileBytes")?;
+        let mut bytes = vec![0u8; size as usize];
+        profile.GetProfileBytes(size, bytes.as_mut_ptr(), &mut size).ok("GetProfileBytes")?;
+        bytes
+    };
+    // The maker and the model of the device are at these places of the header.
+    Ok(bytes.get(48..56) == Some(b"IEC sRGB"))
+}
+
+/// The whole picture of a GIF, and where its first frame is on it: a frame may cover a part only.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Canvas {
+    width: u32,
+    height: u32,
+    left: u32,
+    top: u32,
+}
+
+impl Canvas {
+    /// The picture with the pixels of the frame, which is `width` wide, on it. The rest is clear.
+    fn with(&self, frame: &[u8], width: u32) -> Vec<u8> {
+        let mut whole = vec![0u8; self.width as usize * self.height as usize * 4];
+        let (row, left) = (self.width as usize * 4, self.left as usize * 4);
+        let below = whole.chunks_exact_mut(row).skip(self.top as usize);
+        for (to, from) in below.zip(frame.chunks_exact(width as usize * 4)) {
+            let to = to.get_mut(left..).unwrap_or_default();
+            let shown = to.len().min(from.len());
+            to[..shown].copy_from_slice(&from[..shown]);
+        }
+        whole
+    }
+}
+
+/// The canvas of a GIF. `None` when the bytes are not one, or end before its first frame.
+fn gif_canvas(bytes: &[u8]) -> Option<Canvas> {
+    /// The bytes of the table of colours that the packed `flags` announce.
+    fn table(flags: u8) -> usize {
+        if flags & 0x80 == 0 { 0 } else { 3 << ((flags & 7) + 1) }
+    }
+    if !(bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a")) {
+        return None;
+    }
+    let number = |at: usize| Some(u32::from(u16::from_le_bytes(*bytes.get(at..)?.first_chunk()?)));
+    let (width, height) = (number(6)?, number(8)?);
+    let mut at = 13 + table(*bytes.get(10)?);
+    // An extension: its kind, and blocks that each begin with their length, up to an empty one.
+    while *bytes.get(at)? == 0x21 {
+        at += 2;
+        while let length @ 1.. = usize::from(*bytes.get(at)?) {
+            at += 1 + length;
+        }
+        at += 1;
+    }
+    let frame = *bytes.get(at)? == 0x2c && width > 0 && height > 0;
+    frame.then_some(Canvas { width, height, left: number(at + 1)?, top: number(at + 3)? })
 }
 
 /// A PNG of `size` bytes of premultiplied RGBA `pixels`.
@@ -178,6 +318,81 @@ mod tests {
         bmp.extend([0; 24]);
         bmp.extend([3, 2, 1, 0]);
         assert_eq!(&*decode_image(&bmp).expect("a BMP").pixels, [1, 2, 3, 255]);
+    }
+
+    /// `png` with an ICC `profile`, written without compression.
+    fn with_profile(png: &[u8], profile: &[u8]) -> Vec<u8> {
+        let sum = profile.iter().fold((1u32, 0u32), |(a, b), &byte| {
+            let a = (a + u32::from(byte)) % 65521;
+            (a, (b + a) % 65521)
+        });
+        let length = profile.len() as u16;
+        let mut chunk = b"iCCPtest\0\0\x78\x01\x01".to_vec();
+        chunk.extend(length.to_le_bytes());
+        chunk.extend((!length).to_le_bytes());
+        chunk.extend(profile);
+        chunk.extend((sum.1 << 16 | sum.0).to_be_bytes());
+        let check = !chunk.iter().fold(!0u32, |crc, &byte| {
+            (0..8).fold(crc ^ u32::from(byte), |crc, _| if crc & 1 == 1 { crc >> 1 ^ 0xedb8_8320 } else { crc >> 1 })
+        });
+        // The signature and the size of the picture are 33 bytes. Then come two chunks, of 29 bytes,
+        // that say the colours are those of sRGB, which a file with a profile does not.
+        let (head, rest) = png.split_at(33);
+        let rest = &rest[29..];
+        [head, &(chunk.len() as u32 - 4).to_be_bytes(), &chunk, &check.to_be_bytes(), rest].concat()
+    }
+
+    /// The system's own profile of sRGB.
+    fn srgb() -> Vec<u8> {
+        let windows = std::env::var("SystemRoot").unwrap();
+        std::fs::read(format!(r"{windows}\System32\spool\drivers\color\sRGB Color Space Profile.icm")).unwrap()
+    }
+
+    #[test]
+    fn colours_with_a_profile_become_those_of_srgb() {
+        let pixels = [[255, 0, 0, 255], [0, 0, 255, 255], [0, 255, 0, 255], [128, 128, 128, 255]].concat();
+        let png = encode_png(&image(4, 1, &pixels)).unwrap();
+        // A profile whose red is the blue of sRGB, and the other way round.
+        let mut swapped = srgb();
+        // Under its own name the system takes it for sRGB without a look.
+        swapped[48..56].fill(0);
+        let place =
+            |profile: &[u8], tag: &[u8; 4]| (132..).step_by(12).find(|&at| profile[at..].starts_with(tag)).unwrap();
+        let (red, blue) = (place(&swapped, b"rXYZ"), place(&swapped, b"bXYZ"));
+        for byte in 4..12 {
+            swapped.swap(red + byte, blue + byte);
+        }
+        let near = |bytes: &[u8], wanted: &[u8]| {
+            let got = decode_image(bytes).expect("a PNG with a profile").pixels;
+            let off = got.iter().zip(wanted).map(|(a, b)| a.abs_diff(*b)).max();
+            assert!(off <= Some(3), "{got:?} is not {wanted:?}");
+        };
+        near(&with_profile(&png, &srgb()), &pixels);
+        near(&with_profile(&png, &swapped), &[&pixels[4..8], &pixels[..4], &pixels[8..]].concat());
+        near(&with_profile(&png, b"not a profile"), &pixels);
+    }
+
+    #[test]
+    fn a_gif_has_the_size_of_the_whole_picture_with_its_first_frame_in_its_place() {
+        // A picture of 4 by 3 with a comment, and a red frame of 1 by 1 at (2, 1).
+        let gif = |left: u8| {
+            let mut gif = b"GIF89a\x04\x00\x03\x00\x80\x00\x00\xff\x00\x00\x00\x00\x00!\xfe\x02hi\x01!\x00,".to_vec();
+            gif.extend([left, 0, 1, 0, 1, 0, 1, 0, 0]);
+            gif.extend(b"\x02\x02D\x01\x00;");
+            gif
+        };
+        let found = decode_image(&gif(2)).expect("a GIF");
+        assert_eq!((found.width, found.height), (4, 3));
+        let red: Vec<usize> = (0..12).filter(|n| found.pixels[n * 4..][..4] == [255, 0, 0, 255]).collect();
+        assert_eq!(red, [4 + 2], "the frame is at its place");
+        assert_eq!(found.pixels.iter().filter(|&&byte| byte != 0).count(), 2, "and the rest is clear");
+        let outside = decode_image(&gif(9)).expect("a GIF whose frame is off its picture");
+        assert!((outside.width, outside.height) == (4, 3) && outside.pixels.iter().all(|&byte| byte == 0));
+        for end in 0..gif(2).len() {
+            let _ = decode_image(&gif(2)[..end]);
+        }
+        let huge = [&b"GIF89a\xff\xff\xff\xff"[..], &gif(2)[10..]].concat();
+        assert!(decode_image(&huge).is_none(), "the limit is on the whole picture");
     }
 
     #[test]

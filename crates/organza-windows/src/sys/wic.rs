@@ -16,6 +16,15 @@ pub const PIXELS_BGRA: Guid = Guid::new(0x6fddc324_4e03_4bfe_b185_3d77768dc90f);
 /// A PNG file.
 pub const CONTAINER_PNG: Guid = Guid::new(0x1b7cfaf4_713f_473c_bbcd_6137425faeaf);
 
+/// The colours of a picture are described by an ICC profile.
+pub const COLOR_PROFILE: u32 = 1;
+/// The colours of a picture are described by a number of the EXIF standard.
+pub const COLOR_EXIF: u32 = 2;
+/// The number of sRGB.
+pub const EXIF_SRGB: u32 = 1;
+/// The number of Adobe RGB.
+pub const EXIF_ADOBE_RGB: u32 = 2;
+
 /// Reads the parts of a file when they are needed.
 pub const DECODE_ON_DEMAND: u32 = 0;
 /// No dithering.
@@ -84,10 +93,32 @@ interface! {
 }
 
 interface! {
+    /// What the numbers of a colour mean.
+    IWICColorContext, IWICColorContextVtable: IUnknown, 0x3c613a02_34b2_44ea_9a7c_45aea9c6fd6d {
+        fn InitializeFromFilename(name: *const u16) -> HResult;
+        fn InitializeFromMemory(profile: *const u8, size: u32) -> HResult;
+        fn InitializeFromExifColorSpace(space: u32) -> HResult;
+        fn GetType(kind: *mut u32) -> HResult;
+        fn GetProfileBytes(size: u32, profile: *mut u8, actual: *mut u32) -> HResult;
+        fn GetExifColorSpace(space: *mut u32) -> HResult;
+    }
+}
+
+interface! {
+    /// The pixels of another source with the colours of another meaning.
+    IWICColorTransform, IWICColorTransformVtable: IWICBitmapSource, 0xb66f034f_d0e2_40ab_b436_6de39e321a94 {
+        fn Initialize(
+            source: *const IWICBitmapSource, from: *const IWICColorContext, to: *const IWICColorContext,
+            format: *const Guid,
+        ) -> HResult;
+    }
+}
+
+interface! {
     /// One picture of a file.
     IWICBitmapFrameDecode, IWICBitmapFrameDecodeVtable: IWICBitmapSource, 0x3b16811b_6a43_4ec9_a813_3d930c13b940 {
         fn GetMetadataQueryReader(reader: *mut *mut c_void) -> HResult;
-        fn GetColorContexts(count: u32, contexts: *mut *mut c_void, actual: *mut u32) -> HResult;
+        fn GetColorContexts(count: u32, contexts: *const *mut IWICColorContext, actual: *mut u32) -> HResult;
         fn GetThumbnail(thumbnail: *mut *mut IWICBitmapSource) -> HResult;
     }
 }
@@ -183,8 +214,8 @@ interface! {
         fn CreateBitmapClipper(clipper: *mut *mut c_void) -> HResult;
         fn CreateBitmapFlipRotator(rotator: *mut *mut c_void) -> HResult;
         fn CreateStream(stream: *mut *mut IWICStream) -> HResult;
-        fn CreateColorContext(context: *mut *mut c_void) -> HResult;
-        fn CreateColorTransformer(transform: *mut *mut c_void) -> HResult;
+        fn CreateColorContext(context: *mut *mut IWICColorContext) -> HResult;
+        fn CreateColorTransformer(transform: *mut *mut IWICColorTransform) -> HResult;
         fn CreateBitmap(
             width: u32, height: u32, format: *const Guid, cache: u32, bitmap: *mut *mut IWICBitmap,
         ) -> HResult;

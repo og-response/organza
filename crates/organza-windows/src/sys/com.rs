@@ -5,6 +5,7 @@ use std::ffi::c_void;
 use std::marker::PhantomData;
 use std::ops::Deref;
 use std::ptr::{self, NonNull};
+use std::sync::Once;
 use std::sync::atomic::{AtomicU32, Ordering, fence};
 use std::{error, fmt, io};
 
@@ -181,6 +182,23 @@ impl<I: Interface> fmt::Debug for Com<I> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "Com({:p})", self.0)
     }
+}
+
+#[link(name = "ole32")]
+unsafe extern "system" {
+    fn CoIncrementMTAUsage(cookie: *mut *mut c_void) -> HResult;
+}
+
+/// Lets a thread that is in no apartment use the parts of the system that need
+/// one, from now on. It changes nothing for a thread that is in one.
+pub fn allow_any_thread() {
+    static ONCE: Once = Once::new();
+    ONCE.call_once(|| {
+        let mut cookie = ptr::null_mut();
+        // SAFETY: there is a place for the cookie, which would only undo the call.
+        // When it fails, what needs an apartment fails and says so.
+        let _ = unsafe { CoIncrementMTAUsage(&mut cookie) };
+    });
 }
 
 /// Declares an interface: its name, the name of its table, the interface it
