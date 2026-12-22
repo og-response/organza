@@ -135,6 +135,7 @@ fn a_spring_position_does_not_depend_on_the_frames_drawn() {
         frame(&mut stepped, t0 + ms(step * 10));
     }
     let mut jumped = page(div().size_full().child(div().h(20.).transition(spring).slot(&a)));
+    let t0 = jumped.now;
     jumped.set_paint(id, |p| p.transform.translate = point(100., 0.));
     jumped.prepare();
     frame(&mut jumped, t0 + ms(700));
