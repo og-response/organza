@@ -64,13 +64,13 @@ pub(crate) struct FlexItem {
 }
 
 impl FlexItem {
-    fn new(style: &Style, node: u32, order: u32, flex: &Flex) -> Self {
+    fn new<const ROW: bool>(style: &Style, node: u32, order: u32, flex: &Flex<ROW>) -> Self {
         let width = flex.inner.width;
         let padding = style.padding.resolve_or_zero(width);
         let border = style.border.resolve_or_zero(width);
         let adjust = box_sizing_adjustment(style, (padding + border).sum_axes());
         // A percent of a main size that comes from the content is not known.
-        let basis = if flex.main_is_definite { flex.inner } else { flex.inner.with_main(flex.row, None) };
+        let basis = if flex.main_is_definite { flex.inner } else { flex.inner.with_main(ROW, None) };
         let size = style.size.resolve(basis).maybe_apply_aspect_ratio(style.aspect_ratio).maybe_add(adjust);
         Self {
             node,
@@ -167,10 +167,9 @@ impl FlexLine {
     }
 }
 
-/// What a flex container makes of its style and of the question it is asked.
-struct Flex {
-    /// The main axis is horizontal.
-    row: bool,
+/// What a flex container makes of its style and of the question it is asked. The main axis is horizontal when `ROW` is
+/// set, so rows and columns each get code of their own that does not ask which one they are.
+struct Flex<const ROW: bool> {
     /// The items run from the end of the main axis.
     reverse: bool,
     rtl: bool,
@@ -199,9 +198,9 @@ struct Flex {
     inner_size: Size<f32>,
 }
 
-impl Flex {
+impl<const ROW: bool> Flex<ROW> {
     fn new(style: &Style, input: &LayoutInput, sizes: &Sizes, padding: Rect<f32>, border: Rect<f32>) -> Self {
-        let row = style.flex_direction.is_row();
+        let row = ROW;
         let rtl = style.direction.is_rtl();
         let gutter = style.scrollbar_gutter();
         let mut inset = padding + border;
@@ -221,7 +220,6 @@ impl Flex {
         };
         let gap = inner.unwrap_or(Size::ZERO);
         Self {
-            row,
             reverse: style.flex_direction.is_reverse(),
             rtl,
             wrap: style.flex_wrap != FlexWrap::NoWrap,
@@ -252,19 +250,19 @@ impl Flex {
         stretch_if_normal(style.align_self.unwrap_or(self.align_items)).resolve_self_relative(
             style.direction,
             own,
-            !self.row,
+            !ROW,
         )
     }
 
     /// How far its inset moves a relative item along the main and the cross axis.
     fn moved_by(&self, style: &Style) -> Size<f32> {
         let inset = style.inset.resolve_insets(self.inner);
-        let (main, cross) = (inset.main(self.row), inset.cross(self.row));
+        let (main, cross) = (inset.main(ROW), inset.cross(ROW));
         let back = |v: Option<f32>| v.map(|v| -v);
-        let main = if self.row && self.rtl { main.end.or(back(main.start)) } else { main.start.or(back(main.end)) };
+        let main = if ROW && self.rtl { main.end.or(back(main.start)) } else { main.start.or(back(main.end)) };
         let cross =
-            if !self.row && self.rtl { back(cross.end).or(cross.start) } else { cross.start.or(back(cross.end)) };
-        Size::ZERO.with_main(self.row, main.unwrap_or(0.)).with_cross(self.row, cross.unwrap_or(0.))
+            if !ROW && self.rtl { back(cross.end).or(cross.start) } else { cross.start.or(back(cross.end)) };
+        Size::ZERO.with_main(ROW, main.unwrap_or(0.)).with_cross(ROW, cross.unwrap_or(0.))
     }
 
     /// The gaps between `count` items or lines on an axis with this gap.
@@ -274,22 +272,22 @@ impl Flex {
 
     /// Takes the main size that is known, if one is.
     fn take_main_size(&mut self) -> bool {
-        let Some(inner) = self.inner.main(self.row) else { return false };
-        self.set_main_size(inner + self.inset.main(self.row).sum(), inner);
+        let Some(inner) = self.inner.main(ROW) else { return false };
+        self.set_main_size(inner + self.inset.main(ROW).sum(), inner);
         true
     }
 
     fn set_main_size(&mut self, outer: f32, inner: f32) {
-        self.size.set_main(self.row, outer);
-        self.inner_size.set_main(self.row, inner);
+        self.size.set_main(ROW, outer);
+        self.inner_size.set_main(ROW, inner);
     }
 
     /// Whether the sizes an item is laid out at are given ones, which percents below it can count on.
     fn definite(&self, item: &FlexItem) -> Size<bool> {
-        let cross = item.stretches(self.row)
-            || item.size.cross(self.row).is_some()
-            || (!self.row && self.has_definite_cross_space);
-        Size::all(self.has_definite_main || item.basis_is_definite).with_cross(self.row, cross)
+        let cross = item.stretches(ROW)
+            || item.size.cross(ROW).is_some()
+            || (!ROW && self.has_definite_cross_space);
+        Size::all(self.has_definite_main || item.basis_is_definite).with_cross(ROW, cross)
     }
 }
 
@@ -324,12 +322,15 @@ pub(crate) fn compute_flex(ui: &mut Ui, n: u32, input: &LayoutInput) -> LayoutOu
     // A size that the style gives is always definite.
     let definite = input.known_dimensions_are_definite.zip_map(given, |definite, given| definite || given.is_none());
     let input = &LayoutInput { known_dimensions: known, known_dimensions_are_definite: definite, ..*input };
-    let mut flex = Flex::new(style, input, &sizes, padding, border);
     let suppresses_baseline = style.contain.suppresses_baseline();
 
     let items = ui.layout_scratch.flex_items.len();
     let lines = ui.layout_scratch.flex_lines.len();
-    let mut output = flex.lay_out(ui, n, input, items, lines);
+    let mut output = if style.flex_direction.is_row() {
+        Flex::<true>::new(style, input, &sizes, padding, border).lay_out(ui, n, input, items, lines)
+    } else {
+        Flex::<false>::new(style, input, &sizes, padding, border).lay_out(ui, n, input, items, lines)
+    };
     ui.layout_scratch.flex_items.cut(items);
     ui.layout_scratch.flex_lines.cut(lines);
     if suppresses_baseline {
@@ -338,7 +339,7 @@ pub(crate) fn compute_flex(ui: &mut Ui, n: u32, input: &LayoutInput) -> LayoutOu
     output
 }
 
-impl Flex {
+impl<const ROW: bool> Flex<ROW> {
     /// The steps of the layout. The items of the container are those of the scratch from `first_item` on, and its
     /// lines those from `first_line` on.
     fn lay_out(
@@ -349,7 +350,7 @@ impl Flex {
         first_item: usize,
         first_line: usize,
     ) -> LayoutOutput {
-        let row = self.row;
+        let row = ROW;
         let known = input.known_dimensions;
         let space = self.available(known, input.available_space);
         if ui.nodes[n as usize].children.is_empty() {
@@ -436,8 +437,8 @@ impl Flex {
         if !self.take_main_size() {
             self.find_main_size(ui, 0..0, space);
         }
-        if input.run_mode == RunMode::ComputeSize && input.axis == RequestedAxis::along(self.row) {
-            return LayoutOutput::from_outer_size(Size::ZERO.with_main(self.row, self.size.main(self.row)));
+        if input.run_mode == RunMode::ComputeSize && input.axis == RequestedAxis::along(ROW) {
+            return LayoutOutput::from_outer_size(Size::ZERO.with_main(ROW, self.size.main(ROW)));
         }
         self.set_cross_size(&[], input.known_dimensions);
         LayoutOutput::from_outer_size(self.size)
@@ -483,7 +484,7 @@ impl Flex {
 
     /// Finds the flex basis of an item, its least main size and its main size before the line is filled.
     fn find_basis(&self, ui: &mut Ui, i: usize, space: Size<AvailableSpace>) {
-        let row = self.row;
+        let row = ROW;
         let mut item = ui.layout_scratch.flex_items[i];
         let (min, max) = item.limits_by_ratio();
         let inner_cross = self.inner.cross(row);
@@ -553,7 +554,7 @@ impl Flex {
     /// The basis that the style of an item gives: a size, or the room to measure the item in. `None` for a basis that
     /// is the size of the content.
     fn given_basis(&self, style: &Style, item: &FlexItem) -> Option<Keyword> {
-        let row = self.row;
+        let row = ROW;
         let parent = if self.main_is_definite { self.inner.main(row) } else { None };
         let stretch = parent.maybe_sub(item.margin.main(row).sum()).maybe_max(0.);
         let basis = style.flex_basis;
@@ -573,7 +574,7 @@ impl Flex {
 
     /// Splits the items into lines.
     fn push_lines(&self, ui: &mut Ui, items: Range<usize>, space: Size<AvailableSpace>) {
-        let row = self.row;
+        let row = ROW;
         let lines = &mut ui.layout_scratch.flex_lines;
         let room = match self.max.main(row) {
             // A main size that comes from the content does not break lines: the content was sized in one.
@@ -609,7 +610,7 @@ impl Flex {
 
     /// Finds the main size of the container from its items.
     fn find_main_size(&mut self, ui: &mut Ui, lines: Range<usize>, space: Size<AvailableSpace>) {
-        let row = self.row;
+        let row = ROW;
         let inset = self.inset.main(row).sum();
         let gap = self.gap.main(row);
         let longest = |ui: &Ui| {
@@ -648,19 +649,19 @@ impl Flex {
         let size = |i: usize| {
             let size = self.content_size(ui, i, space);
             // A row that wraps is as wide as its widest item, which counts when another item has a negative margin.
-            if self.wrap && self.row {
+            if self.wrap && ROW {
                 widest = widest.max(size);
             }
             size
         };
         let total = line.items().map(size).sum::<f32>();
-        widest.max(total + Self::gaps(self.gap.main(self.row), line.len()))
+        widest.max(total + Self::gaps(self.gap.main(ROW), line.len()))
     }
 
     /// The outer main size an item has when the container is sized by its content.
     fn content_size(&self, ui: &mut Ui, i: usize, space: Size<AvailableSpace>) -> f32 {
         let item = ui.layout_scratch.flex_items[i];
-        let margins = item.margin.main(self.row).sum();
+        let margins = item.margin.main(ROW).sum();
         let more = self.contribution(ui, &item, space) - margins - item.basis;
         // The item takes the difference as its share of the space. Dividing by its factor and multiplying by it again
         // rounds, and the rounded number is the size.
@@ -684,7 +685,7 @@ impl Flex {
 
     /// The main size an item asks for when the container is sized by its content, margins included.
     fn contribution(&self, ui: &mut Ui, item: &FlexItem, space: Size<AvailableSpace>) -> f32 {
-        let row = self.row;
+        let row = ROW;
         let margins = item.margin.main(row).sum();
         let (min, size, max) = (item.min.main(row), item.size.main(row), item.max.main(row));
         let basis = if row { Some(item.basis).maybe_max(size) } else { Some(item.basis) };
@@ -708,7 +709,7 @@ impl Flex {
 
     /// The main size of the content of an item in the room of the container.
     fn measured_main(&self, ui: &mut Ui, item: &FlexItem, space: Size<AvailableSpace>) -> f32 {
-        let row = self.row;
+        let row = ROW;
         let inner_cross = self.inner.cross(row);
         let cross_space = space
             .cross(row)
@@ -732,7 +733,7 @@ impl Flex {
 
     /// Grows or shrinks the items of a line to the main size of the container.
     fn resolve_flexible_lengths(&self, items: &mut [FlexItem]) {
-        let row = self.row;
+        let row = ROW;
         let gaps = Self::gaps(self.gap.main(row), items.len());
         let inner = self.inner.main(row);
         let wanted = gaps + items.iter().map(|item| item.outer_hypothetical.main(row)).sum::<f32>();
@@ -821,7 +822,7 @@ impl Flex {
 
     /// Finds the cross size of an item before it is stretched.
     fn find_cross_size(&self, ui: &mut Ui, i: usize, known: Size<Option<f32>>, space: Size<AvailableSpace>) {
-        let row = self.row;
+        let row = ROW;
         let mut item = ui.layout_scratch.flex_items[i];
         // The line has the size of the container, so an item that fills it is not measured.
         if !self.wrap && known.cross(row).is_some() && item.stretches(row) && !item.aligns_by_baseline(row) {
@@ -887,7 +888,7 @@ impl Flex {
 
     /// Finds the cross size of each line.
     fn size_lines(&self, items: &[FlexItem], lines: &mut [FlexLine], known: Size<Option<f32>>) {
-        let row = self.row;
+        let row = ROW;
         let (min, max) = (self.min.cross(row), self.max.cross(row));
         if let (false, Some(size)) = (self.wrap, known.cross(row)) {
             lines[0].cross = (size.maybe_clamp(min, max) - self.inset.cross(row).sum()).max(0.);
@@ -913,7 +914,7 @@ impl Flex {
         if self.align_content != AlignContent::STRETCH {
             return;
         }
-        let row = self.row;
+        let row = ROW;
         let (min, max) = (self.min.cross(row), self.max.cross(row));
         let room = known
             .cross(row)
@@ -932,7 +933,7 @@ impl Flex {
 
     /// The cross size of an item: that of its line if it stretches, else the one found before.
     fn used_cross_size(&self, style: &Style, item: &FlexItem, line: f32) -> f32 {
-        let row = self.row;
+        let row = ROW;
         if !item.stretches(row) {
             return item.hypothetical.cross(row);
         }
@@ -943,7 +944,7 @@ impl Flex {
 
     /// Shares out the space a line has left along the main axis: to auto margins, else as `justify-content` says.
     fn justify(&self, items: &mut [FlexItem]) {
-        let row = self.row;
+        let row = ROW;
         let gap = self.gap.main(row);
         let count = items.len();
         let used = Self::gaps(gap, count) + items.iter().map(|item| item.outer_target.main(row)).sum::<f32>();
@@ -976,7 +977,7 @@ impl Flex {
 
     /// Shares out the space each item has left across its line: to auto margins, else as `align-self` says.
     fn align_across(&self, items: &mut [FlexItem], line: f32) {
-        let row = self.row;
+        let row = ROW;
         let top = items.iter().map(|item| item.baseline).fold(0f32, f32::max);
         let below = items
             .iter()
@@ -1003,7 +1004,7 @@ impl Flex {
     /// distances from the baseline to the start and to the end of the items aligned by it.
     fn cross_offset(&self, item: &FlexItem, free: f32, top: f32, below: f32) -> f32 {
         use AlignItemsKeyword as K;
-        let row = self.row;
+        let row = ROW;
         let swapped = !row && self.rtl;
         let flex_swapped = self.wrap_reverse != swapped;
         let safe = item.align.safety == AlignmentSafety::Safe && free < 0.;
@@ -1025,7 +1026,7 @@ impl Flex {
 
     /// Finds the cross size of the container. Returns the sum of the lines without the gaps.
     fn set_cross_size(&mut self, lines: &[FlexLine], known: Size<Option<f32>>) -> f32 {
-        let row = self.row;
+        let row = ROW;
         let gaps = Self::gaps(self.gap.cross(row), lines.len());
         let total = lines.iter().map(|line| line.cross).sum::<f32>();
         let inset = self.inset.cross(row).sum();
@@ -1041,9 +1042,9 @@ impl Flex {
 
     /// Places the lines across the container as `align-content` says.
     fn align_lines(&self, lines: &mut [FlexLine], total: f32) {
-        let gap = self.gap.cross(self.row);
+        let gap = self.gap.cross(ROW);
         let count = lines.len();
-        let free = self.inner_size.cross(self.row) - total - Self::gaps(gap, count);
+        let free = self.inner_size.cross(ROW) - total - Self::gaps(gap, count);
         let keyword = alignment_fallback(free, count, self.align_content);
         for (i, line) in lines.iter_mut().enumerate() {
             let first = if self.wrap_reverse { i + 1 == count } else { i == 0 };
@@ -1053,7 +1054,7 @@ impl Flex {
 
     /// Lays out and places the items of all lines. Returns the scrollable overflow.
     fn place_items(&self, ui: &mut Ui, lines: Range<usize>) -> Rect<f32> {
-        let row = self.row;
+        let row = ROW;
         let rtl_column = !row && self.rtl;
         let mut across =
             if rtl_column { self.size.width - self.inset.cross(row).end } else { self.inset.cross(row).start };
@@ -1093,7 +1094,7 @@ impl Flex {
     /// Lays out and places one item. `along` is the place the item before it ended at,
     /// and `line` is the place of its line and the offset that comes on top.
     fn place_item(&self, ui: &mut Ui, i: usize, along: &mut f32, line: (f32, f32), overflow: &mut Rect<f32>) {
-        let row = self.row;
+        let row = ROW;
         let rtl_row = row && self.rtl;
         let item = ui.layout_scratch.flex_items[i];
         let input = LayoutInput {
@@ -1182,7 +1183,7 @@ impl Flex {
     fn static_place(&self, style: &Style) -> Point<StaticPosition> {
         use AlignContentKeyword as C;
         use AlignItemsKeyword as K;
-        let row = self.row;
+        let row = ROW;
         let within = |inset: Line<f32>, size: f32| Line { start: inset.start, end: size - inset.end };
         let edge = |at_end: bool| if at_end { StaticEdge::End } else { StaticEdge::Start };
         let (rtl_row, rtl_column) = (row && self.rtl, !row && self.rtl);
@@ -1215,7 +1216,7 @@ impl Flex {
         let lines = &ui.layout_scratch.flex_lines[lines];
         let line = if self.wrap_reverse { lines.last() } else { lines.first() }?;
         let items = &ui.layout_scratch.flex_items[line.items()];
-        let item = if self.row {
+        let item = if ROW {
             items.iter().find(|item| item.aligns_by_baseline(true)).or(items.first())
         } else if self.reverse {
             items.last()
