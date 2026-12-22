@@ -242,18 +242,21 @@ subclass! {
 
     /// Asked before the main menu. A key that is the shortcut of an app
     /// item, enabled or not, takes the keyDown path and is not left to the
-    /// menu, so an item runs by its shortcut only through this view.
+    /// menu, so an item runs by its shortcut only through this view. The key
+    /// of an item of the bar's own, such as Command-W, is left to it when
+    /// neither the page nor the app uses it. No keyDown follows then: the bar
+    /// takes the key of an item that is off too.
     override "performKeyEquivalent:" fn perform_key_equivalent(&self, event: &NSEvent) -> bool {
         if let Some(command) = self.shortcut_command(event) {
             self.edit(command);
             return true;
         }
         let key = event_key(event);
-        if !self.has_app_shortcut(&key) {
-            return false;
+        if self.has_app_shortcut(&key) {
+            self.route_key(event, &key);
+            return true;
         }
-        self.route_key(event, &key);
-        true
+        menu::is_own_key(&key) && self.press_key(&key)
     }
 
     own "cut:" fn cut(&self, _sender: Option<&Object>) {
@@ -1066,12 +1069,24 @@ mod tests {
 
     /// The view of a window that is not on the screen, for its frames.
     fn view_of(ui: Ui) -> Retained<OrganzaView> {
-        // SAFETY: the test makes a view only to run frames on it, with no window and no event loop.
+        view_with(ui, Box::new(()))
+    }
+
+    /// The view of a window that is not on the screen, with its app.
+    fn view_with(ui: Ui, app: Box<dyn App>) -> Retained<OrganzaView> {
+        // SAFETY: the test makes a view only to run frames on it or to send it events, with no window and no event loop.
         let mtm = unsafe { MainThreadMarker::new_unchecked() };
         let view = OrganzaView::new(mtm, CGRect::new(0., 0., 800., 600.));
         let renderer = Renderer::new().expect("a Metal device");
-        view.install(State::new(ui, Box::new(()), renderer, CAMetalLayer::new(), Vec::new()));
+        view.install(State::new(ui, app, renderer, CAMetalLayer::new(), Vec::new()));
         view
+    }
+
+    /// The press of a letter with Command held.
+    fn command_key(letter: &str, code: u16) -> Retained<NSEvent> {
+        let (text, held) = (NSString::from_text(letter), NSEventModifierFlags::Command);
+        NSEvent::key_event(NSEventType::KeyDown, CGPoint::default(), held, 0., 0, None, &text, &text, false, code)
+            .expect("a key event")
     }
 
     fn planned(view: &OrganzaView) -> Option<Instant> {
@@ -1102,6 +1117,34 @@ mod tests {
         assert!(pasteboard.set_string(&NSString::from_text("/tmp/a"), appkit::pasteboard_text()));
         assert!(dropped_files(&pasteboard).is_empty());
         pasteboard.release_globally();
+    }
+
+    /// An app that closes a tab with Command-W and keeps each key it is asked for.
+    struct Tabs(Rc<RefCell<Vec<String>>>);
+
+    impl App for Tabs {
+        fn key(&mut self, _ui: &mut Ui, key: &Key) -> bool {
+            self.0.borrow_mut().push(key.name.clone());
+            key.name == "w"
+        }
+    }
+
+    #[test]
+    fn the_page_and_the_app_have_a_key_of_the_menu_bar_before_the_bar() {
+        let mut ui = page();
+        let node = ui.append(ui.root(), div().focusable().on_key(|_, _, key| key.name == "c")).unwrap();
+        ui.focus(node);
+        let asked = Rc::new(RefCell::new(Vec::new()));
+        let view = view_with(ui, Box::new(Tabs(asked.clone())));
+        assert!(view.perform_key_equivalent(&command_key("c", 8)), "the page has it");
+        assert!(view.perform_key_equivalent(&command_key("w", 13)), "the app has it");
+        assert!(!view.perform_key_equivalent(&command_key("m", 46)), "Minimize has it");
+        assert_eq!(*asked.borrow(), ["w", "m"]);
+        // The bar has no item with this one, so AppKit sends it as a key press.
+        let other = command_key("t", 17);
+        assert!(!view.perform_key_equivalent(&other));
+        view.key_down(&other);
+        assert_eq!(*asked.borrow(), ["w", "m", "t"], "each key once");
     }
 
     /// The messages that the input system sends while a user types, with no window.

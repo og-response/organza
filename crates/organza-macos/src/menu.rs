@@ -60,6 +60,14 @@ pub const WINDOW: &[Item] = &[
     Item { title: "Close", action: "performClose:", key: "w", modifiers: Modifiers::Command },
 ];
 
+/// Whether an item of the bar's own, in one of the tables above, has `key`.
+pub fn is_own_key(key: &Key) -> bool {
+    let has = |(text, flags): (String, NSEventModifierFlags)| {
+        [APP, EDIT, WINDOW].into_iter().flatten().any(|item| item.key == text && item.modifiers.flags() == flags)
+    };
+    equivalent(key).is_some_and(has)
+}
+
 /// Shows the menu bar: [`build_bar`] as the application's main menu.
 pub fn install(mtm: MainThreadMarker, app: &NSApplication, title: &str, menus: &[Menu]) {
     app.set_main_menu(Some(&build_bar(mtm, title, menus)));
@@ -302,6 +310,17 @@ mod tests {
         assert_eq!(find(WINDOW, "performMiniaturize:").key, "m");
         assert_eq!(find(WINDOW, "performZoom:").key, "");
         assert_eq!(find(WINDOW, "performClose:").key, "w");
+    }
+
+    #[test]
+    fn the_bars_own_keys_are_those_of_its_tables_with_their_modifiers() {
+        let key = |name: &str, shift, option| Key { name: name.into(), command: true, shift, option, ..Key::default() };
+        for own in [key("w", false, false), key("q", false, false), key("Z", true, false), key("h", false, true)] {
+            assert!(is_own_key(&own), "{own:?}");
+        }
+        for other in [key("t", false, false), key("w", false, true), key("c", true, false), shortcut("w")] {
+            assert!(!is_own_key(&other), "{other:?}");
+        }
     }
 
     #[test]

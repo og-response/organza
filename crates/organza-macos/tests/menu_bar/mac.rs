@@ -155,6 +155,12 @@ fn check_keys(bar: &NSMenu, target: &OrganzaMenuBarTestTarget) {
     let _ = target;
 }
 
+/// The bar takes the key of an item that is off, as Copy is here with nothing to copy, so no key press follows.
+fn check_a_key_of_an_item_that_is_off(mtm: MainThreadMarker) {
+    let bar = build_bar(mtm, "Organza", &[]);
+    check(bar.perform_key_equivalent(&key_down("c", 8, NSEventModifierFlags::Command)), "Command-C stays in the bar");
+}
+
 /// Closing a window must not release what Rust still owns. The window is never shown.
 fn check_window(mtm: MainThreadMarker) {
     let content = CGRect::new(0., 0., 80., 60.);
@@ -188,6 +194,7 @@ pub fn main() {
     }
     check_structure(&bar);
     check_keys(&bar, &target);
+    check_a_key_of_an_item_that_is_off(mtm);
     check_window(mtm);
     println!("menu bar: 1 test passed");
 }

@@ -72,7 +72,9 @@ impl Headless {
 
     /// Gives a key press to the Ui, then to the app's [`App::key`], and when
     /// neither uses it, runs the enabled menu item whose shortcut it is.
-    /// Returns whether one of them used it.
+    /// Returns whether one of them used it. It types nothing: a key that a
+    /// focused text input takes in a window goes on to the app here. Type with
+    /// [`Ui::edit`].
     pub fn key(&mut self, key: &Key) -> bool {
         press(&mut self.ui, self.app.as_mut(), &self.menus, key)
     }

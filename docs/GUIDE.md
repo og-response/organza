@@ -949,9 +949,12 @@ A key press is given in this order: the focused text input, which types it or
 edits with it, then the page (`Ui::key`), then `App::key`, then the enabled menu
 item whose shortcut it is. While a text input has focus, a key without Command or
 Control types, and Command-C, -V, -X, -A, -Z and -Shift-Z edit the input, so no
-item runs for them. On macOS an app item's shortcut is handled through the same
-order, so the menu bar never runs it by key; choosing it with the mouse runs it
-too. `Headless::key` follows the same order.
+item runs for them. On macOS the menu bar's keys are handled through the same order.
+An app item is never run by the bar itself, unless it is chosen with the mouse. The
+bar's own items come last: Command-W closes the window only when neither the page
+nor the app used it, so an app with tabs can close one with it. `Headless::key`
+follows the same order, but types nothing: a key that a focused input would take
+goes on to the app.
 
 ## A window with its own title bar
 
