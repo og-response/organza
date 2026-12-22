@@ -308,6 +308,8 @@ const SDK: &[(&str, i128)] = &[
     ("NSEventModifierFlagControl", 262144),
     ("NSEventModifierFlagOption", 524288),
     ("NSEventModifierFlagCommand", 1048576),
+    ("NSEventTypeLeftMouseDown", 1),
+    ("NSEventTypeRightMouseDown", 3),
     ("NSEventTypeKeyDown", 10),
     ("NSDragOperationNone", 0),
     ("NSDragOperationCopy", 1),

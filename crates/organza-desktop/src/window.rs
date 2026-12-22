@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use organza::{App, Cursor, Point, Size, Ui, WindowCommand, WindowIcon, WindowOptions, div};
+use organza::{App, Cursor, Point, PointerButton, Size, Ui, WindowCommand, WindowIcon, WindowOptions, div};
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalPosition, LogicalSize, PhysicalSize};
 use winit::event::{ElementState, Ime, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent};
@@ -199,6 +199,17 @@ fn logical(x: f64, y: f64, scale: f64) -> Point {
     Point { x: (x / scale) as f32, y: (y / scale) as f32 }
 }
 
+/// The page's name for a button other than the main one. None for one with no use here.
+fn other_button(button: MouseButton) -> Option<PointerButton> {
+    match button {
+        MouseButton::Right => Some(PointerButton::Secondary),
+        MouseButton::Middle => Some(PointerButton::Middle),
+        MouseButton::Back => Some(PointerButton::Back),
+        MouseButton::Forward => Some(PointerButton::Forward),
+        MouseButton::Left | MouseButton::Other(_) => None,
+    }
+}
+
 /// The wheel movement of a platform wheel event, in logical pixels.
 fn wheel(delta: MouseScrollDelta, scale: f64) -> Wheel {
     match delta {
@@ -288,6 +299,11 @@ impl<F: FnOnce(&mut Ui) -> Box<dyn App>> ApplicationHandler for WindowApp<F> {
             WindowEvent::MouseInput { state, button: MouseButton::Left, .. } => {
                 if let Some(edge) = live.shell.button(state == ElementState::Pressed) {
                     report(live.window.drag_resize_window(direction(edge)));
+                }
+            }
+            WindowEvent::MouseInput { state: ElementState::Pressed, button, .. } => {
+                if let Some(button) = other_button(button) {
+                    live.shell.other_button(button);
                 }
             }
             WindowEvent::MouseWheel { delta, .. } => live.shell.wheel(wheel(delta, live.scale)),

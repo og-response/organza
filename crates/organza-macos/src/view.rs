@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use organza::press;
-use organza::{Cursor, EditCommand, Event, Key, KeyModifiers, Menu, Point, Rect, Size, Trim, Ui};
+use organza::{Cursor, EditCommand, Event, Key, KeyModifiers, Menu, Point, PointerButton, Rect, Size, Trim, Ui};
 
 use crate::access_element::Bridge;
 use crate::glass::Panes;
@@ -202,8 +202,20 @@ subclass! {
     }
 
     override "mouseDown:" fn mouse_down(&self, event: &NSEvent) {
-        let pos = self.position(event);
-        self.dispatch(event, Event::MouseDown { pos });
+        // The left button with Control held is the right one, as in every Mac app.
+        let control = keys::held(event.modifiers()).control;
+        self.button_down(event, if control { PointerButton::Secondary } else { PointerButton::Primary });
+    }
+
+    override "rightMouseDown:" fn right_mouse_down(&self, event: &NSEvent) {
+        // An event that another program made may have the number of the left button.
+        self.button_down(event, PointerButton::Secondary);
+    }
+
+    override "otherMouseDown:" fn other_mouse_down(&self, event: &NSEvent) {
+        if let Some(button) = keys::extra_button(event.button()) {
+            self.button_down(event, button);
+        }
     }
 
     override "mouseUp:" fn mouse_up(&self, event: &NSEvent) {
@@ -622,6 +634,11 @@ impl OrganzaView {
         }
     }
 
+    /// Gives the press of a mouse button to the page.
+    fn button_down(&self, event: &NSEvent, button: PointerButton) {
+        self.dispatch(event, Event::ButtonDown { pos: self.position(event), button });
+    }
+
     /// Gives `event` to the page, with the modifiers held in the system's event `from`.
     fn dispatch(&self, from: &NSEvent, event: Event) {
         let held = keys::held(from.modifiers());
@@ -1035,10 +1052,13 @@ fn ns_rect(rect: Rect) -> CGRect {
 
 #[cfg(test)]
 mod tests {
+    use std::rc::Rc;
+
     use organza::text::FakeText;
     use organza::{div, size, text_input};
 
     use super::*;
+    use crate::sys::appkit::NSEventType;
 
     fn page() -> Ui {
         Ui::new(Box::new(FakeText::default()), size(800., 600.), 1., div().size_full())
@@ -1115,6 +1135,29 @@ mod tests {
         // SAFETY: the text is a string.
         unsafe { client.insert_text(crate::sys::tests::broken_text().as_object(), range(0, 2)) };
         assert_eq!(typed(), "a\u{fffd}b\u{fffd}");
+    }
+
+    #[test]
+    fn a_control_click_and_the_right_button_press_the_secondary_one() {
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let log = seen.clone();
+        let root = div().size_full().on_press(move |_, _, press| {
+            log.borrow_mut().push((press.button, press.modifiers.control));
+            true
+        });
+        let mut ui = Ui::new(Box::new(FakeText::default()), size(800., 600.), 1., root);
+        ui.prepare();
+        let view = view_of(ui);
+        let event = |kind, flags| {
+            let at = CGPoint { x: 10., y: 10. };
+            NSEvent::mouse_event(kind, at, flags, 0., 0, None, 0, 1, 1.).expect("an event")
+        };
+        let none = NSEventModifierFlags(0);
+        view.mouse_down(&event(NSEventType::LeftMouseDown, none));
+        view.mouse_down(&event(NSEventType::LeftMouseDown, NSEventModifierFlags::Control));
+        view.right_mouse_down(&event(NSEventType::RightMouseDown, none));
+        let (primary, secondary) = (PointerButton::Primary, PointerButton::Secondary);
+        assert_eq!(*seen.borrow(), [(primary, false), (secondary, true), (secondary, false)]);
     }
 
     #[test]

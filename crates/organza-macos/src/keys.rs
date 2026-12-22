@@ -2,7 +2,7 @@
 //! a key press goes first, and converts between UTF-16 offsets (AppKit's) and
 //! byte offsets (organza's). Plain functions, so they are tested without a window.
 
-use organza::{EditCommand, Key, KeyModifiers, Motion};
+use organza::{EditCommand, Key, KeyModifiers, Motion, PointerButton};
 
 use crate::sys::appkit::NSEventModifierFlags;
 
@@ -29,6 +29,17 @@ pub fn held(flags: NSEventModifierFlags) -> KeyModifiers {
         control: flags.contains(NSEventModifierFlags::Control),
         option: flags.contains(NSEventModifierFlags::Option),
         command: flags.contains(NSEventModifierFlags::Command),
+    }
+}
+
+/// The button that the system counts as `number`, apart from the left and the
+/// right one. None for one with no use here.
+pub fn extra_button(number: isize) -> Option<PointerButton> {
+    match number {
+        2 => Some(PointerButton::Middle),
+        3 => Some(PointerButton::Back),
+        4 => Some(PointerButton::Forward),
+        _ => None,
     }
 }
 
@@ -386,6 +397,12 @@ mod tests {
         assert_eq!(route(false, &press("a", false)), Route::Ui);
         assert_eq!(route(false, &press("s", true)), Route::Ui);
         assert_eq!(route(false, &press("left", true)), Route::Ui);
+    }
+
+    #[test]
+    fn the_extra_buttons_have_names_and_one_with_no_use_is_none() {
+        use PointerButton::*;
+        assert_eq!([2, 3, 4, 5].map(extra_button), [Some(Middle), Some(Back), Some(Forward), None]);
     }
 
     #[test]
