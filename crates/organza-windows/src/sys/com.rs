@@ -288,6 +288,18 @@ impl<I: Interface, T: 'static> Object<I, T> {
         unsafe { &(*this.cast::<Self>()).state }
     }
 
+    /// The state of `this`, when it is an object that was made with `vtable`. The system gives
+    /// back what it got, but any program can make an object with the same interface.
+    ///
+    /// # Safety
+    ///
+    /// `vtable` is one that [`Object::make`] of this very type was given. `this` is null, or an
+    /// object with a table that is alive for `'a`.
+    pub unsafe fn state_of_own<'a>(vtable: &'static I::Vtable, this: *const I) -> Option<&'a T> {
+        // SAFETY: an object starts with the pointer to its table, and one with this table is of this type.
+        unsafe { (!this.is_null() && ptr::eq(*this.cast::<*const I::Vtable>(), vtable)).then(|| Self::state(this)) }
+    }
+
     unsafe extern "system" fn query(this: *const IUnknown, id: *const Guid, out: *mut *mut c_void) -> HResult {
         // SAFETY: the system gives an id and a place for the answer.
         unsafe {

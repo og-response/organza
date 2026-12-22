@@ -5,7 +5,7 @@ use std::ffi::c_void;
 use std::mem::ManuallyDrop;
 
 use super::Hwnd;
-use super::com::{HResult, IUnknown, interface};
+use super::com::{Com, HResult, IUnknown, interface};
 use super::library::late_functions;
 
 /// The `lparam` of a `WM_GETOBJECT` that asks for the window's provider.
@@ -32,6 +32,7 @@ pub mod pattern {
     pub const RANGE_VALUE: i32 = 10003;
     pub const EXPAND_COLLAPSE: i32 = 10005;
     pub const WINDOW: i32 = 10009;
+    pub const TEXT: i32 = 10014;
     pub const TOGGLE: i32 = 10015;
 }
 
@@ -60,6 +61,8 @@ pub mod event {
     pub const MENU_OPENED: i32 = 20003;
     pub const FOCUS_CHANGED: i32 = 20005;
     pub const INVOKED: i32 = 20009;
+    pub const TEXT_SELECTION_CHANGED: i32 = 20014;
+    pub const TEXT_CHANGED: i32 = 20015;
     pub const WINDOW_OPENED: i32 = 20016;
 }
 
@@ -78,6 +81,29 @@ pub mod control {
     pub const GROUP: i32 = 50026;
     pub const WINDOW: i32 = 50032;
 }
+
+/// The parts that a client walks a text by.
+pub mod unit {
+    pub const CHARACTER: i32 = 0;
+    /// Letters with one look.
+    pub const FORMAT: i32 = 1;
+    pub const WORD: i32 = 2;
+    pub const LINE: i32 = 3;
+    pub const PARAGRAPH: i32 = 4;
+    pub const PAGE: i32 = 5;
+    pub const DOCUMENT: i32 = 6;
+}
+
+/// The end of a range that a client means.
+pub mod endpoint {
+    pub const START: i32 = 0;
+    pub const END: i32 = 1;
+}
+
+/// The attribute of a text that nobody can change it.
+pub const IS_READ_ONLY: i32 = 40015;
+/// A text of which one part at a time can be selected.
+pub const SINGLE_SELECTION: i32 = 1;
 
 /// The second level of heading.
 pub const HEADING_LEVEL_2: i32 = 80052;
@@ -111,6 +137,14 @@ pub struct UiaRect {
     pub height: f64,
 }
 
+/// A place on the screen, in device pixels.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct UiaPoint {
+    pub x: f64,
+    pub y: f64,
+}
+
 /// An array of the system's, which its reader frees.
 pub type SafeArray = c_void;
 
@@ -119,8 +153,9 @@ const VT_I4: u16 = 3;
 const VT_R8: u16 = 5;
 const VT_BSTR: u16 = 8;
 const VT_BOOL: u16 = 11;
+const VT_UNKNOWN: u16 = 13;
 
-/// A value of one of several types. It owns its text until the system takes it.
+/// A value of one of several types. It owns its text or its object until the system takes it.
 #[repr(C)]
 pub struct Variant {
     kind: u16,
@@ -128,7 +163,7 @@ pub struct Variant {
     value: VariantValue,
 }
 
-/// A [`Variant`] whose text belongs to another.
+/// A [`Variant`] whose text or object belongs to another.
 pub type LentVariant = ManuallyDrop<Variant>;
 
 #[repr(C)]
@@ -137,6 +172,7 @@ union VariantValue {
     double: f64,
     flag: i16,
     text: *mut u16,
+    object: *mut IUnknown,
     /// The largest member, for the size.
     record: [*mut c_void; 2],
 }
@@ -171,10 +207,15 @@ impl Variant {
         Variant::new(VT_BSTR, VariantValue { text: system_text(value) })
     }
 
+    /// An object.
+    pub fn object(value: Com<IUnknown>) -> Variant {
+        Variant::new(VT_UNKNOWN, VariantValue { object: ManuallyDrop::new(value).as_ptr() })
+    }
+
     /// The value for a call that takes it whole and leaves it to the caller.
     /// It is only read while this one lives.
     pub fn lent(&self) -> LentVariant {
-        // SAFETY: the copy is never dropped, so the text keeps its one owner.
+        // SAFETY: the copy is never dropped, so the text or the object keeps its one owner.
         ManuallyDrop::new(unsafe { std::ptr::read(self) })
     }
 
@@ -208,9 +249,13 @@ impl Variant {
 
 impl Drop for Variant {
     fn drop(&mut self) {
-        if self.kind == VT_BSTR {
-            // SAFETY: the variant owns the text, and is not used again.
-            unsafe { SysFreeString(self.value.text) };
+        // SAFETY: the kind says which member was written. The variant owns it, and is not used again.
+        unsafe {
+            match self.kind {
+                VT_BSTR => drop(SysFreeString(self.value.text)),
+                VT_UNKNOWN => drop(Com::from_raw(self.value.object)),
+                _ => {}
+            }
         }
     }
 }
@@ -243,6 +288,15 @@ late_functions! { "uiautomationcore.dll":
     fn UiaRaiseStructureChangedEvent(
         provider: *const IRawElementProviderSimple, change: i32, id: *const i32, length: i32,
     ) -> HResult;
+    fn UiaGetReservedNotSupportedValue(value: *mut *mut IUnknown) -> HResult;
+}
+
+/// The answer for an attribute of a text that the text does not know.
+pub fn not_supported() -> Variant {
+    let mut value = std::ptr::null_mut();
+    // SAFETY: the call writes a reference that the caller owns, or nothing.
+    let value = unsafe { UiaGetReservedNotSupportedValue(&mut value).and_then(|_| Com::from_raw(value)) };
+    value.map_or_else(Variant::empty, Variant::object)
 }
 
 /// The apartment in which every call comes on the thread that made the object.
@@ -294,18 +348,41 @@ pub unsafe fn read_wide(text: *const u16) -> String {
     }
 }
 
-/// An array of whole numbers, which its reader frees. Null when there is no memory.
-pub fn system_numbers(numbers: &[i32]) -> *mut SafeArray {
-    // SAFETY: the array has room for as many numbers as are put in it, each at its own index.
+/// An array of `kind` with the values that `elements` point to, which its reader frees. Null when there is no memory.
+///
+/// # Safety
+///
+/// Each pointer is what `SafeArrayPutElement` takes for a value of `kind`, and is good during the call.
+unsafe fn system_array(kind: u16, elements: impl ExactSizeIterator<Item = *const c_void>) -> *mut SafeArray {
+    // SAFETY: the array has room for as many values as are put in it, each at its own index. The caller vouches
+    // for the values, which the array copies.
     unsafe {
-        let array = SafeArrayCreateVector(VT_I4, 0, numbers.len() as u32).unwrap_or(std::ptr::null_mut());
+        let array = SafeArrayCreateVector(kind, 0, elements.len() as u32).unwrap_or(std::ptr::null_mut());
         if !array.is_null() {
-            for (at, number) in numbers.iter().enumerate() {
-                let _ = SafeArrayPutElement(array, &(at as i32), std::ptr::from_ref(number).cast());
+            for (at, element) in elements.enumerate() {
+                let _ = SafeArrayPutElement(array, &(at as i32), element);
             }
         }
         array
     }
+}
+
+/// An array of whole numbers, which its reader frees. Null when there is no memory.
+pub fn system_numbers(numbers: &[i32]) -> *mut SafeArray {
+    // SAFETY: a whole number is taken by a pointer to it.
+    unsafe { system_array(VT_I4, numbers.iter().map(|number| std::ptr::from_ref(number).cast())) }
+}
+
+/// An array of numbers, as [`system_numbers`].
+pub fn system_reals(numbers: &[f64]) -> *mut SafeArray {
+    // SAFETY: a number is taken by a pointer to it.
+    unsafe { system_array(VT_R8, numbers.iter().map(|number| std::ptr::from_ref(number).cast())) }
+}
+
+/// An array of objects, as [`system_numbers`]. It has references of its own.
+pub fn system_objects(objects: &[Com<IUnknown>]) -> *mut SafeArray {
+    // SAFETY: an object is taken by its own pointer.
+    unsafe { system_array(VT_UNKNOWN, objects.iter().map(|object| object.as_ptr().cast_const().cast())) }
 }
 
 interface! {
@@ -406,5 +483,43 @@ interface! {
         fn get_WindowVisualState(state: *mut i32) -> HResult;
         fn get_WindowInteractionState(state: *mut i32) -> HResult;
         fn get_IsTopmost(topmost: *mut i32) -> HResult;
+    }
+}
+
+interface! {
+    /// A text that is read letter by letter.
+    ITextProvider, ITextProviderVtable: IUnknown, 0x3589c92c_63f3_4367_99bb_ada653b77cf2 {
+        fn GetSelection(ranges: *mut *mut SafeArray) -> HResult;
+        fn GetVisibleRanges(ranges: *mut *mut SafeArray) -> HResult;
+        fn RangeFromChild(child: *const IRawElementProviderSimple, range: *mut *mut ITextRangeProvider) -> HResult;
+        fn RangeFromPoint(at: UiaPoint, range: *mut *mut ITextRangeProvider) -> HResult;
+        fn get_DocumentRange(range: *mut *mut ITextRangeProvider) -> HResult;
+        fn get_SupportedTextSelection(kind: *mut i32) -> HResult;
+    }
+}
+
+interface! {
+    /// A part of a text, whose ends a client moves.
+    ITextRangeProvider, ITextRangeProviderVtable: IUnknown, 0x5347ad7b_c355_46f8_aff5_909033582f63 {
+        fn Clone(range: *mut *mut ITextRangeProvider) -> HResult;
+        fn Compare(other: *const ITextRangeProvider, same: *mut i32) -> HResult;
+        fn CompareEndpoints(end: i32, other: *const ITextRangeProvider, of_other: i32, order: *mut i32) -> HResult;
+        fn ExpandToEnclosingUnit(unit: i32) -> HResult;
+        fn FindAttribute(
+            attribute: i32, value: LentVariant, backward: i32, range: *mut *mut ITextRangeProvider,
+        ) -> HResult;
+        fn FindText(text: *const u16, backward: i32, any_case: i32, range: *mut *mut ITextRangeProvider) -> HResult;
+        fn GetAttributeValue(attribute: i32, value: *mut Variant) -> HResult;
+        fn GetBoundingRectangles(sides: *mut *mut SafeArray) -> HResult;
+        fn GetEnclosingElement(element: *mut *mut IRawElementProviderSimple) -> HResult;
+        fn GetText(most: i32, text: *mut *mut u16) -> HResult;
+        fn Move(unit: i32, count: i32, moved: *mut i32) -> HResult;
+        fn MoveEndpointByUnit(end: i32, unit: i32, count: i32, moved: *mut i32) -> HResult;
+        fn MoveEndpointByRange(end: i32, other: *const ITextRangeProvider, of_other: i32) -> HResult;
+        fn Select() -> HResult;
+        fn AddToSelection() -> HResult;
+        fn RemoveFromSelection() -> HResult;
+        fn ScrollIntoView(to_top: i32) -> HResult;
+        fn GetChildren(children: *mut *mut SafeArray) -> HResult;
     }
 }

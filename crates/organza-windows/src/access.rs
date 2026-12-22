@@ -7,6 +7,7 @@
 //! another thread, find nothing and are answered so.
 
 use std::cell::{Cell, RefCell};
+use std::ops::Range;
 use std::ptr;
 use std::rc::{Rc, Weak};
 
@@ -48,6 +49,8 @@ struct Bridge {
     listeners: Cell<u32>,
     /// The node that had the focus when the page last changed.
     focus: Cell<Option<NodeId>>,
+    /// The input that had it, and what was selected there.
+    chosen: RefCell<Option<(NodeId, Range<usize>)>>,
 }
 
 thread_local! {
@@ -104,6 +107,8 @@ enum Told {
     Value(NodeId),
     /// The focus moved to the node.
     Focus(NodeId),
+    /// The caret of the input moved, or other letters are selected.
+    Chosen(NodeId),
     /// A dialog or a menu opened.
     Opened(NodeId, i32),
     /// The node was pressed by a client.
@@ -119,6 +124,7 @@ impl Bridge {
             untold: RefCell::default(),
             listeners: Cell::new(0),
             focus: Cell::new(None),
+            chosen: RefCell::default(),
         }
     }
 
@@ -136,6 +142,13 @@ impl Bridge {
             self.refresh();
         }
         let mut told = self.untold.take();
+        let chosen = self.read(|ui| ui.focused_input().and_then(|input| Some((input, ui.input_selection(input)?))));
+        // The value of the input and the focus come before, so the client knows where the caret is.
+        if let Some(chosen) = chosen
+            && self.chosen.replace(chosen.clone()) != chosen
+        {
+            told.extend(chosen.map(|(input, _)| Told::Chosen(input)));
+        }
         told.retain(|t| whole || matches!(t, Told::Focus(_) | Told::Pressed(_)));
         told
     }
@@ -209,7 +222,8 @@ fn told(old: &Snapshot, new: &Snapshot) -> Vec<Told> {
 fn tell(window: usize, told: Told) {
     let on = match told {
         Told::Structure => None,
-        Told::Name(id) | Told::Value(id) | Told::Focus(id) | Told::Opened(id, _) | Told::Pressed(id) => Some(id),
+        Told::Name(id) | Told::Value(id) | Told::Focus(id) | Told::Chosen(id) => Some(id),
+        Told::Opened(id, _) | Told::Pressed(id) => Some(id),
     };
     let Some(provider) = provider(window, on) else { return };
     let provider = provider.as_ptr();
@@ -227,6 +241,10 @@ fn tell(window: usize, told: Told) {
         Told::Value(id) => {
             let toggled = |n: &AccessNode| matches!(n.value, AccessValue::Toggled(_));
             let Some(node) = bridge(window).and_then(|b| b.snapshot.borrow().node(id).cloned()) else { return };
+            if is_input(&node) {
+                // SAFETY: the provider is alive.
+                let _ = unsafe { UiaRaiseAutomationEvent(provider, event::TEXT_CHANGED) };
+            }
             property_changed(match node.value {
                 AccessValue::Number { .. } => property::RANGE_VALUE,
                 _ if toggled(&node) => property::TOGGLE_STATE,
@@ -235,6 +253,8 @@ fn tell(window: usize, told: Told) {
         }
         // SAFETY: the provider is alive.
         Told::Focus(_) => unsafe { UiaRaiseAutomationEvent(provider, event::FOCUS_CHANGED) },
+        // SAFETY: as above.
+        Told::Chosen(_) => unsafe { UiaRaiseAutomationEvent(provider, event::TEXT_SELECTION_CHANGED) },
         // SAFETY: as above.
         Told::Opened(_, event) => unsafe { UiaRaiseAutomationEvent(provider, event) },
         // SAFETY: as above.
@@ -297,15 +317,29 @@ impl Element {
         })
     }
 
+    /// Where the page starts on the screen, in device pixels.
+    fn corner(&self) -> (f64, f64) {
+        let mut corner = POINT::default();
+        // It stays as it is when the window is gone.
+        ClientToScreen(self.window as Hwnd, &mut corner);
+        (f64::from(corner.x), f64::from(corner.y))
+    }
+
+    /// Where a place of the screen is on the page.
+    fn on_page(&self, x: f64, y: f64) -> impl Fn(&Ui) -> Point + use<> {
+        let mut place = POINT { x: x.round() as i32, y: y.round() as i32 };
+        // It stays as it is when the window is gone.
+        ScreenToClient(self.window as Hwnd, &mut place);
+        move |ui| Point { x: place.x as f32 / ui.scale(), y: place.y as f32 / ui.scale() }
+    }
+
     /// Where the element is on the screen, in device pixels.
     fn rect(&self) -> Result<UiaRect, HResult> {
-        let window = self.window as Hwnd;
-        let (mut corner, mut client) = (POINT::default(), RECT::default());
-        // Both stay as they are when the window is gone.
-        ClientToScreen(window, &mut corner);
-        GetClientRect(window, &mut client);
-        let (left, top) = (f64::from(corner.x), f64::from(corner.y));
+        let (left, top) = self.corner();
         if self.node.is_none() {
+            let mut client = RECT::default();
+            // It stays as it is when the window is gone.
+            GetClientRect(self.window as Hwnd, &mut client);
             return Ok(UiaRect { left, top, width: f64::from(client.right), height: f64::from(client.bottom) });
         }
         let (bridge, node) = self.node()?;
@@ -317,13 +351,8 @@ impl Element {
 
     /// The node at a place of the screen.
     fn at(&self, x: f64, y: f64) -> Result<Option<NodeId>, HResult> {
-        let bridge = self.bridge()?;
-        let mut place = POINT { x: x.round() as i32, y: y.round() as i32 };
-        // It stays as it is when the window is gone.
-        ScreenToClient(self.window as Hwnd, &mut place);
-        bridge
-            .read(|ui| ui.access_at(Point { x: place.x as f32 / ui.scale(), y: place.y as f32 / ui.scale() }))
-            .ok_or(INVALID_OPERATION)
+        let place = self.on_page(x, y);
+        self.bridge()?.read(|ui| ui.access_at(place(ui))).ok_or(INVALID_OPERATION)
     }
 
     /// Runs `act` on the node now.
@@ -444,6 +473,11 @@ fn kind(role: Role) -> (i32, &'static str) {
     }
 }
 
+/// Whether a text is written in the node.
+fn is_input(node: &AccessNode) -> bool {
+    matches!(node.role, Role::TextField | Role::TextArea)
+}
+
 /// Whether the node answers the pattern.
 fn has_pattern(node: &AccessNode, pattern: i32) -> bool {
     let toggled = matches!(node.value, AccessValue::Toggled(_));
@@ -453,9 +487,8 @@ fn has_pattern(node: &AccessNode, pattern: i32) -> bool {
         }
         pattern::TOGGLE => toggled,
         pattern::RANGE_VALUE => matches!(node.value, AccessValue::Number { .. }),
-        pattern::VALUE => {
-            matches!(node.value, AccessValue::Text(_)) || matches!(node.role, Role::TextField | Role::TextArea)
-        }
+        pattern::VALUE => matches!(node.value, AccessValue::Text(_)) || is_input(node),
+        pattern::TEXT => is_input(node),
         pattern::EXPAND_COLLAPSE => node.role == Role::PopUpButton,
         pattern::WINDOW => node.role == Role::Dialog,
         _ => false,
@@ -759,6 +792,7 @@ fn pattern_object(element: Element, pattern: i32) -> Option<Com<IUnknown>> {
             pattern::TOGGLE => Object::<IToggleProvider, Element>::make(&TOGGLE, element).cast(),
             pattern::RANGE_VALUE => Object::<IRangeValueProvider, Element>::make(&RANGE_VALUE, element).cast(),
             pattern::VALUE => Object::<IValueProvider, Element>::make(&VALUE, element).cast(),
+            pattern::TEXT => text::pattern_of(element).cast(),
             pattern::EXPAND_COLLAPSE => Object::<IExpandCollapseProvider, Element>::make(&EXPAND, element).cast(),
             pattern::WINDOW => Object::<IWindowProvider, Element>::make(&DIALOG, element).cast(),
             _ => return None,
@@ -767,10 +801,10 @@ fn pattern_object(element: Element, pattern: i32) -> Option<Com<IUnknown>> {
     .ok()
 }
 
-/// The methods of one pattern, each a closure over the element and the arguments.
+/// The methods of one pattern, each a closure over the state of its object and the arguments.
 macro_rules! pattern_table {
-    ($(#[$about:meta])* $table:ident: $interface:ident, $vtable:ident {
-        $(fn $method:ident($element:ident $(, $arg:ident: $type:ty)*) $body:block)*
+    ($(#[$about:meta])* $table:ident: $interface:ident<$state:ty>, $vtable:ident {
+        $(fn $method:ident($this:ident $(, $arg:ident: $type:ty)* $(,)?) $body:block)*
     }) => {
         $(#[$about])*
         static $table: $vtable = {
@@ -778,25 +812,25 @@ macro_rules! pattern_table {
                 #[allow(non_snake_case)]
                 unsafe extern "system" fn $method(this: *const $interface $(, $arg: $type)*) -> HResult {
                     // SAFETY: the table is only in objects of this type, which the caller holds during the call.
-                    let $element = unsafe { Object::<$interface, Element>::state(this) };
+                    let $this = unsafe { Object::<$interface, $state>::state(this) };
                     $body
                 }
             )*
-            $vtable { base: Object::<$interface, Element>::UNKNOWN, $($method),* }
+            $vtable { base: Object::<$interface, $state>::UNKNOWN, $($method),* }
         };
     };
 }
 
 pattern_table! {
     /// Something to press.
-    INVOKE: IInvokeProvider, IInvokeProviderVtable {
+    INVOKE: IInvokeProvider<Element>, IInvokeProviderVtable {
         fn Invoke(element) { element.press() }
     }
 }
 
 pattern_table! {
     /// Something that is on or off.
-    TOGGLE: IToggleProvider, IToggleProviderVtable {
+    TOGGLE: IToggleProvider<Element>, IToggleProviderVtable {
         fn Toggle(element) { element.act(|ui, id| ui.access_press(id)) }
         fn get_ToggleState(element, out: *mut i32) {
             let state = element.node().and_then(|(_, node)| match node.value {
@@ -819,7 +853,7 @@ fn number_of(element: &Element, pick: impl Fn(f32, f32, f32) -> f32) -> Result<f
 
 pattern_table! {
     /// A number between two others.
-    RANGE_VALUE: IRangeValueProvider, IRangeValueProviderVtable {
+    RANGE_VALUE: IRangeValueProvider<Element>, IRangeValueProviderVtable {
         fn SetValue(element, value: f64) { element.set_number(value) }
         fn get_Value(element, out: *mut f64) {
             // SAFETY: the system gives a place for the answer.
@@ -850,7 +884,7 @@ pattern_table! {
 
 pattern_table! {
     /// Something that holds a text.
-    VALUE: IValueProvider, IValueProviderVtable {
+    VALUE: IValueProvider<Element>, IValueProviderVtable {
         fn SetValue(element, value: *const u16) {
             // SAFETY: the system gives a text with a zero at its end.
             let text = unsafe { read_wide(value) };
@@ -865,9 +899,8 @@ pattern_table! {
             unsafe { give(out, text) }
         }
         fn get_IsReadOnly(element, out: *mut i32) {
-            let fixed = |node: AccessNode| !matches!(node.role, Role::TextField | Role::TextArea);
             // SAFETY: as above.
-            unsafe { give(out, element.node().map(|(_, node)| i32::from(fixed(node)))) }
+            unsafe { give(out, element.node().map(|(_, node)| i32::from(!is_input(&node)))) }
         }
     }
 }
@@ -875,7 +908,7 @@ pattern_table! {
 pattern_table! {
     /// A control that opens a list. While the list is open it is all there is of
     /// the page, so a control that is listed is closed.
-    EXPAND: IExpandCollapseProvider, IExpandCollapseProviderVtable {
+    EXPAND: IExpandCollapseProvider<Element>, IExpandCollapseProviderVtable {
         fn Expand(element) { element.act(|ui, id| ui.access_press(id)) }
         fn Collapse(element) { answered(element.node().map(drop)) }
         fn get_ExpandCollapseState(element, out: *mut i32) {
@@ -887,7 +920,7 @@ pattern_table! {
 
 pattern_table! {
     /// A dialog. It closes by what is in it, and has one size.
-    DIALOG: IWindowProvider, IWindowProviderVtable {
+    DIALOG: IWindowProvider<Element>, IWindowProviderVtable {
         fn SetVisualState(_element, _state: i32) { INVALID_OPERATION }
         fn Close(_element) { INVALID_OPERATION }
         fn WaitForInputIdle(_element, _milliseconds: i32, out: *mut i32) {
@@ -920,6 +953,8 @@ pattern_table! {
         }
     }
 }
+
+mod text;
 
 #[cfg(test)]
 #[path = "access_tests.rs"]

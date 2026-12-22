@@ -12,20 +12,20 @@ use crate::sys::com::interface;
 use crate::sys::{Guid, Interface};
 
 /// A page and the closures that wait for its next turn.
-struct TestPage {
-    ui: RefCell<Ui>,
+pub struct TestPage {
+    pub ui: RefCell<Ui>,
     waiting: RefCell<Vec<queue::Job>>,
 }
 
 impl TestPage {
-    fn new(scale: f32, root: El) -> Rc<TestPage> {
+    pub fn new(scale: f32, root: El) -> Rc<TestPage> {
         let mut ui = Ui::new(Box::new(FakeText::default()), size(400., 300.), scale, root);
         ui.prepare();
         Rc::new(TestPage { ui: RefCell::new(ui), waiting: RefCell::default() })
     }
 
     /// Runs what waits, as the window does when it turns.
-    fn turn(&self) {
+    pub fn turn(&self) {
         for job in self.waiting.take() {
             job(&mut self.ui.borrow_mut());
         }
@@ -38,7 +38,7 @@ impl TestPage {
     }
 
     /// The page as that of a window whose number the system does not know.
-    fn known_as(self: &Rc<Self>, window: usize) -> Element {
+    pub fn known_as(self: &Rc<Self>, window: usize) -> Element {
         WINDOWS.with_borrow_mut(|windows| windows.insert(window, Rc::new(Bridge::new(self.lent()))));
         Element { window, node: None }
     }
@@ -91,7 +91,7 @@ fn found(window: Element, is: impl Fn(&AccessNode) -> bool) -> Element {
     Element { node: Some(node.id), ..window }
 }
 
-fn of(window: Element, role: Role) -> Element {
+pub fn of(window: Element, role: Role) -> Element {
     found(window, |n| n.role == role)
 }
 
@@ -115,7 +115,7 @@ fn pattern_of<I: Interface>(element: Element, pattern: i32) -> Option<Com<I>> {
 }
 
 /// The answer that a method writes to a place.
-fn got<T: Default>(call: impl FnOnce(*mut T) -> HResult) -> T {
+pub fn got<T: Default>(call: impl FnOnce(*mut T) -> HResult) -> T {
     let mut value = T::default();
     call(&mut value).ok("the method").expect("an answer");
     value
@@ -456,6 +456,28 @@ fn the_whole_page_is_looked_at_only_for_who_waits_for_it() {
 }
 
 #[test]
+fn a_caret_that_moved_is_told_after_the_text_and_the_focus() {
+    let page = TestPage::new(1., form());
+    let window = page.known_as(1);
+    let bridge = window.bridge().unwrap();
+    let input = of(window, Role::TextField).node.unwrap();
+    bridge.look();
+    let select = |range| page.ui.borrow_mut().set_input_selection(input, range);
+    page.ui.borrow_mut().focus_visible(input);
+    assert_eq!(bridge.look(), [Told::Focus(input)], "nobody waits for a caret");
+    bridge.listeners.set(1);
+    assert_eq!(bridge.look(), [], "where it stood before is not news");
+    select(0..2);
+    assert_eq!(bridge.look(), [Told::Chosen(input)]);
+    assert_eq!(bridge.look(), [], "once");
+    page.ui.borrow_mut().set_input_text(input, "newer");
+    assert_eq!(bridge.look(), [Told::Value(input), Told::Chosen(input)], "the caret is behind the new text");
+    let button = of(window, Role::Button).node.unwrap();
+    page.ui.borrow_mut().focus_visible(button);
+    assert_eq!(bridge.look(), [Told::Focus(button)], "no input has the caret now");
+}
+
+#[test]
 fn a_change_of_very_many_nodes_is_told_as_one() {
     let rows = |name: &str| {
         div()
@@ -634,6 +656,61 @@ mod with_the_system {
         fn GetMessageW(message: *mut MSG, window: Hwnd, first: u32, last: u32) -> i32;
     }
 
+    interface! {
+        /// Reads a text letter by letter.
+        IUIAutomationTextPattern, IUIAutomationTextPatternVtable: IUnknown,
+        0x32eba289_3583_42c9_9c59_3b6d9a1e9b6a {
+            fn RangeFromPoint(at: POINT, range: *mut *mut IUIAutomationTextRange) -> HResult;
+            fn RangeFromChild(
+                child: *const IUIAutomationElement, range: *mut *mut IUIAutomationTextRange,
+            ) -> HResult;
+            fn GetSelection(ranges: *mut *mut IUIAutomationTextRangeArray) -> HResult;
+            fn GetVisibleRanges(ranges: *mut *mut IUIAutomationTextRangeArray) -> HResult;
+            fn get_DocumentRange(range: *mut *mut IUIAutomationTextRange) -> HResult;
+            fn get_SupportedTextSelection(kind: *mut i32) -> HResult;
+        }
+    }
+    interface! {
+        /// A part of a text.
+        IUIAutomationTextRange, IUIAutomationTextRangeVtable: IUnknown, 0xa543cc6a_f4ae_494b_8239_c814481187a8 {
+            fn Clone(range: *mut *mut IUIAutomationTextRange) -> HResult;
+            fn Compare(other: *const IUIAutomationTextRange, same: *mut i32) -> HResult;
+            fn CompareEndpoints(
+                end: i32, other: *const IUIAutomationTextRange, of_other: i32, order: *mut i32,
+            ) -> HResult;
+            fn ExpandToEnclosingUnit(unit: i32) -> HResult;
+            fn FindAttribute(
+                attribute: i32, value: LentVariant, backward: i32, range: *mut *mut IUIAutomationTextRange,
+            ) -> HResult;
+            fn FindText(
+                text: *const u16, backward: i32, any_case: i32, range: *mut *mut IUIAutomationTextRange,
+            ) -> HResult;
+            fn GetAttributeValue(attribute: i32, value: *mut Variant) -> HResult;
+            fn GetBoundingRectangles(sides: *mut *mut SafeArray) -> HResult;
+            fn GetEnclosingElement(element: *mut *mut IUIAutomationElement) -> HResult;
+            fn GetText(most: i32, text: *mut *mut u16) -> HResult;
+            fn Move(unit: i32, count: i32, moved: *mut i32) -> HResult;
+            fn MoveEndpointByUnit(end: i32, unit: i32, count: i32, moved: *mut i32) -> HResult;
+            fn MoveEndpointByRange(end: i32, other: *const IUIAutomationTextRange, of_other: i32) -> HResult;
+            fn Select() -> HResult;
+        }
+    }
+    interface! {
+        /// Several parts of a text.
+        IUIAutomationTextRangeArray, IUIAutomationTextRangeArrayVtable: IUnknown,
+        0xce4ae76a_e717_4c98_81ea_47371d028eb6 {
+            fn get_Length(length: *mut i32) -> HResult;
+            fn GetElement(index: i32, range: *mut *mut IUIAutomationTextRange) -> HResult;
+        }
+    }
+
+    #[link(name = "oleaut32")]
+    unsafe extern "system" {
+        fn SafeArrayGetUBound(array: *const SafeArray, dimension: u32, last: *mut i32) -> HResult;
+        fn SafeArrayGetElement(array: *const SafeArray, index: *const i32, value: *mut c_void) -> HResult;
+        fn SafeArrayDestroy(array: *mut SafeArray) -> HResult;
+    }
+
     #[link(name = "ole32")]
     unsafe extern "system" {
         fn CoInitializeEx(reserved: *mut c_void, model: u32) -> HResult;
@@ -647,11 +724,13 @@ mod with_the_system {
     }
 
     const WM_GETOBJECT: u32 = 0x3d;
-    /// The window opens a dialog, renames its button, moves its focus, and closes: messages of the test's own.
+    /// The window opens a dialog, renames its button, moves its focus there or to its input, and closes:
+    /// messages of the test's own.
     const OPEN_DIALOG: u32 = 0x8001;
     const RENAME: u32 = 0x8002;
     const FOCUS: u32 = 0x8003;
     const CLOSE: u32 = 0x8004;
+    const FOCUS_INPUT: u32 = 0x8005;
     const POPUP: u32 = 0x8000_0000;
     const DESCENDANTS: i32 = 4;
     const SUBTREE: i32 = 7;
@@ -679,12 +758,14 @@ mod with_the_system {
                     let dialog = ui.access_tree().iter().find(|n| n.role == Role::Dialog).expect("it opened").id;
                     ui.set_access(dialog, |a| a.label = Some(DIALOG_NAME.into()));
                 }
-                RENAME | FOCUS => {
+                RENAME | FOCUS | FOCUS_INPUT => {
                     let mut ui = page.ui.borrow_mut();
-                    let button = ui.access_tree().iter().find(|n| n.role == Role::Button).expect("a button").id;
+                    let first = |role| ui.access_tree().iter().find(|n| n.role == role).expect("one like that").id;
+                    let (button, input) = (first(Role::Button), first(Role::TextField));
                     match message {
                         RENAME => ui.set_access(button, |a| a.label = Some(NEW_NAME.into())),
-                        _ => ui.focus_visible(button),
+                        FOCUS => ui.focus_visible(button),
+                        _ => ui.focus_visible(input),
                     }
                 }
                 WM_DESTROY => closed(window),
@@ -970,6 +1051,97 @@ mod with_the_system {
             PostMessageW(window, CLOSE, 0, 0);
         }
         assert_eq!(shown.join().unwrap(), 1, "the client pressed the button once");
+    }
+
+    fn text_of(range: &IUIAutomationTextRange) -> String {
+        let mut text = ptr::null_mut();
+        // SAFETY: the method writes a text that the caller owns.
+        unsafe {
+            range.GetText(-1, &mut text).ok("GetText").unwrap();
+            let read = read_text(text);
+            SysFreeString(text);
+            read
+        }
+    }
+
+    /// The numbers of an array, which is freed.
+    fn numbers_of(array: *mut SafeArray) -> Vec<f64> {
+        // SAFETY: the array came from the system, holds numbers, and is not used again.
+        unsafe {
+            let last = got::<i32>(|out| SafeArrayGetUBound(array, 1, out));
+            let numbers = (0..=last).map(|at| got::<f64>(|out| SafeArrayGetElement(array, &at, out.cast()))).collect();
+            SafeArrayDestroy(array).ok("SafeArrayDestroy").unwrap();
+            numbers
+        }
+    }
+
+    #[test]
+    fn a_client_of_the_system_walks_the_text_of_an_input_selects_in_it_and_hears_the_caret() {
+        let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+        let (numbers, number) = mpsc::channel();
+        let shown = thread::spawn(move || window(Showing::Hidden, numbers));
+        let window = number.recv().unwrap() as Hwnd;
+        let client = client();
+        // SAFETY: every call gets live interfaces and places for its answer.
+        unsafe {
+            let root = Com::made("ElementFromHandle", |out| client.ElementFromHandle(window, out)).unwrap();
+            let any = Com::made("CreateTrueCondition", |out| client.CreateTrueCondition(out)).unwrap();
+            let all = Com::made("FindAll", |out| root.FindAll(DESCENDANTS, any.as_ptr(), out)).unwrap();
+            let input = (0..got::<i32>(|out| all.get_Length(out)))
+                .map(|n| Com::made("GetElement", |out| all.GetElement(n, out)).unwrap())
+                .find(|e| property(e, property::CONTROL_TYPE).as_number() == Some(control::EDIT))
+                .expect("the input");
+            let words = system_text("one two three");
+            pattern::<IUIAutomationValuePattern>(&input, pattern::VALUE).SetValue(words).ok("SetValue").unwrap();
+            SysFreeString(words);
+
+            let text = pattern::<IUIAutomationTextPattern>(&input, pattern::TEXT);
+            let all = Com::made("get_DocumentRange", |out| text.get_DocumentRange(out)).unwrap();
+            assert_eq!(text_of(&all), "one two three");
+            let word = Com::made("Clone", |out| all.Clone(out)).unwrap();
+            word.ExpandToEnclosingUnit(unit::WORD).ok("ExpandToEnclosingUnit").unwrap();
+            assert_eq!((text_of(&word), got(|out| word.Move(unit::WORD, 1, out))), ("one ".into(), 1));
+            assert_eq!(text_of(&word), "two ");
+            let order = got(|out| word.CompareEndpoints(endpoint::START, all.as_ptr(), endpoint::START, out));
+            assert!(order > 0, "the system gives back the ranges that it got: {order}");
+            let mut sides = ptr::null_mut();
+            word.GetBoundingRectangles(&mut sides).ok("GetBoundingRectangles").unwrap();
+            let sides = numbers_of(sides);
+            assert_eq!((sides.len(), sides[2]), (4, 32.), "four letters of 8 pixels: {sides:?}");
+            let middle = POINT { x: (sides[0] + 1.) as i32, y: (sides[1] + sides[3] / 2.) as i32 };
+            let there = Com::made("RangeFromPoint", |out| text.RangeFromPoint(middle, out)).unwrap();
+            assert_eq!(got(|out| there.CompareEndpoints(endpoint::START, word.as_ptr(), endpoint::START, out)), 0);
+            let mut look = Variant::empty();
+            word.GetAttributeValue(IS_READ_ONLY, &mut look).ok("GetAttributeValue").unwrap();
+            assert_eq!(look.as_flag(), Some(false));
+            const FONT_NAME: i32 = 40005;
+            word.GetAttributeValue(FONT_NAME, &mut look).ok("GetAttributeValue").unwrap();
+            assert!(look.as_text().is_none() && look.as_flag().is_none(), "the page does not say it");
+
+            let (ear, heard) = mpsc::channel();
+            let events = Object::<IUIAutomationEventHandler, Ear>::make(&EVENTS, ear);
+            for event in [event::TEXT_SELECTION_CHANGED, event::TEXT_CHANGED] {
+                client
+                    .AddAutomationEventHandler(event, root.as_ptr(), SUBTREE, ptr::null(), events.as_ptr())
+                    .ok("AddAutomationEventHandler")
+                    .unwrap();
+            }
+            PostMessageW(window, FOCUS_INPUT, 0, 0);
+            wait_for(&heard, event::TEXT_SELECTION_CHANGED, "Name");
+            word.Select().ok("Select").unwrap();
+            wait_for(&heard, event::TEXT_SELECTION_CHANGED, "Name");
+            let chosen = Com::made("GetSelection", |out| text.GetSelection(out)).unwrap();
+            assert_eq!(got::<i32>(|out| chosen.get_Length(out)), 1);
+            let chosen = Com::made("GetElement", |out| chosen.GetElement(0, out)).unwrap();
+            assert_eq!(text_of(&chosen), "two ");
+            let words = system_text("other");
+            pattern::<IUIAutomationValuePattern>(&input, pattern::VALUE).SetValue(words).ok("SetValue").unwrap();
+            SysFreeString(words);
+            wait_for(&heard, event::TEXT_CHANGED, "Name");
+            client.RemoveAllEventHandlers().ok("RemoveAllEventHandlers").unwrap();
+            PostMessageW(window, CLOSE, 0, 0);
+        }
+        shown.join().unwrap();
     }
 
     #[test]
