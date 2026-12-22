@@ -10,7 +10,7 @@ mod sys;
 mod trash;
 
 pub(crate) use bulk::read;
-pub(crate) use copy::{copy, is_unsupported, rename_to_free, set_flags};
+pub(crate) use copy::{beside, copy, is_unsupported, keeps_attributes, may_change, rename_to_free, set_flags, settle};
 pub(crate) use events::Watch;
-pub(crate) use sys::{LOCKED, UF_HIDDEN};
+pub(crate) use sys::{KEPT, LOCKED, UF_HIDDEN};
 pub(crate) use trash::trash;

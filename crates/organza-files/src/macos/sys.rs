@@ -1,7 +1,7 @@
 //! The parts of macOS that the crate calls, by the names and with the numbers of
 //! the SDK's headers. Nothing here comes from another crate.
 
-use std::ffi::{c_char, c_int, c_void};
+use std::ffi::{CStr, c_char, c_int, c_void};
 
 /// Which facts of a file are asked for, or which it has: `sys/attr.h`. Each is
 /// a set of bits, and the facts follow in the order of the bits.
@@ -46,6 +46,14 @@ pub(super) const EINVAL: i32 = 22;
 pub(super) const ENOTSUP: i32 = 45;
 /// What a folder answers whose names may be read, but nothing about the files.
 pub(super) const EACCES: i32 = 13;
+/// What else a disk or the system answers that does not take an attribute: it is not for everyone to set, it is too
+/// large, its name is too long, or it went in the meantime.
+pub(super) const EPERM: i32 = 1;
+pub(super) const E2BIG: i32 = 7;
+pub(super) const ENAMETOOLONG: i32 = 63;
+pub(super) const ENOATTR: i32 = 93;
+/// The error of a full disk.
+pub(super) const ENOSPC: i32 = 28;
 
 unsafe extern "C" {
     pub(super) fn getattrlistbulk(
@@ -59,6 +67,20 @@ unsafe extern "C" {
 
 /// The flags of a file that nobody may change or remove, or only add to, in `sys/stat.h`.
 pub(crate) const LOCKED: u32 = 0x2 | 0x4;
+/// Those, the same of the system, and those of its own files. A file with one of them cannot be removed.
+pub(crate) const KEPT: u32 = LOCKED | 0x2_0000 | 0x4_0000 | 0x8_0000 | 0x10_0000;
+
+/// What a disk can do: `ATTR_VOL_INFO` with `ATTR_VOL_CAPABILITIES`, the second of the four sets of bits, and the bit
+/// that says that it keeps attributes with their file.
+pub(super) const ATTR_VOL_CAPABILITIES: u32 = 0x8000_0000 | 0x2_0000;
+pub(super) const VOL_CAPABILITIES_INTERFACES: usize = 1;
+pub(super) const VOL_CAP_INT_EXTENDED_ATTR: u32 = 0x4000;
+/// The rights to write and to search, in `unistd.h`.
+pub(super) const W_OK: c_int = 0x2;
+pub(super) const X_OK: c_int = 0x1;
+/// Everything goes to the disk itself, and the call waits for it, in `unistd.h`.
+pub(super) const SYNC_VOLUME_FULLSYNC: c_int = 0x1;
+pub(super) const SYNC_VOLUME_WAIT: c_int = 0x2;
 
 /// The numbers of `copyfile.h`: what is copied and how.
 pub(super) const COPYFILE_STAT: u32 = 0x2;
@@ -70,12 +92,19 @@ pub(super) const COPYFILE_CLONE: u32 = 0x100_0000;
 pub(super) const COPYFILE_STATE_STATUS_CB: u32 = 6;
 pub(super) const COPYFILE_STATE_STATUS_CTX: u32 = 7;
 pub(super) const COPYFILE_STATE_COPIED: u32 = 8;
+pub(super) const COPYFILE_STATE_XATTRNAME: u32 = 9;
 /// What a copy tells of, the stages of that, and what it is answered.
 pub(super) const COPYFILE_COPY_DATA: c_int = 4;
+pub(super) const COPYFILE_COPY_XATTR: c_int = 5;
+pub(super) const COPYFILE_FINISH: c_int = 2;
 pub(super) const COPYFILE_ERR: c_int = 3;
 pub(super) const COPYFILE_PROGRESS: c_int = 4;
 pub(super) const COPYFILE_CONTINUE: c_int = 0;
 pub(super) const COPYFILE_QUIT: c_int = 2;
+
+/// The attribute that may be as large as a file, and that a link has its own: `sys/xattr.h`.
+pub(super) const RESOURCE_FORK: &CStr = c"com.apple.ResourceFork";
+pub(super) const XATTR_NOFOLLOW: c_int = 0x1;
 
 /// `copyfile_callback_t`: what, its stage, the state, the paths from and to, and the context.
 pub(super) type CopyCallback =
@@ -101,6 +130,23 @@ unsafe extern "C" {
         flags: u32,
     ) -> c_int;
     pub(super) fn lchflags(path: *const c_char, flags: u32) -> c_int;
+    pub(super) fn getxattr(
+        path: *const c_char,
+        name: *const c_char,
+        to: *mut c_void,
+        size: usize,
+        at: u32,
+        options: c_int,
+    ) -> isize;
+    pub(super) fn access(path: *const c_char, rights: c_int) -> c_int;
+    pub(super) fn sync_volume_np(path: *const c_char, how: c_int) -> c_int;
+    pub(super) fn getattrlist(
+        path: *const c_char,
+        wanted: *mut attrlist,
+        buffer: *mut c_void,
+        size: usize,
+        options: u32,
+    ) -> c_int;
 }
 
 // Foundation has the class that knows the Trash, and the runtime of Objective-C sends its messages.
@@ -236,18 +282,24 @@ mod tests {
             (EVENT_FLAGS_UNSURE, 231),
             (UTF8, 134_217_984),
             (LOCKED, 6),
+            (KEPT, 1_966_086),
+            (ATTR_VOL_CAPABILITIES, 2_147_614_720),
+            (VOL_CAP_INT_EXTENDED_ATTR, 16_384),
             (COPYFILE_STAT, 2),
             (COPYFILE_XATTR, 4),
             (COPYFILE_CLONE, 16_777_216),
             (COPYFILE_STATE_STATUS_CB, 6),
             (COPYFILE_STATE_STATUS_CTX, 7),
             (COPYFILE_STATE_COPIED, 8),
+            (COPYFILE_STATE_XATTRNAME, 9),
             (RENAME_EXCL, 4),
         ];
         assert!(bits.iter().all(|(ours, sdk)| ours == sdk), "{bits:?}");
-        let stages = [COPYFILE_COPY_DATA, COPYFILE_ERR, COPYFILE_PROGRESS, COPYFILE_CONTINUE, COPYFILE_QUIT];
-        assert_eq!((AT_FDCWD, stages), (-2, [4, 3, 4, 0, 2]));
+        let stages = [COPYFILE_FINISH, COPYFILE_ERR, COPYFILE_PROGRESS, COPYFILE_CONTINUE, COPYFILE_QUIT];
+        assert_eq!((AT_FDCWD, COPYFILE_COPY_DATA, COPYFILE_COPY_XATTR, stages), (-2, 4, 5, [2, 3, 4, 0, 2]));
         assert_eq!((ATTR_BIT_MAP_COUNT, VDIR, VLNK, EACCES, EINVAL, ENOTSUP), (5, 2, 5, 13, 22, 45));
+        assert_eq!((EPERM, E2BIG, ENAMETOOLONG, ENOATTR, ENOSPC, XATTR_NOFOLLOW), (1, 7, 63, 93, 28, 1));
+        assert_eq!((W_OK, X_OK, SYNC_VOLUME_FULLSYNC, SYNC_VOLUME_WAIT, VOL_CAPABILITIES_INTERFACES), (2, 1, 1, 2, 1));
         assert_eq!((O_DIRECTORY, O_EVTONLY, VNODE_GONE), (1_048_576, 32_768, 97));
         assert_eq!(EVENT_ID_SINCE_NOW, 18_446_744_073_709_551_615);
         let sets = [

@@ -35,11 +35,13 @@ mod listing;
 mod macos;
 mod names;
 mod order;
+#[cfg(target_os = "macos")]
+mod original;
 mod time;
 mod watch;
 
 #[cfg(target_os = "macos")]
-pub use change::{copy, relocate, rename, trash};
+pub use change::{Moved, clear_unfinished, copy, relocate, rename, trash};
 pub use list::list;
 pub use listing::{Entry, Listing, ListingBuilder};
 pub use order::{Sort, SortKey};

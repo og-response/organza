@@ -1588,10 +1588,9 @@ once a second, and does not hear of a file that is only written to.
 
 On macOS the crate also changes what is on the disk, and nothing in it writes over a
 file: where a name is taken the error is `AlreadyExists`. `rename` gives a file
-another name or another folder of the same disk, `relocate` moves it to another disk too, and
-`trash` puts it in the Trash and gives the path it has there, so that `rename` can bring it
-back. `copy` takes along all that belongs to a file. It says how many bytes are done, and
-stops when it is told to:
+another name or another folder of the same disk, and `trash` puts it in the Trash and gives
+the path it has there, so that `rename` can bring it back. `copy` takes along all that belongs
+to a file. It says how many bytes are done, and stops when it is told to:
 
 ```rust
 fn back_up(folder: &std::path::Path) -> std::io::Result<()> {
@@ -1603,9 +1602,17 @@ fn back_up(folder: &std::path::Path) -> std::io::Result<()> {
 }
 ```
 
-A copy has a hidden name until it is whole. They all wait for the disk, so they belong on a
-thread too. `choose_folder` in `organza-macos` asks the user where to put something, and
-`SystemClipboard` holds the files that are copied and pasted, also with the Finder.
+A copy has a hidden name until it is whole. A program that is killed leaves it there, and
+`clear_unfinished` removes it the next time.
+
+`relocate` moves a file to another disk too. There it makes a copy, waits until that is on the
+disk, and removes the original: only the files that it has copied, and only if they have not
+changed since. `Moved::Left` says that the copy is whole and a part of the original is still
+there, which an app should tell its user.
+
+They all wait for the disk, so they belong on a thread too. `choose_folder` in
+`organza-macos` asks the user where to put something, and `SystemClipboard` holds the files
+that are copied and pasted, also with the Finder.
 
 ## Timers and frames
 
