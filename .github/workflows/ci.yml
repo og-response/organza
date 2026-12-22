@@ -56,13 +56,13 @@ jobs:
         run: cargo clippy --workspace --all-targets --locked
       - name: Test
         if: runner.os != 'Windows'
-        run: cargo test --workspace --locked
+        run: cargo test --workspace --locked --no-fail-fast
       # This machine has no Vulkan, HarfBuzz or fontconfig. The renderer and the
       # text of organza-linux, which are compared with those of Windows where
       # there are all three, are tested on Linux.
       - name: Test
         if: runner.os == 'Windows'
-        run: cargo test --workspace --exclude organza-linux --locked
+        run: cargo test --workspace --exclude organza-linux --locked --no-fail-fast
       - name: Test organza-linux without its renderer and text
         if: runner.os == 'Windows'
         run: cargo test -p organza-linux --locked -- --skip renderer::tests --skip headless::tests --skip text::tests --skip the_title_is_drawn
