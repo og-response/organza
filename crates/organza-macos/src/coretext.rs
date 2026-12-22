@@ -2,6 +2,7 @@
 
 use std::fmt::Write;
 
+use organza::font_tables::SimplePlan;
 use organza::hash::{FastMap, FastSet};
 use organza::text::{
     AtlasGlyph, FontId, FontMetrics, FontSpec, GlyphKey, SUBPIXEL_VARIANTS, ShapedGlyph, ShapedRun, TextBackend,
@@ -11,10 +12,12 @@ use organza::Room;
 
 use crate::atlas::SharedAtlas;
 use crate::bitmap::{Format, with_context};
+use crate::line_text::OrganzaLineText;
 use crate::renderer::Renderer;
+use crate::simple_shaper::{Fast, Learned, MAX_LEARNED, MAX_PER_SIZE, STALE, SimpleShaper};
 use crate::sys::Retained;
 use crate::sys::appkit::NSFont;
-use crate::sys::core_foundation::{CFAttributedString, CFDictionary, CFNumber, CFString};
+use crate::sys::core_foundation::{CFDictionary, CFNumber, CFString};
 use crate::sys::core_graphics::CGContext;
 use crate::sys::core_text::{self, CTFont, CTFontDescriptor, CTFontSymbolicTraits, CTLine};
 use crate::sys::geometry::{CGFloat, CGPoint, CGRect, CGSize};
@@ -47,13 +50,21 @@ const MAX_KEPT: usize = 1 << 16;
 /// The glyphs read from a run at a time, into memory on the stack.
 const CHUNK: usize = 64;
 
+/// How many fonts of runs are remembered by their pointer. Core Text may make a
+/// fallback font again for each line, so they are forgotten when there are more.
+const MAX_RUN_FONTS: usize = 256;
+
 /// A face at one size, with what every text in it needs.
-#[derive(Clone)]
 struct AtSize {
     font: Retained<CTFont>,
     /// The attributes of a text: the font, and no ligatures where they were not asked for.
     attributes: Retained<CFDictionary>,
     metrics: FontMetrics,
+    /// What the fast path learned of simple text in it.
+    learned: Learned,
+    /// The count of shapes when the size was made, and when it last shaped a text.
+    born: u64,
+    used: u64,
 }
 
 /// Text for a [`Ui`](organza::Ui) on Core Text: it shapes runs, and rasterizes
@@ -66,7 +77,14 @@ pub struct CoreText {
     by_name: FastMap<String, FontId>,
     /// The name of the fallback font being looked up. Only its memory is kept.
     name: String,
+    /// The face each font of a run stands for, by the font's pointer and the face asked for. The font is kept, so
+    /// that its pointer names no other font while it is here.
+    by_run_font: FastMap<(usize, FontId), (Retained<CTFont>, FontId)>,
+    /// The attributed string every line is made from.
+    line_text: Retained<OrganzaLineText>,
     sized: FastMap<(FontId, u32), AtSize>,
+    /// Shapes simple text without Core Text, from what it learned of Core Text's lines.
+    simple: SimpleShaper,
     glyphs: FastMap<GlyphKey, Option<AtlasGlyph>>,
     mask: SharedAtlas,
     colour: SharedAtlas,
@@ -154,7 +172,10 @@ impl CoreText {
             unjoined: FastSet::default(),
             by_name: FastMap::default(),
             name: String::new(),
+            by_run_font: FastMap::default(),
+            line_text: OrganzaLineText::new(),
             sized: FastMap::default(),
+            simple: SimpleShaper::new(),
             glyphs: FastMap::default(),
             mask: renderer.atlas.clone(),
             colour: renderer.colour.clone(),
@@ -170,16 +191,18 @@ impl CoreText {
     }
 
     /// The face at this size, made the first time it is asked for.
-    fn sized(&mut self, font: FontId, size: f32) -> &AtSize {
+    fn sized(&mut self, font: FontId, size: f32) -> &mut AtSize {
         let key = (font, size.to_bits());
         if !self.sized.contains_key(&key) {
             let sized = self.make_sized(font, size);
             if self.sized.len() == MAX_SIZED {
                 self.sized.clear();
+                self.simple.learned = 0;
+                self.simple.full_until = 0;
             }
             self.sized.insert(key, sized);
         }
-        &self.sized[&key]
+        self.sized.get_mut(&key).expect("the size was just made")
     }
 
     fn make_sized(&self, font: FontId, size: f32) -> AtSize {
@@ -208,6 +231,9 @@ impl CoreText {
             attributes,
             metrics: FontMetrics { ascent: ct.ascent() as f32, descent: ct.descent() as f32 },
             font: ct,
+            learned: Learned::default(),
+            born: self.simple.shapes,
+            used: self.simple.shapes,
         }
     }
 
@@ -229,6 +255,127 @@ impl CoreText {
         };
         self.name = name;
         id
+    }
+
+    /// The face of a run drawn with `run_font` when `asked` was asked for, at the size of `asked_font`: that face
+    /// itself, or a fallback face. A font seen before is found by its pointer, without looking at its name.
+    fn run_face(&mut self, run_font: &CTFont, asked: FontId, asked_font: &CTFont) -> FontId {
+        if std::ptr::eq(run_font, asked_font) {
+            return asked;
+        }
+        let key = (std::ptr::from_ref(run_font) as usize, asked);
+        if let Some(&(_, face)) = self.by_run_font.get(&key) {
+            return face;
+        }
+        let face = if run_font.postscript_name() == asked_font.postscript_name() {
+            asked
+        } else {
+            self.concrete_face(run_font)
+        };
+        if self.by_run_font.len() == MAX_RUN_FONTS {
+            self.by_run_font.clear();
+        }
+        self.by_run_font.insert(key, (Retained::from(run_font), face));
+        face
+    }
+
+    /// Shapes `text` with a CTLine into `out`, which is empty.
+    fn shape_line(&mut self, font: FontId, ct: &CTFont, attributes: &CFDictionary, text: &str, out: &mut ShapedRun) {
+        let line_text = self.line_text.clone();
+        let line = CTLine::new(line_text.set(text, attributes));
+        let mut utf16_to_byte = std::mem::take(&mut self.bytes);
+        utf16_to_byte.clear();
+        utf16_to_byte.reserve(text.len() + 1);
+        for (byte, ch) in text.char_indices() {
+            utf16_to_byte.extend(std::iter::repeat_n(byte as u32, ch.len_utf16()));
+        }
+        utf16_to_byte.push(text.len() as u32);
+        // Only text that can join characters asks Foundation for composed sequences.
+        let composed = (!never_joins(text)).then(|| line_text.characters().as_ns());
+        let glyphs = &mut out.glyphs;
+        for run in line.runs() {
+            let n = run.len();
+            if n == 0 {
+                continue;
+            }
+            let face = match run.font() {
+                Some(f) => self.run_face(f, font, ct),
+                None => font,
+            };
+            let (mut ids, mut positions, mut indices) = ([0; CHUNK], [CGPoint::default(); CHUNK], [0; CHUNK]);
+            for first in (0..n).step_by(CHUNK) {
+                let count = (n - first).min(CHUNK);
+                run.read(first, &mut ids[..count], &mut positions[..count], &mut indices[..count]);
+                for k in 0..count {
+                    let index = indices[k] as usize;
+                    let start = match composed {
+                        Some(string) if index + 1 < utf16_to_byte.len() => string.composed_character_at(index).location,
+                        _ => index,
+                    };
+                    let cluster = utf16_to_byte.get(start).copied().unwrap_or(text.len() as u32);
+                    glyphs.push(ShapedGlyph {
+                        id: ids[k],
+                        x: positions[k].x as f32,
+                        y: positions[k].y as f32,
+                        cluster,
+                        font: face,
+                    });
+                }
+            }
+        }
+        if utf16_to_byte.capacity() <= MAX_KEPT {
+            self.bytes = utf16_to_byte;
+        }
+        out.width = line.width() as f32;
+        drop(line);
+        line_text.trim();
+    }
+
+    /// Learns the glyphs and advances of `text`, which `plan` takes, at the size of `key`, once the size has been in
+    /// use for a while. A size that has learned too much starts over. When all sizes together have, the sizes not
+    /// used for a while give up what they learned, and if that is not enough this text teaches nothing: the sizes in
+    /// use keep what they know, and the others take Core Text's path as if there were no fast path.
+    fn learn(&mut self, plan: &SimplePlan, key: (FontId, u32), ct: &CTFont, attributes: &CFDictionary, text: &str) {
+        let Some(at) = self.sized.get_mut(&key) else { return };
+        if self.simple.shapes - at.born < self.simple.learn_after {
+            return;
+        }
+        // A text adds at most one glyph and one advance for each byte.
+        let most = 2 * text.len();
+        if at.learned.len() + most > MAX_PER_SIZE {
+            self.simple.learned -= at.learned.len();
+            at.learned = Learned::default();
+        }
+        if self.simple.learned + most > MAX_LEARNED && !self.make_room(most) {
+            return;
+        }
+        let Some(at) = self.sized.get_mut(&key) else { return };
+        let added = self.simple.learn(plan, &mut at.learned, ct, attributes, &self.line_text, text);
+        self.simple.learned += added;
+        self.line_text.trim();
+    }
+
+    /// Makes room for `most` more glyphs and advances, if it can, from the sizes not used for [`STALE`] shapes.
+    /// When it cannot, it does not look again before one of them could be that old.
+    fn make_room(&mut self, most: usize) -> bool {
+        let now = self.simple.shapes;
+        if now < self.simple.full_until {
+            return false;
+        }
+        let mut next = u64::MAX;
+        for at in self.sized.values_mut().filter(|at| at.learned.len() > 0) {
+            if now - at.used >= STALE {
+                self.simple.learned -= at.learned.len();
+                at.learned = Learned::default();
+            } else {
+                next = next.min(at.used + STALE);
+            }
+        }
+        let room = self.simple.learned + most <= MAX_LEARNED;
+        if !room {
+            self.simple.full_until = next;
+        }
+        room
     }
 
     /// Draws the glyph into its atlas. `Ok(None)` when it has no pixels or
@@ -377,64 +524,35 @@ impl TextBackend for CoreText {
         run
     }
 
-    /// Writes the glyphs into `out.glyphs`, which keeps its memory. The Rust side then allocates nothing for a
-    /// text whose glyphs fit and that needs no fallback face it has not seen before.
+    /// Writes the glyphs into `out.glyphs`, which keeps its memory. A simple text whose glyphs and advances were
+    /// learned is shaped without Core Text, and allocates nothing once its glyphs fit. Another text takes a CTLine,
+    /// and the Rust side allocates nothing for it when its glyphs fit and it needs no fallback face not seen before.
     fn shape_into(&mut self, font: FontId, size: f32, text: &str, out: &mut ShapedRun) {
-        let AtSize { font: ct, attributes, metrics } = self.sized(font, size).clone();
+        self.simple.shapes += 1;
+        let now = self.simple.shapes;
+        let (ct, attributes, metrics) = {
+            let at = self.sized(font, size);
+            at.used = now;
+            (at.font.clone(), at.attributes.clone(), at.metrics)
+        };
         out.glyphs.clear();
         out.width = 0.;
         out.metrics = metrics;
         if text.is_empty() {
             return;
         }
-        let string = CFString::from_text(text);
-        let line = CTLine::new(&CFAttributedString::new(&string, &attributes));
-        let mut utf16_to_byte = std::mem::take(&mut self.bytes);
-        utf16_to_byte.clear();
-        utf16_to_byte.reserve(text.len() + 1);
-        for (byte, ch) in text.char_indices() {
-            utf16_to_byte.extend(std::iter::repeat_n(byte as u32, ch.len_utf16()));
+        let key = (font, size.to_bits());
+        let plan = self.simple.plan(font, &ct, &attributes, &self.line_text);
+        let fast = match &plan {
+            Some(plan) => self.simple.shape(plan, &self.sized[&key].learned, font, text, out),
+            None => Fast::Refused,
+        };
+        if fast != Fast::Shaped {
+            self.shape_line(font, &ct, &attributes, text, out);
         }
-        utf16_to_byte.push(text.len() as u32);
-        // Only text that can join characters asks Foundation for composed sequences.
-        let composed = (!never_joins(text)).then(|| string.as_ns());
-        let glyphs = &mut out.glyphs;
-        for run in line.runs() {
-            let n = run.len();
-            if n == 0 {
-                continue;
-            }
-            let face = match run.font() {
-                Some(f) if !std::ptr::eq(f, &*ct) && f.postscript_name() != ct.postscript_name() => {
-                    self.concrete_face(f)
-                }
-                _ => font,
-            };
-            let (mut ids, mut positions, mut indices) = ([0; CHUNK], [CGPoint::default(); CHUNK], [0; CHUNK]);
-            for first in (0..n).step_by(CHUNK) {
-                let count = (n - first).min(CHUNK);
-                run.read(first, &mut ids[..count], &mut positions[..count], &mut indices[..count]);
-                for k in 0..count {
-                    let index = indices[k] as usize;
-                    let start = match composed {
-                        Some(string) if index + 1 < utf16_to_byte.len() => string.composed_character_at(index).location,
-                        _ => index,
-                    };
-                    let cluster = utf16_to_byte.get(start).copied().unwrap_or(text.len() as u32);
-                    glyphs.push(ShapedGlyph {
-                        id: ids[k],
-                        x: positions[k].x as f32,
-                        y: positions[k].y as f32,
-                        cluster,
-                        font: face,
-                    });
-                }
-            }
+        if let (Fast::Unknown, Some(plan)) = (fast, plan) {
+            self.learn(&plan, key, &ct, &attributes, text);
         }
-        if utf16_to_byte.capacity() <= MAX_KEPT {
-            self.bytes = utf16_to_byte;
-        }
-        out.width = line.width() as f32;
     }
 
     fn glyph(&mut self, key: GlyphKey) -> Option<AtlasGlyph> {
@@ -493,6 +611,8 @@ impl TextBackend for CoreText {
         self.colour.borrow_mut().release();
         self.glyphs = FastMap::default();
         self.sized = FastMap::default();
+        (self.simple.learned, self.simple.full_until) = (0, 0);
+        self.by_run_font = FastMap::default();
         self.bitmap = Vec::new();
     }
 }
@@ -503,9 +623,15 @@ fn never_joins(text: &str) -> bool {
     text.chars().all(|c| matches!(c as u32, 0..=0x2FF | 0x370..=0x482 | 0x48A..=0x58F))
 }
 
+/// The fast path of simple text, which needs the backend's own memory to check.
+#[cfg(test)]
+#[path = "simple_shaper/tests.rs"]
+mod simple_tests;
+
 #[cfg(test)]
 mod tests {
     use crate::atlas::read;
+    use crate::sys::core_foundation::CFAttributedString;
     use organza::text::wrap_lines;
 
     use super::*;

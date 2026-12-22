@@ -14,12 +14,14 @@ mod decode;
 mod glass;
 mod headless;
 mod keys;
+mod line_text;
 mod main_queue;
 mod menu;
 mod png;
 #[doc(hidden)]
 pub mod reference;
 mod renderer;
+mod simple_shaper;
 #[doc(hidden)]
 pub mod sys;
 mod view;

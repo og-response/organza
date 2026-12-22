@@ -351,6 +351,99 @@ check against `shape_fresh`, and it is checked again for every run:
   shape plans, and one buffer and one glyph list for the whole text. The glyph
   list gives back its room above 16 384 glyphs.
 
+## Reading a font's tables for simple text
+
+`organza::font_tables` reads the bytes of a font's cmap, GSUB, GPOS, GDEF,
+morx, kern and kerx, which the backend hands over, and makes a `SimplePlan`
+once for each font file. A backend that shapes with the system may use it to
+shape a string itself when the system would do nothing it cannot repeat:
+
+- Only fast characters are taken: Latin, Greek and Cyrillic without combining
+  marks, common punctuation, currency signs and a few symbols, and only those
+  the font maps. The subtables of cmap for Unicode must agree.
+- The lookups read are those of the default language systems of `latn`,
+  `cyrl`, `grek` and `DFLT` (with HarfBuzz's fallbacks), in the features
+  `ccmp`, `rlig`, `calt`, `liga`, `clig`, `rclt` and `rvrn`. A lookup that only
+  some of the four apply, or of a feature that is neither one of these nor one
+  that is only applied when asked for, has its first glyphs made unsafe.
+- Multiple, alternate and reverse substitutions, contexts longer than one
+  glyph on each side, and lookups that would skip a glyph a string may hold
+  make their first glyphs unsafe. A ligature of fast characters is kept as a
+  sequence to refuse. A context of one glyph before and one after, changing one
+  glyph by single substitutions, is kept as a `Ctx1` and applied in lookup
+  order. A rule that no string can match is ignored. A substitution into a
+  glyph that is already unsafe makes its source unsafe too.
+- GPOS may only kern pairs by the first glyph's advance. kern and kerx may only
+  hold pairs. In morx, a subtable on by default must stay still: the glyphs of
+  the fewest classes that keep it still are made unsafe.
+- What is not understood makes the plan take less: a table that cannot be
+  read, or that takes more than a fixed amount of work, gives no fast
+  characters. Every offset is checked, and nothing recurses.
+
+Its tests build tiny tables byte by byte for each lookup type, change their
+bytes at random (3000 fonts in a normal run, millions in an ignored test), and
+in `organza-macos` read the system's fonts through Core Text: the unsafe
+characters are those the measurements found (SF splits Ĳ, Ŀ, ǅ and their kin
+in two and joins two em dashes; Helvetica Neue joins 'f'), and the glyphs of
+every string a plan takes are those of a CTLine.
+
+## Shaping simple text on macOS
+
+`CoreText` shapes a text without a CTLine when the plan of its face takes the
+text and every glyph and advance in it was learned (`simple_shaper.rs`). Its
+glyphs, x of each glyph, y and width are then those of a fresh CTLine, bit for
+bit after the cast to `f32`, and it calls no system function and allocates
+nothing.
+
+- The plan is made once for each face, from its tables, and the faces of one
+  font file share it. A face whose Cyrillic б, г, д, п or т a line does not
+  give its own glyph (a `locl` the plan does not read) has no fast path.
+- A character's glyph is the one a CTLine gives it alone, which carries the
+  features the face asks for, such as tabular figures, unless a context of the
+  plan changes it. An advance is kept for the character, its glyph, the next
+  character and glyph, the script of the text, and whether a glyph of the line
+  is not the font's own: Core Text gives one glyph two advances for µ and μ,
+  and shifts every advance of a line a little when it substitutes a glyph.
+- Core Text gives punctuation, digits and spaces the script of a letter near
+  them, and some fonts kern such a pair otherwise in Latin, Greek and Cyrillic
+  (Rockwell's `«Y` is 0.52 pt wider after `Да ` at 13 pt; Tahoma's dashes
+  likewise). A text whose letters are of one script gives every character that
+  script, which is in the key; a text of two scripts is not taken.
+- x is the sum of the advances before it, added in `f64` from 0 and then cast;
+  the width is the whole sum.
+- A text the plan takes but whose pairs are not all known is drawn from its
+  CTLine, as before, and then learned from a second CTLine: Core Text gives a
+  pair a slightly different advance the first time it uses it. That line is
+  checked whole first (one run of the face asked for, the glyphs the fast path
+  would give, y of 0, each x equal to the sum, the width equal as an `f32`, and
+  no advance that disagrees with one learned before), or nothing is learned.
+- Texts longer than 4096 bytes are not taken: Core Text kerns no pair of a line
+  longer than 10 240 UTF-16 units.
+- A size learns only once it has been in use for 256 shapes after its first:
+  a size asked for while a text size is animated, or a page zoomed, would
+  learn what no later text uses, and takes a CTLine alone.
+- A size keeps at most 16 384 glyphs and advances, past which it starts over,
+  and all sizes together 65 536 (about 2.5 MB of tables). When they would be
+  more, sizes not used for 4096 shapes give up theirs; if that is not enough,
+  the text teaches nothing. The sizes in use keep what they know, and the
+  others take a CTLine as if there were no fast path, so many sizes never cost
+  more than Core Text alone. What a size learned goes with its font when the
+  backend drops it.
+
+Every other text takes a CTLine made from one attributed string of Organza's
+own, used again for every line: its string reads the UTF-16 units where the
+object keeps them, and its copy is itself. A run's font is matched to its face
+by its pointer before its name.
+
+The tests compare the fast path with a fresh CTLine for SF at 400, 500, 600 and
+700, with tabular figures and in italic, Menlo and Helvetica Neue, at sizes 11
+to 32, on 19 200 texts in a normal run (each the first time it is shaped fast
+and again after all the others) and on 2.56 million in an ignored test, and
+for SF, Rockwell and Tahoma on short texts of a few characters, whose pairs are
+soon known, before each is first shaped. With `malloc_logger`, a new simple
+text takes no `malloc` once warm (`tests/shape_malloc.rs`); texts of other
+scripts still take Core Text's own.
+
 ## Layout engine
 
 Organza has its own flexbox, block, grid and absolute layout, on its own node
@@ -499,7 +592,8 @@ The numbers are in [BENCHMARKS.md](../BENCHMARKS.md#memory-while-a-tree-is-built
 
 Once a page is warm, a text never seen before takes no Rust allocation, with
 FakeText and with Core Text (`crates/organza-macos/tests/text_memory.rs`).
-Core Text's own `malloc`s for the line are not counted there.
+Core Text's own `malloc`s for the line are not counted there; a simple text on
+the fast path above takes none.
 
 - `TextBackend::shape_into` shapes into a run the caller has. Core Text,
   FakeText and cosmic-text write the glyphs into its list. A backend that does

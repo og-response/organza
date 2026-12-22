@@ -4,7 +4,7 @@
 
 use std::ffi::c_void;
 use std::fmt::{self, Write};
-use std::ptr::{NonNull, null};
+use std::ptr::{NonNull, null, null_mut};
 
 use super::geometry::CGFloat;
 use super::rc::{Counted, Retained};
@@ -32,6 +32,7 @@ pub struct CFType(super::runtime::Object);
 unsafe extern "C-unwind" {
     static kCFTypeDictionaryKeyCallBacks: CallBacks;
     static kCFTypeDictionaryValueCallBacks: CallBacks;
+    static kCFAllocatorNull: *const c_void;
 
     fn CFRetain(object: *const CFType) -> *const CFType;
     fn CFRelease(object: *const CFType);
@@ -45,6 +46,19 @@ unsafe extern "C-unwind" {
         encoding: u32,
         external: u8,
     ) -> *const CFString;
+    fn CFStringCreateMutableWithExternalCharactersNoCopy(
+        allocator: *const c_void,
+        characters: *mut u16,
+        length: CFIndex,
+        capacity: CFIndex,
+        external_allocator: *const c_void,
+    ) -> *const CFString;
+    fn CFStringSetExternalCharactersNoCopy(
+        string: *const CFString,
+        characters: *mut u16,
+        length: CFIndex,
+        capacity: CFIndex,
+    );
     fn CFStringGetLength(string: *const CFString) -> CFIndex;
     fn CFStringGetCharacters(string: *const CFString, range: CFRange, buffer: *mut u16);
 
@@ -57,6 +71,9 @@ unsafe extern "C-unwind" {
         value_callbacks: *const CallBacks,
     ) -> *const CFDictionary;
     fn CFDictionaryGetValue(dictionary: *const CFDictionary, key: *const c_void) -> *const c_void;
+
+    fn CFDataGetLength(data: *const CFData) -> CFIndex;
+    fn CFDataGetBytePtr(data: *const CFData) -> *const u8;
 
     fn CFArrayGetCount(array: *const CFArray) -> CFIndex;
     fn CFArrayGetValueAtIndex(array: *const CFArray, index: CFIndex) -> *const c_void;
@@ -130,6 +147,8 @@ cf_types! {
     CFDictionary;
     /// Values in order.
     CFArray;
+    /// Bytes.
+    CFData;
     /// A number as an object.
     CFNumber;
     /// Text with attributes.
@@ -152,6 +171,38 @@ impl CFString {
             Retained::from_owned(CFStringCreateWithBytes(null(), text.as_ptr(), text.len() as CFIndex, UTF8, 0))
         };
         string.expect("a str is UTF-8")
+    }
+
+    /// An empty mutable string that reads its characters where its owner keeps
+    /// them, set by [`CFString::read_from`]. It never frees them.
+    pub fn external() -> Retained<CFString> {
+        // SAFETY: no characters and no room: the string reads nothing until it is given some. The null allocator
+        // frees nothing. The answer is owned.
+        let string = unsafe {
+            Retained::from_owned(CFStringCreateMutableWithExternalCharactersNoCopy(
+                null(),
+                null_mut(),
+                0,
+                0,
+                kCFAllocatorNull,
+            ))
+        };
+        string.expect("no memory for a string")
+    }
+
+    /// Makes the string read its characters from `units`, in place of those it read before.
+    ///
+    /// # Safety
+    ///
+    /// The string was made by [`CFString::external`]. `units` stays where it is and nothing changes it for as long
+    /// as the string may read it: until the next call, or until the string is gone.
+    pub unsafe fn read_from(&self, units: &mut [u16]) {
+        // SAFETY: the string is mutable and reads external characters. The slice has its length, which is also the
+        // room the string may use, and the caller keeps it.
+        unsafe {
+            let length = units.len() as CFIndex;
+            CFStringSetExternalCharactersNoCopy(self, units.as_mut_ptr(), length, length);
+        }
     }
 
     /// The number of UTF-16 units.
@@ -253,6 +304,29 @@ impl CFArray {
         assert!(index < self.len(), "value {index} of an array of {}", self.len());
         // SAFETY: the index is inside the array, which keeps its values as long as it lives.
         unsafe { &*CFArrayGetValueAtIndex(self, index as CFIndex).cast::<T>() }
+    }
+
+    /// The value at `index` as the number it is, for an array that holds plain
+    /// numbers in place of objects, such as the tags of a font's tables.
+    pub fn number_at(&self, index: usize) -> usize {
+        assert!(index < self.len(), "value {index} of an array of {}", self.len());
+        // SAFETY: the index is inside the array. The value is only read as a number.
+        unsafe { CFArrayGetValueAtIndex(self, index as CFIndex) as usize }
+    }
+}
+
+impl CFData {
+    /// The bytes, which live as long as the data. A `CFData` that is not mutable
+    /// never changes them.
+    pub fn bytes(&self) -> &[u8] {
+        // SAFETY: the data is live.
+        let length = unsafe { CFDataGetLength(self) } as usize;
+        if length == 0 {
+            return &[];
+        }
+        // SAFETY: the pointer is to `length` bytes that the data owns as long as it
+        // lives. Only a mutable data changes them, and this crate makes none.
+        unsafe { std::slice::from_raw_parts(CFDataGetBytePtr(self), length) }
     }
 }
 

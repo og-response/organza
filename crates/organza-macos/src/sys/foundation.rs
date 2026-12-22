@@ -3,7 +3,7 @@
 use std::ffi::c_void;
 use std::fmt;
 
-use super::core_foundation::CFString;
+use super::core_foundation::{CFAttributedString, CFString};
 use super::geometry::NSRange;
 use super::messages;
 use super::rc::Retained;
@@ -20,6 +20,12 @@ pub fn run_loop_common_modes() -> &'static NSString {
     // SAFETY: Foundation sets this constant before any code of the program runs.
     unsafe { NSRunLoopCommonModes }
 }
+
+/// `NSZone`, which only the runtime looks into. A method that takes one ignores it.
+#[repr(C)]
+pub struct NSZone([u8; 0]);
+
+super::message::plain! { *mut NSZone = "^{_NSZone=}" }
 
 /// `NSUTF8StringEncoding`.
 pub(super) const UTF8: usize = 4;
@@ -188,6 +194,14 @@ impl NSString {
     /// The same string for Core Foundation: the two are one object.
     pub fn as_cf(&self) -> &CFString {
         // SAFETY: NSString and CFString are toll-free bridged.
+        unsafe { &*std::ptr::from_ref(self).cast() }
+    }
+}
+
+impl NSAttributedString {
+    /// The same string for Core Foundation: the two are one object.
+    pub fn as_cf(&self) -> &CFAttributedString {
+        // SAFETY: NSAttributedString and CFAttributedString are toll-free bridged.
         unsafe { &*std::ptr::from_ref(self).cast() }
     }
 }

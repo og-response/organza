@@ -24,7 +24,7 @@ use super::metal::{
 use super::runtime::{Bool, Class, ClassType, Object, ObjectType, Owner, allocate, object_types};
 use super::subclass::{Defined, Protocol, Subclass, objc_getProtocol};
 use super::{MainThreadMarker, Retained, Sel, Weak, autoreleasepool, messages, selector, subclass};
-use crate::{access_element, menu, view};
+use crate::{access_element, line_text, menu, view};
 
 /// `struct objc_method`, which only the runtime looks into.
 #[repr(C)]
@@ -199,6 +199,7 @@ fn every_message_has_the_types_that_the_system_has_for_it() {
         super::quartz::QUARTZ,
         super::metal::METAL,
         view::VIEW_SENT,
+        line_text::LINE_TEXT_SENT,
         access_element::ELEMENT_SENT,
     ];
     let mut wrong = Vec::new();
@@ -247,6 +248,7 @@ fn every_method_of_ours_has_the_types_that_the_system_calls_it_with() {
     ];
     check_methods::<view::OrganzaView>(view::VIEW_METHODS, &protocols);
     check_methods::<access_element::OrganzaAccessElement>(access_element::ELEMENT_METHODS, &[]);
+    check_methods::<line_text::OrganzaLineText>(line_text::LINE_TEXT_METHODS, &[]);
 }
 
 /// The menu names these actions as text, and AppKit looks for who has them.
