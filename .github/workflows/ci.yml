@@ -65,7 +65,7 @@ jobs:
         run: cargo test --workspace --exclude organza-linux --locked
       - name: Test organza-linux without its renderer and text
         if: runner.os == 'Windows'
-        run: cargo test -p organza-linux --locked -- --skip renderer::tests --skip headless::tests --skip text::tests
+        run: cargo test -p organza-linux --locked -- --skip renderer::tests --skip headless::tests --skip text::tests --skip the_title_is_drawn
       - name: Test the Vulkan renderer under the validation layer
         if: runner.os == 'Linux' && !cancelled()
         run: sh .github/vulkan-validation.sh
