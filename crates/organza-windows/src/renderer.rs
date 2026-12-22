@@ -197,6 +197,18 @@ impl Renderer {
         Some(self.window.as_ref()?.screen.as_ref()?.ready())
     }
 
+    /// What the system signals once when the device is lost. The last frame may be lost with it, even
+    /// one that the window took, so call [`Renderer::replace_lost`] then and draw the page again.
+    /// Ask for the handle every time, as for [`Renderer::frame_ready`].
+    pub(crate) fn lost(&self) -> Option<Handle> {
+        self.window.as_ref()?.screen.as_ref()?.lost()
+    }
+
+    /// Makes all anew if the device is lost.
+    pub(crate) fn replace_lost(&mut self) -> io::Result<()> {
+        if self.painter.now().is_some_and(|painter| painter.gpu.is_lost()) { self.start_over() } else { Ok(()) }
+    }
+
     /// Draws the page into the window and shows it. `false` when the window
     /// takes no frame now, so that the caller asks again later: nothing of it is seen, or the
     /// device was lost, and the page must be prepared again.

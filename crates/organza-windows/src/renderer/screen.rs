@@ -4,7 +4,7 @@ use std::cell::Cell;
 use std::io;
 use std::ptr;
 
-use super::gpu::{Gpu, Signal, adapter};
+use super::gpu::{Gpu, Loss, Signal, adapter};
 use crate::sys::com::{Com, Failed, HResult, Interface};
 use crate::sys::d3d::*;
 use crate::sys::{Handle, Hwnd};
@@ -29,6 +29,7 @@ pub struct Screen {
     factory: Com<IDXGIFactory2>,
     /// What the system signals when the window takes a frame.
     ready: Signal,
+    loss: Option<Loss>,
     pub size: (u32, u32),
     /// Whether the last frame was not shown.
     covered: Cell<bool>,
@@ -72,12 +73,17 @@ impl Screen {
             factory.MakeWindowAssociation(hwnd, MWA_NO_WINDOW_CHANGES).ok("MakeWindowAssociation")?;
             Signal(chain.GetFrameLatencyWaitableObject())
         };
-        Ok(Screen { target: None, chain, factory, ready, size, covered: Cell::new(false), flags })
+        Ok(Screen { target: None, chain, factory, ready, loss: gpu.loss(), size, covered: Cell::new(false), flags })
     }
 
     /// What is signalled when the window takes another frame.
     pub fn ready(&self) -> Handle {
         self.ready.0
+    }
+
+    /// What is signalled when the device of the buffers is lost.
+    pub fn lost(&self) -> Option<Handle> {
+        self.loss.as_ref().map(Loss::event)
     }
 
     /// Whether the system has the adapters that it had when the swap chain was made.

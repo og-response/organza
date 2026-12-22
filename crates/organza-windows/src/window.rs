@@ -115,6 +115,8 @@ pub(crate) trait Canvas {
     fn set_clear(&mut self, colour: organza::Color);
     fn resize(&mut self, width: u32, height: u32) -> io::Result<()>;
     fn frame_ready(&self) -> Option<Handle>;
+    fn lost(&self) -> Option<Handle>;
+    fn replace_lost(&mut self) -> io::Result<()>;
     fn present(&mut self, ui: &Ui) -> io::Result<bool>;
     fn trim(&mut self, how: Trim);
 }
@@ -130,6 +132,14 @@ impl Canvas for Renderer {
 
     fn frame_ready(&self) -> Option<Handle> {
         self.frame_ready()
+    }
+
+    fn lost(&self) -> Option<Handle> {
+        self.lost()
+    }
+
+    fn replace_lost(&mut self) -> io::Result<()> {
+        self.replace_lost()
     }
 
     fn present(&mut self, ui: &Ui) -> io::Result<bool> {
@@ -264,21 +274,20 @@ impl Window {
         self.step();
     }
 
-    /// Sleeps as a step said.
+    /// Sleeps as a step said, or until what draws the page lost its device.
     pub(crate) fn sleep(&self, rest: Rest) {
-        match rest {
-            Rest::Not => {}
-            Rest::Signal(signal, longest) => {
-                if self.clock.sleep(Some(signal), Some(longest)) {
-                    self.ready.set(true);
-                }
-            }
-            Rest::Until(at) => {
-                self.clock.sleep(None, Some(at));
-            }
-            Rest::Forever => {
-                self.clock.sleep(None, None);
-            }
+        let (signal, until) = match rest {
+            Rest::Not => return,
+            Rest::Signal(signal, longest) => (Some(signal), Some(longest)),
+            Rest::Until(at) => (None, Some(at)),
+            Rest::Forever => (None, None),
+        };
+        let lost = self.live.try_borrow().ok().and_then(|live| live.as_ref()?.canvas.lost());
+        let given = self.clock.sleep([signal, lost], until);
+        if given.is_some() && given == lost {
+            self.tell(Event::DeviceLost);
+        } else if given.is_some() {
+            self.ready.set(true);
         }
     }
 
@@ -438,6 +447,12 @@ impl Live {
             Event::Display => {
                 self.display = ptr::null_mut();
                 return self.follow_display(window);
+            }
+            Event::DeviceLost => {
+                if let Err(err) = self.canvas.replace_lost() {
+                    fail(err);
+                }
+                return self.shell.request_frame();
             }
             Event::Close => return self.close(window),
             Event::Moved(at) => return self.shell.pointer_moved(at),

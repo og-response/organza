@@ -9,6 +9,7 @@ use super::*;
 use crate::renderer::gpu::adapter;
 use crate::sys::com::{Com, IUnknown, Interface, interface};
 use crate::sys::d3d::*;
+use crate::sys::win32::WaitForSingleObject;
 use crate::sys::{HResult, Hwnd};
 
 interface! {
@@ -155,7 +156,10 @@ fn a_window_finds_that_its_device_was_removed_and_shows_all_of_the_page_again() 
     show(&mut renderer, &ui);
     let before = last(&renderer).clone();
     assert!(has_all(&before));
+    let told = renderer.lost().expect("this system says so");
+    assert_ne!(WaitForSingleObject(told, 0), 0, "it is there");
     doomed.remove(&mut renderer);
+    assert_eq!(WaitForSingleObject(told, 2000), 0, "the window's loop hears of it");
     assert!(!renderer.present(&ui).unwrap(), "the frame was not shown");
     ui.prepare();
     show(&mut renderer, &ui);

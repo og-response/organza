@@ -80,6 +80,13 @@ fn a_device_and_its_adapter_answer_through_every_interface() -> Answer {
         device.GetImmediateContext(&mut same);
         assert_eq!(Com::from_raw(same).expect("a context").as_ptr(), context.as_ptr());
 
+        let newest = device.cast::<ID3D11Device4>()?;
+        let mut levels = 0;
+        newest.CheckMultisampleQualityLevels1(FORMAT_B8G8R8A8_UNORM, 1, 0, &mut levels).ok("levels")?;
+        assert_eq!(levels, 1, "one sample is always there");
+        let mut cookie = 0;
+        assert!(newest.RegisterDeviceRemovedEvent(ptr::null_mut(), &mut cookie).0 < 0, "no event was given");
+
         let dxgi = device.cast::<IDXGIDevice3>()?;
         dxgi.Trim();
         let second: &IDXGIDevice2 = &dxgi;
