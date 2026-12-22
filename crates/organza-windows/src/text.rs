@@ -130,7 +130,8 @@ impl Text {
     }
 }
 
-/// Puts the `pixels` of a glyph into `atlas`. `bounds` is where they are from the origin of the glyph, y down.
+/// Puts the `pixels` of a glyph into `atlas`, which can hold one of its size. `bounds` is where they are from the
+/// origin of the glyph, y down.
 fn place(atlas: &SharedAtlas, bounds: Bounds, pixels: &[u8], colored: bool) -> Result<Option<AtlasGlyph>, NoRoom> {
     let (Ok(left), Ok(top)) = (i16::try_from(bounds.left), i16::try_from(-bounds.top)) else { return Ok(None) };
     let (width, height) = ((bounds.right - bounds.left) as usize, (bounds.bottom - bounds.top) as usize);
@@ -140,8 +141,8 @@ fn place(atlas: &SharedAtlas, bounds: Bounds, pixels: &[u8], colored: bool) -> R
             atlas.write(x, y, width, height, pixels);
             Ok(Some(AtlasGlyph { atlas: [x as u16, y as u16, width as u16, height as u16], left, top, colored }))
         }
-        Room::Never => Ok(None),
-        Room::Full => Err(NoRoom),
+        // It is not too large for one, so an atlas that never has room for it has no memory on the GPU now.
+        Room::Never | Room::Full => Err(NoRoom),
     }
 }
 
@@ -213,7 +214,8 @@ impl TextBackend for Text {
     }
 
     fn mask(&mut self, width: usize, height: usize, coverage: &[u8]) -> Option<[u16; 4]> {
-        if width == 0 || height == 0 || width.checked_mul(height) != Some(coverage.len()) {
+        let holds = |side| (1..=MOST_MASK).contains(&side);
+        if !holds(width) || !holds(height) || width * height != coverage.len() {
             return None;
         }
         let mut atlas = self.mask.borrow_mut();
@@ -222,16 +224,17 @@ impl TextBackend for Text {
                 atlas.write(x, y, width, height, coverage);
                 Some([x as u16, y as u16, width as u16, height as u16])
             }
-            Room::Full => {
+            Room::Never | Room::Full => {
                 self.out_of_room = true;
                 None
             }
-            Room::Never => None,
         }
     }
 
+    /// Also whether an atlas lost its pixels, with the device they were on: all of them are to be drawn again.
     fn out_of_room(&mut self) -> bool {
-        std::mem::take(&mut self.out_of_room)
+        let lost = self.mask.borrow_mut().take_lost() | self.colour.borrow_mut().take_lost();
+        std::mem::take(&mut self.out_of_room) | lost
     }
 
     /// Empties each atlas that ran out of room, and forgets the glyphs it held. The other one keeps its glyphs.

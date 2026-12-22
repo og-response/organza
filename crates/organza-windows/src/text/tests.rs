@@ -5,6 +5,10 @@ use organza::text::ShapedGlyph;
 
 use super::*;
 use crate::encode_png;
+use crate::renderer::gpu::Gpu;
+use crate::sys::HResult;
+use crate::sys::com::Object;
+use crate::sys::d3d::{ID3D11Device, ID3D11DeviceVtable, ID3D11Texture2D, Initial, TextureDesc};
 
 fn text_system() -> (Renderer, Text) {
     let renderer = Renderer::new().expect("a renderer");
@@ -14,6 +18,19 @@ fn text_system() -> (Renderer, Text) {
 
 fn named(family: &str) -> FontSpec {
     FontSpec { family: Some(family.into()), ..FontSpec::default() }
+}
+
+/// The key of `glyph` at `size`, on whole pixels.
+fn key(glyph: ShapedGlyph, size: f32) -> GlyphKey {
+    let (size_bits, scale_bits) = (size.to_bits(), 1f32.to_bits());
+    GlyphKey { font: glyph.font, glyph: glyph.id, size_bits, scale_bits, subpixel: 0 }
+}
+
+/// The bytes of `glyph` in its atlas.
+fn pixels(renderer: &Renderer, glyph: AtlasGlyph) -> Vec<u8> {
+    let [x, y, w, h] = glyph.atlas.map(usize::from);
+    let (mask, colour) = renderer.atlases();
+    if glyph.colored { colour.borrow().read(x, y, w, h) } else { mask.borrow().read(x, y, w, h) }
 }
 
 /// Every field of a run as bits, so that "equal" means the same bits.
@@ -346,13 +363,12 @@ fn draw_a(file: Vec<u8>, size: f32) -> ([i32; 4], Vec<[u8; 4]>) {
     let renderer = Renderer::new().unwrap();
     let mut text = Text::with_fonts(&renderer, vec![file]);
     let font = text.font(&FontSpec::default());
-    let glyph = text.shape(font, size, "A").glyphs[0].id;
-    let key = GlyphKey { font, glyph, size_bits: size.to_bits(), scale_bits: 1f32.to_bits(), subpixel: 0 };
-    let picture = text.glyph(key).expect("a picture");
+    let glyph = text.shape(font, size, "A").glyphs[0];
+    let picture = text.glyph(key(glyph, size)).expect("a picture");
     assert!(picture.colored);
-    let [x, y, w, h] = picture.atlas.map(usize::from);
-    let pixels = renderer.atlases().1.borrow().read(x, y, w, h);
-    ([picture.left.into(), -i32::from(picture.top), w as i32, h as i32], pixels.as_chunks::<4>().0.to_vec())
+    let [_, _, w, h] = picture.atlas.map(i32::from);
+    let pixels = pixels(&renderer, picture);
+    ([picture.left.into(), -i32::from(picture.top), w, h], pixels.as_chunks::<4>().0.to_vec())
 }
 
 #[test]
@@ -406,15 +422,7 @@ fn an_emoji_has_several_colours_multiplied_by_their_alpha() {
     let (renderer, mut text) = text_system();
     let font = text.font(&FontSpec::default());
     let glyph = text.shape(font, 32., "\u{1F600}").glyphs[0];
-    let key = |glyph: ShapedGlyph| GlyphKey {
-        font: glyph.font,
-        glyph: glyph.id,
-        size_bits: 32f32.to_bits(),
-        scale_bits: 1f32.to_bits(),
-        subpixel: 0,
-    };
-    let [x, y, w, h] = text.glyph(key(glyph)).expect("a picture").atlas.map(usize::from);
-    let bytes = renderer.atlases().1.borrow().read(x, y, w, h);
+    let bytes = pixels(&renderer, text.glyph(key(glyph, 32.)).expect("a picture"));
     let pixels = bytes.as_chunks::<4>().0;
     assert!(pixels.iter().all(|p| p[..3].iter().all(|&c| c <= p[3])), "colours are multiplied by the alpha");
     let mut opaque: Vec<_> = pixels.iter().filter(|p| p[3] == 255).collect();
@@ -463,19 +471,80 @@ fn a_variable_font_is_as_bold_as_asked_up_to_the_end_of_its_axis() {
     assert_eq!((ink(1), ink(1000)), (inks[0], inks[4]));
 }
 
+/// Moves both atlases to `gpu`, as the renderer does when their device is gone.
+fn move_to(renderer: &Renderer, gpu: &Gpu) {
+    let (mask, colour) = renderer.atlases();
+    mask.borrow_mut().move_to(gpu);
+    colour.borrow_mut().move_to(gpu);
+}
+
+#[test]
+fn letters_and_emoji_are_drawn_again_after_the_device_is_lost() {
+    let (renderer, mut text) = text_system();
+    let font = text.font(&FontSpec::default());
+    let glyphs = text.shape(font, 24., "a \u{1f600}").glyphs;
+    let draw = |text: &mut Text| {
+        glyphs.iter().filter_map(|&glyph| text.glyph(key(glyph, 24.))).map(|glyph| pixels(&renderer, glyph)).collect()
+    };
+    let before: Vec<Vec<u8>> = draw(&mut text);
+    assert!(before.len() == 2 && before.iter().all(|pixels| pixels.iter().any(|&byte| byte > 0)));
+    assert!(!text.out_of_room());
+    move_to(&renderer, &Gpu::new(true).unwrap());
+    assert!(text.out_of_room() && !text.out_of_room(), "it says so once for both atlases");
+    text.start_over();
+    assert_eq!(draw(&mut text), before);
+}
+
+/// `gpu` with a device that has no memory for a texture, and can be asked for nothing else.
+fn without_memory(gpu: &Gpu) -> Gpu {
+    unsafe extern "system" fn refuse(
+        _device: *const ID3D11Device,
+        _desc: *const TextureDesc,
+        _initial: *const Initial,
+        _texture: *mut *mut ID3D11Texture2D,
+    ) -> HResult {
+        HResult(0x8007_000E_u32 as i32)
+    }
+    // SAFETY: an interface starts with the pointer to its table, which is functions alone and so can be copied. The
+    // copy has the first methods of the new object, and the one that is called takes nothing from it.
+    let device = unsafe {
+        let mut table = gpu.device.as_ptr().cast::<*const ID3D11DeviceVtable>().read().read();
+        table.base = Object::<ID3D11Device, ()>::UNKNOWN;
+        table.CreateTexture2D = refuse;
+        Object::make(Box::leak(Box::new(table)), ())
+    };
+    Gpu { device, ..gpu.clone() }
+}
+
+#[test]
+fn a_glyph_that_the_gpu_had_no_memory_for_is_drawn_when_it_has() {
+    let (renderer, mut text) = text_system();
+    let font = text.font(&FontSpec::default());
+    let gpu = Gpu::new(true).unwrap();
+    move_to(&renderer, &without_memory(&gpu));
+    for glyph in text.shape(font, 24., "a\u{1f600}").glyphs {
+        assert_eq!(text.glyph(key(glyph, 24.)), None);
+        assert!(text.out_of_room());
+    }
+    assert_eq!(text.mask(1, 1, &[255]), None);
+    assert!(text.out_of_room());
+    move_to(&renderer, &gpu);
+    for glyph in text.shape(font, 24., "a\u{1f600}").glyphs {
+        assert!(text.glyph(key(glyph, 24.)).is_some());
+    }
+    assert!(text.mask(1, 1, &[255]).is_some() && !text.out_of_room());
+    let wide = MOST_MASK + 1;
+    assert_eq!(text.mask(wide, 1, &vec![255; wide]), None);
+    assert!(!text.out_of_room(), "a mask that never fits is not asked for again");
+}
+
 #[test]
 fn a_release_gives_back_all_that_can_be_made_again() {
     let (renderer, mut text) = text_system();
     let font = text.font(&FontSpec::default());
     for source in ["Hello", "a\u{1f600}", "\u{5e9}"] {
         for glyph in text.shape(font, 24., source).glyphs {
-            text.glyph(GlyphKey {
-                font: glyph.font,
-                glyph: glyph.id,
-                size_bits: 24f32.to_bits(),
-                scale_bits: 1f32.to_bits(),
-                subpixel: 0,
-            });
+            text.glyph(key(glyph, 24.));
         }
     }
     assert!(text.glyphs.len() > 5 && text.simple.known(font) > 0);
