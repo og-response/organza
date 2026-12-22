@@ -35,6 +35,7 @@ unsafe extern "C-unwind" {
     fn CGContextSetShouldSubpixelQuantizeFonts(context: *const CGContext, on: bool);
     fn CGContextSetShouldSmoothFonts(context: *const CGContext, on: bool);
     fn CGContextSetGrayFillColor(context: *const CGContext, gray: CGFloat, alpha: CGFloat);
+    fn CGContextSetInterpolationQuality(context: *const CGContext, quality: CGInterpolationQuality);
     fn CGContextDrawImage(context: *const CGContext, rect: CGRect, image: *const CGImage);
 
     fn CGContextSetLineWidth(context: *const CGContext, width: CGFloat);
@@ -63,6 +64,8 @@ constants! {
     CGImageAlphaInfo(u32 = "I") "kCGImageAlpha" { PremultipliedLast = 1, PremultipliedFirst = 2, Only = 7 }
     /// The order of the bytes of a pixel.
     CGImageByteOrder(u32 = "I") "kCGImageByte" { Order32Little = 2 << 12, Order32Big = 4 << 12 }
+    /// How the pixels of an image are mixed when it is drawn at another size.
+    CGInterpolationQuality(i32 = "i") "kCGInterpolation" { High = 3 }
     /// How a line ends.
     CGLineCap(i32 = "i") "kCGLineCap" { Round = 1 }
     /// How two lines meet.
@@ -153,6 +156,7 @@ context_calls! {
     set_should_subpixel_quantize_fonts = CGContextSetShouldSubpixelQuantizeFonts(on: bool);
     set_should_smooth_fonts = CGContextSetShouldSmoothFonts(on: bool);
     set_gray_fill = CGContextSetGrayFillColor(gray: CGFloat, alpha: CGFloat);
+    set_interpolation_quality = CGContextSetInterpolationQuality(quality: CGInterpolationQuality);
     set_line_width = CGContextSetLineWidth(width: CGFloat);
     set_line_cap = CGContextSetLineCap(cap: CGLineCap);
     set_line_join = CGContextSetLineJoin(join: CGLineJoin);

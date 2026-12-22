@@ -1424,6 +1424,11 @@ fn thumbnail(ui: &Ui, path: PathBuf) {
 }
 ```
 
+A picture that fills a box and is cut by it (`Fit::Cover`) is better decoded with
+`load_image_covering`, which takes the width and the height of the box and keeps no
+pixel outside it: a photo held upright takes a half to a third of the memory in a
+wide box.
+
 Icons are SVG outlines. `organza::icons` has 20 built in, as constants such as
 `STAR` and `CHECK`, and `organza::icons::ALL` lists them by name. `Icon::from_svg`
 reads your own SVG. `add_icon` returns an `IconId`, and `icon` draws it tinted

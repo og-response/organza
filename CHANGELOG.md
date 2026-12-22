@@ -92,3 +92,5 @@ and [ROADMAP.md](ROADMAP.md#done).
 - `WindowOptions::min_size` works on macOS too.
 - New crate `organza-files`: a folder read into a compact sorted list, with other orders, a search by name and a watch
   for changes.
+- `load_image_covering` and `decode_image_covering` in `organza-macos`: an image decoded to fill a box, without what the
+  box would cut off.

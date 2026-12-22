@@ -10,7 +10,7 @@ use crate::bitmap::{Format, with_context};
 use crate::png;
 use crate::sys::appkit::NSBitmapImageRep;
 use crate::sys::autoreleasepool;
-use crate::sys::core_graphics::CGImage;
+use crate::sys::core_graphics::{CGImage, CGInterpolationQuality};
 use crate::sys::foundation::NSData;
 use crate::sys::geometry::CGRect;
 use crate::sys::image_io::CGImageSource;
@@ -63,6 +63,49 @@ pub fn load_image_within(path: &Path, side: u32) -> io::Result<Image> {
     image.ok_or_else(|| undecodable(path))
 }
 
+/// Decodes an image to fill a box of `width` by `height` device pixels, as
+/// [`organza::Fit::Cover`] shows it: it covers the box, and what stands out on
+/// two sides is cut off, so no pixel is kept that is not seen. A smaller image
+/// is cut and not enlarged. Otherwise it is as [`decode_image_within`].
+pub fn decode_image_covering(bytes: &[u8], width: u32, height: u32) -> Option<Image> {
+    covering(&*CGImageSource::from_bytes(bytes)?, width, height)
+}
+
+/// Decodes an image file to fill a box. See [`decode_image_covering`].
+pub fn load_image_covering(path: &Path, width: u32, height: u32) -> io::Result<Image> {
+    std::fs::File::open(path)?;
+    let image = CGImageSource::from_file(path).and_then(|source| covering(&source, width, height));
+    image.ok_or_else(|| undecodable(path))
+}
+
+fn covering(source: &CGImageSource, width: u32, height: u32) -> Option<Image> {
+    let (width, height) = (f64::from(width.max(1)), f64::from(height.max(1)));
+    let within = |side: f64| source.image_within(side.min(f64::from(MAX_IMAGE_SIDE)) as u32);
+    // How many times larger an image has to be drawn to cover a box.
+    let growth =
+        |image: &CGImage, width: f64, height: f64| (width / image.width() as f64).max(height / image.height() as f64);
+    // Only the decoded image tells which way up it is, so this covers the box either way. It is one pixel more, as the
+    // system may round the shorter side down.
+    let side = ((width.max(height) + 1.) * source.aspect().unwrap_or(1.)).ceil();
+    let mut image = within(side)?;
+    let missing = growth(&image, width, height);
+    if missing > 1. && image.width().max(image.height()) as f64 >= side {
+        // Its pixels are not square, which only the decoded image tells too.
+        image = within((side * missing).ceil())?;
+    }
+    let enlarged = growth(&image, width, height).max(1.);
+    let (width, height) = ((width / enlarged).round().max(1.), (height / enlarged).round().max(1.));
+    if !fits_decode_limit(width as usize, height as usize) {
+        return None;
+    }
+    // Drawn smaller by a hair or half a pixel aside, each pixel would be a mix of two.
+    let scale = Some(growth(&image, width, height)).filter(|&scale| scale < 0.97).unwrap_or(1.);
+    let (w, h) = (image.width() as f64 * scale, image.height() as f64 * scale);
+    let shown = CGRect::new(((width - w) / 2.).round(), ((height - h) / 2.).round(), w, h);
+    let pixels = premultiplied_rgba(&image, width as usize, height as usize, shown)?;
+    Image::new(width as u32, height as u32, pixels)
+}
+
 /// Whether an image of this size may be decoded: no side above
 /// [`MAX_IMAGE_SIDE`], and at most 64 million pixels.
 pub fn fits_decode_limit(width: usize, height: usize) -> bool {
@@ -91,15 +134,18 @@ fn drawn(source: &CGImage) -> Option<Image> {
     if !fits_decode_limit(width, height) {
         return None;
     }
-    let pixels = premultiplied_rgba(source, width, height)?;
+    let whole = CGRect::new(0., 0., width as f64, height as f64);
+    let pixels = premultiplied_rgba(source, width, height, whole)?;
     Image::new(width as u32, height as u32, pixels)
 }
 
-/// Draws `source` into a new buffer of premultiplied RGBA8 pixels.
-fn premultiplied_rgba(source: &CGImage, width: usize, height: usize) -> Option<Vec<u8>> {
+/// Draws `source` over `rect` of a new buffer of premultiplied RGBA8 pixels.
+fn premultiplied_rgba(source: &CGImage, width: usize, height: usize, rect: CGRect) -> Option<Vec<u8>> {
     let mut pixels = vec![0u8; width * height * 4];
-    let rect = CGRect::new(0., 0., width as f64, height as f64);
-    with_context(&mut pixels, width, height, Format::Rgba, |cx| cx.draw_image(rect, source))?;
+    with_context(&mut pixels, width, height, Format::Rgba, |cx| {
+        cx.set_interpolation_quality(CGInterpolationQuality::High);
+        cx.draw_image(rect, source);
+    })?;
     Some(pixels)
 }
 
@@ -193,7 +239,7 @@ mod within_tests {
 
     use organza::Image;
 
-    use super::{decode_image_within, encode_png, load_image_within};
+    use super::{decode_image_covering, decode_image_within, encode_png, load_image_covering, load_image_within};
 
     /// An image whose left half is red and whose right half is blue.
     fn halves(width: u32, height: u32) -> Vec<u8> {
@@ -217,6 +263,58 @@ mod within_tests {
     }
 
     #[test]
+    fn a_box_is_covered_and_what_stands_out_is_cut_off_evenly() {
+        for (from, to) in [((400, 200), (50, 50)), ((200, 400), (60, 40)), ((400, 200), (100, 10)), ((60, 40), (6, 4))]
+        {
+            let image = decode_image_covering(&halves(from.0, from.1), to.0, to.1).unwrap();
+            assert_eq!((image.width, image.height), to, "{from:?}");
+            assert!(image.pixels.as_chunks::<4>().0.iter().all(|p| p[3] == 255), "{from:?} covers all of it");
+            let (left, right) = (pixel(&image, 1, 1), pixel(&image, to.0 - 2, 1));
+            assert!(left[0] > 200 && left[2] < 50 && right[2] > 200 && right[0] < 50, "{left:?} {right:?}");
+        }
+        // Too small for the box: its middle in the shape of the box.
+        let image = decode_image_covering(&halves(40, 20), 1000, 1000).unwrap();
+        assert_eq!((image.width, image.height), (20, 20));
+        assert!(decode_image_covering(&halves(40, 20), 0, 0).is_some());
+        assert!(decode_image_covering(b"not an image", 10, 10).is_none());
+        let missing = load_image_covering(Path::new("/no/such/file.png"), 16, 16).unwrap_err();
+        assert_eq!(missing.kind(), ErrorKind::NotFound);
+    }
+
+    #[test]
+    fn a_covering_image_is_as_sharp_as_it_was_and_never_a_pixel_short() {
+        // Stripes one pixel wide, of which 25 stand out.
+        let pixels: Vec<u8> = (0..75u8).flat_map(|x| [x % 2 * 255, 0, 0, 255]).collect::<Vec<_>>().repeat(50);
+        let stripes = encode_png(&Image::new(75, 50, pixels).unwrap()).unwrap();
+        let image = decode_image_covering(&stripes, 50, 50).unwrap();
+        assert_eq!((image.width, image.height), (50, 50));
+        assert!((1..50).all(|x| pixel(&image, x, 9)[0].abs_diff(pixel(&image, x - 1, 9)[0]) > 250));
+        // The system gives 213 pixels for the shorter side of this one when it is asked for 214.
+        let tall = halves(1179, 2556);
+        for side in [96, 214, 242] {
+            let image = decode_image_covering(&tall, side, side).unwrap();
+            assert_eq!((image.width, image.height), (side, side));
+        }
+    }
+
+    #[test]
+    fn a_covering_image_is_not_larger_than_one_may_be() {
+        // 64.8 million pixels in black and white.
+        let large = tiff((9000, 7200), 1, (72, 72), &vec![90; 1125 * 7200]);
+        assert!(decode_image_covering(&large, 90, 72).is_some());
+        assert!(decode_image_covering(&large, 9000, 7200).is_none());
+    }
+
+    #[test]
+    fn a_scan_whose_pixels_are_not_square_covers_its_box_too() {
+        let scan = tiff((40, 40), 1, (100, 50), &[90; 40 * 40 * 3]);
+        let shown = decode_image_within(&scan, 40).unwrap();
+        assert_eq!((shown.width, shown.height), (20, 40), "it is shown twice as high as it is wide");
+        let image = decode_image_covering(&scan, 20, 20).unwrap();
+        assert_eq!((image.width, image.height), (20, 20));
+    }
+
+    #[test]
     fn a_smaller_image_keeps_its_size() {
         let image = decode_image_within(&halves(40, 20), 1000).unwrap();
         assert_eq!((image.width, image.height), (40, 20));
@@ -236,35 +334,46 @@ mod within_tests {
         assert_eq!((image.width, image.height), (1024, 1));
     }
 
+    /// A TIFF of `size` in RGB, or with one bit for each pixel when there are fewer bytes than pixels. It was held as
+    /// `orientation` says, and has so many pixels an inch across and down.
+    fn tiff(size: (u32, u32), orientation: u32, dpi: (u32, u32), pixels: &[u8]) -> Vec<u8> {
+        let colours = pixels.len() >= (size.0 * size.1) as usize;
+        let (bits, model, samples) = if colours { (8, 2, 3) } else { (1, 1, 1) };
+        let tags: [(u16, u16, u32); 13] = [
+            (256, 3, size.0),
+            (257, 3, size.1),
+            (258, 3, bits),  // bits per sample
+            (259, 3, 1),     // no compression
+            (262, 3, model), // RGB, or grey from black at 0
+            (273, 4, 186),   // where the pixels are
+            (274, 3, orientation),
+            (277, 3, samples),             // samples per pixel
+            (278, 3, size.1),              // rows per strip
+            (279, 4, pixels.len() as u32), // bytes of the strip
+            (282, 5, 170),                 // where the pixels an inch are, across
+            (283, 5, 178),                 // and down
+            (296, 3, 2),                   // an inch is what they are counted in
+        ];
+        let mut out = b"II*\0\x08\0\0\0\x0d\0".to_vec();
+        for (tag, kind, value) in tags {
+            out.extend(tag.to_le_bytes());
+            out.extend(kind.to_le_bytes());
+            out.extend(1u32.to_le_bytes());
+            out.extend(value.to_le_bytes());
+        }
+        out.extend([0; 4]);
+        out.extend([dpi.0, 1, dpi.1, 1].iter().flat_map(|n| n.to_le_bytes()));
+        assert_eq!(out.len(), 186);
+        out.extend(pixels);
+        out
+    }
+
     #[test]
     fn a_photo_taken_with_the_camera_turned_is_upright() {
-        // A TIFF of 4 by 2 pixels, the left half red and the right half blue, with orientation 6: the camera says
-        // to turn it a quarter to the right, which puts red on top.
-        let tags: [(u16, u16, u32, u32); 10] = [
-            (256, 3, 1, 4),   // width
-            (257, 3, 1, 2),   // height
-            (258, 3, 1, 8),   // bits per sample
-            (259, 3, 1, 1),   // no compression
-            (262, 3, 1, 2),   // RGB
-            (273, 4, 1, 134), // where the pixels are
-            (274, 3, 1, 6),   // orientation
-            (277, 3, 1, 3),   // samples per pixel
-            (278, 3, 1, 2),   // rows per strip
-            (279, 4, 1, 24),  // bytes of the strip
-        ];
-        let mut tiff = b"II*\0\x08\0\0\0\x0a\0".to_vec();
-        for (tag, kind, count, value) in tags {
-            tiff.extend(tag.to_le_bytes());
-            tiff.extend(kind.to_le_bytes());
-            tiff.extend(count.to_le_bytes());
-            tiff.extend(value.to_le_bytes());
-        }
-        tiff.extend([0; 4]);
-        assert_eq!(tiff.len(), 134);
-        for _ in 0..2 {
-            tiff.extend([255, 0, 0, 255, 0, 0, 0, 0, 255, 0, 0, 255]);
-        }
-        let image = decode_image_within(&tiff, 100).unwrap();
+        // The left half red and the right half blue: orientation 6 says to turn it a quarter to the right, which puts
+        // red on top.
+        let row = [255, 0, 0, 255, 0, 0, 0, 0, 255, 0, 0, 255];
+        let image = decode_image_within(&tiff((4, 2), 6, (72, 72), &row.repeat(2)), 100).unwrap();
         assert_eq!((image.width, image.height), (2, 4));
         let (top, bottom) = (pixel(&image, 0, 0), pixel(&image, 0, 3));
         assert!(top[0] > 200 && top[2] < 50 && bottom[2] > 200 && bottom[0] < 50, "{top:?} {bottom:?}");

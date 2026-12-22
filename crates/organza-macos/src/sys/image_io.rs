@@ -16,6 +16,11 @@ unsafe extern "C-unwind" {
 
     fn CGImageSourceCreateWithData(data: *const CFData, options: *const CFDictionary) -> *const CGImageSource;
     fn CGImageSourceCreateWithURL(url: *const CFURL, options: *const CFDictionary) -> *const CGImageSource;
+    fn CGImageSourceCreateImageAtIndex(
+        source: *const CGImageSource,
+        index: usize,
+        options: *const CFDictionary,
+    ) -> *const CGImage;
     fn CGImageSourceCreateThumbnailAtIndex(
         source: *const CGImageSource,
         index: usize,
@@ -53,6 +58,15 @@ impl CGImageSource {
         let url = CFURL::of_file(path)?;
         // SAFETY: as in `from_bytes`.
         unsafe { Retained::from_owned(CGImageSourceCreateWithURL(&*url, null())) }
+    }
+
+    /// How many times longer the longer side of the first image is than the shorter one. Nothing is decoded for it.
+    pub fn aspect(&self) -> Option<f64> {
+        // SAFETY: the source is live. No options are the usual ones, and the image is decoded only when it is drawn. The
+        // answer is owned.
+        let image = unsafe { Retained::from_owned(CGImageSourceCreateImageAtIndex(self, 0, null())) }?;
+        let (width, height) = (image.width() as f64, image.height() as f64);
+        (width > 0. && height > 0.).then(|| (width / height).max(height / width))
     }
 
     /// The first image, upright, with its longer side at most `side` pixels. A smaller one keeps its size.

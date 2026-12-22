@@ -319,6 +319,7 @@ const SDK: &[(&str, i128)] = &[
     ("kCGImageAlphaOnly", 7),
     ("kCGImageByteOrder32Little", 8192),
     ("kCGImageByteOrder32Big", 16384),
+    ("kCGInterpolationHigh", 3),
     ("kCGLineCapRound", 1),
     ("kCGLineJoinRound", 1),
     ("kCGPathFill", 0),
