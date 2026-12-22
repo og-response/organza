@@ -15,6 +15,8 @@ pub const APPEND_RUNTIME_ID: i32 = 3;
 
 /// The element is no longer there.
 pub const ELEMENT_NOT_AVAILABLE: HResult = HResult(0x8004_0201_u32 as i32);
+/// An argument that is no use.
+pub const INVALID_ARGUMENT: HResult = HResult(0x8007_0057_u32 as i32);
 /// The element cannot do that now.
 pub const INVALID_OPERATION: HResult = HResult(0x8013_1509_u32 as i32);
 
@@ -57,6 +59,7 @@ pub mod property {
 pub mod event {
     pub const MENU_OPENED: i32 = 20003;
     pub const FOCUS_CHANGED: i32 = 20005;
+    pub const INVOKED: i32 = 20009;
     pub const WINDOW_OPENED: i32 = 20016;
 }
 
@@ -251,7 +254,6 @@ late_functions! { "uiautomationcore.dll":
         window: Hwnd, wparam: usize, lparam: isize, provider: *const IRawElementProviderSimple,
     ) -> isize;
     fn UiaHostProviderFromHwnd(window: Hwnd, provider: *mut *mut IRawElementProviderSimple) -> HResult;
-    fn UiaClientsAreListening() -> i32;
     fn UiaRaiseAutomationEvent(provider: *const IRawElementProviderSimple, event: i32) -> HResult;
     fn UiaRaiseAutomationPropertyChangedEvent(
         provider: *const IRawElementProviderSimple, property: i32, old: LentVariant, new: LentVariant,
@@ -266,6 +268,15 @@ unsafe extern "system" {
     pub fn ClientToScreen(window: Hwnd, place: *mut Place) -> i32;
     pub fn ScreenToClient(window: Hwnd, place: *mut Place) -> i32;
     pub fn GetClientRect(window: Hwnd, edges: *mut Edges) -> i32;
+    fn SystemParametersInfoW(what: u32, number: u32, value: *mut c_void, how: u32) -> i32;
+}
+
+/// Whether a program that reads the screen aloud runs. Such programs say so to the system.
+pub fn screen_reader_runs() -> bool {
+    const GET_SCREEN_READER: u32 = 0x46;
+    let mut runs = 0i32;
+    // SAFETY: the answer is a BOOL, for which there is a place.
+    unsafe { SystemParametersInfoW(GET_SCREEN_READER, 0, (&raw mut runs).cast(), 0) != 0 && runs != 0 }
 }
 
 /// The apartment in which every call comes on the thread that made the object.
@@ -359,6 +370,15 @@ interface! {
     0x620ce2a5_ab8f_40a9_86cb_de3c75599b58 {
         fn ElementProviderFromPoint(x: f64, y: f64, provider: *mut *mut IRawElementProviderFragment) -> HResult;
         fn GetFocus(provider: *mut *mut IRawElementProviderFragment) -> HResult;
+    }
+}
+
+interface! {
+    /// Hears which events a client waits for.
+    IRawElementProviderAdviseEvents, IRawElementProviderAdviseEventsVtable: IUnknown,
+    0xa407b27b_0f6d_4427_9292_473c7bf93258 {
+        fn AdviseEventAdded(event: i32, properties: *const SafeArray) -> HResult;
+        fn AdviseEventRemoved(event: i32, properties: *const SafeArray) -> HResult;
     }
 }
 

@@ -3,7 +3,7 @@
 //! pointer is what the system holds, so a method finds the object by its place.
 
 use std::ffi::c_void;
-use std::ptr::{self, NonNull};
+use std::ptr;
 use std::sync::atomic::{AtomicU32, Ordering, fence};
 
 use super::com::{Com, Guid, HResult, IUnknown, IUnknownVtable, Interface};
@@ -97,7 +97,7 @@ impl<T: Faces<N>, const N: usize> Faced<T, N> {
                 return HResult::NO_INTERFACE;
             };
             Self::retain::<PLACE>(this);
-            *out = NonNull::from(&mut (*object).tables[place]).as_ptr().cast();
+            *out = (&raw mut (*object).tables[place]).cast();
         }
         HResult::OK
     }

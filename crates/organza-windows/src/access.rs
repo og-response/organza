@@ -11,6 +11,7 @@ use std::ptr;
 use std::rc::{Rc, Weak};
 
 use organza::hash::FastMap;
+use organza::style::Overflow;
 use organza::{AccessNode, AccessValue, NodeId, Point, Rect, Role, Ui};
 use organza_shell::access::{Change, Snapshot, changes};
 use organza_shell::queue;
@@ -41,6 +42,11 @@ struct Bridge {
     stale: Cell<bool>,
     /// What changed and is not told yet.
     untold: RefCell<Vec<Told>>,
+    /// How many events of this window a client waits for that only a look at the
+    /// whole page finds.
+    listeners: Cell<u32>,
+    /// The node with the focus and the open overlays when the page last changed.
+    front: RefCell<Front>,
 }
 
 thread_local! {
@@ -56,12 +62,7 @@ pub fn answer(window: Hwnd, wparam: usize, lparam: isize, page: &Weak<dyn Page>)
     if lparam as i32 != ROOT_OBJECT || !enter_apartment() {
         return None;
     }
-    let bridge = || Bridge {
-        page: page.clone(),
-        snapshot: RefCell::default(),
-        stale: Cell::new(true),
-        untold: RefCell::default(),
-    };
+    let bridge = || Bridge::new(page.clone());
     WINDOWS.with_borrow_mut(|windows| {
         windows.entry(window as usize).or_insert_with(|| Rc::new(bridge()));
     });
@@ -71,16 +72,10 @@ pub fn answer(window: Hwnd, wparam: usize, lparam: isize, page: &Weak<dyn Page>)
 }
 
 /// The page of `window` may have changed: called after each event and frame,
-/// when the Ui is free. Without a screen reader it costs one look at a table.
+/// when the Ui is free. It costs one look at a table when nobody has asked for the page.
 pub fn changed(window: Hwnd) {
     let Some(bridge) = bridge(window as usize) else { return };
-    bridge.stale.set(true);
-    // SAFETY: the function takes nothing.
-    let listening = unsafe { UiaClientsAreListening() }.is_some_and(|listening| listening != 0);
-    if listening {
-        bridge.refresh();
-    }
-    for told in bridge.untold.take().into_iter().filter(|_| listening) {
+    for told in bridge.look(screen_reader_runs()) {
         tell(window as usize, told);
     }
 }
@@ -97,6 +92,19 @@ fn bridge(window: usize) -> Option<Rc<Bridge>> {
     WINDOWS.with_borrow(|windows| windows.get(&window).cloned())
 }
 
+/// What is in front of the user: cheap to look at, unlike the whole page.
+#[derive(Default, PartialEq)]
+struct Front {
+    focus: Option<NodeId>,
+    overlays: Vec<NodeId>,
+}
+
+impl Front {
+    fn of(ui: &Ui) -> Front {
+        Front { focus: ui.focused(), overlays: ui.overlays() }
+    }
+}
+
 /// Something that a screen reader hears.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Told {
@@ -110,9 +118,42 @@ enum Told {
     Focus(NodeId),
     /// A dialog or a menu opened.
     Opened(NodeId, i32),
+    /// The node was pressed by a client.
+    Pressed(NodeId),
 }
 
 impl Bridge {
+    fn new(page: Weak<dyn Page>) -> Bridge {
+        Bridge {
+            page,
+            snapshot: RefCell::default(),
+            stale: Cell::new(true),
+            untold: RefCell::default(),
+            listeners: Cell::new(0),
+            front: RefCell::default(),
+        }
+    }
+
+    /// What is to be told now that the page may have changed.
+    ///
+    /// The whole page is looked at only for a client that waits for its events,
+    /// or while a screen reader runs. Some client nearly always waits for the
+    /// focus of the whole screen, and the system does not say to a window that
+    /// opens what was waited for before it. So for everyone else what is in front
+    /// is followed: the focus, and the dialogs and menus that open.
+    fn look(&self, reader: bool) -> Vec<Told> {
+        self.stale.set(true);
+        let front = self.read(Front::of);
+        let moved = front.is_some_and(|front| self.front.replace(front) != *self.front.borrow());
+        let whole = reader || self.listeners.get() > 0;
+        if whole || moved {
+            self.refresh();
+        }
+        let mut told = self.untold.take();
+        told.retain(|t| whole || matches!(t, Told::Focus(_) | Told::Opened(..) | Told::Pressed(_)));
+        told
+    }
+
     /// Takes a new snapshot when the page may have changed, and keeps what is to
     /// be told of it. While the Ui is in use the last snapshot stays.
     fn refresh(&self) {
@@ -182,12 +223,13 @@ fn told(old: &Snapshot, new: &Snapshot) -> Vec<Told> {
 fn tell(window: usize, told: Told) {
     let on = match told {
         Told::Structure => None,
-        Told::Name(id) | Told::Value(id) | Told::Focus(id) | Told::Opened(id, _) => Some(id),
+        Told::Name(id) | Told::Value(id) | Told::Focus(id) | Told::Opened(id, _) | Told::Pressed(id) => Some(id),
     };
     let Some(provider) = provider(window, on) else { return };
     let provider = provider.as_ptr();
     let property_changed = |property: i32| {
-        let (old, new) = (Variant::empty(), property_of(window, on, property));
+        // A node that went in the meantime is told by the structure.
+        let (old, new) = (Variant::empty(), Element { window, node: on }.property(property).ok()?);
         // SAFETY: the provider is alive, and the values outlive the call, which copies them.
         unsafe { UiaRaiseAutomationPropertyChangedEvent(provider, property, old.lent(), new.lent()) }
     };
@@ -209,6 +251,8 @@ fn tell(window: usize, told: Told) {
         Told::Focus(_) => unsafe { UiaRaiseAutomationEvent(provider, event::FOCUS_CHANGED) },
         // SAFETY: as above.
         Told::Opened(_, event) => unsafe { UiaRaiseAutomationEvent(provider, event) },
+        // SAFETY: as above.
+        Told::Pressed(_) => unsafe { UiaRaiseAutomationEvent(provider, event::INVOKED) },
     };
 }
 
@@ -220,7 +264,7 @@ struct Element {
     node: Option<NodeId>,
 }
 
-type Provider = Faced<Element, 3>;
+type Provider = Faced<Element, 4>;
 
 /// The object for a node of `window`, or for the window itself.
 fn provider(window: usize, node: Option<NodeId>) -> Option<Com<IRawElementProviderSimple>> {
@@ -313,8 +357,13 @@ impl Element {
         let run = || {
             let (bridge, node) = self.node()?;
             let page = bridge.page.upgrade().filter(|_| node.can_press).ok_or(INVALID_OPERATION)?;
+            let window = self.window;
             page.later(Box::new(move |ui: &mut Ui| {
-                ui.access_press(node.id);
+                if ui.access_press(node.id)
+                    && let Some(bridge) = self::bridge(window)
+                {
+                    bridge.untold.borrow_mut().push(Told::Pressed(node.id));
+                }
             }));
             Ok(())
         };
@@ -323,35 +372,54 @@ impl Element {
 
     /// Sets a number by the steps that the node itself makes, to the nearest one it has.
     fn set_number(&self, target: f64) -> HResult {
-        /// More steps than a slider has.
-        const MOST_STEPS: usize = 1000;
-        let number = |ui: &Ui, id: NodeId| {
-            ui.access_tree().iter().find(|n| n.id == id).and_then(|n| match n.value {
-                AccessValue::Number { now, .. } => Some(f64::from(now)),
-                _ => None,
-            })
-        };
-        self.act(|ui, id| {
-            let Some(mut now) = number(ui, id) else { return false };
-            let up = target > now;
-            for _ in 0..MOST_STEPS {
-                let left = (target - now).abs();
-                if left == 0. || !ui.access_adjust(id, up) {
-                    break;
-                }
-                let Some(next) = number(ui, id) else { break };
-                if (target - next).abs() >= left {
-                    // It went past the target, or nowhere.
-                    if next != now {
-                        ui.access_adjust(id, !up);
-                    }
-                    break;
-                }
-                now = next;
-            }
-            true
-        })
+        if !target.is_finite() {
+            return INVALID_ARGUMENT;
+        }
+        self.act(|ui, id| step_to(ui, id, target))
     }
+}
+
+/// The number of a node and the least and the most it can be. Only the app sets one.
+fn number_at(ui: &Ui, id: NodeId) -> Option<[f64; 3]> {
+    match ui.access(id)?.value {
+        AccessValue::Number { now, min, max } => Some([now, min, max].map(f64::from)),
+        _ => None,
+    }
+}
+
+/// Steps the number of the node to the one nearest to `target` that it has.
+/// Whether it got there.
+fn step_to(ui: &mut Ui, id: NodeId, target: f64) -> bool {
+    /// More steps than a slider has.
+    const MOST_STEPS: usize = 10_000;
+    let Some([mut now, min, max]) = number_at(ui, id) else { return false };
+    // Not `clamp`, which panics when an app gives them the wrong way round.
+    let target = target.min(max).max(min);
+    let up = target > now;
+    let step = |ui: &mut Ui, up: bool| {
+        ui.access_adjust(id, up);
+        number_at(ui, id).map(|[now, ..]| now)
+    };
+    let off = |number: f64| (target - number).abs();
+    for _ in 0..MOST_STEPS {
+        if off(now) == 0. {
+            return true;
+        }
+        let Some(next) = step(ui, up) else { return false };
+        if next == now {
+            return true;
+        }
+        let passed = if up { next > target } else { next < target };
+        if passed || off(next) >= off(now) {
+            // Back when that is nearer. At an end of the scale a step back is a longer one.
+            if off(next) > off(now) && step(ui, !up).is_some_and(|back| off(back) > off(next)) {
+                step(ui, up);
+            }
+            return true;
+        }
+        now = next;
+    }
+    false
 }
 
 /// The reference of `com`, given to whoever asked.
@@ -365,20 +433,54 @@ fn answered(result: Result<(), HResult>) -> HResult {
     result.err().unwrap_or(HResult::OK)
 }
 
+/// What a method writes when it fails: the caller may free whatever is there.
+trait Answer {
+    fn nothing() -> Self;
+}
+
+impl<T> Answer for *mut T {
+    fn nothing() -> Self {
+        ptr::null_mut()
+    }
+}
+
+impl Answer for Variant {
+    fn nothing() -> Self {
+        Variant::empty()
+    }
+}
+
+impl Answer for UiaRect {
+    fn nothing() -> Self {
+        UiaRect::default()
+    }
+}
+
+impl Answer for i32 {
+    fn nothing() -> Self {
+        0
+    }
+}
+
+impl Answer for f64 {
+    fn nothing() -> Self {
+        0.
+    }
+}
+
 /// Writes the answer of a method to the place given for it.
 ///
 /// # Safety
 ///
 /// `out` is a place for a `T`.
-unsafe fn give<T>(out: *mut T, value: Result<T, HResult>) -> HResult {
-    match value {
-        Ok(value) => {
-            // SAFETY: the caller says so. What was there is not read.
-            unsafe { out.write(value) };
-            HResult::OK
-        }
-        Err(code) => code,
-    }
+unsafe fn give<T: Answer>(out: *mut T, value: Result<T, HResult>) -> HResult {
+    let (value, code) = match value {
+        Ok(value) => (value, HResult::OK),
+        Err(code) => (T::nothing(), code),
+    };
+    // SAFETY: the caller says so. What was there is not read.
+    unsafe { out.write(value) };
+    code
 }
 
 /// What a node is to the system, and its name on the web where the system has no such kind.
@@ -419,16 +521,23 @@ fn has_pattern(node: &AccessNode, pattern: i32) -> bool {
     }
 }
 
-/// The value of a property. Empty for one that the node does not have, and
-/// for the window's own, which the system knows.
-fn property_of(window: usize, node: Option<NodeId>, property: i32) -> Variant {
-    let element = Element { window, node };
-    let Some(Ok((_, node))) = node.map(|_| element.node()) else {
-        return match property {
+impl Element {
+    /// The value of a property. Empty for one that the element does not have,
+    /// and for the window's own, which the system knows.
+    fn property(&self, property: i32) -> Result<Variant, HResult> {
+        if self.node.is_some() {
+            let (bridge, node) = self.node()?;
+            return Ok(property_of(&bridge, &node, property));
+        }
+        self.bridge()?;
+        Ok(match property {
             property::FRAMEWORK_ID => Variant::text("Organza"),
             _ => Variant::empty(),
-        };
-    };
+        })
+    }
+}
+
+fn property_of(bridge: &Bridge, node: &AccessNode, property: i32) -> Variant {
     let text = |text: &str| if text.is_empty() { Variant::empty() } else { Variant::text(text) };
     match (property, &node.value) {
         (property::CONTROL_TYPE, _) => Variant::number(kind(node.role).0),
@@ -439,7 +548,7 @@ fn property_of(window: usize, node: Option<NodeId>, property: i32) -> Variant {
         (property::IS_ENABLED | property::IS_CONTROL_ELEMENT | property::IS_CONTENT_ELEMENT, _) => Variant::flag(true),
         (property::HAS_KEYBOARD_FOCUS, _) => Variant::flag(node.focused),
         (property::IS_KEYBOARD_FOCUSABLE, _) => Variant::flag(node.focusable),
-        (property::IS_OFFSCREEN, _) => Variant::flag(element.is_outside(node.bounds)),
+        (property::IS_OFFSCREEN, _) => Variant::flag(bridge.read(|ui| is_out_of_view(ui, node.id)).unwrap_or(false)),
         // A heading here has no level. The web takes one without for the second.
         (property::HEADING_LEVEL, _) if node.role == Role::Heading => Variant::number(HEADING_LEVEL_2),
         (property::IS_DIALOG, _) => Variant::flag(node.role == Role::Dialog),
@@ -450,12 +559,25 @@ fn property_of(window: usize, node: Option<NodeId>, property: i32) -> Variant {
     }
 }
 
-impl Element {
-    /// Whether nothing of a box on the page is inside the window.
-    fn is_outside(&self, r: Rect) -> bool {
-        let page = self.bridge().ok().and_then(|bridge| bridge.read(Ui::viewport));
-        page.is_some_and(|page| r.x >= page.w || r.y >= page.h || r.x + r.w <= 0. || r.y + r.h <= 0.)
+/// Whether nothing of the node is in the window and in the boxes around it that
+/// cut what they hold, such as a list that scrolls.
+fn is_out_of_view(ui: &Ui, id: NodeId) -> bool {
+    let Some(r) = ui.drawn_bounds(id) else { return true };
+    let page = ui.viewport();
+    let mut sides = [(r.x.max(0.), (r.x + r.w).min(page.w)), (r.y.max(0.), (r.y + r.h).min(page.h))];
+    let mut around = ui.parent(id);
+    while let Some(id) = around {
+        if let (Some(style), Some(r)) = (ui.style(id), ui.drawn_bounds(id)) {
+            let cuts = [(style.overflow.x, r.x, r.x + r.w), (style.overflow.y, r.y, r.y + r.h)];
+            for (side, (overflow, start, end)) in sides.iter_mut().zip(cuts) {
+                if overflow != Overflow::Visible {
+                    *side = (side.0.max(start), side.1.min(end));
+                }
+            }
+        }
+        around = ui.parent(id);
     }
+    sides.iter().any(|(start, end)| start >= end)
 }
 
 /// The methods of the element: place 0.
@@ -495,21 +617,22 @@ static SIMPLE: IRawElementProviderSimpleVtable = {
         // SAFETY: as above.
         let element = unsafe { element(this) };
         // SAFETY: as above.
-        unsafe { give(out, element.bridge().map(|_| property_of(element.window, element.node, property))) }
+        unsafe { give(out, element.property(property)) }
     }
 
     unsafe extern "system" fn host(
         this: *const IRawElementProviderSimple,
         out: *mut *mut IRawElementProviderSimple,
     ) -> HResult {
-        // SAFETY: as above.
-        let element = unsafe { element(this) };
-        if element.node.is_some() {
-            // SAFETY: as above.
-            return unsafe { give(out, Ok(ptr::null_mut())) };
-        }
         // SAFETY: as above. The system says so when the window is gone.
-        unsafe { UiaHostProviderFromHwnd(element.window as Hwnd, out) }.unwrap_or(ELEMENT_NOT_AVAILABLE)
+        unsafe {
+            let element = element(this);
+            let nothing = give(out, Ok(ptr::null_mut()));
+            if element.node.is_some() {
+                return nothing;
+            }
+            UiaHostProviderFromHwnd(element.window as Hwnd, out).unwrap_or(ELEMENT_NOT_AVAILABLE)
+        }
     }
 
     IRawElementProviderSimpleVtable {
@@ -631,16 +754,58 @@ static ROOT: IRawElementProviderFragmentRootVtable = {
     }
 };
 
+/// The methods by which the window hears who waits for its events: place 3.
+static ADVISE: IRawElementProviderAdviseEventsVtable = {
+    /// Counts a client that waits for `event`, or one less.
+    unsafe fn count(this: *const IRawElementProviderAdviseEvents, event: i32, more: bool) -> HResult {
+        // SAFETY: the table is only at place 3 of a provider, which the caller holds during the call.
+        let element = unsafe { Provider::state::<3>(this.cast()) };
+        let counted = element.bridge().map(|bridge| {
+            // The focus and a press are known without a look at the whole page.
+            if !matches!(event, event::FOCUS_CHANGED | event::INVOKED) {
+                let now = bridge.listeners.get();
+                bridge.listeners.set(if more { now + 1 } else { now.saturating_sub(1) });
+            }
+        });
+        answered(counted)
+    }
+
+    unsafe extern "system" fn added(
+        this: *const IRawElementProviderAdviseEvents,
+        event: i32,
+        _: *const SafeArray,
+    ) -> HResult {
+        // SAFETY: as above.
+        unsafe { count(this, event, true) }
+    }
+
+    unsafe extern "system" fn removed(
+        this: *const IRawElementProviderAdviseEvents,
+        event: i32,
+        _: *const SafeArray,
+    ) -> HResult {
+        // SAFETY: as above.
+        unsafe { count(this, event, false) }
+    }
+
+    IRawElementProviderAdviseEventsVtable {
+        base: Provider::unknown::<3>(),
+        AdviseEventAdded: added,
+        AdviseEventRemoved: removed,
+    }
+};
+
 // SAFETY: each table is made for its place, and reads the state from there.
-unsafe impl Faces<3> for Element {
-    const FACES: [Face; 3] = [
+unsafe impl Faces<4> for Element {
+    const FACES: [Face; 4] = [
         Face::new::<IRawElementProviderSimple>(&SIMPLE),
         Face::new::<IRawElementProviderFragment>(&FRAGMENT),
         Face::new::<IRawElementProviderFragmentRoot>(&ROOT),
+        Face::new::<IRawElementProviderAdviseEvents>(&ADVISE),
     ];
 
     fn has(&self, place: usize) -> bool {
-        place != 2 || self.node.is_none()
+        place < 2 || self.node.is_none()
     }
 }
 
@@ -770,7 +935,7 @@ pattern_table! {
     /// A control that opens a list. While the list is open it is all there is of
     /// the page, so a control that is listed is closed.
     EXPAND: IExpandCollapseProvider, IExpandCollapseProviderVtable {
-        fn Expand(element) { element.press() }
+        fn Expand(element) { element.act(|ui, id| ui.access_press(id)) }
         fn Collapse(element) { answered(element.node().map(drop)) }
         fn get_ExpandCollapseState(element, out: *mut i32) {
             // SAFETY: the system gives a place for the answer.

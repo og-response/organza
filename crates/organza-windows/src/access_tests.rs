@@ -1,3 +1,4 @@
+use std::ffi::c_void;
 use std::sync::mpsc;
 use std::thread;
 
@@ -37,13 +38,7 @@ impl TestPage {
 
     /// The page as that of a window whose number the system does not know.
     fn known_as(self: &Rc<Self>, window: usize) -> Element {
-        let bridge = Bridge {
-            page: self.lent(),
-            snapshot: RefCell::default(),
-            stale: Cell::new(true),
-            untold: RefCell::default(),
-        };
-        WINDOWS.with_borrow_mut(|windows| windows.insert(window, Rc::new(bridge)));
+        WINDOWS.with_borrow_mut(|windows| windows.insert(window, Rc::new(Bridge::new(self.lent()))));
         Element { window, node: None }
     }
 }
@@ -212,7 +207,25 @@ fn a_slider_goes_to_the_step_nearest_to_the_number() {
             let now = got::<f64>(|out| range.get_Value(out));
             assert!((now - near).abs() < 1e-4, "asked for {asked}, got {now}");
         }
-        assert_eq!(range.SetValue(f64::NAN), HResult::OK, "no number moves nothing");
+        for no_number in [f64::NAN, f64::INFINITY] {
+            assert_eq!(range.SetValue(no_number), INVALID_ARGUMENT);
+        }
+        let now = got::<f64>(|out| range.get_Value(out));
+        assert!((now - 0.5).abs() < 1e-4, "it moved to {now}");
+    }
+}
+
+#[test]
+fn a_slider_between_its_steps_stays_at_the_nearest_end() {
+    let theme = Theme::light();
+    let page = TestPage::new(1., div().child(theme.slider(0.98, |_, _| {})).child(theme.slider(0.03, |_, _| {})));
+    let window = page.known_as(1);
+    let ids: Vec<NodeId> = window.bridge().unwrap().now().nodes().iter().map(|n| n.id).collect();
+    for (id, asked, near) in [(ids[0], 0.99, 1.), (ids[1], 0.01, 0.), (ids[0], 0.96, 0.95)] {
+        let slider = Element { node: Some(id), ..window };
+        assert_eq!(slider.set_number(asked), HResult::OK);
+        let now = number_at(&page.ui.borrow(), id).unwrap()[0];
+        assert!((now - near).abs() < 1e-4, "asked for {asked}, got {now}");
     }
 }
 
@@ -344,6 +357,17 @@ fn a_box_is_in_device_pixels_and_one_out_of_the_window_is_offscreen() {
 }
 
 #[test]
+fn a_row_scrolled_out_of_its_list_is_offscreen_though_the_window_is_larger() {
+    let row = |name: &str| div().h(30.).flex_shrink_0().role(Role::Image).access_label(name);
+    let list =
+        div().w(200.).h(60.).flex_col().overflow_y_scroll().child(row("first")).child(row("b")).child(row("last"));
+    let page = TestPage::new(1., div().size_full().child(list));
+    let window = page.known_as(1);
+    let off = |name: &str| asked(found(window, |n| n.label == name), property::IS_OFFSCREEN).as_flag();
+    assert_eq!((off("first"), off("last")), (Some(false), Some(true)));
+}
+
+#[test]
 fn a_node_a_window_or_a_ui_that_is_not_there_is_an_error_and_no_crash() {
     let page = TestPage::new(1., form());
     let window = page.known_as(1);
@@ -363,11 +387,77 @@ fn a_node_a_window_or_a_ui_that_is_not_there_is_an_error_and_no_crash() {
     page.ui.borrow_mut().remove(field.node.unwrap());
     window.bridge().unwrap().stale.set(true);
     assert_eq!(focus(), ELEMENT_NOT_AVAILABLE, "the node went");
+    all_fail_and_give_nothing(field);
     WINDOWS.with_borrow_mut(|windows| windows.clear());
-    let mut value = Variant::empty();
-    // SAFETY: the method writes a value, or leaves it.
-    let gone = unsafe { provider(1, None).unwrap().GetPropertyValue(property::NAME, &mut value) };
-    assert_eq!(gone, ELEMENT_NOT_AVAILABLE, "the window went");
+    all_fail_and_give_nothing(window);
+}
+
+/// Every method of an element that is gone says so, and writes nothing where
+/// the caller had something: it may free what it finds there.
+fn all_fail_and_give_nothing(element: Element) {
+    let simple = provider(element.window, element.node).unwrap();
+    let fragment = simple.cast::<IRawElementProviderFragment>().unwrap();
+    let garbage = 8 as *mut c_void;
+    let mut value = Variant::number(7);
+    let (mut next, mut root, mut rect) = (garbage.cast(), garbage.cast(), UiaRect { left: 1., ..Default::default() });
+    // SAFETY: each method writes its answer to a place of its type.
+    let codes = unsafe {
+        [
+            simple.GetPropertyValue(property::NAME, &mut value),
+            fragment.Navigate(direction::FIRST_CHILD, &mut next),
+            fragment.get_FragmentRoot(&mut root),
+            fragment.get_BoundingRectangle(&mut rect),
+        ]
+    };
+    assert_eq!(codes[0], ELEMENT_NOT_AVAILABLE);
+    assert_eq!(value.as_number(), None);
+    if element.node.is_none() {
+        assert_eq!(codes[1..3], [ELEMENT_NOT_AVAILABLE; 2]);
+        assert!(next.is_null() && root.is_null());
+    } else {
+        let mut object = garbage.cast();
+        // SAFETY: as above.
+        let code = unsafe { simple.GetPatternProvider(pattern::VALUE, &mut object) };
+        assert_eq!((code, codes[3], rect), (ELEMENT_NOT_AVAILABLE, ELEMENT_NOT_AVAILABLE, UiaRect::default()));
+        assert!(object.is_null());
+    }
+}
+
+#[test]
+fn the_whole_page_is_looked_at_only_for_who_waits_for_it() {
+    let page = TestPage::new(1., form());
+    let window = page.known_as(1);
+    let bridge = window.bridge().unwrap();
+    let id = bridge.now().nodes()[0].id;
+    bridge.look(true);
+    let rename = |name: &str| page.ui.borrow_mut().set_access(id, |a| a.label = Some(name.into()));
+    rename("a");
+    assert_eq!((bridge.look(false), bridge.stale.get()), (vec![], true), "nobody waits for a name");
+    let advise = provider(1, None).unwrap().cast::<IRawElementProviderAdviseEvents>().unwrap();
+    // SAFETY: the methods take a number, and a list that may be null.
+    let count = |event, more: bool| unsafe {
+        let null = ptr::null();
+        if more { advise.AdviseEventAdded(event, null) } else { advise.AdviseEventRemoved(event, null) }
+    };
+    assert_eq!(count(event::FOCUS_CHANGED, true), HResult::OK);
+    assert_eq!((bridge.look(false), bridge.stale.get()), (vec![], true), "the focus is known without the page");
+    page.ui.borrow_mut().focus_visible(id);
+    assert_eq!(bridge.look(false), [Told::Focus(id)], "and is told to whoever waits anywhere");
+    let dialog = Theme::light().open_dialog(&mut page.ui.borrow_mut(), div().w(200.).h(100.));
+    let opened = bridge.look(false);
+    let dialog_node = of(window, Role::Dialog).node.unwrap();
+    assert_eq!(opened, [Told::Opened(dialog_node, event::WINDOW_OPENED)]);
+    page.ui.borrow_mut().close_overlay(dialog);
+    bridge.look(false);
+    rename("b");
+    assert_eq!(bridge.look(true), [Told::Name(id)], "a screen reader runs");
+    assert_eq!(count(event::MENU_OPENED, true), HResult::OK);
+    rename("c");
+    assert_eq!(bridge.look(false), [Told::Name(id)], "a client waits for the events of this window");
+    assert_eq!(count(event::MENU_OPENED, false), HResult::OK);
+    rename("d");
+    assert_eq!(bridge.look(false), []);
+    assert!(provider(1, Some(id)).unwrap().cast::<IRawElementProviderAdviseEvents>().is_err(), "only the window's own");
 }
 
 #[test]
@@ -402,7 +492,7 @@ mod with_the_system {
         IUIAutomation, IUIAutomationVtable: IUnknown, 0x30cbe57d_d9d0_452a_ab13_7ac5ac4825ee {
             fn CompareElements(one: *const c_void, other: *const c_void, same: *mut i32) -> HResult;
             fn CompareRuntimeIds(one: *const c_void, other: *const c_void, same: *mut i32) -> HResult;
-            fn GetRootElement(root: *mut *mut c_void) -> HResult;
+            fn GetRootElement(root: *mut *mut IUIAutomationElement) -> HResult;
             fn ElementFromHandle(window: Hwnd, element: *mut *mut IUIAutomationElement) -> HResult;
             fn ElementFromPoint(at: Place, element: *mut *mut c_void) -> HResult;
             fn GetFocusedElement(element: *mut *mut c_void) -> HResult;
@@ -438,6 +528,29 @@ mod with_the_system {
             fn RemoveAutomationEventHandler(
                 event: i32, element: *const IUIAutomationElement, handler: *const IUIAutomationEventHandler,
             ) -> HResult;
+            fn AddPropertyChangedEventHandlerNativeArray(
+                element: *const IUIAutomationElement, scope: i32, cache: *const c_void,
+                handler: *const IUIAutomationPropertyChangedEventHandler, properties: *const i32, count: i32,
+            ) -> HResult;
+            fn AddPropertyChangedEventHandler(
+                element: *const IUIAutomationElement, scope: i32, cache: *const c_void,
+                handler: *const IUIAutomationPropertyChangedEventHandler, properties: *const SafeArray,
+            ) -> HResult;
+            fn RemovePropertyChangedEventHandler(
+                element: *const IUIAutomationElement, handler: *const IUIAutomationPropertyChangedEventHandler,
+            ) -> HResult;
+            fn AddStructureChangedEventHandler(
+                element: *const IUIAutomationElement, scope: i32, cache: *const c_void,
+                handler: *const IUIAutomationStructureChangedEventHandler,
+            ) -> HResult;
+            fn RemoveStructureChangedEventHandler(
+                element: *const IUIAutomationElement, handler: *const IUIAutomationStructureChangedEventHandler,
+            ) -> HResult;
+            fn AddFocusChangedEventHandler(
+                cache: *const c_void, handler: *const IUIAutomationFocusChangedEventHandler,
+            ) -> HResult;
+            fn RemoveFocusChangedEventHandler(handler: *const IUIAutomationFocusChangedEventHandler) -> HResult;
+            fn RemoveAllEventHandlers() -> HResult;
         }
     }
     interface! {
@@ -491,7 +604,31 @@ mod with_the_system {
         }
     }
 
-    use std::ffi::c_void;
+    interface! {
+        /// Hears a property that changed.
+        IUIAutomationPropertyChangedEventHandler, IUIAutomationPropertyChangedEventHandlerVtable: IUnknown,
+        0x40cd37d4_c756_4b0c_8c6f_bddfeeb13b50 {
+            fn HandlePropertyChangedEvent(
+                sender: *const IUIAutomationElement, property: i32, value: LentVariant,
+            ) -> HResult;
+        }
+    }
+    interface! {
+        /// Hears that nodes came or went.
+        IUIAutomationStructureChangedEventHandler, IUIAutomationStructureChangedEventHandlerVtable: IUnknown,
+        0xe81d1b4e_11c5_42f8_9754_e7036c79f054 {
+            fn HandleStructureChangedEvent(
+                sender: *const IUIAutomationElement, change: i32, id: *const SafeArray,
+            ) -> HResult;
+        }
+    }
+    interface! {
+        /// Hears that the focus moved.
+        IUIAutomationFocusChangedEventHandler, IUIAutomationFocusChangedEventHandlerVtable: IUnknown,
+        0xc270f6b5_5c69_4290_9745_7a7f97169468 {
+            fn HandleFocusChangedEvent(sender: *const IUIAutomationElement) -> HResult;
+        }
+    }
 
     /// A class of windows.
     #[repr(C)]
@@ -560,13 +697,18 @@ mod with_the_system {
 
     const WM_DESTROY: u32 = 0x2;
     const WM_GETOBJECT: u32 = 0x3d;
-    /// The window opens a dialog, and closes: messages of the test's own.
+    /// The window opens a dialog, renames its button, moves its focus, and closes: messages of the test's own.
     const OPEN_DIALOG: u32 = 0x8001;
-    const CLOSE: u32 = 0x8002;
+    const RENAME: u32 = 0x8002;
+    const FOCUS: u32 = 0x8003;
+    const CLOSE: u32 = 0x8004;
     const POPUP: u32 = 0x8000_0000;
     const DESCENDANTS: i32 = 4;
     const SUBTREE: i32 = 7;
     const CLIENT: Guid = Guid::new(0xff48dba4_60ef_4201_aa87_54103eef594e);
+    /// The names by which a test knows its own window among all of the screen.
+    const DIALOG_NAME: &str = "organza-access-test-dialog";
+    const NEW_NAME: &str = "organza-access-test-button";
 
     thread_local! {
         static PAGE: RefCell<Option<Rc<TestPage>>> = const { RefCell::new(None) };
@@ -582,7 +724,18 @@ mod with_the_system {
                     }
                 }
                 OPEN_DIALOG => {
-                    Theme::light().open_dialog(&mut page.ui.borrow_mut(), div().w(200.).h(100.));
+                    let mut ui = page.ui.borrow_mut();
+                    Theme::light().open_dialog(&mut ui, div().w(200.).h(100.));
+                    let dialog = ui.access_tree().iter().find(|n| n.role == Role::Dialog).expect("it opened").id;
+                    ui.set_access(dialog, |a| a.label = Some(DIALOG_NAME.into()));
+                }
+                RENAME | FOCUS => {
+                    let mut ui = page.ui.borrow_mut();
+                    let button = ui.access_tree().iter().find(|n| n.role == Role::Button).expect("a button").id;
+                    match message {
+                        RENAME => ui.set_access(button, |a| a.label = Some(NEW_NAME.into())),
+                        _ => ui.focus_visible(button),
+                    }
                 }
                 WM_DESTROY => closed(window),
                 _ => {}
@@ -593,7 +746,8 @@ mod with_the_system {
     }
 
     /// Runs a window that is never shown, until it is told to close, and gives its number at once.
-    fn window(numbers: mpsc::Sender<usize>) {
+    /// Its answer is how often its button was pressed.
+    fn window(numbers: mpsc::Sender<usize>) -> u32 {
         let page = TestPage::new(1., form());
         PAGE.set(Some(page.clone()));
         let name: Vec<u16> = "organza-access-test\0".encode_utf16().collect();
@@ -614,10 +768,30 @@ mod with_the_system {
                 name: name.as_ptr(),
                 small_icon: none,
             });
-            let window =
-                CreateWindowExW(0, name.as_ptr(), name.as_ptr(), POPUP, 0, 0, 400, 300, none, none, none, ptr::null());
+            let window = CreateWindowExW(
+                0,
+                name.as_ptr(),
+                name.as_ptr(),
+                POPUP,
+                37,
+                53,
+                400,
+                300,
+                none,
+                none,
+                none,
+                ptr::null(),
+            );
             assert!(!window.is_null(), "a window that is not shown");
             assert!(enter_apartment());
+            // Where things are on the screen: the window has no frame, so its page starts at its corner.
+            let whole = page.known_as(window as usize);
+            assert_eq!(whole.rect(), Ok(UiaRect { left: 37., top: 53., width: 400., height: 300. }));
+            let button = of(whole, Role::Button);
+            let rect = button.rect().unwrap();
+            assert_eq!((rect.left, rect.top), (37., 53.));
+            assert_eq!(whole.at(rect.left + rect.width - 2., rect.top + rect.height - 2.), Ok(button.node));
+            assert_eq!(whole.at(30., 60.), Ok(None), "beside the window");
             numbers.send(window as usize).unwrap();
             let mut message = Message::default();
             while GetMessageW(&mut message, none, 0, 0) > 0 && message.message != CLOSE {
@@ -625,27 +799,114 @@ mod with_the_system {
                 page.turn();
                 changed(window);
             }
-            assert_eq!(SAVED.get(), 1, "the client pressed the button once");
             DestroyWindow(window);
             assert!(bridge(window as usize).is_none(), "nothing is kept of a window that closed");
+            SAVED.get()
         }
+    }
+
+    /// What the client heard: the event or the property, and the name or the new value.
+    type Heard = (i32, String);
+    type Ear = mpsc::Sender<Heard>;
+
+    fn name(element: *const IUIAutomationElement) -> String {
+        // SAFETY: the system gives a live element with an event.
+        unsafe { element.as_ref() }.and_then(|e| property(e, property::NAME).as_text()).unwrap_or_default()
     }
 
     unsafe extern "system" fn heard(
         this: *const IUIAutomationEventHandler,
-        _: *const IUIAutomationElement,
+        sender: *const IUIAutomationElement,
         event: i32,
     ) -> HResult {
         // SAFETY: the table is only in objects of this type.
-        let events = unsafe { Object::<IUIAutomationEventHandler, mpsc::Sender<i32>>::state(this) };
-        let _ = events.send(event);
+        let _ = unsafe { Object::<IUIAutomationEventHandler, Ear>::state(this) }.send((event, name(sender)));
         HResult::OK
     }
 
-    static HANDLER: IUIAutomationEventHandlerVtable = IUIAutomationEventHandlerVtable {
-        base: Object::<IUIAutomationEventHandler, mpsc::Sender<i32>>::UNKNOWN,
+    unsafe extern "system" fn heard_property(
+        this: *const IUIAutomationPropertyChangedEventHandler,
+        _: *const IUIAutomationElement,
+        property: i32,
+        value: LentVariant,
+    ) -> HResult {
+        // SAFETY: as above.
+        let ear = unsafe { Object::<IUIAutomationPropertyChangedEventHandler, Ear>::state(this) };
+        let _ = ear.send((property, value.as_text().unwrap_or_default()));
+        HResult::OK
+    }
+
+    /// The event has no number that a handler is given.
+    const STRUCTURE: i32 = 20002;
+
+    unsafe extern "system" fn heard_structure(
+        this: *const IUIAutomationStructureChangedEventHandler,
+        _: *const IUIAutomationElement,
+        change: i32,
+        _: *const SafeArray,
+    ) -> HResult {
+        // SAFETY: as above.
+        let ear = unsafe { Object::<IUIAutomationStructureChangedEventHandler, Ear>::state(this) };
+        let _ = ear.send((STRUCTURE, change.to_string()));
+        HResult::OK
+    }
+
+    unsafe extern "system" fn heard_focus(
+        this: *const IUIAutomationFocusChangedEventHandler,
+        sender: *const IUIAutomationElement,
+    ) -> HResult {
+        // SAFETY: as above.
+        let ear = unsafe { Object::<IUIAutomationFocusChangedEventHandler, Ear>::state(this) };
+        let _ = ear.send((event::FOCUS_CHANGED, name(sender)));
+        HResult::OK
+    }
+
+    static EVENTS: IUIAutomationEventHandlerVtable = IUIAutomationEventHandlerVtable {
+        base: Object::<IUIAutomationEventHandler, Ear>::UNKNOWN,
         HandleAutomationEvent: heard,
     };
+    static PROPERTIES: IUIAutomationPropertyChangedEventHandlerVtable =
+        IUIAutomationPropertyChangedEventHandlerVtable {
+            base: Object::<IUIAutomationPropertyChangedEventHandler, Ear>::UNKNOWN,
+            HandlePropertyChangedEvent: heard_property,
+        };
+    static STRUCTURES: IUIAutomationStructureChangedEventHandlerVtable =
+        IUIAutomationStructureChangedEventHandlerVtable {
+            base: Object::<IUIAutomationStructureChangedEventHandler, Ear>::UNKNOWN,
+            HandleStructureChangedEvent: heard_structure,
+        };
+    static FOCUSES: IUIAutomationFocusChangedEventHandlerVtable = IUIAutomationFocusChangedEventHandlerVtable {
+        base: Object::<IUIAutomationFocusChangedEventHandler, Ear>::UNKNOWN,
+        HandleFocusChangedEvent: heard_focus,
+    };
+
+    /// Waits for one event among all that come. Those of other windows are not looked at.
+    fn wait_for(ear: &mpsc::Receiver<Heard>, event: i32, what: &str) {
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            let left = end.saturating_duration_since(std::time::Instant::now());
+            match ear.recv_timeout(left) {
+                Ok((e, w)) if e == event && w == what => return,
+                Ok(_) => {}
+                Err(_) => panic!("event {event} of {what} did not come"),
+            }
+        }
+    }
+
+    /// One test at a time: of two clients that start at once in a process, one fails before it asks its window.
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    /// The system's client, on a thread of its own kind.
+    fn client() -> Com<IUIAutomation> {
+        // SAFETY: the call writes an owned object of the interface asked for.
+        unsafe {
+            CoInitializeEx(ptr::null_mut(), 0).ok("CoInitializeEx").unwrap();
+            Com::made("CoCreateInstance", |out: *mut *mut IUIAutomation| {
+                CoCreateInstance(&CLIENT, ptr::null_mut(), 1, &IUIAutomation::IID, out.cast())
+            })
+            .unwrap()
+        }
+    }
 
     fn property(element: &IUIAutomationElement, property: i32) -> Variant {
         let mut value = Variant::empty();
@@ -665,17 +926,14 @@ mod with_the_system {
     }
 
     #[test]
-    fn a_client_of_the_system_reads_the_page_writes_to_it_and_hears_a_dialog() {
+    fn a_client_of_the_system_reads_the_page_acts_on_it_and_hears_what_changed() {
+        let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
         let (numbers, number) = mpsc::channel();
         let shown = thread::spawn(move || window(numbers));
         let window = number.recv().unwrap() as Hwnd;
+        let client = client();
         // SAFETY: every call gets live interfaces and places for its answer.
         unsafe {
-            CoInitializeEx(ptr::null_mut(), 0).ok("CoInitializeEx").unwrap();
-            let client: Com<IUIAutomation> = Com::made("CoCreateInstance", |out: *mut *mut IUIAutomation| {
-                CoCreateInstance(&CLIENT, ptr::null_mut(), 1, &IUIAutomation::IID, out.cast())
-            })
-            .unwrap();
             let root = Com::made("ElementFromHandle", |out| client.ElementFromHandle(window, out)).unwrap();
             let any = Com::made("CreateTrueCondition", |out| client.CreateTrueCondition(out)).unwrap();
             let all = Com::made("FindAll", |out| root.FindAll(DESCENDANTS, any.as_ptr(), out)).unwrap();
@@ -701,23 +959,74 @@ mod with_the_system {
             pattern::<IUIAutomationValuePattern>(at("Name"), 10002).SetValue(text).ok("SetValue").unwrap();
             SysFreeString(text);
             assert_eq!(property(at("Name"), 30045).as_text().as_deref(), Some("written"));
+            let (ear, heard) = mpsc::channel();
+            let events = Object::<IUIAutomationEventHandler, Ear>::make(&EVENTS, ear.clone());
+            let properties = Object::<IUIAutomationPropertyChangedEventHandler, Ear>::make(&PROPERTIES, ear.clone());
+            let structures = Object::<IUIAutomationStructureChangedEventHandler, Ear>::make(&STRUCTURES, ear);
+            let (element, null) = (root.as_ptr(), ptr::null());
+            for event in [event::WINDOW_OPENED, event::INVOKED] {
+                client
+                    .AddAutomationEventHandler(event, element, SUBTREE, null, events.as_ptr())
+                    .ok("AddAutomationEventHandler")
+                    .unwrap();
+            }
+            client
+                .AddPropertyChangedEventHandlerNativeArray(
+                    element,
+                    SUBTREE,
+                    null,
+                    properties.as_ptr(),
+                    &property::NAME,
+                    1,
+                )
+                .ok("AddPropertyChangedEventHandlerNativeArray")
+                .unwrap();
+            client
+                .AddStructureChangedEventHandler(element, SUBTREE, null, structures.as_ptr())
+                .ok("AddStructureChangedEventHandler")
+                .unwrap();
             pattern::<IUIAutomationInvokePattern>(at("Save"), 10000).Invoke().ok("Invoke").unwrap();
-
-            let (events, event) = mpsc::channel();
-            let handler = Object::<IUIAutomationEventHandler, mpsc::Sender<i32>>::make(&HANDLER, events);
-            client
-                .AddAutomationEventHandler(event::WINDOW_OPENED, root.as_ptr(), SUBTREE, ptr::null(), handler.as_ptr())
-                .ok("AddAutomationEventHandler")
-                .unwrap();
+            wait_for(&heard, event::INVOKED, "Save");
+            PostMessageW(window, RENAME, 0, 0);
+            wait_for(&heard, property::NAME, NEW_NAME);
             PostMessageW(window, OPEN_DIALOG, 0, 0);
-            let heard = event.recv_timeout(std::time::Duration::from_secs(10));
-            assert_eq!(heard, Ok(event::WINDOW_OPENED));
-            client
-                .RemoveAutomationEventHandler(event::WINDOW_OPENED, root.as_ptr(), handler.as_ptr())
-                .ok("RemoveAutomationEventHandler")
-                .unwrap();
+            wait_for(&heard, STRUCTURE, &CHILDREN_INVALIDATED.to_string());
+            wait_for(&heard, event::WINDOW_OPENED, DIALOG_NAME);
+            client.RemoveAllEventHandlers().ok("RemoveAllEventHandlers").unwrap();
             PostMessageW(window, CLOSE, 0, 0);
         }
-        shown.join().unwrap();
+        assert_eq!(shown.join().unwrap(), 1, "the client pressed the button once");
+    }
+
+    #[test]
+    fn a_client_that_waited_for_the_whole_screen_before_the_window_opened_hears_it() {
+        let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+        let client = client();
+        let (ear, heard) = mpsc::channel();
+        // SAFETY: every call gets live interfaces and places for its answer.
+        unsafe {
+            let screen = Com::made("GetRootElement", |out| client.GetRootElement(out)).unwrap();
+            let events = Object::<IUIAutomationEventHandler, Ear>::make(&EVENTS, ear.clone());
+            let focuses = Object::<IUIAutomationFocusChangedEventHandler, Ear>::make(&FOCUSES, ear);
+            client
+                .AddAutomationEventHandler(event::WINDOW_OPENED, screen.as_ptr(), SUBTREE, ptr::null(), events.as_ptr())
+                .ok("AddAutomationEventHandler")
+                .unwrap();
+            client
+                .AddFocusChangedEventHandler(ptr::null(), focuses.as_ptr())
+                .ok("AddFocusChangedEventHandler")
+                .unwrap();
+            let (numbers, number) = mpsc::channel();
+            let shown = thread::spawn(move || window(numbers));
+            let window = number.recv().unwrap() as Hwnd;
+            PostMessageW(window, RENAME, 0, 0);
+            PostMessageW(window, FOCUS, 0, 0);
+            wait_for(&heard, event::FOCUS_CHANGED, NEW_NAME);
+            PostMessageW(window, OPEN_DIALOG, 0, 0);
+            wait_for(&heard, event::WINDOW_OPENED, DIALOG_NAME);
+            client.RemoveAllEventHandlers().ok("RemoveAllEventHandlers").unwrap();
+            PostMessageW(window, CLOSE, 0, 0);
+            assert_eq!(shown.join().unwrap(), 0);
+        }
     }
 }
