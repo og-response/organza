@@ -311,19 +311,20 @@ impl Block {
     /// Gives the children in the flow their boxes.
     fn commit(&self, ui: &mut Ui, items: Range<usize>) {
         for i in items {
-            let item = ui.layout_scratch.block_items[i];
+            let item = &ui.layout_scratch.block_items[i];
             if item.out_of_flow {
                 continue;
             }
+            let node = item.node;
             let layout = Layout {
                 location: item.location,
                 size: item.size,
                 scrollable_overflow_rect: item.scrollable_overflow_rect,
-                scrollbar_size: ui.nodes[item.node as usize].style.scrollbar_gutter(),
+                scrollbar_size: ui.nodes[node as usize].style.scrollbar_gutter(),
                 border: item.border,
                 padding: item.padding,
             };
-            ui.set_layout(item.node, &layout);
+            ui.set_layout(node, &layout);
         }
     }
 
@@ -375,8 +376,9 @@ impl Block {
                 }
                 continue;
             }
-            let mut item = ui.layout_scratch.block_items[i];
-            let style = &ui.nodes[item.node as usize].style;
+            let item = &ui.layout_scratch.block_items[i];
+            let (node, question) = (item.node, item_question(item, room));
+            let style = &ui.nodes[node as usize].style;
             let margin = style.margin.map(|m| m.resolve(room.width));
             let moved = if style.position == Position::Relative { self.moved_by(style, room) } else { Point::ZERO };
             let justify = self.justify_item(style);
@@ -386,12 +388,13 @@ impl Block {
             let input = LayoutInput {
                 run_mode,
                 axis: RequestedAxis::Both,
-                known_dimensions: self.item_size(ui, &item, justify, room, stretch),
+                known_dimensions: self.item_size(ui, i, justify, room, stretch),
                 available_space: Size { width: AvailableSpace::Definite(stretch), height: AvailableSpace::MaxContent },
-                ..item_question(&item, room)
+                ..question
             };
-            let output = ui.layout_child(item.node, &input);
+            let output = ui.layout_child(node, &input);
             let size = output.size;
+            let item = &mut ui.layout_scratch.block_items[i];
             item.size = size;
             item.scrollable_overflow_rect = output.scrollable_overflow_rect;
             item.candidates = output.candidates;
@@ -406,13 +409,13 @@ impl Block {
             } else {
                 margins.with_margin(margin.top.unwrap_or(0.)).resolve()
             };
-            let x = self.place_across(&item, margin, justify, moved.x, (room.width, stretch));
-            item.location = Point { x, y: bottom + space + moved.y };
-            ui.layout_scratch.block_items[i] = item;
-            overflow = overflow.union(self.overflow_of(ui, &item));
+            let x = self.place_across(item, margin, justify, moved.x, (room.width, stretch));
+            let location = Point { x, y: bottom + space + moved.y };
+            item.location = location;
+            overflow = overflow.union(self.overflow_of(ui, &ui.layout_scratch.block_items[i]));
             if baseline.is_none() {
                 let own = child_baseline(output.baseline, size.height, overflow_y);
-                baseline = own.map(|own| item.location.y - moved.y + own);
+                baseline = own.map(|own| location.y - moved.y + own);
             }
 
             let through = output.margins_can_collapse_through;
@@ -427,7 +430,7 @@ impl Block {
                 margins = margins.with_set(top_margins).with_set(bottom_margins);
                 static_top = bottom + size.height + space;
             } else {
-                bottom = item.location.y - moved.y + size.height;
+                bottom = location.y - moved.y + size.height;
                 margins = bottom_margins;
                 static_top = bottom + margins.resolve();
             }
@@ -461,14 +464,8 @@ impl Block {
     }
 
     /// The size a child is laid out at, where it is known before. A width of `Auto` takes the free space, `stretch`.
-    fn item_size(
-        &self,
-        ui: &mut Ui,
-        item: &BlockItem,
-        justify: AlignItems,
-        room: Room,
-        stretch: f32,
-    ) -> Size<Option<f32>> {
+    fn item_size(&self, ui: &mut Ui, i: usize, justify: AlignItems, room: Room, stretch: f32) -> Size<Option<f32>> {
+        let item = &ui.layout_scratch.block_items[i];
         let style = &ui.nodes[item.node as usize].style;
         if (style.item_is_table || style.is_compressible_replaced()) && justify.keyword != AlignItemsKeyword::Stretch {
             return Size::NONE;
@@ -482,17 +479,17 @@ impl Block {
         });
         let width =
             if aligns(justify) && style.size.width.is_auto() { Dimension::FitContent } else { style.size.width };
-        let width =
-            item.sizes.size.width.unwrap_or_else(|| match Keyword::new(width, Some(stretch), Some(room.width)) {
-                Some(Keyword::Exact(width)) => width,
-                Some(Keyword::Measure(width)) => {
-                    let available_space = Size { width, height: AvailableSpace::MaxContent };
-                    let input = LayoutInput { available_space, ..item_question(item, room) };
-                    ui.layout_child(item.node, &input).size.width
-                }
-                None => stretch,
-            });
-        Size { width: Some(width), height }.maybe_clamp(item.sizes.min, item.sizes.max)
+        let width = match (item.sizes.size.width, Keyword::new(width, Some(stretch), Some(room.width))) {
+            (Some(width), _) | (None, Some(Keyword::Exact(width))) => width,
+            (None, Some(Keyword::Measure(width))) => {
+                let available_space = Size { width, height: AvailableSpace::MaxContent };
+                let input = LayoutInput { available_space, ..item_question(item, room) };
+                ui.layout_child(item.node, &input).size.width
+            }
+            (None, None) => stretch,
+        };
+        let sizes = &ui.layout_scratch.block_items[i].sizes;
+        Size { width: Some(width), height }.maybe_clamp(sizes.min, sizes.max)
     }
 
     /// Where a child starts across the block. `room` is the width inside the inset, and what the margins leave of it.
@@ -568,11 +565,12 @@ fn item_question(item: &BlockItem, room: Room) -> LayoutInput {
 fn content_width(ui: &mut Ui, items: Range<usize>, room: AvailableSpace) -> f32 {
     let mut widest = 0f32;
     for i in items {
-        let item = ui.layout_scratch.block_items[i];
+        let item = &ui.layout_scratch.block_items[i];
         if item.out_of_flow {
             continue;
         }
         let style = &ui.nodes[item.node as usize].style;
+        let edges = (item.padding + item.border).horizontal_axis_sum();
         let margins = style.margin.resolve_or_zero(room.into_option()).horizontal_axis_sum();
         let known = item.sizes.size.maybe_clamp(item.sizes.min, item.sizes.max);
         let width = match known.width {
@@ -591,7 +589,6 @@ fn content_width(ui: &mut Ui, items: Range<usize>, room: AvailableSpace) -> f32 
                 ui.layout_child(item.node, &input).size.width
             }
         };
-        let edges = (item.padding + item.border).horizontal_axis_sum();
         widest = widest.max(width.max(edges) + margins);
     }
     widest
