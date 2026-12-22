@@ -2,15 +2,18 @@
 //! [`Shell`], which turns a platform's events into calls on the Ui and says when
 //! to draw, the closures other threads queue for the window ([`queue`]), what a
 //! screen reader is told of a page that changed ([`access`]), and what a renderer
-//! needs for a software adapter, the [`damage`] of a frame and its [`batch`]es.
+//! needs on every system, where its [`calls`] land, and for a software adapter
+//! the [`damage`] of a frame, its [`partial`] redraw and its [`batch`]es.
 //! No window, no GPU, no `unsafe` and no other crate, so all of it is tested headless.
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
 pub mod access;
 pub mod batch;
+pub mod calls;
 pub mod damage;
 mod keys;
+pub mod partial;
 pub mod queue;
 mod shell;
 
