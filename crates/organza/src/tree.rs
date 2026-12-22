@@ -1038,10 +1038,12 @@ impl Ui {
             }
             node.cache = std::mem::take(&mut old.cache);
             node.cache.reset();
-            *old = Node { generation, ..node };
+            node.generation = generation;
+            *old = node;
             i
         } else {
-            self.nodes.push(Node { generation: self.first_generation, ..node });
+            node.generation = self.first_generation;
+            self.nodes.push(node);
             self.nodes.len() as u32 - 1
         }
     }
