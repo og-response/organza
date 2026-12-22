@@ -1,8 +1,8 @@
 //! Layout of a flex container, in the steps of the CSS flexbox algorithm.
 //! Follows `compute/flexbox.rs` of Taffy; see NOTICE.
 //!
-//! The items and the lines of a container lie on the stacks of the [scratch](crate::layout_scratch). An item is copied
-//! out of its stack while its node is asked, because the layout of the node pushes its own items there.
+//! The items and the lines of a container lie on the stacks of the [scratch](crate::layout_scratch). An item is named by
+//! its place there and not by a reference while its node is asked, because the layout of the node pushes its own items.
 
 use std::ops::Range;
 
@@ -260,8 +260,7 @@ impl<const ROW: bool> Flex<ROW> {
         let (main, cross) = (inset.main(ROW), inset.cross(ROW));
         let back = |v: Option<f32>| v.map(|v| -v);
         let main = if ROW && self.rtl { main.end.or(back(main.start)) } else { main.start.or(back(main.end)) };
-        let cross =
-            if !ROW && self.rtl { back(cross.end).or(cross.start) } else { cross.start.or(back(cross.end)) };
+        let cross = if !ROW && self.rtl { back(cross.end).or(cross.start) } else { cross.start.or(back(cross.end)) };
         Size::ZERO.with_main(ROW, main.unwrap_or(0.)).with_cross(ROW, cross.unwrap_or(0.))
     }
 
@@ -284,9 +283,7 @@ impl<const ROW: bool> Flex<ROW> {
 
     /// Whether the sizes an item is laid out at are given ones, which percents below it can count on.
     fn definite(&self, item: &FlexItem) -> Size<bool> {
-        let cross = item.stretches(ROW)
-            || item.size.cross(ROW).is_some()
-            || (!ROW && self.has_definite_cross_space);
+        let cross = item.stretches(ROW) || item.size.cross(ROW).is_some() || (!ROW && self.has_definite_cross_space);
         Size::all(self.has_definite_main || item.basis_is_definite).with_cross(ROW, cross)
     }
 }
@@ -485,11 +482,13 @@ impl<const ROW: bool> Flex<ROW> {
     /// Finds the flex basis of an item, its least main size and its main size before the line is filled.
     fn find_basis(&self, ui: &mut Ui, i: usize, space: Size<AvailableSpace>) {
         let row = ROW;
-        let mut item = ui.layout_scratch.flex_items[i];
+        let Ui { nodes, layout_scratch: scratch, .. } = ui;
+        let item = &scratch.flex_items[i];
+        let node = item.node;
         let (min, max) = item.limits_by_ratio();
         let inner_cross = self.inner.cross(row);
         // The limits take the place of an open height, each of the other one.
-        ui.layout_scratch.tells_open |= row && (min.height.is_some() || max.height.is_some());
+        scratch.tells_open |= row && (min.height.is_some() || max.height.is_some());
         let cross_space = match space.cross(row) {
             AvailableSpace::Definite(v) => AvailableSpace::Definite(
                 (inner_cross.unwrap_or(v) - item.margin.cross(row).sum())
@@ -513,42 +512,44 @@ impl<const ROW: bool> Flex<ROW> {
         };
         let by_content = |main| LayoutInput { available_space: Size::all(main).with_cross(row, cross_space), ..ask };
 
-        let given = self.given_basis(&ui.nodes[item.node as usize].style, &item);
+        let given = self.given_basis(&nodes[node as usize].style, item);
+        let ratio = item.ratio;
         let by_ratio = || {
-            let (ratio, cross) = item.ratio.zip(cross).filter(|_| cross_is_definite)?;
+            let (ratio, cross) = ratio.zip(cross).filter(|_| cross_is_definite)?;
             Some(if row { cross * ratio } else { cross / ratio })
         };
+        let overflow = if row { item.overflow.x } else { item.overflow.y };
+        let stated = item.min.main(row).or(overflow.is_scroll_container().then_some(0.));
+        let size = item.size.main(row);
+        let all_edges = (item.padding + item.border).sum_axes().main(row);
         let (basis, definite) = match given {
             Some(Keyword::Exact(size)) => (size, true),
             other => match (by_ratio(), other) {
                 (Some(size), _) => (size, true),
                 (None, Some(Keyword::Measure(main))) => {
-                    (ui.layout_child(item.node, &by_content(main)).size.main(row), false)
+                    (ui.layout_child(node, &by_content(main)).size.main(row), false)
                 }
                 (None, _) => {
                     let open = AvailableSpace::MinContent == space.main(row);
                     let main = if open { AvailableSpace::MinContent } else { AvailableSpace::MaxContent };
-                    (ui.layout_child(item.node, &by_content(main)).size.main(row), false)
+                    (ui.layout_child(node, &by_content(main)).size.main(row), false)
                 }
             },
         };
+        let least_main = stated.unwrap_or_else(|| {
+            let content = ui.layout_child(node, &by_content(AvailableSpace::MinContent)).size.main(row);
+            content.maybe_min(size).maybe_min(max.main(row)).max(all_edges)
+        });
+        let item = &mut ui.layout_scratch.flex_items[i];
         item.basis_is_definite = definite;
         let edges = item.padding.main(row).sum() + item.border.main(row).sum();
         item.basis = basis.max(edges);
         item.inner_basis = item.basis - edges;
-
-        let edges = (item.padding + item.border).sum_axes().main(row);
-        let overflow = if row { item.overflow.x } else { item.overflow.y };
-        let stated = item.min.main(row).or(overflow.is_scroll_container().then_some(0.));
-        item.least_main = stated.unwrap_or_else(|| {
-            let content = ui.layout_child(item.node, &by_content(AvailableSpace::MinContent)).size.main(row);
-            content.maybe_min(item.size.main(row)).maybe_min(max.main(row)).max(edges)
-        });
-        let least = item.least_main.maybe_max(min.main(row)).max(edges);
+        item.least_main = least_main;
+        let least = least_main.maybe_max(min.main(row)).max(all_edges);
         let main = item.basis.maybe_clamp(least, max.main(row));
         item.hypothetical.set_main(row, main);
         item.outer_hypothetical.set_main(row, main + item.margin.main(row).sum());
-        ui.layout_scratch.flex_items[i] = item;
     }
 
     /// The basis that the style of an item gives: a size, or the room to measure the item in. `None` for a basis that
@@ -660,9 +661,10 @@ impl<const ROW: bool> Flex<ROW> {
 
     /// The outer main size an item has when the container is sized by its content.
     fn content_size(&self, ui: &mut Ui, i: usize, space: Size<AvailableSpace>) -> f32 {
-        let item = ui.layout_scratch.flex_items[i];
+        let wanted = self.contribution(ui, i, space);
+        let item = &ui.layout_scratch.flex_items[i];
         let margins = item.margin.main(ROW).sum();
-        let more = self.contribution(ui, &item, space) - margins - item.basis;
+        let more = wanted - margins - item.basis;
         // The item takes the difference as its share of the space. Dividing by its factor and multiplying by it again
         // rounds, and the rounded number is the size.
         let (grow, shrink) = (item.grow.max(1.), item.shrink.max(1.) * item.inner_basis);
@@ -684,8 +686,9 @@ impl<const ROW: bool> Flex<ROW> {
     }
 
     /// The main size an item asks for when the container is sized by its content, margins included.
-    fn contribution(&self, ui: &mut Ui, item: &FlexItem, space: Size<AvailableSpace>) -> f32 {
+    fn contribution(&self, ui: &mut Ui, i: usize, space: Size<AvailableSpace>) -> f32 {
         let row = ROW;
+        let item = &ui.layout_scratch.flex_items[i];
         let margins = item.margin.main(row).sum();
         let (min, size, max) = (item.min.main(row), item.size.main(row), item.max.main(row));
         let basis = if row { Some(item.basis).maybe_max(size) } else { Some(item.basis) };
@@ -699,17 +702,19 @@ impl<const ROW: bool> Flex<ROW> {
             _ if item.scrolls() => return item.basis + margins,
             _ => {}
         }
+        let own_basis = item.basis;
         let inner = match size {
             Some(size) => size.max(item.padding.main(row).sum() + item.border.main(row).sum()),
-            None => self.measured_main(ui, item, space),
+            None => self.measured_main(ui, i, space),
         };
-        let inner = if row { inner } else { inner.max(item.basis) };
+        let inner = if row { inner } else { inner.max(own_basis) };
         (inner + margins).maybe_clamp(min, max)
     }
 
     /// The main size of the content of an item in the room of the container.
-    fn measured_main(&self, ui: &mut Ui, item: &FlexItem, space: Size<AvailableSpace>) -> f32 {
+    fn measured_main(&self, ui: &mut Ui, i: usize, space: Size<AvailableSpace>) -> f32 {
         let row = ROW;
+        let item = &ui.layout_scratch.flex_items[i];
         let inner_cross = self.inner.cross(row);
         let cross_space = space
             .cross(row)
@@ -726,8 +731,8 @@ impl<const ROW: bool> Flex<ROW> {
             available_space: space.with_cross(row, cross_space),
             ..LayoutInput::measure(SizingMode::ContentSize, RequestedAxis::along(row))
         };
-        let measured = ui.layout_child(item.node, &input).size.main(row);
         let by_ratio = item.ratio.zip(cross).map(|(ratio, cross)| if row { cross * ratio } else { cross / ratio });
+        let measured = ui.layout_child(item.node, &input).size.main(row);
         measured.maybe_max(by_ratio)
     }
 
@@ -823,7 +828,7 @@ impl<const ROW: bool> Flex<ROW> {
     /// Finds the cross size of an item before it is stretched.
     fn find_cross_size(&self, ui: &mut Ui, i: usize, known: Size<Option<f32>>, space: Size<AvailableSpace>) {
         let row = ROW;
-        let mut item = ui.layout_scratch.flex_items[i];
+        let item = &mut ui.layout_scratch.flex_items[i];
         // The line has the size of the container, so an item that fills it is not measured.
         if !self.wrap && known.cross(row).is_some() && item.stretches(row) && !item.aligns_by_baseline(row) {
             return;
@@ -834,7 +839,6 @@ impl<const ROW: bool> Flex<ROW> {
         let given = item.size.cross(row).maybe_clamp(min, max).maybe_max(edges);
         if let Some(size) = given {
             item.set_hypothetical_cross(row, size);
-            ui.layout_scratch.flex_items[i] = item;
             return;
         }
         let margins = item.margin.cross(row).sum();
@@ -847,14 +851,14 @@ impl<const ROW: bool> Flex<ROW> {
         };
         let input = LayoutInput {
             known_dimensions: Size::NONE.with_main(row, Some(item.target.main(row))),
-            known_dimensions_are_definite: self.definite(&item),
+            known_dimensions_are_definite: self.definite(item),
             parent_size: self.inner,
             available_space: Size::all(cross_space).with_main(row, AvailableSpace::Definite(main_space)),
             ..LayoutInput::measure(SizingMode::ContentSize, RequestedAxis::along(!row))
         };
-        let size = ui.layout_child(item.node, &input).size.cross(row);
-        item.set_hypothetical_cross(row, size.maybe_clamp(min, max).max(edges));
-        ui.layout_scratch.flex_items[i] = item;
+        let node = item.node;
+        let size = ui.layout_child(node, &input).size.cross(row);
+        ui.layout_scratch.flex_items[i].set_hypothetical_cross(row, size.maybe_clamp(min, max).max(edges));
     }
 
     /// Finds the baselines of the items of a row that are aligned by them. One such item alone is at the start.
@@ -1096,16 +1100,19 @@ impl<const ROW: bool> Flex<ROW> {
     fn place_item(&self, ui: &mut Ui, i: usize, along: &mut f32, line: (f32, f32), overflow: &mut Rect<f32>) {
         let row = ROW;
         let rtl_row = row && self.rtl;
-        let item = ui.layout_scratch.flex_items[i];
+        let item = &ui.layout_scratch.flex_items[i];
+        let node = item.node;
         let input = LayoutInput {
             known_dimensions: item.target.map(Some),
-            known_dimensions_are_definite: self.definite(&item),
+            known_dimensions_are_definite: self.definite(item),
             parent_size: self.inner,
             available_space: (self.size - item.margin.sum_axes()).map(|s| AvailableSpace::Definite(s.max(0.))),
             ..LayoutInput::unsized_layout(SizingMode::ContentSize)
         };
-        let output = ui.layout_child(item.node, &input);
+        let output = ui.layout_child(node, &input);
         let size = output.size;
+        let scratch = &mut ui.layout_scratch;
+        let item = &mut scratch.flex_items[i];
         let (margin, offset) = (item.margin.main(row), item.offset.main(row));
         let main = if rtl_row {
             *along - offset - margin.end - item.moved.main(row) - size.width
@@ -1118,11 +1125,10 @@ impl<const ROW: bool> Flex<ROW> {
         let inner_baseline = child_baseline(output.baseline, size.height, item.overflow.y).unwrap_or(size.height);
         let top = if row { cross_start } else { *along + offset + margin.start };
 
-        let candidates = ui.layout_scratch.candidates.len() - output.candidates as usize;
-        ui.layout_scratch.candidates[candidates..].iter_mut().for_each(|c| c.translate(location));
-        let kept = &mut ui.layout_scratch.flex_items[i];
-        kept.baseline = top + inner_baseline;
-        kept.candidates = (candidates as u32, output.candidates);
+        let candidates = scratch.candidates.len() - output.candidates as usize;
+        scratch.candidates[candidates..].iter_mut().for_each(|c| c.translate(location));
+        item.baseline = top + inner_baseline;
+        item.candidates = (candidates as u32, output.candidates);
 
         let step = offset + margin.sum() + size.main(row);
         if rtl_row {
@@ -1136,7 +1142,7 @@ impl<const ROW: bool> Flex<ROW> {
             location.x - self.border.left
         };
         let from_start = Point { x, y: location.y - self.border.top };
-        let style = &ui.nodes[item.node as usize].style;
+        let style = &ui.nodes[node as usize].style;
         let rect = output.scrollable_overflow_rect;
         *overflow = overflow.union(overflow_contribution(style, from_start, size, rect, self.scrolls));
         let layout = Layout {
@@ -1147,7 +1153,7 @@ impl<const ROW: bool> Flex<ROW> {
             border: item.border,
             padding: item.padding,
         };
-        ui.set_layout(item.node, &layout);
+        ui.set_layout(node, &layout);
     }
 
     /// Puts the boxes out of the flow in the order of the children. Those below the items lie in the scratch from `first`
