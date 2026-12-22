@@ -1286,7 +1286,9 @@ Build the list once and keep it in the app, as above.
 `Ui::add_image` takes an `Image` of premultiplied RGBA8 pixels and returns an
 `ImageId`. The image is uploaded to the GPU once. `load_image` and
 `decode_image` read a file or bytes with the system decoders. `img` draws an
-image in its box, and `object_fit` picks how it fills the box.
+image in its box, and `object_fit` picks how it fills the box. A large image takes
+longer to decode than a frame: do it on another thread, and send the `Image` to the
+`Ui` with [`on_main`](#updates-from-other-threads).
 
 ```rust
 use std::path::Path;

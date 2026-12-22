@@ -75,3 +75,5 @@ and [ROADMAP.md](ROADMAP.md#done).
   Control-click is now a press of the secondary button, and it no longer clicks.
 - `El::truncate_middle`: a text on one line with the `…` in its middle, so that its start and its end are both in view.
   `TextStyle` has a new field for it, `ellipsis`, and `text::Ellipsis` says where the `…` stands.
+- An `Image` can be made on another thread and sent to the one with the `Ui`: its pixels are in an `Arc`, not in an
+  `Rc`. `decode_image` keeps nothing of the images before on such a thread.

@@ -9,6 +9,7 @@ use organza::{Image, MAX_IMAGE_SIDE};
 use crate::bitmap::{Format, with_context};
 use crate::png;
 use crate::sys::appkit::NSBitmapImageRep;
+use crate::sys::autoreleasepool;
 use crate::sys::core_graphics::CGImage;
 use crate::sys::foundation::NSData;
 use crate::sys::geometry::CGRect;
@@ -17,14 +18,17 @@ use crate::sys::geometry::CGRect;
 /// decode them, or when the image has a side above [`MAX_IMAGE_SIDE`] or more
 /// than 64 million pixels.
 pub fn decode_image(bytes: &[u8]) -> Option<Image> {
-    let rep = NSBitmapImageRep::from_data(&NSData::from_slice(bytes))?;
-    let source = rep.image()?;
-    let (width, height) = (source.width(), source.height());
-    if !fits_decode_limit(width, height) {
-        return None;
-    }
-    let pixels = premultiplied_rgba(&source, width, height)?;
-    Image::new(width as u32, height as u32, pixels)
+    // A thread of the app has no pool of its own, and would keep what the decoder made until it ends.
+    autoreleasepool(|| {
+        let rep = NSBitmapImageRep::from_data(&NSData::from_slice(bytes))?;
+        let source = rep.image()?;
+        let (width, height) = (source.width(), source.height());
+        if !fits_decode_limit(width, height) {
+            return None;
+        }
+        let pixels = premultiplied_rgba(&source, width, height)?;
+        Image::new(width as u32, height as u32, pixels)
+    })
 }
 
 /// Reads and decodes an image file. See [`decode_image`].
@@ -65,7 +69,7 @@ fn premultiplied_rgba(source: &CGImage, width: usize, height: usize) -> Option<V
 
 #[cfg(test)]
 mod tests {
-    use std::rc::Rc;
+    use std::sync::Arc;
 
     use organza::Image;
 
@@ -78,7 +82,7 @@ mod tests {
         let blue = [0, 0, 255, 255];
         let white = [255, 255, 255, 255];
         let pixels: Vec<u8> = [red, green, blue, white].concat();
-        let image = Image { width: 2, height: 2, pixels: Rc::from(pixels.as_slice()) };
+        let image = Image { width: 2, height: 2, pixels: Arc::from(pixels.as_slice()) };
         let back = decode_image(&encode_png(&image).unwrap()).unwrap();
         assert_eq!((back.width, back.height), (2, 2));
         assert_eq!(&*back.pixels, pixels.as_slice());
@@ -93,7 +97,7 @@ mod tests {
 #[cfg(test)]
 mod size_tests {
     use std::io::ErrorKind;
-    use std::rc::Rc;
+    use std::sync::Arc;
 
     use organza::Image;
 
@@ -101,7 +105,7 @@ mod size_tests {
 
     #[test]
     fn encode_png_rejects_pixels_of_the_wrong_length() {
-        let image = Image { width: 2, height: 2, pixels: Rc::from(vec![0u8; 15]) };
+        let image = Image { width: 2, height: 2, pixels: Arc::from(vec![0u8; 15]) };
         assert_eq!(encode_png(&image).unwrap_err().kind(), ErrorKind::InvalidInput);
     }
 
@@ -116,7 +120,7 @@ mod size_tests {
 #[cfg(test)]
 mod side_tests {
     use std::io::ErrorKind;
-    use std::rc::Rc;
+    use std::sync::Arc;
 
     use organza::Image;
 
@@ -131,7 +135,7 @@ mod side_tests {
 
     #[test]
     fn encode_png_names_a_side_above_the_largest_as_the_reason() {
-        let image = Image { width: 16_385, height: 1, pixels: Rc::from(vec![0u8; 16_385 * 4]) };
+        let image = Image { width: 16_385, height: 1, pixels: Arc::from(vec![0u8; 16_385 * 4]) };
         let err = encode_png(&image).unwrap_err();
         assert_eq!(err.kind(), ErrorKind::InvalidInput);
         let text = err.to_string();

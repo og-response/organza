@@ -1,6 +1,6 @@
 //! Images: pixels the UI holds, nodes that draw them, and how they fit a box.
 
-use std::rc::Rc;
+use std::sync::Arc;
 
 use crate::geom::Rect;
 use crate::tree::Ui;
@@ -9,7 +9,8 @@ use crate::tree::Ui;
 pub const MAX_IMAGE_SIDE: u32 = 16_384;
 
 /// An image of `width` by `height` pixels. `pixels` are premultiplied RGBA8,
-/// row by row from the top.
+/// row by row from the top. It can be made on any thread and sent to the one
+/// that has the [`Ui`].
 #[derive(Clone, Debug)]
 pub struct Image {
     /// The width in pixels.
@@ -17,7 +18,7 @@ pub struct Image {
     /// The height in pixels.
     pub height: u32,
     /// Premultiplied RGBA8, row by row from the top: `4 * width * height` bytes.
-    pub pixels: Rc<[u8]>,
+    pub pixels: Arc<[u8]>,
 }
 
 /// A handle to an image added with [`Ui::add_image`]. A removed image's id
@@ -81,7 +82,7 @@ pub(crate) fn fit(bx: Rect, (w, h): (f32, f32), fit: Fit) -> (Rect, [f32; 4]) {
 impl Image {
     /// An image from its size and pixels. `None` when a side is over
     /// [`MAX_IMAGE_SIDE`] or `pixels` is not `width * height * 4` bytes.
-    pub fn new(width: u32, height: u32, pixels: impl Into<Rc<[u8]>>) -> Option<Image> {
+    pub fn new(width: u32, height: u32, pixels: impl Into<Arc<[u8]>>) -> Option<Image> {
         let image = Image { width, height, pixels: pixels.into() };
         image.is_well_formed().then_some(image)
     }
@@ -224,9 +225,17 @@ mod pixel_tests {
     }
 
     #[test]
+    fn an_image_made_on_another_thread_is_added_here() {
+        let made = std::thread::spawn(|| Image::new(1, 1, vec![9; 4]).unwrap());
+        let mut ui = ui();
+        let id = ui.add_image(made.join().unwrap());
+        assert_eq!(&*ui.image(id).unwrap().pixels, [9; 4]);
+    }
+
+    #[test]
     #[should_panic(expected = "needs 16 bytes, but has 15")]
     fn add_image_panics_and_names_both_lengths() {
-        let image = Image { width: 2, height: 2, pixels: Rc::from(vec![0u8; 15]) };
+        let image = Image { width: 2, height: 2, pixels: Arc::from(vec![0u8; 15]) };
         ui().add_image(image);
     }
 
@@ -234,7 +243,7 @@ mod pixel_tests {
     #[should_panic(expected = "too large")]
     fn add_image_panics_on_a_side_above_the_largest() {
         let long = MAX_IMAGE_SIDE as usize + 1;
-        let image = Image { width: long as u32, height: 1, pixels: Rc::from(vec![0u8; long * 4]) };
+        let image = Image { width: long as u32, height: 1, pixels: Arc::from(vec![0u8; long * 4]) };
         ui().add_image(image);
     }
 }
