@@ -8,6 +8,7 @@
 //! - `cover`: whether anybody can see the window.
 //! - `clock`: how the thread sleeps.
 //! - `display`: how often the display shows a frame.
+//! - `file_dialog`: the system's dialogs that choose files.
 //!
 //! [`Live`] is the page and what draws it. One step of the loop ([`Window::step`])
 //! gives it the events, the closures that other threads queued, and then a turn,
@@ -37,6 +38,7 @@ use crate::clipboard::SystemClipboard;
 use crate::clock::{self, Clock};
 use crate::cover;
 use crate::display;
+use crate::file_dialog;
 use crate::files;
 use crate::icon::Icon;
 use crate::ime::{self, InputMethod};
@@ -475,6 +477,9 @@ impl Live {
                 WindowCommand::Close => self.close(window),
                 WindowCommand::Move => window.hand_over(HTCAPTION),
             }
+        }
+        if let Some((id, dialog)) = self.shell.take_file_dialog() {
+            file_dialog::show(handle, id, dialog);
         }
         if window.closed.get() { ControlFlow::Break(()) } else { ControlFlow::Continue(()) }
     }

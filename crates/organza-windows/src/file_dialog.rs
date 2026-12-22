@@ -24,6 +24,8 @@ pub fn show(owner: Hwnd, id: FileDialogId, dialog: FileDialog) {
         });
         answer(id, files);
     };
+    #[cfg(test)]
+    let shown = crate::testing::on_this_desktop(shown);
     if let Err(err) = thread::Builder::new().name("file dialog".into()).spawn(shown) {
         eprintln!("organza: {err}");
         answer(id, Vec::new());
