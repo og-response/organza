@@ -4,6 +4,8 @@
 //! the test is here. With Core Text, only Rust's allocations are counted: those of the system's frameworks go to
 //! `malloc` directly.
 
+#![cfg(target_os = "macos")]
+
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
