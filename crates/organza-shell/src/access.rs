@@ -2,7 +2,7 @@
 //! access tree, and the changes between two snapshots.
 
 use organza::hash::FastMap;
-use organza::{AccessNode, NodeId, Role};
+use organza::{AccessNode, AccessValue, NodeId, Role, Ui};
 
 /// One thing that changed between two snapshots, for the system to hear.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -91,11 +91,54 @@ fn is_text_pair(old: &AccessNode, new: &AccessNode) -> bool {
     old.role == Role::Text && new.role == Role::Text
 }
 
+/// The number of a node and the least and the most it can be. Only the app sets one.
+pub fn number_at(ui: &Ui, id: NodeId) -> Option<[f64; 3]> {
+    match ui.access(id)?.value {
+        AccessValue::Number { now, min, max } => Some([now, min, max].map(f64::from)),
+        _ => None,
+    }
+}
+
+/// Steps the number of the node to the one nearest to `target` that it has.
+/// Whether it got there.
+pub fn step_to(ui: &mut Ui, id: NodeId, target: f64) -> bool {
+    /// More steps than a slider has.
+    const MOST_STEPS: usize = 10_000;
+    let Some([mut now, min, max]) = number_at(ui, id) else { return false };
+    // Not `clamp`, which panics when an app gives them the wrong way round.
+    let target = target.min(max).max(min);
+    let up = target > now;
+    let step = |ui: &mut Ui, up: bool| {
+        ui.access_adjust(id, up);
+        number_at(ui, id).map(|[now, ..]| now)
+    };
+    let off = |number: f64| (target - number).abs();
+    for _ in 0..MOST_STEPS {
+        if off(now) == 0. {
+            return true;
+        }
+        let Some(next) = step(ui, up) else { return false };
+        if next == now {
+            return true;
+        }
+        let passed = if up { next > target } else { next < target };
+        if passed || off(next) >= off(now) {
+            // Back when that is nearer. At an end of the scale a step back is a longer one.
+            if off(next) > off(now) && step(ui, !up).is_some_and(|back| off(back) > off(next)) {
+                step(ui, up);
+            }
+            return true;
+        }
+        now = next;
+    }
+    false
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use organza::text::FakeText;
-    use organza::{AccessValue, Rect, Ui, div, size};
+    use organza::{Rect, div, size};
 
     /// Five real node ids, from a page with five children.
     fn ids() -> Vec<NodeId> {
