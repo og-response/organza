@@ -127,7 +127,7 @@ pub use glass::{Glass, GlassPanel};
 pub use grid::Track;
 pub use icon::{Icon, IconId, Shape};
 pub use image::{Fit, Image, ImageFill, ImageId, MAX_IMAGE_SIDE};
-pub use input::{Cursor, DragEvent, DragPhase, Event, KeyModifiers};
+pub use input::{Cursor, DragEvent, DragPhase, Event, KeyModifiers, PointerButton, PressEvent};
 pub use keymap::{KeyParseError, Keymap};
 pub use list::VirtualList;
 pub use menu::{Menu, MenuItem};
@@ -173,6 +173,8 @@ mod link_tests;
 mod menu_tests;
 #[cfg(test)]
 mod overlay_tests;
+#[cfg(test)]
+mod press_tests;
 #[cfg(test)]
 mod rich_tests;
 #[cfg(test)]

@@ -299,6 +299,12 @@ pub(crate) fn random_el(rng: &mut Rng, depth: u32) -> El {
         });
     }
     if rng.below(6) == 0 {
+        el = el.on_press(|ui, id, e| {
+            ui.set_bg(id, if e.button == PointerButton::Primary { rgb(0x22aa55) } else { rgb(0xaa2255) });
+            e.count > 1
+        });
+    }
+    if rng.below(6) == 0 {
         el = el.on_hover(|ui, id, on| {
             ui.set_opacity(id, if on { 0.5 } else { 1. });
             if on && ui.children(id).len() < 4 {
@@ -855,7 +861,9 @@ fn incremental_frames_match_a_full_rebuild() {
                     }
                 }
                 13 => {
-                    ui.dispatch(Event::MouseDown { pos: point(rng.below(800) as f32, rng.below(600) as f32) });
+                    let pos = point(rng.below(800) as f32, rng.below(600) as f32);
+                    let button = [PointerButton::Primary, PointerButton::Secondary][rng.below(2)];
+                    ui.dispatch(Event::ButtonDown { pos, button });
                 }
                 14 => {
                     ui.dispatch(Event::MouseUp { pos: point(rng.below(800) as f32, rng.below(600) as f32) });

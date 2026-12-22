@@ -15,6 +15,7 @@ use crate::edit::{self, Clipboard, EditCommand, Motion, TextEdit};
 use crate::el::{El, Handler, text};
 use crate::geom::{Point, Rect, Size};
 use crate::history::{History, Kind};
+use crate::input::PointerButton;
 use crate::layout::{ensure_lines, ensure_run};
 use crate::rich::shape_text;
 use crate::scene::{Instance, Placement, TextDraw, intersect, quad};
@@ -404,19 +405,20 @@ impl Ui {
     }
 
     /// Counts a press: 1 for a single press, 2 for a double and 3 for a triple
-    /// click. Presses within the click time and distance of the last one count on.
-    pub(crate) fn count_press(&mut self, pos: Point) -> u32 {
+    /// click. Presses of one button within the click time and distance of the last one count on.
+    pub(crate) fn count_press(&mut self, pos: Point, button: PointerButton) -> u32 {
         let now = self.now;
         let count = match self.last_press {
-            Some((at, last, count))
-                if now.saturating_duration_since(at) <= CLICK_TIME
+            Some((at, last, with, count))
+                if with == button
+                    && now.saturating_duration_since(at) <= CLICK_TIME
                     && (last.x - pos.x).hypot(last.y - pos.y) <= CLICK_DISTANCE =>
             {
                 (count + 1).min(3)
             }
             _ => 1,
         };
-        self.last_press = Some((now, pos, count));
+        self.last_press = Some((now, pos, button, count));
         count
     }
 

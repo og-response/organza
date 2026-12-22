@@ -41,6 +41,40 @@ pub(crate) struct PressedLink {
     span: usize,
 }
 
+/// A button of the pointer, named by its use and not by its place.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PointerButton {
+    /// The button that clicks: the left one of a right-handed mouse.
+    #[default]
+    Primary,
+    /// The button that opens a context menu. On macOS also a Control-click.
+    Secondary,
+    /// The middle button, or the wheel pressed down.
+    Middle,
+    /// The side button that goes back.
+    Back,
+    /// The side button that goes forward.
+    Forward,
+}
+
+/// A press of a pointer button, given to a node's `on_press` handler. `pos`
+/// is in window coordinates and `local` in the node's border box.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PressEvent {
+    /// The button that went down.
+    pub button: PointerButton,
+    /// How many presses of this button in a row: 1, 2 for a double press, and
+    /// 3 for a triple one and each after it. A press more than half a second or
+    /// 4 px away from the last one starts at 1.
+    pub count: u32,
+    /// The modifier keys held at the press.
+    pub modifiers: KeyModifiers,
+    /// The pointer in window coordinates, in logical pixels.
+    pub pos: Point,
+    /// The pointer in the node's border box, in logical pixels.
+    pub local: Point,
+}
+
 /// A platform input event, in window coordinates in logical pixels.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Event {
@@ -49,12 +83,19 @@ pub enum Event {
         /// The pointer's position in window coordinates.
         pos: Point,
     },
-    /// A press at `pos`.
+    /// A press of the primary button at `pos`.
     MouseDown {
         /// The pointer's position in window coordinates.
         pos: Point,
     },
-    /// A release at `pos`.
+    /// A press of any button at `pos`. With the primary one it is [`Event::MouseDown`].
+    ButtonDown {
+        /// The pointer's position in window coordinates.
+        pos: Point,
+        /// The button that went down.
+        button: PointerButton,
+    },
+    /// A release of the primary button at `pos`. The other buttons have none.
     MouseUp {
         /// The pointer's position in window coordinates.
         pos: Point,
@@ -246,25 +287,8 @@ impl Ui {
                 let hovered = self.update_hover();
                 ended || cancelled || released || hovered
             }
-            Event::MouseDown { pos } => {
-                self.pointer = Some(pos);
-                self.press_window(pos);
-                let moved = self.update_hover();
-                if let Some(taken) = self.press_overlays(pos) {
-                    return taken || moved;
-                }
-                let hit = self.hit_test(pos).map_or(NONE, |id| id.idx);
-                self.pressed_link = self.press_link(hit, pos);
-                let count = self.count_press(pos);
-                let focused = self.press_focus(hit);
-                let typed = self.press_text(hit, pos, count);
-                let selecting = self.press_selection(hit, pos, count);
-                self.pressed = self.clickable(hit);
-                let pressing = self.set_active_node(self.nearest(hit, |n| n.active.is_some()));
-                let dragging = self.start_node_drag(hit, pos);
-                let carrying = self.press_value(hit, pos);
-                self.pressed != NONE || pressing || focused || typed || selecting || dragging || carrying || moved
-            }
+            Event::MouseDown { pos } => self.press(pos, PointerButton::Primary),
+            Event::ButtonDown { pos, button } => self.press(pos, button),
             Event::MouseUp { pos } => {
                 self.pointer = Some(pos);
                 self.release_window();
@@ -303,6 +327,60 @@ impl Ui {
                 took
             }
         }
+    }
+
+    /// A press of `button` at `pos`. The overlays see it first. Then the primary
+    /// button does what it does by itself, and last the `on_press` handlers run,
+    /// so what they change, such as the focus, stays.
+    fn press(&mut self, pos: Point, button: PointerButton) -> bool {
+        let primary = button == PointerButton::Primary;
+        self.pointer = Some(pos);
+        if primary {
+            self.press_window(pos);
+        }
+        let moved = self.update_hover();
+        if let Some(taken) = self.press_overlays(pos) {
+            return taken || moved;
+        }
+        let hit = self.hit_test(pos);
+        let count = self.count_press(pos, button);
+        let reacted = primary && self.press_primary(hit.map_or(NONE, |id| id.idx), pos, count);
+        let taken = hit.is_some_and(|hit| self.press_walk(hit, pos, button, count));
+        reacted || taken || moved
+    }
+
+    /// What the primary button does by itself on the node `hit` (or NONE): the
+    /// focus, the caret, a selection, a drag, and the start of a click.
+    fn press_primary(&mut self, hit: u32, pos: Point, count: u32) -> bool {
+        self.pressed_link = self.press_link(hit, pos);
+        let focused = self.press_focus(hit);
+        let typed = self.press_text(hit, pos, count);
+        let selecting = self.press_selection(hit, pos, count);
+        self.pressed = self.clickable(hit);
+        let pressing = self.set_active_node(self.nearest(hit, |n| n.active.is_some()));
+        let dragging = self.start_node_drag(hit, pos);
+        let carrying = self.press_value(hit, pos);
+        self.pressed != NONE || pressing || focused || typed || selecting || dragging || carrying
+    }
+
+    /// Sends a press from `hit` up to the root, until an `on_press` handler
+    /// takes it. Returns whether one did.
+    fn press_walk(&mut self, hit: NodeId, pos: Point, button: PointerButton, count: u32) -> bool {
+        let mut at = Some(hit);
+        while let Some(id) = at {
+            // A handler may have removed the nodes above its own.
+            let Some(n) = self.resolve(id) else { break };
+            at = self.parent(id);
+            if !self.nodes[n as usize].handlers.as_ref().is_some_and(|h| h.on_press.is_some()) {
+                continue;
+            }
+            let local = self.local_point(n, pos).unwrap_or(pos);
+            let event = PressEvent { button, count, modifiers: self.modifiers, pos, local };
+            if self.call_handler(n, |h| &mut h.on_press, |ui, id, h| h(ui, id, event)) == Some(true) {
+                return true;
+            }
+        }
+        false
     }
 
     /// Sends the wheel from `hit` up to the root. At each node its `on_wheel`

@@ -7,8 +7,8 @@ use crate::color::Color;
 use crate::drop::{Carry, Drops};
 use crate::edit::{Clipboard, MemoryClipboard};
 use crate::el::{
-    DragHandler, El, Handler, HoverHandler, KeyHandler, MetricsHandler, Refine, SpanHandler, WheelHandler, div,
-    finite_style,
+    DragHandler, El, Handler, HoverHandler, KeyHandler, MetricsHandler, PressHandler, Refine, SpanHandler,
+    WheelHandler, div, finite_style,
 };
 use crate::geom::{Corners, Point, Rect, Size};
 use crate::grid::{Grid, Track, clean_tracks};
@@ -417,6 +417,7 @@ pub(crate) struct Handlers {
     pub on_key: Option<KeyHandler>,
     pub on_wheel: Option<WheelHandler>,
     pub on_drag: Option<DragHandler>,
+    pub on_press: Option<PressHandler>,
     pub on_hover: Option<HoverHandler>,
     /// Called with the index of the clicked link span of a rich text.
     pub on_span: Option<Box<SpanHandler>>,
@@ -733,8 +734,8 @@ pub struct Ui {
     pub(crate) clipboard: Box<dyn Clipboard>,
     /// The text selected on the page, outside the inputs.
     pub(crate) selection: Option<crate::selection::TextSelection>,
-    /// The time, place and count of the last press.
-    pub(crate) last_press: Option<(std::time::Instant, Point, u32)>,
+    /// The time, place, button and count of the last press.
+    pub(crate) last_press: Option<(std::time::Instant, Point, crate::input::PointerButton, u32)>,
     /// The root of the overlays. It is the size of the window, and its children are the overlays.
     pub(crate) overlay_host: u32,
     /// The open overlays, bottom first.
