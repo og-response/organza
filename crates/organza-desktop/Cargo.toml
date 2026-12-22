@@ -1,6 +1,6 @@
 [package]
 name = "organza-desktop"
-description = "Organza on Windows, Linux and macOS: a wgpu renderer and a headless app"
+description = "Organza on Windows and Linux: a window that runs an app, and a headless app"
 edition.workspace = true
 readme = "../../README.md"
 repository.workspace = true
