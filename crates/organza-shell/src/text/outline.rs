@@ -233,12 +233,37 @@ impl<T: AsRef<[u8]>> Glyf<T> {
     }
 }
 
+/// The flags of the points of a glyph. The font writes one that comes many times in a row only once.
+#[derive(Clone)]
+struct Flags<'a> {
+    rest: &'a [u8],
+    flag: u8,
+    /// How many times it comes again.
+    again: u8,
+}
+
+impl Iterator for Flags<'_> {
+    type Item = u8;
+
+    fn next(&mut self) -> Option<u8> {
+        const REPEAT: u8 = 0x8;
+        if self.again > 0 {
+            self.again -= 1;
+            return Some(self.flag);
+        }
+        self.flag = *self.rest.split_off_first()?;
+        if self.flag & REPEAT != 0 {
+            self.again = *self.rest.split_off_first()?;
+        }
+        Some(self.flag)
+    }
+}
+
 /// Adds the outline of a glyph of its own `contours`.
 fn simple(data: &[u8], contours: usize, place: Affine, out: &mut Vec<Step>) -> Option<()> {
     const ON_CURVE: u8 = 0x1;
     const SHORT_X: u8 = 0x2;
     const SHORT_Y: u8 = 0x4;
-    const REPEAT: u8 = 0x8;
     const SAME_X: u8 = 0x10;
     const SAME_Y: u8 = 0x20;
     if contours == 0 {
@@ -246,17 +271,8 @@ fn simple(data: &[u8], contours: usize, place: Affine, out: &mut Vec<Step>) -> O
     }
     let points = usize::from(u16_at(data, 10 + 2 * (contours - 1))?) + 1;
     let at = 10 + 2 * contours;
-    let mut rest = data.get(at + 2 + usize::from(u16_at(data, at)?)..)?;
-    let mut flags = Vec::with_capacity(points);
-    while flags.len() < points {
-        let (&flag, after) = rest.split_first()?;
-        rest = after;
-        let mut times = 1;
-        if flag & REPEAT != 0 {
-            times += usize::from(*rest.split_off_first()?);
-        }
-        flags.extend(std::iter::repeat_n(flag, times.min(points - flags.len())));
-    }
+    let rest = data.get(at + 2 + usize::from(u16_at(data, at)?)..)?;
+    let mut flags = Flags { rest, flag: 0, again: 0 };
     // The bytes that the numbers of x take, after which those of y start.
     let size = |flag: u8, short: u8, same: u8| {
         if flag & short != 0 {
@@ -267,8 +283,11 @@ fn simple(data: &[u8], contours: usize, place: Affine, out: &mut Vec<Step>) -> O
             2
         }
     };
-    let width = flags.iter().map(|&flag| size(flag, SHORT_X, SAME_X)).sum::<usize>();
-    let (mut xs, mut ys) = (rest.get(..width)?, rest.get(width..)?);
+    let (mut all, mut width) = (flags.clone(), 0);
+    for _ in 0..points {
+        width += size(all.next()?, SHORT_X, SAME_X);
+    }
+    let (mut xs, mut ys) = all.rest.split_at_checked(width)?;
     let step = |list: &mut &[u8], flag: u8, short: u8, same: u8| -> Option<i32> {
         if flag & short != 0 {
             let far = i32::from(*list.split_off_first()?);
@@ -285,7 +304,11 @@ fn simple(data: &[u8], contours: usize, place: Affine, out: &mut Vec<Step>) -> O
     for contour in 0..contours {
         let last = usize::from(u16_at(data, 10 + 2 * contour)?);
         let mut pen = Pen::default();
-        for &flag in flags.get(first..=last)? {
+        if last >= points {
+            return None;
+        }
+        for _ in 0..(last + 1).checked_sub(first)? {
+            let flag = flags.next()?;
             x += step(&mut xs, flag, SHORT_X, SAME_X)?;
             y += step(&mut ys, flag, SHORT_Y, SAME_Y)?;
             pen.point(place.apply(x as f32, y as f32), flag & ON_CURVE != 0, out);
