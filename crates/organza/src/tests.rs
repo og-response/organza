@@ -5484,6 +5484,41 @@ fn texts_mounted_into_what_removed_ones_left_draw_as_on_a_new_page() {
 }
 
 #[test]
+fn a_new_layer_is_encoded_into_the_list_of_a_layer_freed_before_the_frame() {
+    let page = |count| div().layer().flex_col().children(boxes(count));
+    let mut ui = ui(div().size_full());
+    let root = ui.root();
+    let list = |ui: &Ui, page: NodeId| {
+        let layer = &ui.layers[ui.nodes[page.idx as usize].own_layer as usize];
+        (layer.instances.as_ptr(), layer.instances.len(), layer.instances.capacity())
+    };
+    let first = ui.append(root, page(1000)).unwrap();
+    ui.prepare();
+    let (place, _, room) = list(&ui, first);
+
+    ui.remove(first);
+    let as_large = ui.append(root, page(900)).unwrap();
+    ui.prepare();
+    assert_eq!(list(&ui, as_large), (place, 900, room), "a page about as large takes the list");
+    assert_eq!(ui.freed_instances.capacity(), 0);
+    assert_frames_match_a_full_rebuild(&mut ui);
+
+    ui.remove(as_large);
+    let (small, second) = (ui.append(root, page(300)).unwrap(), ui.append(root, page(800)).unwrap());
+    ui.prepare();
+    let (_, len, room_of_small) = list(&ui, small);
+    assert_eq!((len, room_of_small), (300, 300), "a smaller page leaves the list to the next one");
+    assert_eq!(list(&ui, second), (place, 800, room));
+    assert_frames_match_a_full_rebuild(&mut ui);
+
+    ui.remove(second);
+    assert!(ui.freed_instances.capacity() >= room);
+    ui.prepare();
+    assert_eq!(ui.freed_instances.capacity(), 0, "a frame that needs no list drops it");
+    assert_frames_match_a_full_rebuild(&mut ui);
+}
+
+#[test]
 fn what_removed_nodes_leave_for_new_ones_is_bounded() {
     let body = Slot::default();
     let mut ui = ui(div().size_full().flex_col().slot(&body));
