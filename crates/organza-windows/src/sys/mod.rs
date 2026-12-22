@@ -3,10 +3,12 @@
 //!
 //! - [`com`]: interfaces, the one owning pointer [`Com`], error codes, and COM
 //!   objects of Organza's own.
+//! - [`faces`]: COM objects of Organza's own that have several interfaces.
 //! - [`d3d`]: Direct3D and DXGI.
 //! - [`dwrite`]: DirectWrite.
 //! - [`wic`]: the decoders of pictures and the PNG encoder.
 //! - [`library`]: functions found at their first call.
+//! - [`uia`]: UI Automation, for screen readers.
 //! - [`win32`]: windows, messages, input, the clipboard, drag and drop.
 //!
 //! The rules that keep it sound:
@@ -26,7 +28,9 @@
 pub mod com;
 pub mod d3d;
 pub mod dwrite;
+pub mod faces;
 pub mod library;
+pub mod uia;
 pub mod wic;
 pub mod win32;
 

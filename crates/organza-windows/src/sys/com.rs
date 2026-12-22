@@ -97,9 +97,9 @@ pub struct IUnknown {
 /// The table of [`IUnknown`].
 #[repr(C)]
 pub struct IUnknownVtable {
-    query: unsafe extern "system" fn(*const IUnknown, *const Guid, *mut *mut c_void) -> HResult,
-    retain: unsafe extern "system" fn(*const IUnknown) -> u32,
-    release: unsafe extern "system" fn(*const IUnknown) -> u32,
+    pub(super) query: unsafe extern "system" fn(*const IUnknown, *const Guid, *mut *mut c_void) -> HResult,
+    pub(super) retain: unsafe extern "system" fn(*const IUnknown) -> u32,
+    pub(super) release: unsafe extern "system" fn(*const IUnknown) -> u32,
 }
 
 // SAFETY: the three methods of IUnknown, in their order.
