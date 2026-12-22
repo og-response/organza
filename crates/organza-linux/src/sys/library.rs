@@ -1,15 +1,38 @@
 //! Functions of the system's shared libraries. Each library is loaded at the
 //! first call and then stays.
 
-use std::ffi::{CStr, c_char, c_int, c_void};
+use std::ffi::{CStr, c_char, c_void};
 
-/// Finds every function the library needs when it is loaded, so that none is missing later.
-const RTLD_NOW: c_int = 2;
+#[cfg(target_os = "linux")]
+mod system {
+    use super::*;
 
-#[link(name = "dl")]
-unsafe extern "C" {
-    fn dlopen(name: *const c_char, flags: c_int) -> *mut c_void;
-    fn dlsym(library: *mut c_void, name: *const c_char) -> *mut c_void;
+    #[link(name = "dl")]
+    unsafe extern "C" {
+        fn dlopen(name: *const c_char, flags: std::ffi::c_int) -> *mut c_void;
+        pub fn dlsym(library: *mut c_void, name: *const c_char) -> *mut c_void;
+    }
+
+    pub unsafe fn load(name: *const c_char) -> *mut c_void {
+        /// Finds every function the library needs when it is loaded, so that none is missing later.
+        const RTLD_NOW: std::ffi::c_int = 2;
+        // SAFETY: the caller vouches for the name.
+        unsafe { dlopen(name, RTLD_NOW) }
+    }
+}
+
+/// The renderer is tested on Windows too.
+#[cfg(windows)]
+mod system {
+    use super::*;
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        #[link_name = "LoadLibraryA"]
+        pub fn load(name: *const c_char) -> *mut c_void;
+        #[link_name = "GetProcAddress"]
+        pub fn dlsym(library: *mut c_void, name: *const c_char) -> *mut c_void;
+    }
 }
 
 /// The address of the function `name` in `library`, such as `libwayland-client.so.0`.
@@ -18,17 +41,19 @@ pub fn function(library: &CStr, name: &CStr) -> Option<*const c_void> {
     // SAFETY: both names end with a zero. The library is one of the system's,
     // whose code runs when it is loaded, and it is never unloaded.
     let address = unsafe {
-        let loaded = dlopen(library.as_ptr(), RTLD_NOW);
+        let loaded = system::load(library.as_ptr());
         if loaded.is_null() {
             return None;
         }
-        dlsym(loaded, name.as_ptr())
+        system::dlsym(loaded, name.as_ptr())
     };
     (!address.is_null()).then_some(address.cast_const())
 }
 
 /// Declares functions that are found at their first call. Each becomes an
 /// `unsafe fn` of the same name, which answers `None` when this system lacks it.
+#[cfg(target_os = "linux")]
+#[cfg_attr(not(test), expect(unused_macros, reason = "the window and the text will declare theirs"))]
 macro_rules! late_functions {
     ($library:literal: $($(#[$about:meta])* fn $name:ident($($arg:ident: $type:ty),* $(,)?) $(-> $answer:ty)?;)*) => {
         $($(#[$about])*
@@ -50,11 +75,14 @@ macro_rules! late_functions {
     (@answer) => { () };
     (@answer $answer:ty) => { $answer };
 }
-#[expect(unused_imports, reason = "the window, the renderer and the text will declare theirs")]
+#[cfg(target_os = "linux")]
+#[expect(unused_imports, reason = "the window and the text will declare theirs")]
 pub(crate) use late_functions;
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 mod tests {
+    use std::ffi::c_int;
+
     use super::*;
 
     late_functions! { c"libc.so.6":

@@ -6,9 +6,9 @@
 
 pub mod dbus;
 mod file_dialog;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 #[allow(unsafe_code)]
-#[cfg_attr(not(test), expect(dead_code, unused_macros, reason = "the window, the renderer and the text come next"))]
+#[expect(dead_code, reason = "the renderer comes next")]
 mod sys;
 
 pub use file_dialog::choose_files;
