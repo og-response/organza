@@ -37,7 +37,8 @@ fn process_cpu_time() -> Duration {
 /// The few kernel32 calls the numbers need on Windows.
 #[cfg(windows)]
 mod win {
-    use std::time::Duration;
+    use std::sync::OnceLock;
+    use std::time::{Duration, Instant};
 
     #[repr(C)]
     #[derive(Default)]
@@ -102,15 +103,38 @@ mod win {
         cycles
     }
 
-    /// Thread cycles a second, measured once by spinning for 50 ms.
+    /// The processor's reference counter, which [`thread_cycles`] is kept in.
+    #[cfg(target_arch = "x86_64")]
+    pub fn counter() -> u64 {
+        // SAFETY: every x86-64 processor has the instruction, and it changes nothing.
+        unsafe { core::arch::x86_64::_rdtsc() }
+    }
+
+    /// Elsewhere the thread's own cycles, which only move at that rate while it runs.
+    #[cfg(not(target_arch = "x86_64"))]
+    pub fn counter() -> u64 {
+        thread_cycles()
+    }
+
+    static START: OnceLock<(Instant, u64)> = OnceLock::new();
+
+    /// Notes the counter, so that [`cycles_per_second`] has the time since then to go by.
+    #[cfg(target_arch = "x86_64")]
+    pub fn start_counting() {
+        START.get_or_init(|| (Instant::now(), counter()));
+    }
+
+    /// Thread cycles a second: the counter's rate since [`start_counting`], over at least
+    /// 50 ms. The thread spins for what is missing of them, so a program that has run for
+    /// that long before it asks is not held up.
     pub fn cycles_per_second() -> f64 {
-        static RATE: std::sync::OnceLock<f64> = std::sync::OnceLock::new();
+        static RATE: OnceLock<f64> = OnceLock::new();
         *RATE.get_or_init(|| {
-            let (start, cycles) = (std::time::Instant::now(), thread_cycles());
+            let (start, cycles) = *START.get_or_init(|| (Instant::now(), counter()));
             while start.elapsed() < Duration::from_millis(50) {
                 std::hint::spin_loop();
             }
-            (thread_cycles() - cycles) as f64 / start.elapsed().as_secs_f64()
+            (counter() - cycles) as f64 / start.elapsed().as_secs_f64()
         })
     }
 
@@ -135,6 +159,16 @@ mod win {
         (ok != 0).then_some(counters)
     }
 }
+
+/// To be called first in `main`: the clock of the thread's cycles then needs no
+/// time of its own before the first frame.
+#[cfg(all(windows, target_arch = "x86_64"))]
+pub fn start_counting() {
+    win::start_counting();
+}
+
+#[cfg(not(any(target_os = "macos", all(windows, target_arch = "x86_64"))))]
+pub fn start_counting() {}
 
 /// `GetThreadTimes` moves in steps of a scheduler tick (15.6 ms), far longer
 /// than a frame, so the thread's cycles are counted and turned into time.
@@ -324,5 +358,23 @@ impl Cost {
             }),
             memory_mib: to.memory.map(|bytes| bytes as f64 / (1024. * 1024.)),
         }
+    }
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_busy_thread_spends_cycles_at_the_counted_rate() {
+        let busiest = (0..20).map(|_| {
+            let (start, cycles) = (Instant::now(), win::thread_cycles());
+            while start.elapsed() < Duration::from_millis(5) {
+                std::hint::spin_loop();
+            }
+            (win::thread_cycles() - cycles) as f64 / start.elapsed().as_secs_f64()
+        });
+        let share = busiest.fold(0., f64::max) / win::cycles_per_second();
+        assert!((0.95..1.02).contains(&share), "{share} of the counted rate");
     }
 }

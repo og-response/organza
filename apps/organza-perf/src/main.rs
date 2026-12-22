@@ -181,6 +181,7 @@ fn main() {
     use organza::{App, FrameInfo, Key, Ui, WindowOptions};
 
     let began = std::time::Instant::now();
+    metrics::start_counting();
     if has_flag(clock::HOLD_CLOCK_FLAG) {
         clock::hold();
     }
