@@ -25,7 +25,6 @@ use organza::{AccessNode, AccessValue, EditCommand, NodeId, Point, Rect, Role, S
 use organza_shell::access::{Snapshot, step_to};
 use organza_shell::queue::Job;
 
-use self::parts::Unit;
 use crate::dbus::{Message, Value};
 
 /// Where the objects are.
@@ -581,12 +580,7 @@ impl<P: std::ops::Deref<Target = Page>> Tree<P> {
             }
             ("GetAccessibleAtPoint", &[Value::I32(x), Value::I32(y), Value::U32(space)]) => {
                 let place = self.to_window(object, (x, y), space);
-                let (tell, hear) = mpsc::channel();
-                run(Box::new(move |ui| {
-                    // Nobody hears it who had no patience.
-                    let _ = tell.send(ui.access_at(ui.window_to_page(place)));
-                }));
-                let found = hear.recv_timeout(PATIENCE).ok().flatten();
+                let found = hear(run, move |ui| ui.access_at(ui.window_to_page(place)));
                 self.reference(found.map_or(object, |id| self.node(id)))
             }
             ("GetLayer", []) => Value::U32(if let Object::Node(_) = object { OF_A_NODE } else { OF_A_WINDOW }),
@@ -633,14 +627,14 @@ impl<P: std::ops::Deref<Target = Page>> Tree<P> {
                 Value::I32(letter.map_or(0, |&letter| letter as i32))
             }
             ("GetStringAtOffset", &[Value::I32(at), Value::U32(unit)]) => {
-                let range = Unit::of_granularity(unit).ok_or(No::Method)?.around(&letters, place(at));
+                let range = parts::of_granularity(unit).ok_or(No::Method)?.around(&letters, place(at));
                 return Ok(vec![part(range.clone()), number(range.start), number(range.end)]);
             }
             (
                 "GetTextAtOffset" | "GetTextBeforeOffset" | "GetTextAfterOffset",
                 &[Value::I32(at), Value::U32(boundary)],
             ) => {
-                let unit = Unit::of_boundary(boundary).ok_or(No::Method)?;
+                let unit = parts::of_boundary(boundary).ok_or(No::Method)?;
                 let range = unit.around(&letters, place(at));
                 let range = match member {
                     "GetTextBeforeOffset" if range.start == 0 => 0..0,
@@ -666,16 +660,29 @@ impl<P: std::ops::Deref<Target = Page>> Tree<P> {
             ("RemoveSelection", [Value::I32(_)]) => {
                 Value::Bool(caret.is_some_and(|(caret, chosen)| !chosen.is_empty() && select(node, caret..caret, run)))
             }
-            // The page does not say where each letter is, but for the one at the caret.
+            // Only the letters of an input have places of their own, and at the end of its text only the caret.
             ("GetCharacterExtents", &[Value::I32(at), Value::U32(space)]) => {
-                let drawn = self.page.caret.as_ref().filter(|_| caret.is_some_and(|(caret, _)| caret == place(at)));
-                let rect = drawn.map_or(node.bounds, |caret| caret.rect);
+                let at = place(at);
+                let drawn = self.page.caret.as_ref().filter(|_| caret.is_some_and(|(caret, _)| caret == at));
+                let letter = drawn_letters(node, at..(at + 1).min(length), run);
+                let rect = letter.or(drawn.map(|caret| caret.rect)).unwrap_or(node.bounds);
                 return Ok(self.in_space(Object::Node(node), rect, space).into());
             }
-            ("GetRangeExtents", &[Value::I32(_), Value::I32(_), Value::U32(space)]) => {
-                return Ok(self.in_space(Object::Node(node), node.bounds, space).into());
+            ("GetRangeExtents", &[Value::I32(start), Value::I32(end), Value::U32(space)]) => {
+                let rect = drawn_letters(node, place(start)..place(end), run).unwrap_or(node.bounds);
+                return Ok(self.in_space(Object::Node(node), rect, space).into());
             }
-            ("GetOffsetAtPoint", [_, _, _]) => Value::I32(-1),
+            ("GetOffsetAtPoint", &[Value::I32(x), Value::I32(y), Value::U32(space)]) => {
+                let (id, at) = (node.id, self.to_window(Object::Node(node), (x, y), space));
+                let inside = is_input(node) && node.bounds.contains(at);
+                let found = inside.then(|| {
+                    hear(run, move |ui| {
+                        let at = ui.input_offset_at(id, ui.window_to_page(at))?;
+                        Some(characters(ui.input_text(id)?, at))
+                    })
+                });
+                found.flatten().map_or(Value::I32(-1), number)
+            }
             ("GetBoundedRanges", _) => Value::Array("(iisv)".into(), vec![]),
             ("GetAttributeValue", [Value::I32(_), Value::Text(_)]) => text(""),
             ("GetAttributes", [Value::I32(_)]) | ("GetAttributeRun", [Value::I32(_), Value::Bool(_)]) => {
@@ -698,6 +705,29 @@ impl Page {
     fn with_nodes_of(self, page: &Page) -> Page {
         Page { nodes: Snapshot::new(page.nodes.nodes().to_vec()), title: page.title.clone(), ..self }
     }
+}
+
+/// What `ask` finds on the page as it is now. `None` when the page has no time for it.
+fn hear<T: Send + 'static>(run: &dyn Fn(Job), ask: impl FnOnce(&Ui) -> Option<T> + Send + 'static) -> Option<T> {
+    let (tell, hear) = mpsc::channel();
+    run(Box::new(move |ui| {
+        // Nobody hears it who had no patience.
+        let _ = tell.send(ask(ui));
+    }));
+    hear.recv_timeout(PATIENCE).ok().flatten()
+}
+
+/// The box in the window around the characters `range` of an input, as far as its own box shows them.
+fn drawn_letters(node: &AccessNode, range: Range<usize>, run: &dyn Fn(Job)) -> Option<Rect> {
+    let id = node.id;
+    if !is_input(node) || range.is_empty() {
+        return None;
+    }
+    hear(run, move |ui| {
+        let text = ui.input_text(id)?;
+        let lines = ui.input_rects(id, byte(text, range.start)..byte(text, range.end));
+        lines.into_iter().map(|line| ui.page_to_window(line)).reduce(|all, line| all.union(&line))
+    })
 }
 
 /// Scrolls the node into view.

@@ -340,6 +340,37 @@ fn an_input_is_read_and_written_by_characters() {
 }
 
 #[test]
+fn the_letters_of_an_input_are_where_they_are_drawn_and_are_found_there() {
+    let field = organza::text_input("\u{434}\u{430} yes no").multiline().absolute().left(10.).top(5.).w(60.).h(100.);
+    let mut stage = Stage::new(div().size_full().child(field).child(words("label")));
+    let (field, label) = (stage.path(Role::TextArea), stage.path(Role::Text));
+    let mut ask = |path: &str, member: &str, numbers: &[i32]| -> Vec<i64> {
+        let mut body: Vec<Value> = numbers.iter().map(|&number| Value::I32(number)).collect();
+        body.push(Value::U32(1));
+        stage.ask(path, TEXT, member, body).iter().map(number).collect()
+    };
+    // A letter is 8 points wide, a point has two units, and seven letters fit on a line.
+    let first = ask(&field, "GetCharacterExtents", &[0]);
+    assert_eq!((first[0], first[1], first[2]), (20, 10, 16));
+    let third = ask(&field, "GetCharacterExtents", &[3]);
+    assert_eq!(third, [20 + 3 * 16, 10, 16, first[3]]);
+    let below = ask(&field, "GetCharacterExtents", &[7]);
+    assert_eq!((below[0], below[2]), (20, 16), "on the second line: {below:?}");
+    assert!(below[1] > 10 + first[3] / 2, "{below:?}");
+    assert_eq!(ask(&field, "GetRangeExtents", &[1, 4]), [20 + 16, 10, 3 * 16, first[3]]);
+    let both = ask(&field, "GetRangeExtents", &[0, -1]);
+    assert_eq!((both[0], both[1], both[1] + both[3]), (20, 10, below[1] + below[3]), "around both lines");
+    for (letter, at) in [(&third, 3), (&below, 7)] {
+        let place = [letter[0] as i32 + 2, letter[1] as i32 + 4];
+        assert_eq!(ask(&field, "GetOffsetAtPoint", &place), [at]);
+    }
+    assert_eq!(ask(&field, "GetOffsetAtPoint", &[2, 2]), [-1], "outside of the input");
+    assert_eq!(ask(&label, "GetOffsetAtPoint", &[2, 2]), [-1], "a label does not say it");
+    let whole = ask(&label, "GetRangeExtents", &[0, 1]);
+    assert_eq!(ask(&label, "GetCharacterExtents", &[1]), whole, "as the label is all that is known");
+}
+
+#[test]
 fn the_parts_of_a_text_are_found_around_a_place() {
     let mut stage = Stage::new(div().child(words("One two. Three")));
     let label = stage.path(Role::Text);
