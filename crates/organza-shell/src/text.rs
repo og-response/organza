@@ -147,6 +147,10 @@ pub struct Text<S: System, A> {
     out_of_room: bool,
 }
 
+/// How many glyphs there is memory for from the first one on, some 18 KB: those of a page in one script, with a few
+/// fonts and sizes and the phases of each letter. A letter that is drawn late on such a page takes no block.
+const USUAL_GLYPHS: usize = 448;
+
 /// The atlas has no room for a glyph now. It is not remembered, so that a later frame tries again.
 struct NoRoom;
 
@@ -284,6 +288,9 @@ impl<S: System, A: Atlas> TextBackend for Text<S, A> {
                 }
             }
         };
+        if self.glyphs.capacity() == 0 {
+            self.glyphs.reserve(USUAL_GLYPHS);
+        }
         if glyph.is_some() || !shared || self.glyphs.contains_key(&whole) {
             self.glyphs.insert(key, glyph);
         }
