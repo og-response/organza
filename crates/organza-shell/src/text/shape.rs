@@ -16,7 +16,7 @@ use std::ops::Range;
 use organza::hash::FastMap;
 use organza::text::{FontId, ShapedGlyph, ShapedRun};
 
-use super::faces::{Face, Faces, Features, Style, features_of};
+use super::faces::{Face, Faces, Features, Style, features_of, set_like};
 use super::words::Words;
 use super::{Font, System};
 
@@ -344,7 +344,7 @@ impl Shaper {
                 }
             };
             match found {
-                Some(found) => self.push_span(end, found),
+                Some(found) => self.push_span(end, set_like(found, font)),
                 None => self.fall_back_to_app(system, faces, font, style, at..end),
             }
             at = end;
@@ -394,7 +394,7 @@ impl Shaper {
                 let codes: Vec<u32> = self.codes[at..end].iter().copied().filter(|&c| !shows_nothing(c)).collect();
                 system.app_font_with(&codes, style)
             };
-            let found = found.map_or(font, |found| faces.number(found, Features::default()));
+            let found = found.map_or(font, |found| set_like(faces.number(found, Features::default()), font));
             self.push_span(end, found);
             at = end;
         }

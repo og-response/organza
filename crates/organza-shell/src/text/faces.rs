@@ -28,6 +28,11 @@ fn font_id(index: usize, features: Features) -> FontId {
     FontId((index << 2 | features.index()) as u32)
 }
 
+/// The face of `font`, set with the features of `like`, which it fills in for.
+pub(super) fn set_like(font: FontId, like: FontId) -> FontId {
+    if like == NO_FONT { font } else { FontId(font.0 & !3 | like.0 & 3) }
+}
+
 /// The features that `font` is set with.
 pub fn features_of(font: FontId) -> Features {
     Features { tabular: font.0 & 1 != 0, apart: font.0 & 2 != 0 }

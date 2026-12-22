@@ -4,9 +4,13 @@ use organza::text::ShapedGlyph;
 
 use super::*;
 
-/// A font whose letters are 10 units wide of 20, and which lacks the characters above U+3000.
+/// A font whose letters are 10 units wide of 20, and which lacks the characters above U+3000, or the one that fills in
+/// for it from U+4000 on.
 #[derive(PartialEq)]
-struct Plain;
+enum Plain {
+    Usual,
+    FillsIn,
+}
 
 impl Font for Plain {
     fn measures(&self) -> Measures {
@@ -18,7 +22,8 @@ impl Font for Plain {
     }
 
     fn glyphs(&self, codes: &[u32], to: &mut Vec<u16>) {
-        to.extend(codes.iter().map(|&code| if code > 0x3000 { 0 } else { code as u16 }));
+        let lacks = |code| code > 0x3000 && *self == Plain::Usual;
+        to.extend(codes.iter().map(|&code| if lacks(code) { 0 } else { code as u16 }));
     }
 
     fn plan(&self) -> Option<SimplePlan> {
@@ -53,7 +58,7 @@ impl System for Alone {
     type Font = Plain;
 
     fn font(&mut self, _: Option<&str>, _: Style) -> Option<Plain> {
-        Some(Plain)
+        Some(Plain::Usual)
     }
 
     fn analyse(&mut self, text: Paragraph<'_>, to: &mut Analysis) {
@@ -69,13 +74,14 @@ impl System for Alone {
 
     fn fallback(
         &mut self,
-        _: Paragraph<'_>,
+        text: Paragraph<'_>,
         units: Range<usize>,
         _: usize,
         _: Style,
         _: bool,
     ) -> (usize, Option<Plain>) {
-        (units.len(), None)
+        let fills_in = text.units[units.clone()].iter().all(|&unit| unit >= 0x4000);
+        (units.len(), fills_in.then_some(Plain::FillsIn))
     }
 
     fn app_font_with(&mut self, _: &[u32], _: Style) -> Option<Plain> {
@@ -159,6 +165,21 @@ fn a_mark_and_the_letter_under_it_are_one_group_and_a_break_has_no_width() {
     let (letters, places, bytes) = seen("e\u{301}\r\nx");
     assert_eq!((letters.as_str(), &bytes[..]), ("e\u{301} x", &[0, 0, 4, 5][..]));
     assert_eq!(places, [0., 10., 20., 20.]);
+}
+
+#[test]
+fn a_font_that_fills_in_is_set_like_the_one_that_it_fills_in_for() {
+    let mut text = text();
+    for (tabular, ligatures) in [(false, true), (true, true), (false, false), (true, false)] {
+        let font = text.font(&FontSpec { tabular, ligatures, ..FontSpec::default() });
+        // The second time it is remembered which font it is.
+        for _ in 0..2 {
+            let glyphs = text.shape(font, 20., "a\u{4e00}").glyphs;
+            assert_eq!((glyphs[0].id, glyphs[1].id, glyphs[0].font), (0x61, 0x4e00, font));
+            let (face, features) = (glyphs[1].font.0 >> 2, faces::features_of(glyphs[1].font));
+            assert_eq!((face != font.0 >> 2, features), (true, faces::features_of(font)));
+        }
+    }
 }
 
 #[test]
