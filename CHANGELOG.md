@@ -48,8 +48,6 @@ and [ROADMAP.md](ROADMAP.md#done).
   new angle lays out and encodes nothing, so a loading icon can turn every frame. `Transform` and
   `scene::DrawItem` have new fields: code that writes a `Transform` out field by field adds `rotate: 0.`, and a
   renderer of its own follows `DrawItem::turn` and `DrawItem::cut`.
-- A window on Windows takes about 3 MB less: its DX12 descriptor heap holds 16,384 descriptors, not 65,536. At most
-  16,128 images can be drawn at once there, not 65,280.
 - A frame on macOS takes less GPU time, 28 to 45 % in the nine scenes of `organza-perf`: the middles of opaque boxes
   are drawn first, and nothing under them is shaded.
 - `organza-macos` calls the system through its own declarations, without `objc2` and the crates it needs. An app that
@@ -70,3 +68,14 @@ and [ROADMAP.md](ROADMAP.md#done).
   other crate. It gives the same blocks but for a few rare texts, such as `[a]\[b]` or a task whose text is a heading,
   which are listed with their reasons in `record_tests.rs`. No text takes a time that grows faster than its length.
 - A page that asks for ticks gets one for each frame its display shows in `organza-desktop`, not 60 a second.
+- New crate `organza-windows`: Windows without another crate, through Organza's own declarations of Win32, Direct3D 11,
+  DirectWrite, WIC and UI Automation. `organza-desktop` is this crate on Windows, so an app changes nothing. It no
+  longer brings `wgpu`, `winit`, `cosmic-text` and what they need. What an app sees there:
+  - the window is shown with its first frame in it, and is drawn while the user moves or resizes it;
+  - a window that others cover draws nothing and gives memory back;
+  - files are dropped on the node under the pointer, not at the last place it had before the drag;
+  - without a GPU the page is drawn by the system's software adapter, only where it changed.
+- Screen readers on Windows, such as Narrator, read the page, press, adjust and edit its controls, and hear what changes.
+- The system's dialogs that open and save files and choose a folder, on macOS, Windows and Linux: `Ui::choose_files`,
+  `FileDialog`. A window of your own takes them with `Ui::take_file_dialog` and answers with `Ui::answer_file_dialog`.
+- New crate `organza-linux`: a client of D-Bus, and the file dialogs of the desktop portals.

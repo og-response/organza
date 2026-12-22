@@ -57,17 +57,20 @@ app. Speed claims are measured.
 - Markdown with code colours and tables, updated in place while it streams in
   (`organza-markdown`)
 - README, licence, a guide (`docs/GUIDE.md`) and a to-do example
+- `organza-windows`: Windows without another crate. A Win32 window, a Direct3D 11
+  renderer, text with DirectWrite, pictures with WIC, UI Automation for screen readers
+  and the system's file dialogs. `organza-desktop` is this crate on Windows
+- The system's dialogs that choose files, on macOS, Windows and Linux (`Ui::choose_files`)
 - `organza-desktop`, step 1: a wgpu renderer that draws every shader kind and
   matches Metal within 4 of 255 on macOS.
 - `organza-desktop`, step 2: text. `Text` shapes with cosmic-text (system fonts, or
   only the given font files), draws glyphs and colour emoji into the atlases, and
-  `Headless` draws pages with text. Its tests pass on Windows (DirectX 12, an
-  integrated GPU) and on Linux (Vulkan on the CPU, Mesa's lavapipe).
-- `organza-desktop`, step 3: a window. `run` opens it on Windows and Linux (winit,
-  X11 and Wayland) with the same app API as macOS: the key order and the
-  shortcuts are the core's `press`, the events go through the same `Shell` that
+  `Headless` draws pages with text. Its tests pass on Linux (Vulkan on the CPU, Mesa's
+  lavapipe).
+- `organza-desktop`, step 3: a window. `run` opens it on Linux (winit, X11 and
+  Wayland) with the same app API as macOS: the key order and the shortcuts are the core's `press`, the events go through the same `Shell` that
   `Headless` uses, and the clipboard is the system's text. Its logic is tested;
-  it runs in CI on Windows and Linux with software GPUs; not yet tried on a desktop with a real GPU.
+  it runs in CI with a software GPU; not yet tried on a desktop with a real GPU.
 - Accessibility on macOS: VoiceOver reads the page and presses, adjusts and
   edits its controls; the core's access tree and `Ui::access_at`. Tested
   headless, not yet by hand with VoiceOver
@@ -94,12 +97,13 @@ app. Speed claims are measured.
 
 ## After 0.1
 
-1. Selecting text with VoiceOver.
-2. Gradient text and text shadow.
-3. Backdrop blur (frosted glass).
-4. Damage-rect drawing: the GPU redraws only the pixels that changed.
-5. Gallery v2 with every feature.
-6. Rotation of elements.
+1. Linux without another crate: a window for Wayland and X11, a Vulkan renderer and text
+   of Organza's own in `organza-linux`, and accessibility over AT-SPI.
+2. Selecting text with a screen reader.
+3. Gradient text and text shadow.
+4. Backdrop blur (frosted glass).
+5. Damage-rect drawing: the GPU redraws only the pixels that changed.
+6. Gallery v2 with every feature.
 7. Exit animations, and animating layout by itself.
 8. Wrapping right-to-left paragraphs in reading order.
 9. Reaching the links of a rich text with the keyboard and VoiceOver.
