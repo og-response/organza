@@ -61,7 +61,7 @@ RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
 ## Commits and pull requests
 
 - A commit subject names the part it changes, then what it does, in plain
-  words: `Text: shape simple new text with harfrust directly`.
+  words: `Text: the glyphs of a page have room from the first one on`.
 - Keep a pull request to one change. Pull requests are squash-merged.
 - Add a line to the `Unreleased` section of [CHANGELOG.md](CHANGELOG.md) when
   users will notice the change.

@@ -8,9 +8,9 @@ The examples use these crates:
 
 - `organza`: nodes, styles, text, input, and the `Ui` that holds them.
 - `organza-macos`: the window, the Metal renderer, and `App`.
-- `organza-desktop`: the same `App` in a window on Windows and Linux, and `Headless`.
-  It is `organza-windows` on Windows and `organza-linux` on Linux, which runs in CI with a
-  software GPU and was not yet tried with a real one.
+- `organza-desktop`: the same `App` in a window on Windows, Linux and macOS, and `Headless`.
+  It is `organza-windows`, `organza-linux` or `organza-macos`, whichever is the system's.
+  On Linux it runs in CI with a software GPU and was not yet tried with a real one.
 - `organza-widgets`: buttons, fields and other widgets, drawn from a `Theme`.
 - `organza-markdown`: Markdown as selectable text, also while it streams in.
 
@@ -912,14 +912,13 @@ too. `Headless::key` follows the same order.
 
 ## A window with its own title bar
 
-`WindowOptions` says how an `organza-desktop` window is made. `organza-macos` does not
-read these fields yet, and nothing in this section works there.
+`WindowOptions` says how a window is made.
 
 | Field | Default | What it does |
 | --- | --- | --- |
 | `decorations` | `true` | `false` leaves out the system's title bar and borders |
 | `min_size` | none | the least width and height the user can give the window |
-| `icon` | none | a `WindowIcon` of straight RGBA pixels, for the title bar and the taskbar |
+| `icon` | none | a `WindowIcon` of straight RGBA pixels, for the title bar and the taskbar of Windows and X11 |
 | `maximized` | `false` | opens the window maximized |
 | `fit_screen` | `false` | opens the window maximized when the main screen has no room for its size |
 | `fonts` | none | font files the app ships, see below |
@@ -955,6 +954,7 @@ fn options() -> WindowOptions {
 A window without decorations is resized from inside the page: by the outer 5 pixels of
 each side, and by the corners 14 pixels along. The page does not see the pointer
 there. A maximized window has no such edges. On Windows the window keeps its shadow.
+On macOS it keeps its shadow and its round corners, and the system resizes it by its edges.
 
 On Windows, a maximized window without decorations fills the screen except the taskbar.
 When the taskbar hides itself, that is the whole screen, so the page also covers the edge
@@ -1533,11 +1533,11 @@ them, and in a GPU buffer. The GPU reads nothing while nothing is drawn, so a wi
 rest keeps the first copy only. The next frame copies it again. Measured on 19 December
 2026 on one Mac (a page of text rows in one layer, at rest, footprint of the process):
 
-| Rows | Instances | Metal before | Metal now | wgpu before | wgpu now | First frame after the rest, Metal |
-| --- | --- | --- | --- | --- | --- | --- |
-| 300 | 0.6 MB | 19 MB | 18 MB | 27 MB | 26 MB | about the same |
-| 4000 | 7.7 MB | 60 MB | 52 MB | 80 MB | 73 MB | 1.2 to 2.3 ms |
-| 20 000 | 39.6 MB | 214 MB | 150 MB | 277 MB | 213 MB | 1.2 to 4.8 ms |
+| Rows | Instances | Before | Now | First frame after the rest |
+| --- | --- | --- | --- | --- |
+| 300 | 0.6 MB | 19 MB | 18 MB | about the same |
+| 4000 | 7.7 MB | 60 MB | 52 MB | 1.2 to 2.3 ms |
+| 20 000 | 39.6 MB | 214 MB | 150 MB | 1.2 to 4.8 ms |
 
 A window that animates never rests. There, a layer that has not changed for about 120
 frames gives up its second buffer for encoding, and a GPU buffer over 64 KiB has at most

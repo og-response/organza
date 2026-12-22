@@ -244,7 +244,7 @@ six processes; the spread is (highest − lowest) ÷ median.
 ## On Linux, macOS and Windows, in CI
 
 `organza-perf --headless --auto` runs the nine scenarios with no window on every system,
-through `organza-desktop`'s wgpu renderer (Vulkan on Linux, Metal on macOS, DX12 on
+through `organza-desktop` (Vulkan on Linux, Metal on macOS, Direct3D 11 on
 Windows). Frames are paced at 60 Hz of real time, so the showcase's timers fire as in a
 window; each frame runs the scenario's event, layout, text and the instance buffers.
 **Left out: GPU commands, atlas upload, present and the compositor.** The GPU device is
@@ -997,7 +997,7 @@ ROUNDS=5 bench/compare.sh
 # Sizes: the same variables, plus GPUI_SRC=path/to/gpui-fast.
 bench/size.sh
 # On macOS: the Metal renderer's own GPU time per frame, no window.
-target/release/organza-perf --headless --auto --gpu --metal
+target/release/organza-perf --headless --auto --gpu
 # No window, on Linux, macOS or Windows; also writes JSON.
 target/release/organza-perf --headless --auto --json report.json
 python3 bench/ci_summary.py report.json

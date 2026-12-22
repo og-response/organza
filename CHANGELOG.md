@@ -86,3 +86,10 @@ and [ROADMAP.md](ROADMAP.md#done).
   - files can be dropped on a window of Wayland, and on X11 they go to the node under the pointer;
   - the pointer has the theme of the desktop, and `dark_appearance` says what the desktop's settings say;
   - without a GPU only what changed is drawn.
+- `organza-desktop` is `organza-macos` on macOS, so it depends on no other crate on any system, and `Text` there is
+  `CoreText`. What was only in `organza-desktop` is in `organza-macos` too: windows with their own title bar and the
+  other fields of `WindowOptions`, `Ui::set_zoom`, fonts the app ships (`CoreText::with_app_fonts`, `with_fonts`),
+  `Headless::with_text` and `Headless::pixels`. `Renderer::capture`, `Renderer::draw_offscreen` and `Headless::draw`
+  answer with an `io::Result`, and a size that no texture has is an error. `Headless::draw_timed` says how long the
+  GPU took.
+- A family that is not installed gives the system's font on macOS, not one that the system picks for the name.

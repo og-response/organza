@@ -14,6 +14,7 @@ categories = ["gui", "rendering"]
 [workspace.dependencies]
 organza = { path = "crates/organza" }
 organza-linux = { path = "crates/organza-linux" }
+organza-macos = { path = "crates/organza-macos" }
 organza-markdown = { path = "crates/organza-markdown" }
 organza-shell = { path = "crates/organza-shell" }
 organza-widgets = { path = "crates/organza-widgets" }

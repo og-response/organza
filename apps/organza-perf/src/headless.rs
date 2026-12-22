@@ -1,20 +1,21 @@
 //! `--headless --auto`: the same scenarios with no window, on Windows, Linux
-//! and macOS, through `organza-desktop`'s wgpu renderer. Frames are paced at
+//! and macOS, through `organza-desktop`'s renderer. Frames are paced at
 //! 60 Hz of real time, so the showcase's timers fire as they would in a
 //! window, and each frame lays out, shapes and encodes its instances. Left
 //! out: GPU commands, atlas upload, present and the compositor. The GPU
 //! device is made, so its memory is in the numbers.
 //!
 //! `--gpu` also draws each frame into a texture and times it to the GPU's
-//! end. On macOS `--gpu --metal` draws with `organza-macos`'s Metal renderer
-//! instead, and also prints the GPU's own time per frame: from the command
-//! buffer's start to its end on the GPU.
+//! end. On macOS it also prints the GPU's own time per frame: from the
+//! command buffer's start to its end on the GPU.
 
 use std::cell::Cell;
+use std::io;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use organza::{App, FrameInfo, Key, Ui, WindowOptions};
+use organza_desktop::Headless;
 
 use crate::auto::{AutoRun, Start};
 use crate::{metrics, showcase, theme};
@@ -48,38 +49,13 @@ impl App for Perf {
     }
 }
 
-/// An app with no window: the wgpu one, or on macOS the Metal one.
-trait Target {
-    fn ui(&mut self) -> &mut Ui;
-    fn frame(&mut self);
-    /// Draws the frame and waits for the GPU. The GPU's own time in seconds
-    /// when the renderer can tell it.
-    fn draw(&mut self) -> Result<Option<f64>, String>;
-}
-
-impl Target for organza_desktop::Headless {
-    fn ui(&mut self) -> &mut Ui {
-        organza_desktop::Headless::ui(self)
-    }
-    fn frame(&mut self) {
-        organza_desktop::Headless::frame(self)
-    }
-    fn draw(&mut self) -> Result<Option<f64>, String> {
-        organza_desktop::Headless::draw(self).map(|()| None).map_err(|e| e.to_string())
-    }
-}
-
-#[cfg(target_os = "macos")]
-impl Target for organza_macos::Headless {
-    fn ui(&mut self) -> &mut Ui {
-        organza_macos::Headless::ui(self)
-    }
-    fn frame(&mut self) {
-        organza_macos::Headless::frame(self)
-    }
-    fn draw(&mut self) -> Result<Option<f64>, String> {
-        organza_macos::Headless::draw(self).map(Some).ok_or_else(|| "Metal gave no texture or command buffer".into())
-    }
+/// Draws the frame and waits for the GPU. The GPU's own time in seconds when
+/// the renderer can tell it.
+fn draw(app: &mut Headless) -> io::Result<Option<f64>> {
+    #[cfg(target_os = "macos")]
+    return app.draw_timed().map(Some);
+    #[cfg(not(target_os = "macos"))]
+    app.draw().map(|()| None)
 }
 
 /// The p50 and p95 of `times`, which it sorts.
@@ -106,15 +82,7 @@ pub fn run(began: Instant) {
         let showcase = showcase::Showcase::new(ui, theme);
         Box::new(Perf { showcase, auto: AutoRun::new(), measuring: measuring_in, done: done_in, start: start_in })
     };
-    #[cfg(target_os = "macos")]
-    let app: std::io::Result<Box<dyn Target>> = if crate::has_flag("--metal") {
-        organza_macos::Headless::new(&options, scale, build).map(|a| Box::new(a) as Box<dyn Target>)
-    } else {
-        organza_desktop::Headless::new(&options, scale, build).map(|a| Box::new(a) as Box<dyn Target>)
-    };
-    #[cfg(not(target_os = "macos"))]
-    let app = organza_desktop::Headless::new(&options, scale, build).map(|a| Box::new(a) as Box<dyn Target>);
-    let mut app = app.unwrap_or_else(|error| {
+    let mut app = Headless::new(&options, scale, build).unwrap_or_else(|error| {
         eprintln!("organza-perf: could not start: {error}");
         std::process::exit(1)
     });
@@ -136,7 +104,7 @@ pub fn run(began: Instant) {
         app.frame();
         if gpu && !done.get() {
             let began = Instant::now();
-            let own = app.draw().unwrap_or_else(|error| {
+            let own = draw(&mut app).unwrap_or_else(|error| {
                 eprintln!("organza-perf: the GPU draw failed: {error}");
                 std::process::exit(1)
             });

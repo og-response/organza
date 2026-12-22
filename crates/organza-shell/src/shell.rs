@@ -3,7 +3,6 @@
 //! says when to draw. The window translates its events to these calls, and
 //! a headless app uses the same shell.
 
-use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use organza::{
@@ -131,8 +130,6 @@ pub struct Shell {
     min_interval: Option<Duration>,
     /// The time between two frames of the display.
     refresh: Duration,
-    /// The files dropped on the window, which reach the page together at the next event or frame.
-    dropped: Vec<PathBuf>,
     /// Whether the platform says that some part of the window is on the screen.
     visible: bool,
     /// Whether the last turn found the page hidden.
@@ -165,7 +162,6 @@ impl Shell {
             last_draw: None,
             min_interval: None,
             refresh: TICK,
-            dropped: Vec::new(),
             visible: true,
             was_hidden: false,
             trim_at: None,
@@ -247,7 +243,6 @@ impl Shell {
 
     /// The pointer moved to `pos`, in logical pixels of the display.
     pub fn pointer_moved(&mut self, pos: Point) {
-        self.flush_dropped();
         self.pointer = pos;
         let resizes = self.edges && (!self.held || self.lost) && !self.ui.window_maximized();
         let edge = if resizes { edge_at(self.size, pos) } else { None };
@@ -313,7 +308,6 @@ impl Shell {
     /// [`Ui::key`], then [`App::key`], then the menu item with its shortcut.
     /// Returns whether one of them used it.
     pub fn key(&mut self, press: &KeyPress) -> bool {
-        self.flush_dropped();
         if self.ui.focused_input().is_some() {
             if let Some(command) = keys::edit_command(press, self.modifiers) {
                 self.ui.edit(command);
@@ -342,7 +336,6 @@ impl Shell {
     /// The input method is composing `text`, with the selection `cursor` as
     /// byte offsets in it. Empty text ends the composition and removes it.
     pub fn preedit(&mut self, text: &str, cursor: Option<(usize, usize)>) {
-        self.flush_dropped();
         if text.is_empty() {
             if self.composing() {
                 self.ui.edit(EditCommand::Mark { text: String::new(), selected: 0..0 });
@@ -356,14 +349,12 @@ impl Shell {
 
     /// The input method committed `text`, which replaces the composition.
     pub fn commit(&mut self, text: &str) {
-        self.flush_dropped();
         self.ui.edit(EditCommand::Insert(text.to_string()));
     }
 
     /// The window's focus changed. Losing it ends a composition, which keeps its
     /// text, and lets go of the modifier keys: their release goes to another window.
     pub fn focus_changed(&mut self, focused: bool) {
-        self.flush_dropped();
         if !focused {
             self.lost = true;
             self.modifiers(Modifiers::default());
@@ -374,7 +365,6 @@ impl Shell {
     /// The window's size in logical pixels of the display and its scale
     /// changed. Layout runs again, and a frame is drawn.
     pub fn resized(&mut self, size: Size, scale: f64) {
-        self.flush_dropped();
         (self.size, self.scale) = (size, scale as f32);
         // The pointer may not have moved, as after a resize by the left edge.
         self.edge = self.edge.and_then(|_| edge_at(size, self.pointer));
@@ -430,7 +420,6 @@ impl Shell {
 
     /// The window must draw its page again, as when it was uncovered.
     pub fn request_frame(&mut self) {
-        self.flush_dropped();
         self.ui.request_frame();
     }
 
@@ -443,7 +432,6 @@ impl Shell {
         if self.closed {
             return Turn::Wait;
         }
-        self.flush_dropped();
         self.fit_page();
         self.collect_wake();
         let due = self.wake.is_some_and(|at| at <= now);
@@ -515,37 +503,8 @@ impl Shell {
     }
 
     fn dispatch(&mut self, event: Event) {
-        self.flush_dropped();
         self.ui.advance_to(Instant::now());
         self.ui.dispatch(event);
-    }
-
-    /// A file is held over the window, at the pointer's last place: winit
-    /// sends no place with it.
-    pub fn file_hovered(&mut self, path: PathBuf) {
-        self.flush_dropped();
-        self.ui.files_over(self.place(), &[path]);
-    }
-
-    /// The files held over the window left it, or the system ended the drag.
-    pub fn file_hover_cancelled(&mut self) {
-        self.flush_dropped();
-        self.ui.files_exit();
-    }
-
-    /// A file was dropped on the window. Winit sends one event per file, so
-    /// the files wait until the next event or frame and then reach the page
-    /// together, at the pointer's last place.
-    pub fn file_dropped(&mut self, path: PathBuf) {
-        self.dropped.push(path);
-    }
-
-    /// Gives the page the files dropped since the last call, as one drop.
-    fn flush_dropped(&mut self) {
-        if !self.dropped.is_empty() {
-            let files = std::mem::take(&mut self.dropped);
-            self.ui.files_drop(self.place(), files);
-        }
     }
 
     fn composing(&self) -> bool {
@@ -625,11 +584,10 @@ fn has_pixels(size: Size) -> bool {
 #[cfg(test)]
 mod tests {
     use std::cell::{Cell, RefCell};
-    use std::path::PathBuf;
     use std::rc::Rc;
 
     use organza::text::FakeText;
-    use organza::{Cursor, Files, KeyModifiers, MenuItem, NodeId, div, size, text_input};
+    use organza::{Cursor, KeyModifiers, MenuItem, NodeId, div, size, text_input};
 
     use super::*;
 
@@ -1449,63 +1407,5 @@ mod tests {
         shell.close();
         assert_eq!(shell.turn(Instant::now()), Turn::Wait);
         assert_eq!(shell.frames(), 0);
-    }
-
-    /// A page with a column of two 100 by 40 boxes. The second takes files,
-    /// logs them into `got`, and logs its `on_drop_over` into `over`.
-    fn drop_page(got: Rc<RefCell<Vec<String>>>, over: Rc<RefCell<Vec<bool>>>) -> Shell {
-        let g = got.clone();
-        let page = div().size_full().flex_col().child(div().w(100.).h(40.)).child(
-            div()
-                .w(100.)
-                .h(40.)
-                .on_drop(move |_, _, files: &Files, _| g.borrow_mut().push(format!("{:?}", files.0)))
-                .on_drop_over(move |_, _, entered| over.borrow_mut().push(entered)),
-        );
-        shell_with(page, Box::new(()), Vec::new())
-    }
-
-    #[test]
-    fn a_file_held_over_a_node_that_takes_files_is_its_target_until_it_leaves() {
-        let (got, over) = (Rc::new(RefCell::new(Vec::new())), Rc::new(RefCell::new(Vec::new())));
-        let mut shell = drop_page(got.clone(), over.clone());
-        shell.pointer_moved(Point { x: 10., y: 60. });
-        shell.file_hovered(PathBuf::from("/a"));
-        shell.file_hover_cancelled();
-        assert_eq!(*over.borrow(), [true, false]);
-        assert!(got.borrow().is_empty());
-    }
-
-    #[test]
-    fn files_dropped_together_reach_the_page_as_one_drop_at_the_next_frame() {
-        let (got, over) = (Rc::new(RefCell::new(Vec::new())), Rc::new(RefCell::new(Vec::new())));
-        let mut shell = drop_page(got.clone(), over);
-        shell.pointer_moved(Point { x: 10., y: 60. });
-        shell.file_hovered(PathBuf::from("/a"));
-        shell.file_dropped(PathBuf::from("/a"));
-        shell.file_dropped(PathBuf::from("/b"));
-        assert!(got.borrow().is_empty(), "the files wait for the next event or frame");
-        shell.turn(Instant::now());
-        assert_eq!(*got.borrow(), [r#"["/a", "/b"]"#]);
-    }
-
-    #[test]
-    fn files_dropped_are_given_to_the_page_by_the_next_key() {
-        let (got, over) = (Rc::new(RefCell::new(Vec::new())), Rc::new(RefCell::new(Vec::new())));
-        let mut shell = drop_page(got.clone(), over);
-        shell.pointer_moved(Point { x: 10., y: 60. });
-        shell.file_dropped(PathBuf::from("/c"));
-        shell.key(&KeyPress { key: KeyName::Named("space"), text: None });
-        assert_eq!(*got.borrow(), [r#"["/c"]"#]);
-    }
-
-    #[test]
-    fn dropped_files_land_at_the_pointers_place_before_the_next_move() {
-        let (got, over) = (Rc::new(RefCell::new(Vec::new())), Rc::new(RefCell::new(Vec::new())));
-        let mut shell = drop_page(got.clone(), over);
-        shell.pointer_moved(Point { x: 10., y: 60. });
-        shell.file_dropped(PathBuf::from("/d"));
-        shell.pointer_moved(Point { x: 10., y: 10. });
-        assert_eq!(*got.borrow(), [r#"["/d"]"#], "the drop used the place of the last event");
     }
 }

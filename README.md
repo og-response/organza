@@ -154,7 +154,7 @@ organza-widgets = { git = "https://github.com/og-response/organza" }
 | --- | --- |
 | `organza` | The platform-independent core: tree, styles, layout, text layout, layers, encoding, canvas, input, overlays and virtual lists. No `unsafe`. |
 | `organza-macos` | The macOS platform: AppKit window, CADisplayLink, Metal renderer, CoreText and the glyph atlas. Calls the system through its own FFI layer. |
-| `organza-desktop` | What an app uses on Windows and Linux: a window (`run`) with the same app API as macOS, and a headless app. It is `organza-windows` on Windows and `organza-linux` on Linux. It runs on macOS too, for tests, with wgpu in a window of winit. |
+| `organza-desktop` | What an app uses to run on every system: a window (`run`) and a headless app. It is `organza-windows` on Windows, `organza-linux` on Linux and `organza-macos` on macOS. |
 | `organza-shell` | What the windows share on every system: events, keys, the frame clock, and the damage of a frame. No `unsafe` and no other crate. |
 | `organza-windows` | The Windows platform: a Win32 window, a Direct3D 11 renderer, DirectWrite text, UI Automation for screen readers and the system's file dialogs. Calls the system through its own declarations. |
 | `organza-linux` | The Linux platform: a window of Wayland or X11, a Vulkan renderer, text with HarfBuzz, FreeType and fontconfig, and the file dialogs of the desktop portals over D-Bus. Opens the system's libraries when it runs, through its own declarations. |

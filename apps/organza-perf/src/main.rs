@@ -9,11 +9,10 @@
 //! `--scale S`); with `--auto` it measures the page (`--frames N`); `--plain`
 //! draws it with flat colours and no transitions.
 //!
-//! `organza-perf --headless --auto` runs the scenarios with no window, through
-//! the wgpu renderer. `--json PATH` also writes the report as JSON. On Windows
-//! and Linux the showcase, `--auto` and `--demo` open a winit window. `--auto` opens
-//! it without taking the focus, so that it can run behind other windows, and
-//! `--no-activate` does so for the showcase and `--demo`.
+//! `organza-perf --headless --auto` runs the scenarios with no window.
+//! `--json PATH` also writes the report as JSON. On Windows and Linux `--auto`
+//! opens its window without taking the focus, so that it can run behind other
+//! windows, and `--no-activate` does so for the showcase and `--demo`.
 //!
 //! `organza-perf --bench-icons` times the icon rasterizer against Core Graphics.
 //!

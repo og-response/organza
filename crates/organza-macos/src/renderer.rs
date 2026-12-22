@@ -319,6 +319,23 @@ fn metal_error(what: &str, error: &NSError) -> io::Error {
     io::Error::other(format!("{what}: {}", error.localized_description()))
 }
 
+/// The longest side of a texture on every GPU of a Mac.
+const MAX_SIDE: usize = 16384;
+
+/// An `InvalidInput` error for a size that no texture has.
+fn check_size(width: usize, height: usize) -> io::Result<()> {
+    if width.max(height) <= MAX_SIDE {
+        return Ok(());
+    }
+    let text = format!("a picture of {width} by {height} pixels is larger than {MAX_SIDE} on a side");
+    Err(io::Error::new(io::ErrorKind::InvalidInput, text))
+}
+
+/// The error for a draw that Metal has no texture or commands for.
+fn refused() -> io::Error {
+    io::Error::other("Metal gave no texture or command buffer")
+}
+
 impl Renderer {
     /// A renderer on the system's Metal device. An error when the Mac has no
     /// device, command queue, shader, pipeline or atlas texture.
@@ -589,41 +606,17 @@ impl Renderer {
     }
 
     /// Draws the plan into a new offscreen texture of `width` by `height`
-    /// pixels and returns its bytes: BGRA, `width * 4` bytes per row.
-    pub fn capture(&mut self, ui: &Ui, width: usize, height: usize) -> Vec<u8> {
+    /// pixels and returns its bytes: BGRA, `width * 4` bytes per row. A size
+    /// that no texture has is an `InvalidInput` error.
+    pub fn capture(&mut self, ui: &Ui, width: usize, height: usize) -> io::Result<Vec<u8>> {
         if width == 0 || height == 0 {
-            return Vec::new();
+            return Ok(Vec::new());
         }
-        self.semaphore.wait();
+        check_size(width, height)?;
         let desc = MTLTextureDescriptor::flat(MTLPixelFormat::BGRA8Unorm, width, height, false);
         desc.set_usage(MTLTextureUsage::RenderTarget);
         desc.set_storage_mode(MTLStorageMode::Shared);
-        let target = self.device.new_texture(&desc).expect("capture texture");
-        if let Some(commands) = self.encode(ui, &target) {
-            commands.commit();
-            commands.wait_until_completed();
-        }
-        self.semaphore.signal();
-
-        atlas::read(&target, [0, 0, width, height], 4)
-    }
-
-    /// Draws the plan into a kept texture of `width` by `height` pixels, that
-    /// only the GPU reads, waits until the GPU is done and returns the GPU's
-    /// time for the frame in seconds, from its start to its end. A benchmark
-    /// of the GPU's share of a frame reads this. `None` for a size with no
-    /// pixels, and when Metal gives no texture, buffer or encoder.
-    pub fn draw_offscreen(&mut self, ui: &Ui, width: usize, height: usize) -> Option<f64> {
-        if width == 0 || height == 0 {
-            return None;
-        }
-        if self.offscreen.as_ref().is_none_or(|t| (t.width(), t.height()) != (width, height)) {
-            let desc = MTLTextureDescriptor::flat(MTLPixelFormat::BGRA8Unorm, width, height, false);
-            desc.set_usage(MTLTextureUsage::RenderTarget);
-            desc.set_storage_mode(MTLStorageMode::Private);
-            self.offscreen = Some(self.device.new_texture(&desc)?);
-        }
-        let target = self.offscreen.clone()?;
+        let target = self.device.new_texture(&desc).ok_or_else(refused)?;
         self.semaphore.wait();
         let commands = self.encode(ui, &target);
         if let Some(commands) = &commands {
@@ -631,7 +624,35 @@ impl Renderer {
             commands.wait_until_completed();
         }
         self.semaphore.signal();
-        commands.map(|c| c.gpu_end() - c.gpu_start())
+        commands.ok_or_else(refused)?;
+        Ok(atlas::read(&target, [0, 0, width, height], 4))
+    }
+
+    /// Draws the plan into a kept texture of `width` by `height` pixels, that
+    /// only the GPU reads, waits until the GPU is done and returns the GPU's
+    /// time for the frame in seconds, from its start to its end. A benchmark
+    /// of the GPU's share of a frame reads this. An error for a size that no
+    /// texture has, and when Metal gives no texture, buffer or encoder.
+    pub fn draw_offscreen(&mut self, ui: &Ui, width: usize, height: usize) -> io::Result<f64> {
+        if width == 0 || height == 0 {
+            return Ok(0.);
+        }
+        check_size(width, height)?;
+        if self.offscreen.as_ref().is_none_or(|t| (t.width(), t.height()) != (width, height)) {
+            let desc = MTLTextureDescriptor::flat(MTLPixelFormat::BGRA8Unorm, width, height, false);
+            desc.set_usage(MTLTextureUsage::RenderTarget);
+            desc.set_storage_mode(MTLStorageMode::Private);
+            self.offscreen = Some(self.device.new_texture(&desc).ok_or_else(refused)?);
+        }
+        let target = self.offscreen.clone().ok_or_else(refused)?;
+        self.semaphore.wait();
+        let commands = self.encode(ui, &target);
+        if let Some(commands) = &commands {
+            commands.commit();
+            commands.wait_until_completed();
+        }
+        self.semaphore.signal();
+        commands.map(|c| c.gpu_end() - c.gpu_start()).ok_or_else(refused)
     }
 
     /// Records the plan into a command buffer that draws into `target`, and
@@ -889,7 +910,7 @@ mod tests {
     fn run(renderer: &mut Renderer, ui: &mut Ui, frames: usize) {
         for _ in 0..frames {
             ui.prepare();
-            renderer.capture(ui, 100, 100);
+            renderer.capture(ui, 100, 100).unwrap();
         }
     }
 
@@ -927,7 +948,7 @@ mod tests {
             let color = renderer.pass.color_attachments().at(0).texture().is_some();
             (color, renderer.pass.depth_attachment().texture().is_some())
         };
-        assert!(renderer.draw_offscreen(&ui, 400, 400).is_some());
+        assert!(renderer.draw_offscreen(&ui, 400, 400).is_ok());
         assert!(renderer.depth.is_some(), "the frame has both targets");
         assert_eq!(held(&renderer), (false, false));
         let memory = renderer.calls.capacity();
@@ -936,13 +957,13 @@ mod tests {
         // SAFETY: the renderer only asks its queue for a buffer, and this answers that.
         let empty = unsafe { OrganzaEmptyQueue::with_state(()).cast() };
         let queue = std::mem::replace(&mut renderer.queue, empty);
-        assert!(renderer.draw_offscreen(&ui, 400, 400).is_none());
+        assert!(renderer.draw_offscreen(&ui, 400, 400).is_err());
         assert_eq!(held(&renderer), (false, false), "a target of the lost frame is still held");
         assert_eq!(renderer.calls.capacity(), memory, "the memory of the draw calls is lost");
         assert!(renderer.calls.is_empty());
 
         renderer.queue = queue;
-        assert!(renderer.draw_offscreen(&ui, 400, 400).is_some(), "the next frame is drawn");
+        assert!(renderer.draw_offscreen(&ui, 400, 400).is_ok(), "the next frame is drawn");
         assert_eq!((QUEUE_METHODS.len(), QUEUE_SENT.len()), (1, 2));
     }
 
@@ -989,8 +1010,8 @@ mod tests {
         assert!(renderer.layers.is_empty());
         ui.set_bg(quads[1].get().unwrap(), rgb(0x00ff00));
         ui.prepare();
-        let after = renderer.capture(&ui, 100, 100);
-        let new = Renderer::new().unwrap().capture(&ui, 100, 100);
+        let after = renderer.capture(&ui, 100, 100).unwrap();
+        let new = Renderer::new().unwrap().capture(&ui, 100, 100).unwrap();
         assert!(after == new, "a change after the rest is drawn");
     }
 
@@ -1028,8 +1049,10 @@ mod tests {
         let mut renderer = Renderer::new().unwrap();
         let mut ui = Ui::new(Box::new(FakeText::default()), size(10., 10.), 1., div());
         ui.prepare();
-        assert!(renderer.capture(&ui, 0, 10).is_empty());
-        assert!(renderer.capture(&ui, 10, 0).is_empty());
+        assert!(renderer.capture(&ui, 0, 10).unwrap().is_empty());
+        assert!(renderer.capture(&ui, 10, 0).unwrap().is_empty());
+        let error = renderer.capture(&ui, 20_000, 20_000).expect_err("no texture is that large");
+        assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
     }
 
     #[test]
@@ -1074,8 +1097,8 @@ mod tests {
                 continue;
             }
             ui.prepare();
-            let partial = renderer.capture(&ui, 100, 100);
-            let whole = Renderer::new().unwrap().capture(&ui, 100, 100);
+            let partial = renderer.capture(&ui, 100, 100).unwrap();
+            let whole = Renderer::new().unwrap().capture(&ui, 100, 100).unwrap();
             assert!(partial == whole, "step {step}");
         }
     }
@@ -1222,7 +1245,7 @@ mod tests {
                 let page = div().size_full().bg(rgb(0x202020)).child(card);
                 let mut ui = Ui::new(Box::new(FakeText::default()), size(100., 100.), scale, page);
                 ui.prepare();
-                let pixels = Renderer::new().unwrap().capture(&ui, side, side);
+                let pixels = Renderer::new().unwrap().capture(&ui, side, side).unwrap();
                 let x = (50. * scale).round() as usize;
                 (0..side).map(|y| pixels[(y * side + x) * 4 + 2]).collect()
             };
@@ -1304,7 +1327,7 @@ mod tests {
                     let root = ui.root();
                     ui.append(root, page(image, backdrop));
                     ui.prepare();
-                    let bytes = renderer.capture(&ui, pw, ph);
+                    let bytes = renderer.capture(&ui, pw, ph).unwrap();
                     (bytes, ui, renderer)
                 };
                 let (without, ..) = draw(Shortcuts { specialize: false, rings: false, solids: false });

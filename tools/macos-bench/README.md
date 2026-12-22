@@ -21,7 +21,7 @@ clang -O2 -dynamiclib perframe.c -o libperframe.dylib
 | `gputime.m`, `run.py`, `norm.py`, `go.sh` | GPU time of every frame, divided by a fixed compute job's time, so the clock speed does not matter. `go.sh <out> <rounds> <scales> name=binary ...` |
 | `launch.m` | Time from start to the first frame, and every frame's time. |
 | `allocs.m`, `allocs.py` | Who allocates on the main thread between frames 60 and 160, symbolised. |
-| `perframe.c`, `perframe.sh` | Main-thread mallocs per second in a headless Metal run (`--headless --metal`), which works with the display asleep. |
+| `perframe.c`, `perframe.sh` | Main-thread mallocs per second in a headless Metal run (`--headless`), which works with the display asleep. |
 | `shots.sh <old> <new>` | Every showcase page, light and dark, at scales 1, 1.5 and 2, compared byte for byte. |
 
 `docs/research/text-*.md` are the notes the text work was built from: where shaping allocated, which fonts Organza

@@ -65,16 +65,15 @@ app. Speed claims are measured.
   text with HarfBuzz, FreeType and fontconfig, and the desktop's settings, file dialogs and
   screen readers over D-Bus. `organza-desktop` is this crate on Linux. It runs in CI with a software GPU; not yet
   tried on a desktop with a real one
-- `organza-desktop`: the crate of the system on Windows and Linux. On macOS, for tests, a wgpu
-  renderer that matches Metal within 4 of 255, in a window of winit
+- `organza-desktop`: the crate of the system on Windows, Linux and macOS, with one API
+- Windows with their own title bar, a zoom of the page and fonts that the app ships, on every system
 - Accessibility on macOS: VoiceOver reads the page and presses, adjusts and
   edits its controls; the core's access tree and `Ui::access_at`. Tested
   headless, not yet by hand with VoiceOver
 - Layer opacity as a draw parameter: fading a large subtree costs one number
   per frame, not an encode
 - Partial GPU uploads: a change of paint (a colour, a fade, a text of the same
-  size) copies only the instances it changed (`Ui::layer_changes`), in Metal and
-  wgpu. Adding or removing nodes, or resizing more than a quarter of a layer,
+  size) copies only the instances it changed (`Ui::layer_changes`). Adding or removing nodes, or resizing more than a quarter of a layer,
   may still copy the whole layer
 - Encode in place: a layout or text change that keeps the number of instances
   and touches a quarter of a layer or less rewrites only those instances. One

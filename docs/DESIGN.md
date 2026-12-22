@@ -273,7 +273,7 @@ same events the window sends.
 | `organza-windows` | yes (FFI) | Win32 window, Direct3D 11 renderer, DirectWrite shaping and glyph atlas, UI Automation |
 | `organza-linux` | yes (FFI) | a window of Wayland or X11, Vulkan renderer, HarfBuzz shaping and glyph atlas, a client of D-Bus, the file dialogs of the desktop portals |
 | `organza-shell` | forbidden | events, keys, the frame clock, the damage of a frame |
-| `organza-desktop` | forbidden | `organza-windows` on Windows and `organza-linux` on Linux; on macOS, for tests, a window of winit, a wgpu renderer and cosmic-text |
+| `organza-desktop` | forbidden | `organza-windows` on Windows, `organza-linux` on Linux and `organza-macos` on macOS |
 | `organza-perf` | no | the benchmark showcase: the same scenarios as GPUI Fast's `gpui_perf` |
 
 `organza-macos` reaches the system through its own layer, `src/sys`, and through
@@ -347,31 +347,6 @@ window hands it the access tree after each frame that may have changed it. The t
 keeps the last one, answers what is asked from it, and says what differs from the one
 before. So a question waits for no frame, and a frame for no question; only what a
 reader changes or looks up by its place goes to the window, as a job of its queue.
-
-## Shaping simple text with cosmic-text
-
-On macOS, where it is for tests, `organza-desktop` shapes with cosmic-text. For a text that is only words, digits
-and single spaces, cosmic-text's work (bidi, line breaks, a shaped line, the
-layout) ends in one result that can be made directly: harfrust shapes each
-word and each space on its own, and the advances are added in the order
-cosmic-text adds them (`words.rs`). The result has the same bits, as the tests
-check against `shape_fresh`, and it is checked again for every run:
-
-- The text qualifies when it is letters of ASCII, Latin-1, Greek and Cyrillic
-  (no combining marks, no word with both Greek and Cyrillic), ASCII digits,
-  single spaces between words, and '.' or ',' between digits. A leading or
-  trailing space, any other character, and anything not left to right take
-  the old path.
-- The face is the first font that cosmic-text's own `FontFallbackIter` gives
-  for the kind of word (Latin, Greek, Cyrillic), asked once for each font of
-  the text. Features, variations, script and language are those of
-  cosmic-text: the shaper of its `Font`, the features of the spec, a script
-  guessed by harfrust, no language.
-- When a word has a glyph 0, or when two words resolve to two faces, the text
-  takes the old path whole. There is no table of characters to keep.
-- What is kept for a font is at most 3 kinds of word, each with at most 8
-  shape plans, and one buffer and one glyph list for the whole text. The glyph
-  list gives back its room above 16 384 glyphs.
 
 ## Reading a font's tables for simple text
 
@@ -617,8 +592,8 @@ FakeText and with Core Text (`crates/organza-macos/tests/text_memory.rs`).
 Core Text's own `malloc`s for the line are not counted there; a simple text on
 the fast path above takes none.
 
-- `TextBackend::shape_into` shapes into a run the caller has. Core Text,
-  FakeText and cosmic-text write the glyphs into its list. A backend that does
+- `TextBackend::shape_into` shapes into a run the caller has. The backends of
+  the systems and FakeText write the glyphs into its list. A backend that does
   not override it falls back to `shape` and still allocates.
 - An entry the shape cache drops leaves its text buffer and its run as a
   spare, unless they hold more than 256 bytes or glyphs. A miss shapes into a

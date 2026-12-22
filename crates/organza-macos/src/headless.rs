@@ -6,14 +6,15 @@ use std::io;
 use std::path::Path;
 use std::time::Instant;
 
-use organza::{El, Key, Menu, Size, Ui, div};
+use organza::text::TextBackend;
+use organza::{App, El, Key, Size, Ui, WindowOptions, div};
+use organza_shell::Shell;
 
 use crate::coretext::CoreText;
+use crate::frame_time;
 use crate::png;
 use crate::renderer::Renderer;
 use crate::sys::autoreleasepool;
-use crate::{App, FrameInfo, WindowOptions, frame_time};
-use organza::press;
 
 /// Pixels across `points` at `scale`. Zero when the size gives none.
 fn pixels(points: f64, scale: f64) -> usize {
@@ -23,23 +24,34 @@ fn pixels(points: f64, scale: f64) -> usize {
 /// An app with no window. Build it with [`Headless::new`], run frames with
 /// [`Headless::frame`] and press keys with [`Headless::key`].
 pub struct Headless {
-    ui: Ui,
-    app: Box<dyn App>,
+    shell: Shell,
     renderer: Renderer,
     start: Instant,
-    frames: u64,
     width: usize,
     height: usize,
-    menus: Vec<Menu>,
 }
 
 impl Headless {
-    /// An app of the size in `options`, at `scale`, built as [`crate::run`]
-    /// builds it. A size that gives no pixel is an `InvalidInput` error, and
+    /// An app of the size in `options`, at `scale`, that shapes its text with
+    /// the system's fonts and the fonts in `options`. `build` makes the app from the Ui, as a window's
+    /// build does. A size that gives no pixel is an `InvalidInput` error, and
     /// a Mac without a usable Metal device is the error of [`Renderer::new`].
     pub fn new(
         options: &WindowOptions,
         scale: f64,
+        build: impl FnOnce(&mut Ui) -> Box<dyn App>,
+    ) -> io::Result<Headless> {
+        let text = |renderer: &Renderer| Box::new(CoreText::with_app_fonts(renderer, options.fonts.clone())) as _;
+        Headless::with_text(options, scale, text, build)
+    }
+
+    /// Like [`Headless::new`], but the text is shaped by the backend that
+    /// `text` makes from the renderer, such as one with only the fonts an
+    /// app ships.
+    pub fn with_text(
+        options: &WindowOptions,
+        scale: f64,
+        text: impl FnOnce(&Renderer) -> Box<dyn TextBackend>,
         build: impl FnOnce(&mut Ui) -> Box<dyn App>,
     ) -> io::Result<Headless> {
         let (width, height) = (pixels(options.width, scale), pixels(options.height, scale));
@@ -48,72 +60,72 @@ impl Headless {
         }
         let mut renderer = Renderer::new()?;
         renderer.set_clear(options.clear);
-        let text = CoreText::new(&renderer);
+        let text = text(&renderer);
         let root: El = div().size_full();
-        let mut ui =
-            Ui::new(Box::new(text), Size { w: options.width as f32, h: options.height as f32 }, scale as f32, root);
+        let size = Size { w: options.width as f32, h: options.height as f32 };
+        let mut ui = Ui::new(text, size, scale as f32, root);
         let app = build(&mut ui);
-        Ok(Headless {
-            ui,
-            app,
-            renderer,
-            start: Instant::now(),
-            frames: 0,
-            width,
-            height,
-            menus: options.menus.clone(),
-        })
+        let shell = Shell::new(ui, app, options.menus.clone());
+        Ok(Headless { shell, renderer, start: Instant::now(), width, height })
     }
 
     /// The app's Ui, to read it or change it between frames, as a test does.
     pub fn ui(&mut self) -> &mut Ui {
-        &mut self.ui
+        self.shell.ui()
     }
 
     /// Gives a key press to the Ui, then to the app's [`App::key`], and when
     /// neither uses it, runs the enabled menu item whose shortcut it is.
     /// Returns whether one of them used it.
     pub fn key(&mut self, key: &Key) -> bool {
-        press(&mut self.ui, self.app.as_mut(), &self.menus, key)
+        self.shell.press_key(key)
     }
 
     /// Runs one application frame, at the next step of 60 Hz.
     pub fn frame(&mut self) {
         autoreleasepool(|| {
-            self.frames += 1;
-            let now = frame_time(self.start, self.frames);
-            self.ui.advance_to(now);
-            self.app.frame(&mut self.ui, &FrameInfo { frame: self.frames, time: now });
-            self.ui.take_wake();
-            self.ui.take_tick();
-            self.ui.prepare();
+            self.shell.run_frame(frame_time(self.start, self.shell.frames() + 1));
+            self.shell.ui().prepare();
         });
     }
 
-    /// Draws the current state into a kept texture the size of the app, waits
-    /// for the GPU and returns its time for the frame in seconds. `None` when
-    /// Metal gave no texture or command buffer.
-    pub fn draw(&mut self) -> Option<f64> {
-        autoreleasepool(|| self.renderer.draw_offscreen(&self.ui, self.width, self.height))
+    /// Draws the current state on the GPU into a kept texture and waits for
+    /// the GPU to finish, reading nothing back: what a window's frame costs
+    /// the GPU, without the present.
+    pub fn draw(&mut self) -> io::Result<()> {
+        self.draw_timed().map(|_| ())
+    }
+
+    /// Like [`Headless::draw`], and returns the GPU's own time for the frame
+    /// in seconds.
+    pub fn draw_timed(&mut self) -> io::Result<f64> {
+        autoreleasepool(|| self.renderer.draw_offscreen(self.shell.ui(), self.width, self.height))
     }
 
     /// Gives memory back, as a window does by itself: at rest with
     /// [`organza::Trim::Idle`], hidden with [`organza::Trim::Hidden`].
     pub fn trim(&mut self, how: organza::Trim) {
         autoreleasepool(|| {
-            self.ui.trim_memory(how);
+            self.shell.ui().trim_memory(how);
             self.renderer.trim(how);
         });
     }
 
     /// Draws the current state, including changes made since the last frame,
-    /// and writes it to `path` as a PNG.
-    pub fn save(&mut self, path: &Path) -> io::Result<()> {
+    /// and returns its pixels: BGRA, premultiplied, rows packed, top first.
+    pub fn pixels(&mut self) -> io::Result<Vec<u8>> {
         autoreleasepool(|| {
-            self.ui.prepare();
-            let mut pixels = self.renderer.capture(&self.ui, self.width, self.height);
-            png::write(path, &mut pixels, self.width, self.height)
+            self.shell.fit_page();
+            self.shell.ui().prepare();
+            self.renderer.capture(self.shell.ui(), self.width, self.height)
         })
+    }
+
+    /// Draws the current state, as [`Headless::pixels`] does, and writes it
+    /// to `path` as a PNG.
+    pub fn save(&mut self, path: &Path) -> io::Result<()> {
+        let mut pixels = self.pixels()?;
+        autoreleasepool(|| png::write(path, &mut pixels, self.width, self.height))
     }
 }
 
@@ -122,7 +134,7 @@ mod tests {
     use std::cell::RefCell;
     use std::rc::Rc;
 
-    use organza::{Key, MenuItem, NodeId};
+    use organza::{Menu, MenuItem, NodeId};
 
     use super::*;
 
@@ -223,10 +235,7 @@ mod tests {
             Box::new(())
         })
         .expect("a headless app");
-        let shot = |app: &mut Headless| {
-            app.ui.prepare();
-            app.renderer.capture(&app.ui, app.width, app.height)
-        };
+        let shot = |app: &mut Headless| app.pixels().expect("pixels");
         let before = shot(&mut app);
         assert!(before.chunks(4).any(|p| p != &before[..4]), "the page is blank");
         for how in [Trim::Idle, Trim::Hidden, Trim::Hidden, Trim::Idle] {
