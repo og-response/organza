@@ -51,20 +51,21 @@ jobs:
           key: ${{ hashFiles('Cargo.toml') }}
       - name: Vulkan software driver and fonts
         if: runner.os == 'Linux'
-        run: sudo apt-get update -q && sudo apt-get install -y -q mesa-vulkan-drivers libvulkan1 vulkan-validationlayers dbus-daemon fontconfig fonts-dejavu-core fonts-noto-core fonts-noto-cjk fonts-noto-color-emoji
+        run: sudo apt-get update -q && sudo apt-get install -y -q mesa-vulkan-drivers libvulkan1 vulkan-validationlayers dbus-daemon libharfbuzz0b libfreetype6 libfontconfig1 fontconfig fonts-dejavu-core fonts-noto-core fonts-noto-cjk fonts-noto-color-emoji
       - name: Clippy
         run: cargo clippy --workspace --all-targets --locked
       - name: Test
         if: runner.os != 'Windows'
         run: cargo test --workspace --locked
-      # This machine has no Vulkan. The renderer of organza-linux, which is
-      # compared with that of Windows where there is one, is tested on Linux.
+      # This machine has no Vulkan, HarfBuzz or fontconfig. The renderer and the
+      # text of organza-linux, which are compared with those of Windows where
+      # there are all three, are tested on Linux.
       - name: Test
         if: runner.os == 'Windows'
         run: cargo test --workspace --exclude organza-linux --locked
-      - name: Test organza-linux without its renderer
+      - name: Test organza-linux without its renderer and text
         if: runner.os == 'Windows'
-        run: cargo test -p organza-linux --locked -- --skip renderer::tests --skip headless::tests
+        run: cargo test -p organza-linux --locked -- --skip renderer::tests --skip headless::tests --skip text::tests
       - name: Test the Vulkan renderer under the validation layer
         if: runner.os == 'Linux'
         run: sh .github/vulkan-validation.sh

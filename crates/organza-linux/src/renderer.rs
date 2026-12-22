@@ -127,7 +127,6 @@ impl Renderer {
     }
 
     /// The atlases of letters and of emoji, which the text system writes.
-    #[cfg_attr(not(test), expect(dead_code, reason = "the text comes next"))]
     pub(crate) fn atlases(&self) -> (SharedAtlas, SharedAtlas) {
         (self.mask.clone(), self.colour.clone())
     }

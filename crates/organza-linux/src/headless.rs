@@ -10,6 +10,7 @@ use organza::{App, El, Key, Size, Trim, Ui, WindowOptions, div};
 use organza_shell::Shell;
 
 use crate::renderer::Renderer;
+use crate::text::Text;
 
 /// Pixels across `points` at `scale`. Zero when the size gives none.
 fn pixels(points: f64, scale: f64) -> usize {
@@ -22,7 +23,7 @@ fn frame_time(start: Instant, frame: u64) -> Instant {
     start + Duration::from_secs_f64(frame as f64 / 60.)
 }
 
-/// An app with no window. Build it with [`Headless::with_text`], run frames with
+/// An app with no window. Build it with [`Headless::new`], run frames with
 /// [`Headless::frame`] and press keys with [`Headless::key`].
 pub struct Headless {
     shell: Shell,
@@ -33,10 +34,22 @@ pub struct Headless {
 }
 
 impl Headless {
-    /// An app of the size in `options`, at `scale`, whose text is shaped by the backend that
-    /// `text` makes from the renderer. `build` makes the app from the Ui, as a window's
+    /// An app of the size in `options`, at `scale`, that shapes its text with
+    /// the system's fonts and the fonts in `options`. `build` makes the app from the Ui, as a window's
     /// build does. A size that gives no pixel is an `InvalidInput` error, and
     /// a machine without Vulkan is the error of [`Renderer::new`].
+    pub fn new(
+        options: &WindowOptions,
+        scale: f64,
+        build: impl FnOnce(&mut Ui) -> Box<dyn App>,
+    ) -> io::Result<Headless> {
+        let text = |renderer: &Renderer| Box::new(Text::with_app_fonts(renderer, options.fonts.clone())) as _;
+        Headless::with_text(options, scale, text, build)
+    }
+
+    /// Like [`Headless::new`], but the text is shaped by the backend that
+    /// `text` makes from the renderer, such as one with only the fonts an
+    /// app ships.
     pub fn with_text(
         options: &WindowOptions,
         scale: f64,
@@ -118,6 +131,22 @@ mod tests {
             let Err(err) = Headless::with_text(&options, 1., fake, |_| Box::new(())) else { panic!("an error") };
             assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
         }
+    }
+
+    #[test]
+    fn a_text_is_drawn_in_a_font_of_the_system() {
+        let options = WindowOptions { width: 200., height: 40., ..Default::default() };
+        let page = |text: &'static str| {
+            let build = move |ui: &mut Ui| {
+                let root = ui.root();
+                ui.append(root, div().child(text)).expect("the root takes the text");
+                Box::new(()) as _
+            };
+            Headless::new(&options, 1., build).expect("a headless app").pixels().expect("pixels")
+        };
+        let ink = |text| page(text).as_chunks::<4>().0.iter().filter(|pixel| pixel[0] < 128).count();
+        assert_eq!(ink(""), 0);
+        assert!((1..ink("Hello, Hello")).contains(&ink("Hello")));
     }
 
     /// Gives a box another colour in each frame.
