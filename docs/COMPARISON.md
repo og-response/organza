@@ -4,13 +4,13 @@ This page compares what Organza and GPUI have in their sources. It does not comp
 
 **What is compared.**
 
-- Organza: this repository at the commit that last changed this page; line numbers are from `62c112c` (2 December 2026) unless a row is newer. The crates are `organza`, `organza-macos` and `organza-widgets`. `organza-desktop` (Windows and Linux) draws text too, with cosmic-text and wgpu, and has a window (winit). Its rows are not checked here, and the window runs in CI on Windows and Linux with software GPUs; not yet tried on a desktop with a real GPU.
+- Organza: this repository at the commit that last changed this page; line numbers are from `62c112c` (2 December 2026) unless a row is newer. The crates are `organza`, `organza-shell`, `organza-macos`, `organza-windows`, `organza-linux` and `organza-widgets`; `organza-desktop` is the one of the system. Most rows name the lines for macOS. The windows of Linux run in CI with a software GPU and are not yet tried on a desktop with a real one.
 - GPUI Fast: `gpui-fast` at commit `f0a91cf` (1 December 2026). The crates are `gpui`, `gpui_macos`, `gpui_platform` and the others in `crates/`.
 - GPUI Fast is a fork of Zed's GPUI. `UPSTREAM:5` names the Zed commit it imports (`a36d4850f3`). Its own code is in `crates/gpui/src/fast/`. When a claim is about the fork only, the row says "Fast". Otherwise the claim is about code that both have. Zed's own repository was not read, so this page does not say what Zed's GPUI lacks.
 
 **How to read it.** Each claim has a file and a line. Organza paths start in `crates/`. GPUI paths start in `crates/` of `gpui-fast`. "W:" is Organza and "G:" is GPUI. "Not found in the sources" means that a search found nothing. It does not prove that the feature is absent. A claim that the code does not show is marked "(docs only)".
 
-GPUI has more features than Organza. Organza is a smaller framework for one platform.
+GPUI has more features than Organza. Organza is a smaller framework.
 
 ## Layout
 
@@ -179,7 +179,7 @@ GPUI has more features than Organza. Organza is a smaller framework for one plat
 | --- | --- | --- | --- |
 | macOS | yes | yes | W: `organza-macos/src/lib.rs`. G: `gpui_platform/src/gpui_platform.rs:65` |
 | Windows | yes: Win32, Direct3D 11 and DirectWrite, without another crate | yes | W: `organza-windows/src/lib.rs`. G: `gpui_platform/src/gpui_platform.rs:66` |
-| Linux (Wayland, X11) | runs in CI with a software GPU, not yet on real hardware (`organza-desktop`) | yes | G: `gpui_platform/src/gpui_platform.rs:71` |
+| Linux (Wayland, X11) | yes: Wayland, X11 and Vulkan, without another crate. Runs in CI with a software GPU, not yet on real hardware | yes | W: `organza-linux/src/lib.rs`. G: `gpui_platform/src/gpui_platform.rs:71` |
 | Web | no | yes: one window | G: `gpui_web/src/gpui_web.rs:1` |
 | iOS | no | yes: a crate exists | G: `gpui_platform/src/gpui_platform.rs:64` |
 | Licence | Apache-2.0 | Apache-2.0 | W: `Cargo.toml:7`. G: `gpui/Cargo.toml:8`, `README.md` ("License") |
