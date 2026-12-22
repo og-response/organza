@@ -253,10 +253,15 @@ impl Ui {
         self.nodes[host as usize].input.as_deref()
     }
 
+    /// The node of the input `id`.
+    fn input_host(&self, id: NodeId) -> Option<u32> {
+        self.resolve(id).filter(|&host| self.nodes[host as usize].input.is_some())
+    }
+
     /// Replaces the whole text, puts the caret at its end and clears the
     /// selection. Does not call `on_change`.
     pub fn set_input_text(&mut self, id: NodeId, text: &str) {
-        let Some(host) = self.resolve(id).filter(|&n| self.nodes[n as usize].input.is_some()) else { return };
+        let Some(host) = self.input_host(id) else { return };
         let input = self.input_mut(host);
         input.history.clear();
         input.edit = TextEdit::new(&one_line(text, input.multiline));
@@ -285,7 +290,7 @@ impl Ui {
     /// boundaries. The selection ends a composition but keeps the text. Does
     /// not call `on_change`, and does nothing for a node that is not an input.
     pub fn set_input_selection(&mut self, id: NodeId, range: Range<usize>) {
-        let Some(host) = self.resolve(id).filter(|&n| self.nodes[n as usize].input.is_some()) else { return };
+        let Some(host) = self.input_host(id) else { return };
         self.move_selection(host, |e| {
             (e.anchor, e.head) = (edit::snap(&e.text, range.start), edit::snap(&e.text, range.end));
             e.marked = None;
@@ -393,14 +398,68 @@ impl Ui {
         if self.focused != host {
             return None;
         }
-        let field = self.field_of(host);
-        let map = CaretMap::of(self.nodes[field as usize].text.as_deref()?)?;
+        let (field, map) = self.shown_field(host)?;
         let bounds = self.bounds(self.id(field))?;
         let scroll = self.input_of(host).scroll;
         let (line, x) = map.caret_at(self.input_of(host).edit.head);
         let top = bounds.y + line as f32 * map.line_height - scroll.y;
         let caret = self.caret_box(bounds.x - scroll.x + self.caret_x(host, x), top, map.line_height);
         self.map_drawn(field, caret)
+    }
+
+    /// Where the bytes `range` of the input `id` are drawn, in window coordinates with the base
+    /// transforms applied: a rectangle for each line that they are on, without what the input's box
+    /// cuts off. For a screen reader, which marks what it reads. Empty for a node that is not an input.
+    pub fn input_rects(&self, id: NodeId, range: Range<usize>) -> Vec<Rect> {
+        let place = |host: u32| {
+            let (field, map) = self.shown_field(host)?;
+            Some((field, map, self.bounds(self.id(field))?, self.input_of(host).scroll))
+        };
+        let Some((field, map, bounds, scroll)) = self.input_host(id).and_then(place) else { return Vec::new() };
+        if range.is_empty() {
+            return Vec::new();
+        }
+        let on_line = |(line, from, to): (usize, f32, f32)| {
+            let top = bounds.y - scroll.y + line as f32 * map.line_height;
+            let part = Rect::new(bounds.x - scroll.x + from, top, to - from, map.line_height).intersect(&bounds);
+            (part.w > 0. && part.h > 0.).then(|| self.map_drawn(field, part)).flatten()
+        };
+        map.spans(range).into_iter().filter_map(on_line).collect()
+    }
+
+    /// The byte of the input `id` where a press at `pos` of the window puts the caret. `None` for a node that is
+    /// not an input.
+    pub fn input_offset_at(&self, id: NodeId, pos: Point) -> Option<usize> {
+        let host = self.input_host(id)?;
+        self.byte_under(host, &self.shown_field(host)?.1, pos)
+    }
+
+    /// The bytes on each line of the input `id`, as its box wraps them. Empty for a node that is not an input.
+    pub fn input_lines(&self, id: NodeId) -> Vec<Range<usize>> {
+        let map = self.input_host(id).and_then(|host| self.shown_field(host));
+        let Some((_, map)) = map else { return Vec::new() };
+        let start = |line: usize| if line < map.lines.len() { map.line_start(line) } else { map.len };
+        (0..map.lines.len()).map(|line| start(line)..start(line + 1)).collect()
+    }
+
+    /// The bytes of the input `id` that are not scrolled out of its box: the letters of its one line, or whole
+    /// lines. `None` for a node that is not an input.
+    pub fn input_seen(&self, id: NodeId) -> Option<Range<usize>> {
+        let Rect { x, y, w, h } = self.drawn_bounds(id)?;
+        let first = self.input_offset_at(id, Point { x, y })?;
+        let last = self.input_offset_at(id, Point { x: x + w, y: y + h })?;
+        let lines = self.input_lines(id);
+        if lines.len() < 2 {
+            return Some(first..last);
+        }
+        let line_of = |at: usize| &lines[lines.partition_point(|line| line.start <= at) - 1];
+        Some(line_of(first).start..line_of(last).end)
+    }
+
+    /// The bytes of the input `id` where the caret can stand, from 0 to the end of the text. One visible character is
+    /// between two of them, however many bytes it has. Empty for a node that is not an input.
+    pub fn input_stops(&self, id: NodeId) -> Vec<usize> {
+        self.input_host(id).and_then(|host| self.shown_field(host)).map_or(Vec::new(), |(_, map)| map.stops())
     }
 
     /// Counts a press: 1 for a single press, 2 for a double and 3 for a triple
@@ -537,14 +596,25 @@ impl Ui {
     /// The caret index under `pos`: the stop nearest to it on the line it is on.
     fn caret_index_at(&mut self, host: u32, pos: Point) -> usize {
         let map = self.caret_map(host);
-        let field = self.field_of(host);
-        let Some(local) = self.local_point(field, pos) else { return 0 };
+        self.byte_under(host, &map, pos).unwrap_or(0)
+    }
+
+    /// [`Self::caret_index_at`] with the laid-out text at hand.
+    fn byte_under(&self, host: u32, map: &CaretMap, pos: Point) -> Option<usize> {
+        let local = self.local_point(self.field_of(host), pos)?;
         let scroll = self.input_of(host).scroll;
         let x = local.x + scroll.x;
         let y = local.y + scroll.y;
         let last = map.lines.len() - 1;
         let line = (y / map.line_height).floor().clamp(0., last as f32) as usize;
-        map.byte_on_line(line, x)
+        Some(map.byte_on_line(line, x))
+    }
+
+    /// The field of the input at `host` and its text as the last layout left it. `None` before the first.
+    fn shown_field(&self, host: u32) -> Option<(u32, CaretMap)> {
+        let field = self.field_of(host);
+        let map = CaretMap::of(self.nodes[field as usize].text.as_deref()?)?;
+        (!map.lines.is_empty()).then_some((field, map))
     }
 
     /// Makes the field show the edit: sets its text, scrolls the caret into
