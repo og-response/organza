@@ -17,10 +17,10 @@ use std::f32::consts::TAU;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use organza::taffy::prelude::{Dimension, LengthPercentageAuto};
+use organza::style::{Dimension, LengthPercentageAuto};
 use organza::{
     Canvas, Color, El, Event, FONT_MEDIUM, FONT_SEMIBOLD, NodeId, Point, Rect, Slot, Ui, VirtualList, canvas, div,
-    point, taffy, text,
+    point, style, text,
 };
 
 use crate::theme::Theme;
@@ -570,23 +570,23 @@ fn set_texts(ui: &mut Ui, nodes: &[NodeId], texts: impl IntoIterator<Item = Stri
     }
 }
 
-fn margin(top: f32, right: f32, bottom: f32, left: f32) -> impl FnOnce(&mut taffy::Style) {
+fn margin(top: f32, right: f32, bottom: f32, left: f32) -> impl FnOnce(&mut style::Style) {
     move |s| {
-        s.margin = taffy::Rect {
-            left: LengthPercentageAuto::length(left),
-            right: LengthPercentageAuto::length(right),
-            top: LengthPercentageAuto::length(top),
-            bottom: LengthPercentageAuto::length(bottom),
+        s.margin = style::Rect {
+            left: LengthPercentageAuto::Length(left),
+            right: LengthPercentageAuto::Length(right),
+            top: LengthPercentageAuto::Length(top),
+            bottom: LengthPercentageAuto::Length(bottom),
         }
     }
 }
 
-fn top_percent(f: f32) -> impl FnOnce(&mut taffy::Style) {
-    move |s| s.inset.top = LengthPercentageAuto::percent(f)
+fn top_percent(f: f32) -> impl FnOnce(&mut style::Style) {
+    move |s| s.inset.top = LengthPercentageAuto::Percent(f)
 }
 
-fn left_percent(f: f32) -> impl FnOnce(&mut taffy::Style) {
-    move |s| s.inset.left = LengthPercentageAuto::percent(f)
+fn left_percent(f: f32) -> impl FnOnce(&mut style::Style) {
+    move |s| s.inset.left = LengthPercentageAuto::Percent(f)
 }
 
 /// A square of `side` rems: a letter on a fill, where the application draws
@@ -966,7 +966,7 @@ fn update_row(ui: &mut Ui, t: &Theme, row: NodeId, q: &Quote) {
     let range = range_52(q);
     let track = ui.children(cells[13])[0];
     let parts = ui.children(track);
-    ui.set_style(parts[0], |s| s.size.width = Dimension::percent(range));
+    ui.set_style(parts[0], |s| s.size.width = Dimension::Percent(range));
     ui.set_style(parts[1], left_percent(range));
     let spark = ui.children(cells[14])[0];
     ui.repaint(spark);
@@ -1505,7 +1505,7 @@ impl Workspace {
 
         set_texts(ui, &v.book, book_texts(&self.book));
         for (&node, width) in v.book_bars.iter().zip(book_bars(&self.book)) {
-            ui.set_style(node, |s| s.size.width = Dimension::percent(width));
+            ui.set_style(node, |s| s.size.width = Dimension::Percent(width));
         }
 
         for ((trade, nodes), &tick) in self.trades.iter().zip(v.trades.chunks(3)).zip(&v.trade_ticks) {

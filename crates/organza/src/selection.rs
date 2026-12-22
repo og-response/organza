@@ -198,7 +198,7 @@ impl Ui {
     fn texts_of(&self, region: u32) -> Vec<u32> {
         fn walk(ui: &Ui, n: u32, out: &mut Vec<u32>) {
             let node = &ui.nodes[n as usize];
-            if node.style.display == taffy::Display::None {
+            if node.style.display == crate::style::Display::None {
                 return;
             }
             if node.text.is_some() {
@@ -443,7 +443,8 @@ impl Ui {
         let now = self.now;
         let Some(s) = self.selection.as_ref().filter(|s| s.dragging) else { return };
         let (region, pos, last) = (s.region.idx, s.pointer, s.scrolled);
-        let scroller = self.nearest(region, |n| n.own_layer != NONE && n.style.overflow.y == taffy::Overflow::Scroll);
+        let scroller =
+            self.nearest(region, |n| n.own_layer != NONE && n.style.overflow.y == crate::style::Overflow::Scroll);
         let step = self.edge_distance(scroller, pos);
         let s = self.selection.as_mut().expect("checked");
         if step == 0. {

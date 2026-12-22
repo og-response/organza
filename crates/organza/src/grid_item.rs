@@ -1,21 +1,12 @@
 //! What a child of a grid asks of its tracks, and how it sits in its cell.
 //! A child is sized against an area, the room of its cell or an estimate of it.
 
-use taffy::prelude::AvailableSpace;
-use taffy::style::{AlignItems, AlignItemsKeyword, BoxSizing, Overflow};
-use taffy::{
-    LayoutInput, LayoutPartialTree, Line, MaybeMath, MaybeResolve, OofCandidates, Rect, RequestedAxis, ResolveOrZero,
-    RunMode, Size, SizingMode, Style,
-};
-
 use crate::grid::Cell;
 use crate::grid_tracks::{Ask, Lane, fixed_span, sum};
-use crate::layout::taffy_id;
+use crate::layout_math::{Resolve, box_sizing_adjustment};
+use crate::layout_types::{AvailableSpace, LayoutInput, RequestedAxis, SizingMode};
+use crate::style::{AlignItems, AlignItemsKeyword, LengthPercentageAuto, Rect, Size, Style};
 use crate::tree::Ui;
-
-pub(crate) fn zero(_: *const (), _: f32) -> f32 {
-    0.
-}
 
 /// A child that takes a cell.
 pub(crate) struct Item {
@@ -23,13 +14,13 @@ pub(crate) struct Item {
     pub cell: Cell,
     /// The min-content size on each axis, as it was asked for the last time.
     seen: [Option<f32>; 2],
-    /// What the child handed up for the out-of-flow nodes below it.
-    pub oof: OofCandidates,
+    /// How many boxes out of the flow below the child it handed up.
+    pub candidates: u32,
 }
 
 impl Item {
     pub fn new(node: u32, cell: Cell) -> Item {
-        Item { node, cell, seen: [None; 2], oof: OofCandidates::new() }
+        Item { node, cell, seen: [None; 2], candidates: 0 }
     }
 }
 
@@ -57,20 +48,15 @@ pub(crate) struct Fit {
 impl Fit {
     /// Resolves the sizes of `style` against `area`. The sizes of the box include its padding and border.
     pub fn new(style: &Style, area: Size<Option<f32>>) -> Fit {
-        let padding = style.padding.resolve_or_zero(area.width, zero);
-        let border = style.border.resolve_or_zero(area.width, zero);
+        let padding = style.padding.resolve_or_zero(area.width);
+        let border = style.border.resolve_or_zero(area.width);
         let padding_border = (padding + border).sum_axes();
-        let adjust = if style.box_sizing == BoxSizing::ContentBox { padding_border } else { Size::ZERO };
+        let adjust = box_sizing_adjustment(style, padding_border);
         let ratio = style.aspect_ratio;
-        let min = style.min_size.maybe_resolve(area, zero).maybe_add(adjust);
+        let min = style.min_size.resolve(area).maybe_add(adjust);
         let min = min.or(padding_border.map(Some)).maybe_max(padding_border);
-        let max = style.max_size.maybe_resolve(area, zero).maybe_add(adjust);
-        let size = style
-            .size
-            .maybe_resolve(area, zero)
-            .maybe_add(adjust)
-            .maybe_clamp(min, max)
-            .maybe_apply_aspect_ratio(ratio);
+        let max = style.max_size.resolve(area).maybe_add(adjust);
+        let size = style.size.resolve(area).maybe_add(adjust).maybe_clamp(min, max).maybe_apply_aspect_ratio(ratio);
         Fit { size, min, max, padding, border, ratio }
     }
 
@@ -99,8 +85,8 @@ pub(crate) fn stretches(align: AlignItems, ratio: bool) -> bool {
 /// is 0, and one of the top and the bottom is of `basis`.
 fn margin_sums(style: &Style, basis: Option<f32>) -> Size<f32> {
     let m = &style.margin;
-    let side = |l: taffy::LengthPercentageAuto| l.resolve_or_zero(Some(0.), zero);
-    let line = |l: taffy::LengthPercentageAuto| l.resolve_or_zero(basis, zero);
+    let side = |l: LengthPercentageAuto| l.resolve_or_zero(Some(0.));
+    let line = |l: LengthPercentageAuto| l.resolve_or_zero(basis);
     Size { width: side(m.left) + side(m.right), height: line(m.top) + line(m.bottom) }
 }
 
@@ -179,7 +165,7 @@ impl Asker<'_> {
     /// the room of its cell without its margins when that is known.
     fn space(&self, item: usize, area: Size<Option<f32>>, max: bool) -> Size<AvailableSpace> {
         let open = if max { AvailableSpace::MaxContent } else { AvailableSpace::MinContent };
-        let margin = self.style(item).margin.resolve_or_zero(area.width, zero);
+        let margin = self.style(item).margin.resolve_or_zero(area.width);
         let (room, taken) = if self.horizontal {
             (area.height, margin.top + margin.bottom)
         } else {
@@ -206,18 +192,14 @@ impl Asker<'_> {
     fn stated_least(&self, item: usize, area: Size<Option<f32>>) -> Option<f32> {
         let (style, horizontal) = (self.style(item), self.horizontal);
         let ratio = style.aspect_ratio;
-        let (padding, border) =
-            (style.padding.resolve_or_zero(area.width, zero), style.border.resolve_or_zero(area.width, zero));
-        let adjust = if style.box_sizing == BoxSizing::ContentBox { (padding + border).sum_axes() } else { Size::ZERO };
+        let (padding, border) = (style.padding.resolve_or_zero(area.width), style.border.resolve_or_zero(area.width));
+        let adjust = box_sizing_adjustment(style, (padding + border).sum_axes());
         let none = Size { width: false, height: false };
         if let Some(size) = on(Fit::new(style, area).sized(Size::NONE, none, none), horizontal) {
             return Some(size);
         }
-        let floor = style
-            .min_size
-            .maybe_resolve(area.map(|s| s.unwrap_or(0.)), zero)
-            .maybe_apply_aspect_ratio(ratio)
-            .maybe_add(adjust);
+        let floor =
+            style.min_size.resolve(area.map(|s| s.unwrap_or(0.))).maybe_apply_aspect_ratio(ratio).maybe_add(adjust);
         on(floor, horizontal).or(self.scrolls(item).then_some(0.))
     }
 
@@ -230,8 +212,7 @@ impl Asker<'_> {
             return 0.;
         }
         let style = self.style(item);
-        let (padding, border) =
-            (style.padding.resolve_or_zero(area.width, zero), style.border.resolve_or_zero(area.width, zero));
+        let (padding, border) = (style.padding.resolve_or_zero(area.width), style.border.resolve_or_zero(area.width));
         let edges = on((padding + border).sum_axes().map(Some), self.horizontal).unwrap_or(0.);
         let limit = fixed_span(lanes, &range).map_or(f32::INFINITY, |limit| limit.max(edges));
         self.content(item, lanes, false).min(limit)
@@ -253,7 +234,7 @@ impl Ask for Asker<'_> {
 
     fn scrolls(&self, item: usize) -> bool {
         let overflow = self.style(item).overflow;
-        matches!(if self.horizontal { overflow.x } else { overflow.y }, Overflow::Hidden | Overflow::Scroll)
+        if self.horizontal { overflow.x } else { overflow.y }.is_scroll_container()
     }
 }
 
@@ -283,17 +264,11 @@ fn measure(
     parent: Size<Option<f32>>,
     space: Size<AvailableSpace>,
 ) -> f32 {
-    let axis = if horizontal { RequestedAxis::Horizontal } else { RequestedAxis::Vertical };
     let input = LayoutInput {
-        run_mode: RunMode::ComputeSize,
-        sizing_mode: SizingMode::InherentSize,
-        axis,
         known_dimensions: known,
-        known_dimensions_are_definite: Size { width: true, height: true },
         parent_size: parent,
         available_space: space,
-        vertical_margins_are_collapsible: Line::FALSE,
+        ..LayoutInput::measure(SizingMode::InherentSize, RequestedAxis::along(horizontal))
     };
-    let size = LayoutPartialTree::compute_child_layout(ui, taffy_id(&ui.nodes, node), input).size;
-    if horizontal { size.width } else { size.height }
+    ui.layout_child(node, &input).size.main(horizontal)
 }

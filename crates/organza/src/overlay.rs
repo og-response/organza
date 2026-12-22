@@ -2,7 +2,7 @@
 //! the overlay host, a second root the size of the window. The page's root
 //! style never reaches it, so padding, flex and gap do not move it.
 
-use taffy::style::Position;
+use crate::style::Position;
 
 use crate::anchor::{Anchor, AnchorState};
 use crate::el::{El, Handler};

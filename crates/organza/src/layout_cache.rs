@@ -5,7 +5,10 @@
 //! placed the children. Up to three older final layouts are kept too, so that a
 //! pass can ask them again.
 
-use taffy::{AvailableSpace, LayoutInput, LayoutOutput, Line, RequestedAxis, RunMode, Size, SizingMode};
+use crate::layout_types::{
+    AvailableSpace, Candidate, LayoutInput, LayoutOutput, Line, RequestedAxis, RunMode, SizingMode,
+};
+use crate::style::Size;
 
 const MEASURES: usize = 9;
 /// Room for measurements is made two at a time: most nodes are asked one or two.
@@ -13,13 +16,13 @@ const MEASURE_STEP: usize = 2;
 /// Final layouts kept: the last one and up to this many older ones.
 const FINALS: usize = 4;
 
-/// The bits of "no known size" in a known dimension. A quiet NaN with a bit
-/// pattern no layout produces.
-const NONE_BITS: u32 = 0x7fc0_0000;
+/// The bits of "no known size" in a known dimension. Like the two below, a NaN
+/// that [`number_bits`] gives for no number.
+const NONE_BITS: u32 = 0x7fff_fffd;
 /// The bits of `AvailableSpace::MinContent`.
-const MIN_CONTENT_BITS: u32 = 0x7fc0_0001;
+const MIN_CONTENT_BITS: u32 = 0x7fff_fffe;
 /// The bits of `AvailableSpace::MaxContent`.
-const MAX_CONTENT_BITS: u32 = 0x7fc0_0002;
+const MAX_CONTENT_BITS: u32 = 0x7fff_ffff;
 
 /// A layout question in 32 bytes. Its floats are kept as bits, so that
 /// [`Question::input`] gives back the exact [`LayoutInput`] it came from.
@@ -78,8 +81,14 @@ impl Question {
     }
 }
 
+/// The bits of a number. A sum of huge sizes can be a NaN, with any of many bit
+/// patterns. All of them are kept as one, so none is taken for a size that is not known.
+fn number_bits(v: f32) -> u32 {
+    if v.is_nan() { f32::NAN.to_bits() } else { v.to_bits() }
+}
+
 fn opt_bits(v: Option<f32>) -> u32 {
-    v.map_or(NONE_BITS, f32::to_bits)
+    v.map_or(NONE_BITS, number_bits)
 }
 
 fn opt_from(bits: u32) -> Option<f32> {
@@ -88,7 +97,7 @@ fn opt_from(bits: u32) -> Option<f32> {
 
 fn avail_bits(a: AvailableSpace) -> u32 {
     match a {
-        AvailableSpace::Definite(v) => v.to_bits(),
+        AvailableSpace::Definite(v) => number_bits(v),
         AvailableSpace::MinContent => MIN_CONTENT_BITS,
         AvailableSpace::MaxContent => MAX_CONTENT_BITS,
     }
@@ -102,7 +111,7 @@ fn avail_from(bits: u32) -> AvailableSpace {
     }
 }
 
-/// The sizing mode and the collapsible margins. All entries of one cache share them, as in Taffy.
+/// The sizing mode and the collapsible margins. All entries of one cache share them.
 fn mode_of(input: &LayoutInput) -> u8 {
     let m = input.vertical_margins_are_collapsible;
     u8::from(matches!(input.sizing_mode, SizingMode::InherentSize)) | u8::from(m.start) << 1 | u8::from(m.end) << 2
@@ -140,6 +149,8 @@ pub(crate) struct LayoutCache {
     /// The final layouts before `last`, oldest first.
     older: Vec<Final>,
     last: Option<Final>,
+    /// The boxes out of the flow that the final layouts handed up: those of `older` in its order, then those of `last`.
+    candidates: Vec<Candidate>,
     next: u8,
     forgot: bool,
     mode: u8,
@@ -153,20 +164,33 @@ impl Default for LayoutCache {
 
 impl LayoutCache {
     pub(crate) const fn new() -> Self {
-        Self { measures: Vec::new(), older: Vec::new(), last: None, next: 0, forgot: false, mode: 0 }
+        Self {
+            measures: Vec::new(),
+            older: Vec::new(),
+            last: None,
+            candidates: Vec::new(),
+            next: 0,
+            forgot: false,
+            mode: 0,
+        }
     }
 
     /// The answer kept for `input`, if one is. Only the last final layout
     /// answers. A measurement answers any question it was made for on the axis
-    /// asked, with the same parent size.
-    pub(crate) fn get(&mut self, input: &LayoutInput) -> Option<LayoutOutput> {
+    /// asked, with the same parent size. The boxes the answer hands up go on top of `candidates`.
+    pub(crate) fn get(&mut self, input: &LayoutInput, candidates: &mut Vec<Candidate>) -> Option<LayoutOutput> {
         if self.mode != mode_of(input) {
             return None;
         }
         match input.run_mode {
             RunMode::PerformLayout => {
                 let last = self.last.as_ref()?;
-                same_key(&last.question, &Question::new(input)).then(|| last.output.clone())
+                if !same_key(&last.question, &Question::new(input)) {
+                    return None;
+                }
+                let from = self.candidates.len() - last.output.candidates as usize;
+                candidates.extend_from_slice(&self.candidates[from..]);
+                Some(last.output)
             }
             RunMode::ComputeSize => {
                 if self.measures.is_empty() {
@@ -181,9 +205,10 @@ impl LayoutCache {
         }
     }
 
-    /// Keeps the answer given to `input`. A measurement with margin-collapse
+    /// Keeps the answer given to `input`. `candidates` are the boxes it hands up. A measurement with margin-collapse
     /// data is not kept, because a hit gives back only the size.
-    pub(crate) fn store(&mut self, input: &LayoutInput, output: LayoutOutput) {
+    pub(crate) fn store(&mut self, input: &LayoutInput, output: LayoutOutput, candidates: &[Candidate]) {
+        debug_assert!(candidates.len() == output.candidates as usize);
         if input.run_mode == RunMode::PerformHiddenLayout {
             return;
         }
@@ -197,17 +222,14 @@ impl LayoutCache {
         }
         let q = Question::new(input);
         match input.run_mode {
-            RunMode::PerformLayout => self.store_final(Final { question: q, output }),
+            RunMode::PerformLayout => self.store_final(Final { question: q, output }, candidates),
             RunMode::ComputeSize => self.store_measure(q, output),
             RunMode::PerformHiddenLayout => {}
         }
     }
 
     fn store_measure(&mut self, q: Question, output: LayoutOutput) {
-        if output.margins_can_collapse_through
-            || output.top_margin != taffy::CollapsibleMarginSet::ZERO
-            || output.bottom_margin != taffy::CollapsibleMarginSet::ZERO
-        {
+        if output.has_margins() {
             self.forgot = true;
             return;
         }
@@ -236,20 +258,34 @@ impl LayoutCache {
 
     /// Makes `f` the last final layout. A final layout for the same question
     /// replaces the old one. The oldest is forgotten when the cache is full.
-    fn store_final(&mut self, f: Final) {
-        if self.last.as_ref().is_some_and(|l| same_key(&l.question, &f.question)) {
-            self.last = None;
+    fn store_final(&mut self, f: Final, candidates: &[Candidate]) {
+        if let Some(last) = self.last.take_if(|l| same_key(&l.question, &f.question)) {
+            self.candidates.truncate(self.candidates.len() - last.output.candidates as usize);
         } else if let Some(i) = self.older.iter().position(|o| same_key(&o.question, &f.question)) {
-            self.older.remove(i);
+            self.remove_older(i);
         }
         if let Some(previous) = self.last.take() {
             push_in_steps(&mut self.older, previous, 1);
         }
         while self.older.len() >= FINALS {
-            self.older.remove(0);
+            self.remove_older(0);
             self.forgot = true;
         }
         self.last = Some(f);
+        let room = self.candidates.capacity();
+        let need = self.candidates.len() + candidates.len();
+        if need > room {
+            self.candidates.reserve_exact(candidates.len());
+        } else if room > 16 * need.max(4) {
+            self.candidates.shrink_to(4 * need);
+        }
+        self.candidates.extend_from_slice(candidates);
+    }
+
+    fn remove_older(&mut self, i: usize) {
+        let from: u32 = self.older[..i].iter().map(|f| f.output.candidates).sum();
+        let removed = self.older.remove(i);
+        self.candidates.drain(from as usize..(from + removed.output.candidates) as usize);
     }
 
     /// Stops the last final layout from answering: a later run moved what it
@@ -261,9 +297,11 @@ impl LayoutCache {
     }
 
     /// Takes every question and answer out, in the order they were kept:
-    /// measurements, then the final layouts, the last one last. The cache is
+    /// measurements, then the final layouts, the last one last. The boxes the
+    /// final layouts handed up go to `candidates`, in the same order. The cache is
     /// empty after this, and `forgot` is reset: the next answers start a new round.
-    pub(crate) fn take(&mut self, out: &mut Vec<Asked>) {
+    pub(crate) fn take(&mut self, out: &mut Vec<Asked>, candidates: &mut Vec<Candidate>) {
+        candidates.append(&mut self.candidates);
         for m in self.measures.drain(..) {
             out.push(Asked { input: m.question.input(RunMode::ComputeSize), answer: Answer::Size(m.size) });
         }
@@ -288,6 +326,7 @@ impl LayoutCache {
     fn drop_entries(&mut self) {
         self.measures.clear();
         self.older.clear();
+        self.candidates.clear();
         self.last = None;
         self.next = 0;
     }
@@ -315,7 +354,9 @@ impl LayoutCache {
     /// Bytes on the heap for the kept entries. Used to check the cache's size.
     #[cfg(test)]
     pub(crate) fn heap_bytes(&self) -> usize {
-        self.measures.capacity() * size_of::<Measure>() + self.older.capacity() * size_of::<Final>()
+        self.measures.capacity() * size_of::<Measure>()
+            + self.older.capacity() * size_of::<Final>()
+            + self.candidates.capacity() * size_of::<Candidate>()
     }
 }
 

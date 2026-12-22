@@ -313,7 +313,7 @@ impl MarkdownStyle {
         let cells = |k: usize, row: &[Vec<Inline>]| {
             let mut line = div().flex().w_full();
             if k > 0 {
-                line = line.style(|s| s.border.top = organza::taffy::LengthPercentage::length(1.));
+                line = line.style(|s| s.border.top = organza::style::LengthPercentage::Length(1.));
                 line = line.border_color(self.border);
             }
             line.children(row.iter().enumerate().map(|(c, cell)| {

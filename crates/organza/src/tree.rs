@@ -18,10 +18,13 @@ use crate::image::{ImageFill, ImageSlot};
 use crate::input::{Cursor, PressedLink};
 use crate::layout::patches_in_place;
 use crate::layout_cache::{Asked, LayoutCache};
+use crate::layout_scratch::{Keeper, Scratch, Stack};
+use crate::layout_types::Layout;
 use crate::overlay::OpenOverlay;
 use crate::rich::{Span, StyledSpan, joined, resolve_spans, same_run, shape_text};
 use crate::scene::{Cmd, Instance};
 use crate::shadow::Shadows;
+use crate::style::{self, Dimension, Display, Overflow, Style};
 use crate::text::{FontId, LineSpan, ShapeCache, ShapedRun, TextBackend, TextStyle};
 use crate::text_input::{Input, input_parts};
 use crate::timing::{Anim, Shown, Timed, Timing, Velocity};
@@ -441,7 +444,7 @@ pub(crate) struct Node {
     pub live: bool,
     pub parent: u32,
     pub children: Vec<u32>,
-    pub style: taffy::Style,
+    pub style: Style,
     /// The grid part: the tracks of a grid container, and where the node goes in a grid. None for most nodes.
     pub grid: Option<Box<Grid>>,
     pub paint: Paint,
@@ -479,8 +482,7 @@ pub(crate) struct Node {
     pub layout_marked: bool,
     /// Whether the node waits in the layout queue of the running pass.
     pub layout_queued: bool,
-    pub layout: taffy::Layout,
-    pub hoisted: Vec<taffy::NodeId>,
+    pub layout: Layout,
     /// The layer this node's own paint is encoded into.
     pub layer: u32,
     /// The layer holding this node's children, if it roots one.
@@ -548,7 +550,7 @@ impl Node {
 
     /// Whether the node cuts its children to its padding box.
     pub fn clips(&self) -> bool {
-        self.style.overflow.x != taffy::Overflow::Visible || self.style.overflow.y != taffy::Overflow::Visible
+        self.style.overflow.x != Overflow::Visible || self.style.overflow.y != Overflow::Visible
     }
 
     /// The paint the node shows: pressed wins over focus, and focus over hover.
@@ -626,11 +628,16 @@ pub struct Ui {
     pub(crate) scale: f32,
     pub(crate) layout_dirty: bool,
     /// Nodes marked for layout since the last pass. See [`Ui::layout`].
-    pub(crate) layout_changes: Vec<u32>,
+    pub(crate) layout_changes: Stack<u32>,
     /// The queue of the running pass: (depth, index), the deepest node first.
     pub(crate) layout_queue: BinaryHeap<(u32, u32)>,
+    /// The most nodes the queue held in the running pass, and when it gives room back.
+    pub(crate) layout_queue_peak: usize,
+    pub(crate) layout_queue_keeper: Keeper,
     /// The questions a node held while a pass asks them again.
     pub(crate) layout_asked: Vec<Asked>,
+    /// The working memory of the layout.
+    pub(crate) layout_scratch: Scratch,
     /// Layouts computed in the tests, not from the cache. See `layout_tests`.
     #[cfg(test)]
     pub(crate) computed: u32,
@@ -733,9 +740,12 @@ impl Ui {
             viewport,
             scale,
             layout_dirty: true,
-            layout_changes: Vec::new(),
+            layout_changes: Stack::default(),
             layout_queue: BinaryHeap::new(),
+            layout_queue_peak: 0,
+            layout_queue_keeper: Keeper::default(),
             layout_asked: Vec::new(),
+            layout_scratch: Scratch::default(),
             #[cfg(test)]
             computed: 0,
             frame: 0,
@@ -1073,8 +1083,7 @@ impl Ui {
             cache: LayoutCache::new(),
             layout_marked: false,
             layout_queued: false,
-            layout: taffy::Layout::new(),
-            hoisted: Vec::new(),
+            layout: Layout::ZERO,
             layer,
             own_layer: NONE,
             inst_start: 0,
@@ -1142,21 +1151,19 @@ impl Ui {
     /// Gives an image or icon node its natural size. With neither side set,
     /// both come from the content. With one set, the other keeps the
     /// content's aspect ratio. With both set, the style wins.
-    fn size_to_content(&self, paint: &Paint, icon: Option<IconId>, style: &mut taffy::Style) {
+    fn size_to_content(&self, paint: &Paint, icon: Option<IconId>, style: &mut Style) {
         let Some((w, h)) = self.natural_size(paint, icon) else { return };
         let size = &mut style.size;
         match (size.width.is_auto(), size.height.is_auto()) {
-            (true, true) => {
-                *size = taffy::Size { width: taffy::Dimension::length(w), height: taffy::Dimension::length(h) }
-            }
+            (true, true) => *size = style::Size { width: Dimension::Length(w), height: Dimension::Length(h) },
             (false, true) => {
                 if let Some(width) = length_px(size.width) {
-                    size.height = taffy::Dimension::length(width * h / w);
+                    size.height = Dimension::Length(width * h / w);
                 }
             }
             (true, false) => {
                 if let Some(height) = length_px(size.height) {
-                    size.width = taffy::Dimension::length(height * w / h);
+                    size.width = Dimension::Length(height * w / h);
                 }
             }
             (false, false) => {}
@@ -1507,7 +1514,7 @@ impl Ui {
     fn spend_below(&self, n: u32, left: &mut u32) -> bool {
         for &c in &self.nodes[n as usize].children {
             let node = &self.nodes[c as usize];
-            if node.style.display == taffy::Display::None {
+            if node.style.display == Display::None {
                 continue;
             }
             let text = node.text.as_ref().map_or(0, |t| t.text.len().min(FADE_MIN_WEIGHT as usize) as u32);
@@ -1683,7 +1690,7 @@ impl Ui {
     /// Changes the layout style: the node and its parent are laid out again, and
     /// more ancestors while their sizes change.
     /// A focused node that becomes hidden loses the focus.
-    pub fn set_style(&mut self, id: NodeId, f: impl FnOnce(&mut taffy::Style)) {
+    pub fn set_style(&mut self, id: NodeId, f: impl FnOnce(&mut Style)) {
         let Some(n) = self.resolve(id) else { return };
         let node = &mut self.nodes[n as usize];
         let before = node.style.clone();
@@ -1841,7 +1848,7 @@ impl Ui {
     }
 
     /// The node's layout style. None for a stale id.
-    pub fn style(&self, id: NodeId) -> Option<&taffy::Style> {
+    pub fn style(&self, id: NodeId) -> Option<&Style> {
         self.resolve(id).map(|n| &self.nodes[n as usize].style)
     }
 
@@ -1859,9 +1866,8 @@ impl Ui {
 }
 
 /// The value of a length dimension in pixels, `None` for percentages and keywords.
-fn length_px(d: taffy::Dimension) -> Option<f32> {
-    let raw = d.into_raw();
-    (raw.tag() == taffy::style::CompactLength::LENGTH_TAG).then(|| raw.value())
+fn length_px(d: Dimension) -> Option<f32> {
+    if let Dimension::Length(v) = d { Some(v) } else { None }
 }
 
 #[cfg(kani)]

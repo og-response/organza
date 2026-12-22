@@ -9,9 +9,9 @@
 
 use std::ops::Range;
 
-use taffy::AvailableSpace;
-
 use crate::grid::Track;
+use crate::layout_scratch::Stack;
+use crate::layout_types::AvailableSpace;
 
 /// A track of one axis while it is sized: the size it has, and the size it may grow to.
 #[derive(Clone, Copy, Debug)]
@@ -115,14 +115,50 @@ pub(crate) fn fixed_span(lanes: &[Lane], range: &Range<usize>) -> Option<f32> {
     spanned.iter().all(|l| matches!(l.track, Track::Px(_))).then(|| sum(spanned, |l| l.base))
 }
 
+/// Lists to work with while an axis is sized. What they held before does not count.
+#[derive(Default)]
+pub(crate) struct Work {
+    batches: Stack<Batched>,
+    open: Stack<(f32, usize)>,
+}
+
+impl Work {
+    pub fn clear(&mut self) {
+        self.batches.clear();
+        self.open.clear();
+    }
+
+    pub fn settle(&mut self) {
+        self.batches.settle();
+        self.open.settle();
+    }
+
+    #[cfg(test)]
+    pub fn bytes(&self) -> usize {
+        self.batches.bytes() + self.open.bytes()
+    }
+}
+
+/// A child in the order the children are taken. The fields before `auto` make the order.
+#[derive(Clone, Copy)]
+struct Batched {
+    /// Whether the child takes a fraction track.
+    flex: bool,
+    /// How many tracks the child takes, or 0 for one that takes a fraction track.
+    tracks: usize,
+    item: usize,
+    /// Whether the child takes an auto track.
+    auto: bool,
+}
+
 /// Sizes the tracks of one axis. `spans` are the lanes each child takes, from its first track to its last.
-pub(crate) fn size_axis(lanes: &mut [Lane], spans: &[Range<usize>], room: &Room, ask: &mut impl Ask) {
+pub(crate) fn size_axis(lanes: &mut [Lane], spans: &[Range<usize>], room: &Room, ask: &mut impl Ask, work: &mut Work) {
     lanes.iter_mut().for_each(Lane::reset);
     if lanes.iter().all(|l| matches!(l.track, Track::Px(_))) {
         return;
     }
-    resolve_intrinsic(lanes, spans, room, ask);
-    maximise(lanes, room);
+    resolve_intrinsic(lanes, spans, room, ask, work);
+    maximise(lanes, room, &mut work.open);
     expand_fractions(lanes, spans, room, ask);
     if room.stretch {
         stretch_auto(lanes, room);
@@ -134,31 +170,35 @@ fn track_count(span: &Range<usize>) -> usize {
     span.len().div_ceil(2)
 }
 
-/// The children that take no fraction track go first, by the number of tracks they take.
-/// The others come last, all together.
-fn batches(lanes: &[Lane], spans: &[Range<usize>]) -> Vec<(bool, Vec<usize>)> {
-    let keys: Vec<(bool, usize)> = spans
-        .iter()
-        .map(|span| if lanes[span.clone()].iter().any(Lane::is_fr) { (true, 0) } else { (false, track_count(span)) })
-        .collect();
-    let mut order: Vec<usize> = (0..spans.len()).collect();
-    order.sort_by_key(|&i| keys[i]);
-    order.chunk_by(|&a, &b| keys[a] == keys[b]).map(|run| (keys[run[0]].0, run.to_vec())).collect()
+/// Puts the children in the order they are taken: those that take no fraction track go first, by the number of
+/// tracks they take. The others come last, all together.
+fn sort_batches(lanes: &[Lane], spans: &[Range<usize>], batches: &mut Stack<Batched>) {
+    batches.clear();
+    batches.extend(spans.iter().enumerate().map(|(item, span)| {
+        let taken = &lanes[span.clone()];
+        let flex = taken.iter().any(Lane::is_fr);
+        let tracks = if flex { 0 } else { track_count(span) };
+        Batched { flex, tracks, item, auto: taken.iter().any(Lane::is_auto) }
+    }));
+    batches.sort_unstable_by_key(|b| (b.flex, b.tracks, b.item));
 }
 
 /// The lanes from the start of the first span to the end of the last, for the children of one batch.
-fn reach(spans: &[Range<usize>], items: &[usize]) -> Range<usize> {
-    let start = items.iter().map(|&i| spans[i].start).min().unwrap_or(0);
-    let end = items.iter().map(|&i| spans[i].end).max().unwrap_or(0);
+fn reach(spans: &[Range<usize>], items: impl Iterator<Item = usize> + Clone) -> Range<usize> {
+    let start = items.clone().map(|i| spans[i].start).min().unwrap_or(0);
+    let end = items.map(|i| spans[i].end).max().unwrap_or(0);
     start..end
 }
 
-fn resolve_intrinsic(lanes: &mut [Lane], spans: &[Range<usize>], room: &Room, ask: &mut impl Ask) {
-    for (flex, items) in batches(lanes, spans) {
-        if !flex && track_count(&spans[items[0]]) == 1 {
-            single_track(lanes, spans, &items, room, ask);
+fn resolve_intrinsic(lanes: &mut [Lane], spans: &[Range<usize>], room: &Room, ask: &mut impl Ask, work: &mut Work) {
+    sort_batches(lanes, spans, &mut work.batches);
+    for batch in work.batches.chunk_by(|a, b| (a.flex, a.tracks) == (b.flex, b.tracks)) {
+        if batch[0].flex {
+            flexible_tracks(lanes, batch, room, ask);
+        } else if batch[0].tracks == 1 {
+            single_track(lanes, spans, batch, room, ask);
         } else {
-            several_tracks(lanes, spans, &items, flex, room, ask);
+            several_tracks(lanes, spans, batch, room, ask, &mut work.open);
         }
     }
     for lane in lanes.iter_mut().filter(|l| l.limit == f32::INFINITY) {
@@ -172,12 +212,9 @@ fn constrained(room: &Room) -> bool {
 }
 
 /// Children of one track: an auto track is as big as its biggest child, at least.
-fn single_track(lanes: &mut [Lane], spans: &[Range<usize>], items: &[usize], room: &Room, ask: &mut impl Ask) {
-    for &i in items {
+fn single_track(lanes: &mut [Lane], spans: &[Range<usize>], batch: &[Batched], room: &Room, ask: &mut impl Ask) {
+    for i in autos(batch) {
         let at = spans[i].start;
-        if !lanes[at].is_auto() {
-            continue;
-        }
         let minimum = ask.minimum(i, lanes);
         let min_content = ask.min_content(i, lanes);
         let space = if constrained(room) && !ask.scrolls(i) { min_content.max(minimum) } else { minimum };
@@ -195,29 +232,33 @@ fn single_track(lanes: &mut [Lane], spans: &[Range<usize>], items: &[usize], roo
     }
 }
 
-/// Children of several tracks. A child that takes a fraction track adds nothing to the
-/// tracks: a fraction track never grows with its content, and the extra of the child is
-/// not given to the auto tracks next to it. It still notes its min-content size.
+/// The children of a batch that take an auto track. The others ask nothing of the tracks.
+fn autos(batch: &[Batched]) -> impl Iterator<Item = usize> + Clone {
+    batch.iter().filter(|b| b.auto).map(|b| b.item)
+}
+
+/// Children that take a fraction track. They add nothing to the tracks: a fraction track never grows with
+/// its content, and the extra of the child is not given to the auto tracks next to it. The child still
+/// notes its min-content size.
+fn flexible_tracks(lanes: &[Lane], batch: &[Batched], room: &Room, ask: &mut impl Ask) {
+    for i in autos(batch) {
+        if constrained(room) && !ask.scrolls(i) {
+            ask.min_content(i, lanes);
+        }
+    }
+}
+
+/// Children of several tracks, none of them a fraction track.
 fn several_tracks(
     lanes: &mut [Lane],
     spans: &[Range<usize>],
-    items: &[usize],
-    flex: bool,
+    batch: &[Batched],
     room: &Room,
     ask: &mut impl Ask,
+    open: &mut Stack<(f32, usize)>,
 ) {
-    let items: Vec<usize> =
-        items.iter().copied().filter(|&i| lanes[spans[i].clone()].iter().any(Lane::is_auto)).collect();
-    if flex {
-        for &i in &items {
-            if constrained(room) && !ask.scrolls(i) {
-                ask.min_content(i, lanes);
-            }
-        }
-        return;
-    }
-    let reach = reach(spans, &items);
-    for &i in &items {
+    let reach = reach(spans, autos(batch));
+    for i in autos(batch) {
         let range = spans[i].clone();
         let minimum = ask.minimum(i, lanes);
         let space = if constrained(room) && !ask.scrolls(i) {
@@ -225,14 +266,14 @@ fn several_tracks(
         } else {
             minimum
         };
-        grow_base(&mut lanes[range], space, Lane::is_auto);
+        grow_base(&mut lanes[range], space, Lane::is_auto, open);
     }
     flush_base(&mut lanes[reach.clone()]);
     if matches!(room.available, AvailableSpace::MaxContent) {
-        for &i in &items {
+        for i in autos(batch) {
             let range = spans[i].clone();
             let space = limited(lanes, &range, ask.max_content(i, lanes));
-            grow_base(&mut lanes[range], space, Lane::is_auto);
+            grow_base(&mut lanes[range], space, Lane::is_auto, open);
         }
         flush_base(&mut lanes[reach.clone()]);
     }
@@ -240,9 +281,9 @@ fn several_tracks(
         lane.limit = lane.limit.max(lane.base);
     }
     for max_content in [false, true] {
-        for &i in &items {
+        for i in autos(batch) {
             let space = if max_content { ask.max_content(i, lanes) } else { ask.min_content(i, lanes) };
-            grow_limit(&mut lanes[spans[i].clone()], space);
+            grow_limit(&mut lanes[spans[i].clone()], space, open);
         }
         flush_limit(&mut lanes[reach.clone()], !max_content);
     }
@@ -273,14 +314,14 @@ fn flush_limit(lanes: &mut [Lane], growable: bool) {
 
 /// Plans the part of `space` that the tracks the child takes do not have yet for the affected
 /// tracks: equally, each up to its growth limit, then equally beyond the limits.
-fn grow_base(lanes: &mut [Lane], space: f32, affected: fn(&Lane) -> bool) {
+fn grow_base(lanes: &mut [Lane], space: f32, affected: fn(&Lane) -> bool, open: &mut Stack<(f32, usize)>) {
     if space <= 0. || !lanes.iter().any(affected) {
         return;
     }
     let have = sum(lanes, |l| l.base);
-    let left = spread(lanes, (space - have).max(0.), affected, |l| l.base, |l| l.limit);
+    let left = spread(lanes, (space - have).max(0.), affected, |l| l.base, |l| l.limit, open);
     if left > 0.000001 {
-        spread(lanes, left, affected, |l| l.base, |_| f32::INFINITY);
+        spread(lanes, left, affected, |l| l.base, |_| f32::INFINITY, open);
     }
     for lane in lanes.iter_mut() {
         lane.base_plan = lane.base_plan.max(lane.extra);
@@ -290,7 +331,7 @@ fn grow_base(lanes: &mut [Lane], space: f32, affected: fn(&Lane) -> bool) {
 
 /// Plans the part of `space` that the growth limits of the tracks the child takes do not have
 /// yet for the auto tracks: equally, to the tracks that may grow, else to all of them.
-fn grow_limit(lanes: &mut [Lane], space: f32) {
+fn grow_limit(lanes: &mut [Lane], space: f32, open: &mut Stack<(f32, usize)>) {
     lanes.iter_mut().filter(|l| l.is_auto()).for_each(|l| l.affected = true);
     if space <= 0. {
         return;
@@ -302,9 +343,10 @@ fn grow_limit(lanes: &mut [Lane], space: f32) {
         |l| l.is_auto() && (l.growable || l.limit == f32::INFINITY),
         Lane::limit_or_base,
         |_| f32::INFINITY,
+        open,
     );
     if left > 0. {
-        spread(lanes, left, Lane::is_auto, Lane::limit_or_base, |_| f32::INFINITY);
+        spread(lanes, left, Lane::is_auto, Lane::limit_or_base, |_| f32::INFINITY, open);
     }
     for lane in lanes.iter_mut() {
         lane.limit_plan = lane.limit_plan.max(lane.extra);
@@ -321,15 +363,12 @@ fn spread(
     affected: impl Fn(&Lane) -> bool,
     size: impl Fn(&Lane) -> f32,
     limit: impl Fn(&Lane) -> f32,
+    open: &mut Stack<(f32, usize)>,
 ) -> f32 {
-    let mut open: Vec<(f32, usize)> = lanes
-        .iter()
-        .enumerate()
-        .filter(|(_, l)| affected(l))
-        .map(|(i, l)| (limit(l) - size(l) - l.extra, i))
-        .filter(|&(room, _)| room > 0.)
-        .collect();
-    open.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let affected = lanes.iter().enumerate().filter(|(_, l)| affected(l));
+    open.clear();
+    open.extend(affected.map(|(i, l)| (limit(l) - size(l) - l.extra, i)).filter(|&(room, _)| room > 0.));
+    open.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
     let mut left = space;
     for (k, &(room, i)) in open.iter().enumerate() {
         if left <= 0. {
@@ -344,7 +383,7 @@ fn spread(
 
 /// Gives the free space to the tracks up to their growth limits. With a max-content
 /// constraint the free space has no end, so each track takes its whole limit.
-fn maximise(lanes: &mut [Lane], room: &Room) {
+fn maximise(lanes: &mut [Lane], room: &Room, open: &mut Stack<(f32, usize)>) {
     let used = sum(lanes, |l| l.base);
     let free = match room.available {
         AvailableSpace::Definite(space) => space - used,
@@ -354,7 +393,7 @@ fn maximise(lanes: &mut [Lane], room: &Room) {
     if free == f32::INFINITY {
         lanes.iter_mut().for_each(|l| l.base = l.limit);
     } else if free > 0. {
-        spread(lanes, free, |_| true, |l| l.base, |l| l.limit);
+        spread(lanes, free, |_| true, |l| l.base, |l| l.limit, open);
         for lane in lanes.iter_mut() {
             lane.base += lane.extra;
             lane.extra = 0.;

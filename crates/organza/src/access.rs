@@ -6,6 +6,7 @@ use crate::el::El;
 use crate::focus::Key;
 use crate::geom::{Point, Rect};
 use crate::input::KeyModifiers;
+use crate::style;
 use crate::tree::{NodeId, Ui};
 
 /// What a node is, to a screen reader.
@@ -257,7 +258,7 @@ impl Ui {
     /// Whether `n` is skipped with all it holds: hidden, access-hidden or not drawable.
     fn access_shown(&self, n: u32) -> bool {
         let node = &self.nodes[n as usize];
-        node.style.display != taffy::Display::None
+        node.style.display != style::Display::None
             && !self.access_of(n).is_some_and(|a| a.hidden)
             && node.paint.transform.is_drawable()
     }

@@ -6,6 +6,7 @@
 
 use std::collections::VecDeque;
 
+use crate::style;
 use crate::{El, NodeId, Ui, div};
 
 /// A list of `count` items of which only those near the viewport exist as nodes.
@@ -227,7 +228,7 @@ impl VirtualList {
         let rest: f32 = (after..self.count).map(|i| self.height(i)).sum();
         let top_h = self.top_h;
         let (Some(top), Some(bottom)) = (self.top, self.bottom) else { return };
-        ui.set_style(top, |s| s.size.height = taffy::Dimension::length(top_h));
-        ui.set_style(bottom, |s| s.size.height = taffy::Dimension::length(rest));
+        ui.set_style(top, |s| s.size.height = style::Dimension::Length(top_h));
+        ui.set_style(bottom, |s| s.size.height = style::Dimension::Length(rest));
     }
 }

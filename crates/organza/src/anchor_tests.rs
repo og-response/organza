@@ -1,6 +1,7 @@
 //! Anchored overlays: where they sit against their anchor and the window, and
 //! how they follow it. On the headless `FakeText` backend, in an 800 by 600 window.
 
+use crate::style;
 use crate::text::FakeText;
 use crate::*;
 
@@ -179,8 +180,8 @@ fn it_follows_its_anchor_when_the_anchor_moves() {
     let mut ui = ui_of(page_with_anchor(100., 100., &a));
     let o = ui.open_overlay(div().w(50.).h(40.), anchored(a.get().unwrap(), AnchorAlign::Start, false));
     ui.prepare();
-    ui.set_style(a.get().unwrap(), |s| s.position = taffy::Position::Absolute);
-    ui.set_style(a.get().unwrap(), |s| s.inset.left = taffy::LengthPercentageAuto::length(300.));
+    ui.set_style(a.get().unwrap(), |s| s.position = style::Position::Absolute);
+    ui.set_style(a.get().unwrap(), |s| s.inset.left = style::LengthPercentageAuto::Length(300.));
     ui.prepare();
     assert_eq!(bounds_of(&ui, o), Rect::new(300., 134., 50., 40.));
 }
@@ -191,7 +192,7 @@ fn it_follows_its_anchor_when_the_anchor_is_resized() {
     let mut ui = ui_of(page_with_anchor(100., 100., &a));
     let o = ui.open_overlay(div().w(50.).h(40.), anchored(a.get().unwrap(), AnchorAlign::Start, false));
     ui.prepare();
-    ui.set_style(a.get().unwrap(), |s| s.size.height = taffy::Dimension::length(60.));
+    ui.set_style(a.get().unwrap(), |s| s.size.height = style::Dimension::Length(60.));
     ui.prepare();
     assert_eq!(bounds_of(&ui, o).y, 164.);
 }
@@ -241,7 +242,7 @@ fn it_follows_its_own_content_when_that_changes_size() {
     );
     ui.prepare();
     assert_eq!(bounds_of(&ui, o).y, 560. - GAP - 20.);
-    ui.set_style(inner.get().unwrap(), |s| s.size.height = taffy::Dimension::length(60.));
+    ui.set_style(inner.get().unwrap(), |s| s.size.height = style::Dimension::Length(60.));
     ui.prepare();
     assert_eq!(bounds_of(&ui, o).y, 560. - GAP - 60., "the bottom stays gap px above the anchor");
 }
@@ -262,7 +263,7 @@ fn a_move_is_placed_in_at_most_three_layouts() {
     let mut ui = ui_of(page_with_anchor(100., 100., &a));
     ui.open_overlay(div().w(50.).h(40.), anchored(a.get().unwrap(), AnchorAlign::Start, false));
     ui.prepare();
-    ui.set_style(a.get().unwrap(), |s| s.inset.left = taffy::LengthPercentageAuto::length(300.));
+    ui.set_style(a.get().unwrap(), |s| s.inset.left = style::LengthPercentageAuto::Length(300.));
     ui.prepare();
     assert!(ui.stats().layout_runs <= 3, "{:?}", ui.stats());
     ui.prepare();
@@ -387,7 +388,7 @@ fn an_anchor_that_dies_while_measuring_leaves_the_overlay_at_its_last_place() {
     let o = ui.open_overlay(div().w(50.).h(40.), anchored(a.get().unwrap(), AnchorAlign::Start, false));
     ui.prepare();
     let before = bounds_of(&ui, o);
-    ui.set_style(a.get().unwrap(), |s| s.inset.left = taffy::LengthPercentageAuto::length(300.));
+    ui.set_style(a.get().unwrap(), |s| s.inset.left = style::LengthPercentageAuto::Length(300.));
     ui.remove(a.get().unwrap());
     ui.layout();
     assert_eq!(bounds_of(&ui, o), before, "the anchor is gone, so the overlay stays where it was");
@@ -456,14 +457,14 @@ fn a_placed_overlay_keeps_its_place_while_its_anchor_is_hidden_and_follows_it_wh
     let o = ui.open_overlay(div().w(50.).h(40.), anchored(anchor, AnchorAlign::Start, false));
     ui.prepare();
     let placed = bounds_of(&ui, o);
-    ui.set_style(anchor, |s| s.display = taffy::Display::None);
+    ui.set_style(anchor, |s| s.display = style::Display::None);
     ui.prepare();
-    ui.set_style(anchor, |s| s.inset.left = taffy::LengthPercentageAuto::length(300.));
+    ui.set_style(anchor, |s| s.inset.left = style::LengthPercentageAuto::Length(300.));
     ui.prepare();
     assert_eq!(bounds_of(&ui, o), placed, "kept while the anchor is hidden");
     ui.prepare();
     assert_eq!(ui.stats().layout_runs, 0, "a still frame runs no layout");
-    ui.set_style(anchor, |s| s.display = taffy::Display::Flex);
+    ui.set_style(anchor, |s| s.display = style::Display::Flex);
     ui.prepare();
     assert_eq!(bounds_of(&ui, o), Rect::new(300., 134., 50., 40.), "follows the anchor again");
 }

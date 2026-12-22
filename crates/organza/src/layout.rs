@@ -1,84 +1,105 @@
-//! Taffy on Organza's own node storage. Each node keeps the questions its parent
+//! Layout on Organza's own node storage. Each node keeps the questions its parent
 //! asked it and the answers (see `layout_cache`). A change marks the node. The
 //! next pass asks the node its old questions again, and goes up to the parent
 //! only when an answer differs, so a box that keeps its answers ends the pass.
 
-use taffy::prelude::{AvailableSpace, NodeId as TaffyId};
-use taffy::style::{Display, Position};
-use taffy::{
-    CacheTree, LayoutBlockContainer, LayoutContainingBlock, LayoutFlexboxContainer, LayoutInput, LayoutOutput,
-    LayoutPartialTree, RunMode, TraversePartialTree, compute_block_layout, compute_cached_layout,
-    compute_flexbox_layout, compute_leaf_layout, compute_oof_layout, compute_root_layout,
-};
-
 use std::rc::Rc;
 
+use crate::block_layout::compute_block;
+use crate::flex_layout::compute_flex;
 use crate::grid_layout::compute_grid;
 use crate::layout_cache::Answer;
+use crate::layout_math::overflow_reaching_parent;
+use crate::layout_types::{AvailableSpace, Layout, LayoutInput, LayoutOutput, RequestedAxis, RunMode, SizingMode};
+use crate::leaf_layout::compute_leaf;
 use crate::rich::shape_text;
+use crate::root_layout::compute_root;
+use crate::style::{Dimension, Display, LengthPercentageAuto, Position, Rect, Size, Style};
 use crate::text::{
     LineSpan, ShapeCache, ShapedRun, TextBackend, TextStyle, breaks_alike, limit_lines, min_content_width, wrap_lines,
 };
-use crate::tree::{NONE, Node, TextNode, Ui};
+use crate::tree::{NONE, TextNode, Ui};
 
-/// The Taffy id of node `n`: its slot in the lower 32 bits, its generation in
-/// the upper 32. A node that takes a freed slot has another id, so an answer
-/// that lists nodes does not look the same when one is swapped for another.
-pub(crate) fn taffy_id(nodes: &[Node], n: u32) -> TaffyId {
-    TaffyId::from(u64::from(nodes[n as usize].generation) << 32 | u64::from(n))
-}
-
-/// The slot of the node a Taffy id names.
-#[inline]
-pub(crate) fn ix(id: TaffyId) -> usize {
-    u64::from(id) as u32 as usize
-}
-
-pub struct ChildIter<'a> {
-    nodes: &'a [Node],
-    children: std::slice::Iter<'a, u32>,
-}
-
-impl Iterator for ChildIter<'_> {
-    type Item = TaffyId;
-    fn next(&mut self) -> Option<TaffyId> {
-        self.children.next().map(|&c| taffy_id(self.nodes, c))
-    }
-}
-
-impl TraversePartialTree for Ui {
-    type ChildIter<'a> = ChildIter<'a>;
-
-    fn child_ids(&self, id: TaffyId) -> Self::ChildIter<'_> {
-        ChildIter { nodes: &self.nodes, children: self.nodes[ix(id)].children.iter() }
+/// The layout of one node. The layout of each kind of container asks its children through these.
+impl Ui {
+    /// Asks node `n` a question. The boxes out of the flow that it hands up are the last
+    /// `candidates` entries of that stack in the scratch, from the corner of the node.
+    pub(crate) fn layout_child(&mut self, n: u32, input: &LayoutInput) -> LayoutOutput {
+        if input.run_mode == RunMode::PerformHiddenLayout {
+            return self.hide(n);
+        }
+        let node = &mut self.nodes[n as usize];
+        let key = keyed(&node.style, input);
+        if let Some(output) = node.cache.get(&key, &mut self.layout_scratch.candidates) {
+            return output;
+        }
+        let output = self.compute(n, input);
+        let from = self.layout_scratch.candidates.len() - output.candidates as usize;
+        self.nodes[n as usize].cache.store(&key, output, &self.layout_scratch.candidates[from..]);
+        output
     }
 
-    fn child_count(&self, id: TaffyId) -> usize {
-        self.nodes[ix(id)].children.len()
-    }
-
-    fn get_child_id(&self, id: TaffyId, index: usize) -> TaffyId {
-        taffy_id(&self.nodes, self.nodes[ix(id)].children[index])
-    }
-}
-
-impl LayoutPartialTree for Ui {
-    type CoreContainerStyle<'a> = &'a taffy::Style;
-    type CustomIdent = <taffy::Style as taffy::CoreStyle>::CustomIdent;
-
-    fn get_core_container_style(&self, id: TaffyId) -> Self::CoreContainerStyle<'_> {
-        &self.nodes[ix(id)].style
-    }
-
-    fn set_unrounded_layout(&mut self, id: TaffyId, layout: &taffy::Layout) {
-        self.work.nodes_laid_out += 1;
-        // Taffy takes a percent of a negative content box as a negative size, as in a flex item whose padding is larger than
-        // its row. A box is never negative, so the size is clamped here.
-        let layout = &taffy::Layout {
-            size: taffy::Size { width: layout.size.width.max(0.), height: layout.size.height.max(0.) },
-            ..*layout
+    /// The answer of a node that its cache does not have.
+    fn compute(&mut self, n: u32, input: &LayoutInput) -> LayoutOutput {
+        #[cfg(test)]
+        {
+            self.computed += 1;
+        }
+        let Ui { nodes, text, shapes, frame, work, .. } = self;
+        let node = &mut nodes[n as usize];
+        if let Some(t) = node.text.as_deref_mut() {
+            return compute_leaf(input, &node.style, |known, available| {
+                measure_text(t, &mut **text, shapes, *frame, &mut work.shapes, known, available)
+            });
+        }
+        let placed = work.nodes_laid_out;
+        let output = match node.style.display {
+            Display::None => return self.hide(n),
+            Display::Flex => compute_flex(self, n, input),
+            _ if node.grid.as_ref().is_some_and(|g| g.container) => compute_grid(self, n, input),
+            _ => compute_block(self, n, input),
         };
-        let node = &mut self.nodes[ix(id)];
+        if input.run_mode != RunMode::PerformLayout && self.work.nodes_laid_out != placed {
+            // A flex row places the insides of baseline-aligned items even to measure itself.
+            self.nodes[n as usize].cache.outdate_last();
+        }
+        output
+    }
+
+    /// Gives a node that is not shown, and everything below it, a box of no size.
+    fn hide(&mut self, n: u32) -> LayoutOutput {
+        self.nodes[n as usize].cache.clear();
+        self.set_layout(n, &Layout::ZERO);
+        for at in 0..self.nodes[n as usize].children.len() {
+            self.layout_child(self.nodes[n as usize].children[at], &LayoutInput::HIDDEN);
+        }
+        LayoutOutput::from_outer_size(Size::ZERO)
+    }
+
+    /// Gives the children of `n` that are not shown themselves a box of no size.
+    pub(crate) fn hide_children(&mut self, n: u32, sizing_mode: SizingMode) {
+        for at in 0..self.nodes[n as usize].children.len() {
+            let child = self.nodes[n as usize].children[at];
+            if self.nodes[child as usize].style.display == Display::None {
+                self.set_layout(child, &Layout::ZERO);
+                self.layout_child(child, &LayoutInput::unsized_layout(sizing_mode));
+            }
+        }
+    }
+
+    /// Leaves out the boxes that an answer handed up, when only its size is wanted.
+    pub(crate) fn drop_candidates(&mut self, output: &LayoutOutput) {
+        let keep = self.layout_scratch.candidates.len() - output.candidates as usize;
+        self.layout_scratch.candidates.cut(keep);
+    }
+
+    /// Gives node `n` its box, and marks what must be drawn again because of it.
+    pub(crate) fn set_layout(&mut self, n: u32, layout: &Layout) {
+        self.work.nodes_laid_out += 1;
+        // A percent of a negative content box is a negative size, as in a flex item whose padding is larger than
+        // its row. A box is never negative, so the size is clamped here.
+        let layout = &Layout { size: layout.size.map(|v| v.max(0.)), ..*layout };
+        let node = &mut self.nodes[n as usize];
         let placed = node.layout.location != layout.location || node.layout.size != layout.size;
         let moved = placed || node.layout.scrollable_overflow_rect != layout.scrollable_overflow_rect;
         node.layout = *layout;
@@ -91,7 +112,7 @@ impl LayoutPartialTree for Ui {
             // its scroll to the box when it is encoded, so the box moving encodes it too.
             let field = node.input.is_some().then(|| node.children[0]);
             let layer = node.layer;
-            self.touch_in(ix(id) as u32, layer);
+            self.touch_in(n, layer);
             self.mark_partial(layer);
             if let Some(field) = field {
                 self.touch(field);
@@ -102,48 +123,6 @@ impl LayoutPartialTree for Ui {
                 self.hit_stale(parent);
             }
         }
-    }
-
-    fn compute_child_layout(&mut self, id: TaffyId, inputs: LayoutInput) -> LayoutOutput {
-        if inputs.run_mode == RunMode::PerformHiddenLayout {
-            return taffy::compute_hidden_layout(self, id);
-        }
-        compute_cached_layout(self, id, inputs, |ui, id, inputs| {
-            #[cfg(test)]
-            {
-                ui.computed += 1;
-            }
-            let i = ix(id);
-            if ui.nodes[i].text.is_some() {
-                let Ui { nodes, text, shapes, frame, work: stats, .. } = ui;
-                let node = &mut nodes[i];
-                let style = &node.style;
-                let t = node.text.as_deref_mut().unwrap();
-                return compute_leaf_layout(
-                    inputs,
-                    style,
-                    |_, _| 0.,
-                    |known, available| {
-                        measure_text(t, &mut **text, shapes, *frame, &mut stats.shapes, known, available)
-                    },
-                );
-            }
-            let placed = ui.work.nodes_laid_out;
-            let is_grid = ui.nodes[i].grid.as_ref().is_some_and(|g| g.container);
-            let mut output = match ui.nodes[i].style.display {
-                Display::None => return taffy::compute_hidden_layout(ui, id),
-                Display::Flex => compute_flexbox_layout(ui, id, inputs),
-                _ if is_grid => compute_grid(ui, id, inputs),
-                _ => compute_block_layout(ui, id, inputs, None),
-            };
-            if inputs.run_mode == RunMode::PerformLayout {
-                compute_oof_layout(ui, id, &mut output);
-            } else if ui.work.nodes_laid_out != placed {
-                // Taffy places the insides of baseline-aligned items even to measure their row.
-                ui.nodes[i].cache.outdate_last();
-            }
-            output
-        })
     }
 }
 
@@ -213,13 +192,13 @@ fn measure_text(
     shapes: &mut ShapeCache,
     frame: u64,
     count: &mut u32,
-    known: taffy::Size<Option<f32>>,
-    available: taffy::Size<AvailableSpace>,
-) -> taffy::Size<f32> {
+    known: Size<Option<f32>>,
+    available: Size<AvailableSpace>,
+) -> Size<f32> {
     ensure_run(t, backend, shapes, frame, count);
     let line_height = t.style.line_height_px();
     if let (Some(width), Some(height)) = (known.width, known.height) {
-        return taffy::Size { width, height };
+        return Size { width, height };
     }
     let ellipsis = ellipsis_run(t, backend, shapes, frame);
     let run = t.run.as_ref().unwrap();
@@ -231,10 +210,7 @@ fn measure_text(
     };
     ensure_lines(t, limit, ellipsis.as_ref());
     let widest = widest_line(&t.lines, t.cut.is_some(), limit);
-    taffy::Size {
-        width: known.width.unwrap_or(widest),
-        height: known.height.unwrap_or(t.lines.len() as f32 * line_height),
-    }
+    Size { width: known.width.unwrap_or(widest), height: known.height.unwrap_or(t.lines.len() as f32 * line_height) }
 }
 
 /// The width of the widest line of a text laid out at `limit`. A cut text is
@@ -273,81 +249,22 @@ pub(crate) fn patches_in_place(t: &TextNode, new_run: &ShapedRun, new_text: &str
         && (!breaks_with_width || breaks_alike(old_run, &t.text, new_run, new_text))
 }
 
-impl LayoutContainingBlock for Ui {
-    type OofItemStyle<'a> = &'a taffy::Style;
-
-    fn get_oof_item_style(&self, id: TaffyId) -> Self::OofItemStyle<'_> {
-        &self.nodes[ix(id)].style
-    }
-
-    fn clear_hoisted_children(&mut self, id: TaffyId) {
-        self.nodes[ix(id)].hoisted.clear();
-    }
-
-    fn add_hoisted_children(&mut self, id: TaffyId, hoisted: &[TaffyId]) {
-        self.nodes[ix(id)].hoisted.extend_from_slice(hoisted);
-    }
-}
-
 /// Whether the layout of a node with this style reads the height of its parent:
-/// a percent in its height, its least height or its greatest height. Taffy
-/// reads the parent's height nowhere else to lay a node out.
-fn reads_parent_height(style: &taffy::Style) -> bool {
-    let percent = |length: taffy::style::CompactLength| length.tag() == taffy::style::CompactLength::PERCENT_TAG;
-    percent(style.size.height.into_raw())
-        || percent(style.min_size.height.into_raw())
-        || percent(style.max_size.height.into_raw())
+/// a percent in its height, its least height or its greatest height. Nothing else
+/// in a style needs the parent's height.
+fn reads_parent_height(style: &Style) -> bool {
+    matches!(style.size.height, Dimension::Percent(_))
+        || matches!(style.min_size.height, LengthPercentageAuto::Percent(_))
+        || matches!(style.max_size.height, LengthPercentageAuto::Percent(_))
 }
 
 /// The question as the cache keeps it: the parent's height is in it only when the node reads it.
-fn keyed(style: &taffy::Style, input: &LayoutInput) -> LayoutInput {
+pub(crate) fn keyed(style: &Style, input: &LayoutInput) -> LayoutInput {
     let mut keyed = *input;
     if keyed.parent_size.height.is_some() && !reads_parent_height(style) {
         keyed.parent_size.height = None;
     }
     keyed
-}
-
-impl CacheTree for Ui {
-    fn cache_get(&mut self, id: TaffyId, input: &LayoutInput) -> Option<LayoutOutput> {
-        let node = &mut self.nodes[ix(id)];
-        node.cache.get(&keyed(&node.style, input))
-    }
-
-    fn cache_store(&mut self, id: TaffyId, input: &LayoutInput, output: LayoutOutput) {
-        let node = &mut self.nodes[ix(id)];
-        node.cache.store(&keyed(&node.style, input), output)
-    }
-
-    fn cache_clear(&mut self, id: TaffyId) {
-        self.nodes[ix(id)].cache.clear();
-    }
-}
-
-impl LayoutFlexboxContainer for Ui {
-    type FlexboxContainerStyle<'a> = &'a taffy::Style;
-    type FlexboxItemStyle<'a> = &'a taffy::Style;
-
-    fn get_flexbox_container_style(&self, id: TaffyId) -> Self::FlexboxContainerStyle<'_> {
-        &self.nodes[ix(id)].style
-    }
-
-    fn get_flexbox_child_style(&self, id: TaffyId) -> Self::FlexboxItemStyle<'_> {
-        &self.nodes[ix(id)].style
-    }
-}
-
-impl LayoutBlockContainer for Ui {
-    type BlockContainerStyle<'a> = &'a taffy::Style;
-    type BlockItemStyle<'a> = &'a taffy::Style;
-
-    fn get_block_container_style(&self, id: TaffyId) -> Self::BlockContainerStyle<'_> {
-        &self.nodes[ix(id)].style
-    }
-
-    fn get_block_child_style(&self, id: TaffyId) -> Self::BlockItemStyle<'_> {
-        &self.nodes[ix(id)].style
-    }
 }
 
 /// Most layout passes one call of [`Ui::layout`] runs. Opening an anchored
@@ -386,6 +303,17 @@ impl Ui {
             self.lay_out_top(self.overlay_host);
         }
         self.clamp_scrolls();
+        self.give_layout_room_back();
+    }
+
+    /// Gives back the working memory that the last passes did not need.
+    fn give_layout_room_back(&mut self) {
+        self.layout_scratch.settle();
+        self.layout_changes.settle();
+        let (used, room) = (std::mem::take(&mut self.layout_queue_peak), self.layout_queue.capacity());
+        if let Some(keep) = self.layout_queue_keeper.settle(used, room, size_of::<(u32, u32)>()) {
+            self.layout_queue.shrink_to(keep);
+        }
     }
 
     /// Queues the nodes marked since the last pass, each once. A marked node
@@ -393,9 +321,9 @@ impl Ui {
     /// so only its cache goes. A pass over a chain of marked nodes is then one
     /// walk down the chain.
     fn queue_changes(&mut self) {
-        let marks = std::mem::take(&mut self.layout_changes);
         let mut siblings = (NONE, 0);
-        for &n in &marks {
+        for at in 0..self.layout_changes.len() {
+            let n = self.layout_changes[at];
             let parent = self.nodes[n as usize].parent;
             if parent != NONE && self.nodes[parent as usize].layout_marked && !self.placed_by_ancestor(n) {
                 self.nodes[n as usize].cache.clear();
@@ -406,9 +334,12 @@ impl Ui {
                 self.layout_queue.push((siblings.1, n));
             }
         }
-        for n in marks {
-            self.nodes[n as usize].layout_marked = false;
+        let Ui { nodes, layout_changes, .. } = self;
+        for &n in layout_changes.iter() {
+            nodes[n as usize].layout_marked = false;
         }
+        layout_changes.cut(0);
+        self.layout_queue_peak = self.layout_queue.len();
     }
 
     /// Takes nodes off the queue, the deepest first, until it is empty. A node
@@ -501,29 +432,39 @@ impl Ui {
 
     /// Asks `n` its questions again and returns whether an answer the parent
     /// relies on differs from the one kept. The questions stop at the first
-    /// that differs. A final layout whose scrollable overflow differs, but
+    /// that differs. A measurement is kept as its size, so one that now has margins to
+    /// collapse differs too. A final layout whose scrollable overflow differs, but
     /// reaches the parent the same way, is not a difference: the node keeps its
     /// new overflow for itself, if it is the last question.
     fn ask_again(&mut self, n: u32) -> bool {
         let mut asked = std::mem::take(&mut self.layout_asked);
-        self.nodes[n as usize].cache.take(&mut asked);
-        let id = taffy_id(&self.nodes, n);
+        self.nodes[n as usize].cache.take(&mut asked, &mut self.layout_scratch.asked);
         let last = asked.len().wrapping_sub(1);
         let mut differs = false;
+        let mut at = 0;
         for (k, question) in asked.iter().enumerate() {
-            let fresh = LayoutPartialTree::compute_child_layout(self, id, question.input);
+            let fresh = self.layout_child(n, &question.input);
             match &question.answer {
                 Answer::Size(size) => {
-                    if !same_size(fresh.size, *size, question.input.axis) {
+                    if fresh.has_margins() || !same_size(fresh.size, *size, question.input.axis) {
                         differs = true;
                         break;
                     }
                 }
                 Answer::Output(kept) => {
-                    if fresh == *kept {
+                    let kept_candidates = at..at + kept.candidates as usize;
+                    at = kept_candidates.end;
+                    let from = self.layout_scratch.candidates.len() - fresh.candidates as usize;
+                    let same_candidates =
+                        self.layout_scratch.candidates[from..] == self.layout_scratch.asked[kept_candidates];
+                    self.drop_candidates(&fresh);
+                    if same_candidates && fresh == *kept {
                         continue;
                     }
-                    if !same_but_overflow(&fresh, kept) || !self.reaches_parent_alike(n, &fresh, kept) {
+                    if !same_candidates
+                        || !same_but_overflow(&fresh, kept)
+                        || !self.reaches_parent_alike(n, &fresh, kept)
+                    {
                         differs = true;
                         break;
                     }
@@ -535,35 +476,39 @@ impl Ui {
         }
         asked.clear();
         self.layout_asked = asked;
+        self.layout_scratch.asked.cut(0);
         differs
     }
 
     /// Whether the two outputs give their parent the same scrollable overflow
     /// contribution: the same extents, on the axes the node's overflow lets reach
-    /// the parent. See [`overflow_reaching_parent`].
+    /// the parent. See [`overflow_reaching_parent`]. A grid, and whatever places a box out of
+    /// the flow, may give it another size than it answered, and the overflow counts from that
+    /// size. A grid takes the overflow of its children whatever `contain` says.
     fn reaches_parent_alike(&self, n: u32, fresh: &LayoutOutput, kept: &LayoutOutput) -> bool {
-        let style = &self.nodes[n as usize].style;
-        let (overflow, contain) = (style.overflow, style.contain);
-        overflow_reaching_parent(fresh, overflow, contain) == overflow_reaching_parent(kept, overflow, contain)
+        let node = &self.nodes[n as usize];
+        let in_grid =
+            node.parent != NONE && self.nodes[node.parent as usize].grid.as_ref().is_some_and(|g| g.container);
+        let contained = !in_grid && node.style.contain.contains_scrollable_overflow();
+        let sized_outside = in_grid || node.style.position.is_out_of_flow();
+        let reach = |o: &LayoutOutput| {
+            let size = if sized_outside { node.layout.size } else { o.size };
+            overflow_reaching_parent(node.style.overflow, contained, size, o.scrollable_overflow_rect)
+        };
+        reach(fresh) == reach(kept)
     }
 
     /// Sets the scrollable overflow of `n` as its own layout, through
-    /// `set_unrounded_layout`, so that touching and counting stay in one place.
-    fn set_own_overflow(&mut self, n: u32, rect: taffy::Rect<f32>) {
-        let id = taffy_id(&self.nodes, n);
-        let mut layout = self.nodes[n as usize].layout;
-        layout.scrollable_overflow_rect = rect;
-        LayoutPartialTree::set_unrounded_layout(self, id, &layout);
+    /// `set_layout`, so that touching and counting stay in one place.
+    fn set_own_overflow(&mut self, n: u32, rect: Rect<f32>) {
+        let layout = Layout { scrollable_overflow_rect: rect, ..self.nodes[n as usize].layout };
+        self.set_layout(n, &layout);
     }
 
     /// Lays out a node that has no parent: the page's root or the overlay host.
     fn lay_out_top(&mut self, n: u32) {
         self.nodes[n as usize].cache.clear();
-        let size = taffy::Size {
-            width: AvailableSpace::Definite(self.viewport.w),
-            height: AvailableSpace::Definite(self.viewport.h),
-        };
-        compute_root_layout(self, taffy_id(&self.nodes, n), size);
+        compute_root(self, n, Size { width: self.viewport.w, height: self.viewport.h });
     }
 
     /// Marks every node for layout from scratch. For tests and for comparing
@@ -581,44 +526,17 @@ impl Ui {
     }
 }
 
-/// Whether a measured size gives the same answer on the axes asked. Taffy
-/// only promises the axis asked, so the other one may differ.
-fn same_size(fresh: taffy::Size<f32>, kept: taffy::Size<f32>, axis: taffy::RequestedAxis) -> bool {
+/// Whether a measured size gives the same answer on the axes asked. Only the
+/// axis asked is promised, so the other one may differ.
+fn same_size(fresh: Size<f32>, kept: Size<f32>, axis: RequestedAxis) -> bool {
     match axis {
-        taffy::RequestedAxis::Horizontal => fresh.width == kept.width,
-        taffy::RequestedAxis::Vertical => fresh.height == kept.height,
-        taffy::RequestedAxis::Both => fresh == kept,
+        RequestedAxis::Horizontal => fresh.width == kept.width,
+        RequestedAxis::Vertical => fresh.height == kept.height,
+        RequestedAxis::Both => fresh == kept,
     }
 }
 
 /// Whether two outputs are the same in everything but their scrollable overflow rectangle.
 fn same_but_overflow(fresh: &LayoutOutput, kept: &LayoutOutput) -> bool {
-    let mut f = fresh.clone();
-    f.scrollable_overflow_rect = kept.scrollable_overflow_rect;
-    f == *kept
-}
-
-/// The extents a node gives its parent for scrollable overflow, as Taffy's
-/// `compute_scrollable_overflow_contribution` takes them from the node: on the
-/// axes its overflow lets escape, the rectangle's extents, otherwise its size.
-/// Taffy then places the contribution by the node's location. Two outputs with
-/// equal extents give the parent the same contribution wherever the parent places
-/// the node, so the parent is not asked again.
-fn overflow_reaching_parent(
-    output: &LayoutOutput,
-    overflow: taffy::Point<taffy::Overflow>,
-    contain: taffy::Contain,
-) -> [f32; 4] {
-    let is_scroll = overflow.x.is_scroll_container() || overflow.y.is_scroll_container();
-    let escapes =
-        |o: taffy::Overflow| !is_scroll && !contain.contains_scrollable_overflow() && o == taffy::Overflow::Visible;
-    let (px, py) = (escapes(overflow.x), escapes(overflow.y));
-    let rect = output.scrollable_overflow_rect;
-    let (w, h) = (output.size.width, output.size.height);
-    let end_w = if px { w.max(rect.right) } else { w };
-    let end_h = if py { h.max(rect.bottom) } else { h };
-    if end_w <= 0.0 || end_h <= 0.0 {
-        return [0.0; 4];
-    }
-    [if px { rect.left.min(0.0) } else { 0.0 }, end_w, if py { rect.top.min(0.0) } else { 0.0 }, end_h]
+    LayoutOutput { scrollable_overflow_rect: kept.scrollable_overflow_rect, ..*fresh } == *kept
 }

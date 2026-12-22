@@ -1,5 +1,5 @@
-//! Organza's platform-independent core: a retained tree of nodes, laid out with
-//! Taffy and encoded into per-layer GPU instances that are patched in place
+//! Organza's platform-independent core: a retained tree of nodes, laid out as
+//! in CSS and encoded into per-layer GPU instances that are patched in place
 //! when paint changes.
 //!
 //! A page draws nothing by itself. A platform crate such as `organza-macos` opens
@@ -56,15 +56,18 @@
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
+mod absolute_layout;
 mod access;
 mod anchor;
 mod app;
+mod block_layout;
 mod canvas;
 mod changes;
 mod color;
 mod drop;
 mod edit;
 mod el;
+mod flex_layout;
 mod focus;
 mod geom;
 mod glass;
@@ -83,17 +86,23 @@ mod input;
 mod keymap;
 mod layout;
 mod layout_cache;
+mod layout_math;
+mod layout_scratch;
+mod layout_types;
+mod leaf_layout;
 mod list;
 pub mod menu;
 mod overlay;
 mod path;
 mod raster;
 mod rich;
+mod root_layout;
 pub mod scene;
 mod scroll_metrics;
 mod selection;
 mod shadow;
 mod shelves;
+pub mod style;
 pub mod text;
 mod text_input;
 mod timing;
@@ -133,8 +142,6 @@ pub use tree::{FrameStats, Gradient, LayerKind, NodeId, Paint, Ring, Transform, 
 pub use trim::Trim;
 pub use window::WindowCommand;
 
-pub use taffy;
-
 #[cfg(test)]
 mod access_tests;
 #[cfg(test)]
@@ -153,6 +160,10 @@ mod input_tests;
 mod invariants_tests;
 #[cfg(test)]
 mod keymap_tests;
+#[cfg(test)]
+mod layout_record_tests;
+#[cfg(test)]
+mod layout_scratch_tests;
 #[cfg(test)]
 mod layout_tests;
 #[cfg(test)]

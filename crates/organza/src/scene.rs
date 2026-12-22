@@ -13,6 +13,7 @@ use crate::layout::{ellipsis_run, ensure_lines, ensure_run};
 use crate::rich::{Rule, StyledSpan, bg_pieces, for_each_part, rule_pieces};
 use crate::selection::SelectedRow;
 use crate::shadow::{Shadow, Slots, inset_instance, snap_width};
+use crate::style;
 use crate::text::{
     FontMetrics, GlyphKey, LineSpan, SUBPIXEL_VARIANTS, ShapedGlyph, ShapedRun, TextAlign, TextStyle, line_shift,
     usable_size,
@@ -367,7 +368,7 @@ impl Ui {
         let mut at = n;
         while at != NONE {
             let node = &self.nodes[at as usize];
-            if node.style.display == taffy::Display::None {
+            if node.style.display == style::Display::None {
                 return false;
             }
             if at != n {
@@ -789,7 +790,7 @@ impl Ui {
         for k in 0..self.nodes[n as usize].children.len() {
             let c = self.nodes[n as usize].children[k];
             let child = &self.nodes[c as usize];
-            if child.style.display == taffy::Display::None || job.covered.contains(&c) {
+            if child.style.display == style::Display::None || job.covered.contains(&c) {
                 continue;
             }
             let loc = child.layout.location;
@@ -809,7 +810,7 @@ impl Ui {
     /// `epoch`, and its subtree is plain. The layer's root may own its layer.
     fn can_rewrite(&self, n: u32, epoch: u32, is_layer_root: bool) -> bool {
         let node = &self.nodes[n as usize];
-        node.style.display != taffy::Display::None
+        node.style.display != style::Display::None
             && node.inst_epoch == epoch
             && node.copyable
             && !node.fades
@@ -824,7 +825,7 @@ impl Ui {
         let mut len = 0;
         for &c in &node.children {
             let child = &self.nodes[c as usize];
-            if child.style.display == taffy::Display::None {
+            if child.style.display == style::Display::None {
                 if child.inst_epoch != 0 {
                     return false;
                 }
@@ -876,7 +877,7 @@ impl Ui {
         is_layer_root: bool,
         enc: &mut Encoding,
     ) {
-        if self.nodes[n as usize].style.display == taffy::Display::None {
+        if self.nodes[n as usize].style.display == style::Display::None {
             self.nodes[n as usize].touched = false;
             self.forget_emitted(n);
             return;
@@ -973,7 +974,7 @@ impl Ui {
             let origin = Point { x: origin.x + loc.x, y: origin.y + loc.y };
             self.encode_node(c, origin, below, child_clip, false, enc);
             let child = &self.nodes[c as usize];
-            copyable &= child.style.display == taffy::Display::None || child.copyable;
+            copyable &= child.style.display == style::Display::None || child.copyable;
         }
         copyable
     }
@@ -1027,7 +1028,7 @@ impl Ui {
         node.inst_start = node.inst_start.wrapping_add(delta);
         for k in 0..node.children.len() {
             let c = self.nodes[n as usize].children[k];
-            if self.nodes[c as usize].style.display != taffy::Display::None {
+            if self.nodes[c as usize].style.display != style::Display::None {
                 self.shift_starts(c, delta);
             }
         }
@@ -1039,7 +1040,7 @@ impl Ui {
     }
 
     /// The box at `origin` of `size`, with both edges snapped to device pixels.
-    fn snapped_box(&self, origin: Point, size: taffy::Size<f32>) -> Rect {
+    fn snapped_box(&self, origin: Point, size: style::Size<f32>) -> Rect {
         let x0 = self.snap_to_device(origin.x);
         let y0 = self.snap_to_device(origin.y);
         Rect::new(
@@ -1241,7 +1242,7 @@ impl Ui {
 
     /// The box inside the border `b` of `rect`, with its edges on device pixels,
     /// and its corners: `radii` less the wider border at each.
-    fn padding_shape(&self, rect: Rect, b: taffy::Rect<f32>, radii: [f32; 4]) -> (Rect, Corners) {
+    fn padding_shape(&self, rect: Rect, b: style::Rect<f32>, radii: [f32; 4]) -> (Rect, Corners) {
         let inner = inside_border(rect, b);
         let (x, y) = (self.snap_to_device(inner.x), self.snap_to_device(inner.y));
         let (right, bottom) = (self.snap_to_device(inner.right()), self.snap_to_device(inner.bottom()));
@@ -1942,12 +1943,12 @@ fn array_rect([x0, y0, x1, y1]: [f32; 4]) -> Rect {
 }
 
 /// The box inside the border of the given widths: the padding box.
-fn inside_border(rect: Rect, b: taffy::Rect<f32>) -> Rect {
+fn inside_border(rect: Rect, b: style::Rect<f32>) -> Rect {
     rect.inset(Edges { top: b.top, right: b.right, bottom: b.bottom, left: b.left })
 }
 
 /// The widest of the border's sides.
-fn widest(b: taffy::Rect<f32>) -> f32 {
+fn widest(b: style::Rect<f32>) -> f32 {
     b.top.max(b.right).max(b.bottom).max(b.left)
 }
 
@@ -2034,7 +2035,7 @@ fn push_gradient(out: &mut Vec<Instance>, rect: Rect, data: [f32; 4], clip: [f32
 
 /// A box's border in colour `c`: one ring when all four sides match, else one
 /// bar per side that has a width.
-fn push_border(out: &mut Vec<Instance>, rect: Rect, data: [f32; 4], clip: [f32; 4], c: Color, b: taffy::Rect<f32>) {
+fn push_border(out: &mut Vec<Instance>, rect: Rect, data: [f32; 4], clip: [f32; 4], c: Color, b: style::Rect<f32>) {
     if uniform_border(b) {
         out.push(quad(rect, data, clip, Color::TRANSPARENT, c, b.top));
         return;
@@ -2059,7 +2060,7 @@ fn clamped_radii(radii: Corners, rect: Rect) -> [f32; 4] {
 }
 
 /// Whether the four sides of a border are the same width.
-fn uniform_border(b: taffy::Rect<f32>) -> bool {
+fn uniform_border(b: style::Rect<f32>) -> bool {
     b.top == b.right && b.top == b.bottom && b.top == b.left
 }
 

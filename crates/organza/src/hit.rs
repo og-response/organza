@@ -9,6 +9,7 @@ use std::cell::Cell;
 use std::ops::Range;
 
 use crate::geom::{Point, Rect};
+use crate::style;
 use crate::tree::{NONE, Ui};
 
 /// A start and an end along one axis.
@@ -145,7 +146,7 @@ impl Ui {
         let node = &self.nodes[c as usize];
         let t = node.paint.transform;
         let skipped =
-            node.style.display == taffy::Display::None || node.ignores_pointer || !(t.is_identity() || t.is_drawable());
+            node.style.display == style::Display::None || node.ignores_pointer || !(t.is_identity() || t.is_drawable());
         node.memo.reach.set(reach);
         node.memo.known.set(if skipped { Known::Skipped } else { Known::Drawn });
         (!skipped).then(|| self.extent_of(c, reach))

@@ -4,7 +4,7 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use organza::taffy::prelude::{Dimension, LengthPercentageAuto};
+use organza::style::{Dimension, LengthPercentageAuto};
 use organza::{AccessValue, Cursor, DragEvent, DragPhase, El, NodeId, Role, Slot, Ui, div};
 
 use crate::Theme;
@@ -39,11 +39,11 @@ impl Shared {
         ui.set_access(id, |a| a.value = AccessValue::Number { now: value, min: 0., max: 1. });
         if let Some(k) = self.knob.get() {
             ui.set_style(k, |s| {
-                s.inset.left = LengthPercentageAuto::percent(value);
+                s.inset.left = LengthPercentageAuto::Percent(value);
             });
         }
         if let Some(f) = self.fill.get() {
-            ui.set_style(f, |s| s.size.width = Dimension::percent(value));
+            ui.set_style(f, |s| s.size.width = Dimension::Percent(value));
         }
         self.on_change.call(ui, value);
     }
@@ -74,8 +74,8 @@ impl Theme {
             .h(4.)
             .rounded(2.)
             .bg(self.accent)
-            .style(|s| s.margin.left = LengthPercentageAuto::length(-KNOB / 2.))
-            .style(|s| s.size.width = Dimension::percent(value));
+            .style(|s| s.margin.left = LengthPercentageAuto::Length(-KNOB / 2.))
+            .style(|s| s.size.width = Dimension::Percent(value));
         let knob = div()
             .slot(&shared.knob)
             .absolute()
@@ -85,8 +85,8 @@ impl Theme {
             .bg(self.surface)
             .border(2.)
             .border_color(self.accent)
-            .style(|s| s.margin.left = LengthPercentageAuto::length(-KNOB / 2.))
-            .style(|s| s.inset.left = LengthPercentageAuto::percent(value));
+            .style(|s| s.margin.left = LengthPercentageAuto::Length(-KNOB / 2.))
+            .style(|s| s.inset.left = LengthPercentageAuto::Percent(value));
         let track = div().absolute().left(KNOB / 2.).right(KNOB / 2.).top(0.).bottom(0.).child(fill).child(knob);
         let (drag, keys) = (shared.clone(), shared);
         div()

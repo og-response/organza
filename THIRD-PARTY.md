@@ -13,7 +13,6 @@ declarations, in `crates/organza-macos/src/sys`.
 | `bitflags` | 2.13.2 | MIT OR Apache-2.0 |
 | `memchr` | 2.8.3 | Unlicense OR MIT |
 | `pulldown-cmark` | 0.13.6 | MIT |
-| `taffy` | 0.15.1 | MIT |
 | `unicase` | 2.10.0 | MIT OR Apache-2.0 |
 
 ## How this list is made
