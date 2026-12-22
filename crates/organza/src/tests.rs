@@ -440,6 +440,9 @@ pub(crate) fn random_el(rng: &mut Rng, depth: u32) -> El {
             t = t.line_clamp(1 + rng.below(2) as u32);
         }
         if rng.below(4) == 0 {
+            t = t.truncate_middle();
+        }
+        if rng.below(4) == 0 {
             t = t.whitespace_nowrap();
         }
         if rng.below(6) == 0 {

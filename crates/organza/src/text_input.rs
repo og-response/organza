@@ -129,7 +129,7 @@ pub(crate) struct CaretMap {
 
 impl CaretMap {
     pub(crate) fn of(t: &TextNode) -> Option<CaretMap> {
-        let run: &ShapedRun = t.run.as_deref()?;
+        let run: &ShapedRun = t.drawn().0?;
         Some(CaretMap {
             glyphs: run.glyphs.iter().map(|g| (g.cluster as usize, g.x)).collect(),
             lines: t.lines.clone(),

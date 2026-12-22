@@ -25,7 +25,7 @@ use crate::rich::{Span, StyledSpan, joined, resolve_spans, same_run, shape_text}
 use crate::scene::{Cmd, Instance};
 use crate::shadow::Shadows;
 use crate::style::{self, Dimension, Display, Overflow, Style};
-use crate::text::{FontId, LineSpan, ShapeCache, ShapedRun, TextBackend, TextStyle};
+use crate::text::{Ellipsis, FontId, LineSpan, ShapeCache, ShapedRun, TextBackend, TextStyle};
 use crate::text_input::{Input, input_parts};
 use crate::timing::{Anim, Shown, Timed, Timing, Velocity};
 
@@ -308,6 +308,8 @@ impl Paint {
 pub(crate) const SPARE_TEXTS: usize = 512;
 /// A removed text part whose lines have room for more than this is not kept.
 const SPARE_TEXT_LINES: usize = 16;
+/// Nor is the memory of a cut with room for more glyphs than this.
+const SPARE_CUT_GLYPHS: usize = 256;
 /// A freed node keeps the room of its children for the node that takes its place, up to this many.
 const KEPT_CHILDREN: usize = 16;
 /// Freed layers keep the room of their lists for the layers that take their places: this many of them, each with
@@ -326,11 +328,26 @@ pub(crate) struct TextNode {
     pub lines: Vec<LineSpan>,
     /// The width `lines` were wrapped at; NaN when they are stale.
     pub lines_width: f32,
-    /// The shaped "…" when the line limit cut the text in `lines`. `None` when nothing is cut.
+    /// The shaped "…" when the line limit cut the text in `lines`. For a text that is cut in its middle, all that
+    /// is drawn: the glyphs that stay, with the "…" between them. `None` when nothing is cut.
     pub cut: Option<Rc<ShapedRun>>,
 }
 
 impl TextNode {
+    /// Whether the text is cut in its middle when it does not fit.
+    pub(crate) fn cuts_middle(&self) -> bool {
+        let one_line = self.style.max_lines == 1 || (self.style.max_lines > 0 && !self.style.wrap);
+        self.style.ellipsis == Ellipsis::Middle && one_line && !self.text.contains('\n')
+    }
+
+    /// The run that `lines` are the lines of, and the "…" after the last one.
+    pub(crate) fn drawn(&self) -> (Option<&Rc<ShapedRun>>, Option<&Rc<ShapedRun>>) {
+        match &self.cut {
+            Some(cut) if self.cuts_middle() => (Some(cut), None),
+            cut => (self.run.as_ref(), cut.as_ref()),
+        }
+    }
+
     /// The width the lines of the text are made for, in a content box `content_w` wide.
     pub(crate) fn wrap_width(&self, content_w: f32) -> f32 {
         if self.style.wrap || self.style.max_lines > 0 { content_w } else { f32::INFINITY }
@@ -1251,7 +1268,8 @@ impl Ui {
         if let Some(run) = t.run.take() {
             self.shapes.keep_composed(run);
         }
-        t.cut = None;
+        // What a cut in the middle was written into serves the next one. A lone ellipsis is the shape cache's too.
+        t.cut = t.cut.take().filter(|cut| Rc::strong_count(cut) == 1 && cut.glyphs.capacity() <= SPARE_CUT_GLYPHS);
         t.lines.clear();
         self.spare_texts.push(t);
     }

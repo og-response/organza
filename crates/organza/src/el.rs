@@ -17,7 +17,7 @@ use crate::image::{Fit, ImageFill, ImageId};
 use crate::input::{Cursor, DragEvent, PressEvent};
 use crate::scroll_metrics::ScrollMetrics;
 use crate::shadow::{Shadow, Shadows};
-use crate::text::{LineHeight, TextAlign, TextStyle};
+use crate::text::{Ellipsis, LineHeight, TextAlign, TextStyle};
 use crate::text_input::InputSpec;
 use crate::timing::{Animation, EnterFn, Timing};
 use crate::tree::{Gradient, LayerKind, NodeId, Paint, Ring, Ui};
@@ -165,6 +165,7 @@ pub(crate) struct TextRefine {
     pub italic: Option<bool>,
     pub wrap: Option<bool>,
     pub max_lines: Option<u32>,
+    pub ellipsis: Option<Ellipsis>,
     pub align: Option<TextAlign>,
     pub underline: Option<bool>,
     pub line_through: Option<bool>,
@@ -203,6 +204,9 @@ impl TextRefine {
         }
         if let Some(v) = self.max_lines {
             s.max_lines = v;
+        }
+        if let Some(v) = self.ellipsis {
+            s.ellipsis = v;
         }
         if let Some(v) = self.align {
             s.align = v;
@@ -1256,12 +1260,21 @@ impl El {
     /// Limits the text to `n` lines. Text left out ends the last line in "…". 0 takes the limit away.
     /// The limit is inherited, as `whitespace_nowrap` is, and a nearer setting wins.
     pub fn line_clamp(mut self, n: u32) -> Self {
-        self.refine().max_lines = Some(n);
+        let refine = self.refine();
+        (refine.max_lines, refine.ellipsis) = (Some(n), Some(Ellipsis::End));
         self
     }
     /// Keeps the text on one line, ending it in "…" when it does not fit. The same as `line_clamp(1)`.
     pub fn truncate(self) -> Self {
         self.line_clamp(1)
+    }
+    /// Keeps the text on one line, with "…" in its middle when it does not fit, so that both its start and its
+    /// end stay in view. For what differs at its end: a path, a number, a name with an ending. A text with a
+    /// newline in it is cut at its end. It is inherited, and a nearer `line_clamp` or `truncate` wins.
+    pub fn truncate_middle(mut self) -> Self {
+        let refine = self.refine();
+        (refine.max_lines, refine.ellipsis) = (Some(1), Some(Ellipsis::Middle));
+        self
     }
 
     // Events.

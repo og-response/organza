@@ -285,6 +285,7 @@ fn samples(ui: &mut Ui) {
         .child(text("One line, cut at the edge").whitespace_nowrap().w(160.).overflow_hidden())
         .child(text("Two lines at most, then an ellipsis when text is left out").w(160.).line_clamp(2))
         .child(text("One line, ending in an ellipsis").truncate().w(160.))
+        .child(text("Quarterly report, third draft.pdf").truncate_middle().w(160.))
         .child(text("Centred in its box").text_center().w(240.))
         .child(text("Right, in italic").text_right().italic().w(240.))
         .child(text("Underlined and struck through").underline().line_through())
@@ -297,6 +298,12 @@ fn samples(ui: &mut Ui) {
 ends in `…`. `truncate()` is `line_clamp(1)`. The limit is a text style, so the texts
 under an element inherit it, as they inherit `whitespace_nowrap`, and a nearer
 setting wins. A text input ignores it. `line_clamp(0)` takes the limit away.
+
+`truncate_middle()` keeps a text on one line and puts the `…` in its middle, so its
+start and its end are both in view. Use it for texts that differ at their end: a path,
+a number, a name with an ending. The two parts are about as wide as each other. A
+selection or a copy that spans the `…` holds the text it stands for. A text with a
+newline in it is cut at its end.
 
 `text_left()`, `text_center()` and `text_right()` place each line in the text's
 box: a centred or right-aligned line moves inside the box, and the box keeps its

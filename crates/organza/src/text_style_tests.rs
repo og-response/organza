@@ -310,3 +310,61 @@ fn a_character_that_shows_nothing_gets_no_spacing() {
         assert_eq!(glyph_xs(&ui), vec![0., 7., 12.], "{hidden:?}");
     }
 }
+
+/// What a text of 5 px characters looks like in a box `w` px wide, next to `shown` written out.
+fn looks_like(el: El, w: f32, shown: &str) {
+    let live = ui(div().w(w).child(el.text_size(10.)));
+    let written = ui(div().w(w).child(text(shown).text_size(10.).whitespace_nowrap()));
+    let glyphs = |u: &Ui| all_instances(u).iter().map(|i| (i.rect, i.data)).collect::<Vec<_>>();
+    assert!(!glyphs(&written).is_empty());
+    assert_eq!(glyphs(&live), glyphs(&written), "{shown:?} at {w}");
+}
+
+#[test]
+fn a_text_cut_in_its_middle_is_drawn_as_its_start_and_its_end_around_an_ellipsis() {
+    looks_like(text("a-long-name.txt").truncate_middle(), 50., "a-lon….txt");
+    looks_like(text("a-long-name.txt").truncate_middle(), 75., "a-long-name.txt");
+    looks_like(text("a long name.txt").truncate_middle().whitespace_nowrap(), 50., "a lon….txt");
+    looks_like(text("one\ntwo.txt").truncate_middle(), 50., "one…");
+}
+
+#[test]
+fn a_text_cut_in_its_middle_shows_as_much_in_a_box_that_is_as_wide_as_it() {
+    for w in 10..70 {
+        let label = || text("a bcdefgh ij.txt").text_size(10.).truncate_middle();
+        let wide = ui(div().w(w as f32).child(label()));
+        let fitted = ui(div().w(w as f32).flex_col().items_start().child(label()));
+        assert_eq!(all_instances(&fitted), all_instances(&wide), "at {w}");
+    }
+}
+
+#[test]
+fn a_cut_in_the_middle_is_inherited_and_a_nearer_limit_wins() {
+    let inside = |el: El| ui(div().w(40.).truncate_middle().child(el.text_size(10.)));
+    let shown = |u: &Ui| all_instances(u).iter().map(|i| (i.rect, i.data)).collect::<Vec<_>>();
+    let written = |s: &str| shown(&ui(div().w(40.).child(text(s).text_size(10.).whitespace_nowrap())));
+    assert_eq!(shown(&inside(text("abcdefghij"))), written("abcd…hij"));
+    assert_eq!(shown(&inside(text("abcdefghij").truncate())), written("abcdefg…"));
+    let two = shown(&inside(text("abcd efgh ijkl").line_clamp(2)));
+    assert_eq!(two, shown(&ui(div().w(40.).child(text("abcd efgh ijkl").text_size(10.).line_clamp(2)))));
+}
+
+#[test]
+fn a_text_cut_in_its_middle_follows_its_box_and_its_words() {
+    let (row, label) = (Slot::default(), Slot::default());
+    let mut u = ui(div().w(40.).slot(&row).child(text("abcdefghij").text_size(10.).truncate_middle().slot(&label)));
+    let shown = |u: &Ui| all_instances(u).iter().map(|i| (i.rect, i.data)).collect::<Vec<_>>();
+    let written = |s: &str| shown(&ui(div().child(text(s).text_size(10.).whitespace_nowrap())));
+    u.set_style(row.get().unwrap(), |s| s.size.width = style::Dimension::Length(100.));
+    u.prepare();
+    assert_eq!(shown(&u), written("abcdefghij"));
+    u.set_style(row.get().unwrap(), |s| s.size.width = style::Dimension::Length(30.));
+    u.prepare();
+    assert_eq!(shown(&u), written("abc…ij"));
+    u.set_text(label.get().unwrap(), "0123456789");
+    u.prepare();
+    assert_eq!(shown(&u), written("012…89"));
+    u.set_text(label.get().unwrap(), "01");
+    u.prepare();
+    assert_eq!(shown(&u), written("01"));
+}

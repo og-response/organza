@@ -563,3 +563,12 @@ fn on_an_upright_page_a_press_lands_in_the_text_nearest_up_and_down_and_then_sid
         }
     }
 }
+
+#[test]
+fn a_selection_over_a_text_cut_in_its_middle_holds_what_is_left_out_too() {
+    // "abc…hij": the ellipsis is from 15 to 20.
+    let mut u = ui(div().w(35.).selectable().child(line("abcdefghij").truncate_middle()));
+    drag(&mut u, at(10., 10.), at(25., 10.));
+    assert_eq!(u.selected_text().as_deref(), Some("cdefgh"));
+    assert_eq!(fills(&u), [[10., 0., 15., 20.]]);
+}

@@ -55,7 +55,7 @@ dependencies. The full guide is in [docs/GUIDE.md](docs/GUIDE.md).
 - **Text**: shaping and wrapping with a shaping cache, a glyph atlas that grows,
   colour emoji, sizes, weights, italic, line heights, letter spacing, alignment,
   underline and strikethrough, tabular numbers and line limits with an ellipsis (`line_clamp`,
-  `truncate`).
+  `truncate`, `truncate_middle`).
 - **Text input**: single and multi-line editing, selection, word and line
   motions, a caret, placeholders, the system clipboard, undo and redo, and IME
   composition.

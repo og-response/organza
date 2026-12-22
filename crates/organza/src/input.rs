@@ -519,7 +519,7 @@ impl Ui {
             return None;
         }
         let line = t.lines.get((y / t.style.line_height_px()) as usize)?;
-        link_at(t.run.as_ref()?, line, &t.spans, x - line_shift(t.style.align, content.w, line.width))
+        link_at(t.drawn().0?, line, &t.spans, x - line_shift(t.style.align, content.w, line.width))
     }
 
     /// Lays out the lines of the text `n` for its box if it has an `on_span_click` handler and

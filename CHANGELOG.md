@@ -73,3 +73,5 @@ and [ROADMAP.md](ROADMAP.md#done).
 - `El::on_press`: a press of any pointer button, with the count of presses in a row, the modifier keys and the point,
   for a double press or a context menu. `PressEvent`, `PointerButton` and `Event::ButtonDown` come with it. On macOS a
   Control-click is now a press of the secondary button, and it no longer clicks.
+- `El::truncate_middle`: a text on one line with the `…` in its middle, so that its start and its end are both in view.
+  `TextStyle` has a new field for it, `ellipsis`, and `text::Ellipsis` says where the `…` stands.
