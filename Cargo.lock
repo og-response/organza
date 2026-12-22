@@ -1337,6 +1337,7 @@ name = "organza-shell"
 version = "0.1.0"
 dependencies = [
  "organza",
+ "unicode-bidi",
 ]
 
 [[package]]

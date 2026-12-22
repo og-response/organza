@@ -12,3 +12,7 @@ rust-version.workspace = true
 
 [dependencies]
 organza.workspace = true
+
+# The levels of direction are compared with its.
+[dev-dependencies]
+unicode-bidi = { version = "0.3.18", default-features = false, features = ["std", "hardcoded-data"] }

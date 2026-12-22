@@ -11,10 +11,12 @@
 //!   allocation, from advances it learned from the system's answers.
 //! - [`outline`] reads the outline of a glyph, and [`raster`] draws it: grey, without hints, at a quarter of a pixel.
 //! - [`layers`] draws the emoji that are outlines in layers.
+//! - [`directions`] has the direction of each character, for a system that does not say it.
 //!
 //! What a text needs is made when the first one needs it, and [`TextBackend::release`] gives back all of it that can
 //! be made again: the atlases, what was learned, what was read from the fonts and the memory that shaping keeps.
 
+pub mod directions;
 pub mod faces;
 pub mod layers;
 pub mod outline;
