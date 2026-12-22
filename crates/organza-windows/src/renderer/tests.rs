@@ -112,12 +112,15 @@ fn shortcut_page(backdrop: u32, alpha: f32) -> El {
 
 #[test]
 fn the_shortcuts_change_no_pixel() {
-    for (backdrop, alpha) in [(0xfafafa, 1.), (0xfafafa, 0.5), (0x101418, 1.)] {
+    // Only the rasterizer has narrow shaders.
+    let devices = [false, true].into_iter();
+    let pages = [(0xfafafa, 1.), (0xfafafa, 0.5), (0x101418, 1.)];
+    for (software, (backdrop, alpha)) in devices.flat_map(|software| pages.map(|page| (software, page))) {
         for scale in [1., 1.5, 2.] {
             let (w, h) = (160., 140.);
             let (pw, ph) = ((w * scale) as usize, (h * scale) as usize);
             let draw = |shortcuts: Shortcuts| {
-                let mut renderer = Renderer::new().unwrap();
+                let mut renderer = renderer_on(software, false);
                 painter(&mut renderer).shortcuts = shortcuts;
                 let mut ui = Ui::new(Box::new(FakeText::default()), size(w, h), scale, shortcut_page(backdrop, alpha));
                 ui.prepare();
@@ -142,12 +145,64 @@ fn the_shortcuts_change_no_pixel() {
                 }
                 assert!(
                     inside.is_empty(),
-                    "{shortcuts:?}, backdrop {backdrop:06x} alpha {alpha} scale {scale}: {} pixels differ, \
+                    "software {software}, {shortcuts:?}, backdrop {backdrop:06x} alpha {alpha} scale {scale}: {} pixels differ, \
                      the first (x, y, with, without): {:?}",
                     inside.len(),
                     &inside[..inside.len().min(8)]
                 );
             }
+        }
+    }
+}
+
+/// The distance outside of a box around the centre, with `half` its size and `r` its corners.
+fn outside_box(at: [f32; 2], half: [f32; 2], r: f32) -> f32 {
+    let [x, y] = [at[0].abs() - half[0] + r, at[1].abs() - half[1] + r];
+    x.max(0.).hypot(y.max(0.)) + x.max(y).min(0.) - r
+}
+
+#[test]
+fn a_box_has_its_fill_its_border_and_its_corners_where_the_distance_says() {
+    // Each box is in the middle of a cell.
+    const CELL: [f32; 2] = [60., 40.];
+    const HALF: [f32; 2] = [25., 15.];
+    let boxes = |column: usize, row: usize| ([0., 3., 12.][column], [0., 1., 6.][row]);
+    for scale in [1., 2., 3.] {
+        let mut page = div().size_full();
+        for (column, row) in (0..9).map(|n| (n % 3, n / 3)) {
+            let (radius, border) = boxes(column, row);
+            page = page.child(
+                div()
+                    .absolute()
+                    .left(column as f32 * CELL[0] + CELL[0] / 2. - HALF[0])
+                    .top(row as f32 * CELL[1] + CELL[1] / 2. - HALF[1])
+                    .w(HALF[0] * 2.)
+                    .h(HALF[1] * 2.)
+                    .rounded(radius)
+                    .border(border)
+                    .border_color(rgb(0x0000ff))
+                    .bg(rgb(0xff0000)),
+            );
+        }
+        let whole = CELL.map(|side| side * 3.);
+        let mut ui = Ui::new(Box::new(FakeText::default()), size(whole[0], whole[1]), scale, page);
+        ui.prepare();
+        let [w, h] = whole.map(|side| (side * scale) as usize);
+        let bytes = Renderer::new().unwrap().capture(&ui, w, h).unwrap();
+        for (x, y) in (0..h).flat_map(|y| (0..w).map(move |x| (x, y))) {
+            let at = [(x as f32 + 0.5) / scale, (y as f32 + 0.5) / scale];
+            let (radius, border) = boxes((at[0] / CELL[0]) as usize, (at[1] / CELL[1]) as usize);
+            let at = [at[0] % CELL[0] - CELL[0] / 2., at[1] % CELL[1] - CELL[1] / 2.];
+            let covered = (0.5 - outside_box(at, HALF, radius) * scale).clamp(0., 1.);
+            let inner = outside_box(at, HALF.map(|side| side - border), (radius - border).max(0.));
+            let edge = if border > 0. { (0.5 + inner * scale).clamp(0., 1.) } else { 0. };
+            // Blue, green and red over the white page.
+            let expect = [edge, 0., 1. - edge].map(|c| (c * covered + 1. - covered) * 255.);
+            let got = pixel(&bytes, w, x, y);
+            assert!(
+                expect.iter().zip(got).all(|(e, g)| (e - f32::from(g)).abs() <= 1.),
+                "scale {scale}, radius {radius}, border {border}, at {x}, {y}: {got:?} and not {expect:?}"
+            );
         }
     }
 }

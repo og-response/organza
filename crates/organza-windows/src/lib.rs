@@ -4,7 +4,6 @@
 #![cfg(windows)]
 #![warn(missing_docs)]
 
-#[cfg_attr(not(test), expect(dead_code, reason = "the window lends its page to it"))]
 mod access;
 mod atlas;
 mod border;
@@ -12,7 +11,7 @@ mod clipboard;
 mod clock;
 mod cover;
 mod decode;
-#[expect(dead_code, reason = "the window shows them for its page")]
+mod display;
 mod file_dialog;
 mod files;
 mod headless;

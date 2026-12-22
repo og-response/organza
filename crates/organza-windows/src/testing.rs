@@ -29,6 +29,7 @@ unsafe extern "system" {
         security: *const c_void,
     ) -> Handle;
     safe fn SetThreadDesktop(desktop: Handle) -> i32;
+    safe fn GetThreadDesktop(thread: u32) -> Handle;
     fn CreateWindowStationW(name: *const u16, flags: u32, access: u32, security: *const c_void) -> Handle;
     safe fn SetProcessWindowStation(station: Handle) -> i32;
 }
@@ -36,6 +37,7 @@ unsafe extern "system" {
 #[allow(non_snake_case)]
 #[link(name = "kernel32", kind = "raw-dylib")]
 unsafe extern "system" {
+    safe fn GetCurrentThreadId() -> u32;
     fn CreateMutexW(security: *const c_void, owned: i32, name: *const u16) -> Handle;
 }
 
@@ -48,6 +50,15 @@ fn leave_the_desktop() {
     // lives until the program ends.
     let desktop = unsafe { CreateDesktopW(name.as_ptr(), ptr::null(), ptr::null(), 0, GENERIC_ALL, ptr::null()) };
     assert_ne!(SetThreadDesktop(desktop), 0, "{}", std::io::Error::last_os_error());
+}
+
+/// `work` for another thread, which does it on the desktop of this one.
+pub(crate) fn on_this_desktop(work: impl FnOnce() + Send) -> impl FnOnce() + Send {
+    let desktop = GetThreadDesktop(GetCurrentThreadId()) as usize;
+    move || {
+        assert_ne!(SetThreadDesktop(desktop as Handle), 0, "{}", std::io::Error::last_os_error());
+        work();
+    }
 }
 
 /// Runs `test` on a thread of its own, on a desktop that nobody sees. The thread

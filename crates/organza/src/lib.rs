@@ -79,6 +79,7 @@ mod grid_item;
 mod grid_layout;
 mod grid_tracks;
 pub mod hash;
+mod hash_slots;
 mod history;
 mod hit;
 mod icon;

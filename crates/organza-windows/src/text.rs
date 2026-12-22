@@ -233,6 +233,7 @@ impl TextBackend for Text {
 
     /// Also whether an atlas lost its pixels, with the device they were on: all of them are to be drawn again.
     fn out_of_room(&mut self) -> bool {
+        // Both are asked: each says so once.
         let lost = self.mask.borrow_mut().take_lost() | self.colour.borrow_mut().take_lost();
         std::mem::take(&mut self.out_of_room) | lost
     }

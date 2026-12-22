@@ -2,7 +2,7 @@
 //! the layer's version changes, one draw per plan item. Each frame is encoded
 //! and submitted at once, so one uniform buffer serves every item.
 //!
-//! On a software adapter (WARP, lavapipe, llvmpipe) the CPU shades every
+//! On a software adapter (lavapipe, llvmpipe) the CPU shades every
 //! pixel, and three things change: the kinds that read no texture draw with a
 //! second pipeline whose shader reads none, each call's instances are drawn in
 //! batches of one pipeline ([`crate::batch`]), and a frame is drawn over the
@@ -10,7 +10,6 @@
 
 use std::io;
 use std::ops::Range;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use organza::hash::FastMap;
@@ -89,13 +88,6 @@ pub struct Renderer {
     /// The picture group of each image. A group holds its view, and the view
     /// its texture. It is made once and no atlas change makes it again.
     images: FastMap<ImageId, wgpu::BindGroup>,
-    /// How many images may be alive at once: what the DX12 descriptor heap holds,
-    /// see [`image_capacity`]. No cap on other backends.
-    image_cap: usize,
-    /// Images removed whose bind groups the GPU may still read, so that their
-    /// descriptors are not free yet. Counted against the cap until the work
-    /// that could read them is done.
-    retiring: Arc<AtomicUsize>,
     layers: Vec<GpuLayer>,
     /// The uniform buffer, its capacity and its group (3), which holds the
     /// buffer and the sampler. Made again only when the buffer grows.
@@ -189,50 +181,6 @@ fn pick_alpha_mode(modes: &[wgpu::CompositeAlphaMode]) -> wgpu::CompositeAlphaMo
     modes.first().copied().unwrap_or(wgpu::CompositeAlphaMode::Auto)
 }
 
-/// The size of the DX12 descriptor heap on Windows. wgpu sizes the heap by
-/// `max_non_sampler_bindings`, one million by default, and the heap is paid for
-/// whether it is used or not. See [`image_capacity`] for the images it holds.
-const DX12_BINDINGS: u32 = 16_384;
-
-/// Descriptors kept free for the other groups: the uniform group, the two atlas
-/// groups and the blank one take one each, and a group that an atlas change
-/// or a bigger uniform buffer replaces keeps its descriptor until the GPU is
-/// done with the frames that read it.
-const DX12_RESERVED_DESCRIPTORS: usize = 256;
-
-/// How many images may be alive at once with a DX12 descriptor heap of
-/// `bindings` descriptors. An image group holds one texture, so one descriptor
-/// (wgpu-hal 30.0.2 `dx12/device.rs` `create_bind_group`, line 1634: a texture
-/// takes one view; a sampler would add a view of a buffer of sampler indices,
-/// line 1762). Every group the renderer makes holds one descriptor, so the heap
-/// cannot be too fragmented to take the next one. A full heap makes wgpu lose
-/// the device, so the renderer never asks for a bind group past this number.
-fn image_capacity(bindings: u32) -> usize {
-    (bindings as usize).saturating_sub(DX12_RESERVED_DESCRIPTORS)
-}
-
-/// The device a renderer asks for, with the adapter's limits. Windows asks for
-/// less memory, see [`device_descriptor_for`]. Other systems keep wgpu's defaults.
-fn device_descriptor(limits: wgpu::Limits) -> wgpu::DeviceDescriptor<'static> {
-    device_descriptor_for(limits, cfg!(windows))
-}
-
-/// The device for `limits`. With `windows`, DX12 gets a descriptor heap of
-/// [`DX12_BINDINGS`] (a lower limit of the adapter stays) and device memory in
-/// blocks of 1 to 4 MiB, where wgpu reserves large blocks up front.
-///
-/// An app with more live images than the heap holds does not lose the device:
-/// the renderer stops at [`image_capacity`] and the images past it are not
-/// drawn, see `Renderer::upload_image`.
-fn device_descriptor_for(mut limits: wgpu::Limits, windows: bool) -> wgpu::DeviceDescriptor<'static> {
-    let mut memory_hints = wgpu::MemoryHints::default();
-    if windows {
-        limits.max_non_sampler_bindings = limits.max_non_sampler_bindings.min(DX12_BINDINGS);
-        memory_hints = wgpu::MemoryHints::Manual { suballocated_device_memory_block_size: (1 << 20)..(4 << 20) };
-    }
-    wgpu::DeviceDescriptor { required_limits: limits, memory_hints, ..Default::default() }
-}
-
 /// `descriptor` without the validation of indirect draws. Organza draws no
 /// indirect, and the validation compiles extra shaders when the instance starts.
 /// Every other flag stays.
@@ -290,12 +238,7 @@ impl Renderer {
         };
         let software = is_software(&adapter.get_info());
         let partial = wants_partial(software) && copies_in;
-        let descriptor = device_descriptor(adapter.limits());
-        let image_cap = if adapter.get_info().backend == wgpu::Backend::Dx12 {
-            image_capacity(descriptor.required_limits.max_non_sampler_bindings)
-        } else {
-            usize::MAX
-        };
+        let descriptor = wgpu::DeviceDescriptor { required_limits: adapter.limits(), ..Default::default() };
         let (device, queue) =
             pollster::block_on(adapter.request_device(&descriptor)).map_err(|e| io_error("no GPU device", e))?;
         drop(setup);
@@ -452,8 +395,6 @@ impl Renderer {
             generations: (0, 0),
             blank,
             images: FastMap::default(),
-            image_cap,
-            retiring: Arc::new(AtomicUsize::new(0)),
             layers: Vec::new(),
             uniforms: None,
             clear: wgpu::Color { r: 1., g: 1., b: 1., a: 1. },
@@ -579,21 +520,7 @@ impl Renderer {
                 *gpu = GpuLayer::default();
             }
         }
-        let before = self.images.len();
         self.images.retain(|id, _| ui.image(*id).is_some());
-        let removed = before - self.images.len();
-        self.retire(removed);
-    }
-
-    /// Counts `removed` images against the cap until the GPU is done with them.
-    fn retire(&self, removed: usize) {
-        if removed > 0 {
-            self.retiring.fetch_add(removed, Ordering::Relaxed);
-            let retiring = self.retiring.clone();
-            self.queue.on_submitted_work_done(move || {
-                retiring.fetch_sub(removed, Ordering::Relaxed);
-            });
-        }
     }
 
     /// Gives GPU memory back that a window at rest does not need: the
@@ -606,8 +533,7 @@ impl Renderer {
         self.layers = Vec::new();
         if how == Trim::Hidden {
             self.uniforms = None;
-            let images = std::mem::take(&mut self.images).len();
-            self.retire(images);
+            self.images = FastMap::default();
             if let Some(partial) = &mut self.partial {
                 partial.canvas = None;
                 partial.tracker = tracker();
@@ -620,11 +546,7 @@ impl Renderer {
     }
 
     /// Makes the picture group of an image, uploading its pixels the first
-    /// time it is drawn. An image that has no pixels is not drawn. An image
-    /// past the cap (on DX12, what the descriptor heap holds, counting the
-    /// removed images the GPU may still read) is not drawn either, and is tried
-    /// again on the next frame. The cap is ours because a full heap would make
-    /// wgpu lose the device. The other images are not affected.
+    /// time it is drawn. An image that has no pixels is not drawn.
     fn upload_image(&mut self, ui: &Ui, id: ImageId) {
         if self.images.contains_key(&id) {
             return;
@@ -632,9 +554,6 @@ impl Renderer {
         let Some(image) = ui.image(id) else { return };
         let (width, height) = (image.width, image.height);
         if width == 0 || height == 0 {
-            return;
-        }
-        if self.images.len() + self.retiring.load(Ordering::Relaxed) >= self.image_cap {
             return;
         }
         let usage = wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST;
@@ -1043,8 +962,7 @@ fn placeholder(device: &wgpu::Device, format: wgpu::TextureFormat) -> wgpu::Text
     texture.create_view(&wgpu::TextureViewDescriptor::default())
 }
 
-/// A group of one texture: an atlas, or the picture of an image. One texture
-/// and nothing else, so that a group takes one DX12 descriptor.
+/// A group of one texture: an atlas, or the picture of an image.
 fn texture_group(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, view: &wgpu::TextureView) -> wgpu::BindGroup {
     device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("organza texture"),
@@ -1328,21 +1246,6 @@ mod tests {
     fn the_image_map_uses_the_workspace_hasher() {
         fn fx<K, V>(_: &FastMap<K, V>) {}
         fx(&Renderer::new().unwrap().images);
-    }
-
-    #[test]
-    fn windows_asks_for_a_small_descriptor_heap_and_small_memory_blocks() {
-        let descriptor = device_descriptor_for(wgpu::Limits::default(), true);
-        assert_eq!(descriptor.required_limits.max_non_sampler_bindings, DX12_BINDINGS);
-        match descriptor.memory_hints {
-            wgpu::MemoryHints::Manual { suballocated_device_memory_block_size } => {
-                assert_eq!(suballocated_device_memory_block_size, (1 << 20)..(4 << 20))
-            }
-            _ => panic!("Windows takes manual memory hints"),
-        }
-        let mut rest = descriptor.required_limits;
-        rest.max_non_sampler_bindings = wgpu::Limits::default().max_non_sampler_bindings;
-        assert_eq!(rest, wgpu::Limits::default(), "only the bindings differ");
     }
 
     #[test]
@@ -1865,84 +1768,6 @@ mod tests {
     }
 
     #[test]
-    fn the_image_capacity_of_a_heap_is_its_descriptors_less_the_reserve() {
-        assert_eq!(image_capacity(DX12_BINDINGS), 16_128);
-        assert_eq!(image_capacity(DX12_BINDINGS) + DX12_RESERVED_DESCRIPTORS, DX12_BINDINGS as usize);
-        assert_eq!(image_capacity(1_000_000), 1_000_000 - DX12_RESERVED_DESCRIPTORS);
-        assert_eq!(image_capacity(DX12_RESERVED_DESCRIPTORS as u32), 0);
-        assert_eq!(image_capacity(100), 0);
-        assert_eq!(image_capacity(0), 0);
-    }
-
-    #[test]
-    fn images_past_the_cap_are_not_drawn_and_one_is_drawn_when_another_goes() {
-        let mut renderer = Renderer::new().unwrap();
-        renderer.image_cap = 3;
-        let colour = |n: u8| [n * 40, 10, 200, 255];
-        let mut ui = Ui::new(Box::new(FakeText::default()), size(10., 2.), 1., div());
-        let ids: Vec<_> = (0..5u8)
-            .map(|n| {
-                let id = ui.add_image(Image::new(1, 1, colour(n + 1).to_vec()).unwrap());
-                ui.append(ui.root(), img(id).w(1.).h(1.).absolute().left(f32::from(n)).top(0.));
-                id
-            })
-            .collect();
-        let draw = |renderer: &mut Renderer, ui: &mut Ui| {
-            ui.prepare();
-            let bytes = renderer.capture(ui, 10, 2).unwrap();
-            (0..5).map(|x| pixel(&bytes, 10, x, 0)).collect::<Vec<_>>()
-        };
-        let exact = |n: u8| {
-            let [r, g, b, a] = colour(n + 1);
-            [b, g, r, a]
-        };
-        let white = [255, 255, 255, 255];
-        let first = draw(&mut renderer, &mut ui);
-        assert_eq!(&first[..3], &[exact(0), exact(1), exact(2)]);
-        assert_eq!(&first[3..], &[white, white], "past the cap");
-        assert_eq!(renderer.images.len(), 3);
-        assert_eq!(draw(&mut renderer, &mut ui), first, "the next frame is the same");
-        ui.remove_image(ids[1]);
-        draw(&mut renderer, &mut ui);
-        let after = draw(&mut renderer, &mut ui);
-        assert_eq!(after[0], exact(0));
-        assert_eq!(after[1], white, "the removed image");
-        assert_eq!(after[2], exact(2));
-        assert_eq!(after[3], exact(3), "drawn now that there is room");
-        assert_eq!(after[4], white);
-        assert_eq!(renderer.retiring.load(Ordering::Relaxed), 0);
-        assert!(renderer.take_errors().is_empty());
-    }
-
-    #[test]
-    fn images_added_and_removed_every_frame_stay_within_the_cap() {
-        let mut renderer = Renderer::new().unwrap();
-        renderer.image_cap = 3;
-        let mut ui = Ui::new(Box::new(FakeText::default()), size(10., 2.), 1., div());
-        let mut live = std::collections::VecDeque::new();
-        for frame in 0..40u8 {
-            let id = ui.add_image(Image::new(1, 1, vec![frame, 0, 0, 255]).unwrap());
-            ui.append(ui.root(), img(id).w(1.).h(1.).absolute().left(f32::from(frame % 10)).top(0.));
-            live.push_back(id);
-            if live.len() > 3 {
-                ui.remove_image(live.pop_front().unwrap());
-            }
-            ui.prepare();
-            let bytes = renderer.capture(&ui, 10, 2).unwrap();
-            let held = renderer.images.len() + renderer.retiring.load(Ordering::Relaxed);
-            assert!(held <= 3, "frame {frame}: {held} images held, live or still read by the GPU");
-            if frame > 0 {
-                assert_eq!(
-                    pixel(&bytes, 10, usize::from(frame - 1) % 10, 0),
-                    [0, 0, frame - 1, 255],
-                    "frame {frame}: the newest image but one"
-                );
-            }
-        }
-        assert!(renderer.take_errors().is_empty());
-    }
-
-    #[test]
     fn an_atlas_change_makes_its_own_group_and_no_image_group_and_the_images_still_draw() {
         let mut renderer = Renderer::new().unwrap();
         let mut ui = Ui::new(Box::new(FakeText::default()), size(10., 2.), 1., div());
@@ -1978,25 +1803,6 @@ mod tests {
         colour.borrow_mut().allocate(600, 600);
         after(&mut renderer, &mut ui, 2);
         assert!(renderer.take_errors().is_empty());
-    }
-
-    #[test]
-    fn the_windows_limit_holds_sixteen_thousand_images_and_never_raises_a_lower_limit() {
-        assert!(image_capacity(DX12_BINDINGS) >= 16_000);
-        let small = wgpu::Limits { max_non_sampler_bindings: 1_000, ..wgpu::Limits::default() };
-        assert_eq!(device_descriptor_for(small.clone(), true).required_limits, small);
-    }
-
-    #[test]
-    fn other_systems_keep_the_limits_and_hints_of_wgpu() {
-        let descriptor = device_descriptor_for(wgpu::Limits::default(), false);
-        assert_eq!(descriptor.required_limits, wgpu::Limits::default());
-        assert!(matches!(descriptor.memory_hints, wgpu::MemoryHints::Performance));
-        assert!(matches!(wgpu::MemoryHints::default(), wgpu::MemoryHints::Performance));
-        assert_eq!(
-            matches!(device_descriptor(wgpu::Limits::default()).memory_hints, wgpu::MemoryHints::Manual { .. }),
-            cfg!(windows)
-        );
     }
 
     #[test]

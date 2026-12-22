@@ -7,6 +7,9 @@
 //! - `border`: sizes, scales, and a window without decorations.
 //! - `cover`: whether anybody can see the window.
 //! - `clock`: how the thread sleeps.
+//! - `access`: the page as a screen reader sees it.
+//! - `display`: how often the display shows a frame.
+//! - `file_dialog`: the system's dialogs that choose files.
 //!
 //! [`Live`] is the page and what draws it. One step of the loop ([`Window::step`])
 //! gives it the events, the closures that other threads queued, and then a turn,
@@ -22,7 +25,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::ops::ControlFlow;
 use std::path::PathBuf;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -31,10 +34,13 @@ use std::{io, process, ptr};
 use organza::{App, Point, Trim, Ui, WindowCommand, WindowOptions, div};
 use organza_shell::{Modifiers, Shell, Turn, queue};
 
+use crate::access;
 use crate::border::{self, Border};
 use crate::clipboard::SystemClipboard;
 use crate::clock::{self, Clock};
 use crate::cover;
+use crate::display;
+use crate::file_dialog;
 use crate::files;
 use crate::icon::Icon;
 use crate::ime::{self, InputMethod};
@@ -150,6 +156,8 @@ pub(crate) enum Rest {
 
 /// A window of the system and what its procedure needs to know. The page is in [`Live`].
 pub(crate) struct Window {
+    /// The window itself, for what may live longer.
+    itself: Weak<Window>,
     handle: Cell<Hwnd>,
     pub(crate) border: Border,
     pub(crate) keyboard: Keyboard,
@@ -186,8 +194,9 @@ pub(crate) struct Window {
 }
 
 impl Window {
-    fn new(border: Border) -> Window {
-        Window {
+    fn new(border: Border) -> Rc<Window> {
+        Rc::new_cyclic(|itself| Window {
+            itself: itself.clone(),
             handle: Cell::new(ptr::null_mut()),
             border,
             keyboard: Keyboard::default(),
@@ -208,7 +217,7 @@ impl Window {
             closed: Cell::new(false),
             clock: Clock::new(),
             live: RefCell::new(None),
-        }
+        })
     }
 
     pub(crate) fn handle(&self) -> Hwnd {
@@ -232,10 +241,18 @@ impl Window {
     /// One step of the loop: the page hears what happened, and draws if it has
     /// to. Nothing happens when a step is under way already.
     pub(crate) fn step(&self) -> Rest {
-        match self.live.try_borrow_mut() {
+        let rest = match self.live.try_borrow_mut() {
             Ok(mut live) => live.as_mut().map_or(Rest::Forever, |live| live.step(self)),
-            Err(_) => Rest::Forever,
-        }
+            Err(_) => return Rest::Forever,
+        };
+        // The page is free again, as a screen reader may ask about what it is told.
+        access::changed(self.handle());
+        rest
+    }
+
+    /// The page as the window lends it to a screen reader.
+    pub(crate) fn lent(&self) -> Weak<dyn access::Page> {
+        self.itself.clone()
     }
 
     /// A step for a new size, before the system shows the window with it.
@@ -344,6 +361,25 @@ impl Window {
     }
 }
 
+impl access::Page for Window {
+    fn read(&self, read: &mut dyn FnMut(&Ui)) -> bool {
+        let Ok(live) = self.live.try_borrow() else { return false };
+        live.as_ref().map(|live| read(live.shell.page())).is_some()
+    }
+
+    fn act(&self, act: &mut dyn FnMut(&mut Ui)) -> bool {
+        let done = self.with_page(|ui| {
+            act(ui);
+            true
+        });
+        if done {
+            // No event of the window follows, and what changed is drawn by a step.
+            wake(self)();
+        }
+        done
+    }
+}
+
 /// The page, the app and what draws them.
 struct Live {
     canvas: Box<dyn Canvas>,
@@ -357,6 +393,8 @@ struct Live {
     /// When the window last looked whether it can be seen, and when it looks again by itself.
     looked: Instant,
     look_at: Option<Instant>,
+    /// The display that said how often it shows a frame.
+    display: Handle,
 }
 
 impl Live {
@@ -397,6 +435,10 @@ impl Live {
         match event {
             Event::Resized => return self.resize(window),
             Event::Redraw => return self.shell.request_frame(),
+            Event::Display => {
+                self.display = ptr::null_mut();
+                return self.follow_display(window);
+            }
             Event::Close => return self.close(window),
             Event::Moved(at) => return self.shell.pointer_moved(at),
             Event::Left => return self.shell.pointer_left(),
@@ -468,7 +510,18 @@ impl Live {
                 WindowCommand::Move => window.hand_over(HTCAPTION),
             }
         }
+        if let Some((id, dialog)) = self.shell.take_file_dialog() {
+            file_dialog::show(handle, id, dialog);
+        }
         if window.closed.get() { ControlFlow::Break(()) } else { ControlFlow::Continue(()) }
+    }
+
+    /// The window may be on another display, which may show more or fewer frames a second.
+    fn follow_display(&mut self, window: &Window) {
+        let display = display::of(window.handle());
+        if std::mem::replace(&mut self.display, display) != display {
+            self.shell.set_refresh_rate(display::refresh_rate(display));
+        }
     }
 
     /// The window has another size, scale or state: layout runs again and the canvas follows.
@@ -478,6 +531,7 @@ impl Live {
             // While it is minimized, the system does not say that it will be maximized again.
             self.shell.set_maximized(IsZoomed(window.handle()) != 0);
         }
+        self.follow_display(window);
         self.shell.resized(border::size_in_points(width, height, scale), scale);
         if let Err(err) = self.canvas.resize(width as u32, height as u32) {
             fail(err);
@@ -499,6 +553,7 @@ impl Live {
         let handle = window.handle();
         // The window that the user works in is in front.
         window.covered.set(GetForegroundWindow() != handle && cover::covered(handle));
+        self.follow_display(window);
         self.shell.set_visible(!window.covered.get());
     }
 
@@ -591,7 +646,7 @@ impl Opened {
         let has_room = border::has_room(options, f64::from(width) / scale, f64::from(height) / scale);
         let maximized = options.maximized || options.fit_screen && !has_room;
         let border = Border { decorations: options.decorations, min_size: options.min_size };
-        let window = Rc::new(Window::new(border));
+        let window = Window::new(border);
         let size = border.outer(options.width, options.height, dpi);
         let handle = create(&window, &options.title, size, maximized)?;
         if GetDpiForWindow(handle) != dpi {
@@ -642,7 +697,9 @@ impl Opened {
         // The page was built for the window as it is now.
         window.events.take();
         let (now, retry) = (Instant::now(), RETRY);
-        let live = Live { canvas, shell, drawn: now, retry, composing: false, looked: now, look_at: None };
+        let display = ptr::null_mut();
+        let mut live = Live { canvas, shell, drawn: now, retry, composing: false, looked: now, look_at: None, display };
+        live.follow_display(window);
         window.live.replace(Some(live));
         queue::attach(wake(window));
         // The first frame is there before the window is, so nobody sees an empty one.

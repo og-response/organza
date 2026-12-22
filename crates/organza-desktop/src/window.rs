@@ -187,13 +187,6 @@ pub fn size_in_points(width: u32, height: u32, scale: f64) -> Size {
     Size { w: (f64::from(width) / scale) as f32, h: (f64::from(height) / scale) as f32 }
 }
 
-/// The size the page is drawn at: none while the window is minimized on Windows, which
-/// gives a minimized window without decorations the size of a title in a corner of the screen.
-/// It tells the size again when the window is restored. Other systems may not, so there the size stays.
-fn shown_size(size: PhysicalSize<u32>, minimized: Option<bool>) -> PhysicalSize<u32> {
-    if cfg!(windows) && minimized == Some(true) { PhysicalSize::new(0, 0) } else { size }
-}
-
 /// A point in logical pixels, from device pixels at `scale`.
 fn logical(x: f64, y: f64, scale: f64) -> Point {
     Point { x: (x / scale) as f32, y: (y / scale) as f32 }
@@ -392,25 +385,11 @@ fn window_attributes(options: &WindowOptions) -> WindowAttributes {
         .with_active(options.activate)
         .with_decorations(options.decorations)
         .with_maximized(options.maximized)
-        .with_window_icon(icon.clone());
-    let attributes = match options.min_size {
+        .with_window_icon(icon);
+    match options.min_size {
         Some((width, height)) => attributes.with_min_inner_size(LogicalSize::new(width, height)),
         None => attributes,
-    };
-    on_platform(attributes, options, icon)
-}
-
-/// What only Windows has: the large icon of the taskbar, and the shadow of a
-/// window without decorations.
-#[cfg(windows)]
-fn on_platform(attributes: WindowAttributes, options: &WindowOptions, icon: Option<Icon>) -> WindowAttributes {
-    use winit::platform::windows::WindowAttributesExtWindows;
-    attributes.with_taskbar_icon(icon).with_undecorated_shadow(!options.decorations)
-}
-
-#[cfg(not(windows))]
-fn on_platform(attributes: WindowAttributes, _: &WindowOptions, _: Option<Icon>) -> WindowAttributes {
-    attributes
+    }
 }
 
 /// Whether the edges of the page resize the window. macOS resizes a window
@@ -507,7 +486,6 @@ impl Live {
 
     /// The window's size changed: layout runs again and the surface follows.
     fn resize(&mut self, size: PhysicalSize<u32>) {
-        let size = shown_size(size, self.window.is_minimized());
         if size.width > 0 && size.height > 0 {
             // While it is minimized, winit forgets that it will be maximized again.
             self.shell.set_maximized(self.window.is_maximized());
@@ -653,15 +631,6 @@ mod tests {
     fn the_page_resizes_a_window_without_decorations_except_on_macos() {
         assert!(!resized_by_the_page(true));
         assert_eq!(resized_by_the_page(false), cfg!(not(target_os = "macos")));
-    }
-
-    #[test]
-    fn a_minimized_window_has_no_size_to_draw_on_windows_and_keeps_it_elsewhere() {
-        let left = PhysicalSize::new(160, 28);
-        let minimized = if cfg!(windows) { PhysicalSize::new(0, 0) } else { left };
-        assert_eq!(shown_size(left, Some(true)), minimized);
-        assert_eq!(shown_size(left, Some(false)), left);
-        assert_eq!(shown_size(left, None), left, "a system that does not say");
     }
 
     #[test]

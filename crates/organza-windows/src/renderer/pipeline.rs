@@ -47,22 +47,26 @@ macro_rules! shader {
 /// The vertex shaders: for upright calls and for turned ones.
 pub static VERTEX: [Shader; 2] = [shader!("place", 0, false), shader!("place_turned", 0, true)];
 
-/// The pixel shaders. A call that is upright runs the first that draws every
-/// kind it may hold: a shader with less in it shades a pixel faster. The last
-/// is for turned calls.
+/// The pixel shaders: for upright calls, for turned ones, and then the narrow
+/// ones, which upright calls run on a device whose pixels the CPU shades.
+///
+/// There a shader with fewer kinds shades a pixel faster. A GPU gains nothing by it, and an
+/// NVIDIA one loses at each change of the shader: with one for all calls it drew a page of 49 of
+/// them in a quarter of the time.
 pub static PIXEL: [Shader; 6] = [
+    shader!("every", EVERY, false),
+    shader!("turned", EVERY, true),
     shader!("text", bit(KIND_QUAD) | bit(KIND_GLYPH), false),
     shader!("shadow", bit(KIND_QUAD) | bit(KIND_GLYPH) | bit(KIND_SHADOW), false),
     shader!("line", bit(KIND_QUAD) | bit(KIND_GLYPH) | bit(KIND_SEGMENT) | bit(KIND_POLY4) | bit(KIND_ARC), false),
     shader!("image", bit(KIND_IMAGE), false),
-    shader!("every", EVERY, false),
-    shader!("turned", EVERY, true),
 ];
 
-/// The indices in [`PIXEL`] of the shader for an image, of the one with every kind, and of that for turned calls.
-pub const IMAGE: usize = 3;
-pub const EVERYTHING: usize = 4;
-pub const TURNED: usize = 5;
+/// The indices in [`PIXEL`] of the shader for upright calls and of that for turned ones.
+pub const EVERYTHING: usize = 0;
+pub const TURNED: usize = 1;
+/// The index of the first narrow shader.
+const NARROW: usize = 2;
 
 /// The bit of images, which a call of its own draws.
 pub const IMAGES: u32 = bit(KIND_IMAGE);
@@ -72,9 +76,10 @@ pub fn kind_bit(kind: u32) -> u32 {
     if kind <= KIND_INSET_SHADOW { bit(kind) } else { EVERY }
 }
 
-/// The index in [`PIXEL`] of the shader that draws `kinds` in an upright call.
-pub fn shader_for(kinds: u32) -> usize {
-    PIXEL[..EVERYTHING].iter().position(|s| kinds & !s.kinds == 0).unwrap_or(EVERYTHING)
+/// The index in [`PIXEL`] of the shader that draws `kinds` in an upright call, when the
+/// first `made` were made: the first narrow one with all of them, or the one with every kind.
+fn shader_for(made: usize, kinds: u32) -> usize {
+    (NARROW..made).find(|&n| kinds & !PIXEL[n].kinds == 0).unwrap_or(EVERYTHING)
 }
 
 /// The shaders and the states of a device.
@@ -111,8 +116,9 @@ impl Pipelines {
                 })
             }?);
         }
-        let mut pixel = Vec::with_capacity(PIXEL.len());
-        for Shader { code, .. } in &PIXEL {
+        let shaders = &PIXEL[..if gpu.software { PIXEL.len() } else { NARROW }];
+        let mut pixel = Vec::with_capacity(shaders.len());
+        for Shader { code, .. } in shaders {
             // SAFETY: as above.
             pixel.push(unsafe {
                 Com::made("CreatePixelShader", |out| {
@@ -130,6 +136,11 @@ impl Pipelines {
         };
         pipelines.bind_states(gpu);
         Ok(pipelines)
+    }
+
+    /// The index of the shader that draws `kinds` in an upright call.
+    pub fn shader_for(&self, kinds: u32) -> usize {
+        shader_for(self.pixel.len(), kinds)
     }
 
     /// Binds what no frame changes to the context of `gpu`.

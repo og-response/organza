@@ -115,6 +115,34 @@ pub(crate) struct MONITORINFO {
     pub flags: u32,
 }
 
+/// The same with the name by which other functions know the monitor.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub(crate) struct MONITORINFOEXW {
+    pub info: MONITORINFO,
+    pub name: [u16; 32],
+}
+
+/// How a display is set. Only what is read here has a name.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub(crate) struct DEVMODEW {
+    pub device: [u16; 32],
+    pub versions: [u16; 2],
+    pub size: u16,
+    pub driver_extra: u16,
+    pub fields: u32,
+    pub place: [u32; 4],
+    pub printer: [u16; 5],
+    pub form: [u16; 32],
+    pub inch: u16,
+    pub bits: u32,
+    pub pixels: [u32; 2],
+    pub flags: u32,
+    pub frequency: u32,
+    pub rest: [u32; 8],
+}
+
 #[repr(C)]
 pub(crate) struct TRACKMOUSEEVENT {
     pub size: u32,
@@ -258,6 +286,8 @@ pub(crate) const WM_GETMINMAXINFO: u32 = 0x0024;
 pub(crate) const WM_WINDOWPOSCHANGED: u32 = 0x0047;
 pub(crate) const WM_SETICON: u32 = 0x0080;
 pub(crate) const WM_NCCREATE: u32 = 0x0081;
+pub(crate) const WM_GETOBJECT: u32 = 0x003d;
+pub(crate) const WM_DISPLAYCHANGE: u32 = 0x007e;
 pub(crate) const WM_NCDESTROY: u32 = 0x0082;
 pub(crate) const WM_NCCALCSIZE: u32 = 0x0083;
 pub(crate) const WM_NCACTIVATE: u32 = 0x0086;
@@ -385,6 +415,7 @@ pub(crate) const CREATE_WAITABLE_TIMER_HIGH_RESOLUTION: u32 = 0x0002;
 pub(crate) const TIMER_ALL_ACCESS: u32 = 0x001f_0003;
 
 // The screen, and the system's look.
+pub(crate) const ENUM_CURRENT_SETTINGS: u32 = u32::MAX;
 pub(crate) const MONITOR_DEFAULTTOPRIMARY: u32 = 1;
 pub(crate) const MONITOR_DEFAULTTONEAREST: u32 = 2;
 pub(crate) const MDT_EFFECTIVE_DPI: u32 = 0;
@@ -452,7 +483,9 @@ unsafe extern "system" {
     pub(crate) safe fn AdjustWindowRectExForDpi(rect: &mut RECT, style: u32, menu: i32, ex: u32, dpi: u32) -> i32;
     pub(crate) safe fn MonitorFromWindow(window: Hwnd, otherwise: u32) -> Handle;
     pub(crate) safe fn MonitorFromRect(rect: &RECT, otherwise: u32) -> Handle;
-    pub(crate) safe fn GetMonitorInfoW(monitor: Handle, info: &mut MONITORINFO) -> i32;
+    /// The size in `info` says whether it is a [`MONITORINFO`] or a [`MONITORINFOEXW`].
+    pub(crate) fn GetMonitorInfoW(monitor: Handle, info: *mut MONITORINFO) -> i32;
+    pub(crate) fn EnumDisplaySettingsW(display: *const u16, which: u32, mode: *mut DEVMODEW) -> i32;
 
     pub(crate) safe fn PeekMessageW(message: &mut MSG, window: Hwnd, first: u32, last: u32, remove: u32) -> i32;
     pub(crate) safe fn TranslateMessage(message: &MSG) -> i32;

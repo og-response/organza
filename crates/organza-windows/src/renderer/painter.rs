@@ -10,7 +10,7 @@ use super::gpu::Gpu;
 use super::layers::{INSTANCE_SIZE, Images, Layers};
 #[cfg(test)]
 use super::pipeline::EVERYTHING;
-use super::pipeline::{IMAGE, IMAGES, Pipelines, TURNED, shader_for};
+use super::pipeline::{IMAGES, Pipelines, TURNED};
 use crate::atlas::SharedAtlas;
 use crate::sys::com::Com;
 use crate::sys::d3d::{ID3D11Buffer, ID3D11DeviceContext1, ID3D11RenderTargetView, Rect, Viewport};
@@ -124,11 +124,8 @@ impl Painter {
                     continue;
                 }
                 let turned = item.is_turned();
-                let pixel = match item.image {
-                    _ if turned => TURNED,
-                    Some(_) => IMAGE,
-                    None => shader_for(layer.kinds & !IMAGES),
-                };
+                let kinds = if item.image.is_some() { IMAGES } else { layer.kinds & !IMAGES };
+                let pixel = if turned { TURNED } else { self.pipelines.shader_for(kinds) };
                 #[cfg(test)]
                 let pixel = if self.shortcuts.shader || turned { pixel } else { EVERYTHING };
                 if let Some(id) = item.image {

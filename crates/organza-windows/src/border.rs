@@ -63,7 +63,8 @@ pub(crate) fn main_screen() -> (u32, i32, i32) {
 
 fn monitor_info(monitor: Handle) -> MONITORINFO {
     let mut info = MONITORINFO { size: size_of::<MONITORINFO>() as u32, ..Default::default() };
-    GetMonitorInfoW(monitor, &mut info);
+    // SAFETY: the size is that of the structure. A monitor that is gone leaves it as it is.
+    unsafe { GetMonitorInfoW(monitor, &mut info) };
     info
 }
 
