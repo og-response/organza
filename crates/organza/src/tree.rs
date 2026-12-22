@@ -38,6 +38,14 @@ pub struct NodeId {
     pub(crate) generation: u32,
 }
 
+impl NodeId {
+    /// The handle as a number that no other node of its Ui has, for a system
+    /// that names nodes by numbers.
+    pub fn to_bits(self) -> u64 {
+        u64::from(self.generation) << 32 | u64::from(self.idx)
+    }
+}
+
 /// A ring drawn around the node's border box, outside it, as CSS `outline`
 /// with `outline-offset`. Nothing inside the box is covered: `gap` px of the
 /// box stay as they are between it and the ring.

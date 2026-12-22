@@ -38,6 +38,11 @@ impl Snapshot {
         Self { nodes, by_id, children }
     }
 
+    /// All nodes, in tree order.
+    pub fn nodes(&self) -> &[AccessNode] {
+        &self.nodes
+    }
+
     /// The node with this id, if it is listed.
     pub fn node(&self, id: NodeId) -> Option<&AccessNode> {
         self.by_id.get(&id).map(|&i| &self.nodes[i])
