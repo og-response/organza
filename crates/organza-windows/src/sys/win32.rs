@@ -155,6 +155,13 @@ pub(crate) struct MARGINS {
     pub bottom: i32,
 }
 
+#[repr(C)]
+pub(crate) struct HIGHCONTRASTW {
+    pub size: u32,
+    pub flags: u32,
+    pub scheme: *mut u16,
+}
+
 /// The kind of data asked of a data object.
 #[repr(C)]
 #[allow(missing_docs)]
@@ -243,10 +250,12 @@ pub(crate) const WM_CLOSE: u32 = 0x0010;
 pub(crate) const WM_ERASEBKGND: u32 = 0x0014;
 pub(crate) const WM_ENDSESSION: u32 = 0x0016;
 pub(crate) const WM_SHOWWINDOW: u32 = 0x0018;
+pub(crate) const WM_SETTINGCHANGE: u32 = 0x001a;
 pub(crate) const WM_CANCELMODE: u32 = 0x001f;
 pub(crate) const WM_SETCURSOR: u32 = 0x0020;
 pub(crate) const WM_GETMINMAXINFO: u32 = 0x0024;
 pub(crate) const WM_WINDOWPOSCHANGED: u32 = 0x0047;
+pub(crate) const WM_SETICON: u32 = 0x0080;
 pub(crate) const WM_NCCREATE: u32 = 0x0081;
 pub(crate) const WM_NCDESTROY: u32 = 0x0082;
 pub(crate) const WM_NCCALCSIZE: u32 = 0x0083;
@@ -282,6 +291,8 @@ pub(crate) const WM_GETDPISCALEDSIZE: u32 = 0x02e4;
 /// The first message that a window class has for itself.
 pub(crate) const WM_APP: u32 = 0x8000;
 
+pub(crate) const ICON_SMALL: usize = 0;
+pub(crate) const ICON_BIG: usize = 1;
 pub(crate) const MNC_CLOSE: isize = 1;
 pub(crate) const MK_LBUTTON: usize = 1;
 pub(crate) const WHEEL_DELTA: f32 = 120.;
@@ -381,6 +392,14 @@ pub(crate) const PER_MONITOR_AWARE_V2: isize = -4;
 pub(crate) const ABM_GETAUTOHIDEBAREX: u32 = 0x000b;
 pub(crate) const DWMWA_EXTENDED_FRAME_BOUNDS: u32 = 9;
 pub(crate) const DWMWA_CLOAKED: u32 = 14;
+pub(crate) const DWMWA_USE_IMMERSIVE_DARK_MODE: u32 = 20;
+/// The number that dark mode had before Windows 10 2004.
+pub(crate) const DWMWA_USE_IMMERSIVE_DARK_MODE_OLD: u32 = 19;
+pub(crate) const SPI_GETHIGHCONTRAST: u32 = 0x0042;
+pub(crate) const HCF_HIGHCONTRASTON: u32 = 1;
+/// `HKEY_CURRENT_USER`.
+pub(crate) const HKEY_CURRENT_USER: isize = 0x8000_0001_u32 as i32 as isize;
+pub(crate) const RRF_RT_REG_DWORD: u32 = 0x0010;
 pub(crate) const TME_LEAVE: u32 = 2;
 pub(crate) const EVENT_SYSTEM_FOREGROUND: u32 = 0x0003;
 pub(crate) const EVENT_SYSTEM_MOVESIZEEND: u32 = 0x000b;
@@ -438,6 +457,7 @@ unsafe extern "system" {
     pub(crate) safe fn TranslateMessage(message: &MSG) -> i32;
     pub(crate) fn DispatchMessageW(message: *const MSG) -> isize;
     pub(crate) fn PostMessageW(window: Hwnd, message: u32, w: usize, l: isize) -> i32;
+    pub(crate) fn SendMessageW(window: Hwnd, message: u32, w: usize, l: isize) -> isize;
     pub(crate) fn MsgWaitForMultipleObjectsEx(
         count: u32,
         handles: *const Handle,
@@ -479,6 +499,16 @@ unsafe extern "system" {
     pub(crate) safe fn TrackMouseEvent(track: &mut TRACKMOUSEEVENT) -> i32;
     pub(crate) fn LoadCursorW(instance: Handle, name: *const u16) -> Handle;
     pub(crate) safe fn SetCursor(cursor: Handle) -> Handle;
+    pub(crate) fn CreateIcon(
+        instance: Handle,
+        width: i32,
+        height: i32,
+        planes: u8,
+        depth: u8,
+        mask: *const u8,
+        colours: *const u8,
+    ) -> Handle;
+    pub(crate) safe fn DestroyIcon(icon: Handle) -> i32;
 
     pub(crate) safe fn OpenClipboard(window: Hwnd) -> i32;
     pub(crate) safe fn CloseClipboard() -> i32;
@@ -487,6 +517,7 @@ unsafe extern "system" {
     pub(crate) fn SetClipboardData(format: u32, memory: Handle) -> Handle;
     pub(crate) safe fn GetClipboardSequenceNumber() -> u32;
 
+    pub(crate) fn SystemParametersInfoW(what: u32, number: u32, out: *mut c_void, how: u32) -> i32;
 }
 
 #[allow(non_snake_case)]
@@ -514,6 +545,7 @@ unsafe extern "system" {
 #[link(name = "dwmapi", kind = "raw-dylib")]
 unsafe extern "system" {
     pub(crate) safe fn DwmExtendFrameIntoClientArea(window: Hwnd, margins: &MARGINS) -> HResult;
+    pub(crate) fn DwmSetWindowAttribute(window: Hwnd, attribute: u32, value: *const c_void, size: u32) -> HResult;
     pub(crate) fn DwmGetWindowAttribute(window: Hwnd, attribute: u32, value: *mut c_void, size: u32) -> HResult;
 }
 
@@ -548,6 +580,20 @@ unsafe extern "system" {
     pub(crate) safe fn ImmSetCandidateWindow(context: Handle, form: &CANDIDATEFORM) -> i32;
     pub(crate) safe fn ImmSetCompositionWindow(context: Handle, form: &COMPOSITIONFORM) -> i32;
     pub(crate) safe fn ImmNotifyIME(context: Handle, action: u32, index: u32, value: u32) -> i32;
+}
+
+#[allow(non_snake_case)]
+#[link(name = "advapi32", kind = "raw-dylib")]
+unsafe extern "system" {
+    pub(crate) fn RegGetValueW(
+        key: isize,
+        path: *const u16,
+        name: *const u16,
+        flags: u32,
+        kind: *mut u32,
+        value: *mut c_void,
+        size: *mut u32,
+    ) -> i32;
 }
 
 /// `text` as the system reads it: UTF-16 that ends with a zero.

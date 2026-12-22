@@ -36,6 +36,7 @@ use crate::clipboard::SystemClipboard;
 use crate::clock::{self, Clock};
 use crate::cover;
 use crate::files;
+use crate::icon::Icon;
 use crate::ime::{self, InputMethod};
 use crate::keys::Keyboard;
 use crate::messages::{self, Event};
@@ -44,6 +45,8 @@ use crate::renderer::Renderer;
 use crate::sys::win32::*;
 use crate::sys::{Com, Handle, Hwnd};
 use crate::text::Text;
+use crate::theme;
+pub use crate::theme::dark_appearance;
 
 /// How long a frame that the window could not take waits before it is asked
 /// again. Each refusal in a row doubles it, up to [`LONGEST_RETRY`].
@@ -67,11 +70,6 @@ const LOOK_AGAIN: Duration = Duration::from_millis(250);
 
 /// When to look once more after another window came to the front: it may still grow.
 const LOOK_LATER: Duration = Duration::from_secs(2);
-
-/// Whether the system shows dark windows.
-pub fn dark_appearance() -> bool {
-    false
-}
 
 /// Runs `f` on the window's thread with the window's Ui, and wakes the window
 /// so the change is drawn. Callable from any thread. Calls from one thread run
@@ -580,6 +578,7 @@ pub(crate) struct Opened {
     maximized: bool,
     /// What files are dropped on, when the thread can take them.
     _target: Option<Com<IDropTarget>>,
+    _icon: Option<Icon>,
 }
 
 impl Opened {
@@ -604,8 +603,16 @@ impl Opened {
         if !options.decorations {
             border::keep_shadow(handle);
         }
+        theme::follow(handle);
+        let icon = options.icon.as_ref().and_then(|icon| report(Icon::new(icon)));
+        for size in [ICON_SMALL, ICON_BIG] {
+            if let Some(icon) = &icon {
+                // SAFETY: the message has the size and an icon, which lives as long as the window.
+                unsafe { SendMessageW(handle, WM_SETICON, size, icon.handle() as isize) };
+            }
+        }
         let target = report(take_files(&window));
-        Ok(Opened { window, maximized, _target: target })
+        Ok(Opened { window, maximized, _target: target, _icon: icon })
     }
 
     /// Builds the page, and shows the window with its first frame.

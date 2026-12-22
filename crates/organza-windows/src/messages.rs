@@ -23,6 +23,7 @@ use crate::ime;
 use crate::pointer;
 use crate::sys::Hwnd;
 use crate::sys::win32::*;
+use crate::theme;
 use crate::window::{Rest, Window};
 
 /// Something queued a closure for the page.
@@ -231,6 +232,12 @@ impl Window {
                 return None;
             }
             WM_ENTERIDLE if self.menu.get() => self.go_on_idle(),
+            WM_SETTINGCHANGE => {
+                if theme::follow(window) {
+                    self.tell(Event::Redraw);
+                }
+                return None;
+            }
             WM_TIMER if w == STEP_TIMER => {
                 KillTimer(window, STEP_TIMER);
                 self.ask_step_when_nested();

@@ -11,6 +11,7 @@ mod clock;
 mod cover;
 mod files;
 mod headless;
+mod icon;
 mod ime;
 mod keys;
 mod messages;
@@ -21,6 +22,7 @@ pub mod sys;
 #[cfg(test)]
 mod testing;
 mod text;
+mod theme;
 mod window;
 
 pub use headless::Headless;

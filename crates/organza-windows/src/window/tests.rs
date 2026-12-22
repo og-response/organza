@@ -7,12 +7,11 @@ use organza::text::FakeText;
 use organza::{Files, FrameInfo, Key, NodeId, Size, Slot, text_input};
 
 use super::*;
-use crate::testing::{Place, in_own_program, on_hidden_desktop, plain_window};
+use crate::testing::{Place, in_own_program, on_hidden_desktop, passes_in_own_program, plain_window};
 
 #[allow(non_snake_case)]
 #[link(name = "user32", kind = "raw-dylib")]
 unsafe extern "system" {
-    fn SendMessageW(window: Hwnd, message: u32, w: usize, l: isize) -> isize;
     safe fn SetKeyboardState(keys: &[u8; 256]) -> i32;
     safe fn GetWindowRect(window: Hwnd, rect: &mut RECT) -> i32;
     safe fn GetActiveWindow() -> Hwnd;
@@ -47,6 +46,7 @@ unsafe extern "system" {
 }
 
 const WM_XBUTTONUP: u32 = 0x020c;
+const WM_GETICON: u32 = 0x007f;
 const VK_F4: u16 = 0x73;
 const SWP_NOSIZE: u32 = 0x0001;
 const VK_LBUTTON: u16 = 0x01;
@@ -301,6 +301,16 @@ impl Stage {
         RECT { left: corner.x, top: corner.y, right: corner.x + page.right, bottom: corner.y + page.bottom }
     }
 
+    fn has_a_dark_title(&self) -> bool {
+        let mut dark = 0_i32;
+        // SAFETY: the attribute is a BOOL, and the size is its own.
+        let told = unsafe {
+            DwmGetWindowAttribute(self.handle(), DWMWA_USE_IMMERSIVE_DARK_MODE, ptr::from_mut(&mut dark).cast(), 4)
+        };
+        assert_eq!(told.0, 0);
+        dark != 0
+    }
+
     /// Whether the page is as large as this in points, but for a part of a pixel.
     fn page_is(&self, width: f32, height: f32) -> bool {
         let (page, scale) = (self.page(), self.scale());
@@ -337,7 +347,12 @@ fn key(name: &str) -> Key {
 fn a_window_has_the_size_of_its_page_and_shows_its_first_frame() {
     on_hidden_desktop(|| {
         for decorations in [true, false] {
-            let stage = Stage::new(WindowOptions { title: "Окно".into(), decorations, ..options() });
+            let icon = organza::WindowIcon::new(1, 1, vec![255; 4]);
+            let stage = Stage::new(WindowOptions { title: "Окно".into(), decorations, icon, ..options() });
+            for size in [ICON_SMALL, ICON_BIG] {
+                assert_ne!(stage.send(WM_GETICON, size, 0), 0);
+            }
+            assert_eq!(stage.has_a_dark_title(), dark_appearance());
             assert!(stage.page_is(400., 300.), "{:?}", stage.page());
             assert_eq!(GetWindowTextLengthW(stage.handle()), 4);
             let log = stage.log.borrow();
@@ -347,6 +362,23 @@ fn a_window_has_the_size_of_its_page_and_shows_its_first_frame() {
             assert_ne!(IsWindowVisible(stage.handle()), 0);
             assert_eq!(stage.place() == page, !decorations, "a window without decorations is its page");
         }
+    });
+}
+
+#[test]
+fn a_window_follows_the_look_of_the_system_while_it_is_open() {
+    let name = "window::tests::a_window_follows_the_look_of_the_system_while_it_is_open";
+    passes_in_own_program(name, Place::Desktop, || {
+        let stage = Stage::new(options());
+        let (dark, drawn) = (dark_appearance(), stage.frames());
+        stage.send(WM_SETTINGCHANGE, 0, 0);
+        stage.settle();
+        assert_eq!(stage.frames(), drawn, "another setting changed");
+        theme::take_for_the_other();
+        stage.send(WM_SETTINGCHANGE, 0, 0);
+        stage.settle();
+        assert_eq!((dark_appearance(), stage.has_a_dark_title()), (dark, dark));
+        assert_eq!(stage.frames(), drawn + 1, "the app sees it in its next frame");
     });
 }
 
