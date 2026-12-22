@@ -207,11 +207,12 @@ def locked():
 
 
 def display_off():
-    """The compositor waits for the display at every flush, and for nothing while the display is off."""
+    """The compositor waits for the display at every flush. While the display is off it waits for nothing, or
+    makes a few frames a second."""
     began = time.perf_counter()
     for _ in range(8):
         dwmapi.DwmFlush()
-    return time.perf_counter() - began < 8 * 0.001
+    return not 8 * 0.001 < time.perf_counter() - began < 8 * 0.05
 
 
 class Guard:
