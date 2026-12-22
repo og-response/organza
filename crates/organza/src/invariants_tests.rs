@@ -158,6 +158,12 @@ pub(crate) fn check_invariants(ui: &Ui) {
         "ANIM-2: timed serials are not increasing"
     );
 
+    // TEXT-1: a node is marked as one line exactly when its text is one whole line at any width.
+    for (i, n) in ui.nodes.iter().enumerate().filter(|(_, n)| n.live) {
+        let one_line = n.text.as_deref().is_some_and(|t| t.one_line());
+        assert_eq!(n.one_line, one_line, "TEXT-1: the mark of node {i} and its text differ");
+    }
+
     // OVL-1: open overlays are the children of the host, in order; owners are live.
     let host = &ui.nodes[ui.overlay_host as usize];
     let ids: Vec<u32> = ui.open_overlays.iter().map(|o| o.id.idx).collect();
