@@ -3,8 +3,9 @@
 use std::io;
 
 use organza::{Color, ImageId, Ui};
+use organza_shell::damage::Tracker;
 
-use super::calls::{Calls, Px, clamp_range, device_clip};
+use super::calls::{Calls, Px, clamp_range, device_clip, meet};
 use super::gpu::Gpu;
 use super::layers::{INSTANCE_SIZE, Images, Layers};
 #[cfg(test)]
@@ -12,7 +13,7 @@ use super::pipeline::EVERYTHING;
 use super::pipeline::{IMAGE, IMAGES, Pipelines, TURNED, shader_for};
 use crate::atlas::SharedAtlas;
 use crate::sys::com::Com;
-use crate::sys::d3d::{ID3D11Buffer, ID3D11RenderTargetView, Rect, Viewport};
+use crate::sys::d3d::{ID3D11Buffer, ID3D11DeviceContext1, ID3D11RenderTargetView, Rect, Viewport};
 
 /// What is drawn into.
 pub struct Target<'a> {
@@ -20,17 +21,31 @@ pub struct Target<'a> {
     pub size: (usize, usize),
     /// The colour below the page.
     pub clear: Color,
+    /// What to draw over what the target holds. `None`: every pixel.
+    pub damage: Option<Damage<'a>>,
+}
+
+/// The part of a frame that is drawn.
+#[derive(Clone, Copy)]
+pub struct Damage<'a> {
+    pub rects: &'a [Px],
+    /// Where the instances of the frame lie.
+    pub tracker: &'a Tracker,
 }
 
 /// What draws on one device. It is made anew when the device is lost.
 pub struct Painter {
     pub gpu: Gpu,
+    /// The context as what clears rectangles.
+    clears: Com<ID3D11DeviceContext1>,
     pipelines: Pipelines,
     calls: Calls,
     pub layers: Layers,
     pub images: Images,
     #[cfg(test)]
     pub shortcuts: Shortcuts,
+    #[cfg(test)]
+    pub partial_frames: usize,
 }
 
 /// What is bound to the context, so that a draw call binds only what is new.
@@ -45,16 +60,20 @@ struct Bound {
 
 impl Painter {
     pub fn new(gpu: Gpu) -> io::Result<Painter> {
+        let clears = gpu.context.cast()?;
         let pipelines = Pipelines::new(&gpu)?;
         let calls = Calls::new(&gpu)?;
         Ok(Painter {
             gpu,
+            clears,
             pipelines,
             calls,
             layers: Layers::default(),
             images: Images::default(),
             #[cfg(test)]
             shortcuts: Shortcuts::default(),
+            #[cfg(test)]
+            partial_frames: 0,
         })
     }
 
@@ -80,59 +99,67 @@ impl Painter {
         let backdrop = backdrop.filter(|_| self.shortcuts.backdrop);
         self.clear(target, backdrop);
 
-        let whole = (0, 0, size.0 as u32, size.1 as u32);
+        let whole = [(0, 0, size.0 as u32, size.1 as u32)];
         let mut bound = Bound::default();
-        for (index, item) in plan.iter().enumerate() {
-            let Some(clip) = device_clip(item.clip, scale, size) else { continue };
-            let layer = self.layers.get(item.layer);
-            let Some(buffer) = &layer.buffer else { continue };
-            let count = ui.layer_instances(item.layer).0.len() as u32;
-            let Some((mut start, mut len)) = clamp_range(item.start, item.len, count) else { continue };
-            if index == 0 && backdrop.is_some() {
-                (start, len) = (start + 1, len - 1);
-            }
-            if len == 0 {
-                continue;
-            }
-            let turned = item.is_turned();
-            let pixel = match item.image {
-                _ if turned => TURNED,
-                Some(_) => IMAGE,
-                None => shader_for(layer.kinds & !IMAGES),
-            };
-            #[cfg(test)]
-            let pixel = if self.shortcuts.shader || turned { pixel } else { EVERYTHING };
-            if let Some(id) = item.image {
-                let Some(view) = self.images.get(id) else { continue };
-                if bound.picture.replace(id) != Some(id) {
-                    // SAFETY: the view is of this device, and the context holds on to it.
-                    unsafe { self.gpu.context.PSSetShaderResources(2, 1, &view.as_ptr().cast_const()) };
+        for &rect in target.damage.map_or(&whole[..], |damage| damage.rects) {
+            for (index, item) in plan.iter().enumerate() {
+                let Some(clip) = device_clip(item.clip, scale, size).and_then(|clip| meet(clip, rect)) else {
+                    continue;
+                };
+                let layer = self.layers.get(item.layer);
+                let Some(buffer) = &layer.buffer else { continue };
+                let count = ui.layer_instances(item.layer).0.len() as u32;
+                let Some((mut start, mut len)) = clamp_range(item.start, item.len, count) else { continue };
+                if index == 0 && backdrop.is_some() {
+                    (start, len) = (start + 1, len - 1);
                 }
-            }
-            if bound.pixel.replace(pixel) != Some(pixel) {
-                // SAFETY: as above, with no classes to link.
-                unsafe {
-                    self.gpu.context.PSSetShader(self.pipelines.pixel[pixel].as_ptr(), std::ptr::null(), 0);
+                if let Some(damage) = target.damage {
+                    let reach = damage.tracker.reach(item, scale, clip, (start, start + len), &[]);
+                    (start, len) = reach.map_or((start, 0), |(from, to)| (from, to - from));
                 }
-            }
-            let vertex = usize::from(turned);
-            if bound.vertex.replace(vertex) != Some(vertex) {
-                // SAFETY: as above.
-                unsafe {
-                    self.gpu.context.VSSetShader(self.pipelines.vertex[vertex].as_ptr(), std::ptr::null(), 0);
+                if len == 0 {
+                    continue;
                 }
+                let turned = item.is_turned();
+                let pixel = match item.image {
+                    _ if turned => TURNED,
+                    Some(_) => IMAGE,
+                    None => shader_for(layer.kinds & !IMAGES),
+                };
+                #[cfg(test)]
+                let pixel = if self.shortcuts.shader || turned { pixel } else { EVERYTHING };
+                if let Some(id) = item.image {
+                    let Some(view) = self.images.get(id) else { continue };
+                    if bound.picture.replace(id) != Some(id) {
+                        // SAFETY: the view is of this device, and the context holds on to it.
+                        unsafe { self.gpu.context.PSSetShaderResources(2, 1, &view.as_ptr().cast_const()) };
+                    }
+                }
+                if bound.pixel.replace(pixel) != Some(pixel) {
+                    // SAFETY: as above, with no classes to link.
+                    unsafe {
+                        self.gpu.context.PSSetShader(self.pipelines.pixel[pixel].as_ptr(), std::ptr::null(), 0);
+                    }
+                }
+                let vertex = usize::from(turned);
+                if bound.vertex.replace(vertex) != Some(vertex) {
+                    // SAFETY: as above.
+                    unsafe {
+                        self.gpu.context.VSSetShader(self.pipelines.vertex[vertex].as_ptr(), std::ptr::null(), 0);
+                    }
+                }
+                if bound.layer.replace(item.layer) != Some(item.layer) {
+                    self.bind_instances(buffer.as_ptr());
+                }
+                // The vertex shader cuts what lies along the pixels to its call.
+                let scissor = if turned { clip } else { rect };
+                if bound.scissor.replace(scissor) != Some(scissor) {
+                    // SAFETY: one rectangle is given.
+                    unsafe { self.gpu.context.RSSetScissorRects(1, &to_rect(scissor)) };
+                }
+                // SAFETY: the instances are in the bound buffer, and the corners of `plan.len()` calls in the other.
+                unsafe { self.gpu.context.DrawInstanced(4, len, 4 * index as u32, start) };
             }
-            if bound.layer.replace(item.layer) != Some(item.layer) {
-                self.bind_instances(buffer.as_ptr());
-            }
-            // The vertex shader cuts what lies along the pixels to its call.
-            let scissor = if turned { clip } else { whole };
-            if bound.scissor.replace(scissor) != Some(scissor) {
-                // SAFETY: one rectangle is given.
-                unsafe { self.gpu.context.RSSetScissorRects(1, &to_rect(scissor)) };
-            }
-            // SAFETY: the instances are in the bound buffer, and the corners of `plan.len()` calls in the other.
-            unsafe { self.gpu.context.DrawInstanced(4, len, 4 * index as u32, start) };
         }
         Ok(())
     }
@@ -152,12 +179,20 @@ impl Painter {
     }
 
     /// Clears what is drawn to the colour below the page: that of `backdrop`, or the target's.
-    fn clear(&self, target: &Target<'_>, backdrop: Option<u32>) {
+    fn clear(&mut self, target: &Target<'_>, backdrop: Option<u32>) {
         let colour = backdrop.map_or([target.clear.r, target.clear.g, target.clear.b, target.clear.a], |c| {
             let channel = |shift: u32| ((c >> shift) & 0xff) as f32 / 255.;
             [channel(0), channel(8), channel(16), 1.]
         });
-        self.gpu.clear(target.view, colour);
+        let Some(damage) = target.damage else { return self.gpu.clear(target.view, colour) };
+        #[cfg(test)]
+        {
+            self.partial_frames += 1;
+        }
+        for &rect in damage.rects {
+            // SAFETY: the view is of this device, and one rectangle is given.
+            unsafe { self.clears.ClearView(&raw const ***target.view, &colour, &to_rect(rect), 1) };
+        }
     }
 
     /// Binds the instances of a layer, and the corners of the calls.
@@ -182,7 +217,7 @@ impl Painter {
     }
 }
 
-fn to_rect((x, y, w, h): Px) -> Rect {
+pub fn to_rect((x, y, w, h): Px) -> Rect {
     Rect { left: x as i32, top: y as i32, right: (x + w) as i32, bottom: (y + h) as i32 }
 }
 

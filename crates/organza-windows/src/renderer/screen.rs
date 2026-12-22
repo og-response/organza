@@ -5,7 +5,7 @@ use std::io;
 use std::ptr;
 
 use super::gpu::{Gpu, Signal, adapter};
-use crate::sys::com::{Com, Failed, Interface};
+use crate::sys::com::{Com, Failed, HResult, Interface};
 use crate::sys::d3d::*;
 use crate::sys::{Handle, Hwnd};
 
@@ -36,8 +36,9 @@ pub struct Screen {
 }
 
 impl Screen {
-    /// The swap chain of `hwnd`, with buffers of `size`, which is not zero.
-    pub fn new(gpu: &Gpu, hwnd: Hwnd, size: (u32, u32)) -> io::Result<Screen> {
+    /// The swap chain of `hwnd`, with buffers of `size`, which is not zero. With
+    /// `keeps` a buffer has the pixels that it was last drawn with.
+    pub fn new(gpu: &Gpu, hwnd: Hwnd, size: (u32, u32), keeps: bool) -> io::Result<Screen> {
         let (adapter, _) = adapter(&gpu.device)?;
         // SAFETY: the adapter came from a factory, which is its parent.
         let factory = unsafe {
@@ -53,7 +54,7 @@ impl Screen {
             usage: USAGE_RENDER_TARGET_OUTPUT,
             buffers: BUFFERS,
             scaling: SCALING_NONE,
-            effect: SWAP_EFFECT_FLIP_DISCARD,
+            effect: if keeps { SWAP_EFFECT_FLIP_SEQUENTIAL } else { SWAP_EFFECT_FLIP_DISCARD },
             alpha: ALPHA_MODE_IGNORE,
             flags,
         };
@@ -133,12 +134,23 @@ impl Screen {
         Ok(!self.covered.get())
     }
 
-    /// Shows what was drawn at the next refresh of the display.
-    pub fn show(&self) -> Result<Shown, Failed> {
-        // SAFETY: the call takes nothing but numbers.
-        let answer = unsafe { self.chain.Present(1, 0) };
+    /// Shows what was drawn at the next refresh of the display. `changed` is what
+    /// differs from the last frame shown, and is empty when anything may.
+    pub fn show(&self, changed: &[Rect]) -> Result<Shown, Failed> {
+        let answer = self.present(changed);
         answer.ok("Present")?;
         self.covered.set(answer == STATUS_OCCLUDED);
         Ok(if self.covered.get() { Shown::Covered } else { Shown::Yes })
+    }
+
+    fn present(&self, changed: &[Rect]) -> HResult {
+        let parameters = PresentParameters {
+            dirty_count: changed.len() as u32,
+            dirty: if changed.is_empty() { ptr::null() } else { changed.as_ptr() },
+            scrolled: ptr::null(),
+            scrolled_by: ptr::null(),
+        };
+        // SAFETY: the rectangles are as many as said, and lie in the buffer.
+        unsafe { self.chain.Present1(1, 0, &parameters) }
     }
 }

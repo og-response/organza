@@ -179,10 +179,12 @@ impl Drop for TestWindow {
     }
 }
 
-fn window_renderer(window: &TestWindow, software: bool) -> Renderer {
+fn window_renderer(window: &TestWindow, software: bool, partial: bool) -> Renderer {
     SOFTWARE.set(software);
+    PARTIAL.set(partial);
     let renderer = Renderer::for_window(window.0).unwrap();
     SOFTWARE.set(false);
+    PARTIAL.set(false);
     renderer
 }
 
@@ -194,11 +196,14 @@ fn show(renderer: &mut Renderer, ui: &Ui) {
     assert!(renderer.present(ui).unwrap(), "the frame is shown");
 }
 
+/// The ways to draw into a window: software or not, and only what changed or all.
+const WAYS: [(bool, bool); 3] = [(false, false), (true, false), (true, true)];
+
 #[test]
 fn a_window_shows_the_pixels_of_a_picture() {
-    for software in [false, true] {
+    for (software, partial) in WAYS {
         let window = TestWindow::new(200, 130);
-        let mut renderer = window_renderer(&window, software);
+        let mut renderer = window_renderer(&window, software, partial);
         renderer.resize(200, 130).unwrap();
         let slots: Vec<Slot> = (0..5).map(|_| Slot::default()).collect();
         let page = damage_page(&slots[0], &slots[1], &slots[2], &slots[3], &slots[4]);
@@ -216,19 +221,21 @@ fn a_window_shows_the_pixels_of_a_picture() {
             }
             ui.prepare();
             show(&mut renderer, &ui);
-            let whole = renderer_on(software).capture(&ui, 200, 130).unwrap();
+            let whole = renderer_on(software, false).capture(&ui, 200, 130).unwrap();
             let differ = far(&renderer.shown, &whole, 200, 0);
-            assert!(differ.is_empty(), "software {software}, step {step}: {} pixels", differ.len());
+            assert!(differ.is_empty(), "software {software}, partial {partial}, step {step}: {} pixels", differ.len());
         }
+        let expected = if partial { 4 } else { 0 };
+        assert!(renderer.painter.partial_frames >= expected, "{} partial frames", renderer.painter.partial_frames);
     }
 }
 
 #[test]
 #[ignore = "needs a desktop with a compositor"]
 fn the_compositor_has_the_pixels_of_the_page() {
-    for software in [false, true] {
+    for (software, partial) in WAYS {
         let window = TestWindow::new(200, 130);
-        let mut renderer = window_renderer(&window, software);
+        let mut renderer = window_renderer(&window, software, partial);
         renderer.resize(200, 130).unwrap();
         for degrees in [0., 17., 45.] {
             let ui = turned_ui(1., degrees);
@@ -236,20 +243,20 @@ fn the_compositor_has_the_pixels_of_the_page() {
             for _ in 0..3 {
                 show(&mut renderer, &ui);
             }
-            let whole = renderer_on(software).capture(&ui, 200, 130).unwrap();
+            let whole = renderer_on(software, false).capture(&ui, 200, 130).unwrap();
             let composed = window.composed(200, 130);
             let differ = far(&composed, &whole, 200, 0);
             let first = differ.first().map(|&(x, y)| (pixel(&composed, 200, x, y), pixel(&whole, 200, x, y)));
-            assert!(first.is_none(), "software {software}: {} pixels, {first:?}", differ.len());
+            assert!(first.is_none(), "software {software}, partial {partial}: {} pixels, {first:?}", differ.len());
         }
     }
 }
 
 #[test]
 fn the_buffers_follow_the_size_of_the_window() {
-    for software in [false, true] {
+    for (software, partial) in WAYS {
         let window = TestWindow::new(120, 80);
-        let mut renderer = window_renderer(&window, software);
+        let mut renderer = window_renderer(&window, software, partial);
         assert!(renderer.frame_ready().is_none(), "no buffers before the first size");
         let mut ui = Ui::new(Box::new(FakeText::default()), size(120., 80.), 1., shortcut_page(0xfafafa, 1.));
         ui.prepare();
@@ -261,8 +268,8 @@ fn the_buffers_follow_the_size_of_the_window() {
             ui.prepare();
             for _ in 0..3 {
                 show(&mut renderer, &ui);
-                let whole = renderer_on(software).capture(&ui, w as usize, h as usize).unwrap();
-                assert!(renderer.shown == whole, "software {software}, {w} by {h}");
+                let whole = renderer_on(software, false).capture(&ui, w as usize, h as usize).unwrap();
+                assert!(renderer.shown == whole, "software {software}, partial {partial}, {w} by {h}");
             }
         }
         renderer.resize(0, 0).unwrap();
@@ -274,9 +281,9 @@ fn the_buffers_follow_the_size_of_the_window() {
 
 #[test]
 fn a_window_goes_on_after_its_device_is_lost() {
-    for software in [false, true] {
+    for (software, partial) in WAYS {
         let window = TestWindow::new(200, 130);
-        let mut renderer = window_renderer(&window, software);
+        let mut renderer = window_renderer(&window, software, partial);
         renderer.resize(200, 130).unwrap();
         let mut ui = turned_ui(1., 17.);
         show(&mut renderer, &ui);
@@ -284,19 +291,21 @@ fn a_window_goes_on_after_its_device_is_lost() {
         let (mask, _) = renderer.atlases();
         mask.borrow_mut().allocate(4, 4);
         SOFTWARE.set(software);
+        PARTIAL.set(partial);
         renderer.start_over().unwrap();
         SOFTWARE.set(false);
+        PARTIAL.set(false);
         assert!(mask.borrow_mut().take_lost(), "the text system learns of it");
         ui.prepare();
         show(&mut renderer, &ui);
-        assert!(renderer.shown == before, "software {software}");
+        assert!(renderer.shown == before, "software {software}, partial {partial}");
     }
 }
 
 #[test]
 fn a_hidden_window_that_is_shown_again_has_the_same_pixels() {
     let window = TestWindow::new(200, 130);
-    let mut renderer = window_renderer(&window, false);
+    let mut renderer = window_renderer(&window, false, false);
     renderer.resize(200, 130).unwrap();
     let mut ui = turned_ui(1., 45.);
     show(&mut renderer, &ui);

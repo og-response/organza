@@ -48,6 +48,9 @@ type Change<'a> = &'a dyn Fn(&mut Ui, u32);
 
 #[test]
 fn a_warm_frame_allocates_nothing() {
+    // SAFETY: no other thread of the test looks at the environment. What changed is
+    // found by code that allocates, and only a machine with no GPU looks for it.
+    unsafe { std::env::set_var("ORGANZA_PARTIAL_REDRAW", "0") };
     let mut renderer = Renderer::new().expect("a renderer");
     let (square, faded) = (Slot::default(), Slot::default());
     let mut page = div().size_full().bg(rgb(0xffffff));

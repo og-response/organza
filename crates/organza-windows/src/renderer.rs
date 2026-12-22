@@ -12,6 +12,7 @@
 //!   [`Ui::layer_changes`] says changed, and one texture per image.
 //! - `calls`: the numbers of every draw call, in one buffer that is written when one of them changes.
 //! - `painter`: a frame. It binds the target, clears it, and makes one draw call for each item of the plan.
+//! - `partial`: which pixels of a frame to draw, when the CPU shades them.
 //! - `screen`: the swap chain of a window.
 //!
 //! The vertex shader cuts each box to its clips, as their edges lie along the pixels: no
@@ -21,12 +22,15 @@
 //! makes all of it anew. Everything but the letters comes from the [`Ui`] again. The atlases say
 //! that they are lost, and the next [`Ui::prepare`] draws the letters again.
 //!
-//! `ORGANZA_SOFTWARE=1` in the environment takes the system's software rasterizer.
+//! Two variables of the environment change how it draws. `ORGANZA_SOFTWARE=1` takes the
+//! system's software rasterizer, and `ORGANZA_PARTIAL_REDRAW` says whether only the pixels that
+//! changed are drawn: 0 never, 1 always. By default they are when the CPU shades them.
 
 mod calls;
 pub(crate) mod gpu;
 mod layers;
 mod painter;
+mod partial;
 mod pipeline;
 mod screen;
 
@@ -36,10 +40,11 @@ use organza::{Color, Trim, Ui};
 
 use self::gpu::{Format, Gpu, Texture};
 use self::painter::{Painter, Target};
-use self::screen::{Screen, Shown};
+use self::partial::{Changes, Partial};
+use self::screen::{BUFFERS, Screen, Shown};
 use crate::atlas::{Atlas, Kind, SharedAtlas};
 use crate::sys::com::Com;
-use crate::sys::d3d::{BIND_RENDER_TARGET, ID3D11RenderTargetView};
+use crate::sys::d3d::{BIND_RENDER_TARGET, ID3D11RenderTargetView, Rect};
 use crate::sys::{Handle, Hwnd};
 
 /// Draws a [`Ui`] on the GPU.
@@ -48,6 +53,8 @@ pub struct Renderer {
     clear: Color,
     mask: SharedAtlas,
     colour: SharedAtlas,
+    /// Whether only the pixels that changed are drawn.
+    partial: bool,
     window: Option<Window>,
     /// What [`Renderer::draw_offscreen`] draws into, kept between calls.
     offscreen: Option<Offscreen>,
@@ -63,35 +70,43 @@ struct Window {
     size: (u32, u32),
     /// The buffers, made with the first size that is not zero.
     screen: Option<Screen>,
+    partial: Option<Partial>,
 }
 
 /// A kept picture.
 struct Offscreen {
     texture: Texture,
     view: Com<ID3D11RenderTargetView>,
+    partial: Option<Partial>,
 }
 
-/// Whether the environment asks for the software rasterizer. In tests, the test itself does:
-/// tests run alike on every machine.
-fn wants_software() -> bool {
+/// `name` set to 1 (true) or 0 (false). In tests, the test's own setting:
+/// tests run alike on every machine, and turn these on themselves.
+fn setting(name: &str) -> Option<bool> {
     #[cfg(test)]
-    return tests::SOFTWARE.get();
+    return Some(if name == "ORGANZA_SOFTWARE" { tests::SOFTWARE.get() } else { tests::PARTIAL.get() });
     #[cfg(not(test))]
-    std::env::var("ORGANZA_SOFTWARE").is_ok_and(|v| v == "1")
+    match std::env::var(name).as_deref() {
+        Ok("1") => Some(true),
+        Ok("0") => Some(false),
+        _ => None,
+    }
 }
 
 impl Renderer {
     /// A renderer with no window, that draws pictures. Each has a device of
     /// its own, so several threads may make theirs at once.
     pub fn new() -> io::Result<Renderer> {
-        let gpu = Gpu::new(wants_software())?;
+        let gpu = Gpu::new(setting("ORGANZA_SOFTWARE") == Some(true))?;
         let (mask, colour) = (Atlas::shared(&gpu, Kind::Mask), Atlas::shared(&gpu, Kind::Colour));
+        let partial = setting("ORGANZA_PARTIAL_REDRAW").unwrap_or(gpu.software);
         let painter = Painter::new(gpu)?;
         Ok(Renderer {
             painter,
             clear: Color::WHITE,
             mask,
             colour,
+            partial,
             window: None,
             offscreen: None,
             #[cfg(test)]
@@ -103,7 +118,7 @@ impl Renderer {
     /// shows nothing before [`Renderer::resize`] says how large the window is.
     pub(crate) fn for_window(hwnd: Hwnd) -> io::Result<Renderer> {
         let mut renderer = Renderer::new()?;
-        renderer.window = Some(Window { hwnd, size: (0, 0), screen: None });
+        renderer.window = Some(Window { hwnd, size: (0, 0), screen: None, partial: None });
         Ok(renderer)
     }
 
@@ -136,7 +151,7 @@ impl Renderer {
         if width == 0 || height == 0 {
             return Ok(());
         }
-        match window.fit(&self.painter.gpu) {
+        match window.fit(&self.painter.gpu, self.partial) {
             Err(_) if self.painter.gpu.is_lost() => self.start_over(),
             answer => answer,
         }
@@ -174,6 +189,7 @@ impl Renderer {
     }
 
     fn show(&mut self, ui: &Ui) -> io::Result<bool> {
+        let state = self.state();
         let Some(window) = self.window.as_mut().filter(|w| w.size.0 > 0 && w.size.1 > 0) else { return Ok(false) };
         let Some(screen) = &mut window.screen else { return Ok(false) };
         if !screen.is_seen()? {
@@ -181,14 +197,35 @@ impl Renderer {
         }
         let view = screen.target(&self.painter.gpu)?;
         let size = (screen.size.0 as usize, screen.size.1 as usize);
-        let target = Target { view: &view, size, clear: self.clear };
-        self.painter.draw(ui, [&self.mask, &self.colour], &target)?;
+        let changes = window.partial.as_mut().map(|partial| partial.next(ui, size, state));
+        let Changes { draw, new } = changes.unwrap_or(Changes { draw: None, new: None });
+        let damage = partial::damage(window.partial.as_ref(), draw.as_deref());
+        let target = Target { view: &view, size, clear: self.clear, damage };
+        if let Err(error) = self.painter.draw(ui, [&self.mask, &self.colour], &target) {
+            // What the buffer holds is not known.
+            window.partial = self.partial.then(|| Partial::new(BUFFERS));
+            return Err(error);
+        }
         #[cfg(test)]
         {
             let texture = Texture::of_window(screen.buffer()?);
             self.shown = self.painter.gpu.read(&texture, [0, 0, size.0, size.1])?;
         }
-        Ok(screen.show()? == Shown::Yes)
+        let new: Vec<Rect> = new.unwrap_or_default().into_iter().map(painter::to_rect).collect();
+        let shown = screen.show(&new)?;
+        if shown == Shown::Covered {
+            // Which buffer is next is not known, so the next frame is drawn whole.
+            window.partial = self.partial.then(|| Partial::new(BUFFERS));
+        }
+        Ok(shown == Shown::Yes)
+    }
+
+    /// What the pixels come from besides the plan and its layers.
+    fn state(&self) -> [u64; 2] {
+        let (mask, colour) = (self.mask.borrow().generation(), self.colour.borrow().generation());
+        let clear = [self.clear.r, self.clear.g, self.clear.b, self.clear.a];
+        let clear = clear.iter().fold(0, |all: u64, c| all.rotate_left(16) ^ u64::from(c.to_bits()));
+        [mask ^ colour.rotate_left(32), clear]
     }
 
     /// Makes the device and all that was on it anew. The letters are drawn
@@ -197,14 +234,15 @@ impl Renderer {
         self.offscreen = None;
         if let Some(window) = &mut self.window {
             // A window takes one swap chain at a time.
-            window.screen = None;
+            (window.screen, window.partial) = (None, None);
         }
-        let gpu = Gpu::new(wants_software())?;
+        let gpu = Gpu::new(setting("ORGANZA_SOFTWARE") == Some(true))?;
+        self.partial = setting("ORGANZA_PARTIAL_REDRAW").unwrap_or(gpu.software);
         self.mask.borrow_mut().move_to(&gpu);
         self.colour.borrow_mut().move_to(&gpu);
         self.painter = Painter::new(gpu)?;
         match &mut self.window {
-            Some(window) if window.size.0 > 0 && window.size.1 > 0 => window.fit(&self.painter.gpu),
+            Some(window) if window.size.0 > 0 && window.size.1 > 0 => window.fit(&self.painter.gpu, self.partial),
             _ => Ok(()),
         }
     }
@@ -235,7 +273,7 @@ impl Renderer {
         let gpu = &self.painter.gpu;
         let texture = gpu.texture(size.0, size.1, Format::Bgra, BIND_RENDER_TARGET)?;
         let view = gpu.target(&texture)?;
-        let target = Target { view: &view, size, clear: self.clear };
+        let target = Target { view: &view, size, clear: self.clear, damage: None };
         self.painter.draw(ui, [&self.mask, &self.colour], &target)?;
         self.painter.gpu.read(&texture, [0, 0, size.0, size.1])
     }
@@ -251,16 +289,19 @@ impl Renderer {
     }
 
     fn draw_kept(&mut self, ui: &Ui, size: (usize, usize)) -> io::Result<()> {
+        let state = self.state();
         let kept = self.offscreen.take().filter(|o| (o.texture.width, o.texture.height) == size);
-        let offscreen = match kept {
+        let mut offscreen = match kept {
             Some(offscreen) => offscreen,
             None => {
                 let texture = self.painter.gpu.texture(size.0, size.1, Format::Bgra, BIND_RENDER_TARGET)?;
                 let view = self.painter.gpu.target(&texture)?;
-                Offscreen { texture, view }
+                Offscreen { texture, view, partial: self.partial.then(|| Partial::new(1)) }
             }
         };
-        let target = Target { view: &offscreen.view, size, clear: self.clear };
+        let draw = offscreen.partial.as_mut().and_then(|partial| partial.next(ui, size, state).draw);
+        let damage = partial::damage(offscreen.partial.as_ref(), draw.as_deref());
+        let target = Target { view: &offscreen.view, size, clear: self.clear, damage };
         self.painter.draw(ui, [&self.mask, &self.colour], &target)?;
         self.offscreen = Some(offscreen);
         self.painter.gpu.finish()
@@ -277,12 +318,13 @@ impl Renderer {
 
 impl Window {
     /// Gives the buffers the size of the window, which is not zero, or makes them.
-    fn fit(&mut self, gpu: &Gpu) -> io::Result<()> {
+    fn fit(&mut self, gpu: &Gpu, partial: bool) -> io::Result<()> {
         match &mut self.screen {
             Some(screen) if screen.size == self.size => return Ok(()),
             Some(screen) => screen.resize(gpu, self.size)?,
-            None => self.screen = Some(Screen::new(gpu, self.hwnd, self.size)?),
+            None => self.screen = Some(Screen::new(gpu, self.hwnd, self.size, partial)?),
         }
+        self.partial = partial.then(|| Partial::new(BUFFERS));
         Ok(())
     }
 }

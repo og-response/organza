@@ -5,22 +5,27 @@ mod window;
 use std::cell::Cell;
 
 use organza::text::FakeText;
-use organza::{El, Image, Slot, div, img, point, rgb, size, text};
+use organza::{El, Icon, Image, Slot, div, icon, img, point, rgb, size, text};
 
 use super::layers::INSTANCE_SIZE;
 use super::painter::Shortcuts;
 use super::*;
+use crate::text::Text;
 
 thread_local! {
+    /// Whether a renderer made on this thread redraws only what changed. Off unless a test turns it on.
+    pub static PARTIAL: Cell<bool> = const { Cell::new(false) };
     /// Whether a renderer made on this thread takes the software rasterizer. Off unless a test turns it on.
     pub static SOFTWARE: Cell<bool> = const { Cell::new(false) };
 }
 
-/// A renderer on the software rasterizer or a GPU.
-fn renderer_on(software: bool) -> Renderer {
+/// A renderer on the software rasterizer or a GPU, that redraws only what changed or all.
+fn renderer_on(software: bool, partial: bool) -> Renderer {
     SOFTWARE.set(software);
+    PARTIAL.set(partial);
     let renderer = Renderer::new().unwrap();
     SOFTWARE.set(false);
+    PARTIAL.set(false);
     renderer
 }
 
@@ -240,7 +245,7 @@ fn a_software_adapter_draws_turned_nodes_as_the_gpu_path_does() {
         for degrees in [17., 45., 90., 251.] {
             let ui = turned_ui(scale, degrees);
             let draw = |software: bool| {
-                let mut renderer = renderer_on(software);
+                let mut renderer = renderer_on(software, false);
                 renderer.capture(&ui, w, h).unwrap()
             };
             // The two round the place between two texels of the turned image each in its own way.
@@ -261,13 +266,19 @@ fn a_box_of_no_width_in_a_turned_one_cuts_away_all_it_holds() {
             let mut ui = Ui::new(Box::new(FakeText::default()), size(100., 100.), 1., page);
             ui.prepare();
             for software in [false, true] {
-                let mut renderer = renderer_on(software);
+                let mut renderer = renderer_on(software, false);
                 let bytes = renderer.capture(&ui, 100, 100).unwrap();
                 let least = bytes.iter().min().unwrap();
                 assert_eq!(*least, 255, "{w} by {h}, {degrees} degrees, software {software}");
             }
         }
     }
+}
+
+/// The pixels `renderer` holds after it drew a frame offscreen.
+fn last_frame(renderer: &Renderer) -> Vec<u8> {
+    let texture = &renderer.offscreen.as_ref().unwrap().texture;
+    renderer.painter.gpu.read(texture, [0, 0, texture.width, texture.height]).unwrap()
 }
 
 #[test]
@@ -281,13 +292,171 @@ fn a_thin_cut_in_a_turned_box_leaves_no_more_than_its_width() {
             let mut ui = Ui::new(Box::new(FakeText::default()), size(100., 100.), 1., page);
             ui.prepare();
             for software in [false, true] {
-                let mut renderer = renderer_on(software);
+                let mut renderer = renderer_on(software, false);
                 let bytes = renderer.capture(&ui, 100, 100).unwrap();
                 let least = *bytes.iter().min().unwrap();
                 // A twentieth of a pixel, and one step of rounding.
                 assert!(least >= 241, "{w} by {h}, {degrees} degrees, software {software}: {least}");
             }
         }
+    }
+}
+
+#[test]
+fn what_fades_into_its_clip_from_outside_of_it_leaves_no_trail() {
+    let square = r#"<svg viewBox="0 0 8 8"><rect width="8" height="8"/></svg>"#;
+    for mask in [true, false] {
+        for degrees in [45., 90., 200.] {
+            let page = |renderer: &Renderer, color: u32| {
+                let text = Box::new(Text::new(renderer));
+                let mut ui = Ui::new(text, size(200., 200.), 1., div().size_full().bg(rgb(0xffffff)));
+                let id = ui.add_icon(Icon::from_svg(square).unwrap());
+                // Its right edge is the left edge of the clip.
+                let ink = if mask {
+                    icon(id).size(8.).left(-40.).top(36.).scale(9.).text_color(rgb(color))
+                } else {
+                    div().size(72.).left(-72.).top(4.).bg(rgb(color))
+                };
+                let clip = div().absolute().left(100.).top(0.).w(90.).h(80.).overflow_hidden();
+                let turned = div().absolute().left(10.).top(60.).w(190.).h(80.).rotate(degrees);
+                ui.append(ui.root(), turned.child(clip.child(ink.absolute())));
+                ui.prepare();
+                ui
+            };
+            let mut renderer = renderer_on(true, true);
+            let mut ui = page(&renderer, 0x000000);
+            let clip = ui.children(ui.children(ui.root())[0])[0];
+            let ink = ui.children(clip)[0];
+            for color in [0x000000, 0xd02020, 0x2020d0] {
+                ui.set_paint(ink, |p| {
+                    if mask {
+                        p.text_color = Some(rgb(color));
+                    } else {
+                        p.bg = rgb(color);
+                    }
+                });
+                ui.prepare();
+                renderer.draw_offscreen(&ui, 200, 200).unwrap();
+                let mut fresh = renderer_on(true, false);
+                let whole = page(&fresh, color);
+                let whole = fresh.capture(&whole, 200, 200).unwrap();
+                // At 90 degrees the edge of a box is on the pixel grid.
+                let fades = mask || degrees != 90.;
+                assert_eq!(whole.iter().any(|&v| v != 255), fades, "mask {mask}, {degrees} degrees");
+                let differ = far(&last_frame(&renderer), &whole, 200, 0);
+                assert!(differ.is_empty(), "mask {mask}, {degrees} degrees, {color:x}: {} pixels", differ.len());
+            }
+            assert_eq!(renderer.painter.partial_frames, 2, "mask {mask}, {degrees} degrees");
+        }
+    }
+}
+
+#[test]
+fn an_enlarged_icon_that_turns_leaves_no_trail() {
+    let square = r#"<svg viewBox="0 0 8 8"><rect width="8" height="8"/></svg>"#;
+    // The icon is enlarged by its own transform, or by that of the box around it.
+    for own in [true, false] {
+        for zoom in [5., 9.] {
+            let page = |renderer: &Renderer, degrees: f32| {
+                let text = Box::new(Text::new(renderer));
+                let mut ui = Ui::new(text, size(200., 200.), 1., div().size_full().bg(rgb(0xffffff)));
+                let id = ui.add_icon(Icon::from_svg(square).unwrap());
+                let picture = icon(id).size(8.).text_color(rgb(0x202020));
+                let place = |el: El| el.absolute().left(96.).top(96.).scale(zoom);
+                let el = if own {
+                    place(picture).rotate(degrees)
+                } else {
+                    place(div().w(8.).h(8.)).child(picture.rotate(degrees))
+                };
+                ui.append(ui.root(), el);
+                ui.prepare();
+                ui
+            };
+            let mut renderer = renderer_on(true, true);
+            let mut ui = page(&renderer, 1.);
+            let outer = ui.children(ui.root())[0];
+            let turning = if own { outer } else { ui.children(outer)[0] };
+            for degrees in [1., 46., 91., 20., 60., 5.] {
+                ui.set_paint(turning, |p| p.transform.rotate = degrees);
+                ui.prepare();
+                renderer.draw_offscreen(&ui, 200, 200).unwrap();
+                let mut fresh = renderer_on(true, false);
+                let whole = page(&fresh, degrees);
+                let whole = fresh.capture(&whole, 200, 200).unwrap();
+                let differ = far(&last_frame(&renderer), &whole, 200, 0);
+                assert!(differ.is_empty(), "own {own}, zoom {zoom}, {degrees} degrees: {} pixels", differ.len());
+            }
+            assert_eq!(renderer.painter.partial_frames, 5);
+        }
+    }
+}
+
+#[test]
+fn turning_nodes_leave_no_trail_and_repaint_only_around_them() {
+    for scale in [1., 1.5] {
+        let (w, h) = ((200. * scale) as usize, (130. * scale) as usize);
+        let mut ui = turned_ui(scale, 0.);
+        let nodes = ui.children(ui.children(ui.root())[0]);
+        let mut renderer = renderer_on(true, true);
+        for step in 0..30 {
+            let turning = nodes[step % nodes.len()];
+            // In the end each node goes back to 0, away from it, and back.
+            let degrees = if step < 12 { step as f32 * 37. } else { (step / 6 % 2) as f32 * 90. };
+            ui.set_paint(turning, |p| p.transform.rotate = degrees);
+            ui.prepare();
+            renderer.draw_offscreen(&ui, w, h).unwrap();
+            let whole = renderer_on(true, false).capture(&ui, w, h).unwrap();
+            let differ = far(&last_frame(&renderer), &whole, w, 0);
+            assert!(differ.is_empty(), "scale {scale} step {step}: {:?}", &differ[..differ.len().min(8)]);
+        }
+        // The first frame is whole, and so is the first that turns each of
+        // the six nodes, as its paint gets draw calls of its own.
+        assert_eq!(renderer.painter.partial_frames, 30 - 1 - 6);
+    }
+}
+
+#[test]
+fn frames_drawn_over_the_damage_equal_whole_frames() {
+    for scale in [1., 1.5] {
+        let (w, h) = (200., 130.);
+        let (pw, ph) = ((w * scale) as usize, (h * scale) as usize);
+        let slots: Vec<Slot> = (0..5).map(|_| Slot::default()).collect();
+        let mut ui = Ui::new(
+            Box::new(FakeText::default()),
+            size(w, h),
+            scale,
+            damage_page(&slots[0], &slots[1], &slots[2], &slots[3], &slots[4]),
+        );
+        let mut renderer = renderer_on(true, true);
+        let [list, card, square, row, label] = [0, 1, 2, 3, 4].map(|k| slots[k].get().unwrap());
+        for step in 0..14 {
+            match step {
+                1 => ui.set_bg(row, rgb(0xc03020)),
+                2 => ui.scroll_to(list, 13.5),
+                3 => ui.scroll_to(list, 40.),
+                4 => ui.set_paint(square, |p| p.bg = rgb(0x30c060)),
+                5 => ui.set_text(label, "Price 99.5"),
+                6 => ui.set_paint(card, |p| p.opacity = 0.5),
+                7 => ui.set_style(square, |s| s.inset.left = organza::style::LengthPercentageAuto::Length(150.)),
+                8 => ui.set_paint(card, |p| p.shadows = Default::default()),
+                9 => ui.set_style(card, |s| s.size.width = organza::style::Dimension::Length(60.)),
+                10 => ui.set_style(square, |s| s.display = organza::style::Display::None),
+                12 => ui.scroll_to(list, 0.),
+                _ => {}
+            }
+            ui.prepare();
+            renderer.draw_offscreen(&ui, pw, ph).unwrap();
+            let drawn = last_frame(&renderer);
+            let whole = renderer_on(true, false).capture(&ui, pw, ph).unwrap();
+            let differ = far(&drawn, &whole, pw, 0);
+            assert!(
+                differ.is_empty(),
+                "scale {scale} step {step}: {} pixels differ, first {:?}",
+                differ.len(),
+                &differ[..differ.len().min(8)]
+            );
+        }
+        assert!(renderer.painter.partial_frames >= 8, "only {} frames were partial", renderer.painter.partial_frames);
     }
 }
 

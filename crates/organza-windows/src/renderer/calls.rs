@@ -124,6 +124,13 @@ pub fn device_clip(clip: Rect, scale: f32, (tw, th): (usize, usize)) -> Option<P
     (x1 > x0 && y1 > y0).then(|| (x0 as u32, y0 as u32, (x1 - x0) as u32, (y1 - y0) as u32))
 }
 
+/// The pixels that two rectangles share, or `None` when they share none.
+pub fn meet(a: Px, b: Px) -> Option<Px> {
+    let (x0, y0) = (a.0.max(b.0), a.1.max(b.1));
+    let (x1, y1) = ((a.0 + a.2).min(b.0 + b.2), (a.1 + a.3).min(b.1 + b.3));
+    (x1 > x0 && y1 > y0).then(|| (x0, y0, x1 - x0, y1 - y0))
+}
+
 /// A call's range of instances, cut to the `count` that the layer holds.
 /// `None` when no instance is left to draw.
 pub fn clamp_range(start: u32, len: u32, count: u32) -> Option<(u32, u32)> {

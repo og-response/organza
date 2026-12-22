@@ -87,7 +87,6 @@ impl Atlas {
     }
 
     /// Counts the changes of the whole: a new texture, a grown one, or one that started over.
-    #[cfg_attr(not(test), expect(dead_code, reason = "drawing only what changed will ask"))]
     pub fn generation(&self) -> u64 {
         self.generation
     }
