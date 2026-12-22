@@ -136,8 +136,12 @@ fn an_input_method_composes_and_types() {
     });
     user.compose(&method, "ni");
     stage.run_until("a text that is composed", |stage| stage.typed() == "ni" && stage.is_composing());
+    // The window answers with the new place of the caret. What an input method says before it heard that is void.
+    stage.run_for(Duration::from_millis(100));
+    user.hear(&mut method);
     user.commit(&method, "\u{4f60}");
     stage.run_until("the text that was meant", |stage| stage.typed() == "\u{4f60}" && !stage.is_composing());
+    stage.run_for(Duration::from_millis(100));
     user.hear(&mut method);
     user.compose(&method, "hao");
     stage.run_until("another one", |stage| stage.is_composing());
@@ -156,6 +160,8 @@ fn a_window_follows_its_size_its_scale_and_whether_it_is_shown() {
     let (mut stage, _window) = stage(options());
     sway("resize set 500 350");
     stage.run_until("a larger page", |stage| stage.size() == (500., 350.));
+    // It grew to every side.
+    sway("move position 0 0");
     stage.run_until("its pixels", |_| pixel((499., 349.)) == testing::PAGE);
     sway("output HEADLESS-1 scale 1.5");
     stage.run_until("a page of another scale", |stage| stage.ui().scale() == 1.5);
@@ -185,10 +191,11 @@ fn a_page_moves_and_resizes_its_window_and_the_user_closes_it() {
     stage.run_for(Duration::from_millis(50));
     user.button(true);
     stage.run_for(Duration::from_millis(50));
-    for step in 1..=10 {
+    // The window is moved from where the pointer is once the page says that this is no click.
+    for step in 1..=11 {
         let (x, y) = testing::ON_THE_BAR;
         user.move_to((x + 20. * step as f32, y + 10. * step as f32));
-        stage.run_for(Duration::from_millis(10));
+        stage.run_for(Duration::from_millis(50));
     }
     user.button(false);
     stage.run_until("a window elsewhere", |_| pixel((580., 110.)) == testing::BUTTON);
@@ -285,9 +292,9 @@ fn a_window_draws_its_title_bar_where_the_compositor_draws_none() {
 
     // The bar moves the window, and the shadow resizes it.
     user.button(true);
-    for step in 1..=10 {
+    for step in 1..=11 {
         user.move_to((200. + 5. * step as f32, 118. + 2. * step as f32));
-        stage.run_for(Duration::from_millis(10));
+        stage.run_for(Duration::from_millis(50));
     }
     user.button(false);
     stage.run_until("a window elsewhere", |_| pixel((549., 456.)) == testing::PAGE);
