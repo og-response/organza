@@ -270,6 +270,7 @@ impl<F: FnOnce(&mut Ui) -> Box<dyn App>> ApplicationHandler for WindowApp<F> {
         };
         self.live = Some(make_live(event_loop, window, options, build));
         if let Some(live) = &mut self.live {
+            live.follow_display();
             live.shell.ui().request_frame();
         }
     }
@@ -279,9 +280,11 @@ impl<F: FnOnce(&mut Ui) -> Box<dyn App>> ApplicationHandler for WindowApp<F> {
         match event {
             WindowEvent::CloseRequested => live.close(event_loop),
             WindowEvent::Resized(size) => live.resize(size),
+            WindowEvent::Moved(_) => live.follow_display(),
             WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
                 live.scale = scale_factor;
                 live.resize(live.window.inner_size());
+                live.follow_display();
             }
             WindowEvent::CursorMoved { position, .. } => {
                 live.shell.pointer_moved(logical(position.x, position.y, live.scale))
@@ -313,6 +316,8 @@ impl<F: FnOnce(&mut Ui) -> Box<dyn App>> ApplicationHandler for WindowApp<F> {
                     live.modifiers = Modifiers::default();
                 }
                 live.shell.focus_changed(focused);
+                // Wayland does not say that a window moved.
+                live.follow_display();
             }
             WindowEvent::HoveredFile(path) => live.shell.file_hovered(path),
             WindowEvent::DroppedFile(path) => live.shell.file_dropped(path),
@@ -474,6 +479,12 @@ impl Live {
     fn close(&mut self, event_loop: &ActiveEventLoop) {
         self.shell.close();
         event_loop.exit();
+    }
+
+    /// The window may be on another display, which may show more or fewer frames a second.
+    fn follow_display(&mut self) {
+        let rate = self.window.current_monitor().and_then(|display| display.refresh_rate_millihertz());
+        self.shell.set_refresh_rate(rate.map(|millihertz| millihertz as f32 / 1000.));
     }
 
     /// Does what the page asked of the window.
