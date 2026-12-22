@@ -88,6 +88,9 @@ impl Painter {
                 self.images.upload(&self.gpu, ui, id);
             }
         }
+        for atlas in atlases {
+            atlas.borrow_mut().settle(&self.gpu);
+        }
         let sides = atlases.map(|atlas| atlas.borrow().size());
         self.calls.upload(&self.gpu, plan, scale, size, (sides[0], sides[1]))?;
         self.bind_frame(atlases, target);

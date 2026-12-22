@@ -141,6 +141,16 @@ impl Gpu {
         unsafe { self.device.GetDeviceRemovedReason() }.0 < 0
     }
 
+    /// An error unless the largest texture holds `width` by `height` pixels.
+    pub fn check_size(&self, (width, height): (usize, usize)) -> io::Result<()> {
+        let largest = self.largest;
+        if width <= largest && height <= largest {
+            return Ok(());
+        }
+        let message = format!("{width} by {height} is larger than the largest texture, {largest} by {largest}");
+        Err(io::Error::new(io::ErrorKind::InvalidInput, message))
+    }
+
     /// A buffer of `size` bytes that shaders read as `bind` says, written in parts with [`Gpu::write`].
     pub fn buffer(&self, size: usize, bind: u32) -> io::Result<Buffer> {
         self.make_buffer(BufferDesc { size: size as u32, usage: USAGE_DEFAULT, bind, ..Default::default() }, None)

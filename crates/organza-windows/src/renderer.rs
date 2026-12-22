@@ -7,6 +7,7 @@
 //! What lies where:
 //!
 //! - `gpu`: the device, and the memory made on it.
+//! - `arriving`: the thread that makes the device of a window.
 //! - `pipeline`: the shaders, as bytecode of `shader.hlsl`, and the fixed states.
 //! - `layers`: one buffer of instances per layer, which gets only what
 //!   [`Ui::layer_changes`] says changed, and one texture per image.
@@ -18,6 +19,10 @@
 //! The vertex shader cuts each box to its clips, as their edges lie along the pixels: no
 //! pixel is shaded to be thrown away, and a call needs no scissor of its own. Only a turned call has one.
 //!
+//! Loading the GPU's driver takes most of the time in which an app starts. A window's device is made on a
+//! thread of its own while the window's thread goes on to its fonts and its page. The
+//! atlases keep the letters until it is there, and the first frame waits for it.
+//!
 //! When the device is lost (the driver was replaced or reset, the GPU taken out) the renderer
 //! makes all of it anew. Everything but the letters comes from the [`Ui`] again. The atlases say
 //! that they are lost, and the next [`Ui::prepare`] draws the letters again.
@@ -26,6 +31,7 @@
 //! system's software rasterizer, and `ORGANZA_PARTIAL_REDRAW` says whether only the pixels that
 //! changed are drawn: 0 never, 1 always. By default they are when the CPU shades them.
 
+mod arriving;
 mod calls;
 pub(crate) mod gpu;
 mod layers;
@@ -38,6 +44,7 @@ use std::io;
 
 use organza::{Color, Trim, Ui};
 
+use self::arriving::Arriving;
 use self::gpu::{Format, Gpu, Texture};
 use self::painter::{Painter, Target};
 use self::partial::{Changes, Partial};
@@ -49,18 +56,17 @@ use crate::sys::{Handle, Hwnd};
 
 /// Draws a [`Ui`] on the GPU.
 pub struct Renderer {
-    painter: Painter,
+    painter: Arriving<Painter>,
+    /// Whether the software rasterizer was asked for.
+    software: bool,
+    /// Whether only the pixels that changed are drawn. `None`: when the CPU shades them.
+    partial: Option<bool>,
     clear: Color,
     mask: SharedAtlas,
     colour: SharedAtlas,
-    /// Whether only the pixels that changed are drawn.
-    partial: bool,
     window: Option<Window>,
     /// What [`Renderer::draw_offscreen`] draws into, kept between calls.
     offscreen: Option<Offscreen>,
-    /// The pixels of the last frame of the window.
-    #[cfg(test)]
-    shown: Vec<u8>,
 }
 
 /// The window that is drawn into.
@@ -68,9 +74,12 @@ struct Window {
     hwnd: Hwnd,
     /// The size of the window in device pixels.
     size: (u32, u32),
-    /// The buffers, made with the first size that is not zero.
+    /// The buffers, which the first frame makes.
     screen: Option<Screen>,
     partial: Option<Partial>,
+    /// The pixels of the last frame.
+    #[cfg(test)]
+    last: Option<Vec<u8>>,
 }
 
 /// A kept picture.
@@ -97,29 +106,47 @@ impl Renderer {
     /// A renderer with no window, that draws pictures. Each has a device of
     /// its own, so several threads may make theirs at once.
     pub fn new() -> io::Result<Renderer> {
-        let gpu = Gpu::new(setting("ORGANZA_SOFTWARE") == Some(true))?;
-        let (mask, colour) = (Atlas::shared(&gpu, Kind::Mask), Atlas::shared(&gpu, Kind::Colour));
-        let partial = setting("ORGANZA_PARTIAL_REDRAW").unwrap_or(gpu.software);
-        let painter = Painter::new(gpu)?;
-        Ok(Renderer {
-            painter,
-            clear: Color::WHITE,
-            mask,
-            colour,
-            partial,
-            window: None,
-            offscreen: None,
-            #[cfg(test)]
-            shown: Vec::new(),
-        })
+        let software = setting("ORGANZA_SOFTWARE") == Some(true);
+        let gpu = Gpu::new(software)?;
+        let renderer = Renderer::with(software, Arriving::here(Painter::new(gpu.clone())?));
+        for atlas in [&renderer.mask, &renderer.colour] {
+            atlas.borrow_mut().settle(&gpu);
+        }
+        Ok(renderer)
     }
 
     /// A renderer that draws into the window `hwnd`, which outlives it. It
     /// shows nothing before [`Renderer::resize`] says how large the window is.
+    ///
+    /// It does not wait for the GPU: the first [`Renderer::present`] does, and says so when there is none.
     pub(crate) fn for_window(hwnd: Hwnd) -> io::Result<Renderer> {
-        let mut renderer = Renderer::new()?;
-        renderer.window = Some(Window { hwnd, size: (0, 0), screen: None, partial: None });
+        let software = setting("ORGANZA_SOFTWARE") == Some(true);
+        // SAFETY: the device is made for one thread at a time, and has none that it is bound to. All that
+        // the painter holds is of its own device, and nothing of it stays with the thread that makes it.
+        let painter = unsafe { Arriving::by(move || Painter::new(Gpu::new(software)?)) }?;
+        let mut renderer = Renderer::with(software, painter);
+        renderer.window = Some(Window {
+            hwnd,
+            size: (0, 0),
+            screen: None,
+            partial: None,
+            #[cfg(test)]
+            last: None,
+        });
         Ok(renderer)
+    }
+
+    fn with(software: bool, painter: Arriving<Painter>) -> Renderer {
+        Renderer {
+            painter,
+            software,
+            partial: setting("ORGANZA_PARTIAL_REDRAW"),
+            clear: Color::WHITE,
+            mask: Atlas::shared(Kind::Mask),
+            colour: Atlas::shared(Kind::Colour),
+            window: None,
+            offscreen: None,
+        }
     }
 
     /// The atlases of letters and of emoji, which the text system writes.
@@ -137,7 +164,9 @@ impl Renderer {
     /// Call it right after [`Ui::trim_memory`], which empties the atlases.
     pub fn trim(&mut self, how: Trim) {
         self.offscreen = None;
-        self.painter.trim(how == Trim::Hidden);
+        if let Some(painter) = self.painter.now() {
+            painter.trim(how == Trim::Hidden);
+        }
     }
 
     /// The window has a new size, in device pixels. Zero when it is minimized.
@@ -148,17 +177,18 @@ impl Renderer {
     pub(crate) fn resize(&mut self, width: u32, height: u32) -> io::Result<()> {
         let Some(window) = &mut self.window else { return Ok(()) };
         window.size = (width, height);
-        if width == 0 || height == 0 {
-            return Ok(());
-        }
-        match window.fit(&self.painter.gpu, self.partial) {
-            Err(_) if self.painter.gpu.is_lost() => self.start_over(),
-            answer => answer,
+        // The first frame makes the buffers. After that they follow the size at once.
+        match (&window.screen, self.painter.now()) {
+            (Some(_), Some(painter)) if window.is_open() => {
+                let answer = window.fit(&painter.gpu, self.partial);
+                self.recover(answer)
+            }
+            _ => Ok(()),
         }
     }
 
     /// What the system signals when the window can take another frame: the
-    /// window's loop waits for it before it runs one. `None`: do not wait.
+    /// window's loop waits for it before it runs one. `None`: do not wait. So it is before the first frame.
     ///
     /// The wait takes the signal, so wait once after each frame that
     /// [`Renderer::present`] showed. Ask for the handle every time: it is another one after the device was lost.
@@ -170,54 +200,20 @@ impl Renderer {
     /// takes no frame now, so that the caller asks again later: nothing of it is seen, or the
     /// device was lost, and the page must be prepared again.
     pub(crate) fn present(&mut self, ui: &Ui) -> io::Result<bool> {
-        if self.window.as_ref().and_then(|w| w.screen.as_ref()).is_some_and(|s| self.wants_gpu(s)) {
+        let state = self.state();
+        let Some(window) = self.window.as_mut().filter(|w| w.is_open()) else { return Ok(false) };
+        let painter = self.painter.get()?;
+        // The rasterizer stands in for a GPU: when the system has other adapters, one may be usable.
+        if painter.gpu.software && window.screen.as_ref().is_some_and(|s| !s.is_current()) {
             self.start_over()?;
             return Ok(false);
         }
-        match self.show(ui) {
-            Err(_) if self.painter.gpu.is_lost() => {
-                self.start_over()?;
-                Ok(false)
-            }
-            answer => answer,
-        }
-    }
-
-    /// Whether the software rasterizer stands in for a GPU, and the adapters are not those it was chosen from.
-    fn wants_gpu(&self, screen: &Screen) -> bool {
-        self.painter.gpu.software && !screen.is_current()
-    }
-
-    fn show(&mut self, ui: &Ui) -> io::Result<bool> {
-        let state = self.state();
-        let Some(window) = self.window.as_mut().filter(|w| w.size.0 > 0 && w.size.1 > 0) else { return Ok(false) };
-        let Some(screen) = &mut window.screen else { return Ok(false) };
-        if !screen.is_seen()? {
+        let answer = window.show(painter, ui, [&self.mask, &self.colour], (self.clear, state), self.partial);
+        if answer.is_err() && painter.gpu.is_lost() {
+            self.start_over()?;
             return Ok(false);
         }
-        let view = screen.target(&self.painter.gpu)?;
-        let size = (screen.size.0 as usize, screen.size.1 as usize);
-        let changes = window.partial.as_mut().map(|partial| partial.next(ui, size, state));
-        let Changes { draw, new } = changes.unwrap_or(Changes { draw: None, new: None });
-        let damage = partial::damage(window.partial.as_ref(), draw.as_deref());
-        let target = Target { view: &view, size, clear: self.clear, damage };
-        if let Err(error) = self.painter.draw(ui, [&self.mask, &self.colour], &target) {
-            // What the buffer holds is not known.
-            window.partial = self.partial.then(|| Partial::new(BUFFERS));
-            return Err(error);
-        }
-        #[cfg(test)]
-        {
-            let texture = Texture::of_window(screen.buffer()?);
-            self.shown = self.painter.gpu.read(&texture, [0, 0, size.0, size.1])?;
-        }
-        let new: Vec<Rect> = new.unwrap_or_default().into_iter().map(painter::to_rect).collect();
-        let shown = screen.show(&new)?;
-        if shown == Shown::Covered {
-            // Which buffer is next is not known, so the next frame is drawn whole.
-            window.partial = self.partial.then(|| Partial::new(BUFFERS));
-        }
-        Ok(shown == Shown::Yes)
+        answer
     }
 
     /// What the pixels come from besides the plan and its layers.
@@ -236,25 +232,20 @@ impl Renderer {
             // A window takes one swap chain at a time.
             (window.screen, window.partial) = (None, None);
         }
-        let gpu = Gpu::new(setting("ORGANZA_SOFTWARE") == Some(true))?;
-        self.partial = setting("ORGANZA_PARTIAL_REDRAW").unwrap_or(gpu.software);
-        self.mask.borrow_mut().move_to(&gpu);
-        self.colour.borrow_mut().move_to(&gpu);
-        self.painter = Painter::new(gpu)?;
-        match &mut self.window {
-            Some(window) if window.size.0 > 0 && window.size.1 > 0 => window.fit(&self.painter.gpu, self.partial),
-            _ => Ok(()),
+        let gpu = Gpu::new(self.software)?;
+        for atlas in [&self.mask, &self.colour] {
+            atlas.borrow_mut().move_to(&gpu);
         }
+        self.painter = Arriving::here(Painter::new(gpu)?);
+        Ok(())
     }
 
-    /// Whether the largest texture holds `width` by `height` pixels.
-    fn check_size(&self, width: usize, height: usize) -> io::Result<()> {
-        let largest = self.painter.gpu.largest;
-        if width <= largest && height <= largest {
-            return Ok(());
+    /// `answer`, and a renderer that works for the next call when the device was lost in this one.
+    fn recover<T>(&mut self, answer: io::Result<T>) -> io::Result<T> {
+        if answer.is_err() && self.painter.now().is_some_and(|painter| painter.gpu.is_lost()) {
+            self.start_over()?;
         }
-        let message = format!("{width} by {height} is larger than the largest texture, {largest} by {largest}");
-        Err(io::Error::new(io::ErrorKind::InvalidInput, message))
+        answer
     }
 
     /// Draws the page and returns its pixels: BGRA, premultiplied, rows
@@ -264,18 +255,18 @@ impl Renderer {
         if width == 0 || height == 0 {
             return Ok(Vec::new());
         }
-        self.check_size(width, height)?;
         let answer = self.take_picture(ui, (width, height));
         self.recover(answer)
     }
 
     fn take_picture(&mut self, ui: &Ui, size: (usize, usize)) -> io::Result<Vec<u8>> {
-        let gpu = &self.painter.gpu;
-        let texture = gpu.texture(size.0, size.1, Format::Bgra, BIND_RENDER_TARGET)?;
-        let view = gpu.target(&texture)?;
+        let painter = self.painter.get()?;
+        painter.gpu.check_size(size)?;
+        let texture = painter.gpu.texture(size.0, size.1, Format::Bgra, BIND_RENDER_TARGET)?;
+        let view = painter.gpu.target(&texture)?;
         let target = Target { view: &view, size, clear: self.clear, damage: None };
-        self.painter.draw(ui, [&self.mask, &self.colour], &target)?;
-        self.painter.gpu.read(&texture, [0, 0, size.0, size.1])
+        painter.draw(ui, [&self.mask, &self.colour], &target)?;
+        painter.gpu.read(&texture, [0, 0, size.0, size.1])
     }
 
     /// Draws the page into a kept texture and waits for the GPU, reading nothing back.
@@ -283,49 +274,84 @@ impl Renderer {
         if width == 0 || height == 0 {
             return Ok(());
         }
-        self.check_size(width, height)?;
         let answer = self.draw_kept(ui, (width, height));
         self.recover(answer)
     }
 
     fn draw_kept(&mut self, ui: &Ui, size: (usize, usize)) -> io::Result<()> {
         let state = self.state();
+        let painter = self.painter.get()?;
         let kept = self.offscreen.take().filter(|o| (o.texture.width, o.texture.height) == size);
         let mut offscreen = match kept {
             Some(offscreen) => offscreen,
             None => {
-                let texture = self.painter.gpu.texture(size.0, size.1, Format::Bgra, BIND_RENDER_TARGET)?;
-                let view = self.painter.gpu.target(&texture)?;
-                Offscreen { texture, view, partial: self.partial.then(|| Partial::new(1)) }
+                painter.gpu.check_size(size)?;
+                let texture = painter.gpu.texture(size.0, size.1, Format::Bgra, BIND_RENDER_TARGET)?;
+                let view = painter.gpu.target(&texture)?;
+                Offscreen { texture, view, partial: Partial::wanted(self.partial, &painter.gpu, 1) }
             }
         };
         let draw = offscreen.partial.as_mut().and_then(|partial| partial.next(ui, size, state).draw);
         let damage = partial::damage(offscreen.partial.as_ref(), draw.as_deref());
         let target = Target { view: &offscreen.view, size, clear: self.clear, damage };
-        self.painter.draw(ui, [&self.mask, &self.colour], &target)?;
+        painter.draw(ui, [&self.mask, &self.colour], &target)?;
         self.offscreen = Some(offscreen);
-        self.painter.gpu.finish()
-    }
-
-    /// `answer`, and a renderer that works for the next call when the device was lost in this one.
-    fn recover<T>(&mut self, answer: io::Result<T>) -> io::Result<T> {
-        if answer.is_err() && self.painter.gpu.is_lost() {
-            self.start_over()?;
-        }
-        answer
+        painter.gpu.finish()
     }
 }
 
 impl Window {
-    /// Gives the buffers the size of the window, which is not zero, or makes them.
-    fn fit(&mut self, gpu: &Gpu, partial: bool) -> io::Result<()> {
-        match &mut self.screen {
-            Some(screen) if screen.size == self.size => return Ok(()),
-            Some(screen) => screen.resize(gpu, self.size)?,
-            None => self.screen = Some(Screen::new(gpu, self.hwnd, self.size, partial)?),
+    /// Whether the window has any pixels.
+    fn is_open(&self) -> bool {
+        self.size.0 > 0 && self.size.1 > 0
+    }
+
+    /// Gives the buffers the size of the window, which is open, or makes them.
+    fn fit(&mut self, gpu: &Gpu, partial: Option<bool>) -> io::Result<()> {
+        if self.screen.as_ref().is_some_and(|screen| screen.size == self.size) {
+            return Ok(());
         }
-        self.partial = partial.then(|| Partial::new(BUFFERS));
+        self.partial = Partial::wanted(partial, gpu, BUFFERS);
+        match &mut self.screen {
+            Some(screen) => screen.resize(gpu, self.size)?,
+            None => self.screen = Some(Screen::new(gpu, self.hwnd, self.size, self.partial.is_some())?),
+        }
         Ok(())
+    }
+
+    /// Draws the page and shows it, or answers `false` when nothing of the window is seen.
+    /// `state` sums up the atlases and the colour `clear` below the page.
+    fn show(
+        &mut self,
+        painter: &mut Painter,
+        ui: &Ui,
+        atlases: [&SharedAtlas; 2],
+        (clear, state): (Color, [u64; 2]),
+        partial: Option<bool>,
+    ) -> io::Result<bool> {
+        self.fit(&painter.gpu, partial)?;
+        let Some(screen) = &mut self.screen else { return Ok(false) };
+        if !screen.is_seen()? {
+            return Ok(false);
+        }
+        let view = screen.target(&painter.gpu)?;
+        let size = (screen.size.0 as usize, screen.size.1 as usize);
+        let changes = self.partial.as_mut().map(|partial| partial.next(ui, size, state));
+        let Changes { draw, new } = changes.unwrap_or(Changes { draw: None, new: None });
+        let damage = partial::damage(self.partial.as_ref(), draw.as_deref());
+        let drawn = painter.draw(ui, atlases, &Target { view: &view, size, clear, damage });
+        #[cfg(test)]
+        {
+            let texture = Texture::of_window(screen.buffer()?);
+            self.last = Some(painter.gpu.read(&texture, [0, 0, size.0, size.1])?);
+        }
+        let new: Vec<Rect> = new.unwrap_or_default().into_iter().map(painter::to_rect).collect();
+        let shown = drawn.and_then(|()| Ok(screen.show(&new)?));
+        if !matches!(shown, Ok(Shown::Yes)) {
+            // What the next buffer holds is not known, so the next frame is drawn whole.
+            self.partial = Partial::wanted(partial, &painter.gpu, BUFFERS);
+        }
+        Ok(shown? == Shown::Yes)
     }
 }
 

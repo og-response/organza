@@ -29,6 +29,11 @@ fn renderer_on(software: bool, partial: bool) -> Renderer {
     renderer
 }
 
+/// What a renderer draws with, once it is there.
+fn painter(renderer: &mut Renderer) -> &mut Painter {
+    renderer.painter.get().unwrap()
+}
+
 #[test]
 fn a_clip_cuts_a_box_and_a_box_without_a_clip_or_border_keeps_its_colour_and_its_soft_edge() {
     let root = div()
@@ -113,7 +118,7 @@ fn the_shortcuts_change_no_pixel() {
             let (pw, ph) = ((w * scale) as usize, (h * scale) as usize);
             let draw = |shortcuts: Shortcuts| {
                 let mut renderer = Renderer::new().unwrap();
-                renderer.painter.shortcuts = shortcuts;
+                painter(&mut renderer).shortcuts = shortcuts;
                 let mut ui = Ui::new(Box::new(FakeText::default()), size(w, h), scale, shortcut_page(backdrop, alpha));
                 ui.prepare();
                 renderer.capture(&ui, pw, ph).unwrap()
@@ -276,9 +281,9 @@ fn a_box_of_no_width_in_a_turned_one_cuts_away_all_it_holds() {
 }
 
 /// The pixels `renderer` holds after it drew a frame offscreen.
-fn last_frame(renderer: &Renderer) -> Vec<u8> {
+fn last_frame(renderer: &mut Renderer) -> Vec<u8> {
     let texture = &renderer.offscreen.as_ref().unwrap().texture;
-    renderer.painter.gpu.read(texture, [0, 0, texture.width, texture.height]).unwrap()
+    renderer.painter.get().unwrap().gpu.read(texture, [0, 0, texture.width, texture.height]).unwrap()
 }
 
 #[test]
@@ -343,10 +348,10 @@ fn what_fades_into_its_clip_from_outside_of_it_leaves_no_trail() {
                 // At 90 degrees the edge of a box is on the pixel grid.
                 let fades = mask || degrees != 90.;
                 assert_eq!(whole.iter().any(|&v| v != 255), fades, "mask {mask}, {degrees} degrees");
-                let differ = far(&last_frame(&renderer), &whole, 200, 0);
+                let differ = far(&last_frame(&mut renderer), &whole, 200, 0);
                 assert!(differ.is_empty(), "mask {mask}, {degrees} degrees, {color:x}: {} pixels", differ.len());
             }
-            assert_eq!(renderer.painter.partial_frames, 2, "mask {mask}, {degrees} degrees");
+            assert_eq!(painter(&mut renderer).partial_frames, 2, "mask {mask}, {degrees} degrees");
         }
     }
 }
@@ -383,10 +388,10 @@ fn an_enlarged_icon_that_turns_leaves_no_trail() {
                 let mut fresh = renderer_on(true, false);
                 let whole = page(&fresh, degrees);
                 let whole = fresh.capture(&whole, 200, 200).unwrap();
-                let differ = far(&last_frame(&renderer), &whole, 200, 0);
+                let differ = far(&last_frame(&mut renderer), &whole, 200, 0);
                 assert!(differ.is_empty(), "own {own}, zoom {zoom}, {degrees} degrees: {} pixels", differ.len());
             }
-            assert_eq!(renderer.painter.partial_frames, 5);
+            assert_eq!(painter(&mut renderer).partial_frames, 5);
         }
     }
 }
@@ -406,12 +411,12 @@ fn turning_nodes_leave_no_trail_and_repaint_only_around_them() {
             ui.prepare();
             renderer.draw_offscreen(&ui, w, h).unwrap();
             let whole = renderer_on(true, false).capture(&ui, w, h).unwrap();
-            let differ = far(&last_frame(&renderer), &whole, w, 0);
+            let differ = far(&last_frame(&mut renderer), &whole, w, 0);
             assert!(differ.is_empty(), "scale {scale} step {step}: {:?}", &differ[..differ.len().min(8)]);
         }
         // The first frame is whole, and so is the first that turns each of
         // the six nodes, as its paint gets draw calls of its own.
-        assert_eq!(renderer.painter.partial_frames, 30 - 1 - 6);
+        assert_eq!(painter(&mut renderer).partial_frames, 30 - 1 - 6);
     }
 }
 
@@ -446,7 +451,7 @@ fn frames_drawn_over_the_damage_equal_whole_frames() {
             }
             ui.prepare();
             renderer.draw_offscreen(&ui, pw, ph).unwrap();
-            let drawn = last_frame(&renderer);
+            let drawn = last_frame(&mut renderer);
             let whole = renderer_on(true, false).capture(&ui, pw, ph).unwrap();
             let differ = far(&drawn, &whole, pw, 0);
             assert!(
@@ -456,7 +461,11 @@ fn frames_drawn_over_the_damage_equal_whole_frames() {
                 &differ[..differ.len().min(8)]
             );
         }
-        assert!(renderer.painter.partial_frames >= 8, "only {} frames were partial", renderer.painter.partial_frames);
+        assert!(
+            painter(&mut renderer).partial_frames >= 8,
+            "only {} frames were partial",
+            painter(&mut renderer).partial_frames
+        );
     }
 }
 
@@ -485,7 +494,7 @@ fn images_added_and_removed_every_frame_are_drawn_and_given_back() {
         }
         ui.prepare();
         let bytes = renderer.capture(&ui, 10, 2).unwrap();
-        assert!(renderer.painter.images.len() <= 3, "frame {frame}: the images on the page and no others");
+        assert!(painter(&mut renderer).images.len() <= 3, "frame {frame}: the images on the page and no others");
         if frame > 0 {
             assert_eq!(
                 pixel(&bytes, 10, usize::from(frame - 1) % 10, 0),
@@ -510,11 +519,11 @@ fn an_atlas_change_uploads_no_image_and_the_images_still_draw() {
     };
     let first = draw(&mut renderer, &mut ui);
     assert_eq!(pixel(&first, 10, 3, 0), [200, 10, 120, 255]);
-    assert_eq!(renderer.painter.images.uploads, 5);
+    assert_eq!(painter(&mut renderer).images.uploads, 5);
     let (mask, colour) = renderer.atlases();
     let after = |renderer: &mut Renderer, ui: &mut Ui| {
         assert_eq!(draw(renderer, ui), first);
-        assert_eq!(renderer.painter.images.uploads, 5, "no image is uploaded again");
+        assert_eq!(painter(renderer).images.uploads, 5, "no image is uploaded again");
     };
     mask.borrow_mut().allocate(10, 10);
     after(&mut renderer, &mut ui);
@@ -544,7 +553,7 @@ fn sixteen_thousand_images_alive_at_once_draw_right_with_no_error() {
     }
     ui.prepare();
     let bytes = renderer.capture(&ui, SIDE, SIDE).unwrap();
-    assert_eq!(renderer.painter.images.len(), COUNT);
+    assert_eq!(painter(&mut renderer).images.len(), COUNT);
     for n in [0, 1, 127, 128, 5_000, COUNT - 1] {
         let [r, g, b, a] = colour(n);
         assert_eq!(pixel(&bytes, SIDE, n % SIDE, n / SIDE), [b, g, r, a], "image {n}");
@@ -573,8 +582,8 @@ fn cached_layer(ui: &Ui) -> u32 {
 }
 
 /// The bytes of a layer's buffer, if it has one.
-fn capacity(renderer: &Renderer, layer: u32) -> Option<usize> {
-    renderer.painter.layers.get(layer).buffer.as_ref().map(|b| b.size)
+fn capacity(renderer: &mut Renderer, layer: u32) -> Option<usize> {
+    painter(renderer).layers.get(layer).buffer.as_ref().map(|b| b.size)
 }
 
 /// Prepares and captures `frames` frames, each one after the last.
@@ -616,9 +625,9 @@ fn a_layer_that_does_not_change_is_uploaded_once() {
     let mut renderer = Renderer::new().unwrap();
     let (mut ui, _, _) = layered(3);
     run(&mut renderer, &mut ui, 1);
-    let uploads = renderer.painter.layers.uploads;
+    let uploads = painter(&mut renderer).layers.uploads;
     run(&mut renderer, &mut ui, 8);
-    assert_eq!(renderer.painter.layers.uploads, uploads);
+    assert_eq!(painter(&mut renderer).layers.uploads, uploads);
 }
 
 #[test]
@@ -626,7 +635,7 @@ fn a_new_buffer_gets_every_instance() {
     let mut renderer = Renderer::new().unwrap();
     let (mut ui, _, _) = layered(3);
     run(&mut renderer, &mut ui, 1);
-    assert_eq!(renderer.painter.layers.written_bytes, 3 * INSTANCE_SIZE);
+    assert_eq!(painter(&mut renderer).layers.written_bytes, 3 * INSTANCE_SIZE);
 }
 
 #[test]
@@ -634,10 +643,10 @@ fn a_patch_writes_only_the_bytes_of_its_instance() {
     let mut renderer = Renderer::new().unwrap();
     let (mut ui, quads, _) = layered(4000);
     run(&mut renderer, &mut ui, 1);
-    renderer.painter.layers.written_bytes = 0;
+    painter(&mut renderer).layers.written_bytes = 0;
     ui.set_bg(quads[1].get().unwrap(), rgb(0x00ff00));
     run(&mut renderer, &mut ui, 1);
-    assert_eq!(renderer.painter.layers.written_bytes, INSTANCE_SIZE);
+    assert_eq!(painter(&mut renderer).layers.written_bytes, INSTANCE_SIZE);
 }
 
 #[test]
@@ -664,7 +673,7 @@ fn a_layer_that_changes_keeps_one_buffer_that_fits_it() {
         ui.set_bg(quads[0].get().unwrap(), rgb(step * 0x0a0a0a));
         run(&mut renderer, &mut ui, 1);
     }
-    assert_eq!(capacity(&renderer, cached_layer(&ui)), Some((3 * INSTANCE_SIZE).next_power_of_two()));
+    assert_eq!(capacity(&mut renderer, cached_layer(&ui)), Some((3 * INSTANCE_SIZE).next_power_of_two()));
 }
 
 #[test]
@@ -673,14 +682,14 @@ fn a_layer_that_grew_gets_a_larger_buffer() {
     let (mut ui, _, layer_slot) = layered(3);
     run(&mut renderer, &mut ui, 1);
     let layer = cached_layer(&ui);
-    let before = capacity(&renderer, layer);
+    let before = capacity(&mut renderer, layer);
     let parent = layer_slot.get().unwrap();
     for _ in 0..40 {
         ui.append(parent, div().h(2.).bg(rgb(0x00ff00)));
     }
     run(&mut renderer, &mut ui, 1);
-    assert!(capacity(&renderer, layer) > before);
-    assert_eq!(capacity(&renderer, layer), Some((43 * INSTANCE_SIZE).next_power_of_two()));
+    assert!(capacity(&mut renderer, layer) > before);
+    assert_eq!(capacity(&mut renderer, layer), Some((43 * INSTANCE_SIZE).next_power_of_two()));
 }
 
 #[test]
@@ -690,7 +699,7 @@ fn a_window_at_rest_holds_no_layer_buffer_and_the_next_frame_is_the_same() {
     run(&mut renderer, &mut ui, 2);
     ui.trim_memory(Trim::Idle);
     renderer.trim(Trim::Idle);
-    assert_eq!(renderer.painter.layers.held(), (0, 0));
+    assert_eq!(painter(&mut renderer).layers.held(), (0, 0));
     ui.set_bg(quads[1].get().unwrap(), rgb(0x00ff00));
     ui.prepare();
     let after = renderer.capture(&ui, 100, 100).unwrap();
@@ -704,11 +713,11 @@ fn a_removed_layer_releases_its_buffer() {
     let (mut ui, _, layer_slot) = layered(3);
     run(&mut renderer, &mut ui, 2);
     let layer = cached_layer(&ui);
-    assert!(capacity(&renderer, layer).is_some());
+    assert!(capacity(&mut renderer, layer).is_some());
     ui.remove(layer_slot.get().unwrap());
     run(&mut renderer, &mut ui, 1);
     assert!(!ui.layer_live(layer));
-    assert!(capacity(&renderer, layer).is_none());
+    assert!(capacity(&mut renderer, layer).is_none());
 }
 
 #[test]
@@ -722,7 +731,7 @@ fn a_layer_that_became_much_smaller_gets_a_smaller_buffer() {
     run(&mut renderer, &mut ui, 1);
     let layer = cached_layer(&ui);
     let bytes = std::mem::size_of_val(ui.layer_instances(layer).0);
-    assert_eq!(capacity(&renderer, layer), Some(bytes.max(64).next_power_of_two()));
+    assert_eq!(capacity(&mut renderer, layer), Some(bytes.max(64).next_power_of_two()));
 }
 
 #[test]
@@ -739,7 +748,7 @@ fn capture_above_the_largest_texture_is_invalid_input() {
     let mut renderer = Renderer::new().unwrap();
     let mut ui = Ui::new(Box::new(FakeText::default()), size(10., 10.), 1., div());
     ui.prepare();
-    let largest = renderer.painter.gpu.largest;
+    let largest = painter(&mut renderer).gpu.largest;
     let Err(err) = renderer.capture(&ui, largest + 1, 1) else { panic!("an error") };
     assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
 }
@@ -766,12 +775,12 @@ fn an_image_is_uploaded_once_and_dropped_when_removed() {
         ui.prepare();
         renderer.capture(&ui, 10, 10).unwrap();
     }
-    assert_eq!(renderer.painter.images.uploads, 1);
-    assert_eq!(renderer.painter.images.len(), 1);
+    assert_eq!(painter(&mut renderer).images.uploads, 1);
+    assert_eq!(painter(&mut renderer).images.len(), 1);
     ui.remove_image(id);
     ui.prepare();
     renderer.capture(&ui, 10, 10).unwrap();
-    assert_eq!(renderer.painter.images.len(), 0);
+    assert_eq!(painter(&mut renderer).images.len(), 0);
 }
 
 #[test]

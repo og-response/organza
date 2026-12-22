@@ -8,6 +8,7 @@ use organza::Ui;
 use organza_shell::damage::{Frame, MAX_SHARE, Tracker};
 
 use super::calls::Px;
+use super::gpu::Gpu;
 use super::painter::Damage;
 
 /// What the buffers that are drawn in turn hold.
@@ -34,6 +35,12 @@ impl Partial {
         let max_share = if cfg!(test) { 0.6 } else { MAX_SHARE };
         let missed = (1..buffers).map(|_| Frame::Whole).collect();
         Partial { tracker: Tracker::new(max_share), missed, max_share }
+    }
+
+    /// The same if only the pixels that changed are to be drawn: as `setting` says, or on a
+    /// device whose pixels the CPU shades.
+    pub fn wanted(setting: Option<bool>, gpu: &Gpu, buffers: u32) -> Option<Partial> {
+        setting.unwrap_or(gpu.software).then(|| Partial::new(buffers))
     }
 
     /// What to draw of `ui` into the next buffer, of `size`. `state` sums up what else the

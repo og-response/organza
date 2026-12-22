@@ -190,10 +190,17 @@ fn window_renderer(window: &TestWindow, software: bool, partial: bool) -> Render
 
 /// Waits until the window takes a frame, and shows `ui` in it.
 fn show(renderer: &mut Renderer, ui: &Ui) {
-    let ready = renderer.frame_ready().expect("buffers that say when they are ready");
-    // SAFETY: the handle lives as long as the renderer's buffers.
-    assert_eq!(unsafe { WaitForSingleObject(ready, 2000) }, 0, "the window takes no frame");
+    // Before the first frame there is nothing to wait for.
+    if let Some(ready) = renderer.frame_ready() {
+        // SAFETY: the handle lives as long as the renderer's buffers.
+        assert_eq!(unsafe { WaitForSingleObject(ready, 2000) }, 0, "the window takes no frame");
+    }
     assert!(renderer.present(ui).unwrap(), "the frame is shown");
+}
+
+/// The pixels of the last frame in the window.
+fn last(renderer: &Renderer) -> &Vec<u8> {
+    renderer.window.as_ref().unwrap().last.as_ref().expect("a frame")
 }
 
 /// The ways to draw into a window: software or not, and only what changed or all.
@@ -222,11 +229,15 @@ fn a_window_shows_the_pixels_of_a_picture() {
             ui.prepare();
             show(&mut renderer, &ui);
             let whole = renderer_on(software, false).capture(&ui, 200, 130).unwrap();
-            let differ = far(&renderer.shown, &whole, 200, 0);
+            let differ = far(last(&renderer), &whole, 200, 0);
             assert!(differ.is_empty(), "software {software}, partial {partial}, step {step}: {} pixels", differ.len());
         }
         let expected = if partial { 4 } else { 0 };
-        assert!(renderer.painter.partial_frames >= expected, "{} partial frames", renderer.painter.partial_frames);
+        assert!(
+            painter(&mut renderer).partial_frames >= expected,
+            "{} partial frames",
+            painter(&mut renderer).partial_frames
+        );
     }
 }
 
@@ -269,7 +280,7 @@ fn the_buffers_follow_the_size_of_the_window() {
             for _ in 0..3 {
                 show(&mut renderer, &ui);
                 let whole = renderer_on(software, false).capture(&ui, w as usize, h as usize).unwrap();
-                assert!(renderer.shown == whole, "software {software}, partial {partial}, {w} by {h}");
+                assert!(*last(&renderer) == whole, "software {software}, partial {partial}, {w} by {h}");
             }
         }
         renderer.resize(0, 0).unwrap();
@@ -287,18 +298,43 @@ fn a_window_goes_on_after_its_device_is_lost() {
         renderer.resize(200, 130).unwrap();
         let mut ui = turned_ui(1., 17.);
         show(&mut renderer, &ui);
-        let before = renderer.shown.clone();
+        let before = last(&renderer).clone();
         let (mask, _) = renderer.atlases();
         mask.borrow_mut().allocate(4, 4);
-        SOFTWARE.set(software);
-        PARTIAL.set(partial);
         renderer.start_over().unwrap();
-        SOFTWARE.set(false);
-        PARTIAL.set(false);
         assert!(mask.borrow_mut().take_lost(), "the text system learns of it");
         ui.prepare();
         show(&mut renderer, &ui);
-        assert!(renderer.shown == before, "software {software}, partial {partial}");
+        assert!(*last(&renderer) == before, "software {software}, partial {partial}");
+    }
+}
+
+#[test]
+fn a_page_made_while_the_device_is_on_its_way_is_whole_in_the_first_frame() {
+    let page = |renderer: &Renderer| {
+        let mut ui = Ui::new(Box::new(Text::new(renderer)), size(200., 130.), 1., div().size_full());
+        for n in 0..12 {
+            let dots = format!(r#"<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="{}"/></svg>"#, n + 1);
+            let id = ui.add_icon(Icon::from_svg(&dots).unwrap());
+            let at = (16. * n as f32, 10. * n as f32);
+            ui.append(ui.root(), icon(id).size(20.).absolute().left(at.0).top(at.1).text_color(rgb(0x3060c0)));
+        }
+        ui.prepare();
+        ui
+    };
+    for (software, partial) in WAYS {
+        let window = TestWindow::new(200, 130);
+        let mut renderer = window_renderer(&window, software, partial);
+        let ui = page(&renderer);
+        assert!(renderer.painter.now().is_none(), "nothing waited for the device");
+        renderer.resize(200, 130).unwrap();
+        assert!(renderer.painter.now().is_none());
+        show(&mut renderer, &ui);
+        let mut other = renderer_on(software, false);
+        let whole = page(&other);
+        let whole = other.capture(&whole, 200, 130).unwrap();
+        assert!(whole.chunks(4).any(|p| p[0] > p[2]), "the icons are there");
+        assert!(*last(&renderer) == whole, "software {software}, partial {partial}");
     }
 }
 
@@ -309,10 +345,10 @@ fn a_hidden_window_that_is_shown_again_has_the_same_pixels() {
     renderer.resize(200, 130).unwrap();
     let mut ui = turned_ui(1., 45.);
     show(&mut renderer, &ui);
-    let before = renderer.shown.clone();
+    let before = last(&renderer).clone();
     ui.trim_memory(Trim::Hidden);
     renderer.trim(Trim::Hidden);
     ui.prepare();
     show(&mut renderer, &ui);
-    assert!(renderer.shown == before);
+    assert!(*last(&renderer) == before);
 }
