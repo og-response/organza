@@ -95,7 +95,7 @@ impl LayoutCache {
     }
 
     fn answer(&mut self, input: &LayoutInput) -> Option<LayoutOutput> {
-        self.get(input, &mut Vec::new()).map(|kept| kept.output)
+        self.get(input, false, &mut Vec::new()).map(|kept| kept.output)
     }
 }
 
@@ -773,27 +773,91 @@ fn the_parent_height_is_in_the_key_of_a_node_only_when_its_style_reads_it() {
     }
 }
 
+/// The key of a question to the only child of a page.
+fn key_of(el: El, change: impl Fn(&mut LayoutInput)) -> LayoutInput {
+    let ui = ui(div().child(el));
+    let mut input = LayoutInput {
+        known_dimensions: style::Size { width: Some(50.), height: Some(20.) },
+        parent_size: style::Size { width: Some(100.), height: Some(90.) },
+        ..measure_in(None, RequestedAxis::Both)
+    };
+    change(&mut input);
+    keyed(&ui.nodes[ui.children(ui.root())[0].idx as usize], &input)
+}
+
 #[test]
-fn the_offered_height_and_the_axis_are_in_the_key_of_a_node_only_when_it_reads_them() {
-    let pages: [(bool, bool, El); 4] = [
-        (false, false, text("a b")),
-        (false, true, div().child(text("a b"))),
-        (true, true, div().flex_col()),
-        (true, true, div().grid_cols(2)),
+fn the_offered_height_is_in_the_key_of_a_node_only_when_it_reads_it() {
+    let pages: [(bool, fn() -> El); 4] = [
+        (false, || text("a b")),
+        (false, || div().child(text("a b"))),
+        (true, || div().flex_col()),
+        (true, || div().grid_cols(2)),
     ];
-    for (reads_height, reads_axis, el) in pages {
-        let ui = ui(div().child(el));
-        let node = &ui.nodes[ui.children(ui.root())[0].idx as usize];
-        let ask = |height, axis| {
-            let mut input = measure_in(None, axis);
-            input.available_space.height = height;
-            keyed(node, &input)
-        };
-        let any = ask(AvailableSpace::MaxContent, RequestedAxis::Both);
-        assert_eq!(ask(AvailableSpace::Definite(5.), RequestedAxis::Both) != any, reads_height);
-        assert_eq!(ask(AvailableSpace::MinContent, RequestedAxis::Both) != any, reads_height);
-        assert_eq!(ask(AvailableSpace::MaxContent, RequestedAxis::Vertical) != any, reads_axis);
+    for (reads, el) in pages {
+        let offered = |height| key_of(el(), |q| q.available_space.height = height);
+        let any = offered(AvailableSpace::MaxContent);
+        assert_eq!(offered(AvailableSpace::Definite(5.)) != any, reads);
+        assert_eq!(offered(AvailableSpace::MinContent) != any, reads);
     }
+}
+
+#[test]
+fn a_question_to_a_text_has_only_what_makes_a_difference_on_its_axis() {
+    let line = || text("a b").whitespace_nowrap();
+    let of = |el: El, axis| key_of(el, |q| q.axis = axis);
+    let (width, height, both) = (RequestedAxis::Horizontal, RequestedAxis::Vertical, RequestedAxis::Both);
+    let known = |key: LayoutInput| (key.known_dimensions.width.is_some(), key.known_dimensions.height.is_some());
+
+    assert_eq!(known(of(line(), width)), (true, false));
+    assert_eq!(known(of(line(), height)), (false, true));
+    assert_eq!(known(of(line(), both)), (true, true));
+    for axis in [width, height, both] {
+        assert_eq!(known(of(text("a b"), axis)), (true, true), "a text that wraps is higher when it is narrow");
+    }
+    assert_eq!(known(of(line().line_clamp(1), height)), (true, true), "a text that is cut has a width");
+    assert_eq!(known(of(line().style(|s| s.aspect_ratio = Some(2.)), height)), (true, true));
+
+    let narrow = |el: El| key_of(el, |q| q.available_space.width = AvailableSpace::MinContent).available_space.width;
+    assert_eq!(narrow(line()), AvailableSpace::MaxContent);
+    assert_eq!(narrow(text("a b")), AvailableSpace::MinContent);
+
+    let percent = style::LengthPercentage::Percent(0.1);
+    let reads_parent_width: [(bool, StyleChange); 9] = [
+        (false, |_| ()),
+        (false, |s| s.size.height = style::Dimension::Percent(0.1)),
+        (true, |s| s.size.width = style::Dimension::Percent(0.1)),
+        (true, |s| s.min_size.width = style::LengthPercentageAuto::Percent(0.1)),
+        (true, |s| s.max_size.width = style::LengthPercentageAuto::Percent(0.1)),
+        (true, |s| s.padding.left = style::LengthPercentage::Percent(0.1)),
+        (true, |s| s.padding.bottom = style::LengthPercentage::Percent(0.1)),
+        (true, |s| s.border.right = style::LengthPercentage::Percent(0.1)),
+        (true, |s| s.border.top = style::LengthPercentage::Percent(0.1)),
+    ];
+    for (reads, set) in reads_parent_width {
+        assert_eq!(of(line().style(set), both).parent_size.width.is_some(), reads);
+    }
+    let block = div().style(|s| s.padding.left = percent);
+    assert!(of(block, both).parent_size.width.is_some());
+}
+
+#[test]
+fn an_answer_for_both_axes_is_kept_as_one_for_the_axes_the_parent_asked() {
+    let (width, height) = (measure_in(None, RequestedAxis::Horizontal), measure_in(None, RequestedAxis::Vertical));
+    let mut cache = LayoutCache::new();
+    let axis_kept = |cache: &mut LayoutCache| {
+        let mut asked = Vec::new();
+        cache.take(&mut asked, &mut Vec::new());
+        assert_eq!(asked.len(), 1);
+        asked[0].input.axis
+    };
+    cache.keep(&width, plain(4., 6.));
+    assert_eq!(cache.get(&height, false, &mut Vec::new()), None);
+    assert!(cache.get(&width, true, &mut Vec::new()).is_some());
+    assert_eq!(axis_kept(&mut cache), RequestedAxis::Horizontal, "nobody relies on the height");
+
+    cache.keep(&width, plain(4., 6.));
+    assert_eq!(cache.get(&height, true, &mut Vec::new()).map(|kept| kept.output), Some(plain(4., 6.)));
+    assert_eq!(axis_kept(&mut cache), RequestedAxis::Both);
 }
 
 #[test]
@@ -808,9 +872,9 @@ fn an_answer_that_does_not_tell_the_open_heights_apart_answers_both() {
     for tells in [false, true] {
         let mut cache = LayoutCache::new();
         assert_eq!(cache.store(&min, plain(5., 3.), tells, &[]), tells);
-        assert_eq!(cache.get(&min, &mut Vec::new()), kept(tells));
-        assert_eq!(cache.get(&max, &mut Vec::new()), kept(false).filter(|_| !tells));
-        assert_eq!(cache.get(&offered(AvailableSpace::Definite(9.)), &mut Vec::new()), None);
+        assert_eq!(cache.get(&min, false, &mut Vec::new()), kept(tells));
+        assert_eq!(cache.get(&max, false, &mut Vec::new()), kept(false).filter(|_| !tells));
+        assert_eq!(cache.get(&offered(AvailableSpace::Definite(9.)), false, &mut Vec::new()), None);
         let mut asked = Vec::new();
         cache.take(&mut asked, &mut Vec::new());
         assert_eq!(asked[0].any_open, !tells);
@@ -1082,12 +1146,12 @@ fn the_boxes_out_of_the_flow_stay_with_the_final_layout_that_handed_them_up() {
     cache.store(&final_in(2.), answer(1), true, &boxes[2..]);
 
     let mut up = vec![boxes[0]];
-    assert_eq!(cache.get(&final_in(2.), &mut up).map(|kept| kept.output), Some(answer(1)));
+    assert_eq!(cache.get(&final_in(2.), false, &mut up).map(|kept| kept.output), Some(answer(1)));
     assert_eq!(up, [boxes[0], boxes[2]], "they go on top of those that are there");
 
     cache.store(&final_in(2.), answer(2), true, &boxes[1..]);
     up.clear();
-    cache.get(&final_in(2.), &mut up);
+    cache.get(&final_in(2.), false, &mut up);
     assert_eq!(up, boxes[1..], "a replaced answer takes its boxes with it");
 
     up.clear();

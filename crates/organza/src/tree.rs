@@ -331,9 +331,14 @@ pub(crate) struct TextNode {
 }
 
 impl TextNode {
+    /// Whether the text is one whole line at any width.
+    pub(crate) fn one_line(&self) -> bool {
+        !self.style.wrap && self.style.max_lines == 0
+    }
+
     /// The width the lines of the text are made for, in a content box `content_w` wide.
     pub(crate) fn wrap_width(&self, content_w: f32) -> f32 {
-        if self.style.wrap || self.style.max_lines > 0 { content_w } else { f32::INFINITY }
+        if self.one_line() { f32::INFINITY } else { content_w }
     }
 }
 
@@ -491,6 +496,8 @@ pub(crate) struct Node {
     pub tints: bool,
     /// Whether the node sets its own text colour, so it inherits none.
     pub own_text_color: bool,
+    /// Whether the node is a text that is one whole line at any width.
+    pub one_line: bool,
     /// The questions the parent asked this node and the answers it gave.
     pub cache: LayoutCache,
     /// Whether the node is in [`Ui::layout_changes`]: marked since the last pass.
@@ -1099,6 +1106,7 @@ impl Ui {
         let layer_kind = layer_kind.or_else(|| {
             (enter_moves || moves(&paint, hover.as_deref(), active.as_deref())).then_some(LayerKind::Cached)
         });
+        let one_line = text.as_deref().is_some_and(TextNode::one_line);
         let idx = self.alloc_node(Node {
             generation: 0,
             live: true,
@@ -1124,6 +1132,7 @@ impl Ui {
             tinted,
             tints: false,
             own_text_color,
+            one_line,
             cache: LayoutCache::new(),
             layout_marked: false,
             layout_queued: false,

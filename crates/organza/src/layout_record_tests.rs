@@ -221,6 +221,11 @@ fn questions_that_share_an_answer_give_the_boxes_of_questions_answered_apart() {
             let rng = &mut Rng(0x51ed_270b_7a2f_9e35 ^ seed);
             (0..8).for_each(|_| _ = rng.next());
             let root = element(rng, 0).style(|s| s.position = Position::Relative);
+            let root = match seed % 3 {
+                0 => root,
+                1 => root.whitespace_nowrap(),
+                _ => root.line_clamp(1 + rng.below(2) as u32),
+            };
             let mut ui = Ui::new(Box::new(FakeText::default()), size(300., 200.), 1., root);
             ui.layout_scratch.whole_questions = whole_questions;
             ui.prepare();

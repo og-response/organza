@@ -14,7 +14,7 @@ use crate::layout_types::{AvailableSpace, Layout, LayoutInput, LayoutOutput, Req
 use crate::leaf_layout::compute_leaf;
 use crate::rich::shape_text;
 use crate::root_layout::compute_root;
-use crate::style::{Dimension, Display, LengthPercentageAuto, Position, Rect, Size, Style};
+use crate::style::{Dimension, Display, LengthPercentage, LengthPercentageAuto, Position, Rect, Size, Style};
 use crate::text::{
     LineSpan, ShapeCache, ShapedRun, TextBackend, TextStyle, breaks_alike, limit_lines, min_content_width, wrap_lines,
 };
@@ -32,12 +32,12 @@ impl Ui {
         let key = keyed(node, input);
         #[cfg(test)]
         let key = if scratch.whole_questions { *input } else { key };
-        if let Some(kept) = node.cache.get(&key, &mut scratch.candidates) {
+        if let Some(kept) = node.cache.get(&key, node.text.is_some(), &mut scratch.candidates) {
             scratch.tells_open |= kept.tells_open;
             return kept.output;
         }
         let told = std::mem::take(&mut scratch.tells_open);
-        let output = self.compute(n, input);
+        let output = self.compute(n, &key);
         let (node, scratch) = (&mut self.nodes[n as usize], &mut self.layout_scratch);
         let tells = scratch.tells_open && reads_offered_height(node);
         #[cfg(test)]
@@ -283,13 +283,44 @@ pub(crate) fn keyed(node: &Node, input: &LayoutInput) -> LayoutInput {
     if keyed.parent_size.height.is_some() && !reads_parent_height(&node.style) {
         keyed.parent_size.height = None;
     }
-    if !reads_offered_height(node) {
-        keyed.available_space.height = AvailableSpace::MaxContent;
-    }
-    if node.text.is_some() {
-        keyed.axis = RequestedAxis::Both;
+    // A final layout is asked with its size, so it offers no room.
+    if keyed.run_mode == RunMode::ComputeSize {
+        if !reads_offered_height(node) {
+            keyed.available_space.height = AvailableSpace::MaxContent;
+        }
+        if node.one_line {
+            leave_out_of_line(&mut keyed, &node.style);
+        }
     }
     keyed
+}
+
+/// Leaves out of the size question to a text that is one line at any width what makes no difference on the axis that
+/// is asked. The text is as wide and as high as its line in any room.
+fn leave_out_of_line(question: &mut LayoutInput, style: &Style) {
+    question.available_space.width = AvailableSpace::MaxContent;
+    match question.axis {
+        RequestedAxis::Horizontal => question.known_dimensions.height = None,
+        // An aspect ratio makes the height follow the width.
+        RequestedAxis::Vertical if style.aspect_ratio.is_none() => question.known_dimensions.width = None,
+        RequestedAxis::Vertical | RequestedAxis::Both => {}
+    }
+    if question.parent_size.width.is_some() && !leaf_reads_parent_width(style) {
+        question.parent_size.width = None;
+    }
+}
+
+/// Whether the layout of a box without children reads the width of its parent: a percent on any side of the box, in
+/// its padding or border, or in its widths.
+fn leaf_reads_parent_width(style: &Style) -> bool {
+    let sides = |r: &Rect<LengthPercentage>| {
+        [r.left, r.right, r.top, r.bottom].iter().any(|v| matches!(v, LengthPercentage::Percent(_)))
+    };
+    sides(&style.padding)
+        || sides(&style.border)
+        || matches!(style.size.width, Dimension::Percent(_))
+        || matches!(style.min_size.width, LengthPercentageAuto::Percent(_))
+        || matches!(style.max_size.width, LengthPercentageAuto::Percent(_))
 }
 
 /// Most layout passes one call of [`Ui::layout`] runs. Opening an anchored

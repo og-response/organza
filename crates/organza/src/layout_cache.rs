@@ -208,8 +208,15 @@ impl LayoutCache {
 
     /// The answer kept for `input`, if one is. Only the last final layout
     /// answers. A measurement answers any question it was made for on the axis
-    /// asked, with the same parent size. The boxes the answer hands up go on top of `candidates`.
-    pub(crate) fn get(&mut self, input: &LayoutInput, candidates: &mut Vec<Candidate>) -> Option<Kept> {
+    /// asked, with the same parent size. When the node measures `both_axes` whatever it is asked, it answers on the
+    /// other axis too, and is then kept as one the parent relies on for both. The boxes the answer hands up go on top
+    /// of `candidates`.
+    pub(crate) fn get(
+        &mut self,
+        input: &LayoutInput,
+        both_axes: bool,
+        candidates: &mut Vec<Candidate>,
+    ) -> Option<Kept> {
         if self.mode != mode_of(input) {
             return None;
         }
@@ -229,8 +236,11 @@ impl LayoutCache {
                     return None;
                 }
                 let q = Question::new(input);
-                let m = self.measures.iter_mut().find(|m| measure_hit(&m.question, &q))?;
+                let m = self.measures.iter_mut().find(|m| measure_hit(&m.question, &q, both_axes))?;
                 m.recent = true;
+                if m.question.axis != q.axis {
+                    m.question.axis = RequestedAxis::Both;
+                }
                 Some(Kept::new(&m.question, &q, LayoutOutput::from_outer_size(m.size)))
             }
             RunMode::PerformHiddenLayout => None,
@@ -419,12 +429,12 @@ fn same_key(a: &Question, b: &Question) -> bool {
 }
 
 /// Whether a measurement made for `entry` answers `q`. An entry made for both
-/// axes answers either axis.
-fn measure_hit(entry: &Question, q: &Question) -> bool {
+/// axes answers either axis, as does any entry of a node that measures `both_axes` each time.
+fn measure_hit(entry: &Question, q: &Question, both_axes: bool) -> bool {
     entry.parent == q.parent
         && entry.same_space(q)
         && entry.same_definite(q)
-        && (entry.axis == RequestedAxis::Both || entry.axis == q.axis)
+        && (both_axes || entry.axis == RequestedAxis::Both || entry.axis == q.axis)
 }
 
 /// Pushes, and makes room for `step` entries at a time instead of doubling, so
