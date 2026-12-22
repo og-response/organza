@@ -840,6 +840,25 @@ fn an_image_is_uploaded_once_and_dropped_when_removed() {
 }
 
 #[test]
+fn a_picture_leaves_neither_its_target_nor_its_images_bound() {
+    let mut renderer = Renderer::new().unwrap();
+    let mut ui = Ui::new(Box::new(FakeText::default()), size(10., 10.), 1., div());
+    let id = ui.add_image(Image::new(2, 2, vec![255; 16]).unwrap());
+    ui.append(ui.root(), img(id).w(10.).h(10.));
+    ui.prepare();
+    renderer.capture(&ui, 10, 10).unwrap();
+    let (mut target, mut image) = (std::ptr::null_mut(), std::ptr::null_mut());
+    let context = &painter(&mut renderer).gpu.context;
+    // SAFETY: each call writes one pointer, or null.
+    unsafe {
+        context.OMGetRenderTargets(1, &mut target, std::ptr::null_mut());
+        context.PSGetShaderResources(2, 1, &mut image);
+    }
+    assert!(target.is_null(), "the target");
+    assert!(image.is_null(), "the image");
+}
+
+#[test]
 fn a_glyph_kind_draws_nothing_and_causes_no_error() {
     let mut renderer = Renderer::new().unwrap();
     let mut ui = Ui::new(Box::new(FakeText::default()), size(20., 20.), 1., div());

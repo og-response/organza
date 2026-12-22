@@ -173,7 +173,20 @@ impl Painter {
                 unsafe { self.gpu.context.DrawInstanced(4, len, 4 * index as u32, start) };
             }
         }
+        self.unbind(bound.picture.is_some());
         Ok(())
+    }
+
+    /// Unbinds the target, and the last image if there was one: the context would hold on to them
+    /// when they are dropped before the next frame.
+    fn unbind(&self, image: bool) {
+        // SAFETY: no target is given, and one view that is null.
+        unsafe {
+            self.gpu.context.OMSetRenderTargets(0, std::ptr::null(), std::ptr::null());
+            if image {
+                self.gpu.context.PSSetShaderResources(2, 1, &std::ptr::null());
+            }
+        }
     }
 
     /// Binds what every call of a frame shares.

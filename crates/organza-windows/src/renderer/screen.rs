@@ -87,18 +87,15 @@ impl Screen {
     }
 
     /// Gives the buffers another size, which is not zero.
-    pub fn resize(&mut self, gpu: &Gpu, size: (u32, u32)) -> Result<(), Failed> {
+    pub fn resize(&mut self, size: (u32, u32)) -> Result<(), Failed> {
         if size == self.size {
             return Ok(());
         }
         self.target = None;
-        // SAFETY: nothing is drawn into, so that nothing holds a buffer when the swap chain drops them.
+        // SAFETY: a frame leaves no target bound, so that nothing holds a buffer when the swap chain drops them.
         // The other arguments are those it was made with.
-        unsafe {
-            gpu.context.OMSetRenderTargets(0, ptr::null(), ptr::null());
-            self.chain.ResizeBuffers(BUFFERS, size.0, size.1, FORMAT_B8G8R8A8_UNORM, self.flags)
-        }
-        .ok("ResizeBuffers")?;
+        unsafe { self.chain.ResizeBuffers(BUFFERS, size.0, size.1, FORMAT_B8G8R8A8_UNORM, self.flags) }
+            .ok("ResizeBuffers")?;
         self.size = size;
         Ok(())
     }
