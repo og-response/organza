@@ -364,7 +364,7 @@ The windows-2025 runner: 4 threads of an AMD EPYC 7763, 16 GB, no GPU. Organza d
 through DX12 on WARP, Microsoft's software rasterizer, and both GPUIs through Direct3D 11
 on WARP. Three rounds of 60 frames a scene, after "Drawing faster on a software adapter"
 below. `gpui_perf` reports no CPU time or memory on Windows, so only frames a second
-compare here.
+compare here; "On Windows, with a window and a GPU" measures the rest from outside.
 
 | Scenario | fps: Organza / GPUI Fast / GPUI | Organza: CPU p50 ms, process CPU, memory MB |
 | --- | --- | --- |
@@ -620,6 +620,186 @@ not held, and single runs differ by 2 times and more, so read the ratios as roug
 - 336 pictures of the showcase through Metal, 336 through wgpu on the same Mac and 18 of the
   gallery are byte for byte those of `main`.
 
+## On Windows, with a window and a GPU, against GPUI Fast and GPUI
+
+Measured on 22 December 2026 on a desktop PC with a discrete GPU and a 240 Hz display, at
+scale 1. Organza is main (2a8f49b) with two changes to `organza-perf` alone: its window
+opens without taking the focus, and it no longer spins for 50 ms before its first frame to
+set its own clock. GPUI Fast is 0790213 with retained views on, GPUI is gpui-pre 0.3.7 from
+the same source. Organza is built with Rust 1.98.0, the other two with 1.100.1, since they
+need 1.100. No framework is patched. One command makes the tables:
+
+```sh
+python bench/windows_compare.py path/to/organza-perf.exe
+```
+
+`gpui_perf` reports no CPU time and no memory on Windows, so
+[`bench/windows_compare.py`](bench/windows_compare.py) reads all three programs from outside,
+by the same calls:
+
+- **One process per scene and program**, the programs taking turns within a scene, five
+  rounds. A scene is read for 2 s, from 0.5 s after its first present.
+- **CPU**: `QueryProcessCycleTime`, all threads. The cycles tick at the processor's fixed
+  rate, so they are time and not work: a million is about 0.24 ms here.
+- **Frames**: the presents of the process as the graphics kernel counts them
+  (`D3DKMTQueryStatistics`). They agree with what the programs report, but for WorkspaceHover,
+  where the two GPUIs present more frames than they draw.
+- **GPU time**: the running time of the process on all engines, from the same call.
+- **Memory**: private bytes, working set, and the GPU memory of the process.
+- **Start**: from `CreateProcess` to the first present, eight starts after one that does not
+  count. A picture of the window right after that present holds the page, in all three.
+- The windows are 1280 × 820, not minimised, and behind the others. Each process is told to
+  run at full speed there.
+
+A cell is the median of the rounds. A ratio is the median of the rounds' ratios, with the
+lowest and the highest in brackets. Above 1 Organza is better. "–" means that the two draw at
+different rates, so a cost per frame does not compare. The whole was run twice on the same
+day. The tables are the second run
+([`bench/results/2026-12-22-1521-windows/`](bench/results/2026-12-22-1521-windows/)); where
+the first
+([`bench/results/2026-12-22-1350-windows/`](bench/results/2026-12-22-1350-windows/), before the
+change to the clock) said something else, the text says so.
+
+| | Organza | GPUI Fast | GPUI | GPUI Fast ÷ Organza | GPUI ÷ Organza |
+| --- | --- | --- | --- | --- | --- |
+| Start to the first present, ms | 735 | 234 | 312 | 0.31× (0.29–0.33) | 0.42× (0.39–0.47) |
+| Private bytes at rest, MB | 125 | 80.4 | 100 | 0.65× (0.64–0.65) | 0.80× (0.80–0.81) |
+| Working set at rest, MB | 96.8 | 63.6 | 65.4 | 0.66× (0.65–0.66) | 0.68× (0.67–0.68) |
+| Dedicated GPU memory at rest, MB | 45.5 | 34.1 | 29.8 | 0.75× (0.75–0.75) | 0.65× (0.65–0.65) |
+| Shared GPU memory at rest, MB | 27.9 | 1.54 | 1.21 | 0.06× (0.06–0.06) | 0.04× (0.04–0.04) |
+| CPU at rest, million cycles a second | 9.82 | 36.2 | 119 | 3.68× (3.62–4.03) | 12.17× (11.79–13.95) |
+| Peak private bytes over the nine scenes, MB | 158 | 226 | 126 | 1.44× (1.42–1.46) | 0.80× (0.79–0.80) |
+| Peak working set over the nine scenes, MB | 113 | 169 | 91.2 | 1.49× (1.47–1.51) | 0.81× (0.80–0.81) |
+| Program file, MB | 8.44 | 21.8 | 10.1 | 2.59× | 1.19× |
+
+CPU per frame, the whole process, in million cycles:
+
+| Scenario | Frames a second: Organza / GPUI Fast / GPUI | Organza | GPUI Fast | GPUI | GPUI Fast ÷ Organza | GPUI ÷ Organza |
+| --- | --- | --- | --- | --- | --- | --- |
+| Spinner | 240 / 240 / 169 | 1.25 | 4.37 | 25.5 | 3.49× (3.46–3.54) | – |
+| ScrollSidebar | 240 / 240 / 168 | 1.27 | 3.93 | 25.6 | 3.08× (3.07–3.15) | – |
+| ScrollPage | 240 / 240 / 169 | 1.21 | 2.48 | 25.6 | 2.04× (2.04–2.09) | – |
+| ScrollTable | 240 / 240 / 240 | 1.64 | 4.38 | 14.6 | 2.66× (2.64–2.70) | 8.89× (8.81–8.98) |
+| RefreshTable | 31 / 23 / 23 | 2.93 | 8.27 | 18.5 | – | – |
+| ScrollList | 240 / 240 / 240 | 1.39 | 2.79 | 12.0 | 2.01× (1.97–2.04) | 8.60× (8.54–8.80) |
+| WorkspaceQuotes | 63 / 63 / 63 | 4.52 | 13.9 | 35.0 | 3.08× (2.94–3.28) | 7.77× (7.27–8.22) |
+| WorkspaceScroll | 240 / 240 / 168 | 2.30 | 10.2 | 26.0 | 4.43× (4.42–4.55) | – |
+| WorkspaceHover | 228 / 240 / 174 | 1.89 | 8.25 | 24.7 | – | – |
+
+GPU time per frame, in µs:
+
+| Scenario | Organza | GPUI Fast | GPUI | GPUI Fast ÷ Organza | GPUI ÷ Organza |
+| --- | --- | --- | --- | --- | --- |
+| Spinner | 36.6 | 30.3 | 35.4 | 0.87× (0.72–1.16) | – |
+| ScrollSidebar | 36.2 | 30.2 | 33.2 | 0.91× (0.78–1.08) | – |
+| ScrollPage | 33.6 | 30.2 | 35.6 | 0.99× (0.78–1.01) | – |
+| ScrollTable | 40.7 | 62.7 | 41.9 | 1.67× (1.27–1.84) | 0.96× (0.87–1.36) |
+| RefreshTable | 51.5 | 59.0 | 47.7 | – | – |
+| ScrollList | 32.7 | 34.7 | 37.1 | 1.19× (0.85–1.34) | 1.07× (0.98–1.45) |
+| WorkspaceQuotes | 51.5 | 104 | 172 | 2.03× (1.62–2.24) | 3.33× (3.28–3.35) |
+| WorkspaceScroll | 46.2 | 93.4 | 181 | 2.02× (1.77–2.44) | – |
+| WorkspaceHover | 46.4 | 91.8 | 167 | – | – |
+
+Memory 2.5 s into a scene, in MB:
+
+| Scenario | Private bytes: Organza / GPUI Fast / GPUI | Working set | Dedicated GPU memory |
+| --- | --- | --- | --- |
+| Spinner | 149 / 81.3 / 101 | 96.8 / 64.6 / 66.6 | 45.5 / 34.1 / 29.8 |
+| ScrollSidebar | 149 / 103 / 102 | 96.5 / 70.4 / 67.4 | 45.5 / 50.2 / 29.8 |
+| ScrollPage | 150 / 113 / 101 | 96.7 / 72.2 / 66.6 | 45.5 / 58.2 / 29.8 |
+| ScrollTable | 144 / 104 / 101 | 99.0 / 87.5 / 67.0 | 45.5 / 34.1 / 29.7 |
+| RefreshTable | 142 / 84.3 / 101 | 96.9 / 68.4 / 66.2 | 45.5 / 34.1 / 29.8 |
+| ScrollList | 140 / 90.0 / 101 | 96.6 / 74.1 / 67.3 | 45.5 / 34.1 / 29.8 |
+| WorkspaceQuotes | 167 / 139 / 120 | 103 / 123 / 85.6 | 45.5 / 34.2 / 50.4 |
+| WorkspaceScroll | 169 / 176 / 120 | 105 / 153 / 85.6 | 45.5 / 34.2 / 50.4 |
+| WorkspaceHover | 168 / 137 / 122 | 105 / 121 / 87.1 | 45.5 / 34.2 / 50.4 |
+
+### What the numbers say on Windows
+
+- **Better: CPU per frame** wherever it compares: 2.0–4.4 times less than GPUI Fast in seven
+  scenes and 7.8–8.9 times less than GPUI in three. At rest, where only the status bar
+  changes, 3.7 and 12 times less. The first run gave a little more in Organza's favour.
+- **Better: frames a second than GPUI**, which draws about 170 in five of the seven scenes that
+  ask for the display's 240. Organza and GPUI Fast hold 240 in six of them.
+- **Better: GPU time in ScrollTable, WorkspaceQuotes and WorkspaceScroll**, 1.7–2.0 times less
+  than GPUI Fast.
+- **Better: the program file**, and against GPUI Fast the peak memory over all nine scenes.
+- **Equal: frames a second in WorkspaceHover**, 227 new ones against GPUI Fast's 228. GPUI Fast
+  presents 240, since GPUI shows the last picture again for a while after input.
+- **Equal within the noise: GPU time in Spinner, ScrollSidebar, ScrollPage and ScrollList**
+  against GPUI Fast. In the first run Organza was worse in the first three, 37–39 µs a frame
+  against 27–28, so this is not settled.
+- **Worse: start**, the largest loss: 3.1 times GPUI Fast's and 2.4 times GPUI's.
+- **Worse: memory at rest and in most scenes**, against both. Against GPUI Fast it is about
+  equal in WorkspaceScroll.
+
+### Where Organza loses on this PC, and why
+
+The heaviest first. Each cause was measured on the same day, on throwaway builds with time
+marks or by sampling the process from outside.
+
+1. **Start.** The median of five starts; nearly all of it is CPU time.
+
+   | Step | ms |
+   | --- | --- |
+   | Until the window is made | 37 |
+   | `wgpu::Instance` | 16 |
+   | `request_adapter` | 287 |
+   | `request_device` | 26 |
+   | Shader module, pipelines and atlases | 288 |
+   | Swap chain | 3 |
+   | System fonts | 18 |
+   | Page | 10 |
+   | First layout, and the 50 ms spin that is gone now | 87 |
+   | First present | 9 |
+
+   - `request_adapter` makes a Direct3D 12 device on each of the three adapters, WARP among
+     them. The same calls alone take 195 + 110 + 3 ms. On the discrete GPU alone a Direct3D 12
+     device takes 178 ms and a Direct3D 11 one 148.
+   - The pipelines are compiled from source on every start: 36 % of the samples of a whole
+     start fall into `d3dcompiler_47.dll`, about 280 ms. Both GPUIs carry compiled shaders.
+2. **Memory.** The device and what wgpu keeps with it make up the gap:
+
+   | MB | Private | Dedicated GPU | Shared GPU |
+   | --- | --- | --- | --- |
+   | A bare Direct3D 12 device on the discrete GPU | 69 | 14.8 | 7.6 |
+   | A bare Direct3D 11 device there | 49 | 12.5 | 0.7 |
+   | What wgpu's `request_device` adds to the first | 37 | 17.5 | 16.4 |
+   | The swap chain, the same in GPUI Fast | 0 | 13 | 0 |
+
+   About 26 MB of Organza's private bytes go back to the system three seconds after the first
+   frame. The table at rest is read after that, the one in the scenes before.
+3. **GPU time in light scenes**, a loss in one run of two. It is mostly the price of a frame and
+   not of its pixels: in a window with a quarter of the area a frame of Spinner takes 26 µs
+   against 36, and with a sixteenth 31. What it is spent on was not found. All of it is on the
+   3D engine, in two packets a frame, where the two GPUIs send three.
+
+Not a loss, but frames that Organza leaves out: `Shell::turn` waits 16.7 ms after a step that
+drew nothing, on any display. With 4.2 ms WorkspaceHover draws 239.6 frames a second instead of
+228, at the same cost per frame.
+
+### What this does not show
+
+- **Different rates.** GPUI's timers land on the system's 15.6 ms grid, so `gpui_perf` gets its
+  33 ms refresh at 23 a second and Organza at 31. For the quotes the script sets
+  `GPUI_PERF_STREAM_MS=15`, and all three draw 63 a second. At its own 16 ms `gpui_perf` draws
+  35.
+- **The GPU's clock.** Where little is drawn, as in RefreshTable and at rest, it falls from 2500 to
+  under 500 MHz about three seconds after the first frame, whichever program draws. A frame
+  then takes up to ten times as long. The reading ends before that.
+- The system's compositor draws the window to the screen for all three, and its share is not
+  counted. Nor is the energy.
+- The time per frame has no p50 and p95 here: `gpui_perf` does not report them on Windows, and
+  from outside only sums can be read.
+- Organza's compiler is older than the other two's. In the test without a window above,
+  the newer one changed its cycles by 3 % at most.
+- **Start differs between the runs by 6 to 13 %**, and not the same way for all: 786 / 207 /
+  280 ms in the first run and 735 / 234 / 312 in the second. Compare within one run only. Of this, the change
+  to `organza-perf`'s clock is little: 788 ms with the spin and 776 without in turns, 0.98×
+  (0.96–1.01).
+- One PC, with its usual programs open. No build and no other measurement ran beside this one,
+  and the script waits while the screen is locked or off, where GPUI Fast draws nothing.
+
 ## Size
 
 `bench/size.sh`, with Organza at tag v0.10.0 and the same two `gpui_perf`
@@ -740,6 +920,9 @@ target/release/organza-perf --headless --auto --gpu --metal
 # No window, on Linux, macOS or Windows; also writes JSON.
 target/release/organza-perf --headless --auto --json report.json
 python3 bench/ci_summary.py report.json
+# On Windows, with windows: all three from outside the process. DIR holds the two
+# gpui_perf as gpui-fast.exe and gpui.exe; further builds of organza-perf may follow.
+python bench/windows_compare.py target/release/organza-perf.exe --rivals DIR
 # Ten-minute soak of one showcase.
 bench/soak.sh organza target/release/organza-perf 10 15
 # The effects gallery, with and without effects, and a PNG of it.
