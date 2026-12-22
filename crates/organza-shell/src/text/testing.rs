@@ -136,6 +136,10 @@ impl<S: System, A: Atlas> Text<S, A> {
             let Some(plan) = self.faces.get(plain).and_then(|face| face.plan()) else { continue };
             let letters: Vec<char> =
                 (0x20..0x2300).filter_map(char::from_u32).filter(|&c| plan.glyph(c).is_some()).collect();
+            // A font of a script beyond these.
+            if letters.is_empty() {
+                continue;
+            }
             count.faces += 1;
             for (tabular, apart) in [(false, false), (true, false), (false, true), (true, true)] {
                 let font = FontId(plain.0 & !3 | Features { tabular, apart }.index() as u32);

@@ -93,6 +93,15 @@ fn drawn(raster: &mut Raster, font: &Font, outline: impl Fn(&mut Raster)) -> Opt
     Some((bounds, raster.coverage.clone()))
 }
 
+/// The ink of a drawn glyph at a pixel, which is none around it.
+fn ink((bounds, coverage): &(Bounds, Vec<u8>), (x, y): (i32, i32)) -> u32 {
+    let Bounds { left, top, right, bottom } = *bounds;
+    if !(left..right).contains(&x) || !(top..bottom).contains(&y) {
+        return 0;
+    }
+    coverage[((y - top) * (right - left) + x - left) as usize].into()
+}
+
 /// Every glyph that the tables of a font have is the one that FreeType draws. It rounds a point in the middle of two
 /// others to whole units, so an edge may be half a unit away.
 #[test]
@@ -119,13 +128,11 @@ fn the_tables_have_the_outlines_that_freetype_has() {
             };
             compared += 1;
             let unit = 40 * 255 / u32::from(font.measures().units_per_em);
-            if own.0 != theirs.0 {
-                let sides = |b: Bounds| [b.left, b.top, b.right, b.bottom];
-                let near = sides(own.0).iter().zip(sides(theirs.0)).all(|(a, b)| a.abs_diff(b) <= 1);
-                assert!(near && unit > 10, "glyph {glyph} of {names:?} is at {:?} and {:?}", own.0, theirs.0);
-                continue;
-            }
-            let most = own.1.iter().zip(&theirs.1).map(|(a, b)| u32::from(a.abs_diff(*b))).max();
+            let (a, b) = (own.0, theirs.0);
+            let rows = a.top.min(b.top)..a.bottom.max(b.bottom);
+            let columns = a.left.min(b.left)..a.right.max(b.right);
+            let places = rows.flat_map(|y| columns.clone().map(move |x| (x, y)));
+            let most = places.map(|at| ink(own, at).abs_diff(ink(theirs, at))).max();
             assert!(most <= Some(2 + unit), "glyph {glyph} of {names:?} differs by {most:?} of 255");
         }
     }
@@ -200,9 +207,8 @@ fn a_letter_is_drawn_where_its_outline_is() {
 #[test]
 fn figures_of_one_width_have_it_and_letters_set_apart_do_not_join() {
     let (_renderer, mut text) = text_system();
-    let (mut tabular, mut odd, mut joined) = (0, 0, 0);
+    let (mut tabular, mut odd, mut joined, mut stuck) = (0, 0, 0, 0);
     for own in text.0.system.fonts.every_font() {
-        let names = own.file.names();
         let plain = text.0.faces.number(own, Features::default());
         let with = |tabular, apart| FontId(plain.0 | Features { tabular, apart }.index() as u32);
         let mut figures = |font: FontId| -> Vec<ShapedGlyph> {
@@ -217,13 +223,13 @@ fn figures_of_one_width_have_it_and_letters_set_apart_do_not_join() {
             (tabular, odd) = if same { (tabular + 1, odd) } else { (tabular, odd + 1) };
         }
         if text.shape(plain, 20., "ffi").glyphs.len() == 1 {
-            assert_eq!(text.shape(with(false, true), 20., "ffi").glyphs.len(), 3, "{names:?}");
-            joined += 1;
+            let is_apart = text.shape(with(false, true), 20., "ffi").glyphs.len() == 3;
+            (joined, stuck) = if is_apart { (joined + 1, stuck) } else { (joined, stuck + 1) };
         }
     }
     println!("{tabular} fonts with figures of one width, {odd} with one that differs, {joined} with a sign for ffi");
-    // One of the fonts of Windows has such a 7.
-    assert!(odd * 20 <= tabular, "{odd} of {tabular}");
+    // One of the fonts of Windows has such a 7, and one of Noto joins letters by a rule for all texts.
+    assert!(odd * 20 <= tabular && stuck * 20 <= joined, "{odd} of {tabular}, {stuck} of {joined}");
 }
 
 #[test]
