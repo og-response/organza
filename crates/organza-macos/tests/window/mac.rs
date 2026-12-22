@@ -16,6 +16,7 @@ use organza_macos::sys::appkit::{
 };
 use organza_macos::sys::dispatch::on_main_queue;
 use organza_macos::sys::geometry::{CGPoint, CGSize};
+use organza_macos::sys::runtime::ObjectType;
 use organza_macos::{App, WindowOptions, on_main, run};
 
 /// Says to this program that it is the one with the window.
@@ -48,7 +49,7 @@ pub fn main() {
     assert!(said.contains(THE_END), "App::closing runs before the window closes");
 }
 
-/// A bar over the whole width that moves the window, with a button of 40 by 32 at its right end.
+/// A bar over the whole width that moves the window, with a button of 80 by 32 from 200 on, and one of 80 by 40 at (40, 80).
 fn open() -> ! {
     let options = WindowOptions {
         title: TITLE.into(),
@@ -68,9 +69,10 @@ fn open() -> ! {
         let click = |_: &mut Ui, _| {
             CLICKS.fetch_add(1, Ordering::SeqCst);
         };
-        let button = div().w(40.).h_full().bg(rgb(0xc04040)).on_click(click);
-        let bar = div().window_drag().w_full().h(32.).flex_row().child(div().flex_1()).child(button);
-        ui.append(ui.root(), div().size_full().bg(rgb(0x204060)).child(bar));
+        let button = || div().absolute().w(80.).bg(rgb(0xc04040)).on_click(click);
+        let bar = div().window_drag().w_full().h(32.).child(button().left(200.).top(0.).h(32.));
+        let below = button().left(40.).top(80.).h(40.);
+        ui.append(ui.root(), div().size_full().bg(rgb(0x204060)).child(bar).child(below));
         Box::new(Page)
     })
 }
@@ -116,6 +118,15 @@ fn click(x: f64, y: f64) {
     });
 }
 
+/// The view that the system gives a press at a place of the window to, by its class.
+fn hit(x: f64, y: f64) -> String {
+    window(move |window| {
+        let frame = window.content_view().and_then(|content| content.superview()).expect("the frame of the window");
+        let at = CGPoint { x, y: window.frame().size.height - y };
+        frame.hit(at).map_or("nothing".into(), |view| format!("{:?}", view.as_object()))
+    })
+}
+
 fn viewport() -> (f32, f32) {
     let Size { w, h } = page(|ui| ui.viewport());
     (w, h)
@@ -140,16 +151,20 @@ fn use_window() {
     let CGSize { width, height } = window(|window| window.least_content());
     assert_eq!((width, height), LEAST);
 
-    click(380., 16.);
-    wait("a click where the system has its title bar", || CLICKS.load(Ordering::SeqCst) == 1);
-    click(300., 100.);
+    let page_view = hit(80., 100.);
+    click(80., 100.);
+    wait("a click on the page", || CLICKS.load(Ordering::SeqCst) == 1);
+    assert_eq!(hit(240., 16.), page_view, "what takes a press where the system has its title bar");
+    click(240., 16.);
+    wait("a click where the system has its title bar", || CLICKS.load(Ordering::SeqCst) == 2);
+    click(300., 200.);
 
     page(|ui| ui.set_zoom(2.));
     wait("a page of half the size", || viewport() == (200., 150.));
     assert_eq!(frame(), SIZE, "the window keeps its size");
-    // The button is 80 by 64 points of the window now.
-    click(330., 50.);
-    wait("a click on a page that is zoomed", || CLICKS.load(Ordering::SeqCst) == 2);
+    // The lower button is 160 by 80 points of the window now.
+    click(230., 230.);
+    wait("a click on a page that is zoomed", || CLICKS.load(Ordering::SeqCst) == 3);
     page(|ui| ui.set_zoom(1.));
     wait("a page of its own size", || page(|ui| ui.viewport()) == size(400., 300.));
 

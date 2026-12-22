@@ -12,6 +12,7 @@ use super::rc::{Counted, Retained};
 
 #[link(name = "objc", kind = "dylib")]
 unsafe extern "C-unwind" {
+    fn object_getClassName(object: *const Object) -> *const c_char;
     fn sel_registerName(name: *const c_char) -> *mut c_void;
     fn sel_getName(sel: Sel) -> *const c_char;
     fn objc_autoreleasePoolPush() -> *mut c_void;
@@ -189,7 +190,9 @@ impl Object {
 
 impl fmt::Debug for Object {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "object at {self:p}")
+        // SAFETY: the object is alive, and the name of a class is a string that is never freed.
+        let class = unsafe { CStr::from_ptr(object_getClassName(self)) };
+        write!(f, "{} at {self:p}", class.to_string_lossy())
     }
 }
 

@@ -413,6 +413,8 @@ messages! {
         call subviews() -> Retained<NSArray> = "subviews";
         /// The view that this one is in.
         call superview() -> Option<Retained<NSView>> = "superview";
+        /// The view in this one, or this one, that a press goes to at `point` of the view around it.
+        call hit(point: CGPoint) -> Option<Retained<NSView>> = "hitTest:";
         /// Puts `view` in this one, over the others.
         call add_subview(view: &NSView) = "addSubview:";
         /// Puts `view` in this one, over or under `other`, which is in it too.
