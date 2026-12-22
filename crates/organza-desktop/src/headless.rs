@@ -9,8 +9,8 @@ use organza::text::TextBackend;
 use organza::{App, El, Key, Size, Ui, WindowOptions, div};
 
 use crate::renderer::Renderer;
-use crate::shell::Shell;
 use crate::text::Text;
+use organza_shell::Shell;
 
 /// Pixels across `points` at `scale`. Zero when the size gives none.
 fn pixels(points: f64, scale: f64) -> usize {

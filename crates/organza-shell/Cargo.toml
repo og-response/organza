@@ -1,0 +1,14 @@
+[package]
+name = "organza-shell"
+description = "What the windows of Organza share on every system: events, keys, the frame clock, and the damage of a frame"
+edition.workspace = true
+readme = "../../README.md"
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+license.workspace = true
+version.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+organza.workspace = true

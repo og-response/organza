@@ -3,21 +3,23 @@
 //! before the window exists waits for it.
 
 use std::collections::VecDeque;
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use organza::Ui;
-use winit::event_loop::EventLoopProxy;
 
 /// A closure for the window's Ui.
 pub type Job = Box<dyn FnOnce(&mut Ui) + Send>;
 
-/// The queued closures, and the proxy that wakes the window's loop.
+/// Wakes the loop of the window's thread, from any thread.
+type Wake = Arc<dyn Fn() + Send + Sync>;
+
+/// The queued closures, and what wakes the window's loop.
 struct Queue {
     jobs: VecDeque<Job>,
-    proxy: Option<EventLoopProxy<()>>,
+    wake: Option<Wake>,
 }
 
-static QUEUE: Mutex<Queue> = Mutex::new(Queue { jobs: VecDeque::new(), proxy: None });
+static QUEUE: Mutex<Queue> = Mutex::new(Queue { jobs: VecDeque::new(), wake: None });
 
 fn lock() -> MutexGuard<'static, Queue> {
     QUEUE.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -25,13 +27,13 @@ fn lock() -> MutexGuard<'static, Queue> {
 
 /// Queues `job` and wakes the window's loop, when there is one.
 pub fn push(job: Job) {
-    let proxy = {
+    let wake = {
         let mut queue = lock();
         queue.jobs.push_back(job);
-        queue.proxy.clone()
+        queue.wake.clone()
     };
-    if let Some(proxy) = proxy {
-        let _ = proxy.send_event(());
+    if let Some(wake) = wake {
+        wake();
     }
 }
 
@@ -46,15 +48,14 @@ pub fn pending() -> bool {
     !lock().jobs.is_empty()
 }
 
-/// Gives the queue the proxy that wakes the window's loop.
-pub fn attach(proxy: EventLoopProxy<()>) {
-    lock().proxy = Some(proxy);
+/// Gives the queue what wakes the window's loop. It is called from the thread
+/// that queues a closure, after the closure is queued.
+pub fn attach(wake: impl Fn() + Send + Sync + 'static) {
+    lock().wake = Some(Arc::new(wake));
 }
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
-
     use organza::text::FakeText;
     use organza::{div, size};
 

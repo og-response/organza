@@ -25,7 +25,7 @@ use crate::damage::bounds;
 const MOST_CELLS: f32 = 128.;
 
 /// Whether instances of `kind` read a texture: glyph masks, colour glyphs and images.
-pub(crate) fn reads_texture(kind: u32) -> bool {
+pub fn reads_texture(kind: u32) -> bool {
     use organza::scene::{KIND_COLOR_GLYPH, KIND_GLYPH, KIND_IMAGE};
     matches!(kind, KIND_GLYPH | KIND_COLOR_GLYPH | KIND_IMAGE)
 }
@@ -34,7 +34,7 @@ pub(crate) fn reads_texture(kind: u32) -> bool {
 /// that order as (from, to, reads a texture), positions in the order.
 /// `margin` is a pixel and a half of the target in the layer's units, and
 /// `turned` says whether the call is.
-pub(crate) fn batches(instances: &[Instance], margin: f32, turned: bool) -> (Vec<u32>, Vec<(u32, u32, bool)>) {
+pub fn batches(instances: &[Instance], margin: f32, turned: bool) -> (Vec<u32>, Vec<(u32, u32, bool)>) {
     let Some(first) = instances.first() else { return (Vec::new(), Vec::new()) };
     let first_reads = reads_texture(first.kind);
     let boxes: Vec<[f32; 4]> = instances.iter().map(|i| bounds(i).drawn(turned, margin / 1.5)).collect();

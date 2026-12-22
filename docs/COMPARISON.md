@@ -115,7 +115,7 @@ GPUI has more features than Organza. Organza is a smaller framework for one plat
 | Feature | Organza | GPUI | Where |
 | --- | --- | --- | --- |
 | Drag inside the app | yes: a value with `drag_value`, `on_drop` by type, `on_drop_over`, Escape cancels; no drag view | yes: payload, drag view, drop target | W: `organza/src/drop.rs`, `organza/src/el.rs` (`drag_value`, `on_drop`). G: `gpui/src/elements/div.rs:592`, `:639`, `:1238`, `gpui/examples/drag_drop.rs` |
-| Files dragged in from outside | yes: `on_drop::<Files>` and `on_drop_over`; no drag view; no file events on Wayland, and no place on Windows and X11 (the last pointer place is used). The window code of each system compiles; not yet tried with a real drag from a file manager | yes | W: `organza/src/drop.rs`, `organza-macos/src/view.rs` (`performDragOperation:`), `organza-desktop/src/shell.rs` (`file_dropped`). G: `gpui/src/interactive.rs:715`, `:758`, `gpui/src/elements/div.rs:331` |
+| Files dragged in from outside | yes: `on_drop::<Files>` and `on_drop_over`; no drag view; no file events on Wayland, and no place on Windows and X11 (the last pointer place is used). The window code of each system compiles; not yet tried with a real drag from a file manager | yes | W: `organza/src/drop.rs`, `organza-macos/src/view.rs` (`performDragOperation:`), `organza-shell/src/shell.rs` (`file_dropped`). G: `gpui/src/interactive.rs:715`, `:758`, `gpui/src/elements/div.rs:331` |
 
 ## Clipboard and cursors
 

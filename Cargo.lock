@@ -1285,6 +1285,7 @@ dependencies = [
  "harfrust",
  "organza",
  "organza-macos",
+ "organza-shell",
  "organza-widgets",
  "pollster",
  "unicode-script",
@@ -1318,6 +1319,13 @@ dependencies = [
  "organza",
  "organza-desktop",
  "organza-macos",
+]
+
+[[package]]
+name = "organza-shell"
+version = "0.1.0"
+dependencies = [
+ "organza",
 ]
 
 [[package]]

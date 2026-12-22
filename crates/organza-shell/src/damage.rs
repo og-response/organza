@@ -35,25 +35,20 @@ const TILE: u32 = 32;
 /// More damage than this share of the target: the frame is drawn whole. On
 /// WARP a redraw of a fifth of the window (a scrolled sidebar) already cost
 /// more than a whole frame, and one of a hundredth (a spinner) a few times less.
-#[cfg(not(test))]
-const MAX_SHARE: f32 = 0.15;
-/// Tests draw small pages, where most changes cover more than that: they
-/// check the pixels of partial frames, so they let more frames be partial.
-#[cfg(test)]
-const MAX_SHARE: f32 = 0.6;
+pub const MAX_SHARE: f32 = 0.15;
 /// The most rectangles a frame is redrawn in. Each one is a pass over the
 /// plan's calls, so more rectangles cost more draw calls.
-pub(crate) const MAX_RECTS: usize = 12;
+pub const MAX_RECTS: usize = 12;
 /// Device pixels added around a changed instance: its antialiased edge
 /// reaches half a pixel out, and rounding to pixels one more.
 const MARGIN: f32 = 2.;
 
 /// A rectangle of device pixels: x, y, width, height.
-pub(crate) type Px = (u32, u32, u32, u32);
+pub type Px = (u32, u32, u32, u32);
 
 /// What to draw this frame.
 #[derive(Debug, PartialEq)]
-pub(crate) enum Frame {
+pub enum Frame {
     /// Everything, over a clear.
     Whole,
     /// Only inside these rectangles, over the last frame. Empty when nothing changed.
@@ -69,8 +64,9 @@ struct Seen {
 }
 
 /// Follows the frames a renderer draws and says what changed since the last.
-#[derive(Default)]
-pub(crate) struct Tracker {
+pub struct Tracker {
+    /// The damage above which a frame is drawn whole, as a share of the target.
+    max_share: f32,
     plan: Vec<DrawItem>,
     layers: Vec<Seen>,
     /// What draws the frame whole when it changes: the target, the scale,
@@ -78,11 +74,24 @@ pub(crate) struct Tracker {
     key: Option<[u64; 4]>,
 }
 
+impl Default for Tracker {
+    fn default() -> Tracker {
+        Tracker::new(MAX_SHARE)
+    }
+}
+
 impl Tracker {
+    /// A tracker that has seen no frame, and draws a frame whole when more
+    /// than `max_share` of the target changed: [`MAX_SHARE`], but for a test
+    /// that draws small pages.
+    pub fn new(max_share: f32) -> Tracker {
+        Tracker { max_share, plan: Vec::new(), layers: Vec::new(), key: None }
+    }
+
     /// The next frame of `ui` on a target of `size` device pixels, whose
     /// atlases, clear and backdrop are summed up in `state`. The tracker then
     /// holds this frame as the last one.
-    pub(crate) fn next(&mut self, ui: &Ui, size: (usize, usize), state: [u64; 2]) -> Frame {
+    pub fn next(&mut self, ui: &Ui, size: (usize, usize), state: [u64; 2]) -> Frame {
         let scale = ui.scale();
         let key = [size.0 as u64, size.1 as u64 | (u64::from(scale.to_bits()) << 32), state[0], state[1]];
         let whole = self.key != Some(key) || ui.plan().is_empty();
@@ -154,7 +163,7 @@ impl Tracker {
         }
         self.plan.clear();
         self.plan.extend_from_slice(plan);
-        if whole || tiles.share() > MAX_SHARE {
+        if whole || tiles.share() > self.max_share {
             return Frame::Whole;
         }
         Frame::Rects(tiles.rects())
@@ -165,14 +174,7 @@ impl Tracker {
     /// each position of the layer's buffer, or empty when the buffer holds
     /// the instances in order. Draw order is kept: the positions run from the
     /// first that reaches in to the last.
-    pub(crate) fn reach(
-        &self,
-        item: &DrawItem,
-        scale: f32,
-        rect: Px,
-        range: (u32, u32),
-        order: &[u32],
-    ) -> Option<(u32, u32)> {
+    pub fn reach(&self, item: &DrawItem, scale: f32, rect: Px, range: (u32, u32), order: &[u32]) -> Option<(u32, u32)> {
         let seen = self.layers.get(item.layer as usize)?;
         let r = [rect.0 as f32, rect.1 as f32, (rect.0 + rect.2) as f32, (rect.1 + rect.3) as f32];
         let touches = |at: &u32| {
@@ -189,7 +191,7 @@ impl Tracker {
 
 /// The bounds of an instance.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub(crate) struct Bounds {
+pub struct Bounds {
     shape: [f32; 4],
     clip: [f32; 4],
     /// Half a texel of a mask, which is any number of device pixels when it is
@@ -201,7 +203,7 @@ impl Bounds {
     /// The bounds in a call that is `turned` or not, whose device pixel is `px`. A
     /// turned call smooths the edge of the shape and that of the clip, so a shape
     /// just outside of its clip shows in it. Empty bounds stay empty.
-    pub(crate) fn drawn(&self, turned: bool, px: f32) -> [f32; 4] {
+    pub fn drawn(&self, turned: bool, px: f32) -> [f32; 4] {
         if turned && !is_empty(self.shape) && !is_empty(self.clip) {
             meet(grown(self.shape, self.pad.max(px)), grown(self.clip, px))
         } else {
@@ -225,7 +227,7 @@ fn grown([x0, y0, x1, y1]: [f32; 4], by: f32) -> [f32; 4] {
 
 /// The bounds of what an instance may touch, in its layer's coordinates: the
 /// shape of its kind, as the vertex shader places it, and its clip.
-pub(crate) fn bounds(i: &Instance) -> Bounds {
+pub fn bounds(i: &Instance) -> Bounds {
     let [x, y, z, w] = i.rect;
     let shape = match i.kind {
         // A line from (x, y) to (z, w), data.x thick.

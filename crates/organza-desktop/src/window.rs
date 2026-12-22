@@ -16,10 +16,9 @@ use winit::keyboard::{Key as WinitKey, KeyCode, NamedKey, PhysicalKey};
 use winit::window::{CursorIcon, Icon, ResizeDirection, Theme, Window, WindowAttributes, WindowId};
 
 use crate::clipboard::SystemClipboard;
-use crate::queue;
 use crate::renderer::Renderer;
-use crate::shell::{Edge, KeyName, KeyPress, Modifiers, Shell, Turn, Wheel};
 use crate::text::Text;
+use organza_shell::{Edge, KeyName, KeyPress, Modifiers, Shell, Turn, Wheel, queue};
 
 /// How long a frame that the surface could not take waits before it is asked
 /// again. Each refusal in a row doubles it, up to [`LONGEST_RETRY`]: a surface
@@ -239,7 +238,10 @@ pub fn run(options: WindowOptions, build: impl FnOnce(&mut Ui) -> Box<dyn App>) 
         Ok(event_loop) => event_loop,
         Err(err) => fail(err),
     };
-    queue::attach(event_loop.create_proxy());
+    let proxy = event_loop.create_proxy();
+    queue::attach(move || {
+        let _ = proxy.send_event(());
+    });
     let mut app = WindowApp { options: Some(options), build: Some(build), live: None };
     if let Err(err) = event_loop.run_app(&mut app) {
         fail(err);

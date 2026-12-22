@@ -1,7 +1,7 @@
 //! Everything of a window that needs no window: the events a platform gives
 //! (pointer, wheel, keys, text input, size, focus) and the frame clock that
 //! says when to draw. The window translates its events to these calls, and
-//! [`Headless`](crate::Headless) uses the same shell.
+//! a headless app uses the same shell.
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -175,7 +175,7 @@ impl Shell {
     }
 
     /// The number of frames run so far.
-    pub(crate) fn frames(&self) -> u64 {
+    pub fn frames(&self) -> u64 {
         self.frames
     }
 
@@ -213,7 +213,7 @@ impl Shell {
     }
 
     /// Lays the page out for the size of the window and the zoom the app asked for.
-    pub(crate) fn fit_page(&mut self) {
+    pub fn fit_page(&mut self) {
         self.ui.set_window(self.size, self.scale);
     }
 
@@ -309,7 +309,7 @@ impl Shell {
     }
 
     /// Gives a organza key to the page, the app and the menus, in that order.
-    pub(crate) fn press_key(&mut self, key: &Key) -> bool {
+    pub fn press_key(&mut self, key: &Key) -> bool {
         if key.name == "tab" {
             self.end_composition();
         }
@@ -375,7 +375,7 @@ impl Shell {
     }
 
     /// Runs a job that the app queued for the page.
-    pub(crate) fn run_job(&mut self, job: impl FnOnce(&mut Ui)) {
+    pub fn run_job(&mut self, job: impl FnOnce(&mut Ui)) {
         job(&mut self.ui);
         if self.hidden() {
             // No frame comes to clean up after what it changed.
@@ -460,7 +460,7 @@ impl Shell {
     /// Runs one app frame at `now`: the app's callback, then the wake and tick
     /// requests it made. A wake time that is due is gone once the frame has
     /// run; one that is not due stays. The page is laid out when it is drawn.
-    pub(crate) fn run_frame(&mut self, now: Instant) {
+    pub fn run_frame(&mut self, now: Instant) {
         self.frames += 1;
         self.collect_wake();
         self.wake = self.wake.filter(|at| *at > now);

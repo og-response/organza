@@ -18,7 +18,7 @@ use organza::scene::{Instance, buffer_room};
 use organza::{Color, ImageId, Trim, Ui};
 
 use crate::atlas::{Atlas, Kind, SharedAtlas};
-use crate::damage::{Frame, Px, Tracker};
+use organza_shell::damage::{Frame, Px, Tracker};
 
 /// The bytes one item's uniforms take, and the stride they are placed at:
 /// a dynamic offset must be a multiple of the adapter's alignment, and 256
@@ -420,7 +420,7 @@ impl Renderer {
         let mask_group = texture_group(&device, &texture_layout, &empty_mask);
         let colour_group = texture_group(&device, &texture_layout, &empty_colour);
         let partial = partial.then(|| Partial {
-            tracker: Tracker::default(),
+            tracker: tracker(),
             canvas: None,
             ground: device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("organza ground"),
@@ -610,7 +610,7 @@ impl Renderer {
             self.retire(images);
             if let Some(partial) = &mut self.partial {
                 partial.canvas = None;
-                partial.tracker = Tracker::default();
+                partial.tracker = tracker();
             }
             self.sync_atlases();
         }
@@ -712,7 +712,7 @@ impl Renderer {
         match self.partial.take() {
             Some(mut partial) => {
                 if partial.window {
-                    partial.tracker = Tracker::default();
+                    partial.tracker = tracker();
                     partial.window = false;
                 }
                 let frame = self.next_frame(&mut partial.tracker, ui, (width, height));
@@ -796,7 +796,7 @@ impl Renderer {
         match self.partial.take() {
             Some(mut partial) => {
                 if !partial.window {
-                    partial.tracker = Tracker::default();
+                    partial.tracker = tracker();
                     partial.window = true;
                 }
                 // The canvas has the surface's size, so that the copy covers it.
@@ -1286,7 +1286,7 @@ fn batch_order<'a>(
         }
         let margin = 1.5 / (scale * item.zoom).max(1e-3);
         let (within, runs) =
-            crate::batch::batches(&instances[start as usize..(start + len) as usize], margin, item.is_turned());
+            organza_shell::batch::batches(&instances[start as usize..(start + len) as usize], margin, item.is_turned());
         for (at, i) in within.iter().enumerate() {
             order[start as usize + at] = start + i;
         }
@@ -1308,6 +1308,13 @@ fn meet(a: Px, b: Px) -> Option<Px> {
 fn clamp_range(start: u32, len: u32, count: u32) -> Option<(u32, u32)> {
     let len = len.min(count.saturating_sub(start));
     (len > 0).then_some((start, len))
+}
+
+/// The tracker of a new canvas. The tests draw small pages, where most changes
+/// cover more than a small share: they check the pixels of partial frames, so
+/// they let more frames be partial.
+fn tracker() -> Tracker {
+    Tracker::new(if cfg!(test) { 0.6 } else { organza_shell::damage::MAX_SHARE })
 }
 
 #[cfg(test)]
