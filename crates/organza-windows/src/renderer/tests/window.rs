@@ -58,10 +58,10 @@ unsafe extern "system" {
 }
 
 /// A window of the system's class for labels, which needs no messages of ours.
-struct TestWindow(Hwnd);
+pub struct TestWindow(pub Hwnd);
 
 impl TestWindow {
-    fn new(width: i32, height: i32) -> TestWindow {
+    pub fn new(width: i32, height: i32) -> TestWindow {
         let window = TestWindow::not_shown(width, height);
         window.place(width, height);
         window
@@ -190,7 +190,7 @@ fn window_renderer(window: &TestWindow, software: bool, partial: bool) -> Render
 }
 
 /// Waits until the window takes a frame, and shows `ui` in it.
-fn show(renderer: &mut Renderer, ui: &Ui) {
+pub fn show(renderer: &mut Renderer, ui: &Ui) {
     // Before the first frame there is nothing to wait for.
     if let Some(ready) = renderer.frame_ready() {
         assert_eq!(WaitForSingleObject(ready, 2000), 0, "the window takes no frame");
@@ -199,7 +199,7 @@ fn show(renderer: &mut Renderer, ui: &Ui) {
 }
 
 /// The pixels of the last frame in the window.
-fn last(renderer: &Renderer) -> &Vec<u8> {
+pub fn last(renderer: &Renderer) -> &Vec<u8> {
     renderer.window.as_ref().unwrap().last.as_ref().expect("a frame")
 }
 

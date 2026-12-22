@@ -1,5 +1,6 @@
 //! What the renderer draws, uploads and keeps.
 
+mod lost;
 mod window;
 
 use std::cell::Cell;

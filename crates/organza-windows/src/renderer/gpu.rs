@@ -342,7 +342,7 @@ impl Gpu {
         Ok(bytes)
     }
 
-    /// Waits until the GPU has done all that it was given.
+    /// Waits until the GPU has done all that it was given. An error when it did not, as the device was lost.
     pub fn finish(&self) -> io::Result<()> {
         let device = self.device.cast::<IDXGIDevice2>()?;
         // SAFETY: an event with no name, which this closes after the wait. The device
@@ -354,8 +354,8 @@ impl Gpu {
             }
             device.EnqueueSetEvent(done.0).ok("EnqueueSetEvent")?;
             WaitForSingleObject(done.0, INFINITE);
+            Ok(self.device.GetDeviceRemovedReason().ok("GetDeviceRemovedReason")?)
         }
-        Ok(())
     }
 
     /// Gives back what the driver keeps for work to come, and what was dropped but not freed yet.
