@@ -263,7 +263,7 @@ fn sampler(gpu: &Gpu) -> Result<Owned<vk::Sampler>, Failed> {
 
 impl Passes {
     /// The passes for targets of `format`, which are in the layout `after` before and after each.
-    fn new(gpu: &Gpu, format: Format, after: u32) -> Result<Passes, Failed> {
+    pub fn new(gpu: &Gpu, format: Format, after: u32) -> Result<Passes, Failed> {
         let pass = |load: u32, before: u32| {
             let target = vk::Attachment {
                 format: format.id(),
@@ -320,16 +320,20 @@ impl Passes {
         Ok(Passes { keep: pass(vk::LOAD_KEEP, after)?, clear: pass(vk::LOAD_CLEAR, vk::LAYOUT_UNDEFINED)? })
     }
 
-    /// What these passes draw into `texture` through.
-    pub fn framebuffer(&self, gpu: &Gpu, texture: &Texture) -> Result<Owned<vk::Framebuffer>, Failed> {
-        let view = texture.view();
+    /// What these passes draw through into the picture of `size` that `view` sees.
+    pub fn framebuffer(
+        &self,
+        gpu: &Gpu,
+        view: vk::ImageView,
+        size: (usize, usize),
+    ) -> Result<Owned<vk::Framebuffer>, Failed> {
         let info = vk::FramebufferInfo {
             kind: kind::FRAMEBUFFER,
             pass: self.clear.raw(),
             count: 1,
             views: &view,
-            width: texture.width as u32,
-            height: texture.height as u32,
+            width: size.0 as u32,
+            height: size.1 as u32,
             layers: 1,
             ..Default::default()
         };

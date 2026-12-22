@@ -1,4 +1,4 @@
-//! Draws the Ui's layers with Vulkan, into a picture.
+//! Draws the Ui's layers with Vulkan, into a window or a picture.
 //!
 //! What lies where:
 //!
@@ -8,11 +8,13 @@
 //! - `layers`: the instances of every layer, in one buffer that the CPU writes in place. It
 //!   gets only what [`Ui::layer_changes`] says changed.
 //! - `pictures`: the textures of the atlases and the images.
+//! - `screen`: the pictures that a window shows in turn.
 //! - `painter`: a frame. It copies what is new, begins a pass, and makes one draw call for each item of the plan.
 //!
 //! One frame is under way at a time: the next one waits until the GPU has drawn the last. So the
 //! CPU may write where the GPU has read, there is no second copy of anything, and an input is
-//! never more than one frame old when it is shown.
+//! never more than one frame old when it is shown. The window says when it can take the next
+//! frame (`organza-linux` asks the system), so a present never waits for the display.
 //!
 //! A call has no constants of its own in memory: its numbers go into the commands. The
 //! vertex shader cuts each box to its clips, as their edges lie along the pixels: no pixel is
@@ -34,6 +36,7 @@ mod painter;
 mod pictures;
 mod pipeline;
 mod ranges;
+mod screen;
 
 use std::io;
 
@@ -41,14 +44,19 @@ use organza::{Color, Trim, Ui};
 use organza_shell::damage::MAX_SHARE;
 use organza_shell::partial::Partial;
 
-use self::gpu::Gpu;
-use self::painter::{Damage, Painter, Sheet, Target};
+use self::gpu::{Format, Gpu, Order};
+use self::painter::{Damage, Painter, Picture, Sheet, Target};
+use self::screen::Screen;
 use crate::atlas::{Atlas, Kind, SharedAtlas};
+use crate::sys::vulkan::Window;
 
 /// Draws a [`Ui`] on the GPU.
 pub struct Renderer {
     /// What [`Renderer::draw_offscreen`] draws into, kept between calls.
     offscreen: Option<Offscreen>,
+    /// The pictures of the window, from the first frame on.
+    screen: Option<Screen>,
+    window: Option<Shown>,
     painter: Painter,
     /// Whether the software rasterizer was asked for.
     software: bool,
@@ -57,6 +65,14 @@ pub struct Renderer {
     clear: Color,
     mask: SharedAtlas,
     colour: SharedAtlas,
+}
+
+/// The window that the pages are shown in.
+struct Shown {
+    window: Window,
+    size: (u32, u32),
+    /// What follows the frames of its pictures.
+    partial: Option<Partial>,
 }
 
 /// A kept picture.
@@ -82,10 +98,26 @@ impl Renderer {
     /// A renderer with no window, that draws pictures. Each has a device of
     /// its own, so several threads may make theirs at once.
     pub fn new() -> io::Result<Renderer> {
+        Renderer::make(None)
+    }
+
+    /// A renderer that draws into `window`, which has no size before [`Renderer::resize`].
+    ///
+    /// # Safety
+    ///
+    /// The window outlives the renderer, and nothing else draws into it.
+    #[cfg_attr(not(all(test, windows)), expect(dead_code, reason = "the window comes next"))]
+    pub(crate) unsafe fn for_window(window: Window) -> io::Result<Renderer> {
+        Renderer::make(Some(window))
+    }
+
+    fn make(window: Option<Window>) -> io::Result<Renderer> {
         let software = setting("ORGANZA_SOFTWARE") == Some(true);
         Ok(Renderer {
             offscreen: None,
-            painter: Painter::new(Gpu::new(software)?)?,
+            screen: None,
+            painter: painter(software, window.as_ref())?,
+            window: window.map(|window| Shown { window, size: (0, 0), partial: None }),
             software,
             partial: setting("ORGANZA_PARTIAL_REDRAW"),
             clear: Color::WHITE,
@@ -121,14 +153,67 @@ impl Renderer {
         [mask ^ colour.rotate_left(32), clear]
     }
 
+    /// Gives the pictures of the window another size, in device pixels.
+    #[cfg_attr(not(all(test, windows)), expect(dead_code, reason = "the window comes next"))]
+    pub(crate) fn resize(&mut self, width: u32, height: u32) {
+        if let Some(window) = &mut self.window {
+            window.size = (width, height);
+        }
+    }
+
+    /// Draws the page into the window and shows it. `false` when the window
+    /// takes no frame now, so that the caller asks again later: it has no size, its last frame is
+    /// not shown yet, or the device was lost, and the page must be prepared again.
+    #[cfg_attr(not(all(test, windows)), expect(dead_code, reason = "the window comes next"))]
+    pub(crate) fn present(&mut self, ui: &Ui) -> io::Result<bool> {
+        let answer = self.show(ui);
+        if answer.is_err() && self.painter.gpu.is_lost() {
+            self.start_over()?;
+            return Ok(false);
+        }
+        answer
+    }
+
+    fn show(&mut self, ui: &Ui) -> io::Result<bool> {
+        let state = self.state();
+        let Some(size) = self.window.as_ref().map(|window| window.size) else { return Ok(false) };
+        if size.0 == 0 || size.1 == 0 {
+            return Ok(false);
+        }
+        // The last frame is drawn before the next picture is asked for: only then is its order free again.
+        self.painter.gpu.finish()?;
+        if self.screen.as_ref().is_none_or(|screen| !screen.fits(size)) {
+            let old = self.screen.take();
+            let screen = Screen::new(&self.painter.gpu, self.painter.format, size, old)?;
+            let partial = self.partial(screen.pictures());
+            self.window.as_mut().expect("the window of the screen").partial = partial;
+            self.screen = Some(screen);
+        }
+        let screen = self.screen.as_mut().expect("the screen made above");
+        let Some(taken) = screen.take()? else { return Ok(false) };
+        let partial = &mut self.window.as_mut().expect("the window of the screen").partial;
+        let size = screen.size();
+        let changes = partial.as_mut().map(|partial| partial.next(ui, size, state, taken.age));
+        let damage = match (partial.as_ref(), changes.as_ref().and_then(|changes| changes.draw.as_ref())) {
+            (Some(partial), Some(rects)) => Some(Damage { rects, tracker: partial.tracker() }),
+            _ => None,
+        };
+        let order = Order { after: Some(taken.after), before: Some(taken.before) };
+        let picture = Picture::Shown { framebuffer: taken.framebuffer, passes: screen.passes(), size, order };
+        let target = Target { picture, clear: self.clear, damage };
+        self.painter.draw(ui, [&self.mask, &self.colour], &target)?;
+        screen.show(taken.index)?;
+        Ok(true)
+    }
+
     /// Makes the device and all that was on it anew. The letters are drawn
     /// again by the next [`Ui::prepare`], as the atlases say that they are lost.
     fn start_over(&mut self) -> io::Result<()> {
-        self.offscreen = None;
+        (self.offscreen, self.screen) = (None, None);
         for atlas in [&self.mask, &self.colour] {
             atlas.borrow_mut().lose();
         }
-        self.painter = Painter::new(Gpu::new(self.software)?)?;
+        self.painter = painter(self.software, self.window.as_ref().map(|shown| &shown.window))?;
         Ok(())
     }
 
@@ -153,9 +238,13 @@ impl Renderer {
 
     fn take_picture(&mut self, ui: &Ui, size: (usize, usize)) -> io::Result<Vec<u8>> {
         let sheet = self.painter.sheet(size)?;
-        let target = Target { sheet: &sheet, clear: self.clear, damage: None };
+        let target = Target { picture: Picture::Sheet(&sheet), clear: self.clear, damage: None };
         self.painter.draw(ui, [&self.mask, &self.colour], &target)?;
-        Ok(self.painter.gpu.read(&sheet.texture, [0, 0, size.0, size.1])?)
+        let mut pixels = self.painter.gpu.read(&sheet.texture, [0, 0, size.0, size.1])?;
+        if self.painter.format == Format::Rgba {
+            pixels.as_chunks_mut::<4>().0.iter_mut().for_each(|pixel| pixel.swap(0, 2));
+        }
+        Ok(pixels)
     }
 
     /// Draws the page into a kept texture and waits for the GPU, reading nothing back.
@@ -170,16 +259,17 @@ impl Renderer {
     fn draw_kept(&mut self, ui: &Ui, size: (usize, usize)) -> io::Result<()> {
         let state = self.state();
         let kept = self.offscreen.take().filter(|o| (o.sheet.texture.width, o.sheet.texture.height) == size);
+        let age = kept.is_some().then_some(1);
         let mut offscreen = match kept {
             Some(offscreen) => offscreen,
             None => Offscreen { sheet: self.painter.sheet(size)?, partial: self.partial(1) },
         };
-        let draw = offscreen.partial.as_mut().and_then(|partial| partial.next(ui, size, state).draw);
+        let draw = offscreen.partial.as_mut().and_then(|partial| partial.next(ui, size, state, age).draw);
         let damage = match (&offscreen.partial, &draw) {
             (Some(partial), Some(rects)) => Some(Damage { rects, tracker: partial.tracker() }),
             _ => None,
         };
-        let target = Target { sheet: &offscreen.sheet, clear: self.clear, damage };
+        let target = Target { picture: Picture::Sheet(&offscreen.sheet), clear: self.clear, damage };
         self.painter.draw(ui, [&self.mask, &self.colour], &target)?;
         self.painter.gpu.finish()?;
         self.offscreen = Some(offscreen);
@@ -187,12 +277,21 @@ impl Renderer {
     }
 
     /// What follows the frames of `buffers`, if only the pixels that changed are to be drawn.
-    fn partial(&self, buffers: u32) -> Option<Partial> {
+    fn partial(&self, buffers: usize) -> Option<Partial> {
         // The tests draw small pages, where most changes cover more than a small share: they check
         // the pixels of partial frames, so they let more frames be partial.
         let max_share = if cfg!(test) { 0.6 } else { MAX_SHARE };
         self.partial.unwrap_or(self.painter.gpu.is_software()).then(|| Partial::new(buffers, max_share))
     }
+}
+
+/// What draws into `window`, in a format that it takes, or into pictures alone.
+fn painter(software: bool, window: Option<&Window>) -> io::Result<Painter> {
+    let Some(window) = window else { return Painter::new(Gpu::new(software)?, Format::Bgra) };
+    // SAFETY: the caller of `for_window` vouches for the window, and what an old device showed in it is gone.
+    let gpu = unsafe { Gpu::for_window(software, window) }?;
+    let format = screen::format(&gpu)?;
+    Painter::new(gpu, format)
 }
 
 #[cfg(test)]

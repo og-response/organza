@@ -1,6 +1,8 @@
 //! What the renderer draws, uploads and keeps.
 
 #[cfg(windows)]
+mod shown;
+#[cfg(windows)]
 mod windows;
 
 use std::cell::Cell;

@@ -35,8 +35,20 @@ struct Device {
     blocks: RefCell<Vec<Option<Block>>>,
     software: bool,
     largest: usize,
+    /// Dropped before the instance, and after what the device made for it.
+    window: Option<Surface>,
     /// Dropped last: the device is made by it.
     _instance: Instance,
+}
+
+/// The window that a device shows pictures in.
+struct Surface {
+    raw: vk::Surface,
+    table: vk::SurfaceTable,
+    instance: vk::Instance,
+    /// What the window is shown by.
+    gpu: vk::PhysicalDevice,
+    screen: vk::ScreenTable,
 }
 
 struct Instance {
@@ -127,6 +139,15 @@ pub enum State {
     Written,
 }
 
+/// What the work of a frame waits for, and what waits for it.
+#[derive(Clone, Copy, Default)]
+pub struct Order {
+    /// Signalled when the picture of a window may be drawn into.
+    pub after: Option<vk::Semaphore>,
+    /// Signalled when the work is done.
+    pub before: Option<vk::Semaphore>,
+}
+
 impl State {
     /// The layout, the stage and the access of a texture in this state.
     fn parts(self) -> (u32, u32, u32) {
@@ -167,7 +188,8 @@ fn made<T: Default>(function: &'static str, call: impl FnOnce(*mut T) -> vk::Ans
 }
 
 impl Instance {
-    fn new() -> io::Result<Instance> {
+    /// The instance for `window`, or for pictures alone.
+    fn new(window: Option<&vk::Window>) -> io::Result<Instance> {
         let global = vk::global()?;
         let app = vk::ApplicationInfo {
             kind: kind::APPLICATION,
@@ -175,7 +197,14 @@ impl Instance {
             api: vk::API_1_0,
             ..Default::default()
         };
-        let info = vk::InstanceInfo { kind: kind::INSTANCE, app: &app, ..Default::default() };
+        let extensions = window.map(|window| [vk::SURFACE_EXTENSION.as_ptr(), window.extension().as_ptr()]);
+        let info = vk::InstanceInfo {
+            kind: kind::INSTANCE,
+            app: &app,
+            extension_count: extensions.as_ref().map_or(0, |all| all.len() as u32),
+            extensions: extensions.as_ref().map_or(ptr::null(), |all| all.as_ptr()),
+            ..Default::default()
+        };
         // SAFETY: the description is whole, and all it points at outlives the call.
         let raw = made("vkCreateInstance", |out| unsafe { (global.create_instance)(&info, ptr::null(), out) })?;
         Ok(Instance { raw, table: vk::of_instance(raw)? })
@@ -183,16 +212,10 @@ impl Instance {
 
     /// Every GPU of the system, best first as the system orders them.
     fn gpus(&self) -> Result<Vec<vk::PhysicalDevice>, Failed> {
-        let mut count = 0;
         // SAFETY: without a place to write to the call only counts, and then it writes no more than were counted.
-        unsafe {
-            let list = self.table.enumerate_physical_devices;
-            list(self.raw, &mut count, ptr::null_mut()).ok("vkEnumeratePhysicalDevices")?;
-            let mut gpus = vec![vk::PhysicalDevice::default(); count as usize];
-            list(self.raw, &mut count, gpus.as_mut_ptr()).ok("vkEnumeratePhysicalDevices")?;
-            gpus.truncate(count as usize);
-            Ok(gpus)
-        }
+        listed("vkEnumeratePhysicalDevices", |count, out| unsafe {
+            (self.table.enumerate_physical_devices)(self.raw, count, out)
+        })
     }
 
     /// Whether the CPU shades the pixels of `gpu`, and its largest texture.
@@ -206,8 +229,12 @@ impl Instance {
         (about.kind == vk::DEVICE_CPU, about.largest_image() as usize)
     }
 
-    /// The first family of queues of `gpu` that draws.
-    fn drawing_family(&self, gpu: vk::PhysicalDevice) -> Option<u32> {
+    /// The first family of queues of `gpu` that draws, and that `surface` takes pictures from.
+    fn drawing_family(
+        &self,
+        gpu: vk::PhysicalDevice,
+        surface: Option<&(vk::Surface, vk::SurfaceTable)>,
+    ) -> Option<u32> {
         let mut count = 0;
         // SAFETY: as in `gpus`.
         let families = unsafe {
@@ -216,7 +243,16 @@ impl Instance {
             (self.table.queue_families)(gpu, &mut count, families.as_mut_ptr());
             families
         };
-        families.iter().position(|f| f.flags & vk::QUEUE_GRAPHICS != 0 && f.count > 0).map(|at| at as u32)
+        let takes = |family: u32| {
+            surface.is_none_or(|(surface, table)| {
+                let mut takes = 0;
+                // SAFETY: the surface is one of this instance, and the GPU has the family.
+                let answer = unsafe { (table.takes)(gpu, family, *surface, &mut takes) };
+                answer == vk::Answer::SUCCESS && takes != 0
+            })
+        };
+        let draws = |f: &vk::QueueFamily| f.flags & vk::QUEUE_GRAPHICS != 0 && f.count > 0;
+        (0..).zip(&families).find(|&(family, f)| draws(f) && takes(family)).map(|(family, _)| family)
     }
 }
 
@@ -230,10 +266,26 @@ impl Drop for Instance {
 impl Gpu {
     /// The first GPU of the system, or with `software` its rasterizer. Each stands in for the other when that is missing.
     pub fn new(software: bool) -> io::Result<Gpu> {
-        let instance = Instance::new()?;
+        Gpu::make(software, None)
+    }
+
+    /// As [`Gpu::new`], for a device that shows pictures in `window`.
+    ///
+    /// # Safety
+    ///
+    /// The window outlives the device, and no other device shows pictures in it.
+    pub unsafe fn for_window(software: bool, window: &vk::Window) -> io::Result<Gpu> {
+        Gpu::make(software, Some(window))
+    }
+
+    fn make(software: bool, window: Option<&vk::Window>) -> io::Result<Gpu> {
+        let instance = Instance::new(window)?;
+        // SAFETY: the caller of `for_window` vouches for the window, and the device keeps the instance for longer
+        // than the surface.
+        let surface = window.map(|window| unsafe { window.surface(instance.raw) }).transpose()?;
         let gpus = instance.gpus()?.into_iter().filter_map(|gpu| {
             let (on_cpu, largest) = instance.about(gpu);
-            Some((gpu, instance.drawing_family(gpu)?, on_cpu, largest))
+            Some((gpu, instance.drawing_family(gpu, surface.as_ref())?, on_cpu, largest))
         });
         // The order of the system stays between those of a kind.
         let (gpu, family, on_cpu, largest) = gpus
@@ -243,11 +295,26 @@ impl Gpu {
         // SAFETY: the call writes the whole struct.
         unsafe { (instance.table.memory_properties)(gpu, &mut memory) };
         let queues = vk::QueueInfo { kind: kind::QUEUE, family, count: 1, priorities: &1f32, ..Default::default() };
-        let info = vk::DeviceInfo { kind: kind::DEVICE, queue_count: 1, queues: &queues, ..Default::default() };
+        let extensions = [vk::SWAPCHAIN_EXTENSION.as_ptr()];
+        let info = vk::DeviceInfo {
+            kind: kind::DEVICE,
+            queue_count: 1,
+            queues: &queues,
+            extension_count: surface.is_some().into(),
+            extensions: extensions.as_ptr(),
+            ..Default::default()
+        };
         // SAFETY: the description is whole, and the GPU has a queue of the family.
         let raw =
             made("vkCreateDevice", |out| unsafe { (instance.table.create_device)(gpu, &info, ptr::null(), out) })?;
         let table = vk::of_device(&instance.table, raw)?;
+        let window = match surface {
+            Some((surface, table)) => {
+                let screen = vk::of_screen(&instance.table, raw)?;
+                Some(Surface { raw: surface, table, instance: instance.raw, gpu, screen })
+            }
+            None => None,
+        };
         let mut queue = vk::Queue::default();
         // SAFETY: the device was made with one queue of the family.
         unsafe { (table.get_queue)(raw, family, 0, &mut queue) };
@@ -264,6 +331,7 @@ impl Gpu {
             blocks: RefCell::default(),
             software: on_cpu,
             largest,
+            window,
             _instance: instance,
         };
         // What fails from here on is given back with the device.
@@ -370,14 +438,7 @@ impl Gpu {
                 Texture { gpu: self.clone(), raw, view: vk::ImageView::default(), place, width, height, format };
             let (memory, at) = device.memory_of(place);
             (device.table.bind_image)(device.raw, raw, memory, at).ok("vkBindImageMemory")?;
-            let view = vk::ImageViewInfo {
-                kind: kind::IMAGE_VIEW,
-                image: raw,
-                dimensions: vk::FLAT,
-                format: format.id(),
-                range: WHOLE,
-                ..Default::default()
-            };
+            let view = view_info(raw, format);
             texture.view =
                 made("vkCreateImageView", |out| (device.table.create_image_view)(device.raw, &view, ptr::null(), out))?;
             Ok(texture)
@@ -387,22 +448,41 @@ impl Gpu {
     /// Gives the GPU the work that `record` tells to its [`Commands`], and does not wait for it.
     /// What the work reads and writes has to live until the next call that waits. After an error
     /// nothing is as the caller has it, so the device then counts as lost.
-    pub fn submit<E: From<Failed>>(&self, record: impl FnOnce(&Commands<'_>) -> Result<(), E>) -> Result<(), E> {
+    pub fn submit<E: From<Failed>>(
+        &self,
+        order: Order,
+        record: impl FnOnce(&Commands<'_>) -> Result<(), E>,
+    ) -> Result<(), E> {
         self.finish()?;
-        let answer = self.give(record);
+        let answer = self.give(order, record);
         self.0.busy.set(answer.is_ok());
         self.0.lost.set(answer.is_err());
         answer
     }
 
-    fn give<E: From<Failed>>(&self, record: impl FnOnce(&Commands<'_>) -> Result<(), E>) -> Result<(), E> {
+    fn give<E: From<Failed>>(
+        &self,
+        order: Order,
+        record: impl FnOnce(&Commands<'_>) -> Result<(), E>,
+    ) -> Result<(), E> {
         let device = &*self.0;
         let begin = vk::BeginInfo { kind: kind::BEGIN, flags: vk::ONE_TIME, ..Default::default() };
         // SAFETY: the GPU does nothing now, so the commands may be recorded anew.
         unsafe { (device.table.begin)(device.commands, &begin) }.ok("vkBeginCommandBuffer")?;
         record(&Commands { device })?;
-        let work =
-            vk::SubmitInfo { kind: kind::SUBMIT, buffer_count: 1, buffers: &device.commands, ..Default::default() };
+        let semaphore = |one: &Option<vk::Semaphore>| one.as_ref().map_or(ptr::null(), ptr::from_ref);
+        let work = vk::SubmitInfo {
+            kind: kind::SUBMIT,
+            wait_count: order.after.is_some().into(),
+            waits: semaphore(&order.after),
+            // What comes before the drawing, such as new letters, touches nothing of the picture.
+            wait_stages: &vk::STAGE_COLOUR_OUTPUT,
+            buffer_count: 1,
+            buffers: &device.commands,
+            signal_count: order.before.is_some().into(),
+            signals: semaphore(&order.before),
+            ..Default::default()
+        };
         // SAFETY: the commands were recorded, and the fence belongs to no work.
         unsafe {
             (device.table.end)(device.commands).ok("vkEndCommandBuffer")?;
@@ -420,7 +500,7 @@ impl Gpu {
         }
         let cached = vk::MEMORY_HOST_VISIBLE | vk::MEMORY_HOST_COHERENT | vk::MEMORY_HOST_CACHED;
         let buffer = self.buffer(size, vk::BUFFER_TRANSFER_DST, cached)?;
-        self.submit(|commands| {
+        self.submit(Order::default(), |commands| {
             commands.copy_out(texture, [x, y, w, h], &buffer);
             Ok::<(), Failed>(())
         })?;
@@ -444,6 +524,42 @@ impl Gpu {
         (&self.0.table, self.0.raw)
     }
 
+    /// The window that the device was made for.
+    pub fn window(&self) -> Option<Shown<'_>> {
+        let Surface { raw: surface, table, gpu, screen, .. } = self.0.window.as_ref()?;
+        Some(Shown { device: self.0.raw, queue: self.0.queue, screen, gpu: *gpu, surface: *surface, table })
+    }
+
+    /// Marks the device as gone when `answer` says that it, or the window's surface, is.
+    pub fn heed(&self, answer: vk::Answer) -> vk::Answer {
+        if matches!(answer, vk::Answer::DEVICE_LOST | vk::Answer::SURFACE_LOST) {
+            self.0.lost.set(true);
+        }
+        answer
+    }
+
+    /// Something that the GPU signals to itself.
+    pub fn semaphore(&self) -> Result<Owned<vk::Semaphore>, Failed> {
+        let info = vk::SemaphoreInfo { kind: kind::SEMAPHORE, ..Default::default() };
+        // SAFETY: the description is whole.
+        self.own(
+            "vkCreateSemaphore",
+            |table, device, out| unsafe { (table.create_semaphore)(device, &info, ptr::null(), out) },
+            |table| table.destroy_semaphore,
+        )
+    }
+
+    /// How a call sees all of `image`, whose pixels are of `format`.
+    pub fn view(&self, image: vk::Image, format: Format) -> Result<Owned<vk::ImageView>, Failed> {
+        let info = view_info(image, format);
+        // SAFETY: the description is whole, and the caller has the image from this device.
+        self.own(
+            "vkCreateImageView",
+            |table, device, out| unsafe { (table.create_image_view)(device, &info, ptr::null(), out) },
+            |table| table.destroy_image_view,
+        )
+    }
+
     /// Waits until nothing of what the device made is in use.
     pub fn settle(&self) {
         self.0.settle();
@@ -459,6 +575,57 @@ impl Gpu {
     #[cfg(test)]
     pub fn lose(&self) {
         self.0.lost.set(true);
+    }
+}
+
+/// What a call about a window needs.
+pub struct Shown<'a> {
+    pub device: vk::Device,
+    pub queue: vk::Queue,
+    pub screen: &'a vk::ScreenTable,
+    gpu: vk::PhysicalDevice,
+    surface: vk::Surface,
+    table: &'a vk::SurfaceTable,
+}
+
+impl Shown<'_> {
+    pub fn surface(&self) -> vk::Surface {
+        self.surface
+    }
+
+    /// What the window takes now.
+    pub fn capabilities(&self) -> Result<vk::SurfaceCapabilities, Failed> {
+        let call = "vkGetPhysicalDeviceSurfaceCapabilitiesKHR";
+        // SAFETY: the surface is alive, and the call writes the whole struct.
+        made(call, |out| unsafe { (self.table.capabilities)(self.gpu, self.surface, out) })
+    }
+
+    /// The formats that the window takes.
+    pub fn formats(&self) -> Result<Vec<vk::SurfaceFormat>, Failed> {
+        listed("vkGetPhysicalDeviceSurfaceFormatsKHR", |count, out| {
+            // SAFETY: as in `capabilities`. No more are written than there is room for.
+            unsafe { (self.table.formats)(self.gpu, self.surface, count, out) }
+        })
+    }
+}
+
+/// What a call lists that first says how many there are.
+pub fn listed<T: Copy + Default>(
+    function: &'static str,
+    call: impl Fn(*mut u32, *mut T) -> vk::Answer,
+) -> Result<Vec<T>, Failed> {
+    let mut count = 0;
+    call(&mut count, ptr::null_mut()).ok(function)?;
+    let mut all = vec![T::default(); count as usize];
+    call(&mut count, all.as_mut_ptr()).ok(function)?;
+    all.truncate(count as usize);
+    Ok(all)
+}
+
+impl Drop for Surface {
+    fn drop(&mut self) {
+        // SAFETY: the device is gone, and with it what it showed in the window. The instance is alive.
+        unsafe { (self.table.destroy)(self.instance, self.raw, ptr::null()) };
     }
 }
 
@@ -647,6 +814,17 @@ impl Drop for Texture {
             (device.table.destroy_image)(device.raw, self.raw, ptr::null());
         }
         device.leave(self.place);
+    }
+}
+
+fn view_info(image: vk::Image, format: Format) -> vk::ImageViewInfo {
+    vk::ImageViewInfo {
+        kind: kind::IMAGE_VIEW,
+        image,
+        dimensions: vk::FLAT,
+        format: format.id(),
+        range: WHOLE,
+        ..Default::default()
     }
 }
 

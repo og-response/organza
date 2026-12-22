@@ -7,12 +7,12 @@ use organza::{Color, Ui};
 use organza_shell::calls::{clamp_range, device_clip, meet};
 use organza_shell::damage::{Px, Tracker};
 
-use super::gpu::{Commands, Format, Gpu, Owned, Texture, Use};
+use super::gpu::{Commands, Format, Gpu, Order, Owned, Texture, Use};
 use super::layers::Layers;
 use super::pictures::Pictures;
 #[cfg(test)]
 use super::pipeline::EVERYTHING;
-use super::pipeline::{CALL_NUMBERS, FRAME_NUMBERS, IMAGES, Numbers, Pipelines, TURNED, shader_for};
+use super::pipeline::{CALL_NUMBERS, FRAME_NUMBERS, IMAGES, Numbers, Passes, Pipelines, TURNED, shader_for};
 use crate::atlas::{Atlas, SharedAtlas};
 use crate::sys::vulkan::{self as vk, Failed, kind};
 
@@ -24,11 +24,37 @@ pub struct Sheet {
 
 /// What is drawn into.
 pub struct Target<'a> {
-    pub sheet: &'a Sheet,
+    pub picture: Picture<'a>,
     /// The colour below the page.
     pub clear: Color,
     /// What to draw over what the target holds. `None`: every pixel.
     pub damage: Option<Damage<'a>>,
+}
+
+/// The pixels of a target.
+#[derive(Clone, Copy)]
+pub enum Picture<'a> {
+    Sheet(&'a Sheet),
+    /// A picture of a window, which is taken and shown in an order.
+    Shown {
+        framebuffer: vk::Framebuffer,
+        passes: &'a Passes,
+        size: (usize, usize),
+        order: Order,
+    },
+}
+
+impl Picture<'_> {
+    fn size(&self) -> (usize, usize) {
+        match self {
+            Picture::Sheet(sheet) => (sheet.texture.width, sheet.texture.height),
+            Picture::Shown { size, .. } => *size,
+        }
+    }
+
+    fn order(&self) -> Order {
+        if let Picture::Shown { order, .. } = self { *order } else { Order::default() }
+    }
 }
 
 /// The part of a frame that is drawn.
@@ -44,6 +70,8 @@ pub struct Painter {
     pub layers: Layers,
     pub pictures: Pictures,
     pipelines: Pipelines,
+    /// The format of what is drawn into.
+    pub format: Format,
     pub gpu: Gpu,
     /// Whether the CPU shades the pixels, for which there are narrow shaders.
     pub is_software: bool,
@@ -63,13 +91,15 @@ struct Bound {
 }
 
 impl Painter {
-    pub fn new(gpu: Gpu) -> io::Result<Painter> {
-        let mut pipelines = Pipelines::new(&gpu, Format::Bgra)?;
+    /// What draws into pictures of `format` on `gpu`.
+    pub fn new(gpu: Gpu, format: Format) -> io::Result<Painter> {
+        let mut pipelines = Pipelines::new(&gpu, format)?;
         let pictures = Pictures::new(&gpu, &mut pipelines)?;
         Ok(Painter {
             layers: Layers::default(),
             pictures,
             pipelines,
+            format,
             is_software: gpu.is_software(),
             gpu,
             #[cfg(test)]
@@ -82,8 +112,8 @@ impl Painter {
     /// A texture of `size` pixels to draw into.
     pub fn sheet(&self, size: (usize, usize)) -> io::Result<Sheet> {
         self.gpu.check_size(size)?;
-        let texture = self.gpu.texture(size.0, size.1, Format::Bgra, Use::Drawn)?;
-        Ok(Sheet { framebuffer: self.pipelines.passes.framebuffer(&self.gpu, &texture)?, texture })
+        let texture = self.gpu.texture(size.0, size.1, self.format, Use::Drawn)?;
+        Ok(Sheet { framebuffer: self.pipelines.passes.framebuffer(&self.gpu, texture.view(), size)?, texture })
     }
 
     /// Draws the plan of `ui`, whose letters and emoji are in `atlases`. The GPU still draws when this returns.
@@ -92,7 +122,8 @@ impl Painter {
         {
             self.partial_frames += usize::from(target.damage.is_some());
         }
-        if target.damage.is_some_and(|damage| damage.rects.is_empty()) {
+        let order = target.picture.order();
+        if order.before.is_none() && target.damage.is_some_and(|damage| damage.rects.is_empty()) {
             return Ok(());
         }
         self.gpu.finish()?;
@@ -100,7 +131,7 @@ impl Painter {
         let [mut mask, mut colour] = atlases.map(|atlas| atlas.borrow_mut());
         self.pictures.prepare(&self.gpu, &mut self.pipelines, ui, [&mask, &colour])?;
         let gpu = self.gpu.clone();
-        gpu.submit(|commands| {
+        gpu.submit(order, |commands| {
             self.pictures.copy(commands, [&mask, &colour]);
             self.pass(commands, ui, [&mask, &colour], target)
         })?;
@@ -118,7 +149,7 @@ impl Painter {
         target: &Target<'_>,
     ) -> Result<(), Failed> {
         let (plan, scale) = (ui.plan(), ui.scale());
-        let size = (target.sheet.texture.width, target.sheet.texture.height);
+        let size = target.picture.size();
         // The background of a page usually covers the whole target first: the clear
         // takes its colour, and the quad is not drawn, so no pixel is shaded twice.
         let backdrop = ui.backdrop(size.0, size.1);
@@ -198,12 +229,15 @@ impl Painter {
 
     /// Begins the pass: over what the target holds when only a part of it is drawn, and else after a clear.
     fn begin(&self, commands: &Commands<'_>, target: &Target<'_>, size: (usize, usize), below: [f32; 4]) {
-        let passes = &self.pipelines.passes;
+        let (passes, framebuffer) = match target.picture {
+            Picture::Sheet(sheet) => (&self.pipelines.passes, sheet.framebuffer.raw()),
+            Picture::Shown { framebuffer, passes, .. } => (passes, framebuffer),
+        };
         let pass = if target.damage.is_some() { &passes.keep } else { &passes.clear };
         let begin = vk::PassBegin {
             kind: kind::PASS_BEGIN,
             pass: pass.raw(),
-            framebuffer: target.sheet.framebuffer.raw(),
+            framebuffer,
             area: vk::Rect { x: 0, y: 0, width: size.0 as u32, height: size.1 as u32 },
             clear_count: 1,
             clears: &below,

@@ -1,5 +1,5 @@
-//! Functions of the system's shared libraries. Each library is loaded at the
-//! first call and then stays.
+//! Functions of the system's shared libraries. Each library is loaded when it
+//! is first needed and then stays.
 
 use std::ffi::{CStr, c_char, c_void};
 
@@ -21,7 +21,7 @@ mod system {
     }
 }
 
-/// The renderer is tested on Windows too.
+/// The renderer and the text are tested on Windows too.
 #[cfg(windows)]
 mod system {
     use super::*;
@@ -35,49 +35,52 @@ mod system {
     }
 }
 
-/// The address of the function `name` in `library`, such as `libwayland-client.so.0`.
-/// `None` when this system has no such library or function.
-pub fn function(library: &CStr, name: &CStr) -> Option<*const c_void> {
-    // SAFETY: both names end with a zero. The library is one of the system's,
-    // whose code runs when it is loaded, and it is never unloaded.
-    let address = unsafe {
-        let loaded = system::load(library.as_ptr());
-        if loaded.is_null() {
-            return None;
-        }
-        system::dlsym(loaded, name.as_ptr())
-    };
-    (!address.is_null()).then_some(address.cast_const())
+/// A library that is loaded, and is never unloaded.
+#[derive(Clone, Copy)]
+pub struct Library(*mut c_void);
+
+impl Library {
+    /// The library `name` of the system, such as `libwayland-client.so.0`. `None` when it has none.
+    pub fn open(name: &CStr) -> Option<Library> {
+        // SAFETY: the name ends with a zero. The library is one of the system's, whose code runs when it is loaded.
+        let library = unsafe { system::load(name.as_ptr()) };
+        (!library.is_null()).then_some(Library(library))
+    }
+
+    /// The address of its function `name`, null when it has none.
+    pub fn find(self, name: &CStr) -> *const c_void {
+        // SAFETY: the library is loaded, and the name ends with a zero.
+        unsafe { system::dlsym(self.0, name.as_ptr()) }
+    }
 }
 
-/// Declares functions that are found at their first call. Each becomes an
-/// `unsafe fn` of the same name, which answers `None` when this system lacks it.
-#[cfg(target_os = "linux")]
-#[cfg_attr(not(test), expect(unused_macros, reason = "the window and the text will declare theirs"))]
-macro_rules! late_functions {
-    ($library:literal: $($(#[$about:meta])* fn $name:ident($($arg:ident: $type:ty),* $(,)?) $(-> $answer:ty)?;)*) => {
-        $($(#[$about])*
-        #[allow(non_snake_case, clippy::missing_safety_doc)]
-        pub unsafe fn $name($($arg: $type),*) -> Option<late_functions!(@answer $($answer)?)> {
-            use std::sync::OnceLock;
-            type Function = unsafe extern "C" fn($($type),*) $(-> $answer)?;
-            static FOUND: OnceLock<Option<Function>> = OnceLock::new();
-            let found = (*FOUND.get_or_init(|| {
-                let name = std::ffi::CStr::from_bytes_with_nul(concat!(stringify!($name), "\0").as_bytes()).ok()?;
-                let address = $crate::sys::library::function($library, name)?;
-                // SAFETY: the declaration has the function's own signature.
-                Some(unsafe { std::mem::transmute::<*const std::ffi::c_void, Function>(address) })
-            }))?;
-            // SAFETY: the caller vouches for the arguments.
-            Some(unsafe { found($($arg),*) })
-        })*
+/// Declares a table of functions, each found by its name.
+macro_rules! table {
+    ($(#[$about:meta])* $see:vis $table:ident { $($field:ident = $name:literal: fn($($type:ty),* $(,)?) $(-> $answer:ty)?;)* }) => {
+        $(#[$about])*
+        $see struct $table { $($see $field: unsafe extern "system" fn($($type),*) $(-> $answer)?),* }
+
+        impl $table {
+            /// The table, or the name of the first function that `find` does not know.
+            fn load(find: impl Fn(&std::ffi::CStr) -> *const std::ffi::c_void) -> Result<$table, &'static std::ffi::CStr> {
+                Ok($table { $($field: {
+                    let address = find($name);
+                    if address.is_null() {
+                        return Err($name);
+                    }
+                    // SAFETY: the declaration has the function's own signature.
+                    unsafe {
+                        std::mem::transmute::<
+                            *const std::ffi::c_void,
+                            unsafe extern "system" fn($($type),*) $(-> $answer)?,
+                        >(address)
+                    }
+                }),* })
+            }
+        }
     };
-    (@answer) => { () };
-    (@answer $answer:ty) => { $answer };
 }
-#[cfg(target_os = "linux")]
-#[expect(unused_imports, reason = "the window and the text will declare theirs")]
-pub(crate) use late_functions;
+pub(crate) use table;
 
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
@@ -85,17 +88,33 @@ mod tests {
 
     use super::*;
 
-    late_functions! { c"libc.so.6":
-        fn getpid() -> c_int;
-        fn sync();
-        fn no_such_function_of_linux() -> c_int;
+    table! {
+        /// Functions of the C library.
+        Few {
+            id = c"getpid": fn() -> c_int;
+            sync = c"sync": fn();
+        }
+    }
+
+    table! {
+        /// One that it does not have.
+        #[expect(dead_code, reason = "it is never made")]
+        More {
+            none = c"no_such_function_of_linux": fn() -> c_int;
+        }
     }
 
     #[test]
-    fn a_function_is_called_and_a_missing_one_or_library_is_none() {
-        // SAFETY: none of the functions takes an argument.
-        let (id, nothing, missing) = unsafe { (getpid(), sync(), no_such_function_of_linux()) };
-        assert_eq!((id, nothing, missing), (Some(std::process::id() as c_int), Some(()), None));
-        assert!(function(c"no-such-library-of-linux.so.1", c"any").is_none());
+    fn a_function_is_called_and_a_missing_one_or_library_is_named() {
+        let library = Library::open(c"libc.so.6").expect("the C library");
+        let few = Few::load(|name| library.find(name)).expect("both functions");
+        // SAFETY: neither takes an argument.
+        let id = unsafe {
+            (few.sync)();
+            (few.id)()
+        };
+        assert_eq!(id, std::process::id() as c_int);
+        assert_eq!(More::load(|name| library.find(name)).err(), Some(c"no_such_function_of_linux"));
+        assert!(Library::open(c"no-such-library-of-linux.so.1").is_none());
     }
 }

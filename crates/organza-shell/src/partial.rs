@@ -10,8 +10,10 @@ use crate::damage::{Frame, Px, Tracker};
 /// What the buffers that are drawn in turn hold.
 pub struct Partial {
     tracker: Tracker,
-    /// The frames that the next buffer was not drawn with, the last one first.
-    missed: VecDeque<Frame>,
+    /// The last frames, the newest first: what a buffer missed that was drawn before them.
+    last: VecDeque<Frame>,
+    /// How many of them are kept.
+    kept: usize,
     max_share: f32,
 }
 
@@ -24,11 +26,10 @@ pub struct Changes {
 }
 
 impl Partial {
-    /// For `buffers` that were not drawn yet. A frame is drawn whole when more than `max_share`
+    /// For `buffers` buffers. A frame is drawn whole when more than `max_share`
     /// of it changed: [`crate::damage::MAX_SHARE`], but for a test that draws small pages.
-    pub fn new(buffers: u32, max_share: f32) -> Partial {
-        let missed = (1..buffers).map(|_| Frame::Whole).collect();
-        Partial { tracker: Tracker::new(max_share), missed, max_share }
+    pub fn new(buffers: usize, max_share: f32) -> Partial {
+        Partial { tracker: Tracker::new(max_share), last: VecDeque::new(), kept: buffers - 1, max_share }
     }
 
     /// Where the instances of the last frame lie.
@@ -36,26 +37,27 @@ impl Partial {
         &self.tracker
     }
 
-    /// What to draw of `ui` into the next buffer, of `size`. `state` sums up what else the
+    /// What to draw of `ui` into a buffer of `size`, which holds the frame `age` before this one:
+    /// 1 is the last frame, and `None` a buffer that holds nothing. `state` sums up what else the
     /// pixels come from: when it changes, all of them do.
-    pub fn next(&mut self, ui: &Ui, size: (usize, usize), state: [u64; 2]) -> Changes {
+    pub fn next(&mut self, ui: &Ui, size: (usize, usize), state: [u64; 2], age: Option<usize>) -> Changes {
         let frame = self.tracker.next(ui, size, state);
         let most = self.max_share * size.0 as f32 * size.1 as f32;
-        let draw = iter::once(&frame)
-            .chain(&self.missed)
-            .try_fold(Vec::new(), |all, frame| match frame {
-                Frame::Whole => None,
-                Frame::Rects(rects) => Some(with(all, rects)),
+        let missed = age.map(|age| age - 1).filter(|&missed| missed <= self.last.len());
+        let draw = missed
+            .and_then(|missed| {
+                iter::once(&frame).chain(self.last.iter().take(missed)).try_fold(Vec::new(), |all, frame| match frame {
+                    Frame::Whole => None,
+                    Frame::Rects(rects) => Some(with(all, rects)),
+                })
             })
-            .filter(|rects| {
-                self.missed.is_empty() || rects.iter().map(|r| r.2 as f32 * r.3 as f32).sum::<f32>() <= most
-            });
+            .filter(|rects| missed == Some(0) || rects.iter().map(|r| r.2 as f32 * r.3 as f32).sum::<f32>() <= most);
         let new = match &frame {
             Frame::Whole => None,
             Frame::Rects(rects) => Some(rects.clone()),
         };
-        self.missed.push_front(frame);
-        self.missed.pop_back();
+        self.last.push_front(frame);
+        self.last.truncate(self.kept);
         Changes { draw, new }
     }
 }
@@ -93,22 +95,24 @@ mod tests {
         let page = div().size_full().child(at(&boxes[0], 0.)).child(at(&boxes[1], 256.));
         let mut ui = Ui::new(Box::new(FakeText::default()), size(320., 320.), 1., page);
         let mut partial = Partial::new(2, 0.6);
-        let mut next = |change: Option<usize>, colour: u32| {
+        let mut next = |change: Option<usize>, colour: u32, age: Option<usize>| {
             if let Some(index) = change {
                 ui.set_bg(boxes[index].get().unwrap(), rgb(colour));
             }
             ui.prepare();
-            partial.next(&ui, (320, 320), [0; 2])
+            partial.next(&ui, (320, 320), [0; 2], age)
         };
-        assert!(next(None, 0).draw.is_none(), "nothing was drawn yet");
-        let first = next(Some(0), 0x102030);
+        assert!(next(None, 0, None).draw.is_none(), "nothing was drawn yet");
+        let first = next(Some(0), 0x102030, None);
         assert!(first.draw.is_none(), "the second buffer holds nothing");
         assert_eq!(first.new.map(|rects| rects.len()), Some(1));
-        let second = next(Some(1), 0x102030);
+        let second = next(Some(1), 0x102030, Some(2));
         assert_eq!(second.draw.map(|rects| rects.len()), Some(2), "the change that this buffer missed as well");
         assert_eq!(second.new.map(|rects| rects.len()), Some(1));
-        next(None, 0);
-        let rest = next(None, 0);
+        next(None, 0, Some(2));
+        let rest = next(None, 0, Some(2));
         assert_eq!((rest.draw, rest.new), (Some(Vec::new()), Some(Vec::new())));
+        assert!(next(Some(0), 0x405060, Some(3)).draw.is_none(), "a buffer that missed more frames than are kept");
+        assert_eq!(next(None, 0, Some(1)).draw, Some(Vec::new()), "the buffer of the last frame");
     }
 }

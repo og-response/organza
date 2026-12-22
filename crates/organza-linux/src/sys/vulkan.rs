@@ -1,5 +1,5 @@
 //! The part of Vulkan 1.0 that the renderer uses, as the headers of Vulkan
-//! declare it, with the swap chains of `VK_KHR_swapchain`.
+//! declare it, with the surfaces of windows and the swap chains of `VK_KHR_swapchain`.
 //!
 //! The library is loaded when the first renderer is made. It gives one function,
 //! which finds all others: those of an instance and, without a way through the
@@ -8,6 +8,8 @@
 use std::ffi::{CStr, c_char, c_void};
 use std::fmt;
 
+use super::library::{Library, table};
+
 /// What a call answers. Below zero it is an error.
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -15,8 +17,15 @@ pub struct Answer(pub i32);
 
 impl Answer {
     pub const SUCCESS: Answer = Answer(0);
+    /// Nothing is there yet, or not before the time was over.
+    pub const NOT_READY: Answer = Answer(1);
     pub const TIMEOUT: Answer = Answer(2);
     pub const DEVICE_LOST: Answer = Answer(-4);
+    /// The pictures of a window still fit it, but others would fit better.
+    pub const SUBOPTIMAL: Answer = Answer(1_000_001_003);
+    /// They do not fit it any more.
+    pub const OUT_OF_DATE: Answer = Answer(-1_000_001_004);
+    pub const SURFACE_LOST: Answer = Answer(-1_000_000_000);
 
     /// The answer as a result that names the function which gave it.
     pub fn ok(self, function: &'static str) -> Result<Answer, Failed> {
@@ -66,6 +75,7 @@ handles! {
     DeviceMemory: u64, Buffer: u64, Image: u64, ImageView: u64, Sampler: u64, Fence: u64, Semaphore: u64,
     ShaderModule: u64, Pipeline: u64, PipelineCache: u64, PipelineLayout: u64, RenderPass: u64, Framebuffer: u64,
     DescriptorSetLayout: u64, DescriptorPool: u64, DescriptorSet: u64, CommandPool: u64, BufferView: u64,
+    Surface: u64, Swapchain: u64,
 }
 
 /// Structs of the headers. A field without a value here is zero, which Vulkan reads as none.
@@ -224,9 +234,32 @@ structs! {
     }
     ClearAttachment { aspect: u32, index: u32, colour: [f32; 4] }
     ClearRect { rect: Rect, layer: u32, layers: u32 }
+    SemaphoreInfo { kind: u32, next: Next, flags: u32 }
+    WaylandSurfaceInfo { kind: u32, next: Next, flags: u32, display: *mut c_void, surface: *mut c_void }
+    X11SurfaceInfo { kind: u32, next: Next, flags: u32, connection: *mut c_void, window: u32 }
+    SurfaceCapabilities {
+        least_images: u32, most_images: u32, extent: Extent2, least_extent: Extent2, most_extent: Extent2,
+        most_layers: u32, transforms: u32, transform: u32, alphas: u32, usage: u32,
+    }
+    SurfaceFormat { format: u32, space: u32 }
+    SwapchainInfo {
+        kind: u32, next: Next, flags: u32, surface: Surface, images: u32, format: u32, space: u32, extent: Extent2,
+        layers: u32, usage: u32, sharing: u32, family_count: u32, families: *const u32, transform: u32, alpha: u32,
+        mode: u32, clipped: u32, old: Swapchain,
+    }
+    PresentInfo {
+        kind: u32, next: Next, wait_count: u32, waits: *const Semaphore, count: u32, swapchains: *const Swapchain,
+        images: *const u32, answers: *mut Answer,
+    }
+    Extent2 { width: u32, height: u32 }
     Extent3 { width: u32, height: u32, depth: u32 }
     Rect { x: i32, y: i32, width: u32, height: u32 }
     Viewport { x: f32, y: f32, width: f32, height: f32, near: f32, far: f32 }
+}
+
+#[cfg(windows)]
+structs! {
+    WindowsSurfaceInfo { kind: u32, next: Next, flags: u32, module: *mut c_void, window: *mut c_void }
 }
 
 /// What a GPU says of itself. Only the start of its limits is read: the rest is kept as room.
@@ -263,6 +296,7 @@ pub mod kind {
     pub const SUBMIT: u32 = 4;
     pub const MEMORY: u32 = 5;
     pub const FENCE: u32 = 8;
+    pub const SEMAPHORE: u32 = 9;
     pub const BUFFER: u32 = 12;
     pub const IMAGE: u32 = 14;
     pub const IMAGE_VIEW: u32 = 15;
@@ -290,6 +324,12 @@ pub mod kind {
     pub const PASS_BEGIN: u32 = 43;
     pub const IMAGE_BARRIER: u32 = 45;
     pub const MEMORY_BARRIER: u32 = 46;
+    pub const SWAPCHAIN: u32 = 1_000_001_000;
+    pub const PRESENT: u32 = 1_000_001_001;
+    pub const X11_SURFACE: u32 = 1_000_005_000;
+    pub const WAYLAND_SURFACE: u32 = 1_000_006_000;
+    #[cfg(windows)]
+    pub const WINDOWS_SURFACE: u32 = 1_000_009_000;
 }
 
 pub const API_1_0: u32 = 1 << 22;
@@ -328,6 +368,8 @@ pub const LAYOUT_COLOUR_TARGET: u32 = 2;
 pub const LAYOUT_SHADER_READ: u32 = 5;
 pub const LAYOUT_TRANSFER_SRC: u32 = 6;
 pub const LAYOUT_TRANSFER_DST: u32 = 7;
+/// What a window shows a picture in.
+pub const LAYOUT_PRESENT: u32 = 1_000_001_002;
 
 pub const ACCESS_SHADER_READ: u32 = 0x20;
 pub const ACCESS_COLOUR_READ: u32 = 0x80;
@@ -372,43 +414,39 @@ pub const COMMANDS_TRANSIENT: u32 = 1;
 pub const COMMANDS_RESET: u32 = 2;
 pub const ONE_TIME: u32 = 1;
 
+/// The colours of a window: those of sRGB, as the page has them.
+pub const SPACE_SRGB: u32 = 0;
+pub const TRANSFORM_NONE: u32 = 1;
+/// How a window mixes with what is below it: not at all.
+pub const ALPHA_OPAQUE: u32 = 1;
+pub const ALPHA_INHERIT: u32 = 8;
+/// Every picture is shown, one at each refresh of the display.
+pub const PRESENT_IN_TURN: u32 = 2;
+/// The size of a surface that has the one of its pictures.
+pub const ANY_EXTENT: u32 = u32::MAX;
+
+pub const SURFACE_EXTENSION: &CStr = c"VK_KHR_surface";
+pub const WAYLAND_EXTENSION: &CStr = c"VK_KHR_wayland_surface";
+pub const X11_EXTENSION: &CStr = c"VK_KHR_xcb_surface";
+#[cfg(windows)]
+pub const WINDOWS_EXTENSION: &CStr = c"VK_KHR_win32_surface";
+pub const SWAPCHAIN_EXTENSION: &CStr = c"VK_KHR_swapchain";
+
 /// Memory of the caller for an object, of which none is ever given.
 type Allocator = *const c_void;
 type FindFunction = unsafe extern "system" fn(Instance, *const c_char) -> *const c_void;
 type FindDeviceFunction = unsafe extern "system" fn(Device, *const c_char) -> *const c_void;
 
-/// A table of functions, each found by its name.
-macro_rules! table {
-    ($(#[$about:meta])* $table:ident { $($field:ident = $name:literal: fn($($type:ty),* $(,)?) $(-> $answer:ty)?;)* }) => {
-        $(#[$about])*
-        pub struct $table { $(pub $field: unsafe extern "system" fn($($type),*) $(-> $answer)?),* }
-
-        impl $table {
-            /// The table, or the name of the first function that `find` does not know.
-            fn load(find: impl Fn(&CStr) -> *const c_void) -> Result<$table, &'static CStr> {
-                Ok($table { $($field: {
-                    let address = find($name);
-                    if address.is_null() {
-                        return Err($name);
-                    }
-                    // SAFETY: the declaration has the function's own signature.
-                    unsafe { std::mem::transmute::<*const c_void, unsafe extern "system" fn($($type),*) $(-> $answer)?>(address) }
-                }),* })
-            }
-        }
-    };
-}
-
 table! {
     /// What is there before an instance.
-    Global {
+    pub Global {
         create_instance = c"vkCreateInstance": fn(*const InstanceInfo, Allocator, *mut Instance) -> Answer;
     }
 }
 
 table! {
     /// The functions of an instance.
-    InstanceTable {
+    pub InstanceTable {
         destroy_instance = c"vkDestroyInstance": fn(Instance, Allocator);
         enumerate_physical_devices = c"vkEnumeratePhysicalDevices": fn(Instance, *mut u32, *mut PhysicalDevice) -> Answer;
         properties = c"vkGetPhysicalDeviceProperties": fn(PhysicalDevice, *mut PhysicalDeviceProperties);
@@ -420,8 +458,51 @@ table! {
 }
 
 table! {
+    /// The functions of the surface of a window.
+    pub SurfaceTable {
+        destroy = c"vkDestroySurfaceKHR": fn(Instance, Surface, Allocator);
+        takes = c"vkGetPhysicalDeviceSurfaceSupportKHR": fn(PhysicalDevice, u32, Surface, *mut u32) -> Answer;
+        capabilities = c"vkGetPhysicalDeviceSurfaceCapabilitiesKHR": fn(PhysicalDevice, Surface, *mut SurfaceCapabilities) -> Answer;
+        formats = c"vkGetPhysicalDeviceSurfaceFormatsKHR": fn(PhysicalDevice, Surface, *mut u32, *mut SurfaceFormat) -> Answer;
+    }
+}
+
+table! {
+    /// What makes a surface of a window of Wayland.
+    pub WaylandTable {
+        create = c"vkCreateWaylandSurfaceKHR": fn(Instance, *const WaylandSurfaceInfo, Allocator, *mut Surface) -> Answer;
+    }
+}
+
+table! {
+    /// What makes a surface of a window of X11.
+    pub X11Table {
+        create = c"vkCreateXcbSurfaceKHR": fn(Instance, *const X11SurfaceInfo, Allocator, *mut Surface) -> Answer;
+    }
+}
+
+#[cfg(windows)]
+table! {
+    /// What makes a surface of a window of Windows, which the tests have.
+    pub WindowsTable {
+        create = c"vkCreateWin32SurfaceKHR": fn(Instance, *const WindowsSurfaceInfo, Allocator, *mut Surface) -> Answer;
+    }
+}
+
+table! {
+    /// The functions of the pictures that a window shows in turn.
+    pub ScreenTable {
+        create = c"vkCreateSwapchainKHR": fn(Device, *const SwapchainInfo, Allocator, *mut Swapchain) -> Answer;
+        destroy = c"vkDestroySwapchainKHR": fn(Device, Swapchain, Allocator);
+        images = c"vkGetSwapchainImagesKHR": fn(Device, Swapchain, *mut u32, *mut Image) -> Answer;
+        acquire = c"vkAcquireNextImageKHR": fn(Device, Swapchain, u64, Semaphore, Fence, *mut u32) -> Answer;
+        present = c"vkQueuePresentKHR": fn(Queue, *const PresentInfo) -> Answer;
+    }
+}
+
+table! {
     /// The functions of a device.
-    DeviceTable {
+    pub DeviceTable {
         destroy_device = c"vkDestroyDevice": fn(Device, Allocator);
         get_queue = c"vkGetDeviceQueue": fn(Device, u32, u32, *mut Queue);
         queue_submit = c"vkQueueSubmit": fn(Queue, u32, *const SubmitInfo, Fence) -> Answer;
@@ -444,6 +525,8 @@ table! {
         create_fence = c"vkCreateFence": fn(Device, *const FenceInfo, Allocator, *mut Fence) -> Answer;
         destroy_fence = c"vkDestroyFence": fn(Device, Fence, Allocator);
         reset_fences = c"vkResetFences": fn(Device, u32, *const Fence) -> Answer;
+        create_semaphore = c"vkCreateSemaphore": fn(Device, *const SemaphoreInfo, Allocator, *mut Semaphore) -> Answer;
+        destroy_semaphore = c"vkDestroySemaphore": fn(Device, Semaphore, Allocator);
         wait_for_fences = c"vkWaitForFences": fn(Device, u32, *const Fence, u32, u64) -> Answer;
         create_shader = c"vkCreateShaderModule": fn(Device, *const ShaderInfo, Allocator, *mut ShaderModule) -> Answer;
         destroy_shader = c"vkDestroyShaderModule": fn(Device, ShaderModule, Allocator);
@@ -493,7 +576,9 @@ fn missing(what: &str) -> std::io::Error {
 
 /// The function of the library that finds the others.
 fn finder() -> std::io::Result<FindFunction> {
-    let find = super::library::function(LIBRARY, c"vkGetInstanceProcAddr")
+    let find = Library::open(LIBRARY)
+        .map(|library| library.find(c"vkGetInstanceProcAddr"))
+        .filter(|find| !find.is_null())
         .ok_or_else(|| missing(&format!("this system has no {}", LIBRARY.to_string_lossy())))?;
     // SAFETY: the declaration has the function's own signature.
     Ok(unsafe { std::mem::transmute::<*const c_void, FindFunction>(find) })
@@ -512,14 +597,86 @@ pub fn global() -> std::io::Result<Global> {
 
 /// The functions of `instance`, which is alive.
 pub fn of_instance(instance: Instance) -> std::io::Result<InstanceTable> {
+    whole(InstanceTable::load(finder_of(instance)?))
+}
+
+/// What finds the functions of `instance`, which is alive.
+fn finder_of(instance: Instance) -> std::io::Result<impl Fn(&CStr) -> *const c_void> {
     let find = finder()?;
     // SAFETY: the name ends with a zero, and the instance is alive.
-    whole(InstanceTable::load(|name| unsafe { find(instance, name.as_ptr()) }))
+    Ok(move |name: &CStr| unsafe { find(instance, name.as_ptr()) })
 }
 
 /// The functions of `device`, which is alive and was made by the instance of `table`.
 pub fn of_device(table: &InstanceTable, device: Device) -> std::io::Result<DeviceTable> {
+    whole(DeviceTable::load(finder_on(table, device)))
+}
+
+/// What finds the functions of `device`, which is alive.
+fn finder_on(table: &InstanceTable, device: Device) -> impl Fn(&CStr) -> *const c_void {
     let find: FindDeviceFunction = table.find_device_function;
     // SAFETY: the name ends with a zero, and the device is alive.
-    whole(DeviceTable::load(|name| unsafe { find(device, name.as_ptr()) }))
+    move |name: &CStr| unsafe { find(device, name.as_ptr()) }
+}
+
+/// The functions for the pictures of a window, on a `device` as for [`of_device`] that has them.
+pub fn of_screen(table: &InstanceTable, device: Device) -> std::io::Result<ScreenTable> {
+    whole(ScreenTable::load(finder_on(table, device)))
+}
+
+/// A window, as the library of its system has it.
+#[expect(dead_code, reason = "the window comes next")]
+#[derive(Clone, Copy, Debug)]
+pub enum Window {
+    /// The `wl_display` and the `wl_surface` of `libwayland-client`.
+    Wayland { display: *mut c_void, surface: *mut c_void },
+    /// The `xcb_connection_t` of `libxcb` and the number of the window.
+    X11 { connection: *mut c_void, window: u32 },
+    /// The module and the window of Windows, for the tests.
+    #[cfg(windows)]
+    Windows { module: *mut c_void, window: *mut c_void },
+}
+
+impl Window {
+    /// The extension of an instance that makes surfaces of such windows.
+    pub fn extension(&self) -> &'static CStr {
+        match self {
+            Window::Wayland { .. } => WAYLAND_EXTENSION,
+            Window::X11 { .. } => X11_EXTENSION,
+            #[cfg(windows)]
+            Window::Windows { .. } => WINDOWS_EXTENSION,
+        }
+    }
+
+    /// The surface of the window, and the functions of surfaces.
+    ///
+    /// # Safety
+    ///
+    /// The window and the instance are alive and outlive the surface. The instance has the [`Window::extension`].
+    pub unsafe fn surface(&self, instance: Instance) -> std::io::Result<(Surface, SurfaceTable)> {
+        let find = finder_of(instance)?;
+        let table = whole(SurfaceTable::load(&find))?;
+        let mut out = Surface::default();
+        // SAFETY: the descriptions are whole, and the caller vouches for the window.
+        let answer = unsafe {
+            match *self {
+                Window::Wayland { display, surface } => {
+                    let kind = kind::WAYLAND_SURFACE;
+                    let info = WaylandSurfaceInfo { kind, display, surface, ..Default::default() };
+                    (whole(WaylandTable::load(&find))?.create)(instance, &info, std::ptr::null(), &mut out)
+                }
+                Window::X11 { connection, window } => {
+                    let info = X11SurfaceInfo { kind: kind::X11_SURFACE, connection, window, ..Default::default() };
+                    (whole(X11Table::load(&find))?.create)(instance, &info, std::ptr::null(), &mut out)
+                }
+                #[cfg(windows)]
+                Window::Windows { module, window } => {
+                    let info = WindowsSurfaceInfo { kind: kind::WINDOWS_SURFACE, module, window, ..Default::default() };
+                    (whole(WindowsTable::load(&find))?.create)(instance, &info, std::ptr::null(), &mut out)
+                }
+            }
+        };
+        answer.ok("vkCreateSurfaceKHR")?;
+        Ok((out, table))
+    }
 }
