@@ -135,7 +135,7 @@ table! {
         roundtrip = c"wl_display_roundtrip": fn(*mut c_void) -> c_int;
         error = c"wl_display_get_error": fn(*mut c_void) -> c_int;
         protocol_error = c"wl_display_get_protocol_error": fn(*mut c_void, *mut *const Interface, *mut u32) -> u32;
-        marshal = c"wl_proxy_marshal_array_flags": fn(*mut c_void, u32, *const Interface, u32, u32, *const Raw) -> *mut c_void;
+        marshal = c"wl_proxy_marshal_array_flags": fn(*mut c_void, u32, *const Interface, u32, u32, *mut Raw) -> *mut c_void;
         add_dispatcher = c"wl_proxy_add_dispatcher": fn(*mut c_void, Dispatcher, *const c_void, *const c_void) -> c_int;
         version = c"wl_proxy_get_version": fn(*mut c_void) -> u32;
         destroy = c"wl_proxy_destroy": fn(*mut c_void);
@@ -348,9 +348,11 @@ impl Connection {
     }
 
     fn display_request(&'static self, code: u32, made: &'static Interface) -> Proxy {
-        // SAFETY: the request of a display takes only the place of what it makes, which is of the interface.
+        let mut place = Raw { object: ptr::null_mut() };
+        // SAFETY: the request of a display takes only the place of what it makes, which is of the interface. The
+        // library writes there what it made.
         unsafe {
-            let raw = (self.functions.marshal)(self.display, code, made, 1, 0, &Raw { object: ptr::null_mut() });
+            let raw = (self.functions.marshal)(self.display, code, made, 1, 0, &mut place);
             assert!(!raw.is_null(), "no memory is left for an object of Wayland");
             self.adopt(raw, made)
         }
@@ -505,12 +507,13 @@ impl Proxy {
             Arg::None | Arg::New => Raw { object: ptr::null_mut() },
             Arg::File(file) => Raw { int: file.as_raw_fd() },
         };
-        let raws: Vec<Raw> = args.iter().zip(&texts).map(raw).collect();
+        let mut raws: Vec<Raw> = args.iter().zip(&texts).map(raw).collect();
         let (interface, version) = made.map_or((ptr::null(), self.version()), |(made, version)| (made, version));
         // SAFETY: the object is alive, and the arguments are of the kinds that the request takes, as was compared.
-        // What the request makes is of the interface that its message or the registry's caller says.
+        // What the request makes is of the interface that its message or the registry's caller says. The library
+        // writes it to its place among the arguments.
         unsafe {
-            let new = (self.connection.functions.marshal)(self.raw, code, interface, version, flags, raws.as_ptr());
+            let new = (self.connection.functions.marshal)(self.raw, code, interface, version, flags, raws.as_mut_ptr());
             made.filter(|_| !new.is_null()).map(|(made, _)| self.connection.adopt(new, made))
         }
     }
