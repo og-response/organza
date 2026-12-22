@@ -42,6 +42,12 @@ struct GUITHREADINFO {
     caret: RECT,
 }
 
+#[allow(non_snake_case)]
+#[link(name = "imm32", kind = "raw-dylib")]
+unsafe extern "system" {
+    safe fn ImmGetCandidateWindow(context: Handle, index: u32, form: &mut CANDIDATEFORM) -> i32;
+}
+
 const WM_XBUTTONUP: u32 = 0x020c;
 const VK_F4: u16 = 0x73;
 const VK_LBUTTON: u16 = 0x01;
@@ -135,6 +141,7 @@ struct Stage {
 const BUTTON: (f32, f32) = (380., 15.);
 const BAR: (f32, f32) = (100., 15.);
 const INPUT: (f32, f32) = (100., 50.);
+const EMPTY: (f32, f32) = (300., 200.);
 
 fn options() -> WindowOptions {
     WindowOptions { width: 400., height: 300., activate: false, ..Default::default() }
@@ -741,6 +748,49 @@ fn a_window_goes_to_a_screen_with_another_scale() {
         assert_eq!(stage.place(), place);
         let page = stage.page();
         assert_eq!(stage.log.borrow().sizes.last(), Some(&(page.width() as u32, page.height() as u32)));
+    });
+}
+
+#[test]
+fn an_input_takes_the_place_of_the_candidates_with_it() {
+    on_hidden_desktop(|| {
+        let stage = Stage::new(options());
+        stage.click(INPUT);
+        let caret = stage.ask(|ui| ui.caret_rect(stage.input).map(|rect| ui.page_to_window(rect)));
+        let caret = caret.expect("the input has the focus");
+        let context = ImmGetContext(stage.handle());
+        let zero = POINT::default();
+        let mut form = CANDIDATEFORM { index: 0, style: 0, at: zero, area: RECT::default() };
+        assert_ne!(ImmGetCandidateWindow(context, 0, &mut form), 0);
+        ImmReleaseContext(stage.handle(), context);
+        assert_eq!(form.at.x, (caret.x * stage.scale()).round() as i32);
+        assert_eq!(form.at.y, (caret.y * stage.scale()).round() as i32);
+        assert!(form.area.bottom > form.at.y, "the candidates stay off the caret");
+    });
+}
+
+#[test]
+fn a_composition_is_marked_then_committed_and_a_press_beside_it_ends_it() {
+    on_hidden_desktop(|| {
+        let stage = Stage::new(options());
+        stage.click(INPUT);
+        let method = |step| stage.window().tell(Event::Method(step));
+        method(ime::Step::Compose("に".into(), Some((3, 3))));
+        stage.settle();
+        assert_eq!(stage.ask(|ui| ui.input_marked(stage.input)), Some(0..3));
+        method(ime::Step::Compose(String::new(), None));
+        method(ime::Step::Commit("日".into()));
+        stage.settle();
+        assert_eq!(stage.typed(), "日");
+        method(ime::Step::Compose("ほ".into(), Some((3, 3))));
+        stage.settle();
+        stage.move_to(EMPTY, 0);
+        stage.send(WM_LBUTTONDOWN, MK_LBUTTON, stage.at(EMPTY));
+        method(ime::Step::Commit("本".into()));
+        stage.send(WM_LBUTTONUP, 0, stage.at(EMPTY));
+        stage.settle();
+        assert_eq!(stage.typed(), "日ほ", "the page kept the text, so the old one is not typed too");
+        assert_eq!(stage.ask(|ui| ui.input_marked(stage.input)), None);
     });
 }
 

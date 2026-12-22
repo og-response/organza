@@ -3,7 +3,7 @@
 //! The parts, each in its own module:
 //!
 //! - `messages`: the window procedure. It turns messages into events.
-//! - `keys` and `pointer`: what the user does.
+//! - `keys`, `ime` and `pointer`: what the user does.
 //! - `border`: sizes, scales, and a window without decorations.
 //! - `clock`: how the thread sleeps.
 //!
@@ -32,6 +32,7 @@ use organza_shell::{Modifiers, Shell, Turn, queue};
 use crate::border::{self, Border};
 use crate::clipboard::SystemClipboard;
 use crate::clock::{self, Clock};
+use crate::ime::{self, InputMethod};
 use crate::keys::Keyboard;
 use crate::messages::{self, Event};
 use crate::pointer;
@@ -136,6 +137,7 @@ pub(crate) struct Window {
     handle: Cell<Hwnd>,
     pub(crate) border: Border,
     pub(crate) keyboard: Keyboard,
+    pub(crate) method: InputMethod,
     /// What the page was not told yet.
     pub(crate) events: RefCell<VecDeque<Event>>,
     /// How many calls of the window procedure are under way. Each one after the
@@ -169,6 +171,7 @@ impl Window {
             handle: Cell::new(ptr::null_mut()),
             border,
             keyboard: Keyboard::default(),
+            method: InputMethod::default(),
             events: RefCell::default(),
             depth: Cell::new(0),
             menu: Cell::new(false),
@@ -284,6 +287,8 @@ struct Live {
     drawn: Instant,
     /// The wait before a refused frame is tried again.
     retry: Duration,
+    /// Whether the page showed text that the input method composes.
+    composing: bool,
 }
 
 impl Live {
@@ -296,10 +301,11 @@ impl Live {
         for job in queue::take_all() {
             self.shell.run_job(job);
         }
+        self.follow_composition(window);
         if self.obey(window).is_break() {
             return Rest::Forever;
         }
-        self.show_cursor(window);
+        self.show_cursor_and_caret(window);
         let longest = self.drawn + LONGEST_FRAME;
         let rest = match self.canvas.frame_ready() {
             Some(signal) if !window.ready.get() && Instant::now() < longest => Rest::Signal(signal, longest),
@@ -320,13 +326,21 @@ impl Live {
 
     fn take(&mut self, window: &Window, event: Event) {
         match event {
-            Event::Resized => self.resize(window),
-            Event::Redraw => self.shell.request_frame(),
-            Event::Close => self.close(window),
-            Event::Moved(at) => self.shell.pointer_moved(at),
-            Event::Left => self.shell.pointer_left(),
-            Event::Wheel(wheel) => self.shell.wheel(wheel),
-            Event::Held(modifiers) => self.shell.modifiers(modifiers),
+            Event::Resized => return self.resize(window),
+            Event::Redraw => return self.shell.request_frame(),
+            Event::Close => return self.close(window),
+            Event::Moved(at) => return self.shell.pointer_moved(at),
+            Event::Left => return self.shell.pointer_left(),
+            Event::Wheel(wheel) => return self.shell.wheel(wheel),
+            Event::Held(modifiers) => return self.shell.modifiers(modifiers),
+            Event::Method(step) => {
+                match step {
+                    ime::Step::Compose(text, selection) => self.shell.preedit(&text, selection),
+                    ime::Step::Commit(text) => self.shell.commit(&text),
+                }
+                self.composing = self.is_composing();
+                return;
+            }
             Event::Button(pressed) => {
                 if let Some(edge) = self.shell.button(pressed) {
                     window.hand_over(pointer::frame_part(edge));
@@ -342,6 +356,24 @@ impl Live {
                 self.shell.key(&press);
             }
             Event::Focus(focused) => self.shell.focus_changed(focused),
+        }
+        self.follow_composition(window);
+    }
+
+    /// Whether the focused input shows text that is being composed.
+    fn is_composing(&mut self) -> bool {
+        let ui = self.shell.ui();
+        ui.focused_input().and_then(|id| ui.input_marked(id)).is_some()
+    }
+
+    /// Tells the input method when the page ended the composition, as a click
+    /// beside the input does. Its text stays, so what the input method would
+    /// still say about it is dropped.
+    fn follow_composition(&mut self, window: &Window) {
+        let composing = self.is_composing();
+        if std::mem::replace(&mut self.composing, composing) && !composing {
+            window.events.borrow_mut().retain(|event| !matches!(event, Event::Method(_)));
+            window.method.cancel(window.handle());
         }
     }
 
@@ -383,13 +415,22 @@ impl Live {
         }
     }
 
-    /// Shows the pointer shape of the page when it changed.
-    fn show_cursor(&mut self, window: &Window) {
+    /// Shows the pointer shape of the page, and puts the candidates of the input
+    /// method under the caret, when either changed.
+    fn show_cursor_and_caret(&mut self, window: &Window) {
         let edge = self.shell.edge();
         let ui = self.shell.ui();
         let shape = edge.map_or_else(|| pointer::shape(ui.cursor()), pointer::edge_shape);
+        let caret = ui.focused_input().and_then(|id| ui.caret_rect(id)).map(|rect| ui.page_to_window(rect));
         if window.shape.replace(shape) != shape && window.inside.get() {
             SetCursor(pointer::load(shape));
+        }
+        if let Some(rect) = caret {
+            let scale = border::scale(GetDpiForWindow(window.handle())) as f32;
+            let place = |points: f32| (points * scale).round() as i32;
+            let (left, top) = (place(rect.x), place(rect.y));
+            let (right, bottom) = (left + place(rect.w), top + place(rect.h));
+            window.method.caret_at(window.handle(), RECT { left, top, right, bottom });
         }
     }
 
@@ -489,7 +530,7 @@ impl Opened {
         // The page was built for the window as it is now.
         window.events.take();
         let (now, retry) = (Instant::now(), RETRY);
-        let live = Live { canvas, shell, drawn: now, retry };
+        let live = Live { canvas, shell, drawn: now, retry, composing: false };
         window.live.replace(Some(live));
         queue::attach(wake(window));
         // The first frame is there before the window is, so nobody sees an empty one.

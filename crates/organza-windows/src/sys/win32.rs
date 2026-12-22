@@ -130,6 +130,21 @@ pub(crate) struct APPBARDATA {
 }
 
 #[repr(C)]
+pub(crate) struct CANDIDATEFORM {
+    pub index: u32,
+    pub style: u32,
+    pub at: POINT,
+    pub area: RECT,
+}
+
+#[repr(C)]
+pub(crate) struct COMPOSITIONFORM {
+    pub style: u32,
+    pub at: POINT,
+    pub area: RECT,
+}
+
+#[repr(C)]
 pub(crate) struct MARGINS {
     pub left: i32,
     pub right: i32,
@@ -182,6 +197,9 @@ pub(crate) const WM_SYSKEYDOWN: u32 = 0x0104;
 pub(crate) const WM_SYSKEYUP: u32 = 0x0105;
 pub(crate) const WM_SYSCHAR: u32 = 0x0106;
 pub(crate) const WM_SYSDEADCHAR: u32 = 0x0107;
+pub(crate) const WM_IME_STARTCOMPOSITION: u32 = 0x010d;
+pub(crate) const WM_IME_ENDCOMPOSITION: u32 = 0x010e;
+pub(crate) const WM_IME_COMPOSITION: u32 = 0x010f;
 pub(crate) const WM_SYSCOMMAND: u32 = 0x0112;
 pub(crate) const WM_TIMER: u32 = 0x0113;
 pub(crate) const WM_MENUCHAR: u32 = 0x0120;
@@ -193,6 +211,7 @@ pub(crate) const WM_MOUSEWHEEL: u32 = 0x020a;
 pub(crate) const WM_MOUSEHWHEEL: u32 = 0x020e;
 pub(crate) const WM_ENTERMENULOOP: u32 = 0x0211;
 pub(crate) const WM_EXITMENULOOP: u32 = 0x0212;
+pub(crate) const WM_IME_SETCONTEXT: u32 = 0x0281;
 pub(crate) const WM_MOUSELEAVE: u32 = 0x02a3;
 pub(crate) const WM_DPICHANGED: u32 = 0x02e0;
 pub(crate) const WM_GETDPISCALEDSIZE: u32 = 0x02e4;
@@ -256,6 +275,19 @@ pub(crate) const VK_OEM_102: u16 = 0xe2;
 pub(crate) const VK_PROCESSKEY: u16 = 0xe5;
 /// Turns a key's virtual code into its place on the keyboard.
 pub(crate) const MAPVK_VK_TO_VSC: u32 = 0;
+
+// The input method.
+pub(crate) const GCS_COMPSTR: u32 = 0x0008;
+pub(crate) const GCS_COMPATTR: u32 = 0x0010;
+pub(crate) const GCS_CURSORPOS: u32 = 0x0080;
+pub(crate) const GCS_RESULTSTR: u32 = 0x0800;
+pub(crate) const ATTR_TARGET_CONVERTED: u8 = 1;
+pub(crate) const ATTR_TARGET_NOTCONVERTED: u8 = 3;
+pub(crate) const ISC_SHOWUICOMPOSITIONWINDOW: isize = 0x8000_0000;
+pub(crate) const CFS_POINT: u32 = 0x0002;
+pub(crate) const CFS_EXCLUDE: u32 = 0x0080;
+pub(crate) const NI_COMPOSITIONSTR: u32 = 0x0015;
+pub(crate) const CPS_CANCEL: u32 = 0x0004;
 
 // Waiting.
 pub(crate) const INFINITE: u32 = u32::MAX;
@@ -385,6 +417,17 @@ unsafe extern "system" {
 #[link(name = "shell32", kind = "raw-dylib")]
 unsafe extern "system" {
     pub(crate) safe fn SHAppBarMessage(message: u32, data: &mut APPBARDATA) -> usize;
+}
+
+#[allow(non_snake_case)]
+#[link(name = "imm32", kind = "raw-dylib")]
+unsafe extern "system" {
+    pub(crate) safe fn ImmGetContext(window: Hwnd) -> Handle;
+    pub(crate) safe fn ImmReleaseContext(window: Hwnd, context: Handle) -> i32;
+    pub(crate) fn ImmGetCompositionStringW(context: Handle, which: u32, out: *mut c_void, bytes: u32) -> i32;
+    pub(crate) safe fn ImmSetCandidateWindow(context: Handle, form: &CANDIDATEFORM) -> i32;
+    pub(crate) safe fn ImmSetCompositionWindow(context: Handle, form: &COMPOSITIONFORM) -> i32;
+    pub(crate) safe fn ImmNotifyIME(context: Handle, action: u32, index: u32, value: u32) -> i32;
 }
 
 /// `text` as the system reads it: UTF-16 that ends with a zero.

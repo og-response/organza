@@ -19,6 +19,7 @@ use organza::Point;
 use organza_shell::{KeyPress, Modifiers, Wheel};
 
 use crate::border;
+use crate::ime;
 use crate::pointer;
 use crate::sys::Hwnd;
 use crate::sys::win32::*;
@@ -51,6 +52,8 @@ pub(crate) enum Event {
     Held(Modifiers),
     /// A key was pressed.
     Key(KeyPress),
+    /// The input method composed or committed text.
+    Method(ime::Step),
     /// The window got the keyboard, or lost it.
     Focus(bool),
     /// The window closes.
@@ -172,6 +175,13 @@ impl Window {
             // The system would look for a menu, and beep.
             WM_SYSCHAR | WM_DEADCHAR | WM_SYSDEADCHAR => {}
             WM_MENUCHAR => return Some(MNC_CLOSE << 16),
+            WM_IME_SETCONTEXT => return Some(default(w, l & !ISC_SHOWUICOMPOSITIONWINDOW)),
+            WM_IME_STARTCOMPOSITION => self.method.started(window),
+            WM_IME_COMPOSITION => self.tell_all(self.method.changed(window, l as u32)),
+            WM_IME_ENDCOMPOSITION => {
+                self.tell_all(self.method.ended(window));
+                return None;
+            }
             WM_MOUSEMOVE => {
                 if w & MK_LBUTTON == 0 && self.pressed.take() {
                     ReleaseCapture();
@@ -250,6 +260,10 @@ impl Window {
         }
         drop(events);
         self.ask_step_when_nested();
+    }
+
+    fn tell_all(&self, steps: Vec<ime::Step>) {
+        steps.into_iter().map(Event::Method).for_each(|event| self.tell(event));
     }
 
     /// Tells the page which modifier keys are held, when that changed.
