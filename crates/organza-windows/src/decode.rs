@@ -12,7 +12,7 @@ use crate::sys::wic::{
     COLOR_EXIF, COLOR_PROFILE, CONTAINER_PNG, DECODE_ON_DEMAND, DITHER_NONE, ENCODE_NO_CACHE, EXIF_ADOBE_RGB,
     EXIF_SRGB, IStream, IWICBitmapFrameDecode, IWICBitmapSource, IWICColorContext, IWICFormatConverter,
     IWICImagingFactory, PALETTE_CUSTOM, PIXELS_BGRA, PIXELS_PRGBA, SEEK_FROM_END, SEEK_FROM_START, SHCreateMemStream,
-    WICCreateImagingFactory_Proxy, WINCODEC_SDK_VERSION,
+    factory,
 };
 use crate::sys::{Com, Failed, Guid, HResult};
 
@@ -52,15 +52,6 @@ fn fits_decode_limit(width: usize, height: usize) -> bool {
     const MAX_PIXELS: usize = 64_000_000;
     let side = MAX_IMAGE_SIDE as usize;
     width <= side && height <= side && width.checked_mul(height).is_some_and(|n| n <= MAX_PIXELS)
-}
-
-/// The system's factory of decoders and encoders. It belongs to no thread.
-fn factory() -> Result<Com<IWICImagingFactory>, Failed> {
-    const WHAT: &str = "WICCreateImagingFactory";
-    // SAFETY: the function writes an owned factory of the interface of this version.
-    unsafe {
-        Com::made(WHAT, |out| WICCreateImagingFactory_Proxy(WINCODEC_SDK_VERSION, out).unwrap_or(HResult::NO_INTERFACE))
-    }
 }
 
 /// The pixels of `source` in `format`.

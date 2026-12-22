@@ -3,16 +3,18 @@
 
 use std::ffi::c_void;
 
-use super::com::{Guid, HResult, IUnknown, interface};
+use super::com::{Com, Failed, Guid, HResult, IUnknown, interface};
 use super::library::late_functions;
 
 /// The version of the interfaces below.
-pub const WINCODEC_SDK_VERSION: u32 = 0x0237;
+const WINCODEC_SDK_VERSION: u32 = 0x0237;
 
 /// Four bytes a pixel: red, green, blue and alpha, the colours multiplied by the alpha.
 pub const PIXELS_PRGBA: Guid = Guid::new(0x3cc4a650_a527_4d37_a916_3142c7ebedba);
 /// Four bytes a pixel: blue, green, red and alpha, the colours not multiplied.
 pub const PIXELS_BGRA: Guid = Guid::new(0x6fddc324_4e03_4bfe_b185_3d77768dc90f);
+/// Four bytes a pixel: blue, green, red and alpha, the colours multiplied by the alpha.
+pub const PIXELS_PBGRA: Guid = Guid::new(0x6fddc324_4e03_4bfe_b185_3d77768dc910);
 /// A PNG file.
 pub const CONTAINER_PNG: Guid = Guid::new(0x1b7cfaf4_713f_473c_bbcd_6137425faeaf);
 
@@ -31,6 +33,8 @@ pub const DECODE_ON_DEMAND: u32 = 0;
 pub const DITHER_NONE: u32 = 0;
 /// No palette of the converter's own.
 pub const PALETTE_CUSTOM: u32 = 0;
+/// A pixel of a scaled picture is the mean of the area that it covers.
+pub const SCALE_FANT: u32 = 3;
 /// The encoder keeps nothing.
 pub const ENCODE_NO_CACHE: u32 = 2;
 /// A place from the start of a stream.
@@ -41,6 +45,15 @@ pub const SEEK_FROM_END: u32 = 2;
 late_functions! { "windowscodecs.dll":
     /// Makes the factory. Unlike the class of the same name, it needs no COM apartment.
     fn WICCreateImagingFactory_Proxy(version: u32, factory: *mut *mut IWICImagingFactory) -> HResult;
+}
+
+/// The system's factory of decoders and encoders. It belongs to no thread.
+pub fn factory() -> Result<Com<IWICImagingFactory>, Failed> {
+    const WHAT: &str = "WICCreateImagingFactory";
+    // SAFETY: the function writes an owned factory of the interface of this version.
+    unsafe {
+        Com::made(WHAT, |out| WICCreateImagingFactory_Proxy(WINCODEC_SDK_VERSION, out).unwrap_or(HResult::NO_INTERFACE))
+    }
 }
 
 late_functions! { "shlwapi.dll":
@@ -194,6 +207,13 @@ interface! {
 }
 
 interface! {
+    /// The pixels of another source at another size.
+    IWICBitmapScaler, IWICBitmapScalerVtable: IWICBitmapSource, 0x00000302_a8f2_4877_ba0a_fd2b6645fb94 {
+        fn Initialize(source: *const IWICBitmapSource, width: u32, height: u32, how: u32) -> HResult;
+    }
+}
+
+interface! {
     /// Makes every other object here.
     IWICImagingFactory, IWICImagingFactoryVtable: IUnknown, 0xec5ec8a9_c395_4314_9c77_54d7a935ff70 {
         fn CreateDecoderFromFilename(
@@ -210,7 +230,7 @@ interface! {
         fn CreateEncoder(format: *const Guid, vendor: *const Guid, encoder: *mut *mut IWICBitmapEncoder) -> HResult;
         fn CreatePalette(palette: *mut *mut c_void) -> HResult;
         fn CreateFormatConverter(converter: *mut *mut IWICFormatConverter) -> HResult;
-        fn CreateBitmapScaler(scaler: *mut *mut c_void) -> HResult;
+        fn CreateBitmapScaler(scaler: *mut *mut IWICBitmapScaler) -> HResult;
         fn CreateBitmapClipper(clipper: *mut *mut c_void) -> HResult;
         fn CreateBitmapFlipRotator(rotator: *mut *mut c_void) -> HResult;
         fn CreateStream(stream: *mut *mut IWICStream) -> HResult;
@@ -244,5 +264,31 @@ interface! {
         fn CreateQueryWriterFromReader(
             reader: *const c_void, vendor: *const Guid, writer: *mut *mut c_void,
         ) -> HResult;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::ptr;
+
+    use super::*;
+
+    #[test]
+    fn a_picture_is_scaled_to_the_mean_of_its_pixels() {
+        let black_and_white = [[0, 0, 0, 255], [255, 255, 255, 255]].concat();
+        let (mut width, mut height, mut pixel) = (0, 0, [0u8; 4]);
+        // SAFETY: each call writes an owned object, a size or as many bytes as it is told, and takes live objects.
+        unsafe {
+            let factory = factory().unwrap();
+            let bitmap = Com::made("CreateBitmapFromMemory", |out| {
+                factory.CreateBitmapFromMemory(2, 1, &PIXELS_PBGRA, 8, 8, black_and_white.as_ptr(), out)
+            });
+            let scaler = Com::made("CreateBitmapScaler", |out| factory.CreateBitmapScaler(out)).unwrap();
+            scaler.Initialize(&**bitmap.unwrap(), 1, 1, SCALE_FANT).ok("IWICBitmapScaler::Initialize").unwrap();
+            scaler.GetSize(&mut width, &mut height).ok("GetSize").unwrap();
+            scaler.CopyPixels(ptr::null(), 4, 4, pixel.as_mut_ptr()).ok("CopyPixels").unwrap();
+        }
+        assert_eq!((width, height), (1, 1));
+        assert!((126..=129).contains(&pixel[0]) && pixel[3] == 255, "{pixel:?}");
     }
 }
