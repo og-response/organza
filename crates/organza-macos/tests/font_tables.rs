@@ -3,6 +3,8 @@
 //! a check allocates nothing counts every allocation of its thread, so it needs
 //! a global allocator, which takes `unsafe`, so it is here and not in the core.
 
+#![cfg(target_os = "macos")]
+
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::time::Instant;
