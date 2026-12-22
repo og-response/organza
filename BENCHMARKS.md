@@ -784,8 +784,8 @@ drew nothing, on any display. With 4.2 ms WorkspaceHover draws 239.6 frames a se
   33 ms refresh at 23 a second and Organza at 31. For the quotes the script sets
   `GPUI_PERF_STREAM_MS=15`, and all three draw 63 a second. At its own 16 ms `gpui_perf` draws
   35.
-- **The GPU's clock.** Where little is drawn, as in RefreshTable and at rest, it falls from 2500 to
-  under 500 MHz about three seconds after the first frame, whichever program draws. A frame
+- **The GPU's clock.** Where little is drawn, as in RefreshTable and at rest, it falls to
+  under a fifth about three seconds after the first frame, whichever program draws. A frame
   then takes up to ten times as long. The reading ends before that.
 - The system's compositor draws the window to the screen for all three, and its share is not
   counted. Nor is the energy.

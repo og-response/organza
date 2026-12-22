@@ -50,9 +50,9 @@ pub static VERTEX: [Shader; 2] = [shader!("place", 0, false), shader!("place_tur
 /// The pixel shaders: for upright calls, for turned ones, and then the narrow
 /// ones, which upright calls run on a device whose pixels the CPU shades.
 ///
-/// There a shader with fewer kinds shades a pixel faster. A GPU gains nothing by it, and an
-/// NVIDIA one loses at each change of the shader: with one for all calls it drew a page of 49 of
-/// them in a quarter of the time.
+/// There a shader with fewer kinds shades a pixel faster. A GPU gains nothing by it, and
+/// can lose at each change of the shader: with one for all calls a discrete GPU drew a page of 49
+/// of them in a quarter of the time.
 pub static PIXEL: [Shader; 6] = [
     shader!("every", EVERY, false),
     shader!("turned", EVERY, true),
