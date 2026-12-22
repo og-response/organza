@@ -749,10 +749,17 @@ fn what_is_queued_runs_while_a_menu_is_open_and_closing_ends_the_menu() {
                 on_main(|_| unsafe {
                     PostMessageW(GetActiveWindow(), WM_SYSCOMMAND, SC_KEYMENU, isize::from(b' '));
                 });
+                let end = Instant::now() + Duration::from_secs(10);
+                let is_open = || {
+                    let (tell, told) = std::sync::mpsc::channel();
+                    on_main(move |_| tell.send(in_a_menu()).expect("somebody waits"));
+                    told.recv_timeout(end - Instant::now()).unwrap_or_else(|_| process::exit(2))
+                };
+                while !is_open() {}
                 for _ in 0..3 {
                     // Long enough for the menu to sleep until it is woken.
                     std::thread::sleep(Duration::from_millis(50));
-                    on_main(|_| println!("in a menu: {}", in_a_menu()));
+                    println!("in a menu: {}", is_open());
                 }
                 on_main(|ui| ui.close_window());
             });
