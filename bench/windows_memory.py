@@ -28,9 +28,11 @@ MB = 1 << 20
 kernel32 = C.WinDLL("kernel32", use_last_error=True)
 psapi = C.WinDLL("psapi")
 user32 = C.WinDLL("user32")
+pdh = C.WinDLL("pdh")
 SW_SHOWNOACTIVATE, SW_SHOWMINNOACTIVE = 4, 7
 SWP_NOSIZE, SWP_NOMOVE, SWP_NOZORDER, SWP_NOACTIVATE = 1, 2, 4, 16
 HWND_BOTTOM = 1
+PDH_LARGE = 0x400
 
 
 class Counters(C.Structure):
@@ -92,17 +94,34 @@ class Program:
         self.process.wait()
 
 
+class CounterValue(C.Structure):
+    _fields_ = [("status", W.DWORD), ("large", C.c_longlong)]
+
+
+class CounterItem(C.Structure):
+    _fields_ = [("name", W.LPWSTR), ("value", CounterValue)]
+
+
 def gpu_memory(pid):
-    paths = ",".join(f"'\\GPU Process Memory(pid_{pid}_*)\\{kind} Usage'" for kind in ("Dedicated", "Shared"))
-    script = f"(Get-Counter {paths} -ea SilentlyContinue).CounterSamples | % {{ $_.Path + '=' + [long]$_.CookedValue }}"
-    out = subprocess.run(["powershell", "-NoProfile", "-Command", script], capture_output=True, text=True).stdout
-    totals = {"dedicated": 0, "shared": 0}
-    for line in out.splitlines():
-        path, _, value = line.rpartition("=")
-        for kind in totals:
-            if path.endswith(f"{kind} usage"):
-                totals[kind] += int(value)
-    return totals["dedicated"] / MB, totals["shared"] / MB
+    """The dedicated and the shared GPU memory of a process, in MB."""
+    query, totals = W.HANDLE(), []
+    if pdh.PdhOpenQueryW(None, 0, C.byref(query)):
+        raise SystemExit("the performance counters cannot be read")
+    counters = [W.HANDLE(), W.HANDLE()]
+    for counter, kind in zip(counters, ("Dedicated", "Shared")):
+        path = f"\\GPU Process Memory(pid_{pid}_*)\\{kind} Usage"
+        pdh.PdhAddEnglishCounterW(query, path, 0, C.byref(counter))
+    pdh.PdhCollectQueryData(query)
+    for counter in counters:
+        size, count = W.DWORD(0), W.DWORD(0)
+        read = lambda items: pdh.PdhGetFormattedCounterArrayW(counter, PDH_LARGE, C.byref(size), C.byref(count), items)
+        read(None)
+        items = C.create_string_buffer(size.value)
+        found = size.value and read(items) == 0
+        values = C.cast(items, C.POINTER(CounterItem))
+        totals.append(sum(values[n].value.large for n in range(count.value)) / MB if found else 0.0)
+    pdh.PdhCloseQuery(query)
+    return tuple(totals)
 
 
 def show(label, memory):
