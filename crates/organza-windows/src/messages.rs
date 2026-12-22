@@ -5,6 +5,13 @@
 //! code of the page or the app, because the system may call it in the middle of
 //! another call: a window that is maximized by a click is told its new size
 //! before that click is over.
+//!
+//! While the user moves or resizes the window, or a menu is open, the system runs
+//! a loop of its own inside one message, and ours stands still. The messages of
+//! that loop come *nested*. Each event then asks for a paint, which the system
+//! gives when no input waits, and the paint does a step of our loop. The loop of
+//! a menu loses such paints. It says when it has given out its messages, so each
+//! event posts one there, and our loop runs while the menu has nothing to do.
 
 use std::ptr;
 
@@ -15,10 +22,13 @@ use crate::border;
 use crate::pointer;
 use crate::sys::Hwnd;
 use crate::sys::win32::*;
-use crate::window::Window;
+use crate::window::{Rest, Window};
 
 /// Something queued a closure for the page.
 pub(crate) const WM_WAKE: u32 = WM_APP;
+
+/// The timer that asks for a step inside the system's loop.
+const STEP_TIMER: usize = 1;
 
 /// What the page is told, in the order it happened.
 #[derive(Clone, Debug, PartialEq)]
@@ -55,7 +65,9 @@ pub(crate) unsafe extern "system" fn procedure(handle: Hwnd, message: u32, w: us
         let Some(window) = (GetWindowLongPtrW(handle, GWLP_USERDATA) as *const Window).as_ref() else {
             return DefWindowProcW(handle, message, w, l);
         };
+        window.depth.set(window.depth.get() + 1);
         let answer = window.message(message, w, l).unwrap_or_else(|| DefWindowProcW(handle, message, w, l));
+        window.depth.set(window.depth.get() - 1);
         if message == WM_NCDESTROY {
             SetWindowLongPtrW(handle, GWLP_USERDATA, 0);
         }
@@ -117,6 +129,9 @@ impl Window {
                     self.tell(Event::Redraw);
                 }
                 default(w, l);
+                if self.is_nested() && !self.menu.get() {
+                    self.go_on();
+                }
             }
             // The page is drawn over all of the window.
             WM_ERASEBKGND => return Some(1),
@@ -158,9 +173,39 @@ impl Window {
                 SetCursor(pointer::load(self.shape.get()));
                 return Some(1);
             }
+            WM_NCLBUTTONDOWN | WM_NCRBUTTONDOWN | WM_SYSCOMMAND => return Some(self.systems_loop(message, w, l)),
+            WM_ENTERMENULOOP | WM_EXITMENULOOP => {
+                self.menu.set(message == WM_ENTERMENULOOP);
+                return None;
+            }
+            WM_ENTERIDLE if self.menu.get() => self.go_on_idle(),
+            WM_TIMER if w == STEP_TIMER => {
+                KillTimer(window, STEP_TIMER);
+                self.ask_step_when_nested();
+            }
+            WM_WAKE if !self.menu.get() => self.ask_step_when_nested(),
             _ => return None,
         }
         Some(0)
+    }
+
+    /// Gives the system a message that may start a loop of its own: the user moves
+    /// or resizes the window, or opens its menu.
+    fn systems_loop(&self, message: u32, w: usize, l: isize) -> isize {
+        let window = self.handle();
+        self.ask_step();
+        if message == WM_NCLBUTTONDOWN && w == usize::from(HTCAPTION) {
+            // The system waits half a second for the pointer to move, unless something else comes.
+            // SAFETY: a move to a corner of the page, which has no pointer in its arguments.
+            unsafe { PostMessageW(window, WM_MOUSEMOVE, MK_LBUTTON, 0) };
+        }
+        // SAFETY: the arguments are those that the message came with.
+        let answer = unsafe { DefWindowProcW(window, message, w, l) };
+        if message == WM_NCLBUTTONDOWN && self.handed.take() {
+            // The system took the release of the button that the page had seen pressed.
+            self.tell(Event::Button(false));
+        }
+        answer
     }
 
     /// Tells the page something. It hears it at the next step.
@@ -169,6 +214,8 @@ impl Window {
         if event != Event::Resized || events.back() != Some(&Event::Resized) {
             events.push_back(event);
         }
+        drop(events);
+        self.ask_step_when_nested();
     }
 
     /// The pointer is at `at` in the page, in device pixels.
@@ -189,6 +236,70 @@ impl Window {
         // The system repeats the last place when a window near it changes.
         if self.pointer.replace(Some(at)) != Some(at) {
             self.tell(Event::Moved(border::point_in_points(at, border::scale(GetDpiForWindow(window)))));
+        }
+    }
+
+    /// Whether the system runs a loop of its own around this message.
+    pub(crate) fn is_nested(&self) -> bool {
+        self.depth.get() > 1
+    }
+
+    /// Asks for a paint, which does a step of our loop inside the system's.
+    fn ask_step(&self) {
+        RedrawWindow(self.handle(), None, ptr::null_mut(), RDW_INTERNALPAINT);
+    }
+
+    fn ask_step_when_nested(&self) {
+        if self.menu.get() {
+            self.post(WM_WAKE);
+        } else if self.is_nested() {
+            self.ask_step();
+        }
+    }
+
+    /// Puts a message without arguments at the end of the window's queue.
+    fn post(&self, message: u32) {
+        // SAFETY: there are no arguments.
+        unsafe { PostMessageW(self.handle(), message, 0, 0) };
+    }
+
+    /// A step of our loop inside the system's, and the wait for the next one.
+    /// Input ends the wait, and the system takes it before it asks for a paint.
+    fn go_on(&self) {
+        let rest = self.step();
+        if rest == Rest::Forever {
+            return;
+        }
+        self.sleep(rest);
+        if halves(GetQueueStatus(QS_TIMER) as usize).1 != 0 {
+            // The system gives a timer only when no paint waits, so a timer of
+            // our own asks for the next one, after those that are due now.
+            // SAFETY: the timer has no function, so the window gets its message.
+            unsafe { SetTimer(self.handle(), STEP_TIMER, 1, ptr::null()) };
+        } else {
+            self.ask_step();
+        }
+    }
+
+    /// Our loop for as long as a menu of the system has no message to handle.
+    fn go_on_idle(&self) {
+        loop {
+            let rest = self.step();
+            if rest == Rest::Forever {
+                return;
+            }
+            self.sleep(rest);
+            if PeekMessageW(&mut MSG::default(), ptr::null_mut(), 0, 0, PM_NOREMOVE) != 0 {
+                // The menu may keep that message for itself, and would not say that it is idle again.
+                return self.post(WM_WAKE);
+            }
+        }
+    }
+
+    /// Ends the loop that the system runs around this message, if there is one.
+    pub(crate) fn end_systems_loop(&self) {
+        if self.is_nested() {
+            self.post(WM_CANCELMODE);
         }
     }
 }

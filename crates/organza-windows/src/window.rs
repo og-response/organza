@@ -136,6 +136,11 @@ pub(crate) struct Window {
     pub(crate) border: Border,
     /// What the page was not told yet.
     pub(crate) events: RefCell<VecDeque<Event>>,
+    /// How many calls of the window procedure are under way. Each one after the
+    /// first came from inside the system's handling of another.
+    pub(crate) depth: Cell<u32>,
+    /// Whether one of those calls shows a menu of the system.
+    pub(crate) menu: Cell<bool>,
     /// The pointer's last place, in device pixels of the page.
     pub(crate) pointer: Cell<Option<POINT>>,
     pub(crate) inside: Cell<bool>,
@@ -143,6 +148,8 @@ pub(crate) struct Window {
     pub(crate) shape: Cell<u16>,
     /// Whether the main button went down on the page and did not come up yet.
     pub(crate) pressed: Cell<bool>,
+    /// Whether that press was given to the system, to move or resize the window.
+    pub(crate) handed: Cell<bool>,
     /// Whether the system can take a frame.
     ready: Cell<bool>,
     /// Whether a message that wakes the loop is under way.
@@ -158,10 +165,13 @@ impl Window {
             handle: Cell::new(ptr::null_mut()),
             border,
             events: RefCell::default(),
+            depth: Cell::new(0),
+            menu: Cell::new(false),
             pointer: Cell::new(None),
             inside: Cell::new(false),
             shape: Cell::new(IDC_ARROW),
             pressed: Cell::new(false),
+            handed: Cell::new(false),
             ready: Cell::new(true),
             woken: Arc::default(),
             closed: Cell::new(false),
@@ -244,6 +254,20 @@ impl Window {
             unsafe { DispatchMessageW(&message) };
         }
     }
+
+    /// The system moves the window, or resizes it by a part of its frame, for as
+    /// long as the button is down. When it came up already the system would wait
+    /// for a release that never comes.
+    fn hand_over(&self, part: u16) {
+        if self.pressed.take() {
+            let mut at = POINT::default();
+            GetCursorPos(&mut at);
+            ReleaseCapture();
+            self.handed.set(true);
+            // SAFETY: the message has a place of the frame and a point, and no pointer.
+            unsafe { PostMessageW(self.handle(), WM_NCLBUTTONDOWN, usize::from(part), argument_of(at)) };
+        }
+    }
 }
 
 /// The page, the app and what draws them.
@@ -297,7 +321,9 @@ impl Live {
             Event::Left => self.shell.pointer_left(),
             Event::Wheel(wheel) => self.shell.wheel(wheel),
             Event::Button(pressed) => {
-                self.shell.button(pressed);
+                if let Some(edge) = self.shell.button(pressed) {
+                    window.hand_over(pointer::frame_part(edge));
+                }
             }
             Event::ButtonLost => {
                 // The pointer leaves first, and the release is outside of the page, so nothing is clicked.
@@ -312,6 +338,7 @@ impl Live {
     fn close(&mut self, window: &Window) {
         self.shell.close();
         window.closed.set(true);
+        window.end_systems_loop();
     }
 
     /// Does what the page asked of the window. Breaks once the window closed.
@@ -326,7 +353,7 @@ impl Live {
                     ShowWindow(handle, if IsZoomed(handle) != 0 { SW_RESTORE } else { SW_SHOWMAXIMIZED });
                 }
                 WindowCommand::Close => self.close(window),
-                WindowCommand::Move => {}
+                WindowCommand::Move => window.hand_over(HTCAPTION),
             }
         }
         if window.closed.get() { ControlFlow::Break(()) } else { ControlFlow::Continue(()) }

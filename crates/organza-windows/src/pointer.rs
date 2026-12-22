@@ -1,4 +1,5 @@
-//! The pointer: its shapes, and the wheel.
+//! The pointer: its shapes, the wheel, and which part of the system's frame an
+//! edge of the page stands for.
 
 use std::ptr;
 
@@ -39,6 +40,20 @@ pub(crate) fn load(shape: u16) -> Handle {
     unsafe { LoadCursorW(ptr::null_mut(), ptr::without_provenance(usize::from(shape))) }
 }
 
+/// The part of the frame that the system resizes the window by for an edge.
+pub(crate) fn frame_part(edge: Edge) -> u16 {
+    match edge {
+        Edge::Top => HTTOP,
+        Edge::Bottom => HTBOTTOM,
+        Edge::Left => HTLEFT,
+        Edge::Right => HTRIGHT,
+        Edge::TopLeft => HTTOPLEFT,
+        Edge::TopRight => HTTOPRIGHT,
+        Edge::BottomLeft => HTBOTTOMLEFT,
+        Edge::BottomRight => HTBOTTOMRIGHT,
+    }
+}
+
 /// The movement of a wheel message. A finer wheel sends parts of a line. The
 /// wheel that tilts counts to the right, and Organza to the left.
 pub(crate) fn wheel(message: u32, w: usize) -> Wheel {
@@ -70,19 +85,19 @@ mod tests {
     }
 
     #[test]
-    fn every_edge_has_its_shape() {
+    fn every_edge_has_its_shape_and_its_part_of_the_frame() {
         let edges = [
-            (Edge::Top, IDC_SIZENS),
-            (Edge::Bottom, IDC_SIZENS),
-            (Edge::Left, IDC_SIZEWE),
-            (Edge::Right, IDC_SIZEWE),
-            (Edge::TopLeft, IDC_SIZENWSE),
-            (Edge::TopRight, IDC_SIZENESW),
-            (Edge::BottomLeft, IDC_SIZENESW),
-            (Edge::BottomRight, IDC_SIZENWSE),
+            (Edge::Top, IDC_SIZENS, HTTOP),
+            (Edge::Bottom, IDC_SIZENS, HTBOTTOM),
+            (Edge::Left, IDC_SIZEWE, HTLEFT),
+            (Edge::Right, IDC_SIZEWE, HTRIGHT),
+            (Edge::TopLeft, IDC_SIZENWSE, HTTOPLEFT),
+            (Edge::TopRight, IDC_SIZENESW, HTTOPRIGHT),
+            (Edge::BottomLeft, IDC_SIZENESW, HTBOTTOMLEFT),
+            (Edge::BottomRight, IDC_SIZENWSE, HTBOTTOMRIGHT),
         ];
-        for (edge, number) in edges {
-            assert_eq!(edge_shape(edge), number);
+        for (edge, number, part) in edges {
+            assert_eq!((edge_shape(edge), frame_part(edge)), (number, part));
             assert!(!load(number).is_null(), "the system has {edge:?}");
         }
     }

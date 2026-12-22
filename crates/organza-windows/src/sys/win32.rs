@@ -154,6 +154,7 @@ pub(crate) const SW_RESTORE: i32 = 9;
 pub(crate) const SWP_NOMOVE: u32 = 0x0002;
 pub(crate) const SWP_NOZORDER: u32 = 0x0004;
 pub(crate) const SWP_NOACTIVATE: u32 = 0x0010;
+pub(crate) const RDW_INTERNALPAINT: u32 = 0x0002;
 
 // Messages.
 pub(crate) const WM_DESTROY: u32 = 0x0002;
@@ -162,17 +163,25 @@ pub(crate) const WM_PAINT: u32 = 0x000f;
 pub(crate) const WM_CLOSE: u32 = 0x0010;
 pub(crate) const WM_ERASEBKGND: u32 = 0x0014;
 pub(crate) const WM_ENDSESSION: u32 = 0x0016;
+pub(crate) const WM_CANCELMODE: u32 = 0x001f;
 pub(crate) const WM_SETCURSOR: u32 = 0x0020;
 pub(crate) const WM_GETMINMAXINFO: u32 = 0x0024;
 pub(crate) const WM_NCCREATE: u32 = 0x0081;
 pub(crate) const WM_NCDESTROY: u32 = 0x0082;
 pub(crate) const WM_NCCALCSIZE: u32 = 0x0083;
 pub(crate) const WM_NCACTIVATE: u32 = 0x0086;
+pub(crate) const WM_NCLBUTTONDOWN: u32 = 0x00a1;
+pub(crate) const WM_NCRBUTTONDOWN: u32 = 0x00a4;
+pub(crate) const WM_SYSCOMMAND: u32 = 0x0112;
+pub(crate) const WM_TIMER: u32 = 0x0113;
+pub(crate) const WM_ENTERIDLE: u32 = 0x0121;
 pub(crate) const WM_MOUSEMOVE: u32 = 0x0200;
 pub(crate) const WM_LBUTTONDOWN: u32 = 0x0201;
 pub(crate) const WM_LBUTTONUP: u32 = 0x0202;
 pub(crate) const WM_MOUSEWHEEL: u32 = 0x020a;
 pub(crate) const WM_MOUSEHWHEEL: u32 = 0x020e;
+pub(crate) const WM_ENTERMENULOOP: u32 = 0x0211;
+pub(crate) const WM_EXITMENULOOP: u32 = 0x0212;
 pub(crate) const WM_MOUSELEAVE: u32 = 0x02a3;
 pub(crate) const WM_DPICHANGED: u32 = 0x02e0;
 pub(crate) const WM_GETDPISCALEDSIZE: u32 = 0x02e4;
@@ -181,10 +190,20 @@ pub(crate) const WM_APP: u32 = 0x8000;
 
 pub(crate) const MK_LBUTTON: usize = 1;
 pub(crate) const WHEEL_DELTA: f32 = 120.;
+pub(crate) const PM_NOREMOVE: u32 = 0;
 pub(crate) const PM_REMOVE: u32 = 1;
 
 // Places in a window.
 pub(crate) const HTCLIENT: u16 = 1;
+pub(crate) const HTCAPTION: u16 = 2;
+pub(crate) const HTLEFT: u16 = 10;
+pub(crate) const HTRIGHT: u16 = 11;
+pub(crate) const HTTOP: u16 = 12;
+pub(crate) const HTTOPLEFT: u16 = 13;
+pub(crate) const HTTOPRIGHT: u16 = 14;
+pub(crate) const HTBOTTOM: u16 = 15;
+pub(crate) const HTBOTTOMLEFT: u16 = 16;
+pub(crate) const HTBOTTOMRIGHT: u16 = 17;
 
 // The system's cursors, by their numbers.
 pub(crate) const IDC_ARROW: u16 = 32512;
@@ -200,6 +219,7 @@ pub(crate) const IDC_HAND: u16 = 32649;
 
 // Waiting.
 pub(crate) const INFINITE: u32 = u32::MAX;
+pub(crate) const QS_TIMER: u32 = 0x0010;
 pub(crate) const QS_ALLINPUT: u32 = 0x04ff;
 pub(crate) const MWMO_INPUTAVAILABLE: u32 = 0x0004;
 pub(crate) const WAIT_OBJECT_0: u32 = 0;
@@ -245,6 +265,7 @@ unsafe extern "system" {
     pub(crate) safe fn IsZoomed(window: Hwnd) -> i32;
     pub(crate) safe fn SetWindowPos(window: Hwnd, after: Hwnd, x: i32, y: i32, w: i32, h: i32, flags: u32) -> i32;
     pub(crate) safe fn GetClientRect(window: Hwnd, rect: &mut RECT) -> i32;
+    pub(crate) safe fn RedrawWindow(window: Hwnd, rect: Option<&RECT>, region: Handle, flags: u32) -> i32;
     pub(crate) safe fn GetUpdateRect(window: Hwnd, rect: Option<&mut RECT>, erase: i32) -> i32;
 
     pub(crate) safe fn SetProcessDpiAwarenessContext(context: isize) -> i32;
@@ -265,9 +286,13 @@ unsafe extern "system" {
         wake: u32,
         flags: u32,
     ) -> u32;
+    pub(crate) safe fn GetQueueStatus(flags: u32) -> u32;
+    pub(crate) fn SetTimer(window: Hwnd, timer: usize, milliseconds: u32, procedure: *const c_void) -> usize;
+    pub(crate) safe fn KillTimer(window: Hwnd, timer: usize) -> i32;
 
     pub(crate) safe fn SetCapture(window: Hwnd) -> Hwnd;
     pub(crate) safe fn ReleaseCapture() -> i32;
+    pub(crate) safe fn GetCursorPos(point: &mut POINT) -> i32;
     pub(crate) safe fn TrackMouseEvent(track: &mut TRACKMOUSEEVENT) -> i32;
     pub(crate) fn LoadCursorW(instance: Handle, name: *const u16) -> Handle;
     pub(crate) safe fn SetCursor(cursor: Handle) -> Handle;
@@ -323,4 +348,9 @@ pub(crate) fn halves(argument: usize) -> (u16, u16) {
 pub(crate) fn point_in(argument: isize) -> POINT {
     let (x, y) = halves(argument as usize);
     POINT { x: i32::from(x as i16), y: i32::from(y as i16) }
+}
+
+/// The argument of a message that holds `point`.
+pub(crate) fn argument_of(point: POINT) -> isize {
+    (usize::from(point.x as u16) | usize::from(point.y as u16) << 16) as isize
 }

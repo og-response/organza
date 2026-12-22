@@ -15,10 +15,12 @@ unsafe extern "system" {
     safe fn IsWindowVisible(window: Hwnd) -> i32;
     safe fn ClientToScreen(window: Hwnd, point: &mut POINT) -> i32;
     fn SendMessageW(window: Hwnd, message: u32, w: usize, l: isize) -> isize;
+    safe fn SetKeyboardState(keys: &[u8; 256]) -> i32;
     safe fn GetWindowRect(window: Hwnd, rect: &mut RECT) -> i32;
     safe fn GetActiveWindow() -> Hwnd;
     safe fn GetCapture() -> Hwnd;
     safe fn GetWindowTextLengthW(window: Hwnd) -> i32;
+    safe fn GetGUIThreadInfo(thread: u32, info: &mut GUITHREADINFO) -> i32;
 }
 
 #[allow(non_snake_case)]
@@ -26,9 +28,21 @@ unsafe extern "system" {
 unsafe extern "system" {
     fn CreateSemaphoreW(security: *const u16, first: i32, most: i32, name: *const u16) -> Handle;
     fn ReleaseSemaphore(semaphore: Handle, count: i32, last: *mut i32) -> i32;
+    safe fn GetCurrentThreadId() -> u32;
+}
+
+#[repr(C)]
+#[allow(clippy::upper_case_acronyms)]
+struct GUITHREADINFO {
+    size: u32,
+    flags: u32,
+    windows: [usize; 6],
+    caret: RECT,
 }
 
 const WM_XBUTTONUP: u32 = 0x020c;
+const VK_LBUTTON: u16 = 0x01;
+const SC_KEYMENU: usize = 0xf100;
 
 /// What the page and the canvas were asked for.
 #[derive(Default)]
@@ -111,11 +125,6 @@ struct Stage {
 const BUTTON: (f32, f32) = (380., 15.);
 const BAR: (f32, f32) = (100., 15.);
 const INPUT: (f32, f32) = (100., 50.);
-
-/// The argument of a message that holds `point`.
-fn argument_of(point: POINT) -> isize {
-    (usize::from(point.x as u16) | usize::from(point.y as u16) << 16) as isize
-}
 
 fn options() -> WindowOptions {
     WindowOptions { width: 400., height: 300., activate: false, ..Default::default() }
@@ -261,6 +270,15 @@ fn signal() -> Rc<OwnedHandle> {
 fn give(signal: &OwnedHandle) {
     // SAFETY: the semaphore is open, and nobody asks for its last count.
     unsafe { ReleaseSemaphore(signal.as_raw_handle(), 1, ptr::null_mut()) };
+}
+
+/// Whether this thread shows a menu.
+fn in_a_menu() -> bool {
+    const GUI_INMENUMODE: u32 = 0x0004;
+    let mut info =
+        GUITHREADINFO { size: size_of::<GUITHREADINFO>() as u32, flags: 0, windows: [0; 6], caret: RECT::default() };
+    assert_ne!(GetGUIThreadInfo(GetCurrentThreadId(), &mut info), 0);
+    info.flags & GUI_INMENUMODE != 0
 }
 
 #[test]
@@ -507,6 +525,154 @@ fn an_edge_of_a_window_without_decorations_has_the_shape_that_resizes() {
         stage.move_to((2., 151.), 0);
         stage.settle();
         assert_eq!(stage.window().shape.get(), IDC_ARROW, "a maximized window has no edges");
+    });
+}
+
+/// What ends the system's loop in a test.
+#[derive(Clone, Copy, PartialEq)]
+enum End {
+    /// The fifth frame that is drawn inside it.
+    Frames,
+    /// A timer, which the system gives only when nothing else waits.
+    Timer,
+}
+
+thread_local! {
+    /// The window that a timer lets go of.
+    static DRAGGED: Cell<Hwnd> = const { Cell::new(ptr::null_mut()) };
+}
+
+fn let_go(window: Hwnd) {
+    // SAFETY: the release of the button has no pointer in its arguments.
+    unsafe { PostMessageW(window, WM_LBUTTONUP, 0, 0) };
+}
+
+unsafe extern "system" fn let_go_in_time(_: Hwnd, _: u32, timer: usize, _: u32) {
+    KillTimer(ptr::null_mut(), timer);
+    let_go(DRAGGED.get());
+}
+
+/// Presses the button at a place, so that the system moves or resizes the
+/// window. Returns how many frames were drawn inside the system's loop.
+fn hand_over_at(stage: &Stage, from: (f32, f32), to: (f32, f32), end: End) -> u32 {
+    let mut keys = [0; 256];
+    keys[usize::from(VK_LBUTTON)] = 0x80;
+    SetKeyboardState(&keys);
+    let (window, inside) = (Rc::downgrade(&stage.opened.window), Rc::new(Cell::new(0)));
+    let (count, signal) = (inside.clone(), stage.signal.clone());
+    stage.on_frame.replace(Some(Box::new(move |ui| {
+        let window = window.upgrade().expect("the window is there");
+        if window.is_nested() {
+            count.set(count.get() + 1);
+            if count.get() == 1 && end == End::Timer {
+                DRAGGED.set(window.handle());
+                // SAFETY: the function is there for as long as the program.
+                unsafe { SetTimer(ptr::null_mut(), 0, 20, let_go_in_time as *const std::ffi::c_void) };
+            }
+            if count.get() == 5 && end == End::Frames {
+                let_go(window.handle());
+            }
+        }
+        // The window can take the next frame as soon as this one is there.
+        signal.iter().for_each(|signal| give(signal));
+        ui.request_frame();
+    })));
+    stage.ask(Ui::request_frame);
+    stage.move_to(from, 0);
+    stage.send(WM_LBUTTONDOWN, MK_LBUTTON, stage.at(from));
+    stage.move_to(to, MK_LBUTTON);
+    // The system's loop runs inside a message, and is over when this goes on.
+    stage.run_until(|| inside.get() >= 2);
+    stage.on_frame.take();
+    SetKeyboardState(&[0; 256]);
+    stage.settle();
+    inside.get()
+}
+
+#[test]
+fn the_page_is_drawn_while_the_system_moves_and_resizes_the_window() {
+    on_hidden_desktop(|| {
+        let stage = Stage::new(bare());
+        for (from, to) in [(BAR, (110., 15.)), ((2., 150.), (2., 150.)), (BAR, (110., 15.))] {
+            hand_over_at(&stage, from, to, End::Frames);
+            assert!(!stage.window().pressed.get() && !stage.window().handed.get());
+            assert_eq!(stage.window().depth.get(), 0);
+            assert!(GetCapture().is_null());
+        }
+        stage.click(BUTTON);
+        assert_eq!(stage.log.borrow().clicks, 1, "the page has the button again");
+    });
+}
+
+#[test]
+fn the_page_is_drawn_while_the_menu_of_the_window_is_open() {
+    on_hidden_desktop(|| {
+        let stage = Stage::new(WindowOptions { activate: true, ..options() });
+        let (window, inside) = (Rc::downgrade(&stage.opened.window), Rc::new(Cell::new(0)));
+        let count = inside.clone();
+        stage.on_frame.replace(Some(Box::new(move |ui| {
+            let window = window.upgrade().expect("the window is there");
+            if window.is_nested() {
+                count.set(count.get() + 1);
+                if count.get() == 5 {
+                    // SAFETY: the message has no arguments. It closes the menu.
+                    unsafe { PostMessageW(window.handle(), WM_CANCELMODE, 0, 0) };
+                }
+            }
+            ui.request_frame();
+        })));
+        stage.ask(Ui::request_frame);
+        stage.send(WM_SYSCOMMAND, SC_KEYMENU, isize::from(b' '));
+        assert!(inside.get() >= 5, "{} frames", inside.get());
+    });
+}
+
+#[test]
+fn what_is_queued_runs_while_a_menu_is_open_and_closing_ends_the_menu() {
+    let name = "window::tests::what_is_queued_runs_while_a_menu_is_open_and_closing_ends_the_menu";
+    let output = in_own_program(name, || {
+        run(WindowOptions { activate: true, ..options() }, |_| {
+            std::thread::spawn(|| {
+                // SAFETY: the message opens a menu, and has no pointers.
+                on_main(|_| unsafe {
+                    PostMessageW(GetActiveWindow(), WM_SYSCOMMAND, SC_KEYMENU, isize::from(b' '));
+                });
+                for _ in 0..3 {
+                    // Long enough for the menu to sleep until it is woken.
+                    std::thread::sleep(Duration::from_millis(50));
+                    on_main(|_| println!("in a menu: {}", in_a_menu()));
+                }
+                on_main(|ui| ui.close_window());
+            });
+            Box::new(Page { log: SharedLog::default(), on_frame: Rc::default() })
+        });
+    });
+    let output = output.expect("this is the program that waits");
+    let said = String::from_utf8_lossy(&output.stdout).into_owned();
+    assert_eq!(said.matches("in a menu: true").count(), 3, "{said}");
+    assert_eq!(output.status.code(), Some(0));
+}
+
+#[test]
+fn a_page_that_draws_all_the_time_leaves_the_system_its_timers() {
+    on_hidden_desktop(|| {
+        for signal in [None, Some(signal())] {
+            let stage = Stage::with_signal(bare(), signal);
+            assert!(hand_over_at(&stage, BAR, (110., 15.), End::Timer) > 1);
+        }
+    });
+}
+
+#[test]
+fn a_press_that_ended_already_is_not_given_to_the_system() {
+    on_hidden_desktop(|| {
+        let stage = Stage::new(bare());
+        stage.move_to(BAR, 0);
+        stage.send(WM_LBUTTONDOWN, MK_LBUTTON, stage.at(BAR));
+        stage.move_to((110., 15.), MK_LBUTTON);
+        stage.send(WM_LBUTTONUP, 0, stage.at((110., 15.)));
+        stage.settle();
+        assert!(!stage.window().handed.get(), "the system would wait for a release that came before");
     });
 }
 
