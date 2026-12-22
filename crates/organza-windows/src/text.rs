@@ -1,22 +1,36 @@
-//! Shapes text and draws its glyphs into the atlases, with the system's fonts
-//! and those the app ships.
+//! Finds the fonts of a text, the system's and those the app ships.
+//!
+//! The fonts and their tables are DirectWrite's.
+//!
+//! - `fonts` finds the face for a family, a weight and a style.
+//! - `faces` holds the faces in use.
+//!
+//! What a text needs is made when the first one needs it, and [`TextBackend::release`] gives back the atlases.
+
+mod faces;
+mod fonts;
 
 use std::borrow::Cow;
 
 use organza::Room;
-use organza::text::{AtlasGlyph, FakeText, FontId, FontSpec, GlyphKey, ShapedRun, TextBackend};
+use organza::hash::FastMap;
+use organza::text::{AtlasGlyph, FontId, FontMetrics, FontSpec, GlyphKey, ShapedRun, TextBackend};
 
 use crate::atlas::SharedAtlas;
 use crate::renderer::Renderer;
+use faces::{Faces, Features, NO_FONT};
+use fonts::Fonts;
 
-/// The text system: fonts, shaping and glyphs.
+/// The text system: fonts, shaping and glyphs. Build it with [`Text::new`] for the system's fonts,
+/// [`Text::with_app_fonts`] to add those the app ships, or [`Text::with_fonts`] for those alone.
 pub struct Text {
-    /// Stands in for DirectWrite until the fonts are read.
-    fake: FakeText,
+    fonts: Fonts,
+    faces: Faces,
+    by_spec: FastMap<FontSpec, FontId>,
     /// The atlases of letters and icons, and of emoji.
     mask: SharedAtlas,
     colour: SharedAtlas,
-    /// Whether a glyph or a mask found no room since that was last asked.
+    /// Whether a mask found no room since that was last asked.
     out_of_room: bool,
 }
 
@@ -26,29 +40,58 @@ impl Text {
         Text::with_app_fonts(renderer, Vec::new())
     }
 
-    /// Text with the fonts in `fonts` over the system's: one is found by its
-    /// family before an installed font of the same name.
-    pub fn with_app_fonts(renderer: &Renderer, _fonts: Vec<Cow<'static, [u8]>>) -> Text {
-        let (mask, colour) = renderer.atlases();
-        Text { fake: FakeText::default(), mask, colour, out_of_room: false }
+    /// Text with the fonts in `fonts` over the system's, each the bytes of a font file: a family is looked for among
+    /// them first, and hides an installed one of the same name. The system's fonts draw what they lack. Bytes that
+    /// are not a font are skipped.
+    pub fn with_app_fonts(renderer: &Renderer, fonts: Vec<Cow<'static, [u8]>>) -> Text {
+        Text::with(renderer, Fonts::new(fonts, true))
     }
 
-    /// Text with only the fonts in `fonts`, and none of the system's.
-    pub fn with_fonts(renderer: &Renderer, _fonts: Vec<Vec<u8>>) -> Text {
-        Text::new(renderer)
+    /// Text with only the fonts in `fonts`, each the bytes of a font file, and none of the system's. Bytes that are
+    /// not a font are skipped, so with none every run is empty.
+    pub fn with_fonts(renderer: &Renderer, fonts: Vec<Vec<u8>>) -> Text {
+        Text::with(renderer, Fonts::new(fonts.into_iter().map(Cow::Owned).collect(), false))
     }
+
+    fn with(renderer: &Renderer, fonts: Fonts) -> Text {
+        let (mask, colour) = renderer.atlases();
+        Text { fonts, faces: Faces::default(), by_spec: FastMap::default(), mask, colour, out_of_room: false }
+    }
+}
+
+/// A size that text can be set in: finite and above zero.
+fn usable(size: f32) -> bool {
+    size.is_finite() && size > 0.
 }
 
 impl TextBackend for Text {
     fn font(&mut self, spec: &FontSpec) -> FontId {
-        self.fake.font(spec)
+        if let Some(&font) = self.by_spec.get(spec) {
+            return font;
+        }
+        let features = Features { tabular: spec.tabular, apart: !spec.ligatures };
+        let face = self.fonts.face(spec.family.as_deref(), spec.weight, spec.italic);
+        let font = face.map_or(NO_FONT, |face| self.faces.number(face, features));
+        self.by_spec.insert(spec.clone(), font);
+        font
     }
 
     fn shape(&mut self, font: FontId, size: f32, text: &str) -> ShapedRun {
-        self.fake.shape(font, size, text)
+        let mut run = ShapedRun::default();
+        self.shape_into(font, size, text, &mut run);
+        run
     }
 
-    fn glyph(&mut self, _key: GlyphKey) -> Option<AtlasGlyph> {
+    /// Writes the measures of the font.
+    fn shape_into(&mut self, font: FontId, size: f32, _: &str, out: &mut ShapedRun) {
+        out.glyphs.clear();
+        out.width = 0.;
+        out.metrics = FontMetrics::default();
+        let Some(face) = self.faces.get(font).filter(|_| usable(size)) else { return };
+        out.metrics = face.metrics(size);
+    }
+
+    fn glyph(&mut self, _: GlyphKey) -> Option<AtlasGlyph> {
         None
     }
 
@@ -74,6 +117,7 @@ impl TextBackend for Text {
         std::mem::take(&mut self.out_of_room)
     }
 
+    /// Empties each atlas that ran out of room.
     fn start_over(&mut self) {
         self.mask.borrow_mut().start_over_if_full();
         self.colour.borrow_mut().start_over_if_full();
@@ -86,17 +130,4 @@ impl TextBackend for Text {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_mask_is_in_the_atlas_and_one_whose_bytes_do_not_match_its_size_is_refused() {
-        let renderer = Renderer::new().expect("a renderer");
-        let mut text = Text::new(&renderer);
-        assert_eq!(text.mask(2, 2, &[1, 2, 3]), None);
-        let [x, y, w, h] = text.mask(2, 2, &[1, 2, 3, 4]).expect("room in an empty atlas").map(usize::from);
-        assert_eq!(renderer.atlases().0.borrow().read(x, y, w, h), [1, 2, 3, 4]);
-        text.release();
-        assert!(renderer.atlases().0.borrow().read(x, y, w, h).is_empty());
-    }
-}
+mod tests;
