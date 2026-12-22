@@ -243,6 +243,7 @@ impl Ui {
     pub fn prepare(&mut self) -> &[DrawItem] {
         self.frame += 1;
         self.requested = false;
+        self.redraw = None;
         self.run_timed();
         self.scroll_for_selection();
         self.layout();
@@ -268,6 +269,11 @@ impl Ui {
         &self.plan
     }
 
+    /// Asks for a drawn frame at `at`, for what no change of the app brings about.
+    pub(crate) fn redraw_at(&mut self, at: std::time::Instant) {
+        self.redraw = Some(self.redraw.map_or(at, |r| r.min(at)));
+    }
+
     /// Encodes the layers that need it. When a glyph or an icon mask found no
     /// room, the text atlas starts over and every live layer is encoded
     /// again, so nothing is left with a stale place. A start over that leaves
@@ -280,7 +286,7 @@ impl Ui {
         }
         if let Some(until) = self.atlas_hold.filter(|&until| self.now < until) {
             self.atlas_owed = true;
-            self.wake_at(until);
+            self.redraw_at(until);
             return;
         }
         self.atlas_owed = false;

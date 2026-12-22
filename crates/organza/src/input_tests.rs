@@ -615,11 +615,10 @@ fn an_edit_shows_the_caret_and_asks_for_a_wake_at_the_next_blink() {
     let edit_at = ui.now + Duration::from_millis(600);
     ui.advance_to(edit_at);
     ui.prepare();
-    ui.take_wake();
     insert(&mut ui, "d");
     ui.prepare();
     assert_eq!(field_layer(&ui, id).last().unwrap().color, Color::BLACK.pack_premul());
-    assert_eq!(ui.take_wake(), Some(edit_at + Duration::from_millis(500)));
+    assert_eq!(ui.next_wake(), Some(edit_at + Duration::from_millis(500)));
 }
 
 #[test]
@@ -629,8 +628,10 @@ fn a_caret_left_alone_stops_blinking_shown_and_an_edit_starts_it_again() {
     ui.prepare();
     let start = ui.now;
     let mut wakes = 0;
-    while let Some(at) = ui.take_wake() {
-        ui.advance_to(at);
+    while let Some(at) = ui.next_wake() {
+        assert!(!ui.wants_frame());
+        ui.start_frame(at);
+        assert!(ui.wants_frame(), "a blink is drawn although nothing else changed");
         ui.prepare();
         wakes += 1;
         assert!(wakes <= 20, "the caret still blinks");
@@ -640,7 +641,7 @@ fn a_caret_left_alone_stops_blinking_shown_and_an_edit_starts_it_again() {
     assert!(!ui.wants_frame());
     insert(&mut ui, "d");
     ui.prepare();
-    assert_eq!(ui.take_wake(), Some(start + Duration::from_millis(10_500)));
+    assert_eq!(ui.next_wake(), Some(start + Duration::from_millis(10_500)));
 }
 
 #[test]

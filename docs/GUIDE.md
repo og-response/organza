@@ -1315,6 +1315,11 @@ one thread run in order. A call made before the window exists runs when it
 opens, and a call made after it closed is dropped. A `NodeId` is `Send`, so the
 closure can carry the node it changes.
 
+An app that keeps what threads tell it in a channel of its own reads it in
+`App::frame`. Let the thread wake it with `on_main(|ui| ui.wake_at(Instant::now()))`
+and not with `request_frame`: then news that changes nothing on the screen draws nothing,
+and a window at rest does not take back the memory it draws with.
+
 ```rust
 use std::thread;
 use std::time::Duration;
@@ -1342,6 +1347,8 @@ wanted. A frame is wanted while something animates, or when the app asks for
 one with `Ui::request_frame`. With no change and no animation, the display link
 stops, so an idle window costs nothing. For a timer, `Ui::wake_at` asks for a
 frame at a given time and none before it, and the platform sleeps until then.
+The frame is drawn only if something changes in it. Other frames may run before it,
+and only the earliest time asked for is kept, so ask for the next one in every frame:
 
 ```rust
 use std::time::{Duration, Instant};
@@ -1357,13 +1364,12 @@ struct Clock {
 
 impl App for Clock {
     fn frame(&mut self, ui: &mut Ui, info: &FrameInfo) {
-        if info.time < self.next {
-            return;
-        }
-        self.ticks += 1;
-        self.next += Duration::from_secs(1);
-        if let Some(id) = self.label.get() {
-            ui.set_text(id, &self.ticks.to_string());
+        if info.time >= self.next {
+            self.ticks += 1;
+            self.next += Duration::from_secs(1);
+            if let Some(id) = self.label.get() {
+                ui.set_text(id, &self.ticks.to_string());
+            }
         }
         ui.wake_at(self.next);
     }

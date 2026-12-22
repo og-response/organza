@@ -66,3 +66,7 @@ and [ROADMAP.md](ROADMAP.md#done).
   Text has shown it how a font does it. The glyphs and their places are those of Core Text to the last bit, and a new
   text of this kind makes no call into the system. New module `organza::font_tables`.
 - The caret stops blinking, shown, ten seconds after the last edit or move.
+- A wake time holds until a frame reaches it. The caret of an input blinks in a window that does nothing else; on macOS
+  an earlier frame or an open panel no longer ends the wait of `Ui::wake_at`, a minimized window runs its frames too,
+  and `on_main` can ask for a frame that is drawn only if something changes. A platform calls `Ui::start_frame` at the
+  start of a frame and sleeps until `Ui::next_wake`, which replaces `Ui::take_wake`.

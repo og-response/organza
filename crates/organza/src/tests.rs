@@ -3595,7 +3595,7 @@ fn an_over_full_page_costs_nothing_on_the_frames_that_follow() {
         ui.prepare();
         assert_eq!(ui.stats().layers_encoded, 0, "no glyph is asked for, so nothing is encoded");
         assert_eq!(generation.get(), 1, "and the atlas is not started over");
-        assert_eq!(ui.take_wake(), None, "a page that asks for no refused glyph asks for no wake");
+        assert_eq!(ui.next_wake(), None, "a page that asks for no refused glyph asks for no wake");
     }
 }
 
@@ -3607,17 +3607,18 @@ fn a_glyph_refused_soon_after_a_start_over_waits_for_the_wake_and_then_draws() {
     ui.advance_to(t0);
     ui.prepare();
     assert_eq!(generation.get(), 1, "the first frame starts over once");
-    assert_eq!(ui.take_wake(), None);
+    assert_eq!(ui.next_wake(), None);
     ui.advance_to(t0 + Duration::from_millis(100));
     ui.set_text(label.get().unwrap(), "uv");
     ui.prepare();
     assert_eq!(generation.get(), 1, "a refused glyph does not start the atlas over before the hold ends");
     assert!(ui.stats().layers_encoded <= 1, "nothing is encoded again at once");
-    assert_eq!(ui.take_wake(), Some(t0 + Duration::from_secs(1)));
+    assert_eq!(ui.next_wake(), Some(t0 + Duration::from_secs(1)));
     ui.advance_to(t0 + Duration::from_millis(999));
     ui.prepare();
     assert_eq!(generation.get(), 1, "still held back");
-    ui.advance_to(t0 + Duration::from_secs(1));
+    ui.start_frame(t0 + Duration::from_secs(1));
+    assert!(ui.wants_frame(), "the end of the hold is drawn");
     ui.prepare();
     assert_eq!(generation.get(), 2, "the wake frame starts the atlas over");
     let data = glyph_data(&ui);
