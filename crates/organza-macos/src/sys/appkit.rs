@@ -1,9 +1,10 @@
 //! AppKit: the application, its window and menus, events, the pasteboard,
 //! cursors, pictures and accessibility.
 
+use super::block::Block;
 use super::core_graphics::CGImage;
 use super::core_text::CTFont;
-use super::foundation::{NSArray, NSData, NSDictionary, NSNotificationCenter, NSObject, NSString};
+use super::foundation::{NSArray, NSData, NSDictionary, NSNotificationCenter, NSObject, NSString, NSURL};
 use super::geometry::{CGFloat, CGPoint, CGRect, NSRange, bits, constants};
 use super::messages;
 use super::quartz::{CADisplayLink, CALayer};
@@ -156,6 +157,8 @@ constants! {
     NSDragOperation(usize = "Q") "NSDragOperation" { None = 0, Copy = 1 }
     /// The format of a picture's file.
     NSBitmapImageFileType(usize = "Q") "NSBitmapImageFileType" { PNG = 4 }
+    /// How the user left a panel.
+    NSModalResponse(isize = "q") "NSModalResponse" { OK = 1, Cancel = 0 }
 }
 
 bits!(
@@ -183,6 +186,12 @@ object_types! {
     class NSAppearance: NSObject = "OBJC_CLASS_$_NSAppearance";
     /// A window.
     class NSWindow: NSResponder = "OBJC_CLASS_$_NSWindow";
+    /// A window beside the ones of the documents.
+    class NSPanel: NSWindow = "OBJC_CLASS_$_NSPanel";
+    /// The panel that asks where to save.
+    class NSSavePanel: NSPanel = "OBJC_CLASS_$_NSSavePanel";
+    /// The panel that asks what to open.
+    class NSOpenPanel: NSSavePanel = "OBJC_CLASS_$_NSOpenPanel";
     /// An area of a window.
     class NSView: NSResponder = "OBJC_CLASS_$_NSView";
     /// A view of the system's material, which shows what is behind it.
@@ -211,6 +220,15 @@ object_types! {
     class NSFont: NSObject = "OBJC_CLASS_$_NSFont";
     /// Something a screen reader can read.
     class NSAccessibilityElement: NSObject = "OBJC_CLASS_$_NSAccessibilityElement";
+}
+
+// AppKit loads it, for its panels.
+#[link(name = "UniformTypeIdentifiers", kind = "framework")]
+unsafe extern "C" {}
+
+object_types! {
+    /// A type of files.
+    class UTType: NSObject = "OBJC_CLASS_$_UTType";
 }
 
 object_types! {
@@ -314,6 +332,38 @@ messages! {
         call rect_to_screen(rect: CGRect) -> CGRect = "convertRectToScreen:";
         /// `point` of the screen as a point of the window.
         call point_from_screen(point: CGPoint) -> CGPoint = "convertPointFromScreen:";
+    }
+
+    impl NSSavePanel {
+        main_class_call save_panel() -> Retained<NSSavePanel> = "savePanel";
+        /// The words above the files. A panel that belongs to a window has no title bar.
+        call set_message(message: &NSString) = "setMessage:";
+        /// The folder that the panel shows first.
+        call set_folder(folder: Option<&NSURL>) = "setDirectoryURL:";
+        call set_name(name: &NSString) = "setNameFieldStringValue:";
+        /// The types that can be chosen, an array of [`UTType`]s. An empty one stands for all.
+        call set_types(types: &NSArray) = "setAllowedContentTypes:";
+        /// Whether the panel has a button that makes a folder.
+        call set_makes_folders(makes: bool) = "setCanCreateDirectories:";
+        /// What was chosen, once the panel closed with [`NSModalResponse::OK`].
+        call url() -> Option<Retained<NSURL>> = "URL";
+        /// Shows the panel on `window`, and runs `done` with the answer when it closes.
+        call begin_on(window: &NSWindow, done: &Block<NSModalResponse>)
+            = "beginSheetModalForWindow:completionHandler:";
+    }
+
+    impl NSOpenPanel {
+        main_class_call open_panel() -> Retained<NSOpenPanel> = "openPanel";
+        call set_chooses_files(chooses: bool) = "setCanChooseFiles:";
+        call set_chooses_folders(chooses: bool) = "setCanChooseDirectories:";
+        call set_chooses_many(many: bool) = "setAllowsMultipleSelection:";
+        /// What was chosen, an array of [`NSURL`]s. See [`NSSavePanel::url`].
+        call urls() -> Retained<NSArray> = "URLs";
+    }
+
+    impl UTType {
+        /// The type of the files with this extension, or `None` when it cannot be one.
+        class_call of_extension(extension: &NSString) -> Option<Retained<UTType>> = "typeWithFilenameExtension:";
     }
 
     impl NSView {

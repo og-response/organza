@@ -10,6 +10,7 @@ mod bitmap;
 mod clipboard;
 mod coretext;
 mod decode;
+mod file_dialog;
 mod glass;
 mod headless;
 mod keys;

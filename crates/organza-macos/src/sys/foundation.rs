@@ -145,6 +145,8 @@ messages! {
     }
 
     impl NSURL {
+        /// The address of the file or the folder at `path`.
+        class_call of_file(path: &NSString, folder: bool) -> Retained<NSURL> = "fileURLWithPath:isDirectory:";
         /// Whether the URL is the address of a file.
         call is_file() -> bool = "isFileURL";
         /// The path, for the URL of a file.

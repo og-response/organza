@@ -312,6 +312,8 @@ const SDK: &[(&str, i128)] = &[
     ("NSDragOperationNone", 0),
     ("NSDragOperationCopy", 1),
     ("NSBitmapImageFileTypePNG", 4),
+    ("NSModalResponseOK", 1),
+    ("NSModalResponseCancel", 0),
     ("kCGImageAlphaPremultipliedLast", 1),
     ("kCGImageAlphaPremultipliedFirst", 2),
     ("kCGImageAlphaOnly", 7),

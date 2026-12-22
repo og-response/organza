@@ -11,6 +11,7 @@ use organza::press;
 use organza::{Cursor, EditCommand, Event, Key, KeyModifiers, Menu, Point, Rect, Size, Trim, Ui};
 
 use crate::access_element::Bridge;
+use crate::file_dialog;
 use crate::glass::Panes;
 use crate::keys::{self, Route};
 use crate::main_queue::{self, Turn, Window};
@@ -656,12 +657,25 @@ impl OrganzaView {
         self.settled(self.update(|st| f(&mut st.ui)));
     }
 
-    /// Ends the composition of an input that lost the focus (`lost_input`), and syncs the access tree.
+    /// Ends the composition of an input that lost the focus (`lost_input`), syncs the access
+    /// tree, and shows the dialog that the page asked for.
     fn settled(&self, lost_input: bool) {
         if lost_input {
             self.discard_composition();
         }
         self.sync_access();
+        self.show_file_dialog();
+    }
+
+    /// Shows the next dialog that the page asked for. The system draws the window while it
+    /// opens a panel, so no borrow of the state may be held.
+    fn show_file_dialog(&self) {
+        let (Some(mtm), Some(window)) = (MainThreadMarker::new(), self.window()) else { return };
+        let mut next = None;
+        self.with_state(|st| next = st.ui.take_file_dialog());
+        if let Some((id, dialog)) = next {
+            file_dialog::show(mtm, &window, id, &dialog);
+        }
     }
 
     /// Sends a key press the way the text system, the Ui and the app are
