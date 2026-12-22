@@ -90,3 +90,5 @@ and [ROADMAP.md](ROADMAP.md#done).
   order.
 - `Ui::set_icon` and `Ui::set_placeholder` change the icon of a node and the placeholder of an input without a layout.
 - `WindowOptions::min_size` works on macOS too.
+- New crate `organza-files`: a folder read into a compact sorted list, with other orders, a search by name and a watch
+  for changes.

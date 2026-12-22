@@ -116,7 +116,8 @@ another, is in the bound. The bound is that tree.
 
 ## organza-desktop and organza-macos: unsafe and FFI
 
-`organza-desktop` has `#![forbid(unsafe_code)]` (`lib.rs:3`). All unsafe code is in `organza-macos`. The
+`organza-desktop` has `#![forbid(unsafe_code)]` (`lib.rs:3`). All unsafe code is in `organza-macos`, and
+in the few calls to the system in `organza-files` (`src/macos/` and `src/time.rs`). The
 table is from a read of every `unsafe` site by a second reader, and I read the lines of FFI-04 and
 FFI-15 myself. Nothing here was run: an unsound call is not run on purpose. Metal, Core Graphics
 and Core Text behaviour on bad input was not verified. A panic inside an Objective-C method or a
@@ -138,8 +139,9 @@ the only status that fits an argument nobody has run; the verdict says how worry
 | FFI-30 | `glass.rs` (`organza-macos`) | `NSGlassEffectView` exists (macOS 26+) | the class is looked up by name before it is used | none known; not run on an older macOS | no |
 | FFI-02, 03, 06, 08-14, 16-20, 24-27 | constant indices and selectors, balanced retain/release, pointers to one local with count 1, the state of an object written before `init` (`subclass.rs` `allocate`), tests-only `new_unchecked` and `task_info` (`access_element.rs`, `glass.rs`, `view.rs` and `sys/tests.rs`, `tests/footprint.rs`) | the callee honours its contract (Core Text, Core Graphics, Metal, the Objective-C runtime) | nothing found that a caller or an input can violate, except the abort-on-panic inside callbacks. `reference.rs:13` (`pub`, hidden): `rasterize_icon(&icon, 65535, 65535)` allocates 4 GB and aborts on OOM. | none beyond the above | partly |
 
-The declarations of the system are Organza's own (`crates/organza-macos/src/sys`). What they say is
-checked by `sys/tests.rs`, which runs with the other tests:
+The declarations of the system are Organza's own (`crates/organza-macos/src/sys`, and
+`crates/organza-files/src/macos/sys.rs` for folders). What they say is checked by their tests, those of
+`organza-macos` in `sys/tests.rs`, which run with the others:
 
 | Id | Statement | Relied on | Established | Status | Kani |
 |---|---|---|---|---|---|

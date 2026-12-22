@@ -12,6 +12,7 @@ The examples use these crates:
   and `Headless`. Tested; the window runs in CI on Windows and Linux with software GPUs; not yet tried on a desktop with a real GPU.
 - `organza-widgets`: buttons, fields and other widgets, drawn from a `Theme`.
 - `organza-markdown`: Markdown as selectable text, also while it streams in.
+- `organza-files`: a folder of the disk as a sorted list, and its changes.
 
 ## Your first app
 
@@ -1500,6 +1501,56 @@ fn main() {
     });
 }
 ```
+
+## Folders
+
+`organza-files` reads folders for an app that shows files. It is a crate of its own,
+so an app that needs none does not carry it. `list` reads a folder into a `Listing`:
+folders first, names as people read them (`file 9` before `file 10`, letter case
+and accents do not count). A folder waits for the disk, so read it on a thread of
+its own. `Watch` tells when to read it again.
+
+```rust
+use std::path::PathBuf;
+use std::thread;
+
+use organza::{Ui, text};
+use organza_files::{Watch, list};
+use organza_macos::{WindowOptions, on_main};
+
+fn main() -> std::io::Result<()> {
+    let folder = PathBuf::from("/Applications");
+    // The watch works until it is dropped, so keep it.
+    let _watch = Watch::new(&folder.clone(), move || {
+        let folder = folder.clone();
+        thread::spawn(move || {
+            let Ok(files) = list(&folder, |file| !file.hidden) else { return };
+            on_main(move |ui: &mut Ui| {
+                let root = ui.root();
+                ui.clear_children(root);
+                ui.append(root, text(&format!("{} apps", files.len())));
+            });
+        });
+    })?;
+    organza_macos::run(WindowOptions::default(), |ui: &mut Ui| {
+        ui.append(ui.root(), text("Install an app"));
+        Box::new(())
+    })
+}
+```
+
+`Listing::order` gives the indices of the entries in another order (`SortKey::Modified`,
+`SortKey::Size`, or backwards), and only of those whose name holds a search. An entry
+costs its name and 24 bytes, and two listings that show the same are equal, so a
+page need not change when nothing it shows did. `ListingBuilder` makes a listing of
+what is not on a disk. Show a long one with a `VirtualGrid`.
+
+Times are in UTC. `local_time` moves one to the user's clock, with the summer time
+of its own day.
+
+On macOS a change is told at once, also when a file is written to, and a folder is
+read with fewer calls than `std` makes. Elsewhere `Watch` looks at the folder
+once a second, and does not hear of a file that is only written to.
 
 ## Timers and frames
 

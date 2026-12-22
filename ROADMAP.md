@@ -57,6 +57,9 @@ app. Speed claims are measured.
 - Selecting and copying text outside inputs, across elements (`El::selectable`)
 - Markdown with code colours and tables, updated in place while it streams in
   (`organza-markdown`)
+- Folders for apps that show files (`organza-files`): read, put in order, search
+  and watch. Changes are told by the system on macOS; elsewhere a thread looks
+  once a second. It does not copy, rename or delete files yet
 - README, licence, a guide (`docs/GUIDE.md`) and a to-do example
 - `organza-desktop`, step 1: a wgpu renderer that draws every shader kind and
   matches Metal within 4 of 255 on macOS.
