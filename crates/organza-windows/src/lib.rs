@@ -5,11 +5,16 @@
 #![warn(missing_docs)]
 
 mod atlas;
+mod border;
 mod clipboard;
+mod clock;
 mod headless;
+mod messages;
 mod renderer;
 #[doc(hidden)]
 pub mod sys;
+#[cfg(test)]
+mod testing;
 mod text;
 mod window;
 

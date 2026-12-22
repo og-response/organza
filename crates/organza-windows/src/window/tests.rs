@@ -1,0 +1,476 @@
+//! A real window on a desktop that nobody sees gets the messages that the system
+//! would send. A stand-in for the renderer writes down what it is asked to draw.
+
+use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+
+use organza::text::FakeText;
+use organza::{FrameInfo, Size};
+
+use super::*;
+use crate::testing::{in_own_program, on_hidden_desktop};
+
+#[allow(non_snake_case)]
+#[link(name = "user32", kind = "raw-dylib")]
+unsafe extern "system" {
+    safe fn IsWindowVisible(window: Hwnd) -> i32;
+    safe fn ClientToScreen(window: Hwnd, point: &mut POINT) -> i32;
+    fn SendMessageW(window: Hwnd, message: u32, w: usize, l: isize) -> isize;
+    safe fn GetWindowRect(window: Hwnd, rect: &mut RECT) -> i32;
+    safe fn GetActiveWindow() -> Hwnd;
+    safe fn GetWindowTextLengthW(window: Hwnd) -> i32;
+}
+
+#[allow(non_snake_case)]
+#[link(name = "kernel32", kind = "raw-dylib")]
+unsafe extern "system" {
+    fn CreateSemaphoreW(security: *const u16, first: i32, most: i32, name: *const u16) -> Handle;
+    fn ReleaseSemaphore(semaphore: Handle, count: i32, last: *mut i32) -> i32;
+}
+
+/// What the page and the canvas were asked for.
+#[derive(Default)]
+struct Log {
+    /// The sizes that the canvas got, in device pixels.
+    sizes: Vec<(u32, u32)>,
+    /// The size of the page in each frame that was drawn, and whether the window was shown then.
+    frames: Vec<(Size, bool)>,
+    trims: Vec<Trim>,
+    closings: u32,
+    /// How many frames the canvas still refuses.
+    refuses: u32,
+}
+
+type SharedLog = Rc<RefCell<Log>>;
+
+/// What the page does in each frame.
+type OnFrame = Box<dyn FnMut(&mut Ui)>;
+
+struct Page {
+    log: SharedLog,
+    on_frame: Rc<RefCell<Option<OnFrame>>>,
+}
+
+impl App for Page {
+    fn frame(&mut self, ui: &mut Ui, _: &FrameInfo) {
+        if let Some(run) = self.on_frame.borrow_mut().as_mut() {
+            run(ui);
+        }
+    }
+
+    fn closing(&mut self, _: &mut Ui) {
+        self.log.borrow_mut().closings += 1;
+    }
+}
+
+struct Stand {
+    window: Hwnd,
+    log: SharedLog,
+    signal: Option<Rc<OwnedHandle>>,
+}
+
+impl Canvas for Stand {
+    fn set_clear(&mut self, _: organza::Color) {}
+
+    fn resize(&mut self, width: u32, height: u32) -> io::Result<()> {
+        self.log.borrow_mut().sizes.push((width, height));
+        Ok(())
+    }
+
+    fn frame_ready(&self) -> Option<Handle> {
+        self.signal.as_ref().map(|signal| signal.as_raw_handle())
+    }
+
+    fn present(&mut self, ui: &Ui) -> io::Result<bool> {
+        let mut log = self.log.borrow_mut();
+        if log.refuses > 0 {
+            log.refuses -= 1;
+            return Ok(false);
+        }
+        log.frames.push((ui.viewport(), IsWindowVisible(self.window) != 0));
+        Ok(true)
+    }
+
+    fn trim(&mut self, how: Trim) {
+        self.log.borrow_mut().trims.push(how);
+    }
+}
+
+/// A window with an empty page.
+struct Stage {
+    opened: Opened,
+    log: SharedLog,
+    on_frame: Rc<RefCell<Option<OnFrame>>>,
+    signal: Option<Rc<OwnedHandle>>,
+}
+
+fn options() -> WindowOptions {
+    WindowOptions { width: 400., height: 300., activate: false, ..Default::default() }
+}
+
+fn bare() -> WindowOptions {
+    WindowOptions { decorations: false, ..options() }
+}
+
+impl Stage {
+    fn new(options: WindowOptions) -> Stage {
+        Stage::with_signal(options, None)
+    }
+
+    fn with_signal(options: WindowOptions, signal: Option<Rc<OwnedHandle>>) -> Stage {
+        let (log, on_frame) = (SharedLog::default(), Rc::<RefCell<Option<OnFrame>>>::default());
+        let opened = Opened::new(&options).expect("a window");
+        let stand = Stand { window: opened.window.handle(), log: log.clone(), signal: signal.clone() };
+        opened.start(options, Box::new(stand), Box::new(FakeText::default()), |_| {
+            Box::new(Page { log: log.clone(), on_frame: on_frame.clone() })
+        });
+        let stage = Stage { opened, log, on_frame, signal };
+        stage.settle();
+        stage
+    }
+
+    fn window(&self) -> &Window {
+        &self.opened.window
+    }
+
+    fn handle(&self) -> Hwnd {
+        self.window().handle()
+    }
+
+    /// Runs the loop until it would sleep, and says for what.
+    fn settle(&self) -> Rest {
+        loop {
+            self.window().dispatch();
+            match self.window().step() {
+                Rest::Not => {}
+                rest => return rest,
+            }
+        }
+    }
+
+    /// Runs the loop with its sleeps until `done`, for no more than ten seconds.
+    fn run_until(&self, mut done: impl FnMut() -> bool) {
+        let end = Instant::now() + Duration::from_secs(10);
+        while !done() {
+            assert!(Instant::now() < end, "it never happened");
+            self.window().dispatch();
+            let rest = self.window().step();
+            let soon = Instant::now() + Duration::from_millis(20);
+            self.window().sleep(match rest {
+                Rest::Until(at) => Rest::Until(at.min(soon)),
+                Rest::Forever => Rest::Until(soon),
+                other => other,
+            });
+        }
+    }
+
+    fn send(&self, message: u32, w: usize, l: isize) -> isize {
+        // SAFETY: the tests give the arguments that the system would.
+        unsafe { SendMessageW(self.handle(), message, w, l) }
+    }
+
+    fn post(&self, message: u32, w: usize, l: isize) {
+        // SAFETY: as in `send`, and no pointer is posted.
+        assert_ne!(unsafe { PostMessageW(self.handle(), message, w, l) }, 0);
+    }
+
+    fn scale(&self) -> f32 {
+        border::scale(GetDpiForWindow(self.handle())) as f32
+    }
+
+    /// Asks the page something.
+    fn ask<T>(&self, ask: impl FnOnce(&mut Ui) -> T) -> T {
+        ask(self.window().live.borrow_mut().as_mut().expect("a page").shell.ui())
+    }
+
+    fn frames(&self) -> usize {
+        self.log.borrow().frames.len()
+    }
+
+    /// Draws a frame each time, from now on.
+    fn animate(&self) {
+        self.on_frame.replace(Some(Box::new(Ui::request_frame)));
+        self.ask(Ui::request_frame);
+    }
+
+    fn place(&self) -> RECT {
+        let mut place = RECT::default();
+        GetWindowRect(self.handle(), &mut place);
+        place
+    }
+
+    fn page(&self) -> RECT {
+        let (mut page, mut corner) = (RECT::default(), POINT::default());
+        GetClientRect(self.handle(), &mut page);
+        ClientToScreen(self.handle(), &mut corner);
+        RECT { left: corner.x, top: corner.y, right: corner.x + page.right, bottom: corner.y + page.bottom }
+    }
+
+    /// Whether the page is as large as this in points, but for a part of a pixel.
+    fn page_is(&self, width: f32, height: f32) -> bool {
+        let (page, scale) = (self.page(), self.scale());
+        let near = |pixels: i32, points: f32| (pixels as f32 - points * scale).abs() <= 1.;
+        near(page.width(), width) && near(page.height(), height)
+    }
+}
+
+/// A signal that is given as often as it is asked for, one at a time.
+fn signal() -> Rc<OwnedHandle> {
+    // SAFETY: a semaphore without a name, which only its handle owns.
+    unsafe { Rc::new(OwnedHandle::from_raw_handle(CreateSemaphoreW(ptr::null(), 0, 1, ptr::null()))) }
+}
+
+fn give(signal: &OwnedHandle) {
+    // SAFETY: the semaphore is open, and nobody asks for its last count.
+    unsafe { ReleaseSemaphore(signal.as_raw_handle(), 1, ptr::null_mut()) };
+}
+
+#[test]
+fn a_window_has_the_size_of_its_page_and_shows_its_first_frame() {
+    on_hidden_desktop(|| {
+        for decorations in [true, false] {
+            let stage = Stage::new(WindowOptions { title: "Окно".into(), decorations, ..options() });
+            assert!(stage.page_is(400., 300.), "{:?}", stage.page());
+            assert_eq!(GetWindowTextLengthW(stage.handle()), 4);
+            let log = stage.log.borrow();
+            let page = stage.page();
+            assert_eq!(log.sizes[0], (page.width() as u32, page.height() as u32));
+            assert!(!log.frames[0].1, "the first frame is drawn before the window is shown");
+            assert_ne!(IsWindowVisible(stage.handle()), 0);
+            assert_eq!(stage.place() == page, !decorations, "a window without decorations is its page");
+        }
+    });
+}
+
+#[test]
+fn only_a_window_that_asks_for_it_is_activated() {
+    on_hidden_desktop(|| {
+        for maximized in [false, true] {
+            let quiet = Stage::new(WindowOptions { maximized, ..options() });
+            assert!(GetActiveWindow().is_null(), "maximized: {maximized}");
+            assert_eq!(IsZoomed(quiet.handle()) != 0, maximized);
+        }
+        for maximized in [false, true] {
+            let active = Stage::new(WindowOptions { maximized, activate: true, ..options() });
+            assert_eq!(GetActiveWindow(), active.handle(), "maximized: {maximized}");
+            assert_eq!(IsZoomed(active.handle()) != 0, maximized);
+        }
+    });
+}
+
+#[test]
+fn a_window_is_no_smaller_than_its_least_size() {
+    on_hidden_desktop(|| {
+        for decorations in [true, false] {
+            let stage = Stage::new(WindowOptions { min_size: Some((320., 200.)), decorations, ..options() });
+            SetWindowPos(stage.handle(), ptr::null_mut(), 0, 0, 10, 10, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+            stage.settle();
+            assert!(stage.page_is(320., 200.), "{:?}", stage.page());
+        }
+    });
+}
+
+#[test]
+fn a_maximized_window_fills_the_free_part_of_the_screen_and_gets_its_size_back() {
+    on_hidden_desktop(|| {
+        for decorations in [true, false] {
+            let stage = Stage::new(WindowOptions { maximized: true, decorations, ..options() });
+            assert!(stage.ask(|ui| ui.window_maximized()));
+            let mut info = MONITORINFO { size: size_of::<MONITORINFO>() as u32, ..Default::default() };
+            GetMonitorInfoW(MonitorFromWindow(stage.handle(), MONITOR_DEFAULTTONEAREST), &mut info);
+            let (page, work) = (stage.page(), info.work);
+            assert!(page.left >= work.left && page.top >= work.top, "{page:?} on {work:?}");
+            assert!(page.right <= work.right && page.bottom <= work.bottom, "{page:?} on {work:?}");
+            assert!(page.width() >= work.width() - 4 && page.height() >= work.height() - 80, "{page:?} on {work:?}");
+            let last = *stage.log.borrow().sizes.last().expect("a size");
+            assert_eq!(last, (page.width() as u32, page.height() as u32));
+            stage.ask(|ui| ui.toggle_maximize_window());
+            stage.settle();
+            assert!(!stage.ask(|ui| ui.window_maximized()));
+            assert!(stage.page_is(400., 300.), "{:?}", stage.page());
+            stage.ask(|ui| ui.toggle_maximize_window());
+            stage.settle();
+            assert_eq!(stage.page(), page, "and back again");
+        }
+    });
+}
+
+#[test]
+fn a_window_that_does_not_fit_the_screen_is_maximized_when_it_asks_for_it() {
+    on_hidden_desktop(|| {
+        let large = |fit_screen| WindowOptions { width: 90_000., height: 300., fit_screen, ..options() };
+        assert_ne!(IsZoomed(Stage::new(large(true)).handle()), 0);
+        assert_eq!(IsZoomed(Stage::new(large(false)).handle()), 0);
+        assert_eq!(IsZoomed(Stage::new(WindowOptions { fit_screen: true, ..options() }).handle()), 0);
+    });
+}
+
+#[test]
+fn a_new_size_is_drawn_before_the_system_goes_on() {
+    on_hidden_desktop(|| {
+        let stage = Stage::new(bare());
+        let scale = stage.scale();
+        for width in [500, 501, 700] {
+            let flags = SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE;
+            SetWindowPos(stage.handle(), ptr::null_mut(), 0, 0, width, 400, flags);
+            let log = stage.log.borrow();
+            assert_eq!(log.sizes.last(), Some(&(width as u32, 400)));
+            let (page, _) = *log.frames.last().expect("a frame");
+            assert_eq!(page, Size { w: width as f32 / scale, h: 400. / scale });
+        }
+    });
+}
+
+#[test]
+fn a_minimized_window_draws_nothing_and_comes_back() {
+    on_hidden_desktop(|| {
+        let stage = Stage::new(bare());
+        stage.animate();
+        stage.ask(|ui| ui.minimize_window());
+        stage.settle();
+        assert_ne!(IsIconic(stage.handle()), 0);
+        assert_eq!(stage.log.borrow().sizes.last(), Some(&(0, 0)));
+        let drawn = stage.frames();
+        stage.settle();
+        assert_eq!(stage.frames(), drawn);
+        stage.run_until(|| stage.log.borrow().trims.contains(&Trim::Hidden));
+        assert_eq!(stage.frames(), drawn, "nothing is drawn for as long as it is minimized");
+        stage.on_frame.take();
+        ShowWindow(stage.handle(), SW_RESTORE);
+        stage.settle();
+        assert!(stage.frames() > drawn && stage.page_is(400., 300.));
+    });
+}
+
+#[test]
+fn a_frame_waits_for_the_signal_of_the_canvas_and_no_longer_than_a_second() {
+    on_hidden_desktop(|| {
+        let stage = Stage::with_signal(options(), Some(signal()));
+        let signal = stage.signal.clone().expect("a signal");
+        stage.animate();
+        for _ in 0..5 {
+            let drawn = stage.frames();
+            let rest = stage.settle();
+            assert!(matches!(rest, Rest::Signal(..)), "{rest:?}");
+            assert_eq!(stage.settle(), rest, "it does not draw without the signal");
+            assert_eq!(stage.frames(), drawn);
+            give(&signal);
+            stage.window().sleep(rest);
+            stage.settle();
+            assert_eq!(stage.frames(), drawn + 1);
+        }
+        let (drawn, start) = (stage.frames(), Instant::now());
+        stage.run_until(|| stage.frames() > drawn);
+        assert!(start.elapsed() > LONGEST_FRAME / 2, "the screen was off for {:?}", start.elapsed());
+    });
+}
+
+#[test]
+fn a_page_that_stands_still_lets_the_thread_sleep() {
+    on_hidden_desktop(|| {
+        let stage = Stage::with_signal(options(), Some(signal()));
+        give(stage.signal.as_ref().expect("a signal"));
+        let rest = stage.settle();
+        stage.window().sleep(rest);
+        stage.run_until(|| stage.log.borrow().trims.contains(&Trim::Idle));
+        let drawn = stage.frames();
+        assert_eq!(stage.settle(), Rest::Forever);
+        assert_eq!(stage.frames(), drawn);
+    });
+}
+
+#[test]
+fn a_frame_that_the_window_refuses_is_tried_again_and_each_time_later() {
+    on_hidden_desktop(|| {
+        let stage = Stage::new(options());
+        stage.log.borrow_mut().refuses = 3;
+        let drawn = stage.frames();
+        stage.ask(Ui::request_frame);
+        for wait in [RETRY, RETRY * 2, RETRY * 4] {
+            let rest = stage.window().step();
+            let Rest::Until(at) = rest else { panic!("{rest:?}") };
+            let left = at.saturating_duration_since(Instant::now());
+            assert!(left <= wait && left + RETRY / 2 > wait, "{left:?} of {wait:?}");
+        }
+        assert_eq!(stage.frames(), drawn);
+        stage.settle();
+        assert_eq!(stage.frames(), drawn + 1);
+    });
+}
+
+#[test]
+fn a_window_goes_to_a_screen_with_another_scale() {
+    on_hidden_desktop(|| {
+        let stage = Stage::new(options());
+        let page = stage.page();
+        let mut size = POINT::default();
+        assert_eq!(stage.send(WM_GETDPISCALEDSIZE, 192, ptr::from_mut(&mut size) as isize), 1);
+        let ratio = 192. / GetDpiForWindow(stage.handle()) as f32;
+        assert!(size.x as f32 >= page.width() as f32 * ratio && size.y as f32 > page.height() as f32 * ratio);
+        let place = RECT { left: 50, top: 60, right: 950, bottom: 860 };
+        stage.send(WM_DPICHANGED, 192 | 192 << 16, ptr::from_ref(&place) as isize);
+        assert_eq!(stage.place(), place);
+        let page = stage.page();
+        assert_eq!(stage.log.borrow().sizes.last(), Some(&(page.width() as u32, page.height() as u32)));
+    });
+}
+
+#[test]
+fn closing_runs_once_however_the_window_is_closed() {
+    on_hidden_desktop(|| {
+        let stage = Stage::new(options());
+        stage.post(WM_CLOSE, 0, 0);
+        stage.post(WM_CLOSE, 0, 0);
+        assert_eq!(stage.settle(), Rest::Forever);
+        stage.send(WM_CLOSE, 0, 0);
+        stage.settle();
+        assert!(stage.window().closed.get());
+        assert_eq!(stage.log.borrow().closings, 1);
+
+        let stage = Stage::new(options());
+        stage.ask(|ui| ui.close_window());
+        stage.settle();
+        assert_eq!((stage.window().closed.get(), stage.log.borrow().closings), (true, 1));
+
+        let stage = Stage::new(options());
+        stage.send(WM_ENDSESSION, 0, 0);
+        assert_eq!(stage.log.borrow().closings, 0, "the user stays after all");
+        stage.send(WM_ENDSESSION, 1, 0);
+        assert_eq!(stage.log.borrow().closings, 1, "before the system goes on");
+    });
+}
+
+#[test]
+fn run_ends_the_program_with_zero_after_one_closing_and_runs_what_was_queued() {
+    struct Talks(u32);
+
+    impl App for Talks {
+        fn closing(&mut self, _: &mut Ui) {
+            println!("closing after {} jobs", self.0);
+        }
+    }
+
+    let name = "window::tests::run_ends_the_program_with_zero_after_one_closing_and_runs_what_was_queued";
+    let output = in_own_program(name, || {
+        on_main(|_| println!("job 0"));
+        run(options(), |ui| {
+            println!("built {} by {}", ui.viewport().w, ui.viewport().h);
+            std::thread::spawn(|| {
+                for job in 1..=3 {
+                    // Long enough for the window to sleep until it is woken.
+                    std::thread::sleep(Duration::from_millis(30));
+                    on_main(move |_| println!("job {job}"));
+                }
+                on_main(|ui| ui.close_window());
+            });
+            Box::new(Talks(3))
+        });
+    });
+    let output = output.expect("this is the program that waits");
+    let said = String::from_utf8_lossy(&output.stdout).into_owned();
+    let lines: Vec<&str> = said.lines().filter(|line| !line.is_empty() && !line.starts_with("running")).collect();
+    let expected = ["built 400 by 300", "job 0", "job 1", "job 2", "job 3", "closing after 3 jobs"];
+    let found: Vec<&str> = expected.into_iter().filter(|text| lines.iter().any(|line| line.ends_with(text))).collect();
+    assert_eq!(found, expected, "{said}\n{}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(said.matches("closing").count(), 1 + said.matches("one_closing").count(), "{said}");
+    assert_eq!(output.status.code(), Some(0));
+}
