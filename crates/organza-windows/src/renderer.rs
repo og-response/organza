@@ -181,7 +181,8 @@ impl Renderer {
         match (&window.screen, self.painter.now()) {
             (Some(_), Some(painter)) if window.is_open() => {
                 let answer = window.fit(&painter.gpu, self.partial);
-                self.recover(answer)
+                // The next frame makes buffers of this size on another device.
+                if answer.is_err() && painter.gpu.is_lost() { self.start_over() } else { answer }
             }
             _ => Ok(()),
         }

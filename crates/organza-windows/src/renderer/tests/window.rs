@@ -88,7 +88,7 @@ impl TestWindow {
     }
 
     /// Shows the window at a size, behind every other and without the focus.
-    fn place(&self, width: i32, height: i32) {
+    pub fn place(&self, width: i32, height: i32) {
         const BOTTOM: Hwnd = 1 as Hwnd;
         const NO_ACTIVATE_AND_SHOW: u32 = 0x10 | 0x40;
         assert_ne!(SetWindowPos(self.0, BOTTOM, 0, 0, width, height, NO_ACTIVATE_AND_SHOW), 0);

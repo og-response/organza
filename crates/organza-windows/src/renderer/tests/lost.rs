@@ -7,9 +7,9 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use super::window::{TestWindow, last, show};
 use super::*;
 use crate::renderer::gpu::adapter;
-use crate::sys::HResult;
 use crate::sys::com::{Com, IUnknown, Interface, interface};
 use crate::sys::d3d::*;
+use crate::sys::{HResult, Hwnd};
 
 interface! {
     /// `ID3D12Device5` as far as these tests need it. What it can do more is called by its place, see [`Doomed::remove`].
@@ -98,6 +98,13 @@ fn doomed_renderer(_: &Turn) -> (Renderer, Doomed) {
     (renderer, Doomed(below))
 }
 
+/// The same for a window.
+fn doomed_renderer_of(hwnd: Hwnd, turn: &Turn) -> (Renderer, Doomed) {
+    let (mut renderer, doomed) = doomed_renderer(turn);
+    renderer.window = Some(Window { hwnd, size: (0, 0), screen: None, partial: None, last: None });
+    (renderer, doomed)
+}
+
 /// A page with an icon, an image and words of a real font.
 fn page_with_letters(renderer: &Renderer) -> Ui {
     let mut ui = Ui::new(Box::new(Text::new(renderer)), size(200., 130.), 1., div().size_full());
@@ -142,8 +149,7 @@ fn a_frame_that_the_gpu_did_not_draw_is_an_error_and_the_next_is_whole() {
 fn a_window_finds_that_its_device_was_removed_and_shows_all_of_the_page_again() {
     let turn = turn();
     let window = TestWindow::new(200, 130);
-    let (mut renderer, doomed) = doomed_renderer(&turn);
-    renderer.window = Some(Window { hwnd: window.0, size: (0, 0), screen: None, partial: None, last: None });
+    let (mut renderer, doomed) = doomed_renderer_of(window.0, &turn);
     renderer.resize(200, 130).unwrap();
     let mut ui = page_with_letters(&renderer);
     show(&mut renderer, &ui);
@@ -154,4 +160,22 @@ fn a_window_finds_that_its_device_was_removed_and_shows_all_of_the_page_again() 
     ui.prepare();
     show(&mut renderer, &ui);
     assert!(*last(&renderer) == before);
+}
+
+#[test]
+fn a_window_that_gets_a_new_size_after_its_device_was_removed_goes_on() {
+    let turn = turn();
+    let window = TestWindow::new(200, 130);
+    let (mut renderer, doomed) = doomed_renderer_of(window.0, &turn);
+    renderer.resize(200, 130).unwrap();
+    let mut ui = page_with_letters(&renderer);
+    show(&mut renderer, &ui);
+    doomed.remove(&mut renderer);
+    window.place(260, 150);
+    renderer.resize(260, 150).expect("the renderer has another device");
+    ui.set_viewport(size(260., 150.), 1.);
+    ui.prepare();
+    show(&mut renderer, &ui);
+    assert_eq!(last(&renderer).len(), 260 * 150 * 4);
+    assert!(has_all(last(&renderer)));
 }
