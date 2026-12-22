@@ -21,7 +21,7 @@ pub fn show_file_dialog(parent: &str, dialog: &FileDialog) -> io::Result<Vec<Pat
     choose_files(&mut crate::dbus::session()?, parent, dialog)
 }
 
-/// [`show_file_dialog`] of the portal on this `bus`.
+/// Shows `dialog` through the portal on this `bus`, as `show_file_dialog` does on the session's own bus.
 pub fn choose_files<S: Read + Write>(bus: &mut Bus<S>, parent: &str, dialog: &FileDialog) -> io::Result<Vec<PathBuf>> {
     // Both come before the call, so no answer is missed.
     bus.listen(&format!("type='signal',sender='{PORTAL}',interface='{REQUEST}',member='Response'"))?;
