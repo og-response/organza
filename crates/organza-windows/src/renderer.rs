@@ -1,28 +1,77 @@
-//! Draws the Ui's layers with Direct3D, into a window or a picture.
+//! Draws the Ui's layers with Direct3D 11 into a picture.
+//!
+//! Direct3D 11 was chosen over 12 by measurement: its driver takes half the memory and
+//! starts sooner, and with one buffer per layer and no constants per call there is
+//! nothing left for the lower interface to save.
+//!
+//! What lies where:
+//!
+//! - `gpu`: the device, and the memory made on it.
+//! - `pipeline`: the shaders, as bytecode of `shader.hlsl`, and the fixed states.
+//! - `layers`: one buffer of instances per layer, which gets only what
+//!   [`Ui::layer_changes`] says changed, and one texture per image.
+//! - `calls`: the numbers of every draw call, in one buffer that is written when one of them changes.
+//! - `painter`: a frame. It binds the target, clears it, and makes one draw call for each item of the plan.
+//!
+//! The vertex shader cuts each box to its clips, as their edges lie along the pixels: no
+//! pixel is shaded to be thrown away, and a call needs no scissor of its own. Only a turned call has one.
+//!
+//! When the device is lost (the driver was replaced or reset, the GPU taken out) the renderer
+//! makes all of it anew. Everything but the letters comes from the [`Ui`] again. The atlases say
+//! that they are lost, and the next [`Ui::prepare`] draws the letters again.
+//!
+//! `ORGANZA_SOFTWARE=1` in the environment takes the system's software rasterizer.
+
+mod calls;
+pub(crate) mod gpu;
+mod layers;
+mod painter;
+mod pipeline;
 
 use std::io;
 
 use organza::{Color, Trim, Ui};
 
+use self::gpu::{Format, Gpu, Texture};
+use self::painter::{Painter, Target};
 use crate::atlas::{Atlas, Kind, SharedAtlas};
+use crate::sys::com::Com;
+use crate::sys::d3d::{BIND_RENDER_TARGET, ID3D11RenderTargetView};
 use crate::sys::{Handle, Hwnd};
-
-/// What a call answers until Direct3D draws.
-fn not_yet() -> io::Error {
-    io::Error::new(io::ErrorKind::Unsupported, "organza-windows does not draw yet")
-}
 
 /// Draws a [`Ui`] on the GPU.
 pub struct Renderer {
+    painter: Painter,
     clear: Color,
     mask: SharedAtlas,
     colour: SharedAtlas,
+    /// What [`Renderer::draw_offscreen`] draws into, kept between calls.
+    offscreen: Option<Offscreen>,
+}
+
+/// A kept picture.
+struct Offscreen {
+    texture: Texture,
+    view: Com<ID3D11RenderTargetView>,
+}
+
+/// Whether the environment asks for the software rasterizer. In tests, the test itself does:
+/// tests run alike on every machine.
+fn wants_software() -> bool {
+    #[cfg(test)]
+    return tests::SOFTWARE.get();
+    #[cfg(not(test))]
+    std::env::var("ORGANZA_SOFTWARE").is_ok_and(|v| v == "1")
 }
 
 impl Renderer {
-    /// A renderer with no window, that draws pictures.
+    /// A renderer with no window, that draws pictures. Each has a device of
+    /// its own, so several threads may make theirs at once.
     pub fn new() -> io::Result<Renderer> {
-        Ok(Renderer { clear: Color::WHITE, mask: Atlas::shared(Kind::Mask), colour: Atlas::shared(Kind::Colour) })
+        let gpu = Gpu::new(wants_software())?;
+        let (mask, colour) = (Atlas::shared(&gpu, Kind::Mask), Atlas::shared(&gpu, Kind::Colour));
+        let painter = Painter::new(gpu)?;
+        Ok(Renderer { painter, clear: Color::WHITE, mask, colour, offscreen: None })
     }
 
     /// A renderer that draws into the window `hwnd`, which outlives it.
@@ -40,8 +89,13 @@ impl Renderer {
         self.clear = colour;
     }
 
-    /// Gives back what can be made again.
-    pub fn trim(&mut self, _how: Trim) {}
+    /// Gives back what can be made again: the buffers of the layers and the kept picture, and
+    /// for [`Trim::Hidden`] the images too. The next frame copies what it draws from the [`Ui`] again.
+    /// Call it right after [`Ui::trim_memory`], which empties the atlases.
+    pub fn trim(&mut self, how: Trim) {
+        self.offscreen = None;
+        self.painter.trim(how == Trim::Hidden);
+    }
 
     /// The window has a new size, in device pixels. Zero when it is minimized.
     pub(crate) fn resize(&mut self, _width: u32, _height: u32) -> io::Result<()> {
@@ -60,14 +114,82 @@ impl Renderer {
         Ok(true)
     }
 
+    /// Makes the device and all that was on it anew. The letters are drawn
+    /// again by the next [`Ui::prepare`], as the atlases say that they are lost.
+    fn start_over(&mut self) -> io::Result<()> {
+        self.offscreen = None;
+        let gpu = Gpu::new(wants_software())?;
+        self.mask.borrow_mut().move_to(&gpu);
+        self.colour.borrow_mut().move_to(&gpu);
+        self.painter = Painter::new(gpu)?;
+        Ok(())
+    }
+
+    /// Whether the largest texture holds `width` by `height` pixels.
+    fn check_size(&self, width: usize, height: usize) -> io::Result<()> {
+        let largest = self.painter.gpu.largest;
+        if width <= largest && height <= largest {
+            return Ok(());
+        }
+        let message = format!("{width} by {height} is larger than the largest texture, {largest} by {largest}");
+        Err(io::Error::new(io::ErrorKind::InvalidInput, message))
+    }
+
     /// Draws the page and returns its pixels: BGRA, premultiplied, rows
-    /// packed, top first.
-    pub fn capture(&mut self, _ui: &Ui, _width: usize, _height: usize) -> io::Result<Vec<u8>> {
-        Err(not_yet())
+    /// packed, top first. An empty size gives no bytes. A size above the
+    /// largest texture is an `InvalidInput` error.
+    pub fn capture(&mut self, ui: &Ui, width: usize, height: usize) -> io::Result<Vec<u8>> {
+        if width == 0 || height == 0 {
+            return Ok(Vec::new());
+        }
+        self.check_size(width, height)?;
+        let answer = self.take_picture(ui, (width, height));
+        self.recover(answer)
+    }
+
+    fn take_picture(&mut self, ui: &Ui, size: (usize, usize)) -> io::Result<Vec<u8>> {
+        let gpu = &self.painter.gpu;
+        let texture = gpu.texture(size.0, size.1, Format::Bgra, BIND_RENDER_TARGET)?;
+        let view = gpu.target(&texture)?;
+        let target = Target { view: &view, size, clear: self.clear };
+        self.painter.draw(ui, [&self.mask, &self.colour], &target)?;
+        self.painter.gpu.read(&texture, [0, 0, size.0, size.1])
     }
 
     /// Draws the page into a kept texture and waits for the GPU, reading nothing back.
-    pub fn draw_offscreen(&mut self, _ui: &Ui, _width: usize, _height: usize) -> io::Result<()> {
-        Err(not_yet())
+    pub fn draw_offscreen(&mut self, ui: &Ui, width: usize, height: usize) -> io::Result<()> {
+        if width == 0 || height == 0 {
+            return Ok(());
+        }
+        self.check_size(width, height)?;
+        let answer = self.draw_kept(ui, (width, height));
+        self.recover(answer)
+    }
+
+    fn draw_kept(&mut self, ui: &Ui, size: (usize, usize)) -> io::Result<()> {
+        let kept = self.offscreen.take().filter(|o| (o.texture.width, o.texture.height) == size);
+        let offscreen = match kept {
+            Some(offscreen) => offscreen,
+            None => {
+                let texture = self.painter.gpu.texture(size.0, size.1, Format::Bgra, BIND_RENDER_TARGET)?;
+                let view = self.painter.gpu.target(&texture)?;
+                Offscreen { texture, view }
+            }
+        };
+        let target = Target { view: &offscreen.view, size, clear: self.clear };
+        self.painter.draw(ui, [&self.mask, &self.colour], &target)?;
+        self.offscreen = Some(offscreen);
+        self.painter.gpu.finish()
+    }
+
+    /// `answer`, and a renderer that works for the next call when the device was lost in this one.
+    fn recover<T>(&mut self, answer: io::Result<T>) -> io::Result<T> {
+        if answer.is_err() && self.painter.gpu.is_lost() {
+            self.start_over()?;
+        }
+        answer
     }
 }
+
+#[cfg(test)]
+mod tests;

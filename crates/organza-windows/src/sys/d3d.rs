@@ -27,6 +27,10 @@ unsafe extern "system" {
 
 #[link(name = "kernel32")]
 unsafe extern "system" {
+    /// Makes an event, which is given back with [`CloseHandle`]. The strings may be null.
+    pub fn CreateEventW(security: *const c_void, stays: i32, signalled: i32, name: *const u16) -> Handle;
+    /// Waits until an object is signalled, for as many milliseconds at most.
+    pub fn WaitForSingleObject(object: Handle, milliseconds: u32) -> u32;
     /// Gives an object of the kernel back.
     pub fn CloseHandle(object: Handle) -> i32;
 }

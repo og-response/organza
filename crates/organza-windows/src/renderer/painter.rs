@@ -1,0 +1,204 @@
+//! Draws a plan into a target: everything of a device that a frame needs.
+
+use std::io;
+
+use organza::{Color, ImageId, Ui};
+
+use super::calls::{Calls, Px, clamp_range, device_clip};
+use super::gpu::Gpu;
+use super::layers::{INSTANCE_SIZE, Images, Layers};
+#[cfg(test)]
+use super::pipeline::EVERYTHING;
+use super::pipeline::{IMAGE, IMAGES, Pipelines, TURNED, shader_for};
+use crate::atlas::SharedAtlas;
+use crate::sys::com::Com;
+use crate::sys::d3d::{ID3D11Buffer, ID3D11RenderTargetView, Rect, Viewport};
+
+/// What is drawn into.
+pub struct Target<'a> {
+    pub view: &'a Com<ID3D11RenderTargetView>,
+    pub size: (usize, usize),
+    /// The colour below the page.
+    pub clear: Color,
+}
+
+/// What draws on one device. It is made anew when the device is lost.
+pub struct Painter {
+    pub gpu: Gpu,
+    pipelines: Pipelines,
+    calls: Calls,
+    pub layers: Layers,
+    pub images: Images,
+    #[cfg(test)]
+    pub shortcuts: Shortcuts,
+}
+
+/// What is bound to the context, so that a draw call binds only what is new.
+#[derive(Default)]
+struct Bound {
+    vertex: Option<usize>,
+    pixel: Option<usize>,
+    layer: Option<u32>,
+    picture: Option<ImageId>,
+    scissor: Option<Px>,
+}
+
+impl Painter {
+    pub fn new(gpu: Gpu) -> io::Result<Painter> {
+        let pipelines = Pipelines::new(&gpu)?;
+        let calls = Calls::new(&gpu)?;
+        Ok(Painter {
+            gpu,
+            pipelines,
+            calls,
+            layers: Layers::default(),
+            images: Images::default(),
+            #[cfg(test)]
+            shortcuts: Shortcuts::default(),
+        })
+    }
+
+    /// Draws the plan of `ui`, whose letters and emoji are in `atlases`.
+    pub fn draw(&mut self, ui: &Ui, atlases: [&SharedAtlas; 2], target: &Target<'_>) -> io::Result<()> {
+        let (plan, scale, size) = (ui.plan(), ui.scale(), target.size);
+        self.layers.sweep(ui);
+        self.images.sweep(ui);
+        for item in plan {
+            self.layers.upload(&self.gpu, ui, item.layer)?;
+            if let Some(id) = item.image {
+                self.images.upload(&self.gpu, ui, id);
+            }
+        }
+        let sides = atlases.map(|atlas| atlas.borrow().size());
+        self.calls.upload(&self.gpu, plan, scale, size, (sides[0], sides[1]))?;
+        self.bind_frame(atlases, target);
+
+        // The background of a page usually covers the whole target first: the clear
+        // takes its colour, and the quad is not drawn, so no pixel is shaded twice.
+        let backdrop = ui.backdrop(size.0, size.1);
+        #[cfg(test)]
+        let backdrop = backdrop.filter(|_| self.shortcuts.backdrop);
+        self.clear(target, backdrop);
+
+        let whole = (0, 0, size.0 as u32, size.1 as u32);
+        let mut bound = Bound::default();
+        for (index, item) in plan.iter().enumerate() {
+            let Some(clip) = device_clip(item.clip, scale, size) else { continue };
+            let layer = self.layers.get(item.layer);
+            let Some(buffer) = &layer.buffer else { continue };
+            let count = ui.layer_instances(item.layer).0.len() as u32;
+            let Some((mut start, mut len)) = clamp_range(item.start, item.len, count) else { continue };
+            if index == 0 && backdrop.is_some() {
+                (start, len) = (start + 1, len - 1);
+            }
+            if len == 0 {
+                continue;
+            }
+            let turned = item.is_turned();
+            let pixel = match item.image {
+                _ if turned => TURNED,
+                Some(_) => IMAGE,
+                None => shader_for(layer.kinds & !IMAGES),
+            };
+            #[cfg(test)]
+            let pixel = if self.shortcuts.shader || turned { pixel } else { EVERYTHING };
+            if let Some(id) = item.image {
+                let Some(view) = self.images.get(id) else { continue };
+                if bound.picture.replace(id) != Some(id) {
+                    // SAFETY: the view is of this device, and the context holds on to it.
+                    unsafe { self.gpu.context.PSSetShaderResources(2, 1, &view.as_ptr().cast_const()) };
+                }
+            }
+            if bound.pixel.replace(pixel) != Some(pixel) {
+                // SAFETY: as above, with no classes to link.
+                unsafe {
+                    self.gpu.context.PSSetShader(self.pipelines.pixel[pixel].as_ptr(), std::ptr::null(), 0);
+                }
+            }
+            let vertex = usize::from(turned);
+            if bound.vertex.replace(vertex) != Some(vertex) {
+                // SAFETY: as above.
+                unsafe {
+                    self.gpu.context.VSSetShader(self.pipelines.vertex[vertex].as_ptr(), std::ptr::null(), 0);
+                }
+            }
+            if bound.layer.replace(item.layer) != Some(item.layer) {
+                self.bind_instances(buffer.as_ptr());
+            }
+            // The vertex shader cuts what lies along the pixels to its call.
+            let scissor = if turned { clip } else { whole };
+            if bound.scissor.replace(scissor) != Some(scissor) {
+                // SAFETY: one rectangle is given.
+                unsafe { self.gpu.context.RSSetScissorRects(1, &to_rect(scissor)) };
+            }
+            // SAFETY: the instances are in the bound buffer, and the corners of `plan.len()` calls in the other.
+            unsafe { self.gpu.context.DrawInstanced(4, len, 4 * index as u32, start) };
+        }
+        Ok(())
+    }
+
+    /// Binds what every call of a frame shares.
+    fn bind_frame(&self, atlases: [&SharedAtlas; 2], target: &Target<'_>) {
+        let views = atlases.map(|atlas| atlas.borrow().view().map_or(std::ptr::null(), |v| v.as_ptr().cast_const()));
+        let viewport =
+            Viewport { width: target.size.0 as f32, height: target.size.1 as f32, max_depth: 1., ..Default::default() };
+        // SAFETY: the views are of this device, and the context holds on to
+        // them. An atlas with no texture reads as empty.
+        unsafe {
+            self.gpu.context.OMSetRenderTargets(1, &target.view.as_ptr().cast_const(), std::ptr::null());
+            self.gpu.context.RSSetViewports(1, &viewport);
+            self.gpu.context.PSSetShaderResources(0, 2, views.as_ptr());
+        }
+    }
+
+    /// Clears what is drawn to the colour below the page: that of `backdrop`, or the target's.
+    fn clear(&self, target: &Target<'_>, backdrop: Option<u32>) {
+        let colour = backdrop.map_or([target.clear.r, target.clear.g, target.clear.b, target.clear.a], |c| {
+            let channel = |shift: u32| ((c >> shift) & 0xff) as f32 / 255.;
+            [channel(0), channel(8), channel(16), 1.]
+        });
+        self.gpu.clear(target.view, colour);
+    }
+
+    /// Binds the instances of a layer, and the corners of the calls.
+    fn bind_instances(&self, instances: *const ID3D11Buffer) {
+        let (buffers, strides) = ([instances, self.calls.corners()], [INSTANCE_SIZE as u32, 4]);
+        // SAFETY: two buffers of this device, two strides and two offsets, and the context holds on to the buffers.
+        unsafe { self.gpu.context.IASetVertexBuffers(0, 2, buffers.as_ptr(), strides.as_ptr(), [0; 2].as_ptr()) };
+    }
+
+    /// Gives back the buffers of the layers, and with `all` the images and the numbers of the calls.
+    pub fn trim(&mut self, all: bool) {
+        self.layers.clear();
+        if all {
+            self.images.clear();
+            self.calls.trim();
+        }
+        // The context holds on to what is bound: the next frame binds all of it again.
+        // SAFETY: the call takes nothing.
+        unsafe { self.gpu.context.ClearState() };
+        self.pipelines.bind_states(&self.gpu);
+        self.gpu.trim();
+    }
+}
+
+fn to_rect((x, y, w, h): Px) -> Rect {
+    Rect { left: x as i32, top: y as i32, right: (x + w) as i32, bottom: (y + h) as i32 }
+}
+
+/// The shortcuts that must not change a pixel, each of which a test can turn off.
+#[cfg(test)]
+#[derive(Clone, Copy, Debug)]
+pub struct Shortcuts {
+    /// The page's background becomes the clear.
+    pub backdrop: bool,
+    /// Each call is drawn by the shader with the fewest kinds.
+    pub shader: bool,
+}
+
+#[cfg(test)]
+impl Default for Shortcuts {
+    fn default() -> Shortcuts {
+        Shortcuts { backdrop: true, shader: true }
+    }
+}
