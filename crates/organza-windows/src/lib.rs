@@ -9,6 +9,8 @@ mod access;
 mod atlas;
 mod clipboard;
 mod decode;
+#[expect(dead_code, reason = "the window shows them for its page")]
+mod file_dialog;
 mod headless;
 mod renderer;
 #[doc(hidden)]

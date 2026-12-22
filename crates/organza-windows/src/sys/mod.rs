@@ -8,6 +8,7 @@
 //! - [`dwrite`]: DirectWrite.
 //! - [`wic`]: the decoders of pictures and the PNG encoder.
 //! - [`library`]: functions found at their first call.
+//! - [`shell`]: the dialogs that choose files.
 //! - [`uia`]: UI Automation, for screen readers.
 //! - [`win32`]: windows, messages, input, the clipboard, drag and drop.
 //!
@@ -30,6 +31,7 @@ pub mod d3d;
 pub mod dwrite;
 pub mod faces;
 pub mod library;
+pub mod shell;
 pub mod uia;
 pub mod wic;
 pub mod win32;
