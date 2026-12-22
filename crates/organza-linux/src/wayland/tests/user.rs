@@ -222,6 +222,19 @@ impl User {
     }
 }
 
+impl Drop for User {
+    /// Takes the pointer to the last corner of the desktop, where it covers nothing that a later test looks at.
+    fn drop(&mut self) {
+        let corner = [DESKTOP.0 - 1, DESKTOP.1 - 1, DESKTOP.0, DESKTOP.1].map(Arg::Uint);
+        let time = self.time();
+        self.pointer.send(1, &[time, corner[0], corner[1], corner[2], corner[3]]);
+        self.pointer.send(4, &[]);
+        if let Err(error) = self.connection.roundtrip() {
+            eprintln!("the pointer stays where it is: {error}");
+        }
+    }
+}
+
 /// Has Sway do something.
 pub fn sway(command: &str) -> String {
     let output = Command::new("swaymsg").args(command.split(' ')).output().expect("swaymsg");
