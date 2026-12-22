@@ -2,7 +2,7 @@
 //! on its own. Each rule is checked against a layout from scratch of the same tree.
 
 use crate::layout::keyed;
-use crate::layout_cache::LayoutCache;
+use crate::layout_cache::{Kept, LayoutCache};
 use crate::layout_types::{
     AvailableSpace, Candidate, LayoutInput, LayoutOutput, Line, MarginSet, RequestedAxis, RunMode, SizingMode,
     StaticEdge, StaticPosition,
@@ -91,11 +91,11 @@ fn plain(w: f32, h: f32) -> LayoutOutput {
 /// A cache of a node that has no boxes out of the flow to hand up.
 impl LayoutCache {
     fn keep(&mut self, input: &LayoutInput, output: LayoutOutput) {
-        self.store(input, output, &[]);
+        self.store(input, output, true, &[]);
     }
 
     fn answer(&mut self, input: &LayoutInput) -> Option<LayoutOutput> {
-        self.get(input, &mut Vec::new())
+        self.get(input, &mut Vec::new()).map(|kept| kept.output)
     }
 }
 
@@ -764,13 +764,95 @@ fn the_parent_height_is_in_the_key_of_a_node_only_when_its_style_reads_it() {
             ..measure_in(None, RequestedAxis::Both)
         };
         let node = &mut ui.nodes[node.idx as usize];
-        let key = |height| keyed(&node.style, &at(height));
+        let key = |height| keyed(node, &at(height));
         let (stored, asked) = (key(100.), key(200.));
         node.cache.clear();
         node.cache.keep(&stored, plain(1., 1.));
         let hit = node.cache.answer(&asked).is_some();
         assert_eq!(hit, !reads, "a node that reads the parent's height: {reads}");
     }
+}
+
+#[test]
+fn the_offered_height_and_the_axis_are_in_the_key_of_a_node_only_when_it_reads_them() {
+    let pages: [(bool, bool, El); 4] = [
+        (false, false, text("a b")),
+        (false, true, div().child(text("a b"))),
+        (true, true, div().flex_col()),
+        (true, true, div().grid_cols(2)),
+    ];
+    for (reads_height, reads_axis, el) in pages {
+        let ui = ui(div().child(el));
+        let node = &ui.nodes[ui.children(ui.root())[0].idx as usize];
+        let ask = |height, axis| {
+            let mut input = measure_in(None, axis);
+            input.available_space.height = height;
+            keyed(node, &input)
+        };
+        let any = ask(AvailableSpace::MaxContent, RequestedAxis::Both);
+        assert_eq!(ask(AvailableSpace::Definite(5.), RequestedAxis::Both) != any, reads_height);
+        assert_eq!(ask(AvailableSpace::MinContent, RequestedAxis::Both) != any, reads_height);
+        assert_eq!(ask(AvailableSpace::MaxContent, RequestedAxis::Vertical) != any, reads_axis);
+    }
+}
+
+#[test]
+fn an_answer_that_does_not_tell_the_open_heights_apart_answers_both() {
+    let offered = |height| {
+        let mut input = measure_in(Some(5.), RequestedAxis::Vertical);
+        input.available_space.height = height;
+        input
+    };
+    let (min, max) = (offered(AvailableSpace::MinContent), offered(AvailableSpace::MaxContent));
+    let kept = |tells_open| Some(Kept { output: plain(5., 3.), tells_open });
+    for tells in [false, true] {
+        let mut cache = LayoutCache::new();
+        assert_eq!(cache.store(&min, plain(5., 3.), tells, &[]), tells);
+        assert_eq!(cache.get(&min, &mut Vec::new()), kept(tells));
+        assert_eq!(cache.get(&max, &mut Vec::new()), kept(false).filter(|_| !tells));
+        assert_eq!(cache.get(&offered(AvailableSpace::Definite(9.)), &mut Vec::new()), None);
+        let mut asked = Vec::new();
+        cache.take(&mut asked, &mut Vec::new());
+        assert_eq!(asked[0].any_open, !tells);
+    }
+}
+
+/// A column that wraps, of two boxes 10 high. It is 10 high at min-content and 20 at max-content.
+fn wrapping_column() -> El {
+    let item = || div().w(10.).h(10.);
+    div().flex_col().style(|s| s.flex_wrap = style::FlexWrap::Wrap).child(item()).child(item())
+}
+
+#[test]
+fn a_column_that_wraps_tells_the_open_heights_apart_also_from_the_cache() {
+    let mut ui = ui(div().flex_col().h(12.).child(div().flex_col().child(wrapping_column())));
+    let inner = ui.children(ui.root())[0];
+    assert_eq!(ui.nodes[inner.idx as usize].layout.size.height, 12., "from 20 it shrinks, but not below 10");
+
+    let wrapping = ui.children(inner)[0].idx;
+    for (height, high) in [(AvailableSpace::MinContent, 10.), (AvailableSpace::MaxContent, 20.)] {
+        let mut input = measure_in(Some(5.), RequestedAxis::Vertical);
+        input.available_space.height = height;
+        for asked in ["first", "again"] {
+            ui.layout_scratch.tells_open = false;
+            assert_eq!(ui.layout_child(wrapping, &input).size.height, high);
+            assert!(ui.layout_scratch.tells_open, "{height:?} {asked}");
+        }
+    }
+}
+
+#[test]
+fn a_box_that_begins_to_tell_the_open_heights_apart_asks_its_parent_again() {
+    // The parent takes one answer of the column for both open heights. It is the same for max-content after the change.
+    // It hands up no baseline, so its size is all there is to compare.
+    let inner = div().flex_col().style(|s| s.contain = style::Contain::LAYOUT).child(div().w(10.).h(20.));
+    let mut ui = ui(div().flex_col().h(12.).child(inner));
+    let inner = ui.children(ui.root())[0];
+    assert_eq!(ui.nodes[inner.idx as usize].layout.size.height, 20.);
+    ui.remove(ui.children(inner)[0]);
+    ui.append(inner, wrapping_column());
+    assert_full(&mut ui, "a column that wraps in the place of a box");
+    assert_eq!(ui.nodes[inner.idx as usize].layout.size.height, 12.);
 }
 
 #[test]
@@ -996,14 +1078,14 @@ fn the_boxes_out_of_the_flow_stay_with_the_final_layout_that_handed_them_up() {
         .collect();
     let answer = |n: u32| LayoutOutput { candidates: n, ..plain(1., 10.) };
     let mut cache = LayoutCache::new();
-    cache.store(&final_in(1.), answer(2), &boxes[..2]);
-    cache.store(&final_in(2.), answer(1), &boxes[2..]);
+    cache.store(&final_in(1.), answer(2), true, &boxes[..2]);
+    cache.store(&final_in(2.), answer(1), true, &boxes[2..]);
 
     let mut up = vec![boxes[0]];
-    assert_eq!(cache.get(&final_in(2.), &mut up), Some(answer(1)));
+    assert_eq!(cache.get(&final_in(2.), &mut up).map(|kept| kept.output), Some(answer(1)));
     assert_eq!(up, [boxes[0], boxes[2]], "they go on top of those that are there");
 
-    cache.store(&final_in(2.), answer(2), &boxes[1..]);
+    cache.store(&final_in(2.), answer(2), true, &boxes[1..]);
     up.clear();
     cache.get(&final_in(2.), &mut up);
     assert_eq!(up, boxes[1..], "a replaced answer takes its boxes with it");

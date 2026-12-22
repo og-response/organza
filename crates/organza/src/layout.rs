@@ -18,7 +18,7 @@ use crate::style::{Dimension, Display, LengthPercentageAuto, Position, Rect, Siz
 use crate::text::{
     LineSpan, ShapeCache, ShapedRun, TextBackend, TextStyle, breaks_alike, limit_lines, min_content_width, wrap_lines,
 };
-use crate::tree::{NONE, TextNode, Ui};
+use crate::tree::{NONE, Node, TextNode, Ui};
 
 /// The layout of one node. The layout of each kind of container asks its children through these.
 impl Ui {
@@ -28,14 +28,22 @@ impl Ui {
         if input.run_mode == RunMode::PerformHiddenLayout {
             return self.hide(n);
         }
-        let node = &mut self.nodes[n as usize];
-        let key = keyed(&node.style, input);
-        if let Some(output) = node.cache.get(&key, &mut self.layout_scratch.candidates) {
-            return output;
+        let (node, scratch) = (&mut self.nodes[n as usize], &mut self.layout_scratch);
+        let key = keyed(node, input);
+        #[cfg(test)]
+        let key = if scratch.whole_questions { *input } else { key };
+        if let Some(kept) = node.cache.get(&key, &mut scratch.candidates) {
+            scratch.tells_open |= kept.tells_open;
+            return kept.output;
         }
+        let told = std::mem::take(&mut scratch.tells_open);
         let output = self.compute(n, input);
-        let from = self.layout_scratch.candidates.len() - output.candidates as usize;
-        self.nodes[n as usize].cache.store(&key, output, &self.layout_scratch.candidates[from..]);
+        let (node, scratch) = (&mut self.nodes[n as usize], &mut self.layout_scratch);
+        let tells = scratch.tells_open && reads_offered_height(node);
+        #[cfg(test)]
+        let tells = tells || scratch.whole_questions;
+        let from = scratch.candidates.len() - output.candidates as usize;
+        scratch.tells_open = node.cache.store(&key, output, tells, &scratch.candidates[from..]) || told;
         output
     }
 
@@ -56,7 +64,11 @@ impl Ui {
         let output = match node.style.display {
             Display::None => return self.hide(n),
             Display::Flex => compute_flex(self, n, input),
-            _ if node.grid.as_ref().is_some_and(|g| g.container) => compute_grid(self, n, input),
+            _ if node.grid.as_ref().is_some_and(|g| g.container) => {
+                let output = compute_grid(self, n, input);
+                self.layout_scratch.tells_open = true;
+                output
+            }
             _ => compute_block(self, n, input),
         };
         if input.run_mode != RunMode::PerformLayout && self.work.nodes_laid_out != placed {
@@ -258,11 +270,24 @@ fn reads_parent_height(style: &Style) -> bool {
         || matches!(style.max_size.height, LengthPercentageAuto::Percent(_))
 }
 
-/// The question as the cache keeps it: the parent's height is in it only when the node reads it.
-pub(crate) fn keyed(style: &Style, input: &LayoutInput) -> LayoutInput {
+/// Whether the layout of a node reads the height it is offered. A text is as high as its lines, and a block as its
+/// children, which it offers any height.
+fn reads_offered_height(node: &Node) -> bool {
+    node.text.is_none() && (node.style.display == Display::Flex || node.grid.as_ref().is_some_and(|g| g.container))
+}
+
+/// The question as the cache keeps it: without what the node does not read. Questions that can only have the same
+/// answer are then one question.
+pub(crate) fn keyed(node: &Node, input: &LayoutInput) -> LayoutInput {
     let mut keyed = *input;
-    if keyed.parent_size.height.is_some() && !reads_parent_height(style) {
+    if keyed.parent_size.height.is_some() && !reads_parent_height(&node.style) {
         keyed.parent_size.height = None;
+    }
+    if !reads_offered_height(node) {
+        keyed.available_space.height = AvailableSpace::MaxContent;
+    }
+    if node.text.is_some() {
+        keyed.axis = RequestedAxis::Both;
     }
     keyed
 }
@@ -433,7 +458,7 @@ impl Ui {
     /// Asks `n` its questions again and returns whether an answer the parent
     /// relies on differs from the one kept. The questions stop at the first
     /// that differs. A measurement is kept as its size, so one that now has margins to
-    /// collapse differs too. A final layout whose scrollable overflow differs, but
+    /// collapse differs too, as does an answer that no longer holds for both open heights. A final layout whose scrollable overflow differs, but
     /// reaches the parent the same way, is not a difference: the node keeps its
     /// new overflow for itself, if it is the last question.
     fn ask_again(&mut self, n: u32) -> bool {
@@ -443,7 +468,14 @@ impl Ui {
         let mut differs = false;
         let mut at = 0;
         for (k, question) in asked.iter().enumerate() {
+            self.layout_scratch.tells_open = false;
             let fresh = self.layout_child(n, &question.input);
+            // The parent took the kept answer for both open heights, and may need two now.
+            if question.any_open && self.layout_scratch.tells_open {
+                self.drop_candidates(&fresh);
+                differs = true;
+                break;
+            }
             match &question.answer {
                 Answer::Size(size) => {
                     if fresh.has_margins() || !same_size(fresh.size, *size, question.input.axis) {

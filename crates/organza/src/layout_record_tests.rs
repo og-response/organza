@@ -212,6 +212,37 @@ fn every_box_is_the_one_taffy_gave() {
     }
 }
 
+/// Questions that differ only in what a node does not read share an answer. A page gets the same boxes when each
+/// question gets an answer of its own, at first and after each of a few changes.
+#[test]
+fn questions_that_share_an_answer_give_the_boxes_of_questions_answered_apart() {
+    for seed in 0..1500 {
+        let page = |whole_questions| {
+            let rng = &mut Rng(0x51ed_270b_7a2f_9e35 ^ seed);
+            (0..8).for_each(|_| _ = rng.next());
+            let root = element(rng, 0).style(|s| s.position = Position::Relative);
+            let mut ui = Ui::new(Box::new(FakeText::default()), size(300., 200.), 1., root);
+            ui.layout_scratch.whole_questions = whole_questions;
+            ui.prepare();
+            let mut all = vec![boxes(&ui)];
+            for _ in 0..4 {
+                let mut ids = Vec::new();
+                nodes(&ui, ui.root(), &mut ids);
+                let id = ids[rng.below(ids.len())];
+                match rng.below(4) {
+                    0 => _ = ui.append(id, element(rng, 2)),
+                    1 if ids.len() > 1 => ui.remove(ids[1 + rng.below(ids.len() - 1)]),
+                    _ => ui.set_style(id, |s| restyle(rng, s)),
+                }
+                ui.prepare();
+                all.push(boxes(&ui));
+            }
+            all
+        };
+        assert_eq!(page(false), page(true), "page {seed}");
+    }
+}
+
 /// The licence of Taffy asks for its notice in every copy of the code that follows it. The package of this crate
 /// has no file from outside its folder, so the notice is here too.
 #[test]

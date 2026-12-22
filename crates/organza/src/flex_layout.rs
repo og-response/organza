@@ -355,6 +355,8 @@ impl Flex {
         if ui.nodes[n as usize].children.is_empty() {
             return self.lay_out_empty(ui, input, space);
         }
+        // The lines of a column break by the height that is offered.
+        ui.layout_scratch.tells_open |= !row && self.wrap;
         let only_items = self.push_items(ui, n);
         let items = first_item..ui.layout_scratch.flex_items.len();
         for i in items.clone() {
@@ -485,6 +487,8 @@ impl Flex {
         let mut item = ui.layout_scratch.flex_items[i];
         let (min, max) = item.limits_by_ratio();
         let inner_cross = self.inner.cross(row);
+        // The limits take the place of an open height, each of the other one.
+        ui.layout_scratch.tells_open |= row && (min.height.is_some() || max.height.is_some());
         let cross_space = match space.cross(row) {
             AvailableSpace::Definite(v) => AvailableSpace::Definite(
                 (inner_cross.unwrap_or(v) - item.margin.cross(row).sum())
