@@ -228,9 +228,11 @@ impl<S: Read + Write> Wire<S> {
         self.events.pop_front()
     }
 
-    /// Puts an event back, behind those that wait.
-    pub fn put_back(&mut self, event: Vec<u8>) {
-        self.events.push_back(event);
+    /// Puts events back that came before those that wait.
+    pub fn put_back(&mut self, events: Vec<Vec<u8>>) {
+        for event in events.into_iter().rev() {
+            self.events.push_front(event);
+        }
     }
 
     pub fn flush(&mut self) -> io::Result<()> {

@@ -106,6 +106,7 @@ impl Other {
     }
 
     /// Waits for an event of `kind` while the window goes on.
+    #[track_caller]
     fn event(&mut self, stage: &mut Stage, kind: u8) -> Vec<u8> {
         let mut found = None;
         stage.run_until(&format!("event {kind}"), |_| {
@@ -123,6 +124,7 @@ impl Other {
     }
 
     /// A message for the manager of windows, which this is.
+    #[track_caller]
     fn message(&mut self, stage: &mut Stage, kind: u32) -> [u32; 5] {
         loop {
             let event = self.event(stage, CLIENT_MESSAGE);
@@ -201,7 +203,8 @@ impl Other {
                 *to = number.to_ne_bytes();
             }
             wire.send(Request::new(SEND_EVENT, 0).u32(window).u32(0).bytes(&answer));
-            wire.flush().unwrap();
+            // The server drops what it has not read of a program that has gone, so this waits for its answer.
+            wire.ask(Request::new(SET_FOCUS + 1, 0)).unwrap();
             let mut parts = text.as_bytes().chunks(part).chain([&[][..]]);
             if !is_long {
                 return;
@@ -326,6 +329,7 @@ fn a_window_follows_its_size_its_scale_and_whether_it_is_shown() {
     let mut other = Other::new();
     const SIDES: u16 = 1 << 2 | 1 << 3;
     other.wire.send(Request::new(CONFIGURE_WINDOW, 0).u32(number).u16(SIDES).u16(0).u32(500).u32(350));
+    other.wire.flush().unwrap();
     stage.run_until("a larger page", |stage| stage.size() == (500., 350.));
     stage.run_until("its pixels", |_| other.pixel(number, (499., 349.)) == Some(testing::PAGE));
     let root = other.wire.setup.root;
@@ -363,6 +367,12 @@ fn the_manager_of_windows_is_asked_and_heard() {
     let decorations: Vec<u32> = u32s(&manager.property(number, atoms.motif_hints)).collect();
     assert_eq!(decorations, [2, 0, 0, 0, 0]);
 
+    let is_maximized = |stage: &mut Stage| stage.ui().window_maximized();
+    assert!(is_maximized(&mut stage));
+    set_numbers(&mut manager.wire, number, atoms.net_state, ATOM, &[]);
+    manager.wire.flush().unwrap();
+    stage.run_until("a window that is not maximized", |stage| !is_maximized(stage));
+
     // A press on the bar moves the window, and one on an edge resizes it.
     manager.move_to(testing::ON_THE_BAR);
     manager.fake(PRESS, 1, (0, 0));
@@ -379,11 +389,9 @@ fn the_manager_of_windows_is_asked_and_heard() {
     assert_eq!(manager.message(&mut stage, atoms.wm_change_state)[0], 3);
     window.toggle_maximize();
     assert_eq!(manager.message(&mut stage, atoms.net_state), [2, atoms.wide, atoms.tall, 1, 0]);
-    let is_maximized = |stage: &mut Stage| stage.ui().window_maximized();
-    stage.run_until("a maximized window", is_maximized);
-    set_numbers(&mut manager.wire, number, atoms.net_state, ATOM, &[]);
+    set_numbers(&mut manager.wire, number, atoms.net_state, ATOM, &[atoms.tall, atoms.wide]);
     manager.wire.flush().unwrap();
-    stage.run_until("a window that is not", |stage| !is_maximized(stage));
+    stage.run_until("a maximized window", is_maximized);
 
     let root = manager.wire.setup.root;
     manager.send(number, message(number, atoms.wm_protocols, [atoms.ping, 77, number, 0, 0]));
@@ -445,4 +453,13 @@ fn the_pointer_has_the_shape_that_the_page_asks_for() {
     let plain = shape(&mut other);
     other.move_to(testing::ON_THE_INPUT);
     stage.run_until("the shape for texts", |_| shape(&mut other)[4..] != plain[4..]);
+}
+
+#[test]
+#[ignore = "needs an X server"]
+fn events_that_were_not_waited_for_keep_their_order() {
+    let mut wire = Other::new().wire;
+    wire.put_back(vec![vec![3]]);
+    wire.put_back(vec![vec![1], vec![2]]);
+    assert_eq!([(); 3].map(|()| wire.next().unwrap()), [[1], [2], [3]]);
 }

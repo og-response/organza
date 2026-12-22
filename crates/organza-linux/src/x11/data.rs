@@ -111,7 +111,7 @@ impl State {
                 }
             }
         };
-        others.into_iter().for_each(|event| self.wire.put_back(event));
+        self.wire.put_back(others);
         Ok(found)
     }
 
