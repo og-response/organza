@@ -1,8 +1,8 @@
 //! The part of the accessibility bridge that has no AppKit in it: a snapshot
 //! of the access tree, and the changes between two snapshots.
 
+use organza::hash::FastMap;
 use organza::{AccessNode, NodeId, Role};
-use rustc_hash::FxHashMap;
 
 /// One thing that changed between two snapshots, for the system to hear.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -23,15 +23,15 @@ pub enum Change {
 #[derive(Default)]
 pub struct Snapshot {
     nodes: Vec<AccessNode>,
-    by_id: FxHashMap<NodeId, usize>,
-    children: FxHashMap<Option<NodeId>, Vec<NodeId>>,
+    by_id: FastMap<NodeId, usize>,
+    children: FastMap<Option<NodeId>, Vec<NodeId>>,
 }
 
 impl Snapshot {
     /// Makes a snapshot of nodes in tree order, parents before their children.
     pub fn new(nodes: Vec<AccessNode>) -> Self {
         let by_id = nodes.iter().enumerate().map(|(i, n)| (n.id, i)).collect();
-        let mut children: FxHashMap<Option<NodeId>, Vec<NodeId>> = FxHashMap::default();
+        let mut children: FastMap<Option<NodeId>, Vec<NodeId>> = FastMap::default();
         for n in &nodes {
             children.entry(n.parent).or_default().push(n.id);
         }

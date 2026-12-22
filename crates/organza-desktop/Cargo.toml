@@ -12,7 +12,6 @@ rust-version.workspace = true
 
 [dependencies]
 organza.workspace = true
-rustc-hash.workspace = true
 wgpu = { version = "30.0.1", default-features = false, features = ["wgsl", "std"] }
 pollster = "0.4.0"
 cosmic-text = { version = "0.19.0", default-features = false, features = ["std", "swash", "fontconfig"] }

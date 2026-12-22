@@ -14,10 +14,10 @@ use objc2_core_text::{
     kCTLigatureAttributeName,
 };
 use objc2_foundation::NSString;
+use organza::hash::{FastMap, FastSet};
 use organza::text::{
     AtlasGlyph, FontId, FontMetrics, FontSpec, GlyphKey, SUBPIXEL_VARIANTS, ShapedGlyph, ShapedRun, TextBackend,
 };
-use rustc_hash::{FxHashMap, FxHashSet};
 
 use organza::Room;
 
@@ -50,12 +50,12 @@ const MAX_SIZED: usize = 512;
 /// their glyphs into the atlases of the [`Renderer`] it was made from.
 pub struct CoreText {
     faces: Vec<Face>,
-    by_spec: FxHashMap<FontSpec, FontId>,
+    by_spec: FastMap<FontSpec, FontId>,
     /// The fonts asked for without ligatures.
-    unjoined: FxHashSet<FontId>,
-    by_name: FxHashMap<String, FontId>,
-    sized: FxHashMap<(FontId, u32), CFRetained<CTFont>>,
-    glyphs: FxHashMap<GlyphKey, Option<AtlasGlyph>>,
+    unjoined: FastSet<FontId>,
+    by_name: FastMap<String, FontId>,
+    sized: FastMap<(FontId, u32), CFRetained<CTFont>>,
+    glyphs: FastMap<GlyphKey, Option<AtlasGlyph>>,
     mask: SharedAtlas,
     colour: SharedAtlas,
     bitmap: Vec<u8>,
@@ -140,11 +140,11 @@ impl CoreText {
     pub fn new(renderer: &Renderer) -> Self {
         CoreText {
             faces: Vec::new(),
-            by_spec: FxHashMap::default(),
-            unjoined: FxHashSet::default(),
-            by_name: FxHashMap::default(),
-            sized: FxHashMap::default(),
-            glyphs: FxHashMap::default(),
+            by_spec: FastMap::default(),
+            unjoined: FastSet::default(),
+            by_name: FastMap::default(),
+            sized: FastMap::default(),
+            glyphs: FastMap::default(),
             mask: renderer.atlas.clone(),
             colour: renderer.colour.clone(),
             bitmap: Vec::new(),
@@ -485,8 +485,8 @@ impl TextBackend for CoreText {
     fn release(&mut self) {
         self.mask.borrow_mut().release();
         self.colour.borrow_mut().release();
-        self.glyphs = FxHashMap::default();
-        self.sized = FxHashMap::default();
+        self.glyphs = FastMap::default();
+        self.sized = FastMap::default();
         self.bitmap = Vec::new();
     }
 }

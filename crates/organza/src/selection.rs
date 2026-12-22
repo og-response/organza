@@ -9,10 +9,9 @@
 use std::ops::Range;
 use std::time::{Duration, Instant};
 
-use rustc_hash::FxHashMap;
-
 use crate::edit;
 use crate::geom::{Point, Rect};
+use crate::hash::FastMap;
 use crate::input::Cursor;
 use crate::layout::{ellipsis_run, ensure_lines, ensure_run};
 use crate::text::line_shift;
@@ -46,7 +45,7 @@ pub(crate) struct TextSelection {
     /// When the drag last scrolled, while the pointer is past an edge.
     scrolled: Option<Instant>,
     /// The selected bytes of each text node between the ends, by node index.
-    parts: FxHashMap<u32, Range<usize>>,
+    parts: FastMap<u32, Range<usize>>,
 }
 
 /// A part of a selected line: the line, and the x where it starts and ends, from the line's left.
@@ -318,7 +317,7 @@ impl Ui {
 
     fn start_selection(&mut self, region: NodeId, anchor: Place, head: Place, dragging: bool, pointer: Point) {
         self.clear_text_selection();
-        let parts = FxHashMap::default();
+        let parts = FastMap::default();
         self.selection = Some(TextSelection { region, anchor, head, dragging, pointer, scrolled: None, parts });
         self.refresh_selection();
     }
@@ -364,7 +363,7 @@ impl Ui {
         let index = |place: Place| leaves.iter().position(|&n| n == place.node.idx);
         let (Some(a), Some(h)) = (index(s.anchor), index(s.head)) else { return self.clear_text_selection() };
         let (from, to) = if (a, s.anchor.at) <= (h, s.head.at) { (s.anchor, s.head) } else { (s.head, s.anchor) };
-        let mut parts = FxHashMap::default();
+        let mut parts = FastMap::default();
         for &n in &leaves[a.min(h)..=a.max(h)] {
             let start = if n == from.node.idx { from.at } else { 0 };
             let end = if n == to.node.idx { to.at } else { self.text_len(n) };

@@ -13,9 +13,9 @@ use std::ops::Range;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
+use organza::hash::FastMap;
 use organza::scene::{Instance, buffer_room};
 use organza::{Color, ImageId, Trim, Ui};
-use rustc_hash::FxHashMap;
 
 use crate::atlas::{Atlas, Kind, SharedAtlas};
 use crate::damage::{Frame, Px, Tracker};
@@ -53,7 +53,7 @@ struct GpuLayer {
 
 /// The batches of a layer's draw calls, by their first instance: the call's
 /// length and its batches as (from, to, reads a texture), buffer positions.
-type Batches = FxHashMap<u32, (u32, Vec<(u32, u32, bool)>)>;
+type Batches = FastMap<u32, (u32, Vec<(u32, u32, bool)>)>;
 
 /// Draws a [`Ui`] with wgpu. One `Renderer` draws one `Ui` for its whole
 /// life: it keeps the GPU buffers of that Ui's layers and its image textures.
@@ -88,7 +88,7 @@ pub struct Renderer {
     blank: wgpu::BindGroup,
     /// The picture group of each image. A group holds its view, and the view
     /// its texture. It is made once and no atlas change makes it again.
-    images: FxHashMap<ImageId, wgpu::BindGroup>,
+    images: FastMap<ImageId, wgpu::BindGroup>,
     /// How many images may be alive at once: what the DX12 descriptor heap holds,
     /// see [`image_capacity`]. No cap on other backends.
     image_cap: usize,
@@ -451,7 +451,7 @@ impl Renderer {
             empty_colour,
             generations: (0, 0),
             blank,
-            images: FxHashMap::default(),
+            images: FastMap::default(),
             image_cap,
             retiring: Arc::new(AtomicUsize::new(0)),
             layers: Vec::new(),
@@ -1278,7 +1278,7 @@ fn batch_order<'a>(
     scale: f32,
 ) -> (Vec<u32>, Batches) {
     let mut order: Vec<u32> = (0..instances.len() as u32).collect();
-    let mut batches = FxHashMap::default();
+    let mut batches = FastMap::default();
     for item in calls {
         let Some((start, len)) = clamp_range(item.start, item.len, instances.len() as u32) else { continue };
         if batches.contains_key(&start) {
@@ -1319,7 +1319,7 @@ mod tests {
 
     #[test]
     fn the_image_map_uses_the_workspace_hasher() {
-        fn fx<K, V>(_: &FxHashMap<K, V>) {}
+        fn fx<K, V>(_: &FastMap<K, V>) {}
         fx(&Renderer::new().unwrap().images);
     }
 

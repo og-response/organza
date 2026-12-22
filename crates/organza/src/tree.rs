@@ -12,6 +12,7 @@ use crate::el::{
 };
 use crate::geom::{Corners, Point, Rect, Size};
 use crate::grid::{Grid, Track, clean_tracks};
+use crate::hash::FastMap;
 use crate::icon::{Icon, IconId};
 use crate::image::{ImageFill, ImageSlot};
 use crate::input::{Cursor, PressedLink};
@@ -24,7 +25,6 @@ use crate::shadow::Shadows;
 use crate::text::{FontId, LineSpan, ShapeCache, ShapedRun, TextBackend, TextStyle};
 use crate::text_input::{Input, input_parts};
 use crate::timing::{Anim, Shown, Timed, Timing, Velocity};
-use rustc_hash::FxHashMap;
 
 pub(crate) const NONE: u32 = u32::MAX;
 
@@ -675,7 +675,7 @@ pub struct Ui {
     pub(crate) free_images: Vec<u32>,
     pub(crate) icons: Vec<Icon>,
     /// Icon masks in the atlas, by icon index and device size.
-    pub(crate) icon_masks: FxHashMap<(u32, u32, u32), [u16; 4]>,
+    pub(crate) icon_masks: FastMap<(u32, u32, u32), [u16; 4]>,
     /// The earliest time the text atlas may start over again, set when a
     /// start over left a glyph or mask out.
     pub(crate) atlas_hold: Option<std::time::Instant>,
@@ -766,7 +766,7 @@ impl Ui {
             images: Vec::new(),
             free_images: Vec::new(),
             icons: Vec::new(),
-            icon_masks: FxHashMap::default(),
+            icon_masks: FastMap::default(),
             atlas_hold: None,
             atlas_owed: false,
             focused: NONE,
