@@ -239,10 +239,13 @@ fn the_key_names_are_single_characters_and_the_listed_names() {
         "end",
         "pageup",
         "pagedown",
+        "f1",
+        "f12",
     ] {
         assert!(KEY_NAMES.contains(&name), "{name}");
     }
-    assert_eq!(KEY_NAMES.len(), 14);
+    assert_eq!(KEY_NAMES.len(), 26);
+    assert!(!is_key_name("f0") && !is_key_name("f13"));
     assert!(is_key_name("s"));
     assert!(is_key_name("é"));
     assert!(!is_key_name("notarealkey"));
@@ -256,6 +259,8 @@ fn a_key_is_shown_as_the_system_shows_it() {
     assert_eq!(shown(&new), ("⇧⌘N".into(), "Ctrl+Shift+N".into()));
     let all = Key { name: "pageup".into(), shift: true, control: true, option: true, command: true };
     assert_eq!(shown(&all), ("⌃⌥⇧⌘⇞".into(), "Ctrl+Alt+Shift+Page Up".into()));
+    let five = Key { name: "f5".into(), shift: true, ..Default::default() };
+    assert_eq!(shown(&five), ("⇧F5".into(), "Shift+F5".into()));
     for &name in KEY_NAMES {
         let (mac, other) = shown(&Key { name: name.into(), ..Default::default() });
         assert!(mac != name && other != name, "{name} has a sign and a word");

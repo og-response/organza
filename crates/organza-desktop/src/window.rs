@@ -88,6 +88,18 @@ pub fn named_key(key: NamedKey) -> Option<&'static str> {
         NamedKey::End => "end",
         NamedKey::PageUp => "pageup",
         NamedKey::PageDown => "pagedown",
+        NamedKey::F1 => "f1",
+        NamedKey::F2 => "f2",
+        NamedKey::F3 => "f3",
+        NamedKey::F4 => "f4",
+        NamedKey::F5 => "f5",
+        NamedKey::F6 => "f6",
+        NamedKey::F7 => "f7",
+        NamedKey::F8 => "f8",
+        NamedKey::F9 => "f9",
+        NamedKey::F10 => "f10",
+        NamedKey::F11 => "f11",
+        NamedKey::F12 => "f12",
         _ => return None,
     })
 }
@@ -625,6 +637,8 @@ mod tests {
         assert_eq!(named_key(NamedKey::ArrowLeft), Some("left"));
         assert_eq!(named_key(NamedKey::PageDown), Some("pagedown"));
         assert_eq!(named_key(NamedKey::Enter), Some("enter"));
+        assert_eq!((named_key(NamedKey::F1), named_key(NamedKey::F12)), (Some("f1"), Some("f12")));
+        assert_eq!(named_key(NamedKey::F13), None);
         assert_eq!(named_key(NamedKey::Shift), None);
     }
 

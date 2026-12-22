@@ -693,7 +693,7 @@ impl OrganzaView {
     /// ordered for it: typed into a focused input, or else given to the Ui
     /// and then the app and the menus.
     fn route_key(&self, event: &NSEvent, key: &Key) {
-        match keys::route(self.is_editing(), key) {
+        match self.route(key) {
             Route::TextSystem => self.interpret(event),
             Route::UiThenText => {
                 if !self.ui_key(key) {
@@ -704,6 +704,11 @@ impl OrganzaView {
                 self.press_key(key);
             }
         }
+    }
+
+    /// Where a key goes first, by what the focused input holds.
+    fn route(&self, key: &Key) -> Route {
+        keys::route(self.is_editing(), self.is_composing(), key)
     }
 
     /// Whether some app item has `key` as its shortcut, enabled or not.
@@ -1167,9 +1172,12 @@ mod tests {
             client.insert_text(string("\u{e9}").as_object(), range(0, 1));
             assert_eq!(typed(), "\u{e9}", "the accent replaces the letter");
             assert!(!client.has_marked_text());
+            let f7 = Key { name: "f7".into(), ..Default::default() };
+            assert_eq!(view.route(&f7), Route::Ui);
             client.set_marked_text(string("ni").as_object(), range(2, 0), no_range());
             assert!(client.has_marked_text());
             assert_eq!(typed(), "\u{e9}ni");
+            assert_eq!(view.route(&f7), Route::TextSystem, "it writes the composition in another script");
             client.insert_text(string("\u{4f60}").as_object(), no_range());
         }
         assert!(!client.has_marked_text());

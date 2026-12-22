@@ -67,18 +67,27 @@ pub enum Route {
     UiThenText,
 }
 
-/// Where a key press goes, given whether a text input has focus. Keys typed
-/// into the input go to the text system. A Command key goes to the Ui and
-/// the app, except the editing keys, which Command turns into line and
-/// document moves and which stay with the text system.
-pub fn route(editing: bool, key: &Key) -> Route {
+/// Where a key press goes, given whether a text input has focus and whether
+/// it holds a composition. Keys typed into the input go to the text system. A
+/// Command key goes to the Ui and the app, except the editing keys, which
+/// Command turns into line and document moves and which stay with the text
+/// system. The function keys type nothing, so they go to the Ui and the app
+/// too, but not during a composition: Japanese input turns one with them into
+/// another script.
+pub fn route(editing: bool, composing: bool, key: &Key) -> Route {
     match (editing, key.command) {
         (false, _) => Route::Ui,
+        (true, _) if !composing && is_function_key(&key.name) => Route::Ui,
         (true, true) if is_editing_motion(&key.name) => Route::TextSystem,
         (true, true) => Route::Ui,
         (true, false) if key.name == "tab" => Route::UiThenText,
         (true, false) => Route::TextSystem,
     }
+}
+
+/// Whether `name` is `f1` to `f12`, and not the letter.
+fn is_function_key(name: &str) -> bool {
+    name.len() > 1 && name.starts_with('f')
 }
 
 /// The keys that move the caret or delete in a text input.
@@ -110,6 +119,18 @@ pub fn key_name(key_code: u16, shortcut: &str) -> String {
         119 => "end",
         116 => "pageup",
         121 => "pagedown",
+        122 => "f1",
+        120 => "f2",
+        99 => "f3",
+        118 => "f4",
+        96 => "f5",
+        97 => "f6",
+        98 => "f7",
+        100 => "f8",
+        101 => "f9",
+        109 => "f10",
+        103 => "f11",
+        111 => "f12",
         _ => return shortcut.to_string(),
     };
     named.to_string()
@@ -310,6 +331,18 @@ mod tests {
     }
 
     #[test]
+    fn a_function_key_has_its_name_and_reaches_the_app_from_a_focused_input() {
+        let codes = [122, 120, 99, 118, 96, 97, 98, 100, 101, 109, 103, 111];
+        for (code, number) in codes.into_iter().zip(1..) {
+            let name = key_name(code, "\u{f704}");
+            assert_eq!(name, format!("f{number}"));
+            assert_eq!(route(true, false, &press(&name, false)), Route::Ui, "{name}");
+        }
+        assert_eq!(route(true, false, &press("f", false)), Route::TextSystem);
+        assert_eq!(route(true, true, &press("f7", false)), Route::TextSystem, "a composition has a use for it");
+    }
+
+    #[test]
     fn cancel_operation_is_the_escape_key_for_the_ui_and_other_selectors_are_not() {
         assert_eq!(key_for_selector("cancelOperation:").map(|k| k.name), Some("escape".to_string()));
         assert_eq!(key_for_selector("insertBacktab:"), None);
@@ -394,9 +427,9 @@ mod tests {
 
     #[test]
     fn with_nothing_focused_every_key_goes_to_the_ui_first() {
-        assert_eq!(route(false, &press("a", false)), Route::Ui);
-        assert_eq!(route(false, &press("s", true)), Route::Ui);
-        assert_eq!(route(false, &press("left", true)), Route::Ui);
+        assert_eq!(route(false, false, &press("a", false)), Route::Ui);
+        assert_eq!(route(false, false, &press("s", true)), Route::Ui);
+        assert_eq!(route(false, false, &press("left", true)), Route::Ui);
     }
 
     #[test]
@@ -407,26 +440,26 @@ mod tests {
 
     #[test]
     fn a_key_typed_into_a_focused_input_goes_to_the_text_system() {
-        assert_eq!(route(true, &press("a", false)), Route::TextSystem);
-        assert_eq!(route(true, &press("space", false)), Route::TextSystem);
-        assert_eq!(route(true, &press("escape", false)), Route::TextSystem);
+        assert_eq!(route(true, false, &press("a", false)), Route::TextSystem);
+        assert_eq!(route(true, false, &press("space", false)), Route::TextSystem);
+        assert_eq!(route(true, false, &press("escape", false)), Route::TextSystem);
     }
 
     #[test]
     fn tab_in_a_focused_input_goes_to_the_ui_and_then_the_text_system() {
-        assert_eq!(route(true, &press("tab", false)), Route::UiThenText);
+        assert_eq!(route(true, false, &press("tab", false)), Route::UiThenText);
     }
 
     #[test]
     fn a_command_key_in_a_focused_input_goes_to_the_ui_not_the_text_system() {
-        assert_eq!(route(true, &press("s", true)), Route::Ui);
-        assert_eq!(route(true, &press("z", true)), Route::Ui);
+        assert_eq!(route(true, false, &press("s", true)), Route::Ui);
+        assert_eq!(route(true, false, &press("z", true)), Route::Ui);
     }
 
     #[test]
     fn command_motions_in_a_focused_input_stay_with_the_text_system() {
         for name in ["left", "right", "up", "down", "home", "end", "backspace", "delete", "pageup", "pagedown"] {
-            assert_eq!(route(true, &press(name, true)), Route::TextSystem, "{name}");
+            assert_eq!(route(true, false, &press(name, true)), Route::TextSystem, "{name}");
         }
     }
 
@@ -434,8 +467,8 @@ mod tests {
     fn option_and_shift_keys_are_typed_into_a_focused_input() {
         let option = Key { name: "a".into(), option: true, ..Default::default() };
         let shift = Key { name: "a".into(), shift: true, ..Default::default() };
-        assert_eq!(route(true, &option), Route::TextSystem);
-        assert_eq!(route(true, &shift), Route::TextSystem);
+        assert_eq!(route(true, false, &option), Route::TextSystem);
+        assert_eq!(route(true, false, &shift), Route::TextSystem);
     }
 }
 

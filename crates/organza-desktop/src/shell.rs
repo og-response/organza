@@ -981,7 +981,7 @@ mod tests {
     }
 
     #[test]
-    fn page_up_and_page_down_go_to_the_app_even_with_an_input_focused() {
+    fn page_keys_and_function_keys_go_to_the_app_even_with_an_input_focused() {
         let seen = Rc::new(RefCell::new(Vec::new()));
         let root = div().size_full();
         let mut shell = shell_with(root, Box::new(Recorder { seen: seen.clone() }), Vec::new());
@@ -990,7 +990,8 @@ mod tests {
         shell.ui().focus(input);
         shell.key(&named("pageup"));
         shell.key(&named("pagedown"));
-        assert_eq!(*seen.borrow(), vec!["pageup".to_string(), "pagedown".to_string()]);
+        shell.key(&named("f5"));
+        assert_eq!(*seen.borrow(), ["pageup", "pagedown", "f5"]);
     }
 
     #[test]

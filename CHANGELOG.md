@@ -94,3 +94,4 @@ and [ROADMAP.md](ROADMAP.md#done).
   for changes.
 - `load_image_covering` and `decode_image_covering` in `organza-macos`: an image decoded to fill a box, without what the
   box would cut off.
+- `Key` names the function keys, `f1` to `f12`: in `App::key`, `on_key`, key bindings and menus, on every platform.

@@ -866,9 +866,13 @@ fn panel(ui: &mut Ui) {
 ```
 
 Key names are `tab`, `enter`, `space`, `escape`, `left`, `right`, `up`,
-`down`, `backspace`, `delete`, `home`, `end`, `pageup` and `pagedown`. Any other
-key is named by its character. `Key` also has `shift`, `control`, `option` and
-`command` flags.
+`down`, `backspace`, `delete`, `home`, `end`, `pageup`, `pagedown`, and `f1` to
+`f12`. Any other key is named by its character. `Key` also has `shift`,
+`control`, `option` and `command` flags. The function keys type nothing, so the
+app hears them while an input has the focus too, but not in the middle of a
+composition, such as of Japanese, which has uses for them. macOS keeps some of
+them for itself (brightness, volume) unless the user holds Fn or turns that off
+in System Settings.
 
 ### Key bindings
 

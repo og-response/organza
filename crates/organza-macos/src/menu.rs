@@ -173,6 +173,18 @@ fn key_text(name: &str) -> Option<String> {
         "end" => '\u{f72b}',
         "pageup" => '\u{f72c}',
         "pagedown" => '\u{f72d}',
+        "f1" => '\u{f704}',
+        "f2" => '\u{f705}',
+        "f3" => '\u{f706}',
+        "f4" => '\u{f707}',
+        "f5" => '\u{f708}',
+        "f6" => '\u{f709}',
+        "f7" => '\u{f70a}',
+        "f8" => '\u{f70b}',
+        "f9" => '\u{f70c}',
+        "f10" => '\u{f70d}',
+        "f11" => '\u{f70e}',
+        "f12" => '\u{f70f}',
         _ => return None,
     };
     Some(named.to_string())
@@ -368,6 +380,8 @@ mod tests {
             ("end", "\u{f72b}"),
             ("pageup", "\u{f72c}"),
             ("pagedown", "\u{f72d}"),
+            ("f1", "\u{f704}"),
+            ("f12", "\u{f70f}"),
         ];
         for (name, text) in expected {
             assert_eq!(equivalent(&shortcut(name)).map(|(t, _)| t), Some(text.to_string()), "{name}");
@@ -379,7 +393,7 @@ mod tests {
         for name in organza::KEY_NAMES {
             assert!(equivalent(&shortcut(name)).is_some(), "{name}");
         }
-        assert_eq!(organza::KEY_NAMES.len(), 14);
+        assert_eq!(organza::KEY_NAMES.len(), 26);
     }
 
     #[test]

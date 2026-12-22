@@ -23,6 +23,18 @@ pub const KEY_NAMES: &[&str] = &[
     "end",
     "pageup",
     "pagedown",
+    "f1",
+    "f2",
+    "f3",
+    "f4",
+    "f5",
+    "f6",
+    "f7",
+    "f8",
+    "f9",
+    "f10",
+    "f11",
+    "f12",
 ];
 
 /// Whether `name` is a key name that [`Key`] has: one character, or one of [`KEY_NAMES`].
@@ -32,7 +44,8 @@ pub fn is_key_name(name: &str) -> bool {
 
 /// A key press, as the focused node sees it. `name` is "tab", "enter",
 /// "space", "escape", "left", "right", "up", "down", "backspace", "delete",
-/// "home", "end", "pageup" or "pagedown". Any other key is named by its character.
+/// "home", "end", "pageup", "pagedown", or "f1" to "f12". Any other key is named
+/// by its character.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Key {
     /// The key's name, as listed on [`Key`], or the character it types.
@@ -87,8 +100,9 @@ impl Key {
             "end" => ("↘", "End"),
             "pageup" => ("⇞", "Page Up"),
             "pagedown" => ("⇟", "Page Down"),
-            character => {
-                label.extend(character.chars().flat_map(char::to_uppercase));
+            // A character, or a function key.
+            name => {
+                label.extend(name.chars().flat_map(char::to_uppercase));
                 return label;
             }
         };
