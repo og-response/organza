@@ -97,3 +97,4 @@ and [ROADMAP.md](ROADMAP.md#done).
 - `Key` names the function keys, `f1` to `f12`: in `App::key`, `on_key`, key bindings and menus, on every platform.
 - `El::disabled` and `Ui::set_disabled`: a node and all it holds is off for the pointer, the keyboard and a screen
   reader, and on again.
+- `Ui::dismiss_on_resize`: an overlay at a point is dismissed when the window changes its size. A context menu is.

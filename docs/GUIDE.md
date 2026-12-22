@@ -1152,7 +1152,8 @@ fn saved_notice(ui: &mut Ui) -> NodeId {
 ```
 
 `close_overlay` removes it. An overlay with an `owner` closes by itself when
-its owner is removed.
+its owner is removed. `Ui::dismiss_on_resize` has `on_dismiss` run when the window
+changes its size too, for an overlay that stands at a point, such as a context menu.
 
 An overlay can hang from a node with an `Anchor`. It sits `gap` px below the
 anchor's border box, or above it when there is no room below, and follows the

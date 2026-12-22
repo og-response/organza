@@ -41,6 +41,8 @@ pub(crate) struct OpenOverlay {
     pub owner: Option<NodeId>,
     /// The anchor the overlay follows, and where it is in placing itself.
     pub anchor: Option<AnchorState>,
+    /// See [`Ui::dismiss_on_resize`].
+    pub ends_on_resize: bool,
 }
 
 /// What lies under a point when the overlays are looked at first.
@@ -73,12 +75,39 @@ impl Ui {
             let style = self.style(id)?.clone();
             Some(AnchorState::new(anchor, self.own_limits(id)?, style))
         });
-        self.open_overlays.push(OpenOverlay { id, modal, return_focus, owner: options.owner, anchor });
+        self.open_overlays.push(OpenOverlay {
+            id,
+            modal,
+            return_focus,
+            owner: options.owner,
+            anchor,
+            ends_on_resize: false,
+        });
         if modal {
             self.set_focus(NONE, false);
         }
         self.close_orphans();
         id
+    }
+
+    /// Has the dismiss handler of the overlay `id` called when the window
+    /// changes its size, as a press outside does: for an overlay at a point,
+    /// such as a context menu, which would be out of place then. One with an
+    /// [`Anchor`] follows its node and does not need it.
+    pub fn dismiss_on_resize(&mut self, id: NodeId) {
+        if let Some(open) = self.open_overlays.iter_mut().find(|o| o.id == id) {
+            open.ends_on_resize = true;
+        }
+    }
+
+    /// Dismisses the overlays that end with the size of the window, the topmost first.
+    pub(crate) fn dismiss_resized(&mut self) {
+        let ending: Vec<NodeId> = self.open_overlays.iter().filter(|o| o.ends_on_resize).map(|o| o.id).collect();
+        for id in ending.into_iter().rev() {
+            if let Some(n) = self.resolve(id) {
+                self.call_handler(n, |h| &mut h.on_dismiss, |ui, id, h| h(ui, id));
+            }
+        }
     }
 
     /// Closes the overlays whose owner is no longer live, the first one at a

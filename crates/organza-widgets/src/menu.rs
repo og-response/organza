@@ -93,9 +93,9 @@ impl Theme {
     ///
     /// A click, Enter, Space or the item's own key closes the menu, gives the
     /// focus back and runs the item. Down, Up, Home, End and the first letter
-    /// move the highlight, which follows the pointer too. Escape and a press
-    /// outside close the menu. Returns the menu, which `Ui::close_overlay`
-    /// closes from code.
+    /// move the highlight, which follows the pointer too. Escape, a press
+    /// outside and another size of the window close the menu. Returns the menu,
+    /// which `Ui::close_overlay` closes from code.
     pub fn open_menu(&self, ui: &mut Ui, at: Point, menu: Menu) -> NodeId {
         let enabled = menu.items.iter().map(|item| !item.is_separator() && item.is_enabled(ui)).collect();
         let popup = Rc::new(Popup { menu, enabled, pointer: Cell::new(None) });
@@ -131,6 +131,7 @@ impl Theme {
         });
         // The menu itself has the focus while no item is highlighted, so that it gets the keys.
         ui.focus(node);
+        ui.dismiss_on_resize(node);
         node
     }
 
@@ -409,6 +410,14 @@ mod tests {
             click_on(&mut o.ui, row);
         }
         assert!(o.ui.is_live(o.menu) && o.ran.borrow().is_empty());
+    }
+
+    #[test]
+    fn another_size_of_the_window_closes_it_and_gives_the_focus_back() {
+        let mut o = open_at(point(20., 20.));
+        o.ui.set_viewport(organza::size(500., 300.), 1.);
+        assert!(!o.ui.is_live(o.menu));
+        assert_eq!(o.ui.focused(), Some(o.page));
     }
 
     #[test]

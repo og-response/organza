@@ -993,7 +993,7 @@ impl Ui {
         if viewport == self.viewport && scale == self.scale {
             return;
         }
-        let rescaled = scale != self.scale;
+        let (rescaled, resized) = (scale != self.scale, viewport != self.viewport);
         self.viewport = viewport;
         self.scale = scale;
         self.mark_layout(self.root);
@@ -1002,6 +1002,9 @@ impl Ui {
             self.mark_all_for_encode();
         }
         self.wants_frame = true;
+        if resized {
+            self.dismiss_resized();
+        }
     }
 
     fn alloc_layer(&mut self, root: u32, kind: LayerKind) -> u32 {
