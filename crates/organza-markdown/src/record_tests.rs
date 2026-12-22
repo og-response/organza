@@ -1,5 +1,6 @@
-//! Answers recorded from pulldown-cmark 0.13.6. `record.txt` has a line for each text here, with the blocks that came
-//! of it. The file was made with these texts on the crate as it was when that library read them for it.
+//! Answers recorded from pulldown-cmark 0.13.6, which the parser follows. `record.txt` has a line for each text here,
+//! with the blocks that came of it. The file was made with these texts on the crate as it was when that library read
+//! them for it. `DIFFERENCES` has the texts that are read another way now.
 //!
 //! An answer is short: `P`, `H1` to `H6`, `C`, `L`, `Q`, `T` and `R` are the kinds of blocks, `-`, `x` and `o` the
 //! items of a list, and `b`, `i`, `s` and `c` the styles of the text after them. An `@` comes before an address.
@@ -119,29 +120,123 @@ fn more_examples() -> Vec<String> {
     std::iter::once(windows.into()).chain(deep).collect()
 }
 
-/// Texts that the library reads against the CommonMark specification or against its own rules, with its answers.
-const ODD: &[(&str, &str)] = &[
-    ("# a\t", r#"H1"a\t""#),
-    ("~~a~ b~~ c", r#"P"~~a~ b~~ c""#),
-    ("> a <!-- b\n> c --> d", r#"Q(P"a <!-- b\n> c --> d")"#),
-    ("- a <?b\n  c?>", r#"L[-(P"a <?b\n  c?>")]"#),
-    ("[a]\\[b]\n\n[a]: /u\n\n[b]: /v", r#"P"a"@"/v""#),
-    ("[a]\\[]\n\n[a]: /u", r#"P"a"@"/u""#),
-    ("- [x] a\n  ===", r#"L[-(H1"a")]"#),
-    ("- [ ] | a |\n  |---|", r#"L[-(TN[|"a"/])]"#),
-    ("[*a*\\\n](u)", r#"Pi"a"@"u""\\"@"u""#),
-    ("| <b c=\"\\|\"> | <ab:\\|> |\n|---|---|", r#"TNN[|"<b c=\"\\|\">"|"ab:\\|"@"ab:\\|"/]"#),
-    ("- a\n- [](b)", r#"L[-(P"a")-()]"#),
-    ("- ``a\n ``", r#"L[-(Pc"a ")]"#),
-    ("`a\r\nb`", r#"Pc"a  b""#),
-    ("a <b\r\nc>", r#"P"a <b\r\nc>""#),
-    ("a <!-- b\rc -->", r#"P"a <!-- b\rc -->""#),
-    ("a <![CDATA[b]>*c*]]>", r#"P"a <![CDATA[b]>"i"c""]]>""#),
-    ("a*\u{1b4e}b*", "P\"a\"i\"\u{1b4e}b\""),
+/// A text that is read another way than the library reads it, on purpose.
+struct Difference {
+    why: &'static str,
+    text: &'static str,
+    /// The answer of the library, and that of this crate.
+    library: &'static str,
+    ours: &'static str,
+}
+
+/// All the ways in which the library is not followed. The specification is that of CommonMark 0.31.2.
+const DIFFERENCES: &[Difference] = &[
+    Difference {
+        why: "The specification takes white space off the end of a heading. The library leaves a tab.",
+        text: "# a\t",
+        library: r#"H1"a\t""#,
+        ours: r#"H1"a""#,
+    },
+    Difference {
+        why: "Marks of another length cannot be the partner of `~~`. The library forgets the `~~` when a `~` comes.",
+        text: "~~a~ b~~ c",
+        library: r#"P"~~a~ b~~ c""#,
+        ours: r#"Ps"a~ b"" c""#,
+    },
+    Difference {
+        why: "The mark of a quote is no part of the text in it. The library has it in a comment of several lines.",
+        text: "> a <!-- b\n> c --> d",
+        library: r#"Q(P"a <!-- b\n> c --> d")"#,
+        ours: r#"Q(P"a <!-- b\nc --> d")"#,
+    },
+    Difference {
+        why: "Nor is the indent of an item, which the library has in an instruction.",
+        text: "- a <?b\n  c?>",
+        library: r#"L[-(P"a <?b\n  c?>")]"#,
+        ours: r#"L[-(P"a <?b\nc?>")]"#,
+    },
+    Difference {
+        why: r"A bracket after a `\` is text. The library takes it for the label of the link before it.",
+        text: "[a]\\[b]\n\n[a]: /u\n\n[b]: /v",
+        library: r#"P"a"@"/v""#,
+        ours: r#"P"a"@"/u""[b]""#,
+    },
+    Difference {
+        why: "The same for an empty label.",
+        text: "[a]\\[]\n\n[a]: /u",
+        library: r#"P"a"@"/u""#,
+        ours: r#"P"a"@"/u""[]""#,
+    },
+    Difference {
+        why: "The box of a task is drawn whatever its text is. The library drops it when that is a heading.",
+        text: "- [x] a\n  ===",
+        library: r#"L[-(H1"a")]"#,
+        ours: r#"L[x(H1"a")]"#,
+    },
+    Difference {
+        why: "Or a table.",
+        text: "- [ ] | a |\n  |---|",
+        library: r#"L[-(TN[|"a"/])]"#,
+        ours: r#"L[o(TN[|"a"/])]"#,
+    },
+    Difference {
+        why: r"A `\` before the end of a line breaks the line. The library shows it at the end of the text of a link.",
+        text: "[*a*\\\n](u)",
+        library: r#"Pi"a"@"u""\\"@"u""#,
+        ours: r#"Pi"a"@"u""\n"@"u""#,
+    },
+    Difference {
+        why: r"GitHub's specification has `\|` as a `|` everywhere in a cell. The library leaves the `\` in tags.",
+        text: "| <b c=\"\\|\"> | <ab:\\|> |\n|---|---|",
+        library: r#"TNN[|"<b c=\"\\|\">"|"ab:\\|"@"ab:\\|"/]"#,
+        ours: r#"TNN[|"<b c=\"|\">"|"ab:|"@"ab:|"/]"#,
+    },
+    Difference {
+        why: "A paragraph of nothing but a link without a text is one. The library drops it in a list.",
+        text: "- a\n- [](b)",
+        library: r#"L[-(P"a")-()]"#,
+        ours: r#"L[-(P"a")-(P)]"#,
+    },
+    Difference {
+        why: "Code keeps the spaces a line starts with. The library drops them when nothing else is in the line.",
+        text: "- ``a\n ``",
+        library: r#"L[-(Pc"a ")]"#,
+        ours: r#"L[-(Pc"a  ")]"#,
+    },
+    Difference {
+        why: "A carriage return and a line feed are one line end. The library makes two spaces of them in code.",
+        text: "`a\r\nb`",
+        library: r#"Pc"a  b""#,
+        ours: r#"Pc"a b""#,
+    },
+    Difference {
+        why: "And has both in a tag, which would be drawn as two lines.",
+        text: "a <b\r\nc>",
+        library: r#"P"a <b\r\nc>""#,
+        ours: r#"P"a <b\nc>""#,
+    },
+    Difference {
+        why: "A carriage return alone is a line end too.",
+        text: "a <!-- b\rc -->",
+        library: r#"P"a <!-- b\rc -->""#,
+        ours: r#"P"a <!-- b\nc -->""#,
+    },
+    Difference {
+        why: "A CDATA section ends with `]]>`. That of the library ends with `]>` too.",
+        text: "a <![CDATA[b]>*c*]]>",
+        library: r#"P"a <![CDATA[b]>"i"c""]]>""#,
+        ours: r#"P"a <![CDATA[b]>*c*]]>""#,
+    },
+    Difference {
+        why: "The punctuation is that of Unicode 16. The table of the library is older.",
+        text: "a*\u{1b4e}b*",
+        library: "P\"a\"i\"\u{1b4e}b\"",
+        ours: "P\"a*\u{1b4e}b*\"",
+    },
 ];
 
 /// The parts that random texts are made of, with a `·` between them. Each line is for texts of one kind.
-const PARTS: [&str; 8] = [
+pub(crate) const PARTS: [&str; 8] = [
     "*·**·_·__·***·a·b· · ·.·(·)·é·“·`·[x](u)·~~·\n",
     "[a·[b·![c·]·](u)·](<v w>)·][a]·[a]·[b]·(·)· ·*·`·\"·'·\n·d",
     "|·|· | ·-·--·\n·\n·\n|·:·a·b· ·\\|·`·*·\n|--|--|·\n|a|b|·\n\n",
@@ -156,28 +251,43 @@ const PARTS: [&str; 8] = [
 const RANDOM: usize = 3000;
 const CUT: usize = 300;
 
-fn random_text(seed: usize) -> String {
-    let mut state = (seed as u64 + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15);
-    let mut below = |n: usize| {
-        state ^= state << 13;
-        state ^= state >> 7;
-        state ^= state << 17;
-        (state >> 20) as usize % n
-    };
-    let parts = PARTS.map(|parts| parts.split('·').collect::<Vec<_>>());
-    let len = 3 + below(if seed < CUT { 14 } else { 20 });
+pub(crate) struct Rng(u64);
+
+impl Rng {
+    pub fn new(seed: usize) -> Rng {
+        Rng((seed as u64 + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15))
+    }
+
+    pub fn below(&mut self, n: usize) -> usize {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        (self.0 >> 20) as usize % n
+    }
+}
+
+/// A part of the random texts of this kind.
+pub(crate) fn part(rng: &mut Rng, kind: usize) -> &'static str {
+    let parts = PARTS[kind];
+    parts.split('·').nth(rng.below(parts.split('·').count())).unwrap()
+}
+
+pub(crate) fn random_text(seed: usize) -> String {
+    let mut rng = Rng::new(seed);
+    let len = 3 + rng.below(if seed < CUT { 14 } else { 20 });
     // Some have parts of all kinds.
-    let is_mixed = below(4) == 0;
+    let is_mixed = rng.below(4) == 0;
+    let kind = |rng: &mut Rng| if is_mixed { rng.below(PARTS.len()) } else { seed % PARTS.len() };
     (0..len)
         .map(|_| {
-            let parts = &parts[if is_mixed { below(PARTS.len()) } else { seed % PARTS.len() }];
-            parts[below(parts.len())]
+            let kind = kind(&mut rng);
+            part(&mut rng, kind)
         })
         .collect()
 }
 
 /// Each text, and whether it is also cut after each character.
-fn texts() -> impl Iterator<Item = (String, bool)> {
+pub(crate) fn texts() -> impl Iterator<Item = (String, bool)> {
     let examples = EXAMPLES.iter().map(|s| (s.to_string(), true));
     let more = more_examples().into_iter().map(|s| (s, false));
     examples.chain(more).chain((0..RANDOM).map(|seed| (random_text(seed), seed < CUT)))
@@ -218,10 +328,37 @@ fn the_blocks_are_those_that_were_recorded() {
 }
 
 #[test]
-fn the_odd_answers_are_those_of_the_library() {
-    for &(text, answer) in ODD {
-        assert_eq!(show(&parse(text)), answer, "{text:?}");
+fn the_blocks_differ_from_those_of_the_library_only_where_they_should() {
+    for Difference { why, text, library, ours } in DIFFERENCES {
+        assert_ne!(library, ours, "{text:?}");
+        assert_eq!(show(&parse(text)), *ours, "{text:?}: {why}");
     }
+}
+
+/// The library counts only the spaces, the escapes and the letters past ASCII of a label.
+#[test]
+fn a_label_has_999_characters_at_most() {
+    let is_link = |label: &str| parse(&format!("[{label}]\n\n[{label}]: /u")).len() == 1;
+    assert!(is_link(&"a".repeat(999)) && is_link(&"é".repeat(999)));
+    assert!(!is_link(&"a".repeat(1000)) && !is_link(&"é".repeat(1000)));
+}
+
+/// The library stops to put addresses in when they make more text than the source has, or 100 KB. Here each address
+/// is in memory once.
+#[test]
+fn every_link_gets_its_address() {
+    let source = "[a]: /".to_string() + &"u".repeat(1000) + "\n\n" + &"[a] ".repeat(1000);
+    let [Block::Paragraph(runs)] = &parse(&source)[..] else { panic!("no paragraph") };
+    assert_eq!(runs.iter().filter(|run| run.link.is_some()).count(), 1000);
+}
+
+/// The library ends such a table. A row without its last cells is drawn the same as one with empty cells.
+#[test]
+fn rows_that_are_too_short_get_cells_only_up_to_a_limit() {
+    let wide = "a|".repeat(1000) + "\n" + &"-|".repeat(1000) + "\n";
+    let [Block::Table { rows, .. }] = &parse(&(wide + &"b\n".repeat(1000)))[..] else { panic!("no table") };
+    assert_eq!(rows.len(), 1001);
+    assert!(rows.iter().map(Vec::len).sum::<usize>() < 300_000);
 }
 
 pub(crate) fn show(blocks: &[Block]) -> String {

@@ -1,20 +1,12 @@
 //! The source as a list of blocks, which the view compares and draws.
 
-use std::cell::Cell;
-use std::rc::Rc;
-
-use pulldown_cmark::{Alignment, CodeBlockKind, CowStr, Event, HeadingLevel, OffsetIter, Options, Parser, Tag, TagEnd};
-
-/// A run of text with one style.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub(crate) struct Inline {
-    pub text: String,
-    pub bold: bool,
-    pub italic: bool,
-    pub code: bool,
-    pub strike: bool,
-    pub link: Option<String>,
-}
+pub(crate) use crate::blocks::Align;
+use crate::blocks::{Blocks, Event, MAX_DEPTH, Piece};
+pub(crate) use crate::inline::Inline;
+use crate::inline::Reader;
+use crate::links::{Links, TopBlock};
+use crate::scan::{count, unescape};
+use crate::work;
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Item {
@@ -39,42 +31,21 @@ pub(crate) enum Block {
     Quote(Vec<Block>),
     /// The rows, the header first. Each cell is a paragraph.
     Table {
-        aligns: Vec<Alignment>,
+        aligns: Vec<Align>,
         rows: Vec<Vec<Vec<Inline>>>,
     },
     Rule,
-}
-
-/// Nesting deeper than this is drawn at this depth: layout walks the tree by recursion.
-const MAX_DEPTH: usize = 24;
-
-struct Reader<'a> {
-    events: std::iter::Peekable<Events<'a>>,
-    depth: usize,
-}
-
-/// The events of a source. It keeps where the last one that was read starts.
-struct Events<'a> {
-    parser: OffsetIter<'a>,
-    at: Rc<Cell<usize>>,
-}
-
-impl<'a> Iterator for Events<'a> {
-    type Item = Event<'a>;
-
-    fn next(&mut self) -> Option<Event<'a>> {
-        let (event, range) = self.parser.next()?;
-        self.at.set(range.start);
-        Some(event)
-    }
 }
 
 /// A source that is read again as it grows.
 #[derive(Default)]
 pub(crate) struct Source {
     text: String,
-    /// How many blocks come before the last one whose first two lines are complete, and where that one starts.
-    last: (usize, usize),
+    /// The last top block whose first two lines are complete.
+    last: TopBlock,
+    links: Links,
+    blocks: Blocks,
+    reader: Reader,
 }
 
 impl Source {
@@ -82,259 +53,168 @@ impl Source {
     /// were, and the blocks after them. When the source only grew, blocks that
     /// can no longer change are not read again.
     pub fn set(&mut self, text: &str) -> (usize, Vec<Block>) {
-        // The address of a link can stand anywhere below it, so then all is read.
-        let grew = text.starts_with(&self.text) && !text.contains("]:");
-        let (kept, from) = if grew { self.last } else { (0, 0) };
-        let (blocks, (before, start)) = read(&text[from..]);
-        self.last = (kept + before, from + start);
-        self.text.clear();
-        self.text.push_str(text);
-        (kept, blocks)
+        if let Some(more) = text.strip_prefix(self.text.as_str()) {
+            self.text.push_str(more);
+        } else {
+            self.last = TopBlock::default();
+            self.text.clear();
+            self.text.push_str(text);
+        }
+        let mut from = self.last;
+        let before = self.links.forget_from(from.start);
+        self.blocks.read(&self.text, from.start, &mut self.links);
+        // The address of a link can stand anywhere below it.
+        if let Some(changed) = self.links.first_changed(&before, from.start) {
+            from = changed;
+            self.links.forget_from(from.start);
+            self.blocks.read(&self.text, from.start, &mut self.links);
+        }
+        let last = self.blocks.tops.iter().rposition(|top| has_two_lines(&self.text[top.start..]));
+        let mut builder = Builder {
+            text: &self.text,
+            blocks: &self.blocks,
+            reader: &mut self.reader,
+            links: &mut self.links,
+            top: from,
+            next: 0,
+        };
+        let mut out = Vec::new();
+        for (k, top) in self.blocks.tops.iter().enumerate() {
+            builder.top = TopBlock { index: from.index + out.len(), start: top.start };
+            if Some(k) == last {
+                self.last = builder.top;
+            }
+            let end = self.blocks.tops.get(k + 1).map_or(self.blocks.events.len(), |next| next.event);
+            while builder.next < end {
+                builder.block(&mut out, 0);
+            }
+        }
+        self.blocks.trim();
+        self.reader.trim();
+        (from.index, out)
     }
+}
+
+/// Whether the first two lines of `text` are complete. Until then a block can still join the one before it: the
+/// second line is what makes a table.
+fn has_two_lines(text: &str) -> bool {
+    let line = |at| at + count(text.as_bytes(), at, |b| b != b'\n') + 1;
+    line(line(0)) <= text.len()
 }
 
 /// The blocks of `source`.
 #[cfg(test)]
 pub(crate) fn parse(source: &str) -> Vec<Block> {
-    read(source).0
+    Source::default().set(source).1
 }
 
-/// The blocks of `source`, how many of them come before the last one whose
-/// first two lines are complete, and the start of that one.
-fn read(source: &str) -> (Vec<Block>, (usize, usize)) {
-    let options = Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
-    let at = Rc::new(Cell::new(0));
-    let events = Events { parser: Parser::new_ext(source, options).into_offset_iter(), at: at.clone() };
-    let mut reader = Reader { events: events.peekable(), depth: 0 };
-    let mut out = Vec::new();
-    let mut last = (0, 0);
-    // At the top every block is a tag or a rule, so each round reads one.
-    while reader.events.peek().is_some() {
-        let start = source[..at.get()].rfind('\n').map_or(0, |i| i + 1);
-        // Until its first two lines are complete, it can still join the block
-        // before it: the second line is what makes a table.
-        if source[start..].matches('\n').nth(1).is_some() {
-            last = (out.len(), start);
-        }
-        match reader.events.next() {
-            Some(Event::Start(tag)) => reader.block(tag, &mut out, &mut None),
-            Some(Event::Rule) => out.push(Block::Rule),
-            _ => {}
-        }
-    }
-    (out, last)
+/// Makes the blocks from their events.
+struct Builder<'a> {
+    text: &'a str,
+    blocks: &'a Blocks,
+    reader: &'a mut Reader,
+    links: &'a mut Links,
+    /// The top block that is made now, and the event that is read next.
+    top: TopBlock,
+    next: usize,
 }
 
-impl Reader<'_> {
-    /// Reads blocks up to the end of the block around them. A text with no
-    /// paragraph around it, as in a tight list, makes one. The second value
-    /// is the task marker, if the blocks start with one.
-    fn blocks(&mut self) -> (Vec<Block>, Option<bool>) {
-        let mut out: Vec<Block> = Vec::new();
-        let mut task = None;
-        let mut loose: Vec<Inline> = Vec::new();
-        while let Some(event) = self.events.peek() {
-            let inline = matches!(
-                event,
-                Event::Text(_)
-                    | Event::Code(_)
-                    | Event::InlineHtml(_)
-                    | Event::SoftBreak
-                    | Event::HardBreak
-                    | Event::Start(
-                        Tag::Emphasis | Tag::Strong | Tag::Strikethrough | Tag::Link { .. } | Tag::Image { .. }
-                    )
-            );
-            if inline {
-                self.inline(&mut loose);
-                continue;
-            }
-            let Some(event) = self.events.next() else { break };
-            if let Event::TaskListMarker(done) = event {
-                task = Some(done);
-                continue;
-            }
-            if !loose.is_empty() {
-                out.push(Block::Paragraph(std::mem::take(&mut loose)));
-            }
-            match event {
-                Event::End(_) => return (out, task),
-                Event::Rule => out.push(Block::Rule),
-                Event::Html(html) => push_html(&mut out, &html),
-                Event::Start(tag) => self.block(tag, &mut out, &mut task),
-                _ => {}
-            }
-        }
-        if !loose.is_empty() {
-            out.push(Block::Paragraph(loose));
-        }
-        (out, task)
+impl Builder<'_> {
+    fn event(&mut self) -> Event {
+        work::add(1);
+        self.next += 1;
+        self.blocks.events[self.next - 1]
     }
 
-    fn block(&mut self, tag: Tag, out: &mut Vec<Block>, task: &mut Option<bool>) {
-        match tag {
-            Tag::Paragraph => {
-                if let Some(&Event::TaskListMarker(done)) = self.events.peek() {
-                    *task = Some(done);
-                    self.events.next();
-                }
-                out.push(Block::Paragraph(self.inlines()));
+    fn inlines(&mut self, piece: Piece) -> Vec<Inline> {
+        self.reader.runs(self.blocks.get(self.text, piece), self.links, self.top)
+    }
+
+    /// Makes the block that starts here. HTML makes one for each line that is not empty.
+    fn block(&mut self, out: &mut Vec<Block>, depth: usize) {
+        match self.event() {
+            Event::Paragraph(text) => out.push(Block::Paragraph(self.inlines(text))),
+            Event::Heading(level, text) => out.push(Block::Heading(level, self.inlines(text))),
+            Event::Code(words, code) => {
+                let lang = first_word(&unescape(self.blocks.get(self.text, words)));
+                let code = self.blocks.get(self.text, code);
+                work::add(code.len());
+                out.push(Block::Code { lang, code: code.strip_suffix('\n').unwrap_or(code).into() });
             }
-            Tag::Heading { level, .. } => out.push(Block::Heading(level_of(level), self.inlines())),
-            Tag::CodeBlock(kind) => {
-                let lang = match kind {
-                    CodeBlockKind::Fenced(info) => first_word(&info),
-                    CodeBlockKind::Indented => String::new(),
-                };
-                let mut code = self.plain_text();
-                if code.ends_with('\n') {
-                    code.pop();
-                }
-                out.push(Block::Code { lang, code });
-            }
-            Tag::List(start) => {
+            Event::List(start) => {
                 let mut items = Vec::new();
-                while let Some(Event::Start(Tag::Item)) = self.events.next() {
-                    let (blocks, task) = self.nested();
-                    items.push(Item { task, blocks });
+                while let Event::Item(task) = self.event() {
+                    let (blocks, is_flat) = self.nested(depth);
+                    items.push(Item { task: task.filter(|_| !is_flat), blocks });
                 }
                 out.push(Block::List { start, items });
             }
-            Tag::BlockQuote(_) => {
-                let blocks = self.nested().0;
-                out.push(Block::Quote(blocks));
-            }
-            Tag::Table(aligns) => {
-                let rows = self.rows();
-                out.push(Block::Table { aligns, rows });
-            }
-            // A block of HTML holds its text as it is written.
-            _ => out.extend(self.blocks().0),
-        }
-    }
-
-    /// The blocks inside a list item or a quote. Past the depth limit, only their text.
-    fn nested(&mut self) -> (Vec<Block>, Option<bool>) {
-        if self.depth >= MAX_DEPTH {
-            let text = self.plain_text();
-            return (vec![Block::Paragraph(vec![Inline { text, ..Inline::default() }])], None);
-        }
-        self.depth += 1;
-        let read = self.blocks();
-        self.depth -= 1;
-        read
-    }
-
-    fn rows(&mut self) -> Vec<Vec<Vec<Inline>>> {
-        let mut rows = Vec::new();
-        while let Some(event) = self.events.next() {
-            match event {
-                Event::Start(Tag::TableHead | Tag::TableRow) => rows.push(Vec::new()),
-                Event::Start(Tag::TableCell) => {
-                    let cell = self.inlines();
-                    if let Some(row) = rows.last_mut() {
-                        row.push(cell);
+            Event::Quote => out.push(Block::Quote(self.nested(depth).0)),
+            Event::Table(first, end) => {
+                let mut rows = Vec::new();
+                while let Event::Row = self.event() {
+                    let mut row = Vec::with_capacity(end - first);
+                    while let Event::Cell(text) = self.event() {
+                        row.push(self.inlines(text));
                     }
+                    rows.push(row);
                 }
-                Event::End(TagEnd::Table) => break,
-                _ => {}
+                out.push(Block::Table { aligns: self.blocks.aligns[first..end].to_vec(), rows });
             }
+            Event::Html(spaces, line) => {
+                if spaces > 0 {
+                    out.push(plain(" ".repeat(spaces)));
+                }
+                let line = self.blocks.get(self.text, line).trim_end();
+                if !line.is_empty() {
+                    out.push(plain(line.into()));
+                }
+            }
+            Event::Rule => out.push(Block::Rule),
+            Event::Item(_) | Event::Row | Event::Cell(_) | Event::End => {}
         }
-        rows
     }
 
-    /// The text up to the end of the tag just opened, with the tags inside it left out.
+    /// The blocks inside a list item or a quote. Past the depth limit, only their text, and true.
+    fn nested(&mut self, depth: usize) -> (Vec<Block>, bool) {
+        if depth >= MAX_DEPTH {
+            return (vec![plain(self.plain_text())], true);
+        }
+        let mut out = Vec::new();
+        while !matches!(self.blocks.events[self.next], Event::End) {
+            self.block(&mut out, depth + 1);
+        }
+        self.next += 1;
+        (out, false)
+    }
+
+    /// The text up to the end of the block just opened, with the marks inside it left out.
     fn plain_text(&mut self) -> String {
         let mut out = String::new();
         let mut open = 1;
-        for event in self.events.by_ref() {
-            match event {
-                Event::Start(_) => open += 1,
-                Event::End(_) => {
-                    open -= 1;
-                    if open == 0 {
-                        break;
-                    }
+        while open > 0 {
+            match self.event() {
+                Event::Quote | Event::List(_) | Event::Item(_) | Event::Table(..) | Event::Row => open += 1,
+                Event::End => open -= 1,
+                Event::Paragraph(text) | Event::Heading(_, text) | Event::Cell(text) => {
+                    self.reader.plain(self.blocks.get(self.text, text), self.links, self.top, &mut out);
                 }
-                Event::Text(t) | Event::Code(t) | Event::Html(t) | Event::InlineHtml(t) => out.push_str(&t),
-                Event::SoftBreak | Event::HardBreak => out.push('\n'),
-                _ => {}
+                Event::Code(_, text) => out.push_str(self.blocks.get(self.text, text)),
+                Event::Html(spaces, text) => {
+                    out.extend(std::iter::repeat_n(' ', spaces));
+                    out.push_str(self.blocks.get(self.text, text));
+                }
+                Event::Rule => {}
             }
         }
         out
     }
-
-    /// The text up to the end of the tag just opened.
-    fn inlines(&mut self) -> Vec<Inline> {
-        let mut out = Vec::new();
-        while !matches!(self.events.peek(), None | Some(Event::End(_))) {
-            self.inline(&mut out);
-        }
-        self.events.next();
-        out
-    }
-
-    /// Reads one event of a text, and all that is inside it. The styles that
-    /// are open are a list, not calls, as an answer can nest them without limit.
-    fn inline(&mut self, out: &mut Vec<Inline>) {
-        let mut open = vec![Inline::default()];
-        for event in self.events.by_ref() {
-            let style = open.last().expect("the plain style stays");
-            match event {
-                Event::Text(t) | Event::InlineHtml(t) => push_text(out, style, &t, false),
-                Event::Code(t) => push_text(out, style, &t, true),
-                // A line break in the source is a space in the text.
-                Event::SoftBreak => push_text(out, style, " ", false),
-                Event::HardBreak => push_text(out, style, "\n", false),
-                Event::Start(tag) => {
-                    let mut style = style.clone();
-                    match tag {
-                        Tag::Strong => style.bold = true,
-                        Tag::Emphasis => style.italic = true,
-                        Tag::Strikethrough => style.strike = true,
-                        // An image is not loaded: its text links to it.
-                        Tag::Link { dest_url, .. } | Tag::Image { dest_url, .. } => {
-                            style.link = Some(dest_url.to_string());
-                        }
-                        _ => {}
-                    }
-                    open.push(style);
-                }
-                Event::End(_) => {
-                    open.pop();
-                }
-                _ => {}
-            }
-            if open.len() <= 1 {
-                return;
-            }
-        }
-    }
 }
 
-/// Adds `text` in `style`, to the last run if that one has the same style.
-fn push_text(out: &mut Vec<Inline>, style: &Inline, text: &str, code: bool) {
-    let same = |last: &Inline| {
-        (last.bold, last.italic, last.strike, last.code) == (style.bold, style.italic, style.strike, code)
-            && last.link == style.link
-    };
-    match out.last_mut() {
-        Some(last) if same(last) => last.text.push_str(text),
-        _ => out.push(Inline { text: text.into(), code, ..style.clone() }),
-    }
-}
-
-fn push_html(out: &mut Vec<Block>, html: &CowStr) {
-    let text = html.trim_end();
-    if !text.is_empty() {
-        out.push(Block::Paragraph(vec![Inline { text: text.into(), ..Inline::default() }]));
-    }
+fn plain(text: String) -> Block {
+    Block::Paragraph(vec![Inline { text, ..Inline::default() }])
 }
 
 fn first_word(info: &str) -> String {
     info.split([' ', ',', '{']).next().unwrap_or_default().to_lowercase()
-}
-
-fn level_of(level: HeadingLevel) -> u8 {
-    level as u8
 }
