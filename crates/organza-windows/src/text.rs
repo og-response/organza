@@ -1,4 +1,4 @@
-//! Shapes text with the system's fonts and those the app ships.
+//! Shapes text and draws its glyphs into the atlases, with the system's fonts and those the app ships.
 //!
 //! The fonts, their tables and the shaping of every script are DirectWrite's.
 //!
@@ -6,12 +6,15 @@
 //!   text lacks.
 //! - `faces` holds the faces in use, and what is read from each.
 //! - `shape` splits a text into runs, has DirectWrite shape them, and puts their glyphs in the order they are seen in.
+//! - `outline` reads the outline of a glyph, and `raster` draws it: grey, without hints, at a quarter of a pixel.
 //!
 //! What a text needs is made when the first one needs it, and [`TextBackend::release`] gives back all of it that can
-//! be made again: the atlases and the memory that shaping keeps.
+//! be made again: the atlases, what was read from the fonts and the memory that shaping keeps.
 
 mod faces;
 mod fonts;
+mod outline;
+mod raster;
 mod script;
 mod shape;
 
@@ -19,13 +22,18 @@ use std::borrow::Cow;
 
 use organza::Room;
 use organza::hash::FastMap;
-use organza::text::{AtlasGlyph, FontId, FontMetrics, FontSpec, GlyphKey, ShapedRun, TextBackend};
+use organza::text::{AtlasGlyph, FontId, FontMetrics, FontSpec, GlyphKey, SUBPIXEL_VARIANTS, ShapedRun, TextBackend};
 
 use crate::atlas::SharedAtlas;
 use crate::renderer::Renderer;
+use crate::sys::dwrite::Bounds;
 use faces::{Faces, Features, NO_FONT};
 use fonts::Fonts;
+use raster::{Placed, Raster, fits};
 use shape::Shaper;
+
+/// The longest side of a glyph that an atlas of masks can hold, in pixels.
+const MOST_MASK: usize = 4095;
 
 /// The text system: fonts, shaping and glyphs. Build it with [`Text::new`] for the system's fonts,
 /// [`Text::with_app_fonts`] to add those the app ships, or [`Text::with_fonts`] for those alone.
@@ -34,12 +42,18 @@ pub struct Text {
     faces: Faces,
     by_spec: FastMap<FontSpec, FontId>,
     shaper: Shaper,
+    raster: Raster,
+    /// The glyphs drawn, `None` for one without pixels.
+    glyphs: FastMap<GlyphKey, Option<AtlasGlyph>>,
     /// The atlases of letters and icons, and of emoji.
     mask: SharedAtlas,
     colour: SharedAtlas,
-    /// Whether a mask found no room since that was last asked.
+    /// Whether a glyph or a mask found no room since that was last asked.
     out_of_room: bool,
 }
+
+/// The atlas has no room for a glyph now. It is not remembered, so that a later frame tries again.
+struct NoRoom;
 
 impl Text {
     /// Text with the system's fonts, drawn into the atlases of `renderer`.
@@ -67,10 +81,50 @@ impl Text {
             fonts,
             faces: Faces::default(),
             by_spec: FastMap::default(),
+            raster: Raster::default(),
+            glyphs: FastMap::default(),
             mask,
             colour,
             out_of_room: false,
         }
+    }
+
+    /// Draws `key` into an atlas. `Ok(None)` when it has no pixels or never fits.
+    fn draw(&mut self, key: GlyphKey) -> Result<Option<AtlasGlyph>, NoRoom> {
+        let Some(face) = self.faces.get(key.font) else { return Ok(None) };
+        let size = f32::from_bits(key.size_bits) * f32::from_bits(key.scale_bits);
+        if !(size.is_finite() && size > 0.) {
+            return Ok(None);
+        }
+        let shift = f32::from(key.subpixel) / SUBPIXEL_VARIANTS;
+        self.raster.steps.clear();
+        face.outlines().read(face, key.glyph, &mut self.raster.steps);
+        let bounds = self.raster.measure(Placed { scale: face.scale(size), shift });
+        let Some(bounds) = bounds.filter(|&bounds| fits(bounds, MOST_MASK)) else { return Ok(None) };
+        self.raster.draw(bounds);
+        let placed = place(&self.mask, bounds, &self.raster.coverage, false);
+        self.raster.trim();
+        placed
+    }
+
+    /// Forgets the glyphs in the atlas that started over. The glyphs without pixels have no place to lose.
+    fn forget(&mut self, colour: bool) {
+        self.glyphs.retain(|_, glyph| glyph.is_none_or(|glyph| glyph.colored != colour));
+    }
+}
+
+/// Puts the `pixels` of a glyph into `atlas`. `bounds` is where they are from the origin of the glyph, y down.
+fn place(atlas: &SharedAtlas, bounds: Bounds, pixels: &[u8], colored: bool) -> Result<Option<AtlasGlyph>, NoRoom> {
+    let (Ok(left), Ok(top)) = (i16::try_from(bounds.left), i16::try_from(-bounds.top)) else { return Ok(None) };
+    let (width, height) = ((bounds.right - bounds.left) as usize, (bounds.bottom - bounds.top) as usize);
+    let mut atlas = atlas.borrow_mut();
+    match atlas.allocate(width, height) {
+        Room::At(x, y) => {
+            atlas.write(x, y, width, height, pixels);
+            Ok(Some(AtlasGlyph { atlas: [x as u16, y as u16, width as u16, height as u16], left, top, colored }))
+        }
+        Room::Never => Ok(None),
+        Room::Full => Err(NoRoom),
     }
 }
 
@@ -107,8 +161,20 @@ impl TextBackend for Text {
         self.shaper.shape(&self.fonts, &mut self.faces, font, size, text, out);
     }
 
-    fn glyph(&mut self, _: GlyphKey) -> Option<AtlasGlyph> {
-        None
+    fn glyph(&mut self, key: GlyphKey) -> Option<AtlasGlyph> {
+        if let Some(&glyph) = self.glyphs.get(&key) {
+            return glyph;
+        }
+        match self.draw(key) {
+            Ok(glyph) => {
+                self.glyphs.insert(key, glyph);
+                glyph
+            }
+            Err(NoRoom) => {
+                self.out_of_room = true;
+                None
+            }
+        }
     }
 
     fn mask(&mut self, width: usize, height: usize, coverage: &[u8]) -> Option<[u16; 4]> {
@@ -133,16 +199,23 @@ impl TextBackend for Text {
         std::mem::take(&mut self.out_of_room)
     }
 
-    /// Empties each atlas that ran out of room.
+    /// Empties each atlas that ran out of room, and forgets the glyphs it held. The other one keeps its glyphs.
     fn start_over(&mut self) {
-        self.mask.borrow_mut().start_over_if_full();
-        self.colour.borrow_mut().start_over_if_full();
+        if self.mask.borrow_mut().start_over_if_full() {
+            self.forget(false);
+        }
+        if self.colour.borrow_mut().start_over_if_full() {
+            self.forget(true);
+        }
     }
 
     fn release(&mut self) {
         self.mask.borrow_mut().release();
         self.colour.borrow_mut().release();
+        self.glyphs = FastMap::default();
+        self.raster = Raster::default();
         self.shaper.release();
+        self.faces.release();
     }
 }
 

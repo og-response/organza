@@ -1,10 +1,12 @@
 //! The faces in use, each under the number that a run of text names it by.
 
+use std::cell::OnceCell;
 use std::ffi::c_void;
 use std::ptr;
 
 use organza::text::{FontId, FontMetrics};
 
+use super::outline::Outlines;
 use super::script::Script;
 use crate::sys::com::Com;
 use crate::sys::dwrite::{self, IDWriteFontFace, IDWriteFontFace3, IDWriteFontFace5, tag, value};
@@ -49,6 +51,7 @@ pub(super) struct Face {
     pub style: (u16, bool),
     /// The scripts that the font kerns by its `kern` table alone, which DirectWrite leaves to the one who asks.
     old_kerning: [bool; Script::TAGS.len()],
+    outlines: OnceCell<Outlines>,
 }
 
 impl Face {
@@ -69,7 +72,7 @@ impl Face {
         let pairs = unsafe { face.HasKerningPairs() } != 0;
         let gpos = pairs.then(|| Table::read(&face, *b"GPOS")).flatten();
         let old_kerning = Script::TAGS.map(|script| pairs && !gpos.as_ref().is_some_and(|t| kerns(t.bytes(), script)));
-        Face { units, space: (space, advance), style, old_kerning, face }
+        Face { units, space: (space, advance), style, old_kerning, outlines: OnceCell::new(), face }
     }
 
     /// The face as the oldest interface, which most calls take.
@@ -96,6 +99,16 @@ impl Face {
     pub fn metrics(&self, size: f32) -> FontMetrics {
         let scale = self.scale(size);
         FontMetrics { ascent: f32::from(self.units.ascent) * scale, descent: f32::from(self.units.descent) * scale }
+    }
+
+    /// Where the outlines of the glyphs are read from.
+    pub fn outlines(&self) -> &Outlines {
+        self.outlines.get_or_init(|| Outlines::of(self))
+    }
+
+    /// Forgets what can be read from the font again.
+    pub fn release(&mut self) {
+        self.outlines = OnceCell::new();
     }
 }
 
@@ -178,5 +191,10 @@ impl Faces {
             self.list.len() - 1
         });
         font_id(index, features)
+    }
+
+    /// Forgets what each face can read again.
+    pub fn release(&mut self) {
+        self.list.iter_mut().for_each(Face::release);
     }
 }

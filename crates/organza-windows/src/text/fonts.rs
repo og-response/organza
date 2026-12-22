@@ -168,6 +168,22 @@ impl Fonts {
             text.iter().all(|&c| unsafe { face.HasCharacter(c) } != 0).then_some(face)
         })
     }
+
+    /// Every font that is installed, as its file has it.
+    #[cfg(test)]
+    pub fn every_face(&self) -> Vec<Com<IDWriteFontFace5>> {
+        let fonts = |family: Com<IDWriteFontFamily>| {
+            // SAFETY: the count is the family's own, and the call writes an owned font.
+            let get = move |i| unsafe { Com::made("GetFont", |out| family.GetFont(i, out)) }.ok();
+            // SAFETY: the call takes nothing.
+            (0..1000).map_while(get).filter(|font| unsafe { font.GetSimulations() } == value::FONT_SIMULATIONS_NONE)
+        };
+        let face = |font: Com<IDWriteFont>| {
+            // SAFETY: the call writes an owned face.
+            unsafe { Com::made("CreateFontFace", |out| font.CreateFontFace(out)) }.ok()?.cast().ok()
+        };
+        self.system.iter().flat_map(Families::families).flat_map(fonts).filter_map(face).collect()
+    }
 }
 
 /// Opens the font files that the app has in memory. The process shares its factory, so the loader is made known to it
