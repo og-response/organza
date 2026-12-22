@@ -11,6 +11,7 @@ use organza::{El, Icon, Image, Slot, div, icon, img, point, rgb, size, text};
 use super::layers::INSTANCE_SIZE;
 use super::painter::Shortcuts;
 use super::*;
+use crate::sys::d3d::CREATE_DEVICE_PREVENT_INTERNAL_THREADING_OPTIMIZATIONS;
 use crate::text::Text;
 
 thread_local! {
@@ -844,6 +845,17 @@ fn an_image_is_uploaded_once_and_dropped_when_removed() {
     ui.prepare();
     renderer.capture(&ui, 10, 10).unwrap();
     assert_eq!(painter(&mut renderer).images.len(), 0);
+}
+
+#[test]
+fn only_a_gpu_is_kept_from_starting_threads() {
+    for asked in [true, false] {
+        let gpu = Gpu::new(asked).unwrap();
+        // SAFETY: the call takes nothing.
+        let flags = unsafe { gpu.device.GetCreationFlags() };
+        let kept = flags & CREATE_DEVICE_PREVENT_INTERNAL_THREADING_OPTIMIZATIONS != 0;
+        assert_eq!(kept, !gpu.software, "the rasterizer was asked for: {asked}");
+    }
 }
 
 #[test]

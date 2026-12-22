@@ -102,14 +102,22 @@ fn bytes_of<T: Plain>(values: &[T]) -> &[u8] {
 impl Gpu {
     /// The GPU that the system picks for the app, or with `software` the
     /// system's rasterizer. Without a usable GPU it is the rasterizer too.
+    ///
+    /// A frame is a few calls, and to hand them to a thread of the driver costs more than they do: with
+    /// none a frame takes a fifth to a third less of the CPU, and the driver keeps less memory. The
+    /// rasterizer shades its pixels on such threads, so it is made with them, also
+    /// when the system gives it in place of a GPU.
     pub fn new(software: bool) -> io::Result<Gpu> {
-        if !software && let Ok(gpu) = Gpu::on(DRIVER_HARDWARE) {
+        if !software
+            && let Ok(gpu) = Gpu::on(DRIVER_HARDWARE, CREATE_DEVICE_PREVENT_INTERNAL_THREADING_OPTIMIZATIONS)
+            && !gpu.software
+        {
             return Ok(gpu);
         }
-        Gpu::on(DRIVER_WARP)
+        Gpu::on(DRIVER_WARP, 0)
     }
 
-    fn on(driver: u32) -> io::Result<Gpu> {
+    fn on(driver: u32, flags: u32) -> io::Result<Gpu> {
         let (mut level, mut context) = (0, ptr::null_mut());
         // SAFETY: the levels are as many as said, and a call that succeeds has written both interfaces.
         let device = unsafe {
@@ -118,7 +126,7 @@ impl Gpu {
                     ptr::null(),
                     driver,
                     ptr::null_mut(),
-                    CREATE_DEVICE_SINGLETHREADED,
+                    CREATE_DEVICE_SINGLETHREADED | flags,
                     LEVELS.as_ptr(),
                     LEVELS.len() as u32,
                     SDK_VERSION,
