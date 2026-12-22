@@ -522,6 +522,9 @@ Core Text's own `malloc`s for the line are not counted there.
   text part (up to 512), its own text style (up to 512), the room of its
   children and its layout cache, and the lists of its layer (up to 64 layers)
   for the next node that is mounted.
+- All of this is given back when the window rests or is hidden
+  (`Ui::trim_memory`), and a layer that no encode wrote for 120 frames gives
+  back the second set of its lists.
 - A rich text composes into a run that a text let go and nothing holds.
 
 Exact zero needs the spares to last until the cache is full again. At 200
