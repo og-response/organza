@@ -13,12 +13,15 @@ struct Shown {
     /// The size of every frame that the window took, in device pixels.
     taken: Vec<(u32, u32)>,
     refused: u32,
+    /// How many of them it took before it was shown.
+    before_it_is_seen: usize,
     /// The pixels of the last frame.
     picture: Vec<u8>,
 }
 
 /// The renderer, and what became of its frames.
 struct Watched {
+    window: Hwnd,
     renderer: Renderer,
     size: (u32, u32),
     log: SharedLog,
@@ -52,6 +55,7 @@ impl Canvas for Watched {
         let mut shown = self.shown.borrow_mut();
         if taken {
             shown.taken.push(self.size);
+            shown.before_it_is_seen += usize::from(IsWindowVisible(self.window) == 0);
             // The window can take the frame of a device that is gone, which has no pixels.
             shown.picture = read_last(&self.renderer).cloned().unwrap_or_default();
         } else {
@@ -66,23 +70,33 @@ impl Canvas for Watched {
     }
 }
 
+fn renderer_of(window: Hwnd) -> Renderer {
+    Renderer::for_window(window).expect("a renderer")
+}
+
 /// A window with letters on its page.
 fn stage(options: WindowOptions) -> (Stage, Rc<RefCell<Shown>>) {
-    stage_of(options, |window| Renderer::for_window(window).expect("a renderer"))
+    stage_of(options, renderer_of)
 }
 
 fn stage_of(options: WindowOptions, renderer: impl FnOnce(Hwnd) -> Renderer) -> (Stage, Rc<RefCell<Shown>>) {
+    let (stage, shown) = watched(options, renderer);
+    stage.ask(|ui| ui.append(ui.root(), text("Letters").absolute().left(20.).top(200.).text_size(40.)));
+    let before = shown.borrow().taken.len();
+    stage.run_until(|| shown.borrow().taken.len() > before);
+    assert!(has_letters(&shown.borrow().picture));
+    (stage, shown)
+}
+
+/// A window whose frames are written down.
+fn watched(options: WindowOptions, renderer: impl FnOnce(Hwnd) -> Renderer) -> (Stage, Rc<RefCell<Shown>>) {
     let shown = Rc::<RefCell<Shown>>::default();
     let watched = shown.clone();
     let stage = Stage::drawn_by(options, |window, log| {
         let renderer = renderer(window);
         let letters = Text::new(&renderer);
-        (Box::new(Watched { renderer, size: (0, 0), log, shown: watched }), Box::new(letters))
+        (Box::new(Watched { window, renderer, size: (0, 0), log, shown: watched }), Box::new(letters))
     });
-    stage.ask(|ui| ui.append(ui.root(), text("Letters").absolute().left(20.).top(200.).text_size(40.)));
-    let before = shown.borrow().taken.len();
-    stage.run_until(|| shown.borrow().taken.len() > before);
-    assert!(has_letters(&shown.borrow().picture));
     (stage, shown)
 }
 
@@ -94,6 +108,26 @@ fn has_letters(picture: &[u8]) -> bool {
 fn size_of_page(stage: &Stage) -> (u32, u32) {
     let page = stage.page();
     (page.width() as u32, page.height() as u32)
+}
+
+#[test]
+#[ignore = "shows a window on the user's desktop"]
+fn the_first_frame_is_there_before_the_window_is_seen() {
+    on_the_users_desktop(|| {
+        for decorations in [true, false] {
+            let (stage, shown) = watched(WindowOptions { decorations, ..options() }, renderer_of);
+            assert_ne!(IsWindowVisible(stage.handle()), 0);
+            let shown = shown.borrow();
+            assert_eq!((shown.before_it_is_seen, shown.refused), (1, 0));
+            assert_eq!(shown.taken[0], size_of_page(&stage));
+        }
+    });
+}
+
+#[test]
+fn a_window_that_is_closed_while_it_moves_lets_its_renderer_go() {
+    // The system refuses every frame here, so the page asks again and again for the same one.
+    on_hidden_desktop(|| close_while_it_moves(&watched(bare(), renderer_of).0));
 }
 
 #[test]

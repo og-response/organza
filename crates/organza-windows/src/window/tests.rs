@@ -690,6 +690,8 @@ enum End {
     Frames,
     /// A timer that comes after two such frames. The system gives it only when nothing else waits.
     Timer,
+    /// The window closes in the third frame, and the button stays down.
+    Close,
 }
 
 thread_local! {
@@ -728,6 +730,8 @@ fn hand_over_at(stage: &Stage, from: (f32, f32), to: (f32, f32), end: End) -> u3
                 }
                 (End::Timer, 2) => DRAGGED.set(Some(window.handle())),
                 (End::Frames, 5) => let_go(window.handle()),
+                // SAFETY: the message has no arguments.
+                (End::Close, 3) => _ = unsafe { PostMessageW(window.handle(), WM_CLOSE, 0, 0) },
                 _ => {}
             }
         }
@@ -762,6 +766,21 @@ fn the_page_is_drawn_while_the_system_moves_and_resizes_the_window() {
         stage.click((page.width() as f32 / stage.scale() - 20., BUTTON.1));
         assert_eq!(stage.log.borrow().clicks, 1, "the page has the button again, in {page:?}");
     });
+}
+
+/// Somebody closes the window while the user moves it, as the taskbar can.
+fn close_while_it_moves(stage: &Stage) {
+    hand_over_at(stage, BAR, (110., 15.), End::Close);
+    let window = stage.window();
+    assert!(window.closed.get(), "the system's loop is over, with the button still down");
+    assert_eq!((window.depth.get(), window.handed.get(), window.pressed.get()), (0, false, false));
+    assert!(GetCapture().is_null());
+    assert_eq!(stage.log.borrow().closings, 1);
+}
+
+#[test]
+fn a_window_that_is_closed_while_it_moves_ends_the_loop_of_the_system() {
+    on_hidden_desktop(|| close_while_it_moves(&Stage::new(bare())));
 }
 
 #[test]
