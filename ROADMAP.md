@@ -70,6 +70,8 @@ app. Speed claims are measured.
 - Accessibility on macOS: VoiceOver reads the page and presses, adjusts and
   edits its controls; the core's access tree and `Ui::access_at`. Tested
   headless, not yet by hand with VoiceOver
+- Reading the text of an input by letters, words and lines and selecting in it with a
+  screen reader, on macOS, Windows and Linux
 - Layer opacity as a draw parameter: fading a large subtree costs one number
   per frame, not an encode
 - Partial GPU uploads: a change of paint (a colour, a fade, a text of the same
@@ -95,11 +97,12 @@ app. Speed claims are measured.
 
 ## After 0.1
 
-1. Selecting text with a screen reader on macOS and Windows.
-2. Gradient text and text shadow.
-3. Backdrop blur (frosted glass).
-4. Drawing only the pixels that changed on macOS too, as Windows and Linux do.
-5. Gallery v2 with every feature.
-6. Exit animations, and animating layout by itself.
+1. Gradient text and text shadow.
+2. Backdrop blur (frosted glass).
+3. Drawing only the pixels that changed on macOS too, as Windows and Linux do.
+4. Gallery v2 with every feature.
+5. Exit animations, and animating layout by itself.
+6. More than one window.
+7. Reading a text that is not in an input letter by letter with a screen reader on macOS and Windows.
 8. Wrapping right-to-left paragraphs in reading order.
 9. Reaching the links of a rich text with the keyboard and VoiceOver.

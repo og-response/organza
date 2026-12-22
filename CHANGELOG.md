@@ -77,7 +77,12 @@ and [ROADMAP.md](ROADMAP.md#done).
   - only what changed is drawn. Without a GPU the system's software adapter draws the page, and a scroll moves the
     pixels that are there. `ORGANZA_PARTIAL_REDRAW=0` draws each frame whole.
 - Screen readers on Windows, such as Narrator, and on Linux, such as Orca, read the page, press, adjust and edit its
-  controls, and hear what changes. On Linux they select text as well.
+  controls, and hear what changes.
+- Screen readers walk the text of an input by letters, words and lines, select in it, hear where the caret goes and
+  know where each letter is, on macOS, Windows and Linux.
+- `Ui::input_rects`, `Ui::input_offset_at`, `Ui::input_lines`, `Ui::input_stops` and `Ui::input_seen`: where the letters
+  of an input are, which one is at a place, how its text wraps, where its caret can stand, and what its box shows.
+  `Rect::union` is the smallest box around two.
 - The system's dialogs that open and save files and choose a folder, on macOS, Windows and Linux: `Ui::choose_files`,
   `FileDialog`. A window of your own takes them with `Ui::take_file_dialog` and answers with `Ui::answer_file_dialog`.
 - New crate `organza-linux`: Linux without another crate, through Organza's own declarations of Vulkan, Wayland, X11,

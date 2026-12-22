@@ -140,7 +140,7 @@ GPUI has more features than Organza. Organza is a smaller framework.
 | Screen reader on macOS | partly: tested headless only. Not tried by hand | yes (AccessKit in the macOS crate). Hand tests not known | W: `organza-macos/src/access_element.rs:137`, `README.md:72`. G: `gpui_macos/Cargo.toml:27`, `gpui_macos/src/window.rs` |
 | Screen reader on Windows | partly: UI Automation, tested against the system's client. Not tried by hand with Narrator | yes (AccessKit). Hand tests not known | W: `organza-windows/src/access.rs`. G: `gpui_windows/src/window.rs` |
 | Screen reader on Linux | partly: AT-SPI, tested through the library that screen readers use. Not tried by hand with Orca | yes (AccessKit). Hand tests not known | W: `organza-linux/src/access.rs`. G: `gpui_linux/src/linux/x11/window.rs` |
-| Selecting text with a screen reader | on Linux only | not found in the sources | W: `organza-linux/src/access.rs` |
+| Selecting text with a screen reader | partly: in inputs, on macOS, Windows and Linux. New: its tests have not run yet | not found in the sources | W: `organza-macos/src/access_text.rs`, `organza-windows/src/access/text.rs`, `organza-linux/src/access.rs` |
 
 ## Windows, menus and the system
 

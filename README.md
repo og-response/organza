@@ -87,8 +87,9 @@ dependencies. The full guide is in [docs/GUIDE.md](docs/GUIDE.md).
 - **File dialogs**: the system's own dialogs to open and save files and to choose a
   folder, with `Ui::choose_files`, on macOS, Windows and Linux.
 - **Screen readers**, on macOS, Windows and Linux, read the page and press, adjust and
-  edit its controls. Selecting text with one works on Linux only. Tested against the
-  system's own interfaces; not yet tried by hand with VoiceOver, Narrator or Orca.
+  edit its controls. They walk the text of an input by letters, words and lines, and select
+  in it: this part is new, and its tests have not run yet. The rest is tested against the
+  system's own interfaces. Not yet tried by hand with VoiceOver, Narrator or Orca.
 - **Tests and pictures**: `Headless` runs frames and keys without a window and
   saves a PNG. The core runs headless in tests with a fake text backend.
 

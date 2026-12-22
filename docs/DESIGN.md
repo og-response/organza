@@ -68,8 +68,8 @@ and paint something on every frame where anything changes.
 Organza is a renderer, a layout engine and input routing, with a set of ready
 widgets on top. The core describes the page as an access tree, which the macOS
 crate hands to VoiceOver, the Windows crate to UI Automation and the Linux crate to
-AT-SPI. Missing so far: selecting text with a screen reader on macOS and Windows,
-more than one window, backdrop blur, gradient text and exit animations. The core's code size and
+AT-SPI. Missing so far: more than one window, backdrop blur, gradient text and exit
+animations. The core's code size and
 dependency count are small partly for that reason; see BENCHMARKS.md for what is
 measured.
 
@@ -341,6 +341,13 @@ inside another call into the page.
 A screen reader gets the page only when it asks for it. From then on the window
 compares the access tree with the last one after each step, and tells the system
 what differs. Nobody pays for that in an app that no screen reader looks at.
+
+The text of an input is a text pattern of UI Automation (`access/text.rs`). A range of it
+keeps two bytes and reads the text anew at each question, so it is never of a text that
+is gone: an end that the text no longer has moves to the last place before it between
+two characters. The core says where the letters are and how the lines wrap
+(`Ui::input_rects`, `Ui::input_lines`), and what a word is comes from `organza-shell`, which
+Linux asks too.
 
 A dialog that chooses files runs on a thread of its own, and its answer comes back
 through the same queue as `on_main`. The page is drawn under it meanwhile.
