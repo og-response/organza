@@ -59,12 +59,12 @@ impl Hidden {
         assert!(unsafe { SetWindowPos(self.0, ptr::null_mut(), 0, 0, width, height, SIZE_ONLY) } != 0);
     }
 
-    fn renderer(&self, partial: bool) -> Renderer {
-        PARTIAL.set(partial);
+    fn renderer(&self, redraw: Redraw) -> Renderer {
+        SETTINGS.set((false, redraw));
         // SAFETY: the window outlives the renderer in every test, and nothing else draws into it.
         let renderer =
             unsafe { Renderer::for_window(Window::Windows { module: GetModuleHandleW(ptr::null()), window: self.0 }) };
-        PARTIAL.set(false);
+        SETTINGS.set((false, Redraw::Whole));
         renderer.expect("a renderer for the window")
     }
 }
@@ -87,9 +87,9 @@ fn a_window_shows_frame_after_frame_and_takes_another_size() {
     let hidden = Hidden::new(320, 240);
     let row = Slot::default();
     let mut ui = page(&row);
-    for partial in [false, true] {
+    for redraw in [Redraw::Whole, WAYS[0], WAYS[1]] {
         hidden.resize(320, 240);
-        let mut renderer = hidden.renderer(partial);
+        let mut renderer = hidden.renderer(redraw);
         ui.prepare();
         assert!(!renderer.present(&ui).unwrap(), "a window that has no size yet takes no frame");
         renderer.resize(320, 240);
@@ -104,7 +104,7 @@ fn a_window_shows_frame_after_frame_and_takes_another_size() {
         }
         assert_eq!(renderer.screen.as_ref().unwrap().size(), (320, 240));
         let drawn = renderer.painter.partial_frames;
-        assert!(if partial { drawn > 3 } else { drawn == 0 }, "{drawn} frames drawn over the damage");
+        assert!(if redraw == Redraw::Whole { drawn == 0 } else { drawn > 3 }, "{drawn} frames drawn over the damage");
         hidden.resize(200, 100);
         renderer.resize(200, 100);
         for n in 0..3 {
@@ -123,7 +123,7 @@ fn a_window_goes_on_after_its_device_was_lost() {
     let hidden = Hidden::new(320, 240);
     let row = Slot::default();
     let mut ui = page(&row);
-    let mut renderer = hidden.renderer(false);
+    let mut renderer = hidden.renderer(Redraw::Whole);
     renderer.resize(320, 240);
     ui.prepare();
     assert!(renderer.present(&ui).unwrap());
@@ -139,7 +139,7 @@ fn a_window_and_a_picture_have_the_same_pixels() {
     let row = Slot::default();
     let mut ui = page(&row);
     ui.prepare();
-    let mut renderer = hidden.renderer(false);
+    let mut renderer = hidden.renderer(Redraw::Whole);
     let picture = renderer.capture(&ui, 320, 240).unwrap();
     assert_eq!(picture, Renderer::new().unwrap().capture(&ui, 320, 240).unwrap());
 }

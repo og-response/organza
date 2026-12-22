@@ -5,7 +5,8 @@ use std::io;
 use organza::scene::{DrawItem, NO_CLIP};
 use organza::{Color, Ui};
 use organza_shell::calls::{clamp_range, device_clip, meet};
-use organza_shell::damage::{Px, Tracker};
+use organza_shell::damage::Px;
+use organza_shell::partial::Damage;
 
 use super::gpu::{Commands, Format, Gpu, Order, Owned, Texture, Use};
 use super::layers::Layers;
@@ -55,14 +56,6 @@ impl Picture<'_> {
     fn order(&self) -> Order {
         if let Picture::Shown { order, .. } = self { *order } else { Order::default() }
     }
-}
-
-/// The part of a frame that is drawn.
-#[derive(Clone, Copy)]
-pub struct Damage<'a> {
-    pub rects: &'a [Px],
-    /// Where the instances of the frame lie.
-    pub tracker: &'a Tracker,
 }
 
 /// What draws on one device. It is made anew when the device is lost.
@@ -182,7 +175,7 @@ impl Painter {
                     (start, len) = (start + 1, len - 1);
                 }
                 if let Some(damage) = target.damage {
-                    let reach = damage.tracker.reach(item, scale, clip, (start, start + len), &[]);
+                    let reach = damage.reach(item, scale, clip, (start, start + len));
                     (start, len) = reach.map_or((start, 0), |(from, to)| (from, to - from));
                 }
                 if len == 0 {

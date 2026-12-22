@@ -25,8 +25,8 @@
 //! are lost, and the next [`Ui::prepare`] draws the letters again.
 //!
 //! Two variables of the environment change how it draws. `ORGANZA_SOFTWARE=1` takes the
-//! system's software rasterizer, and `ORGANZA_PARTIAL_REDRAW` says whether only the pixels that
-//! changed are drawn: 0 never, 1 always. By default they are when the CPU shades them.
+//! system's software rasterizer, and with `ORGANZA_PARTIAL_REDRAW=0` each frame is drawn whole,
+//! not only where it changed.
 //!
 //! It is compiled on Windows too, where the tests compare it with the renderer of `organza-windows`.
 
@@ -41,11 +41,10 @@ mod screen;
 use std::io;
 
 use organza::{Color, Trim, Ui};
-use organza_shell::damage::MAX_SHARE;
-use organza_shell::partial::Partial;
+use organza_shell::partial::{Partial, Redraw};
 
 use self::gpu::{Format, Gpu, Order};
-use self::painter::{Damage, Painter, Picture, Sheet, Target};
+use self::painter::{Painter, Picture, Sheet, Target};
 use self::screen::Screen;
 use crate::atlas::{Atlas, Kind, SharedAtlas};
 use crate::sys::vulkan::Window;
@@ -60,8 +59,7 @@ pub struct Renderer {
     painter: Painter,
     /// Whether the software rasterizer was asked for.
     software: bool,
-    /// Whether only the pixels that changed are drawn. `None`: when the CPU shades them.
-    partial: Option<bool>,
+    redraw: Redraw,
     clear: Color,
     mask: SharedAtlas,
     colour: SharedAtlas,
@@ -81,16 +79,16 @@ struct Offscreen {
     partial: Option<Partial>,
 }
 
-/// `name` set to 1 (true) or 0 (false). In tests, the test's own setting:
-/// tests run alike on every machine, and turn these on themselves.
-fn setting(name: &str) -> Option<bool> {
+/// Whether the software rasterizer is asked for, and what is drawn of a frame. Tests run
+/// alike on every machine: each says both itself.
+fn settings() -> (bool, Redraw) {
     #[cfg(test)]
-    return Some(if name == "ORGANZA_SOFTWARE" { tests::SOFTWARE.get() } else { tests::PARTIAL.get() });
+    return tests::SETTINGS.get();
     #[cfg(not(test))]
-    match std::env::var(name).as_deref() {
-        Ok("1") => Some(true),
-        Ok("0") => Some(false),
-        _ => None,
+    {
+        let is = |name: &str, value: &str| std::env::var(name).is_ok_and(|set| set == value);
+        let redraw = if is("ORGANZA_PARTIAL_REDRAW", "0") { Redraw::Whole } else { Redraw::Changes(None) };
+        (is("ORGANZA_SOFTWARE", "1"), redraw)
     }
 }
 
@@ -112,14 +110,14 @@ impl Renderer {
     }
 
     fn make(window: Option<Window>) -> io::Result<Renderer> {
-        let software = setting("ORGANZA_SOFTWARE") == Some(true);
+        let (software, redraw) = settings();
         Ok(Renderer {
             offscreen: None,
             screen: None,
             painter: painter(software, window.as_ref())?,
             window: window.map(|window| Shown { window, size: (0, 0), partial: None }),
             software,
-            partial: setting("ORGANZA_PARTIAL_REDRAW"),
+            redraw,
             clear: Color::WHITE,
             mask: Atlas::shared(Kind::Mask),
             colour: Atlas::shared(Kind::Colour),
@@ -141,6 +139,10 @@ impl Renderer {
     /// Call it right after [`Ui::trim_memory`], which empties the atlases.
     pub fn trim(&mut self, how: Trim) {
         self.offscreen = None;
+        // The next frame is drawn whole.
+        if let Some(partial) = self.window.as_mut().and_then(|window| window.partial.as_mut()) {
+            partial.forget();
+        }
         self.painter.trim(how == Trim::Hidden);
     }
 
@@ -183,7 +185,7 @@ impl Renderer {
         if self.screen.as_ref().is_none_or(|screen| !screen.fits(size)) {
             let old = self.screen.take();
             let screen = Screen::new(&self.painter.gpu, self.painter.format, size, old)?;
-            let partial = self.partial(screen.pictures());
+            let partial = self.redraw.follow(screen.pictures(), self.painter.gpu.is_software());
             self.window.as_mut().expect("the window of the screen").partial = partial;
             self.screen = Some(screen);
         }
@@ -193,7 +195,7 @@ impl Renderer {
         let size = screen.size();
         let changes = partial.as_mut().map(|partial| partial.next(ui, size, state, taken.age));
         let damage = match (partial.as_ref(), changes.as_ref().and_then(|changes| changes.draw.as_ref())) {
-            (Some(partial), Some(rects)) => Some(Damage { rects, tracker: partial.tracker() }),
+            (Some(partial), Some(rects)) => Some(partial.damage(rects)),
             _ => None,
         };
         let order = Order { after: Some(taken.after), before: Some(taken.before) };
@@ -260,11 +262,14 @@ impl Renderer {
         let age = kept.is_some().then_some(1);
         let mut offscreen = match kept {
             Some(offscreen) => offscreen,
-            None => Offscreen { sheet: self.painter.sheet(size)?, partial: self.partial(1) },
+            None => Offscreen {
+                sheet: self.painter.sheet(size)?,
+                partial: self.redraw.follow(1, self.painter.gpu.is_software()),
+            },
         };
         let draw = offscreen.partial.as_mut().and_then(|partial| partial.next(ui, size, state, age).draw);
         let damage = match (&offscreen.partial, &draw) {
-            (Some(partial), Some(rects)) => Some(Damage { rects, tracker: partial.tracker() }),
+            (Some(partial), Some(rects)) => Some(partial.damage(rects)),
             _ => None,
         };
         let target = Target { picture: Picture::Sheet(&offscreen.sheet), clear: self.clear, damage };
@@ -272,14 +277,6 @@ impl Renderer {
         self.painter.gpu.finish()?;
         self.offscreen = Some(offscreen);
         Ok(())
-    }
-
-    /// What follows the frames of `buffers`, if only the pixels that changed are to be drawn.
-    fn partial(&self, buffers: usize) -> Option<Partial> {
-        // The tests draw small pages, where most changes cover more than a small share: they check
-        // the pixels of partial frames, so they let more frames be partial.
-        let max_share = if cfg!(test) { 0.6 } else { MAX_SHARE };
-        self.partial.unwrap_or(self.painter.gpu.is_software()).then(|| Partial::new(buffers, max_share))
     }
 }
 

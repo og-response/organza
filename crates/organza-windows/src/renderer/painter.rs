@@ -3,9 +3,11 @@
 use std::io;
 
 use organza::{Color, ImageId, Ui};
-use organza_shell::damage::Tracker;
+use organza_shell::calls::{clamp_range, device_clip, meet};
+use organza_shell::damage::Px;
+use organza_shell::partial::Damage;
 
-use super::calls::{Calls, Px, clamp_range, device_clip, meet};
+use super::calls::Calls;
 use super::gpu::Gpu;
 use super::layers::{INSTANCE_SIZE, Images, Layers};
 #[cfg(test)]
@@ -23,14 +25,6 @@ pub struct Target<'a> {
     pub clear: Color,
     /// What to draw over what the target holds. `None`: every pixel.
     pub damage: Option<Damage<'a>>,
-}
-
-/// The part of a frame that is drawn.
-#[derive(Clone, Copy)]
-pub struct Damage<'a> {
-    pub rects: &'a [Px],
-    /// Where the instances of the frame lie.
-    pub tracker: &'a Tracker,
 }
 
 /// What draws on one device. It is made anew when the device is lost.
@@ -129,7 +123,7 @@ impl Painter {
                     (start, len) = (start + 1, len - 1);
                 }
                 if let Some(damage) = target.damage {
-                    let reach = damage.tracker.reach(item, scale, clip, (start, start + len), &[]);
+                    let reach = damage.reach(item, scale, clip, (start, start + len));
                     (start, len) = reach.map_or((start, 0), |(from, to)| (from, to - from));
                 }
                 if len == 0 {

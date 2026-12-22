@@ -7,6 +7,7 @@ use std::cell::Cell;
 
 use organza::text::FakeText;
 use organza::{El, Icon, Image, Slot, div, icon, img, point, rgb, size, text};
+use organza_shell::partial::How;
 
 use super::layers::INSTANCE_SIZE;
 use super::painter::Shortcuts;
@@ -15,19 +16,18 @@ use crate::sys::d3d::CREATE_DEVICE_PREVENT_INTERNAL_THREADING_OPTIMIZATIONS;
 use crate::text::Text;
 
 thread_local! {
-    /// Whether a renderer made on this thread redraws only what changed. Off unless a test turns it on.
-    pub static PARTIAL: Cell<bool> = const { Cell::new(false) };
-    /// Whether a renderer made on this thread takes the software rasterizer. Off unless a test turns it on.
-    pub static SOFTWARE: Cell<bool> = const { Cell::new(false) };
+    /// What a renderer made on this thread takes for its settings.
+    pub static SETTINGS: Cell<(bool, Redraw)> = const { Cell::new((false, Redraw::Whole)) };
 }
 
-/// A renderer on the software rasterizer or a GPU, that redraws only what changed or all.
-fn renderer_on(software: bool, partial: bool) -> Renderer {
-    SOFTWARE.set(software);
-    PARTIAL.set(partial);
+/// The ways to draw what changed. The pages are small, so that most changes cover more than a small share of them.
+const WAYS: [Redraw; 2] = [Redraw::Changes(Some((How::Pieces, 0.6))), Redraw::Changes(Some((How::Around, 0.9)))];
+
+/// A renderer on the software rasterizer or a GPU, that draws what changed or all.
+fn renderer_on(software: bool, redraw: Redraw) -> Renderer {
+    SETTINGS.set((software, redraw));
     let renderer = Renderer::new().unwrap();
-    SOFTWARE.set(false);
-    PARTIAL.set(false);
+    SETTINGS.set((false, Redraw::Whole));
     renderer
 }
 
@@ -122,7 +122,7 @@ fn the_shortcuts_change_no_pixel() {
             let (w, h) = (160., 140.);
             let (pw, ph) = ((w * scale) as usize, (h * scale) as usize);
             let draw = |shortcuts: Shortcuts| {
-                let mut renderer = renderer_on(software, false);
+                let mut renderer = renderer_on(software, Redraw::Whole);
                 painter(&mut renderer).shortcuts = shortcuts;
                 let mut ui = Ui::new(Box::new(FakeText::default()), size(w, h), scale, shortcut_page(backdrop, alpha));
                 ui.prepare();
@@ -311,7 +311,7 @@ fn a_software_adapter_draws_turned_nodes_as_the_gpu_path_does() {
         for degrees in [17., 45., 90., 251.] {
             let ui = turned_ui(scale, degrees);
             let draw = |software: bool| {
-                let mut renderer = renderer_on(software, false);
+                let mut renderer = renderer_on(software, Redraw::Whole);
                 renderer.capture(&ui, w, h).unwrap()
             };
             // The two round the place between two texels of the turned image each in its own way.
@@ -332,7 +332,7 @@ fn a_box_of_no_width_in_a_turned_one_cuts_away_all_it_holds() {
             let mut ui = Ui::new(Box::new(FakeText::default()), size(100., 100.), 1., page);
             ui.prepare();
             for software in [false, true] {
-                let mut renderer = renderer_on(software, false);
+                let mut renderer = renderer_on(software, Redraw::Whole);
                 let bytes = renderer.capture(&ui, 100, 100).unwrap();
                 let least = bytes.iter().min().unwrap();
                 assert_eq!(*least, 255, "{w} by {h}, {degrees} degrees, software {software}");
@@ -358,7 +358,7 @@ fn a_thin_cut_in_a_turned_box_leaves_no_more_than_its_width() {
             let mut ui = Ui::new(Box::new(FakeText::default()), size(100., 100.), 1., page);
             ui.prepare();
             for software in [false, true] {
-                let mut renderer = renderer_on(software, false);
+                let mut renderer = renderer_on(software, Redraw::Whole);
                 let bytes = renderer.capture(&ui, 100, 100).unwrap();
                 let least = *bytes.iter().min().unwrap();
                 // A twentieth of a pixel, and one step of rounding.
@@ -370,6 +370,10 @@ fn a_thin_cut_in_a_turned_box_leaves_no_more_than_its_width() {
 
 #[test]
 fn what_fades_into_its_clip_from_outside_of_it_leaves_no_trail() {
+    WAYS.into_iter().for_each(what_fades_into_its_clip_from_outside_of_it_leaves_no_trail_in);
+}
+
+fn what_fades_into_its_clip_from_outside_of_it_leaves_no_trail_in(way: Redraw) {
     let square = r#"<svg viewBox="0 0 8 8"><rect width="8" height="8"/></svg>"#;
     for mask in [true, false] {
         for degrees in [45., 90., 200.] {
@@ -389,7 +393,7 @@ fn what_fades_into_its_clip_from_outside_of_it_leaves_no_trail() {
                 ui.prepare();
                 ui
             };
-            let mut renderer = renderer_on(true, true);
+            let mut renderer = renderer_on(true, way);
             let mut ui = page(&renderer, 0x000000);
             let clip = ui.children(ui.children(ui.root())[0])[0];
             let ink = ui.children(clip)[0];
@@ -403,7 +407,7 @@ fn what_fades_into_its_clip_from_outside_of_it_leaves_no_trail() {
                 });
                 ui.prepare();
                 renderer.draw_offscreen(&ui, 200, 200).unwrap();
-                let mut fresh = renderer_on(true, false);
+                let mut fresh = renderer_on(true, Redraw::Whole);
                 let whole = page(&fresh, color);
                 let whole = fresh.capture(&whole, 200, 200).unwrap();
                 // At 90 degrees the edge of a box is on the pixel grid.
@@ -419,6 +423,10 @@ fn what_fades_into_its_clip_from_outside_of_it_leaves_no_trail() {
 
 #[test]
 fn an_enlarged_icon_that_turns_leaves_no_trail() {
+    WAYS.into_iter().for_each(an_enlarged_icon_that_turns_leaves_no_trail_in);
+}
+
+fn an_enlarged_icon_that_turns_leaves_no_trail_in(way: Redraw) {
     let square = r#"<svg viewBox="0 0 8 8"><rect width="8" height="8"/></svg>"#;
     // The icon is enlarged by its own transform, or by that of the box around it.
     for own in [true, false] {
@@ -438,7 +446,7 @@ fn an_enlarged_icon_that_turns_leaves_no_trail() {
                 ui.prepare();
                 ui
             };
-            let mut renderer = renderer_on(true, true);
+            let mut renderer = renderer_on(true, way);
             let mut ui = page(&renderer, 1.);
             let outer = ui.children(ui.root())[0];
             let turning = if own { outer } else { ui.children(outer)[0] };
@@ -446,7 +454,7 @@ fn an_enlarged_icon_that_turns_leaves_no_trail() {
                 ui.set_paint(turning, |p| p.transform.rotate = degrees);
                 ui.prepare();
                 renderer.draw_offscreen(&ui, 200, 200).unwrap();
-                let mut fresh = renderer_on(true, false);
+                let mut fresh = renderer_on(true, Redraw::Whole);
                 let whole = page(&fresh, degrees);
                 let whole = fresh.capture(&whole, 200, 200).unwrap();
                 let differ = far(&last_frame(&mut renderer), &whole, 200, 0);
@@ -459,11 +467,15 @@ fn an_enlarged_icon_that_turns_leaves_no_trail() {
 
 #[test]
 fn turning_nodes_leave_no_trail_and_repaint_only_around_them() {
+    WAYS.into_iter().for_each(turning_nodes_leave_no_trail_and_repaint_only_around_them_in);
+}
+
+fn turning_nodes_leave_no_trail_and_repaint_only_around_them_in(way: Redraw) {
     for scale in [1., 1.5] {
         let (w, h) = ((200. * scale) as usize, (130. * scale) as usize);
         let mut ui = turned_ui(scale, 0.);
         let nodes = ui.children(ui.children(ui.root())[0]);
-        let mut renderer = renderer_on(true, true);
+        let mut renderer = renderer_on(true, way);
         for step in 0..30 {
             let turning = nodes[step % nodes.len()];
             // In the end each node goes back to 0, away from it, and back.
@@ -471,7 +483,7 @@ fn turning_nodes_leave_no_trail_and_repaint_only_around_them() {
             ui.set_paint(turning, |p| p.transform.rotate = degrees);
             ui.prepare();
             renderer.draw_offscreen(&ui, w, h).unwrap();
-            let whole = renderer_on(true, false).capture(&ui, w, h).unwrap();
+            let whole = renderer_on(true, Redraw::Whole).capture(&ui, w, h).unwrap();
             let differ = far(&last_frame(&mut renderer), &whole, w, 0);
             assert!(differ.is_empty(), "scale {scale} step {step}: {:?}", &differ[..differ.len().min(8)]);
         }
@@ -483,6 +495,10 @@ fn turning_nodes_leave_no_trail_and_repaint_only_around_them() {
 
 #[test]
 fn frames_drawn_over_the_damage_equal_whole_frames() {
+    WAYS.into_iter().for_each(frames_drawn_over_the_damage_equal_whole_frames_in);
+}
+
+fn frames_drawn_over_the_damage_equal_whole_frames_in(way: Redraw) {
     for scale in [1., 1.5] {
         let (w, h) = (200., 130.);
         let (pw, ph) = ((w * scale) as usize, (h * scale) as usize);
@@ -493,7 +509,7 @@ fn frames_drawn_over_the_damage_equal_whole_frames() {
             scale,
             damage_page(&slots[0], &slots[1], &slots[2], &slots[3], &slots[4]),
         );
-        let mut renderer = renderer_on(true, true);
+        let mut renderer = renderer_on(true, way);
         let [list, card, square, row, label] = [0, 1, 2, 3, 4].map(|k| slots[k].get().unwrap());
         for step in 0..14 {
             match step {
@@ -513,7 +529,7 @@ fn frames_drawn_over_the_damage_equal_whole_frames() {
             ui.prepare();
             renderer.draw_offscreen(&ui, pw, ph).unwrap();
             let drawn = last_frame(&mut renderer);
-            let whole = renderer_on(true, false).capture(&ui, pw, ph).unwrap();
+            let whole = renderer_on(true, Redraw::Whole).capture(&ui, pw, ph).unwrap();
             let differ = far(&drawn, &whole, pw, 0);
             assert!(
                 differ.is_empty(),
@@ -527,6 +543,84 @@ fn frames_drawn_over_the_damage_equal_whole_frames() {
             "only {} frames were partial",
             painter(&mut renderer).partial_frames
         );
+    }
+}
+
+/// Numbers that look random, the same in every run: each is below what it is asked with.
+fn numbers(mut x: u64) -> impl FnMut(u32) -> u32 {
+    move |below| {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        (x % u64::from(below)) as u32
+    }
+}
+
+/// A node with a look and a place that `next` picks.
+fn any_box(next: &mut impl FnMut(u32) -> u32) -> El {
+    let el = div().absolute().left(next(180) as f32).top(next(110) as f32).w(4. + next(50) as f32);
+    let el = el.h(4. + next(30) as f32).rounded(next(9) as f32).bg(rgb(next(0x100_0000)).opacity(0.3 + next(3) as f32));
+    match next(6) {
+        0 => el.border(1. + next(3) as f32).border_color(rgb(next(0x100_0000))),
+        1 => el.shadow(rgb(0).opacity(0.4), point(0., 2.), next(8) as f32, 0.),
+        2 => el.rotate(next(360) as f32),
+        3 => el.overflow_hidden().child(div().size(30.).left(next(20) as f32).bg(rgb(next(0x100_0000)))),
+        4 => el.child(text(format!("{}", next(10_000)))),
+        _ => el,
+    }
+}
+
+/// Changes up to three things of a page whose first child is a list that scrolls.
+fn change(ui: &mut Ui, next: &mut impl FnMut(u32) -> u32) {
+    let nodes = ui.children(ui.root());
+    for _ in 0..next(4) {
+        let list = nodes[0];
+        let rows = ui.children(list);
+        let row = rows[next(rows.len() as u32) as usize];
+        let node = nodes[next(nodes.len() as u32) as usize];
+        match next(9) {
+            0..=2 => ui.scroll_to(list, next(400) as f32 / 2.),
+            3 => ui.set_bg(row, rgb(next(0x100_0000))),
+            4 if node != list => ui.set_paint(node, |p| p.transform.rotate = next(4) as f32 * 30.),
+            5 if node != list => ui.set_paint(node, |p| p.opacity = next(5) as f32 / 4.),
+            6 if node != list => ui.set_bg(node, rgb(next(0x100_0000))),
+            7 if node != list && ui.children(ui.root()).contains(&node) => ui.remove(node),
+            _ => {
+                let any = any_box(next);
+                ui.append(ui.root(), any);
+            }
+        }
+    }
+}
+
+/// A page that [`change`] changes, `scale` device pixels to a logical one.
+fn any_page(scale: f32, next: &mut impl FnMut(u32) -> u32) -> Ui {
+    let rows = (0..40).map(|n| {
+        let row = div().h(9.5).bg(rgb(0x204060 + n * 0x030507)).rounded(2.);
+        if n % 3 == 0 { row.child(text(format!("Row {n}"))) } else { row }
+    });
+    let list = div().absolute().left(8.).top(8.).w(120.).h(100.).overflow_y_scroll().children(rows);
+    let page = div().size_full().bg(rgb(0xf4f2ee)).child(list).children((0..5).map(|_| any_box(next)));
+    Ui::new(Box::new(FakeText::default()), size(200., 130.), scale, page)
+}
+
+#[test]
+fn whatever_changes_a_frame_over_the_last_one_equals_a_whole_frame() {
+    let mut fresh = renderer_on(true, Redraw::Whole);
+    for (seed, way) in (1..=12).flat_map(|seed| WAYS.map(|way| (seed, way))) {
+        let mut next = numbers(0x9E37_79B9_7F4A_7C15 ^ seed);
+        let scale = [1., 1.25, 1.5][seed as usize % 3];
+        let (w, h) = ((200. * scale) as usize, (130. * scale) as usize);
+        let mut ui = any_page(scale, &mut next);
+        let mut renderer = renderer_on(true, way);
+        for step in 0..25 {
+            change(&mut ui, &mut next);
+            ui.prepare();
+            renderer.draw_offscreen(&ui, w, h).unwrap();
+            let differ = far(&last_frame(&mut renderer), &fresh.capture(&ui, w, h).unwrap(), w, 0);
+            assert!(differ.is_empty(), "{way:?}, seed {seed}, step {step}: {:?}", &differ[..differ.len().min(8)]);
+        }
+        assert!(painter(&mut renderer).partial_frames > 5, "{way:?}, seed {seed}: too few frames were partial");
     }
 }
 
@@ -889,16 +983,10 @@ fn a_glyph_kind_draws_nothing_and_causes_no_error() {
 // 65aeb3d: a draw call asked for more instances than the layer had uploaded.
 #[test]
 fn a_draw_range_is_the_part_of_it_that_was_uploaded() {
-    let mut x = 0x2545_F491_4F6C_DD1Du64;
-    let mut next = move |n: u32| {
-        x ^= x << 13;
-        x ^= x >> 7;
-        x ^= x << 17;
-        (x % u64::from(n)) as u32
-    };
+    let mut next = numbers(0x2545_F491_4F6C_DD1D);
     for _ in 0..2000 {
         let (start, len, count) = (next(50), next(50), next(50));
         let want = (start < count && len > 0).then(|| (start, len.min(count - start)));
-        assert_eq!(super::calls::clamp_range(start, len, count), want, "range {start}+{len} of {count}");
+        assert_eq!(organza_shell::calls::clamp_range(start, len, count), want, "range {start}+{len} of {count}");
     }
 }

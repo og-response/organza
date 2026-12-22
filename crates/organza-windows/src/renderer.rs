@@ -13,7 +13,6 @@
 //!   [`Ui::layer_changes`] says changed, and one texture per image.
 //! - `calls`: the numbers of every draw call, in one buffer that is written when one of them changes.
 //! - `painter`: a frame. It binds the target, clears it, and makes one draw call for each item of the plan.
-//! - `partial`: which pixels of a frame to draw, when the CPU shades them.
 //! - `screen`: the swap chain of a window.
 //!
 //! The vertex shader cuts each box to its clips, as their edges lie along the pixels: no
@@ -28,26 +27,26 @@
 //! that they are lost, and the next [`Ui::prepare`] draws the letters again.
 //!
 //! Two variables of the environment change how it draws. `ORGANZA_SOFTWARE=1` takes the
-//! system's software rasterizer, and `ORGANZA_PARTIAL_REDRAW` says whether only the pixels that
-//! changed are drawn: 0 never, 1 always. By default they are when the CPU shades them.
+//! system's software rasterizer, and with `ORGANZA_PARTIAL_REDRAW=0` each frame is drawn whole,
+//! not only where it changed.
 
 mod arriving;
 mod calls;
 pub(crate) mod gpu;
 mod layers;
 mod painter;
-mod partial;
 mod pipeline;
 mod screen;
 
 use std::io;
 
 use organza::{Color, Trim, Ui};
+use organza_shell::damage::Px;
+use organza_shell::partial::{Changes, Damage, Partial, Redraw};
 
 use self::arriving::Arriving;
 use self::gpu::{Format, Gpu, Texture};
 use self::painter::{Painter, Target};
-use self::partial::{Changes, Partial};
 use self::screen::{BUFFERS, Screen, Shown};
 use crate::atlas::{Atlas, Kind, SharedAtlas};
 use crate::sys::com::Com;
@@ -59,8 +58,7 @@ pub struct Renderer {
     painter: Arriving<Painter>,
     /// Whether the software rasterizer was asked for.
     software: bool,
-    /// Whether only the pixels that changed are drawn. `None`: when the CPU shades them.
-    partial: Option<bool>,
+    redraw: Redraw,
     clear: Color,
     mask: SharedAtlas,
     colour: SharedAtlas,
@@ -89,16 +87,16 @@ struct Offscreen {
     partial: Option<Partial>,
 }
 
-/// `name` set to 1 (true) or 0 (false). In tests, the test's own setting:
-/// tests run alike on every machine, and turn these on themselves.
-fn setting(name: &str) -> Option<bool> {
+/// Whether the software rasterizer is asked for, and what is drawn of a frame. Tests run
+/// alike on every machine: each says both itself.
+fn settings() -> (bool, Redraw) {
     #[cfg(test)]
-    return Some(if name == "ORGANZA_SOFTWARE" { tests::SOFTWARE.get() } else { tests::PARTIAL.get() });
+    return tests::SETTINGS.get();
     #[cfg(not(test))]
-    match std::env::var(name).as_deref() {
-        Ok("1") => Some(true),
-        Ok("0") => Some(false),
-        _ => None,
+    {
+        let is = |name: &str, value: &str| std::env::var(name).is_ok_and(|set| set == value);
+        let redraw = if is("ORGANZA_PARTIAL_REDRAW", "0") { Redraw::Whole } else { Redraw::Changes(None) };
+        (is("ORGANZA_SOFTWARE", "1"), redraw)
     }
 }
 
@@ -106,7 +104,7 @@ impl Renderer {
     /// A renderer with no window, that draws pictures. Each has a device of
     /// its own, so several threads may make theirs at once.
     pub fn new() -> io::Result<Renderer> {
-        let software = setting("ORGANZA_SOFTWARE") == Some(true);
+        let (software, _) = settings();
         let gpu = Gpu::new(software)?;
         let renderer = Renderer::with(software, Arriving::here(Painter::new(gpu.clone())?));
         for atlas in [&renderer.mask, &renderer.colour] {
@@ -120,7 +118,7 @@ impl Renderer {
     ///
     /// It does not wait for the GPU: the first [`Renderer::present`] does, and says so when there is none.
     pub(crate) fn for_window(hwnd: Hwnd) -> io::Result<Renderer> {
-        let software = setting("ORGANZA_SOFTWARE") == Some(true);
+        let (software, _) = settings();
         // SAFETY: the device is made for one thread at a time, and has none that it is bound to. All that
         // the painter holds is of its own device, and nothing of it stays with the thread that makes it.
         let painter = unsafe { Arriving::by(move || Painter::new(Gpu::new(software)?)) }?;
@@ -140,7 +138,7 @@ impl Renderer {
         Renderer {
             painter,
             software,
-            partial: setting("ORGANZA_PARTIAL_REDRAW"),
+            redraw: settings().1,
             clear: Color::WHITE,
             mask: Atlas::shared(Kind::Mask),
             colour: Atlas::shared(Kind::Colour),
@@ -164,6 +162,9 @@ impl Renderer {
     /// Call it right after [`Ui::trim_memory`], which empties the atlases.
     pub fn trim(&mut self, how: Trim) {
         self.offscreen = None;
+        if let Some(window) = &mut self.window {
+            window.forget();
+        }
         if let Some(painter) = self.painter.now() {
             painter.trim(how == Trim::Hidden);
         }
@@ -180,7 +181,7 @@ impl Renderer {
         // The first frame makes the buffers. After that they follow the size at once.
         match (&window.screen, self.painter.now()) {
             (Some(_), Some(painter)) if window.is_open() => {
-                let answer = window.fit(&painter.gpu, self.partial);
+                let answer = window.fit(&painter.gpu, self.redraw);
                 // The next frame makes buffers of this size on another device.
                 if answer.is_err() && painter.gpu.is_lost() { self.start_over() } else { answer }
             }
@@ -221,7 +222,7 @@ impl Renderer {
             self.start_over()?;
             return Ok(false);
         }
-        let answer = window.show(painter, ui, [&self.mask, &self.colour], (self.clear, state), self.partial);
+        let answer = window.show(painter, ui, [&self.mask, &self.colour], (self.clear, state), self.redraw);
         if answer.is_err() && painter.gpu.is_lost() {
             self.start_over()?;
             return Ok(false);
@@ -301,16 +302,21 @@ impl Renderer {
                 painter.gpu.check_size(size)?;
                 let texture = painter.gpu.texture(size.0, size.1, Format::Bgra, BIND_RENDER_TARGET)?;
                 let view = painter.gpu.target(&texture)?;
-                Offscreen { texture, view, partial: Partial::wanted(self.partial, &painter.gpu, 1) }
+                Offscreen { texture, view, partial: self.redraw.follow(1, painter.gpu.software) }
             }
         };
-        let draw = offscreen.partial.as_mut().and_then(|partial| partial.next(ui, size, state).draw);
-        let damage = partial::damage(offscreen.partial.as_ref(), draw.as_deref());
+        let draw = offscreen.partial.as_mut().and_then(|partial| partial.next(ui, size, state, Some(1)).draw);
+        let damage = damage(offscreen.partial.as_ref(), draw.as_deref());
         let target = Target { view: &offscreen.view, size, clear: self.clear, damage };
         painter.draw(ui, [&self.mask, &self.colour], &target)?;
         self.offscreen = Some(offscreen);
         painter.gpu.finish()
     }
+}
+
+/// The `rects` to draw of the frame that `partial` was last asked about. `None`: all of it.
+fn damage<'a>(partial: Option<&'a Partial>, rects: Option<&'a [Px]>) -> Option<Damage<'a>> {
+    Some(partial?.damage(rects?))
 }
 
 impl Window {
@@ -319,12 +325,19 @@ impl Window {
         self.size.0 > 0 && self.size.1 > 0
     }
 
+    /// What the buffers hold is not known, or need not be: the next frame is drawn whole.
+    fn forget(&mut self) {
+        if let Some(partial) = &mut self.partial {
+            partial.forget();
+        }
+    }
+
     /// Gives the buffers the size of the window, which is open, or makes them.
-    fn fit(&mut self, gpu: &Gpu, partial: Option<bool>) -> io::Result<()> {
+    fn fit(&mut self, gpu: &Gpu, redraw: Redraw) -> io::Result<()> {
         if self.screen.as_ref().is_some_and(|screen| screen.size == self.size) {
             return Ok(());
         }
-        self.partial = Partial::wanted(partial, gpu, BUFFERS);
+        self.partial = redraw.follow(BUFFERS as usize, gpu.software);
         match &mut self.screen {
             Some(screen) => screen.resize(self.size)?,
             None => self.screen = Some(Screen::new(gpu, self.hwnd, self.size, self.partial.is_some())?),
@@ -340,18 +353,20 @@ impl Window {
         ui: &Ui,
         atlases: [&SharedAtlas; 2],
         (clear, state): (Color, [u64; 2]),
-        partial: Option<bool>,
+        redraw: Redraw,
     ) -> io::Result<bool> {
-        self.fit(&painter.gpu, partial)?;
+        self.fit(&painter.gpu, redraw)?;
         let Some(screen) = &mut self.screen else { return Ok(false) };
         if !screen.is_seen()? {
             return Ok(false);
         }
         let view = screen.target(&painter.gpu)?;
         let size = (screen.size.0 as usize, screen.size.1 as usize);
-        let changes = self.partial.as_mut().map(|partial| partial.next(ui, size, state));
+        // The buffers take turns, so each holds the frame that was drawn as many frames ago as there are.
+        let age = Some(BUFFERS as usize);
+        let changes = self.partial.as_mut().map(|partial| partial.next(ui, size, state, age));
         let Changes { draw, new } = changes.unwrap_or(Changes { draw: None, new: None });
-        let damage = partial::damage(self.partial.as_ref(), draw.as_deref());
+        let damage = damage(self.partial.as_ref(), draw.as_deref());
         let drawn = painter.draw(ui, atlases, &Target { view: &view, size, clear, damage });
         #[cfg(test)]
         {
@@ -362,8 +377,7 @@ impl Window {
         let new: Vec<Rect> = new.unwrap_or_default().into_iter().map(painter::to_rect).collect();
         let shown = drawn.and_then(|below| Ok(screen.show(&new, below)?));
         if !matches!(shown, Ok(Shown::Yes)) {
-            // What the next buffer holds is not known, so the next frame is drawn whole.
-            self.partial = Partial::wanted(partial, &painter.gpu, BUFFERS);
+            self.forget();
         }
         Ok(shown? == Shown::Yes)
     }

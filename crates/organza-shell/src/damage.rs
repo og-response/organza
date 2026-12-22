@@ -1,7 +1,8 @@
-//! Partial redraw on software adapters: a frame that differs little from the
-//! last one is drawn over it, only where something changed.
+//! Partial redraw: a frame that differs little from the last one is drawn over
+//! it, only where something changed.
 //!
-//! On a GPU a whole frame is cheap. On a software rasterizer (WARP on a
+//! On a GPU a whole frame is cheap, and what changed is drawn in one rectangle that is
+//! found in another way ([`crate::partial::How::Around`]). On a software rasterizer (WARP on a
 //! Windows machine without a GPU, lavapipe or llvmpipe on Linux) the cost of a
 //! frame is the pixels it shades, and most frames change a few of them: a
 //! spinner, a hovered row, a cell's price. The renderer keeps the last frame
@@ -205,9 +206,9 @@ impl Bounds {
     /// just outside of its clip shows in it. Empty bounds stay empty.
     pub fn drawn(&self, turned: bool, px: f32) -> [f32; 4] {
         if turned && !is_empty(self.shape) && !is_empty(self.clip) {
-            meet(grown(self.shape, self.pad.max(px)), grown(self.clip, px))
+            share_of(grown(self.shape, self.pad.max(px)), grown(self.clip, px))
         } else {
-            meet(self.shape, self.clip)
+            share_of(self.shape, self.clip)
         }
     }
 
@@ -217,7 +218,7 @@ impl Bounds {
     }
 }
 
-fn is_empty(b: [f32; 4]) -> bool {
+pub(crate) fn is_empty(b: [f32; 4]) -> bool {
     !(b[2] > b[0] && b[3] > b[1])
 }
 
@@ -260,7 +261,7 @@ pub fn bounds(i: &Instance) -> Bounds {
 }
 
 /// Layer bounds in device pixels of the window, through `item`, with the margin.
-fn window(item: &DrawItem, b: [f32; 4], scale: f32) -> [f32; 4] {
+pub(crate) fn window(item: &DrawItem, b: [f32; 4], scale: f32) -> [f32; 4] {
     if item.is_turned() {
         let corners = [(b[0], b[1]), (b[2], b[1]), (b[2], b[3]), (b[0], b[3])];
         let corners = corners.map(|(x, y)| item.to_window(Point { x, y }));
@@ -284,7 +285,7 @@ fn window(item: &DrawItem, b: [f32; 4], scale: f32) -> [f32; 4] {
 }
 
 /// What `of`, which has one entry for each instance of the layer of `item`, holds for those the call draws.
-fn held_by<'a, T>(item: &DrawItem, of: &'a [T]) -> &'a [T] {
+pub(crate) fn held_by<'a, T>(item: &DrawItem, of: &'a [T]) -> &'a [T] {
     let end = (item.start as usize).saturating_add(item.len as usize).min(of.len());
     &of[(item.start as usize).min(end)..end]
 }
@@ -303,11 +304,11 @@ fn whole_call(
     let Some(all) = drawn.reduce(|a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]) else {
         return [0.; 4];
     };
-    meet(window(item, all, scale), c)
+    share_of(window(item, all, scale), c)
 }
 
 /// What two boxes share, which is empty when an end comes before a start.
-fn meet(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
+pub(crate) fn share_of(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
     [a[0].max(b[0]), a[1].max(b[1]), a[2].min(b[2]), a[3].min(b[3])]
 }
 
@@ -316,13 +317,13 @@ fn mark_through(tiles: &mut Tiles, calls: &[&DrawItem], i: usize, b: Bounds, sca
     for item in calls.iter().filter(|item| (item.start as usize..(item.start + item.len) as usize).contains(&i)) {
         let drawn = b.through(item, scale);
         if !is_empty(drawn) {
-            tiles.mark(meet(window(item, drawn, scale), cut(item, scale, size)));
+            tiles.mark(share_of(window(item, drawn, scale), cut(item, scale, size)));
         }
     }
 }
 
 /// The cut of a call in device pixels, within the target.
-fn cut(item: &DrawItem, scale: f32, (tw, th): (usize, usize)) -> [f32; 4] {
+pub(crate) fn cut(item: &DrawItem, scale: f32, (tw, th): (usize, usize)) -> [f32; 4] {
     let c = item.clip;
     [
         (c.x * scale).floor().max(0.),
