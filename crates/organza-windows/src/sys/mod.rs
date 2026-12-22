@@ -6,7 +6,7 @@
 //! - [`faces`]: COM objects of Organza's own that have several interfaces.
 //! - [`d3d`]: Direct3D and DXGI.
 //! - [`dwrite`]: DirectWrite.
-//! - [`wic`]: the decoders of pictures and the PNG encoder.
+//! - [`wic`]: WIC, which decodes pictures, scales them and writes PNG.
 //! - [`library`]: functions found at their first call.
 //! - [`shell`]: the dialogs that choose files.
 //! - [`uia`]: UI Automation, for screen readers.

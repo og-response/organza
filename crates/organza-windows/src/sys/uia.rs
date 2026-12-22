@@ -111,24 +111,6 @@ pub struct UiaRect {
     pub height: f64,
 }
 
-/// A place in device pixels.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Place {
-    pub x: i32,
-    pub y: i32,
-}
-
-/// A rectangle in device pixels, by its edges.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Edges {
-    pub left: i32,
-    pub top: i32,
-    pub right: i32,
-    pub bottom: i32,
-}
-
 /// An array of the system's, which its reader frees.
 pub type SafeArray = c_void;
 
@@ -261,13 +243,6 @@ late_functions! { "uiautomationcore.dll":
     fn UiaRaiseStructureChangedEvent(
         provider: *const IRawElementProviderSimple, change: i32, id: *const i32, length: i32,
     ) -> HResult;
-}
-
-#[link(name = "user32")]
-unsafe extern "system" {
-    pub fn ClientToScreen(window: Hwnd, place: *mut Place) -> i32;
-    pub fn ScreenToClient(window: Hwnd, place: *mut Place) -> i32;
-    pub fn GetClientRect(window: Hwnd, edges: *mut Edges) -> i32;
 }
 
 /// The apartment in which every call comes on the thread that made the object.

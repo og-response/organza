@@ -18,6 +18,7 @@ use organza_shell::queue;
 
 use crate::sys::faces::{Face, Faced, Faces};
 use crate::sys::uia::{self, *};
+use crate::sys::win32::{ClientToScreen, GetClientRect, POINT, RECT, ScreenToClient};
 use crate::sys::{Com, HResult, Hwnd, IUnknown, com::Object};
 
 /// The page of a window, as the window lends it.
@@ -299,12 +300,10 @@ impl Element {
     /// Where the element is on the screen, in device pixels.
     fn rect(&self) -> Result<UiaRect, HResult> {
         let window = self.window as Hwnd;
-        let (mut corner, mut client) = (Place::default(), Edges::default());
-        // SAFETY: the system writes both places, and leaves them when the window is gone.
-        unsafe {
-            ClientToScreen(window, &mut corner);
-            GetClientRect(window, &mut client);
-        }
+        let (mut corner, mut client) = (POINT::default(), RECT::default());
+        // Both stay as they are when the window is gone.
+        ClientToScreen(window, &mut corner);
+        GetClientRect(window, &mut client);
         let (left, top) = (f64::from(corner.x), f64::from(corner.y));
         if self.node.is_none() {
             return Ok(UiaRect { left, top, width: f64::from(client.right), height: f64::from(client.bottom) });
@@ -319,9 +318,9 @@ impl Element {
     /// The node at a place of the screen.
     fn at(&self, x: f64, y: f64) -> Result<Option<NodeId>, HResult> {
         let bridge = self.bridge()?;
-        let mut place = Place { x: x.round() as i32, y: y.round() as i32 };
-        // SAFETY: the system changes the place, or leaves it when the window is gone.
-        unsafe { ScreenToClient(self.window as Hwnd, &mut place) };
+        let mut place = POINT { x: x.round() as i32, y: y.round() as i32 };
+        // It stays as it is when the window is gone.
+        ScreenToClient(self.window as Hwnd, &mut place);
         bridge
             .read(|ui| ui.access_at(Point { x: place.x as f32 / ui.scale(), y: place.y as f32 / ui.scale() }))
             .ok_or(INVALID_OPERATION)

@@ -8,7 +8,7 @@ use organza_widgets::Theme;
 
 use super::*;
 use crate::sys::com::interface;
-use crate::sys::{Guid, Handle, Interface};
+use crate::sys::{Guid, Interface};
 
 /// A page and the closures that wait for its next turn.
 struct TestPage {
@@ -480,6 +480,10 @@ fn a_change_of_very_many_nodes_is_told_as_one() {
 /// The system's own client, as a screen reader uses it, on a window that is never shown.
 mod with_the_system {
     use super::*;
+    use crate::sys::win32::{
+        CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, MSG, PostMessageW, RegisterClassExW,
+        ShowWindow, WM_DESTROY, WNDCLASSEXW,
+    };
 
     interface! {
         /// The client of UI Automation. Only the first methods are declared, up to the last that is called.
@@ -488,11 +492,11 @@ mod with_the_system {
             fn CompareRuntimeIds(one: *const c_void, other: *const c_void, same: *mut i32) -> HResult;
             fn GetRootElement(root: *mut *mut IUIAutomationElement) -> HResult;
             fn ElementFromHandle(window: Hwnd, element: *mut *mut IUIAutomationElement) -> HResult;
-            fn ElementFromPoint(at: Place, element: *mut *mut c_void) -> HResult;
+            fn ElementFromPoint(at: POINT, element: *mut *mut c_void) -> HResult;
             fn GetFocusedElement(element: *mut *mut c_void) -> HResult;
             fn GetRootElementBuildCache(cache: *const c_void, root: *mut *mut c_void) -> HResult;
             fn ElementFromHandleBuildCache(window: Hwnd, cache: *const c_void, element: *mut *mut c_void) -> HResult;
-            fn ElementFromPointBuildCache(at: Place, cache: *const c_void, element: *mut *mut c_void) -> HResult;
+            fn ElementFromPointBuildCache(at: POINT, cache: *const c_void, element: *mut *mut c_void) -> HResult;
             fn GetFocusedElementBuildCache(cache: *const c_void, element: *mut *mut c_void) -> HResult;
             fn CreateTreeWalker(condition: *const c_void, walker: *mut *mut c_void) -> HResult;
             fn get_ControlViewWalker(walker: *mut *mut c_void) -> HResult;
@@ -624,58 +628,9 @@ mod with_the_system {
         }
     }
 
-    /// A class of windows.
-    #[repr(C)]
-    struct WindowClass {
-        size: u32,
-        style: u32,
-        procedure: unsafe extern "system" fn(Hwnd, u32, usize, isize) -> isize,
-        class_extra: i32,
-        window_extra: i32,
-        instance: Handle,
-        icon: Handle,
-        cursor: Handle,
-        background: Handle,
-        menu: *const u16,
-        name: *const u16,
-        small_icon: Handle,
-    }
-
-    #[repr(C)]
-    #[derive(Default)]
-    struct Message {
-        window: usize,
-        message: u32,
-        wparam: usize,
-        lparam: isize,
-        time: u32,
-        place: Place,
-        extra: u32,
-    }
-
     #[link(name = "user32")]
     unsafe extern "system" {
-        fn RegisterClassExW(class: *const WindowClass) -> u16;
-        fn CreateWindowExW(
-            extended: u32,
-            class: *const u16,
-            title: *const u16,
-            style: u32,
-            x: i32,
-            y: i32,
-            width: i32,
-            height: i32,
-            parent: Hwnd,
-            menu: Handle,
-            instance: Handle,
-            extra: *const c_void,
-        ) -> Hwnd;
-        fn DestroyWindow(window: Hwnd) -> i32;
-        fn DefWindowProcW(window: Hwnd, message: u32, wparam: usize, lparam: isize) -> isize;
-        fn GetMessageW(message: *mut Message, window: Hwnd, first: u32, last: u32) -> i32;
-        fn DispatchMessageW(message: *const Message) -> isize;
-        fn ShowWindow(window: Hwnd, how: i32) -> i32;
-        fn PostMessageW(window: Hwnd, message: u32, wparam: usize, lparam: isize) -> i32;
+        fn GetMessageW(message: *mut MSG, window: Hwnd, first: u32, last: u32) -> i32;
     }
 
     #[link(name = "ole32")]
@@ -690,7 +645,6 @@ mod with_the_system {
         ) -> HResult;
     }
 
-    const WM_DESTROY: u32 = 0x2;
     const WM_GETOBJECT: u32 = 0x3d;
     /// The window opens a dialog, renames its button, moves its focus, and closes: messages of the test's own.
     const OPEN_DIALOG: u32 = 0x8001;
@@ -760,8 +714,8 @@ mod with_the_system {
         let none = ptr::null_mut();
         // SAFETY: the class and its name outlive the call, and the window is only used on this thread.
         unsafe {
-            RegisterClassExW(&WindowClass {
-                size: size_of::<WindowClass>() as u32,
+            RegisterClassExW(&WNDCLASSEXW {
+                size: size_of::<WNDCLASSEXW>() as u32,
                 style: 0,
                 procedure,
                 class_extra: 0,
@@ -803,7 +757,7 @@ mod with_the_system {
             }
             numbers.send(window as usize).unwrap();
             let mut advised = Some(numbers);
-            let mut message = Message::default();
+            let mut message = MSG::default();
             while GetMessageW(&mut message, none, 0, 0) > 0 && message.message != CLOSE {
                 DispatchMessageW(&message);
                 page.turn();

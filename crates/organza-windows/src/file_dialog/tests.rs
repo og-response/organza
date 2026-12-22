@@ -1,79 +1,53 @@
 //! The dialogs run on a desktop of their own, which is never on the screen.
 
-use std::ffi::c_void;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant};
+use std::cell::RefCell;
+use std::sync::mpsc;
 use std::{fs, ptr};
 
 use super::*;
-use crate::sys::Handle;
+use crate::sys::win32::{IsWindowVisible, PostMessageW, SetTimer};
+use crate::testing::on_hidden_desktop;
 
 const WM_COMMAND: u32 = 0x111;
 const OK: usize = 1;
 const CANCEL: usize = 2;
-const ALL_RIGHTS: u32 = 0x1000_0000;
 
-#[link(name = "user32")]
+#[allow(non_snake_case)]
+#[link(name = "user32", kind = "raw-dylib")]
 unsafe extern "system" {
-    fn CreateDesktopW(
-        name: *const u16,
-        device: *const u16,
-        mode: *const c_void,
-        flags: u32,
-        rights: u32,
-        security: *const c_void,
-    ) -> Handle;
-    fn SetThreadDesktop(desktop: Handle) -> i32;
-    fn CloseDesktop(desktop: Handle) -> i32;
     fn FindWindowW(class: *const u16, title: *const u16) -> Hwnd;
-    fn IsWindowVisible(window: Hwnd) -> i32;
-    fn PostMessageW(window: Hwnd, message: u32, wparam: usize, lparam: isize) -> i32;
+}
+
+thread_local! {
+    /// The title of the dialog on this thread, and the button that is pressed in it.
+    static PRESSED: RefCell<(Vec<u16>, usize)> = const { RefCell::new((Vec::new(), 0)) };
+}
+
+/// The dialog's own loop runs this until the dialog is closed.
+unsafe extern "system" fn press(_: Hwnd, _: u32, _: usize, _: u32) {
+    PRESSED.with_borrow(|(title, button)| {
+        let class = wide("#32770");
+        // SAFETY: both names end with a zero. A window that is not there gets nothing.
+        unsafe {
+            let window = FindWindowW(class.as_ptr(), title.as_ptr());
+            if !window.is_null() && IsWindowVisible(window) != 0 {
+                PostMessageW(window, WM_COMMAND, *button, 0);
+            }
+        }
+    });
 }
 
 /// Shows `dialog` where nobody sees it, and presses `button` until it is closed.
 fn answered(dialog: FileDialog, button: usize) -> Vec<PathBuf> {
-    let title = dialog.title.clone().expect("the title finds the window");
-    let name = wide(&format!("organza file dialog {} {title}", std::process::id()));
-    // SAFETY: the name ends with a zero, and the rest is null.
-    let desktop = unsafe { CreateDesktopW(name.as_ptr(), ptr::null(), ptr::null(), 0, ALL_RIGHTS, ptr::null()) };
-    assert!(!desktop.is_null(), "a desktop of the test's own");
-    let desktop = desktop as usize;
-    // SAFETY: the desktop is open, and the thread that calls this is new.
-    let enter = move || assert_ne!(unsafe { SetThreadDesktop(desktop as Handle) }, 0);
-    let closed = AtomicBool::new(false);
-    let files = thread::scope(|threads| {
-        threads.spawn(|| {
-            enter();
-            let (class, title) = (wide("#32770"), wide(&title));
-            let end = Instant::now() + Duration::from_secs(30);
-            while !closed.load(Ordering::Relaxed) {
-                if Instant::now() > end + Duration::from_secs(10) {
-                    // Nobody else can end the call that shows it.
-                    eprintln!("the dialog {:?} does not close", dialog.title);
-                    std::process::exit(101);
-                }
-                // SAFETY: the strings end with a zero. A window that closed meanwhile gets nothing.
-                unsafe {
-                    let window = FindWindowW(class.as_ptr(), title.as_ptr());
-                    let late = Instant::now() > end;
-                    if !window.is_null() && IsWindowVisible(window) != 0 {
-                        PostMessageW(window, WM_COMMAND, if late { CANCEL } else { button }, 0);
-                    }
-                }
-                thread::sleep(Duration::from_millis(100));
-            }
-        });
-        let shown = threads.spawn(|| {
-            enter();
-            let files = choose(ptr::null_mut(), &dialog);
-            closed.store(true, Ordering::Relaxed);
-            files
-        });
-        shown.join().unwrap()
+    let title = wide(dialog.title.as_deref().expect("the title finds the window"));
+    let (tell, told) = mpsc::channel();
+    on_hidden_desktop(move || {
+        PRESSED.set((title, button));
+        // SAFETY: the procedure has the form of one for a timer, which belongs to this thread.
+        unsafe { SetTimer(ptr::null_mut(), 0, 100, press as *const std::ffi::c_void) };
+        tell.send(choose(ptr::null_mut(), &dialog).unwrap()).unwrap();
     });
-    // SAFETY: both threads on the desktop ended.
-    unsafe { CloseDesktop(desktop as Handle) };
-    files.unwrap()
+    told.recv().unwrap()
 }
 
 /// An empty folder of the test's own.

@@ -7,6 +7,7 @@ use std::{io, ptr};
 use crate::sys::Handle;
 use crate::sys::com::{Com, Interface};
 use crate::sys::d3d::*;
+use crate::sys::win32::{INFINITE, WaitForSingleObject};
 
 /// The feature levels a device is asked for, best first. The shaders need the last.
 const LEVELS: [u32; 3] = [FEATURE_LEVEL_11_1, FEATURE_LEVEL_11_0, FEATURE_LEVEL_10_0];
@@ -343,7 +344,6 @@ impl Gpu {
 
     /// Waits until the GPU has done all that it was given.
     pub fn finish(&self) -> io::Result<()> {
-        const FOREVER: u32 = u32::MAX;
         let device = self.device.cast::<IDXGIDevice2>()?;
         // SAFETY: an event with no name, which this closes after the wait. The device
         // signals it once, also when it is lost, and does so before the wait ends.
@@ -353,7 +353,7 @@ impl Gpu {
                 return Err(io::Error::last_os_error());
             }
             device.EnqueueSetEvent(done.0).ok("EnqueueSetEvent")?;
-            WaitForSingleObject(done.0, FOREVER);
+            WaitForSingleObject(done.0, INFINITE);
         }
         Ok(())
     }

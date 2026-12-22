@@ -10,6 +10,7 @@
 use std::ffi::c_void;
 
 use super::com::{HResult, IUnknown, interface};
+pub(crate) use super::library::wide;
 use super::{Handle, Hwnd};
 
 /// What handles a window's messages: the window, the message, and its two arguments.
@@ -594,11 +595,6 @@ unsafe extern "system" {
         value: *mut c_void,
         size: *mut u32,
     ) -> i32;
-}
-
-/// `text` as the system reads it: UTF-16 that ends with a zero.
-pub(crate) fn wide(text: &str) -> Vec<u16> {
-    text.encode_utf16().chain([0]).collect()
 }
 
 /// The low and the high half of a message's argument.
