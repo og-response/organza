@@ -269,6 +269,39 @@ fn the_compositor_has_the_pixels_of_the_page() {
 }
 
 #[test]
+#[ignore = "needs a desktop with a compositor"]
+fn what_the_last_frame_does_not_reach_has_the_colour_below_the_page() {
+    for (software, partial) in WAYS {
+        let window = TestWindow::new(200, 130);
+        let mut renderer = window_renderer(&window, software, partial);
+        renderer.set_clear(rgb(0x30c060));
+        renderer.resize(200, 130).unwrap();
+        let slot = Slot::default();
+        let page = div().size_full().child(div().size_full().slot(&slot));
+        let mut ui = Ui::new(Box::new(FakeText::default()), size(200., 130.), 1., page);
+        // The page has no background at first, then one, the same with other buffers, and then another.
+        for colour in [0x30c060, 0x2060c0, 0x2060c0, 0x808080] {
+            window.place(200, 130);
+            renderer.resize(200, 130).unwrap();
+            if colour != 0x30c060 {
+                ui.set_bg(slot.get().unwrap(), rgb(colour));
+            }
+            ui.prepare();
+            for _ in 0..3 {
+                show(&mut renderer, &ui);
+            }
+            // The window is larger before the next frame is there.
+            window.place(260, 170);
+            let composed = window.composed(260, 170);
+            let colours = [(100, 60), (230, 60), (100, 150), (250, 160)].map(|(x, y)| pixel(&composed, 260, x, y));
+            let [_, r, g, b] = u32::to_be_bytes(colour);
+            assert_eq!(colours, [[b, g, r, 255]; 4], "software {software}, partial {partial}, {colour:06x}");
+            renderer.resize(260, 170).unwrap();
+        }
+    }
+}
+
+#[test]
 fn the_buffers_follow_the_size_of_the_window() {
     for (software, partial) in WAYS {
         let window = TestWindow::new(120, 80);

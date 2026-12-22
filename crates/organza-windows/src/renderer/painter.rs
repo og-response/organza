@@ -77,8 +77,8 @@ impl Painter {
         })
     }
 
-    /// Draws the plan of `ui`, whose letters and emoji are in `atlases`.
-    pub fn draw(&mut self, ui: &Ui, atlases: [&SharedAtlas; 2], target: &Target<'_>) -> io::Result<()> {
+    /// Draws the plan of `ui`, whose letters and emoji are in `atlases`. Returns the colour below the page.
+    pub fn draw(&mut self, ui: &Ui, atlases: [&SharedAtlas; 2], target: &Target<'_>) -> io::Result<[f32; 4]> {
         let (plan, scale, size) = (ui.plan(), ui.scale(), target.size);
         self.layers.sweep(ui);
         self.images.sweep(ui);
@@ -174,7 +174,7 @@ impl Painter {
             }
         }
         self.unbind(bound.picture.is_some());
-        Ok(())
+        Ok(below)
     }
 
     /// Unbinds the target, and the last image if there was one: the context would hold on to them

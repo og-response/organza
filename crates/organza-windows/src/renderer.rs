@@ -360,7 +360,7 @@ impl Window {
             self.last = painter.gpu.read(&texture, [0, 0, size.0, size.1]).ok();
         }
         let new: Vec<Rect> = new.unwrap_or_default().into_iter().map(painter::to_rect).collect();
-        let shown = drawn.and_then(|()| Ok(screen.show(&new)?));
+        let shown = drawn.and_then(|below| Ok(screen.show(&new, below)?));
         if !matches!(shown, Ok(Shown::Yes)) {
             // What the next buffer holds is not known, so the next frame is drawn whole.
             self.partial = Partial::wanted(partial, &painter.gpu, BUFFERS);
