@@ -1,14 +1,19 @@
-//! Finds the fonts of a text, the system's and those the app ships.
+//! Shapes text with the system's fonts and those the app ships.
 //!
-//! The fonts and their tables are DirectWrite's.
+//! The fonts, their tables and the shaping of every script are DirectWrite's.
 //!
-//! - `fonts` finds the face for a family, a weight and a style.
-//! - `faces` holds the faces in use.
+//! - `fonts` finds the face for a family, a weight and a style, and the one that has a character which the face of a
+//!   text lacks.
+//! - `faces` holds the faces in use, and what is read from each.
+//! - `shape` splits a text into runs, has DirectWrite shape them, and puts their glyphs in the order they are seen in.
 //!
-//! What a text needs is made when the first one needs it, and [`TextBackend::release`] gives back the atlases.
+//! What a text needs is made when the first one needs it, and [`TextBackend::release`] gives back all of it that can
+//! be made again: the atlases and the memory that shaping keeps.
 
 mod faces;
 mod fonts;
+mod script;
+mod shape;
 
 use std::borrow::Cow;
 
@@ -20,6 +25,7 @@ use crate::atlas::SharedAtlas;
 use crate::renderer::Renderer;
 use faces::{Faces, Features, NO_FONT};
 use fonts::Fonts;
+use shape::Shaper;
 
 /// The text system: fonts, shaping and glyphs. Build it with [`Text::new`] for the system's fonts,
 /// [`Text::with_app_fonts`] to add those the app ships, or [`Text::with_fonts`] for those alone.
@@ -27,6 +33,7 @@ pub struct Text {
     fonts: Fonts,
     faces: Faces,
     by_spec: FastMap<FontSpec, FontId>,
+    shaper: Shaper,
     /// The atlases of letters and icons, and of emoji.
     mask: SharedAtlas,
     colour: SharedAtlas,
@@ -55,7 +62,15 @@ impl Text {
 
     fn with(renderer: &Renderer, fonts: Fonts) -> Text {
         let (mask, colour) = renderer.atlases();
-        Text { fonts, faces: Faces::default(), by_spec: FastMap::default(), mask, colour, out_of_room: false }
+        Text {
+            shaper: Shaper::new(&fonts.factory),
+            fonts,
+            faces: Faces::default(),
+            by_spec: FastMap::default(),
+            mask,
+            colour,
+            out_of_room: false,
+        }
     }
 }
 
@@ -82,13 +97,14 @@ impl TextBackend for Text {
         run
     }
 
-    /// Writes the measures of the font.
-    fn shape_into(&mut self, font: FontId, size: f32, _: &str, out: &mut ShapedRun) {
+    /// Writes the glyphs into `out.glyphs`, which keeps its memory.
+    fn shape_into(&mut self, font: FontId, size: f32, text: &str, out: &mut ShapedRun) {
         out.glyphs.clear();
         out.width = 0.;
         out.metrics = FontMetrics::default();
         let Some(face) = self.faces.get(font).filter(|_| usable(size)) else { return };
         out.metrics = face.metrics(size);
+        self.shaper.shape(&self.fonts, &mut self.faces, font, size, text, out);
     }
 
     fn glyph(&mut self, _: GlyphKey) -> Option<AtlasGlyph> {
@@ -126,6 +142,7 @@ impl TextBackend for Text {
     fn release(&mut self) {
         self.mask.borrow_mut().release();
         self.colour.borrow_mut().release();
+        self.shaper.release();
     }
 }
 

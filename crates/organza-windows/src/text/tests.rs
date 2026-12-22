@@ -22,6 +22,18 @@ fn an_icon_mask_is_in_the_atlas_and_one_whose_bytes_do_not_match_its_size_is_ref
 }
 
 #[test]
+fn a_long_text_gives_its_memory_back() {
+    let (_renderer, mut text) = text_system();
+    let font = text.font(&FontSpec::default());
+    text.shape(font, 14., &"word ".repeat(20_000));
+    assert_eq!(text.shaper.kept(), 0);
+    text.shape(font, 14., "a\nb");
+    assert!(text.shaper.kept() > 0, "a short one keeps it");
+    text.release();
+    assert_eq!(text.shaper.kept(), 0);
+}
+
+#[test]
 fn maps_use_the_hasher_of_the_workspace() {
     fn fast<K, V>(_: &FastMap<K, V>) {}
     let (_renderer, text) = text_system();

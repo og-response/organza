@@ -1,4 +1,5 @@
-//! The faces that text is set in: the family that a spec names, and the face of it nearest in weight.
+//! The faces that text is set in: the family that a spec names, the face of it nearest in weight, and the face that
+//! has a character which another one lacks.
 //!
 //! - A family is looked for among the app's fonts first, then among the system's. It is found by the name that covers
 //!   its weights and styles, such as `Segoe UI`, or else by another name of its fonts: the typographic family
@@ -6,20 +7,25 @@
 //! - Only the families by weight and style are held. A name of another kind is found in the set of fonts they are
 //!   made from, which costs nothing until one is asked for.
 //! - A variable font is set to the very weight asked for, or to the end of its axis.
+//! - The system says which font has a character that the one in use lacks. For a character with the mark of an emoji
+//!   it starts from the font of emoji, or it would give a keycap the plain digit of the font of the text.
 //! - A bold or a slant that the system would make up for a font without one is not used: the font is drawn as it is.
 
 use std::borrow::Cow;
+use std::cell::OnceCell;
 use std::ptr;
 
 use crate::sys::com::{Com, IUnknown, IUnknownVtable, Object};
 use crate::sys::dwrite::{
-    self, AxisRange, AxisValue, FontProperty, IDWriteFactory5, IDWriteFactory6, IDWriteFont, IDWriteFontCollection,
-    IDWriteFontCollection1, IDWriteFontCollection2, IDWriteFontFace, IDWriteFontFace5, IDWriteFontFamily,
-    IDWriteFontSet, IDWriteInMemoryFontFileLoader, tag, value,
+    self, AxisRange, AxisValue, FontProperty, IDWriteFactory2, IDWriteFactory5, IDWriteFactory6, IDWriteFont,
+    IDWriteFontCollection, IDWriteFontCollection1, IDWriteFontCollection2, IDWriteFontFace, IDWriteFontFace5,
+    IDWriteFontFallback, IDWriteFontFallback1, IDWriteFontFamily, IDWriteFontSet, IDWriteInMemoryFontFileLoader,
+    IDWriteTextAnalysisSource, tag, value,
 };
 
-/// The family of the system's own text, with a zero at the end.
+/// The family of the system's own text, and that of its emoji, each with a zero at the end.
 static UI_FAMILY: [u16; 9] = wide_name("Segoe UI");
+static EMOJI_FAMILY: [u16; 15] = wide_name("Segoe UI Emoji");
 
 /// A name of ASCII letters in UTF-16, with a zero at the end.
 const fn wide_name<const N: usize>(name: &str) -> [u16; N] {
@@ -48,8 +54,10 @@ fn wide(text: &str) -> Vec<u16> {
 
 /// The fonts a text may use.
 pub(super) struct Fonts {
+    pub factory: Com<IDWriteFactory6>,
     app: Option<Families>,
     system: Option<Families>,
+    fallback: OnceCell<Option<Com<IDWriteFontFallback1>>>,
     /// Opens the app's fonts, for as long as they may be read.
     _loader: Option<Loader>,
 }
@@ -62,7 +70,7 @@ impl Fonts {
         let loader = if files.is_empty() { None } else { Loader::new(&factory) };
         let app = loader.as_ref().and_then(|loader| loader.families(files));
         let system = system.then(|| Families::of_system(&factory)).flatten();
-        Fonts { app, system, _loader: loader }
+        Fonts { factory, app, system, fallback: OnceCell::new(), _loader: loader }
     }
 
     /// The collections of the app and of the system, in the order they are searched.
@@ -80,6 +88,85 @@ impl Fonts {
             .or_else(|| self.sources().find_map(|f| f.families().find(|f| family_name(f).contains("Sans"))))
             .or_else(|| self.sources().find_map(|f| f.families().next()))?;
         face_in(&family, weight, italic)
+    }
+
+    /// The font that the system draws the characters of `source` from `at` with, up to `end`, and how many UTF-16
+    /// units it has the characters of. With `emoji` they are looked for among the emoji first, and without it among
+    /// them last: the system does not know every one that its font has. `None` for the font when no font of the system
+    /// has them.
+    pub fn fallback(
+        &self,
+        source: &Com<IDWriteTextAnalysisSource>,
+        at: u32,
+        end: u32,
+        style: (u16, bool),
+        emoji: bool,
+    ) -> (u32, Option<Com<IDWriteFontFace5>>) {
+        if emoji {
+            return self.look_in(&EMOJI_FAMILY, source, at, end, style);
+        }
+        match self.look_in(&UI_FAMILY, source, at, end, style) {
+            (length, None) => self.look_in(&EMOJI_FAMILY, source, at, at + length, style),
+            found => found,
+        }
+    }
+
+    /// As [`Fonts::fallback`], for one `family`, which ends with a zero and is looked at before all others.
+    fn look_in(
+        &self,
+        family: &[u16],
+        source: &Com<IDWriteTextAnalysisSource>,
+        at: u32,
+        end: u32,
+        (weight, italic): (u16, bool),
+    ) -> (u32, Option<Com<IDWriteFontFace5>>) {
+        let nothing = (end - at, None);
+        let Some(system) = &self.system else { return nothing };
+        let Some(fallback) = self.fallback.get_or_init(|| self.system_fallback()) else { return nothing };
+        let axes = [
+            AxisValue { axis: tag(*b"wght"), value: f32::from(weight) },
+            AxisValue { axis: tag(*b"ital"), value: f32::from(u8::from(italic)) },
+        ];
+        let (mut length, mut scale, mut face) = (0, 1., ptr::null_mut());
+        // SAFETY: the source and the collection are alive, the source holds a text at least `end` units long, the
+        // family ends with a zero, and the call writes a length, a scale and an owned face or null.
+        let (answer, face) = unsafe {
+            let answer = fallback.MapCharacters(
+                source.as_ptr(),
+                at,
+                end - at,
+                // The family is not looked for without a collection.
+                system.collection.as_ptr().cast(),
+                family.as_ptr(),
+                axes.as_ptr(),
+                axes.len() as u32,
+                &mut length,
+                &mut scale,
+                &mut face,
+            );
+            (answer, Com::from_raw(face))
+        };
+        if answer.ok("MapCharacters").is_err() || length == 0 {
+            return nothing;
+        }
+        (length.min(end - at), face.map(unsimulated))
+    }
+
+    fn system_fallback(&self) -> Option<Com<IDWriteFontFallback1>> {
+        let factory: &IDWriteFactory2 = &self.factory;
+        // SAFETY: the call writes an owned object.
+        let fallback: Com<IDWriteFontFallback> =
+            unsafe { Com::made("GetSystemFontFallback", |out| factory.GetSystemFontFallback(out)) }.ok()?;
+        fallback.cast().ok()
+    }
+
+    /// The first font of the app with every character of `text`, those that show nothing left out by the caller.
+    pub fn app_face_with(&self, text: &[u32], weight: u16, italic: bool) -> Option<Com<IDWriteFontFace5>> {
+        self.app.iter().flat_map(Families::families).find_map(|family| {
+            let face = face_in(&family, weight, italic)?;
+            // SAFETY: the call takes any number.
+            text.iter().all(|&c| unsafe { face.HasCharacter(c) } != 0).then_some(face)
+        })
     }
 }
 
@@ -315,4 +402,22 @@ fn at_axes(resource: &dwrite::IDWriteFontResource, values: &[AxisValue]) -> Opti
         })
     }
     .ok()
+}
+
+/// `face` without the bold and the slant that the system made up for it.
+fn unsimulated(face: Com<IDWriteFontFace5>) -> Com<IDWriteFontFace5> {
+    // SAFETY: the call takes nothing.
+    if unsafe { face.GetSimulations() } == value::FONT_SIMULATIONS_NONE {
+        return face;
+    }
+    // SAFETY: the calls write an owned resource, and as many values as the list is long.
+    let plain = unsafe {
+        let mut values = vec![AxisValue::default(); face.GetFontAxisValueCount() as usize];
+        let read = face.GetFontAxisValues(values.as_mut_ptr(), values.len() as u32).ok("GetFontAxisValues");
+        Com::made("GetFontResource", |out| face.GetFontResource(out))
+            .ok()
+            .filter(|_| read.is_ok())
+            .and_then(|resource| at_axes(&resource, &values))
+    };
+    plain.unwrap_or(face)
 }
