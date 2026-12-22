@@ -67,6 +67,7 @@ mod color;
 mod drop;
 mod edit;
 mod el;
+mod file_dialog;
 mod flex_layout;
 mod focus;
 pub mod font_tables;
@@ -121,6 +122,7 @@ pub use edit::{Clipboard, EditCommand, MemoryClipboard, Motion};
 pub use el::{
     El, FONT_BOLD, FONT_MEDIUM, FONT_SEMIBOLD, Handler, Refine, Slot, canvas, div, icon, img, text, text_input,
 };
+pub use file_dialog::{FileDialog, FileDialogId, FileDialogKind, FileFilter};
 pub use focus::{KEY_NAMES, Key, is_key_name};
 pub use geom::{Corners, Edges, Point, Rect, Size, point, size};
 pub use glass::{Glass, GlassPanel};
