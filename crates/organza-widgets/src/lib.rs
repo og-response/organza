@@ -23,6 +23,7 @@
 mod button;
 mod callback;
 mod dialog;
+mod menu;
 mod outline;
 mod scroll_area;
 mod select;

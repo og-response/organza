@@ -4,7 +4,7 @@
 use super::core_graphics::CGImage;
 use super::core_text::CTFont;
 use super::foundation::{NSArray, NSData, NSDictionary, NSNotificationCenter, NSObject, NSString};
-use super::geometry::{CGFloat, CGPoint, CGRect, NSRange, bits, constants};
+use super::geometry::{CGFloat, CGPoint, CGRect, CGSize, NSRange, bits, constants};
 use super::messages;
 use super::quartz::{CADisplayLink, CALayer};
 use super::rc::Retained;
@@ -31,6 +31,8 @@ unsafe extern "C-unwind" {
     static NSAccessibilityLinkRole: &'static NSString;
     static NSAccessibilityTextFieldRole: &'static NSString;
     static NSAccessibilityTextAreaRole: &'static NSString;
+    static NSAccessibilityListRole: &'static NSString;
+    static NSAccessibilityRowRole: &'static NSString;
     static NSAccessibilitySwitchSubrole: &'static NSString;
     static NSAccessibilityDialogSubrole: &'static NSString;
 
@@ -39,6 +41,7 @@ unsafe extern "C-unwind" {
     static NSAccessibilityTitleChangedNotification: &'static NSString;
     static NSAccessibilityUIElementDestroyedNotification: &'static NSString;
     static NSAccessibilityValueChangedNotification: &'static NSString;
+    static NSAccessibilitySelectedChildrenChangedNotification: &'static NSString;
 
     fn NSAccessibilityRoleDescription(role: *const NSString, subrole: *const NSString) -> *const NSString;
     fn NSAccessibilityUnignoredAncestor(element: *const Object) -> *const Object;
@@ -96,6 +99,8 @@ pub mod role {
         link = NSAccessibilityLinkRole;
         text_field = NSAccessibilityTextFieldRole;
         text_area = NSAccessibilityTextAreaRole;
+        list = NSAccessibilityListRole;
+        row = NSAccessibilityRowRole;
         /// A subrole, of a check box.
         switch = NSAccessibilitySwitchSubrole;
         /// A subrole, of a group.
@@ -115,6 +120,7 @@ pub mod change {
         title = NSAccessibilityTitleChangedNotification;
         destroyed = NSAccessibilityUIElementDestroyedNotification;
         value = NSAccessibilityValueChangedNotification;
+        selected_children = NSAccessibilitySelectedChildrenChangedNotification;
     }
 }
 
@@ -151,7 +157,7 @@ constants! {
         CapsLock = 1 << 16, Shift = 1 << 17, Control = 1 << 18, Option = 1 << 19, Command = 1 << 20,
     }
     /// What an event is.
-    NSEventType(usize = "Q") "NSEventType" { KeyDown = 10 }
+    NSEventType(usize = "Q") "NSEventType" { LeftMouseDown = 1, RightMouseDown = 3, KeyDown = 10 }
     /// What a drop would do, which the badge at the pointer shows.
     NSDragOperation(usize = "Q") "NSDragOperation" { None = 0, Copy = 1 }
     /// The format of a picture's file.
@@ -281,6 +287,8 @@ messages! {
         call title() -> Retained<NSString> = "title";
         call set_title(title: &NSString) = "setTitle:";
         call set_accepts_mouse_moved(accepts: bool) = "setAcceptsMouseMovedEvents:";
+        /// The least size the user can give the content.
+        call set_content_min_size(size: CGSize) = "setContentMinSize:";
         call content_view() -> Option<Retained<NSView>> = "contentView";
         call set_content_view(view: Option<&NSView>) = "setContentView:";
         /// What is drawn where the content leaves the window free.
@@ -446,6 +454,9 @@ messages! {
         /// Where the pointer is, in the window.
         call location() -> CGPoint = "locationInWindow";
         call modifiers() -> NSEventModifierFlags = "modifierFlags";
+        /// The number of the mouse button: 0 is the left one, 1 the right one and 2 the middle one.
+        /// An event that is no press, release or drag of a button is an exception.
+        call button() -> isize = "buttonNumber";
         /// The place of the key on the keyboard. An event that is no key press is an exception.
         call key_code() -> u16 = "keyCode";
         /// What the key types with no modifier but Shift. An event that is no key press is an exception.
@@ -454,6 +465,19 @@ messages! {
         call scroll_y() -> CGFloat = "scrollingDeltaY";
         /// Whether the scroll is in points, as a trackpad gives it, and not in lines.
         call has_precise_scroll() -> bool = "hasPreciseScrollingDeltas";
+        /// A press of a mouse button, as the window server would send it.
+        #[allow(clippy::too_many_arguments, reason = "the method takes as many")]
+        class_call mouse_event(
+            kind: NSEventType,
+            location: CGPoint,
+            flags: NSEventModifierFlags,
+            time: f64,
+            window: isize,
+            context: Option<&Object>,
+            number: isize,
+            clicks: isize,
+            pressure: f32,
+        ) -> Option<Retained<NSEvent>> = "mouseEventWithType:location:modifierFlags:timestamp:windowNumber:context:eventNumber:clickCount:pressure:";
         /// A key press, as the window server would send it.
         #[allow(clippy::too_many_arguments, reason = "the method takes as many")]
         class_call key_event(

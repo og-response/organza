@@ -16,7 +16,8 @@ use crate::rich::shape_text;
 use crate::root_layout::compute_root;
 use crate::style::{Dimension, Display, LengthPercentageAuto, Position, Rect, Size, Style};
 use crate::text::{
-    LineSpan, ShapeCache, ShapedRun, TextBackend, TextStyle, breaks_alike, limit_lines, min_content_width, wrap_lines,
+    LineSpan, ShapeCache, ShapedRun, TextBackend, TextStyle, breaks_alike, cut_middle, limit_lines, min_content_width,
+    wrap_lines,
 };
 use crate::tree::{NONE, TextNode, Ui};
 
@@ -150,7 +151,7 @@ pub(crate) fn ellipsis_run(
 }
 
 /// Lines for `width`. With `ellipsis`, the text's line limit applies and the
-/// last line ends in the ellipsis when text is left out.
+/// last line has the ellipsis where text is left out.
 pub(crate) fn ensure_lines(t: &mut TextNode, width: f32, ellipsis: Option<&Rc<ShapedRun>>) {
     match ellipsis {
         Some(ellipsis) => ensure_limited_lines(t, width, ellipsis),
@@ -164,7 +165,18 @@ fn ensure_limited_lines(t: &mut TextNode, width: f32, ellipsis: &Rc<ShapedRun>) 
     }
     let run = t.run.as_ref().expect("shaped before lines");
     let cut = limit_lines(run, &t.text, t.style.wrap, t.style.max_lines as usize, width, ellipsis.width, &mut t.lines);
-    t.cut = cut.then(|| ellipsis.clone());
+    let last = t.cut.take();
+    t.cut = if cut && t.cuts_middle() {
+        // The memory of the last cut serves this one. An ellipsis alone is the shape cache's too.
+        let mut rest = last.filter(|run| Rc::strong_count(run) == 1).unwrap_or_default();
+        let out = Rc::get_mut(&mut rest).expect("only this text holds what is left of it");
+        cut_middle(run, &t.text, width, ellipsis, out);
+        t.lines.clear();
+        t.lines.push(LineSpan::whole(&rest));
+        Some(rest)
+    } else {
+        cut.then(|| ellipsis.clone())
+    };
     t.lines_width = width;
 }
 
@@ -183,6 +195,7 @@ fn ensure_unlimited_lines(t: &mut TextNode, width: f32) {
     } else {
         wrap_lines(run, &t.text, width, &mut t.lines);
     }
+    t.cut = None;
     t.lines_width = width;
 }
 
@@ -208,6 +221,10 @@ fn measure_text(
         (None, AvailableSpace::MinContent) => min_content_limit(&t.style, &t.text, run, ellipsis.as_deref()),
         _ => f32::INFINITY,
     };
+    if limit == f32::INFINITY && !t.text.contains('\n') {
+        // One whole line. The lines of the last width stay, with the memory of their cut.
+        return Size { width: run.width, height: known.height.unwrap_or(line_height) };
+    }
     ensure_lines(t, limit, ellipsis.as_ref());
     let widest = widest_line(&t.lines, t.cut.is_some(), limit);
     Size { width: known.width.unwrap_or(widest), height: known.height.unwrap_or(t.lines.len() as f32 * line_height) }

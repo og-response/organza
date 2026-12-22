@@ -522,7 +522,7 @@ fn an_anchored_overlay_stays_in_the_window_and_is_never_cut_to_a_strip() {
         let k = [1., 1., 0.5, 1.5][rng.below(4)];
         let (w, h) = (10. + rng.below(150) as f32, 10. + rng.below(win_h as usize + 100) as f32);
         let may_cover = i % 2 == 0;
-        let align = if rng.below(2) == 0 { AnchorAlign::Start } else { AnchorAlign::Center };
+        let align = [AnchorAlign::Start, AnchorAlign::Center, AnchorAlign::End][rng.below(3)];
         let a = Slot::default();
         let mut u = Ui::new(
             Box::new(FakeText::default()),
@@ -558,7 +558,11 @@ fn an_anchored_overlay_stays_in_the_window_and_is_never_cut_to_a_strip() {
         let below_room = win_h - EDGE - (y1 + 4.).max(EDGE);
         let above_room = (y0 - 4.).min(win_h - EDGE) - EDGE;
         if w <= win_w - 2. * EDGE {
-            let across = if align == AnchorAlign::Start { x0 } else { (x0 + x1) / 2. - w / 2. };
+            let across = match align {
+                AnchorAlign::Start => x0,
+                AnchorAlign::Center => (x0 + x1) / 2. - w / 2.,
+                AnchorAlign::End => x1 - w,
+            };
             assert!((b.x - across.min(win_w - EDGE - w).max(EDGE)).abs() <= e, "{here}: across");
         }
         let apart = b.right() <= x0 || b.x >= x1 || b.y >= y1 || b.bottom() <= y0;
@@ -1095,6 +1099,7 @@ fn piece_el(kind: usize, rng: &mut Rng, images: &[ImageId], s: &[Slot]) -> El {
                 .child(t(rng, &s[1], 0))
                 .child(t(rng, &s[2], 1))
                 .child(t(rng, &s[3], 2))
+                .child(text(word(rng)).truncate_middle())
         }
         // Nodes in and out of the flow, to be swapped.
         3 => div()
@@ -1314,7 +1319,7 @@ fn same_picture(live: &mut Ui, fresh: &Ui, what: &str) {
     assert_eq!(plan_of_drawn(live), plan_of_drawn(fresh), "{what}: the plan differs from a page built from scratch");
 }
 
-/// A text of one of six kinds in a container of one of two, `w` px wide.
+/// A text of one of seven kinds in a container of one of two, `w` px wide.
 fn text_page(variant: usize, w: f32, t: &str) -> El {
     let node = match variant {
         0 => text(t),
@@ -1322,6 +1327,7 @@ fn text_page(variant: usize, w: f32, t: &str) -> El {
         2 => text(t).whitespace_nowrap().line_clamp(1),
         3 => text(t).line_clamp(2),
         4 => text(t).whitespace_nowrap().line_clamp(2).flex_shrink_0(),
+        6 => text(t).truncate_middle(),
         _ => text(t).whitespace_nowrap().w(160.).overflow_hidden().hover_bg(rgb(0x445566)),
     };
     if variant.is_multiple_of(2) {
@@ -1337,7 +1343,7 @@ fn text_page(variant: usize, w: f32, t: &str) -> El {
 fn a_text_set_looks_like_the_same_text_built_from_scratch() {
     let mut rng = Rng(81);
     for round in 0..300 {
-        let (variant, w) = (rng.below(6), 16. + rng.below(120) as f32);
+        let (variant, w) = (rng.below(7), 16. + rng.below(120) as f32);
         let words = ["alpha beta", "be gamma", "x y z", "ab cd", "  ", "7.25", "a", "aaaa bb c"];
         let mut t = words[rng.below(words.len())].to_owned();
         let live_el = text_page(variant, w, &t);
@@ -1827,7 +1833,8 @@ fn a_ruled_text_draws_a_rule_whenever_it_draws_a_glyph_even_a_lone_ellipsis() {
             2 => rich_text([span(word)]).underline(),
             _ => rich_text([span(word), span(" z")]).line_through(),
         };
-        let u = ui(div().w(w).child(el.text_size(px).truncate()));
+        let el = if rng.below(2) == 0 { el.truncate() } else { el.truncate_middle() };
+        let u = ui(div().w(w).child(el.text_size(px)));
         let drawn: Vec<u32> = instances(&u).into_iter().flat_map(|(_, v)| v).map(|i| i.kind).collect();
         let (glyphs, rules) =
             (drawn.iter().filter(|&&k| k == KIND_GLYPH).count(), drawn.iter().filter(|&&k| k == KIND_QUAD).count());

@@ -60,6 +60,18 @@ const NAMED_KEYS: &[NamedKey] = &[
     NamedKey { name: "end", characters: "\u{f72b}", code: 119 },
     NamedKey { name: "pageup", characters: "\u{f72c}", code: 116 },
     NamedKey { name: "pagedown", characters: "\u{f72d}", code: 121 },
+    NamedKey { name: "f1", characters: "\u{f704}", code: 122 },
+    NamedKey { name: "f2", characters: "\u{f705}", code: 120 },
+    NamedKey { name: "f3", characters: "\u{f706}", code: 99 },
+    NamedKey { name: "f4", characters: "\u{f707}", code: 118 },
+    NamedKey { name: "f5", characters: "\u{f708}", code: 96 },
+    NamedKey { name: "f6", characters: "\u{f709}", code: 97 },
+    NamedKey { name: "f7", characters: "\u{f70a}", code: 98 },
+    NamedKey { name: "f8", characters: "\u{f70b}", code: 100 },
+    NamedKey { name: "f9", characters: "\u{f70c}", code: 101 },
+    NamedKey { name: "f10", characters: "\u{f70d}", code: 109 },
+    NamedKey { name: "f11", characters: "\u{f70e}", code: 103 },
+    NamedKey { name: "f12", characters: "\u{f70f}", code: 111 },
 ];
 
 fn check(condition: bool, what: &str) {
@@ -113,26 +125,27 @@ fn check_structure(bar: &NSMenu) {
     check(title_of(&edit.item_at(0).expect("undo")) == "Undo", "Edit starts with Undo");
 
     let keys = bar.item_at(2).and_then(|item| item.submenu()).expect("the Keys menu");
-    check(keys.count() == 14 + 1 + 1 + 1 + 1, "Keys has its items and one separator");
+    let after = NAMED_KEYS.len() as isize;
+    check(keys.count() == after + 4, "Keys has its items and one separator");
     for (i, named) in NAMED_KEYS.iter().enumerate() {
         let item = keys.item_at(i as isize).expect("a key item");
         check(title_of(&item) == named.name, &format!("title of {}", named.name));
         check(item.tag() == i as isize, &format!("tag of {}", named.name));
         check(item.key_equivalent().to_string() == named.characters, &format!("key equivalent of {}", named.name));
     }
-    let separator = keys.item_at(14).expect("the separator");
+    let separator = keys.item_at(after).expect("the separator");
     check(separator.is_separator(), "a separator between the groups");
-    let empty = keys.item_at(15).expect("the empty-title item");
+    let empty = keys.item_at(after + 1).expect("the empty-title item");
     check(!empty.is_separator() && title_of(&empty).is_empty(), "an empty title still gives an item");
-    let save = keys.item_at(16).expect("Save Copy");
-    check(save.tag() == 16, "tags count the separator and the empty item");
+    let save = keys.item_at(after + 2).expect("Save Copy");
+    check(save.tag() == after + 2, "tags count the separator and the empty item");
     check(save.key_equivalent().to_string() == "s", "a letter key equivalent is lower case");
     check(save.modifiers() == NSEventModifierFlags::Command | NSEventModifierFlags::Option, "modifier mask");
-    let unknown = keys.item_at(17).expect("Unknown");
+    let unknown = keys.item_at(after + 3).expect("Unknown");
     check(unknown.key_equivalent().to_string().is_empty(), "an unknown key name gives no shortcut");
 
     let tools = bar.item_at(3).and_then(|item| item.submenu()).expect("the Tools menu");
-    check(tools.item_at(0).is_some_and(|item| item.tag() == 18), "tags continue into the next menu");
+    check(tools.item_at(0).is_some_and(|item| item.tag() == after + 4), "tags continue into the next menu");
 }
 
 /// Sends each key press to the bar as AppKit does, and checks that the item with its tag runs.
@@ -147,12 +160,18 @@ fn check_keys(bar: &NSMenu, target: &OrganzaMenuBarTestTarget) {
     CHOSEN.with(|chosen| chosen.set(None));
     let save = key_down("s", 1, NSEventModifierFlags::Command | NSEventModifierFlags::Option);
     check(bar.perform_key_equivalent(&save), "Option-Command-S is matched");
-    check(CHOSEN.with(Cell::get) == Some(16), "Option-Command-S runs Save Copy");
+    check(CHOSEN.with(Cell::get) == Some(NAMED_KEYS.len() as isize + 2), "Option-Command-S runs Save Copy");
     CHOSEN.with(|chosen| chosen.set(None));
     let unmatched = key_down("\u{f718}", 105, NSEventModifierFlags::Command);
     check(!bar.perform_key_equivalent(&unmatched), "F13 has no item here");
     check(CHOSEN.with(Cell::get).is_none(), "nothing ran for F13");
     let _ = target;
+}
+
+/// The bar takes the key of an item that is off, as Copy is here with nothing to copy, so no key press follows.
+fn check_a_key_of_an_item_that_is_off(mtm: MainThreadMarker) {
+    let bar = build_bar(mtm, "Organza", &[]);
+    check(bar.perform_key_equivalent(&key_down("c", 8, NSEventModifierFlags::Command)), "Command-C stays in the bar");
 }
 
 /// Closing a window must not release what Rust still owns. The window is never shown.
@@ -188,6 +207,7 @@ pub fn main() {
     }
     check_structure(&bar);
     check_keys(&bar, &target);
+    check_a_key_of_an_item_that_is_off(mtm);
     check_window(mtm);
     println!("menu bar: 1 test passed");
 }

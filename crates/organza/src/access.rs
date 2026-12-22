@@ -30,6 +30,11 @@ pub enum Role {
     MenuItem,
     /// A panel that asks the user something and blocks the page.
     Dialog,
+    /// Items one under the other or side by side, such as files or messages.
+    List,
+    /// One item of a list. What is under it is listed only when it holds a
+    /// focusable node, a clickable node or a node with a role.
+    ListItem,
     /// A picture.
     Image,
     /// A run of text.
@@ -79,6 +84,13 @@ pub struct Access {
     pub help: Option<String>,
     /// Whether the node, and all it holds, is left out of the tree.
     pub hidden: bool,
+    /// Whether the node is shown but cannot be used now. It takes no press.
+    pub disabled: bool,
+    /// Whether the node is one of those chosen in its list.
+    pub selected: bool,
+    /// The place of the node among all items of its list, from 0, when only
+    /// some of them are nodes. A list is read in this order.
+    pub index: Option<usize>,
 }
 
 /// A node of the access tree, as a screen reader sees it.
@@ -102,7 +114,14 @@ pub struct AccessNode {
     pub focusable: bool,
     /// Whether the node has the keyboard focus.
     pub focused: bool,
-    /// Whether [`Ui::access_press`] clicks the node.
+    /// Whether the node is shown but cannot be used now.
+    pub disabled: bool,
+    /// Whether the node is one of those chosen in its list.
+    pub selected: bool,
+    /// The place of the node among all items of its list, if the app or the
+    /// list says so.
+    pub index: Option<usize>,
+    /// Whether [`Ui::access_press`] clicks or presses the node.
     pub can_press: bool,
     /// Whether [`Ui::access_adjust`] changes the node.
     pub can_adjust: bool,
@@ -138,11 +157,19 @@ impl El {
         self.access.get_or_insert_default().hidden = true;
         self
     }
-}
 
-/// Whether a role holds no listed node: nothing under it is listed.
-fn is_leaf(role: Role) -> bool {
-    !matches!(role, Role::Group | Role::Menu | Role::Dialog)
+    /// Tells a screen reader that the node cannot be used now. It changes
+    /// neither the look nor the handlers: [`El::disabled`] turns them off too.
+    pub fn access_disabled(mut self) -> Self {
+        self.access.get_or_insert_default().disabled = true;
+        self
+    }
+
+    /// Tells a screen reader whether the node is chosen in its list.
+    pub fn access_selected(mut self, selected: bool) -> Self {
+        self.access.get_or_insert_default().selected = selected;
+        self
+    }
 }
 
 impl Ui {
@@ -153,11 +180,15 @@ impl Ui {
     }
 
     /// Changes what the app says about the node. Does nothing for a stale id.
-    /// It asks for a frame, and lays out and encodes nothing.
+    /// A change asks for a frame, and lays out and encodes nothing.
     pub fn set_access(&mut self, id: NodeId, change: impl FnOnce(&mut Access)) {
         let Some(n) = self.resolve(id) else { return };
-        change(self.nodes[n as usize].access.get_or_insert_with(Default::default));
-        self.request_frame();
+        let access = self.nodes[n as usize].access.get_or_insert_with(Default::default);
+        let before = access.clone();
+        change(access);
+        if *access != before {
+            self.request_frame();
+        }
     }
 
     /// The nodes a screen reader sees, parents before their children. With a
@@ -176,11 +207,12 @@ impl Ui {
     }
 
     /// The node of the access tree under `p`: the node [`Ui::hit_test`] finds
-    /// there, or its nearest ancestor that is listed. None when there is none.
+    /// there, or its nearest ancestor that is listed. A disabled node is found
+    /// too, as a screen reader says that it is. None when there is none.
     /// Changes nothing.
     pub fn access_at(&self, p: Point) -> Option<NodeId> {
         let tree = self.access_tree();
-        let mut id = self.hit_test(p)?;
+        let mut id = self.id(self.node_at(p)?);
         loop {
             if tree.iter().any(|a| a.id == id) {
                 return Some(id);
@@ -190,12 +222,15 @@ impl Ui {
     }
 
     /// Clicks the node, as Enter does on the focused node, without moving the
-    /// focus. Returns whether the node is in the access tree and can be
-    /// pressed; false otherwise. [`Ui::modifiers`] gives none while the
-    /// handlers run: a key held then belongs to the shortcut of a screen reader.
+    /// focus. A control or a [`Role::ListItem`] that has an `on_press` and no
+    /// `on_click` gets a single press of the primary button in its middle.
+    /// Returns whether the node was clicked, or its `on_press` used the press;
+    /// false for one that is not in the access tree or cannot be pressed.
+    /// [`Ui::modifiers`] gives none while the handlers run: a key held then
+    /// belongs to the shortcut of a screen reader.
     pub fn access_press(&mut self, id: NodeId) -> bool {
         let Some(n) = self.listed_with(id, |a| a.can_press) else { return false };
-        self.with_modifiers(KeyModifiers::default(), |ui| ui.click(n))
+        self.with_modifiers(KeyModifiers::default(), |ui| ui.click(n) || ui.press_middle(n))
     }
 
     /// Adjusts a slider in the access tree up (`up`) or down, by the key its
@@ -211,9 +246,9 @@ impl Ui {
 
     /// Replaces the whole text of a text input in the access tree, as typing
     /// does: the caret goes to the end and `on_change` is called once when the
-    /// text changed. Returns whether the input is in the tree.
+    /// text changed. Returns whether the input is in the tree and not disabled.
     pub fn access_set_text(&mut self, id: NodeId, text: &str) -> bool {
-        let Some(n) = self.listed_with(id, |_| true) else { return false };
+        let Some(n) = self.listed_with(id, |a| !a.disabled) else { return false };
         if self.nodes[n as usize].input.is_none() {
             return false;
         }
@@ -238,13 +273,30 @@ impl Ui {
         let mut inside = parent;
         if let Some(role) = self.access_role(n) {
             out.push(self.access_node(n, parent, role));
-            if is_leaf(role) {
+            if self.is_leaf(n, role) {
                 return;
             }
             inside = Some(self.id(n));
         }
-        for &c in self.access_children(n) {
+        let (mut children, mut placed) = (self.access_children(n), Vec::new());
+        let index = |&c: &u32| self.access_of(c).and_then(|a| a.index);
+        if children.iter().any(|c| index(c).is_some()) {
+            // The nodes of a virtual grid are in no order. A child with no place stays before those with one.
+            placed.extend(children);
+            placed.sort_by_key(index);
+            children = &placed;
+        }
+        for &c in children {
             self.list(c, inside, out);
+        }
+    }
+
+    /// Whether nothing under `n` is listed.
+    fn is_leaf(&self, n: u32, role: Role) -> bool {
+        match role {
+            Role::Group | Role::Menu | Role::Dialog | Role::List => false,
+            Role::ListItem => !self.holds_target(n),
+            _ => true,
         }
     }
 
@@ -275,6 +327,30 @@ impl Ui {
 
     fn has_on_click(&self, n: u32) -> bool {
         self.nodes[n as usize].handlers.as_ref().is_some_and(|h| h.on_click.is_some())
+    }
+
+    /// Whether `n` is something to press, by its role, and has an `on_press` for it.
+    fn is_pressed_at_once(&self, n: u32, role: Role) -> bool {
+        let pressed = match role {
+            Role::Button
+            | Role::CheckBox
+            | Role::Switch
+            | Role::PopUpButton
+            | Role::MenuItem
+            | Role::ListItem
+            | Role::Link => true,
+            Role::Group
+            | Role::Slider
+            | Role::Menu
+            | Role::Dialog
+            | Role::List
+            | Role::Image
+            | Role::Text
+            | Role::Heading
+            | Role::TextField
+            | Role::TextArea => false,
+        };
+        pressed && self.nodes[n as usize].handlers.as_ref().is_some_and(|h| h.on_press.is_some())
     }
 
     fn has_on_key(&self, n: u32) -> bool {
@@ -319,6 +395,10 @@ impl Ui {
     fn access_node(&self, n: u32, parent: Option<NodeId>, role: Role) -> AccessNode {
         let node = &self.nodes[n as usize];
         let id = self.id(n);
+        let (disabled, selected, index) =
+            self.access_of(n).map_or((false, false, None), |a| (a.disabled, a.selected, a.index));
+        let off = self.is_disabled(n);
+        let disabled = disabled || off;
         AccessNode {
             id,
             parent,
@@ -327,10 +407,13 @@ impl Ui {
             value: self.access_value(n, role),
             help: self.access_of(n).and_then(|a| a.help.clone()).unwrap_or_default(),
             bounds: self.drawn_bounds(id).unwrap_or_default(),
-            focusable: node.focusable,
+            focusable: node.focusable && !off,
             focused: self.focused == n,
-            can_press: self.has_on_click(n),
-            can_adjust: role == Role::Slider && self.has_on_key(n),
+            disabled,
+            selected,
+            index,
+            can_press: !disabled && (self.has_on_click(n) || self.is_pressed_at_once(n, role)),
+            can_adjust: !disabled && role == Role::Slider && self.has_on_key(n),
         }
     }
 
@@ -348,6 +431,7 @@ impl Ui {
             | Role::CheckBox
             | Role::Switch
             | Role::MenuItem
+            | Role::ListItem
             | Role::Heading
             | Role::Link
             | Role::Image => self.own_text(n).map_or_else(|| self.shown_texts(n), str::to_string),

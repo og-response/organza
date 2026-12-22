@@ -12,7 +12,7 @@ app. Speed claims are measured.
 ## Done
 
 - Retained tree, flexbox and block layout, layers (root, scroll, cached), patch in place
-- Text: shaping cache, wrapping, glyph atlas, line limits with an ellipsis (`line_clamp`, `truncate`), alignment, italic, letter spacing, underline and line-through
+- Text: shaping cache, wrapping, glyph atlas, line limits with an ellipsis (`line_clamp`, `truncate`, `truncate_middle`), alignment, italic, letter spacing, underline and line-through
 - Rich text: one paragraph of spans with their own font, colour, background, underline and line-through (`rich_text`, `Ui::set_rich_text`), clickable spans (`Span::link`, `El::on_span_click`)
 - Grid: px, fr and auto columns and rows, spans, `col_start`, gaps, margins, alignment, absolute children, and `set_grid_columns`
 - Input: hover, click, scroll, keys (non-Latin layouts too)
@@ -52,10 +52,14 @@ app. Speed claims are measured.
   No drag preview picture yet
 - Overlays anchored to a node: they follow it and stay in the window
 - Ready-made widgets: button, primary button, text field, checkbox, switch,
-  slider, select, dialog, tooltip, scroll area (its thumb is the scrollbar)
+  slider, select, context menu, dialog, tooltip, scroll area (its thumb is the
+  scrollbar)
 - Selecting and copying text outside inputs, across elements (`El::selectable`)
 - Markdown with code colours and tables, updated in place while it streams in
   (`organza-markdown`)
+- Folders for apps that show files (`organza-files`): read, put in order, search
+  and watch. Changes are told by the system on macOS; elsewhere a thread looks
+  once a second. It does not copy, rename or delete files yet
 - README, licence, a guide (`docs/GUIDE.md`) and a to-do example
 - `organza-desktop`, step 1: a wgpu renderer that draws every shader kind and
   matches Metal within 4 of 255 on macOS.

@@ -109,6 +109,7 @@ mod text_input;
 mod timing;
 mod tree;
 mod trim;
+mod virtual_grid;
 mod window;
 
 pub use access::{Access, AccessNode, AccessValue, Role};
@@ -127,7 +128,7 @@ pub use glass::{Glass, GlassPanel};
 pub use grid::Track;
 pub use icon::{Icon, IconId, Shape};
 pub use image::{Fit, Image, ImageFill, ImageId, MAX_IMAGE_SIDE};
-pub use input::{Cursor, DragEvent, DragPhase, Event, KeyModifiers};
+pub use input::{Cursor, DragEvent, DragPhase, Event, KeyModifiers, PointerButton, PressEvent};
 pub use keymap::{KeyParseError, Keymap};
 pub use list::VirtualList;
 pub use menu::{Menu, MenuItem};
@@ -141,12 +142,15 @@ pub use shelves::{Room, Shelves};
 pub use timing::{Curve, Timing};
 pub use tree::{FrameStats, Gradient, LayerKind, NodeId, Paint, Ring, Transform, Ui};
 pub use trim::Trim;
+pub use virtual_grid::{GridCell, GridShape, VirtualGrid};
 pub use window::WindowCommand;
 
 #[cfg(test)]
 mod access_tests;
 #[cfg(test)]
 mod anchor_tests;
+#[cfg(test)]
+mod disabled_tests;
 #[cfg(test)]
 mod drop_tests;
 #[cfg(test)]
@@ -173,6 +177,8 @@ mod link_tests;
 mod menu_tests;
 #[cfg(test)]
 mod overlay_tests;
+#[cfg(test)]
+mod press_tests;
 #[cfg(test)]
 mod rich_tests;
 #[cfg(test)]

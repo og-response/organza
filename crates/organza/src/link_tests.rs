@@ -451,3 +451,15 @@ fn a_changed_text_with_the_same_styles_and_lengths_cancels_the_press() {
     release(&mut ui, at(20., 10.));
     assert!(seen.borrow().is_empty());
 }
+
+#[test]
+fn a_link_at_the_end_of_a_text_cut_in_its_middle_is_where_it_is_drawn() {
+    let calls = calls();
+    let el = rich_text([span("abcdefg"), span("hij").link()]).text_size(10.).line_height(20.);
+    // "abc…hij": the link is from 20 to 35.
+    let mut u = ui(div().w(35.).child(el.truncate_middle().on_span_click(recording(&calls))));
+    click(&mut u, 12., 10.);
+    assert_eq!(*calls.borrow(), [0; 0]);
+    click(&mut u, 27., 10.);
+    assert_eq!(*calls.borrow(), [1]);
+}

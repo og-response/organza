@@ -1,0 +1,199 @@
+//! The parts of macOS that the crate calls, by the names and with the numbers of
+//! the SDK's headers. Nothing here comes from another crate.
+
+use std::ffi::{c_char, c_int, c_void};
+
+/// Which facts of a file are asked for, or which it has: `sys/attr.h`. Each is
+/// a set of bits, and the facts follow in the order of the bits.
+#[repr(C)]
+pub(super) struct attrlist {
+    pub bitmapcount: u16,
+    pub reserved: u16,
+    pub commonattr: u32,
+    pub volattr: u32,
+    pub dirattr: u32,
+    pub fileattr: u32,
+    pub forkattr: u32,
+}
+
+pub(super) const ATTR_BIT_MAP_COUNT: u16 = 5;
+pub(super) const ATTR_CMN_NAME: u32 = 0x1;
+pub(super) const ATTR_CMN_OBJTYPE: u32 = 0x8;
+pub(super) const ATTR_CMN_MODTIME: u32 = 0x400;
+pub(super) const ATTR_CMN_FLAGS: u32 = 0x4_0000;
+/// Whether reading the file failed, and why.
+pub(super) const ATTR_CMN_ERROR: u32 = 0x2000_0000;
+/// Which facts the file has. They come before all others.
+pub(super) const ATTR_CMN_RETURNED_ATTRS: u32 = 0x8000_0000;
+/// Whether a disk is mounted on the folder: `DIR_MNTSTATUS_MNTPOINT`.
+pub(super) const ATTR_DIR_MOUNTSTATUS: u32 = 0x4;
+pub(super) const ATTR_FILE_DATALENGTH: u32 = 0x200;
+pub(super) const DIR_MNTSTATUS_MNTPOINT: u32 = 0x1;
+
+/// The kinds of files in `sys/vnode.h`.
+pub(super) const VDIR: u32 = 2;
+pub(super) const VLNK: u32 = 5;
+/// The flags of a file that the Finder hides and of a folder that stands for one on another disk, in `sys/stat.h`.
+pub(crate) const UF_HIDDEN: u32 = 0x8000;
+pub(super) const SF_FIRMLINK: u32 = 0x80_0000;
+/// The ways to open in `fcntl.h`: only a folder, and without keeping its disk from being taken out.
+pub(super) const O_DIRECTORY: i32 = 0x10_0000;
+pub(super) const O_EVTONLY: i32 = 0x8000;
+/// The error of a file that is gone, in `errno.h`.
+pub(super) const ENOENT: u32 = 2;
+/// The errors of `errno.h` that say that a file system cannot do something.
+pub(super) const EINVAL: i32 = 22;
+pub(super) const ENOTSUP: i32 = 45;
+/// What a folder answers whose names may be read, but nothing about the files.
+pub(super) const EACCES: i32 = 13;
+
+unsafe extern "C" {
+    pub(super) fn getattrlistbulk(
+        folder: c_int,
+        wanted: *mut attrlist,
+        buffer: *mut c_void,
+        size: usize,
+        options: u64,
+    ) -> c_int;
+}
+
+/// What a stream gives its callback: `FSEvents.h`.
+#[repr(C)]
+pub(super) struct FSEventStreamContext {
+    pub version: isize,
+    pub info: *mut c_void,
+    pub retain: *const c_void,
+    pub release: *const c_void,
+    pub describe: *const c_void,
+}
+
+/// The stream, its info, how many changes there are, and the path, the flags and the number of each.
+pub(super) type FSEventStreamCallback =
+    extern "C" fn(*const c_void, *const c_void, usize, *const *const c_char, *const u32, *const u64);
+
+pub(super) const EVENT_ID_SINCE_NOW: u64 = u64::MAX;
+/// The flags of a stream: the first change is told at once, and the folder itself is watched.
+pub(super) const CREATE_FLAG_NO_DEFER: u32 = 0x2;
+pub(super) const CREATE_FLAG_WATCH_ROOT: u32 = 0x4;
+/// The flags of a change that may be anywhere: folders to look through, changes that were lost (two flags), a
+/// folder that moved, and disks that came or went.
+pub(super) const EVENT_FLAGS_UNSURE: u32 = 0x1 | 0x2 | 0x4 | 0x20 | 0x40 | 0x80;
+
+#[link(name = "CoreServices", kind = "framework")]
+unsafe extern "C" {
+    pub(super) fn FSEventStreamCreate(
+        allocator: *const c_void,
+        callback: FSEventStreamCallback,
+        context: *const FSEventStreamContext,
+        paths: *const c_void,
+        since: u64,
+        latency: f64,
+        flags: u32,
+    ) -> *mut c_void;
+    pub(super) fn FSEventStreamSetDispatchQueue(stream: *mut c_void, queue: *mut c_void);
+    pub(super) fn FSEventStreamStart(stream: *mut c_void) -> u8;
+    pub(super) fn FSEventStreamStop(stream: *mut c_void);
+    pub(super) fn FSEventStreamInvalidate(stream: *mut c_void);
+    pub(super) fn FSEventStreamRelease(stream: *mut c_void);
+}
+
+/// `kCFStringEncodingUTF8`.
+pub(super) const UTF8: u32 = 0x0800_0100;
+
+/// The functions that an array of Core Foundation keeps its values with. Only its address is used.
+#[repr(C)]
+pub(super) struct CFArrayCallBacks([u8; 0]);
+
+#[link(name = "CoreFoundation", kind = "framework")]
+unsafe extern "C" {
+    pub(super) static kCFTypeArrayCallBacks: CFArrayCallBacks;
+    pub(super) fn CFStringCreateWithBytes(
+        allocator: *const c_void,
+        bytes: *const u8,
+        length: isize,
+        encoding: u32,
+        external: u8,
+    ) -> *const c_void;
+    pub(super) fn CFArrayCreate(
+        allocator: *const c_void,
+        values: *const *const c_void,
+        count: isize,
+        callbacks: *const CFArrayCallBacks,
+    ) -> *const c_void;
+    pub(super) fn CFRelease(object: *const c_void);
+}
+
+/// What a folder may tell of itself: it was removed, it was renamed, its disk went (`dispatch/source.h`).
+pub(super) const VNODE_GONE: usize = 0x1 | 0x20 | 0x40;
+
+/// A kind of source. Only its address is used.
+#[repr(C)]
+pub(super) struct DispatchSourceType([u8; 0]);
+
+unsafe extern "C" {
+    pub(super) fn dispatch_queue_create(label: *const c_char, attributes: *const c_void) -> *mut c_void;
+    pub(super) fn dispatch_async_f(queue: *mut c_void, context: *mut c_void, work: extern "C" fn(*mut c_void));
+    pub(super) fn dispatch_release(object: *mut c_void);
+
+    pub(super) static _dispatch_source_type_vnode: DispatchSourceType;
+    pub(super) fn dispatch_source_create(
+        kind: *const DispatchSourceType,
+        handle: usize,
+        mask: usize,
+        queue: *mut c_void,
+    ) -> *mut c_void;
+    pub(super) fn dispatch_set_context(object: *mut c_void, context: *mut c_void);
+    pub(super) fn dispatch_source_set_event_handler_f(source: *mut c_void, work: extern "C" fn(*mut c_void));
+    pub(super) fn dispatch_source_set_cancel_handler_f(source: *mut c_void, work: extern "C" fn(*mut c_void));
+    pub(super) fn dispatch_source_cancel(source: *mut c_void);
+    pub(super) fn dispatch_resume(object: *mut c_void);
+}
+
+#[cfg(test)]
+mod tests {
+    use std::mem::{offset_of, size_of};
+
+    use super::*;
+
+    /// The numbers of the SDK's headers (macOS 27.2), as a C program printed them.
+    #[test]
+    fn every_number_and_every_struct_is_the_one_of_the_headers() {
+        let bits = [
+            (ATTR_CMN_NAME, 1),
+            (ATTR_CMN_OBJTYPE, 8),
+            (ATTR_CMN_MODTIME, 1024),
+            (ATTR_CMN_FLAGS, 262_144),
+            (ATTR_CMN_ERROR, 536_870_912),
+            (ATTR_CMN_RETURNED_ATTRS, 2_147_483_648),
+            (ATTR_DIR_MOUNTSTATUS, 4),
+            (DIR_MNTSTATUS_MNTPOINT, 1),
+            (ATTR_FILE_DATALENGTH, 512),
+            (UF_HIDDEN, 32_768),
+            (SF_FIRMLINK, 8_388_608),
+            (ENOENT, 2),
+            (CREATE_FLAG_NO_DEFER, 2),
+            (CREATE_FLAG_WATCH_ROOT, 4),
+            (EVENT_FLAGS_UNSURE, 231),
+            (UTF8, 134_217_984),
+        ];
+        assert!(bits.iter().all(|(ours, sdk)| ours == sdk), "{bits:?}");
+        assert_eq!((ATTR_BIT_MAP_COUNT, VDIR, VLNK, EACCES, EINVAL, ENOTSUP), (5, 2, 5, 13, 22, 45));
+        assert_eq!((O_DIRECTORY, O_EVTONLY, VNODE_GONE), (1_048_576, 32_768, 97));
+        assert_eq!(EVENT_ID_SINCE_NOW, 18_446_744_073_709_551_615);
+        let sets = [
+            offset_of!(attrlist, commonattr),
+            offset_of!(attrlist, volattr),
+            offset_of!(attrlist, dirattr),
+            offset_of!(attrlist, fileattr),
+            offset_of!(attrlist, forkattr),
+        ];
+        assert_eq!((size_of::<attrlist>(), sets), (24, [4, 8, 12, 16, 20]));
+        let context = [
+            offset_of!(FSEventStreamContext, info),
+            offset_of!(FSEventStreamContext, retain),
+            offset_of!(FSEventStreamContext, release),
+            offset_of!(FSEventStreamContext, describe),
+        ];
+        assert_eq!((size_of::<FSEventStreamContext>(), context), (40, [8, 16, 24, 32]));
+    }
+}

@@ -109,6 +109,15 @@ fn a_centred_overlay_has_its_centre_on_the_anchor_centre() {
 }
 
 #[test]
+fn an_overlay_at_the_end_has_its_right_edge_on_the_anchor_right_edge() {
+    let a = Slot::default();
+    let mut ui = ui_of(page_with_anchor(100., 100., &a));
+    let o = ui.open_overlay(div().w(60.).h(40.), anchored(a.get().unwrap(), AnchorAlign::End, false));
+    ui.prepare();
+    assert_eq!(bounds_of(&ui, o).right(), bounds_of(&ui, a.get().unwrap()).right());
+}
+
+#[test]
 fn across_it_keeps_8_px_from_both_window_edges() {
     let a = Slot::default();
     let mut ui = ui_of(page_with_anchor(0., 100., &a));

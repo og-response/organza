@@ -15,6 +15,7 @@ use crate::edit::{self, Clipboard, EditCommand, Motion, TextEdit};
 use crate::el::{El, Handler, text};
 use crate::geom::{Point, Rect, Size};
 use crate::history::{History, Kind};
+use crate::input::PointerButton;
 use crate::layout::{ensure_lines, ensure_run};
 use crate::rich::shape_text;
 use crate::scene::{Instance, Placement, TextDraw, intersect, quad};
@@ -128,7 +129,7 @@ pub(crate) struct CaretMap {
 
 impl CaretMap {
     pub(crate) fn of(t: &TextNode) -> Option<CaretMap> {
-        let run: &ShapedRun = t.run.as_deref()?;
+        let run: &ShapedRun = t.drawn().0?;
         Some(CaretMap {
             glyphs: run.glyphs.iter().map(|g| (g.cluster as usize, g.x)).collect(),
             lines: t.lines.clone(),
@@ -280,6 +281,17 @@ impl Ui {
         changed
     }
 
+    /// Changes the placeholder of the input `id`. Its text, caret and history
+    /// stay. Does nothing for a node that is not an input.
+    pub fn set_placeholder(&mut self, id: NodeId, placeholder: &str) {
+        let Some(host) = self.resolve(id).filter(|&n| self.nodes[n as usize].input.is_some()) else { return };
+        let input = self.input_mut(host);
+        if input.placeholder.as_deref() != Some(placeholder) {
+            input.placeholder = Some(placeholder.to_string());
+            self.queue_paint(self.field_of(host));
+        }
+    }
+
     /// Selects the bytes `range` of the input `id`, with the caret at its end.
     /// The ends are clamped to the text and moved back to character
     /// boundaries. The selection ends a composition but keeps the text. Does
@@ -404,19 +416,20 @@ impl Ui {
     }
 
     /// Counts a press: 1 for a single press, 2 for a double and 3 for a triple
-    /// click. Presses within the click time and distance of the last one count on.
-    pub(crate) fn count_press(&mut self, pos: Point) -> u32 {
+    /// click. Presses of one button within the click time and distance of the last one count on.
+    pub(crate) fn count_press(&mut self, pos: Point, button: PointerButton) -> u32 {
         let now = self.now;
         let count = match self.last_press {
-            Some((at, last, count))
-                if now.saturating_duration_since(at) <= CLICK_TIME
+            Some((at, last, with, count))
+                if with == button
+                    && now.saturating_duration_since(at) <= CLICK_TIME
                     && (last.x - pos.x).hypot(last.y - pos.y) <= CLICK_DISTANCE =>
             {
                 (count + 1).min(3)
             }
             _ => 1,
         };
-        self.last_press = Some((now, pos, count));
+        self.last_press = Some((now, pos, button, count));
         count
     }
 

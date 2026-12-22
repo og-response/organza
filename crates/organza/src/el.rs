@@ -14,10 +14,10 @@ use crate::focus::Key;
 use crate::geom::{Corners, Point};
 use crate::grid::{Grid, MAX_ROW_SPAN, Track, clean_tracks};
 use crate::image::{Fit, ImageFill, ImageId};
-use crate::input::{Cursor, DragEvent};
+use crate::input::{Cursor, DragEvent, PressEvent};
 use crate::scroll_metrics::ScrollMetrics;
 use crate::shadow::{Shadow, Shadows};
-use crate::text::{LineHeight, TextAlign, TextStyle};
+use crate::text::{Ellipsis, LineHeight, TextAlign, TextStyle};
 use crate::text_input::InputSpec;
 use crate::timing::{Animation, EnterFn, Timing};
 use crate::tree::{Gradient, LayerKind, NodeId, Paint, Ring, Ui};
@@ -29,6 +29,8 @@ pub(crate) type KeyHandler = Box<dyn FnMut(&mut Ui, NodeId, &Key) -> bool>;
 /// A wheel handler: it gets the wheel delta, and returns true when it takes the wheel.
 pub(crate) type WheelHandler = Box<dyn FnMut(&mut Ui, NodeId, Point) -> bool>;
 pub(crate) type DragHandler = Box<dyn FnMut(&mut Ui, NodeId, DragEvent)>;
+/// A press handler: it returns true when it used the press.
+pub(crate) type PressHandler = Box<dyn FnMut(&mut Ui, NodeId, PressEvent) -> bool>;
 /// Called with a rich text's node and the index of the link span that was clicked.
 pub(crate) type SpanHandler = dyn FnMut(&mut Ui, NodeId, usize);
 pub(crate) type HoverHandler = Box<dyn FnMut(&mut Ui, NodeId, bool)>;
@@ -109,6 +111,19 @@ fn then_key(first: Option<KeyHandler>, mut next: impl FnMut(&mut Ui, NodeId, &Ke
     }
 }
 
+/// [`then_key`] for a press handler.
+fn then_press(
+    first: Option<PressHandler>,
+    mut next: impl FnMut(&mut Ui, NodeId, PressEvent) -> bool + 'static,
+) -> PressHandler {
+    match first {
+        None => Box::new(next),
+        Some(mut first) => Box::new(move |ui: &mut Ui, id: NodeId, press: PressEvent| {
+            first(ui, id, press) || (ui.is_live(id) && next(ui, id, press))
+        }),
+    }
+}
+
 /// A place to keep the id of a node, filled when the element that carries it is mounted.
 ///
 /// Clones share the place. Read it with [`Slot::get`] after [`Ui::new`] or
@@ -150,6 +165,7 @@ pub(crate) struct TextRefine {
     pub italic: Option<bool>,
     pub wrap: Option<bool>,
     pub max_lines: Option<u32>,
+    pub ellipsis: Option<Ellipsis>,
     pub align: Option<TextAlign>,
     pub underline: Option<bool>,
     pub line_through: Option<bool>,
@@ -188,6 +204,9 @@ impl TextRefine {
         }
         if let Some(v) = self.max_lines {
             s.max_lines = v;
+        }
+        if let Some(v) = self.ellipsis {
+            s.ellipsis = v;
         }
         if let Some(v) = self.align {
             s.align = v;
@@ -1241,12 +1260,21 @@ impl El {
     /// Limits the text to `n` lines. Text left out ends the last line in "…". 0 takes the limit away.
     /// The limit is inherited, as `whitespace_nowrap` is, and a nearer setting wins.
     pub fn line_clamp(mut self, n: u32) -> Self {
-        self.refine().max_lines = Some(n);
+        let refine = self.refine();
+        (refine.max_lines, refine.ellipsis) = (Some(n), Some(Ellipsis::End));
         self
     }
     /// Keeps the text on one line, ending it in "…" when it does not fit. The same as `line_clamp(1)`.
     pub fn truncate(self) -> Self {
         self.line_clamp(1)
+    }
+    /// Keeps the text on one line, with "…" in its middle when it does not fit, so that both its start and its
+    /// end stay in view. For what differs at its end: a path, a number, a name with an ending. A text with a
+    /// newline in it is cut at its end. It is inherited, and a nearer `line_clamp` or `truncate` wins.
+    pub fn truncate_middle(mut self) -> Self {
+        let refine = self.refine();
+        (refine.max_lines, refine.ellipsis) = (Some(1), Some(Ellipsis::Middle));
+        self
     }
 
     // Events.
@@ -1255,6 +1283,20 @@ impl El {
     pub fn on_click(mut self, f: impl FnMut(&mut Ui, NodeId) + 'static) -> Self {
         let h = self.handlers.get_or_insert_default();
         h.on_click = Some(then_call(h.on_click.take(), f));
+        self
+    }
+    /// Calls `f` when a pointer button goes down over the node or a node under it: which
+    /// button, how many times in a row, with which modifier keys and where, see [`PressEvent`].
+    /// The press goes from the node under the pointer up to the root. Return true when it is
+    /// used: it then goes no further. It changes nothing else about the press: the focus, a drag
+    /// and a click, which only the primary button has, go on as without the handler. The focus has
+    /// moved when `f` runs, so one that it sets stays, and a click comes only at the release. For
+    /// what must happen then, or by the keyboard too, use [`El::on_click`]. A screen reader presses
+    /// a control or a list item with it, see [`Ui::access_press`].
+    /// A second call adds another handler, which runs when the ones before it returned false.
+    pub fn on_press(mut self, f: impl FnMut(&mut Ui, NodeId, PressEvent) -> bool + 'static) -> Self {
+        let h = self.handlers.get_or_insert_default();
+        h.on_press = Some(then_press(h.on_press.take(), f));
         self
     }
     /// Calls `f` with the node and the index of the span, in the list given to [`rich_text`](crate::rich_text)
@@ -1299,6 +1341,15 @@ impl El {
     /// focus. Does nothing on a node that is not focusable.
     pub fn tab_index(mut self, index: i16) -> Self {
         self.tab_index = index;
+        self
+    }
+    /// Turns the node and its subtree off, or on again, as [`Ui::set_disabled`]
+    /// does later: for a button that has nothing to do now. The pointer finds
+    /// the node above it in its place, so it takes no click and no hover, it
+    /// cannot take the focus, and a screen reader says that it is disabled. The
+    /// look is up to the app, such as a lower [`El::opacity`].
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.handlers.get_or_insert_default().disabled = disabled;
         self
     }
     /// Makes the node and its subtree invisible to the pointer. Hover, presses,

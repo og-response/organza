@@ -55,7 +55,7 @@ dependencies. The full guide is in [docs/GUIDE.md](docs/GUIDE.md).
 - **Text**: shaping and wrapping with a shaping cache, a glyph atlas that grows,
   colour emoji, sizes, weights, italic, line heights, letter spacing, alignment,
   underline and strikethrough, tabular numbers and line limits with an ellipsis (`line_clamp`,
-  `truncate`).
+  `truncate`, `truncate_middle`).
 - **Text input**: single and multi-line editing, selection, word and line
   motions, a caret, placeholders, the system clipboard, undo and redo, and IME
   composition.
@@ -72,15 +72,16 @@ dependencies. The full guide is in [docs/GUIDE.md](docs/GUIDE.md).
   `Keymap` binds key sequences, chords included, to actions.
 - **Layers**: scroll containers and marked nodes draw in their own layer, so
   scrolling moves a layer and encodes nothing.
-- **Virtual lists**: `VirtualList` builds only the rows in view.
+- **Virtual lists and grids**: `VirtualList` builds only the rows in view, and
+  `VirtualGrid` fills the same few cells again and again.
 - **Overlays**: modal and non-modal overlays above the page.
 - **Images**: system decoders, `object-fit` fill, contain and cover, rounded
   corners, and PNG encode and decode.
 - **Icons and canvas**: 20 built-in SVG icons tinted like text, your own SVG
   icons (shapes without `transform`), and a canvas for lines, polygons and arcs.
 - **Widgets**: button, primary button, text field, checkbox, switch, slider,
-  select, dialog, tooltip and scroll area, drawn from a `Theme` with light and
-  dark values.
+  select, context menu, dialog, tooltip and scroll area, drawn from a `Theme`
+  with light and dark values.
 - **App**: a menu bar with App, Edit and Window menus, the app's own menus with
   shortcuts (`WindowOptions.menus`), `on_main` for updates
   from other threads, timers with `Ui::wake_at`, and `dark_appearance`.
@@ -142,6 +143,7 @@ organza-widgets = { git = "https://github.com/og-response/organza" }
 | `organza-desktop` | Windows and Linux (and macOS, for tests): a window (`run`) with the same app API as macOS, a wgpu renderer, and a headless app. Draws every shape, image, clip and transform, and text with the system's fonts. The window runs in CI on Windows and Linux with software GPUs; not yet tried on a desktop with a real GPU. |
 | `organza-widgets` | Ready-made widgets drawn from a `Theme`. |
 | `organza-markdown` | Markdown as selectable text, also while it streams in. |
+| `organza-files` | Folders: read one, put it in order, search it by name, and hear of its changes. Knows nothing of windows. Calls macOS through FFI. |
 | `organza-perf` | The benchmark showcase, not published. See [BENCHMARKS.md](BENCHMARKS.md). |
 
 ## Requirements

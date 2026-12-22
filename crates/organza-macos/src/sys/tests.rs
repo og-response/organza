@@ -308,6 +308,8 @@ const SDK: &[(&str, i128)] = &[
     ("NSEventModifierFlagControl", 262144),
     ("NSEventModifierFlagOption", 524288),
     ("NSEventModifierFlagCommand", 1048576),
+    ("NSEventTypeLeftMouseDown", 1),
+    ("NSEventTypeRightMouseDown", 3),
     ("NSEventTypeKeyDown", 10),
     ("NSDragOperationNone", 0),
     ("NSDragOperationCopy", 1),
@@ -317,6 +319,7 @@ const SDK: &[(&str, i128)] = &[
     ("kCGImageAlphaOnly", 7),
     ("kCGImageByteOrder32Little", 8192),
     ("kCGImageByteOrder32Big", 16384),
+    ("kCGInterpolationHigh", 3),
     ("kCGLineCapRound", 1),
     ("kCGLineJoinRound", 1),
     ("kCGPathFill", 0),
@@ -384,7 +387,7 @@ fn every_constant_string_is_the_one_its_name_says() {
         ours.push((name, string().to_string()));
     }
     ours.push(("run_loop_common_modes", foundation::run_loop_common_modes().to_string()));
-    for (name, string) in super::core_text::TEXT_STRINGS {
+    for (name, string) in [super::core_text::TEXT_STRINGS, super::image_io::IMAGE_STRINGS].into_iter().flatten() {
         ours.push((name, string().to_string()));
     }
     let expected = [
@@ -406,6 +409,8 @@ fn every_constant_string_is_the_one_its_name_says() {
         ("link", "AXLink"),
         ("text_field", "AXTextField"),
         ("text_area", "AXTextArea"),
+        ("list", "AXList"),
+        ("row", "AXRow"),
         ("switch", "AXSwitch"),
         ("dialog", "AXDialog"),
         ("focus", "AXFocusedUIElementChanged"),
@@ -413,6 +418,7 @@ fn every_constant_string_is_the_one_its_name_says() {
         ("title", "AXTitleChanged"),
         ("destroyed", "AXUIElementDestroyed"),
         ("value", "AXValueChanged"),
+        ("selected_children", "AXSelectedChildrenChanged"),
         ("run_loop_common_modes", "kCFRunLoopCommonModes"),
         ("font_attribute", "NSFont"),
         ("ligature_attribute", "NSLigature"),
@@ -421,6 +427,10 @@ fn every_constant_string_is_the_one_its_name_says() {
         ("symbolic_trait", "NSCTFontSymbolicTrait"),
         ("weight_trait", "NSCTFontWeightTrait"),
         ("width_trait", "NSCTFontProportionTrait"),
+        ("should_cache", "kCGImageSourceShouldCache"),
+        ("from_image_always", "kCGImageSourceCreateThumbnailFromImageAlways"),
+        ("with_transform", "kCGImageSourceCreateThumbnailWithTransform"),
+        ("max_pixel_size", "kCGImageSourceThumbnailMaxPixelSize"),
     ];
     assert_eq!(ours, expected.map(|(name, string)| (name, string.to_string())));
 }

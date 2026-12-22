@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use organza::{App, Cursor, Point, Size, Ui, WindowCommand, WindowIcon, WindowOptions, div};
+use organza::{App, Cursor, Point, PointerButton, Size, Ui, WindowCommand, WindowIcon, WindowOptions, div};
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalPosition, LogicalSize, PhysicalSize};
 use winit::event::{ElementState, Ime, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent};
@@ -88,6 +88,18 @@ pub fn named_key(key: NamedKey) -> Option<&'static str> {
         NamedKey::End => "end",
         NamedKey::PageUp => "pageup",
         NamedKey::PageDown => "pagedown",
+        NamedKey::F1 => "f1",
+        NamedKey::F2 => "f2",
+        NamedKey::F3 => "f3",
+        NamedKey::F4 => "f4",
+        NamedKey::F5 => "f5",
+        NamedKey::F6 => "f6",
+        NamedKey::F7 => "f7",
+        NamedKey::F8 => "f8",
+        NamedKey::F9 => "f9",
+        NamedKey::F10 => "f10",
+        NamedKey::F11 => "f11",
+        NamedKey::F12 => "f12",
         _ => return None,
     })
 }
@@ -199,6 +211,17 @@ fn logical(x: f64, y: f64, scale: f64) -> Point {
     Point { x: (x / scale) as f32, y: (y / scale) as f32 }
 }
 
+/// The page's name for a button other than the main one. None for one with no use here.
+fn other_button(button: MouseButton) -> Option<PointerButton> {
+    match button {
+        MouseButton::Right => Some(PointerButton::Secondary),
+        MouseButton::Middle => Some(PointerButton::Middle),
+        MouseButton::Back => Some(PointerButton::Back),
+        MouseButton::Forward => Some(PointerButton::Forward),
+        MouseButton::Left | MouseButton::Other(_) => None,
+    }
+}
+
 /// The wheel movement of a platform wheel event, in logical pixels.
 fn wheel(delta: MouseScrollDelta, scale: f64) -> Wheel {
     match delta {
@@ -288,6 +311,11 @@ impl<F: FnOnce(&mut Ui) -> Box<dyn App>> ApplicationHandler for WindowApp<F> {
             WindowEvent::MouseInput { state, button: MouseButton::Left, .. } => {
                 if let Some(edge) = live.shell.button(state == ElementState::Pressed) {
                     report(live.window.drag_resize_window(direction(edge)));
+                }
+            }
+            WindowEvent::MouseInput { state: ElementState::Pressed, button, .. } => {
+                if let Some(button) = other_button(button) {
+                    live.shell.other_button(button);
                 }
             }
             WindowEvent::MouseWheel { delta, .. } => live.shell.wheel(wheel(delta, live.scale)),
@@ -609,6 +637,8 @@ mod tests {
         assert_eq!(named_key(NamedKey::ArrowLeft), Some("left"));
         assert_eq!(named_key(NamedKey::PageDown), Some("pagedown"));
         assert_eq!(named_key(NamedKey::Enter), Some("enter"));
+        assert_eq!((named_key(NamedKey::F1), named_key(NamedKey::F12)), (Some("f1"), Some("f12")));
+        assert_eq!(named_key(NamedKey::F13), None);
         assert_eq!(named_key(NamedKey::Shift), None);
     }
 

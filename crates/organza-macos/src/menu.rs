@@ -60,6 +60,14 @@ pub const WINDOW: &[Item] = &[
     Item { title: "Close", action: "performClose:", key: "w", modifiers: Modifiers::Command },
 ];
 
+/// Whether an item of the bar's own, in one of the tables above, has `key`.
+pub fn is_own_key(key: &Key) -> bool {
+    let has = |(text, flags): (String, NSEventModifierFlags)| {
+        [APP, EDIT, WINDOW].into_iter().flatten().any(|item| item.key == text && item.modifiers.flags() == flags)
+    };
+    equivalent(key).is_some_and(has)
+}
+
 /// Shows the menu bar: [`build_bar`] as the application's main menu.
 pub fn install(mtm: MainThreadMarker, app: &NSApplication, title: &str, menus: &[Menu]) {
     app.set_main_menu(Some(&build_bar(mtm, title, menus)));
@@ -165,6 +173,18 @@ fn key_text(name: &str) -> Option<String> {
         "end" => '\u{f72b}',
         "pageup" => '\u{f72c}',
         "pagedown" => '\u{f72d}',
+        "f1" => '\u{f704}',
+        "f2" => '\u{f705}',
+        "f3" => '\u{f706}',
+        "f4" => '\u{f707}',
+        "f5" => '\u{f708}',
+        "f6" => '\u{f709}',
+        "f7" => '\u{f70a}',
+        "f8" => '\u{f70b}',
+        "f9" => '\u{f70c}',
+        "f10" => '\u{f70d}',
+        "f11" => '\u{f70e}',
+        "f12" => '\u{f70f}',
         _ => return None,
     };
     Some(named.to_string())
@@ -305,6 +325,17 @@ mod tests {
     }
 
     #[test]
+    fn the_bars_own_keys_are_those_of_its_tables_with_their_modifiers() {
+        let key = |name: &str, shift, option| Key { name: name.into(), command: true, shift, option, ..Key::default() };
+        for own in [key("w", false, false), key("q", false, false), key("Z", true, false), key("h", false, true)] {
+            assert!(is_own_key(&own), "{own:?}");
+        }
+        for other in [key("t", false, false), key("w", false, true), key("c", true, false), shortcut("w")] {
+            assert!(!is_own_key(&other), "{other:?}");
+        }
+    }
+
+    #[test]
     fn a_separator_is_an_item_with_no_title() {
         assert!(SEPARATOR.title.is_empty());
         assert!(APP.contains(&SEPARATOR));
@@ -349,6 +380,8 @@ mod tests {
             ("end", "\u{f72b}"),
             ("pageup", "\u{f72c}"),
             ("pagedown", "\u{f72d}"),
+            ("f1", "\u{f704}"),
+            ("f12", "\u{f70f}"),
         ];
         for (name, text) in expected {
             assert_eq!(equivalent(&shortcut(name)).map(|(t, _)| t), Some(text.to_string()), "{name}");
@@ -360,7 +393,7 @@ mod tests {
         for name in organza::KEY_NAMES {
             assert!(equivalent(&shortcut(name)).is_some(), "{name}");
         }
-        assert_eq!(organza::KEY_NAMES.len(), 14);
+        assert_eq!(organza::KEY_NAMES.len(), 26);
     }
 
     #[test]

@@ -6,7 +6,7 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use organza::{App, EditCommand, Event, FrameInfo, Key, Menu, Point, Size, Trim, Ui, WindowCommand};
+use organza::{App, EditCommand, Event, FrameInfo, Key, Menu, Point, PointerButton, Size, Trim, Ui, WindowCommand};
 
 use crate::keys;
 
@@ -263,6 +263,14 @@ impl Shell {
             }
         }
         None
+    }
+
+    /// Another button than the main one was pressed at the pointer's place. On
+    /// an edge that resizes the window it is not for the page.
+    pub fn other_button(&mut self, button: PointerButton) {
+        if self.edge.is_none() {
+            self.dispatch(Event::ButtonDown { pos: self.place(), button });
+        }
     }
 
     /// The wheel moved. Shift turns a vertical movement sideways.
@@ -887,6 +895,26 @@ mod tests {
     }
 
     #[test]
+    fn every_button_reaches_the_page_with_the_modifiers_but_not_on_an_edge_that_resizes() {
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let log = seen.clone();
+        let page = div().size_full().on_press(move |_: &mut Ui, _, press| {
+            log.borrow_mut().push((press.button, press.modifiers.shift));
+            true
+        });
+        let mut shell = shell_with(page, Box::new(()), Vec::new());
+        shell.set_edges(true);
+        at(&mut shell, 200., 150.);
+        shell.button(true);
+        shell.button(false);
+        shell.modifiers(SHIFT);
+        shell.other_button(PointerButton::Secondary);
+        at(&mut shell, 1., 150.);
+        shell.other_button(PointerButton::Secondary);
+        assert_eq!(*seen.borrow(), [(PointerButton::Primary, false), (PointerButton::Secondary, true)]);
+    }
+
+    #[test]
     fn a_window_that_loses_the_keyboard_lets_go_of_the_modifiers() {
         let (mut shell, seen) = clicked_modifiers();
         shell.modifiers(SHIFT);
@@ -953,7 +981,7 @@ mod tests {
     }
 
     #[test]
-    fn page_up_and_page_down_go_to_the_app_even_with_an_input_focused() {
+    fn page_keys_and_function_keys_go_to_the_app_even_with_an_input_focused() {
         let seen = Rc::new(RefCell::new(Vec::new()));
         let root = div().size_full();
         let mut shell = shell_with(root, Box::new(Recorder { seen: seen.clone() }), Vec::new());
@@ -962,7 +990,8 @@ mod tests {
         shell.ui().focus(input);
         shell.key(&named("pageup"));
         shell.key(&named("pagedown"));
-        assert_eq!(*seen.borrow(), vec!["pageup".to_string(), "pagedown".to_string()]);
+        shell.key(&named("f5"));
+        assert_eq!(*seen.borrow(), ["pageup", "pagedown", "f5"]);
     }
 
     #[test]

@@ -1,0 +1,11 @@
+[package]
+name = "organza-files"
+description = "Folders for desktop apps: read one, put it in order as people read names, and hear of its changes"
+edition.workspace = true
+readme = "../../README.md"
+repository.workspace = true
+keywords.workspace = true
+categories = ["filesystem"]
+license.workspace = true
+version.workspace = true
+rust-version.workspace = true

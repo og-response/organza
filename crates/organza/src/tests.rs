@@ -299,6 +299,12 @@ pub(crate) fn random_el(rng: &mut Rng, depth: u32) -> El {
         });
     }
     if rng.below(6) == 0 {
+        el = el.on_press(|ui, id, e| {
+            ui.set_bg(id, if e.button == PointerButton::Primary { rgb(0x22aa55) } else { rgb(0xaa2255) });
+            e.count > 1
+        });
+    }
+    if rng.below(6) == 0 {
         el = el.on_hover(|ui, id, on| {
             ui.set_opacity(id, if on { 0.5 } else { 1. });
             if on && ui.children(id).len() < 4 {
@@ -432,6 +438,9 @@ pub(crate) fn random_el(rng: &mut Rng, depth: u32) -> El {
         let mut t = if rng.below(3) == 0 { rich_text(random_spans(rng)) } else { text(words[rng.below(words.len())]) };
         if rng.below(2) == 0 {
             t = t.line_clamp(1 + rng.below(2) as u32);
+        }
+        if rng.below(4) == 0 {
+            t = t.truncate_middle();
         }
         if rng.below(4) == 0 {
             t = t.whitespace_nowrap();
@@ -723,7 +732,13 @@ fn incremental_frames_match_a_full_rebuild() {
         let mut trims = Rng(seed.wrapping_mul(0xD6E8_FEB8_6659_FD93));
         // So do the nodes turned to an angle and back to 0.
         let mut angles = Rng(seed.wrapping_mul(0xA076_1D64_78BD_642F));
+        // And the nodes turned off and on.
+        let mut switches = Rng(seed.wrapping_mul(0xE703_7ED1_A0B4_28DB));
         for step in 0..40 {
+            if switches.below(3) == 0 {
+                let all = all_nodes(&ui);
+                ui.set_disabled(all[switches.below(all.len())], switches.below(3) != 0);
+            }
             if angles.below(3) == 0 {
                 let rotated = |&id: &NodeId| ui.paint(id).is_some_and(|p| p.transform.rotate != 0.);
                 let all = all_nodes(&ui);
@@ -855,7 +870,9 @@ fn incremental_frames_match_a_full_rebuild() {
                     }
                 }
                 13 => {
-                    ui.dispatch(Event::MouseDown { pos: point(rng.below(800) as f32, rng.below(600) as f32) });
+                    let pos = point(rng.below(800) as f32, rng.below(600) as f32);
+                    let button = [PointerButton::Primary, PointerButton::Secondary][rng.below(2)];
+                    ui.dispatch(Event::ButtonDown { pos, button });
                 }
                 14 => {
                     ui.dispatch(Event::MouseUp { pos: point(rng.below(800) as f32, rng.below(600) as f32) });

@@ -40,6 +40,7 @@ pub mod core_graphics;
 pub mod core_text;
 pub mod foundation;
 pub mod geometry;
+pub mod image_io;
 pub mod metal;
 pub mod quartz;
 

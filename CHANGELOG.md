@@ -70,3 +70,35 @@ and [ROADMAP.md](ROADMAP.md#done).
   an earlier frame or an open panel no longer ends the wait of `Ui::wake_at`, a minimized window runs its frames too,
   and `on_main` can ask for a frame that is drawn only if something changes. A platform calls `Ui::start_frame` at the
   start of a frame and sleeps until `Ui::next_wake`, which replaces `Ui::take_wake`.
+- `El::on_press`: a press of any pointer button, with the count of presses in a row, the modifier keys and the point,
+  for a double press or a context menu. `PressEvent`, `PointerButton` and `Event::ButtonDown` come with it. On macOS a
+  Control-click is now a press of the secondary button, and it no longer clicks.
+- `El::truncate_middle`: a text on one line with the `…` in its middle, so that its start and its end are both in view.
+  `TextStyle` has a new field for it, `ellipsis`, and `text::Ellipsis` says where the `…` stands.
+- An `Image` can be made on another thread and sent to the one with the `Ui`: its pixels are in an `Arc`, not in an
+  `Rc`. `decode_image` keeps nothing of the images before on such a thread.
+- `load_image_within` and `decode_image_within` in `organza-macos`: an image decoded at the size it is shown in,
+  upright. A photo of 24 million pixels takes 7 to 16 MB on its way from its file to 512 pixels, not 220 to 330 MB.
+- `Role::List` and `Role::ListItem`, `El::access_selected` and `El::access_disabled`: a screen reader hears which items
+  of a list are chosen, and which controls cannot be used now.
+- macOS: the page and the app get the keys of the menu bar's own items, such as Command-W and Command-A, before the bar
+  does. An app with tabs can close one with Command-W.
+- `Theme::open_menu` in `organza-widgets`: a context menu at a point of the window, made of the same `Menu` as the menu
+  bar. `MenuItem::danger`, `Theme::danger` and `Key::label`, the text of a key such as `⇧⌘N`, come with it.
+- `VirtualGrid`: a grid, or a list of equal rows, that has only the cells in view and uses them again. Its cost does not
+  depend on the number of items. `Access::index` says where such an item is in its list, and a list is read in that
+  order.
+- `Ui::set_icon` and `Ui::set_placeholder` change the icon of a node and the placeholder of an input without a layout.
+- `WindowOptions::min_size` works on macOS too.
+- New crate `organza-files`: a folder read into a compact sorted list, with other orders, a search by name and a watch
+  for changes.
+- `load_image_covering` and `decode_image_covering` in `organza-macos`: an image decoded to fill a box, without what the
+  box would cut off.
+- `Key` names the function keys, `f1` to `f12`: in `App::key`, `on_key`, key bindings and menus, on every platform.
+- `El::disabled` and `Ui::set_disabled`: a node and all it holds is off for the pointer, the keyboard and a screen
+  reader, and on again.
+- `Ui::dismiss_on_resize`: an overlay at a point is dismissed when the window changes its size. A context menu is.
+- A screen reader can press a control or a list item that has an `on_press` and no `on_click`.
+- `AnchorAlign::End`: an overlay with its right edge on the right edge of its anchor.
+- `Ui::set_access` asks for a frame only when it changes something.
+- `Listing::places_in` in `organza-files`: where each entry of a listing is in a newer one, to keep a selection.

@@ -43,15 +43,17 @@ RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
 - **The invariants.** [docs/INVARIANTS.md](docs/INVARIANTS.md) lists what the
   core relies on; `check_invariants` checks it after every frame of the fuzz
   test. A change must keep them, or update the row and its check.
-- **No `unsafe` outside `organza-macos`.** `organza`, `organza-widgets` and
-  `organza-desktop` are `#![forbid(unsafe_code)]`. `organza-macos` calls the system
+- **No `unsafe` outside `organza-macos` and `organza-files`.** `organza`, `organza-widgets` and
+  `organza-desktop` are `#![forbid(unsafe_code)]`. The other two call the system
   through FFI; keep that code small and say why it is sound.
 - **The system is declared in one place.** `crates/organza-macos/src/sys` holds
   every Objective-C message, C function, struct and constant that Organza uses
   on macOS, and nothing that it does not use. A new message goes into
   `messages!` there, with the types of the SDK's header: a test asks the running
   system for the types of each one. A new constant or struct gets its row in
-  `sys/tests.rs`, with the number that the header gives.
+  `sys/tests.rs`, with the number that the header gives. `organza-files`, which
+  works without a window, keeps its own few in `src/macos/sys.rs` by the same
+  rules, and `localtime_r`, which all Unix systems have, in `src/time.rs`.
 - **Docs.** Public items have doc comments. A new feature gets a section in
   [docs/GUIDE.md](docs/GUIDE.md).
 - **Speed.** A change on a hot path (layout, encoding, patching, text) says what

@@ -76,7 +76,19 @@ subclass! {
     }
 
     override "isAccessibilityEnabled" fn enabled(&self) -> bool {
-        true
+        self.node().is_none_or(|n| !n.disabled)
+    }
+
+    override "isAccessibilitySelected" fn selected(&self) -> bool {
+        self.node().is_some_and(|n| n.selected)
+    }
+
+    override "accessibilityIndex" fn index(&self) -> isize {
+        self.node().and_then(|n| n.index).and_then(|i| isize::try_from(i).ok()).unwrap_or(0)
+    }
+
+    override "accessibilitySelectedChildren" fn selected_children(&self) -> Option<Retained<NSArray>> {
+        self.selected_elements()
     }
 
     override "isAccessibilityFocused" fn focused(&self) -> bool {
@@ -157,8 +169,9 @@ messages! {
 }
 
 impl OrganzaAccessElement {
-    /// Whether the node offers the action `selector`, for the actions this
-    /// element answers. None for any other selector.
+    /// Whether the node offers `selector`, for the actions this element
+    /// answers and for the place in a list, which only an item has. None for
+    /// any other selector.
     fn own_action(&self, selector: Sel) -> Option<bool> {
         let name = selector.name().to_str().ok()?;
         if !matches!(
@@ -166,6 +179,7 @@ impl OrganzaAccessElement {
             "accessibilityPerformPress"
                 | "accessibilityPerformIncrement"
                 | "accessibilityPerformDecrement"
+                | "accessibilityIndex"
                 | "setAccessibilityFocused:"
                 | "setAccessibilityValue:"
         ) {
@@ -175,6 +189,7 @@ impl OrganzaAccessElement {
         Some(match name {
             "accessibilityPerformPress" => node.can_press,
             "accessibilityPerformIncrement" | "accessibilityPerformDecrement" => node.can_adjust,
+            "accessibilityIndex" => node.index.is_some(),
             "setAccessibilityFocused:" => node.focusable,
             _ => matches!(node.role, Role::TextField | Role::TextArea),
         })
@@ -211,6 +226,15 @@ impl OrganzaAccessElement {
         Some(view.elements_of(view.snapshot_children(Some(self.state().id))))
     }
 
+    /// The elements of the selected children, in order. Nil when the node is gone.
+    fn selected_elements(&self) -> Option<Retained<NSArray>> {
+        let view = self.view()?;
+        self.node()?;
+        let mut children = view.snapshot_children(Some(self.state().id));
+        children.retain(|&id| view.snapshot_node(id).is_some_and(|n| n.selected));
+        Some(view.elements_of(children))
+    }
+
     /// The parent element, or for a top node the unignored ancestor of the view.
     fn parent_object(&self) -> Option<Retained<Object>> {
         let view = self.view()?;
@@ -243,6 +267,8 @@ fn ax_role(role: Role) -> (&'static NSString, Option<&'static NSString>) {
         Role::Menu => (role::menu(), None),
         Role::MenuItem => (role::menu_item(), None),
         Role::Dialog => (role::group(), Some(role::dialog())),
+        Role::List => (role::list(), None),
+        Role::ListItem => (role::row(), None),
         Role::Image => (role::image(), None),
         Role::Text => (role::static_text(), None),
         Role::Heading => (role::heading(), None),
@@ -327,6 +353,7 @@ impl OrganzaView {
             }
             Change::Label(id) => Some((any(self.element_for(id)), change::title())),
             Change::Value(id) => Some((any(self.element_for(id)), change::value())),
+            Change::Selection(id) => Some((any(self.element_for(id)), change::selected_children())),
             Change::Focus(id) => Some((any(self.element_for(id)), change::focus())),
         }
     }
@@ -484,6 +511,8 @@ mod tests {
             (Role::Menu, "AXMenu", None),
             (Role::MenuItem, "AXMenuItem", None),
             (Role::Dialog, "AXGroup", Some("AXDialog")),
+            (Role::List, "AXList", None),
+            (Role::ListItem, "AXRow", None),
             (Role::Image, "AXImage", None),
             (Role::Text, "AXStaticText", None),
             (Role::Heading, "AXHeading", None),
@@ -568,6 +597,35 @@ mod tests {
         assert_eq!(clicks.get(), 1);
         assert!(!group.perform_press());
         assert_eq!(clicks.get(), 1);
+    }
+
+    #[test]
+    fn only_an_item_with_a_place_in_its_list_offers_it() {
+        let item = || div().role(Role::ListItem).access_label("item");
+        let mut ui = prepared(div().role(Role::List).child(item()).child(item()));
+        let placed = ui.children(ui.root())[1];
+        ui.set_access(placed, |a| a.index = Some(7));
+        let view = seeded(ui);
+        let rows = view.snapshot_children(Some(top(&view)[0]));
+        let offered = |id| element(&view, id).own_action(selector!("accessibilityIndex"));
+        assert_eq!([offered(rows[0]), offered(rows[1])], [Some(false), Some(true)]);
+        assert_eq!(element(&view, rows[1]).index(), 7);
+    }
+
+    #[test]
+    fn a_list_gives_its_selected_rows_and_a_disabled_button_says_so() {
+        let item = |on| div().role(Role::ListItem).access_selected(on).access_label("item");
+        let list = div().role(Role::List).child(item(false)).child(item(true));
+        let button = div().on_click(|_, _| {}).access_label("Save").access_disabled();
+        let view = seeded(prepared(div().child(list).child(button)));
+        let (list, button) = (element(&view, top(&view)[0]), element(&view, top(&view)[1]));
+        let rows = view.snapshot_children(Some(top(&view)[0]));
+        let chosen = list.selected_children().expect("a live list");
+        assert_eq!(chosen.len(), 1);
+        assert!(std::ptr::eq(&*chosen.object_at(0), element(&view, rows[1]).as_object()));
+        assert_eq!(rows.iter().map(|&id| element(&view, id).selected()).collect::<Vec<_>>(), [false, true]);
+        assert!(list.enabled() && !button.enabled());
+        assert_eq!(button.own_action(selector!("accessibilityPerformPress")), Some(false));
     }
 
     #[test]
@@ -699,6 +757,20 @@ mod tests {
         let list = view.pending(edited(&view, |n| n[0].value = AccessValue::Number { now: 3., min: 0., max: 9. }));
         assert_eq!(list.len(), 1);
         assert!(std::ptr::eq(list[0].1, change::value()));
+        let children = view.access_children().expect("the top nodes");
+        assert_eq!(Retained::as_ptr(&list[0].0), Retained::as_ptr(&children.object_at(0)));
+    }
+
+    #[test]
+    fn a_moved_selection_posts_one_change_of_the_list() {
+        let item = || div().role(Role::ListItem).access_label("item");
+        let view = asked(prepared(div().child(div().role(Role::List).child(item()).child(item()))));
+        let list = view.pending(edited(&view, |n| {
+            n[1].selected = true;
+            n[2].selected = true;
+        }));
+        assert_eq!(list.len(), 1);
+        assert!(std::ptr::eq(list[0].1, change::selected_children()));
         let children = view.access_children().expect("the top nodes");
         assert_eq!(Retained::as_ptr(&list[0].0), Retained::as_ptr(&children.object_at(0)));
     }

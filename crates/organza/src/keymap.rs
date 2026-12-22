@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use crate::el::El;
 use crate::focus::{KEY_NAMES, Key};
-use crate::menu::{Action, input_takes, same_key};
+use crate::menu::{Action, input_takes};
 use crate::tree::Ui;
 
 /// How long a waiting chord stays alive, in Ui time.
@@ -199,8 +199,9 @@ impl Keymap {
     }
 
     fn find(&self, keys: &[Key]) -> Found {
-        let same =
-            |binding: &[Key], len: usize| binding.len() >= len && binding.iter().zip(keys).all(|(a, b)| same_key(a, b));
+        let same = |binding: &[Key], len: usize| {
+            binding.len() >= len && binding.iter().zip(keys).all(|(a, b)| a.is_press_of(b))
+        };
         if let Some((_, action)) =
             self.bindings.iter().rev().find(|(b, _)| b.len() == keys.len() && same(b, keys.len()))
         {

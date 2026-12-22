@@ -81,7 +81,7 @@ another, is in the bound. The bound is that tree.
 
 | Id | Statement | Relied on | Established | Status | Kani |
 |---|---|---|---|---|---|
-| PTR-1 | `hovered`, `pressed`, `active_node`, `focused`, `drag_input`, `node_drag` are NONE or live. `focused != NONE` iff `focus_keyboard` agrees with the one node flagged `focused`, and the focused node is shown. | `input.rs:442` `update_hover` (`nearest(hit.idx)` after handlers ran), `focus.rs` | `free_subtree` `tree.rs:1060-1076` clears all six when the node is freed, and sets `hover/active/focus = None`, so `nearest(.., hover.is_some())` skips a freed node. `set_style` blurs a node that is hidden. | CHECKED EXHAUSTIVELY (as ENC-1, with focus and a modal overlay among the operations). With re-entrant handlers: TESTED (1,030,786 actions). | no |
+| PTR-1 | `hovered`, `pressed`, `active_node`, `focused`, `drag_input`, `node_drag` are NONE or live. `focused != NONE` iff `focus_keyboard` agrees with the one node flagged `focused`, and the focused node is shown and not disabled. | `input.rs:442` `update_hover` (`nearest(hit.idx)` after handlers ran), `focus.rs` | `free_subtree` `tree.rs:1060-1076` clears all six when the node is freed, and sets `hover/active/focus = None`, so `nearest(.., hover.is_some())` skips a freed node. `set_style` blurs a node that is hidden. | CHECKED EXHAUSTIVELY (as ENC-1, with focus and a modal overlay among the operations). With re-entrant handlers: TESTED (1,030,786 actions). | no |
 | PTR-2 | `entered` holds only live nodes. | `input.rs:419-435` `update_enter` | Not established: `free_subtree` does not touch `entered`. A stale id was seen at the end of a step in `handlers_that_call_back_into_the_ui_leave_a_consistent_tree` (seed 5778, step 3). A plain remove with the pointer inside is repaired by the next frame (one try, no failure). The stale id is checked with `resolve` before use, so the effect is that the `on_hover(false)` of a removed node is not called. | OPEN | no |
 | PTR-3 | `metric_nodes` holds no stale id. Documented on the field: "Freeing a node removes it". | `scroll_metrics.rs:43,55` | `free_subtree` `tree.rs:1169` removes the node's id only when its `on_metrics` is set. `call_handler` (`input.rs:357`) takes the handler out while it runs, so a handler that frees its own node left its id behind. `fire_metrics` (`scroll_metrics.rs:53`) now removes the id after the call when the node is no longer live. | TESTED: `a_handler_that_removes_its_own_node_leaves_a_stale_metric_entry` (fails before, passes now), and the checker's PTR-3 on every fuzz frame. | no |
 | PTR-4 | `scroll_moved` holds only live ids after `prepare`. | `input.rs:567,584` | `settle` takes the list and clears it after `SETTLE_ROUNDS`. | TESTED (checker, every fuzz frame) | no |
@@ -116,7 +116,8 @@ another, is in the bound. The bound is that tree.
 
 ## organza-desktop and organza-macos: unsafe and FFI
 
-`organza-desktop` has `#![forbid(unsafe_code)]` (`lib.rs:3`). All unsafe code is in `organza-macos`. The
+`organza-desktop` has `#![forbid(unsafe_code)]` (`lib.rs:3`). All unsafe code is in `organza-macos`, and
+in the few calls to the system in `organza-files` (`src/macos/` and `src/time.rs`). The
 table is from a read of every `unsafe` site by a second reader, and I read the lines of FFI-04 and
 FFI-15 myself. Nothing here was run: an unsound call is not run on purpose. Metal, Core Graphics
 and Core Text behaviour on bad input was not verified. A panic inside an Objective-C method or a
@@ -138,8 +139,9 @@ the only status that fits an argument nobody has run; the verdict says how worry
 | FFI-30 | `glass.rs` (`organza-macos`) | `NSGlassEffectView` exists (macOS 26+) | the class is looked up by name before it is used | none known; not run on an older macOS | no |
 | FFI-02, 03, 06, 08-14, 16-20, 24-27 | constant indices and selectors, balanced retain/release, pointers to one local with count 1, the state of an object written before `init` (`subclass.rs` `allocate`), tests-only `new_unchecked` and `task_info` (`access_element.rs`, `glass.rs`, `view.rs` and `sys/tests.rs`, `tests/footprint.rs`) | the callee honours its contract (Core Text, Core Graphics, Metal, the Objective-C runtime) | nothing found that a caller or an input can violate, except the abort-on-panic inside callbacks. `reference.rs:13` (`pub`, hidden): `rasterize_icon(&icon, 65535, 65535)` allocates 4 GB and aborts on OOM. | none beyond the above | partly |
 
-The declarations of the system are Organza's own (`crates/organza-macos/src/sys`). What they say is
-checked by `sys/tests.rs`, which runs with the other tests:
+The declarations of the system are Organza's own (`crates/organza-macos/src/sys`, and
+`crates/organza-files/src/macos/sys.rs` for folders). What they say is checked by their tests, those of
+`organza-macos` in `sys/tests.rs`, which run with the others:
 
 | Id | Statement | Relied on | Established | Status | Kani |
 |---|---|---|---|---|---|

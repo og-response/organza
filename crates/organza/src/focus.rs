@@ -23,6 +23,18 @@ pub const KEY_NAMES: &[&str] = &[
     "end",
     "pageup",
     "pagedown",
+    "f1",
+    "f2",
+    "f3",
+    "f4",
+    "f5",
+    "f6",
+    "f7",
+    "f8",
+    "f9",
+    "f10",
+    "f11",
+    "f12",
 ];
 
 /// Whether `name` is a key name that [`Key`] has: one character, or one of [`KEY_NAMES`].
@@ -32,7 +44,8 @@ pub fn is_key_name(name: &str) -> bool {
 
 /// A key press, as the focused node sees it. `name` is "tab", "enter",
 /// "space", "escape", "left", "right", "up", "down", "backspace", "delete",
-/// "home", "end", "pageup" or "pagedown". Any other key is named by its character.
+/// "home", "end", "pageup", "pagedown", or "f1" to "f12". Any other key is named
+/// by its character.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Key {
     /// The key's name, as listed on [`Key`], or the character it types.
@@ -52,18 +65,59 @@ impl Key {
     pub fn modifiers(&self) -> KeyModifiers {
         KeyModifiers { shift: self.shift, control: self.control, option: self.option, command: self.command }
     }
+
+    /// Whether `other` is the same press: the same modifiers and the same
+    /// name, whatever the case of a letter.
+    pub fn is_press_of(&self, other: &Key) -> bool {
+        self.name.eq_ignore_ascii_case(&other.name) && self.modifiers() == other.modifiers()
+    }
+
+    /// The key as a menu shows it: `⇧⌘N` on macOS, and `Ctrl+Shift+N`
+    /// elsewhere, where Control is the command key.
+    pub fn label(&self) -> String {
+        self.label_on(cfg!(target_os = "macos"))
+    }
+
+    pub(crate) fn label_on(&self, mac: bool) -> String {
+        let modifiers = if mac {
+            [(self.control, "⌃"), (self.option, "⌥"), (self.shift, "⇧"), (self.command, "⌘")]
+        } else {
+            [(self.control || self.command, "Ctrl+"), (self.option, "Alt+"), (self.shift, "Shift+"), (false, "")]
+        };
+        let mut label: String = modifiers.iter().filter(|(held, _)| *held).map(|(_, sign)| *sign).collect();
+        let (sign, word) = match self.name.as_str() {
+            "tab" => ("⇥", "Tab"),
+            "enter" => ("↩", "Enter"),
+            "space" => ("Space", "Space"),
+            "escape" => ("⎋", "Esc"),
+            "left" => ("←", "Left"),
+            "right" => ("→", "Right"),
+            "up" => ("↑", "Up"),
+            "down" => ("↓", "Down"),
+            "backspace" => ("⌫", "Backspace"),
+            "delete" => ("⌦", "Delete"),
+            "home" => ("↖", "Home"),
+            "end" => ("↘", "End"),
+            "pageup" => ("⇞", "Page Up"),
+            "pagedown" => ("⇟", "Page Down"),
+            // A character, or a function key.
+            name => {
+                label.extend(name.chars().flat_map(char::to_uppercase));
+                return label;
+            }
+        };
+        label.push_str(if mac { sign } else { word });
+        label
+    }
 }
 
 impl Ui {
     /// Gives the focus to `id`, if it can take it. A focus from code does not
-    /// show the focus paint, except on a text input. A node that is hidden, or
-    /// outside the focus roots (the topmost modal and the overlays above it),
-    /// cannot take it.
+    /// show the focus paint, except on a text input. A node that is hidden or
+    /// disabled, or outside the focus roots (the topmost modal and the overlays
+    /// above it), cannot take it.
     pub fn focus(&mut self, id: NodeId) {
-        let Some(n) = self
-            .resolve(id)
-            .filter(|&n| self.nodes[n as usize].focusable && self.is_shown(n) && self.in_focus_scope(n))
-        else {
+        let Some(n) = self.resolve(id).filter(|&n| self.takes_focus(n) && self.in_focus_scope(n)) else {
             return;
         };
         self.set_focus(n, false);
@@ -72,10 +126,7 @@ impl Ui {
     /// Gives the focus to `id` as Tab does: it shows the focus paint and is
     /// scrolled into view. Does nothing when [`Ui::focus`] would do nothing.
     pub fn focus_visible(&mut self, id: NodeId) {
-        let Some(n) = self
-            .resolve(id)
-            .filter(|&n| self.nodes[n as usize].focusable && self.is_shown(n) && self.in_focus_scope(n))
-        else {
+        let Some(n) = self.resolve(id).filter(|&n| self.takes_focus(n) && self.in_focus_scope(n)) else {
             return;
         };
         self.focus_by_keyboard(n);
@@ -233,10 +284,10 @@ impl Ui {
         self.scroll_into_view(n);
     }
 
-    /// The focusable nodes under `n` in tree order, skipping hidden subtrees.
+    /// The focusable nodes under `n` in tree order, skipping hidden and disabled subtrees.
     fn collect_focusable(&self, n: u32, out: &mut Vec<u32>) {
         let node = &self.nodes[n as usize];
-        if node.style.display == style::Display::None {
+        if node.style.display == style::Display::None || node.disabled() {
             return;
         }
         if node.focusable {
@@ -273,6 +324,11 @@ impl Ui {
         if old_shown != shown {
             self.move_flag(old_shown, shown, |n| &mut n.focused);
         }
+    }
+
+    /// Whether the focus may go to `n`: it is focusable, shown and not disabled.
+    pub(crate) fn takes_focus(&self, n: u32) -> bool {
+        self.nodes[n as usize].focusable && self.is_shown(n) && !self.is_disabled(n)
     }
 
     /// Whether `n` and its ancestors are all shown: none is display none.

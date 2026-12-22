@@ -429,6 +429,9 @@ fn set_access_asks_for_a_frame_and_stale_ids_do_nothing() {
     assert!(!ui.wants_frame());
     ui.set_access(x, |a| a.label = Some("y".into()));
     assert!(ui.wants_frame());
+    ui.prepare();
+    ui.set_access(x, |a| a.label = Some("y".into()));
+    assert!(!ui.wants_frame(), "nothing changed");
     ui.remove(x);
     ui.set_access(x, |a| a.label = Some("z".into()));
     assert!(ui.access(x).is_none());
@@ -564,4 +567,66 @@ fn a_press_and_an_adjustment_by_a_screen_reader_hold_no_modifiers() {
     assert!(ui.access_adjust(slide.get().unwrap(), true));
     assert_eq!(*seen.borrow(), [KeyModifiers::default(); 2]);
     assert_eq!(ui.modifiers(), held, "the keys are still held for the next click");
+}
+
+#[test]
+fn a_disabled_node_is_listed_and_takes_no_press() {
+    let pressed = Rc::new(Cell::new(false));
+    let press = pressed.clone();
+    let slot = Slot::default();
+    let save = div().role(Role::Button).access_label("Save").on_click(move |_, _| press.set(true)).slot(&slot);
+    let mut ui = ui_of(div().child(save.access_disabled()));
+    let id = slot.get().unwrap();
+    let node = listed(&ui, id).unwrap();
+    assert!(node.disabled && !node.can_press);
+    assert!(!ui.access_press(id) && !pressed.get());
+    ui.set_access(id, |a| a.disabled = false);
+    assert!(ui.access_press(id) && pressed.get());
+}
+
+#[test]
+fn a_list_item_that_selects_at_the_press_can_be_pressed_without_a_pointer() {
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let slots = [Slot::default(), Slot::default()];
+    let press = |slot: &Slot, role| {
+        let seen = seen.clone();
+        div().slot(slot).role(role).access_label("a").w(100.).h(20.).on_press(move |_, _, press| {
+            seen.borrow_mut().push(press);
+            true
+        })
+    };
+    let item = press(&slots[1], Role::ListItem);
+    let mut ui = ui_of(div().pt(40.).child(press(&slots[0], Role::List).child(item)));
+    ui.set_modifiers(KeyModifiers { command: true, ..Default::default() });
+    let [list, item] = slots.map(|slot| slot.get().unwrap());
+    assert!(!listed(&ui, list).unwrap().can_press && !ui.access_press(list), "a list is not something to press");
+    assert!(listed(&ui, item).unwrap().can_press && ui.access_press(item));
+    let want = PressEvent {
+        button: PointerButton::Primary,
+        count: 1,
+        modifiers: KeyModifiers::default(),
+        pos: point(50., 50.),
+        local: point(50., 10.),
+    };
+    assert_eq!(*seen.borrow(), [want]);
+}
+
+#[test]
+fn a_list_says_which_of_its_items_are_selected() {
+    let item = |name: &str, on: bool| div().role(Role::ListItem).access_selected(on).child(text(name));
+    let mut ui = ui_of(div().child(div().role(Role::List).child(item("a", true)).child(item("b", false))));
+    let list = kid(&ui, ui.root(), 0);
+    let chosen = |ui: &Ui| ui.access_tree().iter().filter(|n| n.selected).map(|n| n.label.clone()).collect::<Vec<_>>();
+    assert_eq!(roles(&ui), [Role::List, Role::ListItem, Role::ListItem]);
+    assert_eq!(chosen(&ui), ["a"]);
+    ui.set_access(kid(&ui, list, 1), |a| a.selected = true);
+    assert_eq!(chosen(&ui), ["a", "b"]);
+}
+
+#[test]
+fn a_list_item_lists_what_is_under_it_only_when_it_holds_a_control() {
+    let plain = div().role(Role::ListItem).child(text("name")).child(text("size"));
+    let busy = div().role(Role::ListItem).child(text("name")).child(div().on_click(|_, _| {}).child(text("Remove")));
+    let ui = ui_of(div().role(Role::List).child(plain).child(busy));
+    assert_eq!(labels(&ui), ["", "name size", "name Remove", "name", "Remove"]);
 }

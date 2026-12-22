@@ -83,16 +83,22 @@ fn greeting(n: usize) -> String {
 
 /// The blocks taken in each measured frame by `labels` labels, each set to a text never seen before in every frame.
 fn labels_set_to_new_texts(backend: Box<dyn TextBackend>, labels: usize) -> Vec<usize> {
-    labels_set_to(backend, labels, price)
+    labels_set_to(backend, labels, price, El::whitespace_nowrap)
 }
 
-/// The blocks taken in each measured frame by `labels` labels, each set to `make(n)` for an `n` never used before.
-fn labels_set_to(backend: Box<dyn TextBackend>, labels: usize, make: fn(usize) -> String) -> Vec<usize> {
+/// The blocks taken in each measured frame by `labels` labels of the style that `look` gives, each set to `make(n)`
+/// for an `n` never used before.
+fn labels_set_to(
+    backend: Box<dyn TextBackend>,
+    labels: usize,
+    make: fn(usize) -> String,
+    look: fn(El) -> El,
+) -> Vec<usize> {
     let slots: Vec<Slot> = (0..labels).map(|_| Slot::default()).collect();
     let rows: Vec<El> = slots
         .chunks(8)
         .map(|row| {
-            let cell = |s: &Slot| div().w(90.).overflow_hidden().whitespace_nowrap().child(text("0.000").slot(s));
+            let cell = |s: &Slot| look(div().w(90.).overflow_hidden()).child(text(make(0)).slot(s));
             div().flex_row().h(20.).children(row.iter().map(cell))
         })
         .collect();
@@ -114,10 +120,10 @@ fn labels_set_to(backend: Box<dyn TextBackend>, labels: usize, make: fn(usize) -
     frames
 }
 
-/// The blocks Organza took in each measured frame of a virtual list of rows with 8 texts each, scrolled by one row
-/// a frame. One row is mounted and one removed in each frame, and almost every text in the new row is new. The
-/// blocks the app takes to build its rows are left out.
-fn rows_with_new_texts(backend: Box<dyn TextBackend>) -> Vec<usize> {
+/// The blocks Organza took in each measured frame of a virtual list of rows with 8 texts each, `wide` px wide and of
+/// the style that `look` gives, scrolled by one row a frame. One row is mounted and one removed in each frame, and
+/// almost every text in the new row is new. The blocks the app takes to build its rows are left out.
+fn rows_with_new_texts(backend: Box<dyn TextBackend>, wide: f32, look: fn(El) -> El) -> Vec<usize> {
     const ROW: f32 = 32.;
     let body = Slot::default();
     let mut ui = ui(backend, div().size_full().child(div().h(600.).overflow_y_scroll().slot(&body)));
@@ -136,7 +142,7 @@ fn rows_with_new_texts(backend: Box<dyn TextBackend>) -> Vec<usize> {
             format!("{:.2}", 11. + i as f64 * 0.37),
             format!("{:.2}", 9. + i as f64 * 0.37),
         ];
-        let cell = |t: String| div().w(90.).px(12.).overflow_hidden().whitespace_nowrap().child(t);
+        let cell = |t: String| look(div().w(wide).px(12.).overflow_hidden()).child(t);
         let row = div().flex_row().w_full().h(ROW).layer().children(texts.into_iter().map(cell));
         in_app.set(in_app.get() + taken() - before);
         row
@@ -175,9 +181,22 @@ fn labels_set_to_new_texts_take_nothing_once_warm() {
 }
 
 #[test]
+fn new_texts_cut_at_their_end_or_in_their_middle_take_nothing_once_warm() {
+    // An item of a row is asked first how wide it is when it is not cut.
+    let in_a_row = |el: El| el.flex_row().truncate_middle();
+    for look in [El::truncate as fn(El) -> El, El::truncate_middle, in_a_row] {
+        let long = |n| format!("{} is too long for its box", price(n));
+        let frames = labels_set_to(Box::new(FakeText::default()), 8, long, look);
+        assert_nothing_taken("8 cut labels", &frames);
+    }
+}
+
+#[test]
 fn rows_of_new_texts_that_scroll_in_and_out_take_nothing_once_warm() {
-    let frames = rows_with_new_texts(Box::new(FakeText::default()));
+    let frames = rows_with_new_texts(Box::new(FakeText::default()), 90., El::whitespace_nowrap);
     assert_nothing_taken("rows", &frames);
+    let frames = rows_with_new_texts(Box::new(FakeText::default()), 40., El::truncate_middle);
+    assert_nothing_taken("rows of texts cut in their middle", &frames);
 }
 
 #[test]
@@ -185,8 +204,8 @@ fn core_text_shapes_new_texts_with_no_rust_allocation_once_warm() {
     let renderer = Renderer::new().unwrap();
     let frames = labels_set_to_new_texts(Box::new(CoreText::new(&renderer)), 40);
     assert_nothing_taken("Core Text, 40 labels", &frames);
-    let frames = rows_with_new_texts(Box::new(CoreText::new(&renderer)));
+    let frames = rows_with_new_texts(Box::new(CoreText::new(&renderer)), 90., El::whitespace_nowrap);
     assert_nothing_taken("Core Text, rows", &frames);
-    let frames = labels_set_to(Box::new(CoreText::new(&renderer)), 40, greeting);
+    let frames = labels_set_to(Box::new(CoreText::new(&renderer)), 40, greeting, El::whitespace_nowrap);
     assert_nothing_taken("Core Text, 40 labels in other scripts", &frames);
 }

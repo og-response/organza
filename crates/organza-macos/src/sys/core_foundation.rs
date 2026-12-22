@@ -4,6 +4,8 @@
 
 use std::ffi::c_void;
 use std::fmt::{self, Write};
+use std::os::unix::ffi::OsStrExt;
+use std::path::Path;
 use std::ptr::{NonNull, null, null_mut};
 
 use super::geometry::CGFloat;
@@ -33,6 +35,8 @@ unsafe extern "C-unwind" {
     static kCFTypeDictionaryKeyCallBacks: CallBacks;
     static kCFTypeDictionaryValueCallBacks: CallBacks;
     static kCFAllocatorNull: *const c_void;
+    static kCFBooleanTrue: &'static CFBoolean;
+    static kCFBooleanFalse: &'static CFBoolean;
 
     fn CFRetain(object: *const CFType) -> *const CFType;
     fn CFRelease(object: *const CFType);
@@ -72,6 +76,7 @@ unsafe extern "C-unwind" {
     ) -> *const CFDictionary;
     fn CFDictionaryGetValue(dictionary: *const CFDictionary, key: *const c_void) -> *const c_void;
 
+    fn CFDataCreate(allocator: *const c_void, bytes: *const u8, length: CFIndex) -> *const CFData;
     fn CFDataGetLength(data: *const CFData) -> CFIndex;
     fn CFDataGetBytePtr(data: *const CFData) -> *const u8;
 
@@ -81,6 +86,13 @@ unsafe extern "C-unwind" {
     fn CFNumberCreate(allocator: *const c_void, kind: CFIndex, value: *const c_void) -> *const CFNumber;
     fn CFNumberGetTypeID() -> usize;
     fn CFNumberGetValue(number: *const CFNumber, kind: CFIndex, value: *mut c_void) -> u8;
+
+    fn CFURLCreateFromFileSystemRepresentation(
+        allocator: *const c_void,
+        path: *const u8,
+        length: CFIndex,
+        directory: u8,
+    ) -> *const CFURL;
 
     fn CFAttributedStringCreate(
         allocator: *const c_void,
@@ -151,9 +163,30 @@ cf_types! {
     CFData;
     /// A number as an object.
     CFNumber;
+    /// A yes or a no as an object.
+    CFBoolean;
+    /// The address of a file or of something else.
+    CFURL;
     /// Text with attributes.
     CFAttributedString;
 }
+
+/// Gives each constant string of a framework as a function, and the list of them
+/// for the test that compares each with its text.
+macro_rules! strings {
+    (const $list:ident; $( $(#[$doc:meta])* $name:ident = $constant:ident; )*) => {
+        #[cfg(test)]
+        pub(crate) const $list: &[(&str, fn() -> &'static CFString)] = &[$( (stringify!($name), $name) ),*];
+        $(
+        $(#[$doc])*
+        pub fn $name() -> &'static CFString {
+            // SAFETY: the framework sets this constant before any code of the program runs.
+            unsafe { $constant }
+        }
+        )*
+    };
+}
+pub(crate) use strings;
 
 impl PartialEq for CFType {
     fn eq(&self, other: &CFType) -> bool {
@@ -316,6 +349,13 @@ impl CFArray {
 }
 
 impl CFData {
+    /// A copy of `bytes`.
+    pub fn from_slice(bytes: &[u8]) -> Retained<CFData> {
+        // SAFETY: the pointer and the length are those of `bytes`, which the data copies. The answer is owned.
+        unsafe { Retained::from_owned(CFDataCreate(null(), bytes.as_ptr(), bytes.len() as CFIndex)) }
+            .expect("no memory for data")
+    }
+
     /// The bytes, which live as long as the data. A `CFData` that is not mutable
     /// never changes them.
     pub fn bytes(&self) -> &[u8] {
@@ -353,6 +393,30 @@ impl CFNumber {
         // SAFETY: `value` is of the type that the code names, and is copied. The answer is owned.
         unsafe { Retained::from_owned(CFNumberCreate(null(), NUMBER_I32, (&raw const value).cast())) }
             .expect("no memory for a number")
+    }
+}
+
+impl CFBoolean {
+    /// The object of `value`: there are two.
+    pub fn of(value: bool) -> &'static CFBoolean {
+        // SAFETY: Core Foundation sets both constants before any code of the program runs.
+        unsafe { if value { kCFBooleanTrue } else { kCFBooleanFalse } }
+    }
+}
+
+impl CFURL {
+    /// The address of the file at `path`. `None` for an empty path.
+    pub fn of_file(path: &Path) -> Option<Retained<CFURL>> {
+        let path = path.as_os_str().as_bytes();
+        // SAFETY: the pointer and the length are those of `path`, which is copied. The answer is owned, or null.
+        unsafe {
+            Retained::from_owned(CFURLCreateFromFileSystemRepresentation(
+                null(),
+                path.as_ptr(),
+                path.len() as CFIndex,
+                0,
+            ))
+        }
     }
 }
 

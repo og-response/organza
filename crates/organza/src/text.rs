@@ -184,6 +184,8 @@ pub struct TextStyle {
     pub wrap: bool,
     /// The most lines the text takes. Text left out ends the last line in "…". 0 is no limit.
     pub max_lines: u32,
+    /// Where the "…" of a text on one line stands.
+    pub ellipsis: Ellipsis,
     /// Where each line sits in the box.
     pub align: TextAlign,
     /// Whether each line has a rule under it.
@@ -202,11 +204,24 @@ impl Default for TextStyle {
             color: Color::BLACK,
             wrap: true,
             max_lines: 0,
+            ellipsis: Ellipsis::End,
             align: TextAlign::Left,
             underline: false,
             line_through: false,
         }
     }
+}
+
+/// Where the "…" of a text that does not fit stands.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Ellipsis {
+    /// After the start of the text, which is what is kept.
+    #[default]
+    End,
+    /// Between the start and the end of the text, which are both kept. Only a
+    /// text on one line is cut so. One of more lines, or with a newline in it,
+    /// is cut at its end.
+    Middle,
 }
 
 impl TextStyle {
@@ -451,6 +466,48 @@ fn cut_last_line(run: &ShapedRun, text: &str, width: f32, ellipsis: f32, lines: 
         visible -= 1;
     }
     *line = LineSpan { start: start as u32, end: visible as u32, x0, width: x_at(visible) - x0 + ellipsis };
+}
+
+/// Writes `run` with its middle left out into `out`: a start and an end of whole
+/// clusters that leave room for `ellipsis` in `width`, about as wide as each
+/// other, and the ellipsis between them with no space beside it. Its glyphs keep
+/// the bytes of `text` they stand for, and the ellipsis has that of the first
+/// glyph left out, so a caret, a link and a selection find their place in it as
+/// in the whole run. At the width of the cut the cut is the same, which a box
+/// that is as wide as its text relies on.
+pub(crate) fn cut_middle(run: &ShapedRun, text: &str, width: f32, ellipsis: &ShapedRun, out: &mut ShapedRun) {
+    let glyphs = &run.glyphs;
+    let n = glyphs.len();
+    let x_at = |i: usize| if i < n { glyphs[i].x } else { run.width };
+    let is_space = |i: usize| is_space_at(text.as_bytes(), glyphs[i].cluster as usize);
+    let is_boundary = |i: usize| i == 0 || i >= n || glyphs[i].cluster != glyphs[i - 1].cluster;
+    let room = (width - ellipsis.width + 0.01).max(0.);
+    // Each end that fits, the shortest first, with the longest start beside it. The best two are those whose narrower
+    // one is widest, and then those that show most. That does not depend on `room`, so less of it, if they still fit,
+    // changes nothing.
+    let mut start = (0..n).take_while(|&i| x_at(i) <= room).last().unwrap_or(0);
+    let (mut head, mut tail, mut best) = (0, n, (0., 0.));
+    for end in (0..=n).rev().take_while(|&i| run.width - x_at(i) <= room) {
+        if !is_boundary(end) || (end < n && is_space(end)) {
+            continue;
+        }
+        let end_width = run.width - x_at(end);
+        while start > 0 && (x_at(start) + end_width > room || !is_boundary(start) || is_space(start - 1)) {
+            start -= 1;
+        }
+        let shown = (end_width.min(x_at(start)), end_width + x_at(start));
+        if shown > best {
+            (head, tail, best) = (start, end, shown);
+        }
+    }
+    let hidden = glyphs.get(head).map_or(text.len() as u32, |g| g.cluster);
+    let from = x_at(head);
+    let shift = from + ellipsis.width - x_at(tail);
+    let dots = ellipsis.glyphs.iter().map(|g| ShapedGlyph { x: g.x + from, cluster: hidden, ..*g });
+    let end = glyphs[tail..].iter().map(|g| ShapedGlyph { x: g.x + shift, ..*g });
+    out.glyphs.clear();
+    out.glyphs.extend(glyphs[..head].iter().copied().chain(dots).chain(end));
+    (out.width, out.metrics) = (run.width + shift, run.metrics);
 }
 
 /// A shaped text in the cache.
@@ -1212,6 +1269,67 @@ mod tests {
         let (cut, lines) = limited("abc", false, 1, 20.);
         assert!(!cut);
         assert_eq!(lines, vec![LineSpan::whole(&run("abc"))]);
+    }
+
+    /// The characters of `text` that stand around the "…" when it is cut in its middle at `width`, and how wide it is.
+    fn middle(text: &str, width: f32) -> (String, f32) {
+        let mut cut = run("what an earlier text left");
+        cut_middle(&run(text), text, width, &run("…"), &mut cut);
+        let xs: Vec<f32> = cut.glyphs.iter().map(|g| g.x).collect();
+        assert_eq!(xs, (0..xs.len()).map(|i| i as f32 * 5.).collect::<Vec<_>>(), "no gap and no overlap");
+        let dots = run("…").glyphs[0].id;
+        let at =
+            |g: &ShapedGlyph| if g.id == dots { '…' } else { text[g.cluster as usize..].chars().next().unwrap() };
+        (cut.glyphs.iter().map(at).collect(), cut.width)
+    }
+
+    #[test]
+    fn a_text_cut_in_its_middle_keeps_its_start_and_its_end() {
+        assert_eq!(middle("abcdefghij", 35.), ("abc…hij".into(), 35.));
+        // The odd character is the start's.
+        assert_eq!(middle("abcdefghij", 40.), ("abcd…hij".into(), 40.));
+    }
+
+    #[test]
+    fn no_space_stands_beside_the_ellipsis() {
+        assert_eq!(middle("ab  cdefgh ij", 35.), ("ab…h ij".into(), 35.));
+        assert_eq!(middle("ab cd   ef gh", 40.), ("ab cd…gh".into(), 40.));
+        assert_eq!(
+            middle("a            b.txt", 40.),
+            ("a…b.txt".into(), 35.),
+            "a short start leaves its room to the end"
+        );
+    }
+
+    #[test]
+    fn a_cut_to_its_own_width_is_the_same_cut() {
+        let texts = [
+            "abcdefghij",
+            "a bcdefgh ij",
+            "ab  cdefgh ij",
+            "a    b    c    d",
+            "   a   ",
+            "Annual budget (final).xlsx",
+        ];
+        for text in texts {
+            for width in 0..5 * text.len() {
+                let cut = middle(text, width as f32);
+                assert_eq!(middle(text, cut.1), cut, "{text:?} at {width}");
+            }
+        }
+    }
+
+    #[test]
+    fn with_no_room_for_a_character_only_the_ellipsis_is_left() {
+        assert_eq!(middle("abc", 3.), ("…".into(), 5.));
+        assert_eq!(middle("abc", 0.), ("…".into(), 5.));
+    }
+
+    #[test]
+    fn the_ellipsis_stands_for_the_first_character_left_out() {
+        let mut cut = ShapedRun::default();
+        cut_middle(&run("abcdefghij"), "abcdefghij", 35., &run("…"), &mut cut);
+        assert_eq!(cut.glyphs.iter().map(|g| g.cluster).collect::<Vec<_>>(), [0, 1, 2, 3, 7, 8, 9]);
     }
 }
 

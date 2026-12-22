@@ -12,6 +12,7 @@ The examples use these crates:
   and `Headless`. Tested; the window runs in CI on Windows and Linux with software GPUs; not yet tried on a desktop with a real GPU.
 - `organza-widgets`: buttons, fields and other widgets, drawn from a `Theme`.
 - `organza-markdown`: Markdown as selectable text, also while it streams in.
+- `organza-files`: a folder of the disk as a sorted list, and its changes.
 
 ## Your first app
 
@@ -147,9 +148,9 @@ inside the Delete and checkbox handlers.
 
 A node may get more than one slot: each `slot` call adds one, and every slot
 gets the id. A node may also get more than one handler of each kind. Calling
-`on_click`, `on_scroll`, `on_scroll_metrics`, `on_hover`, `on_drag`, `on_key` or
+`on_click`, `on_press`, `on_scroll`, `on_scroll_metrics`, `on_hover`, `on_drag`, `on_key` or
 `on_wheel` again adds a handler, and all of them run in the order they were added.
-For `on_key`, the first handler that returns true stops the later ones. For
+For `on_key` and `on_press`, the first handler that returns true stops the later ones. For
 `on_wheel`, all of them run, and the wheel then goes on as described under
 [Input and focus](#input-and-focus). A later handler does not run once an earlier
 one has removed the node. `Ui::set_on_click` and `Ui::set_on_scroll` replace all
@@ -285,6 +286,7 @@ fn samples(ui: &mut Ui) {
         .child(text("One line, cut at the edge").whitespace_nowrap().w(160.).overflow_hidden())
         .child(text("Two lines at most, then an ellipsis when text is left out").w(160.).line_clamp(2))
         .child(text("One line, ending in an ellipsis").truncate().w(160.))
+        .child(text("Quarterly report, third draft.pdf").truncate_middle().w(160.))
         .child(text("Centred in its box").text_center().w(240.))
         .child(text("Right, in italic").text_right().italic().w(240.))
         .child(text("Underlined and struck through").underline().line_through())
@@ -297,6 +299,12 @@ fn samples(ui: &mut Ui) {
 ends in `…`. `truncate()` is `line_clamp(1)`. The limit is a text style, so the texts
 under an element inherit it, as they inherit `whitespace_nowrap`, and a nearer
 setting wins. A text input ignores it. `line_clamp(0)` takes the limit away.
+
+`truncate_middle()` keeps a text on one line and puts the `…` in its middle, so its
+start and its end are both in view. Use it for texts that differ at their end: a path,
+a number, a name with an ending. The two parts are about as wide as each other. A
+selection or a copy that spans the `…` holds the text it stands for. A text with a
+newline in it is cut at its end.
 
 `text_left()`, `text_center()` and `text_right()` place each line in the text's
 box: a centred or right-aligned line moves inside the box, and the box keeps its
@@ -734,6 +742,62 @@ modifiers of that key press, and one made by a screen reader has none. On Window
 A window that loses the keyboard lets go of them all. A test sets them with
 `Ui::set_modifiers` before it dispatches the click.
 
+### Controls that are off
+
+`El::disabled(true)` turns a node and all it holds off, and `Ui::set_disabled` changes it
+later: Back with nowhere to go, or Save with nothing to save. The pointer finds the node above
+it in its place, so it takes no click, hover or press, Tab passes it by, and a screen reader
+says that it is disabled. The look stays as it is: change it at the same time.
+
+```rust
+use organza::{NodeId, Ui};
+
+fn show_can_save(ui: &mut Ui, save: NodeId, can: bool) {
+    ui.set_disabled(save, !can);
+    ui.set_opacity(save, if can { 1. } else { 0.4 });
+}
+```
+
+Changing it lays nothing out. A tooltip that says why goes on a node around the control.
+
+### Buttons, double presses and context menus
+
+`on_press` gets each press of a pointer button, when the button goes down. Its `PressEvent`
+has the `button` (`Primary`, `Secondary`, `Middle`, `Back` or `Forward`), the `count` of
+presses in a row (2 is a double press), the `modifiers`, and the point in the window (`pos`)
+and in the node (`local`). A file list needs all of them:
+
+```rust
+use organza::{El, PointerButton, PressEvent, Ui, div, text};
+
+fn file(name: &'static str) -> El {
+    div().h(24.).child(text(name)).on_press(move |_: &mut Ui, _, press: PressEvent| {
+        match (press.button, press.count) {
+            (PointerButton::Secondary, _) => println!("menu for {name} at {:?}", press.pos),
+            (PointerButton::Primary, 2) => println!("open {name}"),
+            (PointerButton::Primary, 1) if press.modifiers.command => println!("add {name}"),
+            (PointerButton::Primary, 1) => println!("select {name}"),
+            _ => return false,
+        }
+        true
+    })
+}
+```
+
+The press goes from the node under the pointer up through its ancestors, as a key does, until
+a handler returns true. A press outside an overlay that dismisses it goes to no handler. On
+macOS a Control-click is a press of the secondary button.
+
+`on_press` changes nothing else: the primary button still clicks, drags, selects text and
+moves the focus, and the other buttons do none of these. The focus has moved when it runs, so
+one that it sets stays, and a click comes only at the release. Use it for what must answer at
+once, as a selection does, and `on_click` for what a button does: a click can be taken back by
+letting go elsewhere, and Enter and Space click too. A screen reader clicks, and a control or a
+list item that has only an `on_press` gets a single press of the primary button in its middle.
+A test sends a press with `Ui::dispatch(Event::ButtonDown { pos, button })`. A release of the
+other buttons, and the pointer's moves on macOS while one of them is held, are not sent to the
+page yet.
+
 `El::cursor` sets the pointer shape over a node: `Default`, `Pointer`, `Text`,
 `Crosshair`, `Grab`, `Grabbing`, `NotAllowed`, `ResizeX` or `ResizeY`.
 
@@ -821,9 +885,13 @@ fn panel(ui: &mut Ui) {
 ```
 
 Key names are `tab`, `enter`, `space`, `escape`, `left`, `right`, `up`,
-`down`, `backspace`, `delete`, `home`, `end`, `pageup` and `pagedown`. Any other
-key is named by its character. `Key` also has `shift`, `control`, `option` and
-`command` flags.
+`down`, `backspace`, `delete`, `home`, `end`, `pageup`, `pagedown`, and `f1` to
+`f12`. Any other key is named by its character. `Key` also has `shift`,
+`control`, `option` and `command` flags. The function keys type nothing, so the
+app hears them while an input has the focus too, but not in the middle of a
+composition, such as of Japanese, which has uses for them. macOS keeps some of
+them for itself (brightness, volume) unless the user holds Fn or turns that off
+in System Settings.
 
 ### Key bindings
 
@@ -905,14 +973,17 @@ A key press is given in this order: the focused text input, which types it or
 edits with it, then the page (`Ui::key`), then `App::key`, then the enabled menu
 item whose shortcut it is. While a text input has focus, a key without Command or
 Control types, and Command-C, -V, -X, -A, -Z and -Shift-Z edit the input, so no
-item runs for them. On macOS an app item's shortcut is handled through the same
-order, so the menu bar never runs it by key; choosing it with the mouse runs it
-too. `Headless::key` follows the same order.
+item runs for them. On macOS the menu bar's keys are handled through the same order.
+An app item is never run by the bar itself, unless it is chosen with the mouse. The
+bar's own items come last: Command-W closes the window only when neither the page
+nor the app used it, so an app with tabs can close one with it. `Headless::key`
+follows the same order, but types nothing: a key that a focused input would take
+goes on to the app.
 
 ## A window with its own title bar
 
-`WindowOptions` says how an `organza-desktop` window is made. `organza-macos` does not
-read these fields yet, and nothing in this section works there.
+`WindowOptions` says how an `organza-desktop` window is made. `organza-macos` reads
+`min_size` and not the other fields yet, and nothing else in this section works there.
 
 | Field | Default | What it does |
 | --- | --- | --- |
@@ -1082,13 +1153,15 @@ fn saved_notice(ui: &mut Ui) -> NodeId {
 ```
 
 `close_overlay` removes it. An overlay with an `owner` closes by itself when
-its owner is removed.
+its owner is removed. `Ui::dismiss_on_resize` has `on_dismiss` run when the window
+changes its size too, for an overlay that stands at a point, such as a context menu.
 
 An overlay can hang from a node with an `Anchor`. It sits `gap` px below the
 anchor's border box, or above it when there is no room below, and follows the
 anchor when the anchor moves, resizes or scrolls. `align` decides where it sits
-across the anchor: `Start` puts its left edge on the anchor's left edge, and
-`Center` puts its centre on the anchor's centre. `match_width` makes it at
+across the anchor: `Start` puts its left edge on the anchor's left edge,
+`Center` puts its centre on the anchor's centre, and `End` its right edge on the
+anchor's right edge. `match_width` makes it at
 least as wide as the anchor. It keeps 8 px from the window's edges, and it is
 never wider than the window less 16 px, unless its own padding and border need
 more. Each edge of an anchor outside the window is held to the window, so only the
@@ -1146,6 +1219,36 @@ is resized or the page scrolls. A tooltip is anchored centred under its element,
 6 px away. It is at most 280 px wide, longer text wraps, and empty text shows
 nothing. Handlers add up: an `on_click` or `on_hover` set on a widget or an
 element with a tooltip runs next to the widget's own.
+
+`Theme::open_menu(ui, at, menu)` opens a context menu at a point of the window, or as
+near as it fits. It takes the `Menu` that the [menu bar](#menus) takes, so one function
+can make the items of both:
+
+```rust
+use organza::{El, Key, Menu, MenuItem, PointerButton, PressEvent, Ui, div, text};
+use organza_widgets::Theme;
+
+fn note(theme: Theme, title: &'static str) -> El {
+    div().h(28.).child(text(title)).on_press(move |ui: &mut Ui, _, press: PressEvent| {
+        if press.button != PointerButton::Secondary {
+            return false;
+        }
+        let copy = Key { name: "c".into(), command: true, ..Default::default() };
+        let menu = Menu::new(title)
+            .item(MenuItem::new("Open", move |_: &mut Ui| println!("open {title}")))
+            .item(MenuItem::new("Copy", move |_: &mut Ui| println!("copy {title}")).shortcut(copy))
+            .separator()
+            .item(MenuItem::new("Delete", move |_: &mut Ui| println!("delete {title}")).danger());
+        theme.open_menu(ui, press.pos, menu);
+        true
+    })
+}
+```
+
+A click, Enter, Space or the item's own key closes the menu, gives the focus back and
+runs the item. The arrows, Home, End and the first letter move the highlight, and the
+pointer moves the same one. `Key::label` is the text of a key in it: `⇧⌘N` on macOS and
+`Ctrl+Shift+N` elsewhere. A menu has no submenus and no check marks yet.
 
 `Theme::open_dialog(ui, content)` puts `content` in a centred panel over a
 dimmed modal backdrop, and a press on the backdrop or Escape closes it. The
@@ -1237,12 +1340,70 @@ Rows above the view that are not as high as the estimate do not move it either, 
 a list can open at its end: call `Ui::scroll_to` with a large offset, then `update`.
 Build the list once and keep it in the app, as above.
 
+### Grids, and long lists of equal rows
+
+`VirtualGrid` shows items in cells of one size, in as many columns as fit, or in one
+column as a list. It has only the cells in view, and it uses a cell that scrolls out of
+view again for the item that comes into it. So its cost does not depend on the number of
+items: in a list of 100,000, a scroll by one row takes 4 µs of a frame, and 57 µs with
+`VirtualList`, which adds up the heights of all rows. Rows of different heights need
+`VirtualList`.
+
+```rust
+use organza::{FrameInfo, GridCell, GridShape, NodeId, Role, Slot, Ui, VirtualGrid, div, text};
+use organza_macos::App;
+
+struct Shelf {
+    books: Vec<String>,
+    /// The title of each cell is what the app keeps for it.
+    grid: VirtualGrid<Slot>,
+}
+
+impl Shelf {
+    fn new(ui: &mut Ui, books: Vec<String>) -> Shelf {
+        let body = Slot::default();
+        let view = div().size_full().overflow_y_scroll().child(div().role(Role::List).slot(&body));
+        ui.append(ui.root(), view);
+        let shape = GridShape::columns(140., 80.).gap(8.).padding(12., 12., 12.);
+        let mut grid = VirtualGrid::new(body.get().expect("the root is live"), shape);
+        grid.set_count(books.len());
+        Shelf { books, grid }
+    }
+}
+
+impl App for Shelf {
+    fn frame(&mut self, ui: &mut Ui, _: &FrameInfo) {
+        // A cell with nothing in it, and the slot of its title.
+        let mut make = |_: &mut Ui| {
+            let title = Slot::default();
+            (div().role(Role::ListItem).p(8.).child(text("").truncate().slot(&title)), title)
+        };
+        let mut fill = |ui: &mut Ui, cell: &mut GridCell<Slot>| {
+            let title: NodeId = cell.state.get().expect("the cell is live");
+            ui.set_text(title, &self.books[cell.index]);
+        };
+        self.grid.update(ui, &mut make, &mut fill);
+    }
+}
+```
+
+Call `set_count` when the items or their order change, `set_shape` for cells of another
+size, and `clear` for cells of another look. `reveal` scrolls to an item, and `item_at`
+gives the one under a point. A cell is not tied to its item: what `fill` does not set
+stays from the item before, and so do a hover and the focus. Put the focus on the body,
+and `on_press` on each cell: the `index` that `ui.access(cell)` gives is the item it shows.
+
+An offset is an `f32`, which is a quarter of a pixel wide at 4 million pixels: rows can be
+a quarter of a pixel off after 100,000 rows of 40 px.
+
 ## Images and icons
 
 `Ui::add_image` takes an `Image` of premultiplied RGBA8 pixels and returns an
 `ImageId`. The image is uploaded to the GPU once. `load_image` and
 `decode_image` read a file or bytes with the system decoders. `img` draws an
-image in its box, and `object_fit` picks how it fills the box.
+image in its box, and `object_fit` picks how it fills the box. A large image takes
+longer to decode than a frame: do it on another thread, and send the `Image` to the
+`Ui` with [`on_main`](#updates-from-other-threads).
 
 ```rust
 use std::path::Path;
@@ -1262,11 +1423,42 @@ fn avatar(ui: &mut Ui, path: &Path) -> std::io::Result<()> {
 }
 ```
 
+To show a photo small, decode it small: `load_image_within` and
+`decode_image_within` take the longest side in device pixels. They turn the photo
+upright, as the camera was held. A photo of 24 million pixels takes 7 to 16 MB on
+its way from its file to 512 pixels, and 220 to 330 MB when it is decoded whole. An
+interlaced PNG and a GIF always are, and take 100 to 190 MB.
+
+```rust
+use std::path::PathBuf;
+use std::thread;
+
+use organza::{Ui, img};
+use organza_macos::{load_image_within, on_main};
+
+/// Shows the photo 128 logical pixels wide once it is decoded.
+fn thumbnail(ui: &Ui, path: PathBuf) {
+    let side = (128. * ui.scale()).ceil() as u32;
+    thread::spawn(move || {
+        let Ok(image) = load_image_within(&path, side) else { return };
+        on_main(move |ui: &mut Ui| {
+            let photo = ui.add_image(image);
+            ui.append(ui.root(), img(photo).w(128.).h(128.));
+        });
+    });
+}
+```
+
+A picture that fills a box and is cut by it (`Fit::Cover`) is better decoded with
+`load_image_covering`, which takes the width and the height of the box and keeps no
+pixel outside it: a photo held upright takes a half to a third of the memory in a
+wide box.
+
 Icons are SVG outlines. `organza::icons` has 20 built in, as constants such as
 `STAR` and `CHECK`, and `organza::icons::ALL` lists them by name. `Icon::from_svg`
 reads your own SVG. `add_icon` returns an `IconId`, and `icon` draws it tinted
 by the element's text colour. An icon is rasterized into the glyph atlas at each
-device size it is drawn at.
+device size it is drawn at. `Ui::set_icon` shows another icon in the same box.
 
 ```rust
 use organza::{Icon, Ui, div, icon, icons, rgb};
@@ -1340,6 +1532,58 @@ fn main() {
 }
 ```
 
+## Folders
+
+`organza-files` reads folders for an app that shows files. It is a crate of its own,
+so an app that needs none does not carry it. `list` reads a folder into a `Listing`:
+folders first, names as people read them (`file 9` before `file 10`, letter case
+and accents do not count). A folder waits for the disk, so read it on a thread of
+its own. `Watch` tells when to read it again.
+
+```rust
+use std::path::PathBuf;
+use std::thread;
+
+use organza::{Ui, text};
+use organza_files::{Watch, list};
+use organza_macos::{WindowOptions, on_main};
+
+fn main() -> std::io::Result<()> {
+    let folder = PathBuf::from("/Applications");
+    // The watch works until it is dropped, so keep it.
+    let _watch = Watch::new(&folder.clone(), move || {
+        let folder = folder.clone();
+        thread::spawn(move || {
+            let Ok(files) = list(&folder, |file| !file.hidden) else { return };
+            on_main(move |ui: &mut Ui| {
+                let root = ui.root();
+                ui.clear_children(root);
+                ui.append(root, text(&format!("{} apps", files.len())));
+            });
+        });
+    })?;
+    organza_macos::run(WindowOptions::default(), |ui: &mut Ui| {
+        ui.append(ui.root(), text("Install an app"));
+        Box::new(())
+    })
+}
+```
+
+`Listing::order` gives the indices of the entries in another order (`SortKey::Modified`,
+`SortKey::Size`, or backwards), and only of those whose name holds a search. An entry
+costs its name and 24 bytes, and two listings that show the same are equal, so a
+page need not change when nothing it shows did. When something did, `Listing::places_in`
+tells where each entry is in the newer listing, so a selection stays on its files.
+`ListingBuilder` makes a listing of
+what is not on a disk. Show a long one with a `VirtualGrid`.
+
+Times are in UTC. `local_time` moves one to the user's clock, with the summer time
+of its own day.
+
+On macOS a change is told at once, also when a file is written to, and a folder is
+read with fewer calls than `std` makes. Elsewhere `Watch` looks at the folder
+once a second, and does not hear of a file that is only written to.
+
 ## Timers and frames
 
 `App::frame` runs at the start of every display refresh while frames are
@@ -1393,8 +1637,8 @@ system when it asks, so VoiceOver can read the page and press, adjust and edit
 its controls. An app that no screen reader asks pays one pointer per node.
 
 Each listed node has a role: Group, Button, CheckBox, Switch, Slider,
-PopUpButton, Menu, MenuItem, Dialog, Image, Text, Heading, Link, TextField or
-TextArea. Set one with `El::role`.
+PopUpButton, Menu, MenuItem, Dialog, List, ListItem, Image, Text, Heading, Link,
+TextField or TextArea. Set one with `El::role`.
 
 What the core works out by itself:
 
@@ -1406,9 +1650,11 @@ What the core works out by itself:
 - A focusable node, or one with a label, is a Group. Other nodes are not
   listed, and their children belong to the nearest listed ancestor.
 - A leaf role (Button, CheckBox, Switch, Slider, PopUpButton, MenuItem, Image,
-  Text, Heading, Link, TextField, TextArea) lists nothing under it.
+  Text, Heading, Link, TextField, TextArea) lists nothing under it. A ListItem
+  lists what is under it only when it holds a focusable node, a clickable node or
+  a node with a role.
 - A label is the one set with `El::access_label`, else the text of the node.
-  A text field has its placeholder. A Button, CheckBox, Switch, MenuItem,
+  A text field has its placeholder. A Button, CheckBox, Switch, MenuItem, ListItem,
   Heading, Link or Image has the shown texts under it, joined by a space.
 - A value is the one set with `El::access_value`, else the text of a text
   input, or the shown option of a select.
@@ -1421,6 +1667,10 @@ What the app should add:
 - `access_label` on an image.
 - `access_label` on a switch, a slider and a select, since their labels are
   not in the tree.
+- `access_selected` on the chosen items of a List, and `access_disabled` on a
+  control that is shown and cannot be used now. Neither changes the look or the
+  handlers, but a screen reader cannot press what is disabled. `El::disabled`
+  turns the handlers off as well.
 
 Widgets set their own roles and values. A button is a Button, a checkbox a
 CheckBox and a switch a Switch, both with `Toggled` that follows each change.
@@ -1601,6 +1851,7 @@ rest of the tree is left alone.
 | A rotation, eased or from a timed animation | no | no | The angle is applied at draw time, and no instance changes. The first angle other than 0 gives the node's own paint a draw call of its own, and that part of its layer is encoded once. The node keeps the call when it comes back to 0, until its part of the layer is encoded for another reason. A software adapter draws that first frame whole, and repaints only the box around the node after it. |
 | A hover, pressed or focus text colour | no | the texts and icons that inherit it are patched | The walk below the element visits its whole subtree, at each frame of a transition. An element without such a colour is not walked. |
 | `set_text` on a single line whose width stays the same | no | patched | A change of width is a layout change. So is a change of where the spaces are in a text that wraps or has a line limit. Use `tabular_numbers()` for digits. |
+| `set_icon`, `set_placeholder` | no | patched | An icon keeps its box and is fitted into it. A placeholder with another number of letters encodes the input's own layer again, which holds only its text. |
 | `set_style`, `append`, `insert`, `remove` | the node, its parent, and more ancestors while their sizes change | only the changed nodes and the ones that moved, in the parent's layer | Every other box keeps its layout, and is not asked again. A percent height (`size`, `min_size` or `max_size`) is the exception: that node is asked again when its parent's height changes. Instances that did not change are copied, or left where they are when every changed subtree keeps its number of instances and a quarter or less of the layer changed. When most of the layer changed, it is walked instead, which is no slower than a whole encode. |
 | `set_grid_columns` | the grid, its parent, and more ancestors while their sizes change | only the changed cells, as with `set_style` | A grid's columns that stay the same change nothing. The other cells keep their layout. |
 | Scrolling a container | no | no | The layer moves at draw time. |

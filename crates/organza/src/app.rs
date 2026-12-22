@@ -29,7 +29,8 @@ pub struct WindowOptions {
     /// [`crate::El::window_drag`] and its buttons with [`Ui::minimize_window`],
     /// [`Ui::toggle_maximize_window`] and [`Ui::close_window`]. The window is
     /// then resized by its edges and corners, from inside the page. Only
-    /// `organza-desktop` reads this and the fields below; `organza-macos` does not yet.
+    /// `organza-desktop` reads this and the fields below, but for `min_size`;
+    /// `organza-macos` does not yet.
     pub decorations: bool,
     /// The least width and height the user can give the window, in points.
     pub min_size: Option<(f64, f64)>,

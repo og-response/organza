@@ -7,8 +7,8 @@ use crate::color::Color;
 use crate::drop::{Carry, Drops};
 use crate::edit::{Clipboard, MemoryClipboard};
 use crate::el::{
-    DragHandler, El, Handler, HoverHandler, KeyHandler, MetricsHandler, Refine, SpanHandler, WheelHandler, div,
-    finite_style,
+    DragHandler, El, Handler, HoverHandler, KeyHandler, MetricsHandler, PressHandler, Refine, SpanHandler,
+    WheelHandler, div, finite_style,
 };
 use crate::geom::{Corners, Point, Rect, Size};
 use crate::grid::{Grid, Track, clean_tracks};
@@ -25,7 +25,7 @@ use crate::rich::{Span, StyledSpan, joined, resolve_spans, same_run, shape_text}
 use crate::scene::{Cmd, Instance};
 use crate::shadow::Shadows;
 use crate::style::{self, Dimension, Display, Overflow, Style};
-use crate::text::{FontId, LineSpan, ShapeCache, ShapedRun, TextBackend, TextStyle};
+use crate::text::{Ellipsis, FontId, LineSpan, ShapeCache, ShapedRun, TextBackend, TextStyle};
 use crate::text_input::{Input, input_parts};
 use crate::timing::{Anim, Shown, Timed, Timing, Velocity};
 
@@ -308,6 +308,8 @@ impl Paint {
 pub(crate) const SPARE_TEXTS: usize = 512;
 /// A removed text part whose lines have room for more than this is not kept.
 const SPARE_TEXT_LINES: usize = 16;
+/// Nor is the memory of a cut with room for more glyphs than this.
+const SPARE_CUT_GLYPHS: usize = 256;
 /// A freed node keeps the room of its children for the node that takes its place, up to this many.
 const KEPT_CHILDREN: usize = 16;
 /// Freed layers keep the room of their lists for the layers that take their places: this many of them, each with
@@ -326,11 +328,26 @@ pub(crate) struct TextNode {
     pub lines: Vec<LineSpan>,
     /// The width `lines` were wrapped at; NaN when they are stale.
     pub lines_width: f32,
-    /// The shaped "…" when the line limit cut the text in `lines`. `None` when nothing is cut.
+    /// The shaped "…" when the line limit cut the text in `lines`. For a text that is cut in its middle, all that
+    /// is drawn: the glyphs that stay, with the "…" between them. `None` when nothing is cut.
     pub cut: Option<Rc<ShapedRun>>,
 }
 
 impl TextNode {
+    /// Whether the text is cut in its middle when it does not fit.
+    pub(crate) fn cuts_middle(&self) -> bool {
+        let one_line = self.style.max_lines == 1 || (self.style.max_lines > 0 && !self.style.wrap);
+        self.style.ellipsis == Ellipsis::Middle && one_line && !self.text.contains('\n')
+    }
+
+    /// The run that `lines` are the lines of, and the "…" after the last one.
+    pub(crate) fn drawn(&self) -> (Option<&Rc<ShapedRun>>, Option<&Rc<ShapedRun>>) {
+        match &self.cut {
+            Some(cut) if self.cuts_middle() => (Some(cut), None),
+            cut => (self.run.as_ref(), cut.as_ref()),
+        }
+    }
+
     /// The width the lines of the text are made for, in a content box `content_w` wide.
     pub(crate) fn wrap_width(&self, content_w: f32) -> f32 {
         if self.style.wrap || self.style.max_lines > 0 { content_w } else { f32::INFINITY }
@@ -417,6 +434,7 @@ pub(crate) struct Handlers {
     pub on_key: Option<KeyHandler>,
     pub on_wheel: Option<WheelHandler>,
     pub on_drag: Option<DragHandler>,
+    pub on_press: Option<PressHandler>,
     pub on_hover: Option<HoverHandler>,
     /// Called with the index of the clicked link span of a rich text.
     pub on_span: Option<Box<SpanHandler>>,
@@ -429,6 +447,8 @@ pub(crate) struct Handlers {
     pub selectable: bool,
     /// Whether the text of the node is left out of the region around it.
     pub unselectable: bool,
+    /// Whether the node and its subtree are turned off. See [`El::disabled`].
+    pub disabled: bool,
     /// Whether a press on the node moves the window. See [`El::window_drag`].
     pub window_drag: bool,
     /// The drag and drop of the node, if it has any.
@@ -595,6 +615,11 @@ impl Node {
         self.handlers.as_ref().is_some_and(|h| h.selectable)
     }
 
+    /// Whether the node itself is turned off. See [`El::disabled`].
+    pub fn disabled(&self) -> bool {
+        self.handlers.as_ref().is_some_and(|h| h.disabled)
+    }
+
     pub fn cursor(&self) -> Option<Cursor> {
         self.handlers.as_ref().and_then(|h| h.cursor)
     }
@@ -733,8 +758,8 @@ pub struct Ui {
     pub(crate) clipboard: Box<dyn Clipboard>,
     /// The text selected on the page, outside the inputs.
     pub(crate) selection: Option<crate::selection::TextSelection>,
-    /// The time, place and count of the last press.
-    pub(crate) last_press: Option<(std::time::Instant, Point, u32)>,
+    /// The time, place, button and count of the last press.
+    pub(crate) last_press: Option<(std::time::Instant, Point, crate::input::PointerButton, u32)>,
     /// The root of the overlays. It is the size of the window, and its children are the overlays.
     pub(crate) overlay_host: u32,
     /// The open overlays, bottom first.
@@ -968,7 +993,7 @@ impl Ui {
         if viewport == self.viewport && scale == self.scale {
             return;
         }
-        let rescaled = scale != self.scale;
+        let (rescaled, resized) = (scale != self.scale, viewport != self.viewport);
         self.viewport = viewport;
         self.scale = scale;
         self.mark_layout(self.root);
@@ -977,6 +1002,9 @@ impl Ui {
             self.mark_all_for_encode();
         }
         self.wants_frame = true;
+        if resized {
+            self.dismiss_resized();
+        }
     }
 
     fn alloc_layer(&mut self, root: u32, kind: LayerKind) -> u32 {
@@ -1250,7 +1278,8 @@ impl Ui {
         if let Some(run) = t.run.take() {
             self.shapes.keep_composed(run);
         }
-        t.cut = None;
+        // What a cut in the middle was written into serves the next one. A lone ellipsis is the shape cache's too.
+        t.cut = t.cut.take().filter(|cut| Rc::strong_count(cut) == 1 && cut.glyphs.capacity() <= SPARE_CUT_GLYPHS);
         t.lines.clear();
         self.spare_texts.push(t);
     }
@@ -1862,6 +1891,29 @@ impl Ui {
         }
     }
 
+    /// Turns the node and all it holds off, or on again. See [`El::disabled`].
+    /// The focus in it is lost, a press that has begun does not click, and
+    /// `on_drag` hears of no more moves, only of the end.
+    pub fn set_disabled(&mut self, id: NodeId, disabled: bool) {
+        let Some(n) = self.resolve(id) else { return };
+        let node = &mut self.nodes[n as usize];
+        if node.disabled() == disabled {
+            return;
+        }
+        node.handlers.get_or_insert_default().disabled = disabled;
+        if self.focused != NONE && self.is_disabled(self.focused) {
+            self.blur();
+        }
+        // What is under a still pointer changed.
+        self.hover_stale = true;
+        self.request_frame();
+    }
+
+    /// Whether `n` or a node above it is turned off.
+    pub(crate) fn is_disabled(&self, n: u32) -> bool {
+        self.nearest(n, Node::disabled) != NONE
+    }
+
     /// Changes the columns of a grid container, for example when the window gets narrow.
     /// Does nothing on a node that is not a grid, or when the columns stay the same.
     pub fn set_grid_columns(&mut self, id: NodeId, tracks: impl IntoIterator<Item = Track>) {
@@ -1953,6 +2005,17 @@ impl Ui {
             self.mark_partial(layer);
         }
         self.selection_text_changed(n);
+    }
+
+    /// Shows another icon in an icon node. The node keeps its box, and the icon
+    /// is fitted into it, so nothing is laid out. Does nothing for another node.
+    pub fn set_icon(&mut self, id: NodeId, icon: IconId) {
+        let Some(n) = self.resolve(id) else { return };
+        let shown = &mut self.nodes[n as usize].icon;
+        if shown.is_some_and(|shown| shown != icon) {
+            *shown = Some(icon);
+            self.queue_paint(n);
+        }
     }
 
     /// Sets the text colour of a text node or the tint of an icon node. It is then

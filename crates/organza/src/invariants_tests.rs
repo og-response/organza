@@ -123,6 +123,11 @@ pub(crate) fn check_invariants(ui: &Ui) {
             "PTR-1: the focused node is hidden or lacks its flag"
         );
     }
+    // The next frame looks again at what is under the pointer.
+    let hovered = if ui.hover_stale { NONE } else { ui.hovered };
+    for (name, n) in [("focused", ui.focused), ("hovered", hovered)] {
+        assert!(n == NONE || !ui.is_disabled(n), "PTR-1: the {name} node is disabled");
+    }
     assert!(ui.focused != NONE || !ui.focus_keyboard, "PTR-1: keyboard focus without a focused node");
     for (name, list) in [("scroll_moved", &ui.scroll_moved)] {
         for id in list {
@@ -1274,6 +1279,7 @@ mod exhaustive {
         fn el(&self, depth: u32) -> El {
             let (a, b, c, d, e, f, g) =
                 (self.clone(), self.clone(), self.clone(), self.clone(), self.clone(), self.clone(), self.clone());
+            let h = self.clone();
             let mut el = div()
                 .w(40. + self.below(60) as f32)
                 .h(20. + self.below(40) as f32)
@@ -1291,6 +1297,10 @@ mod exhaustive {
                     true
                 })
                 .on_drag(move |ui, id, _| e.act(ui, id))
+                .on_press(move |ui, id, _| {
+                    h.act(ui, id);
+                    false
+                })
                 .animate(Timing::ease(Duration::from_millis(30), Curve::Linear), move |ui, id, _| f.act(ui, id));
             if self.below(3) == 0 {
                 el = el.overflow_y_scroll().on_scroll_metrics(move |ui, id, _| g.act(ui, id)).child(div().h(300.));
@@ -1329,7 +1339,7 @@ mod exhaustive {
                 let before = format!("seed {seed} step {step}");
                 TRACE.with(|t| t.borrow_mut().clear());
                 let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    let top = chaos.below(8);
+                    let top = chaos.below(9);
                     trace(format!("TOP {top} n={}", n.idx));
                     match top {
                         0 => {
@@ -1369,6 +1379,10 @@ mod exhaustive {
                             ui.dispatch(Event::MouseMove {
                                 pos: point(chaos.below(300) as f32, chaos.below(200) as f32),
                             });
+                        }
+                        7 => {
+                            let pos = point(chaos.below(300) as f32, chaos.below(200) as f32);
+                            ui.dispatch(Event::ButtonDown { pos, button: PointerButton::Secondary });
                         }
                         _ => {
                             ui.key(&Key { name: "escape".into(), ..Default::default() });

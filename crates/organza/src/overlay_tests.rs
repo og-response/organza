@@ -774,3 +774,19 @@ fn a_remembered_focus_is_not_given_to_a_node_that_is_hidden_now() {
     ui.close_overlay(m);
     assert_eq!(ui.focused(), None);
 }
+
+#[test]
+fn an_overlay_that_asks_for_it_is_dismissed_when_the_window_changes_its_size() {
+    let mut ui = ui_of(div().size_full());
+    let open = |ui: &mut Ui| {
+        let on_dismiss = dismiss(|ui, id| ui.close_overlay(id));
+        ui.open_overlay(div().w(50.).h(30.), Overlay { on_dismiss, ..Default::default() })
+    };
+    let (dialog, menu, submenu) = (open(&mut ui), open(&mut ui), open(&mut ui));
+    ui.dismiss_on_resize(menu);
+    ui.dismiss_on_resize(submenu);
+    ui.set_viewport(size(800., 600.), 2.);
+    assert_eq!(ui.overlays(), [dialog, menu, submenu], "another scale is no other size");
+    ui.set_viewport(size(700., 600.), 2.);
+    assert_eq!(ui.overlays(), [dialog]);
+}
