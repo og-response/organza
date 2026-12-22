@@ -83,6 +83,10 @@ subclass! {
         self.node().is_some_and(|n| n.selected)
     }
 
+    override "accessibilityIndex" fn index(&self) -> isize {
+        self.node().and_then(|n| n.index).and_then(|i| isize::try_from(i).ok()).unwrap_or(0)
+    }
+
     override "accessibilitySelectedChildren" fn selected_children(&self) -> Option<Retained<NSArray>> {
         self.selected_elements()
     }
@@ -165,8 +169,9 @@ messages! {
 }
 
 impl OrganzaAccessElement {
-    /// Whether the node offers the action `selector`, for the actions this
-    /// element answers. None for any other selector.
+    /// Whether the node offers `selector`, for the actions this element
+    /// answers and for the place in a list, which only an item has. None for
+    /// any other selector.
     fn own_action(&self, selector: Sel) -> Option<bool> {
         let name = selector.name().to_str().ok()?;
         if !matches!(
@@ -174,6 +179,7 @@ impl OrganzaAccessElement {
             "accessibilityPerformPress"
                 | "accessibilityPerformIncrement"
                 | "accessibilityPerformDecrement"
+                | "accessibilityIndex"
                 | "setAccessibilityFocused:"
                 | "setAccessibilityValue:"
         ) {
@@ -183,6 +189,7 @@ impl OrganzaAccessElement {
         Some(match name {
             "accessibilityPerformPress" => node.can_press,
             "accessibilityPerformIncrement" | "accessibilityPerformDecrement" => node.can_adjust,
+            "accessibilityIndex" => node.index.is_some(),
             "setAccessibilityFocused:" => node.focusable,
             _ => matches!(node.role, Role::TextField | Role::TextArea),
         })
@@ -590,6 +597,19 @@ mod tests {
         assert_eq!(clicks.get(), 1);
         assert!(!group.perform_press());
         assert_eq!(clicks.get(), 1);
+    }
+
+    #[test]
+    fn only_an_item_with_a_place_in_its_list_offers_it() {
+        let item = || div().role(Role::ListItem).access_label("item");
+        let mut ui = prepared(div().role(Role::List).child(item()).child(item()));
+        let placed = ui.children(ui.root())[1];
+        ui.set_access(placed, |a| a.index = Some(7));
+        let view = seeded(ui);
+        let rows = view.snapshot_children(Some(top(&view)[0]));
+        let offered = |id| element(&view, id).own_action(selector!("accessibilityIndex"));
+        assert_eq!([offered(rows[0]), offered(rows[1])], [Some(false), Some(true)]);
+        assert_eq!(element(&view, rows[1]).index(), 7);
     }
 
     #[test]

@@ -85,3 +85,6 @@ and [ROADMAP.md](ROADMAP.md#done).
   does. An app with tabs can close one with Command-W.
 - `Theme::open_menu` in `organza-widgets`: a context menu at a point of the window, made of the same `Menu` as the menu
   bar. `MenuItem::danger`, `Theme::danger` and `Key::label`, the text of a key such as `⇧⌘N`, come with it.
+- `VirtualGrid`: a grid, or a list of equal rows, that has only the cells in view and uses them again. Its cost does not
+  depend on the number of items. `Access::index` says where such an item is in its list, and a list is read in that
+  order.

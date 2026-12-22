@@ -52,6 +52,8 @@ and paint something on every frame where anything changes.
 5. **Virtual lists.** `VirtualList` keeps spacers above and below the rows in
    view and each row in its own layer. Scrolling moves the layers; a row is
    built when it comes into view and dropped when it leaves.
+   `VirtualGrid` has cells of one size, so it works their places out and needs
+   neither spacers nor heights. It keeps its cells and fills them again.
 6. **One pipeline.** Quads, borders, shadows, glyphs, strokes, polygons and
    arcs share one 64-byte instance format, one pipeline and one draw call per
    layer segment. Painter's order is the tree order, so nothing is sorted.

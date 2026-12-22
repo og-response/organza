@@ -71,8 +71,8 @@ pub fn changes(old: &Snapshot, new: &Snapshot) -> Vec<Change> {
             .filter(|(o, n)| o.value != n.value || (is_text_pair(o, n) && o.label != n.label))
             .map(|(_, n)| Change::Value(n.id)),
     );
-    // A chosen item may come, go or change.
-    let chosen = |s: &Snapshot, n: &AccessNode| s.node(n.id).is_some_and(|n| n.selected);
+    // A chosen item may come, go or change. The cell of a virtual grid is one node for many items, told by their index.
+    let chosen = |s: &Snapshot, n: &AccessNode| s.node(n.id).is_some_and(|o| o.selected && o.index == n.index);
     let came = new.nodes.iter().filter(|n| n.selected && !chosen(old, n));
     let went = old.nodes.iter().filter(|n| n.selected && !chosen(new, n));
     let mut lists: Vec<NodeId> = Vec::new();
@@ -125,6 +125,7 @@ mod tests {
             focused: false,
             disabled: false,
             selected: false,
+            index: None,
             can_press: false,
             can_adjust: false,
         }
@@ -262,6 +263,13 @@ mod tests {
         let (one, both) = (page(&[(a, false)]), page(&[(a, false), (b, true)]));
         assert_eq!(changes(&one, &both), vec![Change::Layout, Change::Selection(list)]);
         assert_eq!(changes(&both, &one), vec![Change::Gone(b), Change::Layout, Change::Selection(list)]);
+        let place = |index| {
+            let mut page = page(&[(a, true)]);
+            page.nodes[1].index = Some(index);
+            page
+        };
+        assert_eq!(changes(&place(0), &place(99)), vec![Change::Selection(list)], "another item in the same cell");
+        assert_eq!(changes(&place(99), &place(99)), vec![]);
         let two = page(&[(a, false), (b, false)]);
         assert_eq!(changes(&one, &two), vec![Change::Layout], "an item that is not chosen changes no selection");
         let gone = [list, b].map(Change::Gone).to_vec();

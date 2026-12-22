@@ -72,7 +72,8 @@ dependencies. The full guide is in [docs/GUIDE.md](docs/GUIDE.md).
   `Keymap` binds key sequences, chords included, to actions.
 - **Layers**: scroll containers and marked nodes draw in their own layer, so
   scrolling moves a layer and encodes nothing.
-- **Virtual lists**: `VirtualList` builds only the rows in view.
+- **Virtual lists and grids**: `VirtualList` builds only the rows in view, and
+  `VirtualGrid` fills the same few cells again and again.
 - **Overlays**: modal and non-modal overlays above the page.
 - **Images**: system decoders, `object-fit` fill, contain and cover, rounded
   corners, and PNG encode and decode.

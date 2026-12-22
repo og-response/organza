@@ -109,6 +109,7 @@ mod text_input;
 mod timing;
 mod tree;
 mod trim;
+mod virtual_grid;
 mod window;
 
 pub use access::{Access, AccessNode, AccessValue, Role};
@@ -141,6 +142,7 @@ pub use shelves::{Room, Shelves};
 pub use timing::{Curve, Timing};
 pub use tree::{FrameStats, Gradient, LayerKind, NodeId, Paint, Ring, Transform, Ui};
 pub use trim::Trim;
+pub use virtual_grid::{GridCell, GridShape, VirtualGrid};
 pub use window::WindowCommand;
 
 #[cfg(test)]

@@ -88,6 +88,9 @@ pub struct Access {
     pub disabled: bool,
     /// Whether the node is one of those chosen in its list.
     pub selected: bool,
+    /// The place of the node among all items of its list, from 0, when only
+    /// some of them are nodes. A list is read in this order.
+    pub index: Option<usize>,
 }
 
 /// A node of the access tree, as a screen reader sees it.
@@ -115,6 +118,9 @@ pub struct AccessNode {
     pub disabled: bool,
     /// Whether the node is one of those chosen in its list.
     pub selected: bool,
+    /// The place of the node among all items of its list, if the app or the
+    /// list says so.
+    pub index: Option<usize>,
     /// Whether [`Ui::access_press`] clicks the node.
     pub can_press: bool,
     /// Whether [`Ui::access_adjust`] changes the node.
@@ -264,7 +270,15 @@ impl Ui {
             }
             inside = Some(self.id(n));
         }
-        for &c in self.access_children(n) {
+        let (mut children, mut placed) = (self.access_children(n), Vec::new());
+        let index = |&c: &u32| self.access_of(c).and_then(|a| a.index);
+        if children.iter().any(|c| index(c).is_some()) {
+            // The nodes of a virtual grid are in no order. A child with no place stays before those with one.
+            placed.extend(children);
+            placed.sort_by_key(index);
+            children = &placed;
+        }
+        for &c in children {
             self.list(c, inside, out);
         }
     }
@@ -349,7 +363,8 @@ impl Ui {
     fn access_node(&self, n: u32, parent: Option<NodeId>, role: Role) -> AccessNode {
         let node = &self.nodes[n as usize];
         let id = self.id(n);
-        let (disabled, selected) = self.access_of(n).map_or((false, false), |a| (a.disabled, a.selected));
+        let (disabled, selected, index) =
+            self.access_of(n).map_or((false, false, None), |a| (a.disabled, a.selected, a.index));
         AccessNode {
             id,
             parent,
@@ -362,6 +377,7 @@ impl Ui {
             focused: self.focused == n,
             disabled,
             selected,
+            index,
             can_press: !disabled && self.has_on_click(n),
             can_adjust: !disabled && role == Role::Slider && self.has_on_key(n),
         }

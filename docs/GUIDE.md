@@ -1314,6 +1314,62 @@ Rows above the view that are not as high as the estimate do not move it either, 
 a list can open at its end: call `Ui::scroll_to` with a large offset, then `update`.
 Build the list once and keep it in the app, as above.
 
+### Grids, and long lists of equal rows
+
+`VirtualGrid` shows items in cells of one size, in as many columns as fit, or in one
+column as a list. It has only the cells in view, and it uses a cell that scrolls out of
+view again for the item that comes into it. So its cost does not depend on the number of
+items: in a list of 100,000, a scroll by one row takes 4 µs of a frame, and 57 µs with
+`VirtualList`, which adds up the heights of all rows. Rows of different heights need
+`VirtualList`.
+
+```rust
+use organza::{FrameInfo, GridCell, GridShape, NodeId, Role, Slot, Ui, VirtualGrid, div, text};
+use organza_macos::App;
+
+struct Shelf {
+    books: Vec<String>,
+    /// The title of each cell is what the app keeps for it.
+    grid: VirtualGrid<Slot>,
+}
+
+impl Shelf {
+    fn new(ui: &mut Ui, books: Vec<String>) -> Shelf {
+        let body = Slot::default();
+        let view = div().size_full().overflow_y_scroll().child(div().role(Role::List).slot(&body));
+        ui.append(ui.root(), view);
+        let shape = GridShape::columns(140., 80.).gap(8.).padding(12., 12., 12.);
+        let mut grid = VirtualGrid::new(body.get().expect("the root is live"), shape);
+        grid.set_count(books.len());
+        Shelf { books, grid }
+    }
+}
+
+impl App for Shelf {
+    fn frame(&mut self, ui: &mut Ui, _: &FrameInfo) {
+        // A cell with nothing in it, and the slot of its title.
+        let mut make = |_: &mut Ui| {
+            let title = Slot::default();
+            (div().role(Role::ListItem).p(8.).child(text("").truncate().slot(&title)), title)
+        };
+        let mut fill = |ui: &mut Ui, cell: &mut GridCell<Slot>| {
+            let title: NodeId = cell.state.get().expect("the cell is live");
+            ui.set_text(title, &self.books[cell.index]);
+        };
+        self.grid.update(ui, &mut make, &mut fill);
+    }
+}
+```
+
+Call `set_count` when the items or their order change, `set_shape` for cells of another
+size, and `clear` for cells of another look. `reveal` scrolls to an item, and `item_at`
+gives the one under a point. A cell is not tied to its item: what `fill` does not set
+stays from the item before, and so do a hover and the focus. Put the focus on the body,
+and `on_press` on each cell: the `index` that `ui.access(cell)` gives is the item it shows.
+
+An offset is an `f32`, which is a quarter of a pixel wide at 4 million pixels: rows can be
+a quarter of a pixel off after 100,000 rows of 40 px.
+
 ## Images and icons
 
 `Ui::add_image` takes an `Image` of premultiplied RGBA8 pixels and returns an
