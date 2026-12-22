@@ -9,10 +9,11 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use organza::{Size, Ui, div, rgb, size};
+use organza::{Ui, div, rgb};
 use organza_macos::sys::MainThreadMarker;
 use organza_macos::sys::appkit::{
-    NSApplication, NSEvent, NSEventModifierFlags, NSEventType, NSWindow, NSWindowButton, NSWindowStyleMask,
+    NSApplication, NSEvent, NSEventModifierFlags, NSEventType, NSWindow, NSWindowButton, NSWindowOcclusionState,
+    NSWindowStyleMask,
 };
 use organza_macos::sys::dispatch::on_main_queue;
 use organza_macos::sys::geometry::{CGPoint, CGSize};
@@ -100,7 +101,10 @@ fn window<T: Send + 'static>(f: impl FnOnce(&NSWindow) -> T + Send + 'static) ->
 fn wait(what: &str, mut happened: impl FnMut() -> bool) {
     let start = Instant::now();
     while !happened() {
-        assert!(start.elapsed() < LIMIT, "it never happened: {what}");
+        if start.elapsed() > LIMIT {
+            let seen = window(|window| window.occlusion_state().contains(NSWindowOcclusionState::Visible));
+            panic!("it never happened: {what}. The page is {:?}, and the system shows the window: {seen}", laid_out());
+        }
         std::thread::sleep(Duration::from_millis(20));
     }
     println!("ok: {what}");
@@ -127,9 +131,9 @@ fn hit(x: f64, y: f64) -> String {
     })
 }
 
-fn viewport() -> (f32, f32) {
-    let Size { w, h } = page(|ui| ui.viewport());
-    (w, h)
+/// The size that the last frame gave the page. Before the first one it has none, and nothing on it can be pressed.
+fn laid_out() -> (f32, f32) {
+    page(|ui| ui.bounds(ui.root()).map_or((0., 0.), |page| (page.w, page.h)))
 }
 
 fn frame() -> (f64, f64) {
@@ -139,7 +143,7 @@ fn frame() -> (f64, f64) {
 
 fn use_window() {
     wait("a page as large as the window, with no title bar around it", || {
-        viewport() == (400., 300.) && frame() == SIZE
+        laid_out() == (400., 300.) && frame() == SIZE
     });
     let buttons = [NSWindowButton::CloseButton, NSWindowButton::MiniaturizeButton, NSWindowButton::ZoomButton];
     let shown = window(move |window| {
@@ -160,13 +164,13 @@ fn use_window() {
     click(300., 200.);
 
     page(|ui| ui.set_zoom(2.));
-    wait("a page of half the size", || viewport() == (200., 150.));
+    wait("a page of half the size", || laid_out() == (200., 150.));
     assert_eq!(frame(), SIZE, "the window keeps its size");
     // The lower button is 160 by 80 points of the window now.
     click(230., 230.);
     wait("a click on a page that is zoomed", || CLICKS.load(Ordering::SeqCst) == 3);
     page(|ui| ui.set_zoom(1.));
-    wait("a page of its own size", || page(|ui| ui.viewport()) == size(400., 300.));
+    wait("a page of its own size", || laid_out() == (400., 300.));
 
     page(|ui| ui.toggle_maximize_window());
     wait("a window as large as the screen lets it be", || {
