@@ -1,0 +1,154 @@
+//! An app with no window, for tests and pictures. It runs the same frames as
+//! a window does and draws them with the Vulkan renderer. It sends no events:
+//! keys are given to it with [`Headless::key`].
+
+use std::io;
+use std::time::{Duration, Instant};
+
+use organza::text::TextBackend;
+use organza::{App, El, Key, Size, Trim, Ui, WindowOptions, div};
+use organza_shell::Shell;
+
+use crate::renderer::Renderer;
+
+/// Pixels across `points` at `scale`. Zero when the size gives none.
+fn pixels(points: f64, scale: f64) -> usize {
+    (points * scale).round() as usize
+}
+
+/// The time of frame `frame` (from 1): frames run at 60 Hz from `start`, so
+/// a run is the same on every machine.
+fn frame_time(start: Instant, frame: u64) -> Instant {
+    start + Duration::from_secs_f64(frame as f64 / 60.)
+}
+
+/// An app with no window. Build it with [`Headless::with_text`], run frames with
+/// [`Headless::frame`] and press keys with [`Headless::key`].
+pub struct Headless {
+    shell: Shell,
+    renderer: Renderer,
+    start: Instant,
+    width: usize,
+    height: usize,
+}
+
+impl Headless {
+    /// An app of the size in `options`, at `scale`, whose text is shaped by the backend that
+    /// `text` makes from the renderer. `build` makes the app from the Ui, as a window's
+    /// build does. A size that gives no pixel is an `InvalidInput` error, and
+    /// a machine without Vulkan is the error of [`Renderer::new`].
+    pub fn with_text(
+        options: &WindowOptions,
+        scale: f64,
+        text: impl FnOnce(&Renderer) -> Box<dyn TextBackend>,
+        build: impl FnOnce(&mut Ui) -> Box<dyn App>,
+    ) -> io::Result<Headless> {
+        let (width, height) = (pixels(options.width, scale), pixels(options.height, scale));
+        if width == 0 || height == 0 {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "the size gives no pixels"));
+        }
+        let mut renderer = Renderer::new()?;
+        renderer.set_clear(options.clear);
+        let text = text(&renderer);
+        let root: El = div().size_full();
+        let size = Size { w: options.width as f32, h: options.height as f32 };
+        let mut ui = Ui::new(text, size, scale as f32, root);
+        let app = build(&mut ui);
+        let shell = Shell::new(ui, app, options.menus.clone());
+        Ok(Headless { shell, renderer, start: Instant::now(), width, height })
+    }
+
+    /// The app's Ui, to read it or change it between frames, as a test does.
+    pub fn ui(&mut self) -> &mut Ui {
+        self.shell.ui()
+    }
+
+    /// Gives a key press to the Ui, then to the app's [`App::key`], and when
+    /// neither uses it, runs the enabled menu item whose shortcut it is.
+    /// Returns whether one of them used it.
+    pub fn key(&mut self, key: &Key) -> bool {
+        self.shell.press_key(key)
+    }
+
+    /// Runs one application frame, at the next step of 60 Hz.
+    pub fn frame(&mut self) {
+        let now = frame_time(self.start, self.shell.frames() + 1);
+        self.shell.run_frame(now);
+        self.shell.ui().prepare();
+    }
+
+    /// Draws the current state on the GPU into a kept texture and waits for
+    /// the GPU to finish, reading nothing back: what a window's frame costs
+    /// the GPU, without the present.
+    pub fn draw(&mut self) -> io::Result<()> {
+        self.renderer.draw_offscreen(self.shell.ui(), self.width, self.height)
+    }
+
+    /// Gives memory back, as a window does by itself: at rest with
+    /// [`Trim::Idle`], hidden with [`Trim::Hidden`].
+    pub fn trim(&mut self, how: Trim) {
+        self.shell.ui().trim_memory(how);
+        self.renderer.trim(how);
+    }
+
+    /// Draws the current state, including changes made since the last frame,
+    /// and returns its pixels: BGRA, premultiplied, rows packed, top first.
+    pub fn pixels(&mut self) -> io::Result<Vec<u8>> {
+        self.shell.fit_page();
+        self.shell.ui().prepare();
+        self.renderer.capture(self.shell.ui(), self.width, self.height)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use organza::text::FakeText;
+    use organza::{FrameInfo, rgb};
+
+    use super::*;
+
+    fn fake(_: &Renderer) -> Box<dyn TextBackend> {
+        Box::new(FakeText::default())
+    }
+
+    #[test]
+    fn a_size_with_no_pixels_is_an_invalid_input_error() {
+        for (width, height) in [(0., 10.), (10., 0.2), (-5., 10.)] {
+            let options = WindowOptions { width, height, ..Default::default() };
+            let Err(err) = Headless::with_text(&options, 1., fake, |_| Box::new(())) else { panic!("an error") };
+            assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+        }
+    }
+
+    /// Gives a box another colour in each frame.
+    struct Painted(organza::NodeId);
+
+    impl App for Painted {
+        fn frame(&mut self, ui: &mut Ui, info: &FrameInfo) {
+            ui.set_bg(self.0, rgb(info.frame as u32 * 0x20));
+        }
+    }
+
+    #[test]
+    fn a_frame_after_a_trim_has_the_same_pixels_and_the_next_one_draws_on() {
+        let options = WindowOptions { width: 40., height: 30., ..Default::default() };
+        let mut app = Headless::with_text(&options, 2., fake, |ui| {
+            let root = ui.root();
+            let node = ui.append(root, div().w(20.).h(10.)).expect("the root takes the box");
+            Box::new(Painted(node))
+        })
+        .expect("a headless app");
+        app.frame();
+        app.draw().expect("a frame");
+        let first = app.pixels().expect("pixels");
+        assert_eq!(first.len(), 80 * 60 * 4);
+        assert_eq!(first[..4], [0x20, 0, 0, 255]);
+        for how in [Trim::Idle, Trim::Hidden] {
+            app.trim(how);
+            assert!(app.pixels().expect("pixels") == first, "after {how:?}");
+        }
+        app.frame();
+        app.draw().expect("a frame");
+        assert_eq!(app.pixels().expect("pixels")[..4], [0x40, 0, 0, 255]);
+    }
+}

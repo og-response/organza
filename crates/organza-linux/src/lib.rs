@@ -10,6 +10,8 @@ mod atlas;
 pub mod dbus;
 mod file_dialog;
 #[cfg(any(target_os = "linux", windows))]
+mod headless;
+#[cfg(any(target_os = "linux", windows))]
 #[allow(unsafe_code)]
 mod renderer;
 #[cfg(any(target_os = "linux", windows))]
@@ -19,5 +21,7 @@ mod sys;
 pub use file_dialog::choose_files;
 #[cfg(target_os = "linux")]
 pub use file_dialog::show_file_dialog;
+#[cfg(any(target_os = "linux", windows))]
+pub use headless::Headless;
 #[cfg(any(target_os = "linux", windows))]
 pub use renderer::Renderer;
