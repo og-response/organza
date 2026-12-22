@@ -15,6 +15,127 @@ fn named(family: &str) -> FontSpec {
     FontSpec { family: Some(family.into()), ..FontSpec::default() }
 }
 
+/// Every field of a run as bits, so that "equal" means the same bits.
+fn bits(run: &ShapedRun) -> Vec<u32> {
+    let mut out = vec![run.width.to_bits(), run.metrics.ascent.to_bits(), run.metrics.descent.to_bits()];
+    for g in &run.glyphs {
+        out.extend([u32::from(g.id), g.x.to_bits(), g.y.to_bits(), g.cluster, g.font.0]);
+    }
+    out
+}
+
+/// The run of `source` as DirectWrite's analyzer gives it, without the fast path.
+fn ordinary(text: &mut Text, font: FontId, size: f32, source: &str) -> ShapedRun {
+    let metrics = text.faces.get(font).map_or(FontMetrics::default(), |face| face.metrics(size));
+    let mut run = ShapedRun { metrics, ..ShapedRun::default() };
+    text.shaper.shape(&text.fonts, &mut text.faces, font, size, source, &mut run);
+    run
+}
+
+/// Shapes `source` as an app does, and checks the result if the fast path gave it. Returns what the fast path did.
+fn check(text: &mut Text, font: FontId, size: f32, source: &str) -> Fast {
+    let face = text.faces.get(font).expect("a face");
+    let mut run = ShapedRun { metrics: face.metrics(size), ..ShapedRun::default() };
+    let fast = text.simple.shape(font, face.scale(size), source, || face.plan(), &mut run);
+    match fast {
+        Fast::Shaped => {
+            assert_eq!(bits(&run), bits(&ordinary(text, font, size, source)), "{font:?} at {size}: {source:?}");
+        }
+        Fast::Unknown => drop(text.shape(font, size, source)),
+        Fast::Refused => {}
+    }
+    fast
+}
+
+/// Numbers that look random and are the same in every run of the tests.
+struct Random(u64);
+
+impl Random {
+    fn next(&mut self, below: usize) -> usize {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        (self.0 % below as u64) as usize
+    }
+
+    fn text(&mut self, letters: &[char], most: usize) -> String {
+        (0..1 + self.next(most)).map(|_| letters[self.next(letters.len())]).collect()
+    }
+}
+
+/// What the fast path did with some texts.
+#[derive(Debug, Default)]
+struct Count {
+    faces: usize,
+    shaped: usize,
+    refused: usize,
+    unknown: usize,
+    disagreed: usize,
+}
+
+/// Compares the fast path with DirectWrite in every fourth installed face, from the one at `quarter` on: for every
+/// character that the plan of the face has, and for random texts, with each set of features.
+fn the_fast_path_gives_what_directwrite_gives(quarter: usize) {
+    const WORDS: &str = "aeinorstlfAVTWYLPcgjy  0123456789.,-:;'\"()/&!? \u{e9}\u{f1}\u{fc}\u{430}\u{435}\u{438}\u{43e}\
+        \u{442}\u{440}\u{443}\u{413}\u{422}\u{423}\u{3b1}\u{3bf}\u{3c1}\u{3c5}\u{3a4}\u{2013}\u{2019}\u{201c}\u{2026}";
+    let (_renderer, mut text) = text_system();
+    let faces = text.fonts.every_face();
+    let mut random = Random(0x9e37_79b9_7f4a_7c15 ^ quarter as u64);
+    let mut count = Count::default();
+    let words: Vec<char> = WORDS.chars().collect();
+    for face in faces.into_iter().skip(quarter).step_by(4) {
+        let plain = text.faces.number(face, Features::default());
+        let Some(plan) = text.faces.get(plain).and_then(|face| face.plan()) else { continue };
+        let letters: Vec<char> =
+            (0x20..0x2300).filter_map(char::from_u32).filter(|&c| plan.glyph(c).is_some()).collect();
+        count.faces += 1;
+        for (tabular, apart) in [(false, false), (true, false), (false, true), (true, true)] {
+            let font = FontId(plain.0 & !3 | Features { tabular, apart }.index() as u32);
+            let mut texts: Vec<String> = Vec::new();
+            if !tabular && !apart {
+                texts.extend(letters.iter().map(|c| format!("{c}{c} a{c}\u{43e}{c}1")));
+                texts.extend((0..60).map(|_| random.text(&letters, 12)));
+            }
+            texts.extend((0..60).map(|_| random.text(&words, 24)));
+            // The second time, almost every pair is known, most from another text.
+            for size in [15.25, 13.] {
+                for source in &texts {
+                    match check(&mut text, font, size, source) {
+                        Fast::Shaped => count.shaped += 1,
+                        Fast::Unknown => count.unknown += 1,
+                        Fast::Refused => count.refused += 1,
+                    }
+                }
+            }
+        }
+        count.disagreed += text.simple.disagreed();
+        text.simple.release();
+        text.faces.release();
+    }
+    println!("{count:?}");
+    assert!(count.faces > 0 && count.shaped > 100 * count.faces && count.disagreed == 0, "{count:?}");
+}
+
+#[test]
+fn the_fast_path_gives_what_directwrite_gives_in_the_first_quarter_of_the_fonts() {
+    the_fast_path_gives_what_directwrite_gives(0);
+}
+
+#[test]
+fn the_fast_path_gives_what_directwrite_gives_in_the_second_quarter_of_the_fonts() {
+    the_fast_path_gives_what_directwrite_gives(1);
+}
+
+#[test]
+fn the_fast_path_gives_what_directwrite_gives_in_the_third_quarter_of_the_fonts() {
+    the_fast_path_gives_what_directwrite_gives(2);
+}
+
+#[test]
+fn the_fast_path_gives_what_directwrite_gives_in_the_last_quarter_of_the_fonts() {
+    the_fast_path_gives_what_directwrite_gives(3);
+}
+
 #[test]
 fn an_icon_mask_is_in_the_atlas_and_one_whose_bytes_do_not_match_its_size_is_refused() {
     let (renderer, mut text) = text_system();
@@ -26,6 +147,80 @@ fn an_icon_mask_is_in_the_atlas_and_one_whose_bytes_do_not_match_its_size_is_ref
     assert_eq!(renderer.atlases().0.borrow().read(x, y, w, h), [1, 2, 3, 4]);
     text.release();
     assert!(renderer.atlases().0.borrow().read(x, y, w, h).is_empty());
+}
+
+/// Texts that apps show, which the fast path takes once their pairs are known.
+const SHOWN: &[&str] = &[
+    "0",
+    "$1,234.56",
+    "-0.07%",
+    "12.5 + 3 = 15.5",
+    "Hello, world!",
+    "AVATAR To Wa Ty",
+    "office affiliate waffle",
+    "it's a \"test\" (of 3) [a-z] {x}; a/b\\c <d> & e@f.gh #1 ~2 ^3 `4 | 5_6 *",
+    "\u{41f}\u{440}\u{438}\u{432}\u{435}\u{442}, \u{43c}\u{438}\u{440} 1234",
+    "\u{39a}\u{3b1}\u{3bb}\u{3b7}\u{3bc}\u{3ad}\u{3c1}\u{3b1} \u{ab}5\u{bb}",
+    "\u{201c}\u{c9}t\u{e9}\u{201d} \u{2013} \u{2018}\u{fc}ber\u{2019}\u{2026} \u{20ac}5 \u{2116}7 \u{2122}",
+    "a \u{43f}\u{440} b (\u{434}\u{430}) \u{3a9}",
+    " leading and trailing ",
+];
+
+#[test]
+fn what_an_app_shows_takes_the_fast_path_once_its_pairs_are_known() {
+    let (_renderer, mut text) = text_system();
+    for family in ["Segoe UI", "Segoe UI Variable Text", "Arial", "Times New Roman", "Verdana", "Tahoma"] {
+        for tabular in [false, true] {
+            let font = text.font(&FontSpec { tabular, ..named(family) });
+            for &source in SHOWN {
+                assert_ne!(check(&mut text, font, 14., source), Fast::Refused, "{family}: {source:?}");
+                assert_eq!(check(&mut text, font, 14., source), Fast::Shaped, "{family}: {source:?}");
+                assert_eq!(check(&mut text, font, 31.5, source), Fast::Shaped, "{family} at any size: {source:?}");
+            }
+        }
+    }
+    assert_eq!(text.simple.disagreed(), 0);
+}
+
+#[test]
+fn text_of_other_kinds_goes_the_ordinary_way() {
+    let (_renderer, mut text) = text_system();
+    let font = text.font(&FontSpec::default());
+    for source in [
+        "e\u{301}",
+        "\u{5e9}\u{5dc}",
+        "\u{645}",
+        "\u{1f600}",
+        "\u{4f60}",
+        "a\nb",
+        "a\tb",
+        "a\u{200b}b",
+        "a\u{ad}b",
+        "\u{3e2}",
+        "\u{378}",
+        "1\u{660}",
+        "a\u{fe0f}",
+        "\u{7f}",
+    ] {
+        for _ in 0..2 {
+            assert_eq!(check(&mut text, font, 14., source), Fast::Refused, "{source:?}");
+        }
+    }
+}
+
+#[test]
+fn a_face_keeps_a_bounded_number_of_advances_and_still_gives_the_same() {
+    let (_renderer, mut text) = text_system();
+    let font = text.font(&FontSpec::default());
+    let letters: Vec<char> = ('!'..'~').chain('\u{c0}'..'\u{24f}').chain('\u{410}'..'\u{44f}').collect();
+    let mut random = Random(7);
+    let mut most = 0;
+    for _ in 0..600 {
+        let source: String = (0..60).map(|_| letters[random.next(letters.len())]).collect();
+        check(&mut text, font, 14., &source);
+        most = most.max(text.simple.known(font));
+    }
+    assert!((simple::MAX_PAIRS / 2..=simple::MAX_PAIRS).contains(&most), "{most}");
 }
 
 #[test]
@@ -214,9 +409,9 @@ fn a_release_gives_back_all_that_can_be_made_again() {
             });
         }
     }
-    assert!(text.glyphs.len() > 5);
+    assert!(text.glyphs.len() > 5 && text.simple.known(font) > 0);
     text.release();
-    assert_eq!((text.glyphs.capacity(), text.shaper.kept()), (0, 0));
+    assert_eq!((text.glyphs.capacity(), text.simple.known(font), text.shaper.kept()), (0, 0, 0));
     let (mask, colour) = renderer.atlases();
     assert!(mask.borrow().read(0, 0, 1, 1).is_empty() && colour.borrow().read(0, 0, 1, 1).is_empty());
 }

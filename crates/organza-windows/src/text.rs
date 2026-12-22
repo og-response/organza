@@ -1,16 +1,19 @@
 //! Shapes text and draws its glyphs into the atlases, with the system's fonts and those the app ships.
 //!
-//! The fonts, their tables and the shaping of every script are DirectWrite's.
+//! The fonts, their tables and the shaping of every script are DirectWrite's. Organza does by itself what is asked
+//! for most, and gives the same:
 //!
 //! - `fonts` finds the face for a family, a weight and a style, and the one that has a character which the face of a
 //!   text lacks.
 //! - `faces` holds the faces in use, and what is read from each.
 //! - `shape` splits a text into runs, has DirectWrite shape them, and puts their glyphs in the order they are seen in.
+//! - `simple` shapes text of Latin, Greek and Cyrillic letters, digits and signs without a call to the system or an
+//!   allocation, from advances it learned from DirectWrite's answers.
 //! - `outline` reads the outline of a glyph, and `raster` draws it: grey, without hints, at a quarter of a pixel.
 //! - `colour` draws emoji: layers of outlines, or pictures.
 //!
 //! What a text needs is made when the first one needs it, and [`TextBackend::release`] gives back all of it that can
-//! be made again: the atlases, what was read from the fonts and the memory that shaping keeps.
+//! be made again: the atlases, what was learned, what was read from the fonts and the memory that shaping keeps.
 
 mod colour;
 mod faces;
@@ -19,6 +22,7 @@ mod outline;
 mod raster;
 mod script;
 mod shape;
+mod simple;
 
 use std::borrow::Cow;
 
@@ -33,6 +37,7 @@ use faces::{Faces, Features, NO_FONT};
 use fonts::Fonts;
 use raster::{Placed, Raster, fits};
 use shape::Shaper;
+use simple::{Fast, Simple};
 
 /// The longest side of a glyph that an atlas of masks and one of emoji can hold, in pixels.
 const MOST_MASK: usize = 4095;
@@ -45,6 +50,7 @@ pub struct Text {
     faces: Faces,
     by_spec: FastMap<FontSpec, FontId>,
     shaper: Shaper,
+    simple: Simple,
     raster: Raster,
     /// The glyphs drawn, `None` for one without pixels.
     glyphs: FastMap<GlyphKey, Option<AtlasGlyph>>,
@@ -84,6 +90,7 @@ impl Text {
             fonts,
             faces: Faces::default(),
             by_spec: FastMap::default(),
+            simple: Simple::default(),
             raster: Raster::default(),
             glyphs: FastMap::default(),
             mask,
@@ -166,7 +173,16 @@ impl TextBackend for Text {
         out.metrics = FontMetrics::default();
         let Some(face) = self.faces.get(font).filter(|_| usable(size)) else { return };
         out.metrics = face.metrics(size);
+        let fast = self.simple.shape(font, face.scale(size), text, || face.plan(), out);
+        if fast == Fast::Shaped {
+            return;
+        }
         self.shaper.shape(&self.fonts, &mut self.faces, font, size, text, out);
+        if fast == Fast::Unknown
+            && let Some(plan) = self.faces.get(font).and_then(|face| face.plan())
+        {
+            self.simple.learn(font, text, plan, &self.shaper);
+        }
     }
 
     fn glyph(&mut self, key: GlyphKey) -> Option<AtlasGlyph> {
@@ -230,6 +246,7 @@ impl TextBackend for Text {
         self.mask.borrow_mut().release();
         self.colour.borrow_mut().release();
         self.glyphs = FastMap::default();
+        self.simple.release();
         self.raster = Raster::default();
         self.shaper.release();
         self.faces.release();

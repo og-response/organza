@@ -4,6 +4,7 @@ use std::cell::OnceCell;
 use std::ffi::c_void;
 use std::ptr;
 
+use organza::font_tables::{FontTables, SimplePlan};
 use organza::text::{FontId, FontMetrics};
 
 use super::colour::Colours;
@@ -52,6 +53,8 @@ pub(super) struct Face {
     pub style: (u16, bool),
     /// The scripts that the font kerns by its `kern` table alone, which DirectWrite leaves to the one who asks.
     old_kerning: [bool; Script::TAGS.len()],
+    /// What the font lets the fast path do, once a text asked. `None` when it has no fast path.
+    plan: OnceCell<Option<SimplePlan>>,
     outlines: OnceCell<Outlines>,
     /// `None` when no glyph has colours of its own.
     colours: OnceCell<Option<Colours>>,
@@ -80,6 +83,7 @@ impl Face {
             space: (space, advance),
             style,
             old_kerning,
+            plan: OnceCell::new(),
             outlines: OnceCell::new(),
             colours: OnceCell::new(),
             face,
@@ -112,6 +116,27 @@ impl Face {
         FontMetrics { ascent: f32::from(self.units.ascent) * scale, descent: f32::from(self.units.descent) * scale }
     }
 
+    /// The plan of the fast path, made the first time a text asks for it.
+    pub fn plan(&self) -> Option<&SimplePlan> {
+        let make = || {
+            let [cmap, gsub, gpos, gdef, kern] =
+                [b"cmap", b"GSUB", b"GPOS", b"GDEF", b"kern"].map(|name| Table::read(&self.face, *name));
+            fn bytes(table: &Option<Table>) -> Option<&[u8]> {
+                table.as_ref().map(Table::bytes)
+            }
+            let tables = FontTables {
+                cmap: bytes(&cmap),
+                gsub: bytes(&gsub),
+                gpos: bytes(&gpos),
+                gdef: bytes(&gdef),
+                kern: bytes(&kern),
+                ..FontTables::default()
+            };
+            Some(SimplePlan::new(&tables)).filter(|plan| plan.refused().is_none())
+        };
+        self.plan.get_or_init(make).as_ref()
+    }
+
     /// Where the outlines of the glyphs are read from.
     pub fn outlines(&self) -> &Outlines {
         self.outlines.get_or_init(|| Outlines::of(self))
@@ -126,7 +151,7 @@ impl Face {
 
     /// Forgets what can be read from the font again.
     pub fn release(&mut self) {
-        (self.outlines, self.colours) = Default::default();
+        (self.plan, self.outlines, self.colours) = Default::default();
     }
 }
 
