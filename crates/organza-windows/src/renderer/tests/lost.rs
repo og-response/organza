@@ -9,6 +9,7 @@ use organza::Room;
 use super::window::{TestWindow, last, show};
 use super::*;
 use crate::renderer::gpu::adapter;
+use crate::renderer::layers::Images;
 use crate::sys::HResult;
 use crate::sys::com::{Com, IUnknown, Interface, interface};
 use crate::sys::d3d::*;
@@ -195,4 +196,26 @@ fn a_window_whose_device_went_while_it_was_hidden_has_all_of_its_letters_when_it
     ui.prepare();
     renderer.draw_offscreen(&ui, 200, 130).unwrap();
     assert!(kept(&mut renderer) == before);
+}
+
+#[test]
+fn an_image_that_got_no_texture_is_tried_again_and_one_that_never_has_one_is_not() {
+    let turn = turn();
+    let (mut renderer, doomed) = doomed_renderer(&turn);
+    let gone = renderer.painter.now().unwrap().gpu.clone();
+    doomed.remove(&mut renderer);
+    let mut ui = Ui::new(Box::new(FakeText::default()), size(10., 10.), 1., div());
+    let picture = ui.add_image(Image::new(1, 1, vec![255; 4]).unwrap());
+    let empty = ui.add_image(Image::new(0, 1, vec![]).unwrap());
+    let mut images = Images::default();
+    images.upload(&gone, &ui, picture);
+    assert!(images.get(picture).is_none());
+    let gpu = Gpu::new(true).unwrap();
+    images.upload(&gpu, &ui, picture);
+    assert!(images.get(picture).is_some());
+    for _ in 0..3 {
+        images.upload(&gpu, &ui, empty);
+    }
+    assert!(images.get(empty).is_none());
+    assert_eq!(images.uploads, 2, "each is settled once");
 }
