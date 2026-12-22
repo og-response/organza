@@ -20,7 +20,6 @@ pub struct Gpu {
     pub device: Com<ID3D11Device>,
     pub context: Com<ID3D11DeviceContext>,
     /// Whether the CPU shades the pixels: the system has no GPU, or was asked for none.
-    #[expect(dead_code, reason = "a window will ask")]
     pub software: bool,
     /// The largest side of a texture, in pixels.
     pub largest: usize,
@@ -357,6 +356,20 @@ impl Gpu {
             // SAFETY: as above.
             unsafe { device.Trim() };
         }
+    }
+}
+
+#[cfg(test)]
+impl Texture {
+    /// A buffer of a window, to read it.
+    pub fn of_window(raw: Com<ID3D11Texture2D>) -> Texture {
+        // SAFETY: a description is numbers only, for which zero is a value, and the call writes it.
+        let desc = unsafe {
+            let mut desc: TextureDesc = std::mem::zeroed();
+            raw.GetDesc(&mut desc);
+            desc
+        };
+        Texture { raw, width: desc.width as usize, height: desc.height as usize, format: Format::Bgra }
     }
 }
 

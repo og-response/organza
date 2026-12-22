@@ -1,5 +1,7 @@
 //! What the renderer draws, uploads and keeps.
 
+mod window;
+
 use std::cell::Cell;
 
 use organza::text::FakeText;
@@ -138,6 +140,38 @@ fn the_shortcuts_change_no_pixel() {
             }
         }
     }
+}
+
+/// A page with a scrolled list of rows, cards with shadows and borders,
+/// text and a small square that a spinner would be.
+fn damage_page(list: &Slot, card: &Slot, square: &Slot, row: &Slot, label: &Slot) -> El {
+    let mut rows = div().absolute().left(8.).top(8.).w(90.).h(110.).overflow_y_scroll().slot(list);
+    for n in 0..30 {
+        let mut item =
+            div().h(9.5).bg(rgb(0x204060 + n * 0x030507)).rounded(2.).border(0.5).border_color(rgb(0x808080));
+        if n == 3 {
+            item = item.slot(row);
+        }
+        rows = rows.child(item);
+    }
+    div()
+        .size_full()
+        .bg(rgb(0xf4f2ee))
+        .child(rows)
+        .child(
+            div()
+                .absolute()
+                .left(110.)
+                .top(14.)
+                .w(70.)
+                .h(40.)
+                .rounded(6.)
+                .bg(rgb(0xffffff))
+                .shadow(rgb(0x000000).opacity(0.3), point(0., 2.), 6., 0.)
+                .slot(card)
+                .child(text("Price 101.25").slot(label)),
+        )
+        .child(div().absolute().left(130.).top(90.).w(12.).h(12.).rounded(6.).bg(rgb(0x3060c0)).slot(square))
 }
 
 /// A page of what a node draws, each turned: a filled and bordered box, a
