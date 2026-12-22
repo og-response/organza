@@ -82,9 +82,8 @@ impl Headless {
         autoreleasepool(|| {
             self.frames += 1;
             let now = frame_time(self.start, self.frames);
-            self.ui.advance_to(now);
+            self.ui.start_frame(now);
             self.app.frame(&mut self.ui, &FrameInfo { frame: self.frames, time: now });
-            self.ui.take_wake();
             self.ui.take_tick();
             self.ui.prepare();
         });

@@ -476,7 +476,7 @@ impl Ui {
         input.caret_on = on;
         let next = (!rests).then(|| input.blink_from + BLINK * (half as u32 + 1));
         if let Some(next) = next {
-            self.wake_at(next);
+            self.redraw_at(next);
         }
         if changed {
             let field = self.field_of(host);

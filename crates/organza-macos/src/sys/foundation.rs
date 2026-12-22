@@ -180,6 +180,8 @@ messages! {
             -> Retained<NSTimer> = "timerWithTimeInterval:target:selector:userInfo:repeats:";
         /// Stops the timer and lets go of its target.
         call invalidate() = "invalidate";
+        /// Whether it is still to fire.
+        call is_valid() -> bool = "isValid";
     }
 }
 

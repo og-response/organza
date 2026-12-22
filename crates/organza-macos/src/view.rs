@@ -42,7 +42,8 @@ pub(crate) struct State {
     renderer: Renderer,
     layer: Retained<CAMetalLayer>,
     link: Option<Retained<CADisplayLink>>,
-    timer: Option<Retained<NSTimer>>,
+    /// Runs the next frame at its time while the link is paused.
+    timer: Option<(Instant, Retained<NSTimer>)>,
     frames: u64,
     /// The app's menus, whose items the menu bar and the keys run.
     menus: Vec<Menu>,
@@ -89,6 +90,13 @@ impl State {
             drawn: None,
             released: false,
             trim: None,
+        }
+    }
+
+    /// Stops the display link, or lets it run a frame at every refresh.
+    fn set_paused(&self, paused: bool) {
+        if let Some(link) = &self.link {
+            link.set_paused(paused);
         }
     }
 }
@@ -164,9 +172,12 @@ subclass! {
         let Ok(mut guard) = self.state().state.try_borrow_mut() else { return };
         let Some(st) = guard.as_mut() else { return };
         st.timer = None;
-        if let Some(link) = &st.link {
-            link.set_paused(false);
+        if st.visible {
+            return st.set_paused(false);
         }
+        drop(guard);
+        // The system does not call the link of a window that is on no display.
+        self.frame();
     }
 
     own "trimMemory:" fn trim_memory(&self, _timer: &NSTimer) {
@@ -443,16 +454,6 @@ impl OrganzaView {
     }
 }
 
-/// Unpauses the display link when the Ui wants a frame.
-fn wake_link(st: &State) {
-    if st.visible
-        && st.ui.wants_frame()
-        && let Some(link) = &st.link
-    {
-        link.set_paused(false);
-    }
-}
-
 /// Drains the [`crate::on_main`] jobs in order, on the main thread, into the
 /// window's Ui.
 pub(crate) fn drain_main_queue() {
@@ -593,7 +594,11 @@ impl OrganzaView {
         let Ok(mut guard) = self.state().state.try_borrow_mut() else { return };
         let Some(st) = guard.as_mut() else { return };
         f(st);
-        wake_link(st);
+        if st.visible && st.ui.wants_frame() {
+            st.set_paused(false);
+        } else {
+            self.plan_wake(st);
+        }
         if !st.visible {
             // No frame comes to clean up after what changed.
             self.trim_in(st, REST);
@@ -843,25 +848,15 @@ impl OrganzaView {
     fn tick(&self, st: &mut State) {
         st.frames += 1;
         let info = FrameInfo { frame: st.frames, time: Instant::now() };
-        st.ui.advance_to(info.time);
+        st.ui.start_frame(info.time);
         st.app.frame(&mut st.ui, &info);
         let tick = st.ui.take_tick() && st.visible;
         if !st.ui.wants_frame() || !st.visible {
             if tick {
                 return;
             }
-            let wake = st.ui.take_wake();
-            if let Some(link) = &st.link {
-                link.set_paused(true);
-            }
-            if let Some(old) = st.timer.take() {
-                old.invalidate();
-            }
-            if let Some(at) = wake {
-                let delay = at.saturating_duration_since(Instant::now()).as_secs_f64();
-                // SAFETY: `wake:` is a method of this view that takes the timer.
-                st.timer = Some(unsafe { self.timer(delay, selector!("wake:")) });
-            }
+            st.set_paused(true);
+            self.plan_wake(st);
             if st.drawn.is_some() {
                 self.trim_in(st, REST);
             }
@@ -882,6 +877,24 @@ impl OrganzaView {
         self.refresh_cursor(&st.ui);
     }
 
+    /// Sets the timer to the next time the page asked to be woken at.
+    fn plan_wake(&self, st: &mut State) {
+        let next = st.ui.next_wake();
+        // One that fired while the state was in use, as under an open panel, did nothing.
+        let planned = st.timer.as_ref().filter(|(_, timer)| timer.is_valid()).map(|(at, _)| *at);
+        if next == planned {
+            return;
+        }
+        if let Some((_, old)) = st.timer.take() {
+            old.invalidate();
+        }
+        st.timer = next.map(|at| {
+            let delay = at.saturating_duration_since(Instant::now()).as_secs_f64();
+            // SAFETY: `wake:` is a method of this view that takes the timer.
+            (at, unsafe { self.timer(delay, selector!("wake:")) })
+        });
+    }
+
     /// A timer that calls `selector` of this view once, `delay` seconds from now.
     ///
     /// # Safety
@@ -897,7 +910,7 @@ impl OrganzaView {
     /// Looks `delay` from now whether there is memory to give back, unless a
     /// look is due already.
     fn trim_in(&self, st: &mut State, delay: Duration) {
-        if st.trim.is_none() {
+        if st.trim.as_ref().is_none_or(|timer| !timer.is_valid()) {
             // SAFETY: `trimMemory:` is a method of this view that takes the timer.
             st.trim = Some(unsafe { self.timer(delay.as_secs_f64(), selector!("trimMemory:")) });
         }
@@ -1023,18 +1036,26 @@ fn ns_rect(rect: Rect) -> CGRect {
 #[cfg(test)]
 mod tests {
     use organza::text::FakeText;
-    use organza::{div, size};
+    use organza::{div, size, text_input};
 
     use super::*;
 
-    /// Asks for one wake time and for the next frame, in every frame.
-    struct WakeWhileDrawing(Instant);
+    fn page() -> Ui {
+        Ui::new(Box::new(FakeText::default()), size(800., 600.), 1., div().size_full())
+    }
 
-    impl App for WakeWhileDrawing {
-        fn frame(&mut self, ui: &mut Ui, _info: &FrameInfo) {
-            ui.wake_at(self.0);
-            ui.request_frame();
-        }
+    /// The view of a window that is not on the screen, for its frames.
+    fn view_of(ui: Ui) -> Retained<OrganzaView> {
+        // SAFETY: the test makes a view only to run frames on it, with no window and no event loop.
+        let mtm = unsafe { MainThreadMarker::new_unchecked() };
+        let view = OrganzaView::new(mtm, CGRect::new(0., 0., 800., 600.));
+        let renderer = Renderer::new().expect("a Metal device");
+        view.install(State::new(ui, Box::new(()), renderer, CAMetalLayer::new(), Vec::new()));
+        view
+    }
+
+    fn planned(view: &OrganzaView) -> Option<Instant> {
+        view.hold_state().as_ref()?.timer.as_ref().map(|(at, _)| *at)
     }
 
     #[test]
@@ -1066,16 +1087,12 @@ mod tests {
     /// The messages that the input system sends while a user types, with no window.
     #[test]
     fn the_input_system_types_and_composes_through_its_messages() {
-        // SAFETY: the test makes a view only to send it messages, with no window and no event loop.
-        let mtm = unsafe { MainThreadMarker::new_unchecked() };
-        let view = OrganzaView::new(mtm, CGRect::new(0., 0., 800., 600.));
-        let root = div().child(organza::text_input(""));
+        let root = div().child(text_input(""));
         let mut ui = Ui::new(Box::new(FakeText::default()), size(800., 600.), 1., root);
         ui.prepare();
         let input = ui.children(ui.root())[0];
         ui.focus(input);
-        let renderer = Renderer::new().expect("a Metal device");
-        view.install(State::new(ui, Box::new(()), renderer, CAMetalLayer::new(), Vec::new()));
+        let view = view_of(ui);
         let typed = || view.read_ui(|ui| ui.input_text(input).map(str::to_string)).flatten().expect("an input");
         // SAFETY: the view follows the protocol.
         let client = unsafe { view.as_text_client() };
@@ -1101,17 +1118,59 @@ mod tests {
     }
 
     #[test]
-    fn a_wake_asked_in_a_frame_that_draws_stays_in_the_ui() {
-        // SAFETY: the test makes a view only to run a frame on it, with no window and no event loop.
-        let mtm = unsafe { MainThreadMarker::new_unchecked() };
-        let view = OrganzaView::new(mtm, CGRect::new(0., 0., 800., 600.));
-        let wake = Instant::now() + std::time::Duration::from_secs(3600);
-        let ui = Ui::new(Box::new(FakeText::default()), size(800., 600.), 1., div().size_full());
-        let renderer = Renderer::new().expect("a Metal device");
-        view.install(State::new(ui, Box::new(WakeWhileDrawing(wake)), renderer, CAMetalLayer::new(), Vec::new()));
-        let mut guard = view.hold_state();
-        let st = guard.as_mut().expect("the state");
-        view.tick(st);
-        assert_eq!(st.ui.take_wake(), Some(wake), "the wake waits for the frame that draws nothing");
+    fn a_wake_asked_for_outside_a_frame_is_planned_and_outlives_other_frames() {
+        let (soon, late) = (Duration::from_secs(1800), Duration::from_secs(3600));
+        let (view, start) = (view_of(page()), Instant::now());
+        view.frame();
+        view.frame();
+        assert_eq!(planned(&view), None, "the page rests");
+        view.act(|ui| ui.wake_at(start + late));
+        assert_eq!(planned(&view), Some(start + late));
+        view.act(|ui| ui.request_frame());
+        view.frame();
+        view.frame();
+        assert_eq!(planned(&view), Some(start + late), "a frame before it does not end the wait");
+        view.act(|ui| ui.wake_at(start + soon));
+        assert_eq!(planned(&view), Some(start + soon));
+    }
+
+    #[test]
+    fn a_timer_that_fires_while_the_state_is_in_use_is_set_again() {
+        let view = view_of(page());
+        view.frame();
+        view.frame();
+        view.act(|ui| ui.wake_at(Instant::now()));
+        let guard = view.hold_state();
+        let timer = guard.as_ref().and_then(|st| st.timer.as_ref()).expect("a timer").1.clone();
+        view.wake(&timer);
+        // The system does it to each timer that has fired.
+        timer.invalidate();
+        drop(guard);
+        view.act(|_| {});
+        assert!(view.hold_state().as_ref().and_then(|st| st.timer.as_ref()).expect("a timer").1.is_valid());
+    }
+
+    #[test]
+    fn a_window_on_no_display_runs_its_app_at_the_wake() {
+        let view = view_of(page());
+        view.set_visible(false);
+        view.act(|ui| ui.wake_at(Instant::now()));
+        let frames = || view.hold_state().as_ref().map(|st| (st.frames, st.timer.clone())).expect("the state");
+        let (before, timer) = frames();
+        view.wake(&timer.expect("a timer").1);
+        let (after, timer) = frames();
+        assert_eq!(after, before + 1);
+        assert!(timer.is_none(), "the frame reached the wake");
+    }
+
+    #[test]
+    fn the_caret_plans_its_next_blink() {
+        let mut ui = page();
+        let input = ui.append(ui.root(), text_input("abc").w(100.)).expect("the root is live");
+        ui.focus(input);
+        let view = view_of(ui);
+        view.frame();
+        view.frame();
+        assert!(planned(&view).is_some());
     }
 }

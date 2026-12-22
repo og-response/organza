@@ -684,7 +684,10 @@ pub struct Ui {
     pub(crate) wants_frame: bool,
     /// Set by [`Ui::request_frame`]. A frame clears it at its start, so a request made during the frame is kept.
     pub(crate) requested: bool,
+    /// When the app asked for a frame.
     pub(crate) wake: Option<std::time::Instant>,
+    /// When something changes how it looks by itself, as the caret does.
+    pub(crate) redraw: Option<std::time::Instant>,
     pub(crate) wants_tick: bool,
     pub(crate) work: FrameStats,
     pub(crate) last_stats: FrameStats,
@@ -791,6 +794,7 @@ impl Ui {
             wants_frame: true,
             requested: false,
             wake: None,
+            redraw: None,
             wants_tick: false,
             work: FrameStats::default(),
             last_stats: FrameStats::default(),
@@ -914,21 +918,34 @@ impl Ui {
         self.wants_frame
     }
 
-    /// Sets the time that transitions run by. The platform calls it at the
-    /// start of every frame; without it, time stands still.
+    /// Starts the frame at `now`, which ends the wait for every wake up to
+    /// then. The platform calls it before `App::frame`.
+    pub fn start_frame(&mut self, now: std::time::Instant) {
+        self.advance_to(now);
+        self.wake.take_if(|at| *at <= now);
+        if self.redraw.take_if(|at| *at <= now).is_some() {
+            self.wants_frame = true;
+        }
+    }
+
+    /// Sets the time that transitions run by, as [`Ui::start_frame`] does. The
+    /// platform calls it before an event; without either, time stands still.
     pub fn advance_to(&mut self, now: std::time::Instant) {
         self.now = now;
     }
 
     /// Asks for a frame at `at` and none before it, as a timer does: the
-    /// platform sleeps until then instead of ticking every refresh.
+    /// platform sleeps until then instead of ticking every refresh. The frame
+    /// is drawn only if something changes in it, so news from another thread
+    /// can ask for one now. Only the earliest time is kept, until a frame
+    /// reaches it, so an app with a timer asks for its next time in every frame.
     pub fn wake_at(&mut self, at: std::time::Instant) {
         self.wake = Some(self.wake.map_or(at, |w| w.min(at)));
     }
 
-    /// The earliest wake asked for since the last call.
-    pub fn take_wake(&mut self) -> Option<std::time::Instant> {
-        self.wake.take()
+    /// When the platform runs the next frame if nothing asks for one before.
+    pub fn next_wake(&self) -> Option<std::time::Instant> {
+        self.wake.into_iter().chain(self.redraw).min()
     }
 
     /// Asks for the next display tick even if nothing is drawn in it, as a

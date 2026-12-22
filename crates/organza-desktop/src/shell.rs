@@ -122,7 +122,6 @@ pub struct Shell {
     edge: Option<Edge>,
     closed: bool,
     frames: u64,
-    wake: Option<Instant>,
     tick: bool,
     running: bool,
     last_draw: Option<Instant>,
@@ -155,7 +154,6 @@ impl Shell {
             edge: None,
             closed: false,
             frames: 0,
-            wake: None,
             tick: false,
             running: false,
             last_draw: None,
@@ -422,8 +420,7 @@ impl Shell {
         }
         self.flush_dropped();
         self.fit_page();
-        self.collect_wake();
-        let due = self.wake.is_some_and(|at| at <= now);
+        let due = self.ui.next_wake().is_some_and(|at| at <= now);
         if self.hidden() {
             let first = !std::mem::replace(&mut self.was_hidden, true);
             let runs = due || self.tick;
@@ -457,16 +454,11 @@ impl Shell {
         self.idle()
     }
 
-    /// Runs one app frame at `now`: the app's callback, then the wake and tick
-    /// requests it made. A wake time that is due is gone once the frame has
-    /// run; one that is not due stays. The page is laid out when it is drawn.
+    /// Runs one app frame at `now`. The page is laid out when it is drawn.
     pub(crate) fn run_frame(&mut self, now: Instant) {
         self.frames += 1;
-        self.collect_wake();
-        self.wake = self.wake.filter(|at| *at > now);
-        self.ui.advance_to(now);
+        self.ui.start_frame(now);
         self.app.frame(&mut self.ui, &FrameInfo { frame: self.frames, time: now });
-        self.collect_wake();
         self.tick = self.ui.take_tick();
         self.running = self.ui.wants_frame();
         self.fit_page();
@@ -480,15 +472,7 @@ impl Shell {
     }
 
     fn idle(&self) -> Turn {
-        self.wake.map_or(Turn::Wait, Turn::WaitUntil)
-    }
-
-    /// Takes the wake time that the Ui holds and keeps the earlier of it and
-    /// the one kept here, which stays until it is due.
-    fn collect_wake(&mut self) {
-        if let Some(at) = self.ui.take_wake() {
-            self.wake = Some(self.wake.map_or(at, |wake| wake.min(at)));
-        }
+        self.ui.next_wake().map_or(Turn::Wait, Turn::WaitUntil)
     }
 
     fn dispatch(&mut self, event: Event) {
@@ -1149,6 +1133,29 @@ mod tests {
     }
 
     #[test]
+    fn the_caret_blinks_with_nothing_else_going_on_and_an_app_timer_still_counts() {
+        let (mut shell, _) = with_input("abc");
+        let start = Instant::now();
+        let timer = start + Duration::from_millis(1700);
+        shell.ui().request_frame();
+        shell.ui().wake_at(timer);
+        let (mut now, mut drawn, mut woken) = (start, 0, Vec::new());
+        loop {
+            match shell.turn(now) {
+                Turn::Draw => drawn += 1,
+                Turn::WaitUntil(at) => {
+                    assert!(at > now);
+                    now = at;
+                    woken.push(at);
+                }
+                Turn::Wait => break,
+            }
+        }
+        assert_eq!(drawn, 1 + 20, "ten seconds, twice a second");
+        assert!(woken.contains(&timer), "the blinks before it do not end the wait for it");
+    }
+
+    #[test]
     fn the_earliest_wake_counts() {
         struct Two(Instant, Instant, u32);
         impl App for Two {
@@ -1167,6 +1174,33 @@ mod tests {
         shell.ui().request_frame();
         shell.turn(start);
         assert_eq!(shell.turn(start), Turn::WaitUntil(soon));
+    }
+
+    #[test]
+    fn a_timer_asked_for_in_every_frame_outlives_a_wake_before_it() {
+        struct Clock(Instant, Rc<Cell<u32>>);
+        impl App for Clock {
+            fn frame(&mut self, ui: &mut Ui, info: &FrameInfo) {
+                if info.time >= self.0 {
+                    self.0 += Duration::from_secs(1);
+                    self.1.set(self.1.get() + 1);
+                }
+                ui.wake_at(self.0);
+            }
+        }
+        let (start, ticks) = (Instant::now(), Rc::new(Cell::new(0)));
+        let clock = Clock(start + Duration::from_secs(1), ticks.clone());
+        let mut shell = shell_with(div().size_full(), Box::new(clock), Vec::new());
+        shell.ui().request_frame();
+        for tenth in 0..=100 {
+            let now = start + Duration::from_millis(100 * tenth);
+            if tenth == 35 {
+                // News from another thread.
+                shell.ui().wake_at(now);
+            }
+            while shell.turn(now) == Turn::Draw {}
+        }
+        assert_eq!(ticks.get(), 10);
     }
 
     #[test]
