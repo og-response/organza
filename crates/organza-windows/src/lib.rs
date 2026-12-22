@@ -6,6 +6,7 @@
 
 mod atlas;
 mod clipboard;
+mod decode;
 mod headless;
 mod renderer;
 #[doc(hidden)]
@@ -13,6 +14,7 @@ pub mod sys;
 mod text;
 mod window;
 
+pub use decode::{decode_image, encode_png, load_image};
 pub use headless::Headless;
 pub use organza::{App, FrameInfo, WindowIcon, WindowOptions};
 pub use organza_shell::{Edge, KeyName, KeyPress, Modifiers, Shell, Turn, Wheel};
