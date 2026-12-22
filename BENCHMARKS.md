@@ -737,7 +737,12 @@ Memory 2.5 s into a scene, in MB, Before / Organza / GPUI Fast / GPUI:
 ### Where Organza is not ahead
 
 1. **Shared GPU memory at rest**: 1.47 MB against GPUI's 1.21, the same in every round of both
-   runs. It equals GPUI Fast's.
+   runs. It equals GPUI Fast's. The build of 099c5a1 takes **0.7 MB**, and is ahead: it asks the
+   driver for no threads of its own. Six starts of each program, read by
+   `bench/windows_memory.py` with the display off
+   ([`bench/results/2026-12-22-1935-windows-rest/`](bench/results/2026-12-22-1935-windows-rest/)):
+   private bytes 60.2 / 80.4 / 99.6 MB, dedicated GPU memory 22.0 / 34.1 / 29.8, shared
+   0.7 / 1.4 / 1.2 for Organza / GPUI Fast / GPUI. The two GPUIs read there as in the table above.
 2. **GPU time in Spinner, ScrollSidebar and ScrollPage** equals GPUI Fast's: 28.4 µs against
    27.1, 28.5 against 28.6, and 28.7 against 28.9. Of the ten rounds of both runs Organza was
    ahead in four, eight and three.
