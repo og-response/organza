@@ -112,12 +112,15 @@ fn shortcut_page(backdrop: u32, alpha: f32) -> El {
 
 #[test]
 fn the_shortcuts_change_no_pixel() {
-    for (backdrop, alpha) in [(0xfafafa, 1.), (0xfafafa, 0.5), (0x101418, 1.)] {
+    // Only the rasterizer has narrow shaders.
+    let devices = [false, true].into_iter();
+    let pages = [(0xfafafa, 1.), (0xfafafa, 0.5), (0x101418, 1.)];
+    for (software, (backdrop, alpha)) in devices.flat_map(|software| pages.map(|page| (software, page))) {
         for scale in [1., 1.5, 2.] {
             let (w, h) = (160., 140.);
             let (pw, ph) = ((w * scale) as usize, (h * scale) as usize);
             let draw = |shortcuts: Shortcuts| {
-                let mut renderer = Renderer::new().unwrap();
+                let mut renderer = renderer_on(software, false);
                 painter(&mut renderer).shortcuts = shortcuts;
                 let mut ui = Ui::new(Box::new(FakeText::default()), size(w, h), scale, shortcut_page(backdrop, alpha));
                 ui.prepare();
@@ -142,7 +145,7 @@ fn the_shortcuts_change_no_pixel() {
                 }
                 assert!(
                     inside.is_empty(),
-                    "{shortcuts:?}, backdrop {backdrop:06x} alpha {alpha} scale {scale}: {} pixels differ, \
+                    "software {software}, {shortcuts:?}, backdrop {backdrop:06x} alpha {alpha} scale {scale}: {} pixels differ, \
                      the first (x, y, with, without): {:?}",
                     inside.len(),
                     &inside[..inside.len().min(8)]

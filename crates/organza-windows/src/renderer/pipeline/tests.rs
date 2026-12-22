@@ -136,8 +136,9 @@ fn the_bytecode_is_made_from_the_shader_as_it_is() {
 }
 
 #[test]
-fn an_upright_call_runs_the_first_shader_with_all_its_kinds() {
-    let name = |kinds: &[u32]| PIXEL[shader_for(kinds.iter().fold(0, |all, &k| all | kind_bit(k)))].name;
+fn an_upright_call_runs_the_first_narrow_shader_with_all_its_kinds() {
+    let index = |made: usize, kinds: &[u32]| shader_for(made, kinds.iter().fold(0, |all, &k| all | kind_bit(k)));
+    let name = |kinds: &[u32]| PIXEL[index(PIXEL.len(), kinds)].name;
     assert_eq!(name(&[]), "text");
     assert_eq!(name(&[KIND_GLYPH, KIND_QUAD]), "text");
     assert_eq!(name(&[KIND_SHADOW]), "shadow");
@@ -145,5 +146,7 @@ fn an_upright_call_runs_the_first_shader_with_all_its_kinds() {
     assert_eq!(name(&[KIND_ARC, KIND_SHADOW]), "every");
     assert_eq!(name(&[KIND_INSET_SHADOW]), "every");
     assert_eq!(name(&[1000]), "every", "a kind that this crate does not know");
-    assert_eq!((PIXEL[IMAGE].name, PIXEL[EVERYTHING].name, PIXEL[TURNED].name), ("image", "every", "turned"));
+    assert_eq!(name(&[KIND_IMAGE]), "image");
+    assert_eq!((PIXEL[EVERYTHING].name, PIXEL[TURNED].name), ("every", "turned"));
+    assert_eq!(index(NARROW, &[KIND_QUAD]), EVERYTHING, "with no narrow shader");
 }
