@@ -56,6 +56,9 @@ struct Pixel {
     nointerpolation float4 radii : RADII;
     nointerpolation float4 border_color : EDGE;
     nointerpolation uint kind : KIND;
+    // As far from the centre of a box as this, on each axis, a pixel has the fill
+    // alone: no edge, border or corner. Negative for what is not a box.
+    nointerpolation float2 inner : INNER;
 #ifdef TURNED
     nointerpolation uint cut : CUT;
     float2 world : WORLD;
@@ -150,6 +153,9 @@ Pixel vs(Instance i) {
     o.box = float4(0.5 * box.zw, i.border, scale * zoom);
     o.radii = i.data;
     o.kind = i.kind;
+    // The margin is that of `box_color`.
+    float edge = max(max(max(i.data.x, i.data.y), max(i.data.z, i.data.w)), i.border);
+    o.inner = i.kind == 0u ? 0.5 * box.zw - edge - 0.6 * px : -1.0;
     o.extra = i.rect;
     return o;
 }
@@ -315,10 +321,13 @@ float outer_shadow(Pixel v) {
 // transform scales stays smooth: at zoom 1 a glyph reads whole texels.
 float4 shade(Pixel v) {
     float4 color = 0.0;
-    [branch] if (has(1) && v.kind == 1u) {
-        color = v.color * masks.SampleLevel(linear_clamp, v.at.zw, 0.0);
+    [branch] if (has(0) && all(abs(v.at.xy) <= v.inner)) {
+        // Most of a page is the inside of boxes.
+        color = v.color;
     } else if (has(0) && v.kind == 0u) {
         color = box_color(v);
+    } else if (has(1) && v.kind == 1u) {
+        color = v.color * masks.SampleLevel(linear_clamp, v.at.zw, 0.0);
     } else if (has(2) && v.kind == 2u) {
         color = v.color * outer_shadow(v);
     } else if (has(8) && v.kind == 8u) {
