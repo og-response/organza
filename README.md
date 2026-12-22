@@ -110,9 +110,23 @@ drew 52 against 59–60, most likely because of the benchmark's own timer. The s
 binary is 1.49 MB as built; GPUI Fast's is 19.47 MB. The method, the machine,
 every scenario and where Organza is slower are in [BENCHMARKS.md](BENCHMARKS.md).
 In an offscreen run on the same Mac the GPU was busy 2.6–4.2 times longer per frame with Organza than with GPUI Fast; the cause is not known yet.
-On Windows (an integrated GPU with DirectX 12), without a window and without GPU commands, six of the nine scenes take 8–27 times fewer main-thread cycles than GPUI Fast and 21–270 times fewer than upstream GPUI. The peak working set was higher than theirs in all nine, but only Organza's process holds a GPU device there.
-The process's working set after `Renderer::new` is 111 MiB, against 291 MiB before the DX12 memory setting.
-The Windows table, its units and its caveats are in [BENCHMARKS.md](BENCHMARKS.md#on-windows-without-a-window).
+On the owner's PC with Windows 11, 22 December 2026, a discrete GPU and a 240 Hz display,
+the same scenes in a window, with every program read from outside:
+
+| | Organza | GPUI Fast | GPUI |
+| --- | --- | --- | --- |
+| Start to the first frame shown, ms | 185 | 246 | 305 |
+| CPU time per frame, ms, by scene | 0.20–0.61 | 0.59–3.30 | 2.87–8.46 |
+| GPU time per frame, µs, by scene | 27–51 | 27–98 | 33–174 |
+| Private memory at rest, MB | 62 | 81 | 100 |
+| GPU memory at rest, dedicated and shared, MB | 22.0 + 1.5 | 34.1 + 1.5 | 29.8 + 1.2 |
+| Program file, MB | 2.1 | 21.8 | 10.1 |
+
+Organza draws all 240 frames a second in the seven scenes that ask for them. In the three
+simplest scenes its GPU time only equals GPUI Fast's, and on an integrated GPU it is 2–4 %
+more there. [BENCHMARKS.md](BENCHMARKS.md#on-windows-with-a-window-and-a-gpu-against-gpui-fast-and-gpui) has every scene, an integrated GPU,
+the software adapter, and what the numbers do not show.
+Nothing was measured on Linux with a real GPU yet.
 
 ## Add it to a project
 
