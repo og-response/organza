@@ -24,6 +24,14 @@ impl Picture {
         [self.pixels[i + 2], self.pixels[i + 1], self.pixels[i]]
     }
 
+    /// The columns with more ink than the one before them, and no less than the one after: the
+    /// stems of letters, which may be so near that what is between them has ink too.
+    fn stems(&self) -> Vec<usize> {
+        let ink = |x: usize| (0..self.side).map(|y| u32::from(self.at(x, y)[1]) - 0x20).sum::<u32>();
+        let columns: Vec<u32> = (0..self.side).map(ink).collect();
+        (1..self.side - 1).filter(|&x| columns[x] > columns[x - 1] && columns[x] >= columns[x + 1]).collect()
+    }
+
     /// The columns that hold a pixel other than the background.
     fn inked_columns(&self) -> Vec<usize> {
         (0..self.side).filter(|&x| (0..self.side).any(|y| self.at(x, y) != [0x20; 3])).collect()
@@ -202,14 +210,7 @@ fn letter_spacing_moves_the_drawn_letters_apart() {
     for scale in SCALES {
         let word = |spacing: f32| {
             let el = text("lll").text_size(20.).text_color(Color::WHITE).letter_spacing(spacing);
-            let columns = picture(scale, el.absolute().left(5.).top(5.)).inked_columns();
-            let starts: Vec<usize> = columns
-                .iter()
-                .enumerate()
-                .filter(|&(i, &x)| i == 0 || columns[i - 1] + 1 != x)
-                .map(|(_, &x)| x)
-                .collect();
-            starts
+            picture(scale, el.absolute().left(5.).top(5.)).stems()
         };
         let (plain, spaced) = (word(0.), word(8.));
         assert_eq!((plain.len(), spaced.len()), (3, 3), "scale {scale}: three letters");
