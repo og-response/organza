@@ -6,7 +6,8 @@ use std::path::{Path, PathBuf};
 
 use organza::{FileDialog, FileDialogKind, FileFilter};
 
-use crate::dbus::{Bus, Message, Value, percent_decoded, unexpected};
+use crate::dbus::{Bus, Message, Value, unexpected};
+use crate::uris::path;
 
 const PORTAL: &str = "org.freedesktop.portal.Desktop";
 const OBJECT: &str = "/org/freedesktop/portal/desktop";
@@ -57,17 +58,6 @@ fn chosen(response: &[Value]) -> io::Result<Vec<PathBuf>> {
     }
     let Some(Value::Array(_, uris)) = results.option("uris") else { return Err(unexpected("Response", response)) };
     Ok(uris.iter().filter_map(Value::as_text).filter_map(path).collect())
-}
-
-/// The path of a file from its address, such as `file:///home/me/a%20b.txt`.
-fn path(uri: &str) -> Option<PathBuf> {
-    let place = uri.strip_prefix("file://")?;
-    // A host may stand before the path. Only this computer has files.
-    let bytes = percent_decoded(&place[place.find('/')?..]);
-    #[cfg(unix)]
-    return Some(std::os::unix::ffi::OsStringExt::from_vec(bytes)).map(|path: std::ffi::OsString| path.into());
-    #[cfg(not(unix))]
-    String::from_utf8(bytes).ok().map(PathBuf::from)
 }
 
 /// What the portal is told about `dialog`.

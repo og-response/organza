@@ -106,7 +106,7 @@ impl Renderer {
     /// # Safety
     ///
     /// The window outlives the renderer, and nothing else draws into it.
-    #[cfg_attr(not(all(test, windows)), expect(dead_code, reason = "the window comes next"))]
+    #[cfg_attr(all(windows, not(test)), expect(dead_code, reason = "the windows are those of Linux"))]
     pub(crate) unsafe fn for_window(window: Window) -> io::Result<Renderer> {
         Renderer::make(Some(window))
     }
@@ -152,18 +152,17 @@ impl Renderer {
         [mask ^ colour.rotate_left(32), clear]
     }
 
-    /// Gives the pictures of the window another size, in device pixels.
-    #[cfg_attr(not(all(test, windows)), expect(dead_code, reason = "the window comes next"))]
-    pub(crate) fn resize(&mut self, width: u32, height: u32) {
-        if let Some(window) = &mut self.window {
-            window.size = (width, height);
-        }
+    /// Gives the pictures of the window another size, in device pixels. `false` when they have it already.
+    #[cfg_attr(all(windows, not(test)), expect(dead_code, reason = "the windows are those of Linux"))]
+    pub(crate) fn resize(&mut self, width: u32, height: u32) -> bool {
+        let size = (width, height);
+        self.window.as_mut().is_some_and(|window| std::mem::replace(&mut window.size, size) != size)
     }
 
     /// Draws the page into the window and shows it. `false` when the window
     /// takes no frame now, so that the caller asks again later: it has no size, its last frame is
     /// not shown yet, or the device was lost, and the page must be prepared again.
-    #[cfg_attr(not(all(test, windows)), expect(dead_code, reason = "the window comes next"))]
+    #[cfg_attr(all(windows, not(test)), expect(dead_code, reason = "the windows are those of Linux"))]
     pub(crate) fn present(&mut self, ui: &Ui) -> io::Result<bool> {
         let answer = self.show(ui);
         if answer.is_err() && self.painter.gpu.is_lost() {

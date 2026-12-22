@@ -1,0 +1,249 @@
+//! A real window in a real compositor, Sway without a screen, gets what a user and other programs do:
+//!
+//! ```sh
+//! sh .github/linux-windows.sh
+//! ```
+
+mod user;
+
+use std::fs;
+use std::path::PathBuf;
+use std::time::Duration;
+
+use organza::WindowOptions;
+
+use self::user::{A, C, CONTROL, SHIFT, User, V, copy, paste, pixel, sway};
+use super::data::Copied;
+use super::*;
+use crate::window::testing::{self, Stage, options};
+
+/// A page in a window at the corner of the desktop.
+fn stage(options: WindowOptions) -> (Stage, Rc<Window>) {
+    let window = Window::open(connect().expect("a compositor"), &options).expect("a window");
+    let mut stage = Stage::new(window.clone(), options);
+    sway("move position 0 0");
+    stage.run_until("the page on the screen", |_| pixel(testing::EMPTY) == testing::PAGE);
+    (stage, window)
+}
+
+/// The same, with a focused input.
+fn focused(user: &mut User) -> (Stage, Rc<Window>) {
+    let (mut stage, window) = stage(options());
+    user.click(testing::ON_THE_INPUT);
+    stage.run_until("a focused input", |stage| stage.ui().focused_input().is_some());
+    (stage, window)
+}
+
+/// What another program pastes while the window goes on.
+fn pasted(stage: &mut Stage) -> String {
+    let path = std::env::temp_dir().join(format!("organza-paste-{}", std::process::id()));
+    let mut child = paste(fs::File::create(&path).unwrap());
+    stage.run_until("a paste", |_| child.try_wait().unwrap().is_some());
+    fs::read_to_string(path).unwrap()
+}
+
+#[test]
+#[ignore = "needs Sway"]
+fn a_window_shows_its_page_and_says_what_it_is() {
+    let (mut stage, window) = stage(options());
+    assert_eq!((pixel(testing::ON_THE_BAR), pixel(testing::ON_THE_BUTTON)), (testing::BAR, testing::BUTTON));
+    assert_eq!(pixel((399., 299.)), testing::PAGE);
+    assert_ne!(pixel((400., 299.)), testing::PAGE);
+    assert_eq!(stage.size(), (400., 300.));
+    let tree = sway("-t get_tree");
+    assert!(tree.contains("A page"), "{tree}");
+    assert!(tree.contains("\"app_id\": \"organza_linux"), "{tree}");
+    assert!(window.name().starts_with("wayland:"), "{}", window.name());
+}
+
+#[test]
+#[ignore = "needs Sway"]
+fn a_window_draws_only_when_something_changes_and_in_the_pace_of_its_display() {
+    let (mut stage, _window) = stage(options());
+    stage.run_for(Duration::from_millis(300));
+    let frames = stage.frames();
+    stage.run_for(Duration::from_millis(300));
+    assert_eq!(stage.frames(), frames, "a page that stands still costs nothing");
+    stage.animate();
+    let start = Instant::now();
+    stage.run_for(Duration::from_secs(1));
+    let (drawn, seconds) = (f64::from(stage.frames() - frames), start.elapsed().as_secs_f64());
+    println!("{:.1} frames a second", drawn / seconds);
+    assert!(drawn / seconds > 10. && drawn / seconds < 70., "{drawn} in {seconds}");
+}
+
+#[test]
+#[ignore = "needs Sway"]
+fn the_pointer_clicks_scrolls_and_leaves() {
+    let mut user = User::new();
+    let (mut stage, _window) = stage(options());
+    user.click(testing::ON_THE_BUTTON);
+    stage.run_until("a click", |stage| stage.clicks() == 1);
+    user.move_to(testing::ON_THE_LIST);
+    user.turn_wheel(2);
+    stage.run_until("a turn of the wheel", |stage| stage.scrolled() > 0.);
+    let is_over = |stage: &mut Stage| stage.ui().pointer().is_some();
+    assert!(is_over(&mut stage));
+    user.move_to((900., 700.));
+    stage.run_until("a pointer elsewhere", |stage| !is_over(stage));
+}
+
+#[test]
+#[ignore = "needs Sway"]
+fn keys_type_in_every_layout_and_shortcuts_copy_and_paste() {
+    let mut user = User::new();
+    let (mut stage, window) = focused(&mut user);
+    user.press(&[], A, 0);
+    user.press(&[SHIFT], C, 0);
+    user.press(&[], C, 1);
+    stage.run_until("three letters", |stage| stage.typed() == "aC\u{441}");
+    user.press(&[CONTROL], A, 1);
+    user.press(&[CONTROL], C, 1);
+    stage.run_until("a copy", |_| window.state.borrow().data.copied.is_some());
+    assert_eq!(pasted(&mut stage), "aC\u{441}");
+    let long: String = (0..30_000).map(|number| format!("{number}\u{44f} ")).collect();
+    copy(&long);
+    stage.run_until("the text of another program", |_| window.state.borrow().data.copied.is_none());
+    user.press(&[CONTROL], V, 0);
+    stage.run_until("a long text", |stage| stage.typed() == long);
+    user.press(&[CONTROL], A, 0);
+    user.press(&[CONTROL], C, 0);
+    stage.run_until("another copy", |_| window.state.borrow().data.copied.is_some());
+    assert!(pasted(&mut stage) == long);
+}
+
+#[test]
+#[ignore = "needs Sway"]
+fn an_input_method_composes_and_types() {
+    let mut user = User::new();
+    let mut method = user.method();
+    let (mut stage, _window) = focused(&mut user);
+    stage.run_until("an input method that is asked", |_| {
+        user.hear(&mut method);
+        method.is_active
+    });
+    user.compose(&method, "ni");
+    stage.run_until("a text that is composed", |stage| stage.typed() == "ni" && stage.is_composing());
+    user.commit(&method, "\u{4f60}");
+    stage.run_until("the text that was meant", |stage| stage.typed() == "\u{4f60}" && !stage.is_composing());
+    user.hear(&mut method);
+    user.compose(&method, "hao");
+    stage.run_until("another one", |stage| stage.is_composing());
+    // A click beside the input ends it, and the input method has to know that.
+    user.click(testing::EMPTY);
+    stage.run_until("no composition", |stage| !stage.is_composing());
+    stage.run_until("an input method that rests", |_| {
+        user.hear(&mut method);
+        !method.is_active
+    });
+}
+
+#[test]
+#[ignore = "needs Sway"]
+fn a_window_follows_its_size_its_scale_and_whether_it_is_shown() {
+    let (mut stage, _window) = stage(options());
+    sway("resize set 500 350");
+    stage.run_until("a larger page", |stage| stage.size() == (500., 350.));
+    stage.run_until("its pixels", |_| pixel((499., 349.)) == testing::PAGE);
+    sway("output HEADLESS-1 scale 1.5");
+    stage.run_until("a page of another scale", |stage| stage.ui().scale() == 1.5);
+    assert_eq!(stage.size(), (500., 350.));
+    stage.run_until("its pixels", |_| pixel((10., 28.)) == testing::BAR && pixel((10., 32.)) != testing::BAR);
+    sway("output HEADLESS-1 scale 1");
+    sway("fullscreen enable");
+    stage.run_until("the whole screen", |stage| stage.size() == (1280., 800.) && stage.ui().window_maximized());
+    sway("fullscreen disable");
+    stage.run_until("a window again", |stage| stage.size() == (500., 350.) && !stage.ui().window_maximized());
+    sway("workspace other");
+    stage.animate();
+    stage.run_until("a window that nobody sees", |stage| !stage.is_seen());
+    let frames = stage.frames();
+    stage.run_for(Duration::from_millis(300));
+    assert_eq!(stage.frames(), frames, "nobody sees them");
+    sway("workspace 1");
+    stage.run_until("a window that is seen again", |stage| stage.is_seen() && stage.frames() > frames + 2);
+}
+
+#[test]
+#[ignore = "needs Sway"]
+fn a_page_moves_and_resizes_its_window_and_the_user_closes_it() {
+    let mut user = User::new();
+    let (mut stage, _window) = stage(WindowOptions { decorations: false, ..options() });
+    user.move_to(testing::ON_THE_BAR);
+    stage.run_for(Duration::from_millis(50));
+    user.button(true);
+    stage.run_for(Duration::from_millis(50));
+    for step in 1..=10 {
+        let (x, y) = testing::ON_THE_BAR;
+        user.move_to((x + 20. * step as f32, y + 10. * step as f32));
+        stage.run_for(Duration::from_millis(10));
+    }
+    user.button(false);
+    stage.run_until("a window elsewhere", |_| pixel((580., 110.)) == testing::BUTTON);
+    sway("move position 0 0");
+    stage.run_until("a window at the corner", |_| pixel(testing::ON_THE_BUTTON) == testing::BUTTON);
+    user.move_to((398., 298.));
+    stage.run_for(Duration::from_millis(50));
+    user.button(true);
+    stage.run_for(Duration::from_millis(50));
+    user.move_to((498., 348.));
+    stage.run_until("a larger window", |stage| {
+        let (width, height) = stage.size();
+        (width - 500.).abs() < 3. && (height - 350.).abs() < 3.
+    });
+    user.button(false);
+    sway("kill");
+    stage.run_until("the end", |stage| stage.is_closed());
+    assert_eq!(stage.log.borrow().closings, 1);
+}
+
+#[test]
+#[ignore = "needs Sway"]
+fn files_are_dropped_on_the_page() {
+    let mut user = User::new();
+    let (mut from, other) = stage(options());
+    let (mut stage, _window) = stage(options());
+    sway("move position 500 0");
+    let place = |(x, y): (f32, f32)| (x + 500., y);
+    stage.run_until("both windows", |_| pixel(place(testing::EMPTY)) == testing::PAGE);
+    let is_waited_for = |stage: &Stage| stage.log.borrow().is_waited_for;
+    for lets_go in [false, true] {
+        user.move_to(testing::EMPTY);
+        from.run_for(Duration::from_millis(50));
+        user.button(true);
+        from.run_for(Duration::from_millis(50));
+        {
+            let state = &mut *other.state.borrow_mut();
+            let (manager, device) = (state.data.manager.as_ref().unwrap(), state.data.device.as_ref().unwrap());
+            let source = manager.make(p::data_device_manager::CREATE_DATA_SOURCE, &[Arg::New]);
+            source.send(p::data_source::OFFER, &[Arg::Text("text/uri-list")]);
+            source.send(p::data_source::SET_ACTIONS, &[Arg::Uint(1)]);
+            let pressed = Arg::Uint(state.seat.as_ref().unwrap().pressed());
+            let args = [Arg::Object(&source), Arg::Object(&state.surface), Arg::None, pressed];
+            device.send(p::data_device::START_DRAG, &args);
+            let text = "file:///tmp/a%20file\r\nfile:///tmp/other\r\n".into();
+            state.data.copied = Some(Copied { source, text });
+        }
+        from.run_for(Duration::from_millis(50));
+        for step in 0..=10 {
+            user.move_to(place((testing::ON_THE_TARGET.0 + step as f32, testing::ON_THE_TARGET.1)));
+            from.run_for(Duration::from_millis(5));
+            stage.run_for(Duration::from_millis(5));
+        }
+        stage.run_until("files over the page", |stage| {
+            from.run_for(Duration::from_millis(5));
+            is_waited_for(stage)
+        });
+        if !lets_go {
+            user.move_to((900., 700.));
+            stage.run_until("files elsewhere", |stage| !is_waited_for(stage));
+        }
+        user.button(false);
+        stage.run_until("no files over it", |stage| {
+            from.run_for(Duration::from_millis(5));
+            !is_waited_for(stage)
+        });
+        assert_eq!(stage.log.borrow().dropped.len(), if lets_go { 2 } else { 0 });
+    }
+    assert_eq!(stage.log.borrow().dropped, ["/tmp/a file", "/tmp/other"].map(PathBuf::from));
+}

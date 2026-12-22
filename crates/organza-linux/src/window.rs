@@ -1,0 +1,496 @@
+//! The window: it is opened as the options ask, and its thread runs the page.
+//!
+//! The parts, each in its own module:
+//!
+//! - `wayland`: a system that shows windows, which is a [`Host`].
+//! - `keyboard`: the keys of the user, which both give as numbers.
+//!
+//! [`Live`] is the page and what draws it. One step of the loop gives it what the
+//! host heard, the closures that other threads queued, and then a turn, which
+//! runs the app and draws when something changed. Then the thread sleeps until
+//! the system says something, until a time that the page asked for, or, after a
+//! frame, until the window can take the next one. So a frame starts with the
+//! newest input, and a page that stands still costs nothing.
+
+use std::io::{self, Read, Write};
+use std::ops::ControlFlow;
+use std::os::fd::{AsRawFd, RawFd};
+use std::os::unix::net::UnixStream;
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+use std::{process, thread};
+
+use organza::{
+    App, Clipboard, Cursor, FileDialog, FileDialogId, Point, Rect, Size, Ui, WindowCommand, WindowOptions, div,
+};
+use organza_shell::{Edge, KeyPress, Modifiers, Shell, Turn, Wheel, queue};
+
+use crate::renderer::Renderer;
+use crate::sys::poll::Wait;
+use crate::text::Text;
+use crate::wayland;
+
+/// How long a frame that the window could not take waits before it is asked
+/// again. Each refusal in a row doubles it, up to [`LONGEST_RETRY`].
+const RETRY: Duration = Duration::from_millis(16);
+
+/// The longest wait between two tries.
+const LONGEST_RETRY: Duration = Duration::from_millis(512);
+
+/// How long the window may take to show a frame. Longer, and nobody sees it: the system does
+/// not say so of a window that is covered or on another desktop.
+const LONGEST_FRAME: Duration = Duration::from_millis(500);
+
+/// Runs `f` on the window's thread with the window's Ui, and wakes the window
+/// so the change is drawn. Callable from any thread. Calls from one thread run
+/// in order. A call made before the window exists runs once it does, and a call
+/// made after the window closed is dropped.
+pub fn on_main(f: impl FnOnce(&mut Ui) + Send + 'static) {
+    queue::push(Box::new(f));
+}
+
+/// Opens the window and runs the application until it closes. `build`
+/// receives the empty root (full window size) and returns the application.
+/// Without a usable GPU, or when the window cannot be made, it prints the
+/// error to stderr and exits with status 1. `App::closing` runs once when the
+/// window closes, and the process then exits with status 0.
+pub fn run(options: WindowOptions, build: impl FnOnce(&mut Ui) -> Box<dyn App>) -> ! {
+    let host = open(&options).unwrap_or_else(|err| fail(err));
+    let mut live = Live::new(host, options, build).unwrap_or_else(|err| fail(err));
+    if let Err(err) = live.run() {
+        fail(err);
+    }
+    process::exit(0)
+}
+
+/// Opens the window in the session that this is.
+fn open(options: &WindowOptions) -> io::Result<Rc<dyn Host>> {
+    if let Some(connection) = wayland::connect() {
+        return Ok(wayland::Window::open(connection, options)?);
+    }
+    Err(io::Error::new(io::ErrorKind::NotFound, "WAYLAND_DISPLAY names no display"))
+}
+
+/// Prints `error` to stderr and exits with status 1.
+fn fail(error: impl std::fmt::Display) -> ! {
+    eprintln!("organza: {error}");
+    process::exit(1)
+}
+
+/// The points a window that fits leaves free on its screen, for the panels of the desktop and the title bar.
+const SPARE: f64 = 40.;
+
+/// Whether the window that `options` ask for fits on a screen of this size in points.
+pub fn has_room(options: &WindowOptions, (width, height): (f64, f64)) -> bool {
+    options.width + SPARE <= width && options.height + SPARE <= height
+}
+
+/// Something that happened to the window.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Event {
+    /// It has another size, scale or state: see [`Host::page`].
+    Resized,
+    /// Its pixels are gone, or never were there.
+    Redraw,
+    /// It can take the next frame.
+    Ready,
+    /// The user closes it.
+    Close,
+    /// Nobody can see it, or somebody can again.
+    Visible(bool),
+    /// It is on another display, which may show more or fewer frames a second.
+    Display,
+    /// The pointer is at this place of the page.
+    Moved(Point),
+    /// The pointer left the page.
+    Left,
+    /// The main button went down or up.
+    Button(bool),
+    Wheel(Wheel),
+    /// The modifier keys that are held now.
+    Held(Modifiers),
+    Key(KeyPress),
+    /// The input method shows this text, with a part of it chosen. Empty: it shows none.
+    Compose(String, Option<(usize, usize)>),
+    /// The input method types this text.
+    Commit(String),
+    /// The keyboard came to the window or left it.
+    Focus(bool),
+    /// Files are held over this place, let go there, or left the window.
+    FilesOver(Point, Vec<PathBuf>),
+    FilesDropped(Point, Vec<PathBuf>),
+    FilesLeft,
+}
+
+/// The window's page: its size in device pixels, how many of them a point has, and whether the window is maximized.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Page {
+    pub width: u32,
+    pub height: u32,
+    pub scale: f64,
+    pub maximized: bool,
+}
+
+/// The shape of the pointer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shape {
+    Of(Cursor),
+    /// On an edge that resizes the window.
+    At(Edge),
+}
+
+/// A window of the system, which the page runs in. Everything is asked on the window's thread.
+pub trait Host {
+    /// What draws into the window. It is asked for once.
+    fn renderer(&self) -> io::Result<Renderer>;
+
+    fn page(&self) -> Page;
+
+    /// Sends what was asked, and hears what the system says. It sleeps until then, or until one of
+    /// `others` has something to read, or as long as `until` says. It does not when an event waits already.
+    fn wait(&self, others: &[RawFd], until: Wait) -> io::Result<()>;
+
+    /// The next thing that happened.
+    fn next(&self) -> Option<Event>;
+
+    /// A frame follows: the system is asked to say when the window can take the one after it.
+    fn frame(&self);
+
+    /// A frame was given to the system.
+    fn drawn(&self);
+
+    /// The frames that the display of the window shows in a second.
+    fn refresh_rate(&self) -> Option<f32>;
+
+    /// Whether the edges of the page resize the window.
+    fn has_edges(&self) -> bool;
+
+    /// Moves or resizes the window with the pointer, whose button is down.
+    fn move_by_pointer(&self);
+    fn resize_by_pointer(&self, edge: Edge);
+
+    fn minimize(&self);
+    fn toggle_maximize(&self);
+
+    fn show_shape(&self, shape: Shape);
+
+    /// The input method types at this place of the window, in points. `None`: nothing takes text.
+    fn show_caret(&self, caret: Option<Rect>);
+
+    /// The page ended the composition itself: what the input method still has of it is dropped.
+    fn stop_composing(&self);
+
+    /// The window as a portal names it, for the dialogs that belong to it.
+    fn name(&self) -> String;
+
+    fn clipboard(&self) -> Box<dyn Clipboard>;
+}
+
+/// The size of a page in points.
+fn size_in_points(page: &Page) -> Size {
+    Size { w: (f64::from(page.width) / page.scale) as f32, h: (f64::from(page.height) / page.scale) as f32 }
+}
+
+/// What wakes the window's thread, from any other.
+struct Alarm {
+    end: UnixStream,
+    /// Whether it rings already.
+    rings: Arc<AtomicBool>,
+}
+
+impl Alarm {
+    /// Rings for every closure that another thread queues.
+    fn new() -> io::Result<Alarm> {
+        let (end, other) = UnixStream::pair()?;
+        end.set_nonblocking(true)?;
+        other.set_nonblocking(true)?;
+        let rings = Arc::new(AtomicBool::new(false));
+        let wake = rings.clone();
+        queue::attach(move || {
+            if !wake.swap(true, Ordering::AcqRel) {
+                // It has room for a byte, as there is one at a time. When the window is gone nobody hears it.
+                let _ = (&other).write(&[0]);
+            }
+        });
+        Ok(Alarm { end, rings })
+    }
+
+    /// Silent until it rings for something new.
+    fn stop(&self) {
+        if self.rings.swap(false, Ordering::AcqRel) {
+            let _ = (&self.end).read(&mut [0; 8]);
+        }
+    }
+}
+
+/// The page, the app and what draws them.
+pub struct Live {
+    /// It goes before the window that it draws into.
+    renderer: Renderer,
+    shell: Shell,
+    host: Rc<dyn Host>,
+    alarm: Alarm,
+    closed: bool,
+    /// Whether the window can take a frame, and when it took the last one.
+    ready: bool,
+    drawn: Instant,
+    /// Whether the system says that somebody can see the window, and whether the page takes it for seen.
+    visible: bool,
+    seen: bool,
+    /// The wait before a refused frame is tried again.
+    retry: Duration,
+    /// Whether the page showed text that the input method composes.
+    composing: bool,
+    shape: Shape,
+    caret: Option<Rect>,
+}
+
+impl Live {
+    /// The page that `build` makes, in the window `host`.
+    pub fn new(
+        host: Rc<dyn Host>,
+        options: WindowOptions,
+        build: impl FnOnce(&mut Ui) -> Box<dyn App>,
+    ) -> io::Result<Live> {
+        let mut renderer = host.renderer()?;
+        renderer.set_clear(options.clear);
+        let page = host.page();
+        renderer.resize(page.width, page.height);
+        let text = Text::with_app_fonts(&renderer, options.fonts);
+        let mut ui = Ui::new(Box::new(text), size_in_points(&page), page.scale as f32, div().size_full());
+        ui.set_clipboard(host.clipboard());
+        ui.set_window_maximized(page.maximized);
+        let app = build(&mut ui);
+        let mut shell = Shell::new(ui, app, options.menus);
+        shell.set_max_fps(options.max_fps);
+        shell.set_edges(host.has_edges());
+        shell.set_refresh_rate(host.refresh_rate());
+        shell.ui().request_frame();
+        Ok(Live {
+            host,
+            renderer,
+            shell,
+            alarm: Alarm::new()?,
+            closed: false,
+            ready: true,
+            drawn: Instant::now(),
+            visible: true,
+            seen: true,
+            retry: RETRY,
+            composing: false,
+            shape: Shape::Of(Cursor::Default),
+            caret: None,
+        })
+    }
+
+    /// Runs the page until the window closes.
+    fn run(&mut self) -> io::Result<()> {
+        while !self.closed {
+            let rest = self.step()?;
+            if !self.closed {
+                self.host.wait(&[self.alarm.end.as_raw_fd()], rest)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// One step of the loop: the page hears what happened, and draws if it has to. Says how long to sleep then.
+    pub fn step(&mut self) -> io::Result<Wait> {
+        self.hear();
+        if self.closed {
+            return Ok(Wait::Not);
+        }
+        self.alarm.stop();
+        for job in queue::take_all() {
+            self.shell.run_job(job);
+        }
+        self.follow_composition();
+        if self.obey().is_break() {
+            return Ok(Wait::Not);
+        }
+        self.show_shape_and_caret();
+        let now = Instant::now();
+        let late = self.drawn + LONGEST_FRAME;
+        self.see(self.visible && (self.ready || now < late));
+        let rest = if self.ready || !self.seen { self.turn(now)? } else { Wait::Until(late) };
+        Ok(if queue::pending() { Wait::Not } else { rest })
+    }
+
+    /// Whether the page is taken for seen. One that is not gives memory back and stops its animations.
+    fn see(&mut self, seen: bool) {
+        if std::mem::replace(&mut self.seen, seen) != seen {
+            self.shell.set_visible(seen);
+        }
+    }
+
+    /// Gives the page what happened since the last step.
+    fn hear(&mut self) {
+        while !self.closed
+            && let Some(event) = self.host.next()
+        {
+            self.take(event);
+        }
+    }
+
+    fn take(&mut self, event: Event) {
+        match event {
+            Event::Resized => return self.resize(),
+            Event::Redraw => return self.shell.request_frame(),
+            Event::Ready => {
+                self.ready = true;
+                return;
+            }
+            Event::Close => return self.close(),
+            Event::Visible(visible) => {
+                self.visible = visible;
+                return;
+            }
+            Event::Display => return self.shell.set_refresh_rate(self.host.refresh_rate()),
+            Event::Moved(at) => return self.shell.pointer_moved(at),
+            Event::Left => return self.shell.pointer_left(),
+            Event::Wheel(wheel) => return self.shell.wheel(wheel),
+            Event::Held(modifiers) => return self.shell.modifiers(modifiers),
+            Event::Compose(text, chosen) => {
+                self.shell.preedit(&text, chosen);
+                self.composing = self.is_composing();
+                return;
+            }
+            Event::Commit(text) => {
+                self.shell.commit(&text);
+                self.composing = self.is_composing();
+                return;
+            }
+            Event::Button(pressed) => {
+                if let Some(edge) = self.shell.button(pressed) {
+                    self.host.resize_by_pointer(edge);
+                }
+            }
+            Event::Key(press) => {
+                self.shell.key(&press);
+            }
+            Event::Focus(focused) => self.shell.focus_changed(focused),
+            Event::FilesOver(at, files) => {
+                let ui = self.shell.ui();
+                ui.files_over(ui.window_to_page(at), &files);
+            }
+            Event::FilesDropped(at, files) => {
+                let ui = self.shell.ui();
+                ui.files_drop(ui.window_to_page(at), files);
+            }
+            Event::FilesLeft => self.shell.ui().files_exit(),
+        }
+        self.follow_composition();
+    }
+
+    /// Whether the focused input shows text that is being composed.
+    fn is_composing(&mut self) -> bool {
+        let ui = self.shell.ui();
+        ui.focused_input().and_then(|id| ui.input_marked(id)).is_some()
+    }
+
+    /// Tells the input method when the page ended the composition, as a click beside the input does.
+    fn follow_composition(&mut self) {
+        let composing = self.is_composing();
+        if std::mem::replace(&mut self.composing, composing) && !composing {
+            self.host.stop_composing();
+        }
+    }
+
+    /// Runs the app's closing callback and ends the loop.
+    fn close(&mut self) {
+        self.shell.close();
+        self.closed = true;
+    }
+
+    /// Does what the page asked of the window. Breaks once the window closed.
+    fn obey(&mut self) -> ControlFlow<()> {
+        for command in self.shell.take_commands() {
+            match command {
+                WindowCommand::Minimize => self.host.minimize(),
+                WindowCommand::ToggleMaximize => self.host.toggle_maximize(),
+                WindowCommand::Close => self.close(),
+                WindowCommand::Move => self.host.move_by_pointer(),
+            }
+        }
+        if let Some((id, dialog)) = self.shell.take_file_dialog() {
+            show_file_dialog(self.host.name(), id, dialog);
+        }
+        if self.closed { ControlFlow::Break(()) } else { ControlFlow::Continue(()) }
+    }
+
+    /// The window has another size, scale or state: layout runs again and the renderer follows.
+    fn resize(&mut self) {
+        let page = self.host.page();
+        self.shell.set_maximized(page.maximized);
+        self.shell.resized(size_in_points(&page), page.scale);
+        // The system waits for a frame of the new size, whatever became of the last one.
+        self.ready |= self.renderer.resize(page.width, page.height);
+    }
+
+    /// Shows the pointer shape of the page, and tells the input method where the caret is, when either changed.
+    fn show_shape_and_caret(&mut self) {
+        let edge = self.shell.edge();
+        let ui = self.shell.ui();
+        let shape = edge.map_or_else(|| Shape::Of(ui.cursor()), Shape::At);
+        let caret = ui.focused_input().and_then(|id| ui.caret_rect(id)).map(|rect| ui.page_to_window(rect));
+        if std::mem::replace(&mut self.shape, shape) != shape {
+            self.host.show_shape(shape);
+        }
+        if std::mem::replace(&mut self.caret, caret) != caret {
+            self.host.show_caret(caret);
+        }
+    }
+
+    /// Runs the app when something is due, and draws or gives memory back.
+    fn turn(&mut self, now: Instant) -> io::Result<Wait> {
+        let turn = self.shell.turn(now);
+        if self.obey().is_break() {
+            return Ok(Wait::Not);
+        }
+        if turn == Turn::Draw {
+            return self.draw();
+        }
+        if let Some(how) = self.shell.trim(now) {
+            self.renderer.trim(how);
+        }
+        let due = if let Turn::WaitUntil(at) = turn { Some(at) } else { None };
+        let next = [due, self.shell.trim_at()].into_iter().flatten().min();
+        Ok(next.map_or(Wait::Forever, Wait::Until))
+    }
+
+    /// Presents the page. A frame the window could not take is asked for again.
+    fn draw(&mut self) -> io::Result<Wait> {
+        self.host.frame();
+        if self.renderer.present(self.shell.ui())? {
+            self.host.drawn();
+            (self.retry, self.ready, self.drawn) = (RETRY, false, Instant::now());
+            return Ok(Wait::Until(self.drawn + LONGEST_FRAME));
+        }
+        self.shell.request_frame();
+        let rest = Wait::Until(Instant::now() + self.retry);
+        self.retry = (self.retry * 2).min(LONGEST_RETRY);
+        Ok(rest)
+    }
+}
+
+/// Shows `dialog` over the window that portals call `parent`, on a thread of its own, so the page
+/// goes on under it. The page gets the answer as a job of the window's loop.
+fn show_file_dialog(parent: String, id: FileDialogId, dialog: FileDialog) {
+    let report = |err: io::Error| {
+        eprintln!("organza: the file dialog: {err}");
+        Vec::new()
+    };
+    let answer = move |files| queue::push(Box::new(move |ui: &mut Ui| ui.answer_file_dialog(id, files)));
+    let shown = thread::Builder::new()
+        .name("file dialog".into())
+        .spawn(move || answer(crate::show_file_dialog(&parent, &dialog).unwrap_or_else(report)));
+    if let Err(err) = shown {
+        answer(report(err));
+    }
+}
+
+#[cfg(test)]
+pub mod testing;

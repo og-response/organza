@@ -13,7 +13,13 @@ pub mod fontconfig;
 pub mod freetype;
 pub mod harfbuzz;
 pub mod library;
+#[cfg(target_os = "linux")]
+pub mod memory;
+#[cfg(target_os = "linux")]
+pub mod poll;
 pub mod vulkan;
 #[cfg(target_os = "linux")]
-#[expect(dead_code, reason = "the window comes next")]
+pub mod wayland;
+#[cfg(target_os = "linux")]
+#[expect(dead_code, reason = "X11 comes next")]
 pub mod xkb;

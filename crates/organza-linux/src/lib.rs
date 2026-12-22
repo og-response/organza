@@ -7,12 +7,13 @@
 
 #[cfg(any(target_os = "linux", windows))]
 mod atlas;
+#[cfg(target_os = "linux")]
+mod cursors;
 pub mod dbus;
 mod file_dialog;
 #[cfg(any(target_os = "linux", windows))]
 mod headless;
 #[cfg(target_os = "linux")]
-#[expect(dead_code, reason = "the window comes next")]
 mod keyboard;
 #[cfg(any(target_os = "linux", windows))]
 #[allow(unsafe_code)]
@@ -24,6 +25,11 @@ mod settings;
 mod sys;
 #[cfg(any(target_os = "linux", windows))]
 mod text;
+mod uris;
+#[cfg(target_os = "linux")]
+mod wayland;
+#[cfg(target_os = "linux")]
+mod window;
 
 pub use file_dialog::choose_files;
 #[cfg(target_os = "linux")]
@@ -36,3 +42,5 @@ pub use renderer::Renderer;
 pub use settings::dark_appearance;
 #[cfg(any(target_os = "linux", windows))]
 pub use text::Text;
+#[cfg(target_os = "linux")]
+pub use window::{on_main, run};
