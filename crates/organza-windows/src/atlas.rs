@@ -193,7 +193,6 @@ impl Atlas {
 
     /// Whether the pixels were lost with their device since the last call.
     /// The text system then says that it is out of room, so that the page draws its text anew.
-    #[cfg_attr(not(test), expect(dead_code, reason = "the text system will ask"))]
     pub fn take_lost(&mut self) -> bool {
         std::mem::take(&mut self.lost)
     }

@@ -231,7 +231,9 @@ impl TextBackend for Text {
     }
 
     fn out_of_room(&mut self) -> bool {
-        std::mem::take(&mut self.out_of_room)
+        // Both are asked: each says so once.
+        let lost = self.mask.borrow_mut().take_lost() | self.colour.borrow_mut().take_lost();
+        std::mem::take(&mut self.out_of_room) | lost
     }
 
     /// Empties each atlas that ran out of room, and forgets the glyphs it held. The other one keeps its glyphs.
