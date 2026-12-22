@@ -779,9 +779,12 @@ mod with_the_system {
     type Heard = (i32, String);
     type Ear = mpsc::Sender<Heard>;
 
+    /// An event can be of another program, or of a window that closed since: such an element has no name.
     fn name(element: *const IUIAutomationElement) -> String {
-        // SAFETY: the system gives a live element with an event.
-        unsafe { element.as_ref() }.and_then(|e| property(e, property::NAME).as_text()).unwrap_or_default()
+        let mut value = Variant::empty();
+        // SAFETY: the system gives a live element with an event, and the method writes a value.
+        let read = unsafe { element.as_ref().map(|e| e.GetCurrentPropertyValue(property::NAME, &mut value)) };
+        read.filter(|code| code.ok("the name").is_ok()).and_then(|_| value.as_text()).unwrap_or_default()
     }
 
     unsafe extern "system" fn heard(
