@@ -228,11 +228,78 @@ fn a_long_text_gives_its_memory_back() {
     let (_renderer, mut text) = text_system();
     let font = text.font(&FontSpec::default());
     text.shape(font, 14., &"word ".repeat(20_000));
-    assert_eq!(text.shaper.kept(), 0);
+    assert_eq!(text.shaper.kept(), [0; 2]);
     text.shape(font, 14., "a\nb");
-    assert!(text.shaper.kept() > 0, "a short one keeps it");
+    assert!(text.shaper.kept()[0] > 0, "a short one keeps it");
     text.release();
-    assert_eq!(text.shaper.kept(), 0);
+    assert_eq!(text.shaper.kept(), [0; 2]);
+}
+
+/// The first and the last character of blocks that no font of text has whole, and of two that run to the left.
+const BLOCKS: [[u32; 2]; 26] = [
+    [0x5D0, 0x5EA],
+    [0x620, 0x652],
+    [0x700, 0x74F],
+    [0x900, 0x97F],
+    [0x980, 0x9FF],
+    [0xB80, 0xBFF],
+    [0xE00, 0xE7F],
+    [0x1000, 0x109F],
+    [0x1100, 0x11FF],
+    [0x1200, 0x137F],
+    [0x1780, 0x17FF],
+    [0x20D0, 0x20FF],
+    [0x2190, 0x2BFF],
+    [0x2E80, 0x2FDF],
+    [0x3000, 0x33FF],
+    [0x4E00, 0x9FFF],
+    [0xA000, 0xA4CF],
+    [0xAC00, 0xD7A3],
+    [0xE000, 0xE0FF],
+    [0xFE00, 0xFE0F],
+    [0xFF00, 0xFFEF],
+    [0x10330, 0x1034F],
+    [0x1D400, 0x1D7FF],
+    [0x1F000, 0x1F2FF],
+    [0x1F300, 0x1FAFF],
+    [0x20000, 0x2A6DF],
+];
+
+#[test]
+fn what_is_kept_of_the_texts_before_changes_nothing_in_a_text() {
+    let (renderer, mut text) = text_system();
+    let mut fresh = Text::new(&renderer);
+    let mut random = Random(11);
+    let mut seen: Vec<String> = Vec::new();
+    let mut most = [0; 2];
+    for round in 0..3000 {
+        let blocks = [0; 2].map(|_| BLOCKS[random.next(BLOCKS.len())]);
+        let letters = 1 + random.next(5);
+        let word = (0..letters).filter_map(|_| {
+            let [first, last] = blocks[random.next(2)];
+            char::from_u32(first + random.next((last - first + 1) as usize) as u32)
+        });
+        seen.push(word.collect());
+        // The new word among three that came before.
+        let mut source = seen[round].clone();
+        for _ in 0..3 {
+            source += ["", " ", "a", " 1"][random.next(4)];
+            source += &seen[random.next(seen.len())];
+        }
+        let spec = FontSpec { weight: [400, 700][round % 2], ..FontSpec::default() };
+        let runs = [&mut text, &mut fresh].map(|text| {
+            let font = text.font(&spec);
+            let run = text.shape(font, 14., &source);
+            let units = |g: &ShapedGlyph| text.faces.get(g.font).unwrap().units;
+            run.glyphs.iter().map(|g| (g.id, g.x.to_bits(), g.y.to_bits(), g.cluster, units(g))).collect::<Vec<_>>()
+        });
+        assert_eq!(runs[0], runs[1], "{source:?}");
+        for (most, kept) in most.iter_mut().zip(text.shaper.kept()) {
+            *most = kept.max(*most);
+        }
+        fresh.shaper.release();
+    }
+    assert!(most[1] > 1000, "{most:?}");
 }
 
 /// The name of a table of a font, and its bytes.
@@ -411,7 +478,7 @@ fn a_release_gives_back_all_that_can_be_made_again() {
     }
     assert!(text.glyphs.len() > 5 && text.simple.known(font) > 0);
     text.release();
-    assert_eq!((text.glyphs.capacity(), text.simple.known(font), text.shaper.kept()), (0, 0, 0));
+    assert_eq!((text.glyphs.capacity(), text.simple.known(font), text.shaper.kept()), (0, 0, [0; 2]));
     let (mask, colour) = renderer.atlases();
     assert!(mask.borrow().read(0, 0, 1, 1).is_empty() && colour.borrow().read(0, 0, 1, 1).is_empty());
 }

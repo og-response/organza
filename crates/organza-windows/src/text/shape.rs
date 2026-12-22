@@ -5,6 +5,7 @@
 //!   directions. A separator stays in the run as a glyph without ink or width, so that whoever breaks lines finds it.
 //! - A paragraph is split into groups, the characters that are seen as one: a letter with its marks, an emoji of
 //!   several parts, a flag. A group is in one font, and all its glyphs are of its first character.
+//! - The font that fills in for a group does not depend on the groups near it, so the system is asked once for each.
 //! - A run is the characters of one font, one script and one direction. Its glyphs come in the order of the text,
 //!   with their advances in the design units of the font: DirectWrite's own advance at a size is the units times
 //!   the size over the units of an em, and so is the one here, to the bit.
@@ -15,6 +16,7 @@ use std::cell::{Cell, RefCell};
 use std::ops::Range;
 use std::ptr;
 
+use organza::hash::FastMap;
 use organza::text::{FontId, ShapedGlyph, ShapedRun};
 
 use super::faces::{Face, Faces, Features, features_of};
@@ -25,6 +27,9 @@ use crate::sys::dwrite::{
     self, Feature, GlyphOffset, IDWriteFactory, IDWriteTextAnalysisSink, IDWriteTextAnalysisSinkVtable,
     IDWriteTextAnalysisSource, IDWriteTextAnalysisSourceVtable, IDWriteTextAnalyzer, ScriptAnalysis, tag, value,
 };
+
+/// The most groups whose font is remembered. After more of them it starts over.
+const MAX_CHOSEN: usize = 1 << 12;
 
 /// The most UTF-16 units of a run. The system numbers the glyphs of a run with 16 bits.
 pub(super) const MAX_RUN: usize = 4096;
@@ -102,6 +107,10 @@ pub(super) struct Shaper {
     own: Vec<u16>,
     /// Where each stretch of one font ends, and the font.
     spans: Vec<(usize, FontId)>,
+    /// The font of the system for each group that another one lacked, `None` when none has it, and the key of the
+    /// group looked for last.
+    chosen: FastMap<Box<[u32]>, Option<FontId>>,
+    key: Vec<u32>,
     /// The runs of the paragraph shaped last, in the order of the text, and their glyphs.
     pub runs: Vec<Run>,
     pub glyphs: Vec<Glyph>,
@@ -139,6 +148,8 @@ impl Shaper {
             starts: Vec::new(),
             own: Vec::new(),
             spans: Vec::new(),
+            chosen: FastMap::default(),
+            key: Vec::new(),
             runs: Vec::new(),
             glyphs: Vec::new(),
             order: Vec::new(),
@@ -177,20 +188,26 @@ impl Shaper {
             out.glyphs.sort_by(|a, b| a.x.total_cmp(&b.x));
         }
         if self.units.capacity() > MAX_KEPT {
-            self.release();
+            self.forget();
         }
     }
 
-    /// Gives back the memory of the paragraph.
+    /// Gives back all that can be made again.
     pub fn release(&mut self) {
+        (self.chosen, self.key) = Default::default();
+        self.forget();
+    }
+
+    /// Gives back the memory of the paragraph.
+    fn forget(&mut self) {
         (self.units, self.groups, self.codes, self.starts, self.own) = Default::default();
         (self.spans, self.runs, self.glyphs, self.order, self.answer) = Default::default();
     }
 
-    /// The units whose memory is kept.
+    /// The units whose memory is kept, and the groups whose font is.
     #[cfg(test)]
-    pub fn kept(&self) -> usize {
-        self.units.capacity()
+    pub fn kept(&self) -> [usize; 2] {
+        [self.units.capacity(), self.chosen.capacity()]
     }
 
     /// Shapes `text`, which has no separators and starts at `byte` of the whole, and writes its glyphs from `x` on.
@@ -305,11 +322,16 @@ impl Shaper {
         }
     }
 
-    /// The end of the group of the character `at`, and what it needs of another font.
-    fn group(&self, at: usize) -> (usize, Need) {
+    /// The end of the group of the character `at`.
+    fn group_end(&self, at: usize) -> usize {
         let group = |i: usize| self.groups[self.starts[i] as usize];
         let first = group(at);
-        let end = (at..self.codes.len()).find(|&i| group(i) != first).unwrap_or(self.codes.len());
+        (at..self.codes.len()).find(|&i| group(i) != first).unwrap_or(self.codes.len())
+    }
+
+    /// The end of the group of the character `at`, and what it needs of another font.
+    fn group(&self, at: usize) -> (usize, Need) {
+        let end = self.group_end(at);
         let codes = &self.codes[at..end];
         let picture = char::from_u32(codes[0]).is_some_and(is_picture) || codes.contains(&KEYCAP);
         let need = if picture && codes.contains(&VARIATION_16) {
@@ -341,18 +363,49 @@ impl Shaper {
         range: Range<usize>,
         emoji: bool,
     ) {
+        let of = u32::from(style.0) << 2 | u32::from(style.1) << 1 | u32::from(emoji);
         let mut at = range.start;
         while at < range.end {
-            let (from, to) = (self.starts[at], self.starts[range.end]);
-            let (length, found) = fonts.fallback(&self.source, from, to, style, emoji);
-            // The characters whose units the answer is about, at least one.
-            let end = self.starts.partition_point(|&start| start < from + length).clamp(at + 1, range.end);
-            match found {
-                Some(face) => {
-                    let found = faces.number(face, Features::default());
-                    self.push_span(end, found);
+            let group = at..self.group_end(at);
+            let (end, found) = match self.remembered(of, group.clone()) {
+                Some(found) => (group.end, found),
+                None => {
+                    let (length, face) =
+                        fonts.fallback(&self.source, self.starts[at], self.starts[range.end], style, emoji);
+                    let found = face.map(|face| faces.number(face, Features::default()));
+                    // The characters whose units the answer is about, at least one.
+                    let until = self.starts[at] + length;
+                    let end = self.starts.partition_point(|&start| start < until).clamp(at + 1, range.end);
+                    self.remember(of, at..end, found);
+                    (end, found)
                 }
+            };
+            match found {
+                Some(found) => self.push_span(end, found),
                 None => self.fall_back_to_app(fonts, faces, font, style, at..end),
+            }
+            at = end;
+        }
+    }
+
+    /// The font that the system chose before for the characters `group`. `of` stands for what else it depends on.
+    fn remembered(&mut self, of: u32, group: Range<usize>) -> Option<Option<FontId>> {
+        self.key.clear();
+        self.key.push(of);
+        self.key.extend_from_slice(&self.codes[group]);
+        self.chosen.get(&self.key[..]).copied()
+    }
+
+    /// Remembers that the system chose `found` for each group that lies in `range`.
+    fn remember(&mut self, of: u32, range: Range<usize>, found: Option<FontId>) {
+        let mut at = range.start;
+        while at < range.end {
+            let end = self.group_end(at);
+            if end <= range.end && self.remembered(of, at..end).is_none() {
+                if self.chosen.len() == MAX_CHOSEN {
+                    self.chosen.clear();
+                }
+                self.chosen.insert(self.key[..].into(), found);
             }
             at = end;
         }
@@ -434,7 +487,9 @@ impl Shaper {
     /// Writes the glyphs of `run` to the end of the list, and returns their place in it.
     fn shape_run(&mut self, run: &Run, face: &Face) -> Range<usize> {
         let first = self.glyphs.len();
-        if run.hidden() || !self.answer.shape(&self.analyzer, &self.units[run.units.clone()], run, face) {
+        let units = &self.units[run.units.clone()];
+        let groups = &self.groups[run.units.clone()];
+        if run.hidden() || !self.answer.shape(&self.analyzer, units, run, face) {
             // One glyph with no ink for each character.
             let [from, to] =
                 [run.units.start, run.units.end].map(|unit| self.starts.partition_point(|&s| (s as usize) < unit));
@@ -458,7 +513,7 @@ impl Shaper {
                 id,
                 advance: answer.advances[i],
                 offset: answer.offsets[i],
-                cluster: self.groups[run.units.start + unit],
+                cluster: groups[unit],
             });
         }
         first..self.glyphs.len()
@@ -676,7 +731,8 @@ impl Groups {
         let mark = matches!(c,
             // The marks of every script, the joiners and the variation selectors.
             '\u{300}'..='\u{36f}' | '\u{1ab0}'..='\u{1aff}' | '\u{1dc0}'..='\u{1dff}' | '\u{20d0}'..='\u{20ff}'
-            | '\u{fe20}'..='\u{fe2f}' | '\u{3099}' | '\u{309a}' | '\u{200c}' | '\u{200d}' | '\u{fe00}'..='\u{fe0f}'
+            | '\u{fe20}'..='\u{fe2f}' | '\u{302a}'..='\u{302f}' | '\u{3099}' | '\u{309a}' | '\u{ff9e}' | '\u{ff9f}'
+            | '\u{200c}' | '\u{200d}' | '\u{fe00}'..='\u{fe0f}'
             // The colours of skin and the tags of flags.
             | '\u{1f3fb}'..='\u{1f3ff}' | '\u{e0020}'..='\u{e007f}' | '\u{e0100}'..='\u{e01ef}');
         // A mark after a control character stands alone.
