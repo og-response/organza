@@ -55,4 +55,8 @@ and [ROADMAP.md](ROADMAP.md#done).
 - `organza-macos` calls the system through its own declarations, without `objc2` and the crates it needs. An app that
   gives `Renderer` its own layer or device uses `CAMetalLayer`, `MTLDevice` and `Retained` of `organza_macos`.
 - An exception that AppKit raises while it calls Organza is reported with its name and reason, as in any app.
+- Flexbox, block and absolute layout are Organza's own, without the crate `taffy`, and give the same boxes. A pass over
+  a page that was laid out before allocates nothing. `organza::taffy` is gone: `El::style`, `Ui::set_style` and
+  `Ui::style` use `organza::style::Style`, so `taffy::Dimension::length(1.)` is now `style::Dimension::Length(1.)`.
+- A child of a grid with `contain` whose content overflows by another amount tells the grid at once.
 - The caret stops blinking, shown, ten seconds after the last edit or move.
