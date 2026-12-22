@@ -147,9 +147,9 @@ inside the Delete and checkbox handlers.
 
 A node may get more than one slot: each `slot` call adds one, and every slot
 gets the id. A node may also get more than one handler of each kind. Calling
-`on_click`, `on_scroll`, `on_scroll_metrics`, `on_hover`, `on_drag`, `on_key` or
+`on_click`, `on_press`, `on_scroll`, `on_scroll_metrics`, `on_hover`, `on_drag`, `on_key` or
 `on_wheel` again adds a handler, and all of them run in the order they were added.
-For `on_key`, the first handler that returns true stops the later ones. For
+For `on_key` and `on_press`, the first handler that returns true stops the later ones. For
 `on_wheel`, all of them run, and the wheel then goes on as described under
 [Input and focus](#input-and-focus). A later handler does not run once an earlier
 one has removed the node. `Ui::set_on_click` and `Ui::set_on_scroll` replace all
@@ -733,6 +733,43 @@ go before the release, as on the web. A click made with Enter or Space has the
 modifiers of that key press, and one made by a screen reader has none. On Windows and Linux Control is `command`, as in `Key`.
 A window that loses the keyboard lets go of them all. A test sets them with
 `Ui::set_modifiers` before it dispatches the click.
+
+### Buttons, double presses and context menus
+
+`on_press` gets each press of a pointer button, when the button goes down. Its `PressEvent`
+has the `button` (`Primary`, `Secondary`, `Middle`, `Back` or `Forward`), the `count` of
+presses in a row (2 is a double press), the `modifiers`, and the point in the window (`pos`)
+and in the node (`local`). A file list needs all of them:
+
+```rust
+use organza::{El, PointerButton, PressEvent, Ui, div, text};
+
+fn file(name: &'static str) -> El {
+    div().h(24.).child(text(name)).on_press(move |_: &mut Ui, _, press: PressEvent| {
+        match (press.button, press.count) {
+            (PointerButton::Secondary, _) => println!("menu for {name} at {:?}", press.pos),
+            (PointerButton::Primary, 2) => println!("open {name}"),
+            (PointerButton::Primary, 1) if press.modifiers.command => println!("add {name}"),
+            (PointerButton::Primary, 1) => println!("select {name}"),
+            _ => return false,
+        }
+        true
+    })
+}
+```
+
+The press goes from the node under the pointer up through its ancestors, as a key does, until
+a handler returns true. A press outside an overlay that dismisses it goes to no handler. On
+macOS a Control-click is a press of the secondary button.
+
+`on_press` changes nothing else: the primary button still clicks, drags, selects text and
+moves the focus, and the other buttons do none of these. The focus has moved when it runs, so
+one that it sets stays, and a click comes only at the release. Use it for what must answer at
+once, as a selection does, and `on_click` for what a button does: a click can be taken back by
+letting go elsewhere, and Enter, Space and a screen reader click too, while `on_press` is for
+the pointer only. A test sends a press with
+`Ui::dispatch(Event::ButtonDown { pos, button })`. A release of the other buttons, and the pointer's
+moves on macOS while one of them is held, are not sent to the page yet.
 
 `El::cursor` sets the pointer shape over a node: `Default`, `Pointer`, `Text`,
 `Crosshair`, `Grab`, `Grabbing`, `NotAllowed`, `ResizeX` or `ResizeY`.

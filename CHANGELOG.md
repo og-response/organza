@@ -70,3 +70,6 @@ and [ROADMAP.md](ROADMAP.md#done).
   an earlier frame or an open panel no longer ends the wait of `Ui::wake_at`, a minimized window runs its frames too,
   and `on_main` can ask for a frame that is drawn only if something changes. A platform calls `Ui::start_frame` at the
   start of a frame and sleeps until `Ui::next_wake`, which replaces `Ui::take_wake`.
+- `El::on_press`: a press of any pointer button, with the count of presses in a row, the modifier keys and the point,
+  for a double press or a context menu. `PressEvent`, `PointerButton` and `Event::ButtonDown` come with it. On macOS a
+  Control-click is now a press of the secondary button, and it no longer clicks.
