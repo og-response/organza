@@ -28,6 +28,9 @@ use crate::window::{Rest, Window};
 /// Something queued a closure for the page.
 pub(crate) const WM_WAKE: u32 = WM_APP;
 
+/// Windows changed their places, so this one may be covered or seen again.
+pub(crate) const WM_LOOK: u32 = WM_APP + 1;
+
 /// The timer that asks for a step inside the system's loop.
 const STEP_TIMER: usize = 1;
 
@@ -132,6 +135,10 @@ impl Window {
                 self.tell(Event::Resized);
                 self.step_now();
             }
+            WM_WINDOWPOSCHANGED | WM_SHOWWINDOW => {
+                self.may_be_seen();
+                return None;
+            }
             WM_PAINT => {
                 // A paint that was asked for, and not needed, has nothing to update.
                 if GetUpdateRect(window, None, 0) != 0 {
@@ -151,6 +158,7 @@ impl Window {
                 self.step();
             }
             WM_SETFOCUS => {
+                self.may_be_seen();
                 self.ask_modifiers();
                 self.tell(Event::Focus(true));
             }
@@ -228,6 +236,10 @@ impl Window {
                 self.ask_step_when_nested();
             }
             WM_WAKE if !self.menu.get() => self.ask_step_when_nested(),
+            WM_LOOK => {
+                self.stirred.set(true);
+                self.ask_step_when_nested();
+            }
             _ => return None,
         }
         Some(0)
@@ -276,6 +288,7 @@ impl Window {
 
     /// The pointer is at `at` in the page, in device pixels.
     fn pointer_at(&self, at: POINT) {
+        self.may_be_seen();
         let window = self.handle();
         let mut page = RECT::default();
         GetClientRect(window, &mut page);

@@ -5,6 +5,7 @@
 //! - `messages`: the window procedure. It turns messages into events.
 //! - `keys`, `ime`, `pointer` and `files`: what the user does.
 //! - `border`: sizes, scales, and a window without decorations.
+//! - `cover`: whether anybody can see the window.
 //! - `clock`: how the thread sleeps.
 //!
 //! [`Live`] is the page and what draws it. One step of the loop ([`Window::step`])
@@ -33,6 +34,7 @@ use organza_shell::{Modifiers, Shell, Turn, queue};
 use crate::border::{self, Border};
 use crate::clipboard::SystemClipboard;
 use crate::clock::{self, Clock};
+use crate::cover;
 use crate::files;
 use crate::ime::{self, InputMethod};
 use crate::keys::Keyboard;
@@ -56,6 +58,15 @@ const LONGEST_FRAME: Duration = Duration::from_secs(1);
 
 /// How long a new size waits for the last frame, so that it is drawn before the system shows it.
 const PATIENCE: Duration = Duration::from_millis(100);
+
+/// How often a window that draws looks whether it can be seen.
+const LOOK: Duration = Duration::from_millis(500);
+
+/// How often a covered window with something new to show looks whether it can be seen again.
+const LOOK_AGAIN: Duration = Duration::from_millis(250);
+
+/// When to look once more after another window came to the front: it may still grow.
+const LOOK_LATER: Duration = Duration::from_secs(2);
 
 /// Whether the system shows dark windows.
 pub fn dark_appearance() -> bool {
@@ -163,6 +174,10 @@ pub(crate) struct Window {
     pub(crate) pressed: Cell<bool>,
     /// Whether that press was given to the system, to move or resize the window.
     pub(crate) handed: Cell<bool>,
+    /// Whether windows changed their places since the last look.
+    pub(crate) stirred: Cell<bool>,
+    /// Whether the window is taken for covered.
+    covered: Cell<bool>,
     /// Whether the system can take a frame.
     ready: Cell<bool>,
     /// Whether a message that wakes the loop is under way.
@@ -188,6 +203,8 @@ impl Window {
             shape: Cell::new(IDC_ARROW),
             pressed: Cell::new(false),
             handed: Cell::new(false),
+            stirred: Cell::new(false),
+            covered: Cell::new(false),
             ready: Cell::new(true),
             woken: Arc::default(),
             closed: Cell::new(false),
@@ -252,6 +269,7 @@ impl Window {
 
     /// Runs the page until the window closes.
     fn run(&self) {
+        let _watch = cover::Watch::new(self.handle(), messages::WM_LOOK);
         while !self.closed.get() {
             self.dispatch();
             let rest = self.step();
@@ -268,6 +286,13 @@ impl Window {
             TranslateMessage(&message);
             // SAFETY: the message came from the system's queue, and goes on as it is.
             unsafe { DispatchMessageW(&message) };
+        }
+    }
+
+    /// Something shows that the window may no longer be covered.
+    pub(crate) fn may_be_seen(&self) {
+        if self.covered.get() {
+            self.stirred.set(true);
         }
     }
 
@@ -331,6 +356,9 @@ struct Live {
     retry: Duration,
     /// Whether the page showed text that the input method composes.
     composing: bool,
+    /// When the window last looked whether it can be seen, and when it looks again by itself.
+    looked: Instant,
+    look_at: Option<Instant>,
 }
 
 impl Live {
@@ -347,13 +375,14 @@ impl Live {
         if self.obey(window).is_break() {
             return Rest::Forever;
         }
+        self.look_when_due(window);
         self.show_cursor_and_caret(window);
         let longest = self.drawn + LONGEST_FRAME;
         let rest = match self.canvas.frame_ready() {
             Some(signal) if !window.ready.get() && Instant::now() < longest => Rest::Signal(signal, longest),
             _ => self.turn(window),
         };
-        let more = !window.events.borrow().is_empty() || queue::pending();
+        let more = !window.events.borrow().is_empty() || window.stirred.get() || queue::pending();
         if more && !window.closed.get() { Rest::Not } else { rest }
     }
 
@@ -457,6 +486,24 @@ impl Live {
         }
     }
 
+    /// Looks whether the window can be seen, when other windows moved or it is time to.
+    fn look_when_due(&mut self, window: &Window) {
+        let now = Instant::now();
+        let stirred = window.stirred.take();
+        if stirred || self.look_at.is_some_and(|at| at <= now) {
+            self.look(window, now);
+            self.look_at = (stirred && !window.covered.get()).then_some(now + LOOK_LATER);
+        }
+    }
+
+    fn look(&mut self, window: &Window, now: Instant) {
+        self.looked = now;
+        let handle = window.handle();
+        // The window that the user works in is in front.
+        window.covered.set(GetForegroundWindow() != handle && cover::covered(handle));
+        self.shell.set_visible(!window.covered.get());
+    }
+
     /// Shows the pointer shape of the page, and puts the candidates of the input
     /// method under the caret, when either changed.
     fn show_cursor_and_caret(&mut self, window: &Window) {
@@ -484,23 +531,36 @@ impl Live {
             return Rest::Forever;
         }
         if turn == Turn::Draw {
-            return self.draw(window);
+            return self.draw(window, now);
+        }
+        if self.shell.trim_at().is_some_and(|at| at <= now) {
+            let was = window.covered.get();
+            self.look(window, now);
+            if was != window.covered.get() {
+                return Rest::Not;
+            }
         }
         if let Some(how) = self.shell.trim(now) {
             self.canvas.trim(how);
         }
+        if window.covered.get() && self.shell.ui().wants_frame() {
+            self.look_at.get_or_insert(now + LOOK_AGAIN);
+        }
         let due = if let Turn::WaitUntil(at) = turn { Some(at) } else { None };
-        let next = [due, self.shell.trim_at()].into_iter().flatten().min();
+        let next = [due, self.shell.trim_at(), self.look_at].into_iter().flatten().min();
         next.map_or(Rest::Forever, Rest::Until)
     }
 
     /// Presents the page. A frame the window could not take is asked for again.
-    fn draw(&mut self, window: &Window) -> Rest {
+    fn draw(&mut self, window: &Window, now: Instant) -> Rest {
         match self.canvas.present(self.shell.ui()) {
             Ok(true) => {
                 self.retry = RETRY;
                 self.drawn = Instant::now();
                 window.ready.set(false);
+                if now.duration_since(self.looked) >= LOOK {
+                    self.look(window, now);
+                }
                 Rest::Not
             }
             Ok(false) => {
@@ -575,7 +635,7 @@ impl Opened {
         // The page was built for the window as it is now.
         window.events.take();
         let (now, retry) = (Instant::now(), RETRY);
-        let live = Live { canvas, shell, drawn: now, retry, composing: false };
+        let live = Live { canvas, shell, drawn: now, retry, composing: false, looked: now, look_at: None };
         window.live.replace(Some(live));
         queue::attach(wake(window));
         // The first frame is there before the window is, so nobody sees an empty one.

@@ -7,13 +7,11 @@ use organza::text::FakeText;
 use organza::{Files, FrameInfo, Key, NodeId, Size, Slot, text_input};
 
 use super::*;
-use crate::testing::{Place, in_own_program, on_hidden_desktop};
+use crate::testing::{Place, in_own_program, on_hidden_desktop, plain_window};
 
 #[allow(non_snake_case)]
 #[link(name = "user32", kind = "raw-dylib")]
 unsafe extern "system" {
-    safe fn IsWindowVisible(window: Hwnd) -> i32;
-    safe fn ClientToScreen(window: Hwnd, point: &mut POINT) -> i32;
     fn SendMessageW(window: Hwnd, message: u32, w: usize, l: isize) -> isize;
     safe fn SetKeyboardState(keys: &[u8; 256]) -> i32;
     safe fn GetWindowRect(window: Hwnd, rect: &mut RECT) -> i32;
@@ -50,6 +48,7 @@ unsafe extern "system" {
 
 const WM_XBUTTONUP: u32 = 0x020c;
 const VK_F4: u16 = 0x73;
+const SWP_NOSIZE: u32 = 0x0001;
 const VK_LBUTTON: u16 = 0x01;
 const SC_KEYMENU: usize = 0xf100;
 
@@ -448,6 +447,31 @@ fn a_minimized_window_draws_nothing_and_comes_back() {
         ShowWindow(stage.handle(), SW_RESTORE);
         stage.settle();
         assert!(stage.frames() > drawn && stage.page_is(400., 300.));
+    });
+}
+
+#[test]
+fn a_covered_window_stands_still_until_it_can_be_seen() {
+    on_hidden_desktop(|| {
+        let stage = Stage::new(bare());
+        let place = stage.place();
+        let RECT { left, top, right, bottom } = place;
+        let above = plain_window(RECT { left: left - 9, top: top - 9, right: right + 9, bottom: bottom + 9 });
+        let cover = |left: i32| {
+            SetWindowPos(above, ptr::null_mut(), left, top - 9, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+            stage.send(messages::WM_LOOK, 0, 0);
+            stage.settle();
+        };
+        cover(left - 9);
+        stage.animate();
+        assert!(stage.window().covered.get());
+        let drawn = stage.frames();
+        stage.run_until(|| stage.log.borrow().trims.contains(&Trim::Hidden));
+        assert_eq!(stage.frames(), drawn);
+        stage.on_frame.take();
+        cover(left + 20);
+        assert!(!stage.window().covered.get());
+        assert!(stage.frames() > drawn);
     });
 }
 

@@ -15,6 +15,9 @@ use super::{Handle, Hwnd};
 /// What handles a window's messages: the window, the message, and its two arguments.
 pub(crate) type WindowProcedure = unsafe extern "system" fn(Hwnd, u32, usize, isize) -> isize;
 
+/// What an event hook calls: the hook, the event, the window, the object, its child, the thread and the time.
+pub(crate) type EventProcedure = unsafe extern "system" fn(Handle, u32, Hwnd, i32, i32, u32, u32);
+
 // Structs, with the fields in the order of the system's headers.
 
 #[repr(C)]
@@ -211,8 +214,13 @@ pub(crate) const WS_OVERLAPPEDWINDOW: u32 = 0x00cf_0000;
 pub(crate) const WS_MAXIMIZE: u32 = 0x0100_0000;
 pub(crate) const WS_EX_APPWINDOW: u32 = 0x0004_0000;
 pub(crate) const WS_EX_NOREDIRECTIONBITMAP: u32 = 0x0020_0000;
+pub(crate) const WS_EX_TRANSPARENT: u32 = 0x0000_0020;
+pub(crate) const WS_EX_TOOLWINDOW: u32 = 0x0000_0080;
+pub(crate) const WS_EX_LAYERED: u32 = 0x0008_0000;
 pub(crate) const CW_USEDEFAULT: i32 = i32::MIN;
 pub(crate) const GWLP_USERDATA: i32 = -21;
+pub(crate) const GWL_EXSTYLE: i32 = -20;
+pub(crate) const GW_HWNDPREV: u32 = 3;
 
 // Ways to show a window, and to move it.
 pub(crate) const SW_SHOWMAXIMIZED: i32 = 3;
@@ -234,9 +242,11 @@ pub(crate) const WM_PAINT: u32 = 0x000f;
 pub(crate) const WM_CLOSE: u32 = 0x0010;
 pub(crate) const WM_ERASEBKGND: u32 = 0x0014;
 pub(crate) const WM_ENDSESSION: u32 = 0x0016;
+pub(crate) const WM_SHOWWINDOW: u32 = 0x0018;
 pub(crate) const WM_CANCELMODE: u32 = 0x001f;
 pub(crate) const WM_SETCURSOR: u32 = 0x0020;
 pub(crate) const WM_GETMINMAXINFO: u32 = 0x0024;
+pub(crate) const WM_WINDOWPOSCHANGED: u32 = 0x0047;
 pub(crate) const WM_NCCREATE: u32 = 0x0081;
 pub(crate) const WM_NCDESTROY: u32 = 0x0082;
 pub(crate) const WM_NCCALCSIZE: u32 = 0x0083;
@@ -369,7 +379,14 @@ pub(crate) const MDT_EFFECTIVE_DPI: u32 = 0;
 /// `DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2`.
 pub(crate) const PER_MONITOR_AWARE_V2: isize = -4;
 pub(crate) const ABM_GETAUTOHIDEBAREX: u32 = 0x000b;
+pub(crate) const DWMWA_EXTENDED_FRAME_BOUNDS: u32 = 9;
+pub(crate) const DWMWA_CLOAKED: u32 = 14;
 pub(crate) const TME_LEAVE: u32 = 2;
+pub(crate) const EVENT_SYSTEM_FOREGROUND: u32 = 0x0003;
+pub(crate) const EVENT_SYSTEM_MOVESIZEEND: u32 = 0x000b;
+pub(crate) const EVENT_OBJECT_CLOAKED: u32 = 0x8017;
+pub(crate) const EVENT_OBJECT_UNCLOAKED: u32 = 0x8018;
+pub(crate) const WINEVENT_OUTOFCONTEXT: u32 = 0;
 
 #[allow(non_snake_case)]
 #[link(name = "user32", kind = "raw-dylib")]
@@ -399,11 +416,16 @@ unsafe extern "system" {
     pub(crate) safe fn ShowWindow(window: Hwnd, how: i32) -> i32;
     pub(crate) safe fn IsIconic(window: Hwnd) -> i32;
     pub(crate) safe fn IsZoomed(window: Hwnd) -> i32;
+    pub(crate) safe fn IsWindowVisible(window: Hwnd) -> i32;
     pub(crate) safe fn SetWindowPos(window: Hwnd, after: Hwnd, x: i32, y: i32, w: i32, h: i32, flags: u32) -> i32;
     pub(crate) safe fn GetClientRect(window: Hwnd, rect: &mut RECT) -> i32;
+    pub(crate) safe fn ClientToScreen(window: Hwnd, point: &mut POINT) -> i32;
     pub(crate) safe fn ScreenToClient(window: Hwnd, point: &mut POINT) -> i32;
     pub(crate) safe fn RedrawWindow(window: Hwnd, rect: Option<&RECT>, region: Handle, flags: u32) -> i32;
     pub(crate) safe fn GetUpdateRect(window: Hwnd, rect: Option<&mut RECT>, erase: i32) -> i32;
+    pub(crate) safe fn GetForegroundWindow() -> Hwnd;
+    pub(crate) safe fn GetWindow(window: Hwnd, which: u32) -> Hwnd;
+    pub(crate) safe fn GetWindowRgnBox(window: Hwnd, rect: &mut RECT) -> i32;
 
     pub(crate) safe fn SetProcessDpiAwarenessContext(context: isize) -> i32;
     pub(crate) safe fn GetDpiForWindow(window: Hwnd) -> u32;
@@ -426,6 +448,16 @@ unsafe extern "system" {
     pub(crate) safe fn GetQueueStatus(flags: u32) -> u32;
     pub(crate) fn SetTimer(window: Hwnd, timer: usize, milliseconds: u32, procedure: *const c_void) -> usize;
     pub(crate) safe fn KillTimer(window: Hwnd, timer: usize) -> i32;
+    pub(crate) fn SetWinEventHook(
+        first: u32,
+        last: u32,
+        module: Handle,
+        procedure: EventProcedure,
+        process: u32,
+        thread: u32,
+        flags: u32,
+    ) -> Handle;
+    pub(crate) safe fn UnhookWinEvent(hook: Handle) -> i32;
 
     pub(crate) safe fn GetKeyState(key: i32) -> i16;
     pub(crate) safe fn GetKeyboardState(keys: &mut [u8; 256]) -> i32;
@@ -482,6 +514,7 @@ unsafe extern "system" {
 #[link(name = "dwmapi", kind = "raw-dylib")]
 unsafe extern "system" {
     pub(crate) safe fn DwmExtendFrameIntoClientArea(window: Hwnd, margins: &MARGINS) -> HResult;
+    pub(crate) fn DwmGetWindowAttribute(window: Hwnd, attribute: u32, value: *mut c_void, size: u32) -> HResult;
 }
 
 #[allow(non_snake_case)]
