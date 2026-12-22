@@ -504,6 +504,7 @@ fn a_covered_window_stands_still_until_it_can_be_seen() {
         cover(left + 20);
         assert!(!stage.window().covered.get());
         assert!(stage.frames() > drawn);
+        DestroyWindow(above);
     });
 }
 
