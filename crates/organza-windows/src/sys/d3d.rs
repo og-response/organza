@@ -41,6 +41,8 @@ pub const DRIVER_HARDWARE: u32 = 1;
 pub const DRIVER_WARP: u32 = 5;
 /// Only one thread at a time calls the device.
 pub const CREATE_DEVICE_SINGLETHREADED: u32 = 1;
+/// The driver starts no threads of its own.
+pub const CREATE_DEVICE_PREVENT_INTERNAL_THREADING_OPTIMIZATIONS: u32 = 8;
 /// What GPUs from 2009 on can do.
 pub const FEATURE_LEVEL_11_0: u32 = 0xb000;
 /// The same with what Windows 8 added.
