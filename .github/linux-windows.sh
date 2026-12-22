@@ -33,6 +33,7 @@ log="$XDG_RUNTIME_DIR/sway.log"
 cat > "$XDG_RUNTIME_DIR/config" <<'END'
 output HEADLESS-1 resolution 1280x800
 output * background #808080 solid_color
+default_border none
 default_floating_border none
 focus_follows_mouse no
 for_window [app_id=".*"] floating enable
