@@ -313,7 +313,7 @@ impl Window {
         }
         self.partial = Partial::wanted(partial, gpu, BUFFERS);
         match &mut self.screen {
-            Some(screen) => screen.resize(gpu, self.size)?,
+            Some(screen) => screen.resize(self.size)?,
             None => self.screen = Some(Screen::new(gpu, self.hwnd, self.size, self.partial.is_some())?),
         }
         Ok(())

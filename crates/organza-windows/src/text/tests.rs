@@ -575,6 +575,7 @@ fn a_glyph_that_the_gpu_had_no_memory_for_is_drawn_when_it_has() {
     assert_eq!(text.mask(1, 1, &[255]), None);
     assert!(text.out_of_room());
     move_to(&renderer, &gpu);
+    assert!(text.out_of_room(), "what found no room is asked for again");
     for glyph in text.shape(font, 24., "a\u{1f600}").glyphs {
         assert!(text.glyph(key(glyph, 24.)).is_some());
     }
