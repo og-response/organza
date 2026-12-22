@@ -14,6 +14,8 @@ mod headless;
 #[cfg(any(target_os = "linux", windows))]
 #[allow(unsafe_code)]
 mod renderer;
+#[cfg(any(target_os = "linux", test))]
+mod settings;
 #[cfg(any(target_os = "linux", windows))]
 #[allow(unsafe_code)]
 mod sys;
@@ -27,5 +29,7 @@ pub use file_dialog::show_file_dialog;
 pub use headless::Headless;
 #[cfg(any(target_os = "linux", windows))]
 pub use renderer::Renderer;
+#[cfg(target_os = "linux")]
+pub use settings::dark_appearance;
 #[cfg(any(target_os = "linux", windows))]
 pub use text::Text;

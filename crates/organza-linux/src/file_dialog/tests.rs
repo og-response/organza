@@ -1,35 +1,7 @@
-use std::io::{PipeReader, PipeWriter, pipe};
 use std::thread;
 
 use super::*;
-use crate::dbus::Kind;
-
-/// The two directions of a socket.
-struct Duplex(PipeReader, PipeWriter);
-
-impl Read for Duplex {
-    fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
-        self.0.read(bytes)
-    }
-}
-
-impl Write for Duplex {
-    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        self.1.write(bytes)
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        self.1.flush()
-    }
-}
-
-fn text(text: &str) -> Value {
-    Value::Text(text.into())
-}
-
-fn signal(path: &str, interface: &str, member: &str, body: Vec<Value>) -> Message {
-    Message { kind: Kind::Signal, serial: 9, ..Message::call("", path, interface, member, body) }
-}
+use crate::dbus::testing::{Duplex, signal, text};
 
 fn response(path: &str, code: u32, uris: &[&str]) -> Message {
     let results = Value::options([("uris", Value::texts(uris.iter().copied()))]);
@@ -39,39 +11,27 @@ fn response(path: &str, code: u32, uris: &[&str]) -> Message {
 /// Plays the bus and the portal at the other end: greets, answers each call, and
 /// sends `after` once the dialog is asked for. Gives that call.
 fn portal(mut end: Duplex, after: Vec<Message>) -> Message {
-    let mut greeting = [0; 24 + 1];
-    end.read_exact(&mut greeting).unwrap();
-    assert_eq!(&greeting, b"\0AUTH EXTERNAL 31303030\r\n", "the user 1000");
-    end.write_all(b"OK 1234deadbeef\r\n").unwrap();
-    let mut begin = [0; 7];
-    end.read_exact(&mut begin).unwrap();
-    assert_eq!(&begin, b"BEGIN\r\n");
+    end.answer_greeting();
     let mut asked = None;
     while asked.is_none() {
         let call = Message::read(&mut end).unwrap();
-        let body = match call.member.as_str() {
-            "Hello" => vec![text(":1.7")],
-            "AddMatch" => vec![],
-            _ => vec![Value::Path("/request/1".into())],
-        };
-        let answer = Message { serial: 1, reply_to: Some(call.serial), body, ..Message::new(Kind::Answer) };
-        if call.interface == CHOOSER {
-            asked = Some(call);
-            // A response can be faster than the answer to the call.
-            for message in &after {
-                end.write_all(&message.to_bytes().unwrap()).unwrap();
-            }
+        if call.interface != CHOOSER {
+            end.answer(&call, vec![]);
+            continue;
         }
-        end.write_all(&answer.to_bytes().unwrap()).unwrap();
+        // A response can be faster than the answer to the call.
+        after.iter().for_each(|message| end.say(message));
+        end.answer(&call, vec![Value::Path("/request/1".into())]);
+        asked = Some(call);
     }
     asked.unwrap()
 }
 
 /// What `dialog` gives when the portal sends `after`, and the call that the portal got.
 fn choose(dialog: &FileDialog, after: Vec<Message>) -> (io::Result<Vec<PathBuf>>, Message) {
-    let ((read_here, write_there), (read_there, write_here)) = (pipe().unwrap(), pipe().unwrap());
-    let there = thread::spawn(move || portal(Duplex(read_there, write_there), after));
-    let mut bus = Bus::greet(Duplex(read_here, write_here), 1000).unwrap();
+    let (here, there) = Duplex::pair();
+    let there = thread::spawn(move || portal(there, after));
+    let mut bus = Bus::greet(here, 1000).unwrap();
     assert_eq!(bus.name(), ":1.7");
     (choose_files(&mut bus, "x11:2a", dialog), there.join().unwrap())
 }
@@ -128,7 +88,7 @@ fn a_real_bus_carries_the_dialog() {
     use std::io::{BufRead, BufReader};
     use std::process::{Command, Stdio};
 
-    use crate::dbus;
+    use crate::dbus::{self, Kind};
 
     let daemon = Command::new("dbus-daemon")
         .args(["--session", "--nofork", "--print-address", "--address=unix:tmpdir=/tmp"])

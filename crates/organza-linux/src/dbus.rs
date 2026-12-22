@@ -3,6 +3,8 @@
 //! version 0.43, without the parts for files that are passed and for servers.
 
 mod message;
+#[cfg(test)]
+pub(crate) mod testing;
 mod value;
 
 use std::collections::VecDeque;
