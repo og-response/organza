@@ -3,7 +3,7 @@
 //! The parts, each in its own module:
 //!
 //! - `messages`: the window procedure. It turns messages into events.
-//! - `keys`, `ime` and `pointer`: what the user does.
+//! - `keys`, `ime`, `pointer` and `files`: what the user does.
 //! - `border`: sizes, scales, and a window without decorations.
 //! - `clock`: how the thread sleeps.
 //!
@@ -20,6 +20,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::ops::ControlFlow;
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -32,13 +33,14 @@ use organza_shell::{Modifiers, Shell, Turn, queue};
 use crate::border::{self, Border};
 use crate::clipboard::SystemClipboard;
 use crate::clock::{self, Clock};
+use crate::files;
 use crate::ime::{self, InputMethod};
 use crate::keys::Keyboard;
 use crate::messages::{self, Event};
 use crate::pointer;
 use crate::renderer::Renderer;
 use crate::sys::win32::*;
-use crate::sys::{Handle, Hwnd};
+use crate::sys::{Com, Handle, Hwnd};
 use crate::text::Text;
 
 /// How long a frame that the window could not take waits before it is asked
@@ -86,6 +88,11 @@ pub fn run(options: WindowOptions, build: impl FnOnce(&mut Ui) -> Box<dyn App>) 
 fn fail(error: impl std::fmt::Display) -> ! {
     eprintln!("organza: {error}");
     process::exit(1)
+}
+
+/// Prints what the system refused to stderr. The window goes on without it.
+fn report<T>(asked: Result<T, impl std::fmt::Display>) -> Option<T> {
+    asked.map_err(|err| eprintln!("organza: {err}")).ok()
 }
 
 /// What draws the page into the window: the [`Renderer`], or a test's stand-in.
@@ -276,6 +283,41 @@ impl Window {
             // SAFETY: the message has a place of the frame and a point, and no pointer.
             unsafe { PostMessageW(self.handle(), WM_NCLBUTTONDOWN, usize::from(part), argument_of(at)) };
         }
+    }
+
+    /// A point of the screen on the page, without the zoom.
+    fn point_of_screen(&self, at: POINTL) -> Point {
+        let mut at = POINT { x: at.x, y: at.y };
+        ScreenToClient(self.handle(), &mut at);
+        border::point_in_points(at, border::scale(GetDpiForWindow(self.handle())))
+    }
+
+    /// Files are held over the window. Returns whether a node there takes them.
+    pub(crate) fn files_over(&self, at: POINTL, files: &[PathBuf]) -> bool {
+        self.with_page(|ui| ui.files_over(ui.window_to_page(self.point_of_screen(at)), files))
+    }
+
+    /// Files are let go over the window. Returns whether a node took them.
+    pub(crate) fn files_dropped(&self, at: POINTL, files: Vec<PathBuf>) -> bool {
+        self.with_page(|ui| ui.files_drop(ui.window_to_page(self.point_of_screen(at)), files))
+    }
+
+    /// The files that were held over the window left it.
+    pub(crate) fn files_left(&self) {
+        self.with_page(|ui| {
+            ui.files_exit();
+            true
+        });
+    }
+
+    /// Asks the page something, after it heard what happened before. False while a step is under way.
+    fn with_page(&self, ask: impl FnOnce(&mut Ui) -> bool) -> bool {
+        let Ok(mut live) = self.live.try_borrow_mut() else { return false };
+        live.as_mut().is_some_and(|live| {
+            live.hear(self);
+            live.shell.ui().advance_to(Instant::now());
+            ask(live.shell.ui())
+        })
     }
 }
 
@@ -476,6 +518,8 @@ impl Live {
 pub(crate) struct Opened {
     pub(crate) window: Rc<Window>,
     maximized: bool,
+    /// What files are dropped on, when the thread can take them.
+    _target: Option<Com<IDropTarget>>,
 }
 
 impl Opened {
@@ -500,7 +544,8 @@ impl Opened {
         if !options.decorations {
             border::keep_shadow(handle);
         }
-        Ok(Opened { window, maximized })
+        let target = report(take_files(&window));
+        Ok(Opened { window, maximized, _target: target })
     }
 
     /// Builds the page, and shows the window with its first frame.
@@ -558,6 +603,7 @@ impl Drop for Opened {
     fn drop(&mut self) {
         // What draws goes before the window that it draws into.
         self.window.live.take();
+        let _ = RevokeDragDrop(self.window.handle());
         DestroyWindow(self.window.handle());
     }
 }
@@ -602,6 +648,18 @@ fn create(window: &Rc<Window>, title: &str, size: (i32, i32), maximized: bool) -
         )
     };
     if handle.is_null() { Err(io::Error::last_os_error()) } else { Ok(handle) }
+}
+
+/// Lets files be dropped on the window.
+fn take_files(window: &Rc<Window>) -> Result<Com<IDropTarget>, crate::sys::Failed> {
+    let target = files::Target::make(Rc::downgrade(window));
+    // SAFETY: the thread runs the window's messages, as this needs, and the
+    // system keeps a reference to the target of its own.
+    unsafe {
+        OleInitialize(ptr::null_mut()).ok("OleInitialize")?;
+        RegisterDragDrop(window.handle(), target.as_ptr()).ok("RegisterDragDrop")?;
+    }
+    Ok(target)
 }
 
 /// What wakes the loop of `window`, from any thread.

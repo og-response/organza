@@ -9,7 +9,7 @@
 
 use std::ffi::c_void;
 
-use super::com::HResult;
+use super::com::{HResult, IUnknown, interface};
 use super::{Handle, Hwnd};
 
 /// What handles a window's messages: the window, the message, and its two arguments.
@@ -152,6 +152,60 @@ pub(crate) struct MARGINS {
     pub bottom: i32,
 }
 
+/// The kind of data asked of a data object.
+#[repr(C)]
+#[allow(missing_docs)]
+pub struct FORMATETC {
+    pub format: u16,
+    pub device: *mut c_void,
+    pub aspect: u32,
+    pub index: i32,
+    pub medium: u32,
+}
+
+/// The data that a data object gave. `ReleaseStgMedium` frees it.
+#[repr(C)]
+#[allow(missing_docs)]
+pub struct STGMEDIUM {
+    pub medium: u32,
+    pub handle: *mut c_void,
+    pub owner: *mut IUnknown,
+}
+
+/// A point of the screen, as drag and drop gives it.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+#[allow(missing_docs)]
+pub struct POINTL {
+    pub x: i32,
+    pub y: i32,
+}
+
+interface! {
+    /// What is dragged, or was copied, in each of its formats.
+    IDataObject, IDataObjectVtable: IUnknown, 0x0000010e_0000_0000_c000_000000000046 {
+        fn GetData(format: *const FORMATETC, medium: *mut STGMEDIUM) -> HResult;
+        fn GetDataHere(format: *const FORMATETC, medium: *mut STGMEDIUM) -> HResult;
+        fn QueryGetData(format: *const FORMATETC) -> HResult;
+        fn GetCanonicalFormatEtc(format: *const FORMATETC, out: *mut FORMATETC) -> HResult;
+        fn SetData(format: *const FORMATETC, medium: *const STGMEDIUM, release: i32) -> HResult;
+        fn EnumFormatEtc(direction: u32, formats: *mut *mut c_void) -> HResult;
+        fn DAdvise(format: *const FORMATETC, flags: u32, sink: *mut c_void, connection: *mut u32) -> HResult;
+        fn DUnadvise(connection: u32) -> HResult;
+        fn EnumDAdvise(advises: *mut *mut c_void) -> HResult;
+    }
+}
+
+interface! {
+    /// What a window has registered to take what is dragged over it.
+    IDropTarget, IDropTargetVtable: IUnknown, 0x00000122_0000_0000_c000_000000000046 {
+        fn DragEnter(data: *const IDataObject, keys: u32, at: POINTL, effect: *mut u32) -> HResult;
+        fn DragOver(keys: u32, at: POINTL, effect: *mut u32) -> HResult;
+        fn DragLeave() -> HResult;
+        fn Drop(data: *const IDataObject, keys: u32, at: POINTL, effect: *mut u32) -> HResult;
+    }
+}
+
 // Window styles.
 pub(crate) const WS_OVERLAPPEDWINDOW: u32 = 0x00cf_0000;
 pub(crate) const WS_MAXIMIZE: u32 = 0x0100_0000;
@@ -292,6 +346,12 @@ pub(crate) const CPS_CANCEL: u32 = 0x0004;
 // Memory, the clipboard, and drag and drop.
 pub(crate) const GMEM_MOVEABLE: u32 = 0x0002;
 pub(crate) const CF_UNICODETEXT: u16 = 13;
+pub(crate) const CF_HDROP: u16 = 15;
+pub(crate) const DVASPECT_CONTENT: u32 = 1;
+pub(crate) const TYMED_HGLOBAL: u32 = 1;
+pub(crate) const DROPEFFECT_NONE: u32 = 0;
+pub(crate) const DROPEFFECT_COPY: u32 = 1;
+pub(crate) const DROPEFFECT_LINK: u32 = 4;
 
 // Waiting.
 pub(crate) const INFINITE: u32 = u32::MAX;
@@ -341,6 +401,7 @@ unsafe extern "system" {
     pub(crate) safe fn IsZoomed(window: Hwnd) -> i32;
     pub(crate) safe fn SetWindowPos(window: Hwnd, after: Hwnd, x: i32, y: i32, w: i32, h: i32, flags: u32) -> i32;
     pub(crate) safe fn GetClientRect(window: Hwnd, rect: &mut RECT) -> i32;
+    pub(crate) safe fn ScreenToClient(window: Hwnd, point: &mut POINT) -> i32;
     pub(crate) safe fn RedrawWindow(window: Hwnd, rect: Option<&RECT>, region: Handle, flags: u32) -> i32;
     pub(crate) safe fn GetUpdateRect(window: Hwnd, rect: Option<&mut RECT>, erase: i32) -> i32;
 
@@ -433,6 +494,16 @@ unsafe extern "system" {
 #[link(name = "shell32", kind = "raw-dylib")]
 unsafe extern "system" {
     pub(crate) safe fn SHAppBarMessage(message: u32, data: &mut APPBARDATA) -> usize;
+    pub(crate) fn DragQueryFileW(drop: Handle, index: u32, path: *mut u16, length: u32) -> u32;
+}
+
+#[allow(non_snake_case)]
+#[link(name = "ole32", kind = "raw-dylib")]
+unsafe extern "system" {
+    pub(crate) fn OleInitialize(reserved: *mut c_void) -> HResult;
+    pub(crate) fn RegisterDragDrop(window: Hwnd, target: *const IDropTarget) -> HResult;
+    pub(crate) safe fn RevokeDragDrop(window: Hwnd) -> HResult;
+    pub(crate) fn ReleaseStgMedium(medium: *mut STGMEDIUM);
 }
 
 #[allow(non_snake_case)]

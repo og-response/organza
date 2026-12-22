@@ -4,7 +4,7 @@
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 
 use organza::text::FakeText;
-use organza::{FrameInfo, Key, NodeId, Size, Slot, text_input};
+use organza::{Files, FrameInfo, Key, NodeId, Size, Slot, text_input};
 
 use super::*;
 use crate::testing::{Place, in_own_program, on_hidden_desktop};
@@ -63,6 +63,7 @@ struct Log {
     trims: Vec<Trim>,
     keys: Vec<Key>,
     clicks: u32,
+    dropped: Vec<PathBuf>,
     closings: u32,
     /// How many frames the canvas still refuses.
     refuses: u32,
@@ -129,7 +130,8 @@ impl Canvas for Stand {
 }
 
 /// A window with its page: a bar of 30 points that moves the window, with a
-/// button of 40 points at its right end, and then a text input, 40 high and 200 wide.
+/// button of 40 points at its right end, then a text input, 40 high and 200
+/// wide, and then a place of 50 that takes files.
 struct Stage {
     opened: Opened,
     log: SharedLog,
@@ -141,6 +143,7 @@ struct Stage {
 const BUTTON: (f32, f32) = (380., 15.);
 const BAR: (f32, f32) = (100., 15.);
 const INPUT: (f32, f32) = (100., 50.);
+const TAKES_FILES: (f32, f32) = (100., 95.);
 const EMPTY: (f32, f32) = (300., 200.);
 
 fn options() -> WindowOptions {
@@ -161,12 +164,15 @@ impl Stage {
         let opened = Opened::new(&options).expect("a window");
         let stand = Stand { window: opened.window.handle(), log: log.clone(), signal: signal.clone() };
         opened.start(options, Box::new(stand), Box::new(FakeText::default()), |ui| {
-            let clicks = log.clone();
+            let (clicks, dropped) = (log.clone(), log.clone());
             let button = div().absolute().right(0.).top(0.).w(40.).h(30.);
             let button = button.on_click(move |_, _| clicks.borrow_mut().clicks += 1);
+            let takes = div().w(200.).h(50.).on_drop(move |_, _, files: &Files, _| {
+                dropped.borrow_mut().dropped.extend_from_slice(&files.0);
+            });
             let bar = div().w_full().h(30.).window_drag().child(button);
             let input = text_input("").w(200.).h(40.).slot(&slot);
-            ui.append(ui.root(), div().size_full().flex_col().child(bar).child(input));
+            ui.append(ui.root(), div().size_full().flex_col().child(bar).child(input).child(takes));
             Box::new(Page { log: log.clone(), on_frame: on_frame.clone() })
         });
         let input = slot.get().expect("the page has an input");
@@ -929,6 +935,41 @@ fn modifiers_are_let_go_with_the_focus() {
         stage.settle();
         assert_eq!(stage.ask(|ui| ui.modifiers()), Default::default());
         SetKeyboardState(&[0; 256]);
+    });
+}
+
+#[test]
+fn files_go_to_the_node_under_the_pointer() {
+    use crate::files::shell_data;
+    on_hidden_desktop(|| {
+        let stage = Stage::new(options());
+        let target = stage.opened._target.clone().expect("the window takes files");
+        let data = shell_data(r"C:\Windows", &["explorer.exe", "System32"]);
+        let at = |place| {
+            let mut at = point_in(stage.at(place));
+            ClientToScreen(stage.handle(), &mut at);
+            POINTL { x: at.x, y: at.y }
+        };
+        let offered = DROPEFFECT_COPY | DROPEFFECT_LINK | 2;
+        // SAFETY: the data lives until the end, and the effect is a place for a number.
+        unsafe {
+            let mut effect = offered;
+            assert_eq!(target.DragEnter(data.as_ptr(), 1, at(EMPTY), &mut effect).0, 0);
+            assert_eq!(effect, DROPEFFECT_NONE, "nothing takes them here");
+            effect = offered;
+            assert_eq!(target.DragOver(1, at(TAKES_FILES), &mut effect).0, 0);
+            assert_eq!(effect, DROPEFFECT_COPY);
+            assert_eq!(target.DragLeave().0, 0);
+            effect = offered;
+            assert_eq!(target.DragOver(1, at(TAKES_FILES), &mut effect).0, 0);
+            assert_eq!(effect, DROPEFFECT_NONE, "they left");
+            assert_eq!(target.DragEnter(data.as_ptr(), 1, at(TAKES_FILES), &mut offered.clone()).0, 0);
+            effect = offered;
+            assert_eq!(target.Drop(data.as_ptr(), 0, at(TAKES_FILES), &mut effect).0, 0);
+            assert_eq!(effect, DROPEFFECT_COPY);
+        }
+        let files = [r"C:\Windows\explorer.exe", r"C:\Windows\System32"].map(PathBuf::from);
+        assert_eq!(stage.log.borrow().dropped, files);
     });
 }
 

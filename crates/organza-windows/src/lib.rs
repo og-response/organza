@@ -8,6 +8,7 @@ mod atlas;
 mod border;
 mod clipboard;
 mod clock;
+mod files;
 mod headless;
 mod ime;
 mod keys;
