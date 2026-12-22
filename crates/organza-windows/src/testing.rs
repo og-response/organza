@@ -51,12 +51,13 @@ fn leave_the_desktop() {
 }
 
 /// Runs `test` on a thread of its own, on a desktop that nobody sees. The thread
-/// stays afterwards: one that had a window may never end, as the system's text
-/// services wait in it.
+/// stays afterwards, and so does a window of it: the system's text services stop
+/// with the last window or with the thread, and may wait for themselves then.
 pub(crate) fn on_hidden_desktop(test: impl FnOnce() + Send + 'static) {
     let (tell, told) = mpsc::channel();
     thread::spawn(move || {
         leave_the_desktop();
+        plain_window(RECT::default());
         let _ = tell.send(catch_unwind(AssertUnwindSafe(test)));
         loop {
             thread::park();
