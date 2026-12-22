@@ -54,7 +54,7 @@ jobs:
       - name: Summary
         shell: bash
         run: $(command -v python3 || command -v python) bench/ci_summary.py bench-out/*.json | tee -a "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@v7
         with:
           name: bench-${{ matrix.os }}
           path: bench-out/
