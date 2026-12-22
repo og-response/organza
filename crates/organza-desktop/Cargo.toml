@@ -21,6 +21,9 @@ harfrust = { version = "0.5.2", default-features = false }
 winit = "0.30.13"
 arboard = { version = "3.7", default-features = false, features = ["wayland-data-control"] }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+organza-linux.workspace = true
+
 # One graphics API per system. Not Vulkan on Windows: Intel's driver crashes there.
 [target.'cfg(target_vendor = "apple")'.dependencies]
 wgpu = { version = "30.0.1", default-features = false, features = ["metal"] }

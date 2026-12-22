@@ -16,6 +16,7 @@ use winit::keyboard::{Key as WinitKey, KeyCode, NamedKey, PhysicalKey};
 use winit::window::{CursorIcon, Icon, ResizeDirection, Theme, Window, WindowAttributes, WindowId};
 
 use crate::clipboard::SystemClipboard;
+use crate::file_dialog;
 use crate::renderer::Renderer;
 use crate::text::Text;
 use organza_shell::{Edge, KeyName, KeyPress, Modifiers, Shell, Turn, Wheel, queue};
@@ -498,6 +499,9 @@ impl Live {
                     report(self.window.drag_window());
                 }
             }
+        }
+        if let Some((id, dialog)) = self.shell.take_file_dialog() {
+            file_dialog::show(file_dialog::parent(&self.window, event_loop), id, dialog);
         }
     }
 

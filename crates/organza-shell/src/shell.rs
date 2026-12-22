@@ -6,7 +6,9 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use organza::{App, EditCommand, Event, FrameInfo, Key, Menu, Point, Size, Trim, Ui, WindowCommand};
+use organza::{
+    App, EditCommand, Event, FileDialog, FileDialogId, FrameInfo, Key, Menu, Point, Size, Trim, Ui, WindowCommand,
+};
 
 use crate::keys;
 
@@ -215,6 +217,11 @@ impl Shell {
             self.held = false;
         }
         commands
+    }
+
+    /// The next dialog of the system to show for the page. Its answer goes to [`Ui::answer_file_dialog`].
+    pub fn take_file_dialog(&mut self) -> Option<(FileDialogId, FileDialog)> {
+        self.ui.take_file_dialog()
     }
 
     /// Whether the window is maximized now.

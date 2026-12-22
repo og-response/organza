@@ -5,6 +5,7 @@
 
 mod atlas;
 mod clipboard;
+mod file_dialog;
 mod headless;
 mod renderer;
 mod text;
