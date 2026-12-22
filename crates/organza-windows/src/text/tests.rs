@@ -22,6 +22,22 @@ fn named(family: &str) -> FontSpec {
     FontSpec { family: Some(family.into()), ..FontSpec::default() }
 }
 
+/// What makes the first page quick.
+#[test]
+fn a_font_is_opened_when_a_text_needs_it_and_a_glyph_is_drawn_when_it_is_painted() {
+    let (renderer, mut text) = text_system();
+    assert_eq!(text.faces.count(), 0);
+    let (plain, bold) = (text.font(&FontSpec::default()), text.font(&FontSpec { weight: 600, ..FontSpec::default() }));
+    assert_eq!(text.faces.count(), 2);
+    let runs = SHOWN.iter().flat_map(|source| [text.shape(plain, 14., source), text.shape(bold, 20., source)]);
+    let glyphs: Vec<_> = runs.collect::<Vec<_>>().into_iter().flat_map(|run| run.glyphs).collect();
+    assert!(!glyphs.is_empty() && text.glyphs.is_empty() && renderer.atlases().0.borrow().view().is_none());
+    assert!(glyphs.iter().filter_map(|&glyph| text.glyph(key(glyph, 14.))).count() > 100);
+    assert!((text.faces.count(), text.fonts.has_asked()) == (2, false), "both fonts have every character");
+    text.shape(plain, 14., "\u{4e2d}");
+    assert!((text.faces.count(), text.fonts.has_asked()) == (3, true));
+}
+
 /// The key of `glyph` at `size`, on whole pixels.
 fn key(glyph: ShapedGlyph, size: f32) -> GlyphKey {
     let (size_bits, scale_bits) = (size.to_bits(), 1f32.to_bits());

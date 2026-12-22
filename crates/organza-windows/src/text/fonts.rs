@@ -169,6 +169,12 @@ impl Fonts {
         })
     }
 
+    /// Whether the system was asked for the font of a character.
+    #[cfg(test)]
+    pub fn has_asked(&self) -> bool {
+        self.fallback.get().is_some()
+    }
+
     /// Every font that is installed, as its file has it.
     #[cfg(test)]
     pub fn every_face(&self) -> Vec<Com<IDWriteFontFace5>> {

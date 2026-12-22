@@ -236,6 +236,12 @@ impl Faces {
         font_id(index, features)
     }
 
+    /// How many faces are open.
+    #[cfg(test)]
+    pub fn count(&self) -> usize {
+        self.list.len()
+    }
+
     /// Forgets what each face can read again.
     pub fn release(&mut self) {
         self.list.iter_mut().for_each(Face::release);
