@@ -214,6 +214,20 @@ impl Frame {
     }
 }
 
+#[cfg(test)]
+impl Frame {
+    /// The surface of the shadow at a place around the window, and that place on it.
+    pub(super) fn shadow_at(&self, (x, y): (i32, i32)) -> Option<(Id, (f64, f64))> {
+        let (width, height) = self.drawn.as_ref()?.size;
+        self.sides.iter().find_map(|(side, part)| {
+            let ((left, top), size) = side.place((width, height + HEIGHT));
+            let (x, y) = (x - left, y - top);
+            let is_there = (0..size.0).contains(&x) && (0..size.1).contains(&y);
+            is_there.then(|| (part.surface.id(), (x.into(), y.into())))
+        })
+    }
+}
+
 /// The edge of a window of this size, with its bar, that is nearest to a place around it.
 fn edge_at((x, y): (f64, f64), (width, height): (i32, i32)) -> Option<Edge> {
     let (width, height) = (f64::from(width), f64::from(height));

@@ -290,7 +290,7 @@ fn a_window_draws_its_title_bar_where_the_compositor_draws_none() {
     user.move_to((200., 118.));
     stage.run_until("a button that does not", |_| pixel(CLOSE) == plain);
 
-    // The bar moves the window, and the shadow resizes it.
+    // The bar moves the window.
     user.button(true);
     for step in 1..=11 {
         user.move_to((200. + 5. * step as f32, 118. + 2. * step as f32));
@@ -299,11 +299,23 @@ fn a_window_draws_its_title_bar_where_the_compositor_draws_none() {
     user.button(false);
     stage.run_until("a window elsewhere", |_| pixel((549., 456.)) == testing::PAGE);
     assert_eq!(pixel((120., 300.)), DESKTOP);
-    user.move_to((553., 460.));
+
+    // The shadow resizes it. Sway 1.9 tells no window of a pointer beside its own box, so the button goes down over
+    // the page, and the window hears of a pointer at the corner of its shadow.
+    user.move_to((500., 400.));
     stage.run_for(Duration::from_millis(50));
     user.button(true);
     stage.run_for(Duration::from_millis(50));
-    user.move_to((603., 490.));
+    {
+        let state = &mut *window.state.borrow_mut();
+        let corner = state.frame.as_ref().and_then(|frame| frame.shadow_at((403, 339)));
+        assert!(corner.is_some());
+        state.point_at_frame(corner);
+        state.press_on_frame(true, true, 0);
+        state.point_at_frame(None);
+    }
+    stage.run_for(Duration::from_millis(50));
+    user.move_to((550., 430.));
     stage.run_until("a larger window", |stage| {
         let (width, height) = stage.size();
         (width - 450.).abs() < 6. && (height - 330.).abs() < 6.
