@@ -6,6 +6,7 @@ use std::ptr;
 
 use organza::text::{FontId, FontMetrics};
 
+use super::colour::Colours;
 use super::outline::Outlines;
 use super::script::Script;
 use crate::sys::com::Com;
@@ -52,6 +53,8 @@ pub(super) struct Face {
     /// The scripts that the font kerns by its `kern` table alone, which DirectWrite leaves to the one who asks.
     old_kerning: [bool; Script::TAGS.len()],
     outlines: OnceCell<Outlines>,
+    /// `None` when no glyph has colours of its own.
+    colours: OnceCell<Option<Colours>>,
 }
 
 impl Face {
@@ -72,7 +75,15 @@ impl Face {
         let pairs = unsafe { face.HasKerningPairs() } != 0;
         let gpos = pairs.then(|| Table::read(&face, *b"GPOS")).flatten();
         let old_kerning = Script::TAGS.map(|script| pairs && !gpos.as_ref().is_some_and(|t| kerns(t.bytes(), script)));
-        Face { units, space: (space, advance), style, old_kerning, outlines: OnceCell::new(), face }
+        Face {
+            units,
+            space: (space, advance),
+            style,
+            old_kerning,
+            outlines: OnceCell::new(),
+            colours: OnceCell::new(),
+            face,
+        }
     }
 
     /// The face as the oldest interface, which most calls take.
@@ -106,9 +117,16 @@ impl Face {
         self.outlines.get_or_init(|| Outlines::of(self))
     }
 
+    /// The colours of the glyphs that have some of their own.
+    pub fn colours(&self) -> Option<&Colours> {
+        // SAFETY: the call takes nothing.
+        let coloured = || unsafe { self.face.IsColorFont() } != 0;
+        self.colours.get_or_init(|| coloured().then(|| Colours::of(self))).as_ref()
+    }
+
     /// Forgets what can be read from the font again.
     pub fn release(&mut self) {
-        self.outlines = OnceCell::new();
+        (self.outlines, self.colours) = Default::default();
     }
 }
 

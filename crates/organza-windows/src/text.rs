@@ -7,10 +7,12 @@
 //! - `faces` holds the faces in use, and what is read from each.
 //! - `shape` splits a text into runs, has DirectWrite shape them, and puts their glyphs in the order they are seen in.
 //! - `outline` reads the outline of a glyph, and `raster` draws it: grey, without hints, at a quarter of a pixel.
+//! - `colour` draws emoji: layers of outlines, or pictures.
 //!
 //! What a text needs is made when the first one needs it, and [`TextBackend::release`] gives back all of it that can
 //! be made again: the atlases, what was read from the fonts and the memory that shaping keeps.
 
+mod colour;
 mod faces;
 mod fonts;
 mod outline;
@@ -32,8 +34,9 @@ use fonts::Fonts;
 use raster::{Placed, Raster, fits};
 use shape::Shaper;
 
-/// The longest side of a glyph that an atlas of masks can hold, in pixels.
+/// The longest side of a glyph that an atlas of masks and one of emoji can hold, in pixels.
 const MOST_MASK: usize = 4095;
+const MOST_COLOUR: usize = 2047;
 
 /// The text system: fonts, shaping and glyphs. Build it with [`Text::new`] for the system's fonts,
 /// [`Text::with_app_fonts`] to add those the app ships, or [`Text::with_fonts`] for those alone.
@@ -95,6 +98,11 @@ impl Text {
         let size = f32::from_bits(key.size_bits) * f32::from_bits(key.scale_bits);
         if !(size.is_finite() && size > 0.) {
             return Ok(None);
+        }
+        if let Some(colours) = face.colours().filter(|colours| colours.has(face, key.glyph)) {
+            let picture = colours.draw(face, face.outlines(), key.glyph, size, MOST_COLOUR, &mut self.raster);
+            self.raster.trim();
+            return picture.map_or(Ok(None), |picture| place(&self.colour, picture.bounds, &picture.pixels, true));
         }
         let shift = f32::from(key.subpixel) / SUBPIXEL_VARIANTS;
         self.raster.steps.clear();
@@ -165,16 +173,25 @@ impl TextBackend for Text {
         if let Some(&glyph) = self.glyphs.get(&key) {
             return glyph;
         }
-        match self.draw(key) {
-            Ok(glyph) => {
-                self.glyphs.insert(key, glyph);
-                glyph
+        // A glyph with colours of its own is drawn on whole pixels, once for all its phases.
+        let whole = GlyphKey { subpixel: 0, ..key };
+        let coloured = |face: &faces::Face| face.colours().is_some_and(|colours| colours.has(face, key.glyph));
+        let shared = key.subpixel != 0 && self.faces.get(key.font).is_some_and(coloured);
+        let glyph = if shared {
+            self.glyph(whole)
+        } else {
+            match self.draw(key) {
+                Ok(glyph) => glyph,
+                Err(NoRoom) => {
+                    self.out_of_room = true;
+                    return None;
+                }
             }
-            Err(NoRoom) => {
-                self.out_of_room = true;
-                None
-            }
+        };
+        if glyph.is_some() || !shared || self.glyphs.contains_key(&whole) {
+            self.glyphs.insert(key, glyph);
         }
+        glyph
     }
 
     fn mask(&mut self, width: usize, height: usize, coverage: &[u8]) -> Option<[u16; 4]> {
