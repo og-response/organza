@@ -195,7 +195,10 @@ pub fn show(renderer: &mut Renderer, ui: &Ui) {
     if let Some(ready) = renderer.frame_ready() {
         assert_eq!(WaitForSingleObject(ready, 2000), 0, "the window takes no frame");
     }
-    assert!(renderer.present(ui).unwrap(), "the frame is shown");
+    let shown = renderer.present(ui).unwrap();
+    let made_anew = renderer.window.as_ref().unwrap().screen.is_none();
+    let why = if made_anew { "the device was made anew" } else { "the system says that nothing of it is seen" };
+    assert!(shown, "the frame is not shown: {why}, software {}", renderer.software);
 }
 
 /// The pixels of the last frame in the window.
