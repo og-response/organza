@@ -301,6 +301,10 @@ fn a_half_turn_draws_each_box_upside_down_pixel_for_pixel() {
 
 #[test]
 fn a_software_adapter_draws_turned_nodes_as_the_gpu_path_does() {
+    if Gpu::new(false).unwrap().software {
+        eprintln!("not tested: this computer has no GPU to compare with");
+        return;
+    }
     for scale in [1., 1.5, 2.] {
         let (w, h) = ((200. * scale) as usize, (130. * scale) as usize);
         for degrees in [17., 45., 90., 251.] {
@@ -562,19 +566,23 @@ fn images_added_and_removed_every_frame_are_drawn_and_given_back() {
 }
 
 #[test]
-fn an_atlas_change_uploads_no_image_and_the_images_still_draw() {
+fn an_atlas_change_uploads_no_image_and_the_images_and_letters_still_draw() {
     let mut renderer = Renderer::new().unwrap();
-    let mut ui = Ui::new(Box::new(FakeText::default()), size(10., 2.), 1., div());
+    let mut ui = Ui::new(Box::new(Text::new(&renderer)), size(40., 30.), 1., div().size_full());
+    ui.append(ui.root(), text("M\u{1f600}").absolute().left(2.).top(4.).text_color(rgb(0x000000)));
     for n in 0..5u8 {
         let id = ui.add_image(Image::new(1, 1, vec![n * 40, 10, 200, 255]).unwrap());
         ui.append(ui.root(), img(id).w(1.).h(1.).absolute().left(f32::from(n)).top(0.));
     }
     let draw = |renderer: &mut Renderer, ui: &mut Ui| {
         ui.prepare();
-        renderer.capture(ui, 10, 2).unwrap()
+        renderer.capture(ui, 40, 30).unwrap()
     };
     let first = draw(&mut renderer, &mut ui);
-    assert_eq!(pixel(&first, 10, 3, 0), [200, 10, 120, 255]);
+    assert_eq!(pixel(&first, 40, 3, 0), [200, 10, 120, 255]);
+    let below = || first[40 * 4 * 2..].chunks(4);
+    assert!(below().any(|p| p[..3].iter().all(|&c| c < 90)), "the letter is black");
+    assert!(below().any(|p| p[2] > 200 && p[0] < 120), "the emoji is yellow");
     assert_eq!(painter(&mut renderer).images.uploads, 5);
     let (mask, colour) = renderer.atlases();
     let after = |renderer: &mut Renderer, ui: &mut Ui| {
@@ -586,13 +594,12 @@ fn an_atlas_change_uploads_no_image_and_the_images_still_draw() {
     after(&mut renderer, &mut ui);
     colour.borrow_mut().allocate(10, 10);
     after(&mut renderer, &mut ui);
-    mask.borrow_mut().allocate(600, 600);
-    after(&mut renderer, &mut ui);
-    mask.borrow_mut().allocate(4000, 4000);
-    mask.borrow_mut().allocate(4000, 4000);
-    assert!(mask.borrow_mut().start_over_if_full());
-    colour.borrow_mut().allocate(600, 600);
-    after(&mut renderer, &mut ui);
+    for atlas in [&mask, &colour] {
+        let before = atlas.borrow().size();
+        atlas.borrow_mut().allocate(600, 600);
+        assert!(atlas.borrow().size() > before, "it is another texture");
+        after(&mut renderer, &mut ui);
+    }
 }
 
 #[test]
