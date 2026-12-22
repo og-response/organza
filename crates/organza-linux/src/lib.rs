@@ -30,6 +30,8 @@ mod uris;
 mod wayland;
 #[cfg(target_os = "linux")]
 mod window;
+#[cfg(target_os = "linux")]
+mod x11;
 
 pub use file_dialog::choose_files;
 #[cfg(target_os = "linux")]

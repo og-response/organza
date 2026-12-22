@@ -625,7 +625,7 @@ pub fn of_screen(table: &InstanceTable, device: Device) -> std::io::Result<Scree
 }
 
 /// A window, as the library of its system has it.
-#[expect(dead_code, reason = "X11 comes next")]
+#[cfg_attr(windows, expect(dead_code, reason = "the windows are those of Linux"))]
 #[derive(Clone, Copy, Debug)]
 pub enum Window {
     /// The `wl_display` and the `wl_surface` of `libwayland-client`.

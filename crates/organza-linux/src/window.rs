@@ -2,7 +2,7 @@
 //!
 //! The parts, each in its own module:
 //!
-//! - `wayland`: a system that shows windows, which is a [`Host`].
+//! - `wayland` and `x11`: the two systems that show windows, each a [`Host`].
 //! - `keyboard`: the keys of the user, which both give as numbers.
 //!
 //! [`Live`] is the page and what draws it. One step of the loop gives it what the
@@ -31,7 +31,7 @@ use organza_shell::{Edge, KeyPress, Modifiers, Shell, Turn, Wheel, queue};
 use crate::renderer::Renderer;
 use crate::sys::poll::Wait;
 use crate::text::Text;
-use crate::wayland;
+use crate::{wayland, x11};
 
 /// How long a frame that the window could not take waits before it is asked
 /// again. Each refusal in a row doubles it, up to [`LONGEST_RETRY`].
@@ -66,12 +66,12 @@ pub fn run(options: WindowOptions, build: impl FnOnce(&mut Ui) -> Box<dyn App>) 
     process::exit(0)
 }
 
-/// Opens the window in the session that this is.
+/// Opens the window in the session that this is: of Wayland, or else of X11.
 fn open(options: &WindowOptions) -> io::Result<Rc<dyn Host>> {
     if let Some(connection) = wayland::connect() {
         return Ok(wayland::Window::open(connection, options)?);
     }
-    Err(io::Error::new(io::ErrorKind::NotFound, "WAYLAND_DISPLAY names no display"))
+    Ok(x11::Window::open(options)?)
 }
 
 /// Prints `error` to stderr and exits with status 1.

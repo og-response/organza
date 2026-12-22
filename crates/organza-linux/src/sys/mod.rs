@@ -21,5 +21,6 @@ pub mod vulkan;
 #[cfg(target_os = "linux")]
 pub mod wayland;
 #[cfg(target_os = "linux")]
-#[expect(dead_code, reason = "X11 comes next")]
+pub mod xcb;
+#[cfg(target_os = "linux")]
 pub mod xkb;
