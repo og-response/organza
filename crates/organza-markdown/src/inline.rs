@@ -101,18 +101,19 @@ pub(crate) struct Reader {
 impl Reader {
     /// The runs of `text`, which is in `block`.
     pub fn runs(&mut self, text: &str, links: &mut Links, block: TopBlock) -> Vec<Inline> {
-        let mut out = Vec::new();
         self.read(text, links, block);
-        self.write(text, " ", &mut out);
-        out
+        self.write(text, " ");
+        // The list that is given out has no room to spare: most texts have one run, and are kept for long.
+        let mut runs = Vec::with_capacity(self.writer.runs.len());
+        runs.append(&mut self.writer.runs);
+        runs
     }
 
     /// Adds `text` to `out` without its styles, with the lines of the source.
     pub fn plain(&mut self, text: &str, links: &mut Links, block: TopBlock, out: &mut String) {
-        let mut runs = Vec::new();
         self.read(text, links, block);
-        self.write(text, "\n", &mut runs);
-        runs.iter().for_each(|run| out.push_str(&run.text));
+        self.write(text, "\n");
+        self.writer.runs.drain(..).for_each(|run| out.push_str(&run.text));
     }
 
     /// Gives back the memory that only a large text needs.
@@ -131,6 +132,7 @@ impl Reader {
         self.ticks.clear();
         self.ticks.shrink_to(KEPT);
         self.writer.text.shrink_to(16 * KEPT);
+        self.writer.runs.shrink_to(KEPT);
     }
 
     fn read(&mut self, text: &str, links: &mut Links, block: TopBlock) {
@@ -374,17 +376,17 @@ impl Reader {
         self.waiting.truncate(first);
     }
 
-    /// Adds the runs of `text`, as it was read, to `out`. `line_end` is what a line break of the source becomes.
-    fn write(&mut self, text: &str, line_end: &str, out: &mut Vec<Inline>) {
+    /// Makes the runs of `text`, as it was read. `line_end` is what a line break of the source becomes.
+    fn write(&mut self, text: &str, line_end: &str) {
         work::add(self.parts.len());
         let writer = &mut self.writer;
         for part in &self.parts {
             match *part {
-                Part::Text(from, to) => writer.write(&text[from..to], &self.addresses, out),
+                Part::Text(from, to) => writer.write(&text[from..to], &self.addresses),
                 Part::Chars((first, second)) => {
-                    writer.write(first.encode_utf8(&mut [0; 4]), &self.addresses, out);
+                    writer.write(first.encode_utf8(&mut [0; 4]), &self.addresses);
                     if let Some(second) = second {
-                        writer.write(second.encode_utf8(&mut [0; 4]), &self.addresses, out);
+                        writer.write(second.encode_utf8(&mut [0; 4]), &self.addresses);
                     }
                 }
                 Part::Code(from, to) => {
@@ -395,14 +397,14 @@ impl Reader {
                     let pad = usize::from(has_text && is_padded(bytes.first()) && is_padded(bytes.last()));
                     for (i, line) in text[from + pad..to - pad].split('\n').enumerate() {
                         if i > 0 {
-                            writer.write(" ", &self.addresses, out);
+                            writer.write(" ", &self.addresses);
                         }
-                        writer.write(line, &self.addresses, out);
+                        writer.write(line, &self.addresses);
                     }
                     writer.now.code = false;
                 }
-                Part::Space => writer.write(line_end, &self.addresses, out),
-                Part::Break => writer.write("\n", &self.addresses, out),
+                Part::Space => writer.write(line_end, &self.addresses),
+                Part::Break => writer.write("\n", &self.addresses),
                 Part::Marks(k) => {
                     let marks = &self.marks[k];
                     writer.open.bold -= marks.ended.bold;
@@ -410,14 +412,14 @@ impl Reader {
                     writer.open.strike -= marks.ended.strike;
                     writer.restyle();
                     for _ in 0..marks.left {
-                        writer.write(char::from(marks.byte).encode_utf8(&mut [0; 4]), &self.addresses, out);
+                        writer.write(char::from(marks.byte).encode_utf8(&mut [0; 4]), &self.addresses);
                     }
                     writer.open.bold += marks.started.bold;
                     writer.open.italic += marks.started.italic;
                     writer.open.strike += marks.started.strike;
                     writer.restyle();
                 }
-                Part::Open { image } => writer.write(if image { "![" } else { "[" }, &self.addresses, out),
+                Part::Open { image } => writer.write(if image { "![" } else { "[" }, &self.addresses),
                 Part::Link(k) => {
                     writer.links.push(k);
                     writer.now.link = Some(k);
@@ -428,7 +430,7 @@ impl Reader {
                 }
             }
         }
-        writer.finish(&self.addresses, out);
+        writer.finish(&self.addresses);
         writer.style = Style::default();
     }
 }
@@ -461,6 +463,7 @@ impl Marks {
 /// Puts text of one style together into runs.
 #[derive(Default)]
 struct Writer {
+    runs: Vec<Inline>,
     /// The text of the run that is not finished yet, and its style.
     text: String,
     style: Style,
@@ -487,11 +490,11 @@ impl Writer {
         self.now.strike = self.open.strike > 0;
     }
 
-    fn write(&mut self, text: &str, addresses: &[Rc<str>], out: &mut Vec<Inline>) {
+    fn write(&mut self, text: &str, addresses: &[Rc<str>]) {
         let address = |s: Style| s.link.map(|k| &addresses[k]);
         let same = |a: Style, b: Style| a == Style { link: a.link, ..b } && address(a) == address(b);
         if self.style != self.now && !same(self.style, self.now) {
-            self.finish(addresses, out);
+            self.finish(addresses);
             self.style = self.now;
         }
         work::add(text.len());
@@ -499,11 +502,11 @@ impl Writer {
     }
 
     /// Ends the run.
-    fn finish(&mut self, addresses: &[Rc<str>], out: &mut Vec<Inline>) {
+    fn finish(&mut self, addresses: &[Rc<str>]) {
         if !self.text.is_empty() {
             let Style { bold, italic, strike, code, link } = self.style;
             let link = link.map(|k| addresses[k].clone());
-            out.push(Inline { text: self.text.as_str().into(), bold, italic, code, strike, link });
+            self.runs.push(Inline { text: self.text.as_str().into(), bold, italic, code, strike, link });
             self.text.clear();
         }
     }
