@@ -83,3 +83,5 @@ and [ROADMAP.md](ROADMAP.md#done).
   of a list are chosen, and which controls cannot be used now.
 - macOS: the page and the app get the keys of the menu bar's own items, such as Command-W and Command-A, before the bar
   does. An app with tabs can close one with Command-W.
+- `Theme::open_menu` in `organza-widgets`: a context menu at a point of the window, made of the same `Menu` as the menu
+  bar. `MenuItem::danger`, `Theme::danger` and `Key::label`, the text of a key such as `⇧⌘N`, come with it.

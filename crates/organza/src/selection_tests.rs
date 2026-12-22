@@ -209,6 +209,19 @@ fn copy_takes_the_page_text_and_leaves_the_clipboard_alone_without_one() {
 }
 
 #[test]
+fn an_open_menu_has_the_copy_key_and_not_the_text_selected_behind_it() {
+    let mut ui = ui(three());
+    drag(&mut ui, at(10., 10.), at(25., 10.));
+    let tip = ui.open_overlay(div().w(20.).h(20.), Overlay::default());
+    assert!(ui.takes_edit(&EditCommand::Copy), "a tooltip takes no keys");
+    let menu = ui.open_overlay(div().w(20.).h(20.), Overlay { modal: true, ..Default::default() });
+    assert!(!ui.takes_edit(&EditCommand::Copy) && !ui.takes_edit(&EditCommand::SelectAll));
+    ui.close_overlay(menu);
+    ui.close_overlay(tip);
+    assert!(ui.takes_edit(&EditCommand::Copy) && ui.takes_edit(&EditCommand::SelectAll));
+}
+
+#[test]
 fn select_all_takes_the_whole_region_that_has_a_selection() {
     let mut ui = ui(three());
     assert!(!ui.edit(EditCommand::SelectAll));

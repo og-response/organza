@@ -22,6 +22,8 @@ pub struct Theme {
     pub accent: Color,
     /// Text and marks drawn on the accent colour.
     pub on_accent: Color,
+    /// The words of what takes something away, such as Delete in a menu.
+    pub danger: Color,
     /// The fill of a hovered button or menu option.
     pub hover: Color,
     /// The fill of a pressed button or menu option.
@@ -45,6 +47,7 @@ impl Theme {
             muted: rgb(0x64748b),
             accent: rgb(0x0f172a),
             on_accent: rgb(0xffffff),
+            danger: rgb(0xdc2626),
             hover: rgb(0xf1f5f9),
             pressed: rgb(0xe2e8f0),
             focus: rgb(0x2563eb),
@@ -63,6 +66,7 @@ impl Theme {
             muted: rgb(0x94a3b8),
             accent: rgb(0xe2e8f0),
             on_accent: rgb(0x0f172a),
+            danger: rgb(0xf87171),
             hover: rgb(0x334155),
             pressed: rgb(0x475569),
             focus: rgb(0x60a5fa),

@@ -248,3 +248,22 @@ fn the_key_names_are_single_characters_and_the_listed_names() {
     assert!(!is_key_name("notarealkey"));
     assert!(!is_key_name(""));
 }
+
+#[test]
+fn a_key_is_shown_as_the_system_shows_it() {
+    let shown = |key: &Key| (key.label_on(true), key.label_on(false));
+    let new = Key { name: "n".into(), shift: true, command: true, ..Default::default() };
+    assert_eq!(shown(&new), ("⇧⌘N".into(), "Ctrl+Shift+N".into()));
+    let all = Key { name: "pageup".into(), shift: true, control: true, option: true, command: true };
+    assert_eq!(shown(&all), ("⌃⌥⇧⌘⇞".into(), "Ctrl+Alt+Shift+Page Up".into()));
+    for &name in KEY_NAMES {
+        let (mac, other) = shown(&Key { name: name.into(), ..Default::default() });
+        assert!(mac != name && other != name, "{name} has a sign and a word");
+    }
+}
+
+#[test]
+fn an_item_that_takes_something_away_says_so() {
+    assert!(!MenuItem::new("Open", |_: &mut Ui| {}).is_danger());
+    assert!(MenuItem::new("Delete", |_: &mut Ui| {}).danger().is_danger());
+}

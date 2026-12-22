@@ -1,7 +1,8 @@
 //! Every ready-made widget in its states, written to PNGs without a window:
-//! `cargo run -p organza-macos --example widgets -- OUT.png [--dark]`. Three
+//! `cargo run -p organza-macos --example widgets -- OUT.png [--dark]`. Four
 //! sheets are written: OUT.png with a tooltip under the pointer, OUT-menu.png
-//! with the select menu open, and OUT-dialog.png with a dialog open. A modal
+//! with the select menu open, OUT-context.png with a context menu, and
+//! OUT-dialog.png with a dialog open. A modal
 //! overlay takes the pointer, so a tooltip closes when a menu or a dialog
 //! opens, and each of those states needs its own sheet.
 
@@ -9,7 +10,7 @@
 fn main() {
     use std::path::PathBuf;
 
-    use organza::{El, Event, FONT_SEMIBOLD, Key, Slot, Ui, div, point, text};
+    use organza::{El, Event, FONT_SEMIBOLD, Key, Menu, MenuItem, Slot, Ui, div, point, text};
     use organza_macos::WindowOptions;
     use organza_widgets::Theme;
 
@@ -17,7 +18,8 @@ fn main() {
     #[derive(Clone, Copy)]
     enum State {
         Tooltip,
-        Menu,
+        Select,
+        Context,
         Dialog,
     }
 
@@ -34,7 +36,9 @@ fn main() {
         ..Default::default()
     };
     let stem = path.file_stem().expect("a file name").to_string_lossy().into_owned();
-    for (state, suffix) in [(State::Tooltip, ""), (State::Menu, "-menu"), (State::Dialog, "-dialog")] {
+    let states =
+        [(State::Tooltip, ""), (State::Select, "-menu"), (State::Context, "-context"), (State::Dialog, "-dialog")];
+    for (state, suffix) in states {
         let out = path.with_file_name(format!("{stem}{suffix}.png"));
         let theme = theme.clone();
         organza_macos::snapshot(&options, 2., 2, &out, move |ui| {
@@ -116,9 +120,13 @@ fn main() {
                 let at = ui.bounds(target).expect("laid out");
                 ui.dispatch(Event::MouseMove { pos: point(at.x + at.w / 2., at.y + at.h / 2.) });
             }
-            State::Menu => {
+            State::Select => {
                 let field = select.get().expect("the select is mounted");
                 ui.focus(field);
+                ui.key(&Key { name: "down".into(), ..Default::default() });
+            }
+            State::Context => {
+                theme.open_menu(ui, point(160., 120.), note_menu());
                 ui.key(&Key { name: "down".into(), ..Default::default() });
             }
             State::Dialog => {
@@ -126,6 +134,19 @@ fn main() {
             }
         }
         ui.prepare();
+    }
+
+    fn note_menu() -> Menu {
+        let item = |title: &str| MenuItem::new(title, |_: &mut Ui| {});
+        let key = |name: &str, shift| Key { name: name.into(), command: true, shift, ..Default::default() };
+        Menu::new("Note")
+            .item(item("Open").shortcut(key("o", false)))
+            .item(item("Open in a New Window").shortcut(key("o", true)))
+            .separator()
+            .item(item("Copy").shortcut(key("c", false)))
+            .item(item("Paste").shortcut(key("v", false)).enabled_when(|_| false))
+            .separator()
+            .item(item("Delete").shortcut(key("backspace", false)).danger())
     }
 
     fn dialog_content(theme: &Theme) -> El {

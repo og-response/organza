@@ -149,14 +149,19 @@ impl Ui {
 
     /// Whether [`Ui::edit`] has something to do for `command` now: any command
     /// while a text input has the focus, and without one, copying and
-    /// selecting all while text of the page is selected.
+    /// selecting all while text of the page is selected and no modal overlay
+    /// is open above it.
     pub fn takes_edit(&self, command: &crate::EditCommand) -> bool {
         use crate::EditCommand::{Copy, SelectAll};
         self.focused_host() != NONE || (matches!(command, Copy | SelectAll) && self.has_selected_text())
     }
 
+    /// Whether text of the page is selected, in a part of it that has the keyboard: not behind an open menu.
     fn has_selected_text(&self) -> bool {
-        self.selection.as_ref().is_some_and(|s| self.is_shown(s.region.idx) && s.parts.values().any(|r| !r.is_empty()))
+        self.selection.as_ref().is_some_and(|s| {
+            let region = s.region.idx;
+            self.is_shown(region) && self.in_focus_scope(region) && s.parts.values().any(|r| !r.is_empty())
+        })
     }
 
     /// Copies the selected text of the page. Returns whether there was any.

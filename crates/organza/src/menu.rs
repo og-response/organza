@@ -46,13 +46,14 @@ pub struct MenuItem {
     key: Option<Key>,
     action: Option<Action>,
     enabled: Option<Enabled>,
+    danger: bool,
 }
 
 impl MenuItem {
     /// An item titled `title` that runs `action` when chosen. It is always
     /// enabled until [`MenuItem::enabled_when`] says otherwise.
     pub fn new(title: impl Into<String>, action: impl Fn(&mut Ui) + 'static) -> MenuItem {
-        MenuItem { title: title.into(), key: None, action: Some(Rc::new(action)), enabled: None }
+        MenuItem { title: title.into(), key: None, action: Some(Rc::new(action)), enabled: None, danger: false }
     }
 
     /// The key that runs the item. Its letters are matched without regard to
@@ -70,9 +71,16 @@ impl MenuItem {
         self
     }
 
+    /// Marks an item that takes something away, such as Delete. A menu that the
+    /// app draws shows it in a colour that warns. The menu bar does not.
+    pub fn danger(mut self) -> MenuItem {
+        self.danger = true;
+        self
+    }
+
     /// A separator: no title, no key, and nothing to run.
     pub(crate) fn separator() -> MenuItem {
-        MenuItem { title: String::new(), key: None, action: None, enabled: None }
+        MenuItem { title: String::new(), key: None, action: None, enabled: None, danger: false }
     }
 
     /// The title the item shows. Empty for a separator.
@@ -88,6 +96,11 @@ impl MenuItem {
     /// Whether the entry is a separator line rather than an item.
     pub fn is_separator(&self) -> bool {
         self.action.is_none()
+    }
+
+    /// Whether the item takes something away. See [`MenuItem::danger`].
+    pub fn is_danger(&self) -> bool {
+        self.danger
     }
 
     /// Whether the item can run now.
@@ -115,7 +128,7 @@ pub fn shortcut(menus: &[Menu], ui: &Ui, key: &Key) -> Option<Action> {
     menus
         .iter()
         .flat_map(|menu| &menu.items)
-        .find(|item| item.key().is_some_and(|k| same_key(k, key)) && item.is_enabled(ui))
+        .find(|item| item.key().is_some_and(|k| k.is_press_of(key)) && item.is_enabled(ui))
         .and_then(|item| item.action.clone())
 }
 
@@ -128,17 +141,7 @@ pub(crate) fn input_takes(ui: &Ui, key: &Key) -> bool {
 /// Whether some item of `menus` has `key` as its shortcut, enabled or not.
 /// The menu bar asks this before it lets a key reach a menu.
 pub fn has_shortcut(menus: &[Menu], key: &Key) -> bool {
-    menus.iter().flat_map(|menu| &menu.items).any(|item| item.key().is_some_and(|k| same_key(k, key)))
-}
-
-/// Whether `a` and `b` are the same key press: the same name, ignoring the
-/// case of letters, and the same modifiers.
-pub(crate) fn same_key(a: &Key, b: &Key) -> bool {
-    a.name.eq_ignore_ascii_case(&b.name)
-        && a.shift == b.shift
-        && a.control == b.control
-        && a.option == b.option
-        && a.command == b.command
+    menus.iter().flat_map(|menu| &menu.items).any(|item| item.key().is_some_and(|k| k.is_press_of(key)))
 }
 
 /// The Command shortcuts that a text input takes as edits.

@@ -52,7 +52,8 @@ app. Speed claims are measured.
   No drag preview picture yet
 - Overlays anchored to a node: they follow it and stay in the window
 - Ready-made widgets: button, primary button, text field, checkbox, switch,
-  slider, select, dialog, tooltip, scroll area (its thumb is the scrollbar)
+  slider, select, context menu, dialog, tooltip, scroll area (its thumb is the
+  scrollbar)
 - Selecting and copying text outside inputs, across elements (`El::selectable`)
 - Markdown with code colours and tables, updated in place while it streams in
   (`organza-markdown`)

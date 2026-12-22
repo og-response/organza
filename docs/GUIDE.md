@@ -1194,6 +1194,36 @@ is resized or the page scrolls. A tooltip is anchored centred under its element,
 nothing. Handlers add up: an `on_click` or `on_hover` set on a widget or an
 element with a tooltip runs next to the widget's own.
 
+`Theme::open_menu(ui, at, menu)` opens a context menu at a point of the window, or as
+near as it fits. It takes the `Menu` that the [menu bar](#menus) takes, so one function
+can make the items of both:
+
+```rust
+use organza::{El, Key, Menu, MenuItem, PointerButton, PressEvent, Ui, div, text};
+use organza_widgets::Theme;
+
+fn note(theme: Theme, title: &'static str) -> El {
+    div().h(28.).child(text(title)).on_press(move |ui: &mut Ui, _, press: PressEvent| {
+        if press.button != PointerButton::Secondary {
+            return false;
+        }
+        let copy = Key { name: "c".into(), command: true, ..Default::default() };
+        let menu = Menu::new(title)
+            .item(MenuItem::new("Open", move |_: &mut Ui| println!("open {title}")))
+            .item(MenuItem::new("Copy", move |_: &mut Ui| println!("copy {title}")).shortcut(copy))
+            .separator()
+            .item(MenuItem::new("Delete", move |_: &mut Ui| println!("delete {title}")).danger());
+        theme.open_menu(ui, press.pos, menu);
+        true
+    })
+}
+```
+
+A click, Enter, Space or the item's own key closes the menu, gives the focus back and
+runs the item. The arrows, Home, End and the first letter move the highlight, and the
+pointer moves the same one. `Key::label` is the text of a key in it: `⇧⌘N` on macOS and
+`Ctrl+Shift+N` elsewhere. A menu has no submenus and no check marks yet.
+
 `Theme::open_dialog(ui, content)` puts `content` in a centred panel over a
 dimmed modal backdrop, and a press on the backdrop or Escape closes it. The
 panel keeps 24 px from each window edge. Its content keeps 24 px from the

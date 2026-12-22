@@ -52,6 +52,49 @@ impl Key {
     pub fn modifiers(&self) -> KeyModifiers {
         KeyModifiers { shift: self.shift, control: self.control, option: self.option, command: self.command }
     }
+
+    /// Whether `other` is the same press: the same modifiers and the same
+    /// name, whatever the case of a letter.
+    pub fn is_press_of(&self, other: &Key) -> bool {
+        self.name.eq_ignore_ascii_case(&other.name) && self.modifiers() == other.modifiers()
+    }
+
+    /// The key as a menu shows it: `⇧⌘N` on macOS, and `Ctrl+Shift+N`
+    /// elsewhere, where Control is the command key.
+    pub fn label(&self) -> String {
+        self.label_on(cfg!(target_os = "macos"))
+    }
+
+    pub(crate) fn label_on(&self, mac: bool) -> String {
+        let modifiers = if mac {
+            [(self.control, "⌃"), (self.option, "⌥"), (self.shift, "⇧"), (self.command, "⌘")]
+        } else {
+            [(self.control || self.command, "Ctrl+"), (self.option, "Alt+"), (self.shift, "Shift+"), (false, "")]
+        };
+        let mut label: String = modifiers.iter().filter(|(held, _)| *held).map(|(_, sign)| *sign).collect();
+        let (sign, word) = match self.name.as_str() {
+            "tab" => ("⇥", "Tab"),
+            "enter" => ("↩", "Enter"),
+            "space" => ("Space", "Space"),
+            "escape" => ("⎋", "Esc"),
+            "left" => ("←", "Left"),
+            "right" => ("→", "Right"),
+            "up" => ("↑", "Up"),
+            "down" => ("↓", "Down"),
+            "backspace" => ("⌫", "Backspace"),
+            "delete" => ("⌦", "Delete"),
+            "home" => ("↖", "Home"),
+            "end" => ("↘", "End"),
+            "pageup" => ("⇞", "Page Up"),
+            "pagedown" => ("⇟", "Page Down"),
+            character => {
+                label.extend(character.chars().flat_map(char::to_uppercase));
+                return label;
+            }
+        };
+        label.push_str(if mac { sign } else { word });
+        label
+    }
 }
 
 impl Ui {

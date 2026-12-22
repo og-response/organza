@@ -79,8 +79,8 @@ dependencies. The full guide is in [docs/GUIDE.md](docs/GUIDE.md).
 - **Icons and canvas**: 20 built-in SVG icons tinted like text, your own SVG
   icons (shapes without `transform`), and a canvas for lines, polygons and arcs.
 - **Widgets**: button, primary button, text field, checkbox, switch, slider,
-  select, dialog, tooltip and scroll area, drawn from a `Theme` with light and
-  dark values.
+  select, context menu, dialog, tooltip and scroll area, drawn from a `Theme`
+  with light and dark values.
 - **App**: a menu bar with App, Edit and Window menus, the app's own menus with
   shortcuts (`WindowOptions.menus`), `on_main` for updates
   from other threads, timers with `Ui::wake_at`, and `dark_appearance`.
