@@ -11,6 +11,9 @@ pub mod dbus;
 mod file_dialog;
 #[cfg(any(target_os = "linux", windows))]
 mod headless;
+#[cfg(target_os = "linux")]
+#[expect(dead_code, reason = "the window comes next")]
+mod keyboard;
 #[cfg(any(target_os = "linux", windows))]
 #[allow(unsafe_code)]
 mod renderer;

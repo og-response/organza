@@ -14,3 +14,6 @@ pub mod freetype;
 pub mod harfbuzz;
 pub mod library;
 pub mod vulkan;
+#[cfg(target_os = "linux")]
+#[expect(dead_code, reason = "the window comes next")]
+pub mod xkb;
