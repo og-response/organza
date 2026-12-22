@@ -4,6 +4,8 @@ use std::ffi::c_void;
 use std::ptr;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
+use organza::Room;
+
 use super::window::{TestWindow, last, show};
 use super::*;
 use crate::renderer::gpu::adapter;
@@ -154,4 +156,43 @@ fn a_window_finds_that_its_device_was_removed_and_shows_all_of_the_page_again() 
     ui.prepare();
     show(&mut renderer, &ui);
     assert!(*last(&renderer) == before);
+}
+
+#[test]
+fn an_atlas_that_got_no_texture_asks_for_the_letters_again() {
+    let turn = turn();
+    let (mut renderer, doomed) = doomed_renderer(&turn);
+    let atlas = renderer.mask.clone();
+    assert!(matches!(atlas.borrow_mut().allocate(8, 8), Room::At(..)));
+    // A hidden window has none, and the first letter after that makes it.
+    atlas.borrow_mut().release();
+    doomed.remove(&mut renderer);
+    assert_eq!(atlas.borrow_mut().allocate(8, 8), Room::Full, "it would fit, but for the device");
+    assert!(!atlas.borrow_mut().take_lost());
+    renderer.start_over().unwrap();
+    assert!(atlas.borrow_mut().take_lost(), "the letter is to be drawn again");
+    assert!(matches!(atlas.borrow_mut().allocate(8, 8), Room::At(..)));
+}
+
+#[test]
+fn a_window_whose_device_went_while_it_was_hidden_has_all_of_its_letters_when_it_is_shown() {
+    let turn = turn();
+    let (mut renderer, doomed) = doomed_renderer(&turn);
+    let mut ui = page_with_letters(&renderer);
+    renderer.draw_offscreen(&ui, 200, 130).unwrap();
+    let before = kept(&mut renderer);
+    ui.trim_memory(Trim::Hidden);
+    renderer.trim(Trim::Hidden);
+    doomed.remove(&mut renderer);
+    // The letters find no room, and the page goes on without them.
+    ui.prepare();
+    ui.prepare();
+    assert!(renderer.draw_offscreen(&ui, 200, 130).is_err());
+    ui.prepare();
+    // After letters found no room the page waits a while, and says until when.
+    let until = ui.take_wake().expect("the letters are owed");
+    ui.advance_to(until);
+    ui.prepare();
+    renderer.draw_offscreen(&ui, 200, 130).unwrap();
+    assert!(kept(&mut renderer) == before);
 }

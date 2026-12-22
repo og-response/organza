@@ -123,15 +123,16 @@ impl Atlas {
     }
 
     /// Finds room for a `w` by `h` rectangle. The texture is made, and it
-    /// grows until the rectangle fits or it is the largest size. A texture that the
-    /// GPU has no memory for gives no room.
+    /// grows until the rectangle fits or it is the largest size. An atlas whose texture the
+    /// GPU did not make is full: the rectangle may find room when it starts over.
     pub fn allocate(&mut self, w: usize, h: usize) -> Room {
         let limit = self.kind.sizes().1;
         if w + 1 > limit || h + 1 > limit {
             return Room::Never;
         }
         if self.gpu.is_some() && self.pixels.is_none() && !self.install(self.size) {
-            return Room::Never;
+            self.full = true;
+            return Room::Full;
         }
         loop {
             if let Some((x, y)) = self.shelves.allocate(w, h) {
@@ -176,11 +177,11 @@ impl Atlas {
     }
 
     /// The device is gone and `gpu` takes its place: the pixels are lost, and
-    /// every place handed out is stale until the text is drawn anew.
+    /// every place handed out is stale until the text is drawn anew. So is what found no room.
     pub fn move_to(&mut self, gpu: &Gpu) {
         self.settle(gpu);
         self.gpu = Some(gpu.clone());
-        if self.pixels.is_some() {
+        if self.pixels.is_some() || self.full {
             self.lose();
         }
     }
