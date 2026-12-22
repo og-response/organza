@@ -1,11 +1,13 @@
 //! Places for the tests of windows, away from the user: a desktop that nobody
 //! sees, and a program of its own with another clipboard.
+//!
+//! The user's screen stands still for a fifth of a second when a window shows on
+//! a new desktop. So all the tests have one, and take turns on it.
 
 use std::ffi::c_void;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::process::{Command, Output};
-use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::mpsc;
+use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError, mpsc};
 use std::time::Duration;
 use std::{env, process, ptr, thread};
 
@@ -16,6 +18,9 @@ const GENERIC_ALL: u32 = 0x1000_0000;
 
 /// The variable that names the test which a program was started for.
 const CHILD: &str = "ORGANZA_TEST_OF_ITS_OWN";
+
+/// The variable that names the desktop for such a program.
+const DESKTOP: &str = "ORGANZA_TEST_DESKTOP";
 
 #[allow(non_snake_case)]
 #[link(name = "user32", kind = "raw-dylib")]
@@ -41,15 +46,29 @@ unsafe extern "system" {
     fn CreateMutexW(security: *const c_void, owned: i32, name: *const u16) -> Handle;
 }
 
-/// Moves this thread to a new desktop, which the user does not see.
+/// The one desktop of the tests, which the user does not see: its handle and its name.
+fn desktop() -> &'static (usize, String) {
+    static MADE: OnceLock<(usize, String)> = OnceLock::new();
+    MADE.get_or_init(|| {
+        let name = env::var(DESKTOP).unwrap_or_else(|_| format!("organza-{}", process::id()));
+        let text = wide(&name);
+        // SAFETY: the name ends with a zero, and the rest may be null. A desktop
+        // that is there already is opened. It lives until the program ends.
+        let handle = unsafe { CreateDesktopW(text.as_ptr(), ptr::null(), ptr::null(), 0, GENERIC_ALL, ptr::null()) };
+        assert!(!handle.is_null(), "{}", std::io::Error::last_os_error());
+        (handle as usize, name)
+    })
+}
+
+/// The turn of a test on the desktop.
+fn turn() -> MutexGuard<'static, ()> {
+    static TURN: Mutex<()> = Mutex::new(());
+    TURN.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Moves this thread to the desktop of the tests.
 fn leave_the_desktop() {
-    static NUMBER: AtomicU32 = AtomicU32::new(0);
-    let number = NUMBER.fetch_add(1, Ordering::Relaxed);
-    let name = wide(&format!("organza-{}-{number}", process::id()));
-    // SAFETY: the name ends with a zero, and the rest may be null. The desktop
-    // lives until the program ends.
-    let desktop = unsafe { CreateDesktopW(name.as_ptr(), ptr::null(), ptr::null(), 0, GENERIC_ALL, ptr::null()) };
-    assert_ne!(SetThreadDesktop(desktop), 0, "{}", std::io::Error::last_os_error());
+    assert_ne!(SetThreadDesktop(desktop().0 as Handle), 0, "{}", std::io::Error::last_os_error());
 }
 
 /// `work` for another thread, which does it on the desktop of this one.
@@ -62,12 +81,14 @@ pub(crate) fn on_this_desktop(work: impl FnOnce() + Send) -> impl FnOnce() + Sen
 }
 
 /// Runs `test` on a thread of its own, on a desktop that nobody sees. The thread
-/// stays afterwards: one that had a window may never end, as the system's text
-/// services wait in it.
+/// stays afterwards, and so does a window of it: the system's text services stop
+/// with the last window or with the thread, and may wait for themselves then.
 pub(crate) fn on_hidden_desktop(test: impl FnOnce() + Send + 'static) {
+    let _turn = turn();
     let (tell, told) = mpsc::channel();
     thread::spawn(move || {
         leave_the_desktop();
+        plain_window(RECT::default());
         let _ = tell.send(catch_unwind(AssertUnwindSafe(test)));
         loop {
             thread::park();
@@ -111,7 +132,10 @@ pub(crate) fn in_own_program(name: &str, place: Place, test: impl FnOnce()) -> O
     if env::var_os(CHILD).is_none_or(|child| child != name) {
         let program = env::current_exe().expect("the tests are a program");
         let args = [name, "--exact", "--nocapture", "--test-threads=1"];
-        return Some(Command::new(program).args(args).env(CHILD, name).output().expect("it starts"));
+        let _turn = turn();
+        let mut child = Command::new(program);
+        child.args(args).env(CHILD, name).env(DESKTOP, &desktop().1);
+        return Some(child.output().expect("it starts"));
     }
     if place == Place::Station {
         // All programs of the user share the station without a name, so they take turns.

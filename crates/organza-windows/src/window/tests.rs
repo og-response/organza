@@ -507,6 +507,7 @@ fn a_covered_window_stands_still_until_it_can_be_seen() {
         cover(left + 20);
         assert!(!stage.window().covered.get());
         assert!(stage.frames() > drawn);
+        DestroyWindow(above);
     });
 }
 
@@ -645,13 +646,13 @@ fn an_edge_of_a_window_without_decorations_has_the_shape_that_resizes() {
 enum End {
     /// The fifth frame that is drawn inside it.
     Frames,
-    /// A timer, which the system gives only when nothing else waits.
+    /// A timer that comes after two such frames. The system gives it only when nothing else waits.
     Timer,
 }
 
 thread_local! {
-    /// The window that a timer lets go of.
-    static DRAGGED: Cell<Hwnd> = const { Cell::new(ptr::null_mut()) };
+    /// The window that a timer lets go of, once it may.
+    static DRAGGED: Cell<Option<Hwnd>> = const { Cell::new(None) };
 }
 
 fn let_go(window: Hwnd) {
@@ -660,8 +661,10 @@ fn let_go(window: Hwnd) {
 }
 
 unsafe extern "system" fn let_go_in_time(_: Hwnd, _: u32, timer: usize, _: u32) {
-    KillTimer(ptr::null_mut(), timer);
-    let_go(DRAGGED.get());
+    if let Some(window) = DRAGGED.take() {
+        KillTimer(ptr::null_mut(), timer);
+        let_go(window);
+    }
 }
 
 /// Presses the button at a place, so that the system moves or resizes the
@@ -676,13 +679,14 @@ fn hand_over_at(stage: &Stage, from: (f32, f32), to: (f32, f32), end: End) -> u3
         let window = window.upgrade().expect("the window is there");
         if window.is_nested() {
             count.set(count.get() + 1);
-            if count.get() == 1 && end == End::Timer {
-                DRAGGED.set(window.handle());
-                // SAFETY: the function is there for as long as the program.
-                unsafe { SetTimer(ptr::null_mut(), 0, 20, let_go_in_time as *const std::ffi::c_void) };
-            }
-            if count.get() == 5 && end == End::Frames {
-                let_go(window.handle());
+            match (end, count.get()) {
+                (End::Timer, 1) => {
+                    // SAFETY: the function is there for as long as the program.
+                    unsafe { SetTimer(ptr::null_mut(), 0, 20, let_go_in_time as *const std::ffi::c_void) };
+                }
+                (End::Timer, 2) => DRAGGED.set(Some(window.handle())),
+                (End::Frames, 5) => let_go(window.handle()),
+                _ => {}
             }
         }
         // The window can take the next frame as soon as this one is there.
@@ -749,10 +753,17 @@ fn what_is_queued_runs_while_a_menu_is_open_and_closing_ends_the_menu() {
                 on_main(|_| unsafe {
                     PostMessageW(GetActiveWindow(), WM_SYSCOMMAND, SC_KEYMENU, isize::from(b' '));
                 });
+                let end = Instant::now() + Duration::from_secs(10);
+                let is_open = || {
+                    let (tell, told) = std::sync::mpsc::channel();
+                    on_main(move |_| tell.send(in_a_menu()).expect("somebody waits"));
+                    told.recv_timeout(end - Instant::now()).unwrap_or_else(|_| process::exit(2))
+                };
+                while !is_open() {}
                 for _ in 0..3 {
                     // Long enough for the menu to sleep until it is woken.
                     std::thread::sleep(Duration::from_millis(50));
-                    on_main(|_| println!("in a menu: {}", in_a_menu()));
+                    println!("in a menu: {}", is_open());
                 }
                 on_main(|ui| ui.close_window());
             });
