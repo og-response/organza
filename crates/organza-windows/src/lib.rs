@@ -7,15 +7,27 @@
 #[cfg_attr(not(test), expect(dead_code, reason = "the window lends its page to it"))]
 mod access;
 mod atlas;
+mod border;
 mod clipboard;
+mod clock;
+mod cover;
 mod decode;
 #[expect(dead_code, reason = "the window shows them for its page")]
 mod file_dialog;
+mod files;
 mod headless;
+mod icon;
+mod ime;
+mod keys;
+mod messages;
+mod pointer;
 mod renderer;
 #[doc(hidden)]
 pub mod sys;
+#[cfg(test)]
+mod testing;
 mod text;
+mod theme;
 mod window;
 
 pub use decode::{decode_image, encode_png, load_image};
