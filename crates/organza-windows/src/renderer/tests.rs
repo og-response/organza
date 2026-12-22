@@ -1,7 +1,7 @@
 //! What the renderer draws, uploads and keeps.
 
-mod lost;
-mod window;
+pub(crate) mod lost;
+pub(crate) mod window;
 
 use std::cell::Cell;
 

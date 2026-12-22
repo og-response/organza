@@ -84,10 +84,20 @@ pub(crate) fn on_this_desktop(work: impl FnOnce() + Send) -> impl FnOnce() + Sen
 /// stays afterwards, and so does a window of it: the system's text services stop
 /// with the last window or with the thread, and may wait for themselves then.
 pub(crate) fn on_hidden_desktop(test: impl FnOnce() + Send + 'static) {
+    on_a_thread(leave_the_desktop, test);
+}
+
+/// The same on the desktop that the user sees. Only there does the system take frames of a GPU.
+/// Such a test is ignored unless it is asked for, and its windows must not take the keyboard.
+pub(crate) fn on_the_users_desktop(test: impl FnOnce() + Send + 'static) {
+    on_a_thread(|| (), test);
+}
+
+fn on_a_thread(first: fn(), test: impl FnOnce() + Send + 'static) {
     let _turn = turn();
     let (tell, told) = mpsc::channel();
     thread::spawn(move || {
-        leave_the_desktop();
+        first();
         plain_window(RECT::default());
         let _ = tell.send(catch_unwind(AssertUnwindSafe(test)));
         loop {

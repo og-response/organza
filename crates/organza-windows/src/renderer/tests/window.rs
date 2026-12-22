@@ -198,9 +198,14 @@ pub fn show(renderer: &mut Renderer, ui: &Ui) {
     assert!(renderer.present(ui).unwrap(), "the frame is shown");
 }
 
+/// The pixels of the last frame in the window, unless its device was gone.
+pub(crate) fn read_last(renderer: &Renderer) -> Option<&Vec<u8>> {
+    renderer.window.as_ref()?.last.as_ref()
+}
+
 /// The pixels of the last frame in the window.
 pub fn last(renderer: &Renderer) -> &Vec<u8> {
-    renderer.window.as_ref().unwrap().last.as_ref().expect("a frame")
+    read_last(renderer).expect("a frame")
 }
 
 /// The ways to draw into a window: software or not, and only what changed or all.

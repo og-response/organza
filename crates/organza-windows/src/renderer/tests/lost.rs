@@ -44,11 +44,17 @@ unsafe extern "system" {
 }
 
 /// The device below the one that a renderer has. Direct3D 12 has a call that removes it.
-struct Doomed(Com<ID3D12Device5>);
+pub(crate) struct Doomed(Com<ID3D12Device5>);
 
 impl Doomed {
     /// The system takes the device of `renderer` away.
     fn remove(self, renderer: &mut Renderer) {
+        self.take_away();
+        assert!(renderer.painter.now().unwrap().gpu.is_lost());
+    }
+
+    /// The same, for a renderer that a window has.
+    pub(crate) fn take_away(self) {
         /// The place of `RemoveDevice` in the table of `d3d12.h`.
         const REMOVE_DEVICE: usize = 58;
         // SAFETY: an object starts with the pointer to its table, which has the call there, with no arguments.
@@ -58,16 +64,15 @@ impl Doomed {
             let call = *table.add(REMOVE_DEVICE);
             std::mem::transmute::<*const c_void, unsafe extern "system" fn(*mut ID3D12Device5)>(call)(object);
         }
-        assert!(renderer.painter.now().unwrap().gpu.is_lost());
     }
 }
 
 /// The turn of a test that removes a device, held until all that it made is dropped.
-type Turn = MutexGuard<'static, ()>;
+pub(crate) type Turn = MutexGuard<'static, ()>;
 
 /// Waits for the turn. A process has one device of Direct3D 12 for each adapter, so a
 /// test that removes it takes it from every other that has it.
-fn turn() -> Turn {
+pub(crate) fn turn() -> Turn {
     static TURN: Mutex<()> = Mutex::new(());
     TURN.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -100,7 +105,7 @@ fn doomed_renderer(_: &Turn) -> (Renderer, Doomed) {
 }
 
 /// The same for a window.
-fn doomed_renderer_of(hwnd: Hwnd, turn: &Turn) -> (Renderer, Doomed) {
+pub(crate) fn doomed_renderer_of(hwnd: Hwnd, turn: &Turn) -> (Renderer, Doomed) {
     let (mut renderer, doomed) = doomed_renderer(turn);
     renderer.window = Some(Window { hwnd, size: (0, 0), screen: None, partial: None, last: None });
     (renderer, doomed)

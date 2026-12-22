@@ -6,6 +6,7 @@ use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use organza::text::{FakeText, TextBackend};
 use organza::{Files, FrameInfo, Key, NodeId, Size, Slot, text_input};
 
+mod drawn;
 mod services;
 
 use super::*;
