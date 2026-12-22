@@ -127,7 +127,7 @@ fn join_close(ranges: &mut Vec<Range<u32>>) {
 /// The images that were drawn, as the shaders read them.
 #[derive(Default)]
 pub struct Images {
-    /// `None` for an image that the GPU has no texture for: it is not drawn.
+    /// `None` for an image of a size that no texture has: it is never drawn.
     views: FastMap<ImageId, Option<Com<ID3D11ShaderResourceView>>>,
     #[cfg(test)]
     pub uploads: usize,
@@ -144,7 +144,8 @@ impl Images {
         self.views.retain(|id, _| ui.image(*id).is_some());
     }
 
-    /// Makes the texture of an image the first time it is drawn.
+    /// Makes the texture of an image the first time it is drawn. One that the GPU had no
+    /// memory for is tried again with the next frame.
     pub fn upload(&mut self, gpu: &Gpu, ui: &Ui, id: ImageId) {
         if self.views.contains_key(&id) {
             return;
@@ -152,7 +153,12 @@ impl Images {
         let Some(image) = ui.image(id) else { return };
         let (width, height) = (image.width as usize, image.height as usize);
         let texture = gpu.fixed_texture(width, height, Format::Rgba, &image.pixels);
-        self.views.insert(id, texture.and_then(|texture| gpu.view(&texture)).ok());
+        let view = texture.and_then(|texture| gpu.view(&texture)).ok();
+        let possible = !image.pixels.is_empty() && gpu.check_size((width, height)).is_ok();
+        if view.is_none() && possible {
+            return;
+        }
+        self.views.insert(id, view);
         #[cfg(test)]
         {
             self.uploads += 1;

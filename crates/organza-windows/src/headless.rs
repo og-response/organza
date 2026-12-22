@@ -167,7 +167,7 @@ mod tests {
         use organza::{Image, Trim, img, rgb, text};
         let options = WindowOptions { width: 300., height: 200., ..Default::default() };
         let mut app = Headless::new(&options, 2., |ui| {
-            let picture = ui.add_image(Image::new(2, 2, vec![200u8; 16]).expect("an image"));
+            let picture = ui.add_image(Image::new(2, 2, [20, 200, 90, 255].repeat(4)).expect("an image"));
             let words = text("Text in the atlas").text_color(rgb(0x0f172a));
             let page = div().size_full().flex_col().bg(rgb(0xf1f5f9)).child(words).child(img(picture).w(40.).h(20.));
             ui.append(ui.root(), page);
@@ -175,7 +175,8 @@ mod tests {
         })
         .expect("a headless app");
         let before = app.pixels().unwrap();
-        assert!(before.chunks(4).any(|p| p != &before[..4]), "the page is blank");
+        assert!(before.chunks(4).any(|p| p[..3].iter().all(|&c| c < 80)), "the page has no letters");
+        assert!(before.chunks(4).any(|p| p == [90, 200, 20, 255]), "the page has no picture");
         for how in [Trim::Idle, Trim::Hidden, Trim::Hidden, Trim::Idle] {
             app.trim(how);
             assert!(app.pixels().unwrap() == before, "{how:?} changed a pixel");

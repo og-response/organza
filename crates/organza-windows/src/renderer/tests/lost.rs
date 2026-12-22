@@ -4,9 +4,12 @@ use std::ffi::c_void;
 use std::ptr;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
+use organza::Room;
+
 use super::window::{TestWindow, last, show};
 use super::*;
 use crate::renderer::gpu::adapter;
+use crate::renderer::layers::Images;
 use crate::sys::com::{Com, IUnknown, Interface, interface};
 use crate::sys::d3d::*;
 use crate::sys::win32::WaitForSingleObject;
@@ -187,4 +190,65 @@ fn a_window_that_gets_a_new_size_after_its_device_was_removed_goes_on() {
     show(&mut renderer, &ui);
     assert_eq!(last(&renderer).len(), 260 * 150 * 4);
     assert!(has_all(last(&renderer)));
+}
+
+#[test]
+fn an_atlas_that_got_no_texture_asks_for_the_letters_again() {
+    let turn = turn();
+    let (mut renderer, doomed) = doomed_renderer(&turn);
+    let atlas = renderer.mask.clone();
+    assert!(matches!(atlas.borrow_mut().allocate(8, 8), Room::At(..)));
+    // A hidden window has none, and the first letter after that makes it.
+    atlas.borrow_mut().release();
+    doomed.remove(&mut renderer);
+    assert_eq!(atlas.borrow_mut().allocate(8, 8), Room::Full, "it would fit, but for the device");
+    assert!(!atlas.borrow_mut().take_lost());
+    renderer.start_over().unwrap();
+    assert!(atlas.borrow_mut().take_lost(), "the letter is to be drawn again");
+    assert!(matches!(atlas.borrow_mut().allocate(8, 8), Room::At(..)));
+}
+
+#[test]
+fn a_window_whose_device_went_while_it_was_hidden_has_all_of_its_letters_when_it_is_shown() {
+    let turn = turn();
+    let (mut renderer, doomed) = doomed_renderer(&turn);
+    let mut ui = page_with_letters(&renderer);
+    renderer.draw_offscreen(&ui, 200, 130).unwrap();
+    let before = kept(&mut renderer);
+    ui.trim_memory(Trim::Hidden);
+    renderer.trim(Trim::Hidden);
+    doomed.remove(&mut renderer);
+    // The letters find no room, and the page goes on without them.
+    ui.prepare();
+    ui.prepare();
+    assert!(renderer.draw_offscreen(&ui, 200, 130).is_err());
+    ui.prepare();
+    // After letters found no room the page waits a while, and says until when.
+    let until = ui.take_wake().expect("the letters are owed");
+    ui.advance_to(until);
+    ui.prepare();
+    renderer.draw_offscreen(&ui, 200, 130).unwrap();
+    assert!(kept(&mut renderer) == before);
+}
+
+#[test]
+fn an_image_that_got_no_texture_is_tried_again_and_one_that_never_has_one_is_not() {
+    let turn = turn();
+    let (mut renderer, doomed) = doomed_renderer(&turn);
+    let gone = renderer.painter.now().unwrap().gpu.clone();
+    doomed.remove(&mut renderer);
+    let mut ui = Ui::new(Box::new(FakeText::default()), size(10., 10.), 1., div());
+    let picture = ui.add_image(Image::new(1, 1, vec![255; 4]).unwrap());
+    let empty = ui.add_image(Image::new(0, 1, vec![]).unwrap());
+    let mut images = Images::default();
+    images.upload(&gone, &ui, picture);
+    assert!(images.get(picture).is_none());
+    let gpu = Gpu::new(true).unwrap();
+    images.upload(&gpu, &ui, picture);
+    assert!(images.get(picture).is_some());
+    for _ in 0..3 {
+        images.upload(&gpu, &ui, empty);
+    }
+    assert!(images.get(empty).is_none());
+    assert_eq!(images.uploads, 2, "each is settled once");
 }
