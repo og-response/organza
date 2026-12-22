@@ -31,7 +31,9 @@ The machine's hardware is never written down: the results are public.
 When the main checkout has .claude/build-guard/build-guard.py, its slots are
 held for the whole run, from a process that waits outside this one, since the
 guard lowers the priority of what it runs. While a game that it names is open
-nothing is started, and a run that a game interrupts is made again.
+nothing is started, nor while the screen is locked or off, where Windows hides
+the windows and a program may stop drawing. A run that this interrupts is made
+again.
 """
 
 import argparse
@@ -85,6 +87,9 @@ SETTLE, READ = 0.5, 2.0
 REST = 4.5
 POWER_THROTTLING, EXECUTION_SPEED, IGNORE_TIMER_RESOLUTION = 4, 1, 4
 gdi32 = C.WinDLL("gdi32")
+dwmapi, wtsapi32 = C.WinDLL("dwmapi"), C.WinDLL("wtsapi32")
+wtsapi32.WTSQuerySessionInformationW.argtypes = [W.HANDLE, W.DWORD, C.c_int, C.c_void_p, C.c_void_p]
+wtsapi32.WTSFreeMemory.argtypes = [C.c_void_p]
 user32.GetForegroundWindow.restype = W.HWND
 kernel32.OpenThread.restype = W.HANDLE
 kernel32.OpenProcess.restype = W.HANDLE
@@ -204,6 +209,25 @@ class GpuClock:
         return clock.value
 
 
+def locked():
+    """Whether the session is locked, from its WTSINFOEX: the flags follow the level, the id and the state."""
+    this_session, info_ex = 0xFFFFFFFF, 25
+    info, size = C.POINTER(C.c_int32)(), W.DWORD()
+    if not wtsapi32.WTSQuerySessionInformationW(None, this_session, info_ex, C.byref(info), C.byref(size)):
+        raise C.WinError()
+    flags = info[4]
+    wtsapi32.WTSFreeMemory(info)
+    return flags == 0
+
+
+def display_off():
+    """The compositor waits for the display at every flush, and for nothing while the display is off."""
+    began = time.perf_counter()
+    for _ in range(8):
+        dwmapi.DwmFlush()
+    return time.perf_counter() - began < 8 * 0.001
+
+
 class Guard:
     """The build guard of this PC, if it has one: see the top of the file."""
 
@@ -227,7 +251,7 @@ class Guard:
         for line in ast.parse(script.read_text(encoding="utf-8")).body:
             if isinstance(line, ast.Assign) and getattr(line.targets[0], "id", "") == "GAMES":
                 self.games = ast.literal_eval(line.value)
-        self.wait_for_games()
+        self.wait()
         if not hold:
             return
         print("waiting for the build guard's slots", flush=True)
@@ -257,15 +281,24 @@ class Guard:
         kernel32.CloseHandle(snapshot)
         return bool(names & self.games)
 
-    def wait_for_games(self):
+    def obstacle(self):
+        """What keeps a run from being made now, or None."""
         if self.playing():
-            print("a game is open: waiting until it is closed", flush=True)
-            while self.playing():
-                time.sleep(10)
+            return "a game is open"
+        return "the screen is locked" if locked() else None
+
+    def wait(self):
+        """Until a run can be made. The display is only looked at here, since that takes a few frames."""
+        told = None
+        while reason := self.obstacle() or ("the display is off" if display_off() else None):
+            if reason != told:
+                print(f"{reason}: waiting", flush=True)
+                told = reason
+            time.sleep(10)
 
 
 class Interrupted(Exception):
-    """A game was opened during a run."""
+    """A game was opened, or the screen was locked, during a run."""
 
 
 class Failed(Exception):
@@ -356,13 +389,22 @@ class Run:
 
     def first_present(self):
         """The time from the start of the process to its first present, in ms."""
+        look = 1
         while self.alive() and self.now() < self.bench.args.limit:
+            if self.now() > look:
+                look = self.now() + 1
+                self.stop_if_disturbed()
             if any(presents for _, presents in self.bench.gpus.read(self.handle)):
                 return self.now() * 1e3
             if self.window is None:
                 self.look_for_window()
             time.sleep(0.0005)
         raise Failed("no present was counted")
+
+    def stop_if_disturbed(self):
+        if self.bench.guard.obstacle():
+            self.end()
+            raise Interrupted
 
     def watch(self, seconds, every=0.02):
         """Samples until the end of the process, or for `seconds`."""
@@ -371,9 +413,7 @@ class Run:
             self.sample()
             if self.now() > look:
                 look = self.now() + 1
-                if self.bench.guard.playing():
-                    self.end()
-                    raise Interrupted
+                self.stop_if_disturbed()
             time.sleep(every)
 
     def end(self):
@@ -428,10 +468,10 @@ class Bench:
         return names[first:] + names[:first]
 
     def run(self, measure, name, *args):
-        """One run, made again after a game, and once more when it cannot be used."""
+        """One run, made again after it was disturbed, and once more when it cannot be used."""
         failures = 0
         while True:
-            self.guard.wait_for_games()
+            self.guard.wait()
             try:
                 return measure(name, *args)
             except Interrupted:
