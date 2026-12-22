@@ -6,6 +6,8 @@ use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use organza::text::FakeText;
 use organza::{Files, FrameInfo, Key, NodeId, Size, Slot, text_input};
 
+mod services;
+
 use super::*;
 use crate::testing::{Place, in_own_program, on_hidden_desktop, passes_in_own_program, plain_window};
 
@@ -417,7 +419,8 @@ fn a_maximized_window_fills_the_free_part_of_the_screen_and_gets_its_size_back()
             let stage = Stage::new(WindowOptions { maximized: true, decorations, ..options() });
             assert!(stage.ask(|ui| ui.window_maximized()));
             let mut info = MONITORINFO { size: size_of::<MONITORINFO>() as u32, ..Default::default() };
-            GetMonitorInfoW(MonitorFromWindow(stage.handle(), MONITOR_DEFAULTTONEAREST), &mut info);
+            // SAFETY: the size is that of the structure.
+            unsafe { GetMonitorInfoW(MonitorFromWindow(stage.handle(), MONITOR_DEFAULTTONEAREST), &mut info) };
             let (page, work) = (stage.page(), info.work);
             assert!(page.left >= work.left && page.top >= work.top, "{page:?} on {work:?}");
             assert!(page.right <= work.right && page.bottom <= work.bottom, "{page:?} on {work:?}");

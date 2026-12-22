@@ -12,6 +12,7 @@ mod clipboard;
 mod clock;
 mod cover;
 mod decode;
+mod display;
 #[expect(dead_code, reason = "the window shows them for its page")]
 mod file_dialog;
 mod files;

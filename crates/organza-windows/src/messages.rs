@@ -42,6 +42,8 @@ pub(crate) enum Event {
     Resized,
     /// The window must be drawn again.
     Redraw,
+    /// A display was set another way.
+    Display,
     /// The pointer moved to this place, in points.
     Moved(Point),
     /// The pointer left the window.
@@ -153,6 +155,10 @@ impl Window {
             // The page is drawn over all of the window.
             WM_ERASEBKGND => return Some(1),
             WM_CLOSE | WM_DESTROY => self.tell(Event::Close),
+            WM_DISPLAYCHANGE => {
+                self.tell(Event::Display);
+                return None;
+            }
             WM_ENDSESSION if w != 0 => {
                 // The program may be ended as soon as this is answered.
                 self.tell(Event::Close);

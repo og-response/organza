@@ -7,6 +7,7 @@
 //! - `border`: sizes, scales, and a window without decorations.
 //! - `cover`: whether anybody can see the window.
 //! - `clock`: how the thread sleeps.
+//! - `display`: how often the display shows a frame.
 //!
 //! [`Live`] is the page and what draws it. One step of the loop ([`Window::step`])
 //! gives it the events, the closures that other threads queued, and then a turn,
@@ -35,6 +36,7 @@ use crate::border::{self, Border};
 use crate::clipboard::SystemClipboard;
 use crate::clock::{self, Clock};
 use crate::cover;
+use crate::display;
 use crate::files;
 use crate::icon::Icon;
 use crate::ime::{self, InputMethod};
@@ -357,6 +359,8 @@ struct Live {
     /// When the window last looked whether it can be seen, and when it looks again by itself.
     looked: Instant,
     look_at: Option<Instant>,
+    /// The display that said how often it shows a frame.
+    display: Handle,
 }
 
 impl Live {
@@ -397,6 +401,10 @@ impl Live {
         match event {
             Event::Resized => return self.resize(window),
             Event::Redraw => return self.shell.request_frame(),
+            Event::Display => {
+                self.display = ptr::null_mut();
+                return self.follow_display(window);
+            }
             Event::Close => return self.close(window),
             Event::Moved(at) => return self.shell.pointer_moved(at),
             Event::Left => return self.shell.pointer_left(),
@@ -471,6 +479,14 @@ impl Live {
         if window.closed.get() { ControlFlow::Break(()) } else { ControlFlow::Continue(()) }
     }
 
+    /// The window may be on another display, which may show more or fewer frames a second.
+    fn follow_display(&mut self, window: &Window) {
+        let display = display::of(window.handle());
+        if std::mem::replace(&mut self.display, display) != display {
+            self.shell.set_refresh_rate(display::refresh_rate(display));
+        }
+    }
+
     /// The window has another size, scale or state: layout runs again and the canvas follows.
     fn resize(&mut self, window: &Window) {
         let (width, height, scale) = window.page();
@@ -478,6 +494,7 @@ impl Live {
             // While it is minimized, the system does not say that it will be maximized again.
             self.shell.set_maximized(IsZoomed(window.handle()) != 0);
         }
+        self.follow_display(window);
         self.shell.resized(border::size_in_points(width, height, scale), scale);
         if let Err(err) = self.canvas.resize(width as u32, height as u32) {
             fail(err);
@@ -499,6 +516,7 @@ impl Live {
         let handle = window.handle();
         // The window that the user works in is in front.
         window.covered.set(GetForegroundWindow() != handle && cover::covered(handle));
+        self.follow_display(window);
         self.shell.set_visible(!window.covered.get());
     }
 
@@ -642,7 +660,9 @@ impl Opened {
         // The page was built for the window as it is now.
         window.events.take();
         let (now, retry) = (Instant::now(), RETRY);
-        let live = Live { canvas, shell, drawn: now, retry, composing: false, looked: now, look_at: None };
+        let display = ptr::null_mut();
+        let mut live = Live { canvas, shell, drawn: now, retry, composing: false, looked: now, look_at: None, display };
+        live.follow_display(window);
         window.live.replace(Some(live));
         queue::attach(wake(window));
         // The first frame is there before the window is, so nobody sees an empty one.
