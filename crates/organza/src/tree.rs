@@ -1974,6 +1974,17 @@ impl Ui {
         self.selection_text_changed(n);
     }
 
+    /// Shows another icon in an icon node. The node keeps its box, and the icon
+    /// is fitted into it, so nothing is laid out. Does nothing for another node.
+    pub fn set_icon(&mut self, id: NodeId, icon: IconId) {
+        let Some(n) = self.resolve(id) else { return };
+        let shown = &mut self.nodes[n as usize].icon;
+        if shown.is_some_and(|shown| shown != icon) {
+            *shown = Some(icon);
+            self.queue_paint(n);
+        }
+    }
+
     /// Sets the text colour of a text node or the tint of an icon node. It is then
     /// the node's own colour, so a hover text colour of an ancestor does not change it.
     pub fn set_text_color(&mut self, id: NodeId, color: Color) {

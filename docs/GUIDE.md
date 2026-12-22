@@ -1427,7 +1427,7 @@ Icons are SVG outlines. `organza::icons` has 20 built in, as constants such as
 `STAR` and `CHECK`, and `organza::icons::ALL` lists them by name. `Icon::from_svg`
 reads your own SVG. `add_icon` returns an `IconId`, and `icon` draws it tinted
 by the element's text colour. An icon is rasterized into the glyph atlas at each
-device size it is drawn at.
+device size it is drawn at. `Ui::set_icon` shows another icon in the same box.
 
 ```rust
 use organza::{Icon, Ui, div, icon, icons, rgb};
@@ -1767,6 +1767,7 @@ rest of the tree is left alone.
 | A rotation, eased or from a timed animation | no | no | The angle is applied at draw time, and no instance changes. The first angle other than 0 gives the node's own paint a draw call of its own, and that part of its layer is encoded once. The node keeps the call when it comes back to 0, until its part of the layer is encoded for another reason. A software adapter draws that first frame whole, and repaints only the box around the node after it. |
 | A hover, pressed or focus text colour | no | the texts and icons that inherit it are patched | The walk below the element visits its whole subtree, at each frame of a transition. An element without such a colour is not walked. |
 | `set_text` on a single line whose width stays the same | no | patched | A change of width is a layout change. So is a change of where the spaces are in a text that wraps or has a line limit. Use `tabular_numbers()` for digits. |
+| `set_icon`, `set_placeholder` | no | patched | An icon keeps its box and is fitted into it. A placeholder with another number of letters encodes the input's own layer again, which holds only its text. |
 | `set_style`, `append`, `insert`, `remove` | the node, its parent, and more ancestors while their sizes change | only the changed nodes and the ones that moved, in the parent's layer | Every other box keeps its layout, and is not asked again. A percent height (`size`, `min_size` or `max_size`) is the exception: that node is asked again when its parent's height changes. Instances that did not change are copied, or left where they are when every changed subtree keeps its number of instances and a quarter or less of the layer changed. When most of the layer changed, it is walked instead, which is no slower than a whole encode. |
 | `set_grid_columns` | the grid, its parent, and more ancestors while their sizes change | only the changed cells, as with `set_style` | A grid's columns that stay the same change nothing. The other cells keep their layout. |
 | Scrolling a container | no | no | The layer moves at draw time. |

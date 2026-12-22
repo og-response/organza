@@ -368,3 +368,31 @@ fn a_text_cut_in_its_middle_follows_its_box_and_its_words() {
     u.prepare();
     assert_eq!(shown(&u), written("01"));
 }
+
+#[test]
+fn an_icon_and_a_placeholder_that_are_set_look_like_those_built_so() {
+    let page = |first: bool, placeholder: &str| {
+        let (sign, field) = (Slot::default(), Slot::default());
+        let mut u = ui(div());
+        let ids = [icons::CHECK, icons::STAR].map(|svg| u.add_icon(Icon::from_svg(svg).unwrap()));
+        let column = div()
+            .flex_col()
+            .child(icon(ids[usize::from(!first)]).size(24.).slot(&sign))
+            .child(text_input("").placeholder(placeholder).w(100.).slot(&field));
+        u.append(u.root(), column);
+        u.prepare();
+        (u, ids, sign.get().unwrap(), field.get().unwrap())
+    };
+    let shown = |u: &Ui| all_instances(u).iter().map(|i| (i.rect, i.color)).collect::<Vec<_>>();
+    let (mut live, ids, sign, field) = page(true, "Search");
+    live.set_icon(sign, ids[1]);
+    live.set_placeholder(field, "Search in Documents");
+    // Neither changes what it is not for.
+    live.set_icon(field, ids[1]);
+    live.set_placeholder(sign, "no");
+    live.prepare();
+    assert_eq!(live.stats().layout_runs, 0, "no box changes");
+    let (built, ..) = page(false, "Search in Documents");
+    assert_eq!(shown(&live), shown(&built));
+    assert_eq!(live.access_tree().last().unwrap().label, "Search in Documents");
+}

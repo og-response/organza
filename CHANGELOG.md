@@ -88,3 +88,4 @@ and [ROADMAP.md](ROADMAP.md#done).
 - `VirtualGrid`: a grid, or a list of equal rows, that has only the cells in view and uses them again. Its cost does not
   depend on the number of items. `Access::index` says where such an item is in its list, and a list is read in that
   order.
+- `Ui::set_icon` and `Ui::set_placeholder` change the icon of a node and the placeholder of an input without a layout.

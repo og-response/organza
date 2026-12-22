@@ -281,6 +281,17 @@ impl Ui {
         changed
     }
 
+    /// Changes the placeholder of the input `id`. Its text, caret and history
+    /// stay. Does nothing for a node that is not an input.
+    pub fn set_placeholder(&mut self, id: NodeId, placeholder: &str) {
+        let Some(host) = self.resolve(id).filter(|&n| self.nodes[n as usize].input.is_some()) else { return };
+        let input = self.input_mut(host);
+        if input.placeholder.as_deref() != Some(placeholder) {
+            input.placeholder = Some(placeholder.to_string());
+            self.queue_paint(self.field_of(host));
+        }
+    }
+
     /// Selects the bytes `range` of the input `id`, with the caret at its end.
     /// The ends are clamped to the text and moved back to character
     /// boundaries. The selection ends a composition but keeps the text. Does
