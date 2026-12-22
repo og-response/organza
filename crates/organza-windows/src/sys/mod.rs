@@ -5,6 +5,7 @@
 //!   objects of Organza's own.
 //! - [`d3d`]: Direct3D and DXGI.
 //! - [`dwrite`]: DirectWrite.
+//! - [`wic`]: WIC, which decodes pictures.
 //! - [`win32`]: windows, messages, input, the clipboard, drag and drop.
 //!
 //! The rules that keep it sound:
@@ -24,6 +25,7 @@
 pub mod com;
 pub mod d3d;
 pub mod dwrite;
+pub mod wic;
 pub mod win32;
 
 pub use com::{Com, Failed, Guid, HResult, IUnknown, Interface};
