@@ -4,7 +4,7 @@ use std::ffi::c_void;
 use std::ptr::{null, null_mut};
 
 use super::core_foundation::{
-    CFArray, CFAttributedString, CFData, CFDictionary, CFIndex, CFRange, CFString, CFType, cf_types,
+    CFArray, CFAttributedString, CFData, CFDictionary, CFIndex, CFNumber, CFRange, CFString, CFType, cf_types,
 };
 use super::core_graphics::CGContext;
 use super::geometry::{CGFloat, CGPoint, CGRect, CGSize, bits, constants};
@@ -19,6 +19,11 @@ unsafe extern "C-unwind" {
     static kCTFontSymbolicTrait: &'static CFString;
     static kCTFontWeightTrait: &'static CFString;
     static kCTFontWidthTrait: &'static CFString;
+    static kCTFontCascadeListAttribute: &'static CFString;
+    static kCTFontVariationAttribute: &'static CFString;
+    static kCTFontVariationAxisIdentifierKey: &'static CFString;
+    static kCTFontVariationAxisMinimumValueKey: &'static CFString;
+    static kCTFontVariationAxisMaximumValueKey: &'static CFString;
 
     fn CTFontCreateWithName(name: *const CFString, size: CGFloat, matrix: *const c_void) -> *const CTFont;
     fn CTFontCreateWithFontDescriptor(
@@ -41,6 +46,8 @@ unsafe extern "C-unwind" {
     ) -> *const CTFont;
     fn CTFontCopyPostScriptName(font: *const CTFont) -> *const CFString;
     fn CTFontCopyFamilyName(font: *const CTFont) -> *const CFString;
+    fn CTFontCopyFullName(font: *const CTFont) -> *const CFString;
+    fn CTFontCopyVariationAxes(font: *const CTFont) -> *const CFArray;
     fn CTFontGetSymbolicTraits(font: *const CTFont) -> CTFontSymbolicTraits;
     fn CTFontCopyTable(font: *const CTFont, tag: u32, options: u32) -> *const CFData;
     fn CTFontCopyAvailableTables(font: *const CTFont, options: u32) -> *const CFArray;
@@ -59,6 +66,13 @@ unsafe extern "C-unwind" {
         rects: *mut CGRect,
         count: CFIndex,
     ) -> CGRect;
+    fn CTFontGetAdvancesForGlyphs(
+        font: *const CTFont,
+        orientation: CTFontOrientation,
+        glyphs: *const u16,
+        advances: *mut CGSize,
+        count: CFIndex,
+    ) -> f64;
     fn CTFontDrawGlyphs(
         font: *const CTFont,
         glyphs: *const u16,
@@ -73,6 +87,7 @@ unsafe extern "C-unwind" {
         mandatory: *const c_void,
     ) -> *const CFArray;
     fn CTFontDescriptorCopyAttribute(descriptor: *const CTFontDescriptor, name: *const CFString) -> *const CFType;
+    fn CTFontManagerCreateFontDescriptorsFromData(data: *const CFData) -> *const CFArray;
 
     fn CTLineCreateWithAttributedString(string: *const CFAttributedString) -> *const CTLine;
     fn CTLineGetGlyphRuns(line: *const CTLine) -> *const CFArray;
@@ -147,7 +162,20 @@ strings! {
     weight_trait = kCTFontWeightTrait;
     /// The trait that is the width, from -1 to 1.
     width_trait = kCTFontWidthTrait;
+    /// The attribute of a descriptor that is an array of the descriptors whose fonts have what this one lacks.
+    cascade_list_attribute = kCTFontCascadeListAttribute;
+    /// The attribute of a descriptor that is a dictionary of places on the font's axes.
+    variation_attribute = kCTFontVariationAttribute;
+    /// The number of an axis: its tag.
+    axis_identifier = kCTFontVariationAxisIdentifierKey;
+    /// The least place on an axis.
+    axis_minimum = kCTFontVariationAxisMinimumValueKey;
+    /// The greatest place on an axis.
+    axis_maximum = kCTFontVariationAxisMaximumValueKey;
 }
+
+/// The axis of the weight, which a font counts as CSS does.
+const WEIGHT_AXIS: i32 = i32::from_be_bytes(*b"wght");
 
 impl CTFont {
     /// The font named `name`, or the system's own choice when it has none.
@@ -170,6 +198,33 @@ impl CTFont {
             .expect("a font has every size")
     }
 
+    /// The same font with other `attributes`, at another size.
+    pub fn with_attributes(&self, size: CGFloat, attributes: &CFDictionary) -> Retained<CTFont> {
+        let attributes = CTFontDescriptor::with_attributes(attributes);
+        // SAFETY: the font and the descriptor are live. The answer is owned.
+        unsafe { Retained::from_owned(CTFontCreateCopyWithAttributes(self, size, null(), &*attributes)) }
+            .expect("a font has every size")
+    }
+
+    /// The least and the greatest weight of a font whose weight varies.
+    pub fn weights(&self) -> Option<(CGFloat, CGFloat)> {
+        // SAFETY: the font is live. The answer is owned, or null for a font without axes.
+        let axes = unsafe { Retained::from_owned(CTFontCopyVariationAxes(self)) }?;
+        // SAFETY: the array holds a dictionary for each axis, whose values are objects of Core Foundation.
+        let number = |axis: &CFDictionary, key: &CFString| unsafe { axis.get(key) }?.as_number();
+        (0..axes.len())
+            // SAFETY: as above.
+            .map(|i| unsafe { axes.get::<CFDictionary>(i) })
+            .find(|axis| number(axis, axis_identifier()) == Some(WEIGHT_AXIS.into()))
+            .and_then(|axis| Some((number(axis, axis_minimum())?, number(axis, axis_maximum())?)))
+    }
+
+    /// The same font at `weight` on its axis.
+    pub fn at_weight(&self, size: CGFloat, weight: i32) -> Retained<CTFont> {
+        let place = CFDictionary::pair(&CFNumber::from_i32(WEIGHT_AXIS), &CFNumber::from_i32(weight));
+        self.with_attributes(size, &CFDictionary::pair(variation_attribute(), &place))
+    }
+
     /// The font of the same family with exactly `traits` among the traits in
     /// `traits`. `None` when the family has none.
     pub fn with_traits(&self, size: CGFloat, traits: CTFontSymbolicTraits) -> Option<Retained<CTFont>> {
@@ -185,6 +240,11 @@ impl CTFont {
     pub fn family_name(&self) -> Retained<CFString> {
         // SAFETY: the font is live. The answer is owned.
         unsafe { Retained::from_owned(CTFontCopyFamilyName(self)) }.expect("a font has a family")
+    }
+
+    pub fn full_name(&self) -> Retained<CFString> {
+        // SAFETY: the font is live. The answer is owned.
+        unsafe { Retained::from_owned(CTFontCopyFullName(self)) }.expect("a font has a name")
     }
 
     pub fn symbolic_traits(&self) -> CTFontSymbolicTraits {
@@ -239,6 +299,12 @@ impl CTFont {
         bounds
     }
 
+    /// How far `glyph` moves the next one.
+    pub fn advance(&self, glyph: u16) -> CGFloat {
+        // SAFETY: there is one glyph, and the sum alone is asked for.
+        unsafe { CTFontGetAdvancesForGlyphs(self, CTFontOrientation::Default, &glyph, null_mut(), 1) }
+    }
+
     /// Draws `glyph` with its origin at `at`.
     pub fn draw_glyph(&self, glyph: u16, at: CGPoint, context: &CGContext) {
         // SAFETY: there is one glyph and one place.
@@ -252,6 +318,14 @@ impl CTFontDescriptor {
         // SAFETY: the attributes are live. The answer is owned.
         unsafe { Retained::from_owned(CTFontDescriptorCreateWithAttributes(attributes)) }
             .expect("no memory for a descriptor")
+    }
+
+    /// The descriptors of the fonts in the file whose bytes `data` has: none when it is no font.
+    pub fn in_file(data: &CFData) -> Vec<Retained<CTFontDescriptor>> {
+        // SAFETY: the data is live. The answer is owned.
+        let fonts = unsafe { Retained::from_owned(CTFontManagerCreateFontDescriptorsFromData(data)) };
+        // SAFETY: the array holds descriptors.
+        fonts.map_or_else(Vec::new, |fonts| (0..fonts.len()).map(|i| Retained::from(unsafe { fonts.get(i) })).collect())
     }
 
     /// The descriptors of every font that this one fits, in an array of

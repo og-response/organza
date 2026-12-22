@@ -1,5 +1,6 @@
 //! Shaping with CTLine and glyph rasterisation into the Metal atlases.
 
+use std::borrow::Cow;
 use std::fmt::Write;
 
 use organza::font_tables::SimplePlan;
@@ -17,9 +18,9 @@ use crate::renderer::Renderer;
 use crate::simple_shaper::{Fast, Learned, MAX_LEARNED, MAX_PER_SIZE, STALE, SimpleShaper};
 use crate::sys::Retained;
 use crate::sys::appkit::NSFont;
-use crate::sys::core_foundation::{CFDictionary, CFNumber, CFString};
+use crate::sys::core_foundation::{CFArray, CFData, CFDictionary, CFNumber, CFString};
 use crate::sys::core_graphics::CGContext;
-use crate::sys::core_text::{self, CTFont, CTFontDescriptor, CTFontSymbolicTraits, CTLine};
+use crate::sys::core_text::{self, CTFont, CTFontDescriptor, CTFontSymbolicTraits, CTLine, CTRun};
 use crate::sys::geometry::{CGFloat, CGPoint, CGRect, CGSize};
 
 enum Face {
@@ -33,11 +34,63 @@ enum Face {
         weight: u16,
         italic: bool,
     },
-    /// A fallback font CoreText picked for characters the face lacks.
+    /// A font the app ships, or a fallback font CoreText picked for characters the face lacks.
     Concrete {
         font: Retained<CTFont>,
     },
+    /// The face of a text that has no font: only those of the app were allowed, and it ships none.
+    Nothing,
 }
+
+/// A font the app ships.
+struct Shipped {
+    font: Retained<CTFont>,
+    descriptor: Retained<CTFontDescriptor>,
+    family: String,
+    weight: u16,
+    italic: bool,
+}
+
+impl Shipped {
+    /// The fonts in the file whose bytes these are: none when it is no font.
+    fn in_file(bytes: Cow<'static, [u8]>) -> Vec<Shipped> {
+        let one = |descriptor: Retained<CTFontDescriptor>| {
+            let font = CTFont::with_descriptor(&descriptor, ANY_SIZE);
+            let traits = descriptor.traits();
+            // SAFETY: the traits are objects of Core Foundation.
+            let weight = traits.and_then(|traits| unsafe { traits.get(core_text::weight_trait()) }?.as_number());
+            Shipped {
+                family: font.family_name().to_string(),
+                weight: weight.map_or(400, css_weight),
+                italic: font.symbolic_traits().contains(CTFontSymbolicTraits::Italic),
+                descriptor,
+                font,
+            }
+        };
+        CTFontDescriptor::in_file(&CFData::of(bytes)).into_iter().map(one).collect()
+    }
+
+    /// How far its weight is from `weight`. Between two at the same distance, the lighter one is nearer up to 500 and
+    /// the bolder one above it.
+    fn distance(&self, weight: u16) -> (u16, u16) {
+        let own = match self.font.weights() {
+            Some((least, most)) => f64::from(weight).clamp(least, most) as u16,
+            None => self.weight,
+        };
+        (own.abs_diff(weight), if weight <= 500 { own } else { u16::MAX - own })
+    }
+
+    /// The font at `weight`, or at the end of its axis that is nearest. A font without an axis is as it is.
+    fn at(&self, weight: u16) -> Retained<CTFont> {
+        match self.font.weights() {
+            Some((least, most)) => self.font.at_weight(ANY_SIZE, f64::from(weight).clamp(least, most) as i32),
+            None => self.font.clone(),
+        }
+    }
+}
+
+/// The size of a font that is only looked at, or made again at another size.
+const ANY_SIZE: CGFloat = 12.;
 
 /// How many fonts (one per face and size) are kept. A CTFont takes tens of
 /// kilobytes, and an animated text size asks for a new one every frame.
@@ -77,9 +130,12 @@ pub struct CoreText {
     by_name: FastMap<String, FontId>,
     /// The name of the fallback font being looked up. Only its memory is kept.
     name: String,
-    /// The face each font of a run stands for, by the font's pointer and the face asked for. The font is kept, so
-    /// that its pointer names no other font while it is here.
-    by_run_font: FastMap<(usize, FontId), (Retained<CTFont>, FontId)>,
+    /// The face each font of a run stands for, by the font's pointer and the face asked for, or `None` for one that
+    /// the text may not have. The font is kept, so that its pointer names no other font while it is here.
+    by_run_font: FastMap<(usize, FontId), (Retained<CTFont>, Option<FontId>)>,
+    /// The fonts the app ships, and whether a text may have others.
+    shipped: Vec<Shipped>,
+    only_shipped: bool,
     /// The attributed string every line is made from.
     line_text: Retained<OrganzaLineText>,
     sized: FastMap<(FontId, u32), AtSize>,
@@ -124,12 +180,16 @@ fn italic_or_upright(font: Retained<CTFont>, italic: bool, size: CGFloat) -> Ret
 }
 
 /// The face of the named family nearest to `weight` on the CSS scale. A name
-/// that is no family (a face name, for one) is that face.
-fn named_face(name: &CFString, weight: u16, size: CGFloat) -> Retained<CTFont> {
-    match family_face(name, weight, size) {
-        Some(face) => face,
-        None => CTFont::with_name(name, size),
-    }
+/// that is no family (a face name, for one) is that face. `None` when no
+/// installed font has the name.
+fn named_face(name: &CFString, weight: u16, size: CGFloat) -> Option<Retained<CTFont>> {
+    family_face(name, weight, size).or_else(|| {
+        // The system gives a font of its choice for a name that it does not know.
+        let font = CTFont::with_name(name, size);
+        let asked = name.to_string();
+        let is_asked = |own: Retained<CFString>| own.to_string().eq_ignore_ascii_case(&asked);
+        [font.postscript_name(), font.full_name(), font.family_name()].into_iter().any(is_asked).then_some(font)
+    })
 }
 
 /// The upright, normal-width face of the family `name` nearest to `weight`.
@@ -164,9 +224,28 @@ fn css_weight_of(face: &CTFontDescriptor) -> Option<u16> {
 }
 
 impl CoreText {
-    /// Text that draws into the atlases of `renderer`.
+    /// Text with the system's fonts, drawn into the atlases of `renderer`.
     pub fn new(renderer: &Renderer) -> Self {
+        CoreText::with_app_fonts(renderer, Vec::new())
+    }
+
+    /// Text with the fonts in `fonts` over the system's, each the bytes of a font file: a family is looked for among
+    /// them first, and hides an installed one of the same name. The system's fonts draw what they lack. Bytes that
+    /// are not a font are skipped.
+    pub fn with_app_fonts(renderer: &Renderer, fonts: Vec<Cow<'static, [u8]>>) -> Self {
+        CoreText::with(renderer, fonts, false)
+    }
+
+    /// Text with only the fonts in `fonts`, each the bytes of a font file, and none of the system's. Bytes that are
+    /// not a font are skipped, so with none every run is empty.
+    pub fn with_fonts(renderer: &Renderer, fonts: Vec<Vec<u8>>) -> Self {
+        CoreText::with(renderer, fonts.into_iter().map(Cow::Owned).collect(), true)
+    }
+
+    fn with(renderer: &Renderer, fonts: Vec<Cow<'static, [u8]>>, only_shipped: bool) -> Self {
         CoreText {
+            shipped: fonts.into_iter().flat_map(Shipped::in_file).collect(),
+            only_shipped,
             faces: Vec::new(),
             by_spec: FastMap::default(),
             unjoined: FastSet::default(),
@@ -214,10 +293,11 @@ impl CoreText {
                 italic_or_upright(NSFont::into_ct(upright), *italic, size_cg)
             }
             Face::Named { name, weight, italic } => {
-                let upright = named_face(name, *weight, size_cg);
+                let upright = named_face(name, *weight, size_cg).unwrap_or_else(|| CTFont::with_name(name, size_cg));
                 italic_or_upright(upright, *italic, size_cg)
             }
             Face::Concrete { font } => font.resized(size_cg),
+            Face::Nothing => unreachable!("a text without a font has no size"),
         };
         let attributes = if self.unjoined.contains(&font) {
             CFDictionary::pairs([
@@ -257,20 +337,54 @@ impl CoreText {
         id
     }
 
+    /// The face that a text of `spec` has.
+    fn face_of(&self, spec: &FontSpec) -> Face {
+        let family = spec.family.as_deref();
+        if let Some(font) = self.shipped_font(family, spec) {
+            return Face::Concrete { font };
+        }
+        if self.only_shipped {
+            // Any font of the app is better than none.
+            let first = self.shipped.first().and_then(|first| self.shipped_font(Some(&first.family), spec));
+            return first.map_or(Face::Nothing, |font| Face::Concrete { font });
+        }
+        let name = family.map(CFString::from_text);
+        match name.filter(|name| named_face(name, spec.weight, ANY_SIZE).is_some()) {
+            Some(name) => Face::Named { name, weight: spec.weight, italic: spec.italic },
+            None => Face::System { weight: ns_weight(spec.weight), tabular: spec.tabular, italic: spec.italic },
+        }
+    }
+
+    /// The font of `family` that the app ships and that is nearest to `spec`.
+    fn shipped_font(&self, family: Option<&str>, spec: &FontSpec) -> Option<Retained<CTFont>> {
+        let own = self.shipped.iter().filter(|own| family.is_some_and(|name| own.family.eq_ignore_ascii_case(name)));
+        let font = own.min_by_key(|own| (own.italic != spec.italic, own.distance(spec.weight)))?.at(spec.weight);
+        if !self.only_shipped {
+            return Some(font);
+        }
+        let others = CFArray::of(self.shipped.iter().map(|own| &**own.descriptor));
+        Some(font.with_attributes(ANY_SIZE, &CFDictionary::pair(core_text::cascade_list_attribute(), &others)))
+    }
+
     /// The face of a run drawn with `run_font` when `asked` was asked for, at the size of `asked_font`: that face
-    /// itself, or a fallback face. A font seen before is found by its pointer, without looking at its name.
-    fn run_face(&mut self, run_font: &CTFont, asked: FontId, asked_font: &CTFont) -> FontId {
+    /// itself, or a fallback face. A font seen before is found by its pointer, without looking at its name. `None`
+    /// for a font that the text may not have.
+    fn run_face(&mut self, run_font: &CTFont, asked: FontId, asked_font: &CTFont) -> Option<FontId> {
         if std::ptr::eq(run_font, asked_font) {
-            return asked;
+            return Some(asked);
         }
         let key = (std::ptr::from_ref(run_font) as usize, asked);
         if let Some(&(_, face)) = self.by_run_font.get(&key) {
             return face;
         }
-        let face = if run_font.postscript_name() == asked_font.postscript_name() {
-            asked
+        let name = run_font.postscript_name();
+        let is_shipped = |own: &Shipped| own.font.postscript_name() == name;
+        let face = if name == asked_font.postscript_name() {
+            Some(asked)
+        } else if self.only_shipped && !self.shipped.iter().any(is_shipped) {
+            None
         } else {
-            self.concrete_face(run_font)
+            Some(self.concrete_face(run_font))
         };
         if self.by_run_font.len() == MAX_RUN_FONTS {
             self.by_run_font.clear();
@@ -292,7 +406,16 @@ impl CoreText {
         utf16_to_byte.push(text.len() as u32);
         // Only text that can join characters asks Foundation for composed sequences.
         let composed = (!never_joins(text)).then(|| line_text.characters().as_ns());
+        let cluster_of = |index: usize| {
+            let start = match composed {
+                Some(string) if index + 1 < utf16_to_byte.len() => string.composed_character_at(index).location,
+                _ => index,
+            };
+            utf16_to_byte.get(start).copied().unwrap_or(text.len() as u32)
+        };
         let glyphs = &mut out.glyphs;
+        // How much wider the line is than Core Text made it.
+        let mut wider = 0.;
         for run in line.runs() {
             let n = run.len();
             if n == 0 {
@@ -300,24 +423,22 @@ impl CoreText {
             }
             let face = match run.font() {
                 Some(f) => self.run_face(f, font, ct),
-                None => font,
+                None => Some(font),
+            };
+            let Some(face) = face else {
+                wider += lacking(run, (font, ct), wider, cluster_of, glyphs);
+                continue;
             };
             let (mut ids, mut positions, mut indices) = ([0; CHUNK], [CGPoint::default(); CHUNK], [0; CHUNK]);
             for first in (0..n).step_by(CHUNK) {
                 let count = (n - first).min(CHUNK);
                 run.read(first, &mut ids[..count], &mut positions[..count], &mut indices[..count]);
                 for k in 0..count {
-                    let index = indices[k] as usize;
-                    let start = match composed {
-                        Some(string) if index + 1 < utf16_to_byte.len() => string.composed_character_at(index).location,
-                        _ => index,
-                    };
-                    let cluster = utf16_to_byte.get(start).copied().unwrap_or(text.len() as u32);
                     glyphs.push(ShapedGlyph {
                         id: ids[k],
-                        x: positions[k].x as f32,
+                        x: (positions[k].x + wider) as f32,
                         y: positions[k].y as f32,
-                        cluster,
+                        cluster: cluster_of(indices[k] as usize),
                         font: face,
                     });
                 }
@@ -326,7 +447,7 @@ impl CoreText {
         if utf16_to_byte.capacity() <= MAX_KEPT {
             self.bytes = utf16_to_byte;
         }
-        out.width = line.width() as f32;
+        out.width = (line.width() + wider) as f32;
         drop(line);
         line_text.trim();
     }
@@ -427,6 +548,38 @@ impl CoreText {
     }
 }
 
+/// Adds the glyph for what a font lacks, once for each character of a run whose own font the text may not have.
+/// `wider` is how far the line moved to the right before it. Returns how much wider the run is now.
+fn lacking(
+    run: &CTRun,
+    (font, ct): (FontId, &CTFont),
+    wider: f64,
+    cluster_of: impl Fn(usize) -> u32,
+    glyphs: &mut Vec<ShapedGlyph>,
+) -> f64 {
+    const LACKING: u16 = 0;
+    let n = run.len();
+    let (mut ids, mut positions, mut indices) = (vec![0; n], vec![CGPoint::default(); n], vec![0; n]);
+    let mut advances = vec![CGSize::default(); n];
+    run.read(0, &mut ids, &mut positions, &mut indices);
+    run.read_advances(0, &mut advances);
+    let (step, first) = (ct.advance(LACKING), glyphs.len());
+    let mut x = positions[0].x + wider;
+    for index in indices {
+        let cluster = cluster_of(index as usize);
+        if glyphs[first..].last().is_none_or(|last| last.cluster != cluster) {
+            glyphs.push(ShapedGlyph { id: LACKING, x: x as f32, y: 0., cluster, font });
+            x += step;
+        }
+    }
+    (glyphs.len() - first) as f64 * step - advances.iter().map(|advance| advance.width).sum::<f64>()
+}
+
+/// Whether a text can be set in this size.
+fn usable(size: f32) -> bool {
+    size.is_finite() && size > 0.
+}
+
 /// The bitmap that holds one glyph: its size, where its origin falls in it,
 /// and the sub-pixel shift it is drawn with. A margin of one pixel surrounds
 /// the ink.
@@ -506,11 +659,7 @@ impl TextBackend for CoreText {
             return id;
         }
         let id = FontId(self.faces.len() as u32);
-        let face = match &spec.family {
-            None => Face::System { weight: ns_weight(spec.weight), tabular: spec.tabular, italic: spec.italic },
-            Some(name) => Face::Named { name: CFString::from_text(name), weight: spec.weight, italic: spec.italic },
-        };
-        self.faces.push(face);
+        self.faces.push(self.face_of(spec));
         if !spec.ligatures {
             self.unjoined.insert(id);
         }
@@ -528,6 +677,11 @@ impl TextBackend for CoreText {
     /// learned is shaped without Core Text, and allocates nothing once its glyphs fit. Another text takes a CTLine,
     /// and the Rust side allocates nothing for it when its glyphs fit and it needs no fallback face not seen before.
     fn shape_into(&mut self, font: FontId, size: f32, text: &str, out: &mut ShapedRun) {
+        if !usable(size) || matches!(self.faces[font.0 as usize], Face::Nothing) {
+            out.glyphs.clear();
+            (out.width, out.metrics) = (0., FontMetrics::default());
+            return;
+        }
         self.simple.shapes += 1;
         let now = self.simple.shapes;
         let (ct, attributes, metrics) = {

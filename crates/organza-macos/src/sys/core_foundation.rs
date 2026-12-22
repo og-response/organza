@@ -2,6 +2,7 @@
 //! A function with Create or Copy in its name gives a reference to the caller,
 //! one with Get does not.
 
+use std::borrow::Cow;
 use std::ffi::c_void;
 use std::fmt::{self, Write};
 use std::ptr::{NonNull, null, null_mut};
@@ -32,6 +33,7 @@ pub struct CFType(super::runtime::Object);
 unsafe extern "C-unwind" {
     static kCFTypeDictionaryKeyCallBacks: CallBacks;
     static kCFTypeDictionaryValueCallBacks: CallBacks;
+    static kCFTypeArrayCallBacks: CallBacks;
     static kCFAllocatorNull: *const c_void;
 
     fn CFRetain(object: *const CFType) -> *const CFType;
@@ -72,9 +74,22 @@ unsafe extern "C-unwind" {
     ) -> *const CFDictionary;
     fn CFDictionaryGetValue(dictionary: *const CFDictionary, key: *const c_void) -> *const c_void;
 
+    fn CFDataCreate(allocator: *const c_void, bytes: *const u8, length: CFIndex) -> *const CFData;
+    fn CFDataCreateWithBytesNoCopy(
+        allocator: *const c_void,
+        bytes: *const u8,
+        length: CFIndex,
+        deallocator: *const c_void,
+    ) -> *const CFData;
     fn CFDataGetLength(data: *const CFData) -> CFIndex;
     fn CFDataGetBytePtr(data: *const CFData) -> *const u8;
 
+    fn CFArrayCreate(
+        allocator: *const c_void,
+        values: *const *const c_void,
+        count: CFIndex,
+        callbacks: *const CallBacks,
+    ) -> *const CFArray;
     fn CFArrayGetCount(array: *const CFArray) -> CFIndex;
     fn CFArrayGetValueAtIndex(array: *const CFArray, index: CFIndex) -> *const c_void;
 
@@ -250,12 +265,12 @@ impl fmt::Debug for CFString {
 
 impl CFDictionary {
     /// A dictionary of one pair, which it retains.
-    pub fn pair(key: &CFString, value: &CFType) -> Retained<CFDictionary> {
+    pub fn pair(key: &CFType, value: &CFType) -> Retained<CFDictionary> {
         CFDictionary::pairs([(key, value)])
     }
 
     /// A dictionary of these pairs, which it retains. The keys differ.
-    pub fn pairs<const N: usize>(pairs: [(&CFString, &CFType); N]) -> Retained<CFDictionary> {
+    pub fn pairs<const N: usize>(pairs: [(&CFType, &CFType); N]) -> Retained<CFDictionary> {
         let keys = pairs.map(|(key, _)| std::ptr::from_ref(key).cast::<c_void>());
         let values = pairs.map(|(_, value)| std::ptr::from_ref(value).cast::<c_void>());
         // SAFETY: there are `N` keys and `N` values, and the tables are those that retain
@@ -285,6 +300,22 @@ impl CFDictionary {
 }
 
 impl CFArray {
+    /// An array of these values, which it retains.
+    pub fn of<'a>(values: impl IntoIterator<Item = &'a CFType>) -> Retained<CFArray> {
+        let values: Vec<*const c_void> = values.into_iter().map(|value| std::ptr::from_ref(value).cast()).collect();
+        // SAFETY: there are as many values as said, and the table is the one that retains objects of Core
+        // Foundation. The answer is owned.
+        let array = unsafe {
+            Retained::from_owned(CFArrayCreate(
+                null(),
+                values.as_ptr(),
+                values.len() as CFIndex,
+                &raw const kCFTypeArrayCallBacks,
+            ))
+        };
+        array.expect("no memory for an array")
+    }
+
     /// The number of values.
     pub fn len(&self) -> usize {
         // SAFETY: the array is live.
@@ -316,6 +347,20 @@ impl CFArray {
 }
 
 impl CFData {
+    /// Data with these bytes. Those that the program holds for good are read where they are.
+    pub fn of(bytes: Cow<'static, [u8]>) -> Retained<CFData> {
+        let (at, length) = (bytes.as_ptr(), bytes.len() as CFIndex);
+        // SAFETY: the pointer and the length are those of `bytes`. Borrowed ones live as long as the program, and the
+        // null allocator frees nothing. The others are copied. The answer is owned.
+        let data = unsafe {
+            Retained::from_owned(match &bytes {
+                Cow::Borrowed(_) => CFDataCreateWithBytesNoCopy(null(), at, length, kCFAllocatorNull),
+                Cow::Owned(_) => CFDataCreate(null(), at, length),
+            })
+        };
+        data.expect("no memory for the bytes")
+    }
+
     /// The bytes, which live as long as the data. A `CFData` that is not mutable
     /// never changes them.
     pub fn bytes(&self) -> &[u8] {

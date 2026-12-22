@@ -423,6 +423,11 @@ fn every_constant_string_is_the_one_its_name_says() {
         ("symbolic_trait", "NSCTFontSymbolicTrait"),
         ("weight_trait", "NSCTFontWeightTrait"),
         ("width_trait", "NSCTFontProportionTrait"),
+        ("cascade_list_attribute", "NSCTFontCascadeListAttribute"),
+        ("variation_attribute", "NSCTFontVariationAttribute"),
+        ("axis_identifier", "NSCTVariationAxisIdentifier"),
+        ("axis_minimum", "NSCTVariationAxisMinimumValue"),
+        ("axis_maximum", "NSCTVariationAxisMaximumValue"),
     ];
     assert_eq!(ours, expected.map(|(name, string)| (name, string.to_string())));
 }
