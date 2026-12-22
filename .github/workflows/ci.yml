@@ -67,10 +67,10 @@ jobs:
         if: runner.os == 'Windows'
         run: cargo test -p organza-linux --locked -- --skip renderer::tests --skip headless::tests --skip text::tests
       - name: Test the Vulkan renderer under the validation layer
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && !cancelled()
         run: sh .github/vulkan-validation.sh
       - name: Test the windows of Linux on Xvfb and in Sway
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && !cancelled()
         run: sh .github/linux-windows.sh
 
   docs:
