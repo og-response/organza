@@ -5,9 +5,10 @@ set -eu
 cargo test -p organza-linux --lib --locked --no-run
 # The pointers that the tests look at.
 export XCURSOR_THEME=DMZ-White
+answer=0
 echo '::group::X11'
 xvfb-run -a -s '-screen 0 1280x800x24' \
-    cargo test -p organza-linux --lib --locked -- --ignored --test-threads=1 --nocapture x11::tests
+    cargo test -p organza-linux --lib --locked -- --ignored --test-threads=1 --nocapture x11::tests || answer=$?
 echo '::endgroup::'
 echo '::group::Wayland'
 XDG_RUNTIME_DIR=$(mktemp -d)
@@ -34,7 +35,6 @@ for _ in $(seq 100); do
     sleep 0.1
 done
 swaymsg -t get_outputs
-answer=0
 cargo test -p organza-linux --lib --locked -- --ignored --test-threads=1 --nocapture wayland::tests || answer=$?
 kill "$sway" || true
 echo '::endgroup::'
