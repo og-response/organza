@@ -78,4 +78,10 @@ and [ROADMAP.md](ROADMAP.md#done).
 - Screen readers on Windows, such as Narrator, read the page, press, adjust and edit its controls, and hear what changes.
 - The system's dialogs that open and save files and choose a folder, on macOS, Windows and Linux: `Ui::choose_files`,
   `FileDialog`. A window of your own takes them with `Ui::take_file_dialog` and answers with `Ui::answer_file_dialog`.
-- New crate `organza-linux`: a client of D-Bus, and the file dialogs of the desktop portals.
+- New crate `organza-linux`: Linux without another crate, through Organza's own declarations of Vulkan, Wayland, X11,
+  HarfBuzz, FreeType, fontconfig and D-Bus. `organza-desktop` is this crate on Linux, so an app changes nothing. It no
+  longer brings `wgpu`, `winit`, `cosmic-text`, `arboard` and what they need. What an app sees there:
+  - a window that another compositor than GNOME's would decorate has a title bar and a shadow in GNOME too;
+  - files can be dropped on a window of Wayland, and on X11 they go to the node under the pointer;
+  - the pointer has the theme of the desktop, and `dark_appearance` says what the desktop's settings say;
+  - without a GPU only what changed is drawn.

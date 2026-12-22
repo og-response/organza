@@ -1,5 +1,5 @@
 //! The pixels of shadow lists, inset shadows, letter spacing and the hover text colour, as
-//! the wgpu renderer draws them with no window, at the display scales people use.
+//! the renderer of the system draws them with no window, at the display scales people use.
 
 use std::time::Duration;
 

@@ -2,8 +2,8 @@
 
 Organza is a GPU UI framework for macOS, Windows and Linux, written in Rust. The app
 builds a tree of nodes once and changes it with setters, and the renderer patches
-only what changed. macOS has a native Metal renderer and Windows a native Direct3D
-one, both without another crate; Linux uses wgpu (see [Crates](#crates)).
+only what changed. Each system has a window, a renderer and text of Organza's own,
+with Metal, Direct3D or Vulkan, and none depends on another crate (see [Crates](#crates)).
 
 [![ci](https://github.com/og-response/organza/actions/workflows/ci.yml/badge.svg)](https://github.com/og-response/organza/actions/workflows/ci.yml)
 
@@ -95,9 +95,8 @@ dependencies. The full guide is in [docs/GUIDE.md](docs/GUIDE.md).
 ## What it does not have yet
 
 - More than one window.
-- Linux: `organza-desktop` has a window (winit, on X11 and Wayland) with the same app
-  API as macOS and Windows. It runs in CI with a software GPU, and was not yet tried on
-  a desktop with a real GPU. It has no screen reader support.
+- Linux: support for screen readers. The window, on Wayland and X11, runs in CI with a
+  software GPU, and was not yet tried on a desktop with a real GPU.
 - Backdrop blur.
 - Gradient text.
 
@@ -141,10 +140,10 @@ organza-widgets = { git = "https://github.com/og-response/organza" }
 | --- | --- |
 | `organza` | The platform-independent core: tree, styles, layout, text layout, layers, encoding, canvas, input, overlays and virtual lists. No `unsafe`. |
 | `organza-macos` | The macOS platform: AppKit window, CADisplayLink, Metal renderer, CoreText and the glyph atlas. Calls the system through its own FFI layer. |
-| `organza-desktop` | What an app uses on Windows and Linux: a window (`run`) with the same app API as macOS, and a headless app. On Windows it is `organza-windows`. On Linux it draws with wgpu in a window of winit. It runs on macOS too, for tests. |
+| `organza-desktop` | What an app uses on Windows and Linux: a window (`run`) with the same app API as macOS, and a headless app. It is `organza-windows` on Windows and `organza-linux` on Linux. It runs on macOS too, for tests, with wgpu in a window of winit. |
 | `organza-shell` | What the windows share on every system: events, keys, the frame clock, and the damage of a frame. No `unsafe` and no other crate. |
 | `organza-windows` | The Windows platform: a Win32 window, a Direct3D 11 renderer, DirectWrite text, UI Automation for screen readers and the system's file dialogs. Calls the system through its own declarations. |
-| `organza-linux` | What the Linux window needs of the desktop, without another crate: a client of D-Bus, and the file dialogs of the desktop portals. No `unsafe`. |
+| `organza-linux` | The Linux platform: a window of Wayland or X11, a Vulkan renderer, text with HarfBuzz, FreeType and fontconfig, and the file dialogs of the desktop portals over D-Bus. Opens the system's libraries when it runs, through its own declarations. |
 | `organza-widgets` | Ready-made widgets drawn from a `Theme`. |
 | `organza-markdown` | Markdown as selectable text, also while it streams in. |
 | `organza-perf` | The benchmark showcase, not published. See [BENCHMARKS.md](BENCHMARKS.md). |
@@ -154,7 +153,8 @@ organza-widgets = { git = "https://github.com/og-response/organza" }
 - Rust 1.90 or newer (edition 2024).
 - macOS with a Metal device, for `organza-macos`.
 - Windows 10 or newer, for `organza-windows`. Without a GPU it draws with the system's software adapter.
-- A GPU that wgpu can use with Vulkan, for `organza-desktop` on Linux.
+- Linux with Vulkan, HarfBuzz, FreeType and fontconfig, as a desktop has them, for `organza-linux`.
+  Without a GPU it draws with Mesa's software driver.
 
 ## Documents
 

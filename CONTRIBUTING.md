@@ -20,11 +20,12 @@ cargo test --workspace
 
 - `organza` and `organza-widgets` test headless with a fake text backend, on any system.
 - `organza-macos` tests need macOS with a Metal device.
-- `organza-desktop` tests need a GPU that wgpu can use. On Linux without one,
-  install Mesa's software Vulkan driver (`mesa-vulkan-drivers` on Debian and
-  Ubuntu). The text tests also want fontconfig, Noto Sans, a Chinese font and
-  Noto Color Emoji (`fonts-noto-core`, `fonts-noto-cjk` and
-  `fonts-noto-color-emoji`), as CI installs them.
+- `organza-desktop` and `organza-linux` tests need a GPU. On Linux without one, install Mesa's software
+  Vulkan driver (`mesa-vulkan-drivers` on Debian and Ubuntu). The text tests also want HarfBuzz,
+  FreeType, fontconfig, Noto Sans, a Chinese font and Noto Color Emoji (`fonts-noto-core`,
+  `fonts-noto-cjk` and `fonts-noto-color-emoji`), as CI installs them.
+- The windows of Linux are tested in a server that shows nothing: `sh .github/linux-windows.sh`,
+  with Xvfb, Sway, grim and wl-clipboard.
 
 Before you push, run what CI runs:
 
@@ -43,7 +44,7 @@ RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
 - **The invariants.** [docs/INVARIANTS.md](docs/INVARIANTS.md) lists what the
   core relies on; `check_invariants` checks it after every frame of the fuzz
   test. A change must keep them, or update the row and its check.
-- **No `unsafe` outside `organza-macos` and `organza-windows`.** `organza`, `organza-shell`, `organza-widgets` and
+- **No `unsafe` outside `organza-macos`, `organza-windows` and `organza-linux`.** `organza`, `organza-shell`, `organza-widgets` and
   `organza-desktop` are `#![forbid(unsafe_code)]`. `organza-macos` calls the system
   through FFI; keep that code small and say why it is sound.
 - **The system is declared in one place.** `crates/organza-macos/src/sys` holds

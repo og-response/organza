@@ -1,9 +1,10 @@
-//! Text drawn headless with wgpu: the pixels of a page with text, the shaping
+//! Text drawn without a window: the pixels of a page with text, the shaping
 //! of runs, the fonts they come from, and the glyph atlases.
 
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-use cosmic_text::FontSystem;
 use organza::text::{FakeText, FontSpec, GlyphKey, SUBPIXEL_VARIANTS, ShapedRun, TextBackend};
 use organza::{Icon, Ui, icon, rgb, text};
 use organza_desktop::{Headless, Renderer, Text, WindowOptions};
@@ -11,22 +12,78 @@ use organza_desktop::{Headless, Renderer, Text, WindowOptions};
 const WIDTH: f64 = 240.;
 const HEIGHT: f64 = 80.;
 
-/// The bytes of one face of the system's fonts, found through the system
-/// database once: a Helvetica-like face when there is one, else the first.
+/// The files of fonts in `folder` and in those in it.
+fn fonts_in(folder: &Path, to: &mut Vec<PathBuf>) {
+    for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            fonts_in(&path, to);
+        } else if path.extension().is_some_and(|kind| kind.eq_ignore_ascii_case("ttf")) {
+            to.push(path);
+        }
+    }
+}
+
+/// The files of the system's fonts.
+fn system_fonts() -> &'static [PathBuf] {
+    static FILES: OnceLock<Vec<PathBuf>> = OnceLock::new();
+    FILES.get_or_init(|| {
+        let mut files = Vec::new();
+        for folder in ["C:/Windows/Fonts", "/System/Library/Fonts", "/usr/share/fonts"] {
+            fonts_in(Path::new(folder), &mut files);
+        }
+        files.sort();
+        files
+    })
+}
+
+/// The bytes of a font of the system: one like Helvetica when there is one, or else the first.
 fn system_font() -> &'static [u8] {
+    const LIKE_HELVETICA: [&str; 3] = ["arial.ttf", "liberationsans-regular.ttf", "dejavusans.ttf"];
     static BYTES: OnceLock<Vec<u8>> = OnceLock::new();
     BYTES.get_or_init(|| {
-        let system = FontSystem::new();
-        let db = system.db();
-        let faces: Vec<_> =
-            db.faces().map(|f| (f.id, f.families.first().map(|n| n.0.clone()).unwrap_or_default())).collect();
-        let (id, _) = faces
-            .iter()
-            .find(|(_, name)| name.contains("Helvetica") || name.contains("Arial"))
-            .or(faces.first())
-            .expect("the system has a font");
-        db.with_face_data(*id, |data, _| data.to_vec()).expect("the font bytes")
+        let name = |path: &Path| path.file_name().unwrap_or_default().to_string_lossy().to_lowercase();
+        let named = |like: &str| system_fonts().iter().find(|path| name(path) == like);
+        let like = LIKE_HELVETICA.into_iter().find_map(named);
+        fs::read(like.or(system_fonts().first()).expect("the system has a font")).expect("the font bytes")
     })
+}
+
+fn u16_at(bytes: &[u8], at: usize) -> usize {
+    bytes[at..at + 2].iter().fold(0, |number, &byte| number << 8 | usize::from(byte))
+}
+
+fn u32_at(bytes: &[u8], at: usize) -> usize {
+    u16_at(bytes, at) << 16 | u16_at(bytes, at + 2)
+}
+
+/// A table of a file of one font.
+fn table<'a>(font: &'a [u8], tag: &[u8; 4]) -> Option<&'a [u8]> {
+    let entry = |i: usize| &font[12 + 16 * i..28 + 16 * i];
+    let entry = (0..u16_at(font, 4)).map(entry).find(|entry| entry.starts_with(tag))?;
+    font.get(u32_at(entry, 8)..)?.get(..u32_at(entry, 12))
+}
+
+/// The name of the family of a font, in the English of Windows, which every file has.
+fn family_of(font: &[u8]) -> Option<String> {
+    const WINDOWS: usize = 3;
+    const ENGLISH: usize = 0x409;
+    const FAMILY: usize = 1;
+    let names = table(font, b"name")?;
+    let field = |i: usize, at: usize| u16_at(names, 6 + 12 * i + 2 * at);
+    let is_family = |&i: &usize| (field(i, 0), field(i, 2), field(i, 3)) == (WINDOWS, ENGLISH, FAMILY);
+    let i = (0..u16_at(names, 2)).find(is_family)?;
+    let start = u16_at(names, 4) + field(i, 5);
+    let units: Vec<u16> = (0..field(i, 4) / 2).map(|unit| u16_at(names, start + 2 * unit) as u16).collect();
+    String::from_utf16(&units).ok()
+}
+
+/// The usual and the greatest weight of a font whose weight varies.
+fn weights_of(font: &[u8]) -> Option<(u16, u16)> {
+    let axes = table(font, b"fvar")?;
+    let (first, count, size) = (u16_at(axes, 4), u16_at(axes, 8), u16_at(axes, 10));
+    let axis = (0..count).map(|i| &axes[first + i * size..][..size]).find(|axis| axis.starts_with(b"wght"))?;
+    Some((u16_at(axis, 8) as u16, u16_at(axis, 12) as u16))
 }
 
 fn options() -> WindowOptions {
@@ -64,7 +121,7 @@ fn white() -> [u8; 4] {
 
 /// A renderer and a text system with the system's fonts.
 fn text_system() -> (Renderer, Text) {
-    let renderer = Renderer::new().expect("a wgpu renderer");
+    let renderer = Renderer::new().expect("a renderer");
     let text = Text::new(&renderer);
     (renderer, text)
 }
@@ -298,9 +355,7 @@ fn text_from_given_fonts_never_falls_back_to_a_system_font() {
 /// The bytes of [`system_font`] with its family renamed, so that no installed
 /// font has the name: the names of the file are UTF-16, and the new one is as long.
 fn app_font() -> (Vec<u8>, String) {
-    let mut db = FontSystem::new_with_locale_and_db("en-US".into(), Default::default());
-    db.db_mut().load_font_data(system_font().to_vec());
-    let name = db.db().faces().next().expect("a face").families[0].0.clone();
+    let name = family_of(system_font()).expect("a name");
     let renamed = format!("Q{}", &name[name.chars().next().expect("a name").len_utf8()..]);
     let utf16 = |s: &str| s.encode_utf16().flat_map(u16::to_be_bytes).collect::<Vec<u8>>();
     let (from, to) = (utf16(&name), utf16(&renamed));
@@ -336,22 +391,22 @@ fn a_font_of_the_app_is_found_by_name_and_the_system_fills_in_what_it_lacks() {
     }
 }
 
-/// A family of one upright variable font whose weight changes its widths, and
-/// the greatest weight of its axis, which is below 1000.
+/// A family of one variable font whose weight changes its widths, and the greatest weight of its axis, which is below
+/// 1000.
 fn variable_family(text: &mut Text) -> Option<(String, u16)> {
-    let mut system = FontSystem::new();
-    let faces: Vec<_> = system.db().faces().map(|f| (f.id, f.weight, f.families[0].0.clone())).collect();
-    faces.iter().find_map(|(id, own, name)| {
-        if faces.iter().filter(|(_, _, other)| other == name).count() != 1 {
-            return None;
-        }
-        let font = system.get_font(*id, *own)?;
-        let max = font.as_swash().variations().find_by_tag(u32::from_be_bytes(*b"wght"))?.max_value() as u16;
+    let fonts: Vec<_> = system_fonts()
+        .iter()
+        .filter_map(|file| fs::read(file).ok())
+        .filter_map(|font| Some((family_of(&font)?, weights_of(&font))))
+        .collect();
+    fonts.iter().find_map(|(name, weights)| {
+        let (own, max) = (*weights)?;
+        let is_alone = fonts.iter().filter(|(other, _)| other == name).count() == 1;
         let mut width = |weight| {
             let spec = FontSpec { family: Some(name.as_str().into()), weight, ..Default::default() };
             shape_with(text, spec, 100., "Hamburg").width
         };
-        (max < 1000 && width(max) != width(own.0)).then(|| (name.clone(), max))
+        (is_alone && max < 1000 && width(max) != width(own)).then(|| (name.clone(), max))
     })
 }
 
@@ -371,14 +426,7 @@ fn a_weight_past_the_axis_of_a_variable_font_is_the_end_of_the_axis() {
 #[test]
 fn a_family_of_the_app_hides_the_installed_one_of_the_same_name() {
     let renderer = Renderer::new().unwrap();
-    let system = FontSystem::new();
-    let name = system
-        .db()
-        .faces()
-        .map(|f| f.families[0].0.clone())
-        .find(|name| name.contains("Helvetica") || name.contains("Arial"))
-        .or_else(|| system.db().faces().next().map(|f| f.families[0].0.clone()))
-        .expect("a font");
+    let name = family_of(system_font()).expect("a name");
     let bold = |text: &mut Text| {
         shape_with(
             text,

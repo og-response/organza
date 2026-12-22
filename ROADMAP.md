@@ -61,16 +61,12 @@ app. Speed claims are measured.
   renderer, text with DirectWrite, pictures with WIC, UI Automation for screen readers
   and the system's file dialogs. `organza-desktop` is this crate on Windows
 - The system's dialogs that choose files, on macOS, Windows and Linux (`Ui::choose_files`)
-- `organza-desktop`, step 1: a wgpu renderer that draws every shader kind and
-  matches Metal within 4 of 255 on macOS.
-- `organza-desktop`, step 2: text. `Text` shapes with cosmic-text (system fonts, or
-  only the given font files), draws glyphs and colour emoji into the atlases, and
-  `Headless` draws pages with text. Its tests pass on Linux (Vulkan on the CPU, Mesa's
-  lavapipe).
-- `organza-desktop`, step 3: a window. `run` opens it on Linux (winit, X11 and
-  Wayland) with the same app API as macOS: the key order and the shortcuts are the core's `press`, the events go through the same `Shell` that
-  `Headless` uses, and the clipboard is the system's text. Its logic is tested;
-  it runs in CI with a software GPU; not yet tried on a desktop with a real GPU.
+- `organza-linux`: Linux without another crate. A window of Wayland or X11, a Vulkan renderer,
+  text with HarfBuzz, FreeType and fontconfig, and the desktop's settings and file dialogs over
+  D-Bus. `organza-desktop` is this crate on Linux. It runs in CI with a software GPU; not yet
+  tried on a desktop with a real one
+- `organza-desktop`: the crate of the system on Windows and Linux. On macOS, for tests, a wgpu
+  renderer that matches Metal within 4 of 255, in a window of winit
 - Accessibility on macOS: VoiceOver reads the page and presses, adjusts and
   edits its controls; the core's access tree and `Ui::access_at`. Tested
   headless, not yet by hand with VoiceOver
@@ -97,8 +93,7 @@ app. Speed claims are measured.
 
 ## After 0.1
 
-1. Linux without another crate: a window for Wayland and X11, a Vulkan renderer and text
-   of Organza's own in `organza-linux`, and accessibility over AT-SPI.
+1. Accessibility on Linux, over AT-SPI.
 2. Selecting text with a screen reader.
 3. Gradient text and text shadow.
 4. Backdrop blur (frosted glass).

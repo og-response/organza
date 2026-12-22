@@ -479,8 +479,8 @@ impl Live {
                 }
             }
         }
-        if let Some((id, dialog)) = self.shell.take_file_dialog() {
-            file_dialog::show(file_dialog::parent(&self.window, event_loop), id, dialog);
+        if let Some((id, _)) = self.shell.take_file_dialog() {
+            file_dialog::refuse(id);
         }
     }
 

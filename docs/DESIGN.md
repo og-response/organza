@@ -271,9 +271,9 @@ same events the window sends.
 | `organza` | forbidden | tree, styles, layout, text layout, layers, encoding, canvas, input, virtual lists |
 | `organza-macos` | yes (FFI) | AppKit window, CADisplayLink, Metal renderer, CoreText shaping and glyph atlas |
 | `organza-windows` | yes (FFI) | Win32 window, Direct3D 11 renderer, DirectWrite shaping and glyph atlas, UI Automation |
-| `organza-linux` | forbidden | a client of D-Bus and the file dialogs of the desktop portals |
+| `organza-linux` | yes (FFI) | a window of Wayland or X11, Vulkan renderer, HarfBuzz shaping and glyph atlas, a client of D-Bus, the file dialogs of the desktop portals |
 | `organza-shell` | forbidden | events, keys, the frame clock, the damage of a frame |
-| `organza-desktop` | forbidden | `organza-windows` on Windows; on Linux a window of winit, a wgpu renderer and cosmic-text |
+| `organza-desktop` | forbidden | `organza-windows` on Windows and `organza-linux` on Linux; on macOS, for tests, a window of winit, a wgpu renderer and cosmic-text |
 | `organza-perf` | no | the benchmark showcase: the same scenarios as GPUI Fast's `gpui_perf` |
 
 `organza-macos` reaches the system through its own layer, `src/sys`, and through
@@ -318,9 +318,31 @@ what differs. Nobody pays for that in an app that no screen reader looks at.
 A dialog that chooses files runs on a thread of its own, and its answer comes back
 through the same queue as `on_main`. The page is drawn under it meanwhile.
 
-## Shaping simple text on Linux
+## The window of Linux
 
-`organza-desktop` shapes with cosmic-text. For a text that is only words, digits
+`organza-linux` opens the system's libraries when it runs (`src/sys`), so a program
+starts on a system that lacks one of them and says which. It speaks to the server of the
+windows itself: over the tables of messages that Wayland describes its protocols with,
+which `tools/wayland.py` makes from the protocols' own files, and with X11 in the bytes
+of its protocol over a socket. Where `WAYLAND_DISPLAY` names a compositor the window is
+one of Wayland, and otherwise one of X11. Both are a `Host` of one loop (`window.rs`),
+which is that of Windows: what happened, then the queue, then a turn, then a sleep in
+`poll` until the server, another thread or a time that the page asked for.
+
+A frame of Wayland is drawn when the compositor asks for one. On X11 the Present
+extension says when the display showed the last one, and a clock with the rate of the
+display takes its place where there is none. Nothing is asked for while nothing changes.
+
+Some compositors of Wayland, such as that of GNOME, draw no title bar. The window then
+draws one itself, with a shadow that resizes it (`title_bar.rs`, `wayland/frame.rs`), on
+surfaces around that of the page. The page and its renderer know nothing of them.
+
+What the desktop offers over D-Bus goes through a client of a few hundred lines
+(`dbus.rs`): the dialogs that choose files, and whether windows are dark.
+
+## Shaping simple text with cosmic-text
+
+On macOS, where it is for tests, `organza-desktop` shapes with cosmic-text. For a text that is only words, digits
 and single spaces, cosmic-text's work (bidi, line breaks, a shaped line, the
 layout) ends in one result that can be made directly: harfrust shapes each
 word and each space on its own, and the advances are added in the order

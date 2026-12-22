@@ -9,8 +9,8 @@ The examples use these crates:
 - `organza`: nodes, styles, text, input, and the `Ui` that holds them.
 - `organza-macos`: the window, the Metal renderer, and `App`.
 - `organza-desktop`: the same `App` in a window on Windows and Linux, and `Headless`.
-  On Windows it is Organza's own Direct3D renderer and window; on Linux it is wgpu and
-  winit, which runs in CI with a software GPU and was not yet tried with a real one.
+  It is `organza-windows` on Windows and `organza-linux` on Linux, which runs in CI with a
+  software GPU and was not yet tried with a real one.
 - `organza-widgets`: buttons, fields and other widgets, drawn from a `Theme`.
 - `organza-markdown`: Markdown as selectable text, also while it streams in.
 
@@ -1047,10 +1047,7 @@ fn column(lane: Slot) -> organza::El {
 
 Files from the system take the same route: `on_drop::<Files>` takes the
 paths that are dropped on the node, in the order the system gives them, and
-`on_drop_over` reports them held over it. macOS and Windows give the place of
-the drag. On X11 winit gives none, so the last place of the pointer before the
-drag is used. On Wayland winit 0.30 sends no file events. Drag preview pictures
-are not drawn yet.
+`on_drop_over` reports them held over it. Drag preview pictures are not drawn yet.
 
 ## Overlays and dialogs
 

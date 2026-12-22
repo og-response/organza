@@ -1,7 +1,6 @@
-//! What Organza has of its own for Linux: a [`Renderer`] that draws with Vulkan, the
-//! [`Text`] of the system's fonts, the services of the desktop, which it reaches
-//! over D-Bus itself, and its own way to the system's libraries.
-//! `organza-desktop` has the window.
+//! Organza on Linux: a window of Wayland or X11, a [`Renderer`] that draws with Vulkan, the [`Text`] of the system's
+//! fonts, and the services of the desktop. It speaks to the server of the windows and over D-Bus itself, and opens
+//! the libraries of the system when it runs.
 #![deny(unsafe_code)]
 #![warn(missing_docs)]
 
