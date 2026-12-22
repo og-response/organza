@@ -7,6 +7,7 @@
 //! - `border`: sizes, scales, and a window without decorations.
 //! - `cover`: whether anybody can see the window.
 //! - `clock`: how the thread sleeps.
+//! - `access`: the page as a screen reader sees it.
 //! - `display`: how often the display shows a frame.
 //! - `file_dialog`: the system's dialogs that choose files.
 //!
@@ -24,7 +25,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::ops::ControlFlow;
 use std::path::PathBuf;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -33,6 +34,7 @@ use std::{io, process, ptr};
 use organza::{App, Point, Trim, Ui, WindowCommand, WindowOptions, div};
 use organza_shell::{Modifiers, Shell, Turn, queue};
 
+use crate::access;
 use crate::border::{self, Border};
 use crate::clipboard::SystemClipboard;
 use crate::clock::{self, Clock};
@@ -154,6 +156,8 @@ pub(crate) enum Rest {
 
 /// A window of the system and what its procedure needs to know. The page is in [`Live`].
 pub(crate) struct Window {
+    /// The window itself, for what may live longer.
+    itself: Weak<Window>,
     handle: Cell<Hwnd>,
     pub(crate) border: Border,
     pub(crate) keyboard: Keyboard,
@@ -190,8 +194,9 @@ pub(crate) struct Window {
 }
 
 impl Window {
-    fn new(border: Border) -> Window {
-        Window {
+    fn new(border: Border) -> Rc<Window> {
+        Rc::new_cyclic(|itself| Window {
+            itself: itself.clone(),
             handle: Cell::new(ptr::null_mut()),
             border,
             keyboard: Keyboard::default(),
@@ -212,7 +217,7 @@ impl Window {
             closed: Cell::new(false),
             clock: Clock::new(),
             live: RefCell::new(None),
-        }
+        })
     }
 
     pub(crate) fn handle(&self) -> Hwnd {
@@ -236,10 +241,18 @@ impl Window {
     /// One step of the loop: the page hears what happened, and draws if it has
     /// to. Nothing happens when a step is under way already.
     pub(crate) fn step(&self) -> Rest {
-        match self.live.try_borrow_mut() {
+        let rest = match self.live.try_borrow_mut() {
             Ok(mut live) => live.as_mut().map_or(Rest::Forever, |live| live.step(self)),
-            Err(_) => Rest::Forever,
-        }
+            Err(_) => return Rest::Forever,
+        };
+        // The page is free again, as a screen reader may ask about what it is told.
+        access::changed(self.handle());
+        rest
+    }
+
+    /// The page as the window lends it to a screen reader.
+    pub(crate) fn lent(&self) -> Weak<dyn access::Page> {
+        self.itself.clone()
     }
 
     /// A step for a new size, before the system shows the window with it.
@@ -345,6 +358,25 @@ impl Window {
             live.shell.ui().advance_to(Instant::now());
             ask(live.shell.ui())
         })
+    }
+}
+
+impl access::Page for Window {
+    fn read(&self, read: &mut dyn FnMut(&Ui)) -> bool {
+        let Ok(live) = self.live.try_borrow() else { return false };
+        live.as_ref().map(|live| read(live.shell.page())).is_some()
+    }
+
+    fn act(&self, act: &mut dyn FnMut(&mut Ui)) -> bool {
+        let done = self.with_page(|ui| {
+            act(ui);
+            true
+        });
+        if done {
+            // No event of the window follows, and what changed is drawn by a step.
+            wake(self)();
+        }
+        done
     }
 }
 
@@ -614,7 +646,7 @@ impl Opened {
         let has_room = border::has_room(options, f64::from(width) / scale, f64::from(height) / scale);
         let maximized = options.maximized || options.fit_screen && !has_room;
         let border = Border { decorations: options.decorations, min_size: options.min_size };
-        let window = Rc::new(Window::new(border));
+        let window = Window::new(border);
         let size = border.outer(options.width, options.height, dpi);
         let handle = create(&window, &options.title, size, maximized)?;
         if GetDpiForWindow(handle) != dpi {

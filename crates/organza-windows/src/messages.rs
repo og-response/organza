@@ -18,6 +18,7 @@ use std::ptr;
 use organza::Point;
 use organza_shell::{KeyPress, Modifiers, Wheel};
 
+use crate::access;
 use crate::border;
 use crate::ime;
 use crate::pointer;
@@ -154,7 +155,13 @@ impl Window {
             }
             // The page is drawn over all of the window.
             WM_ERASEBKGND => return Some(1),
-            WM_CLOSE | WM_DESTROY => self.tell(Event::Close),
+            WM_CLOSE => self.tell(Event::Close),
+            WM_DESTROY => {
+                access::closed(window);
+                self.tell(Event::Close);
+            }
+            // A screen reader asks for the page.
+            WM_GETOBJECT => return access::answer(window, w, l, &self.lent()),
             WM_DISPLAYCHANGE => {
                 self.tell(Event::Display);
                 return None;

@@ -174,6 +174,11 @@ impl Shell {
         shell
     }
 
+    /// The page, to read it.
+    pub fn page(&self) -> &Ui {
+        &self.ui
+    }
+
     /// The page, to read it or change it between events, as a test does.
     pub fn ui(&mut self) -> &mut Ui {
         &mut self.ui

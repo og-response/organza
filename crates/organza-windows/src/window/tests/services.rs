@@ -1,10 +1,11 @@
-//! What the system does for the page of a window: it shows dialogs for it, and
-//! says how fast the display is.
+//! What the system does for the page of a window: it lends it to a screen
+//! reader, shows dialogs for it, and says how fast the display is.
 
 use organza::FileDialog;
 
 use super::*;
 use crate::display;
+use crate::sys::uia::ROOT_OBJECT;
 
 const WM_COMMAND: u32 = 0x0111;
 const OK: usize = 1;
@@ -14,6 +15,43 @@ const OK: usize = 1;
 unsafe extern "system" {
     fn FindWindowW(class: *const u16, title: *const u16) -> Hwnd;
     safe fn IsWindowEnabled(window: Hwnd) -> i32;
+}
+
+#[test]
+fn a_screen_reader_that_asks_the_window_gets_the_page_and_can_change_it() {
+    on_hidden_desktop(|| {
+        let stage = Stage::new(options());
+        assert_ne!(stage.send(WM_GETOBJECT, 0, ROOT_OBJECT as isize), 0, "the page");
+        let page = stage.window().lent().upgrade().expect("the window is open");
+
+        let names = Rc::new(RefCell::new(Vec::new()));
+        let (seen, input) = (names.clone(), stage.input);
+        assert!(page.read(&mut |ui| seen.borrow_mut().push(ui.access_tree().len())));
+        assert!(names.borrow()[0] > 1);
+
+        let drawn = stage.frames();
+        assert!(!stage.window().woken.load(Ordering::Acquire));
+        assert!(page.act(&mut |ui| ui.set_input_text(input, "said")));
+        assert!(stage.window().woken.load(Ordering::Acquire), "a window that sleeps draws the change");
+        stage.settle();
+        assert_eq!((stage.typed().as_str(), stage.frames()), ("said", drawn + 1));
+
+        // It asks while the page runs a frame.
+        let answers = Rc::new(RefCell::new(Vec::new()));
+        let (told, asked) = (answers.clone(), page.clone());
+        stage.on_frame.replace(Some(Box::new(move |_| {
+            told.borrow_mut().push((asked.read(&mut |_| ()), asked.act(&mut |_| ())));
+        })));
+        stage.ask(Ui::request_frame);
+        stage.settle();
+        assert!(!answers.borrow().is_empty());
+        assert!(answers.borrow().iter().all(|answer| *answer == (false, false)), "the page is in use");
+
+        let lent = stage.window().lent();
+        stage.on_frame.take();
+        drop((stage, page));
+        assert!(lent.upgrade().is_none(), "nothing keeps a window that closed");
+    });
 }
 
 #[test]

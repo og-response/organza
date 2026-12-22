@@ -286,6 +286,7 @@ pub(crate) const WM_GETMINMAXINFO: u32 = 0x0024;
 pub(crate) const WM_WINDOWPOSCHANGED: u32 = 0x0047;
 pub(crate) const WM_SETICON: u32 = 0x0080;
 pub(crate) const WM_NCCREATE: u32 = 0x0081;
+pub(crate) const WM_GETOBJECT: u32 = 0x003d;
 pub(crate) const WM_DISPLAYCHANGE: u32 = 0x007e;
 pub(crate) const WM_NCDESTROY: u32 = 0x0082;
 pub(crate) const WM_NCCALCSIZE: u32 = 0x0083;

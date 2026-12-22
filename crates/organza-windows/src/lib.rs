@@ -4,7 +4,6 @@
 #![cfg(windows)]
 #![warn(missing_docs)]
 
-#[cfg_attr(not(test), expect(dead_code, reason = "the window lends its page to it"))]
 mod access;
 mod atlas;
 mod border;
