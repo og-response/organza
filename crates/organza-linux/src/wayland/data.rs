@@ -2,7 +2,7 @@
 
 use std::cell::RefCell;
 use std::io::{self, PipeReader, Read, Write};
-use std::os::fd::AsFd;
+use std::os::fd::{AsFd, AsRawFd, RawFd};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -55,8 +55,42 @@ impl Offer {
 /// Files that are held over the window.
 struct Drag {
     offer: Offer,
-    files: Vec<PathBuf>,
+    files: Files,
     at: Point,
+    /// Whether the user let go of them, which may be before their names have come.
+    is_dropped: bool,
+}
+
+/// The files of a drag. The program that they come from writes their names while the window goes on.
+enum Files {
+    Coming { pipe: PipeReader, list: Vec<u8>, until: Instant },
+    Here(Vec<PathBuf>),
+}
+
+impl Files {
+    /// Takes what has come. Returns whether the names are all here now, and were not before.
+    fn read(&mut self) -> bool {
+        let Files::Coming { pipe, list, until } = self else { return false };
+        let mut some = [0; 4096];
+        while let Ok(true) = poll::poll(pipe.as_raw_fd(), false, &[], Wait::Not) {
+            match pipe.read(&mut some) {
+                Ok(length) if length > 0 => {
+                    list.extend_from_slice(&some[..length]);
+                    *until = Instant::now() + PATIENCE;
+                }
+                _ => return self.end(),
+            }
+        }
+        *until <= Instant::now() && self.end()
+    }
+
+    /// Nothing more comes.
+    fn end(&mut self) -> bool {
+        if let Files::Coming { list, .. } = self {
+            *self = Files::Here(uris::files(&String::from_utf8_lossy(list)));
+        }
+        true
+    }
 }
 
 /// What this window copied, for as long as the clipboard has it.
@@ -78,7 +112,6 @@ pub(super) struct Data {
 
 /// All that comes through `pipe`, or what came until the other program was silent for too long.
 fn read_all(mut pipe: PipeReader) -> Vec<u8> {
-    use std::os::fd::AsRawFd;
     let (mut all, mut some) = (Vec::new(), [0; 4096]);
     loop {
         match poll::poll(pipe.as_raw_fd(), false, &[], Wait::Until(Instant::now() + PATIENCE)) {
@@ -105,6 +138,14 @@ impl Data {
     fn take_new(&mut self, id: Option<Id>) -> Option<Offer> {
         let at = self.new.iter().position(|offer| Some(offer.proxy.id()) == id)?;
         Some(self.new.swap_remove(at))
+    }
+
+    /// The pipe that the names of dragged files come through, and when no more of them are waited for.
+    pub fn is_coming(&self) -> Option<(RawFd, Instant)> {
+        match &self.drag.as_ref()?.files {
+            Files::Coming { pipe, until, .. } => Some((pipe.as_raw_fd(), *until)),
+            Files::Here(_) => None,
+        }
     }
 
     /// Hears of the forms of an offer, or who wants what this window copied.
@@ -176,34 +217,54 @@ impl State {
                 if offer.proxy.version() >= 3 {
                     offer.proxy.send(p::data_offer::SET_ACTIONS, &[Arg::Uint(COPY), Arg::Uint(COPY)]);
                 }
-                self.connection.flush();
-                let files = uris::files(&String::from_utf8_lossy(&read_all(pipe)));
+                let files = Files::Coming { pipe, list: Vec::new(), until: Instant::now() + PATIENCE };
                 let at = Point { x: said.fixed(2) as f32, y: said.fixed(3) as f32 };
-                self.events.push_back(Event::FilesOver(at, files.clone()));
-                data.drag = Some(Drag { offer, files, at });
+                if let Some(old) = data.drag.replace(Drag { offer, files, at, is_dropped: false }) {
+                    old.offer.end();
+                }
             }
             data_device::ON_MOTION => {
                 if let Some(drag) = &mut data.drag {
                     drag.at = Point { x: said.fixed(1) as f32, y: said.fixed(2) as f32 };
-                    self.events.push_back(Event::FilesOver(drag.at, drag.files.clone()));
+                    self.show_files();
                 }
             }
             data_device::ON_DROP => {
-                if let Some(Drag { offer, files, at }) = data.drag.take() {
-                    self.events.push_back(Event::FilesDropped(at, files));
-                    if offer.proxy.version() >= 3 {
-                        offer.proxy.send(p::data_offer::FINISH, &[]);
-                    }
-                    offer.end();
+                if let Some(drag) = &mut data.drag {
+                    drag.is_dropped = true;
+                    self.show_files();
                 }
             }
             data_device::ON_LEAVE => {
-                if let Some(drag) = data.drag.take() {
+                // What was dropped has left too, and may still be on its way.
+                if let Some(drag) = data.drag.take_if(|drag| !drag.is_dropped) {
                     drag.offer.end();
                     self.events.push_back(Event::FilesLeft);
                 }
             }
             _ => {}
+        }
+    }
+
+    /// Takes the names of dragged files that have come.
+    pub(super) fn read_files(&mut self) {
+        if self.data.drag.as_mut().is_some_and(|drag| drag.files.read()) {
+            self.show_files();
+        }
+    }
+
+    /// Tells the page of the files over it, or gives them to it when the user let go. Without their names it waits.
+    fn show_files(&mut self) {
+        let Some(Drag { files: Files::Here(files), at, is_dropped, .. }) = &self.data.drag else { return };
+        if !is_dropped {
+            return self.events.push_back(Event::FilesOver(*at, files.clone()));
+        }
+        self.events.push_back(Event::FilesDropped(*at, files.clone()));
+        if let Some(Drag { offer, .. }) = self.data.drag.take() {
+            if offer.proxy.version() >= 3 {
+                offer.proxy.send(p::data_offer::FINISH, &[]);
+            }
+            offer.end();
         }
     }
 }

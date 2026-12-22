@@ -527,22 +527,27 @@ impl Host for Window {
     }
 
     fn wait(&self, others: &[RawFd], until: Wait) -> io::Result<()> {
-        let until = {
-            let state = self.state.borrow();
-            let repeat = state.seat.as_ref().and_then(Seat::next_repeat);
-            match (until, repeat) {
-                _ if !state.events.is_empty() => Wait::Not,
-                (Wait::Not, _) => Wait::Not,
-                (Wait::Until(at), Some(repeat)) => Wait::Until(at.min(repeat)),
-                (Wait::Forever, Some(repeat)) => Wait::Until(repeat),
-                (until, None) => until,
-            }
+        let state = self.state.borrow();
+        let coming = state.data.is_coming();
+        let repeat = state.seat.as_ref().and_then(Seat::next_repeat);
+        let due = repeat.into_iter().chain(coming.map(|coming| coming.1)).min();
+        let until = match (until, due) {
+            _ if !state.events.is_empty() => Wait::Not,
+            (Wait::Not, _) => Wait::Not,
+            (Wait::Until(at), Some(due)) => Wait::Until(at.min(due)),
+            (Wait::Forever, Some(due)) => Wait::Until(due),
+            (until, None) => until,
         };
-        self.connection.wait(others, until)
+        drop(state);
+        match coming {
+            Some((pipe, _)) => self.connection.wait(&[others, &[pipe]].concat(), until),
+            None => self.connection.wait(others, until),
+        }
     }
 
     fn next(&self) -> Option<Event> {
         let mut state = self.state.borrow_mut();
+        state.read_files();
         loop {
             if let Some(event) = state.events.pop_front() {
                 return Some(event);
