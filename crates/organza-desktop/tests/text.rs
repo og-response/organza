@@ -226,13 +226,18 @@ fn right_to_left_and_mixed_runs_are_in_visual_order() {
 
 #[test]
 fn width_is_the_sum_of_the_advances_and_doubles_with_the_size() {
-    let (_renderer, mut text) = text_system();
-    let small = shape_with(&mut text, spec(400), 10., "Hello");
-    let large = shape_with(&mut text, spec(400), 20., "Hello");
-    assert!(small.width > 0.);
-    assert!((large.width - 2. * small.width).abs() <= 0.1, "{} is twice {}", large.width, small.width);
-    let last = small.glyphs.last().unwrap();
-    assert!(small.width > last.x, "the run ends after its last glyph starts");
+    let (renderer, system) = text_system();
+    let file = Text::with_fonts(&renderer, vec![system_font().to_vec()]);
+    // The interface font of macOS sets small letters further apart by design, so its width does not double.
+    for (mut text, doubles) in [(system, !cfg!(target_os = "macos")), (file, true)] {
+        let small = shape_with(&mut text, spec(400), 10., "Hello");
+        let large = shape_with(&mut text, spec(400), 20., "Hello");
+        assert!(small.width > 0.);
+        let off = (large.width - 2. * small.width).abs();
+        assert!(off <= 0.1 || !doubles, "{} is twice {}", large.width, small.width);
+        let last = small.glyphs.last().unwrap();
+        assert!(small.width > last.x, "the run ends after its last glyph starts");
+    }
 }
 
 #[test]
@@ -500,8 +505,10 @@ fn a_colour_picture_has_about_the_size_of_the_text() {
         let glyph = text.shape(id, size, "\u{1F600}").glyphs[0];
         let key = GlyphKey { scale_bits: scale.to_bits(), ..glyph_key(glyph, size) };
         let picture = text.glyph(key).expect("a picture");
-        // Noto's emoji are 1.17 times the text's size by design, Apple's and Segoe's 1.
-        let ratio = picture.atlas[3] as f32 / (size * scale);
+        // Noto's emoji are 1.17 times the text's size by design, Segoe's 1. So are Apple's from 24 pixels on,
+        // and macOS draws them up to 1.25 times as large in smaller text.
+        let design = if cfg!(target_os = "macos") && size < 24. { 1.25 } else { 1. };
+        let ratio = picture.atlas[3] as f32 / (size * scale * design);
         assert!((0.9..1.25).contains(&ratio), "{ratio} times the size at {size} px, scale {scale}");
     }
 }
