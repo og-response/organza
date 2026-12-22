@@ -1,9 +1,10 @@
 //! AppKit: the application, its window and menus, events, the pasteboard,
 //! cursors, pictures and accessibility.
 
+use super::block::Block;
 use super::core_graphics::CGImage;
 use super::core_text::CTFont;
-use super::foundation::{NSArray, NSData, NSDictionary, NSNotificationCenter, NSObject, NSString};
+use super::foundation::{NSArray, NSData, NSDictionary, NSNotificationCenter, NSObject, NSString, NSURL};
 use super::geometry::{CGFloat, CGPoint, CGRect, CGSize, NSRange, bits, constants};
 use super::messages;
 use super::quartz::{CADisplayLink, CALayer};
@@ -180,6 +181,9 @@ object_types! {
     protocol NSTextInputClient: Object;
 }
 
+/// What a panel answers when the user chose: `NSModalResponseOK`.
+pub const CHOSEN: isize = 1;
+
 object_types! {
     /// Something that takes events.
     class NSResponder: NSObject = "OBJC_CLASS_$_NSResponder";
@@ -207,6 +211,8 @@ object_types! {
     class NSCursor: NSObject = "OBJC_CLASS_$_NSCursor";
     /// What is copied and pasted, or dragged.
     class NSPasteboard: NSObject = "OBJC_CLASS_$_NSPasteboard";
+    /// The panel in which the user chooses files or folders.
+    class NSOpenPanel: NSWindow = "OBJC_CLASS_$_NSOpenPanel";
     /// The desktop and its settings.
     class NSWorkspace: NSObject = "OBJC_CLASS_$_NSWorkspace";
     /// The input method's side of a view that takes text.
@@ -525,8 +531,34 @@ messages! {
         /// `classes` holds only classes that can be read from a pasteboard.
         unsafe_call read_objects(classes: &NSArray, options: Option<&NSDictionary>) -> Option<Retained<NSArray>>
             = "readObjectsForClasses:options:";
+        /// Puts `objects` on the pasteboard, and answers whether it took them.
+        ///
+        /// # Safety
+        ///
+        /// `objects` holds only objects that can be written to a pasteboard, such as [`NSURL`]s.
+        unsafe_call write_objects(objects: &NSArray) -> bool = "writeObjects:";
         /// Frees what the system keeps for the pasteboard, in every process.
         call release_globally() = "releaseGlobally";
+    }
+
+    impl NSOpenPanel {
+        /// A panel that is not shown yet.
+        main_class_call new() -> Retained<NSOpenPanel> = "openPanel";
+        call set_chooses_files(files: bool) = "setCanChooseFiles:";
+        call set_chooses_folders(folders: bool) = "setCanChooseDirectories:";
+        /// Whether the panel has a button that makes a new folder.
+        call set_makes_folders(makes: bool) = "setCanCreateDirectories:";
+        /// The line of text over the files.
+        call set_message(message: Option<&NSString>) = "setMessage:";
+        /// The word on the button that chooses.
+        call set_button(word: Option<&NSString>) = "setPrompt:";
+        /// The folder that is shown first.
+        call set_folder(folder: Option<&NSURL>) = "setDirectoryURL:";
+        /// What the user chose.
+        call chosen() -> Option<Retained<NSURL>> = "URL";
+        /// Shows the panel on `window`, and runs `done` on the main thread with
+        /// [`CHOSEN`] or another number once the user is done with it.
+        call show_on(window: &NSWindow, done: &Block<isize>) = "beginSheetModalForWindow:completionHandler:";
     }
 
     impl NSDraggingInfo {

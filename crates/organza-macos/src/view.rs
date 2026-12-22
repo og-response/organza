@@ -11,21 +11,22 @@ use organza::press;
 use organza::{Cursor, EditCommand, Event, Key, KeyModifiers, Menu, Point, PointerButton, Rect, Size, Trim, Ui};
 
 use crate::access_element::Bridge;
+use crate::clipboard::files_on;
 use crate::glass::Panes;
 use crate::keys::{self, Route};
 use crate::main_queue::{self, Turn, Window};
 use crate::menu;
 use crate::renderer::Renderer;
 use crate::sys::appkit::{
-    self, NSCursor, NSDragOperation, NSDraggingInfo, NSEvent, NSEventModifierFlags, NSMenuItem, NSPasteboard, NSView,
+    self, NSCursor, NSDragOperation, NSDraggingInfo, NSEvent, NSEventModifierFlags, NSMenuItem, NSView, NSWindow,
     NSWindowOcclusionState, NSWorkspace,
 };
 use crate::sys::foundation::{
-    NSArray, NSAttributedString, NSNotification, NSRunLoop, NSString, NSTimer, NSURL, run_loop_common_modes,
+    NSArray, NSAttributedString, NSNotification, NSRunLoop, NSString, NSTimer, run_loop_common_modes,
 };
 use crate::sys::geometry::{CAFrameRateRange, CGPoint, CGRect, CGSize, NOT_FOUND, NSRange};
 use crate::sys::quartz::{CADisplayLink, CAMetalLayer};
-use crate::sys::runtime::{ClassType, ObjectType};
+use crate::sys::runtime::ObjectType;
 use crate::sys::subclass::Subclass;
 use crate::sys::{MainThreadMarker, Object, Retained, Sel, messages, selector, subclass};
 use crate::{App, FrameInfo};
@@ -401,7 +402,7 @@ subclass! {
     // the files; a drop hands their paths to the page in the order given.
 
     override "draggingEntered:" fn dragging_entered(&self, sender: &NSDraggingInfo) -> NSDragOperation {
-        self.state().files.replace(dropped_files(&sender.pasteboard()));
+        self.state().files.replace(files_on(&sender.pasteboard()));
         self.files_at(sender)
     }
 
@@ -469,6 +470,12 @@ impl OrganzaView {
     }
 }
 
+/// The window that [`crate::run`] opened, until it closes.
+pub(crate) fn window() -> Option<Retained<NSWindow>> {
+    let view = WINDOW.with(|w| w.borrow().clone())?;
+    view.window().filter(|_| !view.state().closed.get())
+}
+
 /// Drains the [`crate::on_main`] jobs in order, on the main thread, into the
 /// window's Ui.
 pub(crate) fn drain_main_queue() {
@@ -508,20 +515,6 @@ pub(crate) fn drain_main_queue() {
 fn event_key(event: &NSEvent) -> Key {
     let chars = event.characters_ignoring_modifiers().map(|c| c.to_string());
     keys::organza_key(chars.as_deref().unwrap_or(""), event.key_code(), event.modifiers())
-}
-
-/// The paths of the file URLs on a pasteboard, in the order it holds them.
-/// Other URLs, such as web links, are left out.
-fn dropped_files(pasteboard: &NSPasteboard) -> Vec<PathBuf> {
-    let classes = NSArray::from_slice(&[NSURL::class().as_object()]);
-    // SAFETY: the class array holds only NSURL, and no options are given.
-    let objects = unsafe { pasteboard.read_objects(&classes, None) };
-    let Some(objects) = objects else { return Vec::new() };
-    objects
-        .iter()
-        .filter_map(|o| o.downcast_ref::<NSURL>().filter(|url| url.is_file()).and_then(NSURL::path))
-        .map(|p| PathBuf::from(p.to_string()))
-        .collect()
 }
 
 /// Whether the system asks for less motion: the Reduce Motion setting.
@@ -1113,14 +1106,14 @@ mod tests {
 
     #[test]
     fn the_files_of_a_drag_are_read_in_order_and_other_text_is_not_a_file() {
-        let pasteboard = NSPasteboard::unique();
-        assert!(dropped_files(&pasteboard).is_empty());
+        let pasteboard = appkit::NSPasteboard::unique();
+        assert!(files_on(&pasteboard).is_empty());
         pasteboard.clear();
         assert!(pasteboard.set_string(&NSString::from_text("file:///tmp/a%20b.txt"), appkit::pasteboard_file_url()));
-        assert_eq!(dropped_files(&pasteboard), [PathBuf::from("/tmp/a b.txt")]);
+        assert_eq!(files_on(&pasteboard), [PathBuf::from("/tmp/a b.txt")]);
         pasteboard.clear();
         assert!(pasteboard.set_string(&NSString::from_text("/tmp/a"), appkit::pasteboard_text()));
-        assert!(dropped_files(&pasteboard).is_empty());
+        assert!(files_on(&pasteboard).is_empty());
         pasteboard.release_globally();
     }
 

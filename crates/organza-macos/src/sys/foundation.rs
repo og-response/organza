@@ -1,6 +1,6 @@
 //! Foundation: strings, arrays, data, errors, URLs, timers and the run loop.
 
-use std::ffi::c_void;
+use std::ffi::{CStr, c_void};
 use std::fmt;
 
 use super::core_foundation::{CFAttributedString, CFString};
@@ -145,6 +145,9 @@ messages! {
     }
 
     impl NSURL {
+        /// The address of the file at `path`, whose letters stay as they are written.
+        class_call of_file(path: &CStr, folder: bool, base: Option<&NSURL>) -> Retained<NSURL>
+            = "fileURLWithFileSystemRepresentation:isDirectory:relativeToURL:";
         /// Whether the URL is the address of a file.
         call is_file() -> bool = "isFileURL";
         /// The path, for the URL of a file.

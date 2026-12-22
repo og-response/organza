@@ -2,7 +2,7 @@
 //! declares each message once. A message is one call through `objc_msgSend`
 //! with the method's own signature. Nothing is allocated for it.
 
-use std::ffi::c_void;
+use std::ffi::{CStr, c_char, c_void};
 
 use super::rc::Retained;
 use super::runtime::{Bool, Class, ClassType, Object, ObjectType, Owner, Sel};
@@ -96,6 +96,19 @@ unsafe impl Argument for *const u16 {
     type Raw = *const u16;
     fn raw(self) -> *const u16 {
         self
+    }
+}
+
+// SAFETY: a C string is a pointer to its first character.
+unsafe impl Encode for *const c_char {
+    const CODE: &'static str = "*";
+}
+
+// SAFETY: the text has a 0 at its end and lives as long as the reference.
+unsafe impl Argument for &CStr {
+    type Raw = *const c_char;
+    fn raw(self) -> *const c_char {
+        self.as_ptr()
     }
 }
 

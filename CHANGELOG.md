@@ -102,3 +102,8 @@ and [ROADMAP.md](ROADMAP.md#done).
 - `AnchorAlign::End`: an overlay with its right edge on the right edge of its anchor.
 - `Ui::set_access` asks for a frame only when it changes something.
 - `Listing::places_in` in `organza-files`: where each entry of a listing is in a newer one, to keep a selection.
+- `copy`, `rename`, `relocate` and `trash` in `organza-files`, on macOS: files and folders are copied with all that
+  belongs to them, moved between disks and put in the Trash, and nothing is ever written over. `Moved` says whether
+  the original is gone, and `clear_unfinished` removes the copies of a program that was killed.
+- `choose_folder` in `organza-macos`: the system's panel in which the user chooses a folder.
+- `SystemClipboard::files` and `SystemClipboard::set_files`: files that are copied and pasted, also with the Finder.
