@@ -83,6 +83,9 @@ app. Speed claims are measured.
   and takes 0.1 to 3 us instead of 1.2 ms. See `docs/DESIGN.md`
 - Memory given back at rest and when hidden, and system glass on macOS.
 - Less memory for layers that do not change.
+- Frames drawn over the last one on Windows and Linux: a GPU draws the rectangle around what changed, and
+  a software adapter the few rectangles that did. On Windows it moves the pixels of a scrolled page. See
+  `docs/DESIGN.md`
 
 ## Next: 0.1
 
@@ -95,7 +98,7 @@ app. Speed claims are measured.
 1. Selecting text with a screen reader on macOS and Windows.
 2. Gradient text and text shadow.
 3. Backdrop blur (frosted glass).
-4. Damage-rect drawing: the GPU redraws only the pixels that changed.
+4. Drawing only the pixels that changed on macOS too, as Windows and Linux do.
 5. Gallery v2 with every feature.
 6. Exit animations, and animating layout by itself.
 8. Wrapping right-to-left paragraphs in reading order.

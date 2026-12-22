@@ -130,6 +130,33 @@ A call that is turned is upright in none of its bounds. The damage of a frame on
 adapter takes the upright box around the four corners of an instance, and for a
 call whose angle changed the box around all its instances, before and after.
 
+## Frames drawn over the last one
+
+A swap chain has a few buffers that take turns, and each still holds the frame that was drawn
+into it. On Windows and Linux a frame changes only the pixels that differ from what its buffer
+holds. `Partial` in `organza-shell` keeps what the last frames changed, so a buffer also gets
+what changed while it waited for its turn. A frame is whole when the size, the scale, the
+background changed or a glyph atlas was made anew, and when nearly all of it changed.
+
+What costs time depends on the device, so there are three ways (`How`):
+
+- **`Around`, on a GPU.** One rectangle around all that changed, with every call that reaches
+  into it. The GPU shades a pixel in no time, and a second rectangle would cost the CPU a
+  second set of calls. `around.rs` compares the instances of the changed layers with the box
+  that each had, and takes no list of what to draw.
+- **`Pieces`, on a software adapter.** The CPU shades every pixel, so it pays to find the
+  few tiles of 32 pixels that changed, and to draw only the instances that reach into them.
+- **`Copies`, for a window on the software adapter of Windows**, where the buffer of the last
+  frame can still be read. The buffer takes what it missed from there. A scroll does too: when
+  the plans of two frames differ only in the offset of one scrolled area, by whole pixels,
+  its pixels are copied to their new place (`scroll.rs`). Drawn are the strip that came into view and
+  what does not move along, such as the scroll bar, where it is now and where the copy put
+  its old pixels. A background of one colour under the whole area looks the same after the
+  move, so it needs nothing.
+
+Random pages with random changes and scrolls are drawn in each way, and every frame has to have
+the bytes of the same frame drawn whole.
+
 ## Hit testing
 
 A node is hit where it is drawn, not where its layout box is. Each node's base

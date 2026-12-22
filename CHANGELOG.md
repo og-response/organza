@@ -74,7 +74,8 @@ and [ROADMAP.md](ROADMAP.md#done).
   - the window is shown with its first frame in it, and is drawn while the user moves or resizes it;
   - a window that others cover draws nothing and gives memory back;
   - files are dropped on the node under the pointer, not at the last place it had before the drag;
-  - without a GPU the page is drawn by the system's software adapter, only where it changed.
+  - only what changed is drawn. Without a GPU the system's software adapter draws the page, and a scroll moves the
+    pixels that are there. `ORGANZA_PARTIAL_REDRAW=0` draws each frame whole.
 - Screen readers on Windows, such as Narrator, and on Linux, such as Orca, read the page, press, adjust and edit its
   controls, and hear what changes. On Linux they select text as well.
 - The system's dialogs that open and save files and choose a folder, on macOS, Windows and Linux: `Ui::choose_files`,
@@ -85,7 +86,7 @@ and [ROADMAP.md](ROADMAP.md#done).
   - a window that another compositor than GNOME's would decorate has a title bar and a shadow in GNOME too;
   - files can be dropped on a window of Wayland, and on X11 they go to the node under the pointer;
   - the pointer has the theme of the desktop, and `dark_appearance` says what the desktop's settings say;
-  - without a GPU only what changed is drawn.
+  - only what changed is drawn, with a GPU and without. `ORGANZA_PARTIAL_REDRAW=0` draws each frame whole.
 - `organza-desktop` is `organza-macos` on macOS, so it depends on no other crate on any system, and `Text` there is
   `CoreText`. What was only in `organza-desktop` is in `organza-macos` too: windows with their own title bar and the
   other fields of `WindowOptions`, `Ui::set_zoom`, fonts the app ships (`CoreText::with_app_fonts`, `with_fonts`),
