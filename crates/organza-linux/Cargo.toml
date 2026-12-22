@@ -1,0 +1,14 @@
+[package]
+name = "organza-linux"
+description = "Organza on Linux: the services of the desktop over D-Bus, without another crate"
+edition.workspace = true
+readme = "../../README.md"
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+license.workspace = true
+version.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+organza.workspace = true

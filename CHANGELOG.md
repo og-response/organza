@@ -66,3 +66,7 @@ and [ROADMAP.md](ROADMAP.md#done).
   Text has shown it how a font does it. The glyphs and their places are those of Core Text to the last bit, and a new
   text of this kind makes no call into the system. New module `organza::font_tables`.
 - The caret stops blinking, shown, ten seconds after the last edit or move.
+- `organza-markdown` reads Markdown itself, without the crate `pulldown-cmark`, so the libraries for macOS depend on no
+  other crate. It gives the same blocks but for a few rare texts, such as `[a]\[b]` or a task whose text is a heading,
+  which are listed with their reasons in `record_tests.rs`. No text takes a time that grows faster than its length.
+- A page that asks for ticks gets one for each frame its display shows in `organza-desktop`, not 60 a second.

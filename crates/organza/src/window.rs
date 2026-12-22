@@ -6,6 +6,7 @@
 use std::time::Instant;
 
 use crate::el::El;
+use crate::file_dialog::FileDialogs;
 use crate::geom::{Point, Rect, Size};
 use crate::input::Event;
 use crate::text_input::{CLICK_DISTANCE, CLICK_TIME};
@@ -43,11 +44,13 @@ pub(crate) struct Window {
     /// The zoom the page is laid out with: the last one asked for when [`Ui::set_window`] ran.
     applied: f32,
     press: Option<Press>,
+    /// Made at the first dialog: most pages ask for none.
+    pub(crate) file_dialogs: Option<Box<FileDialogs>>,
 }
 
 impl Default for Window {
     fn default() -> Window {
-        Window { commands: Vec::new(), maximized: false, zoom: 1., applied: 1., press: None }
+        Window { commands: Vec::new(), maximized: false, zoom: 1., applied: 1., press: None, file_dialogs: None }
     }
 }
 

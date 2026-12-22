@@ -573,6 +573,10 @@ macro_rules! edge_setters {
 impl El {
     /// Appends `child` as the last child.
     pub fn child(mut self, child: impl Into<El>) -> Self {
+        // Most elements have one or two children, and the first push makes room for four.
+        if self.children.capacity() == 0 {
+            self.children.reserve_exact(2);
+        }
         self.children.push(child.into());
         self
     }

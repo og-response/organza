@@ -6,14 +6,16 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use organza::{App, EditCommand, Event, FrameInfo, Key, Menu, Point, Size, Trim, Ui, WindowCommand};
+use organza::{
+    App, EditCommand, Event, FileDialog, FileDialogId, FrameInfo, Key, Menu, Point, Size, Trim, Ui, WindowCommand,
+};
 
 use crate::keys;
 
 /// The lines of a wheel step, in logical pixels.
 const LINE: f32 = 40.;
 
-/// The frame interval of a wheel that is not running a frame: a display tick.
+/// A display tick, until the window says how often its display shows a frame, and while the page is hidden.
 const TICK: Duration = Duration::from_micros(16_667);
 
 /// How long a window rests, or is hidden, before it gives memory back. Long
@@ -127,6 +129,8 @@ pub struct Shell {
     running: bool,
     last_draw: Option<Instant>,
     min_interval: Option<Duration>,
+    /// The time between two frames of the display.
+    refresh: Duration,
     /// The files dropped on the window, which reach the page together at the next event or frame.
     dropped: Vec<PathBuf>,
     /// Whether the platform says that some part of the window is on the screen.
@@ -160,6 +164,7 @@ impl Shell {
             running: false,
             last_draw: None,
             min_interval: None,
+            refresh: TICK,
             dropped: Vec::new(),
             visible: true,
             was_hidden: false,
@@ -167,6 +172,11 @@ impl Shell {
         };
         shell.fit_page();
         shell
+    }
+
+    /// The page, to read it.
+    pub fn page(&self) -> &Ui {
+        &self.ui
     }
 
     /// The page, to read it or change it between events, as a test does.
@@ -182,6 +192,14 @@ impl Shell {
     /// Caps how often [`Shell::turn`] draws at `fps` frames a second. None is no cap.
     pub fn set_max_fps(&mut self, fps: Option<f32>) {
         self.min_interval = fps.filter(|fps| *fps > 0.).map(|fps| Duration::from_secs_f64(1. / f64::from(fps)));
+    }
+
+    /// How many frames a second the display of the window shows. A page that asks for ticks gets
+    /// that many, also of those in which it draws nothing. It is 60 until this is called, and for
+    /// a display that does not say.
+    pub fn set_refresh_rate(&mut self, hertz: Option<f32>) {
+        let hertz = hertz.filter(|hertz| hertz.is_finite() && *hertz >= 1.);
+        self.refresh = hertz.map_or(TICK, |hertz| Duration::from_secs_f64(1. / f64::from(hertz)));
     }
 
     /// Whether the window has no border of its own, so that the user resizes it
@@ -204,6 +222,11 @@ impl Shell {
             self.held = false;
         }
         commands
+    }
+
+    /// The next dialog of the system to show for the page. Its answer goes to [`Ui::answer_file_dialog`].
+    pub fn take_file_dialog(&mut self) -> Option<(FileDialogId, FileDialog)> {
+        self.ui.take_file_dialog()
     }
 
     /// Whether the window is maximized now.
@@ -452,7 +475,7 @@ impl Shell {
             return Turn::Draw;
         }
         if self.tick {
-            return Turn::WaitUntil(now + TICK);
+            return Turn::WaitUntil(now + self.refresh);
         }
         self.idle()
     }
@@ -1200,6 +1223,35 @@ mod tests {
         let before = frames.get();
         assert_eq!(shell.turn(now), Turn::WaitUntil(now + TICK));
         assert_eq!(frames.get(), before + 1);
+    }
+
+    #[test]
+    fn a_tick_that_draws_nothing_waits_for_the_next_frame_of_the_display() {
+        struct Ticker;
+        impl App for Ticker {
+            fn frame(&mut self, ui: &mut Ui, _info: &FrameInfo) {
+                ui.request_tick();
+            }
+        }
+        let mut shell = shell_with(div().size_full(), Box::new(Ticker), Vec::new());
+        shell.ui().request_frame();
+        let now = Instant::now();
+        assert_eq!(shell.turn(now), Turn::Draw);
+        let mut wait = |hertz| {
+            shell.set_refresh_rate(hertz);
+            match shell.turn(now) {
+                Turn::WaitUntil(at) => at - now,
+                turn => panic!("{turn:?} with nothing to draw"),
+            }
+        };
+        assert_eq!(wait(Some(240.)), Duration::from_secs_f64(1. / 240.));
+        assert_eq!(wait(Some(59.94)).as_micros(), 16_683);
+        for none in [None, Some(0.), Some(-1.), Some(f32::NAN), Some(f32::INFINITY)] {
+            assert_eq!(wait(none), TICK);
+        }
+        shell.set_refresh_rate(Some(240.));
+        shell.set_visible(false);
+        assert_eq!(shell.turn(now), Turn::WaitUntil(now + TICK), "a hidden page needs no more");
     }
 
     #[test]

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/organza", "crates/organza-desktop", "crates/organza-macos", "crates/organza-markdown", "crates/organza-shell", "crates/organza-widgets", "crates/organza-windows", "apps/organza-perf"]
+members = ["crates/organza", "crates/organza-desktop", "crates/organza-linux", "crates/organza-macos", "crates/organza-markdown", "crates/organza-shell", "crates/organza-widgets", "crates/organza-windows", "apps/organza-perf"]
 
 [workspace.package]
 edition = "2024"
@@ -13,6 +13,7 @@ categories = ["gui", "rendering"]
 
 [workspace.dependencies]
 organza = { path = "crates/organza" }
+organza-linux = { path = "crates/organza-linux" }
 organza-markdown = { path = "crates/organza-markdown" }
 organza-shell = { path = "crates/organza-shell" }
 organza-widgets = { path = "crates/organza-widgets" }

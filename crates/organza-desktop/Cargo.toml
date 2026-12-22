@@ -1,6 +1,6 @@
 [package]
 name = "organza-desktop"
-description = "Organza on Windows, Linux and macOS: a wgpu renderer and a headless app"
+description = "Organza on Windows and Linux: a window that runs an app, and a headless app"
 edition.workspace = true
 readme = "../../README.md"
 repository.workspace = true
@@ -13,6 +13,11 @@ rust-version.workspace = true
 [dependencies]
 organza.workspace = true
 organza-shell.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+organza-windows.workspace = true
+
+[target.'cfg(not(windows))'.dependencies]
 wgpu = { version = "30.0.1", default-features = false, features = ["wgsl", "std"] }
 pollster = "0.4.0"
 cosmic-text = { version = "0.19.0", default-features = false, features = ["std", "swash", "fontconfig"] }
@@ -21,12 +26,12 @@ harfrust = { version = "0.5.2", default-features = false }
 winit = "0.30.13"
 arboard = { version = "3.7", default-features = false, features = ["wayland-data-control"] }
 
-# One graphics API per system. Not Vulkan on Windows: Intel's driver crashes there.
+[target.'cfg(target_os = "linux")'.dependencies]
+organza-linux.workspace = true
+
+# One graphics API per system.
 [target.'cfg(target_vendor = "apple")'.dependencies]
 wgpu = { version = "30.0.1", default-features = false, features = ["metal"] }
-
-[target.'cfg(windows)'.dependencies]
-wgpu = { version = "30.0.1", default-features = false, features = ["dx12"] }
 
 [target.'cfg(not(any(target_vendor = "apple", windows)))'.dependencies]
 wgpu = { version = "30.0.1", default-features = false, features = ["vulkan"] }
@@ -34,3 +39,7 @@ wgpu = { version = "30.0.1", default-features = false, features = ["vulkan"] }
 [dev-dependencies]
 organza-macos = { path = "../organza-macos" }
 organza-widgets.workspace = true
+
+# The text tests find the system's fonts with it.
+[target.'cfg(windows)'.dev-dependencies]
+cosmic-text = { version = "0.19.0", default-features = false, features = ["std", "swash", "fontconfig"] }

@@ -36,6 +36,7 @@ impl Ui {
         self.shapes.drop_unused();
         self.scratch = Vec::new();
         self.encode_changed = Vec::new();
+        self.freed_instances = Vec::new();
         self.in_place_job = Default::default();
         self.drop_kept();
         self.layout_asked.shrink_to_fit();

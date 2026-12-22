@@ -1,31 +1,25 @@
 # Third-party crates
 
-The library crates `organza`, `organza-macos`, `organza-widgets` and `organza-markdown` depend on the
-crates below when they are built for macOS. Only `organza-markdown` uses
-`bitflags`, `memchr`, `pulldown-cmark` and `unicase`. Each row is a crate the library
-compiles or links, with the version Cargo resolved and the licence the crate
-declares. Dev-dependencies and the benchmark app are not listed. The system's
-frameworks are not crates: `organza-macos` calls them through its own
-declarations, in `crates/organza-macos/src/sys`.
+The library crates `organza`, `organza-shell`, `organza-macos`, `organza-windows`,
+`organza-linux`, `organza-widgets` and `organza-markdown` depend on no other crate, on any system.
+What they need of the system they call through their own declarations, in
+`crates/organza-macos/src/sys` and `crates/organza-windows/src/sys`.
 
-| Crate | Version | Licence |
-| --- | --- | --- |
-| `bitflags` | 2.13.2 | MIT OR Apache-2.0 |
-| `memchr` | 2.8.3 | Unlicense OR MIT |
-| `pulldown-cmark` | 0.13.6 | MIT |
-| `unicase` | 2.10.0 | MIT OR Apache-2.0 |
+On Windows `organza-desktop` is `organza-windows` and depends on no other crate either.
+On Linux it still depends on crates:
+`wgpu`, `winit`, `cosmic-text`, `harfrust`, `unicode-script`, `arboard`, `pollster`
+and what these need. Dev-dependencies and the benchmark app are not counted here.
 
-## How this list is made
+## How to check this
 
-Run this from the repository root, then replace the table with the output:
+Run this from the repository root. It prints nothing:
 
 ```sh
-cargo tree -p organza-macos -p organza-markdown --target aarch64-apple-darwin -e normal,build --prefix none --format "{p} {l}" \
-  | sed 's/ (\*)//' | sort -u | grep -v '^organza'
+cargo tree -p organza-shell -p organza-macos -p organza-windows -p organza-linux -p organza-widgets -p organza-markdown \
+  --target all -e normal,build --prefix none --format "{p} {l}" | sed 's/ (\*)//' | sort -u | grep -v '^organza'
 ```
 
-`cargo tree` reads the resolved graph from `cargo metadata`, for the package
-alone, so features that other workspace members switch on do not add crates
-here. The `organza` and `organza-widgets` dependencies are a subset of `organza-macos`'s.
-The list is the same for `x86_64-apple-darwin`. When a dependency changes, run
-the command again and update the table in the same commit.
+With `-p organza-desktop` alone, it prints the crates of the Linux window with their
+versions and licences. With `--target x86_64-pc-windows-msvc` in place of `--target all` it
+prints nothing for that crate either. `cargo tree` reads the resolved graph for the packages
+named, so features that other workspace members switch on do not add crates here.

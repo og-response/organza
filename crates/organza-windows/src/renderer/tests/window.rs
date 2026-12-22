@@ -6,7 +6,7 @@ use std::ptr;
 use organza::style::LengthPercentageAuto;
 
 use super::*;
-use crate::sys::d3d::WaitForSingleObject;
+use crate::sys::win32::{DestroyWindow, SetWindowPos, WaitForSingleObject};
 use crate::sys::{HResult, Hwnd};
 
 #[link(name = "user32")]
@@ -25,8 +25,6 @@ unsafe extern "system" {
         instance: *mut c_void,
         given: *mut c_void,
     ) -> Hwnd;
-    fn SetWindowPos(window: Hwnd, after: Hwnd, x: i32, y: i32, width: i32, height: i32, flags: u32) -> i32;
-    fn DestroyWindow(window: Hwnd) -> i32;
     fn GetDC(window: Hwnd) -> Handle;
     fn ReleaseDC(window: Hwnd, context: Handle) -> i32;
     fn PrintWindow(window: Hwnd, context: Handle, flags: u32) -> i32;
@@ -93,8 +91,7 @@ impl TestWindow {
     fn place(&self, width: i32, height: i32) {
         const BOTTOM: Hwnd = 1 as Hwnd;
         const NO_ACTIVATE_AND_SHOW: u32 = 0x10 | 0x40;
-        // SAFETY: the window is this test's own.
-        assert_ne!(unsafe { SetWindowPos(self.0, BOTTOM, 0, 0, width, height, NO_ACTIVATE_AND_SHOW) }, 0);
+        assert_ne!(SetWindowPos(self.0, BOTTOM, 0, 0, width, height, NO_ACTIVATE_AND_SHOW), 0);
     }
 }
 
@@ -179,8 +176,7 @@ impl TestWindow {
 
 impl Drop for TestWindow {
     fn drop(&mut self) {
-        // SAFETY: the window is this test's own, made on this thread.
-        unsafe { DestroyWindow(self.0) };
+        DestroyWindow(self.0);
     }
 }
 
@@ -197,8 +193,7 @@ fn window_renderer(window: &TestWindow, software: bool, partial: bool) -> Render
 fn show(renderer: &mut Renderer, ui: &Ui) {
     // Before the first frame there is nothing to wait for.
     if let Some(ready) = renderer.frame_ready() {
-        // SAFETY: the handle lives as long as the renderer's buffers.
-        assert_eq!(unsafe { WaitForSingleObject(ready, 2000) }, 0, "the window takes no frame");
+        assert_eq!(WaitForSingleObject(ready, 2000), 0, "the window takes no frame");
     }
     assert!(renderer.present(ui).unwrap(), "the frame is shown");
 }

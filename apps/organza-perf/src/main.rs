@@ -11,7 +11,9 @@
 //!
 //! `organza-perf --headless --auto` runs the scenarios with no window, through
 //! the wgpu renderer. `--json PATH` also writes the report as JSON. On Windows
-//! and Linux the showcase, `--auto` and `--demo` open a winit window.
+//! and Linux the showcase, `--auto` and `--demo` open a winit window. `--auto` opens
+//! it without taking the focus, so that it can run behind other windows, and
+//! `--no-activate` does so for the showcase and `--demo`.
 //!
 //! `organza-perf --bench-icons` times the icon rasterizer against Core Graphics.
 //!
@@ -179,6 +181,7 @@ fn main() {
     use organza::{App, FrameInfo, Key, Ui, WindowOptions};
 
     let began = std::time::Instant::now();
+    metrics::start_counting();
     if has_flag(clock::HOLD_CLOCK_FLAG) {
         clock::hold();
     }
@@ -216,8 +219,13 @@ fn main() {
     // Like gpui_perf, --auto runs at the display's rate unless --fps caps it.
     let max_fps = flag_value("--fps").and_then(|f| f.parse::<f32>().ok());
     let theme = if has_flag("--dark") { theme::Theme::dark() } else { theme::Theme::light() };
-    let options =
-        WindowOptions { title: "Organza showcase".into(), clear: theme.background, max_fps, ..Default::default() };
+    let options = WindowOptions {
+        title: "Organza showcase".into(),
+        clear: theme.background,
+        max_fps,
+        activate: !auto && !has_flag("--no-activate"),
+        ..Default::default()
+    };
     organza_desktop::run(options, move |ui| {
         let mut showcase = showcase::Showcase::new(ui, theme);
         if demo {

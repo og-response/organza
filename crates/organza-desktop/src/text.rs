@@ -23,11 +23,9 @@ use crate::renderer::Renderer;
 use crate::words::{self, Direct};
 
 /// The family names that stand for the platform's UI font, in order.
-#[cfg(target_os = "windows")]
-const UI_FAMILIES: &[&str] = &["Segoe UI"];
 #[cfg(target_os = "macos")]
 const UI_FAMILIES: &[&str] = &["Helvetica Neue"];
-#[cfg(not(any(target_os = "windows", target_os = "macos")))]
+#[cfg(not(target_os = "macos"))]
 const UI_FAMILIES: &[&str] = &["Cantarell", "Ubuntu", "Noto Sans", "DejaVu Sans", "Liberation Sans"];
 
 /// The platform's fallback fonts with Linux's emoji font before them. Their own

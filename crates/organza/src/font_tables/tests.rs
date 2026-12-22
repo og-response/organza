@@ -1,6 +1,7 @@
 //! Plans of tiny fonts made here byte by byte, one for each kind of lookup, and
 //! a fuzzer that changes their bytes at random.
 
+use super::analysis::MAX_PARTS;
 use super::read::{ClassDef, Coverage, Data, GlyphSet, Glyphs, Work};
 use super::{FontTables, SimplePlan, is_fast_char};
 
@@ -452,16 +453,22 @@ fn a_context_by_glyphs_with_no_neighbours_is_applied() {
 }
 
 #[test]
-fn a_longer_context_makes_its_first_glyph_unsafe() {
+fn a_longer_context_is_a_sequence_to_reject() {
     let digits = gs("0123456789");
     let table = layout(
         &[(b"calt", &[1])],
         vec![
             lookup(1, 0, vec![single(&[g(':')], &[500])]),
-            lookup(6, 0, vec![chain3(&[], &[&[g(':')]], &[&digits, &digits], &[0])]),
+            lookup(6, 0, vec![chain3(&[&gs("ab")], &[&[g(':')]], &[&digits, &digits], &[0])]),
         ],
     );
-    assert_eq!(unsafe_chars(&font().gsub(table).plan()), ":");
+    let plan = font().gsub(table).plan();
+    assert_eq!(unsafe_chars(&plan), "");
+    for (text, takes) in [("a:12", false), ("xb:00c", false), ("a:1", true), ("a:1b", true), (":12", true), (":", true)]
+    {
+        assert_eq!(plan.check(text), takes, "{text:?}");
+        assert_eq!(glyphs(&plan, text).is_some(), takes, "{text:?}");
+    }
 }
 
 #[test]
@@ -479,13 +486,47 @@ fn a_context_that_no_string_can_match_is_ignored() {
 }
 
 #[test]
-fn a_context_whose_nested_lookup_is_not_single_makes_its_glyph_unsafe() {
+fn a_context_whose_nested_lookup_is_not_single_is_a_sequence_to_reject() {
     let multiple = b().u16(1).off16(coverage(&[g(':')])).u16(1).off16(b().u16s(&[2, 1, 2]));
     let table = layout(
         &[(b"calt", &[1])],
         vec![lookup(2, 0, vec![multiple]), lookup(6, 0, vec![chain3(&[&gs("1")], &[&[g(':')]], &[], &[0])])],
     );
-    assert_eq!(unsafe_chars(&font().gsub(table).plan()), ":");
+    let plan = font().gsub(table).plan();
+    assert_eq!(unsafe_chars(&plan), "");
+    assert!(!plan.check("1:") && plan.check("a:") && plan.check(":1"));
+}
+
+#[test]
+fn a_context_of_some_scripts_rejects_the_sequences_it_matches_and_a_mark_it_waits_for_nothing() {
+    // The first rule changes 'i' before a mark that no character has, the second before a dash.
+    let table = |lookahead: &[u16]| {
+        layout_with(
+            &[(b"DFLT", &[], 0xFFFF), (b"latn", &[0], 0xFFFF)],
+            &[(b"ccmp", &[0])],
+            vec![
+                lookup(6, 0, vec![chain3(&[], &[&[g('i')]], &[lookahead], &[1])]),
+                lookup(1, 0, vec![single(&[g('i')], &[200])]),
+            ],
+        )
+    };
+    let plan = font().gsub(table(&[900])).plan();
+    assert_eq!(unsafe_chars(&plan), "");
+    assert!(plan.ligatures().is_empty());
+    let plan = font().gsub(table(&[g('-'), 900])).plan();
+    assert_eq!(unsafe_chars(&plan), "");
+    assert!(plan.check("fix i") && !plan.check("fi-x"));
+}
+
+#[test]
+fn sequences_that_take_too_much_room_make_the_glyph_they_start_at_unsafe() {
+    let all: Vec<u16> = gs(CHARS);
+    let rules = (0..MAX_PARTS / all.len() + 1).map(|_| chain3(&[&all], &[&[g('x')]], &[&gs("ab")], &[0])).collect();
+    let multiple = b().u16(1).off16(coverage(&[g('x')])).u16(1).off16(b().u16s(&[2, 1, 2]));
+    let table = layout(&[(b"calt", &[1])], vec![lookup(2, 0, vec![multiple]), lookup(6, 0, rules)]);
+    let plan = font().gsub(table).plan();
+    assert_eq!(unsafe_chars(&plan), "x");
+    assert!(plan.ligatures().iter().flat_map(|l| l.parts()).map(<[u16]>::len).sum::<usize>() <= MAX_PARTS);
 }
 
 #[test]
@@ -719,8 +760,8 @@ fn a_morx_machine_that_acts_at_the_start_of_every_text_takes_nothing() {
 #[test]
 fn with_morx_the_substitutions_of_gsub_are_not_followed() {
     let plan = Font { morx: Some(morx(vec![])), ..font().gsub(colon_between_digits()) }.plan();
-    assert_eq!(unsafe_chars(&plan), ":");
     assert!(plan.contexts().is_empty());
+    assert!(!plan.check("1:2") && plan.check("a:2") && plan.check("1:a"));
 }
 
 #[test]

@@ -3,8 +3,8 @@
 
 use organza::hash::FastMap;
 use organza::{AccessNode, AccessValue, NodeId, Role};
+use organza_shell::access::{Change, Snapshot, changes};
 
-use crate::access::{Change, Snapshot, changes};
 use crate::sys::appkit::{self, NSAccessibilityElement, change, role};
 use crate::sys::foundation::{NSArray, NSNumber, NSString};
 use crate::sys::geometry::{CGPoint, CGRect};

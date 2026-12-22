@@ -1,5 +1,5 @@
-//! The part of the accessibility bridge that has no AppKit in it: a snapshot
-//! of the access tree, and the changes between two snapshots.
+//! What a window tells a screen reader on every system: a snapshot of the
+//! access tree, and the changes between two snapshots.
 
 use organza::hash::FastMap;
 use organza::{AccessNode, NodeId, Role};
@@ -36,6 +36,11 @@ impl Snapshot {
             children.entry(n.parent).or_default().push(n.id);
         }
         Self { nodes, by_id, children }
+    }
+
+    /// All nodes, in tree order.
+    pub fn nodes(&self) -> &[AccessNode] {
+        &self.nodes
     }
 
     /// The node with this id, if it is listed.

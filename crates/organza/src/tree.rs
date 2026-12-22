@@ -38,6 +38,14 @@ pub struct NodeId {
     pub(crate) generation: u32,
 }
 
+impl NodeId {
+    /// The handle as a number that no other node of its Ui has, for a system
+    /// that names nodes by numbers.
+    pub fn to_bits(self) -> u64 {
+        u64::from(self.generation) << 32 | u64::from(self.idx)
+    }
+}
+
 /// A ring drawn around the node's border box, outside it, as CSS `outline`
 /// with `outline-offset`. Nothing inside the box is covered: `gap` px of the
 /// box stay as they are between it and the ring.
@@ -331,9 +339,14 @@ pub(crate) struct TextNode {
 }
 
 impl TextNode {
+    /// Whether the text is one whole line at any width.
+    pub(crate) fn one_line(&self) -> bool {
+        !self.style.wrap && self.style.max_lines == 0
+    }
+
     /// The width the lines of the text are made for, in a content box `content_w` wide.
     pub(crate) fn wrap_width(&self, content_w: f32) -> f32 {
-        if self.style.wrap || self.style.max_lines > 0 { content_w } else { f32::INFINITY }
+        if self.one_line() { f32::INFINITY } else { content_w }
     }
 }
 
@@ -491,6 +504,8 @@ pub(crate) struct Node {
     pub tints: bool,
     /// Whether the node sets its own text colour, so it inherits none.
     pub own_text_color: bool,
+    /// Whether the node is a text that is one whole line at any width.
+    pub one_line: bool,
     /// The questions the parent asked this node and the answers it gave.
     pub cache: LayoutCache,
     /// Whether the node is in [`Ui::layout_changes`]: marked since the last pass.
@@ -642,6 +657,9 @@ pub struct Ui {
     free_layers: Vec<u32>,
     /// How many freed layers kept the room of their lists.
     pub(crate) kept_layers: usize,
+    /// The largest list of a layer freed since the last frame that kept none. A layer that is new in the next frame is
+    /// encoded into it, and the frame drops it.
+    pub(crate) freed_instances: Vec<Instance>,
     /// The top node: the root layer's root. It is the user's element, or a
     /// full-size parent of it when the element asks for a layer.
     pub(crate) root: u32,
@@ -764,6 +782,7 @@ impl Ui {
             layers: Vec::new(),
             free_layers: Vec::new(),
             kept_layers: 0,
+            freed_instances: Vec::new(),
             root: NONE,
             page: NONE,
             text,
@@ -1019,10 +1038,12 @@ impl Ui {
             }
             node.cache = std::mem::take(&mut old.cache);
             node.cache.reset();
-            *old = Node { generation, ..node };
+            node.generation = generation;
+            *old = node;
             i
         } else {
-            self.nodes.push(Node { generation: self.first_generation, ..node });
+            node.generation = self.first_generation;
+            self.nodes.push(node);
             self.nodes.len() as u32 - 1
         }
     }
@@ -1099,6 +1120,7 @@ impl Ui {
         let layer_kind = layer_kind.or_else(|| {
             (enter_moves || moves(&paint, hover.as_deref(), active.as_deref())).then_some(LayerKind::Cached)
         });
+        let one_line = text.as_deref().is_some_and(TextNode::one_line);
         let idx = self.alloc_node(Node {
             generation: 0,
             live: true,
@@ -1124,6 +1146,7 @@ impl Ui {
             tinted,
             tints: false,
             own_text_color,
+            one_line,
             cache: LayoutCache::new(),
             layout_marked: false,
             layout_queued: false,
@@ -1437,9 +1460,12 @@ impl Ui {
                 l.spare_cmds.clear();
                 l.dirty.clear();
             } else {
-                l.instances = Vec::new();
+                for list in [std::mem::take(&mut l.instances), std::mem::take(&mut l.spare)] {
+                    if list.capacity() > self.freed_instances.capacity() {
+                        self.freed_instances = list;
+                    }
+                }
                 l.cmds = Vec::new();
-                l.spare = Vec::new();
                 l.spare_cmds = Vec::new();
                 l.dirty = Vec::new();
             }

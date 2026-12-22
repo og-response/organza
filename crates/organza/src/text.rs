@@ -9,11 +9,11 @@
 //! glyphs than the atlas holds at once, such as a long list of text, needs
 //! [`crate::VirtualList`] so that only the rows in view are built.
 
-use std::collections::hash_map::Entry;
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 
 use crate::hash::{FastHasher, FastMap};
+use crate::hash_slots::HashSlots;
 
 use crate::color::Color;
 
@@ -455,64 +455,13 @@ fn cut_last_line(run: &ShapedRun, text: &str, width: f32, ellipsis: f32, lines: 
 
 /// A shaped text in the cache.
 struct ShapeEntry {
-    /// The hash of the font, size and text: the key of the entry's bucket.
-    hash: u64,
+    /// The hash of the font, size and text, which [`ShapeCache::places`] finds the entry by.
+    hash: u32,
     font: FontId,
     size_bits: u32,
     text: String,
     run: Rc<ShapedRun>,
     last_used: u64,
-}
-
-/// Where the entries that share one hash are in the cache's list. Almost every
-/// bucket holds one, which takes no block of its own.
-enum Bucket {
-    One(u32),
-    Many(Vec<u32>),
-}
-
-impl Bucket {
-    fn as_slice(&self) -> &[u32] {
-        match self {
-            Bucket::One(at) => std::slice::from_ref(at),
-            Bucket::Many(ats) => ats,
-        }
-    }
-
-    fn push(&mut self, at: u32) {
-        match self {
-            Bucket::Many(ats) => ats.push(at),
-            Bucket::One(first) => *self = Bucket::Many(vec![*first, at]),
-        }
-    }
-
-    /// Takes `at` out. Returns false when none is left.
-    fn remove(&mut self, at: u32) -> bool {
-        match self {
-            Bucket::One(only) => {
-                debug_assert_eq!(*only, at, "an entry is in its bucket");
-                false
-            }
-            Bucket::Many(ats) => {
-                if let Some(i) = ats.iter().position(|&a| a == at) {
-                    ats.swap_remove(i);
-                }
-                !ats.is_empty()
-            }
-        }
-    }
-
-    /// Notes that the entry at `from` moved to `to`.
-    fn moved(&mut self, from: u32, to: u32) {
-        match self {
-            Bucket::One(at) => *at = to,
-            Bucket::Many(ats) => {
-                if let Some(a) = ats.iter_mut().find(|a| **a == from) {
-                    *a = to;
-                }
-            }
-        }
-    }
 }
 
 /// The blocks of a dropped entry, kept for a later miss: the buffer of its text,
@@ -522,9 +471,9 @@ struct Spare {
     run: Rc<ShapedRun>,
 }
 
-/// The lists of spares by their room: for 16, 32, 64, 128 and 256 bytes of
+/// The lists of spares by their room: for 8, 16, 32, 64, 128 and 256 bytes of
 /// text and as many glyphs.
-const SPARE_CLASSES: usize = 5;
+const SPARE_CLASSES: usize = 6;
 
 /// The list for spares with room for `room` bytes and glyphs, but not twice as many.
 fn spare_class(room: usize) -> usize {
@@ -578,6 +527,12 @@ impl Spares {
         None
     }
 
+    /// Gives back one of the spares with the most room. Returns false when there is none.
+    fn drop_largest(&mut self) -> bool {
+        let largest = (0..SPARE_CLASSES).rev().find(|&c| !self.lists[c].is_empty());
+        largest.is_some_and(|list| self.pop(list).is_some())
+    }
+
     /// The last spare of the list `list`.
     fn pop(&mut self, list: usize) -> Option<Spare> {
         let spare = self.lists[list].pop()?;
@@ -587,12 +542,10 @@ impl Spares {
     }
 
     /// Whether a spare has room for a text of `len` bytes, but not more than
-    /// four times as much. Every spare is as good for a text longer than any spare.
+    /// four times as much.
     fn has_room(&self, len: usize) -> bool {
-        len > SPARE_MOST || {
-            let want = spare_class(len.next_power_of_two());
-            self.lists[want..(want + 2).min(SPARE_CLASSES)].iter().any(|l| !l.is_empty())
-        }
+        let want = spare_class(len.next_power_of_two());
+        self.lists[want..(want + 2).min(SPARE_CLASSES)].iter().any(|l| !l.is_empty())
     }
 
     #[cfg(test)]
@@ -605,10 +558,12 @@ impl Spares {
 ///
 /// A miss takes the blocks of an entry that was dropped, so once the cache has
 /// filled up and dropped some, a text never seen before allocates nothing. At
-/// its entry limit a miss drops one old entry first: a clock hand walks the
-/// entries to the next one not used for `keep_frames` and held by no node.
+/// the entry limit, which counts the spares too, a miss with no spare drops old
+/// entries first: a clock hand walks the entries and drops those not used for
+/// `keep_frames` and held by no node, to the next one with room for the text.
 pub(crate) struct ShapeCache {
-    buckets: FastMap<u64, Bucket>,
+    /// Where the entries are in `entries`, by their hash.
+    places: HashSlots,
     /// The entries, in no order.
     entries: Vec<ShapeEntry>,
     /// The entry the clock hand looks at next.
@@ -640,7 +595,7 @@ pub(crate) struct ShapeCache {
 impl Default for ShapeCache {
     fn default() -> Self {
         Self {
-            buckets: FastMap::default(),
+            places: HashSlots::default(),
             entries: Vec::new(),
             hand: 0,
             hand_stuck: false,
@@ -660,7 +615,7 @@ impl Default for ShapeCache {
     }
 }
 
-const SHAPE_CACHE_SOFT_CAP: usize = 8192;
+const SHAPE_CACHE_SOFT_CAP: usize = 2048;
 const SHAPE_CACHE_BYTE_CAP: usize = 8 * 1024 * 1024;
 /// Frames a shape stays cached once the cache is over its byte cap.
 const SHAPE_CACHE_BYTE_KEEP_FRAMES: u64 = 2;
@@ -670,10 +625,9 @@ const SHAPE_CACHE_BYTE_KEEP_FRAMES: u64 = 2;
 const SPARE_MOST: usize = 256;
 /// The smallest room a new entry gets for its text and its glyphs. Rooms are
 /// powers of two, so that a spare fits most texts that come after the one it held.
-const SPARE_LEAST: usize = 16;
-/// How many entries past the first it could drop the clock hand looks at for one
-/// with room for the text of a miss.
-const SPARE_SEARCH: usize = 64;
+const SPARE_LEAST: usize = 8;
+/// How many entries the clock hand drops at most to find one with room for the text of a miss.
+const SPARE_SEARCH: usize = 256;
 /// Collections in a row in which no miss takes a spare before the spares are
 /// given back.
 const SPARE_QUIET_FRAMES: u8 = 64;
@@ -725,13 +679,13 @@ impl ShapeCache {
         font.hash(&mut h);
         size_bits.hash(&mut h);
         text.hash(&mut h);
-        self.shape_in(h.finish(), backend, font, size, text, frame)
+        self.shape_as(h.finish() as u32, backend, font, size, text, frame)
     }
 
-    /// `shape` for the bucket `key`. The tests give different texts one key.
-    fn shape_in(
+    /// `shape` for a text with this hash. The tests give different texts one hash.
+    fn shape_as(
         &mut self,
-        key: u64,
+        hash: u32,
         backend: &mut dyn TextBackend,
         font: FontId,
         size: f32,
@@ -739,19 +693,19 @@ impl ShapeCache {
         frame: u64,
     ) -> Rc<ShapedRun> {
         let size_bits = size.to_bits();
-        if let Some(bucket) = self.buckets.get(&key) {
-            for &at in bucket.as_slice() {
-                let e = &mut self.entries[at as usize];
-                if e.font == font && e.size_bits == size_bits && e.text == text {
-                    e.last_used = frame;
-                    self.hits += 1;
-                    return e.run.clone();
-                }
-            }
+        let found = self.places.find(hash, |at| {
+            let e = &self.entries[at as usize];
+            e.font == font && e.size_bits == size_bits && e.text == text
+        });
+        if let Some(at) = found {
+            let e = &mut self.entries[at as usize];
+            e.last_used = frame;
+            self.hits += 1;
+            return e.run.clone();
         }
         self.misses += 1;
-        if self.entries.len() >= self.len_limit {
-            self.drop_one(frame, text.len());
+        if self.entries.len() + self.spares.len >= self.len_limit {
+            self.drop_old(frame, text.len());
         }
         let (mut buffer, mut run) = match self.spares.take(text.len()) {
             Some(Spare { text, run }) => {
@@ -773,64 +727,52 @@ impl ShapeCache {
         }
         backend.shape_into(font, size, text, out);
         self.bytes += block_bytes(&buffer, &run);
-        let at = self.entries.len() as u32;
-        self.entries.push(ShapeEntry { hash: key, font, size_bits, text: buffer, run: run.clone(), last_used: frame });
-        match self.buckets.entry(key) {
-            Entry::Occupied(mut o) => o.get_mut().push(at),
-            Entry::Vacant(v) => {
-                v.insert(Bucket::One(at));
-            }
-        }
+        self.bound_spares();
+        self.places.insert(hash, self.entries.len() as u32);
+        self.entries.push(ShapeEntry { hash, font, size_bits, text: buffer, run: run.clone(), last_used: frame });
         run
     }
 
-    /// Drops the next entry from the clock hand on that was not used in the
-    /// last `keep_frames` frames and that no node holds. When no spare fits a
-    /// text of `len` bytes, the hand looks a little further for such an entry
-    /// that fits it. A hand that goes round and finds none waits for
-    /// the next collection.
-    fn drop_one(&mut self, frame: u64, len: usize) {
-        if self.hand_stuck {
+    /// Makes room at the entry limit for a text of `len` bytes. When no spare fits it, the clock hand walks on and
+    /// drops the entries that were not used in the last `keep_frames` frames and that no node holds, until it has
+    /// dropped one that fits. The others are spares for the misses to come, which then need no walk. A hand that
+    /// finds none that fits waits for the next collection.
+    fn drop_old(&mut self, frame: u64, len: usize) {
+        let any = len > SPARE_MOST;
+        if self.hand_stuck || (!any && self.spares.has_room(len)) {
             return;
         }
-        let spare_fits = self.spares.has_room(len);
-        let mut first: Option<(usize, usize)> = None;
-        for step in 0..self.entries.len() {
+        let mut dropped = 0;
+        for _ in 0..self.entries.len() {
             if self.hand >= self.entries.len() {
                 self.hand = 0;
             }
-            let e = &self.entries[self.hand];
-            if frame.saturating_sub(e.last_used) > self.keep_frames && Rc::strong_count(&e.run) == 1 {
-                if spare_fits || fits(len, &e.text, &e.run) {
-                    self.remove(self.hand);
-                    return;
-                }
-                first.get_or_insert((self.hand, step));
+            let at = self.hand;
+            self.hand += 1;
+            let e = &self.entries[at];
+            if frame.saturating_sub(e.last_used) <= self.keep_frames || Rc::strong_count(&e.run) > 1 {
+                continue;
             }
-            if first.is_some_and(|(_, at)| step - at >= SPARE_SEARCH) {
+            let found = any || fits(len, &e.text, &e.run);
+            self.remove(at);
+            dropped += 1;
+            if found {
+                return;
+            }
+            if dropped == SPARE_SEARCH {
                 break;
             }
-            self.hand += 1;
         }
-        match first {
-            Some((at, _)) => self.remove(at),
-            None => self.hand_stuck = true,
-        }
+        self.hand_stuck = true;
     }
 
     /// Takes the entry at `at` out, and keeps its blocks as a spare. The last
     /// entry moves into its place.
     fn remove(&mut self, at: usize) {
         let gone = self.entries.swap_remove(at);
-        let Entry::Occupied(mut bucket) = self.buckets.entry(gone.hash) else {
-            unreachable!("an entry is in its bucket")
-        };
-        if !bucket.get_mut().remove(at as u32) {
-            bucket.remove();
-        }
+        self.places.remove(gone.hash, at as u32);
         if let Some(moved) = self.entries.get(at) {
-            let from = self.entries.len() as u32;
-            self.buckets.get_mut(&moved.hash).expect("an entry is in its bucket").moved(from, at as u32);
+            self.places.moved(moved.hash, self.entries.len() as u32, at as u32);
         }
         self.bytes -= block_bytes(&gone.text, &gone.run);
         self.keep_spare(gone.text, gone.run);
@@ -891,6 +833,12 @@ impl ShapeCache {
         }
         self.byte_limit = SHAPE_CACHE_BYTE_CAP.max(self.bytes / 2 * 3);
         self.len_limit = SHAPE_CACHE_SOFT_CAP.max(self.entries.len() / 2 * 3);
+        self.bound_spares();
+    }
+
+    /// Gives back spares, those with the most room first, until they fit in the byte limit next to the entries.
+    fn bound_spares(&mut self) {
+        while self.bytes + self.spares.bytes > self.byte_limit && self.spares.drop_largest() {}
     }
 
     /// Gives the spares back after `SPARE_QUIET_FRAMES` collections in a row
@@ -919,7 +867,7 @@ impl ShapeCache {
         }
         (self.spares, self.quiet, self.composed) = (Spares::default(), 0, None);
         self.entries.shrink_to_fit();
-        self.buckets.shrink_to_fit();
+        self.places.shrink_to_fit();
         self.byte_limit = SHAPE_CACHE_BYTE_CAP.max(self.bytes / 2 * 3);
         self.len_limit = SHAPE_CACHE_SOFT_CAP.max(self.entries.len() / 2 * 3);
     }
@@ -1274,20 +1222,20 @@ mod shape_budget_tests {
 }
 
 #[cfg(test)]
-mod shape_bucket_tests {
+mod shape_hash_tests {
     use super::*;
 
-    const KEY: u64 = 7;
+    const HASH: u32 = 7;
 
-    fn shape(cache: &mut ShapeCache, fake: &mut FakeText, key: u64, text: &str, frame: u64) -> Rc<ShapedRun> {
-        cache.shape_in(key, fake, FontId(1), 10., text, frame)
+    fn shape(cache: &mut ShapeCache, fake: &mut FakeText, hash: u32, text: &str, frame: u64) -> Rc<ShapedRun> {
+        cache.shape_as(hash, fake, FontId(1), 10., text, frame)
     }
 
     /// Fills the cache past its entry limit with entries of their own, used at `frame`.
     fn fill(cache: &mut ShapeCache, fake: &mut FakeText, frame: u64) -> usize {
         let n = SHAPE_CACHE_SOFT_CAP + 1;
         for i in 0..n {
-            shape(cache, fake, 1000 + i as u64, &format!("f{i}"), frame);
+            shape(cache, fake, 1000 + i as u32, &format!("f{i}"), frame);
         }
         n
     }
@@ -1296,27 +1244,20 @@ mod shape_bucket_tests {
         cache.entries.iter().map(|e| block_bytes(&e.text, &e.run)).sum()
     }
 
-    #[test]
-    fn a_bucket_with_one_entry_holds_it_inline_and_a_second_makes_it_a_vec() {
-        let mut cache = ShapeCache::default();
-        let mut fake = FakeText::default();
-        shape(&mut cache, &mut fake, KEY, "a", 0);
-        assert!(matches!(cache.buckets[&KEY], Bucket::One(_)));
-        shape(&mut cache, &mut fake, KEY, "b", 0);
-        assert!(matches!(&cache.buckets[&KEY], Bucket::Many(v) if v.len() == 2));
-        shape(&mut cache, &mut fake, KEY, "c", 0);
-        assert_eq!(cache.buckets[&KEY].as_slice().len(), 3);
+    /// How many entries have this hash.
+    fn with_hash(cache: &ShapeCache, hash: u32) -> usize {
+        cache.places.iter().filter(|&(h, _)| h == hash).count()
     }
 
     #[test]
     fn texts_with_one_hash_are_told_apart_and_counted() {
         let mut cache = ShapeCache::default();
         let mut fake = FakeText::default();
-        let a = shape(&mut cache, &mut fake, KEY, "a", 0);
-        let b = shape(&mut cache, &mut fake, KEY, "bb", 0);
+        let a = shape(&mut cache, &mut fake, HASH, "a", 0);
+        let b = shape(&mut cache, &mut fake, HASH, "bb", 0);
         assert!(!Rc::ptr_eq(&a, &b));
-        assert!(Rc::ptr_eq(&a, &shape(&mut cache, &mut fake, KEY, "a", 1)));
-        assert!(Rc::ptr_eq(&b, &shape(&mut cache, &mut fake, KEY, "bb", 1)));
+        assert!(Rc::ptr_eq(&a, &shape(&mut cache, &mut fake, HASH, "a", 1)));
+        assert!(Rc::ptr_eq(&b, &shape(&mut cache, &mut fake, HASH, "bb", 1)));
         assert_eq!((cache.len(), cache.hits, cache.misses, fake.shaped), (2, 2, 2, 2));
         assert_eq!(cache.bytes(), bytes_of(&cache));
     }
@@ -1325,26 +1266,26 @@ mod shape_bucket_tests {
     fn a_font_or_size_that_differs_is_a_different_entry_under_one_hash() {
         let mut cache = ShapeCache::default();
         let mut fake = FakeText::default();
-        cache.shape_in(KEY, &mut fake, FontId(1), 10., "a", 0);
-        cache.shape_in(KEY, &mut fake, FontId(2), 10., "a", 0);
-        cache.shape_in(KEY, &mut fake, FontId(1), 12., "a", 0);
+        cache.shape_as(HASH, &mut fake, FontId(1), 10., "a", 0);
+        cache.shape_as(HASH, &mut fake, FontId(2), 10., "a", 0);
+        cache.shape_as(HASH, &mut fake, FontId(1), 12., "a", 0);
         assert_eq!((cache.len(), cache.misses, cache.hits), (3, 3, 0));
     }
 
     #[test]
-    fn a_collection_drops_the_old_entry_of_a_bucket_and_keeps_the_one_in_use() {
+    fn a_collection_drops_the_old_entry_of_a_hash_and_keeps_the_one_in_use() {
         let mut cache = ShapeCache::default();
         let mut fake = FakeText::default();
-        drop(shape(&mut cache, &mut fake, KEY, "old", 0));
-        drop(shape(&mut cache, &mut fake, KEY, "new", 50));
+        drop(shape(&mut cache, &mut fake, HASH, "old", 0));
+        drop(shape(&mut cache, &mut fake, HASH, "new", 50));
         let filler = fill(&mut cache, &mut fake, 50);
         cache.collect(60, 20);
         assert_eq!(cache.len(), filler + 1);
         assert_eq!(cache.bytes(), bytes_of(&cache));
         let misses = cache.misses;
-        shape(&mut cache, &mut fake, KEY, "new", 61);
+        shape(&mut cache, &mut fake, HASH, "new", 61);
         assert_eq!(cache.misses, misses, "the new entry stayed");
-        shape(&mut cache, &mut fake, KEY, "old", 61);
+        shape(&mut cache, &mut fake, HASH, "old", 61);
         assert_eq!(cache.misses, misses + 1, "the old entry went");
     }
 
@@ -1352,25 +1293,25 @@ mod shape_bucket_tests {
     fn a_collection_keeps_an_old_entry_that_a_run_still_uses() {
         let mut cache = ShapeCache::default();
         let mut fake = FakeText::default();
-        let held = shape(&mut cache, &mut fake, KEY, "held", 0);
-        drop(shape(&mut cache, &mut fake, KEY, "gone", 0));
+        let held = shape(&mut cache, &mut fake, HASH, "held", 0);
+        drop(shape(&mut cache, &mut fake, HASH, "gone", 0));
         fill(&mut cache, &mut fake, 50);
         cache.collect(60, 20);
-        assert!(Rc::ptr_eq(&held, &shape(&mut cache, &mut fake, KEY, "held", 61)));
+        assert!(Rc::ptr_eq(&held, &shape(&mut cache, &mut fake, HASH, "held", 61)));
         assert_eq!(cache.hits, 1);
     }
 
     #[test]
-    fn a_collection_removes_a_bucket_whose_entries_are_all_old() {
+    fn a_collection_forgets_a_hash_whose_entries_are_all_old() {
         let mut cache = ShapeCache::default();
         let mut fake = FakeText::default();
-        drop(shape(&mut cache, &mut fake, KEY, "one", 0));
-        drop(shape(&mut cache, &mut fake, KEY + 1, "two", 0));
-        drop(shape(&mut cache, &mut fake, KEY + 1, "three", 0));
+        drop(shape(&mut cache, &mut fake, HASH, "one", 0));
+        drop(shape(&mut cache, &mut fake, HASH + 1, "two", 0));
+        drop(shape(&mut cache, &mut fake, HASH + 1, "three", 0));
         let filler = fill(&mut cache, &mut fake, 50);
         cache.collect(60, 20);
         assert_eq!(cache.len(), filler);
-        assert!(!cache.buckets.contains_key(&KEY) && !cache.buckets.contains_key(&(KEY + 1)));
+        assert_eq!((with_hash(&cache, HASH), with_hash(&cache, HASH + 1)), (0, 0));
         assert_eq!(cache.bytes(), bytes_of(&cache));
     }
 }
@@ -1380,15 +1321,13 @@ mod shape_spare_tests {
     use super::*;
     use crate::tests::Rng;
 
-    /// Checks that every entry is in its bucket once, that the buckets point at
-    /// nothing else, and that the byte counts are right.
+    /// Checks that every entry is found by its hash once, that nothing else
+    /// is, and that the byte counts are right.
     fn check(cache: &ShapeCache) {
         for (at, e) in cache.entries.iter().enumerate() {
-            let in_bucket = cache.buckets[&e.hash].as_slice().iter().filter(|&&a| a == at as u32).count();
-            assert_eq!(in_bucket, 1, "entry {at} is in its bucket once");
+            assert_eq!(cache.places.find(e.hash, |found| found == at as u32), Some(at as u32), "entry {at} is found");
         }
-        let pointed: usize = cache.buckets.values().map(|b| b.as_slice().len()).sum();
-        assert_eq!(pointed, cache.entries.len());
+        assert_eq!(cache.places.iter().count(), cache.entries.len());
         let bytes: usize = cache.entries.iter().map(|e| block_bytes(&e.text, &e.run)).sum();
         assert_eq!(cache.bytes, bytes);
         let spare: usize = cache.spares.iter().map(|s| block_bytes(&s.text, &s.run)).sum();
@@ -1462,6 +1401,19 @@ mod shape_spare_tests {
     }
 
     #[test]
+    fn a_new_entry_gives_back_the_spares_it_has_no_room_next_to() {
+        let (mut cache, mut fake) = (ShapeCache::default(), FakeText::default());
+        full(&mut cache, &mut fake);
+        cache.collect(20, 10);
+        cache.byte_limit = cache.spares.bytes;
+        let long = SPARE_MOST + 1;
+        drop(cache.shape(&mut fake, FontId(1), 10., &"l".repeat(long), 21));
+        assert!(cache.bytes >= long && cache.bytes + cache.spares.bytes <= cache.byte_limit);
+        assert!(cache.spares.len > 0, "the others stay");
+        check(&cache);
+    }
+
+    #[test]
     fn a_long_text_leaves_no_spare() {
         let (mut cache, mut fake) = (ShapeCache::default(), FakeText::default());
         drop(cache.shape(&mut fake, FontId(1), 10., &"x".repeat(SPARE_MOST + 1), 0));
@@ -1509,7 +1461,9 @@ mod shape_spare_tests {
         }
         let text = "n".repeat(30);
         assert_eq!(Rc::as_ptr(&cache.shape(&mut fake, FontId(1), 10., &text, 20)), long);
-        assert_eq!(cache.len(), SHAPE_CACHE_SOFT_CAP);
+        assert_eq!((cache.len(), cache.spares.len), (SHAPE_CACHE_SOFT_CAP - 5, 5), "the entries before it are spares");
+        cache.shape(&mut fake, FontId(1), 10., "short", 20);
+        assert_eq!((cache.len(), cache.spares.len), (SHAPE_CACHE_SOFT_CAP - 4, 4), "a miss with a spare drops nothing");
         check(&cache);
     }
 
@@ -1580,8 +1534,8 @@ mod shape_spare_tests {
         for frame in 0..400u64 {
             for _ in 0..rng.below(12) {
                 let text: String = (0..rng.below(40)).map(|_| char::from(b'a' + rng.below(4) as u8)).collect();
-                // Few buckets, so that texts share them.
-                let run = cache.shape_in(rng.below(8) as u64, &mut fake, FontId(1), 10., &text, frame);
+                // Few hashes, so that texts share them.
+                let run = cache.shape_as(rng.below(8) as u32, &mut fake, FontId(1), 10., &text, frame);
                 assert_eq!(*run, fake.shape(FontId(1), 10., &text), "{text:?}");
                 if rng.below(4) == 0 {
                     held.push((text, run));

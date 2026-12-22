@@ -115,7 +115,7 @@ GPUI has more features than Organza. Organza is a smaller framework for one plat
 | Feature | Organza | GPUI | Where |
 | --- | --- | --- | --- |
 | Drag inside the app | yes: a value with `drag_value`, `on_drop` by type, `on_drop_over`, Escape cancels; no drag view | yes: payload, drag view, drop target | W: `organza/src/drop.rs`, `organza/src/el.rs` (`drag_value`, `on_drop`). G: `gpui/src/elements/div.rs:592`, `:639`, `:1238`, `gpui/examples/drag_drop.rs` |
-| Files dragged in from outside | yes: `on_drop::<Files>` and `on_drop_over`; no drag view; no file events on Wayland, and no place on Windows and X11 (the last pointer place is used). The window code of each system compiles; not yet tried with a real drag from a file manager | yes | W: `organza/src/drop.rs`, `organza-macos/src/view.rs` (`performDragOperation:`), `organza-shell/src/shell.rs` (`file_dropped`). G: `gpui/src/interactive.rs:715`, `:758`, `gpui/src/elements/div.rs:331` |
+| Files dragged in from outside | yes: `on_drop::<Files>` and `on_drop_over`; no drag view; no file events on Wayland, and no place on X11 (the last pointer place is used). The window code of each system compiles; not yet tried with a real drag from a file manager | yes | W: `organza/src/drop.rs`, `organza-macos/src/view.rs` (`performDragOperation:`), `organza-shell/src/shell.rs` (`file_dropped`). G: `gpui/src/interactive.rs:715`, `:758`, `gpui/src/elements/div.rs:331` |
 
 ## Clipboard and cursors
 
@@ -138,7 +138,8 @@ GPUI has more features than Organza. Organza is a smaller framework for one plat
 | --- | --- | --- | --- |
 | Access tree in the framework | yes: roles, labels, values, press, adjust, set text | yes: AccessKit tree | W: `organza/src/access.rs:163`, `:193`, `:200`, `:209`. G: `gpui/src/fast/a11y.rs:1`, `gpui/src/_accessibility.rs`, `gpui/Cargo.toml:64` |
 | Screen reader on macOS | partly: tested headless only. Not tried by hand | yes (AccessKit in the macOS crate). Hand tests not known | W: `organza-macos/src/access_element.rs:137`, `README.md:72`. G: `gpui_macos/Cargo.toml:27`, `gpui_macos/src/window.rs` |
-| Screen reader on Windows and Linux | no (no platform crate) | yes (AccessKit used in both crates). Hand tests not known | G: `gpui_windows/src/window.rs`, `gpui_linux/src/linux/x11/window.rs` |
+| Screen reader on Windows | partly: UI Automation, tested against the system's client. Not tried by hand with Narrator | yes (AccessKit). Hand tests not known | W: `organza-windows/src/access.rs`. G: `gpui_windows/src/window.rs` |
+| Screen reader on Linux | no | yes (AccessKit). Hand tests not known | G: `gpui_linux/src/linux/x11/window.rs` |
 | Selecting text with a screen reader | no (README says so) | not found in the sources | W: `README.md:73` |
 
 ## Windows, menus and the system
@@ -150,7 +151,7 @@ GPUI has more features than Organza. Organza is a smaller framework for one plat
 | Dock menu | not found in the sources | yes | G: `gpui/src/app.rs:3083` |
 | Context menu | not found in the sources | not found in the sources | n/a |
 | System notifications | not found in the sources | yes (macOS code found) | G: `gpui/src/platform.rs:575`, `gpui_macos/src/system_notifications.rs:1` |
-| File open and save dialogs | not found in the sources | yes | G: `gpui/src/platform.rs:485`, `:489` |
+| File open and save dialogs | yes: `Ui::choose_files`, with types of files and a folder to start in. Tested with a real dialog on Windows; on macOS and Linux not yet tried by hand | yes | W: `organza/src/file_dialog.rs`, `organza-windows/src/file_dialog.rs`, `organza-macos/src/file_dialog.rs`, `organza-linux/src/file_dialog.rs`. G: `gpui/src/platform.rs:485`, `:489` |
 | Embedding a native view | not found in the sources | yes (Fast) | G: `README.md:7` of `gpui-fast`, `gpui/src/fast/composition.rs` |
 
 ## Async and state
@@ -177,7 +178,7 @@ GPUI has more features than Organza. Organza is a smaller framework for one plat
 | Feature | Organza | GPUI | Where |
 | --- | --- | --- | --- |
 | macOS | yes | yes | W: `organza-macos/src/lib.rs`. G: `gpui_platform/src/gpui_platform.rs:65` |
-| Windows | runs in CI with a software GPU, not yet on real hardware (`organza-desktop`) | yes | G: `gpui_platform/src/gpui_platform.rs:66` |
+| Windows | yes: Win32, Direct3D 11 and DirectWrite, without another crate | yes | W: `organza-windows/src/lib.rs`. G: `gpui_platform/src/gpui_platform.rs:66` |
 | Linux (Wayland, X11) | runs in CI with a software GPU, not yet on real hardware (`organza-desktop`) | yes | G: `gpui_platform/src/gpui_platform.rs:71` |
 | Web | no | yes: one window | G: `gpui_web/src/gpui_web.rs:1` |
 | iOS | no | yes: a crate exists | G: `gpui_platform/src/gpui_platform.rs:64` |
@@ -198,15 +199,15 @@ Each point is in the tables above.
 
 ## Where GPUI is ahead
 
-- More platforms: web and iOS, and Windows and Linux on real hardware. Organza has macOS; on Windows and Linux its window runs in CI with software GPUs.
+- More platforms: web and iOS, and Linux on real hardware. Organza has macOS and Windows; on Linux its window runs in CI with a software GPU.
 - More than one window.
 - An ellipsis at the start or in the middle.
 - Named actions, so bindings can be listed and loaded from a file.
 - Drag preview pictures: the picture that follows the pointer during a drag.
 - Clipboard items other than text.
-- A dock menu, system notifications and file dialogs.
+- A dock menu and system notifications.
 - A full SVG renderer and an image cache with loading from URIs.
 - Executors for async work, and entities with observers.
-- Accessibility on Windows and Linux as well as macOS.
+- Accessibility on Linux as well as macOS and Windows.
 - Embedding a native view.
 - Inspector, profiler and hot reload.

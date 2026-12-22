@@ -3,7 +3,6 @@
 #![cfg(target_os = "macos")]
 #![warn(missing_docs)]
 
-mod access;
 mod access_element;
 mod alloc;
 mod atlas;
@@ -11,6 +10,7 @@ mod bitmap;
 mod clipboard;
 mod coretext;
 mod decode;
+mod file_dialog;
 mod glass;
 mod headless;
 mod keys;

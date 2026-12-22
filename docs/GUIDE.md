@@ -8,8 +8,9 @@ The examples use these crates:
 
 - `organza`: nodes, styles, text, input, and the `Ui` that holds them.
 - `organza-macos`: the window, the Metal renderer, and `App`.
-- `organza-desktop`: the same `App` in a window on Windows and Linux (winit and wgpu),
-  and `Headless`. Tested; the window runs in CI on Windows and Linux with software GPUs; not yet tried on a desktop with a real GPU.
+- `organza-desktop`: the same `App` in a window on Windows and Linux, and `Headless`.
+  On Windows it is Organza's own Direct3D renderer and window; on Linux it is wgpu and
+  winit, which runs in CI with a software GPU and was not yet tried with a real one.
 - `organza-widgets`: buttons, fields and other widgets, drawn from a `Theme`.
 - `organza-markdown`: Markdown as selectable text, also while it streams in.
 
@@ -1046,10 +1047,10 @@ fn column(lane: Slot) -> organza::El {
 
 Files from the system take the same route: `on_drop::<Files>` takes the
 paths that are dropped on the node, in the order the system gives them, and
-`on_drop_over` reports them held over it. macOS gives the place of the drag.
-On Windows and X11 winit gives none, so the last place of the pointer before
-the drag is used. On Wayland winit 0.30 sends no file events. Drag preview
-pictures are not drawn yet.
+`on_drop_over` reports them held over it. macOS and Windows give the place of
+the drag. On X11 winit gives none, so the last place of the pointer before the
+drag is used. On Wayland winit 0.30 sends no file events. Drag preview pictures
+are not drawn yet.
 
 ## Overlays and dialogs
 
@@ -1109,6 +1110,40 @@ fn menu_under(ui: &mut Ui, button: NodeId) -> NodeId {
     ui.open_overlay(menu, Overlay { anchor: Some(anchor), ..Default::default() })
 }
 ```
+
+## File dialogs
+
+`Ui::choose_files` shows a dialog of the system and runs a closure with what the
+user chose: one path, or more with `open_many`, or none when the dialog was
+cancelled. The page goes on under the dialog. The window takes no input until it closes.
+
+```rust
+use organza::{El, FileDialog, Ui, text};
+
+fn add_pictures() -> El {
+    text("Add pictures").on_click(|ui: &mut Ui, _| {
+        let dialog = FileDialog::open_many().title("Add pictures").filter("Pictures", &["png", "jpg"]);
+        ui.choose_files(dialog, |_, files| {
+            for file in files {
+                println!("{}", file.display());
+            }
+        });
+    })
+}
+```
+
+| Made with | Chooses |
+| --- | --- |
+| `FileDialog::open()` | a file that exists |
+| `FileDialog::open_many()` | one or more files that exist |
+| `FileDialog::folder()` | a folder |
+| `FileDialog::save("notes.txt")` | where to write a file; the system asks before one that exists is taken |
+
+`start_in` sets the folder the dialog opens in. One dialog is open at a time, and the
+next one comes after it. On Linux the dialog is the one of the desktop portal, so a
+desktop without a portal shows none, and the closure gets no files. In a headless test,
+`Ui::take_file_dialog` gives the dialog that was asked for, and `Ui::answer_file_dialog`
+answers it.
 
 ## Widgets and themes
 
@@ -1382,9 +1417,9 @@ The core keeps an access tree, the page as a screen reader sees it.
 `Ui::access_tree` lists the exposed nodes, a parent before its children: the
 page, then the overlays from the bottom up. With a modal open it lists only
 the modal and the overlays above it. Nothing is laid out or encoded for it, and
-a platform crate asks for it when it needs to. macOS hands the tree to the
-system when it asks, so VoiceOver can read the page and press, adjust and edit
-its controls. An app that no screen reader asks pays one pointer per node.
+a platform crate asks for it when it needs to. The windows of macOS and Windows
+hand the tree to the system when it asks, so VoiceOver and Narrator can read the
+page and press, adjust and edit its controls. Linux does not have this yet. An app that no screen reader asks pays one pointer per node.
 
 Each listed node has a role: Group, Button, CheckBox, Switch, Slider,
 PopUpButton, Menu, MenuItem, Dialog, Image, Text, Heading, Link, TextField or
@@ -1514,8 +1549,8 @@ A hidden window runs `App::frame` for `wake_at` and draws nothing. When it is sh
 again the next frame makes everything anew, with the same pixels. The images you added
 keep their decoded pixels, since nothing else has them: remove the ones you do not need.
 
-A window knows that it is hidden on macOS and on X11. On Windows it knows when it is
-minimized, not when it is covered. On Wayland it is not told.
+A window knows that it is hidden on macOS, on Windows and on X11: minimized, on another
+desktop, or covered by other windows. On Wayland it is not told.
 
 The caret of an input blinks for ten seconds after the last edit or move and then stays
 shown, so that an input nobody types in draws no frames.
