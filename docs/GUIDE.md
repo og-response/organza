@@ -792,10 +792,11 @@ macOS a Control-click is a press of the secondary button.
 moves the focus, and the other buttons do none of these. The focus has moved when it runs, so
 one that it sets stays, and a click comes only at the release. Use it for what must answer at
 once, as a selection does, and `on_click` for what a button does: a click can be taken back by
-letting go elsewhere, and Enter, Space and a screen reader click too, while `on_press` is for
-the pointer only. A test sends a press with
-`Ui::dispatch(Event::ButtonDown { pos, button })`. A release of the other buttons, and the pointer's
-moves on macOS while one of them is held, are not sent to the page yet.
+letting go elsewhere, and Enter and Space click too. A screen reader clicks, and a control or a
+list item that has only an `on_press` gets a single press of the primary button in its middle.
+A test sends a press with `Ui::dispatch(Event::ButtonDown { pos, button })`. A release of the
+other buttons, and the pointer's moves on macOS while one of them is held, are not sent to the
+page yet.
 
 `El::cursor` sets the pointer shape over a node: `Default`, `Pointer`, `Text`,
 `Crosshair`, `Grab`, `Grabbing`, `NotAllowed`, `ResizeX` or `ResizeY`.

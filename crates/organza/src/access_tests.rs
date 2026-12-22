@@ -582,6 +582,33 @@ fn a_disabled_node_is_listed_and_takes_no_press() {
 }
 
 #[test]
+fn a_list_item_that_selects_at_the_press_can_be_pressed_without_a_pointer() {
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let slots = [Slot::default(), Slot::default()];
+    let press = |slot: &Slot, role| {
+        let seen = seen.clone();
+        div().slot(slot).role(role).access_label("a").w(100.).h(20.).on_press(move |_, _, press| {
+            seen.borrow_mut().push(press);
+            true
+        })
+    };
+    let item = press(&slots[1], Role::ListItem);
+    let mut ui = ui_of(div().pt(40.).child(press(&slots[0], Role::List).child(item)));
+    ui.set_modifiers(KeyModifiers { command: true, ..Default::default() });
+    let [list, item] = slots.map(|slot| slot.get().unwrap());
+    assert!(!listed(&ui, list).unwrap().can_press && !ui.access_press(list), "a list is not something to press");
+    assert!(listed(&ui, item).unwrap().can_press && ui.access_press(item));
+    let want = PressEvent {
+        button: PointerButton::Primary,
+        count: 1,
+        modifiers: KeyModifiers::default(),
+        pos: point(50., 50.),
+        local: point(50., 10.),
+    };
+    assert_eq!(*seen.borrow(), [want]);
+}
+
+#[test]
 fn a_list_says_which_of_its_items_are_selected() {
     let item = |name: &str, on: bool| div().role(Role::ListItem).access_selected(on).child(text(name));
     let mut ui = ui_of(div().child(div().role(Role::List).child(item("a", true)).child(item("b", false))));

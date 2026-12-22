@@ -98,3 +98,4 @@ and [ROADMAP.md](ROADMAP.md#done).
 - `El::disabled` and `Ui::set_disabled`: a node and all it holds is off for the pointer, the keyboard and a screen
   reader, and on again.
 - `Ui::dismiss_on_resize`: an overlay at a point is dismissed when the window changes its size. A context menu is.
+- A screen reader can press a control or a list item that has an `on_press` and no `on_click`.

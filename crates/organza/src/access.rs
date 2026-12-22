@@ -121,7 +121,7 @@ pub struct AccessNode {
     /// The place of the node among all items of its list, if the app or the
     /// list says so.
     pub index: Option<usize>,
-    /// Whether [`Ui::access_press`] clicks the node.
+    /// Whether [`Ui::access_press`] clicks or presses the node.
     pub can_press: bool,
     /// Whether [`Ui::access_adjust`] changes the node.
     pub can_adjust: bool,
@@ -218,12 +218,15 @@ impl Ui {
     }
 
     /// Clicks the node, as Enter does on the focused node, without moving the
-    /// focus. Returns whether the node is in the access tree and can be
-    /// pressed; false otherwise. [`Ui::modifiers`] gives none while the
-    /// handlers run: a key held then belongs to the shortcut of a screen reader.
+    /// focus. A control or a [`Role::ListItem`] that has an `on_press` and no
+    /// `on_click` gets a single press of the primary button in its middle.
+    /// Returns whether the node was clicked, or its `on_press` used the press;
+    /// false for one that is not in the access tree or cannot be pressed.
+    /// [`Ui::modifiers`] gives none while the handlers run: a key held then
+    /// belongs to the shortcut of a screen reader.
     pub fn access_press(&mut self, id: NodeId) -> bool {
         let Some(n) = self.listed_with(id, |a| a.can_press) else { return false };
-        self.with_modifiers(KeyModifiers::default(), |ui| ui.click(n))
+        self.with_modifiers(KeyModifiers::default(), |ui| ui.click(n) || ui.press_middle(n))
     }
 
     /// Adjusts a slider in the access tree up (`up`) or down, by the key its
@@ -322,6 +325,30 @@ impl Ui {
         self.nodes[n as usize].handlers.as_ref().is_some_and(|h| h.on_click.is_some())
     }
 
+    /// Whether `n` is something to press, by its role, and has an `on_press` for it.
+    fn is_pressed_at_once(&self, n: u32, role: Role) -> bool {
+        let pressed = match role {
+            Role::Button
+            | Role::CheckBox
+            | Role::Switch
+            | Role::PopUpButton
+            | Role::MenuItem
+            | Role::ListItem
+            | Role::Link => true,
+            Role::Group
+            | Role::Slider
+            | Role::Menu
+            | Role::Dialog
+            | Role::List
+            | Role::Image
+            | Role::Text
+            | Role::Heading
+            | Role::TextField
+            | Role::TextArea => false,
+        };
+        pressed && self.nodes[n as usize].handlers.as_ref().is_some_and(|h| h.on_press.is_some())
+    }
+
     fn has_on_key(&self, n: u32) -> bool {
         self.nodes[n as usize].handlers.as_ref().is_some_and(|h| h.on_key.is_some())
     }
@@ -381,7 +408,7 @@ impl Ui {
             disabled,
             selected,
             index,
-            can_press: !disabled && self.has_on_click(n),
+            can_press: !disabled && (self.has_on_click(n) || self.is_pressed_at_once(n, role)),
             can_adjust: !disabled && role == Role::Slider && self.has_on_key(n),
         }
     }

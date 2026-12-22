@@ -1291,7 +1291,8 @@ impl El {
     /// used: it then goes no further. It changes nothing else about the press: the focus, a drag
     /// and a click, which only the primary button has, go on as without the handler. The focus has
     /// moved when `f` runs, so one that it sets stays, and a click comes only at the release. For
-    /// what must happen then, or by the keyboard and a screen reader too, use [`El::on_click`].
+    /// what must happen then, or by the keyboard too, use [`El::on_click`]. A screen reader presses
+    /// a control or a list item with it, see [`Ui::access_press`].
     /// A second call adds another handler, which runs when the ones before it returned false.
     pub fn on_press(mut self, f: impl FnMut(&mut Ui, NodeId, PressEvent) -> bool + 'static) -> Self {
         let h = self.handlers.get_or_insert_default();

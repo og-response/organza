@@ -400,6 +400,15 @@ impl Ui {
         false
     }
 
+    /// Calls the `on_press` of node `n` for a single press of the primary button
+    /// in its middle, without a pointer. Returns whether the handler used it.
+    pub(crate) fn press_middle(&mut self, n: u32) -> bool {
+        let pos = self.drawn_bounds(self.id(n)).unwrap_or_default().center();
+        let local = self.local_point(n, pos).unwrap_or(pos);
+        let event = PressEvent { button: PointerButton::Primary, count: 1, modifiers: self.modifiers, pos, local };
+        self.call_handler(n, |h| &mut h.on_press, |ui, id, h| h(ui, id, event)) == Some(true)
+    }
+
     /// Sends the wheel from `hit` up to the root. At each node its `on_wheel`
     /// handlers run first, then its own scrolling. Each axis goes to the first
     /// node that moves on it, and the walk ends when both axes are spent or an
