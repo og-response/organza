@@ -4,7 +4,7 @@ use std::ffi::c_void;
 use std::ptr::{null, null_mut};
 
 use super::core_foundation::{
-    CFArray, CFAttributedString, CFData, CFDictionary, CFIndex, CFRange, CFString, CFType, cf_types,
+    CFArray, CFAttributedString, CFData, CFDictionary, CFIndex, CFRange, CFString, CFType, cf_types, strings,
 };
 use super::core_graphics::CGContext;
 use super::geometry::{CGFloat, CGPoint, CGRect, CGSize, bits, constants};
@@ -112,22 +112,6 @@ cf_types! {
     CTLine;
     /// The glyphs of a line that have the same attributes.
     CTRun;
-}
-
-/// Gives each constant string of Core Text as a function, and the list of them
-/// for the test that compares each with its text.
-macro_rules! strings {
-    (const $list:ident; $( $(#[$doc:meta])* $name:ident = $constant:ident; )*) => {
-        #[cfg(test)]
-        pub(crate) const $list: &[(&str, fn() -> &'static CFString)] = &[$( (stringify!($name), $name) ),*];
-        $(
-        $(#[$doc])*
-        pub fn $name() -> &'static CFString {
-            // SAFETY: Core Text sets this constant before any code of the program runs.
-            unsafe { $constant }
-        }
-        )*
-    };
 }
 
 strings! {

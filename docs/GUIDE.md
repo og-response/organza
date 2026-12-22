@@ -1308,6 +1308,32 @@ fn avatar(ui: &mut Ui, path: &Path) -> std::io::Result<()> {
 }
 ```
 
+To show a photo small, decode it small: `load_image_within` and
+`decode_image_within` take the longest side in device pixels. They turn the photo
+upright, as the camera was held. A photo of 24 million pixels takes 7 to 16 MB on
+its way from its file to 512 pixels, and 220 to 330 MB when it is decoded whole. An
+interlaced PNG and a GIF always are, and take 100 to 190 MB.
+
+```rust
+use std::path::PathBuf;
+use std::thread;
+
+use organza::{Ui, img};
+use organza_macos::{load_image_within, on_main};
+
+/// Shows the photo 128 logical pixels wide once it is decoded.
+fn thumbnail(ui: &Ui, path: PathBuf) {
+    let side = (128. * ui.scale()).ceil() as u32;
+    thread::spawn(move || {
+        let Ok(image) = load_image_within(&path, side) else { return };
+        on_main(move |ui: &mut Ui| {
+            let photo = ui.add_image(image);
+            ui.append(ui.root(), img(photo).w(128.).h(128.));
+        });
+    });
+}
+```
+
 Icons are SVG outlines. `organza::icons` has 20 built in, as constants such as
 `STAR` and `CHECK`, and `organza::icons::ALL` lists them by name. `Icon::from_svg`
 reads your own SVG. `add_icon` returns an `IconId`, and `icon` draws it tinted

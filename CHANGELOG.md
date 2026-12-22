@@ -77,3 +77,5 @@ and [ROADMAP.md](ROADMAP.md#done).
   `TextStyle` has a new field for it, `ellipsis`, and `text::Ellipsis` says where the `…` stands.
 - An `Image` can be made on another thread and sent to the one with the `Ui`: its pixels are in an `Arc`, not in an
   `Rc`. `decode_image` keeps nothing of the images before on such a thread.
+- `load_image_within` and `decode_image_within` in `organza-macos`: an image decoded at the size it is shown in,
+  upright. A photo of 24 million pixels takes 7 to 16 MB on its way from its file to 512 pixels, not 220 to 330 MB.

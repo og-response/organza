@@ -36,7 +36,7 @@ pub use organza::{App, FrameInfo, WindowOptions};
 
 pub use clipboard::SystemClipboard;
 pub use coretext::CoreText;
-pub use decode::{decode_image, encode_png, load_image};
+pub use decode::{decode_image, decode_image_within, encode_png, load_image, load_image_within};
 pub use headless::Headless;
 #[doc(hidden)]
 pub use menu::build_bar;

@@ -386,7 +386,7 @@ fn every_constant_string_is_the_one_its_name_says() {
         ours.push((name, string().to_string()));
     }
     ours.push(("run_loop_common_modes", foundation::run_loop_common_modes().to_string()));
-    for (name, string) in super::core_text::TEXT_STRINGS {
+    for (name, string) in [super::core_text::TEXT_STRINGS, super::image_io::IMAGE_STRINGS].into_iter().flatten() {
         ours.push((name, string().to_string()));
     }
     let expected = [
@@ -423,6 +423,10 @@ fn every_constant_string_is_the_one_its_name_says() {
         ("symbolic_trait", "NSCTFontSymbolicTrait"),
         ("weight_trait", "NSCTFontWeightTrait"),
         ("width_trait", "NSCTFontProportionTrait"),
+        ("should_cache", "kCGImageSourceShouldCache"),
+        ("from_image_always", "kCGImageSourceCreateThumbnailFromImageAlways"),
+        ("with_transform", "kCGImageSourceCreateThumbnailWithTransform"),
+        ("max_pixel_size", "kCGImageSourceThumbnailMaxPixelSize"),
     ];
     assert_eq!(ours, expected.map(|(name, string)| (name, string.to_string())));
 }
