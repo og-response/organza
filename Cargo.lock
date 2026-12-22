@@ -1284,6 +1284,7 @@ dependencies = [
  "cosmic-text",
  "harfrust",
  "organza",
+ "organza-linux",
  "organza-macos",
  "organza-shell",
  "organza-widgets",
@@ -1291,6 +1292,13 @@ dependencies = [
  "unicode-script",
  "wgpu",
  "winit",
+]
+
+[[package]]
+name = "organza-linux"
+version = "0.1.0"
+dependencies = [
+ "organza",
 ]
 
 [[package]]

@@ -51,7 +51,7 @@ jobs:
           key: ${{ hashFiles('Cargo.toml') }}
       - name: Vulkan software driver and fonts
         if: runner.os == 'Linux'
-        run: sudo apt-get update -q && sudo apt-get install -y -q mesa-vulkan-drivers libvulkan1 fontconfig fonts-dejavu-core fonts-noto-core fonts-noto-cjk fonts-noto-color-emoji
+        run: sudo apt-get update -q && sudo apt-get install -y -q mesa-vulkan-drivers libvulkan1 dbus-daemon fontconfig fonts-dejavu-core fonts-noto-core fonts-noto-cjk fonts-noto-color-emoji
       - name: Clippy
         run: cargo clippy --workspace --all-targets --locked
       - name: Test
