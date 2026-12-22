@@ -8,7 +8,7 @@ use std::rc::Rc;
 use crate::block_layout::compute_block;
 use crate::flex_layout::compute_flex;
 use crate::grid_layout::compute_grid;
-use crate::layout_cache::Answer;
+use crate::layout_cache::{Answer, Key};
 use crate::layout_math::overflow_reaching_parent;
 use crate::layout_types::{AvailableSpace, Layout, LayoutInput, LayoutOutput, RequestedAxis, RunMode, SizingMode};
 use crate::leaf_layout::compute_leaf;
@@ -29,21 +29,22 @@ impl Ui {
             return self.hide(n);
         }
         let (node, scratch) = (&mut self.nodes[n as usize], &mut self.layout_scratch);
-        let key = keyed(node, input);
+        let question = keyed(node, input);
         #[cfg(test)]
-        let key = if scratch.whole_questions { *input } else { key };
+        let question = if scratch.whole_questions { *input } else { question };
+        let key = Key::new(&question);
         if let Some(kept) = node.cache.get(&key, node.text.is_some(), &mut scratch.candidates) {
             scratch.tells_open |= kept.tells_open;
             return kept.output;
         }
         let told = std::mem::take(&mut scratch.tells_open);
-        let output = self.compute(n, &key);
+        let output = self.compute(n, &question);
         let (node, scratch) = (&mut self.nodes[n as usize], &mut self.layout_scratch);
         let tells = scratch.tells_open && reads_offered_height(node);
         #[cfg(test)]
         let tells = tells || scratch.whole_questions;
         let from = scratch.candidates.len() - output.candidates as usize;
-        scratch.tells_open = node.cache.store(&key, output, tells, &scratch.candidates[from..]) || told;
+        scratch.tells_open = node.cache.store(key, output, tells, &scratch.candidates[from..]) || told;
         output
     }
 

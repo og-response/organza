@@ -2,7 +2,7 @@
 //! on its own. Each rule is checked against a layout from scratch of the same tree.
 
 use crate::layout::keyed;
-use crate::layout_cache::{Kept, LayoutCache};
+use crate::layout_cache::{Kept, Key, LayoutCache};
 use crate::layout_types::{
     AvailableSpace, Candidate, LayoutInput, LayoutOutput, Line, MarginSet, RequestedAxis, RunMode, SizingMode,
     StaticEdge, StaticPosition,
@@ -91,11 +91,11 @@ fn plain(w: f32, h: f32) -> LayoutOutput {
 /// A cache of a node that has no boxes out of the flow to hand up.
 impl LayoutCache {
     fn keep(&mut self, input: &LayoutInput, output: LayoutOutput) {
-        self.store(input, output, true, &[]);
+        self.store(Key::new(input), output, true, &[]);
     }
 
     fn answer(&mut self, input: &LayoutInput) -> Option<LayoutOutput> {
-        self.get(input, false, &mut Vec::new()).map(|kept| kept.output)
+        self.get(&Key::new(input), false, &mut Vec::new()).map(|kept| kept.output)
     }
 }
 
@@ -851,12 +851,12 @@ fn an_answer_for_both_axes_is_kept_as_one_for_the_axes_the_parent_asked() {
         asked[0].input.axis
     };
     cache.keep(&width, plain(4., 6.));
-    assert_eq!(cache.get(&height, false, &mut Vec::new()), None);
-    assert!(cache.get(&width, true, &mut Vec::new()).is_some());
+    assert_eq!(cache.get(&Key::new(&height), false, &mut Vec::new()), None);
+    assert!(cache.get(&Key::new(&width), true, &mut Vec::new()).is_some());
     assert_eq!(axis_kept(&mut cache), RequestedAxis::Horizontal, "nobody relies on the height");
 
     cache.keep(&width, plain(4., 6.));
-    assert_eq!(cache.get(&height, true, &mut Vec::new()).map(|kept| kept.output), Some(plain(4., 6.)));
+    assert_eq!(cache.get(&Key::new(&height), true, &mut Vec::new()).map(|kept| kept.output), Some(plain(4., 6.)));
     assert_eq!(axis_kept(&mut cache), RequestedAxis::Both);
 }
 
@@ -871,10 +871,10 @@ fn an_answer_that_does_not_tell_the_open_heights_apart_answers_both() {
     let kept = |tells_open| Some(Kept { output: plain(5., 3.), tells_open });
     for tells in [false, true] {
         let mut cache = LayoutCache::new();
-        assert_eq!(cache.store(&min, plain(5., 3.), tells, &[]), tells);
-        assert_eq!(cache.get(&min, false, &mut Vec::new()), kept(tells));
-        assert_eq!(cache.get(&max, false, &mut Vec::new()), kept(false).filter(|_| !tells));
-        assert_eq!(cache.get(&offered(AvailableSpace::Definite(9.)), false, &mut Vec::new()), None);
+        assert_eq!(cache.store(Key::new(&min), plain(5., 3.), tells, &[]), tells);
+        assert_eq!(cache.get(&Key::new(&min), false, &mut Vec::new()), kept(tells));
+        assert_eq!(cache.get(&Key::new(&max), false, &mut Vec::new()), kept(false).filter(|_| !tells));
+        assert_eq!(cache.get(&Key::new(&offered(AvailableSpace::Definite(9.))), false, &mut Vec::new()), None);
         let mut asked = Vec::new();
         cache.take(&mut asked, &mut Vec::new());
         assert_eq!(asked[0].any_open, !tells);
@@ -1142,16 +1142,16 @@ fn the_boxes_out_of_the_flow_stay_with_the_final_layout_that_handed_them_up() {
         .collect();
     let answer = |n: u32| LayoutOutput { candidates: n, ..plain(1., 10.) };
     let mut cache = LayoutCache::new();
-    cache.store(&final_in(1.), answer(2), true, &boxes[..2]);
-    cache.store(&final_in(2.), answer(1), true, &boxes[2..]);
+    cache.store(Key::new(&final_in(1.)), answer(2), true, &boxes[..2]);
+    cache.store(Key::new(&final_in(2.)), answer(1), true, &boxes[2..]);
 
     let mut up = vec![boxes[0]];
-    assert_eq!(cache.get(&final_in(2.), false, &mut up).map(|kept| kept.output), Some(answer(1)));
+    assert_eq!(cache.get(&Key::new(&final_in(2.)), false, &mut up).map(|kept| kept.output), Some(answer(1)));
     assert_eq!(up, [boxes[0], boxes[2]], "they go on top of those that are there");
 
-    cache.store(&final_in(2.), answer(2), true, &boxes[1..]);
+    cache.store(Key::new(&final_in(2.)), answer(2), true, &boxes[1..]);
     up.clear();
-    cache.get(&final_in(2.), false, &mut up);
+    cache.get(&Key::new(&final_in(2.)), false, &mut up);
     assert_eq!(up, boxes[1..], "a replaced answer takes its boxes with it");
 
     up.clear();

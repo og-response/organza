@@ -126,6 +126,19 @@ fn mode_of(input: &LayoutInput) -> u8 {
     u8::from(matches!(input.sizing_mode, SizingMode::InherentSize)) | u8::from(m.start) << 1 | u8::from(m.end) << 2
 }
 
+/// A layout question as the cache looks for it.
+pub(crate) struct Key {
+    question: Question,
+    run_mode: RunMode,
+    mode: u8,
+}
+
+impl Key {
+    pub fn new(input: &LayoutInput) -> Self {
+        Self { question: Question::new(input), run_mode: input.run_mode, mode: mode_of(input) }
+    }
+}
+
 struct Measure {
     question: Question,
     size: Size<f32>,
@@ -206,62 +219,47 @@ impl LayoutCache {
         }
     }
 
-    /// The answer kept for `input`, if one is. Only the last final layout
+    /// The answer kept for the question, if one is. Only the last final layout
     /// answers. A measurement answers any question it was made for on the axis
     /// asked, with the same parent size. When the node measures `both_axes` whatever it is asked, it answers on the
     /// other axis too, and is then kept as one the parent relies on for both. The boxes the answer hands up go on top
     /// of `candidates`.
-    pub(crate) fn get(
-        &mut self,
-        input: &LayoutInput,
-        both_axes: bool,
-        candidates: &mut Vec<Candidate>,
-    ) -> Option<Kept> {
-        if self.mode != mode_of(input) {
+    pub(crate) fn get(&mut self, key: &Key, both_axes: bool, candidates: &mut Vec<Candidate>) -> Option<Kept> {
+        if self.mode != key.mode {
             return None;
         }
-        match input.run_mode {
+        let q = &key.question;
+        match key.run_mode {
             RunMode::PerformLayout => {
                 let last = self.last.as_ref()?;
-                let q = Question::new(input);
-                if !same_key(&last.question, &q) {
+                if !same_key(&last.question, q) {
                     return None;
                 }
                 let from = self.candidates.len() - last.output.candidates as usize;
                 candidates.extend_from_slice(&self.candidates[from..]);
-                Some(Kept::new(&last.question, &q, last.output))
+                Some(Kept::new(&last.question, q, last.output))
             }
             RunMode::ComputeSize => {
-                if self.measures.is_empty() {
-                    return None;
-                }
-                let q = Question::new(input);
-                let m = self.measures.iter_mut().find(|m| measure_hit(&m.question, &q, both_axes))?;
+                let m = self.measures.iter_mut().find(|m| measure_hit(&m.question, q, both_axes))?;
                 m.recent = true;
                 if m.question.axis != q.axis {
                     m.question.axis = RequestedAxis::Both;
                 }
-                Some(Kept::new(&m.question, &q, LayoutOutput::from_outer_size(m.size)))
+                Some(Kept::new(&m.question, q, LayoutOutput::from_outer_size(m.size)))
             }
             RunMode::PerformHiddenLayout => None,
         }
     }
 
-    /// Keeps the answer given to `input`. `candidates` are the boxes it hands up. A measurement with margin-collapse
+    /// Keeps the answer given to the question. `candidates` are the boxes it hands up. A measurement with margin-collapse
     /// data is not kept, because a hit gives back only the size. Unless the answer `tells_open` heights apart, it is
     /// kept for both of them. Returns whether it is kept for the one asked only.
-    pub(crate) fn store(
-        &mut self,
-        input: &LayoutInput,
-        output: LayoutOutput,
-        tells_open: bool,
-        candidates: &[Candidate],
-    ) -> bool {
+    pub(crate) fn store(&mut self, key: Key, output: LayoutOutput, tells_open: bool, candidates: &[Candidate]) -> bool {
         debug_assert!(candidates.len() == output.candidates as usize);
-        if input.run_mode == RunMode::PerformHiddenLayout {
+        let Key { question: mut q, run_mode, mode } = key;
+        if run_mode == RunMode::PerformHiddenLayout {
             return tells_open;
         }
-        let mode = mode_of(input);
         if self.mode != mode {
             if !self.is_empty() {
                 self.forgot = true;
@@ -269,12 +267,11 @@ impl LayoutCache {
             self.drop_entries();
             self.mode = mode;
         }
-        let mut q = Question::new(input);
         let open = q.offers_open_height();
         if open && !tells_open {
             q.available[1] = ANY_OPEN_BITS;
         }
-        match input.run_mode {
+        match run_mode {
             RunMode::PerformLayout => self.store_final(Final { question: q, output }, candidates),
             RunMode::ComputeSize => self.store_measure(q, output),
             RunMode::PerformHiddenLayout => {}
