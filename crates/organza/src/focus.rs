@@ -113,14 +113,11 @@ impl Key {
 
 impl Ui {
     /// Gives the focus to `id`, if it can take it. A focus from code does not
-    /// show the focus paint, except on a text input. A node that is hidden, or
-    /// outside the focus roots (the topmost modal and the overlays above it),
-    /// cannot take it.
+    /// show the focus paint, except on a text input. A node that is hidden or
+    /// disabled, or outside the focus roots (the topmost modal and the overlays
+    /// above it), cannot take it.
     pub fn focus(&mut self, id: NodeId) {
-        let Some(n) = self
-            .resolve(id)
-            .filter(|&n| self.nodes[n as usize].focusable && self.is_shown(n) && self.in_focus_scope(n))
-        else {
+        let Some(n) = self.resolve(id).filter(|&n| self.takes_focus(n) && self.in_focus_scope(n)) else {
             return;
         };
         self.set_focus(n, false);
@@ -129,10 +126,7 @@ impl Ui {
     /// Gives the focus to `id` as Tab does: it shows the focus paint and is
     /// scrolled into view. Does nothing when [`Ui::focus`] would do nothing.
     pub fn focus_visible(&mut self, id: NodeId) {
-        let Some(n) = self
-            .resolve(id)
-            .filter(|&n| self.nodes[n as usize].focusable && self.is_shown(n) && self.in_focus_scope(n))
-        else {
+        let Some(n) = self.resolve(id).filter(|&n| self.takes_focus(n) && self.in_focus_scope(n)) else {
             return;
         };
         self.focus_by_keyboard(n);
@@ -290,10 +284,10 @@ impl Ui {
         self.scroll_into_view(n);
     }
 
-    /// The focusable nodes under `n` in tree order, skipping hidden subtrees.
+    /// The focusable nodes under `n` in tree order, skipping hidden and disabled subtrees.
     fn collect_focusable(&self, n: u32, out: &mut Vec<u32>) {
         let node = &self.nodes[n as usize];
-        if node.style.display == style::Display::None {
+        if node.style.display == style::Display::None || node.disabled() {
             return;
         }
         if node.focusable {
@@ -330,6 +324,11 @@ impl Ui {
         if old_shown != shown {
             self.move_flag(old_shown, shown, |n| &mut n.focused);
         }
+    }
+
+    /// Whether the focus may go to `n`: it is focusable, shown and not disabled.
+    pub(crate) fn takes_focus(&self, n: u32) -> bool {
+        self.nodes[n as usize].focusable && self.is_shown(n) && !self.is_disabled(n)
     }
 
     /// Whether `n` and its ancestors are all shown: none is display none.

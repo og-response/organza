@@ -180,14 +180,31 @@ impl Ui {
     /// where it is drawn: its base transform, from [`crate::El::scale`],
     /// [`crate::El::rotate`], [`crate::El::translate`] or [`Ui::set_paint`], moves its subtree. Hover,
     /// pressed and focus transforms do not. A node scaled to zero is never
-    /// hit. [`Ui::bounds`] still gives the layout box.
+    /// hit, and in place of a disabled one the node above it is. [`Ui::bounds`]
+    /// still gives the layout box.
     pub fn hit_test(&self, p: Point) -> Option<NodeId> {
+        let hit = self.above_disabled(self.node_at(p)?);
+        (hit != NONE).then(|| self.id(hit))
+    }
+
+    /// The topmost node under `p`, disabled or not.
+    pub(crate) fn node_at(&self, p: Point) -> Option<u32> {
         match self.reach(p) {
-            Reach::Hit(n) => Some(self.id(n)),
+            Reach::Hit(n) => Some(n),
             Reach::Blocked => None,
             Reach::Page => {
                 let viewport = Rect::new(0., 0., self.viewport.w, self.viewport.h);
-                self.hit(self.root, Point::default(), viewport, p).map(|n| self.id(n))
+                self.hit(self.root, Point::default(), viewport, p)
+            }
+        }
+    }
+
+    /// `n`, or the node above all the disabled ones that `n` lies in, which may be NONE.
+    fn above_disabled(&self, mut n: u32) -> u32 {
+        loop {
+            match self.nearest(n, Node::disabled) {
+                NONE => return n,
+                off => n = self.nodes[off as usize].parent,
             }
         }
     }
@@ -607,10 +624,10 @@ impl Ui {
     }
 
     /// Sends a move to the dragged node, wherever the pointer is. Returns
-    /// whether there was a drag.
+    /// whether it was sent: a node that was turned off meanwhile hears only the end.
     fn move_node_drag(&mut self, pos: Point) -> bool {
         let n = self.node_drag;
-        if n == NONE {
+        if n == NONE || self.is_disabled(n) {
             return false;
         }
         self.node_drag_at = pos;

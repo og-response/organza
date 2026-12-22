@@ -123,6 +123,11 @@ pub(crate) fn check_invariants(ui: &Ui) {
             "PTR-1: the focused node is hidden or lacks its flag"
         );
     }
+    // The next frame looks again at what is under the pointer.
+    let hovered = if ui.hover_stale { NONE } else { ui.hovered };
+    for (name, n) in [("focused", ui.focused), ("hovered", hovered)] {
+        assert!(n == NONE || !ui.is_disabled(n), "PTR-1: the {name} node is disabled");
+    }
     assert!(ui.focused != NONE || !ui.focus_keyboard, "PTR-1: keyboard focus without a focused node");
     for (name, list) in [("scroll_moved", &ui.scroll_moved)] {
         for id in list {

@@ -447,6 +447,8 @@ pub(crate) struct Handlers {
     pub selectable: bool,
     /// Whether the text of the node is left out of the region around it.
     pub unselectable: bool,
+    /// Whether the node and its subtree are turned off. See [`El::disabled`].
+    pub disabled: bool,
     /// Whether a press on the node moves the window. See [`El::window_drag`].
     pub window_drag: bool,
     /// The drag and drop of the node, if it has any.
@@ -611,6 +613,11 @@ impl Node {
     /// Whether a drag in the node selects the text below it.
     pub fn selectable(&self) -> bool {
         self.handlers.as_ref().is_some_and(|h| h.selectable)
+    }
+
+    /// Whether the node itself is turned off. See [`El::disabled`].
+    pub fn disabled(&self) -> bool {
+        self.handlers.as_ref().is_some_and(|h| h.disabled)
     }
 
     pub fn cursor(&self) -> Option<Cursor> {
@@ -1879,6 +1886,29 @@ impl Ui {
         if display_changed && self.focused != NONE && !self.is_shown(self.focused) {
             self.blur();
         }
+    }
+
+    /// Turns the node and all it holds off, or on again. See [`El::disabled`].
+    /// The focus in it is lost, a press that has begun does not click, and
+    /// `on_drag` hears of no more moves, only of the end.
+    pub fn set_disabled(&mut self, id: NodeId, disabled: bool) {
+        let Some(n) = self.resolve(id) else { return };
+        let node = &mut self.nodes[n as usize];
+        if node.disabled() == disabled {
+            return;
+        }
+        node.handlers.get_or_insert_default().disabled = disabled;
+        if self.focused != NONE && self.is_disabled(self.focused) {
+            self.blur();
+        }
+        // What is under a still pointer changed.
+        self.hover_stale = true;
+        self.request_frame();
+    }
+
+    /// Whether `n` or a node above it is turned off.
+    pub(crate) fn is_disabled(&self, n: u32) -> bool {
+        self.nearest(n, Node::disabled) != NONE
     }
 
     /// Changes the columns of a grid container, for example when the window gets narrow.

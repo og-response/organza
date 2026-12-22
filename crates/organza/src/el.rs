@@ -1342,6 +1342,15 @@ impl El {
         self.tab_index = index;
         self
     }
+    /// Turns the node and its subtree off, or on again, as [`Ui::set_disabled`]
+    /// does later: for a button that has nothing to do now. The pointer finds
+    /// the node above it in its place, so it takes no click and no hover, it
+    /// cannot take the focus, and a screen reader says that it is disabled. The
+    /// look is up to the app, such as a lower [`El::opacity`].
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.handlers.get_or_insert_default().disabled = disabled;
+        self
+    }
     /// Makes the node and its subtree invisible to the pointer. Hover, presses,
     /// clicks, drags and the wheel reach what lies below them.
     pub fn ignore_pointer(mut self) -> Self {

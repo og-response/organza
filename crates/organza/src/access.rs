@@ -159,7 +159,7 @@ impl El {
     }
 
     /// Tells a screen reader that the node cannot be used now. It changes
-    /// neither the look nor the handlers.
+    /// neither the look nor the handlers: [`El::disabled`] turns them off too.
     pub fn access_disabled(mut self) -> Self {
         self.access.get_or_insert_default().disabled = true;
         self
@@ -203,11 +203,12 @@ impl Ui {
     }
 
     /// The node of the access tree under `p`: the node [`Ui::hit_test`] finds
-    /// there, or its nearest ancestor that is listed. None when there is none.
+    /// there, or its nearest ancestor that is listed. A disabled node is found
+    /// too, as a screen reader says that it is. None when there is none.
     /// Changes nothing.
     pub fn access_at(&self, p: Point) -> Option<NodeId> {
         let tree = self.access_tree();
-        let mut id = self.hit_test(p)?;
+        let mut id = self.id(self.node_at(p)?);
         loop {
             if tree.iter().any(|a| a.id == id) {
                 return Some(id);
@@ -238,9 +239,9 @@ impl Ui {
 
     /// Replaces the whole text of a text input in the access tree, as typing
     /// does: the caret goes to the end and `on_change` is called once when the
-    /// text changed. Returns whether the input is in the tree.
+    /// text changed. Returns whether the input is in the tree and not disabled.
     pub fn access_set_text(&mut self, id: NodeId, text: &str) -> bool {
-        let Some(n) = self.listed_with(id, |_| true) else { return false };
+        let Some(n) = self.listed_with(id, |a| !a.disabled) else { return false };
         if self.nodes[n as usize].input.is_none() {
             return false;
         }
@@ -365,6 +366,8 @@ impl Ui {
         let id = self.id(n);
         let (disabled, selected, index) =
             self.access_of(n).map_or((false, false, None), |a| (a.disabled, a.selected, a.index));
+        let off = self.is_disabled(n);
+        let disabled = disabled || off;
         AccessNode {
             id,
             parent,
@@ -373,7 +376,7 @@ impl Ui {
             value: self.access_value(n, role),
             help: self.access_of(n).and_then(|a| a.help.clone()).unwrap_or_default(),
             bounds: self.drawn_bounds(id).unwrap_or_default(),
-            focusable: node.focusable,
+            focusable: node.focusable && !off,
             focused: self.focused == n,
             disabled,
             selected,

@@ -137,7 +137,7 @@ impl Ui {
             return;
         }
         let Some(r) = remembered else { return };
-        if let Some(n) = self.resolve(r.node).filter(|&n| self.nodes[n as usize].focusable && self.is_shown(n)) {
+        if let Some(n) = self.resolve(r.node).filter(|&n| self.takes_focus(n)) {
             self.set_focus(n, r.keyboard);
         }
     }

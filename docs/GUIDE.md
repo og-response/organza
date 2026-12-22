@@ -742,6 +742,24 @@ modifiers of that key press, and one made by a screen reader has none. On Window
 A window that loses the keyboard lets go of them all. A test sets them with
 `Ui::set_modifiers` before it dispatches the click.
 
+### Controls that are off
+
+`El::disabled(true)` turns a node and all it holds off, and `Ui::set_disabled` changes it
+later: Back with nowhere to go, or Save with nothing to save. The pointer finds the node above
+it in its place, so it takes no click, hover or press, Tab passes it by, and a screen reader
+says that it is disabled. The look stays as it is: change it at the same time.
+
+```rust
+use organza::{NodeId, Ui};
+
+fn show_can_save(ui: &mut Ui, save: NodeId, can: bool) {
+    ui.set_disabled(save, !can);
+    ui.set_opacity(save, if can { 1. } else { 0.4 });
+}
+```
+
+Changing it lays nothing out. A tooltip that says why goes on a node around the control.
+
 ### Buttons, double presses and context menus
 
 `on_press` gets each press of a pointer button, when the button goes down. Its `PressEvent`
@@ -1646,7 +1664,8 @@ What the app should add:
   not in the tree.
 - `access_selected` on the chosen items of a List, and `access_disabled` on a
   control that is shown and cannot be used now. Neither changes the look or the
-  handlers, but a screen reader cannot press what is disabled.
+  handlers, but a screen reader cannot press what is disabled. `El::disabled`
+  turns the handlers off as well.
 
 Widgets set their own roles and values. A button is a Button, a checkbox a
 CheckBox and a switch a Switch, both with `Toggled` that follows each change.
