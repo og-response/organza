@@ -62,4 +62,7 @@ and [ROADMAP.md](ROADMAP.md#done).
 - A text never seen before takes no memory of its own in Organza once the page is warm: its glyphs, its key and its
   node use what an earlier text left. A `TextBackend` of your own keeps working, and gains the same with the new
   `TextBackend::shape_into`.
+- On macOS, Organza shapes simple text (Latin, Greek and Cyrillic words, numbers and common signs) itself once Core
+  Text has shown it how a font does it. The glyphs and their places are those of Core Text to the last bit, and a new
+  text of this kind makes no call into the system. New module `organza::font_tables`.
 - The caret stops blinking, shown, ten seconds after the last edit or move.

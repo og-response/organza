@@ -401,6 +401,25 @@ fn a_face_without_ligatures_takes_core_texts_path() {
     assert!(t.by_run_font.len() <= 8, "{} copies", t.by_run_font.len());
 }
 
+/// A hidden window gives back what the sizes learned, and the next text is shaped as before.
+#[test]
+fn a_released_backend_learns_again() {
+    let renderer = Renderer::new().unwrap();
+    let mut t = eager(&renderer);
+    let face = t.font(&FontSpec::default());
+    let text = "Total 12:30, To";
+    let before = t.shape(face, 13., text);
+    assert!(t.simple.learned > 0);
+    t.release();
+    assert_eq!((t.simple.learned, t.sized.len(), t.by_run_font.len()), (0, 0, 0));
+    for _ in 0..2 {
+        let run = t.shape(face, 13., text);
+        assert_as_core_text(&mut t, face, 13., text, &run, "after a release");
+        assert_eq!(run.width.to_bits(), before.width.to_bits());
+    }
+    assert!(fast(&mut t, face, 13., text).is_some());
+}
+
 /// The Latin letters of SF, and a text of `n` of them, almost each pair new.
 fn latin_letters(t: &mut CoreText, face: FontId) -> Vec<char> {
     t.shape(face, 13., "a");
