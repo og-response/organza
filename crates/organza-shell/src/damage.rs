@@ -107,9 +107,9 @@ impl Tracker {
         let plan = ui.plan();
 
         let scroll = if self.moves && !whole { Scroll::between(&self.plan, plan, scale, size) } else { None };
-        if let Some(scroll) = &scroll {
+        if let Some((scroll, pairs)) = &scroll {
             let seen = |layer: u32| self.layers.get(layer as usize).map_or(&[][..], |seen| &seen.bounds);
-            scroll.marks(ui, &self.plan, seen, size, |place| tiles.mark(place));
+            scroll.marks(ui, &self.plan, pairs, seen, size, |place| tiles.mark(place));
         }
         // Calls that are not the last plan's call at the same place: their whole
         // cut, or where their instances are when one of the two is turned.
@@ -180,7 +180,7 @@ impl Tracker {
             return Frame::Whole;
         }
         match scroll {
-            Some(scroll) => Frame::Scrolled(scroll, tiles.rects()),
+            Some((scroll, _)) => Frame::Scrolled(scroll, tiles.rects()),
             None => Frame::Rects(tiles.rects()),
         }
     }

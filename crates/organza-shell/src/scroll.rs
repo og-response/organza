@@ -5,14 +5,16 @@
 //! frame, but some have another offset. The pixels they are cut to move with them when all else
 //! that is drawn there has the same colour everywhere, such as the background of the page. What
 //! does not, such as a scroll bar, is drawn again where it is, and where the last frame's went.
+//! So is a call that only one of the frames has, such as a row that came into a list.
 
 use std::ops::Range;
 
 use organza::Ui;
+use organza::hash::FastMap;
 use organza::scene::{DrawItem, Instance, KIND_QUAD};
 
 use crate::calls::device_clip;
-use crate::damage::{Bounds, Px, bounds, cut, is_empty, share_of, window};
+use crate::damage::{Bounds, Px, bounds, cut, held_by, is_empty, share_of, window};
 
 /// Pixels of the last frame that this one has too, moved.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -21,6 +23,20 @@ pub struct Scroll {
     pub cut: Px,
     /// How far they moved, in device pixels.
     by: (i32, i32),
+}
+
+/// The calls that only one of two frames has, above which the pixels are not worth a look.
+const MOST_ALONE: usize = 64;
+
+/// A call of the last frame and one of this frame, by their places in the plans.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pair {
+    /// The two draw the same, moved or not.
+    Both(usize, usize),
+    /// Only the last frame has it.
+    Gone(usize),
+    /// Only this frame has it.
+    Come(usize),
 }
 
 /// What an instance does to the pixels of a scroll.
@@ -35,25 +51,76 @@ enum Fill {
 }
 
 impl Scroll {
-    /// What moved between the frames of two plans: `None` when it is not the one thing that differs.
-    pub fn between(old: &[DrawItem], new: &[DrawItem], scale: f32, size: (usize, usize)) -> Option<Scroll> {
-        let mut scroll = None;
-        if old.len() != new.len() {
+    /// What moved between the frames of two plans, and their calls side by side. `None` when
+    /// something else differs than what the moved calls are cut to.
+    pub fn between(
+        old: &[DrawItem],
+        new: &[DrawItem],
+        scale: f32,
+        size: (usize, usize),
+    ) -> Option<(Scroll, Vec<Pair>)> {
+        if old == new {
             return None;
         }
-        for (old, new) in old.iter().zip(new).filter(|(old, new)| old != new) {
-            // A list has other rows after a scroll, and may have another number of them.
-            let has_moved = *new == DrawItem { offset: new.offset, start: new.start, len: new.len, ..*old };
-            if !has_moved || new.is_turned() || new.zoom != 1. {
-                return None;
+        let scroll = Scroll::of_most(old, new, scale, size)?;
+        Some((scroll, scroll.side_by_side(old, new, scale, size)?))
+    }
+
+    /// How a call moved that is `old` in the last frame and `new` in this one.
+    fn of(old: &DrawItem, new: &DrawItem, scale: f32, size: (usize, usize)) -> Option<Scroll> {
+        // A layer has other rows after a scroll, and may have another number of them.
+        let has_moved = *new == DrawItem { offset: new.offset, start: new.start, len: new.len, ..*old };
+        if !has_moved || new.is_turned() || new.zoom != 1. {
+            return None;
+        }
+        let by = (pixels(new.offset.x - old.offset.x, scale)?, pixels(new.offset.y - old.offset.y, scale)?);
+        let scroll = Scroll { cut: device_clip(new.clip, scale, size)?, by };
+        (by != (0, 0) && scroll.kept().is_some()).then_some(scroll)
+    }
+
+    /// The move that the most layers made. A layer that another row took over may seem to have made one of its own.
+    fn of_most(old: &[DrawItem], new: &[DrawItem], scale: f32, size: (usize, usize)) -> Option<Scroll> {
+        let firsts: FastMap<u32, &DrawItem> = old.iter().rev().map(|item| (item.layer, item)).collect();
+        let mut found: Vec<(Scroll, usize)> = Vec::new();
+        for new in new {
+            let Some(this) = firsts.get(&new.layer).and_then(|old| Scroll::of(old, new, scale, size)) else { continue };
+            match found.iter_mut().find(|(scroll, _)| *scroll == this) {
+                Some((_, calls)) => *calls += 1,
+                None => found.push((this, 1)),
             }
-            let by = (pixels(new.offset.x - old.offset.x, scale)?, pixels(new.offset.y - old.offset.y, scale)?);
-            let this = Scroll { cut: device_clip(new.clip, scale, size)?, by };
-            if *scroll.get_or_insert(this) != this {
+        }
+        found.into_iter().max_by_key(|&(_, calls)| calls).map(|(scroll, _)| scroll)
+    }
+
+    /// The calls of both plans in the order in which they are drawn. `None` when a call that only one of them has
+    /// draws elsewhere than the scroll.
+    fn side_by_side(&self, old: &[DrawItem], new: &[DrawItem], scale: f32, size: (usize, usize)) -> Option<Vec<Pair>> {
+        let same =
+            |old: &DrawItem, new: &DrawItem| old == new || Scroll::of(old, new, scale, size).as_ref() == Some(self);
+        let (mut i, mut j, mut alone) = (0, 0, 0);
+        let mut pairs = Vec::with_capacity(old.len().max(new.len()));
+        while i < old.len() || j < new.len() {
+            if i < old.len() && j < new.len() && same(&old[i], &new[j]) {
+                pairs.push(Pair::Both(i, j));
+                (i, j) = (i + 1, j + 1);
+                continue;
+            }
+            let has_come = j < new.len() && !old[i..].iter().any(|old| same(old, &new[j]));
+            let item = if has_come || i == old.len() {
+                pairs.push(Pair::Come(j));
+                j += 1;
+                &new[j - 1]
+            } else {
+                pairs.push(Pair::Gone(i));
+                i += 1;
+                &old[i - 1]
+            };
+            alone += 1;
+            if alone > MOST_ALONE || item.is_turned() || device_clip(item.clip, scale, size) != Some(self.cut) {
                 return None;
             }
         }
-        scroll.filter(|scroll| scroll.by != (0, 0) && scroll.kept().is_some())
+        Some(pairs)
     }
 
     /// Where the pixels are that the last frame has too.
@@ -72,20 +139,38 @@ impl Scroll {
 
     /// Calls `mark` with every rectangle of device pixels in the cut that is not what the last
     /// frame has there, moved, but for what changed in the layers. `seen` has the bounds of the
-    /// instances of each layer in the last frame, whose plan is `old`.
+    /// instances of each layer in the last frame, whose plan is `old`, and `pairs` came with the scroll.
     pub fn marks<'a>(
         &self,
         ui: &Ui,
         old: &[DrawItem],
+        pairs: &[Pair],
         seen: impl Fn(u32) -> &'a [Bounds],
         size: (usize, usize),
         mut mark: impl FnMut([f32; 4]),
     ) {
         let scale = ui.scale();
         let all = [self.cut.0, self.cut.1, self.cut.0 + self.cut.2, self.cut.1 + self.cut.3].map(|v| v as f32);
-        let by = [self.by.0 as f32, self.by.1 as f32];
+        let moved = |[x0, y0, x1, y1]: [f32; 4]| {
+            let (x, y) = (self.by.0 as f32, self.by.1 as f32);
+            [x0 + x, y0 + y, x1 + x, y1 + y]
+        };
         let mut marks = Vec::new();
-        for (old, item) in old.iter().zip(ui.plan()) {
+        for &pair in pairs {
+            let (old, item) = match pair {
+                Pair::Both(i, j) => (&old[i], &ui.plan()[j]),
+                Pair::Gone(i) => {
+                    let drew = held_by(&old[i], seen(old[i].layer)).iter();
+                    marks.extend(drew.map(|&bounds| moved(share_of(touched(&old[i], bounds, scale), all))));
+                    continue;
+                }
+                Pair::Come(j) => {
+                    let item = &ui.plan()[j];
+                    let draws = held_by(item, ui.layer_instances(item.layer).0).iter();
+                    marks.extend(draws.map(|instance| touched(item, bounds(instance), scale)));
+                    continue;
+                }
+            };
             let (was, is) = (seen(item.layer), ui.layer_instances(item.layer).0);
             if old != item {
                 // Those that the call draws in one of the frames alone.
@@ -112,7 +197,7 @@ impl Scroll {
                     Fill::Opaque => marks.clear(),
                     Fill::Even => {}
                     Fill::Uneven => {
-                        marks.extend(before.map(|b| [b[0] + by[0], b[1] + by[1], b[2] + by[0], b[3] + by[1]]));
+                        marks.extend(before.map(moved));
                         marks.extend(now);
                     }
                 }
@@ -190,6 +275,77 @@ mod tests {
     use crate::damage::{Frame, Tracker};
 
     const SIZE: (usize, usize) = (320, 320);
+
+    /// Lists whose rows are layers, `rows` of them from the row `first`, 10 pixels each, scrolled to `to`: what the
+    /// tracker says of each after the one before. The room for the rows is that of all, as in a virtual list.
+    fn rows_come_and_go(lists: &[(usize, usize, f32)], over: Option<El>) -> Vec<Frame> {
+        let slot = Slot::default();
+        let list = div().absolute().left(32.).top(32.).w(256.).h(256.).overflow_y_scroll().slot(&slot);
+        let page = div().size_full().bg(Color::WHITE).child(list.child(div().h(1000.))).children(over);
+        let mut ui = Ui::new(Box::new(FakeText::default()), size(320., 320.), 1., page);
+        let list = slot.get().unwrap();
+        let mut tracker = Tracker::new(0.5, true);
+        let row = |n: usize| div().absolute().top(10. * n as f32).w_full().h(10.).bg(rgb(0x102030 + n as u32)).layer();
+        let mut shown = 0..0;
+        let mut frames = Vec::new();
+        for &(first, rows, to) in lists {
+            let next = first..first + rows;
+            for _ in shown.clone().filter(|n| !next.contains(n)) {
+                ui.remove(ui.children(list)[1]);
+            }
+            for n in next.clone().filter(|n| !shown.contains(n)) {
+                ui.append(list, row(n));
+            }
+            shown = next;
+            ui.prepare();
+            ui.scroll_to(list, to);
+            ui.prepare();
+            frames.push(tracker.next(&ui, SIZE, [0; 2]));
+        }
+        frames
+    }
+
+    #[test]
+    fn rows_that_come_and_go_leave_the_others_where_they_were_moved_to() {
+        let frames = rows_come_and_go(&[(0, 27, 0.), (1, 27, 10.), (4, 27, 40.), (4, 27, 40.), (4, 28, 47.)], None);
+        assert_eq!(frames[0], Frame::Whole);
+        for (frame, by) in [(&frames[1], -10), (&frames[2], -30), (&frames[4], -7)] {
+            let Frame::Scrolled(scroll, rects) = frame else { panic!("by {by}: {frame:?}") };
+            assert_eq!(*scroll, Scroll { cut: (32, 32, 256, 256), by: (0, by) });
+            assert_eq!(*rects, [(32, 256, 256, 32)], "by {by}");
+        }
+        assert_eq!(frames[3], Frame::Rects(vec![]));
+    }
+
+    #[test]
+    fn a_list_that_went_on_by_more_rows_than_it_shows_is_drawn_whole() {
+        let frames = rows_come_and_go(&[(0, 27, 0.), (40, 27, 400.)], None);
+        assert_eq!(frames[1], Frame::Whole);
+    }
+
+    #[test]
+    fn a_row_that_goes_from_the_middle_is_drawn_over_where_it_was_moved_to() {
+        let slot = Slot::default();
+        let rows = (0..100).map(|n| div().h(10.).bg(rgb(0x102030 + n)).layer());
+        let list = div().absolute().left(32.).top(32.).w(256.).h(256.).overflow_y_scroll().slot(&slot).children(rows);
+        let page = div().size_full().bg(Color::WHITE).child(list);
+        let mut ui = Ui::new(Box::new(FakeText::default()), size(320., 320.), 1., page);
+        let list = slot.get().unwrap();
+        // It leaves its place empty.
+        let row = ui.children(list)[12];
+        ui.set_paint(ui.children(list)[11], |paint| paint.opacity = 1.);
+        ui.prepare();
+        let mut tracker = Tracker::new(0.5, true);
+        tracker.next(&ui, SIZE, [0; 2]);
+        ui.set_paint(row, |paint| paint.opacity = 0.);
+        ui.scroll_to(list, 7.);
+        ui.prepare();
+        let Frame::Scrolled(_, rects) = tracker.next(&ui, SIZE, [0; 2]) else { panic!("it did not scroll") };
+        // From 32 + 120 - 7 on, 10 pixels high.
+        let has = |y: u32| rects.iter().any(|r| r.1 <= y && y < r.1 + r.3);
+        assert!(has(145) && has(154) && has(287), "{rects:?}");
+        assert!(!has(100) && !has(200), "{rects:?}");
+    }
 
     /// A list of `height` pixels from (32, 32), in a box with this look, that is scrolled to `to`: what the tracker says.
     fn scrolled(height: f32, look: impl FnOnce(El) -> El, over: Option<El>, to: f32) -> Frame {

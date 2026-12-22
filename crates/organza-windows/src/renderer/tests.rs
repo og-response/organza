@@ -578,8 +578,23 @@ fn change(ui: &mut Ui, next: &mut impl FnMut(u32) -> u32) {
         let rows = ui.children(list);
         let row = rows[next(rows.len() as u32) as usize];
         let node = nodes[next(nodes.len() as u32) as usize];
-        match next(9) {
+        match next(12) {
             0..=2 => ui.scroll_to(list, next(400) as f32 / 2.),
+            // As in a virtual list: rows go at one end and come at the other while it scrolls.
+            9 | 10 => {
+                let by = 1 + next(3);
+                for _ in 0..by {
+                    ui.remove(ui.children(list)[0]);
+                    let any = list_row(next(1000), next);
+                    ui.append(list, any);
+                }
+                ui.scroll_to(list, next(400) as f32 / 2.);
+            }
+            11 => {
+                ui.remove(row);
+                let any = list_row(next(1000), next);
+                ui.insert(list, next(rows.len() as u32) as usize, any);
+            }
             3 => ui.set_bg(row, rgb(next(0x100_0000))),
             4 if node != list => ui.set_paint(node, |p| p.transform.rotate = next(4) as f32 * 30.),
             5 if node != list => ui.set_paint(node, |p| p.opacity = next(5) as f32 / 4.),
@@ -593,12 +608,16 @@ fn change(ui: &mut Ui, next: &mut impl FnMut(u32) -> u32) {
     }
 }
 
+/// The row `n` of a list. Most rows are layers of their own.
+fn list_row(n: u32, next: &mut impl FnMut(u32) -> u32) -> El {
+    let row = div().h(9.5).bg(rgb(0x204060 + n * 0x030507)).rounded(2.);
+    let row = if n % 3 == 0 { row.child(text(format!("Row {n}"))) } else { row };
+    if next(4) > 0 { row.layer() } else { row }
+}
+
 /// A page that [`change`] changes, `scale` device pixels to a logical one.
 fn any_page(scale: f32, next: &mut impl FnMut(u32) -> u32) -> Ui {
-    let rows = (0..40).map(|n| {
-        let row = div().h(9.5).bg(rgb(0x204060 + n * 0x030507)).rounded(2.);
-        if n % 3 == 0 { row.child(text(format!("Row {n}"))) } else { row }
-    });
+    let rows: Vec<El> = (0..40).map(|n| list_row(n, next)).collect();
     let list = div().absolute().left(8.).top(8.).w(120.).h(100.).overflow_y_scroll().children(rows);
     let page = div().size_full().bg(rgb(0xf4f2ee)).child(list).children((0..5).map(|_| any_box(next)));
     Ui::new(Box::new(FakeText::default()), size(200., 130.), scale, page)
