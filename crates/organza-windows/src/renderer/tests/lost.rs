@@ -10,9 +10,10 @@ use super::window::{TestWindow, last, show};
 use super::*;
 use crate::renderer::gpu::adapter;
 use crate::renderer::layers::Images;
-use crate::sys::HResult;
 use crate::sys::com::{Com, IUnknown, Interface, interface};
 use crate::sys::d3d::*;
+use crate::sys::win32::WaitForSingleObject;
+use crate::sys::{HResult, Hwnd};
 
 interface! {
     /// `ID3D12Device5` as far as these tests need it. What it can do more is called by its place, see [`Doomed::remove`].
@@ -46,11 +47,17 @@ unsafe extern "system" {
 }
 
 /// The device below the one that a renderer has. Direct3D 12 has a call that removes it.
-struct Doomed(Com<ID3D12Device5>);
+pub(crate) struct Doomed(Com<ID3D12Device5>);
 
 impl Doomed {
     /// The system takes the device of `renderer` away.
     fn remove(self, renderer: &mut Renderer) {
+        self.take_away();
+        assert!(renderer.painter.now().unwrap().gpu.is_lost());
+    }
+
+    /// The same, for a renderer that a window has.
+    pub(crate) fn take_away(self) {
         /// The place of `RemoveDevice` in the table of `d3d12.h`.
         const REMOVE_DEVICE: usize = 58;
         // SAFETY: an object starts with the pointer to its table, which has the call there, with no arguments.
@@ -60,16 +67,15 @@ impl Doomed {
             let call = *table.add(REMOVE_DEVICE);
             std::mem::transmute::<*const c_void, unsafe extern "system" fn(*mut ID3D12Device5)>(call)(object);
         }
-        assert!(renderer.painter.now().unwrap().gpu.is_lost());
     }
 }
 
 /// The turn of a test that removes a device, held until all that it made is dropped.
-type Turn = MutexGuard<'static, ()>;
+pub(crate) type Turn = MutexGuard<'static, ()>;
 
 /// Waits for the turn. A process has one device of Direct3D 12 for each adapter, so a
 /// test that removes it takes it from every other that has it.
-fn turn() -> Turn {
+pub(crate) fn turn() -> Turn {
     static TURN: Mutex<()> = Mutex::new(());
     TURN.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -99,6 +105,13 @@ fn doomed_renderer(_: &Turn) -> (Renderer, Doomed) {
         atlas.borrow_mut().settle(&gpu);
     }
     (renderer, Doomed(below))
+}
+
+/// The same for a window.
+pub(crate) fn doomed_renderer_of(hwnd: Hwnd, turn: &Turn) -> (Renderer, Doomed) {
+    let (mut renderer, doomed) = doomed_renderer(turn);
+    renderer.window = Some(Window { hwnd, size: (0, 0), screen: None, partial: None, last: None });
+    (renderer, doomed)
 }
 
 /// A page with an icon, an image and words of a real font.
@@ -145,18 +158,38 @@ fn a_frame_that_the_gpu_did_not_draw_is_an_error_and_the_next_is_whole() {
 fn a_window_finds_that_its_device_was_removed_and_shows_all_of_the_page_again() {
     let turn = turn();
     let window = TestWindow::new(200, 130);
-    let (mut renderer, doomed) = doomed_renderer(&turn);
-    renderer.window = Some(Window { hwnd: window.0, size: (0, 0), screen: None, partial: None, last: None });
+    let (mut renderer, doomed) = doomed_renderer_of(window.0, &turn);
     renderer.resize(200, 130).unwrap();
     let mut ui = page_with_letters(&renderer);
     show(&mut renderer, &ui);
     let before = last(&renderer).clone();
     assert!(has_all(&before));
+    let told = renderer.lost().expect("this system says so");
+    assert_ne!(WaitForSingleObject(told, 0), 0, "it is there");
     doomed.remove(&mut renderer);
+    assert_eq!(WaitForSingleObject(told, 2000), 0, "the window's loop hears of it");
     assert!(!renderer.present(&ui).unwrap(), "the frame was not shown");
     ui.prepare();
     show(&mut renderer, &ui);
     assert!(*last(&renderer) == before);
+}
+
+#[test]
+fn a_window_that_gets_a_new_size_after_its_device_was_removed_goes_on() {
+    let turn = turn();
+    let window = TestWindow::new(200, 130);
+    let (mut renderer, doomed) = doomed_renderer_of(window.0, &turn);
+    renderer.resize(200, 130).unwrap();
+    let mut ui = page_with_letters(&renderer);
+    show(&mut renderer, &ui);
+    doomed.remove(&mut renderer);
+    window.place(260, 150);
+    renderer.resize(260, 150).expect("the renderer has another device");
+    ui.set_viewport(size(260., 150.), 1.);
+    ui.prepare();
+    show(&mut renderer, &ui);
+    assert_eq!(last(&renderer).len(), 260 * 150 * 4);
+    assert!(has_all(last(&renderer)));
 }
 
 #[test]

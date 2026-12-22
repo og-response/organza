@@ -45,6 +45,8 @@ pub(crate) enum Event {
     Redraw,
     /// A display was set another way.
     Display,
+    /// The device that draws the page is gone, and the last frame may be too.
+    DeviceLost,
     /// The pointer moved to this place, in points.
     Moved(Point),
     /// The pointer left the window.

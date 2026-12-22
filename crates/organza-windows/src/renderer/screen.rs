@@ -4,7 +4,7 @@ use std::cell::Cell;
 use std::io;
 use std::ptr;
 
-use super::gpu::{Gpu, Signal, adapter};
+use super::gpu::{Gpu, Loss, Signal, adapter};
 use crate::sys::com::{Com, Failed, HResult, Interface};
 use crate::sys::d3d::*;
 use crate::sys::{Handle, Hwnd};
@@ -29,9 +29,12 @@ pub struct Screen {
     factory: Com<IDXGIFactory2>,
     /// What the system signals when the window takes a frame.
     ready: Signal,
+    loss: Option<Loss>,
     pub size: (u32, u32),
     /// Whether the last frame was not shown.
     covered: Cell<bool>,
+    /// The colour around a frame that is smaller than the window.
+    around: Cell<Option<[f32; 4]>>,
     flags: u32,
 }
 
@@ -72,12 +75,18 @@ impl Screen {
             factory.MakeWindowAssociation(hwnd, MWA_NO_WINDOW_CHANGES).ok("MakeWindowAssociation")?;
             Signal(chain.GetFrameLatencyWaitableObject())
         };
-        Ok(Screen { target: None, chain, factory, ready, size, covered: Cell::new(false), flags })
+        let (loss, covered, around) = (gpu.loss(), Cell::new(false), Cell::new(None));
+        Ok(Screen { target: None, chain, factory, ready, loss, size, covered, around, flags })
     }
 
     /// What is signalled when the window takes another frame.
     pub fn ready(&self) -> Handle {
         self.ready.0
+    }
+
+    /// What is signalled when the device of the buffers is lost.
+    pub fn lost(&self) -> Option<Handle> {
+        self.loss.as_ref().map(Loss::event)
     }
 
     /// Whether the system has the adapters that it had when the swap chain was made.
@@ -133,7 +142,16 @@ impl Screen {
 
     /// Shows what was drawn at the next refresh of the display. `changed` is what
     /// differs from the last frame shown, and is empty when anything may.
-    pub fn show(&self, changed: &[Rect]) -> Result<Shown, Failed> {
+    ///
+    /// The system may show the window with a new size before it has the frame of that size.
+    /// What the last frame does not reach has the colour `around` then, and would be black without it.
+    pub fn show(&self, changed: &[Rect], around: [f32; 4]) -> Result<Shown, Failed> {
+        // The buffers take a colour out of range as the nearest one, and this call takes none.
+        let around = around.map(|part| part.clamp(0., 1.));
+        if self.around.replace(Some(around)) != Some(around) {
+            // SAFETY: the call reads four numbers. The next frame brings the colour with it.
+            unsafe { self.chain.SetBackgroundColor(&around) }.ok("SetBackgroundColor")?;
+        }
         let answer = self.present(changed);
         answer.ok("Present")?;
         self.covered.set(answer == STATUS_OCCLUDED);

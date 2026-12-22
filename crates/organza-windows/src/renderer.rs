@@ -181,7 +181,8 @@ impl Renderer {
         match (&window.screen, self.painter.now()) {
             (Some(_), Some(painter)) if window.is_open() => {
                 let answer = window.fit(&painter.gpu, self.partial);
-                self.recover(answer)
+                // The next frame makes buffers of this size on another device.
+                if answer.is_err() && painter.gpu.is_lost() { self.start_over() } else { answer }
             }
             _ => Ok(()),
         }
@@ -194,6 +195,18 @@ impl Renderer {
     /// [`Renderer::present`] showed. Ask for the handle every time: it is another one after the device was lost.
     pub(crate) fn frame_ready(&self) -> Option<Handle> {
         Some(self.window.as_ref()?.screen.as_ref()?.ready())
+    }
+
+    /// What the system signals once when the device is lost. The last frame may be lost with it, even
+    /// one that the window took, so call [`Renderer::replace_lost`] then and draw the page again.
+    /// Ask for the handle every time, as for [`Renderer::frame_ready`].
+    pub(crate) fn lost(&self) -> Option<Handle> {
+        self.window.as_ref()?.screen.as_ref()?.lost()
+    }
+
+    /// Makes all anew if the device is lost.
+    pub(crate) fn replace_lost(&mut self) -> io::Result<()> {
+        if self.painter.now().is_some_and(|painter| painter.gpu.is_lost()) { self.start_over() } else { Ok(()) }
     }
 
     /// Draws the page into the window and shows it. `false` when the window
@@ -347,7 +360,7 @@ impl Window {
             self.last = painter.gpu.read(&texture, [0, 0, size.0, size.1]).ok();
         }
         let new: Vec<Rect> = new.unwrap_or_default().into_iter().map(painter::to_rect).collect();
-        let shown = drawn.and_then(|()| Ok(screen.show(&new)?));
+        let shown = drawn.and_then(|below| Ok(screen.show(&new, below)?));
         if !matches!(shown, Ok(Shown::Yes)) {
             // What the next buffer holds is not known, so the next frame is drawn whole.
             self.partial = Partial::wanted(partial, &painter.gpu, BUFFERS);
@@ -357,4 +370,4 @@ impl Window {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

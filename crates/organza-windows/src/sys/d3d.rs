@@ -814,6 +814,89 @@ interface! {
 }
 
 interface! {
+    /// The device of Windows 8, of which nothing is called.
+    ID3D11Device1, ID3D11Device1Vtable: ID3D11Device, 0xa04bfb29_08ef_43d6_a49c_a9bdbdcbe686 {
+        fn GetImmediateContext1(context: *mut *mut c_void);
+        fn CreateDeferredContext1(flags: u32, context: *mut *mut c_void) -> HResult;
+        fn CreateBlendState1(desc: *const c_void, state: *mut *mut c_void) -> HResult;
+        fn CreateRasterizerState1(desc: *const c_void, state: *mut *mut c_void) -> HResult;
+        fn CreateDeviceContextState(
+            flags: u32,
+            levels: *const u32,
+            level_count: u32,
+            sdk_version: u32,
+            id: *const Guid,
+            level: *mut u32,
+            state: *mut *mut c_void,
+        ) -> HResult;
+        fn OpenSharedResource1(shared: Handle, id: *const Guid, resource: *mut *mut c_void) -> HResult;
+        fn OpenSharedResourceByName(
+            name: *const u16,
+            access: u32,
+            id: *const Guid,
+            resource: *mut *mut c_void,
+        ) -> HResult;
+    }
+}
+
+interface! {
+    /// The device of Windows 8.1, of which nothing is called.
+    ID3D11Device2, ID3D11Device2Vtable: ID3D11Device1, 0x9d06dffa_d1e5_4d07_83a8_1bb123f2f841 {
+        fn GetImmediateContext2(context: *mut *mut c_void);
+        fn CreateDeferredContext2(flags: u32, context: *mut *mut c_void) -> HResult;
+        fn GetResourceTiling(
+            resource: *const c_void,
+            tiles: *mut u32,
+            packed: *mut c_void,
+            shape: *mut c_void,
+            tiling_count: *mut u32,
+            first: u32,
+            tilings: *mut c_void,
+        );
+        fn CheckMultisampleQualityLevels1(format: u32, samples: u32, flags: u32, levels: *mut u32) -> HResult;
+    }
+}
+
+interface! {
+    /// The device of Windows 10, of which nothing is called.
+    ID3D11Device3, ID3D11Device3Vtable: ID3D11Device2, 0xa05c8c37_d2c6_4732_b3a0_9ce0b0dc9ae6 {
+        fn CreateTexture2D1(desc: *const c_void, initial: *const Initial, texture: *mut *mut c_void) -> HResult;
+        fn CreateTexture3D1(desc: *const c_void, initial: *const Initial, texture: *mut *mut c_void) -> HResult;
+        fn CreateRasterizerState2(desc: *const c_void, state: *mut *mut c_void) -> HResult;
+        fn CreateShaderResourceView1(resource: *const c_void, desc: *const c_void, view: *mut *mut c_void) -> HResult;
+        fn CreateUnorderedAccessView1(resource: *const c_void, desc: *const c_void, view: *mut *mut c_void) -> HResult;
+        fn CreateRenderTargetView1(resource: *const c_void, desc: *const c_void, view: *mut *mut c_void) -> HResult;
+        fn CreateQuery1(desc: *const c_void, query: *mut *mut c_void) -> HResult;
+        fn GetImmediateContext3(context: *mut *mut c_void);
+        fn CreateDeferredContext3(flags: u32, context: *mut *mut c_void) -> HResult;
+        fn WriteToSubresource(
+            resource: *const c_void,
+            index: u32,
+            to: *const c_void,
+            data: *const c_void,
+            row: u32,
+            layer: u32,
+        );
+        fn ReadFromSubresource(
+            data: *mut c_void,
+            row: u32,
+            layer: u32,
+            resource: *const c_void,
+            index: u32,
+            from: *const c_void,
+        );
+    }
+}
+
+interface! {
+    /// A device that says when it is lost. Windows has it since 10 1703.
+    ID3D11Device4, ID3D11Device4Vtable: ID3D11Device3, 0x8992ab71_02e6_4b8d_ba48_b056dcda42c4 {
+        fn RegisterDeviceRemovedEvent(event: Handle, cookie: *mut u32) -> HResult;
+        fn UnregisterDeviceRemoved(cookie: u32);
+    }
+}
+
+interface! {
     /// Gives the GPU its work.
     ID3D11DeviceContext, ID3D11DeviceContextVtable: ID3D11DeviceChild, 0xc0bfa96c_e089_44fb_8eaf_26f8796190da {
         fn VSSetConstantBuffers(start_slot: u32, num_buffers: u32, constant_buffers: *const *const ID3D11Buffer);

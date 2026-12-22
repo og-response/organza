@@ -36,6 +36,26 @@ impl Drop for Signal {
     }
 }
 
+/// What the system signals once when a device is lost.
+pub struct Loss {
+    event: Signal,
+    device: Com<ID3D11Device4>,
+    cookie: u32,
+}
+
+impl Loss {
+    pub fn event(&self) -> Handle {
+        self.event.0
+    }
+}
+
+impl Drop for Loss {
+    fn drop(&mut self) {
+        // SAFETY: the device gave the number. After this it does not signal the event, which closes next.
+        unsafe { self.device.UnregisterDeviceRemoved(self.cookie) };
+    }
+}
+
 /// Memory for instances or constants.
 pub struct Buffer {
     raw: Com<ID3D11Buffer>,
@@ -140,6 +160,19 @@ impl Gpu {
     pub fn is_lost(&self) -> bool {
         // SAFETY: the call takes nothing.
         unsafe { self.device.GetDeviceRemovedReason() }.0 < 0
+    }
+
+    /// What is signalled when the device is lost, at once if it is already. `None` when the system cannot say so.
+    pub fn loss(&self) -> Option<Loss> {
+        let device = self.device.cast::<ID3D11Device4>().ok()?;
+        // SAFETY: an event with no name, for one wait. The device has it until `Loss` takes it back.
+        unsafe {
+            let event = Signal(CreateEventW(ptr::null(), 0, 0, ptr::null()));
+            let mut cookie = 0;
+            let known =
+                !event.0.is_null() && device.RegisterDeviceRemovedEvent(event.0, &mut cookie).ok("event").is_ok();
+            known.then_some(Loss { event, device, cookie })
+        }
     }
 
     /// An error unless the largest texture holds `width` by `height` pixels.

@@ -3,9 +3,10 @@
 
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 
-use organza::text::FakeText;
+use organza::text::{FakeText, TextBackend};
 use organza::{Files, FrameInfo, Key, NodeId, Size, Slot, text_input};
 
+mod drawn;
 mod services;
 
 use super::*;
@@ -68,6 +69,8 @@ struct Log {
     closings: u32,
     /// How many frames the canvas still refuses.
     refuses: u32,
+    /// How often the canvas was told that it lost what it drew.
+    replaced: u32,
 }
 
 type SharedLog = Rc<RefCell<Log>>;
@@ -101,6 +104,7 @@ struct Stand {
     window: Hwnd,
     log: SharedLog,
     signal: Option<Rc<OwnedHandle>>,
+    lost: Option<Rc<OwnedHandle>>,
 }
 
 impl Canvas for Stand {
@@ -113,6 +117,15 @@ impl Canvas for Stand {
 
     fn frame_ready(&self) -> Option<Handle> {
         self.signal.as_ref().map(|signal| signal.as_raw_handle())
+    }
+
+    fn lost(&self) -> Option<Handle> {
+        self.lost.as_ref().map(|lost| lost.as_raw_handle())
+    }
+
+    fn replace_lost(&mut self) -> io::Result<()> {
+        self.log.borrow_mut().replaced += 1;
+        Ok(())
     }
 
     fn present(&mut self, ui: &Ui) -> io::Result<bool> {
@@ -161,10 +174,22 @@ impl Stage {
     }
 
     fn with_signal(options: WindowOptions, signal: Option<Rc<OwnedHandle>>) -> Stage {
+        let given = signal.clone();
+        let stage = Stage::drawn_by(options, |window, log| {
+            (Box::new(Stand { window, log, signal: given, lost: None }), Box::new(FakeText::default()))
+        });
+        Stage { signal, ..stage }
+    }
+
+    /// The window with what `made` gives for it: what draws it, and what makes its letters.
+    fn drawn_by(
+        options: WindowOptions,
+        made: impl FnOnce(Hwnd, SharedLog) -> (Box<dyn Canvas>, Box<dyn TextBackend>),
+    ) -> Stage {
         let (log, on_frame, slot) = (SharedLog::default(), Rc::<RefCell<Option<OnFrame>>>::default(), Slot::default());
         let opened = Opened::new(&options).expect("a window");
-        let stand = Stand { window: opened.window.handle(), log: log.clone(), signal: signal.clone() };
-        opened.start(options, Box::new(stand), Box::new(FakeText::default()), |ui| {
+        let (canvas, letters) = made(opened.window.handle(), log.clone());
+        opened.start(options, canvas, letters, |ui| {
             let (clicks, dropped) = (log.clone(), log.clone());
             let button = div().absolute().right(0.).top(0.).w(40.).h(30.);
             let button = button.on_click(move |_, _| clicks.borrow_mut().clicks += 1);
@@ -177,7 +202,7 @@ impl Stage {
             Box::new(Page { log: log.clone(), on_frame: on_frame.clone() })
         });
         let input = slot.get().expect("the page has an input");
-        let stage = Stage { opened, log, on_frame, input, signal };
+        let stage = Stage { opened, log, on_frame, input, signal: None };
         stage.settle();
         stage
     }
@@ -535,6 +560,23 @@ fn a_frame_waits_for_the_signal_of_the_canvas_and_no_longer_than_a_second() {
 }
 
 #[test]
+fn a_page_that_stands_still_is_drawn_again_when_the_canvas_lost_what_it_drew() {
+    on_hidden_desktop(|| {
+        let lost = signal();
+        let given = lost.clone();
+        let stage = Stage::drawn_by(options(), |window, log| {
+            (Box::new(Stand { window, log, signal: None, lost: Some(given) }), Box::new(FakeText::default()))
+        });
+        let (drawn, rest) = (stage.frames(), stage.settle());
+        assert!(matches!(rest, Rest::Until(_)), "it gives memory back later: {rest:?}");
+        give(&lost);
+        stage.window().sleep(rest);
+        stage.settle();
+        assert_eq!((stage.log.borrow().replaced, stage.frames()), (1, drawn + 1));
+    });
+}
+
+#[test]
 fn a_page_that_stands_still_lets_the_thread_sleep() {
     on_hidden_desktop(|| {
         let stage = Stage::with_signal(options(), Some(signal()));
@@ -648,6 +690,8 @@ enum End {
     Frames,
     /// A timer that comes after two such frames. The system gives it only when nothing else waits.
     Timer,
+    /// The window closes in the third frame, and the button stays down.
+    Close,
 }
 
 thread_local! {
@@ -686,6 +730,8 @@ fn hand_over_at(stage: &Stage, from: (f32, f32), to: (f32, f32), end: End) -> u3
                 }
                 (End::Timer, 2) => DRAGGED.set(Some(window.handle())),
                 (End::Frames, 5) => let_go(window.handle()),
+                // SAFETY: the message has no arguments.
+                (End::Close, 3) => _ = unsafe { PostMessageW(window.handle(), WM_CLOSE, 0, 0) },
                 _ => {}
             }
         }
@@ -720,6 +766,21 @@ fn the_page_is_drawn_while_the_system_moves_and_resizes_the_window() {
         stage.click((page.width() as f32 / stage.scale() - 20., BUTTON.1));
         assert_eq!(stage.log.borrow().clicks, 1, "the page has the button again, in {page:?}");
     });
+}
+
+/// Somebody closes the window while the user moves it, as the taskbar can.
+fn close_while_it_moves(stage: &Stage) {
+    hand_over_at(stage, BAR, (110., 15.), End::Close);
+    let window = stage.window();
+    assert!(window.closed.get(), "the system's loop is over, with the button still down");
+    assert_eq!((window.depth.get(), window.handed.get(), window.pressed.get()), (0, false, false));
+    assert!(GetCapture().is_null());
+    assert_eq!(stage.log.borrow().closings, 1);
+}
+
+#[test]
+fn a_window_that_is_closed_while_it_moves_ends_the_loop_of_the_system() {
+    on_hidden_desktop(|| close_while_it_moves(&Stage::new(bare())));
 }
 
 #[test]
