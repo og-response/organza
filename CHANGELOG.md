@@ -101,3 +101,4 @@ and [ROADMAP.md](ROADMAP.md#done).
 - A screen reader can press a control or a list item that has an `on_press` and no `on_click`.
 - `AnchorAlign::End`: an overlay with its right edge on the right edge of its anchor.
 - `Ui::set_access` asks for a frame only when it changes something.
+- `Listing::places_in` in `organza-files`: where each entry of a listing is in a newer one, to keep a selection.

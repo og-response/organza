@@ -1,5 +1,7 @@
 //! The files of one folder, held so that a folder of 100,000 files stays small.
 
+use std::cmp::Ordering;
+
 use crate::names::{END, compare, fold, push_key};
 
 /// A file or a folder in a [`Listing`].
@@ -147,6 +149,50 @@ impl Listing {
     pub fn position(&self, name: &str) -> Option<usize> {
         self.iter().position(|entry| entry.name == name)
     }
+
+    /// Where each entry is in a `newer` listing of the folder, for what an app
+    /// keeps about an entry, such as a selection. `None` is for an entry that is
+    /// gone, has another name, or was a folder and is a file now, or the other way
+    /// round, as a link is when the disk of its folder goes. Takes one walk along both.
+    pub fn places_in(&self, newer: &Listing) -> Vec<Option<u32>> {
+        let mut places = vec![None; self.len()];
+        let mut keys = Keys::default();
+        let (mut old, mut new) = (0, 0);
+        while old < self.len() && new < newer.len() {
+            let order = keys.compare(self.get(old), newer.get(new));
+            if order == Ordering::Equal {
+                places[old] = Some(new as u32);
+            }
+            old += order.is_le() as usize;
+            new += order.is_ge() as usize;
+        }
+        places
+    }
+}
+
+/// The room to compare entries in, one pair at a time.
+#[derive(Default)]
+struct Keys {
+    folded: String,
+    keys: Vec<u8>,
+}
+
+impl Keys {
+    /// Which entry comes first in a listing. Equal are only those of one name.
+    fn compare(&mut self, a: Entry, b: Entry) -> Ordering {
+        if (a.folder, a.name) == (b.folder, b.name) {
+            return Ordering::Equal;
+        }
+        self.keys.clear();
+        let [a_key, b_key] = [a.name, b.name].map(|name| {
+            let start = self.keys.len();
+            fold(name, &mut self.folded);
+            push_key(&self.folded, &mut self.keys);
+            start
+        });
+        let by_key = compare(&self.keys[a_key..], &self.keys[b_key..]);
+        b.folder.cmp(&a.folder).then(by_key).then(a.name.cmp(b.name))
+    }
 }
 
 fn name_in<'a>(names: &'a str, facts: &[Facts], index: usize) -> &'a str {
@@ -230,6 +276,16 @@ pub(crate) mod tests {
                 let sizes: Vec<u64> = listing(&names).iter().filter(|e| e.name == same[0]).map(|e| e.size).collect();
                 assert_eq!(sizes, [at as u64 * 1000, (count + 1) as u64 * 1000], "{count} others");
             }
+        }
+    }
+
+    #[test]
+    fn the_places_in_a_newer_listing_are_those_of_the_same_names() {
+        let (old, new) = (["b/", "d/", "B", "b", "a", "file 10", "z"], ["a/", "d", "b", "a", "file 9", "file 10", "Ä"]);
+        for (old, new) in [(&old[..], &new[..]), (&new, &old), (&old, &old), (&old, &[]), (&[], &new)] {
+            let (old, new) = (listing(old), listing(new));
+            let same = |e: Entry| new.iter().position(|n| (n.name, n.folder) == (e.name, e.folder)).map(|i| i as u32);
+            assert_eq!(old.places_in(&new), old.iter().map(same).collect::<Vec<_>>());
         }
     }
 

@@ -1572,7 +1572,9 @@ fn main() -> std::io::Result<()> {
 `Listing::order` gives the indices of the entries in another order (`SortKey::Modified`,
 `SortKey::Size`, or backwards), and only of those whose name holds a search. An entry
 costs its name and 24 bytes, and two listings that show the same are equal, so a
-page need not change when nothing it shows did. `ListingBuilder` makes a listing of
+page need not change when nothing it shows did. When something did, `Listing::places_in`
+tells where each entry is in the newer listing, so a selection stays on its files.
+`ListingBuilder` makes a listing of
 what is not on a disk. Show a long one with a `VirtualGrid`.
 
 Times are in UTC. `local_time` moves one to the user's clock, with the summer time
