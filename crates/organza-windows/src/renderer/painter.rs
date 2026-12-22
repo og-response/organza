@@ -100,11 +100,23 @@ impl Painter {
         let backdrop = ui.backdrop(size.0, size.1);
         #[cfg(test)]
         let backdrop = backdrop.filter(|_| self.shortcuts.backdrop);
-        self.clear(target, backdrop);
+        let below = Painter::below(target.clear, backdrop);
+        if target.damage.is_none() {
+            self.gpu.clear(target.view, below);
+        }
+        #[cfg(test)]
+        {
+            self.partial_frames += usize::from(target.damage.is_some());
+        }
 
         let whole = [(0, 0, size.0 as u32, size.1 as u32)];
         let mut bound = Bound::default();
         for &rect in target.damage.map_or(&whole[..], |damage| damage.rects) {
+            if target.damage.is_some() {
+                // Right before the rectangle is drawn: another may have drawn a part of it already.
+                // SAFETY: the view is of this device, and one rectangle is given.
+                unsafe { self.clears.ClearView(&raw const ***target.view, &below, &to_rect(rect), 1) };
+            }
             for (index, item) in plan.iter().enumerate() {
                 let Some(clip) = device_clip(item.clip, scale, size).and_then(|clip| meet(clip, rect)) else {
                     continue;
@@ -178,21 +190,12 @@ impl Painter {
         }
     }
 
-    /// Clears what is drawn to the colour below the page: that of `backdrop`, or the target's.
-    fn clear(&mut self, target: &Target<'_>, backdrop: Option<u32>) {
-        let colour = backdrop.map_or([target.clear.r, target.clear.g, target.clear.b, target.clear.a], |c| {
+    /// The colour below the page: that of `backdrop`, or the target's.
+    fn below(clear: Color, backdrop: Option<u32>) -> [f32; 4] {
+        backdrop.map_or([clear.r, clear.g, clear.b, clear.a], |c| {
             let channel = |shift: u32| ((c >> shift) & 0xff) as f32 / 255.;
             [channel(0), channel(8), channel(16), 1.]
-        });
-        let Some(damage) = target.damage else { return self.gpu.clear(target.view, colour) };
-        #[cfg(test)]
-        {
-            self.partial_frames += 1;
-        }
-        for &rect in damage.rects {
-            // SAFETY: the view is of this device, and one rectangle is given.
-            unsafe { self.clears.ClearView(&raw const ***target.view, &colour, &to_rect(rect), 1) };
-        }
+        })
     }
 
     /// Binds the instances of a layer, and the corners of the calls.
