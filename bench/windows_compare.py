@@ -21,7 +21,7 @@ is read, by other means than the program's own:
   GPU time   the running time of the process on every GPU engine, from
              D3DKMTQueryStatistics.
   frames     the presents of the process, from the same call. The frames a
-             second that the program itself reports stand beside them.
+             second that the program itself says it drew stand beside them.
   memory     private bytes and working set, now and at their peak, and the
              dedicated and shared GPU memory of the process.
   start      from CreateProcess to the first present.
@@ -651,17 +651,19 @@ class Report:
         ours = next(iter(self.programs))
         lines = []
         for scene in scenes:
-            cells = []
+            cells, drawn = [], {}
             for name in self.programs:
                 said = statistics.median(self.values(name, "scene", "fps", scene).values())
                 cells.append(f"{rate[name, scene]:.0f} ({said:.0f})")
+                # GPUI presents the last picture again after input, and does not count it.
+                drawn[name] = min(rate[name, scene], said)
             for other in list(self.programs)[1:]:
                 cells.append(f"{rate[other, scene] / rate[ours, scene]:.2f}×")
-                if other in RIVALS and rate[ours, scene] < rate[other, scene] * (1 - SAME_RATE):
-                    ratio = rate[ours, scene] / rate[other, scene]
+                ratio = drawn[ours] / drawn[other]
+                if other in RIVALS and ratio < 1 - SAME_RATE:
                     self.lost.append(("Frames a second", other, "worse", ratio, ratio, ratio, scene))
             lines.append("| " + " | ".join([scene, *cells]) + " |")
-        yield self.table("Frames a second: presents counted (the program's own number)", "Scene", lines)
+        yield self.table("Frames a second: presents counted (frames the program says it drew)", "Scene", lines)
         for key, title, unit, scale, per_frame in SCENE_COSTS:
             lines = []
             for scene in scenes:
