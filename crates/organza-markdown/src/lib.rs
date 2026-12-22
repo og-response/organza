@@ -28,4 +28,6 @@ pub use highlight::{CodeColors, highlight};
 pub use view::{MarkdownStyle, MarkdownView, markdown};
 
 #[cfg(test)]
+mod record_tests;
+#[cfg(test)]
 mod tests;
