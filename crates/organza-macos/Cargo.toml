@@ -12,6 +12,7 @@ rust-version.workspace = true
 
 [dependencies]
 organza.workspace = true
+organza-shell.workspace = true
 
 [dev-dependencies]
 organza-markdown.workspace = true

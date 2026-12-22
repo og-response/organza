@@ -1299,6 +1299,7 @@ version = "0.1.0"
 dependencies = [
  "organza",
  "organza-markdown",
+ "organza-shell",
  "organza-widgets",
 ]
 
