@@ -5,6 +5,7 @@ use organza::text::ShapedGlyph;
 
 use super::*;
 use crate::encode_png;
+use crate::renderer::gpu::Gpu;
 
 fn text_system() -> (Renderer, Text) {
     let renderer = Renderer::new().expect("a renderer");
@@ -148,6 +149,30 @@ fn an_icon_mask_is_in_the_atlas_and_one_whose_bytes_do_not_match_its_size_is_ref
     assert_eq!(renderer.atlases().0.borrow().read(x, y, w, h), [1, 2, 3, 4]);
     text.release();
     assert!(renderer.atlases().0.borrow().read(x, y, w, h).is_empty());
+}
+
+#[test]
+fn text_that_went_with_the_device_of_the_gpu_is_drawn_anew() {
+    let (renderer, mut text) = text_system();
+    let font = text.font(&FontSpec::default());
+    let glyph = text.shape(font, 14., "g").glyphs[0].id;
+    let key = GlyphKey { font, glyph, size_bits: 14f32.to_bits(), scale_bits: 1f32.to_bits(), subpixel: 0 };
+    let mask = renderer.atlases().0;
+    mask.borrow_mut().settle(&Gpu::new(false).expect("a device"));
+    let drawn = text.glyph(key).expect("a letter has pixels");
+    let read = |glyph: AtlasGlyph| {
+        let [x, y, w, h] = glyph.atlas.map(usize::from);
+        mask.borrow().read(x, y, w, h)
+    };
+    let pixels = read(drawn);
+    assert!(!text.out_of_room() && pixels.iter().any(|&coverage| coverage > 0));
+
+    mask.borrow_mut().move_to(&Gpu::new(false).expect("another device"));
+    assert!(text.out_of_room(), "the page has to draw its text again");
+    assert!(!text.out_of_room(), "it says so once");
+    text.start_over();
+    let again = text.glyph(key).expect("it has pixels as before");
+    assert_eq!(read(again), pixels);
 }
 
 /// Texts that apps show, which the fast path takes once their pairs are known.
