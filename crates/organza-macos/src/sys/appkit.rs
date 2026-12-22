@@ -116,6 +116,7 @@ pub mod change {
         title = NSAccessibilityTitleChangedNotification;
         destroyed = NSAccessibilityUIElementDestroyedNotification;
         value = NSAccessibilityValueChangedNotification;
+        chosen = NSAccessibilitySelectedTextChangedNotification;
     }
 }
 

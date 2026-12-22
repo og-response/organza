@@ -41,7 +41,7 @@ const REST: Duration = Duration::from_secs(2);
 /// What the window drives: the Ui, the app, the renderer and its layer, and
 /// the display link and timer that pace the frames.
 pub(crate) struct State {
-    ui: Ui,
+    pub(crate) ui: Ui,
     app: Box<dyn App>,
     renderer: Renderer,
     layer: Retained<CAMetalLayer>,
@@ -1089,12 +1089,12 @@ fn select_replacement(ui: &mut Ui, range: NSRange) {
 }
 
 /// AppKit's "no range": a location of NSNotFound and a length of 0.
-fn no_range() -> NSRange {
+pub(crate) fn no_range() -> NSRange {
     NSRange { location: NOT_FOUND, length: 0 }
 }
 
 /// The UTF-16 range of the bytes `bytes` in `text`.
-fn utf16_range(text: &str, bytes: Range<usize>) -> NSRange {
+pub(crate) fn utf16_range(text: &str, bytes: Range<usize>) -> NSRange {
     let start = keys::byte_to_utf16(text, bytes.start);
     NSRange { location: start, length: keys::byte_to_utf16(text, bytes.end) - start }
 }

@@ -1,13 +1,16 @@
 //! The AppKit side of the access tree: one `NSAccessibilityElement` for each
 //! listed node, the view's answers to the system, and the posting of changes.
 
+use std::ops::Range;
+
 use organza::hash::FastMap;
 use organza::{AccessNode, AccessValue, NodeId, Role};
 use organza_shell::access::{Change, Snapshot, changes};
 
+use crate::access_text::OF_INPUTS;
 use crate::sys::appkit::{self, NSAccessibilityElement, change, role};
 use crate::sys::foundation::{NSArray, NSNumber, NSString};
-use crate::sys::geometry::{CGPoint, CGRect};
+use crate::sys::geometry::{CGPoint, CGRect, NSRange};
 use crate::sys::runtime::ObjectType;
 use crate::sys::subclass::Subclass;
 use crate::sys::{Object, Retained, Sel, Weak, messages, subclass};
@@ -20,6 +23,8 @@ pub(crate) struct Bridge {
     active: bool,
     snapshot: Snapshot,
     elements: FastMap<NodeId, Retained<OrganzaAccessElement>>,
+    /// The input with the keyboard, and what was selected there.
+    chosen: Option<(NodeId, Range<usize>)>,
 }
 
 /// The node an element stands for, and the view it answers through.
@@ -136,6 +141,54 @@ subclass! {
         self.act_on(|ui, id| ui.access_set_text(id, &text));
     }
 
+    override "accessibilityNumberOfCharacters" fn number_of_characters(&self) -> isize {
+        self.letters()
+    }
+
+    override "accessibilitySelectedText" fn selected_text(&self) -> Option<Retained<NSString>> {
+        self.chosen_text()
+    }
+
+    override "accessibilitySelectedTextRange" fn selected_text_range(&self) -> NSRange {
+        self.chosen()
+    }
+
+    override "setAccessibilitySelectedTextRange:" fn set_selected_text_range(&self, range: NSRange) {
+        self.choose(range);
+    }
+
+    override "accessibilityVisibleCharacterRange" fn visible_character_range(&self) -> NSRange {
+        self.seen()
+    }
+
+    override "accessibilityInsertionPointLineNumber" fn insertion_point_line(&self) -> isize {
+        self.caret_line()
+    }
+
+    override "accessibilityStringForRange:" fn string_for_range(&self, range: NSRange) -> Option<Retained<NSString>> {
+        self.text_in(range)
+    }
+
+    override "accessibilityLineForIndex:" fn line_for_index(&self, index: isize) -> isize {
+        self.line_at(index)
+    }
+
+    override "accessibilityRangeForLine:" fn range_for_line(&self, line: isize) -> NSRange {
+        self.letters_on(line)
+    }
+
+    override "accessibilityRangeForPosition:" fn range_for_position(&self, position: CGPoint) -> NSRange {
+        self.letter_under(position)
+    }
+
+    override "accessibilityRangeForIndex:" fn range_for_index(&self, index: isize) -> NSRange {
+        self.letter_with(index)
+    }
+
+    override "accessibilityFrameForRange:" fn frame_for_range(&self, range: NSRange) -> CGRect {
+        self.frame_of(range)
+    }
+
     override "isAccessibilitySelectorAllowed:" fn selector_allowed(&self, selector: Sel) -> bool {
         match self.own_action(selector) {
             Some(allowed) => allowed,
@@ -167,8 +220,8 @@ impl OrganzaAccessElement {
                 | "accessibilityPerformIncrement"
                 | "accessibilityPerformDecrement"
                 | "setAccessibilityFocused:"
-                | "setAccessibilityValue:"
-        ) {
+        ) && !OF_INPUTS.contains(&name)
+        {
             return None;
         }
         let Some(node) = self.node() else { return Some(false) };
@@ -192,8 +245,12 @@ impl OrganzaAccessElement {
         self.view()?.snapshot_node(self.state().id)
     }
 
-    fn view(&self) -> Option<Retained<OrganzaView>> {
+    pub(crate) fn view(&self) -> Option<Retained<OrganzaView>> {
         self.state().view.load()
+    }
+
+    pub(crate) fn id(&self) -> NodeId {
+        self.state().id
     }
 
     fn role_name(&self) -> Option<Retained<NSString>> {
@@ -222,7 +279,7 @@ impl OrganzaAccessElement {
 
     /// Runs `act` on the node in the Ui, as an event does. False when the node
     /// is gone or the state is busy.
-    fn act_on(&self, act: impl FnOnce(&mut organza::Ui, NodeId) -> bool) -> bool {
+    pub(crate) fn act_on(&self, act: impl FnOnce(&mut organza::Ui, NodeId) -> bool) -> bool {
         let Some(view) = self.view() else { return false };
         let id = self.state().id;
         let mut done = false;
@@ -295,9 +352,18 @@ impl OrganzaView {
             return;
         }
         let Some(next) = self.read_ui(|ui| Snapshot::new(ui.access_tree())) else { return };
-        for (object, name) in self.pending(next) {
+        for (object, name) in self.pending(next).into_iter().chain(self.moved_caret()) {
             post_on(&object, name);
         }
+    }
+
+    /// The notification for a caret that moved, or for other letters that are selected, since this was last asked.
+    pub(crate) fn moved_caret(&self) -> Option<(Retained<Object>, &'static NSString)> {
+        let chosen = |ui: &organza::Ui| ui.focused_input().and_then(|id| Some((id, ui.input_selection(id)?)));
+        let chosen = self.read_ui(chosen)?;
+        let last = std::mem::replace(&mut self.state().access.borrow_mut().chosen, chosen.clone());
+        let (input, _) = chosen.filter(|_| last != chosen)?;
+        Some((any(self.element_for(input)), change::chosen()))
     }
 
     /// The notifications for the changes from the last snapshot to `next`, each
@@ -356,7 +422,7 @@ impl OrganzaView {
     }
 
     /// The screen rectangle of a node's bounds on the page. Zero without a window.
-    fn screen_rect(&self, bounds: organza::Rect) -> CGRect {
+    pub(crate) fn screen_rect(&self, bounds: organza::Rect) -> CGRect {
         let Some(window) = self.window() else { return CGRect::ZERO };
         let bounds = self.read_ui(|ui| ui.page_to_window(bounds)).unwrap_or(bounds);
         let in_view = CGRect::new(bounds.x as f64, bounds.y as f64, bounds.w as f64, bounds.h as f64);
@@ -370,13 +436,16 @@ impl OrganzaView {
         Some(self.elements_of(self.snapshot_children(None)))
     }
 
+    /// Where a point of the screen is on the page. `None` without a window.
+    pub(crate) fn page_point(&self, screen: CGPoint) -> Option<organza::Point> {
+        let local = self.point_from(self.window()?.point_from_screen(screen), None);
+        Some(self.on_page(organza::point(local.x as f32, local.y as f32)))
+    }
+
     /// The element under a screen point, or the view when there is none.
     pub(crate) fn access_hit_test(&self, screen: CGPoint) -> Retained<Object> {
         self.activate();
-        let Some(window) = self.window() else { return self.as_any() };
-        let in_window = window.point_from_screen(screen);
-        let local = self.point_from(in_window, None);
-        let point = self.on_page(organza::point(local.x as f32, local.y as f32));
+        let Some(point) = self.page_point(screen) else { return self.as_any() };
         match self.read_ui(|ui| ui.access_at(point)).flatten() {
             Some(id) => any(self.element_for(id)),
             None => self.as_any(),
@@ -408,6 +477,7 @@ fn post_on(object: &Object, name: &NSString) {
 #[cfg(test)]
 mod tests {
     use std::cell::{Cell, RefCell};
+    use std::ffi::CString;
     use std::rc::Rc;
 
     use organza::text::FakeText;
@@ -417,7 +487,7 @@ mod tests {
     use crate::renderer::Renderer;
     use crate::sys::quartz::CAMetalLayer;
     use crate::sys::{MainThreadMarker, selector};
-    use crate::view::State;
+    use crate::view::{State, no_range};
 
     struct Idle;
     impl crate::App for Idle {}
@@ -603,6 +673,54 @@ mod tests {
             view.read_ui(|ui| ui.input_text(top(&view)[1]).map(str::to_string)).flatten(),
             Some("Ada".to_string())
         );
+    }
+
+    #[test]
+    fn the_text_of_an_input_is_read_by_letters_and_lines_and_is_selected() {
+        let range = |location, length| NSRange { location, length };
+        let input = text_input("a\u{1f600}c\nde").multiline().w(200.).h(100.);
+        let view = seeded(prepared(div().child(input).child(div().role(Role::Button).access_label("ok"))));
+        let (area, button) = (element(&view, top(&view)[0]), element(&view, top(&view)[1]));
+        let read = |text: Option<Retained<NSString>>| text.map(|text| text.to_string());
+        assert_eq!(area.number_of_characters(), 7, "an emoji is two units");
+        assert_eq!(area.selected_text_range(), range(7, 0), "the caret is at the end");
+        assert_eq!((area.insertion_point_line(), area.line_for_index(1), area.line_for_index(5)), (1, 0, 1));
+        assert_eq!((area.range_for_line(0), area.range_for_line(1)), (range(0, 5), range(5, 2)));
+        assert_eq!((area.range_for_line(2), area.range_for_line(-1)), (no_range(), no_range()));
+        assert_eq!((area.range_for_index(1), area.range_for_index(2)), (range(1, 2), range(1, 2)));
+        assert_eq!(read(area.string_for_range(range(1, 3))).as_deref(), Some("\u{1f600}c"));
+        assert_eq!(read(area.string_for_range(range(5, 99))).as_deref(), Some("de"), "as far as there are letters");
+        assert_eq!(area.visible_character_range(), range(0, 7));
+        area.set_selected_text_range(range(1, 3));
+        assert_eq!(area.selected_text_range(), range(1, 3));
+        assert_eq!(read(area.selected_text()).as_deref(), Some("\u{1f600}c"));
+        area.set_selected_text_range(no_range());
+        assert_eq!(area.selected_text_range(), range(1, 3), "no range selects nothing");
+        for name in OF_INPUTS {
+            let selector = Sel::register(&CString::new(name).unwrap());
+            assert_eq!((area.own_action(selector), button.own_action(selector)), (Some(true), Some(false)), "{name}");
+        }
+        assert_eq!((button.number_of_characters(), button.selected_text_range()), (0, no_range()));
+        assert_eq!(button.selected_text(), None);
+    }
+
+    #[test]
+    fn a_caret_that_moved_posts_once_on_the_input_with_the_keyboard() {
+        let mut ui = prepared(div().child(text_input("one two")).child(div().focusable().access_label("f")));
+        let (input, other) = (ui.children(ui.root())[0], ui.children(ui.root())[1]);
+        ui.focus(input);
+        let view = asked(ui);
+        let mut posted = |change: &dyn Fn(&mut Ui)| {
+            // Not as an event, which would post it.
+            change(&mut view.hold_state().as_mut().expect("the state").ui);
+            view.moved_caret()
+        };
+        let (object, name) = posted(&|_| {}).expect("the first look finds the caret");
+        assert!(std::ptr::eq(name, change::chosen()));
+        assert_eq!(Retained::as_ptr(&object), Retained::as_ptr(&any(element(&view, input))));
+        assert!(posted(&|_| {}).is_none());
+        assert!(posted(&|ui| ui.set_input_selection(input, 0..3)).is_some());
+        assert!(posted(&|ui| ui.focus(other)).is_none(), "no input has the keyboard");
     }
 
     #[test]

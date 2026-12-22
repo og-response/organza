@@ -4,6 +4,7 @@
 #![warn(missing_docs)]
 
 mod access_element;
+mod access_text;
 mod alloc;
 mod atlas;
 mod bitmap;
