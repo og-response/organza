@@ -11,6 +11,7 @@ mod bitmap;
 mod clipboard;
 mod coretext;
 mod decode;
+mod folder;
 mod glass;
 mod headless;
 mod keys;
@@ -38,6 +39,7 @@ pub use clipboard::SystemClipboard;
 pub use coretext::CoreText;
 pub use decode::{decode_image, decode_image_covering, decode_image_within, encode_png};
 pub use decode::{load_image, load_image_covering, load_image_within};
+pub use folder::choose_folder;
 pub use headless::Headless;
 #[doc(hidden)]
 pub use menu::build_bar;

@@ -57,6 +57,66 @@ unsafe extern "C" {
     ) -> c_int;
 }
 
+/// The flags of a file that nobody may change or remove, or only add to, in `sys/stat.h`.
+pub(crate) const LOCKED: u32 = 0x2 | 0x4;
+
+/// The numbers of `copyfile.h`: what is copied and how.
+pub(super) const COPYFILE_STAT: u32 = 0x2;
+pub(super) const COPYFILE_XATTR: u32 = 0x4;
+/// With shared blocks where the disk can, and else with all but the access list, which may forbid to remove the copy.
+/// A link stays a link.
+pub(super) const COPYFILE_CLONE: u32 = 0x100_0000;
+/// The facts of a copy that can be set or asked for.
+pub(super) const COPYFILE_STATE_STATUS_CB: u32 = 6;
+pub(super) const COPYFILE_STATE_STATUS_CTX: u32 = 7;
+pub(super) const COPYFILE_STATE_COPIED: u32 = 8;
+/// What a copy tells of, the stages of that, and what it is answered.
+pub(super) const COPYFILE_COPY_DATA: c_int = 4;
+pub(super) const COPYFILE_ERR: c_int = 3;
+pub(super) const COPYFILE_PROGRESS: c_int = 4;
+pub(super) const COPYFILE_CONTINUE: c_int = 0;
+pub(super) const COPYFILE_QUIT: c_int = 2;
+
+/// `copyfile_callback_t`: what, its stage, the state, the paths from and to, and the context.
+pub(super) type CopyCallback =
+    extern "C" fn(c_int, c_int, *mut c_void, *const c_char, *const c_char, *mut c_void) -> c_int;
+
+/// Paths that are not whole start in the folder of the process: `fcntl.h`.
+pub(super) const AT_FDCWD: c_int = -2;
+/// Fails where something has the new name: `sys/stdio.h`.
+pub(super) const RENAME_EXCL: u32 = 0x4;
+
+unsafe extern "C" {
+    pub(super) fn copyfile(from: *const c_char, to: *const c_char, state: *mut c_void, flags: u32) -> c_int;
+    pub(super) fn fcopyfile(from: c_int, to: c_int, state: *mut c_void, flags: u32) -> c_int;
+    pub(super) fn copyfile_state_alloc() -> *mut c_void;
+    pub(super) fn copyfile_state_free(state: *mut c_void) -> c_int;
+    pub(super) fn copyfile_state_get(state: *mut c_void, fact: u32, to: *mut c_void) -> c_int;
+    pub(super) fn copyfile_state_set(state: *mut c_void, fact: u32, from: *const c_void) -> c_int;
+    pub(super) fn renameatx_np(
+        from_folder: c_int,
+        from: *const c_char,
+        to_folder: c_int,
+        to: *const c_char,
+        flags: u32,
+    ) -> c_int;
+    pub(super) fn lchflags(path: *const c_char, flags: u32) -> c_int;
+}
+
+// Foundation has the class that knows the Trash, and the runtime of Objective-C sends its messages.
+#[link(name = "Foundation", kind = "framework")]
+unsafe extern "C" {}
+
+#[link(name = "objc", kind = "dylib")]
+unsafe extern "C-unwind" {
+    pub(super) fn objc_getClass(name: *const c_char) -> *mut c_void;
+    pub(super) fn sel_registerName(name: *const c_char) -> *const c_void;
+    /// An entry that is cast to the signature of the method.
+    pub(super) fn objc_msgSend();
+    pub(super) fn objc_autoreleasePoolPush() -> *mut c_void;
+    pub(super) fn objc_autoreleasePoolPop(pool: *mut c_void);
+}
+
 /// What a stream gives its callback: `FSEvents.h`.
 #[repr(C)]
 pub(super) struct FSEventStreamContext {
@@ -175,8 +235,18 @@ mod tests {
             (CREATE_FLAG_WATCH_ROOT, 4),
             (EVENT_FLAGS_UNSURE, 231),
             (UTF8, 134_217_984),
+            (LOCKED, 6),
+            (COPYFILE_STAT, 2),
+            (COPYFILE_XATTR, 4),
+            (COPYFILE_CLONE, 16_777_216),
+            (COPYFILE_STATE_STATUS_CB, 6),
+            (COPYFILE_STATE_STATUS_CTX, 7),
+            (COPYFILE_STATE_COPIED, 8),
+            (RENAME_EXCL, 4),
         ];
         assert!(bits.iter().all(|(ours, sdk)| ours == sdk), "{bits:?}");
+        let stages = [COPYFILE_COPY_DATA, COPYFILE_ERR, COPYFILE_PROGRESS, COPYFILE_CONTINUE, COPYFILE_QUIT];
+        assert_eq!((AT_FDCWD, stages), (-2, [4, 3, 4, 0, 2]));
         assert_eq!((ATTR_BIT_MAP_COUNT, VDIR, VLNK, EACCES, EINVAL, ENOTSUP), (5, 2, 5, 13, 22, 45));
         assert_eq!((O_DIRECTORY, O_EVTONLY, VNODE_GONE), (1_048_576, 32_768, 97));
         assert_eq!(EVENT_ID_SINCE_NOW, 18_446_744_073_709_551_615);

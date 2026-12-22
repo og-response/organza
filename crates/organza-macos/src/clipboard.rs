@@ -1,13 +1,19 @@
 //! The system clipboard: the general pasteboard that every app shares, or a
 //! private pasteboard that only the holder sees.
 
+use std::ffi::CString;
+use std::os::unix::ffi::OsStrExt;
+use std::path::{Path, PathBuf};
+
 use organza::Clipboard;
 
 use crate::sys::Retained;
 use crate::sys::appkit::{NSPasteboard, pasteboard_text};
-use crate::sys::foundation::NSString;
+use crate::sys::foundation::{NSArray, NSString, NSURL};
+use crate::sys::runtime::{ClassType, ObjectType};
 
-/// Text on an AppKit pasteboard, for [`Ui::set_clipboard`](organza::Ui::set_clipboard).
+/// Text on an AppKit pasteboard, for [`Ui::set_clipboard`](organza::Ui::set_clipboard),
+/// or files, which an application copies and pastes itself.
 pub struct SystemClipboard {
     pasteboard: Retained<NSPasteboard>,
     /// A private pasteboard is released when its clipboard is dropped.
@@ -24,6 +30,41 @@ impl SystemClipboard {
     pub fn private() -> SystemClipboard {
         SystemClipboard { pasteboard: NSPasteboard::unique(), private: true }
     }
+
+    /// The files that were copied, in this application or in another one such
+    /// as the Finder. None when the clipboard holds something else.
+    pub fn files(&self) -> Vec<PathBuf> {
+        files_on(&self.pasteboard)
+    }
+
+    /// Copies `files`, so that they can be pasted here and in other applications.
+    pub fn set_files(&mut self, files: &[impl AsRef<Path>]) {
+        let urls: Vec<_> = files.iter().filter_map(|file| file_url(file.as_ref())).collect();
+        let objects: Vec<_> = urls.iter().map(|url| url.as_object()).collect();
+        self.pasteboard.clear();
+        // SAFETY: the array holds only the addresses of files.
+        unsafe { self.pasteboard.write_objects(&NSArray::from_slice(&objects)) };
+    }
+}
+
+/// The address of the file or folder at `path`. A path with a 0 in it has none.
+pub(crate) fn file_url(path: &Path) -> Option<Retained<NSURL>> {
+    let text = CString::new(path.as_os_str().as_bytes()).ok()?;
+    Some(NSURL::of_file(&text, path.is_dir(), None))
+}
+
+/// The paths of the file URLs on a pasteboard, in the order it holds them.
+/// Other URLs, such as web links, are left out.
+pub(crate) fn files_on(pasteboard: &NSPasteboard) -> Vec<PathBuf> {
+    let classes = NSArray::from_slice(&[NSURL::class().as_object()]);
+    // SAFETY: the class array holds only NSURL, and no options are given.
+    let objects = unsafe { pasteboard.read_objects(&classes, None) };
+    let Some(objects) = objects else { return Vec::new() };
+    objects
+        .iter()
+        .filter_map(|o| o.downcast_ref::<NSURL>().filter(|url| url.is_file()).and_then(NSURL::path))
+        .map(|p| PathBuf::from(p.to_string()))
+        .collect()
 }
 
 impl Clipboard for SystemClipboard {
@@ -57,5 +98,16 @@ mod tests {
         assert_eq!(clipboard.read().as_deref(), Some("one\ntwo"));
         clipboard.write("");
         assert_eq!(clipboard.read().as_deref(), Some(""));
+    }
+
+    #[test]
+    fn copied_files_are_read_back_and_text_takes_their_place() {
+        let mut clipboard = SystemClipboard::private();
+        assert!(clipboard.files().is_empty());
+        let files = ["/tmp/a b.txt", "/tmp/50% of it?.txt", "/tmp/Ёлка/\u{1f384}"].map(PathBuf::from);
+        clipboard.set_files(&files);
+        assert_eq!(clipboard.files(), files);
+        clipboard.write("text");
+        assert!(clipboard.files().is_empty());
     }
 }

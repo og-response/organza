@@ -12,7 +12,7 @@ The examples use these crates:
   and `Headless`. Tested; the window runs in CI on Windows and Linux with software GPUs; not yet tried on a desktop with a real GPU.
 - `organza-widgets`: buttons, fields and other widgets, drawn from a `Theme`.
 - `organza-markdown`: Markdown as selectable text, also while it streams in.
-- `organza-files`: a folder of the disk as a sorted list, and its changes.
+- `organza-files`: a folder of the disk as a sorted list, its changes, and changes to it.
 
 ## Your first app
 
@@ -1583,6 +1583,29 @@ of its own day.
 On macOS a change is told at once, also when a file is written to, and a folder is
 read with fewer calls than `std` makes. Elsewhere `Watch` looks at the folder
 once a second, and does not hear of a file that is only written to.
+
+### Changing files
+
+On macOS the crate also changes what is on the disk, and nothing in it writes over a
+file: where a name is taken the error is `AlreadyExists`. `rename` gives a file
+another name or another folder of the same disk, `relocate` moves it to another disk too, and
+`trash` puts it in the Trash and gives the path it has there, so that `rename` can bring it
+back. `copy` takes along all that belongs to a file. It says how many bytes are done, and
+stops when it is told to:
+
+```rust
+fn back_up(folder: &std::path::Path) -> std::io::Result<()> {
+    let to = folder.with_extension("backup");
+    organza_files::copy(folder, &to, &mut |bytes| {
+        println!("{bytes} bytes");
+        true // false stops, and leaves nothing behind
+    })
+}
+```
+
+A copy has a hidden name until it is whole. They all wait for the disk, so they belong on a
+thread too. `choose_folder` in `organza-macos` asks the user where to put something, and
+`SystemClipboard` holds the files that are copied and pasted, also with the Finder.
 
 ## Timers and frames
 
