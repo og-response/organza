@@ -4,7 +4,7 @@
 use std::collections::BinaryHeap;
 
 use crate::layout_cache::LayoutCache;
-use crate::tree::{NONE, Node, Ui};
+use crate::tree::{NONE, Node, TextNode, Ui};
 
 /// How much [`Ui::trim_memory`] gives back.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -35,13 +35,16 @@ impl Ui {
         }
         self.shapes.drop_unused();
         self.scratch = Vec::new();
+        self.encode_changed = Vec::new();
         self.in_place_job = Default::default();
+        self.drop_kept();
         self.layout_asked.shrink_to_fit();
         self.layout_scratch = Default::default();
         self.paint_dirty.shrink_to_fit();
         self.layout_changes.shrink_to_fit();
         for layer in &mut self.layers {
             layer.spare = Vec::new();
+            layer.spare_cmds = Vec::new();
             layer.dirty.shrink_to_fit();
             layer.instances.shrink_to_fit();
         }
@@ -79,6 +82,19 @@ impl Ui {
         }
     }
 
+    /// Gives back what removed nodes and layers left for new ones.
+    fn drop_kept(&mut self) {
+        (self.spare_texts, self.spare_styles) = (Vec::new(), Vec::new());
+        for &n in &self.free {
+            let node = &mut self.nodes[n as usize];
+            (node.children, node.cache) = (Vec::new(), LayoutCache::new());
+        }
+        for layer in self.layers.iter_mut().filter(|l| !l.live) {
+            (layer.instances, layer.cmds, layer.dirty) = (Vec::new(), Vec::new(), Vec::new());
+        }
+        self.kept_layers = 0;
+    }
+
     /// Cuts the freed slots at the end of the node arena off. Only when no
     /// queue holds a node by its slot: a queue may still name a freed one.
     fn trim_nodes(&mut self) {
@@ -109,23 +125,23 @@ impl Ui {
 
 impl Node {
     /// Drops what a freed node holds on the heap, and with it what the app's
-    /// closures captured. Its slot may stay empty for as long as the app runs.
-    pub(crate) fn let_go(&mut self) {
+    /// closures captured. Only the room of its layout cache stays, for the node
+    /// that takes the slot, until a trim. Its text part goes to the caller.
+    pub(crate) fn let_go(&mut self) -> Option<Box<TextNode>> {
         self.live = false;
-        self.children = Vec::new();
         self.grid = None;
         self.hover = None;
         self.active = None;
         self.focus = None;
         self.transition = None;
         self.anim = None;
-        self.text = None;
         self.handlers = None;
         self.input = None;
         self.painter = None;
         self.access = None;
-        self.cache = LayoutCache::new();
+        self.cache.reset();
         debug_assert!(self.parent != NONE, "a root is never freed");
+        self.text.take()
     }
 }
 
@@ -189,6 +205,33 @@ mod tests {
         assert_eq!(ui.nodes.len(), few);
         assert!(ui.nodes.capacity() <= few + SPARE_NODES);
         assert!(ui.free.iter().all(|&n| (n as usize) < few));
+    }
+
+    #[test]
+    fn what_removed_nodes_left_for_new_ones_is_given_back() {
+        let row = |i: usize| div().layer().child(text(format!("row {i}")).text_sm()).child(div().w(4.).h(4.));
+        let mut ui = ui(div());
+        let page = add(&mut ui, div().flex_col().children((0..20).map(row)));
+        // It is after the page, so the slots of the page's nodes stay when the page goes.
+        let last = add(&mut ui, text("last"));
+        ui.prepare();
+        ui.remove(page);
+        ui.prepare();
+        assert!(!ui.spare_texts.is_empty() && !ui.spare_styles.is_empty() && ui.kept_layers > 0);
+        ui.trim_memory(Trim::Idle);
+        assert!(ui.is_live(last));
+        assert_eq!((ui.spare_texts.capacity(), ui.spare_styles.capacity(), ui.kept_layers), (0, 0, 0));
+        assert!(!ui.free.is_empty());
+        assert!(ui.free.iter().all(|&n| ui.nodes[n as usize].children.capacity() == 0));
+        let gone = |l: &&crate::tree::Layer| !l.live;
+        assert!(ui.layers.iter().filter(gone).count() >= 20);
+        assert!(
+            ui.layers.iter().filter(gone).all(|l| l.instances.capacity() + l.cmds.capacity() + l.dirty.capacity() == 0)
+        );
+        // New nodes take the slots, and look as they do on a page of their own.
+        let again = add(&mut ui, div().flex_col().children((0..20).map(row)));
+        ui.prepare();
+        assert!(ui.is_live(again));
     }
 
     #[test]
@@ -261,7 +304,7 @@ mod tests {
             ui.set_bg(hot, rgb(step));
             ui.prepare();
         }
-        assert_eq!(ui.layers[layer].spare.capacity(), 0);
+        assert_eq!((ui.layers[layer].spare.capacity(), ui.layers[layer].spare_cmds.capacity()), (0, 0));
         assert!(ui.layer_instances(layer as u32).0 == before);
     }
 

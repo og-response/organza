@@ -19,7 +19,13 @@ impl TextBackend for Faces {
     }
 
     fn shape(&mut self, font: FontId, size: f32, text: &str) -> ShapedRun {
-        let mut run = self.inner.shape(font, size, text);
+        let mut run = ShapedRun::default();
+        self.shape_into(font, size, text, &mut run);
+        run
+    }
+
+    fn shape_into(&mut self, font: FontId, size: f32, text: &str, run: &mut ShapedRun) {
+        self.inner.shape_into(font, size, text, run);
         if font == BOLD {
             for g in &mut run.glyphs {
                 g.x *= 1.5;
@@ -29,7 +35,6 @@ impl TextBackend for Faces {
         if font == ITALIC {
             run.metrics.ascent += 3.;
         }
-        run
     }
 
     fn glyph(&mut self, key: GlyphKey) -> Option<AtlasGlyph> {
@@ -387,10 +392,11 @@ fn a_plain_text_keeps_no_spans() {
 }
 
 #[test]
-fn a_text_node_grows_by_at_most_sixteen_bytes() {
-    // Before rich text the fields made 72 bytes. The span slice adds 16.
+fn a_text_node_grows_by_at_most_twenty_four_bytes() {
+    // Before rich text the fields made 72 bytes. The span slice adds 16, and the text, a `String` in place of a
+    // `Box<str>` so that a new text is written into the room of the old one, adds 8 for its capacity.
     const BEFORE: usize = 72;
-    assert!(std::mem::size_of::<TextNode>() <= BEFORE + 16);
+    assert!(std::mem::size_of::<TextNode>() <= BEFORE + 24);
 }
 
 #[test]
@@ -536,4 +542,26 @@ fn a_rule_is_drawn_under_an_ellipsis_that_is_alone_on_its_line() {
         let ui = ui(div().w(16.).child(el.text_size(18.).truncate()));
         assert!(instances(&ui).iter().any(|i| i.kind == KIND_QUAD));
     }
+}
+
+#[test]
+fn a_rich_text_set_again_and_again_composes_into_the_runs_it_let_go() {
+    let s = Slot::default();
+    let mut ui = ui(div().w(200.).child(text("ab").text_size(10.).slot(&s)));
+    let id = s.get().unwrap();
+    let run = |ui: &Ui| std::rc::Rc::as_ptr(text_node(ui, id).run.as_ref().unwrap());
+    let mut ptrs = Vec::new();
+    for word in ["one", "two", "three", "four"] {
+        ui.set_rich_text(id, [span(word).font_weight(FONT_BOLD), span(" and more")]);
+        ui.prepare();
+        ptrs.push(run(&ui));
+    }
+    assert_eq!(ptrs[2], ptrs[0], "the third text composes into the run the first let go");
+    assert_eq!(ptrs[3], ptrs[1]);
+    let fresh = ui_with(
+        Box::new(FakeText::default()),
+        div().w(200.).child(rich_text([span("four").font_weight(FONT_BOLD), span(" and more")]).text_size(10.)),
+    );
+    let drawn = |ui: &Ui| instances(ui).into_iter().filter(|i| !crate::scene::is_spare(i)).collect::<Vec<_>>();
+    assert_eq!(drawn(&ui), drawn(&fresh));
 }

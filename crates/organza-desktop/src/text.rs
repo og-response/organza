@@ -216,22 +216,26 @@ impl Text {
         font: FontId,
         size: f32,
         text: &str,
-        metrics: FontMetrics,
+        out: &mut ShapedRun,
         primary: (Option<fontdb::ID>, Weight),
-    ) -> Option<ShapedRun> {
+    ) -> bool {
         let list = self.faces[font.0 as usize].attrs.as_ref().expect("checked by the caller");
-        let done = self.direct.shape(&mut self.system, font, list, size, text)?;
+        let Some(done) = self.direct.shape(&mut self.system, font, list, size, text) else { return false };
         let face = if Some(done.face) == primary.0 { font } else { self.face_font(done.face, primary.1) };
-        let mut glyphs: Vec<ShapedGlyph> = self
-            .direct
-            .glyphs
-            .iter()
-            .map(|g| ShapedGlyph { id: g.id, x: g.x, y: g.y, cluster: g.cluster, font: face })
-            .collect();
+        let glyphs = &mut out.glyphs;
+        glyphs.clear();
+        glyphs.extend(self.direct.glyphs.iter().map(|g| ShapedGlyph {
+            id: g.id,
+            x: g.x,
+            y: g.y,
+            cluster: g.cluster,
+            font: face,
+        }));
         if !glyphs.is_sorted_by(|a, b| a.x.total_cmp(&b.x).is_le()) {
             glyphs.sort_by(|a, b| a.x.total_cmp(&b.x));
         }
-        Some(ShapedRun { glyphs, width: done.width, metrics })
+        out.width = done.width;
+        true
     }
 
     /// The picture of the glyph, at the device size `size` and the
@@ -408,22 +412,30 @@ impl TextBackend for Text {
     }
 
     fn shape(&mut self, font: FontId, size: f32, text: &str) -> ShapedRun {
+        let mut run = ShapedRun::default();
+        self.shape_into(font, size, text, &mut run);
+        run
+    }
+
+    /// Writes the glyphs into `out.glyphs`, which keeps its memory.
+    fn shape_into(&mut self, font: FontId, size: f32, text: &str, out: &mut ShapedRun) {
+        out.glyphs.clear();
+        out.width = 0.;
+        out.metrics = FontMetrics::default();
         if self.faces[font.0 as usize].attrs.is_none() {
-            return ShapedRun::default();
+            return;
         }
-        let Some(size) = usable_size(size) else { return ShapedRun::default() };
-        let metrics = self.metrics(font, size);
+        let Some(size) = usable_size(size) else { return };
+        out.metrics = self.metrics(font, size);
         if self.no_fonts() {
-            return ShapedRun { glyphs: Vec::new(), width: 0., metrics };
+            return;
         }
         let primary = (self.faces[font.0 as usize].id, self.faces[font.0 as usize].weight);
-        if words::qualifies(text)
-            && let Some(run) = self.shape_directly(font, size, text, metrics, primary)
-        {
-            return run;
+        if words::qualifies(text) && self.shape_directly(font, size, text, out, primary) {
+            return;
         }
         let mut scratch = std::mem::take(&mut self.scratch);
-        let mut glyphs = Vec::new();
+        let glyphs = &mut out.glyphs;
         let mut width = 0.;
         for (base, paragraph) in paragraphs(text) {
             let list = self.faces[font.0 as usize].attrs.as_ref().expect("checked above");
@@ -466,7 +478,7 @@ impl TextBackend for Text {
         if !glyphs.is_sorted_by(|a, b| a.x.total_cmp(&b.x).is_le()) {
             glyphs.sort_by(|a, b| a.x.total_cmp(&b.x));
         }
-        ShapedRun { glyphs, width, metrics }
+        out.width = width;
     }
 
     fn glyph(&mut self, key: GlyphKey) -> Option<AtlasGlyph> {

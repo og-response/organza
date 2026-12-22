@@ -59,4 +59,7 @@ and [ROADMAP.md](ROADMAP.md#done).
   a page that was laid out before allocates nothing. `organza::taffy` is gone: `El::style`, `Ui::set_style` and
   `Ui::style` use `organza::style::Style`, so `taffy::Dimension::length(1.)` is now `style::Dimension::Length(1.)`.
 - A child of a grid with `contain` whose content overflows by another amount tells the grid at once.
+- A text never seen before takes no memory of its own in Organza once the page is warm: its glyphs, its key and its
+  node use what an earlier text left. A `TextBackend` of your own keeps working, and gains the same with the new
+  `TextBackend::shape_into`.
 - The caret stops blinking, shown, ten seconds after the last edit or move.

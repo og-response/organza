@@ -1876,6 +1876,9 @@ impl crate::text::TextBackend for Recording {
     fn shape(&mut self, font: crate::text::FontId, size: f32, text: &str) -> crate::text::ShapedRun {
         self.inner.shape(font, size, text)
     }
+    fn shape_into(&mut self, font: crate::text::FontId, size: f32, text: &str, out: &mut crate::text::ShapedRun) {
+        self.inner.shape_into(font, size, text, out)
+    }
     fn glyph(&mut self, key: GlyphKey) -> Option<crate::text::AtlasGlyph> {
         self.keys.borrow_mut().push(key);
         self.inner.glyph(key)
@@ -2815,6 +2818,23 @@ fn an_icon_is_tinted_by_its_text_colour_and_inherits_it() {
 }
 
 #[test]
+fn set_text_color_changes_only_its_node_and_a_second_change_copies_no_style() {
+    let (a, b) = (Slot::default(), Slot::default());
+    let mut ui = ui(div().size_full().text_color(rgb(0x0000ff)).child(text("a").slot(&a)).child(text("b").slot(&b)));
+    let (a, b) = (a.get().unwrap(), b.get().unwrap());
+    let style = |ui: &Ui, n: NodeId| ui.nodes[n.idx as usize].text.as_ref().unwrap().style.clone();
+    assert!(Rc::ptr_eq(&style(&ui, a), &style(&ui, b)), "the two texts share their style");
+    ui.set_text_color(a, rgb(0xff0000));
+    let own = Rc::as_ptr(&style(&ui, a));
+    assert_eq!(style(&ui, a).color, rgb(0xff0000));
+    assert_eq!(style(&ui, b).color, rgb(0x0000ff), "the other text keeps the shared style");
+    ui.set_text_color(a, rgb(0x00ff00));
+    assert_eq!(Rc::as_ptr(&style(&ui, a)), own, "the node's own style is changed in place");
+    assert_eq!(style(&ui, a).color, rgb(0x00ff00));
+    ui.prepare();
+}
+
+#[test]
 fn set_text_color_on_an_icon_patches_and_keeps_its_opacity() {
     let mut ui = icon_ui(div().size_full(), 1.);
     let id = ui.add_icon(square_icon());
@@ -3443,6 +3463,9 @@ impl crate::text::TextBackend for Tight {
     fn shape(&mut self, font: crate::text::FontId, size: f32, text: &str) -> crate::text::ShapedRun {
         self.inner.shape(font, size, text)
     }
+    fn shape_into(&mut self, font: crate::text::FontId, size: f32, text: &str, out: &mut crate::text::ShapedRun) {
+        self.inner.shape_into(font, size, text, out)
+    }
     fn glyph(&mut self, key: GlyphKey) -> Option<crate::text::AtlasGlyph> {
         if key.glyph == ' ' as u16 {
             return None;
@@ -3716,6 +3739,9 @@ impl crate::text::TextBackend for KeyLog {
     }
     fn shape(&mut self, font: FontId, size: f32, text: &str) -> crate::text::ShapedRun {
         self.inner.shape(font, size, text)
+    }
+    fn shape_into(&mut self, font: FontId, size: f32, text: &str, out: &mut crate::text::ShapedRun) {
+        self.inner.shape_into(font, size, text, out)
     }
     fn glyph(&mut self, key: GlyphKey) -> Option<crate::text::AtlasGlyph> {
         self.keys.borrow_mut().push(key);
@@ -5409,3 +5435,66 @@ fn a_layer_that_is_mostly_dirty_is_walked_and_a_mostly_clean_one_is_written_in_p
 
 #[path = "props.rs"]
 mod props;
+
+/// A row of texts with styles of their own: plain, rich, cut to one line and with a line limit. Every third row is
+/// in a layer of its own.
+fn reuse_row(i: usize) -> El {
+    let cells = (0..4).map(|k| {
+        let t = format!("{i}-{k} {}", "x".repeat((i * 7 + k) % 13));
+        let cell = div().w(60.).px(2.);
+        match (i + k) % 4 {
+            0 => cell.child(text(t).text_size(12.).text_color(rgb(0x112233))),
+            1 => cell.child(rich_text([span(t).font_weight(FONT_BOLD), span("!").text_color(rgb(0x00ff00))])),
+            2 => cell.overflow_hidden().whitespace_nowrap().child(t),
+            _ => cell.child(text(t).line_clamp(1).text_color(rgb(0xff0000))),
+        }
+    });
+    let row = div().flex_row().h(20.).children(cells.collect::<Vec<_>>());
+    if i.is_multiple_of(3) { row.layer() } else { row }
+}
+
+/// The instances of every live layer, sorted, so that pages whose layers sit in other slots compare.
+fn sorted_instances(ui: &Ui) -> Vec<String> {
+    let mut all: Vec<String> = instances(ui).into_iter().flat_map(|(_, l)| l).map(|i| format!("{i:?}")).collect();
+    all.sort();
+    all
+}
+
+#[test]
+fn texts_mounted_into_what_removed_ones_left_draw_as_on_a_new_page() {
+    let body = Slot::default();
+    let page = || div().size_full().flex_col();
+    let mut ui = ui(page().slot(&body));
+    let body = body.get().unwrap();
+    let mut rng = Rng(5);
+    let mut live: Vec<(usize, NodeId)> = Vec::new();
+    for _ in 0..80 {
+        if !live.is_empty() && rng.below(3) > 0 {
+            let (_, id) = live.remove(rng.below(live.len()));
+            ui.remove(id);
+        }
+        let i = rng.below(1000);
+        let at = rng.below(live.len() + 1);
+        live.insert(at, (i, ui.insert(body, at, reuse_row(i)).unwrap()));
+        ui.prepare();
+    }
+    let fresh = crate::tests::ui(page().children(live.iter().map(|&(i, _)| reuse_row(i)).collect::<Vec<_>>()));
+    assert_eq!(sorted_instances(&ui), sorted_instances(&fresh));
+    assert_frames_match_a_full_rebuild(&mut ui);
+}
+
+#[test]
+fn what_removed_nodes_leave_for_new_ones_is_bounded() {
+    let body = Slot::default();
+    let mut ui = ui(div().size_full().flex_col().slot(&body));
+    let body = body.get().unwrap();
+    let rows: Vec<NodeId> = (0..300).map(|i| ui.append(body, reuse_row(i)).unwrap()).collect();
+    ui.prepare();
+    for row in rows {
+        ui.remove(row);
+    }
+    assert_eq!(ui.spare_texts.len(), crate::tree::SPARE_TEXTS);
+    assert_eq!(ui.spare_styles.len(), crate::tree::SPARE_TEXTS);
+    assert_eq!(ui.kept_layers, crate::tree::KEPT_LAYERS);
+    assert!(ui.spare_texts.iter().all(|t| t.run.is_none() && t.cut.is_none() && t.text.capacity() == 0));
+}

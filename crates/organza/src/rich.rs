@@ -199,20 +199,19 @@ pub(crate) fn shape_text(
 }
 
 /// The byte ranges of neighbouring spans with one font, each with its font.
-fn pieces(spans: &[StyledSpan]) -> Vec<(FontId, usize, usize)> {
-    let mut out: Vec<(FontId, usize, usize)> = Vec::new();
+fn pieces(spans: &[StyledSpan]) -> impl Iterator<Item = (FontId, usize, usize)> + '_ {
+    let mut rest = spans.iter().peekable();
     let mut from = 0usize;
-    for s in spans {
-        let to = s.end as usize;
-        if to > from {
-            match out.last_mut() {
-                Some(last) if last.0 == s.font => last.2 = to,
-                _ => out.push((s.font, from, to)),
-            }
-            from = to;
+    std::iter::from_fn(move || {
+        // Spans that hold no text are skipped.
+        let first = rest.find(|s| s.end as usize > from)?;
+        let (font, start) = (first.font, from);
+        from = first.end as usize;
+        while let Some(s) = rest.next_if(|s| s.font == font || s.end as usize <= from) {
+            from = from.max(s.end as usize);
         }
-    }
-    out
+        Some((font, start, from))
+    })
 }
 
 /// The run of a rich text: each piece shaped on its own, and the pieces one
@@ -227,18 +226,20 @@ fn compose(
     shapes: &mut ShapeCache,
     frame: u64,
 ) -> Rc<ShapedRun> {
-    let parts = pieces(spans);
-    if let [(font, _, _)] = parts[..]
+    let mut parts = pieces(spans);
+    if let (Some((font, _, _)), None) = (parts.next(), parts.next())
         && font == base
     {
         return shapes.shape(backend, base, size, text, frame);
     }
-    let mut glyphs = Vec::new();
+    let mut composed = shapes.take_composed();
+    let out = Rc::get_mut(&mut composed).expect("a kept composed run is held by nothing else");
+    out.glyphs.clear();
     let mut width = 0f32;
     let mut metrics = None;
-    for (font, from, to) in parts {
+    for (font, from, to) in pieces(spans) {
         let run = shapes.shape(backend, font, size, &text[from..to], frame);
-        glyphs.extend(run.glyphs.iter().map(|g| ShapedGlyph {
+        out.glyphs.extend(run.glyphs.iter().map(|g| ShapedGlyph {
             x: g.x + width,
             cluster: g.cluster + from as u32,
             ..*g
@@ -248,8 +249,9 @@ fn compose(
             metrics.get_or_insert(run.metrics);
         }
     }
-    let metrics = metrics.unwrap_or_else(|| shapes.shape(backend, base, size, "", frame).metrics);
-    Rc::new(ShapedRun { glyphs, width, metrics })
+    out.width = width;
+    out.metrics = metrics.unwrap_or_else(|| shapes.shape(backend, base, size, "", frame).metrics);
+    composed
 }
 
 /// The index of the span that holds the byte `cluster`. `spans` must not be empty.
@@ -396,16 +398,60 @@ pub(crate) fn link_at(run: &ShapedRun, line: &LineSpan, spans: &[StyledSpan], x:
 
 /// The runs `spans` shape to, as the pieces of one font each: a text with no
 /// spans is one piece in `base`.
-fn run_pieces(spans: &[StyledSpan], base: FontId, len: usize) -> Vec<(FontId, usize, usize)> {
-    if spans.is_empty() {
-        return if len > 0 { vec![(base, 0, len)] } else { Vec::new() };
-    }
-    pieces(spans)
+fn run_pieces(spans: &[StyledSpan], base: FontId, len: usize) -> impl Iterator<Item = (FontId, usize, usize)> + '_ {
+    let plain = (spans.is_empty() && len > 0).then_some((base, 0, len));
+    plain.into_iter().chain(pieces(spans))
 }
 
 /// Whether two span lists over one text of `len` bytes shape to the same run:
 /// the same pieces in the same fonts. Then the run and the lines of the text
 /// stay as they are, and only the paint of the spans changes.
 pub(crate) fn same_run(old: &[StyledSpan], new: &[StyledSpan], base: FontId, len: usize) -> bool {
-    run_pieces(old, base, len) == run_pieces(new, base, len)
+    run_pieces(old, base, len).eq(run_pieces(new, base, len))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tests::Rng;
+
+    /// The pieces as they were found into a list before they became an iterator.
+    fn pieces_in_a_list(spans: &[StyledSpan]) -> Vec<(FontId, usize, usize)> {
+        let mut out: Vec<(FontId, usize, usize)> = Vec::new();
+        let mut from = 0usize;
+        for s in spans {
+            let to = s.end as usize;
+            if to > from {
+                match out.last_mut() {
+                    Some(last) if last.0 == s.font => last.2 = to,
+                    _ => out.push((s.font, from, to)),
+                }
+                from = to;
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn the_pieces_of_random_spans_are_those_of_the_list() {
+        let mut rng = Rng(19);
+        for _ in 0..2000 {
+            let mut end = 0;
+            let spans: Vec<StyledSpan> = (0..rng.below(7))
+                .map(|_| {
+                    end += rng.below(3) as u32;
+                    StyledSpan {
+                        end,
+                        font: FontId(rng.below(3) as u32),
+                        color: None,
+                        bg: None,
+                        underline: false,
+                        line_through: false,
+                        link: false,
+                    }
+                })
+                .collect();
+            assert_eq!(pieces(&spans).collect::<Vec<_>>(), pieces_in_a_list(&spans), "{spans:?}");
+        }
+    }
 }

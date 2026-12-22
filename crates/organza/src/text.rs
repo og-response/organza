@@ -115,6 +115,13 @@ pub trait TextBackend {
     fn font(&mut self, spec: &FontSpec) -> FontId;
     /// Shapes `text` at `size` logical pixels into a run of glyphs.
     fn shape(&mut self, font: FontId, size: f32, text: &str) -> ShapedRun;
+    /// Shapes `text` into `out`, in place of the run it held. A backend that
+    /// writes the glyphs into `out.glyphs` keeps that list's memory, so a run
+    /// whose glyphs fit in it allocates nothing. By default this is
+    /// [`TextBackend::shape`], which makes a new list.
+    fn shape_into(&mut self, font: FontId, size: f32, text: &str, out: &mut ShapedRun) {
+        *out = self.shape(font, size, text);
+    }
     /// Rasterises the glyph into the atlas on first use. `None` when the
     /// glyph has no pixels.
     fn glyph(&mut self, key: GlyphKey) -> Option<AtlasGlyph>;
@@ -446,62 +453,179 @@ fn cut_last_line(run: &ShapedRun, text: &str, width: f32, ellipsis: f32, lines: 
     *line = LineSpan { start: start as u32, end: visible as u32, x0, width: x_at(visible) - x0 + ellipsis };
 }
 
+/// A shaped text in the cache.
 struct ShapeEntry {
+    /// The hash of the font, size and text: the key of the entry's bucket.
+    hash: u64,
     font: FontId,
     size_bits: u32,
-    text: Box<str>,
+    text: String,
     run: Rc<ShapedRun>,
     last_used: u64,
 }
 
-/// The entries that share one hash. Almost every bucket holds one, which
-/// takes no block of its own.
+/// Where the entries that share one hash are in the cache's list. Almost every
+/// bucket holds one, which takes no block of its own.
 enum Bucket {
-    One(ShapeEntry),
-    Many(Vec<ShapeEntry>),
+    One(u32),
+    Many(Vec<u32>),
 }
 
 impl Bucket {
-    fn entries(&mut self) -> &mut [ShapeEntry] {
+    fn as_slice(&self) -> &[u32] {
         match self {
-            Bucket::One(entry) => std::slice::from_mut(entry),
-            Bucket::Many(entries) => entries,
+            Bucket::One(at) => std::slice::from_ref(at),
+            Bucket::Many(ats) => ats,
         }
     }
 
-    fn as_slice(&self) -> &[ShapeEntry] {
+    fn push(&mut self, at: u32) {
         match self {
-            Bucket::One(entry) => std::slice::from_ref(entry),
-            Bucket::Many(entries) => entries,
+            Bucket::Many(ats) => ats.push(at),
+            Bucket::One(first) => *self = Bucket::Many(vec![*first, at]),
         }
     }
 
-    fn push(&mut self, entry: ShapeEntry) {
+    /// Takes `at` out. Returns false when none is left.
+    fn remove(&mut self, at: u32) -> bool {
         match self {
-            Bucket::Many(entries) => entries.push(entry),
-            Bucket::One(_) => {
-                let Bucket::One(first) = std::mem::replace(self, Bucket::Many(Vec::new())) else { unreachable!() };
-                *self = Bucket::Many(vec![first, entry]);
+            Bucket::One(only) => {
+                debug_assert_eq!(*only, at, "an entry is in its bucket");
+                false
+            }
+            Bucket::Many(ats) => {
+                if let Some(i) = ats.iter().position(|&a| a == at) {
+                    ats.swap_remove(i);
+                }
+                !ats.is_empty()
             }
         }
     }
 
-    /// Keeps the entries `keep` says yes to. Returns false when none is left.
-    fn retain(&mut self, mut keep: impl FnMut(&ShapeEntry) -> bool) -> bool {
+    /// Notes that the entry at `from` moved to `to`.
+    fn moved(&mut self, from: u32, to: u32) {
         match self {
-            Bucket::One(entry) => keep(entry),
-            Bucket::Many(entries) => {
-                entries.retain(|e| keep(e));
-                !entries.is_empty()
+            Bucket::One(at) => *at = to,
+            Bucket::Many(ats) => {
+                if let Some(a) = ats.iter_mut().find(|a| **a == from) {
+                    *a = to;
+                }
             }
         }
+    }
+}
+
+/// The blocks of a dropped entry, kept for a later miss: the buffer of its text,
+/// and its run, which nothing else holds.
+struct Spare {
+    text: String,
+    run: Rc<ShapedRun>,
+}
+
+/// The lists of spares by their room: for 16, 32, 64, 128 and 256 bytes of
+/// text and as many glyphs.
+const SPARE_CLASSES: usize = 5;
+
+/// The list for spares with room for `room` bytes and glyphs, but not twice as many.
+fn spare_class(room: usize) -> usize {
+    ((room.max(SPARE_LEAST).ilog2() - SPARE_LEAST.ilog2()) as usize).min(SPARE_CLASSES - 1)
+}
+
+/// Whether the blocks of an entry would make a spare for a text of `len` bytes
+/// that `Spares::take` gives it: one with room for the text, but not more than
+/// four times as much.
+fn fits(len: usize, text: &String, run: &ShapedRun) -> bool {
+    let room = text.capacity().min(run.glyphs.capacity());
+    let most = text.capacity().max(run.glyphs.capacity());
+    most <= SPARE_MOST && room >= len && spare_class(room) <= spare_class(len.next_power_of_two()) + 1
+}
+
+/// The blocks of dropped entries, in lists by their room, so that a miss takes
+/// one with room for its text when there is one.
+#[derive(Default)]
+struct Spares {
+    lists: [Vec<Spare>; SPARE_CLASSES],
+    len: usize,
+    /// About the bytes the spares hold.
+    bytes: usize,
+}
+
+impl Spares {
+    fn push(&mut self, spare: Spare) {
+        self.len += 1;
+        self.bytes += block_bytes(&spare.text, &spare.run);
+        let room = spare.text.capacity().min(spare.run.glyphs.capacity());
+        self.lists[spare_class(room)].push(spare);
+    }
+
+    /// A spare for a text of `len` bytes: one with room for it, but not more
+    /// than four times as much, or else one of the largest with less room.
+    /// When there is none, one spare with too much room is given back, so
+    /// that short texts do not keep the rooms long texts left. A text longer
+    /// than any spare takes none.
+    fn take(&mut self, len: usize) -> Option<Spare> {
+        if len > SPARE_MOST {
+            return None;
+        }
+        let want = spare_class(len.next_power_of_two());
+        let near = want..(want + 2).min(SPARE_CLASSES);
+        let less = (0..want).rev();
+        if let Some(list) = near.chain(less).find(|&c| !self.lists[c].is_empty()) {
+            return self.pop(list);
+        }
+        let far = (want + 2..SPARE_CLASSES).rev().find(|&c| !self.lists[c].is_empty())?;
+        drop(self.pop(far));
+        None
+    }
+
+    /// The last spare of the list `list`.
+    fn pop(&mut self, list: usize) -> Option<Spare> {
+        let spare = self.lists[list].pop()?;
+        self.len -= 1;
+        self.bytes -= block_bytes(&spare.text, &spare.run);
+        Some(spare)
+    }
+
+    /// Whether a spare has room for a text of `len` bytes, but not more than
+    /// four times as much. Every spare is as good for a text longer than any spare.
+    fn has_room(&self, len: usize) -> bool {
+        len > SPARE_MOST || {
+            let want = spare_class(len.next_power_of_two());
+            self.lists[want..(want + 2).min(SPARE_CLASSES)].iter().any(|l| !l.is_empty())
+        }
+    }
+
+    #[cfg(test)]
+    fn iter(&self) -> impl Iterator<Item = &Spare> {
+        self.lists.iter().flatten()
     }
 }
 
 /// Shaped runs keyed by font, size and text, kept while recently used.
+///
+/// A miss takes the blocks of an entry that was dropped, so once the cache has
+/// filled up and dropped some, a text never seen before allocates nothing. At
+/// its entry limit a miss drops one old entry first: a clock hand walks the
+/// entries to the next one not used for `keep_frames` and held by no node.
 pub(crate) struct ShapeCache {
-    entries: FastMap<u64, Bucket>,
-    len: usize,
+    buckets: FastMap<u64, Bucket>,
+    /// The entries, in no order.
+    entries: Vec<ShapeEntry>,
+    /// The entry the clock hand looks at next.
+    hand: usize,
+    /// Set when the hand went round and found no entry to drop. It then waits
+    /// for the next collection, which raises the limit.
+    hand_stuck: bool,
+    /// How many frames an entry is kept after its last use, as the last
+    /// collection was told. None is old enough before the first one.
+    keep_frames: u64,
+    spares: Spares,
+    /// Whether a miss took a spare since the last collection.
+    took_spare: bool,
+    /// Collections in a row since a miss last took a spare.
+    quiet: u8,
+    /// A run a rich text composed that nothing holds any more, kept for the next one.
+    composed: Option<Rc<ShapedRun>>,
     bytes: usize,
     /// The bytes and entries the next collection waits for.
     byte_limit: usize,
@@ -516,8 +640,15 @@ pub(crate) struct ShapeCache {
 impl Default for ShapeCache {
     fn default() -> Self {
         Self {
-            entries: FastMap::default(),
-            len: 0,
+            buckets: FastMap::default(),
+            entries: Vec::new(),
+            hand: 0,
+            hand_stuck: false,
+            keep_frames: u64::MAX,
+            spares: Spares::default(),
+            took_spare: false,
+            quiet: 0,
+            composed: None,
             bytes: 0,
             byte_limit: SHAPE_CACHE_BYTE_CAP,
             len_limit: SHAPE_CACHE_SOFT_CAP,
@@ -534,9 +665,27 @@ const SHAPE_CACHE_BYTE_CAP: usize = 8 * 1024 * 1024;
 /// Frames a shape stays cached once the cache is over its byte cap.
 const SHAPE_CACHE_BYTE_KEEP_FRAMES: u64 = 2;
 
-/// The bytes a cached shape holds: its text and its glyphs.
-fn entry_bytes(text: &str, run: &ShapedRun) -> usize {
-    text.len() + run.glyphs.len() * std::mem::size_of::<ShapedGlyph>()
+/// A dropped entry whose text is longer than this many bytes, or whose run has
+/// room for more glyphs, is not kept as a spare.
+const SPARE_MOST: usize = 256;
+/// The smallest room a new entry gets for its text and its glyphs. Rooms are
+/// powers of two, so that a spare fits most texts that come after the one it held.
+const SPARE_LEAST: usize = 16;
+/// How many entries past the first it could drop the clock hand looks at for one
+/// with room for the text of a miss.
+const SPARE_SEARCH: usize = 64;
+/// Collections in a row in which no miss takes a spare before the spares are
+/// given back.
+const SPARE_QUIET_FRAMES: u8 = 64;
+
+/// About the bytes of the blocks a cached shape or a spare holds: the room of
+/// its text and of its glyphs, and the run with the counts of its `Rc`. Rooms
+/// are counted, not lengths, so that the cache's byte limit bounds its memory.
+fn block_bytes(text: &String, run: &ShapedRun) -> usize {
+    text.capacity()
+        + run.glyphs.capacity() * std::mem::size_of::<ShapedGlyph>()
+        + std::mem::size_of::<ShapedRun>()
+        + 2 * std::mem::size_of::<usize>()
 }
 
 /// The largest font size that is shaped. Larger text draws nothing.
@@ -556,6 +705,11 @@ pub(crate) fn usable_size(size: f32) -> Option<f32> {
     (rounded > 0. && rounded <= MAX_FONT_SIZE).then_some(rounded)
 }
 
+thread_local! {
+    /// The run of every text at a size that draws nothing.
+    static EMPTY_RUN: Rc<ShapedRun> = Rc::new(ShapedRun::default());
+}
+
 impl ShapeCache {
     pub(crate) fn shape(
         &mut self,
@@ -565,7 +719,7 @@ impl ShapeCache {
         text: &str,
         frame: u64,
     ) -> Rc<ShapedRun> {
-        let Some(size) = usable_size(size) else { return Rc::new(ShapedRun::default()) };
+        let Some(size) = usable_size(size) else { return EMPTY_RUN.with(Rc::clone) };
         let size_bits = size.to_bits();
         let mut h = FastHasher::default();
         font.hash(&mut h);
@@ -585,41 +739,140 @@ impl ShapeCache {
         frame: u64,
     ) -> Rc<ShapedRun> {
         let size_bits = size.to_bits();
-        let mut slot = self.entries.entry(key);
-        if let Entry::Occupied(o) = &mut slot {
-            let found = o
-                .get_mut()
-                .entries()
-                .iter_mut()
-                .find(|e| e.font == font && e.size_bits == size_bits && &*e.text == text);
-            if let Some(e) = found {
-                e.last_used = frame;
-                self.hits += 1;
-                return e.run.clone();
+        if let Some(bucket) = self.buckets.get(&key) {
+            for &at in bucket.as_slice() {
+                let e = &mut self.entries[at as usize];
+                if e.font == font && e.size_bits == size_bits && e.text == text {
+                    e.last_used = frame;
+                    self.hits += 1;
+                    return e.run.clone();
+                }
             }
         }
         self.misses += 1;
-        let run = Rc::new(backend.shape(font, size, text));
-        self.bytes += entry_bytes(text, &run);
-        let entry = ShapeEntry { font, size_bits, text: text.into(), run: run.clone(), last_used: frame };
-        match slot {
-            Entry::Occupied(mut o) => o.get_mut().push(entry),
+        if self.entries.len() >= self.len_limit {
+            self.drop_one(frame, text.len());
+        }
+        let (mut buffer, mut run) = match self.spares.take(text.len()) {
+            Some(Spare { text, run }) => {
+                self.took_spare = true;
+                (text, run)
+            }
+            None => (String::new(), Rc::new(ShapedRun::default())),
+        };
+        let room = if text.len() <= SPARE_MOST { text.len().next_power_of_two().max(SPARE_LEAST) } else { text.len() };
+        buffer.clear();
+        if buffer.capacity() < text.len() {
+            buffer.reserve_exact(room);
+        }
+        buffer.push_str(text);
+        let out = Rc::get_mut(&mut run).expect("a spare run is held by nothing else");
+        if out.glyphs.capacity() < text.len() {
+            out.glyphs.clear();
+            out.glyphs.reserve_exact(room);
+        }
+        backend.shape_into(font, size, text, out);
+        self.bytes += block_bytes(&buffer, &run);
+        let at = self.entries.len() as u32;
+        self.entries.push(ShapeEntry { hash: key, font, size_bits, text: buffer, run: run.clone(), last_used: frame });
+        match self.buckets.entry(key) {
+            Entry::Occupied(mut o) => o.get_mut().push(at),
             Entry::Vacant(v) => {
-                v.insert(Bucket::One(entry));
+                v.insert(Bucket::One(at));
             }
         }
-        self.len += 1;
         run
     }
 
-    /// Drops entries unused for `keep_frames` once the cache is over its
-    /// entry limit. Over its byte limit it drops entries unused for the last
-    /// few frames only. A scan that keeps most entries raises the limits to
-    /// 1.5 times what it kept, so a cache full of shapes in use is not
-    /// scanned every frame.
+    /// Drops the next entry from the clock hand on that was not used in the
+    /// last `keep_frames` frames and that no node holds. When no spare fits a
+    /// text of `len` bytes, the hand looks a little further for such an entry
+    /// that fits it. A hand that goes round and finds none waits for
+    /// the next collection.
+    fn drop_one(&mut self, frame: u64, len: usize) {
+        if self.hand_stuck {
+            return;
+        }
+        let spare_fits = self.spares.has_room(len);
+        let mut first: Option<(usize, usize)> = None;
+        for step in 0..self.entries.len() {
+            if self.hand >= self.entries.len() {
+                self.hand = 0;
+            }
+            let e = &self.entries[self.hand];
+            if frame.saturating_sub(e.last_used) > self.keep_frames && Rc::strong_count(&e.run) == 1 {
+                if spare_fits || fits(len, &e.text, &e.run) {
+                    self.remove(self.hand);
+                    return;
+                }
+                first.get_or_insert((self.hand, step));
+            }
+            if first.is_some_and(|(_, at)| step - at >= SPARE_SEARCH) {
+                break;
+            }
+            self.hand += 1;
+        }
+        match first {
+            Some((at, _)) => self.remove(at),
+            None => self.hand_stuck = true,
+        }
+    }
+
+    /// Takes the entry at `at` out, and keeps its blocks as a spare. The last
+    /// entry moves into its place.
+    fn remove(&mut self, at: usize) {
+        let gone = self.entries.swap_remove(at);
+        let Entry::Occupied(mut bucket) = self.buckets.entry(gone.hash) else {
+            unreachable!("an entry is in its bucket")
+        };
+        if !bucket.get_mut().remove(at as u32) {
+            bucket.remove();
+        }
+        if let Some(moved) = self.entries.get(at) {
+            let from = self.entries.len() as u32;
+            self.buckets.get_mut(&moved.hash).expect("an entry is in its bucket").moved(from, at as u32);
+        }
+        self.bytes -= block_bytes(&gone.text, &gone.run);
+        self.keep_spare(gone.text, gone.run);
+    }
+
+    /// Keeps the blocks of a dropped entry for a later miss, if they are small,
+    /// and if the entries and spares together stay within the cache's limits.
+    fn keep_spare(&mut self, text: String, mut run: Rc<ShapedRun>) {
+        let bytes = block_bytes(&text, &run);
+        let small = text.capacity() <= SPARE_MOST && run.glyphs.capacity() <= SPARE_MOST;
+        let room = self.entries.len() + self.spares.len < self.len_limit
+            && self.bytes + self.spares.bytes + bytes <= self.byte_limit;
+        if small && room && Rc::get_mut(&mut run).is_some() {
+            self.spares.push(Spare { text, run });
+        }
+    }
+
+    /// A run for a rich text to compose into: the one kept, or a new one. Nothing else holds it.
+    pub(crate) fn take_composed(&mut self) -> Rc<ShapedRun> {
+        self.composed.take().unwrap_or_default()
+    }
+
+    /// Keeps a text's run that it no longer shows for the next rich text, if nothing else holds it and its glyphs
+    /// take little room. Such a run is no entry of the cache, which holds its own, so a rich text composed it.
+    pub(crate) fn keep_composed(&mut self, mut run: Rc<ShapedRun>) {
+        if Rc::get_mut(&mut run).is_some_and(|r| r.glyphs.capacity() <= SPARE_MOST) {
+            self.composed = Some(run);
+        }
+    }
+
+    /// Called once a frame. Drops entries unused for `keep_frames` once the
+    /// cache is at its entry limit. Over its byte limit it drops entries unused
+    /// for the last few frames only. A scan that keeps most entries raises the
+    /// limits to 1.5 times what it kept, so a cache full of shapes in use is not
+    /// scanned every frame. The spares are given back when no miss took one for
+    /// a while.
     pub(crate) fn collect(&mut self, frame: u64, keep_frames: u64) {
+        self.keep_frames = keep_frames;
+        self.hand_stuck = false;
+        self.settle_spares();
         let over_bytes = self.bytes > self.byte_limit;
-        if self.len <= self.len_limit && !over_bytes {
+        if self.entries.len() < self.len_limit && !over_bytes {
             return;
         }
         #[cfg(test)]
@@ -627,44 +880,56 @@ impl ShapeCache {
             self.scans += 1;
         }
         let keep = if over_bytes { SHAPE_CACHE_BYTE_KEEP_FRAMES } else { keep_frames };
-        let (mut len, mut bytes) = (0, 0);
-        self.entries.retain(|_, bucket| {
-            let any = bucket.retain(|e| frame.saturating_sub(e.last_used) <= keep || Rc::strong_count(&e.run) > 1);
-            if any {
-                len += bucket.as_slice().len();
-                bytes += bucket.as_slice().iter().map(|e| entry_bytes(&e.text, &e.run)).sum::<usize>();
+        let mut at = 0;
+        while at < self.entries.len() {
+            let e = &self.entries[at];
+            if frame.saturating_sub(e.last_used) <= keep || Rc::strong_count(&e.run) > 1 {
+                at += 1;
+            } else {
+                self.remove(at);
             }
-            any
-        });
-        self.len = len;
-        self.bytes = bytes;
-        self.byte_limit = SHAPE_CACHE_BYTE_CAP.max(bytes / 2 * 3);
-        self.len_limit = SHAPE_CACHE_SOFT_CAP.max(len / 2 * 3);
+        }
+        self.byte_limit = SHAPE_CACHE_BYTE_CAP.max(self.bytes / 2 * 3);
+        self.len_limit = SHAPE_CACHE_SOFT_CAP.max(self.entries.len() / 2 * 3);
     }
 
-    /// Drops the entries that no node shows, and the room they took.
+    /// Gives the spares back after `SPARE_QUIET_FRAMES` collections in a row
+    /// in which no miss took one.
+    fn settle_spares(&mut self) {
+        if std::mem::take(&mut self.took_spare) || self.spares.len == 0 {
+            self.quiet = 0;
+            return;
+        }
+        self.quiet += 1;
+        if self.quiet >= SPARE_QUIET_FRAMES {
+            self.spares = Spares::default();
+            self.quiet = 0;
+        }
+    }
+
+    /// Drops the entries that no node shows, the spares, and the room they took.
     pub(crate) fn drop_unused(&mut self) {
-        let (mut len, mut bytes) = (0, 0);
-        self.entries.retain(|_, bucket| {
-            let any = bucket.retain(|e| Rc::strong_count(&e.run) > 1);
-            if any {
-                len += bucket.as_slice().len();
-                bytes += bucket.as_slice().iter().map(|e| entry_bytes(&e.text, &e.run)).sum::<usize>();
+        let mut at = 0;
+        while at < self.entries.len() {
+            if Rc::strong_count(&self.entries[at].run) > 1 {
+                at += 1;
+            } else {
+                self.remove(at);
             }
-            any
-        });
+        }
+        (self.spares, self.quiet, self.composed) = (Spares::default(), 0, None);
         self.entries.shrink_to_fit();
-        (self.len, self.bytes) = (len, bytes);
-        self.byte_limit = SHAPE_CACHE_BYTE_CAP.max(bytes / 2 * 3);
-        self.len_limit = SHAPE_CACHE_SOFT_CAP.max(len / 2 * 3);
+        self.buckets.shrink_to_fit();
+        self.byte_limit = SHAPE_CACHE_BYTE_CAP.max(self.bytes / 2 * 3);
+        self.len_limit = SHAPE_CACHE_SOFT_CAP.max(self.entries.len() / 2 * 3);
     }
 
     #[cfg(test)]
     pub(crate) fn len(&self) -> usize {
-        self.len
+        self.entries.len()
     }
 
-    /// The bytes of the text and glyphs of the cached runs.
+    /// About the bytes of the blocks of the cached runs.
     #[cfg(test)]
     pub(crate) fn bytes(&self) -> usize {
         self.bytes
@@ -695,21 +960,24 @@ impl TextBackend for FakeText {
     }
 
     fn shape(&mut self, font: FontId, size: f32, text: &str) -> ShapedRun {
+        let mut run = ShapedRun::default();
+        self.shape_into(font, size, text, &mut run);
+        run
+    }
+
+    fn shape_into(&mut self, font: FontId, size: f32, text: &str, out: &mut ShapedRun) {
         self.shaped += 1;
         let advance = size * 0.5;
-        let glyphs = text
-            .char_indices()
-            .enumerate()
-            .map(|(i, (byte, ch))| ShapedGlyph {
-                id: fake_glyph_id(ch),
-                x: i as f32 * advance,
-                y: 0.,
-                cluster: byte as u32,
-                font,
-            })
-            .collect::<Vec<_>>();
-        let width = glyphs.len() as f32 * advance;
-        ShapedRun { glyphs, width, metrics: FontMetrics { ascent: size * 0.8, descent: size * 0.2 } }
+        out.glyphs.clear();
+        out.glyphs.extend(text.char_indices().enumerate().map(|(i, (byte, ch))| ShapedGlyph {
+            id: fake_glyph_id(ch),
+            x: i as f32 * advance,
+            y: 0.,
+            cluster: byte as u32,
+            font,
+        }));
+        out.width = out.glyphs.len() as f32 * advance;
+        out.metrics = FontMetrics { ascent: size * 0.8, descent: size * 0.2 };
     }
 
     fn glyph(&mut self, key: GlyphKey) -> Option<AtlasGlyph> {
@@ -1025,7 +1293,7 @@ mod shape_bucket_tests {
     }
 
     fn bytes_of(cache: &ShapeCache) -> usize {
-        cache.entries.values().flat_map(|b| b.as_slice()).map(|e| entry_bytes(&e.text, &e.run)).sum()
+        cache.entries.iter().map(|e| block_bytes(&e.text, &e.run)).sum()
     }
 
     #[test]
@@ -1033,11 +1301,11 @@ mod shape_bucket_tests {
         let mut cache = ShapeCache::default();
         let mut fake = FakeText::default();
         shape(&mut cache, &mut fake, KEY, "a", 0);
-        assert!(matches!(cache.entries[&KEY], Bucket::One(_)));
+        assert!(matches!(cache.buckets[&KEY], Bucket::One(_)));
         shape(&mut cache, &mut fake, KEY, "b", 0);
-        assert!(matches!(&cache.entries[&KEY], Bucket::Many(v) if v.len() == 2));
+        assert!(matches!(&cache.buckets[&KEY], Bucket::Many(v) if v.len() == 2));
         shape(&mut cache, &mut fake, KEY, "c", 0);
-        assert_eq!(cache.entries[&KEY].as_slice().len(), 3);
+        assert_eq!(cache.buckets[&KEY].as_slice().len(), 3);
     }
 
     #[test]
@@ -1102,8 +1370,234 @@ mod shape_bucket_tests {
         let filler = fill(&mut cache, &mut fake, 50);
         cache.collect(60, 20);
         assert_eq!(cache.len(), filler);
-        assert!(!cache.entries.contains_key(&KEY) && !cache.entries.contains_key(&(KEY + 1)));
+        assert!(!cache.buckets.contains_key(&KEY) && !cache.buckets.contains_key(&(KEY + 1)));
         assert_eq!(cache.bytes(), bytes_of(&cache));
+    }
+}
+
+#[cfg(test)]
+mod shape_spare_tests {
+    use super::*;
+    use crate::tests::Rng;
+
+    /// Checks that every entry is in its bucket once, that the buckets point at
+    /// nothing else, and that the byte counts are right.
+    fn check(cache: &ShapeCache) {
+        for (at, e) in cache.entries.iter().enumerate() {
+            let in_bucket = cache.buckets[&e.hash].as_slice().iter().filter(|&&a| a == at as u32).count();
+            assert_eq!(in_bucket, 1, "entry {at} is in its bucket once");
+        }
+        let pointed: usize = cache.buckets.values().map(|b| b.as_slice().len()).sum();
+        assert_eq!(pointed, cache.entries.len());
+        let bytes: usize = cache.entries.iter().map(|e| block_bytes(&e.text, &e.run)).sum();
+        assert_eq!(cache.bytes, bytes);
+        let spare: usize = cache.spares.iter().map(|s| block_bytes(&s.text, &s.run)).sum();
+        assert_eq!(cache.spares.bytes, spare);
+        assert_eq!(cache.spares.len, cache.spares.iter().count());
+        assert!(cache.spares.iter().all(|s| Rc::strong_count(&s.run) == 1));
+    }
+
+    /// A cache at its entry limit, every entry shaped at frame 0 and held by
+    /// nothing, that keeps entries for 10 frames. Returns the address of the
+    /// first entry's run.
+    fn full(cache: &mut ShapeCache, fake: &mut FakeText) -> *const ShapedRun {
+        cache.collect(0, 10);
+        let first = Rc::as_ptr(&cache.shape(fake, FontId(1), 10., "f0", 0));
+        for i in 1..SHAPE_CACHE_SOFT_CAP {
+            cache.shape(fake, FontId(1), 10., &format!("f{i}"), 0);
+        }
+        assert_eq!(cache.len(), SHAPE_CACHE_SOFT_CAP);
+        first
+    }
+
+    #[test]
+    fn a_miss_at_the_entry_limit_drops_an_old_entry_and_takes_its_blocks() {
+        let (mut cache, mut fake) = (ShapeCache::default(), FakeText::default());
+        let first = full(&mut cache, &mut fake);
+        let new = cache.shape(&mut fake, FontId(1), 10., "new", 20);
+        assert_eq!(Rc::as_ptr(&new), first, "the run of the old entry holds the new text");
+        assert_eq!(new.glyphs.len(), 3);
+        assert_eq!(cache.len(), SHAPE_CACHE_SOFT_CAP);
+        let misses = cache.misses;
+        cache.shape(&mut fake, FontId(1), 10., "f0", 20);
+        assert_eq!(cache.misses, misses + 1, "the old entry went");
+        check(&cache);
+    }
+
+    #[test]
+    fn an_entry_a_node_holds_is_not_dropped_at_the_limit() {
+        let (mut cache, mut fake) = (ShapeCache::default(), FakeText::default());
+        full(&mut cache, &mut fake);
+        let held = cache.shape(&mut fake, FontId(1), 10., "f0", 0);
+        let new = cache.shape(&mut fake, FontId(1), 10., "new", 20);
+        assert!(!Rc::ptr_eq(&held, &new));
+        assert!(Rc::ptr_eq(&held, &cache.shape(&mut fake, FontId(1), 10., "f0", 21)));
+        check(&cache);
+    }
+
+    #[test]
+    fn a_hand_that_finds_no_entry_to_drop_waits_for_the_collection_which_raises_the_limit() {
+        let (mut cache, mut fake) = (ShapeCache::default(), FakeText::default());
+        full(&mut cache, &mut fake);
+        cache.shape(&mut fake, FontId(1), 10., "a", 5);
+        assert!(cache.hand_stuck);
+        cache.shape(&mut fake, FontId(1), 10., "b", 5);
+        assert_eq!(cache.len(), SHAPE_CACHE_SOFT_CAP + 2, "nothing was old enough to drop");
+        cache.collect(5, 10);
+        assert!(!cache.hand_stuck);
+        assert_eq!(cache.len(), SHAPE_CACHE_SOFT_CAP + 2);
+        assert!(cache.len_limit > cache.len());
+        check(&cache);
+    }
+
+    #[test]
+    fn a_collection_keeps_the_blocks_of_the_entries_it_drops_within_the_limits() {
+        let (mut cache, mut fake) = (ShapeCache::default(), FakeText::default());
+        full(&mut cache, &mut fake);
+        cache.collect(20, 10);
+        assert_eq!(cache.len(), 0);
+        assert_eq!(cache.spares.len, SHAPE_CACHE_SOFT_CAP, "entries and spares stay within the entry limit");
+        assert!(cache.spares.bytes <= cache.byte_limit);
+        check(&cache);
+    }
+
+    #[test]
+    fn a_long_text_leaves_no_spare() {
+        let (mut cache, mut fake) = (ShapeCache::default(), FakeText::default());
+        drop(cache.shape(&mut fake, FontId(1), 10., &"x".repeat(SPARE_MOST + 1), 0));
+        cache.remove(0);
+        assert_eq!(cache.spares.len, 0);
+        drop(cache.shape(&mut fake, FontId(1), 10., &"x".repeat(SPARE_MOST), 0));
+        cache.remove(0);
+        assert_eq!(cache.spares.len, 1);
+        check(&cache);
+    }
+
+    #[test]
+    fn a_miss_takes_a_spare_with_room_for_its_text() {
+        let (mut cache, mut fake) = (ShapeCache::default(), FakeText::default());
+        cache.collect(0, 10);
+        let long = Rc::as_ptr(&cache.shape(&mut fake, FontId(1), 10., &"l".repeat(40), 0));
+        let short = Rc::as_ptr(&cache.shape(&mut fake, FontId(1), 10., "s", 0));
+        let middle = Rc::as_ptr(&cache.shape(&mut fake, FontId(1), 10., &"m".repeat(20), 0));
+        cache.remove(0);
+        cache.remove(0);
+        cache.remove(0);
+        assert_eq!(cache.spares.len, 3);
+        let text = "t".repeat(18);
+        assert_eq!(Rc::as_ptr(&cache.shape(&mut fake, FontId(1), 10., &text, 1)), middle, "the smallest with room");
+        assert_eq!(Rc::as_ptr(&cache.shape(&mut fake, FontId(1), 10., "a", 1)), short);
+        let text = "t".repeat(100);
+        assert_eq!(Rc::as_ptr(&cache.shape(&mut fake, FontId(1), 10., &text, 1)), long, "the largest there is");
+        check(&cache);
+    }
+
+    #[test]
+    fn at_the_limit_a_miss_drops_an_entry_with_room_for_its_text_when_one_is_near() {
+        let (mut cache, mut fake) = (ShapeCache::default(), FakeText::default());
+        cache.collect(0, 10);
+        let mut long = std::ptr::null();
+        for i in 0..SHAPE_CACHE_SOFT_CAP {
+            let run = if i == 5 {
+                let run = cache.shape(&mut fake, FontId(1), 10., &"l".repeat(40), 0);
+                long = Rc::as_ptr(&run);
+                run
+            } else {
+                cache.shape(&mut fake, FontId(1), 10., &format!("f{i}"), 0)
+            };
+            drop(run);
+        }
+        let text = "n".repeat(30);
+        assert_eq!(Rc::as_ptr(&cache.shape(&mut fake, FontId(1), 10., &text, 20)), long);
+        assert_eq!(cache.len(), SHAPE_CACHE_SOFT_CAP);
+        check(&cache);
+    }
+
+    #[test]
+    fn spares_no_miss_takes_are_given_back() {
+        let (mut cache, mut fake) = (ShapeCache::default(), FakeText::default());
+        full(&mut cache, &mut fake);
+        cache.collect(20, 10);
+        assert!(cache.spares.len > 0);
+        for frame in 21..20 + SPARE_QUIET_FRAMES as u64 {
+            cache.collect(frame, 10);
+        }
+        assert!(cache.spares.len > 0, "the spares stay for a while");
+        cache.shape(&mut fake, FontId(1), 10., "taken", 100);
+        for frame in 100..100 + SPARE_QUIET_FRAMES as u64 {
+            cache.collect(frame, 10);
+            assert!(cache.spares.len > 0, "a miss that took a spare starts the wait again");
+        }
+        cache.collect(200, 10);
+        assert_eq!((cache.spares.len, cache.spares.bytes), (0, 0));
+        assert!(cache.spares.lists.iter().all(|l| l.capacity() == 0));
+    }
+
+    #[test]
+    fn a_text_longer_than_a_spare_takes_none() {
+        let (mut cache, mut fake) = (ShapeCache::default(), FakeText::default());
+        let spare = Rc::as_ptr(&cache.shape(&mut fake, FontId(1), 10., &"s".repeat(SPARE_MOST), 0));
+        cache.remove(0);
+        let long = cache.shape(&mut fake, FontId(1), 10., &"l".repeat(SPARE_MOST + 1), 1);
+        assert_ne!(Rc::as_ptr(&long), spare);
+        assert_eq!(cache.spares.len, 1, "the spare waits for a text it has room for");
+        assert_eq!(Rc::as_ptr(&cache.shape(&mut fake, FontId(1), 10., &"t".repeat(200), 1)), spare);
+        check(&cache);
+    }
+
+    #[test]
+    fn short_texts_do_not_keep_the_rooms_long_texts_left() {
+        let (mut cache, mut fake) = (ShapeCache::default(), FakeText::default());
+        let glyph = std::mem::size_of::<ShapedGlyph>();
+        let room = |text: &String, run: &ShapedRun| text.capacity() + run.glyphs.capacity() * glyph;
+        let mut n = 0;
+        for i in 0..1500 {
+            cache.shape(&mut fake, FontId(1), 10., &format!("{i:0>200}"), 0);
+        }
+        cache.collect(0, 120);
+        for frame in 1..600 {
+            for _ in 0..70 {
+                n += 1;
+                cache.shape(&mut fake, FontId(1), 10., &format!("{}", n + 100_000), frame);
+            }
+            cache.collect(frame, 120);
+            let rooms: usize = cache.entries.iter().map(|e| room(&e.text, &e.run)).sum::<usize>()
+                + cache.spares.iter().map(|s| room(&s.text, &s.run)).sum::<usize>();
+            assert!(cache.bytes + cache.spares.bytes >= rooms, "frame {frame}: the counted bytes cover the rooms");
+            assert!(cache.bytes + cache.spares.bytes <= cache.byte_limit);
+        }
+        assert!(cache.entries.iter().all(|e| e.text.len() == 6));
+        let most = cache.entries.iter().map(|e| e.text.capacity().max(e.run.glyphs.capacity())).max();
+        assert!(most.is_some_and(|most| most <= 2 * SPARE_LEAST), "a short text has room for at most twice its own");
+        check(&cache);
+    }
+
+    #[test]
+    fn random_shapes_drops_and_collections_keep_the_cache_whole_and_right() {
+        let (mut cache, mut fake) = (ShapeCache::default(), FakeText::default());
+        let mut rng = Rng(77);
+        let mut held: Vec<(String, Rc<ShapedRun>)> = Vec::new();
+        for frame in 0..400u64 {
+            for _ in 0..rng.below(12) {
+                let text: String = (0..rng.below(40)).map(|_| char::from(b'a' + rng.below(4) as u8)).collect();
+                // Few buckets, so that texts share them.
+                let run = cache.shape_in(rng.below(8) as u64, &mut fake, FontId(1), 10., &text, frame);
+                assert_eq!(*run, fake.shape(FontId(1), 10., &text), "{text:?}");
+                if rng.below(4) == 0 {
+                    held.push((text, run));
+                }
+            }
+            if rng.below(3) == 0 && !held.is_empty() {
+                held.swap_remove(rng.below(held.len()));
+            }
+            cache.collect(frame, 5);
+            // A small limit, so that the test reaches it.
+            cache.len_limit = 16.max(cache.len() / 2 * 3);
+            check(&cache);
+            for (text, run) in &held {
+                assert_eq!(**run, fake.shape(FontId(1), 10., text), "a held run is never written over");
+            }
+        }
     }
 }
 

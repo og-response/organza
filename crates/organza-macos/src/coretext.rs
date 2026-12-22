@@ -1,5 +1,7 @@
 //! Shaping with CTLine and glyph rasterisation into the Metal atlases.
 
+use std::fmt::Write;
+
 use organza::hash::{FastMap, FastSet};
 use organza::text::{
     AtlasGlyph, FontId, FontMetrics, FontSpec, GlyphKey, SUBPIXEL_VARIANTS, ShapedGlyph, ShapedRun, TextBackend,
@@ -62,6 +64,8 @@ pub struct CoreText {
     /// The fonts asked for without ligatures.
     unjoined: FastSet<FontId>,
     by_name: FastMap<String, FontId>,
+    /// The name of the fallback font being looked up. Only its memory is kept.
+    name: String,
     sized: FastMap<(FontId, u32), AtSize>,
     glyphs: FastMap<GlyphKey, Option<AtlasGlyph>>,
     mask: SharedAtlas,
@@ -149,6 +153,7 @@ impl CoreText {
             by_spec: FastMap::default(),
             unjoined: FastSet::default(),
             by_name: FastMap::default(),
+            name: String::new(),
             sized: FastMap::default(),
             glyphs: FastMap::default(),
             mask: renderer.atlas.clone(),
@@ -206,14 +211,23 @@ impl CoreText {
         }
     }
 
+    /// The face of a fallback font, found by its name. The name is written into a buffer the backend keeps, so a
+    /// face seen before costs no allocation.
     fn concrete_face(&mut self, font: &CTFont) -> FontId {
-        let name = font.postscript_name().to_string();
-        if let Some(&id) = self.by_name.get(&name) {
-            return id;
-        }
-        let id = FontId(self.faces.len() as u32);
-        self.faces.push(Face::Concrete { font: Retained::from(font) });
-        self.by_name.insert(name, id);
+        let mut name = std::mem::take(&mut self.name);
+        name.clear();
+        // Writing into a String cannot fail.
+        let _ = write!(name, "{}", font.postscript_name());
+        let id = match self.by_name.get(name.as_str()) {
+            Some(&id) => id,
+            None => {
+                let id = FontId(self.faces.len() as u32);
+                self.faces.push(Face::Concrete { font: Retained::from(font) });
+                self.by_name.insert(name.clone(), id);
+                id
+            }
+        };
+        self.name = name;
         id
     }
 
@@ -358,9 +372,20 @@ impl TextBackend for CoreText {
     }
 
     fn shape(&mut self, font: FontId, size: f32, text: &str) -> ShapedRun {
+        let mut run = ShapedRun { glyphs: Vec::with_capacity(text.len()), ..ShapedRun::default() };
+        self.shape_into(font, size, text, &mut run);
+        run
+    }
+
+    /// Writes the glyphs into `out.glyphs`, which keeps its memory. The Rust side then allocates nothing for a
+    /// text whose glyphs fit and that needs no fallback face it has not seen before.
+    fn shape_into(&mut self, font: FontId, size: f32, text: &str, out: &mut ShapedRun) {
         let AtSize { font: ct, attributes, metrics } = self.sized(font, size).clone();
+        out.glyphs.clear();
+        out.width = 0.;
+        out.metrics = metrics;
         if text.is_empty() {
-            return ShapedRun { glyphs: Vec::new(), width: 0., metrics };
+            return;
         }
         let string = CFString::from_text(text);
         let line = CTLine::new(&CFAttributedString::new(&string, &attributes));
@@ -373,7 +398,7 @@ impl TextBackend for CoreText {
         utf16_to_byte.push(text.len() as u32);
         // Only text that can join characters asks Foundation for composed sequences.
         let composed = (!never_joins(text)).then(|| string.as_ns());
-        let mut glyphs = Vec::with_capacity(text.len());
+        let glyphs = &mut out.glyphs;
         for run in line.runs() {
             let n = run.len();
             if n == 0 {
@@ -409,8 +434,7 @@ impl TextBackend for CoreText {
         if utf16_to_byte.capacity() <= MAX_KEPT {
             self.bytes = utf16_to_byte;
         }
-        let width = line.width() as f32;
-        ShapedRun { glyphs, width, metrics }
+        out.width = line.width() as f32;
     }
 
     fn glyph(&mut self, key: GlyphKey) -> Option<AtlasGlyph> {
