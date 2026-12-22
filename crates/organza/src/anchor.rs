@@ -22,6 +22,8 @@ pub enum AnchorAlign {
     Start,
     /// The overlay's centre is the anchor's centre.
     Center,
+    /// The overlay's right edge is the anchor's right edge.
+    End,
 }
 
 /// Ties an overlay to a node: it sits under the node and follows it.
@@ -130,6 +132,7 @@ fn place(a: Rect, size: Size, window: Size, anchor: &Anchor, may_cover: bool) ->
     let across = match anchor.align {
         AnchorAlign::Start => a.x,
         AnchorAlign::Center => a.x + (a.w - w) / 2.,
+        AnchorAlign::End => a.x + a.w - w,
     };
     let left = across.min(window.w - EDGE - w).max(EDGE);
     // Each side starts or ends at least EDGE inside the window, even when the anchor lies at or past an edge.

@@ -99,3 +99,4 @@ and [ROADMAP.md](ROADMAP.md#done).
   reader, and on again.
 - `Ui::dismiss_on_resize`: an overlay at a point is dismissed when the window changes its size. A context menu is.
 - A screen reader can press a control or a list item that has an `on_press` and no `on_click`.
+- `AnchorAlign::End`: an overlay with its right edge on the right edge of its anchor.

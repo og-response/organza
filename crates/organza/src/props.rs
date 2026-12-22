@@ -522,7 +522,7 @@ fn an_anchored_overlay_stays_in_the_window_and_is_never_cut_to_a_strip() {
         let k = [1., 1., 0.5, 1.5][rng.below(4)];
         let (w, h) = (10. + rng.below(150) as f32, 10. + rng.below(win_h as usize + 100) as f32);
         let may_cover = i % 2 == 0;
-        let align = if rng.below(2) == 0 { AnchorAlign::Start } else { AnchorAlign::Center };
+        let align = [AnchorAlign::Start, AnchorAlign::Center, AnchorAlign::End][rng.below(3)];
         let a = Slot::default();
         let mut u = Ui::new(
             Box::new(FakeText::default()),
@@ -558,7 +558,11 @@ fn an_anchored_overlay_stays_in_the_window_and_is_never_cut_to_a_strip() {
         let below_room = win_h - EDGE - (y1 + 4.).max(EDGE);
         let above_room = (y0 - 4.).min(win_h - EDGE) - EDGE;
         if w <= win_w - 2. * EDGE {
-            let across = if align == AnchorAlign::Start { x0 } else { (x0 + x1) / 2. - w / 2. };
+            let across = match align {
+                AnchorAlign::Start => x0,
+                AnchorAlign::Center => (x0 + x1) / 2. - w / 2.,
+                AnchorAlign::End => x1 - w,
+            };
             assert!((b.x - across.min(win_w - EDGE - w).max(EDGE)).abs() <= e, "{here}: across");
         }
         let apart = b.right() <= x0 || b.x >= x1 || b.y >= y1 || b.bottom() <= y0;

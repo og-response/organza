@@ -1159,8 +1159,9 @@ changes its size too, for an overlay that stands at a point, such as a context m
 An overlay can hang from a node with an `Anchor`. It sits `gap` px below the
 anchor's border box, or above it when there is no room below, and follows the
 anchor when the anchor moves, resizes or scrolls. `align` decides where it sits
-across the anchor: `Start` puts its left edge on the anchor's left edge, and
-`Center` puts its centre on the anchor's centre. `match_width` makes it at
+across the anchor: `Start` puts its left edge on the anchor's left edge,
+`Center` puts its centre on the anchor's centre, and `End` its right edge on the
+anchor's right edge. `match_width` makes it at
 least as wide as the anchor. It keeps 8 px from the window's edges, and it is
 never wider than the window less 16 px, unless its own padding and border need
 more. Each edge of an anchor outside the window is held to the window, so only the
