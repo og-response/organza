@@ -5,7 +5,7 @@ use super::block::Block;
 use super::core_graphics::CGImage;
 use super::core_text::CTFont;
 use super::foundation::{NSArray, NSData, NSDictionary, NSNotificationCenter, NSObject, NSString, NSURL};
-use super::geometry::{CGFloat, CGPoint, CGRect, NSRange, bits, constants};
+use super::geometry::{CGFloat, CGPoint, CGRect, CGSize, NSRange, bits, constants};
 use super::messages;
 use super::quartz::{CADisplayLink, CALayer};
 use super::rc::Retained;
@@ -132,7 +132,12 @@ constants! {
     /// The frame and the buttons of a window, as a set of bits.
     NSWindowStyleMask(usize = "Q") "NSWindowStyleMask" {
         Titled = 1 << 0, Closable = 1 << 1, Miniaturizable = 1 << 2, Resizable = 1 << 3,
+        FullScreen = 1 << 14, FullSizeContentView = 1 << 15,
     }
+    /// Whether the title is shown.
+    NSWindowTitleVisibility(isize = "q") "NSWindowTitle" { Hidden = 1 }
+    /// A button of the title bar.
+    NSWindowButton(usize = "Q") "NSWindow" { CloseButton = 0, MiniaturizeButton = 1, ZoomButton = 2 }
     /// Whether some part of a window is on the screen, as a set of bits.
     NSWindowOcclusionState(usize = "Q") "NSWindowOcclusionState" { Visible = 1 << 1 }
     /// Where a view goes among those beside it.
@@ -152,7 +157,9 @@ constants! {
         CapsLock = 1 << 16, Shift = 1 << 17, Control = 1 << 18, Option = 1 << 19, Command = 1 << 20,
     }
     /// What an event is.
-    NSEventType(usize = "Q") "NSEventType" { KeyDown = 10 }
+    NSEventType(usize = "Q") "NSEventType" {
+        LeftMouseDown = 1, LeftMouseUp = 2, MouseMoved = 5, LeftMouseDragged = 6, KeyDown = 10,
+    }
     /// What a drop would do, which the badge at the pointer shows.
     NSDragOperation(usize = "Q") "NSDragOperation" { None = 0, Copy = 1 }
     /// The format of a picture's file.
@@ -186,6 +193,8 @@ object_types! {
     class NSAppearance: NSObject = "OBJC_CLASS_$_NSAppearance";
     /// A window.
     class NSWindow: NSResponder = "OBJC_CLASS_$_NSWindow";
+    /// A display.
+    class NSScreen: NSObject = "OBJC_CLASS_$_NSScreen";
     /// A window beside the ones of the documents.
     class NSPanel: NSWindow = "OBJC_CLASS_$_NSPanel";
     /// The panel that asks where to save.
@@ -250,8 +259,7 @@ messages! {
         ///
         /// # Safety
         ///
-        /// `delegate` follows `NSApplicationDelegate` and outlives the application,
-        /// or is taken away before it goes.
+        /// `delegate` follows `NSApplicationDelegate`. The application refers to it weakly.
         unsafe_call set_delegate(delegate: Option<&Object>) = "setDelegate:";
         /// Asks to become the active application.
         call activate() = "activate";
@@ -298,6 +306,24 @@ messages! {
         call close() = "close";
         call title() -> Retained<NSString> = "title";
         call set_title(title: &NSString) = "setTitle:";
+        call style() -> NSWindowStyleMask = "styleMask";
+        /// Whether the title bar shows what is under it.
+        call set_titlebar_transparent(transparent: bool) = "setTitlebarAppearsTransparent:";
+        call set_title_visibility(visibility: NSWindowTitleVisibility) = "setTitleVisibility:";
+        /// A button of the title bar, or `None` when the window has none of the kind.
+        call standard_button(kind: NSWindowButton) -> Option<Retained<NSView>> = "standardWindowButton:";
+        /// The least size that the user can give the content.
+        call set_least_content(size: CGSize) = "setContentMinSize:";
+        call least_content() -> CGSize = "contentMinSize";
+        /// Gives the window the size of the screen, or its own again.
+        call zoom(sender: Option<&Object>) = "zoom:";
+        call is_zoomed() -> bool = "isZoomed";
+        /// Fills the screen, without the menu bar, or goes back from that.
+        call toggle_full_screen(sender: Option<&Object>) = "toggleFullScreen:";
+        call miniaturize(sender: Option<&Object>) = "miniaturize:";
+        call is_miniaturized() -> bool = "isMiniaturized";
+        /// Moves the window with the pointer until the button goes up, from the press `event`.
+        call drag_with(event: &NSEvent) = "performWindowDragWithEvent:";
         call set_accepts_mouse_moved(accepts: bool) = "setAcceptsMouseMovedEvents:";
         call content_view() -> Option<Retained<NSView>> = "contentView";
         call set_content_view(view: Option<&NSView>) = "setContentView:";
@@ -311,8 +337,7 @@ messages! {
         ///
         /// # Safety
         ///
-        /// `delegate` follows `NSWindowDelegate` and outlives the window, or is taken
-        /// away before it goes.
+        /// `delegate` follows `NSWindowDelegate`. The window refers to it weakly.
         unsafe_call set_delegate(delegate: Option<&Object>) = "setDelegate:";
         /// Moves the window to the middle of the screen.
         call center() = "center";
@@ -332,6 +357,13 @@ messages! {
         call rect_to_screen(rect: CGRect) -> CGRect = "convertRectToScreen:";
         /// `point` of the screen as a point of the window.
         call point_from_screen(point: CGPoint) -> CGPoint = "convertPointFromScreen:";
+    }
+
+    impl NSScreen {
+        /// The display of the window that has the keys, or the first one.
+        main_class_call main() -> Option<Retained<NSScreen>> = "mainScreen";
+        /// The part of the display that the menu bar and the Dock leave free.
+        call visible_frame() -> CGRect = "visibleFrame";
     }
 
     impl NSSavePanel {
@@ -375,6 +407,8 @@ messages! {
         call frame() -> CGRect = "frame";
         /// See [`NSView::frame`].
         call set_frame(frame: CGRect) = "setFrame:";
+        call set_hidden(hidden: bool) = "setHidden:";
+        call is_hidden() -> bool = "isHidden";
         /// The views in this one, an array of [`NSView`]s from the back.
         call subviews() -> Retained<NSArray> = "subviews";
         /// The view that this one is in.
@@ -518,6 +552,22 @@ messages! {
             repeated: bool,
             key_code: u16,
         ) -> Option<Retained<NSEvent>> = "keyEventWithType:location:modifierFlags:timestamp:windowNumber:context:characters:charactersIgnoringModifiers:isARepeat:keyCode:";
+    }
+
+    impl NSEvent {
+        /// A press, a release or a movement of the pointer, as the window server would send it.
+        #[allow(clippy::too_many_arguments, reason = "the method takes as many")]
+        class_call mouse_event(
+            kind: NSEventType,
+            location: CGPoint,
+            flags: NSEventModifierFlags,
+            time: f64,
+            window: isize,
+            context: Option<&Object>,
+            number: isize,
+            clicks: isize,
+            pressure: f32,
+        ) -> Option<Retained<NSEvent>> = "mouseEventWithType:location:modifierFlags:timestamp:windowNumber:context:eventNumber:clickCount:pressure:";
     }
 
     impl NSCursor {

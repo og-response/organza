@@ -8,7 +8,10 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use organza::press;
-use organza::{Cursor, EditCommand, Event, Key, KeyModifiers, Menu, Point, Rect, Size, Trim, Ui};
+use organza::{
+    Corners, Cursor, EditCommand, Event, GlassPanel, Key, KeyModifiers, Menu, Point, Rect, Size, Trim, Ui,
+    WindowCommand,
+};
 
 use crate::access_element::Bridge;
 use crate::file_dialog;
@@ -19,7 +22,7 @@ use crate::menu;
 use crate::renderer::Renderer;
 use crate::sys::appkit::{
     self, NSCursor, NSDragOperation, NSDraggingInfo, NSEvent, NSEventModifierFlags, NSMenuItem, NSPasteboard, NSView,
-    NSWindowOcclusionState, NSWorkspace,
+    NSWindow, NSWindowOcclusionState, NSWindowStyleMask, NSWorkspace,
 };
 use crate::sys::foundation::{
     NSArray, NSAttributedString, NSNotification, NSRunLoop, NSString, NSTimer, NSURL, run_loop_common_modes,
@@ -58,6 +61,9 @@ pub(crate) struct State {
     released: bool,
     /// Waits to trim the memory.
     trim: Option<Retained<NSTimer>>,
+    /// The size of the view in points and its scale, without the zoom of the page.
+    size: Size,
+    scale: f32,
 }
 
 impl State {
@@ -76,6 +82,8 @@ impl State {
         menus: Vec<Menu>,
     ) -> State {
         State {
+            size: ui.viewport(),
+            scale: ui.scale(),
             ui,
             app,
             renderer,
@@ -108,6 +116,8 @@ pub(crate) struct ViewState {
     pub(crate) access: RefCell<Bridge>,
     /// The file paths of the drag over the window, read when it entered.
     files: RefCell<Vec<PathBuf>>,
+    /// The press of the button that is down, from which the page can move the window.
+    pressed: RefCell<Option<Retained<NSEvent>>>,
 }
 
 thread_local! {
@@ -152,6 +162,12 @@ subclass! {
         true
     }
 
+    /// The page says what moves the window. The system's own title bar, when it is not drawn, does not take the
+    /// presses on the page under it.
+    override "mouseDownCanMoveWindow" fn mouse_down_can_move_window(&self) -> bool {
+        false
+    }
+
     own "step:" fn step(&self, _link: &CADisplayLink) {
         self.frame();
     }
@@ -193,19 +209,21 @@ subclass! {
 
     override "mouseDown:" fn mouse_down(&self, event: &NSEvent) {
         let pos = self.position(event);
+        self.state().pressed.replace(Some(Retained::from(event)));
         self.dispatch(event, Event::MouseDown { pos });
     }
 
     override "mouseUp:" fn mouse_up(&self, event: &NSEvent) {
         let pos = self.position(event);
         self.dispatch(event, Event::MouseUp { pos });
+        self.state().pressed.take();
     }
 
     override "scrollWheel:" fn scroll_wheel(&self, event: &NSEvent) {
         let pos = self.position(event);
         let (dx, dy) = (event.scroll_x(), event.scroll_y());
         let factor = if event.has_precise_scroll() { 1. } else { 20. };
-        let delta = Point { x: -(dx * factor) as f32, y: -(dy * factor) as f32 };
+        let delta = self.on_page(Point { x: -(dx * factor) as f32, y: -(dy * factor) as f32 });
         self.dispatch(event, Event::Scroll { pos, delta });
     }
 
@@ -549,10 +567,15 @@ impl OrganzaView {
         if accepted { NSDragOperation::Copy } else { NSDragOperation::None }
     }
 
-    /// Where a drag is, in the view's coordinates.
+    /// Where a drag is on the page.
     fn drag_position(&self, sender: &NSDraggingInfo) -> Point {
         let p = self.point_from(sender.location(), None);
-        Point { x: p.x as f32, y: p.y as f32 }
+        self.on_page(Point { x: p.x as f32, y: p.y as f32 })
+    }
+
+    /// The place on the page of a point of the view, which the page may be zoomed in.
+    pub(crate) fn on_page(&self, p: Point) -> Point {
+        self.read_ui(|ui| ui.window_to_page(p)).unwrap_or(p)
     }
 
     /// Gives the view its state, starts its display link paused until a frame
@@ -585,9 +608,10 @@ impl OrganzaView {
         WINDOW.with(|w| *w.borrow_mut() = Some(view.clone()));
     }
 
+    /// Where the pointer is on the page.
     fn position(&self, event: &NSEvent) -> Point {
         let p = self.point_from(event.location(), None);
-        Point { x: p.x as f32, y: p.y as f32 }
+        self.on_page(Point { x: p.x as f32, y: p.y as f32 })
     }
 
     fn with_state(&self, f: impl FnOnce(&mut State)) {
@@ -658,13 +682,38 @@ impl OrganzaView {
     }
 
     /// Ends the composition of an input that lost the focus (`lost_input`), syncs the access
-    /// tree, and shows the dialog that the page asked for.
+    /// tree, and does what the page asked of the window and the system.
     fn settled(&self, lost_input: bool) {
         if lost_input {
             self.discard_composition();
         }
         self.sync_access();
+        self.obey();
         self.show_file_dialog();
+    }
+
+    /// Does what the page asked of its window. The system calls the view back from here, so no borrow of the state
+    /// may be held.
+    fn obey(&self) {
+        let Some(window) = self.window() else { return };
+        let mut commands = Vec::new();
+        self.with_state(|st| commands = st.ui.take_window_commands());
+        for command in commands {
+            match command {
+                WindowCommand::Minimize => window.miniaturize(None),
+                WindowCommand::ToggleMaximize if window.style().contains(NSWindowStyleMask::FullScreen) => {
+                    window.toggle_full_screen(None);
+                }
+                WindowCommand::ToggleMaximize => window.zoom(None),
+                WindowCommand::Close => window.close(),
+                WindowCommand::Move => {
+                    // The system keeps the release of the button for itself.
+                    if let Some(press) = self.state().pressed.take() {
+                        window.drag_with(&press);
+                    }
+                }
+            }
+        }
     }
 
     /// Shows the next dialog that the page asked for. The system draws the window while it
@@ -811,7 +860,7 @@ impl OrganzaView {
                 text: ui.input_text(id)?.to_string(),
                 selection: ui.input_selection(id)?,
                 marked: ui.input_marked(id),
-                caret: ui.caret_rect(id),
+                caret: ui.caret_rect(id).map(|caret| ui.page_to_window(caret)),
             })
         })
         .flatten()
@@ -831,13 +880,19 @@ impl OrganzaView {
     fn resized(&self) {
         let bounds = self.bounds();
         let scale = self.scale();
+        // A window that fills the screen has a button that gives it its size back, too.
+        let is_large = |window: &NSWindow| window.style().contains(NSWindowStyleMask::FullScreen) || window.is_zoomed();
+        let maximized = self.window().is_some_and(|window| is_large(&window));
         self.with_state(|st| {
             st.layer.set_contents_scale(scale);
             // The targets of a hidden window are made again when it is shown.
             if !st.released {
                 st.layer.set_drawable_size(pixel_size(bounds, scale));
             }
-            st.ui.set_viewport(Size { w: bounds.size.width as f32, h: bounds.size.height as f32 }, scale as f32);
+            st.size = Size { w: bounds.size.width as f32, h: bounds.size.height as f32 };
+            st.scale = scale as f32;
+            st.ui.set_window(st.size, st.scale);
+            st.ui.set_window_maximized(maximized);
         });
     }
 
@@ -859,6 +914,8 @@ impl OrganzaView {
         let info = FrameInfo { frame: st.frames, time: Instant::now() };
         st.ui.advance_to(info.time);
         st.app.frame(&mut st.ui, &info);
+        // The zoom that the app asked for.
+        st.ui.set_window(st.size, st.scale);
         let tick = st.ui.take_tick() && st.visible;
         if !st.ui.wants_frame() || !st.visible {
             if tick {
@@ -885,7 +942,7 @@ impl OrganzaView {
             return;
         }
         st.ui.prepare();
-        let panels = st.ui.glass_panels();
+        let panels = zoomed_panels(&st.ui);
         if let Some(mtm) = MainThreadMarker::new() {
             st.panes.sync(mtm, self, &panels, st.dark_glass);
         }
@@ -957,6 +1014,18 @@ impl OrganzaView {
             }
         });
     }
+}
+
+/// The glass of the page where it is in the window.
+fn zoomed_panels(ui: &Ui) -> Vec<GlassPanel> {
+    let mut panels = ui.glass_panels();
+    for panel in &mut panels {
+        panel.rect = ui.page_to_window(panel.rect);
+        let zoom = ui.zoom();
+        let Corners { tl, tr, br, bl } = panel.radius;
+        panel.radius = Corners { tl: tl * zoom, tr: tr * zoom, br: br * zoom, bl: bl * zoom };
+    }
+    panels
 }
 
 /// The size in device pixels of a view of `bounds` at `scale`.

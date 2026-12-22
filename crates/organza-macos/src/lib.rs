@@ -26,6 +26,7 @@ mod simple_shaper;
 pub mod sys;
 mod view;
 
+use std::io;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -44,8 +45,9 @@ pub use renderer::Renderer;
 use sys::MainThreadMarker;
 pub use sys::Retained;
 use sys::appkit::{
-    NSApplication, NSApplicationActivationPolicy, NSAutoresizingMaskOptions, NSBackingStoreType, NSColor,
-    NSTrackingArea, NSTrackingAreaOptions, NSView, NSWindow, NSWindowStyleMask,
+    NSApplication, NSApplicationActivationPolicy, NSAutoresizingMaskOptions, NSBackingStoreType, NSColor, NSScreen,
+    NSTrackingArea, NSTrackingAreaOptions, NSView, NSWindow, NSWindowButton, NSWindowStyleMask,
+    NSWindowTitleVisibility,
 };
 use sys::foundation::NSString;
 use sys::geometry::{CGRect, CGSize};
@@ -86,13 +88,44 @@ fn is_dark(c: organza::Color) -> bool {
 /// the system's event loop is between the two, and a panic must not pass it.
 pub fn run(options: WindowOptions, build: impl FnOnce(&mut Ui) -> Box<dyn App>) -> ! {
     let mtm = MainThreadMarker::new().expect("run on the main thread");
-    let mut renderer = match Renderer::new() {
-        Ok(renderer) => renderer,
+    let _window = match open(options, build) {
+        Ok(window) => window,
         Err(err) => {
             eprintln!("organza: {err}");
             std::process::exit(1)
         }
     };
+    NSApplication::shared(mtm).run();
+    std::process::exit(0)
+}
+
+/// The points that a window leaves free on a screen that has room for it.
+const SPARE: f64 = 40.;
+
+/// Whether a window of this size in points fits on the main screen, beside the menu bar and the Dock.
+fn has_room(mtm: MainThreadMarker, window: CGSize) -> bool {
+    let Some(screen) = NSScreen::main(mtm) else { return true };
+    let free = screen.visible_frame().size;
+    window.width + SPARE <= free.width && window.height + SPARE <= free.height
+}
+
+/// Gives the page the place of the title bar and its buttons. The window keeps its shadow, its round corners and the
+/// edges that resize it.
+fn take_title_bar(window: &NSWindow) {
+    window.set_titlebar_transparent(true);
+    window.set_title_visibility(NSWindowTitleVisibility::Hidden);
+    for kind in [NSWindowButton::CloseButton, NSWindowButton::MiniaturizeButton, NSWindowButton::ZoomButton] {
+        if let Some(button) = window.standard_button(kind) {
+            button.set_hidden(true);
+        }
+    }
+}
+
+/// Opens the window of [`run`], which lives as long as the answer is kept. The caller runs the system's event loop.
+#[doc(hidden)]
+pub fn open(options: WindowOptions, build: impl FnOnce(&mut Ui) -> Box<dyn App>) -> io::Result<Retained<NSWindow>> {
+    let mtm = MainThreadMarker::new().expect("open a window on the main thread");
+    let mut renderer = Renderer::new()?;
     renderer.set_clear(options.clear);
     let menus = options.menus;
     let app = NSApplication::shared(mtm);
@@ -107,13 +140,22 @@ pub fn run(options: WindowOptions, build: impl FnOnce(&mut Ui) -> Box<dyn App>) 
         menu::install(mtm, &app, &options.title, &menus);
     }
     let rect = CGRect::new(0., 0., options.width, options.height);
-    let style = NSWindowStyleMask::Titled
+    let mut style = NSWindowStyleMask::Titled
         | NSWindowStyleMask::Closable
         | NSWindowStyleMask::Miniaturizable
         | NSWindowStyleMask::Resizable;
+    if !options.decorations {
+        style = style | NSWindowStyleMask::FullSizeContentView;
+    }
     let window = NSWindow::with_content(mtm, rect, style, NSBackingStoreType::Buffered, false);
     window.set_title(&NSString::from_text(&options.title));
     window.set_accepts_mouse_moved(true);
+    if !options.decorations {
+        take_title_bar(&window);
+    }
+    if let Some((width, height)) = options.min_size {
+        window.set_least_content(CGSize { width, height });
+    }
     let view = OrganzaView::new(mtm, rect);
     // The page sits in a plain view, so that the system's glass can go under it.
     let content = NSView::with_frame(mtm, rect);
@@ -129,7 +171,8 @@ pub fn run(options: WindowOptions, build: impl FnOnce(&mut Ui) -> Box<dyn App>) 
     // SAFETY: the view is a responder, which has the methods for the pointer, and the area is its own.
     let area = unsafe { NSTrackingArea::new(rect, tracking, Some(view.as_object()), None) };
     view.add_tracking_area(&area);
-    // SAFETY: the view follows both protocols, and this function keeps it until the process ends.
+    // SAFETY: the view follows both protocols. The window and the application hold their delegate as a weak
+    // reference, which is empty once the view is gone.
     unsafe {
         window.set_delegate(Some(view.as_object()));
         app.set_delegate(Some(view.as_object()));
@@ -147,7 +190,7 @@ pub fn run(options: WindowOptions, build: impl FnOnce(&mut Ui) -> Box<dyn App>) 
     view.set_layer(Some(&layer));
     view.set_wants_layer(true);
 
-    let text = CoreText::new(&renderer);
+    let text = CoreText::with_app_fonts(&renderer, options.fonts);
     let root: El = div().size_full();
     let mut ui =
         Ui::new(Box::new(text), Size { w: options.width as f32, h: options.height as f32 }, scale as f32, root);
@@ -160,6 +203,9 @@ pub fn run(options: WindowOptions, build: impl FnOnce(&mut Ui) -> Box<dyn App>) 
         options.max_fps,
     );
 
+    if options.maximized || options.fit_screen && !has_room(mtm, window.frame().size) {
+        window.zoom(None);
+    }
     if options.activate {
         window.make_key_and_order_front(None);
         app.activate();
@@ -167,8 +213,7 @@ pub fn run(options: WindowOptions, build: impl FnOnce(&mut Ui) -> Box<dyn App>) 
         // Shown in front of the other apps' windows, but never key: the keyboard stays where it was.
         window.order_front_regardless();
     }
-    app.run();
-    std::process::exit(0)
+    Ok(window)
 }
 
 /// The time of frame `frame` (from 1) in a capture that starts at `start`:

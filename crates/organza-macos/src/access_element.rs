@@ -355,9 +355,10 @@ impl OrganzaView {
         self.state().access.borrow().snapshot.node(id).cloned()
     }
 
-    /// The screen rectangle of a node's bounds, in view coordinates. Zero without a window.
+    /// The screen rectangle of a node's bounds on the page. Zero without a window.
     fn screen_rect(&self, bounds: organza::Rect) -> CGRect {
         let Some(window) = self.window() else { return CGRect::ZERO };
+        let bounds = self.read_ui(|ui| ui.page_to_window(bounds)).unwrap_or(bounds);
         let in_view = CGRect::new(bounds.x as f64, bounds.y as f64, bounds.w as f64, bounds.h as f64);
         let in_window = self.rect_to(in_view, None);
         window.rect_to_screen(in_window)
@@ -375,7 +376,7 @@ impl OrganzaView {
         let Some(window) = self.window() else { return self.as_any() };
         let in_window = window.point_from_screen(screen);
         let local = self.point_from(in_window, None);
-        let point = organza::point(local.x as f32, local.y as f32);
+        let point = self.on_page(organza::point(local.x as f32, local.y as f32));
         match self.read_ui(|ui| ui.access_at(point)).flatten() {
             Some(id) => any(self.element_for(id)),
             None => self.as_any(),

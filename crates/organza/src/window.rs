@@ -60,8 +60,6 @@ impl El {
     /// it its size back. What is under it moves the window too, except a node
     /// that takes the press itself: one with a click or drag handler, a link, a
     /// text input, and a node that is focusable, selectable or carries a value.
-    ///
-    /// `organza-desktop` windows do this. `organza-macos` does not yet.
     pub fn window_drag(mut self) -> Self {
         self.handlers.get_or_insert_default().window_drag = true;
         self
@@ -85,8 +83,7 @@ fn takes_press(node: &Node) -> bool {
         })
 }
 
-/// What an app asks of its window, from any handler. `organza-desktop` windows
-/// do it. `organza-macos` does not yet, and nothing happens there.
+/// What an app asks of its window, from any handler.
 impl Ui {
     /// Minimizes the window.
     pub fn minimize_window(&mut self) {

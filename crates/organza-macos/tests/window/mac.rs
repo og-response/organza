@@ -1,0 +1,169 @@
+//! A window whose page draws its own title bar, driven from another thread while the main one runs the system's event
+//! loop. It is shown without taking the keyboard, and every event goes to it alone.
+//!
+//! The end of the window is the end of its process, so the test runs the window in a process of its own and looks at
+//! what that said.
+
+use std::process::Command;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
+
+use organza::{Size, Ui, div, rgb, size};
+use organza_macos::sys::MainThreadMarker;
+use organza_macos::sys::appkit::{
+    NSApplication, NSEvent, NSEventModifierFlags, NSEventType, NSWindow, NSWindowButton, NSWindowStyleMask,
+};
+use organza_macos::sys::dispatch::on_main_queue;
+use organza_macos::sys::geometry::{CGPoint, CGSize};
+use organza_macos::{App, WindowOptions, on_main, run};
+
+/// Says to this program that it is the one with the window.
+const WITH_WINDOW: &str = "ORGANZA_TEST_WINDOW";
+const TITLE: &str = "Its own title bar";
+const THE_END: &str = "the app was told that its window closes";
+const SIZE: (f64, f64) = (400., 300.);
+const LEAST: (f64, f64) = (200., 150.);
+const LIMIT: Duration = Duration::from_secs(10);
+
+static CLICKS: AtomicUsize = AtomicUsize::new(0);
+
+struct Page;
+
+impl App for Page {
+    fn closing(&mut self, _: &mut Ui) {
+        println!("{THE_END}");
+    }
+}
+
+pub fn main() {
+    if std::env::var_os(WITH_WINDOW).is_some() {
+        open()
+    }
+    let program = std::env::current_exe().expect("the path of this program");
+    let output = Command::new(program).env(WITH_WINDOW, "1").output().expect("a process with a window");
+    let said = String::from_utf8_lossy(&output.stdout);
+    print!("{said}{}", String::from_utf8_lossy(&output.stderr));
+    assert!(output.status.success(), "the process with the window ended with {}", output.status);
+    assert!(said.contains(THE_END), "App::closing runs before the window closes");
+}
+
+/// A bar over the whole width that moves the window, with a button of 40 by 32 at its right end.
+fn open() -> ! {
+    let options = WindowOptions {
+        title: TITLE.into(),
+        width: SIZE.0,
+        height: SIZE.1,
+        activate: false,
+        decorations: false,
+        min_size: Some(LEAST),
+        ..Default::default()
+    };
+    std::thread::spawn(|| {
+        if std::panic::catch_unwind(use_window).is_err() {
+            std::process::exit(1);
+        }
+    });
+    run(options, |ui| {
+        let click = |_: &mut Ui, _| {
+            CLICKS.fetch_add(1, Ordering::SeqCst);
+        };
+        let button = div().w(40.).h_full().bg(rgb(0xc04040)).on_click(click);
+        let bar = div().window_drag().w_full().h(32.).flex_row().child(div().flex_1()).child(button);
+        ui.append(ui.root(), div().size_full().bg(rgb(0x204060)).child(bar));
+        Box::new(Page)
+    })
+}
+
+/// What `f` finds in the page, on the main thread.
+fn page<T: Send + 'static>(f: impl FnOnce(&mut Ui) -> T + Send + 'static) -> T {
+    let (tell, hear) = mpsc::channel();
+    on_main(move |ui| tell.send(f(ui)).expect("the test waits"));
+    hear.recv_timeout(LIMIT).expect("the page answers")
+}
+
+/// What `f` finds in the window, on the main thread.
+fn window<T: Send + 'static>(f: impl FnOnce(&NSWindow) -> T + Send + 'static) -> T {
+    let (tell, hear) = mpsc::channel();
+    on_main_queue(move || {
+        let mtm = MainThreadMarker::new().expect("the main queue runs on the main thread");
+        let windows = NSApplication::shared(mtm).windows();
+        let mut windows = windows.iter().filter_map(|window| window.downcast::<NSWindow>().ok());
+        let window = windows.find(|window| window.title().to_string() == TITLE).expect("the window");
+        tell.send(f(&window)).expect("the test waits");
+    });
+    hear.recv_timeout(LIMIT).expect("the window answers")
+}
+
+fn wait(what: &str, mut happened: impl FnMut() -> bool) {
+    let start = Instant::now();
+    while !happened() {
+        assert!(start.elapsed() < LIMIT, "it never happened: {what}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    println!("ok: {what}");
+}
+
+/// Presses the button of the pointer at a place, counted from the upper left corner of the window, and lets it go.
+fn click(x: f64, y: f64) {
+    window(move |window| {
+        let at = CGPoint { x, y: window.frame().size.height - y };
+        for kind in [NSEventType::LeftMouseDown, NSEventType::LeftMouseUp] {
+            let (flags, number) = (NSEventModifierFlags::EMPTY, window.number());
+            let event = NSEvent::mouse_event(kind, at, flags, 0., number, None, 0, 1, 1.).expect("an event");
+            window.send_event(&event);
+        }
+    });
+}
+
+fn viewport() -> (f32, f32) {
+    let Size { w, h } = page(|ui| ui.viewport());
+    (w, h)
+}
+
+fn frame() -> (f64, f64) {
+    let CGSize { width, height } = window(|window| window.frame().size);
+    (width, height)
+}
+
+fn use_window() {
+    wait("a page as large as the window, with no title bar around it", || {
+        viewport() == (400., 300.) && frame() == SIZE
+    });
+    let buttons = [NSWindowButton::CloseButton, NSWindowButton::MiniaturizeButton, NSWindowButton::ZoomButton];
+    let shown = window(move |window| {
+        assert!(window.style().contains(NSWindowStyleMask::FullSizeContentView));
+        let is_shown = |kind| window.standard_button(kind).is_some_and(|button| !button.is_hidden());
+        buttons.into_iter().filter(|&kind| is_shown(kind)).count()
+    });
+    assert_eq!(shown, 0, "buttons of the system");
+    let CGSize { width, height } = window(|window| window.least_content());
+    assert_eq!((width, height), LEAST);
+
+    click(380., 16.);
+    wait("a click where the system has its title bar", || CLICKS.load(Ordering::SeqCst) == 1);
+    click(300., 100.);
+
+    page(|ui| ui.set_zoom(2.));
+    wait("a page of half the size", || viewport() == (200., 150.));
+    assert_eq!(frame(), SIZE, "the window keeps its size");
+    // The button is 80 by 64 points of the window now.
+    click(330., 50.);
+    wait("a click on a page that is zoomed", || CLICKS.load(Ordering::SeqCst) == 2);
+    page(|ui| ui.set_zoom(1.));
+    wait("a page of its own size", || page(|ui| ui.viewport()) == size(400., 300.));
+
+    page(|ui| ui.toggle_maximize_window());
+    wait("a window as large as the screen lets it be", || {
+        page(|ui| ui.window_maximized()) && window(|window| window.is_zoomed()) && frame() != SIZE
+    });
+    page(|ui| ui.toggle_maximize_window());
+    wait("a window of its own size", || !page(|ui| ui.window_maximized()) && frame() == SIZE);
+
+    page(|ui| ui.minimize_window());
+    wait("a window in the Dock", || window(|window| window.is_miniaturized()));
+    // The end of the window is that of the process.
+    on_main(|ui| ui.close_window());
+    std::thread::sleep(LIMIT);
+    panic!("the window does not close");
+}
