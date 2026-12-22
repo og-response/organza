@@ -429,10 +429,10 @@ fn the_whole_page_is_looked_at_only_for_who_waits_for_it() {
     let window = page.known_as(1);
     let bridge = window.bridge().unwrap();
     let id = bridge.now().nodes()[0].id;
-    bridge.look(true);
+    bridge.look();
     let rename = |name: &str| page.ui.borrow_mut().set_access(id, |a| a.label = Some(name.into()));
     rename("a");
-    assert_eq!((bridge.look(false), bridge.stale.get()), (vec![], true), "nobody waits for a name");
+    assert_eq!((bridge.look(), bridge.stale.get()), (vec![], true), "nobody waits for a name");
     let advise = provider(1, None).unwrap().cast::<IRawElementProviderAdviseEvents>().unwrap();
     // SAFETY: the methods take a number, and a list that may be null.
     let count = |event, more: bool| unsafe {
@@ -440,23 +440,17 @@ fn the_whole_page_is_looked_at_only_for_who_waits_for_it() {
         if more { advise.AdviseEventAdded(event, null) } else { advise.AdviseEventRemoved(event, null) }
     };
     assert_eq!(count(event::FOCUS_CHANGED, true), HResult::OK);
-    assert_eq!((bridge.look(false), bridge.stale.get()), (vec![], true), "the focus is known without the page");
+    assert_eq!((bridge.look(), bridge.stale.get()), (vec![], true), "the focus is known without the page");
     page.ui.borrow_mut().focus_visible(id);
-    assert_eq!(bridge.look(false), [Told::Focus(id)], "and is told to whoever waits anywhere");
-    let dialog = Theme::light().open_dialog(&mut page.ui.borrow_mut(), div().w(200.).h(100.));
-    let opened = bridge.look(false);
-    let dialog_node = of(window, Role::Dialog).node.unwrap();
-    assert_eq!(opened, [Told::Opened(dialog_node, event::WINDOW_OPENED)]);
-    page.ui.borrow_mut().close_overlay(dialog);
-    bridge.look(false);
-    rename("b");
-    assert_eq!(bridge.look(true), [Told::Name(id)], "a screen reader runs");
+    assert_eq!(bridge.look(), [Told::Focus(id)], "and is told to whoever waits anywhere");
+    assert_eq!(bridge.look(), [], "once");
     assert_eq!(count(event::MENU_OPENED, true), HResult::OK);
+    bridge.look();
     rename("c");
-    assert_eq!(bridge.look(false), [Told::Name(id)], "a client waits for the events of this window");
+    assert_eq!(bridge.look(), [Told::Name(id)], "a client waits for the events of this window");
     assert_eq!(count(event::MENU_OPENED, false), HResult::OK);
     rename("d");
-    assert_eq!(bridge.look(false), []);
+    assert_eq!((bridge.look(), bridge.stale.get()), (vec![], true));
     assert!(provider(1, Some(id)).unwrap().cast::<IRawElementProviderAdviseEvents>().is_err(), "only the window's own");
 }
 
@@ -680,6 +674,7 @@ mod with_the_system {
         fn DefWindowProcW(window: Hwnd, message: u32, wparam: usize, lparam: isize) -> isize;
         fn GetMessageW(message: *mut Message, window: Hwnd, first: u32, last: u32) -> i32;
         fn DispatchMessageW(message: *const Message) -> isize;
+        fn ShowWindow(window: Hwnd, how: i32) -> i32;
         fn PostMessageW(window: Hwnd, message: u32, wparam: usize, lparam: isize) -> i32;
     }
 
@@ -745,9 +740,20 @@ mod with_the_system {
         unsafe { DefWindowProcW(window, message, wparam, lparam) }
     }
 
-    /// Runs a window that is never shown, until it is told to close, and gives its number at once.
-    /// Its answer is how often its button was pressed.
-    fn window(numbers: mpsc::Sender<usize>) -> u32 {
+    /// How a window of the tests is on the screen.
+    #[derive(Clone, Copy, PartialEq)]
+    enum Showing {
+        Hidden,
+        /// Shown far outside of every screen, without the focus and without a place in the task bar.
+        OffScreen,
+    }
+
+    /// Runs a window until it is told to close. It gives its number at once, and again when the
+    /// system has said that a client waits for its events. The answer is how often its button was pressed.
+    fn window(showing: Showing, numbers: mpsc::Sender<usize>) -> u32 {
+        const NO_ACTIVATE_TOOL: u32 = 0x0800_0080;
+        const SHOW_NO_ACTIVATE: i32 = 4;
+        let (x, y) = if showing == Showing::OffScreen { (-30000, -30000) } else { (37, 53) };
         let page = TestPage::new(1., form());
         PAGE.set(Some(page.clone()));
         let name: Vec<u16> = "organza-access-test\0".encode_utf16().collect();
@@ -769,12 +775,12 @@ mod with_the_system {
                 small_icon: none,
             });
             let window = CreateWindowExW(
-                0,
+                NO_ACTIVATE_TOOL,
                 name.as_ptr(),
                 name.as_ptr(),
                 POPUP,
-                37,
-                53,
+                x,
+                y,
                 400,
                 300,
                 none,
@@ -782,22 +788,32 @@ mod with_the_system {
                 none,
                 ptr::null(),
             );
-            assert!(!window.is_null(), "a window that is not shown");
+            assert!(!window.is_null(), "a window");
             assert!(enter_apartment());
             // Where things are on the screen: the window has no frame, so its page starts at its corner.
             let whole = page.known_as(window as usize);
-            assert_eq!(whole.rect(), Ok(UiaRect { left: 37., top: 53., width: 400., height: 300. }));
+            assert_eq!(whole.rect(), Ok(UiaRect { left: x.into(), top: y.into(), width: 400., height: 300. }));
             let button = of(whole, Role::Button);
             let rect = button.rect().unwrap();
-            assert_eq!((rect.left, rect.top), (37., 53.));
+            assert_eq!((rect.left, rect.top), (x.into(), y.into()));
             assert_eq!(whole.at(rect.left + rect.width - 2., rect.top + rect.height - 2.), Ok(button.node));
-            assert_eq!(whole.at(30., 60.), Ok(None), "beside the window");
+            assert_eq!(whole.at(f64::from(x) - 7., f64::from(y) + 7.), Ok(None), "beside the window");
+            if showing == Showing::OffScreen {
+                ShowWindow(window, SHOW_NO_ACTIVATE);
+            }
             numbers.send(window as usize).unwrap();
+            let mut advised = Some(numbers);
             let mut message = Message::default();
             while GetMessageW(&mut message, none, 0, 0) > 0 && message.message != CLOSE {
                 DispatchMessageW(&message);
                 page.turn();
                 changed(window);
+                if bridge(window as usize).is_some_and(|b| b.listeners.get() > 0)
+                    && let Some(numbers) = advised.take()
+                {
+                    // The other test does not wait for this.
+                    let _ = numbers.send(window as usize);
+                }
             }
             DestroyWindow(window);
             assert!(bridge(window as usize).is_none(), "nothing is kept of a window that closed");
@@ -929,7 +945,7 @@ mod with_the_system {
     fn a_client_of_the_system_reads_the_page_acts_on_it_and_hears_what_changed() {
         let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
         let (numbers, number) = mpsc::channel();
-        let shown = thread::spawn(move || window(numbers));
+        let shown = thread::spawn(move || window(Showing::Hidden, numbers));
         let window = number.recv().unwrap() as Hwnd;
         let client = client();
         // SAFETY: every call gets live interfaces and places for its answer.
@@ -1007,19 +1023,34 @@ mod with_the_system {
         unsafe {
             let screen = Com::made("GetRootElement", |out| client.GetRootElement(out)).unwrap();
             let events = Object::<IUIAutomationEventHandler, Ear>::make(&EVENTS, ear.clone());
-            let focuses = Object::<IUIAutomationFocusChangedEventHandler, Ear>::make(&FOCUSES, ear);
+            let focuses = Object::<IUIAutomationFocusChangedEventHandler, Ear>::make(&FOCUSES, ear.clone());
             client
                 .AddAutomationEventHandler(event::WINDOW_OPENED, screen.as_ptr(), SUBTREE, ptr::null(), events.as_ptr())
                 .ok("AddAutomationEventHandler")
+                .unwrap();
+            let properties = Object::<IUIAutomationPropertyChangedEventHandler, Ear>::make(&PROPERTIES, ear);
+            client
+                .AddPropertyChangedEventHandlerNativeArray(
+                    screen.as_ptr(),
+                    SUBTREE,
+                    ptr::null(),
+                    properties.as_ptr(),
+                    &property::NAME,
+                    1,
+                )
+                .ok("AddPropertyChangedEventHandlerNativeArray")
                 .unwrap();
             client
                 .AddFocusChangedEventHandler(ptr::null(), focuses.as_ptr())
                 .ok("AddFocusChangedEventHandler")
                 .unwrap();
             let (numbers, number) = mpsc::channel();
-            let shown = thread::spawn(move || window(numbers));
+            let shown = thread::spawn(move || window(Showing::OffScreen, numbers));
             let window = number.recv().unwrap() as Hwnd;
+            let long = std::time::Duration::from_secs(10);
+            number.recv_timeout(long).expect("the system says to the new window that a client waits");
             PostMessageW(window, RENAME, 0, 0);
+            wait_for(&heard, property::NAME, NEW_NAME);
             PostMessageW(window, FOCUS, 0, 0);
             wait_for(&heard, event::FOCUS_CHANGED, NEW_NAME);
             PostMessageW(window, OPEN_DIALOG, 0, 0);

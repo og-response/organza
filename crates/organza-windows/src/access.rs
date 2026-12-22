@@ -45,8 +45,8 @@ struct Bridge {
     /// How many events of this window a client waits for that only a look at the
     /// whole page finds.
     listeners: Cell<u32>,
-    /// The node with the focus and the open overlays when the page last changed.
-    front: RefCell<Front>,
+    /// The node that had the focus when the page last changed.
+    focus: Cell<Option<NodeId>>,
 }
 
 thread_local! {
@@ -75,7 +75,7 @@ pub fn answer(window: Hwnd, wparam: usize, lparam: isize, page: &Weak<dyn Page>)
 /// when the Ui is free. It costs one look at a table when nobody has asked for the page.
 pub fn changed(window: Hwnd) {
     let Some(bridge) = bridge(window as usize) else { return };
-    for told in bridge.look(screen_reader_runs()) {
+    for told in bridge.look() {
         tell(window as usize, told);
     }
 }
@@ -90,19 +90,6 @@ pub fn closed(window: Hwnd) {
 
 fn bridge(window: usize) -> Option<Rc<Bridge>> {
     WINDOWS.with_borrow(|windows| windows.get(&window).cloned())
-}
-
-/// What is in front of the user: cheap to look at, unlike the whole page.
-#[derive(Default, PartialEq)]
-struct Front {
-    focus: Option<NodeId>,
-    overlays: Vec<NodeId>,
-}
-
-impl Front {
-    fn of(ui: &Ui) -> Front {
-        Front { focus: ui.focused(), overlays: ui.overlays() }
-    }
 }
 
 /// Something that a screen reader hears.
@@ -130,27 +117,25 @@ impl Bridge {
             stale: Cell::new(true),
             untold: RefCell::default(),
             listeners: Cell::new(0),
-            front: RefCell::default(),
+            focus: Cell::new(None),
         }
     }
 
     /// What is to be told now that the page may have changed.
     ///
-    /// The whole page is looked at only for a client that waits for its events,
-    /// or while a screen reader runs. Some client nearly always waits for the
-    /// focus of the whole screen, and the system does not say to a window that
-    /// opens what was waited for before it. So for everyone else what is in front
-    /// is followed: the focus, and the dialogs and menus that open.
-    fn look(&self, reader: bool) -> Vec<Told> {
+    /// The whole page is looked at only for a client that waits for its events.
+    /// The system says so to a window that is shown, also of clients that waited
+    /// for the whole screen before it. It does not say who waits for the focus,
+    /// and some client nearly always does, so a focus that moved is always told.
+    fn look(&self) -> Vec<Told> {
         self.stale.set(true);
-        let front = self.read(Front::of);
-        let moved = front.is_some_and(|front| self.front.replace(front) != *self.front.borrow());
-        let whole = reader || self.listeners.get() > 0;
+        let moved = self.read(Ui::focused).is_some_and(|focus| self.focus.replace(focus) != focus);
+        let whole = self.listeners.get() > 0;
         if whole || moved {
             self.refresh();
         }
         let mut told = self.untold.take();
-        told.retain(|t| whole || matches!(t, Told::Focus(_) | Told::Opened(..) | Told::Pressed(_)));
+        told.retain(|t| whole || matches!(t, Told::Focus(_) | Told::Pressed(_)));
         told
     }
 

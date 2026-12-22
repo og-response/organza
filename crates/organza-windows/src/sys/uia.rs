@@ -268,15 +268,6 @@ unsafe extern "system" {
     pub fn ClientToScreen(window: Hwnd, place: *mut Place) -> i32;
     pub fn ScreenToClient(window: Hwnd, place: *mut Place) -> i32;
     pub fn GetClientRect(window: Hwnd, edges: *mut Edges) -> i32;
-    fn SystemParametersInfoW(what: u32, number: u32, value: *mut c_void, how: u32) -> i32;
-}
-
-/// Whether a program that reads the screen aloud runs. Such programs say so to the system.
-pub fn screen_reader_runs() -> bool {
-    const GET_SCREEN_READER: u32 = 0x46;
-    let mut runs = 0i32;
-    // SAFETY: the answer is a BOOL, for which there is a place.
-    unsafe { SystemParametersInfoW(GET_SCREEN_READER, 0, (&raw mut runs).cast(), 0) != 0 && runs != 0 }
 }
 
 /// The apartment in which every call comes on the thread that made the object.
