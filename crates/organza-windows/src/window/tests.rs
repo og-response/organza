@@ -4,7 +4,7 @@
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 
 use organza::text::FakeText;
-use organza::{FrameInfo, Size};
+use organza::{FrameInfo, Size, text_input};
 
 use super::*;
 use crate::testing::{in_own_program, on_hidden_desktop};
@@ -17,6 +17,7 @@ unsafe extern "system" {
     fn SendMessageW(window: Hwnd, message: u32, w: usize, l: isize) -> isize;
     safe fn GetWindowRect(window: Hwnd, rect: &mut RECT) -> i32;
     safe fn GetActiveWindow() -> Hwnd;
+    safe fn GetCapture() -> Hwnd;
     safe fn GetWindowTextLengthW(window: Hwnd) -> i32;
 }
 
@@ -27,6 +28,8 @@ unsafe extern "system" {
     fn ReleaseSemaphore(semaphore: Handle, count: i32, last: *mut i32) -> i32;
 }
 
+const WM_XBUTTONUP: u32 = 0x020c;
+
 /// What the page and the canvas were asked for.
 #[derive(Default)]
 struct Log {
@@ -35,6 +38,7 @@ struct Log {
     /// The size of the page in each frame that was drawn, and whether the window was shown then.
     frames: Vec<(Size, bool)>,
     trims: Vec<Trim>,
+    clicks: u32,
     closings: u32,
     /// How many frames the canvas still refuses.
     refuses: u32,
@@ -95,12 +99,22 @@ impl Canvas for Stand {
     }
 }
 
-/// A window with an empty page.
+/// A window with its page: a bar of 30 points that moves the window, with a
+/// button of 40 points at its right end, and then a text input, 40 high and 200 wide.
 struct Stage {
     opened: Opened,
     log: SharedLog,
     on_frame: Rc<RefCell<Option<OnFrame>>>,
     signal: Option<Rc<OwnedHandle>>,
+}
+
+const BUTTON: (f32, f32) = (380., 15.);
+const BAR: (f32, f32) = (100., 15.);
+const INPUT: (f32, f32) = (100., 50.);
+
+/// The argument of a message that holds `point`.
+fn argument_of(point: POINT) -> isize {
+    (usize::from(point.x as u16) | usize::from(point.y as u16) << 16) as isize
 }
 
 fn options() -> WindowOptions {
@@ -120,7 +134,13 @@ impl Stage {
         let (log, on_frame) = (SharedLog::default(), Rc::<RefCell<Option<OnFrame>>>::default());
         let opened = Opened::new(&options).expect("a window");
         let stand = Stand { window: opened.window.handle(), log: log.clone(), signal: signal.clone() };
-        opened.start(options, Box::new(stand), Box::new(FakeText::default()), |_| {
+        opened.start(options, Box::new(stand), Box::new(FakeText::default()), |ui| {
+            let clicks = log.clone();
+            let button = div().absolute().right(0.).top(0.).w(40.).h(30.);
+            let button = button.on_click(move |_, _| clicks.borrow_mut().clicks += 1);
+            let bar = div().w_full().h(30.).window_drag().child(button);
+            let input = text_input("").w(200.).h(40.);
+            ui.append(ui.root(), div().size_full().flex_col().child(bar).child(input));
             Box::new(Page { log: log.clone(), on_frame: on_frame.clone() })
         });
         let stage = Stage { opened, log, on_frame, signal };
@@ -175,6 +195,25 @@ impl Stage {
 
     fn scale(&self) -> f32 {
         border::scale(GetDpiForWindow(self.handle())) as f32
+    }
+
+    /// A place of the page in a message.
+    fn at(&self, (x, y): (f32, f32)) -> isize {
+        let scale = self.scale();
+        argument_of(POINT { x: (x * scale).round() as i32, y: (y * scale).round() as i32 })
+    }
+
+    fn move_to(&self, place: (f32, f32), buttons: usize) {
+        self.send(WM_MOUSEMOVE, buttons, self.at(place));
+        // The system knows that the real pointer is not there, and says so.
+        PeekMessageW(&mut MSG::default(), self.handle(), WM_MOUSELEAVE, WM_MOUSELEAVE, PM_REMOVE);
+    }
+
+    fn click(&self, place: (f32, f32)) {
+        self.move_to(place, 0);
+        self.send(WM_LBUTTONDOWN, MK_LBUTTON, self.at(place));
+        self.send(WM_LBUTTONUP, 0, self.at(place));
+        self.settle();
     }
 
     /// Asks the page something.
@@ -394,6 +433,91 @@ fn a_frame_that_the_window_refuses_is_tried_again_and_each_time_later() {
         assert_eq!(stage.frames(), drawn);
         stage.settle();
         assert_eq!(stage.frames(), drawn + 1);
+    });
+}
+
+#[test]
+fn a_click_is_a_press_and_a_release_on_the_same_place() {
+    on_hidden_desktop(|| {
+        let stage = Stage::new(options());
+        stage.move_to(BUTTON, 0);
+        stage.settle();
+        assert_eq!(stage.window().shape.get(), pointer::shape(stage.ask(|ui| ui.cursor())));
+        stage.send(WM_LBUTTONDOWN, MK_LBUTTON, stage.at(BUTTON));
+        assert_eq!(GetCapture(), stage.handle(), "the window has the pointer until the button is up");
+        stage.send(WM_LBUTTONUP, 0, stage.at(BUTTON));
+        assert!(GetCapture().is_null());
+        stage.settle();
+        assert_eq!(stage.log.borrow().clicks, 1);
+        stage.send(WM_LBUTTONDOWN, MK_LBUTTON, stage.at(BUTTON));
+        stage.move_to((900., -40.), MK_LBUTTON);
+        stage.send(WM_LBUTTONUP, 0, stage.at((900., -40.)));
+        stage.settle();
+        assert_eq!(stage.log.borrow().clicks, 1, "a release outside is no click");
+        stage.send(WM_XBUTTONUP, 0, stage.at(BUTTON));
+        stage.click(BUTTON);
+        assert_eq!(stage.log.borrow().clicks, 2);
+    });
+}
+
+#[test]
+fn a_release_that_went_to_another_window_clicks_nothing() {
+    on_hidden_desktop(|| {
+        let stage = Stage::new(options());
+        stage.move_to(BUTTON, 0);
+        stage.send(WM_LBUTTONDOWN, MK_LBUTTON, stage.at(BUTTON));
+        stage.settle();
+        stage.move_to(BUTTON, 0);
+        stage.settle();
+        assert_eq!(stage.log.borrow().clicks, 0);
+        assert!(GetCapture().is_null());
+        assert!(stage.ask(|ui| ui.pointer()).is_some(), "the pointer is on the page again");
+        stage.click(BUTTON);
+        assert_eq!(stage.log.borrow().clicks, 1);
+    });
+}
+
+#[test]
+fn the_pointer_leaves_the_page() {
+    on_hidden_desktop(|| {
+        let stage = Stage::new(options());
+        stage.move_to(INPUT, 0);
+        stage.settle();
+        assert_eq!(stage.window().shape.get(), IDC_IBEAM);
+        assert_eq!(stage.send(WM_SETCURSOR, 0, HTCLIENT as isize), 1, "the page has its own shape");
+        assert!(stage.ask(|ui| ui.pointer()).is_some());
+        stage.send(WM_MOUSELEAVE, 0, 0);
+        stage.settle();
+        assert!(stage.ask(|ui| ui.pointer()).is_none());
+        stage.move_to(INPUT, 0);
+        stage.settle();
+        assert!(stage.ask(|ui| ui.pointer()).is_some(), "the same place counts after it left");
+    });
+}
+
+#[test]
+fn an_edge_of_a_window_without_decorations_has_the_shape_that_resizes() {
+    on_hidden_desktop(|| {
+        let stage = Stage::new(bare());
+        stage.move_to((2., 150.), 0);
+        stage.settle();
+        assert_eq!(stage.window().shape.get(), IDC_SIZEWE);
+        stage.ask(|ui| ui.toggle_maximize_window());
+        stage.settle();
+        stage.move_to((2., 151.), 0);
+        stage.settle();
+        assert_eq!(stage.window().shape.get(), IDC_ARROW, "a maximized window has no edges");
+    });
+}
+
+#[test]
+fn a_double_press_on_the_bar_maximizes_the_window() {
+    on_hidden_desktop(|| {
+        let stage = Stage::new(bare());
+        stage.click(BAR);
+        stage.click(BAR);
+        assert_ne!(IsZoomed(stage.handle()), 0);
+        assert!(stage.ask(|ui| ui.window_maximized()));
     });
 }
 

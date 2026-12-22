@@ -8,7 +8,7 @@
 
 use std::ptr;
 
-use organza::{Size, WindowOptions};
+use organza::{Point, Size, WindowOptions};
 
 use crate::sys::win32::*;
 use crate::sys::{Handle, Hwnd};
@@ -39,6 +39,11 @@ fn pixels(points: f64, scale: f64) -> i32 {
 /// A size in points, from device pixels.
 pub(crate) fn size_in_points(width: i32, height: i32, scale: f64) -> Size {
     Size { w: (f64::from(width) / scale) as f32, h: (f64::from(height) / scale) as f32 }
+}
+
+/// A point in points, from device pixels.
+pub(crate) fn point_in_points(at: POINT, scale: f64) -> Point {
+    Point { x: (f64::from(at.x) / scale) as f32, y: (f64::from(at.y) / scale) as f32 }
 }
 
 /// Whether the window that `options` asks for fits on a screen of this size in points.
@@ -157,6 +162,12 @@ mod tests {
         assert!(room(1920., 1080., 1.) && room(2560., 1440., 1.25) && room(1440., 940., 1.));
         assert!(!room(1439., 940., 1.) && !room(1440., 939., 1.));
         assert!(!room(1366., 768., 1.) && !room(1024., 768., 1.) && !room(1920., 1080., 1.5));
+    }
+
+    #[test]
+    fn a_device_pixel_point_becomes_a_logical_one() {
+        assert_eq!(point_in_points(POINT { x: 300, y: 150 }, 1.5), Point { x: 200., y: 100. });
+        assert_eq!(point_in_points(POINT { x: -3, y: 0 }, 1.5), Point { x: -2., y: 0. });
     }
 
     #[test]

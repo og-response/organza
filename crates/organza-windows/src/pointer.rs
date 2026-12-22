@@ -1,0 +1,97 @@
+//! The pointer: its shapes, and the wheel.
+
+use std::ptr;
+
+use organza::Cursor;
+use organza_shell::{Edge, Wheel};
+
+use crate::sys::Handle;
+use crate::sys::win32::*;
+
+/// The number of the system's shape for a cursor. Windows has no hands that take
+/// hold of something, so those are the four arrows.
+pub(crate) fn shape(cursor: Cursor) -> u16 {
+    match cursor {
+        Cursor::Default => IDC_ARROW,
+        Cursor::Pointer => IDC_HAND,
+        Cursor::Text => IDC_IBEAM,
+        Cursor::Crosshair => IDC_CROSS,
+        Cursor::Grab | Cursor::Grabbing => IDC_SIZEALL,
+        Cursor::NotAllowed => IDC_NO,
+        Cursor::ResizeX => IDC_SIZEWE,
+        Cursor::ResizeY => IDC_SIZENS,
+    }
+}
+
+/// The number of the system's shape over an edge of the window.
+pub(crate) fn edge_shape(edge: Edge) -> u16 {
+    match edge {
+        Edge::Top | Edge::Bottom => IDC_SIZENS,
+        Edge::Left | Edge::Right => IDC_SIZEWE,
+        Edge::TopLeft | Edge::BottomRight => IDC_SIZENWSE,
+        Edge::TopRight | Edge::BottomLeft => IDC_SIZENESW,
+    }
+}
+
+/// The system's shape of this number. It is shared, and never freed.
+pub(crate) fn load(shape: u16) -> Handle {
+    // SAFETY: a name below 65536 is a number, which the system does not read through.
+    unsafe { LoadCursorW(ptr::null_mut(), ptr::without_provenance(usize::from(shape))) }
+}
+
+/// The movement of a wheel message. A finer wheel sends parts of a line. The
+/// wheel that tilts counts to the right, and Organza to the left.
+pub(crate) fn wheel(message: u32, w: usize) -> Wheel {
+    let lines = f32::from(halves(w).1 as i16) / WHEEL_DELTA;
+    if message == WM_MOUSEHWHEEL { Wheel::Lines { x: -lines, y: 0. } } else { Wheel::Lines { x: 0., y: lines } }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_organza_cursor_has_a_shape_of_the_system() {
+        let shapes = [
+            (Cursor::Default, IDC_ARROW),
+            (Cursor::Pointer, IDC_HAND),
+            (Cursor::Text, IDC_IBEAM),
+            (Cursor::Crosshair, IDC_CROSS),
+            (Cursor::Grab, IDC_SIZEALL),
+            (Cursor::Grabbing, IDC_SIZEALL),
+            (Cursor::NotAllowed, IDC_NO),
+            (Cursor::ResizeX, IDC_SIZEWE),
+            (Cursor::ResizeY, IDC_SIZENS),
+        ];
+        for (cursor, number) in shapes {
+            assert_eq!(shape(cursor), number);
+            assert!(!load(number).is_null(), "the system has {cursor:?}");
+        }
+    }
+
+    #[test]
+    fn every_edge_has_its_shape() {
+        let edges = [
+            (Edge::Top, IDC_SIZENS),
+            (Edge::Bottom, IDC_SIZENS),
+            (Edge::Left, IDC_SIZEWE),
+            (Edge::Right, IDC_SIZEWE),
+            (Edge::TopLeft, IDC_SIZENWSE),
+            (Edge::TopRight, IDC_SIZENESW),
+            (Edge::BottomLeft, IDC_SIZENESW),
+            (Edge::BottomRight, IDC_SIZENWSE),
+        ];
+        for (edge, number) in edges {
+            assert_eq!(edge_shape(edge), number);
+            assert!(!load(number).is_null(), "the system has {edge:?}");
+        }
+    }
+
+    #[test]
+    fn a_wheel_has_two_axes_and_parts_of_a_line() {
+        let turned = |delta: i16| usize::from(delta as u16) << 16 | MK_LBUTTON;
+        assert_eq!(wheel(WM_MOUSEWHEEL, turned(120)), Wheel::Lines { x: 0., y: 1. });
+        assert_eq!(wheel(WM_MOUSEWHEEL, turned(-30)), Wheel::Lines { x: 0., y: -0.25 });
+        assert_eq!(wheel(WM_MOUSEHWHEEL, turned(240)), Wheel::Lines { x: -2., y: 0. });
+    }
+}

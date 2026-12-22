@@ -1,13 +1,18 @@
 //! The window procedure: what the system says becomes [`Event`]s for the page.
 //!
 //! It answers what the system wants to know at once, such as the size of the
-//! page, from the window's own cells. It runs no code of the page or the app,
-//! because the system may call it in the middle of another call: a window that is
-//! maximized by a click is told its new size before that click is over.
+//! page or the shape of the pointer, from the window's own cells. It runs no
+//! code of the page or the app, because the system may call it in the middle of
+//! another call: a window that is maximized by a click is told its new size
+//! before that click is over.
 
 use std::ptr;
 
+use organza::Point;
+use organza_shell::Wheel;
+
 use crate::border;
+use crate::pointer;
 use crate::sys::Hwnd;
 use crate::sys::win32::*;
 use crate::window::Window;
@@ -22,6 +27,16 @@ pub(crate) enum Event {
     Resized,
     /// The window must be drawn again.
     Redraw,
+    /// The pointer moved to this place, in points.
+    Moved(Point),
+    /// The pointer left the window.
+    Left,
+    /// The main button was pressed or released.
+    Button(bool),
+    /// The main button was released over another window, which did not say so.
+    ButtonLost,
+    /// The wheel moved.
+    Wheel(Wheel),
     /// The window closes.
     Close,
 }
@@ -111,6 +126,38 @@ impl Window {
                 self.tell(Event::Close);
                 self.step();
             }
+            WM_MOUSEMOVE => {
+                if w & MK_LBUTTON == 0 && self.pressed.take() {
+                    ReleaseCapture();
+                    self.pointer.set(None);
+                    self.tell(Event::ButtonLost);
+                }
+                self.pointer_at(point_in(l));
+            }
+            WM_MOUSELEAVE => {
+                self.inside.set(false);
+                self.pointer.set(None);
+                self.tell(Event::Left);
+            }
+            WM_LBUTTONDOWN => {
+                self.pointer_at(point_in(l));
+                SetCapture(window);
+                self.pressed.set(true);
+                self.tell(Event::Button(true));
+            }
+            WM_LBUTTONUP => {
+                self.pointer_at(point_in(l));
+                self.pressed.set(false);
+                ReleaseCapture();
+                self.tell(Event::Button(false));
+            }
+            WM_MOUSEWHEEL | WM_MOUSEHWHEEL => {
+                self.tell(Event::Wheel(pointer::wheel(message, w)));
+            }
+            WM_SETCURSOR if halves(l as usize).0 == HTCLIENT => {
+                SetCursor(pointer::load(self.shape.get()));
+                return Some(1);
+            }
             _ => return None,
         }
         Some(0)
@@ -121,6 +168,27 @@ impl Window {
         let mut events = self.events.borrow_mut();
         if event != Event::Resized || events.back() != Some(&Event::Resized) {
             events.push_back(event);
+        }
+    }
+
+    /// The pointer is at `at` in the page, in device pixels.
+    fn pointer_at(&self, at: POINT) {
+        let window = self.handle();
+        let mut page = RECT::default();
+        GetClientRect(window, &mut page);
+        let inside = (0..page.right).contains(&at.x) && (0..page.bottom).contains(&at.y);
+        match (self.inside.replace(inside), inside) {
+            (false, true) => {
+                let size = size_of::<TRACKMOUSEEVENT>() as u32;
+                TrackMouseEvent(&mut TRACKMOUSEEVENT { size, flags: TME_LEAVE, window, hover: 0 });
+            }
+            // It left while the button is down, so the window still has it.
+            (true, false) => self.tell(Event::Left),
+            _ => {}
+        }
+        // The system repeats the last place when a window near it changes.
+        if self.pointer.replace(Some(at)) != Some(at) {
+            self.tell(Event::Moved(border::point_in_points(at, border::scale(GetDpiForWindow(window)))));
         }
     }
 }

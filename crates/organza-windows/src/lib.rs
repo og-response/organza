@@ -10,6 +10,7 @@ mod clipboard;
 mod clock;
 mod headless;
 mod messages;
+mod pointer;
 mod renderer;
 #[doc(hidden)]
 pub mod sys;

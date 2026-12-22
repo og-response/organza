@@ -112,6 +112,14 @@ pub(crate) struct MONITORINFO {
 }
 
 #[repr(C)]
+pub(crate) struct TRACKMOUSEEVENT {
+    pub size: u32,
+    pub flags: u32,
+    pub window: Hwnd,
+    pub hover: u32,
+}
+
+#[repr(C)]
 pub(crate) struct APPBARDATA {
     pub size: u32,
     pub window: Hwnd,
@@ -154,17 +162,41 @@ pub(crate) const WM_PAINT: u32 = 0x000f;
 pub(crate) const WM_CLOSE: u32 = 0x0010;
 pub(crate) const WM_ERASEBKGND: u32 = 0x0014;
 pub(crate) const WM_ENDSESSION: u32 = 0x0016;
+pub(crate) const WM_SETCURSOR: u32 = 0x0020;
 pub(crate) const WM_GETMINMAXINFO: u32 = 0x0024;
 pub(crate) const WM_NCCREATE: u32 = 0x0081;
 pub(crate) const WM_NCDESTROY: u32 = 0x0082;
 pub(crate) const WM_NCCALCSIZE: u32 = 0x0083;
 pub(crate) const WM_NCACTIVATE: u32 = 0x0086;
+pub(crate) const WM_MOUSEMOVE: u32 = 0x0200;
+pub(crate) const WM_LBUTTONDOWN: u32 = 0x0201;
+pub(crate) const WM_LBUTTONUP: u32 = 0x0202;
+pub(crate) const WM_MOUSEWHEEL: u32 = 0x020a;
+pub(crate) const WM_MOUSEHWHEEL: u32 = 0x020e;
+pub(crate) const WM_MOUSELEAVE: u32 = 0x02a3;
 pub(crate) const WM_DPICHANGED: u32 = 0x02e0;
 pub(crate) const WM_GETDPISCALEDSIZE: u32 = 0x02e4;
 /// The first message that a window class has for itself.
 pub(crate) const WM_APP: u32 = 0x8000;
 
+pub(crate) const MK_LBUTTON: usize = 1;
+pub(crate) const WHEEL_DELTA: f32 = 120.;
 pub(crate) const PM_REMOVE: u32 = 1;
+
+// Places in a window.
+pub(crate) const HTCLIENT: u16 = 1;
+
+// The system's cursors, by their numbers.
+pub(crate) const IDC_ARROW: u16 = 32512;
+pub(crate) const IDC_IBEAM: u16 = 32513;
+pub(crate) const IDC_CROSS: u16 = 32515;
+pub(crate) const IDC_SIZENWSE: u16 = 32642;
+pub(crate) const IDC_SIZENESW: u16 = 32643;
+pub(crate) const IDC_SIZEWE: u16 = 32644;
+pub(crate) const IDC_SIZENS: u16 = 32645;
+pub(crate) const IDC_SIZEALL: u16 = 32646;
+pub(crate) const IDC_NO: u16 = 32648;
+pub(crate) const IDC_HAND: u16 = 32649;
 
 // Waiting.
 pub(crate) const INFINITE: u32 = u32::MAX;
@@ -181,6 +213,7 @@ pub(crate) const MDT_EFFECTIVE_DPI: u32 = 0;
 /// `DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2`.
 pub(crate) const PER_MONITOR_AWARE_V2: isize = -4;
 pub(crate) const ABM_GETAUTOHIDEBAREX: u32 = 0x000b;
+pub(crate) const TME_LEAVE: u32 = 2;
 
 #[allow(non_snake_case)]
 #[link(name = "user32", kind = "raw-dylib")]
@@ -233,6 +266,12 @@ unsafe extern "system" {
         flags: u32,
     ) -> u32;
 
+    pub(crate) safe fn SetCapture(window: Hwnd) -> Hwnd;
+    pub(crate) safe fn ReleaseCapture() -> i32;
+    pub(crate) safe fn TrackMouseEvent(track: &mut TRACKMOUSEEVENT) -> i32;
+    pub(crate) fn LoadCursorW(instance: Handle, name: *const u16) -> Handle;
+    pub(crate) safe fn SetCursor(cursor: Handle) -> Handle;
+
 }
 
 #[allow(non_snake_case)]
@@ -272,4 +311,16 @@ unsafe extern "system" {
 /// `text` as the system reads it: UTF-16 that ends with a zero.
 pub(crate) fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain([0]).collect()
+}
+
+/// The low and the high half of a message's argument.
+pub(crate) fn halves(argument: usize) -> (u16, u16) {
+    (argument as u16, (argument >> 16) as u16)
+}
+
+/// A point in a message's argument: each half is a signed number, as a screen
+/// may be to the left of the main one.
+pub(crate) fn point_in(argument: isize) -> POINT {
+    let (x, y) = halves(argument as usize);
+    POINT { x: i32::from(x as i16), y: i32::from(y as i16) }
 }

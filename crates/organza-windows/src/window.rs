@@ -3,6 +3,7 @@
 //! The parts, each in its own module:
 //!
 //! - `messages`: the window procedure. It turns messages into events.
+//! - `pointer`: what the user does.
 //! - `border`: sizes, scales, and a window without decorations.
 //! - `clock`: how the thread sleeps.
 //!
@@ -25,13 +26,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use std::{io, process, ptr};
 
-use organza::{App, Trim, Ui, WindowCommand, WindowOptions, div};
+use organza::{App, Point, Trim, Ui, WindowCommand, WindowOptions, div};
 use organza_shell::{Shell, Turn, queue};
 
 use crate::border::{self, Border};
 use crate::clipboard::SystemClipboard;
 use crate::clock::{self, Clock};
 use crate::messages::{self, Event};
+use crate::pointer;
 use crate::renderer::Renderer;
 use crate::sys::win32::*;
 use crate::sys::{Handle, Hwnd};
@@ -134,6 +136,13 @@ pub(crate) struct Window {
     pub(crate) border: Border,
     /// What the page was not told yet.
     pub(crate) events: RefCell<VecDeque<Event>>,
+    /// The pointer's last place, in device pixels of the page.
+    pub(crate) pointer: Cell<Option<POINT>>,
+    pub(crate) inside: Cell<bool>,
+    /// The number of the pointer's shape.
+    pub(crate) shape: Cell<u16>,
+    /// Whether the main button went down on the page and did not come up yet.
+    pub(crate) pressed: Cell<bool>,
     /// Whether the system can take a frame.
     ready: Cell<bool>,
     /// Whether a message that wakes the loop is under way.
@@ -149,6 +158,10 @@ impl Window {
             handle: Cell::new(ptr::null_mut()),
             border,
             events: RefCell::default(),
+            pointer: Cell::new(None),
+            inside: Cell::new(false),
+            shape: Cell::new(IDC_ARROW),
+            pressed: Cell::new(false),
             ready: Cell::new(true),
             woken: Arc::default(),
             closed: Cell::new(false),
@@ -256,6 +269,7 @@ impl Live {
         if self.obey(window).is_break() {
             return Rest::Forever;
         }
+        self.show_cursor(window);
         let longest = self.drawn + LONGEST_FRAME;
         let rest = match self.canvas.frame_ready() {
             Some(signal) if !window.ready.get() && Instant::now() < longest => Rest::Signal(signal, longest),
@@ -279,6 +293,18 @@ impl Live {
             Event::Resized => self.resize(window),
             Event::Redraw => self.shell.request_frame(),
             Event::Close => self.close(window),
+            Event::Moved(at) => self.shell.pointer_moved(at),
+            Event::Left => self.shell.pointer_left(),
+            Event::Wheel(wheel) => self.shell.wheel(wheel),
+            Event::Button(pressed) => {
+                self.shell.button(pressed);
+            }
+            Event::ButtonLost => {
+                // The pointer leaves first, and the release is outside of the page, so nothing is clicked.
+                self.shell.pointer_left();
+                self.shell.pointer_moved(Point { x: -1., y: -1. });
+                self.shell.button(false);
+            }
         }
     }
 
@@ -316,6 +342,16 @@ impl Live {
         self.shell.resized(border::size_in_points(width, height, scale), scale);
         if let Err(err) = self.canvas.resize(width as u32, height as u32) {
             fail(err);
+        }
+    }
+
+    /// Shows the pointer shape of the page when it changed.
+    fn show_cursor(&mut self, window: &Window) {
+        let edge = self.shell.edge();
+        let ui = self.shell.ui();
+        let shape = edge.map_or_else(|| pointer::shape(ui.cursor()), pointer::edge_shape);
+        if window.shape.replace(shape) != shape && window.inside.get() {
+            SetCursor(pointer::load(shape));
         }
     }
 
