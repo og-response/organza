@@ -1,8 +1,8 @@
 //! Draws the Ui's layers with Direct3D 11, into a window or a picture.
 //!
-//! Direct3D 11 was chosen over 12 by measurement: its driver takes half the memory and
-//! starts sooner, and with one buffer per layer and no constants per call there is
-//! nothing left for the lower interface to save.
+//! Direct3D 11 was chosen over 12 by measurement: its driver takes less memory and starts
+//! sooner, and a frame costs the CPU less. The state of a frame is one buffer per layer and one for
+//! all calls, so there is little that the lower interface could save.
 //!
 //! What lies where:
 //!
