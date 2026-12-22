@@ -15,6 +15,9 @@ use std::borrow::Cow;
 use std::cell::OnceCell;
 use std::ptr;
 
+use organza_shell::text::faces::Style;
+
+use super::face::Face;
 use crate::sys::com::{Com, IUnknown, IUnknownVtable, Object};
 use crate::sys::dwrite::{
     self, AxisRange, AxisValue, FontProperty, IDWriteFactory2, IDWriteFactory5, IDWriteFactory6, IDWriteFont,
@@ -53,7 +56,7 @@ fn wide(text: &str) -> Vec<u16> {
 }
 
 /// The fonts a text may use.
-pub(super) struct Fonts {
+pub struct Fonts {
     pub factory: Com<IDWriteFactory6>,
     app: Option<Families>,
     system: Option<Families>,
@@ -80,14 +83,14 @@ impl Fonts {
 
     /// The face for a family, a weight and a style: of the family `name` if there is one, or else of the system's own
     /// text, or else of any family, one without serifs if its name says so. `None` when there is no font at all.
-    pub fn face(&self, name: Option<&str>, weight: u16, italic: bool) -> Option<Com<IDWriteFontFace5>> {
+    pub fn face(&self, name: Option<&str>, style: Style) -> Option<Face> {
         let named = |name: &[u16]| self.sources().find_map(|families| families.family(name));
         let family = name
             .and_then(|name| named(&wide(name)))
             .or_else(|| named(&UI_FAMILY))
             .or_else(|| self.sources().find_map(|f| f.families().find(|f| family_name(f).contains("Sans"))))
             .or_else(|| self.sources().find_map(|f| f.families().next()))?;
-        face_in(&family, weight, italic)
+        face_in(&family, style).map(Face::new)
     }
 
     /// The font that the system draws the characters of `source` from `at` with, up to `end`, and how many UTF-16
@@ -99,9 +102,9 @@ impl Fonts {
         source: &Com<IDWriteTextAnalysisSource>,
         at: u32,
         end: u32,
-        style: (u16, bool),
+        style: Style,
         emoji: bool,
-    ) -> (u32, Option<Com<IDWriteFontFace5>>) {
+    ) -> (u32, Option<Face>) {
         if emoji {
             return self.look_in(&EMOJI_FAMILY, source, at, end, style);
         }
@@ -118,14 +121,14 @@ impl Fonts {
         source: &Com<IDWriteTextAnalysisSource>,
         at: u32,
         end: u32,
-        (weight, italic): (u16, bool),
-    ) -> (u32, Option<Com<IDWriteFontFace5>>) {
+        style: Style,
+    ) -> (u32, Option<Face>) {
         let nothing = (end - at, None);
         let Some(system) = &self.system else { return nothing };
         let Some(fallback) = self.fallback.get_or_init(|| self.system_fallback()) else { return nothing };
         let axes = [
-            AxisValue { axis: tag(*b"wght"), value: f32::from(weight) },
-            AxisValue { axis: tag(*b"ital"), value: f32::from(u8::from(italic)) },
+            AxisValue { axis: tag(*b"wght"), value: f32::from(style.weight) },
+            AxisValue { axis: tag(*b"ital"), value: f32::from(u8::from(style.italic)) },
         ];
         let (mut length, mut scale, mut face) = (0, 1., ptr::null_mut());
         // SAFETY: the source and the collection are alive, the source holds a text at least `end` units long, the
@@ -149,7 +152,7 @@ impl Fonts {
         if answer.ok("MapCharacters").is_err() || length == 0 {
             return nothing;
         }
-        (length.min(end - at), face.map(unsimulated))
+        (length.min(end - at), face.map(|face| Face::new(unsimulated(face))))
     }
 
     fn system_fallback(&self) -> Option<Com<IDWriteFontFallback1>> {
@@ -161,11 +164,11 @@ impl Fonts {
     }
 
     /// The first font of the app with every character of `text`, those that show nothing left out by the caller.
-    pub fn app_face_with(&self, text: &[u32], weight: u16, italic: bool) -> Option<Com<IDWriteFontFace5>> {
+    pub fn app_face_with(&self, text: &[u32], style: Style) -> Option<Face> {
         self.app.iter().flat_map(Families::families).find_map(|family| {
-            let face = face_in(&family, weight, italic)?;
+            let face = face_in(&family, style)?;
             // SAFETY: the call takes any number.
-            text.iter().all(|&c| unsafe { face.HasCharacter(c) } != 0).then_some(face)
+            text.iter().all(|&c| unsafe { face.HasCharacter(c) } != 0).then(|| Face::new(face))
         })
     }
 
@@ -177,7 +180,7 @@ impl Fonts {
 
     /// Every font that is installed, as its file has it.
     #[cfg(test)]
-    pub fn every_face(&self) -> Vec<Com<IDWriteFontFace5>> {
+    pub fn every_face(&self) -> Vec<Face> {
         let fonts = |family: Com<IDWriteFontFamily>| {
             // SAFETY: the count is the family's own, and the call writes an owned font.
             let get = move |i| unsafe { Com::made("GetFont", |out| family.GetFont(i, out)) }.ok();
@@ -186,7 +189,7 @@ impl Fonts {
         };
         let face = |font: Com<IDWriteFont>| {
             // SAFETY: the call writes an owned face.
-            unsafe { Com::made("CreateFontFace", |out| font.CreateFontFace(out)) }.ok()?.cast().ok()
+            unsafe { Com::made("CreateFontFace", |out| font.CreateFontFace(out)) }.ok()?.cast().ok().map(Face::new)
         };
         self.system.iter().flat_map(Families::families).flat_map(fonts).filter_map(face).collect()
     }
@@ -342,7 +345,7 @@ fn family_name(family: &IDWriteFontFamily) -> String {
 /// The font of `family` nearest to what is asked for: first by its width, then by its style, then by its weight.
 /// Between two weights at the same distance it is the lighter one up to 500, and the bolder one above. A font that the
 /// system would make bold or slanted by itself does not count.
-fn nearest(family: &IDWriteFontFamily, weight: u16, italic: bool) -> Option<Com<IDWriteFont>> {
+fn nearest(family: &IDWriteFontFamily, Style { weight, italic }: Style) -> Option<Com<IDWriteFont>> {
     let weight = i32::from(weight);
     let rank = |font: &IDWriteFont| {
         // SAFETY: the calls take nothing.
@@ -364,13 +367,13 @@ fn nearest(family: &IDWriteFontFamily, weight: u16, italic: bool) -> Option<Com<
 }
 
 /// The face of `family` for a weight and a style.
-fn face_in(family: &IDWriteFontFamily, weight: u16, italic: bool) -> Option<Com<IDWriteFontFace5>> {
-    let font = nearest(family, weight, italic)?;
-    face_of(&font, weight, italic)
+fn face_in(family: &IDWriteFontFamily, style: Style) -> Option<Com<IDWriteFontFace5>> {
+    let font = nearest(family, style)?;
+    face_of(&font, style)
 }
 
 /// The face of `font`, at `weight` if it is variable.
-fn face_of(font: &IDWriteFont, weight: u16, italic: bool) -> Option<Com<IDWriteFontFace5>> {
+fn face_of(font: &IDWriteFont, Style { weight, italic }: Style) -> Option<Com<IDWriteFontFace5>> {
     // SAFETY: the call writes an owned face.
     let face: Com<IDWriteFontFace> = unsafe { Com::made("CreateFontFace", |out| font.CreateFontFace(out)) }.ok()?;
     let face: Com<IDWriteFontFace5> = face.cast().ok()?;

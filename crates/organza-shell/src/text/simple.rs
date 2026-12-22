@@ -1,13 +1,13 @@
-//! Organza's own shaping of simple text, which gives what DirectWrite gives without calling it, and allocates nothing.
+//! Organza's own shaping of simple text, which gives what the system gives without calling it, and allocates nothing.
 //!
-//! The [`SimplePlan`] of a font's tables says which strings DirectWrite shapes with no more than the font's own
+//! The [`SimplePlan`] of a font's tables says which strings the system shapes with no more than the font's own
 //! glyphs, the substitutions that the plan follows and the advances of pairs. The advances are learned from the
-//! texts that DirectWrite has shaped, at no cost but a look at its answer:
+//! texts that the system has shaped, at no cost but a look at its answer:
 //!
 //! - An advance is known by the script, the character and the one after it, in the design units of the font. It is the
 //!   same at every size, so a face learns a pair once.
-//! - DirectWrite gives punctuation, digits and spaces the script of the letter before them, and those at the start
-//!   the script of the first letter. It shapes the letters of each script by themselves: the glyph before a letter of
+//! - Punctuation, digits and spaces have the script of the letter before them, and those at the start
+//!   that of the first letter. A system shapes the letters of each script by themselves: the glyph before a letter of
 //!   another script has the advance of a last glyph, and no substitution looks past it.
 //! - An answer teaches only when it is what the fast path would give: a run for each stretch of one script, one
 //!   glyph for each character with the glyph of the plan, no offsets, and advances of whole units. A face with
@@ -24,13 +24,12 @@ use organza::text::{FontId, ShapedGlyph, ShapedRun};
 use super::faces::{Features, features_of};
 use super::script::Script;
 use super::shape::Shaper;
-use crate::sys::dwrite::GlyphOffset;
 
 /// The most advances kept for one face. A face that has learned more starts over.
-pub(super) const MAX_PAIRS: usize = 1 << 13;
+pub const MAX_PAIRS: usize = 1 << 13;
 
-/// The longest text in bytes that the fast path takes. A run of DirectWrite's path is not cut before that.
-pub(super) const MAX_TEXT: usize = super::shape::MAX_RUN;
+/// The longest text in bytes that the fast path takes. A run of the system's path is not cut before that.
+pub const MAX_TEXT: usize = super::shape::MAX_RUN;
 
 /// The character after the last one of a script. Every fast character is below it.
 const END: u32 = 0x3FFF;
@@ -131,7 +130,7 @@ struct Learned {
 
 /// What the fast path did with a text.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Fast {
+pub enum Fast {
     /// The run is written.
     Shaped,
     /// The plan takes the text, but an advance is not known yet.
@@ -142,7 +141,7 @@ pub(super) enum Fast {
 
 /// What the faces have learned, and the memory of the text being shaped.
 #[derive(Default)]
-pub(super) struct Simple {
+pub struct Simple {
     /// By the number of the font.
     faces: Vec<Learned>,
     /// The glyphs of the plan for the text looked at last, one for each character, and those of a part of it.
@@ -207,7 +206,7 @@ impl Simple {
         }
     }
 
-    /// Writes the glyphs that `plan` has for `text` to the list. DirectWrite substitutes the glyphs of each script by
+    /// Writes the glyphs that `plan` has for `text` to the list. A system substitutes the glyphs of each script by
     /// themselves. `false` when the fast path cannot take the text.
     fn substitute(&mut self, plan: &SimplePlan, text: &str) -> bool {
         self.glyphs.clear();
@@ -227,7 +226,7 @@ impl Simple {
         matches!(fits, Ok(true))
     }
 
-    /// Learns the advances of `text`, which [`Simple::shape`] just called unknown, from what DirectWrite gave for it.
+    /// Learns the advances of `text`, which [`Simple::shape`] just called unknown, from what the system gave for it.
     pub fn learn(&mut self, font: FontId, text: &str, plan: &SimplePlan, shaper: &Shaper) {
         let index = font.0 as usize;
         if self.faces.len() <= index {
@@ -249,13 +248,11 @@ impl Simple {
     }
 
     /// How many advances of `font` are known.
-    #[cfg(test)]
     pub fn known(&self, font: FontId) -> usize {
         self.faces.get(font.0 as usize).map_or(0, |learned| learned.pairs.len() + learned.changed.len())
     }
 
     /// How many faces disagreed with what they had learned.
-    #[cfg(test)]
     pub fn disagreed(&self) -> usize {
         self.faces.iter().filter(|learned| learned.off).count()
     }
@@ -313,7 +310,7 @@ impl Learned {
         shaper: &Shaper,
         lessons: &mut Vec<Lesson>,
     ) -> Result<(), Stranger> {
-        if !shaper.runs.iter().all(|run| run.font == font && !run.hidden()) {
+        if !shaper.runs.iter().all(|run| run.font == font && !run.script.hidden) {
             return Err(Stranger::Other);
         }
         // Every fast character is one unit of UTF-16, so a glyph for each character is one for each unit too.
@@ -342,7 +339,7 @@ impl Learned {
         let default = features_of(font) == Features::default();
         for (&Lesson { script, this, next, known }, answer) in lessons.iter().zip(&shaper.glyphs) {
             let form = if default { Some(this.1) } else { self.forms.get(&this.1).copied() };
-            let agrees = answer.offset == GlyphOffset::default()
+            let agrees = (answer.along, answer.up) == (0., 0.)
                 && form.is_none_or(|form| form == known.glyph())
                 && self.known(plan, script, this, next).is_none_or(|before| before == known);
             if !agrees {

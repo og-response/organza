@@ -3,7 +3,8 @@
 //! to draw, the closures other threads queue for the window ([`queue`]), what a
 //! screen reader is told of a page that changed ([`access`]), and what a renderer
 //! needs on every system, where its [`calls`] land, and for a software adapter
-//! the [`damage`] of a frame, its [`partial`] redraw and its [`batch`]es.
+//! the [`damage`] of a frame, its [`partial`] redraw and its [`batch`]es. The setting of
+//! [`text`] is here too, but for what each system does for it.
 //! No window, no GPU, no `unsafe` and no other crate, so all of it is tested headless.
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
@@ -16,5 +17,6 @@ mod keys;
 pub mod partial;
 pub mod queue;
 mod shell;
+pub mod text;
 
 pub use shell::{Edge, KeyName, KeyPress, Modifiers, Shell, Turn, Wheel};

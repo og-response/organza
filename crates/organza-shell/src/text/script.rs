@@ -1,12 +1,15 @@
 //! The scripts of simple text: Latin, Greek and Cyrillic.
 
-/// The script that DirectWrite gives a character.
+/// The script of a character that the fast path knows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Script {
+pub enum Script {
     /// That of the letters near it.
     Common,
+    /// The Latin letters.
     Latin,
+    /// The Greek ones.
     Greek,
+    /// The Cyrillic ones.
     Cyrillic,
 }
 

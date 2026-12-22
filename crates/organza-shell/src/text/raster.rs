@@ -4,8 +4,7 @@
 //! the change of the covered area from there to the right end of the row. The sums of a row are then the areas
 //! themselves, exact but for the rounding, and no pixel is looked at that no line passes near.
 
-use super::outline::Step;
-use crate::sys::dwrite::{Bounds, PointF};
+use super::outline::{Bounds, Point, Step};
 
 /// How far a line may be from the curve it stands for, in pixels.
 const FAR: f32 = 0.01;
@@ -15,7 +14,7 @@ const MAX_LINES: f32 = 64.;
 
 /// From the design units of a font, y up, to pixels, y down.
 #[derive(Clone, Copy, Debug)]
-pub(super) struct Placed {
+pub struct Placed {
     /// How many pixels a design unit is.
     pub scale: f32,
     /// How far the origin is to the right of a whole pixel.
@@ -23,17 +22,17 @@ pub(super) struct Placed {
 }
 
 impl Placed {
-    fn apply(self, p: PointF) -> PointF {
-        PointF { x: p.x * self.scale + self.shift, y: -p.y * self.scale }
+    fn apply(self, p: Point) -> Point {
+        Point { x: p.x * self.scale + self.shift, y: -p.y * self.scale }
     }
 }
 
 /// The memory that a shape is drawn in.
 #[derive(Default)]
-pub(super) struct Raster {
+pub struct Raster {
     /// The outline to draw, in design units.
     pub steps: Vec<Step>,
-    lines: Vec<[PointF; 2]>,
+    lines: Vec<[Point; 2]>,
     /// The change of the covered area at each pixel, with one more at the end of each row.
     changes: Vec<f32>,
     /// The coverage of the shape drawn last, row by row.
@@ -45,7 +44,7 @@ impl Raster {
     /// number of pixels.
     pub fn measure(&mut self, placed: Placed) -> Option<Bounds> {
         self.lines.clear();
-        let mut at = PointF::default();
+        let mut at = Point::default();
         for &step in &self.steps {
             let from = at;
             match step {
@@ -66,20 +65,20 @@ impl Raster {
                     curve(&mut self.lines, bend / 4., from, end, |t| {
                         let u = 1. - t;
                         let mix = |p: f32, a: f32, q: f32| u * u * p + 2. * u * t * a + t * t * q;
-                        PointF { x: mix(from.x, a.x, end.x), y: mix(from.y, a.y, end.y) }
+                        Point { x: mix(from.x, a.x, end.x), y: mix(from.y, a.y, end.y) }
                     });
                 }
                 Step::Cubic(a, b, p) => {
                     let (a, b) = (placed.apply(a), placed.apply(b));
                     at = placed.apply(p);
                     let end = at;
-                    let bend = |p: PointF, a: PointF, b: PointF| (p.x - 2. * a.x + b.x).hypot(p.y - 2. * a.y + b.y);
+                    let bend = |p: Point, a: Point, b: Point| (p.x - 2. * a.x + b.x).hypot(p.y - 2. * a.y + b.y);
                     curve(&mut self.lines, bend(from, a, b).max(bend(a, b, end)) * 0.75, from, end, |t| {
                         let u = 1. - t;
                         let mix = |p: f32, a: f32, b: f32, q: f32| {
                             u * u * u * p + 3. * u * t * (u * a + t * b) + t * t * t * q
                         };
-                        PointF { x: mix(from.x, a.x, b.x, end.x), y: mix(from.y, a.y, b.y, end.y) }
+                        Point { x: mix(from.x, a.x, b.x, end.x), y: mix(from.y, a.y, b.y, end.y) }
                     });
                 }
             }
@@ -111,7 +110,7 @@ impl Raster {
         self.changes.resize(stride * height, 0.);
         let (left, top) = (bounds.left as f32, bounds.top as f32);
         for &[a, b] in &self.lines {
-            let inside = |p: PointF| PointF { x: p.x - left, y: p.y - top };
+            let inside = |p: Point| Point { x: p.x - left, y: p.y - top };
             line(&mut self.changes, (width, height), inside(a), inside(b));
         }
         self.coverage.clear();
@@ -136,7 +135,7 @@ impl Raster {
 }
 
 /// Adds lines for a curve `bend` pixels from its chord, whose points `at` gives.
-fn curve(lines: &mut Vec<[PointF; 2]>, bend: f32, from: PointF, end: PointF, at: impl Fn(f32) -> PointF) {
+fn curve(lines: &mut Vec<[Point; 2]>, bend: f32, from: Point, end: Point, at: impl Fn(f32) -> Point) {
     // A curve with a place that is no number is one line, which `measure` finds.
     let count = (bend / FAR).sqrt().ceil().clamp(1., MAX_LINES) as usize;
     let mut last = from;
@@ -150,7 +149,7 @@ fn curve(lines: &mut Vec<[PointF; 2]>, bend: f32, from: PointF, end: PointF, at:
 
 /// Adds what the line from `a` to `b` changes, both inside the `width` by `height` pixels of `changes`, whose rows have
 /// one more at the end.
-fn line(changes: &mut [f32], (width, height): (usize, usize), a: PointF, b: PointF) {
+fn line(changes: &mut [f32], (width, height): (usize, usize), a: Point, b: Point) {
     if a.y == b.y {
         return;
     }
@@ -192,7 +191,7 @@ fn line(changes: &mut [f32], (width, height): (usize, usize), a: PointF, b: Poin
 }
 
 /// Whether no side of `bounds` is longer than `most`.
-pub(super) fn fits(bounds: Bounds, most: usize) -> bool {
+pub fn fits(bounds: Bounds, most: usize) -> bool {
     let most = most as i32;
     bounds.right - bounds.left <= most && bounds.bottom - bounds.top <= most
 }
@@ -205,7 +204,7 @@ mod tests {
 
     /// The steps of polygons whose corners are `(x, y)` with y up.
     fn polygons(all: &[&[(f32, f32)]]) -> Vec<Step> {
-        let point = |&(x, y): &(f32, f32)| PointF { x, y };
+        let point = |&(x, y): &(f32, f32)| Point { x, y };
         let one = |corners: &&[(f32, f32)]| {
             let around = corners.iter().skip(1).chain(corners.first()).map(|c| Step::Line(point(c)));
             std::iter::once(Step::Move(point(&corners[0]))).chain(around).collect::<Vec<_>>()
@@ -261,7 +260,7 @@ mod tests {
 
     #[test]
     fn curves_have_the_area_that_geometry_gives() {
-        let point = |x, y| PointF { x, y };
+        let point = |x, y| Point { x, y };
         let area = |steps: Vec<Step>| drawn(steps, WHOLE).1.iter().map(|&c| f64::from(c) / 255.).sum::<f64>();
         // Under a parabola from (0, 0) to (30, 0) with its control point at (15, 30): two thirds of 30 by 15.
         let parabola =

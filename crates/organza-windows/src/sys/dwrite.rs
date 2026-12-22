@@ -100,20 +100,6 @@ pub struct PointF {
     pub y: f32,
 }
 
-/// `RECT`: the pixels from `left` and `top` up to `right` and `bottom`.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Bounds {
-    /// The first column.
-    pub left: i32,
-    /// The first row.
-    pub top: i32,
-    /// The column after the last.
-    pub right: i32,
-    /// The row after the last.
-    pub bottom: i32,
-}
-
 /// `DWRITE_FONT_AXIS_VALUE`: a place on an axis of a variable font.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
