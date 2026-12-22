@@ -1,5 +1,5 @@
 //! Places for the tests of windows, away from the user: a desktop that nobody
-//! sees, and a program of its own.
+//! sees, and a program of its own with another clipboard.
 
 use std::ffi::c_void;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
@@ -9,8 +9,8 @@ use std::sync::mpsc;
 use std::time::Duration;
 use std::{env, process, ptr, thread};
 
-use crate::sys::Handle;
-use crate::sys::win32::wide;
+use crate::sys::win32::{CreateWindowExW, INFINITE, RECT, WaitForSingleObject, wide};
+use crate::sys::{Handle, Hwnd};
 
 const GENERIC_ALL: u32 = 0x1000_0000;
 
@@ -29,6 +29,14 @@ unsafe extern "system" {
         security: *const c_void,
     ) -> Handle;
     safe fn SetThreadDesktop(desktop: Handle) -> i32;
+    fn CreateWindowStationW(name: *const u16, flags: u32, access: u32, security: *const c_void) -> Handle;
+    safe fn SetProcessWindowStation(station: Handle) -> i32;
+}
+
+#[allow(non_snake_case)]
+#[link(name = "kernel32", kind = "raw-dylib")]
+unsafe extern "system" {
+    fn CreateMutexW(security: *const c_void, owned: i32, name: *const u16) -> Handle;
 }
 
 /// Moves this thread to a new desktop, which the user does not see.
@@ -61,15 +69,62 @@ pub(crate) fn on_hidden_desktop(test: impl FnOnce() + Send + 'static) {
     }
 }
 
-/// Runs `test` in a program of its own, on such a desktop, and gives what it said
-/// and how it ended. `name` is the full name of the test that calls this.
-pub(crate) fn in_own_program(name: &str, test: impl FnOnce()) -> Option<Output> {
+/// An ordinary window of the system, and not one of Organza: for `place` empty it is not shown.
+pub(crate) fn plain_window(place: RECT) -> Hwnd {
+    const WS_POPUP: u32 = 0x8000_0000;
+    const WS_VISIBLE: u32 = 0x1000_0000;
+    let (class, none) = (wide("Static"), ptr::null_mut());
+    let style = if place.width() > 0 { WS_POPUP | WS_VISIBLE } else { WS_POPUP };
+    let RECT { left, top, .. } = place;
+    // SAFETY: the class is the system's, and its name ends with a zero.
+    let window = unsafe {
+        let (width, height) = (place.width(), place.height());
+        CreateWindowExW(0, class.as_ptr(), class.as_ptr(), style, left, top, width, height, none, none, none, none)
+    };
+    assert!(!window.is_null(), "{}", std::io::Error::last_os_error());
+    window
+}
+
+/// Where a program of its own works.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Place {
+    /// On a desktop that nobody sees.
+    Desktop,
+    /// With no user at all: it has another clipboard, and one program at a time.
+    Station,
+}
+
+/// Runs `test` in a program of its own, and gives what it said and how it
+/// ended. `name` is the full name of the test that calls this.
+pub(crate) fn in_own_program(name: &str, place: Place, test: impl FnOnce()) -> Option<Output> {
     if env::var_os(CHILD).is_none_or(|child| child != name) {
         let program = env::current_exe().expect("the tests are a program");
         let args = [name, "--exact", "--nocapture", "--test-threads=1"];
         return Some(Command::new(program).args(args).env(CHILD, name).output().expect("it starts"));
     }
+    if place == Place::Station {
+        // All programs of the user share the station without a name, so they take turns.
+        let name = wide(r"Local\organza-test-station");
+        // SAFETY: the name ends with a zero. A station needs none, and both live
+        // until the program ends, which gives the turn to the next one.
+        let (turn, station) = unsafe {
+            (
+                CreateMutexW(ptr::null(), 0, name.as_ptr()),
+                CreateWindowStationW(ptr::null(), 0, GENERIC_ALL, ptr::null()),
+            )
+        };
+        WaitForSingleObject(turn, INFINITE);
+        assert_ne!(SetProcessWindowStation(station), 0, "{}", std::io::Error::last_os_error());
+    }
     leave_the_desktop();
     test();
     None
+}
+
+/// Runs `test` in a program of its own, and fails as it does.
+pub(crate) fn passes_in_own_program(name: &str, place: Place, test: impl FnOnce()) {
+    if let Some(output) = in_own_program(name, place, test) {
+        let said = [output.stdout, output.stderr].map(|text| String::from_utf8_lossy(&text).into_owned());
+        assert!(output.status.success() && said[0].contains("1 passed"), "{}\n{}", said[0], said[1]);
+    }
 }

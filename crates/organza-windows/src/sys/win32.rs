@@ -289,6 +289,10 @@ pub(crate) const CFS_EXCLUDE: u32 = 0x0080;
 pub(crate) const NI_COMPOSITIONSTR: u32 = 0x0015;
 pub(crate) const CPS_CANCEL: u32 = 0x0004;
 
+// Memory, the clipboard, and drag and drop.
+pub(crate) const GMEM_MOVEABLE: u32 = 0x0002;
+pub(crate) const CF_UNICODETEXT: u16 = 13;
+
 // Waiting.
 pub(crate) const INFINITE: u32 = u32::MAX;
 pub(crate) const QS_TIMER: u32 = 0x0010;
@@ -383,12 +387,24 @@ unsafe extern "system" {
     pub(crate) fn LoadCursorW(instance: Handle, name: *const u16) -> Handle;
     pub(crate) safe fn SetCursor(cursor: Handle) -> Handle;
 
+    pub(crate) safe fn OpenClipboard(window: Hwnd) -> i32;
+    pub(crate) safe fn CloseClipboard() -> i32;
+    pub(crate) safe fn EmptyClipboard() -> i32;
+    pub(crate) safe fn GetClipboardData(format: u32) -> Handle;
+    pub(crate) fn SetClipboardData(format: u32, memory: Handle) -> Handle;
+    pub(crate) safe fn GetClipboardSequenceNumber() -> u32;
+
 }
 
 #[allow(non_snake_case)]
 #[link(name = "kernel32", kind = "raw-dylib")]
 unsafe extern "system" {
     pub(crate) fn GetModuleHandleW(name: *const u16) -> Handle;
+    pub(crate) safe fn GlobalAlloc(flags: u32, bytes: usize) -> Handle;
+    pub(crate) fn GlobalFree(memory: Handle) -> Handle;
+    pub(crate) fn GlobalLock(memory: Handle) -> *mut c_void;
+    pub(crate) fn GlobalUnlock(memory: Handle) -> i32;
+    pub(crate) fn GlobalSize(memory: Handle) -> usize;
     pub(crate) fn CreateWaitableTimerExW(security: *const c_void, name: *const u16, flags: u32, access: u32) -> Handle;
     pub(crate) fn SetWaitableTimer(
         timer: Handle,

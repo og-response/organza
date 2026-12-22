@@ -520,7 +520,7 @@ impl Opened {
         }
         let size = border::size_in_points(width, height, scale);
         let mut ui = Ui::new(text, size, scale as f32, div().size_full());
-        ui.set_clipboard(Box::new(SystemClipboard::default()));
+        ui.set_clipboard(Box::new(SystemClipboard::of(handle)));
         ui.set_window_maximized(IsZoomed(handle) != 0);
         let app = build(&mut ui);
         let mut shell = Shell::new(ui, app, options.menus);

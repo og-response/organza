@@ -7,7 +7,7 @@ use organza::text::FakeText;
 use organza::{FrameInfo, Key, NodeId, Size, Slot, text_input};
 
 use super::*;
-use crate::testing::{in_own_program, on_hidden_desktop};
+use crate::testing::{Place, in_own_program, on_hidden_desktop};
 
 #[allow(non_snake_case)]
 #[link(name = "user32", kind = "raw-dylib")]
@@ -677,7 +677,7 @@ fn the_page_is_drawn_while_the_menu_of_the_window_is_open() {
 #[test]
 fn what_is_queued_runs_while_a_menu_is_open_and_closing_ends_the_menu() {
     let name = "window::tests::what_is_queued_runs_while_a_menu_is_open_and_closing_ends_the_menu";
-    let output = in_own_program(name, || {
+    let output = in_own_program(name, Place::Desktop, || {
         run(WindowOptions { activate: true, ..options() }, |_| {
             std::thread::spawn(|| {
                 // SAFETY: the message opens a menu, and has no pointers.
@@ -943,7 +943,7 @@ fn run_ends_the_program_with_zero_after_one_closing_and_runs_what_was_queued() {
     }
 
     let name = "window::tests::run_ends_the_program_with_zero_after_one_closing_and_runs_what_was_queued";
-    let output = in_own_program(name, || {
+    let output = in_own_program(name, Place::Desktop, || {
         on_main(|_| println!("job 0"));
         run(options(), |ui| {
             println!("built {} by {}", ui.viewport().w, ui.viewport().h);
