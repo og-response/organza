@@ -63,8 +63,14 @@ unsafe extern "system" {
 struct TestWindow(Hwnd);
 
 impl TestWindow {
-    /// The window as an app makes it: with no picture of GDI behind its buffers.
     fn new(width: i32, height: i32) -> TestWindow {
+        let window = TestWindow::not_shown(width, height);
+        window.place(width, height);
+        window
+    }
+
+    /// The window as an app makes it: with no picture of GDI behind its buffers.
+    fn not_shown(width: i32, height: i32) -> TestWindow {
         const NO_REDIRECTION_BITMAP: u32 = 0x20_0000;
         TestWindow::with(NO_REDIRECTION_BITMAP, width, height)
     }
@@ -80,9 +86,7 @@ impl TestWindow {
             CreateWindowExA(style, class, title, POPUP, 0, 0, width, height, none(), none(), none(), none())
         };
         assert!(!window.is_null(), "the system makes no window");
-        let window = TestWindow(window);
-        window.place(width, height);
-        window
+        TestWindow(window)
     }
 
     /// Shows the window at a size, behind every other and without the focus.
@@ -119,6 +123,7 @@ impl TestWindow {
     fn composed(&self, width: usize, height: usize) -> Vec<u8> {
         const TO_AND_VISIBLE_AND_CLIENT_ONLY: u32 = 0x1 | 0x8 | 0x10;
         let mirror = TestWindow::with(0, width as i32, height as i32);
+        mirror.place(width as i32, height as i32);
         let properties = Thumbnail {
             given: TO_AND_VISIBLE_AND_CLIENT_ONLY,
             to: [0, 0, width as i32, height as i32],
@@ -335,6 +340,21 @@ fn a_page_made_while_the_device_is_on_its_way_is_whole_in_the_first_frame() {
         let whole = other.capture(&whole, 200, 130).unwrap();
         assert!(whole.chunks(4).any(|p| p[0] > p[2]), "the icons are there");
         assert!(*last(&renderer) == whole, "software {software}, partial {partial}");
+    }
+}
+
+#[test]
+fn a_window_takes_its_first_frame_before_it_is_shown() {
+    for (software, partial) in WAYS {
+        let window = TestWindow::not_shown(200, 130);
+        let mut renderer = window_renderer(&window, software, partial);
+        renderer.resize(200, 130).unwrap();
+        let ui = turned_ui(1., 17.);
+        show(&mut renderer, &ui);
+        let before = last(&renderer).clone();
+        window.place(200, 130);
+        show(&mut renderer, &ui);
+        assert!(*last(&renderer) == before, "software {software}, partial {partial}");
     }
 }
 
