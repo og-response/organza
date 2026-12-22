@@ -1,7 +1,7 @@
 """Organza against GPUI Fast and GPUI on Windows, all measured from outside the process.
 
     python bench/windows_compare.py [NAME=]ORGANZA_PERF.exe ... [--rivals DIR]
-        [--rounds 5] [--frames 660] [--scenes Spinner,ScrollTable] [--starts 8]
+        [--rounds 5] [--frames 780] [--scenes Spinner,ScrollTable] [--starts 8]
         [--label "discrete GPU"] [--out DIR]
 
 One command prints the tables and keeps them, with every reading, in
@@ -15,16 +15,21 @@ Every scene of every program is a process of its own, and the programs take
 turns within a scene, so a change of the PC's state falls on all of them. What
 is read, by other means than the program's own:
 
-  cycles     QueryProcessCycleTime, the whole process, and QueryThreadCycleTime
-             for the thread of the window. They count at the processor's fixed
-             rate, so a cycle is a unit of time.
+  CPU time   QueryProcessCycleTime, the whole process, and QueryThreadCycleTime
+             for the thread of the window. They count at a fixed rate, by which
+             the script turns them into time.
   GPU time   the running time of the process on every GPU engine, from
              D3DKMTQueryStatistics.
   frames     the presents of the process, from the same call. The frames a
              second that the program itself says it drew stand beside them.
   memory     private bytes and working set, now and at their peak, and the
              dedicated and shared GPU memory of the process.
-  start      from CreateProcess to the first present.
+  start      from CreateProcess until a frame was presented and the window is
+             shown, whichever comes last.
+
+The windows stay behind the others and never take the focus. The lowest rows of
+each reach over the bottom of the screen, where no window can cover them: a
+program may stop drawing when it finds that nobody can see its window.
 
 The machine's hardware is never written down: the results are public.
 
@@ -56,7 +61,6 @@ from windows_memory import (
     MB,
     SW_SHOWNOACTIVATE,
     SWP_NOACTIVATE,
-    SWP_NOMOVE,
     SWP_NOSIZE,
     Counters,
     OnWindow,
@@ -72,6 +76,11 @@ SCENES = (
 ).split()
 RIVALS = {"gpui-fast": ["--auto", "--retention", "on"], "gpui": ["--auto"]}
 WINDOW = (1280, 820)
+# Rows of the page that lie below the screen.
+UNCOVERED = 8
+SM_CYSCREEN = 1
+# The window's own thread moves it, so the script never waits for a busy program.
+SWP_ASYNCWINDOWPOS = 0x4000
 # GPUI's timers run on the system's 15.6 ms grid, so gpui_perf's quotes, due
 # every 16 ms, come every 31 ms, and Organza's every 16 ms. With 15 ms they come
 # on every step of the grid, so that all programs get about 63 a second.
@@ -144,23 +153,6 @@ def wide(result, at):
     return result[at] | result[at + 1] << 32
 
 
-class DeviceIds(C.Structure):
-    _fields_ = [("physical", W.UINT), ("vendor", W.UINT), ("others", W.UINT * 5)]
-
-
-class AdapterQuestion(C.Structure):
-    _fields_ = [("adapter", W.UINT), ("kind", C.c_int), ("data", C.c_void_p), ("size", W.UINT)]
-
-
-DEVICE_IDS, NVIDIA = 31, 0x10DE
-
-
-def vendor(adapter):
-    ids = DeviceIds()
-    question = AdapterQuestion(adapter.handle, DEVICE_IDS, C.addressof(ids), C.sizeof(ids))
-    return ids.vendor if gdi32.D3DKMTQueryAdapterInfo(C.byref(question)) == 0 else 0
-
-
 class Gpus:
     def __init__(self):
         found = AdapterList(0, None)
@@ -169,12 +161,11 @@ class Gpus:
         found.adapters = adapters
         if gdi32.D3DKMTEnumAdapters2(C.byref(found)):
             raise SystemExit("the GPU counters cannot be read")
-        self.adapters, self.clocked = [], []
+        self.adapters = []
         for adapter in adapters[: found.count]:
             result = gpu_query(ADAPTER, adapter.luid)
             if result:
                 self.adapters.append((adapter.luid, result[1]))
-                self.clocked.append(vendor(adapter) == NVIDIA)
 
     def read(self, process):
         """Per adapter: the running time in ns and the presents of `process`."""
@@ -190,23 +181,18 @@ class Gpus:
         return used
 
 
-class GpuClock:
-    """The clock of an NVIDIA GPU, which rises and falls with the load. No other GPU tells it: 0."""
-
-    def __init__(self):
-        self.device = C.c_void_p()
-        try:
-            self.nvml = C.WinDLL("nvml")
-            if self.nvml.nvmlInit_v2() or self.nvml.nvmlDeviceGetHandleByIndex_v2(0, C.byref(self.device)):
-                self.nvml = None
-        except OSError:
-            self.nvml = None
-
-    def mhz(self):
-        clock = C.c_uint(0)
-        if self.nvml:
-            self.nvml.nvmlDeviceGetClockInfo(self.device, 0, C.byref(clock))
-        return clock.value
+def cycle_ns():
+    """How long a cycle of the counters is, from a busy loop. The highest rate is that of a loop that was not interrupted."""
+    thread, rate = kernel32.GetCurrentThread(), 0
+    before, after = C.c_uint64(), C.c_uint64()
+    for _ in range(10):
+        began = time.perf_counter()
+        kernel32.QueryThreadCycleTime(thread, C.byref(before))
+        while time.perf_counter() - began < 0.02:
+            pass
+        kernel32.QueryThreadCycleTime(thread, C.byref(after))
+        rate = max(rate, (after.value - before.value) / (time.perf_counter() - began))
+    return 1e9 / rate
 
 
 def locked():
@@ -314,6 +300,7 @@ class Run:
         startup.dwFlags = subprocess.STARTF_USESHOWWINDOW
         startup.wShowWindow = SW_SHOWNOACTIVATE
         self.samples, self.window, self.took_focus, self.checked = [], None, False, 0
+        self.output = None
         self.began = time.perf_counter()
         self.process = subprocess.Popen(
             command,
@@ -338,7 +325,7 @@ class Run:
         return self.process.poll() is None
 
     def look_for_window(self):
-        """The first window of the showcase's size, put behind the others at once."""
+        """The first window of the showcase's size, put in its place at once."""
 
         def look(window, _):
             pid, size = W.DWORD(), W.RECT()
@@ -349,14 +336,26 @@ class Run:
                     self.window = window
                     self.thread = kernel32.OpenThread(0x0800, False, thread)
                     self.shown = self.now()
-                    user32.SetWindowPos(window, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE)
+                    self.place()
                     return False
             return True
 
         user32.EnumWindows(OnWindow(look), 0)
 
+    def place(self):
+        """Puts the window behind the others, with its lowest rows below the screen, unless it is there."""
+        frame, size, corner = W.RECT(), W.RECT(), W.POINT()
+        user32.GetWindowRect(W.HWND(self.window), C.byref(frame))
+        user32.GetClientRect(W.HWND(self.window), C.byref(size))
+        user32.ClientToScreen(W.HWND(self.window), C.byref(corner))
+        down = user32.GetSystemMetrics(SM_CYSCREEN) + UNCOVERED - corner.y - size.bottom
+        if down:
+            how = SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS
+            user32.SetWindowPos(self.window, HWND_BOTTOM, frame.left, frame.top + down, 0, 0, how)
+
     def check_window(self):
         """Whether the window is there. It must have its size and not be minimised."""
+        self.place()
         size = W.RECT()
         if user32.IsIconic(W.HWND(self.window)):
             raise Failed("the window is minimised")
@@ -385,19 +384,21 @@ class Run:
         psapi.GetProcessMemoryInfo(self.handle, C.byref(counters), counters.cb)
         gpus = self.bench.gpus.read(self.handle)
         if self.alive():
-            self.samples.append((at, process.value, thread.value, gpus, counters, self.bench.clock.mhz()))
+            self.samples.append((at, process.value, thread.value, gpus, counters))
 
     def first_present(self):
-        """The time from the start of the process to its first present, in ms."""
+        """The time from the start of the process until its window shows a frame, in ms."""
         look = 1
         while self.alive() and self.now() < self.bench.args.limit:
             if self.now() > look:
                 look = self.now() + 1
                 self.stop_if_disturbed()
-            if any(presents for _, presents in self.bench.gpus.read(self.handle)):
-                return self.now() * 1e3
             if self.window is None:
                 self.look_for_window()
+            elif any(presents for _, presents in self.bench.gpus.read(self.handle)):
+                shown = self.now() * 1e3
+                self.place()
+                return shown
             time.sleep(0.0005)
         raise Failed("no present was counted")
 
@@ -417,6 +418,9 @@ class Run:
             time.sleep(every)
 
     def end(self):
+        """Ends the process, if it runs. What it printed is kept."""
+        if self.output is not None:
+            return
         if self.alive():
             self.process.terminate()
         self.output = self.process.communicate()[0].decode("utf-8", "replace")
@@ -425,16 +429,12 @@ class Run:
     def between(self, first, last):
         """What the process used a second between two of its samples."""
         span = last[0] - first[0]
-        clocks = [sample[5] for sample in self.samples if first[0] <= sample[0] <= last[0]]
         gpu = [(b[0] - a[0], b[1] - a[1]) for a, b in zip(first[3], last[3])]
-        time_ns = sum(time_ns for time_ns, _ in gpu)
-        clocked = sum(time_ns for (time_ns, _), clocked in zip(gpu, self.bench.gpus.clocked) if clocked)
         return {
             "presents": sum(presents for _, presents in gpu) / span,
-            "process": (last[1] - first[1]) / span,
-            "main": (last[2] - first[2]) / span,
-            "gpu_ns": time_ns / span,
-            "gpu_cycles": clocked / span * statistics.mean(clocks) / 1e3,
+            "process_ns": (last[1] - first[1]) * self.bench.cycle_ns / span,
+            "main_ns": (last[2] - first[2]) * self.bench.cycle_ns / span,
+            "gpu_ns": sum(time_ns for time_ns, _ in gpu) / span,
         }
 
 
@@ -450,7 +450,7 @@ class Bench:
         self.args = args
         self.guard = Guard(not args.no_guard)
         self.priority = 0 if args.no_guard else subprocess.NORMAL_PRIORITY_CLASS
-        self.gpus, self.clock = Gpus(), GpuClock()
+        self.gpus, self.cycle_ns = Gpus(), cycle_ns()
         self.programs, self.rows, self.warned = {}, [], set()
         for given in args.organza:
             name, _, path = given.rpartition("=")
@@ -564,30 +564,27 @@ class Bench:
 # presents counted from outside.
 
 SCENE_COSTS = [
-    ("process", "CPU per frame, the whole process", "million cycles", 1e6, True),
-    ("main", "CPU per frame, the window's thread", "million cycles", 1e6, True),
+    ("process_ns", "CPU time per frame, the whole process", "µs", 1e3, True),
+    ("main_ns", "CPU time per frame, the window's thread", "µs", 1e3, True),
     ("gpu_ns", "GPU time per frame, all engines", "µs", 1e3, True),
-    ("gpu_cycles", "GPU work per frame, time × clock", "thousand cycles", 1e3, True),
     ("private", "Private bytes 2.5 s into a scene", "MB", 1, False),
     ("ws", "Working set 2.5 s into a scene", "MB", 1, False),
     ("gpu_dedicated", "Dedicated GPU memory 2.5 s into a scene", "MB", 1, False),
 ]
 PROGRAM_COSTS = [
-    ("start", "start_ms", "Start to the first present, ms"),
-    ("start", "private", "Private bytes at rest, MB"),
-    ("start", "ws", "Working set at rest, MB"),
-    ("start", "gpu_dedicated", "Dedicated GPU memory at rest, MB"),
-    ("start", "gpu_shared", "Shared GPU memory at rest, MB"),
-    ("start", "rest_process", "CPU at rest, cycles a second"),
-    ("start", "rest_presents", "Frames at rest, a second"),
-    ("tour", "peak_private", "Peak private bytes over the nine scenes, MB"),
-    ("tour", "peak_ws", "Peak working set over the nine scenes, MB"),
+    ("start", "start_ms", "Start to the first frame shown, ms", 1),
+    ("start", "private", "Private bytes at rest, MB", 1),
+    ("start", "ws", "Working set at rest, MB", 1),
+    ("start", "gpu_dedicated", "Dedicated GPU memory at rest, MB", 1),
+    ("start", "gpu_shared", "Shared GPU memory at rest, MB", 1),
+    ("start", "rest_process_ns", "CPU time at rest, ms a second", 1e6),
+    ("start", "rest_presents", "Frames at rest, a second", 1),
+    ("tour", "peak_private", "Peak private bytes over the nine scenes, MB", 1),
+    ("tour", "peak_ws", "Peak working set over the nine scenes, MB", 1),
 ]
 
 
 def number(value):
-    if abs(value) >= 1e5:
-        return f"{number(value / 1e6)}M"
     return f"{value:.0f}" if abs(value) >= 100 else f"{value:.1f}" if abs(value) >= 10 else f"{value:.2f}"
 
 
@@ -637,8 +634,10 @@ class Report:
 
     def per_program(self):
         lines = []
-        for kind, key, label in PROGRAM_COSTS:
-            found = {name: self.values(name, kind, key) for name in self.programs}
+        for kind, key, label, scale in PROGRAM_COSTS:
+            found = {}
+            for name in self.programs:
+                found[name] = {n: value / scale for n, value in self.values(name, kind, key).items()}
             if any(found.values()):
                 lines.append(self.line(label, label, found, lambda _, key=key: key != "rest_presents"))
         sizes = {name: {0: size / MB} for name, size in self.sizes.items()}
@@ -698,7 +697,7 @@ def main():
     parser.add_argument("organza", nargs="+", metavar="[NAME=]EXE", help="organza-perf; ratios are against the first")
     parser.add_argument("--rivals", default=os.environ.get("ORGANZA_RIVALS", r"\organza-bench\bin"))
     parser.add_argument("--rounds", type=int, default=5)
-    parser.add_argument("--frames", type=int, default=660, help="display ticks measured in each scene")
+    parser.add_argument("--frames", type=int, default=780, help="display ticks measured in each scene")
     parser.add_argument("--starts", type=int, default=8, help="starts of each program; every other one rests after it")
     parser.add_argument("--tours", type=int, default=2, help="rounds with all scenes in one process, for the peak")
     parser.add_argument("--scenes", type=lambda s: [x for x in SCENES if x in s.split(",")], default=SCENES)

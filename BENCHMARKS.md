@@ -623,141 +623,236 @@ not held, and single runs differ by 2 times and more, so read the ratios as roug
 ## On Windows, with a window and a GPU, against GPUI Fast and GPUI
 
 Measured on 22 December 2026 on a desktop PC with a discrete GPU and a 240 Hz display, at
-scale 1. Organza is main (2a8f49b) with two changes to `organza-perf` alone: its window
-opens without taking the focus, and it no longer spins for 50 ms before its first frame to
-set its own clock. GPUI Fast is 0790213 with retained views on, GPUI is gpui-pre 0.3.7 from
-the same source. Organza is built with Rust 1.98.0, the other two with 1.100.1, since they
-need 1.100. No framework is patched. One command makes the tables:
+scale 1. Organza draws with its own window, Direct3D 11 renderer and text (`organza-windows`,
+at ebbbc3e). *Before* is main at 2a8f49b, which drew with wgpu, winit and cosmic-text, with
+two changes to `organza-perf` alone: its window opens without taking the focus, and it does
+not spin for 50 ms before its first frame to set its own clock. The new build has both.
+GPUI Fast is 0790213 with retained views on, GPUI is gpui-pre 0.3.7 from the same source.
+Organza is built with Rust 1.98.0, the other two with 1.100.1, since they need 1.100. No
+framework is patched. One command makes the tables:
 
 ```sh
 python bench/windows_compare.py path/to/organza-perf.exe
 ```
 
 `gpui_perf` reports no CPU time and no memory on Windows, so
-[`bench/windows_compare.py`](bench/windows_compare.py) reads all three programs from outside,
-by the same calls:
+[`bench/windows_compare.py`](bench/windows_compare.py) reads all programs from outside, by
+the same calls:
 
 - **One process per scene and program**, the programs taking turns within a scene, five
   rounds. A scene is read for 2 s, from 0.5 s after its first present.
-- **CPU**: `QueryProcessCycleTime`, all threads. The cycles tick at the processor's fixed
-  rate, so they are time and not work: a million is about 0.24 ms here.
+- **CPU time**: `QueryProcessCycleTime`, all threads. Its cycles tick at a fixed rate, by
+  which the script turns them into time.
 - **Frames**: the presents of the process as the graphics kernel counts them
   (`D3DKMTQueryStatistics`). They agree with what the programs report, but for WorkspaceHover,
   where the two GPUIs present more frames than they draw.
 - **GPU time**: the running time of the process on all engines, from the same call.
 - **Memory**: private bytes, working set, and the GPU memory of the process.
-- **Start**: from `CreateProcess` to the first present, eight starts after one that does not
-  count. A picture of the window right after that present holds the page, in all three.
-- The windows are 1280 × 820, not minimised, and behind the others. Each process is told to
-  run at full speed there.
+- **Start**: from `CreateProcess` until a frame was presented and the window is shown, eight
+  starts after one that does not count. A picture of the window 0.1–0.2 s later holds
+  the whole page, in all four.
+- The windows are 1280 × 820, not minimised, and behind the others. Their lowest 8 rows lie
+  below the screen, where nothing covers them: the new window stops drawing when it is
+  covered whole. Each process is told to run at full speed there.
 
 A cell is the median of the rounds. A ratio is the median of the rounds' ratios, with the
 lowest and the highest in brackets. Above 1 Organza is better. "–" means that the two draw at
-different rates, so a cost per frame does not compare. The whole was run twice on the same
-day. The tables are the second run
-([`bench/results/2026-12-22-1521-windows/`](bench/results/2026-12-22-1521-windows/)); where
-the first
-([`bench/results/2026-12-22-1350-windows/`](bench/results/2026-12-22-1350-windows/), before the
-change to the clock) said something else, the text says so.
+different rates, so a cost per frame does not compare. All took turns in the same rounds
+([`bench/results/2026-12-22-1745-windows/`](bench/results/2026-12-22-1745-windows/)). A fifth
+program there is Organza at bca71db, an hour newer: it differs from ebbbc3e in nothing but
+noise. An earlier run is of 5e23925, whose program has the same code as ebbbc3e
+([`bench/results/2026-12-22-1641-windows/`](bench/results/2026-12-22-1641-windows/)).
 
-| | Organza | GPUI Fast | GPUI | GPUI Fast ÷ Organza | GPUI ÷ Organza |
-| --- | --- | --- | --- | --- | --- |
-| Start to the first present, ms | 735 | 234 | 312 | 0.31× (0.29–0.33) | 0.42× (0.39–0.47) |
-| Private bytes at rest, MB | 125 | 80.4 | 100 | 0.65× (0.64–0.65) | 0.80× (0.80–0.81) |
-| Working set at rest, MB | 96.8 | 63.6 | 65.4 | 0.66× (0.65–0.66) | 0.68× (0.67–0.68) |
-| Dedicated GPU memory at rest, MB | 45.5 | 34.1 | 29.8 | 0.75× (0.75–0.75) | 0.65× (0.65–0.65) |
-| Shared GPU memory at rest, MB | 27.9 | 1.54 | 1.21 | 0.06× (0.06–0.06) | 0.04× (0.04–0.04) |
-| CPU at rest, million cycles a second | 9.82 | 36.2 | 119 | 3.68× (3.62–4.03) | 12.17× (11.79–13.95) |
-| Peak private bytes over the nine scenes, MB | 158 | 226 | 126 | 1.44× (1.42–1.46) | 0.80× (0.79–0.80) |
-| Peak working set over the nine scenes, MB | 113 | 169 | 91.2 | 1.49× (1.47–1.51) | 0.81× (0.80–0.81) |
-| Program file, MB | 8.44 | 21.8 | 10.1 | 2.59× | 1.19× |
-
-CPU per frame, the whole process, in million cycles:
-
-| Scenario | Frames a second: Organza / GPUI Fast / GPUI | Organza | GPUI Fast | GPUI | GPUI Fast ÷ Organza | GPUI ÷ Organza |
+| | Before | Organza | GPUI Fast | GPUI | GPUI Fast ÷ Organza | GPUI ÷ Organza |
 | --- | --- | --- | --- | --- | --- | --- |
-| Spinner | 240 / 240 / 169 | 1.25 | 4.37 | 25.5 | 3.49× (3.46–3.54) | – |
-| ScrollSidebar | 240 / 240 / 168 | 1.27 | 3.93 | 25.6 | 3.08× (3.07–3.15) | – |
-| ScrollPage | 240 / 240 / 169 | 1.21 | 2.48 | 25.6 | 2.04× (2.04–2.09) | – |
-| ScrollTable | 240 / 240 / 240 | 1.64 | 4.38 | 14.6 | 2.66× (2.64–2.70) | 8.89× (8.81–8.98) |
-| RefreshTable | 31 / 23 / 23 | 2.93 | 8.27 | 18.5 | – | – |
-| ScrollList | 240 / 240 / 240 | 1.39 | 2.79 | 12.0 | 2.01× (1.97–2.04) | 8.60× (8.54–8.80) |
-| WorkspaceQuotes | 63 / 63 / 63 | 4.52 | 13.9 | 35.0 | 3.08× (2.94–3.28) | 7.77× (7.27–8.22) |
-| WorkspaceScroll | 240 / 240 / 168 | 2.30 | 10.2 | 26.0 | 4.43× (4.42–4.55) | – |
-| WorkspaceHover | 228 / 240 / 174 | 1.89 | 8.25 | 24.7 | – | – |
+| Start to the first frame shown, ms | 784 | 185 | 246 | 305 | 1.29× (1.15–1.38) | 1.65× (1.53–1.76) |
+| Private bytes at rest, MB | 134 | 62.1 | 80.5 | 100 | 1.29× (1.28–1.31) | 1.61× (1.59–1.63) |
+| Working set at rest, MB | 96.6 | 51.9 | 63.6 | 65.4 | 1.22× (1.22–1.23) | 1.26× (1.26–1.26) |
+| Dedicated GPU memory at rest, MB | 45.5 | 22.0 | 34.1 | 29.8 | 1.55× (1.55–1.55) | 1.35× (1.35–1.35) |
+| Shared GPU memory at rest, MB | 27.9 | 1.47 | 1.47 | 1.21 | 1.00× (0.96–1.04) | 0.82× (0.82–0.82) |
+| CPU time at rest, ms a second | 2.34 | 2.14 | 8.76 | 28.6 | 4.10× (3.84–4.31) | 13.47× (12.52–13.79) |
+| Peak private bytes over the nine scenes, MB | 157 | 69.6 | 227 | 126 | 3.26× (3.23–3.28) | 1.82× (1.80–1.83) |
+| Peak working set over the nine scenes, MB | 114 | 60.4 | 168 | 91.6 | 2.78× (2.77–2.79) | 1.52× (1.52–1.52) |
+| Program file, MB | 8.44 | 2.05 | 21.8 | 10.1 | 10.64× | 4.91× |
 
-GPU time per frame, in µs:
+CPU time per frame, the whole process, in µs. Frames a second are Before / Organza /
+GPUI Fast / GPUI:
 
-| Scenario | Organza | GPUI Fast | GPUI | GPUI Fast ÷ Organza | GPUI ÷ Organza |
-| --- | --- | --- | --- | --- | --- |
-| Spinner | 36.6 | 30.3 | 35.4 | 0.87× (0.72–1.16) | – |
-| ScrollSidebar | 36.2 | 30.2 | 33.2 | 0.91× (0.78–1.08) | – |
-| ScrollPage | 33.6 | 30.2 | 35.6 | 0.99× (0.78–1.01) | – |
-| ScrollTable | 40.7 | 62.7 | 41.9 | 1.67× (1.27–1.84) | 0.96× (0.87–1.36) |
-| RefreshTable | 51.5 | 59.0 | 47.7 | – | – |
-| ScrollList | 32.7 | 34.7 | 37.1 | 1.19× (0.85–1.34) | 1.07× (0.98–1.45) |
-| WorkspaceQuotes | 51.5 | 104 | 172 | 2.03× (1.62–2.24) | 3.33× (3.28–3.35) |
-| WorkspaceScroll | 46.2 | 93.4 | 181 | 2.02× (1.77–2.44) | – |
-| WorkspaceHover | 46.4 | 91.8 | 167 | – | – |
+| Scenario | Frames a second | Before | Organza | GPUI Fast | GPUI | GPUI Fast ÷ Organza | GPUI ÷ Organza |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Spinner | 240 / 240 / 240 / 168 | 295 | 209 | 1036 | 6118 | 4.94× (4.89–5.06) | – |
+| ScrollSidebar | 240 / 240 / 240 / 168 | 301 | 216 | 941 | 6121 | 4.39× (4.23–4.45) | – |
+| ScrollPage | 240 / 240 / 240 / 169 | 288 | 202 | 594 | 6105 | 2.94× (2.91–2.96) | – |
+| ScrollTable | 240 / 240 / 240 / 240 | 393 | 272 | 1046 | 3485 | 3.87× (3.76–3.88) | 12.82× (12.53–12.95) |
+| RefreshTable | 31 / 32 / 23 / 23 | 745 | 462 | 1925 | 4421 | – | – |
+| ScrollList | 240 / 240 / 240 / 240 | 331 | 252 | 665 | 2871 | 2.65× (2.61–2.66) | 11.37× (11.32–11.45) |
+| WorkspaceQuotes | 63 / 64 / 63 / 63 | 1059 | 610 | 3301 | 8463 | 5.43× (5.33–5.54) | 13.88× (13.60–13.91) |
+| WorkspaceScroll | 240 / 240 / 240 / 169 | 547 | 380 | 2441 | 6191 | 6.41× (6.33–6.48) | – |
+| WorkspaceHover | 228 / 240 / 240 / 175 | 454 | 296 | 1960 | 5891 | 6.63× (6.60–6.73) | – |
 
-Memory 2.5 s into a scene, in MB:
+GPU time per frame, all engines, in µs:
 
-| Scenario | Private bytes: Organza / GPUI Fast / GPUI | Working set | Dedicated GPU memory |
-| --- | --- | --- | --- |
-| Spinner | 149 / 81.3 / 101 | 96.8 / 64.6 / 66.6 | 45.5 / 34.1 / 29.8 |
-| ScrollSidebar | 149 / 103 / 102 | 96.5 / 70.4 / 67.4 | 45.5 / 50.2 / 29.8 |
-| ScrollPage | 150 / 113 / 101 | 96.7 / 72.2 / 66.6 | 45.5 / 58.2 / 29.8 |
-| ScrollTable | 144 / 104 / 101 | 99.0 / 87.5 / 67.0 | 45.5 / 34.1 / 29.7 |
-| RefreshTable | 142 / 84.3 / 101 | 96.9 / 68.4 / 66.2 | 45.5 / 34.1 / 29.8 |
-| ScrollList | 140 / 90.0 / 101 | 96.6 / 74.1 / 67.3 | 45.5 / 34.1 / 29.8 |
-| WorkspaceQuotes | 167 / 139 / 120 | 103 / 123 / 85.6 | 45.5 / 34.2 / 50.4 |
-| WorkspaceScroll | 169 / 176 / 120 | 105 / 153 / 85.6 | 45.5 / 34.2 / 50.4 |
-| WorkspaceHover | 168 / 137 / 122 | 105 / 121 / 87.1 | 45.5 / 34.2 / 50.4 |
+| Scenario | Before | Organza | GPUI Fast | GPUI | GPUI Fast ÷ Organza | GPUI ÷ Organza |
+| --- | --- | --- | --- | --- | --- | --- |
+| Spinner | 31.9 | 28.4 | 27.1 | 35.1 | 0.97× (0.89–1.06) | – |
+| ScrollSidebar | 32.4 | 28.5 | 28.6 | 35.6 | 1.00× (0.98–1.27) | – |
+| ScrollPage | 35.9 | 28.7 | 28.9 | 33.2 | 0.98× (0.98–1.08) | – |
+| ScrollTable | 43.4 | 31.7 | 66.1 | 37.4 | 2.08× (1.80–2.20) | 1.18× (1.05–1.21) |
+| RefreshTable | 50.6 | 37.0 | 66.1 | 42.3 | – | – |
+| ScrollList | 34.4 | 26.6 | 30.5 | 37.5 | 1.15× (1.05–1.39) | 1.41× (1.17–1.60) |
+| WorkspaceQuotes | 53.7 | 51.0 | 98.2 | 174 | 1.94× (1.53–2.09) | 3.50× (3.39–3.67) |
+| WorkspaceScroll | 46.3 | 40.5 | 91.4 | 163 | 2.13× (1.92–2.81) | – |
+| WorkspaceHover | 44.6 | 38.1 | 87.4 | 165 | 2.35× (2.02–2.61) | – |
+
+Memory 2.5 s into a scene, in MB, Before / Organza / GPUI Fast / GPUI:
+
+| Scenario | Private bytes | Working set | Dedicated GPU memory | Shared GPU memory |
+| --- | --- | --- | --- | --- |
+| Spinner | 149 / 62.0 / 81.0 / 101 | 96.3 / 52.0 / 64.5 / 66.7 | 45.5 / 22.0 / 34.1 / 29.8 | 27.9 / 1.35 / 1.54 / 1.39 |
+| ScrollSidebar | 150 / 62.2 / 103 / 102 | 96.8 / 51.9 / 70.4 / 67.5 | 45.5 / 22.0 / 50.2 / 29.8 | 27.9 / 1.49 / 2.81 / 2.04 |
+| ScrollPage | 150 / 62.3 / 113 / 101 | 96.4 / 51.9 / 72.1 / 66.5 | 45.5 / 22.0 / 58.2 / 29.8 | 27.9 / 0.86 / 2.07 / 1.33 |
+| ScrollTable | 144 / 61.7 / 105 / 102 | 99.3 / 52.3 / 87.6 / 67.2 | 45.5 / 22.0 / 34.1 / 29.7 | 27.9 / 1.54 / 2.21 / 1.57 |
+| RefreshTable | 141 / 61.7 / 84.0 / 101 | 96.8 / 52.1 / 68.4 / 66.1 | 45.5 / 22.0 / 34.1 / 29.8 | 27.9 / 1.41 / 2.21 / 1.57 |
+| ScrollList | 141 / 62.7 / 89.8 / 102 | 96.3 / 52.2 / 74.4 / 67.4 | 45.5 / 22.3 / 34.1 / 29.8 | 27.9 / 1.31 / 1.70 / 1.54 |
+| WorkspaceQuotes | 169 / 70.6 / 138 / 120 | 103 / 59.4 / 123 / 85.4 | 45.5 / 22.7 / 34.2 / 50.4 | 30.2 / 2.04 / 5.79 / 5.02 |
+| WorkspaceScroll | 169 / 70.1 / 175 / 120 | 105 / 59.0 / 153 / 85.2 | 45.5 / 22.8 / 34.2 / 50.4 | 27.9 / 2.07 / 5.55 / 5.40 |
+| WorkspaceHover | 169 / 69.2 / 137 / 121 | 105 / 58.0 / 121 / 87.0 | 45.5 / 22.8 / 34.2 / 50.4 | 28.9 / 1.80 / 5.55 / 6.18 |
 
 ### What the numbers say on Windows
 
-- **Better: CPU per frame** wherever it compares: 2.0–4.4 times less than GPUI Fast in seven
-  scenes and 7.8–8.9 times less than GPUI in three. At rest, where only the status bar
-  changes, 3.7 and 12 times less. The first run gave a little more in Organza's favour.
-- **Better: frames a second than GPUI**, which draws about 170 in five of the seven scenes that
-  ask for the display's 240. Organza and GPUI Fast hold 240 in six of them.
-- **Better: GPU time in ScrollTable, WorkspaceQuotes and WorkspaceScroll**, 1.7–2.0 times less
-  than GPUI Fast.
-- **Better: the program file**, and against GPUI Fast the peak memory over all nine scenes.
-- **Equal: frames a second in WorkspaceHover**, 227 new ones against GPUI Fast's 228. GPUI Fast
-  presents 240, since GPUI shows the last picture again for a while after input.
-- **Equal within the noise: GPU time in Spinner, ScrollSidebar, ScrollPage and ScrollList**
-  against GPUI Fast. In the first run Organza was worse in the first three, 37–39 µs a frame
-  against 27–28, so this is not settled.
-- **Worse: start**, the largest loss: 3.1 times GPUI Fast's and 2.4 times GPUI's.
-- **Worse: memory at rest and in most scenes**, against both. Against GPUI Fast it is about
-  equal in WorkspaceScroll.
+- **Start** takes 185 ms against 784 before, 1.29 times less than GPUI Fast's and 1.65 times
+  less than GPUI's.
+- **Memory** at rest is less than half of what it was: 62 MB of private bytes against 134, and
+  22 MB of dedicated GPU memory against 45.5. Both are less than either GPUI's, at rest and in
+  every scene.
+- **CPU time per frame** is 2.6–6.6 times less than GPUI Fast's in the eight scenes that
+  compare, and 24–42 % less than before in all nine. In WorkspaceHover GPUI Fast shows about 12
+  frames a second that it did not draw anew, which makes its cost look smaller.
+- **Frames a second**: Organza holds 240 in all seven scenes that ask for it. WorkspaceHover
+  drew 228 before.
+- **GPU time** is about half of GPUI Fast's in ScrollTable and the workspace. It is less than
+  before in every scene, by 5–27 %.
+- **The program file** is 2.05 MB against 8.44, since wgpu, winit and cosmic-text are gone.
 
-### Where Organza loses on this PC, and why
+### Where Organza is not ahead
 
-The heaviest first. Each cause was measured on the same day, on throwaway builds with time
-marks or by sampling the process from outside.
+1. **Shared GPU memory at rest**: 1.47 MB against GPUI's 1.21, the same in every round of both
+   runs. It equals GPUI Fast's.
+2. **GPU time in Spinner, ScrollSidebar and ScrollPage** equals GPUI Fast's: 28.4 µs against
+   27.1, 28.5 against 28.6, and 28.7 against 28.9. Of the ten rounds of both runs Organza was
+   ahead in four, eight and three.
+
+Not behind, but the largest part of what is left to save: in Spinner and ScrollTable more than
+half of Organza's CPU time is a thread of the GPU's driver, 0.14 and 0.15 ms a frame, where
+the window's own thread takes 0.07 and 0.12. GPUI Fast has the same thread, at 0.15 and 0.19.
+It was read in one run of each scene.
+
+### The integrated GPU and WARP
+
+The same script on throwaway builds of the four, which take the adapter that an environment
+variable names and are otherwise the same. Organza's is of 5e23925, the same code. Four starts,
+three rounds on the integrated GPU and two on WARP, the software adapter of Windows
+([`bench/results/2026-12-22-1653-windows-integrated/`](bench/results/2026-12-22-1653-windows-integrated/),
+[`bench/results/2026-12-22-1703-windows-warp/`](bench/results/2026-12-22-1703-windows-warp/)).
+A cell is Before / Organza / GPUI Fast / GPUI.
+
+The integrated GPU. The display hangs on the discrete one, so every frame is copied across,
+for all four, and the GPU time holds that copy:
+
+| Scenario | Frames a second | CPU time per frame, ms | GPU time per frame, µs |
+| --- | --- | --- | --- |
+| Spinner | 240 / 240 / 240 / 154 | 2.13 / 0.34 / 1.21 / 6.66 | 1835 / 1859 / 1769 / 2259 |
+| ScrollSidebar | 240 / 240 / 240 / 154 | 2.13 / 0.35 / 1.11 / 6.67 | 1836 / 1833 / 1768 / 2189 |
+| ScrollPage | 240 / 240 / 240 / 153 | 2.11 / 0.34 / 0.75 / 6.69 | 1841 / 1825 / 1792 / 2168 |
+| ScrollTable | 240 / 240 / 240 / 240 | 2.07 / 0.42 / 1.21 / 3.57 | 1944 / 1822 / 1871 / 1821 |
+| RefreshTable | 31 / 32 / 23 / 23 | 31.7 / 0.68 / 2.09 / 4.50 | 2608 / 2335 / 2580 / 2485 |
+| ScrollList | 240 / 240 / 240 / 240 | 2.28 / 0.38 / 0.82 / 2.97 | 1828 / 1679 / 1760 / 1762 |
+| WorkspaceQuotes | 63 / 64 / 63 / 63 | 15.7 / 0.80 / 3.50 / 8.50 | 2443 / 2407 / 2475 / 4146 |
+| WorkspaceScroll | 240 / 240 / 240 / 151 | 1.78 / 0.53 / 2.67 / 6.85 | 1956 / 1774 / 1809 / 3663 |
+| WorkspaceHover | 216 / 240 / 240 / 152 | 2.42 / 0.44 / 2.15 / 6.69 | 1975 / 1742 / 1818 / 3651 |
+
+- Start takes 223 ms against 913 before, 274 for GPUI Fast and 362 for GPUI. Private bytes at
+  rest are 110 MB against 198, 134 and 158.
+- At rest the old Organza kept a core busy. The new one takes 2.4 ms a second, 3.7 times
+  less than GPUI Fast.
+- **Behind: GPU time in Spinner, ScrollSidebar and ScrollPage**, 2–4 % more than GPUI Fast's,
+  in every round. In ScrollTable it equals GPUI's.
+
+WARP:
+
+| Scenario | Frames a second | CPU time per frame, ms | GPU time per frame, µs |
+| --- | --- | --- | --- |
+| Spinner | 238 / 240 / 240 / 113 | 3.05 / 0.21 / 3.34 / 53.1 | 2324 / 68.5 / 459 / 8818 |
+| ScrollSidebar | 34 / 240 / 240 / 111 | 71.0 / 6.60 / 6.72 / 53.3 | 29361 / 1672 / 1191 / 8989 |
+| ScrollPage | 123 / 240 / 240 / 113 | 44.1 / 6.46 / 9.27 / 52.8 | 8148 / 1688 / 1734 / 8858 |
+| ScrollTable | 76 / 240 / 240 / 96 | 78.7 / 8.55 / 15.7 / 62.3 | 13107 / 1779 / 2403 / 10463 |
+| RefreshTable | 31 / 32 / 22 / 23 | 12.1 / 2.78 / 15.5 / 63.8 | 4498 / 452 / 2437 / 10069 |
+| ScrollList | 79 / 240 / 239 / 122 | 78.2 / 5.59 / 5.70 / 47.7 | 12741 / 1462 / 986 / 8196 |
+| WorkspaceQuotes | 32 / 64 / 63 / 43 | 111 / 13.4 / 16.9 / 104 | 31477 / 2320 / 2591 / 17248 |
+| WorkspaceScroll | 30 / 240 / 215 / 53 | 130 / 5.75 / 14.6 / 102 | 33434 / 1059 / 2129 / 18194 |
+| WorkspaceHover | 32 / 240 / 211 / 54 | 113 / 5.20 / 8.73 / 101 | 31448 / 986 / 1171 / 18069 |
+
+- Organza holds 240 frames a second in all seven scenes that ask for it, where it drew 30–123
+  in six of them before. GPUI Fast draws 215 in WorkspaceScroll and 211 in WorkspaceHover.
+- Start takes 71 ms against 985 before, 117 for GPUI Fast and 181 for GPUI. Private bytes at
+  rest are 17 MB against 90, 51 and 56.
+- **Behind: the adapter's time in ScrollList and ScrollSidebar**, 1.5 and 1.4 times GPUI
+  Fast's. The CPU time of the whole process, which holds that work, is about equal there.
+
+### What this does not show
+
+- **Different rates.** GPUI's timers land on the system's 15.6 ms grid, so `gpui_perf` gets its
+  33 ms refresh at 23 a second and Organza at 32. For the quotes the script sets
+  `GPUI_PERF_STREAM_MS=15`, and all draw 63 a second. At its own 16 ms `gpui_perf` draws 35.
+- **The GPU's clock.** Where little is drawn, as in RefreshTable and at rest, it falls to
+  under a fifth about three seconds after the first frame, whichever program draws. A frame
+  then takes up to ten times as long. The reading ends before that.
+- **Memory of a window that nobody sees.** The new Organza gives memory back when its window
+  is covered or minimised. The numbers here are of a window that counts as seen.
+- The system's compositor draws the window to the screen for all, and its share is not
+  counted. Nor is the energy.
+- The time per frame has no p50 and p95 here: `gpui_perf` does not report them on Windows, and
+  from outside only sums can be read.
+- Organza's compiler is older than the other two's. In the test without a window above,
+  the newer one changed its CPU time by 3 % at most.
+- **Start differs between runs by 6 to 13 %**. Compare within one run only.
+- One PC, with its usual programs open. No build and no other measurement ran beside this one,
+  and the script waits while the screen is locked or off, where GPUI Fast draws nothing.
+
+### Before: wgpu, winit and cosmic-text
+
+What the losses of the *Before* column came from, measured on the same day on throwaway
+builds with time marks or by sampling the process from outside. Two runs of all nine scenes
+before the change, with the windows covered:
+[`bench/results/2026-12-22-1350-windows/`](bench/results/2026-12-22-1350-windows/) and
+[`bench/results/2026-12-22-1521-windows/`](bench/results/2026-12-22-1521-windows/). The other
+two adapters:
+[`bench/results/2026-12-22-1550-windows-integrated/`](bench/results/2026-12-22-1550-windows-integrated/)
+and [`bench/results/2026-12-22-1558-windows-warp/`](bench/results/2026-12-22-1558-windows-warp/).
 
 1. **Start.** The median of five starts; nearly all of it is CPU time.
 
    | Step | ms |
    | --- | --- |
-   | Until the window is made | 37 |
-   | `wgpu::Instance` | 16 |
-   | `request_adapter` | 287 |
+   | Until the window is made | 23 |
+   | `wgpu::Instance` | 13 |
+   | `request_adapter` | 305 |
    | `request_device` | 26 |
-   | Shader module, pipelines and atlases | 288 |
+   | Shader module, pipelines and atlases | 293 |
    | Swap chain | 3 |
-   | System fonts | 18 |
-   | Page | 10 |
-   | First layout, and the 50 ms spin that is gone now | 87 |
-   | First present | 9 |
+   | System fonts | 19 |
+   | Page | 11 |
+   | First layout | 40 |
+   | First present | 12 |
 
    - `request_adapter` makes a Direct3D 12 device on each of the three adapters, WARP among
      them. The same calls alone take 195 + 110 + 3 ms. On the discrete GPU alone a Direct3D 12
      device takes 178 ms and a Direct3D 11 one 148.
    - The pipelines are compiled from source on every start: 36 % of the samples of a whole
      start fall into `d3dcompiler_47.dll`, about 280 ms. Both GPUIs carry compiled shaders.
+   - Of the last 60 ms before the first frame about a third goes into opening and mapping files
+     and a third into the graphics kernel, which makes and frees GPU memory: the process grows
+     from 45 to 73 MB of it and comes back.
 2. **Memory.** The device and what wgpu keeps with it make up the gap:
 
    | MB | Private | Dedicated GPU | Shared GPU |
@@ -769,36 +864,17 @@ marks or by sampling the process from outside.
 
    About 26 MB of Organza's private bytes go back to the system three seconds after the first
    frame. The table at rest is read after that, the one in the scenes before.
-3. **GPU time in light scenes**, a loss in one run of two. It is mostly the price of a frame and
-   not of its pixels: in a window with a quarter of the area a frame of Spinner takes 26 µs
-   against 36, and with a sixteenth 31. What it is spent on was not found. All of it is on the
-   3D engine, in two packets a frame, where the two GPUIs send three.
-
-Not a loss, but frames that Organza leaves out: `Shell::turn` waits 16.7 ms after a step that
-drew nothing, on any display. With 4.2 ms WorkspaceHover draws 239.6 frames a second instead of
-228, at the same cost per frame.
-
-### What this does not show
-
-- **Different rates.** GPUI's timers land on the system's 15.6 ms grid, so `gpui_perf` gets its
-  33 ms refresh at 23 a second and Organza at 31. For the quotes the script sets
-  `GPUI_PERF_STREAM_MS=15`, and all three draw 63 a second. At its own 16 ms `gpui_perf` draws
-  35.
-- **The GPU's clock.** Where little is drawn, as in RefreshTable and at rest, it falls to
-  under a fifth about three seconds after the first frame, whichever program draws. A frame
-  then takes up to ten times as long. The reading ends before that.
-- The system's compositor draws the window to the screen for all three, and its share is not
-  counted. Nor is the energy.
-- The time per frame has no p50 and p95 here: `gpui_perf` does not report them on Windows, and
-  from outside only sums can be read.
-- Organza's compiler is older than the other two's. In the test without a window above,
-  the newer one changed its cycles by 3 % at most.
-- **Start differs between the runs by 6 to 13 %**, and not the same way for all: 786 / 207 /
-  280 ms in the first run and 735 / 234 / 312 in the second. Compare within one run only. Of this, the change
-  to `organza-perf`'s clock is little: 788 ms with the spin and 776 without in turns, 0.98×
-  (0.96–1.01).
-- One PC, with its usual programs open. No build and no other measurement ran beside this one,
-  and the script waits while the screen is locked or off, where GPUI Fast draws nothing.
+3. **Frames a second in WorkspaceHover.** The window waited 16.7 ms after a step that drew
+   nothing, on any display. With 4.2 ms the scene drew 239.6 frames a second at the same cost
+   per frame.
+4. **A busy core on the integrated GPU.** One thread of that GPU's Direct3D 12 driver waited
+   and slept in turns without end: at rest it took 0.99 of a core and Organza's own thread less
+   than 0.01. A bare Direct3D 12 device with a queue and a swap chain without a window, which
+   presents empty frames, does not start it. What in wgpu's or Organza's use of it did was not
+   found.
+5. **WARP.** The whole layer that scrolled was drawn again, and the whole window once more than
+   15 % of it changed, where GPUI Fast copies what a scroll moved. How much of the gap that
+   made was not measured.
 
 ## Size
 

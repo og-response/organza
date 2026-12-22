@@ -11,7 +11,7 @@ a desktop PC's discrete GPU, a 240 Hz display; 5 rounds, 660 ticks a scene, 8 st
 | Working set at rest, MB | 96.8 ±0 % | 63.6 ±0 % | 65.4 ±0 % | 0.66× (0.65–0.66) | 0.68× (0.67–0.68) |
 | Dedicated GPU memory at rest, MB | 45.5 ±0 % | 34.1 ±0 % | 29.8 ±0 % | 0.75× (0.75–0.75) | 0.65× (0.65–0.65) |
 | Shared GPU memory at rest, MB | 27.9 ±0 % | 1.54 ±0 % | 1.21 ±0 % | 0.06× (0.06–0.06) | 0.04× (0.04–0.04) |
-| CPU at rest, cycles a second | 9.82M ±2 % | 36.2M ±8 % | 119M ±6 % | 3.68× (3.62–4.03) | 12.17× (11.79–13.95) |
+| CPU time at rest, ms a second | 2.34 ±2 % | 8.64 ±8 % | 28.5 ±6 % | 3.68× (3.62–4.03) | 12.17× (11.79–13.95) |
 | Frames at rest, a second | 2.01 ±0 % | 2.51 ±0 % | 2.01 ±13 % | other rate | other rate |
 | Peak private bytes over the nine scenes, MB | 158 ±1 % | 226 ±1 % | 126 ±0 % | 1.44× (1.42–1.46) | 0.80× (0.79–0.80) |
 | Peak working set over the nine scenes, MB | 113 ±1 % | 169 ±0 % | 91.2 ±0 % | 1.49× (1.47–1.51) | 0.81× (0.80–0.81) |
@@ -31,33 +31,33 @@ a desktop PC's discrete GPU, a 240 Hz display; 5 rounds, 660 ticks a scene, 8 st
 | WorkspaceScroll | 240 (240) | 240 (240) | 168 (168) | 1.00× | 0.70× |
 | WorkspaceHover | 228 (227) | 240 (228) | 174 (167) | 1.05× | 0.76× |
 
-## CPU per frame, the whole process, million cycles
+## CPU time per frame, the whole process, µs
 
 | Scene | organza | gpui-fast | gpui | gpui-fast ÷ organza | gpui ÷ organza |
 | --- | --- | --- | --- | --- | --- |
-| Spinner | 1.25 ±1 % | 4.37 ±1 % | 25.5 ±1 % | 3.49× (3.46–3.54) | other rate |
-| ScrollSidebar | 1.27 ±1 % | 3.93 ±1 % | 25.6 ±1 % | 3.08× (3.07–3.15) | other rate |
-| ScrollPage | 1.21 ±0 % | 2.48 ±1 % | 25.6 ±1 % | 2.04× (2.04–2.09) | other rate |
-| ScrollTable | 1.64 ±1 % | 4.38 ±1 % | 14.6 ±1 % | 2.66× (2.64–2.70) | 8.89× (8.81–8.98) |
-| RefreshTable | 2.93 ±7 % | 8.27 ±1 % | 18.5 ±2 % | other rate | other rate |
-| ScrollList | 1.39 ±1 % | 2.79 ±1 % | 12.0 ±1 % | 2.01× (1.97–2.04) | 8.60× (8.54–8.80) |
-| WorkspaceQuotes | 4.52 ±5 % | 13.9 ±1 % | 35.0 ±1 % | 3.08× (2.94–3.28) | 7.77× (7.27–8.22) |
-| WorkspaceScroll | 2.30 ±1 % | 10.2 ±1 % | 26.0 ±1 % | 4.43× (4.42–4.55) | other rate |
-| WorkspaceHover | 1.89 ±2 % | 8.25 ±1 % | 24.7 ±4 % | other rate | other rate |
+| Spinner | 298 ±1 % | 1043 ±1 % | 6096 ±1 % | 3.49× (3.46–3.54) | other rate |
+| ScrollSidebar | 304 ±1 % | 937 ±1 % | 6117 ±1 % | 3.08× (3.07–3.15) | other rate |
+| ScrollPage | 289 ±0 % | 592 ±1 % | 6102 ±1 % | 2.04× (2.04–2.09) | other rate |
+| ScrollTable | 392 ±1 % | 1046 ±1 % | 3487 ±1 % | 2.66× (2.64–2.70) | 8.89× (8.81–8.98) |
+| RefreshTable | 698 ±7 % | 1975 ±1 % | 4412 ±2 % | other rate | other rate |
+| ScrollList | 332 ±1 % | 666 ±1 % | 2855 ±1 % | 2.01× (1.97–2.04) | 8.60× (8.54–8.80) |
+| WorkspaceQuotes | 1080 ±5 % | 3328 ±1 % | 8358 ±1 % | 3.08× (2.94–3.28) | 7.77× (7.27–8.22) |
+| WorkspaceScroll | 549 ±1 % | 2443 ±1 % | 6217 ±1 % | 4.43× (4.42–4.55) | other rate |
+| WorkspaceHover | 452 ±2 % | 1970 ±1 % | 5894 ±4 % | other rate | other rate |
 
-## CPU per frame, the window's thread, million cycles
+## CPU time per frame, the window's thread, µs
 
 | Scene | organza | gpui-fast | gpui | gpui-fast ÷ organza | gpui ÷ organza |
 | --- | --- | --- | --- | --- | --- |
-| Spinner | 1.20 ±1 % | 3.57 ±1 % | 24.7 ±1 % | 2.97× (2.93–3.01) | other rate |
-| ScrollSidebar | 1.23 ±1 % | 3.02 ±1 % | 24.8 ±1 % | 2.46× (2.45–2.54) | other rate |
-| ScrollPage | 1.16 ±0 % | 1.54 ±2 % | 24.7 ±1 % | 1.33× (1.32–1.38) | other rate |
-| ScrollTable | 1.59 ±1 % | 3.39 ±2 % | 13.9 ±1 % | 2.12× (2.09–2.15) | 8.69× (8.62–8.79) |
-| RefreshTable | 2.78 ±7 % | 5.78 ±3 % | 16.5 ±2 % | other rate | other rate |
-| ScrollList | 1.34 ±1 % | 1.89 ±2 % | 11.3 ±1 % | 1.40× (1.39–1.44) | 8.38× (8.32–8.60) |
-| WorkspaceQuotes | 4.42 ±5 % | 12.4 ±1 % | 33.3 ±1 % | 2.79× (2.66–2.97) | 7.58× (7.07–8.01) |
-| WorkspaceScroll | 2.25 ±1 % | 9.21 ±1 % | 24.8 ±1 % | 4.08× (4.07–4.19) | other rate |
-| WorkspaceHover | 1.85 ±2 % | 7.29 ±1 % | 23.5 ±4 % | other rate | other rate |
+| Spinner | 287 ±1 % | 852 ±1 % | 5902 ±1 % | 2.97× (2.93–3.01) | other rate |
+| ScrollSidebar | 293 ±1 % | 721 ±1 % | 5923 ±1 % | 2.46× (2.45–2.54) | other rate |
+| ScrollPage | 277 ±0 % | 369 ±2 % | 5907 ±1 % | 1.33× (1.32–1.38) | other rate |
+| ScrollTable | 380 ±1 % | 809 ±2 % | 3316 ±1 % | 2.12× (2.09–2.15) | 8.69× (8.62–8.79) |
+| RefreshTable | 664 ±7 % | 1380 ±3 % | 3950 ±2 % | other rate | other rate |
+| ScrollList | 321 ±1 % | 450 ±2 % | 2689 ±1 % | 1.40× (1.39–1.44) | 8.38× (8.32–8.60) |
+| WorkspaceQuotes | 1056 ±5 % | 2950 ±1 % | 7959 ±1 % | 2.79× (2.66–2.97) | 7.58× (7.07–8.01) |
+| WorkspaceScroll | 538 ±1 % | 2199 ±1 % | 5925 ±1 % | 4.08× (4.07–4.19) | other rate |
+| WorkspaceHover | 441 ±2 % | 1740 ±1 % | 5608 ±4 % | other rate | other rate |
 
 ## GPU time per frame, all engines, µs
 
@@ -72,20 +72,6 @@ a desktop PC's discrete GPU, a 240 Hz display; 5 rounds, 660 ticks a scene, 8 st
 | WorkspaceQuotes | 51.5 ±5 % | 104 ±11 % | 172 ±4 % | 2.03× (1.62–2.24) | 3.33× (3.28–3.35) |
 | WorkspaceScroll | 46.2 ±8 % | 93.4 ±21 % | 181 ±9 % | 2.02× (1.77–2.44) | other rate |
 | WorkspaceHover | 46.4 ±7 % | 91.8 ±11 % | 167 ±9 % | other rate | other rate |
-
-## GPU work per frame, time × clock, thousand cycles
-
-| Scene | organza | gpui-fast | gpui | gpui-fast ÷ organza | gpui ÷ organza |
-| --- | --- | --- | --- | --- | --- |
-| Spinner | 89.9 ±3 % | 78.8 ±17 % | 90.9 ±9 % | 0.88× (0.77–1.09) | other rate |
-| ScrollSidebar | 89.5 ±6 % | 78.6 ±11 % | 85.1 ±9 % | 0.95× (0.82–1.07) | other rate |
-| ScrollPage | 87.2 ±6 % | 78.0 ±7 % | 90.8 ±9 % | 0.97× (0.85–1.01) | other rate |
-| ScrollTable | 105 ±4 % | 162 ±12 % | 109 ±11 % | 1.65× (1.45–1.81) | 1.08× (0.96–1.28) |
-| RefreshTable | 108 ±3 % | 148 ±10 % | 119 ±8 % | other rate | other rate |
-| ScrollList | 81.7 ±7 % | 90.3 ±19 % | 96.5 ±9 % | 1.19× (0.92–1.35) | 1.16× (1.06–1.44) |
-| WorkspaceQuotes | 128 ±4 % | 261 ±10 % | 434 ±4 % | 2.01× (1.79–2.18) | 3.36× (3.30–3.76) |
-| WorkspaceScroll | 118 ±3 % | 243 ±20 % | 460 ±5 % | 2.05× (1.80–2.62) | other rate |
-| WorkspaceHover | 114 ±4 % | 239 ±11 % | 431 ±6 % | other rate | other rate |
 
 ## Private bytes 2.5 s into a scene, MB
 
@@ -150,7 +136,5 @@ a desktop PC's discrete GPU, a 240 Hz display; 5 rounds, 660 ticks a scene, 8 st
 - Private bytes at rest, MB, against gpui, worse: 0.80× (0.80–0.81)
 - Peak working set over the nine scenes, MB, against gpui, worse: 0.81× (0.80–0.81)
 - GPU time per frame, all engines, against gpui-fast, equal within the noise: Spinner 0.87× (0.72–1.16), ScrollSidebar 0.91× (0.78–1.08), ScrollPage 0.99× (0.78–1.01)
-- GPU work per frame, time × clock, against gpui-fast, equal within the noise: Spinner 0.88× (0.77–1.09), ScrollSidebar 0.95× (0.82–1.07), ScrollPage 0.97× (0.85–1.01)
 - GPU time per frame, all engines, against gpui, equal within the noise: ScrollTable 0.96× (0.87–1.36), ScrollList 1.07× (0.98–1.45)
 - Private bytes 2.5 s into a scene, against gpui-fast, better, by little: WorkspaceScroll 1.04× (1.02–1.05)
-- GPU work per frame, time × clock, against gpui, equal within the noise: ScrollTable 1.08× (0.96–1.28)
