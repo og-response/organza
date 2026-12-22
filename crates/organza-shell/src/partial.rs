@@ -14,22 +14,30 @@ use crate::damage::{Frame, MAX_SHARE, Px, Tracker};
 pub enum How {
     /// In a few rectangles, each with only what lies in it: for a device whose pixels the CPU shades.
     Pieces,
+    /// As `Pieces`, with [`Changes::copy`]: all that the last frame has comes from its buffer,
+    /// scrolled pixels too. For such a device whose buffers can be read once they were shown.
+    Copies,
     /// In one rectangle around all of them, with every call that reaches into it: for a GPU. It
     /// shades a pixel in no time, while the CPU takes longer to say a second time what to draw.
     Around,
 }
 
 impl How {
-    /// The one that costs less on a device whose pixels the CPU shades, or on a GPU.
-    pub fn best(is_software: bool) -> How {
-        if is_software { How::Pieces } else { How::Around }
+    /// The one that costs less for the buffers of a window, or for pictures, on a device whose
+    /// pixels the CPU shades, or on a GPU. `reads`: whether the buffer of the last frame can be read.
+    pub fn best(is_software: bool, reads: bool) -> How {
+        match (is_software, reads) {
+            (true, true) => How::Copies,
+            (true, false) => How::Pieces,
+            (false, _) => How::Around,
+        }
     }
 
     /// The share of a frame above which it is drawn whole. One rectangle costs
     /// no more than a whole frame, unless it nearly is one.
     pub fn max_share(self) -> f32 {
         match self {
-            How::Pieces => MAX_SHARE,
+            How::Pieces | How::Copies => MAX_SHARE,
             How::Around => 0.9,
         }
     }
@@ -46,11 +54,10 @@ pub enum Redraw {
 }
 
 impl Redraw {
-    /// What follows the frames in `buffers` that a device draws in turn, whose pixels the
-    /// CPU shades or not. `None` when each frame is drawn whole.
-    pub fn follow(self, buffers: usize, is_software: bool) -> Option<Partial> {
+    /// What follows the frames in `buffers` that a device draws in turn, for which `how` is
+    /// the best way. `None` when each frame is drawn whole.
+    pub fn follow(self, buffers: usize, how: How) -> Option<Partial> {
         let Redraw::Changes(way) = self else { return None };
-        let how = How::best(is_software);
         let (how, max_share) = way.unwrap_or((how, how.max_share()));
         Some(Partial::new(buffers, how, max_share))
     }
@@ -91,8 +98,20 @@ pub struct Partial {
     max_share: f32,
 }
 
+/// Pixels that a buffer takes from that of the last frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Copy {
+    /// Where they go.
+    pub to: Px,
+    /// Where `to` starts in the last frame.
+    pub from: (u32, u32),
+}
+
 /// What to draw of a frame.
+#[derive(Default)]
 pub struct Changes {
+    /// What to copy from the buffer of the last frame, before anything is drawn. Empty but for [`How::Copies`].
+    pub copy: Vec<Copy>,
     /// The pixels to draw into the next buffer. `None`: all of them.
     pub draw: Option<Vec<Px>>,
     /// The pixels that differ from the last frame. `None`: any may.
@@ -104,7 +123,7 @@ impl Partial {
     /// of it changed: [`How::max_share`], but for a test that draws small pages.
     pub fn new(buffers: usize, how: How, max_share: f32) -> Partial {
         let follows = match how {
-            How::Pieces => Follows::Pieces(Tracker::new(max_share)),
+            How::Pieces | How::Copies => Follows::Pieces(Tracker::new(max_share, how == How::Copies)),
             How::Around => Follows::Around(Around::default()),
         };
         Partial { how, follows, last: VecDeque::new(), kept: buffers - 1, max_share }
@@ -132,13 +151,16 @@ impl Partial {
                 None => Frame::Whole,
             },
         };
+        if self.how == How::Copies {
+            return self.over_the_last(frame, size, age);
+        }
         let most = self.max_share * size.0 as f32 * size.1 as f32;
         let missed = age.map(|age| age - 1).filter(|&missed| missed <= self.last.len());
         let draw = missed
             .and_then(|missed| {
                 iter::once(&frame).chain(self.last.iter().take(missed)).try_fold(Vec::new(), |all, frame| match frame {
-                    Frame::Whole => None,
                     Frame::Rects(rects) => Some(with(all, rects)),
+                    Frame::Whole | Frame::Scrolled(..) => None,
                 })
             })
             .map(|rects| if self.how == How::Around { around(&rects).into_iter().collect() } else { rects })
@@ -147,12 +169,43 @@ impl Partial {
                 pieces_of_one || rects.iter().map(|r| r.2 as f32 * r.3 as f32).sum::<f32>() <= most
             });
         let new = match &frame {
-            Frame::Whole => None,
             Frame::Rects(rects) => Some(rects.clone()),
+            Frame::Whole | Frame::Scrolled(..) => None,
         };
         self.last.push_front(frame);
         self.last.truncate(self.kept);
-        Changes { draw, new }
+        Changes { copy: Vec::new(), draw, new }
+    }
+
+    /// As [`Partial::next`], for a buffer that takes what it missed from that of the last frame.
+    fn over_the_last(&mut self, frame: Frame, size: (usize, usize), age: Option<usize>) -> Changes {
+        let all = vec![(0, 0, size.0 as u32, size.1 as u32)];
+        let (scroll, draw) = match frame {
+            Frame::Scrolled(scroll, rects) => (Some(scroll), Some(rects)),
+            Frame::Rects(rects) => (None, Some(rects)),
+            Frame::Whole => (None, None),
+        };
+        // Without a last frame there is nothing to copy.
+        let draw = draw.filter(|_| !self.last.is_empty());
+        let mut copy = Vec::new();
+        if draw.is_some() {
+            let missed = age.map(|age| age - 1).filter(|&missed| missed <= self.last.len());
+            let missed = missed.and_then(|missed| {
+                self.last.iter().take(missed).try_fold(Vec::new(), |all, frame| match frame {
+                    Frame::Rects(rects) => Some(with(all, rects)),
+                    Frame::Whole | Frame::Scrolled(..) => None,
+                })
+            });
+            let same = missed.unwrap_or(all).into_iter().map(|to| Copy { to, from: (to.0, to.1) });
+            // What the scroll writes needs no other pixels before.
+            copy.extend(same.filter(|same| scroll.is_none_or(|scroll| !holds(&scroll.cut, &same.to))));
+            let moved = scroll.and_then(|scroll| Some((scroll, scroll.kept()?)));
+            copy.extend(moved.map(|(scroll, to)| Copy { to, from: scroll.before((to.0, to.1)) }));
+        }
+        let new = draw.clone().map(|rects| with(rects, scroll.map(|scroll| scroll.cut).as_slice()));
+        self.last.push_front(new.clone().map_or(Frame::Whole, Frame::Rects));
+        self.last.truncate(self.kept);
+        Changes { copy, draw, new }
     }
 }
 
@@ -166,9 +219,13 @@ fn around(rects: &[Px]) -> Option<Px> {
     })
 }
 
+/// Whether `b` lies in `a`.
+fn holds(a: &Px, b: &Px) -> bool {
+    a.0 <= b.0 && a.1 <= b.1 && a.0 + a.2 >= b.0 + b.2 && a.1 + a.3 >= b.1 + b.3
+}
+
 /// `all` and `rects`, less those that lie in another.
 fn with(mut all: Vec<Px>, rects: &[Px]) -> Vec<Px> {
-    let holds = |a: &Px, b: &Px| a.0 <= b.0 && a.1 <= b.1 && a.0 + a.2 >= b.0 + b.2 && a.1 + a.3 >= b.1 + b.3;
     for rect in rects {
         if !all.iter().any(|a| holds(a, rect)) {
             all.retain(|a| !holds(rect, a));

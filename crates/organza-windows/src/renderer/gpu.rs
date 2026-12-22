@@ -303,15 +303,15 @@ impl Gpu {
         unsafe { self.context.UpdateSubresource(to, 0, &part, from, row as u32, 0) };
     }
 
-    /// Copies the rectangle [x, y, w, h] of `from` to (0, 0) of `to`, a texture of the same format.
+    /// Copies the rectangle [x, y, w, h] of `from` to the place [left, top] of `to`, another texture of the same format.
     /// Panics when it does not lie in both.
-    pub fn copy(&self, from: &Texture, [x, y, w, h]: [usize; 4], to: &Texture) {
-        assert!(x + w <= from.width && y + h <= from.height && w <= to.width && h <= to.height);
+    pub fn copy(&self, from: &Texture, [x, y, w, h]: [usize; 4], to: &Texture, [left, top]: [usize; 2]) {
+        assert!(x + w <= from.width && y + h <= from.height && left + w <= to.width && top + h <= to.height);
         assert_eq!(from.format, to.format);
         let part = Part::flat(x as u32, y as u32, w as u32, h as u32);
         let (to, from) = (resource(&to.raw), resource(&from.raw));
         // SAFETY: the part lies in both textures, which are of one format and of this device.
-        unsafe { self.context.CopySubresourceRegion(to, 0, 0, 0, 0, from, 0, &part) };
+        unsafe { self.context.CopySubresourceRegion(to, 0, left as u32, top as u32, 0, from, 0, &part) };
     }
 
     /// `texture` as a shader reads it.
@@ -366,7 +366,7 @@ impl Gpu {
     /// The bytes of the rectangle [x, y, w, h] of `texture`: rows packed, top first.
     pub fn read(&self, texture: &Texture, [x, y, w, h]: [usize; 4]) -> io::Result<Vec<u8>> {
         let staging = self.make_texture(w, h, texture.format, (USAGE_STAGING, 0, CPU_ACCESS_READ), None)?;
-        self.copy(texture, [x, y, w, h], &staging);
+        self.copy(texture, [x, y, w, h], &staging, [0, 0]);
         let mut mapped = Mapped { bytes: ptr::null_mut(), row: 0, slice: 0 };
         // SAFETY: the call writes where the texture is mapped, once the GPU has made the copy.
         unsafe { self.context.Map(resource(&staging.raw), 0, MAP_READ, 0, &mut mapped) }.ok("Map")?;
@@ -410,9 +410,8 @@ impl Gpu {
     }
 }
 
-#[cfg(test)]
 impl Texture {
-    /// A buffer of a window, to read it.
+    /// A buffer of a window, to read or to fill.
     pub fn of_window(raw: Com<ID3D11Texture2D>) -> Texture {
         // SAFETY: a description is numbers only, for which zero is a value, and the call writes it.
         let desc = unsafe {

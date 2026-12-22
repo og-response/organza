@@ -31,6 +31,8 @@
 use organza::scene::{DrawItem, Instance, KIND_COLOR_GLYPH, KIND_GLYPH};
 use organza::{Point, Ui};
 
+use crate::scroll::Scroll;
+
 /// The side of a damage tile, in device pixels.
 const TILE: u32 = 32;
 /// More damage than this share of the target: the frame is drawn whole. On
@@ -54,6 +56,8 @@ pub enum Frame {
     Whole,
     /// Only inside these rectangles, over the last frame. Empty when nothing changed.
     Rects(Vec<Px>),
+    /// As `Rects`, over the last frame whose scrolled pixels have moved.
+    Scrolled(Scroll, Vec<Px>),
 }
 
 /// What the tracker knows of one layer: the version it saw and the bounds of
@@ -68,6 +72,8 @@ struct Seen {
 pub struct Tracker {
     /// The damage above which a frame is drawn whole, as a share of the target.
     max_share: f32,
+    /// Whether scrolled pixels may be moved.
+    moves: bool,
     plan: Vec<DrawItem>,
     layers: Vec<Seen>,
     /// What draws the frame whole when it changes: the target, the scale,
@@ -77,16 +83,16 @@ pub struct Tracker {
 
 impl Default for Tracker {
     fn default() -> Tracker {
-        Tracker::new(MAX_SHARE)
+        Tracker::new(MAX_SHARE, false)
     }
 }
 
 impl Tracker {
     /// A tracker that has seen no frame, and draws a frame whole when more
     /// than `max_share` of the target changed: [`MAX_SHARE`], but for a test
-    /// that draws small pages.
-    pub fn new(max_share: f32) -> Tracker {
-        Tracker { max_share, plan: Vec::new(), layers: Vec::new(), key: None }
+    /// that draws small pages. With `moves` a frame may be [`Frame::Scrolled`].
+    pub fn new(max_share: f32, moves: bool) -> Tracker {
+        Tracker { max_share, moves, plan: Vec::new(), layers: Vec::new(), key: None }
     }
 
     /// The next frame of `ui` on a target of `size` device pixels, whose
@@ -100,9 +106,15 @@ impl Tracker {
         let mut tiles = Tiles::new(size);
         let plan = ui.plan();
 
+        let scroll = if self.moves && !whole { Scroll::between(&self.plan, plan, scale, size) } else { None };
+        if let Some(scroll) = &scroll {
+            let seen = |layer: u32| self.layers.get(layer as usize).map_or(&[][..], |seen| &seen.bounds);
+            scroll.marks(ui, &self.plan, seen, size, |place| tiles.mark(place));
+        }
         // Calls that are not the last plan's call at the same place: their whole
         // cut, or where their instances are when one of the two is turned.
-        for index in 0..plan.len().max(self.plan.len()) {
+        let calls = if scroll.is_some() { 0 } else { plan.len().max(self.plan.len()) };
+        for index in 0..calls {
             let (old, new) = (self.plan.get(index), plan.get(index));
             if old != new {
                 let turned = old.into_iter().chain(new).any(DrawItem::is_turned);
@@ -167,7 +179,10 @@ impl Tracker {
         if whole || tiles.share() > self.max_share {
             return Frame::Whole;
         }
-        Frame::Rects(tiles.rects())
+        match scroll {
+            Some(scroll) => Frame::Scrolled(scroll, tiles.rects()),
+            None => Frame::Rects(tiles.rects()),
+        }
     }
 
     /// The positions from `range` of a call's buffer that reach into `rect`,
@@ -213,7 +228,7 @@ impl Bounds {
     }
 
     /// The bounds in the call `item`.
-    fn through(&self, item: &DrawItem, scale: f32) -> [f32; 4] {
+    pub(crate) fn through(&self, item: &DrawItem, scale: f32) -> [f32; 4] {
         self.drawn(item.is_turned(), 1. / (scale * item.zoom).max(1e-3))
     }
 }

@@ -17,6 +17,7 @@ pub mod damage;
 mod keys;
 pub mod partial;
 pub mod queue;
+pub mod scroll;
 mod shell;
 pub mod text;
 

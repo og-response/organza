@@ -210,8 +210,16 @@ pub fn last(renderer: &Renderer) -> &Vec<u8> {
 }
 
 /// The ways to draw into a window: software or not, and only what changed or all.
-const ON_WINDOWS: [(bool, Redraw); 4] =
-    [(false, Redraw::Whole), (false, WAYS[1]), (true, Redraw::Whole), (true, WAYS[0])];
+const ON_WINDOWS: [(bool, Redraw); 6] = [
+    (false, Redraw::Whole),
+    (false, WAYS[1]),
+    (false, OVER_THE_LAST),
+    (true, Redraw::Whole),
+    (true, WAYS[0]),
+    (true, OVER_THE_LAST),
+];
+/// The way that takes pixels from the last frame, for small pages.
+const OVER_THE_LAST: Redraw = Redraw::Changes(Some((How::Copies, 0.6)));
 
 #[test]
 fn a_window_shows_the_pixels_of_a_picture() {
@@ -400,6 +408,28 @@ fn what_two_frames_changed_in_one_place_is_blended_once() {
         assert!(differ.is_empty(), "step {step}: {} pixels, the first {:?}", differ.len(), differ[0]);
     }
     assert!(painter(&mut renderer).partial_frames >= 4, "{} partial frames", painter(&mut renderer).partial_frames);
+}
+
+#[test]
+fn whatever_changes_or_scrolls_a_window_has_the_pixels_of_a_whole_frame() {
+    let mut fresh = renderer_on(true, Redraw::Whole);
+    for seed in 1..=12 {
+        let mut next = numbers(0x9E37_79B9_7F4A_7C15 ^ seed);
+        let scale = [1., 1.25, 1.5][seed as usize % 3];
+        let (w, h) = ((200. * scale) as usize, (130. * scale) as usize);
+        let mut ui = any_page(scale, &mut next);
+        let window = TestWindow::new(w as i32, h as i32);
+        let mut renderer = window_renderer(&window, true, OVER_THE_LAST);
+        renderer.resize(w as u32, h as u32).unwrap();
+        for step in 0..25 {
+            change(&mut ui, &mut next);
+            ui.prepare();
+            show(&mut renderer, &ui);
+            let differ = far(last(&renderer), &fresh.capture(&ui, w, h).unwrap(), w, 0);
+            assert!(differ.is_empty(), "seed {seed}, step {step}: {:?}", &differ[..differ.len().min(8)]);
+        }
+        assert!(painter(&mut renderer).partial_frames > 5, "seed {seed}: too few frames were partial");
+    }
 }
 
 #[test]

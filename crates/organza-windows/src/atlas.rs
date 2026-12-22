@@ -216,7 +216,7 @@ impl Atlas {
             let Ok(view) = gpu.view(&texture) else { return false };
             clear(gpu, &texture);
             if let Some(old) = &self.pixels {
-                gpu.copy(&old.texture, [0, 0, self.size, self.size], &texture);
+                gpu.copy(&old.texture, [0, 0, self.size, self.size], &texture, [0, 0]);
             }
             self.pixels = Some(Pixels { texture, view });
         }

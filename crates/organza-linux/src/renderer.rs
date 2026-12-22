@@ -41,7 +41,7 @@ mod screen;
 use std::io;
 
 use organza::{Color, Trim, Ui};
-use organza_shell::partial::{Partial, Redraw};
+use organza_shell::partial::{How, Partial, Redraw};
 
 use self::gpu::{Format, Gpu, Order};
 use self::painter::{Painter, Picture, Sheet, Target};
@@ -185,7 +185,7 @@ impl Renderer {
         if self.screen.as_ref().is_none_or(|screen| !screen.fits(size)) {
             let old = self.screen.take();
             let screen = Screen::new(&self.painter.gpu, self.painter.format, size, old)?;
-            let partial = self.redraw.follow(screen.pictures(), self.painter.gpu.is_software());
+            let partial = self.redraw.follow(screen.pictures(), self.how());
             self.window.as_mut().expect("the window of the screen").partial = partial;
             self.screen = Some(screen);
         }
@@ -262,10 +262,7 @@ impl Renderer {
         let age = kept.is_some().then_some(1);
         let mut offscreen = match kept {
             Some(offscreen) => offscreen,
-            None => Offscreen {
-                sheet: self.painter.sheet(size)?,
-                partial: self.redraw.follow(1, self.painter.gpu.is_software()),
-            },
+            None => Offscreen { sheet: self.painter.sheet(size)?, partial: self.redraw.follow(1, self.how()) },
         };
         let draw = offscreen.partial.as_mut().and_then(|partial| partial.next(ui, size, state, age).draw);
         let damage = match (&offscreen.partial, &draw) {
@@ -277,6 +274,11 @@ impl Renderer {
         self.painter.gpu.finish()?;
         self.offscreen = Some(offscreen);
         Ok(())
+    }
+
+    /// How changes are drawn. A picture that was shown is the system's, and is not read.
+    fn how(&self) -> How {
+        How::best(self.painter.gpu.is_software(), false)
     }
 }
 

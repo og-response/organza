@@ -42,7 +42,7 @@ use std::io;
 
 use organza::{Color, Trim, Ui};
 use organza_shell::damage::Px;
-use organza_shell::partial::{Changes, Damage, Partial, Redraw};
+use organza_shell::partial::{Changes, Damage, How, Partial, Redraw};
 
 use self::arriving::Arriving;
 use self::gpu::{Format, Gpu, Texture};
@@ -302,7 +302,7 @@ impl Renderer {
                 painter.gpu.check_size(size)?;
                 let texture = painter.gpu.texture(size.0, size.1, Format::Bgra, BIND_RENDER_TARGET)?;
                 let view = painter.gpu.target(&texture)?;
-                Offscreen { texture, view, partial: self.redraw.follow(1, painter.gpu.software) }
+                Offscreen { texture, view, partial: self.redraw.follow(1, How::best(painter.gpu.software, false)) }
             }
         };
         let draw = offscreen.partial.as_mut().and_then(|partial| partial.next(ui, size, state, Some(1)).draw);
@@ -337,7 +337,7 @@ impl Window {
         if self.screen.as_ref().is_some_and(|screen| screen.size == self.size) {
             return Ok(());
         }
-        self.partial = redraw.follow(BUFFERS as usize, gpu.software);
+        self.partial = redraw.follow(BUFFERS as usize, How::best(gpu.software, true));
         match &mut self.screen {
             Some(screen) => screen.resize(self.size)?,
             None => self.screen = Some(Screen::new(gpu, self.hwnd, self.size, self.partial.is_some())?),
@@ -365,12 +365,13 @@ impl Window {
         // The buffers take turns, so each holds the frame that was drawn as many frames ago as there are.
         let age = Some(BUFFERS as usize);
         let changes = self.partial.as_mut().map(|partial| partial.next(ui, size, state, age));
-        let Changes { draw, new } = changes.unwrap_or(Changes { draw: None, new: None });
+        let Changes { copy, draw, new } = changes.unwrap_or_default();
+        screen.take_from_last(&painter.gpu, &copy)?;
         let damage = damage(self.partial.as_ref(), draw.as_deref());
         let drawn = painter.draw(ui, atlases, &Target { view: &view, size, clear, damage });
         #[cfg(test)]
         {
-            let texture = Texture::of_window(screen.buffer()?);
+            let texture = Texture::of_window(screen.buffer(0)?);
             // A device that is gone reads nothing. Showing the frame has to find that, as it does outside of tests.
             self.last = painter.gpu.read(&texture, [0, 0, size.0, size.1]).ok();
         }

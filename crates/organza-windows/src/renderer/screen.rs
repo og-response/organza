@@ -4,7 +4,9 @@ use std::cell::Cell;
 use std::io;
 use std::ptr;
 
-use super::gpu::{Gpu, Loss, Signal, adapter};
+use organza_shell::partial::Copy;
+
+use super::gpu::{Gpu, Loss, Signal, Texture, adapter};
 use crate::sys::com::{Com, Failed, HResult, Interface};
 use crate::sys::d3d::*;
 use crate::sys::{Handle, Hwnd};
@@ -114,19 +116,33 @@ impl Screen {
         if let Some(target) = &self.target {
             return Ok(target.clone());
         }
-        let target = gpu.target_of(&self.buffer()?)?;
+        let target = gpu.target_of(&self.buffer(0)?)?;
         self.target = Some(target.clone());
         Ok(target)
     }
 
-    /// The buffer to draw next, which is always the first.
-    pub fn buffer(&self) -> Result<Com<ID3D11Texture2D>, Failed> {
-        // SAFETY: a swap chain has a first buffer, with the interface that is asked for.
+    /// A buffer: the first is always the one to draw next, and the second the one of the last frame.
+    pub fn buffer(&self, index: u32) -> Result<Com<ID3D11Texture2D>, Failed> {
+        // SAFETY: a swap chain has as many buffers as it was made with, with the interface that is asked for.
         unsafe {
             Com::made("GetBuffer", |out: *mut *mut ID3D11Texture2D| {
-                self.chain.GetBuffer(0, &ID3D11Texture2D::IID, out.cast())
+                self.chain.GetBuffer(index, &ID3D11Texture2D::IID, out.cast())
             })
         }
+    }
+
+    /// Gives the buffer to draw next what `copies` say that the buffer of the last frame has.
+    pub fn take_from_last(&self, gpu: &Gpu, copies: &[Copy]) -> Result<(), Failed> {
+        if copies.is_empty() {
+            return Ok(());
+        }
+        let [next, last] = [0, 1].map(|index| self.buffer(index).map(Texture::of_window));
+        let (next, last) = (next?, last?);
+        for &Copy { to, from } in copies {
+            let [x, y, left, top, w, h] = [to.0, to.1, from.0, from.1, to.2, to.3].map(|v| v as usize);
+            gpu.copy(&last, [left, top, w, h], &next, [x, y]);
+        }
+        Ok(())
     }
 
     /// Whether a frame would be shown. Only asks the system when the last one was not.
