@@ -429,6 +429,9 @@ fn set_access_asks_for_a_frame_and_stale_ids_do_nothing() {
     assert!(!ui.wants_frame());
     ui.set_access(x, |a| a.label = Some("y".into()));
     assert!(ui.wants_frame());
+    ui.prepare();
+    ui.set_access(x, |a| a.label = Some("y".into()));
+    assert!(!ui.wants_frame(), "nothing changed");
     ui.remove(x);
     ui.set_access(x, |a| a.label = Some("z".into()));
     assert!(ui.access(x).is_none());

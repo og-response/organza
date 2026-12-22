@@ -236,9 +236,11 @@ impl<C> VirtualGrid<C> {
                     s.size.height = Dimension::Length(place.h);
                 });
             }
-            if other || self.changed {
+            if other {
                 cell.index = index;
                 ui.set_access(cell.node, |a| a.index = Some(index));
+            }
+            if other || self.changed {
                 fill(ui, cell);
                 filled = true;
             }
@@ -476,6 +478,14 @@ mod tests {
         page.ui.set_style(page.view, |s| s.size.height = Dimension::Length(120.));
         page.frame();
         assert_eq!(page.ui.layout_size(page.grid.body()).unwrap().h, 120., "also when the view changes");
+    }
+
+    #[test]
+    fn a_fill_that_changes_nothing_asks_for_no_frame() {
+        let mut page = Page::new(GridShape::rows(20.), 1000);
+        page.grid.set_count(1000);
+        assert!(page.grid.update(&mut page.ui, &mut |_| unreachable!("the cells are there"), &mut |_, _| {}));
+        assert!(!page.ui.wants_frame());
     }
 
     #[test]

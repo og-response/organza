@@ -180,11 +180,15 @@ impl Ui {
     }
 
     /// Changes what the app says about the node. Does nothing for a stale id.
-    /// It asks for a frame, and lays out and encodes nothing.
+    /// A change asks for a frame, and lays out and encodes nothing.
     pub fn set_access(&mut self, id: NodeId, change: impl FnOnce(&mut Access)) {
         let Some(n) = self.resolve(id) else { return };
-        change(self.nodes[n as usize].access.get_or_insert_with(Default::default));
-        self.request_frame();
+        let access = self.nodes[n as usize].access.get_or_insert_with(Default::default);
+        let before = access.clone();
+        change(access);
+        if *access != before {
+            self.request_frame();
+        }
     }
 
     /// The nodes a screen reader sees, parents before their children. With a
