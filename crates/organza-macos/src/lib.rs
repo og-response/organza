@@ -114,6 +114,9 @@ pub fn run(options: WindowOptions, build: impl FnOnce(&mut Ui) -> Box<dyn App>) 
     let window = NSWindow::with_content(mtm, rect, style, NSBackingStoreType::Buffered, false);
     window.set_title(&NSString::from_text(&options.title));
     window.set_accepts_mouse_moved(true);
+    if let Some((width, height)) = options.min_size {
+        window.set_content_min_size(CGSize { width, height });
+    }
     let view = OrganzaView::new(mtm, rect);
     // The page sits in a plain view, so that the system's glass can go under it.
     let content = NSView::with_frame(mtm, rect);

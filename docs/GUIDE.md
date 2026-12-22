@@ -958,8 +958,8 @@ goes on to the app.
 
 ## A window with its own title bar
 
-`WindowOptions` says how an `organza-desktop` window is made. `organza-macos` does not
-read these fields yet, and nothing in this section works there.
+`WindowOptions` says how an `organza-desktop` window is made. `organza-macos` reads
+`min_size` and not the other fields yet, and nothing else in this section works there.
 
 | Field | Default | What it does |
 | --- | --- | --- |

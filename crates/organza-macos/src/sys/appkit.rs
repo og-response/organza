@@ -4,7 +4,7 @@
 use super::core_graphics::CGImage;
 use super::core_text::CTFont;
 use super::foundation::{NSArray, NSData, NSDictionary, NSNotificationCenter, NSObject, NSString};
-use super::geometry::{CGFloat, CGPoint, CGRect, NSRange, bits, constants};
+use super::geometry::{CGFloat, CGPoint, CGRect, CGSize, NSRange, bits, constants};
 use super::messages;
 use super::quartz::{CADisplayLink, CALayer};
 use super::rc::Retained;
@@ -287,6 +287,8 @@ messages! {
         call title() -> Retained<NSString> = "title";
         call set_title(title: &NSString) = "setTitle:";
         call set_accepts_mouse_moved(accepts: bool) = "setAcceptsMouseMovedEvents:";
+        /// The least size the user can give the content.
+        call set_content_min_size(size: CGSize) = "setContentMinSize:";
         call content_view() -> Option<Retained<NSView>> = "contentView";
         call set_content_view(view: Option<&NSView>) = "setContentView:";
         /// What is drawn where the content leaves the window free.
