@@ -137,6 +137,51 @@ mod tests {
         assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
     }
 
+    #[test]
+    fn a_page_zoomed_at_one_scale_has_the_pixels_of_the_same_page_at_the_other() {
+        use organza::{rgb, text};
+        let options = WindowOptions { width: 300., height: 200., ..Default::default() };
+        let picture = |scale: f64, zoom: f32| {
+            let mut app = Headless::new(&options, scale, |ui| {
+                ui.set_zoom(zoom);
+                let words = text("Text in a box").text_color(rgb(0x0f172a));
+                ui.append(ui.root(), div().w(120.).p(7.).rounded(6.).bg(rgb(0xdbeafe)).child(words));
+                Box::new(())
+            })
+            .expect("a headless app");
+            app.pixels().unwrap()
+        };
+        let plain = picture(1., 1.);
+        let zoomed = picture(1., 2.);
+        assert!(plain != zoomed, "the zoom changes the picture");
+        // The window is twice as large at scale 2, and its first rows and columns are the same.
+        let twice = picture(2., 1.);
+        for y in 0..200 {
+            let (row, wide) = (y * 300 * 4, y * 600 * 4);
+            assert!(zoomed[row..row + 1200] == twice[wide..wide + 1200], "row {y}");
+        }
+    }
+
+    #[test]
+    fn a_frame_after_a_trim_has_the_same_pixels() {
+        use organza::{Image, Trim, img, rgb, text};
+        let options = WindowOptions { width: 300., height: 200., ..Default::default() };
+        let mut app = Headless::new(&options, 2., |ui| {
+            let picture = ui.add_image(Image::new(2, 2, vec![200u8; 16]).expect("an image"));
+            let words = text("Text in the atlas").text_color(rgb(0x0f172a));
+            let page = div().size_full().flex_col().bg(rgb(0xf1f5f9)).child(words).child(img(picture).w(40.).h(20.));
+            ui.append(ui.root(), page);
+            Box::new(())
+        })
+        .expect("a headless app");
+        let before = app.pixels().unwrap();
+        assert!(before.chunks(4).any(|p| p != &before[..4]), "the page is blank");
+        for how in [Trim::Idle, Trim::Hidden, Trim::Hidden, Trim::Idle] {
+            app.trim(how);
+            assert!(app.pixels().unwrap() == before, "{how:?} changed a pixel");
+        }
+    }
+
     /// Records the frame numbers and times it is run for.
     struct Clock {
         seen: Rc<RefCell<Vec<(u64, Instant)>>>,

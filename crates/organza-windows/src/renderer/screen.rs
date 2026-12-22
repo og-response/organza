@@ -1,0 +1,156 @@
+//! The buffers that a window shows in turn.
+
+use std::cell::Cell;
+use std::io;
+use std::ptr;
+
+use super::gpu::{Gpu, Signal, adapter};
+use crate::sys::com::{Com, Failed, HResult, Interface};
+use crate::sys::d3d::*;
+use crate::sys::{Handle, Hwnd};
+
+/// The buffers: one is shown while the other is drawn.
+pub const BUFFERS: u32 = 2;
+
+/// What became of a frame.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Shown {
+    /// The window takes it.
+    Yes,
+    /// Nothing of the window is seen, so nothing was shown.
+    Covered,
+}
+
+/// The swap chain of one window.
+pub struct Screen {
+    /// What `chain` draws into: the buffer that is not shown. Made on the first frame of a size.
+    target: Option<Com<ID3D11RenderTargetView>>,
+    chain: Com<IDXGISwapChain2>,
+    factory: Com<IDXGIFactory2>,
+    /// What the system signals when the window takes a frame.
+    ready: Signal,
+    pub size: (u32, u32),
+    /// Whether the last frame was not shown.
+    covered: Cell<bool>,
+    flags: u32,
+}
+
+impl Screen {
+    /// The swap chain of `hwnd`, with buffers of `size`, which is not zero. With
+    /// `keeps` a buffer has the pixels that it was last drawn with.
+    pub fn new(gpu: &Gpu, hwnd: Hwnd, size: (u32, u32), keeps: bool) -> io::Result<Screen> {
+        let (adapter, _) = adapter(&gpu.device)?;
+        // SAFETY: the adapter came from a factory, which is its parent.
+        let factory = unsafe {
+            Com::<IDXGIFactory2>::made("GetParent", |out| adapter.GetParent(&IDXGIFactory2::IID, out.cast()))
+        }?;
+        let flags = SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT;
+        let desc = SwapChainDesc {
+            width: size.0,
+            height: size.1,
+            format: FORMAT_B8G8R8A8_UNORM,
+            stereo: 0,
+            samples: ONE_SAMPLE,
+            usage: USAGE_RENDER_TARGET_OUTPUT,
+            buffers: BUFFERS,
+            scaling: SCALING_NONE,
+            effect: if keeps { SWAP_EFFECT_FLIP_SEQUENTIAL } else { SWAP_EFFECT_FLIP_DISCARD },
+            alpha: ALPHA_MODE_IGNORE,
+            flags,
+        };
+        let device: *const _ = &raw const **gpu.device;
+        // SAFETY: the device and the window are alive, and the description is whole.
+        let chain = unsafe {
+            Com::made("CreateSwapChainForHwnd", |out| {
+                factory.CreateSwapChainForHwnd(device, hwnd, &desc, ptr::null(), ptr::null_mut(), out)
+            })
+        }?;
+        let chain = chain.cast::<IDXGISwapChain2>()?;
+        // SAFETY: the swap chain was made with the flag that both calls need, and the second gives a handle to close.
+        let ready = unsafe {
+            chain.SetMaximumFrameLatency(1).ok("SetMaximumFrameLatency")?;
+            factory.MakeWindowAssociation(hwnd, MWA_NO_WINDOW_CHANGES).ok("MakeWindowAssociation")?;
+            Signal(chain.GetFrameLatencyWaitableObject())
+        };
+        Ok(Screen { target: None, chain, factory, ready, size, covered: Cell::new(false), flags })
+    }
+
+    /// What is signalled when the window takes another frame.
+    pub fn ready(&self) -> Handle {
+        self.ready.0
+    }
+
+    /// Whether the system has the adapters that it had when the swap chain was made.
+    pub fn is_current(&self) -> bool {
+        // SAFETY: the call takes nothing.
+        unsafe { self.factory.IsCurrent() != 0 }
+    }
+
+    /// Gives the buffers another size, which is not zero.
+    pub fn resize(&mut self, gpu: &Gpu, size: (u32, u32)) -> Result<(), Failed> {
+        if size == self.size {
+            return Ok(());
+        }
+        self.target = None;
+        // SAFETY: nothing is drawn into, so that nothing holds a buffer when the swap chain drops them.
+        // The other arguments are those it was made with.
+        unsafe {
+            gpu.context.OMSetRenderTargets(0, ptr::null(), ptr::null());
+            self.chain.ResizeBuffers(BUFFERS, size.0, size.1, FORMAT_B8G8R8A8_UNORM, self.flags)
+        }
+        .ok("ResizeBuffers")?;
+        self.size = size;
+        Ok(())
+    }
+
+    /// The buffer to draw the next frame into. It is the same view for every frame of a size.
+    pub fn target(&mut self, gpu: &Gpu) -> io::Result<Com<ID3D11RenderTargetView>> {
+        if let Some(target) = &self.target {
+            return Ok(target.clone());
+        }
+        let target = gpu.target_of(&self.buffer()?)?;
+        self.target = Some(target.clone());
+        Ok(target)
+    }
+
+    /// The buffer to draw next, which is always the first.
+    pub fn buffer(&self) -> Result<Com<ID3D11Texture2D>, Failed> {
+        // SAFETY: a swap chain has a first buffer, with the interface that is asked for.
+        unsafe {
+            Com::made("GetBuffer", |out: *mut *mut ID3D11Texture2D| {
+                self.chain.GetBuffer(0, &ID3D11Texture2D::IID, out.cast())
+            })
+        }
+    }
+
+    /// Whether a frame would be shown. Only asks the system when the last one was not.
+    pub fn is_seen(&self) -> Result<bool, Failed> {
+        if self.covered.get() {
+            // SAFETY: the flag makes the call show nothing.
+            let answer = unsafe { self.chain.Present(0, PRESENT_TEST) };
+            answer.ok("Present")?;
+            self.covered.set(answer == STATUS_OCCLUDED);
+        }
+        Ok(!self.covered.get())
+    }
+
+    /// Shows what was drawn at the next refresh of the display. `changed` is what
+    /// differs from the last frame shown, and is empty when anything may.
+    pub fn show(&self, changed: &[Rect]) -> Result<Shown, Failed> {
+        let answer = self.present(changed);
+        answer.ok("Present")?;
+        self.covered.set(answer == STATUS_OCCLUDED);
+        Ok(if self.covered.get() { Shown::Covered } else { Shown::Yes })
+    }
+
+    fn present(&self, changed: &[Rect]) -> HResult {
+        let parameters = PresentParameters {
+            dirty_count: changed.len() as u32,
+            dirty: if changed.is_empty() { ptr::null() } else { changed.as_ptr() },
+            scrolled: ptr::null(),
+            scrolled_by: ptr::null(),
+        };
+        // SAFETY: the rectangles are as many as said, and lie in the buffer.
+        unsafe { self.chain.Present1(1, 0, &parameters) }
+    }
+}
