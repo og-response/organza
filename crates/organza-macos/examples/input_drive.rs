@@ -14,11 +14,15 @@ fn main() {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::{Duration, Instant};
 
-    use dispatch2::DispatchQueue;
-    use objc2::msg_send;
-    use objc2_app_kit::{NSApplication, NSEvent, NSEventModifierFlags, NSEventType, NSView, NSWindow};
-    use objc2_foundation::{MainThreadMarker, NSNotFound, NSPoint, NSRange, NSRect, NSString};
     use organza::{Color, Key, MemoryClipboard, NodeId, Slot, Ui, div, rgb, text_input};
+    use organza_macos::sys::MainThreadMarker;
+    use organza_macos::sys::appkit::{
+        NSApplication, NSEvent, NSEventModifierFlags, NSEventType, NSTextInputClient, NSWindow,
+    };
+    use organza_macos::sys::dispatch::on_main_queue;
+    use organza_macos::sys::foundation::NSString;
+    use organza_macos::sys::geometry::{CGPoint, NOT_FOUND, NSRange};
+    use organza_macos::sys::runtime::ObjectType;
     use organza_macos::{App, FrameInfo, SystemClipboard, WindowOptions};
 
     /// Frames to wait after each step, so its events are handled before the next.
@@ -77,8 +81,8 @@ fn main() {
                     let keys = self.keys.borrow().clone();
                     report(name, test(ui, &self.ids, &keys));
                 }
-                Step::Send(work) => DispatchQueue::main().exec_async(work),
-                Step::AppKit(name, check) => DispatchQueue::main().exec_async(move || report(name, check())),
+                Step::Send(work) => on_main_queue(work),
+                Step::AppKit(name, check) => on_main_queue(move || report(name, check())),
             }
         }
 
@@ -115,27 +119,30 @@ fn main() {
     /// Runs `f` on this example's window, if it is open.
     fn with_window<R>(f: impl FnOnce(&NSWindow) -> R) -> Option<R> {
         let mtm = MainThreadMarker::new()?;
-        let app = NSApplication::sharedApplication(mtm);
+        let app = NSApplication::shared(mtm);
         let windows = app.windows();
-        let window = windows.iter().find(|w| w.title().to_string() == TITLE)?;
+        let mut windows = windows.iter().filter_map(|window| window.downcast::<NSWindow>().ok());
+        let window = windows.find(|window| window.title().to_string() == TITLE)?;
         Some(f(&window))
     }
 
-    fn with_view<R>(f: impl FnOnce(&NSView) -> R) -> Option<R> {
-        with_window(|window| window.contentView().map(|view| f(&view))).flatten()
+    /// Runs `f` on the view of that window, as the input method sees it.
+    fn with_view<R>(f: impl FnOnce(&NSTextInputClient) -> R) -> Option<R> {
+        // SAFETY: the content view is Organza's, which is a text input client.
+        with_window(|window| window.content_view().map(|view| f(unsafe { view.as_text_client() }))).flatten()
     }
 
     /// Presses a key in the window. A Command shortcut goes through
     /// `performKeyEquivalent:` first, as AppKit sends it.
     fn press(characters: &str, ignoring: &str, key_code: u16, flags: NSEventModifierFlags) {
-        let (typed, plain) = (NSString::from_str(characters), NSString::from_str(ignoring));
+        let (typed, plain) = (NSString::from_text(characters), NSString::from_text(ignoring));
         with_window(|window| {
-            let event = NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(
+            let event = NSEvent::key_event(
                 NSEventType::KeyDown,
-                NSPoint::new(0., 0.),
+                CGPoint { x: 0., y: 0. },
                 flags,
                 0.,
-                window.windowNumber(),
+                window.number(),
                 None,
                 &typed,
                 &plain,
@@ -143,9 +150,9 @@ fn main() {
                 key_code,
             );
             if let Some(event) = event
-                && !window.performKeyEquivalent(&event)
+                && !window.perform_key_equivalent(&event)
             {
-                window.sendEvent(&event);
+                window.send_event(&event);
             }
         });
     }
@@ -153,28 +160,28 @@ fn main() {
     /// The window never took the keyboard: the app is not active and the window is not key.
     fn never_took_the_keyboard() -> Result<(), String> {
         let mtm = MainThreadMarker::new().ok_or("not on the main thread")?;
-        let active = NSApplication::sharedApplication(mtm).isActive();
-        let key = with_window(|window| window.isKeyWindow()).ok_or("no window")?;
+        let active = NSApplication::shared(mtm).is_active();
+        let key = with_window(|window| window.is_key()).ok_or("no window")?;
         println!("NSApp.isActive() = {active}, window.isKeyWindow() = {key}");
         expect((active, key), (false, false))
     }
 
     /// Calls `insertText:replacementRange:` on the view.
     fn insert(text: &'static str, replacement: NSRange) {
-        let string = NSString::from_str(text);
+        let string = NSString::from_text(text);
         with_view(|view| {
-            let _: () = unsafe { msg_send![view, insertText: &*string, replacementRange: replacement] };
+            // SAFETY: the text is a string.
+            unsafe { view.insert_text(string.as_object(), replacement) };
         });
     }
 
     /// Calls `setMarkedText:selectedRange:replacementRange:` on the view.
     fn set_marked(text: &'static str, selected: NSRange) {
-        let string = NSString::from_str(text);
-        let no_range = NSRange { location: NSNotFound as usize, length: 0 };
+        let string = NSString::from_text(text);
+        let no_range = NSRange { location: NOT_FOUND, length: 0 };
         with_view(|view| {
-            let _: () = unsafe {
-                msg_send![view, setMarkedText: &*string, selectedRange: selected, replacementRange: no_range]
-            };
+            // SAFETY: the text is a string.
+            unsafe { view.set_marked_text(string.as_object(), selected, no_range) };
         });
     }
 
@@ -183,16 +190,15 @@ fn main() {
     }
 
     fn has_marked_text() -> Option<bool> {
-        with_view(|view| unsafe { msg_send![view, hasMarkedText] })
+        with_view(NSTextInputClient::has_marked_text)
     }
 
     /// The caret rectangle that the input system asks for lies on screen, inside the window.
     fn caret_is_inside_the_window() -> Result<(), String> {
         let (caret, frame) = with_window(|window| {
-            let view = window.contentView()?;
-            let caret: NSRect = unsafe {
-                msg_send![&*view, firstRectForCharacterRange: range(0, 0), actualRange: std::ptr::null_mut::<NSRange>()]
-            };
+            let view = window.content_view()?;
+            // SAFETY: the view is Organza's, which is a text input client, and the range is not asked for.
+            let caret = unsafe { view.as_text_client().first_rect(range(0, 0), std::ptr::null_mut()) };
             Some((caret, window.frame()))
         })
         .flatten()
@@ -229,9 +235,8 @@ fn main() {
     const RIGHT_CHARS: &str = "\u{f703}";
 
     fn key(chars: &'static str, code: u16, command: bool, shift: bool) -> Step {
-        let mut flags = NSEventModifierFlags::empty();
-        flags.set(NSEventModifierFlags::Command, command);
-        flags.set(NSEventModifierFlags::Shift, shift);
+        let held = |flag, on| if on { flag } else { NSEventModifierFlags::EMPTY };
+        let flags = held(NSEventModifierFlags::Command, command) | held(NSEventModifierFlags::Shift, shift);
         Step::Send(Box::new(move || press(chars, chars, code, flags)))
     }
 
@@ -362,7 +367,7 @@ fn main() {
                 expect(ui.input_marked(ids.multi), Some(0..2))?;
                 expect(ui.input_selection(ids.multi), Some(2..2))
             }),
-            Step::Send(Box::new(|| insert("\u{4f60}", range(NSNotFound as usize, 0)))),
+            Step::Send(Box::new(|| insert("\u{4f60}", range(NOT_FOUND, 0)))),
             check("insertText commits the composing text", |ui, ids, _| {
                 expect(text(ui, ids.multi).as_str(), "\u{4f60}")?;
                 expect(ui.input_marked(ids.multi), None)

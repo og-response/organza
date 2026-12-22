@@ -1,7 +1,7 @@
 //! Bitmap contexts over our own pixel buffers: the one place that makes them.
 
-use objc2_core_foundation::CFRetained;
-use objc2_core_graphics::{CGBitmapContextCreate, CGColorSpace, CGContext};
+use crate::sys::Retained;
+use crate::sys::core_graphics::{CGColorSpace, CGContext, CGImageAlphaInfo, CGImageByteOrder};
 
 /// How the bytes of a bitmap are laid out.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -14,12 +14,10 @@ pub enum Format {
     Bgra,
 }
 
-/// kCGImageAlphaOnly.
-const ALPHA_ONLY: u32 = 7;
 /// Premultiplied, alpha last, 32-bit big-endian: R, G, B, A in memory.
-const RGBA_PREMULTIPLIED: u32 = 1 | (4 << 12);
+const RGBA_PREMULTIPLIED: u32 = CGImageAlphaInfo::PremultipliedLast.0 | CGImageByteOrder::Order32Big.0;
 /// Premultiplied, alpha first, 32-bit little-endian: B, G, R, A in memory.
-const BGRA_PREMULTIPLIED: u32 = 2 | (2 << 12);
+const BGRA_PREMULTIPLIED: u32 = CGImageAlphaInfo::PremultipliedFirst.0 | CGImageByteOrder::Order32Little.0;
 
 impl Format {
     pub fn bytes_per_pixel(self) -> usize {
@@ -31,16 +29,16 @@ impl Format {
 
     fn bitmap_info(self) -> u32 {
         match self {
-            Format::Alpha => ALPHA_ONLY,
+            Format::Alpha => CGImageAlphaInfo::Only.0,
             Format::Rgba => RGBA_PREMULTIPLIED,
             Format::Bgra => BGRA_PREMULTIPLIED,
         }
     }
 
-    fn colour_space(self) -> Option<CFRetained<CGColorSpace>> {
+    fn colour_space(self) -> Option<Retained<CGColorSpace>> {
         match self {
-            Format::Alpha => CGColorSpace::new_device_gray(),
-            Format::Rgba | Format::Bgra => CGColorSpace::new_device_rgb(),
+            Format::Alpha => CGColorSpace::device_gray(),
+            Format::Rgba | Format::Bgra => CGColorSpace::device_rgb(),
         }
     }
 }
@@ -62,16 +60,7 @@ pub fn with_context<R>(
     let space = format.colour_space()?;
     // SAFETY: `pixels` holds `bytes_per_row * height` bytes, checked above, and
     // outlives the context, which is dropped before this function returns.
-    let context = unsafe {
-        CGBitmapContextCreate(
-            pixels.as_mut_ptr().cast(),
-            width,
-            height,
-            8,
-            bytes_per_row,
-            Some(&space),
-            format.bitmap_info(),
-        )?
-    };
+    let context =
+        unsafe { CGContext::bitmap(pixels.as_mut_ptr(), width, height, bytes_per_row, &space, format.bitmap_info())? };
     Some(draw(&context))
 }

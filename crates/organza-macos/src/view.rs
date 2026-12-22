@@ -7,30 +7,28 @@ use std::ops::Range;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use objc2::rc::Retained;
-use objc2::runtime::{AnyObject, ProtocolObject, Sel};
-use objc2::{ClassType, DefinedClass, MainThreadOnly, define_class, msg_send, sel};
-use objc2_app_kit::{
-    NSApplicationDelegate, NSCursor, NSDragOperation, NSDraggingDestination, NSDraggingInfo, NSEvent,
-    NSEventModifierFlags, NSMenuItem, NSPasteboard, NSPasteboardTypeFileURL, NSTextInputClient, NSView,
-    NSWindowDelegate, NSWindowOcclusionState, NSWorkspace, NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification,
-};
-use objc2_core_foundation::CGSize;
-use objc2_foundation::{
-    MainThreadMarker, NSArray, NSAttributedString, NSAttributedStringKey, NSNotFound, NSNotification, NSObjectProtocol,
-    NSPoint, NSRange, NSRangePointer, NSRect, NSRunLoop, NSRunLoopCommonModes, NSSize, NSString, NSTimer, NSURL,
-};
-use objc2_quartz_core::{CADisplayLink, CAFrameRateRange, CAMetalLayer};
+use organza::press;
 use organza::{Cursor, EditCommand, Event, Key, KeyModifiers, Menu, Point, Rect, Size, Trim, Ui};
 
-use crate::access_element::{Bridge, autorelease};
+use crate::access_element::Bridge;
 use crate::glass::Panes;
 use crate::keys::{self, Route};
 use crate::main_queue::{self, Turn, Window};
 use crate::menu;
 use crate::renderer::Renderer;
+use crate::sys::appkit::{
+    self, NSCursor, NSDragOperation, NSDraggingInfo, NSEvent, NSEventModifierFlags, NSMenuItem, NSPasteboard, NSView,
+    NSWindowOcclusionState, NSWorkspace,
+};
+use crate::sys::foundation::{
+    NSArray, NSAttributedString, NSNotification, NSRunLoop, NSString, NSTimer, NSURL, run_loop_common_modes,
+};
+use crate::sys::geometry::{CAFrameRateRange, CGPoint, CGRect, CGSize, NOT_FOUND, NSRange};
+use crate::sys::quartz::{CADisplayLink, CAMetalLayer};
+use crate::sys::runtime::{ClassType, ObjectType};
+use crate::sys::subclass::Subclass;
+use crate::sys::{MainThreadMarker, Object, Retained, Sel, messages, selector, subclass};
 use crate::{App, FrameInfo};
-use organza::press;
 
 /// How long a window rests, or is hidden, before it gives memory back. Long
 /// enough that a pause in typing or a switch between windows costs nothing.
@@ -95,8 +93,9 @@ impl State {
     }
 }
 
+/// What a view has of its own, inside the object.
 #[derive(Default)]
-pub(crate) struct ViewIvars {
+pub(crate) struct ViewState {
     state: RefCell<Option<State>>,
     /// The cursor the window shows.
     cursor: Cell<Cursor>,
@@ -115,378 +114,332 @@ thread_local! {
     static WINDOW: RefCell<Option<Retained<OrganzaView>>> = const { RefCell::new(None) };
 }
 
-define_class!(
-    #[unsafe(super(NSView))]
-    #[thread_kind = MainThreadOnly]
-    #[name = "OrganzaView"]
-    #[ivars = ViewIvars]
-    pub(crate) struct OrganzaView;
+subclass! {
+    /// The view that fills the window: it takes the events and draws. It is the
+    /// delegate of the window and of the application too.
+    pub(crate) struct OrganzaView: NSView, state: ViewState,
+        protocols: ["NSTextInputClient", "NSDraggingDestination", "NSWindowDelegate", "NSApplicationDelegate"];
+    /// What the tests ask the runtime about.
+    const VIEW_METHODS;
+
+    override "isFlipped" fn is_flipped(&self) -> bool {
+        true
+    }
+
+    /// The view is a container for the page's nodes, not an element itself.
+    override "isAccessibilityElement" fn is_accessibility_element(&self) -> bool {
+        false
+    }
+
+    override "accessibilityChildren" fn accessibility_children(&self) -> Option<Retained<NSArray>> {
+        self.access_children()
+    }
+
+    override "accessibilityHitTest:" fn accessibility_hit_test(&self, point: CGPoint) -> Option<Retained<Object>> {
+        Some(self.access_hit_test(point))
+    }
+
+    override "accessibilityFocusedUIElement" fn accessibility_focused_element(&self) -> Option<Retained<Object>> {
+        Some(self.access_focused())
+    }
+
+    override "acceptsFirstResponder" fn accepts_first_responder(&self) -> bool {
+        true
+    }
+
+    override "acceptsFirstMouse:" fn accepts_first_mouse(&self, _event: Option<&NSEvent>) -> bool {
+        true
+    }
+
+    own "step:" fn step(&self, _link: &CADisplayLink) {
+        self.frame();
+    }
+
+    /// The system's display options changed: reduced motion may have changed with them.
+    own "displayOptionsChanged:" fn display_options_changed(&self, _notification: &NSNotification) {
+        self.with_state(|st| st.ui.set_reduced_motion(system_reduces_motion()));
+    }
+
+    own "wake:" fn wake(&self, _timer: &NSTimer) {
+        let Ok(mut guard) = self.state().state.try_borrow_mut() else { return };
+        let Some(st) = guard.as_mut() else { return };
+        st.timer = None;
+        if let Some(link) = &st.link {
+            link.set_paused(false);
+        }
+    }
+
+    own "trimMemory:" fn trim_memory(&self, _timer: &NSTimer) {
+        let Ok(mut guard) = self.state().state.try_borrow_mut() else { return };
+        let Some(st) = guard.as_mut() else { return };
+        st.trim = None;
+        self.trim(st);
+    }
+
+    override "mouseMoved:" fn mouse_moved(&self, event: &NSEvent) {
+        let pos = self.position(event);
+        self.dispatch(event, Event::MouseMove { pos });
+    }
+
+    override "mouseDragged:" fn mouse_dragged(&self, event: &NSEvent) {
+        let pos = self.position(event);
+        self.dispatch(event, Event::MouseMove { pos });
+    }
+
+    override "mouseExited:" fn mouse_exited(&self, event: &NSEvent) {
+        self.dispatch(event, Event::MouseExit);
+    }
+
+    override "mouseDown:" fn mouse_down(&self, event: &NSEvent) {
+        let pos = self.position(event);
+        self.dispatch(event, Event::MouseDown { pos });
+    }
+
+    override "mouseUp:" fn mouse_up(&self, event: &NSEvent) {
+        let pos = self.position(event);
+        self.dispatch(event, Event::MouseUp { pos });
+    }
+
+    override "scrollWheel:" fn scroll_wheel(&self, event: &NSEvent) {
+        let pos = self.position(event);
+        let (dx, dy) = (event.scroll_x(), event.scroll_y());
+        let factor = if event.has_precise_scroll() { 1. } else { 20. };
+        let delta = Point { x: -(dx * factor) as f32, y: -(dy * factor) as f32 };
+        self.dispatch(event, Event::Scroll { pos, delta });
+    }
+
+    override "flagsChanged:" fn flags_changed(&self, event: &NSEvent) {
+        let held = keys::held(event.modifiers());
+        self.act(|ui| ui.set_modifiers(held));
+    }
+
+    override "keyDown:" fn key_down(&self, event: &NSEvent) {
+        self.route_key(event, &event_key(event));
+    }
+
+    /// Asked before the main menu. A key that is the shortcut of an app
+    /// item, enabled or not, takes the keyDown path and is not left to the
+    /// menu, so an item runs by its shortcut only through this view.
+    override "performKeyEquivalent:" fn perform_key_equivalent(&self, event: &NSEvent) -> bool {
+        if let Some(command) = self.shortcut_command(event) {
+            self.edit(command);
+            return true;
+        }
+        let key = event_key(event);
+        if !self.has_app_shortcut(&key) {
+            return false;
+        }
+        self.route_key(event, &key);
+        true
+    }
+
+    own "cut:" fn cut(&self, _sender: Option<&Object>) {
+        self.edit(EditCommand::Cut);
+    }
+
+    own "copy:" fn copy(&self, _sender: Option<&Object>) {
+        self.edit(EditCommand::Copy);
+    }
+
+    own "paste:" fn paste(&self, _sender: Option<&Object>) {
+        self.edit(EditCommand::Paste);
+    }
+
+    own "selectAll:" fn select_all(&self, _sender: Option<&Object>) {
+        self.edit(EditCommand::SelectAll);
+    }
+
+    own "undo:" fn undo(&self, _sender: Option<&Object>) {
+        self.edit(EditCommand::Undo);
+    }
+
+    own "redo:" fn redo(&self, _sender: Option<&Object>) {
+        self.edit(EditCommand::Redo);
+    }
+
+    /// The Edit items are enabled only while a text input has focus, and
+    /// Undo and Redo only when the focused input can undo or redo. Copy
+    /// and Select All are also enabled while text of the page is selected.
+    override "validateMenuItem:" fn validate_menu_item(&self, item: &NSMenuItem) -> bool {
+        let action = item.action().and_then(|sel| sel.name().to_str().ok()).unwrap_or_default();
+        if action == "organzaMenuItem:" {
+            return self.app_item_enabled(item.tag());
+        }
+        let page_edit = match action {
+            "copy:" => self.takes_edit(&EditCommand::Copy),
+            "selectAll:" => self.takes_edit(&EditCommand::SelectAll),
+            _ => false,
+        };
+        if page_edit {
+            return true;
+        }
+        let (can_undo, can_redo) = self.undo_redo_state();
+        menu::item_enabled(action, self.is_editing(), can_undo, can_redo)
+    }
+
+    /// Runs the app's menu item that the menu bar chose, by its tag.
+    own "organzaMenuItem:" fn organza_menu_item(&self, item: &NSMenuItem) {
+        self.run_app_item(item.tag());
+    }
+
+    override "setFrameSize:" fn set_frame_size(&self, size: CGSize) {
+        self.set_frame_size_of_view(size);
+        self.resized();
+    }
+
+    override "viewDidChangeBackingProperties" fn backing_changed(&self) {
+        self.resized();
+    }
+
+
+    override "insertText:replacementRange:" fn insert_text_replacement_range(&self, string: &Object, replacement: NSRange) {
+        let text = plain_text(string);
+        self.act(|ui| {
+            select_replacement(ui, replacement);
+            ui.edit(EditCommand::Insert(text));
+        });
+    }
+
+    override "doCommandBySelector:" fn do_command_by_selector(&self, selector: Sel) {
+        let name = selector.name().to_str().unwrap_or_default();
+        if let Some(key) = keys::key_for_selector(name) {
+            // During a composition, Escape only ends it, and the text stays, as the input system does.
+            if self.is_composing() {
+                self.act(|ui| {
+                    ui.edit(EditCommand::Unmark);
+                });
+            } else {
+                self.act(|ui| {
+                    ui.key(&key);
+                });
+            }
+        } else if let Some(command) = keys::command_for_selector(name) {
+            // AppKit has one selector for Enter with and without Shift.
+            let line_break = command == EditCommand::Enter && self.state().shift.get();
+            self.edit(if line_break { EditCommand::LineBreak } else { command });
+        }
+    }
+
+    override "setMarkedText:selectedRange:replacementRange:" fn set_marked_text(&self, string: &Object, selected: NSRange, replacement: NSRange) {
+        let text = plain_text(string);
+        let start = keys::utf16_to_byte(&text, selected.location);
+        let end = keys::utf16_to_byte(&text, selected.location.saturating_add(selected.length));
+        self.act(|ui| {
+            // A replacement range only replaces text when no composition is under way.
+            if ui.focused().and_then(|id| ui.input_marked(id)).is_none() {
+                select_replacement(ui, replacement);
+            }
+            ui.edit(EditCommand::Mark { text, selected: start..end });
+        });
+    }
+
+    override "unmarkText" fn unmark_text(&self) {
+        self.edit(EditCommand::Unmark);
+    }
+
+    override "selectedRange" fn selected_range(&self) -> NSRange {
+        self.focused_input().map_or_else(no_range, |f| utf16_range(&f.text, f.selection))
+    }
+
+    override "markedRange" fn marked_range(&self) -> NSRange {
+        self.focused_input().and_then(|f| f.marked.map(|m| utf16_range(&f.text, m))).unwrap_or_else(no_range)
+    }
+
+    override "hasMarkedText" fn has_marked_text(&self) -> bool {
+        self.focused_input().is_some_and(|f| f.marked.is_some())
+    }
+
+    /// Nil: the input has no attributed text to give.
+    override "attributedSubstringForProposedRange:actualRange:" fn attributed_substring(&self, _range: NSRange, _actual: *mut NSRange) -> Option<Retained<NSAttributedString>> {
+        None
+    }
+
+    /// None.
+    override "validAttributesForMarkedText" fn valid_attributes(&self) -> Option<Retained<NSArray>> {
+        Some(NSArray::new())
+    }
+
+    override "firstRectForCharacterRange:actualRange:" fn first_rect(&self, range: NSRange, actual: *mut NSRange) -> CGRect {
+        if !actual.is_null() {
+            // SAFETY: the system gives nil or a place for a range.
+            unsafe { *actual = range };
+        }
+        self.caret_on_screen()
+    }
+
+    override "characterIndexForPoint:" fn character_index(&self, _point: CGPoint) -> usize {
+        NOT_FOUND
+    }
+
+    // Finder file drags. The copy badge shows only over a node that takes
+    // the files; a drop hands their paths to the page in the order given.
+
+    override "draggingEntered:" fn dragging_entered(&self, sender: &NSDraggingInfo) -> NSDragOperation {
+        self.state().files.replace(dropped_files(&sender.pasteboard()));
+        self.files_at(sender)
+    }
+
+    override "draggingUpdated:" fn dragging_updated(&self, sender: &NSDraggingInfo) -> NSDragOperation {
+        self.files_at(sender)
+    }
+
+    override "draggingExited:" fn dragging_exited(&self, _sender: Option<&NSDraggingInfo>) {
+        self.state().files.take();
+        self.act(|ui| ui.files_exit());
+    }
+
+    override "performDragOperation:" fn perform_drag_operation(&self, sender: &NSDraggingInfo) -> bool {
+        let pos = self.drag_position(sender);
+        let files = self.state().files.take();
+        let mut took = false;
+        self.act(|ui| took = ui.files_drop(pos, files));
+        took
+    }
+
+    /// The window was covered, minimized or hidden, or it can be seen again.
+    override "windowDidChangeOcclusionState:" fn window_did_change_occlusion(&self, _notification: &NSNotification) {
+        let visible = self.window().is_none_or(|w| w.occlusion_state().contains(NSWindowOcclusionState::Visible));
+        self.set_visible(visible);
+    }
+
+    /// The keyboard went to another window, and the release of the modifier keys with it.
+    override "windowDidResignKey:" fn window_did_resign_key(&self, _notification: &NSNotification) {
+        self.act(|ui| ui.set_modifiers(KeyModifiers::default()));
+    }
+
+    override "windowWillClose:" fn window_will_close(&self, _notification: &NSNotification) {
+        self.run_closing();
+        std::process::exit(0);
+    }
+
+    /// Quit ends the app through here, so `App::closing` runs on Quit too.
+    override "applicationWillTerminate:" fn application_will_terminate(&self, _notification: &NSNotification) {
+        self.run_closing();
+    }
+}
+
+messages! {
+    /// What the tests ask the runtime about.
+    const VIEW_SENT;
 
     impl OrganzaView {
-        #[unsafe(method(isFlipped))]
-        fn is_flipped(&self) -> bool {
-            true
-        }
-
-        /// The view is a container for the page's nodes, not an element itself.
-        #[unsafe(method(isAccessibilityElement))]
-        fn is_accessibility_element(&self) -> bool {
-            false
-        }
-
-        #[unsafe(method(accessibilityChildren))]
-        fn accessibility_children(&self) -> *mut NSArray {
-            autorelease(self.access_children())
-        }
-
-        #[unsafe(method(accessibilityHitTest:))]
-        fn accessibility_hit_test(&self, point: NSPoint) -> *mut AnyObject {
-            autorelease(Some(self.access_hit_test(point)))
-        }
-
-        #[unsafe(method(accessibilityFocusedUIElement))]
-        fn accessibility_focused_element(&self) -> *mut AnyObject {
-            autorelease(Some(self.access_focused()))
-        }
-
-        #[unsafe(method(acceptsFirstResponder))]
-        fn accepts_first_responder(&self) -> bool {
-            true
-        }
-
-        #[unsafe(method(acceptsFirstMouse:))]
-        fn accepts_first_mouse(&self, _event: Option<&NSEvent>) -> bool {
-            true
-        }
-
-        #[unsafe(method(step:))]
-        fn step(&self, _link: &CADisplayLink) {
-            self.frame();
-        }
-
-        /// The system's display options changed: reduced motion may have changed with them.
-        #[unsafe(method(displayOptionsChanged:))]
-        fn display_options_changed(&self, _notification: &NSNotification) {
-            self.with_state(|st| st.ui.set_reduced_motion(system_reduces_motion()));
-        }
-
-        #[unsafe(method(wake:))]
-        fn wake(&self, _timer: &NSTimer) {
-            let Ok(mut guard) = self.ivars().state.try_borrow_mut() else { return };
-            let Some(st) = guard.as_mut() else { return };
-            st.timer = None;
-            if let Some(link) = &st.link {
-                link.setPaused(false);
-            }
-        }
-
-        #[unsafe(method(trimMemory:))]
-        fn trim_memory(&self, _timer: &NSTimer) {
-            let Ok(mut guard) = self.ivars().state.try_borrow_mut() else { return };
-            let Some(st) = guard.as_mut() else { return };
-            st.trim = None;
-            self.trim(st);
-        }
-
-        #[unsafe(method(mouseMoved:))]
-        fn mouse_moved(&self, event: &NSEvent) {
-            let pos = self.position(event);
-            self.dispatch(event, Event::MouseMove { pos });
-        }
-
-        #[unsafe(method(mouseDragged:))]
-        fn mouse_dragged(&self, event: &NSEvent) {
-            let pos = self.position(event);
-            self.dispatch(event, Event::MouseMove { pos });
-        }
-
-        #[unsafe(method(mouseExited:))]
-        fn mouse_exited(&self, event: &NSEvent) {
-            self.dispatch(event, Event::MouseExit);
-        }
-
-        #[unsafe(method(mouseDown:))]
-        fn mouse_down(&self, event: &NSEvent) {
-            let pos = self.position(event);
-            self.dispatch(event, Event::MouseDown { pos });
-        }
-
-        #[unsafe(method(mouseUp:))]
-        fn mouse_up(&self, event: &NSEvent) {
-            let pos = self.position(event);
-            self.dispatch(event, Event::MouseUp { pos });
-        }
-
-        #[unsafe(method(scrollWheel:))]
-        fn scroll_wheel(&self, event: &NSEvent) {
-            let pos = self.position(event);
-            let (dx, dy) = (event.scrollingDeltaX(), event.scrollingDeltaY());
-            let factor = if event.hasPreciseScrollingDeltas() { 1. } else { 20. };
-            let delta = Point { x: -(dx * factor) as f32, y: -(dy * factor) as f32 };
-            self.dispatch(event, Event::Scroll { pos, delta });
-        }
-
-        #[unsafe(method(flagsChanged:))]
-        fn flags_changed(&self, event: &NSEvent) {
-            let held = keys::held(event.modifierFlags());
-            self.act(|ui| ui.set_modifiers(held));
-        }
-
-        #[unsafe(method(keyDown:))]
-        fn key_down(&self, event: &NSEvent) {
-            self.route_key(event, &event_key(event));
-        }
-
-        /// Asked before the main menu. A key that is the shortcut of an app
-        /// item, enabled or not, takes the keyDown path and is not left to the
-        /// menu, so an item runs by its shortcut only through this view.
-        #[unsafe(method(performKeyEquivalent:))]
-        fn perform_key_equivalent(&self, event: &NSEvent) -> bool {
-            if let Some(command) = self.shortcut_command(event) {
-                self.edit(command);
-                return true.into();
-            }
-            let key = event_key(event);
-            if !self.has_app_shortcut(&key) {
-                return false.into();
-            }
-            self.route_key(event, &key);
-            true
-        }
-
-        #[unsafe(method(cut:))]
-        fn cut(&self, _sender: Option<&AnyObject>) {
-            self.edit(EditCommand::Cut);
-        }
-
-        #[unsafe(method(copy:))]
-        fn copy(&self, _sender: Option<&AnyObject>) {
-            self.edit(EditCommand::Copy);
-        }
-
-        #[unsafe(method(paste:))]
-        fn paste(&self, _sender: Option<&AnyObject>) {
-            self.edit(EditCommand::Paste);
-        }
-
-        #[unsafe(method(selectAll:))]
-        fn select_all(&self, _sender: Option<&AnyObject>) {
-            self.edit(EditCommand::SelectAll);
-        }
-
-        #[unsafe(method(undo:))]
-        fn undo(&self, _sender: Option<&AnyObject>) {
-            self.edit(EditCommand::Undo);
-        }
-
-        #[unsafe(method(redo:))]
-        fn redo(&self, _sender: Option<&AnyObject>) {
-            self.edit(EditCommand::Redo);
-        }
-
-        /// The Edit items are enabled only while a text input has focus, and
-        /// Undo and Redo only when the focused input can undo or redo. Copy
-        /// and Select All are also enabled while text of the page is selected.
-        #[unsafe(method(validateMenuItem:))]
-        fn validate_menu_item(&self, item: &NSMenuItem) -> bool {
-            let action = item.action().and_then(|sel| sel.name().to_str().ok()).unwrap_or_default();
-            if action == "organzaMenuItem:" {
-                return self.app_item_enabled(item.tag()).into();
-            }
-            let page_edit = match action {
-                "copy:" => self.takes_edit(&EditCommand::Copy),
-                "selectAll:" => self.takes_edit(&EditCommand::SelectAll),
-                _ => false,
-            };
-            if page_edit {
-                return true.into();
-            }
-            let (can_undo, can_redo) = self.undo_redo_state();
-            menu::item_enabled(action, self.is_editing(), can_undo, can_redo)
-        }
-
-        /// Runs the app's menu item that the menu bar chose, by its tag.
-        #[unsafe(method(organzaMenuItem:))]
-        fn organza_menu_item(&self, item: &NSMenuItem) {
-            self.run_app_item(item.tag());
-        }
-
-        #[unsafe(method(setFrameSize:))]
-        fn set_frame_size(&self, size: NSSize) {
-            let _: () = unsafe { msg_send![super(self), setFrameSize: size] };
-            self.resized();
-        }
-
-        #[unsafe(method(viewDidChangeBackingProperties))]
-        fn backing_changed(&self) {
-            self.resized();
-        }
+        /// A view of `frame` in its window.
+        super_init with_frame(frame: CGRect) -> Retained<OrganzaView> = "initWithFrame:";
+        /// What a view does when its size changes.
+        super_call set_frame_size_of_view(size: CGSize) = "setFrameSize:";
     }
-
-    unsafe impl NSObjectProtocol for OrganzaView {}
-
-    unsafe impl NSTextInputClient for OrganzaView {
-        #[unsafe(method(insertText:replacementRange:))]
-        unsafe fn insert_text_replacement_range(&self, string: &AnyObject, replacement: NSRange) {
-            let text = plain_text(string);
-            self.act(|ui| {
-                select_replacement(ui, replacement);
-                ui.edit(EditCommand::Insert(text));
-            });
-        }
-
-        #[unsafe(method(doCommandBySelector:))]
-        unsafe fn do_command_by_selector(&self, selector: Sel) {
-            let name = selector.name().to_str().unwrap_or_default();
-            if let Some(key) = keys::key_for_selector(name) {
-                // During a composition, Escape only ends it, and the text stays, as the input system does.
-                if self.is_composing() {
-                    self.act(|ui| {
-                        ui.edit(EditCommand::Unmark);
-                    });
-                } else {
-                    self.act(|ui| {
-                        ui.key(&key);
-                    });
-                }
-            } else if let Some(command) = keys::command_for_selector(name) {
-                // AppKit has one selector for Enter with and without Shift.
-                let line_break = command == EditCommand::Enter && self.ivars().shift.get();
-                self.edit(if line_break { EditCommand::LineBreak } else { command });
-            }
-        }
-
-        #[unsafe(method(setMarkedText:selectedRange:replacementRange:))]
-        unsafe fn set_marked_text(&self, string: &AnyObject, selected: NSRange, replacement: NSRange) {
-            let text = plain_text(string);
-            let start = keys::utf16_to_byte(&text, selected.location);
-            let end = keys::utf16_to_byte(&text, selected.location.saturating_add(selected.length));
-            self.act(|ui| {
-                // A replacement range only replaces text when no composition is under way.
-                if ui.focused().and_then(|id| ui.input_marked(id)).is_none() {
-                    select_replacement(ui, replacement);
-                }
-                ui.edit(EditCommand::Mark { text, selected: start..end });
-            });
-        }
-
-        #[unsafe(method(unmarkText))]
-        fn unmark_text(&self) {
-            self.edit(EditCommand::Unmark);
-        }
-
-        #[unsafe(method(selectedRange))]
-        fn selected_range(&self) -> NSRange {
-            self.focused_input().map_or_else(no_range, |f| utf16_range(&f.text, f.selection))
-        }
-
-        #[unsafe(method(markedRange))]
-        fn marked_range(&self) -> NSRange {
-            self.focused_input().and_then(|f| f.marked.map(|m| utf16_range(&f.text, m))).unwrap_or_else(no_range)
-        }
-
-        #[unsafe(method(hasMarkedText))]
-        fn has_marked_text(&self) -> bool {
-            self.focused_input().is_some_and(|f| f.marked.is_some())
-        }
-
-        /// Nil: the input has no attributed text to give.
-        #[unsafe(method(attributedSubstringForProposedRange:actualRange:))]
-        unsafe fn attributed_substring(&self, _range: NSRange, _actual: NSRangePointer) -> *mut NSAttributedString {
-            std::ptr::null_mut()
-        }
-
-        /// An empty array, autoreleased as AppKit expects.
-        #[unsafe(method(validAttributesForMarkedText))]
-        fn valid_attributes(&self) -> *mut NSArray<NSAttributedStringKey> {
-            Retained::autorelease_return(NSArray::new())
-        }
-
-        #[unsafe(method(firstRectForCharacterRange:actualRange:))]
-        unsafe fn first_rect(&self, range: NSRange, actual: NSRangePointer) -> NSRect {
-            if !actual.is_null() {
-                unsafe { *actual = range };
-            }
-            self.caret_on_screen()
-        }
-
-        #[unsafe(method(characterIndexForPoint:))]
-        fn character_index(&self, _point: NSPoint) -> usize {
-            NSNotFound as usize
-        }
-    }
-
-    /// Finder file drags. The copy badge shows only over a node that takes
-    /// the files; a drop hands their paths to the page in the order given.
-    unsafe impl NSDraggingDestination for OrganzaView {
-        #[unsafe(method(draggingEntered:))]
-        fn dragging_entered(&self, sender: &ProtocolObject<dyn NSDraggingInfo>) -> NSDragOperation {
-            self.ivars().files.replace(dropped_files(&sender.draggingPasteboard()));
-            self.files_at(sender)
-        }
-
-        #[unsafe(method(draggingUpdated:))]
-        fn dragging_updated(&self, sender: &ProtocolObject<dyn NSDraggingInfo>) -> NSDragOperation {
-            self.files_at(sender)
-        }
-
-        #[unsafe(method(draggingExited:))]
-        fn dragging_exited(&self, _sender: Option<&ProtocolObject<dyn NSDraggingInfo>>) {
-            self.ivars().files.take();
-            self.act(|ui| ui.files_exit());
-        }
-
-        #[unsafe(method(performDragOperation:))]
-        fn perform_drag_operation(&self, sender: &ProtocolObject<dyn NSDraggingInfo>) -> bool {
-            let pos = self.drag_position(sender);
-            let files = self.ivars().files.take();
-            let mut took = false;
-            self.act(|ui| took = ui.files_drop(pos, files));
-            took
-        }
-    }
-
-    unsafe impl NSWindowDelegate for OrganzaView {
-        /// The window was covered, minimized or hidden, or it can be seen again.
-        #[unsafe(method(windowDidChangeOcclusionState:))]
-        fn window_did_change_occlusion(&self, _notification: &NSNotification) {
-            let visible =
-                self.window().is_none_or(|w| w.occlusionState().contains(NSWindowOcclusionState::Visible));
-            self.set_visible(visible);
-        }
-
-        /// The keyboard went to another window, and the release of the modifier keys with it.
-        #[unsafe(method(windowDidResignKey:))]
-        fn window_did_resign_key(&self, _notification: &NSNotification) {
-            self.act(|ui| ui.set_modifiers(KeyModifiers::default()));
-        }
-
-        #[unsafe(method(windowWillClose:))]
-        fn window_will_close(&self, _notification: &NSNotification) {
-            self.run_closing();
-            std::process::exit(0);
-        }
-    }
-
-    unsafe impl NSApplicationDelegate for OrganzaView {
-        /// Quit ends the app through here, so `App::closing` runs on Quit too.
-        #[unsafe(method(applicationWillTerminate:))]
-        fn application_will_terminate(&self, _notification: &NSNotification) {
-            self.run_closing();
-        }
-    }
-);
+}
 
 #[cfg(test)]
 impl OrganzaView {
     /// Gives the view its state, for the tests that ask it questions.
     pub(crate) fn install(&self, state: State) {
-        self.ivars().state.replace(Some(state));
+        self.state().state.replace(Some(state));
     }
 
     /// Holds the state borrowed, as a request during a frame finds it.
     pub(crate) fn hold_state(&self) -> std::cell::RefMut<'_, Option<State>> {
-        self.ivars().state.borrow_mut()
+        self.state().state.borrow_mut()
     }
 }
 
@@ -496,7 +449,7 @@ fn wake_link(st: &State) {
         && st.ui.wants_frame()
         && let Some(link) = &st.link
     {
-        link.setPaused(false);
+        link.set_paused(false);
     }
 }
 
@@ -506,7 +459,7 @@ pub(crate) fn drain_main_queue() {
     let view = WINDOW.with(|w| w.borrow().clone());
     let window = match &view {
         None => Window::Pending,
-        Some(view) if view.ivars().closed.get() => Window::Closed,
+        Some(view) if view.state().closed.get() => Window::Closed,
         Some(_) => Window::Open,
     };
     // Only the jobs queued before this drain run now. A job queued by a job
@@ -515,7 +468,7 @@ pub(crate) fn drain_main_queue() {
     while budget > 0 {
         budget -= 1;
         let Some(job) = main_queue::pop() else { return };
-        let busy = view.as_ref().is_some_and(|view| view.ivars().state.try_borrow_mut().is_err());
+        let busy = view.as_ref().is_some_and(|view| view.state().state.try_borrow_mut().is_err());
         match (main_queue::turn(window, busy), &view) {
             (Turn::Run, Some(view)) => view.act(job),
             (Turn::PostAgain, _) => {
@@ -537,67 +490,67 @@ pub(crate) fn drain_main_queue() {
 
 /// The key of a key press event, as [`Key`] names it.
 fn event_key(event: &NSEvent) -> Key {
-    let chars = event.charactersIgnoringModifiers().map(|c| c.to_string());
-    keys::organza_key(chars.as_deref().unwrap_or(""), event.keyCode(), event.modifierFlags())
+    let chars = event.characters_ignoring_modifiers().map(|c| c.to_string());
+    keys::organza_key(chars.as_deref().unwrap_or(""), event.key_code(), event.modifiers())
 }
 
 /// The paths of the file URLs on a pasteboard, in the order it holds them.
 /// Other URLs, such as web links, are left out.
 fn dropped_files(pasteboard: &NSPasteboard) -> Vec<PathBuf> {
-    let classes = NSArray::from_slice(&[NSURL::class()]);
+    let classes = NSArray::from_slice(&[NSURL::class().as_object()]);
     // SAFETY: the class array holds only NSURL, and no options are given.
-    let objects = unsafe { pasteboard.readObjectsForClasses_options(&classes, None) };
+    let objects = unsafe { pasteboard.read_objects(&classes, None) };
     let Some(objects) = objects else { return Vec::new() };
     objects
         .iter()
-        .filter_map(|o| o.downcast_ref::<NSURL>().filter(|url| url.isFileURL()).and_then(NSURL::path))
+        .filter_map(|o| o.downcast_ref::<NSURL>().filter(|url| url.is_file()).and_then(NSURL::path))
         .map(|p| PathBuf::from(p.to_string()))
         .collect()
 }
 
 /// Whether the system asks for less motion: the Reduce Motion setting.
 fn system_reduces_motion() -> bool {
-    NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion()
+    NSWorkspace::shared().reduces_motion()
 }
 
 /// Shows the system cursor of a organza cursor.
 fn show_cursor(cursor: Cursor) {
     match cursor {
-        Cursor::Default => NSCursor::arrowCursor().set(),
-        Cursor::Pointer => NSCursor::pointingHandCursor().set(),
-        Cursor::Text => NSCursor::IBeamCursor().set(),
-        Cursor::Crosshair => NSCursor::crosshairCursor().set(),
-        Cursor::Grab => NSCursor::openHandCursor().set(),
-        Cursor::Grabbing => NSCursor::closedHandCursor().set(),
-        Cursor::NotAllowed => NSCursor::operationNotAllowedCursor().set(),
-        Cursor::ResizeX => NSCursor::columnResizeCursor().set(),
-        Cursor::ResizeY => NSCursor::rowResizeCursor().set(),
+        Cursor::Default => NSCursor::arrow().set(),
+        Cursor::Pointer => NSCursor::pointing_hand().set(),
+        Cursor::Text => NSCursor::i_beam().set(),
+        Cursor::Crosshair => NSCursor::crosshair().set(),
+        Cursor::Grab => NSCursor::open_hand().set(),
+        Cursor::Grabbing => NSCursor::closed_hand().set(),
+        Cursor::NotAllowed => NSCursor::not_allowed().set(),
+        Cursor::ResizeX => NSCursor::column_resize().set(),
+        Cursor::ResizeY => NSCursor::row_resize().set(),
     }
 }
 
 impl OrganzaView {
     /// A view of `frame` with no state yet. It takes file drags from the Finder.
-    pub(crate) fn new(mtm: MainThreadMarker, frame: NSRect) -> Retained<Self> {
-        let this = Self::alloc(mtm).set_ivars(ViewIvars::default());
-        let view: Retained<Self> = unsafe { msg_send![super(this), initWithFrame: frame] };
-        view.registerForDraggedTypes(&NSArray::from_slice(&[unsafe { NSPasteboardTypeFileURL }]));
+    pub(crate) fn new(_mtm: MainThreadMarker, frame: CGRect) -> Retained<Self> {
+        let view = OrganzaView::with_frame(ViewState::default(), frame);
+        // SAFETY: the array holds one string.
+        unsafe { view.register_for_drags(&NSArray::from_slice(&[appkit::pasteboard_file_url()])) };
         view
     }
 
     /// The copy badge for the files over the window at the drag's place:
     /// copy when a node takes them, none otherwise. The paths were read when
     /// the drag entered.
-    fn files_at(&self, sender: &ProtocolObject<dyn NSDraggingInfo>) -> NSDragOperation {
+    fn files_at(&self, sender: &NSDraggingInfo) -> NSDragOperation {
         let pos = self.drag_position(sender);
-        let files = self.ivars().files.borrow().clone();
+        let files = self.state().files.borrow().clone();
         let mut accepted = false;
         self.act(|ui| accepted = ui.files_over(pos, &files));
         if accepted { NSDragOperation::Copy } else { NSDragOperation::None }
     }
 
     /// Where a drag is, in the view's coordinates.
-    fn drag_position(&self, sender: &ProtocolObject<dyn NSDraggingInfo>) -> Point {
-        let p = self.convertPoint_fromView(sender.draggingLocation(), None);
+    fn drag_position(&self, sender: &NSDraggingInfo) -> Point {
+        let p = self.point_from(sender.location(), None);
         Point { x: p.x as f32, y: p.y as f32 }
     }
 
@@ -605,38 +558,39 @@ impl OrganzaView {
     /// is wanted, and makes it the window's view for [`drain_main_queue`].
     /// `max_fps` caps the link's rate below the display's.
     pub(crate) fn start(view: &Retained<Self>, state: State, max_fps: Option<f32>) {
-        view.ivars().state.replace(Some(state));
-        if let Some(st) = view.ivars().state.borrow_mut().as_mut() {
+        view.state().state.replace(Some(state));
+        if let Some(st) = view.state().state.borrow_mut().as_mut() {
             st.ui.set_reduced_motion(system_reduces_motion());
         }
-        let center = NSWorkspace::sharedWorkspace().notificationCenter();
+        let center = NSWorkspace::shared().notification_center();
         // SAFETY: the view outlives the window, and the selector is the one `displayOptionsChanged:` defines.
         unsafe {
-            center.addObserver_selector_name_object(
-                view,
-                sel!(displayOptionsChanged:),
-                Some(NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification),
+            center.add_observer(
+                view.as_object(),
+                selector!("displayOptionsChanged:"),
+                Some(appkit::display_options_changed()),
                 None,
             )
         };
-        let link = unsafe { view.displayLinkWithTarget_selector(view, sel!(step:)) };
+        // SAFETY: the view defines `step:`, which takes the link.
+        let link = unsafe { view.display_link(view.as_object(), selector!("step:")) };
         if let Some(fps) = max_fps {
-            link.setPreferredFrameRateRange(CAFrameRateRange { minimum: fps, maximum: fps, preferred: fps });
+            link.set_preferred_rate(CAFrameRateRange { minimum: fps, maximum: fps, preferred: fps });
         }
-        unsafe { link.addToRunLoop_forMode(&NSRunLoop::mainRunLoop(), NSRunLoopCommonModes) };
-        if let Some(st) = view.ivars().state.borrow_mut().as_mut() {
+        link.add_to(&NSRunLoop::main(), run_loop_common_modes());
+        if let Some(st) = view.state().state.borrow_mut().as_mut() {
             st.link = Some(link);
         }
         WINDOW.with(|w| *w.borrow_mut() = Some(view.clone()));
     }
 
     fn position(&self, event: &NSEvent) -> Point {
-        let p = self.convertPoint_fromView(event.locationInWindow(), None);
+        let p = self.point_from(event.location(), None);
         Point { x: p.x as f32, y: p.y as f32 }
     }
 
     fn with_state(&self, f: impl FnOnce(&mut State)) {
-        let Ok(mut guard) = self.ivars().state.try_borrow_mut() else { return };
+        let Ok(mut guard) = self.state().state.try_borrow_mut() else { return };
         let Some(st) = guard.as_mut() else { return };
         f(st);
         wake_link(st);
@@ -650,7 +604,7 @@ impl OrganzaView {
     /// flag is set only when `closing` ran, so a call skipped because the
     /// state was borrowed can still run.
     fn run_closing(&self) {
-        if self.ivars().closed.get() {
+        if self.state().closed.get() {
             return;
         }
         let mut ran = false;
@@ -659,13 +613,13 @@ impl OrganzaView {
             ran = true;
         });
         if ran {
-            self.ivars().closed.set(true);
+            self.state().closed.set(true);
         }
     }
 
     /// Gives `event` to the page, with the modifiers held in the system's event `from`.
     fn dispatch(&self, from: &NSEvent, event: Event) {
-        let held = keys::held(from.modifierFlags());
+        let held = keys::held(from.modifiers());
         self.act(|ui| {
             ui.set_modifiers(held);
             ui.dispatch(event);
@@ -691,8 +645,8 @@ impl OrganzaView {
     /// Shows the pointer shape of the Ui when it differs from the one shown.
     fn refresh_cursor(&self, ui: &Ui) {
         let cursor = ui.cursor();
-        if cursor != self.ivars().cursor.get() {
-            self.ivars().cursor.set(cursor);
+        if cursor != self.state().cursor.get() {
+            self.state().cursor.set(cursor);
             show_cursor(cursor);
         }
     }
@@ -751,9 +705,10 @@ impl OrganzaView {
     /// focused input. The system answers through the text input client, which
     /// borrows the state, so no borrow is held here.
     fn interpret(&self, event: &NSEvent) {
-        self.ivars().shift.set(event.modifierFlags().contains(NSEventModifierFlags::Shift));
-        self.interpretKeyEvents(&NSArray::from_slice(&[event]));
-        self.ivars().shift.set(false);
+        self.state().shift.set(event.modifiers().contains(NSEventModifierFlags::Shift));
+        // SAFETY: the array holds one event.
+        unsafe { self.interpret_key_events(&NSArray::from_slice(&[event])) };
+        self.state().shift.set(false);
     }
 
     fn edit(&self, command: EditCommand) {
@@ -765,8 +720,8 @@ impl OrganzaView {
     /// Tells the input system to drop its composition. AppKit calls back into
     /// the view from here, so no borrow of the state may be held.
     fn discard_composition(&self) {
-        if let Some(context) = self.inputContext() {
-            context.discardMarkedText();
+        if let Some(context) = self.input_context() {
+            context.discard_marked_text();
         }
     }
 
@@ -777,7 +732,7 @@ impl OrganzaView {
 
     /// Reads the state, if it is free.
     fn read_state<R>(&self, f: impl FnOnce(&State) -> R) -> Option<R> {
-        let guard = self.ivars().state.try_borrow().ok()?;
+        let guard = self.state().state.try_borrow().ok()?;
         guard.as_ref().map(f)
     }
 
@@ -799,15 +754,16 @@ impl OrganzaView {
     /// The edit that a Command shortcut makes in the focused input, or in the
     /// text selected on the page, if the event is one. Shortcuts with Control or Option are not edits.
     fn shortcut_command(&self, event: &NSEvent) -> Option<EditCommand> {
-        let flags = event.modifierFlags();
+        let flags = event.modifiers();
         let command = flags.contains(NSEventModifierFlags::Command)
-            && !flags.intersects(NSEventModifierFlags::Control | NSEventModifierFlags::Option);
+            && !flags.contains(NSEventModifierFlags::Control)
+            && !flags.contains(NSEventModifierFlags::Option);
         if !command {
             return None;
         }
-        let chars = event.charactersIgnoringModifiers()?;
+        let chars = event.characters_ignoring_modifiers()?;
         keys::shortcut_command(
-            &keys::shortcut_key(chars.to_string(), event.keyCode()),
+            &keys::shortcut_key(chars.to_string(), event.key_code()),
             flags.contains(NSEventModifierFlags::Shift),
         )
         .filter(|command| self.takes_edit(command))
@@ -848,24 +804,24 @@ impl OrganzaView {
     }
 
     /// The caret of the focused input, in screen coordinates, so the candidate window opens under it.
-    fn caret_on_screen(&self) -> NSRect {
-        let Some(caret) = self.focused_input().and_then(|f| f.caret) else { return NSRect::ZERO };
-        let in_window = self.convertRect_toView(ns_rect(caret), None);
-        self.window().map_or(in_window, |window| window.convertRectToScreen(in_window))
+    fn caret_on_screen(&self) -> CGRect {
+        let Some(caret) = self.focused_input().and_then(|f| f.caret) else { return CGRect::ZERO };
+        let in_window = self.rect_to(ns_rect(caret), None);
+        self.window().map_or(in_window, |window| window.rect_to_screen(in_window))
     }
 
     fn scale(&self) -> f64 {
-        self.window().map_or(1., |w| w.backingScaleFactor())
+        self.window().map_or(1., |w| w.scale())
     }
 
     fn resized(&self) {
         let bounds = self.bounds();
         let scale = self.scale();
         self.with_state(|st| {
-            st.layer.setContentsScale(scale);
+            st.layer.set_contents_scale(scale);
             // The targets of a hidden window are made again when it is shown.
             if !st.released {
-                st.layer.setDrawableSize(pixel_size(bounds, scale));
+                st.layer.set_drawable_size(pixel_size(bounds, scale));
             }
             st.ui.set_viewport(Size { w: bounds.size.width as f32, h: bounds.size.height as f32 }, scale as f32);
         });
@@ -877,7 +833,7 @@ impl OrganzaView {
 
     /// Runs one frame and draws it. Returns whether the focus left its input.
     fn draw_frame(&self) -> bool {
-        let Ok(mut guard) = self.ivars().state.try_borrow_mut() else { return false };
+        let Ok(mut guard) = self.state().state.try_borrow_mut() else { return false };
         let Some(st) = guard.as_mut() else { return false };
         let before = st.ui.focused();
         self.tick(st);
@@ -896,7 +852,7 @@ impl OrganzaView {
             }
             let wake = st.ui.take_wake();
             if let Some(link) = &st.link {
-                link.setPaused(true);
+                link.set_paused(true);
             }
             if let Some(old) = st.timer.take() {
                 old.invalidate();
@@ -904,7 +860,7 @@ impl OrganzaView {
             if let Some(at) = wake {
                 let delay = at.saturating_duration_since(Instant::now()).as_secs_f64();
                 // SAFETY: `wake:` is a method of this view that takes the timer.
-                st.timer = Some(unsafe { self.timer(delay, sel!(wake:)) });
+                st.timer = Some(unsafe { self.timer(delay, selector!("wake:")) });
             }
             if st.drawn.is_some() {
                 self.trim_in(st, REST);
@@ -916,8 +872,10 @@ impl OrganzaView {
         }
         st.ui.prepare();
         let panels = st.ui.glass_panels();
-        st.panes.sync(self, &panels, st.dark_glass);
-        st.layer.setOpaque(panels.is_empty());
+        if let Some(mtm) = MainThreadMarker::new() {
+            st.panes.sync(mtm, self, &panels, st.dark_glass);
+        }
+        st.layer.set_opaque(panels.is_empty());
         st.renderer.set_see_through(!panels.is_empty());
         st.renderer.draw(&st.ui, &st.layer);
         st.drawn = Some(Instant::now());
@@ -931,10 +889,8 @@ impl OrganzaView {
     /// `selector` names a method of this view that takes an `NSTimer`.
     unsafe fn timer(&self, delay: f64, selector: Sel) -> Retained<NSTimer> {
         // SAFETY: the view outlives its timers: the window keeps it until the process exits.
-        let timer = unsafe {
-            NSTimer::timerWithTimeInterval_target_selector_userInfo_repeats(delay, self, selector, None, false)
-        };
-        unsafe { NSRunLoop::mainRunLoop().addTimer_forMode(&timer, NSRunLoopCommonModes) };
+        let timer = unsafe { NSTimer::after(delay, self.as_object(), selector, None, false) };
+        NSRunLoop::main().add_timer(&timer, run_loop_common_modes());
         timer
     }
 
@@ -943,7 +899,7 @@ impl OrganzaView {
     fn trim_in(&self, st: &mut State, delay: Duration) {
         if st.trim.is_none() {
             // SAFETY: `trimMemory:` is a method of this view that takes the timer.
-            st.trim = Some(unsafe { self.timer(delay.as_secs_f64(), sel!(trimMemory:)) });
+            st.trim = Some(unsafe { self.timer(delay.as_secs_f64(), selector!("trimMemory:")) });
         }
     }
 
@@ -955,7 +911,7 @@ impl OrganzaView {
             st.ui.trim_memory(Trim::Hidden);
             st.renderer.trim(Trim::Hidden);
             // The system shows the last frame until the next one: only the spare targets go.
-            st.layer.setDrawableSize(CGSize { width: 1., height: 1. });
+            st.layer.set_drawable_size(CGSize { width: 1., height: 1. });
             (st.released, st.drawn) = (true, None);
             return return_free_pages();
         }
@@ -982,7 +938,7 @@ impl OrganzaView {
                     timer.invalidate();
                 }
             } else if std::mem::take(&mut st.released) {
-                st.layer.setDrawableSize(pixel_size(bounds, scale));
+                st.layer.set_drawable_size(pixel_size(bounds, scale));
                 st.ui.request_frame();
             }
         });
@@ -990,7 +946,7 @@ impl OrganzaView {
 }
 
 /// The size in device pixels of a view of `bounds` at `scale`.
-fn pixel_size(bounds: NSRect, scale: f64) -> CGSize {
+fn pixel_size(bounds: CGRect, scale: f64) -> CGSize {
     CGSize { width: (bounds.size.width * scale).round(), height: (bounds.size.height * scale).round() }
 }
 
@@ -1018,7 +974,7 @@ struct Focused {
 }
 
 /// The text of an `NSString` or an `NSAttributedString`, as AppKit passes text.
-fn plain_text(object: &AnyObject) -> String {
+fn plain_text(object: &Object) -> String {
     if let Some(text) = object.downcast_ref::<NSString>() {
         text.to_string()
     } else if let Some(text) = object.downcast_ref::<NSAttributedString>() {
@@ -1033,7 +989,7 @@ fn plain_text(object: &AnyObject) -> String {
 /// is selected for the marked text itself: the insert or mark that follows
 /// replaces it anyway, and selecting it would end the composition.
 fn select_replacement(ui: &mut Ui, range: NSRange) {
-    if range.location == NSNotFound as usize {
+    if range.location == NOT_FOUND {
         return;
     }
     let Some(id) = ui.focused_input() else { return };
@@ -1051,7 +1007,7 @@ fn select_replacement(ui: &mut Ui, range: NSRange) {
 
 /// AppKit's "no range": a location of NSNotFound and a length of 0.
 fn no_range() -> NSRange {
-    NSRange { location: NSNotFound as usize, length: 0 }
+    NSRange { location: NOT_FOUND, length: 0 }
 }
 
 /// The UTF-16 range of the bytes `bytes` in `text`.
@@ -1060,13 +1016,12 @@ fn utf16_range(text: &str, bytes: Range<usize>) -> NSRange {
     NSRange { location: start, length: keys::byte_to_utf16(text, bytes.end) - start }
 }
 
-fn ns_rect(rect: Rect) -> NSRect {
-    NSRect::new(NSPoint::new(rect.x as f64, rect.y as f64), NSSize::new(rect.w as f64, rect.h as f64))
+fn ns_rect(rect: Rect) -> CGRect {
+    CGRect::new(rect.x as f64, rect.y as f64, rect.w as f64, rect.h as f64)
 }
 
 #[cfg(test)]
 mod tests {
-    use objc2_foundation::MainThreadMarker;
     use organza::text::FakeText;
     use organza::{div, size};
 
@@ -1086,17 +1041,70 @@ mod tests {
     fn a_new_view_takes_file_url_drags_from_the_finder() {
         // SAFETY: the test makes a view only to read its registration, with no window and no event loop.
         let mtm = unsafe { MainThreadMarker::new_unchecked() };
-        let view = OrganzaView::new(mtm, NSRect::new(NSPoint::new(0., 0.), NSSize::new(800., 600.)));
-        let types = view.registeredDraggedTypes();
-        let file_url = unsafe { NSPasteboardTypeFileURL };
-        assert!(types.iter().any(|t| t.isEqualToString(file_url)), "the view registers the file URL type");
+        let view = OrganzaView::new(mtm, CGRect::new(0., 0., 800., 600.));
+        let types = view.drag_types();
+        let file_url = appkit::pasteboard_file_url();
+        assert!(
+            types.iter().any(|t| t.downcast_ref::<NSString>() == Some(file_url)),
+            "the view registers the file URL type"
+        );
+    }
+
+    #[test]
+    fn the_files_of_a_drag_are_read_in_order_and_other_text_is_not_a_file() {
+        let pasteboard = NSPasteboard::unique();
+        assert!(dropped_files(&pasteboard).is_empty());
+        pasteboard.clear();
+        assert!(pasteboard.set_string(&NSString::from_text("file:///tmp/a%20b.txt"), appkit::pasteboard_file_url()));
+        assert_eq!(dropped_files(&pasteboard), [PathBuf::from("/tmp/a b.txt")]);
+        pasteboard.clear();
+        assert!(pasteboard.set_string(&NSString::from_text("/tmp/a"), appkit::pasteboard_text()));
+        assert!(dropped_files(&pasteboard).is_empty());
+        pasteboard.release_globally();
+    }
+
+    /// The messages that the input system sends while a user types, with no window.
+    #[test]
+    fn the_input_system_types_and_composes_through_its_messages() {
+        // SAFETY: the test makes a view only to send it messages, with no window and no event loop.
+        let mtm = unsafe { MainThreadMarker::new_unchecked() };
+        let view = OrganzaView::new(mtm, CGRect::new(0., 0., 800., 600.));
+        let root = div().child(organza::text_input(""));
+        let mut ui = Ui::new(Box::new(FakeText::default()), size(800., 600.), 1., root);
+        ui.prepare();
+        let input = ui.children(ui.root())[0];
+        ui.focus(input);
+        let renderer = Renderer::new().expect("a Metal device");
+        view.install(State::new(ui, Box::new(()), renderer, CAMetalLayer::new(), Vec::new()));
+        let typed = || view.read_ui(|ui| ui.input_text(input).map(str::to_string)).flatten().expect("an input");
+        // SAFETY: the view follows the protocol.
+        let client = unsafe { view.as_text_client() };
+        let string = NSString::from_text;
+        let range = |location, length| NSRange { location, length };
+        // SAFETY: every text is a string.
+        unsafe {
+            client.insert_text(string("e").as_object(), no_range());
+            client.insert_text(string("\u{e9}").as_object(), range(0, 1));
+            assert_eq!(typed(), "\u{e9}", "the accent replaces the letter");
+            assert!(!client.has_marked_text());
+            client.set_marked_text(string("ni").as_object(), range(2, 0), no_range());
+            assert!(client.has_marked_text());
+            assert_eq!(typed(), "\u{e9}ni");
+            client.insert_text(string("\u{4f60}").as_object(), no_range());
+        }
+        assert!(!client.has_marked_text());
+        assert_eq!(typed(), "\u{e9}\u{4f60}");
+        // Half a UTF-16 pair does not take the rest of the text with it.
+        // SAFETY: the text is a string.
+        unsafe { client.insert_text(crate::sys::tests::broken_text().as_object(), range(0, 2)) };
+        assert_eq!(typed(), "a\u{fffd}b\u{fffd}");
     }
 
     #[test]
     fn a_wake_asked_in_a_frame_that_draws_stays_in_the_ui() {
         // SAFETY: the test makes a view only to run a frame on it, with no window and no event loop.
         let mtm = unsafe { MainThreadMarker::new_unchecked() };
-        let view = OrganzaView::new(mtm, NSRect::new(NSPoint::new(0., 0.), NSSize::new(800., 600.)));
+        let view = OrganzaView::new(mtm, CGRect::new(0., 0., 800., 600.));
         let wake = Instant::now() + std::time::Duration::from_secs(3600);
         let ui = Ui::new(Box::new(FakeText::default()), size(800., 600.), 1., div().size_full());
         let renderer = Renderer::new().expect("a Metal device");
