@@ -343,7 +343,8 @@ impl Window {
         #[cfg(test)]
         {
             let texture = Texture::of_window(screen.buffer()?);
-            self.last = Some(painter.gpu.read(&texture, [0, 0, size.0, size.1])?);
+            // A device that is gone reads nothing. Showing the frame has to find that, as it does outside of tests.
+            self.last = painter.gpu.read(&texture, [0, 0, size.0, size.1]).ok();
         }
         let new: Vec<Rect> = new.unwrap_or_default().into_iter().map(painter::to_rect).collect();
         let shown = drawn.and_then(|()| Ok(screen.show(&new)?));

@@ -58,10 +58,10 @@ unsafe extern "system" {
 }
 
 /// A window of the system's class for labels, which needs no messages of ours.
-struct TestWindow(Hwnd);
+pub struct TestWindow(pub Hwnd);
 
 impl TestWindow {
-    fn new(width: i32, height: i32) -> TestWindow {
+    pub fn new(width: i32, height: i32) -> TestWindow {
         let window = TestWindow::not_shown(width, height);
         window.place(width, height);
         window
@@ -190,7 +190,7 @@ fn window_renderer(window: &TestWindow, software: bool, partial: bool) -> Render
 }
 
 /// Waits until the window takes a frame, and shows `ui` in it.
-fn show(renderer: &mut Renderer, ui: &Ui) {
+pub fn show(renderer: &mut Renderer, ui: &Ui) {
     // Before the first frame there is nothing to wait for.
     if let Some(ready) = renderer.frame_ready() {
         assert_eq!(WaitForSingleObject(ready, 2000), 0, "the window takes no frame");
@@ -199,7 +199,7 @@ fn show(renderer: &mut Renderer, ui: &Ui) {
 }
 
 /// The pixels of the last frame in the window.
-fn last(renderer: &Renderer) -> &Vec<u8> {
+pub fn last(renderer: &Renderer) -> &Vec<u8> {
     renderer.window.as_ref().unwrap().last.as_ref().expect("a frame")
 }
 
@@ -336,6 +336,30 @@ fn a_page_made_while_the_device_is_on_its_way_is_whole_in_the_first_frame() {
         assert!(whole.chunks(4).any(|p| p[0] > p[2]), "the icons are there");
         assert!(*last(&renderer) == whole, "software {software}, partial {partial}");
     }
+}
+
+#[test]
+fn what_two_frames_changed_in_one_place_is_blended_once() {
+    let window = TestWindow::new(200, 130);
+    let mut renderer = window_renderer(&window, true, true);
+    renderer.resize(200, 130).unwrap();
+    let boxes: [Slot; 2] = Default::default();
+    // Each covers half of the other, and nothing opaque is below them.
+    let half = |slot: &Slot, top: f32| {
+        div().absolute().left(4.).top(top).w(60.).h(56.).bg(rgb(0x3060c0).opacity(0.5)).rounded(9.).slot(slot)
+    };
+    let page = div().size_full().child(half(&boxes[0], 4.)).child(half(&boxes[1], 36.));
+    let mut ui = Ui::new(Box::new(FakeText::default()), size(200., 130.), 1., page);
+    for step in 0..8 {
+        let node = boxes[step % 2].get().unwrap();
+        ui.set_bg(node, rgb(0x301000 * (step as u32 % 5)).opacity(0.5));
+        ui.prepare();
+        show(&mut renderer, &ui);
+        let whole = renderer_on(true, false).capture(&ui, 200, 130).unwrap();
+        let differ = far(last(&renderer), &whole, 200, 0);
+        assert!(differ.is_empty(), "step {step}: {} pixels, the first {:?}", differ.len(), differ[0]);
+    }
+    assert!(painter(&mut renderer).partial_frames >= 4, "{} partial frames", painter(&mut renderer).partial_frames);
 }
 
 #[test]
