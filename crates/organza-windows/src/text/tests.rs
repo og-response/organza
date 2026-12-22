@@ -1,14 +1,16 @@
 //! The text system against DirectWrite itself, and what it draws into the atlases.
 
+use std::ptr;
+
 use organza::Image;
 use organza::text::ShapedGlyph;
 
 use super::*;
 use crate::encode_png;
 use crate::renderer::gpu::Gpu;
-use crate::sys::HResult;
-use crate::sys::com::Object;
+use crate::sys::com::{Com, HResult, Object};
 use crate::sys::d3d::{ID3D11Device, ID3D11DeviceVtable, ID3D11Texture2D, Initial, TextureDesc};
+use crate::sys::wic;
 
 fn text_system() -> (Renderer, Text) {
     let renderer = Renderer::new().expect("a renderer");
@@ -356,6 +358,34 @@ pub(super) fn sfnt(mut tables: Vec<Table>) -> Vec<u8> {
 
 fn words(all: &[u16]) -> Vec<u8> {
     all.iter().copied().flat_map(u16::to_be_bytes).collect()
+}
+
+/// A method is found by its place, so one that the crate does not call is called here, near the end of each table.
+#[test]
+fn the_stream_and_the_factory_of_pictures_have_their_methods_in_their_places() {
+    let bytes = *b"0123456789";
+    let (mut read, mut place, mut part, mut can) = (0, 0, [0u8; 4], 0);
+    let (from, to) = (&wic::PIXELS_BGRA, &wic::PIXELS_PBGRA);
+    // SAFETY: each call writes an owned object, a number or as many bytes as it is told, and takes live objects. The
+    // bytes live through all of them.
+    unsafe {
+        let factory = wic::factory().unwrap();
+        let stream = Com::made("CreateStream", |out| factory.CreateStream(out)).unwrap();
+        stream.InitializeFromMemory(bytes.as_ptr(), bytes.len() as u32).ok("InitializeFromMemory").unwrap();
+        stream.Seek(3, wic::SEEK_FROM_START, &mut place).ok("Seek").unwrap();
+        stream.Read(part.as_mut_ptr().cast(), 4, &mut read).ok("Read").unwrap();
+        assert_eq!((place, read, &part), (3, 4, b"3456"));
+        let region = Com::made("CreateStream", |out| factory.CreateStream(out)).unwrap();
+        region.InitializeFromIStreamRegion(&**stream, 5, 2).ok("InitializeFromIStreamRegion").unwrap();
+        region.Read(part.as_mut_ptr().cast(), 4, &mut read).ok("Read").unwrap();
+        assert_eq!((read, &part[..2]), (2, &b"56"[..]));
+        let converter = Com::made("CreateFormatConverter", |out| factory.CreateFormatConverter(out)).unwrap();
+        converter.CanConvert(from, to, &mut can).ok("CanConvert").unwrap();
+        assert_ne!(can, 0);
+        let mut writer = ptr::null_mut();
+        let none = factory.CreateQueryWriterFromReader(ptr::null(), ptr::null(), &mut writer);
+        assert!(none.ok("CreateQueryWriterFromReader").is_err(), "there is no reader to take from");
+    }
 }
 
 /// Draws the glyph `A` of the font `file` at `size`. Returns where it is from its origin, y down, and its pixels.

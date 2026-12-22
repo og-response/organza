@@ -11,7 +11,7 @@ use super::outline::Outlines;
 use super::raster::{Placed, Raster, fits};
 use crate::sys::com::{Com, Failed};
 use crate::sys::dwrite::{Bounds, GlyphImage, value};
-use crate::sys::wic::{self, IWICBitmapSource, IWICImagingFactory, IWICStream};
+use crate::sys::wic::{self, IWICImagingFactory};
 
 /// The place in the palette that stands for the colour of the text. An emoji is drawn once for every colour of text,
 /// so such a layer is black.
@@ -101,24 +101,21 @@ fn decode(factory: &IWICImagingFactory, bytes: &[u8], width: u32, height: u32) -
     // SAFETY: each call writes an owned object, and takes objects that are alive. The bytes live through all of them,
     // and the pixels are as many as the last one is told.
     unsafe {
-        let stream: Com<IWICStream> = Com::made("CreateStream", |out| factory.CreateStream(out))?;
+        let stream = Com::made("CreateStream", |out| factory.CreateStream(out))?;
         stream.InitializeFromMemory(bytes.as_ptr(), bytes.len() as u32).ok("InitializeFromMemory")?;
         let decoder = Com::made("CreateDecoderFromStream", |out| {
-            factory.CreateDecoderFromStream(stream.as_ptr().cast(), ptr::null(), wic::DECODE_ON_DEMAND, out)
+            factory.CreateDecoderFromStream(&**stream, ptr::null(), wic::DECODE_ON_DEMAND, out)
         })?;
         let frame = Com::made("GetFrame", |out| decoder.GetFrame(0, out))?;
         let converter = Com::made("CreateFormatConverter", |out| factory.CreateFormatConverter(out))?;
-        let source: *mut IWICBitmapSource = frame.as_ptr().cast();
-        let format = &wic::PIXELS_PBGRA;
         converter
-            .Initialize(source, format, wic::DITHER_NONE, ptr::null_mut(), 0., wic::PALETTE_CUSTOM)
+            .Initialize(&**frame, &wic::PIXELS_PBGRA, wic::DITHER_NONE, ptr::null(), 0., wic::PALETTE_CUSTOM)
             .ok("IWICFormatConverter::Initialize")?;
         let scaler = Com::made("CreateBitmapScaler", |out| factory.CreateBitmapScaler(out))?;
-        scaler
-            .Initialize(converter.as_ptr().cast(), width, height, wic::SCALE_FANT)
-            .ok("IWICBitmapScaler::Initialize")?;
+        scaler.Initialize(&**converter, width, height, wic::SCALE_FANT).ok("IWICBitmapScaler::Initialize")?;
         scaler.CopyPixels(ptr::null(), 4 * width, pixels.len() as u32, pixels.as_mut_ptr()).ok("CopyPixels")?;
     }
+    // A scaled picture has the blue first, whatever the order of its source.
     pixels.as_chunks_mut::<4>().0.iter_mut().for_each(|pixel| pixel.swap(0, 2));
     Ok(pixels)
 }
