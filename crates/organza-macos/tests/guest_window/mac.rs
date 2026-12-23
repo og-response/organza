@@ -7,11 +7,16 @@ use std::io::ErrorKind;
 use std::time::{Duration, Instant};
 
 use organza::{App, FrameInfo, Ui, WindowOptions, div};
-use organza_macos::sys::appkit::{NSApplication, NSApplicationActivationPolicy, NSMenu, NSWindow};
+use organza_macos::sys::appkit::{
+    NSApplication, NSApplicationActivationPolicy, NSEvent, NSEventModifierFlags, NSEventType, NSMenu, NSWindow,
+};
 use organza_macos::sys::dispatch::on_main_queue;
 use organza_macos::sys::foundation::{NSNotification, NSNotificationCenter, NSObject, NSString};
-use organza_macos::sys::runtime::ObjectType;
-use organza_macos::sys::{MainThreadMarker, Object, Retained, Sel, Weak, messages, selector, subclass};
+use organza_macos::sys::geometry::CGPoint;
+use organza_macos::sys::runtime::{Bool, ObjectType};
+use organza_macos::sys::{
+    MainThreadMarker, Object, Retained, Sel, Weak, autoreleasepool, messages, selector, subclass,
+};
 use organza_macos::{bring_to_front, on_main, open};
 
 const TITLE: &str = "Guest";
@@ -113,14 +118,32 @@ fn menus_of(menu: Option<Retained<NSMenu>>) -> isize {
 /// Runs `then` once `ready` holds, between two events.
 fn when(what: &'static str, since: Instant, ready: fn() -> bool, then: fn()) {
     on_main_queue(move || {
-        if ready() {
+        if autoreleasepool(ready) {
             eprintln!("guest window: {what}");
             return then();
         }
         check_time(what, since);
+        wake_the_loop();
         std::thread::sleep(Duration::from_millis(5));
         when(what, since, ready, then);
     });
+}
+
+/// `NSEventTypeMouseMoved`.
+const MOUSE_MOVED: usize = 5;
+
+/// Gives the event loop a movement of the pointer over no window: AppKit lets
+/// go of what an event left behind when the next one comes.
+fn wake_the_loop() {
+    let none = NSEventModifierFlags(0);
+    let event = NSEvent::mouse_event(NSEventType(MOUSE_MOVED), CGPoint::default(), none, 0., 0, None, 0, 0, 0.);
+    let event = event.expect("an event");
+    // SAFETY: the message takes an event and a `BOOL`, and answers nothing.
+    unsafe {
+        let entry: unsafe extern "C-unwind" fn(*const Object, Sel, *const Object, Bool) =
+            std::mem::transmute(objc_msgSend as unsafe extern "C-unwind" fn());
+        entry(app().as_object(), selector!("postEvent:atStart:"), event.as_object(), Bool::from(false));
+    }
 }
 
 fn check_time(what: &str, since: Instant) {
@@ -183,7 +206,7 @@ fn close_first() {
     let first = window().expect("the window");
     let view = page_view(&first);
     FIRST.set(Some((Weak::new(&*first), Weak::new(view.downcast_ref::<NSObject>().expect("an object")))));
-    send(first.as_object(), selector!("performClose:"));
+    autoreleasepool(|| send(first.as_object(), selector!("performClose:")));
     wait(
         "the page is dropped",
         || DROPS.get() == 1,
@@ -192,15 +215,19 @@ fn close_first() {
             check(menus_of(app().main_menu()) == OWN_BAR, "the program has its bar again");
             check(!bring_to_front(), "there is no window to show");
             on_main(|_| check(false, "a call for the closed window is dropped"));
-            wait("nothing of the window is left", nothing_left, open_second);
+            wait(
+                "the closed window is gone",
+                || is_gone(|(window, _)| window.load().is_none()),
+                || {
+                    wait("its view is gone", || is_gone(|(_, view)| view.load().is_none()), open_second);
+                },
+            );
         },
     );
 }
 
-fn nothing_left() -> bool {
-    FIRST.with_borrow(|first| {
-        first.as_ref().is_some_and(|(window, view)| window.load().is_none() && view.load().is_none())
-    })
+fn is_gone(ask: fn(&(Weak<NSWindow>, Weak<NSObject>)) -> bool) -> bool {
+    FIRST.with_borrow(|first| first.as_ref().is_some_and(ask))
 }
 
 fn open_second() {
