@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use organza::{App, FrameInfo, Ui, WindowOptions, div};
 use organza_macos::sys::appkit::{NSApplication, NSApplicationActivationPolicy, NSMenu, NSWindow};
 use organza_macos::sys::dispatch::on_main_queue;
-use organza_macos::sys::foundation::{NSNotification, NSObject, NSString};
+use organza_macos::sys::foundation::{NSNotification, NSNotificationCenter, NSObject, NSString};
 use organza_macos::sys::runtime::ObjectType;
 use organza_macos::sys::{MainThreadMarker, Object, Retained, Sel, Weak, messages, selector, subclass};
 use organza_macos::{bring_to_front, on_main, open};
@@ -46,12 +46,13 @@ messages! {
     }
 }
 
+#[link(name = "objc", kind = "dylib")]
+unsafe extern "C-unwind" {
+    fn objc_msgSend();
+}
+
 /// Sends a message that Organza itself has no use for, and that takes a sender.
 fn send(object: &Object, action: Sel) {
-    #[link(name = "objc", kind = "dylib")]
-    unsafe extern "C-unwind" {
-        fn objc_msgSend();
-    }
     // SAFETY: both messages of this test take one object, which may be nil, and answer nothing.
     unsafe {
         let entry: unsafe extern "C-unwind" fn(*const Object, Sel, *const Object) =
@@ -143,25 +144,44 @@ fn start() {
     wait("the page draws in the program's event loop", || FRAMES.get() > 0, with_keyboard);
 }
 
+/// The runner of a test may not give the keyboard to a program with no bundle,
+/// so the window is told that it has it, as AppKit tells it.
 fn with_keyboard() {
-    wait(
-        "the window has the keyboard",
-        || window().is_some_and(|w| w.is_key()),
-        || {
-            check(menus_of(app().main_menu()) == GUEST_BAR, "the bar is that of the window");
-            let bar = app().main_menu().expect("a bar");
-            let quit = bar.item_at(0).and_then(|item| item.submenu()).and_then(|menu| menu.item_at(4));
-            let action = quit.and_then(|item| item.action()).expect("a Quit item");
-            check(action.name() == c"organzaQuit:", "Quit asks the program");
-            on_main(|_| {});
-            close_first();
-        },
-    );
+    check(menus_of(app().main_menu()) == OWN_BAR || window().is_some_and(|w| w.is_key()), "the bar is the program's");
+    tell(&window().expect("the window"), "NSWindowDidBecomeKeyNotification");
+    let bar = app().main_menu().expect("a bar");
+    check(bar.count() == GUEST_BAR, "with the keyboard the bar is that of the window");
+    let quit = bar.item_at(0).and_then(|item| item.submenu()).and_then(|menu| menu.item_at(4));
+    let action = quit.and_then(|item| item.action()).expect("a Quit item");
+    check(action.name() == c"organzaQuit:", "Quit asks the program");
+    let view = page_view(&window().expect("the window"));
+    send(&view, action);
+    check(QUITS.replace(0) == 1, "the program is asked once");
+    tell(&window().expect("the window"), "NSWindowDidResignKeyNotification");
+    check(menus_of(app().main_menu()) == OWN_BAR, "without the keyboard the bar is the program's");
+    tell(&window().expect("the window"), "NSWindowDidBecomeKeyNotification");
+    close_first();
+}
+
+/// Organza's view, in the plain one that fills the window.
+fn page_view(window: &NSWindow) -> Retained<Object> {
+    let views = window.content_view().expect("a view").subviews();
+    views.iter().last().expect("Organza's view")
+}
+
+fn tell(window: &NSWindow, name: &str) {
+    let (center, name) = (NSNotificationCenter::shared(), NSString::from_text(name));
+    // SAFETY: the message takes a string and an object, and answers nothing.
+    unsafe {
+        let entry: unsafe extern "C-unwind" fn(*const Object, Sel, *const Object, *const Object) =
+            std::mem::transmute(objc_msgSend as unsafe extern "C-unwind" fn());
+        entry(center.as_object(), selector!("postNotificationName:object:"), name.as_object(), window.as_object());
+    }
 }
 
 fn close_first() {
     let first = window().expect("the window");
-    let view = first.content_view().expect("a view");
+    let view = page_view(&first);
     FIRST.set(Some((Weak::new(&*first), Weak::new(view.downcast_ref::<NSObject>().expect("an object")))));
     send(first.as_object(), selector!("performClose:"));
     wait(
@@ -171,6 +191,7 @@ fn close_first() {
             check(CLOSINGS.get() == 1, "the page heard that it closes, once");
             check(menus_of(app().main_menu()) == OWN_BAR, "the program has its bar again");
             check(!bring_to_front(), "there is no window to show");
+            on_main(|_| check(false, "a call for the closed window is dropped"));
             wait("nothing of the window is left", nothing_left, open_second);
         },
     );
