@@ -22,7 +22,7 @@ thread_local! {
 }
 
 /// Asks the user for a folder in the system's panel, on the window that
-/// [`run`](crate::run) opened, and answers at once. Callable from any thread.
+/// [`run`](crate::run) or [`open`](crate::open) opened, and answers at once. Callable from any thread.
 ///
 /// The panel says `message`, has `button` on the button that chooses, and shows
 /// `start` first. `then` runs as in [`on_main`] with the folder that was

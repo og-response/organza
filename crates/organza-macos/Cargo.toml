@@ -26,6 +26,10 @@ name = "menu_bar"
 harness = false
 
 [[test]]
+name = "guest_window"
+harness = false
+
+[[test]]
 name = "shape_malloc"
 harness = false
 

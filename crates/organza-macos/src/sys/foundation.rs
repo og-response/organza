@@ -163,6 +163,10 @@ messages! {
         /// `selector` is a method of `observer` that takes one object and answers nothing.
         unsafe_call add_observer(observer: &Object, selector: Sel, name: Option<&NSString>, object: Option<&Object>)
             = "addObserver:selector:name:object:";
+        /// The center that the frameworks of this process post to.
+        class_call shared() -> Retained<NSNotificationCenter> = "defaultCenter";
+        /// Sends nothing to `observer` any more.
+        call remove_observer(observer: &Object) = "removeObserver:";
     }
 
     impl NSRunLoop {

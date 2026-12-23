@@ -1499,6 +1499,19 @@ fn sparkline(values: Vec<f32>) -> organza::El {
 }
 ```
 
+## A window in another program
+
+`organza_macos::run` takes the whole process: the event loop, the menu bar and the end of it. A macOS
+program that has these already, as one with windows of another framework does, calls `organza_macos::open`:
+
+```rust,ignore
+organza_macos::open(options, ask_to_quit, |ui| Box::new(MyApp::new(ui)))?;
+```
+
+It answers at once, and the program goes on when the window closes. While the window has the keyboard its
+menu bar is shown in place of the program's, and Quit in it calls `ask_to_quit`. One window can be open at a
+time: a second `open` is an `AlreadyExists` error, and `organza_macos::bring_to_front` shows the open one.
+
 ## Updates from other threads
 
 `organza_macos::on_main` runs a closure on the main thread with the window's `Ui`,

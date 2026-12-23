@@ -394,6 +394,7 @@ fn every_constant_string_is_the_one_its_name_says() {
         ("pasteboard_text", "public.utf8-plain-text"),
         ("pasteboard_file_url", "public.file-url"),
         ("display_options_changed", "NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification"),
+        ("application_will_terminate", "NSApplicationWillTerminateNotification"),
         ("light_look", "NSAppearanceNameAqua"),
         ("dark_look", "NSAppearanceNameDarkAqua"),
         ("group", "AXGroup"),

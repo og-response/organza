@@ -85,6 +85,8 @@ dependencies. The full guide is in [docs/GUIDE.md](docs/GUIDE.md).
 - **App**: a menu bar with App, Edit and Window menus, the app's own menus with
   shortcuts (`WindowOptions.menus`), `on_main` for updates
   from other threads, timers with `Ui::wake_at`, and `dark_appearance`.
+- **In another program**: `organza_macos::open` opens the window in a macOS app that has
+  an event loop and a menu bar already, whatever draws its other windows.
 - **VoiceOver** reads the page and presses, adjusts and edits its controls.
   Selecting text with VoiceOver is not there yet. Tested headless; not yet
   tried by hand with VoiceOver.
@@ -93,7 +95,7 @@ dependencies. The full guide is in [docs/GUIDE.md](docs/GUIDE.md).
 
 ## What it does not have yet
 
-- More than one window.
+- More than one window at a time.
 - Windows and Linux: `organza-desktop` has a window (winit, on X11 and Wayland) with
   the same app API as macOS. Its logic is tested, and it
   runs in CI on Windows and Linux with software GPUs, but not yet tried on a desktop with a real GPU.
