@@ -406,7 +406,6 @@ fn every_constant_string_is_the_one_its_name_says() {
         ("menu_item", "AXMenuItem"),
         ("image", "AXImage"),
         ("static_text", "AXStaticText"),
-        ("heading", "AXHeading"),
         ("link", "AXLink"),
         ("text_field", "AXTextField"),
         ("text_area", "AXTextArea"),

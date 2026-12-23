@@ -132,14 +132,18 @@ pub fn run(options: WindowOptions, build: impl FnOnce(&mut Ui) -> Box<dyn App>) 
 /// hear at once that the keyboard went elsewhere.
 ///
 /// One window can be open at a time. An error of the kind `AlreadyExists` says
-/// that one is, and [`bring_to_front`] shows it. Other errors are that this is
-/// not the main thread and that the Mac has no usable Metal device.
+/// that one is, and [`bring_to_front`] shows it, and one of the kind `Unsupported`
+/// that the system is older than macOS 14. Other errors are that this is not
+/// the main thread and that the Mac has no usable Metal device.
 pub fn open(
     options: WindowOptions,
     quit: impl Fn() + 'static,
     build: impl FnOnce(&mut Ui) -> Box<dyn App>,
 ) -> io::Result<()> {
     let mtm = MainThreadMarker::new().ok_or_else(|| io::Error::other("a window opens on the main thread"))?;
+    if !NSView::has_display_links() {
+        return Err(io::Error::new(io::ErrorKind::Unsupported, "the window needs macOS 14 or newer"));
+    }
     view::end_closed();
     if view::window().is_some() {
         return Err(io::Error::new(io::ErrorKind::AlreadyExists, "a window is open already"));
