@@ -271,7 +271,7 @@ fn ax_role(role: Role) -> (&'static NSString, Option<&'static NSString>) {
         Role::ListItem => (role::row(), None),
         Role::Image => (role::image(), None),
         Role::Text => (role::static_text(), None),
-        Role::Heading => (role::heading(), None),
+        Role::Heading => (appkit::heading_role(), None),
         Role::Link => (role::link(), None),
         Role::TextField => (role::text_field(), None),
         Role::TextArea => (role::text_area(), None),

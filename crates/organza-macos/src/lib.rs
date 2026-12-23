@@ -27,7 +27,9 @@ mod simple_shaper;
 pub mod sys;
 mod view;
 
+use std::io;
 use std::path::Path;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use organza::{El, Size, Ui, div};
@@ -56,12 +58,12 @@ pub use sys::metal::MTLDevice;
 use sys::metal::MTLPixelFormat;
 pub use sys::quartz::CAMetalLayer;
 use sys::runtime::ObjectType;
-use view::{OrganzaView, State};
+use view::{Guest, OrganzaView, State};
 
 /// Runs `f` on the main thread with the window's Ui, and wakes the window so
 /// the change is drawn. Callable from any thread. Calls from one thread run in
 /// order. A call made before the window exists runs once it does, and a call
-/// made after the window closed is dropped.
+/// made after the window closed is dropped, unless another one is open by then.
 pub fn on_main(f: impl FnOnce(&mut Ui) + Send + 'static) {
     main_queue::push(Box::new(f));
 }
@@ -84,31 +86,95 @@ fn is_dark(c: organza::Color) -> bool {
 /// Without a usable Metal device it prints the error to stderr and exits with
 /// status 1.
 ///
+/// The process is Organza's: this function runs the system's event loop, shows
+/// a menu bar and ends the process when the window closes. [`open`] is for a
+/// program that has all that already.
+///
 /// A panic in the application, in a frame or in a handler of an event, prints
 /// its message and aborts the process. It does not unwind out of this function:
 /// the system's event loop is between the two, and a panic must not pass it.
 pub fn run(options: WindowOptions, build: impl FnOnce(&mut Ui) -> Box<dyn App>) -> ! {
     let mtm = MainThreadMarker::new().expect("run on the main thread");
-    let mut renderer = match Renderer::new() {
+    let renderer = match Renderer::new() {
         Ok(renderer) => renderer,
         Err(err) => {
             eprintln!("organza: {err}");
             std::process::exit(1)
         }
     };
+    let app = NSApplication::shared(mtm);
+    let activate = options.activate;
+    // Without activation the app stays out of the Dock and the menu bar.
+    let policy =
+        if activate { NSApplicationActivationPolicy::Regular } else { NSApplicationActivationPolicy::Accessory };
+    app.set_activation_policy(policy);
+    if activate {
+        menu::install(mtm, &app, &options.title, &options.menus);
+    }
+    let (window, view) = make_window(mtm, options, renderer, build);
+    // SAFETY: the view follows the protocol, and this function keeps it until the process ends.
+    unsafe { app.set_delegate(Some(view.as_object())) };
+    show(&app, &window, activate);
+    app.run();
+    std::process::exit(0)
+}
+
+/// Opens the window in a program that has an event loop, a menu bar and windows
+/// of its own, and answers at once. `build` is as in [`run`].
+///
+/// The program goes on when the window closes, and may then open another. While
+/// the window has the keyboard, its menu bar takes the place of the program's.
+/// The Quit item of that bar calls `quit`, and the program decides what to do.
+/// [`App::closing`] runs when the window closes and when the application ends.
+///
+/// Call it on the main thread, once the application runs, and not from inside a
+/// borrow that the program's own window events need: the windows of the program
+/// hear at once that the keyboard went elsewhere.
+///
+/// One window can be open at a time. An error of the kind `AlreadyExists` says
+/// that one is, and [`bring_to_front`] shows it, and one of the kind `Unsupported`
+/// that the system is older than macOS 14. Other errors are that this is not
+/// the main thread and that the Mac has no usable Metal device.
+pub fn open(
+    options: WindowOptions,
+    quit: impl Fn() + 'static,
+    build: impl FnOnce(&mut Ui) -> Box<dyn App>,
+) -> io::Result<()> {
+    let mtm = MainThreadMarker::new().ok_or_else(|| io::Error::other("a window opens on the main thread"))?;
+    if !NSView::has_display_links() {
+        return Err(io::Error::new(io::ErrorKind::Unsupported, "the window needs macOS 14 or newer"));
+    }
+    view::end_closed();
+    if view::window().is_some() {
+        return Err(io::Error::new(io::ErrorKind::AlreadyExists, "a window is open already"));
+    }
+    let renderer = Renderer::new()?;
+    let bar = menu::guest_bar(mtm, &options.title, &options.menus);
+    let activate = options.activate;
+    let (window, view) = make_window(mtm, options, renderer, build);
+    view.be_guest(Guest::new(window.clone(), bar, Rc::new(quit)));
+    show(&NSApplication::shared(mtm), &window, activate);
+    Ok(())
+}
+
+/// Shows the open window in front, with the keyboard, also when it was
+/// minimized. Answers whether there is one. Call it on the main thread.
+pub fn bring_to_front() -> bool {
+    let (Some(mtm), Some(window)) = (MainThreadMarker::new(), view::window()) else { return false };
+    window.deminiaturize(None);
+    show(&NSApplication::shared(mtm), &window, true);
+    true
+}
+
+/// Makes the window with its view, its layer and its page, not shown yet.
+fn make_window(
+    mtm: MainThreadMarker,
+    options: WindowOptions,
+    mut renderer: Renderer,
+    build: impl FnOnce(&mut Ui) -> Box<dyn App>,
+) -> (Retained<NSWindow>, Retained<OrganzaView>) {
     renderer.set_clear(options.clear);
     let menus = options.menus;
-    let app = NSApplication::shared(mtm);
-    // Without activation the app stays out of the Dock and the menu bar.
-    let policy = if options.activate {
-        NSApplicationActivationPolicy::Regular
-    } else {
-        NSApplicationActivationPolicy::Accessory
-    };
-    app.set_activation_policy(policy);
-    if options.activate {
-        menu::install(mtm, &app, &options.title, &menus);
-    }
     let rect = CGRect::new(0., 0., options.width, options.height);
     let style = NSWindowStyleMask::Titled
         | NSWindowStyleMask::Closable
@@ -135,11 +201,8 @@ pub fn run(options: WindowOptions, build: impl FnOnce(&mut Ui) -> Box<dyn App>) 
     // SAFETY: the view is a responder, which has the methods for the pointer, and the area is its own.
     let area = unsafe { NSTrackingArea::new(rect, tracking, Some(view.as_object()), None) };
     view.add_tracking_area(&area);
-    // SAFETY: the view follows both protocols, and this function keeps it until the process ends.
-    unsafe {
-        window.set_delegate(Some(view.as_object()));
-        app.set_delegate(Some(view.as_object()));
-    }
+    // SAFETY: the view follows the protocol. The window keeps it, and has no delegate when it lets go of it.
+    unsafe { window.set_delegate(Some(view.as_object())) };
     window.center();
     let scale = window.scale();
 
@@ -165,16 +228,18 @@ pub fn run(options: WindowOptions, build: impl FnOnce(&mut Ui) -> Box<dyn App>) 
         State::new(ui, application, renderer, layer, menus).with_dark_glass(is_dark(c)),
         options.max_fps,
     );
+    (window, view)
+}
 
-    if options.activate {
+/// Shows the window in front. With `activate` it takes the keyboard.
+fn show(app: &NSApplication, window: &NSWindow, activate: bool) {
+    if activate {
         window.make_key_and_order_front(None);
         app.activate();
     } else {
         // Shown in front of the other apps' windows, but never key: the keyboard stays where it was.
         window.order_front_regardless();
     }
-    app.run();
-    std::process::exit(0)
 }
 
 /// The time of frame `frame` (from 1) in a capture that starts at `start`:

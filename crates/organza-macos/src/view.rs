@@ -5,6 +5,7 @@
 use std::cell::{Cell, RefCell};
 use std::ops::Range;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use organza::press;
@@ -18,11 +19,13 @@ use crate::main_queue::{self, Turn, Window};
 use crate::menu;
 use crate::renderer::Renderer;
 use crate::sys::appkit::{
-    self, NSCursor, NSDragOperation, NSDraggingInfo, NSEvent, NSEventModifierFlags, NSMenuItem, NSView, NSWindow,
-    NSWindowOcclusionState, NSWorkspace,
+    self, NSApplication, NSCursor, NSDragOperation, NSDraggingInfo, NSEvent, NSEventModifierFlags, NSMenu, NSMenuItem,
+    NSView, NSWindow, NSWindowOcclusionState, NSWorkspace,
 };
+use crate::sys::dispatch::on_main_queue;
 use crate::sys::foundation::{
-    NSArray, NSAttributedString, NSNotification, NSRunLoop, NSString, NSTimer, run_loop_common_modes,
+    NSArray, NSAttributedString, NSNotification, NSNotificationCenter, NSRunLoop, NSString, NSTimer,
+    run_loop_common_modes,
 };
 use crate::sys::geometry::{CAFrameRateRange, CGPoint, CGRect, CGSize, NOT_FOUND, NSRange};
 use crate::sys::quartz::{CADisplayLink, CAMetalLayer};
@@ -116,11 +119,48 @@ pub(crate) struct ViewState {
     pub(crate) access: RefCell<Bridge>,
     /// The file paths of the drag over the window, read when it entered.
     files: RefCell<Vec<PathBuf>>,
+    /// Set for a window in a program that goes on without it.
+    guest: RefCell<Option<Guest>>,
+}
+
+/// What a window keeps in a program that is not Organza's: see [`crate::open`].
+pub(crate) struct Guest {
+    /// Owned here while the window is open, since no one else does.
+    window: Retained<NSWindow>,
+    /// Asks the program to quit.
+    quit: Rc<dyn Fn()>,
+    /// The window's menu bar, shown while it has the keyboard.
+    bar: Retained<NSMenu>,
+    /// Whether `bar` is shown now, in place of `before`.
+    shown: bool,
+    before: Option<Retained<NSMenu>>,
+}
+
+impl Guest {
+    pub(crate) fn new(window: Retained<NSWindow>, bar: Retained<NSMenu>, quit: Rc<dyn Fn()>) -> Guest {
+        Guest { window, quit, bar, shown: false, before: None }
+    }
+
+    /// Shows the window's menu bar, or puts back the one it took the place of.
+    fn show_bar(&mut self, app: &NSApplication, show: bool) {
+        if show == self.shown {
+            return;
+        }
+        self.shown = show;
+        if show {
+            self.before = app.main_menu();
+            app.set_main_menu(Some(&self.bar));
+        } else {
+            app.set_main_menu(self.before.take().as_deref());
+        }
+    }
 }
 
 thread_local! {
-    /// The window's view, once `run` has made it. Only the main thread has one.
+    /// The window's view, once `run` or `open` has made it. Only the main thread has one.
     static WINDOW: RefCell<Option<Retained<OrganzaView>>> = const { RefCell::new(None) };
+    /// Whether a window was open and its view is gone.
+    static ENDED: Cell<bool> = const { Cell::new(false) };
 }
 
 subclass! {
@@ -432,11 +472,28 @@ subclass! {
     /// The keyboard went to another window, and the release of the modifier keys with it.
     override "windowDidResignKey:" fn window_did_resign_key(&self, _notification: &NSNotification) {
         self.act(|ui| ui.set_modifiers(KeyModifiers::default()));
+        self.show_guest_bar(false);
+    }
+
+    override "windowDidBecomeKey:" fn window_did_become_key(&self, _notification: &NSNotification) {
+        self.show_guest_bar(true);
+    }
+
+    /// The Quit item of a window in another program: the program decides.
+    own "organzaQuit:" fn organza_quit(&self, _sender: Option<&Object>) {
+        let quit = self.state().guest.borrow().as_ref().map(|guest| guest.quit.clone());
+        if let Some(quit) = quit {
+            quit();
+        }
     }
 
     override "windowWillClose:" fn window_will_close(&self, _notification: &NSNotification) {
         self.run_closing();
-        std::process::exit(0);
+        if self.state().guest.borrow().is_none() {
+            std::process::exit(0);
+        }
+        // AppKit still uses the window and the view until this event is over.
+        on_main_queue(end_closed);
     }
 
     /// Quit ends the app through here, so `App::closing` runs on Quit too.
@@ -470,10 +527,18 @@ impl OrganzaView {
     }
 }
 
-/// The window that [`crate::run`] opened, until it closes.
+/// The window that [`crate::run`] or [`crate::open`] opened, until it closes.
 pub(crate) fn window() -> Option<Retained<NSWindow>> {
     let view = WINDOW.with(|w| w.borrow().clone())?;
     view.window().filter(|_| !view.state().closed.get())
+}
+
+/// Lets go of a window that has closed in a program that goes on.
+pub(crate) fn end_closed() {
+    let closed = |view: &mut Retained<OrganzaView>| view.state().closed.get();
+    let Some(view) = WINDOW.with(|w| w.borrow_mut().take_if(closed)) else { return };
+    ENDED.set(true);
+    view.leave();
 }
 
 /// Drains the [`crate::on_main`] jobs in order, on the main thread, into the
@@ -481,6 +546,7 @@ pub(crate) fn window() -> Option<Retained<NSWindow>> {
 pub(crate) fn drain_main_queue() {
     let view = WINDOW.with(|w| w.borrow().clone());
     let window = match &view {
+        None if ENDED.get() => Window::Closed,
         None => Window::Pending,
         Some(view) if view.state().closed.get() => Window::Closed,
         Some(_) => Window::Open,
@@ -591,6 +657,55 @@ impl OrganzaView {
             st.link = Some(link);
         }
         WINDOW.with(|w| *w.borrow_mut() = Some(view.clone()));
+        ENDED.set(false);
+    }
+
+    /// Makes the view that of a window in a program that goes on without it.
+    pub(crate) fn be_guest(&self, guest: Guest) {
+        self.state().guest.replace(Some(guest));
+        // The application has a delegate of its own, so the end of it is heard here.
+        // SAFETY: the method takes the notification. The view stops listening in `leave`.
+        unsafe {
+            NSNotificationCenter::shared().add_observer(
+                self.as_object(),
+                selector!("applicationWillTerminate:"),
+                Some(appkit::application_will_terminate()),
+                None,
+            )
+        };
+    }
+
+    fn show_guest_bar(&self, show: bool) {
+        let Some(mtm) = MainThreadMarker::new() else { return };
+        if let Ok(mut guest) = self.state().guest.try_borrow_mut()
+            && let Some(guest) = guest.as_mut()
+        {
+            guest.show_bar(&NSApplication::shared(mtm), show);
+        }
+    }
+
+    /// Ends all that keeps the view alive or calls it, and drops the page.
+    fn leave(&self) {
+        self.show_guest_bar(false);
+        NSWorkspace::shared().notification_center().remove_observer(self.as_object());
+        NSNotificationCenter::shared().remove_observer(self.as_object());
+        let state = self.state().state.take();
+        if let Some(st) = &state {
+            if let Some(link) = &st.link {
+                link.invalidate();
+            }
+            for timer in st.timer.iter().map(|(_, timer)| timer).chain(&st.trim) {
+                timer.invalidate();
+            }
+        }
+        self.state().access.take();
+        if let Some(guest) = self.state().guest.take() {
+            // SAFETY: the window has no delegate from here on.
+            unsafe { guest.window.set_delegate(None) };
+            guest.window.set_content_view(None);
+        }
+        drop(state);
+        return_free_pages();
     }
 
     fn position(&self, event: &NSEvent) -> Point {
@@ -1053,8 +1168,6 @@ fn ns_rect(rect: Rect) -> CGRect {
 
 #[cfg(test)]
 mod tests {
-    use std::rc::Rc;
-
     use organza::text::FakeText;
     use organza::{div, size, text_input};
 

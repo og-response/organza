@@ -6,16 +6,17 @@ use super::core_graphics::CGImage;
 use super::core_text::CTFont;
 use super::foundation::{NSArray, NSData, NSDictionary, NSNotificationCenter, NSObject, NSString, NSURL};
 use super::geometry::{CGFloat, CGPoint, CGRect, CGSize, NSRange, bits, constants};
-use super::messages;
 use super::quartz::{CADisplayLink, CALayer};
 use super::rc::Retained;
-use super::runtime::{MainThreadMarker, Object, Sel, object_types};
+use super::runtime::{ClassType, MainThreadMarker, Object, Sel, object_types};
+use super::{messages, selector};
 
 #[link(name = "AppKit", kind = "framework")]
 unsafe extern "C-unwind" {
     static NSPasteboardTypeString: &'static NSString;
     static NSPasteboardTypeFileURL: &'static NSString;
     static NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification: &'static NSString;
+    static NSApplicationWillTerminateNotification: &'static NSString;
     static NSAppearanceNameAqua: &'static NSString;
     static NSAppearanceNameDarkAqua: &'static NSString;
 
@@ -28,7 +29,6 @@ unsafe extern "C-unwind" {
     static NSAccessibilityMenuItemRole: &'static NSString;
     static NSAccessibilityImageRole: &'static NSString;
     static NSAccessibilityStaticTextRole: &'static NSString;
-    static NSAccessibilityHeadingRole: &'static NSString;
     static NSAccessibilityLinkRole: &'static NSString;
     static NSAccessibilityTextFieldRole: &'static NSString;
     static NSAccessibilityTextAreaRole: &'static NSString;
@@ -74,6 +74,8 @@ strings! {
     pasteboard_file_url = NSPasteboardTypeFileURL;
     /// Posted when the user changes the display options for accessibility, such as reduced motion.
     display_options_changed = NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification;
+    /// Posted when the application is about to end.
+    application_will_terminate = NSApplicationWillTerminateNotification;
     /// The name of the light look.
     light_look = NSAppearanceNameAqua;
     /// The name of the dark look.
@@ -96,7 +98,6 @@ pub mod role {
         menu_item = NSAccessibilityMenuItemRole;
         image = NSAccessibilityImageRole;
         static_text = NSAccessibilityStaticTextRole;
-        heading = NSAccessibilityHeadingRole;
         link = NSAccessibilityLinkRole;
         text_field = NSAccessibilityTextFieldRole;
         text_area = NSAccessibilityTextAreaRole;
@@ -107,6 +108,18 @@ pub mod role {
         /// A subrole, of a group.
         dialog = NSAccessibilityDialogSubrole;
     }
+}
+
+/// The role of a heading. AppKit has a constant for it since macOS 26, and
+/// a program that is linked to the constant does not start on an older system.
+pub fn heading_role() -> &'static NSString {
+    thread_local! {
+        static ROLE: &'static NSString = {
+            // SAFETY: the reference that comes with the pointer is never given back.
+            unsafe { &*Retained::into_ptr(NSString::from_text("AXHeading")) }
+        };
+    }
+    ROLE.with(|role| *role)
 }
 
 /// The notifications that tell the system what changed in an element.
@@ -240,6 +253,7 @@ messages! {
         /// Answers whether the policy was taken.
         call set_activation_policy(policy: NSApplicationActivationPolicy) -> bool = "setActivationPolicy:";
         call set_main_menu(menu: Option<&NSMenu>) = "setMainMenu:";
+        call main_menu() -> Option<Retained<NSMenu>> = "mainMenu";
         /// The delegate, which the application does not retain.
         ///
         /// # Safety
@@ -317,6 +331,8 @@ messages! {
         call scale() -> CGFloat = "backingScaleFactor";
         /// Shows the window in front, with the keys.
         call make_key_and_order_front(sender: Option<&Object>) = "makeKeyAndOrderFront:";
+        /// Takes the window out of the Dock, if it is there.
+        call deminiaturize(sender: Option<&Object>) = "deminiaturize:";
         /// Shows the window in front, without the keys, even when another application is active.
         call order_front_regardless() = "orderFrontRegardless";
         call is_key() -> bool = "isKeyWindow";
@@ -647,6 +663,11 @@ impl NSWindow {
 }
 
 impl NSView {
+    /// Whether the views of this system have display links, which they do since macOS 14.
+    pub fn has_display_links() -> bool {
+        NSView::class().has_instance_method(selector!("displayLinkWithTarget:selector:"))
+    }
+
     /// The view as an input method sees it.
     ///
     /// # Safety

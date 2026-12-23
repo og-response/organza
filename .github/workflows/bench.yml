@@ -1,4 +1,4 @@
-# macOS 26 because organza-macos needs its SDK (NSAccessibilityHeadingRole).
+# macOS 26 for its Liquid Glass.
 #
 # Speed and memory of the showcase scenarios on Linux, macOS and Windows:
 # `organza-perf --headless --auto`, three runs on each system, median of the three

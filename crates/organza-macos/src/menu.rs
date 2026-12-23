@@ -31,6 +31,13 @@ pub struct Item {
 /// A separator line between items.
 pub const SEPARATOR: Item = Item { title: "", action: "", key: "", modifiers: Modifiers::Command };
 
+/// The action of the Quit item in a program that is Organza's alone.
+const QUIT: &str = "terminate:";
+
+/// The action of the Quit item in a program that Organza is a guest of: the
+/// program decides what it does.
+pub const ASK_TO_QUIT: &str = "organzaQuit:";
+
 /// The items of the menu named after the window. `{app}` in a title stands
 /// for the window title, as macOS writes "Quit Organza".
 pub const APP: &[Item] = &[
@@ -79,8 +86,17 @@ pub fn install(mtm: MainThreadMarker, app: &NSApplication, title: &str, menus: &
 /// action is `organzaMenuItem:`.
 #[doc(hidden)]
 pub fn build_bar(mtm: MainThreadMarker, title: &str, menus: &[Menu]) -> Retained<NSMenu> {
+    bar_with(mtm, title, menus, QUIT)
+}
+
+/// The menu bar of a window in a program that has a menu bar of its own.
+pub fn guest_bar(mtm: MainThreadMarker, title: &str, menus: &[Menu]) -> Retained<NSMenu> {
+    bar_with(mtm, title, menus, ASK_TO_QUIT)
+}
+
+fn bar_with(mtm: MainThreadMarker, title: &str, menus: &[Menu], quit: &'static str) -> Retained<NSMenu> {
     let bar = NSMenu::new(mtm);
-    bar.add_item(&submenu(mtm, title, title, APP));
+    bar.add_item(&submenu(mtm, title, title, &app_items(quit)));
     bar.add_item(&submenu(mtm, "Edit", title, EDIT));
     let mut tag = 0;
     for menu in menus {
@@ -89,6 +105,12 @@ pub fn build_bar(mtm: MainThreadMarker, title: &str, menus: &[Menu]) -> Retained
     }
     bar.add_item(&submenu(mtm, "Window", title, WINDOW));
     bar
+}
+
+/// The items of the app menu, whose Quit item has the action `quit`.
+fn app_items(quit: &'static str) -> Vec<Item> {
+    let with_quit = |item: &Item| Item { action: if item.action == QUIT { quit } else { item.action }, ..*item };
+    APP.iter().map(with_quit).collect()
 }
 
 /// A menu bar entry that opens a menu with `items`.
@@ -227,11 +249,12 @@ impl Modifiers {
 }
 
 /// Whether the item with `action` is enabled. The Edit items need a focused
-/// text input. Undo and Redo need one that can undo or redo.
+/// text input. Undo and Redo need one that can undo or redo. Quit always is.
 pub fn item_enabled(action: &str, editing: bool, can_undo: bool, can_redo: bool) -> bool {
     match action {
         "undo:" => editing && can_undo,
         "redo:" => editing && can_redo,
+        ASK_TO_QUIT => true,
         _ => editing,
     }
 }
@@ -280,6 +303,17 @@ mod tests {
             find(APP, "terminate:"),
             Item { title: "Quit {app}", action: "terminate:", key: "q", modifiers: Modifiers::Command }
         );
+    }
+
+    #[test]
+    fn only_the_quit_item_of_a_guest_has_another_action_and_it_is_always_on() {
+        let guest = app_items(ASK_TO_QUIT);
+        for (own, guest) in APP.iter().zip(&guest) {
+            let action = if own.action == "terminate:" { "organzaQuit:" } else { own.action };
+            assert_eq!(*guest, Item { action, ..*own });
+        }
+        assert_eq!(app_items(QUIT), APP);
+        assert!(item_enabled(ASK_TO_QUIT, false, false, false));
     }
 
     #[test]

@@ -20,6 +20,7 @@ unsafe extern "C-unwind" {
     fn objc_release(object: *mut Object);
     fn objc_alloc(class: *const Class) -> *mut Object;
     fn objc_getClass(name: *const c_char) -> *const Class;
+    fn class_respondsToSelector(class: *const Class, name: Sel) -> Bool;
 }
 
 unsafe extern "C" {
@@ -51,6 +52,12 @@ impl Class {
     pub fn named(name: &CStr) -> Option<&'static Class> {
         // SAFETY: the name ends in NUL, and a class lives as long as the process.
         unsafe { objc_getClass(name.as_ptr()).as_ref() }
+    }
+
+    /// Whether the objects of the class answer `name`.
+    pub fn has_instance_method(&self, name: Sel) -> bool {
+        // SAFETY: the class is live, and the runtime knows the name.
+        unsafe { class_respondsToSelector(self, name) != Bool::from(false) }
     }
 
     /// The class as an object, for an array of classes.

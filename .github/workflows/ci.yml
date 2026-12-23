@@ -1,8 +1,8 @@
 # Tests, lints, formatting and docs on every pull request and every push to main.
 #
 # Linux draws with Mesa's software Vulkan (lavapipe), Windows with Microsoft's
-# WARP adapter, macOS with the runner's Metal device. macOS 26 because
-# organza-macos needs its SDK (NSAccessibilityHeadingRole).
+# WARP adapter, macOS with the runner's Metal device. macOS 26 for
+# its Liquid Glass.
 name: ci
 
 on:

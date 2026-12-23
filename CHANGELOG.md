@@ -18,6 +18,8 @@ and [ROADMAP.md](ROADMAP.md#done).
 - A window gives memory back when it rests and when it is hidden: `Ui::trim_memory`, `Trim`, and `trim` on the
   renderers and on `Headless`. A hidden window draws nothing.
 - `PageAlloc` in `organza-macos`: an allocator the app can turn on, which gives large blocks back to the kernel at once.
+- `organza_macos::open` opens the window in a program that has an event loop and a menu bar of its own, and that goes on
+  when the window closes. `organza_macos::bring_to_front` shows it again.
 - `El::glass`: Liquid Glass, or the system's material on an older macOS, under a panel or the whole window.
 - A layer that does not change takes less memory: its GPU buffer is dropped when the window rests, has at most an
   eighth to spare when it is big, and its second encode buffer is freed while other things animate.

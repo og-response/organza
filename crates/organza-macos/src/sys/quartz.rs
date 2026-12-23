@@ -70,5 +70,7 @@ messages! {
         call set_preferred_rate(range: CAFrameRateRange) = "setPreferredFrameRateRange:";
         /// Starts the calls, from `run_loop` while it runs in `mode`.
         call add_to(run_loop: &NSRunLoop, mode: &NSString) = "addToRunLoop:forMode:";
+        /// Ends the calls and lets go of the target.
+        call invalidate() = "invalidate";
     }
 }
