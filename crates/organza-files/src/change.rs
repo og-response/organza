@@ -1,14 +1,12 @@
 //! Copying and moving files, and putting them in the Trash.
 
-use std::fs::{self, Metadata};
+use std::fs;
 use std::io::{self, ErrorKind};
-use std::os::darwin::fs::MetadataExt as _;
-use std::os::unix::fs::{MetadataExt as _, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use crate::macos;
 use crate::original::{Original, changed};
+use crate::system;
 
 /// Copies the file or the folder `from`, with all that is in it, to `to`. It
 /// waits for the disk, so call it on a thread of its own.
@@ -19,8 +17,12 @@ use crate::original::{Original, changed};
 /// file, and a copy that fails or is stopped leaves nothing behind.
 ///
 /// Dates, tags, permissions and other attributes come along, and a link stays a
-/// link. On a disk that can do so (APFS) the copy shares its blocks with the
-/// original until one of them changes, which takes no time and no room.
+/// link. On a disk that can do so (APFS, Btrfs, XFS) the copy shares its blocks
+/// with the original until one of them changes, which takes no time and no room.
+///
+/// On Windows a file has the permissions of the folder that it is copied into, as
+/// with the Explorer, only some users may make a link, and programs that show
+/// hidden files show the copy before it is whole.
 ///
 /// `told` hears how many bytes are there so far, and answers whether to go on.
 /// When it answers `false` the error is `Interrupted`.
@@ -35,11 +37,15 @@ fn copy_aside(from: &Path, to: &Path, told: &mut dyn FnMut(u64) -> bool) -> io::
         return Err(ErrorKind::AlreadyExists.into());
     }
     if holds(from, folder)? {
-        return Err(io::Error::new(ErrorKind::InvalidInput, "a folder cannot go into itself"));
+        return Err(into_itself());
     }
     let part = Part::new(folder);
-    macos::copy(from, &part.0, told)?;
+    system::copy(from, &part.0, told)?;
     Ok(part)
+}
+
+fn into_itself() -> io::Error {
+    io::Error::new(ErrorKind::InvalidInput, "a folder cannot go into itself")
 }
 
 /// Gives the file or the folder `from` the name `to`, on the same disk. That
@@ -49,15 +55,22 @@ fn copy_aside(from: &Path, to: &Path, told: &mut dyn FnMut(u64) -> bool) -> io::
 /// `AlreadyExists`. A name that differs only in its capital letters is a new
 /// name. On another disk the error is `CrossesDevices`: see [`relocate`].
 pub fn rename(from: &Path, to: &Path) -> io::Result<()> {
-    match macos::rename_to_free(from, to) {
+    let renamed = match system::rename_to_free(from, to) {
         Err(error) if error.kind() == ErrorKind::AlreadyExists && is_same_name(from, to)? => fs::rename(from, to),
         // The disk cannot do both at once.
-        Err(error) if macos::is_unsupported(&error) => match fs::symlink_metadata(to) {
+        Err(error) if system::is_unsupported(&error) => match fs::symlink_metadata(to) {
             Ok(_) if !is_same_name(from, to)? => Err(ErrorKind::AlreadyExists.into()),
             _ => fs::rename(from, to),
         },
         done => done,
+    };
+    match renamed {
+        Ok(()) => system::forget(from),
+        // Each system has other words for this.
+        Err(_) if folder_of(to).and_then(|folder| holds(from, folder)).unwrap_or(false) => return Err(into_itself()),
+        failed => return failed,
     }
+    Ok(())
 }
 
 /// How a move ended.
@@ -92,8 +105,11 @@ pub fn relocate(from: &Path, to: &Path, told: &mut dyn FnMut(u64) -> bool) -> io
         return Err(io::Error::other("the disk did not take all of it"));
     }
     part.name(to)?;
-    Ok(match macos::settle(to).and_then(|()| original.remove()) {
-        Ok(()) => Moved::Whole,
+    Ok(match system::settle(to).and_then(|()| original.remove()) {
+        Ok(()) => {
+            system::forget(from);
+            Moved::Whole
+        }
         Err(error) => Moved::Left(error),
     })
 }
@@ -113,13 +129,14 @@ pub fn clear_unfinished(folder: &Path, process: u32) -> io::Result<()> {
     Ok(())
 }
 
-/// Puts the file or the folder at `path` in the Trash of its disk, and gives
-/// the path it has there. A disk without a Trash, such as one on the network,
-/// gives an error, and the file stays.
+/// Puts the file or the folder at `path` in the Trash of its disk, which Windows
+/// calls the Recycle Bin, and gives the path it has there. [`rename`] takes it
+/// back from that path. A disk without a Trash, such as one on the network, gives
+/// an error, and the file stays.
 pub fn trash(path: &Path) -> io::Result<PathBuf> {
     // The system follows no link here, but says nothing of a file that is not there.
     fs::symlink_metadata(path)?;
-    macos::trash(path)
+    system::trash(path)
 }
 
 fn folder_of(path: &Path) -> io::Result<&Path> {
@@ -127,45 +144,42 @@ fn folder_of(path: &Path) -> io::Result<&Path> {
     folder.ok_or_else(|| io::Error::new(ErrorKind::InvalidInput, "the path has no name"))
 }
 
-fn id(facts: &Metadata) -> (u64, u64) {
-    (facts.dev(), facts.ino())
-}
-
 /// Whether `folder` is `from` or somewhere in it.
 fn holds(from: &Path, folder: &Path) -> io::Result<bool> {
-    let from = fs::symlink_metadata(from)?;
+    let is_folder = fs::symlink_metadata(from)?.is_dir();
     let folder = folder.canonicalize()?;
-    Ok(from.is_dir() && folder.ancestors().any(|above| fs::metadata(above).is_ok_and(|above| id(&above) == id(&from))))
+    let from = system::id(from, false)?;
+    Ok(is_folder && folder.ancestors().any(|above| system::id(above, true).is_ok_and(|above| above == from)))
 }
 
 /// Whether `to` is only another way to write the name that `from` has, on a
 /// disk that takes "a" and "A" for one name.
 fn is_same_name(from: &Path, to: &Path) -> io::Result<bool> {
-    if id(&fs::symlink_metadata(from)?) != id(&fs::symlink_metadata(to)?) {
+    if system::id(from, false)? != system::id(to, false)? {
         return Ok(false);
     }
+    let (name, folder) = (to.file_name(), folder_of(to)?);
+    if from.file_name() == name && system::id(folder_of(from)?, true)? == system::id(folder, true)? {
+        return Ok(true);
+    }
     // Another name of the same file stands in the folder as it is written.
-    let name = to.file_name();
     let taken = |file: io::Result<fs::DirEntry>| file.is_ok_and(|file| Some(file.file_name().as_os_str()) == name);
-    Ok(!fs::read_dir(folder_of(to)?)?.any(taken))
+    Ok(!fs::read_dir(folder)?.any(taken))
 }
 
 /// Removes a copy of ours, also one that is locked or may not be written to.
 fn clear(path: &Path) -> io::Result<()> {
     let facts = fs::symlink_metadata(path)?;
-    macos::set_flags(path, 0)?;
-    if !facts.is_dir() {
-        return fs::remove_file(path);
-    }
-    fs::set_permissions(path, PermissionsExt::from_mode(0o700))?;
-    for file in fs::read_dir(path)? {
+    system::open_up(path, &facts)?;
+    let files = facts.is_dir().then(|| fs::read_dir(path)).transpose()?;
+    for file in files.into_iter().flatten() {
         match clear(&file?.path()) {
             // A note of the system goes with the file that it stands beside.
             Err(error) if error.kind() == ErrorKind::NotFound => {}
             done => done?,
         }
     }
-    fs::remove_dir(path)
+    system::remove(path, &facts)
 }
 
 /// A name for a copy that is not whole. What still has it at the end is removed.
@@ -180,14 +194,7 @@ impl Part {
 
     /// Gives the copy its name, unless something has it.
     fn name(&self, to: &Path) -> io::Result<()> {
-        // A locked file cannot get another name.
-        let flags = fs::symlink_metadata(&self.0)?.st_flags();
-        macos::set_flags(&self.0, flags & !macos::LOCKED)?;
-        rename(&self.0, to)?;
-        if flags & macos::LOCKED != 0 {
-            macos::set_flags(to, flags)?;
-        }
-        Ok(())
+        system::name_copy(&self.0, to)
     }
 }
 
@@ -200,9 +207,11 @@ impl Drop for Part {
 
 #[cfg(test)]
 mod tests {
-    use std::ffi::OsStr;
-    use std::os::unix::fs::symlink;
-    use std::process::Command;
+    #[cfg(target_os = "macos")]
+    use std::{ffi::OsStr, os::darwin::fs::MetadataExt as _, process::Command};
+    #[cfg(unix)]
+    use std::{fs::Permissions, os::unix::fs::PermissionsExt};
+
     use std::time::{Duration, SystemTime};
 
     use super::*;
@@ -238,10 +247,55 @@ mod tests {
         found
     }
 
+    #[cfg(target_os = "macos")]
     fn run(program: &str, args: &[&OsStr]) -> String {
         let done = Command::new(program).args(args).output().unwrap();
         assert!(done.status.success(), "{program}: {}", String::from_utf8_lossy(&done.stderr));
         String::from_utf8(done.stdout).unwrap()
+    }
+
+    #[cfg(unix)]
+    fn set_mode(path: &Path, mode: u32) {
+        fs::set_permissions(path, Permissions::from_mode(mode)).unwrap();
+    }
+
+    fn set_date(path: &Path, date: SystemTime) {
+        fs::File::options().write(true).open(path).unwrap().set_modified(date).unwrap();
+    }
+
+    fn symlink(there: impl AsRef<Path>, at: PathBuf) -> io::Result<()> {
+        #[cfg(unix)]
+        return std::os::unix::fs::symlink(there, at);
+        #[cfg(windows)]
+        return match at.with_file_name(there.as_ref()).is_dir() {
+            true => std::os::windows::fs::symlink_dir(there, at),
+            false => std::os::windows::fs::symlink_file(there, at),
+        };
+    }
+
+    /// Has a file hold a text that is not in it. Returns whether the disk takes one.
+    #[cfg(target_os = "macos")]
+    fn set_note(path: &Path, text: &str) -> bool {
+        run("xattr", &["-w".as_ref(), "a.note".as_ref(), text.as_ref(), path.as_ref()]);
+        true
+    }
+
+    #[cfg(target_os = "macos")]
+    fn note(path: &Path) -> Option<String> {
+        Some(run("xattr", &["-p".as_ref(), "a.note".as_ref(), path.as_ref()]).trim_end().into())
+    }
+
+    #[cfg(target_os = "linux")]
+    use crate::linux::{note, set_note};
+
+    #[cfg(windows)]
+    fn set_note(path: &Path, text: &str) -> bool {
+        fs::write(format!("{}:note", path.display()), text).is_ok()
+    }
+
+    #[cfg(windows)]
+    fn note(path: &Path) -> Option<String> {
+        fs::read_to_string(format!("{}:note", path.display())).ok()
     }
 
     /// A folder with a file, a link, a file that may not be written to and an empty folder.
@@ -250,7 +304,9 @@ mod tests {
         fs::create_dir_all(tree.join("in/empty")).unwrap();
         dir.write("tree/a.txt", "one");
         dir.write("tree/in/b.txt", "three");
-        fs::set_permissions(tree.join("in/b.txt"), PermissionsExt::from_mode(0o444)).unwrap();
+        let mut read_only = fs::metadata(tree.join("in/b.txt")).unwrap().permissions();
+        read_only.set_readonly(true);
+        fs::set_permissions(tree.join("in/b.txt"), read_only).unwrap();
         symlink("a.txt", tree.join("link")).unwrap();
         symlink("nowhere", tree.join("in/broken")).unwrap();
         tree
@@ -261,10 +317,11 @@ mod tests {
         let dir = Scratch::new();
         let (from, to) = (tree(&dir), dir.0.join("copy"));
         let old = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000_000);
-        fs::File::open(from.join("a.txt")).unwrap().set_modified(old).unwrap();
-        run("xattr", &["-w".as_ref(), "a.note".as_ref(), "seen".as_ref(), from.join("a.txt").as_ref()]);
+        let has_note = set_note(&from.join("a.txt"), "seen");
+        set_date(&from.join("a.txt"), old);
         // Without write access a folder takes nothing in, also not from the copy.
-        fs::set_permissions(from.join("in"), PermissionsExt::from_mode(0o555)).unwrap();
+        #[cfg(unix)]
+        set_mode(&from.join("in"), 0o555);
         let mut told = Vec::new();
         copy(&from, &to, &mut |bytes| {
             told.push(bytes);
@@ -277,14 +334,28 @@ mod tests {
             ("one".into(), "nowhere".into())
         );
         assert_eq!(fs::metadata(to.join("a.txt")).unwrap().modified().unwrap(), old);
-        assert_eq!(run("xattr", &["-p".as_ref(), "a.note".as_ref(), to.join("a.txt").as_ref()]), "seen\n");
-        let mode = |path: &str| fs::metadata(to.join(path)).unwrap().mode() & 0o777;
-        assert_eq!((mode("in"), mode("in/b.txt")), (0o555, 0o444));
+        assert_eq!(note(&to.join("a.txt")).as_deref(), has_note.then_some("seen"));
+        let read_only = |path: &str| fs::metadata(to.join(path)).unwrap().permissions().readonly();
+        assert_eq!((read_only("in/b.txt"), read_only("a.txt")), (true, false));
         assert_eq!(names(&dir.0), ["copy", "tree"], "nothing else is left");
         assert!(told.is_sorted() && *told.last().unwrap() >= 8, "{told:?}");
+        #[cfg(unix)]
         for tree in [&from, &to] {
-            fs::set_permissions(tree.join("in"), PermissionsExt::from_mode(0o755)).unwrap();
+            assert_eq!(fs::metadata(tree.join("in")).unwrap().permissions().mode() & 0o777, 0o555);
+            set_mode(&tree.join("in"), 0o755);
         }
+    }
+
+    /// Has a file be one that cannot be read, on Windows as long as the answer lives.
+    fn keep_shut(path: &Path) -> Option<fs::File> {
+        #[cfg(unix)]
+        set_mode(path, 0o000);
+        #[cfg(unix)]
+        return None;
+        #[cfg(windows)]
+        return Some(std::os::windows::fs::OpenOptionsExt::share_mode(fs::File::options().read(true), 0).open(path))
+            .transpose()
+            .unwrap();
     }
 
     #[test]
@@ -331,10 +402,11 @@ mod tests {
             files < 6
         });
         assert_eq!(stopped.unwrap_err().kind(), ErrorKind::Interrupted);
-        fs::set_permissions(from.join("a.txt"), PermissionsExt::from_mode(0o000)).unwrap();
+        let _held = keep_shut(&from.join("a.txt"));
         let failed = copy(&from, &to, &mut on).unwrap_err();
-        assert_eq!(failed.kind(), ErrorKind::PermissionDenied);
         assert!(failed.to_string().starts_with("a.txt: "), "{failed}");
+        #[cfg(unix)]
+        assert_eq!(failed.kind(), ErrorKind::PermissionDenied);
         assert_eq!(names(&dir.0), ["tree"]);
         assert_eq!(copy(&dir.0.join("gone"), &to, &mut on).unwrap_err().kind(), ErrorKind::NotFound);
     }
@@ -356,21 +428,22 @@ mod tests {
         assert!(fs::symlink_metadata(from.join("in/way")).unwrap().is_symlink());
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn a_locked_file_is_copied_with_its_lock_and_does_not_move() {
         let dir = Scratch::new();
         let (from, to) = (tree(&dir), dir.0.join("copy"));
         let locked = [from.join("a.txt"), from.clone()];
         for path in &locked {
-            macos::set_flags(path, 0x2).unwrap();
+            system::set_flags(path, 0x2).unwrap();
         }
         let copied = copy(&from, &to, &mut on);
         let stopped = copy(&from, &dir.0.join("other"), &mut |bytes| bytes == 0);
         let moved = rename(&from, &dir.0.join("moved"));
-        let flags = |path: &Path| fs::symlink_metadata(path).unwrap().st_flags() & macos::LOCKED;
+        let flags = |path: &Path| fs::symlink_metadata(path).unwrap().st_flags() & system::LOCKED;
         let seen = (flags(&to), flags(&to.join("a.txt")), names(&dir.0));
         for path in locked.iter().rev() {
-            macos::set_flags(path, 0).unwrap();
+            system::set_flags(path, 0).unwrap();
         }
         clear(&to).unwrap();
         copied.unwrap();
@@ -403,27 +476,35 @@ mod tests {
         let look = || Original::look(&from).unwrap();
         copy(&from, &to, &mut on).unwrap();
         let first = look();
-        fs::write(from.join(".DS_Store"), "x").unwrap();
-        assert!(first.is_unchanged() && first.is_in(&to), "the look of a folder does not count");
+        let has_look = !system::LOOK.is_empty();
+        if has_look {
+            fs::write(from.join(system::LOOK), "x").unwrap();
+            assert!(first.is_unchanged() && first.is_in(&to), "the look of a folder does not count");
+        }
         fs::write(from.join("in/new"), "").unwrap();
         assert!(!first.is_unchanged() && first.is_in(&to) && !look().is_in(&to), "a file more");
         fs::remove_file(from.join("in/new")).unwrap();
         assert!(first.is_unchanged());
         // The same size, and the date that it had.
         let date = fs::metadata(from.join("a.txt")).unwrap().modified().unwrap();
+        // A step of the clock that a system gives its files may take this long.
+        std::thread::sleep(Duration::from_millis(50));
         fs::write(from.join("a.txt"), "two").unwrap();
-        fs::File::open(from.join("a.txt")).unwrap().set_modified(date).unwrap();
+        set_date(&from.join("a.txt"), date);
         assert!(!first.is_unchanged(), "other bytes");
         fs::remove_file(to.join("in/broken")).unwrap();
         assert!(!first.is_in(&to), "a link less");
         // What came or changed since stays, and all else goes.
         fs::write(from.join("in/new"), "").unwrap();
         assert_eq!(first.remove().unwrap_err().kind(), ErrorKind::DirectoryNotEmpty);
+        let rest: &[&str] = if has_look { &[system::LOOK, "a.txt", "in"] } else { &["a.txt", "in"] };
         assert_eq!(
             (names(&from), names(&from.join("in"))),
-            (vec![".DS_Store".into(), "a.txt".into(), "in".into()], vec!["new".into()])
+            (rest.iter().map(|&name| name.into()).collect(), vec!["new".into()])
         );
-        fs::write(from.join("in/.DS_Store"), "x").unwrap();
+        if has_look {
+            fs::write(from.join("in").join(system::LOOK), "x").unwrap();
+        }
         let rest = look();
         rest.remove().unwrap();
         assert!(!from.exists());
@@ -435,17 +516,31 @@ mod tests {
         let from = tree(&dir);
         let why = || Original::look(&from).err().map(|error| error.to_string());
         assert_eq!(why(), None);
-        macos::set_flags(&from.join("in/b.txt"), 0x2).unwrap();
-        let locked = why();
-        macos::set_flags(&from.join("in/b.txt"), 0).unwrap();
-        assert_eq!(locked.unwrap(), "b.txt: it is locked");
-        fs::set_permissions(from.join("in"), PermissionsExt::from_mode(0o555)).unwrap();
-        let closed = why();
-        fs::set_permissions(from.join("in"), PermissionsExt::from_mode(0o755)).unwrap();
-        assert!(closed.unwrap().starts_with("in: "));
-        assert_eq!(Original::look("/".as_ref()).err().unwrap().kind(), ErrorKind::InvalidInput);
-        let disk = Original::look("/dev".as_ref()).err().unwrap();
-        assert_eq!(disk.to_string(), "dev: a disk cannot be moved");
+        #[cfg(target_os = "macos")]
+        {
+            system::set_flags(&from.join("in/b.txt"), 0x2).unwrap();
+            let locked = why();
+            system::set_flags(&from.join("in/b.txt"), 0).unwrap();
+            assert_eq!(locked.unwrap(), "b.txt: it is locked");
+        }
+        #[cfg(unix)]
+        {
+            set_mode(&from.join("in"), 0o555);
+            let closed = why();
+            set_mode(&from.join("in"), 0o755);
+            assert!(closed.unwrap().starts_with("in: "));
+            let disk = Original::look("/dev".as_ref()).err().unwrap();
+            assert_eq!(disk.to_string(), "dev: a disk cannot be moved");
+        }
+        #[cfg(windows)]
+        {
+            let held = keep_shut(&from.join("in/b.txt"));
+            assert!(why().unwrap().starts_with("b.txt: "));
+            drop(held);
+            assert_eq!(why(), None);
+        }
+        let root = dir.0.canonicalize().unwrap().ancestors().last().unwrap().to_path_buf();
+        assert_eq!(Original::look(&root).err().unwrap().kind(), ErrorKind::InvalidInput);
     }
 
     #[test]
@@ -456,14 +551,19 @@ mod tests {
         {
             fs::create_dir_all(dir.0.join(name)).unwrap();
         }
-        fs::set_permissions(dir.0.join(".copy-7-0.part/in"), PermissionsExt::from_mode(0o555)).unwrap();
+        #[cfg(unix)]
+        set_mode(&dir.0.join(".copy-7-0.part/in"), 0o555);
+        // One that may not be written to goes too.
+        fs::rename(tree(&dir), dir.0.join(".copy-7-3.part")).unwrap();
         clear_unfinished(&dir.0, 7).unwrap();
         assert_eq!(names(&dir.0), [".copy-7-x.part", ".copy-8-0.part", "copy-7-0.part"]);
     }
 
     /// A disk of its own, where the Finder does not show it.
+    #[cfg(target_os = "macos")]
     struct Disk(PathBuf);
 
+    #[cfg(target_os = "macos")]
     impl Disk {
         fn new(dir: &Scratch, system: &str, size: &str) -> Disk {
             let (image, disk) =
@@ -474,12 +574,9 @@ mod tests {
             run("hdiutil", &[&put[..], &[disk.as_ref(), image.as_ref()]].concat());
             Disk(disk)
         }
-
-        fn copies(&self) -> usize {
-            names(&self.0).into_iter().filter(|name| name.contains("copy-")).count()
-        }
     }
 
+    #[cfg(target_os = "macos")]
     impl Drop for Disk {
         fn drop(&mut self) {
             let _ = Command::new("hdiutil").args(["detach", "-force"]).arg(&self.0).output();
@@ -490,50 +587,82 @@ mod tests {
         assert!(matches!(moved, Ok(Moved::Whole)), "{moved:?}");
     }
 
+    /// How many copies that are not whole lie in the folder.
+    fn parts(folder: &Path) -> usize {
+        names(folder).into_iter().filter(|name| name.contains("copy-")).count()
+    }
+
+    /// Moves a tree with a file of `large` bytes to the disk `system` in the folder `disk`, where it is `there`, and
+    /// a copy of it back.
+    fn move_between(dir: &Scratch, disk: &Path, system: &str, large: usize) {
+        let from = tree(dir);
+        fs::write(from.join("in/large"), vec![7; large]).unwrap();
+        // Some disks know no time before 1980.
+        set_date(&from.join("a.txt"), SystemTime::UNIX_EPOCH);
+        let to = disk.join("there");
+        assert_eq!(rename(&from, &to).unwrap_err().kind(), ErrorKind::CrossesDevices, "{system}");
+        // It is told of on the way, and can be stopped there.
+        let mut told = Vec::new();
+        let stopped = relocate(&from, &to, &mut |bytes| {
+            told.push(bytes);
+            bytes < 2_000_000
+        });
+        assert_eq!(stopped.unwrap_err().kind(), ErrorKind::Interrupted, "{system}");
+        assert!(told.is_sorted() && *told.last().unwrap() < large as u64, "{system}: {told:?}");
+        assert!(!to.exists() && from.join("in/large").exists(), "{system}");
+        assert_eq!(parts(disk), 0, "{system}: {:?}", names(disk));
+        // What changes or comes on the way stays where it is, with all else.
+        for late in ["a.txt", "in/late"] {
+            let changed = relocate(&from, &to, &mut |_| {
+                // Windows does not let it change while it is copied itself.
+                let _ = fs::write(from.join(late), "new");
+                true
+            });
+            assert_eq!(changed.unwrap_err().kind(), ErrorKind::ResourceBusy, "{system}");
+            assert!(!to.exists() && parts(disk) == 0 && read(&from.join(late)) == "new", "{system}");
+        }
+        let all = facts(&from);
+        whole(relocate(&from, &to, &mut on));
+        let notes =
+            |facts: &(PathBuf, _, _)| facts.0.file_name().is_some_and(|n| n.as_encoded_bytes().starts_with(b"._"));
+        let there: Vec<_> = facts(&to).into_iter().filter(|facts| !notes(facts)).collect();
+        assert_eq!((from.exists(), there), (false, all.clone()), "{system}");
+        // A copy on the disk itself, and the way back, with no notes of the system left on either side.
+        let again = disk.join("again");
+        copy(&to, &again, &mut on).unwrap();
+        whole(relocate(&again, &from, &mut on));
+        assert_eq!(facts(&from), all, "{system}");
+    }
+
+    #[cfg(any(target_os = "linux", windows))]
+    #[test]
+    fn between_disks_a_move_is_a_copy() {
+        // Computers that build have a second disk there for everybody. Others are left alone.
+        let disk = Path::new(if cfg!(windows) { "D:\\" } else { "/dev/shm" });
+        let number = |path: &Path| system::id(path, true).map(|id| id.0).ok();
+        let other = Scratch(disk.join(format!("organza-files-other-{}", std::process::id())));
+        let dir = Scratch::new();
+        if number(disk) == number(&dir.0) || fs::create_dir(&other.0).is_err() {
+            return;
+        }
+        move_between(&dir, &other.0, "the other disk", 40_000_000);
+        assert_eq!(names(&other.0), ["there"]);
+    }
+
+    #[cfg(target_os = "macos")]
     #[test]
     #[ignore = "makes disk images and mounts them, where the Finder does not show them"]
     fn between_disks_a_move_is_a_copy_and_each_disk_has_its_trash() {
         for system in ["APFS", "HFS+", "ExFAT"] {
             let dir = Scratch::new();
             let disk = Disk::new(&dir, system, "24m");
-            let from = tree(&dir);
-            fs::write(from.join("in/large"), vec![7; 5_000_000]).unwrap();
-            // Some disks know no time before 1980.
-            fs::File::open(from.join("a.txt")).unwrap().set_modified(SystemTime::UNIX_EPOCH).unwrap();
-            let to = disk.0.join("there");
-            assert_eq!(rename(&from, &to).unwrap_err().kind(), ErrorKind::CrossesDevices, "{system}");
-            // It is told of on the way, and can be stopped there.
-            let mut told = Vec::new();
-            let stopped = relocate(&from, &to, &mut |bytes| {
-                told.push(bytes);
-                bytes < 2_000_000
-            });
-            assert_eq!(stopped.unwrap_err().kind(), ErrorKind::Interrupted, "{system}");
-            assert!(told.is_sorted() && *told.last().unwrap() < 5_000_000, "{system}: {told:?}");
-            assert!(!to.exists() && from.join("in/large").exists(), "{system}");
-            assert_eq!(disk.copies(), 0, "{system}: {:?}", names(&disk.0));
-            // What changes or comes on the way stays where it is, with all else.
-            for late in ["a.txt", "in/late"] {
-                let changed = relocate(&from, &to, &mut |_| fs::write(from.join(late), "new").is_ok());
-                assert_eq!(changed.unwrap_err().kind(), ErrorKind::ResourceBusy, "{system}");
-                assert!(!to.exists() && disk.copies() == 0 && read(&from.join(late)) == "new", "{system}");
-            }
-            let all = facts(&from);
-            whole(relocate(&from, &to, &mut on));
-            let notes =
-                |facts: &(PathBuf, _, _)| facts.0.file_name().is_some_and(|n| n.as_encoded_bytes().starts_with(b"._"));
-            let there: Vec<_> = facts(&to).into_iter().filter(|facts| !notes(facts)).collect();
-            assert_eq!((from.exists(), there), (false, all.clone()), "{system}");
+            move_between(&dir, &disk.0, system, 5_000_000);
             // Into the Trash of that disk, and back.
+            let to = disk.0.join("there");
             let gone = trash(&to).unwrap();
             assert!(!to.exists() && gone.starts_with(disk.0.canonicalize().unwrap()), "{}", gone.display());
             rename(&gone, &to).unwrap();
             assert_eq!(trash(&disk.0.join("nothing")).unwrap_err().kind(), ErrorKind::NotFound);
-            // A copy on the disk itself, and the way back, with no notes of the system left on either side.
-            let again = disk.0.join("again");
-            copy(&to, &again, &mut on).unwrap();
-            whole(relocate(&again, &from, &mut on));
-            assert_eq!(facts(&from), all, "{system}");
             fs::remove_dir_all(&to).unwrap();
             let rest: Vec<_> =
                 names(&disk.0).into_iter().filter(|name| name.contains("there") || name.contains("again")).collect();
@@ -541,6 +670,7 @@ mod tests {
         }
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
     #[ignore = "makes disk images and mounts them, where the Finder does not show them"]
     fn a_disk_that_does_not_take_all_of_it_gets_none_of_it() {
@@ -556,7 +686,7 @@ mod tests {
             assert_eq!(full.unwrap_err().kind(), ErrorKind::StorageFull);
         }
         assert_eq!(fs::metadata(font.join("..namedfork/rsrc")).unwrap().len(), 30_000_000);
-        assert!(!small.0.join("font").exists() && small.copies() == 0);
+        assert!(!small.0.join("font").exists() && parts(&small.0) == 0);
         // Two names that are one on another disk.
         let exact = Disk::new(&dir, "Case-sensitive APFS", "20m");
         let from = exact.0.join("tree");

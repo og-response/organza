@@ -4,11 +4,9 @@
 use std::ffi::OsStr;
 use std::fs::{self, FileType, Metadata};
 use std::io::{self, ErrorKind};
-use std::os::darwin::fs::MetadataExt as _;
-use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 
-use crate::macos;
+use crate::system::{self, LOOK};
 
 /// The files of a tree, each folder before what is in it.
 pub(crate) struct Original {
@@ -33,9 +31,9 @@ struct Stamp {
 }
 
 impl Stamp {
-    fn of(facts: &Metadata) -> Stamp {
-        let times = [facts.mtime(), facts.mtime_nsec(), facts.ctime(), facts.ctime_nsec()];
-        Stamp { kind: facts.file_type(), facts: (!facts.is_dir()).then_some((facts.len(), times)) }
+    fn of(path: &Path, facts: &Metadata) -> Stamp {
+        let of_file = || (facts.len(), system::times(path, facts));
+        Stamp { kind: facts.file_type(), facts: (!facts.is_dir()).then(of_file) }
     }
 }
 
@@ -45,25 +43,23 @@ impl Original {
         let facts = fs::symlink_metadata(root)?;
         let folder = root.parent().filter(|_| root.file_name().is_some());
         let folder = folder.ok_or(ErrorKind::InvalidInput)?.canonicalize()?;
-        if facts.dev() != fs::metadata(&folder)?.dev() {
+        if system::disk(&facts) != system::disk(&fs::metadata(&folder)?) {
             return Err(refused(root, "a disk cannot be moved"));
         }
-        macos::may_change(&folder).map_err(|error| named(&folder, &error))?;
-        let mut original = Original { root: root.into(), files: Vec::new(), notes: !macos::keeps_attributes(root) };
-        original.walk(PathBuf::new(), &facts, facts.dev())?;
+        system::may_change(&folder).map_err(|error| named(&folder, &error))?;
+        let mut original = Original { root: root.into(), files: Vec::new(), notes: !system::keeps_attributes(root) };
+        original.walk(PathBuf::new(), &facts, system::disk(&facts))?;
         Ok(original)
     }
 
     fn walk(&mut self, path: PathBuf, facts: &Metadata, disk: u64) -> io::Result<()> {
         let whole = at(&self.root, &path);
-        if facts.st_flags() & macos::KEPT != 0 {
-            return Err(refused(&whole, "it is locked"));
-        }
-        if facts.dev() != disk {
+        system::may_go(&whole, facts).map_err(|error| named(&whole, &error))?;
+        if system::disk(facts) != disk {
             return Err(refused(&whole, "it is another disk"));
         }
         let own = path.file_name().is_some_and(|name| is_note(&whole, name, self.notes));
-        self.files.push(File { path: path.clone(), stamp: (!own).then(|| Stamp::of(facts)) });
+        self.files.push(File { path: path.clone(), stamp: (!own).then(|| Stamp::of(&whole, facts)) });
         if !facts.is_dir() {
             return Ok(());
         }
@@ -71,7 +67,7 @@ impl Original {
         let mut names = names.map_err(|error| named(&whole, &error))?;
         names.sort_unstable();
         if !names.is_empty() {
-            macos::may_change(&whole).map_err(|error| named(&whole, &error))?;
+            system::may_change(&whole).map_err(|error| named(&whole, &error))?;
         }
         for name in names {
             let path = path.join(name);
@@ -113,13 +109,11 @@ impl Original {
         let mut first = Ok(());
         for file in self.files.iter().rev() {
             let path = at(&self.root, &file.path);
-            let removed = match &file.stamp {
-                Some(stamp) if stamp.kind.is_dir() => remove_folder(&path),
-                Some(stamp) => fs::symlink_metadata(&path).and_then(|facts| {
-                    if Stamp::of(&facts) == *stamp { fs::remove_file(&path) } else { Err(changed()) }
-                }),
-                None => fs::remove_file(&path),
-            };
+            let removed = fs::symlink_metadata(&path).and_then(|facts| match &file.stamp {
+                Some(stamp) if Stamp::of(&path, &facts) != *stamp => Err(changed()),
+                Some(stamp) if stamp.kind.is_dir() => remove_folder(&path, &facts),
+                _ => system::remove(&path, &facts),
+            });
             match removed {
                 Err(error) if error.kind() != ErrorKind::NotFound && first.is_ok() => first = Err(named(&path, &error)),
                 _ => {}
@@ -135,8 +129,8 @@ pub(crate) fn changed() -> io::Error {
 }
 
 /// Removes a folder in which nothing is but its look, which the Finder may write at any time.
-fn remove_folder(path: &Path) -> io::Result<()> {
-    match fs::remove_dir(path) {
+fn remove_folder(path: &Path, facts: &Metadata) -> io::Result<()> {
+    match system::remove(path, facts) {
         Err(error) if error.kind() == ErrorKind::DirectoryNotEmpty => {
             // Its look alone does not keep a folder, but goes with nothing else than it.
             let mut files = fs::read_dir(path)?;
@@ -150,13 +144,10 @@ fn remove_folder(path: &Path) -> io::Result<()> {
     }
 }
 
-/// Where the Finder writes how a folder looks.
-const LOOK: &str = ".DS_Store";
-
 /// Whether the system wrote the file `path` for itself: the look of a folder or,
 /// where the disk has `notes`, the attributes of the file that it stands beside.
 fn is_note(path: &Path, name: &OsStr, notes: bool) -> bool {
-    name == LOOK || (notes && macos::beside(path).is_some())
+    name == LOOK || (notes && system::beside(path).is_some())
 }
 
 fn at(root: &Path, path: &Path) -> PathBuf {

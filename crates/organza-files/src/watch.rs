@@ -20,28 +20,59 @@ pub struct Watch {
 
 #[cfg(target_os = "macos")]
 type System = crate::macos::Watch;
-#[cfg(not(target_os = "macos"))]
+#[cfg(any(target_os = "linux", windows))]
+type System = either::Watch;
+#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
 type System = polling::Watch;
 
 impl Watch {
     /// Calls `changed` when something in the folder at `path` changed: a file
-    /// came, went, or has another name, and on macOS also when one was
-    /// written to. It is called when the folder itself goes or moves too.
-    /// What is in the folders inside it does not count.
+    /// came, went, has another name, or was written to. It is called when the
+    /// folder itself goes or moves too. What is in the folders inside it does
+    /// not count.
     ///
     /// The first change is told at once and those that follow at most five times a
     /// second, on a thread of the system, so do no more there than to wake
     /// the app. It may be called once more just after the watch is dropped.
     /// Not every call means a change that [`crate::list`] shows.
     ///
-    /// Only macOS tells of changes. It keeps a file descriptor for the folder
-    /// and for each folder above it, and an app may have 256 of all kinds unless
-    /// it asks for more, so watch the folders in view and not all of a tree.
-    /// Elsewhere a thread looks at the folder once a second.
+    /// macOS keeps a file descriptor for the folder and for each folder above it,
+    /// and an app may have 256 of all kinds unless it asks for more. Linux gives
+    /// a user a number of watches for all programs. So watch the folders in view
+    /// and not all of a tree. Windows does not let a folder above a watched one
+    /// get another name.
+    ///
+    /// Where the system tells nothing, as Linux of a disk on the network, a
+    /// thread looks at the folder once a second. It does not see when a file was
+    /// only written to.
     pub fn new(path: &Path, changed: impl Fn() + Send + 'static) -> io::Result<Watch> {
         // The system names folders by their real paths.
         let path = path.canonicalize()?;
         Ok(Watch { system: System::new(&path, Box::new(changed))? })
+    }
+}
+
+#[cfg(any(target_os = "linux", windows))]
+mod either {
+    use std::io::{self, ErrorKind};
+    use std::path::Path;
+
+    use super::polling;
+    use crate::system;
+
+    pub(crate) enum Watch {
+        Told(#[expect(dead_code, reason = "it works until it is dropped")] system::Running),
+        Looks(#[expect(dead_code, reason = "it works until it is dropped")] polling::Watch),
+    }
+
+    impl Watch {
+        pub(crate) fn new(path: &Path, changed: Box<dyn Fn() + Send>) -> io::Result<Watch> {
+            match system::Watch::new(path) {
+                Ok(watch) => watch.start(changed).map(Watch::Told),
+                Err(error) if error.kind() == ErrorKind::NotFound => Err(error),
+                Err(_) => polling::Watch::new(path, changed).map(Watch::Looks),
+            }
+        }
     }
 }
 
@@ -126,7 +157,7 @@ mod tests {
         dir.write("new", "");
         told.recv_timeout(SOON).expect("a new file");
         settle(&told);
-        if cfg!(target_os = "macos") {
+        if cfg!(any(target_os = "macos", target_os = "linux", windows)) {
             dir.write("new", "more");
             told.recv_timeout(SOON).expect("a file that was written to");
             settle(&told);

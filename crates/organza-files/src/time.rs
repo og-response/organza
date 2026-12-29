@@ -2,17 +2,19 @@
 
 /// Turns seconds since 1970 in UTC into those that the user's clock shows, so
 /// that whole days of them are the user's days. It takes the time zone and the
-/// summer time of that very moment. On Windows, and on systems of 32 bits, it
-/// gives `utc` back for now.
+/// summer time of that very moment. On other systems than Windows it needs one
+/// of 64 bits, and gives `utc` back elsewhere.
 pub fn local_time(utc: i64) -> i64 {
     utc + offset(utc)
 }
 
-#[cfg(not(all(unix, target_pointer_width = "64")))]
+#[cfg(not(any(windows, all(unix, target_pointer_width = "64"))))]
 fn offset(_: i64) -> i64 {
     0
 }
 
+#[cfg(windows)]
+use crate::windows::offset;
 #[cfg(all(unix, target_pointer_width = "64"))]
 use system::offset;
 
