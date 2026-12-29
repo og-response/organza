@@ -40,6 +40,18 @@ impl Part<'_> {
         })
     }
 
+    /// The live glyphs that match.
+    pub fn live(&self, live: &Glyphs, work: &Work) -> Read<Vec<u16>> {
+        let found: Vec<u16> = match self {
+            Part::Glyph(glyph) => std::iter::once(*glyph).filter(|&g| live.contains(g)).collect(),
+            Part::Class(classes, class) => live.iter().filter(|&g| classes.def.class(g) == *class).collect(),
+            Part::Covered(coverage) => coverage.live(live, work)?.map(|(glyph, _)| glyph).collect(),
+        };
+        // To find the glyphs of a class every live glyph is looked at.
+        work.spend(1 + if matches!(self, Part::Class(..)) { live.count() } else { found.len() })?;
+        Ok(found)
+    }
+
     pub fn set(&self, work: &Work) -> Read<GlyphSet> {
         match self {
             Part::Glyph(glyph) => Ok(GlyphSet::one(*glyph)),
@@ -173,30 +185,13 @@ pub(super) fn rules(
     }
 }
 
-/// The glyphs a subtable of lookup type `kind` starts at: no rule of it does
-/// anything unless one of them is there. `context` and `chain` are the types of
-/// the context subtables, which differ between GSUB and GPOS.
-pub(super) fn first_glyphs(data: Data, kind: u16, context: u16, chain: u16, work: &Work) -> Read<Coverage> {
-    let format = data.u16(0)?;
-    let at = if (kind == context || kind == chain) && format == 3 {
-        if kind == context {
-            6
-        } else {
-            let backtrack = data.u16(2)? as usize;
-            if data.u16(4 + 2 * backtrack)? == 0 {
-                return Err(fail("a rule of no glyphs"));
-            }
-            6 + 2 * backtrack
-        }
-    } else if format == 1 || format == 2 {
-        2
-    } else {
-        return Err(fail("a subtable of an unknown format"));
-    };
-    if kind == context && format == 3 && data.u16(2)? == 0 {
-        return Err(fail("a rule of no glyphs"));
+/// The glyphs a subtable of any type but the context ones starts at: it does
+/// nothing unless one of them is there.
+pub(super) fn first_glyphs(data: Data, work: &Work) -> Read<Coverage> {
+    match data.u16(0)? {
+        1 | 2 => Coverage::read(data.offset16(2)?, work),
+        _ => Err(fail("a subtable of an unknown format")),
     }
-    Coverage::read(data.offset16(at)?, work)
 }
 
 /// The values of one rule of format 1 or 2: glyph ids or classes.

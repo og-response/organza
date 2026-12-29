@@ -180,6 +180,12 @@ pub(crate) struct Scratch {
     /// The boxes that the answers kept by a node handed up, while the node is asked again.
     pub asked: Stack<Candidate>,
     pub grids: GridPool,
+    /// Whether the answer being worked out may be another one when an open height is the other one: `MinContent`
+    /// where it is `MaxContent`, or the other way round.
+    pub tells_open: bool,
+    /// Keeps each question whole, so that no two different ones share an answer. The tests compare with it.
+    #[cfg(test)]
+    pub whole_questions: bool,
 }
 
 impl Scratch {

@@ -106,6 +106,12 @@ impl Rect {
         Rect::new(x, y, (r - x).max(0.), (b - y).max(0.))
     }
 
+    /// The smallest box around this one and `other`.
+    pub fn union(&self, other: &Rect) -> Rect {
+        let (x, y) = (self.x.min(other.x), self.y.min(other.y));
+        Rect::new(x, y, self.right().max(other.right()) - x, self.bottom().max(other.bottom()) - y)
+    }
+
     /// The box that `f` maps the corners of this box to. The corners may come out swapped.
     pub(crate) fn mapped(&self, f: impl Fn(Point) -> Point) -> Rect {
         let a = f(Point { x: self.x, y: self.y });

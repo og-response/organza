@@ -68,10 +68,10 @@ and paint something on every frame where anything changes.
 ## What Organza does not have yet
 
 Organza is a renderer, a layout engine and input routing, with a set of ready
-widgets on top. The core describes the page as an access tree, and the macOS
-crate hands it to VoiceOver. Missing so far: selecting text with VoiceOver,
-accessibility on Windows and Linux, more than one window, backdrop blur,
-gradient text, rotation and exit animations. The core's code size and
+widgets on top. The core describes the page as an access tree, which the macOS
+crate hands to VoiceOver, the Windows crate to UI Automation and the Linux crate to
+AT-SPI. Missing so far: more than one window, backdrop blur, gradient text and exit
+animations. The core's code size and
 dependency count are small partly for that reason; see BENCHMARKS.md for what is
 measured.
 
@@ -131,6 +131,33 @@ outside. The clip is tested in layer coordinates, with a smoothed edge.
 A call that is turned is upright in none of its bounds. The damage of a frame on a software
 adapter takes the upright box around the four corners of an instance, and for a
 call whose angle changed the box around all its instances, before and after.
+
+## Frames drawn over the last one
+
+A swap chain has a few buffers that take turns, and each still holds the frame that was drawn
+into it. On Windows and Linux a frame changes only the pixels that differ from what its buffer
+holds. `Partial` in `organza-shell` keeps what the last frames changed, so a buffer also gets
+what changed while it waited for its turn. A frame is whole when the size, the scale, the
+background changed or a glyph atlas was made anew, and when nearly all of it changed.
+
+What costs time depends on the device, so there are three ways (`How`):
+
+- **`Around`, on a GPU.** One rectangle around all that changed, with every call that reaches
+  into it. The GPU shades a pixel in no time, and a second rectangle would cost the CPU a
+  second set of calls. `around.rs` compares the instances of the changed layers with the box
+  that each had, and takes no list of what to draw.
+- **`Pieces`, on a software adapter.** The CPU shades every pixel, so it pays to find the
+  few tiles of 32 pixels that changed, and to draw only the instances that reach into them.
+- **`Copies`, for a window on the software adapter of Windows**, where the buffer of the last
+  frame can still be read. The buffer takes what it missed from there. A scroll does too: when
+  the plans of two frames differ only in the offset of one scrolled area, by whole pixels,
+  its pixels are copied to their new place (`scroll.rs`). Drawn are the strip that came into view and
+  what does not move along, such as the scroll bar, where it is now and where the copy put
+  its old pixels. A background of one colour under the whole area looks the same after the
+  move, so it needs nothing.
+
+Random pages with random changes and scrolls are drawn in each way, and every frame has to have
+the bytes of the same frame drawn whole.
 
 ## Hit testing
 
@@ -272,6 +299,10 @@ same events the window sends.
 | --- | --- | --- |
 | `organza` | forbidden | tree, styles, layout, text layout, layers, encoding, canvas, input, virtual lists |
 | `organza-macos` | yes (FFI) | AppKit window, CADisplayLink, Metal renderer, CoreText shaping and glyph atlas |
+| `organza-windows` | yes (FFI) | Win32 window, Direct3D 11 renderer, DirectWrite shaping and glyph atlas, UI Automation |
+| `organza-linux` | yes (FFI) | a window of Wayland or X11, Vulkan renderer, HarfBuzz shaping and glyph atlas, a client of D-Bus, the file dialogs of the desktop portals |
+| `organza-shell` | forbidden | events, keys, the frame clock, the damage of a frame |
+| `organza-desktop` | forbidden | `organza-windows` on Windows, `organza-linux` on Linux and `organza-macos` on macOS |
 | `organza-perf` | no | the benchmark showcase: the same scenarios as GPUI Fast's `gpui_perf` |
 
 `organza-macos` reaches the system through its own layer, `src/sys`, and through
@@ -292,66 +323,66 @@ glyph rasterisation). Tests use a fake backend, so the core runs headless.
 The core forbids `unsafe`; a differential fuzz test checks that patched
 frames match a full rebuild over thousands of random trees and edits.
 
-## The DX12 device on Windows
+## The window of Windows
 
-`organza-desktop` asks wgpu for a DX12 device with a smaller descriptor heap and
-smaller memory blocks than wgpu's default. The heap is sized by
-`max_non_sampler_bindings`, 16,384 here. A full heap loses the device (a hal
-out-of-memory in `create_bind_group` is fatal, and an error scope cannot catch
-it), so the renderer is built to use few descriptors and to count them.
+`organza-windows` calls the system through its own declarations in `src/sys`: Win32
+for the window, Direct3D 11 for drawing, DirectWrite for text, WIC for pictures and
+UI Automation for screen readers. A COM interface is declared once with `interface!`,
+which gives its methods and the layout of its table, and an object of ours that the
+system calls is a table before a Rust value. Each function of the system has one
+declaration in the crate, and the compiler refuses a second one that differs.
 
-The shader reads four bind groups. Three hold one texture each: 0 the mask
-atlas, 1 the colour atlas, 2 the picture of an item (an image, or a blank
-texture). Group 3 holds the uniform buffer (a dynamic offset per item) and the
-sampler. On DX12 a group takes one descriptor for each texture, and a group
-with a sampler takes one more, with a buffer made for it (a view of the
-sampler's index). A dynamic uniform takes none. So an image takes one
-descriptor and no extra buffer. An atlas change makes the group of that atlas
-again and nothing else: no image group is made again, so the old and the new
-groups of every image are never in the heap together. Every group is one
-descriptor, so the heap cannot be too fragmented to take the next group.
+One step of the window's loop gives the page what happened, then the closures that
+other threads queued, then a turn, which runs the app and draws when something
+changed. Then the thread sleeps until a message, a time the page asked for, or the
+moment the system can take the next frame. The system calls the window in the middle
+of its own work, for example while the user drags a border. Such a call only writes
+down an event, or does a step when none is under way, so no code of the app runs
+inside another call into the page.
 
-The renderer keeps the count itself: `image_capacity` (the heap less 256
-descriptors for the other groups and for the ones that a change replaces until
-the GPU is done with the frames that read them) is 16,128 images. An image past
-the cap is not drawn, and it is tried again on each frame until there is room.
-A removed image still counts until the GPU is done with the frames that could
-read it: its removal registers an `on_submitted_work_done` callback that gives
-the count back, and the renderer polls the device at the start of each frame.
-So images added and removed every frame stay under the cap too. Other backends
-have no cap.
+A screen reader gets the page only when it asks for it. From then on the window
+compares the access tree with the last one after each step, and tells the system
+what differs. Nobody pays for that in an app that no screen reader looks at.
 
-The groups that change least have the lowest index. wgpu binds again every group
-from the lowest one that is set, so the uniforms (set for every item) are last,
-and the picture is set only when it differs from the one before. A draw with no
-image sets one group. Device memory comes in blocks of 4 MiB, the smallest wgpu
-takes. macOS and Linux keep wgpu's limits and hints. The instance leaves out the
-validation of indirect draws, because Organza has none.
+The text of an input is a text pattern of UI Automation (`access/text.rs`). A range of it
+keeps two bytes and reads the text anew at each question, so it is never of a text that
+is gone: an end that the text no longer has moves to the last place before it between
+two characters. The core says where the letters are and how the lines wrap
+(`Ui::input_rects`, `Ui::input_lines`), and what a word is comes from `organza-shell`, which
+Linux asks too.
 
-## Shaping simple text on Windows and Linux
+A dialog that chooses files runs on a thread of its own, and its answer comes back
+through the same queue as `on_main`. The page is drawn under it meanwhile.
 
-`organza-desktop` shapes with cosmic-text. For a text that is only words, digits
-and single spaces, cosmic-text's work (bidi, line breaks, a shaped line, the
-layout) ends in one result that can be made directly: harfrust shapes each
-word and each space on its own, and the advances are added in the order
-cosmic-text adds them (`words.rs`). The result has the same bits, as the tests
-check against `shape_fresh`, and it is checked again for every run:
+## The window of Linux
 
-- The text qualifies when it is letters of ASCII, Latin-1, Greek and Cyrillic
-  (no combining marks, no word with both Greek and Cyrillic), ASCII digits,
-  single spaces between words, and '.' or ',' between digits. A leading or
-  trailing space, any other character, and anything not left to right take
-  the old path.
-- The face is the first font that cosmic-text's own `FontFallbackIter` gives
-  for the kind of word (Latin, Greek, Cyrillic), asked once for each font of
-  the text. Features, variations, script and language are those of
-  cosmic-text: the shaper of its `Font`, the features of the spec, a script
-  guessed by harfrust, no language.
-- When a word has a glyph 0, or when two words resolve to two faces, the text
-  takes the old path whole. There is no table of characters to keep.
-- What is kept for a font is at most 3 kinds of word, each with at most 8
-  shape plans, and one buffer and one glyph list for the whole text. The glyph
-  list gives back its room above 16 384 glyphs.
+`organza-linux` opens the system's libraries when it runs (`src/sys`), so a program
+starts on a system that lacks one of them and says which. It speaks to the server of the
+windows itself: over the tables of messages that Wayland describes its protocols with,
+which `tools/wayland.py` makes from the protocols' own files, and with X11 in the bytes
+of its protocol over a socket. Where `WAYLAND_DISPLAY` names a compositor the window is
+one of Wayland, and otherwise one of X11. Both are a `Host` of one loop (`window.rs`),
+which is that of Windows: what happened, then the queue, then a turn, then a sleep in
+`poll` until the server, another thread or a time that the page asked for.
+
+A frame of Wayland is drawn when the compositor asks for one. On X11 the Present
+extension says when the display showed the last one, and a clock with the rate of the
+display takes its place where there is none. Nothing is asked for while nothing changes.
+
+Some compositors of Wayland, such as that of GNOME, draw no title bar. The window then
+draws one itself, with a shadow that resizes it (`title_bar.rs`, `wayland/frame.rs`), on
+surfaces around that of the page. The page and its renderer know nothing of them.
+
+What the desktop offers over D-Bus goes through a client of a few hundred lines
+(`dbus.rs`): the dialogs that choose files, whether windows are dark, and the bus on
+which programs describe themselves to a screen reader (`access.rs`).
+
+That description has a thread of its own (`access/link.rs`), which starts after the first
+frame and sleeps until the desktop says that somebody wants to know. From then on the
+window hands it the access tree after each frame that may have changed it. The thread
+keeps the last one, answers what is asked from it, and says what differs from the one
+before. So a question waits for no frame, and a frame for no question; only what a
+reader changes or looks up by its place goes to the window, as a job of its queue.
 
 ## Reading a font's tables for simple text
 
@@ -597,8 +628,8 @@ FakeText and with Core Text (`crates/organza-macos/tests/text_memory.rs`).
 Core Text's own `malloc`s for the line are not counted there; a simple text on
 the fast path above takes none.
 
-- `TextBackend::shape_into` shapes into a run the caller has. Core Text,
-  FakeText and cosmic-text write the glyphs into its list. A backend that does
+- `TextBackend::shape_into` shapes into a run the caller has. The backends of
+  the systems and FakeText write the glyphs into its list. A backend that does
   not override it falls back to `shape` and still allocates.
 - An entry the shape cache drops leaves its text buffer and its run as a
   spare, unless they hold more than 256 bytes or glyphs. A miss shapes into a

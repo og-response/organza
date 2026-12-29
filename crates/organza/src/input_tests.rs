@@ -532,6 +532,57 @@ fn the_caret_is_one_and_a_half_pixels_wide_and_none_unless_the_input_is_focused(
 }
 
 #[test]
+fn an_input_says_where_its_letters_are_and_which_one_is_at_a_place() {
+    // Four letters fit on a line.
+    let (ui, id) = input(text_input("ab cd\nef").multiline().w(4. * CHAR + 2.).h(5. * LINE));
+    assert_eq!(ui.input_lines(id), [0..3, 3..6, 6..8], "a line ends with the space or the newline that breaks it");
+    assert_eq!(ui.input_stops(id), (0..=8).collect::<Vec<_>>());
+    let Rect { x, y, .. } = ui.bounds(id).unwrap();
+    let rects = ui.input_rects(id, 1..7);
+    assert_eq!(rects.len(), 3, "one for each line: {rects:?}");
+    for (line, (rect, left)) in rects.iter().zip([CHAR, 0., 0.]).enumerate() {
+        assert!((rect.x - x - left).abs() < 0.01 && (rect.y - y - line as f32 * LINE).abs() < 0.01, "{rect:?}");
+    }
+    assert!((rects[2].w - CHAR).abs() < 0.01, "{rects:?}");
+    for at in [0, 1, 3, 4, 6, 7] {
+        let letter = ui.input_rects(id, at..at + 1)[0];
+        assert_eq!(ui.input_offset_at(id, point(letter.x + 1., letter.y + 1.)), Some(at));
+    }
+    assert_eq!(ui.input_rects(id, 3..3), [], "a caret has no letters");
+    let page = ui.root();
+    assert_eq!((ui.input_rects(page, 0..1), ui.input_offset_at(page, point(0., 0.))), (vec![], None));
+    assert_eq!((ui.input_lines(page), ui.input_stops(page)), (vec![], vec![]));
+}
+
+#[test]
+fn the_letters_that_an_input_scrolled_away_are_nowhere() {
+    let (mut ui, id) = input(text_input("abcdefghijklmnopqrstuvwxyz").w(10. * CHAR));
+    let bounds = ui.bounds(id).unwrap();
+    let all = ui.input_rects(id, 0..26);
+    assert_eq!((all.len(), all[0].x, all[0].w), (1, bounds.x, bounds.w), "cut to the box");
+    assert_eq!(ui.input_rects(id, 20..26), []);
+    ui.set_input_selection(id, 26..26);
+    ui.prepare();
+    assert_eq!((ui.input_rects(id, 0..6).len(), ui.input_rects(id, 20..26).len()), (0, 1));
+}
+
+#[test]
+fn an_input_says_what_of_its_text_its_box_shows() {
+    let (mut ui, id) = input(text_input("abcdefghijklmnopqrstuvwxyz").w(10. * CHAR));
+    assert_eq!(ui.input_seen(id), Some(0..10));
+    ui.set_input_selection(id, 26..26);
+    let seen = ui.input_seen(id).unwrap();
+    assert!(seen.start >= 16 && seen.end == 26, "{seen:?}");
+    let (mut ui, id) = input(text_input("a\nb\nc\nd\ne\nf").multiline().w(80.).h(2.5 * LINE));
+    assert_eq!(ui.input_seen(id), Some(0..6), "three lines, the last one cut");
+    ui.set_input_selection(id, 11..11);
+    let seen = ui.input_seen(id).unwrap();
+    assert!(seen.start >= 6 && seen.end == 11, "{seen:?}");
+    assert_eq!(input(text_input("").w(80.)).0.input_seen(id), Some(0..0));
+    assert_eq!(ui.input_seen(ui.root()), None);
+}
+
+#[test]
 fn focusing_a_removed_input_or_a_node_that_is_not_an_input_does_nothing() {
     let (mut ui, id) = input(text_input("abc"));
     let plain = ui.append(ui.root(), div()).unwrap();

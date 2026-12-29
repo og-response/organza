@@ -1,7 +1,7 @@
 //! A fade group faded after it was built draws the same picture as the same
 //! page built with that opacity: quads, borders, gradients, shadows, text,
 //! an emoji, a picture and a stroke must match within 3 of 255 in every
-//! channel of every pixel. The wgpu renderer draws both.
+//! channel of every pixel. The renderer of the system draws both.
 
 use organza::{Image, NodeId, Ui, canvas, div, hsla, img, point, rgb, size, text};
 use organza_desktop::{Renderer, Text};
@@ -53,13 +53,13 @@ fn a_faded_group_matches_the_same_page_built_with_its_opacity() {
     for scale in [1., 2.] {
         let (width, height) = ((WIDTH * scale) as usize, (HEIGHT * scale) as usize);
         // A renderer draws one Ui for its whole life, so each page has its own.
-        let mut built_renderer = Renderer::new().expect("a wgpu renderer");
+        let mut built_renderer = Renderer::new().expect("a renderer");
         let mut built = Ui::new(Box::new(Text::new(&built_renderer)), size(WIDTH, HEIGHT), scale, div().size_full());
         page(&mut built, 0.5);
         built.prepare();
         let reference = built_renderer.capture(&built, width, height).expect("a capture");
 
-        let mut faded_renderer = Renderer::new().expect("a wgpu renderer");
+        let mut faded_renderer = Renderer::new().expect("a renderer");
         let mut faded = Ui::new(Box::new(Text::new(&faded_renderer)), size(WIDTH, HEIGHT), scale, div().size_full());
         let group = page(&mut faded, 1.);
         faded.prepare();

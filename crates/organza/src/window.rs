@@ -6,6 +6,7 @@
 use std::time::Instant;
 
 use crate::el::El;
+use crate::file_dialog::FileDialogs;
 use crate::geom::{Point, Rect, Size};
 use crate::input::Event;
 use crate::text_input::{CLICK_DISTANCE, CLICK_TIME};
@@ -43,11 +44,13 @@ pub(crate) struct Window {
     /// The zoom the page is laid out with: the last one asked for when [`Ui::set_window`] ran.
     applied: f32,
     press: Option<Press>,
+    /// Made at the first dialog: most pages ask for none.
+    pub(crate) file_dialogs: Option<Box<FileDialogs>>,
 }
 
 impl Default for Window {
     fn default() -> Window {
-        Window { commands: Vec::new(), maximized: false, zoom: 1., applied: 1., press: None }
+        Window { commands: Vec::new(), maximized: false, zoom: 1., applied: 1., press: None, file_dialogs: None }
     }
 }
 
@@ -57,8 +60,6 @@ impl El {
     /// it its size back. What is under it moves the window too, except a node
     /// that takes the press itself: one with a click or drag handler, a link, a
     /// text input, and a node that is focusable, selectable or carries a value.
-    ///
-    /// `organza-desktop` windows do this. `organza-macos` does not yet.
     pub fn window_drag(mut self) -> Self {
         self.handlers.get_or_insert_default().window_drag = true;
         self
@@ -82,8 +83,7 @@ fn takes_press(node: &Node) -> bool {
         })
 }
 
-/// What an app asks of its window, from any handler. `organza-desktop` windows
-/// do it. `organza-macos` does not yet, and nothing happens there.
+/// What an app asks of its window, from any handler.
 impl Ui {
     /// Minimizes the window.
     pub fn minimize_window(&mut self) {

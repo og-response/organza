@@ -2,8 +2,8 @@
 
 Organza is a GPU UI framework for macOS, Windows and Linux, written in Rust. The app
 builds a tree of nodes once and changes it with setters, and the renderer patches
-only what changed. macOS has a native Metal renderer; Windows and Linux use wgpu
-(see [Crates](#crates)).
+only what changed. Each system has a window, a renderer and text of Organza's own,
+with Metal, Direct3D or Vulkan, and none depends on another crate (see [Crates](#crates)).
 
 [![ci](https://github.com/og-response/organza/actions/workflows/ci.yml/badge.svg)](https://github.com/og-response/organza/actions/workflows/ci.yml)
 
@@ -87,18 +87,20 @@ dependencies. The full guide is in [docs/GUIDE.md](docs/GUIDE.md).
   from other threads, timers with `Ui::wake_at`, and `dark_appearance`.
 - **In another program**: `organza_macos::open` opens the window in a macOS app that has
   an event loop and a menu bar already, whatever draws its other windows.
-- **VoiceOver** reads the page and presses, adjusts and edits its controls.
-  Selecting text with VoiceOver is not there yet. Tested headless; not yet
-  tried by hand with VoiceOver.
+- **File dialogs**: the system's own dialogs to open and save files and to choose a
+  folder, with `Ui::choose_files`, on macOS, Windows and Linux.
+- **Screen readers**, on macOS, Windows and Linux, read the page and press, adjust and
+  edit its controls. They walk the text of an input by letters, words and lines, and select
+  in it. Tested against the system's own interfaces. Not yet tried by hand with VoiceOver,
+  Narrator or Orca.
 - **Tests and pictures**: `Headless` runs frames and keys without a window and
   saves a PNG. The core runs headless in tests with a fake text backend.
 
 ## What it does not have yet
 
 - More than one window at a time.
-- Windows and Linux: `organza-desktop` has a window (winit, on X11 and Wayland) with
-  the same app API as macOS. Its logic is tested, and it
-  runs in CI on Windows and Linux with software GPUs, but not yet tried on a desktop with a real GPU.
+- Linux: the window, on Wayland and X11, runs in CI with a software GPU, and was not yet
+  tried on a desktop with a real GPU.
 - Backdrop blur.
 - Gradient text.
 
@@ -112,9 +114,23 @@ drew 52 against 59–60, most likely because of the benchmark's own timer. The s
 binary is 1.49 MB as built; GPUI Fast's is 19.47 MB. The method, the machine,
 every scenario and where Organza is slower are in [BENCHMARKS.md](BENCHMARKS.md).
 In an offscreen run on the same Mac the GPU was busy 2.6–4.2 times longer per frame with Organza than with GPUI Fast; the cause is not known yet.
-On Windows (an integrated GPU with DirectX 12), without a window and without GPU commands, six of the nine scenes take 8–27 times fewer main-thread cycles than GPUI Fast and 21–270 times fewer than upstream GPUI. The peak working set was higher than theirs in all nine, but only Organza's process holds a GPU device there.
-The process's working set after `Renderer::new` is 111 MiB, against 291 MiB before the DX12 memory setting.
-The Windows table, its units and its caveats are in [BENCHMARKS.md](BENCHMARKS.md#on-windows-without-a-window).
+On the owner's PC with Windows 11, 22 December 2026, a discrete GPU and a 240 Hz display,
+the same scenes in a window, with every program read from outside:
+
+| | Organza | GPUI Fast | GPUI |
+| --- | --- | --- | --- |
+| Start to the first frame shown, ms | 185 | 246 | 305 |
+| CPU time per frame, ms, by scene | 0.20–0.61 | 0.59–3.30 | 2.87–8.46 |
+| GPU time per frame, µs, by scene | 27–51 | 27–98 | 33–174 |
+| Private memory at rest, MB | 62 | 81 | 100 |
+| GPU memory at rest, dedicated and shared, MB | 22.0 + 1.5 | 34.1 + 1.5 | 29.8 + 1.2 |
+| Program file, MB | 2.1 | 21.8 | 10.1 |
+
+Organza draws all 240 frames a second in the seven scenes that ask for them. In the three
+simplest scenes its GPU time only equals GPUI Fast's, and on an integrated GPU it is 2–4 %
+more there. [BENCHMARKS.md](BENCHMARKS.md#on-windows-with-a-window-and-a-gpu-against-gpui-fast-and-gpui) has every scene, an integrated GPU,
+the software adapter, and what the numbers do not show.
+Nothing was measured on Linux with a real GPU yet.
 
 ## Add it to a project
 
@@ -142,7 +158,10 @@ organza-widgets = { git = "https://github.com/og-response/organza" }
 | --- | --- |
 | `organza` | The platform-independent core: tree, styles, layout, text layout, layers, encoding, canvas, input, overlays and virtual lists. No `unsafe`. |
 | `organza-macos` | The macOS platform: AppKit window, CADisplayLink, Metal renderer, CoreText and the glyph atlas. Calls the system through its own FFI layer. |
-| `organza-desktop` | Windows and Linux (and macOS, for tests): a window (`run`) with the same app API as macOS, a wgpu renderer, and a headless app. Draws every shape, image, clip and transform, and text with the system's fonts. The window runs in CI on Windows and Linux with software GPUs; not yet tried on a desktop with a real GPU. |
+| `organza-desktop` | What an app uses to run on every system: a window (`run`) and a headless app. It is `organza-windows` on Windows, `organza-linux` on Linux and `organza-macos` on macOS. |
+| `organza-shell` | What the windows share on every system: events, keys, the frame clock, and the damage of a frame. No `unsafe` and no other crate. |
+| `organza-windows` | The Windows platform: a Win32 window, a Direct3D 11 renderer, DirectWrite text, UI Automation for screen readers and the system's file dialogs. Calls the system through its own declarations. |
+| `organza-linux` | The Linux platform: a window of Wayland or X11, a Vulkan renderer, text with HarfBuzz, FreeType and fontconfig, and the file dialogs of the desktop portals over D-Bus. Opens the system's libraries when it runs, through its own declarations. |
 | `organza-widgets` | Ready-made widgets drawn from a `Theme`. |
 | `organza-markdown` | Markdown as selectable text, also while it streams in. |
 | `organza-files` | Folders: read one, put it in order, search it by name, and hear of its changes. On macOS, copy, move and rename files and put them in the Trash. Knows nothing of windows. Calls macOS through FFI. |
@@ -152,7 +171,9 @@ organza-widgets = { git = "https://github.com/og-response/organza" }
 
 - Rust 1.90 or newer (edition 2024).
 - macOS with a Metal device, for `organza-macos`.
-- A GPU that wgpu can use (Metal on macOS, DirectX 12 on Windows, Vulkan on Linux), for `organza-desktop`.
+- Windows 10 or newer, for `organza-windows`. Without a GPU it draws with the system's software adapter.
+- Linux with Vulkan, HarfBuzz, FreeType and fontconfig, as a desktop has them, for `organza-linux`.
+  Without a GPU it draws with Mesa's software driver.
 
 ## Documents
 

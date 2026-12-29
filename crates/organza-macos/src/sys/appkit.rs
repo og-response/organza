@@ -43,6 +43,7 @@ unsafe extern "C-unwind" {
     static NSAccessibilityUIElementDestroyedNotification: &'static NSString;
     static NSAccessibilityValueChangedNotification: &'static NSString;
     static NSAccessibilitySelectedChildrenChangedNotification: &'static NSString;
+    static NSAccessibilitySelectedTextChangedNotification: &'static NSString;
 
     fn NSAccessibilityRoleDescription(role: *const NSString, subrole: *const NSString) -> *const NSString;
     fn NSAccessibilityUnignoredAncestor(element: *const Object) -> *const Object;
@@ -135,6 +136,7 @@ pub mod change {
         destroyed = NSAccessibilityUIElementDestroyedNotification;
         value = NSAccessibilityValueChangedNotification;
         selected_children = NSAccessibilitySelectedChildrenChangedNotification;
+        chosen = NSAccessibilitySelectedTextChangedNotification;
     }
 }
 
@@ -151,7 +153,12 @@ constants! {
     /// The frame and the buttons of a window, as a set of bits.
     NSWindowStyleMask(usize = "Q") "NSWindowStyleMask" {
         Titled = 1 << 0, Closable = 1 << 1, Miniaturizable = 1 << 2, Resizable = 1 << 3,
+        FullScreen = 1 << 14, FullSizeContentView = 1 << 15,
     }
+    /// Whether the title is shown.
+    NSWindowTitleVisibility(isize = "q") "NSWindowTitle" { Hidden = 1 }
+    /// A button of the title bar.
+    NSWindowButton(usize = "Q") "NSWindow" { CloseButton = 0, MiniaturizeButton = 1, ZoomButton = 2 }
     /// Whether some part of a window is on the screen, as a set of bits.
     NSWindowOcclusionState(usize = "Q") "NSWindowOcclusionState" { Visible = 1 << 1 }
     /// Where a view goes among those beside it.
@@ -171,11 +178,15 @@ constants! {
         CapsLock = 1 << 16, Shift = 1 << 17, Control = 1 << 18, Option = 1 << 19, Command = 1 << 20,
     }
     /// What an event is.
-    NSEventType(usize = "Q") "NSEventType" { LeftMouseDown = 1, RightMouseDown = 3, KeyDown = 10 }
+    NSEventType(usize = "Q") "NSEventType" {
+        LeftMouseDown = 1, LeftMouseUp = 2, RightMouseDown = 3, MouseMoved = 5, LeftMouseDragged = 6, KeyDown = 10,
+    }
     /// What a drop would do, which the badge at the pointer shows.
     NSDragOperation(usize = "Q") "NSDragOperation" { None = 0, Copy = 1 }
     /// The format of a picture's file.
     NSBitmapImageFileType(usize = "Q") "NSBitmapImageFileType" { PNG = 4 }
+    /// How the user left a panel.
+    NSModalResponse(isize = "q") "NSModalResponse" { OK = 1, Cancel = 0 }
 }
 
 bits!(
@@ -194,9 +205,6 @@ object_types! {
     protocol NSTextInputClient: Object;
 }
 
-/// What a panel answers when the user chose: `NSModalResponseOK`.
-pub const CHOSEN: isize = 1;
-
 object_types! {
     /// Something that takes events.
     class NSResponder: NSObject = "OBJC_CLASS_$_NSResponder";
@@ -206,6 +214,14 @@ object_types! {
     class NSAppearance: NSObject = "OBJC_CLASS_$_NSAppearance";
     /// A window.
     class NSWindow: NSResponder = "OBJC_CLASS_$_NSWindow";
+    /// A display.
+    class NSScreen: NSObject = "OBJC_CLASS_$_NSScreen";
+    /// A window beside the ones of the documents.
+    class NSPanel: NSWindow = "OBJC_CLASS_$_NSPanel";
+    /// The panel that asks where to save.
+    class NSSavePanel: NSPanel = "OBJC_CLASS_$_NSSavePanel";
+    /// The panel that asks what to open.
+    class NSOpenPanel: NSSavePanel = "OBJC_CLASS_$_NSOpenPanel";
     /// An area of a window.
     class NSView: NSResponder = "OBJC_CLASS_$_NSView";
     /// A view of the system's material, which shows what is behind it.
@@ -224,8 +240,6 @@ object_types! {
     class NSCursor: NSObject = "OBJC_CLASS_$_NSCursor";
     /// What is copied and pasted, or dragged.
     class NSPasteboard: NSObject = "OBJC_CLASS_$_NSPasteboard";
-    /// The panel in which the user chooses files or folders.
-    class NSOpenPanel: NSWindow = "OBJC_CLASS_$_NSOpenPanel";
     /// The desktop and its settings.
     class NSWorkspace: NSObject = "OBJC_CLASS_$_NSWorkspace";
     /// The input method's side of a view that takes text.
@@ -236,6 +250,15 @@ object_types! {
     class NSFont: NSObject = "OBJC_CLASS_$_NSFont";
     /// Something a screen reader can read.
     class NSAccessibilityElement: NSObject = "OBJC_CLASS_$_NSAccessibilityElement";
+}
+
+// AppKit loads it, for its panels.
+#[link(name = "UniformTypeIdentifiers", kind = "framework")]
+unsafe extern "C" {}
+
+object_types! {
+    /// A type of files.
+    class UTType: NSObject = "OBJC_CLASS_$_UTType";
 }
 
 object_types! {
@@ -258,8 +281,7 @@ messages! {
         ///
         /// # Safety
         ///
-        /// `delegate` follows `NSApplicationDelegate` and outlives the application,
-        /// or is taken away before it goes.
+        /// `delegate` follows `NSApplicationDelegate`. The application refers to it weakly.
         unsafe_call set_delegate(delegate: Option<&Object>) = "setDelegate:";
         /// Asks to become the active application.
         call activate() = "activate";
@@ -306,9 +328,25 @@ messages! {
         call close() = "close";
         call title() -> Retained<NSString> = "title";
         call set_title(title: &NSString) = "setTitle:";
+        call style() -> NSWindowStyleMask = "styleMask";
+        /// Whether the title bar shows what is under it.
+        call set_titlebar_transparent(transparent: bool) = "setTitlebarAppearsTransparent:";
+        call set_title_visibility(visibility: NSWindowTitleVisibility) = "setTitleVisibility:";
+        /// A button of the title bar, or `None` when the window has none of the kind.
+        call standard_button(kind: NSWindowButton) -> Option<Retained<NSView>> = "standardWindowButton:";
+        /// The least size that the user can give the content.
+        call set_least_content(size: CGSize) = "setContentMinSize:";
+        call least_content() -> CGSize = "contentMinSize";
+        /// Gives the window the size of the screen, or its own again.
+        call zoom(sender: Option<&Object>) = "zoom:";
+        call is_zoomed() -> bool = "isZoomed";
+        /// Fills the screen, without the menu bar, or goes back from that.
+        call toggle_full_screen(sender: Option<&Object>) = "toggleFullScreen:";
+        call miniaturize(sender: Option<&Object>) = "miniaturize:";
+        call is_miniaturized() -> bool = "isMiniaturized";
+        /// Moves the window with the pointer until the button goes up, from the press `event`.
+        call drag_with(event: &NSEvent) = "performWindowDragWithEvent:";
         call set_accepts_mouse_moved(accepts: bool) = "setAcceptsMouseMovedEvents:";
-        /// The least size the user can give the content.
-        call set_content_min_size(size: CGSize) = "setContentMinSize:";
         call content_view() -> Option<Retained<NSView>> = "contentView";
         call set_content_view(view: Option<&NSView>) = "setContentView:";
         /// What is drawn where the content leaves the window free.
@@ -321,8 +359,7 @@ messages! {
         ///
         /// # Safety
         ///
-        /// `delegate` follows `NSWindowDelegate` and outlives the window, or is taken
-        /// away before it goes.
+        /// `delegate` follows `NSWindowDelegate`. The window refers to it weakly.
         unsafe_call set_delegate(delegate: Option<&Object>) = "setDelegate:";
         /// Moves the window to the middle of the screen.
         call center() = "center";
@@ -346,6 +383,45 @@ messages! {
         call point_from_screen(point: CGPoint) -> CGPoint = "convertPointFromScreen:";
     }
 
+    impl NSScreen {
+        /// The display of the window that has the keys, or the first one.
+        main_class_call main() -> Option<Retained<NSScreen>> = "mainScreen";
+        /// The part of the display that the menu bar and the Dock leave free.
+        call visible_frame() -> CGRect = "visibleFrame";
+    }
+
+    impl NSSavePanel {
+        main_class_call save_panel() -> Retained<NSSavePanel> = "savePanel";
+        /// The words above the files. A panel that belongs to a window has no title bar.
+        call set_message(message: &NSString) = "setMessage:";
+        /// The folder that the panel shows first.
+        call set_folder(folder: Option<&NSURL>) = "setDirectoryURL:";
+        call set_name(name: &NSString) = "setNameFieldStringValue:";
+        /// The types that can be chosen, an array of [`UTType`]s. An empty one stands for all.
+        call set_types(types: &NSArray) = "setAllowedContentTypes:";
+        /// Whether the panel has a button that makes a folder.
+        call set_makes_folders(makes: bool) = "setCanCreateDirectories:";
+        /// What was chosen, once the panel closed with [`NSModalResponse::OK`].
+        call url() -> Option<Retained<NSURL>> = "URL";
+        /// Shows the panel on `window`, and runs `done` with the answer when it closes.
+        call begin_on(window: &NSWindow, done: &Block<NSModalResponse>)
+            = "beginSheetModalForWindow:completionHandler:";
+    }
+
+    impl NSOpenPanel {
+        main_class_call open_panel() -> Retained<NSOpenPanel> = "openPanel";
+        call set_chooses_files(chooses: bool) = "setCanChooseFiles:";
+        call set_chooses_folders(chooses: bool) = "setCanChooseDirectories:";
+        call set_chooses_many(many: bool) = "setAllowsMultipleSelection:";
+        /// What was chosen, an array of [`NSURL`]s. See [`NSSavePanel::url`].
+        call urls() -> Retained<NSArray> = "URLs";
+    }
+
+    impl UTType {
+        /// The type of the files with this extension, or `None` when it cannot be one.
+        class_call of_extension(extension: &NSString) -> Option<Retained<UTType>> = "typeWithFilenameExtension:";
+    }
+
     impl NSView {
         /// A view with nothing in it, at `frame` of the view it goes into.
         main_init with_frame(frame: CGRect) -> Retained<NSView> = "initWithFrame:";
@@ -355,10 +431,14 @@ messages! {
         call frame() -> CGRect = "frame";
         /// See [`NSView::frame`].
         call set_frame(frame: CGRect) = "setFrame:";
+        call set_hidden(hidden: bool) = "setHidden:";
+        call is_hidden() -> bool = "isHidden";
         /// The views in this one, an array of [`NSView`]s from the back.
         call subviews() -> Retained<NSArray> = "subviews";
         /// The view that this one is in.
         call superview() -> Option<Retained<NSView>> = "superview";
+        /// The view in this one, or this one, that a press goes to at `point` of the view around it.
+        call hit(point: CGPoint) -> Option<Retained<NSView>> = "hitTest:";
         /// Puts `view` in this one, over the others.
         call add_subview(view: &NSView) = "addSubview:";
         /// Puts `view` in this one, over or under `other`, which is in it too.
@@ -487,7 +567,7 @@ messages! {
         call scroll_y() -> CGFloat = "scrollingDeltaY";
         /// Whether the scroll is in points, as a trackpad gives it, and not in lines.
         call has_precise_scroll() -> bool = "hasPreciseScrollingDeltas";
-        /// A press of a mouse button, as the window server would send it.
+        /// A press, a release or a movement of the pointer, as the window server would send it.
         #[allow(clippy::too_many_arguments, reason = "the method takes as many")]
         class_call mouse_event(
             kind: NSEventType,
@@ -555,26 +635,6 @@ messages! {
         unsafe_call write_objects(objects: &NSArray) -> bool = "writeObjects:";
         /// Frees what the system keeps for the pasteboard, in every process.
         call release_globally() = "releaseGlobally";
-    }
-
-    impl NSOpenPanel {
-        /// A panel that is not shown yet.
-        main_class_call new() -> Retained<NSOpenPanel> = "openPanel";
-        call set_chooses_files(files: bool) = "setCanChooseFiles:";
-        call set_chooses_folders(folders: bool) = "setCanChooseDirectories:";
-        /// Whether the panel has a button that makes a new folder.
-        call set_makes_folders(makes: bool) = "setCanCreateDirectories:";
-        /// The line of text over the files.
-        call set_message(message: Option<&NSString>) = "setMessage:";
-        /// The word on the button that chooses.
-        call set_button(word: Option<&NSString>) = "setPrompt:";
-        /// The folder that is shown first.
-        call set_folder(folder: Option<&NSURL>) = "setDirectoryURL:";
-        /// What the user chose.
-        call chosen() -> Option<Retained<NSURL>> = "URL";
-        /// Shows the panel on `window`, and runs `done` on the main thread with
-        /// [`CHOSEN`] or another number once the user is done with it.
-        call show_on(window: &NSWindow, done: &Block<isize>) = "beginSheetModalForWindow:completionHandler:";
     }
 
     impl NSDraggingInfo {
