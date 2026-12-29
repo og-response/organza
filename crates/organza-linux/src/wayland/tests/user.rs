@@ -253,14 +253,19 @@ pub fn pixel((x, y): (f32, f32)) -> u32 {
 }
 
 /// Copies a text as another program does.
-pub fn copy(text: &str) {
+pub fn copy(text: &str, form: &str) {
     use std::io::Write;
-    let mut child = Command::new("wl-copy").stdin(Stdio::piped()).stdout(Stdio::null()).spawn().expect("wl-copy");
+    let mut child = Command::new("wl-copy")
+        .args(["--type", form])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .spawn()
+        .expect("wl-copy");
     child.stdin.take().unwrap().write_all(text.as_bytes()).unwrap();
     assert!(child.wait().unwrap().success());
 }
 
 /// Pastes as another program does, which writes to the file of its output.
-pub fn paste(to: std::fs::File) -> Child {
-    Command::new("wl-paste").arg("--no-newline").stdout(to).spawn().expect("wl-paste")
+pub fn paste(to: std::fs::File, form: &str) -> Child {
+    Command::new("wl-paste").args(["--no-newline", "--type", form]).stdout(to).spawn().expect("wl-paste")
 }

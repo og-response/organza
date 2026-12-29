@@ -4,7 +4,8 @@
 //! screen reader is told of a page that changed ([`access`]), and what a renderer
 //! needs on every system, where its [`calls`] land and the [`partial`] redraw of a
 //! frame, and for a software adapter its [`damage`] and its [`batch`]es. The setting of
-//! [`text`] is here too, but for what each system does for it.
+//! [`text`] is here too, but for what each system does for it, and how a picture is
+//! decoded for a box by [`covering`].
 //! No window, no GPU, no `unsafe` and no other crate, so all of it is tested headless.
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
@@ -13,6 +14,7 @@ pub mod access;
 mod around;
 pub mod batch;
 pub mod calls;
+pub mod covering;
 pub mod damage;
 mod keys;
 pub mod partial;

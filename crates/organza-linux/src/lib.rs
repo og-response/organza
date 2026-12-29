@@ -9,6 +9,8 @@ mod access;
 #[cfg(any(target_os = "linux", windows))]
 mod atlas;
 #[cfg(target_os = "linux")]
+mod copied;
+#[cfg(target_os = "linux")]
 mod cursors;
 pub mod dbus;
 mod file_dialog;
@@ -16,6 +18,8 @@ mod file_dialog;
 mod headless;
 #[cfg(target_os = "linux")]
 mod keyboard;
+#[cfg(target_os = "linux")]
+mod pictures;
 #[cfg(any(target_os = "linux", windows))]
 #[allow(unsafe_code)]
 mod renderer;
@@ -41,6 +45,8 @@ pub use file_dialog::choose_files;
 pub use file_dialog::show_file_dialog;
 #[cfg(any(target_os = "linux", windows))]
 pub use headless::Headless;
+#[cfg(target_os = "linux")]
+pub use pictures::load_image_covering;
 #[cfg(any(target_os = "linux", windows))]
 pub use renderer::Renderer;
 #[cfg(target_os = "linux")]

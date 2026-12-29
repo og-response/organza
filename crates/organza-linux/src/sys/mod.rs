@@ -5,6 +5,7 @@
 //! - [`vulkan`]: what the renderer calls.
 //! - [`harfbuzz`], [`freetype`] and [`fontconfig`]: what the text calls, behind
 //!   types that own what the libraries give, so that the text needs no `unsafe`.
+//! - [`pixbuf`]: what decodes pictures, behind such a type too.
 //!
 //! A library is never linked: an app starts on a system that lacks one, and says
 //! what is missing.
@@ -15,6 +16,8 @@ pub mod harfbuzz;
 pub mod library;
 #[cfg(target_os = "linux")]
 pub mod memory;
+#[cfg(target_os = "linux")]
+pub mod pixbuf;
 #[cfg(target_os = "linux")]
 pub mod poll;
 pub mod vulkan;

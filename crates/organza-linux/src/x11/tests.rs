@@ -5,11 +5,13 @@
 //! xvfb-run -a cargo test -p organza-linux x11 -- --ignored --test-threads=1
 //! ```
 
+use std::path::PathBuf;
 use std::thread;
 
 use organza::WindowOptions;
 
 use super::*;
+use crate::copied::Copied;
 use crate::window::testing::{self, Stage, options};
 
 const CONFIGURE_WINDOW: u8 = 12;
@@ -148,9 +150,9 @@ impl Other {
     }
 
     /// Asks for the clipboard as a text, and gives what comes.
-    fn paste(&mut self, stage: &mut Stage) -> String {
+    fn paste(&mut self, stage: &mut Stage, form: u32) -> String {
         let (window, name) = (self.window, self.atoms.organza);
-        let ask = Request::new(CONVERT_SELECTION, 0).u32(window).u32(self.atoms.clipboard).u32(self.atoms.utf8);
+        let ask = Request::new(CONVERT_SELECTION, 0).u32(window).u32(self.atoms.clipboard).u32(form);
         self.wire.send(ask.u32(name).u32(0));
         let answer = self.event(stage, SELECTION_NOTIFY);
         assert_eq!(u32_at(&answer, 20), name, "the window gives its text");
@@ -169,8 +171,8 @@ impl Other {
         String::from_utf8(text).unwrap()
     }
 
-    /// Has the clipboard, and gives it on a thread until it was asked for as `utf8`. The text goes in parts of `part`.
-    fn give(mut self, text: String, part: usize) -> thread::JoinHandle<()> {
+    /// Has the clipboard, and gives it on a thread until it was asked for as `form`. The text goes in parts of `part`.
+    fn give(mut self, text: String, form: u32, part: usize) -> thread::JoinHandle<()> {
         self.wire.send(Request::new(SET_OWNER, 0).u32(self.window).u32(self.atoms.clipboard).u32(0));
         self.wire.ask(Request::new(SET_FOCUS + 1, 0)).unwrap();
         thread::spawn(move || {
@@ -186,7 +188,7 @@ impl Other {
             let wire = &mut self.wire;
             let asked = next(wire, SELECTION_REQUEST);
             let [time, window, selection, target, property] = [4, 12, 16, 20, 24].map(|at| u32_at(&asked, at));
-            assert_eq!(target, self.atoms.utf8);
+            assert_eq!(target, form);
             let is_long = text.len() > part;
             if is_long {
                 const EVENTS: u32 = 1 << 11;
@@ -296,7 +298,8 @@ fn keys_type_and_shortcuts_copy_and_paste() {
     other.press(&[CONTROL], A);
     other.press(&[CONTROL], C);
     stage.run_until("a copy", |_| window.state.borrow().data.copied.is_some());
-    assert_eq!(other.paste(&mut stage), "aC");
+    let utf8 = other.atoms.utf8;
+    assert_eq!(other.paste(&mut stage, utf8), "aC");
     other.press(&[], LEFT);
     other.press(&[CONTROL], V);
     stage.run_until("what the window itself copied", |stage| stage.typed() == "aCaC");
@@ -307,19 +310,37 @@ fn keys_type_and_shortcuts_copy_and_paste() {
 fn long_texts_are_copied_and_pasted_in_parts() {
     let long: String = (0..5000).map(|number| format!("{number}\u{44f} ")).collect();
     let (mut stage, window, _, mut other) = focused();
-    let giver = Other::new().give(long.clone(), 10_000);
+    let utf8 = other.atoms.utf8;
+    let giver = Other::new().give(long.clone(), utf8, 10_000);
     other.press(&[CONTROL], V);
     stage.run_until("the text of another program", |stage| stage.typed() == long);
     giver.join().unwrap();
-    let giver = Other::new().give("short".into(), 100);
+    let giver = Other::new().give("short".into(), utf8, 100);
     other.press(&[CONTROL], A);
     other.press(&[CONTROL], V);
     stage.run_until("a short text", |stage| stage.typed() == "short");
     giver.join().unwrap();
     window.state.borrow_mut().wire.setup.longest = 5000;
-    window.state.borrow_mut().copy(&long).unwrap();
-    assert!(other.paste(&mut stage) == long);
+    window.state.borrow_mut().copy(Copied::Text(long.as_str().into())).unwrap();
+    assert!(other.paste(&mut stage, utf8) == long);
     assert!(window.state.borrow().data.outgoing.is_empty());
+}
+
+#[test]
+#[ignore = "needs an X server"]
+fn files_are_copied_and_pasted() {
+    let (mut stage, window, _, mut other) = focused();
+    let files = ["/tmp/a b.txt", "/tmp/Ё"].map(PathBuf::from);
+    stage.ui().copy_files(&files);
+    let Atoms { uri_list, gnome_files, .. } = other.atoms;
+    let list = other.paste(&mut stage, uri_list);
+    assert_eq!(list, "file:///tmp/a%20b.txt\r\nfile:///tmp/%D0%81\r\n");
+    assert_eq!(other.paste(&mut stage, gnome_files), "copy\nfile:///tmp/a%20b.txt\nfile:///tmp/%D0%81");
+    assert_eq!(stage.ui().copied_files(), files);
+    let giver = Other::new().give("file:///tmp/other%20file\r\n".into(), uri_list, 1000);
+    stage.run_until("the files of another program", |_| window.state.borrow().data.copied.is_none());
+    assert_eq!(stage.ui().copied_files(), [PathBuf::from("/tmp/other file")]);
+    giver.join().unwrap();
 }
 
 #[test]

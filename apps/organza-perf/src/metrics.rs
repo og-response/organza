@@ -354,7 +354,7 @@ impl Cost {
             performance_core_percent: from.core_cpu.zip(to.core_cpu).and_then(|(from, to)| {
                 let all = to.all.checked_sub(from.all)?;
                 let performance = to.performance.checked_sub(from.performance)?;
-                (all > 0).then(|| performance as f64 * 100. / all as f64)
+                (all > 0).then_some(performance as f64 * 100. / all as f64)
             }),
             memory_mib: to.memory.map(|bytes| bytes as f64 / (1024. * 1024.)),
         }

@@ -29,7 +29,7 @@ mod text;
 mod theme;
 mod window;
 
-pub use decode::{decode_image, encode_png, load_image};
+pub use decode::{decode_image, decode_image_covering, encode_png, load_image, load_image_covering};
 pub use headless::Headless;
 pub use organza::{App, FrameInfo, WindowIcon, WindowOptions};
 pub use organza_shell::{Edge, KeyName, KeyPress, Modifiers, Shell, Turn, Wheel};

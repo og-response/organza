@@ -11,6 +11,7 @@ use organza::{Clipboard, Point};
 
 use super::wire::{Request, u8_at, u32_at, u32s};
 use super::{Atoms, State, Wire, change_property, get_property};
+use crate::copied::{Copied, FILES};
 use crate::sys::poll::{self, Wait};
 use crate::uris;
 use crate::window::Event;
@@ -28,12 +29,12 @@ const PATIENCE: Duration = Duration::from_millis(1000);
 /// Room for the head of a request that changes a property.
 const HEAD: usize = 64;
 
-/// A text on its way to another program, in parts: it takes the next one when it has deleted the last.
+/// Something on its way to another program, in parts: it takes the next one when it has deleted the last.
 pub struct Outgoing {
     window: u32,
     property: u32,
     target: u32,
-    text: Rc<str>,
+    bytes: Vec<u8>,
     sent: usize,
 }
 
@@ -56,7 +57,7 @@ struct Drag {
 #[derive(Default)]
 pub struct Data {
     /// What this window copied, for as long as the clipboard has it.
-    pub copied: Option<Rc<str>>,
+    pub copied: Option<Copied>,
     pub outgoing: Vec<Outgoing>,
     drag: Option<Drag>,
 }
@@ -142,14 +143,11 @@ impl State {
         }
     }
 
-    /// The text in the clipboard.
-    fn paste(&mut self) -> io::Result<Option<String>> {
+    /// What another program has in the clipboard, in the first of the forms `targets` that it has.
+    fn ask(&mut self, targets: [u32; 2]) -> io::Result<Option<String>> {
         const SELECTION_NOTIFY: u8 = 31;
-        if let Some(copied) = &self.data.copied {
-            return Ok(Some(copied.to_string()));
-        }
         let (clipboard, property) = (self.atoms.clipboard, self.atoms.organza);
-        for target in [self.atoms.utf8, self.atoms.string] {
+        for target in targets {
             self.convert(clipboard, target, property, 0);
             let is_answer = |event: &[u8]| {
                 u8_at(event, 0) & 0x7f == SELECTION_NOTIFY
@@ -165,9 +163,26 @@ impl State {
         Ok(None)
     }
 
-    /// Puts `text` in the clipboard.
-    pub fn copy(&mut self, text: &str) -> io::Result<()> {
-        self.data.copied = Some(text.into());
+    /// The text in the clipboard.
+    fn paste(&mut self) -> io::Result<Option<String>> {
+        match &self.data.copied {
+            Some(copied) => Ok(copied.text()),
+            None => self.ask([self.atoms.utf8, self.atoms.string]),
+        }
+    }
+
+    /// The files in the clipboard.
+    fn paste_files(&mut self) -> io::Result<Vec<PathBuf>> {
+        if let Some(copied) = &self.data.copied {
+            return Ok(copied.files());
+        }
+        let list = self.ask([self.atoms.uri_list, self.atoms.gnome_files])?;
+        Ok(list.map_or(Vec::new(), |list| uris::files(&list)))
+    }
+
+    /// Puts `copied` in the clipboard.
+    pub fn copy(&mut self, copied: Copied) -> io::Result<()> {
+        self.data.copied = Some(copied);
         let own = Request::new(SET_SELECTION_OWNER, 0).u32(self.window).u32(self.atoms.clipboard).u32(self.time);
         self.wire.send(own);
         self.wire.flush()
@@ -187,7 +202,7 @@ impl State {
         // The oldest programs name no property.
         let property = if property == 0 { target } else { property };
         let copied = self.data.copied.clone().filter(|_| selection == self.atoms.clipboard);
-        let is_given = copied.is_some_and(|text| self.give_text(window, property, target, text));
+        let is_given = copied.is_some_and(|copied| self.give_form(window, property, target, &copied));
         let mut answer = [0; 32];
         answer[0] = SELECTION_NOTIFY;
         let numbers = [time, window, selection, target, if is_given { property } else { 0 }];
@@ -197,29 +212,33 @@ impl State {
         send(&mut self.wire, window, 0, &answer);
     }
 
-    fn give_text(&mut self, window: u32, property: u32, target: u32, text: Rc<str>) -> bool {
+    fn give_form(&mut self, window: u32, property: u32, target: u32, copied: &Copied) -> bool {
         const CHANGE_WINDOW: u8 = 2;
         const EVENTS: u32 = 1 << 11;
         const PROPERTY_CHANGES: u32 = 1 << 22;
-        let Atoms { targets, utf8, plain, string, text: any, incr, .. } = self.atoms;
+        let Atoms { targets, utf8, plain, string, text: any, incr, uri_list, gnome_files, .. } = self.atoms;
+        let forms: &[u32] = match copied {
+            Copied::Text(_) => &[utf8, plain, string, any],
+            Copied::Files(_) => &[uri_list, gnome_files],
+        };
         if target == targets {
-            let list: Vec<u8> =
-                [targets, utf8, plain, string, any].iter().flat_map(|atom| atom.to_ne_bytes()).collect();
+            let list: Vec<u8> = [&[targets], forms].concat().iter().flat_map(|atom| atom.to_ne_bytes()).collect();
             change_property(&mut self.wire, window, property, ATOM, 32, &list);
             return true;
         }
-        if ![utf8, plain, string, any].contains(&target) {
+        if !forms.contains(&target) {
             return false;
         }
+        let bytes = copied.in_form(if target == gnome_files { FILES[1] } else { copied.forms()[0] });
         let kind = if target == any { utf8 } else { target };
-        if text.len() + HEAD <= self.wire.setup.longest {
-            change_property(&mut self.wire, window, property, kind, 8, text.as_bytes());
+        if bytes.len() + HEAD <= self.wire.setup.longest {
+            change_property(&mut self.wire, window, property, kind, 8, &bytes);
             return true;
         }
         // Too long for a request: it goes in parts.
         self.wire.send(Request::new(CHANGE_WINDOW, 0).u32(window).u32(EVENTS).u32(PROPERTY_CHANGES));
-        change_property(&mut self.wire, window, property, incr, 32, &(text.len() as u32).to_ne_bytes());
-        self.data.outgoing.push(Outgoing { window, property, target: kind, text, sent: 0 });
+        change_property(&mut self.wire, window, property, incr, 32, &(bytes.len() as u32).to_ne_bytes());
+        self.data.outgoing.push(Outgoing { window, property, target: kind, bytes, sent: 0 });
         true
     }
 
@@ -232,7 +251,7 @@ impl State {
             return;
         };
         let out = &mut self.data.outgoing[at];
-        let part = &out.text.as_bytes()[out.sent..];
+        let part = &out.bytes[out.sent..];
         let part = &part[..part.len().min(self.wire.setup.longest - HEAD)];
         change_property(&mut self.wire, window, property, out.target, 8, part);
         out.sent += part.len();
@@ -340,6 +359,14 @@ impl Clipboard for Pasteboard {
     }
 
     fn write(&mut self, text: &str) {
-        let _ = self.0.borrow_mut().copy(text);
+        let _ = self.0.borrow_mut().copy(Copied::Text(text.into()));
+    }
+
+    fn read_files(&mut self) -> Vec<PathBuf> {
+        self.0.borrow_mut().paste_files().unwrap_or_default()
+    }
+
+    fn write_files(&mut self, files: &[PathBuf]) {
+        let _ = self.0.borrow_mut().copy(Copied::Files(files.into()));
     }
 }

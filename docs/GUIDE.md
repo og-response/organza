@@ -1625,16 +1625,21 @@ what is not on a disk. Show a long one with a `VirtualGrid`.
 Times are in UTC. `local_time` moves one to the user's clock, with the summer time
 of its own day.
 
-On macOS a change is told at once, also when a file is written to, and a folder is
-read with fewer calls than `std` makes. Elsewhere `Watch` looks at the folder
-once a second, and does not hear of a file that is only written to.
+The system tells `Watch` of a change at once, also when a file is written to. For a
+folder that it says nothing about, such as one of the network on Linux, `Watch` looks
+once a second, and does not hear of a file that is only written to. On macOS a folder
+is read with fewer calls than `std` makes.
+
+`disks` lists the disks of the computer and `user_folder` finds the user's own folders,
+such as Downloads, by the place and not by the name, which is often translated. `open`
+gives a file to the program that the user opens such files with.
 
 ### Changing files
 
-On macOS the crate also changes what is on the disk, and nothing in it writes over a
+The crate also changes what is on the disk, and nothing in it writes over a
 file: where a name is taken the error is `AlreadyExists`. `rename` gives a file
-another name or another folder of the same disk, and `trash` puts it in the Trash and gives
-the path it has there, so that `rename` can bring it back. `copy` takes along all that belongs
+another name or another folder of the same disk, and `trash` puts it in the Trash, or the
+Recycle Bin of Windows, and gives the path it has there, so that `rename` can bring it back. `copy` takes along all that belongs
 to a file. It says how many bytes are done, and stops when it is told to:
 
 ```rust
@@ -1655,9 +1660,10 @@ disk, and removes the original: only the files that it has copied, and only if t
 changed since. `Moved::Left` says that the copy is whole and a part of the original is still
 there, which an app should tell its user.
 
-They all wait for the disk, so they belong on a thread too. `choose_folder` in
-`organza-macos` asks the user where to put something, and `SystemClipboard` holds the files
-that are copied and pasted, also with the Finder.
+They all wait for the disk, so they belong on a thread too. `Ui::choose_files` with
+`FileDialog::folder()` asks the user where to put something. `Ui::copy_files` puts files on
+the clipboard and `Ui::copied_files` gives those that are there, also with the Finder, the
+Explorer and the file managers of Linux.
 
 ## Timers and frames
 

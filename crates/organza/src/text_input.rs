@@ -8,6 +8,7 @@
 //! edit encodes only that layer.
 
 use std::ops::Range;
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use crate::color::{Color, rgb};
@@ -348,6 +349,19 @@ impl Ui {
     /// Puts `text` on the clipboard that copy, cut and paste use.
     pub fn copy_text(&mut self, text: &str) {
         self.clipboard.write(text);
+    }
+
+    /// Puts `files` on the clipboard that copy, cut and paste use, so that they
+    /// can be pasted in another program such as the Finder, the Explorer or the
+    /// file manager of a Linux desktop. Give their whole paths, without `..`.
+    pub fn copy_files(&mut self, files: &[PathBuf]) {
+        self.clipboard.write_files(files);
+    }
+
+    /// The files on the clipboard, copied here or in another program. Empty when
+    /// it holds something else.
+    pub fn copied_files(&mut self) -> Vec<PathBuf> {
+        self.clipboard.read_files()
     }
 
     /// Applies `command` to the focused input. Returns whether its text,

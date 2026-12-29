@@ -164,7 +164,7 @@ organza-widgets = { git = "https://github.com/og-response/organza" }
 | `organza-linux` | The Linux platform: a window of Wayland or X11, a Vulkan renderer, text with HarfBuzz, FreeType and fontconfig, and the file dialogs of the desktop portals over D-Bus. Opens the system's libraries when it runs, through its own declarations. |
 | `organza-widgets` | Ready-made widgets drawn from a `Theme`. |
 | `organza-markdown` | Markdown as selectable text, also while it streams in. |
-| `organza-files` | Folders: read one, put it in order, search it by name, and hear of its changes. On macOS, copy, move and rename files and put them in the Trash. Knows nothing of windows. Calls macOS through FFI. |
+| `organza-files` | Folders: read one, put it in order, search it by name, and hear of its changes. Copy, move and rename files and put them in the Trash. Knows nothing of windows. Calls the system through its own declarations. |
 | `organza-perf` | The benchmark showcase, not published. See [BENCHMARKS.md](BENCHMARKS.md). |
 
 ## Requirements

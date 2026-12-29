@@ -5,7 +5,6 @@ use std::io::{self, PipeReader, Read, Write};
 use std::os::fd::{AsFd, AsRawFd, RawFd};
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -13,14 +12,10 @@ use organza::{Clipboard, Point};
 
 use super::protocol::{self as p, Kind};
 use super::{Arg, Connection, Globals, Id, Proxy, Said, State};
+use crate::copied::{Copied, FILES, TEXTS};
 use crate::sys::poll::{self, Wait};
 use crate::uris;
 use crate::window::Event;
-
-/// The names of plain text, the best first. The upper ones are those of X11, which some programs still offer alone.
-const TEXTS: [&str; 5] = ["text/plain;charset=utf-8", "UTF8_STRING", "text/plain", "STRING", "TEXT"];
-
-const FILES: &str = "text/uri-list";
 
 /// How long another program may be silent before what it offers is given up.
 const PATIENCE: Duration = Duration::from_millis(1000);
@@ -94,9 +89,9 @@ impl Files {
 }
 
 /// What this window copied, for as long as the clipboard has it.
-pub(super) struct Copied {
+pub(super) struct Own {
     pub source: Proxy,
-    pub text: Arc<str>,
+    pub copied: Copied,
 }
 
 /// What comes from other programs and goes to them.
@@ -106,7 +101,7 @@ pub(super) struct Data {
     /// Offers of which it is not known yet what they are for.
     new: Vec<Offer>,
     selection: Option<Offer>,
-    pub copied: Option<Copied>,
+    pub own: Option<Own>,
     drag: Option<Drag>,
 }
 
@@ -131,7 +126,7 @@ impl Data {
         let device = manager.as_ref().zip(seat).map(|(manager, seat)| {
             manager.make(p::data_device_manager::GET_DATA_DEVICE, &[Arg::New, Arg::Object(seat)])
         });
-        Data { manager, device, new: Vec::new(), selection: None, copied: None, drag: None }
+        Data { manager, device, new: Vec::new(), selection: None, own: None, drag: None }
     }
 
     /// Takes the offer `id` out of those whose purpose is not known.
@@ -158,33 +153,34 @@ impl Data {
             }
             return;
         }
-        let Some(copied) = self.copied.as_ref().filter(|copied| copied.source.id() == said.from) else { return };
+        let Some(own) = self.own.as_ref().filter(|own| own.source.id() == said.from) else { return };
         match said.code {
             p::data_source::ON_SEND => {
+                let form = said.text(0).unwrap_or_default().to_owned();
                 let Some(to) = said.take_file(1) else { return };
-                let text = copied.text.clone();
+                let copied = own.copied.clone();
                 // The other program may read slowly, and this window may be the one that reads.
-                let write = move || drop(std::fs::File::from(to).write_all(text.as_bytes()));
+                let write = move || drop(std::fs::File::from(to).write_all(&copied.in_form(&form)));
                 let _ = thread::Builder::new().name("clipboard".into()).spawn(write);
             }
             p::data_source::ON_CANCELLED => {
-                if let Some(copied) = self.copied.take() {
-                    copied.source.end(p::data_source::DESTROY);
+                if let Some(own) = self.own.take() {
+                    own.source.end(p::data_source::DESTROY);
                 }
             }
             _ => {}
         }
     }
 
-    /// Puts `text` in the clipboard. `serial` is the number of what the user did for it.
-    fn copy(&mut self, text: &str, serial: u32) {
+    /// Puts `copied` in the clipboard. `serial` is the number of what the user did for it.
+    fn copy(&mut self, copied: Copied, serial: u32) {
         let Some((manager, device)) = self.manager.as_ref().zip(self.device.as_ref()) else { return };
         let source = manager.make(p::data_device_manager::CREATE_DATA_SOURCE, &[Arg::New]);
-        for name in TEXTS {
+        for name in copied.forms() {
             source.send(p::data_source::OFFER, &[Arg::Text(name)]);
         }
         device.send(p::data_device::SET_SELECTION, &[Arg::Object(&source), Arg::Uint(serial)]);
-        if let Some(old) = self.copied.replace(Copied { source, text: text.into() }) {
+        if let Some(old) = self.own.replace(Own { source, copied }) {
             old.source.end(p::data_source::DESTROY);
         }
     }
@@ -207,13 +203,13 @@ impl State {
             data_device::ON_ENTER => {
                 let Some(offer) = data.take_new(said.object(4)) else { return };
                 let is_here = said.object(1) == Some(self.surface.id());
-                let pipe = offer.form(&[FILES]).filter(|_| is_here).and_then(|form| offer.receive(form).ok());
+                let pipe = offer.form(&FILES[..1]).filter(|_| is_here).and_then(|form| offer.receive(form).ok());
                 let serial = Arg::Uint(said.uint(0));
                 let Some(pipe) = pipe else {
                     offer.proxy.send(p::data_offer::ACCEPT, &[serial, Arg::None]);
                     return offer.end();
                 };
-                offer.proxy.send(p::data_offer::ACCEPT, &[serial, Arg::Text(FILES)]);
+                offer.proxy.send(p::data_offer::ACCEPT, &[serial, Arg::Text(FILES[0])]);
                 if offer.proxy.version() >= 3 {
                     offer.proxy.send(p::data_offer::SET_ACTIONS, &[Arg::Uint(COPY), Arg::Uint(COPY)]);
                 }
@@ -275,23 +271,44 @@ pub(super) struct Pasteboard {
     pub state: Rc<RefCell<State>>,
 }
 
-impl Clipboard for Pasteboard {
-    fn read(&mut self) -> Option<String> {
+impl Pasteboard {
+    /// What another program has in the first of the forms `names` that it offers.
+    fn ask(&self, names: &[&str]) -> Option<String> {
         let state = self.state.borrow();
-        if let Some(copied) = &state.data.copied {
-            return Some(copied.text.to_string());
-        }
         let offer = state.data.selection.as_ref()?;
-        let pipe = offer.receive(offer.form(&TEXTS)?).ok()?;
+        let pipe = offer.receive(offer.form(names)?).ok()?;
         self.connection.flush();
         let bytes = read_all(pipe);
         Some(String::from_utf8_lossy(&bytes).into_owned())
     }
 
-    fn write(&mut self, text: &str) {
+    fn own(&self) -> Option<Copied> {
+        Some(self.state.borrow().data.own.as_ref()?.copied.clone())
+    }
+
+    fn put(&self, copied: Copied) {
         let state = &mut *self.state.borrow_mut();
         let serial = state.seat.as_ref().map_or(0, |seat| seat.last());
-        state.data.copy(text, serial);
+        state.data.copy(copied, serial);
         self.connection.flush();
+    }
+}
+
+impl Clipboard for Pasteboard {
+    fn read(&mut self) -> Option<String> {
+        self.own().map_or_else(|| self.ask(&TEXTS), |copied| copied.text())
+    }
+
+    fn write(&mut self, text: &str) {
+        self.put(Copied::Text(text.into()));
+    }
+
+    fn read_files(&mut self) -> Vec<PathBuf> {
+        let theirs = || self.ask(&FILES).map_or(Vec::new(), |list| uris::files(&list));
+        self.own().map_or_else(theirs, |copied| copied.files())
+    }
+
+    fn write_files(&mut self, files: &[PathBuf]) {
+        self.put(Copied::Files(files.into()));
     }
 }
