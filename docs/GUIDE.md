@@ -1209,7 +1209,8 @@ fn add_pictures() -> El {
 | `FileDialog::folder()` | a folder |
 | `FileDialog::save("notes.txt")` | where to write a file; the system asks before one that exists is taken |
 
-`start_in` sets the folder the dialog opens in. One dialog is open at a time, and the
+`start_in` sets the folder the dialog opens in, and `button` the word on the button that
+chooses. One dialog is open at a time, and the
 next one comes after it. On Linux the dialog is the one of the desktop portal, so a
 desktop without a portal shows none, and the closure gets no files. In a headless test,
 `Ui::take_file_dialog` gives the dialog that was asked for, and `Ui::answer_file_dialog`

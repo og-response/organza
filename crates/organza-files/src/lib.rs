@@ -7,7 +7,7 @@
 //!
 //! [`copy`], [`rename`] and [`relocate`] never write over a file, and [`trash`]
 //! puts one in the Trash of macOS, the Recycle Bin of Windows or the Trash of the
-//! Linux desktops. [`disks`] and [`user_folder`] say where to begin, and [`open`]
+//! Linux desktops. [`FileId`] tells one file from another. [`disks`] and [`user_folder`] say where to begin, and [`open`]
 //! gives a file to its program.
 //!
 //! The crate knows nothing of windows. Reading a folder waits for the disk, so
@@ -31,6 +31,8 @@
 
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 mod change;
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+mod identity;
 #[cfg(target_os = "linux")]
 mod linux;
 mod list;
@@ -61,6 +63,8 @@ use windows as system;
 
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 pub use change::{Moved, clear_unfinished, copy, relocate, rename, trash};
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+pub use identity::FileId;
 pub use list::list;
 pub use listing::{Entry, Listing, ListingBuilder};
 pub use order::{Sort, SortKey};

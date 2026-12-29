@@ -394,6 +394,8 @@ messages! {
         main_class_call save_panel() -> Retained<NSSavePanel> = "savePanel";
         /// The words above the files. A panel that belongs to a window has no title bar.
         call set_message(message: &NSString) = "setMessage:";
+        /// The word on the button that chooses.
+        call set_button(word: &NSString) = "setPrompt:";
         /// The folder that the panel shows first.
         call set_folder(folder: Option<&NSURL>) = "setDirectoryURL:";
         call set_name(name: &NSString) = "setNameFieldStringValue:";

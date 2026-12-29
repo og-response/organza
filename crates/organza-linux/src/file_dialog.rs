@@ -68,6 +68,10 @@ fn options(dialog: &FileDialog) -> Value {
         FileDialogKind::OpenMany => options.push(("multiple", Value::Bool(true))),
         FileDialogKind::Folder => options.push(("directory", Value::Bool(true))),
     }
+    if let Some(word) = &dialog.button {
+        // One `_` would mark the letter after it as a key.
+        options.push(("accept_label", Value::Text(word.replace('_', "__"))));
+    }
     if !dialog.name.is_empty() {
         options.push(("current_name", Value::Text(dialog.name.clone())));
     }

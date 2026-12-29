@@ -111,8 +111,7 @@ and [ROADMAP.md](ROADMAP.md#done).
   such as Downloads, a path without links, and a file given to the program that opens it.
 - `Watch` in `organza-files` is told of a change by the system on Windows and Linux too. It looks once a second only
   where the system says nothing, as for a folder of the network.
-- `choose_folder` in `organza-macos`: the system's panel in which the user chooses a folder, with a word of your own on
-  its button. `Ui::choose_files` has one on every system.
+- `FileId` in `organza-files`: the number that a disk gives a file, to know it again under another name.
 - `Ui::copy_files` and `Ui::copied_files`: files that are copied and pasted, also with the Finder, the Explorer and the
   file managers of Linux. `Clipboard` has `read_files` and `write_files` for it, which do nothing unless a clipboard of
   your own has them.
@@ -136,7 +135,7 @@ and [ROADMAP.md](ROADMAP.md#done).
   of an input are, which one is at a place, how its text wraps, where its caret can stand, and what its box shows.
   `Rect::union` is the smallest box around two.
 - The system's dialogs that open and save files and choose a folder, on macOS, Windows and Linux: `Ui::choose_files`,
-  `FileDialog`. A window of your own takes them with `Ui::take_file_dialog` and answers with `Ui::answer_file_dialog`.
+  `FileDialog`, with a title and a word on the button of your own. A window of your own takes them with `Ui::take_file_dialog` and answers with `Ui::answer_file_dialog`.
 - New crate `organza-linux`: Linux without another crate, through Organza's own declarations of Vulkan, Wayland, X11,
   HarfBuzz, FreeType, fontconfig and D-Bus. `organza-desktop` is this crate on Linux, so an app changes nothing. It no
   longer brings `wgpu`, `winit`, `cosmic-text`, `arboard` and what they need. What an app sees there:

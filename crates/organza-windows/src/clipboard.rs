@@ -39,7 +39,7 @@ impl SystemClipboard {
     /// Puts `bytes` there in `format`. Returns the clipboard in memory when the system's takes nothing.
     fn put(&mut self, format: u16, bytes: &[u8]) -> Option<&mut MemoryClipboard> {
         let stored = Open::by(self.window).is_some_and(|open| open.put(format, bytes));
-        self.kept_at = (!stored).then(|| GetClipboardSequenceNumber());
+        self.kept_at = if stored { None } else { Some(GetClipboardSequenceNumber()) };
         (!stored).then_some(&mut self.memory)
     }
 }

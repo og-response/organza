@@ -1,5 +1,7 @@
 //! The functions and the numbers of Windows that the crate uses, by the names and with the numbers of the SDK's
 //! headers. Nothing here comes from another crate.
+// The names are those of the documentation of Windows.
+#![allow(clippy::upper_case_acronyms)]
 
 use std::ffi::{OsString, c_void};
 use std::io;

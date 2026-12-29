@@ -39,7 +39,8 @@ fn choose(dialog: &FileDialog, after: Vec<Message>) -> (io::Result<Vec<PathBuf>>
 #[test]
 fn the_portal_is_asked_and_its_files_come_back() {
     let folder = std::env::temp_dir();
-    let dialog = FileDialog::open_many().title("Add").start_in(&folder).filter("Pictures", &["png", "7z"]);
+    let dialog = FileDialog::open_many().title("Add").button("Add_all").start_in(&folder);
+    let dialog = dialog.filter("Pictures", &["png", "7z"]);
     let other = response("/request/2", 0, &["file:///not-ours"]);
     let ours = response("/request/1", 0, &["file:///home/a%20b/%E6%97%A5.png", "file://host/c", "https://no.file/"]);
     let (files, call) = choose(&dialog, vec![other, ours]);
@@ -49,6 +50,7 @@ fn the_portal_is_asked_and_its_files_come_back() {
     assert_eq!((parent, title), (&text("x11:2a"), &text("Add")));
     assert_eq!(options.option("multiple"), Some(&Value::Bool(true)));
     assert_eq!(options.option("directory"), None);
+    assert_eq!(options.option("accept_label"), Some(&text("Add__all")));
     let Some(Value::Array(_, bytes)) = options.option("current_folder") else { panic!("{options:?}") };
     assert_eq!((bytes.len(), bytes.last()), (folder.as_os_str().len() + 1, Some(&Value::Byte(0))));
     let globs = ["*.[pP][nN][gG]", "*.7[zZ]"].map(|glob| Value::Struct(vec![Value::U32(0), text(glob)]));

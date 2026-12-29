@@ -75,7 +75,8 @@ fn a_file_is_saved_in_the_folder_under_the_name_with_the_extension_of_its_type()
 #[test]
 fn the_folder_that_a_dialog_starts_in_can_be_chosen() {
     let folder = folder("folder");
-    let dialog = FileDialog::folder().title("folder").start_in(&folder).filter("Not for folders", &["txt"]);
+    let dialog = FileDialog::folder().title("folder").button("Move & keep").start_in(&folder);
+    let dialog = dialog.filter("Not for folders", &["txt"]);
     assert_eq!(answered(dialog, OK), std::slice::from_ref(&folder));
     fs::remove_dir(&folder).unwrap();
 }

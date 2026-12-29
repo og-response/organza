@@ -32,6 +32,8 @@ pub struct FileDialog {
     pub kind: FileDialogKind,
     /// The title. Without one the system uses its own, such as "Open".
     pub title: Option<String>,
+    /// The word on the button that chooses. Without one the system uses its own.
+    pub button: Option<String>,
     /// The folder it starts in. Without one the system takes the last one used.
     pub folder: Option<PathBuf>,
     /// The name a file to write starts with. Empty for the other kinds.
@@ -71,12 +73,18 @@ impl FileDialog {
     }
 
     fn of(kind: FileDialogKind) -> FileDialog {
-        FileDialog { kind, title: None, folder: None, name: String::new(), filters: Vec::new() }
+        FileDialog { kind, title: None, button: None, folder: None, name: String::new(), filters: Vec::new() }
     }
 
     /// Sets the title.
     pub fn title(mut self, title: impl Into<String>) -> FileDialog {
         self.title = Some(title.into());
+        self
+    }
+
+    /// Sets the word on the button that chooses, such as "Move".
+    pub fn button(mut self, word: impl Into<String>) -> FileDialog {
+        self.button = Some(word.into());
         self
     }
 
