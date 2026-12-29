@@ -24,8 +24,8 @@ pub struct VirtualList {
     heights: Vec<f32>,
     estimate: f32,
     overscan: f32,
-    /// The height of the items before `first`.
-    top_h: f32,
+    /// The height of the items before `first`. A sum of so many heights goes thousands of pixels off in an `f32`.
+    top_h: f64,
     /// How many items at the front were built above the ones in view and are not laid out yet.
     above: usize,
 }
@@ -36,7 +36,7 @@ impl VirtualList {
     pub fn new(ui: &mut Ui, container: NodeId, count: usize, estimate: f32) -> Self {
         ui.clear_children(container);
         let top = ui.append(container, div().h(0.));
-        let bottom = ui.append(container, div().h(count as f32 * estimate));
+        let bottom = ui.append(container, div().h((count as f64 * f64::from(estimate)) as f32));
         VirtualList {
             container,
             top,
@@ -78,6 +78,11 @@ impl VirtualList {
         if h.is_nan() { self.estimate } else { h }
     }
 
+    /// The same, for a sum of heights.
+    fn space(&self, index: usize) -> f64 {
+        f64::from(self.height(index))
+    }
+
     /// Builds the items that came into view and removes those that left it.
     /// Call after scrolling and before [`Ui::prepare`]. Returns whether any
     /// item was built or removed.
@@ -97,8 +102,8 @@ impl VirtualList {
             }
             let Some(view) = ui.layout_size(self.container) else { return changed };
             let scroll = ui.scroll_y(self.container).unwrap_or(0.);
-            let lo = (scroll - self.overscan).max(0.);
-            let hi = scroll + view.h + self.overscan;
+            let lo = f64::from((scroll - self.overscan).max(0.));
+            let hi = f64::from(scroll + view.h + self.overscan);
             if !self.step(ui, build, lo, hi) {
                 break;
             }
@@ -115,14 +120,14 @@ impl VirtualList {
     fn measure(&mut self, ui: &mut Ui, scroll: f32) {
         let above = std::mem::take(&mut self.above);
         let mut bottom = self.top_h;
-        let mut moved = 0.;
+        let mut moved = 0f32;
         for (i, &n) in self.items.iter().enumerate() {
             let index = self.first + i;
             let taken = self.height(index);
-            bottom += taken;
+            bottom += f64::from(taken);
             let Some(size) = ui.layout_size(n) else { continue };
             self.heights[index] = size.h;
-            if i < above || bottom <= scroll {
+            if i < above || bottom <= f64::from(scroll) {
                 moved += size.h - taken;
             }
         }
@@ -139,10 +144,10 @@ impl VirtualList {
         })
     }
 
-    fn step(&mut self, ui: &mut Ui, build: &mut dyn FnMut(&mut Ui, usize) -> El, lo: f32, hi: f32) -> bool {
+    fn step(&mut self, ui: &mut Ui, build: &mut dyn FnMut(&mut Ui, usize) -> El, lo: f64, hi: f64) -> bool {
         let mut stepped = false;
         while let Some(&front) = self.items.front() {
-            let h = self.heights[self.first];
+            let h = f64::from(self.heights[self.first]);
             if h.is_nan() || self.top_h + h > lo {
                 break;
             }
@@ -160,13 +165,13 @@ impl VirtualList {
             self.above = 0;
             while self.first > 0 && self.top_h > lo {
                 self.first -= 1;
-                self.top_h = (self.top_h - self.height(self.first)).max(0.);
+                self.top_h = (self.top_h - self.space(self.first)).max(0.);
             }
             stepped = true;
         }
         if self.items.is_empty() {
-            while self.first < self.count && self.top_h + self.height(self.first) <= lo {
-                self.top_h += self.height(self.first);
+            while self.first < self.count && self.top_h + self.space(self.first) <= lo {
+                self.top_h += self.space(self.first);
                 self.first += 1;
             }
         }
@@ -176,7 +181,7 @@ impl VirtualList {
             if i > 0 && y >= hi {
                 break;
             }
-            y += self.height(self.first + i);
+            y += self.space(self.first + i);
             keep = i + 1;
         }
         while self.items.len() > keep {
@@ -189,13 +194,13 @@ impl VirtualList {
             let el = build(ui, next);
             let Some(n) = ui.insert(self.container, 1 + self.items.len(), el) else { break };
             self.items.push_back(n);
-            y += self.height(next);
+            y += self.space(next);
             next += 1;
             stepped = true;
         }
         while self.top_h > lo && self.first > 0 {
             self.first -= 1;
-            self.top_h = (self.top_h - self.height(self.first)).max(0.);
+            self.top_h = (self.top_h - self.space(self.first)).max(0.);
             let el = build(ui, self.first);
             let Some(n) = ui.insert(self.container, 1, el) else { break };
             self.items.push_front(n);
@@ -218,15 +223,15 @@ impl VirtualList {
         }
         if self.first > count {
             self.first = count;
-            self.top_h = (0..count).map(|i| self.height(i)).sum();
+            self.top_h = (0..count).map(|i| self.space(i)).sum();
         }
         self.sync_spacers(ui);
     }
 
     fn sync_spacers(&mut self, ui: &mut Ui) {
         let after = self.first + self.items.len();
-        let rest: f32 = (after..self.count).map(|i| self.height(i)).sum();
-        let top_h = self.top_h;
+        let rest = (after..self.count).map(|i| self.space(i)).sum::<f64>() as f32;
+        let top_h = self.top_h as f32;
         let (Some(top), Some(bottom)) = (self.top, self.bottom) else { return };
         ui.set_style(top, |s| s.size.height = style::Dimension::Length(top_h));
         ui.set_style(bottom, |s| s.size.height = style::Dimension::Length(rest));

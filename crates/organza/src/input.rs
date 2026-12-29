@@ -1,3 +1,4 @@
+use crate::el::HoverHandler;
 use crate::geom::{Point, Rect, Size};
 use crate::hit::SEARCH_MIN;
 use crate::layout::{ellipsis_run, ensure_lines, ensure_run};
@@ -352,6 +353,7 @@ impl Ui {
     fn press(&mut self, pos: Point, button: PointerButton) -> bool {
         let primary = button == PointerButton::Primary;
         self.pointer = Some(pos);
+        self.key_last = false;
         if primary {
             self.press_window(pos);
         }
@@ -663,27 +665,37 @@ impl Ui {
     /// Calls `on_hover` of the nodes the pointer entered or left since the
     /// last call: leaves from the inside out, then enters from the outside in.
     fn update_enter(&mut self, hit: Option<NodeId>) {
+        let old = std::mem::take(&mut self.entered);
+        self.entered = self.tell_inside(hit, old, |h| h.on_hover.is_some(), |h| &mut h.on_hover);
+    }
+
+    /// Calls a handler, which `has` finds and `slot` picks, with false on the
+    /// nodes of `old` that `at` is no longer in, from the inside out, and then
+    /// with true on the ones it is in now, from the outside in. Returns those.
+    pub(crate) fn tell_inside(
+        &mut self,
+        at: Option<NodeId>,
+        old: Vec<NodeId>,
+        has: fn(&Handlers) -> bool,
+        slot: fn(&mut Handlers) -> &mut Option<HoverHandler>,
+    ) -> Vec<NodeId> {
         let mut chain = Vec::new();
-        let mut n = hit.map_or(NONE, |id| id.idx);
+        let mut n = at.map_or(NONE, |id| id.idx);
         while n != NONE {
-            if self.nodes[n as usize].handlers.as_ref().is_some_and(|h| h.on_hover.is_some()) {
+            if self.nodes[n as usize].handlers.as_deref().is_some_and(has) {
                 chain.push(self.id(n));
             }
             n = self.nodes[n as usize].parent;
         }
-        let old = std::mem::take(&mut self.entered);
-        for id in old.iter().filter(|id| !chain.contains(id)) {
-            self.call_hover(*id, false);
+        let left = old.iter().filter(|id| !chain.contains(id)).map(|&id| (id, false));
+        let entered = chain.iter().rev().filter(|id| !old.contains(id)).map(|&id| (id, true));
+        for (id, inside) in left.chain(entered) {
+            if let Some(n) = self.resolve(id) {
+                self.call_handler(n, slot, |ui, id, h| h(ui, id, inside));
+            }
         }
-        for id in chain.iter().rev().filter(|id| !old.contains(id)) {
-            self.call_hover(*id, true);
-        }
-        self.entered = chain.into_iter().filter(|&id| self.is_live(id)).collect();
-    }
-
-    fn call_hover(&mut self, id: NodeId, entered: bool) {
-        let Some(n) = self.resolve(id) else { return };
-        self.call_handler(n, |h| &mut h.on_hover, |ui, id, h| h(ui, id, entered));
+        chain.retain(|&id| self.is_live(id));
+        chain
     }
 
     pub(crate) fn update_hover(&mut self) -> bool {
@@ -771,9 +783,9 @@ impl Ui {
     }
 
     /// Moves a scroll container to `to`, clamped to its content on each axis,
-    /// and calls its `on_scroll` once if the offset changed. Costs no layout
-    /// and no encoding: the layer moves at draw time. A NaN or infinite
-    /// component, a stale id and a node without a layer do nothing.
+    /// and calls its `on_scroll` once if the offset changed. Costs no layout,
+    /// and no encoding unless it goes far (see [`Layer::scroll_to`](crate::tree::Layer::scroll_to)):
+    /// the layer moves at draw time. A NaN or infinite component, a stale id and a node without a layer do nothing.
     pub(crate) fn set_scroll(&mut self, id: NodeId, to: Point) {
         let Some(n) = self.resolve(id) else { return };
         let own = self.nodes[n as usize].own_layer;
@@ -785,7 +797,7 @@ impl Ui {
         if self.layers[own as usize].scroll == to {
             return;
         }
-        self.layers[own as usize].scroll = to;
+        self.layers[own as usize].scroll_to(to);
         self.wants_frame = true;
         self.hover_stale = true;
         self.fire_scroll(n);
@@ -808,7 +820,7 @@ impl Ui {
             let max = self.max_scroll_of(n);
             let clamped = Point { x: at.x.clamp(0., max.x), y: at.y.clamp(0., max.y) };
             if clamped != at {
-                self.layers[l].scroll = clamped;
+                self.layers[l].scroll_to(clamped);
                 self.hover_stale = true;
                 let id = self.id(n);
                 if !self.scroll_moved.contains(&id) {
@@ -820,8 +832,8 @@ impl Ui {
 
     /// Calls the handlers that a layout makes due: `on_scroll` of the
     /// containers that moved, each once, `on_hover` of the nodes that came
-    /// under the pointer or left it, and `on_scroll_metrics` of the containers
-    /// whose metrics changed. Then lays out again, so what a handler changes
+    /// under the pointer or left it, `on_focus_visible` when the focus that shows
+    /// moved, and `on_scroll_metrics` of the containers whose metrics changed. Then lays out again, so what a handler changes
     /// is laid out in this frame. A container that was removed in the meantime
     /// is skipped, and a node that takes its slot is not called. After
     /// [`SETTLE_ROUNDS`] the pending moves are dropped: their offsets are
@@ -830,7 +842,7 @@ impl Ui {
         for _ in 0..SETTLE_ROUNDS {
             let moved = std::mem::take(&mut self.scroll_moved);
             let hover_stale = std::mem::take(&mut self.hover_stale);
-            if moved.is_empty() && !hover_stale && !self.metrics_pending() {
+            if moved.is_empty() && !hover_stale && !self.metrics_pending() && !self.focus_untold() {
                 return;
             }
             for id in moved {
@@ -843,6 +855,7 @@ impl Ui {
                 self.refresh_target();
             }
             self.fire_metrics();
+            self.tell_focus();
             self.layout();
             self.reveal_resized_focus();
         }

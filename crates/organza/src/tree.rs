@@ -384,6 +384,16 @@ pub enum LayerKind {
 /// the node to become a fade group when its opacity changes. See [`Ui::is_large`].
 pub(crate) const FADE_MIN_WEIGHT: u32 = 32;
 
+/// How far apart the points are that a layer can be encoded from. At twice as far from its point, an `f32` is still
+/// 1/64 of a pixel fine.
+pub(crate) const BASE_STEP: f32 = 65536.;
+
+/// The base for a scroll of `at`: the one it has, `base`, unless `at` is above it or more than two steps below. A
+/// scroll to and fro over one place so changes it once.
+fn base_near(base: f32, at: f32) -> f32 {
+    if (base..=base + 2. * BASE_STEP).contains(&at) { base } else { (at / BASE_STEP).floor() * BASE_STEP }
+}
+
 pub(crate) struct Layer {
     pub live: bool,
     pub root: u32,
@@ -409,7 +419,11 @@ pub(crate) struct Layer {
     pub spare_cmds: Vec<Cmd>,
     /// Which instances changed at which version, for the renderers' partial copies.
     pub changes: Changes,
+    /// How far the children are scrolled. Set with [`Layer::scroll_to`].
     pub scroll: Point,
+    /// The point of the content that the instances are relative to. It stays near the scroll, so that a row
+    /// millions of pixels down is drawn as finely as the first one. It is 0 in a layer that never scrolled far.
+    pub base: Point,
     /// The nodes touched directly since the last encode. A partial encode
     /// may write their subtrees in place.
     pub dirty: Vec<u32>,
@@ -421,6 +435,24 @@ impl Layer {
     /// a layer that is not a root layer, so the marks of the layer above stay.
     pub(crate) fn walks(&self, n: u32) -> bool {
         n != NONE && (n != self.root || self.kind == LayerKind::Root)
+    }
+
+    /// Where the root's border box lies in the coordinates of the instances.
+    pub(crate) fn origin(&self) -> Point {
+        Point { x: 0. - self.base.x, y: 0. - self.base.y }
+    }
+
+    /// Scrolls the children to `to`. The layer is encoded again only when that is far from its base.
+    pub(crate) fn scroll_to(&mut self, to: Point) {
+        self.scroll = to;
+        if self.kind == LayerKind::Root {
+            return;
+        }
+        let base = Point { x: base_near(self.base.x, to.x), y: base_near(self.base.y, to.y) };
+        if base != self.base {
+            self.base = base;
+            self.mark_whole();
+        }
     }
 
     /// Asks for an encode of every node in the layer.
@@ -449,6 +481,7 @@ pub(crate) struct Handlers {
     pub on_drag: Option<DragHandler>,
     pub on_press: Option<PressHandler>,
     pub on_hover: Option<HoverHandler>,
+    pub on_focus_visible: Option<HoverHandler>,
     /// Called with the index of the clicked link span of a rich text.
     pub on_span: Option<Box<SpanHandler>>,
     /// Set by `open_overlay`: called when a press lands outside the overlay, or Escape is pressed.
@@ -460,6 +493,8 @@ pub(crate) struct Handlers {
     pub selectable: bool,
     /// Whether the text of the node is left out of the region around it.
     pub unselectable: bool,
+    /// The fill of the text selected in the node. See [`El::selection_color`].
+    pub selection_color: Option<Color>,
     /// Whether the node and its subtree are turned off. See [`El::disabled`].
     pub disabled: bool,
     /// Whether a press on the node moves the window. See [`El::window_drag`].
@@ -765,6 +800,12 @@ pub struct Ui {
     pub(crate) focused: u32,
     /// Whether the focus came from the keyboard, so the focused node shows its focus paint.
     pub(crate) focus_keyboard: bool,
+    /// The node whose shown focus the `on_focus_visible` handlers were last told of.
+    pub(crate) focus_told: Option<NodeId>,
+    /// The nodes with an `on_focus_visible` handler that it was in, innermost first.
+    pub(crate) focus_in: Vec<NodeId>,
+    /// Whether the last press was of a key. See [`Ui::used_keyboard`].
+    pub(crate) key_last: bool,
     /// The text input a primary press is selecting in, or NONE.
     pub(crate) drag_input: u32,
     /// The node whose `on_drag` handler gets the drag of the primary press, or NONE.
@@ -861,6 +902,9 @@ impl Ui {
             atlas_owed: false,
             focused: NONE,
             focus_keyboard: false,
+            focus_told: None,
+            focus_in: Vec::new(),
+            key_last: false,
             drag_input: NONE,
             node_drag: NONE,
             node_drag_at: Point::default(),
@@ -1042,6 +1086,7 @@ impl Ui {
             spare_cmds: Vec::new(),
             changes: Changes::default(),
             scroll: Point::default(),
+            base: Point::default(),
             dirty: Vec::new(),
         };
         let i = match self.free_layers.pop() {

@@ -75,7 +75,7 @@ chain_fn!(
     then_drag, e: DragEvent
 );
 chain_fn!(
-    /// Joins two hover handlers. See [`El::on_hover`].
+    /// Joins two handlers of what begins and ends. See [`El::on_hover`] and [`El::on_focus_visible`].
     then_hover, entered: bool
 );
 chain_fn!(
@@ -1374,6 +1374,14 @@ impl El {
         self.handlers.get_or_insert_default().selectable = true;
         self
     }
+    /// The fill behind the text that is selected in the node and in what is
+    /// below it: in a [`crate::text_input`] or in an [`El::selectable`] region.
+    /// The nearest node that sets one wins. Without one it is #3b82f6 at 30 %.
+    /// The text is drawn over it in its own colour, so give it a low alpha.
+    pub fn selection_color(mut self, c: Color) -> Self {
+        self.handlers.get_or_insert_default().selection_color = Some(c);
+        self
+    }
     /// Leaves the node and what is below it out of the [`El::selectable`]
     /// region around it: a press in it selects nothing, and its text is not copied.
     pub fn unselectable(mut self) -> Self {
@@ -1443,6 +1451,16 @@ impl El {
     pub fn on_hover(mut self, f: impl FnMut(&mut Ui, NodeId, bool) + 'static) -> Self {
         let h = self.handlers.get_or_insert_default();
         h.on_hover = Some(then_hover(h.on_hover.take(), f));
+        self
+    }
+    /// Calls `f` with true when the node, or one in it, begins to show that it
+    /// has the focus, and with false when that ends. A focus from the keyboard
+    /// shows, by Tab or [`Ui::focus_visible`], and that of a text input always
+    /// does. `f` runs in the next frame, and not for a focus that is gone by then.
+    /// A second call adds another handler: all of them run, in the order added.
+    pub fn on_focus_visible(mut self, f: impl FnMut(&mut Ui, NodeId, bool) + 'static) -> Self {
+        let h = self.handlers.get_or_insert_default();
+        h.on_focus_visible = Some(then_hover(h.on_focus_visible.take(), f));
         self
     }
 

@@ -28,7 +28,8 @@ pub struct Theme {
     pub hover: Color,
     /// The fill of a pressed button or menu option.
     pub pressed: Color,
-    /// The ring of a widget that has the focus from the keyboard.
+    /// The ring of a widget that has the focus from the keyboard, and, at 30 %,
+    /// the fill of selected text in a field.
     pub focus: Color,
     /// The corner radius of boxes, in logical pixels.
     pub radius: f32,

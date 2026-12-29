@@ -1,6 +1,6 @@
 //! A program with an event loop, a menu bar and a delegate of its own opens
 //! Organza's window, closes it and opens another. The program must go on, get
-//! its menu bar back, and keep nothing of the closed window.
+//! its menu bar back, and keep nothing of the closed window. Nobody sees the windows.
 
 use std::cell::{Cell, RefCell};
 use std::io::ErrorKind;
@@ -18,6 +18,10 @@ use organza_macos::sys::{
     MainThreadMarker, Object, Retained, Sel, Weak, autoreleasepool, messages, selector, subclass,
 };
 use organza_macos::{bring_to_front, on_main, open};
+
+#[path = "../unseen/mod.rs"]
+#[allow(dead_code)]
+mod unseen;
 
 const TITLE: &str = "Guest";
 /// How long a step may take to show its effect.
@@ -106,6 +110,7 @@ fn open_page() -> std::io::Result<()> {
     let options = WindowOptions { title: TITLE.into(), width: 320., height: 200., ..Default::default() };
     let quit = || QUITS.set(QUITS.get() + 1);
     open(options, quit, |ui| {
+        unseen::hide(TITLE);
         ui.append(ui.root(), div().size_full());
         Box::new(Page)
     })
@@ -260,7 +265,11 @@ extern "C" fn ended() {
 pub fn main() {
     let mtm = MainThreadMarker::new().expect("the test runs on the main thread");
     let app = NSApplication::shared(mtm);
-    app.set_activation_policy(NSApplicationActivationPolicy::Regular);
+    // A program that is not regular is not in the Dock, and a prohibited one never gets the keyboard.
+    let hidden = unseen::is_unseen();
+    let policy =
+        if hidden { NSApplicationActivationPolicy::Prohibited } else { NSApplicationActivationPolicy::Regular };
+    app.set_activation_policy(policy);
     app.set_main_menu(Some(&NSMenu::with_title(mtm, &NSString::from_text("Host"))));
     let delegate = OrganzaHostDelegate::with_state(());
     // SAFETY: the class follows the protocol, and the delegate lives until the process ends.

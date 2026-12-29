@@ -157,6 +157,8 @@ mod disabled_tests;
 #[cfg(test)]
 mod drop_tests;
 #[cfg(test)]
+mod far_scroll_tests;
+#[cfg(test)]
 mod focus_tests;
 #[cfg(test)]
 mod grid_tests;

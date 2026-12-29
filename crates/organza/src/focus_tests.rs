@@ -178,3 +178,81 @@ fn a_click_by_the_keyboard_has_the_modifiers_of_its_key_and_leaves_the_held_ones
     assert_eq!(*seen.borrow(), [shift, KeyModifiers::default(), shift, KeyModifiers::default()]);
     assert_eq!(ui.modifiers(), held);
 }
+
+type Told = std::rc::Rc<std::cell::RefCell<Vec<(&'static str, bool)>>>;
+
+fn hears(el: El, name: &'static str, told: &Told) -> El {
+    let told = told.clone();
+    el.on_focus_visible(move |_, _, on| told.borrow_mut().push((name, on)))
+}
+
+#[test]
+fn on_focus_visible_tells_of_a_focus_that_shows_in_the_node_or_below_it() {
+    let (told, a, b) = (Told::default(), Slot::default(), Slot::default());
+    let node = |slot: &Slot| div().w(50.).h(20.).focusable().slot(slot);
+    let row = div().child(hears(node(&a), "a", &told)).child(hears(node(&b), "b", &told));
+    let mut ui = ui_of(div().size_full().child(hears(row, "row", &told)).child(node(&Slot::default())));
+    let (a, b) = (a.get().unwrap(), b.get().unwrap());
+    let after = |ui: &mut Ui| {
+        ui.prepare();
+        std::mem::take(&mut *told.borrow_mut())
+    };
+    tab(&mut ui);
+    assert!(ui.wants_frame(), "the handlers run in a frame, though nothing is painted anew");
+    assert_eq!(after(&mut ui), [("row", true), ("a", true)], "from the outside in");
+    assert_eq!(after(&mut ui), [], "once");
+    tab(&mut ui);
+    assert_eq!(after(&mut ui), [("a", false), ("b", true)], "the row still holds it");
+    tab(&mut ui);
+    assert_eq!(after(&mut ui), [("b", false), ("row", false)], "from the inside out");
+    press_at(&mut ui, a);
+    assert_eq!((ui.focused(), after(&mut ui)), (Some(a), vec![]), "a click shows no focus");
+    ui.focus_visible(a);
+    ui.focus_visible(b);
+    assert_eq!(after(&mut ui), [("row", true), ("b", true)], "what is gone by the frame is not told");
+    press_at(&mut ui, b);
+    assert_eq!(after(&mut ui), [("b", false), ("row", false)], "a click ends it");
+    ui.focus_visible(b);
+    ui.prepare();
+    ui.remove(b);
+    assert_eq!(after(&mut ui)[2..], [("row", false)], "removed with the focus in it");
+}
+
+#[test]
+fn a_focus_handler_may_move_the_focus_and_remove_its_node() {
+    let (a, b) = (Slot::default(), Slot::default());
+    let next = b.clone();
+    let node = || div().w(50.).h(20.).focusable();
+    let mut ui = ui_of(
+        div()
+            .size_full()
+            .child(node().slot(&a).on_focus_visible(move |ui, _, on| {
+                if on {
+                    ui.focus_visible(next.get().unwrap());
+                }
+            }))
+            .child(node().slot(&b).on_focus_visible(|ui, id, _| ui.remove(id))),
+    );
+    let b = b.get().unwrap();
+    tab(&mut ui);
+    ui.prepare();
+    assert!(!ui.is_live(b));
+    assert_eq!(ui.focused(), None);
+    ui.prepare();
+    assert!(!ui.wants_frame());
+}
+
+#[test]
+fn the_last_press_says_whether_the_keyboard_is_used() {
+    let slot = Slot::default();
+    let mut ui = ui_of(div().size_full().child(text_input("").w(50.).h(20.).slot(&slot)));
+    assert!(!ui.used_keyboard());
+    tab(&mut ui);
+    assert!(ui.used_keyboard());
+    ui.dispatch(Event::MouseMove { pos: point(5., 5.) });
+    assert!(ui.used_keyboard(), "a move presses nothing");
+    press_at(&mut ui, slot.get().unwrap());
+    assert!(!ui.used_keyboard());
+    ui.edit(EditCommand::Insert("a".into()));
+    assert!(ui.used_keyboard());
+}

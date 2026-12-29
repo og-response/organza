@@ -1,5 +1,5 @@
 //! A window whose page draws its own title bar, driven from another thread while the main one runs the system's event
-//! loop. It is shown without taking the keyboard, and every event goes to it alone.
+//! loop. It is open without taking the keyboard, nobody sees it, and every event goes to it alone.
 //!
 //! The end of the window is the end of its process, so the test runs the window in a process of its own and looks at
 //! what that said.
@@ -19,6 +19,9 @@ use organza_macos::sys::dispatch::on_main_queue;
 use organza_macos::sys::geometry::{CGPoint, CGSize};
 use organza_macos::sys::runtime::ObjectType;
 use organza_macos::{App, WindowOptions, on_main, run};
+
+#[path = "../unseen/mod.rs"]
+mod unseen;
 
 /// Says to this program that it is the one with the window.
 const WITH_WINDOW: &str = "ORGANZA_TEST_WINDOW";
@@ -66,7 +69,11 @@ fn open() -> ! {
             std::process::exit(1);
         }
     });
+    if unseen::is_unseen() {
+        unseen::stay_out_of_the_dock();
+    }
     run(options, |ui| {
+        unseen::hide(TITLE);
         let click = |_: &mut Ui, _| {
             CLICKS.fetch_add(1, Ordering::SeqCst);
         };
@@ -180,7 +187,11 @@ fn use_window() {
     wait("a window of its own size", || !page(|ui| ui.window_maximized()) && frame() == SIZE);
 
     page(|ui| ui.minimize_window());
-    wait("a window in the Dock", || window(|window| window.is_miniaturized()));
+    if unseen::is_unseen() {
+        wait("a window that is asked to go to the Dock", unseen::was_minimized);
+    } else {
+        wait("a window in the Dock", || window(|window| window.is_miniaturized()));
+    }
     // The end of the window is that of the process.
     on_main(|ui| ui.close_window());
     std::thread::sleep(LIMIT);

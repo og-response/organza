@@ -9,12 +9,15 @@ use crate::Theme;
 const PADDING: f32 = 8.;
 /// The border's width, in logical pixels.
 const BORDER: f32 = 1.;
+/// The share of the focus colour that fills selected text.
+const SELECTED: f32 = 0.3;
 
 impl Theme {
     /// A single-line text field with `initial` text, 200 px wide unless the
     /// app sets a width. It keeps one line plus its padding and border in a
     /// short column, and may shrink in width in a narrow row. Its
-    /// border is muted while hovered, unless it has the focus. Chain
+    /// border is muted while hovered, unless it has the focus. Selected text is
+    /// filled with the focus colour at 30 %. Chain
     /// `placeholder`, `on_change` and `on_submit` on it.
     pub fn text_field(&self, initial: &str) -> El {
         let line =
@@ -30,6 +33,7 @@ impl Theme {
             .border_color(self.border)
             .hover_border_color(self.muted)
             .focus_border_color(self.focus)
+            .selection_color(self.focus.opacity(SELECTED))
             .text_size(self.text_size)
             .text_color(self.text)
     }
@@ -52,6 +56,25 @@ mod tests {
         assert_eq!(ui.layout_size(widget(&ui)).map(|s| s.w), Some(200.));
         let ui = ui_with(theme.text_field("").w(120.));
         assert_eq!(ui.layout_size(widget(&ui)).map(|s| s.w), Some(120.));
+    }
+
+    #[test]
+    fn selected_text_has_the_focus_colour_of_the_theme_behind_it() {
+        for theme in [Theme::light(), Theme::dark()] {
+            let theme = Theme { focus: organza::rgb(0x12a594), ..theme };
+            let mut ui = ui_with(theme.text_field("Ada Lovelace"));
+            let field = widget(&ui);
+            ui.focus(field);
+            let filled = |ui: &organza::Ui| {
+                let fill = theme.focus.opacity(0.3).pack_premul();
+                (0..ui.layer_slots() as u32).flat_map(|l| ui.layer_instances(l).0).filter(|i| i.color == fill).count()
+            };
+            ui.prepare();
+            assert_eq!(filled(&ui), 0);
+            ui.set_input_selection(field, 0..3);
+            ui.prepare();
+            assert_eq!(filled(&ui), 1);
+        }
     }
 
     #[test]

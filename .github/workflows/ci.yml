@@ -56,6 +56,9 @@ jobs:
         run: cargo clippy --workspace --all-targets --locked
       - name: Test
         if: runner.os != 'Windows'
+        # Nobody looks at this screen, so the tests of macOS may use the Dock and the keyboard too.
+        env:
+          ORGANZA_SHOW_WINDOWS: 1
         run: cargo test --workspace --locked --no-fail-fast
       # This machine has no Vulkan, HarfBuzz or fontconfig. The renderer and the
       # text of organza-linux, which are compared with those of Windows where

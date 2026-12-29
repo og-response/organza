@@ -25,7 +25,11 @@ and paint something on every frame where anything changes.
 3. **Layers.** The children of a scroll container or of a node marked
    `.layer()` are encoded into their own instance buffer. The parent layer
    only stores where the child layer goes. Scrolling changes a transform at
-   draw time: no layout, no encoding, no upload. Opacity works the same way.
+   draw time: no layout, no encoding, no upload. The instances are placed
+   from the layer's *base*, a multiple of 65,536 px at most two such steps above the
+   scroll offset, so their coordinates stay small, and exact, however far down
+   the content is. A scroll that leaves these two steps encodes the layer again.
+   Opacity works the same way as a scroll.
    A node whose opacity changes becomes a *fade group* when what is drawn
    below it is large: 32 or more, where a node counts 1, its text its bytes
    and a canvas 32. The node's own paint and its children are encoded at full
@@ -216,7 +220,8 @@ at any place.
 is laid out. Then it lays out the tree and settles it. Settling calls the handlers
 that the layout made due, and lays out again after each round, so a handler's
 change shows in the same frame. The handlers are `on_scroll` for the containers
-that moved, `on_hover` for the nodes under the pointer that changed, and
+that moved, `on_hover` for the nodes under the pointer that changed,
+`on_focus_visible` for the nodes around the shown focus that changed, and
 `on_scroll_metrics`. After the rounds, `prepare` steps the transitions and
 the caret blink, patches the paints that changed, encodes the layers that need
 it, and builds the draw plan. There are at most four such rounds. After

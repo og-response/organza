@@ -11,7 +11,8 @@ use organza::{
 
 use crate::Theme;
 use crate::callback::Callback;
-use crate::outline::outlined;
+use crate::outline::{move_focus, outlined};
+use crate::toggle::check_mark;
 
 /// The field's width. The menu is as wide.
 const FIELD_WIDTH: f32 = 180.;
@@ -19,6 +20,10 @@ const FIELD_WIDTH: f32 = 180.;
 const FIELD_HEIGHT: f32 = 36.;
 /// The height of one option, whatever the menu's height.
 const ROW: f32 = 32.;
+/// The side of the check mark at the right of the chosen option.
+const MARK: f32 = 14.;
+/// The least space between an option and the check mark.
+const MARK_GAP: f32 = 8.;
 /// The gap between the field and its menu.
 const GAP: f32 = 4.;
 /// The least space between the label and the arrow of a field.
@@ -38,8 +43,8 @@ struct Select {
 
 impl Select {
     /// Opens the menu under `field`, anchored to it, unless one is open
-    /// already or there are no options. The chosen option is focused and
-    /// shown, or the first one when `chosen` is past the end.
+    /// already or there are no options. The chosen option is focused and in
+    /// view, or the first one when `chosen` is past the end.
     fn open_menu(self: &Rc<Self>, ui: &mut Ui, field: NodeId) {
         if self.options.is_empty() || self.open.get().is_some_and(|m| ui.is_live(m)) {
             return;
@@ -57,7 +62,7 @@ impl Select {
         let index = if self.chosen.get() < self.options.len() { self.chosen.get() } else { 0 };
         self.row.set(index);
         if let Some(&row) = ui.children(menu).get(index) {
-            ui.focus(row);
+            move_focus(ui, row);
             ui.reveal(row);
         }
     }
@@ -104,14 +109,16 @@ impl Select {
             .children(rows)
     }
 
-    /// One option of the menu: one line, cut at the menu's edge. A press or
-    /// Enter chooses it.
+    /// One option of the menu: one line, cut before the room for the check mark,
+    /// which the chosen one has. A press or Enter chooses it.
     fn option(self: &Rc<Self>, index: usize, label: &str) -> El {
         let shared = self.clone();
-        let fill = if index == self.chosen.get() { self.theme.hover } else { Color::TRANSPARENT };
+        let chosen = index == self.chosen.get();
+        let ink = self.theme.text;
+        let mark = canvas(move |c: &mut Canvas| check_mark(c, ink)).size_full().when(!chosen, |c| c.hidden());
         let row = div()
             .role(Role::MenuItem)
-            .access_value(AccessValue::Toggled(index == self.chosen.get()))
+            .access_value(AccessValue::Toggled(chosen))
             .focusable()
             .cursor(Cursor::Pointer)
             .flex()
@@ -119,15 +126,22 @@ impl Select {
             .w_full()
             .h(ROW)
             .px(10.)
+            .gap(MARK_GAP)
             .items_center()
             .overflow_hidden()
             .rounded(self.theme.radius)
-            .bg(fill)
             .hover_bg(self.theme.hover)
             .active_bg(self.theme.pressed)
             .child(
-                text(label).whitespace_nowrap().truncate().text_size(self.theme.text_size).text_color(self.theme.text),
+                text(label)
+                    .whitespace_nowrap()
+                    .truncate()
+                    .flex_1()
+                    .min_w_0()
+                    .text_size(self.theme.text_size)
+                    .text_color(self.theme.text),
             )
+            .child(div().flex_shrink_0().size(MARK).child(mark))
             .on_click(move |ui, id| {
                 if let Some(menu) = ui.parent(id) {
                     shared.choose(ui, index, menu);
@@ -180,7 +194,8 @@ fn chevron(c: &mut Canvas, color: Color) {
 
 impl Theme {
     /// A menu of `options` with the option `chosen` shown. A press, Enter,
-    /// Space or Down opens the menu with the chosen option focused. In the
+    /// Space or Down opens the menu with the chosen option focused, which has a
+    /// check mark. A key that opens the menu shows the focus, and a press does not. In the
     /// menu, Down, Up, Home and End move the focus, and a letter or digit moves
     /// it to the next option that starts with it. Choosing an option closes
     /// the menu, shows the option and calls `on_change` with its index when it
@@ -671,5 +686,59 @@ mod tests {
         let t = child(&ui, menu, 1);
         click_on(&mut ui, t);
         assert_eq!(ui.focused(), Some(widget(&ui)));
+    }
+
+    /// The options of the open menu that show a check mark.
+    fn marked(ui: &Ui) -> Vec<usize> {
+        let rows = ui.children(open_menu(ui).expect("open"));
+        let shown = |&(_, &row): &(usize, &organza::NodeId)| {
+            let mark = child(ui, child(ui, row, 1), 0);
+            ui.layout_size(mark).is_some_and(|s| s.w > 0.)
+        };
+        rows.iter().enumerate().filter(shown).map(|(i, _)| i).collect()
+    }
+
+    #[test]
+    fn the_chosen_option_has_a_check_mark_and_only_the_one_under_the_pointer_is_filled() {
+        let theme = Theme::light();
+        let mut ui = ui_with(theme.select(&OPTIONS, 1, |_, _| {}));
+        let field = widget(&ui);
+        click_on(&mut ui, field);
+        assert_eq!(marked(&ui), [1]);
+        let filled = |ui: &Ui| {
+            let fill = theme.hover.pack_premul();
+            (0..ui.layer_slots() as u32).flat_map(|l| ui.layer_instances(l).0).filter(|i| i.color == fill).count()
+        };
+        assert_eq!(filled(&ui), 0, "the chosen one does not look hovered");
+        let menu = open_menu(&ui).expect("open");
+        let at = centre(&ui, child(&ui, menu, 2));
+        move_to(&mut ui, at);
+        assert_eq!((filled(&ui), marked(&ui)), (1, vec![1]));
+        click(&mut ui, at);
+        click_on(&mut ui, field);
+        assert_eq!(marked(&ui), [2], "the mark is at the new choice");
+    }
+
+    #[test]
+    fn a_menu_that_a_key_opened_shows_the_focus_and_one_that_a_press_opened_does_not() {
+        let theme = Theme::light();
+        let mut ui = ui_with(theme.select(&OPTIONS, 1, |_, _| {}));
+        let field = widget(&ui);
+        let shows = |ui: &Ui| {
+            let menu = open_menu(ui).expect("open");
+            let m = ui.bounds(menu).expect("laid out");
+            border_is_from(ui, child(ui, menu, 1), theme.focus, point(m.x, m.y))
+        };
+        click_on(&mut ui, field);
+        assert!(!shows(&ui));
+        key(&mut ui, "escape");
+        // The press left the focus on the field, without its ring.
+        for name in ["enter", "space", "down"] {
+            key(&mut ui, name);
+            assert!(shows(&ui), "{name}");
+            key(&mut ui, "escape");
+        }
+        click_on(&mut ui, field);
+        assert!(!shows(&ui), "and after a press again");
     }
 }

@@ -149,8 +149,8 @@ inside the Delete and checkbox handlers.
 
 A node may get more than one slot: each `slot` call adds one, and every slot
 gets the id. A node may also get more than one handler of each kind. Calling
-`on_click`, `on_press`, `on_scroll`, `on_scroll_metrics`, `on_hover`, `on_drag`, `on_key` or
-`on_wheel` again adds a handler, and all of them run in the order they were added.
+`on_click`, `on_press`, `on_scroll`, `on_scroll_metrics`, `on_hover`, `on_focus_visible`, `on_drag`,
+`on_key` or `on_wheel` again adds a handler, and all of them run in the order they were added.
 For `on_key` and `on_press`, the first handler that returns true stops the later ones. For
 `on_wheel`, all of them run, and the wheel then goes on as described under
 [Input and focus](#input-and-focus). A later handler does not run once an earlier
@@ -418,6 +418,11 @@ and Command-A selects the rest, or Control-C and Control-A off macOS. `Ui::selec
 `Ui::clear_text_selection` ends it. `Ui::copy_text` puts any text on the
 clipboard. The selection ends when a node that holds one of its ends is removed,
 so in a `VirtualList` make each row selectable, not the list.
+
+`El::selection_color` sets the fill behind the selected text of an element and
+of what is in it, inputs included. Without one it is a blue at 30 %. The text is
+drawn over it in its own colour, so give it a low alpha. A `Theme::text_field`
+has the focus colour of its theme there.
 
 ## Markdown
 
@@ -714,6 +719,12 @@ until it is inside them. A node with a focus ring is revealed with room for the
 ring: the ring's width and gap stay free between the node and the top and bottom
 edge of each container, as far as the content's ends allow. A hidden node, or one
 that cannot take the focus, is left alone.
+
+Code that moves the focus, for a panel that opens say, asks `Ui::used_keyboard()`
+whether the last press was of a key: then it calls `Ui::focus_visible`, and after
+a click `Ui::focus`. `El::on_focus_visible` tells a node when the focus begins to
+show in it or in a node below it, and when that ends, as `on_hover` does for the
+pointer. What shows under the pointer can show for the keyboard with it too.
 
 A handler reads the modifier keys that are held with `Ui::modifiers`, as for a
 Shift-click that selects a range of a list:
@@ -1247,9 +1258,12 @@ fn settings(ui: &mut Ui) {
 A select's menu is anchored to its field with `Anchor`: it sits under the field,
 or above it when there is no room, is at least as wide as the field and up to
 the window less 16 px for a long option, and follows the field when the window
-is resized or the page scrolls. A tooltip is anchored centred under its element,
+is resized or the page scrolls. The chosen option has a check mark, and the
+hover colour is on the option under the pointer only. A tooltip shows while the
+pointer is over its element, and while the element or a widget in it has the
+focus from the keyboard. It is anchored centred under the element,
 6 px away. It is at most 280 px wide, longer text wraps, and empty text shows
-nothing. Handlers add up: an `on_click` or `on_hover` set on a widget or an
+nothing. A press or Escape closes it. Handlers add up: an `on_click` or `on_hover` set on a widget or an
 element with a tooltip runs next to the widget's own.
 
 `Theme::open_menu(ui, at, menu)` opens a context menu at a point of the window, or as
@@ -1288,9 +1302,10 @@ panel keeps 24 px from each window edge. Its content keeps 24 px from the
 panel's edges, beside the scroll thumb, and scrolls when it is taller than the
 panel. The wheel scrolls it from anywhere over the panel: the thumb's track and the
 12 px strips above and below the content included. The track keeps 12 px from the
-panel's top and bottom edges. The first focusable widget in it gets the focus. A
-tooltip adds its `on_hover` and `on_drag` to those of the element it wraps, so
-both run.
+panel's top and bottom edges. The first focusable widget in it gets the focus, and
+shows it when a key opened the dialog, not after a click. The same holds for the
+options of a select. A tooltip adds its `on_hover`, `on_focus_visible` and `on_drag`
+to those of the element it wraps, so both run.
 
 A focused button, switch or select field shows a 2 px ring in the focus colour
 just outside its box. The ring of a slider or a checkbox leaves 2 px free. The ring
@@ -1425,8 +1440,9 @@ gives the one under a point. A cell is not tied to its item: what `fill` does no
 stays from the item before, and so do a hover and the focus. Put the focus on the body,
 and `on_press` on each cell: the `index` that `ui.access(cell)` gives is the item it shows.
 
-An offset is an `f32`, which is a quarter of a pixel wide at 4 million pixels: rows can be
-a quarter of a pixel off after 100,000 rows of 40 px.
+Rows and cells far down are drawn as the first ones are, to the pixel. An offset is an `f32`,
+though, whose step is a quarter of a pixel at 4 million pixels, which is 100,000 rows of 40 px, and
+half a pixel soon after: a scroll goes by such steps there, and `Ui::bounds` rounds places to them.
 
 ## Images and icons
 

@@ -80,10 +80,12 @@ impl Theme {
         let show = {
             let (track, knob) = (track.clone(), knob.clone());
             move |ui: &mut Ui, on: bool| {
-                if let Some(t) = track.get() {
-                    ui.set_bg(t, if on { on_fill } else { off_fill });
-                }
-                if let Some(k) = knob.get() {
+                if let (Some(t), Some(k)) = (track.get(), knob.get()) {
+                    let to = if on { on_fill } else { off_fill };
+                    let from = ui.paint(t).map_or(to, |p| p.bg);
+                    // Not a transition of the pill, which would ease the ring of its focus too. The
+                    // animation is on the knob, so that the pill's own is left to the app.
+                    ui.animate(k, EASE, move |ui, _, at| ui.set_bg(t, from.lerp(to, at)));
                     ui.set_paint(k, |p| p.transform.translate = point(if on { TRAVEL } else { 0. }, 0.));
                 }
             }
@@ -133,7 +135,7 @@ fn toggled(
 }
 
 /// A check mark that fills the canvas it is drawn in.
-fn check_mark(c: &mut Canvas, color: Color) {
+pub(crate) fn check_mark(c: &mut Canvas, color: Color) {
     let (w, h) = (c.size.w, c.size.h);
     c.polyline(&[point(w * 0.2, h * 0.5), point(w * 0.42, h * 0.72), point(w * 0.8, h * 0.28)], STROKE, color);
 }
@@ -229,8 +231,10 @@ mod tests {
     }
 
     #[test]
-    fn the_switch_knob_eases_over_120_ms() {
-        let mut ui = ui_with(Theme::light().switch(false, |_, _| {}));
+    fn the_switch_knob_and_its_pill_ease_over_120_ms() {
+        let theme = Theme::light();
+        let (off, on) = (theme.border, theme.accent);
+        let mut ui = ui_with(theme.switch(false, |_, _| {}));
         let start = std::time::Instant::now();
         ui.advance_to(start);
         ui.prepare();
@@ -245,9 +249,13 @@ mod tests {
             drawn_knob_xs(ui)[0]
         };
         assert_eq!(from, vec![3.]);
+        assert_eq!(ui.paint(track).map(|p| p.bg), Some(off), "the pill has its colour of before at the start");
         let mid = at(60, &mut ui);
+        assert!(ui.paint(track).is_some_and(|p| p.bg != off && p.bg != on), "and is part way too");
         assert!(mid > 3. + 1. && mid < 3. + 20. - 1., "the knob is part way at 60 ms: {mid}");
         assert!((at(120, &mut ui) - 23.).abs() < 0.01, "the knob is at the right at 120 ms");
+        assert_eq!(ui.paint(track).map(|p| p.bg), Some(on), "and the pill has the colour of on");
+        assert!(!ui.wants_frame(), "nothing moves any more");
     }
 
     #[test]
@@ -383,6 +391,8 @@ mod tests {
         let pill = widget(&ui);
         assert_eq!(slot.get(), Some(pill), "the caller's slot gets the switch");
         click_on(&mut ui, pill);
+        ui.advance_to(std::time::Instant::now() + super::EASE * 2);
+        ui.prepare();
         assert_eq!(ui.paint(pill).map(|p| p.bg), Some(theme.accent), "the pill is drawn in the on colour");
         assert_eq!(ui.paint(child(&ui, pill, 0)).map(|p| p.transform.translate.x), Some(20.));
     }

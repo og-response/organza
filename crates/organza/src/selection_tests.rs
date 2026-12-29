@@ -585,3 +585,26 @@ fn a_selection_over_a_text_cut_in_its_middle_holds_what_is_left_out_too() {
     assert_eq!(u.selected_text().as_deref(), Some("cdefgh"));
     assert_eq!(fills(&u), [[10., 0., 15., 20.]]);
 }
+
+#[test]
+fn the_nearest_selection_color_fills_the_selected_text_of_a_page_and_of_an_input() {
+    let (red, green) = (rgb(0xff0000).opacity(0.5), rgb(0x00ff00).opacity(0.25));
+    let slot = Slot::default();
+    let mut ui = ui(div()
+        .w(200.)
+        .selection_color(red)
+        .child(div().selectable().child(line("one")).child(line("two").selection_color(green)))
+        .child(text_input("typed").text_size(10.).line_height(20.).slot(&slot)));
+    drag(&mut ui, at(0., 10.), at(15., 30.));
+    let drawn = |ui: &Ui, c: Color| {
+        let all = (0..ui.layer_slots() as u32).flat_map(|l| ui.layer_instances(l).0.to_vec());
+        all.filter(|i| i.kind != KIND_GLYPH && i.color == c.pack_premul()).count()
+    };
+    assert_eq!((drawn(&ui, red), drawn(&ui, green), fills(&ui).len()), (1, 1, 0));
+    let input = slot.get().unwrap();
+    ui.clear_text_selection();
+    ui.focus(input);
+    ui.set_input_selection(input, 0..3);
+    ui.prepare();
+    assert_eq!((drawn(&ui, red), drawn(&ui, green), fills(&ui).len()), (1, 0, 0));
+}

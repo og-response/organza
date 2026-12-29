@@ -4,7 +4,7 @@
 use crate::geom::Point;
 use crate::input::KeyModifiers;
 use crate::style;
-use crate::tree::{LayerKind, NONE, NodeId, Ui};
+use crate::tree::{Handlers, LayerKind, NONE, NodeId, Ui};
 
 /// The names of the keys that are not characters. A [`Key`] names any other
 /// key by its character.
@@ -132,6 +132,13 @@ impl Ui {
         self.focus_by_keyboard(n);
     }
 
+    /// Whether the user last pressed a key, and not a button of the pointer. Code
+    /// that moves the focus asks it whether to show where the focus is: with
+    /// [`Ui::focus_visible`] after a key, and with [`Ui::focus`] after a click.
+    pub fn used_keyboard(&self) -> bool {
+        self.key_last
+    }
+
     /// Scrolls each scroll container around `id` on both axes until the node
     /// is inside it, with the room its focus ring needs. Does nothing for a stale id.
     pub fn reveal(&mut self, id: NodeId) {
@@ -177,6 +184,7 @@ impl Ui {
     /// the handlers run, [`Ui::modifiers`] gives the modifiers of `key`. Returns
     /// whether anything reacted.
     pub fn key(&mut self, key: &Key) -> bool {
+        self.key_last = true;
         self.with_modifiers(key.modifiers(), |ui| ui.route_key(key))
     }
 
@@ -322,7 +330,28 @@ impl Ui {
             self.input_focus_moved(old, target);
         }
         if old_shown != shown {
+            // This asks for the frame in which the `on_focus_visible` handlers run.
             self.move_flag(old_shown, shown, |n| &mut n.focused);
+        }
+    }
+
+    /// The focused node, if it shows that it has the focus.
+    fn shown_focus(&self) -> Option<NodeId> {
+        self.focused().filter(|_| self.focus_keyboard)
+    }
+
+    /// Whether the focus that shows is on another node than the `on_focus_visible` handlers were told.
+    pub(crate) fn focus_untold(&self) -> bool {
+        self.shown_focus() != self.focus_told
+    }
+
+    /// Calls the `on_focus_visible` handlers of the nodes that the shown focus entered or left since the last call.
+    pub(crate) fn tell_focus(&mut self) {
+        if self.focus_untold() {
+            self.focus_told = self.shown_focus();
+            let old = std::mem::take(&mut self.focus_in);
+            let has = |h: &Handlers| h.on_focus_visible.is_some();
+            self.focus_in = self.tell_inside(self.focus_told, old, has, |h| &mut h.on_focus_visible);
         }
     }
 

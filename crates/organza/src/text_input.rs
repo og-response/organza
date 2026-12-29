@@ -32,7 +32,7 @@ const BLINK_FOR: Duration = Duration::from_secs(10);
 const CARET_WIDTH: f32 = 1.5;
 /// How wide a selected blank line is shown, in logical pixels.
 const BLANK_ROW_WIDTH: f32 = 4.;
-/// The fill of a selection: #3b82f6 at 30 %.
+/// The fill of a selection where no node sets one: #3b82f6 at 30 %. See [`El::selection_color`].
 pub(crate) const SELECTION: u32 = 0x3b82f6;
 pub(crate) const SELECTION_OPACITY: f32 = 0.3;
 /// Presses this close in time and place are one double or triple click.
@@ -314,6 +314,18 @@ impl Ui {
         if self.focused != NONE && self.nodes[self.focused as usize].input.is_some() { self.focused } else { NONE }
     }
 
+    /// The fill of the text selected in `n`: that of the nearest node that sets one.
+    pub(crate) fn selection_fill(&self, mut n: u32) -> Color {
+        while n != NONE {
+            let node = &self.nodes[n as usize];
+            if let Some(color) = node.handlers.as_ref().and_then(|h| h.selection_color) {
+                return color;
+            }
+            n = node.parent;
+        }
+        rgb(SELECTION).opacity(SELECTION_OPACITY)
+    }
+
     /// Whether the focused node is a multi-line text input.
     pub(crate) fn focused_multiline(&self) -> bool {
         let host = self.focused_host();
@@ -357,6 +369,7 @@ impl Ui {
     /// the input has no selection or none is focused. Select all without a
     /// focused input selects the whole region that has a selection.
     pub fn edit(&mut self, command: EditCommand) -> bool {
+        self.key_last = true;
         let host = self.focused_host();
         let selecting = host != NONE && self.input_of(host).edit.is_selecting();
         if command == EditCommand::Copy && !selecting && self.copy_page_text() {
@@ -814,19 +827,13 @@ impl Ui {
         let style = tinted.as_ref().unwrap_or(&t.style);
         let color = style.color;
         if edit.is_selecting() {
+            let fill = self.selection_fill(host).opacity(alpha);
             for (line, from, to) in map.spans(edit.selection()) {
                 // Rows share their edges: a row ends where the next one starts, on a device pixel.
                 let top = self.snap_to_device(at.y + line as f32 * lh);
                 let bottom = self.snap_to_device(at.y + (line + 1) as f32 * lh);
                 let rect = Rect::new(at.x + from, top, to - from, bottom - top);
-                out.push(quad(
-                    rect,
-                    [0.; 4],
-                    clip,
-                    rgb(SELECTION).opacity(SELECTION_OPACITY * alpha),
-                    Color::TRANSPARENT,
-                    0.,
-                ));
+                out.push(quad(rect, [0.; 4], clip, fill, Color::TRANSPARENT, 0.));
             }
         }
         match placeholder.filter(|p| t.text.is_empty() && !p.is_empty()) {

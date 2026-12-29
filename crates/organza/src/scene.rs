@@ -4,7 +4,7 @@
 
 use std::ops::Range;
 
-use crate::color::{Color, rgb};
+use crate::color::Color;
 use crate::geom::{Corners, Edges, Point, Rect};
 use crate::glyph_memo::small_alphabet;
 use crate::hash::{FastMap, FastSet};
@@ -18,7 +18,6 @@ use crate::text::{
     FontMetrics, GlyphKey, LineSpan, SUBPIXEL_VARIANTS, ShapedGlyph, ShapedRun, TextAlign, TextStyle, line_shift,
     usable_size,
 };
-use crate::text_input::{SELECTION, SELECTION_OPACITY};
 use crate::tree::{Gradient, LayerKind, NO_TURN, NONE, Paint, Ring, Transform, Ui, turned};
 
 /// The instances a text's room is counted in.
@@ -547,7 +546,7 @@ impl Ui {
     fn origin_below(&self, n: u32, layer: u32) -> Point {
         let node = &self.nodes[n as usize];
         if node.own_layer == layer || node.parent == NONE {
-            return Point::default();
+            return self.layers[layer as usize].origin();
         }
         let above = self.origin_below(node.parent, layer);
         Point { x: above.x + node.layout.location.x, y: above.y + node.layout.location.y }
@@ -624,7 +623,8 @@ impl Ui {
             for k in 0..self.nodes[root as usize].children.len() {
                 let c = self.nodes[root as usize].children[k];
                 let loc = self.nodes[c as usize].layout.location;
-                let origin = Point { x: loc.x, y: loc.y };
+                let above = self.layers[l as usize].origin();
+                let origin = Point { x: above.x + loc.x, y: above.y + loc.y };
                 self.encode_node(c, origin, 1., NO_CLIP, false, &mut enc);
             }
         }
@@ -695,7 +695,7 @@ impl Ui {
                     .nodes
                     .get(node.parent as usize)
                     .filter(|p| p.layer == node.layer)
-                    .map_or(Point::default(), |p| p.drawn_origin);
+                    .map_or_else(|| self.layers[node.layer as usize].origin(), |p| p.drawn_origin);
                 if node.drawn_origin
                     == (Point { x: above.x + node.layout.location.x, y: above.y + node.layout.location.y })
                 {
@@ -870,7 +870,7 @@ impl Ui {
         let layer = &self.layers[l as usize];
         let parent = self.nodes[n as usize].parent;
         if n == layer.root || parent == NONE {
-            return (Point::default(), NO_CLIP);
+            return (layer.origin(), NO_CLIP);
         }
         if let Some(&frame) = frames.get(&n) {
             return frame;
@@ -1366,7 +1366,10 @@ impl Ui {
         let style = tinted.as_ref().unwrap_or(&t.style);
         let mut draw =
             TextDraw::new(self.scale, style, &t.spans, content, Placement::of(&t.style, content_w), alpha, clip);
-        draw.selected = &selected;
+        if !selected.is_empty() {
+            draw.selected = &selected;
+            draw.selected_fill = self.selection_fill(n).opacity(alpha);
+        }
         self.push_glyphs(&run, &t.lines, &draw, out);
         if let (Some(dots), Some(last)) = (dots, t.lines.last().copied()) {
             // The ellipsis ends the last line, so it moves with that line. Its width includes the ellipsis, so it starts that much before the end.
@@ -1414,12 +1417,11 @@ impl Ui {
 
     /// The fill behind the selected part of each line. Rows share their edges, on a device pixel.
     fn push_selected(&self, run: &ShapedRun, lines: &[LineSpan], draw: &TextDraw, out: &mut Vec<Instance>) {
-        let fill = rgb(SELECTION).opacity(SELECTION_OPACITY * draw.alpha);
         for &(k, from, to) in draw.selected {
             let at = line_at(draw, run.metrics, k, &lines[k]);
             let (top, bottom) = (self.snap_to_device(at.top), self.snap_to_device(at.top + draw.line_height));
             let rect = Rect::new(at.line_x + from, top, to - from, bottom - top);
-            out.push(quad(rect, [0.; 4], draw.clip, fill, Color::TRANSPARENT, 0.));
+            out.push(quad(rect, [0.; 4], draw.clip, draw.selected_fill, Color::TRANSPARENT, 0.));
         }
     }
 
@@ -1561,7 +1563,8 @@ impl Ui {
         let xf = self.shown_paint(child.root).transform;
         let size = self.nodes[child.root as usize].layout.size;
         let centre = Point { x: origin.x + size.width / 2., y: origin.y + size.height / 2. };
-        let scrolled = Point { x: origin.x - child.scroll.x, y: origin.y - child.scroll.y };
+        let (scroll, base) = (child.scroll, child.base);
+        let scrolled = Point { x: origin.x - (scroll.x - base.x), y: origin.y - (scroll.y - base.y) };
         let offset = self.snapped_offset(above, zoomed(above, xf), xf.moved(centre, scrolled));
         if above.upright() && xf.turn() == NO_TURN {
             let mut window_clip = clip.mapped(|p| above.to_window(p));
@@ -1731,6 +1734,7 @@ pub(crate) struct TextDraw<'a> {
     placement: Placement,
     /// The selected part of each line, filled behind the glyphs.
     selected: &'a [SelectedRow],
+    selected_fill: Color,
     alpha: f32,
     clip: [f32; 4],
     scale: f32,
@@ -1761,6 +1765,7 @@ impl<'a> TextDraw<'a> {
             at,
             placement,
             selected: &[],
+            selected_fill: Color::TRANSPARENT,
             alpha,
             clip,
             scale,

@@ -66,6 +66,16 @@ and [ROADMAP.md](ROADMAP.md#done).
   Text has shown it how a font does it. The glyphs and their places are those of Core Text to the last bit, and a new
   text of this kind makes no call into the system. New module `organza::font_tables`.
 - The caret stops blinking, shown, ten seconds after the last edit or move.
+- The rows of a `VirtualList` and the cells of a `VirtualGrid` more than 4 million pixels down are drawn as the first
+  ones are. Their texts could stand a pixel lower. A list of rows whose height is no whole number keeps its length: one
+  of 100,000 rows of 43.3 px lost 2,800 px at the first frame.
+- `El::selection_color`: the fill behind selected text, in an input and on a page. A `Theme::text_field` has the focus
+  colour of the theme there, where it had a blue in every theme.
+- `El::on_focus_visible`: called when the focus begins to show in a node and when that ends. `Ui::used_keyboard` says
+  whether the last press was of a key. A `Theme::tooltip` shows for the keyboard focus too, and the first widget of a
+  `Theme::open_dialog` and the options of a `Theme::select` show the focus when a key opened them.
+- The chosen option of a `Theme::select` has a check mark in the menu. It had the fill of the option under the pointer.
+- The colour of a `Theme::switch` eases along with its knob.
 - A wake time holds until a frame reaches it. The caret of an input blinks in a window that does nothing else; on macOS
   an earlier frame or an open panel no longer ends the wait of `Ui::wake_at`, a minimized window runs its frames too,
   and `on_main` can ask for a frame that is drawn only if something changes. A platform calls `Ui::start_frame` at the
