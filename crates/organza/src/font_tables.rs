@@ -9,11 +9,11 @@
 //!
 //! - The fast characters are Latin, Greek, Cyrillic, common punctuation, currency
 //!   signs and a few symbols ([`is_fast_char`]), and only those the font has.
-//! - A character whose glyph a lookup may replace by several, by one of a choice,
-//!   or by a rule the plan cannot follow, or that a lookup may move other than by
-//!   kerning its pair, is not fast.
-//! - Ligatures that the characters may form are kept as sequences: a string that
-//!   holds one is not fast, such as two em dashes in SF.
+//! - A character whose glyph a lookup may replace by several or by one of a choice,
+//!   or move other than by kerning its pair, whatever is near it, is not fast.
+//! - What a lookup does only to some characters next to each other is kept as a
+//!   sequence, when the plan cannot follow it: a string that holds one is not
+//!   fast, such as two em dashes in SF, which form a ligature.
 //! - A substitution of one glyph by the glyph before it and the one after it, such
 //!   as SF's colon between digits, is kept as a [`Ctx1`], which the plan applies.
 //!
@@ -134,16 +134,16 @@ pub struct SimplePlan {
     /// As `cmap`, with 0 for the characters that are not safe.
     glyphs: Box<[u16]>,
     ligatures: Vec<Ligature>,
-    /// (first glyph, ligature): each glyph a ligature may start at. Sorted.
+    /// (first glyph, ligature): each glyph that a sequence starts at. Sorted.
     starts: Vec<(u16, u32)>,
     steps: Vec<Ctx1>,
     refused: Option<Refused>,
 }
 
-/// A sequence of glyphs that the font joins into a ligature. Each part is the
-/// glyphs of fast characters that may become that part's glyph by the time the
-/// ligature lookup runs, so a string matches when each character's own glyph is
-/// in its part.
+/// A sequence of glyphs that the font changes in a way the plan does not follow:
+/// most often it joins them into a ligature. Each part is the glyphs of fast
+/// characters that may become a glyph of that part by the time the lookup runs, so
+/// a string matches when each character's own glyph is in its part.
 #[derive(Clone, Debug)]
 pub struct Ligature {
     parts: Box<[Box<[u16]>]>,
@@ -155,7 +155,7 @@ impl Ligature {
         self.parts.iter().map(|p| &p[..])
     }
 
-    /// Whether the glyphs from the start of `glyphs` form this ligature.
+    /// Whether the glyphs from the start of `glyphs` are this sequence.
     fn starts(&self, mut glyphs: impl Iterator<Item = u16>) -> bool {
         self.parts.iter().all(|part| glyphs.next().is_some_and(|g| part.binary_search(&g).is_ok()))
     }
@@ -320,7 +320,8 @@ impl SimplePlan {
         fast_chars().filter(|&(s, _)| self.glyphs[s] != 0).map(|(_, c)| c)
     }
 
-    /// The ligatures that a string of safe characters may form.
+    /// The ligatures that a string of safe characters may form, and the other
+    /// sequences that the plan does not take.
     pub fn ligatures(&self) -> &[Ligature] {
         &self.ligatures
     }
@@ -338,7 +339,7 @@ impl SimplePlan {
     }
 
     /// Whether the fast path may shape `text`: each character is safe, and no
-    /// ligature forms. Allocates nothing.
+    /// [`Ligature`] is in it. Allocates nothing.
     pub fn check(&self, text: &str) -> bool {
         let own = |c: char| self.glyph(c).unwrap_or(0);
         text.char_indices().all(|(at, c)| {

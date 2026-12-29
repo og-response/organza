@@ -51,6 +51,9 @@ unsafe fn move_to_trash(path: *const c_char) -> io::Result<PathBuf> {
     }
 }
 
+/// The system itself forgets where a file came from that is not in the Trash any more.
+pub(crate) fn forget(_path: &Path) {}
+
 /// # Safety
 ///
 /// `text` is null, or has a 0 at its end and lives as long as the answer is used.

@@ -8,8 +8,9 @@ The examples use these crates:
 
 - `organza`: nodes, styles, text, input, and the `Ui` that holds them.
 - `organza-macos`: the window, the Metal renderer, and `App`.
-- `organza-desktop`: the same `App` in a window on Windows and Linux (winit and wgpu),
-  and `Headless`. Tested; the window runs in CI on Windows and Linux with software GPUs; not yet tried on a desktop with a real GPU.
+- `organza-desktop`: the same `App` in a window on Windows, Linux and macOS, and `Headless`.
+  It is `organza-windows`, `organza-linux` or `organza-macos`, whichever is the system's.
+  On Linux it runs in CI with a software GPU and was not yet tried with a real one.
 - `organza-widgets`: buttons, fields and other widgets, drawn from a `Theme`.
 - `organza-markdown`: Markdown as selectable text, also while it streams in.
 - `organza-files`: a folder of the disk as a sorted list, its changes, and changes to it.
@@ -982,14 +983,13 @@ goes on to the app.
 
 ## A window with its own title bar
 
-`WindowOptions` says how an `organza-desktop` window is made. `organza-macos` reads
-`min_size` and not the other fields yet, and nothing else in this section works there.
+`WindowOptions` says how a window is made.
 
 | Field | Default | What it does |
 | --- | --- | --- |
 | `decorations` | `true` | `false` leaves out the system's title bar and borders |
 | `min_size` | none | the least width and height the user can give the window |
-| `icon` | none | a `WindowIcon` of straight RGBA pixels, for the title bar and the taskbar |
+| `icon` | none | a `WindowIcon` of straight RGBA pixels, for the title bar and the taskbar of Windows and X11 |
 | `maximized` | `false` | opens the window maximized |
 | `fit_screen` | `false` | opens the window maximized when the main screen has no room for its size |
 | `fonts` | none | font files the app ships, see below |
@@ -1025,6 +1025,7 @@ fn options() -> WindowOptions {
 A window without decorations is resized from inside the page: by the outer 5 pixels of
 each side, and by the corners 14 pixels along. The page does not see the pointer
 there. A maximized window has no such edges. On Windows the window keeps its shadow.
+On macOS it keeps its shadow and its round corners, and the system resizes it by its edges.
 
 On Windows, a maximized window without decorations fills the screen except the taskbar.
 When the taskbar hides itself, that is the whole screen, so the page also covers the edge
@@ -1117,10 +1118,7 @@ fn column(lane: Slot) -> organza::El {
 
 Files from the system take the same route: `on_drop::<Files>` takes the
 paths that are dropped on the node, in the order the system gives them, and
-`on_drop_over` reports them held over it. macOS gives the place of the drag.
-On Windows and X11 winit gives none, so the last place of the pointer before
-the drag is used. On Wayland winit 0.30 sends no file events. Drag preview
-pictures are not drawn yet.
+`on_drop_over` reports them held over it. Drag preview pictures are not drawn yet.
 
 ## Overlays and dialogs
 
@@ -1182,6 +1180,41 @@ fn menu_under(ui: &mut Ui, button: NodeId) -> NodeId {
     ui.open_overlay(menu, Overlay { anchor: Some(anchor), ..Default::default() })
 }
 ```
+
+## File dialogs
+
+`Ui::choose_files` shows a dialog of the system and runs a closure with what the
+user chose: one path, or more with `open_many`, or none when the dialog was
+cancelled. The page goes on under the dialog. The window takes no input until it closes.
+
+```rust
+use organza::{El, FileDialog, Ui, text};
+
+fn add_pictures() -> El {
+    text("Add pictures").on_click(|ui: &mut Ui, _| {
+        let dialog = FileDialog::open_many().title("Add pictures").filter("Pictures", &["png", "jpg"]);
+        ui.choose_files(dialog, |_, files| {
+            for file in files {
+                println!("{}", file.display());
+            }
+        });
+    })
+}
+```
+
+| Made with | Chooses |
+| --- | --- |
+| `FileDialog::open()` | a file that exists |
+| `FileDialog::open_many()` | one or more files that exist |
+| `FileDialog::folder()` | a folder |
+| `FileDialog::save("notes.txt")` | where to write a file; the system asks before one that exists is taken |
+
+`start_in` sets the folder the dialog opens in, and `button` the word on the button that
+chooses. One dialog is open at a time, and the
+next one comes after it. On Linux the dialog is the one of the desktop portal, so a
+desktop without a portal shows none, and the closure gets no files. In a headless test,
+`Ui::take_file_dialog` gives the dialog that was asked for, and `Ui::answer_file_dialog`
+answers it.
 
 ## Widgets and themes
 
@@ -1593,16 +1626,21 @@ what is not on a disk. Show a long one with a `VirtualGrid`.
 Times are in UTC. `local_time` moves one to the user's clock, with the summer time
 of its own day.
 
-On macOS a change is told at once, also when a file is written to, and a folder is
-read with fewer calls than `std` makes. Elsewhere `Watch` looks at the folder
-once a second, and does not hear of a file that is only written to.
+The system tells `Watch` of a change at once, also when a file is written to. For a
+folder that it says nothing about, such as one of the network on Linux, `Watch` looks
+once a second, and does not hear of a file that is only written to. On macOS a folder
+is read with fewer calls than `std` makes.
+
+`disks` lists the disks of the computer and `user_folder` finds the user's own folders,
+such as Downloads, by the place and not by the name, which is often translated. `open`
+gives a file to the program that the user opens such files with.
 
 ### Changing files
 
-On macOS the crate also changes what is on the disk, and nothing in it writes over a
+The crate also changes what is on the disk, and nothing in it writes over a
 file: where a name is taken the error is `AlreadyExists`. `rename` gives a file
-another name or another folder of the same disk, and `trash` puts it in the Trash and gives
-the path it has there, so that `rename` can bring it back. `copy` takes along all that belongs
+another name or another folder of the same disk, and `trash` puts it in the Trash, or the
+Recycle Bin of Windows, and gives the path it has there, so that `rename` can bring it back. `copy` takes along all that belongs
 to a file. It says how many bytes are done, and stops when it is told to:
 
 ```rust
@@ -1623,9 +1661,10 @@ disk, and removes the original: only the files that it has copied, and only if t
 changed since. `Moved::Left` says that the copy is whole and a part of the original is still
 there, which an app should tell its user.
 
-They all wait for the disk, so they belong on a thread too. `choose_folder` in
-`organza-macos` asks the user where to put something, and `SystemClipboard` holds the files
-that are copied and pasted, also with the Finder.
+They all wait for the disk, so they belong on a thread too. `Ui::choose_files` with
+`FileDialog::folder()` asks the user where to put something. `Ui::copy_files` puts files on
+the clipboard and `Ui::copied_files` gives those that are there, also with the Finder, the
+Explorer and the file managers of Linux.
 
 ## Timers and frames
 
@@ -1675,9 +1714,10 @@ The core keeps an access tree, the page as a screen reader sees it.
 `Ui::access_tree` lists the exposed nodes, a parent before its children: the
 page, then the overlays from the bottom up. With a modal open it lists only
 the modal and the overlays above it. Nothing is laid out or encoded for it, and
-a platform crate asks for it when it needs to. macOS hands the tree to the
-system when it asks, so VoiceOver can read the page and press, adjust and edit
-its controls. An app that no screen reader asks pays one pointer per node.
+a platform crate asks for it when it needs to. The windows of macOS, Windows and
+Linux hand the tree to the system when it asks, so VoiceOver, Narrator and Orca can
+read the page and press, adjust and edit its controls, and walk and select the text of
+an input. An app that no screen reader asks pays one pointer per node.
 
 Each listed node has a role: Group, Button, CheckBox, Switch, Slider,
 PopUpButton, Menu, MenuItem, Dialog, List, ListItem, Image, Text, Heading, Link,
@@ -1799,11 +1839,11 @@ them, and in a GPU buffer. The GPU reads nothing while nothing is drawn, so a wi
 rest keeps the first copy only. The next frame copies it again. Measured on 19 December
 2026 on one Mac (a page of text rows in one layer, at rest, footprint of the process):
 
-| Rows | Instances | Metal before | Metal now | wgpu before | wgpu now | First frame after the rest, Metal |
-| --- | --- | --- | --- | --- | --- | --- |
-| 300 | 0.6 MB | 19 MB | 18 MB | 27 MB | 26 MB | about the same |
-| 4000 | 7.7 MB | 60 MB | 52 MB | 80 MB | 73 MB | 1.2 to 2.3 ms |
-| 20 000 | 39.6 MB | 214 MB | 150 MB | 277 MB | 213 MB | 1.2 to 4.8 ms |
+| Rows | Instances | Before | Now | First frame after the rest |
+| --- | --- | --- | --- | --- |
+| 300 | 0.6 MB | 19 MB | 18 MB | about the same |
+| 4000 | 7.7 MB | 60 MB | 52 MB | 1.2 to 2.3 ms |
+| 20 000 | 39.6 MB | 214 MB | 150 MB | 1.2 to 4.8 ms |
 
 A window that animates never rests. There, a layer that has not changed for about 120
 frames gives up its second buffer for encoding, and a GPU buffer over 64 KiB has at most
@@ -1813,8 +1853,8 @@ A hidden window runs `App::frame` for `wake_at` and draws nothing. When it is sh
 again the next frame makes everything anew, with the same pixels. The images you added
 keep their decoded pixels, since nothing else has them: remove the ones you do not need.
 
-A window knows that it is hidden on macOS and on X11. On Windows it knows when it is
-minimized, not when it is covered. On Wayland it is not told.
+A window knows that it is hidden on macOS, on Windows and on X11: minimized, on another
+desktop, or covered by other windows. On Wayland it is not told.
 
 The caret of an input blinks for ten seconds after the last edit or move and then stays
 shown, so that an input nobody types in draws no frames.

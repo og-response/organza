@@ -50,8 +50,6 @@ and [ROADMAP.md](ROADMAP.md#done).
   new angle lays out and encodes nothing, so a loading icon can turn every frame. `Transform` and
   `scene::DrawItem` have new fields: code that writes a `Transform` out field by field adds `rotate: 0.`, and a
   renderer of its own follows `DrawItem::turn` and `DrawItem::cut`.
-- A window on Windows takes about 3 MB less: its DX12 descriptor heap holds 16,384 descriptors, not 65,536. At most
-  16,128 images can be drawn at once there, not 65,280.
 - A frame on macOS takes less GPU time, 28 to 45 % in the nine scenes of `organza-perf`: the middles of opaque boxes
   are drawn first, and nothing under them is shaded.
 - `organza-macos` calls the system through its own declarations, without `objc2` and the crates it needs. An app that
@@ -94,8 +92,9 @@ and [ROADMAP.md](ROADMAP.md#done).
 - `WindowOptions::min_size` works on macOS too.
 - New crate `organza-files`: a folder read into a compact sorted list, with other orders, a search by name and a watch
   for changes.
-- `load_image_covering` and `decode_image_covering` in `organza-macos`: an image decoded to fill a box, without what the
-  box would cut off.
+- `load_image_covering` in `organza-desktop`: an image file decoded to fill a box, without what the box would cut off,
+  and the way up that its file says. On Linux gdk-pixbuf decodes it. `organza-macos` and `organza-windows` have
+  `decode_image_covering` too.
 - `Key` names the function keys, `f1` to `f12`: in `App::key`, `on_key`, key bindings and menus, on every platform.
 - `El::disabled` and `Ui::set_disabled`: a node and all it holds is off for the pointer, the keyboard and a screen
   reader, and on again.
@@ -104,8 +103,50 @@ and [ROADMAP.md](ROADMAP.md#done).
 - `AnchorAlign::End`: an overlay with its right edge on the right edge of its anchor.
 - `Ui::set_access` asks for a frame only when it changes something.
 - `Listing::places_in` in `organza-files`: where each entry of a listing is in a newer one, to keep a selection.
-- `copy`, `rename`, `relocate` and `trash` in `organza-files`, on macOS: files and folders are copied with all that
-  belongs to them, moved between disks and put in the Trash, and nothing is ever written over. `Moved` says whether
-  the original is gone, and `clear_unfinished` removes the copies of a program that was killed.
-- `choose_folder` in `organza-macos`: the system's panel in which the user chooses a folder.
-- `SystemClipboard::files` and `SystemClipboard::set_files`: files that are copied and pasted, also with the Finder.
+- `copy`, `rename`, `relocate` and `trash` in `organza-files`, on macOS, Windows and Linux: files and folders are copied
+  with all that belongs to them, moved between disks and put in the Trash or the Recycle Bin, and nothing is ever
+  written over. `Moved` says whether the original is gone, and `clear_unfinished` removes the copies of a program that
+  was killed.
+- `disks`, `user_folder`, `real_path` and `open` in `organza-files`: the disks of the computer, the user's own folders
+  such as Downloads, a path without links, and a file given to the program that opens it.
+- `Watch` in `organza-files` is told of a change by the system on Windows and Linux too. It looks once a second only
+  where the system says nothing, as for a folder of the network.
+- `FileId` in `organza-files`: the number that a disk gives a file, to know it again under another name.
+- `Ui::copy_files` and `Ui::copied_files`: files that are copied and pasted, also with the Finder, the Explorer and the
+  file managers of Linux. `Clipboard` has `read_files` and `write_files` for it, which do nothing unless a clipboard of
+  your own has them.
+- `organza-markdown` reads Markdown itself, without the crate `pulldown-cmark`, so the libraries for macOS depend on no
+  other crate. It gives the same blocks but for a few rare texts, such as `[a]\[b]` or a task whose text is a heading,
+  which are listed with their reasons in `record_tests.rs`. No text takes a time that grows faster than its length.
+- A page that asks for ticks gets one for each frame its display shows in `organza-desktop`, not 60 a second.
+- New crate `organza-windows`: Windows without another crate, through Organza's own declarations of Win32, Direct3D 11,
+  DirectWrite, WIC and UI Automation. `organza-desktop` is this crate on Windows, so an app changes nothing. It no
+  longer brings `wgpu`, `winit`, `cosmic-text` and what they need. What an app sees there:
+  - the window is shown with its first frame in it, and is drawn while the user moves or resizes it;
+  - a window that others cover draws nothing and gives memory back;
+  - files are dropped on the node under the pointer, not at the last place it had before the drag;
+  - only what changed is drawn. Without a GPU the system's software adapter draws the page, and a scroll moves the
+    pixels that are there. `ORGANZA_PARTIAL_REDRAW=0` draws each frame whole.
+- Screen readers on Windows, such as Narrator, and on Linux, such as Orca, read the page, press, adjust and edit its
+  controls, and hear what changes.
+- Screen readers walk the text of an input by letters, words and lines, select in it, hear where the caret goes and
+  know where each letter is, on macOS, Windows and Linux.
+- `Ui::input_rects`, `Ui::input_offset_at`, `Ui::input_lines`, `Ui::input_stops` and `Ui::input_seen`: where the letters
+  of an input are, which one is at a place, how its text wraps, where its caret can stand, and what its box shows.
+  `Rect::union` is the smallest box around two.
+- The system's dialogs that open and save files and choose a folder, on macOS, Windows and Linux: `Ui::choose_files`,
+  `FileDialog`, with a title and a word on the button of your own. A window of your own takes them with `Ui::take_file_dialog` and answers with `Ui::answer_file_dialog`.
+- New crate `organza-linux`: Linux without another crate, through Organza's own declarations of Vulkan, Wayland, X11,
+  HarfBuzz, FreeType, fontconfig and D-Bus. `organza-desktop` is this crate on Linux, so an app changes nothing. It no
+  longer brings `wgpu`, `winit`, `cosmic-text`, `arboard` and what they need. What an app sees there:
+  - a window that another compositor than GNOME's would decorate has a title bar and a shadow in GNOME too;
+  - files can be dropped on a window of Wayland, and on X11 they go to the node under the pointer;
+  - the pointer has the theme of the desktop, and `dark_appearance` says what the desktop's settings say;
+  - only what changed is drawn, with a GPU and without. `ORGANZA_PARTIAL_REDRAW=0` draws each frame whole.
+- `organza-desktop` is `organza-macos` on macOS, so it depends on no other crate on any system, and `Text` there is
+  `CoreText`. What was only in `organza-desktop` is in `organza-macos` too: windows with their own title bar and the
+  other fields of `WindowOptions`, `Ui::set_zoom`, fonts the app ships (`CoreText::with_app_fonts`, `with_fonts`),
+  `Headless::with_text` and `Headless::pixels`. `Renderer::capture`, `Renderer::draw_offscreen` and `Headless::draw`
+  answer with an `io::Result`, and a size that no texture has is an error. `Headless::draw_timed` says how long the
+  GPU took.
+- A family that is not installed gives the system's font on macOS, not one that the system picks for the name.

@@ -20,12 +20,24 @@
 #![warn(missing_docs)]
 #![forbid(unsafe_code)]
 
+mod blocks;
+mod chars;
 mod highlight;
+mod inline;
+mod links;
 mod model;
+mod scan;
 mod view;
+mod work;
 
 pub use highlight::{CodeColors, highlight};
 pub use view::{MarkdownStyle, MarkdownView, markdown};
 
 #[cfg(test)]
+mod record_tests;
+#[cfg(test)]
+mod stream_tests;
+#[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod work_tests;

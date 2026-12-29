@@ -36,6 +36,7 @@ impl Ui {
         self.shapes.drop_unused();
         self.scratch = Vec::new();
         self.encode_changed = Vec::new();
+        self.freed_instances = Vec::new();
         self.in_place_job = Default::default();
         self.drop_kept();
         self.layout_asked.shrink_to_fit();
@@ -316,7 +317,7 @@ mod tests {
         for bytes in [(64 << 10) + 64, 100_000, 1 << 20, (1 << 20) + 64, 41_529_024] {
             let room = buffer_room(bytes);
             assert!(room >= bytes && room - bytes <= bytes / 8, "{room} bytes for {bytes}");
-            assert_eq!(room % 4, 0, "wgpu wants whole words");
+            assert_eq!(room % 4, 0, "a renderer copies whole words");
         }
     }
 

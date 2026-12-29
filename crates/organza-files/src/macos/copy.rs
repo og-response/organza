@@ -5,11 +5,12 @@
 //! written to. So the walk is here.
 
 use std::ffi::{CStr, CString, OsStr, c_char, c_int, c_void};
-use std::fs::{self, File};
+use std::fs::{self, File, Metadata, Permissions};
 use std::io::{self, ErrorKind};
 use std::os::darwin::fs::MetadataExt;
 use std::os::fd::AsRawFd;
 use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use super::sys::*;
@@ -237,6 +238,26 @@ pub(crate) fn settle(path: &Path) -> io::Result<()> {
         Err(error) if !is_unsupported(&error) => Err(error),
         _ => Ok(()),
     }
+}
+
+/// Whether nothing about the file itself keeps it in its place.
+pub(crate) fn may_go(_path: &Path, facts: &Metadata) -> io::Result<()> {
+    if facts.st_flags() & KEPT != 0 { Err(io::Error::other("it is locked")) } else { Ok(()) }
+}
+
+/// Gives a copy of ours its name, unless something has it.
+pub(crate) fn name_copy(part: &Path, to: &Path) -> io::Result<()> {
+    // A locked file cannot get another name.
+    let flags = fs::symlink_metadata(part)?.st_flags();
+    set_flags(part, flags & !LOCKED)?;
+    crate::rename(part, to)?;
+    if flags & LOCKED != 0 { set_flags(to, flags) } else { Ok(()) }
+}
+
+/// Lets a copy of ours be removed, also one that is locked or may not be written to.
+pub(crate) fn open_up(path: &Path, facts: &Metadata) -> io::Result<()> {
+    set_flags(path, 0)?;
+    if facts.is_dir() { fs::set_permissions(path, Permissions::from_mode(0o700)) } else { Ok(()) }
 }
 
 /// Sets the flags of a file, such as that it is locked. Those of a link are its own.

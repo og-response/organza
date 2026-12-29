@@ -57,7 +57,7 @@ fn a_faded_group_matches_the_same_page_built_with_its_opacity() {
         let mut built = Ui::new(Box::new(CoreText::new(&renderer)), size(WIDTH, HEIGHT), scale, div().size_full());
         page(&mut built, 0.5);
         built.prepare();
-        let reference = renderer.capture(&built, width, height);
+        let reference = renderer.capture(&built, width, height).unwrap();
 
         let mut faded = Ui::new(Box::new(CoreText::new(&renderer)), size(WIDTH, HEIGHT), scale, div().size_full());
         let group = page(&mut faded, 1.);
@@ -68,7 +68,7 @@ fn a_faded_group_matches_the_same_page_built_with_its_opacity() {
         faded.prepare();
         assert_eq!(faded.stats().layers_encoded, 0, "a later fade is not an encode");
         assert!(faded.plan().iter().any(|d| d.opacity == 0.5), "the group is drawn at 0.5");
-        let picture = renderer.capture(&faded, width, height);
+        let picture = renderer.capture(&faded, width, height).unwrap();
 
         let diff = largest_difference(&reference, &picture);
         assert!(diff <= LIMIT, "scale {scale}: the faded group differs by {diff} of 255");

@@ -65,6 +65,28 @@ unsafe extern "C" {
     ) -> c_int;
 }
 
+/// `struct statfs` of `sys/mount.h`: the flags of a disk, and all else of it.
+#[repr(C)]
+pub(super) struct Disk {
+    before: [u64; 8],
+    pub flags: u32,
+    after: [u32; 525],
+}
+
+impl Default for Disk {
+    fn default() -> Disk {
+        Disk { before: [0; 8], flags: 0, after: [0; 525] }
+    }
+}
+
+/// A disk of the system's own, which the Finder does not show.
+pub(super) const MNT_DONTBROWSE: u32 = 0x10_0000;
+
+unsafe extern "C" {
+    #[cfg_attr(target_arch = "x86_64", link_name = "statfs$INODE64")]
+    pub(super) fn statfs(path: *const c_char, facts: *mut Disk) -> c_int;
+}
+
 /// The flags of a file that nobody may change or remove, or only add to, in `sys/stat.h`.
 pub(crate) const LOCKED: u32 = 0x2 | 0x4;
 /// Those, the same of the system, and those of its own files. A file with one of them cannot be removed.

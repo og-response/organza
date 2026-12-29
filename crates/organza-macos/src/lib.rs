@@ -3,15 +3,15 @@
 #![cfg(target_os = "macos")]
 #![warn(missing_docs)]
 
-mod access;
 mod access_element;
+mod access_text;
 mod alloc;
 mod atlas;
 mod bitmap;
 mod clipboard;
 mod coretext;
 mod decode;
-mod folder;
+mod file_dialog;
 mod glass;
 mod headless;
 mod keys;
@@ -41,7 +41,6 @@ pub use clipboard::SystemClipboard;
 pub use coretext::CoreText;
 pub use decode::{decode_image, decode_image_covering, decode_image_within, encode_png};
 pub use decode::{load_image, load_image_covering, load_image_within};
-pub use folder::choose_folder;
 pub use headless::Headless;
 #[doc(hidden)]
 pub use menu::build_bar;
@@ -49,8 +48,9 @@ pub use renderer::Renderer;
 use sys::MainThreadMarker;
 pub use sys::Retained;
 use sys::appkit::{
-    NSApplication, NSApplicationActivationPolicy, NSAutoresizingMaskOptions, NSBackingStoreType, NSColor,
-    NSTrackingArea, NSTrackingAreaOptions, NSView, NSWindow, NSWindowStyleMask,
+    NSApplication, NSApplicationActivationPolicy, NSAutoresizingMaskOptions, NSBackingStoreType, NSColor, NSScreen,
+    NSTrackingArea, NSTrackingAreaOptions, NSView, NSWindow, NSWindowButton, NSWindowStyleMask,
+    NSWindowTitleVisibility,
 };
 use sys::foundation::NSString;
 use sys::geometry::{CGRect, CGSize};
@@ -166,6 +166,28 @@ pub fn bring_to_front() -> bool {
     true
 }
 
+/// The points that a window leaves free on a screen that has room for it.
+const SPARE: f64 = 40.;
+
+/// Whether a window of this size in points fits on the main screen, beside the menu bar and the Dock.
+fn has_room(mtm: MainThreadMarker, window: CGSize) -> bool {
+    let Some(screen) = NSScreen::main(mtm) else { return true };
+    let free = screen.visible_frame().size;
+    window.width + SPARE <= free.width && window.height + SPARE <= free.height
+}
+
+/// Gives the page the place of the title bar and its buttons. The window keeps its shadow, its round corners and the
+/// edges that resize it.
+fn take_title_bar(window: &NSWindow) {
+    window.set_titlebar_transparent(true);
+    window.set_title_visibility(NSWindowTitleVisibility::Hidden);
+    for kind in [NSWindowButton::CloseButton, NSWindowButton::MiniaturizeButton, NSWindowButton::ZoomButton] {
+        if let Some(button) = window.standard_button(kind) {
+            button.set_hidden(true);
+        }
+    }
+}
+
 /// Makes the window with its view, its layer and its page, not shown yet.
 fn make_window(
     mtm: MainThreadMarker,
@@ -176,15 +198,21 @@ fn make_window(
     renderer.set_clear(options.clear);
     let menus = options.menus;
     let rect = CGRect::new(0., 0., options.width, options.height);
-    let style = NSWindowStyleMask::Titled
+    let mut style = NSWindowStyleMask::Titled
         | NSWindowStyleMask::Closable
         | NSWindowStyleMask::Miniaturizable
         | NSWindowStyleMask::Resizable;
+    if !options.decorations {
+        style = style | NSWindowStyleMask::FullSizeContentView;
+    }
     let window = NSWindow::with_content(mtm, rect, style, NSBackingStoreType::Buffered, false);
     window.set_title(&NSString::from_text(&options.title));
     window.set_accepts_mouse_moved(true);
+    if !options.decorations {
+        take_title_bar(&window);
+    }
     if let Some((width, height)) = options.min_size {
-        window.set_content_min_size(CGSize { width, height });
+        window.set_least_content(CGSize { width, height });
     }
     let view = OrganzaView::new(mtm, rect);
     // The page sits in a plain view, so that the system's glass can go under it.
@@ -216,7 +244,7 @@ fn make_window(
     view.set_layer(Some(&layer));
     view.set_wants_layer(true);
 
-    let text = CoreText::new(&renderer);
+    let text = CoreText::with_app_fonts(&renderer, options.fonts);
     let root: El = div().size_full();
     let mut ui =
         Ui::new(Box::new(text), Size { w: options.width as f32, h: options.height as f32 }, scale as f32, root);
@@ -228,6 +256,9 @@ fn make_window(
         State::new(ui, application, renderer, layer, menus).with_dark_glass(is_dark(c)),
         options.max_fps,
     );
+    if options.maximized || options.fit_screen && !has_room(mtm, window.frame().size) {
+        window.zoom(None);
+    }
     (window, view)
 }
 

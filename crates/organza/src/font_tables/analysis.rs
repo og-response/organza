@@ -20,7 +20,12 @@ pub(super) struct State {
     edges: Vec<(u16, u16)>,
     pub steps: Vec<Ctx1>,
     pub ligatures: Vec<Ligature>,
+    /// How many more glyphs the parts of `ligatures` may hold.
+    room: usize,
 }
+
+/// The most glyphs that the parts of all sequences of a plan hold.
+pub(super) const MAX_PARTS: usize = 1 << 13;
 
 impl State {
     pub fn new(work: Work, gdef: Gdef, cmap: Glyphs) -> State {
@@ -33,6 +38,7 @@ impl State {
             edges: Vec::new(),
             steps: Vec::new(),
             ligatures: Vec::new(),
+            room: MAX_PARTS,
         }
     }
 
@@ -62,21 +68,18 @@ impl State {
     }
 
     /// The glyphs of fast characters that the substitutions made so far may turn
-    /// into `glyph`, `glyph` too if it is one. Sorted.
-    fn sources(&self, glyph: u16) -> Read<Box<[u16]>> {
-        let (mut seen, mut stack) = (vec![glyph], vec![glyph]);
-        while let Some(glyph) = stack.pop() {
-            self.work.spend(self.edges.len())?;
-            for &(from, _) in self.edges.iter().filter(|e| e.1 == glyph) {
-                if !seen.contains(&from) {
-                    seen.push(from);
-                    stack.push(from);
-                }
-            }
+    /// into one of `glyphs`, those among them that are of such characters too. Sorted.
+    fn sources(&self, glyphs: &[u16]) -> Read<Box<[u16]>> {
+        self.work.spend(glyphs.len())?;
+        let (mut seen, mut stack) = (Glyphs::default(), glyphs.to_vec());
+        for &glyph in glyphs {
+            seen.insert(glyph);
         }
-        seen.retain(|&g| self.cmap.contains(g) && !self.bad.contains(g));
-        seen.sort_unstable();
-        Ok(seen.into_boxed_slice())
+        while let Some(glyph) = stack.pop().filter(|_| !self.edges.is_empty()) {
+            self.work.spend(self.edges.len())?;
+            stack.extend(self.edges.iter().filter(|e| e.1 == glyph).map(|e| e.0).filter(|&from| seen.insert(from)));
+        }
+        Ok(seen.iter().filter(|&g| self.cmap.contains(g) && !self.bad.contains(g)).collect())
     }
 
     /// Whether a lookup with `flag` would skip a glyph that a string may hold, so
@@ -94,28 +97,130 @@ impl State {
         Ok(skips)
     }
 
-    /// Refuses the glyphs that any subtable of `lookup` starts at.
+    /// Refuses what `lookup` may do something to: the sequences of glyphs that
+    /// match one of its rules, and the glyphs that it takes whatever is near them.
+    /// A rule that needs a glyph no string holds, such as a mark after the letter,
+    /// does nothing.
     fn refuse_lookup(&mut self, lookup: &Lookup, gpos: bool) -> Read<()> {
         let live = self.live()?;
         let (context, chain) = if gpos { (7, 8) } else { (5, 6) };
-        // The highest format of each type but the context ones, which `first_glyphs` checks.
+        // The highest format of each type but the context ones, which `rules` checks.
         let formats = match (gpos, lookup.kind) {
             (_, 1) | (true, 2) => 2,
             (false, 2..=4 | 8) | (true, 3..=6) => 1,
             (false, 5 | 6) | (true, 7 | 8) => 3,
             _ => return Err(fail("a lookup of an unknown type")),
         };
+        let mut caught = Caught::new(self.skips(lookup.flag, &live)?);
         for &subtable in &lookup.subtables {
             if subtable.u16(0)? > formats {
                 return Err(fail("a subtable of an unknown format"));
             }
-            let first = context::first_glyphs(subtable, lookup.kind, context, chain, &self.work)?;
-            for (glyph, _) in first.live(&live, &self.work)? {
-                self.refuse(glyph)?;
+            if lookup.kind == context || lookup.kind == chain {
+                context::rules(subtable, lookup.kind == chain, &live, &self.work, |rule| {
+                    if may_match(&rule, &live, &self.work)? { caught.rule(&rule, &live, &self.work) } else { Ok(()) }
+                })?;
+            } else if !gpos && lookup.kind == 4 {
+                each_ligature(subtable, &live, &self.work, |first, rest| {
+                    caught.ligature(first, rest, &live);
+                    Ok(())
+                })?;
+            } else {
+                for (glyph, _) in context::first_glyphs(subtable, &self.work)?.live(&live, &self.work)? {
+                    caught.glyphs.insert(glyph);
+                }
+            }
+        }
+        self.refuse_caught(caught)
+    }
+
+    /// Refuses the glyphs of `caught`, and keeps its sequences for the plan to
+    /// refuse. When the sequences take too much room, their glyphs are refused.
+    fn refuse_caught(&mut self, caught: Caught) -> Read<()> {
+        for glyph in caught.glyphs.iter() {
+            self.refuse(glyph)?;
+        }
+        for Sequence { at, parts } in caught.sequences {
+            let size: usize = parts.iter().map(Vec::len).sum();
+            if size > self.room {
+                for &glyph in &parts[at] {
+                    self.refuse(glyph)?;
+                }
+                continue;
+            }
+            self.room -= size;
+            let parts = parts.iter().map(|p| self.sources(p)).collect::<Read<Vec<_>>>()?;
+            if parts.iter().all(|p| !p.is_empty()) {
+                self.ligatures.push(Ligature { parts: parts.into_boxed_slice() });
             }
         }
         Ok(())
     }
+}
+
+/// What a lookup may do something to that the plan does not do.
+struct Caught {
+    /// Whether the lookup skips glyphs of a string, so that the glyphs of a rule
+    /// need not be next to each other.
+    skips: bool,
+    /// Glyphs that it takes whatever is near them.
+    glyphs: Glyphs,
+    sequences: Vec<Sequence>,
+}
+
+/// Glyphs next to each other that a rule matches: those of each position, and
+/// the position that the rule starts at.
+struct Sequence {
+    at: usize,
+    parts: Vec<Vec<u16>>,
+}
+
+impl Caught {
+    fn new(skips: bool) -> Caught {
+        Caught { skips, glyphs: Glyphs::default(), sequences: Vec::new() }
+    }
+
+    fn rule(&mut self, rule: &context::Rule, live: &Glyphs, work: &Work) -> Read<()> {
+        if self.skips || (rule.input.is_empty() && rule.backtrack.is_empty() && rule.lookahead.is_empty()) {
+            for &glyph in rule.first {
+                self.glyphs.insert(glyph);
+            }
+            return Ok(());
+        }
+        let parts = |parts: &mut dyn Iterator<Item = &Part>| -> Read<Vec<Vec<u16>>> {
+            parts.map(|p| p.live(live, work)).collect()
+        };
+        let mut all = parts(&mut rule.backtrack.iter().rev())?;
+        all.push(rule.first.to_vec());
+        all.extend(parts(&mut rule.input.iter().chain(&rule.lookahead))?);
+        self.sequences.push(Sequence { at: rule.backtrack.len(), parts: all });
+        Ok(())
+    }
+
+    /// The ligature of `first` and `rest`, if a string of the glyphs `live` may form it.
+    fn ligature(&mut self, first: u16, rest: &[u16], live: &Glyphs) {
+        if !rest.iter().all(|&g| live.contains(g)) {
+            return;
+        }
+        // A ligature of one glyph is a single substitution, which the plan does not make here.
+        if self.skips || rest.is_empty() {
+            self.glyphs.insert(first);
+            return;
+        }
+        self.sequences.push(Sequence { at: 0, parts: std::iter::once(&first).chain(rest).map(|&g| vec![g]).collect() });
+    }
+}
+
+/// Whether some string of the glyphs `live` matches the positions of `rule` after its first.
+fn may_match(rule: &context::Rule, live: &Glyphs, work: &Work) -> Read<bool> {
+    // The first glyphs count too: every rule of a class set starts at all of them.
+    work.spend(1 + rule.first.len() + rule.input.len() + rule.backtrack.len() + rule.lookahead.len())?;
+    for part in rule.input.iter().chain(&rule.backtrack).chain(&rule.lookahead) {
+        if !part.alive(live, work)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 /// Reads GSUB. With `trusted` false, as when the font has a morx table that the
@@ -133,15 +238,15 @@ pub(super) fn gsub(table: &[u8], state: &mut State, trusted: bool) -> Read<()> {
             continue;
         }
         // A change that one glyph makes is the context of the next, so the lookup
-        // is read again for as long as it adds glyphs.
+        // is read again for as long as it adds glyphs or changes.
         loop {
-            let before = state.reach.count();
-            let (rules, ligatures) = substitutions(&layout, &lookup, state)?;
-            if state.reach.count() == before {
+            let before = (state.reach.count(), state.edges.len());
+            let (rules, caught) = substitutions(&layout, &lookup, state)?;
+            if (state.reach.count(), state.edges.len()) == before {
                 if !rules.is_empty() {
                     state.steps.push(Ctx1::new(index as u16, rules));
                 }
-                state.ligatures.extend(ligatures);
+                state.refuse_caught(caught)?;
                 break;
             }
         }
@@ -149,14 +254,15 @@ pub(super) fn gsub(table: &[u8], state: &mut State, trusted: bool) -> Read<()> {
     Ok(())
 }
 
-/// The rules and ligatures of a lookup that every text meets, with the glyphs
-/// of the changes it may make that the plan cannot refused.
-fn substitutions(layout: &Layout, lookup: &Lookup, state: &mut State) -> Read<(Vec<Rule>, Vec<Ligature>)> {
+/// The rules of a lookup that every text meets, and what it does that the plan
+/// cannot. The glyphs that this takes are refused already.
+fn substitutions(layout: &Layout, lookup: &Lookup, state: &mut State) -> Read<(Vec<Rule>, Caught)> {
     let live = state.live()?;
-    let (mut rules, mut ligatures) = (Vec::new(), Vec::new());
-    if state.skips(lookup.flag, &live)? {
+    let skips = state.skips(lookup.flag, &live)?;
+    let (mut rules, mut caught) = (Vec::new(), Caught::new(skips));
+    if skips {
         state.refuse_lookup(lookup, false)?;
-        return Ok((rules, ligatures));
+        return Ok((rules, caught));
     }
     match lookup.kind {
         1 => {
@@ -178,26 +284,24 @@ fn substitutions(layout: &Layout, lookup: &Lookup, state: &mut State) -> Read<(V
         2 | 3 | 8 => state.refuse_lookup(lookup, false)?,
         4 => {
             for &subtable in &lookup.subtables {
-                ligatures_of(subtable, &live, state, &mut ligatures)?;
+                each_ligature(subtable, &live, &state.work, |first, rest| {
+                    caught.ligature(first, rest, &live);
+                    Ok(())
+                })?;
             }
         }
         5 | 6 => {
             for &subtable in &lookup.subtables {
-                // The glyphs to refuse are a set, as the rules of a class set share them.
-                let (mut refused, mut simple) = (Glyphs::default(), Vec::new());
+                let mut simple = Vec::new();
                 context::rules(subtable, lookup.kind == 6, &live, &state.work, |r| {
                     match context_rule(layout, &r, &live, state)? {
                         Outcome::Dead => {}
-                        Outcome::Refuse => {
-                            for &glyph in r.first {
-                                refused.insert(glyph);
-                            }
-                        }
+                        Outcome::Refuse => caught.rule(&r, &live, &state.work)?,
                         Outcome::Simple(pairs, prev, next) => simple.push((pairs, prev, next)),
                     }
                     Ok(())
                 })?;
-                for glyph in refused.iter() {
+                for glyph in caught.glyphs.iter() {
                     state.refuse(glyph)?;
                 }
                 for (pairs, prev, next) in simple {
@@ -207,28 +311,22 @@ fn substitutions(layout: &Layout, lookup: &Lookup, state: &mut State) -> Read<(V
         }
         _ => return Err(fail("a lookup of an unknown type")),
     }
-    Ok((rules, ligatures))
+    Ok((rules, caught))
 }
 
 /// What a context rule means for the plan.
 enum Outcome {
     /// No string the plan takes matches it.
     Dead,
-    /// It does what the plan cannot: its first glyphs are refused.
+    /// It does what the plan cannot: what it matches is refused.
     Refuse,
     /// One glyph changed by the glyph before and the one after.
     Simple(Vec<(u16, u16)>, Option<GlyphSet>, Option<GlyphSet>),
 }
 
 fn context_rule(layout: &Layout, rule: &context::Rule, live: &Glyphs, state: &State) -> Read<Outcome> {
-    let parts = || rule.input.iter().chain(&rule.backtrack).chain(&rule.lookahead);
-    // The first glyphs count too: every rule of a class set starts at all of them.
-    let len = rule.first.len() + rule.input.len() + rule.backtrack.len() + rule.lookahead.len();
-    state.work.spend(1 + len)?;
-    for part in parts() {
-        if !part.alive(live, &state.work)? {
-            return Ok(Outcome::Dead);
-        }
+    if !may_match(rule, live, &state.work)? {
+        return Ok(Outcome::Dead);
     }
     let simple = rule.input.is_empty()
         && rule.backtrack.len() <= 1
@@ -310,42 +408,37 @@ fn single(subtable: Data, glyph: u16, index: u16) -> Read<u16> {
     }
 }
 
-/// The ligatures of a subtable that a string of live glyphs may form.
-fn ligatures_of(subtable: Data, live: &Glyphs, state: &mut State, out: &mut Vec<Ligature>) -> Read<()> {
+/// Gives each ligature of a subtable that starts at a glyph of `live`: that
+/// glyph, and the glyphs after it.
+fn each_ligature(
+    subtable: Data,
+    live: &Glyphs,
+    work: &Work,
+    mut each: impl FnMut(u16, &[u16]) -> Read<()>,
+) -> Read<()> {
     if subtable.u16(0)? != 1 {
         return Err(fail("a ligature substitution of an unknown format"));
     }
-    let coverage = Coverage::read(subtable.offset16(2)?, &state.work)?;
+    let coverage = Coverage::read(subtable.offset16(2)?, work)?;
     let sets = subtable.u16(4)? as usize;
-    subtable.records(6, sets, 2, &state.work)?;
-    for (glyph, index) in coverage.live(live, &state.work)? {
+    subtable.records(6, sets, 2, work)?;
+    for (glyph, index) in coverage.live(live, work)? {
         let index = index as usize;
         if index >= sets {
             continue;
         }
         let set = subtable.offset16(6 + 2 * index)?;
         let count = set.u16(0)? as usize;
-        set.records(2, count, 2, &state.work)?;
+        set.records(2, count, 2, work)?;
         for i in 0..count {
             let ligature = set.offset16(2 + 2 * i)?;
             let components = ligature.u16(2)? as usize;
-            ligature.records(4, components.saturating_sub(1), 2, &state.work)?;
-            let rest: Vec<u16> = (1..components).map(|k| ligature.u16(2 + 2 * k)).collect::<Read<_>>()?;
-            match components {
-                0 => return Err(fail("a ligature of no glyphs")),
-                // A ligature of one glyph is a single substitution, which the plan does not make here.
-                1 => state.refuse(glyph)?,
-                _ if rest.iter().all(|&g| live.contains(g)) => {
-                    let mut parts = Vec::with_capacity(components);
-                    for g in std::iter::once(glyph).chain(rest) {
-                        parts.push(state.sources(g)?);
-                    }
-                    if parts.iter().all(|p| !p.is_empty()) {
-                        out.push(Ligature { parts: parts.into_boxed_slice() });
-                    }
-                }
-                _ => {}
+            if components == 0 {
+                return Err(fail("a ligature of no glyphs"));
             }
+            ligature.records(4, components - 1, 2, work)?;
+            let rest: Vec<u16> = (1..components).map(|k| ligature.u16(2 + 2 * k)).collect::<Read<_>>()?;
+            each(glyph, &rest)?;
         }
     }
     Ok(())

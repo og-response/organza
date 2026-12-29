@@ -5,10 +5,9 @@ use std::rc::Rc;
 
 use organza::{Color, El, FONT_BOLD, FONT_SEMIBOLD, NodeId, Slot, Span, Ui, div, rich_text, span, text};
 use organza_widgets::Theme;
-use pulldown_cmark::Alignment;
 
 use crate::highlight::{CodeColors, highlight};
-use crate::model::{Block, Inline, Item, Source};
+use crate::model::{Align, Block, Inline, Item, Source};
 
 /// A font of one width that the system comes with.
 #[cfg(target_os = "macos")]
@@ -20,7 +19,7 @@ const MONO: &str = "DejaVu Sans Mono";
 
 type LinkHandler = Rc<dyn Fn(&mut Ui, &str)>;
 /// The addresses of a text's spans, by span. The handler of the text reads them.
-type Links = Rc<RefCell<Vec<Option<String>>>>;
+type Links = Rc<RefCell<Vec<Option<Rc<str>>>>>;
 
 /// The colours, fonts and sizes that Markdown is drawn with.
 #[derive(Clone)]
@@ -309,7 +308,7 @@ impl MarkdownStyle {
         div().flex_col().w_full().min_w_0().gap(self.size * 0.3).children(rows)
     }
 
-    fn table(&self, aligns: &[Alignment], rows: &[Vec<Vec<Inline>>]) -> El {
+    fn table(&self, aligns: &[Align], rows: &[Vec<Vec<Inline>>]) -> El {
         let cells = |k: usize, row: &[Vec<Inline>]| {
             let mut line = div().flex().w_full();
             if k > 0 {
@@ -322,8 +321,8 @@ impl MarkdownStyle {
                     el = el.font_weight(FONT_SEMIBOLD);
                 }
                 el = match aligns.get(c) {
-                    Some(Alignment::Center) => el.text_center(),
-                    Some(Alignment::Right) => el.text_right(),
+                    Some(Align::Center) => el.text_center(),
+                    Some(Align::Right) => el.text_right(),
                     _ => el,
                 };
                 div().flex_1().min_w_0().px(10.).py(6.).child(el)

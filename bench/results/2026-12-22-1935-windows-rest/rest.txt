@@ -1,0 +1,27 @@
+== organza-perf
+cold                     private=60.2 ws=50.0 gpu_ded=22.0 gpu_shared=0.7 peak_private=60.3
+run 1                    private=60.2 ws=50.0 gpu_ded=22.0 gpu_shared=0.7 peak_private=60.2
+run 2                    private=59.5 ws=50.1 gpu_ded=22.0 gpu_shared=0.7 peak_private=59.5
+run 3                    private=60.3 ws=50.1 gpu_ded=22.0 gpu_shared=0.7 peak_private=60.3
+run 4                    private=60.9 ws=50.0 gpu_ded=22.0 gpu_shared=0.7 peak_private=61.0
+run 5                    private=60.1 ws=49.8 gpu_ded=22.0 gpu_shared=0.7 peak_private=60.1
+run 6                    private=60.6 ws=50.0 gpu_ded=22.0 gpu_shared=0.7 peak_private=60.6
+median                   private=60.2 ws=50.0 gpu_ded=22.0 gpu_shared=0.7 peak_private=60.3
+== gpui-fast
+cold                     private=79.9 ws=63.1 gpu_ded=34.1 gpu_shared=1.3 peak_private=83.6
+run 1                    private=80.6 ws=64.2 gpu_ded=34.1 gpu_shared=1.4 peak_private=83.7
+run 2                    private=79.8 ws=63.3 gpu_ded=34.1 gpu_shared=1.5 peak_private=83.6
+run 3                    private=80.8 ws=64.1 gpu_ded=34.1 gpu_shared=1.4 peak_private=84.5
+run 4                    private=80.3 ws=63.6 gpu_ded=34.1 gpu_shared=1.4 peak_private=83.9
+run 5                    private=80.5 ws=63.9 gpu_ded=34.1 gpu_shared=1.4 peak_private=83.9
+run 6                    private=80.4 ws=63.9 gpu_ded=34.1 gpu_shared=1.3 peak_private=83.4
+median                   private=80.4 ws=63.9 gpu_ded=34.1 gpu_shared=1.4 peak_private=83.8
+== gpui
+cold                     private=99.5 ws=65.0 gpu_ded=29.8 gpu_shared=1.2 peak_private=103.0
+run 1                    private=99.9 ws=65.4 gpu_ded=29.8 gpu_shared=1.2 peak_private=103.0
+run 2                    private=99.7 ws=65.2 gpu_ded=29.8 gpu_shared=1.2 peak_private=103.2
+run 3                    private=99.5 ws=65.0 gpu_ded=29.8 gpu_shared=1.2 peak_private=103.2
+run 4                    private=99.5 ws=64.9 gpu_ded=29.8 gpu_shared=1.2 peak_private=102.8
+run 5                    private=99.6 ws=65.1 gpu_ded=29.8 gpu_shared=1.2 peak_private=102.9
+run 6                    private=99.8 ws=65.3 gpu_ded=29.8 gpu_shared=1.2 peak_private=103.4
+median                   private=99.6 ws=65.2 gpu_ded=29.8 gpu_shared=1.2 peak_private=103.1

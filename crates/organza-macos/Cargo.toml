@@ -12,6 +12,7 @@ rust-version.workspace = true
 
 [dependencies]
 organza.workspace = true
+organza-shell.workspace = true
 
 [dev-dependencies]
 organza-markdown.workspace = true
@@ -31,6 +32,10 @@ harness = false
 
 [[test]]
 name = "shape_malloc"
+harness = false
+
+[[test]]
+name = "window"
 harness = false
 
 [lints.rust]

@@ -23,6 +23,8 @@ const NONE_BITS: u32 = 0x7fff_fffd;
 const MIN_CONTENT_BITS: u32 = 0x7fff_fffe;
 /// The bits of `AvailableSpace::MaxContent`.
 const MAX_CONTENT_BITS: u32 = 0x7fff_ffff;
+/// The bits of an open height that made no difference: `MinContent` and `MaxContent` give the same answer.
+const ANY_OPEN_BITS: u32 = 0x7fff_fffc;
 
 /// A layout question in 32 bytes. Its floats are kept as bits, so that
 /// [`Question::input`] gives back the exact [`LayoutInput`] it came from.
@@ -64,11 +66,18 @@ impl Question {
         }
     }
 
-    /// Whether the two questions give the same known size or available space on both axes.
-    fn same_space(&self, other: &Self) -> bool {
-        (0..2).all(|i| {
-            self.known[i] == other.known[i] && (self.known[i] != NONE_BITS || self.available[i] == other.available[i])
-        })
+    /// Whether this kept question gives the same known size or available space on both axes as `asked`.
+    fn same_space(&self, asked: &Self) -> bool {
+        self.known == asked.known
+            && (self.known[0] != NONE_BITS || self.available[0] == asked.available[0])
+            && (self.known[1] != NONE_BITS
+                || self.available[1] == asked.available[1]
+                || (self.available[1] == ANY_OPEN_BITS && asked.offers_open_height()))
+    }
+
+    /// Whether the height is not known, and the room for it is `MinContent` or `MaxContent`.
+    fn offers_open_height(&self) -> bool {
+        self.known[1] == NONE_BITS && matches!(self.available[1], MIN_CONTENT_BITS | MAX_CONTENT_BITS)
     }
 
     /// Whether a known dimension counts as definite on an axis. An axis with no known size always does.
@@ -106,7 +115,7 @@ fn avail_bits(a: AvailableSpace) -> u32 {
 fn avail_from(bits: u32) -> AvailableSpace {
     match bits {
         MIN_CONTENT_BITS => AvailableSpace::MinContent,
-        MAX_CONTENT_BITS => AvailableSpace::MaxContent,
+        MAX_CONTENT_BITS | ANY_OPEN_BITS => AvailableSpace::MaxContent,
         _ => AvailableSpace::Definite(f32::from_bits(bits)),
     }
 }
@@ -115,6 +124,19 @@ fn avail_from(bits: u32) -> AvailableSpace {
 fn mode_of(input: &LayoutInput) -> u8 {
     let m = input.vertical_margins_are_collapsible;
     u8::from(matches!(input.sizing_mode, SizingMode::InherentSize)) | u8::from(m.start) << 1 | u8::from(m.end) << 2
+}
+
+/// A layout question as the cache looks for it.
+pub(crate) struct Key {
+    question: Question,
+    run_mode: RunMode,
+    mode: u8,
+}
+
+impl Key {
+    pub fn new(input: &LayoutInput) -> Self {
+        Self { question: Question::new(input), run_mode: input.run_mode, mode: mode_of(input) }
+    }
 }
 
 struct Measure {
@@ -140,6 +162,28 @@ pub(crate) enum Answer {
 pub(crate) struct Asked {
     pub input: LayoutInput,
     pub answer: Answer,
+    /// Whether the answer was for both open heights, and `input` has one of them.
+    pub any_open: bool,
+}
+
+impl Asked {
+    fn new(question: &Question, run_mode: RunMode, answer: Answer) -> Self {
+        Self { input: question.input(run_mode), answer, any_open: question.available[1] == ANY_OPEN_BITS }
+    }
+}
+
+/// An answer from the cache.
+#[derive(Debug, PartialEq)]
+pub(crate) struct Kept {
+    pub output: LayoutOutput,
+    /// Whether the height was open and the answer is for the one that was asked only.
+    pub tells_open: bool,
+}
+
+impl Kept {
+    fn new(kept: &Question, asked: &Question, output: LayoutOutput) -> Self {
+        Self { output, tells_open: kept.available[1] != ANY_OPEN_BITS && asked.offers_open_height() }
+    }
 }
 
 /// The cache of one node. `forgot` is set when an answer was given that the
@@ -175,44 +219,47 @@ impl LayoutCache {
         }
     }
 
-    /// The answer kept for `input`, if one is. Only the last final layout
+    /// The answer kept for the question, if one is. Only the last final layout
     /// answers. A measurement answers any question it was made for on the axis
-    /// asked, with the same parent size. The boxes the answer hands up go on top of `candidates`.
-    pub(crate) fn get(&mut self, input: &LayoutInput, candidates: &mut Vec<Candidate>) -> Option<LayoutOutput> {
-        if self.mode != mode_of(input) {
+    /// asked, with the same parent size. When the node measures `both_axes` whatever it is asked, it answers on the
+    /// other axis too, and is then kept as one the parent relies on for both. The boxes the answer hands up go on top
+    /// of `candidates`.
+    pub(crate) fn get(&mut self, key: &Key, both_axes: bool, candidates: &mut Vec<Candidate>) -> Option<Kept> {
+        if self.mode != key.mode {
             return None;
         }
-        match input.run_mode {
+        let q = &key.question;
+        match key.run_mode {
             RunMode::PerformLayout => {
                 let last = self.last.as_ref()?;
-                if !same_key(&last.question, &Question::new(input)) {
+                if !same_key(&last.question, q) {
                     return None;
                 }
                 let from = self.candidates.len() - last.output.candidates as usize;
                 candidates.extend_from_slice(&self.candidates[from..]);
-                Some(last.output)
+                Some(Kept::new(&last.question, q, last.output))
             }
             RunMode::ComputeSize => {
-                if self.measures.is_empty() {
-                    return None;
-                }
-                let q = Question::new(input);
-                let m = self.measures.iter_mut().find(|m| measure_hit(&m.question, &q))?;
+                let m = self.measures.iter_mut().find(|m| measure_hit(&m.question, q, both_axes))?;
                 m.recent = true;
-                Some(LayoutOutput::from_outer_size(m.size))
+                if m.question.axis != q.axis {
+                    m.question.axis = RequestedAxis::Both;
+                }
+                Some(Kept::new(&m.question, q, LayoutOutput::from_outer_size(m.size)))
             }
             RunMode::PerformHiddenLayout => None,
         }
     }
 
-    /// Keeps the answer given to `input`. `candidates` are the boxes it hands up. A measurement with margin-collapse
-    /// data is not kept, because a hit gives back only the size.
-    pub(crate) fn store(&mut self, input: &LayoutInput, output: LayoutOutput, candidates: &[Candidate]) {
+    /// Keeps the answer given to the question. `candidates` are the boxes it hands up. A measurement with margin-collapse
+    /// data is not kept, because a hit gives back only the size. Unless the answer `tells_open` heights apart, it is
+    /// kept for both of them. Returns whether it is kept for the one asked only.
+    pub(crate) fn store(&mut self, key: Key, output: LayoutOutput, tells_open: bool, candidates: &[Candidate]) -> bool {
         debug_assert!(candidates.len() == output.candidates as usize);
-        if input.run_mode == RunMode::PerformHiddenLayout {
-            return;
+        let Key { question: mut q, run_mode, mode } = key;
+        if run_mode == RunMode::PerformHiddenLayout {
+            return tells_open;
         }
-        let mode = mode_of(input);
         if self.mode != mode {
             if !self.is_empty() {
                 self.forgot = true;
@@ -220,12 +267,16 @@ impl LayoutCache {
             self.drop_entries();
             self.mode = mode;
         }
-        let q = Question::new(input);
-        match input.run_mode {
+        let open = q.offers_open_height();
+        if open && !tells_open {
+            q.available[1] = ANY_OPEN_BITS;
+        }
+        match run_mode {
             RunMode::PerformLayout => self.store_final(Final { question: q, output }, candidates),
             RunMode::ComputeSize => self.store_measure(q, output),
             RunMode::PerformHiddenLayout => {}
         }
+        open && tells_open
     }
 
     fn store_measure(&mut self, q: Question, output: LayoutOutput) {
@@ -303,13 +354,13 @@ impl LayoutCache {
     pub(crate) fn take(&mut self, out: &mut Vec<Asked>, candidates: &mut Vec<Candidate>) {
         candidates.append(&mut self.candidates);
         for m in self.measures.drain(..) {
-            out.push(Asked { input: m.question.input(RunMode::ComputeSize), answer: Answer::Size(m.size) });
+            out.push(Asked::new(&m.question, RunMode::ComputeSize, Answer::Size(m.size)));
         }
         for f in self.older.drain(..) {
-            out.push(Asked { input: f.question.input(RunMode::PerformLayout), answer: Answer::Output(f.output) });
+            out.push(Asked::new(&f.question, RunMode::PerformLayout, Answer::Output(f.output)));
         }
         if let Some(f) = self.last.take() {
-            out.push(Asked { input: f.question.input(RunMode::PerformLayout), answer: Answer::Output(f.output) });
+            out.push(Asked::new(&f.question, RunMode::PerformLayout, Answer::Output(f.output)));
         }
         self.next = 0;
         self.forgot = false;
@@ -375,12 +426,12 @@ fn same_key(a: &Question, b: &Question) -> bool {
 }
 
 /// Whether a measurement made for `entry` answers `q`. An entry made for both
-/// axes answers either axis.
-fn measure_hit(entry: &Question, q: &Question) -> bool {
+/// axes answers either axis, as does any entry of a node that measures `both_axes` each time.
+fn measure_hit(entry: &Question, q: &Question, both_axes: bool) -> bool {
     entry.parent == q.parent
         && entry.same_space(q)
         && entry.same_definite(q)
-        && (entry.axis == RequestedAxis::Both || entry.axis == q.axis)
+        && (both_axes || entry.axis == RequestedAxis::Both || entry.axis == q.axis)
 }
 
 /// Pushes, and makes room for `step` entries at a time instead of doubling, so

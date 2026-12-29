@@ -1,0 +1,173 @@
+//! A page in a real window, for the tests of both systems.
+
+use std::cell::RefCell;
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+use organza::{App, Files, FrameInfo, NodeId, Slot, Ui, WindowOptions, div, rgb, text_input};
+
+use super::{Host, Live};
+use crate::sys::poll::Wait;
+
+/// The colours of the page and of what is in it, as red, green and blue.
+pub const PAGE: u32 = 0x20_40_60;
+pub const BAR: u32 = 0xe0_60_20;
+pub const BUTTON: u32 = 0x20_c0_40;
+
+/// Places in the page of [`Stage`], in points.
+pub const ON_THE_BAR: (f32, f32) = (100., 15.);
+pub const ON_THE_BUTTON: (f32, f32) = (380., 15.);
+pub const ON_THE_INPUT: (f32, f32) = (100., 50.);
+pub const ON_THE_TARGET: (f32, f32) = (100., 95.);
+pub const ON_THE_LIST: (f32, f32) = (100., 160.);
+pub const EMPTY: (f32, f32) = (300., 200.);
+
+/// What the page was told.
+#[derive(Default)]
+pub struct Log {
+    pub frames: u32,
+    pub clicks: u32,
+    pub dropped: Vec<PathBuf>,
+    /// Whether files are held over the place that takes them.
+    pub is_waited_for: bool,
+    pub closings: u32,
+    /// Whether every frame asks for the next one.
+    pub animates: bool,
+}
+
+type SharedLog = Rc<RefCell<Log>>;
+
+struct Page(SharedLog);
+
+impl App for Page {
+    fn frame(&mut self, ui: &mut Ui, _: &FrameInfo) {
+        let mut log = self.0.borrow_mut();
+        log.frames += 1;
+        if log.animates {
+            ui.request_frame();
+        }
+    }
+
+    fn closing(&mut self, _: &mut Ui) {
+        self.0.borrow_mut().closings += 1;
+    }
+}
+
+/// A window with its page: a bar of 30 points that moves the window, with a button of 40 points at its right end,
+/// then a text input, 40 high and 200 wide, a place of 50 that takes files, and a list of 100 that scrolls.
+pub struct Stage {
+    live: Live,
+    pub log: SharedLog,
+    input: NodeId,
+    list: NodeId,
+}
+
+/// The window of most tests.
+pub fn options() -> WindowOptions {
+    WindowOptions { title: "A page \u{44f}".into(), width: 400., height: 300., ..Default::default() }
+}
+
+impl Stage {
+    pub fn new(host: Rc<dyn Host>, options: WindowOptions) -> Stage {
+        let (log, input, list) = (SharedLog::default(), Slot::default(), Slot::default());
+        let build = |ui: &mut Ui| {
+            let (clicks, dropped, over) = (log.clone(), log.clone(), log.clone());
+            let button = div().absolute().right(0.).top(0.).w(40.).h(30.).bg(rgb(BUTTON));
+            let button = button.on_click(move |_, _| clicks.borrow_mut().clicks += 1);
+            let target = div().w(200.).h(50.).on_drop_over(move |_, _, is| over.borrow_mut().is_waited_for = is);
+            let target = target.on_drop(move |_, _, files: &Files, _| {
+                dropped.borrow_mut().dropped.extend_from_slice(&files.0);
+            });
+            let bar = div().w_full().h(30.).bg(rgb(BAR)).window_drag().child(button);
+            let rows = div().w(200.).h(100.).overflow_y_scroll().slot(&list).child(div().w(200.).h(5000.));
+            let page = div().size_full().flex_col().bg(rgb(PAGE)).child(bar);
+            let page = page.child(text_input("").w(200.).h(40.).slot(&input)).child(target).child(rows);
+            ui.append(ui.root(), page);
+            Box::new(Page(log.clone())) as Box<dyn App>
+        };
+        let live = Live::new(host, options, build).expect("a page in the window");
+        let (input, list) = (input.get().expect("an input"), list.get().expect("a list"));
+        let mut stage = Stage { live, log, input, list };
+        stage.run_until("the first frame", |stage| stage.log.borrow().frames > 0);
+        stage
+    }
+
+    /// The page.
+    pub fn ui(&mut self) -> &mut Ui {
+        self.live.shell.ui()
+    }
+
+    /// Has every frame ask for the next one.
+    pub fn animate(&mut self) {
+        self.log.borrow_mut().animates = true;
+        self.live.shell.request_frame();
+    }
+
+    /// One turn of the loop, with a sleep of up to `longest`.
+    pub fn turn(&mut self, longest: Duration) {
+        let rest = self.live.step().expect("a window that goes on");
+        let soon = Instant::now() + longest;
+        let until = match rest {
+            Wait::Until(at) => Wait::Until(at.min(soon)),
+            Wait::Forever => Wait::Until(soon),
+            Wait::Not => Wait::Not,
+        };
+        self.live.host.wait(&[], until).expect("a system that goes on");
+    }
+
+    /// Runs the loop until `done`, for no more than ten seconds.
+    #[track_caller]
+    pub fn run_until(&mut self, what: &str, mut done: impl FnMut(&mut Stage) -> bool) {
+        let end = Instant::now() + Duration::from_secs(10);
+        while !done(self) {
+            assert!(Instant::now() < end, "it never happened: {what}");
+            self.turn(Duration::from_millis(5));
+        }
+    }
+
+    /// Runs the loop for a while.
+    pub fn run_for(&mut self, span: Duration) {
+        let end = Instant::now() + span;
+        while Instant::now() < end {
+            self.turn(Duration::from_millis(5));
+        }
+    }
+
+    pub fn frames(&self) -> u32 {
+        self.log.borrow().frames
+    }
+
+    pub fn clicks(&self) -> u32 {
+        self.log.borrow().clicks
+    }
+
+    pub fn typed(&mut self) -> String {
+        let input = self.input;
+        self.ui().input_text(input).unwrap_or_default().to_string()
+    }
+
+    /// The text that the input method composes in the input.
+    pub fn is_composing(&mut self) -> bool {
+        self.live.is_composing()
+    }
+
+    pub fn scrolled(&mut self) -> f32 {
+        let list = self.list;
+        self.ui().scroll_y(list).unwrap_or_default()
+    }
+
+    /// The size of the page in points, and its scale.
+    pub fn size(&mut self) -> (f32, f32) {
+        let size = self.ui().viewport();
+        (size.w, size.h)
+    }
+
+    pub fn is_closed(&self) -> bool {
+        self.live.closed
+    }
+
+    pub fn is_seen(&self) -> bool {
+        self.live.seen
+    }
+}
