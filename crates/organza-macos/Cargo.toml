@@ -22,6 +22,10 @@ organza-widgets.workspace = true
 name = "todo"
 test = true
 
+[[example]]
+name = "loom"
+test = true
+
 [[test]]
 name = "menu_bar"
 harness = false
