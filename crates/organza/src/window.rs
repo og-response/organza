@@ -39,6 +39,8 @@ struct Press {
 pub(crate) struct Window {
     commands: Vec<WindowCommand>,
     maximized: bool,
+    /// Where the system's buttons are in the window, without the zoom.
+    buttons: Option<Rect>,
     /// The zoom the app asked for.
     zoom: f32,
     /// The zoom the page is laid out with: the last one asked for when [`Ui::set_window`] ran.
@@ -50,7 +52,15 @@ pub(crate) struct Window {
 
 impl Default for Window {
     fn default() -> Window {
-        Window { commands: Vec::new(), maximized: false, zoom: 1., applied: 1., press: None, file_dialogs: None }
+        Window {
+            commands: Vec::new(),
+            maximized: false,
+            buttons: None,
+            zoom: 1.,
+            applied: 1.,
+            press: None,
+            file_dialogs: None,
+        }
     }
 }
 
@@ -106,6 +116,14 @@ impl Ui {
         self.window.maximized
     }
 
+    /// Where the system shows its own window buttons over the page, which leaves
+    /// that place free: see [`crate::WindowOptions::window_buttons`]. None when
+    /// there are none, as in full screen. A frame runs when that changes.
+    pub fn window_buttons(&self) -> Option<Rect> {
+        let zoom = self.window.applied;
+        self.window.buttons.map(|r| Rect::new(r.x / zoom, r.y / zoom, r.w / zoom, r.h / zoom))
+    }
+
     /// Draws the whole page `zoom` times as large, on top of the display's
     /// scale: 1 is the normal size. A logical pixel becomes `zoom` times as
     /// large, so [`Ui::viewport`] holds fewer of them, and the window keeps its
@@ -139,6 +157,14 @@ impl Ui {
     pub fn set_window_maximized(&mut self, maximized: bool) {
         if self.window.maximized != maximized {
             self.window.maximized = maximized;
+            self.request_frame();
+        }
+    }
+
+    /// Tells the page where the system's window buttons are over it, without the zoom.
+    pub fn set_window_buttons(&mut self, buttons: Option<Rect>) {
+        if self.window.buttons != buttons {
+            self.window.buttons = buttons;
             self.request_frame();
         }
     }
@@ -408,6 +434,18 @@ mod tests {
         ui.close_window();
         assert_eq!(ui.take_window_commands(), [WindowCommand::Minimize, WindowCommand::Close]);
         assert!(ui.take_window_commands().is_empty());
+    }
+
+    #[test]
+    fn the_buttons_of_the_system_keep_their_place_in_the_window_when_the_page_is_zoomed() {
+        let mut ui = ui(div());
+        assert!(ui.window_buttons().is_none() && !ui.wants_frame());
+        let place = Rect::new(18., 16., 60., 14.);
+        ui.set_window_buttons(Some(place));
+        assert!(ui.window_buttons() == Some(place) && ui.wants_frame());
+        ui.set_zoom(2.);
+        ui.set_window(size(400., 300.), 1.);
+        assert_eq!(ui.window_buttons(), Some(Rect::new(9., 8., 30., 7.)));
     }
 
     #[test]

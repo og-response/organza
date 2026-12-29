@@ -26,6 +26,7 @@ mod simple_shaper;
 #[doc(hidden)]
 pub mod sys;
 mod view;
+mod window_buttons;
 
 use std::io;
 use std::path::Path;
@@ -49,11 +50,10 @@ use sys::MainThreadMarker;
 pub use sys::Retained;
 use sys::appkit::{
     NSApplication, NSApplicationActivationPolicy, NSAutoresizingMaskOptions, NSBackingStoreType, NSColor, NSScreen,
-    NSTrackingArea, NSTrackingAreaOptions, NSView, NSWindow, NSWindowButton, NSWindowStyleMask,
-    NSWindowTitleVisibility,
+    NSTrackingArea, NSTrackingAreaOptions, NSView, NSWindow, NSWindowStyleMask, NSWindowTitleVisibility,
 };
 use sys::foundation::NSString;
-use sys::geometry::{CGRect, CGSize};
+use sys::geometry::{CGPoint, CGRect, CGSize};
 pub use sys::metal::MTLDevice;
 use sys::metal::MTLPixelFormat;
 pub use sys::quartz::CAMetalLayer;
@@ -176,16 +176,11 @@ fn has_room(mtm: MainThreadMarker, window: CGSize) -> bool {
     window.width + SPARE <= free.width && window.height + SPARE <= free.height
 }
 
-/// Gives the page the place of the title bar and its buttons. The window keeps its shadow, its round corners and the
-/// edges that resize it.
+/// Gives the page the place of the title bar. The window keeps its shadow, its round corners and the edges that resize
+/// it.
 fn take_title_bar(window: &NSWindow) {
     window.set_titlebar_transparent(true);
     window.set_title_visibility(NSWindowTitleVisibility::Hidden);
-    for kind in [NSWindowButton::CloseButton, NSWindowButton::MiniaturizeButton, NSWindowButton::ZoomButton] {
-        if let Some(button) = window.standard_button(kind) {
-            button.set_hidden(true);
-        }
-    }
 }
 
 /// Makes the window with its view, its layer and its page, not shown yet.
@@ -215,6 +210,11 @@ fn make_window(
         window.set_least_content(CGSize { width, height });
     }
     let view = OrganzaView::new(mtm, rect);
+    match options.window_buttons {
+        _ if options.decorations => {}
+        Some((x, y)) => view.keep_window_buttons(CGPoint { x, y }),
+        None => window_buttons::hide(&window),
+    }
     // The page sits in a plain view, so that the system's glass can go under it.
     let content = NSView::with_frame(mtm, rect);
     view.set_autoresizing_mask(NSAutoresizingMaskOptions::WidthSizable | NSAutoresizingMaskOptions::HeightSizable);
@@ -256,6 +256,7 @@ fn make_window(
         State::new(ui, application, renderer, layer, menus).with_dark_glass(is_dark(c)),
         options.max_fps,
     );
+    view.place_window_buttons();
     if options.maximized || options.fit_screen && !has_room(mtm, window.frame().size) {
         window.zoom(None);
     }

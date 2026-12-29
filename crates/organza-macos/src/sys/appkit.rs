@@ -351,6 +351,10 @@ messages! {
         call set_content_view(view: Option<&NSView>) = "setContentView:";
         /// What is drawn where the content leaves the window free.
         call set_background_color(color: Option<&NSColor>) = "setBackgroundColor:";
+        /// How much of the window is seen, from 0 to 1.
+        call set_alpha(alpha: CGFloat) = "setAlphaValue:";
+        /// Whether the pointer goes to what is behind the window.
+        call set_ignores_pointer(ignores: bool) = "setIgnoresMouseEvents:";
         /// Whether some part of the window is on the screen.
         call occlusion_state() -> NSWindowOcclusionState = "occlusionState";
         /// Gives the keys to `responder`. Answers whether it took them.
