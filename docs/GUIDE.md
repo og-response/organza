@@ -988,6 +988,7 @@ goes on to the app.
 | Field | Default | What it does |
 | --- | --- | --- |
 | `decorations` | `true` | `false` leaves out the system's title bar and borders |
+| `window_buttons` | none | keeps the buttons of macOS over a page without `decorations`, see below |
 | `min_size` | none | the least width and height the user can give the window |
 | `icon` | none | a `WindowIcon` of straight RGBA pixels, for the title bar and the taskbar of Windows and X11 |
 | `maximized` | `false` | opens the window maximized |
@@ -1026,6 +1027,21 @@ A window without decorations is resized from inside the page: by the outer 5 pix
 each side, and by the corners 14 pixels along. The page does not see the pointer
 there. A maximized window has no such edges. On Windows the window keeps its shadow.
 On macOS it keeps its shadow and its round corners, and the system resizes it by its edges.
+
+A Mac app keeps the system's red, yellow and green buttons, with their menu and their
+look when the window rests. `window_buttons: Some((18., 17.))` leaves them over the page,
+with the upper left corner of the first one there. `Ui::window_buttons` says which place
+they take, for the page to leave free. It is `None` in full screen, where the system
+hides them, and on Windows and Linux, so a page that asks it needs no other check:
+
+```rust
+use organza::{El, Ui, div};
+
+fn title_bar(ui: &Ui) -> El {
+    let room = ui.window_buttons().map_or(0., |buttons| buttons.right() + 12.);
+    div().window_drag().w_full().h(48.).flex_row().items_center().pl(room)
+}
+```
 
 On Windows, a maximized window without decorations fills the screen except the taskbar.
 When the taskbar hides itself, that is the whole screen, so the page also covers the edge

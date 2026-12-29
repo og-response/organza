@@ -25,6 +25,8 @@ and [ROADMAP.md](ROADMAP.md#done).
   eighth to spare when it is big, and its second encode buffer is freed while other things animate.
 - `organza-desktop` windows with their own title bar: `WindowOptions::decorations`, `min_size`, `icon` and `maximized`,
   `El::window_drag`, `Ui::minimize_window`, `Ui::toggle_maximize_window`, `Ui::close_window` and `Ui::window_maximized`.
+- `WindowOptions::window_buttons`: a window without decorations keeps the close, minimize and zoom buttons of macOS over
+  its page, at a place of the app's choice, and `Ui::window_buttons` says where they are.
 - `WindowOptions::fit_screen`: a window larger than the main screen opens maximized, in `organza-desktop`.
 - `El::hover_bg_gradient`, `El::active_bg_gradient` and `El::active_border_color`: more of a state's own paint.
 - `Ui::set_zoom`: the zoom of the whole page, in `organza-desktop`.
