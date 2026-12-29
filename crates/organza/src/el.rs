@@ -745,7 +745,8 @@ impl El {
         self.style.align_items = AlignItems::FLEX_END;
         self
     }
-    /// Aligns the children on their text baselines. In a grid it acts as `items_start`. Makes the node a flex container unless it is a grid.
+    /// Aligns the children on their text baselines: that of the first line in each. A child with no text in it stands
+    /// on the baseline with its bottom. In a grid it acts as `items_start`. Makes the node a flex container unless it is a grid.
     pub fn items_baseline(mut self) -> Self {
         self.tune_flex();
         self.style.align_items = AlignItems::BASELINE;

@@ -55,11 +55,17 @@ impl Ui {
         {
             self.computed += 1;
         }
+        #[cfg(test)]
+        let recorded = self.layout_scratch.texts_without_baseline;
+        #[cfg(not(test))]
+        let recorded = false;
         let Ui { nodes, text, shapes, frame, work, .. } = self;
         let node = &mut nodes[n as usize];
         if let Some(t) = node.text.as_deref_mut() {
             return compute_leaf(input, &node.style, |known, available| {
-                measure_text(t, &mut **text, shapes, *frame, &mut work.shapes, known, available)
+                let size = measure_text(t, &mut **text, shapes, *frame, &mut work.shapes, known, available);
+                let metrics = t.run.as_ref().expect("shaped to be measured").metrics;
+                (size, (!recorded).then(|| metrics.baseline(t.style.line_height_px())))
             });
         }
         let placed = work.nodes_laid_out;

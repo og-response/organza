@@ -1,14 +1,14 @@
 //! Sliders: a value from 0 to 1, set by a press or a drag on the track and by
 //! the arrow keys.
 
-use std::cell::Cell;
 use std::rc::Rc;
 
 use organza::style::{Dimension, LengthPercentageAuto};
-use organza::{AccessValue, Cursor, DragEvent, DragPhase, El, NodeId, Role, Slot, Ui, div};
+use organza::{AccessValue, Cursor, DragEvent, DragPhase, El, Role, Slot, Ui, div};
 
-use crate::Theme;
 use crate::callback::Callback;
+use crate::value::Show;
+use crate::{Theme, Value};
 
 /// The knob's side, and so the inset the track keeps at each end.
 const KNOB: f32 = 18.;
@@ -21,22 +21,30 @@ const STEP: f32 = 0.05;
 
 /// The state a slider's handlers share.
 struct Shared {
-    value: Cell<f32>,
+    value: Value<f32>,
+    root: Slot,
     fill: Slot,
     knob: Slot,
     on_change: Callback<f32>,
 }
 
 impl Shared {
-    /// Sets the value, moves the knob and the fill, shows the value in the
-    /// access tree, and calls `on_change` when the value changed.
-    fn set(&self, ui: &mut Ui, id: NodeId, value: f32) {
+    /// Sets the value for the user, and calls `on_change` when it is another one.
+    fn set(&self, ui: &mut Ui, value: f32) {
         let value = clamp_unit(value);
-        if value == self.value.get() {
-            return;
+        if self.value.put(value) {
+            self.show(ui, value);
+            self.on_change.call(ui, value);
         }
-        self.value.set(value);
-        ui.set_access(id, |a| a.value = AccessValue::Number { now: value, min: 0., max: 1. });
+    }
+}
+
+impl Show<f32> for Shared {
+    /// Moves the knob and the fill, and shows the value in the access tree.
+    fn show(&self, ui: &mut Ui, value: f32) {
+        if let Some(root) = self.root.get() {
+            ui.set_access(root, |a| a.value = AccessValue::Number { now: value, min: 0., max: 1. });
+        }
         if let Some(k) = self.knob.get() {
             ui.set_style(k, |s| {
                 s.inset.left = LengthPercentageAuto::Percent(value);
@@ -45,7 +53,6 @@ impl Shared {
         if let Some(f) = self.fill.get() {
             ui.set_style(f, |s| s.size.width = Dimension::Percent(value));
         }
-        self.on_change.call(ui, value);
     }
 }
 
@@ -56,15 +63,19 @@ impl Theme {
     /// is called only when the value changes; a change made inside it is shown
     /// but does not call it again. A key sent from inside `on_change` while the
     /// slider handles a key is not used. Its keyboard focus is a 2 px rounded
-    /// ring 2 px outside its box.
-    pub fn slider(&self, value: f32, on_change: impl FnMut(&mut Ui, f32) + 'static) -> El {
-        let value = clamp_unit(value);
+    /// ring 2 px outside its box. Give it a [`Value`] to read and set it from outside.
+    pub fn slider(&self, value: impl Into<Value<f32>>, on_change: impl FnMut(&mut Ui, f32) + 'static) -> El {
+        let held = value.into().cleaned(clamp_unit);
+        let value = held.get();
         let shared = Rc::new(Shared {
-            value: Cell::new(value),
+            value: held,
+            root: Slot::default(),
             fill: Slot::default(),
             knob: Slot::default(),
             on_change: Callback::new(on_change),
         });
+        shared.value.shown_by(&shared);
+        let root = shared.root.clone();
         let rail = div().absolute().left(0.).right(0.).top(8.).h(4.).rounded(2.).bg(self.border);
         let fill = div()
             .slot(&shared.fill)
@@ -90,6 +101,7 @@ impl Theme {
         let track = div().absolute().left(KNOB / 2.).right(KNOB / 2.).top(0.).bottom(0.).child(fill).child(knob);
         let (drag, keys) = (shared.clone(), shared);
         div()
+            .slot(&root)
             .role(Role::Slider)
             .access_value(AccessValue::Number { now: value, min: 0., max: 1. })
             .w(WIDTH)
@@ -103,10 +115,10 @@ impl Theme {
             .on_drag(move |ui, id, e: DragEvent| {
                 if e.phase != DragPhase::End {
                     let width = ui.layout_size(id).map_or(WIDTH, |s| s.w);
-                    drag.set(ui, id, fraction_at(e.local.x, width));
+                    drag.set(ui, fraction_at(e.local.x, width));
                 }
             })
-            .on_key(move |ui, id, key| {
+            .on_key(move |ui, _, key| {
                 let v = keys.value.get();
                 let next = match key.name.as_str() {
                     "left" | "down" => v - STEP,
@@ -115,7 +127,7 @@ impl Theme {
                     "end" => 1.,
                     _ => return false,
                 };
-                keys.set(ui, id, next);
+                keys.set(ui, next);
                 true
             })
     }

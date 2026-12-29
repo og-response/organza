@@ -28,6 +28,9 @@ and [ROADMAP.md](ROADMAP.md#done).
 - `WindowOptions::fit_screen`: a window larger than the main screen opens maximized, in `organza-desktop`.
 - `El::hover_bg_gradient`, `El::active_bg_gradient` and `El::active_border_color`: more of a state's own paint.
 - `Ui::set_zoom`: the zoom of the whole page, in `organza-desktop`.
+- `Value` in `organza-widgets`: the app reads and sets a checkbox, a switch, a slider or a select from outside it.
+- `El::items_baseline` lines texts up on the baseline of their first line. It lined up the bottoms of their boxes.
+- A PNG of a picture with no transparent pixel has no alpha channel, so the file is smaller.
 - `WindowOptions::fonts` and `Text::with_app_fonts`: fonts the app ships, with the system's fonts for what they lack.
 - `organza-desktop` draws a named family at its nearest weight when it lacks the one asked for, not with another family.
 - Several shadows on one element, in the order of CSS, and inset ones: `El::shadows`, `El::hover_shadows`,

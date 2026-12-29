@@ -327,6 +327,7 @@ const SDK: &[(&str, i128)] = &[
     ("NSModalResponseCancel", 0),
     ("kCGImageAlphaPremultipliedLast", 1),
     ("kCGImageAlphaPremultipliedFirst", 2),
+    ("kCGImageAlphaNoneSkipFirst", 6),
     ("kCGImageAlphaOnly", 7),
     ("kCGImageByteOrder32Little", 8192),
     ("kCGImageByteOrder32Big", 16384),

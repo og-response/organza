@@ -12,18 +12,22 @@ pub enum Format {
     Rgba,
     /// Premultiplied BGRA: blue first in memory, as the window and PNGs use.
     Bgra,
+    /// As `Bgra`, with the alpha left out: every pixel counts as opaque.
+    Bgrx,
 }
 
 /// Premultiplied, alpha last, 32-bit big-endian: R, G, B, A in memory.
 const RGBA_PREMULTIPLIED: u32 = CGImageAlphaInfo::PremultipliedLast.0 | CGImageByteOrder::Order32Big.0;
 /// Premultiplied, alpha first, 32-bit little-endian: B, G, R, A in memory.
 const BGRA_PREMULTIPLIED: u32 = CGImageAlphaInfo::PremultipliedFirst.0 | CGImageByteOrder::Order32Little.0;
+/// The same bytes with the alpha skipped.
+const BGRX: u32 = CGImageAlphaInfo::NoneSkipFirst.0 | CGImageByteOrder::Order32Little.0;
 
 impl Format {
     pub fn bytes_per_pixel(self) -> usize {
         match self {
             Format::Alpha => 1,
-            Format::Rgba | Format::Bgra => 4,
+            Format::Rgba | Format::Bgra | Format::Bgrx => 4,
         }
     }
 
@@ -32,13 +36,14 @@ impl Format {
             Format::Alpha => CGImageAlphaInfo::Only.0,
             Format::Rgba => RGBA_PREMULTIPLIED,
             Format::Bgra => BGRA_PREMULTIPLIED,
+            Format::Bgrx => BGRX,
         }
     }
 
     fn colour_space(self) -> Option<Retained<CGColorSpace>> {
         match self {
             Format::Alpha => CGColorSpace::device_gray(),
-            Format::Rgba | Format::Bgra => CGColorSpace::device_rgb(),
+            Format::Rgba | Format::Bgra | Format::Bgrx => CGColorSpace::device_rgb(),
         }
     }
 }

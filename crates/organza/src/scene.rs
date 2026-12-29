@@ -1790,7 +1790,7 @@ struct LineAt {
 
 fn line_at(draw: &TextDraw, metrics: FontMetrics, k: usize, line: &LineSpan) -> LineAt {
     let top = draw.at.y + k as f32 * draw.line_height;
-    let baseline = top + (draw.line_height - (metrics.ascent + metrics.descent)) * 0.5 + metrics.ascent;
+    let baseline = top + metrics.baseline(draw.line_height);
     LineAt {
         top,
         line_x: draw.at.x + line_shift(draw.placement.align, draw.placement.width, line.width),

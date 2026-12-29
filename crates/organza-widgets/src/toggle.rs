@@ -1,13 +1,14 @@
 //! Checkboxes and switches: two-state controls that share their click handling.
 
-use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
 
 use organza::style::Display;
-use organza::{AccessValue, Canvas, Color, Cursor, El, NodeId, Role, Slot, Ui, canvas, div, point, text};
+use organza::{AccessValue, Canvas, Color, Cursor, El, Role, Slot, Ui, canvas, div, point, text};
 
-use crate::Theme;
+use crate::callback::Callback;
+use crate::value::Show;
+use crate::{Theme, Value};
 
 /// The check mark's stroke width, in logical pixels.
 const STROKE: f32 = 2.;
@@ -25,9 +26,16 @@ impl Theme {
     /// A checkbox with `label`, checked when `on`. A press on the box or the
     /// label, Enter or Space flips it, shows the new state and calls `on_change`
     /// once with it. Its keyboard focus is a 2 px ring 2 px outside the row.
-    /// Its box keeps its size when the row is narrow.
-    pub fn checkbox(&self, label: &str, on: bool, on_change: impl FnMut(&mut Ui, bool) + 'static) -> El {
-        let state = Rc::new(Cell::new(on));
+    /// Its box keeps its size when the row is narrow. Give it a [`Value`] to
+    /// read and set it from outside.
+    pub fn checkbox(
+        &self,
+        label: &str,
+        on: impl Into<Value<bool>>,
+        on_change: impl FnMut(&mut Ui, bool) + 'static,
+    ) -> El {
+        let value = on.into();
+        let on = value.get();
         let (boxed, mark) = (Slot::default(), Slot::default());
         let (surface, edge, accent, ink) = (self.surface, self.border, self.accent, self.on_accent);
         let show = {
@@ -55,7 +63,9 @@ impl Theme {
             .border_color(if on { accent } else { edge })
             .bg(if on { accent } else { surface })
             .child(check);
+        let toggle = Toggle::new(value, show, on_change);
         let row = div()
+            .slot(&toggle.root)
             .role(Role::CheckBox)
             .access_value(AccessValue::Toggled(on))
             .focusable()
@@ -66,15 +76,17 @@ impl Theme {
             .rounded(self.radius)
             .child(box_el)
             .child(text(label).text_size(self.text_size).text_color(self.text))
-            .on_click(toggled(state, show, on_change));
+            .on_click(move |ui, _| toggle.flip(ui));
         row.focus_ring(self.focus, 2., 2.)
     }
 
     /// A switch: a pill with a knob, at the left when `on` is false and at the
     /// right when true. A press, Enter or Space flips it as a checkbox does.
-    /// Its keyboard focus is a 2 px ring around the pill.
-    pub fn switch(&self, on: bool, on_change: impl FnMut(&mut Ui, bool) + 'static) -> El {
-        let state = Rc::new(Cell::new(on));
+    /// Its keyboard focus is a 2 px ring around the pill. Give it a [`Value`]
+    /// to read and set it from outside.
+    pub fn switch(&self, on: impl Into<Value<bool>>, on_change: impl FnMut(&mut Ui, bool) + 'static) -> El {
+        let value = on.into();
+        let on = value.get();
         let (track, knob) = (Slot::default(), Slot::default());
         let (on_fill, off_fill, puck) = (self.accent, self.border, self.surface);
         let show = {
@@ -97,7 +109,9 @@ impl Theme {
             .bg(puck)
             .translate(if on { TRAVEL } else { 0. }, 0.)
             .transition(EASE);
+        let toggle = Toggle::new(value, show, on_change);
         div()
+            .slot(&toggle.root)
             .slot(&track)
             .role(Role::Switch)
             .access_value(AccessValue::Toggled(on))
@@ -114,23 +128,41 @@ impl Theme {
             .bg(if on { on_fill } else { off_fill })
             .focus_ring(self.focus, 2., 0.)
             .child(puck_el)
-            .on_click(toggled(state, show, on_change))
+            .on_click(move |ui, _| toggle.flip(ui))
     }
 }
 
-/// The click handler of a checkbox or a switch: flips `state`, shows the new
-/// state with `show` and in the access tree, then calls `on_change` with it.
-fn toggled(
-    state: Rc<Cell<bool>>,
-    show: impl Fn(&mut Ui, bool) + 'static,
-    mut on_change: impl FnMut(&mut Ui, bool) + 'static,
-) -> impl FnMut(&mut Ui, NodeId) + 'static {
-    move |ui, id| {
-        let on = !state.get();
-        state.set(on);
-        ui.set_access(id, |a| a.value = AccessValue::Toggled(on));
-        show(ui, on);
-        on_change(ui, on);
+/// The state of a checkbox or a switch.
+struct Toggle<S> {
+    value: Value<bool>,
+    root: Slot,
+    /// Draws the widget on or off.
+    draw: S,
+    on_change: Callback<bool>,
+}
+
+impl<S: Fn(&mut Ui, bool) + 'static> Toggle<S> {
+    fn new(value: Value<bool>, draw: S, on_change: impl FnMut(&mut Ui, bool) + 'static) -> Rc<Toggle<S>> {
+        let toggle = Rc::new(Toggle { value, root: Slot::default(), draw, on_change: Callback::new(on_change) });
+        toggle.value.shown_by(&toggle);
+        toggle
+    }
+
+    /// Flips the value for the user, shows it and calls `on_change` with it.
+    fn flip(&self, ui: &mut Ui) {
+        let on = !self.value.get();
+        self.value.put(on);
+        self.show(ui, on);
+        self.on_change.call(ui, on);
+    }
+}
+
+impl<S: Fn(&mut Ui, bool)> Show<bool> for Toggle<S> {
+    fn show(&self, ui: &mut Ui, on: bool) {
+        if let Some(root) = self.root.get() {
+            ui.set_access(root, |a| a.value = AccessValue::Toggled(on));
+        }
+        (self.draw)(ui, on);
     }
 }
 

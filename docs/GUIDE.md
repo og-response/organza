@@ -1255,6 +1255,23 @@ fn settings(ui: &mut Ui) {
 }
 ```
 
+A checkbox, a switch, a slider and a select take a plain value, as above, or a
+`Value`. With a `Value` the app reads the widget and changes it, for a Reset
+button say. `Value::set` shows the new value and does not call `on_change`,
+which tells only of changes by the user:
+
+```rust
+use organza::{El, div};
+use organza_widgets::{Theme, Value};
+
+fn volume(theme: &Theme) -> El {
+    let volume = Value::new(0.4);
+    let slider = theme.slider(&volume, |_, _| {});
+    let reset = theme.button("Reset").on_click(move |ui, _| volume.set(ui, 0.4));
+    div().flex_col().gap(12.).child(slider).child(reset)
+}
+```
+
 A select's menu is anchored to its field with `Anchor`: it sits under the field,
 or above it when there is no room, is at least as wide as the field and up to
 the window less 16 px for a long option, and follows the field when the window

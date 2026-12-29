@@ -32,6 +32,7 @@ mod text_field;
 mod theme;
 mod toggle;
 mod tooltip;
+mod value;
 
 #[cfg(test)]
 mod access_tests;
@@ -41,6 +42,7 @@ mod props;
 mod test_support;
 
 pub use theme::Theme;
+pub use value::Value;
 
 #[cfg(test)]
 mod keyboard_tests {

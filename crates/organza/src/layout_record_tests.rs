@@ -2,6 +2,7 @@
 //! same boxes, to the last bit. The pages have all kinds of containers inside each other, and one node of each page
 //! changes after the first layout. The file was made with these pages on Organza as it was when Taffy laid it out.
 //! There the page was laid out from scratch after the change; here only what the change reaches is laid out again.
+//! A text gave Taffy no baseline, so it gives none in these pages either. Its baseline has tests of its own.
 
 use std::fmt::Write;
 
@@ -194,6 +195,7 @@ fn record(seed: u64) -> String {
     (0..8).for_each(|_| _ = rng.next());
     let root = element(rng, 0).style(|s| s.position = Position::Relative);
     let mut ui = Ui::new(Box::new(FakeText::default()), size(300., 200.), 1., root);
+    ui.layout_scratch.texts_without_baseline = true;
     ui.prepare();
     let first = boxes(&ui);
     let mut all = Vec::new();

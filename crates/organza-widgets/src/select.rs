@@ -4,15 +4,17 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
+use organza::style::Display;
 use organza::{
     AccessValue, Anchor, AnchorAlign, Canvas, Color, Cursor, El, Key, NodeId, Overlay, Role, Slot, Ui, canvas, div,
     point, text,
 };
 
-use crate::Theme;
 use crate::callback::Callback;
 use crate::outline::{move_focus, outlined};
 use crate::toggle::check_mark;
+use crate::value::Show;
+use crate::{Theme, Value};
 
 /// The field's width. The menu is as wide.
 const FIELD_WIDTH: f32 = 180.;
@@ -33,7 +35,7 @@ const LABEL_ARROW_GAP: f32 = 8.;
 struct Select {
     theme: Theme,
     options: Vec<String>,
-    chosen: Cell<usize>,
+    chosen: Value<usize>,
     label: Slot,
     /// The option that has the focus in an open menu.
     row: Cell<usize>,
@@ -72,14 +74,10 @@ impl Select {
     fn choose(&self, ui: &mut Ui, index: usize, menu: NodeId) {
         ui.close_overlay(menu);
         self.open.set(None);
-        if index == self.chosen.get() {
-            return;
+        if self.chosen.put(index) {
+            self.show(ui, index);
+            self.on_change.call(ui, index);
         }
-        self.chosen.set(index);
-        if let Some(label) = self.label.get() {
-            ui.set_text(label, &self.options[index]);
-        }
-        self.on_change.call(ui, index);
     }
 
     /// Gives the focus back to the option that had it, after a press on the menu itself.
@@ -180,6 +178,23 @@ impl Select {
     }
 }
 
+impl Show<usize> for Select {
+    /// Shows option `index` in the field, and marks it in the menu when that is open.
+    fn show(&self, ui: &mut Ui, index: usize) {
+        if let Some(label) = self.label.get() {
+            ui.set_text(label, self.options.get(index).map_or("", String::as_str));
+        }
+        let Some(menu) = self.open.get().filter(|&menu| ui.is_live(menu)) else { return };
+        for (i, row) in ui.children(menu).into_iter().enumerate() {
+            let mark = ui.children(row).last().and_then(|&room| ui.children(room).first().copied());
+            if let Some(mark) = mark {
+                ui.set_style(mark, |s| s.display = if i == index { Display::Block } else { Display::None });
+            }
+            ui.set_access(row, |a| a.value = AccessValue::Toggled(i == index));
+        }
+    }
+}
+
 /// Whether `name` is one letter or digit, the name of such a key.
 fn is_letter_or_digit(name: &str) -> bool {
     let mut chars = name.chars();
@@ -202,18 +217,26 @@ impl Theme {
     /// is a different one; a choice made inside `on_change` is shown but does
     /// not call it again. Escape or a press outside closes it with no change.
     /// A `chosen` past the end shows an empty label, and with no options
-    /// nothing opens.
-    pub fn select(&self, options: &[&str], chosen: usize, on_change: impl FnMut(&mut Ui, usize) + 'static) -> El {
+    /// nothing opens. Give it a [`Value`] to read and set the choice from outside.
+    pub fn select(
+        &self,
+        options: &[&str],
+        chosen: impl Into<Value<usize>>,
+        on_change: impl FnMut(&mut Ui, usize) + 'static,
+    ) -> El {
+        let held = chosen.into();
+        let chosen = held.get();
         let shown = options.get(chosen).copied().unwrap_or("");
         let state = Rc::new(Select {
             theme: self.clone(),
             options: options.iter().map(|o| o.to_string()).collect(),
-            chosen: Cell::new(chosen),
+            chosen: held,
             label: Slot::default(),
             row: Cell::new(0),
             open: Cell::new(None),
             on_change: Callback::new(on_change),
         });
+        state.chosen.shown_by(&state);
         let label = text(shown)
             .whitespace_nowrap()
             .truncate()
@@ -701,7 +724,8 @@ mod tests {
     #[test]
     fn the_chosen_option_has_a_check_mark_and_only_the_one_under_the_pointer_is_filled() {
         let theme = Theme::light();
-        let mut ui = ui_with(theme.select(&OPTIONS, 1, |_, _| {}));
+        let chosen = crate::Value::new(1);
+        let mut ui = ui_with(theme.select(&OPTIONS, &chosen, |_, _| {}));
         let field = widget(&ui);
         click_on(&mut ui, field);
         assert_eq!(marked(&ui), [1]);
@@ -714,9 +738,9 @@ mod tests {
         let at = centre(&ui, child(&ui, menu, 2));
         move_to(&mut ui, at);
         assert_eq!((filled(&ui), marked(&ui)), (1, vec![1]));
-        click(&mut ui, at);
-        click_on(&mut ui, field);
-        assert_eq!(marked(&ui), [2], "the mark is at the new choice");
+        chosen.set(&mut ui, 0);
+        ui.prepare();
+        assert_eq!(marked(&ui), [0], "the mark follows a choice from outside");
     }
 
     #[test]

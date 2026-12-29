@@ -489,6 +489,9 @@ storage. It follows the code of Taffy 0.15.1, the engine of GPUI, step by step
 where the result depends on it, and gives the same boxes to the last bit. So
 the benchmark compares architecture, not layout rules. `layout_record.txt` keeps
 boxes recorded from Taffy, and a test compares with them.
+One rule is Organza's own. A text gave Taffy no baseline, so a row with
+`items_baseline` lined up the bottoms of its texts. In Organza a text answers with
+the baseline of its first line, as in CSS, and the test turns that off.
 
 | File | What it holds |
 | --- | --- |

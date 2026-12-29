@@ -51,6 +51,13 @@ pub struct FontMetrics {
     pub descent: f32,
 }
 
+impl FontMetrics {
+    /// How far the baseline is below the top of a line of `line_height`: the font stands in the middle of its line.
+    pub(crate) fn baseline(self, line_height: f32) -> f32 {
+        (line_height - (self.ascent + self.descent)) * 0.5 + self.ascent
+    }
+}
+
 /// One glyph of a shaped run.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ShapedGlyph {

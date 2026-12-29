@@ -186,6 +186,9 @@ pub(crate) struct Scratch {
     /// Keeps each question whole, so that no two different ones share an answer. The tests compare with it.
     #[cfg(test)]
     pub whole_questions: bool,
+    /// Texts give no baseline, as in the pages recorded from Taffy, where the bottom of a text stood for it.
+    #[cfg(test)]
+    pub texts_without_baseline: bool,
 }
 
 impl Scratch {
