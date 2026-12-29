@@ -132,6 +132,7 @@ mod tests {
         let root = real_path(&std::env::temp_dir()).unwrap().ancestors().last().unwrap().to_path_buf();
         let disks = disks();
         assert!(disks.iter().any(|disk| disk.path == root && !disk.name.is_empty()), "{disks:?}");
+        assert!(!disks.iter().any(|disk| disk.path == Path::new("/Volumes/Recovery")), "the Finder hides it");
     }
 
     #[test]

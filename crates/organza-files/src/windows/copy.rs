@@ -116,6 +116,11 @@ pub(crate) fn copy_link(from: &Path, to: &Path, facts: &Metadata) -> io::Result<
 
 /// Gives `from` the name `to`, unless something has it.
 pub(crate) fn rename_to_free(from: &Path, to: &Path) -> io::Result<()> {
+    // The system takes a second name of the same file for a free one, and then the file has one name less.
+    let is_same = id(to, false).is_ok_and(|there| id(from, false).is_ok_and(|here| here == there));
+    if is_same && !crate::change::is_same_name(from, to)? {
+        return Err(ErrorKind::AlreadyExists.into());
+    }
     let (from, to) = (wide(from)?, wide(to)?);
     // SAFETY: both paths end with a zero. Without a flag nothing is written over, and nothing goes to another disk.
     done(unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), 0) })

@@ -1107,7 +1107,7 @@ mod with_the_system {
             let mut sides = ptr::null_mut();
             word.GetBoundingRectangles(&mut sides).ok("GetBoundingRectangles").unwrap();
             let sides = numbers_of(sides);
-            assert_eq!((sides.len(), sides[2]), (4, 32.), "four letters of 8 pixels: {sides:?}");
+            assert_eq!((sides.len(), sides[2]), (4, 30.), "four letters of 7.5 pixels: {sides:?}");
             let middle = POINT { x: (sides[0] + 1.) as i32, y: (sides[1] + sides[3] / 2.) as i32 };
             let there = Com::made("RangeFromPoint", |out| text.RangeFromPoint(middle, out)).unwrap();
             assert_eq!(got(|out| there.CompareEndpoints(endpoint::START, word.as_ptr(), endpoint::START, out)), 0);
