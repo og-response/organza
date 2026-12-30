@@ -31,6 +31,10 @@ SCENES = {"Spinner": "Spinner", "ScrollSidebar": "Scroll the sidebar", "ScrollPa
           "WorkspaceScroll": "Trading: scroll", "WorkspaceHover": "Trading: hover"}
 PACKAGES = ["pkg/abi", "pkg/color", "pkg/gpu", "pkg/motion", "pkg/ui"]
 HERE = pathlib.Path(__file__).resolve().parent
+REPO = HERE.parent.parent
+BUILDS = 3
+# A text that stands once in the sources of both, and that an edit makes longer.
+EDITED = '"Looks good to me."'
 
 
 def usage(program):
@@ -104,6 +108,42 @@ def build(args, work):
     return exe, times
 
 
+def edits(args, work):
+    """What an author waits for: this program, with its library, checked and built for development. From nothing, after a
+    comment was added, and after a text changed, in ms, as `BUILDS` medians. The same place is changed in both."""
+    env = environment(work / "edits")
+    if "BLOOD_CC" in os.environ:
+        env["BLOOD_CC"] = os.environ["BLOOD_CC"]
+    cargo = ["cargo", "-q"]
+    steps = {
+        "blood": (work / "space", work / "space/perf/show.blood", "blood-cache",
+                  {"check": [args.blood, "check", "."], "dev": [args.blood, "build", "--dev", "perf.main", "-o", f"dev{EXE}"]}),
+        "organza": (REPO, REPO / "apps/organza-perf/src/showcase.rs", "target",
+                    {"check": [*cargo, "check", "-p", "organza-perf"], "dev": [*cargo, "build", "-p", "organza-perf"]}),
+    }
+    found, n = {}, 0
+    for round_ in range(BUILDS):
+        for who in sorted(steps, reverse=bool(round_ % 2)):
+            folder, source, cache, commands = steps[who]
+            text = source.read_text(encoding="utf-8")
+            try:
+                for what, command in commands.items():
+                    shutil.rmtree(work / "edits" / cache, ignore_errors=True)
+                    key = f"{who}, {what}"
+                    found.setdefault(f"{key}, new", []).append(call(command, folder, env) * 1000)
+                    for _ in range(3):
+                        n += 1
+                        source.write_text(f"{text}\n// change {n}\n", encoding="utf-8")
+                        found.setdefault(f"{key}, comment", []).append(call(command, folder, env) * 1000)
+                        if text.count(EDITED) != 1:
+                            raise RuntimeError(f"{source} has not one {EDITED}")
+                        source.write_text(text.replace(EDITED, f"{EDITED[:-1]} {n}{EDITED[-1]}"), encoding="utf-8")
+                        found.setdefault(f"{key}, changed", []).append(call(command, folder, env) * 1000)
+            finally:
+                source.write_text(text, encoding="utf-8")
+    return {key: statistics.median(times) for key, times in found.items()}
+
+
 def brought(program):
     """The libraries that a program on Linux needs and no distribution has, each with its size in MB."""
     if platform.system() != "Linux":
@@ -122,7 +162,7 @@ def shipped(program, work):
     return program.stat().st_size / 1e6
 
 
-def report(args, runs, versions, times, sizes, needs):
+def report(args, runs, versions, times, sizes, needs, waits):
     middle = lambda scene, who, key: statistics.median(r[key] for r in runs[scene][who])
 
     def cell(scene, key, digits):
@@ -146,6 +186,10 @@ def report(args, runs, versions, times, sizes, needs):
         lines.append(f"| {SCENES[scene]} | " + " | ".join(cell(scene, key, digits) for key, _, digits in columns) + f" | {ratios[-1]:.2f} |")
     lines += ["", f"Geometric mean of the CPU time, Blood ÷ Organza: {statistics.geometric_mean(ratios) if ratios else float('nan'):.2f}. Above 1 Organza needs less.", "",
               f"The program without its tables for a debugger: Blood {sizes[0]:.2f} MB, Organza {sizes[1]:.2f} MB. " + "Blood built it in " + ", ".join(f"{v:.1f} s ({k})" for k, v in times.items()) + ".",
+              "", "The same program checked and built for development, with its library, in ms, Blood / Organza:", "",
+              "| | From nothing | A comment added | A text changed |", "| --- | --- | --- | --- |",
+              *(f"| {name} | " + " | ".join(f"{waits[f'blood, {what}, {how}']:.0f} / {waits[f'organza, {what}, {how}']:.0f}" for how in ("new", "comment", "changed")) + " |"
+                for what, name in (("check", "Check"), ("dev", "Development build")) if waits),
               *(f"\n{who} needs {name} beside it, {size:.2f} MB." for who, found in needs.items() for name, size in found.items())]
     return "\n".join(lines) + "\n"
 
@@ -178,9 +222,15 @@ def main():
                         print(f"{scene}, {who}: {err}", file=sys.stderr)
             print(f"round {round_ + 1} of {args.rounds}", file=sys.stderr)
         sizes = [shipped(p, pathlib.Path(folder)) for p in (blood, args.organza)]
+        try:
+            waits = edits(args, pathlib.Path(folder).resolve())
+        except RuntimeError as err:
+            waits = {}
+            failures.append(str(err))
+            print(f"edits: {err}", file=sys.stderr)
         needs = {who: brought(p) for who, p in (("Blood's program", blood), ("Organza's program", args.organza))}
-    (args.out / "summary.md").write_text(report(args, runs, versions, times, sizes, needs), encoding="utf-8")
-    raw = {"versions": versions, "runs": runs, "build seconds": times, "libraries beside it, MB": needs, "failures": failures}
+    (args.out / "summary.md").write_text(report(args, runs, versions, times, sizes, needs, waits), encoding="utf-8")
+    raw = {"versions": versions, "runs": runs, "build seconds": times, "check and build, ms": waits, "libraries beside it, MB": needs, "failures": failures}
     (args.out / "runs.json").write_text(json.dumps(raw, indent=1), encoding="utf-8")
 
 
