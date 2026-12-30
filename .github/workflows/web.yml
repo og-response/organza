@@ -1,4 +1,4 @@
-# The programs of a desktop, built for a browser and used in one. Chrome draws with the processor.
+# The programs of a desktop, built for a browser and used in one. On macOS, whose machines have a graphics card for Chrome.
 name: web
 
 on:
@@ -18,7 +18,7 @@ env:
 jobs:
   web:
     name: browser
-    runs-on: ubuntu-24.04
+    runs-on: macos-26
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v5
@@ -32,8 +32,6 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 24
-      - name: Fonts, and Vulkan that draws with the processor
-        run: sudo apt-get update -q && sudo apt-get install -y -q mesa-vulkan-drivers libvulkan1 fonts-dejavu-core fonts-noto-core fonts-noto-cjk fonts-noto-color-emoji
       - run: cargo clippy -p organza-web -p organza-desktop --target wasm32-wasip1 --locked
       - if: ${{ !cancelled() }}
         run: cargo build --profile ship --target wasm32-wasip1 -p organza-desktop --example window --example text --locked
