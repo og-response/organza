@@ -800,6 +800,8 @@ pub struct Ui {
     pub(crate) atlas_owed: bool,
     /// The focused node, or NONE.
     pub(crate) focused: u32,
+    /// The node that had the focus before, from which Tab goes on when nothing has it.
+    pub(crate) focus_left: Option<NodeId>,
     /// Whether the focus came from the keyboard, so the focused node shows its focus paint.
     pub(crate) focus_keyboard: bool,
     /// The node whose shown focus the `on_focus_visible` handlers were last told of.
@@ -906,6 +908,7 @@ impl Ui {
             atlas_hold: None,
             atlas_owed: false,
             focused: NONE,
+            focus_left: None,
             focus_keyboard: false,
             focus_told: None,
             focus_in: Vec::new(),

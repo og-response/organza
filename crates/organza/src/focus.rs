@@ -250,17 +250,23 @@ impl Ui {
 
     /// Moves the focus one step forward or back in Tab order, through the
     /// focus roots. A focused node that Tab skips moves it to the nearest node
-    /// that Tab visits in tree order, wrapping around. Returns whether there
-    /// was one to go to.
+    /// that Tab visits in tree order, wrapping around. With nothing focused it
+    /// goes on from the node that had the focus last, so Escape and then Tab
+    /// leaves an input that uses Tab itself. Returns whether there was one to
+    /// go to.
     fn step_focus(&mut self, forward: bool) -> bool {
         let order = self.tab_order();
         let len = order.len();
         if len == 0 {
             return false;
         }
-        let next = match order.iter().position(|&n| n == self.focused) {
+        let from = match self.focused {
+            NONE => self.focus_left.and_then(|id| self.resolve(id)).unwrap_or(NONE),
+            n => n,
+        };
+        let next = match order.iter().position(|&n| n == from) {
             Some(i) => order[if forward { (i + 1) % len } else { (i + len - 1) % len }],
-            None => self.tab_from_skipped(&order, forward),
+            None => self.tab_from_skipped(from, &order, forward),
         };
         self.focus_by_keyboard(next);
         true
@@ -275,12 +281,12 @@ impl Ui {
         }
     }
 
-    /// The node Tab goes to from a focused node that Tab does not visit, or
-    /// from no node: the nearest visited node after it in tree order (before
+    /// The node Tab goes to from the node `from` that Tab does not visit, or
+    /// from NONE: the nearest visited node after it in tree order (before
     /// it for Shift-Tab), else the first or last in `order`.
-    fn tab_from_skipped(&self, order: &[u32], forward: bool) -> u32 {
+    fn tab_from_skipped(&self, from: u32, order: &[u32], forward: bool) -> u32 {
         let tree = self.focus_nodes_in_tree_order();
-        if let Some(at) = tree.iter().position(|&n| n == self.focused) {
+        if let Some(at) = tree.iter().position(|&n| n == from) {
             let visited = |n: &&u32| self.nodes[**n as usize].tab_index >= 0;
             let found =
                 if forward { tree[at + 1..].iter().find(visited) } else { tree[..at].iter().rev().find(visited) };
@@ -351,6 +357,9 @@ impl Ui {
     /// text input shows it whatever the source.
     pub(crate) fn set_focus(&mut self, target: u32, keyboard: bool) {
         let old = self.focused;
+        if old != NONE {
+            self.focus_left = Some(self.id(old));
+        }
         let old_shown = if self.focus_keyboard { old } else { NONE };
         self.focused = target;
         let input = target != NONE && self.nodes[target as usize].input.is_some();
