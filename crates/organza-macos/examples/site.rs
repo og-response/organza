@@ -27,7 +27,9 @@ mod pictures {
     };
     use organza_macos::{Headless, WindowOptions, load_image};
     use organza_markdown::{MarkdownStyle, MarkdownView};
-    use organza_widgets::{CalendarOptions, Column, Date, DrawerSide, Table, Theme, Tone, Tree, TreeItem, Value};
+    use organza_widgets::{
+        CalendarOptions, ColorOptions, Column, Date, DrawerSide, Table, Theme, Tone, Tree, TreeItem, Value,
+    };
 
     // sample: theme
     fn light() -> Theme {
@@ -429,6 +431,14 @@ mod pictures {
         let options =
             CalendarOptions { today: Date::new(2026, 12, 29), first: Date::new(2026, 12, 7), ..Default::default() };
         theme.calendar(Date::new(2026, 12, 18), &options, |_, date| println!("{date}"))
+    }
+    // end
+
+    // sample: color-picker
+    fn ribbon(theme: &Theme) -> El {
+        let ready = [0x2743d6, 0xf5ae0a, 0xd9364f, 0x1f9d6b, 0x7a4fd0, 0x17191f].map(rgb).to_vec();
+        let options = ColorOptions { opacity: true, ready, ..Default::default() };
+        theme.color_picker(rgb(0x2743d6), &options, |_, color| println!("a ribbon in {color}"))
     }
     // end
 
@@ -839,7 +849,7 @@ mod pictures {
                 Box::new(())
             });
             type Make = fn(&Theme) -> El;
-            let plain: [(&str, (f64, f64), Make); 37] = [
+            let plain: [(&str, (f64, f64), Make); 38] = [
                 ("theme", (400., 200.), palette),
                 ("button", (400., 140.), buttons),
                 ("text-field", (400., 180.), name_field),
@@ -874,6 +884,7 @@ mod pictures {
                 ("combobox", (400., 230.), country),
                 ("date-picker", (400., 400.), departure),
                 ("calendar", (400., 320.), month),
+                ("color-picker", (400., 410.), ribbon),
                 ("table", (460., 260.), |t| {
                     let table = files(t);
                     table.el().w(420.).h(210.)
@@ -894,7 +905,7 @@ mod pictures {
                     size,
                     clear,
                     |ui| {
-                        if ["select", "popover", "toast", "combobox", "date-picker"].contains(&name) {
+                        if ["select", "popover", "toast", "combobox", "date-picker", "color-picker"].contains(&name) {
                             // Near the top, so that what it opens fits under it.
                             ui.append(ui.root(), div().size_full().pt(28.).flex_col().items_center().child(el));
                         } else {
@@ -913,7 +924,7 @@ mod pictures {
                             ui.dispatch(Event::MouseDown { pos });
                             ui.dispatch(Event::MouseUp { pos });
                         }
-                        "select" | "popover" | "toast" | "combobox" | "date-picker" => {
+                        "select" | "popover" | "toast" | "combobox" | "date-picker" | "color-picker" => {
                             // What comes is in its place in the next frame.
                             ui.set_reduced_motion(true);
                             // By hand: a menu that a key opened shows the focus on the chosen option.

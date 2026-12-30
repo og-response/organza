@@ -956,6 +956,12 @@ impl El {
         self.0.paint.radius = Corners::all(finite_or(r, 0.));
         self
     }
+    /// Rounds each corner by its own radius, for a part that ends a row or a column.
+    pub fn rounded_corners(mut self, r: Corners) -> Self {
+        let [tl, tr, br, bl] = [r.tl, r.tr, r.br, r.bl].map(|r| finite_or(r, 0.));
+        self.0.paint.radius = Corners { tl, tr, br, bl };
+        self
+    }
     /// Rounds the corners as far as they go, so a square becomes a circle.
     pub fn rounded_full(self) -> Self {
         self.rounded(9999.)
