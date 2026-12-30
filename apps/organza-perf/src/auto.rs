@@ -162,26 +162,7 @@ impl AutoRun {
         };
         if !self.configured {
             self.configured = true;
-            let (page, scroll) = match scenario {
-                Scenario::Spinner => (BUTTON_PAGE, Scroll::Off),
-                Scenario::ScrollSidebar => (BUTTON_PAGE, Scroll::Sidebar),
-                Scenario::ScrollPage => (BUTTON_PAGE, Scroll::Page),
-                Scenario::ScrollTable => (table_page(), Scroll::Table),
-                Scenario::ScrollList => (list_page(), Scroll::List),
-                Scenario::RefreshTable => (table_page(), Scroll::Off),
-                Scenario::WorkspaceQuotes | Scenario::WorkspaceHover => (workspace_page(), Scroll::Off),
-                Scenario::WorkspaceScroll => (workspace_page(), Scroll::Watchlist),
-            };
-            showcase.set_scroll(ui, scroll);
-            showcase.set_spinning(ui, matches!(scenario, Scenario::Spinner));
-            showcase.set_refreshing(ui, matches!(scenario, Scenario::RefreshTable));
-            showcase.set_streaming(ui, scenario.is_workspace());
-            showcase.set_quotes_per_tick(match scenario {
-                Scenario::WorkspaceScroll | Scenario::WorkspaceHover => QUOTES_PER_TICK / 2,
-                _ => QUOTES_PER_TICK,
-            });
-            showcase.select(ui, page);
-            ui.request_frame();
+            configure(scenario, showcase, ui);
         }
         if matches!(scenario, Scenario::WorkspaceHover) {
             showcase.hover_watchlist(ui, self.frame);
@@ -368,5 +349,57 @@ impl AutoRun {
             bytes(crate::metrics::peak_memory()),
             scenarios.join(",\n")
         )
+    }
+}
+
+/// Shows the page of a scenario and starts what moves in it.
+fn configure(scenario: Scenario, showcase: &mut Showcase, ui: &mut Ui) {
+    let (page, scroll) = match scenario {
+        Scenario::Spinner => (BUTTON_PAGE, Scroll::Off),
+        Scenario::ScrollSidebar => (BUTTON_PAGE, Scroll::Sidebar),
+        Scenario::ScrollPage => (BUTTON_PAGE, Scroll::Page),
+        Scenario::ScrollTable => (table_page(), Scroll::Table),
+        Scenario::ScrollList => (list_page(), Scroll::List),
+        Scenario::RefreshTable => (table_page(), Scroll::Off),
+        Scenario::WorkspaceQuotes | Scenario::WorkspaceHover => (workspace_page(), Scroll::Off),
+        Scenario::WorkspaceScroll => (workspace_page(), Scroll::Watchlist),
+    };
+    showcase.set_scroll(ui, scroll);
+    showcase.set_spinning(ui, matches!(scenario, Scenario::Spinner));
+    showcase.set_refreshing(ui, matches!(scenario, Scenario::RefreshTable));
+    showcase.set_streaming(ui, scenario.is_workspace());
+    showcase.set_quotes_per_tick(match scenario {
+        Scenario::WorkspaceScroll | Scenario::WorkspaceHover => QUOTES_PER_TICK / 2,
+        _ => QUOTES_PER_TICK,
+    });
+    showcase.select(ui, page);
+    ui.request_frame();
+}
+
+/// `--scene NAME`: one scenario held as an app would show it, with nothing of the benchmark's own in
+/// its frames, for a program outside to measure.
+pub struct Hold {
+    scenario: Scenario,
+    frame: usize,
+}
+
+impl Hold {
+    /// The scenario that `--scene` names, if one does.
+    pub fn from_args() -> Option<Hold> {
+        let name = crate::flag_value("--scene")?.to_lowercase();
+        let scenario = SCENARIOS.into_iter().find(|s| format!("{s:?}").to_lowercase() == name)?;
+        Some(Hold { scenario, frame: 0 })
+    }
+
+    /// What the scene does before each frame.
+    pub fn step(&mut self, showcase: &mut Showcase, ui: &mut Ui) {
+        if self.frame == 0 {
+            configure(self.scenario, showcase, ui);
+        }
+        if matches!(self.scenario, Scenario::WorkspaceHover) {
+            showcase.hover_watchlist(ui, self.frame);
+            ui.request_tick();
+        }
+        self.frame += 1;
     }
 }

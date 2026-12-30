@@ -97,6 +97,18 @@ impl Headless {
         self.renderer.draw_offscreen(self.shell.ui(), self.width, self.height)
     }
 
+    /// Runs one turn of a window's display at `now` and draws the page into a texture if something
+    /// changed, as a window does: a benchmark that holds a scene calls it at the rate of a display.
+    /// Returns whether it drew.
+    pub fn turn(&mut self, now: Instant) -> io::Result<bool> {
+        self.shell.run_frame(now);
+        if !self.shell.ui().wants_frame() {
+            return Ok(false);
+        }
+        self.shell.ui().prepare();
+        self.draw().map(|()| true)
+    }
+
     /// Gives memory back, as a window does by itself: at rest with
     /// [`organza::Trim::Idle`], hidden with [`organza::Trim::Hidden`].
     pub fn trim(&mut self, how: organza::Trim) {
@@ -135,6 +147,17 @@ mod tests {
         let options = WindowOptions { height: f64::NAN, ..Default::default() };
         let Err(err) = Headless::with_text(&options, 2., fake, |_| Box::new(())) else { panic!("an error") };
         assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+    }
+
+    #[test]
+    fn a_turn_draws_only_when_something_changed() {
+        let options = WindowOptions { width: 40., height: 30., ..Default::default() };
+        let mut app = Headless::with_text(&options, 1., fake, |_| Box::new(())).expect("a headless app");
+        app.ui().request_frame();
+        let turns: Vec<bool> = (0..3).map(|_| app.turn(Instant::now()).expect("a turn")).collect();
+        assert_eq!(turns, [true, false, false]);
+        app.ui().request_frame();
+        assert!(app.turn(Instant::now()).expect("a turn"));
     }
 
     #[test]
