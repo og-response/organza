@@ -35,6 +35,8 @@ fn root(path: &Path) -> Option<Vec<u16>> {
     let mut root = vec![0; path.len() + 1];
     // SAFETY: the path ends with a zero, and there is room for as much as is said.
     done(unsafe { GetVolumePathNameW(path.as_ptr(), root.as_mut_ptr(), root.len() as u32) }).ok()?;
+    let end = root.iter().position(|&letter| letter == 0)?;
+    root.truncate(end + 1);
     Some(root)
 }
 
