@@ -412,8 +412,10 @@ mod programs {
         ui.edit(EditCommand::Insert("echo $((6*7)) $TERM".into()));
         press_key(&mut ui, "enter", |_| ());
         until(&mut ui, "no answer", |_| terminal.text().contains("\n42 xterm-256color\n"));
-        ui.edit(EditCommand::Insert("sleep 100".into()));
+        // Before its first words Control-C could come to the shell, which does not mind it.
+        ui.edit(EditCommand::Insert("sh -c 'echo now; exec sleep 100'".into()));
         press_key(&mut ui, "enter", |_| ());
+        until(&mut ui, "no program", |_| terminal.text().contains("\nnow"));
         press_key(&mut ui, "c", control);
         ui.edit(EditCommand::Insert("exit".into()));
         press_key(&mut ui, "enter", |_| ());
