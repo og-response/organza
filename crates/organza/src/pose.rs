@@ -129,7 +129,7 @@ impl Warp {
     /// Where `p` lands, and none when it is beside the eye or behind it.
     pub fn map(&self, p: Point) -> Option<Point> {
         let [x, y, w] = self.image([p.x, p.y, 1.]);
-        (w > NEAREST).then(|| Point { x: x / w, y: y / w })
+        (w > NEAREST).then_some(Point { x: x / w, y: y / w })
     }
 
     /// Where `p` lands, with a point behind the eye taken for one just in front of it: far off, and finite.

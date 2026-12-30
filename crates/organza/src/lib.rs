@@ -224,3 +224,5 @@ mod text_style_tests;
 mod timing_tests;
 #[cfg(test)]
 mod view_tests;
+#[cfg(test)]
+mod z_index_tests;

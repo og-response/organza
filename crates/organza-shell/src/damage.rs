@@ -705,6 +705,7 @@ mod tests {
             offset: Point { x: 0., y: 0. },
             zoom: 1.,
             turn: [0., 1.],
+            warp: None,
             clip: organza::Rect::new(0., 0., 100., 100.),
             cut: None,
             opacity: 1.,

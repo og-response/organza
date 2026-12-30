@@ -33,6 +33,8 @@ pub(crate) type EditHandler = Box<dyn FnMut(&mut Ui, NodeId, &crate::EditCommand
 pub(crate) type WheelHandler = Box<dyn FnMut(&mut Ui, NodeId, Point) -> bool>;
 pub(crate) type DragHandler = Box<dyn FnMut(&mut Ui, NodeId, DragEvent)>;
 pub(crate) type AnyPressHandler = Box<dyn FnMut(&mut Ui, NodeId, PressEvent)>;
+/// A handler of the pointer's moves: it gets the point in the node's border box.
+pub(crate) type MoveHandler = Box<dyn FnMut(&mut Ui, NodeId, Point)>;
 /// A press handler: it returns true when it used the press.
 pub(crate) type PressHandler = Box<dyn FnMut(&mut Ui, NodeId, PressEvent) -> bool>;
 /// Called with a rich text's node and the index of the link span that was clicked.
@@ -81,6 +83,10 @@ chain_fn!(
 chain_fn!(
     /// Joins two handlers of any press. See [`El::on_any_press`].
     then_any_press, press: PressEvent
+);
+chain_fn!(
+    /// Joins two handlers of the pointer's moves. See [`El::on_move`].
+    then_move, at: Point
 );
 chain_fn!(
     /// Joins two handlers of what begins and ends. See [`El::on_hover`] and [`El::on_focus_visible`].
@@ -297,6 +303,7 @@ pub(crate) struct Parts {
     pub(crate) handlers: Option<Box<crate::tree::Handlers>>,
     pub(crate) focusable: bool,
     pub(crate) tab_index: i16,
+    pub(crate) z_index: i16,
     pub(crate) ignores_pointer: bool,
     pub(crate) focus: Option<Box<Refine>>,
     pub(crate) slots: Vec<Slot>,
@@ -337,6 +344,7 @@ pub fn div() -> El {
         handlers: None,
         focusable: false,
         tab_index: 0,
+        z_index: 0,
         ignores_pointer: false,
         focus: None,
         slots: Vec::new(),
@@ -1429,6 +1437,13 @@ impl El {
         self.0.tab_index = index;
         self
     }
+    /// How near to the eye the node is drawn among the children of its parent: one with a higher index is drawn over
+    /// one with a lower index, and those with the same one are drawn in tree order. The pointer finds the one on top.
+    /// Layout, Tab and a screen reader keep tree order. [`Ui::set_z_index`] changes it later.
+    pub fn z_index(mut self, index: i16) -> Self {
+        self.0.z_index = index;
+        self
+    }
     /// Turns the node and its subtree off, or on again, as [`Ui::set_disabled`]
     /// does later: for a button that has nothing to do now. The pointer finds
     /// the node above it in its place, so it takes no click and no hover, it
@@ -1555,6 +1570,16 @@ impl El {
     pub fn on_hover(mut self, f: impl FnMut(&mut Ui, NodeId, bool) + 'static) -> Self {
         let h = self.0.handlers.get_or_insert_default();
         h.on_hover = Some(then_hover(h.on_hover.take(), f));
+        self
+    }
+    /// Calls `f` at each move of the pointer over the node or a node under it, with the point in the node's border
+    /// box: for what follows the pointer, such as the values of a chart at the place under it. It hears where the
+    /// pointer comes in, and [`El::on_hover`] that it left. A finger moves the pointer too, where it comes down and while
+    /// it is there: [`Ui::pointer_is_finger`] tells.
+    /// A second call adds another handler: all of them run, in the order added.
+    pub fn on_move(mut self, f: impl FnMut(&mut Ui, NodeId, Point) + 'static) -> Self {
+        let h = self.0.handlers.get_or_insert_default();
+        h.on_move = Some(then_move(h.on_move.take(), f));
         self
     }
     /// Calls `f` with true when the node, or one in it, begins to show that it

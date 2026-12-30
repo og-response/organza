@@ -550,6 +550,7 @@ fn copy_of(parts: &Parts) -> Parts {
         handlers: parts.handlers.as_deref().and_then(said_by),
         focusable: parts.focusable,
         tab_index: parts.tab_index,
+        z_index: parts.z_index,
         ignores_pointer: parts.ignores_pointer,
         focus: parts.focus.clone(),
         slots: Vec::new(),
@@ -872,6 +873,10 @@ impl Ui {
             node.tab_index = new.tab_index;
         }
         node.focusable = new.focusable || node.rare.input.is_some();
+        if old.z_index != new.z_index {
+            self.set_z(n, new.z_index);
+        }
+        let node = &mut self.nodes[n as usize];
         if old.ignores_pointer != new.ignores_pointer {
             node.ignores_pointer = new.ignores_pointer;
             self.hit_stale(n);

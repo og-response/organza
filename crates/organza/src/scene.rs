@@ -635,8 +635,9 @@ impl Ui {
             self.encode_node(root, Point::default(), 1., NO_CLIP, true, &mut enc);
         } else {
             // The plan multiplies in the root's opacity, so the children start at 1.
+            let order = self.drawn_order(root);
             for k in 0..self.nodes[root as usize].children.len() {
-                let c = self.nodes[root as usize].children[k];
+                let c = order.as_ref().map_or_else(|| self.nodes[root as usize].children[k], |order| order[k]);
                 let loc = self.nodes[c as usize].layout.location;
                 let above = self.layers[l as usize].origin();
                 let origin = Point { x: above.x + loc.x, y: above.y + loc.y };
@@ -995,7 +996,7 @@ impl Ui {
         }
     }
 
-    /// Encodes the children of `n` in order. When `n` is a fade group they are
+    /// Encodes the children of `n` in the order they are drawn in. When `n` is a fade group they are
     /// encoded at 1, as its own paint is. Otherwise they fade with `n`'s
     /// opacity, which is baked in. Returns whether every child can be copied.
     fn encode_children(
@@ -1010,8 +1011,9 @@ impl Ui {
         let below = self.paint_alpha(n, opacity, self.shown_paint(n).opacity);
         let child_clip = cut.map_or(clip, |cut| intersect(clip, clip_of(cut)));
         let mut copyable = true;
+        let order = self.drawn_order(n);
         for k in 0..self.nodes[n as usize].children.len() {
-            let c = self.nodes[n as usize].children[k];
+            let c = order.as_ref().map_or_else(|| self.nodes[n as usize].children[k], |order| order[k]);
             let loc = self.nodes[c as usize].layout.location;
             let origin = Point { x: origin.x + loc.x, y: origin.y + loc.y };
             self.encode_node(c, origin, below, child_clip, false, enc);

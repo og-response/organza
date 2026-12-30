@@ -229,7 +229,7 @@ pub(crate) fn check_invariants(ui: &Ui) {
                 "ENC-2: instance {k} of layer {l} is not finite: {inst:?}"
             );
         }
-        // The nodes of the layer, in tree order, hold consecutive ranges.
+        // The nodes of the layer, in the order they are drawn in, hold consecutive ranges.
         let (parent_of_top, mut cursor) = (layer.root, 0);
         if !ui.is_shown(layer.root) {
             continue;
@@ -238,7 +238,7 @@ pub(crate) fn check_invariants(ui: &Ui) {
             check_range(ui, layer.root, l, &mut cursor);
             assert_eq!(cursor, len, "ENC-3: the root of layer {l} does not account for its instances");
         } else {
-            for &c in &ui.nodes[parent_of_top as usize].children {
+            for &c in ui.drawn_order(parent_of_top).as_ref().unwrap_or(&ui.nodes[parent_of_top as usize].children) {
                 if ui.nodes[c as usize].style.display != style::Display::None {
                     check_range(ui, c, l, &mut cursor);
                 }
@@ -338,7 +338,7 @@ fn check_turns(ui: &Ui, l: u32, skip_root: bool) {
             }
         }
         if n == layer.root || node.own_layer == NONE {
-            walk.extend(node.children.iter().rev());
+            walk.extend(ui.drawn_order(n).as_ref().unwrap_or(&node.children).iter().rev());
         }
     }
     assert_eq!(pairs, turning, "ENC-9: the turned draw calls of layer {l} are not those of its nodes");
@@ -370,7 +370,7 @@ fn check_range(ui: &Ui, n: u32, l: u32, cursor: &mut u32) {
     let end = *cursor + node.sub_len;
     *cursor += node.inst_len;
     if node.own_layer == NONE || (node.own_layer == l && layer.kind == LayerKind::Root) {
-        for &c in &node.children {
+        for &c in ui.drawn_order(n).as_ref().unwrap_or(&node.children) {
             check_range(ui, c, l, cursor);
         }
     }
