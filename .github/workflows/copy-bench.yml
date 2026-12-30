@@ -13,7 +13,6 @@ jobs:
           fetch-depth: 0
       - shell: bash
         run: |
-          cargo test -p organza-files 2>&1 | tail -30
           cargo build --release -p organza-files --example copybench
           cp target/release/examples/copybench.exe /c/new.exe
           mkdir -p old && git archive origin/main | tar x -C old
@@ -38,6 +37,11 @@ jobs:
           foreach ($l in 1,8) { $env:L=$l; C:\new.exe copy C:\src \\localhost\D$\out }
           Remove-Item Env:L; C:\new.exe copy C:\src \\localhost\D$\out
           exit 0
+      - shell: bash
+        run: |
+          set +e
+          for i in 1 2 3 4 5 6; do cargo test -p organza-files --lib 2>&1 | grep -E 'FAILED|test result|panicked'; done
+          echo OLD; cd old; for i in 1 2 3 4 5 6; do cargo test -p organza-files --lib 2>&1 | grep -E 'FAILED|test result|panicked'; done; exit 0
   mac:
     runs-on: macos-26
     steps:
