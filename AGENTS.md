@@ -30,6 +30,7 @@ without `--headless`. To see what you changed, draw it with `Headless` and look 
 | `crates/organza-markdown`, `crates/organza-files` | Markdown as selectable text, and folders |
 | `crates/organza-terminal` | A terminal: what programs write (`parser.rs`, `screen.rs`), the programs (`process`), and the page (`view.rs`) |
 | `crates/organza-reload` | A change of an app's code in the running app: the build, the check of the types, the library |
+| `crates/organza-devtools` | The inspector (`inspector.rs`), what an agent does with a running app (`drive.rs`), and the server it speaks to (`mcp.rs`) |
 | `crates/organza-shell` | What the windows of all systems share |
 | `crates/organza-macos`, `-windows`, `-linux`, `-web` | One system each: window, renderer, text. The FFI is here. iOS is in `-macos`, and Android in `-linux` |
 | `crates/organza-desktop` | What an app uses: the crate of the system it runs on |

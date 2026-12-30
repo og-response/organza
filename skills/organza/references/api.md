@@ -310,6 +310,7 @@ A retained tree of nodes built from `El`s, laid out, encoded into GPU instances 
 - `.dismiss_on_resize(&mut self, id: NodeId)` Has the dismiss handler of the overlay `id` called when the window changes its size, as a press outside does: for an overlay at a point, such as a context menu, which would be out of place then.
 - `.close_overlay(&mut self, id: NodeId)` Removes an overlay.
 - `.overlays(&self) -> Vec<NodeId>` The open overlays, bottom first.
+- `.take_picture(&mut self, taken: impl FnOnce(&mut Ui, Result<Image, String>))` Draws the page into a picture, with the pixels that its window shows, and runs `taken` with it once this event or frame is over.
 - `.prepare(&mut self) -> &[DrawItem]` Lays out, patches and encodes what changed, and plans the draw calls.
 - `.plan(&self) -> &[DrawItem]` The draw calls of the last `Ui::prepare`, in drawing order.
 - `.backdrop(&self, width: usize, height: usize) -> Option<u32>` The colour of the plan's backdrop, premultiplied RGBA8 as `Instance::color`, when it has one for a target of `width` by `height` device pixels: the first instance of the first call is an opaque, square, borderless quad over every pixel, drawn as it is.
@@ -1777,6 +1778,8 @@ An app with no window.
 - `.frame(&mut self)` Runs one application frame, at the next step of 60 Hz.
 - `.draw(&mut self) -> Result<()>` Draws the current state on the GPU into a kept texture and waits for the GPU to finish, reading nothing back: what a window's frame costs the GPU, without the present.
 - `.turn(&mut self, now: Instant) -> Result<bool>` Runs one turn of a window's display at `now` and draws the page into a texture if something changed, as a window does: a benchmark that holds a scene calls it at the rate of a display.
+- `.step(&mut self, now: Instant) -> Result<Turn>` Does what a window does at `now`: runs the app's frame when one is due, and draws the page into a texture if something changed.
+- `.close(&mut self)` Runs the app's `App::closing`, as a window does before it closes.
 - `.trim(&mut self, how: Trim)` Gives memory back, as a window does by itself: at rest with `organza::Trim::Idle`, hidden with `organza::Trim::Hidden`.
 - `.pixels(&mut self) -> Result<Vec<u8>>` Draws the current state, including changes made since the last frame, and returns its pixels: BGRA, premultiplied, rows packed, top first.
 
@@ -1864,3 +1867,11 @@ How a terminal looks and what it keeps. Has `Default`.
 - `.font: Rc<str>` The font.
 - `.colors: Option<TerminalColors>` The colours.
 - `.option_is_alt: bool` Whether Option on macOS works as the Alt key of programs, and types no letters such as `ø`.
+
+## organza-devtools
+
+The inspector of a running app, and what lets an agent use it. For debug builds.
+
+- `run(options: WindowOptions, build: impl FnOnce(&mut Ui) -> Box<dyn App>) -> !` Opens the window and runs the application until it closes, as `organza_desktop::run` does.
+
+

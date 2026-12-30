@@ -29,7 +29,11 @@ In this folder, or under the same address if you read this on the web:
 3. `cargo check` after each part, not at the end.
 4. **Look at the window.** `cargo run -- --shot out.png` draws the page without a window; open the picture and look at it. Do
    it again with `--dark`, and with the longest and the emptiest content.
-5. Test what happens on a click with `FakeText` (last recipe): no window, no GPU, a few milliseconds.
+5. **Use the app.** With the crate `organza-devtools` and `organza_devtools::run` in place of `organza_desktop::run`, a debug build
+   can be used by you: `organza-mcp` is an MCP server with `start`, `page`, `click`, `type`, `key`, `picture` and `inspect`.
+   When you have these tools, go through what you built as its user would; what you change in a `view!` is there at once. When not, tell the user how to add them:
+   `cargo install --git https://github.com/og-response/organza organza-devtools`, then `claude mcp add organza -- organza-mcp`.
+6. Test what happens on a click with `FakeText` (last recipe): no window, no GPU, a few milliseconds.
 
 ## The shape of an app
 

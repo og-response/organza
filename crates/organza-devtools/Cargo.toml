@@ -1,0 +1,25 @@
+[package]
+name = "organza-devtools"
+description = "Tools for the one who writes an Organza app: an inspector, and an MCP server by which an AI agent uses the running app"
+edition.workspace = true
+readme = "../../README.md"
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+license.workspace = true
+version.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+organza.workspace = true
+organza-desktop.workspace = true
+organza-shell.workspace = true
+organza-widgets.workspace = true
+
+[[bin]]
+name = "organza-mcp"
+path = "src/bin/organza-mcp.rs"
+
+[[test]]
+name = "agent"
+harness = false

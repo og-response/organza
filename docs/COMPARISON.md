@@ -171,7 +171,9 @@ GPUI has more features than Organza. Organza is a smaller framework.
 | Fake text backend for tests | yes | yes: test platform | W: `organza/src/text.rs:447`. G: `gpui/src/platform/test.rs` |
 | Snapshot to an image | yes: PNG | yes: render to image, macOS visual tests | W: `organza-macos/src/lib.rs:215`, `organza-macos/src/png.rs:30`. G: `gpui/src/window.rs:3296`, `gpui/src/platform/visual_test.rs:1` |
 | Hot reload | yes: the page changes and keeps its state | yes | W: `organza-reload/src/lib.rs`. G: `gpui/src/hot_reload.rs` |
-| Inspector, profiler | not found in the sources | yes | G: `gpui/src/inspector.rs`, `gpui/src/profiler.rs` |
+| Inspector | yes: in a window of its own | yes | W: `organza-devtools/src/inspector.rs`. G: `gpui/src/inspector.rs` |
+| An AI agent uses the running app | yes: an MCP server | not looked for | W: `organza-devtools/src/mcp.rs` |
+| Profiler | not found in the sources | yes | G: `gpui/src/profiler.rs` |
 | `unsafe` in the core | none: `forbid(unsafe_code)` | not forbidden; `unsafe` appears in `window.rs` | W: `organza/src/lib.rs:56`. G: `gpui/src/window.rs` (2 uses) |
 
 ## Platforms, licence, publishing
@@ -209,4 +211,4 @@ Each point is in the tables above.
 - A full SVG renderer and an image cache with loading from URIs.
 - Executors for async work, and entities with observers.
 - Embedding a native view.
-- Inspector and profiler.
+- Profiler.

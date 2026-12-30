@@ -50,7 +50,7 @@ RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
   core relies on; `check_invariants` checks it after every frame of the fuzz
   test. A change must keep them, or update the row and its check.
 - **No `unsafe` outside `organza-macos`, `organza-windows`, `organza-linux`, `organza-files`, `organza-terminal` and
-  `organza-reload`.** `organza`, `organza-shell`, `organza-widgets` and `organza-desktop` are `#![forbid(unsafe_code)]`. The
+  `organza-reload`.** `organza`, `organza-shell`, `organza-widgets`, `organza-devtools` and `organza-desktop` are `#![forbid(unsafe_code)]`. The
   first five of the others call the system through FFI, and `organza-reload` loads an app's new code; keep that code small and
   say why it is sound.
 - **The system is declared in one place.** `crates/organza-macos/src/sys` holds

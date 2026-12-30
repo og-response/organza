@@ -101,6 +101,7 @@ mod notification;
 pub mod order;
 mod overlay;
 mod path;
+mod picture;
 mod raster;
 mod rich;
 mod root_layout;

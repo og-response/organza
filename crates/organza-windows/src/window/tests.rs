@@ -139,6 +139,10 @@ impl Canvas for Stand {
         Ok(true)
     }
 
+    fn capture(&mut self, _: &Ui, (width, height): (usize, usize)) -> io::Result<Vec<u8>> {
+        Ok(vec![255; width * height * 4])
+    }
+
     fn trim(&mut self, how: Trim) {
         self.log.borrow_mut().trims.push(how);
     }
