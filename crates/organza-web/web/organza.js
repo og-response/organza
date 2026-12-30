@@ -135,7 +135,7 @@ class Painter {
     const layouts = [
       layout([texture(0), texture(1), { binding: 2, visibility: FRAGMENT, sampler: {} }]),
       layout([texture(0)]),
-      layout([{ binding: 0, visibility: GPUShaderStage.VERTEX, buffer: { hasDynamicOffset: true, minBindingSize: 96 } }]),
+      layout([{ binding: 0, visibility: GPUShaderStage.VERTEX, buffer: { hasDynamicOffset: true, minBindingSize: 112 } }]),
     ]
     const formats = [['float32x4', 0], ['float32x4', 16], ['float32x4', 32], ['unorm8x4', 48], ['unorm8x4', 52],
       ['float32', 56], ['uint32', 60]]
@@ -219,7 +219,7 @@ class Painter {
       this.#numbers?.buffer.destroy()
       const size = 256 * 2 ** Math.ceil(Math.log2(Math.max(bytes.length / 256, 16)))
       const buffer = this.#device.createBuffer({ size, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST })
-      const entries = [{ binding: 0, resource: { buffer, size: 96 } }]
+      const entries = [{ binding: 0, resource: { buffer, size: 112 } }]
       this.#numbers = { buffer, group: this.#device.createBindGroup({ layout: this.#groups.layouts[2], entries }) }
     }
     if (bytes.length) this.#device.queue.writeBuffer(this.#numbers.buffer, 0, bytes)
