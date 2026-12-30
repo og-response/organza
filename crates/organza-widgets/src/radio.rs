@@ -57,6 +57,7 @@ impl Theme {
                 .rounded_full()
                 .border(1.)
                 .border_color(edge)
+                .invalid_border_color(self.danger)
                 .bg(fill)
                 .child(div().slot(&dots[i]).size(DOT).rounded_full().bg(dot));
             let row = div()

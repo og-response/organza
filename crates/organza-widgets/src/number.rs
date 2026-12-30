@@ -3,26 +3,19 @@
 use std::cell::Cell;
 use std::ops::RangeInclusive;
 use std::rc::Rc;
-use std::time::Duration;
 
-use organza::{Canvas, Cursor, DragPhase, El, Key, Lasting, Local, NodeId, Slot, Ui, canvas, div};
+use organza::{El, Key, Lasting, Local, NodeId, Slot, Ui, div};
 
 use crate::callback::Callback;
-use crate::select::chevron;
+use crate::steps::{ARROWS, Arrows, Steps};
+use crate::theme::DISABLED;
 use crate::value::Show;
 use crate::{Theme, Value};
 
 /// The width of a number field the app does not size.
 const WIDTH: f32 = 120.;
-/// The width of the arrows.
-const ARROWS: f32 = 24.;
 /// How many steps Page Up, Page Down and Shift with an arrow go.
 const MANY: f64 = 10.;
-/// How long an arrow is held until it steps on by itself, and the time between two such steps.
-const HOLD: Duration = Duration::from_millis(400);
-const AGAIN: Duration = Duration::from_millis(60);
-/// The opacity of an arrow that has no more to go.
-const SPENT: f32 = 0.35;
 
 /// The numbers that a field takes.
 #[derive(Clone, Copy, PartialEq)]
@@ -38,9 +31,7 @@ struct Number {
     value: Value<f64>,
     range: Cell<Range>,
     field: Slot,
-    arrows: [Slot; 2],
-    /// Whether the arrow that is held goes up.
-    up: Cell<bool>,
+    arrows: Arrows,
     on_change: Callback<f64>,
 }
 
@@ -97,20 +88,14 @@ impl Number {
         self.set(ui, self.typed(ui));
     }
 
-    fn step(&self, ui: &mut Ui, by: f64) {
+    fn go(&self, ui: &mut Ui, by: f64) {
         self.set(ui, self.typed(ui) + by * self.range.get().step);
     }
 
-    /// Steps for as long as an arrow is held.
-    fn hold(self: &Rc<Self>, ui: &mut Ui, arrow: NodeId, wait: Duration) {
-        let number = self.clone();
-        ui.after(arrow, wait, move |ui, arrow| {
-            let before = number.value.get();
-            number.step(ui, if number.up.get() { 1. } else { -1. });
-            if number.value.get() != before {
-                number.hold(ui, arrow, AGAIN);
-            }
-        });
+    /// Which of the arrows have no more to go from `number`.
+    fn spent(&self, number: f64) -> [bool; 2] {
+        let Range { least, most, .. } = self.range.get();
+        [number >= most, number <= least]
     }
 
     fn key(&self, ui: &mut Ui, key: &Key) -> bool {
@@ -120,13 +105,25 @@ impl Number {
         }
         let by = if many { MANY } else { 1. };
         match key.name.as_str() {
-            "up" => self.step(ui, by),
-            "down" => self.step(ui, -by),
-            "pageup" if !many => self.step(ui, MANY),
-            "pagedown" if !many => self.step(ui, -MANY),
+            "up" => self.go(ui, by),
+            "down" => self.go(ui, -by),
+            "pageup" if !many => self.go(ui, MANY),
+            "pagedown" if !many => self.go(ui, -MANY),
             _ => return false,
         }
         true
+    }
+}
+
+impl Steps for Number {
+    fn step(&self, ui: &mut Ui, up: bool) -> bool {
+        let before = self.value.get();
+        self.go(ui, if up { 1. } else { -1. });
+        self.value.get() != before
+    }
+
+    fn field(&self) -> Option<NodeId> {
+        self.field.get()
     }
 }
 
@@ -152,12 +149,7 @@ impl Show<f64> for Number {
         {
             ui.set_input_text(field, &words);
         }
-        let Range { least, most, .. } = self.range.get();
-        for (arrow, spent) in self.arrows.iter().zip([number >= most, number <= least]) {
-            if let Some(arrow) = arrow.get() {
-                ui.set_opacity(arrow, if spent { SPENT } else { 1. });
-            }
-        }
+        self.arrows.show(ui, self.spent(number));
     }
 }
 
@@ -182,8 +174,7 @@ impl Theme {
             value: number.into(),
             range: Cell::new(Range { least, most, step, places: places(step) }),
             field: Slot::default(),
-            arrows: Default::default(),
-            up: Cell::new(true),
+            arrows: Arrows::default(),
             on_change: Callback::new(on_change),
         });
         let first = number.fit(number.value.get());
@@ -204,60 +195,8 @@ impl Theme {
                 }
             })
             .on_key(move |ui, _, key| keys.get().key(ui, key));
-        let ink = self.muted;
-        let arrow = |up: bool| {
-            let (state, press) = (shared.clone(), shared.clone());
-            let spent = if up { first >= most } else { first <= least };
-            let mark = canvas(move |c: &mut Canvas| chevron(c, ink))
-                .slot(&number.arrows[usize::from(!up)])
-                .w(8.)
-                .h(5.)
-                .rotate(if up { 180. } else { 0. })
-                .opacity(if spent { SPENT } else { 1. });
-            div()
-                .flex_1()
-                .flex()
-                .items_center()
-                .justify_center()
-                .cursor(Cursor::Default)
-                .hover_bg(self.hover)
-                .active_bg(self.pressed)
-                .child(mark)
-                .on_press(move |ui, _, e| {
-                    let press = press.get();
-                    // The field keeps the focus, so that its keys go on from here.
-                    if e.button == organza::PointerButton::Primary
-                        && let Some(field) = press.field.get()
-                    {
-                        ui.focus(field);
-                        press.step(ui, if up { 1. } else { -1. });
-                    }
-                    true
-                })
-                .on_drag(move |ui, arrow, e| match e.phase {
-                    DragPhase::Start => {
-                        state.get().up.set(up);
-                        state.get().hold(ui, arrow, HOLD);
-                    }
-                    DragPhase::Move => {}
-                    DragPhase::End => ui.stop_timer(arrow),
-                })
-        };
-        let inner = (self.radius - 1.).max(0.);
-        let arrows = div()
-            .absolute()
-            .right(1.)
-            .top(1.)
-            .bottom(1.)
-            .w(ARROWS)
-            .flex_col()
-            .overflow_hidden()
-            .rounded(inner)
-            // A screen reader types the number, or steps it with the keys.
-            .access_hidden()
-            .child(arrow(true))
-            .child(arrow(false));
-        div().local(&shared).relative().w(WIDTH).min_w_0().child(field).child(arrows)
+        let arrows = number.arrows.el(self, &shared, number.spent(first));
+        div().local(&shared).relative().w(WIDTH).min_w_0().disabled_opacity(DISABLED).child(field).child(arrows)
     }
 }
 

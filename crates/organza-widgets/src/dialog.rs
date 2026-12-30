@@ -25,7 +25,14 @@ impl Theme {
     /// Escape closes the dialog; a press in the panel does not.
     /// Returns the backdrop, which `Ui::close_overlay` closes from code.
     pub fn open_dialog(&self, ui: &mut Ui, content: El) -> NodeId {
-        let panel = div()
+        let id = self.open_panel(ui, self.dialog_panel(content), true);
+        focus_first(ui, id);
+        id
+    }
+
+    /// The panel of a dialog with `content`, which scrolls when it is too high.
+    pub(crate) fn dialog_panel(&self, content: El) -> El {
+        div()
             .role(Role::Dialog)
             .flex_col()
             .min_w_0()
@@ -35,7 +42,12 @@ impl Theme {
             .bg(self.surface)
             .shadow(Color::BLACK.opacity(0.3), point(0., 8.), 24., 0.)
             .on_click(|_, _| {})
-            .child(self.scroll_area(inset(content)).py(RADIUS).min_h_0());
+            .child(self.scroll_area(inset(content)).py(RADIUS).min_h_0())
+    }
+
+    /// Opens `panel` over a dimmed page, and returns the backdrop. Escape
+    /// closes it, and so does a press on the backdrop when `beside` is true.
+    pub(crate) fn open_panel(&self, ui: &mut Ui, panel: El, beside: bool) -> NodeId {
         let backdrop = div()
             .size_full()
             .flex()
@@ -43,12 +55,10 @@ impl Theme {
             .justify_center()
             .p(24.)
             .bg(Color::BLACK.opacity(0.4))
-            .on_click(|ui, id| ui.close_overlay(id))
+            .when(beside, |backdrop| backdrop.on_click(|ui, id| ui.close_overlay(id)))
             .child(panel);
         let on_dismiss: Handler = Box::new(|ui: &mut Ui, id: NodeId| ui.close_overlay(id));
-        let id = ui.open_overlay(backdrop, Overlay { modal: true, on_dismiss: Some(on_dismiss), ..Default::default() });
-        focus_first(ui, id);
-        id
+        ui.open_overlay(backdrop, Overlay { modal: true, on_dismiss: Some(on_dismiss), ..Default::default() })
     }
 }
 

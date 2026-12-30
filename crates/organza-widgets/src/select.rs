@@ -12,6 +12,7 @@ use organza::{
 
 use crate::callback::Callback;
 use crate::outline::{move_focus, outlined};
+use crate::theme::DISABLED;
 use crate::toggle::check_mark;
 use crate::value::{Given, Show};
 use crate::{Theme, Value};
@@ -285,7 +286,9 @@ impl Theme {
             .border(1.)
             .border_color(self.border)
             .hover_border_color(self.muted)
+            .invalid_border_color(self.danger)
             .focus_ring(self.focus, 2., 0.)
+            .disabled_opacity(DISABLED)
             .child(label)
             .child(canvas(move |c: &mut Canvas| chevron(c, ink)).flex_shrink_0().w(10.).h(6.))
             .on_click(move |ui, id| click.get().open_menu(ui, id))

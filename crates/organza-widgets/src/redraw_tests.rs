@@ -7,7 +7,7 @@ use organza::text::FakeText;
 use organza::{El, Event, NodeId, Slot, Ui, View, div, point, size, text, text_input};
 
 use crate::test_support::*;
-use crate::{CalendarOptions, Column, Date, Theme, TreeItem, Value};
+use crate::{CalendarOptions, Column, Date, Theme, Time, TimeOptions, TreeItem, Value};
 
 /// A generator of numbers for the random test.
 struct Rng(u64);
@@ -34,6 +34,10 @@ struct State {
     open: Option<usize>,
     cents: bool,
     tip: bool,
+    several: Vec<usize>,
+    code: String,
+    time: Option<Time>,
+    error: Option<String>,
 }
 
 const NAMES: [&str; 5] = ["Ant", "Bee", "Cat", "Dog", "Eel"];
@@ -48,6 +52,11 @@ fn draw(state: &State, view: &View<State>) -> El {
     let share = || view.on_value(|s: &mut State, v| s.share = v);
     let turn = || view.on_value(|s: &mut State, on| s.on = on);
     let number = view.on_value(|s: &mut State, v| s.number = v);
+    let several = view.on_value(|s: &mut State, v| s.several = v);
+    let code = view.on_value(|s: &mut State, v| s.code = v);
+    let time = view.on_value(|s: &mut State, v| s.time = v);
+    let clock = TimeOptions { twelve_hours: cents, last: Time::new(18, 0, 0), ..Default::default() };
+    let several = theme.multi_select(names, &state.several, several);
     let button = theme.button("Dark").on_click(view.on(|s: &mut State| s.dark = !s.dark));
     let button = if state.tip { theme.tooltip(button, "What it does") } else { button };
     let rows = [
@@ -62,6 +71,9 @@ fn draw(state: &State, view: &View<State>) -> El {
         theme.combobox(names, state.chosen, chosen()),
         theme.number_field(state.number, 0. ..=state.most, 0.5, number),
         theme.rolling_number(state.number, words),
+        theme.field("Several", several).hint("Any of them").error(&state.error).into(),
+        theme.code_field(if state.tip { "000-000" } else { "AAAA" }, &state.code, code),
+        theme.time_field(state.time, &clock, time),
         theme.disclosure("More", text("Less"), state.on, turn()),
         theme.accordion(pages("Part"), state.open, view.on_value(|s: &mut State, i| s.open = i)),
         theme.tabs(pages("Page"), state.chosen, chosen()),
@@ -75,7 +87,7 @@ fn seeds() -> u64 {
 }
 
 fn window<S: 'static>(view: &View<S>) -> Ui {
-    let mut ui = Ui::new(Box::new(FakeText::default()), size(420., 1100.), 1., div().size_full().child(view.el()));
+    let mut ui = Ui::new(Box::new(FakeText::default()), size(420., 1400.), 1., div().size_full().child(view.el()));
     ui.set_reduced_motion(true);
     ui.prepare();
     ui
@@ -125,7 +137,7 @@ fn same(seen: &[String], wanted: &[String], when: &str) {
 }
 
 fn change(s: &mut State, rng: &mut Rng) {
-    match rng.below(9) {
+    match rng.below(13) {
         0 => s.dark = !s.dark,
         1 => s.on = !s.on,
         2 => s.chosen = rng.below(6),
@@ -134,6 +146,10 @@ fn change(s: &mut State, rng: &mut Rng) {
         5 => s.number = rng.below(2000) as f64 / 2.,
         6 => s.most = 10f64.powi(1 + rng.below(3) as i32),
         7 => s.open = Some(rng.below(6)).filter(|&i| i < 5),
+        8 => s.several = (0..rng.below(4)).map(|_| rng.below(6)).collect(),
+        9 => s.code = ["", "12", "1234", "12-34-56", "abc"][rng.below(5)].to_string(),
+        10 => s.time = Time::new(rng.below(25) as u8, rng.below(60) as u8, 0),
+        11 => s.error = [None, Some("Wrong"), Some("")][rng.below(3)].map(str::to_string),
         _ => (s.cents, s.tip) = (rng.below(2) == 0, rng.below(2) == 0),
     }
     s.number = s.number.min(s.most);
@@ -141,8 +157,8 @@ fn change(s: &mut State, rng: &mut Rng) {
 
 /// Does what a user may.
 fn act(ui: &mut Ui, rng: &mut Rng) {
-    let at = point(rng.below(420) as f32, rng.below(1100) as f32);
-    match rng.below(7) {
+    let at = point(rng.below(420) as f32, rng.below(1400) as f32);
+    match rng.below(8) {
         0..3 => {
             ui.dispatch(Event::MouseDown { pos: at });
             if rng.below(3) == 0 {
@@ -154,8 +170,10 @@ fn act(ui: &mut Ui, rng: &mut Rng) {
             ui.dispatch(Event::MouseMove { pos: at });
         }
         4 => ui.focus_next(),
+        5 => _ = ui.edit(organza::EditCommand::Insert(["1", "a", "20", ":"][rng.below(4)].into())),
         _ => {
-            let keys = ["down", "up", "right", "left", "home", "end", "enter", "space", "escape", "pageup"];
+            let keys =
+                ["down", "up", "right", "left", "home", "end", "enter", "space", "escape", "pageup", "backspace"];
             let _ = ui.key(&organza::Key { name: keys[rng.below(keys.len())].into(), ..Default::default() });
         }
     }
@@ -180,10 +198,12 @@ fn a_page_drawn_again_from_its_state_is_the_page_made_anew() {
                 continue;
             }
             // Nothing is open, pointed at or focused in a page that is new.
-            ui.dispatch(Event::MouseMove { pos: point(419., 1099.) });
+            ui.dispatch(Event::MouseMove { pos: point(419., 1399.) });
             ui.blur();
             ui.prepare();
             ui.overlays().into_iter().for_each(|id| ui.close_overlay(id));
+            // A time that is half typed is in no state yet. It gives way to one that is.
+            view.update(&mut ui, |s| s.time = s.time.or(Time::new(12, 0, 0)));
             ui.prepare();
             let state = view.read(State::clone);
             let mut anew = window(&View::new(state.clone(), draw));
@@ -219,6 +239,9 @@ fn unheard(dark: &bool, _: &View<bool>) -> El {
         theme.disclosure("More", text("Less"), false, |_, _| {}),
         theme.accordion(pages("Part"), Some(1), |_, _| {}),
         theme.date_picker(Some(march), &options, |_, _| {}),
+        theme.field("Several", theme.multi_select(&NAMES, vec![1, 2], |_, _| {})).hint("Any").into(),
+        theme.code_field("0000", "12", |_, _| {}),
+        theme.time_field(None, &TimeOptions::default(), |_, _| {}),
         theme.tabs(pages("Page"), 0, |_, _| {}),
     ];
     let panes = [div().size_full().bg(theme.hover), div().size_full().bg(theme.pressed)];

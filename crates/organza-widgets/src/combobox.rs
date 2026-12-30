@@ -4,14 +4,12 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
 
-use organza::{
-    Anchor, AnchorAlign, Canvas, Color, El, Key, Lasting, Local, NodeId, Overlay, PointerButton, Slot, Ui, canvas, div,
-    point,
-};
+use organza::{Canvas, El, Key, Lasting, Local, NodeId, PointerButton, Slot, Ui, canvas, div};
 
 use crate::callback::Callback;
-use crate::find::{Found, Name, ROW};
+use crate::find::{Found, Name};
 use crate::select::chevron;
+use crate::theme::DISABLED;
 use crate::value::{Given, Show};
 use crate::{Theme, Value};
 
@@ -19,8 +17,6 @@ use crate::{Theme, Value};
 const WIDTH: f32 = 200.;
 /// The room for the arrow at the right.
 const ARROW: f32 = 30.;
-/// The most options in view.
-const MOST: f32 = 8.;
 
 struct Combo {
     theme: Given<Theme>,
@@ -54,25 +50,11 @@ impl Combo {
                 }
             });
         let back = self.clone();
-        let panel = div()
-            .flex_col()
-            .h(list.height().min(MOST * ROW))
-            .bg(self.theme.get().surface)
-            .border(1.)
-            .border_color(self.theme.get().border)
-            .rounded(self.theme.get().radius)
-            .shadow(Color::BLACK.opacity(0.2), point(0., 4.), 16., 0.)
-            // The field keeps the focus, whatever is pressed here.
-            .on_press(move |ui, _, _| {
-                if let Some(field) = back.field.get().filter(|_| back.list(ui).is_some()) {
-                    ui.focus(field);
-                }
-                true
-            })
-            .child(list.el().flex_1().min_h_0());
-        let anchor = Anchor { node: root, gap: 4., align: AnchorAlign::Start, match_width: true };
-        let panel =
-            ui.open_overlay(panel, Overlay { modal: false, on_dismiss: None, owner: Some(root), anchor: Some(anchor) });
+        let panel = list.drop_under(ui, root, move |ui| {
+            if let Some(field) = back.field.get().filter(|_| back.list(ui).is_some()) {
+                ui.focus(field);
+            }
+        });
         *self.open.borrow_mut() = Some((panel, list.clone()));
         self.expanded(ui, true);
         // A focus that comes and goes between two frames is not told to the field.
@@ -116,11 +98,9 @@ impl Combo {
     /// The user typed: finds what fits.
     fn typed(self: &Rc<Self>, ui: &mut Ui, field: NodeId) {
         let Some(query) = ui.input_text(field).map(str::to_string) else { return };
-        let Some(list) = self.open(ui) else { return };
-        list.find(ui, &query);
-        if let Some((panel, _)) = self.list(ui) {
-            let height = list.height().min(MOST * ROW);
-            ui.set_style(panel, |s| s.size.height = organza::style::Dimension::Length(height));
+        self.open(ui);
+        if let Some((panel, list)) = self.list(ui) {
+            list.find_in(ui, panel, &query);
         }
     }
 
@@ -219,8 +199,16 @@ impl Theme {
         let arrow = canvas(move |c: &mut Canvas| chevron(c, ink)).w(10.).h(6.);
         let arrow =
             div().absolute().right(1.).top(0.).bottom(0.).w(ARROW).flex().items_center().justify_center().child(arrow);
-        div().local(&combo).slot(&root).relative().w(WIDTH).min_w_0().child(field).child(arrow).on_press(
-            move |ui, _, press| {
+        div()
+            .local(&combo)
+            .slot(&root)
+            .relative()
+            .w(WIDTH)
+            .min_w_0()
+            .disabled_opacity(DISABLED)
+            .child(field)
+            .child(arrow)
+            .on_press(move |ui, _, press| {
                 let pressed = pressed.get();
                 if press.button == PointerButton::Primary
                     && let Some(field) = pressed.field.get()
@@ -229,8 +217,7 @@ impl Theme {
                     pressed.open(ui);
                 }
                 false
-            },
-        )
+            })
     }
 }
 
@@ -290,6 +277,20 @@ mod tests {
         click(&mut ui, point(row.bounds.x + 20., row.bounds.y + 10.));
         assert_eq!((ui.input_text(field), log.borrow().as_slice()), (Some("Prague"), &[4][..]));
         assert_eq!((rows(&ui).len(), ui.focused()), (0, Some(field)));
+    }
+
+    #[test]
+    fn a_list_with_room_for_all_of_its_options_does_not_scroll() {
+        let mut ui = page(0, &Log::default());
+        let field = field(&ui);
+        click_on(&mut ui, field);
+        let views =
+            |ui: &Ui| ui.access_tree().into_iter().filter(|n| n.role == organza::Role::List).collect::<Vec<_>>();
+        let fits = |ui: &Ui| ui.scroll_metrics(views(ui)[0].id).is_some_and(|m| m.content.h <= m.view.h);
+        assert!(fits(&ui));
+        ui.set_input_text(field, "");
+        typed(&mut ui, "p");
+        assert!(fits(&ui), "nor after a search");
     }
 
     #[test]

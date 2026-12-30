@@ -11,6 +11,7 @@ use crate::Theme;
 use crate::callback::Callback;
 use crate::rows::{self, Listed, Rows};
 use crate::select::chevron;
+use crate::theme::DISABLED;
 use crate::value::Given;
 
 /// The height of a row, and of the titles.
@@ -179,6 +180,7 @@ impl Table {
             .border(1.)
             .border_color(theme.border)
             .rounded(theme.radius)
+            .disabled_opacity(DISABLED)
             .child(div().flex_shrink_0().overflow_hidden().border_b(1.).border_color(theme.border).child(head))
             .child(theme.thumbed(&state.rows.view, view).flex_1().min_h_0())
     }

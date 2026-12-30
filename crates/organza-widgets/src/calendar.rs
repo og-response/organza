@@ -7,6 +7,7 @@ use organza::{Canvas, Cursor, El, Key, Lasting, Local, NodeId, Role, Slot, Ui, c
 
 use crate::callback::Callback;
 use crate::select::chevron;
+use crate::theme::DISABLED;
 use crate::value::{Given, Show};
 use crate::{Date, Theme, Value};
 
@@ -363,7 +364,9 @@ impl Theme {
             .border(1.)
             .border_color(self.border)
             .hover_border_color(self.muted)
+            .invalid_border_color(self.danger)
             .focus_ring(self.focus, 2., 0.)
+            .disabled_opacity(DISABLED)
             .child(label)
             .child(canvas(move |c: &mut Canvas| page(c, ink)).flex_shrink_0().size(16.))
             .on_click(move |ui, field| press.get().open(ui, field))
@@ -490,6 +493,7 @@ impl Theme {
         let keys = shared.clone();
         let el = div()
             .local(&shared)
+            .disabled_opacity(DISABLED)
             .flex_col()
             .flex_shrink_0()
             .w(7. * DAY)

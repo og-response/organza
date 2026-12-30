@@ -4,6 +4,7 @@ use organza::text::TextStyle;
 use organza::{El, text_input};
 
 use crate::Theme;
+use crate::theme::DISABLED;
 
 /// The padding above and below the text, in logical pixels.
 const PADDING: f32 = 8.;
@@ -33,6 +34,8 @@ impl Theme {
             .border_color(self.border)
             .hover_border_color(self.muted)
             .focus_border_color(self.focus)
+            .invalid_border_color(self.danger)
+            .disabled_opacity(DISABLED)
             .selection_color(self.focus.opacity(SELECTED))
             .text_size(self.text_size)
             .text_color(self.text)

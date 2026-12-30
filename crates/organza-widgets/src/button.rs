@@ -4,6 +4,7 @@ use organza::text::TextStyle;
 use organza::{Color, Cursor, El, IconId, Role, div, icon, text};
 
 use crate::Theme;
+use crate::theme::DISABLED;
 
 /// The padding above and below the label, in logical pixels.
 const PADDING: f32 = 8.;
@@ -30,6 +31,13 @@ impl Theme {
             self.accent.opacity(0.7),
             self.accent,
         )
+    }
+
+    /// A button in the danger colour, for what cannot be taken back, such as
+    /// Delete. Its words are light or dark, whichever is easier to read on it.
+    pub fn danger_button(&self, label: &str) -> El {
+        let ink = ink_on(self.danger, [self.on_accent, self.text]);
+        self.button_with(label, self.danger, ink, self.danger.opacity(0.85), self.danger.opacity(0.7), self.danger)
     }
 
     /// A square button with an icon and no words, as high as a button with a
@@ -71,7 +79,24 @@ impl Theme {
             .hover_bg(hover)
             .active_bg(pressed)
             .focus_ring(self.focus, 2., 0.)
+            .disabled_opacity(DISABLED)
     }
+}
+
+/// How much light a colour gives, from 0 for black to 1 for white.
+fn light(color: Color) -> f32 {
+    let linear = |v: f32| if v <= 0.040_45 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) };
+    0.2126 * linear(color.r) + 0.7152 * linear(color.g) + 0.0722 * linear(color.b)
+}
+
+/// The one of two inks that stands out more from `fill`.
+fn ink_on(fill: Color, inks: [Color; 2]) -> Color {
+    let contrast = |ink: Color| {
+        let (a, b) = (light(fill) + 0.05, light(ink) + 0.05);
+        a.max(b) / a.min(b)
+    };
+    let [first, second] = inks;
+    if contrast(first) >= contrast(second) { first } else { second }
 }
 
 #[cfg(test)]
@@ -104,6 +129,24 @@ mod tests {
         let (b, t) =
             (ui.bounds(widget(&ui)).expect("laid out"), ui.bounds(child(&ui, widget(&ui), 0)).expect("laid out"));
         assert!((t.x + t.w / 2. - (b.x + b.w / 2.)).abs() < 0.5, "centred across: {t:?} in {b:?}");
+    }
+
+    #[test]
+    fn a_danger_button_has_words_that_stand_out_from_its_fill() {
+        for (theme, ink) in [(Theme::light(), Color::WHITE), (Theme::dark(), organza::rgb(0x0f172a))] {
+            assert_eq!(super::ink_on(theme.danger, [theme.on_accent, theme.text]), ink);
+            let ui = ui_with(theme.danger_button("Delete"));
+            assert!(filled_with(&ui, widget(&ui), theme.danger));
+        }
+    }
+
+    #[test]
+    fn a_disabled_button_is_faded_once() {
+        let theme = Theme::light();
+        let ui = ui_with(theme.primary_button("Save").disabled(true));
+        assert!(filled_with(&ui, widget(&ui), theme.accent.opacity(0.5)));
+        let ui = ui_with(theme.primary_button("Save").disabled(true).opacity(0.5));
+        assert!(filled_with(&ui, widget(&ui), theme.accent.opacity(0.5)), "the app may have faded it too");
     }
 
     #[test]

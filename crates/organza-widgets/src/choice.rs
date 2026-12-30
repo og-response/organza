@@ -6,6 +6,7 @@ use std::rc::Rc;
 use organza::{AccessValue, El, Key, Lasting, Local, Role, Slot, Ui};
 
 use crate::callback::Callback;
+use crate::theme::DISABLED;
 use crate::value::{Given, Show};
 use crate::{Theme, Value};
 
@@ -64,7 +65,7 @@ impl<D: Fn(&mut Ui, usize, bool) + 'static> Choice<D> {
 
     /// Makes `el`, which holds all that shows the choice, keep it when a view draws the widget again.
     pub(crate) fn root(&self, el: El) -> El {
-        el.local(&self.0)
+        el.local(&self.0).disabled_opacity(DISABLED)
     }
 }
 

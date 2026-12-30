@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use organza::{El, Menu, MenuItem, NodeId, Ui, div, point};
 
 use crate::test_support::*;
-use crate::{CalendarOptions, Column, Date, DrawerSide, Theme, Tone, TreeItem, Value};
+use crate::{CalendarOptions, Column, Confirm, Date, DrawerSide, Theme, TimeOptions, Tone, TreeItem, Value};
 
 /// The counts of a widget.
 #[derive(Debug, PartialEq, Eq)]
@@ -103,6 +103,19 @@ fn cost_of_meter(t: &Theme) -> Cost {
     cost(t.meter(&value, 0. ..=1., 0. ..=0.8), move |ui, _| value.set(ui, 0.9))
 }
 
+/// A field with a hint, and an error in its place.
+fn cost_of_field(t: &Theme) -> Cost {
+    let wrong = Value::new(None);
+    let field = t.field("One", t.text_field("")).hint("Two").error(&wrong);
+    cost(field.into(), move |ui, _| wrong.set(ui, Some("Six".into())))
+}
+
+/// A press on the field, and a digit.
+fn type_in(ui: &mut Ui, id: NodeId) {
+    press_on(&[])(ui, id);
+    ui.edit(organza::EditCommand::Insert("2".into()));
+}
+
 /// A rolling number, and a change of both of its digits.
 fn cost_of_rolling_number(t: &Theme) -> Cost {
     let value = Value::new(18.);
@@ -135,6 +148,10 @@ fn all() -> Vec<(&'static str, Cost)> {
         ("accordion", cost(t.accordion(pages(), Some(0), |_, _| {}), press_on(&[2, 0]))),
         ("number field", cost(t.number_field(1., 0. ..=9., 1., |_, _| {}), press_on(&[1, 0]))),
         ("combobox", cost(t.combobox(&WORDS, 0, |_, _| {}), press_on(&[0]))),
+        ("multi select", cost(t.multi_select(&WORDS, vec![0], |_, _| {}), press_on(&[1]))),
+        ("field", cost_of_field(&t)),
+        ("code field", cost(t.code_field("000-000", "1", |_, _| {}), type_in)),
+        ("time field", cost(t.time_field(None, &TimeOptions::default(), |_, _| {}), type_in)),
         ("table", cost(table(&t).el().w(300.).h(200.), press_on(&[1, 0, 0, 2]))),
         ("tree", cost(tree(&t).el().w(300.).h(200.), press_on(&[0, 0, 2]))),
         ("split pane", cost(t.split_row(div(), div(), 90., 50. ..=200., |_, _| {}).w(300.).h(50.), press_on(&[2]))),
@@ -154,6 +171,7 @@ fn all() -> Vec<(&'static str, Cost)> {
         ("command palette", cost_over(|ui, _| _ = t.open_palette(ui, commands(), "Find"))),
         ("popover", cost_over(|ui, id| _ = t.open_popover(ui, id, div().h(20.)))),
         ("dialog", cost_over(|ui, _| _ = t.open_dialog(ui, div().h(20.)))),
+        ("question", cost_over(|ui, _| _ = t.open_confirm(ui, Confirm::new("One", "Two", |_| {})))),
         ("drawer", cost_over(|ui, _| _ = t.open_drawer(ui, DrawerSide::Left, div().h(20.)))),
         ("toast", cost_over(|ui, _| t.toasts().show(ui, "Saved"))),
     ]
@@ -178,7 +196,11 @@ fn every_widget_costs_what_the_table_says() {
         ("disclosure", budget(6, 7, 6, 11, 8)),
         ("accordion", budget(19, 24, 10, 35, 8)),
         ("number field", budget(8, 8, 0, 4, 1)),
-        ("combobox", budget(5, 6, 43, 22, 1)),
+        ("combobox", budget(5, 6, 44, 21, 1)),
+        ("multi select", budget(11, 10, 44, 21, 1)),
+        ("field", budget(5, 7, 0, 2, 1)),
+        ("code field", budget(20, 10, 9, 13, 1)),
+        ("time field", budget(9, 13, 2, 9, 1)),
         ("table", budget(35, 39, 0, 1, 1)),
         ("tree", budget(41, 38, 0, 1, 1)),
         ("split pane", budget(7, 2, 0, 1, 1)),
@@ -198,6 +220,7 @@ fn every_widget_costs_what_the_table_says() {
         ("command palette", budget(17, 20, 28, 20, 1)),
         ("popover", budget(2, 2, 9, 9, 9)),
         ("dialog", budget(8, 3, 12, 3, 1)),
+        ("question", budget(14, 19, 18, 19, 1)),
         ("drawer", budget(9, 3, 13, 31, 15)),
         ("toast", budget(3, 7, 4, 16, 11)),
     ];
@@ -220,6 +243,10 @@ fn a_page_of_every_widget_rests() {
         .child(t.accordion(WORDS.map(|word| (word, div())), None, |_, _| {}))
         .child(t.number_field(1., 0. ..=9., 1., |_, _| {}))
         .child(t.combobox(&WORDS, 0, |_, _| {}))
+        .child(t.multi_select(&WORDS, vec![0, 2], |_, _| {}))
+        .child(t.field("One", t.text_field("")).error(Some("Two")))
+        .child(t.code_field("00-00", "12", |_, _| {}))
+        .child(t.time_field(None, &TimeOptions::default(), |_, _| {}))
         .child(t.date_picker(date(), &CalendarOptions::default(), |_, _| {}))
         .child(t.calendar(date(), &CalendarOptions::default(), |_, _| {}))
         .child(table(&t).el().h(100.))
