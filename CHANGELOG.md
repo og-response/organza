@@ -30,6 +30,7 @@ and [ROADMAP.md](ROADMAP.md#done).
 - A colour picker: `Theme::color_picker`, and its panel on the page, `Theme::color_panel`, with `ColorOptions` for an opacity
   and ready colours. A `Color` is read from its code, as in `"#2f6fed".parse()`, and written as one. New for that:
   `El::rounded_corners`.
+- After Escape or `Ui::blur`, Tab goes on from the node that had the focus, and not from the start of the page.
 - Eleven small widgets: `Theme::icon_button`, `Theme::text_area`, `Theme::card` with `Theme::group_box`, `Theme::divider`,
   `Theme::avatar`, `Theme::badge`, `Theme::key_cap`, `Theme::meter`, `Theme::skeleton`, `Theme::callout` and
   `Theme::empty_state`. `Tone` says what a badge or a callout is about. None asks for a frame at rest.
