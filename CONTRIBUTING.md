@@ -62,6 +62,8 @@ RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
   rules, and `localtime_r`, which all Unix systems have, in `src/time.rs`.
 - **Docs.** Public items have doc comments. A new feature gets a section in
   [docs/GUIDE.md](docs/GUIDE.md).
+- **The skill.** After a change of the public API run `node skills/api.mjs` and `node skills/check.mjs`: AI agents write
+  apps from [skills/organza](skills/organza/SKILL.md), and its list of names and its examples must stay true.
 - **Speed.** A change on a hot path (layout, encoding, patching, text) says what
   it costs. `organza-perf` measures it; see [BENCHMARKS.md](BENCHMARKS.md).
 

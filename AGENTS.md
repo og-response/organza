@@ -1,0 +1,56 @@
+# For AI agents that change Organza
+
+This file is for work **on** Organza. To write an app **with** it, read [skills/organza/SKILL.md](skills/organza/SKILL.md)
+instead.
+
+Organza is a retained GPU UI framework: a tree of nodes is mounted once, setters change single nodes, and a frame then does
+only the work for what changed. No library crate depends on a crate from somebody else.
+
+## Run
+
+```sh
+cargo check -p organza --all-targets                       # while you work, for the crate you change
+cargo test -p organza                                      # needs no GPU, no window and no fonts
+cargo fmt --all --check                                    # these four are what CI runs
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
+```
+
+**Show nothing on the screen.** Somebody works at this computer. Tests with a window open it wholly transparent, with
+`crates/organza-macos/tests/unseen/mod.rs`. Do not set `ORGANZA_SHOW_WINDOWS`, and do not start an app or `organza-perf`
+without `--headless`. To see what you changed, draw it with `Headless` and look at the picture.
+
+## Where things are
+
+| Path | What it holds |
+| --- | --- |
+| `crates/organza` | The core: tree, styles, layout, text, input, scene. `#![forbid(unsafe_code)]` |
+| `crates/organza-widgets` | Buttons, fields and the rest, drawn from a `Theme` |
+| `crates/organza-markdown`, `crates/organza-files` | Markdown as selectable text, and folders |
+| `crates/organza-shell` | What the windows of all systems share |
+| `crates/organza-macos`, `-windows`, `-linux` | One system each: window, renderer, text. The FFI is here |
+| `crates/organza-desktop` | What an app uses: the crate of the system it runs on |
+| `skills/organza` | The skill for people who write apps |
+| `site` | The website: [site/README.md](site/README.md), and the design rules in `.claude/skills/organza-site` |
+
+[docs/DESIGN.md](docs/DESIGN.md) says how it works and why. [docs/INVARIANTS.md](docs/INVARIANTS.md) lists what the core
+relies on: read it before you change layout, layers or text.
+
+## What a change needs
+
+- A bug fix has a test that fails without the fix. A rule that always holds is a property test: `crates/organza/src/props.rs`.
+- A public item has a doc comment whose first sentence says what it does. The skill shows that sentence alone.
+- A new feature has a section in [docs/GUIDE.md](docs/GUIDE.md) and a line under `Unreleased` in [CHANGELOG.md](CHANGELOG.md).
+- `unsafe` only in the crates of the systems and in `organza-files`, small, and with the reason why it is sound.
+- No new dependency.
+- A change on a hot path says what it costs, measured with `organza-perf --headless --auto`.
+
+After a change of the public API, also bring the skill up to date and prove that its examples still build:
+
+```sh
+node skills/api.mjs       # writes references/api.md from the compiler; --check only compares
+node skills/check.mjs     # builds every example of the skill and the starter project, and runs their tests
+```
+
+[CONTRIBUTING.md](CONTRIBUTING.md) has the rest, and how to write a commit.

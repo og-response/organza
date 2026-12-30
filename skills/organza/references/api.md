@@ -1,0 +1,1568 @@
+# Organza: every public name
+
+Written by `node skills/api.mjs` from the sources: do not change it by hand. If a method is not here, it does not exist.
+Search it before you write a call (`grep -n "padding" api.md`). A method that starts with a dot is called on a value of
+the type above it. If no result is shown, it gives the value back, so calls chain. Lengths are `f32` in points.
+
+## organza
+
+The core: nodes, styles, text, input. The same on every system.
+
+- `div() -> El` An empty box with no paint, text or children.
+- `text(s: impl Into<String>) -> El` A text leaf.
+- `rich_text<I, S>(spans: I) -> El where I: IntoIterator<Item = S>, S: Into<Span>` A paragraph of spans, one text leaf.
+- `span(s: impl Into<String>) -> Span` A span with no style of its own: the text's style applies to it.
+- `text_input(initial: &str) -> El` An editable text: one line, or a box of lines with `El::multiline`.
+- `img(id: ImageId) -> El` An image drawn in the element's padding box.
+- `icon(id: IconId) -> El` An icon drawn in the element's content box, fitted and centred with its aspect kept.
+- `canvas(paint: impl Fn(&mut Canvas<'_>)) -> El` A node drawn by `paint`: lines, shapes and arcs, see `crate::Canvas`.
+- `icons::CHECK: &str` A check mark.
+- `icons::CLOSE: &str` A cross, as on a close button.
+- `icons::PLUS: &str` A plus sign.
+- `icons::CHEVRON_DOWN: &str` A chevron pointing down.
+- `icons::ARROW_RIGHT: &str` An arrow pointing right.
+- `icons::HEART: &str` A heart.
+- `icons::STAR: &str` A five-point star.
+- `icons::INFO: &str` An information sign: a circle with an i.
+- `icons::EYE: &str` An open eye.
+- `icons::SEARCH: &str` A magnifying glass.
+- `icons::LOCK: &str` A padlock.
+- `icons::BOLT: &str` A lightning bolt.
+- `icons::CLOCK: &str` A clock face.
+- `icons::FOLDER: &str` A folder.
+- `icons::WIFI: &str` Wi-Fi signal arcs.
+- `icons::USER: &str` A person's head and shoulders.
+- `icons::DOWNLOAD: &str` A download arrow above a tray.
+- `icons::WARNING: &str` A warning triangle with an exclamation mark.
+- `icons::MAIL: &str` An envelope.
+- `icons::SPARKLE: &str` A four-point sparkle.
+- `icons::ALL: &[(&str, &str)]` Every icon, as (name, svg).
+- `type menu::Action = Rc<dyn Fn(&mut Ui)>` The handler of a menu item.
+- `menu::shortcut(menus: &[Menu], ui: &Ui, key: &Key) -> Option<Action>` The handler of the enabled item that `key` runs: the first enabled item in menu order whose shortcut is `key`.
+- `menu::has_shortcut(menus: &[Menu], key: &Key) -> bool` Whether some item of `menus` has `key` as its shortcut, enabled or not.
+- `text::SUBPIXEL_VARIANTS: f32` The number of horizontal phases a glyph is rasterised at within one device pixel.
+- `press(ui: &mut Ui, app: &mut dyn App, menus: &[Menu], key: &Key) -> bool` Gives `key` to the Ui, then to the app, and when neither uses it, runs the enabled menu item whose shortcut it is.
+- `hsla(h: f32, s: f32, l: f32, a: f32) -> Color` HSL with hue, saturation and lightness in 0..=1, as GPUI's `hsla`.
+- `rgb(hex: u32) -> Color` An opaque colour from `0xRRGGBB`.
+- `rgba(hex: u32) -> Color` A colour from `0xRRGGBBAA`, with straight alpha.
+- `FONT_BOLD: u16` A bold font weight, 700, for `El::font_weight`.
+- `FONT_MEDIUM: u16` A medium font weight, 500, for `El::font_weight`.
+- `FONT_SEMIBOLD: u16` A semibold font weight, 600, for `El::font_weight`.
+- `KEY_NAMES: &[&str]` The names of the keys that are not characters.
+- `is_key_name(name: &str) -> bool` Whether `name` is a key name that `Key` has: one character, or one of `KEY_NAMES`.
+- `point(x: f32, y: f32) -> Point` A `Point` from its coordinates.
+- `size(w: f32, h: f32) -> Size` A `Size` from its width and height.
+- `MAX_IMAGE_SIDE: u32` The largest side of an image, in pixels.
+
+### El
+
+A description of a node and its children, mounted once with `Ui::append`.
+
+- `.role(role: Role)` Sets the role of the node.
+- `.access_label(label: impl Into<String>)` Sets the label of the node, the name a screen reader says.
+- `.access_value(value: AccessValue)` Sets the value of the node.
+- `.access_help(help: impl Into<String>)` Sets the help text of the node.
+- `.access_hidden()` Leaves the node, and all it holds, out of the access tree.
+- `.access_disabled()` Tells a screen reader that the node cannot be used now.
+- `.access_selected(selected: bool)` Tells a screen reader whether the node is chosen in its list.
+- `.access_expanded(expanded: bool)` Tells a screen reader that the node opens and closes something on the page, and whether that is open.
+- `.child(child: impl Into<El>)` Appends `child` as the last child.
+- `.children<I: IntoIterator<Item = E>, E: Into<El>>(children: I)` Appends each of `children`, in order.
+- `.when(condition: bool, f: impl FnOnce(Self) -> Self)` Applies `f` when `condition` is true, and returns the element unchanged otherwise.
+- `.slot(slot: &Slot)` Stores the node's id in `slot` when the element is mounted.
+- `.style(f: impl FnOnce(&mut Style))` Changes the layout style directly, for the properties the other methods do not cover.
+- `.flex()` Makes the node a flex container, with its children in a row unless `El::flex_col` is used.
+- `.flex_col()` Makes the node a flex container whose children stack in a column.
+- `.flex_row()` Makes the node a flex container whose children lie in a row.
+- `.flex_wrap()` Makes the node a flex container whose children wrap onto new lines.
+- `.grid_columns(tracks: impl IntoIterator<Item = Track>)` Makes the node a grid container with these columns.
+- `.grid_cols(n: usize)` Makes the node a grid container with `n` equal columns.
+- `.grid_rows(tracks: impl IntoIterator<Item = Track>)` Sets the first rows of the grid.
+- `.col_span(n: usize)` How many columns the node takes in its grid.
+- `.row_span(n: usize)` How many rows the node takes in its grid.
+- `.col_start(n: usize)` The column the node starts in, counted from 1, as in CSS.
+- `.hidden()` Hides the node and its subtree from layout and paint.
+- `.flex_1()` Lets the node grow and shrink with the free space of its flex parent, from a basis of 0.
+- `.flex_grow()` Lets the node take a share of the free space of its flex parent, with grow factor 1.
+- `.flex_shrink_0()` Stops the node from shrinking in its flex parent.
+- `.items_center()` Centres the children across the cross axis, or in height in a grid.
+- `.items_start()` Aligns the children to the start of the cross axis, or of the height in a grid.
+- `.items_end()` Aligns the children to the end of the cross axis, or of the height in a grid.
+- `.items_baseline()` Aligns the children on their text baselines: that of the first line in each.
+- `.justify_center()` Centres the children on the main axis.
+- `.justify_end()` Packs the children at the end of the main axis.
+- `.justify_between()` Spreads the children apart, with the free space between them.
+- `.gap(v: f32)` Sets a gap of `v` logical pixels between the children, and between the rows and the columns of a grid.
+- `.gap_x(v: f32)` Sets a gap of `v` logical pixels between columns.
+- `.gap_y(v: f32)` Sets a gap of `v` logical pixels between rows.
+- `.w(v: f32)` Sets the width in logical pixels.
+- `.h(v: f32)` Sets the height in logical pixels.
+- `.size(v: f32)` Sets the width and the height to `v` logical pixels each.
+- `.w_full()` Makes the width the full width of the parent.
+- `.h_full()` Makes the height the full height of the parent.
+- `.size_full()` Makes the width and the height the full size of the parent.
+- `.w_frac(f: f32)` Makes the width the fraction `f` of the parent's width: 0.5 is half, 1 is all of it.
+- `.min_w(v: f32)` Sets the minimum width in logical pixels.
+- `.min_h(v: f32)` Sets the minimum height in logical pixels.
+- `.min_w_0()` Lets the width shrink to 0, so a flex item can be narrower than its content.
+- `.min_h_0()` Lets the height shrink to 0.
+- `.max_w(v: f32)` Sets the maximum width in logical pixels.
+- `.max_h(v: f32)` Sets the maximum height in logical pixels.
+- `.p(v: f32)` Sets the padding on all four sides, in logical pixels.
+- `.px(v: f32)` Sets the padding on the left and right sides, in logical pixels.
+- `.py(v: f32)` Sets the padding on the top and bottom sides, in logical pixels.
+- `.pt(v: f32)` Sets the padding on the top side, in logical pixels.
+- `.pr(v: f32)` Sets the padding on the right side, in logical pixels.
+- `.pb(v: f32)` Sets the padding on the bottom side, in logical pixels.
+- `.pl(v: f32)` Sets the padding on the left side, in logical pixels.
+- `.border_all(v: f32)` Sets the border width on all four sides, in logical pixels.
+- `.border_x(v: f32)` Sets the border width on the left and right sides, in logical pixels.
+- `.border_y(v: f32)` Sets the border width on the top and bottom sides, in logical pixels.
+- `.border_t(v: f32)` Sets the border width on the top side, in logical pixels.
+- `.border_r(v: f32)` Sets the border width on the right side, in logical pixels.
+- `.border_b(v: f32)` Sets the border width on the bottom side, in logical pixels.
+- `.border_l(v: f32)` Sets the border width on the left side, in logical pixels.
+- `.border(v: f32)` Sets the border width on all four sides, in logical pixels.
+- `.relative()` Places the node in the normal flow, offset by its insets.
+- `.absolute()` Takes the node out of the flow.
+- `.top(v: f32)` Sets the top inset in logical pixels: the distance from the top of the parent's box.
+- `.right(v: f32)` Sets the right inset in logical pixels: the distance from the right of the parent's box.
+- `.bottom(v: f32)` Sets the bottom inset in logical pixels: the distance from the bottom of the parent's box.
+- `.left(v: f32)` Sets the left inset in logical pixels: the distance from the left of the parent's box.
+- `.overflow_y_scroll()` Children scroll vertically in their own layer.
+- `.overflow_x_scroll()` Children scroll sideways in their own layer.
+- `.overflow_scroll()` Children scroll both ways in their own layer.
+- `.overflow_hidden()` Children are clipped to the padding box.
+- `.layer()` Children are encoded in their own layer: changes inside do not re-encode the parent's layer.
+- `.bg(c: Color)` Sets the background colour.
+- `.border_color(c: Color)` Sets the border colour.
+- `.rounded(r: f32)` Rounds the corners with radius `r` in logical pixels.
+- `.rounded_full()` Rounds the corners as far as they go, so a square becomes a circle.
+- `.opacity(o: f32)` Sets the opacity, from 0 to 1.
+- `.object_fit(fit: Fit)` How the image fits the box: stretched by default, see `Fit`.
+- `.shadow(color: Color, offset: Point, blur: f32, spread: f32)` A soft shadow, as CSS `box-shadow`: the box moved by `offset`, grown by `spread` (negative shrinks it) and blurred by `blur`.
+- `.shadows(shadows: impl Into<Shadows>)` The shadows of the box, as CSS `box-shadow` with a list: the first is on top.
+- `.bg_gradient(angle_degrees: f32, from: Color, to: Color)` A linear gradient fill from `from` to `to`, as CSS: 0 degrees runs to the top, 90 to the right.
+- `.transition(timing: impl Into<Timing>)` Runs changes of paint over `timing`, such as hover paint.
+- `.enter_from(f: impl FnOnce(&mut Paint))` Starts the node from the paint `f` makes of its own, and moves it to its own paint with its transition.
+- `.animate(timing: impl Into<Timing>, f: impl FnMut(&mut Ui, NodeId, f32))` Calls `f` each frame with the position of `timing` from 0 to 1, from the node's first frame.
+- `.animate_loop(timing: impl Into<Timing>, f: impl FnMut(&mut Ui, NodeId, f32))` Like `El::animate`, but starts over at the end of each round.
+- `.scale(scale: f32)` Moves the node by `scale` about the centre of its box, and everything in it.
+- `.rotate(degrees: f32)` Turns the node and everything in it by `degrees` clockwise about the centre of its box: its fill, border and shadows, its text, icons and images, and its children, with the cut of the node if it clips.
+- `.translate(x: f32, y: f32)` Moves the node and everything in it by `x` and `y` logical pixels.
+- `.hover_bg(c: Color)` The background shown while the pointer is over the node.
+- `.hover_bg_gradient(angle_degrees: f32, from: Color, to: Color)` The gradient shown while the pointer is over the node, as `El::bg_gradient`.
+- `.hover_scale(scale: f32)` The scale shown while the pointer is over the node.
+- `.hover_translate(x: f32, y: f32)` The translation shown while the pointer is over the node.
+- `.active_bg(c: Color)` The background shown from a primary mouse down on the node, or on one of its descendants, until the mouse goes up or leaves the window.
+- `.active_bg_gradient(angle_degrees: f32, from: Color, to: Color)` The gradient shown while the node is pressed, as `El::bg_gradient`.
+- `.active_border_color(c: Color)` The border colour shown while the node is pressed.
+- `.active_scale(scale: f32)` The scale shown while the node is pressed.
+- `.active_translate(x: f32, y: f32)` The translation shown while the node is pressed.
+- `.active_shadows(shadows: impl Into<Shadows>)` The shadows shown while the node is pressed, in place of all the base ones.
+- `.cursor(cursor: Cursor)` The pointer shape over the node.
+- `.hover_border_color(c: Color)` The border colour shown while the pointer is over the node.
+- `.hover_shadow(color: Color, offset: Point, blur: f32, spread: f32)` The shadow shown while the pointer is over the node, as `El::shadow`.
+- `.hover_shadows(shadows: impl Into<Shadows>)` The shadows shown while the pointer is over the node, in place of all the base ones.
+- `.hover_text_color(c: Color)` The colour of the text and the icons in the node while the pointer is over it.
+- `.active_text_color(c: Color)` The colour of the text and the icons in the node while it is pressed, as `El::hover_text_color`.
+- `.focus_text_color(c: Color)` The colour of the text and the icons in the node while it has the focus from the keyboard, as `El::hover_text_color`.
+- `.text_size(size: f32)` Sets the font size in logical pixels.
+- `.text_xs()` Sets the font size to 12 logical pixels.
+- `.text_sm()` Sets the font size to 14 logical pixels.
+- `.text_base()` Sets the font size to 16 logical pixels.
+- `.text_lg()` Sets the font size to 18 logical pixels.
+- `.text_xl()` Sets the font size to 20 logical pixels.
+- `.text_color(c: Color)` Sets the colour of the text, or the tint of an icon.
+- `.font_weight(w: u16)` Sets the font weight on the CSS scale: 400 is regular and 700 bold.
+- `.font_family(family: &str)` Sets the font family by name, as the text backend knows it.
+- `.tabular_numbers()` Makes every digit take the same width, so columns of numbers line up.
+- `.italic()` Sets the italic face of the font.
+- `.underline()` Puts a rule under each line of the text, in the text's colour.
+- `.line_through()` Puts a rule through the middle of each line of the text, in the text's colour.
+- `.text_left()` Sets each line of the text at the left of its box.
+- `.text_center()` Centres each line of the text in its box.
+- `.text_right()` Sets each line of the text at the right of its box.
+- `.line_height(lh: f32)` Sets the distance between lines in logical pixels.
+- `.letter_spacing(px: f32)` Adds `px` logical pixels after each character, the last one of a line included, as CSS `letter-spacing`.
+- `.whitespace_nowrap()` Keeps the text on one line.
+- `.line_clamp(n: u32)` Limits the text to `n` lines.
+- `.truncate()` Keeps the text on one line, ending it in "…" when it does not fit.
+- `.truncate_middle()` Keeps the text on one line, with "…" in its middle when it does not fit, so that both its start and its end stay in view.
+- `.truncate_start()` Keeps the text on one line, with "…" at its start when it does not fit, so that its end stays in view.
+- `.on_click(f: impl FnMut(&mut Ui, NodeId))` Calls `f` when the node is clicked, or a descendant that has no click handler of its own is.
+- `.on_press(f: impl FnMut(&mut Ui, NodeId, PressEvent) -> bool)` Calls `f` when a pointer button goes down over the node or a node under it: which button, how many times in a row, with which modifier keys and where, see `PressEvent`.
+- `.on_span_click(f: impl FnMut(&mut Ui, NodeId, usize))` Calls `f` with the node and the index of the span, in the list given to `rich_text` or `Ui::set_rich_text`, when a `Span::link` of this text is clicked: pressed and released over the same link.
+- `.on_scroll(f: impl FnMut(&mut Ui, NodeId))` Calls `f` when the node's scroll offset changes: by the wheel, by `Ui::scroll_to` or `Ui::scroll_to_x`, or when a layout clamps it.
+- `.on_scroll_metrics(f: impl FnMut(&mut Ui, NodeId, ScrollMetrics))` Calls `f` with the metrics of a scroll container when they differ from the last call: once at the first frame, then after each change of the offset, the content or the view.
+- `.focusable()` Lets the node take the focus, by a press or with Tab.
+- `.tab_index(index: i16)` The place of the node in Tab order within its focus root: a lower index comes first, and nodes with the same index keep tree order.
+- `.disabled(disabled: bool)` Turns the node and its subtree off, or on again, as `Ui::set_disabled` does later: for a button that has nothing to do now.
+- `.ignore_pointer()` Makes the node and its subtree invisible to the pointer.
+- `.selectable()` Lets the pointer select the text below the node, over all its texts in tree order: a drag selects, a double press selects a word and a triple press a paragraph.
+- `.selection_color(c: Color)` The fill behind the text that is selected in the node and in what is below it: in a `crate::text_input` or in an `El::selectable` region.
+- `.unselectable()` Leaves the node and what is below it out of the `El::selectable` region around it: a press in it selects nothing, and its text is not copied.
+- `.focus_bg(c: Color)` The background shown while the node has the focus from the keyboard, which is by Tab or `Ui::focus_next`.
+- `.focus_border_color(c: Color)` The border colour shown while the node has the focus from the keyboard.
+- `.focus_shadow(color: Color, offset: Point, blur: f32, spread: f32)` The shadow shown while the node has the focus from the keyboard, as `El::shadow`.
+- `.focus_shadows(shadows: impl Into<Shadows>)` The shadows shown while the node has the focus from the keyboard, in place of all the base ones.
+- `.focus_ring(color: Color, width: f32, gap: f32)` A ring shown around the node while it has the focus from the keyboard: `width` wide and `gap` px outside its border box, as CSS `outline` with `outline-offset`.
+- `.on_key(f: impl FnMut(&mut Ui, NodeId, &Key) -> bool)` Gives the node the keys that reach it: the focused node first, then its ancestors.
+- `.on_wheel(f: impl FnMut(&mut Ui, NodeId, Point) -> bool)` Calls `f` with the node and the wheel delta in logical pixels when the wheel turns over the node or a node under it.
+- `.on_drag(f: impl FnMut(&mut Ui, NodeId, DragEvent))` Gives the node the steps of a drag from a press on it, or on a descendant without a drag handler.
+- `.on_hover(f: impl FnMut(&mut Ui, NodeId, bool))` Calls `f` with true when the pointer enters the node, and with false when it leaves.
+- `.on_focus_visible(f: impl FnMut(&mut Ui, NodeId, bool))` Calls `f` with true when the node, or one in it, begins to show that it has the focus, and with false when that ends.
+- `.drag_value<T: 'static>(value: T)` Lets a press on the node, or on a node under it that has no value of its own, carry `value` once the pointer moves more than 4 logical pixels.
+- `.on_drop<T: 'static>(f: impl FnMut(&mut Ui, NodeId, &T, DropEvent))` Calls `f` with a value of type `T` that is let go over the node, and with the point of the drop.
+- `.on_drop_over(f: impl FnMut(&mut Ui, NodeId, bool))` Calls `f` with true when a value or files that the node takes come over it, and with false when they leave, are dropped or the drag ends.
+- `.placeholder(s: &str)` The text shown while the input is empty, at half opacity.
+- `.multiline()` Lets the input hold several lines: Enter inserts a newline and the text wraps to the width.
+- `.enter_submits()` Makes Enter call `El::on_submit` in a multi-line input, as in a chat.
+- `.on_change(f: impl FnMut(&mut Ui, NodeId))` Called once for each change of the text, after it changed.
+- `.on_submit(f: impl FnMut(&mut Ui, NodeId))` Called when Enter is pressed in a single-line input, or in a multi-line one with `El::enter_submits`.
+- `.glass(glass: Glass)` Puts the system's glass behind the node.
+- `.keymap(keymap: Keymap) -> El` Gives the node `keymap` as one of its key handlers, so the keymap sees the keys while the node or a node under it has the focus, and a binding on an inner node wins over the same key on an outer one.
+- `.window_drag()` Makes the node move the window, as a title bar does: a press on it that moves drags the window, and a double press maximizes the window or gives it its size back.
+
+### Slot
+
+A place to keep the id of a node, filled when the element that carries it is mounted. Has `Default`.
+
+- `.get(&self) -> Option<NodeId>` The id of the node this slot was given to at its latest mount, or None before one.
+
+### Ui
+
+A retained tree of nodes built from `El`s, laid out, encoded into GPU instances and patched in place.
+
+- `.access(&self, id: NodeId) -> Option<&Access>` What the app set on the node, if anything.
+- `.set_access(&mut self, id: NodeId, change: impl FnOnce(&mut Access))` Changes what the app says about the node.
+- `.access_tree(&self) -> Vec<AccessNode>` The nodes a screen reader sees, parents before their children.
+- `.access_at(&self, p: Point) -> Option<NodeId>` The node of the access tree under `p`: the node `Ui::hit_test` finds there, or its nearest ancestor that is listed.
+- `.access_press(&mut self, id: NodeId) -> bool` Clicks the node, as Enter does on the focused node, without moving the focus.
+- `.access_adjust(&mut self, id: NodeId, up: bool) -> bool` Adjusts a slider in the access tree up (`up`) or down, by the key its own handler reads.
+- `.access_set_text(&mut self, id: NodeId, text: &str) -> bool` Replaces the whole text of a text input in the access tree, as typing does: the caret goes to the end and `on_change` is called once when the text changed.
+- `.files_over(&mut self, pos: Point, files: &[PathBuf]) -> bool` Files are held over the window at `pos`.
+- `.files_exit(&mut self)` The files left the window, or the system ended the drag.
+- `.files_drop(&mut self, pos: Point, files: Vec<PathBuf>) -> bool` The files were let go at `pos`.
+- `.dragged(&self) -> Option<NodeId>` The node whose value is being carried now, or None when no value is, including when only files are over the window.
+- `.choose_files(&mut self, dialog: FileDialog, chosen: impl FnOnce(&mut Ui, Vec<PathBuf>))` Shows a dialog of the system, and runs `chosen` with what the user chose: one path, or more with `FileDialog::open_many`, or none when the dialog was cancelled or could not be shown.
+- `.focus(&mut self, id: NodeId)` Gives the focus to `id`, if it can take it.
+- `.focus_visible(&mut self, id: NodeId)` Gives the focus to `id` as Tab does: it shows the focus paint and is scrolled into view.
+- `.used_keyboard(&self) -> bool` Whether the user last pressed a key, and not a button of the pointer.
+- `.reveal(&mut self, id: NodeId)` Scrolls each scroll container around `id` on both axes until the node is inside it, with the room its focus ring needs.
+- `.blur(&mut self)` Removes the focus.
+- `.focused(&self) -> Option<NodeId>` The focused node, if any.
+- `.focused_input(&self) -> Option<NodeId>` The focused node, if it is a text input.
+- `.focus_next(&mut self)` Moves the focus to the next node in Tab order, wrapping around, and scrolls it into view.
+- `.focus_previous(&mut self)` Moves the focus to the previous node in Tab order, wrapping around, and scrolls it into view.
+- `.key(&mut self, key: &Key) -> bool` Gives `key` to the focused node, then to its ancestors, until a handler returns true.
+- `.set_tab_index(&mut self, id: NodeId, index: i16)` Changes the place of the node in Tab order, as `crate::El::tab_index` sets it: in a row of choices, Tab stops at the chosen one alone.
+- `.set_native_glass(&mut self, native: bool)` Tells the page whether the platform puts glass behind it.
+- `.glass_panels(&self) -> Vec<GlassPanel>` The glass nodes that are shown, from the back to the front: the window's back first, and a panel before the ones inside it.
+- `.add_icon(&mut self, icon: Icon) -> IconId` Adds an icon and returns its id.
+- `.add_image(&mut self, image: Image) -> ImageId` Adds an image and returns its id.
+- `.remove_image(&mut self, id: ImageId)` Removes an image.
+- `.image(&self, id: ImageId) -> Option<&Image>` The image with this id, if it is still added.
+- `.pointer(&self) -> Option<Point>` Where the pointer is in window coordinates, or None outside the window.
+- `.modifiers(&self) -> KeyModifiers` The modifier keys that are held now, for a handler that does something else with one, as a Shift-click that selects a range.
+- `.set_modifiers(&mut self, modifiers: KeyModifiers)` Says which modifier keys are held.
+- `.hit_test(&self, p: Point) -> Option<NodeId>` The topmost node under `p`, in window coordinates.
+- `.dispatch(&mut self, event: Event) -> bool` Routes an input event.
+- `.cursor(&self) -> Cursor` The pointer shape under the pointer: the nearest node that sets one.
+- `.hovered(&self) -> Option<NodeId>` The node under the pointer that has a hover paint: the nearest one, or None.
+- `.max_scroll(&self, id: NodeId) -> Option<f32>` How far the node's content can scroll down, in logical pixels: the content's height past its view. 0 when nothing overflows or y does not scroll, and None for a stale id.
+- `.max_scroll_x(&self, id: NodeId) -> Option<f32>` How far the node's content can scroll sideways, as `Ui::max_scroll`.
+- `.scroll_y(&self, id: NodeId) -> Option<f32>` The vertical scroll offset in logical pixels, or None for a node with no layer of its own.
+- `.scroll_x(&self, id: NodeId) -> Option<f32>` The sideways scroll offset in logical pixels, or None for a node with no layer of its own.
+- `.scroll_to(&mut self, id: NodeId, y: f32)` Scrolls a scroll container down, clamped to its content.
+- `.scroll_to_x(&mut self, id: NodeId, x: f32)` Scrolls a scroll container sideways, clamped to its content.
+- `.drawn_bounds(&self, id: NodeId) -> Option<Rect>` Where the node's layout box is drawn in the window: `Ui::bounds` with the base transforms of the node and of its ancestors applied.
+- `.bounds(&self, id: NodeId) -> Option<Rect>` Where the node's layout box is in the window, after scrolling.
+- `.layout(&mut self)` Lays out what changed since the last call, and places the anchored overlays.
+- `.open_overlay(&mut self, el: El, options: Overlay) -> NodeId` Adds `el` above the whole page and returns its id.
+- `.dismiss_on_resize(&mut self, id: NodeId)` Has the dismiss handler of the overlay `id` called when the window changes its size, as a press outside does: for an overlay at a point, such as a context menu, which would be out of place then.
+- `.close_overlay(&mut self, id: NodeId)` Removes an overlay.
+- `.overlays(&self) -> Vec<NodeId>` The open overlays, bottom first.
+- `.prepare(&mut self) -> &[DrawItem]` Lays out, patches and encodes what changed, and plans the draw calls.
+- `.plan(&self) -> &[DrawItem]` The draw calls of the last `Ui::prepare`, in drawing order.
+- `.backdrop(&self, width: usize, height: usize) -> Option<u32>` The colour of the plan's backdrop, premultiplied RGBA8 as `Instance::color`, when it has one for a target of `width` by `height` device pixels: the first instance of the first call is an opaque, square, borderless quad over every pixel, drawn as it is.
+- `.layer_instances(&self, layer: u32) -> (&[Instance], u64)` A layer's instances and a version that changes whenever they do.
+- `.layer_changes(&self, layer: u32, since: u64) -> Option<Vec<Range<u32>>>` The ranges of instance indices of `layer` that may differ from what they were at version `since`.
+- `.layer_changes_into(&self, layer: u32, since: u64, ranges: &mut Vec<Range<u32>>) -> bool` `Ui::layer_changes` into `ranges`, whose memory is used again, for a renderer that asks in every frame.
+- `.layer_slots(&self) -> usize` The number of layer slots, live or freed.
+- `.layer_live(&self, layer: u32) -> bool` Whether `layer` is in use.
+- `.scroll_metrics(&self, id: NodeId) -> Option<ScrollMetrics>` The metrics of a scroll container, or None for a node that is not one.
+- `.selected_text(&self) -> Option<String>` The selected text of the page, or None when none is selected.
+- `.select_text(&mut self, id: NodeId)` Selects all the text of the `crate::El::selectable` node `id`.
+- `.clear_text_selection(&mut self)` Drops the text selection of the page.
+- `.takes_edit(&self, command: &EditCommand) -> bool` Whether `Ui::edit` has something to do for `command` now: any command while a text input has the focus, and without one, copying and selecting all while text of the page is selected and no modal overlay is open above it.
+- `.input_text(&self, id: NodeId) -> Option<&str>` The text of the input `id`.
+- `.input_selection(&self, id: NodeId) -> Option<Range<usize>>` The selected bytes of the input `id`: empty when only the caret is shown.
+- `.input_marked(&self, id: NodeId) -> Option<Range<usize>>` The bytes of the composing text of the input `id`, if it has any.
+- `.set_input_text(&mut self, id: NodeId, text: &str)` Replaces the whole text, puts the caret at its end and clears the selection.
+- `.set_placeholder(&mut self, id: NodeId, placeholder: &str)` Changes the placeholder of the input `id`.
+- `.set_input_selection(&mut self, id: NodeId, range: Range<usize>)` Selects the bytes `range` of the input `id`, with the caret at its end.
+- `.set_clipboard(&mut self, clipboard: Box<dyn Clipboard>)` Replaces the clipboard that copy, cut and paste use.
+- `.copy_text(&mut self, text: &str)` Puts `text` on the clipboard that copy, cut and paste use.
+- `.edit(&mut self, command: EditCommand) -> bool` Applies `command` to the focused input.
+- `.can_undo(&self, id: NodeId) -> bool` Whether the input `id` has a step to undo.
+- `.can_redo(&self, id: NodeId) -> bool` Whether the input `id` has an undone step to make again.
+- `.caret_rect(&self, id: NodeId) -> Option<Rect>` The caret rectangle of the focused input `id`, where the caret is drawn in window coordinates, with the base transforms applied.
+- `.input_rects(&self, id: NodeId, range: Range<usize>) -> Vec<Rect>` Where the bytes `range` of the input `id` are drawn, in window coordinates with the base transforms applied: a rectangle for each line that they are on, without what the input's box cuts off.
+- `.input_offset_at(&self, id: NodeId, pos: Point) -> Option<usize>` The byte of the input `id` where a press at `pos` of the window puts the caret.
+- `.input_lines(&self, id: NodeId) -> Vec<Range<usize>>` The bytes on each line of the input `id`, as its box wraps them.
+- `.input_seen(&self, id: NodeId) -> Option<Range<usize>>` The bytes of the input `id` that are not scrolled out of its box: the letters of its one line, or whole lines.
+- `.input_stops(&self, id: NodeId) -> Vec<usize>` The bytes of the input `id` where the caret can stand, from 0 to the end of the text.
+- `.after(&mut self, id: NodeId, wait: Duration, f: impl FnOnce(&mut Ui, NodeId))` Calls `f` once, `wait` from now, for a message that goes away by itself or a step every second.
+- `.stop_timer(&mut self, id: NodeId)` Ends the timer of the node, if it has one.
+- `.animate(&mut self, id: NodeId, timing: impl Into<Timing>, f: impl FnMut(&mut Ui, NodeId, f32))` Calls `f` once a frame with the position of `timing`, from 0 at the first frame to 1 at the last.
+- `.animate_loop(&mut self, id: NodeId, timing: impl Into<Timing>, f: impl FnMut(&mut Ui, NodeId, f32))` Like `Ui::animate`, but starts over at the end of each round and goes on until `Ui::stop_animation`.
+- `.stop_animation(&mut self, id: NodeId)` Ends the timed animation of the node.
+- `.set_reduced_motion(&mut self, reduced: bool)` Turns reduced motion on or off.
+- `.reduced_motion(&self) -> bool` Whether reduced motion is on.
+- `Ui::new(text: Box<dyn TextBackend>, viewport: Size, scale: f32, root: El) -> Ui` Builds a tree with `root` as the page, for a window of `viewport` logical pixels at `scale` device pixels per logical pixel.
+- `.root(&self) -> NodeId` The page: the element given to `Ui::new`.
+- `.is_live(&self, id: NodeId) -> bool` Whether `id` still names a live node: it was not removed.
+- `.viewport(&self) -> Size` The window size in logical pixels.
+- `.scale(&self) -> f32` The device pixels per logical pixel.
+- `.frame_number(&self) -> u64` The number of frames prepared so far.
+- `.stats(&self) -> FrameStats` The work done for the last frame: everything since the `prepare` before it, including layout run early by a virtual list.
+- `.node_count(&self) -> usize` The number of live nodes, including the page's root and the overlay host.
+- `.layer_count(&self) -> usize` The number of live layers.
+- `.request_frame(&mut self)` Asks for one more frame, as an animation does each frame.
+- `.wants_frame(&self) -> bool` Whether a frame is wanted: something changed, a transition runs, or a frame was requested.
+- `.start_frame(&mut self, now: Instant)` Starts the frame at `now`, which ends the wait for every wake up to then.
+- `.advance_to(&mut self, now: Instant)` Sets the time that transitions run by, as `Ui::start_frame` does.
+- `.wake_at(&mut self, at: Instant)` Asks for a frame at `at` and none before it, as a timer does: the platform sleeps until then instead of ticking every refresh.
+- `.next_wake(&self) -> Option<Instant>` When the platform runs the next frame if nothing asks for one before.
+- `.request_tick(&mut self)` Asks for the next display tick even if nothing is drawn in it, as a benchmark driver that steps every tick does.
+- `.take_tick(&mut self) -> bool` Whether a tick was asked for since the last call.
+- `.set_viewport(&mut self, viewport: Size, scale: f32)` Sets the window size in logical pixels and the device pixels per logical pixel.
+- `.append(&mut self, parent: NodeId, el: El) -> Option<NodeId>` Appends `el` as the last child of `parent` and returns its id.
+- `.insert(&mut self, parent: NodeId, index: usize, el: El) -> Option<NodeId>` Inserts `el` as child number `index` of `parent`.
+- `.remove(&mut self, id: NodeId)` Removes the node and its subtree.
+- `.clear_children(&mut self, id: NodeId)` Removes every child of the node, and the overlays that are owned by them.
+- `.layout_size(&self, id: NodeId) -> Option<Size>` The node's border-box size from the last layout.
+- `.children(&self, id: NodeId) -> Vec<NodeId>` The children of the node, in order.
+- `.parent(&self, id: NodeId) -> Option<NodeId>` The parent of a node.
+- `.set_paint(&mut self, id: NodeId, f: impl FnOnce(&mut Paint))` Changes paint without changing layout: patched in place when the node keeps the same number of instances.
+- `.repaint(&mut self, id: NodeId)` Runs a canvas node's painter again, for data it reads that changed.
+- `.set_bg(&mut self, id: NodeId, bg: Color)` Sets the background colour.
+- `.set_opacity(&mut self, id: NodeId, opacity: f32)` Sets the opacity, from 0 to 1.
+- `.set_hover(&mut self, id: NodeId, f: impl FnOnce(&mut Refine))` Changes how the node looks while the pointer is over it.
+- `.set_style(&mut self, id: NodeId, f: impl FnOnce(&mut Style))` Changes the layout style: the node and its parent are laid out again, and more ancestors while their sizes change.
+- `.set_disabled(&mut self, id: NodeId, disabled: bool)` Turns the node and all it holds off, or on again.
+- `.set_grid_columns(&mut self, id: NodeId, tracks: impl IntoIterator<Item = Track>)` Changes the columns of a grid container, for example when the window gets narrow.
+- `.set_text(&mut self, id: NodeId, text: &str)` Sets the text of a text node.
+- `.set_rich_text<I, S>(&mut self, id: NodeId, spans: I) where I: IntoIterator<Item = S>, S: Into<Span>` Sets the text and the styles of a text node.
+- `.set_icon(&mut self, id: NodeId, icon: IconId)` Shows another icon in an icon node.
+- `.set_text_color(&mut self, id: NodeId, color: Color)` Sets the text colour of a text node or the tint of an icon node.
+- `.text(&self, id: NodeId) -> Option<&str>` The text of a text node, or None for any other node or a stale id.
+- `.paint(&self, id: NodeId) -> Option<&Paint>` The node's base paint, not the hover, focus or pressed paint it may show.
+- `.style(&self, id: NodeId) -> Option<&Style>` The node's layout style.
+- `.set_on_click(&mut self, id: NodeId, handler: Handler)` Replaces the click handler of the node.
+- `.set_on_scroll(&mut self, id: NodeId, handler: Handler)` Replaces the scroll handler of the node, as `El::on_scroll`.
+- `.trim_memory(&mut self, how: Trim)` Gives memory back that the page does not need while it stands still.
+- `.minimize_window(&mut self)` Minimizes the window.
+- `.toggle_maximize_window(&mut self)` Maximizes the window, or gives it its size back when it is maximized.
+- `.close_window(&mut self)` Closes the window, as the system's close button does: `crate::App::closing` runs first.
+- `.window_maximized(&self) -> bool` Whether the window is maximized.
+- `.set_zoom(&mut self, zoom: f32)` Draws the whole page `zoom` times as large, on top of the display's scale: 1 is the normal size.
+- `.zoom(&self) -> f32` The zoom the app asked for with `Ui::set_zoom`.
+- `.take_window_commands(&mut self) -> Vec<WindowCommand>` What the page asked of the window since the last call, in order.
+- `.set_window_maximized(&mut self, maximized: bool)` Tells the page whether its window is maximized.
+- `.set_window(&mut self, size: Size, scale: f32)` Tells the page the size of its window and the device pixels per pixel of `size`, both without the zoom, and applies the zoom asked for.
+- `.window_to_page(&self, p: Point) -> Point` The place on the page of the point `p` of the window, which is given without the zoom.
+- `.page_to_window(&self, r: Rect) -> Rect` Where the rectangle `r` of the page is in the window, without the zoom.
+
+### menu::Menu
+
+A menu: a title and its items, in order. Has `Default`.
+
+- `.title: String` The title shown in the menu bar.
+- `.items: Vec<MenuItem>` The items and separators, in order.
+- `Menu::new(title: impl Into<String>) -> Menu` An empty menu with `title`.
+- `.item(item: MenuItem) -> Menu` Adds `item` at the end.
+- `.separator() -> Menu` Adds a separator line at the end.
+
+### menu::MenuItem
+
+One entry of a menu: an item that runs a handler, or a separator.
+
+- `MenuItem::new(title: impl Into<String>, action: impl Fn(&mut Ui)) -> MenuItem` An item titled `title` that runs `action` when chosen.
+- `.shortcut(key: Key) -> MenuItem` The key that runs the item.
+- `.enabled_when(enabled: impl Fn(&Ui) -> bool) -> MenuItem` Decides whether the item is enabled, each time its menu is shown or its shortcut is pressed.
+- `.danger() -> MenuItem` Marks an item that takes something away, such as Delete.
+- `.title(&self) -> &str` The title the item shows.
+- `.key(&self) -> Option<&Key>` The key that runs the item, if it has one.
+- `.is_separator(&self) -> bool` Whether the entry is a separator line rather than an item.
+- `.is_danger(&self) -> bool` Whether the item takes something away.
+- `.is_enabled(&self, ui: &Ui) -> bool` Whether the item can run now.
+- `.run(&self, ui: &mut Ui)` Runs the item's handler once with `ui`.
+
+### style::Rect
+
+Four values, one for each side of a box. Has `Default`.
+
+- `.left: T` The value of the left side.
+- `.right: T` The value of the right side.
+- `.top: T` The value of the top side.
+- `.bottom: T` The value of the bottom side.
+- `Rect::all(v: T) -> Self` The same value on all four sides.
+- `.map<R>(f: impl Fn(T) -> R) -> Rect<R>` The four sides with `f` applied to each.
+
+### style::Size
+
+A width and a height. Has `Default`.
+
+- `.width: T` The value of the horizontal axis.
+- `.height: T` The value of the vertical axis.
+- `Size::all(v: T) -> Self` The same value on both axes.
+- `.map<R>(f: impl Fn(T) -> R) -> Size<R>` Both values with `f` applied to each.
+
+### style::Point
+
+A value for the horizontal axis and one for the vertical axis. Has `Default`.
+
+- `.x: T` The value of the horizontal axis.
+- `.y: T` The value of the vertical axis.
+
+### style::LengthPercentage
+
+A length in logical pixels or a share of the containing block's size, where 1 is all of it.
+
+- `LengthPercentage::Length(f32)` Logical pixels.
+- `LengthPercentage::Percent(f32)` A share of the containing block, where 1 is all of it.
+- `LengthPercentage::ZERO: Self` No length.
+
+### style::LengthPercentageAuto
+
+A `LengthPercentage`, or `Auto`.
+
+- `LengthPercentageAuto::Length(f32)` Logical pixels.
+- `LengthPercentageAuto::Percent(f32)` A share of the containing block, where 1 is all of it.
+- `LengthPercentageAuto::Auto` Left to the layout.
+- `LengthPercentageAuto::ZERO: Self` No length.
+- `.is_auto() -> bool` Whether the value is `Auto`.
+
+### style::Dimension
+
+The width or the height of a box, or its size along a flex container before it grows or shrinks.
+
+- `Dimension::Length(f32)` Logical pixels.
+- `Dimension::Percent(f32)` A share of the containing block, where 1 is all of it.
+- `Dimension::Auto` Left to the layout.
+- `Dimension::MinContent` As small as the content gets without overflowing.
+- `Dimension::MaxContent` As big as the content gets without wrapping.
+- `Dimension::FitContent` The free space, but not less than `MinContent` and not more than `MaxContent`.
+- `Dimension::FitContentPx(f32)` As `FitContent`, with this many logical pixels in place of the free space.
+- `Dimension::FitContentPercent(f32)` As `FitContent`, with this share of the containing block in place of the free space.
+- `Dimension::Stretch` All of the free space.
+- `Dimension::Content` The size of the content, whatever the width or height says.
+- `Dimension::ZERO: Self` No length.
+- `.is_auto() -> bool` Whether the value is `Auto`.
+
+### style::Display
+
+How a node lays its children out. One of `Block`, `FlowRoot`, `Flex`, `None`.
+
+### style::Position
+
+What places a node, and whether it takes space among its siblings. One of `Static`, `Relative`, `Absolute`, `Fixed`, `Sticky`.
+
+### style::BoxSizing
+
+What `size`, `min_size` and `max_size` measure. One of `BorderBox`, `ContentBox`.
+
+### style::Overflow
+
+What a box does with content larger than it, on one axis. One of `Visible`, `Clip`, `Hidden`, `Scroll`.
+
+### style::Contain
+
+What a box keeps from the layout around it. Has `Default`.
+
+- `Contain::NONE: Self` Nothing is kept in.
+- `Contain::LAYOUT: Self` The box gives its parent no baseline and no scrollable overflow.
+- `Contain::PAINT: Self` The box gives its parent no scrollable overflow.
+- `Contain::CONTENT: Self` `LAYOUT` and `PAINT` together.
+
+### style::Direction
+
+The side a line starts on. One of `Ltr`, `Rtl`.
+
+### style::TextAlign
+
+How the children of a block that have a width of their own are placed across it. One of `Auto`, `LegacyLeft`, `LegacyRight`, `LegacyCenter`.
+
+### style::FlexDirection
+
+The way a flex container runs. One of `Row`, `Column`, `RowReverse`, `ColumnReverse`.
+
+### style::FlexWrap
+
+Whether a flex container starts a new line when one is full. One of `NoWrap`, `Wrap`, `WrapReverse`.
+
+### style::AlignItemsKeyword
+
+The place an `AlignItems` names. One of `Normal`, `Start`, `End`, `FlexStart`, `FlexEnd`, `SelfStart`, `SelfEnd`, `Center`, `Baseline`, `Stretch`.
+
+### style::AlignContentKeyword
+
+The place an `AlignContent` names. One of `Normal`, `Start`, `End`, `FlexStart`, `FlexEnd`, `Center`, `Stretch`, `SpaceBetween`, `SpaceEvenly`, `SpaceAround`.
+
+### style::AlignmentSafety
+
+What happens when an aligned box is larger than its space. One of `Default`, `Unsafe`, `Safe`.
+
+### style::AlignItems
+
+Where one box goes in the space it has. Has `Default`.
+
+- `.keyword: AlignItemsKeyword` The place.
+- `.safety: AlignmentSafety` What happens when the box is larger than the space.
+- `AlignItems::NORMAL: Self` `AlignItemsKeyword::Normal`, with the safety `AlignmentSafety::Default`.
+- `AlignItems::START: Self` `AlignItemsKeyword::Start`, with the safety `AlignmentSafety::Default`.
+- `AlignItems::END: Self` `AlignItemsKeyword::End`, with the safety `AlignmentSafety::Default`.
+- `AlignItems::FLEX_START: Self` `AlignItemsKeyword::FlexStart`, with the safety `AlignmentSafety::Default`.
+- `AlignItems::FLEX_END: Self` `AlignItemsKeyword::FlexEnd`, with the safety `AlignmentSafety::Default`.
+- `AlignItems::SELF_START: Self` `AlignItemsKeyword::SelfStart`, with the safety `AlignmentSafety::Default`.
+- `AlignItems::SELF_END: Self` `AlignItemsKeyword::SelfEnd`, with the safety `AlignmentSafety::Default`.
+- `AlignItems::CENTER: Self` `AlignItemsKeyword::Center`, with the safety `AlignmentSafety::Default`.
+- `AlignItems::BASELINE: Self` `AlignItemsKeyword::Baseline`, with the safety `AlignmentSafety::Default`.
+- `AlignItems::STRETCH: Self` `AlignItemsKeyword::Stretch`, with the safety `AlignmentSafety::Default`.
+- `AlignItems::SAFE_START: Self` `AlignItemsKeyword::Start`, with the safety `AlignmentSafety::Safe`.
+- `AlignItems::SAFE_END: Self` `AlignItemsKeyword::End`, with the safety `AlignmentSafety::Safe`.
+- `AlignItems::SAFE_FLEX_START: Self` `AlignItemsKeyword::FlexStart`, with the safety `AlignmentSafety::Safe`.
+- `AlignItems::SAFE_FLEX_END: Self` `AlignItemsKeyword::FlexEnd`, with the safety `AlignmentSafety::Safe`.
+- `AlignItems::SAFE_SELF_START: Self` `AlignItemsKeyword::SelfStart`, with the safety `AlignmentSafety::Safe`.
+- `AlignItems::SAFE_SELF_END: Self` `AlignItemsKeyword::SelfEnd`, with the safety `AlignmentSafety::Safe`.
+- `AlignItems::SAFE_CENTER: Self` `AlignItemsKeyword::Center`, with the safety `AlignmentSafety::Safe`.
+- `.with_safety(safety: AlignmentSafety)` The same place with another safety.
+
+### style::AlignContent
+
+Where a group of boxes goes in the space it has, and the space between them. Has `Default`.
+
+- `.keyword: AlignContentKeyword` The place.
+- `.safety: AlignmentSafety` What happens when the boxes are larger than the space.
+- `AlignContent::NORMAL: Self` `AlignContentKeyword::Normal`, with the safety `AlignmentSafety::Default`.
+- `AlignContent::START: Self` `AlignContentKeyword::Start`, with the safety `AlignmentSafety::Default`.
+- `AlignContent::END: Self` `AlignContentKeyword::End`, with the safety `AlignmentSafety::Default`.
+- `AlignContent::FLEX_START: Self` `AlignContentKeyword::FlexStart`, with the safety `AlignmentSafety::Default`.
+- `AlignContent::FLEX_END: Self` `AlignContentKeyword::FlexEnd`, with the safety `AlignmentSafety::Default`.
+- `AlignContent::CENTER: Self` `AlignContentKeyword::Center`, with the safety `AlignmentSafety::Default`.
+- `AlignContent::STRETCH: Self` `AlignContentKeyword::Stretch`, with the safety `AlignmentSafety::Default`.
+- `AlignContent::SPACE_BETWEEN: Self` `AlignContentKeyword::SpaceBetween`, with the safety `AlignmentSafety::Default`.
+- `AlignContent::SPACE_EVENLY: Self` `AlignContentKeyword::SpaceEvenly`, with the safety `AlignmentSafety::Default`.
+- `AlignContent::SPACE_AROUND: Self` `AlignContentKeyword::SpaceAround`, with the safety `AlignmentSafety::Default`.
+- `AlignContent::SAFE_START: Self` `AlignContentKeyword::Start`, with the safety `AlignmentSafety::Safe`.
+- `AlignContent::SAFE_END: Self` `AlignContentKeyword::End`, with the safety `AlignmentSafety::Safe`.
+- `AlignContent::SAFE_FLEX_START: Self` `AlignContentKeyword::FlexStart`, with the safety `AlignmentSafety::Safe`.
+- `AlignContent::SAFE_FLEX_END: Self` `AlignContentKeyword::FlexEnd`, with the safety `AlignmentSafety::Safe`.
+- `AlignContent::SAFE_CENTER: Self` `AlignContentKeyword::Center`, with the safety `AlignmentSafety::Safe`.
+- `.with_safety(safety: AlignmentSafety)` The same place with another safety.
+
+### style::Style
+
+Everything that sizes and places a node and its children. Has `Default`.
+
+- `.display: Display` How the children are laid out.
+- `.item_is_table: bool` Whether the node is a table, which a block does not stretch.
+- `.item_is_replaced: bool` Whether the node shows content with a size of its own, such as an image.
+- `.item_is_compressible_replaced: bool` Whether a least size from the content gives way to a percent in `size` or `max_size`, as for an image.
+- `.box_sizing: BoxSizing` What the sizes measure.
+- `.direction: Direction` The side a line starts on.
+- `.overflow: Point<Overflow>` What happens to content larger than the box, on each axis.
+- `.scrollbar_width: f32` The room a scroll bar takes on an axis that scrolls, in logical pixels.
+- `.contain: Contain` What the box keeps from the layout around it.
+- `.position: Position` What places the node.
+- `.inset: Rect<LengthPercentageAuto>` How far each side of the node is from the same side of the box it is placed in.
+- `.size: Size<Dimension>` The width and the height.
+- `.min_size: Size<LengthPercentageAuto>` The least width and height.
+- `.max_size: Size<LengthPercentageAuto>` The greatest width and height.
+- `.aspect_ratio: Option<f32>` The width divided by the height, for a side that is not set.
+- `.margin: Rect<LengthPercentageAuto>` The space outside the border.
+- `.padding: Rect<LengthPercentage>` The space between the border and the content.
+- `.border: Rect<LengthPercentage>` The width of the border.
+- `.align_items: AlignItems` Where the children go across a flex container, or down the cells of a grid.
+- `.align_self: Option<AlignItems>` Where this node goes, in place of the parent's `align_items`.
+- `.justify_items: AlignItems` Where the children go along the cells of a grid.
+- `.justify_self: Option<AlignItems>` Where this node goes, in place of the parent's `justify_items`.
+- `.align_content: AlignContent` Where the lines of a flex container, the rows of a grid or the children of a block go down the node.
+- `.justify_content: AlignContent` Where the items of a flex container or the columns of a grid go along it.
+- `.gap: Size<LengthPercentage>` The space between the children of a flex container or a grid.
+- `.text_align: TextAlign` Where the children of a block go across it.
+- `.flex_direction: FlexDirection` The way a flex container runs.
+- `.flex_wrap: FlexWrap` Whether a flex container has more than one line.
+- `.flex_basis: Dimension` The size along the flex container before the node grows or shrinks.
+- `.flex_grow: f32` The share of the free space the node takes.
+- `.flex_shrink: f32` The share of the missing space the node gives up.
+- `Style::DEFAULT: Self` The style a node starts from: a flex row with no size, margin, padding or border.
+
+### text::FontId
+
+A resolved font face, handed out by the `TextBackend`. Has `Default`.
+
+### text::FontSpec
+
+A font to shape with: a family, a weight, italic, tabular figures and ligatures. Has `Default`.
+
+- `.family: Option<Rc<str>>` `None` is the platform's UI font.
+- `.weight: u16` The weight on the CSS scale: 400 is regular, 700 bold.
+- `.italic: bool` Whether the italic face is used.
+- `.tabular: bool` Tabular figures (`tnum`): every digit has the same advance.
+- `.ligatures: bool` The common ligatures (`liga` and `clig`), on unless the text has letter spacing.
+
+### text::FontMetrics
+
+Distances from the baseline of a font, in logical pixels. Has `Default`.
+
+- `.ascent: f32` How far the font reaches above the baseline, in logical pixels.
+- `.descent: f32` How far the font reaches below the baseline, in logical pixels.
+
+### text::ShapedGlyph
+
+One glyph of a shaped run.
+
+- `.id: u16` The glyph's id in its font.
+- `.x: f32` The glyph's x in logical pixels, from the start of the run.
+- `.y: f32` How far above the baseline the glyph's origin is.
+- `.cluster: u32` Byte offset of the cluster in the source text.
+- `.font: FontId` The face that has the glyph: the run's own, or a fallback.
+
+### text::ShapedRun
+
+A run of text shaped into glyphs, with its width and font metrics. Has `Default`.
+
+- `.glyphs: Vec<ShapedGlyph>` The glyphs, in order.
+- `.width: f32` The advance of the whole run, in logical pixels.
+- `.metrics: FontMetrics` The font metrics of the run's font.
+
+### text::GlyphKey
+
+A glyph raster request: the font size in logical pixels, the device pixels per logical pixel, and a quarter-pixel x phase in device pixels.
+
+- `.font: FontId` The font of the glyph.
+- `.glyph: u16` The glyph's id in its font.
+- `.size_bits: u32` The font size, as the bits of an `f32`.
+- `.scale_bits: u32` The device pixels per logical pixel, as the bits of an `f32`.
+- `.subpixel: u8` The horizontal phase of the glyph, from 0 to `SUBPIXEL_VARIANTS - 1`.
+
+### text::AtlasGlyph
+
+Where a rasterised glyph lives in the atlas, in device pixels. Has `Default`.
+
+- `.atlas: [u16; 4]` The place in the atlas: x, y, width and height, in device pixels.
+- `.left: i16` The offset of the glyph's left edge from its origin, in device pixels.
+- `.top: i16` How far the glyph's top edge is above the baseline, in device pixels.
+- `.colored: bool` An emoji: its own colours, drawn from the colour atlas.
+
+### trait text::TextBackend
+
+The platform text system: shaping and glyph rasterisation.
+
+- `fn font(&mut self, spec: &FontSpec) -> FontId` The face for `spec`.
+- `fn shape(&mut self, font: FontId, size: f32, text: &str) -> ShapedRun` Shapes `text` at `size` logical pixels into a run of glyphs.
+- `fn shape_into(&mut self, font: FontId, size: f32, text: &str, out: &mut ShapedRun) { … }` Shapes `text` into `out`, in place of the run it held.
+- `fn glyph(&mut self, key: GlyphKey) -> Option<AtlasGlyph>` Rasterises the glyph into the atlas on first use.
+- `fn mask(&mut self, width: usize, height: usize, coverage: &[u8]) -> Option<[u16; 4]>` Puts a coverage mask (one byte per pixel, row by row from the top) into the atlas.
+- `fn out_of_room(&mut self) -> bool { … }` Whether a glyph or a mask found no room in the atlas since the last call.
+- `fn start_over(&mut self) { … }` Empties every atlas that found no room since it last started over.
+- `fn release(&mut self) { … }` Gives back every atlas and what else can be made again.
+
+### text::LineHeight
+
+The height of a line of text.
+
+- `LineHeight::Relative(f32)` A multiple of the font size, such as 1.5.
+- `LineHeight::Px(f32)` A height in logical pixels.
+
+### text::TextAlign
+
+Where each line of a text sits in its box, from the box's left edge. One of `Left`, `Center`, `Right`.
+
+### text::TextStyle
+
+How text is set: its font, size, line height, colour, alignment, decorations and wrapping. Has `Default`.
+
+- `.font: FontSpec` The font.
+- `.size: f32` The font size, in logical pixels.
+- `.line_height: LineHeight` The height of a line.
+- `.letter_spacing: f32` The space added after each character, in logical pixels.
+- `.color: Color` The colour of the text.
+- `.wrap: bool` Whether the text wraps at the width of its box.
+- `.max_lines: u32` The most lines the text takes.
+- `.ellipsis: Ellipsis` Where the "…" of a text on one line stands.
+- `.align: TextAlign` Where each line sits in the box.
+- `.underline: bool` Whether each line has a rule under it.
+- `.line_through: bool` Whether each line has a rule through its middle.
+- `.line_height_px(&self) -> f32` The height of a line in logical pixels.
+
+### text::Ellipsis
+
+Where the "…" of a text that does not fit stands. One of `End`, `Middle`, `Start`.
+
+### text::LineSpan
+
+A line of a wrapped run: glyphs `start..end`, shifted left by `x0`.
+
+- `.start: u32` The index of the first glyph of the line.
+- `.end: u32` The index one past the line's last glyph.
+- `.x0: f32` How far the line is shifted left, in logical pixels, so that it starts at 0.
+- `.width: f32` The width of the line, in logical pixels.
+
+### text::FakeText
+
+A headless backend for tests: every glyph is `size * 0.5` wide, spaces too. Has `Default`.
+
+- `.shaped: usize` How many runs were shaped.
+
+### Access
+
+What the app says about a node. Has `Default`.
+
+- `.role: Option<Role>` The role.
+- `.label: Option<String>` The name a screen reader says.
+- `.value: AccessValue` The value.
+- `.help: Option<String>` A longer text about the node, such as a tooltip.
+- `.hidden: bool` Whether the node, and all it holds, is left out of the tree.
+- `.disabled: bool` Whether the node is shown but cannot be used now.
+- `.selected: bool` Whether the node is one of those chosen in its list.
+- `.index: Option<usize>` The place of the node among all items of its list, from 0, when only some of them are nodes.
+- `.expanded: Option<bool>` Whether what the node opens and closes on the page is open, such as the section under a title.
+
+### AccessValue
+
+The value of a node: what it holds or how far it is set.
+
+- `AccessValue::None` No value.
+- `AccessValue::Toggled(bool)` Whether a checkbox, a switch or a menu item is on, or a tab or a radio button is the chosen one.
+- `AccessValue::Number { now: f32, min: f32, max: f32 }` A number, with the least and the most it can be.
+- `AccessValue::Text(String)` Text, such as the text of an input or the chosen option.
+
+### Role
+
+What a node is, to a screen reader. One of `Group`, `Button`, `CheckBox`, `Switch`, `Slider`, `PopUpButton`, `Menu`, `MenuItem`, `Dialog`, `List`, `ListItem`, `Image`, `Text`, `Heading`, `Link`, `TextField`, `TextArea`, `TabList`, `Tab`, `RadioGroup`, `RadioButton`, `Progress`, `Status`.
+
+### Anchor
+
+Ties an overlay to a node: it sits under the node and follows it.
+
+- `.node: NodeId` The node the overlay follows.
+- `.gap: f32` The space between the anchor and the overlay, in logical pixels.
+- `.align: AnchorAlign` Where the overlay sits across the anchor.
+- `.match_width: bool` Whether the overlay is at least as wide as the anchor.
+
+### AnchorAlign
+
+Where an anchored overlay sits across its anchor. One of `Start`, `Center`, `End`.
+
+### trait App
+
+The application: state and callbacks around the `Ui`.
+
+- `fn frame(&mut self, _ui: &mut Ui, _info: &FrameInfo) { … }` Runs at the start of every display refresh while frames are wanted.
+- `fn key(&mut self, _ui: &mut Ui, _key: &Key) -> bool { … }` Runs for a key press that `Ui::key` did not use.
+- `fn closing(&mut self, _ui: &mut Ui) { … }` Runs once before the process ends: on Quit, or when the window closes.
+
+### FrameInfo
+
+The frame that is being run.
+
+- `.frame: u64` The number of the frame, from 1.
+- `.time: Instant` The time the frame is for.
+
+### WindowIcon
+
+The icon of a window: RGBA pixels, 8 bits a channel, rows from the top.
+
+- `WindowIcon::new(width: u32, height: u32, rgba: Vec<u8>) -> Option<WindowIcon>` An icon from its size and pixels.
+- `.size(&self) -> (u32, u32)` The width and height in pixels.
+- `.rgba(&self) -> &[u8]` The pixels.
+
+### WindowOptions
+
+How a window is made. Has `Default`.
+
+- `.title: String` The title of the window.
+- `.width: f64` The width of the window, in points.
+- `.height: f64` The height of the window, in points.
+- `.clear: Color` The colour the frame is cleared to before it is drawn.
+- `.max_fps: Option<f32>` Caps the frame rate below the display's, e.g. 60 on a 120 Hz display.
+- `.activate: bool` Whether the window takes the keyboard and brings the app forward.
+- `.menus: Vec<Menu>` The app's own menus, shown between Edit and Window on macOS.
+- `.decorations: bool` Whether the system draws its title bar and borders around the page.
+- `.min_size: Option<(f64, f64)>` The least width and height the user can give the window, in points.
+- `.icon: Option<WindowIcon>` The icon of the window in its title bar and the taskbar, on Windows and X11.
+- `.maximized: bool` Whether the window opens maximized.
+- `.fit_screen: bool` Opens the window maximized when the main screen has no room for `width` and `height` with 40 points to spare, so its right and lower edges are never off the screen.
+- `.fonts: Vec<Cow<'static, [u8]>>` Font files the app ships, each the bytes of a font: `include_bytes!("a.ttf").into()`.
+
+### Canvas
+
+What a `Painter` draws on.
+
+- `.size: Size` The node's border box size.
+- `.rect(&mut self, r: Rect, color: Color)` Fills the rectangle `r`, in logical pixels from the node's top-left corner.
+- `.line(&mut self, a: Point, b: Point, width: f32, color: Color)` A straight stroke with round ends.
+- `.polyline(&mut self, points: &[Point], width: f32, color: Color)` Strokes through the points, one round-ended segment between each pair.
+- `.dashed_line(&mut self, a: Point, b: Point, width: f32, dash: f32, gap: f32, color: Color)` Dashes `dash` long with `gap` between them, from `a` towards `b`.
+- `.quad(&mut self, corners: [Point; 4], color: Color)` A convex quadrilateral, corners in either winding.
+- `.triangle(&mut self, a: Point, b: Point, c: Point, color: Color)` Fills the triangle with corners `a`, `b` and `c`, in either winding.
+- `.area(&mut self, points: &[Point], base: f32, color: Color)` Fills between a polyline, left to right, and the line `y = base`.
+- `.arc(&mut self, center: Point, radius: f32, start: f32, sweep: f32, width: f32, color: Color)` A stroke along a circle: `start` and `sweep` in radians, clockwise from 12 o'clock.
+
+### Color
+
+A colour in sRGB space with straight alpha, each channel in 0..=1. Has `Default`.
+
+- `.r: f32` The red channel, from 0 to 1.
+- `.g: f32` The green channel, from 0 to 1.
+- `.b: f32` The blue channel, from 0 to 1.
+- `.a: f32` The alpha: 0 is transparent, 1 is opaque.
+- `Color::TRANSPARENT: Color` Fully transparent black.
+- `Color::BLACK: Color` Opaque black.
+- `Color::WHITE: Color` Opaque white.
+- `.opacity(factor: f32) -> Color` The colour with its alpha multiplied by `factor`.
+- `.is_visible(&self) -> bool` Whether the colour can be seen at all: its alpha is above 0.
+- `.lerp(to: Color, t: f32) -> Color` The colour a fraction `t` of the way to `to`.
+- `.pack_premul() -> u32` Packs to RGBA8 with premultiplied alpha, the layout the shader reads.
+
+### DropEvent
+
+Where a value or files were let go: the window point and the point in the node's border box, as `crate::DragEvent` gives them.
+
+- `.pos: Point` The pointer in window coordinates, in logical pixels.
+- `.local: Point` The pointer in the node's border box, in logical pixels.
+
+### Files
+
+Files from the system. Has `Default`.
+
+### trait Clipboard
+
+The clipboard an input copies from and pastes to.
+
+- `fn read(&mut self) -> Option<String>` The clipboard's text, or None when it holds none.
+- `fn write(&mut self, text: &str)` Replaces the clipboard's text with `text`.
+
+### EditCommand
+
+A change to the focused input.
+
+- `EditCommand::Insert(String)` Replaces the selection or the marked text.
+- `EditCommand::Enter` Enter: inserts a newline in a multi-line input.
+- `EditCommand::LineBreak` Shift-Enter, and Option-Enter on macOS: inserts a newline in every multi-line input.
+- `EditCommand::Move(Motion, bool)` Moves the caret.
+- `EditCommand::Delete(Motion)` Deletes the selection, or the text from the caret to the motion's target.
+- `EditCommand::SelectAll` Selects all the text.
+- `EditCommand::Copy` Copies the selection to the clipboard.
+- `EditCommand::Cut` Copies the selection to the clipboard, then deletes it.
+- `EditCommand::Paste` Replaces the selection with the clipboard's text.
+- `EditCommand::Mark { text: String, selected: Range<usize> }` Replaces the marked text, or the selection, with composing text.
+- `EditCommand::Unmark` Ends the composition: the marked text stays.
+- `EditCommand::Undo` Takes the last change of the text back.
+- `EditCommand::Redo` Makes the last undone change again.
+
+### MemoryClipboard
+
+A clipboard kept in memory. Has `Default`.
+
+### Motion
+
+Where the caret moves to. One of `Left`, `Right`, `WordLeft`, `WordRight`, `Up`, `Down`, `LineStart`, `LineEnd`, `Start`, `End`, `ParagraphStart`, `ParagraphEnd`.
+
+### FileDialog
+
+A dialog of the system that chooses files.
+
+- `.kind: FileDialogKind` What it chooses.
+- `.title: Option<String>` The title.
+- `.folder: Option<PathBuf>` The folder it starts in.
+- `.name: String` The name a file to write starts with.
+- `.filters: Vec<FileFilter>` The types of files that the user can choose between.
+- `FileDialog::open() -> FileDialog` Chooses a file to read.
+- `FileDialog::open_many() -> FileDialog` Chooses one or more files to read.
+- `FileDialog::folder() -> FileDialog` Chooses a folder.
+- `FileDialog::save(name: impl Into<String>) -> FileDialog` Chooses where to write a file, which is called `name` until the user calls it something else.
+- `.title(title: impl Into<String>) -> FileDialog` Sets the title.
+- `.start_in(folder: impl Into<PathBuf>) -> FileDialog` Starts in `folder`.
+- `.filter(name: impl Into<String>, extensions: &[&str]) -> FileDialog` Adds a type of files: its name for the user, and the extensions of its files, with or without the dot.
+
+### FileDialogId
+
+The number of a dialog that the page asked for.
+
+### FileDialogKind
+
+What a `FileDialog` chooses. One of `Open`, `OpenMany`, `Folder`, `Save`.
+
+### FileFilter
+
+A type of files in a `FileDialog`: its name, and the extensions of its files without the dot.
+
+- `.name: String` The name the user reads.
+- `.extensions: Vec<String>` The extensions, without the dot and in the case they were given.
+
+### Key
+
+A key press, as the focused node sees it. Has `Default`.
+
+- `.name: String` The key's name, as listed on `Key`, or the character it types.
+- `.shift: bool` Whether Shift is held.
+- `.control: bool` Whether Control is held.
+- `.option: bool` Whether Option (Alt) is held.
+- `.command: bool` Whether Command is held.
+- `.modifiers(&self) -> KeyModifiers` The modifier keys held during the press.
+- `.is_press_of(&self, other: &Key) -> bool` Whether `other` is the same press: the same modifiers and the same name, whatever the case of a letter.
+- `.label(&self) -> String` The key as a menu shows it: `⇧⌘N` on macOS, and `Ctrl+Shift+N` elsewhere, where Control is the command key.
+
+### Corners
+
+The radii of the four corners, in logical pixels. Has `Default`.
+
+- `.tl: f32` The top-left radius, in logical pixels.
+- `.tr: f32` The top-right radius, in logical pixels.
+- `.br: f32` The bottom-right radius, in logical pixels.
+- `.bl: f32` The bottom-left radius, in logical pixels.
+- `Corners::all(v: f32) -> Self` The same radius at all four corners.
+
+### Edges
+
+The widths of the four sides, in logical pixels. Has `Default`.
+
+- `.top: f32` The width of the top side, in logical pixels.
+- `.right: f32` The width of the right side, in logical pixels.
+- `.bottom: f32` The width of the bottom side, in logical pixels.
+- `.left: f32` The width of the left side, in logical pixels.
+- `Edges::all(v: f32) -> Self` The same width on all four sides.
+- `.is_uniform(&self) -> bool` Whether all four sides are equal.
+- `.is_zero(&self) -> bool` Whether all four sides are 0.
+
+### Point
+
+A position in logical pixels: `x` runs to the right and `y` down. Has `Default`.
+
+- `.x: f32` The horizontal position, in logical pixels.
+- `.y: f32` The vertical position, in logical pixels, counted down from the top.
+
+### Rect
+
+An axis-aligned box: its top-left corner and its size, in logical pixels. Has `Default`.
+
+- `.x: f32` The left edge, in logical pixels.
+- `.y: f32` The top edge, in logical pixels.
+- `.w: f32` The width, in logical pixels.
+- `.h: f32` The height, in logical pixels.
+- `Rect::new(x: f32, y: f32, w: f32, h: f32) -> Self` A box from its top-left corner and its size, in logical pixels.
+- `.right(&self) -> f32` The x of the right edge: `x + w`.
+- `.bottom(&self) -> f32` The y of the bottom edge: `y + h`.
+- `.center(&self) -> Point` The centre of the box.
+- `.contains(&self, p: Point) -> bool` Whether `p` is inside.
+- `.offset(&self, dx: f32, dy: f32)` The same size, moved by `dx` and `dy` logical pixels.
+- `.intersect(&self, other: &Rect) -> Rect` The overlap with `other`.
+- `.union(&self, other: &Rect) -> Rect` The smallest box around this one and `other`.
+- `.is_empty(&self) -> bool` Whether the width or the height is zero or less.
+- `.inset(&self, e: Edges) -> Rect` The box shrunk by `e` on each side.
+
+### Size
+
+A width and a height in logical pixels. Has `Default`.
+
+- `.w: f32` The width, in logical pixels.
+- `.h: f32` The height, in logical pixels.
+
+### Glass
+
+The material of a glass node. One of `Panel`, `Window`.
+
+### GlassPanel
+
+Where a glass node is drawn.
+
+- `.id: NodeId` The node.
+- `.glass: Glass` Its material.
+- `.rect: Rect` Its box in the window, in logical pixels.
+- `.radius: Corners` Its corner radii, in logical pixels.
+
+### Track
+
+A column or a row of a grid.
+
+- `Track::Px(f32)` A track of this many pixels.
+- `Track::Fr(f32)` A share of the space left after the other tracks.
+- `Track::Auto` As big as its content wants.
+
+### Icon
+
+A vector icon: outlines in a view box, drawn in one colour.
+
+- `Icon::from_svg(svg: &str) -> Option<Icon>` Reads an SVG document.
+- `.view_box(&self) -> Rect` The view box, in the icon's own units: its `viewBox`, or its width and height.
+- `.shapes(&self) -> &[Shape]` The outlines, in the order they are drawn.
+- `.fitted(&self, width: u32, height: u32) -> Rect` The part of a `width` by `height` pixel box that the view box fills, with its aspect kept and centred (SVG's `xMidYMid meet`).
+- `.rasterize(&self, width: u32, height: u32) -> Vec<u8>` The icon's coverage in a `width` by `height` pixel box, one byte per pixel, row by row from the top.
+
+### IconId
+
+A handle to an icon added with `Ui::add_icon`.
+
+### Shape
+
+One outline of an icon.
+
+- `.path: Path` The outline, in the icon's view box units.
+- `.fill: Option<FillRule>` The fill rule, or None when the outline is not filled.
+- `.stroke: Option<f32>` The stroke width, in view box units.
+
+### Fit
+
+How an image fills its box. One of `Fill`, `Contain`, `Cover`.
+
+### Image
+
+An image of `width` by `height` pixels.
+
+- `.width: u32` The width in pixels.
+- `.height: u32` The height in pixels.
+- `.pixels: Arc<[u8]>` Premultiplied RGBA8, row by row from the top: `4 * width * height` bytes.
+- `Image::new(width: u32, height: u32, pixels: impl Into<Arc<[u8]>>) -> Option<Image>` An image from its size and pixels.
+- `.is_well_formed(&self) -> bool` Whether the sides are at most `MAX_IMAGE_SIDE` and `pixels` holds exactly `width * height` RGBA pixels.
+
+### ImageFill
+
+The image a node draws and how it fits the node's box.
+
+- `.id: ImageId` The image to draw.
+- `.fit: Fit` How the image fits the node's box.
+
+### ImageId
+
+A handle to an image added with `Ui::add_image`.
+
+### Cursor
+
+The pointer shape over a node. One of `Default`, `Pointer`, `Text`, `Crosshair`, `Grab`, `Grabbing`, `NotAllowed`, `ResizeX`, `ResizeY`, `VerticalText`, `ResizeUp`, `ResizeDown`, `ResizeLeft`, `ResizeRight`, `ResizeNwse`, `ResizeNesw`, `ResizeColumn`, `ResizeRow`, `Move`, `ContextMenu`, `Alias`, `Copy`, `ZoomIn`, `ZoomOut`, `Help`, `Progress`, `Wait`, `Hidden`.
+
+- `Cursor::ALL: [Cursor; 28]` Every shape.
+
+### DragEvent
+
+A step of a drag, given to the node's `on_drag` handler.
+
+- `.phase: DragPhase` Whether this is the start, a move or the end of the drag.
+- `.pos: Point` The pointer in window coordinates, in logical pixels.
+- `.local: Point` The pointer in the node's border box, in logical pixels.
+
+### DragPhase
+
+Where a drag is in its course: the press, each move, and the end. One of `Start`, `Move`, `End`.
+
+### Event
+
+A platform input event, in window coordinates in logical pixels.
+
+- `Event::MouseMove { pos: Point }` The pointer moved to `pos`.
+- `Event::MouseDown { pos: Point }` A press of the primary button at `pos`.
+- `Event::ButtonDown { pos: Point, button: PointerButton }` A press of any button at `pos`.
+- `Event::MouseUp { pos: Point }` A release of the primary button at `pos`.
+- `Event::Scroll { pos: Point, delta: Point }` `delta` follows the content: positive x scrolls right, positive y scrolls down.
+- `Event::MouseExit` The pointer left the window.
+
+### KeyModifiers
+
+The modifier keys held during an event: see `Ui::modifiers`. Has `Default`.
+
+- `.shift: bool` Whether Shift is held.
+- `.control: bool` Whether Control is held, on macOS.
+- `.option: bool` Whether Option (Alt) is held.
+- `.command: bool` Whether Command (Control on Windows and Linux) is held.
+
+### PointerButton
+
+A button of the pointer, named by its use and not by its place. One of `Primary`, `Secondary`, `Middle`, `Back`, `Forward`.
+
+### PressEvent
+
+A press of a pointer button, given to a node's `on_press` handler.
+
+- `.button: PointerButton` The button that went down.
+- `.count: u32` How many presses of this button in a row: 1, 2 for a double press, and 3 for a triple one and each after it.
+- `.modifiers: KeyModifiers` The modifier keys held at the press.
+- `.pos: Point` The pointer in window coordinates, in logical pixels.
+- `.local: Point` The pointer in the node's border box, in logical pixels.
+
+### KeyParseError
+
+Why a text is not a key.
+
+- `KeyParseError::Empty` The text is empty.
+- `KeyParseError::Spaces` The text has white space.
+- `KeyParseError::UnknownModifier(String)` A modifier other than `cmd`, `ctrl`, `alt` and `shift`.
+- `KeyParseError::RepeatedModifier(String)` A modifier that is named twice.
+- `KeyParseError::NoKey` The text names modifiers and no key.
+- `KeyParseError::UnknownName(String)` A key that is neither one of `KEY_NAMES` nor one character.
+
+### Keymap
+
+Key sequences and the actions they run. Has `Default`.
+
+- `Keymap::new() -> Keymap` An empty keymap.
+- `.bind(keys: &str, action: impl Fn(&mut Ui)) -> Result<Keymap, KeyParseError>` Adds a binding: `keys` is one key or several separated by white space (a chord), each as `Key` parses.
+- `.press(&self, ui: &mut Ui, key: &Key) -> bool` Gives `key` to the keymap.
+
+### VirtualList
+
+A list of `count` items of which only those near the viewport exist as nodes.
+
+- `VirtualList::new(ui: &mut Ui, container: NodeId, count: usize, estimate: f32) -> Self` Takes over the children of `container`, which scrolls in y.
+- `.with_overscan(px: f32)` Builds this many pixels of items past each edge of the viewport.
+- `.container(&self) -> NodeId` The node that holds the items.
+- `.items(&self) -> impl Iterator<Item = (usize, NodeId)> + '_` The items that exist, with their indices.
+- `.item(&self, index: usize) -> Option<NodeId>` The node of the item at `index`, or None when that item is not built.
+- `.update(&mut self, ui: &mut Ui, build: &mut dyn FnMut(&mut Ui, usize) -> El) -> bool` Builds the items that came into view and removes those that left it.
+- `.set_count(&mut self, ui: &mut Ui, count: usize)` Changes the number of items.
+
+### Menu
+
+A menu: a title and its items, in order. Has `Default`.
+
+- `.title: String` The title shown in the menu bar.
+- `.items: Vec<MenuItem>` The items and separators, in order.
+- `Menu::new(title: impl Into<String>) -> Menu` An empty menu with `title`.
+- `.item(item: MenuItem) -> Menu` Adds `item` at the end.
+- `.separator() -> Menu` Adds a separator line at the end.
+
+### MenuItem
+
+One entry of a menu: an item that runs a handler, or a separator.
+
+- `MenuItem::new(title: impl Into<String>, action: impl Fn(&mut Ui)) -> MenuItem` An item titled `title` that runs `action` when chosen.
+- `.shortcut(key: Key) -> MenuItem` The key that runs the item.
+- `.enabled_when(enabled: impl Fn(&Ui) -> bool) -> MenuItem` Decides whether the item is enabled, each time its menu is shown or its shortcut is pressed.
+- `.danger() -> MenuItem` Marks an item that takes something away, such as Delete.
+- `.title(&self) -> &str` The title the item shows.
+- `.key(&self) -> Option<&Key>` The key that runs the item, if it has one.
+- `.is_separator(&self) -> bool` Whether the entry is a separator line rather than an item.
+- `.is_danger(&self) -> bool` Whether the item takes something away.
+- `.is_enabled(&self, ui: &Ui) -> bool` Whether the item can run now.
+- `.run(&self, ui: &mut Ui)` Runs the item's handler once with `ui`.
+
+### Overlay
+
+How an overlay behaves. Has `Default`.
+
+- `.modal: bool` A modal overlay takes the pointer and the keyboard.
+- `.on_dismiss: Option<Handler>` Called when a press lands outside the overlay.
+- `.owner: Option<NodeId>` The node the overlay belongs to.
+- `.anchor: Option<Anchor>` Ties the overlay to a node: it sits under the node and follows it.
+
+### Path
+
+A path: subpaths made of segments. Has `Default`.
+
+- `.segments: Vec<Segment>` The segments, in order, in path units.
+- `Path::parse(d: &str) -> Option<Path>` Reads SVG path data.
+
+### Segment
+
+One step of a path, in absolute coordinates.
+
+- `Segment::Move(Point)` Starts a subpath at the point.
+- `Segment::Line(Point)` A straight edge to the point.
+- `Segment::Cubic(Point, Point, Point)` A cubic curve to the last point, with the first two as its control points.
+- `Segment::Close` Closes the subpath with a straight edge back to its start.
+
+### FillRule
+
+How a fill decides which parts of a path are inside it. One of `NonZero`, `EvenOdd`.
+
+### Span
+
+A string with its own styles, for `rich_text` and `crate::Ui::set_rich_text`. Has `Default`.
+
+- `.font_weight(weight: u16) -> Span` Sets the weight of the span's font on the CSS scale: 700 is bold.
+- `.italic() -> Span` Uses the italic face of the font.
+- `.font_family(family: &str) -> Span` Uses the font family with this name.
+- `.tabular_numbers() -> Span` Uses tabular figures: every digit has the same advance.
+- `.text_color(c: Color) -> Span` Sets the colour of the span's glyphs.
+- `.bg(c: Color) -> Span` Fills the span's glyphs with a background, one rectangle for each line.
+- `.underline() -> Span` Puts a rule under the span, in its colour.
+- `.line_through() -> Span` Puts a rule through the span, in its colour.
+- `.link() -> Span` Makes the span clickable: a click on it calls the text's `crate::El::on_span_click` handler.
+
+### ScrollMetrics
+
+How far a scroll container is scrolled, on each axis.
+
+- `.offset: Point` How far the content is scrolled, in logical pixels: x sideways, y down.
+- `.view: Size` The size the container shows.
+- `.content: Size` The size of the content.
+
+### Shadow
+
+A shadow, as CSS `box-shadow`. Has `Default`.
+
+- `.color: Color` The colour of the shadow.
+- `.offset: Point` How far the shadow moves, in logical pixels.
+- `.blur: f32` The blur radius, in logical pixels.
+- `.spread: f32` How far the shadow grows on each side, in logical pixels: outwards, or inwards for an inset shadow.
+- `.inset: bool` Whether the shadow is inside the box, as CSS `inset`.
+- `Shadow::new(color: Color, offset: Point, blur: f32, spread: f32) -> Shadow` An outer shadow, with the numbers in the order of CSS.
+- `.inset() -> Shadow` The same shadow inside the box, as CSS `inset`.
+
+### Shadows
+
+The shadows of a node, in the order of CSS: the first is on top. Has `Default`.
+
+### Curve
+
+The shape of an eased change, from 0 at its start to 1 at its end.
+
+- `Curve::Linear` Constant speed.
+- `Curve::In` Starts slowly: the cube of the time.
+- `Curve::Out` Ends slowly: `1 - (1 - t)^3`.
+- `Curve::InOut` Starts and ends slowly: a cubic that is symmetric about the middle.
+- `Curve::Bezier(f32, f32, f32, f32)` A CSS `cubic-bezier` through the control points `(x1, y1)` and `(x2, y2)`.
+
+### Timing
+
+How a change of paint runs: an ease over a duration, or a spring.
+
+- `Timing::Ease { duration: Duration, curve: Curve }` Runs over `duration` on `curve`.
+- `Timing::Spring { response: Duration, bounce: f32 }` A damped spring.
+- `Timing::ease(duration: Duration, curve: Curve) -> Self` An ease over `duration` on `curve`.
+- `Timing::spring(response: Duration, bounce: f32) -> Self` A spring with the period `response` and the given `bounce`.
+
+### Gradient
+
+A linear gradient over the node's box. Has `Default`.
+
+- `.angle: f32` The angle in degrees, as CSS: 0 points to the top and 90 to the right.
+- `.from: Color` The colour at the start of the gradient.
+- `.to: Color` The colour at the end of the gradient.
+
+### NodeId
+
+A node handle.
+
+- `.to_bits() -> u64` The handle as a number that no other node of its Ui has, for a system that names nodes by numbers.
+
+### Paint
+
+What a node draws of itself, apart from text. Has `Default`.
+
+- `.bg: Color` The background colour.
+- `.border_color: Color` The border colour.
+- `.radius: Corners` The corner radii, in logical pixels.
+- `.shadows: Shadows` The shadows, the first on top.
+- `.ring: Option<Ring>` The focus ring, if any.
+- `.gradient: Option<Gradient>` The gradient fill, if any.
+- `.image: Option<ImageFill>` The image drawn over the background.
+- `.text_color: Option<Color>` The colour of the text and the icons of the node and of what is in it, in place of the one they inherit.
+- `.opacity: f32` The opacity, from 0 to 1.
+- `.transform: Transform` The transform of the node and its subtree.
+- `.lerp(&self, to: &Paint, t: f32) -> Paint` The paint a fraction `t` of the way to `to`: 0 is this paint, 1 is `to`.
+
+### Ring
+
+A ring drawn around the node's border box, outside it, as CSS `outline` with `outline-offset`. Has `Default`.
+
+- `.color: Color` The colour of the ring.
+- `.width: f32` The width of the ring, in logical pixels.
+- `.gap: f32` The space between the box and the ring, in logical pixels.
+
+### Transform
+
+How a node and its subtree are moved: scaled and turned about the centre of the node's border box, then moved by `translate` logical pixels. Has `Default`.
+
+- `.scale: f32` The scale about the centre of the box. 1 is unchanged.
+- `.translate: Point` The move in logical pixels, applied after the scale and the rotation.
+- `.rotate: f32` The rotation about the centre of the box, in degrees clockwise. 0 is unchanged.
+- `Transform::IDENTITY: Transform` No scale, no move and no rotation.
+- `.is_identity(&self) -> bool` Whether the transform changes nothing.
+- `.is_drawable(&self) -> bool` Whether the node shows at all: its scale is a positive finite number.
+
+### Trim
+
+How much `Ui::trim_memory` gives back. One of `Idle`, `Hidden`.
+
+### GridCell
+
+A cell of a `VirtualGrid`: its node, the item it shows and what the app keeps for it.
+
+- `.node: NodeId` The node.
+- `.index: usize` The item it shows.
+- `.state: C` What the app keeps for the cell, such as the `Slot`s of its parts.
+
+### GridShape
+
+The size of the cells of a `VirtualGrid` and the space around them, in logical pixels.
+
+- `.min_width: Option<f32>` The least width of a cell.
+- `.height: f32` The height of a cell.
+- `.gap: f32` The space between two cells.
+- `.side: f32` The space left and right of the cells.
+- `.top: f32` The space above the first row.
+- `.bottom: f32` The space below the last row.
+- `GridShape::rows(height: f32) -> GridShape` One column of rows `height` high.
+- `GridShape::columns(min_width: f32, height: f32) -> GridShape` As many columns as fit with cells at least `min_width` wide, and `height` high.
+- `.gap(gap: f32) -> GridShape` Sets the space between two cells.
+- `.padding(side: f32, top: f32, bottom: f32) -> GridShape` Sets the space around all cells.
+
+### VirtualGrid
+
+A grid or a list of `count` items in cells of one size, of which only those in view exist as nodes.
+
+- `VirtualGrid::new(body: NodeId, shape: GridShape) -> VirtualGrid<C>` A grid with no items yet, whose cells are put into `body`.
+- `.body(&self) -> NodeId` The node that holds the cells.
+- `.count(&self) -> usize` The number of items.
+- `.set_count(&mut self, count: usize)` The items changed, or their order or number did.
+- `.set_shape(&mut self, shape: GridShape)` Changes the size of the cells and the space around them.
+- `.clear(&mut self, ui: &mut Ui)` Removes the cells, so that the next `VirtualGrid::update` makes new ones.
+- `.update(&mut self, ui: &mut Ui, make: &mut dyn FnMut(&mut Ui) -> (El, C), fill: &mut dyn FnMut(&mut Ui, &mut GridCell<C>)) -> bool` Brings the cells in line with the scroll, the size of the view and the items.
+- `.offset(&self, ui: &Ui) -> f32` How far the view is scrolled.
+- `.scroll_to(&mut self, ui: &mut Ui, offset: f32)` Scrolls the view to `offset`.
+- `.reveal(&mut self, ui: &mut Ui, index: usize)` Scrolls as little as shows the item `index` whole, with the space above and below it that `GridShape::padding` gives the first and the last one.
+- `.columns(&self) -> usize` How many columns there are.
+- `.rows_in_view(&self) -> usize` How many rows the view shows whole, and at least one: what Page Down moves by.
+- `.place(&self, index: usize) -> Rect` Where the item `index` lies in the body.
+- `.item_at(&self, p: Point) -> Option<usize>` The item at `p`, a point of the body, as `PressEvent::local` of a handler on the body is.
+- `.range(&self) -> Range<usize>` The items that have a cell.
+- `.cells(&self) -> &[GridCell<C>]` The cells, in no order.
+- `.cells_mut(&mut self) -> &mut [GridCell<C>]` The cells, in no order, to change what the app keeps for them.
+- `.cell(&self, index: usize) -> Option<&GridCell<C>>` The cell of the item `index`, if it has one.
+
+### WindowCommand
+
+What the page asks its window to do. One of `Minimize`, `ToggleMaximize`, `Close`, `Move`.
+
+## organza-widgets
+
+Widgets drawn from a `Theme`.
+
+### Theme
+
+The colours, corner radius and text size that the widgets are drawn with.
+
+- `.background: Color` The page behind the widgets.
+- `.surface: Color` The fill of fields, boxes, menus and dialogs.
+- `.border: Color` The border of fields, buttons and boxes.
+- `.text: Color` Text.
+- `.muted: Color` Secondary text and the thumb of a scroll bar.
+- `.accent: Color` The fill of a primary button, a checked box, a switch that is on and the part of a slider left of its knob.
+- `.on_accent: Color` Text and marks drawn on the accent colour.
+- `.danger: Color` The words of what takes something away, such as Delete in a menu, and the sign of an error.
+- `.warning: Color` The sign of a warning, and a meter past one of its limits.
+- `.success: Color` The sign of what went well, and a meter within its limits.
+- `.hover: Color` The fill of a hovered button or menu option.
+- `.pressed: Color` The fill of a pressed button or menu option.
+- `.focus: Color` The ring of a widget that has the focus from the keyboard, and, at 30 %, the fill of selected text in a field.
+- `.radius: f32` The corner radius of boxes, in logical pixels.
+- `.text_size: f32` The text size of labels, in logical pixels.
+- `.badge(&self, words: &str, tone: Tone) -> El` A few words on a small tinted pill, such as "New", "Paid" or a count.
+- `.key_cap(&self, key: &Key) -> El` A key or a shortcut drawn as the cap of a key, with the words of `Key::label`: `⇧⌘N` on macOS and `Ctrl+Shift+N` elsewhere.
+- `.avatar(&self, name: &str, picture: Option<ImageId>) -> El` A round picture of someone, or the first letters of `name` while there is no picture.
+- `.button(&self, label: &str) -> El` A button with `label`, centred when the button is wider than the label.
+- `.primary_button(&self, label: &str) -> El` A button in the accent colour, for the main action of a view.
+- `.icon_button(&self, picture: IconId, name: &str) -> El` A square button with an icon and no words, as high as a button with a label.
+- `.calendar(&self, date: impl Into<Value<Option<Date>>>, options: &CalendarOptions, on_change: impl FnMut(&mut Ui, Date)) -> El` A calendar that shows a month, with the day `date` chosen, or with none for `None`.
+- `.date_picker(&self, date: impl Into<Value<Option<Date>>>, options: &CalendarOptions, on_change: impl FnMut(&mut Ui, Date)) -> El` A field that shows `date` and opens a calendar under it, where the user chooses another.
+- `.callout(&self, tone: Tone, title: &str, words: &str) -> El` A tinted box in the page with a sign, a `title` and `words` under it, for a note, a warning or an error that stays.
+- `.card(&self) -> El` A box with a border on the surface colour, which holds what belongs together.
+- `.group_box(&self, title: &str) -> El` A card with `title` at its top, such as the settings of one kind.
+- `.divider(&self) -> El` A line of 1 px between two things.
+- `.combobox(&self, options: &[&str], chosen: impl Into<Value<usize>>, on_change: impl FnMut(&mut Ui, usize)) -> El` A field that finds one of many `options` as the user types, with the option `chosen` in it.
+- `.open_dialog(&self, ui: &mut Ui, content: El) -> NodeId` Opens a modal dialog that holds `content` in a centred panel of at most 480 px over a dimmed backdrop.
+- `.open_drawer(&self, ui: &mut Ui, side: DrawerSide, content: El) -> NodeId` Opens a drawer with `content` that slides in from `side` over the dimmed page: for a menu, the parts of an item or filters.
+- `.skeleton(&self) -> El` A plain grey bar in the place of something that is still loading, as high as a line of text and as wide as its parent.
+- `.empty_state(&self, title: &str, words: &str) -> El` What a list shows when there is nothing in it: a `title` that says so and `words` that say what to do, in the middle.
+- `.open_menu(&self, ui: &mut Ui, at: Point, menu: Menu) -> NodeId` Opens `menu` with its corner at `at`, a point of the window, or as near as it fits: at the pointer for a context menu, which `El::on_press` opens, or under a button.
+- `.meter(&self, value: impl Into<Value<f32>>, range: RangeInclusive<f32>, good: RangeInclusive<f32>) -> El` A bar that shows where `value` is in `range`, such as the space used on a disk.
+- `.number_field(&self, number: impl Into<Value<f64>>, range: RangeInclusive<f64>, step: f64, on_change: impl FnMut(&mut Ui, f64)) -> El` A field for a number within `range`, with two arrows at its right that change it by `step`, again and again while they are held.
+- `.open_palette(&self, ui: &mut Ui, menu: Menu, hint: &str) -> NodeId` Opens the command palette: a field over a list of the items of `menu`, which finds those with every word that was typed.
+- `.open_popover(&self, ui: &mut Ui, owner: NodeId, content: El) -> NodeId` Opens a panel with `content` under `owner`, or above it when there is no room below: for a few settings or a short explanation that need no page of their own.
+- `.progress(&self, value: impl Into<Value<f32>>) -> El` A bar that is filled as far as `value` says, from 0 to 1.
+- `.spinner(&self) -> El` A wheel of twelve spokes that turns while something goes on, 20 px wide unless the app sets a size.
+- `.radio_group(&self, options: &[&str], chosen: impl Into<Value<usize>>, on_change: impl FnMut(&mut Ui, usize)) -> El` A column of `options` with a circle before each, of which the `chosen` one is filled.
+- `.scroll_area(&self, content: El) -> El` A scroll area that shows `content` and scrolls it vertically, with a thumb at the right edge.
+- `.disclosure(&self, title: &str, content: El, open: impl Into<Value<bool>>, on_change: impl FnMut(&mut Ui, bool)) -> El` A `title` that opens and closes `content` under it, open at first when `open` is.
+- `.accordion(&self, sections: impl IntoIterator<Item = (&str, El)>, open: impl Into<Value<Option<usize>>>, on_change: impl FnMut(&mut Ui, Option<usize>)) -> El` An accordion: sections under each other, of which at most one is open.
+- `.segmented(&self, options: &[&str], chosen: impl Into<Value<usize>>, on_change: impl FnMut(&mut Ui, usize)) -> El` A segmented control: two to five short `options` side by side, all as wide as the widest, with a pill on the `chosen` one.
+- `.select(&self, options: &[&str], chosen: impl Into<Value<usize>>, on_change: impl FnMut(&mut Ui, usize)) -> El` A menu of `options` with the option `chosen` shown.
+- `.slider(&self, value: impl Into<Value<f32>>, on_change: impl FnMut(&mut Ui, f32)) -> El` A slider at `value`, from 0 to 1.
+- `.split_row(&self, first: El, second: El, width: impl Into<Value<f32>>, range: RangeInclusive<f32>, on_change: impl FnMut(&mut Ui, f32)) -> El` Two parts side by side with a line between them: `first` is `width` logical pixels wide and `second` takes what is left.
+- `.split_column(&self, first: El, second: El, height: impl Into<Value<f32>>, range: RangeInclusive<f32>, on_change: impl FnMut(&mut Ui, f32)) -> El` Two parts one above the other with a line between them: `first` is `height` logical pixels high and `second` takes what is left.
+- `.table(&self, columns: impl IntoIterator<Item = Column>, count: usize, cell: impl Fn(usize, usize) -> String) -> Table` A table of `count` rows.
+- `.tabs(&self, pages: impl IntoIterator<Item = (&str, El)>, chosen: impl Into<Value<usize>>, on_change: impl FnMut(&mut Ui, usize)) -> El` Tabs: a row of titles with the page of the `chosen` one under it.
+- `.text_field(&self, initial: &str) -> El` A single-line text field with `initial` text, 200 px wide unless the app sets a width.
+- `.text_area(&self, initial: &str) -> El` A field for several lines of `initial` text, 320 px wide unless the app sets a width.
+- `Theme::light() -> Theme` A light theme: dark text on white.
+- `Theme::dark() -> Theme` A dark theme: light text on near-black.
+- `.toasts(&self) -> Toasts` The messages of a window, with the look of this theme.
+- `.checkbox(&self, label: &str, on: impl Into<Value<bool>>, on_change: impl FnMut(&mut Ui, bool)) -> El` A checkbox with `label`, checked when `on`.
+- `.switch(&self, on: impl Into<Value<bool>>, on_change: impl FnMut(&mut Ui, bool)) -> El` A switch: a pill with a knob, at the left when `on` is false and at the right when true.
+- `.tooltip(&self, el: El, text: &str) -> El` Shows `text` in a small box while the pointer is over `el`, or while `el` or a widget in it has the focus from the keyboard.
+- `.tree(&self, items: impl IntoIterator<Item = TreeItem>) -> Tree` A tree of `items`.
+
+### Value
+
+The value of a checkbox, a switch, a slider or a select, which the app reads and sets from outside the widget.
+
+- `Value::new(initial: T) -> Value<T>` A value that starts at `initial`.
+- `.get(&self) -> T` The value now, also after the user changed it.
+- `.set(&self, ui: &mut Ui, value: T)` Changes the value and shows it in the widget.
+
+### CalendarOptions
+
+The words of a calendar and the days that can be chosen in it. Has `Default`.
+
+- `.today: Option<Date>` The day that gets a ring.
+- `.first: Option<Date>` The first day that can be chosen.
+- `.last: Option<Date>` The last day that can be chosen.
+- `.sunday_first: bool` Whether a week starts with Sunday, and not with Monday.
+- `.months: [String; 12]` The names of the months, from January.
+- `.weekdays: [String; 7]` The short names of the days, from Monday.
+- `.empty: String` What the field of a date picker says while there is no date.
+
+### Tone
+
+What a callout or a badge is about. One of `Note`, `Success`, `Warning`, `Danger`.
+
+### Date
+
+A day: a year, a month and a day of it, in the calendar that the world shares.
+
+- `Date::MIN: Date` The first day that a `Date` can be.
+- `Date::MAX: Date` The last day that a `Date` can be.
+- `Date::new(year: i32, month: u8, day: u8) -> Option<Date>` The day `day` of `month`, both from 1, in `year`, from 1 to 9999.
+- `Date::from_seconds(seconds: i64) -> Date` The day that holds the second `seconds` since the start of 1970.
+- `.year() -> i32` The year.
+- `.month() -> u8` The month, from 1 to 12.
+- `.day() -> u8` The day of the month, from 1.
+- `.weekday() -> u8` The day of the week: 0 for Monday, 6 for Sunday.
+- `.plus_days(days: i64) -> Date` The day `days` later, or earlier for a negative number.
+- `.plus_months(months: i32) -> Date` The same day `months` later, or earlier for a negative number, or the last day of a month that is shorter.
+
+### DrawerSide
+
+The edge of the window that a drawer comes from. One of `Left`, `Right`, `Bottom`.
+
+### Column
+
+A column of a `Table`: its title, its width and the side its cells keep to.
+
+- `Column::new(title: impl Into<String>, width: f32) -> Column` A column with `title`, `width` logical pixels wide at first, whose cells start at the left.
+- `.right() -> Column` Lets the cells end at the right, with digits of one width: for numbers.
+
+### Table
+
+Rows of cells under titles.
+
+- `.on_select(f: impl FnMut(&mut Ui, usize)) -> Table` Calls `f` with the row that the user selects, by a press or with the arrow keys.
+- `.on_open(f: impl FnMut(&mut Ui, usize)) -> Table` Calls `f` with the row that the user opens, by a double press or with Enter.
+- `.on_sort(f: impl FnMut(&mut Ui, usize, bool)) -> Table` Lets a press on a title sort the rows.
+- `.el(&self) -> El` The table for the page.
+- `.refresh(&self, ui: &mut Ui, count: usize)` Shows the data again: there are `count` rows now.
+- `.selected(&self) -> Option<usize>` The selected row.
+- `.select(&self, ui: &mut Ui, row: Option<usize>)` Selects `row` and scrolls it into view, or selects none.
+
+### Toasts
+
+Shows short messages in the bottom right corner, such as "Saved".
+
+- `.show(&self, ui: &mut Ui, message: &str)` Shows `message` for five seconds.
+- `.show_with(&self, ui: &mut Ui, message: &str, word: &str, run: impl FnOnce(&mut Ui))` Shows `message` for ten seconds with a word to press after it, such as "Undo".
+
+### Tree
+
+Items under items.
+
+- `.on_select(f: impl FnMut(&mut Ui, usize)) -> Tree` Calls `f` with the id of the item that the user selects, by a press or with the arrow keys.
+- `.on_open(f: impl FnMut(&mut Ui, usize)) -> Tree` Calls `f` with the id of the item that the user opens, by a double press or with Enter, when nothing is under it.
+- `.el(&self) -> El` The tree for the page.
+- `.set_items(&self, ui: &mut Ui, items: impl IntoIterator<Item = TreeItem>)` Shows other items.
+- `.selected(&self) -> Option<usize>` The id of the selected item.
+- `.select(&self, ui: &mut Ui, id: Option<usize>)` Selects the item `id`, opens those that hold it and scrolls it into view, or selects none.
+
+### TreeItem
+
+An item of a `Tree`, with the items under it. Has `Default`.
+
+- `TreeItem::new(id: usize, label: impl Into<String>) -> TreeItem` An item with `label`.
+- `.child(item: TreeItem) -> TreeItem` Puts `item` under this one, after those that are there.
+- `.children(items: impl IntoIterator<Item = TreeItem>) -> TreeItem` Puts `items` under this one, after those that are there.
+- `.open() -> TreeItem` Shows what is under the item from the start.
+
+## organza-desktop
+
+The window on macOS, Windows and Linux, and `Headless`, which draws without one.
+
+- `dark_appearance() -> bool` Whether the system shows dark windows.
+- `on_main(f: impl FnOnce(&mut Ui) + Send)` Runs `f` on the main thread with the window's Ui, and wakes the window so the change is drawn.
+- `run(options: WindowOptions, build: impl FnOnce(&mut Ui) -> Box<dyn App>) -> !` Opens the window and runs the application until it closes.
+
+### Headless
+
+An app with no window.
+
+- `Headless::new(options: &WindowOptions, scale: f64, build: impl FnOnce(&mut Ui) -> Box<dyn App>) -> Result<Headless>` An app of the size in `options`, at `scale`, that shapes its text with the system's fonts and the fonts in `options`.
+- `Headless::with_text(options: &WindowOptions, scale: f64, text: impl FnOnce(&Renderer) -> Box<dyn TextBackend>, build: impl FnOnce(&mut Ui) -> Box<dyn App>) -> Result<Headless>` Like `Headless::new`, but the text is shaped by the backend that `text` makes from the renderer, such as one with only the fonts an app ships.
+- `.ui(&mut self) -> &mut Ui` The app's Ui, to read it or change it between frames, as a test does.
+- `.key(&mut self, key: &Key) -> bool` Gives a key press to the Ui, then to the app's `App::key`, and when neither uses it, runs the enabled menu item whose shortcut it is.
+- `.frame(&mut self)` Runs one application frame, at the next step of 60 Hz.
+- `.draw(&mut self) -> Result<()>` Draws the current state on the GPU into a kept texture and waits for the GPU to finish, reading nothing back: what a window's frame costs the GPU, without the present.
+- `.draw_timed(&mut self) -> Result<f64>` Like `Headless::draw`, and returns the GPU's own time for the frame in seconds.
+- `.trim(&mut self, how: Trim)` Gives memory back, as a window does by itself: at rest with `organza::Trim::Idle`, hidden with `organza::Trim::Hidden`.
+- `.pixels(&mut self) -> Result<Vec<u8>>` Draws the current state, including changes made since the last frame, and returns its pixels: BGRA, premultiplied, rows packed, top first.
+- `.save(&mut self, path: &Path) -> Result<()>` Draws the current state, as `Headless::pixels` does, and writes it to `path` as a PNG.
+
+## organza-markdown
+
+Markdown as selectable text.
+
+- `highlight(lang: &str, code: &str, colors: &CodeColors) -> Vec<Span>` The spans of `code`, written in the language named `lang` as after a code fence.
+- `markdown(source: &str, style: &MarkdownStyle) -> El` `source` drawn as Markdown, for a text that does not change.
+
+### CodeColors
+
+The colours of the parts of code.
+
+- `.keyword: Color` Words of the language, such as `if`.
+- `.string: Color` Strings and characters in quotes.
+- `.number: Color` Numbers.
+- `.comment: Color` Comments.
+- `.name: Color` Names that are called, and names that start with a capital letter.
+- `.added: Color` Lines a diff adds.
+- `.removed: Color` Lines a diff removes.
+- `CodeColors::light() -> CodeColors` Colours to read on a light page.
+- `CodeColors::dark() -> CodeColors` Colours to read on a dark page.
+
+### MarkdownStyle
+
+The colours, fonts and sizes that Markdown is drawn with.
+
+- `.text: Color` Text.
+- `.muted: Color` Quotes, list marks and the language of a code block.
+- `.link: Color` Links.
+- `.code_bg: Color` The fill behind code.
+- `.border: Color` The borders of code blocks and tables, rules, and the bar of a quote.
+- `.hover: Color` The fill of the copy button under the pointer.
+- `.code: CodeColors` The colours of the parts of code.
+- `.mono: Rc<str>` The font of code: Menlo on macOS, Consolas on Windows and DejaVu Sans Mono elsewhere.
+- `.size: f32` The size of the text, in logical pixels.
+- `.line_height: f32` The height of a line of text, in logical pixels.
+- `.copy_label: Option<Rc<str>>` The label of the copy button on a code block, or None for no button.
+- `.on_link: Option<Rc<dyn Fn(&mut Ui, &str)>>` Called with the address of a link that was clicked.
+- `MarkdownStyle::new(theme: &Theme) -> MarkdownStyle` The style that goes with `theme`.
+- `.on_link(f: impl Fn(&mut Ui, &str)) -> MarkdownStyle` Calls `f` with the address of each link that is clicked.
+
+### MarkdownView
+
+Markdown whose source changes.
+
+- `MarkdownView::new(style: MarkdownStyle) -> MarkdownView` A view with nothing drawn yet.
+- `.build(&mut self, source: &str) -> El` The element that shows `source`.
+- `.set(&mut self, ui: &mut Ui, source: &str)` Shows `source`.
+- `.node(&self) -> Option<NodeId>` The node that holds the text, once it is in a page.
