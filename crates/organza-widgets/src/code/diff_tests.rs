@@ -26,7 +26,8 @@ fn window(options: DiffOptions, [before, after]: [String; 2]) -> (Ui, Diff) {
 
 /// The numbers with the sign, and the text, of each row in view at `side`.
 fn seen(ui: &Ui, diff: &Diff, side: usize) -> Vec<String> {
-    let grids = diff.0.sides[side].grids.borrow();
+    let page = diff.page();
+    let grids = page.sides[side].grids.borrow();
     let grids = grids.as_ref().expect("on the page");
     let count = diff.0.with_plan(|plan| plan.rows.len());
     let text = |id: NodeId| ui.text(id).unwrap_or_default().to_string();
@@ -35,11 +36,11 @@ fn seen(ui: &Ui, diff: &Diff, side: usize) -> Vec<String> {
 }
 
 fn node(diff: &Diff, side: usize, row: usize) -> NodeId {
-    diff.0.sides[side].grids.borrow().as_ref().unwrap().lines.cell(row).expect("in view").node
+    diff.page().sides[side].grids.borrow().as_ref().unwrap().lines.cell(row).expect("in view").node
 }
 
 fn number(diff: &Diff, side: usize, row: usize) -> NodeId {
-    diff.0.sides[side].grids.borrow().as_ref().unwrap().numbers.cell(row).expect("in view").node
+    diff.page().sides[side].grids.borrow().as_ref().unwrap().numbers.cell(row).expect("in view").node
 }
 
 fn rows_of(diff: &Diff) -> usize {
@@ -217,7 +218,8 @@ fn the_changes_are_gone_through_in_both_directions() {
 fn all_parts_scroll_together() {
     let long = |word: &str| (0..100).map(|i| format!("{word} {i} {}\n", "x".repeat(80))).collect::<String>();
     let (mut ui, diff) = window(DiffOptions { side_by_side: true, ..options() }, [long("a"), long("b")]);
-    let [left, right] = &diff.0.sides;
+    let page = diff.page();
+    let [left, right] = &page.sides;
     let views = [&left.view, &right.view].map(|slot| slot.get().unwrap());
     let gutters = [&left.gutter, &right.gutter].map(|slot| slot.get().unwrap());
     let at = centre(&ui, views[1]);
@@ -254,6 +256,64 @@ fn other_texts_are_compared_and_the_same_ones_change_nothing() {
     ui.prepare();
     ui.prepare();
     assert_eq!(seen(&ui, &diff, 0), [" 1  1  |a", " 2    -|b", "    2 +|c"]);
+}
+
+#[test]
+fn of_two_diffs_that_take_turns_in_one_place_each_keeps_its_lines_and_its_selection() {
+    let [ada, bob] = [("a", "b"), ("c", "d")].map(|(before, after)| Theme::light().diff("", before, after));
+    let shown = [ada.clone(), bob.clone()];
+    let view = View::new(0, move |at: &usize, _: &View<usize>| div().size_full().child(shown[*at].el().h(200.)));
+    let mut ui = ui_with(div().size_full().child(view.el()));
+    let turn = |ui: &mut Ui, at: usize| {
+        view.update(ui, |now| *now = at);
+        ui.prepare();
+        ui.prepare();
+    };
+    assert!(ada.next_change(&mut ui));
+    turn(&mut ui, 1);
+    assert_eq!((seen(&ui, &bob, 0), chosen(&bob)), (vec![" 1    -|c".to_string(), "    1 +|d".to_string()], None));
+    turn(&mut ui, 0);
+    assert_eq!((seen(&ui, &ada, 0)[0].as_str(), chosen(&ada)), (" 1    -|a", Some((0, 0))));
+    bob.set(&mut ui, "e", "f");
+    turn(&mut ui, 1);
+    assert_eq!(seen(&ui, &bob, 0)[0], " 1    -|e");
+}
+
+#[test]
+fn it_may_leave_the_page_and_come_back() {
+    let (mut ui, diff) = window(options(), texts());
+    click_on(&mut ui, node(&diff, 0, 6));
+    let (before, root) = (seen(&ui, &diff, 0), ui.root());
+    ui.clear_children(root);
+    ui.prepare();
+    ui.append(root, diff.el().w(390.).h(280.));
+    ui.prepare();
+    ui.prepare();
+    assert_eq!((seen(&ui, &diff, 0), rows_of(&diff)), (before, 23));
+}
+
+#[test]
+fn one_that_a_view_makes_anew_goes_on_with_what_the_user_did_and_answers_to_the_new_handle() {
+    let last = Rc::new(RefCell::new(None));
+    let held = last.clone();
+    let view = View::new(0, move |_: &i32, _: &View<i32>| {
+        let [before, after] = texts();
+        let diff = Theme::light().diff("rust", before, after).options(options());
+        held.replace(Some(diff.clone()));
+        div().size_full().child(diff.el().w(390.).h(280.))
+    });
+    let mut ui = ui_with(view.el());
+    ui.prepare();
+    let diff = || last.borrow().clone().unwrap();
+    click_on(&mut ui, node(&diff(), 0, 6));
+    assert!(diff().next_change(&mut ui));
+    let now = (rows_of(&diff()), chosen(&diff()));
+    view.update(&mut ui, |n| *n += 1);
+    ui.prepare();
+    assert_eq!((rows_of(&diff()), chosen(&diff())), now);
+    assert!(diff().next_change(&mut ui));
+    ui.prepare();
+    assert!(ui.access(node(&diff(), 0, chosen(&diff()).unwrap().0)).unwrap().selected);
 }
 
 #[test]

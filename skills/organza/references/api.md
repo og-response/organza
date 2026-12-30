@@ -1608,7 +1608,7 @@ A row of values in a `Chart`, with its name.
 
 The messages of a chat.
 
-- `.on_top(f: impl FnMut(&mut Ui)) -> Chat` Calls `f` when the user comes near the oldest message, for the app to add older ones with `Chat::add_older`.
+- `.on_top(f: impl FnMut(&mut Ui)) -> Chat` Calls `f` when the user comes near the oldest message, or when the messages do not fill the chat, for the app to add older ones with `Chat::add_older`.
 - `.el(&self) -> El` The chat for the page.
 - `.push(&self, ui: &mut Ui, message: ChatMessage)` Adds `message` at the end.
 - `.add_older(&self, ui: &mut Ui, messages: impl IntoIterator<Item = ChatMessage>)` Adds `messages`, the oldest first, before those that are there.
@@ -1626,7 +1626,7 @@ A message of a `Chat`.
 - `ChatMessage::by(author: impl Into<String>, words: impl Into<String>) -> ChatMessage` A message of someone else, at the left, with the name of the `author` over it and their first letters beside it.
 - `.time(words: impl Into<String>) -> ChatMessage` When it was written, such as "10:32", in small letters at its end.
 - `.picture(picture: ImageId) -> ChatMessage` The picture of the author, in the place of the first letters.
-- `.child(part: impl Into<El>) -> ChatMessage` Adds something under the words: a picture, a file, some code, or a text that the app changes while the answer comes.
+- `.child(part: impl Fn() -> El) -> ChatMessage` Adds what `part` makes under the words: a picture, a file, some code, or a text that the app changes while the answer comes.
 
 ### ChatOptions
 

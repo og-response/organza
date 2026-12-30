@@ -978,8 +978,8 @@ letting go elsewhere, and Enter and Space click too. A screen reader clicks, and
 list item that has only an `on_press` gets a single press of the primary button in its middle.
 `on_any_press` hears of a press before that, also of one that an `on_press` below uses. It takes nothing, and a
 screen reader does not offer it: it is for what any press puts away, as a tooltip is.
-`on_move` gets the place of the pointer in the window with each move over the node, for what follows the pointer, such as the
-values of a chart. `on_hover` tells when the pointer has left.
+`on_move` gets the place of the pointer in the border box of the node with each move over it, for what follows the pointer,
+such as the values of a chart. `on_hover` tells when the pointer has left.
 A test sends a press with `Ui::dispatch(Event::ButtonDown { pos, button })`. A release of the
 other buttons, and the pointer's moves on macOS while one of them is held, are not sent to the
 page yet.
@@ -1785,8 +1785,9 @@ A `DockLayout` is plain data: tabs, or a row or a column of parts with their sha
 again, so an app saves it in a line. A panel that is not in the layout is closed, and one that the app no longer has is
 left out. A panel is one node all the time, so a field in it keeps its text and a list its place wherever the panel goes.
 
-Tab stops once in each place, and Left and Right show another panel there. Shift with an arrow key moves the panel: out of a
-place that it shares, or into the next one. A press with the second button on a tab opens a menu that does the same.
+Tab stops once in each place, and Left and Right show another panel there. Delete closes one that can be closed. Shift with an
+arrow key moves the panel: out of a place that it shares, or into the next one. A press with the second button on a tab opens a
+menu that does the same.
 
 ### Progress
 
@@ -2322,9 +2323,10 @@ fn talk(theme: &Theme) -> (Chat, El) {
 }
 ```
 
-`ChatMessage::child` puts any element under the words, such as a picture or a [Markdown](#markdown) document that streams in, and
-`picture` shows a face in place of the first letters of the name. `set_typing` says that someone writes. `on_top` asks for older
-messages when the user comes near the first one, and `add_older` puts them over it without a jump. The text can be selected across
+`ChatMessage::child` puts what a closure makes under the words, such as a picture or a [Markdown](#markdown) document that streams
+in. The closure runs again when the chat comes back to the page. `picture` shows a face in place of the first letters of the name.
+`set_typing` says that someone writes. `on_top` asks for older messages when the user comes near the first one or the chat is not
+full, and only once until `add_older` puts some over it, without a jump. The text can be selected across
 messages, and a screen reader says each new one. Every message is a node, so load a long chat in parts.
 
 ### Split panes

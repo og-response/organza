@@ -4,6 +4,7 @@ mod layout;
 
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
+use std::time::Duration;
 
 use organza::style::{Dimension, Display, LengthPercentageAuto};
 use organza::{
@@ -23,6 +24,9 @@ use crate::{Theme, Value};
 /// The height of the tabs of a place, and the most width of a tab.
 const BAR: f32 = 34.;
 const WIDEST: f32 = 220.;
+/// The side of the box of the cross on a tab, and the space at both sides of it.
+const CROSS: f32 = 18.;
+const BESIDE: f32 = 6.;
 /// The line that marks the tab of the panel that shows.
 const MARK: f32 = 2.;
 /// The width of the zone of a line that takes the pointer.
@@ -119,6 +123,8 @@ struct Pulled {
     from: f32,
     share: f32,
     layout: DockLayout,
+    /// Whether it has moved since.
+    moves: bool,
 }
 
 struct State {
@@ -134,6 +140,8 @@ struct State {
     /// Where a panel would come.
     hint: Slot,
     built: RefCell<Built>,
+    /// The size and the layout that the tabs which show were last scrolled into view for.
+    revealed: RefCell<Option<(f32, f32, DockLayout)>>,
     held: RefCell<Option<Held>>,
     pulled: RefCell<Option<Pulled>>,
     on_change: Callback<DockLayout>,
@@ -176,14 +184,13 @@ impl State {
 
     /// Draws the layout: makes the tabs and the lines again when there are others, and puts all in its place.
     fn refresh(&self, ui: &mut Ui) {
-        if self.bounds(ui).is_none() {
-            return;
-        }
+        let Some(whole) = self.bounds(ui) else { return };
         let (layout, theme) = (self.layout(), self.theme.get());
         let (places, edges) = self.arrange(ui, &layout);
         let shape = Some(layout.shape());
+        let mut scrolled = Vec::new();
         if self.built.borrow().shape != shape {
-            self.build(ui, &places, &edges);
+            scrolled = self.build(ui, &places, &edges);
             self.built.borrow_mut().shape = shape;
         }
         let built = self.built.borrow();
@@ -221,7 +228,15 @@ impl State {
             ui.set_access(grip, |a| a.value = AccessValue::Number { now, min: 0., max: 100. });
         }
         drop(built);
-        self.reveal(ui, &places);
+        if !scrolled.is_empty() {
+            ui.layout();
+            scrolled.into_iter().for_each(|(bar, x)| ui.scroll_to_x(bar, x));
+        }
+        // Else the user may have scrolled to others.
+        let now = Some((whole.w, whole.h, layout));
+        if self.revealed.replace(now.clone()) != now {
+            self.reveal(ui, &places);
+        }
     }
 
     /// Scrolls the tabs of each place as little as shows the one of its panel.
@@ -241,11 +256,26 @@ impl State {
         }
     }
 
-    /// Makes the tabs and the lines.
-    fn build(&self, ui: &mut Ui, places: &[Place], edges: &[Edge]) {
-        let (Some(bars), Some(lines)) = (self.bars.get(), self.lines.get()) else { return };
+    /// Makes the tabs and the lines. Returns how far the tabs of each place were scrolled.
+    fn build(&self, ui: &mut Ui, places: &[Place], edges: &[Edge]) -> Vec<(NodeId, f32)> {
+        let (Some(bars), Some(lines)) = (self.bars.get(), self.lines.get()) else { return Vec::new() };
         let focused = self.focused(ui);
-        self.built.take();
+        // A drag hears of no end when its node goes.
+        if self.held.take().is_some() {
+            self.show_hint(ui, None);
+        }
+        if self.pulled.take().is_some_and(|pulled| pulled.moves) {
+            let me = self.me.clone();
+            // The app may be in the middle of a change.
+            ui.after(bars, Duration::ZERO, move |ui, _| {
+                if let Some(state) = me.upgrade() {
+                    state.layout.tell(ui, &state.on_change, state.layout.get());
+                }
+            });
+        }
+        let before = self.built.take().bars.into_iter().filter_map(|(bar, tabs)| Some((ui.scroll_x(bar)?, tabs)));
+        let before: Vec<(f32, Vec<Tab>)> = before.collect();
+        let mut scrolled = Vec::new();
         ui.clear_children(bars);
         ui.clear_children(lines);
         let mut built = Built::default();
@@ -265,7 +295,10 @@ impl State {
                     }
                     delta.x == 0. && ui.scroll_x(bar) != from
                 });
-            built.bars.extend(ui.append(bars, bar.children(els)).map(|bar| (bar, tabs)));
+            let Some(bar) = ui.append(bars, bar.children(els)) else { continue };
+            let was = before.iter().find(|(_, before)| before.iter().any(|tab| place.panels.contains(&tab.id)));
+            scrolled.extend(was.map(|&(x, _)| (bar, x)).filter(|&(_, x)| x > 0.));
+            built.bars.push((bar, tabs));
         }
         for (index, edge) in edges.iter().enumerate() {
             built.grips.extend(ui.append(lines, self.grip(index, edge.is_row)));
@@ -274,6 +307,7 @@ impl State {
         if let Some(id) = focused {
             self.focus(ui, &id);
         }
+        scrolled
     }
 
     fn tab(&self, id: &str) -> (Tab, El) {
@@ -293,20 +327,6 @@ impl State {
         };
         let (drags, presses, keys) = (self.me.clone(), self.me.clone(), self.me.clone());
         let (dragged, pressed, keyed) = (id.to_string(), id.to_string(), id.to_string());
-        let close = is_closable.then(|| {
-            div()
-                // Its menu does it for a screen reader.
-                .access_hidden()
-                .flex_row()
-                .flex_shrink_0()
-                .items_center()
-                .justify_center()
-                .size(18.)
-                .rounded(4.)
-                .hover_bg(theme.pressed)
-                .child(cross(theme.muted))
-                .on_click(with(State::close))
-        });
         let label = text(title).slot(&tab.label).truncate().min_w_0().text_size(theme.text_size);
         let mark = div().slot(&tab.mark).absolute().left(0.).right(0.).top(0.).h(MARK);
         let el = div()
@@ -320,12 +340,10 @@ impl State {
             .items_center()
             .flex_shrink_0()
             .max_w(WIDEST)
-            .gap(6.)
             .pl(12.)
-            .pr(if is_closable { 6. } else { 12. })
+            .pr(if is_closable { 2. * BESIDE + CROSS } else { 12. })
             .focus_ring(theme.focus, 2., -2.)
             .child(label)
-            .children(close)
             .child(mark)
             .on_click(with(State::show_panel))
             .on_drag(move |ui, _, e| {
@@ -341,7 +359,28 @@ impl State {
                 is_menu
             })
             .on_key(move |ui, _, key| keys.upgrade().is_some_and(|state| state.key(ui, &keyed, key)));
-        (tab, el)
+        if !is_closable {
+            return (tab, el);
+        }
+        // It lies over the tab and not in it, as a screen reader hears of nothing in a tab.
+        let close = div()
+            .role(Role::Button)
+            .access_label(&*self.options.get().close)
+            .absolute()
+            .right(BESIDE)
+            .top((BAR - CROSS) / 2.)
+            .flex_row()
+            .items_center()
+            .justify_center()
+            .size(CROSS)
+            .rounded(4.)
+            .hover_bg(theme.pressed)
+            .child(cross(theme.muted))
+            .on_click(with(|state, ui, id| {
+                state.focus(ui, id);
+                state.close(ui, id);
+            }));
+        (tab, div().relative().flex_row().flex_shrink_0().child(el).child(close))
     }
 
     /// The line `index` between two parts.
@@ -375,6 +414,8 @@ impl State {
             .on_press(move |ui, _, press| {
                 if let Some(state) = presses.upgrade().filter(|_| press.count == 2) {
                     state.set_share(ui, index, |edge| (edge.shares[0] + edge.shares[1]) / 2.);
+                    // A hand that is not quite still would move the line from where it was before.
+                    state.pulled.take();
                 }
                 false
             })
@@ -461,7 +502,7 @@ impl State {
                     there.upgrade().is_some_and(|state| state.beside(ui, &asked, side).is_some())
                 }));
         }
-        if self.panels.get().iter().any(|panel| panel.id == id && panel.is_closable) {
+        if self.is_closable(id) {
             let (me, id) = (self.me.clone(), id.to_string());
             menu = menu.separator().item(MenuItem::new(&self.options.get().close, move |ui| {
                 if let Some(state) = me.upgrade() {
@@ -470,6 +511,10 @@ impl State {
             }));
         }
         self.theme.get().open_menu(ui, at, menu);
+    }
+
+    fn is_closable(&self, id: &str) -> bool {
+        self.panels.get().iter().any(|panel| panel.id == id && panel.is_closable)
     }
 
     fn key(&self, ui: &mut Ui, id: &str, key: &Key) -> bool {
@@ -485,6 +530,14 @@ impl State {
         }
         if key.modifiers() != Default::default() {
             return false;
+        }
+        // The key that a Mac calls Delete is Backspace.
+        if matches!(key.name.as_str(), "delete" | "backspace") {
+            let closes = self.is_closable(id);
+            if closes {
+                self.close(ui, id);
+            }
+            return closes;
         }
         let (places, _) = self.arrange(ui, &self.layout());
         let Some(place) = places.iter().find(|place| place.panels.iter().any(|panel| panel == id)) else {
@@ -630,14 +683,17 @@ impl State {
             DragPhase::Start => {
                 let layout = self.layout();
                 let share = self.arrange(ui, &layout).1.get(index).map_or(0., |edge| edge.shares[0]);
-                self.pulled.replace(Some(Pulled { from: at, share, layout }));
+                self.pulled.replace(Some(Pulled { from: at, share, layout, moves: false }));
             }
             DragPhase::Move => {
                 let Some((from, share)) = self.pulled.borrow().as_ref().map(|pulled| (pulled.from, pulled.share))
                 else {
                     return;
                 };
-                self.share(ui, index, |edge| share + (at - from) / edge.room);
+                let moves = self.share(ui, index, |edge| share + (at - from) / edge.room).is_some();
+                if let Some(pulled) = &mut *self.pulled.borrow_mut() {
+                    pulled.moves |= moves;
+                }
             }
             DragPhase::End => {
                 let layout = self.layout();
@@ -697,9 +753,10 @@ impl Theme {
     /// and the part that it gets is shown on the way; Escape leaves it where it
     /// was. A drag of the line between two places gives them other sizes, and a
     /// double press the same one. Tab stops at the tab that shows in each place:
-    /// Left, Right, Home and End show another one there, and Shift with an arrow
-    /// key moves the panel, as the menu does that a press with the second button
-    /// opens. A panel keeps its state wherever it goes.
+    /// Left, Right, Home and End show another one there, Delete closes its panel
+    /// when that can be closed, and Shift with an arrow key moves the panel, as
+    /// the menu does that a press with the second button opens. A panel keeps
+    /// its state wherever it goes.
     ///
     /// `layout` says where the panels are at first, and `on_change` is called
     /// with the new layout after each change, for the app to save it. A panel
@@ -756,6 +813,7 @@ impl Theme {
             lines: Slot::default(),
             hint: Slot::default(),
             built: RefCell::default(),
+            revealed: RefCell::default(),
             held: RefCell::default(),
             pulled: RefCell::default(),
             on_change: Callback::new(on_change),

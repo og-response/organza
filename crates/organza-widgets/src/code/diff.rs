@@ -3,7 +3,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeSet;
 use std::ops::Range;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 use std::time::Duration;
 
 use organza::style::LengthPercentageAuto;
@@ -132,15 +132,23 @@ struct Side {
     grids: RefCell<Option<Grids>>,
 }
 
-struct State {
+/// What the app gave to a diff, and what the user did with it. It outlives the nodes, which are made anew for each page
+/// that the diff comes to.
+struct Source {
     theme: Given<Theme>,
     options: Given<DiffOptions>,
     lang: Given<String>,
     texts: Given<[String; 2]>,
     /// Made when it is first needed.
     plan: RefCell<Option<Plan>>,
-    sides: [Side; 2],
     selection: Cell<Option<Selection>>,
+    /// The nodes that show it.
+    shown_by: RefCell<Weak<State>>,
+}
+
+struct State {
+    source: RefCell<Rc<Source>>,
+    sides: [Side; 2],
     /// Where the pointer is that drags over the numbers of a side.
     drag: Cell<Option<(usize, f32)>>,
 }
@@ -161,7 +169,7 @@ struct State {
 /// assert!(diff.next_change(&mut ui));
 /// ```
 #[derive(Clone)]
-pub struct Diff(Rc<State>);
+pub struct Diff(Rc<Source>);
 
 impl Theme {
     /// What changed from `before` to `after`, two texts in the language named `lang` as after a code fence, such as
@@ -172,15 +180,14 @@ impl Theme {
     /// Page Down, Home and End move the selection, Enter unfolds, Option with Up or Down goes to the change before or
     /// after, and Command-C copies. How lines end, and whether the last one does, makes no difference. See [`Diff`].
     pub fn diff(&self, lang: &str, before: impl Into<String>, after: impl Into<String>) -> Diff {
-        Diff(Rc::new(State {
+        Diff(Rc::new(Source {
             theme: Given::new(self.clone()),
             options: Given::new(DiffOptions::default()),
             lang: Given::new(lang.to_string()),
             texts: Given::new([before.into(), after.into()]),
             plan: RefCell::new(None),
-            sides: Default::default(),
             selection: Cell::new(None),
-            drag: Cell::new(None),
+            shown_by: RefCell::default(),
         }))
     }
 }
@@ -194,8 +201,10 @@ impl Diff {
 
     /// It for the page. It has one place there, and the app gives it a height.
     pub fn el(&self) -> El {
-        let (state, shared) = (&self.0, Local::of(&self.0));
-        let theme = state.theme.get();
+        let state = Rc::new(State::new(self.0.clone()));
+        self.0.shown_by.replace(Rc::downgrade(&state));
+        let shared = Local::of(&state);
+        let theme = state.theme();
         let keys = shared.clone();
         let line = || div().flex_shrink_0().w(1.).bg(theme.border);
         let root = div()
@@ -214,14 +223,22 @@ impl Diff {
             .rounded(theme.radius)
             .disabled_opacity(DISABLED)
             .child(state.side(&shared, 0));
-        if state.options.get().side_by_side { root.child(line()).child(state.side(&shared, 1)) } else { root }
+        if self.0.is_split() { root.child(line()).child(state.side(&shared, 1)) } else { root }
     }
 
     /// Compares two other texts. It changes nothing when they are the same as before.
     pub fn set(&self, ui: &mut Ui, before: impl Into<String>, after: impl Into<String>) {
         if self.0.texts.go_on(&Given::new([before.into(), after.into()])) {
-            self.0.compare_again(ui);
+            self.0.plan.replace(None);
+            self.0.selection.set(None);
+            self.page().fit_again(ui);
         }
+    }
+
+    /// The nodes that show it, or some that are on no page.
+    fn page(&self) -> Rc<State> {
+        let page = self.0.shown_by.borrow().upgrade();
+        page.unwrap_or_else(|| Rc::new(State::new(self.0.clone())))
     }
 
     /// How many lines were removed, and how many were added. A line that changed counts as both.
@@ -234,12 +251,12 @@ impl Diff {
 
     /// Selects the first line of the next change after the selection and scrolls there. Returns whether there is one.
     pub fn next_change(&self, ui: &mut Ui) -> bool {
-        self.0.go_to_change(ui, true)
+        self.page().go_to_change(ui, true)
     }
 
     /// Selects the first line of the change before the selection and scrolls there. Returns whether there is one.
     pub fn previous_change(&self, ui: &mut Ui) -> bool {
-        self.0.go_to_change(ui, false)
+        self.page().go_to_change(ui, false)
     }
 
     /// The selected lines, with a newline between them. Lines that are folded within the selection are a part of it.
@@ -330,7 +347,7 @@ impl Plan {
     }
 }
 
-impl State {
+impl Source {
     fn is_split(&self) -> bool {
         self.options.get().side_by_side
     }
@@ -344,14 +361,69 @@ impl State {
         }))
     }
 
+    /// Whether `next` compares the same as this one does.
+    fn is_same(&self, next: &Source) -> bool {
+        let context = |source: &Source| source.options.get().context;
+        self.texts.get() == next.texts.get() && self.lang.get() == next.lang.get() && context(self) == context(next)
+    }
+
+    /// Whether the user has selected and unfolded nothing yet.
+    fn is_untouched(&self) -> bool {
+        self.selection.get().is_none() && self.plan.borrow().as_ref().is_none_or(|plan| plan.open.is_empty())
+    }
+
+    fn selected_text(&self) -> String {
+        let Some(Selection { anchor, head, side }) = self.selection.get() else { return String::new() };
+        let is_split = self.is_split();
+        self.with_plan(|plan| {
+            let mut lines = Vec::new();
+            for row in anchor.min(head)..=anchor.max(head) {
+                let Some((text, line)) = plan.face(row, side, is_split) else { continue };
+                let count = if let Kind::Fold(count) = plan.rows[row].kind { count } else { 1 };
+                lines.extend((line..line + count).map(|line| plan.texts[text].line(line)));
+            }
+            lines.join("\n")
+        })
+    }
+}
+
+impl State {
+    fn new(source: Rc<Source>) -> State {
+        State { source: RefCell::new(source), sides: Default::default(), drag: Cell::new(None) }
+    }
+
+    fn source(&self) -> Rc<Source> {
+        self.source.borrow().clone()
+    }
+
+    fn theme(&self) -> Rc<Theme> {
+        self.source().theme.get()
+    }
+
+    fn options(&self) -> Rc<DiffOptions> {
+        self.source().options.get()
+    }
+
+    fn is_split(&self) -> bool {
+        self.source().is_split()
+    }
+
+    fn selection(&self) -> Option<Selection> {
+        self.source().selection.get()
+    }
+
+    fn with_plan<R>(&self, f: impl FnOnce(&mut Plan) -> R) -> R {
+        self.source().with_plan(f)
+    }
+
     /// The height of a line.
     fn line(&self) -> f32 {
-        (self.options.get().text_size * LINE).round()
+        (self.options().text_size * LINE).round()
     }
 
     /// The signs and the numbers of a side, and its lines.
     fn side(&self, shared: &Local<Rc<State>>, index: usize) -> El {
-        let (theme, side) = (self.theme.get(), &self.sides[index]);
+        let (theme, side) = (self.theme(), &self.sides[index]);
         let (moved, drag, rows, scroll) = (shared.clone(), shared.clone(), shared.clone(), shared.clone());
         let gutter = div()
             .slot(&side.gutter)
@@ -419,7 +491,7 @@ impl State {
 
     /// Gives the lines and the numbers their widths, and tells the grids how many rows there are.
     fn fit(&self, ui: &mut Ui, side: &Side, grids: &mut Grids) {
-        let options = self.options.get();
+        let options = self.options();
         let font = FontSpec { family: Some(options.font.clone()), ..FontSpec::default() };
         let letter = ui.text_width("0", &TextStyle { font, size: options.text_size, ..TextStyle::default() });
         // As many for both texts, so that they scroll as far.
@@ -439,7 +511,7 @@ impl State {
     }
 
     fn draw(self: &Rc<Self>, ui: &mut Ui, side: usize, grids: &mut Grids) {
-        let (theme, options) = (self.theme.get(), self.options.get());
+        let (theme, options) = (self.theme(), self.options());
         let colors = options.colors.unwrap_or_else(|| theme.code_colors());
         let line = self.line();
         let label = |el: El| el.text_size(options.text_size).font_family(&options.font).line_height(line);
@@ -460,7 +532,7 @@ impl State {
                 ui.set_text_color(cell.node, ink);
                 *before = Some(shown);
             }
-            let is_chosen = self.selection.get().is_some_and(|selection| selection.holds(row));
+            let is_chosen = self.selection().is_some_and(|selection| selection.holds(row));
             ui.set_bg(cell.node, self.back(row, side, &theme, &colors));
             let is_fold = self.with_plan(|plan| matches!(plan.rows.get(row), Some(Row { kind: Kind::Fold(_), .. })));
             ui.set_hover(cell.node, |look| look.bg = is_fold.then_some(theme.pressed));
@@ -477,7 +549,7 @@ impl State {
 
     /// The text of a row, its colour, and what a screen reader says, which is nothing when no line is there.
     fn shown(&self, row: usize, side: usize, theme: &Theme) -> (Shown, Color, Option<String>) {
-        let (options, is_split) = (self.options.get(), self.is_split());
+        let (options, is_split) = (self.options(), self.is_split());
         self.with_plan(|plan| {
             let mut shown = Shown::default();
             let Some(at) = plan.rows.get(row).copied() else { return (shown, theme.text, None) };
@@ -509,7 +581,7 @@ impl State {
     /// The numbers and the sign of a row, and their colour.
     fn numbers(&self, row: usize, side: usize, theme: &Theme, colors: &CodeColors) -> (String, Color) {
         let is_split = self.is_split();
-        let wide = if self.options.get().line_numbers { self.digits() } else { 0 };
+        let wide = if self.options().line_numbers { self.digits() } else { 0 };
         self.with_plan(|plan| {
             let Some(&at) = plan.rows.get(row) else { return (String::new(), theme.muted) };
             if let Kind::Fold(_) = at.kind {
@@ -547,7 +619,7 @@ impl State {
         });
         // Of two texts side by side, one is selected.
         let is_chosen = |s: &Selection| s.holds(row) && (!is_split || s.side == side);
-        if self.selection.get().as_ref().is_some_and(is_chosen) { color.lerp(theme.focus, CHOSEN) } else { color }
+        if self.selection().as_ref().is_some_and(is_chosen) { color.lerp(theme.focus, CHOSEN) } else { color }
     }
 
     /// Fills the rows in view again. Their number may be another one.
@@ -564,9 +636,8 @@ impl State {
         self.update(ui);
     }
 
-    fn compare_again(self: &Rc<Self>, ui: &mut Ui) {
-        self.plan.replace(None);
-        self.selection.set(None);
+    /// Shows other texts, or other parts of them.
+    fn fit_again(self: &Rc<Self>, ui: &mut Ui) {
         for side in &self.sides {
             if let Ok(mut grids) = side.grids.try_borrow_mut()
                 && let Some(grids) = grids.as_mut()
@@ -588,9 +659,10 @@ impl State {
 
     /// Selects up to `row`, or `row` alone, and scrolls there.
     fn select(self: &Rc<Self>, ui: &mut Ui, side: usize, row: usize, extend: bool) {
-        let before = self.selection.get().filter(|before| extend && before.side == side);
+        let before = self.selection().filter(|before| extend && before.side == side);
         let anchor = before.map_or(row, |before| before.anchor);
-        if self.selection.replace(Some(Selection { anchor, head: row, side })) != self.selection.get() {
+        let now = Some(Selection { anchor, head: row, side });
+        if self.source().selection.replace(now) != now {
             self.refill(ui);
         }
         self.reveal(ui, row);
@@ -606,7 +678,7 @@ impl State {
 
     /// Shows the lines that `row` stands for. Returns whether it stands for some.
     fn unfold(self: &Rc<Self>, ui: &mut Ui, row: usize) -> bool {
-        let options = self.options.get();
+        let options = self.options();
         let is_fold = self.with_plan(|plan| {
             let Some(&Row { block, kind: Kind::Fold(_), .. }) = plan.rows.get(row) else { return false };
             plan.open.insert(block);
@@ -615,7 +687,8 @@ impl State {
         });
         if is_fold {
             // The rows below have other numbers now.
-            self.selection.set(self.selection.get().map(|before| Selection { anchor: row, head: row, ..before }));
+            let now = self.selection().map(|before| Selection { anchor: row, head: row, ..before });
+            self.source().selection.set(now);
             self.refill(ui);
         }
         is_fold
@@ -658,14 +731,14 @@ impl State {
 
     fn key(self: &Rc<Self>, ui: &mut Ui, key: &Key) -> bool {
         let Some(last) = self.with_plan(|plan| plan.rows.len()).checked_sub(1) else { return false };
-        let selection = self.selection.get();
+        let selection = self.selection();
         let (at, side) = (selection.map(|selection| selection.head), selection.map_or(0, |selection| selection.side));
         let name = key.name.to_lowercase();
         if key.command && !key.control && !key.option && !key.shift {
             match name.as_str() {
-                "c" if selection.is_some() => ui.copy_text(&self.selected_text()),
+                "c" if selection.is_some() => ui.copy_text(&self.source().selected_text()),
                 "a" => {
-                    self.selection.set(Some(Selection { anchor: 0, head: last, side }));
+                    self.source().selection.set(Some(Selection { anchor: 0, head: last, side }));
                     self.refill(ui);
                 }
                 _ => return false,
@@ -689,13 +762,13 @@ impl State {
             // The other text, when they are side by side.
             "left" | "right" if self.is_split() && at.is_some() => {
                 let side = usize::from(name == "right");
-                self.selection.set(selection.map(|selection| Selection { side, ..selection }));
+                self.source().selection.set(selection.map(|selection| Selection { side, ..selection }));
                 self.refill(ui);
                 return true;
             }
             "enter" | "space" => return at.is_some_and(|at| self.unfold(ui, at)),
             "escape" if at.is_some() => {
-                self.selection.set(None);
+                self.source().selection.set(None);
                 self.refill(ui);
                 return true;
             }
@@ -706,7 +779,7 @@ impl State {
     }
 
     fn go_to_change(self: &Rc<Self>, ui: &mut Ui, forward: bool) -> bool {
-        let at = self.selection.get().map(|selection| selection.head);
+        let at = self.selection().map(|selection| selection.head);
         let found = self.with_plan(|plan| {
             let starts = |row: usize| {
                 let Row { block, kind, .. } = plan.rows[row];
@@ -725,41 +798,34 @@ impl State {
             (row..plan.rows.len()).take_while(|&row| plan.rows[row].block == block).last()
         });
         self.reveal(ui, end.unwrap_or(row));
-        let side = self.selection.get().map_or(usize::from(self.is_split()), |selection| selection.side);
+        let side = self.selection().map_or(usize::from(self.is_split()), |selection| selection.side);
         self.select(ui, side, row, false);
         true
-    }
-
-    fn selected_text(&self) -> String {
-        let Some(Selection { anchor, head, side }) = self.selection.get() else { return String::new() };
-        let is_split = self.is_split();
-        self.with_plan(|plan| {
-            let mut lines = Vec::new();
-            for row in anchor.min(head)..=anchor.max(head) {
-                let Some((text, line)) = plan.face(row, side, is_split) else { continue };
-                let count = if let Kind::Fold(count) = plan.rows[row].kind { count } else { 1 };
-                lines.extend((line..line + count).map(|line| plan.texts[text].line(line)));
-            }
-            lines.join("\n")
-        })
     }
 }
 
 impl Lasting for State {
     fn fits(&self, next: &Self) -> bool {
-        self.options.get().side_by_side == next.options.get().side_by_side
+        self.is_split() == next.is_split()
     }
 
     fn go_on(self: &Rc<Self>, ui: &mut Ui, next: &Rc<Self>) {
-        let context = self.options.get().context;
-        let looks = self.theme.go_on(&next.theme) | self.options.go_on(&next.options);
-        let says = self.texts.go_on(&next.texts) | self.lang.go_on(&next.lang);
-        // What the user selected and unfolded stays in another look.
-        if says || context != self.options.get().context {
-            self.compare_again(ui);
+        let source = next.source();
+        source.shown_by.replace(Rc::downgrade(self));
+        let before = self.source.replace(source.clone());
+        if Rc::ptr_eq(&before, &source) {
+            return;
         }
-        if looks {
+        // A view that makes the same diff anew knows nothing of what the user selected and unfolded.
+        let goes_on = before.is_same(&source) && source.is_untouched();
+        if goes_on {
+            source.plan.swap(&before.plan);
+            source.selection.set(before.selection.take());
+        }
+        if before.theme.get() != source.theme.get() || before.options.get() != source.options.get() {
             self.renew(ui);
+        } else if !goes_on {
+            self.fit_again(ui);
         }
     }
 }

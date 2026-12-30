@@ -3,7 +3,7 @@
 use std::cell::{Cell, RefCell};
 use std::f32::consts::TAU;
 use std::ops::RangeInclusive;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
 use organza::style::{Display, LengthPercentageAuto};
 use organza::{
@@ -180,13 +180,20 @@ struct Words {
     count: usize,
 }
 
-struct State {
+/// What the app gave to a chart. It outlives the nodes, which are made anew for each page that the chart comes to.
+struct Source {
     theme: Given<Theme>,
     names: Given<Vec<String>>,
     series: Given<Vec<Series>>,
     format: Given<Option<Format>>,
     is_stacked: Cell<bool>,
     range: Cell<Option<(f64, f64)>>,
+    /// The nodes that show it.
+    shown_by: RefCell<Weak<State>>,
+}
+
+struct State {
+    source: RefCell<Rc<Source>>,
     plan: Given<Plan>,
     words: RefCell<Words>,
     /// The place whose values show.
@@ -223,7 +230,7 @@ struct State {
 /// chart.set(&mut ui, ["Jan", "Feb"], [Series::bars("2026", [14., 17.])]);
 /// ```
 #[derive(Clone)]
-pub struct Chart(Rc<State>);
+pub struct Chart(Rc<Source>);
 
 impl Theme {
     /// A chart of `series` over one axis, with `names` under their places from left to right, such as months. The axis
@@ -236,26 +243,14 @@ impl Theme {
         names: impl IntoIterator<Item = impl Into<String>>,
         series: impl IntoIterator<Item = Series>,
     ) -> Chart {
-        Chart(Rc::new(State {
+        Chart(Rc::new(Source {
             theme: Given::new(self.clone()),
             names: Given::new(names.into_iter().map(Into::into).collect()),
             series: Given::new(series.into_iter().collect()),
             format: Given::new(None),
             is_stacked: Cell::new(false),
             range: Cell::new(None),
-            plan: Given::new(Plan::default()),
-            words: RefCell::default(),
-            at: Cell::new(None),
-            is_focused: Cell::new(false),
-            wanted: Cell::new(None),
-            root: Slot::default(),
-            legend: Slot::default(),
-            ticks: Slot::default(),
-            plot: Slot::default(),
-            layers: Default::default(),
-            tip: Slot::default(),
-            under: Slot::default(),
-            labels: RefCell::default(),
+            shown_by: RefCell::default(),
         }))
     }
 
@@ -360,10 +355,12 @@ impl Chart {
 
     /// The chart for the page. It has one place there.
     pub fn el(&self) -> El {
-        let (state, shared) = (&self.0, Local::of(&self.0));
+        let state = Rc::new(State::new(self.0.clone()));
+        self.0.shown_by.replace(Rc::downgrade(&state));
+        let shared = Local::of(&state);
         state.count();
         let words = state.words_now();
-        let theme = state.theme.get();
+        let theme = state.theme();
         let of = |paint: fn(&State, &mut Canvas), slot: &Slot| {
             let shared = shared.clone();
             canvas(move |c: &mut Canvas| paint(&shared.get(), c)).slot(slot).absolute().left(0.).top(0.).size_full()
@@ -467,7 +464,10 @@ impl Chart {
     ) {
         self.0.names.take(&Given::new(names.into_iter().map(Into::into).collect()));
         self.0.series.take(&Given::new(series.into_iter().collect()));
-        self.0.renew(ui);
+        let page = self.0.shown_by.borrow().upgrade();
+        if let Some(page) = page {
+            page.renew(ui);
+        }
     }
 }
 
@@ -483,15 +483,46 @@ fn dot(c: &mut Canvas, p: Point, radius: f32, color: Color) {
 }
 
 impl State {
+    fn new(source: Rc<Source>) -> State {
+        State {
+            source: RefCell::new(source),
+            plan: Given::new(Plan::default()),
+            words: RefCell::default(),
+            at: Cell::new(None),
+            is_focused: Cell::new(false),
+            wanted: Cell::new(None),
+            root: Slot::default(),
+            legend: Slot::default(),
+            ticks: Slot::default(),
+            plot: Slot::default(),
+            layers: Default::default(),
+            tip: Slot::default(),
+            under: Slot::default(),
+            labels: RefCell::default(),
+        }
+    }
+
+    fn source(&self) -> Rc<Source> {
+        self.source.borrow().clone()
+    }
+
+    fn theme(&self) -> Rc<Theme> {
+        self.source().theme.get()
+    }
+
+    fn series(&self) -> Rc<Vec<Series>> {
+        self.source().series.get()
+    }
+
     /// Works out where the values are drawn.
     fn count(&self) {
-        let (theme, series) = (self.theme.get(), self.series.get());
-        let count = series.iter().map(|series| series.values.len()).fold(self.names.get().len(), usize::max);
+        let (source, theme, series) = (self.source(), self.theme(), self.series());
+        let count = series.iter().map(|series| series.values.len()).fold(source.names.get().len(), usize::max);
         // What the bars and the areas have come to, up and down.
         let mut sums = [vec![[0.; 2]; count], vec![[0.; 2]; count]];
         let mut spans: Vec<Vec<Option<Span>>> = Vec::with_capacity(series.len());
         for series in series.iter() {
-            let is_stacked = self.is_stacked.get() && series.mark != Mark::Line;
+            let is_stacked = source.is_stacked.get() && series.mark != Mark::Line;
             let span = |i: usize| {
                 let to = series.values.get(i).copied().filter(|value| value.is_finite())?;
                 if !is_stacked {
@@ -504,7 +535,7 @@ impl State {
             spans.push((0..count).map(span).collect());
         }
         let bars = |i: &usize| series[*i].mark == Mark::Bars;
-        if self.is_stacked.get() {
+        if source.is_stacked.get() {
             let mut is_covered = vec![[false; 2]; count];
             for i in (0..series.len()).rev().filter(bars) {
                 for (span, is_covered) in spans[i].iter_mut().zip(&mut is_covered) {
@@ -515,7 +546,7 @@ impl State {
                 }
             }
         }
-        let axis = match self.range.get() {
+        let axis = match source.range.get() {
             Some((least, most)) => Axis::new(least, most, true),
             None => {
                 let has_base = series.iter().any(|series| series.mark != Mark::Line);
@@ -532,7 +563,7 @@ impl State {
 
     /// How a value is written.
     fn say(&self, value: f64) -> String {
-        match &*self.format.get() {
+        match &*self.source().format.get() {
             Some(format) => format(value),
             None => rounded(value, self.plan.get().axis.places + 2).to_string(),
         }
@@ -540,7 +571,7 @@ impl State {
 
     /// The words around the plot, as the data asks for them.
     fn words_now(&self) -> Words {
-        let (theme, plan, series) = (self.theme.get(), self.plan.get(), self.series.get());
+        let (theme, plan, series) = (self.theme(), self.plan.get(), self.series());
         let entry = |(series, &color): (&Series, &Color)| (series.name.clone(), color, series.mark == Mark::Line);
         let is_needed = series.len() > 1;
         Words {
@@ -548,13 +579,13 @@ impl State {
             size: theme.text_size * SMALL,
             legend: series.iter().zip(&plan.colors).filter(|_| is_needed).map(entry).collect(),
             ticks: plan.axis.ticks.iter().map(|&tick| (plan.axis.share(tick), self.say(tick))).collect(),
-            names: (*self.names.get()).clone(),
+            names: (*self.source().names.get()).clone(),
             count: plan.count,
         }
     }
 
     fn legend(&self, words: &Words) -> Vec<El> {
-        let ink = self.theme.get().muted;
+        let ink = self.theme().muted;
         let entry = |(name, color, is_line): &(String, Color, bool)| {
             let name = text(&**name).truncate().min_w_0().text_size(words.size).line_height(LINE).text_color(ink);
             div().flex_row().items_center().min_w_0().gap(6.).child(swatch(*color, *is_line)).child(name)
@@ -564,7 +595,7 @@ impl State {
 
     /// The values beside the plot, each in the middle of its line.
     fn ticks(&self, words: &Words) -> Vec<El> {
-        let ink = self.theme.get().muted;
+        let ink = self.theme().muted;
         let tick = |(share, tick): &(f32, String)| {
             let up = LengthPercentageAuto::Percent(1. - share);
             let words = value(tick, words.size, ink).line_height(LINE);
@@ -582,7 +613,7 @@ impl State {
 
     /// The names under the plot. When there are very many, only some are made.
     fn labels(&self, words: &Words) -> Vec<El> {
-        let (ink, count) = (self.theme.get().muted, self.plan.get().count.max(1));
+        let (ink, count) = (self.theme().muted, self.plan.get().count.max(1));
         let step = words.names.len().div_ceil(NAMES).max(1);
         let made = words.names.iter().enumerate().step_by(step).map(|(place, _)| (place, Slot::default()));
         let made: Vec<(usize, Slot)> = made.collect();
@@ -705,11 +736,14 @@ impl State {
 
     /// The name of a place, and the values there with their series.
     fn values(&self, at: usize) -> (String, Vec<(usize, String)>) {
-        let series = self.series.get();
+        let series = self.series();
         let value = |(i, series): (usize, &Series)| {
             series.values.get(at).filter(|value| value.is_finite()).map(|&value| (i, self.say(value)))
         };
-        (self.names.get().get(at).cloned().unwrap_or_default(), series.iter().enumerate().filter_map(value).collect())
+        (
+            self.source().names.get().get(at).cloned().unwrap_or_default(),
+            series.iter().enumerate().filter_map(value).collect(),
+        )
     }
 
     /// Shows the values at the marked place beside it, or puts them away.
@@ -717,7 +751,7 @@ impl State {
         for layer in [&self.layers[0], &self.layers[2]] {
             layer.get().into_iter().for_each(|id| ui.repaint(id));
         }
-        let (theme, plan, series) = (self.theme.get(), self.plan.get(), self.series.get());
+        let (theme, plan, series) = (self.theme(), self.plan.get(), self.series());
         let shown = self.at.get().map(|at| (at, self.values(at)));
         if let Some(root) = self.root.get() {
             let words = shown.as_ref().map_or(AccessValue::None, |(_, (name, values))| {
@@ -771,10 +805,10 @@ impl State {
 
     /// The lines of the axis, and the mark at a place.
     fn paint_below(&self, c: &mut Canvas) {
-        let (theme, plan, size) = (self.theme.get(), self.plan.get(), c.size);
+        let (theme, plan, size) = (self.theme(), self.plan.get(), c.size);
         if let Some(at) = self.at.get() {
             let (x, width) = self.place(at, size.w);
-            if self.series.get().iter().any(|series| series.mark == Mark::Bars) {
+            if self.series().iter().any(|series| series.mark == Mark::Bars) {
                 c.rect(Rect::new(x - width / 2., 0., width, size.h), theme.hover);
             } else {
                 c.rect(Rect::new(x.round(), 0., 1., size.h), theme.muted.opacity(0.6));
@@ -789,7 +823,7 @@ impl State {
     }
 
     fn paint_marks(&self, c: &mut Canvas) {
-        let series = self.series.get();
+        let series = self.series();
         for (i, _) in series.iter().enumerate().filter(|(_, series)| series.mark == Mark::Area) {
             self.paint_area(c, i);
         }
@@ -800,16 +834,17 @@ impl State {
     }
 
     fn paint_bars(&self, c: &mut Canvas) {
-        let (plan, series, size) = (self.plan.get(), self.series.get(), c.size);
+        let (plan, series, size) = (self.plan.get(), self.series(), c.size);
+        let is_stacked = self.source().is_stacked.get();
         let bars: Vec<usize> = (0..series.len()).filter(|&i| series[i].mark == Mark::Bars).collect();
-        let beside = if self.is_stacked.get() { 1 } else { bars.len() }.max(1) as f32;
+        let beside = if is_stacked { 1 } else { bars.len() }.max(1) as f32;
         let room = size.w / plan.count.max(1) as f32 * GROUP;
         // Very thin ones touch, or there would be only the space between them.
         let cut = if room / beside > 2. * CUT { CUT } else { 0. };
         let width = ((room - cut * (beside - 1.)) / beside).min(BAR);
         let width = if width >= ROUND { width.floor() } else { width };
         for (n, &i) in bars.iter().enumerate() {
-            let column = if self.is_stacked.get() { 0. } else { n as f32 };
+            let column = if is_stacked { 0. } else { n as f32 };
             for (at, span) in plan.spans[i].iter().enumerate() {
                 let Some(span) = span.filter(|span| span.from != span.to) else { continue };
                 let left = self.place(at, size.w).0 - (beside * (width + cut) - cut) / 2. + column * (width + cut);
@@ -878,7 +913,7 @@ impl State {
     /// The dots on the lines at the marked place.
     fn paint_above(&self, c: &mut Canvas) {
         let Some(at) = self.at.get() else { return };
-        let (theme, plan, series) = (self.theme.get(), self.plan.get(), self.series.get());
+        let (theme, plan, series) = (self.theme(), self.plan.get(), self.series());
         for i in (0..series.len()).filter(|&i| series[i].mark != Mark::Bars) {
             if let Some([p, _]) = self.ends(i, at, c.size) {
                 dot(c, p, DOT + CUT, theme.surface);
@@ -894,19 +929,19 @@ impl Lasting for State {
     }
 
     fn go_on(self: &Rc<Self>, ui: &mut Ui, next: &Rc<Self>) {
-        self.theme.take(&next.theme);
-        self.names.take(&next.names);
-        self.series.take(&next.series);
-        self.format.take(&next.format);
-        self.is_stacked.set(next.is_stacked.get());
-        self.range.set(next.range.get());
-        self.renew(ui);
+        let source = next.source();
+        source.shown_by.replace(Rc::downgrade(self));
+        let before = self.source.replace(source.clone());
+        // The same chart has shown its changes already.
+        if !Rc::ptr_eq(&before, &source) {
+            self.renew(ui);
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use organza::{Event, NodeId, Size};
+    use organza::{Event, NodeId, Size, View};
 
     use super::*;
     use crate::test_support::*;
@@ -915,10 +950,15 @@ mod tests {
         Theme::light().chart(["Mon", "Tue", "Wed", "Thu"], series)
     }
 
+    /// The nodes of `chart`.
+    fn page(chart: &Chart) -> Rc<State> {
+        chart.0.shown_by.borrow().upgrade().expect("on the page")
+    }
+
     /// A window with `chart`, and its plot.
     fn shown(chart: &Chart) -> (Ui, NodeId) {
         let ui = ui_with(chart.el());
-        let plot = chart.0.plot.get().expect("on the page");
+        let plot = page(chart).plot.get().expect("on the page");
         (ui, plot)
     }
 
@@ -984,10 +1024,10 @@ mod tests {
     #[test]
     fn bars_and_areas_stand_on_zero_and_lines_fill_the_room() {
         let ends = |series| {
-            let chart = chart([series]);
-            chart.0.count();
-            let axis = &chart.0.plan.get().axis;
-            (axis.least, axis.most)
+            let chart = State::new(chart([series]).0);
+            chart.count();
+            let plan = chart.plan.get();
+            (plan.axis.least, plan.axis.most)
         };
         assert_eq!(ends(Series::bars("", [96., 104.])), (0., 150.));
         assert_eq!(ends(Series::area("", [96., 104.])), (0., 150.));
@@ -1003,10 +1043,10 @@ mod tests {
             Series::bars("c", [2., -4., 0.]),
             Series::bars("d", [f64::NAN, 5.]),
         ];
-        let chart = chart(series).stacked();
-        chart.0.count();
+        let chart = State::new(chart(series).stacked().0);
+        chart.count();
         let span = |from, to, is_last| Some(Span { from, to, is_last });
-        let plan = chart.0.plan.get();
+        let plan = chart.plan.get();
         assert_eq!(plan.spans[0], [span(0., 3., false), span(0., -1., false), span(0., 2., true), None]);
         assert_eq!(plan.spans[1][0], span(0., 9., true));
         assert_eq!(plan.spans[2], [span(3., 5., true), span(-1., -5., true), span(2., 2., true), None]);
@@ -1018,11 +1058,11 @@ mod tests {
     fn the_pointer_shows_the_values_of_its_place_until_it_leaves() {
         let chart = chart([Series::bars("In", [1., 2., f64::NAN, 4.]), Series::line("Out", [5., 6.5, 7., 8.])]);
         let (mut ui, plot) = shown(&chart);
-        let tip = chart.0.tip.get().unwrap();
+        let tip = page(&chart).tip.get().unwrap();
         assert_eq!((said(&ui).as_str(), ui.layout_size(tip).unwrap().h), ("None", 0.));
         point_at(&mut ui, plot, 1., 4.);
         assert_eq!(said(&ui), "Tue: In 2, Out 6.5");
-        assert_eq!(words_in(&ui, &chart.0.tip), ["Tue", "In", "2", "Out", "6.5"]);
+        assert_eq!(words_in(&ui, &page(&chart).tip), ["Tue", "In", "2", "Out", "6.5"]);
         let (b, p) = (ui.bounds(tip).unwrap(), ui.bounds(plot).unwrap());
         assert_eq!(b.x, p.x + p.w * 1.5 / 4. + AWAY, "it is to the right of its place");
         // Its other side is the free one past the middle, and a gap is not told.
@@ -1079,7 +1119,7 @@ mod tests {
         for series in [vec![], vec![Series::bars("", [])], vec![Series::line("", [])]] {
             let chart = Theme::light().chart([""; 0], series);
             let (mut ui, plot) = shown(&chart);
-            assert_eq!(words_in(&ui, &chart.0.ticks).len(), 6);
+            assert_eq!(words_in(&ui, &page(&chart).ticks).len(), 6);
             point_at(&mut ui, plot, 0., 1.);
             tab(&mut ui);
             assert!(!key(&mut ui, "right"));
@@ -1093,12 +1133,13 @@ mod tests {
         let chart = Theme::light().chart(names, [Series::line("", (0..100).map(f64::from))]);
         let (mut ui, _) = shown(&chart);
         let look = |ui: &Ui| {
-            let labels = chart.0.labels.borrow();
+            let page = page(&chart);
+            let labels = page.labels.borrow();
             let seen = labels.iter().filter(|(_, slot)| ui.paint(slot.get().unwrap()).unwrap().opacity > 0.);
             seen.map(|(_, slot)| ui.drawn_bounds(slot.get().unwrap()).unwrap()).collect::<Vec<Rect>>()
         };
-        assert_eq!(chart.0.labels.borrow().len(), 25);
-        let (wide, room) = (look(&ui), ui.bounds(chart.0.under.get().unwrap()).unwrap());
+        assert_eq!(page(&chart).labels.borrow().len(), 25);
+        let (wide, room) = (look(&ui), ui.bounds(page(&chart).under.get().unwrap()).unwrap());
         assert!(wide.len() > 2 && wide.windows(2).all(|pair| pair[1].x - (pair[0].x + pair[0].w) >= APART));
         assert!(wide.iter().all(|b| b.x >= room.x && b.x + b.w <= room.x + room.w));
         ui.set_viewport(Size { w: 200., h: 300. }, 1.);
@@ -1111,7 +1152,8 @@ mod tests {
         let chart = chart([Series::line("", [1., 2., 3., 4.])]);
         let (mut ui, plot) = shown(&chart);
         point_at(&mut ui, plot, 3., 4.);
-        let nodes = |ui: &Ui| [&chart.0.ticks, &chart.0.under].map(|slot| ui.children(slot.get().unwrap()).to_vec());
+        let page = page(&chart);
+        let nodes = |ui: &Ui| [&page.ticks, &page.under].map(|slot| ui.children(slot.get().unwrap()).to_vec());
         let before = nodes(&ui);
         chart.set(&mut ui, ["Mon", "Tue", "Wed", "Thu"], [Series::line("", [1., 3., 2., 3.9])]);
         ui.prepare();
@@ -1120,8 +1162,8 @@ mod tests {
         ui.prepare();
         assert_ne!(nodes(&ui), before);
         assert_eq!(said(&ui), "None", "its place is gone");
-        assert_eq!(words_in(&ui, &chart.0.legend), ["In", "Out"]);
-        assert_eq!(words_in(&ui, &chart.0.under), ["Mon"]);
+        assert_eq!(words_in(&ui, &page.legend), ["In", "Out"]);
+        assert_eq!(words_in(&ui, &page.under), ["Mon"]);
     }
 
     #[test]
@@ -1130,9 +1172,58 @@ mod tests {
         let (mut ui, plot) = shown(&chart);
         chart.set(&mut ui, ["Mon", "Tue", "Wed", "Thu"], [Series::bars("", [1.; 8])]);
         ui.prepare();
-        let label = chart.0.labels.borrow()[3].1.get().unwrap();
+        let label = page(&chart).labels.borrow()[3].1.get().unwrap();
         let p = ui.bounds(plot).unwrap();
         assert!((ui.drawn_bounds(label).unwrap().center().x - (p.x + p.w * 3.5 / 8.)).abs() < 0.01);
+    }
+
+    /// A page that shows one of `charts`, which the app keeps, and the view of its number.
+    fn one_of(charts: [Chart; 2]) -> (Ui, View<usize>) {
+        let view = View::new(0, move |at: &usize, _: &View<usize>| div().size_full().child(charts[*at].el()));
+        (ui_with(div().size_full().child(view.el())), view)
+    }
+
+    #[test]
+    fn of_two_charts_that_take_turns_in_one_place_each_shows_its_own_data() {
+        let charts = ["Ada", "Bob"].map(|name| Theme::light().chart([name], [Series::bars("", [1.])]));
+        let [ada, bob] = charts.clone();
+        let (mut ui, view) = one_of(charts);
+        let names = |ui: &Ui, chart: &Chart| words_in(ui, &page(chart).under);
+        for (at, chart, name) in [(1, &bob, "Bob"), (0, &ada, "Ada"), (1, &bob, "Bob")] {
+            view.update(&mut ui, |now| *now = at);
+            ui.prepare();
+            assert_eq!(names(&ui, chart), [name]);
+        }
+        // Each hears of its own changes alone, also the one that is not on the page.
+        bob.set(&mut ui, ["Bea"], [Series::bars("", [2.])]);
+        ada.set(&mut ui, ["Amy"], [Series::bars("", [3.])]);
+        ui.prepare();
+        assert_eq!(names(&ui, &bob), ["Bea"]);
+        view.update(&mut ui, |now| *now = 0);
+        ui.prepare();
+        assert_eq!(names(&ui, &ada), ["Amy"]);
+    }
+
+    #[test]
+    fn a_kept_chart_that_is_drawn_again_still_fits_its_names_and_may_leave_and_come_back() {
+        let chart = Theme::light().chart((0..20).map(|i| format!("Place {i}")), [Series::bars("", [1.; 20])]);
+        let count = |ui: &Ui| {
+            let page = page(&chart);
+            let labels = page.labels.borrow();
+            labels.iter().filter(|(_, slot)| ui.paint(slot.get().unwrap()).unwrap().opacity > 0.).count()
+        };
+        let (mut ui, view) = one_of([chart.clone(), chart.clone()]);
+        let wide = count(&ui);
+        view.update(&mut ui, |now| *now = 1);
+        ui.set_viewport(Size { w: 160., h: 300. }, 1.);
+        ui.prepare();
+        let narrow = count(&ui);
+        assert!(narrow > 0 && narrow < wide, "{narrow} of {wide}");
+        let root = widget(&ui);
+        ui.clear_children(root);
+        ui.append(root, chart.el());
+        ui.prepare();
+        assert_eq!(count(&ui), narrow);
     }
 
     #[test]
@@ -1140,7 +1231,7 @@ mod tests {
         let said_of = |chart: Chart| {
             let (mut ui, plot) = shown(&chart);
             point_at(&mut ui, plot, 0., 4.);
-            (said(&ui), words_in(&ui, &chart.0.ticks).pop().unwrap())
+            (said(&ui), words_in(&ui, &page(&chart).ticks).pop().unwrap())
         };
         let series = || [Series::line("", [51.92800020149668, 0., 100., -0.0001])];
         assert_eq!(said_of(chart(series())), ("Mon: 51.93".into(), "100".into()));
@@ -1154,7 +1245,7 @@ mod tests {
         let chart = chart([Series::bars("", [150., 50., -9., 0.])]).range(0. ..=100.);
         let (ui, plot) = shown(&chart);
         let size = ui.layout_size(plot).unwrap();
-        let top = |at| chart.0.ends(0, at, size).unwrap()[0].y;
+        let top = |at| page(&chart).ends(0, at, size).unwrap()[0].y;
         assert_eq!([top(0), top(1), top(2)], [0., (size.h - 1.) / 2., size.h - 1.]);
         assert_eq!(said(&ui), "None");
         // One that says nothing changes nothing.

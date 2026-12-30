@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use organza::style::{Display, LengthPercentage, LengthPercentageAuto};
 use organza::{
-    Canvas, Color, Cursor, El, FONT_SEMIBOLD, ImageId, Lasting, Local, Role, Slot, Ui, canvas, div, point, text,
+    Canvas, Color, Cursor, El, FONT_SEMIBOLD, ImageId, Lasting, Local, NodeId, Role, Slot, Ui, canvas, div, point, text,
 };
 
 use crate::Theme;
@@ -31,6 +31,8 @@ const SOON: f32 = 0.5;
 /// The side of the button that goes to the newest message, and how long the way takes.
 const BUTTON: f32 = 36.;
 const GLIDE: Duration = Duration::from_millis(220);
+/// How long the words of a new message stay for a screen reader to say.
+const SAID: Duration = Duration::from_secs(5);
 
 /// A message of a [`Chat`].
 pub struct ChatMessage {
@@ -39,7 +41,7 @@ pub struct ChatMessage {
     words: String,
     time: String,
     picture: Option<ImageId>,
-    parts: Vec<El>,
+    parts: Vec<Box<dyn Fn() -> El>>,
 }
 
 impl ChatMessage {
@@ -71,11 +73,12 @@ impl ChatMessage {
         self
     }
 
-    /// Adds something under the words: a picture, a file, some code, or a text
-    /// that the app changes while the answer comes. It may grow, and the chat
-    /// stays at its end.
-    pub fn child(mut self, part: impl Into<El>) -> ChatMessage {
-        self.parts.push(part.into());
+    /// Adds what `part` makes under the words: a picture, a file, some code, or
+    /// a text that the app changes while the answer comes. It may grow, and the
+    /// chat stays at its end. `part` is called again when the chat comes back to
+    /// the page, so it makes what is to show then.
+    pub fn child(mut self, part: impl Fn() -> El + 'static) -> ChatMessage {
+        self.parts.push(Box::new(part));
         self
     }
 }
@@ -97,7 +100,7 @@ impl Default for ChatOptions {
 
 /// A message on the page.
 struct Line {
-    author: Option<String>,
+    message: ChatMessage,
     row: Slot,
     /// The name and the picture, which show with the first of several messages by one author.
     name: Slot,
@@ -118,18 +121,26 @@ impl Line {
     }
 }
 
+/// Whether messages of the height `all` leave a view of the height `view` as good as nothing to scroll.
+fn is_short(view: f32, all: f32) -> bool {
+    all <= view + NEAR
+}
+
 struct State {
     theme: Theme,
     options: ChatOptions,
     view: Slot,
     column: Slot,
     typing: Slot,
+    /// What a screen reader says of the messages that came just now.
     said: Slot,
     button: Slot,
     count: Slot,
     /// The messages that are not on the page yet, because the chat is not.
     waiting: RefCell<Vec<ChatMessage>>,
     lines: RefCell<Vec<Line>>,
+    /// The column that the lines are in.
+    filled: Cell<Option<NodeId>>,
     /// Who writes now, as words.
     typed: RefCell<String>,
     /// Whether the newest message shows, and goes on to when more come.
@@ -138,8 +149,8 @@ struct State {
     sizes: Cell<(f32, f32, f32)>,
     /// How many messages came since the user left the end.
     unread: Cell<usize>,
-    /// The height of the messages when the app was asked for older ones.
-    asked: Cell<f32>,
+    /// Whether the app was asked for older messages and has added none yet.
+    is_asked: Cell<bool>,
     on_top: RefCell<Option<Callback<()>>>,
 }
 
@@ -183,19 +194,21 @@ impl Theme {
             count: Slot::default(),
             waiting: RefCell::new(messages.into_iter().collect()),
             lines: RefCell::default(),
+            filled: Cell::new(None),
             typed: RefCell::default(),
             is_at_end: Cell::new(true),
             sizes: Cell::default(),
             unread: Cell::new(0),
-            asked: Cell::new(0.),
+            is_asked: Cell::new(false),
             on_top: RefCell::new(None),
         }))
     }
 }
 
 impl Chat {
-    /// Calls `f` when the user comes near the oldest message, for the app to add older ones with [`Chat::add_older`].
-    /// It is called again once there are more. Call it before the chat is on the page.
+    /// Calls `f` when the user comes near the oldest message, or when the messages do not fill the chat, for the app to
+    /// add older ones with [`Chat::add_older`]. It is called again only after it has added some. Call it before the chat
+    /// is on the page.
     pub fn on_top(self, mut f: impl FnMut(&mut Ui) + 'static) -> Chat {
         *self.0.on_top.borrow_mut() = Some(Callback::new(move |ui, ()| f(ui)));
         self
@@ -217,8 +230,8 @@ impl Chat {
             .text_size(theme.text_size * SMALL)
             .text_color(theme.muted)
             .when(typed.is_empty(), El::hidden);
-        // What a screen reader says when a message comes. It takes no room and draws nothing.
-        let said = text("").slot(&state.said).role(Role::Status).absolute().size(1.).overflow_hidden().opacity(0.);
+        // It takes no room and draws nothing.
+        let said = div().slot(&state.said).absolute().size(1.).overflow_hidden().opacity(0.).keep_children();
         let column = div().slot(&state.column).flex_col().flex_shrink_0().selectable().keep_children();
         let view = div()
             .slot(&state.view)
@@ -286,8 +299,12 @@ impl Chat {
     pub fn push(&self, ui: &mut Ui, message: ChatMessage) {
         let state = &self.0;
         let said = message.author.as_ref().filter(|_| !message.words.is_empty());
-        if let (Some(author), Some(node)) = (said, state.said.get()) {
-            ui.set_text(node, &format!("{author}: {}", message.words));
+        if let (Some(author), Some(said)) = (said, state.said.get()) {
+            // Each has its own node, so that several at once and the same words again are all said.
+            let words = text(format!("{author}: {}", message.words)).role(Role::Status).absolute();
+            if let Some(words) = ui.append(said, words) {
+                ui.after(words, SAID, |ui, words| ui.remove(words));
+            }
         }
         let is_own = message.author.is_none();
         state.waiting.borrow_mut().push(message);
@@ -304,8 +321,13 @@ impl Chat {
     /// Adds `messages`, the oldest first, before those that are there. What the user reads stays where it is.
     pub fn add_older(&self, ui: &mut Ui, messages: impl IntoIterator<Item = ChatMessage>) {
         let state = &self.0;
-        let Some(column) = state.column.get().filter(|_| state.waiting.borrow().is_empty()) else {
+        let messages: Vec<ChatMessage> = messages.into_iter().collect();
+        if messages.is_empty() {
+            return;
+        }
+        let Some(column) = state.column(ui).filter(|_| state.waiting.borrow().is_empty()) else {
             state.waiting.borrow_mut().splice(0..0, messages);
+            state.is_asked.set(false);
             return;
         };
         let height = |ui: &Ui| ui.layout_size(column).map_or(0., |size| size.h);
@@ -314,13 +336,13 @@ impl Chat {
         let before = height(ui);
         let mut lines = Vec::new();
         for message in messages {
-            let is_first = lines.last().is_none_or(|last: &Line| last.author != message.author);
+            let is_first = lines.last().is_none_or(|last: &Line| last.message.author != message.author);
             let (line, el) = state.line(message, is_first);
             ui.insert(column, lines.len(), el);
             lines.push(line);
         }
         if let (Some(last), Some(next)) = (lines.last(), state.lines.borrow().first()) {
-            next.show_first(ui, last.author != next.author);
+            next.show_first(ui, last.message.author != next.message.author);
         }
         state.lines.borrow_mut().splice(0..0, lines);
         ui.layout();
@@ -328,6 +350,9 @@ impl Chat {
             let at = ui.scroll_y(view).unwrap_or(0.);
             ui.scroll_to(view, at + height(ui) - before);
         }
+        // Not before the scroll, which would ask an app that adds them at once in the middle of its answer.
+        state.is_asked.set(false);
+        state.ask_soon(ui);
     }
 
     /// Takes all messages away, for another chat in this place.
@@ -335,12 +360,12 @@ impl Chat {
         let state = &self.0;
         state.waiting.borrow_mut().clear();
         state.lines.borrow_mut().clear();
-        state.asked.set(0.);
+        state.is_asked.set(false);
         if let Some(column) = state.column.get() {
             ui.clear_children(column);
         }
         if let Some(said) = state.said.get() {
-            ui.set_text(said, "");
+            ui.clear_children(said);
         }
         state.set_at_end(ui, true);
         self.set_typing(ui, "");
@@ -374,24 +399,45 @@ impl Chat {
 }
 
 impl State {
-    /// Puts the messages that wait on the page.
-    fn flush(&self, ui: &mut Ui) {
-        let Some(column) = self.column.get() else { return };
-        for message in self.waiting.take() {
-            let is_first = self.lines.borrow().last().is_none_or(|last| last.author != message.author);
+    /// The box of the messages while the chat is on the page. When it is not the one that they were put in, as after a
+    /// visit to another page, they wait to be put in it from the first one on.
+    fn column(&self, ui: &mut Ui) -> Option<NodeId> {
+        let column = self.column.get().filter(|&column| ui.is_live(column));
+        if self.filled.replace(column) != column {
+            let gone = self.lines.take().into_iter().map(|line| line.message);
+            self.waiting.borrow_mut().splice(0..0, gone);
+            self.set_at_end(ui, true);
+        }
+        column
+    }
+
+    /// Puts the messages that wait on the page. Returns whether there were some.
+    fn flush(self: &Rc<Self>, ui: &mut Ui) -> bool {
+        let Some(column) = self.column(ui) else { return false };
+        let waiting = self.waiting.take();
+        let is_new = !waiting.is_empty();
+        for message in waiting {
+            let is_first = self.lines.borrow().last().is_none_or(|last| last.message.author != message.author);
             let (line, el) = self.line(message, is_first);
             ui.append(column, el);
             self.lines.borrow_mut().push(line);
         }
+        if is_new {
+            self.ask_soon(ui);
+        }
+        is_new
     }
 
     /// Goes on to the newest message when something has come or grown, or the chat has another size.
-    fn fit(&self, ui: &mut Ui) {
-        self.flush(ui);
+    fn fit(self: &Rc<Self>, ui: &mut Ui) {
+        let is_new = self.flush(ui);
         let Some(m) = self.view.get().and_then(|view| ui.scroll_metrics(view)) else { return };
         let sizes = (m.view.w, m.view.h, m.content.h);
         if self.sizes.replace(sizes) != sizes && self.is_at_end.get() {
             self.follow(ui);
+        }
+        if !is_new {
+            self.ask(ui);
         }
     }
 
@@ -419,12 +465,34 @@ impl State {
         if self.sizes.get() == (m.view.w, m.view.h, m.content.h) {
             self.set_at_end(ui, m.content.h - m.view.h - m.offset.y <= NEAR);
         }
-        let is_near = !self.is_at_end.get() && m.offset.y < m.view.h * SOON;
-        if is_near && self.asked.replace(m.content.h) != m.content.h {
+        self.ask(ui);
+    }
+
+    /// Asks the app for older messages when the user is near the oldest one, unless it was asked already. Call it once
+    /// the messages are laid out.
+    fn ask(&self, ui: &mut Ui) {
+        let Some(m) = self.view.get().and_then(|view| ui.scroll_metrics(view)) else { return };
+        // In a chat that they do not fill the user is at both ends.
+        let is_near = m.offset.y < m.view.h * SOON && (!self.is_at_end.get() || is_short(m.view.h, m.content.h));
+        if is_near && !self.lines.borrow().is_empty() && !self.is_asked.replace(true) {
             let on_top = self.on_top.borrow();
             if let Some(on_top) = &*on_top {
                 on_top.call(ui, ());
             }
+        }
+    }
+
+    /// Asks for older messages in the next frame when those that were added may not fill the chat: it hears of no
+    /// other size then.
+    fn ask_soon(self: &Rc<Self>, ui: &mut Ui) {
+        let (_, view, all) = self.sizes.get();
+        let asks = self.on_top.borrow().is_some() && !self.is_asked.get() && is_short(view, all);
+        if let Some(column) = self.column.get().filter(|_| asks) {
+            let state = self.clone();
+            ui.after(column, Duration::ZERO, move |ui, _| {
+                ui.layout();
+                state.ask(ui);
+            });
         }
     }
 
@@ -457,22 +525,22 @@ impl State {
     /// The nodes of a message, which is the first one of its author or goes on.
     fn line(&self, message: ChatMessage, is_first: bool) -> (Line, El) {
         let theme = &self.theme;
-        let ChatMessage { author, words, time, picture, parts } = message;
+        let line = Line { message, row: Slot::default(), name: Slot::default(), picture: Slot::default() };
+        let ChatMessage { author, words, time, picture, parts } = &line.message;
         let is_own = author.is_none();
-        let line = Line { author, row: Slot::default(), name: Slot::default(), picture: Slot::default() };
         let (fill, ink, soft, edge) = if is_own {
             (theme.accent, theme.on_accent, theme.on_accent.opacity(0.75), theme.accent)
         } else {
             (theme.surface, theme.text, theme.muted, theme.border)
         };
         let small = theme.text_size * SMALL;
-        let who = line.author.as_deref().unwrap_or(&self.options.you);
+        let who = author.as_deref().unwrap_or(&self.options.you);
         let label = if time.is_empty() { who.to_string() } else { format!("{who}, {time}") };
         let has_parts = !parts.is_empty();
-        let words = (!words.is_empty()).then(|| text(words).min_w_0().text_size(theme.text_size).text_color(ink));
+        let words = (!words.is_empty()).then(|| text(&**words).min_w_0().text_size(theme.text_size).text_color(ink));
         // The row says it to a screen reader.
         let time = (!time.is_empty()).then(|| {
-            let time = text(time).access_hidden().unselectable().flex_shrink_0().tabular_numbers();
+            let time = text(&**time).access_hidden().unselectable().flex_shrink_0().tabular_numbers();
             time.whitespace_nowrap().text_size(small).text_color(soft)
         });
         let bubble = div()
@@ -487,13 +555,13 @@ impl State {
             .text_color(ink);
         let bubble = if has_parts {
             let time = time.map(|time| div().flex_row().justify_end().child(time));
-            bubble.flex_col().gap(6.).children(words).children(parts).children(time)
+            bubble.flex_col().gap(6.).children(words).children(parts.iter().map(|part| part())).children(time)
         } else {
             // The time stands after short words, and under those that fill the line.
             let words = words.map(|words| words.flex_grow());
             bubble.flex_row().flex_wrap().items_end().justify_end().gap_x(10.).children(words).children(time)
         };
-        let name = line.author.as_deref().map(|author| {
+        let name = author.as_deref().map(|author| {
             text(author)
                 .slot(&line.name)
                 .access_hidden()
@@ -504,8 +572,8 @@ impl State {
                 .text_color(theme.muted)
                 .when(!is_first, El::hidden)
         });
-        let beside = line.author.as_deref().map(|author| {
-            let avatar = theme.avatar(author, picture).size(PICTURE).slot(&line.picture).access_hidden();
+        let beside = author.as_deref().map(|author| {
+            let avatar = theme.avatar(author, *picture).size(PICTURE).slot(&line.picture).access_hidden();
             div().flex_shrink_0().w(PICTURE).child(avatar.when(!is_first, El::hidden))
         });
         let body = div()
@@ -542,7 +610,7 @@ impl Lasting for State {
 
 #[cfg(test)]
 mod tests {
-    use organza::{Event, NodeId, View};
+    use organza::{Event, View};
 
     use super::*;
     use crate::test_support::*;
@@ -588,7 +656,8 @@ mod tests {
         let mut ui = page(&chat);
         assert_eq!((chat.len(), rows(&ui, &chat).len(), below(&ui, &chat), button(&ui)), (30, 30, 0., None));
         let answer = Slot::default();
-        chat.push(&mut ui, ChatMessage::by("Bob", "").child(text("One").slot(&answer)));
+        let shown = answer.clone();
+        chat.push(&mut ui, ChatMessage::by("Bob", "").child(move || text("One").slot(&shown)));
         ui.prepare();
         assert_eq!(below(&ui, &chat), 0.);
         ui.set_text(answer.get().unwrap(), &"many words ".repeat(60));
@@ -675,15 +744,80 @@ mod tests {
         assert!(log.borrow().is_empty());
         wheel(&mut ui, &chat, -10_000.);
         wheel(&mut ui, &chat, 20.);
-        assert_eq!(log.borrow().len(), 1, "once for each height");
+        chat.push(&mut ui, ChatMessage::by("Bob", "Meanwhile"));
+        ui.prepare();
+        wheel(&mut ui, &chat, 20.);
+        assert_eq!(log.borrow().len(), 1, "it still loads them");
         let second = rows(&ui, &chat)[1];
         let before = ui.bounds(second).unwrap().y;
         chat.add_older(&mut ui, many(10));
         ui.prepare();
-        assert_eq!((rows(&ui, &chat).len(), rows(&ui, &chat)[11]), (40, second));
+        assert_eq!((rows(&ui, &chat).len(), rows(&ui, &chat)[11]), (41, second));
         assert!((ui.bounds(second).unwrap().y - before).abs() < 0.5);
         wheel(&mut ui, &chat, -10_000.);
         assert_eq!(log.borrow().len(), 2);
+    }
+
+    #[test]
+    fn a_chat_that_its_messages_do_not_fill_asks_for_older_ones_until_they_do() {
+        let log = Log::default();
+        let mut asked = logging(&log);
+        let chat = Theme::light().chat([]).on_top(move |ui| asked(ui, ()));
+        let mut ui = page(&chat);
+        let frames = |ui: &mut Ui| (0..3).for_each(|_| _ = ui.prepare());
+        frames(&mut ui);
+        assert!(log.borrow().is_empty(), "there is none to be older than");
+        chat.push(&mut ui, ChatMessage::by("Ada", "New"));
+        frames(&mut ui);
+        assert_eq!(log.borrow().len(), 1);
+        chat.push(&mut ui, ChatMessage::by("Ada", "Newer"));
+        chat.add_older(&mut ui, []);
+        frames(&mut ui);
+        assert_eq!(log.borrow().len(), 1, "it still loads them, or there are none");
+        chat.add_older(&mut ui, many(2));
+        frames(&mut ui);
+        assert_eq!(log.borrow().len(), 2);
+        chat.add_older(&mut ui, many(30));
+        frames(&mut ui);
+        assert_eq!(log.borrow().len(), 2, "it is full");
+        // One that adds them at once is asked until the chat is full.
+        let chat = Theme::light().chat(many(1));
+        let same = chat.clone();
+        let chat = chat.on_top(move |ui| same.add_older(ui, many(2)));
+        let mut ui = page(&chat);
+        (0..20).for_each(|_| frames(&mut ui));
+        let full = chat.len();
+        assert!((5..30).contains(&full) && ui.next_wake().is_none(), "{full}");
+        // And each time that the user comes to the top.
+        for _ in 0..3 {
+            let before = chat.len();
+            wheel(&mut ui, &chat, -10_000.);
+            assert!(chat.len() > before);
+        }
+    }
+
+    #[test]
+    fn a_chat_that_comes_back_to_the_page_shows_its_messages_and_those_that_came_meanwhile() {
+        let chat = Theme::light().chat(many(30));
+        chat.0.waiting.borrow_mut()[29].parts.push(Box::new(|| text("a part")));
+        let mut ui = page(&chat);
+        wheel(&mut ui, &chat, -200.);
+        let root = ui.root();
+        ui.clear_children(root);
+        ui.prepare();
+        chat.push(&mut ui, ChatMessage::by("Bob", "New"));
+        chat.add_older(&mut ui, [ChatMessage::by("Bob", "Old")]);
+        for _ in 0..2 {
+            ui.clear_children(root);
+            ui.append(root, chat.el().size_full());
+            ui.prepare();
+            let texts = ui.access_tree().into_iter().filter(|n| n.role == Role::Text).map(|n| n.label);
+            let mut want: Vec<String> = (0..30).map(|i| format!("message {i}")).collect();
+            want.insert(0, "Old".into());
+            want.extend(["a part".into(), "New".into()]);
+            assert_eq!((texts.collect::<Vec<_>>(), chat.len()), (want, 32));
+            assert_eq!((below(&ui, &chat), button(&ui)), (0., None));
+        }
     }
 
     #[test]
@@ -704,6 +838,16 @@ mod tests {
         chat.set_typing(&mut ui, "");
         ui.prepare();
         assert_eq!(heard(&ui, Role::Status), ["Bob: Three"], "the user knows what they wrote");
+        // Several at once, also with the same words, are said each by its own node, which goes when it was said.
+        for words in ["Five", "Six", "Six"] {
+            chat.push(&mut ui, ChatMessage::by("Bob", words));
+        }
+        ui.prepare();
+        assert_eq!(heard(&ui, Role::Status), ["Bob: Three", "Bob: Five", "Bob: Six", "Bob: Six"]);
+        let later = ui.next_wake().unwrap() + SAID;
+        ui.advance_to(later);
+        ui.prepare();
+        assert_eq!((heard(&ui, Role::Status).len(), ui.next_wake()), (0, None));
     }
 
     #[test]
