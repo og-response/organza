@@ -2097,7 +2097,7 @@ sh ../organza/crates/organza-linux/android/build.sh target/aarch64-linux-android
 adb install my-app.apk
 ```
 
-`build.sh` compiles the class, puts it into an app with the program and your manifest, and signs that. Start from the
+`build.sh` compiles both, puts them into an app with the program and your manifest, and signs that. Start from the
 `AndroidManifest.xml` next to it: change the `package`, the label and the versions, and leave the entries of the activity
 as they are. The script says how to sign with a key of your own, and a shop wants that. A project with Gradle needs no
 script: add the folder `crates/organza-linux/android` to its Java sources, and copy the program to
