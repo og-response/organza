@@ -1397,6 +1397,10 @@ disk. `good` is the part of the range that is as it should be: the bar has the t
 colour in it and its `warning` colour outside, and a cut marks each limit. A disk of 500 GB may be
 good in `0. ..=450.`, and a battery in `20. ..=100.`.
 
+`Theme::rolling_number(value, format)` is a number whose digits roll to their next value, for a price or a
+counter that the user watches change. They roll up when the number grows and down when it falls. `format` says
+how it is written, as in `theme.rolling_number(&price, |v| format!("€{v:.2}"))`. Set the `Value` to change it.
+
 ### Buttons with icons, and text areas
 
 `Theme::icon_button(icon, name)` is a square button as high as the others. The name is what a

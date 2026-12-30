@@ -1247,6 +1247,14 @@ impl El {
         }
         self
     }
+    /// Sets the distance between lines as so many times the font size, whatever that is: 1.2 is close, and 1.618 is
+    /// what a text has without it. The texts inside inherit it as a share of their own size.
+    pub fn line_height_times(mut self, times: f32) -> Self {
+        if times.is_finite() {
+            self.refine().line_height = Some(LineHeight::Relative(times));
+        }
+        self
+    }
     /// Adds `px` logical pixels after each character, the last one of a line
     /// included, as CSS `letter-spacing`. It is a length like every other number
     /// of an element: multiply a design's `em` by the text size. The texts inside

@@ -54,7 +54,7 @@ app. Speed claims are measured.
 - Ready-made widgets: button, primary button, icon button, text field, text area, checkbox,
   switch, radio group, segmented control, slider, select, combobox, number field, calendar, date
   picker, tabs, accordion, table with sorting and column widths, tree, split pane, card, divider,
-  avatar, badge, key cap, progress bar, meter with limits, spinner, skeleton, callout, empty state,
+  avatar, badge, key cap, progress bar, meter with limits, rolling number, spinner, skeleton, callout, empty state,
   context menu, command palette, dialog, popover, drawer, toasts, tooltip, scroll area (its
   thumb is the scrollbar)
 - Selecting and copying text outside inputs, across elements (`El::selectable`)

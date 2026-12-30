@@ -2,7 +2,7 @@
 //! buttons, text fields, text areas, checkboxes, switches, radio groups,
 //! segmented controls, sliders, select menus, comboboxes, number fields,
 //! calendars, date pickers, tabs, accordions, split panes, cards, dividers,
-//! progress bars, meters, spinners and scroll areas. Badges, key caps, avatars,
+//! progress bars, meters, rolling numbers, spinners and scroll areas. Badges, key caps, avatars,
 //! callouts, skeletons and empty states only show something, and are not used.
 //! Each is a method of `Theme` that returns a [`organza::El`], so the app can
 //! chain more builders on it, such as `on_click`. A [`Table`] and a [`Tree`]
@@ -47,6 +47,7 @@ mod palette;
 mod popover;
 mod progress;
 mod radio;
+mod rolling;
 mod rows;
 mod scroll_area;
 mod section;

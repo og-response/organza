@@ -21,6 +21,8 @@ and [ROADMAP.md](ROADMAP.md#done).
 - Eleven small widgets: `Theme::icon_button`, `Theme::text_area`, `Theme::card` with `Theme::group_box`, `Theme::divider`,
   `Theme::avatar`, `Theme::badge`, `Theme::key_cap`, `Theme::meter`, `Theme::skeleton`, `Theme::callout` and
   `Theme::empty_state`. `Tone` says what a badge or a callout is about. None asks for a frame at rest.
+- `Theme::rolling_number`: a number whose digits roll to their next value.
+- `El::line_height_times`: the distance between lines as a share of the size of the text.
 - `Theme` has two more colours, `warning` and `success`: code that writes a `Theme` out field by field names them.
 - A field without a name of its own has that of the box around it for screen readers, so `access_label` on a combobox or
   a number field names it. A `Status` whose words change is said again.

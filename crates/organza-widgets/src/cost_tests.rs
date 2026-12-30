@@ -103,6 +103,12 @@ fn cost_of_meter(t: &Theme) -> Cost {
     cost(t.meter(&value, 0. ..=1., 0. ..=0.8), move |ui, _| value.set(ui, 0.9))
 }
 
+/// A rolling number, and a change of both of its digits.
+fn cost_of_rolling_number(t: &Theme) -> Cost {
+    let value = Value::new(18.);
+    cost(t.rolling_number(&value, |v| format!("{v}")), move |ui, _| value.set(ui, 29.))
+}
+
 fn commands() -> Menu {
     WORDS.iter().fold(Menu::default(), |menu, word| menu.item(MenuItem::new(*word, |_| {})))
 }
@@ -141,6 +147,7 @@ fn all() -> Vec<(&'static str, Cost)> {
         ("badge", cost(t.badge("One", Tone::Note), |_, _| {})),
         ("key cap", cost(t.key_cap(&"n".parse().unwrap()), |_, _| {})),
         ("meter", cost_of_meter(&t)),
+        ("rolling number", cost_of_rolling_number(&t)),
         ("skeleton", cost(t.skeleton(), |_, _| {})),
         ("callout", cost(t.callout(Tone::Warning, "One", "Two"), |_, _| {})),
         ("empty state", cost(t.empty_state("One", "Two"), |_, _| {})),
@@ -184,6 +191,7 @@ fn every_widget_costs_what_the_table_says() {
         ("badge", budget(1, 4, 0, 0, 0)),
         ("key cap", budget(1, 2, 0, 0, 0)),
         ("meter", budget(3, 3, 3, 3, 1)),
+        ("rolling number", budget(7, 24, 6, 96, 28)),
         ("skeleton", budget(1, 1, 0, 0, 0)),
         ("callout", budget(6, 13, 0, 0, 0)),
         ("empty state", budget(3, 6, 0, 0, 0)),
@@ -224,6 +232,7 @@ fn a_page_of_every_widget_rests() {
         .child(t.badge("One", Tone::Note))
         .child(t.key_cap(&"n".parse().unwrap()))
         .child(t.meter(0.5, 0. ..=1., 0. ..=0.8))
+        .child(t.rolling_number(18., |v| format!("{v}")))
         .child(t.callout(Tone::Note, "One", "Two"))
         .child(t.empty_state("One", "Two"));
     let mut ui = ui_with(page);

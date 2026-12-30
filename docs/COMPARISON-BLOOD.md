@@ -113,7 +113,7 @@ What to keep in mind:
 | File dialogs | macOS and Windows | macOS, Windows and Linux |
 | Screen readers on Linux | no | yes |
 | Input methods under Wayland | no | yes |
-| Ready controls | 31 of the 65 kinds that we looked for. Only it has a rolling number | 41 of them. Only it has a table, a tree, a combobox, a number field, a calendar, a date picker, a split pane and a command palette |
+| Ready controls | 31 of the 65 kinds that we looked for | 42 of them. Only it has a table, a tree, a combobox, a number field, a calendar, a date picker, a split pane and a command palette |
 | Tests without a window | yes | yes, and pictures |
 | Animation | springs and curves | springs and curves |
 

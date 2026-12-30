@@ -184,6 +184,7 @@ A description of a node and its children, mounted once with `Ui::append`.
 - `.text_center()` Centres each line of the text in its box.
 - `.text_right()` Sets each line of the text at the right of its box.
 - `.line_height(lh: f32)` Sets the distance between lines in logical pixels.
+- `.line_height_times(times: f32)` Sets the distance between lines as so many times the font size, whatever that is: 1.2 is close, and 1.618 is what a text has without it.
 - `.letter_spacing(px: f32)` Adds `px` logical pixels after each character, the last one of a line included, as CSS `letter-spacing`.
 - `.whitespace_nowrap()` Keeps the text on one line.
 - `.line_clamp(n: u32)` Limits the text to `n` lines.
@@ -1395,6 +1396,7 @@ The colours, corner radius and text size that the widgets are drawn with.
 - `.progress(&self, value: impl Into<Value<f32>>) -> El` A bar that is filled as far as `value` says, from 0 to 1.
 - `.spinner(&self) -> El` A wheel of twelve spokes that turns while something goes on, 20 px wide unless the app sets a size.
 - `.radio_group(&self, options: &[&str], chosen: impl Into<Value<usize>>, on_change: impl FnMut(&mut Ui, usize)) -> El` A column of `options` with a circle before each, of which the `chosen` one is filled.
+- `.rolling_number(&self, value: impl Into<Value<f64>>, format: impl Fn(f64) -> String) -> El` A number whose digits roll to their next value, like those of a counter: up when it grows, and down when it falls.
 - `.scroll_area(&self, content: El) -> El` A scroll area that shows `content` and scrolls it vertically, with a thumb at the right edge.
 - `.disclosure(&self, title: &str, content: El, open: impl Into<Value<bool>>, on_change: impl FnMut(&mut Ui, bool)) -> El` A `title` that opens and closes `content` under it, open at first when `open` is.
 - `.accordion(&self, sections: impl IntoIterator<Item = (&str, El)>, open: impl Into<Value<Option<usize>>>, on_change: impl FnMut(&mut Ui, Option<usize>)) -> El` An accordion: sections under each other, of which at most one is open.
@@ -1524,6 +1526,7 @@ An app with no window.
 - `.frame(&mut self)` Runs one application frame, at the next step of 60 Hz.
 - `.draw(&mut self) -> Result<()>` Draws the current state on the GPU into a kept texture and waits for the GPU to finish, reading nothing back: what a window's frame costs the GPU, without the present.
 - `.draw_timed(&mut self) -> Result<f64>` Like `Headless::draw`, and returns the GPU's own time for the frame in seconds.
+- `.turn(&mut self, now: Instant) -> Result<bool>` Runs one turn of a window's display at `now` and draws the page into a texture if something changed, as a window does: a benchmark that holds a scene calls it at the rate of a display.
 - `.trim(&mut self, how: Trim)` Gives memory back, as a window does by itself: at rest with `organza::Trim::Idle`, hidden with `organza::Trim::Hidden`.
 - `.pixels(&mut self) -> Result<Vec<u8>>` Draws the current state, including changes made since the last frame, and returns its pixels: BGRA, premultiplied, rows packed, top first.
 - `.save(&mut self, path: &Path) -> Result<()>` Draws the current state, as `Headless::pixels` does, and writes it to `path` as a PNG.

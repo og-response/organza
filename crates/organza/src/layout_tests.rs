@@ -550,6 +550,19 @@ fn baseline_of(ui: &Ui, id: NodeId) -> f32 {
 }
 
 #[test]
+fn a_line_height_in_times_is_a_share_of_each_text_s_own_size() {
+    let (small, big) = (Slot::default(), Slot::default());
+    let page = div()
+        .line_height_times(1.5)
+        .child(text("a").text_size(10.).slot(&small))
+        .child(text("b").text_size(30.).line_height_times(f32::NAN).slot(&big));
+    let mut ui = Ui::new(Box::new(FakeText::default()), size(200., 200.), 1., page);
+    ui.prepare();
+    let high = |slot: &Slot| ui.bounds(slot.get().unwrap()).unwrap().h;
+    assert_eq!((high(&small), high(&big)), (15., 45.));
+}
+
+#[test]
 fn texts_of_two_sizes_stand_on_one_baseline() {
     let (big, small) = (Slot::default(), Slot::default());
     let row = div()

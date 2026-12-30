@@ -82,7 +82,7 @@ dependencies. The full guide is in [docs/GUIDE.md](docs/GUIDE.md).
 - **Widgets**: button, primary button, icon button, text field, text area, checkbox, switch,
   radio group, segmented control, slider, select, combobox, number field, calendar, date picker,
   tabs, accordion, table, tree, split pane, card, divider, avatar, badge, key cap, progress bar,
-  meter, spinner, skeleton, callout, empty state, context menu, command palette, dialog, popover,
+  meter, rolling number, spinner, skeleton, callout, empty state, context menu, command palette, dialog, popover,
   drawer, toasts, tooltip and scroll area, drawn from a `Theme` with light and dark values. [What is ready here, in Blood and in gpui-component](docs/COMPONENTS.md).
 - **App**: a menu bar with App, Edit and Window menus, the app's own menus with
   shortcuts (`WindowOptions.menus`), `on_main` for updates

@@ -248,6 +248,16 @@ mod pictures {
     }
     // end
 
+    // sample: rolling-number
+    fn sales(theme: &Theme, total: &Value<f64>) -> El {
+        let label = text("Sold today").text_size(theme.text_size).text_color(theme.muted);
+        // Later: `total.set(ui, 1286.5)`, and the digits roll to it.
+        let number = theme.rolling_number(total, |v| format!("${v:.2}"));
+        let number = number.text_size(44.).font_weight(FONT_SEMIBOLD).text_color(theme.text);
+        div().flex_col().items_center().gap(6.).child(label).child(number)
+    }
+    // end
+
     // sample: skeleton
     fn loading(theme: &Theme) -> El {
         let lines = div().flex_1().flex_col().gap(10.).child(theme.skeleton().w(140.)).child(theme.skeleton());
@@ -786,16 +796,29 @@ mod pictures {
     fn write_after(
         dir: &Path,
         name: &str,
+        size: (f64, f64),
+        clear: Color,
+        build: impl FnOnce(&mut Ui) -> Box<dyn App>,
+        act: impl FnOnce(&mut Ui),
+    ) {
+        write_moving(dir, name, size, clear, build, act, 1);
+    }
+
+    /// Writes `DIR/NAME.png` as it is `frames` frames after `act`, at 60 a second.
+    fn write_moving(
+        dir: &Path,
+        name: &str,
         (width, height): (f64, f64),
         clear: Color,
         build: impl FnOnce(&mut Ui) -> Box<dyn App>,
         act: impl FnOnce(&mut Ui),
+        frames: u32,
     ) {
         let options = WindowOptions { width, height, clear, ..Default::default() };
         let mut app = Headless::new(&options, 2., build).expect("a Metal device");
         app.frame();
         act(app.ui());
-        app.frame();
+        (0..frames).for_each(|_| app.frame());
         app.save(&dir.join(format!("{name}.png"))).expect("write the PNG");
     }
 
@@ -900,6 +923,20 @@ mod pictures {
                     },
                 );
             }
+            // Caught on the way from one number to the next.
+            let total = Value::new(1284.25);
+            write_moving(
+                dir,
+                &named("rolling-number"),
+                (400., 180.),
+                clear,
+                |ui| {
+                    stage(ui, sales(t, &total));
+                    Box::new(())
+                },
+                |ui| total.set(ui, 1286.5),
+                6,
+            );
             write_after(
                 dir,
                 &named("command-palette"),

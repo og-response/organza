@@ -15,16 +15,16 @@ no row. The programs were read, not run, so the table says what is there and not
 
 | | Organza | Blood `ui.kit` | gpui-component |
 | --- | --- | --- | --- |
-| Ready, of 65 kinds | 41 | 31 | 63 |
+| Ready, of 65 kinds | 42 | 31 | 63 |
 
 The order of the batches comes from this table. The first three are done: 8 kinds that a form and a
 page need, 8 that an app with data needs (number field, combobox, table, tree, split pane, calendar, date picker
-and command palette), and 11 small ones, such as a card, a badge and an icon button. Of what Blood has,
-Organza lacks only the rolling number. What comes next:
+and command palette), and 11 small ones, such as a card, a badge and an icon button. The rolling number came
+with them. Organza has every kind that Blood has. What comes next:
 
-1. **Batch 4, 15 kinds**: the small ones that only gpui-component has. Organza has 56 then.
-2. **Later, 9 kinds**: the large ones, such as charts, a code editor and a dock. Each is a project of
-   its own. With the first eight of them Organza has more than gpui-component.
+1. **Batch 4, 15 kinds**: the small ones that only gpui-component has. Organza has 57 then.
+2. **Later, 8 kinds**: the large ones, such as charts, a code editor and a dock. Each is a project of
+   its own. With the first seven of them Organza has more than gpui-component.
 
 ## Buttons and choices
 
@@ -104,7 +104,7 @@ Organza lacks only the rolling number. What comes next:
 | Avatar | yes | yes | yes |
 | Badge or tag | yes | yes | yes |
 | Key cap | yes | yes | yes |
-| Rolling number | no, later | yes | no |
+| Rolling number | yes | yes | no |
 | Chart | no, later | no | yes |
 | Diff | no, later | no | yes |
 | Markdown | yes, `organza-markdown` | no | yes |
