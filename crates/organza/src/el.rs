@@ -1281,6 +1281,13 @@ impl El {
         (refine.max_lines, refine.ellipsis) = (Some(1), Some(Ellipsis::Middle));
         self
     }
+    /// Keeps the text on one line, with "…" at its start when it does not fit, so that its end stays in view. For a
+    /// path whose last folder counts, or a log line. In all else it is as [`El::truncate_middle`].
+    pub fn truncate_start(mut self) -> Self {
+        let refine = self.refine();
+        (refine.max_lines, refine.ellipsis) = (Some(1), Some(Ellipsis::Start));
+        self
+    }
 
     // Events.
     /// Calls `f` when the node is clicked, or a descendant that has no click handler of its own is.

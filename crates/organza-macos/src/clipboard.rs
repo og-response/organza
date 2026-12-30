@@ -4,6 +4,8 @@
 use std::ffi::CString;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
+use std::process;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use organza::Clipboard;
 
@@ -28,7 +30,7 @@ impl SystemClipboard {
 
     /// A pasteboard of its own. No other app sees it.
     pub fn private() -> SystemClipboard {
-        SystemClipboard { pasteboard: NSPasteboard::unique(), private: true }
+        SystemClipboard { pasteboard: a_pasteboard_of_its_own(), private: true }
     }
 
     /// The files that were copied, in this application or in another one such
@@ -65,6 +67,17 @@ pub(crate) fn files_on(pasteboard: &NSPasteboard) -> Vec<PathBuf> {
         .filter_map(|o| o.downcast_ref::<NSURL>().filter(|url| url.is_file()).and_then(NSURL::path))
         .map(|p| PathBuf::from(p.to_string()))
         .collect()
+}
+
+/// An empty pasteboard that nothing else has the name of.
+pub(crate) fn a_pasteboard_of_its_own() -> Retained<NSPasteboard> {
+    static MADE: AtomicUsize = AtomicUsize::new(0);
+    // `pasteboardWithUniqueName` gives two of them one name now and then: 2 of 1,600 made by eight programs at once.
+    let name = format!("organza-{}-{}", process::id(), MADE.fetch_add(1, Ordering::Relaxed));
+    let pasteboard = NSPasteboard::named(&NSString::from_text(&name));
+    // One of a program that had the number of this one, and crashed, may still be there.
+    pasteboard.clear();
+    pasteboard
 }
 
 impl Clipboard for SystemClipboard {

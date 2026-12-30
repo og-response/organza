@@ -53,6 +53,7 @@ pub mod property {
     pub const IS_SELECTED: i32 = 30079;
     pub const TOGGLE_STATE: i32 = 30086;
     pub const ARIA_ROLE: i32 = 30101;
+    pub const LIVE_SETTING: i32 = 30135;
     pub const POSITION_IN_SET: i32 = 30152;
     pub const HEADING_LEVEL: i32 = 30173;
     pub const IS_DIALOG: i32 = 30174;
@@ -67,6 +68,8 @@ pub mod event {
     pub const TEXT_SELECTION_CHANGED: i32 = 20014;
     pub const TEXT_CHANGED: i32 = 20015;
     pub const WINDOW_OPENED: i32 = 20016;
+    /// A message came that nobody asked for.
+    pub const LIVE_REGION_CHANGED: i32 = 20024;
 }
 
 /// What an element is.
@@ -81,7 +84,12 @@ pub mod control {
     pub const LIST: i32 = 50008;
     pub const MENU: i32 = 50009;
     pub const MENU_ITEM: i32 = 50011;
+    pub const PROGRESS_BAR: i32 = 50012;
+    pub const RADIO_BUTTON: i32 = 50013;
     pub const SLIDER: i32 = 50015;
+    pub const STATUS_BAR: i32 = 50017;
+    pub const TAB: i32 = 50018;
+    pub const TAB_ITEM: i32 = 50019;
     pub const TEXT: i32 = 50020;
     pub const GROUP: i32 = 50026;
     pub const WINDOW: i32 = 50032;
@@ -110,6 +118,9 @@ pub const IS_READ_ONLY: i32 = 40015;
 /// A text of which one part at a time can be selected.
 pub const SINGLE_SELECTION: i32 = 1;
 
+/// Of a message that is said when the screen reader has finished what it says.
+pub const LIVE_POLITE: i32 = 1;
+
 /// The second level of heading.
 pub const HEADING_LEVEL_2: i32 = 80052;
 
@@ -124,6 +135,7 @@ pub mod direction {
 
 /// Something that opens is closed.
 pub const COLLAPSED: i32 = 0;
+pub const EXPANDED: i32 = 1;
 /// A window that is neither maximized nor minimized.
 pub const WINDOW_NORMAL: i32 = 0;
 /// A window that takes input.

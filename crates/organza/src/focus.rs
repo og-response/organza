@@ -245,6 +245,15 @@ impl Ui {
         true
     }
 
+    /// Changes the place of the node in Tab order, as [`crate::El::tab_index`]
+    /// sets it: in a row of choices, Tab stops at the chosen one alone. Does
+    /// nothing for a stale id.
+    pub fn set_tab_index(&mut self, id: NodeId, index: i16) {
+        if let Some(n) = self.resolve(id) {
+            self.nodes[n as usize].tab_index = index;
+        }
+    }
+
     /// The node Tab goes to from a focused node that Tab does not visit, or
     /// from no node: the nearest visited node after it in tree order (before
     /// it for Shift-Tab), else the first or last in `order`.

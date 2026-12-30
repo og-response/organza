@@ -1099,7 +1099,11 @@ fn piece_el(kind: usize, rng: &mut Rng, images: &[ImageId], s: &[Slot]) -> El {
                 .child(t(rng, &s[1], 0))
                 .child(t(rng, &s[2], 1))
                 .child(t(rng, &s[3], 2))
-                .child(text(word(rng)).truncate_middle())
+                .child(if rng.below(2) == 0 {
+                    text(word(rng)).truncate_middle()
+                } else {
+                    text(word(rng)).truncate_start()
+                })
         }
         // Nodes in and out of the flow, to be swapped.
         3 => div()
@@ -1833,7 +1837,11 @@ fn a_ruled_text_draws_a_rule_whenever_it_draws_a_glyph_even_a_lone_ellipsis() {
             2 => rich_text([span(word)]).underline(),
             _ => rich_text([span(word), span(" z")]).line_through(),
         };
-        let el = if rng.below(2) == 0 { el.truncate() } else { el.truncate_middle() };
+        let el = match rng.below(3) {
+            0 => el.truncate(),
+            1 => el.truncate_middle(),
+            _ => el.truncate_start(),
+        };
         let u = ui(div().w(w).child(el.text_size(px)));
         let drawn: Vec<u32> = instances(&u).into_iter().flat_map(|(_, v)| v).map(|i| i.kind).collect();
         let (glyphs, rules) =

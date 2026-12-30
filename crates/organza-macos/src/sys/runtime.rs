@@ -22,6 +22,7 @@ unsafe extern "C-unwind" {
     fn objc_alloc(class: *const Class) -> *mut Object;
     fn objc_getClass(name: *const c_char) -> *const Class;
     fn class_respondsToSelector(class: *const Class, name: Sel) -> Bool;
+    fn object_getClass(object: *const Object) -> *const Class;
 }
 
 unsafe extern "C" {
@@ -59,6 +60,12 @@ impl Class {
     pub fn has_instance_method(&self, name: Sel) -> bool {
         // SAFETY: the class is live, and the runtime knows the name.
         unsafe { class_respondsToSelector(self, name) != Bool::from(false) }
+    }
+
+    /// Whether the class itself answers `name`.
+    pub fn has_class_method(&self, name: Sel) -> bool {
+        // SAFETY: the class is live, and so is its own class, which the runtime knows.
+        unsafe { class_respondsToSelector(object_getClass(&raw const self.0), name) != Bool::from(false) }
     }
 
     /// The class as an object, for an array of classes.

@@ -113,6 +113,8 @@ messages! {
     impl NSDictionary {
         /// A dictionary of nothing.
         init new() -> Retained<NSDictionary> = "init";
+        /// A dictionary of `object` by `key`.
+        class_call of_one(object: &Object, key: &Object) -> Retained<NSDictionary> = "dictionaryWithObject:forKey:";
     }
 
     impl NSData {

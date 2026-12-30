@@ -33,6 +33,79 @@ pub enum Cursor {
     ResizeX,
     /// A two-headed arrow up and down, for resizing up and down.
     ResizeY,
+    /// An I-beam on its side, for text whose lines go down.
+    VerticalText,
+    /// An arrow up, for an edge that can only go there.
+    ResizeUp,
+    /// An arrow down, for an edge that can only go there.
+    ResizeDown,
+    /// An arrow to the left, for an edge that can only go there.
+    ResizeLeft,
+    /// An arrow to the right, for an edge that can only go there.
+    ResizeRight,
+    /// A two-headed arrow between the top left and the bottom right corner.
+    ResizeNwse,
+    /// A two-headed arrow between the top right and the bottom left corner.
+    ResizeNesw,
+    /// For the line between two columns.
+    ResizeColumn,
+    /// For the line between two rows.
+    ResizeRow,
+    /// For something that moves in every direction.
+    Move,
+    /// An arrow with a menu: a click opens the context menu.
+    ContextMenu,
+    /// An arrow with a bent one: a drop makes a link.
+    Alias,
+    /// An arrow with a plus: a drop makes a copy.
+    Copy,
+    /// A magnifying glass with a plus.
+    ZoomIn,
+    /// A magnifying glass with a minus.
+    ZoomOut,
+    /// An arrow with a question mark: help is there.
+    Help,
+    /// An arrow with a sign of work: the app is busy, and can be used.
+    Progress,
+    /// A sign of work alone: the app is busy, and cannot be used.
+    Wait,
+    /// No pointer, as over a film or while a game holds the mouse.
+    Hidden,
+}
+
+impl Cursor {
+    /// Every shape. A system shows the nearest one that it has: macOS has no sign of work, Windows no magnifying glass,
+    /// and macOS 14 neither that nor the arrows between two corners.
+    pub const ALL: [Cursor; 28] = [
+        Cursor::Default,
+        Cursor::Pointer,
+        Cursor::Text,
+        Cursor::Crosshair,
+        Cursor::Grab,
+        Cursor::Grabbing,
+        Cursor::NotAllowed,
+        Cursor::ResizeX,
+        Cursor::ResizeY,
+        Cursor::VerticalText,
+        Cursor::ResizeUp,
+        Cursor::ResizeDown,
+        Cursor::ResizeLeft,
+        Cursor::ResizeRight,
+        Cursor::ResizeNwse,
+        Cursor::ResizeNesw,
+        Cursor::ResizeColumn,
+        Cursor::ResizeRow,
+        Cursor::Move,
+        Cursor::ContextMenu,
+        Cursor::Alias,
+        Cursor::Copy,
+        Cursor::ZoomIn,
+        Cursor::ZoomOut,
+        Cursor::Help,
+        Cursor::Progress,
+        Cursor::Wait,
+        Cursor::Hidden,
+    ];
 }
 
 /// The link span a press landed on: its text and its index. A change of the

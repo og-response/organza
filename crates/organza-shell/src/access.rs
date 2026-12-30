@@ -13,7 +13,7 @@ pub enum Change {
     Layout,
     /// The label of the node differs.
     Label(NodeId),
-    /// The value of the node differs, or a text's label does.
+    /// The value of the node differs, a text's label does, or what it opens was opened or closed.
     Value(NodeId),
     /// Other children of the node are selected.
     Selection(NodeId),
@@ -73,7 +73,9 @@ pub fn changes(old: &Snapshot, new: &Snapshot) -> Vec<Change> {
     out.extend(both().filter(|(o, n)| o.label != n.label && !is_text_pair(o, n)).map(|(_, n)| Change::Label(n.id)));
     out.extend(
         both()
-            .filter(|(o, n)| o.value != n.value || (is_text_pair(o, n) && o.label != n.label))
+            .filter(|(o, n)| {
+                o.value != n.value || o.expanded != n.expanded || (is_text_pair(o, n) && o.label != n.label)
+            })
             .map(|(_, n)| Change::Value(n.id)),
     );
     // A chosen item may come, go or change. The cell of a virtual grid is one node for many items, told by their index.
@@ -91,6 +93,13 @@ pub fn changes(old: &Snapshot, new: &Snapshot) -> Vec<Change> {
         out.push(Change::Focus(id));
     }
     out
+}
+
+/// The messages that came by themselves between `old` and `new`, which a screen
+/// reader says without being asked: the nodes with [`Role::Status`] that are new or have other words.
+pub fn said<'a>(old: &'a Snapshot, new: &'a Snapshot) -> impl Iterator<Item = &'a AccessNode> {
+    let other = |n: &AccessNode| old.node(n.id).is_none_or(|before| before.label != n.label);
+    new.nodes.iter().filter(move |n| n.role == Role::Status && !n.label.is_empty() && other(n))
 }
 
 /// Whether two snapshots list the same ids in the same order, with the same parents and roles.
@@ -174,6 +183,7 @@ mod tests {
             disabled: false,
             selected: false,
             index: None,
+            expanded: None,
             can_press: false,
             can_adjust: false,
         }
@@ -289,6 +299,30 @@ mod tests {
         let mut new = old.clone();
         new.value = AccessValue::Number { now: 2., min: 0., max: 4. };
         assert_eq!(changes(&snap(vec![old]), &snap(vec![new])), vec![Change::Value(a)]);
+    }
+
+    #[test]
+    fn what_opens_or_closes_is_a_value_change() {
+        let [a, ..] = ids()[..] else { unreachable!() };
+        let at = |open| snap(vec![AccessNode { expanded: Some(open), ..node(a, None, Role::Button) }]);
+        assert_eq!(changes(&at(false), &at(true)), vec![Change::Value(a)]);
+        assert_eq!(changes(&at(true), &at(true)), vec![]);
+    }
+
+    #[test]
+    fn a_message_is_said_once_when_it_comes() {
+        let [a, b, c, ..] = ids()[..] else { unreachable!() };
+        let status = |id, label: &str| AccessNode { label: label.into(), ..node(id, None, Role::Status) };
+        let heard = |old: &Snapshot, new: &Snapshot| said(old, new).map(|n| n.label.clone()).collect::<Vec<_>>();
+        let (one, two) = (snap(vec![status(a, "Saved")]), snap(vec![status(a, "Saved"), status(b, "Sent")]));
+        assert_eq!(heard(&snap(vec![]), &one), ["Saved"]);
+        assert_eq!(heard(&one, &two), ["Sent"]);
+        assert!(heard(&two, &one).is_empty(), "one that goes is not said");
+        let (few, many) = (snap(vec![status(a, "2 found")]), snap(vec![status(a, "9 found")]));
+        assert_eq!(heard(&few, &many), ["9 found"], "the words of one that stays are said when they change");
+        assert!(heard(&many, &many).is_empty());
+        let silent = snap(vec![status(a, ""), node(c, None, Role::Text)]);
+        assert!(heard(&snap(vec![]), &silent).is_empty());
     }
 
     #[test]

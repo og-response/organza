@@ -16,8 +16,8 @@ use crate::rich::shape_text;
 use crate::root_layout::compute_root;
 use crate::style::{Dimension, Display, LengthPercentage, LengthPercentageAuto, Position, Rect, Size, Style};
 use crate::text::{
-    LineSpan, ShapeCache, ShapedRun, TextBackend, TextStyle, breaks_alike, cut_middle, limit_lines, min_content_width,
-    wrap_lines,
+    Ellipsis, LineSpan, ShapeCache, ShapedRun, TextBackend, TextStyle, breaks_alike, cut_inside, limit_lines,
+    min_content_width, wrap_lines,
 };
 use crate::tree::{NONE, Node, TextNode, Ui};
 
@@ -185,11 +185,11 @@ fn ensure_limited_lines(t: &mut TextNode, width: f32, ellipsis: &Rc<ShapedRun>) 
     let run = t.run.as_ref().expect("shaped before lines");
     let cut = limit_lines(run, &t.text, t.style.wrap, t.style.max_lines as usize, width, ellipsis.width, &mut t.lines);
     let last = t.cut.take();
-    t.cut = if cut && t.cuts_middle() {
+    t.cut = if cut && t.cuts_inside() {
         // The memory of the last cut serves this one. An ellipsis alone is the shape cache's too.
         let mut rest = last.filter(|run| Rc::strong_count(run) == 1).unwrap_or_default();
         let out = Rc::get_mut(&mut rest).expect("only this text holds what is left of it");
-        cut_middle(run, &t.text, width, ellipsis, out);
+        cut_inside(run, &t.text, width, ellipsis, t.style.ellipsis == Ellipsis::Middle, out);
         t.lines.clear();
         t.lines.push(LineSpan::whole(&rest));
         Some(rest)

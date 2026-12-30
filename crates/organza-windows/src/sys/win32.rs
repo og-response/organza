@@ -348,6 +348,7 @@ pub(crate) const HTBOTTOMRIGHT: u16 = 17;
 // The system's cursors, by their numbers.
 pub(crate) const IDC_ARROW: u16 = 32512;
 pub(crate) const IDC_IBEAM: u16 = 32513;
+pub(crate) const IDC_WAIT: u16 = 32514;
 pub(crate) const IDC_CROSS: u16 = 32515;
 pub(crate) const IDC_SIZENWSE: u16 = 32642;
 pub(crate) const IDC_SIZENESW: u16 = 32643;
@@ -356,6 +357,8 @@ pub(crate) const IDC_SIZENS: u16 = 32645;
 pub(crate) const IDC_SIZEALL: u16 = 32646;
 pub(crate) const IDC_NO: u16 = 32648;
 pub(crate) const IDC_HAND: u16 = 32649;
+pub(crate) const IDC_APPSTARTING: u16 = 32650;
+pub(crate) const IDC_HELP: u16 = 32651;
 
 // Keys.
 pub(crate) const VK_BACK: u16 = 0x08;

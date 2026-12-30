@@ -3,7 +3,7 @@
 use std::os::unix::fs::FileExt;
 use std::time::{Duration, Instant};
 
-use organza::{Point, PointerButton, Rect};
+use organza::{Cursor, Point, PointerButton, Rect};
 use organza_shell::Wheel;
 
 use super::frame::Frame;
@@ -11,7 +11,7 @@ use super::protocol::{self as p, Kind};
 use super::{Arg, Globals, Id, Proxy, Said, State};
 use crate::keyboard::{FIRST_CODE, Keyboard};
 use crate::sys::xkb::Held;
-use crate::window::Event;
+use crate::window::{Event, Shape};
 
 /// The main button and the one for menus, as the kernel counts them.
 const MAIN_BUTTON: u32 = 0x110;
@@ -321,11 +321,12 @@ impl State {
         let Some((_, serial)) = pointer.over else { return };
         let shape = self.frame.as_ref().and_then(Frame::shape).unwrap_or(self.shape);
         match &pointer.shapes {
-            Some(shapes) => {
+            // The shapes of the compositor are all to be seen.
+            Some(shapes) if shape != Shape::Of(Cursor::Hidden) => {
                 let number = super::picture::number_of(shape);
                 shapes.send(p::cursor_shape_device::SET_SHAPE, &[Arg::Uint(serial), Arg::Uint(number)]);
             }
-            None => self.pictures.show_shape(&pointer.proxy, serial, shape, self.scale),
+            _ => self.pictures.show_shape(&pointer.proxy, serial, shape, self.scale),
         }
     }
 

@@ -2,12 +2,16 @@
 //! only for what they are told of.
 
 use organza::{AccessNode, AccessValue, NodeId, Role};
+use organza_shell::access::said;
 
 use super::{Page, kind, path_of, text, text_of};
 use crate::dbus::{Message, Value};
 
 const OF_OBJECTS: &str = "org.a11y.atspi.Event.Object";
 const OF_WINDOWS: &str = "org.a11y.atspi.Event.Window";
+
+/// Of words that are said when the screen reader has finished what it says.
+const POLITE: usize = 1;
 
 /// The signal `member` of `object`, with a more exact name, two numbers and a value.
 fn signal(object: Option<NodeId>, member: &str, (exact, numbers, value): (&str, [usize; 2], Value)) -> Message {
@@ -35,6 +39,9 @@ pub fn changes(old: &Page, new: &Page, bus: &str) -> Vec<Message> {
     let both = || new.nodes.nodes().iter().filter_map(|node| Some((old.nodes.node(node.id)?, node)));
     both().for_each(|(_, node)| children(old, new, Some(node.id), bus, &mut all));
     both().for_each(|(before, after)| node(before, after, &mut all));
+    all.extend(
+        said(&old.nodes, &new.nodes).map(|n| signal(Some(n.id), "Announcement", ("", [POLITE, 0], text(&n.label)))),
+    );
     if old.active != new.active {
         all.push(signal(None, if new.active { "Activate" } else { "Deactivate" }, ("", [0, 0], text(""))));
         all.push(state(None, "active", new.active));
@@ -86,13 +93,16 @@ fn node(old: &AccessNode, new: &AccessNode, all: &mut Vec<Message>) {
     if old.selected != new.selected {
         all.push(state(id, "selected", new.selected));
     }
+    if old.expanded != new.expanded {
+        all.push(state(id, "expanded", new.expanded == Some(true)));
+    }
     if old.disabled != new.disabled {
         all.extend(["enabled", "sensitive"].map(|name| state(id, name, !new.disabled)));
     }
     if old.value != new.value {
         match new.value {
             AccessValue::Toggled(on) => {
-                all.push(state(id, "checked", on));
+                all.push(state(id, if new.role == Role::Tab { "selected" } else { "checked" }, on));
                 all.extend((new.role == Role::Switch).then(|| state(id, "pressed", on)));
             }
             AccessValue::Number { now, .. } => {

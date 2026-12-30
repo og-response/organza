@@ -243,6 +243,7 @@ impl Ui {
         self.frame += 1;
         self.requested = false;
         self.redraw = None;
+        self.run_timers();
         self.run_timed();
         self.scroll_for_selection();
         self.layout();

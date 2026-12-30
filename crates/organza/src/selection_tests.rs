@@ -587,6 +587,14 @@ fn a_selection_over_a_text_cut_in_its_middle_holds_what_is_left_out_too() {
 }
 
 #[test]
+fn a_selection_over_a_text_cut_at_its_start_holds_what_is_left_out_too() {
+    // "…efghij": the ellipsis is from 0 to 5.
+    let mut u = ui(div().w(35.).selectable().child(line("abcdefghij").truncate_start()));
+    drag(&mut u, at(0., 10.), at(15., 10.));
+    assert_eq!(u.selected_text().as_deref(), Some("abcdef"));
+}
+
+#[test]
 fn the_nearest_selection_color_fills_the_selected_text_of_a_page_and_of_an_input() {
     let (red, green) = (rgb(0xff0000).opacity(0.5), rgb(0x00ff00).opacity(0.25));
     let slot = Slot::default();

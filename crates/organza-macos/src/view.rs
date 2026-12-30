@@ -23,8 +23,8 @@ use crate::main_queue::{self, Turn, Window};
 use crate::menu;
 use crate::renderer::Renderer;
 use crate::sys::appkit::{
-    self, NSApplication, NSCursor, NSDragOperation, NSDraggingInfo, NSEvent, NSEventModifierFlags, NSMenu, NSMenuItem,
-    NSView, NSWindow, NSWindowOcclusionState, NSWindowStyleMask, NSWorkspace,
+    self, NSApplication, NSCursor, NSDragOperation, NSDraggingInfo, NSEvent, NSEventModifierFlags, NSImage, NSMenu,
+    NSMenuItem, NSView, NSWindow, NSWindowOcclusionState, NSWindowStyleMask, NSWorkspace,
 };
 use crate::sys::dispatch::on_main_queue;
 use crate::sys::foundation::{
@@ -607,19 +607,47 @@ fn system_reduces_motion() -> bool {
     NSWorkspace::shared().reduces_motion()
 }
 
-/// Shows the system cursor of a organza cursor.
-fn show_cursor(cursor: Cursor) {
+/// The system's cursor for an Organza cursor. `newer` says that the system has the shapes of macOS 15.
+fn system_cursor(cursor: Cursor, newer: bool) -> Retained<NSCursor> {
+    // Of `frameResizeCursorFromPosition:inDirections:`: a corner is the sum of its two edges.
+    const TOP_LEFT: usize = 1 | 1 << 1;
+    const TOP_RIGHT: usize = 1 | 1 << 3;
+    const BOTH_WAYS: usize = 1 | 1 << 1;
     match cursor {
-        Cursor::Default => NSCursor::arrow().set(),
-        Cursor::Pointer => NSCursor::pointing_hand().set(),
-        Cursor::Text => NSCursor::i_beam().set(),
-        Cursor::Crosshair => NSCursor::crosshair().set(),
-        Cursor::Grab => NSCursor::open_hand().set(),
-        Cursor::Grabbing => NSCursor::closed_hand().set(),
-        Cursor::NotAllowed => NSCursor::not_allowed().set(),
-        Cursor::ResizeX => NSCursor::column_resize().set(),
-        Cursor::ResizeY => NSCursor::row_resize().set(),
+        Cursor::Default | Cursor::Help | Cursor::Progress | Cursor::Wait => NSCursor::arrow(),
+        Cursor::Pointer => NSCursor::pointing_hand(),
+        Cursor::Text => NSCursor::i_beam(),
+        Cursor::VerticalText => NSCursor::vertical_i_beam(),
+        Cursor::Crosshair => NSCursor::crosshair(),
+        Cursor::Grab | Cursor::Move => NSCursor::open_hand(),
+        Cursor::Grabbing => NSCursor::closed_hand(),
+        Cursor::NotAllowed => NSCursor::not_allowed(),
+        Cursor::ResizeX | Cursor::ResizeColumn if newer => NSCursor::column_resize(),
+        Cursor::ResizeY | Cursor::ResizeRow if newer => NSCursor::row_resize(),
+        Cursor::ResizeX | Cursor::ResizeColumn => NSCursor::resize_left_right(),
+        Cursor::ResizeY | Cursor::ResizeRow => NSCursor::resize_up_down(),
+        Cursor::ResizeUp => NSCursor::resize_up(),
+        Cursor::ResizeDown => NSCursor::resize_down(),
+        Cursor::ResizeLeft => NSCursor::resize_left(),
+        Cursor::ResizeRight => NSCursor::resize_right(),
+        Cursor::ResizeNwse if newer => NSCursor::frame_resize(TOP_LEFT, BOTH_WAYS),
+        Cursor::ResizeNesw if newer => NSCursor::frame_resize(TOP_RIGHT, BOTH_WAYS),
+        Cursor::ZoomIn if newer => NSCursor::zoom_in(),
+        Cursor::ZoomOut if newer => NSCursor::zoom_out(),
+        Cursor::ResizeNwse | Cursor::ResizeNesw | Cursor::ZoomIn | Cursor::ZoomOut => NSCursor::arrow(),
+        Cursor::ContextMenu => NSCursor::context_menu(),
+        Cursor::Alias => NSCursor::drag_link(),
+        Cursor::Copy => NSCursor::drag_copy(),
+        // A picture with nothing on it. `[NSCursor hide]` would hide the pointer in every window until it is undone.
+        Cursor::Hidden => {
+            NSCursor::with_image(&NSImage::with_size(CGSize { width: 16., height: 16. }), CGPoint { x: 0., y: 0. })
+        }
     }
+}
+
+/// Shows the system's cursor for an Organza cursor.
+fn show_cursor(cursor: Cursor) {
+    system_cursor(cursor, NSCursor::has_newer_shapes()).set();
 }
 
 impl OrganzaView {
@@ -1276,6 +1304,29 @@ mod tests {
         view
     }
 
+    #[test]
+    fn every_cursor_has_a_shape_on_this_macos_and_on_one_before_15() {
+        // The arrow and the I-beam come with the application, which a test does not have.
+        let comes_later =
+            |cursor| matches!(cursor, Cursor::Default | Cursor::Help | Cursor::Progress | Cursor::Wait | Cursor::Text);
+        let is_new =
+            |cursor| matches!(cursor, Cursor::ResizeNwse | Cursor::ResizeNesw | Cursor::ZoomIn | Cursor::ZoomOut);
+        for cursor in Cursor::ALL.into_iter().filter(|&cursor| !comes_later(cursor)) {
+            // A name that the system does not know, or no answer, ends the test.
+            if NSCursor::has_newer_shapes() {
+                system_cursor(cursor, true);
+            }
+            if !is_new(cursor) {
+                system_cursor(cursor, false);
+            }
+        }
+        if !NSCursor::has_newer_shapes() {
+            return;
+        }
+        let corners = [Cursor::ResizeNwse, Cursor::ResizeNesw].map(|cursor| system_cursor(cursor, true));
+        assert!(!std::ptr::eq(&raw const *corners[0], &raw const *corners[1]));
+    }
+
     /// The press of a letter with Command held.
     fn command_key(letter: &str, code: u16) -> Retained<NSEvent> {
         let (text, held) = (NSString::from_text(letter), NSEventModifierFlags::Command);
@@ -1302,7 +1353,7 @@ mod tests {
 
     #[test]
     fn the_files_of_a_drag_are_read_in_order_and_other_text_is_not_a_file() {
-        let pasteboard = appkit::NSPasteboard::unique();
+        let pasteboard = crate::clipboard::a_pasteboard_of_its_own();
         assert!(files_on(&pasteboard).is_empty());
         pasteboard.clear();
         assert!(pasteboard.set_string(&NSString::from_text("file:///tmp/a%20b.txt"), appkit::pasteboard_file_url()));

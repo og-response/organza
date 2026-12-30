@@ -14,7 +14,7 @@ use std::rc::{Rc, Weak};
 use organza::hash::FastMap;
 use organza::style::Overflow;
 use organza::{AccessNode, AccessValue, NodeId, Point, Rect, Role, Ui};
-use organza_shell::access::{Change, Snapshot, changes, step_to};
+use organza_shell::access::{Change, Snapshot, changes, said, step_to};
 use organza_shell::queue;
 
 use crate::sys::faces::{Face, Faced, Faces};
@@ -111,7 +111,7 @@ enum Told {
     Focus(NodeId),
     /// The caret of the input moved, or other letters are selected.
     Chosen(NodeId),
-    /// A dialog or a menu opened.
+    /// A dialog or a menu opened, or a message came.
     Opened(NodeId, i32),
     /// The node was pressed by a client.
     Pressed(NodeId),
@@ -210,6 +210,7 @@ fn told(old: &Snapshot, new: &Snapshot) -> Vec<Told> {
         Role::Menu => Some(Told::Opened(n.id, event::MENU_OPENED)),
         _ => None,
     });
+    let opened = opened.chain(said(old, new).map(|n| Told::Opened(n.id, event::LIVE_REGION_CHANGED)));
     let of_a_node = |t: &Told| matches!(t, Told::Name(_) | Told::Value(_));
     if out.iter().filter(|t| of_a_node(t)).count() > MOST_NODES {
         out.retain(|t| !of_a_node(t) && *t != Told::Structure);
@@ -478,7 +479,22 @@ fn kind(role: Role) -> (i32, &'static str) {
         Role::Heading => (control::TEXT, "heading"),
         Role::Link => (control::HYPERLINK, "link"),
         Role::TextField | Role::TextArea => (control::EDIT, "textbox"),
+        Role::TabList => (control::TAB, "tablist"),
+        Role::Tab => (control::TAB_ITEM, "tab"),
+        Role::RadioGroup => (control::GROUP, "radiogroup"),
+        Role::RadioButton => (control::RADIO_BUTTON, "radio"),
+        Role::Progress => (control::PROGRESS_BAR, "progressbar"),
+        Role::Status => (control::STATUS_BAR, "status"),
     }
+}
+
+/// Whether what the node opens and closes on the page is open.
+fn is_expanded(ui: &Ui, id: NodeId) -> bool {
+    ui.access(id).and_then(|a| a.expanded) == Some(true)
+}
+
+fn expansion(node: &AccessNode) -> i32 {
+    if node.expanded == Some(true) { uia::EXPANDED } else { uia::COLLAPSED }
 }
 
 /// Whether a text is written in the node.
@@ -497,7 +513,7 @@ fn has_pattern(node: &AccessNode, pattern: i32) -> bool {
         pattern::RANGE_VALUE => matches!(node.value, AccessValue::Number { .. }),
         pattern::VALUE => matches!(node.value, AccessValue::Text(_)) || is_input(node),
         pattern::TEXT => is_input(node),
-        pattern::EXPAND_COLLAPSE => node.role == Role::PopUpButton,
+        pattern::EXPAND_COLLAPSE => node.role == Role::PopUpButton || node.expanded.is_some(),
         pattern::WINDOW => node.role == Role::Dialog,
         _ => false,
     }
@@ -530,6 +546,9 @@ fn property_of(bridge: &Bridge, node: &AccessNode, property: i32) -> Variant {
         (property::IS_ENABLED, _) => Variant::flag(!node.disabled),
         (property::IS_CONTROL_ELEMENT | property::IS_CONTENT_ELEMENT, _) => Variant::flag(true),
         (property::IS_SELECTED, _) if node.role == Role::ListItem => Variant::flag(node.selected),
+        (property::IS_SELECTED, AccessValue::Toggled(on)) if matches!(node.role, Role::Tab | Role::RadioButton) => {
+            Variant::flag(*on)
+        }
         (property::POSITION_IN_SET, _) => node
             .index
             .and_then(|index| i32::try_from(index).ok()?.checked_add(1))
@@ -539,6 +558,7 @@ fn property_of(bridge: &Bridge, node: &AccessNode, property: i32) -> Variant {
         (property::IS_OFFSCREEN, _) => Variant::flag(bridge.read(|ui| is_out_of_view(ui, node.id)).unwrap_or(false)),
         // A heading here has no level. The web takes one without for the second.
         (property::HEADING_LEVEL, _) if node.role == Role::Heading => Variant::number(HEADING_LEVEL_2),
+        (property::LIVE_SETTING, _) if node.role == Role::Status => Variant::number(LIVE_POLITE),
         (property::IS_DIALOG, _) => Variant::flag(node.role == Role::Dialog),
         (property::TOGGLE_STATE, AccessValue::Toggled(on)) => Variant::number(i32::from(*on)),
         (property::RANGE_VALUE, AccessValue::Number { now, .. }) => Variant::real(f64::from(*now)),
@@ -920,14 +940,14 @@ pattern_table! {
 }
 
 pattern_table! {
-    /// A control that opens a list. While the list is open it is all there is of
-    /// the page, so a control that is listed is closed.
+    /// A control that opens a list, or a section of the page. While a list is open it is all
+    /// there is of the page, so its control is closed when it is listed. A section tells.
     EXPAND: IExpandCollapseProvider<Element>, IExpandCollapseProviderVtable {
-        fn Expand(element) { element.act(|ui, id| ui.access_press(id)) }
-        fn Collapse(element) { answered(element.node().map(drop)) }
+        fn Expand(element) { element.act(|ui, id| is_expanded(ui, id) || ui.access_press(id)) }
+        fn Collapse(element) { element.act(|ui, id| !is_expanded(ui, id) || ui.access_press(id)) }
         fn get_ExpandCollapseState(element, out: *mut i32) {
             // SAFETY: the system gives a place for the answer.
-            unsafe { give(out, element.node().map(|_| uia::COLLAPSED)) }
+            unsafe { give(out, element.node().map(|(_, node)| expansion(&node))) }
         }
     }
 }

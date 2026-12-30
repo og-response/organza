@@ -336,22 +336,22 @@ pub(crate) struct TextNode {
     pub lines: Vec<LineSpan>,
     /// The width `lines` were wrapped at; NaN when they are stale.
     pub lines_width: f32,
-    /// The shaped "…" when the line limit cut the text in `lines`. For a text that is cut in its middle, all that
+    /// The shaped "…" when the line limit cut the text in `lines`. For a text that is cut in its middle or at its start, all that
     /// is drawn: the glyphs that stay, with the "…" between them. `None` when nothing is cut.
     pub cut: Option<Rc<ShapedRun>>,
 }
 
 impl TextNode {
-    /// Whether the text is cut in its middle when it does not fit.
-    pub(crate) fn cuts_middle(&self) -> bool {
+    /// Whether the text is cut in its middle or at its start when it does not fit.
+    pub(crate) fn cuts_inside(&self) -> bool {
         let one_line = self.style.max_lines == 1 || (self.style.max_lines > 0 && !self.style.wrap);
-        self.style.ellipsis == Ellipsis::Middle && one_line && !self.text.contains('\n')
+        self.style.ellipsis != Ellipsis::End && one_line && !self.text.contains('\n')
     }
 
     /// The run that `lines` are the lines of, and the "…" after the last one.
     pub(crate) fn drawn(&self) -> (Option<&Rc<ShapedRun>>, Option<&Rc<ShapedRun>>) {
         match &self.cut {
-            Some(cut) if self.cuts_middle() => (Some(cut), None),
+            Some(cut) if self.cuts_inside() => (Some(cut), None),
             cut => (self.run.as_ref(), cut.as_ref()),
         }
     }
@@ -783,6 +783,8 @@ pub struct Ui {
     pub(crate) animating: Vec<u32>,
     /// The timed animations, in the order they started.
     pub(crate) timed: Vec<Timed>,
+    /// The timers that wait.
+    pub(crate) timers: Vec<crate::timing::Timer>,
     /// The serial of the last timed animation started.
     pub(crate) timed_serial: u64,
     pub(crate) reduced: bool,
@@ -892,6 +894,7 @@ impl Ui {
             now: std::time::Instant::now(),
             animating: Vec::new(),
             timed: Vec::new(),
+            timers: Vec::new(),
             timed_serial: 0,
             reduced: false,
             images: Vec::new(),
@@ -1011,7 +1014,7 @@ impl Ui {
     pub fn start_frame(&mut self, now: std::time::Instant) {
         self.advance_to(now);
         self.wake.take_if(|at| *at <= now);
-        if self.redraw.take_if(|at| *at <= now).is_some() {
+        if self.redraw.take_if(|at| *at <= now).is_some() || self.next_timer().is_some_and(|at| at <= now) {
             self.wants_frame = true;
         }
     }
@@ -1033,7 +1036,7 @@ impl Ui {
 
     /// When the platform runs the next frame if nothing asks for one before.
     pub fn next_wake(&self) -> Option<std::time::Instant> {
-        self.wake.into_iter().chain(self.redraw).min()
+        self.wake.into_iter().chain(self.redraw).chain(self.next_timer()).min()
     }
 
     /// Asks for the next display tick even if nothing is drawn in it, as a
