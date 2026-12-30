@@ -201,7 +201,7 @@ fn named_face(name: &CFString, weight: u16, size: CGFloat) -> Option<Retained<CT
 /// name is not the family's own.
 fn family_face(name: &CFString, weight: u16, size: CGFloat) -> Option<Retained<CTFont>> {
     let query = CTFontDescriptor::with_attributes(&CFDictionary::pair(core_text::family_name_attribute(), name));
-    let faces = query.matching()?;
+    let faces = query.matching(core_text::family_name_attribute())?;
     let tie = |css: u16| if weight <= 500 { css } else { u16::MAX - css };
     let (_, descriptor) = (0..faces.len())
         // SAFETY: the array holds descriptors.
@@ -1207,6 +1207,19 @@ mod tests {
         let apart = t.font(&FontSpec { ligatures: false, ..named("Hoefler Text", 400, false) });
         assert_eq!(t.shape(joined, SIZE, "fi").glyphs.len(), 1);
         assert_eq!(t.shape(apart, SIZE, "fi").glyphs.len(), 2);
+    }
+
+    #[test]
+    fn every_face_of_a_family_is_found() {
+        let family = CFString::from_text("Menlo");
+        let key = core_text::family_name_attribute();
+        let query = CTFontDescriptor::with_attributes(&CFDictionary::pair(key, &family));
+        let faces = query.matching(key).unwrap();
+        // SAFETY: the array holds descriptors.
+        let names = (0..faces.len()).map(|i| CTFont::with_descriptor(unsafe { faces.get(i) }, ANY_SIZE));
+        let mut names: Vec<String> = names.map(|font| font.postscript_name().to_string()).collect();
+        names.sort();
+        assert_eq!(names, ["Menlo-Bold", "Menlo-BoldItalic", "Menlo-Italic", "Menlo-Regular"]);
     }
 
     #[test]

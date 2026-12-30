@@ -4,7 +4,8 @@ use std::ffi::c_void;
 use std::ptr::{null, null_mut};
 
 use super::core_foundation::{
-    CFArray, CFAttributedString, CFData, CFDictionary, CFIndex, CFNumber, CFRange, CFString, CFType, cf_types, strings,
+    CFArray, CFAttributedString, CFData, CFDictionary, CFIndex, CFNumber, CFRange, CFSet, CFString, CFType, cf_types,
+    strings,
 };
 use super::core_graphics::CGContext;
 use super::geometry::{CGFloat, CGPoint, CGRect, CGSize, bits, constants};
@@ -84,7 +85,7 @@ unsafe extern "C-unwind" {
     fn CTFontDescriptorCreateWithAttributes(attributes: *const CFDictionary) -> *const CTFontDescriptor;
     fn CTFontDescriptorCreateMatchingFontDescriptors(
         descriptor: *const CTFontDescriptor,
-        mandatory: *const c_void,
+        mandatory: *const CFSet,
     ) -> *const CFArray;
     fn CTFontDescriptorCopyAttribute(descriptor: *const CTFontDescriptor, name: *const CFString) -> *const CFType;
     fn CTFontManagerCreateFontDescriptorsFromData(data: *const CFData) -> *const CFArray;
@@ -312,11 +313,10 @@ impl CTFontDescriptor {
         fonts.map_or_else(Vec::new, |fonts| (0..fonts.len()).map(|i| Retained::from(unsafe { fonts.get(i) })).collect())
     }
 
-    /// The descriptors of every font that this one fits, in an array of
-    /// [`CTFontDescriptor`]s.
-    pub fn matching(&self) -> Option<Retained<CFArray>> {
-        // SAFETY: the descriptor is live, and no attribute is mandatory. The answer is owned.
-        unsafe { Retained::from_owned(CTFontDescriptorCreateMatchingFontDescriptors(self, null())) }
+    /// The descriptors of every font that has the attribute `must` of this one, in an array of [`CTFontDescriptor`]s.
+    pub fn matching(&self, must: &CFString) -> Option<Retained<CFArray>> {
+        // SAFETY: the descriptor and the set are live. The answer is owned.
+        unsafe { Retained::from_owned(CTFontDescriptorCreateMatchingFontDescriptors(self, &*CFSet::of(must))) }
     }
 
     /// The attribute `name` of the font.

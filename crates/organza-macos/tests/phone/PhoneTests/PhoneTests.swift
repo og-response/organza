@@ -21,26 +21,25 @@ final class PhoneTests: XCTestCase {
         XCTAssertGreaterThan(first.ink(rows: 0.10..<0.95), 5_000, "the page is there")
 
         // The first field is empty. A tap brings the keyboard.
-        let field = point(100, 170)
-        field.tap()
+        point(100, 230).tap()
         XCTAssert(app.keyboards.element.waitForExistence(timeout: 20), "the field brings the keyboard")
         let tutorial = app.buttons["Continue"]
         if tutorial.waitForExistence(timeout: 2) { tutorial.tap() }
         sleep(1)
         let empty = try shot("2-keyboard")
-        for key in ["H", "i", "delete", "e", "y"] { app.keyboards.keys[key].tap() }
+        for key in ["H", "i", "delete", "e", "y"] { press(key) }
         sleep(1)
         let typed = try shot("3-typed")
-        XCTAssertGreaterThan(typed.differing(from: empty, rows: 0.15..<0.25), 200, "letters are typed")
+        XCTAssertGreaterThan(typed.differing(from: empty, rows: 0.24..<0.30), 200, "letters are typed")
 
         // A tap beside the field sends the keyboard away.
-        point(330, 100).tap()
+        point(330, 160).tap()
         XCTAssert(app.keyboards.element.waitForNonExistence(timeout: 10), "the keyboard goes")
         sleep(1)
 
         // A finger scrolls the list, and a page at rest stays as it is.
         let before = try shot("4-before")
-        point(200, 690).press(forDuration: 0.05, thenDragTo: point(200, 640))
+        point(200, 760).press(forDuration: 0.05, thenDragTo: point(200, 700))
         sleep(3)
         let scrolled = try shot("5-scrolled")
         XCTAssertGreaterThan(scrolled.differing(from: before, rows: 0.7..<0.95), 300, "a finger scrolls")
@@ -62,6 +61,12 @@ final class PhoneTests: XCTestCase {
         sleep(3)
         let back = try shot("8-back")
         XCTAssertLessThan(back.differing(from: still, rows: 0.10..<0.95), 500, "the page is there again")
+    }
+
+    /// Presses a key of the keyboard, which shows small letters or large ones.
+    private func press(_ key: String) {
+        let keys = app.keyboards.keys
+        (keys[key].exists ? keys[key] : keys[key.count > 1 ? key : key.uppercased()]).tap()
     }
 
     /// A place on the screen, in points from the top left corner.
