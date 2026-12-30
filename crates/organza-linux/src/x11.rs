@@ -23,7 +23,7 @@ use std::os::fd::{AsRawFd, RawFd};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use organza::{Clipboard, Cursor, Point, Rect, WindowIcon, WindowOptions};
+use organza::{Clipboard, Cursor, Point, WindowIcon, WindowOptions};
 use organza_shell::Edge;
 
 use self::cursor::Cursors;
@@ -38,7 +38,7 @@ use crate::renderer::Renderer;
 use crate::sys::poll::{self, Wait};
 use crate::sys::xkb::Held;
 use crate::sys::{vulkan, xcb};
-use crate::window::{Event, Host, Page, Shape, has_room, program};
+use crate::window::{Caret, Event, Host, Page, Shape, has_room, program};
 
 type Wire = wire::Wire<Stream>;
 
@@ -789,7 +789,7 @@ impl Host for Window {
         self.state.borrow_mut().show_shape(shape);
     }
 
-    fn show_caret(&self, _caret: Option<Rect>) {}
+    fn show_caret(&self, _caret: Option<Caret>) {}
 
     fn stop_composing(&self) {}
 

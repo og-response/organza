@@ -729,6 +729,12 @@ pub mod text_input {
     pub const ON_COMMIT_STRING: u32 = 3;
     pub const ON_DELETE_SURROUNDING_TEXT: u32 = 4;
     pub const ON_DONE: u32 = 5;
+    /// Hints for the kind of text: characters that are not shown, and that are not to be kept.
+    pub const HIDDEN_TEXT: u32 = 0x40;
+    pub const SENSITIVE_DATA: u32 = 0x80;
+    /// The purposes of a text.
+    pub const NORMAL: u32 = 0;
+    pub const PASSWORD: u32 = 8;
 }
 
 pub mod text_input_manager {

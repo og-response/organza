@@ -142,6 +142,14 @@ pub enum Event {
     FilesLeft,
 }
 
+/// Where text is written.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Caret {
+    /// The caret in the window, in points.
+    pub rect: Rect,
+    pub is_password: bool,
+}
+
 /// The window's page: its size in device pixels, how many of them a point has, and whether the window is maximized.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Page {
@@ -204,8 +212,8 @@ pub trait Host {
 
     fn show_shape(&self, shape: Shape);
 
-    /// The input method types at this place of the window, in points. `None`: nothing takes text.
-    fn show_caret(&self, caret: Option<Rect>);
+    /// The input method types here. `None`: nothing takes text.
+    fn show_caret(&self, caret: Option<Caret>);
 
     /// The page ended the composition itself: what the input method still has of it is dropped.
     fn stop_composing(&self);
@@ -370,7 +378,7 @@ pub struct Live {
     /// Whether the page showed text that the input method composes.
     composing: bool,
     shape: Shape,
-    caret: Option<Rect>,
+    caret: Option<Caret>,
     readers: Readers,
     notices: Notices,
 }
@@ -607,7 +615,9 @@ impl Live {
         let edge = self.shell.edge();
         let ui = self.shell.ui();
         let shape = edge.map_or_else(|| Shape::Of(ui.cursor()), Shape::At);
-        let caret = ui.focused_input().and_then(|id| ui.caret_rect(id)).map(|rect| ui.page_to_window(rect));
+        let caret = ui.focused_input().and_then(|id| {
+            Some(Caret { rect: ui.page_to_window(ui.caret_rect(id)?), is_password: ui.is_password(id) })
+        });
         if std::mem::replace(&mut self.shape, shape) != shape {
             self.host.show_shape(shape);
         }
