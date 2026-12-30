@@ -5,7 +5,7 @@ description: Write native desktop apps in Rust with Organza, the GPU UI framewor
 
 # Organza
 
-A native UI framework for macOS, Windows and Linux. You build a tree of nodes **once**. After that you change single nodes with
+A native UI framework for macOS, Windows and Linux, and new, for a browser, iOS and Android. You build a tree of nodes **once**. After that you change single nodes with
 setters, and only those are drawn again. There is no view function that runs again, no diff, no macro and no signal.
 
 In this folder, or under the same address if you read this on the web:

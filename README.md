@@ -1,6 +1,7 @@
 # Organza
 
-Organza is a GPU UI framework for macOS, Windows and Linux, written in Rust. The app
+Organza is a GPU UI framework for macOS, Windows and Linux, written in Rust. The same app also runs
+in a browser, on iOS and on Android. The app
 builds a tree of nodes once and changes it with setters, and the renderer patches
 only what changed. Each system has a window, a renderer and text of Organza's own,
 with Metal, Direct3D or Vulkan, and none depends on another crate (see [Crates](#crates)).

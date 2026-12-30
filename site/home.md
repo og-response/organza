@@ -1,6 +1,6 @@
 ---
 title: Native apps in Rust that update only what changed
-about: Organza is a GPU UI framework for macOS, Windows and Linux. It has its own layout, text and widgets, and needs no other crate.
+about: Organza is a GPU UI framework for macOS, Windows and Linux, and now also for a browser, iOS and Android. It has its own layout, text and widgets, and needs no other crate.
 ---
 ## Press a cell
 
@@ -39,7 +39,7 @@ Blood is a new language, and its own library draws windows on the GPU too. We wr
 
 {{blood}}
 
-Organza takes 1.6 to 3.6 times less CPU time for a frame, because it changes only what differs. Its program is smaller and it has more controls ready: 42 kinds of the 65 we looked for, and Blood 31. Blood runs on the web and on phones, checks a change sooner, and wakes the Mac half as often while something moves. [The comparison](compare-blood.html) has all of it, with the same counter in both.
+Organza takes 1.6 to 3.6 times less CPU time for a frame, because it changes only what differs. Without a GPU the gap is larger: 12 times on Linux and 40 on Windows. It has more controls ready: 42 kinds of the 65 we looked for, and Blood 31. Blood has been on the web and on phones for longer and works with screen readers there, and it checks a change sooner on a Mac and on Linux. [The comparison](compare-blood.html) has all of it, with the same counter in both.
 
 ## Hand it to your AI agent
 
@@ -55,7 +55,7 @@ Copy this. The agent reads [the skill](agents.html), takes the starter project a
 
 Organza is young. This is what you would miss today:
 
-- There is no web, iOS or Android version.
+- The browser, iOS and Android are new. Apps were used there in Chrome and in the simulators, not yet on a real phone, and screen readers find nothing there.
 - The Linux window has run only with a software GPU.
 - Screen readers were tested through the system's own interfaces, not yet by hand.
 

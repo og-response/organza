@@ -1,0 +1,3261 @@
+{
+ "versions": [
+  "blood 0.0.26 (#2be6ca2d, store vintage #33f2e756)",
+  "rustc 1.101.0 (4fe83d837 2026-12-22)",
+  "Windows, AMD64, built for x86-64-v3"
+ ],
+ "runs": {
+  "regex: a word": {
+   "blood": [
+    {
+     "wall": 165.78290000006746,
+     "cpu": 156.25,
+     "peak": 5.04296875,
+     "answer": "1737e568474ee04b917e97a40bb9f4f684e6181ad4f762a089e0ffd6bc686920"
+    },
+    {
+     "wall": 175.97599999999147,
+     "cpu": 171.875,
+     "peak": 5.04296875,
+     "answer": "1737e568474ee04b917e97a40bb9f4f684e6181ad4f762a089e0ffd6bc686920"
+    },
+    {
+     "wall": 172.61340000004566,
+     "cpu": 171.875,
+     "peak": 5.0390625,
+     "answer": "1737e568474ee04b917e97a40bb9f4f684e6181ad4f762a089e0ffd6bc686920"
+    },
+    {
+     "wall": 172.22470000001522,
+     "cpu": 171.875,
+     "peak": 5.04296875,
+     "answer": "1737e568474ee04b917e97a40bb9f4f684e6181ad4f762a089e0ffd6bc686920"
+    },
+    {
+     "wall": 166.99879999998757,
+     "cpu": 171.875,
+     "peak": 5.046875,
+     "answer": "1737e568474ee04b917e97a40bb9f4f684e6181ad4f762a089e0ffd6bc686920"
+    },
+    {
+     "wall": 177.28420000003098,
+     "cpu": 171.875,
+     "peak": 5.0390625,
+     "answer": "1737e568474ee04b917e97a40bb9f4f684e6181ad4f762a089e0ffd6bc686920"
+    },
+    {
+     "wall": 178.72090000003027,
+     "cpu": 171.875,
+     "peak": 5.0390625,
+     "answer": "1737e568474ee04b917e97a40bb9f4f684e6181ad4f762a089e0ffd6bc686920"
+    },
+    {
+     "wall": 165.8038000000488,
+     "cpu": 171.875,
+     "peak": 5.04296875,
+     "answer": "1737e568474ee04b917e97a40bb9f4f684e6181ad4f762a089e0ffd6bc686920"
+    },
+    {
+     "wall": 171.13989999995738,
+     "cpu": 156.25,
+     "peak": 5.04296875,
+     "answer": "1737e568474ee04b917e97a40bb9f4f684e6181ad4f762a089e0ffd6bc686920"
+    },
+    {
+     "wall": 165.93320000004042,
+     "cpu": 156.25,
+     "peak": 5.04296875,
+     "answer": "1737e568474ee04b917e97a40bb9f4f684e6181ad4f762a089e0ffd6bc686920"
+    }
+   ],
+   "blood thin": [
+    {
+     "wall": 179.74699999990662,
+     "cpu": 171.875,
+     "peak": 5.01171875,
+     "answer": "1737e568474ee04b917e97a40bb9f4f684e6181ad4f762a089e0ffd6bc686920"
+    },
+    {
+     "wall": 169.15460000006988,
+     "cpu": 171.875,
+     "peak": 5.01171875,
+     "answer": "1737e568474ee04b917e97a40bb9f4f684e6181ad4f762a089e0ffd6bc686920"
+    },
+    {
+     "wall": 169.6461999999883,
+     "cpu": 171.875,
+     "peak": 5.015625,
+     "answer": "1737e568474ee04b917e97a40bb9f4f684e6181ad4f762a089e0ffd6bc686920"
+    },
+    {
+     "wall": 169.20110000000932,
+     "cpu": 156.25,
+     "peak": 5.01953125,
+     "answer": "1737e568474ee04b917e97a40bb9f4f684e6181ad4f762a089e0ffd6bc686920"
+    },
+    {
+     "wall": 166.3567000000512,
+     "cpu": 171.875,
+     "peak": 5.01171875,
+     "answer": "1737e568474ee04b917e97a40bb9f4f684e6181ad4f762a089e0ffd6bc686920"
+    },
+    {
+     "wall": 171.9978999999512,
+     "cpu": 156.25,
+     "peak": 5.01171875,
+     "answer": "1737e568474ee04b917e97a40bb9f4f684e6181ad4f762a089e0ffd6bc686920"
+    },
+    {
+     "wall": 176.80080000002363,
+     "cpu": 187.5,
+     "peak": 5.015625,
+     "answer": "1737e568474ee04b917e97a40bb9f4f684e6181ad4f762a089e0ffd6bc686920"
+    },
+    {
+     "wall": 170.99870000004103,
+     "cpu": 171.875,
+     "peak": 5.0078125,
+     "answer": "1737e568474ee04b917e97a40bb9f4f684e6181ad4f762a089e0ffd6bc686920"
+    },
+    {
+     "wall": 176.52209999994284,
+     "cpu": 171.875,
+     "peak": 5.01953125,
+     "answer": "1737e568474ee04b917e97a40bb9f4f684e6181ad4f762a089e0ffd6bc686920"
+    },
+    {
+     "wall": 175.9309999999914,
+     "cpu": 171.875,
+     "peak": 5.01171875,
+     "answer": "1737e568474ee04b917e97a40bb9f4f684e6181ad4f762a089e0ffd6bc686920"
+    }
+   ],
+   "rust: regex": [
+    {
+     "wall": 280.7818999999654,
+     "cpu": 281.25,
+     "peak": 4.80078125,
+     "answer": "1737e568474ee04b917e97a40bb9f4f684e6181ad4f762a089e0ffd6bc686920"
+    },
+    {
+     "wall": 299.7771999999941,
+     "cpu": 296.875,
+     "peak": 5.046875,
+     "answer": "1737e568474ee04b917e97a40bb9f4f684e6181ad4f762a089e0ffd6bc686920"
+    },
+    {
+     "wall": 282.41639999998824,
+     "cpu": 281.25,
+     "peak": 4.80078125,
+     "answer": "1737e568474ee04b917e97a40bb9f4f684e6181ad4f762a089e0ffd6bc686920"
+    },
+    {
+     "wall": 289.32669999994687,
+     "cpu": 281.25,
+     "peak": 4.80859375,
+     "answer": "1737e568474ee04b917e97a40bb9f4f684e6181ad4f762a089e0ffd6bc686920"
+    },
+    {
+     "wall": 287.20559999999296,
+     "cpu": 281.25,
+     "peak": 4.8125,
+     "answer": "1737e568474ee04b917e97a40bb9f4f684e6181ad4f762a089e0ffd6bc686920"
+    },
+    {
+     "wall": 285.6462999999394,
+     "cpu": 281.25,
+     "peak": 4.80859375,
+     "answer": "1737e568474ee04b917e97a40bb9f4f684e6181ad4f762a089e0ffd6bc686920"
+    },
+    {
+     "wall": 283.3757999999307,
+     "cpu": 281.25,
+     "peak": 4.80078125,
+     "answer": "1737e568474ee04b917e97a40bb9f4f684e6181ad4f762a089e0ffd6bc686920"
+    },
+    {
+     "wall": 285.29279999997925,
+     "cpu": 281.25,
+     "peak": 4.80078125,
+     "answer": "1737e568474ee04b917e97a40bb9f4f684e6181ad4f762a089e0ffd6bc686920"
+    },
+    {
+     "wall": 294.98769999997876,
+     "cpu": 296.875,
+     "peak": 4.8046875,
+     "answer": "1737e568474ee04b917e97a40bb9f4f684e6181ad4f762a089e0ffd6bc686920"
+    },
+    {
+     "wall": 288.4491000000935,
+     "cpu": 281.25,
+     "peak": 4.8046875,
+     "answer": "1737e568474ee04b917e97a40bb9f4f684e6181ad4f762a089e0ffd6bc686920"
+    }
+   ]
+  },
+  "regex: seven names": {
+   "blood": [
+    {
+     "wall": 277.74749999991855,
+     "cpu": 281.25,
+     "peak": 5.10546875,
+     "answer": "da3345fd761317a71a2466ca486931c2f0da6dc50cee7023909a9deae0aeed2e"
+    },
+    {
+     "wall": 277.8500999999096,
+     "cpu": 265.625,
+     "peak": 5.109375,
+     "answer": "da3345fd761317a71a2466ca486931c2f0da6dc50cee7023909a9deae0aeed2e"
+    },
+    {
+     "wall": 285.28559999995196,
+     "cpu": 281.25,
+     "peak": 5.1171875,
+     "answer": "da3345fd761317a71a2466ca486931c2f0da6dc50cee7023909a9deae0aeed2e"
+    },
+    {
+     "wall": 280.15349999998307,
+     "cpu": 281.25,
+     "peak": 5.11328125,
+     "answer": "da3345fd761317a71a2466ca486931c2f0da6dc50cee7023909a9deae0aeed2e"
+    },
+    {
+     "wall": 285.0111000000197,
+     "cpu": 281.25,
+     "peak": 5.11328125,
+     "answer": "da3345fd761317a71a2466ca486931c2f0da6dc50cee7023909a9deae0aeed2e"
+    },
+    {
+     "wall": 286.93169999996826,
+     "cpu": 281.25,
+     "peak": 5.109375,
+     "answer": "da3345fd761317a71a2466ca486931c2f0da6dc50cee7023909a9deae0aeed2e"
+    },
+    {
+     "wall": 277.29069999998046,
+     "cpu": 281.25,
+     "peak": 5.109375,
+     "answer": "da3345fd761317a71a2466ca486931c2f0da6dc50cee7023909a9deae0aeed2e"
+    },
+    {
+     "wall": 276.6728000000285,
+     "cpu": 265.625,
+     "peak": 5.10546875,
+     "answer": "da3345fd761317a71a2466ca486931c2f0da6dc50cee7023909a9deae0aeed2e"
+    },
+    {
+     "wall": 276.7644999998993,
+     "cpu": 281.25,
+     "peak": 5.109375,
+     "answer": "da3345fd761317a71a2466ca486931c2f0da6dc50cee7023909a9deae0aeed2e"
+    },
+    {
+     "wall": 278.989700000011,
+     "cpu": 281.25,
+     "peak": 5.109375,
+     "answer": "da3345fd761317a71a2466ca486931c2f0da6dc50cee7023909a9deae0aeed2e"
+    }
+   ],
+   "blood thin": [
+    {
+     "wall": 274.07899999991514,
+     "cpu": 265.625,
+     "peak": 5.09765625,
+     "answer": "da3345fd761317a71a2466ca486931c2f0da6dc50cee7023909a9deae0aeed2e"
+    },
+    {
+     "wall": 280.1467000000457,
+     "cpu": 281.25,
+     "peak": 5.08984375,
+     "answer": "da3345fd761317a71a2466ca486931c2f0da6dc50cee7023909a9deae0aeed2e"
+    },
+    {
+     "wall": 273.5430999999835,
+     "cpu": 265.625,
+     "peak": 5.0859375,
+     "answer": "da3345fd761317a71a2466ca486931c2f0da6dc50cee7023909a9deae0aeed2e"
+    },
+    {
+     "wall": 277.69530000000486,
+     "cpu": 281.25,
+     "peak": 5.0859375,
+     "answer": "da3345fd761317a71a2466ca486931c2f0da6dc50cee7023909a9deae0aeed2e"
+    },
+    {
+     "wall": 274.8768999999811,
+     "cpu": 265.625,
+     "peak": 5.0859375,
+     "answer": "da3345fd761317a71a2466ca486931c2f0da6dc50cee7023909a9deae0aeed2e"
+    },
+    {
+     "wall": 273.3627999999726,
+     "cpu": 265.625,
+     "peak": 5.09375,
+     "answer": "da3345fd761317a71a2466ca486931c2f0da6dc50cee7023909a9deae0aeed2e"
+    },
+    {
+     "wall": 278.6972000000105,
+     "cpu": 265.625,
+     "peak": 5.08984375,
+     "answer": "da3345fd761317a71a2466ca486931c2f0da6dc50cee7023909a9deae0aeed2e"
+    },
+    {
+     "wall": 274.2132999999285,
+     "cpu": 281.25,
+     "peak": 5.0859375,
+     "answer": "da3345fd761317a71a2466ca486931c2f0da6dc50cee7023909a9deae0aeed2e"
+    },
+    {
+     "wall": 294.241100000022,
+     "cpu": 296.875,
+     "peak": 5.08984375,
+     "answer": "da3345fd761317a71a2466ca486931c2f0da6dc50cee7023909a9deae0aeed2e"
+    },
+    {
+     "wall": 276.8069999999625,
+     "cpu": 265.625,
+     "peak": 5.08984375,
+     "answer": "da3345fd761317a71a2466ca486931c2f0da6dc50cee7023909a9deae0aeed2e"
+    }
+   ],
+   "rust: regex": [
+    {
+     "wall": 324.23560000006546,
+     "cpu": 343.75,
+     "peak": 5.2421875,
+     "answer": "da3345fd761317a71a2466ca486931c2f0da6dc50cee7023909a9deae0aeed2e"
+    },
+    {
+     "wall": 323.15779999998995,
+     "cpu": 328.125,
+     "peak": 5.23828125,
+     "answer": "da3345fd761317a71a2466ca486931c2f0da6dc50cee7023909a9deae0aeed2e"
+    },
+    {
+     "wall": 326.2106000000813,
+     "cpu": 328.125,
+     "peak": 5.234375,
+     "answer": "da3345fd761317a71a2466ca486931c2f0da6dc50cee7023909a9deae0aeed2e"
+    },
+    {
+     "wall": 324.6919999999136,
+     "cpu": 328.125,
+     "peak": 5.234375,
+     "answer": "da3345fd761317a71a2466ca486931c2f0da6dc50cee7023909a9deae0aeed2e"
+    },
+    {
+     "wall": 324.19470000002093,
+     "cpu": 312.5,
+     "peak": 5.23046875,
+     "answer": "da3345fd761317a71a2466ca486931c2f0da6dc50cee7023909a9deae0aeed2e"
+    },
+    {
+     "wall": 324.35740000005353,
+     "cpu": 312.5,
+     "peak": 5.2421875,
+     "answer": "da3345fd761317a71a2466ca486931c2f0da6dc50cee7023909a9deae0aeed2e"
+    },
+    {
+     "wall": 322.53499999990254,
+     "cpu": 312.5,
+     "peak": 5.234375,
+     "answer": "da3345fd761317a71a2466ca486931c2f0da6dc50cee7023909a9deae0aeed2e"
+    },
+    {
+     "wall": 325.7979999999634,
+     "cpu": 328.125,
+     "peak": 5.23828125,
+     "answer": "da3345fd761317a71a2466ca486931c2f0da6dc50cee7023909a9deae0aeed2e"
+    },
+    {
+     "wall": 324.14090000008855,
+     "cpu": 328.125,
+     "peak": 5.234375,
+     "answer": "da3345fd761317a71a2466ca486931c2f0da6dc50cee7023909a9deae0aeed2e"
+    },
+    {
+     "wall": 327.2525999999516,
+     "cpu": 328.125,
+     "peak": 5.23046875,
+     "answer": "da3345fd761317a71a2466ca486931c2f0da6dc50cee7023909a9deae0aeed2e"
+    }
+   ]
+  },
+  "regex: a word in any case": {
+   "blood": [
+    {
+     "wall": 125.32229999999345,
+     "cpu": 125.0,
+     "peak": 5.109375,
+     "answer": "f2f30f1205cfef65b48735efcfe51f570ee65ec8711d24fadbb9843a75d8df16"
+    },
+    {
+     "wall": 126.98869999996987,
+     "cpu": 125.0,
+     "peak": 5.09765625,
+     "answer": "f2f30f1205cfef65b48735efcfe51f570ee65ec8711d24fadbb9843a75d8df16"
+    },
+    {
+     "wall": 125.98149999996622,
+     "cpu": 125.0,
+     "peak": 5.09765625,
+     "answer": "f2f30f1205cfef65b48735efcfe51f570ee65ec8711d24fadbb9843a75d8df16"
+    },
+    {
+     "wall": 128.20419999991373,
+     "cpu": 125.0,
+     "peak": 5.09765625,
+     "answer": "f2f30f1205cfef65b48735efcfe51f570ee65ec8711d24fadbb9843a75d8df16"
+    },
+    {
+     "wall": 126.7296000000897,
+     "cpu": 125.0,
+     "peak": 5.09765625,
+     "answer": "f2f30f1205cfef65b48735efcfe51f570ee65ec8711d24fadbb9843a75d8df16"
+    },
+    {
+     "wall": 371.0538999999926,
+     "cpu": 140.625,
+     "peak": 5.1015625,
+     "answer": "f2f30f1205cfef65b48735efcfe51f570ee65ec8711d24fadbb9843a75d8df16"
+    },
+    {
+     "wall": 126.0604000000285,
+     "cpu": 109.375,
+     "peak": 5.09765625,
+     "answer": "f2f30f1205cfef65b48735efcfe51f570ee65ec8711d24fadbb9843a75d8df16"
+    },
+    {
+     "wall": 126.56430000004093,
+     "cpu": 125.0,
+     "peak": 5.1015625,
+     "answer": "f2f30f1205cfef65b48735efcfe51f570ee65ec8711d24fadbb9843a75d8df16"
+    },
+    {
+     "wall": 127.00010000003203,
+     "cpu": 125.0,
+     "peak": 5.09765625,
+     "answer": "f2f30f1205cfef65b48735efcfe51f570ee65ec8711d24fadbb9843a75d8df16"
+    },
+    {
+     "wall": 125.7148000000825,
+     "cpu": 125.0,
+     "peak": 5.09765625,
+     "answer": "f2f30f1205cfef65b48735efcfe51f570ee65ec8711d24fadbb9843a75d8df16"
+    }
+   ],
+   "blood thin": [
+    {
+     "wall": 115.89340000000448,
+     "cpu": 125.0,
+     "peak": 5.07421875,
+     "answer": "f2f30f1205cfef65b48735efcfe51f570ee65ec8711d24fadbb9843a75d8df16"
+    },
+    {
+     "wall": 117.9220000000214,
+     "cpu": 125.0,
+     "peak": 5.078125,
+     "answer": "f2f30f1205cfef65b48735efcfe51f570ee65ec8711d24fadbb9843a75d8df16"
+    },
+    {
+     "wall": 114.94200000004184,
+     "cpu": 109.375,
+     "peak": 5.078125,
+     "answer": "f2f30f1205cfef65b48735efcfe51f570ee65ec8711d24fadbb9843a75d8df16"
+    },
+    {
+     "wall": 114.23710000008214,
+     "cpu": 109.375,
+     "peak": 5.07421875,
+     "answer": "f2f30f1205cfef65b48735efcfe51f570ee65ec8711d24fadbb9843a75d8df16"
+    },
+    {
+     "wall": 114.32999999999538,
+     "cpu": 109.375,
+     "peak": 5.078125,
+     "answer": "f2f30f1205cfef65b48735efcfe51f570ee65ec8711d24fadbb9843a75d8df16"
+    },
+    {
+     "wall": 113.94429999995737,
+     "cpu": 109.375,
+     "peak": 5.08203125,
+     "answer": "f2f30f1205cfef65b48735efcfe51f570ee65ec8711d24fadbb9843a75d8df16"
+    },
+    {
+     "wall": 115.52870000002713,
+     "cpu": 109.375,
+     "peak": 5.08203125,
+     "answer": "f2f30f1205cfef65b48735efcfe51f570ee65ec8711d24fadbb9843a75d8df16"
+    },
+    {
+     "wall": 115.24650000001202,
+     "cpu": 125.0,
+     "peak": 5.08984375,
+     "answer": "f2f30f1205cfef65b48735efcfe51f570ee65ec8711d24fadbb9843a75d8df16"
+    },
+    {
+     "wall": 114.97640000004594,
+     "cpu": 109.375,
+     "peak": 5.07421875,
+     "answer": "f2f30f1205cfef65b48735efcfe51f570ee65ec8711d24fadbb9843a75d8df16"
+    },
+    {
+     "wall": 115.39149999998699,
+     "cpu": 125.0,
+     "peak": 5.0703125,
+     "answer": "f2f30f1205cfef65b48735efcfe51f570ee65ec8711d24fadbb9843a75d8df16"
+    }
+   ],
+   "rust: regex": [
+    {
+     "wall": 229.97319999990395,
+     "cpu": 218.75,
+     "peak": 5.359375,
+     "answer": "f2f30f1205cfef65b48735efcfe51f570ee65ec8711d24fadbb9843a75d8df16"
+    },
+    {
+     "wall": 228.34039999997913,
+     "cpu": 218.75,
+     "peak": 5.36328125,
+     "answer": "f2f30f1205cfef65b48735efcfe51f570ee65ec8711d24fadbb9843a75d8df16"
+    },
+    {
+     "wall": 236.93679999996675,
+     "cpu": 234.375,
+     "peak": 5.359375,
+     "answer": "f2f30f1205cfef65b48735efcfe51f570ee65ec8711d24fadbb9843a75d8df16"
+    },
+    {
+     "wall": 227.78140000002622,
+     "cpu": 234.375,
+     "peak": 5.35546875,
+     "answer": "f2f30f1205cfef65b48735efcfe51f570ee65ec8711d24fadbb9843a75d8df16"
+    },
+    {
+     "wall": 227.96900000003006,
+     "cpu": 234.375,
+     "peak": 5.47265625,
+     "answer": "f2f30f1205cfef65b48735efcfe51f570ee65ec8711d24fadbb9843a75d8df16"
+    },
+    {
+     "wall": 234.25040000006447,
+     "cpu": 234.375,
+     "peak": 5.48046875,
+     "answer": "f2f30f1205cfef65b48735efcfe51f570ee65ec8711d24fadbb9843a75d8df16"
+    },
+    {
+     "wall": 226.9631000000345,
+     "cpu": 250.0,
+     "peak": 5.36328125,
+     "answer": "f2f30f1205cfef65b48735efcfe51f570ee65ec8711d24fadbb9843a75d8df16"
+    },
+    {
+     "wall": 228.36559999996098,
+     "cpu": 218.75,
+     "peak": 5.46484375,
+     "answer": "f2f30f1205cfef65b48735efcfe51f570ee65ec8711d24fadbb9843a75d8df16"
+    },
+    {
+     "wall": 227.0191000000068,
+     "cpu": 234.375,
+     "peak": 5.359375,
+     "answer": "f2f30f1205cfef65b48735efcfe51f570ee65ec8711d24fadbb9843a75d8df16"
+    },
+    {
+     "wall": 227.34619999994266,
+     "cpu": 218.75,
+     "peak": 5.36328125,
+     "answer": "f2f30f1205cfef65b48735efcfe51f570ee65ec8711d24fadbb9843a75d8df16"
+    }
+   ]
+  },
+  "regex: words that end in -ing": {
+   "blood": [
+    {
+     "wall": 181.86599999989994,
+     "cpu": 187.5,
+     "peak": 5.27734375,
+     "answer": "58998eea4bcdb5350f60bfae05c65ba64c386aa6816c63cba651c35669a9f2c7"
+    },
+    {
+     "wall": 192.8782999999612,
+     "cpu": 187.5,
+     "peak": 5.3046875,
+     "answer": "58998eea4bcdb5350f60bfae05c65ba64c386aa6816c63cba651c35669a9f2c7"
+    },
+    {
+     "wall": 183.16939999999704,
+     "cpu": 187.5,
+     "peak": 5.28125,
+     "answer": "58998eea4bcdb5350f60bfae05c65ba64c386aa6816c63cba651c35669a9f2c7"
+    },
+    {
+     "wall": 186.12199999995482,
+     "cpu": 187.5,
+     "peak": 5.28125,
+     "answer": "58998eea4bcdb5350f60bfae05c65ba64c386aa6816c63cba651c35669a9f2c7"
+    },
+    {
+     "wall": 182.75169999992613,
+     "cpu": 187.5,
+     "peak": 5.27734375,
+     "answer": "58998eea4bcdb5350f60bfae05c65ba64c386aa6816c63cba651c35669a9f2c7"
+    },
+    {
+     "wall": 183.3543999999847,
+     "cpu": 187.5,
+     "peak": 5.27734375,
+     "answer": "58998eea4bcdb5350f60bfae05c65ba64c386aa6816c63cba651c35669a9f2c7"
+    },
+    {
+     "wall": 182.02870000004623,
+     "cpu": 171.875,
+     "peak": 5.28125,
+     "answer": "58998eea4bcdb5350f60bfae05c65ba64c386aa6816c63cba651c35669a9f2c7"
+    },
+    {
+     "wall": 184.3992999999955,
+     "cpu": 187.5,
+     "peak": 5.30078125,
+     "answer": "58998eea4bcdb5350f60bfae05c65ba64c386aa6816c63cba651c35669a9f2c7"
+    },
+    {
+     "wall": 183.87380000001485,
+     "cpu": 171.875,
+     "peak": 5.28125,
+     "answer": "58998eea4bcdb5350f60bfae05c65ba64c386aa6816c63cba651c35669a9f2c7"
+    },
+    {
+     "wall": 184.69770000001517,
+     "cpu": 187.5,
+     "peak": 5.27734375,
+     "answer": "58998eea4bcdb5350f60bfae05c65ba64c386aa6816c63cba651c35669a9f2c7"
+    }
+   ],
+   "blood thin": [
+    {
+     "wall": 187.18040000010205,
+     "cpu": 187.5,
+     "peak": 5.29296875,
+     "answer": "58998eea4bcdb5350f60bfae05c65ba64c386aa6816c63cba651c35669a9f2c7"
+    },
+    {
+     "wall": 194.148299999938,
+     "cpu": 203.125,
+     "peak": 5.265625,
+     "answer": "58998eea4bcdb5350f60bfae05c65ba64c386aa6816c63cba651c35669a9f2c7"
+    },
+    {
+     "wall": 181.5396999999166,
+     "cpu": 171.875,
+     "peak": 5.359375,
+     "answer": "58998eea4bcdb5350f60bfae05c65ba64c386aa6816c63cba651c35669a9f2c7"
+    },
+    {
+     "wall": 180.7290000000421,
+     "cpu": 171.875,
+     "peak": 5.265625,
+     "answer": "58998eea4bcdb5350f60bfae05c65ba64c386aa6816c63cba651c35669a9f2c7"
+    },
+    {
+     "wall": 185.6147000000874,
+     "cpu": 203.125,
+     "peak": 5.2734375,
+     "answer": "58998eea4bcdb5350f60bfae05c65ba64c386aa6816c63cba651c35669a9f2c7"
+    },
+    {
+     "wall": 182.5414999999566,
+     "cpu": 187.5,
+     "peak": 5.265625,
+     "answer": "58998eea4bcdb5350f60bfae05c65ba64c386aa6816c63cba651c35669a9f2c7"
+    },
+    {
+     "wall": 187.91880000003403,
+     "cpu": 187.5,
+     "peak": 5.265625,
+     "answer": "58998eea4bcdb5350f60bfae05c65ba64c386aa6816c63cba651c35669a9f2c7"
+    },
+    {
+     "wall": 180.76639999992494,
+     "cpu": 187.5,
+     "peak": 5.2734375,
+     "answer": "58998eea4bcdb5350f60bfae05c65ba64c386aa6816c63cba651c35669a9f2c7"
+    },
+    {
+     "wall": 182.23550000004707,
+     "cpu": 187.5,
+     "peak": 5.296875,
+     "answer": "58998eea4bcdb5350f60bfae05c65ba64c386aa6816c63cba651c35669a9f2c7"
+    },
+    {
+     "wall": 181.14709999997558,
+     "cpu": 187.5,
+     "peak": 5.26953125,
+     "answer": "58998eea4bcdb5350f60bfae05c65ba64c386aa6816c63cba651c35669a9f2c7"
+    }
+   ],
+   "rust: regex": [
+    {
+     "wall": 1858.5954999999785,
+     "cpu": 1843.75,
+     "peak": 5.62890625,
+     "answer": "58998eea4bcdb5350f60bfae05c65ba64c386aa6816c63cba651c35669a9f2c7"
+    },
+    {
+     "wall": 1838.4148000000096,
+     "cpu": 1828.125,
+     "peak": 5.63671875,
+     "answer": "58998eea4bcdb5350f60bfae05c65ba64c386aa6816c63cba651c35669a9f2c7"
+    },
+    {
+     "wall": 1851.2815000000273,
+     "cpu": 1843.75,
+     "peak": 5.62890625,
+     "answer": "58998eea4bcdb5350f60bfae05c65ba64c386aa6816c63cba651c35669a9f2c7"
+    },
+    {
+     "wall": 1871.2763999999424,
+     "cpu": 1859.375,
+     "peak": 5.63671875,
+     "answer": "58998eea4bcdb5350f60bfae05c65ba64c386aa6816c63cba651c35669a9f2c7"
+    },
+    {
+     "wall": 1837.5710000000254,
+     "cpu": 1812.5,
+     "peak": 5.609375,
+     "answer": "58998eea4bcdb5350f60bfae05c65ba64c386aa6816c63cba651c35669a9f2c7"
+    },
+    {
+     "wall": 1981.5628999999717,
+     "cpu": 1968.75,
+     "peak": 5.6328125,
+     "answer": "58998eea4bcdb5350f60bfae05c65ba64c386aa6816c63cba651c35669a9f2c7"
+    },
+    {
+     "wall": 1814.720100000045,
+     "cpu": 1812.5,
+     "peak": 5.63671875,
+     "answer": "58998eea4bcdb5350f60bfae05c65ba64c386aa6816c63cba651c35669a9f2c7"
+    },
+    {
+     "wall": 1824.2455000000746,
+     "cpu": 1812.5,
+     "peak": 5.640625,
+     "answer": "58998eea4bcdb5350f60bfae05c65ba64c386aa6816c63cba651c35669a9f2c7"
+    },
+    {
+     "wall": 1893.3349999999791,
+     "cpu": 1859.375,
+     "peak": 5.6328125,
+     "answer": "58998eea4bcdb5350f60bfae05c65ba64c386aa6816c63cba651c35669a9f2c7"
+    },
+    {
+     "wall": 1812.4162000000297,
+     "cpu": 1812.5,
+     "peak": 5.61328125,
+     "answer": "58998eea4bcdb5350f60bfae05c65ba64c386aa6816c63cba651c35669a9f2c7"
+    }
+   ]
+  },
+  "regex: mail addresses in code": {
+   "blood": [
+    {
+     "wall": 17.654300000003786,
+     "cpu": 15.625,
+     "peak": 11.3828125,
+     "answer": "240e7a9b5352ab6b981375a5fd1aa6198f34894a346fb6fc77697e425a6ce79b"
+    },
+    {
+     "wall": 17.402199999992263,
+     "cpu": 15.625,
+     "peak": 11.33203125,
+     "answer": "240e7a9b5352ab6b981375a5fd1aa6198f34894a346fb6fc77697e425a6ce79b"
+    },
+    {
+     "wall": 17.452900000080263,
+     "cpu": 15.625,
+     "peak": 11.3359375,
+     "answer": "240e7a9b5352ab6b981375a5fd1aa6198f34894a346fb6fc77697e425a6ce79b"
+    },
+    {
+     "wall": 16.958299999942028,
+     "cpu": 15.625,
+     "peak": 11.33203125,
+     "answer": "240e7a9b5352ab6b981375a5fd1aa6198f34894a346fb6fc77697e425a6ce79b"
+    },
+    {
+     "wall": 17.286600000034014,
+     "cpu": 15.625,
+     "peak": 11.3359375,
+     "answer": "240e7a9b5352ab6b981375a5fd1aa6198f34894a346fb6fc77697e425a6ce79b"
+    },
+    {
+     "wall": 17.299999999977445,
+     "cpu": 15.625,
+     "peak": 11.3359375,
+     "answer": "240e7a9b5352ab6b981375a5fd1aa6198f34894a346fb6fc77697e425a6ce79b"
+    },
+    {
+     "wall": 17.312600000082057,
+     "cpu": 15.625,
+     "peak": 11.3828125,
+     "answer": "240e7a9b5352ab6b981375a5fd1aa6198f34894a346fb6fc77697e425a6ce79b"
+    },
+    {
+     "wall": 20.49540000007255,
+     "cpu": 31.25,
+     "peak": 11.328125,
+     "answer": "240e7a9b5352ab6b981375a5fd1aa6198f34894a346fb6fc77697e425a6ce79b"
+    },
+    {
+     "wall": 19.269900000040252,
+     "cpu": 15.625,
+     "peak": 11.3359375,
+     "answer": "240e7a9b5352ab6b981375a5fd1aa6198f34894a346fb6fc77697e425a6ce79b"
+    },
+    {
+     "wall": 17.64149999996789,
+     "cpu": 15.625,
+     "peak": 11.33984375,
+     "answer": "240e7a9b5352ab6b981375a5fd1aa6198f34894a346fb6fc77697e425a6ce79b"
+    }
+   ],
+   "blood thin": [
+    {
+     "wall": 18.09780000007777,
+     "cpu": 31.25,
+     "peak": 11.33984375,
+     "answer": "240e7a9b5352ab6b981375a5fd1aa6198f34894a346fb6fc77697e425a6ce79b"
+    },
+    {
+     "wall": 17.693000000008396,
+     "cpu": 15.625,
+     "peak": 11.390625,
+     "answer": "240e7a9b5352ab6b981375a5fd1aa6198f34894a346fb6fc77697e425a6ce79b"
+    },
+    {
+     "wall": 17.555600000036975,
+     "cpu": 15.625,
+     "peak": 11.34375,
+     "answer": "240e7a9b5352ab6b981375a5fd1aa6198f34894a346fb6fc77697e425a6ce79b"
+    },
+    {
+     "wall": 17.42249999995238,
+     "cpu": 15.625,
+     "peak": 11.34375,
+     "answer": "240e7a9b5352ab6b981375a5fd1aa6198f34894a346fb6fc77697e425a6ce79b"
+    },
+    {
+     "wall": 17.483599999991384,
+     "cpu": 0.0,
+     "peak": 11.34765625,
+     "answer": "240e7a9b5352ab6b981375a5fd1aa6198f34894a346fb6fc77697e425a6ce79b"
+    },
+    {
+     "wall": 17.274799999995594,
+     "cpu": 15.625,
+     "peak": 11.34375,
+     "answer": "240e7a9b5352ab6b981375a5fd1aa6198f34894a346fb6fc77697e425a6ce79b"
+    },
+    {
+     "wall": 17.248700000095596,
+     "cpu": 15.625,
+     "peak": 11.34765625,
+     "answer": "240e7a9b5352ab6b981375a5fd1aa6198f34894a346fb6fc77697e425a6ce79b"
+    },
+    {
+     "wall": 17.470500000058564,
+     "cpu": 15.625,
+     "peak": 11.34375,
+     "answer": "240e7a9b5352ab6b981375a5fd1aa6198f34894a346fb6fc77697e425a6ce79b"
+    },
+    {
+     "wall": 17.717700000048353,
+     "cpu": 15.625,
+     "peak": 11.33984375,
+     "answer": "240e7a9b5352ab6b981375a5fd1aa6198f34894a346fb6fc77697e425a6ce79b"
+    },
+    {
+     "wall": 17.53120000000763,
+     "cpu": 15.625,
+     "peak": 11.34375,
+     "answer": "240e7a9b5352ab6b981375a5fd1aa6198f34894a346fb6fc77697e425a6ce79b"
+    }
+   ],
+   "rust: regex": [
+    {
+     "wall": 18.565899999998692,
+     "cpu": 15.625,
+     "peak": 11.89453125,
+     "answer": "240e7a9b5352ab6b981375a5fd1aa6198f34894a346fb6fc77697e425a6ce79b"
+    },
+    {
+     "wall": 18.29889999999068,
+     "cpu": 15.625,
+     "peak": 11.88671875,
+     "answer": "240e7a9b5352ab6b981375a5fd1aa6198f34894a346fb6fc77697e425a6ce79b"
+    },
+    {
+     "wall": 18.14450000006218,
+     "cpu": 15.625,
+     "peak": 11.890625,
+     "answer": "240e7a9b5352ab6b981375a5fd1aa6198f34894a346fb6fc77697e425a6ce79b"
+    },
+    {
+     "wall": 17.98770000004879,
+     "cpu": 15.625,
+     "peak": 11.87890625,
+     "answer": "240e7a9b5352ab6b981375a5fd1aa6198f34894a346fb6fc77697e425a6ce79b"
+    },
+    {
+     "wall": 18.104999999991378,
+     "cpu": 15.625,
+     "peak": 11.87890625,
+     "answer": "240e7a9b5352ab6b981375a5fd1aa6198f34894a346fb6fc77697e425a6ce79b"
+    },
+    {
+     "wall": 18.034299999953873,
+     "cpu": 31.25,
+     "peak": 11.8828125,
+     "answer": "240e7a9b5352ab6b981375a5fd1aa6198f34894a346fb6fc77697e425a6ce79b"
+    },
+    {
+     "wall": 17.981999999960863,
+     "cpu": 15.625,
+     "peak": 11.8828125,
+     "answer": "240e7a9b5352ab6b981375a5fd1aa6198f34894a346fb6fc77697e425a6ce79b"
+    },
+    {
+     "wall": 17.509300000028816,
+     "cpu": 15.625,
+     "peak": 11.87109375,
+     "answer": "240e7a9b5352ab6b981375a5fd1aa6198f34894a346fb6fc77697e425a6ce79b"
+    },
+    {
+     "wall": 18.09980000007272,
+     "cpu": 15.625,
+     "peak": 11.8828125,
+     "answer": "240e7a9b5352ab6b981375a5fd1aa6198f34894a346fb6fc77697e425a6ce79b"
+    },
+    {
+     "wall": 18.130000000041946,
+     "cpu": 31.25,
+     "peak": 11.88671875,
+     "answer": "240e7a9b5352ab6b981375a5fd1aa6198f34894a346fb6fc77697e425a6ce79b"
+    }
+   ]
+  },
+  "regex: dates in code": {
+   "blood": [
+    {
+     "wall": 38.955299999997806,
+     "cpu": 31.25,
+     "peak": 11.2109375,
+     "answer": "a12b3f713824ea4accf83f9b8f56715283f28a6ef4d5e87a41fc3a024b581a61"
+    },
+    {
+     "wall": 38.28109999994922,
+     "cpu": 31.25,
+     "peak": 11.19921875,
+     "answer": "a12b3f713824ea4accf83f9b8f56715283f28a6ef4d5e87a41fc3a024b581a61"
+    },
+    {
+     "wall": 38.55599999997139,
+     "cpu": 46.875,
+     "peak": 11.2109375,
+     "answer": "a12b3f713824ea4accf83f9b8f56715283f28a6ef4d5e87a41fc3a024b581a61"
+    },
+    {
+     "wall": 38.92310000003363,
+     "cpu": 31.25,
+     "peak": 11.19921875,
+     "answer": "a12b3f713824ea4accf83f9b8f56715283f28a6ef4d5e87a41fc3a024b581a61"
+    },
+    {
+     "wall": 38.6342000000468,
+     "cpu": 46.875,
+     "peak": 11.19921875,
+     "answer": "a12b3f713824ea4accf83f9b8f56715283f28a6ef4d5e87a41fc3a024b581a61"
+    },
+    {
+     "wall": 38.12629999993078,
+     "cpu": 31.25,
+     "peak": 11.203125,
+     "answer": "a12b3f713824ea4accf83f9b8f56715283f28a6ef4d5e87a41fc3a024b581a61"
+    },
+    {
+     "wall": 38.732600000003,
+     "cpu": 31.25,
+     "peak": 11.19921875,
+     "answer": "a12b3f713824ea4accf83f9b8f56715283f28a6ef4d5e87a41fc3a024b581a61"
+    },
+    {
+     "wall": 38.56220000000121,
+     "cpu": 46.875,
+     "peak": 11.203125,
+     "answer": "a12b3f713824ea4accf83f9b8f56715283f28a6ef4d5e87a41fc3a024b581a61"
+    },
+    {
+     "wall": 38.40419999994538,
+     "cpu": 31.25,
+     "peak": 11.19921875,
+     "answer": "a12b3f713824ea4accf83f9b8f56715283f28a6ef4d5e87a41fc3a024b581a61"
+    },
+    {
+     "wall": 38.21919999995771,
+     "cpu": 31.25,
+     "peak": 11.19921875,
+     "answer": "a12b3f713824ea4accf83f9b8f56715283f28a6ef4d5e87a41fc3a024b581a61"
+    }
+   ],
+   "blood thin": [
+    {
+     "wall": 38.51139999994757,
+     "cpu": 46.875,
+     "peak": 11.1953125,
+     "answer": "a12b3f713824ea4accf83f9b8f56715283f28a6ef4d5e87a41fc3a024b581a61"
+    },
+    {
+     "wall": 38.47120000000359,
+     "cpu": 46.875,
+     "peak": 11.1953125,
+     "answer": "a12b3f713824ea4accf83f9b8f56715283f28a6ef4d5e87a41fc3a024b581a61"
+    },
+    {
+     "wall": 38.3499000000711,
+     "cpu": 31.25,
+     "peak": 11.18359375,
+     "answer": "a12b3f713824ea4accf83f9b8f56715283f28a6ef4d5e87a41fc3a024b581a61"
+    },
+    {
+     "wall": 39.23450000002049,
+     "cpu": 46.875,
+     "peak": 11.1875,
+     "answer": "a12b3f713824ea4accf83f9b8f56715283f28a6ef4d5e87a41fc3a024b581a61"
+    },
+    {
+     "wall": 39.97690000005605,
+     "cpu": 31.25,
+     "peak": 11.19140625,
+     "answer": "a12b3f713824ea4accf83f9b8f56715283f28a6ef4d5e87a41fc3a024b581a61"
+    },
+    {
+     "wall": 38.60250000002452,
+     "cpu": 31.25,
+     "peak": 11.1875,
+     "answer": "a12b3f713824ea4accf83f9b8f56715283f28a6ef4d5e87a41fc3a024b581a61"
+    },
+    {
+     "wall": 38.47769999993034,
+     "cpu": 31.25,
+     "peak": 11.19140625,
+     "answer": "a12b3f713824ea4accf83f9b8f56715283f28a6ef4d5e87a41fc3a024b581a61"
+    },
+    {
+     "wall": 38.75429999993685,
+     "cpu": 31.25,
+     "peak": 11.1875,
+     "answer": "a12b3f713824ea4accf83f9b8f56715283f28a6ef4d5e87a41fc3a024b581a61"
+    },
+    {
+     "wall": 38.18469999998797,
+     "cpu": 46.875,
+     "peak": 11.1875,
+     "answer": "a12b3f713824ea4accf83f9b8f56715283f28a6ef4d5e87a41fc3a024b581a61"
+    },
+    {
+     "wall": 38.59839999995529,
+     "cpu": 31.25,
+     "peak": 11.1953125,
+     "answer": "a12b3f713824ea4accf83f9b8f56715283f28a6ef4d5e87a41fc3a024b581a61"
+    }
+   ],
+   "rust: regex": [
+    {
+     "wall": 495.0545000000375,
+     "cpu": 484.375,
+     "peak": 11.46484375,
+     "answer": "a12b3f713824ea4accf83f9b8f56715283f28a6ef4d5e87a41fc3a024b581a61"
+    },
+    {
+     "wall": 500.00999999997475,
+     "cpu": 500.0,
+     "peak": 11.4609375,
+     "answer": "a12b3f713824ea4accf83f9b8f56715283f28a6ef4d5e87a41fc3a024b581a61"
+    },
+    {
+     "wall": 493.950199999972,
+     "cpu": 500.0,
+     "peak": 11.5,
+     "answer": "a12b3f713824ea4accf83f9b8f56715283f28a6ef4d5e87a41fc3a024b581a61"
+    },
+    {
+     "wall": 492.71729999998115,
+     "cpu": 484.375,
+     "peak": 11.453125,
+     "answer": "a12b3f713824ea4accf83f9b8f56715283f28a6ef4d5e87a41fc3a024b581a61"
+    },
+    {
+     "wall": 495.551100000057,
+     "cpu": 484.375,
+     "peak": 11.4609375,
+     "answer": "a12b3f713824ea4accf83f9b8f56715283f28a6ef4d5e87a41fc3a024b581a61"
+    },
+    {
+     "wall": 492.1416000000818,
+     "cpu": 500.0,
+     "peak": 11.4609375,
+     "answer": "a12b3f713824ea4accf83f9b8f56715283f28a6ef4d5e87a41fc3a024b581a61"
+    },
+    {
+     "wall": 492.31220000001485,
+     "cpu": 484.375,
+     "peak": 11.45703125,
+     "answer": "a12b3f713824ea4accf83f9b8f56715283f28a6ef4d5e87a41fc3a024b581a61"
+    },
+    {
+     "wall": 496.00010000006023,
+     "cpu": 500.0,
+     "peak": 11.4609375,
+     "answer": "a12b3f713824ea4accf83f9b8f56715283f28a6ef4d5e87a41fc3a024b581a61"
+    },
+    {
+     "wall": 492.847299999994,
+     "cpu": 484.375,
+     "peak": 11.49609375,
+     "answer": "a12b3f713824ea4accf83f9b8f56715283f28a6ef4d5e87a41fc3a024b581a61"
+    },
+    {
+     "wall": 491.29119999997783,
+     "cpu": 515.625,
+     "peak": 11.46484375,
+     "answer": "a12b3f713824ea4accf83f9b8f56715283f28a6ef4d5e87a41fc3a024b581a61"
+    }
+   ]
+  },
+  "regex: two words close together": {
+   "blood": [
+    {
+     "wall": 71.9414999999799,
+     "cpu": 62.5,
+     "peak": 5.13671875,
+     "answer": "11cf9dde528a3fc68f4fa3012656a25e18057fce5785972c12d9e65dfe7f2a03"
+    },
+    {
+     "wall": 68.89679999994769,
+     "cpu": 62.5,
+     "peak": 5.140625,
+     "answer": "11cf9dde528a3fc68f4fa3012656a25e18057fce5785972c12d9e65dfe7f2a03"
+    },
+    {
+     "wall": 70.13990000007198,
+     "cpu": 78.125,
+     "peak": 5.140625,
+     "answer": "11cf9dde528a3fc68f4fa3012656a25e18057fce5785972c12d9e65dfe7f2a03"
+    },
+    {
+     "wall": 71.18030000003728,
+     "cpu": 62.5,
+     "peak": 5.13671875,
+     "answer": "11cf9dde528a3fc68f4fa3012656a25e18057fce5785972c12d9e65dfe7f2a03"
+    },
+    {
+     "wall": 70.93610000003991,
+     "cpu": 78.125,
+     "peak": 5.1328125,
+     "answer": "11cf9dde528a3fc68f4fa3012656a25e18057fce5785972c12d9e65dfe7f2a03"
+    },
+    {
+     "wall": 80.86550000007264,
+     "cpu": 78.125,
+     "peak": 5.1328125,
+     "answer": "11cf9dde528a3fc68f4fa3012656a25e18057fce5785972c12d9e65dfe7f2a03"
+    },
+    {
+     "wall": 72.30240000001231,
+     "cpu": 62.5,
+     "peak": 5.13671875,
+     "answer": "11cf9dde528a3fc68f4fa3012656a25e18057fce5785972c12d9e65dfe7f2a03"
+    },
+    {
+     "wall": 70.18229999994219,
+     "cpu": 93.75,
+     "peak": 5.1328125,
+     "answer": "11cf9dde528a3fc68f4fa3012656a25e18057fce5785972c12d9e65dfe7f2a03"
+    },
+    {
+     "wall": 69.74800000000414,
+     "cpu": 62.5,
+     "peak": 5.1328125,
+     "answer": "11cf9dde528a3fc68f4fa3012656a25e18057fce5785972c12d9e65dfe7f2a03"
+    },
+    {
+     "wall": 70.38780000004863,
+     "cpu": 62.5,
+     "peak": 5.14453125,
+     "answer": "11cf9dde528a3fc68f4fa3012656a25e18057fce5785972c12d9e65dfe7f2a03"
+    }
+   ],
+   "blood thin": [
+    {
+     "wall": 81.23269999998683,
+     "cpu": 78.125,
+     "peak": 5.12109375,
+     "answer": "11cf9dde528a3fc68f4fa3012656a25e18057fce5785972c12d9e65dfe7f2a03"
+    },
+    {
+     "wall": 81.89519999996264,
+     "cpu": 78.125,
+     "peak": 5.12109375,
+     "answer": "11cf9dde528a3fc68f4fa3012656a25e18057fce5785972c12d9e65dfe7f2a03"
+    },
+    {
+     "wall": 83.1993000000466,
+     "cpu": 78.125,
+     "peak": 5.12890625,
+     "answer": "11cf9dde528a3fc68f4fa3012656a25e18057fce5785972c12d9e65dfe7f2a03"
+    },
+    {
+     "wall": 82.17630000001463,
+     "cpu": 78.125,
+     "peak": 5.1328125,
+     "answer": "11cf9dde528a3fc68f4fa3012656a25e18057fce5785972c12d9e65dfe7f2a03"
+    },
+    {
+     "wall": 86.50299999999334,
+     "cpu": 78.125,
+     "peak": 5.1171875,
+     "answer": "11cf9dde528a3fc68f4fa3012656a25e18057fce5785972c12d9e65dfe7f2a03"
+    },
+    {
+     "wall": 83.83969999999863,
+     "cpu": 78.125,
+     "peak": 5.1171875,
+     "answer": "11cf9dde528a3fc68f4fa3012656a25e18057fce5785972c12d9e65dfe7f2a03"
+    },
+    {
+     "wall": 82.36790000000838,
+     "cpu": 109.375,
+     "peak": 5.12109375,
+     "answer": "11cf9dde528a3fc68f4fa3012656a25e18057fce5785972c12d9e65dfe7f2a03"
+    },
+    {
+     "wall": 83.82289999997283,
+     "cpu": 78.125,
+     "peak": 5.1171875,
+     "answer": "11cf9dde528a3fc68f4fa3012656a25e18057fce5785972c12d9e65dfe7f2a03"
+    },
+    {
+     "wall": 82.3172999999997,
+     "cpu": 78.125,
+     "peak": 5.11328125,
+     "answer": "11cf9dde528a3fc68f4fa3012656a25e18057fce5785972c12d9e65dfe7f2a03"
+    },
+    {
+     "wall": 83.14690000008795,
+     "cpu": 78.125,
+     "peak": 5.12109375,
+     "answer": "11cf9dde528a3fc68f4fa3012656a25e18057fce5785972c12d9e65dfe7f2a03"
+    }
+   ],
+   "rust: regex": [
+    {
+     "wall": 187.17720000006466,
+     "cpu": 171.875,
+     "peak": 5.21875,
+     "answer": "11cf9dde528a3fc68f4fa3012656a25e18057fce5785972c12d9e65dfe7f2a03"
+    },
+    {
+     "wall": 191.54050000008738,
+     "cpu": 203.125,
+     "peak": 5.22265625,
+     "answer": "11cf9dde528a3fc68f4fa3012656a25e18057fce5785972c12d9e65dfe7f2a03"
+    },
+    {
+     "wall": 187.16319999998632,
+     "cpu": 187.5,
+     "peak": 5.21875,
+     "answer": "11cf9dde528a3fc68f4fa3012656a25e18057fce5785972c12d9e65dfe7f2a03"
+    },
+    {
+     "wall": 188.62509999996746,
+     "cpu": 187.5,
+     "peak": 5.21875,
+     "answer": "11cf9dde528a3fc68f4fa3012656a25e18057fce5785972c12d9e65dfe7f2a03"
+    },
+    {
+     "wall": 186.43190000000232,
+     "cpu": 187.5,
+     "peak": 5.33203125,
+     "answer": "11cf9dde528a3fc68f4fa3012656a25e18057fce5785972c12d9e65dfe7f2a03"
+    },
+    {
+     "wall": 187.7611000001025,
+     "cpu": 187.5,
+     "peak": 5.21875,
+     "answer": "11cf9dde528a3fc68f4fa3012656a25e18057fce5785972c12d9e65dfe7f2a03"
+    },
+    {
+     "wall": 188.99069999997664,
+     "cpu": 187.5,
+     "peak": 5.21875,
+     "answer": "11cf9dde528a3fc68f4fa3012656a25e18057fce5785972c12d9e65dfe7f2a03"
+    },
+    {
+     "wall": 190.63260000007176,
+     "cpu": 187.5,
+     "peak": 5.21484375,
+     "answer": "11cf9dde528a3fc68f4fa3012656a25e18057fce5785972c12d9e65dfe7f2a03"
+    },
+    {
+     "wall": 211.46590000000742,
+     "cpu": 187.5,
+     "peak": 5.22265625,
+     "answer": "11cf9dde528a3fc68f4fa3012656a25e18057fce5785972c12d9e65dfe7f2a03"
+    },
+    {
+     "wall": 189.36469999994188,
+     "cpu": 187.5,
+     "peak": 5.2109375,
+     "answer": "11cf9dde528a3fc68f4fa3012656a25e18057fce5785972c12d9e65dfe7f2a03"
+    }
+   ]
+  },
+  "regex: short quoted texts in code": {
+   "blood": [
+    {
+     "wall": 197.19130000009955,
+     "cpu": 187.5,
+     "peak": 11.79296875,
+     "answer": "bb550421a845b725be6de9a4f4d287fd6cccd0622b49aeecdf7a1add5a0e7bf1"
+    },
+    {
+     "wall": 197.1621000000141,
+     "cpu": 187.5,
+     "peak": 11.7890625,
+     "answer": "bb550421a845b725be6de9a4f4d287fd6cccd0622b49aeecdf7a1add5a0e7bf1"
+    },
+    {
+     "wall": 201.4816000000792,
+     "cpu": 203.125,
+     "peak": 12.03125,
+     "answer": "bb550421a845b725be6de9a4f4d287fd6cccd0622b49aeecdf7a1add5a0e7bf1"
+    },
+    {
+     "wall": 197.1429000000171,
+     "cpu": 203.125,
+     "peak": 12.03125,
+     "answer": "bb550421a845b725be6de9a4f4d287fd6cccd0622b49aeecdf7a1add5a0e7bf1"
+    },
+    {
+     "wall": 196.83369999995648,
+     "cpu": 187.5,
+     "peak": 11.7890625,
+     "answer": "bb550421a845b725be6de9a4f4d287fd6cccd0622b49aeecdf7a1add5a0e7bf1"
+    },
+    {
+     "wall": 200.35039999993387,
+     "cpu": 187.5,
+     "peak": 12.03125,
+     "answer": "bb550421a845b725be6de9a4f4d287fd6cccd0622b49aeecdf7a1add5a0e7bf1"
+    },
+    {
+     "wall": 197.28920000000016,
+     "cpu": 203.125,
+     "peak": 12.02734375,
+     "answer": "bb550421a845b725be6de9a4f4d287fd6cccd0622b49aeecdf7a1add5a0e7bf1"
+    },
+    {
+     "wall": 197.65699999993558,
+     "cpu": 203.125,
+     "peak": 11.79296875,
+     "answer": "bb550421a845b725be6de9a4f4d287fd6cccd0622b49aeecdf7a1add5a0e7bf1"
+    },
+    {
+     "wall": 197.1446999999671,
+     "cpu": 187.5,
+     "peak": 11.79296875,
+     "answer": "bb550421a845b725be6de9a4f4d287fd6cccd0622b49aeecdf7a1add5a0e7bf1"
+    },
+    {
+     "wall": 196.91330000000562,
+     "cpu": 187.5,
+     "peak": 12.03125,
+     "answer": "bb550421a845b725be6de9a4f4d287fd6cccd0622b49aeecdf7a1add5a0e7bf1"
+    }
+   ],
+   "blood thin": [
+    {
+     "wall": 199.9941999999919,
+     "cpu": 187.5,
+     "peak": 12.01171875,
+     "answer": "bb550421a845b725be6de9a4f4d287fd6cccd0622b49aeecdf7a1add5a0e7bf1"
+    },
+    {
+     "wall": 196.5315999999575,
+     "cpu": 203.125,
+     "peak": 11.77734375,
+     "answer": "bb550421a845b725be6de9a4f4d287fd6cccd0622b49aeecdf7a1add5a0e7bf1"
+    },
+    {
+     "wall": 195.03759999997783,
+     "cpu": 203.125,
+     "peak": 12.0234375,
+     "answer": "bb550421a845b725be6de9a4f4d287fd6cccd0622b49aeecdf7a1add5a0e7bf1"
+    },
+    {
+     "wall": 199.69399999990856,
+     "cpu": 187.5,
+     "peak": 12.0078125,
+     "answer": "bb550421a845b725be6de9a4f4d287fd6cccd0622b49aeecdf7a1add5a0e7bf1"
+    },
+    {
+     "wall": 200.60380000006717,
+     "cpu": 187.5,
+     "peak": 12.01171875,
+     "answer": "bb550421a845b725be6de9a4f4d287fd6cccd0622b49aeecdf7a1add5a0e7bf1"
+    },
+    {
+     "wall": 194.47009999998954,
+     "cpu": 187.5,
+     "peak": 11.77734375,
+     "answer": "bb550421a845b725be6de9a4f4d287fd6cccd0622b49aeecdf7a1add5a0e7bf1"
+    },
+    {
+     "wall": 194.89069999997355,
+     "cpu": 187.5,
+     "peak": 12.0234375,
+     "answer": "bb550421a845b725be6de9a4f4d287fd6cccd0622b49aeecdf7a1add5a0e7bf1"
+    },
+    {
+     "wall": 195.16710000004878,
+     "cpu": 187.5,
+     "peak": 12.01171875,
+     "answer": "bb550421a845b725be6de9a4f4d287fd6cccd0622b49aeecdf7a1add5a0e7bf1"
+    },
+    {
+     "wall": 195.466099999976,
+     "cpu": 203.125,
+     "peak": 12.01953125,
+     "answer": "bb550421a845b725be6de9a4f4d287fd6cccd0622b49aeecdf7a1add5a0e7bf1"
+    },
+    {
+     "wall": 196.5563999999631,
+     "cpu": 203.125,
+     "peak": 11.78125,
+     "answer": "bb550421a845b725be6de9a4f4d287fd6cccd0622b49aeecdf7a1add5a0e7bf1"
+    }
+   ],
+   "rust: regex": [
+    {
+     "wall": 349.98880000000554,
+     "cpu": 343.75,
+     "peak": 11.4765625,
+     "answer": "bb550421a845b725be6de9a4f4d287fd6cccd0622b49aeecdf7a1add5a0e7bf1"
+    },
+    {
+     "wall": 381.9954000000507,
+     "cpu": 375.0,
+     "peak": 11.48046875,
+     "answer": "bb550421a845b725be6de9a4f4d287fd6cccd0622b49aeecdf7a1add5a0e7bf1"
+    },
+    {
+     "wall": 350.14509999996335,
+     "cpu": 343.75,
+     "peak": 11.47265625,
+     "answer": "bb550421a845b725be6de9a4f4d287fd6cccd0622b49aeecdf7a1add5a0e7bf1"
+    },
+    {
+     "wall": 347.83010000001013,
+     "cpu": 343.75,
+     "peak": 11.48046875,
+     "answer": "bb550421a845b725be6de9a4f4d287fd6cccd0622b49aeecdf7a1add5a0e7bf1"
+    },
+    {
+     "wall": 347.8326999999126,
+     "cpu": 359.375,
+     "peak": 11.48046875,
+     "answer": "bb550421a845b725be6de9a4f4d287fd6cccd0622b49aeecdf7a1add5a0e7bf1"
+    },
+    {
+     "wall": 349.1136000000097,
+     "cpu": 343.75,
+     "peak": 11.48828125,
+     "answer": "bb550421a845b725be6de9a4f4d287fd6cccd0622b49aeecdf7a1add5a0e7bf1"
+    },
+    {
+     "wall": 356.559500000003,
+     "cpu": 343.75,
+     "peak": 11.4765625,
+     "answer": "bb550421a845b725be6de9a4f4d287fd6cccd0622b49aeecdf7a1add5a0e7bf1"
+    },
+    {
+     "wall": 349.9030999998922,
+     "cpu": 343.75,
+     "peak": 11.4765625,
+     "answer": "bb550421a845b725be6de9a4f4d287fd6cccd0622b49aeecdf7a1add5a0e7bf1"
+    },
+    {
+     "wall": 358.72970000002624,
+     "cpu": 359.375,
+     "peak": 11.47265625,
+     "answer": "bb550421a845b725be6de9a4f4d287fd6cccd0622b49aeecdf7a1add5a0e7bf1"
+    },
+    {
+     "wall": 349.0014000000201,
+     "cpu": 343.75,
+     "peak": 11.47265625,
+     "answer": "bb550421a845b725be6de9a4f4d287fd6cccd0622b49aeecdf7a1add5a0e7bf1"
+    }
+   ]
+  },
+  "toml: a lock file, 10 times": {
+   "blood": [
+    {
+     "wall": 29.203700000039134,
+     "cpu": 31.25,
+     "peak": 7.7734375,
+     "answer": "7e072a8100eab3fb4b79b87b98fad78d118bdb94828849a25fc5144d08661b4a"
+    },
+    {
+     "wall": 30.721100000050683,
+     "cpu": 31.25,
+     "peak": 7.828125,
+     "answer": "7e072a8100eab3fb4b79b87b98fad78d118bdb94828849a25fc5144d08661b4a"
+    },
+    {
+     "wall": 30.44950000003155,
+     "cpu": 31.25,
+     "peak": 7.83203125,
+     "answer": "7e072a8100eab3fb4b79b87b98fad78d118bdb94828849a25fc5144d08661b4a"
+    },
+    {
+     "wall": 29.878600000074584,
+     "cpu": 15.625,
+     "peak": 7.80078125,
+     "answer": "7e072a8100eab3fb4b79b87b98fad78d118bdb94828849a25fc5144d08661b4a"
+    },
+    {
+     "wall": 29.836100000011356,
+     "cpu": 31.25,
+     "peak": 7.81640625,
+     "answer": "7e072a8100eab3fb4b79b87b98fad78d118bdb94828849a25fc5144d08661b4a"
+    },
+    {
+     "wall": 29.567400000019006,
+     "cpu": 31.25,
+     "peak": 7.78125,
+     "answer": "7e072a8100eab3fb4b79b87b98fad78d118bdb94828849a25fc5144d08661b4a"
+    },
+    {
+     "wall": 29.41889999999603,
+     "cpu": 31.25,
+     "peak": 7.80078125,
+     "answer": "7e072a8100eab3fb4b79b87b98fad78d118bdb94828849a25fc5144d08661b4a"
+    },
+    {
+     "wall": 45.700699999997596,
+     "cpu": 46.875,
+     "peak": 7.8203125,
+     "answer": "7e072a8100eab3fb4b79b87b98fad78d118bdb94828849a25fc5144d08661b4a"
+    },
+    {
+     "wall": 29.268699999988712,
+     "cpu": 31.25,
+     "peak": 7.81640625,
+     "answer": "7e072a8100eab3fb4b79b87b98fad78d118bdb94828849a25fc5144d08661b4a"
+    },
+    {
+     "wall": 29.96259999997619,
+     "cpu": 46.875,
+     "peak": 7.83203125,
+     "answer": "7e072a8100eab3fb4b79b87b98fad78d118bdb94828849a25fc5144d08661b4a"
+    }
+   ],
+   "blood thin": [
+    {
+     "wall": 29.2823000000908,
+     "cpu": 31.25,
+     "peak": 7.8359375,
+     "answer": "7e072a8100eab3fb4b79b87b98fad78d118bdb94828849a25fc5144d08661b4a"
+    },
+    {
+     "wall": 31.192400000009002,
+     "cpu": 31.25,
+     "peak": 7.8359375,
+     "answer": "7e072a8100eab3fb4b79b87b98fad78d118bdb94828849a25fc5144d08661b4a"
+    },
+    {
+     "wall": 30.43159999992895,
+     "cpu": 31.25,
+     "peak": 7.89453125,
+     "answer": "7e072a8100eab3fb4b79b87b98fad78d118bdb94828849a25fc5144d08661b4a"
+    },
+    {
+     "wall": 30.274800000029245,
+     "cpu": 15.625,
+     "peak": 7.8828125,
+     "answer": "7e072a8100eab3fb4b79b87b98fad78d118bdb94828849a25fc5144d08661b4a"
+    },
+    {
+     "wall": 29.948800000056508,
+     "cpu": 31.25,
+     "peak": 7.8828125,
+     "answer": "7e072a8100eab3fb4b79b87b98fad78d118bdb94828849a25fc5144d08661b4a"
+    },
+    {
+     "wall": 34.65679999999338,
+     "cpu": 31.25,
+     "peak": 7.8359375,
+     "answer": "7e072a8100eab3fb4b79b87b98fad78d118bdb94828849a25fc5144d08661b4a"
+    },
+    {
+     "wall": 30.45479999991585,
+     "cpu": 31.25,
+     "peak": 7.8828125,
+     "answer": "7e072a8100eab3fb4b79b87b98fad78d118bdb94828849a25fc5144d08661b4a"
+    },
+    {
+     "wall": 30.305500000054053,
+     "cpu": 31.25,
+     "peak": 7.8359375,
+     "answer": "7e072a8100eab3fb4b79b87b98fad78d118bdb94828849a25fc5144d08661b4a"
+    },
+    {
+     "wall": 38.21970000001329,
+     "cpu": 31.25,
+     "peak": 7.765625,
+     "answer": "7e072a8100eab3fb4b79b87b98fad78d118bdb94828849a25fc5144d08661b4a"
+    },
+    {
+     "wall": 30.80509999995229,
+     "cpu": 31.25,
+     "peak": 7.79296875,
+     "answer": "7e072a8100eab3fb4b79b87b98fad78d118bdb94828849a25fc5144d08661b4a"
+    }
+   ],
+   "rust: toml": [
+    {
+     "wall": 104.52409999993506,
+     "cpu": 93.75,
+     "peak": 12.6640625,
+     "answer": "7e072a8100eab3fb4b79b87b98fad78d118bdb94828849a25fc5144d08661b4a"
+    },
+    {
+     "wall": 110.31009999999242,
+     "cpu": 109.375,
+     "peak": 12.609375,
+     "answer": "7e072a8100eab3fb4b79b87b98fad78d118bdb94828849a25fc5144d08661b4a"
+    },
+    {
+     "wall": 105.15329999998357,
+     "cpu": 93.75,
+     "peak": 12.625,
+     "answer": "7e072a8100eab3fb4b79b87b98fad78d118bdb94828849a25fc5144d08661b4a"
+    },
+    {
+     "wall": 104.74039999996876,
+     "cpu": 93.75,
+     "peak": 12.5703125,
+     "answer": "7e072a8100eab3fb4b79b87b98fad78d118bdb94828849a25fc5144d08661b4a"
+    },
+    {
+     "wall": 104.61599999996452,
+     "cpu": 109.375,
+     "peak": 12.59765625,
+     "answer": "7e072a8100eab3fb4b79b87b98fad78d118bdb94828849a25fc5144d08661b4a"
+    },
+    {
+     "wall": 104.38490000001366,
+     "cpu": 109.375,
+     "peak": 12.6328125,
+     "answer": "7e072a8100eab3fb4b79b87b98fad78d118bdb94828849a25fc5144d08661b4a"
+    },
+    {
+     "wall": 104.31770000002416,
+     "cpu": 93.75,
+     "peak": 12.62109375,
+     "answer": "7e072a8100eab3fb4b79b87b98fad78d118bdb94828849a25fc5144d08661b4a"
+    },
+    {
+     "wall": 106.02510000001075,
+     "cpu": 93.75,
+     "peak": 12.63671875,
+     "answer": "7e072a8100eab3fb4b79b87b98fad78d118bdb94828849a25fc5144d08661b4a"
+    },
+    {
+     "wall": 116.98109999997541,
+     "cpu": 125.0,
+     "peak": 12.6484375,
+     "answer": "7e072a8100eab3fb4b79b87b98fad78d118bdb94828849a25fc5144d08661b4a"
+    },
+    {
+     "wall": 104.81490000006488,
+     "cpu": 93.75,
+     "peak": 12.609375,
+     "answer": "7e072a8100eab3fb4b79b87b98fad78d118bdb94828849a25fc5144d08661b4a"
+    }
+   ],
+   "rust: toml, borrowed": [
+    {
+     "wall": 79.63010000003123,
+     "cpu": 78.125,
+     "peak": 12.2734375,
+     "answer": "7e072a8100eab3fb4b79b87b98fad78d118bdb94828849a25fc5144d08661b4a"
+    },
+    {
+     "wall": 75.32149999997273,
+     "cpu": 78.125,
+     "peak": 12.24609375,
+     "answer": "7e072a8100eab3fb4b79b87b98fad78d118bdb94828849a25fc5144d08661b4a"
+    },
+    {
+     "wall": 75.62810000001718,
+     "cpu": 62.5,
+     "peak": 12.2265625,
+     "answer": "7e072a8100eab3fb4b79b87b98fad78d118bdb94828849a25fc5144d08661b4a"
+    },
+    {
+     "wall": 77.52010000001519,
+     "cpu": 78.125,
+     "peak": 12.22265625,
+     "answer": "7e072a8100eab3fb4b79b87b98fad78d118bdb94828849a25fc5144d08661b4a"
+    },
+    {
+     "wall": 76.7699000000448,
+     "cpu": 78.125,
+     "peak": 12.2578125,
+     "answer": "7e072a8100eab3fb4b79b87b98fad78d118bdb94828849a25fc5144d08661b4a"
+    },
+    {
+     "wall": 75.52880000002915,
+     "cpu": 78.125,
+     "peak": 12.23046875,
+     "answer": "7e072a8100eab3fb4b79b87b98fad78d118bdb94828849a25fc5144d08661b4a"
+    },
+    {
+     "wall": 75.31329999994796,
+     "cpu": 78.125,
+     "peak": 12.22265625,
+     "answer": "7e072a8100eab3fb4b79b87b98fad78d118bdb94828849a25fc5144d08661b4a"
+    },
+    {
+     "wall": 76.17390000007163,
+     "cpu": 62.5,
+     "peak": 12.2578125,
+     "answer": "7e072a8100eab3fb4b79b87b98fad78d118bdb94828849a25fc5144d08661b4a"
+    },
+    {
+     "wall": 78.66760000001705,
+     "cpu": 78.125,
+     "peak": 12.2109375,
+     "answer": "7e072a8100eab3fb4b79b87b98fad78d118bdb94828849a25fc5144d08661b4a"
+    },
+    {
+     "wall": 77.13869999997769,
+     "cpu": 78.125,
+     "peak": 12.24609375,
+     "answer": "7e072a8100eab3fb4b79b87b98fad78d118bdb94828849a25fc5144d08661b4a"
+    }
+   ],
+   "rust: toml_edit": [
+    {
+     "wall": 155.46819999997297,
+     "cpu": 140.625,
+     "peak": 17.40625,
+     "answer": "7e072a8100eab3fb4b79b87b98fad78d118bdb94828849a25fc5144d08661b4a"
+    },
+    {
+     "wall": 164.77999999995063,
+     "cpu": 156.25,
+     "peak": 17.4375,
+     "answer": "7e072a8100eab3fb4b79b87b98fad78d118bdb94828849a25fc5144d08661b4a"
+    },
+    {
+     "wall": 156.9997000000285,
+     "cpu": 156.25,
+     "peak": 17.3984375,
+     "answer": "7e072a8100eab3fb4b79b87b98fad78d118bdb94828849a25fc5144d08661b4a"
+    },
+    {
+     "wall": 162.08000000005995,
+     "cpu": 140.625,
+     "peak": 17.421875,
+     "answer": "7e072a8100eab3fb4b79b87b98fad78d118bdb94828849a25fc5144d08661b4a"
+    },
+    {
+     "wall": 162.57659999996577,
+     "cpu": 156.25,
+     "peak": 17.4140625,
+     "answer": "7e072a8100eab3fb4b79b87b98fad78d118bdb94828849a25fc5144d08661b4a"
+    },
+    {
+     "wall": 156.06370000000425,
+     "cpu": 156.25,
+     "peak": 17.421875,
+     "answer": "7e072a8100eab3fb4b79b87b98fad78d118bdb94828849a25fc5144d08661b4a"
+    },
+    {
+     "wall": 156.82460000004994,
+     "cpu": 156.25,
+     "peak": 17.3984375,
+     "answer": "7e072a8100eab3fb4b79b87b98fad78d118bdb94828849a25fc5144d08661b4a"
+    },
+    {
+     "wall": 158.80440000000817,
+     "cpu": 171.875,
+     "peak": 17.4375,
+     "answer": "7e072a8100eab3fb4b79b87b98fad78d118bdb94828849a25fc5144d08661b4a"
+    },
+    {
+     "wall": 168.58079999997244,
+     "cpu": 171.875,
+     "peak": 17.41796875,
+     "answer": "7e072a8100eab3fb4b79b87b98fad78d118bdb94828849a25fc5144d08661b4a"
+    },
+    {
+     "wall": 155.44629999999415,
+     "cpu": 156.25,
+     "peak": 17.41796875,
+     "answer": "7e072a8100eab3fb4b79b87b98fad78d118bdb94828849a25fc5144d08661b4a"
+    }
+   ]
+  },
+  "toml: ten lock files, 5 times": {
+   "blood": [
+    {
+     "wall": 47.67709999998715,
+     "cpu": 46.875,
+     "peak": 9.203125,
+     "answer": "f1e71e234c29f553a7d02290b2dd3db2cd5672266033a0c43c7fa1b8496e04db"
+    },
+    {
+     "wall": 47.49949999995806,
+     "cpu": 46.875,
+     "peak": 9.1328125,
+     "answer": "f1e71e234c29f553a7d02290b2dd3db2cd5672266033a0c43c7fa1b8496e04db"
+    },
+    {
+     "wall": 48.20180000001528,
+     "cpu": 46.875,
+     "peak": 9.13671875,
+     "answer": "f1e71e234c29f553a7d02290b2dd3db2cd5672266033a0c43c7fa1b8496e04db"
+    },
+    {
+     "wall": 47.723000000019056,
+     "cpu": 46.875,
+     "peak": 9.1796875,
+     "answer": "f1e71e234c29f553a7d02290b2dd3db2cd5672266033a0c43c7fa1b8496e04db"
+    },
+    {
+     "wall": 47.739999999976135,
+     "cpu": 46.875,
+     "peak": 9.1484375,
+     "answer": "f1e71e234c29f553a7d02290b2dd3db2cd5672266033a0c43c7fa1b8496e04db"
+    },
+    {
+     "wall": 48.69819999998981,
+     "cpu": 46.875,
+     "peak": 9.15234375,
+     "answer": "f1e71e234c29f553a7d02290b2dd3db2cd5672266033a0c43c7fa1b8496e04db"
+    },
+    {
+     "wall": 52.73139999997056,
+     "cpu": 46.875,
+     "peak": 9.1328125,
+     "answer": "f1e71e234c29f553a7d02290b2dd3db2cd5672266033a0c43c7fa1b8496e04db"
+    },
+    {
+     "wall": 48.1948999999986,
+     "cpu": 46.875,
+     "peak": 9.140625,
+     "answer": "f1e71e234c29f553a7d02290b2dd3db2cd5672266033a0c43c7fa1b8496e04db"
+    },
+    {
+     "wall": 47.051699999997254,
+     "cpu": 46.875,
+     "peak": 9.1484375,
+     "answer": "f1e71e234c29f553a7d02290b2dd3db2cd5672266033a0c43c7fa1b8496e04db"
+    },
+    {
+     "wall": 48.16500000003998,
+     "cpu": 46.875,
+     "peak": 9.13671875,
+     "answer": "f1e71e234c29f553a7d02290b2dd3db2cd5672266033a0c43c7fa1b8496e04db"
+    }
+   ],
+   "blood thin": [
+    {
+     "wall": 48.05430000010347,
+     "cpu": 46.875,
+     "peak": 9.203125,
+     "answer": "f1e71e234c29f553a7d02290b2dd3db2cd5672266033a0c43c7fa1b8496e04db"
+    },
+    {
+     "wall": 48.20570000003954,
+     "cpu": 46.875,
+     "peak": 9.171875,
+     "answer": "f1e71e234c29f553a7d02290b2dd3db2cd5672266033a0c43c7fa1b8496e04db"
+    },
+    {
+     "wall": 48.80379999997331,
+     "cpu": 46.875,
+     "peak": 9.1796875,
+     "answer": "f1e71e234c29f553a7d02290b2dd3db2cd5672266033a0c43c7fa1b8496e04db"
+    },
+    {
+     "wall": 48.1300999999803,
+     "cpu": 46.875,
+     "peak": 9.15625,
+     "answer": "f1e71e234c29f553a7d02290b2dd3db2cd5672266033a0c43c7fa1b8496e04db"
+    },
+    {
+     "wall": 47.8729999999814,
+     "cpu": 46.875,
+     "peak": 9.21875,
+     "answer": "f1e71e234c29f553a7d02290b2dd3db2cd5672266033a0c43c7fa1b8496e04db"
+    },
+    {
+     "wall": 47.721499999966,
+     "cpu": 46.875,
+     "peak": 9.1953125,
+     "answer": "f1e71e234c29f553a7d02290b2dd3db2cd5672266033a0c43c7fa1b8496e04db"
+    },
+    {
+     "wall": 47.62029999994866,
+     "cpu": 46.875,
+     "peak": 9.16015625,
+     "answer": "f1e71e234c29f553a7d02290b2dd3db2cd5672266033a0c43c7fa1b8496e04db"
+    },
+    {
+     "wall": 48.41980000003332,
+     "cpu": 46.875,
+     "peak": 9.18359375,
+     "answer": "f1e71e234c29f553a7d02290b2dd3db2cd5672266033a0c43c7fa1b8496e04db"
+    },
+    {
+     "wall": 47.31390000006286,
+     "cpu": 46.875,
+     "peak": 9.21875,
+     "answer": "f1e71e234c29f553a7d02290b2dd3db2cd5672266033a0c43c7fa1b8496e04db"
+    },
+    {
+     "wall": 48.69800000005853,
+     "cpu": 46.875,
+     "peak": 9.1171875,
+     "answer": "f1e71e234c29f553a7d02290b2dd3db2cd5672266033a0c43c7fa1b8496e04db"
+    }
+   ],
+   "rust: toml": [
+    {
+     "wall": 208.7328999999727,
+     "cpu": 218.75,
+     "peak": 13.7578125,
+     "answer": "f1e71e234c29f553a7d02290b2dd3db2cd5672266033a0c43c7fa1b8496e04db"
+    },
+    {
+     "wall": 181.9458999999597,
+     "cpu": 171.875,
+     "peak": 13.74609375,
+     "answer": "f1e71e234c29f553a7d02290b2dd3db2cd5672266033a0c43c7fa1b8496e04db"
+    },
+    {
+     "wall": 179.98260000001665,
+     "cpu": 171.875,
+     "peak": 13.71875,
+     "answer": "f1e71e234c29f553a7d02290b2dd3db2cd5672266033a0c43c7fa1b8496e04db"
+    },
+    {
+     "wall": 186.54570000001058,
+     "cpu": 187.5,
+     "peak": 13.7578125,
+     "answer": "f1e71e234c29f553a7d02290b2dd3db2cd5672266033a0c43c7fa1b8496e04db"
+    },
+    {
+     "wall": 180.85329999996702,
+     "cpu": 187.5,
+     "peak": 13.7578125,
+     "answer": "f1e71e234c29f553a7d02290b2dd3db2cd5672266033a0c43c7fa1b8496e04db"
+    },
+    {
+     "wall": 183.9990000000853,
+     "cpu": 171.875,
+     "peak": 13.72265625,
+     "answer": "f1e71e234c29f553a7d02290b2dd3db2cd5672266033a0c43c7fa1b8496e04db"
+    },
+    {
+     "wall": 185.5467000000317,
+     "cpu": 187.5,
+     "peak": 13.73046875,
+     "answer": "f1e71e234c29f553a7d02290b2dd3db2cd5672266033a0c43c7fa1b8496e04db"
+    },
+    {
+     "wall": 182.24390000000312,
+     "cpu": 156.25,
+     "peak": 13.7734375,
+     "answer": "f1e71e234c29f553a7d02290b2dd3db2cd5672266033a0c43c7fa1b8496e04db"
+    },
+    {
+     "wall": 181.2887999999475,
+     "cpu": 187.5,
+     "peak": 13.74609375,
+     "answer": "f1e71e234c29f553a7d02290b2dd3db2cd5672266033a0c43c7fa1b8496e04db"
+    },
+    {
+     "wall": 182.10129999999936,
+     "cpu": 171.875,
+     "peak": 13.75390625,
+     "answer": "f1e71e234c29f553a7d02290b2dd3db2cd5672266033a0c43c7fa1b8496e04db"
+    }
+   ],
+   "rust: toml, borrowed": [
+    {
+     "wall": 136.55130000006466,
+     "cpu": 125.0,
+     "peak": 13.49609375,
+     "answer": "f1e71e234c29f553a7d02290b2dd3db2cd5672266033a0c43c7fa1b8496e04db"
+    },
+    {
+     "wall": 133.91549999994368,
+     "cpu": 140.625,
+     "peak": 13.515625,
+     "answer": "f1e71e234c29f553a7d02290b2dd3db2cd5672266033a0c43c7fa1b8496e04db"
+    },
+    {
+     "wall": 135.09799999997085,
+     "cpu": 140.625,
+     "peak": 13.4921875,
+     "answer": "f1e71e234c29f553a7d02290b2dd3db2cd5672266033a0c43c7fa1b8496e04db"
+    },
+    {
+     "wall": 133.77779999996164,
+     "cpu": 125.0,
+     "peak": 13.51171875,
+     "answer": "f1e71e234c29f553a7d02290b2dd3db2cd5672266033a0c43c7fa1b8496e04db"
+    },
+    {
+     "wall": 133.90860000004068,
+     "cpu": 140.625,
+     "peak": 13.52734375,
+     "answer": "f1e71e234c29f553a7d02290b2dd3db2cd5672266033a0c43c7fa1b8496e04db"
+    },
+    {
+     "wall": 132.45629999994435,
+     "cpu": 140.625,
+     "peak": 13.515625,
+     "answer": "f1e71e234c29f553a7d02290b2dd3db2cd5672266033a0c43c7fa1b8496e04db"
+    },
+    {
+     "wall": 133.09540000000197,
+     "cpu": 125.0,
+     "peak": 13.5,
+     "answer": "f1e71e234c29f553a7d02290b2dd3db2cd5672266033a0c43c7fa1b8496e04db"
+    },
+    {
+     "wall": 135.8845999999403,
+     "cpu": 125.0,
+     "peak": 13.55859375,
+     "answer": "f1e71e234c29f553a7d02290b2dd3db2cd5672266033a0c43c7fa1b8496e04db"
+    },
+    {
+     "wall": 140.5793999999787,
+     "cpu": 140.625,
+     "peak": 13.5546875,
+     "answer": "f1e71e234c29f553a7d02290b2dd3db2cd5672266033a0c43c7fa1b8496e04db"
+    },
+    {
+     "wall": 132.09099999994578,
+     "cpu": 140.625,
+     "peak": 13.56640625,
+     "answer": "f1e71e234c29f553a7d02290b2dd3db2cd5672266033a0c43c7fa1b8496e04db"
+    }
+   ],
+   "rust: toml_edit": [
+    {
+     "wall": 276.65109999998094,
+     "cpu": 265.625,
+     "peak": 18.65625,
+     "answer": "f1e71e234c29f553a7d02290b2dd3db2cd5672266033a0c43c7fa1b8496e04db"
+    },
+    {
+     "wall": 278.9120999999568,
+     "cpu": 281.25,
+     "peak": 18.69140625,
+     "answer": "f1e71e234c29f553a7d02290b2dd3db2cd5672266033a0c43c7fa1b8496e04db"
+    },
+    {
+     "wall": 281.1230999999452,
+     "cpu": 281.25,
+     "peak": 18.69921875,
+     "answer": "f1e71e234c29f553a7d02290b2dd3db2cd5672266033a0c43c7fa1b8496e04db"
+    },
+    {
+     "wall": 276.7546999999695,
+     "cpu": 281.25,
+     "peak": 18.71875,
+     "answer": "f1e71e234c29f553a7d02290b2dd3db2cd5672266033a0c43c7fa1b8496e04db"
+    },
+    {
+     "wall": 277.7092999999695,
+     "cpu": 265.625,
+     "peak": 18.71484375,
+     "answer": "f1e71e234c29f553a7d02290b2dd3db2cd5672266033a0c43c7fa1b8496e04db"
+    },
+    {
+     "wall": 278.16470000004756,
+     "cpu": 265.625,
+     "peak": 18.7265625,
+     "answer": "f1e71e234c29f553a7d02290b2dd3db2cd5672266033a0c43c7fa1b8496e04db"
+    },
+    {
+     "wall": 276.4024000000518,
+     "cpu": 265.625,
+     "peak": 18.71484375,
+     "answer": "f1e71e234c29f553a7d02290b2dd3db2cd5672266033a0c43c7fa1b8496e04db"
+    },
+    {
+     "wall": 274.8818999999685,
+     "cpu": 281.25,
+     "peak": 18.69921875,
+     "answer": "f1e71e234c29f553a7d02290b2dd3db2cd5672266033a0c43c7fa1b8496e04db"
+    },
+    {
+     "wall": 275.01649999999245,
+     "cpu": 296.875,
+     "peak": 18.75,
+     "answer": "f1e71e234c29f553a7d02290b2dd3db2cd5672266033a0c43c7fa1b8496e04db"
+    },
+    {
+     "wall": 277.40399999993315,
+     "cpu": 265.625,
+     "peak": 18.671875,
+     "answer": "f1e71e234c29f553a7d02290b2dd3db2cd5672266033a0c43c7fa1b8496e04db"
+    }
+   ]
+  },
+  "toml: manifests, 20 times": {
+   "blood": [
+    {
+     "wall": 25.87770000002365,
+     "cpu": 31.25,
+     "peak": 4.81640625,
+     "answer": "c6b3a751e560b14a259f9c05dd61520bd3cd282e0dfe8f4a798d17acc967bc58"
+    },
+    {
+     "wall": 25.883799999974144,
+     "cpu": 15.625,
+     "peak": 4.82421875,
+     "answer": "c6b3a751e560b14a259f9c05dd61520bd3cd282e0dfe8f4a798d17acc967bc58"
+    },
+    {
+     "wall": 26.260900000011134,
+     "cpu": 31.25,
+     "peak": 4.83203125,
+     "answer": "c6b3a751e560b14a259f9c05dd61520bd3cd282e0dfe8f4a798d17acc967bc58"
+    },
+    {
+     "wall": 26.220699999953467,
+     "cpu": 15.625,
+     "peak": 4.828125,
+     "answer": "c6b3a751e560b14a259f9c05dd61520bd3cd282e0dfe8f4a798d17acc967bc58"
+    },
+    {
+     "wall": 25.696900000070855,
+     "cpu": 62.5,
+     "peak": 4.8203125,
+     "answer": "c6b3a751e560b14a259f9c05dd61520bd3cd282e0dfe8f4a798d17acc967bc58"
+    },
+    {
+     "wall": 26.607199999943987,
+     "cpu": 15.625,
+     "peak": 4.81640625,
+     "answer": "c6b3a751e560b14a259f9c05dd61520bd3cd282e0dfe8f4a798d17acc967bc58"
+    },
+    {
+     "wall": 26.073799999949188,
+     "cpu": 31.25,
+     "peak": 4.8203125,
+     "answer": "c6b3a751e560b14a259f9c05dd61520bd3cd282e0dfe8f4a798d17acc967bc58"
+    },
+    {
+     "wall": 26.439299999992727,
+     "cpu": 31.25,
+     "peak": 4.82421875,
+     "answer": "c6b3a751e560b14a259f9c05dd61520bd3cd282e0dfe8f4a798d17acc967bc58"
+    },
+    {
+     "wall": 25.89019999993525,
+     "cpu": 31.25,
+     "peak": 4.82421875,
+     "answer": "c6b3a751e560b14a259f9c05dd61520bd3cd282e0dfe8f4a798d17acc967bc58"
+    },
+    {
+     "wall": 26.788699999997334,
+     "cpu": 31.25,
+     "peak": 4.8203125,
+     "answer": "c6b3a751e560b14a259f9c05dd61520bd3cd282e0dfe8f4a798d17acc967bc58"
+    }
+   ],
+   "blood thin": [
+    {
+     "wall": 25.792200000068988,
+     "cpu": 31.25,
+     "peak": 4.83203125,
+     "answer": "c6b3a751e560b14a259f9c05dd61520bd3cd282e0dfe8f4a798d17acc967bc58"
+    },
+    {
+     "wall": 26.309100000048602,
+     "cpu": 15.625,
+     "peak": 4.85546875,
+     "answer": "c6b3a751e560b14a259f9c05dd61520bd3cd282e0dfe8f4a798d17acc967bc58"
+    },
+    {
+     "wall": 26.02949999993598,
+     "cpu": 15.625,
+     "peak": 4.84375,
+     "answer": "c6b3a751e560b14a259f9c05dd61520bd3cd282e0dfe8f4a798d17acc967bc58"
+    },
+    {
+     "wall": 26.47479999995994,
+     "cpu": 31.25,
+     "peak": 4.83984375,
+     "answer": "c6b3a751e560b14a259f9c05dd61520bd3cd282e0dfe8f4a798d17acc967bc58"
+    },
+    {
+     "wall": 26.098199999978533,
+     "cpu": 31.25,
+     "peak": 4.85546875,
+     "answer": "c6b3a751e560b14a259f9c05dd61520bd3cd282e0dfe8f4a798d17acc967bc58"
+    },
+    {
+     "wall": 26.805499999909443,
+     "cpu": 31.25,
+     "peak": 4.84765625,
+     "answer": "c6b3a751e560b14a259f9c05dd61520bd3cd282e0dfe8f4a798d17acc967bc58"
+    },
+    {
+     "wall": 25.793700000008357,
+     "cpu": 31.25,
+     "peak": 4.84375,
+     "answer": "c6b3a751e560b14a259f9c05dd61520bd3cd282e0dfe8f4a798d17acc967bc58"
+    },
+    {
+     "wall": 26.38400000000729,
+     "cpu": 15.625,
+     "peak": 4.8515625,
+     "answer": "c6b3a751e560b14a259f9c05dd61520bd3cd282e0dfe8f4a798d17acc967bc58"
+    },
+    {
+     "wall": 25.803099999961887,
+     "cpu": 15.625,
+     "peak": 4.83984375,
+     "answer": "c6b3a751e560b14a259f9c05dd61520bd3cd282e0dfe8f4a798d17acc967bc58"
+    },
+    {
+     "wall": 26.59619999997176,
+     "cpu": 31.25,
+     "peak": 4.85546875,
+     "answer": "c6b3a751e560b14a259f9c05dd61520bd3cd282e0dfe8f4a798d17acc967bc58"
+    }
+   ],
+   "rust: toml": [
+    {
+     "wall": 119.99179999997978,
+     "cpu": 109.375,
+     "peak": 5.4453125,
+     "answer": "c6b3a751e560b14a259f9c05dd61520bd3cd282e0dfe8f4a798d17acc967bc58"
+    },
+    {
+     "wall": 121.07190000006085,
+     "cpu": 125.0,
+     "peak": 5.44140625,
+     "answer": "c6b3a751e560b14a259f9c05dd61520bd3cd282e0dfe8f4a798d17acc967bc58"
+    },
+    {
+     "wall": 115.72239999998146,
+     "cpu": 109.375,
+     "peak": 5.4375,
+     "answer": "c6b3a751e560b14a259f9c05dd61520bd3cd282e0dfe8f4a798d17acc967bc58"
+    },
+    {
+     "wall": 116.66379999996934,
+     "cpu": 109.375,
+     "peak": 5.265625,
+     "answer": "c6b3a751e560b14a259f9c05dd61520bd3cd282e0dfe8f4a798d17acc967bc58"
+    },
+    {
+     "wall": 115.80989999993108,
+     "cpu": 109.375,
+     "peak": 5.4453125,
+     "answer": "c6b3a751e560b14a259f9c05dd61520bd3cd282e0dfe8f4a798d17acc967bc58"
+    },
+    {
+     "wall": 116.39150000007703,
+     "cpu": 125.0,
+     "peak": 5.4453125,
+     "answer": "c6b3a751e560b14a259f9c05dd61520bd3cd282e0dfe8f4a798d17acc967bc58"
+    },
+    {
+     "wall": 115.88460000007217,
+     "cpu": 109.375,
+     "peak": 5.26953125,
+     "answer": "c6b3a751e560b14a259f9c05dd61520bd3cd282e0dfe8f4a798d17acc967bc58"
+    },
+    {
+     "wall": 116.6477000000441,
+     "cpu": 125.0,
+     "peak": 5.2578125,
+     "answer": "c6b3a751e560b14a259f9c05dd61520bd3cd282e0dfe8f4a798d17acc967bc58"
+    },
+    {
+     "wall": 114.95650000006208,
+     "cpu": 125.0,
+     "peak": 5.27734375,
+     "answer": "c6b3a751e560b14a259f9c05dd61520bd3cd282e0dfe8f4a798d17acc967bc58"
+    },
+    {
+     "wall": 117.95930000005228,
+     "cpu": 109.375,
+     "peak": 5.265625,
+     "answer": "c6b3a751e560b14a259f9c05dd61520bd3cd282e0dfe8f4a798d17acc967bc58"
+    }
+   ],
+   "rust: toml, borrowed": [
+    {
+     "wall": 83.79150000007485,
+     "cpu": 93.75,
+     "peak": 5.10546875,
+     "answer": "c6b3a751e560b14a259f9c05dd61520bd3cd282e0dfe8f4a798d17acc967bc58"
+    },
+    {
+     "wall": 83.62079999994876,
+     "cpu": 78.125,
+     "peak": 5.09765625,
+     "answer": "c6b3a751e560b14a259f9c05dd61520bd3cd282e0dfe8f4a798d17acc967bc58"
+    },
+    {
+     "wall": 84.8887999999306,
+     "cpu": 78.125,
+     "peak": 5.09765625,
+     "answer": "c6b3a751e560b14a259f9c05dd61520bd3cd282e0dfe8f4a798d17acc967bc58"
+    },
+    {
+     "wall": 83.25950000005378,
+     "cpu": 78.125,
+     "peak": 5.1015625,
+     "answer": "c6b3a751e560b14a259f9c05dd61520bd3cd282e0dfe8f4a798d17acc967bc58"
+    },
+    {
+     "wall": 85.60339999996813,
+     "cpu": 93.75,
+     "peak": 5.1015625,
+     "answer": "c6b3a751e560b14a259f9c05dd61520bd3cd282e0dfe8f4a798d17acc967bc58"
+    },
+    {
+     "wall": 85.02419999990707,
+     "cpu": 78.125,
+     "peak": 5.09765625,
+     "answer": "c6b3a751e560b14a259f9c05dd61520bd3cd282e0dfe8f4a798d17acc967bc58"
+    },
+    {
+     "wall": 82.73930000007113,
+     "cpu": 78.125,
+     "peak": 5.14453125,
+     "answer": "c6b3a751e560b14a259f9c05dd61520bd3cd282e0dfe8f4a798d17acc967bc58"
+    },
+    {
+     "wall": 83.15830000003643,
+     "cpu": 78.125,
+     "peak": 5.09765625,
+     "answer": "c6b3a751e560b14a259f9c05dd61520bd3cd282e0dfe8f4a798d17acc967bc58"
+    },
+    {
+     "wall": 83.72560000009344,
+     "cpu": 78.125,
+     "peak": 5.09765625,
+     "answer": "c6b3a751e560b14a259f9c05dd61520bd3cd282e0dfe8f4a798d17acc967bc58"
+    },
+    {
+     "wall": 82.81379999993987,
+     "cpu": 78.125,
+     "peak": 5.11328125,
+     "answer": "c6b3a751e560b14a259f9c05dd61520bd3cd282e0dfe8f4a798d17acc967bc58"
+    }
+   ],
+   "rust: toml_edit": [
+    {
+     "wall": 148.58370000001742,
+     "cpu": 140.625,
+     "peak": 5.91796875,
+     "answer": "c6b3a751e560b14a259f9c05dd61520bd3cd282e0dfe8f4a798d17acc967bc58"
+    },
+    {
+     "wall": 146.30140000008396,
+     "cpu": 156.25,
+     "peak": 5.86328125,
+     "answer": "c6b3a751e560b14a259f9c05dd61520bd3cd282e0dfe8f4a798d17acc967bc58"
+    },
+    {
+     "wall": 143.33300000009785,
+     "cpu": 156.25,
+     "peak": 5.81640625,
+     "answer": "c6b3a751e560b14a259f9c05dd61520bd3cd282e0dfe8f4a798d17acc967bc58"
+    },
+    {
+     "wall": 149.72710000006373,
+     "cpu": 140.625,
+     "peak": 5.9140625,
+     "answer": "c6b3a751e560b14a259f9c05dd61520bd3cd282e0dfe8f4a798d17acc967bc58"
+    },
+    {
+     "wall": 142.68070000002808,
+     "cpu": 140.625,
+     "peak": 5.8515625,
+     "answer": "c6b3a751e560b14a259f9c05dd61520bd3cd282e0dfe8f4a798d17acc967bc58"
+    },
+    {
+     "wall": 143.84860000006938,
+     "cpu": 140.625,
+     "peak": 5.81640625,
+     "answer": "c6b3a751e560b14a259f9c05dd61520bd3cd282e0dfe8f4a798d17acc967bc58"
+    },
+    {
+     "wall": 142.94230000007246,
+     "cpu": 156.25,
+     "peak": 5.82421875,
+     "answer": "c6b3a751e560b14a259f9c05dd61520bd3cd282e0dfe8f4a798d17acc967bc58"
+    },
+    {
+     "wall": 145.5881000000545,
+     "cpu": 140.625,
+     "peak": 5.90625,
+     "answer": "c6b3a751e560b14a259f9c05dd61520bd3cd282e0dfe8f4a798d17acc967bc58"
+    },
+    {
+     "wall": 144.14269999997487,
+     "cpu": 140.625,
+     "peak": 5.85546875,
+     "answer": "c6b3a751e560b14a259f9c05dd61520bd3cd282e0dfe8f4a798d17acc967bc58"
+    },
+    {
+     "wall": 144.2732000000433,
+     "cpu": 140.625,
+     "peak": 5.87890625,
+     "answer": "c6b3a751e560b14a259f9c05dd61520bd3cd282e0dfe8f4a798d17acc967bc58"
+    }
+   ]
+  },
+  "toml: a file of 3 MB with every kind of value": {
+   "blood": [
+    {
+     "wall": 35.867700000039804,
+     "cpu": 31.25,
+     "peak": 34.32421875,
+     "answer": "4ebfd87f003055b82ca053efeacce396879e916c41a3b126e9212e13733bb662"
+    },
+    {
+     "wall": 36.453400000027614,
+     "cpu": 46.875,
+     "peak": 34.27734375,
+     "answer": "4ebfd87f003055b82ca053efeacce396879e916c41a3b126e9212e13733bb662"
+    },
+    {
+     "wall": 36.2032000000454,
+     "cpu": 31.25,
+     "peak": 34.3515625,
+     "answer": "4ebfd87f003055b82ca053efeacce396879e916c41a3b126e9212e13733bb662"
+    },
+    {
+     "wall": 38.412100000073224,
+     "cpu": 31.25,
+     "peak": 34.32421875,
+     "answer": "4ebfd87f003055b82ca053efeacce396879e916c41a3b126e9212e13733bb662"
+    },
+    {
+     "wall": 36.39820000000782,
+     "cpu": 31.25,
+     "peak": 34.28515625,
+     "answer": "4ebfd87f003055b82ca053efeacce396879e916c41a3b126e9212e13733bb662"
+    },
+    {
+     "wall": 35.712799999942035,
+     "cpu": 31.25,
+     "peak": 34.35546875,
+     "answer": "4ebfd87f003055b82ca053efeacce396879e916c41a3b126e9212e13733bb662"
+    },
+    {
+     "wall": 36.20869999997467,
+     "cpu": 31.25,
+     "peak": 34.3125,
+     "answer": "4ebfd87f003055b82ca053efeacce396879e916c41a3b126e9212e13733bb662"
+    },
+    {
+     "wall": 36.14750000008371,
+     "cpu": 31.25,
+     "peak": 34.265625,
+     "answer": "4ebfd87f003055b82ca053efeacce396879e916c41a3b126e9212e13733bb662"
+    },
+    {
+     "wall": 35.924000000022716,
+     "cpu": 31.25,
+     "peak": 34.3203125,
+     "answer": "4ebfd87f003055b82ca053efeacce396879e916c41a3b126e9212e13733bb662"
+    },
+    {
+     "wall": 36.23389999995652,
+     "cpu": 46.875,
+     "peak": 34.2421875,
+     "answer": "4ebfd87f003055b82ca053efeacce396879e916c41a3b126e9212e13733bb662"
+    }
+   ],
+   "blood thin": [
+    {
+     "wall": 35.33370000002378,
+     "cpu": 31.25,
+     "peak": 34.4140625,
+     "answer": "4ebfd87f003055b82ca053efeacce396879e916c41a3b126e9212e13733bb662"
+    },
+    {
+     "wall": 36.94399999994857,
+     "cpu": 31.25,
+     "peak": 34.2890625,
+     "answer": "4ebfd87f003055b82ca053efeacce396879e916c41a3b126e9212e13733bb662"
+    },
+    {
+     "wall": 36.02489999991576,
+     "cpu": 31.25,
+     "peak": 34.3515625,
+     "answer": "4ebfd87f003055b82ca053efeacce396879e916c41a3b126e9212e13733bb662"
+    },
+    {
+     "wall": 36.17080000003625,
+     "cpu": 46.875,
+     "peak": 34.34765625,
+     "answer": "4ebfd87f003055b82ca053efeacce396879e916c41a3b126e9212e13733bb662"
+    },
+    {
+     "wall": 35.59480000001258,
+     "cpu": 46.875,
+     "peak": 34.38671875,
+     "answer": "4ebfd87f003055b82ca053efeacce396879e916c41a3b126e9212e13733bb662"
+    },
+    {
+     "wall": 36.90149999999903,
+     "cpu": 31.25,
+     "peak": 34.390625,
+     "answer": "4ebfd87f003055b82ca053efeacce396879e916c41a3b126e9212e13733bb662"
+    },
+    {
+     "wall": 35.57660000001306,
+     "cpu": 31.25,
+     "peak": 34.30859375,
+     "answer": "4ebfd87f003055b82ca053efeacce396879e916c41a3b126e9212e13733bb662"
+    },
+    {
+     "wall": 36.66129999999157,
+     "cpu": 31.25,
+     "peak": 34.29296875,
+     "answer": "4ebfd87f003055b82ca053efeacce396879e916c41a3b126e9212e13733bb662"
+    },
+    {
+     "wall": 35.5630999999903,
+     "cpu": 31.25,
+     "peak": 34.234375,
+     "answer": "4ebfd87f003055b82ca053efeacce396879e916c41a3b126e9212e13733bb662"
+    },
+    {
+     "wall": 37.17600000004495,
+     "cpu": 31.25,
+     "peak": 34.3671875,
+     "answer": "4ebfd87f003055b82ca053efeacce396879e916c41a3b126e9212e13733bb662"
+    }
+   ],
+   "rust: toml": [
+    {
+     "wall": 157.95669999999973,
+     "cpu": 156.25,
+     "peak": 108.4140625,
+     "answer": "4ebfd87f003055b82ca053efeacce396879e916c41a3b126e9212e13733bb662"
+    },
+    {
+     "wall": 164.8317000000361,
+     "cpu": 156.25,
+     "peak": 108.41015625,
+     "answer": "4ebfd87f003055b82ca053efeacce396879e916c41a3b126e9212e13733bb662"
+    },
+    {
+     "wall": 152.08189999998467,
+     "cpu": 156.25,
+     "peak": 108.33984375,
+     "answer": "4ebfd87f003055b82ca053efeacce396879e916c41a3b126e9212e13733bb662"
+    },
+    {
+     "wall": 155.66309999996975,
+     "cpu": 171.875,
+     "peak": 108.3984375,
+     "answer": "4ebfd87f003055b82ca053efeacce396879e916c41a3b126e9212e13733bb662"
+    },
+    {
+     "wall": 149.77439999995568,
+     "cpu": 140.625,
+     "peak": 108.390625,
+     "answer": "4ebfd87f003055b82ca053efeacce396879e916c41a3b126e9212e13733bb662"
+    },
+    {
+     "wall": 150.54759999998168,
+     "cpu": 156.25,
+     "peak": 108.37890625,
+     "answer": "4ebfd87f003055b82ca053efeacce396879e916c41a3b126e9212e13733bb662"
+    },
+    {
+     "wall": 148.73080000006667,
+     "cpu": 171.875,
+     "peak": 108.390625,
+     "answer": "4ebfd87f003055b82ca053efeacce396879e916c41a3b126e9212e13733bb662"
+    },
+    {
+     "wall": 151.62259999999605,
+     "cpu": 156.25,
+     "peak": 108.38671875,
+     "answer": "4ebfd87f003055b82ca053efeacce396879e916c41a3b126e9212e13733bb662"
+    },
+    {
+     "wall": 152.4004000000332,
+     "cpu": 156.25,
+     "peak": 108.42578125,
+     "answer": "4ebfd87f003055b82ca053efeacce396879e916c41a3b126e9212e13733bb662"
+    },
+    {
+     "wall": 154.7861000000239,
+     "cpu": 156.25,
+     "peak": 108.40625,
+     "answer": "4ebfd87f003055b82ca053efeacce396879e916c41a3b126e9212e13733bb662"
+    }
+   ],
+   "rust: toml, borrowed": [
+    {
+     "wall": 117.43609999996352,
+     "cpu": 109.375,
+     "peak": 108.35546875,
+     "answer": "4ebfd87f003055b82ca053efeacce396879e916c41a3b126e9212e13733bb662"
+    },
+    {
+     "wall": 116.41810000003261,
+     "cpu": 109.375,
+     "peak": 108.3359375,
+     "answer": "4ebfd87f003055b82ca053efeacce396879e916c41a3b126e9212e13733bb662"
+    },
+    {
+     "wall": 115.78759999997601,
+     "cpu": 109.375,
+     "peak": 108.41015625,
+     "answer": "4ebfd87f003055b82ca053efeacce396879e916c41a3b126e9212e13733bb662"
+    },
+    {
+     "wall": 116.98349999994662,
+     "cpu": 109.375,
+     "peak": 108.43359375,
+     "answer": "4ebfd87f003055b82ca053efeacce396879e916c41a3b126e9212e13733bb662"
+    },
+    {
+     "wall": 117.01500000003762,
+     "cpu": 125.0,
+     "peak": 108.43359375,
+     "answer": "4ebfd87f003055b82ca053efeacce396879e916c41a3b126e9212e13733bb662"
+    },
+    {
+     "wall": 116.39930000001186,
+     "cpu": 109.375,
+     "peak": 108.328125,
+     "answer": "4ebfd87f003055b82ca053efeacce396879e916c41a3b126e9212e13733bb662"
+    },
+    {
+     "wall": 118.0679000000282,
+     "cpu": 109.375,
+     "peak": 108.375,
+     "answer": "4ebfd87f003055b82ca053efeacce396879e916c41a3b126e9212e13733bb662"
+    },
+    {
+     "wall": 117.70300000000589,
+     "cpu": 109.375,
+     "peak": 108.33984375,
+     "answer": "4ebfd87f003055b82ca053efeacce396879e916c41a3b126e9212e13733bb662"
+    },
+    {
+     "wall": 121.29540000000816,
+     "cpu": 125.0,
+     "peak": 108.40625,
+     "answer": "4ebfd87f003055b82ca053efeacce396879e916c41a3b126e9212e13733bb662"
+    },
+    {
+     "wall": 120.50379999993766,
+     "cpu": 125.0,
+     "peak": 108.38671875,
+     "answer": "4ebfd87f003055b82ca053efeacce396879e916c41a3b126e9212e13733bb662"
+    }
+   ],
+   "rust: toml_edit": [
+    {
+     "wall": 243.64409999998315,
+     "cpu": 250.0,
+     "peak": 160.25,
+     "answer": "4ebfd87f003055b82ca053efeacce396879e916c41a3b126e9212e13733bb662"
+    },
+    {
+     "wall": 234.47840000005726,
+     "cpu": 234.375,
+     "peak": 160.12109375,
+     "answer": "4ebfd87f003055b82ca053efeacce396879e916c41a3b126e9212e13733bb662"
+    },
+    {
+     "wall": 237.32189999998354,
+     "cpu": 234.375,
+     "peak": 160.1875,
+     "answer": "4ebfd87f003055b82ca053efeacce396879e916c41a3b126e9212e13733bb662"
+    },
+    {
+     "wall": 235.3869000000941,
+     "cpu": 234.375,
+     "peak": 160.265625,
+     "answer": "4ebfd87f003055b82ca053efeacce396879e916c41a3b126e9212e13733bb662"
+    },
+    {
+     "wall": 244.0694000000576,
+     "cpu": 234.375,
+     "peak": 160.2890625,
+     "answer": "4ebfd87f003055b82ca053efeacce396879e916c41a3b126e9212e13733bb662"
+    },
+    {
+     "wall": 239.09819999994397,
+     "cpu": 250.0,
+     "peak": 160.13671875,
+     "answer": "4ebfd87f003055b82ca053efeacce396879e916c41a3b126e9212e13733bb662"
+    },
+    {
+     "wall": 238.7804000001097,
+     "cpu": 234.375,
+     "peak": 160.22265625,
+     "answer": "4ebfd87f003055b82ca053efeacce396879e916c41a3b126e9212e13733bb662"
+    },
+    {
+     "wall": 236.03239999999914,
+     "cpu": 218.75,
+     "peak": 160.16796875,
+     "answer": "4ebfd87f003055b82ca053efeacce396879e916c41a3b126e9212e13733bb662"
+    },
+    {
+     "wall": 236.9963999999527,
+     "cpu": 234.375,
+     "peak": 160.23828125,
+     "answer": "4ebfd87f003055b82ca053efeacce396879e916c41a3b126e9212e13733bb662"
+    },
+    {
+     "wall": 242.81010000004244,
+     "cpu": 218.75,
+     "peak": 160.15234375,
+     "answer": "4ebfd87f003055b82ca053efeacce396879e916c41a3b126e9212e13733bb662"
+    }
+   ]
+  },
+  "markdown: fifteen real documents": {
+   "blood": [
+    {
+     "wall": 74.29200000001401,
+     "cpu": 78.125,
+     "peak": 44.39453125,
+     "answer": "56093b81208a2b2594e1eaf683502a186ec2ac0ba65a74def0e52780adffea53"
+    },
+    {
+     "wall": 72.18990000001213,
+     "cpu": 62.5,
+     "peak": 44.31640625,
+     "answer": "56093b81208a2b2594e1eaf683502a186ec2ac0ba65a74def0e52780adffea53"
+    },
+    {
+     "wall": 70.64220000006571,
+     "cpu": 46.875,
+     "peak": 44.375,
+     "answer": "56093b81208a2b2594e1eaf683502a186ec2ac0ba65a74def0e52780adffea53"
+    },
+    {
+     "wall": 71.99649999995472,
+     "cpu": 46.875,
+     "peak": 44.3359375,
+     "answer": "56093b81208a2b2594e1eaf683502a186ec2ac0ba65a74def0e52780adffea53"
+    },
+    {
+     "wall": 71.87169999997423,
+     "cpu": 62.5,
+     "peak": 44.359375,
+     "answer": "56093b81208a2b2594e1eaf683502a186ec2ac0ba65a74def0e52780adffea53"
+    },
+    {
+     "wall": 71.78899999996702,
+     "cpu": 62.5,
+     "peak": 44.390625,
+     "answer": "56093b81208a2b2594e1eaf683502a186ec2ac0ba65a74def0e52780adffea53"
+    },
+    {
+     "wall": 71.67630000003555,
+     "cpu": 46.875,
+     "peak": 44.32421875,
+     "answer": "56093b81208a2b2594e1eaf683502a186ec2ac0ba65a74def0e52780adffea53"
+    },
+    {
+     "wall": 71.90860000002885,
+     "cpu": 46.875,
+     "peak": 44.54296875,
+     "answer": "56093b81208a2b2594e1eaf683502a186ec2ac0ba65a74def0e52780adffea53"
+    },
+    {
+     "wall": 71.7511000000286,
+     "cpu": 62.5,
+     "peak": 44.4921875,
+     "answer": "56093b81208a2b2594e1eaf683502a186ec2ac0ba65a74def0e52780adffea53"
+    },
+    {
+     "wall": 72.21630000003643,
+     "cpu": 62.5,
+     "peak": 44.4296875,
+     "answer": "56093b81208a2b2594e1eaf683502a186ec2ac0ba65a74def0e52780adffea53"
+    }
+   ],
+   "blood thin": [
+    {
+     "wall": 71.91569999997682,
+     "cpu": 46.875,
+     "peak": 44.52734375,
+     "answer": "56093b81208a2b2594e1eaf683502a186ec2ac0ba65a74def0e52780adffea53"
+    },
+    {
+     "wall": 71.54739999998583,
+     "cpu": 46.875,
+     "peak": 44.3984375,
+     "answer": "56093b81208a2b2594e1eaf683502a186ec2ac0ba65a74def0e52780adffea53"
+    },
+    {
+     "wall": 71.65870000005725,
+     "cpu": 78.125,
+     "peak": 44.48828125,
+     "answer": "56093b81208a2b2594e1eaf683502a186ec2ac0ba65a74def0e52780adffea53"
+    },
+    {
+     "wall": 71.4328999999907,
+     "cpu": 46.875,
+     "peak": 44.35546875,
+     "answer": "56093b81208a2b2594e1eaf683502a186ec2ac0ba65a74def0e52780adffea53"
+    },
+    {
+     "wall": 71.7319000000316,
+     "cpu": 46.875,
+     "peak": 44.42578125,
+     "answer": "56093b81208a2b2594e1eaf683502a186ec2ac0ba65a74def0e52780adffea53"
+    },
+    {
+     "wall": 71.82030000001305,
+     "cpu": 46.875,
+     "peak": 44.3984375,
+     "answer": "56093b81208a2b2594e1eaf683502a186ec2ac0ba65a74def0e52780adffea53"
+    },
+    {
+     "wall": 71.74600000007558,
+     "cpu": 62.5,
+     "peak": 44.5390625,
+     "answer": "56093b81208a2b2594e1eaf683502a186ec2ac0ba65a74def0e52780adffea53"
+    },
+    {
+     "wall": 72.29180000001634,
+     "cpu": 78.125,
+     "peak": 44.390625,
+     "answer": "56093b81208a2b2594e1eaf683502a186ec2ac0ba65a74def0e52780adffea53"
+    },
+    {
+     "wall": 71.53840000000855,
+     "cpu": 46.875,
+     "peak": 44.46484375,
+     "answer": "56093b81208a2b2594e1eaf683502a186ec2ac0ba65a74def0e52780adffea53"
+    },
+    {
+     "wall": 71.62799999991876,
+     "cpu": 62.5,
+     "peak": 44.45703125,
+     "answer": "56093b81208a2b2594e1eaf683502a186ec2ac0ba65a74def0e52780adffea53"
+    }
+   ],
+   "rust: pulldown-cmark": [
+    {
+     "wall": 141.27380000002177,
+     "cpu": 125.0,
+     "peak": 99.85546875,
+     "answer": "4511291ddb9c41fa4944f83bd0c340a36e9a2555a57eb2585007c4b118db630c"
+    },
+    {
+     "wall": 144.93030000005547,
+     "cpu": 156.25,
+     "peak": 99.84765625,
+     "answer": "4511291ddb9c41fa4944f83bd0c340a36e9a2555a57eb2585007c4b118db630c"
+    },
+    {
+     "wall": 141.41640000002553,
+     "cpu": 125.0,
+     "peak": 100.53515625,
+     "answer": "4511291ddb9c41fa4944f83bd0c340a36e9a2555a57eb2585007c4b118db630c"
+    },
+    {
+     "wall": 141.40199999997094,
+     "cpu": 125.0,
+     "peak": 99.82421875,
+     "answer": "4511291ddb9c41fa4944f83bd0c340a36e9a2555a57eb2585007c4b118db630c"
+    },
+    {
+     "wall": 142.70409999994627,
+     "cpu": 125.0,
+     "peak": 100.5859375,
+     "answer": "4511291ddb9c41fa4944f83bd0c340a36e9a2555a57eb2585007c4b118db630c"
+    },
+    {
+     "wall": 143.06629999998677,
+     "cpu": 156.25,
+     "peak": 100.5546875,
+     "answer": "4511291ddb9c41fa4944f83bd0c340a36e9a2555a57eb2585007c4b118db630c"
+    },
+    {
+     "wall": 142.05140000001393,
+     "cpu": 125.0,
+     "peak": 100.56640625,
+     "answer": "4511291ddb9c41fa4944f83bd0c340a36e9a2555a57eb2585007c4b118db630c"
+    },
+    {
+     "wall": 142.01730000002044,
+     "cpu": 125.0,
+     "peak": 100.609375,
+     "answer": "4511291ddb9c41fa4944f83bd0c340a36e9a2555a57eb2585007c4b118db630c"
+    },
+    {
+     "wall": 142.59370000002036,
+     "cpu": 109.375,
+     "peak": 99.828125,
+     "answer": "4511291ddb9c41fa4944f83bd0c340a36e9a2555a57eb2585007c4b118db630c"
+    },
+    {
+     "wall": 148.5934999999472,
+     "cpu": 125.0,
+     "peak": 99.8046875,
+     "answer": "4511291ddb9c41fa4944f83bd0c340a36e9a2555a57eb2585007c4b118db630c"
+    }
+   ],
+   "rust: comrak": [
+    {
+     "wall": 367.65509999997903,
+     "cpu": 359.375,
+     "peak": 208.2109375,
+     "answer": "56093b81208a2b2594e1eaf683502a186ec2ac0ba65a74def0e52780adffea53"
+    },
+    {
+     "wall": 365.6525999999758,
+     "cpu": 343.75,
+     "peak": 207.9765625,
+     "answer": "56093b81208a2b2594e1eaf683502a186ec2ac0ba65a74def0e52780adffea53"
+    },
+    {
+     "wall": 366.8301000000156,
+     "cpu": 343.75,
+     "peak": 207.97265625,
+     "answer": "56093b81208a2b2594e1eaf683502a186ec2ac0ba65a74def0e52780adffea53"
+    },
+    {
+     "wall": 365.557400000057,
+     "cpu": 343.75,
+     "peak": 208.24609375,
+     "answer": "56093b81208a2b2594e1eaf683502a186ec2ac0ba65a74def0e52780adffea53"
+    },
+    {
+     "wall": 365.2036000000862,
+     "cpu": 328.125,
+     "peak": 208.015625,
+     "answer": "56093b81208a2b2594e1eaf683502a186ec2ac0ba65a74def0e52780adffea53"
+    },
+    {
+     "wall": 383.76660000005813,
+     "cpu": 359.375,
+     "peak": 207.94140625,
+     "answer": "56093b81208a2b2594e1eaf683502a186ec2ac0ba65a74def0e52780adffea53"
+    },
+    {
+     "wall": 377.4104000000307,
+     "cpu": 359.375,
+     "peak": 208.05859375,
+     "answer": "56093b81208a2b2594e1eaf683502a186ec2ac0ba65a74def0e52780adffea53"
+    },
+    {
+     "wall": 368.395200000009,
+     "cpu": 359.375,
+     "peak": 208.33984375,
+     "answer": "56093b81208a2b2594e1eaf683502a186ec2ac0ba65a74def0e52780adffea53"
+    },
+    {
+     "wall": 366.96229999995467,
+     "cpu": 343.75,
+     "peak": 208.20703125,
+     "answer": "56093b81208a2b2594e1eaf683502a186ec2ac0ba65a74def0e52780adffea53"
+    },
+    {
+     "wall": 372.0481000000291,
+     "cpu": 359.375,
+     "peak": 207.9453125,
+     "answer": "56093b81208a2b2594e1eaf683502a186ec2ac0ba65a74def0e52780adffea53"
+    }
+   ]
+  },
+  "markdown: the text of the specification": {
+   "blood": [
+    {
+     "wall": 67.79259999996157,
+     "cpu": 46.875,
+     "peak": 42.9140625,
+     "answer": "10ee031bdfebdfc8c9d633511391a155abca1b1f8603fe4985de2af53381e8af"
+    },
+    {
+     "wall": 65.58910000001106,
+     "cpu": 62.5,
+     "peak": 42.94921875,
+     "answer": "10ee031bdfebdfc8c9d633511391a155abca1b1f8603fe4985de2af53381e8af"
+    },
+    {
+     "wall": 64.13420000001224,
+     "cpu": 46.875,
+     "peak": 42.94921875,
+     "answer": "10ee031bdfebdfc8c9d633511391a155abca1b1f8603fe4985de2af53381e8af"
+    },
+    {
+     "wall": 64.85589999999775,
+     "cpu": 46.875,
+     "peak": 42.9296875,
+     "answer": "10ee031bdfebdfc8c9d633511391a155abca1b1f8603fe4985de2af53381e8af"
+    },
+    {
+     "wall": 64.69409999999698,
+     "cpu": 46.875,
+     "peak": 42.90234375,
+     "answer": "10ee031bdfebdfc8c9d633511391a155abca1b1f8603fe4985de2af53381e8af"
+    },
+    {
+     "wall": 65.03060000000005,
+     "cpu": 46.875,
+     "peak": 42.91796875,
+     "answer": "10ee031bdfebdfc8c9d633511391a155abca1b1f8603fe4985de2af53381e8af"
+    },
+    {
+     "wall": 65.19350000007762,
+     "cpu": 46.875,
+     "peak": 42.9140625,
+     "answer": "10ee031bdfebdfc8c9d633511391a155abca1b1f8603fe4985de2af53381e8af"
+    },
+    {
+     "wall": 65.04979999999705,
+     "cpu": 46.875,
+     "peak": 42.953125,
+     "answer": "10ee031bdfebdfc8c9d633511391a155abca1b1f8603fe4985de2af53381e8af"
+    },
+    {
+     "wall": 65.57710000004136,
+     "cpu": 78.125,
+     "peak": 42.90625,
+     "answer": "10ee031bdfebdfc8c9d633511391a155abca1b1f8603fe4985de2af53381e8af"
+    },
+    {
+     "wall": 65.31930000005559,
+     "cpu": 46.875,
+     "peak": 42.91796875,
+     "answer": "10ee031bdfebdfc8c9d633511391a155abca1b1f8603fe4985de2af53381e8af"
+    }
+   ],
+   "blood thin": [
+    {
+     "wall": 65.15300000000934,
+     "cpu": 46.875,
+     "peak": 42.95703125,
+     "answer": "10ee031bdfebdfc8c9d633511391a155abca1b1f8603fe4985de2af53381e8af"
+    },
+    {
+     "wall": 65.13300000005984,
+     "cpu": 46.875,
+     "peak": 42.9765625,
+     "answer": "10ee031bdfebdfc8c9d633511391a155abca1b1f8603fe4985de2af53381e8af"
+    },
+    {
+     "wall": 65.45249999999214,
+     "cpu": 46.875,
+     "peak": 42.9296875,
+     "answer": "10ee031bdfebdfc8c9d633511391a155abca1b1f8603fe4985de2af53381e8af"
+    },
+    {
+     "wall": 65.81640000001698,
+     "cpu": 46.875,
+     "peak": 42.9609375,
+     "answer": "10ee031bdfebdfc8c9d633511391a155abca1b1f8603fe4985de2af53381e8af"
+    },
+    {
+     "wall": 65.6271000000288,
+     "cpu": 46.875,
+     "peak": 42.9375,
+     "answer": "10ee031bdfebdfc8c9d633511391a155abca1b1f8603fe4985de2af53381e8af"
+    },
+    {
+     "wall": 66.70939999992243,
+     "cpu": 46.875,
+     "peak": 42.9765625,
+     "answer": "10ee031bdfebdfc8c9d633511391a155abca1b1f8603fe4985de2af53381e8af"
+    },
+    {
+     "wall": 65.90239999991354,
+     "cpu": 46.875,
+     "peak": 42.98046875,
+     "answer": "10ee031bdfebdfc8c9d633511391a155abca1b1f8603fe4985de2af53381e8af"
+    },
+    {
+     "wall": 65.9446999999318,
+     "cpu": 46.875,
+     "peak": 42.91796875,
+     "answer": "10ee031bdfebdfc8c9d633511391a155abca1b1f8603fe4985de2af53381e8af"
+    },
+    {
+     "wall": 66.04960000004212,
+     "cpu": 46.875,
+     "peak": 42.9375,
+     "answer": "10ee031bdfebdfc8c9d633511391a155abca1b1f8603fe4985de2af53381e8af"
+    },
+    {
+     "wall": 66.29610000004504,
+     "cpu": 46.875,
+     "peak": 42.93359375,
+     "answer": "10ee031bdfebdfc8c9d633511391a155abca1b1f8603fe4985de2af53381e8af"
+    }
+   ],
+   "rust: pulldown-cmark": [
+    {
+     "wall": 110.49930000001496,
+     "cpu": 78.125,
+     "peak": 75.29296875,
+     "answer": "298888ffe009e7f75c387055c1ec84de4042c7f4d07353ec333487bb4982b530"
+    },
+    {
+     "wall": 111.82300000007217,
+     "cpu": 93.75,
+     "peak": 75.234375,
+     "answer": "298888ffe009e7f75c387055c1ec84de4042c7f4d07353ec333487bb4982b530"
+    },
+    {
+     "wall": 111.04469999997946,
+     "cpu": 93.75,
+     "peak": 75.36328125,
+     "answer": "298888ffe009e7f75c387055c1ec84de4042c7f4d07353ec333487bb4982b530"
+    },
+    {
+     "wall": 111.11169999992399,
+     "cpu": 93.75,
+     "peak": 75.30078125,
+     "answer": "298888ffe009e7f75c387055c1ec84de4042c7f4d07353ec333487bb4982b530"
+    },
+    {
+     "wall": 111.12630000002355,
+     "cpu": 109.375,
+     "peak": 75.3515625,
+     "answer": "298888ffe009e7f75c387055c1ec84de4042c7f4d07353ec333487bb4982b530"
+    },
+    {
+     "wall": 111.94299999999657,
+     "cpu": 93.75,
+     "peak": 75.28515625,
+     "answer": "298888ffe009e7f75c387055c1ec84de4042c7f4d07353ec333487bb4982b530"
+    },
+    {
+     "wall": 111.00139999996372,
+     "cpu": 78.125,
+     "peak": 75.265625,
+     "answer": "298888ffe009e7f75c387055c1ec84de4042c7f4d07353ec333487bb4982b530"
+    },
+    {
+     "wall": 115.60639999993327,
+     "cpu": 93.75,
+     "peak": 75.29296875,
+     "answer": "298888ffe009e7f75c387055c1ec84de4042c7f4d07353ec333487bb4982b530"
+    },
+    {
+     "wall": 111.4557999999306,
+     "cpu": 93.75,
+     "peak": 75.3203125,
+     "answer": "298888ffe009e7f75c387055c1ec84de4042c7f4d07353ec333487bb4982b530"
+    },
+    {
+     "wall": 112.57720000003246,
+     "cpu": 125.0,
+     "peak": 75.19140625,
+     "answer": "298888ffe009e7f75c387055c1ec84de4042c7f4d07353ec333487bb4982b530"
+    }
+   ],
+   "rust: comrak": [
+    {
+     "wall": 323.76239999996415,
+     "cpu": 296.875,
+     "peak": 160.80078125,
+     "answer": "10ee031bdfebdfc8c9d633511391a155abca1b1f8603fe4985de2af53381e8af"
+    },
+    {
+     "wall": 325.7537000000639,
+     "cpu": 312.5,
+     "peak": 160.79296875,
+     "answer": "10ee031bdfebdfc8c9d633511391a155abca1b1f8603fe4985de2af53381e8af"
+    },
+    {
+     "wall": 325.0898999999663,
+     "cpu": 312.5,
+     "peak": 160.86328125,
+     "answer": "10ee031bdfebdfc8c9d633511391a155abca1b1f8603fe4985de2af53381e8af"
+    },
+    {
+     "wall": 324.7542000000294,
+     "cpu": 312.5,
+     "peak": 160.83203125,
+     "answer": "10ee031bdfebdfc8c9d633511391a155abca1b1f8603fe4985de2af53381e8af"
+    },
+    {
+     "wall": 324.54200000006495,
+     "cpu": 296.875,
+     "peak": 160.78515625,
+     "answer": "10ee031bdfebdfc8c9d633511391a155abca1b1f8603fe4985de2af53381e8af"
+    },
+    {
+     "wall": 326.2181000000055,
+     "cpu": 296.875,
+     "peak": 160.84765625,
+     "answer": "10ee031bdfebdfc8c9d633511391a155abca1b1f8603fe4985de2af53381e8af"
+    },
+    {
+     "wall": 328.9739000000509,
+     "cpu": 296.875,
+     "peak": 160.828125,
+     "answer": "10ee031bdfebdfc8c9d633511391a155abca1b1f8603fe4985de2af53381e8af"
+    },
+    {
+     "wall": 328.4159999999474,
+     "cpu": 312.5,
+     "peak": 160.828125,
+     "answer": "10ee031bdfebdfc8c9d633511391a155abca1b1f8603fe4985de2af53381e8af"
+    },
+    {
+     "wall": 324.5957000000317,
+     "cpu": 312.5,
+     "peak": 160.87890625,
+     "answer": "10ee031bdfebdfc8c9d633511391a155abca1b1f8603fe4985de2af53381e8af"
+    },
+    {
+     "wall": 323.13590000001113,
+     "cpu": 296.875,
+     "peak": 160.78515625,
+     "answer": "10ee031bdfebdfc8c9d633511391a155abca1b1f8603fe4985de2af53381e8af"
+    }
+   ]
+  }
+ }
+}

@@ -5,8 +5,24 @@ GPU, as Organza does. Organza is a library for Rust. So this page compares two t
 Rust as the language an app is written in.
 
 **What is compared.** Blood v0.0.26 (28 December 2026) with the documents of its `dev` branch on 29 December 2026.
-Organza is this repository on the same day. What Blood has is taken from its documents. The measurements use its
+Organza is this repository on 29 and 30 December. What Blood has is taken from its documents. The measurements use its
 released compiler and the sources of `ui` at v0.0.26.
+
+## In short
+
+| | Better | By how much |
+| --- | --- | --- |
+| CPU time for a frame of a busy page | Organza | 3 times less on a Mac, 12 on Linux and 40 on Windows without a GPU |
+| Frames a second without a GPU | Organza | 63 to 120 against 11 to 90, but for one scene that needs only 32 |
+| Memory of a busy page | Organza | 18 to 76 % less on the machines of GitHub, 2 to 12 % on a Mac with an M5 Max |
+| Size of the program | Organza on macOS and Windows | 5 to 7 % smaller. On Linux Blood's is 31 % smaller, but needs a library of 9.33 MB beside it |
+| Ready controls | Organza | 42 of the 65 kinds that we looked for, against 31 |
+| Checking a small program | Blood on macOS and Linux | 1.6 to 4.8 times sooner. On Windows Rust is mostly sooner |
+| Building a small program | Rust | 1.3 to 5.3 times sooner, but not after a comment on macOS and Linux |
+| Speed of the language | neither | within 4 % on average |
+| Regular expressions, TOML, Markdown | Blood | 1.6 to 3.5 times faster than the usual crates |
+| A page that follows from its state | Blood | see [the counter](#a-button-that-counts) |
+| Screen readers in a browser and on Android | Blood | Organza has none there yet, and has them on Linux, where Blood has none |
 
 ## The same small app in both
 
@@ -39,8 +55,7 @@ What this does not show:
 - Organza's window was 32 px taller: Blood counts the title bar in the height of 720. Its larger picture counts against it.
 - The Blood program was built, as its README says, with `blood build` and no other options. The Organza one was measured
   as a `release` build. Its file is that of the settings that the [guide](GUIDE.md#a-smaller-program-file) gives for an
-  app that ships, with the same speed: with debug symbols and thin LTO it is 1.96 MB. The smallest one is the profile
-  `bench-size`.
+  app that ships, with the same speed: with debug symbols and thin LTO it is 1.96 MB.
 - Blood publishes no memory or GPU numbers for `ui`. Its own benchmark of `ui` runs without a window.
 
 ## The same busy pages in both
@@ -89,15 +104,64 @@ What to keep in mind:
 - `ui` does not wrap a row of items, so the Blood version works out the lines of the component page itself.
 - Blood sends changes to the tree for screen readers with each change. Organza builds that tree when a reader asks.
 - On a display of 240 Hz, Blood's window asks macOS for 120 frames a second at most. Organza's drew 208 to 230.
-- In a window that animates, macOS wakes Organza about 250 times a second and Blood about 130. A window at rest has no
-  frames, and so none of these wake-ups. Organza runs the standard event loop, `[NSApp run]`, and Blood one of its own.
-  We tried a loop of our own in Organza on 29 December, three rounds each way: 7.7 interrupts a frame, against 7.7 to
-  9.0 with the standard one, and 1 to 2 % fewer instructions. So the loop is not the cause, and Organza keeps the
-  standard one.
-- Apple's `CAMetalDisplayLink` took the wake-ups in Organza from 3.8 to 1.1 a frame, and the energy of the CPU from 0.94
-  to 0.80 mJ with a spinner and from 1.70 to 1.65 mJ with the trading page. That is 6 to 16 milliwatts at 120 frames a
-  second, and the ranges overlap. Organza does not use it: it costs about 4 MB, and with it macOS ends a program that
-  asks for a picture to draw into at any other time.
+- In a window that animates, macOS wakes both about once for each frame: Organza 1.2 times and Blood 1.1. Until 30
+  December it was 2.2 times for Organza. On macOS 14 and later Metal's own display link, `CAMetalDisplayLink`, now paces a
+  long animation. It costs about 4 MB while the animation runs. A window at rest has no frames, and so no wake-ups.
+
+## The same pages on three systems
+
+The same nine scenes on the machines of GitHub, on 30 December 2026, five rounds of two seconds. Each cell is Blood /
+Organza. Linux and Windows have no GPU there: the processor draws, so the CPU time is all the work of a frame. The Mac is
+a virtual one with three cores. An asterisk means that the ranges of the two overlap.
+
+CPU time for a frame, in ms:
+
+| Scene | Mac | Linux | Windows |
+| --- | --- | --- | --- |
+| Spinner | 1.23 / 0.50 | 49.60 / 0.29 | 217.13 / 0.07 |
+| Scroll the sidebar | 1.53 / 0.41 | 49.84 / 8.37 | 215.90 / 13.99 |
+| Scroll a page | 1.37 / 0.54 | 49.66 / 8.00 | 216.47 / 13.35 |
+| Scroll a table | 2.07 / 0.94 | 68.79 / 11.46 | 315.34 / 18.42 |
+| Refresh a table | 1.71 / 0.73 | 68.99 / 2.04 | 306.04 / 2.47 |
+| Scroll a list | 2.48 / 0.48 | 40.71 / 6.71 | 170.45 / 12.12 |
+| Trading: quotes | 6.27 / 2.10 | 76.66 / 11.20 | 316.30 / 19.56 |
+| Trading: scroll | 5.92 / 1.80 | 77.65 / 7.16 | 323.04 / 12.44 |
+| Trading: hover | 4.88 / 1.47 | 77.23 / 6.17 | 319.02 / 11.47 |
+| **Blood ÷ Organza, geometric mean** | **3.0** | **12.5** | **40.3** |
+
+Frames a second, of 120 that were asked for, and memory in MB:
+
+| Scene | Mac | | Linux | | Windows | |
+| --- | --- | --- | --- | --- | --- | --- |
+| | Frames | Memory | Frames | Memory | Frames | Memory |
+| Spinner | 47 / 43\* | 37 / 18 | 76 / 120 | 56 / 34 | 16 / 115 | 72 / 17 |
+| Scroll the sidebar | 57 / 51\* | 36 / 18 | 75 / 120 | 57 / 35 | 16 / 114 | 70 / 19 |
+| Scroll a page | 54 / 53\* | 37 / 18 | 75 / 120 | 56 / 34 | 16 / 114 | 70 / 19 |
+| Scroll a table | 60 / 52\* | 25 / 18 | 55 / 120 | 49 / 35 | 12 / 113 | 59 / 20 |
+| Refresh a table | 18 / 18\* | 23 / 18 | 30 / 32 | 48 / 35 | 12 / 32 | 60 / 18 |
+| Scroll a list | 58 / 48\* | 22 / 18 | 90 / 120 | 48 / 35 | 21 / 114 | 59 / 21 |
+| Trading: quotes | 20 / 42 | 43 / 25 | 45 / 64 | 64 / 45 | 11 / 63 | 76 / 30 |
+| Trading: scroll | 53 / 57\* | 50 / 26 | 44 / 120 | 67 / 46 | 11 / 110 | 97 / 31 |
+| Trading: hover | 54 / 52\* | 44 / 25 | 46 / 116 | 64 / 45 | 11 / 108 | 76 / 30 |
+
+The program, built as an app that ships and without its tables for a debugger:
+
+| | Blood | Organza |
+| --- | --- | --- |
+| macOS | 1.80 MB | **1.68 MB** |
+| Windows | 1.88 MB | **1.78 MB** |
+| Linux | 1.73 MB, and `libwgpu_native.so` of 9.33 MB beside it | 2.49 MB, and the libraries that a desktop has |
+
+What this shows and what not:
+
+- Without a GPU the difference is large because Organza draws again only the part of the window that changed. Blood
+  draws the whole one. With a GPU we measured both only on a Mac.
+- The new quotes come every 16 ms and the table changes every 33 ms, so more frames have no use there.
+- The virtual Mac gives a program about half of the frames it asks for. Its frame rates say little.
+- Nobody saw these windows: both programs drew into a texture. We measured Windows with a real GPU against GPUI, not
+  against Blood.
+- The numbers move by up to a third from one run to the next, as the machines differ. In three or four runs the mean was
+  2.4 to 3.0 on the Mac, 12 to 17 on Linux and 34 to 41 on Windows.
 
 ## The libraries
 
@@ -106,9 +170,12 @@ What to keep in mind:
 | How a page is written | `draw` describes the whole window for a state, and `on` changes the state | elements are mounted once, and setters change the nodes that differ |
 | macOS | yes, Metal | yes, Metal |
 | Windows | experimental, Direct3D 12 | yes, Direct3D 11 |
-| Linux | yes, through `wgpu-native`, installed separately | yes, Vulkan, not yet tried on a desktop with a real GPU |
-| Web, iOS, Android | yes | no |
-| More than one window | yes | no |
+| Linux | yes, through `wgpu-native`, a library of 9.33 MB to install separately | yes, Vulkan, not yet tried on a desktop with a real GPU |
+| In a browser | yes, WebGPU; a canvas in 2D where there is none | yes, WebGPU |
+| iOS and Android | yes | yes, new: used in the simulators, not yet on a real phone |
+| Screen readers in a browser and on Android | yes | no |
+| More than one window | yes | yes, on macOS, Windows and Linux |
+| A number whose digits roll | yes | yes |
 | Notifications | macOS | macOS, Windows and Linux |
 | File dialogs | macOS and Windows | macOS, Windows and Linux |
 | Screen readers on Linux | no | yes |
@@ -130,8 +197,64 @@ What to keep in mind:
 
 ### Speed of the languages
 
-These numbers are Blood's own, from [blood-benchmarks](https://github.com/anomalyco/blood-benchmarks) (Blood v0.0.17, Rust
-1.100.1, a shared cloud machine with Linux). Its authors call them exploratory. We did not run them again.
+Nine small programs, each written the same way in both, on the machines of GitHub on 30 December 2026: Blood 0.0.26 and
+Rust 1.101. A cell is the time of Rust divided by that of Blood, from the medians of ten runs. Above 1 Blood is faster. All
+answers were equal.
+
+| Program | Mac | Linux | Windows |
+| --- | --- | --- | --- |
+| nbody | 1.13 | 0.81 | 0.93 |
+| spectral-norm | 1.01 | 1.00 | 1.04 |
+| fannkuch-redux | 1.01 | 1.13 | 1.01 |
+| mandelbrot | 0.99 | 1.03 | 1.00 |
+| binary-trees | 0.81 | 1.13 | 0.90 |
+| sieve, small | 0.99 | 1.01 | 0.78 |
+| mandelbrot, small | 1.00 | 0.99 | 1.00 |
+| nbody, small | 1.03 | 1.25 | 1.02 |
+| heapsort, small | 1.37 | 1.06 | 1.11 |
+| **Geometric mean** | **1.03** | **1.04** | **0.97** |
+| The same, with overflow checks in Rust | 1.07 | 1.06 | 1.01 |
+
+In short: neither is faster. Both make their machine code with LLVM. Blood always checks for overflow, so the last row is
+the fairer one, and there it is 1 to 7 % ahead.
+
+### Building
+
+Five programs of one file, in ms, the median of the five. Blood / Rust.
+
+| | From nothing | A comment added | A number or text changed |
+| --- | --- | --- | --- |
+| Check, Mac | 122 / 244 | 15 / 72 | 28 / 76 |
+| Check, Linux | 32 / 51 | 9 / 26 | 15 / 26 |
+| Check, Windows | 364 / 206 | 71 / 100 | 122 / 101 |
+| Development build, Mac | 821 / 323 | 53 / 156 | 271 / 155 |
+| Development build, Linux | 284 / 81 | 35 / 60 | 143 / 60 |
+| Development build, Windows | 1355 / 342 | 318 / 249 | 484 / 244 |
+| Release build, Mac | 915 / 377 | 50 / 173 | 243 / 187 |
+| Release build, Linux | 466 / 88 | 35 / 63 | 158 / 64 |
+| Release build, Windows | 1385 / 367 | 344 / 259 | 564 / 268 |
+
+In short: Blood checks sooner on the Mac and on Linux, and Rust builds sooner. After a comment alone Blood is sooner in
+both there, as it sees that nothing changed. On Windows Rust is sooner in all but a check after a comment. These are small programs: for a large one see Blood's own numbers below.
+
+### Their libraries
+
+Blood's own packages against the crates that most programs use. A cell is the time of the fastest crate divided by that of
+Blood, the geometric mean over the inputs.
+
+| | Mac | Linux | Windows |
+| --- | --- | --- | --- |
+| Regular expressions, against `regex` | 2.29 | 2.37 | 2.62 |
+| TOML, against `toml` and `toml_edit` | 2.24 | 3.48 | 2.93 |
+| Markdown, against `pulldown-cmark` and `comrak` | 1.59 | 1.61 | 1.84 |
+
+Blood is faster in all three. In two of the eight searches it is 6 to 13 times faster, in the others 1.0 to 2.7. The
+Markdown programs do not give the same HTML, so that row is a rough one. Organza uses none of these crates.
+
+### Blood's own numbers
+
+From [blood-benchmarks](https://github.com/anomalyco/blood-benchmarks) (Blood v0.0.17, Rust 1.100.1, a shared cloud
+machine with Linux). Its authors call them exploratory. We did not run these again.
 
 | | Blood | Rust | |
 | --- | --- | --- | --- |
@@ -144,6 +267,10 @@ These numbers are Blood's own, from [blood-benchmarks](https://github.com/anomal
 - The first two rows are the geometric mean over the programs, of a run from start to end.
 - The builds were run two or three times each, on code made for the test.
 - None of this says how fast a window is. We found no published times for Blood's `ui`, only our own above.
+
+All of our numbers on the three systems are in
+[`bench/results/2026-12-30-0318-blood`](../bench/results/2026-12-30-0318-blood), and
+[`bench/blood`](../bench/blood) makes them again.
 
 ## A button that counts
 
