@@ -193,6 +193,20 @@ fn a_background_is_one_rectangle_per_line_of_the_span() {
 }
 
 #[test]
+fn touching_backgrounds_of_one_colour_are_one_rectangle() {
+    let (green, blue) = (rgb(0x00ff00), rgb(0x0000ff));
+    let spans = [
+        span("aa").bg(green),
+        span("bb").bg(green).text_color(blue),
+        span("cc").bg(blue),
+        span("dd"),
+        span("ee").bg(blue),
+    ];
+    let ui = ui(div().w(200.).child(rich_text(spans).text_size(10.).line_height(20.)));
+    assert_eq!(rects(&ui), vec![[0., 0., 20., 20.], [20., 0., 10., 20.], [40., 0., 10., 20.]]);
+}
+
+#[test]
 fn a_background_lies_under_every_glyph_and_rule() {
     let green = rgb(0x00ff00);
     let ui = ui(div().w(100.).child(rich_text([span("aa").bg(green), span(" bb").underline()]).text_size(10.)));
