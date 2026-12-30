@@ -31,6 +31,7 @@ pub(crate) type EditHandler = Box<dyn FnMut(&mut Ui, NodeId, &crate::EditCommand
 /// A wheel handler: it gets the wheel delta, and returns true when it takes the wheel.
 pub(crate) type WheelHandler = Box<dyn FnMut(&mut Ui, NodeId, Point) -> bool>;
 pub(crate) type DragHandler = Box<dyn FnMut(&mut Ui, NodeId, DragEvent)>;
+pub(crate) type AnyPressHandler = Box<dyn FnMut(&mut Ui, NodeId, PressEvent)>;
 /// A press handler: it returns true when it used the press.
 pub(crate) type PressHandler = Box<dyn FnMut(&mut Ui, NodeId, PressEvent) -> bool>;
 /// Called with a rich text's node and the index of the link span that was clicked.
@@ -75,6 +76,10 @@ chain_fn!(
 chain_fn!(
     /// Joins two drag handlers. See [`El::on_drag`].
     then_drag, e: DragEvent
+);
+chain_fn!(
+    /// Joins two handlers of any press. See [`El::on_any_press`].
+    then_any_press, press: PressEvent
 );
 chain_fn!(
     /// Joins two handlers of what begins and ends. See [`El::on_hover`] and [`El::on_focus_visible`].
@@ -1340,6 +1345,16 @@ impl El {
     pub fn on_press(mut self, f: impl FnMut(&mut Ui, NodeId, PressEvent) -> bool + 'static) -> Self {
         let h = self.0.handlers.get_or_insert_default();
         h.on_press = Some(then_press(h.on_press.take(), f));
+        self
+    }
+    /// Calls `f` when a pointer button goes down over the node or a node under it, also when an
+    /// [`El::on_press`] there uses the press: for what any press puts away, such as a tooltip.
+    /// It runs before those, takes nothing from them, and is nothing that a screen reader offers
+    /// to press. Like them it hears no press that closes an overlay.
+    /// A second call adds another handler: all of them run, in the order added.
+    pub fn on_any_press(mut self, f: impl FnMut(&mut Ui, NodeId, PressEvent) + 'static) -> Self {
+        let h = self.0.handlers.get_or_insert_default();
+        h.on_any_press = Some(then_any_press(h.on_any_press.take(), f));
         self
     }
     /// Calls `f` with the node and the index of the span, in the list given to [`rich_text`](crate::rich_text)

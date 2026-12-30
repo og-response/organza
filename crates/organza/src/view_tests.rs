@@ -486,7 +486,7 @@ struct Seen {
     access: Access,
     flags: (bool, i16, bool, bool, bool, bool),
     grid: bool,
-    handlers: [bool; 7],
+    handlers: [bool; 8],
     place: style::Rect<f32>,
 }
 
@@ -525,6 +525,7 @@ fn seen(ui: &Ui) -> Vec<(usize, Seen)> {
                     has(|h| h.on_key.is_some()),
                     has(|h| h.on_drag.is_some()),
                     has(|h| h.on_press.is_some()),
+                    has(|h| h.on_any_press.is_some()),
                     has(|h| h.on_hover.is_some()),
                     has(|h| h.on_metrics.is_some()),
                     has(|h| h.cursor.is_some()),

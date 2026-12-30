@@ -184,6 +184,18 @@ fn match_width_never_goes_past_the_window_less_16_px_nor_the_max_width() {
 }
 
 #[test]
+fn its_least_width_gives_way_to_the_window_and_comes_back_with_it() {
+    let a = Slot::default();
+    let mut ui = ui_of(page_with_anchor(0., 100., &a));
+    let o = ui.open_overlay(div().min_w(500.).h(40.), anchored(a.get().unwrap(), AnchorAlign::Start, false));
+    for (window, width) in [(800., 500.), (300., 284.), (800., 500.)] {
+        ui.set_viewport(size(window, 600.), 1.);
+        ui.prepare();
+        assert_eq!((bounds_of(&ui, o).x, bounds_of(&ui, o).w), (8., width), "in a window {window} wide");
+    }
+}
+
+#[test]
 fn it_follows_its_anchor_when_the_anchor_moves() {
     let a = Slot::default();
     let mut ui = ui_of(page_with_anchor(100., 100., &a));

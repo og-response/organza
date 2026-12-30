@@ -15,18 +15,17 @@ no row. The programs were read, not run, so the table says what is there and not
 
 | | Organza | Blood `ui.kit` | gpui-component |
 | --- | --- | --- | --- |
-| Ready, of 65 kinds | 47 | 31 | 63 |
+| Ready, of 65 kinds | 59 | 31 | 63 |
 
-The order of the batches comes from this table. The first three are done: 8 kinds that a form and a
+The order of the batches comes from this table. All four are done: 8 kinds that a form and a
 page need, 8 that an app with data needs (number field, combobox, table, tree, split pane, calendar, date picker
 and command palette), and 11 small ones, such as a card, a badge and an icon button. The rolling number came
-with them, and the colour picker and the code editor after them. Of the fourth batch the 3 for forms are done: the field
-with a label, a hint and an error, the one-time code field and the time field. Organza has every kind that Blood has. What
-comes next:
+with them, and the colour picker and the code editor after them. The fourth batch is what only gpui-component had: 3 kinds
+for forms (the field with a label, a hint and an error, the one-time code field and the time field) and 12 more, such as a sidebar,
+a toolbar and a button with a menu. Organza has every kind that Blood has.
 
-1. **The rest of batch 4, 12 kinds**: the small ones that only gpui-component has. Organza has 59 then.
-2. **Later, 6 kinds**: the large ones, such as charts and a dock. Each is a project of
-   its own. With the first five of them Organza has more than gpui-component.
+**Later, 6 kinds**: the large ones, such as charts and a dock. Each is a project of its own. With the
+first five of them Organza has more than gpui-component.
 
 ## Buttons and choices
 
@@ -34,8 +33,8 @@ comes next:
 | --- | --- | --- | --- |
 | Button | yes | yes | yes |
 | Icon button | yes | yes | yes, a button with an icon |
-| Toggle button and group | no, batch 4 | no | yes |
-| Button with a menu | no, batch 4 | no | yes |
+| Toggle button and group | yes | no | yes |
+| Button with a menu | yes | no | yes |
 | Checkbox | yes | yes | yes |
 | Switch | yes | yes | yes |
 | Radio group | yes | yes | yes |
@@ -43,7 +42,7 @@ comes next:
 | Select | yes | yes | yes |
 | Combobox with search | yes | no | yes |
 | Slider | yes | yes | yes |
-| Rating | no, batch 4 | no | yes |
+| Rating | yes | no | yes |
 
 ## Text and values
 
@@ -57,7 +56,7 @@ comes next:
 | Calendar | yes | no | yes |
 | Time field | yes | no | yes |
 | Colour picker | yes | no | yes |
-| Shortcut recorder | no, batch 4 | no | yes |
+| Shortcut recorder | yes | no | yes |
 | Field with a label, a hint and an error | yes | no | yes |
 | Code editor | yes | partly: an editor without a language | yes |
 
@@ -72,12 +71,12 @@ comes next:
 | Scroll area | yes | partly: a scrolling column without a thumb of the kit | yes |
 | Card or group box | yes | yes | yes |
 | Divider | yes | yes | yes |
-| Sidebar | no, batch 4 | no | yes |
-| Toolbar | no, batch 4 | no | yes |
-| Status bar | no, batch 4 | no | yes |
-| Breadcrumb | no, batch 4 | no | yes |
-| Pagination | no, batch 4 | no | yes |
-| Stepper | no, batch 4 | no | yes |
+| Sidebar | yes | no | yes |
+| Toolbar | yes | no | yes |
+| Status bar | yes | no | yes |
+| Breadcrumb | yes | no | yes |
+| Pagination | yes | no | yes |
+| Stepper | yes | no | yes |
 | Dock with panels to move | no, later | no | yes |
 | Carousel | no, later | no | yes |
 | Settings page | no, later | no | yes |
@@ -91,7 +90,7 @@ comes next:
 | Popover | yes | yes | yes |
 | Drawer | yes | yes | yes |
 | Tooltip | yes | yes | yes |
-| Hover card | no, batch 4 | no | yes |
+| Hover card | yes | no | yes |
 | Toast | yes | yes | yes |
 | Command palette | yes | no | yes |
 
@@ -102,7 +101,7 @@ comes next:
 | Table with sorting and column widths | yes | no | yes |
 | Tree | yes | no | yes |
 | Virtual list | yes, in the core | yes, in `ui` | yes |
-| Description list | no, batch 4 | no | yes |
+| Description list | yes | no | yes |
 | Avatar | yes | yes | yes |
 | Badge or tag | yes | yes | yes |
 | Key cap | yes | yes | yes |

@@ -39,7 +39,7 @@ Blood is a new language, and its own library draws windows on the GPU too. We wr
 
 {{blood}}
 
-Organza takes 1.6 to 3.6 times less CPU time for a frame, because it changes only what differs. Without a GPU the gap is larger: 10 to 17 times on Linux and 37 on Windows. It has more controls ready: 47 kinds of the 65 we looked for, and Blood 31. Blood has been on the web and on phones for longer, and it checks a change sooner on a Mac and on Linux. [The comparison](compare-blood.html) has all of it, with the same counter in both.
+Organza takes 1.6 to 3.6 times less CPU time for a frame, because it changes only what differs. Without a GPU the gap is larger: 10 to 17 times on Linux and 37 on Windows. It has more controls ready: 59 kinds of the 65 we looked for, and Blood 31. Blood has been on the web and on phones for longer, and it checks a change sooner on a Mac and on Linux. [The comparison](compare-blood.html) has all of it, with the same counter in both.
 
 ## Hand it to your AI agent
 

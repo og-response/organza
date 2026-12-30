@@ -625,6 +625,15 @@ fn a_list_item_that_selects_at_the_press_can_be_pressed_without_a_pointer() {
 }
 
 #[test]
+fn an_item_that_only_hears_of_any_press_is_nothing_to_press() {
+    let slot = Slot::default();
+    let item = div().slot(&slot).role(Role::ListItem).on_any_press(|_, _, _| {}).child(text("a"));
+    let mut ui = ui_of(div().child(div().role(Role::List).child(item)));
+    let item = slot.get().unwrap();
+    assert!(!listed(&ui, item).unwrap().can_press && !ui.access_press(item));
+}
+
+#[test]
 fn a_list_says_which_of_its_items_are_selected() {
     let item = |name: &str, on: bool| div().role(Role::ListItem).access_selected(on).child(text(name));
     let mut ui = ui_of(div().child(div().role(Role::List).child(item("a", true)).child(item("b", false))));

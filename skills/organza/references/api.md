@@ -198,6 +198,7 @@ A description of a node and its children, mounted once with `Ui::append`.
 - `.truncate_start()` Keeps the text on one line, with "…" at its start when it does not fit, so that its end stays in view.
 - `.on_click(f: impl FnMut(&mut Ui, NodeId))` Calls `f` when the node is clicked, or a descendant that has no click handler of its own is.
 - `.on_press(f: impl FnMut(&mut Ui, NodeId, PressEvent) -> bool)` Calls `f` when a pointer button goes down over the node or a node under it: which button, how many times in a row, with which modifier keys and where, see `PressEvent`.
+- `.on_any_press(f: impl FnMut(&mut Ui, NodeId, PressEvent))` Calls `f` when a pointer button goes down over the node or a node under it, also when an `El::on_press` there uses the press: for what any press puts away, such as a tooltip.
 - `.on_span_click(f: impl FnMut(&mut Ui, NodeId, usize))` Calls `f` with the node and the index of the span, in the list given to `rich_text` or `Ui::set_rich_text`, when a `Span::link` of this text is clicked: pressed and released over the same link.
 - `.on_scroll(f: impl FnMut(&mut Ui, NodeId))` Calls `f` when the node's scroll offset changes: by the wheel, by `Ui::scroll_to` or `Ui::scroll_to_x`, or when a layout clamps it.
 - `.on_scroll_metrics(f: impl FnMut(&mut Ui, NodeId, ScrollMetrics))` Calls `f` with the metrics of a scroll container when they differ from the last call: once at the first frame, then after each change of the offset, the content or the view.
@@ -290,6 +291,8 @@ A retained tree of nodes built from `El`s, laid out, encoded into GPU instances 
 - `.drags_at(&self, p: Point) -> bool` Whether a press at `p`, in window coordinates, starts a drag of a node with `crate::El::on_drag`.
 - `.dispatch(&mut self, event: Event) -> bool` Routes an input event.
 - `.cursor(&self) -> Cursor` The pointer shape under the pointer: the nearest node that sets one.
+- `.pointer_is_finger(&self) -> bool` Whether the pointer is a finger, which rests over nothing: what comes for a pointer that rests, such as a tooltip, leaves it alone.
+- `.set_pointer_is_finger(&mut self, is_finger: bool)` Says whether the pointer is a finger from now on.
 - `.hovered(&self) -> Option<NodeId>` The node under the pointer that has a hover paint: the nearest one, or None.
 - `.max_scroll(&self, id: NodeId) -> Option<f32>` How far the node's content can scroll down, in logical pixels: the content's height past its view. 0 when nothing overflows or y does not scroll, and None for a stale id.
 - `.max_scroll_x(&self, id: NodeId) -> Option<f32>` How far the node's content can scroll sideways, as `Ui::max_scroll`.
@@ -381,6 +384,7 @@ A retained tree of nodes built from `El`s, laid out, encoded into GPU instances 
 - `.set_bg(&mut self, id: NodeId, bg: Color)` Sets the background colour.
 - `.set_opacity(&mut self, id: NodeId, opacity: f32)` Sets the opacity, from 0 to 1.
 - `.set_hover(&mut self, id: NodeId, f: impl FnOnce(&mut Refine))` Changes how the node looks while the pointer is over it.
+- `.set_active(&mut self, id: NodeId, f: impl FnOnce(&mut Refine))` Changes how the node looks while it is pressed.
 - `.set_style(&mut self, id: NodeId, f: impl FnOnce(&mut Style))` Changes the layout style: the node and its parent are laid out again, and more ancestors while their sizes change.
 - `.set_disabled(&mut self, id: NodeId, disabled: bool)` Turns the node and all it holds off, or on again.
 - `.set_invalid(&mut self, id: NodeId, invalid: bool)` Says that what is in the node is wrong, or right again.
@@ -1476,6 +1480,9 @@ The colours, corner radius and text size that the widgets are drawn with.
 - `.badge(&self, words: &str, tone: Tone) -> El` A few words on a small tinted pill, such as "New", "Paid" or a count.
 - `.key_cap(&self, key: &Key) -> El` A key or a shortcut drawn as the cap of a key, with the words of `Key::label`: `⇧⌘N` on macOS and `Ctrl+Shift+N` elsewhere.
 - `.avatar(&self, name: &str, picture: Option<ImageId>) -> El` A round picture of someone, or the first letters of `name` while there is no picture.
+- `.toolbar(&self) -> El` A bar of controls, such as `Theme::icon_button`, `Theme::icon_toggle` and `Theme::select`.
+- `.status_bar(&self) -> El` A thin bar for the state of what a window shows, such as "Saved" or the place of the caret.
+- `.breadcrumb(&self, path: &[&str], on_open: impl FnMut(&mut Ui, usize)) -> El` The way to where the user is, such as Home › Projects › Organza.
 - `.button(&self, label: &str) -> El` A button with `label`, centred when the button is wider than the label.
 - `.primary_button(&self, label: &str) -> El` A button in the accent colour, for the main action of a view.
 - `.danger_button(&self, label: &str) -> El` A button in the danger colour, for what cannot be taken back, such as Delete.
@@ -1493,20 +1500,27 @@ The colours, corner radius and text size that the widgets are drawn with.
 - `.color_picker(&self, color: impl Into<Value<Color>>, options: &ColorOptions, on_change: impl FnMut(&mut Ui, Color)) -> El` A field that shows `color` and its code, and opens a `Theme::color_panel` under it.
 - `.combobox(&self, options: &[&str], chosen: impl Into<Value<usize>>, on_change: impl FnMut(&mut Ui, usize)) -> El` A field that finds one of many `options` as the user types, with the option `chosen` in it.
 - `.open_confirm(&self, ui: &mut Ui, confirm: Confirm) -> NodeId` Opens the question `confirm` in a dialog over the dimmed page.
+- `.description_list(&self, rows: impl IntoIterator<Item = (&str, El)>) -> El` What is known about a thing in two columns: `rows` are the names with their values, such as "Size" with `text("12 MB")`.
 - `.open_dialog(&self, ui: &mut Ui, content: El) -> NodeId` Opens a modal dialog that holds `content` in a centred panel of at most 480 px over a dimmed backdrop.
 - `.open_drawer(&self, ui: &mut Ui, side: DrawerSide, content: El) -> NodeId` Opens a drawer with `content` that slides in from `side` over the dimmed page: for a menu, the parts of an item or filters.
 - `.skeleton(&self) -> El` A plain grey bar in the place of something that is still loading, as high as a line of text and as wide as its parent.
 - `.empty_state(&self, title: &str, words: &str) -> El` What a list shows when there is nothing in it: a `title` that says so and `words` that say what to do, in the middle.
 - `.field(&self, label: &str, control: impl Into<El>) -> Field` A `control`, such as a text field, with `label` over it.
+- `.hover_card(&self, el: El, content: impl Fn() -> El) -> El` Shows a panel with `content` under `el` when the pointer has been on it for half a second, or when `el` has the focus from the keyboard for as long: who is behind a name, say, or where a link goes.
 - `.open_menu(&self, ui: &mut Ui, at: Point, menu: Menu) -> NodeId` Opens `menu` with its corner at `at`, a point of the window, or as near as it fits: at the pointer for a context menu, which `El::on_press` opens, or under a button.
+- `.open_menu_under(&self, ui: &mut Ui, owner: NodeId, menu: Menu) -> NodeId` Opens `menu` under `owner`, or above it when there is no room below, as the menu of a button does: for an `icon_button` with three dots, say, from whose `on_click` you call it with the id that it gets.
+- `.menu_button(&self, label: &str, menu: Menu) -> El` A button with `label` and an arrow, which opens `menu` under it: a press, Enter, Space or Down.
+- `.split_button(&self, label: &str, menu: Menu, on_click: impl FnMut(&mut Ui, NodeId)) -> El` Two buttons in one box: the first has `label` and calls `on_click`, and the arrow beside it opens `menu` with the other ways to do that, such as "Save" with "Save as" and "Save a copy".
 - `.meter(&self, value: impl Into<Value<f32>>, range: RangeInclusive<f32>, good: RangeInclusive<f32>) -> El` A bar that shows where `value` is in `range`, such as the space used on a disk.
 - `.multi_select(&self, options: &[&str], chosen: impl Into<Value<Vec<usize>>>, on_change: impl FnMut(&mut Ui, Vec<usize>)) -> El` A field that takes several of many `options`, with those of `chosen` in it as tags, in the order they were chosen in.
 - `.number_field(&self, number: impl Into<Value<f64>>, range: RangeInclusive<f64>, step: f64, on_change: impl FnMut(&mut Ui, f64)) -> El` A field for a number within `range`, with two arrows at its right that change it by `step`, again and again while they are held.
+- `.pagination(&self, page: impl Into<Value<usize>>, count: usize, on_change: impl FnMut(&mut Ui, usize)) -> El` The numbers of `count` pages side by side, with the one that shows marked and an arrow at each end.
 - `.open_palette(&self, ui: &mut Ui, menu: Menu, hint: &str) -> NodeId` Opens the command palette: a field over a list of the items of `menu`, which finds those with every word that was typed.
 - `.open_popover(&self, ui: &mut Ui, owner: NodeId, content: El) -> NodeId` Opens a panel with `content` under `owner`, or above it when there is no room below: for a few settings or a short explanation that need no page of their own.
 - `.progress(&self, value: impl Into<Value<f32>>) -> El` A bar that is filled as far as `value` says, from 0 to 1.
 - `.spinner(&self) -> El` A wheel of twelve spokes that turns while something goes on, 20 px wide unless the app sets a size.
 - `.radio_group(&self, options: &[&str], chosen: impl Into<Value<usize>>, on_change: impl FnMut(&mut Ui, usize)) -> El` A column of `options` with a circle before each, of which the `chosen` one is filled.
+- `.rating(&self, value: impl Into<Value<usize>>, most: usize, on_change: impl FnMut(&mut Ui, usize)) -> El` A row of `most` stars, of which the first `value` are filled.
 - `.rolling_number(&self, value: impl Into<Value<f64>>, format: impl Fn(f64) -> String) -> El` A number whose digits roll to their next value, like those of a counter: up when it grows, and down when it falls.
 - `.scroll_area(&self, content: El) -> El` A scroll area that shows `content` and scrolls it vertically, with a thumb at the right edge.
 - `.thumbed(&self, view: &Slot, viewport: El) -> El` Puts the thumb of a scroll area at the right of `viewport`, a box that scrolls down and whose `Slot` is `view`.
@@ -1514,9 +1528,13 @@ The colours, corner radius and text size that the widgets are drawn with.
 - `.accordion(&self, sections: impl IntoIterator<Item = (&str, El)>, open: impl Into<Value<Option<usize>>>, on_change: impl FnMut(&mut Ui, Option<usize>)) -> El` An accordion: sections under each other, of which at most one is open.
 - `.segmented(&self, options: &[&str], chosen: impl Into<Value<usize>>, on_change: impl FnMut(&mut Ui, usize)) -> El` A segmented control: two to five short `options` side by side, all as wide as the widest, with a pill on the `chosen` one.
 - `.select(&self, options: &[&str], chosen: impl Into<Value<usize>>, on_change: impl FnMut(&mut Ui, usize)) -> El` A menu of `options` with the option `chosen` shown.
+- `.shortcut_field(&self, shortcut: impl Into<Value<Option<Key>>>, options: &ShortcutOptions, on_change: impl FnMut(&mut Ui, Option<Key>)) -> El` A field that shows a shortcut and takes another one from the keyboard.
+- `.sidebar(&self, items: impl IntoIterator<Item = impl Into<SidebarItem>>, chosen: impl Into<Value<usize>>, on_change: impl FnMut(&mut Ui, usize)) -> El` The places of an app under each other, with the `chosen` one marked.
+- `.sidebar_rail(&self, items: impl IntoIterator<Item = impl Into<SidebarItem>>, chosen: impl Into<Value<usize>>, on_change: impl FnMut(&mut Ui, usize)) -> El` A narrow `Theme::sidebar` of 56 px, with the icons alone, or the first letters of a place that has none.
 - `.slider(&self, value: impl Into<Value<f32>>, on_change: impl FnMut(&mut Ui, f32)) -> El` A slider at `value`, from 0 to 1.
 - `.split_row(&self, first: El, second: El, width: impl Into<Value<f32>>, range: RangeInclusive<f32>, on_change: impl FnMut(&mut Ui, f32)) -> El` Two parts side by side with a line between them: `first` is `width` logical pixels wide and `second` takes what is left.
 - `.split_column(&self, first: El, second: El, height: impl Into<Value<f32>>, range: RangeInclusive<f32>, on_change: impl FnMut(&mut Ui, f32)) -> El` Two parts one above the other with a line between them: `first` is `height` logical pixels high and `second` takes what is left.
+- `.stepper(&self, steps: &[&str], at: impl Into<Value<usize>>, on_change: impl FnMut(&mut Ui, usize)) -> El` The titles of `steps` in a row, each with its number and a line to the next one.
 - `.table(&self, columns: impl IntoIterator<Item = Column>, count: usize, cell: impl Fn(usize, usize) -> String) -> Table` A table of `count` rows.
 - `.tabs(&self, pages: impl IntoIterator<Item = (&str, El)>, chosen: impl Into<Value<usize>>, on_change: impl FnMut(&mut Ui, usize)) -> El` Tabs: a row of titles with the page of the `chosen` one under it.
 - `.text_field(&self, initial: &str) -> El` A single-line text field with `initial` text, 200 px wide unless the app sets a width.
@@ -1527,6 +1545,9 @@ The colours, corner radius and text size that the widgets are drawn with.
 - `.toasts(&self) -> Toasts` The messages of a window, with the look of this theme.
 - `.checkbox(&self, label: &str, on: impl Into<Value<bool>>, on_change: impl FnMut(&mut Ui, bool)) -> El` A checkbox with `label`, checked when `on`.
 - `.switch(&self, on: impl Into<Value<bool>>, on_change: impl FnMut(&mut Ui, bool)) -> El` A switch: a pill with a knob, at the left when `on` is false and at the right when true.
+- `.toggle_button(&self, label: &str, on: impl Into<Value<bool>>, on_change: impl FnMut(&mut Ui, bool)) -> El` A button with `label` that stays pressed: in the accent colour while it is `on`, and as `Theme::button` while it is not.
+- `.icon_toggle(&self, picture: IconId, name: &str, on: impl Into<Value<bool>>, on_change: impl FnMut(&mut Ui, bool)) -> El` A square button with an icon that stays pressed, as `Theme::toggle_button` does.
+- `.toggle_group(&self, options: &[&str], on: impl Into<Value<Vec<usize>>>, on_change: impl FnMut(&mut Ui, Vec<usize>)) -> El` Short `options` side by side, of which any can be `on`, such as Bold, Italic and Underline, or the days of an alarm.
 - `.tooltip(&self, el: El, text: &str) -> El` Shows `text` in a small box while the pointer is over `el`, or while `el` or a widget in it has the focus from the keyboard.
 - `.tree(&self, items: impl IntoIterator<Item = TreeItem>) -> Tree` A tree of `items`.
 
@@ -1649,6 +1670,22 @@ A control with a label, made with `Theme::field`.
 
 - `.hint(hint: &str) -> Field` Shows `hint` under the control while there is no error.
 - `.error(error: impl Into<Value<Option<String>>>) -> Field` Marks the control as wrong while `error` is there, and shows its words in the danger colour in the place of the hint.
+
+### ShortcutOptions
+
+The words of a shortcut field. Has `Default`.
+
+- `.empty: String` What the field says while there is no shortcut.
+- `.waiting: String` What it says while it waits for the keys.
+
+### SidebarItem
+
+A place in a `Theme::sidebar`.
+
+- `SidebarItem::new(title: impl Into<String>) -> SidebarItem` A place with `title`.
+- `.icon(icon: IconId) -> SidebarItem` The icon before the title.
+- `.badge(words: impl Into<String>) -> SidebarItem` A word or a count at the right, such as "12".
+- `.section(title: impl Into<String>) -> SidebarItem` Starts a new part of the sidebar with this place, with `title` over it.
 
 ### Column
 

@@ -2745,6 +2745,11 @@ fn hover_press_and_focus_paints_follow_a_change_of_the_base_paint() {
         (blue, blue, round),
         "a hover set from code keeps what was set before"
     );
+    ui.set_active(node, |a| a.border_color = Some(red));
+    assert_eq!(shown(&mut ui, Event::MouseDown { pos }), (green, red, round), "and so does a pressed look");
+    ui.set_active(node, |a| a.bg = Some(grey));
+    assert_eq!(ui.nodes[node.idx as usize].paint().bg, grey, "at once while the node is pressed");
+    ui.dispatch(Event::MouseUp { pos });
     ui.dispatch(Event::MouseExit);
     ui.focus_next();
     assert_eq!(shown(&mut ui, Event::MouseExit), (red, green, round));

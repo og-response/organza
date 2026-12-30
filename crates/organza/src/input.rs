@@ -429,8 +429,8 @@ impl Ui {
     }
 
     /// A press of `button` at `pos`. The overlays see it first. Then the primary
-    /// button does what it does by itself, and last the `on_press` handlers run,
-    /// so what they change, such as the focus, stays.
+    /// button does what it does by itself, and last the `on_any_press` and the
+    /// `on_press` handlers run, so what they change, such as the focus, stays.
     fn press(&mut self, pos: Point, button: PointerButton) -> bool {
         let primary = button == PointerButton::Primary;
         self.pointer = Some(pos);
@@ -445,6 +445,9 @@ impl Ui {
         let hit = self.hit_test(pos);
         let count = self.count_press(pos, button);
         let reacted = primary && self.press_primary(hit.map_or(NONE, |id| id.idx), pos, count);
+        if let Some(hit) = hit {
+            self.tell_press(hit, pos, button, count);
+        }
         let taken = hit.is_some_and(|hit| self.press_walk(hit, pos, button, count));
         reacted || taken || moved
     }
@@ -463,6 +466,25 @@ impl Ui {
         self.pressed != NONE || pressing || focused || typed || selecting || dragging || carrying
     }
 
+    /// Tells the `on_any_press` handlers from `hit` up to the root of a press.
+    fn tell_press(&mut self, hit: NodeId, pos: Point, button: PointerButton, count: u32) {
+        let mut at = Some(hit);
+        while let Some(id) = at {
+            // A handler may have removed the nodes above its own.
+            let Some(n) = self.resolve(id) else { break };
+            at = self.parent(id);
+            if self.nodes[n as usize].rare.handlers.as_ref().is_some_and(|h| h.on_any_press.is_some()) {
+                let event = self.press_event(n, pos, button, count);
+                self.call_handler(n, |h| &mut h.on_any_press, |ui, id, h| h(ui, id, event));
+            }
+        }
+    }
+
+    fn press_event(&self, n: u32, pos: Point, button: PointerButton, count: u32) -> PressEvent {
+        let local = self.local_point(n, pos).unwrap_or(pos);
+        PressEvent { button, count, modifiers: self.modifiers, pos, local }
+    }
+
     /// Sends a press from `hit` up to the root, until an `on_press` handler
     /// takes it. Returns whether one did.
     fn press_walk(&mut self, hit: NodeId, pos: Point, button: PointerButton, count: u32) -> bool {
@@ -474,8 +496,7 @@ impl Ui {
             if !self.nodes[n as usize].rare.handlers.as_ref().is_some_and(|h| h.on_press.is_some()) {
                 continue;
             }
-            let local = self.local_point(n, pos).unwrap_or(pos);
-            let event = PressEvent { button, count, modifiers: self.modifiers, pos, local };
+            let event = self.press_event(n, pos, button, count);
             if self.call_handler(n, |h| &mut h.on_press, |ui, id, h| h(ui, id, event)) == Some(true) {
                 return true;
             }
@@ -487,8 +508,7 @@ impl Ui {
     /// in its middle, without a pointer. Returns whether the handler used it.
     pub(crate) fn press_middle(&mut self, n: u32) -> bool {
         let pos = self.drawn_bounds(self.id(n)).unwrap_or_default().center();
-        let local = self.local_point(n, pos).unwrap_or(pos);
-        let event = PressEvent { button: PointerButton::Primary, count: 1, modifiers: self.modifiers, pos, local };
+        let event = self.press_event(n, pos, PointerButton::Primary, 1);
         self.call_handler(n, |h| &mut h.on_press, |ui, id, h| h(ui, id, event)) == Some(true)
     }
 
@@ -790,6 +810,18 @@ impl Ui {
         let old = std::mem::replace(&mut self.hovered, target);
         self.move_flag(old, target, |n| &mut n.hovered);
         true
+    }
+
+    /// Whether the pointer is a finger, which rests over nothing: what comes for a pointer that rests, such as a
+    /// tooltip, leaves it alone.
+    pub fn pointer_is_finger(&self) -> bool {
+        self.finger
+    }
+
+    /// Says whether the pointer is a finger from now on. The crates of the systems do, through
+    /// `organza_shell::Shell`, and a test may.
+    pub fn set_pointer_is_finger(&mut self, is_finger: bool) {
+        self.finger = is_finger;
     }
 
     /// The node under the pointer that has a hover paint: the nearest one, or None.

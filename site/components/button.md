@@ -13,3 +13,5 @@ Use `primary_button` for the main action of a view, `danger_button` for what can
 - `transition` eases the colour from one state to the next. Without it the colour changes at once.
 - `disabled(true)` turns it off for the pointer, the keyboard and a screen reader. It is dimmed by half then. A lower `opacity` dims it more, as here.
 - The label is centred when the button is wider than the label.
+- `toggle_button` stays pressed until the next press, and `toggle_group` puts some of these side by side.
+- `menu_button` opens a menu under it. `split_button` does the usual thing and has an arrow for the other ways to do it.

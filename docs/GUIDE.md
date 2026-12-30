@@ -152,7 +152,7 @@ inside the Delete and checkbox handlers.
 
 A node may get more than one slot: each `slot` call adds one, and every slot
 gets the id. A node may also get more than one handler of each kind. Calling
-`on_click`, `on_press`, `on_scroll`, `on_scroll_metrics`, `on_hover`, `on_focus_visible`, `on_drag`,
+`on_click`, `on_press`, `on_any_press`, `on_scroll`, `on_scroll_metrics`, `on_hover`, `on_focus_visible`, `on_drag`,
 `on_key` or `on_wheel` again adds a handler, and all of them run in the order they were added.
 For `on_key` and `on_press`, the first handler that returns true stops the later ones. For
 `on_wheel`, all of them run, and the wheel then goes on as described under
@@ -650,7 +650,7 @@ Use `hover_bg`, `hover_bg_gradient`, `hover_border_color`, `hover_text_color`, `
 `active_border_color`, `active_text_color`, `active_scale`, `active_translate` and `active_shadows` for
 pressed, and `focus_bg`, `focus_border_color`, `focus_text_color`,
 `focus_shadow`, `focus_shadows` and `focus_ring` for focus. From code, `Ui::set_hover` changes the hover
-refinement, and `Ui::set_paint` changes any field of the base paint.
+refinement, `Ui::set_active` the pressed one, and `Ui::set_paint` changes any field of the base paint.
 
 Two more say how a node looks while it cannot be used, `disabled_opacity`, and while what is in it is wrong,
 `invalid_border_color`. See [Controls that are off](#controls-that-are-off) and [Forms](#forms).
@@ -976,6 +976,8 @@ one that it sets stays, and a click comes only at the release. Use it for what m
 once, as a selection does, and `on_click` for what a button does: a click can be taken back by
 letting go elsewhere, and Enter and Space click too. A screen reader clicks, and a control or a
 list item that has only an `on_press` gets a single press of the primary button in its middle.
+`on_any_press` hears of a press before that, also of one that an `on_press` below uses. It takes nothing, and a
+screen reader does not offer it: it is for what any press puts away, as a tooltip is.
 A test sends a press with `Ui::dispatch(Event::ButtonDown { pos, button })`. A release of the
 other buttons, and the pointer's moves on macOS while one of them is held, are not sent to the
 page yet.
@@ -1604,7 +1606,7 @@ panel. The wheel scrolls it from anywhere over the panel: the thumb's track and 
 12 px strips above and below the content included. The track keeps 12 px from the
 panel's top and bottom edges. The first focusable widget in it gets the focus, and
 shows it when a key opened the dialog, not after a click. The same holds for the
-options of a select. A tooltip adds its `on_hover`, `on_focus_visible` and `on_drag`
+options of a select. A tooltip adds its `on_hover`, `on_focus_visible` and `on_any_press`
 to those of the element it wraps, so both run.
 
 `Theme::open_confirm` is a ready dialog with a question and two buttons. The words on the button say what
@@ -1659,6 +1661,63 @@ nor drawn, and keep what the user typed in them.
 `Option<usize>`, the second as a `bool`. What is closed takes no space, costs no layout
 and is not reached by Tab.
 
+`Theme::rating(stars, most, on_change)` is a row of stars. A press on one fills it and those before it, and a
+press on the last filled one empties them all, so 0 is an answer too. For a screen reader it is a slider.
+
+### Ways through an app
+
+| Call | What it is |
+| --- | --- |
+| `theme.sidebar(items, chosen, on_change)` | the places of an app under each other |
+| `theme.sidebar_rail(items, chosen, on_change)` | the same in 56 px, with the icons alone |
+| `theme.toolbar()` | a bar of controls at the top, which you chain with `child` |
+| `theme.status_bar()` | a thin bar of small words at the bottom |
+| `theme.breadcrumb(path, on_open)` | the way to a page, such as Home › Projects › Organza |
+| `theme.pagination(page, count, on_change)` | the numbers of the pages of a long list |
+| `theme.stepper(steps, at, on_change)` | the steps of something that takes several pages |
+
+A `SidebarItem` has a title, and may have an `icon`, a `badge` at its right and a `section`, which is a title over
+it for a new part. The sidebar takes and gives the index of a place, and shows no pages itself: the app does that in
+`on_change`. In the rail the title is a tooltip, a badge is a dot and a place without an icon has its first
+letters.
+
+```rust
+use organza::{El, View, div, text};
+use organza_widgets::{SidebarItem, Theme};
+
+fn mail(theme: &Theme) -> El {
+    let theme = theme.clone();
+    let draw = move |place: &usize, view: &View<usize>| {
+        let places = [
+            SidebarItem::new("Inbox").badge("12"),
+            SidebarItem::new("Sent"),
+            SidebarItem::new("Work").section("Labels"),
+        ];
+        let sidebar = theme.sidebar(places, *place, view.on_value(|place: &mut usize, to| *place = to));
+        let tools = theme.toolbar().access_label("Message").child(theme.button("Reply")).child(theme.button("Archive"));
+        let page = div().flex_1().p(16.).child(text(format!("Place {place}")).text_color(theme.text));
+        let state = theme.status_bar().child(text("Up to date")).child(div().flex_1()).child(text("3 new"));
+        let main = div().flex_1().min_w_0().flex_col().child(tools).child(page).child(state);
+        div().size_full().flex_row().child(sidebar.access_label("Places")).child(main)
+    };
+    View::new(0, draw).el().size_full()
+}
+```
+
+In a toolbar Left and Right go from one control to the next, Home and End to the first and the last. A control that uses
+these keys itself, such as a text field, keeps them. Tab stops at each control as everywhere.
+
+Of a path with more than five places the breadcrumb shows the first and the last three. The others are in a menu behind
+`…`. `on_open` gets the index in the whole path. The last place is the page itself and cannot be pressed.
+
+`pagination` counts its pages from 0 and writes them from 1. Of more than seven it shows the first, the last and those beside the
+one that shows, and its numbers keep their places while the user goes through the pages. Tab stops once, and Left, Right, Home
+and End go to another page.
+
+In a stepper the steps before `at` have a check mark, and `at` past the end says that all are done. The user can only go
+back to a step that is done. To go on is for a button of the page, which knows whether the step is filled in and sets the `Value`.
+For a screen reader it is a list, in which the step `at` is the chosen one.
+
 ### Progress
 
 `Theme::progress(value)` is a bar filled from 0 to 1. Give it a `Value` and set that as
@@ -1704,9 +1763,42 @@ fn write_a_note(ui: &mut Ui, theme: &Theme) -> El {
 }
 ```
 
+### Buttons that stay pressed, and buttons with a menu
+
+| Call | What it is |
+| --- | --- |
+| `theme.toggle_button(label, on, on_change)` | a button that stays pressed until the next press |
+| `theme.icon_toggle(icon, name, on, on_change)` | the same with an icon, as high as an icon button |
+| `theme.toggle_group(options, on, on_change)` | some of these side by side, of which any number is on |
+| `theme.menu_button(label, menu)` | a button with an arrow, which opens a menu under it |
+| `theme.split_button(label, menu, on_click)` | a button that does the usual thing, with an arrow for the other ways |
+
+A toggle group takes and gives the indices of those that are on, from the lowest. It is one stop for Tab, and the arrow
+keys move the focus in it without a change. For one of several use a segmented control.
+
+```rust
+use organza::{El, Menu, MenuItem};
+use organza_widgets::Theme;
+
+fn tools(theme: &Theme) -> El {
+    let ways = Menu::new("More ways to save")
+        .item(MenuItem::new("Save as…", |_| println!("save as")))
+        .item(MenuItem::new("Save a copy", |_| println!("save a copy")));
+    theme
+        .toolbar()
+        .access_label("Document")
+        .child(theme.toggle_group(&["Bold", "Italic", "Underline"], vec![0], |_, on| println!("on: {on:?}")))
+        .child(theme.toggle_button("Wrap lines", true, |_, on| println!("wrap: {on}")))
+        .child(theme.split_button("Save", ways, |_, _| println!("save")))
+}
+```
+
+A press, Enter, Space or Down opens the menu. A key highlights its first item, and a press none. `Theme::open_menu_under(ui, owner, menu)`
+opens such a menu under any element. It follows the element, and goes above it when there is no room below.
+
 ### Cards, signs and callouts
 
-These only show something, and none of them has a state:
+These only show something, and none of them has a state of its own:
 
 | Call | What it is |
 | --- | --- |
@@ -1719,6 +1811,7 @@ These only show something, and none of them has a state:
 | `theme.callout(tone, title, words)` | a note, a warning or an error that stays in the page |
 | `theme.skeleton()` | a plain shape in the place of what is still loading. It stands still |
 | `theme.empty_state(title, words)` | what a list shows when there is nothing in it |
+| `theme.description_list(rows)` | names with their values in two columns, such as "Size" with `text("12 MB")` |
 
 `Tone` is `Note`, `Success`, `Warning` or `Danger`. It picks a colour of the theme (`muted`, `success`,
 `warning`, `danger`), and the sign of a callout. The words are in the text colour on every tone. A
@@ -1762,6 +1855,13 @@ into the handlers, so that all messages come in one column. `show_with` adds a w
 press, such as "Undo", and stays ten seconds. A message does not go while the pointer or
 the keyboard's focus is on it. A screen reader says it when it comes.
 
+`theme.hover_card(el, content)` shows a panel under `el` when the pointer rests on it for half a second, or when it has the focus
+from the keyboard for as long. The panel stays while the pointer or the focus is on either of them, so a button in it can be
+pressed. It takes no press from the page: one on `el` closes the panel and does what it does without it. Escape closes the
+panel while the focus is on `el` or in the panel.
+`content` is a closure, called each time that the panel opens. A touch screen has no pointer that rests, so what is in the
+panel has to be somewhere else too.
+
 ```rust
 use organza::{El, div};
 use organza_widgets::{DrawerSide, Theme};
@@ -1793,6 +1893,7 @@ fn tools(theme: &Theme) -> El {
 | `theme.multi_select(options, chosen, on_change)` | the same for several of them, each shown as a tag with a cross |
 | `theme.time_field(time, options, on_change)` | a field for a time of the day, with arrows that step the hour or the minute |
 | `theme.code_field(pattern, code, on_change)` | a cell for each character of a one-time code |
+| `theme.shortcut_field(keys, options, on_change)` | a field that takes a shortcut from the keyboard |
 | `theme.date_picker(date, options, on_change)` | a field that opens a calendar |
 | `theme.calendar(date, options, on_change)` | that calendar on the page |
 | `theme.color_picker(color, options, on_change)` | a field that opens a panel for a colour |
@@ -1813,6 +1914,10 @@ In the pattern of a code field `0` is a digit, `a` a letter or a digit, and `A` 
 stands between the cells, as the line in `"000-000"`. A code pasted into any cell fills them all. `on_change` gets the
 code without the line and without empty cells, at each change: it is whole when it is as long as there are cells. When
 the focus comes to a whole code, what is typed starts a new one, for a code that was wrong.
+
+A press on a shortcut field has it wait for the keys. The next ones with Command, Control or Option (Alt) are the shortcut,
+and so is a function key alone. They come to the field also when a menu item has them. Escape and going away leave it as it was, and
+Backspace or the cross takes it away, which gives `None`. It holds a `Key`, which `MenuItem::shortcut` takes.
 
 A `Date` is a year, a month and a day. `CalendarOptions` has the names of the months and the days, which are English until
 you give others, the first and the last day that can be chosen, and today: the calendar
@@ -2418,7 +2523,8 @@ A page needs nothing of its own for a finger. On a phone, a tablet or a touch sc
 - On a node with `on_drag`, such as a slider or a scroll bar, it drags from the start.
 
 There is no pointer that rests over a node. So a hover paint shows only while a finger is down, and a tooltip not at
-all: put nothing there that a user must know. A target of 44 logical pixels is easy to hit. Two fingers have no meaning
+all: put nothing there that a user must know. An `on_hover` of your own that opens something asks
+`Ui::pointer_is_finger()` and leaves a finger alone. A target of 44 logical pixels is easy to hit. Two fingers have no meaning
 yet, so a page cannot be zoomed with them.
 
 A test sends fingers through `organza_shell::Shell::touch`, as the crates of the systems do. `Ui::drags_at` says

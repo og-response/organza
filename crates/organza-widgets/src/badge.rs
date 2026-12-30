@@ -12,7 +12,7 @@ const TINT: f32 = 0.22;
 const AVATAR: f32 = 36.;
 
 /// The first letters of the first and of the last word of `name`.
-fn initials(name: &str) -> String {
+pub(crate) fn initials(name: &str) -> String {
     let mut firsts = name.split_whitespace().filter_map(|word| word.chars().find(|c| c.is_alphanumeric()));
     let (first, last) = (firsts.next(), firsts.next_back());
     first.into_iter().chain(last).flat_map(char::to_uppercase).collect()

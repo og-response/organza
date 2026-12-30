@@ -54,6 +54,37 @@ fn a_press_tells_the_button_the_modifiers_and_where_it_is() {
 }
 
 #[test]
+fn any_press_is_heard_first_and_also_when_a_handler_below_uses_it() {
+    let log: Log<(&str, Point)> = Log::default();
+    let note = |name: &'static str| {
+        let log = log.clone();
+        move |_: &mut Ui, _: NodeId, press: PressEvent| log.borrow_mut().push((name, press.local))
+    };
+    let used = note("used");
+    let child = div().w(40.).h(20.).on_press(move |ui, id, press| {
+        used(ui, id, press);
+        true
+    });
+    let mut ui = ui_with(target().on_any_press(note("first")).on_any_press(note("second")).child(child));
+    for button in [PointerButton::Primary, PointerButton::Secondary] {
+        press(&mut ui, button, 30., 25.);
+        let at = point(10., 15.);
+        assert_eq!(log.take(), [("first", at), ("second", at), ("used", at)]);
+    }
+    press(&mut ui, PointerButton::Primary, 300., 200.);
+    assert!(log.borrow().is_empty());
+}
+
+#[test]
+fn a_handler_of_any_press_may_remove_what_was_pressed() {
+    let log = Log::default();
+    let child = div().w(40.).h(20.).on_any_press(|ui, id, _| ui.remove(id)).on_press(recorder(&log, true));
+    let mut ui = ui_with(target().on_press(recorder(&log, true)).child(child));
+    press(&mut ui, PointerButton::Primary, 30., 25.);
+    assert!(log.borrow().is_empty(), "the press was on a node that is gone");
+}
+
+#[test]
 fn mouse_down_is_a_press_of_the_primary_button() {
     let log = Log::default();
     let mut ui = ui_with(target().on_press(recorder(&log, true)));

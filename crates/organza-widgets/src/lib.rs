@@ -1,15 +1,16 @@
 //! Ready-made widgets for Organza, all drawn from a [`Theme`]: buttons, icon
-//! buttons, text fields, text areas, checkboxes, switches, radio groups,
+//! buttons, toggle buttons, buttons with a menu, text fields, text areas, checkboxes, switches, radio groups,
 //! segmented controls, sliders, select menus, comboboxes, multi selects,
-//! number fields, time fields, fields for one-time codes, calendars, date
-//! pickers, colour pickers, tabs, accordions, split panes, cards, dividers,
+//! number fields, time fields, fields for one-time codes and for shortcuts,
+//! ratings, calendars, date pickers, colour pickers, sidebars, toolbars, status
+//! bars, breadcrumbs, pages with numbers, steppers, tabs, accordions, split panes, cards, dividers,
 //! progress bars, meters, rolling numbers, spinners and scroll areas. Badges, key caps, avatars,
-//! callouts, skeletons and empty states only show something, and are not used.
+//! callouts, skeletons, description lists and empty states only show something, and are not used.
 //! Each is a method of `Theme` that returns a [`organza::El`], so the app can
 //! chain more builders on it, such as `on_click`. A [`Table`] and a [`Tree`]
 //! are handles with an `el` for the page. [`Theme::field`] puts a label over a
-//! control, and a hint or an error under it. Questions, menus, command palettes, dialogs, popovers,
-//! drawers and [`Toasts`] open over the page. A widget at rest asks for no frame.
+//! control, and a hint or an error under it. Questions, menus, command palettes, dialogs, popovers, hover
+//! cards, drawers and [`Toasts`] open over the page. A widget at rest asks for no frame.
 //!
 //! ```
 //! use organza::{Ui, div, size, text::FakeText};
@@ -29,6 +30,8 @@
 #![forbid(unsafe_code)]
 
 mod badge;
+mod bar;
+mod breadcrumb;
 mod button;
 mod calendar;
 mod callback;
@@ -41,28 +44,35 @@ mod color;
 mod combobox;
 mod confirm;
 mod date;
+mod description;
 mod dialog;
 mod drawer;
 mod empty;
 mod field;
 mod find;
+mod hover_card;
 mod menu;
 mod meter;
 mod multi;
 mod number;
 mod outline;
+mod pagination;
 mod palette;
 mod popover;
 mod progress;
 mod radio;
+mod rating;
 mod rolling;
 mod rows;
 mod scroll_area;
 mod section;
 mod segmented;
 mod select;
+mod shortcut;
+mod sidebar;
 mod slider;
 mod split;
+mod stepper;
 mod steps;
 mod table;
 mod tabs;
@@ -71,6 +81,7 @@ mod theme;
 mod time;
 mod toast;
 mod toggle;
+mod toggle_group;
 mod tooltip;
 mod tree;
 mod value;
@@ -95,6 +106,8 @@ pub use confirm::Confirm;
 pub use date::Date;
 pub use drawer::DrawerSide;
 pub use field::Field;
+pub use shortcut::ShortcutOptions;
+pub use sidebar::SidebarItem;
 pub use table::{Column, Table};
 pub use theme::Theme;
 pub use time::{Time, TimeOptions};
@@ -104,10 +117,10 @@ pub use value::Value;
 
 #[cfg(test)]
 mod keyboard_tests {
-    use organza::{Slot, div};
+    use organza::{Menu, Slot, div};
 
     use crate::test_support::*;
-    use crate::{CalendarOptions, ColorOptions, Column, Theme, TimeOptions, TreeItem};
+    use crate::{CalendarOptions, ColorOptions, Column, ShortcutOptions, Theme, TimeOptions, TreeItem};
 
     #[test]
     fn tab_reaches_every_widget_in_order_and_each_shows_the_focus_colour() {
@@ -142,11 +155,26 @@ mod keyboard_tests {
             .child(theme.code_field("00", "", |_, _| {}))
             .child(theme.time_field(None, &TimeOptions::default(), |_, _| {}))
             .child(theme.multi_select(&["A", "B"], vec![0], |_, _| {}))
+            .child(theme.toggle_button("Bold", true, |_, _| {}))
+            .child(theme.icon_toggle(an_icon(), "Bold", false, |_, _| {}))
+            .child(theme.toggle_group(&["A", "B"], vec![1], |_, _| {}))
+            .child(theme.menu_button("Edit", Menu::default()))
+            .child(theme.rating(2, 5, |_, _| {}))
+            .child(theme.shortcut_field(None, &ShortcutOptions::default(), |_, _| {}))
+            .child(theme.sidebar(["A", "B"], 1, |_, _| {}).h(40.))
+            .child(theme.sidebar_rail(["A", "B"], 1, |_, _| {}).h(40.))
+            .child(theme.toolbar().child(theme.button("Link")))
+            .child(theme.status_bar().child(theme.icon_button(an_icon(), "Close")))
+            .child(theme.breadcrumb(&["A", "B"], |_, _| {}))
+            .child(theme.pagination(4, 20, |_, _| {}))
+            .child(theme.stepper(&["A", "B"], 1, |_, _| {}))
+            .child(theme.hover_card(theme.button("Ada"), div))
+            .child(theme.description_list([("A", theme.button("Open"))]))
             .child(theme.button("Last").slot(&slots[6]));
         let mut ui = ui_with(page);
         for (i, slot) in slots.iter().enumerate() {
             if i == 6 {
-                for _ in 0..19 {
+                for _ in 0..34 {
                     tab(&mut ui);
                     assert!(focus_drawn(&ui, theme.focus), "each of these has one stop, which shows the focus");
                 }

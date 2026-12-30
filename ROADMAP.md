@@ -53,12 +53,13 @@ app. Speed claims are measured.
   No drag preview picture yet
 - Overlays anchored to a node: they follow it and stay in the window
 - A change of the code on the page of the running app, with its state (`organza-reload`)
-- Ready-made widgets: button, primary button, danger button, icon button, text field, text area, checkbox,
+- Ready-made widgets: button, primary button, danger button, icon button, toggle button and group, button with a menu,
+  split button, text field, text area, checkbox,
   switch, radio group, segmented control, slider, select, combobox, multi select, number field, time field,
-  one-time code field, calendar, date picker, colour picker, field with a label, a hint and an error, a question before
-  something is done, tabs, accordion, table with sorting and column widths, tree, split pane, card, divider,
+  one-time code field, shortcut field, rating, calendar, date picker, colour picker, field with a label, a hint and an error, a question before
+  something is done, sidebar, toolbar, status bar, breadcrumb, pages with numbers, stepper, tabs, accordion, table with sorting and column widths, tree, split pane, card, divider,
   avatar, badge, key cap, progress bar, meter with limits, rolling number, spinner, skeleton, callout, empty state,
-  context menu, command palette, dialog, popover, drawer, toasts, tooltip, scroll area (its
+  description list, context menu, command palette, dialog, popover, hover card, drawer, toasts, tooltip, scroll area (its
   thumb is the scrollbar)
 - A code editor with colours, line numbers, undo, and nodes only for the lines in view
 - A terminal in which the shell of the user or any other program runs, on macOS, Windows and Linux (`organza-terminal`)
