@@ -6,6 +6,10 @@
 //! roots its own layer. Its one child, the field, holds the text and is as
 //! wide as the box. The field is painted in the outer node's layer, so an
 //! edit encodes only that layer.
+//!
+//! The field of a password that is hidden holds a dot for each `char` of the
+//! text, and never the text. [`Input::map_of`] turns places in the dots into
+//! places in the text, so all else counts in bytes of the text, as for any input.
 
 use std::ops::Range;
 use std::path::PathBuf;
@@ -41,15 +45,26 @@ pub(crate) const SELECTION_OPACITY: f32 = 0.3;
 pub(crate) const CLICK_TIME: Duration = Duration::from_millis(500);
 pub(crate) const CLICK_DISTANCE: f32 = 4.;
 
+/// What a hidden password shows for each `char`.
+const DOT: &str = "\u{2022}";
+
 /// What `text_input` gives the outer node: the initial text and the settings.
 pub(crate) struct InputSpec {
     pub initial: String,
     pub placeholder: Option<String>,
     pub multiline: bool,
+    pub password: bool,
     /// Whether Enter submits although the input is multi-line.
     pub enter_submits: bool,
     pub on_change: Option<Handler>,
     pub on_submit: Option<Handler>,
+}
+
+impl InputSpec {
+    /// Whether the input holds several lines. A password never does.
+    pub fn has_lines(&self) -> bool {
+        self.multiline && !self.password
+    }
 }
 
 /// The state of a text input, kept by its outer node.
@@ -57,6 +72,9 @@ pub(crate) struct Input {
     pub edit: TextEdit,
     pub placeholder: Option<String>,
     pub multiline: bool,
+    pub password: bool,
+    /// Whether the text of a password is drawn, and not dots.
+    pub password_shown: bool,
     /// Whether Enter submits although the input is multi-line.
     pub enter_submits: bool,
     pub on_change: Option<Handler>,
@@ -83,25 +101,42 @@ impl Input {
     fn submits_on(&self, command: &EditCommand) -> bool {
         !self.multiline || (self.enter_submits && *command == EditCommand::Enter)
     }
+
+    /// Whether dots are drawn in place of the text.
+    fn is_hidden(&self) -> bool {
+        self.password && !self.password_shown
+    }
+
+    /// The text of the field: that of the input, or its dots.
+    pub(crate) fn field_text(&self) -> String {
+        if self.is_hidden() { DOT.repeat(self.edit.text.chars().count()) } else { self.edit.text.clone() }
+    }
+
+    /// Where the caret can stand in the laid-out field `t` of this input, in bytes of the input's text.
+    fn map_of(&self, t: &TextNode) -> Option<CaretMap> {
+        let mut map = CaretMap::of(t)?;
+        if self.is_hidden() {
+            let text = &self.edit.text;
+            let starts: Vec<usize> = text.char_indices().map(|(at, _)| at).collect();
+            for (at, _) in &mut map.glyphs {
+                *at = starts.get(*at / DOT.len()).copied().unwrap_or(text.len());
+            }
+            map.len = text.len();
+        }
+        Some(map)
+    }
 }
 
 /// Splits a spec into the field to mount under the outer node and the state
 /// the outer node keeps. A single-line field does not wrap.
 pub(crate) fn input_parts(spec: InputSpec, now: Instant) -> (El, Box<Input>) {
-    let initial = one_line(&spec.initial, spec.multiline);
-    // A multi-line field is as tall as its box, so its box is its clip. Its
-    // text can run past it and scroll.
-    // The field and its placeholder ignore the line limit of the text around them.
-    let field = if spec.multiline {
-        text(initial.clone()).w_full().h_full()
-    } else {
-        text(initial.clone()).w_full().whitespace_nowrap()
-    }
-    .line_clamp(0);
+    let multiline = spec.has_lines();
     let input = Input {
-        edit: TextEdit::new(&initial),
+        edit: TextEdit::new(&one_line(&spec.initial, multiline)),
         placeholder: spec.placeholder,
-        multiline: spec.multiline,
+        multiline,
+        password: spec.password,
+        password_shown: false,
         enter_submits: spec.enter_submits,
         on_change: spec.on_change,
         on_submit: spec.on_submit,
@@ -111,8 +146,13 @@ pub(crate) fn input_parts(spec: InputSpec, now: Instant) -> (El, Box<Input>) {
         goal_x: None,
         blink_from: now,
         caret_on: true,
-        history: History::default(),
+        history: History::new(spec.password),
     };
+    // A multi-line field is as tall as its box, so its box is its clip. Its
+    // text can run past it and scroll.
+    // The field and its placeholder ignore the line limit of the text around them.
+    let field = text(input.field_text()).w_full();
+    let field = if multiline { field.h_full() } else { field.whitespace_nowrap() }.line_clamp(0);
     (field, Box::new(input))
 }
 
@@ -299,6 +339,23 @@ impl Ui {
         if input.placeholder.as_deref() != Some(placeholder) {
             input.placeholder = Some(placeholder.to_string());
             self.queue_paint(self.field_of(host));
+        }
+    }
+
+    /// Whether the input `id` is one for a password: see [`El::password`]. False for a node that is not an input.
+    pub fn is_password(&self, id: NodeId) -> bool {
+        self.input_at(id).is_some_and(|i| i.password)
+    }
+
+    /// Shows the text of the password input `id`, or dots in its place again, as a button with an eye does. Only what
+    /// is drawn changes: the text still cannot be copied, and a screen reader does not get it. It stays shown until
+    /// this hides it, also when the input loses the focus. Does nothing for a node that is not a password input.
+    pub fn set_password_shown(&mut self, id: NodeId, shown: bool) {
+        let Some(host) = self.input_host(id) else { return };
+        let input = self.input_mut(host);
+        if input.password && input.password_shown != shown {
+            input.password_shown = shown;
+            self.sync_field(host);
         }
     }
 
@@ -536,7 +593,8 @@ impl Ui {
         let input = self.input_of(host);
         let range = match count {
             1 => at..at,
-            2 => edit::word_around(&input.edit.text, at),
+            // A word of a password would tell where it ends.
+            2 if !input.password => edit::word_around(&input.edit.text, at),
             _ if input.multiline => edit::paragraph_around(&input.edit.text, at),
             _ => 0..input.edit.text.len(),
         };
@@ -635,7 +693,9 @@ impl Ui {
         let t = node.text.as_deref_mut().expect("a field has text");
         ensure_run(t, &mut **text, shapes, *frame, &mut work.shapes);
         ensure_lines(t, width, None);
-        CaretMap::of(t).expect("shaped")
+        let [host, field] = [host, field].map(|n| &nodes[n as usize]);
+        let (input, t) = (host.input.as_deref().expect("an input"), field.text.as_deref().expect("a field has text"));
+        input.map_of(t).expect("shaped")
     }
 
     /// The caret index under `pos`: the stop nearest to it on the line it is on.
@@ -658,7 +718,7 @@ impl Ui {
     /// The field of the input at `host` and its text as the last layout left it. `None` before the first.
     fn shown_field(&self, host: u32) -> Option<(u32, CaretMap)> {
         let field = self.field_of(host);
-        let map = CaretMap::of(self.nodes[field as usize].text.as_deref()?)?;
+        let map = self.input_of(host).map_of(self.nodes[field as usize].text.as_deref()?)?;
         (!map.lines.is_empty()).then_some((field, map))
     }
 
@@ -666,7 +726,7 @@ impl Ui {
     /// view and repaints it.
     fn sync_field(&mut self, host: u32) {
         let field = self.field_of(host);
-        let text = self.input_of(host).edit.text.clone();
+        let text = self.input_of(host).field_text();
         self.set_text_node(field, &text, Box::default());
         self.reveal_caret(host);
         self.queue_paint(field);
@@ -764,10 +824,11 @@ impl Ui {
         true
     }
 
+    /// Copies what is selected in the input at `host`. Returns whether it did: nobody copies a password.
     fn copy_selection(&mut self, host: u32) -> bool {
         let text = {
-            let edit = &self.input_of(host).edit;
-            if !edit.is_selecting() {
+            let Input { edit, password, .. } = self.input_of(host);
+            if *password || !edit.is_selecting() {
                 return false;
             }
             edit.text[edit.selection()].to_string()
@@ -861,7 +922,7 @@ impl Ui {
         let mut t = self.nodes[n as usize].text.take().expect("a field has text");
         ensure_run(&mut t, &mut *self.text, &mut self.shapes, self.frame, &mut self.work.shapes);
         ensure_lines(&mut t, size.width, None);
-        let map = CaretMap::of(&t).expect("shaped");
+        let map = self.input_of(host).map_of(&t).expect("shaped");
         // The text can only have shrunk since the last paint, so the scroll is kept in range.
         let limit = max_scroll(text_size(&map), self.view_size(host), self.input_of(host).multiline);
         let scroll = clamp_scroll(self.input_of(host).scroll, limit);
@@ -920,6 +981,13 @@ impl Ui {
 fn apply(input: &mut Input, map: &CaretMap, command: EditCommand) -> Option<Range<usize>> {
     let goal = input.goal_x.take();
     let multiline = input.multiline;
+    let password = input.password;
+    // Going by words would tell where the words of a password end.
+    let whole = |motion| match motion {
+        Motion::WordLeft if password => Motion::Start,
+        Motion::WordRight if password => Motion::End,
+        motion => motion,
+    };
     let edit = &mut input.edit;
     match command {
         EditCommand::Insert(text) => Some(edit.insert(&one_line(&text, multiline))),
@@ -929,14 +997,14 @@ fn apply(input: &mut Input, map: &CaretMap, command: EditCommand) -> Option<Rang
                 let range = edit.selection();
                 edit.move_head(if motion == Motion::Left { range.start } else { range.end }, false);
             } else {
-                let (to, next_goal) = map.target(&edit.text, edit, motion, goal);
+                let (to, next_goal) = map.target(&edit.text, edit, whole(motion), goal);
                 input.goal_x = next_goal;
                 input.edit.move_head(to, extend);
             }
             None
         }
         EditCommand::Delete(motion) => {
-            let (to, next_goal) = map.target(&edit.text, edit, motion, goal);
+            let (to, next_goal) = map.target(&edit.text, edit, whole(motion), goal);
             input.goal_x = next_goal;
             Some(input.edit.delete_to(to))
         }

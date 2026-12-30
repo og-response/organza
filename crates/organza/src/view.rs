@@ -472,13 +472,13 @@ impl Kept {
             _ => return false,
         }
         let (old, new) = (&*self.parts, &*el.0);
-        let lines = |input: &Option<Box<InputSpec>>| input.as_ref().map(|i| i.multiline);
+        let kind = |input: &Option<Box<InputSpec>>| input.as_ref().map(|i| (i.has_lines(), i.password));
         let glass = |handlers: &Option<Box<Handlers>>| handlers.as_ref().and_then(|h| h.glass);
         old.text.is_some() == new.text.is_some()
             && old.icon.is_some() == new.icon.is_some()
             && old.painter.is_some() == new.painter.is_some()
             && old.layer == new.layer
-            && lines(&old.input) == lines(&new.input)
+            && kind(&old.input) == kind(&new.input)
             && glass(&old.handlers) == glass(&new.handlers)
             && old.keeps_children() == new.keeps_children()
             && handed_on(old, new).0.iter().all(|(old, next)| old.fits(&***next))
@@ -522,6 +522,7 @@ fn copy_of(parts: &Parts) -> Parts {
                 initial: input.initial.clone(),
                 placeholder: input.placeholder.clone(),
                 multiline: input.multiline,
+                password: input.password,
                 enter_submits: input.enter_submits,
                 on_change: None,
                 on_submit: None,

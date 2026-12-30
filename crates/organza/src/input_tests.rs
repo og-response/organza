@@ -2339,3 +2339,144 @@ fn the_pointer_shapes_are_shown_as_the_node_sets_them() {
         assert_eq!(ui.cursor(), shape);
     }
 }
+
+// Passwords.
+
+/// What the field of the input holds, which is all that is shaped and drawn.
+fn drawn_text(ui: &Ui, id: NodeId) -> String {
+    ui.nodes[ui.resolve(field(ui, id)).unwrap() as usize].text.as_ref().unwrap().text.to_string()
+}
+
+#[test]
+fn a_password_draws_a_dot_for_each_char_and_edits_the_text() {
+    // The last letter is two chars.
+    let (mut ui, id) = input(text_input("h\u{e9}\u{1f600}e\u{301}").password().w(300.));
+    assert_eq!((drawn_text(&ui, id).as_str(), text_of(&ui, id).as_str()), ("•••••", "h\u{e9}\u{1f600}e\u{301}"));
+    assert_eq!(ui.input_stops(id), [0, 1, 3, 7, 8, 10]);
+    click(&mut ui, point(2. * CHAR + 1., 5.));
+    assert_eq!(ui.input_selection(id), Some(3..3));
+    assert_eq!(ui.caret_rect(id).map(|r| r.x), Some(2. * CHAR));
+    insert(&mut ui, "x");
+    mv(&mut ui, Motion::Right, true);
+    assert_eq!(ui.input_selection(id), Some(4..8));
+    assert_eq!(ui.input_rects(id, 4..8).iter().map(|r| (r.x, r.w)).collect::<Vec<_>>(), [(3. * CHAR, CHAR)]);
+    ui.edit(EditCommand::Delete(Motion::Left));
+    assert_eq!((drawn_text(&ui, id).as_str(), text_of(&ui, id).as_str()), ("•••••", "h\u{e9}xe\u{301}"));
+    ui.edit(EditCommand::Undo);
+    assert_eq!(drawn_text(&ui, id), "••••••");
+    ui.edit(EditCommand::Mark { text: "ni".into(), selected: 1..1 });
+    assert_eq!(drawn_text(&ui, id), "•••••••", "a composed text is hidden too");
+    ui.set_input_text(id, "");
+    assert_eq!(drawn_text(&ui, id), "");
+}
+
+#[test]
+fn a_password_is_pasted_and_never_copied_or_cut() {
+    let store = Rc::new(RefCell::new(Some("pasted".to_string())));
+    let (changes, change) = counter();
+    let (mut ui, id) = input(text_input("").password().on_change(change));
+    ui.set_clipboard(Box::new(Shared(store.clone())));
+    ui.focus(id);
+    assert!(ui.edit(EditCommand::Paste));
+    *store.borrow_mut() = Some("before".into());
+    for shown in [false, true] {
+        ui.set_password_shown(id, shown);
+        ui.edit(EditCommand::SelectAll);
+        assert!(!ui.edit(EditCommand::Copy) && !ui.edit(EditCommand::Cut));
+        assert_eq!((store.borrow().as_deref(), text_of(&ui, id).as_str()), (Some("before"), "pasted"));
+    }
+    assert_eq!(changes.get(), 1);
+}
+
+#[test]
+fn nothing_goes_by_the_words_of_a_password() {
+    for shown in [false, true] {
+        let (mut ui, id) = input(text_input("one two three").password().w(300.));
+        ui.set_password_shown(id, shown);
+        let start = ui.now;
+        for k in 0..2 {
+            ui.advance_to(start + Duration::from_millis(100 * k));
+            click(&mut ui, point(34., 5.));
+        }
+        assert_eq!(ui.input_selection(id), Some(0..13), "a double click selects all of it");
+        ui.set_input_selection(id, 5..5);
+        mv(&mut ui, Motion::WordRight, false);
+        assert_eq!(ui.input_selection(id), Some(13..13));
+        ui.set_input_selection(id, 5..5);
+        mv(&mut ui, Motion::WordLeft, true);
+        assert_eq!(ui.input_selection(id), Some(0..5));
+        ui.set_input_selection(id, 5..5);
+        ui.edit(EditCommand::Delete(Motion::WordRight));
+        assert_eq!(text_of(&ui, id), "one t");
+        ui.edit(EditCommand::Delete(Motion::WordLeft));
+        assert_eq!(text_of(&ui, id), "");
+    }
+}
+
+#[test]
+fn undo_takes_back_all_that_was_typed_of_a_password_and_not_a_word() {
+    for shown in [false, true] {
+        let (mut ui, id) = input(text_input("").password().w(300.));
+        ui.set_password_shown(id, shown);
+        ui.focus(id);
+        for letter in "one two three".chars() {
+            insert(&mut ui, &letter.to_string());
+        }
+        assert!(ui.edit(EditCommand::Undo));
+        assert_eq!(text_of(&ui, id), "");
+        assert!(ui.edit(EditCommand::Redo));
+        assert_eq!(text_of(&ui, id), "one two three");
+    }
+}
+
+#[test]
+fn a_password_is_one_line_in_whatever_order_it_is_said() {
+    for el in [text_input("a\nb").password().multiline(), text_input("a\nb").multiline().password()] {
+        let (submits, submit) = counter();
+        let (mut ui, id) = input(el.on_submit(submit));
+        ui.focus(id);
+        ui.edit(EditCommand::LineBreak);
+        assert_eq!((text_of(&ui, id).as_str(), submits.get()), ("a b", 1));
+        assert_eq!(ui.input_lines(id).len(), 1);
+    }
+}
+
+#[test]
+fn a_password_that_is_shown_draws_its_text_until_it_is_hidden_again() {
+    let (mut ui, id) = input(text_input("a\u{e9}b").password().w(300.));
+    ui.focus(id);
+    ui.set_input_selection(id, 1..3);
+    let caret = ui.caret_rect(id);
+    ui.set_password_shown(id, true);
+    ui.prepare();
+    assert_eq!((drawn_text(&ui, id).as_str(), ui.input_selection(id)), ("a\u{e9}b", Some(1..3)));
+    assert_eq!(ui.caret_rect(id), caret);
+    ui.blur();
+    insert(&mut ui, "x");
+    ui.set_input_text(id, "other");
+    assert_eq!(drawn_text(&ui, id), "other", "it stays shown without the focus and with another text");
+    ui.set_password_shown(id, false);
+    assert_eq!(drawn_text(&ui, id), "•••••");
+    ui.prepare();
+    ui.set_password_shown(id, false);
+    assert!(!ui.wants_frame(), "it was hidden already");
+}
+
+#[test]
+fn only_a_password_input_is_one() {
+    let (mut ui, id) = input(text_input("ab"));
+    ui.set_password_shown(id, false);
+    let page = ui.root();
+    ui.set_password_shown(page, true);
+    assert_eq!(drawn_text(&ui, id), "ab");
+    assert!(!ui.is_password(id) && !ui.is_password(page));
+    let (ui, id) = input(text_input("ab").password());
+    assert!(ui.is_password(id));
+}
+
+#[test]
+fn an_empty_password_shows_its_placeholder() {
+    let (ui, id) = input(text_input("").password().placeholder("Password").w(300.));
+    let letters = field_layer(&ui, id).iter().filter(|i| i.kind != KIND_QUAD).count();
+    assert_eq!(letters, "Password".len());
+}

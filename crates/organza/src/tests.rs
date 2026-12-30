@@ -358,6 +358,9 @@ pub(crate) fn random_el(rng: &mut Rng, depth: u32) -> El {
         if rng.below(2) == 0 {
             input = input.placeholder("hint");
         }
+        if rng.below(4) == 0 {
+            input = input.password();
+        }
         el = el.child(input);
     }
     if rng.below(4) == 0 {
