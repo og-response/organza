@@ -104,16 +104,25 @@ def build(args, work):
     return exe, times
 
 
+def brought(program):
+    """The libraries that a program on Linux needs and no distribution has, each with its size in MB."""
+    if platform.system() != "Linux":
+        return {}
+    said = subprocess.run(["ldd", str(program)], check=True, capture_output=True, text=True).stdout
+    paths = [pathlib.Path(line.split("=>")[1].split()[0]) for line in said.splitlines() if "=> /usr/local/" in line]
+    return {path.name: path.resolve().stat().st_size / 1e6 for path in paths}
+
+
 def shipped(program, work):
-    """The size in MB of a program as an app ships it: without the tables for a debugger. The profile of
-    Organza's benchmarks keeps them, and on Linux and macOS they are in the program's own file."""
+    """The size in MB of a program as an app ships it: without the tables for a debugger, which `blood build` keeps.
+    Organza's is built with the profile `ship`, whose settings its guide gives for an app."""
     if os.name != "nt":
         program = pathlib.Path(shutil.copy(program, work / "stripped"))
         subprocess.run(["strip", str(program)], check=True, capture_output=True)
     return program.stat().st_size / 1e6
 
 
-def report(args, runs, versions, times, sizes):
+def report(args, runs, versions, times, sizes, needs):
     middle = lambda scene, who, key: statistics.median(r[key] for r in runs[scene][who])
 
     def cell(scene, key, digits):
@@ -136,7 +145,8 @@ def report(args, runs, versions, times, sizes):
         ratios.append(middle(scene, "blood", "cpu") / max(middle(scene, "organza", "cpu"), 1e-9))
         lines.append(f"| {SCENES[scene]} | " + " | ".join(cell(scene, key, digits) for key, _, digits in columns) + f" | {ratios[-1]:.2f} |")
     lines += ["", f"Geometric mean of the CPU time, Blood ÷ Organza: {statistics.geometric_mean(ratios) if ratios else float('nan'):.2f}. Above 1 Organza needs less.", "",
-              f"The program without its tables for a debugger: Blood {sizes[0]:.2f} MB, Organza {sizes[1]:.2f} MB. " + "Blood built it in " + ", ".join(f"{v:.1f} s ({k})" for k, v in times.items()) + "."]
+              f"The program without its tables for a debugger: Blood {sizes[0]:.2f} MB, Organza {sizes[1]:.2f} MB. " + "Blood built it in " + ", ".join(f"{v:.1f} s ({k})" for k, v in times.items()) + ".",
+              *(f"\n{who} needs {name} beside it, {size:.2f} MB." for who, found in needs.items() for name, size in found.items())]
     return "\n".join(lines) + "\n"
 
 
@@ -168,8 +178,9 @@ def main():
                         print(f"{scene}, {who}: {err}", file=sys.stderr)
             print(f"round {round_ + 1} of {args.rounds}", file=sys.stderr)
         sizes = [shipped(p, pathlib.Path(folder)) for p in (blood, args.organza)]
-    (args.out / "summary.md").write_text(report(args, runs, versions, times, sizes), encoding="utf-8")
-    raw = {"versions": versions, "runs": runs, "build seconds": times, "failures": failures}
+        needs = {who: brought(p) for who, p in (("Blood's program", blood), ("Organza's program", args.organza))}
+    (args.out / "summary.md").write_text(report(args, runs, versions, times, sizes, needs), encoding="utf-8")
+    raw = {"versions": versions, "runs": runs, "build seconds": times, "libraries beside it, MB": needs, "failures": failures}
     (args.out / "runs.json").write_text(json.dumps(raw, indent=1), encoding="utf-8")
 
 

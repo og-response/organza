@@ -33,6 +33,14 @@ panic = "unwind"
 [profile.test.package."*"]
 opt-level = 1
 
+# What the guide gives for an app that ships.
+[profile.ship]
+inherits = "release"
+debug = false
+strip = true
+lto = "fat"
+panic = "abort"
+
 [profile.bench-size]
 inherits = "release"
 debug = false

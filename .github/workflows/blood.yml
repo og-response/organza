@@ -67,7 +67,13 @@ jobs:
           find /usr/local/include/webgpu /usr/local/lib -maxdepth 1 | head -20
       - name: Organza
         if: matrix.part == 'scenes'
-        run: cargo build --release --locked -p organza-perf
+        run: |
+          cargo build --profile ship --locked -p organza-perf
+          # What fills the file, by the names in one that has them.
+          mkdir -p "$RUNNER_TEMP/out"
+          CARGO_PROFILE_SHIP_STRIP=false cargo build --profile ship --locked -p organza-perf --target-dir "$RUNNER_TEMP/named"
+          nm -S --size-sort -r "$RUNNER_TEMP/named/ship/organza-perf" > "$RUNNER_TEMP/out/names.txt" 2>/dev/null || true
+          size -A "$RUNNER_TEMP/named/ship/organza-perf" > "$RUNNER_TEMP/out/sections.txt" 2>/dev/null || true
       - name: Blood
         run: bench/blood/get.sh "$BLOOD_VERSION" "${{ matrix.system.blood }}" "$RUNNER_TEMP/blood"
       - name: Compare
@@ -78,7 +84,7 @@ jobs:
             speed | builds) "$python" bench/blood/languages.py --only ${{ matrix.part }} --blood "$blood" --benchmarks blood-benchmarks --out "$out" ;;
             libraries) "$python" bench/blood/libraries.py --blood "$blood" --source blood-source --benchmarks blood-benchmarks --out "$out" ;;
             scenes)
-              organza=target/release/organza-perf
+              organza=target/ship/organza-perf
               [ -f "$organza" ] || organza=$organza.exe
               "$python" bench/blood/scenes.py --blood "$blood" --source blood-source --organza "$organza" --out "$out" ;;
           esac
