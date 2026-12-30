@@ -184,6 +184,8 @@ pub(crate) struct ViewState {
     id: Cell<Option<WindowId>>,
     /// Whether Shift is held in the key press that the text system is given now.
     shift: Cell<bool>,
+    /// Whether the input system knows that a password is written, which takes only Roman input sources.
+    hides: Cell<bool>,
     /// What the system is told about the access tree.
     pub(crate) access: RefCell<Bridge>,
     /// The file paths of the drag over the window, read when it entered.
@@ -899,6 +901,7 @@ impl OrganzaView {
         if lost_input {
             self.discard_composition();
         }
+        self.follow_password();
         self.sync_access();
         self.obey();
         self.show_file_dialog();
@@ -1023,6 +1026,18 @@ impl OrganzaView {
         if let Some(context) = self.input_context() {
             context.discard_marked_text();
         }
+    }
+
+    /// Lets only Roman input sources type a password, as the others show what they compose in a window of their own.
+    /// AppKit calls back into the view from here, so no borrow of the state may be held.
+    fn follow_password(&self) {
+        let is_password = |ui: &Ui| ui.focused_input().is_some_and(|id| ui.is_password(id));
+        let Some(hides) = self.read_ui(is_password).filter(|&hides| hides != self.state().hides.get()) else { return };
+        let Some(context) = self.input_context() else { return };
+        self.state().hides.set(hides);
+        let roman = hides.then(|| NSArray::from_slice(&[appkit::roman_input_sources()]));
+        // SAFETY: the array holds one string.
+        unsafe { context.allow_sources(roman.as_deref()) };
     }
 
     /// Reads the Ui, if the state is free.
@@ -1513,6 +1528,32 @@ mod tests {
         // SAFETY: the text is a string.
         unsafe { client.insert_text(crate::sys::tests::broken_text().as_object(), range(0, 2)) };
         assert_eq!(typed(), "a\u{fffd}b\u{fffd}");
+    }
+
+    #[test]
+    fn a_password_is_typed_with_roman_input_sources_and_other_inputs_with_all() {
+        let root = div().child(text_input("").password()).child(text_input(""));
+        let mut ui = Ui::new(Box::new(FakeText::default()), size(800., 600.), 1., root);
+        ui.prepare();
+        let inputs = ui.children(ui.root()).to_vec();
+        let view = view_of(ui);
+        let context = view.input_context().expect("a view that takes text has one");
+        let is_roman = || {
+            let allowed = context.allowed_sources()?;
+            let is_it = |one: &Retained<Object>| one.downcast_ref::<NSString>() == Some(appkit::roman_input_sources());
+            Some(allowed.iter().count() == 1 && allowed.iter().all(|one| is_it(&one)))
+        };
+        for _ in 0..2 {
+            view.act(|ui| ui.focus(inputs[0]));
+            assert_eq!(is_roman(), Some(true));
+            view.act(|ui| ui.set_password_shown(inputs[0], true));
+            assert_eq!(is_roman(), Some(true), "a password that is shown is one too");
+            view.act(|ui| ui.focus(inputs[1]));
+            assert_eq!(is_roman(), None);
+        }
+        view.act(|ui| ui.focus(inputs[0]));
+        view.act(Ui::blur);
+        assert_eq!(is_roman(), None);
     }
 
     #[test]

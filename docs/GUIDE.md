@@ -1074,8 +1074,8 @@ fn password_row(theme: &Theme) -> El {
 ```
 
 A screen reader finds a `Role::PasswordField` without a value, whatever role or value the app sets. On Windows the input method is off
-while a password has the focus, and on Wayland it is told that the text is a password. The text is in memory like any other,
-also in the steps of undo.
+while a password has the focus, on macOS only Roman input sources type it, and on Wayland the input method is told that the
+text is a password. The text is in memory like any other, also in the steps of undo.
 
 ### Undo and redo in text inputs
 
