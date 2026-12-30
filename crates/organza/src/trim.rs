@@ -4,6 +4,7 @@
 use std::collections::BinaryHeap;
 
 use crate::layout_cache::LayoutCache;
+use crate::shared::Shared;
 use crate::tree::{NONE, Node, TextNode, Ui};
 
 /// How much [`Ui::trim_memory`] gives back.
@@ -86,6 +87,8 @@ impl Ui {
     /// Gives back what removed nodes and layers left for new ones.
     fn drop_kept(&mut self) {
         (self.spare_texts, self.spare_styles) = (Vec::new(), Vec::new());
+        self.styles.clear();
+        self.paints.clear();
         for &n in &self.free {
             let node = &mut self.nodes[n as usize];
             (node.children, node.cache) = (Vec::new(), LayoutCache::new());
@@ -130,6 +133,8 @@ impl Node {
     /// that takes the slot, until a trim. Its text part goes to the caller.
     pub(crate) fn let_go(&mut self) -> Option<Box<TextNode>> {
         self.live = false;
+        self.style = Shared::default();
+        self.paint = Shared::default();
         self.grid = None;
         self.hover = None;
         self.active = None;

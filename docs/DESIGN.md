@@ -621,13 +621,23 @@ answers the node and its parent kept for that width would be wrong.
 
 ## Memory while a tree is built
 
-An `El` is 648 bytes, from 1560. The parts few nodes use (hover, active and
+An `El` is 248 bytes, from 1560. The parts few nodes use (hover, active and
 focus paint, text style, transition, animation, access, input, and all the
 handlers with the cursor and the drops) sit behind one `Option<Box<..>>` each,
 and the handlers behind one box together. A box that is not used is one
-pointer. `Node` is 904 bytes. The setters make a box when it is
+pointer. `Node` is 496 bytes. The setters make a box when it is
 first used, so the later of two calls on one part still wins, as before.
 The access of a node stays unset when it is set to its defaults.
+
+The style and the paint are one pointer each, in the `El` and in the `Node`, and
+none until the first setter. Most nodes look like others: the cells of a column,
+the texts of a list. So when a node is mounted, `shared.rs` looks for the same
+style and the same paint among the last 64 that were given out, and the nodes
+hold one value together. The pool finds them by a print of all their bits, which
+costs about 8 ns a node. A node that changes gets a value of its own, which does
+not go into the pool, and writes over that one from then on, so a paint that is
+set in each frame makes no new value. A view holds the value of the node also
+in its last description, which was a copy before.
 
 A page builds its whole `El` tree before it mounts it, so the `El` is the peak
 of memory while a page is built: 40 000 nodes were 62 MB of `El`. A smaller `El`

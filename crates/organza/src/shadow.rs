@@ -65,6 +65,10 @@ impl Shadow {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Shadows(Option<Arc<Vec<Shadow>>>);
 
+impl Shadows {
+    pub(crate) const NONE: Self = Self(None);
+}
+
 impl Deref for Shadows {
     type Target = [Shadow];
     fn deref(&self) -> &[Shadow] {

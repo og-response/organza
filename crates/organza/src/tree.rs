@@ -24,6 +24,7 @@ use crate::overlay::OpenOverlay;
 use crate::rich::{Span, StyledSpan, joined, resolve_spans, same_run, shape_text};
 use crate::scene::{Cmd, Instance};
 use crate::shadow::Shadows;
+use crate::shared::{Pool, Shared};
 use crate::style::{self, Dimension, Display, Overflow, Style};
 use crate::text::{Ellipsis, FontId, LineSpan, ShapeCache, ShapedRun, TextBackend, TextStyle};
 use crate::text_input::{Input, input_parts};
@@ -214,20 +215,25 @@ pub struct Paint {
     pub transform: Transform,
 }
 
+impl Paint {
+    /// What a node draws that sets nothing.
+    pub(crate) const NOTHING: Self = Self {
+        bg: Color::TRANSPARENT,
+        border_color: Color::TRANSPARENT,
+        radius: Corners { tl: 0., tr: 0., br: 0., bl: 0. },
+        shadows: Shadows::NONE,
+        ring: None,
+        gradient: None,
+        image: None,
+        text_color: None,
+        opacity: 1.,
+        transform: Transform::IDENTITY,
+    };
+}
+
 impl Default for Paint {
     fn default() -> Self {
-        Self {
-            bg: Color::TRANSPARENT,
-            border_color: Color::TRANSPARENT,
-            radius: Corners::default(),
-            shadows: Shadows::default(),
-            ring: None,
-            gradient: None,
-            image: None,
-            text_color: None,
-            opacity: 1.,
-            transform: Transform::IDENTITY,
-        }
+        Self::NOTHING
     }
 }
 
@@ -527,10 +533,12 @@ pub(crate) struct Node {
     pub live: bool,
     pub parent: u32,
     pub children: Vec<u32>,
-    pub style: Style,
+    /// The layout style. Nodes with the same one share it.
+    pub style: Shared<Style>,
     /// The grid part: the tracks of a grid container, and where the node goes in a grid. None for most nodes.
     pub grid: Option<Box<Grid>>,
-    pub paint: Paint,
+    /// What the node draws of itself in no special state. Nodes with the same one share it.
+    pub paint: Shared<Paint>,
     pub hover: Option<Box<StatePaint>>,
     pub hovered: bool,
     /// The paint shown while the node is pressed, if it sets one.
@@ -713,6 +721,9 @@ pub struct Ui {
     pub(crate) spare_styles: Vec<Rc<TextStyle>>,
     /// The text style of the root. A removed node holds it in place of its own.
     base_style: Rc<TextStyle>,
+    /// The styles and the paints that new nodes may share with the ones before.
+    pub(crate) styles: Pool<Style>,
+    pub(crate) paints: Pool<Paint>,
     pub(crate) layers: Vec<Layer>,
     free_layers: Vec<u32>,
     /// How many freed layers kept the room of their lists.
@@ -854,6 +865,8 @@ impl Ui {
             spare_texts: Vec::new(),
             spare_styles: Vec::new(),
             base_style: Rc::new(TextStyle::default()),
+            styles: Pool::default(),
+            paints: Pool::default(),
             layers: Vec::new(),
             free_layers: Vec::new(),
             kept_layers: 0,
@@ -1212,7 +1225,7 @@ impl Ui {
         // A node that enters from a paint with a transform moves as a layer, like one with a transform.
         let enter = match (enter_from, transition.as_deref().copied()) {
             (Some(f), Some(timing)) if !self.reduced => {
-                let mut from = paint.clone();
+                let mut from = (*paint).clone();
                 f(&mut from);
                 // An enter changes no image: the node shows its own.
                 from.image = paint.image;
@@ -1227,6 +1240,7 @@ impl Ui {
             (enter_moves || moves(&paint, hover.as_deref(), active.as_deref())).then_some(LayerKind::Cached)
         });
         let one_line = text.as_deref().is_some_and(TextNode::one_line);
+        let (style, paint) = (self.styles.share(style), self.paints.share(paint));
         let idx = self.alloc_node(Node {
             generation: 0,
             live: true,
@@ -1382,7 +1396,7 @@ impl Ui {
     /// Gives an image or icon node its natural size. With neither side set,
     /// both come from the content. With one set, the other keeps the
     /// content's aspect ratio. With both set, the style wins.
-    pub(crate) fn size_to_content(&self, paint: &Paint, icon: Option<IconId>, style: &mut Style) {
+    pub(crate) fn size_to_content(&self, paint: &Paint, icon: Option<IconId>, style: &mut Shared<Style>) {
         let Some((w, h)) = self.natural_size(paint, icon) else { return };
         let size = &mut style.size;
         match (size.width.is_auto(), size.height.is_auto()) {
@@ -1678,22 +1692,25 @@ impl Ui {
         let Some(n) = self.resolve(id) else { return };
         let from = self.transition_from(n);
         let node = &mut self.nodes[n as usize];
-        let before = node.paint.clone();
+        let before = &*node.paint;
         // A running transition may have finished unseen, moving the opacity
         // shown since the layer was encoded. Replacing it must encode again.
         let was_animating = node.anim.is_some();
-        f(&mut node.paint);
-        let mut changed = node.paint != before;
-        if changed && node.paint.make_finite() {
-            changed = node.paint != before;
+        let mut paint = before.clone();
+        f(&mut paint);
+        let mut changed = paint != *before;
+        if changed && paint.make_finite() {
+            changed = paint != *before;
         }
         if changed {
             for state in [&mut node.hover, &mut node.active, &mut node.focus].into_iter().flatten() {
-                state.paint = state.refine.apply(&node.paint);
+                state.paint = state.refine.apply(&paint);
             }
-            let opacity_changed = node.paint.opacity != before.opacity || was_animating;
-            let image_changed = node.paint.image.map(|f| f.id) != before.image.map(|f| f.id);
-            if node.paint.transform != before.transform {
+            let opacity_changed = paint.opacity != before.opacity || was_animating;
+            let image_changed = paint.image.map(|f| f.id) != before.image.map(|f| f.id);
+            let transform_changed = paint.transform != before.transform;
+            node.paint.set(paint);
+            if transform_changed {
                 self.hover_stale = true;
                 self.hit_stale(n);
             }
@@ -1962,15 +1979,16 @@ impl Ui {
     pub fn set_style(&mut self, id: NodeId, f: impl FnOnce(&mut Style)) {
         let Some(n) = self.resolve(id) else { return };
         let node = &mut self.nodes[n as usize];
-        let before = node.style.clone();
-        f(&mut node.style);
-        let changed = node.style != before;
+        let mut style = (*node.style).clone();
+        f(&mut style);
+        let changed = style != *node.style;
         if changed {
             // Only a changed style can have a bad number. A repair that gives back the old style still counts as a change.
-            finite_style(&mut node.style);
+            finite_style(&mut style);
         }
-        let display_changed = node.style.display != before.display;
+        let display_changed = style.display != node.style.display;
         if changed {
+            node.style.set(style);
             let (layer, parent) = (node.layer, node.parent);
             self.hit_stale(n);
             self.mark_layout(n);
@@ -2157,12 +2175,12 @@ impl Ui {
 
     /// The node's base paint, not the hover, focus or pressed paint it may show. None for a stale id.
     pub fn paint(&self, id: NodeId) -> Option<&Paint> {
-        self.resolve(id).map(|n| &self.nodes[n as usize].paint)
+        self.resolve(id).map(|n| &*self.nodes[n as usize].paint)
     }
 
     /// The node's layout style. None for a stale id.
     pub fn style(&self, id: NodeId) -> Option<&Style> {
-        self.resolve(id).map(|n| &self.nodes[n as usize].style)
+        self.resolve(id).map(|n| &*self.nodes[n as usize].style)
     }
 
     /// Replaces the click handler of the node. Does nothing for a stale id.
