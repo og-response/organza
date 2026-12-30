@@ -25,8 +25,9 @@ fn listen(from: impl std::io::Read + Send + 'static, to: Sender<String>) {
     thread::spawn(move || BufReader::new(from).lines().map_while(Result::ok).all(|line| to.send(line).is_ok()));
 }
 
-/// Cargo, without what the Cargo that runs this test has set for it.
+/// Cargo, without what the Cargo that runs this test has set for it, and without the warnings that are errors here.
 fn without_ours(command: &mut Command) -> &mut Command {
+    command.env_remove("RUSTFLAGS");
     for (name, _) in env::vars_os().filter(|(name, _)| name.to_string_lossy().starts_with("CARGO_")) {
         if !matches!(name.to_str(), Some("CARGO_HOME" | "CARGO_NET_OFFLINE")) {
             command.env_remove(name);
