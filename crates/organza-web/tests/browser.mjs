@@ -33,10 +33,13 @@ const server = createServer(async ({ url }, answer) => {
 })
 await new Promise(ready => server.listen(0, '127.0.0.1', ready))
 
+// On Linux the page is drawn by Mesa's Vulkan for the processor. Chrome's own cannot show the canvas in a picture.
+const DRAWS = process.platform === 'linux'
+  ? ['--use-angle=vulkan', '--enable-features=Vulkan', '--disable-vulkan-surface', '--ignore-gpu-blocklist'] : []
 const profile = await mkdtemp(join(tmpdir(), 'organza-web-'))
 await mkdir(pictures, { recursive: true })
 const browser = spawn(chrome, ['--headless=new', '--no-sandbox', '--no-first-run', '--remote-debugging-port=0',
-  `--user-data-dir=${profile}`, '--enable-unsafe-webgpu', '--use-webgpu-adapter=swiftshader', '--mute-audio',
+  `--user-data-dir=${profile}`, '--enable-unsafe-webgpu', '--mute-audio', ...DRAWS,
   '--disable-background-networking', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] })
 let said = ''
 browser.stderr.on('data', data => (said += data))
@@ -196,6 +199,15 @@ try {
   check('the canvas has the pixels of the screen', first.width === 1040 && first.height === 1520)
   check('the page draws once and then rests', await tab.frames() < 12, await tab.frames())
   check('there is text at the top', first.ink(48, 48, 120, 30) > 100, first.ink(48, 48, 120, 30))
+  console.log('the adapter:', await tab.run(`navigator.gpu.requestAdapter().then(({ info }) => [info.vendor,
+    info.architecture, info.device, info.description].join(' '))`))
+  console.log('colours in the canvas itself:', await tab.run(`(() => {
+    const [canvas, copy] = [document.querySelector('canvas'), new OffscreenCanvas(1040, 1520)]
+    const ink = copy.getContext('2d')
+    ink.drawImage(canvas, 0, 0)
+    const pixels = new Uint32Array(ink.getImageData(0, 0, 1040, 1520).data.buffer)
+    return new Set(pixels).size
+  })()`))
   check('the title is that of the program', await tab.run('document.title') === 'Widgets')
 
   // The empty field is the first of the two under the heading "Text".

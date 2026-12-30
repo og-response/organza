@@ -32,8 +32,8 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 24
-      - name: Fonts
-        run: sudo apt-get update -q && sudo apt-get install -y -q fonts-dejavu-core fonts-noto-core fonts-noto-cjk fonts-noto-color-emoji
+      - name: Fonts, and Vulkan that draws with the processor
+        run: sudo apt-get update -q && sudo apt-get install -y -q mesa-vulkan-drivers libvulkan1 fonts-dejavu-core fonts-noto-core fonts-noto-cjk fonts-noto-color-emoji
       - run: cargo clippy -p organza-web -p organza-desktop --target wasm32-wasip1 --locked
       - if: ${{ !cancelled() }}
         run: cargo build --profile ship --target wasm32-wasip1 -p organza-desktop --example window --example text --locked
