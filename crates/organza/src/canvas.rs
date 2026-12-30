@@ -5,7 +5,7 @@ use std::f32::consts::TAU;
 use std::rc::Rc;
 
 use crate::color::Color;
-use crate::geom::{Point, Rect, Size, point};
+use crate::geom::{Corners, Point, Rect, Size, point};
 use crate::scene::{Instance, KIND_ARC, KIND_POLY4, KIND_QUAD, KIND_SEGMENT};
 
 /// Paints a canvas node. It runs when the node's layer is encoded and when
@@ -44,6 +44,13 @@ impl Canvas<'_> {
     /// Fills the rectangle `r`, in logical pixels from the node's top-left corner.
     pub fn rect(&mut self, r: Rect, color: Color) {
         self.push([self.origin.x + r.x, self.origin.y + r.y, r.w, r.h], [0.; 4], color, KIND_QUAD);
+    }
+
+    /// Fills the rectangle `r` with its corners rounded by `radii`, each by at most half of its shorter side.
+    pub fn rounded_rect(&mut self, r: Rect, radii: Corners, color: Color) {
+        let most = r.w.min(r.h).max(0.) / 2.;
+        let data = [radii.tl, radii.tr, radii.br, radii.bl].map(|radius| radius.max(0.).min(most));
+        self.push([self.origin.x + r.x, self.origin.y + r.y, r.w, r.h], data, color, KIND_QUAD);
     }
 
     /// A straight stroke with round ends.
@@ -126,6 +133,16 @@ mod tests {
             Canvas { size: Size { w: 0., h: 0. }, origin: Point::default(), clip: NO_CLIP, alpha: 1., out: &mut out };
         canvas.dashed_line(point(0., 0.), point(len, 0.), 1., dash, gap, Color::BLACK);
         out.len()
+    }
+
+    #[test]
+    fn the_corners_of_a_rectangle_are_rounded_by_no_more_than_half_a_side() {
+        let mut out = Vec::new();
+        let origin = point(3., 4.);
+        let mut canvas = Canvas { size: Size { w: 0., h: 0. }, origin, clip: NO_CLIP, alpha: 1., out: &mut out };
+        let radii = Corners { tl: 2., tr: 9., br: -1., bl: f32::NAN };
+        canvas.rounded_rect(Rect::new(1., 1., 20., 10.), radii, Color::BLACK);
+        assert_eq!((out[0].rect, out[0].data), ([4., 5., 20., 10.], [2., 5., 0., 0.]));
     }
 
     #[test]

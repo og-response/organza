@@ -67,6 +67,10 @@ and [ROADMAP.md](ROADMAP.md#done).
 - A finger scrolls the page also from an element with a tooltip, and does not open the tooltip. New for that:
   `Ui::pointer_is_finger`, which an `on_hover` that opens something asks, and `El::on_any_press`, which hears of a press
   that another handler uses.
+- Six large widgets: `Theme::chart` with `Series` and `Theme::pie_chart`, `Theme::diff` with `DiffOptions`, `Theme::carousel`,
+  `Theme::settings` with `SettingsPage` and `Setting`, `Theme::chat` with `ChatMessage`, and `Theme::dock` with `DockPanel` and
+  a `DockLayout` that the app saves as a text.
+- `El::on_move` follows the pointer over a node, and `Canvas::rounded_rect` draws a rectangle with round corners.
 - An overlay with an `Anchor` stays in the window also when its least width asks for more.
 - How a control looks while it is off or wrong: `El::disabled_opacity`, `El::invalid` with `Ui::set_invalid`, and
   `El::invalid_border_color`. Every widget is now dimmed by half while it is `disabled`. An `opacity` that you set for that

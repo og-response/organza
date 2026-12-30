@@ -129,12 +129,13 @@ There is **no method for margins**: use `gap` and padding. A colour is `rgb(0x27
 All are methods of `Theme` and give an `El`, so size, place and handlers chain on them. Their colours come from the theme only:
 `button` `primary_button` `danger_button` `icon_button` `toggle_button` `icon_toggle` `toggle_group` `menu_button` `split_button` `text_field` `text_area` `number_field` `time_field` `code_field` `checkbox`
 `switch` `radio_group` `segmented` `slider` `select` `combobox` `multi_select` `date_picker` `calendar` `color_picker` `color_panel` `shortcut_field` `rating` `tabs` `accordion`
-`disclosure` `sidebar` `sidebar_rail` `toolbar` `status_bar` `breadcrumb` `pagination` `stepper` `split_row` `split_column` `card` `group_box`
-`divider` `avatar` `badge` `key_cap` `callout` `progress` `meter` `spinner` `skeleton` `empty_state` `description_list` `tooltip` `hover_card` `scroll_area`.
+`disclosure` `sidebar` `sidebar_rail` `toolbar` `status_bar` `breadcrumb` `pagination` `stepper` `carousel` `settings` `dock` `split_row` `split_column` `card` `group_box`
+`divider` `avatar` `badge` `key_cap` `callout` `progress` `meter` `spinner` `skeleton` `empty_state` `description_list` `pie_chart` `tooltip` `hover_card` `scroll_area`.
 `field("Name", control)` puts a label over a control, with `.hint("…")` and `.error(Some("…"))` for the words under it: use it for every
 control of a form, in place of a text and a border of your own.
-`table`, `tree` and `code_editor("rust", code)` give a handle: put its `.el()` on the page **with a height**, and keep the handle to
-`select` or `refresh`, and for the editor to read its `text()`. So does `Terminal::run(&theme, shell())` of the crate
+`table`, `tree`, `code_editor("rust", code)`, `chart(names, series)`, `diff("rust", before, after)` and `chat(messages)` give a handle: put its
+`.el()` on the page **with a height**, and keep the handle to `select` or `refresh`, to read the `text()` of the editor, to `set` other values
+of a chart or a diff, and to `push` a message. So does `Terminal::run(&theme, shell())` of the crate
 `organza-terminal`, which runs the shell of the user, or any `Command`.
 These open over the page, from a handler: `open_confirm(ui, Confirm::new("Delete it?", "Delete", |ui| …).danger())` `open_dialog(ui, el)` `open_menu(ui, at, menu)` `open_menu_under(ui, button, menu)` `open_palette(ui, menu, hint)`
 `open_popover(ui, owner, el)` `open_drawer(ui, DrawerSide::Left, el)`, and `theme.toasts()`, which you make once and clone: `toasts.show(ui, "Saved")`.
@@ -145,7 +146,7 @@ outlives its widget: the next one built from it shows the same. `Value::set` and
 that tells only of what the user did.
 
 Not there: cells of a table that are widgets or that are edited, selecting several rows, dragging
-the items of a tree, charts and submenus. Nor does the system say when light turns to dark while the app runs: read
+the items of a tree, two axes or a zoom in a chart, and submenus. Nor does the system say when light turns to dark while the app runs: read
 `dark_appearance()` at the start. Say so when someone asks for one of these.
 
 ## A page that looks right

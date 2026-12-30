@@ -14,10 +14,18 @@ use crate::{Theme, Value};
 /// first when none is, and the arrow keys choose the next one.
 pub(crate) struct Choice<D>(Local<Rc<State<D>>>);
 
+impl<D> Clone for Choice<D> {
+    fn clone(&self) -> Self {
+        Choice(self.0.clone())
+    }
+}
+
 struct State<D> {
     theme: Given<Theme>,
     items: Given<Vec<Slot>>,
     chosen: Value<usize>,
+    /// Whether a number past the end stands for the last item, and not for none.
+    has_one: Cell<bool>,
     /// The item that is drawn as the chosen one.
     drawn: Cell<usize>,
     /// Draws an item as the chosen one, or as one that is not.
@@ -38,6 +46,7 @@ impl<D: Fn(&mut Ui, usize, bool) + 'static> Choice<D> {
             items: Given::new((0..count).map(|_| Slot::default()).collect()),
             drawn: Cell::new(chosen.get()),
             chosen,
+            has_one: Cell::new(false),
             draw: RefCell::new(draw),
             on_change: Callback::new(on_change),
         });
@@ -45,10 +54,27 @@ impl<D: Fn(&mut Ui, usize, bool) + 'static> Choice<D> {
         Choice(Local::of(&state))
     }
 
+    /// Has one item chosen all the time: for a number past the end the last one.
+    pub(crate) fn always_one(self) -> Self {
+        self.0.get().has_one.set(true);
+        self
+    }
+
+    /// The item that is chosen now.
+    pub(crate) fn now(&self) -> usize {
+        let state = self.0.get();
+        state.item(state.chosen.get())
+    }
+
+    /// Chooses `index` for the user, who did so by something else than an item.
+    pub(crate) fn choose(&self, ui: &mut Ui, index: usize) {
+        self.0.get().choose(ui, index);
+    }
+
     /// Makes `el` the item `index`: it takes the focus, and a press, Enter or Space chooses it.
     pub(crate) fn item(&self, index: usize, role: Role, el: El) -> El {
         let (state, choice) = (self.0.get(), self.0.clone());
-        let chosen = state.chosen.get();
+        let chosen = state.item(state.chosen.get());
         el.slot(&state.items.get()[index])
             .role(role)
             .access_value(AccessValue::Toggled(index == chosen))
@@ -70,6 +96,11 @@ impl<D: Fn(&mut Ui, usize, bool) + 'static> Choice<D> {
 }
 
 impl<D: Fn(&mut Ui, usize, bool) + 'static> State<D> {
+    /// The item that the number `chosen` stands for.
+    fn item(&self, chosen: usize) -> usize {
+        if self.has_one.get() { chosen.min(self.items.get().len().saturating_sub(1)) } else { chosen }
+    }
+
     fn tab_index(&self, index: usize, chosen: usize) -> i16 {
         let stop = if chosen < self.items.get().len() { chosen } else { 0 };
         if index == stop { 0 } else { -1 }
@@ -139,6 +170,7 @@ impl<D: Fn(&mut Ui, usize, bool) + 'static> Lasting for State<D> {
 
 impl<D: Fn(&mut Ui, usize, bool) + 'static> Show<usize> for State<D> {
     fn show(&self, ui: &mut Ui, chosen: usize) {
+        let chosen = self.item(chosen);
         let (before, items) = (self.drawn.replace(chosen), self.items.get());
         self.mark(ui, before, false);
         self.mark(ui, chosen, true);
