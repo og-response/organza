@@ -146,7 +146,7 @@ GPUI has more features than Organza. Organza is a smaller framework.
 
 | Feature | Organza | GPUI | Where |
 | --- | --- | --- | --- |
-| More than one window | no (README says so, `README.md:80`; `run` opens one) | yes. On the web: one window | W: `organza-macos/src/lib.rs:126`. G: `gpui/src/app.rs:1696`, `gpui_web/src/gpui_web.rs:1` |
+| More than one window | yes: `Ui::open_window`, on macOS, Windows and Linux | yes. On the web: one window | W: `organza/src/windows.rs`. G: `gpui/src/app.rs:1696`, `gpui_web/src/gpui_web.rs:1` |
 | Menu bar | partly: the app adds menus between Edit and Window, with items, separators and shortcuts (macOS); the App, Edit and Window menus are fixed | yes: the app defines menus | W: `organza/src/menu.rs:17`, `organza-macos/src/menu.rs:67`. G: `gpui/src/platform/app_menu.rs:76`, `gpui/src/app.rs:3072` |
 | Dock menu | not found in the sources | yes | G: `gpui/src/app.rs:3083` |
 | Context menu | yes: a widget, `Theme::open_menu`. No submenus | not found in the sources | W: `organza-widgets/src/menu.rs:99` |
@@ -200,7 +200,6 @@ Each point is in the tables above.
 ## Where GPUI is ahead
 
 - More platforms: web and iOS, and Linux on real hardware. Organza has macOS and Windows; on Linux its window runs in CI with a software GPU.
-- More than one window.
 - Named actions, so bindings can be listed and loaded from a file.
 - Drag preview pictures: the picture that follows the pointer during a drag.
 - Clipboard images, and files on Windows and Linux.

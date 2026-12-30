@@ -301,6 +301,7 @@ pub(crate) const GW_HWNDPREV: u32 = 3;
 // Ways to show a window, and to move it.
 pub(crate) const SW_SHOWMAXIMIZED: i32 = 3;
 pub(crate) const SW_SHOW: i32 = 5;
+pub(crate) const SW_HIDE: i32 = 0;
 pub(crate) const SW_MINIMIZE: i32 = 6;
 pub(crate) const SW_SHOWNA: i32 = 8;
 pub(crate) const SW_RESTORE: i32 = 9;

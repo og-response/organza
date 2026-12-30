@@ -1,7 +1,8 @@
-//! The window: it is made as the options ask, and its thread runs the page.
+//! A window: it is made as the options ask, and the thread of the program runs its page.
 //!
 //! The parts, each in its own module:
 //!
+//! - `program`: the loop, which all windows share.
 //! - `messages`: the window procedure. It turns messages into events.
 //! - `keys`, `ime`, `pointer` and `files`: what the user does.
 //! - `border`: sizes, scales, and a window without decorations.
@@ -31,7 +32,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use std::{io, process, ptr};
 
-use organza::{App, Point, Trim, Ui, WindowCommand, WindowOptions, div};
+use organza::{App, PageTask, Point, Trim, Ui, WindowCommand, WindowId, WindowOptions, div};
 use organza_shell::{Modifiers, Shell, Turn, queue};
 
 use crate::access;
@@ -48,10 +49,10 @@ use crate::keys::Keyboard;
 use crate::messages::{self, Event};
 use crate::notifications::{Heard, Notices};
 use crate::pointer;
+use crate::program;
 use crate::renderer::Renderer;
 use crate::sys::win32::*;
 use crate::sys::{Com, Handle, Hwnd};
-use crate::text::Text;
 use crate::theme;
 pub use crate::theme::dark_appearance;
 
@@ -81,27 +82,30 @@ const LOOK_LATER: Duration = Duration::from_secs(2);
 /// Runs `f` on the window's thread with the window's Ui, and wakes the window
 /// so the change is drawn. Callable from any thread. Calls from one thread run
 /// in order. A call made before the window exists runs once it does, and a call
-/// made after the window closed is dropped.
+/// made after the window closed is dropped. Of several windows it is the oldest
+/// one that is open: [`on_window`] names one.
 pub fn on_main(f: impl FnOnce(&mut Ui) + Send + 'static) {
     queue::push(Box::new(f));
+}
+
+/// Runs `f` on the page of `window`, as [`on_main`] does on that of the first
+/// one. [`Ui::window_id`] names the window of a page.
+pub fn on_window(window: WindowId, f: impl FnOnce(&mut Ui) + Send + 'static) {
+    queue::push_to(window, Box::new(f));
 }
 
 /// Opens the window and runs the application until it closes. `build`
 /// receives the empty root (full window size) and returns the application.
 /// Without a usable GPU, or when the window cannot be made, it prints the
 /// error to stderr and exits with status 1. `App::closing` runs once when the
-/// window closes, and the process then exits with status 0.
+/// window closes, and the process then exits with status 0, or once the last of
+/// the windows that [`Ui::open_window`] opened closes.
 pub fn run(options: WindowOptions, build: impl FnOnce(&mut Ui) -> Box<dyn App>) -> ! {
-    let opened = Opened::new(&options).unwrap_or_else(|err| fail(err));
-    let renderer = Renderer::for_window(opened.window.handle()).unwrap_or_else(|err| fail(err));
-    let text = Text::with_app_fonts(&renderer, options.fonts.clone());
-    opened.start(options, Box::new(renderer), Box::new(text), build);
-    opened.window.run();
-    process::exit(0)
+    program::run(options, build)
 }
 
 /// Prints `error` to stderr and exits with status 1.
-fn fail(error: impl std::fmt::Display) -> ! {
+pub(crate) fn fail(error: impl std::fmt::Display) -> ! {
     eprintln!("organza: {error}");
     process::exit(1)
 }
@@ -170,16 +174,13 @@ pub(crate) struct Window {
     /// The window itself, for what may live longer.
     itself: Weak<Window>,
     handle: Cell<Hwnd>,
+    /// The name of the window, from when it has a page.
+    id: Cell<Option<WindowId>>,
     pub(crate) border: Border,
     pub(crate) keyboard: Keyboard,
     pub(crate) method: InputMethod,
     /// What the page was not told yet.
     pub(crate) events: RefCell<VecDeque<Event>>,
-    /// How many calls of the window procedure are under way. Each one after the
-    /// first came from inside the system's handling of another.
-    pub(crate) depth: Cell<u32>,
-    /// Whether one of those calls shows a menu of the system.
-    pub(crate) menu: Cell<bool>,
     /// The modifier keys the page knows of.
     pub(crate) modifiers: Cell<Modifiers>,
     /// The pointer's last place, in device pixels of the page.
@@ -196,11 +197,11 @@ pub(crate) struct Window {
     /// Whether the window is taken for covered.
     covered: Cell<bool>,
     /// Whether the system can take a frame.
-    ready: Cell<bool>,
+    pub(crate) ready: Cell<bool>,
     /// Whether a message that wakes the loop is under way.
-    woken: Arc<AtomicBool>,
+    pub(crate) woken: Arc<AtomicBool>,
     closed: Cell<bool>,
-    clock: Clock,
+    pub(crate) clock: Clock,
     live: RefCell<Option<Live>>,
 }
 
@@ -209,12 +210,11 @@ impl Window {
         Rc::new_cyclic(|itself| Window {
             itself: itself.clone(),
             handle: Cell::new(ptr::null_mut()),
+            id: Cell::new(None),
             border,
             keyboard: Keyboard::default(),
             method: InputMethod::default(),
             events: RefCell::default(),
-            depth: Cell::new(0),
-            menu: Cell::new(false),
             modifiers: Cell::default(),
             pointer: Cell::new(None),
             inside: Cell::new(false),
@@ -233,6 +233,16 @@ impl Window {
 
     pub(crate) fn handle(&self) -> Hwnd {
         self.handle.get()
+    }
+
+    /// Its name, when it has a page.
+    pub(crate) fn id(&self) -> Option<WindowId> {
+        self.id.get()
+    }
+
+    /// Whether it closed. The system may still have it.
+    pub(crate) fn is_closed(&self) -> bool {
+        self.closed.get()
     }
 
     /// The system made the window.
@@ -275,43 +285,27 @@ impl Window {
         self.step();
     }
 
-    /// Sleeps as a step said, or until what draws the page lost its device.
-    pub(crate) fn sleep(&self, rest: Rest) {
-        let (signal, until) = match rest {
-            Rest::Not => return,
-            Rest::Signal(signal, longest) => (Some(signal), Some(longest)),
-            Rest::Until(at) => (None, Some(at)),
-            Rest::Forever => (None, None),
-        };
-        let lost = self.live.try_borrow().ok().and_then(|live| live.as_ref()?.canvas.lost());
-        let given = self.clock.sleep([signal, lost], until);
-        if given.is_some() && given == lost {
-            self.tell(Event::DeviceLost);
-        } else if given.is_some() {
-            self.ready.set(true);
+    /// The signal that what draws the page lost its device, if it says so.
+    pub(crate) fn lost(&self) -> Option<Handle> {
+        self.live.try_borrow().ok()?.as_ref()?.canvas.lost()
+    }
+
+    /// Runs `f` on the page, when it is free.
+    pub(crate) fn with_ui(&self, f: impl FnOnce(&mut Ui)) {
+        if let Ok(mut live) = self.live.try_borrow_mut()
+            && let Some(live) = live.as_mut()
+        {
+            f(live.shell.ui());
         }
     }
 
-    /// Runs the page until the window closes.
-    fn run(&self) {
-        let _watch = cover::Watch::new(self.handle(), messages::WM_LOOK);
-        while !self.closed.get() {
-            self.dispatch();
-            let rest = self.step();
-            if !self.closed.get() {
-                self.sleep(rest);
-            }
+    /// Does what another page wants done on this one. Gives the task back when the page is in use.
+    pub(crate) fn do_task(&self, task: PageTask) -> Option<PageTask> {
+        let Ok(mut live) = self.live.try_borrow_mut() else { return Some(task) };
+        if let Some(live) = live.as_mut().filter(|_| !self.closed.get()) {
+            live.shell.run_job(task);
         }
-    }
-
-    /// Gives every message that waits to its window.
-    fn dispatch(&self) {
-        let mut message = MSG::default();
-        while !self.closed.get() && PeekMessageW(&mut message, ptr::null_mut(), 0, 0, PM_REMOVE) != 0 {
-            TranslateMessage(&message);
-            // SAFETY: the message came from the system's queue, and goes on as it is.
-            unsafe { DispatchMessageW(&message) };
-        }
+        None
     }
 
     /// Something shows that the window may no longer be covered.
@@ -388,6 +382,12 @@ impl access::Page for Window {
         }
         done
     }
+
+    fn later(&self, job: queue::Job) {
+        if let Some(id) = self.id() {
+            queue::push_to(id, job);
+        }
+    }
 }
 
 /// The page, the app and what draws them.
@@ -415,7 +415,8 @@ impl Live {
             return Rest::Forever;
         }
         window.woken.store(false, Ordering::Release);
-        for job in queue::take_all() {
+        let id = self.shell.page().window_id();
+        for job in queue::take(id) {
             self.shell.run_job(job);
         }
         self.follow_composition(window);
@@ -429,7 +430,7 @@ impl Live {
             Some(signal) if !window.ready.get() && Instant::now() < longest => Rest::Signal(signal, longest),
             _ => self.turn(window),
         };
-        let more = !window.events.borrow().is_empty() || window.stirred.get() || queue::pending();
+        let more = !window.events.borrow().is_empty() || window.stirred.get() || queue::pending(id);
         if more && !window.closed.get() { Rest::Not } else { rest }
     }
 
@@ -547,7 +548,7 @@ impl Live {
             }
         }
         if let Some((id, dialog)) = self.shell.take_file_dialog() {
-            file_dialog::show(handle, id, dialog);
+            file_dialog::show(handle, self.shell.page().window_id(), id, dialog);
         }
         while let Some((id, notification)) = self.shell.ui().take_notification() {
             for ended in report(self.notices.show(handle, id, &notification)).unwrap_or_else(|| vec![id]) {
@@ -731,6 +732,8 @@ impl Opened {
         ui.set_clipboard(Box::new(SystemClipboard::of(handle)));
         ui.set_window_maximized(IsZoomed(handle) != 0);
         let app = build(&mut ui);
+        let id = ui.window_id();
+        window.id.set(Some(id));
         let mut shell = Shell::new(ui, app, options.menus);
         shell.set_max_fps(options.max_fps);
         shell.set_edges(!options.decorations);
@@ -744,7 +747,7 @@ impl Opened {
             Live { canvas, shell, drawn: now, retry, composing: false, looked: now, look_at: None, display, notices };
         live.follow_display(window);
         window.live.replace(Some(live));
-        queue::attach(wake(window));
+        program::join(&self.window, id);
         // The first frame is there before the window is, so nobody sees an empty one.
         window.step();
         if !window.closed.get() {
@@ -768,6 +771,7 @@ impl Opened {
 
 impl Drop for Opened {
     fn drop(&mut self) {
+        program::leave(&self.window);
         // What draws goes before the window that it draws into.
         self.window.live.take();
         let _ = RevokeDragDrop(self.window.handle());
@@ -829,8 +833,8 @@ fn take_files(window: &Rc<Window>) -> Result<Com<IDropTarget>, crate::sys::Faile
     Ok(target)
 }
 
-/// What wakes the loop of `window`, from any thread.
-fn wake(window: &Window) -> impl Fn() + Send + Sync + 'static {
+/// What wakes the loop with a message to `window`, from any thread.
+pub(crate) fn wake(window: &Window) -> impl Fn() + Send + Sync + 'static {
     let (woken, handle) = (window.woken.clone(), window.handle() as usize);
     move || {
         if !woken.swap(true, Ordering::AcqRel) {

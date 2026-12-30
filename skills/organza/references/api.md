@@ -53,6 +53,8 @@ The core: nodes, styles, text, input. The same on every system.
 - `point(x: f32, y: f32) -> Point` A `Point` from its coordinates.
 - `size(w: f32, h: f32) -> Size` A `Size` from its width and height.
 - `MAX_IMAGE_SIDE: u32` The largest side of an image, in pixels.
+- `type BuildPage = Box<dyn FnOnce(&mut Ui) -> Box<dyn App>>` Makes the page of a window, as the closure of `run` does.
+- `type PageTask = Box<dyn FnOnce(&mut Ui)>` Something to do on a page.
 
 ### El
 
@@ -382,6 +384,12 @@ A retained tree of nodes built from `El`s, laid out, encoded into GPU instances 
 - `.set_window(&mut self, size: Size, scale: f32)` Tells the page the size of its window and the device pixels per pixel of `size`, both without the zoom, and applies the zoom asked for.
 - `.window_to_page(&self, p: Point) -> Point` The place on the page of the point `p` of the window, which is given without the zoom.
 - `.page_to_window(&self, r: Rect) -> Rect` Where the rectangle `r` of the page is in the window, without the zoom.
+- `.open_window(&mut self, options: WindowOptions, build: impl FnOnce(&mut Ui) -> Box<dyn App>) -> WindowId` Opens another window, with a page and an `App` of its own, once this event or frame is over.
+- `.window_id(&self) -> WindowId` Names the window that this page is in.
+- `.in_window(&mut self, window: WindowId, f: impl FnOnce(&mut Ui))` Runs `f` on the page of another window, once this event or frame is over, and draws what it changed.
+- `.set_window_id(&mut self, id: WindowId)` Gives the page the name that its window was opened with.
+- `.take_new_windows(&mut self) -> Vec<NewWindow>` The windows that the page asked for since the last call, in order.
+- `.take_window_tasks(&mut self) -> Vec<(WindowId, PageTask)>` What is to be done on other pages since the last call, in order.
 
 ### menu::Menu
 
@@ -1366,6 +1374,18 @@ A grid or a list of `count` items in cells of one size, of which only those in v
 
 What the page asks its window to do. One of `Minimize`, `ToggleMaximize`, `Close`, `Move`, `ToFront`.
 
+### NewWindow
+
+A window that a page asked for, which a platform crate makes.
+
+- `.id: WindowId` The name that `Ui::open_window` gave for it.
+- `.options: WindowOptions` How the window is made.
+- `.build: BuildPage` Makes the page.
+
+### WindowId
+
+Names a window of the program for as long as the program runs.
+
 ## organza-widgets
 
 Widgets drawn from a `Theme`.
@@ -1531,6 +1551,7 @@ The window on macOS, Windows and Linux, and `Headless`, which draws without one.
 - `dark_appearance() -> bool` Whether the system shows dark windows.
 - `load_image_covering(path: &Path, width: u32, height: u32) -> Result<Image>` Decodes an image file to fill a box.
 - `on_main(f: impl FnOnce(&mut Ui) + Send)` Runs `f` on the main thread with the window's Ui, and wakes the window so the change is drawn.
+- `on_window(window: WindowId, f: impl FnOnce(&mut Ui) + Send)` Runs `f` on the page of `window`, as `on_main` does on that of the first one.
 - `run(options: WindowOptions, build: impl FnOnce(&mut Ui) -> Box<dyn App>) -> !` Opens the window and runs the application until it closes.
 
 ### Headless

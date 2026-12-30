@@ -716,15 +716,18 @@ impl Host for Window {
         if let Some(event) = state.wire.next() {
             return state.hear(&event);
         }
-        let until = match (until, state.pace.at) {
-            (Wait::Until(until), Some(at)) => Wait::Until(until.min(at)),
-            (Wait::Forever, Some(at)) => Wait::Until(at),
-            (until, _) => until,
-        };
+        let until = until.sooner(state.pace.at.map_or(Wait::Forever, Wait::Until));
         if poll::poll(state.wire.stream().as_raw_fd(), false, others, until)? {
             state.wire.read()?;
         }
         Ok(())
+    }
+
+    fn hears(&self) -> (Vec<RawFd>, Wait) {
+        let state = &mut *self.state.borrow_mut();
+        let waits = !state.events.is_empty() || state.wire.has_next();
+        let until = if waits { Wait::Not } else { state.pace.at.map_or(Wait::Forever, Wait::Until) };
+        (vec![state.wire.stream().as_raw_fd()], until)
     }
 
     fn next(&self) -> Option<Event> {

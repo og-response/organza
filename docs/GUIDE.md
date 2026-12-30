@@ -1896,6 +1896,49 @@ fn sparkline(values: Vec<f32>) -> organza::El {
 }
 ```
 
+## More windows than one
+
+`Ui::open_window` opens another window, with options and a page of its own, from wherever there is a `Ui`:
+
+```rust
+use std::cell::Cell;
+use std::rc::Rc;
+
+use organza::{Slot, Ui, WindowOptions, div, text};
+
+fn build(ui: &mut Ui) {
+    let (count, shown) = (Rc::new(Cell::new(0)), Slot::default());
+    let label = text("0").slot(&shown);
+    let more = div().p(8.).child(text("More")).on_click(move |ui: &mut Ui, _| {
+        let (first, count, shown) = (ui.window_id(), count.clone(), shown.clone());
+        let options = WindowOptions { title: "Counter".into(), width: 240., height: 120., ..Default::default() };
+        ui.open_window(options, move |ui| {
+            let add = div().p(8.).child(text("Add one")).on_click(move |ui, _| {
+                count.set(count.get() + 1);
+                let (now, Some(label)) = (count.get(), shown.get()) else { return };
+                ui.in_window(first, move |ui| ui.set_text(label, &now.to_string()));
+            });
+            ui.append(ui.root(), add);
+            Box::new(())
+        });
+    });
+    ui.append(ui.root(), div().flex_col().child(label).child(more));
+}
+```
+
+All windows run on one thread, so their pages share what they show in an `Rc<RefCell<…>>`, with no lock.
+A page changes only its own nodes. For another page there is `Ui::in_window`: it runs a closure on the page
+of that window, after the event or the frame that is under way, and draws what changed. `Ui::open_window`
+answers with the `WindowId` for it, and `Ui::window_id` names the window that a page is in. A closure for a
+window that has closed does not run.
+
+Each window has its own `App`, and `App::closing` runs when it closes. The program ends with the last window.
+From another thread, `organza_desktop::on_window` runs a closure on the page of one window, and `on_main` on
+that of the oldest one that is open. On macOS the menu bar has the `menus` of the window with the keyboard.
+
+In a headless test, `Ui::take_new_windows` gives the windows that the page asked for. The example `windows` of
+`organza-desktop` has a list in one window and the notes on it in others.
+
 ## A window in another program
 
 `organza_macos::run` takes the whole process: the event loop, the menu bar and the end of it. A macOS
@@ -1906,8 +1949,9 @@ organza_macos::open(options, ask_to_quit, |ui| Box::new(MyApp::new(ui)))?;
 ```
 
 It answers at once, and the program goes on when the window closes. While the window has the keyboard its
-menu bar is shown in place of the program's, and Quit in it calls `ask_to_quit`. One window can be open at a
-time: a second `open` is an `AlreadyExists` error, and `organza_macos::bring_to_front` shows the open one.
+menu bar is shown in place of the program's, and Quit in it calls `ask_to_quit`. While a window is open, a
+second `open` is an `AlreadyExists` error, and `organza_macos::bring_to_front` shows the open one. The page
+opens more windows with `Ui::open_window`.
 
 ## Updates from other threads
 

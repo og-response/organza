@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use organza::{App, Files, FrameInfo, NodeId, Slot, Ui, WindowOptions, div, rgb, text_input};
 
-use super::{Host, Live};
+use super::{Host, Live, Program, on_main, on_window};
 use crate::sys::poll::Wait;
 
 /// The colours of the page and of what is in it, as red, green and blue.
@@ -170,4 +170,71 @@ impl Stage {
     pub fn is_seen(&self) -> bool {
         self.live.seen
     }
+}
+
+/// Runs the windows of `program` until `done`, for no more than ten seconds.
+#[track_caller]
+fn run_until(program: &mut Program, what: &str, mut done: impl FnMut(&mut Program) -> bool) {
+    let end = Instant::now() + Duration::from_secs(10);
+    while !done(program) {
+        assert!(Instant::now() < end, "it never happened: {what}");
+        let rest = program.step().expect("windows that go on");
+        program.sleep(rest.sooner(Wait::Until(Instant::now() + Duration::from_millis(5)))).expect("a system");
+    }
+}
+
+/// A page opens another window. Both draw and are told something from another thread, what one copied the other
+/// pastes, and the program goes on until both are closed.
+pub fn two_windows_share_the_program() {
+    let logs = [SharedLog::default(), SharedLog::default()];
+    let said = Rc::new(RefCell::new(Vec::new()));
+    let [first_log, second_log] = logs.clone();
+    let words = said.clone();
+    let mut second = None;
+    let mut program = Program::new().expect("a program");
+    let build = |ui: &mut Ui| {
+        let opened = ui.open_window(options(), move |ui| {
+            ui.append(ui.root(), div().size_full().bg(rgb(BAR)));
+            Box::new(Page(second_log))
+        });
+        ui.in_window(opened, move |ui| words.borrow_mut().push((ui.window_id(), "from the first")));
+        second = Some(opened);
+        Box::new(Page(first_log)) as Box<dyn App>
+    };
+    program.open(options(), build).expect("a window");
+    let (first, second) = (program.windows[0].shell.page().window_id(), second.expect("another window"));
+    let frames = |log: &SharedLog| log.borrow().frames;
+    run_until(&mut program, "a frame of both", |_| logs.iter().all(|log| frames(log) > 0));
+    assert_eq!(program.windows.len(), 2);
+    assert_eq!(*said.borrow(), [(second, "from the first")]);
+
+    // Only the one that animates draws.
+    let still = frames(&logs[0]);
+    logs[1].borrow_mut().animates = true;
+    std::thread::spawn(move || on_window(second, Ui::request_frame)).join().expect("a thread");
+    let before = frames(&logs[1]);
+    run_until(&mut program, "frames of the second", |_| frames(&logs[1]) > before + 10);
+    assert!(frames(&logs[0]) <= still + 2, "the first one stands still");
+
+    std::thread::spawn(move || {
+        on_window(second, |ui| ui.copy_text("a word"));
+        on_window(second, |ui| ui.close_window());
+    });
+    run_until(&mut program, "one window", |program| program.windows.len() == 1);
+    assert_eq!((logs[0].borrow().closings, logs[1].borrow().closings), (0, 1));
+    assert_eq!(program.windows[0].shell.page().window_id(), first);
+    on_window(second, |_| panic!("the window has closed"));
+    let pasted = program.windows[0].host.clipboard().read();
+    assert_eq!(pasted.as_deref(), Some("a word"), "what the closed window copied is still there");
+
+    // It opens a third one, in the place of the second, and closes itself.
+    on_main(|ui| {
+        ui.open_window(options(), |_| Box::new(()));
+        ui.close_window();
+    });
+    run_until(&mut program, "the third window", |program| {
+        program.windows.len() == 1 && program.windows[0].shell.page().window_id() != first
+    });
+    program.windows[0].shell.ui().close_window();
+    run_until(&mut program, "the end", |program| program.windows.is_empty());
 }

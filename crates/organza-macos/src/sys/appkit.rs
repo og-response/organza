@@ -390,6 +390,9 @@ messages! {
         unsafe_call set_delegate(delegate: Option<&Object>) = "setDelegate:";
         /// Moves the window to the middle of the screen.
         call center() = "center";
+        /// Moves the upper left corner of the window to `at`, unless that is zero, and answers where the next window of a
+        /// cascade has its own.
+        call cascade(at: CGPoint) -> CGPoint = "cascadeTopLeftFromPoint:";
         call frame() -> CGRect = "frame";
         /// The pixels for each point.
         call scale() -> CGFloat = "backingScaleFactor";
@@ -400,6 +403,8 @@ messages! {
         /// Shows the window in front, without the keys, even when another application is active.
         call order_front_regardless() = "orderFrontRegardless";
         call is_key() -> bool = "isKeyWindow";
+        /// Whether the window is on the screen, covered or not.
+        call is_visible() -> bool = "isVisible";
         call number() -> isize = "windowNumber";
         /// Runs the shortcut that `event` is. Answers whether there is one.
         call perform_key_equivalent(event: &NSEvent) -> bool = "performKeyEquivalent:";

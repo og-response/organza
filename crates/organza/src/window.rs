@@ -12,6 +12,7 @@ use crate::input::Event;
 use crate::notification::Notifications;
 use crate::text_input::{CLICK_DISTANCE, CLICK_TIME};
 use crate::tree::{NONE, Node, Ui};
+use crate::windows::{Asked, WindowId};
 
 /// The least and the greatest zoom of [`Ui::set_zoom`].
 const ZOOM_RANGE: (f32, f32) = (0.25, 5.);
@@ -40,6 +41,7 @@ struct Press {
 
 /// The window as the page knows it.
 pub(crate) struct Window {
+    pub(crate) id: WindowId,
     commands: Vec<WindowCommand>,
     maximized: bool,
     /// Where the system's buttons are in the window, without the zoom.
@@ -52,11 +54,14 @@ pub(crate) struct Window {
     /// Made at the first dialog: most pages ask for none.
     pub(crate) file_dialogs: Option<Box<FileDialogs>>,
     pub(crate) notifications: Option<Box<Notifications>>,
+    /// What it asked about other windows. Most pages ask nothing.
+    pub(crate) asked: Option<Box<Asked>>,
 }
 
 impl Default for Window {
     fn default() -> Window {
         Window {
+            id: WindowId::unused(),
             commands: Vec::new(),
             maximized: false,
             buttons: None,
@@ -65,6 +70,7 @@ impl Default for Window {
             press: None,
             file_dialogs: None,
             notifications: None,
+            asked: None,
         }
     }
 }

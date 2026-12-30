@@ -68,6 +68,7 @@ app. Speed claims are measured.
   renderer, text with DirectWrite, pictures with WIC, UI Automation for screen readers
   and the system's file dialogs. `organza-desktop` is this crate on Windows
 - The system's dialogs that choose files, on macOS, Windows and Linux (`Ui::choose_files`)
+- More windows than one, on macOS, Windows and Linux (`Ui::open_window`)
 - Notifications of the system, with clicks that come back to the page, on macOS, Windows and Linux (`Ui::notify_with`)
 - `organza-linux`: Linux without another crate. A window of Wayland or X11, a Vulkan renderer,
   text with HarfBuzz, FreeType and fontconfig, and the desktop's settings, file dialogs and
@@ -134,8 +135,7 @@ Start time against GPUI Fast and GPUI is measured on Windows alone, where Organz
 3. Drawing only the pixels that changed on macOS too, as Windows and Linux do.
 4. Gallery v2 with every feature.
 5. Exit animations, and animating layout by itself.
-6. More than one window.
-7. Reading a text that is not in an input letter by letter with a screen reader on macOS and Windows.
-8. Wrapping right-to-left paragraphs in reading order.
-9. Reaching the links of a rich text with the keyboard and VoiceOver.
-10. More ready components than Blood and gpui-component: the batches are in [docs/COMPONENTS.md](docs/COMPONENTS.md).
+6. Reading a text that is not in an input letter by letter with a screen reader on macOS and Windows.
+7. Wrapping right-to-left paragraphs in reading order.
+8. Reaching the links of a rich text with the keyboard and VoiceOver.
+9. More ready components than Blood and gpui-component: the batches are in [docs/COMPONENTS.md](docs/COMPONENTS.md).

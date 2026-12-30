@@ -118,6 +118,23 @@ impl Seat {
         &self.seat
     }
 
+    /// Gives it and all that is made of it back to the compositor.
+    pub fn end(self) {
+        if let Some(writer) = self.writer {
+            writer.proxy.end(p::text_input::DESTROY);
+        }
+        if let Some(pointer) = self.pointer {
+            if let Some(shapes) = pointer.shapes {
+                shapes.end(p::cursor_shape_device::DESTROY);
+            }
+            pointer.proxy.release(p::pointer::RELEASE, 3);
+        }
+        if let Some(keys) = self.keys {
+            keys.proxy.release(p::keyboard::RELEASE, 3);
+        }
+        self.seat.release(p::seat::RELEASE, 5);
+    }
+
     /// The number of the last event that the user made.
     pub fn last(&self) -> u32 {
         self.last

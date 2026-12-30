@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use crate::sys::Handle;
 use crate::sys::win32::*;
 
-/// The timer of a window's thread. The system's ordinary waits are up to 16
+/// The timer of the windows' thread. The system's ordinary waits are up to 16
 /// milliseconds late, which is four frames of a fast display.
 pub(crate) struct Clock {
     timer: Option<OwnedHandle>,
@@ -28,11 +28,11 @@ impl Clock {
     }
 
     /// Sleeps until a message waits, one of `signals` is given, or it is `until`.
-    /// Returns the signal that was given, which takes it.
-    pub(crate) fn sleep(&self, signals: [Option<Handle>; 2], until: Option<Instant>) -> Option<Handle> {
+    /// Returns the signal that was given, which takes it. They are no more than 62.
+    pub(crate) fn sleep(&self, signals: &[Handle], until: Option<Instant>) -> Option<Handle> {
         let left = until.map(|at| at.saturating_duration_since(Instant::now()));
         let timer = left.and_then(|left| self.set(left));
-        let handles: Vec<Handle> = signals.into_iter().flatten().chain(timer).collect();
+        let handles: Vec<Handle> = signals.iter().copied().chain(timer).collect();
         let milliseconds = match left {
             Some(left) if timer.is_none() => whole_milliseconds(left),
             _ => INFINITE,
@@ -43,8 +43,7 @@ impl Clock {
             let count = handles.len() as u32;
             MsgWaitForMultipleObjectsEx(count, handles.as_ptr(), milliseconds, QS_ALLINPUT, MWMO_INPUTAVAILABLE)
         };
-        let given = handles.get(woken.wrapping_sub(WAIT_OBJECT_0) as usize).copied();
-        given.filter(|given| signals.contains(&Some(*given)))
+        signals.get(woken.wrapping_sub(WAIT_OBJECT_0) as usize).copied()
     }
 
     /// Sets the timer to go off after `left`, if there is one.
@@ -77,7 +76,7 @@ mod tests {
         for step in 1..=5 {
             let until = start + Duration::from_millis(3 * step);
             while Instant::now() < until {
-                assert_eq!(clock.sleep([None; 2], Some(until)), None, "nothing was signalled");
+                assert_eq!(clock.sleep(&[], Some(until)), None, "nothing was signalled");
             }
         }
         assert!(start.elapsed() < Duration::from_millis(500), "{:?}", start.elapsed());
@@ -86,7 +85,7 @@ mod tests {
     #[test]
     fn a_time_that_passed_does_not_wait() {
         let start = Instant::now();
-        assert_eq!(Clock::new().sleep([None; 2], Some(start)), None);
+        assert_eq!(Clock::new().sleep(&[], Some(start)), None);
         assert!(start.elapsed() < Duration::from_millis(500));
     }
 

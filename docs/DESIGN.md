@@ -74,8 +74,7 @@ and paint something on every frame where anything changes.
 Organza is a renderer, a layout engine and input routing, with a set of ready
 widgets on top. The core describes the page as an access tree, which the macOS
 crate hands to VoiceOver, the Windows crate to UI Automation and the Linux crate to
-AT-SPI. Missing so far: more than one window, backdrop blur, gradient text and exit
-animations. The core's code size and
+AT-SPI. Missing so far: backdrop blur, gradient text and exit animations. The core's code size and
 dependency count are small partly for that reason; see BENCHMARKS.md for what is
 measured.
 

@@ -56,4 +56,4 @@ pub use settings::dark_appearance;
 #[cfg(any(target_os = "linux", windows))]
 pub use text::Text;
 #[cfg(target_os = "linux")]
-pub use window::{on_main, run};
+pub use window::{on_main, on_window, run};

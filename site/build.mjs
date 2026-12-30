@@ -217,7 +217,7 @@ const GUIDE = [
   ["Start", ["Your first app", "Layout", "Text", "Rich text", "Selecting text", "Markdown"]],
   ["Look", ["Widgets and themes", "State paints and transitions", "Motion", "Images and icons", "Canvas", "System glass"]],
   ["Input", ["Input and focus", "Keys", "Drag", "Menus", "Overlays and dialogs", "File dialogs", "Notifications", "Lists"]],
-  ["The app", ["A window with its own title bar", "A window in another program", "Updates from other threads", "Folders", "Timers and frames", "Accessibility", "Testing headless"]],
+  ["The app", ["A window with its own title bar", "More windows than one", "A window in another program", "Updates from other threads", "Folders", "Timers and frames", "Accessibility", "Testing headless"]],
   ["Cost", ["What costs what", "Memory at rest", "An allocator on Windows"]],
 ];
 
@@ -288,6 +288,7 @@ const FOR = {
   Notifications: "Tell the user something outside of the window.",
   Lists: "100,000 rows, of which only those in view exist.",
   "A window with its own title bar": "Size, title, zoom and the fonts you ship.",
+  "More windows than one": "Open another window, and tell its page something.",
   "A window in another program": "Open Organza where another framework runs the app.",
   "Updates from other threads": "Bring the result of slow work back to the page.",
   Folders: "Read a folder, follow its changes, change it.",

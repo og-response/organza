@@ -4,36 +4,44 @@
 use std::cell::RefCell;
 use std::path::PathBuf;
 
-use organza::{FileDialog, FileDialogId, FileDialogKind};
+use organza::{FileDialog, FileDialogId, FileDialogKind, WindowId};
+use organza_shell::queue;
 
 use crate::clipboard::file_url;
-use crate::main_queue;
 use crate::sys::appkit::{NSModalResponse, NSOpenPanel, NSSavePanel, NSWindow, UTType};
 use crate::sys::block::Block;
 use crate::sys::foundation::{NSArray, NSString, NSURL};
 use crate::sys::{MainThreadMarker, Retained};
 
 /// A panel that is open.
-enum Panel {
+pub enum Panel {
     Open(Retained<NSOpenPanel>),
     Save(Retained<NSSavePanel>),
 }
 
 thread_local! {
-    /// The panel that is open. Only the main thread has one, and one at a time.
-    static OPEN: RefCell<Option<Panel>> = const { RefCell::new(None) };
+    /// The panels that are open, one at a time in a window. Only the main thread has any.
+    static OPEN: RefCell<Vec<(WindowId, Panel)>> = const { RefCell::new(Vec::new()) };
 }
 
-/// Shows `dialog` on `window`. The page gets the answer as a job of the main queue.
-pub fn show(mtm: MainThreadMarker, window: &NSWindow, id: FileDialogId, dialog: &FileDialog) {
+/// Shows `dialog` on `window`, which has the page `of`. That gets the answer as a queued closure.
+pub fn show(mtm: MainThreadMarker, window: &NSWindow, of: WindowId, id: FileDialogId, dialog: &FileDialog) {
     let panel = panel(mtm, dialog);
     let done = Block::new(move |response: NSModalResponse| {
-        let panel = OPEN.take().filter(|_| response == NSModalResponse::OK);
+        let panel = forget(of).filter(|_| response == NSModalResponse::OK);
         let files = panel.map(|panel| panel.files()).unwrap_or_default();
-        main_queue::push(Box::new(move |ui| ui.answer_file_dialog(id, files)));
+        queue::push_to(of, Box::new(move |ui| ui.answer_file_dialog(id, files)));
     });
     panel.shared().begin_on(window, &done);
-    OPEN.set(Some(panel));
+    OPEN.with_borrow_mut(|open| open.push((of, panel)));
+}
+
+/// Lets go of the panel of a window, if one is open.
+pub fn forget(of: WindowId) -> Option<Panel> {
+    OPEN.with_borrow_mut(|open| {
+        let at = open.iter().position(|(window, _)| *window == of)?;
+        Some(open.swap_remove(at).1)
+    })
 }
 
 impl Panel {

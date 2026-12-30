@@ -261,7 +261,7 @@ fn files_are_dropped_on_the_page() {
             let args = [Arg::Object(&source), Arg::Object(&state.surface), Arg::None, pressed];
             device.send(p::data_device::START_DRAG, &args);
             let copied = Copied::Files(["/tmp/a file", "/tmp/other"].map(PathBuf::from).as_slice().into());
-            state.data.own = Some(Own { source, copied });
+            state.data.own = Some(Own { source, copied: crate::copied::keep(copied) });
         }
         from.run_for(Duration::from_millis(50));
         for step in 0..=10 {
@@ -364,4 +364,10 @@ fn a_window_draws_its_title_bar_where_the_compositor_draws_none() {
     user.click(close);
     stage.run_until("the end", |stage| stage.is_closed());
     drop((stage, window));
+}
+
+#[test]
+#[ignore = "needs Sway"]
+fn two_windows_share_the_program() {
+    testing::two_windows_share_the_program();
 }

@@ -314,7 +314,7 @@ impl Connection {
     }
 
     /// The file that the events come from.
-    fn file(&self) -> RawFd {
+    pub fn file(&self) -> RawFd {
         // SAFETY: the connection is alive, as in all other calls.
         unsafe { (self.functions.file)(self.display) }
     }
@@ -461,6 +461,13 @@ impl Proxy {
         let args = [Arg::Uint(name), Arg::Text(called), Arg::Uint(version), Arg::New];
         self.marshal(protocol::registry::BIND, &args, Some((interface, version)), 0)
             .expect("an object of the compositor")
+    }
+
+    /// The same as [`Proxy::end`], for a request that objects have from the version `since` on.
+    pub fn release(self, code: u32, since: u32) {
+        if self.version() >= since {
+            self.end(code);
+        }
     }
 
     /// Sends the request `code`, after which the object is gone.

@@ -505,3 +505,9 @@ fn events_that_were_not_waited_for_keep_their_order() {
     wire.put_back(vec![vec![1], vec![2]]);
     assert_eq!([(); 3].map(|()| wire.next().unwrap()), [[1], [2], [3]]);
 }
+
+#[test]
+#[ignore = "needs an X server"]
+fn two_windows_share_the_program() {
+    testing::two_windows_share_the_program();
+}

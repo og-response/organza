@@ -6,7 +6,7 @@ use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 use std::thread;
 
-use organza::{FileDialog, FileDialogId, FileDialogKind, FileFilter};
+use organza::{FileDialog, FileDialogId, FileDialogKind, FileFilter, WindowId};
 use organza_shell::queue;
 
 use crate::sys::library::wide;
@@ -14,26 +14,26 @@ use crate::sys::shell::{self, FilterSpec, IFileDialog, IShellItem};
 use crate::sys::{Com, Failed, Hwnd};
 
 /// Shows `dialog` over the window `owner`, which takes no input until it closes.
-/// The page gets the answer as a job of the window's loop.
-pub fn show(owner: Hwnd, id: FileDialogId, dialog: FileDialog) {
+/// The page of `window` gets the answer as a job of its loop.
+pub fn show(owner: Hwnd, window: WindowId, id: FileDialogId, dialog: FileDialog) {
     let owner = owner as usize;
     let shown = move || {
         let files = choose(owner as Hwnd, &dialog).unwrap_or_else(|err| {
             eprintln!("organza: {err}");
             Vec::new()
         });
-        answer(id, files);
+        answer(window, id, files);
     };
     #[cfg(test)]
     let shown = crate::testing::on_this_desktop(shown);
     if let Err(err) = thread::Builder::new().name("file dialog".into()).spawn(shown) {
         eprintln!("organza: {err}");
-        answer(id, Vec::new());
+        answer(window, id, Vec::new());
     }
 }
 
-fn answer(id: FileDialogId, files: Vec<PathBuf>) {
-    queue::push(Box::new(move |ui| ui.answer_file_dialog(id, files)));
+fn answer(window: WindowId, id: FileDialogId, files: Vec<PathBuf>) {
+    queue::push_to(window, Box::new(move |ui| ui.answer_file_dialog(id, files)));
 }
 
 /// Shows `dialog` on this thread until it closes. No files when it was cancelled.

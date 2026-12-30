@@ -87,6 +87,8 @@ dependencies. The full guide is in [docs/GUIDE.md](docs/GUIDE.md).
 - **App**: a menu bar with App, Edit and Window menus, the app's own menus with
   shortcuts (`WindowOptions.menus`), `on_main` for updates
   from other threads, timers with `Ui::after` and `Ui::wake_at`, and `dark_appearance`.
+- **Windows**: `Ui::open_window` opens another window with a page of its own, and the pages share what they show
+  without a lock, as all windows run on one thread.
 - **In another program**: `organza_macos::open` opens the window in a macOS app that has
   an event loop and a menu bar already, whatever draws its other windows.
 - **File dialogs**: the system's own dialogs to open and save files and to choose a
@@ -102,7 +104,6 @@ dependencies. The full guide is in [docs/GUIDE.md](docs/GUIDE.md).
 
 ## What it does not have yet
 
-- More than one window at a time.
 - Linux: the window, on Wayland and X11, runs in CI with a software GPU, and was not yet
   tried on a desktop with a real GPU.
 - Backdrop blur.

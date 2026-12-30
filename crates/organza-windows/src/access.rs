@@ -31,9 +31,7 @@ pub trait Page {
     fn act(&self, act: &mut dyn FnMut(&mut Ui)) -> bool;
 
     /// Runs `job` on the Ui when the window next turns.
-    fn later(&self, job: queue::Job) {
-        queue::push(job);
-    }
+    fn later(&self, job: queue::Job);
 }
 
 /// What is kept for a window that a screen reader has asked for.

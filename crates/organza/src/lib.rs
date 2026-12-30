@@ -114,6 +114,7 @@ mod tree;
 mod trim;
 mod virtual_grid;
 mod window;
+mod windows;
 
 pub use access::{Access, AccessNode, AccessValue, Role};
 pub use anchor::{Anchor, AnchorAlign};
@@ -149,6 +150,7 @@ pub use tree::{FrameStats, Gradient, LayerKind, NodeId, Paint, Ring, Transform, 
 pub use trim::Trim;
 pub use virtual_grid::{GridCell, GridShape, VirtualGrid};
 pub use window::WindowCommand;
+pub use windows::{BuildPage, NewWindow, PageTask, WindowId};
 
 #[cfg(test)]
 mod access_tests;

@@ -105,7 +105,7 @@ fn follow() {
     known().until = Some(Instant::now() + PATIENCE);
     let tell = |told| {
         if note(told) {
-            organza_shell::queue::push(Box::new(organza::Ui::request_frame));
+            organza_shell::queue::push_to_each(organza::Ui::request_frame);
         }
     };
     let listen = move || {

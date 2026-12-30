@@ -21,6 +21,7 @@ mod keys;
 mod messages;
 mod notifications;
 mod pointer;
+mod program;
 mod renderer;
 #[doc(hidden)]
 pub mod sys;
@@ -36,4 +37,4 @@ pub use organza::{App, FrameInfo, WindowIcon, WindowOptions};
 pub use organza_shell::{Edge, KeyName, KeyPress, Modifiers, Shell, Turn, Wheel};
 pub use renderer::Renderer;
 pub use text::Text;
-pub use window::{dark_appearance, on_main, run};
+pub use window::{dark_appearance, on_main, on_window, run};

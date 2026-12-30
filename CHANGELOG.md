@@ -25,6 +25,8 @@ and [ROADMAP.md](ROADMAP.md#done).
   paces it.
 - Notifications of the system on macOS, Windows and Linux: `Ui::notify`, `Ui::notify_with`, whose closure runs on a
   click, and `Notification`. `Ui::bring_window_to_front` shows the window before all others.
+- More windows than one on macOS, Windows and Linux: `Ui::open_window`, `Ui::in_window`, which runs a closure on the page
+  of another window, `Ui::window_id`, and `on_window` for other threads. The program ends with its last window.
 - `Theme::rolling_number`: a number whose digits roll to their next value.
 - `El::line_height_times`: the distance between lines as a share of the size of the text.
 - `Theme` has two more colours, `warning` and `success`: code that writes a `Theme` out field by field names them.

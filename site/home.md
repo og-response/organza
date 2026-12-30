@@ -55,7 +55,6 @@ Copy this. The agent reads [the skill](agents.html), takes the starter project a
 
 Organza is young. This is what you would miss today:
 
-- An app has one window.
 - There is no web, iOS or Android version.
 - The Linux window has run only with a software GPU.
 - Screen readers were tested through the system's own interfaces, not yet by hand.

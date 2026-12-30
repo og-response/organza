@@ -7,9 +7,9 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::SystemTime;
 
-use organza::{Notification, NotificationId, Ui};
+use organza::{Notification, NotificationId, Ui, WindowId};
+use organza_shell::queue;
 
-use crate::main_queue;
 use crate::sys::block::{Block, BlockPointer};
 use crate::sys::foundation::{NSBundle, NSObject, NSString};
 use crate::sys::runtime::{Bool, ObjectType};
@@ -39,8 +39,8 @@ enum Leave {
 
 struct State {
     leave: Leave,
-    /// The notifications that a click may come for, by their names.
-    ids: HashMap<String, NotificationId>,
+    /// The notifications that a click may come for and the windows they are of, by their names.
+    ids: HashMap<String, (WindowId, NotificationId)>,
 }
 
 static STATE: Mutex<Option<State>> = Mutex::new(None);
@@ -64,13 +64,14 @@ pub(crate) fn be_quiet() {
     QUIET.store(true, Ordering::Relaxed);
 }
 
-/// Shows a notification, once the user agrees to have any. False when this program can show none.
-pub(crate) fn show(id: NotificationId, notification: Notification) -> bool {
+/// Shows a notification of the page in `window`, once the user agrees to have any. False when this program can show
+/// none.
+pub(crate) fn show(window: WindowId, id: NotificationId, notification: Notification) -> bool {
     let Some(center) = center() else { return false };
     let Notification { title, text, tag } = notification;
     let asks = with_state(|state| {
         let name = name_of(tag);
-        state.ids.insert(name.clone(), id);
+        state.ids.insert(name.clone(), (window, id));
         let named = Named { name, title, text };
         match &mut state.leave {
             Leave::Answered => add(&center, &named),
@@ -152,13 +153,16 @@ fn request(named: &Named) -> Retained<UNNotificationRequest> {
 
 /// The user clicked on the notification with this name. One of an earlier run of the program has no id.
 fn clicked(name: &str) {
-    let id = with_state(|state| state.ids.get(name).copied());
-    main_queue::push(Box::new(move |ui: &mut Ui| {
-        ui.bring_window_to_front();
-        if let Some(id) = id {
-            ui.click_notification(id);
-        }
-    }));
+    match with_state(|state| state.ids.get(name).copied()) {
+        Some((window, id)) => queue::push_to(
+            window,
+            Box::new(move |ui: &mut Ui| {
+                ui.bring_window_to_front();
+                ui.click_notification(id);
+            }),
+        ),
+        None => queue::push(Box::new(|ui: &mut Ui| ui.bring_window_to_front())),
+    }
 }
 
 subclass! {
@@ -228,6 +232,6 @@ mod tests {
         let mut ui = Ui::new(Box::new(FakeText::default()), Size { w: 9., h: 9. }, 1., organza::div());
         ui.notify(Notification::new("Ada"));
         let (id, notification) = ui.take_notification().expect("the one that the page asked for");
-        assert!(!show(id, notification));
+        assert!(!show(ui.window_id(), id, notification));
     }
 }
