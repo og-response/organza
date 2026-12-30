@@ -29,7 +29,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: phone-${{ hashFiles('Cargo.toml') }}
-      - run: cargo clippy -p organza-macos -p organza-desktop --target aarch64-apple-ios-sim --lib --example window --example text --locked
+      - run: cargo clippy -p organza-macos -p organza-desktop -p organza-terminal --target aarch64-apple-ios-sim --lib --example window --example text --locked
       - name: Build the app for a phone and for the simulator
         run: |
           for target in aarch64-apple-ios aarch64-apple-ios-sim; do
@@ -72,7 +72,7 @@ jobs:
           tools=$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin
           echo "CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$tools/aarch64-linux-android29-clang" >> "$GITHUB_ENV"
           echo "CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER=$tools/x86_64-linux-android29-clang" >> "$GITHUB_ENV"
-      - run: cargo clippy -p organza-linux -p organza-desktop --target x86_64-linux-android --lib --example window --example text --locked
+      - run: cargo clippy -p organza-linux -p organza-desktop -p organza-terminal --target x86_64-linux-android --lib --example window --example text --locked
       - name: Build the app for a phone and for the emulator
         run: |
           for target in aarch64-linux-android x86_64-linux-android; do
