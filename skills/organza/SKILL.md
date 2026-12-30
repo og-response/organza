@@ -8,7 +8,7 @@ description: Write native desktop apps in Rust with Organza, the GPU UI framewor
 A native UI framework for macOS, Windows and Linux, and new, for a browser, iOS and Android. Write a page as a function of its
 state, in a `View`: handlers change the state, `draw` runs again, and only the nodes that differ are changed. Under it lies a
 tree of nodes that stays, and setters such as `ui.set_text` change one of them directly. Use a setter where that is all there
-is to do, as for a progress that comes from a thread. There is no macro and no signal.
+is to do, as for a progress that comes from a thread. There is no signal and no language of its own.
 
 In this folder, or under the same address if you read this on the web:
 
@@ -55,13 +55,17 @@ fn main() {
     let theme = if organza_desktop::dark_appearance() { Theme::dark() } else { Theme::light() };
     let options = WindowOptions { title: "Counter".into(), width: 320., height: 200., clear: theme.background, ..Default::default() };
     organza_desktop::run(options, move |ui| {
-        let page = View::new(State { count: 0, theme }, draw);
+        let page = organza_reload::view!(ui, State { count: 0, theme }, draw); // `View::new(state, draw)` that takes new code
         ui.append(ui.root(), page.el());
         Box::new(()) // or your own `impl App`, for keys that no node took and work before each frame
     });
 }
 ```
 
+- **`organza_reload::view!`** is `View::new(state, draw)` for the page of a window. While the app runs from `cargo run`, a saved
+  change of the code is on the page in half a second, and the state stays. So leave the app open for the user while you
+  work, and do not start it again: it does that by itself when a type changed. Its terminal shows the errors. Name each
+  `draw` in one `view!` only. Tests, pictures and views inside a page use `View::new`.
 - **The state** holds all that the page shows. Keep the model in a file of its own that knows nothing of windows.
 - **Handlers** come from the view: `view.on(|s| …)` for `on_click`, `view.on_value(|s, value| …)` for the `on_change` of a widget,
   `view.on_text(|s, text| …)` for `on_change` and `on_submit` of a text input. Write the type, `|s: &mut State|`. From a timer,

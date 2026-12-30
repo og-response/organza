@@ -238,6 +238,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "organza-reload"
+version = "0.1.0"
+dependencies = [
+ "organza",
+ "organza-desktop",
+ "organza-shell",
+ "organza-widgets",
+]
+
+[[package]]
 name = "organza-shell"
 version = "0.1.0"
 dependencies = [

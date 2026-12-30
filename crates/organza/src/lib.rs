@@ -151,6 +151,8 @@ pub use shelves::{Room, Shelves};
 pub use timing::{Curve, Timing};
 pub use tree::{FrameStats, Gradient, LayerKind, NodeId, Paint, Ring, Transform, Ui};
 pub use trim::Trim;
+#[doc(hidden)]
+pub use view::WeakView;
 pub use view::{Lasting, Local, View};
 pub use virtual_grid::{GridCell, GridShape, VirtualGrid};
 pub use window::WindowCommand;

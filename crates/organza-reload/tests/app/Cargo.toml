@@ -1,0 +1,14 @@
+# The app of `reload.rs`, which copies it to a folder of its own and changes it there.
+[package]
+name = "small-app"
+edition = "2024"
+
+[lib]
+name = "pages"
+
+[dependencies]
+organza = { path = "ORGANZA/crates/organza" }
+organza-reload = { path = "ORGANZA/crates/organza-reload" }
+organza-shell = { path = "ORGANZA/crates/organza-shell" }
+
+[workspace]

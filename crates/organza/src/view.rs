@@ -53,9 +53,19 @@ type Draw<S> = dyn Fn(&S, &View<S>) -> El;
 /// ```
 pub struct View<S: 'static>(Rc<Held<S>>);
 
+/// A [`View`] that is there for as long as something else holds it.
+#[doc(hidden)]
+pub struct WeakView<S: 'static>(std::rc::Weak<Held<S>>);
+
+impl<S: 'static> WeakView<S> {
+    pub fn upgrade(&self) -> Option<View<S>> {
+        self.0.upgrade().map(View)
+    }
+}
+
 struct Held<S: 'static> {
     state: RefCell<S>,
-    draw: Box<Draw<S>>,
+    draw: RefCell<Rc<Draw<S>>>,
     places: RefCell<Vec<Rc<Place>>>,
 }
 
@@ -88,7 +98,9 @@ pub(crate) trait Drawn {
 impl<S: 'static> Drawn for Held<S> {
     fn draw(self: Rc<Self>) -> El {
         let view = View(self.clone());
-        (self.draw)(&self.state.borrow(), &view)
+        // Taken out first, as it may be replaced while it runs.
+        let draw = self.draw.borrow().clone();
+        draw(&self.state.borrow(), &view)
     }
 
     fn places(&self) -> &RefCell<Vec<Rc<Place>>> {
@@ -122,7 +134,31 @@ impl<S: 'static> View<S> {
     /// A view of `state`, described by `draw`. The view is passed to `draw` so
     /// that the elements get their handlers from it.
     pub fn new(state: S, draw: impl Fn(&S, &View<S>) -> El + 'static) -> View<S> {
-        View(Rc::new(Held { state: RefCell::new(state), draw: Box::new(draw), places: RefCell::default() }))
+        View(Rc::new(Held {
+            state: RefCell::new(state),
+            draw: RefCell::new(Rc::new(draw)),
+            places: RefCell::default(),
+        }))
+    }
+
+    /// Keeps the view for as long as it is in the page, or the page is open. Otherwise the handlers alone keep it, and a
+    /// page without any could not get another `draw`.
+    #[doc(hidden)]
+    pub fn stay(&self, ui: &mut Ui) {
+        ui.views.staying.push(self.0.clone());
+    }
+
+    /// The view, without keeping its state alive.
+    #[doc(hidden)]
+    pub fn downgrade(&self) -> WeakView<S> {
+        WeakView(Rc::downgrade(&self.0))
+    }
+
+    /// Has `draw` describe the view from now on, and draws it again at the next frame. The state stays, and so does each
+    /// node whose kind and place are the same in both descriptions, with its focus and its scroll position.
+    pub fn set_draw(&self, ui: &mut Ui, draw: impl Fn(&S, &View<S>) -> El + 'static) {
+        self.0.draw.replace(Rc::new(draw));
+        ui.queue_view(self.0.clone());
     }
 
     /// The element that puts the view into a page. It takes only a
@@ -424,6 +460,8 @@ pub(crate) struct Views {
     changes: u64,
     /// Whether views are drawn just now. What a widget does meanwhile draws no other one.
     drawing: bool,
+    /// The views of [`View::stay`].
+    staying: Vec<Rc<dyn Drawn>>,
 }
 
 impl Views {
@@ -641,6 +679,12 @@ impl Ui {
             view.redraw(self);
         }
         self.views.drawing = false;
+        let mut staying = std::mem::take(&mut self.views.staying);
+        staying.retain(|view| {
+            let places = view.places().borrow();
+            places.is_empty() || places.iter().any(|place| self.is_live(place.id()))
+        });
+        self.views.staying = staying;
     }
 
     fn redraw_view(&mut self, view: Rc<dyn Drawn>) {

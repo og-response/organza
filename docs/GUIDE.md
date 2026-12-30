@@ -15,6 +15,7 @@ The examples use these crates:
 - `organza-widgets`: buttons, fields and other widgets, drawn from a `Theme`.
 - `organza-markdown`: Markdown as selectable text, also while it streams in.
 - `organza-files`: a folder of the disk as a sorted list, its changes, and changes to it.
+- `organza-reload`: shows [a change of the code in the running app](#change-the-code-while-the-app-runs).
 
 ## Your first app
 
@@ -257,6 +258,62 @@ fn details(theme: &Theme, title: &str, body: &str) -> El {
 
 `Local` goes on as long as it starts at the same value. A widget with more state implements `Lasting` and uses `Local::of`: it
 is told of each new description, and may close what it has opened when it is gone.
+
+### Change the code while the app runs
+
+Make the page with `organza_reload::view!` where `View::new` would stand, and start the app with `cargo run`. Each time you save
+a change of the code, the open window shows it a moment later. The state stays: the count is what it was, the open tab is still
+open, and the text in a field is still there.
+
+```rust
+use organza::{El, View, div, text};
+use organza_desktop::WindowOptions;
+use organza_widgets::Theme;
+
+#[derive(Default)]
+struct State {
+    count: i32,
+}
+
+fn draw(state: &State, view: &View<State>) -> El {
+    let add = Theme::light().button("Add one").on_click(view.on(|s: &mut State| s.count += 1));
+    div().p(24.).flex_col().gap(12.).child(text(format!("Clicks: {}", state.count))).child(add)
+}
+
+fn main() {
+    organza_desktop::run(WindowOptions::default(), |ui| {
+        let page = organza_reload::view!(ui, State::default(), draw);
+        ui.append(ui.root(), page.el());
+        Box::new(())
+    });
+}
+```
+
+`cargo run -p organza-reload --example counter` is such a page to try it with. What happens after a change:
+
+| You change | What you see |
+| --- | --- |
+| What `draw` or a function that it calls describes, a colour, a size, a text, what a handler does | The page is drawn by the new code. Only the nodes that differ are changed |
+| A `struct`, an `enum`, a `trait`, a macro, or a constant in one of them | The app starts again by itself: the state in the memory has the shape of the old type, which the new code could not read |
+| `Cargo.toml` or `Cargo.lock` | The app starts again by itself |
+| Something that does not compile | The error in the terminal, as from `cargo run`. The page stays |
+| Something that makes `draw` panic | The message in place of the page, until you repair it |
+| `main`, or what your `App` did at the start | Nothing until you start the app again: that code ran already |
+
+A small app takes 0.4 seconds from the saved file to the page on an M5 Max, most of it in the compiler and the linker.
+
+Good to know:
+
+- Cargo builds the changed app as a library, in `target/organza-reload`, and the running program loads it. That folder is
+  filled when the app starts, which takes as long as a first build and needs as much of the disk.
+- Name each `draw` function in one `view!` only. Several windows may show the page of that one place.
+- What started before goes on with the old code: a thread, a timer, a dialog that is open. The handlers of the page are new.
+- A `static` of your app starts anew in the new code. The old code keeps its own.
+- An app with a [global allocator of its own](#an-allocator-on-windows) starts again after each change.
+- For `cargo run --features glass`, also set `ORGANZA_RELOAD_ARGS="--features glass"`. `ORGANZA_RELOAD=0` turns all of it off.
+- On Windows the prompt of the terminal is back when the app started again, because the program that Cargo had started has
+  ended. The app goes on writing there.
+- A release build, a test, a phone and a browser get `View::new` and nothing else.
 
 ## Layout
 
