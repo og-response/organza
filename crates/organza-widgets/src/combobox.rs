@@ -75,6 +75,13 @@ impl Combo {
             ui.open_overlay(panel, Overlay { modal: false, on_dismiss: None, owner: Some(root), anchor: Some(anchor) });
         *self.open.borrow_mut() = Some((panel, list.clone()));
         self.expanded(ui, true);
+        // A focus that comes and goes between two frames is not told to the field.
+        let left = self.clone();
+        ui.after(panel, Duration::ZERO, move |ui, _| {
+            if left.field.get() != ui.focused() {
+                left.close(ui);
+            }
+        });
         ui.layout();
         list.reveal(ui);
         Some(list)
@@ -325,6 +332,19 @@ mod tests {
         key(&mut ui, "pagedown");
         key(&mut ui, "enter");
         assert_eq!(log.borrow().len(), 1);
+    }
+
+    #[test]
+    fn the_list_closes_when_the_focus_goes_before_a_frame_saw_it() {
+        let log = Log::default();
+        let mut ui = page(0, &log);
+        let at = centre(&ui, child(&ui, widget(&ui), 0));
+        ui.dispatch(organza::Event::MouseDown { pos: at });
+        ui.dispatch(organza::Event::MouseUp { pos: at });
+        assert_eq!(ui.overlays().len(), 1);
+        ui.blur();
+        ui.prepare();
+        assert_eq!(ui.overlays().len(), 0);
     }
 
     #[test]

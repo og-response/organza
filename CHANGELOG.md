@@ -13,6 +13,7 @@ and [ROADMAP.md](ROADMAP.md#done).
   and `update`, which change the state. Only the nodes that differ are changed. New for that: `El::key` for the rows of a list,
   `Local` with `El::local` for what a widget remembers, `Lasting` with `Local::of` and `El::keep_children` for larger widgets,
   and `Ui::changes_view`. All widgets go on where they were when a view draws them again. The setters stay as they are.
+- A combobox closes its list also when the focus came to it and left again between two frames.
 - Text that is not in an input can be selected with the mouse and copied: `El::selectable`, `El::unselectable`,
   `Ui::selected_text`, `Ui::select_text`, `Ui::clear_text_selection`, `Ui::copy_text`.
 - Eight more widgets: `Theme::tabs`, `Theme::segmented`, `Theme::radio_group`, `Theme::progress` with `Theme::spinner`,
