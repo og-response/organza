@@ -1,0 +1,8 @@
+date: 2026-12-29T21:47:57Z
+cpu: AMD EPYC 7763 64-Core Processor                
+threads: 4
+memory: 16 GB
+windows: 
+gpu: 
+rounds: 3, frames per scenario: 60, warm-up: 30
+organza: 7bfd57a

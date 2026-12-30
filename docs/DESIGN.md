@@ -151,14 +151,19 @@ What costs time depends on the device, so there are three ways (`How`):
   second set of calls. `around.rs` compares the instances of the changed layers with the box
   that each had, and takes no list of what to draw.
 - **`Pieces`, on a software adapter.** The CPU shades every pixel, so it pays to find the
-  few tiles of 32 pixels that changed, and to draw only the instances that reach into them.
+  few tiles of 32 pixels that changed, and to draw only the instances that reach into them. Each
+  tile knows the box that changed in it, so a strip of 32 pixels that lies across two rows of
+  tiles is drawn as 32 pixels, not as 64.
 - **`Copies`, for a window on the software adapter of Windows**, where the buffer of the last
   frame can still be read. The buffer takes what it missed from there. A scroll does too: when
   the plans of two frames differ only in the offset of one scrolled area, by whole pixels,
   its pixels are copied to their new place (`scroll.rs`). Drawn are the strip that came into view and
   what does not move along, such as the scroll bar, where it is now and where the copy put
   its old pixels. A background of one colour under the whole area looks the same after the
-  move, so it needs nothing.
+  move, so it needs nothing, and of a border only the sides across the scroll are drawn. A table
+  keeps the ground and the lines of its rows in one layer. When a row leaves at the top, each
+  other one is the same a place earlier: the tracker finds by how many places they went on, and
+  draws only the rows that came or changed.
 
 Random pages with random changes and scrolls are drawn in each way, and every frame has to have
 the bytes of the same frame drawn whole.

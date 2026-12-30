@@ -288,6 +288,7 @@ fn samples(ui: &mut Ui) {
         .child(text("Two lines at most, then an ellipsis when text is left out").w(160.).line_clamp(2))
         .child(text("One line, ending in an ellipsis").truncate().w(160.))
         .child(text("Quarterly report, third draft.pdf").truncate_middle().w(160.))
+        .child(text("Projects/2026/Reports/Spring").truncate_start().w(160.))
         .child(text("Centred in its box").text_center().w(240.))
         .child(text("Right, in italic").text_right().italic().w(240.))
         .child(text("Underlined and struck through").underline().line_through())
@@ -810,8 +811,10 @@ A test sends a press with `Ui::dispatch(Event::ButtonDown { pos, button })`. A r
 other buttons, and the pointer's moves on macOS while one of them is held, are not sent to the
 page yet.
 
-`El::cursor` sets the pointer shape over a node: `Default`, `Pointer`, `Text`,
-`Crosshair`, `Grab`, `Grabbing`, `NotAllowed`, `ResizeX` or `ResizeY`.
+`El::cursor` sets the pointer shape over a node: `Default`, `Pointer`, `Text`, `Grab`, `NotAllowed`,
+`ResizeX`, `ResizeNwse`, `Copy`, `ZoomIn`, `Wait`, `Hidden` for no pointer, and more. `Cursor::ALL` has
+all 28. A system that lacks one shows the nearest it has: macOS has no sign of work, and Windows no
+magnifying glass.
 
 A node takes the wheel with `on_wheel`, which gets the wheel's delta in logical
 pixels and returns true when it takes the wheel. The wheel goes from the node under
@@ -936,7 +939,7 @@ focus, keys without Cmd or Ctrl are typed and run nothing.
 
 ### Enter in a multi-line input
 
-Enter inserts a newline in a multi-line input. With `El::enter_submits` it calls
+Enter inserts a newline in a multi-line input, such as `Theme::text_area`. With `El::enter_submits` it calls
 `on_submit` instead, as in a chat, and Shift-Enter inserts the newline. On macOS
 Option-Enter does too.
 
@@ -964,16 +967,14 @@ its handler once with the window's `Ui`, and the changes show in the next frame.
 ```rust
 use organza::{Key, Menu, MenuItem, Ui, WindowOptions};
 
-let save = Key { name: "s".into(), command: true, ..Default::default() };
-let options = WindowOptions {
-    menus: vec![
-        Menu::new("File")
-            .item(MenuItem::new("Save", |ui: &mut Ui| ui.request_frame()).shortcut(save))
-            .separator()
-            .item(MenuItem::new("Close", |_: &mut Ui| {}).enabled_when(|ui: &Ui| ui.focused().is_some())),
-    ],
-    ..Default::default()
-};
+fn options() -> WindowOptions {
+    let save = Key { name: "s".into(), command: true, ..Default::default() };
+    let file = Menu::new("File")
+        .item(MenuItem::new("Save", |ui: &mut Ui| ui.request_frame()).shortcut(save))
+        .separator()
+        .item(MenuItem::new("Close", |_: &mut Ui| {}).enabled_when(|ui: &Ui| ui.focused().is_some()));
+    WindowOptions { menus: vec![file], ..Default::default() }
+}
 ```
 
 `enabled_when` is asked each time the menu opens or its shortcut is pressed. A
@@ -1323,6 +1324,286 @@ panel's top and bottom edges. The first focusable widget in it gets the focus, a
 shows it when a key opened the dialog, not after a click. The same holds for the
 options of a select. A tooltip adds its `on_hover`, `on_focus_visible` and `on_drag`
 to those of the element it wraps, so both run.
+
+### Choices and pages
+
+A radio group, a segmented control and tabs show which one of a few is chosen. All
+three take the index of that one, or a `Value<usize>`, and call `on_change` with the
+new index when the user chooses another. Tab stops once, at the chosen one, and the
+arrow keys, Home and End choose another.
+
+```rust
+use organza::{El, div, text};
+use organza_widgets::{Theme, Value};
+
+fn settings(theme: &Theme) -> El {
+    let page = Value::new(0);
+    let general = div()
+        .flex_col()
+        .gap(16.)
+        .p(16.)
+        .child(theme.segmented(&["Day", "Week", "Month"], 1, |_, chosen| println!("option {chosen}")))
+        .child(theme.radio_group(&["Every day", "Every week", "Never"], 0, |_, _| {}).access_label("Remind me"));
+    let about = div().p(16.).child(text("Version 1.0").text_color(theme.text));
+    theme.tabs([("General", general), ("About", about)], &page, |_, page| println!("page {page}")).size_full()
+}
+```
+
+`Theme::tabs` makes all its pages at once. Those that do not show are neither laid out
+nor drawn, and keep what the user typed in them.
+
+`Theme::accordion` puts sections under each other, of which at most one is open, and
+`Theme::disclosure` is one such section alone. The first tells of the open one as an
+`Option<usize>`, the second as a `bool`. What is closed takes no space, costs no layout
+and is not reached by Tab.
+
+### Progress
+
+`Theme::progress(value)` is a bar filled from 0 to 1. Give it a `Value` and set that as
+the work goes on. `Theme::spinner()` turns while nobody knows how long it takes. It
+turns in twelve steps a second and the platform sleeps between them. It stands still
+while it is hidden and with reduced motion. Remove it, or hide it, when the work is done.
+
+```rust
+use organza::{El, div};
+use organza_widgets::{Theme, Value};
+
+fn copying(theme: &Theme) -> (El, Value<f32>) {
+    let done = Value::new(0.);
+    let bar = theme.progress(&done).w(240.).access_label("Copying");
+    (div().flex_row().items_center().gap(12.).child(theme.spinner()).child(bar), done) // later: done.set(ui, 0.5)
+}
+```
+
+`Theme::meter(value, range, good)` shows where a value is in its range, such as the space used on a
+disk. `good` is the part of the range that is as it should be: the bar has the theme's `success`
+colour in it and its `warning` colour outside, and a cut marks each limit. A disk of 500 GB may be
+good in `0. ..=450.`, and a battery in `20. ..=100.`.
+
+### Buttons with icons, and text areas
+
+`Theme::icon_button(icon, name)` is a square button as high as the others. The name is what a
+screen reader says; `Theme::tooltip` shows it to everyone else. `Theme::text_area(text)` is a text
+field for several lines. It has room for three, and grows with its text up to a `max_h`.
+
+```rust
+use organza::{El, Icon, Ui, div, icons};
+use organza_widgets::Theme;
+
+fn write_a_note(ui: &mut Ui, theme: &Theme) -> El {
+    let plus = ui.add_icon(Icon::from_svg(icons::PLUS).expect("a valid icon")); // once, and keep the id
+    let add = theme.icon_button(plus, "Add a picture").on_click(|_, _| println!("add"));
+    let words = theme.text_area("").placeholder("Write a note").max_h(200.).flex_1();
+    div().flex_row().items_start().gap(8.).child(words).child(theme.tooltip(add, "Add a picture"))
+}
+```
+
+### Cards, signs and callouts
+
+These only show something, and none of them has a state:
+
+| Call | What it is |
+| --- | --- |
+| `theme.card()` | a box with a border around what you chain with `child` |
+| `theme.group_box(title)` | a card with a title, which names it for a screen reader |
+| `theme.divider()` | a line across a column, or upright in a row |
+| `theme.avatar(name, picture)` | a round picture, or the first letters of the name |
+| `theme.badge(words, tone)` | a few words or a count on a small pill |
+| `theme.key_cap(&key)` | a shortcut in the words of the system |
+| `theme.callout(tone, title, words)` | a note, a warning or an error that stays in the page |
+| `theme.skeleton()` | a plain shape in the place of what is still loading. It stands still |
+| `theme.empty_state(title, words)` | what a list shows when there is nothing in it |
+
+`Tone` is `Note`, `Success`, `Warning` or `Danger`. It picks a colour of the theme (`muted`, `success`,
+`warning`, `danger`), and the sign of a callout. The words are in the text colour on every tone. A
+`child` chained on a callout stands at its right, and one on an empty state under its words: both are
+places for a button.
+
+```rust
+use organza::{El, Role, div};
+use organza_widgets::{Theme, Tone};
+
+fn inbox(theme: &Theme, is_loading: bool, is_offline: bool) -> El {
+    let line = || theme.skeleton().h(40.);
+    let list = if is_loading {
+        let lines = div().role(Role::Progress).access_label("Loading the messages");
+        lines.flex_col().gap(8.).children((0..4).map(|_| line()))
+    } else {
+        let write = theme.button("Write one").on_click(|_, _| println!("write"));
+        theme.empty_state("No messages", "What people send you comes here.").child(write)
+    };
+    let offline = theme
+        .callout(Tone::Warning, "You are offline", "New messages come when you are back.")
+        .access_label("Warning")
+        .child(theme.button("Try again"));
+    div().flex_col().gap(16.).when(is_offline, |page| page.child(offline)).child(theme.card().child(list))
+}
+```
+
+### Popovers, drawers and toasts
+
+Each of them opens over the page from a handler:
+
+| Call | What it opens | What closes it |
+| --- | --- | --- |
+| `theme.open_popover(ui, owner, content)` | a small panel beside `owner`, which it follows | a press outside, Escape |
+| `theme.open_drawer(ui, side, content)` | a panel that slides in from the left, the right or the bottom over the dimmed page | a press beside it, Escape |
+| `theme.toasts().show(ui, "Saved")` | a message at the bottom right | five seconds, or a press on it |
+
+The first two take the focus and give it back, and return the overlay for
+`Ui::close_overlay`. A toast takes no focus. Make one `Toasts` for a window and clone it
+into the handlers, so that all messages come in one column. `show_with` adds a word to
+press, such as "Undo", and stays ten seconds. A message does not go while the pointer or
+the keyboard's focus is on it. A screen reader says it when it comes.
+
+```rust
+use organza::{El, div};
+use organza_widgets::{DrawerSide, Theme};
+
+fn tools(theme: &Theme) -> El {
+    let toasts = theme.toasts();
+    let (popover, drawer) = (theme.clone(), theme.clone());
+    div()
+        .flex_row()
+        .gap(8.)
+        .child(theme.button("Filter").on_click(move |ui, button| {
+            popover.open_popover(ui, button, popover.checkbox("Only unread", false, |_, _| {}));
+        }))
+        .child(theme.button("Menu").on_click(move |ui, _| {
+            drawer.open_drawer(ui, DrawerSide::Left, drawer.button("Inbox"));
+        }))
+        .child(theme.button("Delete").on_click(move |ui, _| {
+            toasts.show_with(ui, "Message deleted", "Undo", |_| println!("back again"));
+        }))
+}
+```
+
+### Numbers, dates and long choices
+
+| Call | What it is |
+| --- | --- |
+| `theme.number_field(value, range, step, on_change)` | a field for a number with two arrows, which step it for as long as they are held |
+| `theme.combobox(options, chosen, on_change)` | a field that finds one of many options as the user types |
+| `theme.date_picker(date, options, on_change)` | a field that opens a calendar |
+| `theme.calendar(date, options, on_change)` | that calendar on the page |
+
+A number field takes what was typed at Enter and when the user leaves it, brings it into the
+range and shows as many digits after the point as the step has. Words that are no number give
+way to the last one. The combobox finds the options with every word that was typed, and puts the
+chosen option back when the user leaves without choosing. Only the options in view are nodes, so it
+serves thousands of them; for a few, use a select.
+
+A `Date` is a year, a month and a day. `CalendarOptions` has the names of the months and the days, which are English until
+you give others, the first and the last day that can be chosen, and today: the calendar
+has no clock, so the app says which day it is.
+
+```rust
+use organza::{El, div};
+use organza_widgets::{CalendarOptions, Date, Theme};
+
+fn trip(theme: &Theme, now: i64) -> El {
+    // The seconds of the user's clock since 1970: organza_files::local_time gives them.
+    let today = Date::from_seconds(now);
+    let options = CalendarOptions { today: Some(today), first: Some(today), ..Default::default() };
+    let cities = ["Lisbon", "London", "Lyon", "Madrid", "Milan"];
+    div()
+        .flex_col()
+        .gap(12.)
+        .child(theme.combobox(&cities, 0, |_, city| println!("city {city}")).access_label("City"))
+        .child(theme.date_picker(None, &options, |_, date| println!("on {date}")))
+        .child(theme.number_field(2., 1. ..=9., 1., |_, people| println!("{people} people")).access_label("People"))
+}
+```
+
+### Tables and trees
+
+`Theme::table(columns, count, cell)` asks `cell` for the words of a cell by its row and its
+column, and only for the rows in view: a table of a million rows is made and scrolled in the
+time that one of a thousand takes. A drag at the edge of a title sets the width of its column,
+and so does Shift with Left or Right on a title. With `on_sort` a press on a title sorts: your function puts your
+own data in order, and the table shows it again. After any other change of the data call `refresh`.
+
+```rust
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use organza::El;
+use organza_widgets::{Column, Theme};
+
+fn files(theme: &Theme, files: Vec<(String, u64)>) -> El {
+    let count = files.len();
+    let files = Rc::new(RefCell::new(files));
+    let (sorted, opened) = (files.clone(), files.clone());
+    let table = theme
+        .table([Column::new("Name", 240.), Column::new("Bytes", 100.).right()], count, move |row, column| {
+            let (name, bytes) = &files.borrow()[row];
+            if column == 0 { name.clone() } else { bytes.to_string() }
+        })
+        .on_sort(move |_, column, down| {
+            let mut files = sorted.borrow_mut();
+            if column == 0 { files.sort() } else { files.sort_by_key(|file| file.1) }
+            if down {
+                files.reverse();
+            }
+        })
+        .on_open(move |_, row| println!("open {}", opened.borrow()[row].0));
+    table.el().h(300.)
+}
+```
+
+`Theme::tree(items)` shows items under items. A `TreeItem` has an id that you pick, by which
+`on_select` and `on_open` name it, and `set_items` keeps open what was open. Right and Left open and close an item, and a letter goes
+to the next one that starts with it.
+
+```rust
+use organza::El;
+use organza_widgets::{Theme, TreeItem};
+
+fn project(theme: &Theme) -> El {
+    let src = TreeItem::new(1, "src").open().child(TreeItem::new(2, "main.rs")).child(TreeItem::new(3, "page.rs"));
+    let tree = theme.tree([src, TreeItem::new(4, "Cargo.toml")]).on_open(|_, id| println!("open {id}"));
+    tree.el().h(300.)
+}
+```
+
+`Table` and `Tree` are handles: a clone is the same one. Keep one to `select` a row or show other data.
+The rows scroll by themselves, so give the element a height, or `flex_1` in a column that has one.
+
+### Split panes
+
+`Theme::split_row(first, second, width, range, on_change)` puts two parts side by side with a line between them to drag,
+and `Theme::split_column` one above the other. The line takes the focus, and the arrow keys
+move it. A double press gives the first width back. With a `Value` the app hides a sidebar with `set(ui, 0.)` when the range starts at 0.
+
+### The command palette
+
+`Theme::open_palette(ui, menu, hint)` opens a field over a list of commands. It takes a `Menu`, as the
+menu bar and `open_menu` do, so one function serves all three. What `enabled_when` says no to is
+left out. Open it from a shortcut:
+
+```rust
+use organza::{El, Key, Menu, MenuItem, div};
+use organza_widgets::Theme;
+
+fn commands() -> Menu {
+    Menu::new("Commands")
+        .item(MenuItem::new("New note", |_| println!("new")).shortcut("cmd-n".parse().expect("a key")))
+        .item(MenuItem::new("Print", |_| println!("print")))
+}
+
+fn page(theme: &Theme, content: El) -> El {
+    let theme = theme.clone();
+    div().size_full().child(content).on_key(move |ui, _, key: &Key| {
+        let opens = key.command && key.shift && key.name == "p";
+        if opens {
+            theme.open_palette(ui, commands(), "Type a command");
+        }
+        opens
+    })
+}
+```
+
+### Focus rings and scroll areas
 
 A focused button, switch or select field shows a 2 px ring in the focus colour
 just outside its box. The ring of a slider or a checkbox leaves 2 px free. The ring
@@ -1734,6 +2015,24 @@ fn clock(ui: &mut Ui) -> Clock {
 }
 ```
 
+A timer of one node needs no `App`. `Ui::after(id, wait, f)` calls `f` once, `wait` from
+now, and draws no frame before that. A node has one such timer: a new one replaces it,
+`Ui::stop_timer` ends it, and it goes with its node. Start it again in the call for one
+that repeats:
+
+```rust
+use std::time::Duration;
+
+use organza::{NodeId, Ui};
+
+/// Shows and hides a caret, twice a second.
+fn blink(ui: &mut Ui, caret: NodeId) {
+    let hidden = ui.paint(caret).is_some_and(|p| p.opacity == 0.);
+    ui.set_opacity(caret, if hidden { 1. } else { 0. });
+    ui.after(caret, Duration::from_millis(500), blink);
+}
+```
+
 ## Accessibility
 
 The core keeps an access tree, the page as a screen reader sees it.
@@ -1746,8 +2045,8 @@ read the page and press, adjust and edit its controls, and walk and select the t
 an input. An app that no screen reader asks pays one pointer per node.
 
 Each listed node has a role: Group, Button, CheckBox, Switch, Slider,
-PopUpButton, Menu, MenuItem, Dialog, List, ListItem, Image, Text, Heading, Link,
-TextField or TextArea. Set one with `El::role`.
+PopUpButton, Menu, MenuItem, Dialog, List, ListItem, TabList, Tab, RadioGroup,
+RadioButton, Progress, Status, Image, Text, Heading, Link, TextField or TextArea. Set one with `El::role`.
 
 What the core works out by itself:
 
@@ -1758,12 +2057,13 @@ What the core works out by itself:
   a focusable node, a clickable node or a node with a role.
 - A focusable node, or one with a label, is a Group. Other nodes are not
   listed, and their children belong to the nearest listed ancestor.
-- A leaf role (Button, CheckBox, Switch, Slider, PopUpButton, MenuItem, Image,
-  Text, Heading, Link, TextField, TextArea) lists nothing under it. A ListItem
+- A leaf role (Button, CheckBox, Switch, Slider, PopUpButton, MenuItem, Tab,
+  RadioButton, Progress, Image, Text, Heading, Link, TextField, TextArea) lists
+  nothing under it. A ListItem or a Status
   lists what is under it only when it holds a focusable node, a clickable node or
   a node with a role.
 - A label is the one set with `El::access_label`, else the text of the node.
-  A text field has its placeholder. A Button, CheckBox, Switch, MenuItem, ListItem,
+  A text field has its placeholder. A Button, CheckBox, Switch, MenuItem, ListItem, Tab, RadioButton, Status,
   Heading, Link or Image has the shown texts under it, joined by a space.
 - A value is the one set with `El::access_value`, else the text of a text
   input, or the shown option of a select.
@@ -1772,10 +2072,14 @@ What the core works out by itself:
 
 What the app should add:
 
-- `access_label` on an icon button, which has no text for the core to read.
+- `access_label` on a button of your own with an icon and no text. `Theme::icon_button` takes the name.
 - `access_label` on an image.
 - `access_label` on a switch, a slider and a select, since their labels are
   not in the tree.
+- `access_expanded` on a control that opens and closes something in the page, with
+  whether it is open now, and `Ui::set_access` when that changes.
+- The role `Status` on a message that comes by itself. A screen reader says it when
+  it comes, wherever its focus is.
 - `access_selected` on the chosen items of a List, and `access_disabled` on a
   control that is shown and cannot be used now. Neither changes the look or the
   handlers, but a screen reader cannot press what is disabled. `El::disabled`
@@ -1785,7 +2089,20 @@ Widgets set their own roles and values. A button is a Button, a checkbox a
 CheckBox and a switch a Switch, both with `Toggled` that follows each change.
 A slider is a Slider with a `Number` from 0 to 1 that follows each change. A
 select is a PopUpButton, and its open menu is a Menu of MenuItems. A dialog's
-panel is a Dialog. A tooltip's text is the help of its element, and its box is
+panel is a Dialog, and so is that of a popover and a drawer. Tabs are a TabList of
+Tabs, and a radio group and a segmented control are a RadioGroup of RadioButtons,
+where the chosen one is `Toggled(true)`. A bar is a Progress with a `Number` from 0
+to 1, and a spinner a Progress without a value. The title of a section is a Button
+that says whether it is expanded, and a toast is a Status. A combobox and a number field are
+a TextField, and the first says whether its list is open. The rows of a table and a tree are
+the ListItems of a List, with their place and the number of all, and an item of a tree with others under it says whether it is
+expanded. A day is a Button with its whole date, a date picker a PopUpButton, the line of
+a split pane a Slider, and a command palette a Dialog. An icon button is a Button with the name that it was
+given, and a text area a TextArea. A meter is a Progress with a `Number` in its own range. A group box is a Group
+named by its title, which is a Heading. A callout and an empty state are Groups: name the first with its kind, such as
+"Warning", and give either the role Status when it comes while the user works. An avatar is an Image with the
+name, and a badge and a key cap are Texts. A card is a Group once it has a label, and a Button with an `on_click`.
+A divider and a skeleton are not listed. A tooltip's text is the help of its element, and its box is
 hidden. A role, label, value or help that the app sets afterwards wins.
 
 A platform reads the tree with `access_tree`, and acts with `access_press`
@@ -1947,6 +2264,30 @@ The working set was 0.8 MB larger after `Renderer::new` and 2.7 MB larger after 
 frame. This was measured with Organza's own harness; your app's gain depends on how
 much it allocates per frame. Measure it in your app before you keep it. On macOS and
 Linux this was not measured.
+
+## A smaller program file
+
+Cargo builds a release for a short build, not for a small file. An app that ships sets this in its own `Cargo.toml`:
+
+```toml
+[profile.release]
+codegen-units = 1
+lto = "fat"
+strip = true
+```
+
+The same two programs on a Mac, measured on 29 December 2026: `organza-perf`, with all its scenes, and a file browser of
+271 lines. The instructions are those of 600 frames of ScrollTable without a window.
+
+| Settings | `organza-perf` | File browser | Instructions |
+| --- | --- | --- | --- |
+| Cargo's own | 2.72 MB | 2.23 MB | 499 million |
+| `codegen-units = 1`, thin `lto`, with symbols | 2.41 MB | 1.96 MB | 500 million |
+| The four lines above | 1.78 MB | 1.39 MB | 499 million |
+| The same with `opt-level = "s"` | 1.55 MB | 1.21 MB | 598 million |
+
+So the four lines cost nothing but time to build. `opt-level = "s"` saves a little more and makes the CPU do about
+20 % more work. `strip = true` also takes the names out of a crash report: keep an unstripped build to read those.
 
 ## What costs what
 

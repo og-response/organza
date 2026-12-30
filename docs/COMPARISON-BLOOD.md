@@ -25,7 +25,7 @@ alternating order. Each cell is the median, with the smallest and the largest va
 | CPU time up to three seconds after the window shows, ms | 163 (144–221) | 152 (121–171) |
 | CPU time at rest, ms a second | 0.26 (0.13–0.30) | 0.36 (0.20–4.04) |
 | From the start to the window, ms | 179 (151–408) | 193 (154–203) |
-| Program file, MB | 1.69 | 1.92, or **1.20** built for size |
+| Program file, MB | 1.69 | **1.39**, or 1.21 built for size |
 | Lines of source | 267 | 271 |
 
 In short: Organza took about 3 MB less, 8 % at rest. In the other times the ranges overlap, so there is no winner.
@@ -37,8 +37,10 @@ What this does not show:
 
 - It is one simple window at rest. Scrolling, long lists and the GPU are in the next part.
 - Organza's window was 32 px taller: Blood counts the title bar in the height of 720. Its larger picture counts against it.
-- The Blood program was built, as its README says, with `blood build` and no other options. The Organza one is a `release` build, and the
-  smaller file is the profile `bench-size`.
+- The Blood program was built, as its README says, with `blood build` and no other options. The Organza one was measured
+  as a `release` build. Its file is that of the settings that the [guide](GUIDE.md#a-smaller-program-file) gives for an
+  app that ships, with the same speed: with debug symbols and thin LTO it is 1.96 MB. The smallest one is the profile
+  `bench-size`.
 - Blood publishes no memory or GPU numbers for `ui`. Its own benchmark of `ui` runs without a window.
 
 ## The same busy pages in both
@@ -87,9 +89,11 @@ What to keep in mind:
 - `ui` does not wrap a row of items, so the Blood version works out the lines of the component page itself.
 - Blood sends changes to the tree for screen readers with each change. Organza builds that tree when a reader asks.
 - On a display of 240 Hz, Blood's window asks macOS for 120 frames a second at most. Organza's drew 208 to 230.
-- In a window that animates, macOS wakes Organza about 250 times a second and Blood about 130. Organza runs the
-  standard event loop, `[NSApp run]`, where a scheduler of macOS wakes up half a millisecond before each frame. Blood
-  runs a loop of its own, without it. A window at rest has no frames, and so none of these wake-ups.
+- In a window that animates, macOS wakes Organza about 250 times a second and Blood about 130. A window at rest has no
+  frames, and so none of these wake-ups. Organza runs the standard event loop, `[NSApp run]`, and Blood one of its own.
+  We tried a loop of our own in Organza on 29 December, three rounds each way: 7.7 interrupts a frame, against 7.7 to
+  9.0 with the standard one, and 1 to 2 % fewer instructions. So the loop is not the cause, and Organza keeps the
+  standard one.
 - Apple's `CAMetalDisplayLink` took the wake-ups in Organza from 3.8 to 1.1 a frame, and the energy of the CPU from 0.94
   to 0.80 mJ with a spinner and from 1.70 to 1.65 mJ with the trading page. That is 6 to 16 milliwatts at 120 frames a
   second, and the ranges overlap. Organza does not use it: it costs about 4 MB, and with it macOS ends a program that
@@ -109,9 +113,9 @@ What to keep in mind:
 | File dialogs | macOS and Windows | macOS, Windows and Linux |
 | Screen readers on Linux | no | yes |
 | Input methods under Wayland | no | yes |
-| Ready controls | more than 20 kinds, among them tabs, toasts, drawers and accordions | 10 kinds: button, text field, checkbox, switch, slider, select, menu, dialog, tooltip, scroll area |
+| Ready controls | 31 of the 65 kinds that we looked for. Only it has a rolling number | 41 of them. Only it has a table, a tree, a combobox, a number field, a calendar, a date picker, a split pane and a command palette |
 | Tests without a window | yes | yes, and pictures |
-| Animation | springs and curves | eased transitions |
+| Animation | springs and curves | springs and curves |
 
 ## The languages
 

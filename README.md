@@ -79,12 +79,14 @@ dependencies. The full guide is in [docs/GUIDE.md](docs/GUIDE.md).
   corners, and PNG encode and decode.
 - **Icons and canvas**: 20 built-in SVG icons tinted like text, your own SVG
   icons (shapes without `transform`), and a canvas for lines, polygons and arcs.
-- **Widgets**: button, primary button, text field, checkbox, switch, slider,
-  select, context menu, dialog, tooltip and scroll area, drawn from a `Theme`
-  with light and dark values.
+- **Widgets**: button, primary button, icon button, text field, text area, checkbox, switch,
+  radio group, segmented control, slider, select, combobox, number field, calendar, date picker,
+  tabs, accordion, table, tree, split pane, card, divider, avatar, badge, key cap, progress bar,
+  meter, spinner, skeleton, callout, empty state, context menu, command palette, dialog, popover,
+  drawer, toasts, tooltip and scroll area, drawn from a `Theme` with light and dark values. [What is ready here, in Blood and in gpui-component](docs/COMPONENTS.md).
 - **App**: a menu bar with App, Edit and Window menus, the app's own menus with
   shortcuts (`WindowOptions.menus`), `on_main` for updates
-  from other threads, timers with `Ui::wake_at`, and `dark_appearance`.
+  from other threads, timers with `Ui::after` and `Ui::wake_at`, and `dark_appearance`.
 - **In another program**: `organza_macos::open` opens the window in a macOS app that has
   an event loop and a menu bar already, whatever draws its other windows.
 - **File dialogs**: the system's own dialogs to open and save files and to choose a
@@ -113,22 +115,24 @@ Frames a second are the same in seven of nine scenes; in WorkspaceQuotes Organza
 drew 52 against 59–60, most likely because of the benchmark's own timer. The showcase
 binary is 1.49 MB as built; GPUI Fast's is 19.47 MB. The method, the machine,
 every scenario and where Organza is slower are in [BENCHMARKS.md](BENCHMARKS.md).
-In an offscreen run on the same Mac the GPU was busy 2.6–4.2 times longer per frame with Organza than with GPUI Fast; the cause is not known yet.
+On an M5 Max, 29 December 2026, a frame takes 46–67 µs of GPU time at Retina scale, by scene, and
+57–93 µs with that day's GPUI Fast: Organza is ahead in eight of the nine scenes and level in
+the ninth, Spinner ([every scene](BENCHMARKS.md#each-panel-drawn-once)).
 On the owner's PC with Windows 11, 22 December 2026, a discrete GPU and a 240 Hz display,
 the same scenes in a window, with every program read from outside:
 
 | | Organza | GPUI Fast | GPUI |
 | --- | --- | --- | --- |
-| Start to the first frame shown, ms | 185 | 246 | 305 |
-| CPU time per frame, ms, by scene | 0.20–0.61 | 0.59–3.30 | 2.87–8.46 |
-| GPU time per frame, µs, by scene | 27–51 | 27–98 | 33–174 |
-| Private memory at rest, MB | 62 | 81 | 100 |
-| GPU memory at rest, dedicated and shared, MB | 22.0 + 1.5 | 34.1 + 1.5 | 29.8 + 1.2 |
+| Start to the first frame shown, ms | 190 | 252 | 350 |
+| CPU time per frame, ms, by scene | 0.15–0.57 | 0.60–3.32 | 2.88–8.38 |
+| GPU time per frame, µs, by scene | 23–49 | 31–114 | 40–186 |
+| Private memory at rest, MB | 60 | 80 | 100 |
+| GPU memory at rest, dedicated and shared, MB | 22.0 + 0.7 | 34.1 + 1.5 | 29.8 + 1.2 |
 | Program file, MB | 2.1 | 21.8 | 10.1 |
 
-Organza draws all 240 frames a second in the seven scenes that ask for them. In the three
-simplest scenes its GPU time only equals GPUI Fast's, and on an integrated GPU it is 2–4 %
-more there. [BENCHMARKS.md](BENCHMARKS.md#on-windows-with-a-window-and-a-gpu-against-gpui-fast-and-gpui) has every scene, an integrated GPU,
+Organza draws all 240 frames a second in the seven scenes that ask for them, and takes 1.2 to 3.4
+times less GPU time than GPUI Fast. On an integrated GPU, measured before its last change, it took
+2–4 % more in the three simplest scenes. [BENCHMARKS.md](BENCHMARKS.md#on-windows-with-a-window-and-a-gpu-against-gpui-fast-and-gpui) has every scene, an integrated GPU,
 the software adapter, and what the numbers do not show.
 Nothing was measured on Linux with a real GPU yet.
 
@@ -178,13 +182,15 @@ organza-widgets = { git = "https://github.com/og-response/organza" }
 ## Documents
 
 - [docs/GUIDE.md](docs/GUIDE.md): a first app, and each feature with an example.
+- [skills/organza](skills/organza/SKILL.md): a skill for AI agents that write apps with Organza. It has every public name with
+  its signature, examples that are known to build, and a starter project.
 - [docs/DESIGN.md](docs/DESIGN.md): how the framework works and why.
 - [BENCHMARKS.md](BENCHMARKS.md): the measurements and how they were made.
 - [docs/COMPARISON.md](docs/COMPARISON.md): the features of Organza and GPUI, side by side.
 - [ROADMAP.md](ROADMAP.md): what is done and what comes next.
 - [THIRD-PARTY.md](THIRD-PARTY.md): the crates the library depends on, with licences.
 - [CHANGELOG.md](CHANGELOG.md): what changed in each release.
-- [CONTRIBUTING.md](CONTRIBUTING.md): how to build, test and send a change.
+- [CONTRIBUTING.md](CONTRIBUTING.md): how to build, test and send a change. [AGENTS.md](AGENTS.md) is the same for AI agents.
 - [SECURITY.md](SECURITY.md): how to report a vulnerability.
 
 ## Licence

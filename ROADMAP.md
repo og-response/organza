@@ -51,9 +51,12 @@ app. Speed claims are measured.
   X11 (tested headless, not yet with a real drag; no file events on Wayland).
   No drag preview picture yet
 - Overlays anchored to a node: they follow it and stay in the window
-- Ready-made widgets: button, primary button, text field, checkbox, switch,
-  slider, select, context menu, dialog, tooltip, scroll area (its thumb is the
-  scrollbar)
+- Ready-made widgets: button, primary button, icon button, text field, text area, checkbox,
+  switch, radio group, segmented control, slider, select, combobox, number field, calendar, date
+  picker, tabs, accordion, table with sorting and column widths, tree, split pane, card, divider,
+  avatar, badge, key cap, progress bar, meter with limits, spinner, skeleton, callout, empty state,
+  context menu, command palette, dialog, popover, drawer, toasts, tooltip, scroll area (its
+  thumb is the scrollbar)
 - Selecting and copying text outside inputs, across elements (`El::selectable`)
 - Markdown with code colours and tables, updated in place while it streams in
   (`organza-markdown`)
@@ -100,6 +103,30 @@ app. Speed claims are measured.
    trial and the code review found.
 2. Publishing.
 
+## Where Organza is not ahead
+
+Every cell of [BENCHMARKS.md](BENCHMARKS.md) and of [the comparison with Blood](docs/COMPARISON-BLOOD.md)
+where a rival is better or equal, as of 29 December 2026. A cell leaves the list when a new
+measurement of all sides shows it, not when the code changes.
+
+| Where | Against | Organza | Rival | State |
+| --- | --- | --- | --- | --- |
+| macOS, GPU time in Spinner, 2× | GPUI Fast | 55 µs | 57 µs | equal on 29 December; ahead in the other eight scenes, and in all nine at 1× |
+| macOS, GPU time, the six scenes without the workspace, no window | GPUI | 156–258 µs | 86–166 µs | behind on 3 December; GPUI not measured again since four changes |
+| macOS, frames a second in WorkspaceQuotes and WorkspaceHover, no window | GPUI | 52 and 58 | 59–60 | 3 December; against GPUI Fast Organza is ahead on 29 December, 64 to 47 and 120 to 114 |
+| macOS, memory in Spinner and ScrollSidebar | GPUI Fast | 240 and 257 MB | 237 and 255 MB | equal; 6–29 % less in the other seven |
+| macOS, CPU time at rest | Blood | 0.36 ms a second | 0.26 | inside the spread |
+| macOS, from the start to the window | Blood | 193 ms | 179 | inside the spread |
+| macOS, peak memory at the start | Blood | 188.5 MB | 191.6 | equal; 35 MB at rest, so most of it is given back |
+| macOS, wake-ups in a window that animates | Blood | about 250 a second | about 130 | behind; a loop of our own was tried on 29 December and changed nothing |
+| Windows, an integrated GPU, GPU time in Spinner, ScrollSidebar, ScrollPage | GPUI Fast | 2–4 % more | | behind on 22 December, before a frame drew only what changed; not measured again. On a card of its own Organza is ahead in all eight scenes |
+| Windows, frames a second on WARP in ScrollTable | both | 51 | 59 | behind on 29 December: the table was drawn whole in every frame. Since then it draws a tenth, not measured again |
+| Windows, the adapter's time on WARP in ScrollList | GPUI Fast | 1191 µs | 898 µs | behind on 22 December, ahead in the other seven; it draws half the pixels since 29 December, not measured again |
+| Windows, peak working set, no window | both | 145–188 MiB | 27–131, 42–56 | an old build on wgpu, and only Organza held a device; not measured again |
+| Linux, frames a second, software GPU | both | 56–59 | 60–63 | behind on 29 December: the time to draw was added to the wait. Fixed since, not measured again |
+
+Start time against GPUI Fast and GPUI is measured on Windows alone, where Organza is ahead.
+
 ## After 0.1
 
 1. Gradient text and text shadow.
@@ -111,3 +138,4 @@ app. Speed claims are measured.
 7. Reading a text that is not in an input letter by letter with a screen reader on macOS and Windows.
 8. Wrapping right-to-left paragraphs in reading order.
 9. Reaching the links of a rich text with the keyboard and VoiceOver.
+10. More ready components than Blood and gpui-component: the batches are in [docs/COMPONENTS.md](docs/COMPONENTS.md).

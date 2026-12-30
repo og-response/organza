@@ -11,6 +11,24 @@ and [ROADMAP.md](ROADMAP.md#done).
 
 - Text that is not in an input can be selected with the mouse and copied: `El::selectable`, `El::unselectable`,
   `Ui::selected_text`, `Ui::select_text`, `Ui::clear_text_selection`, `Ui::copy_text`.
+- Eight more widgets: `Theme::tabs`, `Theme::segmented`, `Theme::radio_group`, `Theme::progress` with `Theme::spinner`,
+  `Theme::accordion` with `Theme::disclosure`, `Theme::open_popover`, `Theme::open_drawer` and `Theme::toasts`. None asks
+  for a frame at rest but the spinner, which asks for twelve a second.
+- Widgets for apps with data: `Theme::table` with sorting and column widths, `Theme::tree`, `Theme::combobox`,
+  `Theme::number_field`, `Theme::calendar` and `Theme::date_picker` with `Date` and `CalendarOptions`, `Theme::split_row`
+  and `Theme::split_column`, and `Theme::open_palette`, a command palette. The rows of a table, a tree, a combobox and a
+  palette are nodes only while they are in view.
+- Eleven small widgets: `Theme::icon_button`, `Theme::text_area`, `Theme::card` with `Theme::group_box`, `Theme::divider`,
+  `Theme::avatar`, `Theme::badge`, `Theme::key_cap`, `Theme::meter`, `Theme::skeleton`, `Theme::callout` and
+  `Theme::empty_state`. `Tone` says what a badge or a callout is about. None asks for a frame at rest.
+- `Theme` has two more colours, `warning` and `success`: code that writes a `Theme` out field by field names them.
+- A field without a name of its own has that of the box around it for screen readers, so `access_label` on a combobox or
+  a number field names it. A `Status` whose words change is said again.
+- `Ui::after` and `Ui::stop_timer`: a timer of one node, for which the platform sleeps. `Ui::set_tab_index` changes where
+  Tab stops.
+- Six more roles for screen readers, `TabList`, `Tab`, `RadioGroup`, `RadioButton`, `Progress` and `Status`, and
+  `El::access_expanded` for what opens and closes. A new `Status` is said when it comes. `Access` and `AccessNode` have
+  the new field `expanded`, and a `match` on `Role` has six more cases.
 - New crate `organza-markdown`: Markdown with code colours and tables, updated block by block while it streams in.
 - `El::enter_submits`: Enter submits a multi-line input, and Shift-Enter inserts a newline (`EditCommand::LineBreak`).
 - `VirtualList` keeps the view still when rows above it are not as high as estimated, and a jump builds only the
@@ -28,6 +46,17 @@ and [ROADMAP.md](ROADMAP.md#done).
 - `WindowOptions::fit_screen`: a window larger than the main screen opens maximized, in `organza-desktop`.
 - `El::hover_bg_gradient`, `El::active_bg_gradient` and `El::active_border_color`: more of a state's own paint.
 - `Ui::set_zoom`: the zoom of the whole page, in `organza-desktop`.
+- `skills/organza`: a skill for AI agents that write apps with Organza, and `AGENTS.md` for those that change Organza itself.
+- A frame on macOS leaves out what is scrolled out of view and draws each plain panel once: 4 to 15 % less GPU time at
+  Retina scale in eight of the nine scenes of `organza-perf` for the second alone.
+- Nineteen more shapes of the pointer, such as `Cursor::ResizeNwse`, `Cursor::Copy`, `Cursor::Wait` and `Cursor::Hidden`,
+  and `Cursor::ALL`. A `match` on `Cursor` has as many more cases.
+- `El::truncate_start` puts the "…" of a text that does not fit at its start, so that its end stays in view.
+- On macOS 14 the pointer over a border that resizes ended the program: its two shapes came with macOS 15.
+- On Linux without the frame clock of the display server, the time to draw a frame was added to the wait for the next
+  one, so an animation ran at 56 to 59 frames a second and not at 60.
+- On Windows without a video card a scrolled list draws only the strip that came into view, where it drew up to twice its
+  height, and a scrolled table moves its pixels, where it was drawn whole in every frame.
 - `Value` in `organza-widgets`: the app reads and sets a checkbox, a switch, a slider or a select from outside it.
 - `El::items_baseline` lines texts up on the baseline of their first line. It lined up the bottoms of their boxes.
 - A PNG of a picture with no transparent pixel has no alpha channel, so the file is smaller.
@@ -55,6 +84,8 @@ and [ROADMAP.md](ROADMAP.md#done).
   renderer of its own follows `DrawItem::turn` and `DrawItem::cut`.
 - A frame on macOS takes less GPU time, 28 to 45 % in the nine scenes of `organza-perf`: the middles of opaque boxes
   are drawn first, and nothing under them is shaded.
+- A frame on macOS leaves out what its clip hides, chooses the shader for each run of what is left, and shades only the
+  drawn part of an arc: 3 to 12 % less GPU time in eight of the nine scenes of `organza-perf` on a Retina display.
 - `organza-macos` calls the system through its own declarations, without `objc2` and the crates it needs. An app that
   gives `Renderer` its own layer or device uses `CAMetalLayer`, `MTLDevice` and `Retained` of `organza_macos`.
 - An exception that AppKit raises while it calls Organza is reported with its name and reason, as in any app.
