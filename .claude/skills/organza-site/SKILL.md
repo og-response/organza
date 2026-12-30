@@ -54,6 +54,8 @@ A grid of 12 columns inside `--edge`. On the first page a part is a *bolt*: its 
 
 Follow the `ui-motion` skill. `site/motion.js` is its helper (`Motion.createSpring`): use it for whatever a hand moves. Every toy works by keyboard with real `button` and `input` elements, by touch without stopping the page from scrolling, and stands still but still works with `prefers-reduced-motion`.
 
+Besides the toys, only thread moves by itself, once, when a visitor comes to it: the seam of a swathe is sewn from edge to edge, the name in the footer is stitched round, and the cloth of a news post is woven. `site/site.js` puts `came` on such a thing, and the end of `site/style.css` says how it moves. Nothing fades or slides in.
+
 ## Words
 
 Plain, short, for a Rust developer who has five minutes. State numbers with their conditions, and state what is worse as openly as what is better. Every number on the site is in `BENCHMARKS.md`, `ROADMAP.md`, `CHANGELOG.md`, `docs/GUIDE.md` or one of the two comparisons.
