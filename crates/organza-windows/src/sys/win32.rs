@@ -459,6 +459,8 @@ pub(crate) const CFS_POINT: u32 = 0x0002;
 pub(crate) const CFS_EXCLUDE: u32 = 0x0080;
 pub(crate) const NI_COMPOSITIONSTR: u32 = 0x0015;
 pub(crate) const CPS_CANCEL: u32 = 0x0004;
+/// The window gets the input method back that it had from the start.
+pub(crate) const IACE_DEFAULT: u32 = 0x0010;
 
 // Memory, the clipboard, and drag and drop.
 pub(crate) const GMEM_MOVEABLE: u32 = 0x0002;
@@ -684,6 +686,7 @@ unsafe extern "system" {
 #[allow(non_snake_case)]
 #[link(name = "imm32", kind = "raw-dylib")]
 unsafe extern "system" {
+    pub(crate) safe fn ImmAssociateContextEx(window: Hwnd, context: Handle, flags: u32) -> i32;
     pub(crate) safe fn ImmGetContext(window: Hwnd) -> Handle;
     pub(crate) safe fn ImmReleaseContext(window: Hwnd, context: Handle) -> i32;
     pub(crate) fn ImmGetCompositionStringW(context: Handle, which: u32, out: *mut c_void, bytes: u32) -> i32;
