@@ -88,7 +88,8 @@ impl Shell {
     pub fn touch(&mut self, touch: Touch, at: Point, now: Instant) {
         if touch == Touch::Down {
             let stopped = self.fingers.thrown.take().is_some();
-            self.pointer_moved(at);
+            self.ui().set_pointer_is_finger(true);
+            self.move_pointer(at);
             let drags = self.page().drags_at(self.place());
             let doing = if drags { Doing::Drags } else { Doing::Rests(!stopped) };
             self.fingers.finger = Some(Finger { down: now, from: at, at, time: now, speed: Point::default(), doing });
@@ -115,7 +116,7 @@ impl Shell {
                     return self.request_frame();
                 }
                 Doing::Drags => {
-                    self.pointer_moved(at);
+                    self.move_pointer(at);
                     self.button(false);
                 }
                 _ => {}
@@ -129,7 +130,7 @@ impl Shell {
 
     fn finger_moved(&mut self, finger: &mut Finger, at: Point, now: Instant) {
         if finger.doing == Doing::Drags {
-            return self.pointer_moved(at);
+            return self.move_pointer(at);
         }
         let far = (at.x - finger.from.x).hypot(at.y - finger.from.y);
         if matches!(finger.doing, Doing::Rests(_)) && far >= SLACK {
@@ -266,6 +267,20 @@ mod tests {
         shell.touch(Touch::Up, point(50., 80.), at(300));
         shell.turn(at(316));
         assert_eq!(scrolled(&mut shell, list), moved - 30.);
+    }
+
+    #[test]
+    fn the_page_hears_whether_the_pointer_is_a_finger() {
+        let heard = Rc::new(RefCell::new(Vec::new()));
+        let log = heard.clone();
+        let page = div().size_full().on_hover(move |ui: &mut Ui, _, entered| {
+            log.borrow_mut().push((entered, ui.pointer_is_finger()));
+        });
+        let (mut shell, now) = (shell(page), Instant::now());
+        shell.touch(Touch::Down, point(50., 50.), now);
+        shell.touch(Touch::Up, point(50., 50.), now);
+        shell.pointer_moved(point(50., 50.));
+        assert_eq!(*heard.borrow(), [(true, true), (false, true), (true, false)]);
     }
 
     #[test]

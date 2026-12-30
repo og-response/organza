@@ -927,6 +927,8 @@ pub struct Ui {
     pub(crate) focus_in: Vec<NodeId>,
     /// Whether the last press was of a key. See [`Ui::used_keyboard`].
     pub(crate) key_last: bool,
+    /// Whether the pointer is a finger. See [`Ui::pointer_is_finger`].
+    pub(crate) finger: bool,
     /// The text input a primary press is selecting in, or NONE.
     pub(crate) drag_input: u32,
     /// The node whose `on_drag` handler gets the drag of the primary press, or NONE.
@@ -1032,6 +1034,7 @@ impl Ui {
             focus_told: None,
             focus_in: Vec::new(),
             key_last: false,
+            finger: false,
             drag_input: NONE,
             node_drag: NONE,
             node_drag_at: Point::default(),
@@ -2091,6 +2094,21 @@ impl Ui {
         self.promote(n);
         // The instances depend on the hover paint even when the node is not
         // hovered, so the node is always queued.
+        self.transition_to(n, from);
+        self.queue_paint(n);
+        self.note_text_color(n);
+    }
+
+    /// Changes how the node looks while it is pressed.
+    pub fn set_active(&mut self, id: NodeId, f: impl FnOnce(&mut Refine)) {
+        let Some(n) = self.resolve(id) else { return };
+        let from = self.transition_from(n);
+        let node = &mut self.nodes[n as usize];
+        let mut refine = node.rare.active.take().map(|a| a.refine).unwrap_or_default();
+        f(&mut refine);
+        node.rare.active = Some(StatePaint::new(refine, &node.paint));
+        self.promote(n);
+        // As with the hover paint, the node is queued though it may not be pressed.
         self.transition_to(n, from);
         self.queue_paint(n);
         self.note_text_color(n);

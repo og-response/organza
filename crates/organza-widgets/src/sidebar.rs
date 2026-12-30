@@ -140,14 +140,18 @@ impl Theme {
             let is_chosen = index == chosen;
             let (fill, ink) = look[usize::from(is_chosen)];
             if !item.section.is_empty() {
-                parts.push(if is_rail { self.rail_line() } else { self.place_section(&item.section) });
+                // The keys keep a place the same node when titles come and go, and when a rail takes over.
+                let title = if is_rail { self.rail_line() } else { self.place_section(&item.section) };
+                parts.push(title.key(("title", index)));
             }
             let mark = item.icon.map(|picture| icon(picture).size(ICON));
             let mark = mark.or_else(|| {
                 is_rail.then(|| text(initials(&item.title)).text_size(self.text_size).font_weight(FONT_SEMIBOLD))
             });
-            let mark = mark.map(|mark| mark.slot(&marks[index]).flex_shrink_0().text_color(ink).access_hidden());
+            let mark =
+                mark.map(|mark| mark.key("mark").slot(&marks[index]).flex_shrink_0().text_color(ink).access_hidden());
             let row = div()
+                .key(index)
                 .slot(&rows[index])
                 .relative()
                 .cursor(Cursor::Pointer)
@@ -217,7 +221,7 @@ impl Theme {
 
 #[cfg(test)]
 mod tests {
-    use organza::{AccessValue, NodeId, Role, Ui};
+    use organza::{AccessValue, Color, NodeId, Role, Ui, View, div};
 
     use super::SidebarItem;
     use crate::test_support::*;
@@ -280,6 +284,28 @@ mod tests {
         move_to(&mut ui, to);
         let tip = ui.overlays()[0];
         assert_eq!(ui.text(child(&ui, tip, 0)), Some("Sent mail"));
+    }
+
+    #[test]
+    fn a_sidebar_that_folds_when_a_place_is_pressed_leaves_no_fill_behind() {
+        let draw = |&(place, is_narrow): &(usize, bool), view: &View<(usize, bool)>| {
+            let (theme, go) =
+                (Theme::light(), view.on_value(|state: &mut (usize, bool), place| *state = (place, true)));
+            div().child(if is_narrow {
+                theme.sidebar_rail(items(), place, go)
+            } else {
+                theme.sidebar(items(), place, go)
+            })
+        };
+        let view = View::new((0, false), draw);
+        let mut ui = ui_with(view.el());
+        let work = places(&ui)[2];
+        click_on(&mut ui, work);
+        let bar = child(&ui, widget(&ui), 0);
+        let fills = ui.children(bar).into_iter().map(|id| ui.paint(id).map(|p| p.bg)).collect::<Vec<_>>();
+        let clear = Some(Color::TRANSPARENT);
+        assert_eq!(fills, [clear, clear, clear, Some(Theme::light().pressed)], "the line has none");
+        assert_eq!(places(&ui)[2], work, "the place is the same node");
     }
 
     #[test]

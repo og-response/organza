@@ -290,6 +290,8 @@ A retained tree of nodes built from `El`s, laid out, encoded into GPU instances 
 - `.drags_at(&self, p: Point) -> bool` Whether a press at `p`, in window coordinates, starts a drag of a node with `crate::El::on_drag`.
 - `.dispatch(&mut self, event: Event) -> bool` Routes an input event.
 - `.cursor(&self) -> Cursor` The pointer shape under the pointer: the nearest node that sets one.
+- `.pointer_is_finger(&self) -> bool` Whether the pointer is a finger, which rests over nothing: what comes for a pointer that rests, such as a tooltip, leaves it alone.
+- `.set_pointer_is_finger(&mut self, is_finger: bool)` Says whether the pointer is a finger from now on.
 - `.hovered(&self) -> Option<NodeId>` The node under the pointer that has a hover paint: the nearest one, or None.
 - `.max_scroll(&self, id: NodeId) -> Option<f32>` How far the node's content can scroll down, in logical pixels: the content's height past its view. 0 when nothing overflows or y does not scroll, and None for a stale id.
 - `.max_scroll_x(&self, id: NodeId) -> Option<f32>` How far the node's content can scroll sideways, as `Ui::max_scroll`.
@@ -381,6 +383,7 @@ A retained tree of nodes built from `El`s, laid out, encoded into GPU instances 
 - `.set_bg(&mut self, id: NodeId, bg: Color)` Sets the background colour.
 - `.set_opacity(&mut self, id: NodeId, opacity: f32)` Sets the opacity, from 0 to 1.
 - `.set_hover(&mut self, id: NodeId, f: impl FnOnce(&mut Refine))` Changes how the node looks while the pointer is over it.
+- `.set_active(&mut self, id: NodeId, f: impl FnOnce(&mut Refine))` Changes how the node looks while it is pressed.
 - `.set_style(&mut self, id: NodeId, f: impl FnOnce(&mut Style))` Changes the layout style: the node and its parent are laid out again, and more ancestors while their sizes change.
 - `.set_disabled(&mut self, id: NodeId, disabled: bool)` Turns the node and all it holds off, or on again.
 - `.set_invalid(&mut self, id: NodeId, invalid: bool)` Says that what is in the node is wrong, or right again.

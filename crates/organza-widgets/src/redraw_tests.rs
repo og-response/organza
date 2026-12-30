@@ -118,8 +118,15 @@ fn draw_ways(state: &State, view: &View<State>) -> El {
         .child(theme.menu_button("Names", menu(names)))
         .child(theme.split_button("Dark", menu(names), view.on(|s: &mut State| s.dark = !s.dark)));
     let name = theme.button("Ada");
+    // One that folds in a narrow window.
+    let folds = if state.cents {
+        theme.sidebar_rail(places(names, badge), state.chosen, chosen())
+    } else {
+        theme.sidebar(places(names, badge), state.chosen, chosen())
+    };
     let rows = [
         bar,
+        folds,
         theme.rating(state.chosen, state.options, chosen()),
         theme.shortcut_field(state.keys.clone(), &ShortcutOptions::default(), keys),
         theme.sidebar(places(names, badge), state.chosen, chosen()),

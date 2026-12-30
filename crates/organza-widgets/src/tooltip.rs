@@ -4,7 +4,7 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use organza::{Anchor, AnchorAlign, Color, DragPhase, El, Lasting, Local, NodeId, Overlay, Ui, div, text};
+use organza::{Anchor, AnchorAlign, Color, El, Lasting, Local, NodeId, Overlay, Ui, div, text};
 
 use crate::Theme;
 use crate::value::Given;
@@ -105,8 +105,9 @@ impl Theme {
     /// 6 px below `el`, or above it when there is no room below, inside the window.
     /// It is at most 280 px wide, and longer text wraps. Empty text shows
     /// nothing. Pressing `el` or removing it closes the box, and so does Escape,
-    /// which takes the focus away. Its `on_hover`, `on_focus_visible` and `on_drag`
-    /// are added to those `el` already has, so both run.
+    /// which takes the focus away. A finger does not open it. Its `on_hover`,
+    /// `on_focus_visible` and `on_press` are added to those `el` already has, so both
+    /// run, but a press that `el` keeps to itself does not close it.
     pub fn tooltip(&self, el: El, text: &str) -> El {
         let el = if text.is_empty() { el } else { el.access_help(text) };
         let tip = Rc::new(Tooltip {
@@ -125,7 +126,7 @@ impl Theme {
         let (focus, press) = (tip.clone(), tip.clone());
         el.local(&tip)
             .on_hover(move |ui, id, entered| {
-                let tip = tip.get();
+                let (tip, entered) = (tip.get(), entered && !ui.pointer_is_finger());
                 tip.hovered.set(entered);
                 tip.turn(ui, id, entered);
             })
@@ -136,10 +137,10 @@ impl Theme {
                 focus.focused.set(on);
                 focus.turn(ui, id, on);
             })
-            .on_drag(move |ui, _, e| {
-                if e.phase == DragPhase::Start {
-                    press.get().hide(ui);
-                }
+            // Not `on_drag`, with which a finger on `el` could not scroll.
+            .on_press(move |ui, _, _| {
+                press.get().hide(ui);
+                false
             })
     }
 }
@@ -334,6 +335,19 @@ mod tests {
         move_to(&mut ui, over);
         press(&mut ui, over);
         assert!(ui.overlays().is_empty(), "a press closes it, and its focus does not open it");
+    }
+
+    #[test]
+    fn a_finger_scrolls_from_the_element_and_does_not_open_the_box() {
+        let mut ui = ui_with(element(&Theme::light()));
+        assert!(!ui.drags_at(point(50., 15.)));
+        ui.set_pointer_is_finger(true);
+        move_to(&mut ui, point(50., 15.));
+        assert!(ui.overlays().is_empty());
+        ui.set_pointer_is_finger(false);
+        move_to(&mut ui, point(50., 200.));
+        move_to(&mut ui, point(50., 15.));
+        assert_eq!(ui.overlays().len(), 1);
     }
 
     #[test]

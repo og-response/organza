@@ -792,6 +792,18 @@ impl Ui {
         true
     }
 
+    /// Whether the pointer is a finger, which rests over nothing: what comes for a pointer that rests, such as a
+    /// tooltip, leaves it alone.
+    pub fn pointer_is_finger(&self) -> bool {
+        self.finger
+    }
+
+    /// Says whether the pointer is a finger from now on. The crates of the systems do, through
+    /// `organza_shell::Shell`, and a test may.
+    pub fn set_pointer_is_finger(&mut self, is_finger: bool) {
+        self.finger = is_finger;
+    }
+
     /// The node under the pointer that has a hover paint: the nearest one, or None.
     pub fn hovered(&self) -> Option<NodeId> {
         (self.hovered != NONE).then(|| self.id(self.hovered))

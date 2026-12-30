@@ -3,6 +3,7 @@
 use organza::{El, Key, NodeId, Role, Ui, div};
 
 use crate::Theme;
+use crate::theme::DISABLED;
 
 /// The size of the words in a status bar, as a share of the theme's.
 const SMALL: f32 = 0.85;
@@ -45,6 +46,7 @@ impl Theme {
             .border_color(self.border)
             .text_size(self.text_size)
             .text_color(self.text)
+            .disabled_opacity(DISABLED)
             .on_key(step)
     }
 
@@ -68,6 +70,7 @@ impl Theme {
             .border_color(self.border)
             .text_size(self.text_size * SMALL)
             .text_color(self.muted)
+            .disabled_opacity(DISABLED)
     }
 }
 

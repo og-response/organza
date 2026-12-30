@@ -4,9 +4,10 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
 
-use organza::{Anchor, AnchorAlign, Color, DragPhase, El, Lasting, Local, NodeId, Overlay, Role, Ui, div, point};
+use organza::{Anchor, AnchorAlign, Color, El, Key, Lasting, Local, NodeId, Overlay, Role, Ui, div, point};
 
 use crate::Theme;
+use crate::outline::{focus_first, move_focus};
 use crate::value::Given;
 
 /// The space between the element and the card.
@@ -33,6 +34,8 @@ struct Card {
     /// Whether the pointer or the keyboard's focus is on the element, and on the card.
     on_element: [Cell<bool>; 2],
     on_card: [Cell<bool>; 2],
+    /// Whether the focus goes back to the element from a card that Escape closed, which does not open it again.
+    goes_back: Cell<bool>,
 }
 
 /// Who holds a card open.
@@ -50,11 +53,12 @@ impl Card {
     /// The pointer or the focus came to the element, or left it.
     fn element(self: &Rc<Self>, ui: &mut Ui, element: NodeId, by: By, on: bool) {
         self.on_element[by as usize].set(on);
-        self.turn(ui, element);
+        let goes_back = self.goes_back.take();
+        self.turn(ui, element, on && !goes_back);
     }
 
-    /// Opens the card soon, or closes it soon, as those who hold it say.
-    fn turn(self: &Rc<Self>, ui: &mut Ui, element: NodeId) {
+    /// Opens the card soon when someone `came` to the element, or closes it soon when nobody holds it.
+    fn turn(self: &Rc<Self>, ui: &mut Ui, element: NodeId, came: bool) {
         let is_held = self.on_element.iter().chain(&self.on_card).any(Cell::get);
         if let Some(card) = self.open.get().filter(|_| self.is_open(ui)) {
             if is_held {
@@ -66,7 +70,8 @@ impl Card {
         if !is_held {
             return self.close(ui);
         }
-        if self.waits.get().is_some_and(|waits| ui.is_live(waits)) {
+        // One who stays after a press has closed the card does not open it again.
+        if !came || self.waits.get().is_some_and(|waits| ui.is_live(waits)) {
             return;
         }
         let waits = ui.open_overlay(
@@ -80,11 +85,11 @@ impl Card {
 
     fn show(self: &Rc<Self>, ui: &mut Ui, element: NodeId) {
         self.close(ui);
-        let (theme, held, focused) = (self.theme.get(), self.clone(), self.clone());
+        let (theme, held, focused, keys) = (self.theme.get(), self.clone(), self.clone(), self.clone());
         let card = div()
             .role(Role::Group)
             .max_w(MAX_WIDTH)
-            .flex_col()
+            .overflow_y_scroll()
             .p(14.)
             .bg(theme.surface)
             .border(1.)
@@ -97,25 +102,35 @@ impl Card {
             .enter_from(|p| p.opacity = 0.)
             .on_hover(move |ui, _, entered| {
                 held.on_card[By::Pointer as usize].set(entered);
-                held.turn(ui, element);
+                held.turn(ui, element, false);
             })
             .on_focus_visible(move |ui, _, on| {
                 focused.on_card[By::Focus as usize].set(on);
-                focused.turn(ui, element);
+                focused.turn(ui, element, false);
+            })
+            .on_key(move |ui, _, key| {
+                let is_closed = keys.escape(ui, key);
+                if is_closed {
+                    move_focus(ui, element);
+                    keys.goes_back.set(ui.focused() == Some(element) || focus_first(ui, element));
+                }
+                is_closed
             })
             .child((self.content.get())());
         let anchor = Anchor { node: element, gap: GAP, align: AnchorAlign::Start, match_width: false };
-        // Escape closes it, and a press outside.
-        let state = Rc::downgrade(self);
-        let on_dismiss = Box::new(move |ui: &mut Ui, _: NodeId| {
-            if let Some(state) = state.upgrade() {
-                state.close(ui);
-            }
-        });
-        let overlay =
-            Overlay { owner: Some(element), anchor: Some(anchor), on_dismiss: Some(on_dismiss), ..Default::default() };
+        // Without `on_dismiss`, which would keep a press on the element, or anywhere else, from what it is for.
+        let overlay = Overlay { owner: Some(element), anchor: Some(anchor), ..Default::default() };
         self.open.set(Some(ui.open_overlay(card, overlay)));
         ui.layout();
+    }
+
+    /// Closes an open card when `key` is Escape. Returns whether it did.
+    fn escape(&self, ui: &mut Ui, key: &Key) -> bool {
+        let closes = key.name == "escape" && key.modifiers() == Default::default() && self.is_open(ui);
+        if closes {
+            self.close(ui);
+        }
+        closes
     }
 
     /// Closes the card, or gives up waiting for it.
@@ -143,12 +158,13 @@ impl Theme {
     /// Shows a panel with `content` under `el` when the pointer has been on it
     /// for half a second, or when `el` has the focus from the keyboard for as
     /// long: who is behind a name, say, or where a link goes. The panel stays
-    /// while the pointer is on `el` or on the panel itself, so what is in it can be
-    /// pressed. It is at most 320 px wide. A press on `el`, a press outside,
-    /// Escape and removing `el` close it. `content` is called each time
-    /// that it opens. On a phone there is no pointer to rest, so keep nothing in
-    /// it alone. For a few words use [`Theme::tooltip`], and for a panel that
-    /// opens by a press [`Theme::open_popover`].
+    /// while the pointer or the focus is on `el` or on the panel itself, so what is
+    /// in it can be pressed. A press on `el` closes it and does what it does without
+    /// a panel. Escape closes it while the focus is on `el` or in the panel, and so
+    /// does removing `el`. It is at most 320 px wide, and scrolls when it is higher
+    /// than the room. `content` is called each time that it opens. A finger does not
+    /// open it, so keep nothing in it alone. For a few words use [`Theme::tooltip`],
+    /// and for a panel that opens by a press [`Theme::open_popover`].
     ///
     /// ```
     /// use organza::text;
@@ -166,20 +182,25 @@ impl Theme {
             waits: Cell::new(None),
             on_element: Default::default(),
             on_card: Default::default(),
+            goes_back: Cell::new(false),
         });
         let card = Local::of(&card);
-        let (focus, press) = (card.clone(), card.clone());
+        let (focus, press, keys) = (card.clone(), card.clone(), card.clone());
         el.local(&card)
-            .on_hover(move |ui, id, entered| card.get().element(ui, id, By::Pointer, entered))
+            .on_hover(move |ui, id, entered| {
+                let on = entered && !ui.pointer_is_finger();
+                card.get().element(ui, id, By::Pointer, on);
+            })
             .on_focus_visible(move |ui, id, on| {
                 // A text input shows its focus after a press too.
                 let on = on && ui.used_keyboard();
                 focus.get().element(ui, id, By::Focus, on);
             })
-            .on_drag(move |ui, _, e| {
-                if e.phase == DragPhase::Start {
-                    press.get().close(ui);
-                }
+            .on_key(move |ui, _, key| keys.get().escape(ui, key))
+            // Not `on_drag`, with which a finger on `el` could not scroll.
+            .on_press(move |ui, _, _| {
+                press.get().close(ui);
+                false
             })
     }
 }
@@ -188,7 +209,7 @@ impl Theme {
 mod tests {
     use std::time::Instant;
 
-    use organza::{Event, Point, View, div, size, text, text::FakeText};
+    use organza::{Point, View, div, size, text, text::FakeText};
 
     use super::*;
     use crate::test_support::*;
@@ -265,24 +286,104 @@ mod tests {
         click(ui, to);
     }
 
+    /// A page with `el`, which has a card with a button, and a button that writes down its clicks.
+    fn page_with(el: impl FnOnce(&Theme) -> El, log: &Log<()>) -> (Ui, Instant) {
+        let (theme, log) = (Theme::light(), log.clone());
+        let inside = theme.clone();
+        let el = theme.hover_card(el(&theme), move || inside.button("Follow"));
+        let other = theme.button("Other").on_click(move |_, _| log.borrow_mut().push(()));
+        let start = Instant::now();
+        let mut ui = ui_with(div().flex_col().items_start().gap(200.).child(el).child(other));
+        ui.advance_to(start);
+        (ui, start)
+    }
+
     #[test]
-    fn a_press_on_the_element_a_press_outside_and_escape_close_it() {
-        for close in [0, 1, 2] {
-            let (mut ui, start) = page(&Log::default());
-            move_to(&mut ui, ON);
+    fn a_press_does_what_it_is_for_and_one_on_the_element_closes_the_card_until_the_pointer_comes_again() {
+        let log = Log::default();
+        let clicks = log.clone();
+        let (mut ui, start) =
+            page_with(|theme| theme.button("Ada").on_click(move |_, _| clicks.borrow_mut().push(())), &log);
+        let [name, other] = [0, 1].map(|index| child(&ui, widget(&ui), index));
+        let on = centre(&ui, name);
+        move_to(&mut ui, on);
+        at(&mut ui, start, 600);
+        assert!(card(&ui).is_some());
+        click(&mut ui, on);
+        assert_eq!((log.borrow().len(), card(&ui)), (1, None));
+        at(&mut ui, start, 3000);
+        assert_eq!(card(&ui), None);
+        move_to(&mut ui, OFF);
+        move_to(&mut ui, on);
+        at(&mut ui, start, 3600);
+        assert!(card(&ui).is_some());
+        click_on_after_move(&mut ui, other);
+        assert_eq!(log.borrow().len(), 2, "the open card takes no press from the page");
+        at(&mut ui, start, 3900);
+        assert_eq!(card(&ui), None);
+    }
+
+    #[test]
+    fn a_press_on_a_text_field_does_not_open_the_card_again() {
+        for by_key in [false, true] {
+            let (mut ui, start) = page_with(|theme| theme.text_field(""), &Log::default());
+            let on = centre(&ui, child(&ui, widget(&ui), 0));
+            if by_key {
+                key(&mut ui, "tab");
+            }
+            move_to(&mut ui, on);
             at(&mut ui, start, 600);
             assert!(card(&ui).is_some());
-            match close {
-                0 => click(&mut ui, ON),
-                1 => {
-                    ui.dispatch(Event::MouseDown { pos: OFF });
-                    ui.dispatch(Event::MouseUp { pos: OFF });
-                }
-                _ => _ = key(&mut ui, "escape"),
-            }
-            ui.prepare();
-            assert_eq!(card(&ui), None, "{close}");
+            click(&mut ui, on);
+            at(&mut ui, start, 3000);
+            assert!(ui.focused_input().is_some() && card(&ui).is_none(), "{by_key}");
         }
+    }
+
+    #[test]
+    fn escape_closes_the_card_and_leaves_the_focus_at_the_element() {
+        for in_card in [false, true] {
+            let (mut ui, start) = page_with(|theme| div().child(theme.button("Ada")), &Log::default());
+            let name = child(&ui, child(&ui, widget(&ui), 0), 0);
+            key(&mut ui, "tab");
+            at(&mut ui, start, 600);
+            let open = card(&ui).expect("open");
+            if in_card {
+                ui.focus_visible(child(&ui, open, 0));
+                ui.prepare();
+            }
+            assert!(key(&mut ui, "escape"));
+            assert_eq!((card(&ui), ui.focused()), (None, Some(name)), "{in_card}");
+            at(&mut ui, start, 3000);
+            assert_eq!(card(&ui), None, "{in_card}: the focus that came back does not open it");
+            key(&mut ui, "tab");
+            key(&mut ui, "tab");
+            at(&mut ui, start, 3600);
+            assert!(card(&ui).is_some(), "{in_card}: the next time it does");
+        }
+    }
+
+    #[test]
+    fn a_finger_scrolls_from_the_element_and_does_not_open_the_card() {
+        let (mut ui, start) = page(&Log::default());
+        assert!(!ui.drags_at(ON));
+        ui.set_pointer_is_finger(true);
+        move_to(&mut ui, ON);
+        at(&mut ui, start, 1000);
+        assert!(ui.overlays().is_empty());
+    }
+
+    #[test]
+    fn a_card_higher_than_the_room_scrolls() {
+        let start = Instant::now();
+        let name = Theme::light().hover_card(div().w(100.).h(20.), || div().w(50.).h(400.));
+        let mut ui = ui_with(div().flex_col().items_start().child(name));
+        ui.advance_to(start);
+        move_to(&mut ui, ON);
+        at(&mut ui, start, 600);
+        let open = card(&ui).expect("open");
+        let bounds = ui.bounds(open).expect("laid out");
+        assert!(bounds.bottom() <= 300. && ui.max_scroll(open).is_some_and(|most| most > 100.), "{bounds:?}");
     }
 
     #[test]

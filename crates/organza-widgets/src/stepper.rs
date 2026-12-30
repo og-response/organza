@@ -3,7 +3,7 @@
 use std::rc::Rc;
 
 use organza::style::Display;
-use organza::{AccessValue, Canvas, Color, Cursor, El, FONT_MEDIUM, Lasting, Local, Role, Slot, Ui, canvas, div, text};
+use organza::{Canvas, Color, Cursor, El, FONT_MEDIUM, Lasting, Local, Role, Slot, Ui, canvas, div, text};
 
 use crate::callback::Callback;
 use crate::theme::DISABLED;
@@ -54,6 +54,11 @@ fn look(theme: &Theme, step: usize, at: usize) -> Look {
     }
 }
 
+/// Where Tab finds `step`: a done one is a stop, and the one that the user is at only keeps the focus that it has.
+fn stop(step: usize, at: usize) -> i16 {
+    if step < at { 0 } else { -1 }
+}
+
 impl Stepper {
     /// Goes back to `step` for the user.
     fn press(&self, ui: &mut Ui, step: usize) {
@@ -84,8 +89,9 @@ impl Show<usize> for Stepper {
         for (index, step) in self.steps.get().iter().enumerate() {
             let (look, is_done) = (look(&theme, index, at), index < at);
             if let Some(root) = step.root.get() {
-                ui.set_disabled(root, !is_done);
-                ui.set_access(root, |a| (a.value, a.selected) = (AccessValue::Toggled(is_done), index == at));
+                ui.set_disabled(root, index > at);
+                ui.set_tab_index(root, stop(index, at));
+                ui.set_access(root, |a| a.selected = index == at);
             }
             if let Some(circle) = step.circle.get() {
                 ui.set_paint(circle, |p| (p.bg, p.border_color) = (look.fill, look.edge));
@@ -114,7 +120,8 @@ impl Theme {
     /// done step, or Enter, goes back to it and calls `on_change` with its
     /// index; to go on is for a button of the page, which sets the
     /// [`Value`] when the step is filled in. Tab stops at each step that is
-    /// done. The lines fill the width that the app gives it, and a title that has no room is cut.
+    /// done. A screen reader hears a list, with the step `at` as the chosen one and those to come turned
+    /// off. The lines fill the width that the app gives it, and a title that has no room is cut.
     ///
     /// ```
     /// use organza::{Ui, div, size, text::FakeText};
@@ -178,10 +185,10 @@ impl Theme {
             row.push(
                 div()
                     .slot(&slots.root)
-                    .role(Role::Button)
-                    .access_value(AccessValue::Toggled(is_done))
+                    .role(Role::ListItem)
                     .access_selected(index == now)
                     .focusable()
+                    .tab_index(stop(index, now))
                     .cursor(Cursor::Pointer)
                     .flex_row()
                     .items_center()
@@ -189,7 +196,7 @@ impl Theme {
                     .gap(8.)
                     .rounded(self.radius)
                     .focus_ring(self.focus, 2., 2.)
-                    .disabled(!is_done)
+                    .disabled(index > now)
                     .child(circle)
                     .child(title)
                     .on_click(move |ui, _| press.get().press(ui, index)),
@@ -197,7 +204,7 @@ impl Theme {
         }
         div()
             .local(&stepper)
-            .role(Role::Group)
+            .role(Role::List)
             .flex_row()
             .items_center()
             .min_w_0()
@@ -214,7 +221,7 @@ fn line(stepper: &Local<Rc<Stepper>>, index: usize) -> Slot {
 
 #[cfg(test)]
 mod tests {
-    use organza::{AccessValue, NodeId, Ui, div};
+    use organza::{NodeId, Role, Ui, div};
 
     use crate::test_support::*;
     use crate::{Theme, Value};
@@ -270,11 +277,32 @@ mod tests {
         assert_eq!(ui.focused(), Some(step(&ui, 0)));
         tab(&mut ui);
         assert_eq!(ui.focused(), Some(step(&ui, 1)));
-        let heard: Vec<_> = ui.access_tree().into_iter().skip(1).map(|n| (n.label, n.value, n.selected)).collect();
-        let wanted = [("Address", true, false), ("Payment", true, false), ("Check", false, true)];
-        assert_eq!(heard, wanted.map(|(l, done, here)| (l.to_string(), AccessValue::Toggled(done), here)));
         key(&mut ui, "enter");
         assert_eq!(*log.borrow(), [1]);
+        let tree = ui.access_tree();
+        assert_eq!(tree[0].role, Role::List);
+        let heard: Vec<_> = tree[1..].iter().map(|n| (n.role, n.label.as_str(), n.selected, n.disabled)).collect();
+        let wanted = [("Address", false, false), ("Payment", true, false), ("Check", false, true)];
+        assert_eq!(heard, wanted.map(|(title, here, off)| (Role::ListItem, title, here, off)));
+    }
+
+    #[test]
+    fn the_focus_stays_at_the_step_that_enter_went_back_to() {
+        let (theme, at) = (Theme::light(), Value::new(2));
+        let steps = theme.stepper(&STEPS, &at, |_, _| {});
+        let mut ui = ui_with(div().flex_col().child(steps).child(theme.button("Next")));
+        let next = child(&ui, widget(&ui), 1);
+        let first = child(&ui, child(&ui, widget(&ui), 0), 0);
+        tab(&mut ui);
+        key(&mut ui, "enter");
+        assert_eq!((at.get(), ui.focused()), (0, Some(first)));
+        for _ in 0..2 {
+            tab(&mut ui);
+            assert_eq!(ui.focused(), Some(next), "Tab does not stop at the step where the user is");
+        }
+        at.set(&mut ui, 1);
+        tab(&mut ui);
+        assert_eq!(ui.focused(), Some(first), "until it is done again");
     }
 
     #[test]

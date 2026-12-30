@@ -159,7 +159,7 @@ impl Theme {
         on_change: impl FnMut(&mut Ui, bool) + 'static,
     ) -> El {
         let face = self.pressable(self.surface, self.hover, self.pressed, self.border).px(14.).py(PADDING);
-        let off = [self.surface, self.hover, self.border];
+        let off = [self.surface, self.hover, self.pressed, self.border];
         self.stays_pressed(face, text(label).text_size(self.text_size), off, on.into(), on_change)
     }
 
@@ -176,35 +176,43 @@ impl Theme {
         let clear = Color::TRANSPARENT;
         let face = self.pressable(clear, self.hover, self.pressed, clear);
         let face = face.access_label(name).flex_shrink_0().size(self.button_height());
-        self.stays_pressed(face, icon(picture).size(ICON), [clear, self.hover, clear], on.into(), on_change)
+        self.stays_pressed(
+            face,
+            icon(picture).size(ICON),
+            [clear, self.hover, self.pressed, clear],
+            on.into(),
+            on_change,
+        )
     }
 
-    /// Makes `face` a button that stays pressed, with `mark` on it. `off` are its fill, its fill under the pointer and
-    /// its edge while it is off.
+    /// Makes `face` a button that stays pressed, with `mark` on it. `off` are its fill, its fill under the pointer, its
+    /// fill while it is held down and its edge, all for while it is off.
     fn stays_pressed(
         &self,
         face: El,
         mark: El,
-        off: [Color; 3],
+        off: [Color; 4],
         value: Value<bool>,
         on_change: impl FnMut(&mut Ui, bool) + 'static,
     ) -> El {
         let on = value.get();
         let (button, words) = (Slot::default(), Slot::default());
-        let looks = [(off, self.text), ([self.accent, self.accent.opacity(0.85), self.accent], self.on_accent)];
+        let accent = self.accent;
+        let looks = [(off, self.text), ([accent, accent.opacity(0.85), accent.opacity(0.7), accent], self.on_accent)];
         let show = {
             let (button, words) = (button.clone(), words.clone());
             move |ui: &mut Ui, on: bool, _: bool| {
-                let ([fill, hover, edge], ink) = looks[usize::from(on)];
+                let ([fill, hover, held, edge], ink) = looks[usize::from(on)];
                 if let (Some(button), Some(words)) = (button.get(), words.get()) {
                     ui.set_paint(button, |p| (p.bg, p.border_color) = (fill, edge));
                     ui.set_hover(button, |r| r.bg = Some(hover));
+                    ui.set_active(button, |r| r.bg = Some(held));
                     ui.set_text_color(words, ink);
                 }
             }
         };
         let toggle = Toggle::new(self, value, show, on_change);
-        let ([fill, hover, edge], ink) = looks[usize::from(on)];
+        let ([fill, hover, held, edge], ink) = looks[usize::from(on)];
         face.local(&toggle)
             .slot(&toggle.get().root)
             .slot(&button)
@@ -212,6 +220,7 @@ impl Theme {
             .access_value(AccessValue::Toggled(on))
             .bg(fill)
             .hover_bg(hover)
+            .active_bg(held)
             .border_color(edge)
             .child(mark.slot(&words).text_color(ink))
             .on_click(move |ui, _| toggle.get().flip(ui))
@@ -575,6 +584,21 @@ mod tests {
         assert!(filled_with(&ui, button, theme.surface));
         assert_eq!(*log.borrow(), [true, false]);
         assert_eq!((ui.wants_frame(), ui.next_wake()), (false, None));
+    }
+
+    #[test]
+    fn a_toggle_button_that_is_held_down_has_a_fill_that_its_words_stand_out_from() {
+        let theme = Theme::light();
+        let mut ui = ui_with(theme.toggle_button("Bold", false, |_, _| {}));
+        let (button, at) = (widget(&ui), centre(&ui, widget(&ui)));
+        for fill in [theme.pressed, theme.accent.opacity(0.7), theme.pressed] {
+            press(&mut ui, at);
+            assert!(filled_with(&ui, button, fill));
+            release(&mut ui, at);
+        }
+        let mut ui = ui_with(theme.icon_toggle(an_icon(), "Bold", true, |_, _| {}));
+        press(&mut ui, organza::point(10., 10.));
+        assert!(filled_with(&ui, widget(&ui), theme.accent.opacity(0.7)), "also one that is on from the start");
     }
 
     #[test]

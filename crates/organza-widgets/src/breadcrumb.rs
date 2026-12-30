@@ -7,6 +7,7 @@ use organza::{Canvas, Cursor, El, FONT_MEDIUM, Menu, MenuItem, Role, Ui, canvas,
 use crate::Theme;
 use crate::callback::Callback;
 use crate::select::chevron;
+use crate::theme::DISABLED;
 
 /// The most places that stand in the row. With more of them those after the first are in a menu.
 const MOST: usize = 5;
@@ -57,7 +58,7 @@ impl Theme {
                 self.crumb(place).role(Role::Link).on_click(move |ui, _| _ = open.call(ui, index))
             });
         }
-        div().role(Role::Group).flex_row().items_center().min_w_0().gap(4.).children(row)
+        div().role(Role::Group).flex_row().items_center().min_w_0().gap(4.).disabled_opacity(DISABLED).children(row)
     }
 
     /// A place that can be opened.
@@ -74,7 +75,7 @@ impl Theme {
             .hover_bg(self.hover)
             .active_bg(self.pressed)
             .focus_ring(self.focus, 2., 0.)
-            .disabled_opacity(crate::theme::DISABLED)
+            .disabled_opacity(DISABLED)
             .child(words)
     }
 
@@ -125,6 +126,13 @@ mod tests {
         let last_link = child(&ui, widget(&ui), 6);
         click_on(&mut ui, last_link);
         assert_eq!((log.borrow().clone(), ui.overlays().len()), (vec![3, 5], 0));
+    }
+
+    #[test]
+    fn one_that_is_off_is_dimmed() {
+        let theme = Theme::light();
+        let ui = ui_with(theme.breadcrumb(&["Home", "Work"], |_, _| {}).disabled(true));
+        assert!(focus_drawn(&ui, theme.muted.opacity(0.5)) && !focus_drawn(&ui, theme.muted));
     }
 
     #[test]

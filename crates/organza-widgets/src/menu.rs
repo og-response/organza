@@ -13,6 +13,7 @@ use organza::{
 use crate::Theme;
 use crate::button::PADDING as BUTTON_PADDING;
 use crate::select::chevron;
+use crate::theme::DISABLED;
 
 /// The least width of a menu, so that its keys stand clear of short titles.
 const MIN_WIDTH: f32 = 200.;
@@ -136,11 +137,12 @@ impl Theme {
     /// Opens `menu` under `owner`, or above it when there is no room below, as
     /// the menu of a button does: for an [`icon_button`](Theme::icon_button)
     /// with three dots, say, from whose `on_click` you call it with the id that
-    /// it gets. The menu is at least as wide as `owner`, follows it and closes
-    /// with it. When a key has opened it, the first item that can be chosen is
+    /// it gets. The menu is at least as wide as `owner`, as far as the window has
+    /// room, follows it and closes with it. When a key has opened it, the first item that can be chosen is
     /// highlighted. Else it is as [`Theme::open_menu`].
     pub fn open_menu_under(&self, ui: &mut Ui, owner: NodeId, menu: Menu) -> NodeId {
-        let width = ui.layout_size(owner).unwrap_or_default().w.max(MIN_WIDTH);
+        let room = ui.viewport().w - 2. * MARGIN;
+        let width = ui.layout_size(owner).unwrap_or_default().w.max(MIN_WIDTH).min(room);
         let el = self.menu_box(ui, menu).min_w(width).max_w(width.max(MAX_WIDTH));
         // It would take the width of the owner for the least one.
         let anchor = Anchor { node: owner, gap: GAP, align: AnchorAlign::Start, match_width: false };
@@ -149,6 +151,8 @@ impl Theme {
         let node = ui.open_overlay(el, overlay);
         ui.layout();
         ui.focus(node);
+        // Its width is made for this one.
+        ui.dismiss_on_resize(node);
         if by_key {
             ui.key(&Key { name: "home".into(), ..Default::default() });
         }
@@ -197,7 +201,7 @@ impl Theme {
             // The edge between the two is drawn once.
             .style(|s| s.margin.left = LengthPercentageAuto::Length(-1.))
             .child(self.arrow_down(self.muted));
-        div().flex_row().flex_shrink_0().child(first).child(self.opens(arrow, menu))
+        div().flex_row().flex_shrink_0().disabled_opacity(DISABLED).child(first).child(self.opens(arrow, menu))
     }
 
     /// Makes `button` open `menu` under it.
@@ -608,6 +612,28 @@ mod tests {
         assert!(menu.y + menu.h <= ui.bounds(button).expect("laid out").y);
         ui.remove(button);
         assert!(ui.overlays().is_empty());
+    }
+
+    #[test]
+    fn a_menu_under_a_button_as_wide_as_the_window_stays_in_it_and_closes_with_another_size() {
+        let menu = Menu::default().item(MenuItem::new("Copy", |_| {}));
+        let mut ui = ui_with(div().flex_col().child(Theme::light().menu_button("Edit", menu)));
+        let button = child(&ui, widget(&ui), 0);
+        assert_eq!(ui.layout_size(button).map(|size| size.w), Some(400.));
+        click_on(&mut ui, button);
+        let bounds = ui.bounds(ui.overlays()[0]).expect("laid out");
+        assert_eq!((bounds.x, bounds.w), (super::MARGIN, 400. - 2. * super::MARGIN));
+        ui.set_viewport(organza::size(300., 400.), 1.);
+        assert!(ui.overlays().is_empty());
+    }
+
+    #[test]
+    fn a_split_button_that_is_off_is_dimmed() {
+        let theme = Theme::light();
+        let split = theme.split_button("Save", Menu::default(), |_, _| {}).disabled(true);
+        let ui = ui_with(div().flex_row().child(split));
+        let first = child(&ui, child(&ui, widget(&ui), 0), 0);
+        assert!(border_is(&ui, first, theme.border.opacity(0.5)));
     }
 
     #[test]

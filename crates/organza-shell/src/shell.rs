@@ -247,6 +247,12 @@ impl Shell {
 
     /// The pointer moved to `pos`, in logical pixels of the display.
     pub fn pointer_moved(&mut self, pos: Point) {
+        self.ui.set_pointer_is_finger(false);
+        self.move_pointer(pos);
+    }
+
+    /// Moves the pointer, whether it is one or a finger.
+    pub(crate) fn move_pointer(&mut self, pos: Point) {
         self.pointer = pos;
         let resizes = self.edges && (!self.held || self.lost) && !self.ui.window_maximized();
         let edge = if resizes { edge_at(self.size, pos) } else { None };

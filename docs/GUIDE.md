@@ -650,7 +650,7 @@ Use `hover_bg`, `hover_bg_gradient`, `hover_border_color`, `hover_text_color`, `
 `active_border_color`, `active_text_color`, `active_scale`, `active_translate` and `active_shadows` for
 pressed, and `focus_bg`, `focus_border_color`, `focus_text_color`,
 `focus_shadow`, `focus_shadows` and `focus_ring` for focus. From code, `Ui::set_hover` changes the hover
-refinement, and `Ui::set_paint` changes any field of the base paint.
+refinement, `Ui::set_active` the pressed one, and `Ui::set_paint` changes any field of the base paint.
 
 Two more say how a node looks while it cannot be used, `disabled_opacity`, and while what is in it is wrong,
 `invalid_border_color`. See [Controls that are off](#controls-that-are-off) and [Forms](#forms).
@@ -1604,7 +1604,7 @@ panel. The wheel scrolls it from anywhere over the panel: the thumb's track and 
 12 px strips above and below the content included. The track keeps 12 px from the
 panel's top and bottom edges. The first focusable widget in it gets the focus, and
 shows it when a key opened the dialog, not after a click. The same holds for the
-options of a select. A tooltip adds its `on_hover`, `on_focus_visible` and `on_drag`
+options of a select. A tooltip adds its `on_hover`, `on_focus_visible` and `on_press`
 to those of the element it wraps, so both run.
 
 `Theme::open_confirm` is a ready dialog with a question and two buttons. The words on the button say what
@@ -1714,6 +1714,7 @@ and End go to another page.
 
 In a stepper the steps before `at` have a check mark, and `at` past the end says that all are done. The user can only go
 back to a step that is done. To go on is for a button of the page, which knows whether the step is filled in and sets the `Value`.
+For a screen reader it is a list, in which the step `at` is the chosen one.
 
 ### Progress
 
@@ -1853,7 +1854,9 @@ press, such as "Undo", and stays ten seconds. A message does not go while the po
 the keyboard's focus is on it. A screen reader says it when it comes.
 
 `theme.hover_card(el, content)` shows a panel under `el` when the pointer rests on it for half a second, or when it has the focus
-from the keyboard for as long. The panel stays while the pointer is on either of them, so a button in it can be pressed.
+from the keyboard for as long. The panel stays while the pointer or the focus is on either of them, so a button in it can be
+pressed. It takes no press from the page: one on `el` closes the panel and does what it does without it. Escape closes the
+panel while the focus is on `el` or in the panel.
 `content` is a closure, called each time that the panel opens. A touch screen has no pointer that rests, so what is in the
 panel has to be somewhere else too.
 
@@ -2518,7 +2521,8 @@ A page needs nothing of its own for a finger. On a phone, a tablet or a touch sc
 - On a node with `on_drag`, such as a slider or a scroll bar, it drags from the start.
 
 There is no pointer that rests over a node. So a hover paint shows only while a finger is down, and a tooltip not at
-all: put nothing there that a user must know. A target of 44 logical pixels is easy to hit. Two fingers have no meaning
+all: put nothing there that a user must know. An `on_hover` of your own that opens something asks
+`Ui::pointer_is_finger()` and leaves a finger alone. A target of 44 logical pixels is easy to hit. Two fingers have no meaning
 yet, so a page cannot be zoomed with them.
 
 A test sends fingers through `organza_shell::Shell::touch`, as the crates of the systems do. `Ui::drags_at` says
