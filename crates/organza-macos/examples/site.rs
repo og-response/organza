@@ -17,6 +17,7 @@ mod pictures {
     use std::cell::RefCell;
     use std::f32::consts::TAU;
     use std::path::Path;
+    use std::process::Command;
     use std::rc::Rc;
     use std::time::Duration;
 
@@ -27,6 +28,8 @@ mod pictures {
     };
     use organza_macos::{Headless, WindowOptions, load_image};
     use organza_markdown::{MarkdownStyle, MarkdownView};
+    use organza_shell::queue;
+    use organza_terminal::Terminal;
     use organza_widgets::{
         CalendarOptions, ColorOptions, Column, Date, DrawerSide, Table, Theme, Tone, Tree, TreeItem, Value,
     };
@@ -465,6 +468,30 @@ fn main() {
         editor.on_change(|_, editor| println!("{} lines", editor.line_count())).el().w(480.).h(300.)
     }
     // end
+
+    // sample: terminal
+    /// `shell()` as the command gives the shell of the user.
+    fn console(theme: &Theme, command: Command) -> Terminal {
+        Terminal::run(theme, command)
+            .on_title(|_, title| println!("{title}"))
+            .on_exit(|_, end| println!("the program has ended: {end:?}"))
+    }
+    // end
+
+    /// What stands in the terminal of the picture. The program then waits, as a shell does.
+    const SESSION: &str = r"printf '\033[1;32m~/src/loom\033[m \033[36mmain\033[m $ cargo test
+\033[1;32m   Compiling\033[m loom v0.3.0
+\033[1;33mwarning\033[m\033[1m: unused variable: `weft`\033[m
+\033[1;34m  --> \033[msrc/cloth.rs:41:9
+\033[1;32m     Running\033[m unittests src/lib.rs
+
+running 3 tests
+test warp::threads_are_even ... \033[32mok\033[m
+test weft::goes_over_and_under ... \033[32mok\033[m
+test cloth::has_no_holes ... \033[32mok\033[m
+
+test result: \033[32mok\033[m. 3 passed; 0 failed
+\033[1;32m~/src/loom\033[m \033[36mmain\033[m $ '; read answer";
 
     // sample: table
     fn files(theme: &Theme) -> Table {
@@ -971,6 +998,26 @@ fn main() {
                     },
                 );
             }
+            let mut session = Command::new("/bin/sh");
+            session.args(["-c", SESSION]);
+            let terminal = console(t, session);
+            write_after(
+                dir,
+                &named("terminal"),
+                (520., 340.),
+                clear,
+                |ui| {
+                    stage(ui, terminal.el().w(480.).h(300.));
+                    Box::new(())
+                },
+                |ui| {
+                    terminal.focus(ui);
+                    while !terminal.text().ends_with('$') {
+                        std::thread::sleep(Duration::from_millis(5));
+                        queue::take(ui.window_id()).into_iter().for_each(|job| job(ui));
+                    }
+                },
+            );
             // Caught on the way from one number to the next.
             let total = Value::new(1284.25);
             write_moving(

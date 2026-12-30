@@ -15,6 +15,7 @@ The examples use these crates:
 - `organza-widgets`: buttons, fields and other widgets, drawn from a `Theme`.
 - `organza-markdown`: Markdown as selectable text, also while it streams in.
 - `organza-files`: a folder of the disk as a sorted list, its changes, and changes to it.
+- `organza-terminal`: [a terminal](#a-terminal), in which a program such as the shell of the user runs.
 - `organza-reload`: shows [a change of the code in the running app](#change-the-code-while-the-app-runs).
 
 ## Your first app
@@ -1820,6 +1821,68 @@ code, and that takes its place.
 Tab types a tab. `Theme::code_colors` are the colours for the theme, `highlight` colours a code that is not edited, and
 `CODE_FONT` names a font with letters of one width on each system. The editor does not fold code, wrap lines, search, or
 have more carets than one, and it knows a language by its words, not by its grammar.
+
+### A terminal
+
+`organza-terminal` is a crate of its own. `Terminal::run(theme, command)` gives a handle: keep it in the state of the app and
+put its `el()` on the page, with a height. The program starts once the terminal has a size there, and `shell()` is the
+command for the shell of the user.
+
+```rust
+use organza::{El, div};
+use organza_terminal::{Terminal, TerminalOptions, shell};
+use organza_widgets::Theme;
+
+/// The terminal goes into the state of the app, and the element on its page.
+fn console(theme: &Theme) -> (Terminal, El) {
+    let options = TerminalOptions { text_size: 12., scrollback: 50_000, ..Default::default() };
+    let terminal = Terminal::run(theme, shell())
+        .options(options)
+        .on_title(|_, title| println!("{title}"))
+        .on_exit(|_, end| println!("the shell has ended: {end:?}"));
+    let page = div().size_full().flex_col().child(terminal.el().flex_1());
+    (terminal, page)
+}
+```
+
+Any `std::process::Command` runs in it, with its arguments, folder and variables. The program ends when the last clone of
+the handle is gone and the terminal is not on the page. On Windows this needs version 1809 of Windows 10 or a newer one: an
+app with this crate does not start on an older one. The browser, iOS and Android run no programs, and the terminal says so.
+
+A terminal without a program shows what the app gives it, such as the output of a build or of a computer far away:
+
+```rust
+use organza::Ui;
+use organza_terminal::Terminal;
+use organza_widgets::Theme;
+
+fn remote(theme: &Theme, send: impl Fn(Vec<u8>) + 'static) -> Terminal {
+    Terminal::new(theme)
+        .on_input(move |_, bytes| send(bytes))
+        .on_resize(|_, (columns, rows)| println!("tell the other side: {columns} by {rows}"))
+}
+
+/// Call this with what comes from there. A line ends with `\r\n`.
+fn received(ui: &mut Ui, terminal: &Terminal, bytes: &[u8]) {
+    terminal.feed(ui, bytes);
+}
+```
+
+It does what programs expect of `xterm-256color`: 16, 256 and all colours, the page of its own that an editor fills, the
+mouse, pasted text with marks, and letters of two columns. The colours are those of the theme, or `TerminalOptions::colors`.
+There are no pictures in it, no links, and no way for a program to read the clipboard or to write to it.
+
+| Keys and mouse | What they do |
+| --- | --- |
+| Cmd+C and Cmd+V, Control+Shift+C and V on Windows and Linux | copies what is selected, and pastes |
+| A press and a drag, two presses, three | selects letters, a word, a line with all its rows. Shift extends it |
+| Shift with the mouse | selects also when the program has the mouse |
+| The wheel, Shift+PageUp and Shift+PageDown | scrolls through the rows that went off the screen |
+| Control+Tab | leaves the terminal. Tab goes to the program |
+| Cmd+Left, Cmd+Right and Cmd+Backspace on macOS | goes to the start or the end of the line, and deletes up to its start |
+
+`send` types for the user, `paste` pastes a text, `text` and `selected_text` read the rows, and `clear` forgets those that
+scrolled away. In a `View`, draw the terminal again and its program runs on.
 
 ### Tables and trees
 
