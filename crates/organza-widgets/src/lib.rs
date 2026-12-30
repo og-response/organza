@@ -56,6 +56,7 @@ mod empty;
 mod field;
 mod find;
 mod hover_card;
+mod kept;
 mod menu;
 mod meter;
 mod multi;

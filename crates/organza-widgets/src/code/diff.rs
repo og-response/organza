@@ -237,7 +237,8 @@ impl Diff {
 
     /// The nodes that show it, or some that are on no page.
     fn page(&self) -> Rc<State> {
-        let page = self.0.shown_by.borrow().upgrade();
+        // Another diff may have come in its place.
+        let page = self.0.shown_by.borrow().upgrade().filter(|page| Rc::ptr_eq(&page.source(), &self.0));
         page.unwrap_or_else(|| Rc::new(State::new(self.0.clone())))
     }
 

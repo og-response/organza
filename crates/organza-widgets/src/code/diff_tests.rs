@@ -272,6 +272,8 @@ fn of_two_diffs_that_take_turns_in_one_place_each_keeps_its_lines_and_its_select
     assert!(ada.next_change(&mut ui));
     turn(&mut ui, 1);
     assert_eq!((seen(&ui, &bob, 0), chosen(&bob)), (vec![" 1    -|c".to_string(), "    1 +|d".to_string()], None));
+    assert!(!ada.previous_change(&mut ui));
+    assert_eq!(chosen(&bob), None, "one that does not show leaves the other alone");
     turn(&mut ui, 0);
     assert_eq!((seen(&ui, &ada, 0)[0].as_str(), chosen(&ada)), (" 1    -|a", Some((0, 0))));
     bob.set(&mut ui, "e", "f");

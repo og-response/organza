@@ -9,7 +9,8 @@ use organza::{Canvas, Cursor, DragPhase, El, Key, Lasting, Local, NodeId, Role, 
 
 use crate::Theme;
 use crate::callback::Callback;
-use crate::rows::{self, Listed, Rows};
+use crate::kept::{Handle, Kept};
+use crate::rows::{self, Listed, Listing, Rows};
 use crate::select::chevron;
 use crate::theme::DISABLED;
 use crate::value::Given;
@@ -57,23 +58,30 @@ struct Title {
 /// Gives the words of a cell by its row and its column.
 type Words = Box<dyn Fn(usize, usize) -> String>;
 
-struct State {
+/// What the app gave to a table, and what the user did with it. It outlives the nodes, which are made anew for each page
+/// that the table comes to.
+struct Source {
     theme: Given<Theme>,
     columns: Vec<Column>,
     widths: Vec<Cell<f32>>,
+    listing: Rc<Listing>,
+    cell: Given<Words>,
+    /// The sorted column, and whether the largest comes first.
+    sorted: Cell<Option<(usize, bool)>>,
+    on_select: RefCell<Option<Callback<usize>>>,
+    on_open: RefCell<Option<Callback<usize>>>,
+    on_sort: RefCell<Option<Callback<(usize, bool)>>>,
+}
+
+struct State {
+    source: Rc<Kept<Source, State>>,
     titles: Vec<Title>,
     /// The row of the titles, which follows the rows sideways.
     head: Slot,
     rows: Rows<Vec<Slot>>,
     body: Slot,
-    cell: Given<Words>,
-    /// The sorted column, and whether the largest comes first.
-    sorted: Cell<Option<(usize, bool)>>,
     /// Where a drag of an edge began: the pointer, and the width.
     drag: Cell<(f32, f32)>,
-    on_select: RefCell<Option<Callback<usize>>>,
-    on_open: RefCell<Option<Callback<usize>>>,
-    on_sort: RefCell<Option<Callback<(usize, bool)>>>,
 }
 
 /// Rows of cells under titles. Make one with [`Theme::table`], say what it
@@ -97,7 +105,7 @@ struct State {
 /// assert_eq!(table.selected(), Some(1));
 /// ```
 #[derive(Clone)]
-pub struct Table(Rc<State>);
+pub struct Table(Handle<Source, State>);
 
 impl Theme {
     /// A table of `count` rows. `cell` gives the words of a cell by its row
@@ -111,17 +119,13 @@ impl Theme {
         cell: impl Fn(usize, usize) -> String + 'static,
     ) -> Table {
         let columns: Vec<Column> = columns.into_iter().collect();
-        Table(Rc::new(State {
+        Table(Handle::new(Source {
             theme: Given::new(self.clone()),
             widths: columns.iter().map(|column| Cell::new(column.width)).collect(),
-            titles: columns.iter().map(|_| Title::default()).collect(),
             columns,
-            head: Slot::default(),
-            rows: Rows::new(self, ROW, 0., count, None),
-            body: Slot::default(),
+            listing: Listing::new(count, None),
             cell: Given::new(Box::new(cell)),
             sorted: Cell::new(None),
-            drag: Cell::new((0., 0.)),
             on_select: RefCell::default(),
             on_open: RefCell::default(),
             on_sort: RefCell::default(),
@@ -132,13 +136,13 @@ impl Theme {
 impl Table {
     /// Calls `f` with the row that the user selects, by a press or with the arrow keys.
     pub fn on_select(self, f: impl FnMut(&mut Ui, usize) + 'static) -> Table {
-        *self.0.on_select.borrow_mut() = Some(Callback::new(f));
+        *self.0.get().on_select.borrow_mut() = Some(Callback::new(f));
         self
     }
 
     /// Calls `f` with the row that the user opens, by a double press or with Enter.
     pub fn on_open(self, f: impl FnMut(&mut Ui, usize) + 'static) -> Table {
-        *self.0.on_open.borrow_mut() = Some(Callback::new(f));
+        *self.0.get().on_open.borrow_mut() = Some(Callback::new(f));
         self
     }
 
@@ -146,20 +150,23 @@ impl Table {
     /// order by that column, the largest first when the last argument is true.
     /// The table then shows the rows again, with none selected.
     pub fn on_sort(self, mut f: impl FnMut(&mut Ui, usize, bool) + 'static) -> Table {
-        *self.0.on_sort.borrow_mut() = Some(Callback::new(move |ui: &mut Ui, (column, down)| f(ui, column, down)));
+        *self.0.get().on_sort.borrow_mut() =
+            Some(Callback::new(move |ui: &mut Ui, (column, down)| f(ui, column, down)));
         self
     }
 
     /// The table for the page. It has one place there, and the app gives it a
     /// height. When the columns are wider than the table it scrolls sideways,
-    /// and else the last one takes the room that is left.
+    /// and else the last one takes the room that is left. A table that leaves
+    /// the page and comes back is as the user left it.
     pub fn el(&self) -> El {
-        let (state, shared) = (&self.0, Local::of(&self.0));
-        let theme = state.theme.get();
-        let titles = (0..state.columns.len()).map(|column| self.title(&shared, column));
+        let state = self.0.draw(State::new);
+        let shared = Local::of(&state);
+        let theme = self.0.get().theme.get();
+        let titles = (0..self.0.get().columns.len()).map(|column| state.title(&shared, column));
         let head = div().slot(&state.head).flex_row().min_w(state.width()).children(titles);
         let (follow, keys, rows) = (shared.clone(), shared.clone(), shared.clone());
-        let view = rows::view(&**state, move |ui| rows::update(&rows.get(), ui))
+        let view = rows::view(&*state, move || rows.get())
             .overflow_scroll()
             .on_scroll(move |ui, view| {
                 let x = ui.scroll_x(view).unwrap_or(0.);
@@ -187,47 +194,87 @@ impl Table {
 
     /// Shows the data again: there are `count` rows now. The selected row stays by its number.
     pub fn refresh(&self, ui: &mut Ui, count: usize) {
-        rows::reset(&self.0, ui, count, self.0.rows.at());
+        rows::reset(&self.page(), ui, count, self.selected());
     }
 
     /// The selected row.
     pub fn selected(&self) -> Option<usize> {
-        self.0.rows.at()
+        self.0.get().listing.at()
     }
 
     /// Selects `row` and scrolls it into view, or selects none. It does not call `on_select`.
     pub fn select(&self, ui: &mut Ui, row: Option<usize>) {
-        rows::choose(&self.0, ui, row);
+        rows::choose(&self.page(), ui, row);
+    }
+
+    /// The nodes that show it, or some that are on no page.
+    fn page(&self) -> Rc<State> {
+        self.0.page(State::new)
+    }
+}
+
+impl Source {
+    /// Where the arrow of the title of `column` points, and whether it shows.
+    fn arrow(&self, column: usize) -> (f32, f32) {
+        match self.sorted.get() {
+            Some((at, down)) if at == column => (if down { 0. } else { 180. }, 1.),
+            _ => (0., 0.),
+        }
+    }
+
+    /// What a screen reader says of the title of `column`.
+    fn title(&self, column: usize) -> String {
+        let mark = match self.sorted.get() {
+            Some((at, true)) if at == column => " ▼",
+            Some((at, false)) if at == column => " ▲",
+            _ => "",
+        };
+        format!("{}{mark}", self.columns[column].title)
+    }
+}
+
+impl State {
+    fn new(source: Rc<Kept<Source, State>>) -> State {
+        State {
+            titles: source.columns.iter().map(|_| Title::default()).collect(),
+            head: Slot::default(),
+            rows: Rows::new(&source.theme.get(), ROW, 0., source.listing.clone()),
+            body: Slot::default(),
+            drag: Cell::new((0., 0.)),
+            source,
+        }
     }
 
     fn title(&self, shared: &Local<Rc<State>>, column: usize) -> El {
-        let state = &self.0;
-        let theme = state.theme.get();
-        let Column { title, right, .. } = &state.columns[column];
+        let source = &self.source;
+        let theme = source.theme.get();
+        let Column { title, right, .. } = &source.columns[column];
         let ink = theme.muted;
         let words = text(title).truncate().min_w_0().text_size(theme.text_size - 1.).text_color(theme.muted);
         // The last column ends where the table does.
-        let grip = (column + 1 < state.columns.len()).then(|| self.grip(shared, column));
-        let cell = state
+        let grip = (column + 1 < source.columns.len()).then(|| self.grip(shared, column));
+        let cell = self
             .sized(div(), column)
-            .slot(&state.titles[column].cell)
+            .slot(&self.titles[column].cell)
             .relative()
             .h(ROW)
             .flex_row()
             .items_center()
             .gap(6.)
             .px(PAD)
-            .access_label(title.as_str());
-        if state.on_sort.borrow().is_none() {
+            .access_label(source.title(column));
+        if source.on_sort.borrow().is_none() {
             return cell.when(*right, El::justify_end).child(words).children(grip);
         }
         let (press, keys) = (shared.clone(), shared.clone());
+        let (turn, opacity) = source.arrow(column);
         let arrow = canvas(move |c: &mut Canvas| chevron(c, ink))
-            .slot(&state.titles[column].arrow)
+            .slot(&self.titles[column].arrow)
             .flex_shrink_0()
             .w(8.)
             .h(5.)
-            .opacity(0.)
+            .opacity(opacity)
+            .rotate(turn)
             .transition(TURN);
         // The words of a title over numbers end where the numbers do, with the arrow before them.
         let parts = if *right { [arrow, words] } else { [words, arrow] };
@@ -247,7 +294,7 @@ impl Table {
                     _ => return false,
                 };
                 let keys = keys.get();
-                keys.resize(ui, column, keys.widths[column].get() + by);
+                keys.resize(ui, column, keys.source.widths[column].get() + by);
                 true
             })
     }
@@ -265,9 +312,9 @@ impl Table {
             .access_hidden()
             // The end of a drag is no press on the title.
             .on_click(|_, _| {})
-            .child(div().absolute().right(0.).top(8.).bottom(8.).w(1.).bg(self.0.theme.get().border))
+            .child(div().absolute().right(0.).top(8.).bottom(8.).w(1.).bg(self.source.theme.get().border))
             .on_drag(move |ui, _, e| match (e.phase, shared.get()) {
-                (DragPhase::Start, drag) => drag.drag.set((e.pos.x, drag.widths[column].get())),
+                (DragPhase::Start, drag) => drag.drag.set((e.pos.x, drag.source.widths[column].get())),
                 (DragPhase::Move, drag) => {
                     let (from, width) = drag.drag.get();
                     drag.resize(ui, column, width + e.pos.x - from);
@@ -275,26 +322,28 @@ impl Table {
                 (DragPhase::End, _) => {}
             })
     }
-}
 
-impl State {
     fn width(&self) -> f32 {
-        self.widths.iter().map(Cell::get).sum()
+        self.source.widths.iter().map(Cell::get).sum()
     }
 
     /// Gives `el` the width of `column`. The last column takes what is left.
     fn sized(&self, el: El, column: usize) -> El {
-        let width = self.widths[column].get();
-        if column + 1 == self.columns.len() { el.flex_1().min_w(width) } else { el.flex_shrink_0().w(width) }
+        let width = self.source.widths[column].get();
+        if column + 1 == self.source.columns.len() { el.flex_1().min_w(width) } else { el.flex_shrink_0().w(width) }
     }
 
-    /// Gives `column` a width, in the titles and in every row that is a node.
     fn resize(&self, ui: &mut Ui, column: usize, width: f32) {
         let width = width.round().max(LEAST);
-        if self.widths[column].replace(width) == width {
-            return;
+        if self.source.widths[column].replace(width) != width {
+            self.fit(ui, column);
         }
-        let last = column + 1 == self.columns.len();
+    }
+
+    /// Gives `column` its width, in the titles and in every row that is a node.
+    fn fit(&self, ui: &mut Ui, column: usize) {
+        let width = self.source.widths[column].get();
+        let last = column + 1 == self.source.columns.len();
         let set = |ui: &mut Ui, id: NodeId| {
             ui.set_style(id, |s| {
                 if last {
@@ -320,43 +369,38 @@ impl State {
 
     /// Sorts by `column`, or turns the order when it is by that one already.
     fn sort(self: &Rc<Self>, ui: &mut Ui, column: usize) {
-        let down = self.sorted.get().is_some_and(|(at, down)| at == column && !down);
-        self.sorted.set(Some((column, down)));
-        for (at, title) in self.titles.iter().enumerate() {
-            let sorted = at == column;
-            if let Some(arrow) = title.arrow.get() {
-                ui.set_paint(arrow, |p| {
-                    p.opacity = if sorted { 1. } else { 0. };
-                    p.transform.rotate = if sorted && !down { 180. } else { 0. };
-                });
-            }
-            if let Some(cell) = title.cell.get() {
-                let mark = if !sorted {
-                    ""
-                } else if down {
-                    " ▼"
-                } else {
-                    " ▲"
-                };
-                ui.set_access(cell, |a| a.label = Some(format!("{}{mark}", self.columns[at].title)));
-            }
-        }
-        if let Some(on_sort) = &*self.on_sort.borrow() {
+        let source = &self.source;
+        let down = source.sorted.get().is_some_and(|(at, down)| at == column && !down);
+        source.sorted.set(Some((column, down)));
+        self.mark_titles(ui);
+        if let Some(on_sort) = &*source.on_sort.borrow() {
             on_sort.call(ui, (column, down));
         }
         rows::reset(self, ui, self.rows.count(), None);
     }
 
+    /// Shows by which column the rows are sorted.
+    fn mark_titles(&self, ui: &mut Ui) {
+        for (column, title) in self.titles.iter().enumerate() {
+            if let Some(arrow) = title.arrow.get() {
+                ui.set_paint(arrow, |p| (p.transform.rotate, p.opacity) = self.source.arrow(column));
+            }
+            if let Some(cell) = title.cell.get() {
+                ui.set_access(cell, |a| a.label = Some(self.source.title(column)));
+            }
+        }
+    }
+
     fn select(self: &Rc<Self>, ui: &mut Ui, row: usize) {
         if rows::choose(self, ui, Some(row))
-            && let Some(on_select) = &*self.on_select.borrow()
+            && let Some(on_select) = &*self.source.on_select.borrow()
         {
             on_select.call(ui, row);
         }
     }
 
     fn open(&self, ui: &mut Ui, row: usize) {
-        if let Some(on_open) = &*self.on_open.borrow() {
+        if let Some(on_open) = &*self.source.on_open.borrow() {
             on_open.call(ui, row);
         }
     }
@@ -378,18 +422,28 @@ impl State {
 
 impl Lasting for State {
     fn fits(&self, next: &Self) -> bool {
-        self.columns == next.columns && self.on_sort.borrow().is_some() == next.on_sort.borrow().is_some()
+        let (this, new) = (&self.source, &next.source);
+        self.source.fits(&next.source)
+            && this.columns == new.columns
+            && this.on_sort.borrow().is_some() == new.on_sort.borrow().is_some()
     }
 
     fn go_on(self: &Rc<Self>, ui: &mut Ui, next: &Rc<Self>) {
-        Callback::go_on_any(&self.on_select, &next.on_select);
-        Callback::go_on_any(&self.on_open, &next.on_open);
-        Callback::go_on_any(&self.on_sort, &next.on_sort);
-        self.cell.take(&next.cell);
-        if self.theme.go_on(&next.theme) {
+        let (this, new) = (&self.source, &next.source);
+        if !this.go_on(self, new) {
+            return;
+        }
+        Callback::go_on_any(&this.on_select, &new.on_select);
+        Callback::go_on_any(&this.on_open, &new.on_open);
+        Callback::go_on_any(&this.on_sort, &new.on_sort);
+        this.cell.take(&new.cell);
+        if this.theme.go_on(&new.theme) {
             rows::renew(&**self, ui, next);
         }
-        rows::reset(self, ui, next.rows.count(), self.rows.at());
+        rows::reset(self, ui, new.listing.count(), this.listing.at());
+        // The titles were drawn as those of `next`.
+        (0..this.columns.len()).for_each(|column| self.fit(ui, column));
+        self.mark_titles(ui);
     }
 }
 
@@ -405,18 +459,18 @@ impl Listed for State {
     }
 
     fn make(&self) -> (El, Vec<Slot>) {
-        let theme = self.theme.get();
-        let cells: Vec<Slot> = self.columns.iter().map(|_| Slot::default()).collect();
+        let theme = self.source.theme.get();
+        let cells: Vec<Slot> = self.source.columns.iter().map(|_| Slot::default()).collect();
         let els = cells.iter().enumerate().map(|(column, slot)| {
             let words = rows::label(&theme, slot).px(PAD);
-            self.sized(words, column).when(self.columns[column].right, |el| el.text_right().tabular_numbers())
+            self.sized(words, column).when(self.source.columns[column].right, |el| el.text_right().tabular_numbers())
         });
         let row = div().flex_row().items_center().border_b(1.).border_color(theme.border.opacity(0.5)).children(els);
         (row, cells)
     }
 
     fn fill(&self, ui: &mut Ui, cells: &Vec<Slot>, row: usize) {
-        let words = self.cell.get();
+        let words = self.source.cell.get();
         for (column, slot) in cells.iter().enumerate() {
             if let Some(cell) = slot.get() {
                 ui.set_text(cell, &words(row, column));
@@ -437,7 +491,7 @@ mod tests {
     use std::cell::RefCell;
     use std::rc::Rc;
 
-    use organza::{AccessNode, Event, Key, NodeId, Role, Ui, div, point};
+    use organza::{AccessNode, Event, Key, NodeId, Role, Ui, View, div, point};
 
     use super::{Column, Table};
     use crate::Theme;
@@ -555,7 +609,7 @@ mod tests {
             let table = Theme::light().table(columns(), 3, |_, _| String::new());
             let table = if sorts { table.on_sort(|_, _, _| {}) } else { table };
             let ui = page(&table);
-            let titles = ui.children(table.0.head.get().unwrap());
+            let titles = ui.children(table.page().head.get().unwrap());
             let words = ui.children(titles[1]).into_iter().find(|&id| ui.text(id) == Some("Size")).unwrap();
             let cell = ui.bounds(ui.children(rows(&ui)[0].id)[1]).unwrap();
             assert_eq!(ui.bounds(words).unwrap().right(), cell.right() - super::PAD);
@@ -593,11 +647,128 @@ mod tests {
         assert!(!key(&mut ui, "down"));
     }
 
+    /// What is seen of a table: the titles with their widths, the rows, the chosen ones, and how far it is scrolled.
+    fn look(ui: &Ui) -> impl PartialEq + std::fmt::Debug + use<> {
+        let titles: Vec<_> = titles(ui).into_iter().map(|n| (n.label, n.bounds.x, n.bounds.w)).collect();
+        let rows: Vec<_> = rows(ui).into_iter().map(|n| (n.label, n.bounds.y, n.selected)).collect();
+        (titles, rows, ui.scroll_x(list(ui)), ui.scroll_y(list(ui)))
+    }
+
+    /// A wide table as the user left it: another width, sorted, scrolled both ways, and a row chosen.
+    fn used(ui: &mut Ui, table: &Table) {
+        let title = titles(ui)[0].id;
+        ui.focus(title);
+        ui.key(&Key { name: "right".into(), shift: true, ..Default::default() });
+        click_on(ui, title);
+        table.select(ui, Some(40));
+        ui.scroll_to_x(list(ui), 60.);
+        ui.scroll_to(list(ui), 1200.);
+        settle(ui);
+    }
+
+    fn wide(name: &'static str) -> Table {
+        let columns = [Column::new("A", 300.), Column::new("B", 300.)];
+        Theme::light().table(columns, 100, move |row, _| format!("{name}{row}")).on_sort(|_, _, _| {})
+    }
+
+    #[test]
+    fn a_table_that_comes_back_to_the_page_is_as_the_user_left_it() {
+        let table = wide("a");
+        let mut ui = page(&table);
+        used(&mut ui, &table);
+        let (before, root) = (look(&ui), ui.root());
+        ui.clear_children(root);
+        settle(&mut ui);
+        ui.append(root, div().flex_col().size_full().child(table.el().h(200.)));
+        settle(&mut ui);
+        assert_eq!(look(&ui), before);
+        let arrow = ui.children(titles(&ui)[0].id)[1];
+        let paint = ui.paint(arrow).unwrap();
+        assert_eq!((paint.opacity, paint.transform.rotate), (1., 180.), "the arrow is there again");
+        assert!(rows(&ui).iter().any(|n| n.label == "a40 a40" && n.selected));
+        let row = rows(&ui).iter().find(|n| n.label == "a39 a39").unwrap().id;
+        click_on(&mut ui, row);
+        assert_eq!(table.selected(), Some(39), "and it hears of presses");
+    }
+
+    #[test]
+    fn a_row_that_is_chosen_while_the_table_is_on_no_page_comes_into_view() {
+        let table = wide("a");
+        table.select(&mut ui_with(div()), Some(70));
+        let mut ui = page(&table);
+        let shown =
+            |ui: &Ui| rows(ui).iter().any(|n| n.selected && ui.bounds(list(ui)).unwrap().contains(centre(ui, n.id)));
+        ui.prepare();
+        assert!(shown(&ui));
+        let root = ui.root();
+        ui.clear_children(root);
+        table.select(&mut ui, Some(3));
+        table.refresh(&mut ui, 50);
+        ui.append(root, div().flex_col().size_full().child(table.el().h(200.)));
+        settle(&mut ui);
+        assert!(shown(&ui));
+        table.refresh(&mut ui, 2);
+        settle(&mut ui);
+        assert_eq!((rows(&ui).len(), table.selected()), (2, None));
+    }
+
+    #[test]
+    fn of_two_tables_that_take_turns_in_one_place_each_keeps_its_rows_and_what_the_user_did() {
+        let tables = [wide("a"), wide("b")];
+        let shown = tables.clone();
+        let view = View::new(0, move |&at: &usize, _: &View<usize>| {
+            div().flex_col().size_full().child(shown[at].el().h(200.))
+        });
+        let mut ui = ui_with(view.el());
+        let turn = |ui: &mut Ui, to: usize| {
+            view.update(ui, |at| *at = to);
+            settle(ui);
+        };
+        used(&mut ui, &tables[0]);
+        let first = look(&ui);
+        turn(&mut ui, 0);
+        assert_eq!(look(&ui), first, "drawn again");
+        turn(&mut ui, 1);
+        assert_eq!((rows(&ui)[0].label.as_str(), tables[1].selected()), ("b0 b0", None));
+        assert_eq!((titles(&ui)[0].label.as_str(), titles(&ui)[0].bounds.w), ("A", 300.));
+        tables[1].select(&mut ui, Some(1));
+        tables[0].select(&mut ui, Some(41));
+        turn(&mut ui, 0);
+        assert_eq!((tables[0].selected(), tables[1].selected()), (Some(41), Some(1)));
+        assert!(rows(&ui).iter().all(|n| n.label.starts_with('a') && n.selected == n.label.starts_with("a41 ")));
+        turn(&mut ui, 1);
+        assert!(rows(&ui)[1].selected);
+    }
+
+    #[test]
+    fn a_table_that_takes_the_place_of_one_that_the_app_dropped_goes_on_and_has_a_handle() {
+        let view = View::new(wide("a"), |table: &Table, _: &View<Table>| {
+            div().flex_col().size_full().child(table.el().h(200.))
+        });
+        let mut ui = ui_with(view.el());
+        used(&mut ui, &view.read(Table::clone));
+        view.update(&mut ui, |_| ());
+        settle(&mut ui);
+        let [before, after] = [0, 1].map(|now| {
+            if now == 1 {
+                let new = wide("a");
+                view.update(&mut ui, move |table| *table = new);
+                settle(&mut ui);
+            }
+            look(&ui)
+        });
+        assert_eq!(after, before);
+        let table = view.read(Table::clone);
+        assert_eq!(table.selected(), Some(40));
+        table.select(&mut ui, Some(41));
+        assert!(rows(&ui).iter().any(|n| n.label == "a41 a41" && n.selected), "the new handle is that of what is seen");
+    }
+
     #[test]
     fn a_table_goes_with_its_nodes() {
         let table = Theme::light().table(columns(), 100, cell).on_select(|_, _| {});
         let mut ui = page(&table);
-        let held = Rc::downgrade(&table.0);
+        let held = Rc::downgrade(table.0.get());
         drop(table);
         assert!(held.upgrade().is_some(), "the nodes keep it");
         let id = widget(&ui);

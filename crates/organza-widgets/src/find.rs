@@ -7,7 +7,7 @@ use std::rc::Rc;
 use organza::{Anchor, AnchorAlign, Canvas, Color, El, Key, NodeId, Overlay, Role, Slot, Ui, canvas, div, point, text};
 
 use crate::Theme;
-use crate::rows::{self, Listed, Rows};
+use crate::rows::{self, Listed, Listing, Rows};
 use crate::toggle::check_mark;
 
 /// The height of a row.
@@ -157,7 +157,7 @@ impl Found {
     ) -> Rc<Found> {
         let at = marked.as_ref().and_then(|marked| marked.first()).map_or(0, |&at| at);
         let hits: Vec<usize> = (0..names.len()).collect();
-        let rows = Rows::new(theme, ROW, INSET, hits.len(), (!hits.is_empty()).then_some(at));
+        let rows = Rows::new(theme, ROW, INSET, Listing::new(hits.len(), (!hits.is_empty()).then_some(at)));
         Rc::new(Found {
             theme: theme.clone(),
             hits: RefCell::new(hits),
@@ -173,7 +173,7 @@ impl Found {
     pub fn el(self: &Rc<Self>) -> El {
         let said = text("").slot(&self.said).role(Role::Status).access_label("").absolute().size(1.).opacity(0.);
         let list = self.clone();
-        let view = rows::view(&**self, move |ui| rows::update(&list, ui));
+        let view = rows::view(&**self, move || list.clone());
         self.theme.thumbed(&self.rows.view, view).relative().child(said)
     }
 

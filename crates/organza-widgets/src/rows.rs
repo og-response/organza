@@ -4,7 +4,7 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use organza::{Color, El, GridShape, Key, Role, Slot, Ui, VirtualGrid, div};
+use organza::{Color, El, GridShape, Key, NodeId, Point, Role, Slot, Ui, VirtualGrid, div};
 
 use crate::Theme;
 use crate::value::Given;
@@ -32,14 +32,43 @@ struct Row<P> {
     parts: P,
 }
 
+/// Where the user is in a list. It outlives the nodes of the rows.
+pub(crate) struct Listing {
+    count: Cell<usize>,
+    /// The chosen row, which is filled.
+    at: Cell<Option<usize>>,
+    /// How far it is scrolled. None when it goes to the chosen row as soon as there are nodes.
+    scroll: Cell<Option<Point>>,
+}
+
+impl Listing {
+    /// A list of `count` rows, of which `at` is chosen.
+    pub fn new(count: usize, at: Option<usize>) -> Rc<Listing> {
+        Rc::new(Listing { count: Cell::new(count), at: Cell::new(at), scroll: Cell::new(Some(Point::default())) })
+    }
+
+    pub fn at(&self) -> Option<usize> {
+        self.at.get()
+    }
+
+    pub fn count(&self) -> usize {
+        self.count.get()
+    }
+
+    /// Notes how far `view` is scrolled.
+    fn note_scroll(&self, ui: &Ui, view: NodeId) {
+        if let (Some(x), Some(y)) = (ui.scroll_x(view), ui.scroll_y(view)) {
+            self.scroll.set(Some(Point { x, y }));
+        }
+    }
+}
+
 pub(crate) struct Rows<P> {
     pub view: Slot,
     body: Slot,
     grid: RefCell<Option<VirtualGrid<Row<P>>>>,
     shape: GridShape,
-    count: Cell<usize>,
-    /// The chosen row, which is filled.
-    at: Cell<Option<usize>>,
+    listing: Rc<Listing>,
     look: Given<Look>,
 }
 
@@ -50,15 +79,14 @@ struct Look {
 }
 
 impl<P: 'static> Rows<P> {
-    /// `count` rows, `height` high, with `inset` around them all.
-    pub fn new(theme: &Theme, height: f32, inset: f32, count: usize, at: Option<usize>) -> Rows<P> {
+    /// The rows of `listing`, `height` high, with `inset` around them all.
+    pub fn new(theme: &Theme, height: f32, inset: f32, listing: Rc<Listing>) -> Rows<P> {
         Rows {
             view: Slot::default(),
             body: Slot::default(),
             grid: RefCell::new(None),
             shape: GridShape::rows(height).padding(inset, inset, inset),
-            count: Cell::new(count),
-            at: Cell::new(at),
+            listing,
             look: Given::new(Look {
                 chosen: theme.pressed,
                 hover: theme.hover,
@@ -68,11 +96,11 @@ impl<P: 'static> Rows<P> {
     }
 
     pub fn at(&self) -> Option<usize> {
-        self.at.get()
+        self.listing.at()
     }
 
     pub fn count(&self) -> usize {
-        self.count.get()
+        self.listing.count()
     }
 
     /// Calls `f` with the parts of every row that is a node.
@@ -87,12 +115,12 @@ impl<P: 'static> Rows<P> {
     /// Where the arrow keys, Home, End, Page Up and Page Down go from the chosen row.
     /// None for another key, and when there are no rows.
     pub fn step(&self, key: &Key) -> Option<usize> {
-        let last = self.count.get().checked_sub(1)?;
+        let last = self.count().checked_sub(1)?;
         if key.modifiers() != Default::default() {
             return None;
         }
         let page = self.grid.borrow().as_ref().map_or(1, VirtualGrid::rows_in_view);
-        let at = self.at.get();
+        let at = self.at();
         Some(match key.name.as_str() {
             "down" => at.map_or(0, |at| (at + 1).min(last)),
             "up" => at.map_or(last, |at| at.saturating_sub(1)),
@@ -114,9 +142,11 @@ impl<P: 'static> Rows<P> {
     }
 }
 
-/// The view of `list`, which scrolls down. Its parent gives it a size. `update` brings the rows in line with what it shows.
-pub(crate) fn view<L: Listed>(list: &L, update: impl Fn(&mut Ui) + 'static) -> El {
+/// The view of `list`, which scrolls down. Its parent gives it a size. `now` gives the list that the nodes belong to when
+/// a handler runs.
+pub(crate) fn view<L: Listed>(list: &L, now: impl Fn() -> Rc<L> + Clone + 'static) -> El {
     let rows = list.rows();
+    let scrolled = now.clone();
     div()
         .slot(&rows.view)
         .role(Role::List)
@@ -124,20 +154,34 @@ pub(crate) fn view<L: Listed>(list: &L, update: impl Fn(&mut Ui) + 'static) -> E
         .min_w_0()
         .min_h_0()
         .overflow_y_scroll()
-        .on_scroll_metrics(move |ui, _, _| update(ui))
+        .on_scroll(move |ui, view| scrolled().rows().listing.note_scroll(ui, view))
+        .on_scroll_metrics(move |ui, _, _| update(&now(), ui))
         .child(list.body(div().slot(&rows.body).relative().flex_shrink_0()))
 }
 
 /// Brings the rows in line with the scroll, the size of the view and the items.
 pub(crate) fn update<L: Listed>(list: &Rc<L>, ui: &mut Ui) {
     let rows = list.rows();
-    let Some(body) = rows.body.get() else { return };
+    let (Some(view), Some(body)) = (rows.view.get(), rows.body.get()) else { return };
     let Ok(mut grid) = rows.grid.try_borrow_mut() else { return };
+    let is_new = grid.is_none();
     let grid = grid.get_or_insert_with(|| {
         let mut grid = VirtualGrid::new(body, rows.shape);
-        grid.set_count(rows.count.get());
+        grid.set_count(rows.count());
         grid
     });
+    if is_new {
+        // The list may have been on a page before.
+        match (rows.listing.scroll.get(), rows.at()) {
+            (Some(to), _) if to != Point::default() => {
+                grid.scroll_to(ui, to.y);
+                ui.scroll_to_x(view, to.x);
+            }
+            (None, Some(at)) => grid.reveal(ui, at),
+            _ => {}
+        }
+        rows.listing.note_scroll(ui, view);
+    }
     let mut make = |_: &mut Ui| {
         let (look, (el, parts)) = (rows.look.get(), list.make());
         let index = Rc::new(Cell::new(usize::MAX));
@@ -152,7 +196,7 @@ pub(crate) fn update<L: Listed>(list: &Rc<L>, ui: &mut Ui) {
     };
     grid.update(ui, &mut make, &mut |ui, cell| {
         cell.state.index.set(cell.index);
-        rows.mark(ui, cell.node, rows.at.get() == Some(cell.index));
+        rows.mark(ui, cell.node, rows.at() == Some(cell.index));
         list.fill(ui, &cell.state.parts, cell.index);
     });
 }
@@ -160,8 +204,8 @@ pub(crate) fn update<L: Listed>(list: &Rc<L>, ui: &mut Ui) {
 /// The items changed: there are `count` now, and `at` is the chosen one.
 pub(crate) fn reset<L: Listed>(list: &Rc<L>, ui: &mut Ui, count: usize, at: Option<usize>) {
     let rows = list.rows();
-    rows.count.set(count);
-    rows.at.set(at.filter(|&at| at < count));
+    rows.listing.count.set(count);
+    rows.listing.at.set(at.filter(|&at| at < count));
     if let Ok(mut grid) = rows.grid.try_borrow_mut()
         && let Some(grid) = grid.as_mut()
     {
@@ -184,11 +228,10 @@ pub(crate) fn renew<L: Listed>(list: &L, ui: &mut Ui, next: &L) {
 /// Makes `at` the chosen row and scrolls it into view. Returns whether it is another one.
 pub(crate) fn choose<L: Listed>(list: &Rc<L>, ui: &mut Ui, at: Option<usize>) -> bool {
     let rows = list.rows();
-    let at = at.filter(|&at| at < rows.count.get());
-    let before = rows.at.replace(at);
-    if let Ok(mut grid) = rows.grid.try_borrow_mut()
-        && let Some(grid) = grid.as_mut()
-    {
+    let at = at.filter(|&at| at < rows.count());
+    let before = rows.listing.at.replace(at);
+    let Ok(mut grid) = rows.grid.try_borrow_mut() else { return before != at };
+    if let Some(grid) = grid.as_mut() {
         for (index, on) in [(before, false), (at, true)] {
             if let Some(cell) = index.and_then(|index| grid.cell(index)) {
                 rows.mark(ui, cell.node, on);
@@ -197,6 +240,8 @@ pub(crate) fn choose<L: Listed>(list: &Rc<L>, ui: &mut Ui, at: Option<usize>) ->
         if let Some(at) = at {
             grid.reveal(ui, at);
         }
+    } else if at.is_some() {
+        rows.listing.scroll.set(None);
     }
     before != at
 }

@@ -28,7 +28,7 @@ fn insert(ui: &mut Ui, text: &str) {
 }
 
 fn row(editor: &CodeEditor, line: usize) -> NodeId {
-    editor.0.rows.borrow().as_ref().and_then(|rows| rows.lines.cell(line)).expect("a row in view").node
+    editor.page().rows.borrow().as_ref().and_then(|rows| rows.lines.cell(line)).expect("a row in view").node
 }
 
 /// The text that the row of the line `line` shows.
@@ -43,7 +43,7 @@ fn at(ui: &Ui, editor: &CodeEditor, line: usize, column: usize) -> Point {
 }
 
 fn caret(editor: &CodeEditor) -> (usize, usize) {
-    let CodePlace { line, column } = editor.0.buffer().selection.head;
+    let CodePlace { line, column } = editor.0.get().buffer().selection.head;
     (line, column)
 }
 
@@ -82,7 +82,7 @@ fn typed_code_is_in_its_row_and_the_app_hears_of_it() {
 #[test]
 fn the_caret_is_where_the_letter_is_drawn_also_after_a_tab() {
     let (mut ui, editor) = editor("a\n\tb\n");
-    let input = editor.0.input.get().unwrap();
+    let input = editor.page().input.get().unwrap();
     editor.select(&mut ui, CodePlace::new(1, 1)..CodePlace::new(1, 1));
     ui.prepare();
     let (caret, row) = (ui.caret_rect(input).unwrap(), ui.bounds(row(&editor, 1)).unwrap());
@@ -122,7 +122,7 @@ fn a_press_takes_the_keyboard_and_the_next_one_elsewhere_gives_it_back() {
     assert_eq!(ui.focused(), None);
     let p = at(&ui, &editor, 0, 1);
     click(&mut ui, p);
-    assert_eq!(ui.focused(), editor.0.input.get());
+    assert_eq!(ui.focused(), editor.page().input.get());
 }
 
 #[test]
@@ -134,7 +134,7 @@ fn a_drag_selects_and_past_the_edge_it_scrolls() {
     let to = at(&ui, &editor, 3, 4);
     move_to(&mut ui, to);
     assert_eq!(editor.selected_text(), "ne 1\nline 2\nline");
-    let view = editor.0.view.get().unwrap();
+    let view = editor.page().view.get().unwrap();
     move_to(&mut ui, point(to.x, 260.));
     let first = ui.scroll_y(view).unwrap();
     assert!(first > 0.);
@@ -144,7 +144,7 @@ fn a_drag_selects_and_past_the_edge_it_scrolls() {
         ui.advance_to(now);
         ui.prepare();
     }
-    assert!(ui.scroll_y(view).unwrap() > first + 5. * editor.0.line(), "it goes on while the pointer rests there");
+    assert!(ui.scroll_y(view).unwrap() > first + 5. * editor.page().line(), "it goes on while the pointer rests there");
     let lines = editor.selection().end.line;
     release(&mut ui, point(to.x, 260.));
     ui.advance_to(now + SCROLLS * 3);
@@ -169,11 +169,11 @@ fn the_keys_of_an_editor_work_and_escape_lets_tab_leave() {
     assert!(!pressed(&mut ui, &hold("s", |k| k.command = true)), "the rest is the app's");
     ui.edit(EditCommand::SelectAll);
     pressed(&mut ui, &hold("escape", |_| ()));
-    assert_eq!((editor.selected_text().as_str(), ui.focused()), ("", editor.0.input.get()));
+    assert_eq!((editor.selected_text().as_str(), ui.focused()), ("", editor.page().input.get()));
     pressed(&mut ui, &hold("escape", |_| ()));
     pressed(&mut ui, &hold("tab", |_| ()));
     assert_eq!(editor.text(), "cd");
-    assert_ne!(ui.focused(), editor.0.input.get());
+    assert_ne!(ui.focused(), editor.page().input.get());
 }
 
 #[test]
@@ -185,7 +185,7 @@ fn page_down_goes_by_what_is_in_view() {
     assert!((7..10).contains(&page), "200 px have about nine lines: {page}");
     pressed(&mut ui, &hold("pagedown", |k| k.shift = true));
     assert_eq!((editor.selection().start.line, editor.selection().end.line), (page, 2 * page));
-    let view = editor.0.view.get().unwrap();
+    let view = editor.page().view.get().unwrap();
     assert!(ui.scroll_y(view).unwrap() > 0.);
 }
 
@@ -193,7 +193,7 @@ fn page_down_goes_by_what_is_in_view() {
 fn long_code_has_nodes_only_for_what_is_in_view_and_one_letter_changes_one_row() {
     let code = "let abc = 1; // x\n".repeat(100_000);
     let (mut ui, editor) = editor(&code);
-    let rows = |editor: &CodeEditor| editor.0.rows.borrow().as_ref().unwrap().lines.cells().len();
+    let rows = |editor: &CodeEditor| editor.page().rows.borrow().as_ref().unwrap().lines.cells().len();
     assert!(rows(&editor) < 14);
     let end = CodePlace::new(99_000, 3);
     editor.select(&mut ui, end..end);
@@ -210,10 +210,10 @@ fn long_code_has_nodes_only_for_what_is_in_view_and_one_letter_changes_one_row()
 #[test]
 fn a_long_line_scrolls_sideways_with_the_caret() {
     let (mut ui, editor) = editor(&"word ".repeat(60));
-    let view = editor.0.view.get().unwrap();
+    let view = editor.page().view.get().unwrap();
     ui.edit(EditCommand::Move(Motion::LineEnd, false));
     ui.prepare();
-    let input = editor.0.input.get().unwrap();
+    let input = editor.page().input.get().unwrap();
     let (caret, shown) = (ui.caret_rect(input).unwrap(), ui.bounds(view).unwrap());
     assert!(caret.x > shown.x && caret.right() < shown.right(), "{caret:?} {shown:?}");
     ui.edit(EditCommand::Move(Motion::LineStart, false));
@@ -225,7 +225,7 @@ fn a_long_line_scrolls_sideways_with_the_caret() {
 fn the_numbers_scroll_with_the_code_and_select_lines() {
     let code: String = (0..150).map(|i| format!("line {i}\n")).collect();
     let (mut ui, editor) = editor(&code);
-    let (view, gutter) = (editor.0.view.get().unwrap(), editor.0.gutter.get().unwrap());
+    let (view, gutter) = (editor.page().view.get().unwrap(), editor.page().gutter.get().unwrap());
     ui.scroll_to(view, 400.);
     ui.prepare();
     assert_eq!(ui.scroll_y(gutter), Some(400.));
@@ -235,7 +235,8 @@ fn the_numbers_scroll_with_the_code_and_select_lines() {
     ui.prepare();
     assert_eq!((ui.scroll_y(gutter), ui.scroll_y(view)), (Some(500.), Some(500.)));
     let number = {
-        let rows = editor.0.rows.borrow();
+        let page = editor.page();
+        let rows = page.rows.borrow();
         let cell = rows.as_ref().unwrap().numbers.as_ref().unwrap().cell(30).unwrap();
         cell.node
     };
@@ -248,7 +249,7 @@ fn the_numbers_scroll_with_the_code_and_select_lines() {
 #[test]
 fn an_input_method_composes_in_the_code() {
     let (mut ui, editor) = editor("ab");
-    let input = editor.0.input.get().unwrap();
+    let input = editor.page().input.get().unwrap();
     ui.edit(EditCommand::Move(Motion::Right, false));
     ui.edit(EditCommand::Mark { text: "ni".into(), selected: 2..2 });
     ui.prepare();
@@ -265,7 +266,7 @@ fn an_input_method_composes_in_the_code() {
     ui.edit(EditCommand::Mark { text: "ni".into(), selected: 2..2 });
     tab(&mut ui);
     assert_eq!(editor.text(), "anib", "what is composed stays when the focus goes");
-    assert!(editor.0.buffer().composing.is_none());
+    assert!(editor.0.get().buffer().composing.is_none());
 }
 
 #[test]
@@ -278,7 +279,7 @@ fn copy_and_cut_take_the_line_when_nothing_is_selected() {
     assert_eq!(editor.text(), "ab\nab\ncd\n");
     ui.edit(EditCommand::Undo);
     assert_eq!(editor.text(), "ab\ncd\n");
-    let input = editor.0.input.get().unwrap();
+    let input = editor.page().input.get().unwrap();
     assert!(ui.can_undo(input) && ui.can_redo(input), "the Edit menu knows");
 }
 
@@ -297,7 +298,7 @@ fn code_that_is_read_only_can_be_selected_and_copied_alone() {
     ui.edit(EditCommand::Cut);
     assert_eq!((ui.copied_text().as_deref(), editor.text().as_str()), (Some("ab"), "ab cd"));
     pressed(&mut ui, &hold("tab", |_| ()));
-    assert_ne!(ui.focused(), editor.0.input.get(), "Tab goes on at once");
+    assert_ne!(ui.focused(), editor.page().input.get(), "Tab goes on at once");
 }
 
 #[test]
@@ -317,7 +318,7 @@ fn the_app_can_change_the_code_before_and_after_it_is_on_the_page() {
     editor.set_text(&mut ui, "x");
     ui.prepare();
     assert_eq!((drawn_line(&ui, &editor, 0).as_str(), editor.line(7).as_str()), ("x", ""));
-    assert!(!editor.0.buffer().can_undo());
+    assert!(!editor.0.get().buffer().can_undo());
 }
 
 #[test]
@@ -360,4 +361,128 @@ fn a_view_that_draws_the_editor_again_keeps_the_code_and_the_caret() {
     view.update(&mut ui, |s| s.1 = "new");
     ui.prepare();
     assert_eq!(line(&ui).as_deref(), Some("new"), "other code from the app takes its place");
+}
+
+/// The lines in view, how far the code and its numbers are scrolled, and the caret.
+fn look(ui: &Ui, editor: &CodeEditor) -> impl PartialEq + std::fmt::Debug + use<> {
+    let page = editor.page();
+    let rows = page.rows.borrow();
+    let rows = rows.as_ref().expect("rows");
+    let words = |id: NodeId| ui.text(id).expect("a live row").to_string();
+    let mut lines: Vec<_> = rows.lines.cells().iter().map(|cell| (cell.index, words(cell.node))).collect();
+    let numbers = rows.numbers.as_ref().expect("numbers");
+    let mut numbers: Vec<_> = numbers.cells().iter().map(|cell| (cell.index, words(cell.node))).collect();
+    lines.sort();
+    numbers.sort();
+    let [view, gutter] = [&page.view, &page.gutter].map(|slot| slot.get().expect("a node"));
+    (lines, numbers, ui.scroll_x(view), ui.scroll_y(view), ui.scroll_y(gutter), editor.selection())
+}
+
+/// The editor on its page of 300 by 200 once more.
+fn come_back(ui: &mut Ui, editor: &CodeEditor) {
+    let root = ui.root();
+    ui.append(root, editor.el().w(300.).h(200.));
+    settle(ui);
+}
+
+#[test]
+fn an_editor_that_comes_back_to_the_page_is_as_the_user_left_it() {
+    let long = |i| format!("line {i} {}", "x".repeat(90));
+    let code = (0..200).map(long).collect::<Vec<_>>().join("\n");
+    let (mut ui, editor) = editor(&code);
+    editor.select(&mut ui, CodePlace::new(120, 70)..CodePlace::new(120, 70));
+    insert(&mut ui, "new");
+    let (before, root) = (look(&ui, &editor), ui.root());
+    assert!(ui.scroll_x(editor.page().view.get().unwrap()) > Some(0.));
+    ui.clear_children(root);
+    settle(&mut ui);
+    come_back(&mut ui, &editor);
+    assert_eq!(look(&ui, &editor), before);
+    editor.focus(&mut ui);
+    insert(&mut ui, "er");
+    assert!(editor.line(120).contains("newer"));
+    ui.edit(EditCommand::Undo);
+    ui.edit(EditCommand::Undo);
+    assert_eq!(editor.text(), code, "the steps are there still");
+    assert!(ui.is_live(row(&editor, 120)), "the caret is in view");
+}
+
+#[test]
+fn what_the_app_does_to_an_editor_that_is_on_no_page_is_there_when_it_comes_back() {
+    let code = (0..200).map(|i| format!("line {i}")).collect::<Vec<_>>().join("\n");
+    let (mut ui, editor) = editor(&code);
+    ui.edit(EditCommand::Mark { text: "\u{4f60}".into(), selected: 3..3 });
+    let root = ui.root();
+    ui.clear_children(root);
+    come_back(&mut ui, &editor);
+    assert!(editor.0.get().buffer().composing.is_none(), "what was composed is a part of the code now");
+    assert_eq!(drawn_line(&ui, &editor, 0), "\u{4f60}line 0");
+    ui.clear_children(root);
+    editor.select(&mut ui, CodePlace::new(150, 0)..CodePlace::new(150, 4));
+    come_back(&mut ui, &editor);
+    assert_eq!(drawn_line(&ui, &editor, 150), "line 150");
+    ui.clear_children(root);
+    editor.set_text(&mut ui, "a\nb");
+    come_back(&mut ui, &editor);
+    assert_eq!((drawn_line(&ui, &editor, 0).as_str(), caret(&editor)), ("a", (0, 0)));
+    ui.clear_children(root);
+    ui.append(root, editor.el().w(300.).h(200.));
+    editor.focus(&mut ui);
+    insert(&mut ui, "c");
+    assert_eq!(drawn_line(&ui, &editor, 0), "ca", "it takes the keyboard before the first frame too");
+}
+
+#[test]
+fn of_two_editors_that_take_turns_in_one_place_each_keeps_its_code_and_its_steps() {
+    // Two new files: nothing but the handles tells them apart.
+    let editors = ["", ""].map(|code| Theme::light().code_editor("rust", code));
+    let shown = editors.clone();
+    let view = View::new(0, move |&at: &usize, _: &View<usize>| div().child(shown[at].el().w(300.).h(200.)));
+    let mut ui = ui_with(view.el());
+    let turn = |ui: &mut Ui, to: usize| {
+        view.update(ui, |at| *at = to);
+        settle(ui);
+        editors[to].focus(ui);
+    };
+    turn(&mut ui, 0);
+    insert(&mut ui, "one");
+    turn(&mut ui, 1);
+    assert_eq!((drawn_line(&ui, &editors[1], 0), editors[1].text()), (String::new(), String::new()));
+    insert(&mut ui, "two");
+    editors[0].insert(&mut ui, "!");
+    assert_eq!(drawn_line(&ui, &editors[1], 0), "two");
+    turn(&mut ui, 0);
+    assert_eq!((drawn_line(&ui, &editors[0], 0).as_str(), editors[1].text().as_str()), ("one!", "two"));
+    ui.edit(EditCommand::Undo);
+    ui.edit(EditCommand::Undo);
+    assert_eq!((editors[0].text(), editors[1].text()), (String::new(), "two".to_string()));
+}
+
+#[test]
+fn an_editor_that_a_view_makes_anew_while_the_user_types_goes_on_and_answers_to_the_new_handle() {
+    let last = Rc::new(RefCell::new(None));
+    let heard = Rc::new(RefCell::new(Vec::new()));
+    let (held, hear) = (last.clone(), heard.clone());
+    let view = View::new(0, move |_: &usize, view: &View<usize>| {
+        let (view, hear) = (view.clone(), hear.clone());
+        let editor = Theme::light().code_editor("rust", "ab").on_change(move |ui, editor| {
+            view.update(ui, |changes| *changes += 1);
+            // This draws the view while the call runs.
+            ui.layout();
+            hear.borrow_mut().push(editor.text());
+        });
+        held.replace(Some(editor.clone()));
+        div().child(editor.el().w(300.).h(200.))
+    });
+    let mut ui = ui_with(view.el());
+    let editor = || last.borrow().clone().expect("an editor");
+    editor().focus(&mut ui);
+    for letter in ["x", "y", "z"] {
+        insert(&mut ui, letter);
+    }
+    assert_eq!((drawn_line(&ui, &editor(), 0).as_str(), editor().text().as_str()), ("xyzab", "xyzab"));
+    assert_eq!(*heard.borrow(), ["xab", "xyab", "xyzab"]);
+    editor().undo(&mut ui);
+    ui.prepare();
+    assert_eq!((drawn_line(&ui, &editor(), 0).as_str(), view.read(|&n| n)), ("ab", 4));
 }

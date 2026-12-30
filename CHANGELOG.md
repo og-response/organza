@@ -65,6 +65,8 @@ and [ROADMAP.md](ROADMAP.md#done).
 - Six large widgets: `Theme::chart` with `Series` and `Theme::pie_chart`, `Theme::diff` with `DiffOptions`, `Theme::carousel`,
   `Theme::settings` with `SettingsPage` and `Setting`, `Theme::chat` with `ChatMessage`, and `Theme::dock` with `DockPanel` and
   a `DockLayout` that the app saves as a text.
+- A table, a tree and a code editor that the app keeps are as the user left them when they come back to the page, and those that
+  take turns in one place each keep their own rows, code and selection.
 - `El::on_move` follows the pointer over a node, and `Canvas::rounded_rect` draws a rectangle with round corners.
 - An overlay with an `Anchor` stays in the window also when its least width asks for more.
 - How a control looks while it is off or wrong: `El::disabled_opacity`, `El::invalid` with `Ui::set_invalid`, and
