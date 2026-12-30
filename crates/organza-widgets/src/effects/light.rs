@@ -102,10 +102,10 @@ impl Theme {
     /// use organza_widgets::Theme;
     ///
     /// fn plan(theme: &Theme) -> El {
-    ///     theme.spotlight_card(text("Team").text_color(theme.text)).w(240.)
+    ///     theme.lit_card(text("Team").text_color(theme.text)).w(240.)
     /// }
     /// ```
-    pub fn spotlight_card(&self, content: impl Into<El>) -> El {
+    pub fn lit_card(&self, content: impl Into<El>) -> El {
         let state = Rc::new(State::default());
         let radius = self.radius + 4.;
         let shared = Local::of(&state);
@@ -168,10 +168,10 @@ impl Theme {
     /// use organza_widgets::Theme;
     ///
     /// fn start(theme: &Theme) -> El {
-    ///     theme.magnetic(theme.primary_button("Get started"))
+    ///     theme.leaning(theme.primary_button("Get started"))
     /// }
     /// ```
-    pub fn magnetic(&self, el: impl Into<El>) -> El {
+    pub fn leaning(&self, el: impl Into<El>) -> El {
         let state = Rc::new(State::default());
         let shared = Local::of(&state);
         let (moved, left) = (shared.clone(), shared.clone());

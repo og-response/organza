@@ -130,6 +130,8 @@ pub(crate) struct Own {
     keeps_children: bool,
     /// How the app draws the letters of the text. See [`El::letter_effect`].
     pub(crate) letters: Option<crate::scene::LetterPaint>,
+    /// The animation of the widget. See [`El::animate_own`].
+    pub(crate) animation: Option<Box<Animation>>,
 }
 
 impl<S: 'static> View<S> {
@@ -435,6 +437,10 @@ impl Parts {
         self.own.as_ref().is_some_and(|own| own.keeps_children)
     }
 
+    fn has_own_animation(&self) -> bool {
+        self.own.as_ref().is_some_and(|own| own.animation.is_some())
+    }
+
     fn has_letters(&self) -> bool {
         self.own.as_ref().is_some_and(|own| own.letters.is_some())
     }
@@ -526,7 +532,14 @@ impl Kept {
             && kind(&old.input) == kind(&new.input)
             && glass(&old.handlers) == glass(&new.handlers)
             && old.keeps_children() == new.keeps_children()
-            && handed_on(old, new).0.iter().all(|(old, next)| old.fits(&***next))
+            && old.has_own_animation() == new.has_own_animation()
+            && {
+                let (pairs, left) = handed_on(old, new);
+                let locals = new.own.as_ref().map_or(0, |own| own.locals.len());
+                // The animation of a widget starts with its node, so another widget needs a node of its own.
+                let same = left.is_empty() && pairs.len() == locals;
+                pairs.iter().all(|(old, next)| old.fits(&***next)) && (same || !new.has_own_animation())
+            }
     }
 
     /// Whether the node looks like the one that `el` describes, to find out which of the elements without a key are new.
@@ -584,6 +597,7 @@ fn copy_of(parts: &Parts) -> Parts {
                 locals: own.locals.clone(),
                 keeps_children: own.keeps_children,
                 letters: own.letters.as_ref().map(|_| no_letters()),
+                animation: own.animation.as_deref().map(mark_of),
             })
         }),
     }
@@ -601,7 +615,7 @@ fn no_letters() -> crate::scene::LetterPaint {
 
 /// When and how an animation runs, without its call.
 fn mark_of(animation: &Animation) -> Box<Animation> {
-    Box::new(Animation { timing: animation.timing, looping: animation.looping, call: Box::new(|_, _, _| {}) })
+    Box::new(Animation { looping: animation.looping, ..Animation::new(animation.timing, |_, _, _| {}) })
 }
 
 /// What `handlers` say that is not a handler and that a setter or a selection depends on.
@@ -991,7 +1005,7 @@ impl Ui {
         *mark = new.as_ref().map(mark_of);
         match (old, new) {
             (Some(old), Some(new)) if (old.timing, old.looping) == (new.timing, new.looping) => {
-                if let Some(running) = self.timed.iter_mut().find(|t| t.node == id && t.call.is_some()) {
+                if let Some(running) = self.timed.iter_mut().find(|t| t.node == id && !t.own && t.call.is_some()) {
                     running.call = Some(new.call);
                 }
             }

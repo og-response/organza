@@ -193,7 +193,7 @@ impl Show<String> for Morph {
         self.spell(ui, &self.comes, &value);
         ui.set_access(root, |a| a.label = Some(value));
         let me = self.me.clone();
-        ui.animate(root, Timing::ease(Duration::from_secs_f32(TURN), Curve::Linear), move |ui, _, t| {
+        ui.animate_own(root, Timing::ease(Duration::from_secs_f32(TURN), Curve::Linear), move |ui, _, t| {
             me.upgrade().into_iter().for_each(|morph| morph.go(ui, t));
         });
     }

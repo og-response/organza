@@ -81,7 +81,7 @@ impl<P: Play> Show<String> for Playing<P> {
         self.now.set(Some(0.));
         ui.repaint(root);
         let me = self.me.clone();
-        ui.animate(root, self.timing(), move |ui, id, t| {
+        ui.animate_own(root, self.timing(), move |ui, id, t| {
             me.upgrade().into_iter().for_each(|playing| playing.go(ui, id, t));
         });
     }
@@ -113,5 +113,5 @@ pub(super) fn playing<P: Play>(value: Value<String>, play: P) -> El {
                 }
             }
         })
-        .animate(timing, move |ui, id, t| state.get().go(ui, id, t))
+        .animate_own(timing, move |ui, id, t| state.get().go(ui, id, t))
 }

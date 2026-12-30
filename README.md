@@ -83,7 +83,7 @@ dependencies. The full guide is in [docs/GUIDE.md](docs/GUIDE.md).
   sidebar, toolbar, status bar, breadcrumb, pages with numbers, stepper, tabs, accordion, carousel, settings page, dock with panels to move, table, tree, chart, diff, chat, split pane, card, divider, avatar, badge, key cap, progress bar,
   meter, rolling number, spinner, skeleton, callout, empty state, description list, context menu, command palette, dialog, popover, hover card,
   drawer, toasts, tooltip and scroll area, drawn from a `Theme` with light and dark values. Also texts that rise, come into focus, are
-  decoded or turn into each other, and effects at the pointer: a trail, a ring, sparks, a card with a light and a magnetic button. [What is ready here, in Blood and in gpui-component](docs/COMPONENTS.md).
+  decoded or turn into each other, and effects at the pointer: a trail, a ring, sparks, a card with a light and a button that leans to it. [What is ready here, in Blood and in gpui-component](docs/COMPONENTS.md).
 - **App**: a menu bar with App, Edit and Window menus, the app's own menus with
   shortcuts (`WindowOptions.menus`), `on_main` for updates
   from other threads, timers with `Ui::after` and `Ui::wake_at`, and `dark_appearance`.

@@ -3,7 +3,7 @@
 use std::cell::Cell;
 use std::time::Duration;
 
-use organza::{Color, Curve, El, Local, NodeId, Timing, Ui, text};
+use organza::{Color, Curve, El, Local, NodeId, Timing, Ui, div, text};
 
 use super::is_shown;
 use crate::Theme;
@@ -34,7 +34,7 @@ fn run(ui: &mut Ui, id: NodeId, at: Local<f32>) {
         }
         return ui.after(id, LOOK, move |ui, id| run(ui, id, at));
     }
-    ui.animate(id, Timing::ease(RUN, Curve::Linear), move |ui, id, t| {
+    ui.animate_own(id, Timing::ease(RUN, Curve::Linear), move |ui, id, t| {
         at.set(t);
         ui.repaint(id);
         if t >= 1. {
@@ -55,24 +55,27 @@ impl Theme {
 
     /// [`Theme::shimmer_text`] in the colour `rest` with a light in the colour `bright`.
     pub fn shimmer_text_in(&self, words: impl Into<String>, rest: Color, bright: Color) -> El {
-        let at = Local::new(AWAY);
-        let (shown, wide, next) = (at.clone(), Cell::new(0f32), Cell::new(0f32));
-        text(words)
+        let (at, wide) = (Local::new(AWAY), Local::new(0f32));
+        let (shown, held, next) = (at.clone(), wide.clone(), Cell::new(0f32));
+        let words = text(words)
             .local(&at)
+            .local(&wide)
             .letter_effect(move |letter| {
                 let (cell, line) = (letter.cell, letter.cell.h);
                 // How wide the lines are is known when all letters were drawn once, in the frame before.
                 if letter.index == 0 {
-                    wide.set(next.take());
+                    held.set(next.take());
                 }
                 next.set(next.get().max(cell.right()));
                 let reach = line * REACH;
-                let middle = shown.get() * (wide.get() + 2. * reach) - reach;
+                let middle = shown.get() * (held.get() + 2. * reach) - reach;
                 // It leans, so in a lower line it is further left.
                 let far = |x: f32| x + cell.y * 0.4 - middle;
                 letter.color = rest.lerp(bright, light(far(cell.x), reach));
                 letter.color_end = Some(rest.lerp(bright, light(far(cell.right()), reach)));
             })
-            .animate(Duration::ZERO, move |ui, id, _| run(ui, id, at.clone()))
+            .animate_own(Duration::ZERO, move |ui, id, _| run(ui, id, at.clone()));
+        // The app gets a box around it, so that a timer of its own does not take the place of the one here.
+        div().child(words)
     }
 }

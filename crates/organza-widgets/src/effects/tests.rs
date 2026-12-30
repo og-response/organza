@@ -3,7 +3,7 @@
 use std::time::{Duration, Instant};
 
 use organza::scene::{Instance, KIND_GLYPH, KIND_GRADIENT_GLYPH, KIND_QUAD, KIND_SHADOW};
-use organza::{Color, Cursor, El, Event, NodeId, Point, Role, Ui, View, div, point, text};
+use organza::{Color, Cursor, El, Event, NodeId, Point, Role, Ui, View, div, point, rgb, text};
 
 use super::follow::Spring;
 use super::{chance, words};
@@ -222,6 +222,10 @@ fn letters_grow_under_the_pointer_and_sink_back() {
     film.point_at(25., 200.);
     film.rest();
     assert!(same(&film.letters(), &rest));
+    film.ui.set_reduced_motion(true);
+    film.point_at(25., 15.);
+    film.go(0.);
+    assert!(same(&film.letters(), &near) && !film.ui.wants_frame(), "at once with reduced motion");
 }
 
 #[test]
@@ -335,7 +339,7 @@ fn a_click_sends_out_sparks_and_reaches_the_page() {
     let clicks = Value::new(0.);
     let counted = clicks.clone();
     let page = div().size_full().on_click(move |ui, _| counted.set(ui, counted.get() + 1.));
-    let mut film = Film::of(theme().click_sparks(page));
+    let mut film = Film::of(theme().press_burst(page));
     for n in 1..=2 {
         film.ui.dispatch(Event::MouseDown { pos: point(50., 60.) });
         film.ui.dispatch(Event::MouseUp { pos: point(50., 60.) });
@@ -352,7 +356,7 @@ fn a_click_sends_out_sparks_and_reaches_the_page() {
 
 #[test]
 fn a_light_follows_the_pointer_over_the_card() {
-    let mut film = Film::of(theme().spotlight_card(text("Team")).w(200.).h(100.));
+    let mut film = Film::of(theme().lit_card(text("Team")).w(200.).h(100.));
     let lit = |film: &Film| film.drawn(|i| i.kind == KIND_SHADOW && i.color >> 24 != 0);
     assert_eq!(lit(&film), []);
     film.point_at(60., 40.);
@@ -370,7 +374,7 @@ fn a_light_follows_the_pointer_over_the_card() {
 #[test]
 fn an_element_leans_towards_the_pointer_and_swings_back() {
     let button = div().w(100.).h(40.).on_click(|_, _| {});
-    let mut film = Film::of(div().flex_col().items_start().child(theme().magnetic(button)));
+    let mut film = Film::of(div().flex_col().items_start().child(theme().leaning(button)));
     let outer = child(&film.ui, widget(&film.ui), 0);
     let button = child(&film.ui, child(&film.ui, outer, 0), 0);
     let left = |film: &Film| film.ui.drawn_bounds(button).unwrap().x;
@@ -402,9 +406,9 @@ fn page(words: &str) -> El {
         .child(t.stream_text(words))
         .child(t.morph_text(words))
         .child(t.lens_text(words))
-        .child(t.spotlight_card(text(words.to_string())).w(200.))
-        .child(t.magnetic(t.button(words)));
-    t.pointer_ring(t.click_sparks(t.pointer_trail(content)))
+        .child(t.lit_card(text(words.to_string())).w(200.))
+        .child(t.leaning(t.button(words)));
+    t.pointer_ring(t.press_burst(t.pointer_trail(content)))
 }
 
 #[test]
@@ -477,4 +481,98 @@ fn words_and_dice() {
     assert!((0..1000).all(|k| (0. ..1.).contains(&chance(k))));
     let mean = (0..1000).map(chance).sum::<f32>() / 1000.;
     assert!((0.45..0.55).contains(&mean));
+}
+
+#[test]
+fn the_effects_at_the_pointer_take_the_colours_of_a_new_theme() {
+    type Wrap = fn(&Theme, El) -> El;
+    let all: [(&str, Wrap); 4] = [
+        ("ring", |t, page| t.pointer_ring(page)),
+        ("trail", |t, page| t.pointer_trail(page)),
+        ("sparks", |t, page| t.press_burst(page)),
+        ("light", |t, page| t.lit_card(page).size_full()),
+    ];
+    for (name, wrap) in all {
+        let view = View::new(false, move |&other, _| {
+            let focus = if other { rgb(0x00ff00) } else { rgb(0xff0000) };
+            wrap(&Theme { focus, warning: focus, background: focus, ..theme() }, div().size_full())
+        });
+        let mut film = Film::of(view.el());
+        for k in 0..6 {
+            film.point_at(100. + 9. * k as f32, 100.);
+            film.go(0.);
+        }
+        click(&mut film.ui, point(150., 100.));
+        film.go(0.05);
+        // The colours are red and green whatever their opacity.
+        let count = |film: &Film, of: usize| {
+            let own = |i: &Instance| {
+                [i.color, i.border_color].iter().any(|c| {
+                    let bytes = c.to_le_bytes();
+                    bytes[3] > 0 && bytes[of] == bytes[3] && bytes[1 - of] == 0 && bytes[2] == 0
+                })
+            };
+            film.drawn(own).len()
+        };
+        let found = [count(&film, 0), count(&film, 1)].iter().filter(|&&n| n > 0).count();
+        assert_eq!(found, 1, "{name} has one colour");
+        let first = usize::from(count(&film, 1) > 0);
+        view.update(&mut film.ui, |other| *other = true);
+        film.ui.prepare();
+        assert_eq!((count(&film, first), count(&film, 1 - first) > 0), (0, true), "{name} has the other one");
+    }
+}
+
+#[test]
+fn an_animation_of_the_app_on_the_same_element_stops_no_effect() {
+    let slow = Duration::from_millis(100);
+    // The light of a card goes on, and goes out when the pointer leaves.
+    let mut film = Film::of(theme().lit_card(text("Team")).w(200.).h(100.));
+    let card = widget(&film.ui);
+    film.point_at(60., 40.);
+    film.go(0.05);
+    film.ui.animate(card, slow, |_, _, _| {});
+    film.go(0.3);
+    film.point_at(300., 200.);
+    film.rest();
+    assert_eq!(film.drawn(|i| i.kind == KIND_SHADOW && i.color >> 24 != 0), []);
+
+    let mut film = Film::of(theme().lens_text("Point at me").text_size(20.));
+    let (rest, lens) = (film.letters(), widget(&film.ui));
+    film.point_at(25., 10.);
+    film.go(0.05);
+    film.ui.animate(lens, slow, |_, _, _| {});
+    film.go(0.05);
+    film.point_at(300., 200.);
+    film.rest();
+    assert!(same(&film.letters(), &rest));
+
+    let calls = Value::new(0.);
+    let counted = calls.clone();
+    let title = theme().reveal_text("Hello", Reveal::Rise);
+    let mut film = Film::of(title.animate(slow, move |ui, _, _| counted.set(ui, counted.get() + 1.)));
+    film.go(0.1);
+    assert!(!same(&film.letters(), &at_once(text("Hello"))), "it still comes in");
+    let title = widget(&film.ui);
+    film.ui.animate(title, slow, |_, _, _| {});
+    film.rest();
+    assert!(same(&film.letters(), &at_once(text("Hello"))) && calls.get() > 3.);
+}
+
+#[test]
+fn another_effect_in_the_place_of_one_plays_from_its_start() {
+    let view = View::new(0, |&n: &i32, _| match n {
+        0 => theme().reveal_text("Hello", Reveal::Rise),
+        1 => theme().decode_text("Hello"),
+        _ => theme().stream_text("Hello"),
+    });
+    let mut film = Film::of(view.el());
+    for n in [1, 2, 0] {
+        film.rest();
+        view.update(&mut film.ui, |s| *s = n);
+        film.go(0.05);
+        assert!(!same(&film.letters(), &at_once(text("Hello"))), "{n} plays");
+        film.rest();
+        assert!(same(&film.letters(), &at_once(text("Hello"))), "{n} ends");
+    }
 }

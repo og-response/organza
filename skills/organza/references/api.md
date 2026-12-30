@@ -153,6 +153,7 @@ A description of a node and its children, mounted once with `Ui::append`.
 - `.transition(timing: impl Into<Timing>)` Runs changes of paint over `timing`, such as hover paint.
 - `.enter_from(f: impl FnOnce(&mut Paint))` Starts the node from the paint `f` makes of its own, and moves it to its own paint with its transition.
 - `.animate(timing: impl Into<Timing>, f: impl FnMut(&mut Ui, NodeId, f32))` Calls `f` each frame with the position of `timing` from 0 to 1, from the node's first frame.
+- `.animate_own(timing: impl Into<Timing>, f: impl FnMut(&mut Ui, NodeId, f32))` Like `El::animate`, for a widget that moves something in an element that it gives to the app, which may animate that too.
 - `.animate_loop(timing: impl Into<Timing>, f: impl FnMut(&mut Ui, NodeId, f32))` Like `El::animate`, but starts over at the end of each round.
 - `.scale(scale: f32)` Moves the node by `scale` about the centre of its box, and everything in it.
 - `.rotate(degrees: f32)` Turns the node and everything in it by `degrees` clockwise about the centre of its box: its fill, border and shadows, its text, icons and images, and its children, with the cut of the node if it clips.
@@ -356,6 +357,9 @@ A retained tree of nodes built from `El`s, laid out, encoded into GPU instances 
 - `.animate(&mut self, id: NodeId, timing: impl Into<Timing>, f: impl FnMut(&mut Ui, NodeId, f32))` Calls `f` once a frame with the position of `timing`, from 0 at the first frame to 1 at the last.
 - `.animate_loop(&mut self, id: NodeId, timing: impl Into<Timing>, f: impl FnMut(&mut Ui, NodeId, f32))` Like `Ui::animate`, but starts over at the end of each round and goes on until `Ui::stop_animation`.
 - `.stop_animation(&mut self, id: NodeId)` Ends the timed animation of the node.
+- `.animate_own(&mut self, id: NodeId, timing: impl Into<Timing>, f: impl FnMut(&mut Ui, NodeId, f32))` Like `Ui::animate`, for a widget that moves something in an element that it gives to the app.
+- `.animate_own_loop(&mut self, id: NodeId, timing: impl Into<Timing>, f: impl FnMut(&mut Ui, NodeId, f32))` Like `Ui::animate_own`, but starts over at the end of each round, as `Ui::animate_loop` does, and goes on until `Ui::stop_own_animation`.
+- `.stop_own_animation(&mut self, id: NodeId)` Ends the animation that `Ui::animate_own` or `Ui::animate_own_loop` has started.
 - `.set_reduced_motion(&mut self, reduced: bool)` Turns reduced motion on or off.
 - `.reduced_motion(&self) -> bool` Whether reduced motion is on.
 - `Ui::new(text: Box<dyn TextBackend>, viewport: Size, scale: f32, root: El) -> Ui` Builds a tree with `root` as the page, for a window of `viewport` logical pixels at `scale` device pixels per logical pixel.
@@ -1538,11 +1542,11 @@ The colours, corner radius and text size that the widgets are drawn with.
 - `.open_drawer(&self, ui: &mut Ui, side: DrawerSide, content: El) -> NodeId` Opens a drawer with `content` that slides in from `side` over the dimmed page: for a menu, the parts of an item or filters.
 - `.pointer_trail(&self, page: impl Into<El>) -> El` `page` with a trail behind the pointer, which is thin at its end and gone a third of a second later.
 - `.pointer_ring(&self, page: impl Into<El>) -> El` `page` with a ring that follows the pointer on a spring.
-- `.click_sparks(&self, page: impl Into<El>) -> El` `page` on which each click sends out sparks.
+- `.press_burst(&self, page: impl Into<El>) -> El` `page` on which each click sends out sparks.
 - `.decode_text(&self, value: impl Into<Value<String>>) -> El` A text that is found out: its letters run through others, and one after the other stops at the right one.
 - `.lens_text(&self, words: impl Into<String>) -> El` A text whose letters grow towards the pointer, as if it held a lens over them, in the colour of the theme's focus.
-- `.spotlight_card(&self, content: impl Into<El>) -> El` A card, as `Theme::card` is, on which a soft light follows the pointer, and lights its border where it is near.
-- `.magnetic(&self, el: impl Into<El>) -> El` Has `el` lean towards the pointer while that is over it, and swing back when it leaves, as if one drew the other.
+- `.lit_card(&self, content: impl Into<El>) -> El` A card, as `Theme::card` is, on which a soft light follows the pointer, and lights its border where it is near.
+- `.leaning(&self, el: impl Into<El>) -> El` Has `el` lean towards the pointer while that is over it, and swing back when it leaves, as if one drew the other.
 - `.morph_text(&self, value: impl Into<Value<String>>) -> El` A text that turns into the next one: the letters that both have glide to their new places, the others go and come.
 - `.morph_code(&self, lang: &str, code: impl Into<Value<String>>) -> El` Code in the colours of its language that turns into the next version of it, for a tour or a lesson: the words that both have glide to their new lines.
 - `.reveal_text(&self, value: impl Into<Value<String>>, how: Reveal) -> El` A text that comes on the page as `how` says: its letters rise, come into focus, pop up or fly together.

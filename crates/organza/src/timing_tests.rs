@@ -1206,3 +1206,34 @@ fn reduced_motion_does_not_shorten_a_timer() {
     frame(&mut ui, t0 + ms(100));
     assert_eq!(shown(&ui, id).opacity, 1.);
 }
+
+#[test]
+fn the_animation_of_a_widget_and_that_of_the_app_run_beside_each_other() {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let log = |name: &'static str| {
+        let seen = seen.clone();
+        move |_: &mut Ui, _: NodeId, _: f32| seen.borrow_mut().push(name)
+    };
+    let slow = Duration::from_secs(1);
+    let el = div().animate_own(slow, log("own")).animate(slow, log("app"));
+    let mut ui = Ui::new(Box::new(crate::text::FakeText::default()), size(100., 100.), 1., div().child(el));
+    let id = ui.children(ui.root())[0];
+    let mut frame = |ui: &mut Ui| {
+        ui.prepare();
+        let mut names = seen.take();
+        names.sort_unstable();
+        names
+    };
+    assert_eq!(frame(&mut ui), ["app", "own"]);
+    ui.animate(id, slow, log("next"));
+    assert_eq!(frame(&mut ui), ["next", "own"]);
+    ui.animate_own_loop(id, slow, log("loop"));
+    ui.stop_animation(id);
+    assert_eq!(frame(&mut ui), ["loop"]);
+    ui.animate(id, slow, log("app"));
+    ui.stop_own_animation(id);
+    assert_eq!(frame(&mut ui), ["app"]);
+}

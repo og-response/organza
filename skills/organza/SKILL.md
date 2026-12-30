@@ -138,7 +138,7 @@ These open over the page, from a handler: `open_confirm(ui, Confirm::new("Delete
 
 Texts that move, for one or two places on a page: `reveal_text("Hello", Reveal::Focus)` `decode_text(value)` `stream_text(value)` for the
 answer of a language model `shimmer_text("Thinking…")` `morph_text(value)` `morph_code("rust", value)` `lens_text("Hello")`. At the
-pointer: `pointer_ring(page)` `pointer_trail(page)` `click_sparks(page)` around a page, `spotlight_card(content)` and `magnetic(button)`.
+pointer: `pointer_ring(page)` `pointer_trail(page)` `press_burst(page)` around a page, `lit_card(content)` and `leaning(button)`.
 An effect of your own is `text("…").letter_effect(|letter| …)`.
 
 Those that hold a state (a checkbox, a slider, tabs, a progress bar) take a plain value, or a `Value` that the app reads and

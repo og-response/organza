@@ -17,6 +17,8 @@ trait Drawn: 'static {
     /// Moves on by so many seconds, or to the end when that is `None`. Returns whether something still moves.
     fn step(&self, secs: Option<f32>) -> bool;
     fn draw(&self, c: &mut Canvas);
+    /// Takes the colours of `next`, with which a view has drawn this again.
+    fn take(&self, next: &Self);
 }
 
 /// The state with the canvas that it is drawn on.
@@ -27,7 +29,10 @@ struct Over<S> {
 }
 
 impl<S: Drawn> Lasting for Over<S> {
-    fn go_on(self: &Rc<Self>, _: &mut Ui, _: &Rc<Self>) {}
+    fn go_on(self: &Rc<Self>, _: &mut Ui, next: &Rc<Self>) {
+        // The canvas is drawn again anyway, as it has a new painter.
+        self.state.take(&next.state);
+    }
 }
 
 type Shared<S> = Local<Rc<Over<S>>>;
@@ -70,8 +75,8 @@ const STROKES: usize = 56;
 struct Trail {
     /// Where the pointer was, the oldest first, and how long ago in seconds.
     points: RefCell<Vec<(Point, f32)>>,
-    color: Color,
-    tail: Color,
+    /// At the pointer and at the end.
+    colors: Cell<[Color; 2]>,
 }
 
 /// The place `t` of the way from `b` to `c` on a smooth curve through all four.
@@ -100,6 +105,7 @@ impl Drawn for Trail {
             return;
         }
         let last = points.len() - 1;
+        let [color, tail] = self.colors.get();
         let sample = |s: f32| {
             let s = s * last as f32;
             let k = (s as usize).min(last - 1);
@@ -113,9 +119,13 @@ impl Drawn for Trail {
             let next = sample(k as f32 / STROKES as f32);
             // It gets thin and changes its colour rather than fade, as strokes that show through would show their joints.
             let fresh = next.1.clamp(0., 1.);
-            c.line(before.0, next.0, WIDE * fresh * fresh.sqrt(), self.tail.lerp(self.color, fresh));
+            c.line(before.0, next.0, WIDE * fresh * fresh.sqrt(), tail.lerp(color, fresh));
             before = next;
         }
+    }
+
+    fn take(&self, next: &Self) {
+        self.colors.set(next.colors.get());
     }
 }
 
@@ -142,7 +152,7 @@ struct Shape {
 
 struct Ring {
     shape: Cell<Shape>,
-    color: Color,
+    color: Cell<Color>,
 }
 
 impl Ring {
@@ -199,12 +209,16 @@ impl Drawn for Ring {
         let (w, h) = ((s.w.now * s.press.now).max(0.), (s.h.now * s.press.now).max(0.));
         let r = Rect::new(s.x.now - w / 2., s.y.now - h / 2., w, h);
         let round = |r: f32| Corners { tl: r, tr: r, br: r, bl: r };
-        let frames = s.frames.now.clamp(0., 1.);
-        c.rounded_rect(r, round(s.radius.now), self.color.opacity(power * (0.08 + 0.04 * frames)));
-        c.outline(r, round(s.radius.now), 1.5, self.color.opacity(power * 0.9));
+        let (frames, color) = (s.frames.now.clamp(0., 1.), self.color.get());
+        c.rounded_rect(r, round(s.radius.now), color.opacity(power * (0.08 + 0.04 * frames)));
+        c.outline(r, round(s.radius.now), 1.5, color.opacity(power * 0.9));
         let dot = 2.5 * (1. - frames);
         let at = Rect::new(s.dot.x - dot, s.dot.y - dot, 2. * dot, 2. * dot);
-        c.rounded_rect(at, round(dot), self.color.opacity(power));
+        c.rounded_rect(at, round(dot), color.opacity(power));
+    }
+
+    fn take(&self, next: &Self) {
+        self.color.set(next.color.get());
     }
 }
 
@@ -217,7 +231,7 @@ struct Sparks {
     /// Where the clicks were, how long ago, and a number for each.
     clicks: RefCell<Vec<(Point, f32, usize)>>,
     count: Cell<usize>,
-    colors: [Color; 2],
+    colors: Cell<[Color; 2]>,
 }
 
 impl Drawn for Sparks {
@@ -233,10 +247,11 @@ impl Drawn for Sparks {
     }
 
     fn draw(&self, c: &mut Canvas) {
+        let colors = self.colors.get();
         for &(at, age, seed) in self.clicks.borrow().iter() {
             let t = age / FLY;
             let ripple = ease_out(part(t, 0., 0.8));
-            let faint = self.colors[0].opacity(0.35 * (1. - part(t, 0.1, 0.8)));
+            let faint = colors[0].opacity(0.35 * (1. - part(t, 0.1, 0.8)));
             c.arc(at, 4. + 16. * ripple, 0., TAU, 1.5, faint);
             for k in 0..SPARKS {
                 let dice = |n: usize| chance(seed * 97 + k * 7 + n);
@@ -246,9 +261,13 @@ impl Drawn for Sparks {
                 // Its end sets off later than its tip, and catches up with it.
                 let place = |r: f32| point(at.x + cos * r, at.y + sin * r);
                 let (tip, end) = (6. + far * ease_out(t), 6. + far * ease_out(part(t, 0.18, 1.)));
-                c.line(place(end), place(tip), 2.4 * (1. - t).sqrt(), self.colors[k % 2]);
+                c.line(place(end), place(tip), 2.4 * (1. - t).sqrt(), colors[k % 2]);
             }
         }
+    }
+
+    fn take(&self, next: &Self) {
+        self.colors.set(next.colors.get());
     }
 }
 
@@ -265,8 +284,10 @@ impl Theme {
     /// clicks, and asks for frames only while the pointer moves. With reduced motion there is none, and a finger draws none.
     /// It fills what it is in, as a page does.
     pub fn pointer_trail(&self, page: impl Into<El>) -> El {
-        let trail =
-            Trail { points: RefCell::default(), color: self.focus, tail: self.focus.lerp(self.background, 0.75) };
+        let trail = Trail {
+            points: RefCell::default(),
+            colors: Cell::new([self.focus, self.focus.lerp(self.background, 0.75)]),
+        };
         let (el, shared) = over(page.into(), trail);
         el.on_move(move |ui, _, at| {
             if ui.reduced_motion() || ui.pointer_is_finger() {
@@ -288,11 +309,11 @@ impl Theme {
     /// use organza_widgets::Theme;
     ///
     /// fn page(theme: &Theme, content: El) -> El {
-    ///     theme.pointer_ring(theme.click_sparks(content))
+    ///     theme.pointer_ring(theme.press_burst(content))
     /// }
     /// ```
     pub fn pointer_ring(&self, page: impl Into<El>) -> El {
-        let (el, shared) = over(page.into(), Ring { shape: Cell::default(), color: self.focus });
+        let (el, shared) = over(page.into(), Ring { shape: Cell::default(), color: Cell::new(self.focus) });
         let (left, pressed) = (shared.clone(), shared.clone());
         el.on_move(move |ui, id, at| {
             if !ui.pointer_is_finger() {
@@ -323,8 +344,9 @@ impl Theme {
 
     /// `page` on which each click sends out sparks. It takes no clicks from the page, and asks for frames only while they
     /// fly. With reduced motion there are none. It fills what it is in, as a page does.
-    pub fn click_sparks(&self, page: impl Into<El>) -> El {
-        let sparks = Sparks { clicks: RefCell::default(), count: Cell::new(0), colors: [self.focus, self.warning] };
+    pub fn press_burst(&self, page: impl Into<El>) -> El {
+        let sparks =
+            Sparks { clicks: RefCell::default(), count: Cell::new(0), colors: Cell::new([self.focus, self.warning]) };
         let (el, shared) = over(page.into(), sparks);
         el.on_any_press(move |ui, _, press| {
             if press.button != PointerButton::Primary || ui.reduced_motion() {

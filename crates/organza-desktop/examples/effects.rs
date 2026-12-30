@@ -98,7 +98,7 @@ fn page(ui: &mut Ui) -> Parts {
         state.set(ui, STATES[step.get() % STATES.len()].into());
         code.set(ui, CODE[step.get() % CODE.len()].into());
     });
-    let next = theme.magnetic(next.slot(&parts.next));
+    let next = theme.leaning(next.slot(&parts.next));
     let right = div().flex_col().gap(24.).items_start().child(morph).child(next);
 
     let card = |k: usize, name: &str, about: &str| {
@@ -107,7 +107,7 @@ fn page(ui: &mut Ui) -> Parts {
             .gap(6.)
             .child(text(name).text_size(17.).font_weight(600).text_color(theme.text))
             .child(text(about).text_size(14.).line_height(20.).text_color(theme.muted));
-        theme.spotlight_card(words).slot(&parts.cards[k]).flex_1().h(118.)
+        theme.lit_card(words).slot(&parts.cards[k]).flex_1().h(118.)
     };
     let cards = div()
         .flex_row()
@@ -124,7 +124,7 @@ fn page(ui: &mut Ui) -> Parts {
         .bg(theme.background)
         .child(div().flex_row().justify_between().child(left).child(right))
         .child(cards);
-    let page = theme.pointer_ring(theme.click_sparks(theme.pointer_trail(content)));
+    let page = theme.pointer_ring(theme.press_burst(theme.pointer_trail(content)));
     let id = ui.append(ui.root(), page).expect("the root takes the page");
     write_on(ui, id, answer, 0);
     parts

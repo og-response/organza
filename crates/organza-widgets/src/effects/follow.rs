@@ -63,7 +63,7 @@ pub(super) fn run(
 ) {
     if ui.reduced_motion() {
         moves.0.set(false);
-        ui.stop_animation(id);
+        ui.stop_own_animation(id);
         step(ui, id, None);
         return;
     }
@@ -72,11 +72,11 @@ pub(super) fn run(
     }
     let (moves, last) = (moves.clone(), Cell::new(None::<f32>));
     // The place in a loop of a second tells how long it is since the last frame.
-    ui.animate_loop(id, Timing::ease(Duration::from_secs(1), Curve::Linear), move |ui, id, t| {
+    ui.animate_own_loop(id, Timing::ease(Duration::from_secs(1), Curve::Linear), move |ui, id, t| {
         let since = last.replace(Some(t)).map_or(0., |last| (t - last).rem_euclid(1.).min(LONGEST));
         if !step(ui, id, (!ui.reduced_motion()).then_some(since)) {
             moves.0.set(false);
-            ui.stop_animation(id);
+            ui.stop_own_animation(id);
         }
     });
 }

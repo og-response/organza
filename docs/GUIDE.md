@@ -880,7 +880,8 @@ what it changes shows in that frame. `Ui::animate_loop` starts over at the end
 of each round and goes on until `stop_animation`. A node has one timed animation,
 and a new one replaces it. Removing the node ends it too. A hidden node's loop
 goes on and keeps asking for frames, so stop it with `stop_animation`.
-`El::animate` and `El::animate_loop` start one when the node is built.
+`El::animate` and `El::animate_loop` start one when the node is built. A widget of your own that moves something in the element it
+gives to an app takes `El::animate_own` or `Ui::animate_own`: that runs beside the one of the app.
 
 ```rust
 use std::time::Duration;
@@ -2463,18 +2464,18 @@ as on `text`. Use one or two on a page, for what matters most there.
 
 Three wrap a page and draw over it, and take no press from it: `Theme::pointer_trail(page)` leaves a trail behind the pointer,
 `Theme::pointer_ring(page)` has a ring follow it on a spring, which frames each button it comes to, and
-`Theme::click_sparks(page)` sends out sparks at each click. Two are for one element: `Theme::spotlight_card(content)` is a card
-that a light follows, also on its border, and `Theme::magnetic(button)` leans towards the pointer.
+`Theme::press_burst(page)` sends out sparks at each click. Two are for one element: `Theme::lit_card(content)` is a card
+that a light follows, also on its border, and `Theme::leaning(button)` leans towards the pointer.
 
 ```rust
 use organza::{El, div, text};
 use organza_widgets::Theme;
 
 fn page(theme: &Theme) -> El {
-    let card = theme.spotlight_card(text("Team plan").text_color(theme.text)).w(240.);
-    let start = theme.magnetic(theme.primary_button("Get started").on_click(|_, _| println!("start")));
+    let card = theme.lit_card(text("Team plan").text_color(theme.text)).w(240.);
+    let start = theme.leaning(theme.primary_button("Get started").on_click(|_, _| println!("start")));
     let page = div().size_full().flex_col().items_start().gap(24.).p(32.).child(card).child(start);
-    theme.pointer_ring(theme.click_sparks(page))
+    theme.pointer_ring(theme.press_burst(page))
 }
 ```
 

@@ -1330,7 +1330,7 @@ impl Ui {
             key: _,
             own,
         } = *el.0;
-        let letters = own.and_then(|own| own.letters);
+        let (letters, own_animation) = own.map_or((None, None), |own| (own.letters, own.animation));
         let focusable = focusable || input.is_some();
         let (children, input) = match input {
             Some(spec) => {
@@ -1458,7 +1458,7 @@ impl Ui {
         for slot in &slots {
             slot.set(Some(self.id(idx)));
         }
-        if let Some(animation) = animation {
+        for animation in [animation, own_animation].into_iter().flatten() {
             self.start_timed(self.id(idx), *animation);
         }
         if self.nodes[idx as usize].rare.handlers.as_ref().is_some_and(|h| h.on_metrics.is_some()) {
