@@ -4619,7 +4619,7 @@ fn prepare_bench() {
 #[test]
 fn a_node_pays_one_pointer_for_what_it_does_not_have() {
     assert_eq!(std::mem::size_of::<crate::tree::RareBox>(), 8);
-    assert_eq!(std::mem::size_of::<crate::tree::Node>(), 408);
+    assert_eq!(std::mem::size_of::<crate::tree::Node>(), 368);
     let (plain, button, field) = (Slot::default(), Slot::default(), Slot::default());
     let page = View::new(0, {
         let (plain, button, field) = (plain.clone(), button.clone(), field.clone());
