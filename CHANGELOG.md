@@ -28,6 +28,7 @@ and [ROADMAP.md](ROADMAP.md#done).
   `Theme::empty_state`. `Tone` says what a badge or a callout is about. None asks for a frame at rest.
 - A program for shipping is smaller: 1.22 MB in place of 1.66 MB on macOS for `organza-perf`, and 1.70 MB in place of 2.49 MB
   on Linux. The guide has the [settings](docs/GUIDE.md#a-smaller-program-file).
+- Markdown is read in about a third less time.
 - `WindowOptions::max_fps` gives the rate that it says: a frame that came a little late no longer moves all later ones.
 - On macOS 14 and later a long animation wakes the program about once a frame, and not twice: Metal's own display link
   paces it.

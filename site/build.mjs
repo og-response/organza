@@ -472,7 +472,7 @@ const BLOOD = {
   memory: ["Memory", "MB", "The physical footprint of a window that has nothing to do.", () => bloodRows("Memory at rest")],
   start: ["Start", "ms", "From the start of the program to its window, slowed down ten times. The five runs of each overlap, so nobody wins.", () => bloodRows("From the start to the window")],
   opening: ["CPU", "ms", "CPU time of all cores together, up to three seconds after the window shows. The five runs of each overlap, so nobody wins.", () => bloodRows("CPU time up to three seconds")],
-  program: ["Program", "MB", "A release build. Built for size, the one of Organza has 1.20 MB.", () => bloodRows("Program file")],
+  program: ["Program", "MB", "A release build. Built for size, the one of Organza has 1.21 MB.", () => bloodRows("Program file")],
 };
 const bloodRace = (...names) => {
   const rows = names.map((name) => {

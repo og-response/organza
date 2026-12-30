@@ -120,12 +120,12 @@ measurement of all sides shows it, not when the code changes.
 | macOS, from the start to the window | Blood | 193 ms | 179 | inside the spread |
 | macOS, peak memory at the start | Blood | 188.5 MB | 191.6 | equal; 35 MB at rest, so most of it is given back |
 | macOS, wake-ups in a window that animates | Blood | 1.2 a frame | 1.1 | nearly equal since 30 December, when Metal's display link took over; before it was 2.2 |
-| Linux, program file | Blood | 2.49 MB | 1.73 MB | behind on 30 December; Blood's needs a library of 9.33 MB beside it. On macOS and Windows Organza's is 5–7 % smaller |
+| Checking the nine scenes again after a changed text | Blood | 240–468 ms | 42–242 ms | the time of Rust, with little of Organza's. A development build on Windows too, 2.2 s against 1.5: see [Building](docs/COMPARISON-BLOOD.md#building) |
+| Reading fifteen long documents in Markdown | Blood | 144–188 ms | 83–87 ms | 1.7 to 2.2 times behind on 30 December, and about level with the crate `pulldown-cmark`. On an M5 Max an answer of 10 KB takes 0.03 ms |
 | A browser, iOS and Android | Blood | new, used in Chrome and in the simulators | there before | a real phone not tried, nor a screen reader by hand |
 | Windows, an integrated GPU, GPU time in Spinner, ScrollSidebar, ScrollPage | GPUI Fast | 2–4 % more | | behind on 22 December, before a frame drew only what changed; not measured again, as the PC of 30 December has its integrated GPU turned off |
 | Windows, a card of its own, GPU time in ScrollPage, ScrollList, ScrollSidebar | both | 190–194 µs | 192–212 | 3–10 % ahead on 30 December, which is about the spread |
 | Windows, peak working set, no window | both | 145–188 MiB | 27–131, 42–56 | an old build on wgpu, and only Organza held a device; not measured again. With a window Organza's peak is the lowest: 55 MB on WARP against 197 and 109 |
-| Linux, frames a second, software GPU | GPUI Fast | 58–59 | 60–63 | nearly equal on 30 December: 60 are asked for, and Organza misses one or two |
 
 Start time against GPUI Fast and GPUI is measured on Windows alone, where Organza is ahead.
 

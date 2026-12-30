@@ -129,6 +129,9 @@ the same scenes in a window, with every program read from outside:
 | GPU memory at rest, dedicated and shared, MB | 22.0 + 0.7 | 34.1 + 1.5 | 29.8 + 1.2 |
 | Program file, MB | 2.1 | 21.8 | 10.1 |
 
+The program is a `release` build of 22 December. Built as [an app that ships](docs/GUIDE.md#a-smaller-program-file) it has
+1.32 MB on Windows, 1.23 MB on macOS and 1.70 MB on Linux.
+
 Organza draws all 240 frames a second in the seven scenes that ask for them, and takes 1.2 to 3.4
 times less GPU time than GPUI Fast. On an integrated GPU, measured before its last change, it took
 2–4 % more in the three simplest scenes. [BENCHMARKS.md](BENCHMARKS.md#on-windows-with-a-window-and-a-gpu-against-gpui-fast-and-gpui) has every scene, an integrated GPU,
