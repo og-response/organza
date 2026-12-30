@@ -296,7 +296,7 @@ fn lay_out(ui: &mut Ui, n: u32, inputs: &LayoutInput, mut frame: Frame, lists: &
 fn place_children(ui: &Ui, n: u32, gap: Size<f32>, lists: &mut GridScratch) {
     let GridScratch { items, tracks, spans, cells, busy, .. } = lists;
     let node = &ui.nodes[n as usize];
-    let grid = node.grid.as_deref().expect("a grid container has tracks");
+    let grid = node.rare.grid.as_deref().expect("a grid container has tracks");
     let kids = node.children.iter().copied().filter(|&c| in_flow(ui, c));
     spans.clear();
     spans.extend(kids.clone().map(|c| span_of(ui, c)));
@@ -323,7 +323,7 @@ fn in_flow(ui: &Ui, child: u32) -> bool {
 }
 
 fn span_of(ui: &Ui, child: u32) -> Span {
-    match ui.nodes[child as usize].grid.as_deref() {
+    match ui.nodes[child as usize].rare.grid.as_deref() {
         Some(g) => Span { cols: g.col_span as usize, rows: g.row_span as usize, start: g.col_start as usize },
         None => Span { cols: 1, rows: 1, start: 0 },
     }

@@ -265,7 +265,7 @@ impl Ui {
     /// with [`crate::El::on_drag`]. A finger moves such a node, and scrolls all else.
     pub fn drags_at(&self, p: Point) -> bool {
         let hit = self.hit_test(p).map_or(NONE, |id| id.idx);
-        self.nearest(hit, |n| n.handlers.as_ref().is_some_and(|h| h.on_drag.is_some())) != NONE
+        self.nearest(hit, |n| n.rare.handlers.as_ref().is_some_and(|h| h.on_drag.is_some())) != NONE
     }
 
     /// The topmost node under `p`, disabled or not.
@@ -457,7 +457,7 @@ impl Ui {
         let typed = self.press_text(hit, pos, count);
         let selecting = self.press_selection(hit, pos, count);
         self.pressed = self.clickable(hit);
-        let pressing = self.set_active_node(self.nearest(hit, |n| n.active.is_some()));
+        let pressing = self.set_active_node(self.nearest(hit, |n| n.rare.active.is_some()));
         let dragging = self.start_node_drag(hit, pos);
         let carrying = self.press_value(hit, pos);
         self.pressed != NONE || pressing || focused || typed || selecting || dragging || carrying
@@ -471,7 +471,7 @@ impl Ui {
             // A handler may have removed the nodes above its own.
             let Some(n) = self.resolve(id) else { break };
             at = self.parent(id);
-            if !self.nodes[n as usize].handlers.as_ref().is_some_and(|h| h.on_press.is_some()) {
+            if !self.nodes[n as usize].rare.handlers.as_ref().is_some_and(|h| h.on_press.is_some()) {
                 continue;
             }
             let local = self.local_point(n, pos).unwrap_or(pos);
@@ -553,7 +553,7 @@ impl Ui {
     }
 
     fn clickable(&self, n: u32) -> u32 {
-        self.nearest(n, |node| node.handlers.as_ref().is_some_and(|h| h.on_click.is_some()))
+        self.nearest(n, |node| node.rare.handlers.as_ref().is_some_and(|h| h.on_click.is_some()))
     }
 
     /// The pointer shape under the pointer: the nearest node that sets one.
@@ -598,13 +598,13 @@ impl Ui {
         if old != NONE {
             *flag(&mut self.nodes[old as usize]) = false;
             // A transition cut short may leave its opacity unencoded, so children are encoded again.
-            let was_animating = self.nodes[old as usize].anim.is_some();
+            let was_animating = self.nodes[old as usize].rare.anim.is_some();
             self.transition_to(old, old_from);
             self.queue_paint_change(old, was_animating);
         }
         if new != NONE {
             *flag(&mut self.nodes[new as usize]) = true;
-            let was_animating = self.nodes[new as usize].anim.is_some();
+            let was_animating = self.nodes[new as usize].rare.anim.is_some();
             self.transition_to(new, new_from);
             self.queue_paint_change(new, was_animating);
         }
@@ -616,7 +616,7 @@ impl Ui {
     /// frame does at its draw.
     pub(crate) fn link_at(&self, n: u32, pos: Point) -> Option<usize> {
         let node = &self.nodes[n as usize];
-        node.handlers.as_ref()?.on_span.as_ref()?;
+        node.rare.handlers.as_ref()?.on_span.as_ref()?;
         let t = node.text.as_deref()?;
         let content = node.content_box(Point::default());
         if t.spans.is_empty() || t.lines_width != t.wrap_width(content.w) {
@@ -634,7 +634,7 @@ impl Ui {
     /// Lays out the lines of the text `n` for its box if it has an `on_span_click` handler and
     /// they are not: the box may be sized without them, and they are made when it is drawn.
     fn ready_links(&mut self, n: u32) {
-        if !self.nodes[n as usize].handlers.as_ref().is_some_and(|h| h.on_span.is_some()) {
+        if !self.nodes[n as usize].rare.handlers.as_ref().is_some_and(|h| h.on_span.is_some()) {
             return;
         }
         let Ui { nodes, text, shapes, frame, work, .. } = self;
@@ -690,11 +690,12 @@ impl Ui {
         slot: fn(&mut Handlers) -> &mut Option<Box<H>>,
         call: impl FnOnce(&mut Ui, NodeId, &mut H) -> R,
     ) -> Option<R> {
-        let mut handler = self.nodes[n as usize].handlers.as_mut().and_then(|h| slot(h).take())?;
+        let handlers = self.nodes[n as usize].rare.get_mut()?.handlers.as_mut()?;
+        let mut handler = slot(handlers).take()?;
         let id = self.id(n);
         let out = call(self, id, &mut *handler);
         if self.is_live(id)
-            && let Some(h) = self.nodes[n as usize].handlers.as_mut()
+            && let Some(h) = self.nodes[n as usize].rare.get_mut().and_then(|r| r.handlers.as_mut())
         {
             slot(h).get_or_insert(handler);
         }
@@ -705,7 +706,7 @@ impl Ui {
     /// handler. Returns whether one started.
     fn start_node_drag(&mut self, hit: u32, pos: Point) -> bool {
         self.end_node_drag(pos);
-        let n = self.nearest(hit, |n| n.handlers.as_ref().is_some_and(|h| h.on_drag.is_some()));
+        let n = self.nearest(hit, |n| n.rare.handlers.as_ref().is_some_and(|h| h.on_drag.is_some()));
         if n == NONE {
             return false;
         }
@@ -763,7 +764,7 @@ impl Ui {
         let mut chain = Vec::new();
         let mut n = at.map_or(NONE, |id| id.idx);
         while n != NONE {
-            if self.nodes[n as usize].handlers.as_deref().is_some_and(has) {
+            if self.nodes[n as usize].rare.handlers.as_deref().is_some_and(has) {
                 chain.push(self.id(n));
             }
             n = self.nodes[n as usize].parent;
@@ -782,7 +783,7 @@ impl Ui {
     pub(crate) fn update_hover(&mut self) -> bool {
         let hit = self.pointer.and_then(|p| self.hit_test(p));
         self.update_enter(hit);
-        let target = hit.map_or(NONE, |hit| self.nearest(hit.idx, |n| n.hover.is_some()));
+        let target = hit.map_or(NONE, |hit| self.nearest(hit.idx, |n| n.rare.hover.is_some()));
         if target == self.hovered {
             return false;
         }

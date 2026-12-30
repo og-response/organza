@@ -762,7 +762,7 @@ impl Ui {
         if kept.parts.keeps_children() {
             kept.children.clear();
         }
-        let field = usize::from(node.input.is_some());
+        let field = usize::from(node.rare.input.is_some());
         for (child, &c) in kept.children.iter_mut().zip(&node.children[field..]) {
             self.note_ids(child, c);
         }
@@ -820,8 +820,8 @@ impl Ui {
         let id = self.id(n);
         self.change_handlers(n, old.handlers.as_deref(), new);
         if new.transition != old.transition {
-            self.nodes[n as usize].transition = new.transition.clone();
-            if new.transition.is_none() && self.nodes[n as usize].anim.take().is_some() {
+            self.nodes[n as usize].rare.transition = new.transition.clone();
+            if new.transition.is_none() && self.nodes[n as usize].rare.anim.take().is_some() {
                 self.animating.retain(|&x| x != n);
                 self.queue_paint_change(n, true);
             }
@@ -852,13 +852,13 @@ impl Ui {
             self.set_icon(id, icon);
         }
         if let Some(painter) = new.painter.replace(no_painter()) {
-            self.nodes[n as usize].painter = Some(painter);
+            self.nodes[n as usize].rare.painter = Some(painter);
             self.queue_paint(n);
         } else {
             new.painter = None;
         }
         if new.grid != old.grid {
-            self.nodes[n as usize].grid = new.grid.clone();
+            self.nodes[n as usize].rare.grid = new.grid.clone();
             self.lay_out_anew(n);
         }
         if new.access != old.access {
@@ -871,7 +871,7 @@ impl Ui {
         if old.tab_index != new.tab_index {
             node.tab_index = new.tab_index;
         }
-        node.focusable = new.focusable || node.input.is_some();
+        node.focusable = new.focusable || node.rare.input.is_some();
         if old.ignores_pointer != new.ignores_pointer {
             node.ignores_pointer = new.ignores_pointer;
             self.hit_stale(n);
@@ -893,7 +893,8 @@ impl Ui {
         let mut next = std::mem::replace(&mut new.handlers, said);
         let said = new.handlers.as_deref();
         let disabled = |handlers: Option<&Handlers>| handlers.is_some_and(|h| h.disabled);
-        let live = &mut self.nodes[n as usize].handlers;
+        let rare = &mut self.nodes[n as usize].rare;
+        let mut live = rare.get_mut().and_then(|r| r.handlers.take());
         let was_disabled = disabled(live.as_deref());
         if was_disabled || next.is_some() {
             next.get_or_insert_default().disabled = was_disabled;
@@ -904,7 +905,9 @@ impl Ui {
             next.last = live.last.take();
         }
         let hears = next.as_ref().is_some_and(|h| h.on_metrics.is_some());
-        *live = next;
+        if next.is_some() {
+            rare.handlers = next;
+        }
         if hears != self.metric_nodes.contains(&id) {
             if hears {
                 self.metric_nodes.push(id);
@@ -926,7 +929,7 @@ impl Ui {
     fn change_input(&mut self, n: u32, old: Option<&InputSpec>, new: Option<&mut InputSpec>) {
         let (Some(old), Some(new)) = (old, new) else { return };
         let id = self.id(n);
-        let Some(input) = self.nodes[n as usize].input.as_deref_mut() else { return };
+        let Some(input) = self.nodes[n as usize].rare.input.as_deref_mut() else { return };
         input.on_change = new.on_change.take();
         input.on_submit = new.on_submit.take();
         input.enter_submits = new.enter_submits;
@@ -977,7 +980,7 @@ impl Ui {
         let from = self.transition_from(n);
         let node = &mut self.nodes[n as usize];
         let state = |refine: Option<Box<Refine>>| refine.map(|r| StatePaint::new(*r, &node.paint));
-        (node.hover, node.active, node.focus) = (state(hover), state(active), state(focus));
+        (node.rare.hover, node.rare.active, node.rare.focus) = (state(hover), state(active), state(focus));
         self.promote(n);
         self.transition_to(n, from);
         self.queue_paint(n);
@@ -1017,7 +1020,7 @@ impl Ui {
         }
         (node.own_text_color, node.tinted) = (own_color, tinted);
         let before = std::mem::replace(&mut node.ts, style.clone());
-        if node.icon.is_some() {
+        if node.rare.icon.is_some() {
             self.queue_paint(n);
         }
         self.set_type(n, style, parts.rich.as_deref());
@@ -1028,7 +1031,7 @@ impl Ui {
     /// Gives the field of the input `n` the text style of the input. Does nothing for another node.
     fn restyle_field(&mut self, n: u32) {
         let node = &self.nodes[n as usize];
-        let Some(input) = &node.input else { return };
+        let Some(input) = &node.rare.input else { return };
         // As `input_parts` makes the field.
         let refine = TextRefine { wrap: (!input.multiline).then_some(false), max_lines: Some(0), ..Default::default() };
         let (field, style, tinted) = (node.children[0], Rc::new(refine.apply(&node.ts)), node.tints || node.tinted);
@@ -1086,7 +1089,7 @@ impl Ui {
     /// `before` is the style that `n` had.
     fn restyle_others(&mut self, n: u32, kept: &Kept, before: &TextStyle) {
         let node = &self.nodes[n as usize];
-        if node.input.is_some() || node.children.len() == kept.children.len() {
+        if node.rare.input.is_some() || node.children.len() == kept.children.len() {
             return;
         }
         let described: FastSet<u32> = kept.children.iter().map(|child| child.id().idx).collect();
@@ -1102,7 +1105,7 @@ impl Ui {
         let node = &mut self.nodes[n as usize];
         node.tinted = tinted && !node.own_text_color;
         change_inherited(before, now, Rc::make_mut(&mut node.ts));
-        if node.icon.is_some() {
+        if node.rare.icon.is_some() {
             self.queue_paint(n);
         }
         if let Some(t) = &self.nodes[n as usize].text {
@@ -1111,7 +1114,7 @@ impl Ui {
             self.set_type(n, Rc::new(style), None);
         }
         self.restyle_field(n);
-        let field = usize::from(self.nodes[n as usize].input.is_some());
+        let field = usize::from(self.nodes[n as usize].rare.input.is_some());
         for k in field..self.nodes[n as usize].children.len() {
             let c = self.nodes[n as usize].children[k];
             self.restyle_undescribed(c, before, now);

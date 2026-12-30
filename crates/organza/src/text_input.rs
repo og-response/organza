@@ -310,12 +310,12 @@ impl Ui {
 
     fn input_at(&self, id: NodeId) -> Option<&Input> {
         let host = self.resolve(id)?;
-        self.nodes[host as usize].input.as_deref()
+        self.nodes[host as usize].rare.input.as_deref()
     }
 
     /// The node of the input `id`.
     fn input_host(&self, id: NodeId) -> Option<u32> {
-        self.resolve(id).filter(|&host| self.nodes[host as usize].input.is_some())
+        self.resolve(id).filter(|&host| self.nodes[host as usize].rare.input.is_some())
     }
 
     /// Replaces the whole text, puts the caret at its end and clears the
@@ -348,7 +348,7 @@ impl Ui {
     /// Changes the placeholder of the input `id`. Its text, caret and history
     /// stay. Does nothing for a node that is not an input.
     pub fn set_placeholder(&mut self, id: NodeId, placeholder: &str) {
-        let Some(host) = self.resolve(id).filter(|&n| self.nodes[n as usize].input.is_some()) else { return };
+        let Some(host) = self.resolve(id).filter(|&n| self.nodes[n as usize].rare.input.is_some()) else { return };
         let input = self.input_mut(host);
         if input.placeholder.as_deref() != Some(placeholder) {
             input.placeholder = Some(placeholder.to_string());
@@ -387,14 +387,14 @@ impl Ui {
 
     /// The focused node if it is a text input, or NONE.
     pub(crate) fn focused_host(&self) -> u32 {
-        if self.focused != NONE && self.nodes[self.focused as usize].input.is_some() { self.focused } else { NONE }
+        if self.focused != NONE && self.nodes[self.focused as usize].rare.input.is_some() { self.focused } else { NONE }
     }
 
     /// The fill of the text selected in `n`: that of the nearest node that sets one.
     pub(crate) fn selection_fill(&self, mut n: u32) -> Color {
         while n != NONE {
             let node = &self.nodes[n as usize];
-            if let Some(color) = node.handlers.as_ref().and_then(|h| h.selection_color) {
+            if let Some(color) = node.rare.handlers.as_ref().and_then(|h| h.selection_color) {
                 return color;
             }
             n = node.parent;
@@ -412,8 +412,8 @@ impl Ui {
     /// An input that loses the focus ends its composition and keeps its
     /// text. One that gets it restarts its blink and shows its caret.
     pub(crate) fn input_focus_moved(&mut self, old: u32, new: u32) {
-        if old != NONE && self.nodes[old as usize].input.is_some() {
-            if let Some(input) = self.nodes[old as usize].input.as_deref_mut() {
+        if old != NONE && self.nodes[old as usize].rare.input.is_some() {
+            if let Some(input) = self.nodes[old as usize].rare.input.as_deref_mut() {
                 let before = input.edit.clone();
                 input.edit.unmark();
                 input.history.record(&before, &input.edit, None, Kind::Other);
@@ -422,7 +422,7 @@ impl Ui {
             let field = self.field_of(old);
             self.queue_paint(field);
         }
-        if new != NONE && self.nodes[new as usize].input.is_some() {
+        if new != NONE && self.nodes[new as usize].rare.input.is_some() {
             self.restart_blink(new);
             self.sync_field(new);
         }
@@ -461,7 +461,7 @@ impl Ui {
         let id = self.id(host);
         let Some(mut call) = self.input_mut(host).on_edit.take() else { return false };
         let taken = call(self, id, command);
-        if let Some(input) = self.resolve(id).and_then(|n| self.nodes[n as usize].input.as_deref_mut()) {
+        if let Some(input) = self.resolve(id).and_then(|n| self.nodes[n as usize].rare.input.as_deref_mut()) {
             input.on_edit.get_or_insert(call);
             return taken;
         }
@@ -630,7 +630,7 @@ impl Ui {
     /// it is an input: places the caret, or selects a word (double press) or a
     /// line (triple press). Returns whether it placed a caret.
     pub(crate) fn press_text(&mut self, hit: u32, pos: Point, count: u32) -> bool {
-        let host = self.nearest(hit, |n| n.input.is_some());
+        let host = self.nearest(hit, |n| n.rare.input.is_some());
         if host == NONE || host != self.focused {
             return false;
         }
@@ -697,17 +697,17 @@ impl Ui {
     }
 
     fn input_of(&self, host: u32) -> &Input {
-        self.nodes[host as usize].input.as_deref().expect("an input")
+        self.nodes[host as usize].rare.input.as_deref().expect("an input")
     }
 
     fn input_mut(&mut self, host: u32) -> &mut Input {
-        self.nodes[host as usize].input.as_deref_mut().expect("an input")
+        self.nodes[host as usize].rare.get_mut().and_then(|r| r.input.as_deref_mut()).expect("an input")
     }
 
     /// The input whose field `n` is, if `n` is one.
     pub(crate) fn host_of_field(&self, n: u32) -> Option<u32> {
         let parent = self.nodes[n as usize].parent;
-        (parent != NONE && self.nodes[parent as usize].input.is_some()).then_some(parent)
+        (parent != NONE && self.nodes[parent as usize].rare.input.is_some()).then_some(parent)
     }
 
     /// Changes the selection of `host` with `f`, records it in the history, shows the caret and redraws the field.
@@ -739,7 +739,8 @@ impl Ui {
         ensure_run(t, &mut **text, shapes, *frame, &mut work.shapes);
         ensure_lines(t, width, None);
         let [host, field] = [host, field].map(|n| &nodes[n as usize]);
-        let (input, t) = (host.input.as_deref().expect("an input"), field.text.as_deref().expect("a field has text"));
+        let (input, t) =
+            (host.rare.input.as_deref().expect("an input"), field.text.as_deref().expect("a field has text"));
         input.map_of(t).expect("shaped")
     }
 
@@ -809,7 +810,7 @@ impl Ui {
     /// Scrolls a multi-line input with its wheel, if its text does not fit.
     /// Returns whether it took the wheel, so no ancestor scrolls then.
     pub(crate) fn wheel_input(&mut self, host: u32, dy: f32) -> bool {
-        if !self.nodes[host as usize].input.as_deref().is_some_and(|i| i.multiline) {
+        if !self.nodes[host as usize].rare.input.as_deref().is_some_and(|i| i.multiline) {
             return false;
         }
         let field = self.field_of(host);
@@ -886,7 +887,7 @@ impl Ui {
     fn tell_change(&mut self, host: u32) {
         let id = self.id(host);
         let heard = self.changes_view(|ui| ui.fire(host, |i| &mut i.on_change));
-        if heard && let Some(input) = self.resolve(id).and_then(|n| self.nodes[n as usize].input.as_deref_mut()) {
+        if heard && let Some(input) = self.resolve(id).and_then(|n| self.nodes[n as usize].rare.input.as_deref_mut()) {
             input.heard = true;
         }
     }
@@ -915,13 +916,14 @@ impl Ui {
     /// Calls the handler that `which` picks out of the input at `host`, if it
     /// has one. The handler is taken out while it runs, so it may use the Ui.
     pub(crate) fn fire(&mut self, host: u32, which: impl Fn(&mut Input) -> &mut Option<Handler>) {
-        let Some(mut handler) = self.nodes[host as usize].input.as_deref_mut().and_then(|i| which(i).take()) else {
+        let Some(mut handler) = self.nodes[host as usize].rare.input.as_deref_mut().and_then(|i| which(i).take())
+        else {
             return;
         };
         let id = self.id(host);
         handler(self, id);
         if self.is_live(id)
-            && let Some(input) = self.nodes[host as usize].input.as_deref_mut()
+            && let Some(input) = self.nodes[host as usize].rare.input.as_deref_mut()
         {
             which(input).get_or_insert(handler);
         }
