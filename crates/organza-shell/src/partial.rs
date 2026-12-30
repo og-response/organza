@@ -108,7 +108,7 @@ pub struct Copy {
 }
 
 /// What to draw of a frame.
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub struct Changes {
     /// What to copy from the buffer of the last frame, before anything is drawn. Empty but for [`How::Copies`].
     pub copy: Vec<Copy>,
