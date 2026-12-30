@@ -277,7 +277,9 @@ try {
     check(`the page shows ${name} to a reader that comes to it`, at > top - 20 && at < 760, at)
     if (name === 'Row 12') check('and draws it', differ(resting, await tab.look('window-reader')) > 300)
   }
-  check('and the first row is back in its place', Math.abs(await lies('Row 1') - top) < 1, await lies('Row 1'))
+  // It is at the edge of the area then: the space above the first row stays out of view.
+  const back = top - await lies('Row 1')
+  check('and the first row is back at the top', back > -2 && back < 12, back)
 
   // The wheel, over the same rows.
   await tab.mouse('mouseMoved', 200, 700)

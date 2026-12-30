@@ -2102,12 +2102,13 @@ letters with its own fonts and those in `WindowOptions::fonts`.
 
 A screen reader finds the page too. `organza.js` puts an element that nobody sees over each node of the
 [access tree](#accessibility), so a button is a button there, a slider a slider, and a row says which one it is of how
-many. These elements follow the page a tenth of a second after it changed.
+many. These elements follow the page a tenth of a second after it changed, and the page scrolls along when the reader goes
+on to a row that is out of view.
 
 What is not there:
 
 - Threads: `std::thread::spawn` panics. Also files: `load_image_covering` fails, so give `Ui::add_image` the pixels.
-- More windows than one, file dialogs, notifications and the menu bar.
+- More windows than one, file dialogs and the menu bar.
 
 The example `window` of `organza-desktop` is a file of 0.98 MB, before the server compresses it. CI uses it in Chrome.
 Other browsers and real phones were not tried.
