@@ -50,6 +50,12 @@ jobs:
         with:
           name: iOS
           path: ${{ runner.temp }}/phone/pictures
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: iOS result
+          path: ${{ runner.temp }}/phone/result.xcresult
+          if-no-files-found: ignore
 
   android:
     name: Android
