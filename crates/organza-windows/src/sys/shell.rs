@@ -1,5 +1,5 @@
-//! The part of the Windows shell that chooses files: its dialogs, and the
-//! items they answer with.
+//! The part of the Windows shell that knows files: the dialogs that choose them,
+//! the items these answer with, and what files are when they are dragged.
 
 use std::ffi::c_void;
 use std::marker::PhantomData;
@@ -7,6 +7,7 @@ use std::ptr;
 
 use super::Hwnd;
 use super::com::{Com, Failed, Guid, HResult, IUnknown, Interface, interface};
+use super::win32::IDataObject;
 
 /// The dialog asks before a file that exists is taken.
 pub const ASK_BEFORE_OVERWRITE: u32 = 0x2;
@@ -31,6 +32,8 @@ pub const CANCELLED: HResult = HResult(0x8007_04c7_u32 as i32);
 
 const OPEN_DIALOG: Guid = Guid::new(0xdc1c5a9c_e88a_4dde_a5a1_60f82a20aef7);
 const SAVE_DIALOG: Guid = Guid::new(0xc0b4e2f3_ba21_4773_8dba_335ec946eb8b);
+/// Items as what a drag or a copy of them gives.
+const AS_DATA: Guid = Guid::new(0xb8c0bd9f_ed24_455c_83e6_d5390c4fe8c4);
 /// The object lives in this process.
 #[cfg(not(test))]
 const IN_PROCESS: u32 = 1;
@@ -58,6 +61,19 @@ unsafe extern "system" {
         id: *const Guid,
         out: *mut *mut c_void,
     ) -> HResult;
+    fn SHParseDisplayName(
+        path: *const u16,
+        context: *mut c_void,
+        list: *mut *mut c_void,
+        asked: u32,
+        attributes: *mut u32,
+    ) -> HResult;
+    fn SHCreateShellItemArrayFromIDLists(
+        count: u32,
+        lists: *const *mut c_void,
+        out: *mut *mut IShellItemArray,
+    ) -> HResult;
+    fn ILFree(list: *mut c_void);
 }
 
 /// The thread's apartment for dialogs, for as long as this lives. It stays on the thread.
@@ -224,5 +240,44 @@ pub fn path(item: &IShellItem) -> Result<Vec<u16>, Failed> {
         let path = std::slice::from_raw_parts(name, length).to_vec();
         CoTaskMemFree(name.cast());
         Ok(path)
+    }
+}
+
+/// Where files are in the shell. Each list is freed once.
+struct Lists(Vec<*mut c_void>);
+
+impl Drop for Lists {
+    fn drop(&mut self) {
+        // SAFETY: the shell made the lists, and nobody else has them.
+        self.0.iter().for_each(|&list| unsafe { ILFree(list) });
+    }
+}
+
+/// What a drag of the files at `paths` gives to other programs. Each path is UTF-16 with a zero at
+/// the end. A file that is not there is left out, and `None` is said when none is there.
+pub fn data_of(paths: impl Iterator<Item = Vec<u16>>) -> Result<Option<Com<IDataObject>>, Failed> {
+    let mut lists = Lists(Vec::new());
+    for path in paths {
+        assert_eq!(path.last(), Some(&0));
+        let mut list = ptr::null_mut();
+        // SAFETY: the path ends with a zero, and a call that succeeds writes a list that is ours.
+        let found = unsafe { SHParseDisplayName(path.as_ptr(), ptr::null_mut(), &mut list, 0, ptr::null_mut()) };
+        if found.0 >= 0 && !list.is_null() {
+            lists.0.push(list);
+        }
+    }
+    if lists.0.is_empty() {
+        return Ok(None);
+    }
+    // SAFETY: the lists live through the first call, which copies them, and each
+    // call that succeeds writes an owned object of the interface asked for.
+    unsafe {
+        let items = Com::made("SHCreateShellItemArrayFromIDLists", |out| {
+            SHCreateShellItemArrayFromIDLists(lists.0.len() as u32, lists.0.as_ptr(), out)
+        })?;
+        let data = Com::made("BindToHandler", |out: *mut *mut IDataObject| {
+            items.BindToHandler(ptr::null_mut(), &AS_DATA, &IDataObject::IID, out.cast())
+        })?;
+        Ok(Some(data))
     }
 }

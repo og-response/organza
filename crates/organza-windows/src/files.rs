@@ -106,7 +106,7 @@ unsafe extern "system" fn drop_files(
 }
 
 /// The files that `data` holds, in the order it gives them.
-fn files_in(data: &IDataObject) -> Vec<PathBuf> {
+pub(crate) fn files_in(data: &IDataObject) -> Vec<PathBuf> {
     let format = FORMATETC {
         format: CF_HDROP,
         device: ptr::null_mut(),

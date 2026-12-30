@@ -14,6 +14,7 @@ mod decode;
 mod display;
 mod file_dialog;
 mod files;
+mod files_out;
 mod headless;
 mod icon;
 mod ime;

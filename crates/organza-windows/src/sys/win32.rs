@@ -395,6 +395,8 @@ pub(crate) const MK_LBUTTON: usize = 1;
 pub(crate) const WHEEL_DELTA: f32 = 120.;
 pub(crate) const PM_NOREMOVE: u32 = 0;
 pub(crate) const PM_REMOVE: u32 = 1;
+/// The window of the desktop that a window belongs to.
+pub(crate) const GA_ROOT: u32 = 2;
 
 // Places in a window.
 pub(crate) const HTCLIENT: u16 = 1;
@@ -554,6 +556,8 @@ unsafe extern "system" {
     pub(crate) safe fn GetUpdateRect(window: Hwnd, rect: Option<&mut RECT>, erase: i32) -> i32;
     pub(crate) safe fn GetForegroundWindow() -> Hwnd;
     pub(crate) safe fn GetWindow(window: Hwnd, which: u32) -> Hwnd;
+    pub(crate) safe fn GetAncestor(window: Hwnd, which: u32) -> Hwnd;
+    pub(crate) safe fn WindowFromPoint(point: POINT) -> Hwnd;
     pub(crate) safe fn GetWindowRgnBox(window: Hwnd, rect: &mut RECT) -> i32;
 
     pub(crate) safe fn SetProcessDpiAwarenessContext(context: isize) -> i32;
@@ -680,6 +684,13 @@ unsafe extern "system" {
         small: *mut Handle,
         count: u32,
     ) -> u32;
+    pub(crate) fn SHDoDragDrop(
+        window: Hwnd,
+        data: *const IDataObject,
+        source: *const c_void,
+        allowed: u32,
+        done: *mut u32,
+    ) -> HResult;
     pub(crate) fn DragQueryFileW(drop: Handle, index: u32, path: *mut u16, length: u32) -> u32;
 }
 
