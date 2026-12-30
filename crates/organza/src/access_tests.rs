@@ -757,4 +757,11 @@ fn a_field_without_help_of_its_own_has_that_of_the_box_around_it() {
     assert_eq!((listed(&ui).label.as_str(), listed(&ui).help.as_str()), ("Amount", "At most 9"));
     ui.set_access(field.get().unwrap(), |a| a.help = Some("Whole numbers".into()));
     assert_eq!(listed(&ui).help, "Whole numbers");
+    let boxed = page(text_input("s3cret").password().slot(&field));
+    let ui = Ui::new(Box::new(FakeText::default()), size(400., 300.), 1., boxed);
+    let password = listed(&ui);
+    assert_eq!(
+        (password.role, password.label.as_str(), password.help.as_str()),
+        (Role::PasswordField, "Amount", "At most 9")
+    );
 }

@@ -35,6 +35,7 @@ and [ROADMAP.md](ROADMAP.md#done).
 - How a control looks while it is off or wrong: `El::disabled_opacity`, `El::invalid` with `Ui::set_invalid`, and
   `El::invalid_border_color`. Every widget is now dimmed by half while it is `disabled`. An `opacity` that you set for that
   may go, or stay: the lower of the two counts.
+- `El::access` gives what was set on an element for a screen reader, and `Ui::tab_index` the place of a node in Tab order.
 - A `Value` holds strings and lists too: what is in it has to be `Clone`, and no longer `Copy`.
 - A combobox whose options all have room in its list shows no scroll thumb.
 - A program for shipping is smaller: 1.22 MB in place of 1.66 MB on macOS for `organza-perf`, and 1.70 MB in place of 2.49 MB

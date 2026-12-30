@@ -149,6 +149,11 @@ pub struct AccessNode {
 }
 
 impl El {
+    /// What was set on the element for a screen reader, if anything. [`Ui::access`] says it of a node.
+    pub fn access(&self) -> Option<&Access> {
+        self.0.access.as_deref()
+    }
+
     /// Sets the role of the node.
     pub fn role(mut self, role: Role) -> Self {
         self.0.access.get_or_insert_default().role = Some(role);
@@ -503,7 +508,7 @@ impl Ui {
     fn access_help(&self, n: u32, role: Role) -> String {
         let own = self.access_of(n).and_then(|a| a.help.clone());
         let around = || match role {
-            Role::TextField | Role::TextArea => self.access_around(n)?.help.clone(),
+            Role::TextField | Role::TextArea | Role::PasswordField => self.access_around(n)?.help.clone(),
             _ => None,
         };
         own.or_else(around).unwrap_or_default()

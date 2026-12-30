@@ -60,6 +60,7 @@ The core: nodes, styles, text, input. The same on every system.
 
 A description of a node and its children, mounted once with `Ui::append`.
 
+- `.access(&self) -> Option<&Access>` What was set on the element for a screen reader, if anything.
 - `.role(role: Role)` Sets the role of the node.
 - `.access_label(label: impl Into<String>)` Sets the label of the node, the name a screen reader says.
 - `.access_value(value: AccessValue)` Sets the value of the node.
@@ -269,6 +270,7 @@ A retained tree of nodes built from `El`s, laid out, encoded into GPU instances 
 - `.focus_previous(&mut self)` Moves the focus to the previous node in Tab order, wrapping around, and scrolls it into view.
 - `.key(&mut self, key: &Key) -> bool` Gives `key` to the focused node, then to its ancestors, until a handler returns true.
 - `.set_tab_index(&mut self, id: NodeId, index: i16)` Changes the place of the node in Tab order, as `crate::El::tab_index` sets it: in a row of choices, Tab stops at the chosen one alone.
+- `.tab_index(&self, id: NodeId) -> Option<i16>` The place of the node in Tab order.
 - `.set_native_glass(&mut self, native: bool)` Tells the page whether the platform puts glass behind it.
 - `.glass_panels(&self) -> Vec<GlassPanel>` The glass nodes that are shown, from the back to the front: the window's back first, and a panel before the ones inside it.
 - `.add_icon(&mut self, icon: Icon) -> IconId` Adds an icon and returns its id.

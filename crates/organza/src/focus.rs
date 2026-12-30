@@ -256,6 +256,11 @@ impl Ui {
         }
     }
 
+    /// The place of the node in Tab order. Tab passes over one below zero. None for a stale id.
+    pub fn tab_index(&self, id: NodeId) -> Option<i16> {
+        self.resolve(id).map(|n| self.nodes[n as usize].tab_index)
+    }
+
     /// The node Tab goes to from a focused node that Tab does not visit, or
     /// from no node: the nearest visited node after it in tree order (before
     /// it for Shift-Tab), else the first or last in `order`.
