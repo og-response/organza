@@ -136,10 +136,12 @@ pub enum Event {
     Commit(String),
     /// The keyboard came to the window or left it.
     Focus(bool),
-    /// Files are held over this place, let go there, or left the window.
+    /// Files are held over this place, let go there, or left the window. Those of [`Host::drag_out`] need no names.
     FilesOver(Point, Vec<PathBuf>),
     FilesDropped(Point, Vec<PathBuf>),
     FilesLeft,
+    /// The drag of [`Host::drag_out`] is over.
+    DragEnded,
 }
 
 /// Where text is written.
@@ -220,6 +222,10 @@ pub trait Host {
 
     /// The window as a portal names it, for the dialogs that belong to it.
     fn name(&self) -> String;
+
+    /// Drags files out of the window with the pointer, whose button is down. From now on the page hears of the
+    /// pointer only by the events of files, until [`Event::DragEnded`].
+    fn drag_out(&self, files: Vec<PathBuf>);
 
     fn clipboard(&self) -> Box<dyn Clipboard>;
 }
@@ -411,6 +417,7 @@ impl Live {
         let mut ui = Ui::new(Box::new(text), size_in_points(&page), page.scale as f32, div().size_full());
         ui.set_clipboard(host.clipboard());
         ui.set_window_maximized(page.maximized);
+        ui.set_drags_out(true);
         let app = build(&mut ui);
         let id = ui.window_id();
         queue::open(id);
@@ -556,6 +563,7 @@ impl Live {
                 ui.files_drop(ui.window_to_page(at), files);
             }
             Event::FilesLeft => self.shell.ui().files_exit(),
+            Event::DragEnded => self.shell.files_out_ended(),
         }
         self.follow_composition();
     }
@@ -591,6 +599,9 @@ impl Live {
                 WindowCommand::Move => self.host.move_by_pointer(),
                 WindowCommand::ToFront => self.host.to_front(self.notices.token()),
             }
+        }
+        if let Some(files) = self.shell.ui().take_files_out() {
+            self.host.drag_out(files);
         }
         if let Some((id, dialog)) = self.shell.take_file_dialog() {
             show_file_dialog(self.shell.page().window_id(), self.host.name(), id, dialog);

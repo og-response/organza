@@ -5,12 +5,13 @@
 //! - `wire`: requests, answers and events. `server`: the way to the server.
 //! - `screens`: the displays and the scale.
 //! - `pointer` and `cursor`: what the pointer does, and its shape.
-//! - `data`: the clipboard, and files that are dragged over the window.
+//! - `data`: the clipboard, and files that are dragged over the window. `drag`: files that are dragged out of it.
 //!
 //! The driver of the GPU has a connection of its own, so that none of its threads takes an event of the window.
 
 mod cursor;
 mod data;
+mod drag;
 mod pointer;
 mod screens;
 mod server;
@@ -20,11 +21,12 @@ use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::io;
 use std::os::fd::{AsRawFd, RawFd};
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use organza::{Clipboard, Cursor, Point, WindowIcon, WindowOptions};
-use organza_shell::Edge;
+use organza_shell::{Edge, KeyName};
 
 use self::cursor::Cursors;
 use self::data::{Data, message};
@@ -130,6 +132,7 @@ atoms! {
     xdnd_selection = "XdndSelection",
     xdnd_type_list = "XdndTypeList",
     xdnd_copy = "XdndActionCopy",
+    xdnd_proxy = "XdndProxy",
 }
 
 /// What says when the window can take the next frame.
@@ -155,6 +158,8 @@ struct State {
     pointer: Option<Pointer>,
     /// The last place of the pointer for a server without the extension that says more.
     place: Place,
+    /// Whether it is over something else, though a press may still have it.
+    is_away: bool,
     cursors: Cursors,
     keyboard: Keyboard,
     /// The number of the events of the keyboard's extension, and the keys that are held.
@@ -250,6 +255,7 @@ impl Window {
             screens,
             pointer,
             place: Place::default(),
+            is_away: false,
             keyboard: Keyboard::new(),
             held: Held::default(),
             has_focus: false,
@@ -465,6 +471,7 @@ impl State {
     fn show_shape(&mut self, shape: Shape) {
         const CURSOR: u32 = 1 << 14;
         self.shape = shape;
+        let shape = self.shape_outside().unwrap_or(shape);
         let number = self.cursors.number(&mut self.wire, shape, self.scale);
         self.wire.send(Request::new(CHANGE_WINDOW, 0).u32(self.window).u32(CURSOR).u32(number));
     }
@@ -512,12 +519,17 @@ impl State {
         match kind {
             KEY_PRESS => {
                 self.time = u32_at(event, 4);
-                self.events.extend(self.keyboard.press(u8_at(event, 1).into()).map(Event::Key));
+                let press = self.keyboard.press(u8_at(event, 1).into());
+                if self.is_dragging_out() && press.as_ref().is_some_and(|press| press.key == KeyName::Named("escape")) {
+                    self.cancel_drag_out();
+                } else {
+                    self.events.extend(press.map(Event::Key));
+                }
             }
             4..=8 if self.pointer.is_none() => {
                 let did = pointer::hear_core(event, &mut self.place);
                 self.time = self.place.time;
-                self.point(did);
+                self.point(did)?;
             }
             FOCUS_IN | FOCUS_OUT => {
                 /// A grab of the keyboard, as a shortcut of the desktop starts one, and focus that is only passed on.
@@ -561,9 +573,9 @@ impl State {
             OF_AN_EXTENSION => {
                 let major = u8_at(event, 1);
                 if let Some(pointer) = self.pointer.as_mut().filter(|pointer| pointer.extension.major == major) {
-                    let did = pointer.hear(&mut self.wire, event)?;
+                    let did = pointer.hear(&mut self.wire, self.window, event)?;
                     self.time = pointer.place.time;
-                    self.point(did);
+                    self.point(did)?;
                 } else if self.pace.present.is_some_and(|own| own.major == major) && self.pace.is_ready(event) {
                     self.events.push_back(Event::Ready);
                 }
@@ -579,16 +591,31 @@ impl State {
     }
 
     /// Takes what the pointer did.
-    fn point(&mut self, did: Vec<Did>) {
-        let scale = self.scale;
-        self.events.extend(did.into_iter().map(|did| match did {
-            Did::Moved(x, y) => Event::Moved(points((x, y), scale)),
-            Did::Left => Event::Left,
-            Did::Pressed => Event::Button(true),
-            Did::Released => Event::Button(false),
-            Did::Other(button) => Event::Other(button),
-            Did::Wheel(wheel) => Event::Wheel(wheel),
+    fn point(&mut self, did: Vec<Did>) -> io::Result<()> {
+        for did in &did {
+            match did {
+                Did::Entered | Did::Pressed => self.is_away = false,
+                Did::Left => self.is_away = true,
+                _ => {}
+            }
+        }
+        if self.is_dragging_out() {
+            return self.point_files(&did);
+        }
+        let (scale, is_away) = (self.scale, self.is_away);
+        let (width, height) = (f64::from(self.size.0), f64::from(self.size.1));
+        self.events.extend(did.into_iter().filter_map(|did| match did {
+            // It is over another window that covers a part of this one, which is no place of the page.
+            Did::Moved(x, y) if is_away && (0. ..width).contains(&x) && (0. ..height).contains(&y) => None,
+            Did::Moved(x, y) => Some(Event::Moved(points((x, y), scale))),
+            Did::Entered => None,
+            Did::Left => Some(Event::Left),
+            Did::Pressed => Some(Event::Button(true)),
+            Did::Released => Some(Event::Button(false)),
+            Did::Other(button) => Some(Event::Other(button)),
+            Did::Wheel(wheel) => Some(Event::Wheel(wheel)),
         }));
+        Ok(())
     }
 
     fn focus(&mut self, has: bool) {
@@ -649,8 +676,12 @@ impl State {
             if let Some(event) = self.events.pop_front() {
                 return Ok(Some(event));
             }
-            let Some(event) = self.wire.next() else { break };
-            self.hear(&event)?;
+            match self.wire.next() {
+                Some(event) => self.hear(&event)?,
+                // Of many moves only the last one is followed.
+                None if self.follow_files()? => {}
+                None => break,
+            }
         }
         if self.pace.at.is_some_and(|at| at <= Instant::now()) {
             self.pace.was = self.pace.at.take();
@@ -795,6 +826,10 @@ impl Host for Window {
 
     fn name(&self) -> String {
         format!("x11:{:x}", self.state.borrow().window)
+    }
+
+    fn drag_out(&self, files: Vec<PathBuf>) {
+        self.state.borrow_mut().drag_out(files);
     }
 
     fn clipboard(&self) -> Box<dyn Clipboard> {

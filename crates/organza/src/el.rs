@@ -1659,6 +1659,18 @@ impl El {
         self
     }
 
+    /// Lets the value of [`El::drag_value`] go on outside of the window, as
+    /// files that the system drags for other applications. `f` runs each time
+    /// the drag leaves the window, and says with
+    /// [`crate::Ui::drag_files_out`] which files those are, at once or some
+    /// frames later. Over the window they are the value again. Where the system
+    /// drags nothing out of a window, as on a phone and in a browser, `f` never
+    /// runs. A second call replaces `f`.
+    pub fn on_drag_out(mut self, f: impl FnMut(&mut Ui, NodeId) + 'static) -> Self {
+        self.0.handlers.get_or_insert_default().drops.get_or_insert_default().out = Some(Box::new(f));
+        self
+    }
+
     /// Calls `f` with a value of type `T` that is let go over the node, and
     /// with the point of the drop. A second call adds another handler, and
     /// several types can each have some: they run in the order added, for the

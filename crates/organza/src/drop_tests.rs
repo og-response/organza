@@ -729,3 +729,202 @@ fn files_drop_is_true_only_when_a_handler_took_the_files() {
     assert!(!ui.is_live(target_id));
     assert!(!ui.files_drop(over_target(), paths));
 }
+
+fn outside() -> Point {
+    Point { x: 900., y: 60. }
+}
+
+fn paths(names: &[&str]) -> Vec<PathBuf> {
+    names.iter().map(PathBuf::from).collect()
+}
+
+/// A page whose source goes out as `files`, and what its target heard. The platform drags files out.
+fn outgoing(files: &'static [&'static str]) -> (Ui, NodeId, Log) {
+    let got = log();
+    let (asked, dropped, foreign, over, steps) = (got.clone(), got.clone(), got.clone(), got.clone(), got.clone());
+    let source = div()
+        .drag_value(7u32)
+        .on_drag_out(move |ui, _| {
+            asked.borrow_mut().push("asked".into());
+            ui.drag_files_out(paths(files));
+        })
+        .on_drag(move |_, _, drag| {
+            if drag.phase == DragPhase::End {
+                steps.borrow_mut().push("end".into());
+            }
+        });
+    let target = div()
+        .on_drop(move |_, _, value: &u32, _| dropped.borrow_mut().push(format!("value {value}")))
+        .on_drop(move |_, _, files: &Files, _| foreign.borrow_mut().push(format!("{} files", files.0.len())))
+        .on_drop_over(move |_, _, is| over.borrow_mut().push(format!("over {is}")));
+    let (mut ui, source, _) = lanes(source, target);
+    ui.set_drags_out(true);
+    (ui, source, got)
+}
+
+fn heard(got: &Log) -> Vec<String> {
+    got.take()
+}
+
+#[test]
+fn a_drag_that_leaves_the_window_goes_on_as_files() {
+    for leaves_by_a_move in [true, false] {
+        let (mut ui, source, got) = outgoing(&["/a", "/b"]);
+        carry(&mut ui, over_target());
+        assert_eq!(heard(&got), ["over true"]);
+        assert!(ui.can_drag_out());
+        assert_eq!(ui.take_files_out(), None);
+        if leaves_by_a_move {
+            move_to(&mut ui, outside());
+            move_to(&mut ui, Point { x: 950., y: 60. });
+        } else {
+            ui.dispatch(Event::MouseExit);
+        }
+        assert_eq!(heard(&got), ["over false", "asked"], "it is asked once");
+        assert!(!ui.can_drag_out());
+        assert_eq!(ui.take_files_out(), Some(paths(&["/a", "/b"])));
+        assert_eq!(ui.take_files_out(), None);
+        assert_eq!(ui.dragged(), Some(source));
+        ui.files_out_ended();
+        assert_eq!((ui.dragged(), heard(&got)), (None, vec!["end".into()]));
+        ui.files_out_ended();
+        up(&mut ui, over_target());
+        assert!(heard(&got).is_empty());
+    }
+}
+
+#[test]
+fn files_that_come_back_are_the_value_again() {
+    let (mut ui, source, got) = outgoing(&["/a"]);
+    carry(&mut ui, over_target());
+    move_to(&mut ui, outside());
+    ui.take_files_out();
+    heard(&got);
+    let files = paths(&["/a"]);
+    assert!(!ui.files_over(Point { x: 10., y: 10. }, &files), "nothing there takes it");
+    assert!(ui.files_over(over_target(), &files));
+    assert_eq!(ui.pointer(), Some(over_target()));
+    ui.files_exit();
+    assert_eq!(ui.pointer(), None);
+    ui.refresh_target();
+    assert_eq!(heard(&got), ["over true", "over false"]);
+    assert_eq!(ui.dragged(), Some(source));
+    move_to(&mut ui, over_target());
+    ui.dispatch(Event::MouseExit);
+    assert!(heard(&got).is_empty(), "events from before the system had the pointer say nothing");
+    assert!(ui.files_over(over_target(), &files));
+    assert!(ui.files_drop(over_target(), files.clone()));
+    assert_eq!(heard(&got), ["over true", "over false", "value 7", "end"]);
+    ui.files_out_ended();
+    assert!(heard(&got).is_empty());
+    assert_eq!(ui.dragged(), None);
+    assert!(ui.files_drop(over_target(), files));
+    assert_eq!(heard(&got), ["over true", "over false", "1 files"], "later ones are of another application");
+}
+
+#[test]
+fn a_drag_that_went_out_clicks_nothing_and_the_next_press_does() {
+    let clicks = counter();
+    let c = clicks.clone();
+    let source = div().drag_value(1u32).on_click(move |_, _| *c.borrow_mut() += 1);
+    let (mut ui, _, _) = lanes(
+        source.on_drag_out(|ui, _| {
+            ui.drag_files_out(paths(&["/a"]));
+        }),
+        div(),
+    );
+    ui.set_drags_out(true);
+    let at = Point { x: 10., y: 10. };
+    carry(&mut ui, outside());
+    ui.take_files_out();
+    assert!(!ui.files_drop(at, paths(&["/a"])));
+    ui.files_out_ended();
+    up(&mut ui, at);
+    assert_eq!(*clicks.borrow(), 0);
+    down(&mut ui, at);
+    up(&mut ui, at);
+    assert_eq!(*clicks.borrow(), 1);
+}
+
+#[test]
+fn the_page_may_say_later_which_files_go_out() {
+    let (mut ui, _, got) = outgoing(&[]);
+    let files = || paths(&["/a"]);
+    assert!(!ui.drag_files_out(files()), "nothing is dragged");
+    carry(&mut ui, over_target());
+    assert!(!ui.drag_files_out(files()), "it is over the window");
+    move_to(&mut ui, outside());
+    assert_eq!(ui.take_files_out(), None);
+    assert!(ui.drag_files_out(files()));
+    move_to(&mut ui, over_target());
+    assert_eq!(ui.take_files_out(), None, "it came back before");
+    assert!(ui.can_drag_out());
+    move_to(&mut ui, outside());
+    assert!(ui.drag_files_out(files()));
+    up(&mut ui, outside());
+    assert_eq!((ui.take_files_out(), ui.dragged()), (None, None), "it was let go before");
+    assert_eq!(heard(&got).iter().filter(|word| *word == "asked").count(), 2);
+}
+
+#[test]
+fn a_drag_without_files_waits_outside_and_comes_back() {
+    let (mut ui, source, got) = outgoing(&[]);
+    carry(&mut ui, over_target());
+    ui.dispatch(Event::MouseExit);
+    assert_eq!((ui.take_files_out(), ui.dragged()), (None, Some(source)));
+    move_to(&mut ui, over_target());
+    up(&mut ui, over_target());
+    assert_eq!(heard(&got), ["over true", "over false", "asked", "over true", "end", "over false", "value 7"]);
+}
+
+#[test]
+fn escape_ends_a_drag_outside_until_the_system_has_it() {
+    let (mut ui, source, _) = outgoing(&["/a"]);
+    carry(&mut ui, outside());
+    assert!(key(&mut ui, "escape"));
+    assert_eq!((ui.take_files_out(), ui.dragged()), (None, None));
+    up(&mut ui, outside());
+    carry(&mut ui, outside());
+    ui.take_files_out();
+    assert!(!key(&mut ui, "escape"), "the system hears it");
+    assert_eq!(ui.dragged(), Some(source));
+}
+
+#[test]
+fn what_the_system_drags_stays_the_value_when_its_source_is_gone() {
+    let (mut ui, source, got) = outgoing(&["/a"]);
+    carry(&mut ui, outside());
+    ui.take_files_out();
+    ui.remove(source);
+    ui.prepare();
+    heard(&got);
+    assert_eq!(ui.dragged(), None);
+    let top = Point { x: 50., y: 10. };
+    assert!(ui.files_drop(top, paths(&["/a"])));
+    assert_eq!(heard(&got), ["over true", "over false", "value 7"], "not files of another application");
+}
+
+#[test]
+fn a_platform_that_drags_nothing_out_ends_the_drag_as_it_leaves() {
+    let (mut ui, _, got) = outgoing(&["/a"]);
+    ui.set_drags_out(false);
+    carry(&mut ui, over_target());
+    assert!(!ui.can_drag_out());
+    ui.dispatch(Event::MouseExit);
+    assert_eq!((ui.take_files_out(), ui.dragged()), (None, None));
+    assert_eq!(heard(&got), ["over true", "over false", "end"]);
+}
+
+#[test]
+fn a_source_that_goes_as_it_is_asked_ends_the_drag() {
+    let (mut ui, source, _) = lanes(
+        div().drag_value(1u32).on_drag_out(|ui, id| {
+            ui.remove(id);
+            assert!(!ui.drag_files_out(paths(&["/a"])));
+        }),
+        div(),
+    );
+    ui.set_drags_out(true);
+    carry(&mut ui, outside());
+    assert_eq!((ui.dragged(), ui.take_files_out(), ui.is_live(source)), (None, None, false));
+}
