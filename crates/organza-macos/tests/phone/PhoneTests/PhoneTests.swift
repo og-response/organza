@@ -51,8 +51,7 @@ final class PhoneTests: XCTestCase {
 
         // The other way up, and away and back.
         XCUIDevice.shared.orientation = .landscapeLeft
-        sleep(3)
-        let wide = try shot("7-wide")
+        let wide = try shot("7-wide") { $0.width > $0.height && $0.ink(rows: 0.05..<0.95) > 5_000 }
         XCTAssertGreaterThan(wide.width, wide.height)
         XCTAssertGreaterThan(wide.ink(rows: 0.05..<0.95), 5_000, "the page is there")
         XCUIDevice.shared.orientation = .portrait
@@ -60,8 +59,7 @@ final class PhoneTests: XCTestCase {
         XCUIDevice.shared.press(.home)
         sleep(3)
         app.activate()
-        sleep(3)
-        let back = try shot("8-back")
+        let back = try shot("8-back") { $0.differing(from: still, rows: 0.10..<0.95) < 500 }
         XCTAssertLessThan(back.differing(from: still, rows: 0.10..<0.95), 500, "the page is there again")
     }
 
@@ -104,6 +102,17 @@ final class PhoneTests: XCTestCase {
     /// A place on the screen, in points from the top left corner.
     private func point(_ x: CGFloat, _ y: CGFloat) -> XCUICoordinate {
         app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: x, dy: y))
+    }
+
+    /// A picture of the screen once it is as `there` says, or the last one of half a minute. The system moves a page to
+    /// its place when the phone turns or the app comes back, and a busy simulator takes long for that.
+    private func shot(_ name: String, there: (Picture) -> Bool) throws -> Picture {
+        let end = Date(timeIntervalSinceNow: 30)
+        while true {
+            sleep(1)
+            let picture = try shot(name)
+            if there(picture) || Date() > end { return picture }
+        }
     }
 
     private func shot(_ name: String) throws -> Picture {
