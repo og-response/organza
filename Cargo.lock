@@ -224,7 +224,6 @@ dependencies = [
  "organza",
  "organza-markdown",
  "organza-shell",
- "organza-terminal",
  "organza-widgets",
 ]
 
