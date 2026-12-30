@@ -37,6 +37,7 @@ and [ROADMAP.md](ROADMAP.md#done).
   `highlight` and `CodeColors` are in `organza-widgets` now, and `organza-markdown` still gives them. New for that:
   `Ui::text_width` and `Theme::code_colors`.
 - `text::columns`: how many columns a character takes in a font whose letters have one width.
+- With AltGr held on Windows and Linux, a key types its character and is no shortcut with Control or Alt.
 - After Escape or `Ui::blur`, Tab goes on from the node that had the focus, and not from the start of the page.
 - The backgrounds of spans that touch and have one colour are one rectangle, without a seam between them.
 - Eleven small widgets: `Theme::icon_button`, `Theme::text_area`, `Theme::card` with `Theme::group_box`, `Theme::divider`,
