@@ -114,7 +114,7 @@ impl Drop for Running {
 fn a_saved_change_is_on_the_page_and_the_state_stays() {
     let mut app = Running::new("page", &[], "debug/small-app");
     app.wait_for("started with [\"an argument\"]");
-    app.wait_for("page: Count: 0 | cells [7, 7]");
+    app.wait_for("page: Count: 0 | cells [7, 7] | drawing true");
     app.wait_for("save a change");
     app.click("add");
     app.wait_for("page: Count: 1");
@@ -123,7 +123,7 @@ fn a_saved_change_is_on_the_page_and_the_state_stays() {
 
     // What the page shows, and then what its button does.
     app.change("page.rs", "Count: ", "Total: ");
-    app.wait_for_page("Total: 1 | cells [7, 7]");
+    app.wait_for_page("Total: 1 | cells [7, 7] | drawing true");
     app.change("page.rs", "STEP: i32 = 1", "STEP: i32 = 10");
     app.wait_for("the page has the new code");
     app.click("add");
@@ -163,6 +163,9 @@ fn a_saved_change_is_on_the_page_and_the_state_stays() {
     app.wait_for("page: Sum: 11");
     app.change("words.rs", "Sum", "All");
     app.wait_for("page: All: 11");
+    // The new code knows that a view is drawing, also when a handler of the old code has it drawn.
+    app.click("old");
+    app.wait_for("page: All: 12 | cells [7, 7] | drawing true");
     assert!(!app.seen.iter().any(|line| line.contains("starts again")), "{}", app.seen.join("\n"));
 }
 

@@ -16,6 +16,8 @@ impl organza::App for Nothing {}
 pub fn open(ui: &mut Ui) {
     let page = organza_reload::view!(ui, State { count: 0, cells: [7; CELLS] }, draw);
     ui.append(ui.root(), page.el());
+    // It is no part of the page, so its handler goes on with the code that the app started with.
+    ui.append(ui.root(), text("old").on_click(move |ui, _| page.update(ui, |state| state.count += STEP)));
 }
 
 fn draw(state: &State, view: &View<State>) -> El {
@@ -25,6 +27,7 @@ fn draw(state: &State, view: &View<State>) -> El {
         .local(&is_open)
         .child(text(format!("Count: {}", state.count)))
         .child(text(format!("cells {:?}", state.cells)))
+        .child(text(format!("drawing {}", organza::is_drawing())))
         .child(text("add").on_click(view.on(|state| state.count += STEP)))
         .child(text("toggle").on_click(move |ui, _| {
             is_open.set(!is_open.get());

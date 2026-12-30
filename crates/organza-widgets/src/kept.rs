@@ -12,6 +12,7 @@ pub(crate) struct Kept<S, W> {
     shown_by: RefCell<Weak<W>>,
     /// Whether a view made it while it drew.
     made_in_draw: bool,
+    /// How often a view drew it. A handler may show it too, as in a dialog.
     draws: Cell<usize>,
     /// The widget that took over what the app gave to this one.
     became: OnceCell<Rc<Kept<S, W>>>,
@@ -77,7 +78,9 @@ impl<S, W> Handle<S, W> {
     /// The state for new nodes, which `make` makes. They show the widget from now on.
     pub fn draw(&self, make: impl FnOnce(Rc<Kept<S, W>>) -> W) -> Rc<W> {
         let kept = self.get();
-        kept.draws.set(kept.draws.get().saturating_add(1));
+        if organza::is_drawing() {
+            kept.draws.set(kept.draws.get().saturating_add(1));
+        }
         let page = Rc::new(make(kept.clone()));
         kept.shown_by.replace(Rc::downgrade(&page));
         page

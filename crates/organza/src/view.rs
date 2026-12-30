@@ -112,6 +112,15 @@ impl Drop for Drawing {
     }
 }
 
+/// `draw`, which is known to run while it does. This is a part of what the view holds and not of the call: code that was
+/// loaded into the running app has a copy of `DRAWING` of its own, and that is the one that it asks.
+fn told<S: 'static>(draw: impl Fn(&S, &View<S>) -> El + 'static) -> Rc<Draw<S>> {
+    Rc::new(move |state, view| {
+        let _drawing = Drawing::begin();
+        draw(state, view)
+    })
+}
+
 /// A view without the type of its state. The page reaches the code that compares descriptions through this alone, so a
 /// program without a view does not hold it.
 pub(crate) trait Drawn {
@@ -128,7 +137,6 @@ impl<S: 'static> Drawn for Held<S> {
         let view = View(self.clone());
         // Taken out first, as it may be replaced while it runs.
         let draw = self.draw.borrow().clone();
-        let _drawing = Drawing::begin();
         draw(&self.state.borrow(), &view)
     }
 
@@ -163,11 +171,7 @@ impl<S: 'static> View<S> {
     /// A view of `state`, described by `draw`. The view is passed to `draw` so
     /// that the elements get their handlers from it.
     pub fn new(state: S, draw: impl Fn(&S, &View<S>) -> El + 'static) -> View<S> {
-        View(Rc::new(Held {
-            state: RefCell::new(state),
-            draw: RefCell::new(Rc::new(draw)),
-            places: RefCell::default(),
-        }))
+        View(Rc::new(Held { state: RefCell::new(state), draw: RefCell::new(told(draw)), places: RefCell::default() }))
     }
 
     /// Keeps the view for as long as it is in the page, or the page is open. Otherwise the handlers alone keep it, and a
@@ -186,7 +190,7 @@ impl<S: 'static> View<S> {
     /// Has `draw` describe the view from now on, and draws it again at the next frame. The state stays, and so does each
     /// node whose kind and place are the same in both descriptions, with its focus and its scroll position.
     pub fn set_draw(&self, ui: &mut Ui, draw: impl Fn(&S, &View<S>) -> El + 'static) {
-        self.0.draw.replace(Rc::new(draw));
+        self.0.draw.replace(told(draw));
         ui.queue_view(self.0.clone());
     }
 

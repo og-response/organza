@@ -569,3 +569,31 @@ fn what_an_input_method_composes_goes_on_in_another_theme() {
     ui.prepare();
     assert_eq!((editor().text().as_str(), drawn_line(&ui, &editor(), 0).as_str()), ("niab", "niab"));
 }
+
+#[test]
+fn an_editor_that_a_view_makes_anew_keeps_what_is_typed_after_a_handler_showed_it_in_a_dialog() {
+    let last = Rc::new(RefCell::new(None));
+    let held = last.clone();
+    let view = View::new(0, move |_: &usize, _: &View<usize>| {
+        let editor = Theme::light().code_editor("rust", "ab");
+        held.replace(Some(editor.clone()));
+        div().child(editor.el().w(300.).h(100.))
+    });
+    let mut ui = ui_with(view.el());
+    let editor = || last.borrow().clone().expect("an editor");
+    let (page, dialog, root) = (editor().page(), Slot::default(), ui.root());
+    let on_page = |ui: &Ui| {
+        let row = page.rows.borrow().as_ref().and_then(|rows| rows.lines.cell(0)).expect("a row in view").node;
+        ui.text(row).map(str::to_owned)
+    };
+    for (typed, code) in [("x", "xab"), ("y", "yxab")] {
+        ui.append(root, div().slot(&dialog).child(editor().el().w(300.).h(100.)));
+        settle(&mut ui);
+        editor().insert(&mut ui, typed);
+        ui.remove(dialog.get().expect("a dialog"));
+        view.update(&mut ui, |n| *n += 1);
+        settle(&mut ui);
+        assert_eq!((editor().text().as_str(), on_page(&ui).as_deref()), (code, Some(code)));
+        editor().select(&mut ui, CodePlace::new(0, 0)..CodePlace::new(0, 0));
+    }
+}
