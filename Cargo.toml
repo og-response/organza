@@ -18,7 +18,6 @@ organza-linux = { path = "crates/organza-linux" }
 organza-macos = { path = "crates/organza-macos" }
 organza-markdown = { path = "crates/organza-markdown" }
 organza-shell = { path = "crates/organza-shell" }
-organza-terminal = { path = "crates/organza-terminal" }
 organza-web = { path = "crates/organza-web" }
 organza-widgets = { path = "crates/organza-widgets" }
 organza-windows = { path = "crates/organza-windows" }
