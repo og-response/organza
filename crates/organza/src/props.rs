@@ -772,7 +772,7 @@ fn a_password_edits_like_an_input_whose_letters_are_dots() {
         // An input that is no password, and is told to go where a password goes in place of a word.
         let (mut plain, plain_id) = mount(text_input(&text));
         let host = plain.resolve(plain_id).unwrap() as usize;
-        plain.nodes[host].input.as_mut().unwrap().history = crate::history::History::new(true);
+        plain.nodes[host].rare.input.as_mut().unwrap().history = crate::history::History::new(true);
         for _ in 0..20 {
             let shown = rng.below(4) == 0;
             u.set_password_shown(id, shown);

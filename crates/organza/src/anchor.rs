@@ -253,7 +253,7 @@ impl Ui {
 
     /// Keeps the style of the placed overlay in node `n`, for when its anchor goes.
     fn keep_style(&mut self, i: usize, n: u32) {
-        let style = self.nodes[n as usize].style.clone();
+        let style = (*self.nodes[n as usize].style).clone();
         if let Some(state) = self.open_overlays[i].anchor.as_mut() {
             state.keep = style;
         }

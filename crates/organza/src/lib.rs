@@ -64,6 +64,7 @@ mod block_layout;
 mod canvas;
 mod changes;
 mod color;
+mod columns;
 mod drop;
 mod edit;
 mod el;
@@ -107,6 +108,7 @@ pub mod scene;
 mod scroll_metrics;
 mod selection;
 mod shadow;
+mod shared;
 mod shelves;
 pub mod style;
 pub mod text;
@@ -123,7 +125,7 @@ pub use access::{Access, AccessNode, AccessValue, Role};
 pub use anchor::{Anchor, AnchorAlign};
 pub use app::{App, FrameInfo, WindowIcon, WindowOptions, press};
 pub use canvas::{Canvas, Painter};
-pub use color::{Color, hsla, rgb, rgba};
+pub use color::{Color, NoColor, hsla, rgb, rgba};
 pub use drop::{DropEvent, Files};
 pub use edit::{Clipboard, EditCommand, MemoryClipboard, Motion};
 pub use el::{
@@ -151,6 +153,8 @@ pub use shelves::{Room, Shelves};
 pub use timing::{Curve, Timing};
 pub use tree::{FrameStats, Gradient, LayerKind, NodeId, Paint, Ring, Transform, Ui};
 pub use trim::Trim;
+#[doc(hidden)]
+pub use view::WeakView;
 pub use view::{Lasting, Local, View};
 pub use virtual_grid::{GridCell, GridShape, VirtualGrid};
 pub use window::WindowCommand;
@@ -202,6 +206,8 @@ mod scroll_metrics_tests;
 mod selection_tests;
 #[cfg(test)]
 mod shadow_tests;
+#[cfg(test)]
+mod shared_tests;
 #[cfg(test)]
 mod spare_tests;
 #[cfg(test)]

@@ -58,6 +58,8 @@ dependencies. The full guide is in [docs/GUIDE.md](docs/GUIDE.md).
   elements, and copied.
 - **Markdown**: headings, lists, tables and coloured code, updated in place while
   it streams in.
+- **A code editor** with colours, line numbers and undo, and **a terminal** that runs the shell of the user. Both make
+  nodes only for the lines in view.
 - **Paint**: colours, borders, rounded corners, shadows (several on one element, and
   inset ones), linear gradients, opacity and transforms
   (move, scale and rotate).
@@ -172,6 +174,8 @@ organza-widgets = { git = "https://github.com/og-response/organza" }
 | `organza-web` | The browser platform: a canvas that WebGPU draws, text with the browser's fonts, and the script that runs the program. |
 | `organza-widgets` | Ready-made widgets drawn from a `Theme`. |
 | `organza-markdown` | Markdown as selectable text, also while it streams in. |
+| `organza-terminal` | A terminal: a program that runs in it, such as the shell of the user, or a text with the colours and commands of one. Starts programs through its own declarations. |
+| `organza-reload` | A change of an app's code in the running app, with its state. For the time of writing only: a release build has nothing of it. |
 | `organza-files` | Folders: read one, put it in order, search it by name, and hear of its changes. Copy, move and rename files, put them in the Trash and remove them for good. Knows nothing of windows. Calls the system through its own declarations. |
 | `organza-perf` | The benchmark showcase, not published. See [BENCHMARKS.md](BENCHMARKS.md). |
 

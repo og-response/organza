@@ -32,7 +32,7 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 24
-      - run: cargo clippy -p organza-web -p organza-desktop --target wasm32-wasip1 --locked
+      - run: cargo clippy -p organza-web -p organza-desktop -p organza-terminal --target wasm32-wasip1 --locked
       - if: ${{ !cancelled() }}
         run: cargo build --profile ship --target wasm32-wasip1 -p organza-desktop --example window --example text --locked
       - if: ${{ !cancelled() }}

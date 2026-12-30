@@ -13,6 +13,14 @@ gpui_perf, part of GPUI Fast (https://github.com/longbridge/gpui-fast):
 They were changed: rebuilt with Organza instead of GPUI, so that both are
 measured on the same pages, data and steps.
 
+The two pages in bench/bamboo are derived from examples/random_bench and
+examples/deep_tree_bench of BamboUI (https://github.com/Scrakk-Team/bamboui):
+
+    Copyright 2026 BamboUI Contributors
+    Licensed under the Apache License, Version 2.0.
+
+They were changed in the same way.
+
 The blurred shadow of a rounded box in crates/organza-macos/src/shader.metal
 uses the method of Evan Wallace's "Fast Rounded Rectangle Shadows"
 (https://madebyevan.com/shaders/fast-rounded-rectangle-shadows/).

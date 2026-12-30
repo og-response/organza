@@ -5,8 +5,8 @@ use organza::text::FakeText;
 use organza::{Event, NodeId, Point, Ui, div, size};
 use organza_widgets::Theme;
 
-use crate::highlight::{CodeColors, highlight};
 use crate::model::{Block, Source, parse};
+use crate::{CodeColors, highlight};
 use crate::{MarkdownStyle, MarkdownView};
 
 /// Every kind of block and inline, with letters of more than one byte.

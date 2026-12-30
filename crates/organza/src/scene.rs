@@ -343,7 +343,7 @@ impl Ui {
         let running = std::mem::take(&mut self.animating);
         for n in running {
             let node = &self.nodes[n as usize];
-            let Some(anim) = node.anim.as_deref().filter(|_| node.live) else { continue };
+            let Some(anim) = node.rare.anim.as_deref().filter(|_| node.live) else { continue };
             let done = self.reduced || anim.finished(self.now);
             if anim.start.is_none() && !done {
                 if !self.is_drawn(n) {
@@ -351,14 +351,14 @@ impl Ui {
                     continue;
                 }
                 let now = self.now;
-                self.nodes[n as usize].anim.as_deref_mut().unwrap().start = Some(now);
+                self.nodes[n as usize].rare.anim.as_deref_mut().unwrap().start = Some(now);
             }
             let node = &self.nodes[n as usize];
-            let anim = node.anim.as_deref().unwrap();
+            let anim = node.rare.anim.as_deref().unwrap();
             // A spring that still carries opacity speed moves it, even where it starts and ends alike.
             let opacity_changed = anim.from.opacity != self.target_paint(n).opacity || anim.velocity.opacity != 0.;
             if done {
-                self.nodes[n as usize].anim = None;
+                self.nodes[n as usize].rare.anim = None;
             } else {
                 self.animating.push(n);
             }
@@ -368,7 +368,7 @@ impl Ui {
 
     /// Whether a transition moves a node now. An enter that waits to be drawn does not.
     fn transition_running(&self) -> bool {
-        self.animating.iter().any(|&n| self.nodes[n as usize].anim.as_deref().is_some_and(|a| a.start.is_some()))
+        self.animating.iter().any(|&n| self.nodes[n as usize].rare.anim.as_deref().is_some_and(|a| a.start.is_some()))
     }
 
     /// Whether the node is drawn: neither it nor an ancestor is `display: none`,
@@ -967,7 +967,7 @@ impl Ui {
     /// rotated. The states keep the rotation of the base paint.
     pub(crate) fn rotates(&self, n: u32) -> bool {
         let node = &self.nodes[n as usize];
-        node.paint.transform.rotate != 0. || node.anim.as_deref().is_some_and(|a| a.from.transform.rotate != 0.)
+        node.paint.transform.rotate != 0. || node.rare.anim.as_deref().is_some_and(|a| a.from.transform.rotate != 0.)
     }
 
     /// A fade group at rest stops being one. At rest means that no transition
@@ -975,7 +975,7 @@ impl Ui {
     /// encoded at 1 either way, so the bits do not change.
     fn dissolve_at_rest(&mut self, n: u32, opacity: f32, shown: f32) {
         let node = &mut self.nodes[n as usize];
-        if node.fades && opacity == 1. && shown == 1. && node.anim.is_none() {
+        if node.fades && opacity == 1. && shown == 1. && node.rare.anim.is_none() {
             node.fades = false;
         }
     }
@@ -1133,7 +1133,7 @@ impl Ui {
             self.emit_box(n, &shown, origin, alpha, clip, out)
         };
         if alpha > 0.
-            && let Some(painter) = self.nodes[n as usize].painter.clone()
+            && let Some(painter) = self.nodes[n as usize].rare.painter.clone()
         {
             let size = self.nodes[n as usize].layout.size;
             let size = crate::geom::Size { w: size.width, h: size.height };
@@ -1152,7 +1152,7 @@ impl Ui {
                 self.keep_room(n, from, text_clip, out);
             }
         }
-        if self.nodes[n as usize].icon.is_some() && alpha > 0. {
+        if self.nodes[n as usize].rare.icon.is_some() && alpha > 0. {
             self.emit_icon(n, origin, alpha, clip, out);
         }
         image_at
@@ -1208,8 +1208,8 @@ impl Ui {
         // A node emits the same instances in every state it can show: its
         // own paint, its hover, focus and pressed paints and the paint a running transition
         // starts from. So hovering and transitions patch and never encode.
-        let states = [&node.hover, &node.active, &node.focus];
-        let from = node.anim.as_deref().map(|a| &a.from);
+        let states = [&node.rare.hover, &node.rare.active, &node.rare.focus];
+        let from = node.rare.anim.as_deref().map(|a| &a.from);
         let either = |f: fn(&Paint) -> bool| {
             f(&node.paint) || states.iter().any(|s| s.as_deref().is_some_and(|s| f(&s.paint))) || from.is_some_and(f)
         };
@@ -1286,7 +1286,7 @@ impl Ui {
     /// The box the icon of node `n` is laid out in, for the node at `origin`, before it is put on device pixels.
     fn fitted_icon(&self, n: u32, origin: Point) -> Option<Rect> {
         let node = &self.nodes[n as usize];
-        let view = self.icon_of(node.icon?)?.view_box();
+        let view = self.icon_of(node.rare.icon?)?.view_box();
         Some(fit(node.content_box(origin), (view.w, view.h), Fit::Contain).0)
     }
 
@@ -1311,7 +1311,7 @@ impl Ui {
             let (x, y) = moved_mask(x, y, centre, xf, self.scale);
             let (about, laid) = (xf.moved(centre, centre), xf.moved(centre, laid.center()));
             Point { x: about.x + x + w * xf.scale / 2. - laid.x, y: about.y + y + h * xf.scale / 2. - laid.y }
-        } else if node.painter.is_some() {
+        } else if node.rare.painter.is_some() {
             xf.moved(centre, centre)
         } else {
             xf.moved(centre, self.snapped_box(origin, size).center())
@@ -1322,7 +1322,7 @@ impl Ui {
     /// and centred in the content box, and snapped to whole device pixels. It
     /// is tinted by the node's text colour.
     fn emit_icon(&mut self, n: u32, origin: Point, alpha: f32, clip: [f32; 4], out: &mut Vec<Instance>) {
-        let Some(id) = self.nodes[n as usize].icon else { return };
+        let Some(id) = self.nodes[n as usize].rare.icon else { return };
         let Some([x0, y0, w, h]) = self.icon_pixels(n, origin) else { return };
         let s = self.scale;
         if w < 1. || h < 1. {

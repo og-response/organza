@@ -190,14 +190,28 @@ impl Kept {
 /// cache does not keep any more, so the parent cannot be checked against it.
 pub(crate) struct LayoutCache {
     measures: Vec<Measure>,
-    /// The final layouts before `last`, oldest first.
-    older: Vec<Final>,
     last: Option<Final>,
-    /// The boxes out of the flow that the final layouts handed up: those of `older` in its order, then those of `last`.
-    candidates: Vec<Candidate>,
+    more: Option<Box<More>>,
     next: u8,
     forgot: bool,
     mode: u8,
+}
+
+/// What the caches of few nodes hold. The box stays with the node, as the room of its lists does.
+#[derive(Default)]
+struct More {
+    /// The final layouts before `last`, oldest first.
+    older: Vec<Final>,
+    /// The boxes out of the flow that the final layouts handed up: those of `older` in its order, then those of `last`.
+    candidates: Vec<Candidate>,
+}
+
+impl More {
+    fn remove_older(&mut self, i: usize) {
+        let from: u32 = self.older[..i].iter().map(|f| f.output.candidates).sum();
+        let removed = self.older.remove(i);
+        self.candidates.drain(from as usize..(from + removed.output.candidates) as usize);
+    }
 }
 
 impl Default for LayoutCache {
@@ -208,15 +222,7 @@ impl Default for LayoutCache {
 
 impl LayoutCache {
     pub(crate) const fn new() -> Self {
-        Self {
-            measures: Vec::new(),
-            older: Vec::new(),
-            last: None,
-            candidates: Vec::new(),
-            next: 0,
-            forgot: false,
-            mode: 0,
-        }
+        Self { measures: Vec::new(), last: None, more: None, next: 0, forgot: false, mode: 0 }
     }
 
     /// The answer kept for the question, if one is. Only the last final layout
@@ -235,8 +241,12 @@ impl LayoutCache {
                 if !same_key(&last.question, q) {
                     return None;
                 }
-                let from = self.candidates.len() - last.output.candidates as usize;
-                candidates.extend_from_slice(&self.candidates[from..]);
+                if last.output.candidates > 0
+                    && let Some(more) = &self.more
+                {
+                    let from = more.candidates.len() - last.output.candidates as usize;
+                    candidates.extend_from_slice(&more.candidates[from..]);
+                }
                 Some(Kept::new(&last.question, q, last.output))
             }
             RunMode::ComputeSize => {
@@ -310,40 +320,42 @@ impl LayoutCache {
     /// Makes `f` the last final layout. A final layout for the same question
     /// replaces the old one. The oldest is forgotten when the cache is full.
     fn store_final(&mut self, f: Final, candidates: &[Candidate]) {
-        if let Some(last) = self.last.take_if(|l| same_key(&l.question, &f.question)) {
-            self.candidates.truncate(self.candidates.len() - last.output.candidates as usize);
-        } else if let Some(i) = self.older.iter().position(|o| same_key(&o.question, &f.question)) {
-            self.remove_older(i);
+        // The question of most nodes stays the same, and has no boxes to hand up.
+        let replaced = self.last.take_if(|l| same_key(&l.question, &f.question));
+        let previous = self.last.replace(f);
+        if self.more.is_none() && previous.is_none() && candidates.is_empty() {
+            return;
         }
-        if let Some(previous) = self.last.take() {
-            push_in_steps(&mut self.older, previous, 1);
+        let more = self.more.get_or_insert_default();
+        if let Some(last) = replaced {
+            more.candidates.truncate(more.candidates.len() - last.output.candidates as usize);
+        } else if let Some(last) = &self.last
+            && let Some(i) = more.older.iter().position(|o| same_key(&o.question, &last.question))
+        {
+            more.remove_older(i);
         }
-        while self.older.len() >= FINALS {
-            self.remove_older(0);
+        if let Some(previous) = previous {
+            push_in_steps(&mut more.older, previous, 1);
+        }
+        while more.older.len() >= FINALS {
+            more.remove_older(0);
             self.forgot = true;
         }
-        self.last = Some(f);
-        let room = self.candidates.capacity();
-        let need = self.candidates.len() + candidates.len();
+        let room = more.candidates.capacity();
+        let need = more.candidates.len() + candidates.len();
         if need > room {
-            self.candidates.reserve_exact(candidates.len());
+            more.candidates.reserve_exact(candidates.len());
         } else if room > 16 * need.max(4) {
-            self.candidates.shrink_to(4 * need);
+            more.candidates.shrink_to(4 * need);
         }
-        self.candidates.extend_from_slice(candidates);
-    }
-
-    fn remove_older(&mut self, i: usize) {
-        let from: u32 = self.older[..i].iter().map(|f| f.output.candidates).sum();
-        let removed = self.older.remove(i);
-        self.candidates.drain(from as usize..(from + removed.output.candidates) as usize);
+        more.candidates.extend_from_slice(candidates);
     }
 
     /// Stops the last final layout from answering: a later run moved what it
     /// placed. It is still asked again with the older ones.
     pub(crate) fn outdate_last(&mut self) {
         if let Some(last) = self.last.take() {
-            push_in_steps(&mut self.older, last, 1);
+            push_in_steps(&mut self.more.get_or_insert_default().older, last, 1);
         }
     }
 
@@ -352,12 +364,14 @@ impl LayoutCache {
     /// final layouts handed up go to `candidates`, in the same order. The cache is
     /// empty after this, and `forgot` is reset: the next answers start a new round.
     pub(crate) fn take(&mut self, out: &mut Vec<Asked>, candidates: &mut Vec<Candidate>) {
-        candidates.append(&mut self.candidates);
         for m in self.measures.drain(..) {
             out.push(Asked::new(&m.question, RunMode::ComputeSize, Answer::Size(m.size)));
         }
-        for f in self.older.drain(..) {
-            out.push(Asked::new(&f.question, RunMode::PerformLayout, Answer::Output(f.output)));
+        if let Some(more) = self.more.as_deref_mut() {
+            candidates.append(&mut more.candidates);
+            for f in more.older.drain(..) {
+                out.push(Asked::new(&f.question, RunMode::PerformLayout, Answer::Output(f.output)));
+            }
         }
         if let Some(f) = self.last.take() {
             out.push(Asked::new(&f.question, RunMode::PerformLayout, Answer::Output(f.output)));
@@ -369,9 +383,8 @@ impl LayoutCache {
     /// Makes the cache as a new one, for a new node in the slot of a freed one. The room of its lists stays.
     pub(crate) fn reset(&mut self) {
         let measures = std::mem::take(&mut self.measures);
-        let older = std::mem::take(&mut self.older);
-        let candidates = std::mem::take(&mut self.candidates);
-        *self = Self { measures, older, candidates, ..Self::new() };
+        let more = self.more.take();
+        *self = Self { measures, more, ..Self::new() };
         self.drop_entries();
     }
 
@@ -385,8 +398,10 @@ impl LayoutCache {
     /// in the same pass needs no new allocation.
     fn drop_entries(&mut self) {
         self.measures.clear();
-        self.older.clear();
-        self.candidates.clear();
+        if let Some(more) = self.more.as_deref_mut() {
+            more.older.clear();
+            more.candidates.clear();
+        }
         self.last = None;
         self.next = 0;
     }
@@ -402,7 +417,7 @@ impl LayoutCache {
     }
 
     fn is_empty(&self) -> bool {
-        self.measures.is_empty() && self.older.is_empty() && self.last.is_none()
+        self.measures.is_empty() && self.last.is_none() && self.more.as_ref().is_none_or(|m| m.older.is_empty())
     }
 
     /// Makes the cache forget that it lost an answer. For tests of the pass.
@@ -414,9 +429,12 @@ impl LayoutCache {
     /// Bytes on the heap for the kept entries. Used to check the cache's size.
     #[cfg(test)]
     pub(crate) fn heap_bytes(&self) -> usize {
-        self.measures.capacity() * size_of::<Measure>()
-            + self.older.capacity() * size_of::<Final>()
-            + self.candidates.capacity() * size_of::<Candidate>()
+        let more = self.more.as_ref().map_or(0, |m| {
+            size_of::<More>()
+                + m.older.capacity() * size_of::<Final>()
+                + m.candidates.capacity() * size_of::<Candidate>()
+        });
+        self.measures.capacity() * size_of::<Measure>() + more
     }
 }
 

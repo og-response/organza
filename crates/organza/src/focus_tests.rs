@@ -96,6 +96,25 @@ fn tab_from_a_skipped_node_goes_to_the_next_visited_node_in_tree_order() {
 }
 
 #[test]
+fn after_escape_tab_goes_on_from_the_input_that_had_the_focus() {
+    let slots = [Slot::default(), Slot::default()];
+    let inputs = div().child(text_input("a").multiline().slot(&slots[0])).child(text_input("b").slot(&slots[1]));
+    let mut ui = ui_of(inputs.child(text_input("c")));
+    let [first, second] = slots.each_ref().map(|slot| slot.get());
+    let escape = Key { name: "escape".into(), ..Key::default() };
+    ui.focus(first.unwrap());
+    assert!(ui.key(&escape));
+    assert_eq!(ui.focused(), None);
+    assert_eq!(tab(&mut ui), second, "an input that uses Tab itself holds no one");
+    ui.key(&escape);
+    assert_eq!(shift_tab(&mut ui), first);
+    ui.focus(second.unwrap());
+    ui.blur();
+    ui.remove(second.unwrap());
+    assert_eq!(tab(&mut ui), first, "from the start when that node is gone");
+}
+
+#[test]
 fn a_tab_index_on_a_node_that_is_not_focusable_does_nothing() {
     let (plain, a) = (Slot::default(), Slot::default());
     let mut ui = ui_of(

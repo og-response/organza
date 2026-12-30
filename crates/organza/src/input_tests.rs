@@ -1423,7 +1423,7 @@ fn focus_paint_sets_the_border_and_the_shadow_too() {
 fn focus_paint_eases_with_the_transition() {
     let (mut ui, id) = node(div().focusable().focus_bg(rgb(0x111111)).transition(Duration::from_millis(200)));
     ui.focus_next();
-    assert!(ui.nodes[ui.resolve(id).unwrap() as usize].anim.is_some());
+    assert!(ui.nodes[ui.resolve(id).unwrap() as usize].rare.anim.is_some());
 }
 
 #[test]
@@ -2479,4 +2479,114 @@ fn an_empty_password_shows_its_placeholder() {
     let (ui, id) = input(text_input("").password().placeholder("Password").w(300.));
     let letters = field_layer(&ui, id).iter().filter(|i| i.kind != KIND_QUAD).count();
     assert_eq!(letters, "Password".len());
+}
+
+#[test]
+fn an_edit_that_the_app_uses_does_not_reach_the_input() {
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let s = seen.clone();
+    let el = text_input("ab").on_edit(move |_, _, command| {
+        s.borrow_mut().push(command.clone());
+        matches!(command, EditCommand::Insert(t) if t == "x") || *command == EditCommand::Undo
+    });
+    let (mut ui, id) = input(el);
+    ui.focus(id);
+    assert!(insert(&mut ui, "x"), "it counts as used");
+    assert_eq!(text_of(&ui, id), "ab");
+    insert(&mut ui, "y");
+    assert_eq!(text_of(&ui, id), "aby", "one that the app leaves is made");
+    ui.edit(EditCommand::Undo);
+    assert_eq!(text_of(&ui, id), "aby");
+    assert_eq!(seen.borrow().len(), 3);
+}
+
+#[test]
+fn the_app_may_change_the_input_or_remove_it_while_it_takes_an_edit() {
+    let el = text_input("").on_edit(|ui, id, command| {
+        let EditCommand::Insert(text) = command else { return false };
+        ui.set_input_text(id, &text.to_uppercase());
+        true
+    });
+    let (mut ui, id) = input(el);
+    ui.focus(id);
+    insert(&mut ui, "ab");
+    insert(&mut ui, "cd");
+    assert_eq!(text_of(&ui, id), "CD");
+    let el = text_input("").on_edit(|ui, id, _| {
+        ui.remove(id);
+        false
+    });
+    let (mut ui, id) = input(el);
+    ui.focus(id);
+    insert(&mut ui, "ab");
+    assert!(!ui.is_live(id));
+}
+
+#[test]
+fn an_input_with_keys_first_gives_a_key_to_its_handler_before_it_types_it() {
+    let keys = Rc::new(RefCell::new(Vec::new()));
+    let build = |first: bool| {
+        let k = keys.clone();
+        let el = text_input("").on_key(move |_, _, key| {
+            k.borrow_mut().push(key.name.clone());
+            key.name == "up"
+        });
+        input(if first { el.keys_first() } else { el })
+    };
+    let key = |name: &str| Key { name: name.into(), ..Default::default() };
+    let (mut ui, id) = build(false);
+    ui.focus(id);
+    assert!(!ui.key_first(&key("up")));
+    assert!(keys.borrow().is_empty());
+    let (mut ui, id) = build(true);
+    assert!(!ui.key_first(&key("up")), "without the focus it gets none");
+    ui.focus(id);
+    assert!(ui.key_first(&key("up")));
+    assert!(!ui.key_first(&key("a")), "a key that the handler leaves is typed");
+    ui.edit(EditCommand::Mark { text: "ni".into(), selected: 2..2 });
+    assert!(!ui.key_first(&key("up")), "the input method has the keys while it composes");
+    assert_eq!(*keys.borrow(), ["up", "a"]);
+}
+
+#[test]
+fn the_caret_has_its_own_colour_when_it_is_given_one() {
+    let red = rgb(0xff0000);
+    let (mut ui, id) = input(text_input("a").text_color(Color::TRANSPARENT).caret_color(red));
+    ui.focus(id);
+    ui.prepare();
+    let layer = field_layer(&ui, id);
+    assert!(layer.iter().any(|i| i.kind == KIND_QUAD && i.color == red.pack_premul()));
+}
+
+#[test]
+fn the_app_says_what_can_be_undone_when_it_makes_the_edits() {
+    let (mut ui, id) = input(text_input(""));
+    assert!(!ui.can_undo(id) && !ui.can_redo(id));
+    ui.set_input_steps(id, true, false);
+    assert!(ui.can_undo(id) && !ui.can_redo(id));
+}
+
+#[test]
+fn a_point_of_the_window_gives_the_byte_of_a_text() {
+    let slot = Slot::default();
+    let mut ui = ui_with(div().pl(10.).pt(20.).child(text("a\u{e9}b").slot(&slot)));
+    let id = slot.get().unwrap();
+    let at = |ui: &mut Ui, x: f32| ui.text_offset_at(id, point(x, 25.));
+    assert_eq!(at(&mut ui, 0.), Some(0));
+    assert_eq!(at(&mut ui, 10. + CHAR + 1.), Some(1));
+    assert_eq!(at(&mut ui, 10. + 2. * CHAR), Some(3));
+    assert_eq!(at(&mut ui, 500.), Some(4));
+    let root = ui.root();
+    assert_eq!(ui.text_offset_at(root, point(0., 0.)), None);
+}
+
+#[test]
+fn a_text_is_as_wide_without_a_node_as_with_one() {
+    let slot = Slot::default();
+    let mut ui = ui_with(div().flex_row().child(text("some words").text_size(20.).slot(&slot)));
+    let node = slot.get().unwrap();
+    let style = crate::text::TextStyle { size: 20., ..Default::default() };
+    let nodes = ui.node_count();
+    assert_eq!(ui.text_width("some words", &style), ui.bounds(node).unwrap().w);
+    assert_eq!((ui.text_width("", &style), ui.node_count()), (0., nodes));
 }

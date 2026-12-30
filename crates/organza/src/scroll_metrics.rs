@@ -44,7 +44,7 @@ impl Ui {
             let Some(n) = self.resolve(id) else { return false };
             let Some(m) = self.metrics_of(n) else { return false };
             let last =
-                self.nodes[n as usize].handlers.as_ref().and_then(|h| h.on_metrics.as_ref()).and_then(|h| h.last);
+                self.nodes[n as usize].rare.handlers.as_ref().and_then(|h| h.on_metrics.as_ref()).and_then(|h| h.last);
             last != Some(m)
         })
     }

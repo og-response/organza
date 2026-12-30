@@ -8,7 +8,9 @@ use std::time::{Duration, Instant};
 use organza::{El, Menu, MenuItem, NodeId, Ui, div, point};
 
 use crate::test_support::*;
-use crate::{CalendarOptions, Column, Confirm, Date, DrawerSide, Theme, TimeOptions, Tone, TreeItem, Value};
+use crate::{
+    CalendarOptions, ColorOptions, Column, Confirm, Date, DrawerSide, Theme, TimeOptions, Tone, TreeItem, Value,
+};
 
 /// The counts of a widget.
 #[derive(Debug, PartialEq, Eq)]
@@ -93,6 +95,11 @@ fn tree(t: &Theme) -> crate::Tree {
     t.tree((0..1000).map(|id| TreeItem::new(id, "One")))
 }
 
+/// An editor for code of a thousand lines, of which nine are in view.
+fn code(t: &Theme) -> El {
+    t.code_editor("rust", "let one = 1;\n".repeat(1000)).el().w(300.).h(200.)
+}
+
 fn date() -> Option<Date> {
     Date::new(2026, 12, 29)
 }
@@ -154,9 +161,12 @@ fn all() -> Vec<(&'static str, Cost)> {
         ("time field", cost(t.time_field(None, &TimeOptions::default(), |_, _| {}), type_in)),
         ("table", cost(table(&t).el().w(300.).h(200.), press_on(&[1, 0, 0, 2]))),
         ("tree", cost(tree(&t).el().w(300.).h(200.), press_on(&[0, 0, 2]))),
+        ("code editor", cost(code(&t), press_on(&[1, 0]))),
         ("split pane", cost(t.split_row(div(), div(), 90., 50. ..=200., |_, _| {}).w(300.).h(50.), press_on(&[2]))),
         ("calendar", cost(t.calendar(date(), &CalendarOptions::default(), |_, _| {}), press_on(&[2, 9]))),
         ("date picker", cost(t.date_picker(date(), &CalendarOptions::default(), |_, _| {}), press_on(&[]))),
+        ("colour panel", cost(t.color_panel(t.accent, &ColorOptions::default(), |_, _| {}), press_on(&[0]))),
+        ("colour picker", cost(t.color_picker(t.accent, &ColorOptions::default(), |_, _| {}), press_on(&[]))),
         ("card", cost(t.card(), |_, _| {})),
         ("group box", cost(t.group_box("One"), |_, _| {})),
         ("divider", cost(t.divider(), |_, _| {})),
@@ -203,9 +213,12 @@ fn every_widget_costs_what_the_table_says() {
         ("time field", budget(9, 13, 2, 9, 1)),
         ("table", budget(35, 39, 0, 1, 1)),
         ("tree", budget(41, 38, 0, 1, 1)),
+        ("code editor", budget(33, 124, 28, 14, 1)),
         ("split pane", budget(7, 2, 0, 1, 1)),
         ("calendar", budget(58, 184, 0, 42, 1)),
         ("date picker", budget(3, 23, 66, 194, 9)),
+        ("colour panel", budget(22, 24, 2, 4, 1)),
+        ("colour picker", budget(6, 10, 30, 34, 9)),
         ("card", budget(1, 1, 0, 0, 0)),
         ("group box", budget(2, 4, 0, 0, 0)),
         ("divider", budget(1, 1, 0, 0, 0)),
@@ -249,8 +262,11 @@ fn a_page_of_every_widget_rests() {
         .child(t.time_field(None, &TimeOptions::default(), |_, _| {}))
         .child(t.date_picker(date(), &CalendarOptions::default(), |_, _| {}))
         .child(t.calendar(date(), &CalendarOptions::default(), |_, _| {}))
+        .child(t.color_panel(t.accent, &ColorOptions::default(), |_, _| {}))
+        .child(t.color_picker(t.accent, &ColorOptions::default(), |_, _| {}))
         .child(table(&t).el().h(100.))
         .child(tree(&t).el().h(100.))
+        .child(code(&t))
         .child(t.split_row(div(), div(), 90., 50. ..=200., |_, _| {}).h(50.))
         .child(t.icon_button(an_icon(), "Close"))
         .child(t.text_area("One"))

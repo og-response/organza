@@ -1,6 +1,6 @@
 //! Expenses: type "Coffee 4.50" and press Enter.
 //!
-//! `cargo run` opens the window.
+//! `cargo run` opens the window. Leave it open while you change the code.
 //! `cargo run -- --shot OUT.png [--dark]` draws the page into a picture and opens no window.
 //! `cargo test` tests the model and the page.
 
@@ -153,7 +153,8 @@ fn main() {
         return;
     }
     organza_desktop::run(options(&theme), move |ui| {
-        let page = View::new(State::new(theme, Expenses::default()), draw);
+        // As `View::new`, and a change of the code is on the page a moment after you save it.
+        let page = organza_reload::view!(ui, State::new(theme, Expenses::default()), draw);
         ui.append(ui.root(), page.el());
         if let Some(field) = page.read(|state| state.field.get()) {
             ui.focus(field);

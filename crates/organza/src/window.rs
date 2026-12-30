@@ -89,14 +89,14 @@ impl El {
 
 /// Whether the node moves the window.
 fn drags(node: &Node) -> bool {
-    node.handlers.as_ref().is_some_and(|h| h.window_drag)
+    node.rare.handlers.as_ref().is_some_and(|h| h.window_drag)
 }
 
 /// Whether a press on the node is its own, so that it does not move the window.
 fn takes_press(node: &Node) -> bool {
-    node.input.is_some()
+    node.rare.input.is_some()
         || node.focusable
-        || node.handlers.as_ref().is_some_and(|h| {
+        || node.rare.handlers.as_ref().is_some_and(|h| {
             h.selectable
                 || h.on_click.is_some()
                 || h.on_drag.is_some()

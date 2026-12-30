@@ -90,8 +90,8 @@ fn outside(v: f32, from: f32, to: f32) -> f32 {
 
 /// Whether the node is left out, or a press on it is its own, so that it selects no text of the region around it.
 fn takes_press(node: &Node) -> bool {
-    node.input.is_some()
-        || node.handlers.as_ref().is_some_and(|h| {
+    node.rare.input.is_some()
+        || node.rare.handlers.as_ref().is_some_and(|h| {
             h.unselectable
                 || h.window_drag
                 || h.on_click.is_some()
@@ -216,7 +216,7 @@ impl Ui {
             }
         }
         let mut out = Vec::new();
-        if self.nodes[region as usize].input.is_none() {
+        if self.nodes[region as usize].rare.input.is_none() {
             walk(self, region, &mut out);
         }
         out
@@ -273,6 +273,15 @@ impl Ui {
         zoom
     }
 
+    /// The byte of the text node `id` nearest to `pos`, a point of the window: where a press would put a caret. `None`
+    /// for a node without a text. For an input there is [`Ui::input_offset_at`].
+    pub fn text_offset_at(&mut self, id: NodeId, pos: Point) -> Option<usize> {
+        self.lay_out();
+        let n = self.resolve(id)?;
+        let local = self.local_point(n, pos)?;
+        self.byte_at(n, local)
+    }
+
     /// The byte of the text `n` nearest to `local`, a point in its border box.
     fn byte_at(&mut self, n: u32, local: Point) -> Option<usize> {
         let Ui { nodes, text, shapes, frame, work, .. } = self;
@@ -298,7 +307,7 @@ impl Ui {
     pub(crate) fn press_selection(&mut self, hit: u32, pos: Point, count: u32) -> bool {
         let region = self.region_of(hit);
         if region == NONE {
-            let clicks = self.nearest(hit, |n| n.handlers.as_ref().is_some_and(|h| h.on_click.is_some())) != NONE;
+            let clicks = self.nearest(hit, |n| n.rare.handlers.as_ref().is_some_and(|h| h.on_click.is_some())) != NONE;
             let had = self.selection.is_some();
             if !clicks {
                 self.clear_text_selection();

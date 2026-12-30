@@ -40,6 +40,7 @@ The core: nodes, styles, text, input. The same on every system.
 - `type menu::Action = Rc<dyn Fn(&mut Ui)>` The handler of a menu item.
 - `menu::shortcut(menus: &[Menu], ui: &Ui, key: &Key) -> Option<Action>` The handler of the enabled item that `key` runs: the first enabled item in menu order whose shortcut is `key`.
 - `menu::has_shortcut(menus: &[Menu], key: &Key) -> bool` Whether some item of `menus` has `key` as its shortcut, enabled or not.
+- `text::columns(c: char) -> usize` How many columns `c` takes in a font whose letters have one width: 2 for East Asian characters and emoji, 0 for a mark that stands on the character before it and for what is not seen, and 1 for the rest.
 - `text::SUBPIXEL_VARIANTS: f32` The number of horizontal phases a glyph is rasterised at within one device pixel.
 - `press(ui: &mut Ui, app: &mut dyn App, menus: &[Menu], key: &Key) -> bool` Gives `key` to the Ui, then to the app, and when neither uses it, runs the enabled menu item whose shortcut it is.
 - `hsla(h: f32, s: f32, l: f32, a: f32) -> Color` HSL with hue, saturation and lightness in 0..=1, as GPUI's `hsla`.
@@ -140,6 +141,7 @@ A description of a node and its children, mounted once with `Ui::append`.
 - `.bg(c: Color)` Sets the background colour.
 - `.border_color(c: Color)` Sets the border colour.
 - `.rounded(r: f32)` Rounds the corners with radius `r` in logical pixels.
+- `.rounded_corners(r: Corners)` Rounds each corner by its own radius, for a part that ends a row or a column.
 - `.rounded_full()` Rounds the corners as far as they go, so a square becomes a circle.
 - `.opacity(o: f32)` Sets the opacity, from 0 to 1.
 - `.object_fit(fit: Fit)` How the image fits the box: stretched by default, see `Fit`.
@@ -227,6 +229,9 @@ A description of a node and its children, mounted once with `Ui::append`.
 - `.password()` Makes the input one for a password, which shows a dot for each `char` of its text.
 - `.enter_submits()` Makes Enter call `El::on_submit` in a multi-line input, as in a chat.
 - `.on_change(f: impl FnMut(&mut Ui, NodeId))` Called once for each change of the text, after it changed.
+- `.on_edit(f: impl FnMut(&mut Ui, NodeId, &EditCommand) -> bool)` Gives each edit of the keyboard to `f` before the input makes it: typed text, a move of the caret, a delete, paste, undo and the composing text of an input method.
+- `.keys_first()` Gives each key press to `El::on_key` of the input before it is typed or edits the text.
+- `.caret_color(c: Color)` The colour of the caret.
 - `.on_submit(f: impl FnMut(&mut Ui, NodeId))` Called when Enter is pressed in a single-line input, or in a multi-line one with `El::enter_submits`.
 - `.glass(glass: Glass)` Puts the system's glass behind the node.
 - `.keymap(keymap: Keymap) -> El` Gives the node `keymap` as one of its key handlers, so the keymap sees the keys while the node or a node under it has the focus, and a binding on an inner node wins over the same key on an outer one.
@@ -269,6 +274,7 @@ A retained tree of nodes built from `El`s, laid out, encoded into GPU instances 
 - `.focus_next(&mut self)` Moves the focus to the next node in Tab order, wrapping around, and scrolls it into view.
 - `.focus_previous(&mut self)` Moves the focus to the previous node in Tab order, wrapping around, and scrolls it into view.
 - `.key(&mut self, key: &Key) -> bool` Gives `key` to the focused node, then to its ancestors, until a handler returns true.
+- `.key_first(&mut self, key: &Key) -> bool` Gives a key press to the key handlers of the focused input and of the nodes around it, when the input has `El::keys_first` and composes no text.
 - `.set_tab_index(&mut self, id: NodeId, index: i16)` Changes the place of the node in Tab order, as `crate::El::tab_index` sets it: in a row of choices, Tab stops at the chosen one alone.
 - `.tab_index(&self, id: NodeId) -> Option<i16>` The place of the node in Tab order.
 - `.set_native_glass(&mut self, native: bool)` Tells the page whether the platform puts glass behind it.
@@ -314,6 +320,7 @@ A retained tree of nodes built from `El`s, laid out, encoded into GPU instances 
 - `.select_text(&mut self, id: NodeId)` Selects all the text of the `crate::El::selectable` node `id`.
 - `.clear_text_selection(&mut self)` Drops the text selection of the page.
 - `.takes_edit(&self, command: &EditCommand) -> bool` Whether `Ui::edit` has something to do for `command` now: any command while a text input has the focus, and without one, copying and selecting all while text of the page is selected and no modal overlay is open above it.
+- `.text_offset_at(&mut self, id: NodeId, pos: Point) -> Option<usize>` The byte of the text node `id` nearest to `pos`, a point of the window: where a press would put a caret.
 - `.input_text(&self, id: NodeId) -> Option<&str>` The text of the input `id`.
 - `.input_selection(&self, id: NodeId) -> Option<Range<usize>>` The selected bytes of the input `id`: empty when only the caret is shown.
 - `.input_marked(&self, id: NodeId) -> Option<Range<usize>>` The bytes of the composing text of the input `id`, if it has any.
@@ -326,9 +333,11 @@ A retained tree of nodes built from `El`s, laid out, encoded into GPU instances 
 - `.copy_text(&mut self, text: &str)` Puts `text` on the clipboard that copy, cut and paste use.
 - `.copy_files(&mut self, files: &[PathBuf])` Puts `files` on the clipboard that copy, cut and paste use, so that they can be pasted in another program such as the Finder, the Explorer or the file manager of a Linux desktop.
 - `.copied_files(&mut self) -> Vec<PathBuf>` The files on the clipboard, copied here or in another program.
+- `.copied_text(&mut self) -> Option<String>` The text on the clipboard that copy, cut and paste use, copied here or in another program.
 - `.edit(&mut self, command: EditCommand) -> bool` Applies `command` to the focused input.
 - `.can_undo(&self, id: NodeId) -> bool` Whether the input `id` has a step to undo.
 - `.can_redo(&self, id: NodeId) -> bool` Whether the input `id` has an undone step to make again.
+- `.set_input_steps(&mut self, id: NodeId, undo: bool, redo: bool)` Says whether there is a step to undo and one to redo, for an input whose edits the app makes itself in `El::on_edit`.
 - `.caret_rect(&self, id: NodeId) -> Option<Rect>` The caret rectangle of the focused input `id`, where the caret is drawn in window coordinates, with the base transforms applied.
 - `.input_rects(&self, id: NodeId, range: Range<usize>) -> Vec<Rect>` Where the bytes `range` of the input `id` are drawn, in window coordinates with the base transforms applied: a rectangle for each line that they are on, without what the input's box cuts off.
 - `.input_offset_at(&self, id: NodeId, pos: Point) -> Option<usize>` The byte of the input `id` where a press at `pos` of the window puts the caret.
@@ -376,6 +385,7 @@ A retained tree of nodes built from `El`s, laid out, encoded into GPU instances 
 - `.set_disabled(&mut self, id: NodeId, disabled: bool)` Turns the node and all it holds off, or on again.
 - `.set_invalid(&mut self, id: NodeId, invalid: bool)` Says that what is in the node is wrong, or right again.
 - `.set_grid_columns(&mut self, id: NodeId, tracks: impl IntoIterator<Item = Track>)` Changes the columns of a grid container, for example when the window gets narrow.
+- `.text_width(&mut self, text: &str, style: &TextStyle) -> f32` The width of `text` on one line in `style`, in logical pixels, without a node for it.
 - `.set_text(&mut self, id: NodeId, text: &str)` Sets the text of a text node.
 - `.set_rich_text<I, S>(&mut self, id: NodeId, spans: I) where I: IntoIterator<Item = S>, S: Into<Span>` Sets the text and the styles of a text node.
 - `.set_icon(&mut self, id: NodeId, icon: IconId)` Shows another icon in an icon node.
@@ -862,6 +872,10 @@ A colour in sRGB space with straight alpha, each channel in 0..=1. Has `Default`
 - `.is_visible(&self) -> bool` Whether the colour can be seen at all: its alpha is above 0.
 - `.lerp(to: Color, t: f32) -> Color` The colour a fraction `t` of the way to `to`.
 - `.pack_premul() -> u32` Packs to RGBA8 with premultiplied alpha, the layout the shader reads.
+
+### NoColor
+
+Words that are no code of a colour.
 
 ### DropEvent
 
@@ -1363,6 +1377,7 @@ What a widget remembers by itself, such as which month a calendar shows.
 A part of a page that follows from a state.
 
 - `View::new(state: S, draw: impl Fn(&S, &View<S>) -> El) -> View<S>` A view of `state`, described by `draw`.
+- `.set_draw(&self, ui: &mut Ui, draw: impl Fn(&S, &View<S>) -> El)` Has `draw` describe the view from now on, and draws it again at the next frame.
 - `.el(&self) -> El` The element that puts the view into a page.
 - `.read<R>(&self, f: impl FnOnce(&S) -> R) -> R` Reads the state.
 - `.update<R>(&self, ui: &mut Ui, f: impl FnOnce(&mut S) -> R) -> R` Changes the state, and has the view drawn again at the next frame.
@@ -1436,6 +1451,9 @@ Names a window of the program for as long as the program runs.
 
 Widgets drawn from a `Theme`.
 
+- `highlight(lang: &str, code: &str, colors: &CodeColors) -> Vec<Span>` The spans of `code`, written in the language named `lang` as after a code fence.
+- `CODE_FONT: &str` A font of one width that the system comes with.
+
 ### Theme
 
 The colours, corner radius and text size that the widgets are drawn with.
@@ -1468,7 +1486,11 @@ The colours, corner radius and text size that the widgets are drawn with.
 - `.card(&self) -> El` A box with a border on the surface colour, which holds what belongs together.
 - `.group_box(&self, title: &str) -> El` A card with `title` at its top, such as the settings of one kind.
 - `.divider(&self) -> El` A line of 1 px between two things.
+- `.code_editor(&self, lang: &str, code: impl Into<String>) -> CodeEditor` An editor for code in the language named `lang` as after a code fence, such as `rust`, `js` or `python`, with `code` in it.
+- `.code_colors(&self) -> CodeColors` The colours for code on this theme: those for a dark page when its surface is dark.
 - `.code_field(&self, pattern: &str, code: impl Into<Value<String>>, on_change: impl FnMut(&mut Ui, String)) -> El` A field for a one-time code, with a cell for each character of it.
+- `.color_panel(&self, color: impl Into<Value<Color>>, options: &ColorOptions, on_change: impl FnMut(&mut Ui, Color)) -> El` A panel in which the user chooses a colour: an area for its saturation, from left to right, and its brightness, from below to above, a strip for its hue, one for its opacity when the options have it, and a field for its code, such as `#2f6fed`.
+- `.color_picker(&self, color: impl Into<Value<Color>>, options: &ColorOptions, on_change: impl FnMut(&mut Ui, Color)) -> El` A field that shows `color` and its code, and opens a `Theme::color_panel` under it.
 - `.combobox(&self, options: &[&str], chosen: impl Into<Value<usize>>, on_change: impl FnMut(&mut Ui, usize)) -> El` A field that finds one of many `options` as the user types, with the option `chosen` in it.
 - `.open_confirm(&self, ui: &mut Ui, confirm: Confirm) -> NodeId` Opens the question `confirm` in a dialog over the dimmed page.
 - `.open_dialog(&self, ui: &mut Ui, content: El) -> NodeId` Opens a modal dialog that holds `content` in a centred panel of at most 480 px over a dimmed backdrop.
@@ -1487,6 +1509,7 @@ The colours, corner radius and text size that the widgets are drawn with.
 - `.radio_group(&self, options: &[&str], chosen: impl Into<Value<usize>>, on_change: impl FnMut(&mut Ui, usize)) -> El` A column of `options` with a circle before each, of which the `chosen` one is filled.
 - `.rolling_number(&self, value: impl Into<Value<f64>>, format: impl Fn(f64) -> String) -> El` A number whose digits roll to their next value, like those of a counter: up when it grows, and down when it falls.
 - `.scroll_area(&self, content: El) -> El` A scroll area that shows `content` and scrolls it vertically, with a thumb at the right edge.
+- `.thumbed(&self, view: &Slot, viewport: El) -> El` Puts the thumb of a scroll area at the right of `viewport`, a box that scrolls down and whose `Slot` is `view`.
 - `.disclosure(&self, title: &str, content: El, open: impl Into<Value<bool>>, on_change: impl FnMut(&mut Ui, bool)) -> El` A `title` that opens and closes `content` under it, open at first when `open` is.
 - `.accordion(&self, sections: impl IntoIterator<Item = (&str, El)>, open: impl Into<Value<Option<usize>>>, on_change: impl FnMut(&mut Ui, Option<usize>)) -> El` An accordion: sections under each other, of which at most one is open.
 - `.segmented(&self, options: &[&str], chosen: impl Into<Value<usize>>, on_change: impl FnMut(&mut Ui, usize)) -> El` A segmented control: two to five short `options` side by side, all as wide as the widest, with a pill on the `chosen` one.
@@ -1530,6 +1553,67 @@ The words of a calendar and the days that can be chosen in it. Has `Default`.
 ### Tone
 
 What a callout or a badge is about. One of `Note`, `Success`, `Warning`, `Danger`.
+
+### CodeColors
+
+The colours of the parts of code.
+
+- `.keyword: Color` Words of the language, such as `if`.
+- `.string: Color` Strings and characters in quotes.
+- `.number: Color` Numbers.
+- `.comment: Color` Comments.
+- `.name: Color` Names that are called, and names that start with a capital letter.
+- `.added: Color` Lines a diff adds.
+- `.removed: Color` Lines a diff removes.
+- `CodeColors::light() -> CodeColors` Colours to read on a light page.
+- `CodeColors::dark() -> CodeColors` Colours to read on a dark page.
+
+### CodeEditor
+
+An editor for code.
+
+- `.options(options: CodeOptions) -> CodeEditor` Changes how the editor looks and what its keys do.
+- `.on_change(f: impl FnMut(&mut Ui, CodeEditor)) -> CodeEditor` Calls `f` with the editor after each change of the code that the user makes.
+- `.el(&self) -> El` The editor for the page.
+- `.text(&self) -> String` The code, with a newline between the lines.
+- `.set_text(&self, ui: &mut Ui, code: &str)` Replaces the code.
+- `.line_count(&self) -> usize` How many lines the code has: at least one.
+- `.line(&self, line: usize) -> String` The line `line`, counted from 0, without its newline.
+- `.selection(&self) -> Range<CodePlace>` The selected part of the code.
+- `.selected_text(&self) -> String` The selected code.
+- `.select(&self, ui: &mut Ui, range: Range<CodePlace>)` Selects the code in `range`, with the caret at its end, and scrolls there.
+- `.insert(&self, ui: &mut Ui, code: &str)` Puts `code` in the place of the selection, as one step that can be undone.
+- `.undo(&self, ui: &mut Ui)` Takes the last step of the user or of `CodeEditor::insert` back.
+- `.redo(&self, ui: &mut Ui)` Makes the last undone step again.
+- `.focus(&self, ui: &mut Ui)` Gives the editor the keyboard.
+
+### CodeOptions
+
+How a `CodeEditor` looks and what its keys do. Has `Default`.
+
+- `.line_numbers: bool` Whether the lines have numbers.
+- `.read_only: bool` Whether the code can only be read, selected and copied.
+- `.tab: usize` How many columns a tab is wide, and how many spaces the Tab key types.
+- `.tabs: bool` Whether the Tab key types a tab, and not spaces.
+- `.text_size: f32` The size of the letters, in logical pixels.
+- `.font: Rc<str>` The font.
+- `.colors: Option<CodeColors>` The colours of the code.
+
+### CodePlace
+
+A place in code: a line, and a byte in it, both counted from 0. Has `Default`.
+
+- `.line: usize` The line, from 0.
+- `.column: usize` The byte in the line, from 0.
+- `CodePlace::new(line: usize, column: usize) -> CodePlace` The place at the byte `column` of the line `line`, both from 0.
+
+### ColorOptions
+
+What a panel for a colour has in it. Has `Default`.
+
+- `.opacity: bool` Whether the user chooses the opacity too.
+- `.ready: Vec<Color>` Ready colours, which a press takes.
+- `.names: [String; 4]` The names that a screen reader says: of the area for the saturation and the brightness, of the hue, of the opacity and of the field for the code.
 
 ### Confirm
 
@@ -1663,22 +1747,7 @@ An app with no window.
 
 Markdown as selectable text.
 
-- `highlight(lang: &str, code: &str, colors: &CodeColors) -> Vec<Span>` The spans of `code`, written in the language named `lang` as after a code fence.
 - `markdown(source: &str, style: &MarkdownStyle) -> El` `source` drawn as Markdown, for a text that does not change.
-
-### CodeColors
-
-The colours of the parts of code.
-
-- `.keyword: Color` Words of the language, such as `if`.
-- `.string: Color` Strings and characters in quotes.
-- `.number: Color` Numbers.
-- `.comment: Color` Comments.
-- `.name: Color` Names that are called, and names that start with a capital letter.
-- `.added: Color` Lines a diff adds.
-- `.removed: Color` Lines a diff removes.
-- `CodeColors::light() -> CodeColors` Colours to read on a light page.
-- `CodeColors::dark() -> CodeColors` Colours to read on a dark page.
 
 ### MarkdownStyle
 
@@ -1707,3 +1776,54 @@ Markdown whose source changes.
 - `.build(&mut self, source: &str) -> El` The element that shows `source`.
 - `.set(&mut self, ui: &mut Ui, source: &str)` Shows `source`.
 - `.node(&self) -> Option<NodeId>` The node that holds the text, once it is in a page.
+
+## organza-terminal
+
+A terminal, with a program that runs in it or with what the app feeds it.
+
+- `shell() -> Command` The shell of the user, as a terminal of the system starts it: in the folder of the user, and on macOS as the first one of a login, which sets the variables that apps do not have there.
+
+### TerminalColors
+
+The colours of a `Terminal`.
+
+- `.text: Color` Text without a colour of its own.
+- `.background: Color` What is behind it.
+- `.caret: Color` The caret.
+- `.selection: Color` What is behind selected text.
+- `.named: [Color; 16]` The sixteen that programs ask for by number: black, red, green, yellow, blue, magenta, cyan and white, and then the brighter ones of the same names.
+- `TerminalColors::of(theme: &Theme) -> TerminalColors` The colours for a terminal on a page with `theme`: dark when its surface is dark.
+
+### Terminal
+
+A terminal.
+
+- `Terminal::new(theme: &Theme) -> Terminal` A terminal without a program.
+- `Terminal::run(theme: &Theme, command: Command) -> Terminal` A terminal in which `command` runs.
+- `.options(options: TerminalOptions) -> Terminal` Changes how the terminal looks and what it keeps.
+- `.on_title(f: impl FnMut(&mut Ui, String)) -> Terminal` Calls `f` when the program names what it does, such as a file or a folder.
+- `.on_bell(f: impl FnMut(&mut Ui, ())) -> Terminal` Calls `f` when the program rings the bell of the terminal, which makes no sound by itself.
+- `.on_exit(f: impl FnMut(&mut Ui, Result<ExitStatus>)) -> Terminal` Calls `f` when the program has ended, or with an error when it could not start.
+- `.on_input(f: impl FnMut(&mut Ui, Vec<u8>)) -> Terminal` Calls `f` with what is typed into a terminal without a program, as the bytes that a program would get.
+- `.on_resize(f: impl FnMut(&mut Ui, (usize, usize))) -> Terminal` Calls `f` with the number of columns and rows when the terminal gets another size.
+- `.el(&self) -> El` The terminal for the page.
+- `.feed(&self, ui: &mut Ui, bytes: impl AsRef<[u8]>)` Writes `bytes` on the terminal, as the output of a program.
+- `.send(&self, ui: &mut Ui, bytes: impl Into<Vec<u8>>)` Gives `bytes` to the program as if they were typed.
+- `.paste(&self, ui: &mut Ui, text: &str)` Pastes `text`, as the key for it does with the clipboard.
+- `.text(&self) -> String` All the text, with a newline between the lines.
+- `.selected_text(&self) -> String` The selected text.
+- `.clear(&self, ui: &mut Ui)` Forgets the rows that scrolled away.
+- `.title(&self) -> String` What the program last named itself.
+- `.size(&self) -> (usize, usize)` The number of columns and rows.
+- `.is_running(&self) -> bool` Whether the program runs, or will once the terminal is on the page.
+- `.focus(&self, ui: &mut Ui)` Gives the terminal the keyboard.
+
+### TerminalOptions
+
+How a terminal looks and what it keeps. Has `Default`.
+
+- `.scrollback: usize` How many rows are kept that scrolled away.
+- `.text_size: f32` The size of the letters, in logical pixels.
+- `.font: Rc<str>` The font.
+- `.colors: Option<TerminalColors>` The colours.
+- `.option_is_alt: bool` Whether Option on macOS works as the Alt key of programs, and types no letters such as `ø`.

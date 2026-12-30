@@ -190,6 +190,20 @@ impl Ui {
         self.with_modifiers(key.modifiers(), |ui| ui.route_key(key))
     }
 
+    /// Gives a key press to the key handlers of the focused input and of the nodes around it, when the input has
+    /// [`El::keys_first`](crate::El::keys_first) and composes no text. A window calls it before it lets a key type.
+    /// Returns whether a handler used the key.
+    pub fn key_first(&mut self, key: &Key) -> bool {
+        self.catch_up();
+        let host = self.focused_host();
+        let input = if host == NONE { None } else { self.nodes[host as usize].rare.input.as_deref() };
+        if !input.is_some_and(|i| i.keys_first && i.edit.marked.is_none()) {
+            return false;
+        }
+        self.key_last = true;
+        self.with_modifiers(key.modifiers(), |ui| ui.handle_key(key))
+    }
+
     /// Runs `act` with [`Ui::modifiers`] at `modifiers`, and then puts back the ones that are held.
     pub(crate) fn with_modifiers(&mut self, modifiers: KeyModifiers, act: impl FnOnce(&mut Ui) -> bool) -> bool {
         let held = std::mem::replace(&mut self.modifiers, modifiers);
@@ -202,6 +216,11 @@ impl Ui {
         if key.name == "escape" && self.cancel_drag() {
             return true;
         }
+        self.handle_key(key) || self.default_key(key)
+    }
+
+    /// Gives the key to the handlers of the focused node and of its ancestors. Returns whether one used it.
+    fn handle_key(&mut self, key: &Key) -> bool {
         // The walk holds ids, not slots: a handler may remove nodes, and a
         // freed slot can be reused by a new node that must not get the key.
         let mut at = self.focused();
@@ -212,7 +231,7 @@ impl Ui {
                 return true;
             }
         }
-        self.default_key(key)
+        false
     }
 
     fn default_key(&mut self, key: &Key) -> bool {
@@ -231,17 +250,23 @@ impl Ui {
 
     /// Moves the focus one step forward or back in Tab order, through the
     /// focus roots. A focused node that Tab skips moves it to the nearest node
-    /// that Tab visits in tree order, wrapping around. Returns whether there
-    /// was one to go to.
+    /// that Tab visits in tree order, wrapping around. With nothing focused it
+    /// goes on from the node that had the focus last, so Escape and then Tab
+    /// leaves an input that uses Tab itself. Returns whether there was one to
+    /// go to.
     fn step_focus(&mut self, forward: bool) -> bool {
         let order = self.tab_order();
         let len = order.len();
         if len == 0 {
             return false;
         }
-        let next = match order.iter().position(|&n| n == self.focused) {
+        let from = match self.focused {
+            NONE => self.focus_left.and_then(|id| self.resolve(id)).unwrap_or(NONE),
+            n => n,
+        };
+        let next = match order.iter().position(|&n| n == from) {
             Some(i) => order[if forward { (i + 1) % len } else { (i + len - 1) % len }],
-            None => self.tab_from_skipped(&order, forward),
+            None => self.tab_from_skipped(from, &order, forward),
         };
         self.focus_by_keyboard(next);
         true
@@ -261,12 +286,12 @@ impl Ui {
         self.resolve(id).map(|n| self.nodes[n as usize].tab_index)
     }
 
-    /// The node Tab goes to from a focused node that Tab does not visit, or
-    /// from no node: the nearest visited node after it in tree order (before
+    /// The node Tab goes to from the node `from` that Tab does not visit, or
+    /// from NONE: the nearest visited node after it in tree order (before
     /// it for Shift-Tab), else the first or last in `order`.
-    fn tab_from_skipped(&self, order: &[u32], forward: bool) -> u32 {
+    fn tab_from_skipped(&self, from: u32, order: &[u32], forward: bool) -> u32 {
         let tree = self.focus_nodes_in_tree_order();
-        if let Some(at) = tree.iter().position(|&n| n == self.focused) {
+        if let Some(at) = tree.iter().position(|&n| n == from) {
             let visited = |n: &&u32| self.nodes[**n as usize].tab_index >= 0;
             let found =
                 if forward { tree[at + 1..].iter().find(visited) } else { tree[..at].iter().rev().find(visited) };
@@ -337,9 +362,12 @@ impl Ui {
     /// text input shows it whatever the source.
     pub(crate) fn set_focus(&mut self, target: u32, keyboard: bool) {
         let old = self.focused;
+        if old != NONE {
+            self.focus_left = Some(self.id(old));
+        }
         let old_shown = if self.focus_keyboard { old } else { NONE };
         self.focused = target;
-        let input = target != NONE && self.nodes[target as usize].input.is_some();
+        let input = target != NONE && self.nodes[target as usize].rare.input.is_some();
         self.focus_keyboard = (keyboard || input) && target != NONE;
         let shown = if self.focus_keyboard { target } else { NONE };
         self.drag_input = NONE;
@@ -391,7 +419,7 @@ impl Ui {
     /// The room kept free around a node: its focus ring's width and gap. A
     /// negative or not finite value counts as 0, and a node without a ring has none.
     fn ring_room(&self, n: u32) -> f32 {
-        let Some(ring) = self.nodes[n as usize].focus.as_ref().and_then(|f| f.paint.ring) else { return 0. };
+        let Some(ring) = self.nodes[n as usize].rare.focus.as_ref().and_then(|f| f.paint.ring) else { return 0. };
         let clean = |v: f32| if v.is_finite() { v.max(0.) } else { 0. };
         clean(ring.width) + clean(ring.gap)
     }

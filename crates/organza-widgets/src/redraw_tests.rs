@@ -4,10 +4,10 @@
 use std::time::{Duration, Instant};
 
 use organza::text::FakeText;
-use organza::{El, Event, NodeId, Slot, Ui, View, div, point, size, text, text_input};
+use organza::{Color, El, Event, NodeId, Slot, Ui, View, div, point, rgb, size, text, text_input};
 
 use crate::test_support::*;
-use crate::{CalendarOptions, Column, Date, Theme, Time, TimeOptions, TreeItem, Value};
+use crate::{CalendarOptions, ColorOptions, Column, Date, Theme, Time, TimeOptions, TreeItem, Value};
 
 /// A generator of numbers for the random test.
 struct Rng(u64);
@@ -38,6 +38,7 @@ struct State {
     code: String,
     time: Option<Time>,
     error: Option<String>,
+    color: Color,
 }
 
 const NAMES: [&str; 5] = ["Ant", "Bee", "Cat", "Dog", "Eel"];
@@ -57,6 +58,8 @@ fn draw(state: &State, view: &View<State>) -> El {
     let time = view.on_value(|s: &mut State, v| s.time = v);
     let clock = TimeOptions { twelve_hours: cents, last: Time::new(18, 0, 0), ..Default::default() };
     let several = theme.multi_select(names, &state.several, several);
+    let color = view.on_value(|s: &mut State, color| s.color = color);
+    let options = ColorOptions { opacity: true, ready: vec![rgb(0xff0000), rgb(0x00ff00)], ..Default::default() };
     let button = theme.button("Dark").on_click(view.on(|s: &mut State| s.dark = !s.dark));
     let button = if state.tip { theme.tooltip(button, "What it does") } else { button };
     let rows = [
@@ -77,6 +80,7 @@ fn draw(state: &State, view: &View<State>) -> El {
         theme.disclosure("More", text("Less"), state.on, turn()),
         theme.accordion(pages("Part"), state.open, view.on_value(|s: &mut State, i| s.open = i)),
         theme.tabs(pages("Page"), state.chosen, chosen()),
+        theme.color_picker(state.color, &options, color),
         button,
     ];
     div().bg(theme.background).flex_col().gap(4.).children(rows)
@@ -137,7 +141,7 @@ fn same(seen: &[String], wanted: &[String], when: &str) {
 }
 
 fn change(s: &mut State, rng: &mut Rng) {
-    match rng.below(13) {
+    match rng.below(14) {
         0 => s.dark = !s.dark,
         1 => s.on = !s.on,
         2 => s.chosen = rng.below(6),
@@ -150,6 +154,7 @@ fn change(s: &mut State, rng: &mut Rng) {
         9 => s.code = ["", "12", "1234", "12-34-56", "abc"][rng.below(5)].to_string(),
         10 => s.time = Time::new(rng.below(25) as u8, rng.below(60) as u8, 0),
         11 => s.error = [None, Some("Wrong"), Some("")][rng.below(3)].map(str::to_string),
+        12 => s.color = organza::rgba([0xff0000ff, 0x808080ff, 0x00000000, 0x12ab56cd][rng.below(4)]),
         _ => (s.cents, s.tip) = (rng.below(2) == 0, rng.below(2) == 0),
     }
     s.number = s.number.min(s.most);
@@ -253,8 +258,11 @@ fn unheard(dark: &bool, _: &View<bool>) -> El {
     let [first, second] = panes;
     let right = [
         theme.calendar(Some(march), &options, |_, _| {}),
+        theme.color_panel(rgb(0x336699), &ColorOptions::default(), |_, _| {}),
+        theme.color_picker(rgb(0x336699), &ColorOptions::default(), |_, _| {}),
         table.el().h(200.),
         tree.el().h(200.),
+        theme.code_editor("rust", "fn one() {\n    two();\n}\n".repeat(9)).el().h(100.),
         theme.split_row(first, second, 60., 20. ..=150., |_, _| {}).h(60.),
         theme.scroll_area(div().h(500.).bg(theme.hover)).h(100.),
     ];

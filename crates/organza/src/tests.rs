@@ -1163,11 +1163,11 @@ fn incremental_frames_match_a_full_rebuild() {
                 panic!("seed {seed} step {step} op {op}: {what}");
             }
             groups_seen += ui.nodes.iter().filter(|n| n.live && n.fades).count();
-            springs_seen += ui.animating.iter().filter(|&&n| matches!(ui.nodes[n as usize].anim.as_deref(), Some(a) if matches!(a.timing, Timing::Spring { .. }))).count();
+            springs_seen += ui.animating.iter().filter(|&&n| matches!(ui.nodes[n as usize].rare.anim.as_deref(), Some(a) if matches!(a.timing, Timing::Spring { .. }))).count();
             enters_seen += ui
                 .animating
                 .iter()
-                .filter(|&&n| ui.nodes[n as usize].anim.as_deref().is_some_and(|a| a.start.is_none()))
+                .filter(|&&n| ui.nodes[n as usize].rare.anim.as_deref().is_some_and(|a| a.start.is_none()))
                 .count();
             timed_seen += ui.timed.len();
             groups_with_text += (0..ui.nodes.len() as u32)
@@ -4623,10 +4623,42 @@ fn prepare_bench() {
     println!("prepare, every text changes length: {:.1} us per frame (median of {REPEATS})", median(&mut b_times));
 }
 
-/// A node grows by at most 40 bytes over the 1128 it was before partial encodes.
 #[test]
-fn a_node_grows_by_at_most_40_bytes() {
-    assert!(std::mem::size_of::<crate::tree::Node>() <= 1128 + 40, "{}", std::mem::size_of::<crate::tree::Node>());
+fn a_node_pays_one_pointer_for_what_it_does_not_have() {
+    assert_eq!(std::mem::size_of::<crate::tree::RareBox>(), 8);
+    assert_eq!(std::mem::size_of::<crate::tree::Node>(), 368);
+    let (plain, button, field) = (Slot::default(), Slot::default(), Slot::default());
+    let page = View::new(0, {
+        let (plain, button, field) = (plain.clone(), button.clone(), field.clone());
+        move |count, view| {
+            div()
+                .child(div().h(20.).bg(rgb(0x112233 + *count)).child(text(format!("{count}"))).slot(&plain))
+                .child(div().h(20.).hover_bg(rgb(0xff0000)).on_click(view.on(|n: &mut u32| *n += 1)).slot(&button))
+                .child(div().h(20.).slot(&field))
+        }
+    });
+    let mut ui = ui(page.el());
+    let at = |ui: &Ui, slot: &Slot| ui.resolve(slot.get().unwrap()).unwrap() as usize;
+    let made = |ui: &Ui, slot: &Slot| ui.nodes[at(ui, slot)].rare.is_made();
+    for y in [10., 30., 50.] {
+        let pos = point(5., y);
+        ui.dispatch(Event::MouseMove { pos });
+        ui.dispatch(Event::MouseDown { pos });
+        ui.dispatch(Event::MouseUp { pos });
+        ui.prepare();
+    }
+    let id = plain.get().unwrap();
+    ui.set_paint(id, |p| p.opacity = 0.5);
+    ui.set_style(id, |s| s.flex_grow = 1.);
+    ui.set_grid_columns(id, [Track::Fr(1.)]);
+    ui.prepare();
+    assert_eq!([&plain, &button, &field].map(|slot| made(&ui, slot)), [false, true, false]);
+    // Asking for what is not there makes nothing, and a part that is set later makes the box.
+    assert!(ui.nodes[at(&ui, &plain)].rare.hover.is_none() && !made(&ui, &plain));
+    ui.set_on_click(id, Box::new(|_, _| {}));
+    assert!(made(&ui, &plain) && !made(&ui, &field));
+    ui.remove(id);
+    assert!(ui.nodes.iter().filter(|n| !n.live).all(|n| !n.rare.is_made()));
 }
 
 #[test]

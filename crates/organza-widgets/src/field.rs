@@ -206,7 +206,7 @@ mod tests {
     use organza::{El, NodeId, Role, Ui, View, div};
 
     use crate::test_support::*;
-    use crate::{Theme, Value};
+    use crate::{ColorOptions, Theme, Value};
 
     /// The label, the hint or the error, and the role of all that a screen reader finds.
     fn heard(ui: &Ui) -> Vec<(Role, String, String)> {
@@ -324,6 +324,19 @@ mod tests {
         assert_eq!(height(first), Some(label + 6. + control));
         assert_eq!(height(second), height(child(&ui, second, 0)), "an empty label takes no room");
         assert_eq!(heard(&ui)[1], said(Role::CheckBox, "I agree", ""));
+    }
+
+    #[test]
+    fn a_colour_picker_and_a_code_editor_look_wrong_and_off_as_the_other_controls_do() {
+        let theme = Theme::light();
+        let picker = || theme.color_picker(theme.accent, &ColorOptions::default(), |_, _| {});
+        let editor = || theme.code_editor("rust", "let one = 1;").el().w(200.).h(60.);
+        for control in [&picker as &dyn Fn() -> El, &editor] {
+            let ui = ui_with(theme.field("Look", control()).error(Some("No")).into());
+            assert!(border_is(&ui, parts(&ui)[1], theme.danger));
+            let ui = ui_with(control().disabled(true));
+            assert!(border_is(&ui, widget(&ui), theme.border.opacity(0.5)));
+        }
     }
 
     #[test]

@@ -13,9 +13,15 @@ and [ROADMAP.md](ROADMAP.md#done).
   and `update`, which change the state. Only the nodes that differ are changed. New for that: `El::key` for the rows of a list,
   `Local` with `El::local` for what a widget remembers, `Lasting` with `Local::of` and `El::keep_children` for larger widgets,
   and `Ui::changes_view`. All widgets go on where they were when a view draws them again. The setters stay as they are.
+- A change of an app's code is on its page while it runs, and the state stays: `organza_reload::view!` in place of `View::new`,
+  in the new crate `organza-reload`. When a type changed, the app starts again by itself. New for that: `View::set_draw`.
+- An app can take the edits and the keys of a text input itself, as a code editor and a terminal do: `El::on_edit`,
+  `El::keys_first`, `El::caret_color`, `Ui::copied_text`, `Ui::set_input_steps` and `Ui::text_offset_at`.
 - A combobox closes its list also when the focus came to it and left again between two frames.
 - Text inputs for passwords: `El::password` shows a dot for each character, and nobody copies the text. `Ui::set_password_shown` draws
   the text, `Ui::is_password` tells such an input, and a screen reader finds a `Role::PasswordField` without its text.
+- A page takes less memory: nodes that look alike hold one style and one paint together, and what few
+  nodes have is in one box, so a node is 368 bytes, from 904.
 - Text that is not in an input can be selected with the mouse and copied: `El::selectable`, `El::unselectable`,
   `Ui::selected_text`, `Ui::select_text`, `Ui::clear_text_selection`, `Ui::copy_text`.
 - Eight more widgets: `Theme::tabs`, `Theme::segmented`, `Theme::radio_group`, `Theme::progress` with `Theme::spinner`,
@@ -25,6 +31,21 @@ and [ROADMAP.md](ROADMAP.md#done).
   `Theme::number_field`, `Theme::calendar` and `Theme::date_picker` with `Date` and `CalendarOptions`, `Theme::split_row`
   and `Theme::split_column`, and `Theme::open_palette`, a command palette. The rows of a table, a tree, a combobox and a
   palette are nodes only while they are in view.
+- A colour picker: `Theme::color_picker`, and its panel on the page, `Theme::color_panel`, with `ColorOptions` for an opacity
+  and ready colours. A `Color` is read from its code, as in `"#2f6fed".parse()`, and written as one. New for that:
+  `El::rounded_corners`.
+- A code editor: `Theme::code_editor`, whose handle `CodeEditor` the app keeps, with `CodeOptions`, `CodePlace` and
+  `CODE_FONT`. It has colours for the languages that Markdown knows, line numbers, and nodes only for the lines in view.
+  `highlight` and `CodeColors` are in `organza-widgets` now, and `organza-markdown` still gives them. New for that:
+  `Ui::text_width` and `Theme::code_colors`.
+- A terminal, in the new crate `organza-terminal`: `Terminal::run` runs a program in it, such as the `shell` of the user, on
+  macOS, Linux and Windows, and `Terminal::new` shows what the app feeds it. It has colours, the page of its own that an editor
+  fills, the mouse, selecting, copying and pasting, and rows that scrolled away. `TerminalOptions` and `TerminalColors` change
+  its look. New for that: `Theme::thumbed` is public.
+- `text::columns`: how many columns a character takes in a font whose letters have one width.
+- With AltGr held on Windows and Linux, a key types its character and is no shortcut with Control or Alt.
+- After Escape or `Ui::blur`, Tab goes on from the node that had the focus, and not from the start of the page.
+- The backgrounds of spans that touch and have one colour are one rectangle, without a seam between them.
 - Eleven small widgets: `Theme::icon_button`, `Theme::text_area`, `Theme::card` with `Theme::group_box`, `Theme::divider`,
   `Theme::avatar`, `Theme::badge`, `Theme::key_cap`, `Theme::meter`, `Theme::skeleton`, `Theme::callout` and
   `Theme::empty_state`. `Tone` says what a badge or a callout is about. None asks for a frame at rest.

@@ -53,9 +53,19 @@ type Draw<S> = dyn Fn(&S, &View<S>) -> El;
 /// ```
 pub struct View<S: 'static>(Rc<Held<S>>);
 
+/// A [`View`] that is there for as long as something else holds it.
+#[doc(hidden)]
+pub struct WeakView<S: 'static>(std::rc::Weak<Held<S>>);
+
+impl<S: 'static> WeakView<S> {
+    pub fn upgrade(&self) -> Option<View<S>> {
+        self.0.upgrade().map(View)
+    }
+}
+
 struct Held<S: 'static> {
     state: RefCell<S>,
-    draw: Box<Draw<S>>,
+    draw: RefCell<Rc<Draw<S>>>,
     places: RefCell<Vec<Rc<Place>>>,
 }
 
@@ -88,7 +98,9 @@ pub(crate) trait Drawn {
 impl<S: 'static> Drawn for Held<S> {
     fn draw(self: Rc<Self>) -> El {
         let view = View(self.clone());
-        (self.draw)(&self.state.borrow(), &view)
+        // Taken out first, as it may be replaced while it runs.
+        let draw = self.draw.borrow().clone();
+        draw(&self.state.borrow(), &view)
     }
 
     fn places(&self) -> &RefCell<Vec<Rc<Place>>> {
@@ -122,7 +134,31 @@ impl<S: 'static> View<S> {
     /// A view of `state`, described by `draw`. The view is passed to `draw` so
     /// that the elements get their handlers from it.
     pub fn new(state: S, draw: impl Fn(&S, &View<S>) -> El + 'static) -> View<S> {
-        View(Rc::new(Held { state: RefCell::new(state), draw: Box::new(draw), places: RefCell::default() }))
+        View(Rc::new(Held {
+            state: RefCell::new(state),
+            draw: RefCell::new(Rc::new(draw)),
+            places: RefCell::default(),
+        }))
+    }
+
+    /// Keeps the view for as long as it is in the page, or the page is open. Otherwise the handlers alone keep it, and a
+    /// page without any could not get another `draw`.
+    #[doc(hidden)]
+    pub fn stay(&self, ui: &mut Ui) {
+        ui.views.staying.push(self.0.clone());
+    }
+
+    /// The view, without keeping its state alive.
+    #[doc(hidden)]
+    pub fn downgrade(&self) -> WeakView<S> {
+        WeakView(Rc::downgrade(&self.0))
+    }
+
+    /// Has `draw` describe the view from now on, and draws it again at the next frame. The state stays, and so does each
+    /// node whose kind and place are the same in both descriptions, with its focus and its scroll position.
+    pub fn set_draw(&self, ui: &mut Ui, draw: impl Fn(&S, &View<S>) -> El + 'static) {
+        self.0.draw.replace(Rc::new(draw));
+        ui.queue_view(self.0.clone());
     }
 
     /// The element that puts the view into a page. It takes only a
@@ -424,6 +460,8 @@ pub(crate) struct Views {
     changes: u64,
     /// Whether views are drawn just now. What a widget does meanwhile draws no other one.
     drawing: bool,
+    /// The views of [`View::stay`].
+    staying: Vec<Rc<dyn Drawn>>,
 }
 
 impl Views {
@@ -526,6 +564,9 @@ fn copy_of(parts: &Parts) -> Parts {
                 enter_submits: input.enter_submits,
                 on_change: None,
                 on_submit: None,
+                on_edit: None,
+                keys_first: input.keys_first,
+                caret: input.caret,
             })
         }),
         access: parts.access.clone(),
@@ -642,6 +683,12 @@ impl Ui {
             view.redraw(self);
         }
         self.views.drawing = false;
+        let mut staying = std::mem::take(&mut self.views.staying);
+        staying.retain(|view| {
+            let places = view.places().borrow();
+            places.is_empty() || places.iter().any(|place| self.is_live(place.id()))
+        });
+        self.views.staying = staying;
     }
 
     fn redraw_view(&mut self, view: Rc<dyn Drawn>) {
@@ -711,10 +758,11 @@ impl Ui {
         }
         // With the size that an image or an icon gave it.
         kept.parts.style = node.style.clone();
+        kept.parts.paint = node.paint.clone();
         if kept.parts.keeps_children() {
             kept.children.clear();
         }
-        let field = usize::from(node.input.is_some());
+        let field = usize::from(node.rare.input.is_some());
         for (child, &c) in kept.children.iter_mut().zip(&node.children[field..]) {
             self.note_ids(child, c);
         }
@@ -772,8 +820,8 @@ impl Ui {
         let id = self.id(n);
         self.change_handlers(n, old.handlers.as_deref(), new);
         if new.transition != old.transition {
-            self.nodes[n as usize].transition = new.transition.clone();
-            if new.transition.is_none() && self.nodes[n as usize].anim.take().is_some() {
+            self.nodes[n as usize].rare.transition = new.transition.clone();
+            if new.transition.is_none() && self.nodes[n as usize].rare.anim.take().is_some() {
                 self.animating.retain(|&x| x != n);
                 self.queue_paint_change(n, true);
             }
@@ -785,9 +833,14 @@ impl Ui {
         new.style = style;
         if new.style != old.style {
             self.set_style(id, |live| change_style(&old.style, &new.style, live));
+        } else {
+            // One value for both descriptions and, as a rule, for the node.
+            new.style = old.style.clone();
         }
         if new.paint != old.paint {
             self.set_paint(id, |live| change_paint(&old.paint, &new.paint, live));
+        } else {
+            new.paint = old.paint.clone();
         }
         if (&new.hover, &new.active, &new.focus) != (&old.hover, &old.active, &old.focus) {
             self.set_states(n, new.hover.clone(), new.active.clone(), new.focus.clone());
@@ -799,13 +852,13 @@ impl Ui {
             self.set_icon(id, icon);
         }
         if let Some(painter) = new.painter.replace(no_painter()) {
-            self.nodes[n as usize].painter = Some(painter);
+            self.nodes[n as usize].rare.painter = Some(painter);
             self.queue_paint(n);
         } else {
             new.painter = None;
         }
         if new.grid != old.grid {
-            self.nodes[n as usize].grid = new.grid.clone();
+            self.nodes[n as usize].rare.grid = new.grid.clone();
             self.lay_out_anew(n);
         }
         if new.access != old.access {
@@ -818,7 +871,7 @@ impl Ui {
         if old.tab_index != new.tab_index {
             node.tab_index = new.tab_index;
         }
-        node.focusable = new.focusable || node.input.is_some();
+        node.focusable = new.focusable || node.rare.input.is_some();
         if old.ignores_pointer != new.ignores_pointer {
             node.ignores_pointer = new.ignores_pointer;
             self.hit_stale(n);
@@ -843,7 +896,8 @@ impl Ui {
         let invalid = |handlers: Option<&Handlers>| handlers.is_some_and(|h| h.invalid);
         let marks = |handlers: Option<&Handlers>| handlers.map(|h| h.marks).unwrap_or_default();
         self.nodes[n as usize].marked = marked(next.as_deref());
-        let live = &mut self.nodes[n as usize].handlers;
+        let rare = &mut self.nodes[n as usize].rare;
+        let mut live = rare.get_mut().and_then(|r| r.handlers.take());
         // The setters change these, after the rest.
         let (was_disabled, was_invalid) = (disabled(live.as_deref()), invalid(live.as_deref()));
         if was_disabled || was_invalid || next.is_some() {
@@ -856,7 +910,9 @@ impl Ui {
             next.last = live.last.take();
         }
         let hears = next.as_ref().is_some_and(|h| h.on_metrics.is_some());
-        *live = next;
+        if next.is_some() {
+            rare.handlers = next;
+        }
         if hears != self.metric_nodes.contains(&id) {
             if hears {
                 self.metric_nodes.push(id);
@@ -884,10 +940,13 @@ impl Ui {
     fn change_input(&mut self, n: u32, old: Option<&InputSpec>, new: Option<&mut InputSpec>) {
         let (Some(old), Some(new)) = (old, new) else { return };
         let id = self.id(n);
-        let Some(input) = self.nodes[n as usize].input.as_deref_mut() else { return };
+        let Some(input) = self.nodes[n as usize].rare.input.as_deref_mut() else { return };
         input.on_change = new.on_change.take();
         input.on_submit = new.on_submit.take();
         input.enter_submits = new.enter_submits;
+        input.on_edit = new.on_edit.take();
+        input.keys_first = new.keys_first;
+        input.caret = new.caret;
         // While a text is composed the app's answer waits for the end of that.
         let answers = input.edit.marked.is_none() && std::mem::take(&mut input.heard);
         if new.placeholder != old.placeholder {
@@ -932,7 +991,7 @@ impl Ui {
         let from = self.transition_from(n);
         let node = &mut self.nodes[n as usize];
         let state = |refine: Option<Box<Refine>>| refine.map(|r| StatePaint::new(*r, &node.paint));
-        (node.hover, node.active, node.focus) = (state(hover), state(active), state(focus));
+        (node.rare.hover, node.rare.active, node.rare.focus) = (state(hover), state(active), state(focus));
         self.promote(n);
         self.transition_to(n, from);
         self.queue_paint(n);
@@ -972,7 +1031,7 @@ impl Ui {
         }
         (node.own_text_color, node.tinted) = (own_color, tinted);
         let before = std::mem::replace(&mut node.ts, style.clone());
-        if node.icon.is_some() {
+        if node.rare.icon.is_some() {
             self.queue_paint(n);
         }
         self.set_type(n, style, parts.rich.as_deref());
@@ -983,7 +1042,7 @@ impl Ui {
     /// Gives the field of the input `n` the text style of the input. Does nothing for another node.
     fn restyle_field(&mut self, n: u32) {
         let node = &self.nodes[n as usize];
-        let Some(input) = &node.input else { return };
+        let Some(input) = &node.rare.input else { return };
         // As `input_parts` makes the field.
         let refine = TextRefine { wrap: (!input.multiline).then_some(false), max_lines: Some(0), ..Default::default() };
         let (field, style, tinted) = (node.children[0], Rc::new(refine.apply(&node.ts)), node.tints || node.tinted);
@@ -1041,7 +1100,7 @@ impl Ui {
     /// `before` is the style that `n` had.
     fn restyle_others(&mut self, n: u32, kept: &Kept, before: &TextStyle) {
         let node = &self.nodes[n as usize];
-        if node.input.is_some() || node.children.len() == kept.children.len() {
+        if node.rare.input.is_some() || node.children.len() == kept.children.len() {
             return;
         }
         let described: FastSet<u32> = kept.children.iter().map(|child| child.id().idx).collect();
@@ -1057,7 +1116,7 @@ impl Ui {
         let node = &mut self.nodes[n as usize];
         node.tinted = tinted && !node.own_text_color;
         change_inherited(before, now, Rc::make_mut(&mut node.ts));
-        if node.icon.is_some() {
+        if node.rare.icon.is_some() {
             self.queue_paint(n);
         }
         if let Some(t) = &self.nodes[n as usize].text {
@@ -1066,7 +1125,7 @@ impl Ui {
             self.set_type(n, Rc::new(style), None);
         }
         self.restyle_field(n);
-        let field = usize::from(self.nodes[n as usize].input.is_some());
+        let field = usize::from(self.nodes[n as usize].rare.input.is_some());
         for k in field..self.nodes[n as usize].children.len() {
             let c = self.nodes[n as usize].children[k];
             self.restyle_undescribed(c, before, now);

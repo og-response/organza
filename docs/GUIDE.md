@@ -15,6 +15,8 @@ The examples use these crates:
 - `organza-widgets`: buttons, fields and other widgets, drawn from a `Theme`.
 - `organza-markdown`: Markdown as selectable text, also while it streams in.
 - `organza-files`: a folder of the disk as a sorted list, its changes, and changes to it.
+- `organza-terminal`: [a terminal](#a-terminal), in which a program such as the shell of the user runs.
+- `organza-reload`: shows [a change of the code in the running app](#change-the-code-while-the-app-runs).
 
 ## Your first app
 
@@ -257,6 +259,62 @@ fn details(theme: &Theme, title: &str, body: &str) -> El {
 
 `Local` goes on as long as it starts at the same value. A widget with more state implements `Lasting` and uses `Local::of`: it
 is told of each new description, and may close what it has opened when it is gone.
+
+### Change the code while the app runs
+
+Make the page with `organza_reload::view!` where `View::new` would stand, and start the app with `cargo run`. Each time you save
+a change of the code, the open window shows it a moment later. The state stays: the count is what it was, the open tab is still
+open, and the text in a field is still there.
+
+```rust
+use organza::{El, View, div, text};
+use organza_desktop::WindowOptions;
+use organza_widgets::Theme;
+
+#[derive(Default)]
+struct State {
+    count: i32,
+}
+
+fn draw(state: &State, view: &View<State>) -> El {
+    let add = Theme::light().button("Add one").on_click(view.on(|s: &mut State| s.count += 1));
+    div().p(24.).flex_col().gap(12.).child(text(format!("Clicks: {}", state.count))).child(add)
+}
+
+fn main() {
+    organza_desktop::run(WindowOptions::default(), |ui| {
+        let page = organza_reload::view!(ui, State::default(), draw);
+        ui.append(ui.root(), page.el());
+        Box::new(())
+    });
+}
+```
+
+`cargo run -p organza-reload --example counter` is such a page to try it with. What happens after a change:
+
+| You change | What you see |
+| --- | --- |
+| What `draw` or a function that it calls describes, a colour, a size, a text, what a handler does | The page is drawn by the new code. Only the nodes that differ are changed |
+| A `struct`, an `enum`, a `trait`, a macro, or a constant in one of them | The app starts again by itself: the state in the memory has the shape of the old type, which the new code could not read |
+| `Cargo.toml` or `Cargo.lock` | The app starts again by itself |
+| Something that does not compile | The error in the terminal, as from `cargo run`. The page stays |
+| Something that makes `draw` panic | The message in place of the page, until you repair it |
+| `main`, or what your `App` did at the start | Nothing until you start the app again: that code ran already |
+
+A small app takes 0.4 seconds from the saved file to the page on an M5 Max, most of it in the compiler and the linker.
+
+Good to know:
+
+- Cargo builds the changed app as a library, in `target/organza-reload`, and the running program loads it. That folder is
+  filled when the app starts, which takes as long as a first build and needs as much of the disk.
+- Name each `draw` function in one `view!` only. Several windows may show the page of that one place.
+- What started before goes on with the old code: a thread, a timer, a dialog that is open. The handlers of the page are new.
+- A `static` of your app starts anew in the new code. The old code keeps its own.
+- An app with a [global allocator of its own](#an-allocator-on-windows) starts again after each change.
+- For `cargo run --features glass`, also set `ORGANZA_RELOAD_ARGS="--features glass"`. `ORGANZA_RELOAD=0` turns all of it off.
+- On Windows the prompt of the terminal is back when the app started again, because the program that Cargo had started has
+  ended. The app goes on writing there.
+- A release build, a test, a phone and a browser get `View::new` and nothing else.
 
 ## Layout
 
@@ -1102,6 +1160,39 @@ spaces after it, at a time, except in a password. Deletes join the same way. A p
 newline and a composition each make a step of their own. A copy makes none.
 An input keeps the last 100 steps, and `set_input_text` forgets them all.
 
+### Edits and keys that the app takes itself
+
+A code editor and a terminal need the typing of a text input, with its input methods, clipboard and caret, but not its
+text. `El::on_edit` gives them each `EditCommand` before the input makes it. Return true when the edit is used, and the
+input leaves it. `El::keys_first` gives the keys to the input's `on_key` before they type: Tab, the arrows, Control-C.
+A key for which the handler returns false goes the usual way, and may come to it once more there. While an input method
+composes text it has the keys alone.
+
+```rust
+use organza::{EditCommand, Ui, text_input};
+
+/// A field that takes digits only, and in which the arrows count.
+fn number() -> organza::El {
+    text_input("0")
+        .on_edit(|_, _, edit| matches!(edit, EditCommand::Insert(text) if !text.chars().all(|c| c.is_ascii_digit())))
+        .keys_first()
+        .on_key(|ui: &mut Ui, id, key| {
+            let step = match key.name.as_str() {
+                "up" => 1,
+                "down" => -1,
+                _ => return false,
+            };
+            let now: i64 = ui.input_text(id).and_then(|t| t.parse().ok()).unwrap_or(0);
+            ui.set_input_text(id, &(now + step).max(0).to_string());
+            true
+        })
+}
+```
+
+`El::caret_color` gives the caret a colour of its own, `Ui::copied_text` reads the clipboard, and `Ui::set_input_steps`
+tells the Edit menu what can be undone when the app keeps the steps. `Ui::text_offset_at` finds the byte of any text at a
+point of the window, as a press on it would, and `Ui::text_width` says how wide a text is without a node for it.
+
 ## Menus
 
 `WindowOptions.menus` adds menus to the app. On macOS they stand between Edit
@@ -1693,7 +1784,7 @@ fn tools(theme: &Theme) -> El {
 }
 ```
 
-### Numbers, dates and long choices
+### Numbers, dates, colours and long choices
 
 | Call | What it is |
 | --- | --- |
@@ -1704,6 +1795,8 @@ fn tools(theme: &Theme) -> El {
 | `theme.code_field(pattern, code, on_change)` | a cell for each character of a one-time code |
 | `theme.date_picker(date, options, on_change)` | a field that opens a calendar |
 | `theme.calendar(date, options, on_change)` | that calendar on the page |
+| `theme.color_picker(color, options, on_change)` | a field that opens a panel for a colour |
+| `theme.color_panel(color, options, on_change)` | that panel on the page |
 
 A number field takes what was typed at Enter and when the user leaves it, brings it into the
 range and shows as many digits after the point as the step has. Words that are no number give
@@ -1740,6 +1833,24 @@ fn trip(theme: &Theme, now: i64) -> El {
         .child(theme.combobox(&cities, 0, |_, city| println!("city {city}")).access_label("City"))
         .child(theme.date_picker(None, &options, |_, date| println!("on {date}")))
         .child(theme.number_field(2., 1. ..=9., 1., |_, people| println!("{people} people")).access_label("People"))
+}
+```
+
+The panel for a colour has an area for its saturation and brightness, a strip for its hue and a field for its code. With
+`ColorOptions { opacity: true, .. }` it has a strip for the opacity too, and `ready` puts colours below it that one press
+takes. A press or a drag goes to a place, and the arrow keys go by one step, or by ten with Shift. `on_change` is called
+at each change, also while the user drags. A `Color` is read from its code and written as one:
+`"#2f6fed".parse::<Color>()` and `color.to_string()`, with two more digits when it is not opaque.
+
+```rust
+use organza::{Color, El, rgb};
+use organza_widgets::{ColorOptions, Theme};
+
+fn ribbon(theme: &Theme, saved: &str) -> El {
+    let color: Color = saved.parse().unwrap_or(theme.accent);
+    let ready = [0x2743d6, 0xf5ae0a, 0xd9364f].map(rgb).to_vec();
+    let options = ColorOptions { ready, ..Default::default() };
+    theme.color_picker(color, &options, |_, color| println!("a ribbon in {color}"))
 }
 ```
 
@@ -1802,6 +1913,112 @@ as it is. For more builders on it, make an element of it first: `El::from(field)
 
 A control of your own is marked in the same way when it has an `invalid_border_color`. `El::invalid` marks an element and all
 that is in it, and `Ui::set_invalid` changes it later. It changes only the look, so say in words what is wrong.
+
+### A code editor
+
+`Theme::code_editor(lang, code)` gives a handle: keep it in the state of the app and put its `el()` on the page, with a
+height. The language is named as after a code fence, such as `rust`, `js`, `python` or `diff`, and gives the colours. Only the lines
+in view are nodes, so a file of a hundred thousand lines scrolls as fast as one of a hundred.
+
+```rust
+use organza::{El, div};
+use organza_widgets::{CodeEditor, CodeOptions, Theme};
+
+/// The editor goes into the state of the app, and the element on its page.
+fn source(theme: &Theme, code: &str) -> (CodeEditor, El) {
+    let options = CodeOptions { tab: 2, ..Default::default() };
+    let editor = theme.code_editor("rust", code).options(options);
+    let editor = editor.on_change(|_, editor| println!("{} lines now", editor.line_count()));
+    let page = div().size_full().flex_col().child(editor.el().flex_1());
+    (editor, page)
+}
+```
+
+A new line starts as far to the right as the one before it, and one step more after an open bracket. A bracket or a quote
+that is typed gets its other half. A press sets the caret, two take the word, three the line, and a press on a number takes
+its line. With nothing selected, copy and cut take the whole line. These keys are the editor's, where `Cmd` is Control on
+Windows and Linux:
+
+| Keys | What they do |
+| --- | --- |
+| Tab, Shift+Tab | moves the selected lines a step to the right or left. With nothing selected, Tab types spaces to the next step |
+| Cmd+] and Cmd+[ | the same, wherever the caret is |
+| Cmd+/ | makes the lines comments, or code again |
+| Option+Up, Option+Down (Alt) | moves the lines up or down |
+| Cmd+Shift+K | deletes the lines |
+| Escape | takes the selection away, and then leaves the editor: Tab goes on from there |
+
+`text` and `set_text` read and replace the code, `selection`, `select` and `insert` work at a `CodePlace`, which is a line and a
+byte in it, both from 0, and `undo` and `redo` are for buttons. `text` puts the whole code together, so do not call it at each
+letter of long code. In a `View`, draw the editor with the same code again and what the user typed stays. Give it other
+code, and that takes its place.
+
+`CodeOptions` turns the numbers off, makes the code `read_only`, and sets the font, the size, the colours and whether
+Tab types a tab. `Theme::code_colors` are the colours for the theme, `highlight` colours a code that is not edited, and
+`CODE_FONT` names a font with letters of one width on each system. The editor does not fold code, wrap lines, search, or
+have more carets than one, and it knows a language by its words, not by its grammar.
+
+### A terminal
+
+`organza-terminal` is a crate of its own. `Terminal::run(theme, command)` gives a handle: keep it in the state of the app and
+put its `el()` on the page, with a height. The program starts once the terminal has a size there, and `shell()` is the
+command for the shell of the user.
+
+```rust
+use organza::{El, div};
+use organza_terminal::{Terminal, TerminalOptions, shell};
+use organza_widgets::Theme;
+
+/// The terminal goes into the state of the app, and the element on its page.
+fn console(theme: &Theme) -> (Terminal, El) {
+    let options = TerminalOptions { text_size: 12., scrollback: 50_000, ..Default::default() };
+    let terminal = Terminal::run(theme, shell())
+        .options(options)
+        .on_title(|_, title| println!("{title}"))
+        .on_exit(|_, end| println!("the shell has ended: {end:?}"));
+    let page = div().size_full().flex_col().child(terminal.el().flex_1());
+    (terminal, page)
+}
+```
+
+Any `std::process::Command` runs in it, with its arguments, folder and variables. The program ends when the last clone of
+the handle is gone and the terminal is not on the page. On Windows this needs version 1809 of Windows 10 or a newer one: an
+app with this crate does not start on an older one. The browser, iOS and Android run no programs, and the terminal says so.
+
+A terminal without a program shows what the app gives it, such as the output of a build or of a computer far away:
+
+```rust
+use organza::Ui;
+use organza_terminal::Terminal;
+use organza_widgets::Theme;
+
+fn remote(theme: &Theme, send: impl Fn(Vec<u8>) + 'static) -> Terminal {
+    Terminal::new(theme)
+        .on_input(move |_, bytes| send(bytes))
+        .on_resize(|_, (columns, rows)| println!("tell the other side: {columns} by {rows}"))
+}
+
+/// Call this with what comes from there. A line ends with `\r\n`.
+fn received(ui: &mut Ui, terminal: &Terminal, bytes: &[u8]) {
+    terminal.feed(ui, bytes);
+}
+```
+
+It does what programs expect of `xterm-256color`: 16, 256 and all colours, the page of its own that an editor fills, the
+mouse, pasted text with marks, and letters of two columns. The colours are those of the theme, or `TerminalOptions::colors`.
+There are no pictures in it, no links, and no way for a program to read the clipboard or to write to it.
+
+| Keys and mouse | What they do |
+| --- | --- |
+| Cmd+C and Cmd+V, Control+Shift+C and V on Windows and Linux | copies what is selected, and pastes |
+| A press and a drag, two presses, three | selects letters, a word, a line with all its rows. Shift extends it |
+| Shift with the mouse | selects also when the program has the mouse |
+| The wheel, Shift+PageUp and Shift+PageDown | scrolls through the rows that went off the screen |
+| Control+Tab | leaves the terminal. Tab goes to the program |
+| Cmd+Left, Cmd+Right and Cmd+Backspace on macOS | goes to the start or the end of the line, and deletes up to its start |
+
+`send` types for the user, `paste` pastes a text, `text` and `selected_text` read the rows, and `clear` forgets those that
+scrolled away. In a `View`, draw the terminal again and its program runs on.
 
 ### Tables and trees
 

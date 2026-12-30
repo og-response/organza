@@ -4,9 +4,8 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use organza::{Color, El, FONT_BOLD, FONT_SEMIBOLD, NodeId, Slot, Span, Ui, div, rich_text, span, text};
-use organza_widgets::Theme;
+use organza_widgets::{CodeColors, Theme, highlight};
 
-use crate::highlight::{CodeColors, highlight};
 use crate::model::{Align, Block, Item, Look, Runs, Source};
 
 /// A font of one width that the system comes with.

@@ -562,7 +562,7 @@ mod tests {
         tab(&mut ui);
         insert(&mut ui, "x");
         assert_eq!((cells(&ui).as_str(), log.borrow().len()), ("1234", 0), "a letter starts none");
-        ui.blur();
+        tab(&mut ui);
         settle(&mut ui);
         for _ in 0..2 {
             tab(&mut ui);

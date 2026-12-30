@@ -28,6 +28,8 @@ without `--headless`. To see what you changed, draw it with `Headless` and look 
 | `crates/organza` | The core: tree, styles, layout, text, input, scene. `#![forbid(unsafe_code)]` |
 | `crates/organza-widgets` | Buttons, fields and the rest, drawn from a `Theme` |
 | `crates/organza-markdown`, `crates/organza-files` | Markdown as selectable text, and folders |
+| `crates/organza-terminal` | A terminal: what programs write (`parser.rs`, `screen.rs`), the programs (`process`), and the page (`view.rs`) |
+| `crates/organza-reload` | A change of an app's code in the running app: the build, the check of the types, the library |
 | `crates/organza-shell` | What the windows of all systems share |
 | `crates/organza-macos`, `-windows`, `-linux`, `-web` | One system each: window, renderer, text. The FFI is here. iOS is in `-macos`, and Android in `-linux` |
 | `crates/organza-desktop` | What an app uses: the crate of the system it runs on |
@@ -42,7 +44,8 @@ relies on: read it before you change layout, layers or text.
 - A bug fix has a test that fails without the fix. A rule that always holds is a property test: `crates/organza/src/props.rs`.
 - A public item has a doc comment whose first sentence says what it does. The skill shows that sentence alone.
 - A new feature has a section in [docs/GUIDE.md](docs/GUIDE.md) and a line under `Unreleased` in [CHANGELOG.md](CHANGELOG.md).
-- `unsafe` only in the crates of the systems and in `organza-files`, small, and with the reason why it is sound.
+- `unsafe` only in the crates of the systems, in `organza-files`, `organza-terminal` and `organza-reload`, small, and with the
+  reason why it is sound.
 - No new dependency.
 - A change on a hot path says what it costs, measured with `organza-perf --headless --auto`.
 

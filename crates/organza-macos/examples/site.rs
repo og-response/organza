@@ -17,6 +17,7 @@ mod pictures {
     use std::cell::RefCell;
     use std::f32::consts::TAU;
     use std::path::Path;
+    use std::process::Command;
     use std::rc::Rc;
     use std::time::Duration;
 
@@ -27,7 +28,11 @@ mod pictures {
     };
     use organza_macos::{Headless, WindowOptions, load_image};
     use organza_markdown::{MarkdownStyle, MarkdownView};
-    use organza_widgets::{CalendarOptions, Column, Date, DrawerSide, Table, Theme, Tone, Tree, TreeItem, Value};
+    use organza_shell::queue;
+    use organza_terminal::Terminal;
+    use organza_widgets::{
+        CalendarOptions, ColorOptions, Column, Date, DrawerSide, Table, Theme, Tone, Tree, TreeItem, Value,
+    };
 
     // sample: theme
     fn light() -> Theme {
@@ -431,6 +436,62 @@ mod pictures {
         theme.calendar(Date::new(2026, 12, 18), &options, |_, date| println!("{date}"))
     }
     // end
+
+    // sample: color-picker
+    fn ribbon(theme: &Theme) -> El {
+        let ready = [0x2743d6, 0xf5ae0a, 0xd9364f, 0x1f9d6b, 0x7a4fd0, 0x17191f].map(rgb).to_vec();
+        let options = ColorOptions { opacity: true, ready, ..Default::default() };
+        theme.color_picker(rgb(0x2743d6), &options, |_, color| println!("a ribbon in {color}"))
+    }
+    // end
+
+    // sample: code-editor
+    const GREETING: &str = r#"use std::collections::BTreeMap;
+
+/// How often each word is in `text`.
+fn words(text: &str) -> BTreeMap<&str, usize> {
+    let mut count = BTreeMap::new();
+    for word in text.split_whitespace() {
+        *count.entry(word).or_default() += 1;
+    }
+    count
+}
+
+fn main() {
+    let found = words("warp and weft and warp");
+    println!("{} words", found.len()); // 3
+}
+"#;
+
+    fn source(theme: &Theme) -> El {
+        let editor = theme.code_editor("rust", GREETING);
+        editor.on_change(|_, editor| println!("{} lines", editor.line_count())).el().w(480.).h(300.)
+    }
+    // end
+
+    // sample: terminal
+    /// `shell()` as the command gives the shell of the user.
+    fn console(theme: &Theme, command: Command) -> Terminal {
+        Terminal::run(theme, command)
+            .on_title(|_, title| println!("{title}"))
+            .on_exit(|_, end| println!("the program has ended: {end:?}"))
+    }
+    // end
+
+    /// What stands in the terminal of the picture. The program then waits, as a shell does.
+    const SESSION: &str = r"printf '\033[1;32m~/src/loom\033[m \033[36mmain\033[m $ cargo test
+\033[1;32m   Compiling\033[m loom v0.3.0
+\033[1;33mwarning\033[m\033[1m: unused variable: `weft`\033[m
+\033[1;34m  --> \033[msrc/cloth.rs:41:9
+\033[1;32m     Running\033[m unittests src/lib.rs
+
+running 3 tests
+test warp::threads_are_even ... \033[32mok\033[m
+test weft::goes_over_and_under ... \033[32mok\033[m
+test cloth::has_no_holes ... \033[32mok\033[m
+
+test result: \033[32mok\033[m. 3 passed; 0 failed
+\033[1;32m~/src/loom\033[m \033[36mmain\033[m $ '; read answer";
 
     // sample: table
     fn files(theme: &Theme) -> Table {
@@ -839,7 +900,7 @@ mod pictures {
                 Box::new(())
             });
             type Make = fn(&Theme) -> El;
-            let plain: [(&str, (f64, f64), Make); 37] = [
+            let plain: [(&str, (f64, f64), Make); 39] = [
                 ("theme", (400., 200.), palette),
                 ("button", (400., 140.), buttons),
                 ("text-field", (400., 180.), name_field),
@@ -874,6 +935,8 @@ mod pictures {
                 ("combobox", (400., 230.), country),
                 ("date-picker", (400., 400.), departure),
                 ("calendar", (400., 320.), month),
+                ("color-picker", (400., 410.), ribbon),
+                ("code-editor", (520., 340.), source),
                 ("table", (460., 260.), |t| {
                     let table = files(t);
                     table.el().w(420.).h(210.)
@@ -894,7 +957,7 @@ mod pictures {
                     size,
                     clear,
                     |ui| {
-                        if ["select", "popover", "toast", "combobox", "date-picker"].contains(&name) {
+                        if ["select", "popover", "toast", "combobox", "date-picker", "color-picker"].contains(&name) {
                             // Near the top, so that what it opens fits under it.
                             ui.append(ui.root(), div().size_full().pt(28.).flex_col().items_center().child(el));
                         } else {
@@ -913,7 +976,16 @@ mod pictures {
                             ui.dispatch(Event::MouseDown { pos });
                             ui.dispatch(Event::MouseUp { pos });
                         }
-                        "select" | "popover" | "toast" | "combobox" | "date-picker" => {
+                        "code-editor" => {
+                            let editor = ui.bounds(find.get().expect("mounted")).expect("laid out");
+                            // From the word `count` to a letter two lines below it.
+                            let (from, to) =
+                                (point(editor.x + 108., editor.y + 98.), point(editor.x + 190., editor.y + 138.));
+                            ui.dispatch(Event::MouseDown { pos: from });
+                            ui.dispatch(Event::MouseMove { pos: to });
+                            ui.dispatch(Event::MouseUp { pos: to });
+                        }
+                        "select" | "popover" | "toast" | "combobox" | "date-picker" | "color-picker" => {
                             // What comes is in its place in the next frame.
                             ui.set_reduced_motion(true);
                             // By hand: a menu that a key opened shows the focus on the chosen option.
@@ -926,6 +998,26 @@ mod pictures {
                     },
                 );
             }
+            let mut session = Command::new("/bin/sh");
+            session.args(["-c", SESSION]);
+            let terminal = console(t, session);
+            write_after(
+                dir,
+                &named("terminal"),
+                (520., 340.),
+                clear,
+                |ui| {
+                    stage(ui, terminal.el().w(480.).h(300.));
+                    Box::new(())
+                },
+                |ui| {
+                    terminal.focus(ui);
+                    while !terminal.text().ends_with('$') {
+                        std::thread::sleep(Duration::from_millis(5));
+                        queue::take(ui.window_id()).into_iter().for_each(|job| job(ui));
+                    }
+                },
+            );
             // Caught on the way from one number to the next.
             let total = Value::new(1284.25);
             write_moving(

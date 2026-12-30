@@ -8,7 +8,7 @@ description: Write native desktop apps in Rust with Organza, the GPU UI framewor
 A native UI framework for macOS, Windows and Linux, and new, for a browser, iOS and Android. Write a page as a function of its
 state, in a `View`: handlers change the state, `draw` runs again, and only the nodes that differ are changed. Under it lies a
 tree of nodes that stays, and setters such as `ui.set_text` change one of them directly. Use a setter where that is all there
-is to do, as for a progress that comes from a thread. There is no macro and no signal.
+is to do, as for a progress that comes from a thread. There is no signal and no language of its own.
 
 In this folder, or under the same address if you read this on the web:
 
@@ -55,13 +55,17 @@ fn main() {
     let theme = if organza_desktop::dark_appearance() { Theme::dark() } else { Theme::light() };
     let options = WindowOptions { title: "Counter".into(), width: 320., height: 200., clear: theme.background, ..Default::default() };
     organza_desktop::run(options, move |ui| {
-        let page = View::new(State { count: 0, theme }, draw);
+        let page = organza_reload::view!(ui, State { count: 0, theme }, draw); // `View::new(state, draw)` that takes new code
         ui.append(ui.root(), page.el());
         Box::new(()) // or your own `impl App`, for keys that no node took and work before each frame
     });
 }
 ```
 
+- **`organza_reload::view!`** is `View::new(state, draw)` for the page of a window. While the app runs from `cargo run`, a saved
+  change of the code is on the page in half a second, and the state stays. So leave the app open for the user while you
+  work, and do not start it again: it does that by itself when a type changed. Its terminal shows the errors. Name each
+  `draw` in one `view!` only. Tests, pictures and views inside a page use `View::new`.
 - **The state** holds all that the page shows. Keep the model in a file of its own that knows nothing of windows.
 - **Handlers** come from the view: `view.on(|s| …)` for `on_click`, `view.on_value(|s, value| …)` for the `on_change` of a widget,
   `view.on_text(|s, text| …)` for `on_change` and `on_submit` of a text input. Write the type, `|s: &mut State|`. From a timer,
@@ -120,11 +124,14 @@ There is **no method for margins**: use `gap` and padding. A colour is `rgb(0x27
 
 All are methods of `Theme` and give an `El`, so size, place and handlers chain on them. Their colours come from the theme only:
 `button` `primary_button` `danger_button` `icon_button` `text_field` `text_area` `number_field` `time_field` `code_field` `checkbox`
-`switch` `radio_group` `segmented` `slider` `select` `combobox` `multi_select` `date_picker` `calendar` `tabs` `accordion` `disclosure` `split_row` `split_column` `card` `group_box`
+`switch` `radio_group` `segmented` `slider` `select` `combobox` `multi_select` `date_picker` `calendar` `color_picker` `color_panel` `tabs` `accordion`
+`disclosure` `split_row` `split_column` `card` `group_box`
 `divider` `avatar` `badge` `key_cap` `callout` `progress` `meter` `spinner` `skeleton` `empty_state` `tooltip` `scroll_area`.
 `field("Name", control)` puts a label over a control, with `.hint("…")` and `.error(Some("…"))` for the words under it: use it for every
 control of a form, in place of a text and a border of your own.
-`table` and `tree` give a handle: put its `.el()` on the page **with a height**, and keep the handle to `select` or `refresh`.
+`table`, `tree` and `code_editor("rust", code)` give a handle: put its `.el()` on the page **with a height**, and keep the handle to
+`select` or `refresh`, and for the editor to read its `text()`. So does `Terminal::run(&theme, shell())` of the crate
+`organza-terminal`, which runs the shell of the user, or any `Command`.
 These open over the page, from a handler: `open_confirm(ui, Confirm::new("Delete it?", "Delete", |ui| …).danger())` `open_dialog(ui, el)` `open_menu(ui, at, menu)` `open_palette(ui, menu, hint)`
 `open_popover(ui, owner, el)` `open_drawer(ui, DrawerSide::Left, el)`, and `theme.toasts()`, which you make once and clone: `toasts.show(ui, "Saved")`.
 
@@ -133,8 +140,8 @@ sets later. A `Value`
 outlives its widget: the next one built from it shows the same. `Value::set` and `ui.set_input_text` do not call `on_change`:
 that tells only of what the user did.
 
-Not there: a colour picker, cells of a table that are widgets or that are edited, selecting several rows, dragging
-the items of a tree, charts, a code editor and submenus. Nor does the system say when light turns to dark while the app runs: read
+Not there: cells of a table that are widgets or that are edited, selecting several rows, dragging
+the items of a tree, charts and submenus. Nor does the system say when light turns to dark while the app runs: read
 `dark_appearance()` at the start. Say so when someone asks for one of these.
 
 ## A page that looks right

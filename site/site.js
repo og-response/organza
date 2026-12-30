@@ -87,3 +87,32 @@ if (within) {
   addEventListener("scroll", mark, { passive: true });
   mark();
 }
+
+// Seams are sewn and cloths are woven when a visitor comes to them, once. style.css says how.
+if (window.IntersectionObserver && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+  /** What is made when each of these is in view. The seam of a swathe lies at its end, so it has a mark there. */
+  const makes = new Map();
+  for (const swathe of document.querySelectorAll(".swathe.dye")) {
+    const seam = Object.assign(document.createElement("i"), { className: "seam" });
+    swathe.append(seam);
+    makes.set(seam, swathe);
+  }
+  for (const cloth of document.querySelectorAll(".cut, .band, .threads, .sewn")) makes.set(cloth, cloth.matches(".sewn") ? cloth.closest(".foot") : cloth);
+  for (const threads of document.querySelectorAll(".threads")) threads.querySelectorAll("i").forEach((thread, i, all) => thread.style.setProperty("--after", `${((i / all.length) * 0.9).toFixed(3)}s`));
+  page.classList.add("sews");
+  const comes = new IntersectionObserver(
+    (seen) => {
+      for (const { isIntersecting, target } of seen) {
+        if (!isIntersecting) continue;
+        comes.unobserve(target);
+        // A cloth is woven when its picture is there, or a visitor would see only the end of it.
+        const picture = target.matches(".cut, .band") && [...target.querySelectorAll("img")].find((img) => img.offsetWidth);
+        const begin = () => makes.get(target).classList.add("came");
+        if (!picture) begin();
+        else Promise.race([picture.decode(), new Promise((late) => setTimeout(late, 1200))]).then(begin, begin);
+      }
+    },
+    { rootMargin: "0px 0px -8% 0px" },
+  );
+  for (const thing of makes.keys()) comes.observe(thing);
+}

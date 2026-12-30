@@ -423,7 +423,7 @@ fn placing_ten_thousand_children_with_starts_and_long_spans_is_quick() {
 #[test]
 fn a_node_that_is_no_grid_pays_one_pointer_for_the_grid_part() {
     assert!(
-        std::mem::size_of::<crate::tree::Node>() <= 904,
+        std::mem::size_of::<crate::tree::Node>() <= 368,
         "a node is {} bytes",
         std::mem::size_of::<crate::tree::Node>()
     );

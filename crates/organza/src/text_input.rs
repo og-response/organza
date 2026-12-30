@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 
 use crate::color::{Color, rgb};
 use crate::edit::{self, Clipboard, EditCommand, Motion, TextEdit};
-use crate::el::{El, Handler, text};
+use crate::el::{EditHandler, El, Handler, text};
 use crate::geom::{Point, Rect, Size};
 use crate::history::{History, Kind};
 use crate::input::PointerButton;
@@ -58,6 +58,11 @@ pub(crate) struct InputSpec {
     pub enter_submits: bool,
     pub on_change: Option<Handler>,
     pub on_submit: Option<Handler>,
+    pub on_edit: Option<EditHandler>,
+    /// Whether the key handlers get a key before it is typed.
+    pub keys_first: bool,
+    /// The caret's colour, if it is not that of the text.
+    pub caret: Option<Color>,
 }
 
 impl InputSpec {
@@ -79,6 +84,11 @@ pub(crate) struct Input {
     pub enter_submits: bool,
     pub on_change: Option<Handler>,
     pub on_submit: Option<Handler>,
+    pub on_edit: Option<EditHandler>,
+    pub keys_first: bool,
+    pub caret: Option<Color>,
+    /// Whether the app can undo and redo, for an input whose edits it makes.
+    pub steps: Option<(bool, bool)>,
     /// Whether `on_change` changed the state of a view. The text that the view describes next is the app's answer.
     pub heard: bool,
     /// How far the text is scrolled, in logical pixels: left for a single
@@ -140,6 +150,10 @@ pub(crate) fn input_parts(spec: InputSpec, now: Instant) -> (El, Box<Input>) {
         enter_submits: spec.enter_submits,
         on_change: spec.on_change,
         on_submit: spec.on_submit,
+        on_edit: spec.on_edit,
+        keys_first: spec.keys_first,
+        caret: spec.caret,
+        steps: None,
         heard: false,
         scroll: Point::default(),
         revealed_for: Size::default(),
@@ -296,12 +310,12 @@ impl Ui {
 
     fn input_at(&self, id: NodeId) -> Option<&Input> {
         let host = self.resolve(id)?;
-        self.nodes[host as usize].input.as_deref()
+        self.nodes[host as usize].rare.input.as_deref()
     }
 
     /// The node of the input `id`.
     fn input_host(&self, id: NodeId) -> Option<u32> {
-        self.resolve(id).filter(|&host| self.nodes[host as usize].input.is_some())
+        self.resolve(id).filter(|&host| self.nodes[host as usize].rare.input.is_some())
     }
 
     /// Replaces the whole text, puts the caret at its end and clears the
@@ -334,7 +348,7 @@ impl Ui {
     /// Changes the placeholder of the input `id`. Its text, caret and history
     /// stay. Does nothing for a node that is not an input.
     pub fn set_placeholder(&mut self, id: NodeId, placeholder: &str) {
-        let Some(host) = self.resolve(id).filter(|&n| self.nodes[n as usize].input.is_some()) else { return };
+        let Some(host) = self.resolve(id).filter(|&n| self.nodes[n as usize].rare.input.is_some()) else { return };
         let input = self.input_mut(host);
         if input.placeholder.as_deref() != Some(placeholder) {
             input.placeholder = Some(placeholder.to_string());
@@ -373,14 +387,14 @@ impl Ui {
 
     /// The focused node if it is a text input, or NONE.
     pub(crate) fn focused_host(&self) -> u32 {
-        if self.focused != NONE && self.nodes[self.focused as usize].input.is_some() { self.focused } else { NONE }
+        if self.focused != NONE && self.nodes[self.focused as usize].rare.input.is_some() { self.focused } else { NONE }
     }
 
     /// The fill of the text selected in `n`: that of the nearest node that sets one.
     pub(crate) fn selection_fill(&self, mut n: u32) -> Color {
         while n != NONE {
             let node = &self.nodes[n as usize];
-            if let Some(color) = node.handlers.as_ref().and_then(|h| h.selection_color) {
+            if let Some(color) = node.rare.handlers.as_ref().and_then(|h| h.selection_color) {
                 return color;
             }
             n = node.parent;
@@ -398,8 +412,8 @@ impl Ui {
     /// An input that loses the focus ends its composition and keeps its
     /// text. One that gets it restarts its blink and shows its caret.
     pub(crate) fn input_focus_moved(&mut self, old: u32, new: u32) {
-        if old != NONE && self.nodes[old as usize].input.is_some() {
-            if let Some(input) = self.nodes[old as usize].input.as_deref_mut() {
+        if old != NONE && self.nodes[old as usize].rare.input.is_some() {
+            if let Some(input) = self.nodes[old as usize].rare.input.as_deref_mut() {
                 let before = input.edit.clone();
                 input.edit.unmark();
                 input.history.record(&before, &input.edit, None, Kind::Other);
@@ -408,7 +422,7 @@ impl Ui {
             let field = self.field_of(old);
             self.queue_paint(field);
         }
-        if new != NONE && self.nodes[new as usize].input.is_some() {
+        if new != NONE && self.nodes[new as usize].rare.input.is_some() {
             self.restart_blink(new);
             self.sync_field(new);
         }
@@ -437,6 +451,24 @@ impl Ui {
         self.clipboard.read_files()
     }
 
+    /// The text on the clipboard that copy, cut and paste use, copied here or in another program.
+    pub fn copied_text(&mut self) -> Option<String> {
+        self.clipboard.read()
+    }
+
+    /// Gives `command` to the handler of the input at `host`. Returns whether that used it.
+    fn edit_taken(&mut self, host: u32, command: &EditCommand) -> bool {
+        let id = self.id(host);
+        let Some(mut call) = self.input_mut(host).on_edit.take() else { return false };
+        let taken = call(self, id, command);
+        if let Some(input) = self.resolve(id).and_then(|n| self.nodes[n as usize].rare.input.as_deref_mut()) {
+            input.on_edit.get_or_insert(call);
+            return taken;
+        }
+        // The input is gone.
+        true
+    }
+
     /// Applies `command` to the focused input. Returns whether its text,
     /// caret or selection changed. A change of text calls `on_change` once.
     ///
@@ -447,6 +479,9 @@ impl Ui {
         self.catch_up();
         self.key_last = true;
         let host = self.focused_host();
+        if host != NONE && self.edit_taken(host, &command) {
+            return true;
+        }
         let selecting = host != NONE && self.input_of(host).edit.is_selecting();
         if command == EditCommand::Copy && !selecting && self.copy_page_text() {
             return false;
@@ -482,13 +517,23 @@ impl Ui {
     /// Whether the input `id` has a step to undo. False for a node that is
     /// not an input, and while text is marked.
     pub fn can_undo(&self, id: NodeId) -> bool {
-        self.input_at(id).is_some_and(|i| i.edit.marked.is_none() && i.history.can_undo())
+        self.input_at(id)
+            .is_some_and(|i| i.edit.marked.is_none() && i.steps.map_or_else(|| i.history.can_undo(), |steps| steps.0))
     }
 
     /// Whether the input `id` has an undone step to make again. False for a
     /// node that is not an input, and while text is marked.
     pub fn can_redo(&self, id: NodeId) -> bool {
-        self.input_at(id).is_some_and(|i| i.edit.marked.is_none() && i.history.can_redo())
+        self.input_at(id)
+            .is_some_and(|i| i.edit.marked.is_none() && i.steps.map_or_else(|| i.history.can_redo(), |steps| steps.1))
+    }
+
+    /// Says whether there is a step to undo and one to redo, for an input whose edits the app makes itself in
+    /// [`El::on_edit`]. The items of the Edit menu follow it.
+    pub fn set_input_steps(&mut self, id: NodeId, undo: bool, redo: bool) {
+        if let Some(host) = self.input_host(id) {
+            self.input_mut(host).steps = Some((undo, redo));
+        }
     }
 
     /// The caret rectangle of the focused input `id`, where the caret is drawn in
@@ -585,7 +630,7 @@ impl Ui {
     /// it is an input: places the caret, or selects a word (double press) or a
     /// line (triple press). Returns whether it placed a caret.
     pub(crate) fn press_text(&mut self, hit: u32, pos: Point, count: u32) -> bool {
-        let host = self.nearest(hit, |n| n.input.is_some());
+        let host = self.nearest(hit, |n| n.rare.input.is_some());
         if host == NONE || host != self.focused {
             return false;
         }
@@ -652,17 +697,17 @@ impl Ui {
     }
 
     fn input_of(&self, host: u32) -> &Input {
-        self.nodes[host as usize].input.as_deref().expect("an input")
+        self.nodes[host as usize].rare.input.as_deref().expect("an input")
     }
 
     fn input_mut(&mut self, host: u32) -> &mut Input {
-        self.nodes[host as usize].input.as_deref_mut().expect("an input")
+        self.nodes[host as usize].rare.get_mut().and_then(|r| r.input.as_deref_mut()).expect("an input")
     }
 
     /// The input whose field `n` is, if `n` is one.
     pub(crate) fn host_of_field(&self, n: u32) -> Option<u32> {
         let parent = self.nodes[n as usize].parent;
-        (parent != NONE && self.nodes[parent as usize].input.is_some()).then_some(parent)
+        (parent != NONE && self.nodes[parent as usize].rare.input.is_some()).then_some(parent)
     }
 
     /// Changes the selection of `host` with `f`, records it in the history, shows the caret and redraws the field.
@@ -694,7 +739,8 @@ impl Ui {
         ensure_run(t, &mut **text, shapes, *frame, &mut work.shapes);
         ensure_lines(t, width, None);
         let [host, field] = [host, field].map(|n| &nodes[n as usize]);
-        let (input, t) = (host.input.as_deref().expect("an input"), field.text.as_deref().expect("a field has text"));
+        let (input, t) =
+            (host.rare.input.as_deref().expect("an input"), field.text.as_deref().expect("a field has text"));
         input.map_of(t).expect("shaped")
     }
 
@@ -764,7 +810,7 @@ impl Ui {
     /// Scrolls a multi-line input with its wheel, if its text does not fit.
     /// Returns whether it took the wheel, so no ancestor scrolls then.
     pub(crate) fn wheel_input(&mut self, host: u32, dy: f32) -> bool {
-        if !self.nodes[host as usize].input.as_deref().is_some_and(|i| i.multiline) {
+        if !self.nodes[host as usize].rare.input.as_deref().is_some_and(|i| i.multiline) {
             return false;
         }
         let field = self.field_of(host);
@@ -841,7 +887,7 @@ impl Ui {
     fn tell_change(&mut self, host: u32) {
         let id = self.id(host);
         let heard = self.changes_view(|ui| ui.fire(host, |i| &mut i.on_change));
-        if heard && let Some(input) = self.resolve(id).and_then(|n| self.nodes[n as usize].input.as_deref_mut()) {
+        if heard && let Some(input) = self.resolve(id).and_then(|n| self.nodes[n as usize].rare.input.as_deref_mut()) {
             input.heard = true;
         }
     }
@@ -870,13 +916,14 @@ impl Ui {
     /// Calls the handler that `which` picks out of the input at `host`, if it
     /// has one. The handler is taken out while it runs, so it may use the Ui.
     pub(crate) fn fire(&mut self, host: u32, which: impl Fn(&mut Input) -> &mut Option<Handler>) {
-        let Some(mut handler) = self.nodes[host as usize].input.as_deref_mut().and_then(|i| which(i).take()) else {
+        let Some(mut handler) = self.nodes[host as usize].rare.input.as_deref_mut().and_then(|i| which(i).take())
+        else {
             return;
         };
         let id = self.id(host);
         handler(self, id);
         if self.is_live(id)
-            && let Some(input) = self.nodes[host as usize].input.as_deref_mut()
+            && let Some(input) = self.nodes[host as usize].rare.input.as_deref_mut()
         {
             which(input).get_or_insert(handler);
         }
@@ -967,6 +1014,7 @@ impl Ui {
         }
         if focused {
             let (line, x) = map.caret_at(edit.head);
+            let color = self.input_of(host).caret.unwrap_or(color);
             let shown = if caret_on { color.opacity(alpha) } else { Color::TRANSPARENT };
             let rect = self.caret_box(at.x + self.caret_x(host, x), at.y + line as f32 * lh, lh);
             out.push(quad(rect, [0.; 4], clip, shown, Color::TRANSPARENT, 0.));

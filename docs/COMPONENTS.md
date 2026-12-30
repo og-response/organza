@@ -15,17 +15,18 @@ no row. The programs were read, not run, so the table says what is there and not
 
 | | Organza | Blood `ui.kit` | gpui-component |
 | --- | --- | --- | --- |
-| Ready, of 65 kinds | 45 | 31 | 63 |
+| Ready, of 65 kinds | 47 | 31 | 63 |
 
 The order of the batches comes from this table. The first three are done: 8 kinds that a form and a
 page need, 8 that an app with data needs (number field, combobox, table, tree, split pane, calendar, date picker
 and command palette), and 11 small ones, such as a card, a badge and an icon button. The rolling number came
-with them. Of the fourth batch the 3 for forms are done: the field with a label, a hint and an error, the
-one-time code field and the time field. Organza has every kind that Blood has. What comes next:
+with them, and the colour picker and the code editor after them. Of the fourth batch the 3 for forms are done: the field
+with a label, a hint and an error, the one-time code field and the time field. Organza has every kind that Blood has. What
+comes next:
 
-1. **The rest of batch 4, 12 kinds**: the small ones that only gpui-component has. Organza has 57 then.
-2. **Later, 8 kinds**: the large ones, such as charts, a code editor and a dock. Each is a project of
-   its own. With the first seven of them Organza has more than gpui-component.
+1. **The rest of batch 4, 12 kinds**: the small ones that only gpui-component has. Organza has 59 then.
+2. **Later, 6 kinds**: the large ones, such as charts and a dock. Each is a project of
+   its own. With the first five of them Organza has more than gpui-component.
 
 ## Buttons and choices
 
@@ -55,10 +56,10 @@ one-time code field and the time field. Organza has every kind that Blood has. W
 | Date picker | yes | no | yes |
 | Calendar | yes | no | yes |
 | Time field | yes | no | yes |
-| Colour picker | no, later | no | yes |
+| Colour picker | yes | no | yes |
 | Shortcut recorder | no, batch 4 | no | yes |
 | Field with a label, a hint and an error | yes | no | yes |
-| Code editor | no, later | partly: an editor without a language | yes |
+| Code editor | yes | partly: an editor without a language | yes |
 
 ## Pages and places
 

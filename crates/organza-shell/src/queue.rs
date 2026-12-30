@@ -2,7 +2,7 @@
 //! window next turns. One that names no window is for the oldest one that is open, and waits for the first.
 
 use std::collections::{BTreeSet, VecDeque};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 use organza::{Ui, WindowId};
 
@@ -23,6 +23,28 @@ struct Queue {
 }
 
 static QUEUE: Mutex<Queue> = Mutex::new(Queue::new());
+
+/// The queue of another copy of this code in the same program, which this one uses instead of its own.
+static SHARED: OnceLock<Shared> = OnceLock::new();
+
+/// The queue that the windows of the program take from. `organza-reload` hands it to the code that it loads, which has a
+/// copy of this module.
+#[doc(hidden)]
+#[derive(Clone, Copy)]
+pub struct Shared(&'static Mutex<Queue>);
+
+/// The queue in use.
+#[doc(hidden)]
+pub fn shared() -> Shared {
+    SHARED.get().copied().unwrap_or(Shared(&QUEUE))
+}
+
+/// Uses the queue of another copy of this code from now on.
+#[doc(hidden)]
+pub fn share(other: Shared) {
+    // Every copy gets the same one, so a second time changes nothing.
+    let _ = SHARED.set(other);
+}
 
 impl Queue {
     const fn new() -> Queue {
@@ -63,7 +85,7 @@ impl Queue {
 }
 
 fn lock() -> MutexGuard<'static, Queue> {
-    QUEUE.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    shared().0.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 /// Queues `job` for the oldest window and wakes the loop, when there is one. When all windows have closed, it is dropped.
@@ -77,9 +99,9 @@ pub fn push_to(window: WindowId, job: Job) {
 }
 
 /// Queues `job` for every window that is open.
-pub fn push_to_each(job: fn(&mut Ui)) {
+pub fn push_to_each(job: impl Fn(&mut Ui) + Clone + Send + 'static) {
     let open = lock().open.clone();
-    push_all(open.into_iter().map(|window| (Some(window), Box::new(job) as Job)));
+    push_all(open.into_iter().map(|window| (Some(window), Box::new(job.clone()) as Job)));
 }
 
 fn push_all(jobs: impl IntoIterator<Item = (Option<WindowId>, Job)>) {
@@ -104,6 +126,12 @@ pub fn take(window: WindowId) -> Vec<Job> {
 pub fn pending(window: WindowId) -> bool {
     let queue = lock();
     queue.jobs.iter().any(|(to, _)| queue.is_for(window, *to))
+}
+
+/// Whether a window is open.
+#[doc(hidden)]
+pub fn has_window() -> bool {
+    !lock().open.is_empty()
 }
 
 /// Says that `window` is open and takes closures from now on.

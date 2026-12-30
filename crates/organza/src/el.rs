@@ -17,6 +17,7 @@ use crate::image::{Fit, ImageFill, ImageId};
 use crate::input::{Cursor, DragEvent, PressEvent};
 use crate::scroll_metrics::ScrollMetrics;
 use crate::shadow::{Shadow, Shadows};
+use crate::shared::Shared;
 use crate::text::{Ellipsis, LineHeight, TextAlign, TextStyle};
 use crate::text_input::InputSpec;
 use crate::timing::{Animation, EnterFn, Timing};
@@ -26,6 +27,7 @@ use crate::tree::{Gradient, LayerKind, NodeId, Paint, Ring, Ui};
 /// It may change the tree, and may remove its own node.
 pub type Handler = Box<dyn FnMut(&mut Ui, NodeId)>;
 pub(crate) type KeyHandler = Box<dyn FnMut(&mut Ui, NodeId, &Key) -> bool>;
+pub(crate) type EditHandler = Box<dyn FnMut(&mut Ui, NodeId, &crate::EditCommand) -> bool>;
 /// A wheel handler: it gets the wheel delta, and returns true when it takes the wheel.
 pub(crate) type WheelHandler = Box<dyn FnMut(&mut Ui, NodeId, Point) -> bool>;
 pub(crate) type DragHandler = Box<dyn FnMut(&mut Ui, NodeId, DragEvent)>;
@@ -269,9 +271,9 @@ pub struct El(pub(crate) Box<Parts>);
 /// What an [`El`] holds. It lives on the heap, so that a builder method moves a pointer and not all of this: the code
 /// of a page is then a fraction as large, and so is the stack it needs.
 pub(crate) struct Parts {
-    pub(crate) style: Style,
+    pub(crate) style: Shared<Style>,
     pub(crate) grid: Option<Box<Grid>>,
-    pub(crate) paint: Paint,
+    pub(crate) paint: Shared<Paint>,
     pub(crate) hover: Option<Box<Refine>>,
     pub(crate) active: Option<Box<Refine>>,
     pub(crate) transition: Option<Box<Timing>>,
@@ -310,9 +312,9 @@ impl El {
 #[inline(never)]
 pub fn div() -> El {
     El(Box::new(Parts {
-        style: Style { display: Display::Block, position: Position::Relative, ..Default::default() },
+        style: Shared::default(),
         grid: None,
-        paint: Paint::default(),
+        paint: Shared::default(),
         hover: None,
         active: None,
         transition: None,
@@ -379,6 +381,9 @@ pub fn text_input(initial: &str) -> El {
         on_change: None,
         on_submit: None,
         enter_submits: false,
+        on_edit: None,
+        keys_first: false,
+        caret: None,
     }));
     el
 }
@@ -955,6 +960,12 @@ impl El {
     /// Rounds the corners with radius `r` in logical pixels. A radius is cut to half the smaller side.
     pub fn rounded(mut self, r: f32) -> Self {
         self.0.paint.radius = Corners::all(finite_or(r, 0.));
+        self
+    }
+    /// Rounds each corner by its own radius, for a part that ends a row or a column.
+    pub fn rounded_corners(mut self, r: Corners) -> Self {
+        let [tl, tr, br, bl] = [r.tl, r.tr, r.br, r.bl].map(|r| finite_or(r, 0.));
+        self.0.paint.radius = Corners { tl, tr, br, bl };
         self
     }
     /// Rounds the corners as far as they go, so a square becomes a circle.
@@ -1589,6 +1600,34 @@ impl El {
     pub fn on_change(mut self, f: impl FnMut(&mut Ui, NodeId) + 'static) -> Self {
         if let Some(spec) = &mut self.0.input {
             spec.on_change = Some(Box::new(f));
+        }
+        self
+    }
+    /// Gives each edit of the keyboard to `f` before the input makes it: typed text, a move of the caret, a delete,
+    /// paste, undo and the composing text of an input method. Return true when the edit is used: the input then
+    /// leaves it. For an input that shows only a part of a text which the app keeps, such as the line of the caret in
+    /// a code editor, and for one that has its own way with a key: [`EditCommand::Paste`](crate::EditCommand::Paste)
+    /// with [`Ui::copied_text`], say. `f` may change the input with [`Ui::set_input_text`] and
+    /// [`Ui::set_input_selection`].
+    pub fn on_edit(mut self, f: impl FnMut(&mut Ui, NodeId, &crate::EditCommand) -> bool + 'static) -> Self {
+        if let Some(spec) = &mut self.0.input {
+            spec.on_edit = Some(Box::new(f));
+        }
+        self
+    }
+    /// Gives each key press to [`El::on_key`] of the input before it is typed or edits the text. Without it, an input
+    /// sees only the keys that are no edit. A key for which the handler returns false goes the usual way, where it may come to it once more, and so does
+    /// every key while an input method composes text.
+    pub fn keys_first(mut self) -> Self {
+        if let Some(spec) = &mut self.0.input {
+            spec.keys_first = true;
+        }
+        self
+    }
+    /// The colour of the caret. Without one it has the colour of the text.
+    pub fn caret_color(mut self, c: Color) -> Self {
+        if let Some(spec) = &mut self.0.input {
+            spec.caret = Some(c);
         }
         self
     }
