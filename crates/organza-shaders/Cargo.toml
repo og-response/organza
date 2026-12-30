@@ -1,6 +1,6 @@
 [package]
 name = "organza-shaders"
-description = "Moving backgrounds for Organza that the GPU draws: silk, an aurora, liquid metal, waves of dots and more"
+description = "Moving backgrounds for Organza that the GPU draws: satin, northern lights, liquid metal, waves of dots and more"
 edition.workspace = true
 readme = "README.md"
 repository.workspace = true

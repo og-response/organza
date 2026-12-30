@@ -40,19 +40,31 @@ float2 middle(Fill f_2)
     return ((f_2.at - (0.5 * f_2.box.xy)) / (_e7).xx);
 }
 
-float2 chances(float2 cell)
-{
-    float3 p = (float3)0;
+int2 naga_f2i32(float2 value) {
+    return int2(clamp(value, -2147483600.0, 2147483500.0));
+}
 
-    p = frac((cell.xyx * float3(0.1031, 0.103, 0.0973)));
-    float3 _e9 = p;
-    float3 _e10 = p;
-    float3 _e11 = p;
-    p = (_e9 + (dot(_e10, (_e11.yzx + (33.33).xxx))).xxx);
-    float3 _e19 = p;
-    float3 _e21 = p;
-    float3 _e24 = p;
-    return frac(((_e19.xx + _e21.yz) * _e24.zy));
+uint stirred(float2 cell)
+{
+    uint bits = (uint)0;
+
+    uint2 at_1 = uint2(naga_f2i32(cell));
+    bits = (((at_1.x * 2748931179u) + (at_1.y * 1603150295u)) + 745650255u);
+    uint _e13 = bits;
+    uint _e14 = bits;
+    bits = ((_e13 ^ (_e14 >> 15u)) * 3786707837u);
+    uint _e20 = bits;
+    uint _e21 = bits;
+    bits = ((_e20 ^ (_e21 >> 13u)) * 2043007651u);
+    uint _e27 = bits;
+    uint _e28 = bits;
+    return (_e27 ^ (_e28 >> 16u));
+}
+
+float2 chances(float2 cell_1)
+{
+    const uint _e1 = stirred(cell_1);
+    return (float2(float((_e1 & 65535u)), float((_e1 >> 16u))) / (65536.0).xx);
 }
 
 float4 blend(float4 a, float4 b, float t)

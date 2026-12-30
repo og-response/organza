@@ -136,7 +136,7 @@ of a chart or a diff, and to `push` a message. So does `Terminal::run(&theme, sh
 These open over the page, from a handler: `open_confirm(ui, Confirm::new("Delete it?", "Delete", |ui| …).danger())` `open_dialog(ui, el)` `open_menu(ui, at, menu)` `open_menu_under(ui, button, menu)` `open_palette(ui, menu, hint)`
 `open_popover(ui, owner, el)` `open_drawer(ui, DrawerSide::Left, el)`, and `theme.toasts()`, which you make once and clone: `toasts.show(ui, "Saved")`.
 
-A moving background, such as silk or an aurora, is `.bg_shader(organza_shaders::aurora())` on an element: one on a page, for a
+A moving background, such as satin or northern lights, is `.bg_shader(organza_shaders::borealis())` on an element: one on a page, for a
 first page, a cover or an empty place, and not under text to read.
 
 Those that hold a state (a checkbox, a slider, tabs, a progress bar) take a plain value, or a `Value` that the app reads and

@@ -1942,11 +1942,11 @@ An item of a `Tree`, with the items under it. Has `Default`.
 
 Moving backgrounds for `El::bg_shader`.
 
-- `silk() -> ShaderFill` Satin in slow folds, with light that runs over it.
-- `aurora() -> ShaderFill` Curtains of light over a night sky.
+- `satin() -> ShaderFill` Satin in slow folds, with light that runs over it.
+- `borealis() -> ShaderFill` Curtains of light over a night sky.
 - `bloom() -> ShaderFill` Four colours that flow into each other like ink in water, and make room for the pointer.
 - `pond() -> ShaderFill` A field of dots that waves run through, and that swells around the pointer.
-- `beams() -> ShaderFill` Shafts of light that fall from above, with dust in them, and lean to the pointer.
+- `skylight() -> ShaderFill` Shafts of light that fall from above, with dust in them, and lean to the pointer.
 - `drift() -> ShaderFill` A flight among the stars, with a nebula behind them, that leans with the pointer.
 - `mercury() -> ShaderFill` Liquid metal that mirrors a room of soft lamps, and dents under the pointer.
 - `terrain() -> ShaderFill` The lines of a map of hills that slowly change, and rise under the pointer.

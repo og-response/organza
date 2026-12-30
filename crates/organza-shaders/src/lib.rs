@@ -2,9 +2,9 @@
 //!
 //! ```
 //! use organza::{El, div, rgb};
-//! use organza_shaders::{aurora, bloom};
+//! use organza_shaders::{borealis, bloom};
 //!
-//! let page: El = div().size_full().bg_shader(aurora().speed(0.6));
+//! let page: El = div().size_full().bg_shader(borealis().speed(0.6));
 //! let card: El = div().size(200.).rounded(16.).bg_shader(bloom().grain(0.3).max_fps(30.));
 //! ```
 //!
@@ -38,11 +38,11 @@ macro_rules! shader {
     };
 }
 
-shader!(SILK, "silk");
-shader!(AURORA, "aurora");
+shader!(SATIN, "satin");
+shader!(BOREALIS, "borealis");
 shader!(BLOOM, "bloom");
 shader!(POND, "pond");
-shader!(BEAMS, "beams");
+shader!(SKYLIGHT, "skylight");
 shader!(DRIFT, "drift");
 shader!(MERCURY, "mercury");
 shader!(TERRAIN, "terrain");
@@ -52,16 +52,16 @@ shader!(LAGOON, "lagoon");
 shader!(MOSAIC, "mosaic");
 
 /// Satin in slow folds, with light that runs over it. Its detail is how well the threads are seen.
-pub const fn silk() -> ShaderFill {
+pub const fn satin() -> ShaderFill {
     const COLORS: [Color; 4] = [rgb(0x150722), rgb(0x5a2799), rgb(0xa86cf2), rgb(0xf6e9ff)];
-    ShaderFill::new(&SILK, COLORS, [1., 1., 0., 1.])
+    ShaderFill::new(&SATIN, COLORS, [1., 1., 0., 1.])
 }
 
 /// Curtains of light over a night sky. The first colour is the night, and the others go up a curtain. Its detail is how many
 /// stars there are.
-pub const fn aurora() -> ShaderFill {
+pub const fn borealis() -> ShaderFill {
     const COLORS: [Color; 4] = [rgb(0x07101f), rgb(0x2fe6a0), rgb(0x2aa6e8), rgb(0x9a4dff)];
-    ShaderFill::new(&AURORA, COLORS, [1., 1., 0., 1.])
+    ShaderFill::new(&BOREALIS, COLORS, [1., 1., 0., 1.])
 }
 
 /// Four colours that flow into each other like ink in water, and make room for the pointer. Its detail is how sharp the
@@ -80,9 +80,9 @@ pub const fn pond() -> ShaderFill {
 
 /// Shafts of light that fall from above, with dust in them, and lean to the pointer. The first colour is the dark, and the
 /// others the light from the edges to the middle. Its detail is how much dust there is.
-pub const fn beams() -> ShaderFill {
+pub const fn skylight() -> ShaderFill {
     const COLORS: [Color; 4] = [rgb(0x090b14), rgb(0x2b4acb), rgb(0x7fa8ff), rgb(0xfff1d6)];
-    ShaderFill::new(&BEAMS, COLORS, [1., 1., 0.1, 1.]).follow_pointer(true)
+    ShaderFill::new(&SKYLIGHT, COLORS, [1., 1., 0.1, 1.]).follow_pointer(true)
 }
 
 /// A flight among the stars, with a nebula behind them, that leans with the pointer. The first colour is space, the second and
@@ -137,11 +137,11 @@ pub const fn mosaic() -> ShaderFill {
 /// Each of the backgrounds, with its name.
 pub const fn all() -> [(&'static str, ShaderFill); 12] {
     [
-        ("silk", silk()),
-        ("aurora", aurora()),
+        ("satin", satin()),
+        ("borealis", borealis()),
         ("bloom", bloom()),
         ("pond", pond()),
-        ("beams", beams()),
+        ("skylight", skylight()),
         ("drift", drift()),
         ("mercury", mercury()),
         ("terrain", terrain()),

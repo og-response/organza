@@ -35,56 +35,61 @@ metal::float2 middle(
     return (f_2.at - (0.5 * f_2.box.xy)) / metal::float2(_e7);
 }
 
-float chance(
+metal::int2 naga_f2i32(metal::float2 value) {
+    return static_cast<metal::int2>(metal::clamp(value, -2147483600.0, 2147483500.0));
+}
+
+uint stirred(
     metal::float2 cell
 ) {
-    metal::float3 p = {};
-    p = metal::fract(cell.xyx * metal::float3(0.1031, 0.103, 0.0973));
-    metal::float3 _e9 = p;
-    metal::float3 _e10 = p;
-    metal::float3 _e11 = p;
-    p = _e9 + metal::float3(metal::dot(_e10, _e11.yzx + metal::float3(33.33)));
-    float _e20 = p.x;
-    float _e22 = p.y;
-    float _e25 = p.z;
-    return metal::fract((_e20 + _e22) * _e25);
+    uint bits = {};
+    metal::uint2 at_1 = static_cast<metal::uint2>(naga_f2i32(cell));
+    bits = ((at_1.x * 2748931179u) + (at_1.y * 1603150295u)) + 745650255u;
+    uint _e13 = bits;
+    uint _e14 = bits;
+    bits = (_e13 ^ (_e14 >> 15u)) * 3786707837u;
+    uint _e20 = bits;
+    uint _e21 = bits;
+    bits = (_e20 ^ (_e21 >> 13u)) * 2043007651u;
+    uint _e27 = bits;
+    uint _e28 = bits;
+    return _e27 ^ (_e28 >> 16u);
+}
+
+float chance(
+    metal::float2 cell_1
+) {
+    uint _e1 = stirred(cell_1);
+    return static_cast<float>(_e1 >> 8u) / 16777216.0;
 }
 
 metal::float2 chances(
-    metal::float2 cell_1
+    metal::float2 cell_2
 ) {
-    metal::float3 p_1 = {};
-    p_1 = metal::fract(cell_1.xyx * metal::float3(0.1031, 0.103, 0.0973));
-    metal::float3 _e9 = p_1;
-    metal::float3 _e10 = p_1;
-    metal::float3 _e11 = p_1;
-    p_1 = _e9 + metal::float3(metal::dot(_e10, _e11.yzx + metal::float3(33.33)));
-    metal::float3 _e19 = p_1;
-    metal::float3 _e21 = p_1;
-    metal::float3 _e24 = p_1;
-    return metal::fract((_e19.xx + _e21.yz) * _e24.zy);
+    uint _e1 = stirred(cell_2);
+    return metal::float2(static_cast<float>(_e1 & 65535u), static_cast<float>(_e1 >> 16u)) / metal::float2(65536.0);
 }
 
 float slope(
-    metal::float2 cell_2,
+    metal::float2 cell_3,
     metal::float2 from_corner
 ) {
-    float _e2 = chance(cell_2);
+    float _e2 = chance(cell_3);
     float angle = _e2 * TAU;
     return metal::dot(metal::float2(metal::cos(angle), metal::sin(angle)), from_corner);
 }
 
 float noise(
-    metal::float2 p_2
+    metal::float2 p
 ) {
-    metal::float2 cell_3 = metal::floor(p_2);
-    metal::float2 q = p_2 - cell_3;
+    metal::float2 cell_4 = metal::floor(p);
+    metal::float2 q = p - cell_4;
     metal::float2 w = ((q * q) * q) * ((q * ((q * 6.0) - metal::float2(15.0))) + metal::float2(10.0));
-    float _e15 = slope(cell_3, q);
-    float _e24 = slope(cell_3 + metal::float2(1.0, 0.0), q - metal::float2(1.0, 0.0));
+    float _e15 = slope(cell_4, q);
+    float _e24 = slope(cell_4 + metal::float2(1.0, 0.0), q - metal::float2(1.0, 0.0));
     float top = metal::mix(_e15, _e24, w.x);
-    float _e35 = slope(cell_3 + metal::float2(0.0, 1.0), q - metal::float2(0.0, 1.0));
-    float _e42 = slope(cell_3 + metal::float2(1.0), q - metal::float2(1.0));
+    float _e35 = slope(cell_4 + metal::float2(0.0, 1.0), q - metal::float2(0.0, 1.0));
+    float _e42 = slope(cell_4 + metal::float2(1.0), q - metal::float2(1.0));
     float low = metal::mix(_e35, _e42, w.x);
     return metal::mix(top, low, w.y) * 1.5;
 }
@@ -120,29 +125,29 @@ float stars(
     float t_1,
     float share
 ) {
-    metal::float2 cell_4 = metal::floor(at / metal::float2(26.0));
-    metal::float2 _e10 = chances(cell_4 + metal::float2(3.0));
-    metal::float2 apart = at - (((cell_4 + metal::float2(0.15)) + (0.7 * _e10)) * 26.0);
-    float _e23 = chance(cell_4 + metal::float2(91.0));
+    metal::float2 cell_5 = metal::floor(at / metal::float2(26.0));
+    metal::float2 _e10 = chances(cell_5 + metal::float2(3.0));
+    metal::float2 apart = at - (((cell_5 + metal::float2(0.15)) + (0.7 * _e10)) * 26.0);
+    float _e23 = chance(cell_5 + metal::float2(91.0));
     float shines = metal::step(1.0 - (0.34 * share), _e23);
     float twinkle = 0.65 + (0.35 * metal::sin((t_1 * (1.0 + (2.0 * _e10.x))) + (_e10.y * TAU)));
     return ((shines * twinkle) * metal::smoothstep(1.25, 0.1, metal::length(apart))) * (0.25 + ((0.75 * _e10.x) * _e10.x));
 }
 
 metal::float2 curtain(
-    metal::float2 p_3,
+    metal::float2 p_1,
     float t_2,
     float depth
 ) {
-    float _e13 = noise(metal::float2((p_3.x * 0.85) + (depth * 7.3), (t_2 * 0.16) + depth));
-    float _e28 = noise(metal::float2((p_3.x * 2.3) - (t_2 * 0.1), (depth * 3.1) + (t_2 * 0.11)));
+    float _e13 = noise(metal::float2((p_1.x * 0.85) + (depth * 7.3), (t_2 * 0.16) + depth));
+    float _e28 = noise(metal::float2((p_1.x * 2.3) - (t_2 * 0.1), (depth * 3.1) + (t_2 * 0.11)));
     float bend = (_e13 * 0.42) + (_e28 * 0.13);
     float foot = (0.24 - (depth * 0.2)) + bend;
-    float up = foot - p_3.y;
-    float _e54 = noise(metal::float2(((p_3.x * 11.0) + (bend * 9.0)) + (t_2 * 0.35), (t_2 * 0.22) + (depth * 5.0)));
-    float _e74 = noise(metal::float2(((p_3.x * 29.0) - (bend * 14.0)) - (t_2 * 0.5), (depth * 11.0) + (t_2 * 0.3)));
+    float up = foot - p_1.y;
+    float _e54 = noise(metal::float2(((p_1.x * 11.0) + (bend * 9.0)) + (t_2 * 0.35), (t_2 * 0.22) + (depth * 5.0)));
+    float _e74 = noise(metal::float2(((p_1.x * 29.0) - (bend * 14.0)) - (t_2 * 0.5), (depth * 11.0) + (t_2 * 0.3)));
     float rays = (0.62 + (0.38 * _e54)) + (0.22 * _e74);
-    float _e90 = noise(metal::float2((p_3.x * 0.9) - (t_2 * 0.13), (depth * 9.0) + (t_2 * 0.07)));
+    float _e90 = noise(metal::float2((p_1.x * 0.9) - (t_2 * 0.13), (depth * 9.0) + (t_2 * 0.07)));
     float patch = metal::smoothstep(-0.55, 0.65, _e90 + 0.12);
     float below = metal::smoothstep(-0.07, 0.035, up);
     float light_1 = ((below * (metal::exp(-(metal::max(up, 0.0)) * (2.9 - depth)) + (0.55 * metal::exp(-(metal::max(up, 0.0)) * 13.0)))) * rays) * patch;

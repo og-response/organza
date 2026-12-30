@@ -39,6 +39,9 @@ impl HResult {
     /// The object does not have the interface asked for.
     pub const NO_INTERFACE: HResult = HResult(0x8000_4002_u32 as i32);
 
+    /// A call was given what it cannot use.
+    pub const INVALID_ARGUMENT: HResult = HResult(0x8007_0057_u32 as i32);
+
     /// An error that names `what` failed, unless the call succeeded.
     pub fn ok(self, what: &'static str) -> Result<(), Failed> {
         if self.0 >= 0 { Ok(()) } else { Err(Failed { what, code: self }) }

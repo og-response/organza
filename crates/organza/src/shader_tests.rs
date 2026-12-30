@@ -167,6 +167,40 @@ fn a_limit_of_frames_waits_for_the_next_one_and_keeps_the_time() {
 }
 
 #[test]
+fn a_limit_of_few_frames_does_not_slow_its_time() {
+    for fps in [0.5, 5., 9.] {
+        let mut page = Page::new(div().size_full().bg_shader(sea().max_fps(fps)));
+        for _ in 0..3 {
+            // A little late, as a display is.
+            page.after((1000. / fps) as u64 + 16);
+        }
+        let real = 3. * (1. / fps + 0.016);
+        assert!((page.time() - real).abs() < 0.005, "{fps} a second: {} and not {real}", page.time());
+    }
+}
+
+#[test]
+fn the_pointer_wakes_no_shader_that_nobody_sees() {
+    let slot = Slot::default();
+    let follows = || div().w_full().h(100.).flex_shrink_0().bg_shader(sea().speed(0.).follow_pointer(true));
+    let list = div().size_full().overflow_y_scroll().slot(&slot);
+    let away = list.child(div().h(600.).flex_shrink_0()).child(follows());
+    let hidden = div().size_full().child(follows().hidden());
+    for (root, name) in [(away, "scrolled away"), (hidden, "hidden"), (follows().opacity(0.), "clear")] {
+        let mut page = Page::new(root);
+        page.after(16);
+        assert!(!page.after(16));
+        page.ui.dispatch(Event::MouseMove { pos: point(50., 60.) });
+        assert!(!page.ui.wants_frame(), "{name}");
+        let Some(list) = slot.get().filter(|_| name == "scrolled away") else { continue };
+        page.ui.scroll_to(list, 600.);
+        while page.after(16) {}
+        page.ui.dispatch(Event::MouseMove { pos: point(60., 150.) });
+        assert!(page.ui.wants_frame(), "it is back");
+    }
+}
+
+#[test]
 fn the_pointer_is_followed_smoothly_and_forgotten() {
     let mut page = Page::new(div().size_full().bg_shader(sea().speed(0.).follow_pointer(true)));
     page.after(16);

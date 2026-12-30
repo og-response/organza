@@ -5,25 +5,25 @@ Moving backgrounds for [Organza](https://github.com/og-response/organza) that th
 
 ```rust
 use organza::{Color, El, div, rgb};
-use organza_shaders::{aurora, silk};
+use organza_shaders::{borealis, satin};
 
 fn cover(page: El) -> El {
-    div().size_full().bg_shader(aurora().speed(0.6)).child(page)
+    div().size_full().bg_shader(borealis().speed(0.6)).child(page)
 }
 
 fn card(accent: Color) -> El {
-    let folds = silk().colors([rgb(0x0b0b12), accent.opacity(0.6), accent, rgb(0xffffff)]);
+    let folds = satin().colors([rgb(0x0b0b12), accent.opacity(0.6), accent, rgb(0xffffff)]);
     div().size(200.).rounded(16.).bg_shader(folds.scale(0.6).max_fps(30.))
 }
 ```
 
 | Name | What it shows | The pointer |
 | --- | --- | --- |
-| `silk` | satin in slow folds | |
-| `aurora` | curtains of light over a night sky | |
+| `satin` | satin in slow folds | |
+| `borealis` | curtains of light over a night sky | |
 | `bloom` | four colours that flow into each other | they make room for it |
 | `pond` | a field of dots with waves in it | the dots swell |
-| `beams` | shafts of light with dust in them | they lean to it |
+| `skylight` | shafts of light with dust in them | they lean to it |
 | `drift` | stars and a nebula | what is near moves more |
 | `mercury` | liquid metal | it dents |
 | `terrain` | the lines of a map | a hill rises |

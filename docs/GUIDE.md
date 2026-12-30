@@ -781,15 +781,15 @@ pixels, and it eases with a `transition` as other paint does. From code it is
 ### Moving backgrounds
 
 `bg_shader(fill)` fills an element with what a shader draws, and that moves with the time. The crate `organza-shaders`
-has twelve that are ready: `silk`, `aurora`, `bloom`, `pond`, `beams`, `drift`, `mercury`, `terrain`, `strings`, `dune`,
+has twelve that are ready: `satin`, `borealis`, `bloom`, `pond`, `skylight`, `drift`, `mercury`, `terrain`, `strings`, `dune`,
 `lagoon` and `mosaic`.
 
 ```rust
 use organza::{El, div, rgb};
-use organza_shaders::{aurora, bloom};
+use organza_shaders::{borealis, bloom};
 
 fn welcome(words: El) -> El {
-    div().size_full().bg_shader(aurora().speed(0.6)).child(words)
+    div().size_full().bg_shader(borealis().speed(0.6)).child(words)
 }
 
 fn cover() -> El {
@@ -814,7 +814,7 @@ transforms and clips count for it as for any other paint. What can be changed:
 | `max_fps` | The most frames in a second |
 
 With a `transition`, new colours and numbers of the same shader ease:
-`ui.set_paint(id, |p| p.shader = Some(Box::new(aurora().strength(1.4))))`.
+`ui.set_paint(id, |p| p.shader = Some(Box::new(borealis().strength(1.4))))`.
 
 - A frame is drawn as long as any part of it is seen. Hidden, clear, scrolled out of view or in a window that nobody sees, it
   draws none, and goes on from where it was.

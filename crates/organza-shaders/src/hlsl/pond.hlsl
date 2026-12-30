@@ -29,53 +29,56 @@ struct FragmentInput_fill {
     float4 pos : SV_Position;
 };
 
-float chance(float2 cell)
-{
-    float3 p = (float3)0;
-
-    p = frac((cell.xyx * float3(0.1031, 0.103, 0.0973)));
-    float3 _e9 = p;
-    float3 _e10 = p;
-    float3 _e11 = p;
-    p = (_e9 + (dot(_e10, (_e11.yzx + (33.33).xxx))).xxx);
-    float _e20 = p.x;
-    float _e22 = p.y;
-    float _e25 = p.z;
-    return frac(((_e20 + _e22) * _e25));
+int2 naga_f2i32(float2 value) {
+    return int2(clamp(value, -2147483600.0, 2147483500.0));
 }
 
-float2 chances(float2 cell_1)
+uint stirred(float2 cell)
 {
-    float3 p_1 = (float3)0;
+    uint bits = (uint)0;
 
-    p_1 = frac((cell_1.xyx * float3(0.1031, 0.103, 0.0973)));
-    float3 _e9 = p_1;
-    float3 _e10 = p_1;
-    float3 _e11 = p_1;
-    p_1 = (_e9 + (dot(_e10, (_e11.yzx + (33.33).xxx))).xxx);
-    float3 _e19 = p_1;
-    float3 _e21 = p_1;
-    float3 _e24 = p_1;
-    return frac(((_e19.xx + _e21.yz) * _e24.zy));
+    uint2 at_1 = uint2(naga_f2i32(cell));
+    bits = (((at_1.x * 2748931179u) + (at_1.y * 1603150295u)) + 745650255u);
+    uint _e13 = bits;
+    uint _e14 = bits;
+    bits = ((_e13 ^ (_e14 >> 15u)) * 3786707837u);
+    uint _e20 = bits;
+    uint _e21 = bits;
+    bits = ((_e20 ^ (_e21 >> 13u)) * 2043007651u);
+    uint _e27 = bits;
+    uint _e28 = bits;
+    return (_e27 ^ (_e28 >> 16u));
 }
 
-float slope(float2 cell_2, float2 from_corner)
+float chance(float2 cell_1)
 {
-    const float _e2 = chance(cell_2);
+    const uint _e1 = stirred(cell_1);
+    return (float((_e1 >> 8u)) / 16777216.0);
+}
+
+float2 chances(float2 cell_2)
+{
+    const uint _e1 = stirred(cell_2);
+    return (float2(float((_e1 & 65535u)), float((_e1 >> 16u))) / (65536.0).xx);
+}
+
+float slope(float2 cell_3, float2 from_corner)
+{
+    const float _e2 = chance(cell_3);
     float angle = (_e2 * TAU);
     return dot(float2(cos(angle), sin(angle)), from_corner);
 }
 
-float noise_(float2 p_2)
+float noise_(float2 p)
 {
-    float2 cell_3 = floor(p_2);
-    float2 q = (p_2 - cell_3);
+    float2 cell_4 = floor(p);
+    float2 q = (p - cell_4);
     float2 w = (((q * q) * q) * ((q * ((q * 6.0) - (15.0).xx)) + (10.0).xx));
-    const float _e15 = slope(cell_3, q);
-    const float _e24 = slope((cell_3 + float2(1.0, 0.0)), (q - float2(1.0, 0.0)));
+    const float _e15 = slope(cell_4, q);
+    const float _e24 = slope((cell_4 + float2(1.0, 0.0)), (q - float2(1.0, 0.0)));
     float top = lerp(_e15, _e24, w.x);
-    const float _e35 = slope((cell_3 + float2(0.0, 1.0)), (q - float2(0.0, 1.0)));
-    const float _e42 = slope((cell_3 + (1.0).xx), (q - (1.0).xx));
+    const float _e35 = slope((cell_4 + float2(0.0, 1.0)), (q - float2(0.0, 1.0)));
+    const float _e42 = slope((cell_4 + (1.0).xx), (q - (1.0).xx));
     float low = lerp(_e35, _e42, w.x);
     return (lerp(top, low, w.y) * 1.5);
 }
@@ -100,13 +103,13 @@ float coverage(Fill f_1)
     return ((saturate((0.5 - (edge * f_1.box.w))) * cut_1.x) * cut_1.y);
 }
 
-float swell(float2 p_3, float t_1)
+float swell(float2 p_1, float t_1)
 {
-    const float _e15 = noise_(((p_3 * 1.4) + ((t_1 * 0.12)).xx));
-    float one = sin(((dot(p_3, float2(4.1, 2.3)) - (t_1 * 1.3)) + (1.6 * _e15)));
-    const float _e36 = noise_((((p_3 * 1.1) - ((t_1 * 0.1)).xx) + (5.0).xx));
-    float two = sin(((dot(p_3, float2(-2.7, 4.9)) - (t_1 * 0.9)) + (1.2 * _e36)));
-    float ring = sin(((length((p_3 - float2(0.35, -0.25))) * 9.0) - (t_1 * 1.7)));
+    const float _e15 = noise_(((p_1 * 1.4) + ((t_1 * 0.12)).xx));
+    float one = sin(((dot(p_1, float2(4.1, 2.3)) - (t_1 * 1.3)) + (1.6 * _e15)));
+    const float _e36 = noise_((((p_1 * 1.1) - ((t_1 * 0.1)).xx) + (5.0).xx));
+    float two = sin(((dot(p_1, float2(-2.7, 4.9)) - (t_1 * 0.9)) + (1.2 * _e36)));
+    float ring = sin(((length((p_1 - float2(0.35, -0.25))) * 9.0) - (t_1 * 1.7)));
     return (((((one * 0.45) + (two * 0.35)) + (ring * 0.2)) * 0.5) + 0.5);
 }
 
@@ -116,11 +119,11 @@ float4 paint(Fill f_2)
 
     float step_ = ((22.0 * max(f_2.params.w, 0.2)) * max(f_2.params.x, 0.05));
     float2 start = ((0.5 * f_2.box.xy) - ((0.5 * step_)).xx);
-    float2 cell_4 = round(((f_2.at - start) / (step_).xx));
-    float2 centre = (start + (cell_4 * step_));
+    float2 cell_5 = round(((f_2.at - start) / (step_).xx));
+    float2 centre = (start + (cell_5 * step_));
     float size = sqrt((f_2.box.x * f_2.box.y));
-    float2 p_4 = ((centre - (0.5 * f_2.box.xy)) / (size).xx);
-    const float _e42 = swell(p_4, f_2.moment.x);
+    float2 p_2 = ((centre - (0.5 * f_2.box.xy)) / (size).xx);
+    const float _e42 = swell(p_2, f_2.moment.x);
     h = (pow(_e42, 1.6) * f_2.params.y);
     float near = (length((centre - f_2.moment.yz)) / 150.0);
     float _e55 = h;

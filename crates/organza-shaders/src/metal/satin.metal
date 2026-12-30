@@ -44,19 +44,32 @@ metal::float2 turned(
     return metal::float2((p.x * c) - (p.y * s), (p.x * s) + (p.y * c));
 }
 
-metal::float2 chances(
+metal::int2 naga_f2i32(metal::float2 value) {
+    return static_cast<metal::int2>(metal::clamp(value, -2147483600.0, 2147483500.0));
+}
+
+uint stirred(
     metal::float2 cell
 ) {
-    metal::float3 p_1 = {};
-    p_1 = metal::fract(cell.xyx * metal::float3(0.1031, 0.103, 0.0973));
-    metal::float3 _e9 = p_1;
-    metal::float3 _e10 = p_1;
-    metal::float3 _e11 = p_1;
-    p_1 = _e9 + metal::float3(metal::dot(_e10, _e11.yzx + metal::float3(33.33)));
-    metal::float3 _e19 = p_1;
-    metal::float3 _e21 = p_1;
-    metal::float3 _e24 = p_1;
-    return metal::fract((_e19.xx + _e21.yz) * _e24.zy);
+    uint bits = {};
+    metal::uint2 at = static_cast<metal::uint2>(naga_f2i32(cell));
+    bits = ((at.x * 2748931179u) + (at.y * 1603150295u)) + 745650255u;
+    uint _e13 = bits;
+    uint _e14 = bits;
+    bits = (_e13 ^ (_e14 >> 15u)) * 3786707837u;
+    uint _e20 = bits;
+    uint _e21 = bits;
+    bits = (_e20 ^ (_e21 >> 13u)) * 2043007651u;
+    uint _e27 = bits;
+    uint _e28 = bits;
+    return _e27 ^ (_e28 >> 16u);
+}
+
+metal::float2 chances(
+    metal::float2 cell_1
+) {
+    uint _e1 = stirred(cell_1);
+    return metal::float2(static_cast<float>(_e1 & 65535u), static_cast<float>(_e1 >> 16u)) / metal::float2(65536.0);
 }
 
 metal::float4 blend(
@@ -72,10 +85,10 @@ metal::float4 palette(
     Fill f_3,
     float t_1
 ) {
-    float at = metal::saturate(t_1) * 3.0;
-    metal::float4 _e10 = blend(f_3.color0_, f_3.color1_, metal::smoothstep(0.0, 1.0, at));
-    metal::float4 _e15 = blend(_e10, f_3.color2_, metal::smoothstep(1.0, 2.0, at));
-    metal::float4 _e20 = blend(_e15, f_3.color3_, metal::smoothstep(2.0, 3.0, at));
+    float at_1 = metal::saturate(t_1) * 3.0;
+    metal::float4 _e10 = blend(f_3.color0_, f_3.color1_, metal::smoothstep(0.0, 1.0, at_1));
+    metal::float4 _e15 = blend(_e10, f_3.color2_, metal::smoothstep(1.0, 2.0, at_1));
+    metal::float4 _e20 = blend(_e15, f_3.color3_, metal::smoothstep(2.0, 3.0, at_1));
     return _e20;
 }
 
@@ -97,11 +110,11 @@ float coverage(
 }
 
 float cloth(
-    metal::float2 p_2,
+    metal::float2 p_1,
     float t_2
 ) {
     metal::float2 q = {};
-    q = p_2;
+    q = p_1;
     float _e4 = q.x;
     float _e6 = q.y;
     float _e16 = q.y;

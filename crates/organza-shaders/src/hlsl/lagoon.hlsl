@@ -47,53 +47,56 @@ float2 turned(float2 p, float angle)
     return float2(((p.x * c) - (p.y * s)), ((p.x * s) + (p.y * c)));
 }
 
-float chance(float2 cell)
-{
-    float3 p_1 = (float3)0;
-
-    p_1 = frac((cell.xyx * float3(0.1031, 0.103, 0.0973)));
-    float3 _e9 = p_1;
-    float3 _e10 = p_1;
-    float3 _e11 = p_1;
-    p_1 = (_e9 + (dot(_e10, (_e11.yzx + (33.33).xxx))).xxx);
-    float _e20 = p_1.x;
-    float _e22 = p_1.y;
-    float _e25 = p_1.z;
-    return frac(((_e20 + _e22) * _e25));
+int2 naga_f2i32(float2 value) {
+    return int2(clamp(value, -2147483600.0, 2147483500.0));
 }
 
-float2 chances(float2 cell_1)
+uint stirred(float2 cell)
 {
-    float3 p_2 = (float3)0;
+    uint bits = (uint)0;
 
-    p_2 = frac((cell_1.xyx * float3(0.1031, 0.103, 0.0973)));
-    float3 _e9 = p_2;
-    float3 _e10 = p_2;
-    float3 _e11 = p_2;
-    p_2 = (_e9 + (dot(_e10, (_e11.yzx + (33.33).xxx))).xxx);
-    float3 _e19 = p_2;
-    float3 _e21 = p_2;
-    float3 _e24 = p_2;
-    return frac(((_e19.xx + _e21.yz) * _e24.zy));
+    uint2 at_1 = uint2(naga_f2i32(cell));
+    bits = (((at_1.x * 2748931179u) + (at_1.y * 1603150295u)) + 745650255u);
+    uint _e13 = bits;
+    uint _e14 = bits;
+    bits = ((_e13 ^ (_e14 >> 15u)) * 3786707837u);
+    uint _e20 = bits;
+    uint _e21 = bits;
+    bits = ((_e20 ^ (_e21 >> 13u)) * 2043007651u);
+    uint _e27 = bits;
+    uint _e28 = bits;
+    return (_e27 ^ (_e28 >> 16u));
 }
 
-float slope(float2 cell_2, float2 from_corner)
+float chance(float2 cell_1)
 {
-    const float _e2 = chance(cell_2);
+    const uint _e1 = stirred(cell_1);
+    return (float((_e1 >> 8u)) / 16777216.0);
+}
+
+float2 chances(float2 cell_2)
+{
+    const uint _e1 = stirred(cell_2);
+    return (float2(float((_e1 & 65535u)), float((_e1 >> 16u))) / (65536.0).xx);
+}
+
+float slope(float2 cell_3, float2 from_corner)
+{
+    const float _e2 = chance(cell_3);
     float angle_1 = (_e2 * TAU);
     return dot(float2(cos(angle_1), sin(angle_1)), from_corner);
 }
 
-float noise_(float2 p_3)
+float noise_(float2 p_1)
 {
-    float2 cell_3 = floor(p_3);
-    float2 q = (p_3 - cell_3);
+    float2 cell_4 = floor(p_1);
+    float2 q = (p_1 - cell_4);
     float2 w = (((q * q) * q) * ((q * ((q * 6.0) - (15.0).xx)) + (10.0).xx));
-    const float _e15 = slope(cell_3, q);
-    const float _e24 = slope((cell_3 + float2(1.0, 0.0)), (q - float2(1.0, 0.0)));
+    const float _e15 = slope(cell_4, q);
+    const float _e24 = slope((cell_4 + float2(1.0, 0.0)), (q - float2(1.0, 0.0)));
     float top = lerp(_e15, _e24, w.x);
-    const float _e35 = slope((cell_3 + float2(0.0, 1.0)), (q - float2(0.0, 1.0)));
-    const float _e42 = slope((cell_3 + (1.0).xx), (q - (1.0).xx));
+    const float _e35 = slope((cell_4 + float2(0.0, 1.0)), (q - float2(0.0, 1.0)));
+    const float _e42 = slope((cell_4 + (1.0).xx), (q - (1.0).xx));
     float low = lerp(_e35, _e42, w.x);
     return (lerp(top, low, w.y) * 1.5);
 }
@@ -106,10 +109,10 @@ float4 blend(float4 a, float4 b, float t)
 
 float4 palette(Fill f_3, float t_1)
 {
-    float at_1 = (saturate(t_1) * 3.0);
-    const float4 _e10 = blend(f_3.color0_, f_3.color1_, smoothstep(0.0, 1.0, at_1));
-    const float4 _e15 = blend(_e10, f_3.color2_, smoothstep(1.0, 2.0, at_1));
-    const float4 _e20 = blend(_e15, f_3.color3_, smoothstep(2.0, 3.0, at_1));
+    float at_2 = (saturate(t_1) * 3.0);
+    const float4 _e10 = blend(f_3.color0_, f_3.color1_, smoothstep(0.0, 1.0, at_2));
+    const float4 _e15 = blend(_e10, f_3.color2_, smoothstep(1.0, 2.0, at_2));
+    const float4 _e20 = blend(_e15, f_3.color3_, smoothstep(2.0, 3.0, at_2));
     return _e20;
 }
 
@@ -136,14 +139,14 @@ int naga_div(int lhs, int rhs) {
     return lhs / (((lhs == int(-2147483647 - 1) & rhs == -1) | (rhs == 0)) ? 1 : rhs);
 }
 
-float net(float2 p_4, float t_2)
+float net(float2 p_2, float t_2)
 {
     float nearest = 8.0;
     float second = 8.0;
     int k = int(0);
 
-    float2 cell_4 = floor(p_4);
-    float2 q_2 = (p_4 - cell_4);
+    float2 cell_5 = floor(p_2);
+    float2 q_2 = (p_2 - cell_5);
     bool loop_init = true;
     while(true) {
         if (!loop_init) {
@@ -160,7 +163,7 @@ float net(float2 p_4, float t_2)
             int _e13 = k;
             int _e17 = k;
             float2 by = (float2(float(naga_mod(_e13, int(3))), float(naga_div(_e17, int(3)))) - (1.0).xx);
-            const float2 _e26 = chances((cell_4 + by));
+            const float2 _e26 = chances((cell_5 + by));
             float2 lot = (_e26 * TAU);
             float2 apart = (((by + (0.5).xx) + (0.38 * sin((lot + (t_2 * float2(0.9, 1.1)))))) - q_2);
             float away = length(apart);
@@ -179,32 +182,32 @@ float net(float2 p_4, float t_2)
 
 float4 paint(Fill f_5)
 {
-    float2 p_5 = (float2)0;
+    float2 p_3 = (float2)0;
 
     float t_3 = (f_5.moment.x * 0.9);
     const float2 _e5 = middle(f_5);
-    p_5 = (_e5 * 4.4);
+    p_3 = (_e5 * 4.4);
     float2 apart_1 = (f_5.at - f_5.moment.yz);
     float away_1 = length(apart_1);
     float ring = (((sin(((away_1 * 0.085) - (f_5.moment.x * 5.0))) * exp((-(away_1) / 110.0))) * smoothstep(0.0, 45.0, away_1)) * f_5.moment.w);
-    float2 _e34 = p_5;
-    p_5 = (_e34 + (((apart_1 / (max(away_1, 1.0)).xx) * ring) * 0.16));
-    float2 _e43 = p_5;
-    float _e45 = p_5.y;
-    float _e53 = p_5.x;
-    float2 _e63 = p_5;
+    float2 _e34 = p_3;
+    p_3 = (_e34 + (((apart_1 / (max(away_1, 1.0)).xx) * ring) * 0.16));
+    float2 _e43 = p_3;
+    float _e45 = p_3.y;
+    float _e53 = p_3.x;
+    float2 _e63 = p_3;
     const float _e70 = noise_(((_e63 * 0.9) + ((t_3 * 0.2)).xx));
-    p_5 = (_e43 + ((0.24 * float2(sin(((_e45 * 1.9) + (t_3 * 0.7))), cos(((_e53 * 1.7) - (t_3 * 0.6))))) + ((0.2 * _e70)).xx));
-    float2 _e76 = p_5;
+    p_3 = (_e43 + ((0.24 * float2(sin(((_e45 * 1.9) + (t_3 * 0.7))), cos(((_e53 * 1.7) - (t_3 * 0.6))))) + ((0.2 * _e70)).xx));
+    float2 _e76 = p_3;
     const float _e77 = net(_e76, t_3);
-    float2 _e78 = p_5;
+    float2 _e78 = p_3;
     const float2 _e80 = turned(_e78, 0.8);
     const float _e88 = net(((_e80 * 1.45) + (7.0).xx), (t_3 * 1.15));
     float light_1 = (((_e77 * 0.8) + (_e88 * 0.45)) + ((_e77 * _e88) * 0.5));
     float sharp = (2.0 * max(f_5.params.w, 0.1));
     float3 net_1 = pow((saturate((light_1 * 1.02))).xxx, float3((sharp * 1.12), sharp, (sharp * 0.9)));
     float far = smoothstep(0.0, 1.0, light_1);
-    float2 _e117 = p_5;
+    float2 _e117 = p_3;
     const float _e124 = noise_(((_e117 * 0.25) + ((t_3 * 0.03)).xx));
     float depth = (0.5 + (0.5 * _e124));
     float slant = (1.0 - (f_5.at.y / f_5.box.y));

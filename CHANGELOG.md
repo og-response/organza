@@ -21,7 +21,7 @@ and [ROADMAP.md](ROADMAP.md#done).
   system and in a browser. A page without one costs what it did.
 - `El::text_gradient`: a text or an icon in the colours of a linear gradient.
 - Moving backgrounds that the GPU draws: `El::bg_shader` with a `ShaderFill`, on every system and in a browser. The new crate
-  `organza-shaders` has twelve: `silk`, `aurora`, `bloom`, `pond`, `beams`, `drift`, `mercury`, `terrain`, `strings`, `dune`,
+  `organza-shaders` has twelve: `satin`, `borealis`, `bloom`, `pond`, `skylight`, `drift`, `mercury`, `terrain`, `strings`, `dune`,
   `lagoon` and `mosaic`. Colours, scale, speed and more can be set, most answer to the pointer, and none asks for a frame while
   nobody sees it or with reduced motion. A `Shader` of an app's own works the same way.
 - `Paint` has three more fields for these, `backdrop_blur`, `text_gradient` and `shader`, and `DrawItem` has `blur` and `shader`: code that writes one

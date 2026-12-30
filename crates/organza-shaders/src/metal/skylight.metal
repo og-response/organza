@@ -28,56 +28,61 @@ float unit(
     return metal::sqrt(metal::max(f_1.box.x * f_1.box.y, 1.0)) * metal::max(f_1.params.x, 0.01);
 }
 
-float chance(
+metal::int2 naga_f2i32(metal::float2 value) {
+    return static_cast<metal::int2>(metal::clamp(value, -2147483600.0, 2147483500.0));
+}
+
+uint stirred(
     metal::float2 cell
 ) {
-    metal::float3 p = {};
-    p = metal::fract(cell.xyx * metal::float3(0.1031, 0.103, 0.0973));
-    metal::float3 _e9 = p;
-    metal::float3 _e10 = p;
-    metal::float3 _e11 = p;
-    p = _e9 + metal::float3(metal::dot(_e10, _e11.yzx + metal::float3(33.33)));
-    float _e20 = p.x;
-    float _e22 = p.y;
-    float _e25 = p.z;
-    return metal::fract((_e20 + _e22) * _e25);
+    uint bits = {};
+    metal::uint2 at_1 = static_cast<metal::uint2>(naga_f2i32(cell));
+    bits = ((at_1.x * 2748931179u) + (at_1.y * 1603150295u)) + 745650255u;
+    uint _e13 = bits;
+    uint _e14 = bits;
+    bits = (_e13 ^ (_e14 >> 15u)) * 3786707837u;
+    uint _e20 = bits;
+    uint _e21 = bits;
+    bits = (_e20 ^ (_e21 >> 13u)) * 2043007651u;
+    uint _e27 = bits;
+    uint _e28 = bits;
+    return _e27 ^ (_e28 >> 16u);
+}
+
+float chance(
+    metal::float2 cell_1
+) {
+    uint _e1 = stirred(cell_1);
+    return static_cast<float>(_e1 >> 8u) / 16777216.0;
 }
 
 metal::float2 chances(
-    metal::float2 cell_1
+    metal::float2 cell_2
 ) {
-    metal::float3 p_1 = {};
-    p_1 = metal::fract(cell_1.xyx * metal::float3(0.1031, 0.103, 0.0973));
-    metal::float3 _e9 = p_1;
-    metal::float3 _e10 = p_1;
-    metal::float3 _e11 = p_1;
-    p_1 = _e9 + metal::float3(metal::dot(_e10, _e11.yzx + metal::float3(33.33)));
-    metal::float3 _e19 = p_1;
-    metal::float3 _e21 = p_1;
-    metal::float3 _e24 = p_1;
-    return metal::fract((_e19.xx + _e21.yz) * _e24.zy);
+    uint _e1 = stirred(cell_2);
+    return metal::float2(static_cast<float>(_e1 & 65535u), static_cast<float>(_e1 >> 16u)) / metal::float2(65536.0);
 }
 
 float slope(
-    metal::float2 cell_2,
+    metal::float2 cell_3,
     metal::float2 from_corner
 ) {
-    float _e2 = chance(cell_2);
+    float _e2 = chance(cell_3);
     float angle = _e2 * TAU;
     return metal::dot(metal::float2(metal::cos(angle), metal::sin(angle)), from_corner);
 }
 
 float noise(
-    metal::float2 p_2
+    metal::float2 p
 ) {
-    metal::float2 cell_3 = metal::floor(p_2);
-    metal::float2 q = p_2 - cell_3;
+    metal::float2 cell_4 = metal::floor(p);
+    metal::float2 q = p - cell_4;
     metal::float2 w = ((q * q) * q) * ((q * ((q * 6.0) - metal::float2(15.0))) + metal::float2(10.0));
-    float _e15 = slope(cell_3, q);
-    float _e24 = slope(cell_3 + metal::float2(1.0, 0.0), q - metal::float2(1.0, 0.0));
+    float _e15 = slope(cell_4, q);
+    float _e24 = slope(cell_4 + metal::float2(1.0, 0.0), q - metal::float2(1.0, 0.0));
     float top = metal::mix(_e15, _e24, w.x);
-    float _e35 = slope(cell_3 + metal::float2(0.0, 1.0), q - metal::float2(0.0, 1.0));
-    float _e42 = slope(cell_3 + metal::float2(1.0), q - metal::float2(1.0));
+    float _e35 = slope(cell_4 + metal::float2(0.0, 1.0), q - metal::float2(0.0, 1.0));
+    float _e42 = slope(cell_4 + metal::float2(1.0), q - metal::float2(1.0));
     float low = metal::mix(_e35, _e42, w.x);
     return metal::mix(top, low, w.y) * 1.5;
 }
@@ -115,11 +120,11 @@ float dust(
     float seed
 ) {
     metal::float2 q_2 = at + metal::float2((metal::sin((t_1 * 0.31) + seed) * 22.0) + (t_1 * 3.0), t_1 * (5.0 + seed));
-    metal::float2 cell_4 = metal::floor(q_2 / metal::float2(cell_size));
-    metal::float2 _e25 = chances(cell_4 + metal::float2(seed * 17.0));
-    metal::float2 apart = q_2 - (((cell_4 + metal::float2(0.2)) + (0.6 * _e25)) * cell_size);
+    metal::float2 cell_5 = metal::floor(q_2 / metal::float2(cell_size));
+    metal::float2 _e25 = chances(cell_5 + metal::float2(seed * 17.0));
+    metal::float2 apart = q_2 - (((cell_5 + metal::float2(0.2)) + (0.6 * _e25)) * cell_size);
     float life = 0.5 + (0.5 * metal::sin((t_1 * (0.6 + _e25.x)) + (_e25.y * TAU)));
-    float _e56 = chance(cell_4 + metal::float2(seed));
+    float _e56 = chance(cell_5 + metal::float2(seed));
     return (metal::smoothstep(1.5 + _e25.y, 0.0, metal::length(apart)) * life) * metal::step(0.45, _e56);
 }
 

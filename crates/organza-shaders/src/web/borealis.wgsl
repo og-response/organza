@@ -24,49 +24,47 @@ fn middle(f_2: Fill) -> vec2<f32> {
     return ((f_2.at - (0.5f * f_2.box.xy)) / vec2(_e7));
 }
 
-fn chance(cell: vec2<f32>) -> f32 {
-    var p: vec3<f32>;
+fn stirred(cell: vec2<f32>) -> u32 {
+    var bits: u32;
 
-    p = fract((cell.xyx * vec3<f32>(0.1031f, 0.103f, 0.0973f)));
-    let _e9 = p;
-    let _e10 = p;
-    let _e11 = p;
-    p = (_e9 + vec3(dot(_e10, (_e11.yzx + vec3(33.33f)))));
-    let _e20 = p.x;
-    let _e22 = p.y;
-    let _e25 = p.z;
-    return fract(((_e20 + _e22) * _e25));
+    let at_1 = vec2<u32>(vec2<i32>(cell));
+    bits = (((at_1.x * 2748931179u) + (at_1.y * 1603150295u)) + 745650255u);
+    let _e13 = bits;
+    let _e14 = bits;
+    bits = ((_e13 ^ (_e14 >> 15u)) * 3786707837u);
+    let _e20 = bits;
+    let _e21 = bits;
+    bits = ((_e20 ^ (_e21 >> 13u)) * 2043007651u);
+    let _e27 = bits;
+    let _e28 = bits;
+    return (_e27 ^ (_e28 >> 16u));
 }
 
-fn chances(cell_1: vec2<f32>) -> vec2<f32> {
-    var p_1: vec3<f32>;
-
-    p_1 = fract((cell_1.xyx * vec3<f32>(0.1031f, 0.103f, 0.0973f)));
-    let _e9 = p_1;
-    let _e10 = p_1;
-    let _e11 = p_1;
-    p_1 = (_e9 + vec3(dot(_e10, (_e11.yzx + vec3(33.33f)))));
-    let _e19 = p_1;
-    let _e21 = p_1;
-    let _e24 = p_1;
-    return fract(((_e19.xx + _e21.yz) * _e24.zy));
+fn chance(cell_1: vec2<f32>) -> f32 {
+    let _e1 = stirred(cell_1);
+    return (f32((_e1 >> 8u)) / 16777216f);
 }
 
-fn slope(cell_2: vec2<f32>, from_corner: vec2<f32>) -> f32 {
-    let _e2 = chance(cell_2);
+fn chances(cell_2: vec2<f32>) -> vec2<f32> {
+    let _e1 = stirred(cell_2);
+    return (vec2<f32>(f32((_e1 & 65535u)), f32((_e1 >> 16u))) / vec2(65536f));
+}
+
+fn slope(cell_3: vec2<f32>, from_corner: vec2<f32>) -> f32 {
+    let _e2 = chance(cell_3);
     let angle = (_e2 * TAU);
     return dot(vec2<f32>(cos(angle), sin(angle)), from_corner);
 }
 
-fn noise(p_2: vec2<f32>) -> f32 {
-    let cell_3 = floor(p_2);
-    let q = (p_2 - cell_3);
+fn noise(p: vec2<f32>) -> f32 {
+    let cell_4 = floor(p);
+    let q = (p - cell_4);
     let w = (((q * q) * q) * ((q * ((q * 6f) - vec2(15f))) + vec2(10f)));
-    let _e15 = slope(cell_3, q);
-    let _e24 = slope((cell_3 + vec2<f32>(1f, 0f)), (q - vec2<f32>(1f, 0f)));
+    let _e15 = slope(cell_4, q);
+    let _e24 = slope((cell_4 + vec2<f32>(1f, 0f)), (q - vec2<f32>(1f, 0f)));
     let top = mix(_e15, _e24, w.x);
-    let _e35 = slope((cell_3 + vec2<f32>(0f, 1f)), (q - vec2<f32>(0f, 1f)));
-    let _e42 = slope((cell_3 + vec2(1f)), (q - vec2(1f)));
+    let _e35 = slope((cell_4 + vec2<f32>(0f, 1f)), (q - vec2<f32>(0f, 1f)));
+    let _e42 = slope((cell_4 + vec2(1f)), (q - vec2(1f)));
     let low = mix(_e35, _e42, w.x);
     return (mix(top, low, w.y) * 1.5f);
 }
@@ -89,25 +87,25 @@ fn coverage(f_3: Fill) -> f32 {
 }
 
 fn stars(at: vec2<f32>, t_1: f32, share: f32) -> f32 {
-    let cell_4 = floor((at / vec2(26f)));
-    let _e10 = chances((cell_4 + vec2(3f)));
-    let apart = (at - (((cell_4 + vec2(0.15f)) + (0.7f * _e10)) * 26f));
-    let _e23 = chance((cell_4 + vec2(91f)));
+    let cell_5 = floor((at / vec2(26f)));
+    let _e10 = chances((cell_5 + vec2(3f)));
+    let apart = (at - (((cell_5 + vec2(0.15f)) + (0.7f * _e10)) * 26f));
+    let _e23 = chance((cell_5 + vec2(91f)));
     let shines = step((1f - (0.34f * share)), _e23);
     let twinkle = (0.65f + (0.35f * sin(((t_1 * (1f + (2f * _e10.x))) + (_e10.y * TAU)))));
     return (((shines * twinkle) * smoothstep(1.25f, 0.1f, length(apart))) * (0.25f + ((0.75f * _e10.x) * _e10.x)));
 }
 
-fn curtain(p_3: vec2<f32>, t_2: f32, depth: f32) -> vec2<f32> {
-    let _e13 = noise(vec2<f32>(((p_3.x * 0.85f) + (depth * 7.3f)), ((t_2 * 0.16f) + depth)));
-    let _e28 = noise(vec2<f32>(((p_3.x * 2.3f) - (t_2 * 0.1f)), ((depth * 3.1f) + (t_2 * 0.11f))));
+fn curtain(p_1: vec2<f32>, t_2: f32, depth: f32) -> vec2<f32> {
+    let _e13 = noise(vec2<f32>(((p_1.x * 0.85f) + (depth * 7.3f)), ((t_2 * 0.16f) + depth)));
+    let _e28 = noise(vec2<f32>(((p_1.x * 2.3f) - (t_2 * 0.1f)), ((depth * 3.1f) + (t_2 * 0.11f))));
     let bend = ((_e13 * 0.42f) + (_e28 * 0.13f));
     let foot = ((0.24f - (depth * 0.2f)) + bend);
-    let up = (foot - p_3.y);
-    let _e54 = noise(vec2<f32>((((p_3.x * 11f) + (bend * 9f)) + (t_2 * 0.35f)), ((t_2 * 0.22f) + (depth * 5f))));
-    let _e74 = noise(vec2<f32>((((p_3.x * 29f) - (bend * 14f)) - (t_2 * 0.5f)), ((depth * 11f) + (t_2 * 0.3f))));
+    let up = (foot - p_1.y);
+    let _e54 = noise(vec2<f32>((((p_1.x * 11f) + (bend * 9f)) + (t_2 * 0.35f)), ((t_2 * 0.22f) + (depth * 5f))));
+    let _e74 = noise(vec2<f32>((((p_1.x * 29f) - (bend * 14f)) - (t_2 * 0.5f)), ((depth * 11f) + (t_2 * 0.3f))));
     let rays = ((0.62f + (0.38f * _e54)) + (0.22f * _e74));
-    let _e90 = noise(vec2<f32>(((p_3.x * 0.9f) - (t_2 * 0.13f)), ((depth * 9f) + (t_2 * 0.07f))));
+    let _e90 = noise(vec2<f32>(((p_1.x * 0.9f) - (t_2 * 0.13f)), ((depth * 9f) + (t_2 * 0.07f))));
     let patch_ = smoothstep(-0.55f, 0.65f, (_e90 + 0.12f));
     let below = smoothstep(-0.07f, 0.035f, up);
     let light_1 = (((below * (exp((-(max(up, 0f)) * (2.9f - depth))) + (0.55f * exp((-(max(up, 0f)) * 13f))))) * rays) * patch_);

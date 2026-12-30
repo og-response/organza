@@ -103,6 +103,10 @@ class Painter {
   #stepPipeline
   #fillPipeline
   #fills = new Map()
+  /** The code of the shaders that the browser does not take. */
+  #refused = new Set()
+  /** Has the program give all of the page again. */
+  again = () => {}
   #atlases = [null, null]
   #images = new Map()
   #instances = null
@@ -170,13 +174,25 @@ class Painter {
     const halves = (at, list) => ({ arrayStride: 64, stepMode: 'instance',
       attributes: list.map(([format, offset], i) => ({ format, offset, shaderLocation: at + i })) })
     const second = [['float32x4', 16], ['unorm8x4', 48], ['unorm8x4', 52], ['float32', 56]]
-    this.#fillPipeline = ({ vertex, fragment, made }, turned) => (made[turned] ??= device.createRenderPipeline({
-      layout: device.createPipelineLayout({ bindGroupLayouts: layouts }),
-      vertex: { module: vertex, entryPoint: turned ? 'place_fill_turned' : 'place_fill',
-        buffers: [halves(0, formats.slice(0, 6)), halves(6, second)] },
-      fragment: { module: fragment, entryPoint: 'fill', targets: [{ format: this.#format, ...blend }] },
-      primitive: { topology: 'triangle-strip' },
-    }))
+    const makeFill = ({ vertex, fragment, code }, turned) => {
+      device.pushErrorScope('validation')
+      const made = device.createRenderPipeline({
+        layout: device.createPipelineLayout({ bindGroupLayouts: layouts }),
+        vertex: { module: vertex, entryPoint: turned ? 'place_fill_turned' : 'place_fill',
+          buffers: [halves(0, formats.slice(0, 6)), halves(6, second)] },
+        fragment: { module: fragment, entryPoint: 'fill', targets: [{ format: this.#format, ...blend }] },
+        primitive: { topology: 'triangle-strip' },
+      })
+      // A browser says later that it does not take one. The frame that had it is lost then, and is drawn again without.
+      device.popErrorScope().then(error => {
+        if (!error || this.#refused.has(code)) return
+        console.error(`organza: a shader is not drawn: ${error.message}`)
+        this.#refused.add(code)
+        this.again()
+      })
+      return made
+    }
+    this.#fillPipeline = (fill, turned) => (fill.made[turned] ??= makeFill(fill, turned))
     this.#sampler = device.createSampler({ magFilter: 'linear', minFilter: 'linear' })
     this.#groups = { layouts }
     this.#nothing = this.#bind(this.#texture(1, 1, 'rgba8unorm'))
@@ -236,8 +252,10 @@ class Painter {
 
   /** A shader that fills boxes, by its vertex and its fragment shader. */
   fill(number, ...codes) {
+    const code = codes[1]
+    if (this.#refused.has(code)) return this.#fills.delete(number)
     const [vertex, fragment] = codes.map(code => this.#device.createShaderModule({ code }))
-    this.#fills.set(number, { vertex, fragment, made: [] })
+    this.#fills.set(number, { vertex, fragment, code, made: [] })
   }
 
   /** Makes the two textures that a blur is made in, or none for sizes of 0. */
@@ -314,6 +332,7 @@ class Painter {
       }
       if (!pass) [pass, bound] = [begin('load'), []]
       const isFill = turned >= FILL
+      if (isFill && !this.#fills.has(number)) continue
       const image = number && !isFill ? this.#images.get(number) : this.#nothing
       if (!image) continue
       const scissor = `${x} ${y} ${width} ${height}`
@@ -886,6 +905,10 @@ export async function start(canvas, address) {
   const reopen = async () => {
     await painter.open(reopen)
     prepare()
+    program.organza_lost()
+    schedule()
+  }
+  painter.again = () => {
     program.organza_lost()
     schedule()
   }

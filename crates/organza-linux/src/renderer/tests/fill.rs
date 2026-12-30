@@ -2,7 +2,7 @@
 
 use organza::style::LengthPercentageAuto;
 use organza::{Shader, ShaderFill};
-use organza_shaders::{all, lagoon, mosaic, silk};
+use organza_shaders::{all, lagoon, mosaic, satin};
 use std::time::{Duration, Instant};
 
 use super::*;
@@ -75,16 +75,19 @@ fn a_shader_keeps_to_the_corners_the_border_the_clip_and_the_opacity() {
 }
 
 #[test]
-fn a_shader_without_code_shows_the_background() {
+fn a_shader_without_code_or_with_wrong_code_shows_the_background() {
     static EMPTY: Shader = Shader { name: "empty", spirv: &[], dxbc: &[], metal: "", wgsl: "" };
-    let fill = ShaderFill { shader: &EMPTY, ..silk() };
-    let bytes = picture(page(|el| el.bg(rgb(0x00ff00)).bg_shader(fill)), 1.);
-    assert_eq!(at(&bytes, 60, 40), [0, 255, 0]);
+    static WRONG: Shader = Shader { name: "wrong", spirv: b"no code!", dxbc: b"no code!", ..EMPTY };
+    for shader in [&EMPTY, &WRONG] {
+        let fill = ShaderFill { shader, ..satin() };
+        let bytes = picture(page(|el| el.bg(rgb(0x00ff00)).bg_shader(fill)), 1.);
+        assert_eq!([at(&bytes, 60, 40), at(&bytes, 10, 10)], [[0, 255, 0], WHITE], "{shader:?}");
+    }
 }
 
 #[test]
 fn a_box_that_is_turned_or_scaled_shows_the_same_picture_in_its_place() {
-    let fill = || silk().start(3.);
+    let fill = || satin().start(3.);
     for scale in [1., 2.] {
         let width = (120. * scale) as usize;
         let upright = picture(page(|el| el.bg_shader(fill())), scale);
@@ -135,7 +138,7 @@ fn frames_with_shaders_drawn_over_the_damage_equal_whole_frames() {
                     3 => ui.set_style(over, |s| s.inset.left = LengthPercentageAuto::Length(60.)),
                     5 => ui.set_paint(shaded, |p| p.shader.as_mut().unwrap().speed = 0.),
                     7 => ui.set_style(over, |s| s.inset.left = LengthPercentageAuto::Length(30.)),
-                    8 => ui.set_paint(shaded, |p| p.shader = Some(Box::new(silk()))),
+                    8 => ui.set_paint(shaded, |p| p.shader = Some(Box::new(satin()))),
                     10 => ui.set_paint(shaded, |p| p.transform.rotate = 20.),
                     12 => ui.set_paint(shaded, |p| p.shader = None),
                     _ => {}

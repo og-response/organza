@@ -2,7 +2,7 @@
 
 use organza::text::FakeText;
 use organza::{El, Shader, ShaderFill, Ui, div, rgb, size};
-use organza_shaders::{all, mosaic, silk};
+use organza_shaders::{all, mosaic, satin};
 
 use super::{Renderer, Shortcuts};
 
@@ -90,7 +90,7 @@ fn a_shader_without_code_or_with_wrong_code_shows_the_background() {
     static EMPTY: Shader = Shader { name: "empty", spirv: &[], dxbc: &[], metal: "", wgsl: "" };
     static WRONG: Shader = Shader { metal: "fragment", name: "wrong", ..EMPTY };
     for shader in [&EMPTY, &WRONG] {
-        let fill = ShaderFill { shader, ..silk() };
+        let fill = ShaderFill { shader, ..satin() };
         let bytes = picture(page(|el| el.bg(rgb(0x00ff00)).bg_shader(fill)), 1.);
         assert_eq!(at(&bytes, 60, 40), [0, 255, 0], "{shader:?}");
     }
@@ -98,7 +98,7 @@ fn a_shader_without_code_or_with_wrong_code_shows_the_background() {
 
 #[test]
 fn a_box_that_is_turned_or_scaled_shows_the_same_picture_in_its_place() {
-    let fill = || silk().start(3.);
+    let fill = || satin().start(3.);
     for scale in [1., 2.] {
         let width = (120. * scale) as usize;
         let upright = picture(page(|el| el.bg_shader(fill())), scale);
@@ -135,7 +135,7 @@ fn crop(bytes: &[u8]) -> Vec<u8> {
 fn the_solid_pass_changes_no_pixel_of_a_shader() {
     // An opaque box under the shader and one over a part of it, both large enough for the solid pass.
     let over = || div().absolute().left(100.).top(100.).size(200.).bg(rgb(0x204060));
-    let shaded = || div().absolute().left(40.).top(40.).size(300.).rounded(30.).bg_shader(silk().start(2.));
+    let shaded = || div().absolute().left(40.).top(40.).size(300.).rounded(30.).bg_shader(satin().start(2.));
     let root = || div().size_full().bg(rgb(0xffffff)).child(div().size_full().bg(rgb(0xeeeeee)));
     let draw = |solids: bool| {
         let page = root().child(shaded()).child(over());

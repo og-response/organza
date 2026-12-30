@@ -9,7 +9,7 @@ use organza::scene::{
 };
 
 use super::gpu::Gpu;
-use crate::sys::com::Com;
+use crate::sys::com::{Com, Failed, HResult};
 use crate::sys::d3d::*;
 
 /// The bit of a kind of instance in a set of kinds.
@@ -121,7 +121,8 @@ pub struct Pipelines {
 struct Fills {
     vertex: [Com<ID3D11VertexShader>; 2],
     layout: Com<ID3D11InputLayout>,
-    pixel: Vec<(&'static organza::Shader, Com<ID3D11PixelShader>)>,
+    /// `None` for one that the system does not take.
+    pixel: Vec<(&'static organza::Shader, Option<Com<ID3D11PixelShader>>)>,
 }
 
 /// The fields of the first half of a box that a shader fills, and those of the second, which is the next instance.
@@ -176,7 +177,7 @@ impl Pipelines {
     }
 
     /// The vertex shader, the pixel shader and the fields of a box that `shader` fills. `None` when that has no code
-    /// for this system.
+    /// for this system, or none that the system takes, which is said once.
     pub fn fill(&mut self, gpu: &Gpu, shader: &'static organza::Shader, turned: bool) -> io::Result<Option<FillWith>> {
         if shader.dxbc.is_empty() {
             return Ok(None);
@@ -192,12 +193,20 @@ impl Pipelines {
         let at = match fills.pixel.iter().position(|(made, _)| *made == shader) {
             Some(at) => at,
             None => {
-                fills.pixel.push((shader, gpu.pixel_shader(shader.dxbc)?));
+                let made = match gpu.pixel_shader(shader.dxbc) {
+                    Err(error) if is_refused(&error) => {
+                        eprintln!("organza: the shader {} is not drawn: {error}", shader.name);
+                        None
+                    }
+                    made => Some(made?),
+                };
+                fills.pixel.push((shader, made));
                 fills.pixel.len() - 1
             }
         };
         let vertex = fills.vertex[usize::from(turned)].as_ptr();
-        Ok(Some(FillWith { vertex, pixel: fills.pixel[at].1.as_ptr(), layout: fills.layout.as_ptr() }))
+        let layout = fills.layout.as_ptr();
+        Ok(fills.pixel[at].1.as_ref().map(|pixel| FillWith { vertex, pixel: pixel.as_ptr(), layout }))
     }
 
     /// The fields of an instance of every other call.
@@ -217,6 +226,12 @@ impl Pipelines {
             context.RSSetState(self.rasterizer.as_ptr());
         }
     }
+}
+
+/// Whether the code of a shader is the reason of `error`, and not the GPU or its memory.
+fn is_refused(error: &io::Error) -> bool {
+    let failed = error.get_ref().and_then(|error| error.downcast_ref::<Failed>());
+    failed.is_some_and(|failed| failed.code == HResult::INVALID_ARGUMENT)
 }
 
 /// What draws the box of a shader. The pipelines hold on to all of it.

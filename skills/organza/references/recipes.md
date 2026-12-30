@@ -1055,7 +1055,7 @@ glass, so that they are read over every colour.
 
 ```rust
 use organza::{El, div, rgb, rgba, text};
-use organza_shaders::aurora;
+use organza_shaders::borealis;
 
 pub fn welcome(title: &str, line: &str, start: El) -> El {
     let white = rgb(0xffffff);
@@ -1073,7 +1073,7 @@ pub fn welcome(title: &str, line: &str, start: El) -> El {
         .child(text(title).text_size(34.).font_weight(700).text_color(white))
         .child(text(line).text_size(15.).text_color(white.opacity(0.8)))
         .child(start);
-    div().size_full().bg_shader(aurora().speed(0.7).max_fps(30.)).flex_col().items_center().justify_center().child(card)
+    div().size_full().bg_shader(borealis().speed(0.7).max_fps(30.)).flex_col().items_center().justify_center().child(card)
 }
 ```
 

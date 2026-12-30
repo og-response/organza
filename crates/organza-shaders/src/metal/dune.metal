@@ -35,19 +35,32 @@ metal::float2 middle(
     return (f_2.at - (0.5 * f_2.box.xy)) / metal::float2(_e7);
 }
 
-metal::float2 chances(
+metal::int2 naga_f2i32(metal::float2 value) {
+    return static_cast<metal::int2>(metal::clamp(value, -2147483600.0, 2147483500.0));
+}
+
+uint stirred(
     metal::float2 cell
 ) {
-    metal::float3 p = {};
-    p = metal::fract(cell.xyx * metal::float3(0.1031, 0.103, 0.0973));
-    metal::float3 _e9 = p;
-    metal::float3 _e10 = p;
-    metal::float3 _e11 = p;
-    p = _e9 + metal::float3(metal::dot(_e10, _e11.yzx + metal::float3(33.33)));
-    metal::float3 _e19 = p;
-    metal::float3 _e21 = p;
-    metal::float3 _e24 = p;
-    return metal::fract((_e19.xx + _e21.yz) * _e24.zy);
+    uint bits = {};
+    metal::uint2 at = static_cast<metal::uint2>(naga_f2i32(cell));
+    bits = ((at.x * 2748931179u) + (at.y * 1603150295u)) + 745650255u;
+    uint _e13 = bits;
+    uint _e14 = bits;
+    bits = (_e13 ^ (_e14 >> 15u)) * 3786707837u;
+    uint _e20 = bits;
+    uint _e21 = bits;
+    bits = (_e20 ^ (_e21 >> 13u)) * 2043007651u;
+    uint _e27 = bits;
+    uint _e28 = bits;
+    return _e27 ^ (_e28 >> 16u);
+}
+
+metal::float2 chances(
+    metal::float2 cell_1
+) {
+    uint _e1 = stirred(cell_1);
+    return metal::float2(static_cast<float>(_e1 & 65535u), static_cast<float>(_e1 >> 16u)) / metal::float2(65536.0);
 }
 
 metal::float4 blend(

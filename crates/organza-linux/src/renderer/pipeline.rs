@@ -107,7 +107,8 @@ pub struct Pipelines {
     /// That of a step of a blur.
     step: Option<Owned<vk::Pipeline>>,
     /// Those of the shaders that fill a box, each for upright calls or for turned ones.
-    fills: Vec<(&'static organza::Shader, bool, Owned<vk::Pipeline>)>,
+    /// `None` for one that the driver does not take.
+    fills: Vec<(&'static organza::Shader, bool, Option<Owned<vk::Pipeline>>)>,
 }
 
 /// The fields of an instance.
@@ -120,6 +121,9 @@ const FIELDS: [(u32, u32); 7] = [
     (vk::FORMAT_R32_SFLOAT, 56),
     (vk::FORMAT_R32_UINT, 60),
 ];
+
+/// How every SPIR-V begins.
+const SPIRV: [u8; 4] = 0x0723_0203_u32.to_le_bytes();
 
 /// The fields of the two halves of a box that a shader fills, of which the second begins at 64.
 const HALVES: [(u32, u32); 10] = [
@@ -205,10 +209,11 @@ impl Pipelines {
         Ok(self.step.insert(pipeline).raw())
     }
 
-    /// The pipeline of a box that `shader` fills. `None` when that has no code for this system.
+    /// The pipeline of a box that `shader` fills. `None` when that has no code for this system, or none that the driver
+    /// takes, which is said once.
     pub fn fill(&mut self, shader: &'static organza::Shader, turned: bool) -> Result<Option<vk::Pipeline>, Failed> {
         if let Some((.., pipeline)) = self.fills.iter().find(|fill| (fill.0, fill.1) == (shader, turned)) {
-            return Ok(Some(pipeline.raw()));
+            return Ok(pipeline.as_ref().map(Owned::raw));
         }
         if shader.spirv.is_empty() {
             return Ok(None);
@@ -221,10 +226,20 @@ impl Pipelines {
             kinds: 0,
         };
         let shaders = [&FILL[usize::from(turned)], &fragment];
-        let pipeline = pipeline(&self.gpu, self.layout.raw(), self.passes.clear.raw(), shaders, &HALVES)?;
-        let raw = pipeline.raw();
+        // What does not even begin as SPIR-V does is not for a driver to read.
+        let made = if shader.spirv.len().is_multiple_of(4) && shader.spirv.starts_with(&SPIRV) {
+            match pipeline(&self.gpu, self.layout.raw(), self.passes.clear.raw(), shaders, &HALVES) {
+                Err(failed) if !failed.is_of_the_gpu() => Err(failed.to_string()),
+                made => Ok(made?),
+            }
+        } else {
+            Err("it is no SPIR-V".into())
+        };
+        let made = made.inspect_err(|error| eprintln!("organza: the shader {} is not drawn: {error}", shader.name));
+        let pipeline = made.ok();
+        let raw = pipeline.as_ref().map(Owned::raw);
         self.fills.push((shader, turned, pipeline));
-        Ok(Some(raw))
+        Ok(raw)
     }
 }
 

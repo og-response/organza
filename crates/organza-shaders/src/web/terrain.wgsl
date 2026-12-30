@@ -35,49 +35,47 @@ fn turned(p: vec2<f32>, angle: f32) -> vec2<f32> {
     return vec2<f32>(((p.x * c) - (p.y * s)), ((p.x * s) + (p.y * c)));
 }
 
-fn chance(cell: vec2<f32>) -> f32 {
-    var p_1: vec3<f32>;
+fn stirred(cell: vec2<f32>) -> u32 {
+    var bits: u32;
 
-    p_1 = fract((cell.xyx * vec3<f32>(0.1031f, 0.103f, 0.0973f)));
-    let _e9 = p_1;
-    let _e10 = p_1;
-    let _e11 = p_1;
-    p_1 = (_e9 + vec3(dot(_e10, (_e11.yzx + vec3(33.33f)))));
-    let _e20 = p_1.x;
-    let _e22 = p_1.y;
-    let _e25 = p_1.z;
-    return fract(((_e20 + _e22) * _e25));
+    let at = vec2<u32>(vec2<i32>(cell));
+    bits = (((at.x * 2748931179u) + (at.y * 1603150295u)) + 745650255u);
+    let _e13 = bits;
+    let _e14 = bits;
+    bits = ((_e13 ^ (_e14 >> 15u)) * 3786707837u);
+    let _e20 = bits;
+    let _e21 = bits;
+    bits = ((_e20 ^ (_e21 >> 13u)) * 2043007651u);
+    let _e27 = bits;
+    let _e28 = bits;
+    return (_e27 ^ (_e28 >> 16u));
 }
 
-fn chances(cell_1: vec2<f32>) -> vec2<f32> {
-    var p_2: vec3<f32>;
-
-    p_2 = fract((cell_1.xyx * vec3<f32>(0.1031f, 0.103f, 0.0973f)));
-    let _e9 = p_2;
-    let _e10 = p_2;
-    let _e11 = p_2;
-    p_2 = (_e9 + vec3(dot(_e10, (_e11.yzx + vec3(33.33f)))));
-    let _e19 = p_2;
-    let _e21 = p_2;
-    let _e24 = p_2;
-    return fract(((_e19.xx + _e21.yz) * _e24.zy));
+fn chance(cell_1: vec2<f32>) -> f32 {
+    let _e1 = stirred(cell_1);
+    return (f32((_e1 >> 8u)) / 16777216f);
 }
 
-fn slope(cell_2: vec2<f32>, from_corner: vec2<f32>) -> f32 {
-    let _e2 = chance(cell_2);
+fn chances(cell_2: vec2<f32>) -> vec2<f32> {
+    let _e1 = stirred(cell_2);
+    return (vec2<f32>(f32((_e1 & 65535u)), f32((_e1 >> 16u))) / vec2(65536f));
+}
+
+fn slope(cell_3: vec2<f32>, from_corner: vec2<f32>) -> f32 {
+    let _e2 = chance(cell_3);
     let angle_1 = (_e2 * TAU);
     return dot(vec2<f32>(cos(angle_1), sin(angle_1)), from_corner);
 }
 
-fn noise(p_3: vec2<f32>) -> f32 {
-    let cell_3 = floor(p_3);
-    let q = (p_3 - cell_3);
+fn noise(p_1: vec2<f32>) -> f32 {
+    let cell_4 = floor(p_1);
+    let q = (p_1 - cell_4);
     let w = (((q * q) * q) * ((q * ((q * 6f) - vec2(15f))) + vec2(10f)));
-    let _e15 = slope(cell_3, q);
-    let _e24 = slope((cell_3 + vec2<f32>(1f, 0f)), (q - vec2<f32>(1f, 0f)));
+    let _e15 = slope(cell_4, q);
+    let _e24 = slope((cell_4 + vec2<f32>(1f, 0f)), (q - vec2<f32>(1f, 0f)));
     let top = mix(_e15, _e24, w.x);
-    let _e35 = slope((cell_3 + vec2<f32>(0f, 1f)), (q - vec2<f32>(0f, 1f)));
-    let _e42 = slope((cell_3 + vec2(1f)), (q - vec2(1f)));
+    let _e35 = slope((cell_4 + vec2<f32>(0f, 1f)), (q - vec2<f32>(0f, 1f)));
+    let _e42 = slope((cell_4 + vec2(1f)), (q - vec2(1f)));
     let low = mix(_e35, _e42, w.x);
     return (mix(top, low, w.y) * 1.5f);
 }

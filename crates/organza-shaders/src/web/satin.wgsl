@@ -30,18 +30,25 @@ fn turned(p: vec2<f32>, angle: f32) -> vec2<f32> {
     return vec2<f32>(((p.x * c) - (p.y * s)), ((p.x * s) + (p.y * c)));
 }
 
-fn chances(cell: vec2<f32>) -> vec2<f32> {
-    var p_1: vec3<f32>;
+fn stirred(cell: vec2<f32>) -> u32 {
+    var bits: u32;
 
-    p_1 = fract((cell.xyx * vec3<f32>(0.1031f, 0.103f, 0.0973f)));
-    let _e9 = p_1;
-    let _e10 = p_1;
-    let _e11 = p_1;
-    p_1 = (_e9 + vec3(dot(_e10, (_e11.yzx + vec3(33.33f)))));
-    let _e19 = p_1;
-    let _e21 = p_1;
-    let _e24 = p_1;
-    return fract(((_e19.xx + _e21.yz) * _e24.zy));
+    let at = vec2<u32>(vec2<i32>(cell));
+    bits = (((at.x * 2748931179u) + (at.y * 1603150295u)) + 745650255u);
+    let _e13 = bits;
+    let _e14 = bits;
+    bits = ((_e13 ^ (_e14 >> 15u)) * 3786707837u);
+    let _e20 = bits;
+    let _e21 = bits;
+    bits = ((_e20 ^ (_e21 >> 13u)) * 2043007651u);
+    let _e27 = bits;
+    let _e28 = bits;
+    return (_e27 ^ (_e28 >> 16u));
+}
+
+fn chances(cell_1: vec2<f32>) -> vec2<f32> {
+    let _e1 = stirred(cell_1);
+    return (vec2<f32>(f32((_e1 & 65535u)), f32((_e1 >> 16u))) / vec2(65536f));
 }
 
 fn blend(a: vec4<f32>, b: vec4<f32>, t: f32) -> vec4<f32> {
@@ -50,10 +57,10 @@ fn blend(a: vec4<f32>, b: vec4<f32>, t: f32) -> vec4<f32> {
 }
 
 fn palette(f_3: Fill, t_1: f32) -> vec4<f32> {
-    let at = (saturate(t_1) * 3f);
-    let _e10 = blend(f_3.color0_, f_3.color1_, smoothstep(0f, 1f, at));
-    let _e15 = blend(_e10, f_3.color2_, smoothstep(1f, 2f, at));
-    let _e20 = blend(_e15, f_3.color3_, smoothstep(2f, 3f, at));
+    let at_1 = (saturate(t_1) * 3f);
+    let _e10 = blend(f_3.color0_, f_3.color1_, smoothstep(0f, 1f, at_1));
+    let _e15 = blend(_e10, f_3.color2_, smoothstep(1f, 2f, at_1));
+    let _e20 = blend(_e15, f_3.color3_, smoothstep(2f, 3f, at_1));
     return _e20;
 }
 
@@ -69,10 +76,10 @@ fn coverage(f_4: Fill) -> f32 {
     return ((saturate((0.5f - (edge * f_4.box.w))) * cut.x) * cut.y);
 }
 
-fn cloth(p_2: vec2<f32>, t_2: f32) -> f32 {
+fn cloth(p_1: vec2<f32>, t_2: f32) -> f32 {
     var q: vec2<f32>;
 
-    q = p_2;
+    q = p_1;
     let _e4 = q.x;
     let _e6 = q.y;
     let _e16 = q.y;

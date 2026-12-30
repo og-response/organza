@@ -31,68 +31,73 @@ metal::float2 turned(
     return metal::float2((p.x * c) - (p.y * s), (p.x * s) + (p.y * c));
 }
 
-float chance(
+metal::int2 naga_f2i32(metal::float2 value) {
+    return static_cast<metal::int2>(metal::clamp(value, -2147483600.0, 2147483500.0));
+}
+
+uint stirred(
     metal::float2 cell
 ) {
-    metal::float3 p_1 = {};
-    p_1 = metal::fract(cell.xyx * metal::float3(0.1031, 0.103, 0.0973));
-    metal::float3 _e9 = p_1;
-    metal::float3 _e10 = p_1;
-    metal::float3 _e11 = p_1;
-    p_1 = _e9 + metal::float3(metal::dot(_e10, _e11.yzx + metal::float3(33.33)));
-    float _e20 = p_1.x;
-    float _e22 = p_1.y;
-    float _e25 = p_1.z;
-    return metal::fract((_e20 + _e22) * _e25);
+    uint bits = {};
+    metal::uint2 at = static_cast<metal::uint2>(naga_f2i32(cell));
+    bits = ((at.x * 2748931179u) + (at.y * 1603150295u)) + 745650255u;
+    uint _e13 = bits;
+    uint _e14 = bits;
+    bits = (_e13 ^ (_e14 >> 15u)) * 3786707837u;
+    uint _e20 = bits;
+    uint _e21 = bits;
+    bits = (_e20 ^ (_e21 >> 13u)) * 2043007651u;
+    uint _e27 = bits;
+    uint _e28 = bits;
+    return _e27 ^ (_e28 >> 16u);
+}
+
+float chance(
+    metal::float2 cell_1
+) {
+    uint _e1 = stirred(cell_1);
+    return static_cast<float>(_e1 >> 8u) / 16777216.0;
 }
 
 metal::float2 chances(
-    metal::float2 cell_1
+    metal::float2 cell_2
 ) {
-    metal::float3 p_2 = {};
-    p_2 = metal::fract(cell_1.xyx * metal::float3(0.1031, 0.103, 0.0973));
-    metal::float3 _e9 = p_2;
-    metal::float3 _e10 = p_2;
-    metal::float3 _e11 = p_2;
-    p_2 = _e9 + metal::float3(metal::dot(_e10, _e11.yzx + metal::float3(33.33)));
-    metal::float3 _e19 = p_2;
-    metal::float3 _e21 = p_2;
-    metal::float3 _e24 = p_2;
-    return metal::fract((_e19.xx + _e21.yz) * _e24.zy);
+    uint _e1 = stirred(cell_2);
+    return metal::float2(static_cast<float>(_e1 & 65535u), static_cast<float>(_e1 >> 16u)) / metal::float2(65536.0);
 }
 
 float slope(
-    metal::float2 cell_2,
+    metal::float2 cell_3,
     metal::float2 from_corner
 ) {
-    float _e2 = chance(cell_2);
+    float _e2 = chance(cell_3);
     float angle_1 = _e2 * TAU;
     return metal::dot(metal::float2(metal::cos(angle_1), metal::sin(angle_1)), from_corner);
 }
 
 float noise(
-    metal::float2 p_3
+    metal::float2 p_1
 ) {
-    metal::float2 cell_3 = metal::floor(p_3);
-    metal::float2 q = p_3 - cell_3;
+    metal::float2 cell_4 = metal::floor(p_1);
+    metal::float2 q = p_1 - cell_4;
     metal::float2 w = ((q * q) * q) * ((q * ((q * 6.0) - metal::float2(15.0))) + metal::float2(10.0));
-    float _e15 = slope(cell_3, q);
-    float _e24 = slope(cell_3 + metal::float2(1.0, 0.0), q - metal::float2(1.0, 0.0));
+    float _e15 = slope(cell_4, q);
+    float _e24 = slope(cell_4 + metal::float2(1.0, 0.0), q - metal::float2(1.0, 0.0));
     float top = metal::mix(_e15, _e24, w.x);
-    float _e35 = slope(cell_3 + metal::float2(0.0, 1.0), q - metal::float2(0.0, 1.0));
-    float _e42 = slope(cell_3 + metal::float2(1.0), q - metal::float2(1.0));
+    float _e35 = slope(cell_4 + metal::float2(0.0, 1.0), q - metal::float2(0.0, 1.0));
+    float _e42 = slope(cell_4 + metal::float2(1.0), q - metal::float2(1.0));
     float low = metal::mix(_e35, _e42, w.x);
     return metal::mix(top, low, w.y) * 1.5;
 }
 
 float cloud(
-    metal::float2 p_4
+    metal::float2 p_2
 ) {
-    metal::float2 _e2 = turned(p_4, 0.6);
+    metal::float2 _e2 = turned(p_2, 0.6);
     metal::float2 q_1 = (_e2 * 2.03) + metal::float2(17.1);
     metal::float2 _e9 = turned(q_1, 0.6);
     metal::float2 r = (_e9 * 2.01) + metal::float2(9.7);
-    float _e15 = noise(p_4);
+    float _e15 = noise(p_2);
     float _e18 = noise(q_1);
     float _e22 = noise(r);
     return ((_e15 * 0.57) + (_e18 * 0.285)) + (_e22 * 0.145);
@@ -132,12 +137,12 @@ metal::float4 paint(
     float t_1 = f_2.moment.x;
     float side = (26.0 * metal::max(f_2.params.w, 0.2)) * metal::max(f_2.params.x, 0.05);
     metal::float2 start = 0.5 * f_2.box.xy;
-    metal::float2 cell_4 = metal::floor((f_2.at - start) / metal::float2(side));
-    metal::float2 centre = start + ((cell_4 + metal::float2(0.5)) * side);
-    metal::float2 p_5 = (centre - start) / metal::float2(metal::sqrt(f_2.box.x * f_2.box.y));
-    metal::float2 _e37 = chances(cell_4);
-    float _e47 = cloud((p_5 * 2.2) + metal::float2(t_1 * 0.055, -(t_1) * 0.035));
-    float _e54 = noise((p_5 * 4.5) - metal::float2(t_1 * 0.09));
+    metal::float2 cell_5 = metal::floor((f_2.at - start) / metal::float2(side));
+    metal::float2 centre = start + ((cell_5 + metal::float2(0.5)) * side);
+    metal::float2 p_3 = (centre - start) / metal::float2(metal::sqrt(f_2.box.x * f_2.box.y));
+    metal::float2 _e37 = chances(cell_5);
+    float _e47 = cloud((p_3 * 2.2) + metal::float2(t_1 * 0.055, -(t_1) * 0.035));
+    float _e54 = noise((p_3 * 4.5) - metal::float2(t_1 * 0.09));
     float clouds = _e47 + (0.5 * _e54);
     float own = 0.5 + (0.5 * metal::sin((t_1 * (0.35 + (0.5 * _e37.x))) + (_e37.y * TAU)));
     h = metal::smoothstep(-0.32, 0.85, clouds + ((own - 0.5) * 0.55)) * f_2.params.y;

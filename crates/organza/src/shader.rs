@@ -214,10 +214,10 @@ pub(crate) fn instances(
 
 impl El {
     /// Fills the element with what a shader draws, over its background and under its border and what is in it, cut to
-    /// its rounded corners. `organza-shaders` has some that are ready, such as silk and an aurora:
+    /// its rounded corners. `organza-shaders` has some that are ready, such as satin and northern lights:
     ///
     /// ```ignore
-    /// div().size_full().bg_shader(organza_shaders::silk().speed(0.6)).child(page)
+    /// div().size_full().bg_shader(organza_shaders::satin().speed(0.6)).child(page)
     /// ```
     ///
     /// It moves by itself: a frame is drawn for it as long as any of it is seen, and none while it is hidden, scrolled
@@ -262,26 +262,22 @@ impl Ui {
         let n = m.node.idx;
         let Some(fill) = self.nodes[n as usize].paint.shader.as_deref().copied() else { return };
         let moves = fill.speed != 0. || fill.follows_pointer;
-        if !moves || self.reduced || self.shown_paint(n).opacity <= 0. || !self.is_drawn(n) {
-            m.last = None;
-            return;
-        }
-        if self.seen_bounds(m.node).is_none() {
+        if !moves || self.reduced || !self.sees_shader(m.node) {
             m.last = None;
             return;
         }
         let since = m.last.map_or(Duration::ZERO, |last| self.now.saturating_duration_since(last));
-        if fill.max_fps > 0. && m.last.is_some() {
-            // Half a millisecond early is in time: a display does not tick to the nanosecond.
-            let wait = Duration::from_secs_f32((1. / fill.max_fps).min(3600.));
-            if since + Duration::from_micros(500) < wait {
-                self.redraw_at(self.now + (wait - since));
-                return;
-            }
+        // The time from one frame to the next that it asks for. 0: as soon as the display has one.
+        let wait = if fill.max_fps > 0. { (1. / fill.max_fps).min(3600.) } else { 0. };
+        let wait = Duration::from_secs_f32(wait);
+        // Half a millisecond early is in time: a display does not tick to the nanosecond.
+        if m.last.is_some() && since + Duration::from_micros(500) < wait {
+            self.redraw_at(self.now + (wait - since));
+            return;
         }
         m.last = Some(self.now);
         let before = m.moment;
-        let step = since.min(LONGEST_STEP).as_secs_f32();
+        let step = since.min(wait + LONGEST_STEP).as_secs_f32();
         m.moment.clock += f64::from(step) * f64::from(fill.speed);
         if fill.follows_pointer {
             self.follow_pointer(m, step);
@@ -291,17 +287,24 @@ impl Ui {
         }
         // One that stands still and only follows the pointer rests until that moves: an event asks for a frame.
         if fill.speed != 0. || m.moment != before {
-            match fill.max_fps {
-                fps if fps > 0. => self.redraw_at(self.now + Duration::from_secs_f32((1. / fps).min(3600.))),
-                _ => self.requested = true,
+            match wait {
+                Duration::ZERO => self.requested = true,
+                _ => self.redraw_at(self.now + wait),
             }
         }
     }
 
-    /// The pointer moved or left: a shader that follows it, and rests, goes on.
+    /// Whether any of a node with a shader is on the screen.
+    fn sees_shader(&self, id: NodeId) -> bool {
+        self.shown_paint(id.idx).opacity > 0. && self.is_drawn(id.idx) && self.seen_bounds(id).is_some()
+    }
+
+    /// The pointer moved or left: a shader that follows it, and rests, goes on if it is seen.
     pub(crate) fn wake_shaders(&mut self) {
-        let follows =
-            |m: &Moving| self.nodes[m.node.idx as usize].paint.shader.as_ref().is_some_and(|f| f.follows_pointer);
+        let follows = |m: &Moving| {
+            let fill = self.is_live(m.node).then(|| self.nodes[m.node.idx as usize].paint.shader.as_ref()).flatten();
+            fill.is_some_and(|fill| fill.follows_pointer) && self.sees_shader(m.node)
+        };
         if !self.reduced && self.moving.iter().any(follows) {
             self.request_frame();
         }

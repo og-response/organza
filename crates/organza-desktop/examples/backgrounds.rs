@@ -158,7 +158,7 @@ mod picture {
 
     /// Draws the page into the file at `path`, with two device pixels to a logical one.
     pub fn write(path: &str, options: &WindowOptions) -> io::Result<()> {
-        let name = std::env::args().nth(2).unwrap_or_else(|| "silk".into());
+        let name = std::env::args().nth(2).unwrap_or_else(|| "satin".into());
         let seconds = std::env::args().nth(3).and_then(|seconds| seconds.parse().ok()).unwrap_or(4.);
         let unknown = || io::Error::new(io::ErrorKind::InvalidInput, format!("no background is called {name}"));
         let shown = organza_shaders::all().iter().position(|(known, _)| *known == name).ok_or_else(unknown)?;

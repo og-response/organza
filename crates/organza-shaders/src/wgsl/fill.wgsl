@@ -45,17 +45,25 @@ fn turned(p: vec2<f32>, angle: f32) -> vec2<f32> {
     return vec2<f32>(p.x * c - p.y * s, p.x * s + p.y * c);
 }
 
-// A number from 0 to 1 for a cell, without a pattern. The cells are whole numbers.
-fn chance(cell: vec2<f32>) -> f32 {
-    var p = fract(cell.xyx * vec3<f32>(0.1031, 0.1030, 0.0973));
-    p += dot(p, p.yzx + 33.33);
-    return fract((p.x + p.y) * p.z);
+// The bits of a cell, stirred: each round spreads the low bits by a product and folds the high ones back. The factors are
+// odd numbers with no pattern, and mean nothing.
+fn stirred(cell: vec2<f32>) -> u32 {
+    let at = vec2<u32>(vec2<i32>(cell));
+    var bits = at.x * 0xa3d95c6bu + at.y * 0x5f8e21d7u + 0x2c71b84fu;
+    bits = (bits ^ (bits >> 15u)) * 0xe1b4937du;
+    bits = (bits ^ (bits >> 13u)) * 0x79c5d2a3u;
+    return bits ^ (bits >> 16u);
 }
 
+// A number from 0 to 1 for a cell, without a pattern. The cells are whole numbers.
+fn chance(cell: vec2<f32>) -> f32 {
+    return f32(stirred(cell) >> 8u) / 16777216.0;
+}
+
+// Two of them, each from a half of the bits.
 fn chances(cell: vec2<f32>) -> vec2<f32> {
-    var p = fract(cell.xyx * vec3<f32>(0.1031, 0.1030, 0.0973));
-    p += dot(p, p.yzx + 33.33);
-    return fract((p.xx + p.yz) * p.zy);
+    let bits = stirred(cell);
+    return vec2<f32>(f32(bits & 0xffffu), f32(bits >> 16u)) / 65536.0;
 }
 
 // Smooth noise from -1 to 1: a slope in a chance direction at each corner of a cell.

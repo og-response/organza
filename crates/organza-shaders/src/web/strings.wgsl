@@ -29,18 +29,25 @@ fn pointer(f_3: Fill) -> vec2<f32> {
     return ((f_3.moment.yz - (0.5f * f_3.box.xy)) / vec2(_e8));
 }
 
-fn chances(cell: vec2<f32>) -> vec2<f32> {
-    var p: vec3<f32>;
+fn stirred(cell: vec2<f32>) -> u32 {
+    var bits: u32;
 
-    p = fract((cell.xyx * vec3<f32>(0.1031f, 0.103f, 0.0973f)));
-    let _e9 = p;
-    let _e10 = p;
-    let _e11 = p;
-    p = (_e9 + vec3(dot(_e10, (_e11.yzx + vec3(33.33f)))));
-    let _e19 = p;
-    let _e21 = p;
-    let _e24 = p;
-    return fract(((_e19.xx + _e21.yz) * _e24.zy));
+    let at = vec2<u32>(vec2<i32>(cell));
+    bits = (((at.x * 2748931179u) + (at.y * 1603150295u)) + 745650255u);
+    let _e13 = bits;
+    let _e14 = bits;
+    bits = ((_e13 ^ (_e14 >> 15u)) * 3786707837u);
+    let _e20 = bits;
+    let _e21 = bits;
+    bits = ((_e20 ^ (_e21 >> 13u)) * 2043007651u);
+    let _e27 = bits;
+    let _e28 = bits;
+    return (_e27 ^ (_e28 >> 16u));
+}
+
+fn chances(cell_1: vec2<f32>) -> vec2<f32> {
+    let _e1 = stirred(cell_1);
+    return (vec2<f32>(f32((_e1 & 65535u)), f32((_e1 >> 16u))) / vec2(65536f));
 }
 
 fn blend(a: vec4<f32>, b: vec4<f32>, t: f32) -> vec4<f32> {
