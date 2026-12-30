@@ -218,7 +218,8 @@ const GUIDE = [
   ["Look", ["Widgets and themes", "State paints and transitions", "Motion", "Images and icons", "Canvas", "System glass"]],
   ["Input", ["Input and focus", "Keys", "Drag", "Menus", "Overlays and dialogs", "File dialogs", "Notifications", "Lists"]],
   ["The app", ["A window with its own title bar", "More windows than one", "A window in another program", "Updates from other threads", "Folders", "Timers and frames", "Accessibility", "Testing headless"]],
-  ["Cost", ["What costs what", "Memory at rest", "An allocator on Windows"]],
+  ["Other screens", ["In a browser", "On iOS", "On Android", "Fingers"]],
+  ["Cost", ["What costs what", "Memory at rest", "An allocator on Windows", "A smaller program file"]],
 ];
 
 const [guideIntro, ...guideParts] = read("docs/GUIDE.md").split(/^## /m);
@@ -295,9 +296,14 @@ const FOR = {
   "Timers and frames": "Do something later, or at each refresh of the display.",
   Accessibility: "What a screen reader reads, and how to name things.",
   "Testing headless": "Press keys and save pictures with no window.",
+  "In a browser": "The same program in a canvas, drawn by WebGPU.",
+  "On iOS": "The same program on an iPhone or an iPad.",
+  "On Android": "The same program on a phone or a tablet with Android.",
+  Fingers: "What a touch does, and what a page should not rely on.",
   "What costs what": "Which change draws, which one lays out.",
   "Memory at rest": "How a window gives its memory back.",
   "An allocator on Windows": "Why to choose your own, and how.",
+  "A smaller program file": "Five lines for an app that ships.",
 };
 put("guide/index.html", {
   title: "Organza guide",

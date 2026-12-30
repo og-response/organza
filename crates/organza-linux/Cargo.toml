@@ -1,6 +1,6 @@
 [package]
 name = "organza-linux"
-description = "Organza on Linux: a Vulkan renderer and the services of the desktop, without another crate"
+description = "Organza on Linux and Android: a Vulkan renderer and the services of the system, without another crate"
 edition.workspace = true
 readme = "../../README.md"
 repository.workspace = true

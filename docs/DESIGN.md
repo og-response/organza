@@ -307,11 +307,12 @@ same events the window sends.
 | Crate | Unsafe | What it holds |
 | --- | --- | --- |
 | `organza` | forbidden | tree, styles, layout, text layout, layers, encoding, canvas, input, virtual lists |
-| `organza-macos` | yes (FFI) | AppKit window, CADisplayLink, Metal renderer, CoreText shaping and glyph atlas |
+| `organza-macos` | yes (FFI) | AppKit window, display link, Metal renderer, CoreText shaping and glyph atlas; on iOS a UIKit view |
 | `organza-windows` | yes (FFI) | Win32 window, Direct3D 11 renderer, DirectWrite shaping and glyph atlas, UI Automation |
-| `organza-linux` | yes (FFI) | a window of Wayland or X11, Vulkan renderer, HarfBuzz shaping and glyph atlas, a client of D-Bus, the file dialogs of the desktop portals |
+| `organza-linux` | yes (FFI) | a window of Wayland or X11, Vulkan renderer, HarfBuzz shaping and glyph atlas, a client of D-Bus, the file dialogs of the desktop portals; on Android a class in Java and the fonts of the system |
+| `organza-web` | yes (the memory it shares with the script) | a canvas, WebGPU renderer, glyph atlas with the browser's fonts |
 | `organza-shell` | forbidden | events, keys, the frame clock, the damage of a frame |
-| `organza-desktop` | forbidden | `organza-windows` on Windows, `organza-linux` on Linux and `organza-macos` on macOS |
+| `organza-desktop` | forbidden | `organza-windows` on Windows, `organza-linux` on Linux and Android, `organza-macos` on macOS and iOS, and `organza-web` in a browser |
 | `organza-perf` | no | the benchmark showcase: the same scenarios as GPUI Fast's `gpui_perf` |
 
 `organza-macos` reaches the system through its own layer, `src/sys`, and through
@@ -331,6 +332,23 @@ The core talks to the platform through one trait, `TextBackend` (shaping and
 glyph rasterisation). Tests use a fake backend, so the core runs headless.
 The core forbids `unsafe`; a differential fuzz test checks that patched
 frames match a full rebuild over thousands of random trees and edits.
+
+## A browser and a phone
+
+A browser, iOS and Android each have one page and no window that a user moves. The `Shell` drives it as on a desktop:
+it knows what a finger, a key and a frame mean.
+
+A browser and Android do not let a program load the system's font libraries, so they draw the letters themselves.
+`organza_shell::text::drawn` asks them for the width of a text and for its pixels, keeps both, and leaves the rest of the
+text as it is everywhere. In a browser that is a canvas nobody sees, and on Android `Paint`.
+
+In a browser the program is one file of WebAssembly, and `organza.js` does for it what only a script can. A frame
+writes what changed into the memory of the program, and the script copies that to the GPU in one call. The program
+leaves `main` with its page made, and the script calls it for each event and each frame that it asked for.
+
+On Android the program is an ordinary one that is loaded as a library. `OrganzaActivity` starts its `main` on a thread
+of its own. Events come over in a list, and nothing the page asks for waits for the thread of the screen. Only when the
+system takes the window away does that thread wait, until the page has let go of it: Android wants that.
 
 ## The window of Windows
 

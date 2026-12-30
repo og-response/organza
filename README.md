@@ -164,11 +164,12 @@ organza-widgets = { git = "https://github.com/og-response/organza" }
 | Crate | What it holds |
 | --- | --- |
 | `organza` | The platform-independent core: tree, styles, layout, text layout, layers, encoding, canvas, input, overlays and virtual lists. No `unsafe`. |
-| `organza-macos` | The macOS platform: AppKit window, CADisplayLink, Metal renderer, CoreText and the glyph atlas. Calls the system through its own FFI layer. |
-| `organza-desktop` | What an app uses to run on every system: a window (`run`) and a headless app. It is `organza-windows` on Windows, `organza-linux` on Linux and `organza-macos` on macOS. |
+| `organza-macos` | The macOS platform: AppKit window, display link, Metal renderer, CoreText and the glyph atlas. Also the iOS platform, with a UIKit view. Calls the system through its own FFI layer. |
+| `organza-desktop` | What an app uses to run on every system: a window (`run`) and a headless app. It is `organza-windows` on Windows, `organza-linux` on Linux and `organza-macos` on macOS. The same app runs on iOS, on Android and in a browser, without the headless one. |
 | `organza-shell` | What the windows share on every system: events, keys, the frame clock, and the damage of a frame. No `unsafe` and no other crate. |
 | `organza-windows` | The Windows platform: a Win32 window, a Direct3D 11 renderer, DirectWrite text, UI Automation for screen readers and the system's file dialogs. Calls the system through its own declarations. |
-| `organza-linux` | The Linux platform: a window of Wayland or X11, a Vulkan renderer, text with HarfBuzz, FreeType and fontconfig, and the file dialogs of the desktop portals over D-Bus. Opens the system's libraries when it runs, through its own declarations. |
+| `organza-linux` | The Linux platform: a window of Wayland or X11, a Vulkan renderer, text with HarfBuzz, FreeType and fontconfig, and the file dialogs of the desktop portals over D-Bus. Also the Android platform, with a small class in Java. Opens the system's libraries when it runs, through its own declarations. |
+| `organza-web` | The browser platform: a canvas that WebGPU draws, text with the browser's fonts, and the script that runs the program. |
 | `organza-widgets` | Ready-made widgets drawn from a `Theme`. |
 | `organza-markdown` | Markdown as selectable text, also while it streams in. |
 | `organza-files` | Folders: read one, put it in order, search it by name, and hear of its changes. Copy, move and rename files and put them in the Trash. Knows nothing of windows. Calls the system through its own declarations. |
@@ -181,6 +182,8 @@ organza-widgets = { git = "https://github.com/og-response/organza" }
 - Windows 10 or newer, for `organza-windows`. Without a GPU it draws with the system's software adapter.
 - Linux with Vulkan, HarfBuzz, FreeType and fontconfig, as a desktop has them, for `organza-linux`.
   Without a GPU it draws with Mesa's software driver.
+- For the [other screens](docs/GUIDE.md#in-a-browser): a browser with WebGPU, iOS 17, or Android 10 with Vulkan. These
+  are new, and were used only in Chrome and in the simulators.
 
 ## Documents
 

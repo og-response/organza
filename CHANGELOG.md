@@ -23,6 +23,13 @@ and [ROADMAP.md](ROADMAP.md#done).
   `Theme::empty_state`. `Tone` says what a badge or a callout is about. None asks for a frame at rest.
 - On macOS 14 and later a long animation wakes the program about once a frame, and not twice: Metal's own display link
   paces it.
+- Organza in a browser: new crate `organza-web`, which `organza-desktop` is when an app is built for `wasm32-wasip1`.
+  WebGPU draws the page in a canvas.
+- Organza on iOS and on Android: `organza-desktop` built for them fills the screen of a phone or a tablet. Metal draws
+  there in `organza-macos`, and Vulkan in `organza-linux`. Used in the simulators, not yet on a real phone.
+- Fingers: `organza_shell::Touch` and `Shell::touch` scroll, throw, click, drag and press the second button.
+  `Ui::drags_at` says whether a press at a place would start a drag.
+- `organza_shell::text::drawn`: the text of a system that measures and draws whole texts, as a browser and Android do.
 - Notifications of the system on macOS, Windows and Linux: `Ui::notify`, `Ui::notify_with`, whose closure runs on a
   click, and `Notification`. `Ui::bring_window_to_front` shows the window before all others.
 - More windows than one on macOS, Windows and Linux: `Ui::open_window`, `Ui::in_window`, which runs a closure on the page

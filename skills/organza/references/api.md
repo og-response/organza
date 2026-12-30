@@ -270,6 +270,7 @@ A retained tree of nodes built from `El`s, laid out, encoded into GPU instances 
 - `.modifiers(&self) -> KeyModifiers` The modifier keys that are held now, for a handler that does something else with one, as a Shift-click that selects a range.
 - `.set_modifiers(&mut self, modifiers: KeyModifiers)` Says which modifier keys are held.
 - `.hit_test(&self, p: Point) -> Option<NodeId>` The topmost node under `p`, in window coordinates.
+- `.drags_at(&self, p: Point) -> bool` Whether a press at `p`, in window coordinates, starts a drag of a node with `crate::El::on_drag`.
 - `.dispatch(&mut self, event: Event) -> bool` Routes an input event.
 - `.cursor(&self) -> Cursor` The pointer shape under the pointer: the nearest node that sets one.
 - `.hovered(&self) -> Option<NodeId>` The node under the pointer that has a hover paint: the nearest one, or None.
@@ -1548,11 +1549,9 @@ An item of a `Tree`, with the items under it. Has `Default`.
 
 The window on macOS, Windows and Linux, and `Headless`, which draws without one.
 
-- `dark_appearance() -> bool` Whether the system shows dark windows.
 - `load_image_covering(path: &Path, width: u32, height: u32) -> Result<Image>` Decodes an image file to fill a box.
 - `on_main(f: impl FnOnce(&mut Ui) + Send)` Runs `f` on the main thread with the window's Ui, and wakes the window so the change is drawn.
 - `on_window(window: WindowId, f: impl FnOnce(&mut Ui) + Send)` Runs `f` on the page of `window`, as `on_main` does on that of the first one.
-- `run(options: WindowOptions, build: impl FnOnce(&mut Ui) -> Box<dyn App>) -> !` Opens the window and runs the application until it closes.
 
 ### Headless
 

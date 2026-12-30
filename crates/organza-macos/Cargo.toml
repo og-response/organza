@@ -1,6 +1,6 @@
 [package]
 name = "organza-macos"
-description = "Organza on macOS: AppKit window, CADisplayLink, Metal renderer, CoreText"
+description = "Organza on macOS and iOS: a window or a screen, a Metal renderer and CoreText, without another crate"
 edition.workspace = true
 readme = "../../README.md"
 repository.workspace = true

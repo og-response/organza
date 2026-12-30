@@ -10,6 +10,7 @@ The examples use these crates:
 - `organza-macos`: the window, the Metal renderer, and `App`.
 - `organza-desktop`: the same `App` in a window on Windows, Linux and macOS, and `Headless`.
   It is `organza-windows`, `organza-linux` or `organza-macos`, whichever is the system's.
+  The same program runs [in a browser](#in-a-browser), [on iOS](#on-ios) and [on Android](#on-android).
   On Linux it runs in CI with a software GPU and was not yet tried with a real one.
 - `organza-widgets`: buttons, fields and other widgets, drawn from a `Theme`.
 - `organza-markdown`: Markdown as selectable text, also while it streams in.
@@ -1953,6 +1954,156 @@ menu bar is shown in place of the program's, and Quit in it calls `ask_to_quit`.
 second `open` is an `AlreadyExists` error, and `organza_macos::bring_to_front` shows the open one. The page
 opens more windows with `Ui::open_window`.
 
+## Fingers
+
+A page needs nothing of its own for a finger. On a phone, a tablet or a touch screen of a browser:
+
+- A finger that moves scrolls what it is on, and what it scrolls goes on for a moment when the finger leaves. The next
+  touch stops it, and does no more.
+- One that goes up where it came down clicks. It may move by 8 logical pixels.
+- One that rests for half a second presses the second button, so it opens a context menu.
+- On a node with `on_drag`, such as a slider or a scroll bar, it drags from the start.
+
+There is no pointer that rests over a node. So a hover paint shows only while a finger is down, and a tooltip not at
+all: put nothing there that a user must know. A target of 44 logical pixels is easy to hit. Two fingers have no meaning
+yet, so a page cannot be zoomed with them.
+
+A test sends fingers through `organza_shell::Shell::touch`, as the crates of the systems do. `Ui::drags_at` says
+whether a finger at a place would drag or scroll.
+
+## In a browser
+
+The program that runs on a desktop runs in a browser too, where WebGPU draws it in a canvas. Build it for
+`wasm32-wasip1`:
+
+```sh
+rustup target add wasm32-wasip1
+cargo build --release --target wasm32-wasip1
+```
+
+It is one file, `target/wasm32-wasip1/release/my-app.wasm`. Put it on a server as `app.wasm`, next to the two files in
+`crates/organza-web/web`: `organza.js`, which runs it, and `index.html`, a page with nothing but the canvas. No other tool
+is needed. In a page of your own these lines do the same:
+
+```html
+<canvas></canvas>
+<script type="module">
+  import { start } from './organza.js'
+  await start(document.querySelector('canvas'), 'app.wasm')
+</script>
+```
+
+The canvas has the size that the page gives it with CSS, and the program follows that. A browser gives WebGPU only to a
+page that came over HTTPS or from `localhost`. Where it has none, `start` fails with a message that the page can show.
+
+The program is an ordinary one with a `main` that calls `organza_desktop::run`. Clicks, fingers, the keyboard, input
+methods, the clipboard, the shape of the pointer and the dark appearance work as on a desktop. The browser draws the
+letters with its own fonts and those in `WindowOptions::fonts`.
+
+What is not there:
+
+- Screen readers. They find an empty canvas, so a page for the public is better made with HTML.
+- Threads: `std::thread::spawn` panics. Also files: `load_image_covering` fails, so give `Ui::add_image` the pixels.
+- More windows than one, file dialogs, notifications and the menu bar.
+
+The example `window` of `organza-desktop` is a file of 0.95 MB, before the server compresses it. CI uses it in Chrome.
+Other browsers and real phones were not tried.
+
+## On iOS
+
+Built for iOS, the same program fills the screen of an iPhone or an iPad. Metal draws it, as on a Mac.
+
+```sh
+rustup target add aarch64-apple-ios aarch64-apple-ios-sim
+cargo build --release --target aarch64-apple-ios-sim
+```
+
+An app is a folder with the program and an `Info.plist`. `crates/organza-macos/tests/phone/Info.plist` is one that
+works. Two of its entries matter to Organza:
+
+```xml
+<key>UIApplicationSceneManifest</key>
+<dict>
+    <key>UIApplicationSupportsMultipleScenes</key>
+    <false/>
+    <key>UISceneConfigurations</key>
+    <dict>
+        <key>UIWindowSceneSessionRoleApplication</key>
+        <array>
+            <dict>
+                <key>UISceneConfigurationName</key>
+                <string>Page</string>
+            </dict>
+        </array>
+    </dict>
+</dict>
+<key>CADisableMinimumFrameDurationOnPhone</key>
+<true/>
+```
+
+Without the first one the app has no window. The second lets it draw 120 times a second on a phone that can.
+
+To try it in a simulator that runs:
+
+```sh
+mkdir -p MyApp.app
+cp Info.plist MyApp.app/
+cp target/aarch64-apple-ios-sim/release/my-app MyApp.app/
+codesign --force --sign - MyApp.app
+xcrun simctl install booted MyApp.app
+xcrun simctl launch booted com.example.my-app
+```
+
+The name of the program is `CFBundleExecutable` in the `Info.plist`, and the last word above is its
+`CFBundleIdentifier`. For a real phone Xcode signs the app with your account: make a project for an app there, and copy
+the program into it as a build step.
+
+The page lies between the edges that the system keeps for itself, and over the keyboard while that is shown.
+`WindowOptions::clear` colours the rest. `App::closing` may not run: the system ends an app without a word, so save as you go.
+
+What is not there: VoiceOver, input methods that compose a text, as for Chinese or Japanese, the handles that select a
+text, file dialogs, notifications and more windows than one. CI uses the page in the simulator. A real phone was not
+tried.
+
+## On Android
+
+Built for Android, the same program fills the screen of a phone or a tablet with Android 10 or newer. Vulkan draws it,
+as on Linux. It needs the Android SDK with its NDK, and a JDK.
+
+A small class in Java, `OrganzaActivity`, starts the program and passes on what happens on the screen. So the program is
+loaded as a library, and the linker has to keep the function that Java looks for. Say so once, in `.cargo/config.toml`:
+
+```toml
+[target.aarch64-linux-android]
+linker = "aarch64-linux-android29-clang"
+rustflags = ["-Clink-arg=-Wl,-u,JNI_OnLoad,--export-dynamic-symbol=JNI_OnLoad,-z,max-page-size=16384"]
+```
+
+That linker is in the NDK, in `toolchains/llvm/prebuilt/<your computer>/bin`: put the folder in `PATH`. The last flag is
+for phones with memory pages of 16 KB. Then:
+
+```sh
+rustup target add aarch64-linux-android
+cargo build --release --target aarch64-linux-android
+sh ../organza/crates/organza-linux/android/build.sh target/aarch64-linux-android/release/my-app arm64-v8a my-app.apk AndroidManifest.xml
+adb install my-app.apk
+```
+
+`build.sh` compiles the class, puts it into an app with the program and your manifest, and signs that. Start from the
+`AndroidManifest.xml` next to it: change the `package`, the label and the versions, and leave the entries of the activity
+as they are. The script says how to sign with a key of your own, and a shop wants that. A project with Gradle needs no
+script: add the folder `crates/organza-linux/android` to its Java sources, and copy the program to
+`src/main/jniLibs/arm64-v8a/liborganza.so`.
+
+The page lies between the edges that the system keeps for itself, and over the keyboard while that is shown.
+`WindowOptions::clear` colours the rest. The back key is Escape for the page, so it closes a dialog or a menu. When the page
+has no use for it, the user leaves the app, which goes on out of sight. The system may end it there without a word, so
+save as you go. What the program prints is in `adb logcat -s organza`.
+
+What is not there: TalkBack, the handles that select a text, file dialogs, notifications and more windows than one. A
+keyboard on the screen cannot read the text around the caret, so it suggests no words. CI uses the page in the emulator.
+A real phone was not tried.
+
 ## Updates from other threads
 
 `organza_macos::on_main` runs a closure on the main thread with the window's `Ui`,
@@ -2386,6 +2537,10 @@ The same two programs on a Mac, measured on 29 December 2026: `organza-perf`, wi
 | `codegen-units = 1`, thin `lto`, with symbols | 2.41 MB | 1.96 MB | 500 million |
 | The four lines above | 1.78 MB | 1.39 MB | 499 million |
 | The same with `opt-level = "s"` | 1.55 MB | 1.21 MB | 598 million |
+
+`panic = "abort"` is one more line for an app that does not catch panics. On 30 December it made a newer
+`organza-perf` with these settings 11 % smaller, 1.66 MB in place of 1.86 MB, and no slower. A panic then ends the
+program at once: nothing is dropped, and no other thread goes on.
 
 So the four lines cost nothing but time to build. `opt-level = "s"` saves a little more and makes the CPU do about
 20 % more work. `strip = true` also takes the names out of a crash report: keep an unstripped build to read those.
