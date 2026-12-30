@@ -202,7 +202,7 @@ try {
   check('the title is that of the program', await tab.run('document.title') === 'Widgets')
 
   // The empty field is the first of the two under the heading "Text".
-  const cursor = () => tab.run('document.querySelector("canvas").style.cursor')
+  const cursor = () => tab.run('getComputedStyle(document.elementFromPoint(60, 60)).cursor')
   let field = null
   for (let y = 60; y < 300 && !field; y += 6) {
     await tab.mouse('mouseMoved', 60, y)
@@ -224,6 +224,43 @@ try {
   const chosen = await tab.look('window-chosen')
   check('a text that is composed is shown', differ(empty, composed) > 100, differ(empty, composed))
   check('and replaced by what was chosen', differ(composed, chosen) > 100, differ(composed, chosen))
+
+  // What a screen reader finds, as Chrome tells it to the system.
+  const found = async (role, name) => {
+    await tab.rest()
+    await wait(200)
+    const { nodes } = await tab.ask('Accessibility.getFullAXTree')
+    return nodes.filter(node => !node.ignored && node.role.value === role && (name === undefined || node.name?.value === name))
+      .map(node => ({ value: node.value?.value, ...Object.fromEntries((node.properties ?? []).map(({ name, value }) => [name, value.value])) }))
+  }
+  const count = async (role, name) => (await found(role, name)).length
+  for (const [role, name] of [['button', 'Save'], ['checkbox', 'Newsletter'], ['textbox', 'Name'], ['StaticText', 'Row 1']]) {
+    check(`a screen reader finds the ${role} "${name}"`, await count(role, name) === 1, await count(role, name))
+  }
+  const values = async role => (await found(role)).map(({ value }) => value).join()
+  check('and what is in the fields', (await values('textbox')).endsWith('日本,Ada Lovelace'), await values('textbox'))
+  check('and where the sliders are', await values('slider') === '0,0.4,1', await values('slider'))
+  const active = () => tab.run('document.getElementById(document.activeElement.getAttribute("aria-activedescendant"))?.ariaLabel ?? ""')
+  check('and which one has the keyboard', await active() === 'Name', await active())
+  const isOn = async name => (await found('checkbox', name))[0]?.checked
+  const part = name => `document.querySelector('[role=checkbox][aria-label="${name}"]')`
+  const unset = await tab.look('window-unset')
+  await tab.run(`${part('Newsletter')}.click()`)
+  const set = await tab.look('window-set')
+  check('it can press what it finds', await isOn('Newsletter') === 'true', await isOn('Newsletter'))
+  check('and the page shows that', differ(unset, set) > 100, differ(unset, set))
+  const box = await tab.run(`{ const { x, y, width, height } = ${part('Newsletter')}.getBoundingClientRect(); [x + 8, y + height / 2] }`)
+  await tab.click(...box)
+  check('what it finds is where the page shows it, and a mouse presses once', await isOn('Newsletter') === 'false', box)
+  await tab.run(`{ const slider = document.querySelectorAll('input[type=range]')[1]
+    slider.value = 0.8
+    slider.dispatchEvent(new Event('input', { bubbles: true })) }`)
+  check('it can set a slider', Math.abs(Number((await values('slider')).split(',')[1]) - 0.8) < 0.06, await values('slider'))
+  await tab.run(`document.querySelectorAll('input[type=range]')[0].focus()`)
+  await wait(300)
+  check('the keyboard stays with the page', await tab.run('document.activeElement.localName') === 'textarea')
+  for (let i = 0; i < 9 && await active() !== 'Newsletter'; i++) await tab.key('Tab', 'Tab').then(() => wait(250))
+  check('Tab takes it along', await active() === 'Newsletter', await active())
 
   // The rows of the area at the bottom.
   await tab.mouse('mouseMoved', 200, 700)

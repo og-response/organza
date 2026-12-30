@@ -12,6 +12,7 @@ use std::time::Instant;
 use organza::{
     App, Clipboard, Cursor, Image, NotificationId, Point, PointerButton, Size, Ui, WindowId, WindowOptions, div,
 };
+use organza_shell::access_bytes::{AccessBytes, Wish};
 use organza_shell::atlas::Atlas;
 use organza_shell::text::Text;
 use organza_shell::text::drawn::Drawn;
@@ -29,6 +30,8 @@ thread_local! {
     static GIVEN: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
     /// The text that the browser pasted last, or the page copied.
     static CLIPBOARD: RefCell<Option<String>> = const { RefCell::new(None) };
+    /// What a screen reader finds of the page, for the script to read.
+    static FOUND: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
     /// What the script reads after each call: the shape of the pointer, and the place of the caret.
     static SEEN: Cell<Seen> = const { Cell::new(Seen { cursor: 0, takes_text: 0, x: 0., y: 0., height: 0. }) };
 }
@@ -126,6 +129,8 @@ struct Live {
     notices: Vec<NotificationId>,
     /// Whether the page showed text that the browser composes.
     composing: bool,
+    /// What the script knows of the page for a screen reader.
+    told: AccessBytes,
 }
 
 impl Live {
@@ -147,7 +152,7 @@ impl Live {
         shell.set_max_fps(options.max_fps);
         shell.ui().request_frame();
         sys::title(&options.title);
-        Live { renderer, shell, notices: Vec::new(), composing: false }
+        Live { renderer, shell, notices: Vec::new(), composing: false, told: AccessBytes::default() }
     }
 
     /// Runs the app when something is due, and draws. Returns the milliseconds until the next call, below 0 for none.
@@ -386,6 +391,41 @@ for_the_script! {
         });
     }
 
+    /// Looks at the page for a screen reader. How many bytes there are at [`organza_found`], or 0 when they are the same
+    /// as the last time. [`AccessBytes`] says what they are.
+    fn organza_find() -> usize {
+        with(0, |live| {
+            let Some(bytes) = live.told.changed(live.shell.page()) else { return 0 };
+            FOUND.with_borrow_mut(|found| {
+                found.clear();
+                found.extend_from_slice(bytes);
+            });
+            bytes.len()
+        })
+    }
+
+    /// See [`organza_find`].
+    fn organza_found() -> *const u8 {
+        FOUND.with_borrow(|found| found.as_ptr())
+    }
+
+    /// A screen reader wants something of the node with this number: to press it (0), to set it lower (1) or higher (2)
+    /// or to `number` (3), to give it the keyboard (4), or to have the given text in it (5).
+    fn organza_wish(low: u32, high: u32, what: u32, number: f64) {
+        let wish = match what {
+            0 => Wish::Press,
+            1 | 2 => Wish::Step { up: what == 2 },
+            3 => Wish::Number(number),
+            4 => Wish::Focus,
+            _ => Wish::Text(given()),
+        };
+        with((), |live| {
+            let told = &live.told;
+            live.shell.run_job(|ui| _ = told.grant(ui, u64::from(high) << 32 | u64::from(low), wish));
+            live.shell.request_frame();
+        });
+    }
+
     /// The user clicked the notification `number`, or it went.
     fn organza_noticed(number: u32, is_clicked: u32) {
         with((), |live| {
@@ -487,6 +527,20 @@ mod tests {
         organza_step();
         organza_step();
         assert_eq!(CLIPBOARD.take().as_deref(), Some("done"));
+    }
+
+    #[test]
+    fn a_screen_reader_finds_the_page_and_writes_into_it() {
+        let input = open();
+        let size = organza_find();
+        assert_eq!(FOUND.with_borrow(Vec::len), size);
+        assert_eq!(FOUND.with_borrow(|found| found[0]), 1, "one node: the field");
+        assert_eq!(organza_find(), 0, "nothing differs");
+        let id = input.to_bits();
+        give("Ada");
+        organza_wish(id as u32, (id >> 32) as u32, 5, 0.);
+        assert_eq!(typed(input), "Ada");
+        assert!(organza_find() > size);
     }
 
     #[test]

@@ -390,7 +390,7 @@ impl Ui {
 
     /// Scrolls each scroll container around `n` on both axes until `n` is
     /// inside it, with the room its focus ring needs.
-    fn scroll_into_view(&mut self, n: u32) {
+    pub(crate) fn scroll_into_view(&mut self, n: u32) {
         let node = self.id(n);
         let room = self.ring_room(n);
         let mut a = self.nodes[n as usize].parent;

@@ -10,6 +10,7 @@
 // - `Painter`: the device of WebGPU, its buffers and textures, and the pass that draws a frame.
 // - `Letters`: how wide a text is and its pixels, from a canvas that nobody sees.
 // - `Events`: the pointer, the keys, the input methods and the clipboard.
+// - `Readers`: what a screen reader finds of the page, and what it wants of it.
 //
 // What the program calls is in `calls`, and `crates/organza-web/src/sys.rs` says what each does. None of them calls the
 // program back, as it is in the middle of its work then.
@@ -341,7 +342,8 @@ class Letters {
 
 /** Gives the program what happens to the page. */
 class Events {
-  #canvas
+  /** What lies over the canvas and takes the pointer for it. */
+  #layer
   #program
   #input
   #after
@@ -349,8 +351,8 @@ class Events {
   #finger = null
 
   /** `after` is called when the program has heard something. */
-  constructor(canvas, input, program, after) {
-    [this.#canvas, this.#input, this.#program, this.#after] = [canvas, input, program, after]
+  constructor(layer, input, program, after) {
+    [this.#layer, this.#input, this.#program, this.#after] = [layer, input, program, after]
     const isMac = /Mac|iPhone|iPad/.test(navigator.platform)
     const held = event => (event.shiftKey ? 1 : 0) | ((isMac ? event.metaKey : event.ctrlKey) ? 2 : 0)
       | (event.altKey ? 4 : 0)
@@ -376,13 +378,13 @@ class Events {
   }
 
   #place(event) {
-    const box = this.#canvas.getBoundingClientRect()
+    const box = this.#layer.getBoundingClientRect()
     return [event.clientX - box.left, event.clientY - box.top]
   }
 
   #pointer(held) {
-    const [canvas, program] = [this.#canvas, this.#program]
-    const on = (name, what) => canvas.addEventListener(name, event => this.#tell(() => what(event)), { passive: false })
+    const [layer, program] = [this.#layer, this.#program]
+    const on = (name, what) => layer.addEventListener(name, event => this.#tell(() => what(event)), { passive: false })
     const move = event => {
       program.organza_held(held(event))
       program.organza_pointer(...this.#place(event))
@@ -399,7 +401,7 @@ class Events {
       this.focus()
       move(event)
       if (event.button === 0) {
-        canvas.setPointerCapture(event.pointerId)
+        layer.setPointerCapture(event.pointerId)
         program.organza_button(1)
       } else {
         program.organza_other_button(event.button === 2 ? 1 : 2)
@@ -412,13 +414,13 @@ class Events {
     }))
     on('pointercancel', mouse(() => program.organza_button(0)))
     on('pointerleave', mouse(() => program.organza_left()))
-    for (const [i, name] of ['down', 'move', 'up', 'cancel'].entries()) canvas.addEventListener(`pointer${name}`, touch(i))
+    for (const [i, name] of ['down', 'move', 'up', 'cancel'].entries()) layer.addEventListener(`pointer${name}`, touch(i))
     on('contextmenu', event => event.preventDefault())
     on('wheel', event => {
       event.preventDefault()
       move(event)
       // Lines and pages of a wheel that counts them.
-      const unit = [1, 40, canvas.clientHeight][event.deltaMode]
+      const unit = [1, 40, layer.clientHeight][event.deltaMode]
       program.organza_wheel(-event.deltaX * unit, -event.deltaY * unit)
     })
   }
@@ -427,7 +429,7 @@ class Events {
   #touch(what, event) {
     if (what === 0 ? this.#finger !== null : this.#finger !== event.pointerId) return
     this.#finger = what < 2 ? event.pointerId : null
-    if (what === 0) this.#canvas.setPointerCapture(event.pointerId)
+    if (what === 0) this.#layer.setPointerCapture(event.pointerId)
     this.#tell(() => this.#program.organza_touch(what, ...this.#place(event)))
     // A phone shows its keyboard only for an input that comes to the front while the finger is heard.
     if (what === 2) this.focus()
@@ -498,6 +500,176 @@ function macKey(name, keys, event) {
   return isWord ? [name, shift | 2] : [name, keys]
 }
 
+/** The roles of Organza, in the order of its `Role`, in the words of ARIA. */
+const ROLES = ['group', 'button', 'checkbox', 'switch', 'slider', 'combobox', 'menu', 'menuitem', 'dialog', 'list',
+  'listitem', 'img', null, 'heading', 'link', 'textbox', 'textbox', 'tablist', 'tab', 'radiogroup', 'radio',
+  'progressbar', 'group']
+const [SLIDER, CHOICE, DIALOG, TEXT, HEADING, FIELD, AREA, STATUS] = [4, 5, 8, 12, 13, 15, 16, 22]
+/** What is so of a node, each a bit of one number. */
+const [FOCUSED, DISABLED, SELECTED, OPENS, OPEN, TOGGLES, ON, HAS_NUMBER, HAS_TEXT, AWAY] =
+  [1, 2, 3, 6, 7, 8, 9, 10, 11, 12].map(bit => 1 << bit)
+/** What the program may be asked for: see `organza_wish`. */
+const [PRESS, LOWER, HIGHER, NUMBER, FOCUS] = [0, 1, 2, 3, 4]
+
+/**
+ * What a screen reader finds of the page: an element for each node that it reads, where the canvas shows the node. Nobody
+ * sees them. The keyboard stays with the hidden input, which says which of them has the focus.
+ */
+class Readers {
+  layer = document.createElement('div')
+  #input
+  #program
+  #memory
+  #wish
+  /** The elements by the numbers of their nodes, and what is known of each. */
+  #known = new Map()
+  #words = document.createElement('div')
+
+  /** `after` is called when the program has done what a reader wanted. */
+  constructor(canvas, input, program, memory, after) {
+    [this.#input, this.#program, this.#memory] = [input, program, memory]
+    this.#wish = (known, what, number = 0) => {
+      program.organza_wish(known.low, known.high, what, number)
+      after()
+    }
+    this.layer.style.cssText = `position: absolute; overflow: clip; opacity: 0; margin: 0; user-select: none;
+      -webkit-user-select: none; touch-action: none; white-space: pre; font: 16px sans-serif`
+    // What comes by itself is said from here: a reader hears of an element only when it was there before.
+    this.#words.setAttribute('aria-live', 'polite')
+    this.#words.style.cssText = 'position: absolute; width: 1px; height: 1px; overflow: clip; pointer-events: none'
+    canvas.after(this.layer, this.#words)
+    this.layer.addEventListener('click', event => {
+      // The page has seen the button of a mouse go down and up. That of a reader comes alone, and counts no clicks.
+      const known = event.detail === 0 && this.#of(event.target)
+      if (known && known.role !== SLIDER) this.#wish(known, PRESS)
+      if (known) input.focus({ preventScroll: true })
+    })
+    this.layer.addEventListener('input', event => this.#slide(event.target))
+    this.layer.addEventListener('focusin', event => {
+      this.#wish(this.#of(event.target), FOCUS)
+      input.focus({ preventScroll: true })
+    })
+  }
+
+  #of(element) { return this.#known.get(element.closest('[id^=organza-]')?.id) }
+
+  /** A reader moved a slider: by one step of its element, or to a number. The page says where it really is then. */
+  #slide(element) {
+    const known = this.#of(element)
+    const way = Number(element.value) - known.now
+    element.value = known.now
+    if (Math.abs(way) > 1.5 * Number(element.step)) this.#wish(known, NUMBER, known.now + way)
+    else if (way) this.#wish(known, way > 0 ? HIGHER : LOWER)
+  }
+
+  /** Puts the layer where the canvas is. */
+  place(canvas) {
+    const { offsetLeft: left, offsetTop: top, clientWidth: width, clientHeight: height } = canvas
+    Object.assign(this.layer.style, { left: `${left}px`, top: `${top}px`, width: `${width}px`, height: `${height}px` })
+  }
+
+  /** Makes the elements what the page is now. */
+  look() {
+    const size = this.#program.organza_find()
+    if (!size) return
+    const nodes = readNodes(this.#memory.bytes(this.#program.organza_found(), size))
+    const there = new Set(nodes.map(node => node.id))
+    for (const [id, { element }] of this.#known) if (!there.has(id)) (element.remove(), this.#known.delete(id))
+    // The last child that each element has got so far.
+    const last = new Map()
+    const said = []
+    let focused = null
+    for (const node of nodes) {
+      let known = this.#known.get(node.id)
+      if (known?.role !== node.role) {
+        const element = document.createElement(node.role === SLIDER ? 'input' : 'div')
+        // What is in it is put there again, as it comes after it.
+        known?.element.replaceWith(element)
+        element.id = node.id
+        if (node.role === SLIDER) (element.type = 'range', element.tabIndex = -1)
+        else if (ROLES[node.role]) element.setAttribute('role', ROLES[node.role])
+        element.style.cssText = 'position: absolute; margin: 0; overflow: visible'
+        known = { element }
+      }
+      if (node.role === STATUS && node.label && node.label !== known.label) said.push(node.label)
+      const { element } = known
+      const parent = nodes[node.parent]
+      const around = parent ? this.#known.get(parent.id).element : this.layer
+      const next = last.has(around) ? last.get(around).nextElementSibling : around.firstElementChild
+      if (next !== element) around.insertBefore(element, next)
+      last.set(around, element)
+      dress(element, node, parent)
+      if (node.flags & FOCUSED) focused = element
+      this.#known.set(node.id, { ...node, element })
+    }
+    attribute(this.#input, 'aria-activedescendant', focused?.id)
+    if (said.length) this.#words.textContent = said.join('\n')
+  }
+}
+
+/** The nodes in the bytes that `AccessBytes` of organza-shell makes, and says what they are. */
+function readNodes(bytes) {
+  const numbers = new DataView(bytes.buffer, bytes.byteOffset, bytes.length)
+  const count = numbers.getUint32(0, true)
+  let end = 4 + 64 * count
+  const text = size => decoder.decode(bytes.slice(end, end += size))
+  return Array.from({ length: count }, (_, i) => {
+    const whole = Array.from({ length: 16 }, (_, n) => numbers.getInt32(4 + 64 * i + 4 * n, true))
+    const [x, y, width, height, now, min, max] =
+      Array.from({ length: 7 }, (_, n) => numbers.getFloat32(4 + 64 * i + 4 * (n + 6), true))
+    const [low, high, parent, role, flags, index] = whole
+    const [label, value, help] = whole.slice(13).map(text)
+    return { id: `organza-${low}-${high}`, low, high, parent, role, flags, index, x, y, width, height, now, min, max, label,
+      value, help }
+  })
+}
+
+/** Gives an element an attribute, or takes it away. */
+function attribute(element, name, value) {
+  if (value === undefined || value === null || value === '') element.removeAttribute(name)
+  else if (element.getAttribute(name) !== String(value)) element.setAttribute(name, value)
+}
+
+/** Makes an element what its node is. */
+function dress(element, node, parent) {
+  const { role, flags } = node
+  const has = bit => (flags & bit) !== 0
+  const place = { left: node.x - (parent?.x ?? 0), top: node.y - (parent?.y ?? 0), width: node.width, height: node.height }
+  for (const [side, length] of Object.entries(place)) element.style[side] = `${length}px`
+  // A finger that looks for something does not find what is scrolled away.
+  element.style.pointerEvents = has(AWAY) ? 'none' : 'auto'
+  // Its value is its text for these, as the text of a run is.
+  const holds = [CHOICE, FIELD, AREA].includes(role)
+  const text = role === TEXT ? node.label : node.value
+  if ((role === TEXT || holds) && element.textContent !== text) element.textContent = text
+  const set = (name, value) => attribute(element, `aria-${name}`, value)
+  if (role !== TEXT) set('label', node.label)
+  set('description', [holds || has(HAS_NUMBER) ? '' : node.value, node.help].filter(Boolean).join(', '))
+  set('disabled', has(DISABLED) || null)
+  set('expanded', has(OPENS) ? has(OPEN) : null)
+  set('posinset', node.index >= 0 ? node.index + 1 : null)
+  set('current', ROLES[role] === 'listitem' && has(SELECTED) ? true : null)
+  set('modal', role === DIALOG || null)
+  set('multiline', role === AREA || null)
+  set('haspopup', role === CHOICE ? 'listbox' : null)
+  set('level', role === HEADING ? 2 : null)
+  if (ROLES[role] === 'tab') set('selected', has(ON))
+  else if (has(TOGGLES)) {
+    // Of the items of a menu only some are on or off.
+    if (ROLES[role] === 'menuitem') attribute(element, 'role', 'menuitemcheckbox')
+    set('checked', has(ON))
+  }
+  if (!has(HAS_NUMBER)) return
+  const words = String(Number(node.now.toFixed(2)))
+  if (role === SLIDER) {
+    const { min, max, now } = node
+    Object.assign(element, { min, max, step: (max - min) / 100 || 1, value: now })
+    set('valuetext', words)
+  } else {
+    for (const [name, number] of [['valuemin', node.min], ['valuemax', node.max], ['valuenow', node.now]]) set(name, number)
+  }
+}
+
 /** What takes the keys and the texts for the canvas: an input that nobody sees, at the place of the caret. */
 function hiddenInput(canvas) {
   const input = document.createElement('textarea')
@@ -519,6 +691,7 @@ export async function start(canvas, address) {
   const notices = []
   let program
   let events
+  let readers
 
   const calls = {
     instances: size => painter.instances(size),
@@ -567,10 +740,17 @@ export async function start(canvas, address) {
   // One frame or one rest is asked for at a time.
   let frame = 0
   let rest = 0
+  let finding = 0
+  let drawn = 0
   const step = () => {
     frame = 0
     const wait = program.organza_step()
     look()
+    if (drawn !== painter.frames) {
+      drawn = painter.frames
+      // A reader does not need each frame.
+      finding ||= setTimeout(() => { finding = 0; readers.look() }, 100)
+    }
     while (notices.length) notify(notices.shift())
     if (wait === 0) schedule()
     else if (wait > 0) rest = setTimeout(schedule, wait)
@@ -590,7 +770,7 @@ export async function start(canvas, address) {
     const now = [cursor, takesText, x, y, height].join()
     if (seen === now) return
     seen = now
-    canvas.style.cursor = CURSORS[cursor]
+    readers.layer.style.cursor = CURSORS[cursor]
     input.inputMode = takesText ? 'text' : 'none'
     input.style.transform = `translate(${canvas.offsetLeft + x}px, ${canvas.offsetTop + y}px)`
     input.style.height = `${height || 1}px`
@@ -599,6 +779,7 @@ export async function start(canvas, address) {
   const resize = (width, height) => {
     [canvas.width, canvas.height] = [Math.max(1, width), Math.max(1, height)]
     program.organza_resize(width, height, devicePixelRatio)
+    readers.place(canvas)
     schedule()
   }
 
@@ -623,8 +804,9 @@ export async function start(canvas, address) {
   letters.forget()
   program = instance.exports
   prepare()
-  events = new Events(canvas, input, program, () => (look(), schedule()))
-  canvas.style.touchAction = 'none'
+  const after = () => (look(), schedule())
+  readers = new Readers(canvas, input, program, memory, after)
+  events = new Events(readers.layer, input, program, after)
   new ResizeObserver(([entry]) => {
     // Safari does not say how many device pixels there are.
     const [exact] = entry.devicePixelContentBoxSize ?? []

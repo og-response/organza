@@ -268,6 +268,15 @@ impl Ui {
         })
     }
 
+    /// Scrolls each scroll container around the node until the node is inside
+    /// it, as a screen reader wants for the node it has come to. The focus stays
+    /// where it is. Returns whether the node is in the access tree.
+    pub fn access_show(&mut self, id: NodeId) -> bool {
+        let Some(n) = self.listed_with(id, |_| true) else { return false };
+        self.scroll_into_view(n);
+        true
+    }
+
     /// Replaces the whole text of a text input in the access tree, as typing
     /// does: the caret goes to the end and `on_change` is called once when the
     /// text changed. Returns whether the input is in the tree and not disabled.

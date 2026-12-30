@@ -692,3 +692,28 @@ fn a_changed_tab_index_changes_where_tab_stops() {
     ui.focus_next();
     assert_eq!(ui.focused(), Some(ids[1]), "it is the only stop");
 }
+
+#[test]
+fn a_node_that_a_screen_reader_comes_to_is_scrolled_into_view_and_the_focus_stays() {
+    let (area, last, button) = (Slot::default(), Slot::default(), Slot::default());
+    let rows = (0..10).map(|i| div().h(20.).flex_shrink_0().child(text(format!("Row {i}"))));
+    let rows = div().flex_col().children(rows).child(text("Last").slot(&last));
+    let mut ui = ui_of(
+        div()
+            .flex_col()
+            .child(div().focusable().role(Role::Button).slot(&button))
+            .child(div().h(40.).w(100.).overflow_y_scroll().slot(&area).child(rows)),
+    );
+    let (area, last, button) = (area.get().unwrap(), last.get().unwrap(), button.get().unwrap());
+    ui.focus(button);
+    assert_eq!(ui.seen_bounds(last), None, "it is below what the area shows");
+    assert!(ui.access_show(last));
+    ui.prepare();
+    assert_eq!(ui.seen_bounds(last), ui.drawn_bounds(last));
+    let (seen, around) = (ui.bounds(last).unwrap(), ui.bounds(area).unwrap());
+    assert!(ui.scroll_y(area).unwrap() > 0.);
+    assert!(seen.y >= around.y && seen.y + seen.h <= around.y + around.h + 0.5, "{seen:?} in {around:?}");
+    assert_eq!(ui.focused(), Some(button));
+    ui.remove(last);
+    assert!(!ui.access_show(last));
+}

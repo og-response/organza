@@ -952,6 +952,24 @@ impl Ui {
         self.map_drawn(n, self.bounds(id)?)
     }
 
+    /// The part of [`Ui::drawn_bounds`] that is inside of the window and of all
+    /// the scroll containers and other clipping nodes around the node. None when
+    /// nothing is left, as for a row that is scrolled away.
+    pub fn seen_bounds(&self, id: NodeId) -> Option<Rect> {
+        let mut seen = self.drawn_bounds(id)?.intersect(&Rect::new(0., 0., self.viewport.w, self.viewport.h));
+        let mut around = self.nodes[self.resolve(id)? as usize].parent;
+        while around != NONE {
+            let node = &self.nodes[around as usize];
+            if node.clips() && around != self.root {
+                let at = self.bounds(self.id(around))?;
+                let inside = node.padding_box(Point { x: at.x, y: at.y });
+                seen = seen.intersect(&self.map_drawn(around, inside)?);
+            }
+            around = node.parent;
+        }
+        (seen.w > 0. && seen.h > 0.).then_some(seen)
+    }
+
     /// Maps the box `r`, given in the layout frame of node `n`, through the
     /// base transforms of `n` and of its ancestors, from `n` upwards, and gives
     /// the smallest upright box around it. Each centre is the untransformed
