@@ -418,12 +418,6 @@ float pixels_across(Pixel v, float2 right, float2 down) {
     return 1.0 / max(length(float2(dot(across, right), dot(across, down))), 1e-6);
 }
 
-// The colour of `v` with its place in the texture moved by `by`.
-float4 textured(Pixel v, float2 by) {
-    v.at.zw += by;
-    return shade(v);
-}
-
 // How much of the pixel the clip of a turned call leaves. On each axis that is no
 // more than the clip is wide, as the two smoothed edges of a thin one would leave half.
 // `scale` is how many device pixels one pixel of the layer is on each axis.
@@ -441,20 +435,26 @@ float4 ps(Pixel v) : SV_Target {
     float4 right = float4(ddx(v.world), ddx(v.at.zw));
     float4 down = float4(ddy(v.world), ddy(v.at.zw));
     float2 scale = v.box.w;
-    float4 color;
-    [branch] if (v.cut < 2u) {
-        color = shade(v);
-    } else {
+    float2 uv = v.at.zw;
+    float2 by = 0.0;
+    int places = 1;
+    [branch] if (v.cut >= 2u) {
         v.box.w = pixels_across(v, right.xy, down.xy);
         scale = 1.0 / max(float2(length(float2(right.x, down.x)), length(float2(right.y, down.y))), 1e-6);
-        [branch] if (v.kind == 1u || v.kind == 7u || v.kind == 8u) {
+        if (v.kind == 1u || v.kind == 7u || v.kind == 8u) {
             // The texture is drawn smaller the further away it is, so more than one place of it is read for a pixel.
-            color = 0.25 * (textured(v, 0.125 * right.zw + 0.375 * down.zw) + textured(v, 0.375 * right.zw - 0.125 * down.zw)
-                + textured(v, -0.125 * right.zw - 0.375 * down.zw) + textured(v, -0.375 * right.zw + 0.125 * down.zw));
-        } else {
-            color = shade(v);
+            places = 4;
+            by = float2(0.125, 0.375);
         }
     }
+    // A loop, so that the shader holds `shade` once.
+    float4 color = 0.0;
+    [loop] for (int k = 0; k < places; k++) {
+        v.at.zw = uv + by.x * right.zw + by.y * down.zw;
+        color += shade(v);
+        by = float2(by.y, -by.x);
+    }
+    color /= float(places);
     return color * ((v.cut & 1u) != 0u ? cut_coverage(v, scale) : 1.0);
 #else
     return shade(v);

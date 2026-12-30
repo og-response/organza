@@ -453,13 +453,6 @@ fn pixels_across(v: TurnedPixel, right: vec2<f32>, down: vec2<f32>) -> f32 {
     return 1.0 / max(length(vec2<f32>(dot(across, right), dot(across, down))), 1e-6);
 }
 
-// The colour of `v` with its place in the texture moved by `by`.
-fn textured(v: Pixel, by: vec2<f32>) -> vec4<f32> {
-    var p = v;
-    p.at = vec4<f32>(v.at.xy, v.at.zw + by);
-    return shade(p);
-}
-
 // How much of the pixel the clip of a turned call leaves. On each axis that is no
 // more than the clip is wide, as the two smoothed edges of a thin one would leave half.
 // `scale` is how many device pixels one pixel of the layer is on each axis.
@@ -481,25 +474,29 @@ fn shape_turned(v: TurnedPixel) -> @location(0) vec4<f32> {
     let right = vec4<f32>(dpdx(v.world), dpdx(v.at.zw));
     let down = vec4<f32>(dpdy(v.world), dpdy(v.at.zw));
     var p = Pixel(v.pos, v.color, v.at, v.box, v.radii, v.border_color, v.kind, v.inner, v.extra);
-    if (v.cuts < 2u) {
-        let color = shade(p);
-        if (v.cuts == 0u) {
-            return color;
+    var scale = vec2<f32>(v.box.w);
+    var by = vec2<f32>(0.0);
+    var places = 1;
+    if (v.cuts >= 2u) {
+        p.box.w = pixels_across(v, right.xy, down.xy);
+        let step = vec2<f32>(length(vec2<f32>(right.x, down.x)), length(vec2<f32>(right.y, down.y)));
+        scale = 1.0 / max(step, vec2<f32>(1e-6));
+        if (v.kind == 1u || v.kind == 7u || v.kind == 8u) {
+            // The texture is drawn smaller the further away it is, so more than one place of it is read for a pixel.
+            places = 4;
+            by = vec2<f32>(0.125, 0.375);
         }
-        return color * cut_coverage(v, vec2<f32>(v.box.w));
     }
-    p.box.w = pixels_across(v, right.xy, down.xy);
-    var color: vec4<f32>;
-    if (v.kind == 1u || v.kind == 7u || v.kind == 8u) {
-        // The texture is drawn smaller the further away it is, so more than one place of it is read for a pixel.
-        color = 0.25 * (textured(p, 0.125 * right.zw + 0.375 * down.zw) + textured(p, 0.375 * right.zw - 0.125 * down.zw)
-            + textured(p, -0.125 * right.zw - 0.375 * down.zw) + textured(p, -0.375 * right.zw + 0.125 * down.zw));
-    } else {
-        color = shade(p);
+    // A loop, so that the shader holds `shade` once.
+    var color = vec4<f32>(0.0);
+    for (var k = 0; k < places; k++) {
+        p.at = vec4<f32>(v.at.xy, v.at.zw + by.x * right.zw + by.y * down.zw);
+        color += shade(p);
+        by = vec2<f32>(by.y, -by.x);
     }
-    if (v.cuts == 2u) {
+    color /= f32(places);
+    if ((v.cuts & 1u) == 0u) {
         return color;
     }
-    let scale = vec2<f32>(length(vec2<f32>(right.x, down.x)), length(vec2<f32>(right.y, down.y)));
-    return color * cut_coverage(v, 1.0 / max(scale, vec2<f32>(1e-6)));
+    return color * cut_coverage(v, scale);
 }
