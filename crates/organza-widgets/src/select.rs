@@ -202,7 +202,7 @@ fn is_letter_or_digit(name: &str) -> bool {
 }
 
 /// A chevron that points down, drawn in the canvas it fills.
-fn chevron(c: &mut Canvas, color: Color) {
+pub(crate) fn chevron(c: &mut Canvas, color: Color) {
     let (w, h) = (c.size.w, c.size.h);
     c.polyline(&[point(0., h * 0.2), point(w * 0.5, h * 0.8), point(w, h * 0.2)], 1.5, color);
 }

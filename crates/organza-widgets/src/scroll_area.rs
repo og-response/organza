@@ -29,7 +29,15 @@ impl Theme {
     /// cuts what is drawn outside its box, so give its content 4 px of padding
     /// to show the focus rings at its edge.
     pub fn scroll_area(&self, content: El) -> El {
-        let (view, thumb) = (Slot::default(), Slot::default());
+        let view = Slot::default();
+        let viewport = div().slot(&view).flex_1().min_w_0().min_h_0().overflow_y_scroll().child(content);
+        self.thumbed(&view, viewport)
+    }
+
+    /// Puts a thumb at the right of `viewport`, a box that scrolls down and
+    /// that `view` holds.
+    pub(crate) fn thumbed(&self, view: &Slot, viewport: El) -> El {
+        let (view, thumb) = (view.clone(), Slot::default());
         let drag: Rc<Cell<Option<(f32, f32)>>> = Rc::new(Cell::new(None));
         let thumb_el = div()
             .slot(&thumb)
@@ -39,17 +47,10 @@ impl Theme {
             .h(MIN_THUMB)
             .rounded(THUMB / 2.)
             .bg(self.muted.opacity(0.6));
-        let viewport = div()
-            .slot(&view)
-            .flex_1()
-            .min_w_0()
-            .min_h_0()
-            .overflow_y_scroll()
-            .on_scroll_metrics({
-                let thumb = thumb.clone();
-                move |ui, _, m| place_thumb(ui, thumb.get(), m)
-            })
-            .child(content);
+        let viewport = viewport.on_scroll_metrics({
+            let thumb = thumb.clone();
+            move |ui, _, m| place_thumb(ui, thumb.get(), m)
+        });
         let track = div()
             .w(TRACK)
             .on_drag({

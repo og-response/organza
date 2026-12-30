@@ -1,7 +1,13 @@
-//! Ready-made widgets for Organza: buttons, text fields, checkboxes, switches,
-//! sliders, select menus, dialogs, tooltips and scroll areas, all drawn from a
-//! [`Theme`]. Each widget is a method of `Theme` that returns a [`organza::El`],
-//! so the app can chain more builders on it, such as `on_click`.
+//! Ready-made widgets for Organza, all drawn from a [`Theme`]: buttons, icon
+//! buttons, text fields, text areas, checkboxes, switches, radio groups,
+//! segmented controls, sliders, select menus, comboboxes, number fields,
+//! calendars, date pickers, tabs, accordions, split panes, cards, dividers,
+//! progress bars, meters, spinners and scroll areas. Badges, key caps, avatars,
+//! callouts, skeletons and empty states only show something, and are not used.
+//! Each is a method of `Theme` that returns a [`organza::El`], so the app can
+//! chain more builders on it, such as `on_click`. A [`Table`] and a [`Tree`]
+//! are handles with an `el` for the page. Menus, command palettes, dialogs, popovers,
+//! drawers and [`Toasts`] open over the page. A widget at rest asks for no frame.
 //!
 //! ```
 //! use organza::{Ui, div, size, text::FakeText};
@@ -20,41 +26,74 @@
 #![warn(missing_docs)]
 #![forbid(unsafe_code)]
 
+mod badge;
 mod button;
+mod calendar;
 mod callback;
+mod callout;
+mod card;
+mod choice;
+mod combobox;
+mod date;
 mod dialog;
+mod drawer;
+mod empty;
+mod find;
 mod menu;
+mod meter;
+mod number;
 mod outline;
+mod palette;
+mod popover;
+mod progress;
+mod radio;
+mod rows;
 mod scroll_area;
+mod section;
+mod segmented;
 mod select;
 mod slider;
+mod split;
+mod table;
+mod tabs;
 mod text_field;
 mod theme;
+mod toast;
 mod toggle;
 mod tooltip;
+mod tree;
 mod value;
 
 #[cfg(test)]
 mod access_tests;
 #[cfg(test)]
+mod cost_tests;
+#[cfg(test)]
 mod props;
 #[cfg(test)]
 mod test_support;
 
+pub use calendar::CalendarOptions;
+pub use callout::Tone;
+pub use date::Date;
+pub use drawer::DrawerSide;
+pub use table::{Column, Table};
 pub use theme::Theme;
+pub use toast::Toasts;
+pub use tree::{Tree, TreeItem};
 pub use value::Value;
 
 #[cfg(test)]
 mod keyboard_tests {
     use organza::{Slot, div};
 
-    use crate::Theme;
     use crate::test_support::*;
+    use crate::{CalendarOptions, Column, Theme, TreeItem};
 
     #[test]
     fn tab_reaches_every_widget_in_order_and_each_shows_the_focus_colour() {
         let theme = Theme::light();
-        let slots: Vec<Slot> = (0..6).map(|_| Slot::default()).collect();
+        let slots: Vec<Slot> = (0..7).map(|_| Slot::default()).collect();
         let page = div()
             .flex_col()
             .gap(8.)
@@ -63,9 +102,29 @@ mod keyboard_tests {
             .child(theme.checkbox("Notify", false, |_, _| {}).slot(&slots[2]))
             .child(theme.switch(false, |_, _| {}).slot(&slots[3]))
             .child(theme.slider(0.5, |_, _| {}).slot(&slots[4]))
-            .child(theme.select(&["A", "B"], 0, |_, _| {}).slot(&slots[5]));
+            .child(theme.select(&["A", "B"], 0, |_, _| {}).slot(&slots[5]))
+            // These have their stop within them.
+            .child(theme.tabs([("A", div()), ("B", div())], 1, |_, _| {}))
+            .child(theme.segmented(&["A", "B"], 1, |_, _| {}))
+            .child(theme.radio_group(&["A", "B"], 1, |_, _| {}))
+            .child(theme.disclosure("More", div(), false, |_, _| {}))
+            .child(theme.number_field(1., 0. ..=9., 1., |_, _| {}))
+            .child(theme.combobox(&["A", "B"], 0, |_, _| {}))
+            .child(theme.date_picker(None, &CalendarOptions::default(), |_, _| {}))
+            .child(theme.split_row(div(), div(), 90., 50. ..=200., |_, _| {}).h(20.))
+            .child(theme.table([Column::new("A", 90.)], 3, |_, _| String::new()).el().h(80.))
+            .child(theme.tree([TreeItem::new(1, "A")]).el().h(40.))
+            .child(theme.icon_button(an_icon(), "Close"))
+            .child(theme.text_area("").min_h(30.))
+            .child(theme.button("Last").slot(&slots[6]));
         let mut ui = ui_with(page);
-        for slot in &slots {
+        for (i, slot) in slots.iter().enumerate() {
+            if i == 6 {
+                for _ in 0..12 {
+                    tab(&mut ui);
+                    assert!(focus_drawn(&ui, theme.focus), "each of the twelve has one stop, which shows the focus");
+                }
+            }
             tab(&mut ui);
             let id = slot.get().expect("mounted");
             assert_eq!(ui.focused(), Some(id));

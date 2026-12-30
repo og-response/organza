@@ -1,4 +1,4 @@
-//! Single-line text fields: a text input with a border and a focus border.
+//! Text fields and text areas: a text input with a border and a focus border.
 
 use organza::text::TextStyle;
 use organza::{El, text_input};
@@ -9,6 +9,8 @@ use crate::Theme;
 const PADDING: f32 = 8.;
 /// The border's width, in logical pixels.
 const BORDER: f32 = 1.;
+/// The lines that an empty text area has room for.
+const LINES: f32 = 3.;
 /// The share of the focus colour that fills selected text.
 const SELECTED: f32 = 0.3;
 
@@ -20,10 +22,8 @@ impl Theme {
     /// filled with the focus colour at 30 %. Chain
     /// `placeholder`, `on_change` and `on_submit` on it.
     pub fn text_field(&self, initial: &str) -> El {
-        let line =
-            TextStyle { size: self.text_size, ..Default::default() }.line_height_px() + 2. * PADDING + 2. * BORDER;
         text_input(initial)
-            .min_h(line)
+            .min_h(self.room_for(1.))
             .w(200.)
             .px(10.)
             .py(PADDING)
@@ -36,6 +36,22 @@ impl Theme {
             .selection_color(self.focus.opacity(SELECTED))
             .text_size(self.text_size)
             .text_color(self.text)
+    }
+
+    /// A field for several lines of `initial` text, 320 px wide unless the app
+    /// sets a width. Enter starts a new line. It has room for three lines and
+    /// grows with its text: give it a `max_h` from which on it scrolls, an `h`
+    /// that it keeps, or a `min_h` for fewer lines. Chain `enter_submits` for a
+    /// chat, where Enter sends and Shift-Enter starts a line. The rest is as in
+    /// [`Theme::text_field`].
+    pub fn text_area(&self, initial: &str) -> El {
+        self.text_field(initial).multiline().min_h(self.room_for(LINES)).w(320.)
+    }
+
+    /// The height of a field with room for `lines`.
+    fn room_for(&self, lines: f32) -> f32 {
+        let line = TextStyle { size: self.text_size, ..Default::default() }.line_height_px();
+        lines * line + 2. * PADDING + 2. * BORDER
     }
 }
 
@@ -117,6 +133,40 @@ mod tests {
         assert!(border_is(&ui, field, theme.muted));
         tab(&mut ui);
         assert!(border_is(&ui, field, theme.focus), "the focus border wins over the hover border");
+    }
+
+    #[test]
+    fn a_text_area_has_room_for_three_lines_and_grows_up_to_its_max_h() {
+        let theme = Theme::light();
+        let line = theme.room_for(2.) - theme.room_for(1.);
+        let height = |ui: &organza::Ui| ui.layout_size(child(ui, widget(ui), 0)).map_or(0., |s| s.h);
+        let mut ui = ui_with(organza::div().flex_col().child(theme.text_area("One").max_h(theme.room_for(5.))));
+        assert_eq!(height(&ui), theme.room_for(3.));
+        tab(&mut ui);
+        for (lines, high) in [(2., 3.), (3., 3.), (4., 4.), (5., 5.), (6., 5.)] {
+            ui.edit(EditCommand::Enter);
+            ui.prepare();
+            assert!((height(&ui) - theme.room_for(high)).abs() < 0.1 * line, "{lines} lines: {}", height(&ui));
+        }
+        let field = child(&ui, widget(&ui), 0);
+        assert_eq!(ui.input_text(field), Some("One\n\n\n\n\n"));
+        let ui = ui_with(organza::div().flex_col().child(theme.text_area(&"One\n".repeat(9)).h(120.)));
+        assert_eq!(height(&ui), 120., "a height that the app sets stays");
+    }
+
+    #[test]
+    fn a_text_area_is_one_for_a_screen_reader_and_enter_may_send() {
+        let (theme, log) = (Theme::light(), Log::default());
+        let mut sent = logging(&log);
+        let area = theme.text_area("Hi").enter_submits().access_label("Note");
+        let mut ui = ui_with(area.on_submit(move |ui, _| sent(ui, ())));
+        let node = &ui.access_tree()[0];
+        assert_eq!((node.role, node.label.as_str(), node.focusable), (organza::Role::TextArea, "Note", true));
+        assert_eq!(node.value, organza::AccessValue::Text("Hi".into()));
+        tab(&mut ui);
+        assert!(border_is(&ui, widget(&ui), theme.focus));
+        ui.edit(EditCommand::Enter);
+        assert_eq!(log.borrow().len(), 1);
     }
 
     #[test]

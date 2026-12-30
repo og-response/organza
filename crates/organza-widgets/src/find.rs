@@ -1,0 +1,252 @@
+//! Finding names by a few letters, and the list of those found: what the
+//! combobox and the command palette share.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use organza::{Canvas, El, Key, Role, Slot, Ui, canvas, div, text};
+
+use crate::Theme;
+use crate::rows::{self, Listed, Rows};
+use crate::toggle::check_mark;
+
+/// The height of a row.
+pub(crate) const ROW: f32 = 32.;
+/// The space around the rows.
+pub(crate) const INSET: f32 = 4.;
+/// The side of the check mark.
+const MARK: f32 = 14.;
+
+/// A name to find, with what stands at its right.
+pub(crate) struct Name {
+    pub text: String,
+    /// The name in small letters.
+    small: String,
+    pub key: String,
+    pub danger: bool,
+}
+
+impl Name {
+    pub fn new(text: &str) -> Name {
+        Name { text: text.to_string(), small: text.to_lowercase(), key: String::new(), danger: false }
+    }
+
+    /// How well the name fits `words`, which are in small letters: 0 for the best.
+    /// None when one of them is not in it.
+    fn rank(&self, words: &[&str]) -> Option<u8> {
+        let mut worst = 0;
+        for word in words {
+            let at = self.small.find(word)?;
+            let starts = |at: usize| !self.small[..at].ends_with(char::is_alphanumeric);
+            worst = worst.max(match at {
+                0 => 0,
+                at if starts(at) => 1,
+                // A later place may start a word.
+                _ if self.small.match_indices(word).any(|(at, _)| starts(at)) => 1,
+                _ => 2,
+            });
+        }
+        Some(worst)
+    }
+}
+
+/// The names that `query` finds, the best first and else in their order. An empty one finds all.
+fn search(names: &[Name], query: &str) -> Vec<usize> {
+    let query = query.to_lowercase();
+    let words: Vec<&str> = query.split_whitespace().collect();
+    let mut found: Vec<(u8, usize)> =
+        names.iter().enumerate().filter_map(|(i, name)| Some((name.rank(&words)?, i))).collect();
+    found.sort_unstable();
+    found.into_iter().map(|(_, i)| i).collect()
+}
+
+/// The parts of a row.
+pub(crate) struct Parts {
+    title: Slot,
+    key: Slot,
+    mark: Slot,
+}
+
+/// What runs with the place of the name that is taken.
+type Take = Box<dyn Fn(&mut Ui, usize)>;
+
+/// A list of the names found, of which the one that Enter takes is filled.
+pub(crate) struct Found {
+    theme: Theme,
+    names: Rc<[Name]>,
+    hits: RefCell<Vec<usize>>,
+    rows: Rows<Parts>,
+    /// The name with a check mark.
+    marked: Option<usize>,
+    /// What a screen reader says as the filled row changes: the focus stays in the field.
+    said: Slot,
+    take: Take,
+}
+
+impl Listed for Found {
+    type Parts = Parts;
+
+    fn rows(&self) -> &Rows<Parts> {
+        &self.rows
+    }
+
+    fn make(&self) -> (El, Parts) {
+        let parts = Parts { title: Slot::default(), key: Slot::default(), mark: Slot::default() };
+        let ink = self.theme.text;
+        let row = div()
+            .flex_row()
+            .items_center()
+            .gap(12.)
+            .px(8.)
+            .child(rows::label(&self.theme, &parts.title).flex_1())
+            .when(self.marked.is_some(), |row| {
+                let mark = canvas(move |c: &mut Canvas| check_mark(c, ink)).slot(&parts.mark);
+                row.child(mark.flex_shrink_0().size(MARK))
+            })
+            .when(self.names.iter().any(|name| !name.key.is_empty()), |row| {
+                row.child(rows::label(&self.theme, &parts.key).flex_shrink_0().text_color(self.theme.muted))
+            });
+        (row, parts)
+    }
+
+    fn fill(&self, ui: &mut Ui, parts: &Parts, index: usize) {
+        let Some(&hit) = self.hits.borrow().get(index) else { return };
+        let name = &self.names[hit];
+        if let Some(title) = parts.title.get() {
+            ui.set_text(title, &name.text);
+            ui.set_text_color(title, if name.danger { self.theme.danger } else { self.theme.text });
+        }
+        if let Some(key) = parts.key.get() {
+            ui.set_text(key, &name.key);
+        }
+        if let Some(mark) = parts.mark.get() {
+            ui.set_opacity(mark, if self.marked == Some(hit) { 1. } else { 0. });
+        }
+    }
+
+    fn press(self: &Rc<Self>, ui: &mut Ui, index: usize, _: u32) {
+        let hit = self.hits.borrow().get(index).copied();
+        if let Some(hit) = hit {
+            (self.take)(ui, hit);
+        }
+    }
+}
+
+impl Found {
+    /// All of `names`, with the row of `marked` filled, or the first one. `take` runs with the
+    /// one that is taken. The list keeps `take`, so it must not keep the list.
+    pub fn new(
+        theme: &Theme,
+        names: Rc<[Name]>,
+        marked: Option<usize>,
+        take: impl Fn(&mut Ui, usize) + 'static,
+    ) -> Rc<Found> {
+        let marked = marked.filter(|&marked| marked < names.len());
+        let hits: Vec<usize> = (0..names.len()).collect();
+        let rows = Rows::new(theme, ROW, INSET, hits.len(), (!hits.is_empty()).then(|| marked.unwrap_or(0)));
+        Rc::new(Found {
+            theme: theme.clone(),
+            hits: RefCell::new(hits),
+            names,
+            rows,
+            marked,
+            said: Slot::default(),
+            take: Box::new(take),
+        })
+    }
+
+    /// The rows, with a thumb, and the words for a screen reader.
+    pub fn el(self: &Rc<Self>) -> El {
+        let said = text("").slot(&self.said).role(Role::Status).access_label("").absolute().size(1.).opacity(0.);
+        self.theme.thumbed(&self.rows.view, rows::view(self)).relative().child(said)
+    }
+
+    /// How high the list is with all that it has found.
+    pub fn height(&self) -> f32 {
+        self.hits.borrow().len() as f32 * ROW + 2. * INSET
+    }
+
+    /// Finds the names that fit `query` and fills the best one.
+    pub fn find(self: &Rc<Self>, ui: &mut Ui, query: &str) {
+        let hits = search(&self.names, query);
+        let count = hits.len();
+        *self.hits.borrow_mut() = hits;
+        rows::reset(self, ui, count, Some(0));
+        if count > 0 {
+            rows::choose(self, ui, Some(0));
+        }
+        self.say(ui);
+    }
+
+    /// Scrolls the filled row into view, when the list has just opened.
+    pub fn reveal(self: &Rc<Self>, ui: &mut Ui) {
+        rows::update(self, ui);
+        rows::choose(self, ui, self.rows.at());
+        self.say(ui);
+    }
+
+    /// Down, Up, Page Down and Page Up fill another row, past an end the other one, and Enter takes the filled one.
+    /// The other keys belong to the field.
+    pub fn key(self: &Rc<Self>, ui: &mut Ui, key: &Key) -> bool {
+        let count = self.hits.borrow().len();
+        let at = self.rows.at();
+        match key.name.as_str() {
+            "enter" => match at {
+                Some(at) => self.press(ui, at, 1),
+                None => return false,
+            },
+            "down" | "up" | "pagedown" | "pageup" => {
+                let round = match (key.name.as_str(), at) {
+                    ("down", Some(at)) if at + 1 == count => Some(0),
+                    ("up", Some(0)) => Some(count - 1),
+                    _ => self.rows.step(key),
+                };
+                if let Some(to) = round {
+                    rows::choose(self, ui, Some(to));
+                    self.say(ui);
+                }
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    fn say(&self, ui: &mut Ui) {
+        let hits = self.hits.borrow();
+        let words =
+            self.rows.at().and_then(|at| hits.get(at)).map_or(String::new(), |&hit| self.names[hit].text.clone());
+        if let Some(said) = self.said.get() {
+            ui.set_access(said, |a| a.label = Some(words));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn found(names: &[&str], query: &str) -> Vec<String> {
+        let names: Vec<Name> = names.iter().map(|name| Name::new(name)).collect();
+        search(&names, query).into_iter().map(|i| names[i].text.clone()).collect()
+    }
+
+    #[test]
+    fn a_name_that_starts_with_the_letters_comes_before_one_that_only_holds_them() {
+        let names = ["Reopen", "Never", "Open file", "File: open"];
+        assert_eq!(found(&names, "open"), ["Open file", "File: open", "Reopen"]);
+    }
+
+    #[test]
+    fn the_words_may_stand_in_any_order_and_all_must_be_there() {
+        let names = ["Open file", "Open folder", "Close file"];
+        assert_eq!(found(&names, "FILE op"), ["Open file"]);
+        assert_eq!(found(&names, "  "), names, "nothing typed finds all in their order");
+        assert!(found(&names, "print").is_empty());
+    }
+
+    #[test]
+    fn letters_of_other_alphabets_are_found_whatever_their_case() {
+        assert_eq!(found(&["Москва", "Омск", "Čačak"], "мос"), ["Москва"]);
+        assert_eq!(found(&["Москва", "Омск", "Čačak"], "ČA"), ["Čačak"]);
+    }
+}

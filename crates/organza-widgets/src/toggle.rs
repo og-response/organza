@@ -11,7 +11,7 @@ use crate::value::Show;
 use crate::{Theme, Value};
 
 /// The check mark's stroke width, in logical pixels.
-const STROKE: f32 = 2.;
+pub(crate) const STROKE: f32 = 2.;
 /// The side of a switch's knob.
 const KNOB: f32 = 18.;
 /// The gap between a switch's knob and the edge of its pill, on every side.

@@ -4,7 +4,7 @@ use organza::style::LengthPercentageAuto;
 use organza::{Color, El, Handler, NodeId, Overlay, Role, Ui, div, point};
 
 use crate::Theme;
-use crate::outline::move_focus;
+use crate::outline::focus_first;
 use crate::scroll_area::TRACK;
 
 /// The space between the content and the panel's edges, the scroll track included.
@@ -56,18 +56,6 @@ impl Theme {
 /// bottom share is taken by the scroll area's row, and the track by the area.
 fn inset(content: El) -> El {
     div().py(PADDING - RADIUS).pl(PADDING).pr(PADDING - TRACK).child(content)
-}
-
-/// Gives the focus to the first focusable node under `id` in tree order.
-/// Returns whether there was one.
-fn focus_first(ui: &mut Ui, id: NodeId) -> bool {
-    for child in ui.children(id) {
-        move_focus(ui, child);
-        if ui.focused() == Some(child) || focus_first(ui, child) {
-            return true;
-        }
-    }
-    false
 }
 
 #[cfg(test)]
