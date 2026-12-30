@@ -102,6 +102,7 @@ fn kind(node: &AccessNode) -> (u32, &'static str) {
         Role::RadioButton => (44, "radio button"),
         Role::Progress => (42, "progress bar"),
         Role::Status => (101, "notification"),
+        Role::PasswordField => (40, "password text"),
     }
 }
 
@@ -181,6 +182,7 @@ fn is_toggled(node: &AccessNode) -> Option<bool> {
     if let AccessValue::Toggled(on) = node.value { Some(on) } else { None }
 }
 
+/// Whether the node is an input whose text can be read. That of a password cannot, nor changed from here.
 fn is_input(node: &AccessNode) -> bool {
     matches!(node.role, Role::TextField | Role::TextArea)
 }
@@ -210,7 +212,8 @@ fn states_of(page: &Page, node: &AccessNode) -> Vec<State> {
     add(is_tab && is_toggled(node) == Some(true), &[State::Selected]);
     add(is_toggled(node) == Some(true) && node.role == Role::Switch, &[State::Pressed]);
     add(is_input(node), &[State::Editable, State::SelectableText]);
-    add(node.role == Role::TextField, &[State::SingleLine]);
+    add(node.role == Role::PasswordField, &[State::Editable]);
+    add(matches!(node.role, Role::TextField | Role::PasswordField), &[State::SingleLine]);
     add(node.role == Role::TextArea, &[State::MultiLine]);
     add(node.role == Role::Dialog, &[State::Modal]);
     add(node.role == Role::Slider, &[State::Horizontal]);

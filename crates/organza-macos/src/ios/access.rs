@@ -228,6 +228,7 @@ fn traits_of(node: &AccessNode, traits: Traits) -> usize {
         | Role::ListItem
         | Role::TextField
         | Role::TextArea
+        | Role::PasswordField
         | Role::TabList
         | Role::RadioGroup => {
             if node.can_press {

@@ -503,7 +503,7 @@ function macKey(name, keys, event) {
 /** The roles of Organza, in the order of its `Role`, in the words of ARIA. */
 const ROLES = ['group', 'button', 'checkbox', 'switch', 'slider', 'combobox', 'menu', 'menuitem', 'dialog', 'list',
   'listitem', 'img', null, 'heading', 'link', 'textbox', 'textbox', 'tablist', 'tab', 'radiogroup', 'radio',
-  'progressbar', 'group']
+  'progressbar', 'group', 'textbox']
 const [SLIDER, CHOICE, DIALOG, TEXT, HEADING, FIELD, AREA, STATUS] = [4, 5, 8, 12, 13, 15, 16, 22]
 /** What is so of a node, each a bit of one number. */
 const [FOCUSED, DISABLED, SELECTED, OPENS, OPEN, TOGGLES, ON, HAS_NUMBER, HAS_TEXT, AWAY] =

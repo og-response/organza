@@ -141,6 +141,7 @@ fn number_of(role: Role) -> u32 {
         Role::RadioButton => 20,
         Role::Progress => 21,
         Role::Status => 22,
+        Role::PasswordField => 23,
     }
 }
 

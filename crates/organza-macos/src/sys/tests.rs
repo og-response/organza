@@ -480,6 +480,7 @@ fn every_constant_string_is_the_one_its_name_says() {
         ("tab", "AXTabButton"),
         ("switch", "AXSwitch"),
         ("dialog", "AXDialog"),
+        ("password", "AXSecureTextField"),
         ("focus", "AXFocusedUIElementChanged"),
         ("layout", "AXLayoutChanged"),
         ("title", "AXTitleChanged"),

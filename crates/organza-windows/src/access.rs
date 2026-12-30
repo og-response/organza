@@ -476,7 +476,7 @@ fn kind(role: Role) -> (i32, &'static str) {
         Role::Text => (control::TEXT, "text"),
         Role::Heading => (control::TEXT, "heading"),
         Role::Link => (control::HYPERLINK, "link"),
-        Role::TextField | Role::TextArea => (control::EDIT, "textbox"),
+        Role::TextField | Role::TextArea | Role::PasswordField => (control::EDIT, "textbox"),
         Role::TabList => (control::TAB, "tablist"),
         Role::Tab => (control::TAB_ITEM, "tab"),
         Role::RadioGroup => (control::GROUP, "radiogroup"),
@@ -495,9 +495,14 @@ fn expansion(node: &AccessNode) -> i32 {
     if node.expanded == Some(true) { uia::EXPANDED } else { uia::COLLAPSED }
 }
 
-/// Whether a text is written in the node.
+/// Whether a text is written in the node that a client may read. A password is written too: see [`takes_text`].
 fn is_input(node: &AccessNode) -> bool {
     matches!(node.role, Role::TextField | Role::TextArea)
+}
+
+/// Whether a text is written in the node.
+fn takes_text(node: &AccessNode) -> bool {
+    is_input(node) || node.role == Role::PasswordField
 }
 
 /// Whether the node answers the pattern.
@@ -509,7 +514,7 @@ fn has_pattern(node: &AccessNode, pattern: i32) -> bool {
         }
         pattern::TOGGLE => toggled,
         pattern::RANGE_VALUE => matches!(node.value, AccessValue::Number { .. }),
-        pattern::VALUE => matches!(node.value, AccessValue::Text(_)) || is_input(node),
+        pattern::VALUE => matches!(node.value, AccessValue::Text(_)) || takes_text(node),
         pattern::TEXT => is_input(node),
         pattern::EXPAND_COLLAPSE => node.role == Role::PopUpButton || node.expanded.is_some(),
         pattern::WINDOW => node.role == Role::Dialog,
@@ -557,6 +562,7 @@ fn property_of(bridge: &Bridge, node: &AccessNode, property: i32) -> Variant {
         // A heading here has no level. The web takes one without for the second.
         (property::HEADING_LEVEL, _) if node.role == Role::Heading => Variant::number(HEADING_LEVEL_2),
         (property::LIVE_SETTING, _) if node.role == Role::Status => Variant::number(LIVE_POLITE),
+        (property::IS_PASSWORD, _) => Variant::flag(node.role == Role::PasswordField),
         (property::IS_DIALOG, _) => Variant::flag(node.role == Role::Dialog),
         (property::TOGGLE_STATE, AccessValue::Toggled(on)) => Variant::number(i32::from(*on)),
         (property::RANGE_VALUE, AccessValue::Number { now, .. }) => Variant::real(f64::from(*now)),
@@ -923,16 +929,18 @@ pattern_table! {
             element.act(|ui, id| ui.access_set_text(id, &text))
         }
         fn get_Value(element, out: *mut *mut u16) {
-            let text = element.node().map(|(_, node)| match node.value {
-                AccessValue::Text(text) => system_text(&text),
-                _ => system_text(""),
+            let text = element.node().and_then(|(_, node)| match node.value {
+                // The system wants an error here, and not an empty text.
+                _ if node.role == Role::PasswordField => Err(INVALID_OPERATION),
+                AccessValue::Text(text) => Ok(system_text(&text)),
+                _ => Ok(system_text("")),
             });
             // SAFETY: the system gives a place for the answer.
             unsafe { give(out, text) }
         }
         fn get_IsReadOnly(element, out: *mut i32) {
             // SAFETY: as above.
-            unsafe { give(out, element.node().map(|(_, node)| i32::from(!is_input(&node)))) }
+            unsafe { give(out, element.node().map(|(_, node)| i32::from(!takes_text(&node)))) }
         }
     }
 }

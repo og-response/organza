@@ -340,6 +340,29 @@ fn an_input_is_read_and_written_by_characters() {
 }
 
 #[test]
+fn nothing_of_a_password_is_read_copied_or_told() {
+    let mut stage = Stage::new(div().child(organza::text_input("s3cret").password().role(Role::TextField)));
+    let (field, id) = (stage.path(Role::PasswordField), stage.id(Role::PasswordField));
+    assert_eq!(stage.ask(&field, ACCESSIBLE, "GetRole", vec![]), [Value::U32(40)]);
+    assert_eq!(stage.ask(&field, ACCESSIBLE, "GetRoleName", vec![]), [text("password text")]);
+    let states = stage.states(&field);
+    let has = |state: State| states.contains(&(state as u32));
+    assert!(has(State::Editable) && has(State::SingleLine) && !has(State::SelectableText));
+    stage.ui.get_mut().copy_text("before");
+    let all = || vec![Value::I32(0), Value::I32(6)];
+    stage.refuses(&field, TEXT, "GetText", all(), No::Interface);
+    for member in ["CopyText", "CutText"] {
+        stage.refuses(&field, EDITABLE, member, all(), No::Interface);
+    }
+    let ui = stage.ui.get_mut();
+    assert_eq!(ui.input_text(id), Some("s3cret"));
+    ui.focus(id);
+    ui.edit(EditCommand::Paste);
+    assert_eq!(ui.input_text(id), Some("s3cretbefore"), "the clipboard is as it was");
+    assert_eq!(stage.told(), ["PasswordField StateChanged:focused 1 0 I32(0)"]);
+}
+
+#[test]
 fn the_letters_of_an_input_are_where_they_are_drawn_and_are_found_there() {
     let field = organza::text_input("\u{434}\u{430} yes no").multiline().absolute().left(10.).top(5.).w(60.).h(100.);
     let mut stage = Stage::new(div().size_full().child(field).child(words("label")));

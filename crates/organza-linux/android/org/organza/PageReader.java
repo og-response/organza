@@ -53,12 +53,13 @@ final class PageReader extends AccessibilityNodeProvider {
     private static final int TAB = 18;
     private static final int RADIO = 20;
     private static final int STATUS = 22;
+    private static final int PASSWORD = 23;
     /** The views that a service knows, for each role. It has words of its own for them. */
     private static final String[] VIEWS = {"view.ViewGroup", "widget.Button", "widget.CheckBox", "widget.Switch",
         "widget.SeekBar", "widget.Spinner", "widget.ListView", "view.View", "app.Dialog", "widget.ListView",
         "view.ViewGroup", "widget.ImageView", "widget.TextView", "widget.TextView", "widget.Button", "widget.EditText",
         "widget.EditText", "widget.TabWidget", "view.View", "widget.RadioGroup", "widget.RadioButton",
-        "widget.ProgressBar", "widget.TextView"};
+        "widget.ProgressBar", "widget.TextView", "widget.EditText"};
 
     private static final int FOCUSABLE = 1;
     private static final int FOCUSED = 1 << 1;
@@ -100,7 +101,7 @@ final class PageReader extends AccessibilityNodeProvider {
         }
 
         boolean takesText() {
-            return role == FIELD || role == AREA;
+            return role == FIELD || role == AREA || role == PASSWORD;
         }
 
         boolean isWhereIs(Node other) {
@@ -249,8 +250,11 @@ final class PageReader extends AccessibilityNodeProvider {
             info.setEditable(true);
             info.setMultiLine(node.role == AREA);
             info.setHintText(label);
-            info.setShowingHintText(node.value.isEmpty());
-            info.setText(node.value.isEmpty() ? label : node.value);
+            info.setPassword(node.role == PASSWORD);
+            // The page does not say what a password is, nor whether there is one.
+            boolean isHint = node.value.isEmpty() && node.role != PASSWORD;
+            info.setShowingHintText(isHint);
+            info.setText(isHint ? label : node.value);
         } else if (node.role == RUN || node.role == HEADING || node.role == STATUS) {
             info.setText(label);
         } else {

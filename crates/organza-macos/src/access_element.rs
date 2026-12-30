@@ -250,6 +250,8 @@ impl OrganzaAccessElement {
             "accessibilityIndex" => node.index.is_some(),
             "isAccessibilityExpanded" => node.expanded.is_some(),
             "setAccessibilityFocused:" => node.focusable,
+            // A password can be written, as a program that keeps passwords does, but nothing of it is read.
+            "setAccessibilityValue:" if node.role == Role::PasswordField => true,
             _ => matches!(node.role, Role::TextField | Role::TextArea),
         })
     }
@@ -344,6 +346,7 @@ fn ax_role(role: Role) -> (&'static NSString, Option<&'static NSString>) {
         Role::RadioButton => (role::radio_button(), None),
         Role::Progress => (role::progress(), None),
         Role::Status => (role::group(), None),
+        Role::PasswordField => (role::text_field(), Some(role::password())),
     }
 }
 
@@ -617,6 +620,7 @@ mod tests {
             (Role::RadioButton, "AXRadioButton", None),
             (Role::Progress, "AXProgressIndicator", None),
             (Role::Status, "AXGroup", None),
+            (Role::PasswordField, "AXTextField", Some("AXSecureTextField")),
         ];
         for (role, name, subrole) in expected {
             let (ours, our_subrole) = ax_role(role);
@@ -787,6 +791,33 @@ mod tests {
         }
         assert_eq!((button.number_of_characters(), button.selected_text_range()), (0, no_range()));
         assert_eq!(button.selected_text(), None);
+    }
+
+    #[test]
+    fn a_password_is_written_and_nothing_of_it_is_read() {
+        let range = |location, length| NSRange { location, length };
+        let view = seeded(prepared(div().child(text_input("s3cret").password().role(Role::TextField))));
+        let input = top(&view)[0];
+        for shown in [false, true] {
+            view.act(|ui| {
+                ui.focus(input);
+                ui.set_input_selection(input, 0..3);
+                ui.set_password_shown(input, shown);
+            });
+            let field = element(&view, input);
+            assert_eq!(field.subrole_name().as_deref(), Some(role::password()));
+            assert!(field.value().is_none() && field.selected_text().is_none());
+            assert_eq!(field.string_for_range(range(0, 6)), None);
+            assert_eq!((field.number_of_characters(), field.selected_text_range()), (0, no_range()));
+            assert_eq!((field.visible_character_range(), field.range_for_index(1)), (no_range(), no_range()));
+            assert_eq!(field.frame_for_range(range(0, 2)), CGRect::ZERO);
+            for name in OF_INPUTS {
+                let selector = Sel::register(&CString::new(name).unwrap());
+                assert_eq!(field.own_action(selector), Some(name == "setAccessibilityValue:"), "{name}");
+            }
+        }
+        element(&view, input).set_value(Some(NSString::from_text("other").as_object()));
+        assert_eq!(view.read_ui(|ui| ui.input_text(input).map(str::to_string)).flatten().as_deref(), Some("other"));
     }
 
     #[test]
