@@ -155,6 +155,9 @@ A description of a node and its children, mounted once with `Ui::append`.
 - `.scale(scale: f32)` Moves the node by `scale` about the centre of its box, and everything in it.
 - `.rotate(degrees: f32)` Turns the node and everything in it by `degrees` clockwise about the centre of its box: its fill, border and shadows, its text, icons and images, and its children, with the cut of the node if it clips.
 - `.translate(x: f32, y: f32)` Moves the node and everything in it by `x` and `y` logical pixels.
+- `.pose(pose: Pose)` Turns the node and everything in it out of the page, about the centre of its box, and moves it nearer to the eye or away from it: a card that leans to the pointer, a cover of a gallery, a ring of pictures.
+- `.hover_pose(pose: Pose)` The pose shown while the pointer is over the node.
+- `.active_pose(pose: Pose)` The pose shown while the node is pressed.
 - `.hover_bg(c: Color)` The background shown while the pointer is over the node.
 - `.hover_bg_gradient(angle_degrees: f32, from: Color, to: Color)` The gradient shown while the pointer is over the node, as `El::bg_gradient`.
 - `.hover_scale(scale: f32)` The scale shown while the pointer is over the node.
@@ -204,6 +207,7 @@ A description of a node and its children, mounted once with `Ui::append`.
 - `.on_scroll_metrics(f: impl FnMut(&mut Ui, NodeId, ScrollMetrics))` Calls `f` with the metrics of a scroll container when they differ from the last call: once at the first frame, then after each change of the offset, the content or the view.
 - `.focusable()` Lets the node take the focus, by a press or with Tab.
 - `.tab_index(index: i16)` The place of the node in Tab order within its focus root: a lower index comes first, and nodes with the same index keep tree order.
+- `.z_index(index: i16)` How near to the eye the node is drawn among the children of its parent: one with a higher index is drawn over one with a lower index, and those with the same one are drawn in tree order.
 - `.disabled(disabled: bool)` Turns the node and its subtree off, or on again, as `Ui::set_disabled` does later: for a button that has nothing to do now.
 - `.disabled_opacity(opacity: f32)` The opacity shown while the node itself is `El::disabled`, and not only one above it.
 - `.invalid(invalid: bool)` Says that what is in the node is wrong, or right again, as `Ui::set_invalid` does later: for a field with a value that the app does not take.
@@ -381,6 +385,8 @@ A retained tree of nodes built from `El`s, laid out, encoded into GPU instances 
 - `.children(&self, id: NodeId) -> Vec<NodeId>` The children of the node, in order.
 - `.parent(&self, id: NodeId) -> Option<NodeId>` The parent of a node.
 - `.set_paint(&mut self, id: NodeId, f: impl FnOnce(&mut Paint))` Changes paint without changing layout: patched in place when the node keeps the same number of instances.
+- `.set_z_index(&mut self, id: NodeId, index: i16)` Changes how near to the eye the node is drawn among its siblings, as `El::z_index` sets it.
+- `.z_index(&self, id: NodeId) -> Option<i16>` How near to the eye the node is drawn among its siblings.
 - `.repaint(&mut self, id: NodeId)` Runs a canvas node's painter again, for data it reads that changed.
 - `.set_bg(&mut self, id: NodeId, bg: Color)` Sets the background colour.
 - `.set_opacity(&mut self, id: NodeId, opacity: f32)` Sets the opacity, from 0 to 1.
@@ -1247,6 +1253,28 @@ One step of a path, in absolute coordinates.
 - `Segment::Cubic(Point, Point, Point)` A cubic curve to the last point, with the first two as its control points.
 - `Segment::Close` Closes the subpath with a straight edge back to its start.
 
+### Pose
+
+How a node and all in it are turned out of the page, about the centre of its box. Has `Default`.
+
+- `.turn_x: f32` The turn about the level axis, in degrees: above 0 the top edge goes away from the eye, as `rotateX` of CSS.
+- `.turn_y: f32` The turn about the upright axis, in degrees: above 0 the right edge goes away from the eye, as `rotateY` of CSS.
+- `.z: f32` How far the node is moved towards the eye, in logical pixels.
+- `.eye: f32` How far the eye is from the page, in logical pixels, as `perspective` of CSS: a near eye sees a turned card change its shape more.
+- `Pose::FLAT: Pose` In the page and not turned, for an eye 1000 logical pixels away.
+- `.is_flat(&self) -> bool` Whether the node lies in the page, so that it is drawn as if it had no pose.
+
+### Warp
+
+A map from one plane onto another as an eye sees it.
+
+- `.x: [f32; 3]` What one step along the x axis adds.
+- `.y: [f32; 3]` What one step along the y axis adds.
+- `.at: [f32; 3]` Where the origin lands.
+- `.map(&self, p: Point) -> Option<Point>` Where `p` lands, and none when it is beside the eye or behind it.
+- `.around(&self, r: Rect) -> Option<Rect>` The upright box around where `r` lands, and none when some of it is behind the eye.
+- `.unmap(&self, p: Point) -> Option<Point>` The point that lands on `p`.
+
 ### FillRule
 
 How a fill decides which parts of a path are inside it. One of `NonZero`, `EvenOdd`.
@@ -1336,6 +1364,7 @@ What a node draws of itself, apart from text. Has `Default`.
 - `.text_color: Option<Color>` The colour of the text and the icons of the node and of what is in it, in place of the one they inherit.
 - `.opacity: f32` The opacity, from 0 to 1.
 - `.transform: Transform` The transform of the node and its subtree.
+- `.pose: Pose` How the node and its subtree stand in depth.
 - `.lerp(&self, to: &Paint, t: f32) -> Paint` The paint a fraction `t` of the way to `to`: 0 is this paint, 1 is `to`.
 
 ### Ring
@@ -1512,6 +1541,13 @@ The colours, corner radius and text size that the widgets are drawn with.
 - `.open_dialog(&self, ui: &mut Ui, content: El) -> NodeId` Opens a modal dialog that holds `content` in a centred panel of at most 480 px over a dimmed backdrop.
 - `.dock(&self, panels: impl IntoIterator<Item = DockPanel>, layout: impl Into<Value<DockLayout>>, options: &DockOptions, on_change: impl FnMut(&mut Ui, DockLayout)) -> El` Panels in places side by side, as in an editor, which the user moves.
 - `.open_drawer(&self, ui: &mut Ui, side: DrawerSide, content: El) -> NodeId` Opens a drawer with `content` that slides in from `side` over the dimmed page: for a menu, the parts of an item or filters.
+- `.flip_card(&self, front: El, back: El, turned: impl Into<Value<bool>>, on_change: impl FnMut(&mut Ui, bool)) -> El` A card with a `front` and a `back`, which turns over at a press, Enter or Space: a word and its meaning, a plan and what is in it.
+- `.card_ring(&self, cards: impl IntoIterator<Item = (&str, El)>, card: Size, chosen: impl Into<Value<usize>>, on_change: impl FnMut(&mut Ui, usize)) -> El` Cards on a ring that turns, of which the one in front is chosen: for pictures, covers or products.
+- `.card_flow(&self, cards: impl IntoIterator<Item = (&str, El)>, card: Size, chosen: impl Into<Value<usize>>, on_change: impl FnMut(&mut Ui, usize)) -> El` Cards in a row, of which the chosen one stands in front and the others lean away from it on both sides, as covers on a shelf.
+- `.card_pile(&self, cards: impl IntoIterator<Item = (&str, El)>, card: Size, chosen: impl Into<Value<usize>>, on_change: impl FnMut(&mut Ui, usize)) -> El` Cards one on another, of which the chosen one is on top: a drag throws it to the side, from where it goes under the others.
+- `.loading_screen(&self, label: &str, share: impl Into<Value<f32>>, on_open: impl FnMut(&mut Ui)) -> El` A page that covers all of the element it is put in while the app gets ready: tiles that turn in waves, `label` under them, and how far it has come, from 0 to 1.
+- `.raised_button(&self, label: &str) -> El` A button with `label` that stands out of the page like the key of a machine, in the accent colour: for the one action that an empty page, a game or a greeting is about.
+- `.tilt_card(&self, content: El) -> El` A card that leans to the pointer, comes a little nearer and catches the light, for something to pick up: a product, a plan, a member.
 - `.skeleton(&self) -> El` A plain grey bar in the place of something that is still loading, as high as a line of text and as wide as its parent.
 - `.empty_state(&self, title: &str, words: &str) -> El` What a list shows when there is nothing in it: a `title` that says so and `words` that say what to do, in the middle.
 - `.field(&self, label: &str, control: impl Into<El>) -> Field` A `control`, such as a text field, with `label` over it.
@@ -1905,7 +1941,7 @@ An item of a `Tree`, with the items under it. Has `Default`.
 The window on macOS, Windows and Linux, and `Headless`, which draws without one.
 
 - `dark_appearance() -> bool` Whether the system shows dark windows.
-- `load_image_covering(path: &Path, width: u32, height: u32) -> Result<Image>` Decodes an image file to fill a box.
+- `load_image_covering(path: &Path, width: u32, height: u32) -> Result<Image>` Decodes an image file to fill a box of `width` by `height` device pixels, as `organza::Fit::Cover` shows it: it covers the box, and what stands out on two sides is cut off, so no pixel is kept that is not seen.
 - `on_main(f: impl FnOnce(&mut Ui) + Send)` Runs `f` on the window's thread with the window's Ui, and wakes the window so the change is drawn.
 - `on_window(window: WindowId, f: impl FnOnce(&mut Ui) + Send)` Runs `f` on the page of `window`, as `on_main` does on that of the first one.
 - `run(options: WindowOptions, build: impl FnOnce(&mut Ui) -> Box<dyn App>) -> !` Opens the window and runs the application until it closes.
@@ -1921,7 +1957,7 @@ An app with no window.
 - `.frame(&mut self)` Runs one application frame, at the next step of 60 Hz.
 - `.draw(&mut self) -> Result<()>` Draws the current state on the GPU into a kept texture and waits for the GPU to finish, reading nothing back: what a window's frame costs the GPU, without the present.
 - `.turn(&mut self, now: Instant) -> Result<bool>` Runs one turn of a window's display at `now` and draws the page into a texture if something changed, as a window does: a benchmark that holds a scene calls it at the rate of a display.
-- `.trim(&mut self, how: Trim)` Gives memory back, as a window does by itself: at rest with `organza::Trim::Idle`, hidden with `organza::Trim::Hidden`.
+- `.trim(&mut self, how: Trim)` Gives memory back, as a window does by itself: at rest with `Trim::Idle`, hidden with `Trim::Hidden`.
 - `.pixels(&mut self) -> Result<Vec<u8>>` Draws the current state, including changes made since the last frame, and returns its pixels: BGRA, premultiplied, rows packed, top first.
 
 ## organza-markdown

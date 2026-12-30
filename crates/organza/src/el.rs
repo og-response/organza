@@ -1106,7 +1106,7 @@ impl El {
     /// change. The node gets its own layer, as [`El::scale`] does, and a change of the pose encodes nothing after the first,
     /// as that of [`El::rotate`]. A box in the node with a pose of its own is drawn onto the plane of the
     /// node, as on a sheet: it does not come out of it. Nodes are drawn in the order of the tree, however far away
-    /// they are. Not for the root.
+    /// they are: [`El::z_index`] changes it. Not for the root.
     pub fn pose(mut self, pose: Pose) -> Self {
         self.0.paint.pose = pose;
         self.0.paint.pose.repair();

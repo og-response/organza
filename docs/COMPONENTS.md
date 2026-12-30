@@ -120,3 +120,8 @@ messages and a dock with panels to move. Organza has every kind in this table.
 | Callout | yes | yes | yes |
 | Empty state | yes | yes | yes |
 
+## Next to the table
+
+These are there for how they look and move, so they are not counted above, and nobody looked for them in the other
+two: cards on a ring, in a row and in a pile that stand in depth, a card that leans to the pointer, a card with two sides, a
+raised button and a loading screen that opens like a blind.

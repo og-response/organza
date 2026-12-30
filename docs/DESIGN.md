@@ -135,6 +135,26 @@ A call that is turned is upright in none of its bounds. The damage of a frame on
 adapter takes the upright box around the four corners of an instance, and for a
 call whose angle changed the box around all its instances, before and after.
 
+## Depth
+
+A pose is applied as a rotation is, by the plan: `rotates` is true for a node with one, so its own paint is a call
+of its own, and a new pose changes numbers in the plan alone. What a flat box becomes for the eye is a map with nine
+numbers, `Warp`: a point `(x, y)` lands at the first two numbers of `x * warp.x + y * warp.y + warp.at` over the third.
+A `DrawItem` has it in `warp`, and then its `offset`, `zoom` and `turn` say nothing. Most calls have none.
+
+`Warp::of` is the only place that knows the pose. Two nested ones are multiplied, so a node in depth inside another
+is drawn onto the plane of the outer one, and nothing is sorted by depth: the order is that of the tree, and
+`El::z_index` changes it among siblings. `Node::stacks` says that a child has had an index, so a page without one
+sorts nothing.
+
+The vertex shader gives each corner its distance from the eye as `w`, so the hardware interpolates in depth. The width of a
+smoothed edge and the size of a texel change over the box, so the pixel shader takes them from the derivatives,
+and reads a texture at four places of the pixel. Calls without a pose do not come there. A call has five rows of numbers.
+
+What the pointer finds is the way back: `Moved::inverse` undoes the map. A node seen from its edge has none, and is not found.
+A clip above a node in depth is upright in the window and stays exact; a cut of the node itself is upright in its layer.
+What reaches behind the eye has no box, so its damage is the whole clip.
+
 ## Frames drawn over the last one
 
 A swap chain has a few buffers that take turns, and each still holds the frame that was drawn
