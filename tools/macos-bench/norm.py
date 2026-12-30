@@ -4,12 +4,11 @@ import sys,glob,re,statistics as st
 d=sys.argv[1]; names=sys.argv[2].split(",")
 S="Spinner ScrollSidebar ScrollPage ScrollTable RefreshTable ScrollList WorkspaceQuotes WorkspaceScroll WorkspaceHover".split()
 def one(p):
-    fr=[]
+    fr={}
     for l in open(p):
         t=l.split()
-        if t[0]=="F": fr.append([0.,0.])
-        elif fr: fr[-1][0]+=float(t[1])/float(t[2])*1200; fr[-1][1]+=float(t[1])
-    n=len(fr); f=[x[0] for x in fr[n//4:n-1] if x[0]>0]
+        if t[0]=="B" and t[4]!="0": fr[int(t[4])]=fr.get(int(t[4]),0.)+float(t[1])/float(t[2])*1200
+    fr=[fr[k] for k in sorted(fr)]; n=len(fr); f=fr[n//4:n-1]
     return st.median(f)
 for s in ("2","1"):
     if not glob.glob(f"{d}/*-{s}x-*.log"): continue

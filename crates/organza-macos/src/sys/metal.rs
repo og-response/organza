@@ -23,7 +23,7 @@ constants! {
 
     /// How a pixel is stored.
     MTLPixelFormat(usize = "Q") "MTLPixelFormat" {
-        Invalid = 0, R8Unorm = 10, RGBA8Unorm = 70, BGRA8Unorm = 80, Depth32Float = 252,
+        Invalid = 0, R8Unorm = 10, RGBA8Unorm = 70, BGRA8Unorm = 80, Depth16Unorm = 250,
     }
     /// Where a resource lives and how the processor caches it.
     MTLResourceOptions(usize = "Q") "MTLResource" { StorageModeShared = 0 }

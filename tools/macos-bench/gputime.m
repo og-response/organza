@@ -4,7 +4,9 @@
 // compute job and waits for it: the GPU's clock is up and nothing overlaps.
 // The job's own time is logged too, as a check that the clock was the same.
 // GPUTIME_SCALE=2 makes windows report a backing scale of 2 (Retina).
-// Log lines: "F w h" at each nextDrawable, "B app_us job_us" for each buffer.
+// Log lines: "F w h ok" at each nextDrawable, "B app_us job_us status frame" for each buffer, where
+// frame is the number of F lines before the buffer was committed. The GPU may finish it after the
+// next F line, so the order of the lines does not tell whose it is.
 #import <Metal/Metal.h>
 #import <QuartzCore/CAMetalLayer.h>
 #import <AppKit/AppKit.h>
@@ -15,7 +17,7 @@ static FILE *out; static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
 static void (*orig_commit)(id, SEL); static id (*orig_next)(id, SEL);
 static id<MTLCommandQueue> jobq; static id<MTLComputePipelineState> jobp; static id<MTLBuffer> jobb;
 static __thread int inside; static id<MTLCommandBuffer> last;
-static CGFloat forced;
+static CGFloat forced; static int frames;
 static NSString *src = @"#include <metal_stdlib>\nusing namespace metal;\n"
  "kernel void job(device float *o [[buffer(0)]], uint i [[thread_position_in_grid]]) {"
  " float x = float(i) * 1e-6; for (int k = 0; k < 900; k++) x = fma(x, 0.9999f, sin(x) * 1e-3f); o[i & 1023] = x; }";
@@ -32,10 +34,10 @@ static void my_commit(id self, SEL sel) {
   @autoreleasepool {
     id<MTLCommandBuffer> prev; pthread_mutex_lock(&mu); prev = last; last = self; pthread_mutex_unlock(&mu);
     if (prev) [prev waitUntilCompleted];
-    double job = run_job();
+    double job = run_job(); pthread_mutex_lock(&mu); int frame = frames; pthread_mutex_unlock(&mu);
     [(id<MTLCommandBuffer>)self addCompletedHandler:^(id<MTLCommandBuffer> b) {
       pthread_mutex_lock(&mu);
-      fprintf(out, "B %.2f %.2f %d\n", (b.GPUEndTime - b.GPUStartTime) * 1e6, job, (int)b.status);
+      fprintf(out, "B %.2f %.2f %d %d\n", (b.GPUEndTime - b.GPUStartTime) * 1e6, job, (int)b.status, frame);
       pthread_mutex_unlock(&mu); }];
     orig_commit(self, sel);
   }
@@ -44,7 +46,7 @@ static void my_commit(id self, SEL sel) {
 static id my_next(id self, SEL sel) {
   id d = orig_next(self, sel);
   CGSize s = ((CAMetalLayer *)self).drawableSize;
-  pthread_mutex_lock(&mu); fprintf(out, "F %.0f %.0f %d\n", s.width, s.height, d != nil); pthread_mutex_unlock(&mu);
+  pthread_mutex_lock(&mu); frames++; fprintf(out, "F %.0f %.0f %d\n", s.width, s.height, d != nil); pthread_mutex_unlock(&mu);
   return d;
 }
 // Windows are invisible, take no mouse, no keyboard and no Dock place, and never bring

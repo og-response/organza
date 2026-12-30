@@ -8,6 +8,7 @@ mod access_text;
 mod alloc;
 mod atlas;
 mod bitmap;
+mod blocks;
 mod clipboard;
 mod coretext;
 mod decode;

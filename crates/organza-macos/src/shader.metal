@@ -1,6 +1,11 @@
 #include <metal_stdlib>
 using namespace metal;
 
+// No product is folded into a sum. Each pipeline is compiled on its own, and
+// would fold others, so that a pixel halfway between two colours could change
+// with the pipeline that draws it.
+#pragma METAL fp contract(off)
+
 struct Instance {
     float4 rect;
     float4 data;
@@ -14,9 +19,9 @@ struct Instance {
 // a: viewport width and height in device pixels, layer offset in logical pixels.
 // b: scale, mask atlas width, mask atlas height, zoom of the layer (1 unless a transform scales it).
 // c: colour atlas width and height, which is square, the opacity the colours of the call are multiplied by,
-//    and the number of instances drawn before the call, or -1 past the numbers a float holds (see `depth_of`).
+//    and the depth number of the call, past those of every call before it (see `depth_of`).
 // cut: the cut of a turned call, in layer coordinates, as its corners.
-// turn: the cosine and sine of the call's angle, then 1 for a turned call.
+// turn: the cosine and sine of the call's angle, 1 for a turned call, and 1 for a call of the solid pass.
 struct Uniforms {
     float4 a;
     float4 b;
@@ -29,6 +34,9 @@ struct Uniforms {
 // call runs a pipeline whose kinds hold all of its instances' kinds; the
 // code for the other kinds is left out of its shader, which makes it faster.
 constant uint kinds [[function_constant(0)]];
+
+// The bit for calls that are turned, past every `KIND_*`.
+constant uint TURNED = 29;
 
 bool has(uint kind) {
     return ((kinds >> kind) & 1u) != 0u;
@@ -49,10 +57,12 @@ struct VOut {
     float2 uv;
 };
 
-// The depth of an instance: its own number in the frame, over 2^24, so that a
-// later instance is nearer. Past the numbers a float holds, the nearest of all.
+// The depth of an instance, over the largest number a depth of 16 bits holds:
+// nearer than every opaque box before it. In a call of the solid pass each
+// instance has its own number. No other call writes a depth, so there one
+// number serves all its instances.
 float depth_of(uint iid, constant Uniforms& u) {
-    return u.c.w >= 0.0 ? (u.c.w + float(iid) + 1.0) / 16777216.0 : 1.0;
+    return (u.c.w + (u.turn.w > 0.0 ? float(iid) : 0.0) + 1.0) / 65535.0;
 }
 
 // How far inside a quad's edges the border and the corners end, and one more
@@ -70,6 +80,23 @@ float2 device_position(float2 world, constant Uniforms& u) {
     return (u.a.zw + world * u.b.w) * u.b.x;
 }
 
+// The colour of an instance of the solid pass is the whole colour.
+bool opaque(Instance i) {
+    return i.kind == 0 && (i.color >> 24) == 255u;
+}
+
+// Whether the solid pass draws all of an opaque box, and not only its middle:
+// no border, no round corner, and edges along the pixels after the clip cut
+// it. `box` is then what it covers in device pixels, as its corners.
+bool whole(Instance i, constant Uniforms& u, thread float4& box) {
+    float4 cut = (u.a.zwzw + float4(i.rect.xy, i.rect.xy + i.rect.zw) * u.b.w) * u.b.x;
+    float4 clip = (u.a.zwzw + i.clip * u.b.w) * u.b.x;
+    cut = float4(max(cut.xy, clip.xy), min(cut.zw, clip.zw));
+    box = round(cut);
+    // An edge this near a pixel's changes no colour of 8 bits.
+    return i.border <= 0.0 && all(i.data <= 0.0) && all(abs(cut - box) < 1.0 / 1024.0);
+}
+
 struct SolidOut {
     float4 pos [[position]];
     float4 color [[flat]];
@@ -79,9 +106,10 @@ struct SolidOut {
 // and with no blending, before the colour pass. The GPU shades only the
 // nearest of them, with a shader that returns a colour. In the colour pass the
 // depth test then rejects the quad's own pixels there, and those of every
-// instance under it, before their shader runs. Cut to the instance's clip, as
-// the colour pass cuts each pixel. Other instances cover nothing, and so does
-// every instance of a turned call, whose edges and cuts do not lie along the pixels.
+// instance under it, before their shader runs. A box that is `whole` is drawn
+// here to its edges, and the colour pass leaves it out. Cut to the instance's
+// clip, as the colour pass cuts it. Other instances cover nothing. A turned or
+// faded call is not in the pass.
 vertex SolidOut vs_solid(uint vid [[vertex_id]], uint iid [[instance_id]],
                          const device Instance* instances [[buffer(0)]],
                          constant Uniforms& u [[buffer(1)]]) {
@@ -94,8 +122,12 @@ vertex SolidOut vs_solid(uint vid [[vertex_id]], uint iid [[instance_id]],
     float4 clip = (u.a.zwzw + i.clip * u.b.w) * u.b.x;
     lo = max(lo, clip.xy);
     hi = min(hi, clip.zw);
-    bool solid = i.kind == 0 && (i.color >> 24) == 255u && u.c.z == 1.0 && u.c.w >= 0.0 && u.turn.z == 0.0;
-    if (!solid || any(hi <= lo)) {
+    float4 all_of_it;
+    if (whole(i, u, all_of_it)) {
+        lo = all_of_it.xy;
+        hi = all_of_it.zw;
+    }
+    if (!opaque(i) || any(hi <= lo)) {
         hi = lo;
     }
     float2 p = mix(lo, hi, corner);
@@ -109,13 +141,40 @@ fragment float4 fs_solid(SolidOut in [[stage_in]]) {
     return in.color;
 }
 
+// The box around the part of a ring that an arc covers, from the ring's centre,
+// as its corners: around both ends of the arc and each axis it crosses. The
+// rest of the ring's own box has no pixel to shade.
+float4 arc_box(Instance i, float px) {
+    float inner = max(i.rect.z - i.rect.w, 0.0);
+    float outer = i.rect.z + i.rect.w;
+    float start = i.data.x, sweep = i.data.y;
+    float2 lo = float2(outer), hi = float2(-outer);
+    for (int k = 0; k < 2; k++) {
+        float at = start + float(k) * sweep;
+        float2 dir = float2(sin(at), -cos(at));
+        lo = min(lo, min(dir * inner, dir * outer));
+        hi = max(hi, max(dir * inner, dir * outer));
+    }
+    const float2 axes[4] = { float2(0.0, -1.0), float2(1.0, 0.0), float2(0.0, 1.0), float2(-1.0, 0.0) };
+    for (int k = 0; k < 4; k++) {
+        float turn = float(k) * M_PI_2_F - start;
+        turn -= 2.0 * M_PI_F * floor(turn / (2.0 * M_PI_F));
+        if (turn <= sweep) {
+            lo = min(lo, axes[k] * outer);
+            hi = max(hi, axes[k] * outer);
+        }
+    }
+    // The smoothed edge, and a pixel for what the sines round off.
+    return float4(max(lo - 2.0 * px, -(outer + px)), min(hi + 2.0 * px, outer + px));
+}
+
 vertex VOut vs(uint vid [[vertex_id]], uint iid [[instance_id]],
                const device Instance* instances [[buffer(0)]],
                constant Uniforms& u [[buffer(1)]]) {
     Instance i = instances[iid];
     float2 corner = float2(float(vid & 1), float(vid >> 1));
     // The box the instance covers, in layer coordinates. Strokes, polygons
-    // and arcs cover their bounds and one more pixel for the smoothed edge.
+    // and arcs cover their bounds and more for the smoothed edge.
     float4 box = i.rect;
     float zoom = u.b.w;
     float px = 1.0 / (u.b.x * zoom);
@@ -129,11 +188,16 @@ vertex VOut vs(uint vid [[vertex_id]], uint iid [[instance_id]],
         float2 hi = max(max(i.rect.xy, i.rect.zw), max(i.data.xy, i.data.zw)) + px;
         box = float4(lo, hi - lo);
     } else if (i.kind == 5) {
-        float r = i.rect.z + i.rect.w + px;
-        box = float4(i.rect.xy - r, 2.0 * r, 2.0 * r);
+        float4 part = arc_box(i, px);
+        box = float4(i.rect.xy + part.xy, part.zw - part.xy);
     }
     if (i.kind == 0 && i.color == 0 && (i.border <= 0.0 || i.border_color == 0)) {
         // A box that shows nothing, such as the place of a hover fill: no pixel to shade.
+        box.zw = float2(0.0);
+    }
+    float4 drawn;
+    if (u.turn.w > 0.0 && opaque(i) && whole(i, u, drawn)) {
+        // The solid pass drew it.
         box.zw = float2(0.0);
     }
     float2 local = corner * box.zw;
@@ -158,26 +222,35 @@ vertex VOut vs(uint vid [[vertex_id]], uint iid [[instance_id]],
     o.extra = i.rect;
     o.local = local;
     o.size = box.zw;
-    o.clip = (u.a.zwzw + i.clip * zoom) * u.b.x;
+    o.clip = float4(0.0);
     o.color = i.color;
     o.border_color = i.border_color;
     o.radii = i.data;
     o.border = i.border;
-    // Bit 8 of the kind: the clip cuts the box. A clip a device pixel or more
-    // outside it on every side cuts no pixel the box covers, so the shader
-    // does not read it.
-    float4 device_box = (u.a.zwzw + float4(box.xy, box.xy + box.zw) * zoom) * u.b.x;
-    bool cut = any(o.clip.xy > device_box.xy - 1.0) || any(o.clip.zw < device_box.zw + 1.0);
-    o.kind = i.kind | (cut ? 256u : 0u);
+    o.kind = i.kind;
     float2 atlas_size = i.kind == 8 ? float2(u.c.x) : u.b.yz;
     o.uv = (i.data.xy + corner * i.data.zw) / atlas_size;
     if (is_turned) {
-        // Bit 9 of the kind: the clip cuts the box of a turned call. It is in
+        // Bit 8 of the kind: the clip cuts the box of a turned call. It is in
         // layer coordinates and has a smoothed edge.
         o.clip = float4(max(i.clip.xy, u.cut.xy), min(i.clip.zw, u.cut.zw));
         bool cuts = any(o.clip.xy > box.xy - 2.0 * px) || any(o.clip.zw < box.xy + box.zw + 2.0 * px);
-        o.kind = i.kind | (cuts ? 512u : 0u);
+        o.kind = i.kind | (cuts ? 256u : 0u);
         o.uv = (i.data.xy + local / max(box.zw, float2(1e-6)) * i.data.zw) / atlas_size;
+        return o;
+    }
+    float4 device_box = (u.a.zwzw + float4(box.xy, box.xy + box.zw) * zoom) * u.b.x;
+    float4 clip = (u.a.zwzw + i.clip * zoom) * u.b.x;
+    if (any(clip.xy > device_box.xy) || any(clip.zw < device_box.zw)) {
+        // The clip cuts the box here, so that no pixel has to: to the pixels with
+        // their centre inside it.
+        float2 lo = max(device_box.xy, ceil(clip.xy - 0.5));
+        float2 hi = max(lo, min(device_box.zw, ceil(clip.zw - 0.5)));
+        p = mix(lo, hi, corner);
+        o.pos.xy = float2(p.x / u.a.x * 2.0 - 1.0, 1.0 - p.y / u.a.y * 2.0);
+        o.local = (p / u.b.x - u.a.zw) / zoom - box.xy;
+        o.world = box.xy + o.local;
+        o.uv = (i.data.xy + o.local / max(box.zw, float2(1e-6)) * i.data.zw) / atlas_size;
     }
     return o;
 }
@@ -263,7 +336,9 @@ float4 faded(uint colour, constant Uniforms& u) {
     return unpack_unorm4x8_to_float(colour) * u.c.z;
 }
 
-// The colour of a pixel of an instance.
+// The colour of a pixel of an instance. A pixel the instance does not cover is
+// clear, which blending leaves as it is. The shader never discards one: that
+// alone makes every pixel slower on Apple's GPUs.
 static inline float4 shade(VOut in, texture2d<float> atlas, texture2d<float> picture, texture2d<float> emoji,
                            constant Uniforms& u) {
     // The colour, faded, and device pixels per logical pixel: made here from
@@ -272,9 +347,6 @@ static inline float4 shade(VOut in, texture2d<float> atlas, texture2d<float> pic
     float4 in_color = faded(in.color, u);
     float in_scale = u.b.x * u.b.w;
     uint kind = in.kind & 255u;
-    if ((in.kind & 256u) != 0u && (any(in.pos.xy < in.clip.xy) || any(in.pos.xy >= in.clip.zw))) {
-        discard_fragment();
-    }
     if (has(1) && kind == 1) {
         // Linear, so that text a transform scales stays smooth. At zoom 1 it reads whole texels.
         constexpr sampler s(filter::linear, address::clamp_to_edge);
@@ -291,9 +363,6 @@ static inline float4 shade(VOut in, texture2d<float> atlas, texture2d<float> pic
         float2 half_size = in.size * 0.5;
         float d = rounded_box(in.local - half_size, half_size, in.border) * in_scale;
         float coverage = clamp(0.5 - d, 0.0, 1.0);
-        if (coverage <= 0.0) {
-            discard_fragment();
-        }
         float2 uv = mix(in.radii.xy, in.radii.zw, in.local / in.size);
         return picture.sample(s, uv) * (coverage * in_color.a);
     }
@@ -308,16 +377,10 @@ static inline float4 shade(VOut in, texture2d<float> atlas, texture2d<float> pic
         float r = corner_radius(q, in.radii);
         float d = rounded_box(q, half_gradient, r) * in_scale;
         float coverage = clamp(0.5 - d, 0.0, 1.0);
-        if (coverage <= 0.0) {
-            discard_fragment();
-        }
         return mix(in_color, faded(in.border_color, u), t) * coverage;
     }
     if (has(9) && kind == 9) {
         float coverage = inset_shadow(in, in_scale);
-        if (coverage <= 0.0) {
-            discard_fragment();
-        }
         return in_color * coverage;
     }
     if ((has(3) || has(4) || has(5)) && kind >= 3) {
@@ -356,6 +419,10 @@ static inline float4 shade(VOut in, texture2d<float> atlas, texture2d<float> pic
             float2 q = in.world - in.extra.xy;
             float len = length(q);
             float ring = (abs(len - in.extra.z) - in.extra.w) * in_scale;
+            if (ring >= 0.5) {
+                // Off the ring, whatever the angle, which costs the most.
+                return float4(0.0);
+            }
             float t = atan2(q.x, -q.y) - in.radii.x;
             t -= 2.0 * M_PI_F * floor(t / (2.0 * M_PI_F));
             float sweep = in.radii.y;
@@ -363,9 +430,6 @@ static inline float4 shade(VOut in, texture2d<float> atlas, texture2d<float> pic
             d = max(ring, edge * len * in_scale);
         }
         float coverage = clamp(0.5 - d, 0.0, 1.0);
-        if (coverage <= 0.0) {
-            discard_fragment();
-        }
         return in_color * coverage;
     }
     float2 half_size = in.size * 0.5;
@@ -384,19 +448,12 @@ static inline float4 shade(VOut in, texture2d<float> atlas, texture2d<float> pic
         return in_color;
     }
     float coverage = clamp(0.5 - d, 0.0, 1.0);
-    if (coverage <= 0.0) {
-        discard_fragment();
-    }
     float4 color = in_color;
     if (in.border > 0.0) {
         float inner_r = max(r - in.border, 0.0);
         float di = rounded_box(p, half_size - in.border, inner_r) * in_scale;
         if (d <= -0.6 && di <= -0.6) {
-            // Well inside the inner edge: the border adds nothing. The fill,
-            // and with no fill nothing to blend at all.
-            if (all(in_color == float4(0.0))) {
-                discard_fragment();
-            }
+            // Well inside the inner edge: the border adds nothing.
             return in_color;
         }
         float in_border = clamp(0.5 + di, 0.0, 1.0);
@@ -408,30 +465,16 @@ static inline float4 shade(VOut in, texture2d<float> atlas, texture2d<float> pic
 // How much of the pixel the clip of a turned call leaves. On each axis that is no
 // more than the clip is wide, as the two smoothed edges of a thin one would leave half.
 static inline float cut_coverage(VOut in, constant Uniforms& u) {
-    if ((in.kind & 512u) == 0u) {
+    if (!has(TURNED) || (in.kind & 256u) == 0u) {
         return 1.0;
     }
     float scale = u.b.x * u.b.w;
     float2 inside = min(in.world - in.clip.xy, in.clip.zw - in.world) * scale;
     float2 on_axis = min(clamp(0.5 + inside, 0.0, 1.0), max((in.clip.zw - in.clip.xy) * scale, 0.0));
-    float left = on_axis.x * on_axis.y;
-    if (left <= 0.0) {
-        discard_fragment();
-    }
-    return left;
+    return on_axis.x * on_axis.y;
 }
 
 fragment float4 fs(VOut in [[stage_in]], texture2d<float> atlas [[texture(0)]], texture2d<float> picture [[texture(1)]],
                    texture2d<float> emoji [[texture(2)]], constant Uniforms& u [[buffer(1)]]) {
-    return shade(in, atlas, picture, emoji, u) * cut_coverage(in, u);
-}
-
-// The same, for a pass with a depth target: the depth test runs before the
-// shader, so a pixel under a solid middle is never shaded. A
-// pass without one runs `fs`, which is faster there.
-[[early_fragment_tests]] fragment float4 fs_depth(VOut in [[stage_in]], texture2d<float> atlas [[texture(0)]],
-                                                  texture2d<float> picture [[texture(1)]],
-                                                  texture2d<float> emoji [[texture(2)]],
-                                                  constant Uniforms& u [[buffer(1)]]) {
     return shade(in, atlas, picture, emoji, u) * cut_coverage(in, u);
 }
