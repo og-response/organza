@@ -18,7 +18,8 @@ and [ROADMAP.md](ROADMAP.md#done).
 - An app can take the edits and the keys of a text input itself, as a code editor and a terminal do: `El::on_edit`,
   `El::keys_first`, `El::caret_color`, `Ui::copied_text`, `Ui::set_input_steps` and `Ui::text_offset_at`.
 - A combobox closes its list also when the focus came to it and left again between two frames.
-- A page takes less memory: nodes that look alike hold one style and one paint together, so a node is 496 bytes, from 904.
+- A page takes less memory: nodes that look alike hold one style and one paint together, and what few
+  nodes have is in one box, so a node is 408 bytes, from 904.
 - Text that is not in an input can be selected with the mouse and copied: `El::selectable`, `El::unselectable`,
   `Ui::selected_text`, `Ui::select_text`, `Ui::clear_text_selection`, `Ui::copy_text`.
 - Eight more widgets: `Theme::tabs`, `Theme::segmented`, `Theme::radio_group`, `Theme::progress` with `Theme::spinner`,

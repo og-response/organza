@@ -202,14 +202,14 @@ impl Ui {
     /// What the app set on the node, if anything.
     pub fn access(&self, id: NodeId) -> Option<&Access> {
         let n = self.resolve(id)?;
-        self.nodes[n as usize].access.as_deref()
+        self.nodes[n as usize].rare.access.as_deref()
     }
 
     /// Changes what the app says about the node. Does nothing for a stale id.
     /// A change asks for a frame, and lays out and encodes nothing.
     pub fn set_access(&mut self, id: NodeId, change: impl FnOnce(&mut Access)) {
         let Some(n) = self.resolve(id) else { return };
-        let access = self.nodes[n as usize].access.get_or_insert_with(Default::default);
+        let access = self.nodes[n as usize].rare.access.get_or_insert_with(Default::default);
         let before = access.clone();
         change(access);
         if *access != before {
@@ -308,7 +308,7 @@ impl Ui {
     pub fn access_set_text(&mut self, id: NodeId, text: &str) -> bool {
         self.catch_up();
         let Some(n) = self.listed_with(id, |a| !a.disabled) else { return false };
-        if self.nodes[n as usize].input.is_none() {
+        if self.nodes[n as usize].rare.input.is_none() {
             return false;
         }
         if self.replace_input_text_as_step(n, text) {
@@ -362,7 +362,7 @@ impl Ui {
     /// The children that can be listed: all but the field of a text input.
     fn access_children(&self, n: u32) -> &[u32] {
         let node = &self.nodes[n as usize];
-        let skip = usize::from(node.input.is_some());
+        let skip = usize::from(node.rare.input.is_some());
         node.children.get(skip..).unwrap_or_default()
     }
 
@@ -375,7 +375,7 @@ impl Ui {
     }
 
     fn access_of(&self, n: u32) -> Option<&Access> {
-        self.nodes[n as usize].access.as_deref()
+        self.nodes[n as usize].rare.access.as_deref()
     }
 
     /// Whether `n` is the page's root, the page itself or the overlay host:
@@ -385,7 +385,7 @@ impl Ui {
     }
 
     fn has_on_click(&self, n: u32) -> bool {
-        self.nodes[n as usize].handlers.as_ref().is_some_and(|h| h.on_click.is_some())
+        self.nodes[n as usize].rare.handlers.as_ref().is_some_and(|h| h.on_click.is_some())
     }
 
     /// Whether `n` is something to press, by its role, and has an `on_press` for it.
@@ -415,11 +415,11 @@ impl Ui {
             | Role::Progress
             | Role::Status => false,
         };
-        pressed && self.nodes[n as usize].handlers.as_ref().is_some_and(|h| h.on_press.is_some())
+        pressed && self.nodes[n as usize].rare.handlers.as_ref().is_some_and(|h| h.on_press.is_some())
     }
 
     fn has_on_key(&self, n: u32) -> bool {
-        self.nodes[n as usize].handlers.as_ref().is_some_and(|h| h.on_key.is_some())
+        self.nodes[n as usize].rare.handlers.as_ref().is_some_and(|h| h.on_key.is_some())
     }
 
     /// The role of `n` if it is listed. The order is: the set role; for the
@@ -438,7 +438,7 @@ impl Ui {
         if self.own_text(n).is_some_and(|t| !t.is_empty()) {
             return Some(Role::Text);
         }
-        if let Some(input) = node.input.as_deref() {
+        if let Some(input) = node.rare.input.as_deref() {
             return Some(if input.multiline { Role::TextArea } else { Role::TextField });
         }
         if self.has_on_click(n) {
@@ -491,10 +491,10 @@ impl Ui {
         match role {
             Role::Text => self.own_text(n).unwrap_or_default().to_string(),
             Role::TextField | Role::TextArea => {
-                let hint = self.nodes[n as usize].input.as_deref().and_then(|i| i.placeholder.clone());
+                let hint = self.nodes[n as usize].rare.input.as_deref().and_then(|i| i.placeholder.clone());
                 // A widget with a field in it, such as a number field, is named by its box.
                 let around =
-                    || self.nodes.get(self.nodes[n as usize].parent as usize)?.access.as_deref()?.label.clone();
+                    || self.nodes.get(self.nodes[n as usize].parent as usize)?.rare.access.as_deref()?.label.clone();
                 hint.or_else(around).unwrap_or_default()
             }
             Role::Button
@@ -520,6 +520,7 @@ impl Ui {
         }
         match role {
             Role::TextField | Role::TextArea => self.nodes[n as usize]
+                .rare
                 .input
                 .as_deref()
                 .map_or(AccessValue::None, |i| AccessValue::Text(i.edit.text.clone())),

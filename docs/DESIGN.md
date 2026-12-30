@@ -625,7 +625,8 @@ An `El` is 248 bytes, from 1560. The parts few nodes use (hover, active and
 focus paint, text style, transition, animation, access, input, and all the
 handlers with the cursor and the drops) sit behind one `Option<Box<..>>` each,
 and the handlers behind one box together. A box that is not used is one
-pointer. `Node` is 496 bytes. The setters make a box when it is
+pointer. In a `Node` one pointer stands for all of them, and its box is made for the
+first of them that is set. `Node` is 408 bytes. The setters make a box when it is
 first used, so the later of two calls on one part still wins, as before.
 The access of a node stays unset when it is set to its defaults.
 

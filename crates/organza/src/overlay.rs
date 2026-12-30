@@ -71,7 +71,7 @@ impl Ui {
         let return_focus =
             self.focused().filter(|_| modal).map(|node| ReturnFocus { node, keyboard: self.focus_keyboard });
         if let (Some(handler), Some(n)) = (options.on_dismiss, self.resolve(id)) {
-            self.nodes[n as usize].handlers.get_or_insert_with(Default::default).on_dismiss = Some(handler);
+            self.nodes[n as usize].rare.handlers.get_or_insert_with(Default::default).on_dismiss = Some(handler);
         }
         let anchor = options.anchor.and_then(|anchor| {
             let style = self.style(id)?.clone();

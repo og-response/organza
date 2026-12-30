@@ -1423,7 +1423,7 @@ fn focus_paint_sets_the_border_and_the_shadow_too() {
 fn focus_paint_eases_with_the_transition() {
     let (mut ui, id) = node(div().focusable().focus_bg(rgb(0x111111)).transition(Duration::from_millis(200)));
     ui.focus_next();
-    assert!(ui.nodes[ui.resolve(id).unwrap() as usize].anim.is_some());
+    assert!(ui.nodes[ui.resolve(id).unwrap() as usize].rare.anim.is_some());
 }
 
 #[test]

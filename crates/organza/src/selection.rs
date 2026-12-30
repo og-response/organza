@@ -90,8 +90,8 @@ fn outside(v: f32, from: f32, to: f32) -> f32 {
 
 /// Whether the node is left out, or a press on it is its own, so that it selects no text of the region around it.
 fn takes_press(node: &Node) -> bool {
-    node.input.is_some()
-        || node.handlers.as_ref().is_some_and(|h| {
+    node.rare.input.is_some()
+        || node.rare.handlers.as_ref().is_some_and(|h| {
             h.unselectable
                 || h.window_drag
                 || h.on_click.is_some()
@@ -216,7 +216,7 @@ impl Ui {
             }
         }
         let mut out = Vec::new();
-        if self.nodes[region as usize].input.is_none() {
+        if self.nodes[region as usize].rare.input.is_none() {
             walk(self, region, &mut out);
         }
         out
@@ -307,7 +307,7 @@ impl Ui {
     pub(crate) fn press_selection(&mut self, hit: u32, pos: Point, count: u32) -> bool {
         let region = self.region_of(hit);
         if region == NONE {
-            let clicks = self.nearest(hit, |n| n.handlers.as_ref().is_some_and(|h| h.on_click.is_some())) != NONE;
+            let clicks = self.nearest(hit, |n| n.rare.handlers.as_ref().is_some_and(|h| h.on_click.is_some())) != NONE;
             let had = self.selection.is_some();
             if !clicks {
                 self.clear_text_selection();

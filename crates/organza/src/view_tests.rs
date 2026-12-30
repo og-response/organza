@@ -471,7 +471,7 @@ fn seen(ui: &Ui) -> Vec<(usize, Seen)> {
     fn walk(ui: &Ui, n: u32, depth: usize, out: &mut Vec<(usize, Seen)>) {
         let node = &ui.nodes[n as usize];
         let state = |s: &Option<Box<tree::StatePaint>>| s.as_ref().map(|s| s.refine.clone());
-        let handlers = node.handlers.as_deref();
+        let handlers = node.rare.handlers.as_deref();
         let has = |f: fn(&tree::Handlers) -> bool| handlers.is_some_and(f);
         let l = &node.layout;
         out.push((
@@ -479,13 +479,13 @@ fn seen(ui: &Ui) -> Vec<(usize, Seen)> {
             Seen {
                 style: (*node.style).clone(),
                 paint: (*node.paint).clone(),
-                states: [state(&node.hover), state(&node.active), state(&node.focus)],
-                transition: node.transition.as_deref().copied(),
+                states: [state(&node.rare.hover), state(&node.rare.active), state(&node.rare.focus)],
+                transition: node.rare.transition.as_deref().copied(),
                 text: node.text.as_ref().map(|t| (t.text.clone(), (*t.style).clone(), t.spans.len())),
                 ink: ui.text_color_of(n),
-                icon: node.icon,
-                input: node.input.as_ref().map(|i| (i.edit.text.clone(), i.placeholder.clone(), i.multiline)),
-                access: node.access.as_deref().cloned().unwrap_or_default(),
+                icon: node.rare.icon,
+                input: node.rare.input.as_ref().map(|i| (i.edit.text.clone(), i.placeholder.clone(), i.multiline)),
+                access: node.rare.access.as_deref().cloned().unwrap_or_default(),
                 flags: (
                     node.focusable,
                     node.tab_index,
@@ -493,7 +493,7 @@ fn seen(ui: &Ui) -> Vec<(usize, Seen)> {
                     node.own_text_color,
                     has(|h| h.disabled) || has(|h| h.selectable),
                 ),
-                grid: node.grid.is_some(),
+                grid: node.rare.grid.is_some(),
                 handlers: [
                     has(|h| h.on_click.is_some()),
                     has(|h| h.on_key.is_some()),

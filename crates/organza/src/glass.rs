@@ -77,7 +77,7 @@ impl Ui {
     }
 
     pub(crate) fn glass_of(&self, n: u32) -> Option<Glass> {
-        self.nodes[n as usize].handlers.as_ref().and_then(|h| h.glass)
+        self.nodes[n as usize].rare.handlers.as_ref().and_then(|h| h.glass)
     }
 }
 

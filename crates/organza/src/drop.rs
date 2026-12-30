@@ -97,7 +97,7 @@ pub(crate) struct Carry {
 
 /// The drop handlers of a node, if it has any.
 fn drops_of(node: &Node) -> Option<&Drops> {
-    node.handlers.as_ref()?.drops.as_deref()
+    node.rare.handlers.as_ref()?.drops.as_deref()
 }
 
 impl Ui {
@@ -111,7 +111,7 @@ impl Ui {
         if source == NONE {
             return false;
         }
-        let input = self.nearest(hit, |n| n.input.is_some());
+        let input = self.nearest(hit, |n| n.rare.input.is_some());
         if input != NONE && self.is_under(input, source) {
             return false;
         }
@@ -308,7 +308,7 @@ impl Ui {
     }
 
     fn drops_mut(&mut self, n: u32) -> Option<&mut Drops> {
-        self.nodes[n as usize].handlers.as_mut()?.drops.as_deref_mut()
+        self.nodes[n as usize].rare.get_mut()?.handlers.as_mut()?.drops.as_deref_mut()
     }
 
     /// Files are held over the window at `pos`. True when a node under `pos`
