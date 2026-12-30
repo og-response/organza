@@ -31,5 +31,6 @@ mod shell;
 pub mod text;
 mod touch;
 
+pub use keys::shortcut_character;
 pub use shell::{Edge, KeyName, KeyPress, Modifiers, Shell, Turn, Wheel};
 pub use touch::Touch;

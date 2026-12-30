@@ -6,6 +6,39 @@ use organza::{EditCommand, Key, KeyModifiers, Motion};
 
 use crate::shell::{KeyName, KeyPress, Modifiers};
 
+/// The letters and digits of a US keyboard, each row with the scan code of its first key.
+const LETTERS: [(usize, &[u8]); 4] =
+    [(0x02, b"1234567890"), (0x10, b"qwertyuiop"), (0x1e, b"asdfghjkl"), (0x2c, b"zxcvbnm")];
+
+/// The signs beside them: without Shift, and with it.
+const SIGNS: [(usize, &[u8], &[u8]); 5] =
+    [(0x0c, b"-=", b"_+"), (0x1a, b"[]", b"{}"), (0x27, b";'`", b":\"~"), (0x2b, b"\\", b"|"), (0x33, b",./", b"<>?")];
+
+/// The character that names a key while Control is held: the `text` that the
+/// layout types, or what a US keyboard has at `scan`, the scan code of the key.
+/// So Control-C and Control-comma work on a Cyrillic or Greek layout too.
+///
+/// At the place of a letter or a digit all but ASCII is replaced, such as the
+/// `é` that France has at the place of 2. At the place of a sign a Latin letter
+/// stays, such as the `ö` that Germany has at the place of the semicolon.
+pub fn shortcut_character(text: String, scan: usize, shift: bool) -> String {
+    let is_latin = |c: char| c <= '\u{24f}' || ('\u{1e00}'..='\u{1eff}').contains(&c);
+    let letter = LETTERS.iter().find_map(|(first, row)| row.get(scan.checked_sub(*first)?));
+    let sign = SIGNS.iter().find_map(|(first, plain, shifted)| {
+        let row = if shift { shifted } else { plain };
+        row.get(scan.checked_sub(*first)?)
+    });
+    let us = match (letter, sign) {
+        (Some(letter), _) if !text.is_ascii() => {
+            let is_upper = text.starts_with(char::is_uppercase);
+            if is_upper { letter.to_ascii_uppercase() } else { *letter }
+        }
+        (_, Some(sign)) if !text.chars().all(is_latin) => *sign,
+        _ => return text,
+    };
+    char::from(us).to_string()
+}
+
 /// Whether the press is AltGr: Control and Alt held with text that is typed
 /// (not a control character). AltGr types; it is not a shortcut.
 fn is_altgr(press: &KeyPress, modifiers: Modifiers) -> bool {
@@ -110,6 +143,46 @@ mod tests {
 
     fn control() -> Modifiers {
         Modifiers { control: true, ..Default::default() }
+    }
+
+    /// The key at `scan` where the layout types `text`, without Shift and with it.
+    fn shortcut(text: &str, scan: usize) -> [String; 2] {
+        [false, true].map(|shift| shortcut_character(text.into(), scan, shift))
+    }
+
+    #[test]
+    fn a_shortcut_on_a_cyrillic_layout_has_the_us_character_of_its_key() {
+        let letters = [("с", 0x2e, "c"), ("С", 0x2e, "C"), ("й", 0x10, "q"), ("д", 0x26, "l"), ("я", 0x2c, "z")];
+        for (text, scan, us) in letters {
+            assert_eq!(shortcut(text, scan), [us; 2], "{text}");
+        }
+        let signs = [
+            ("х", 0x1a, ["[", "{"]),
+            ("ъ", 0x1b, ["]", "}"]),
+            ("ж", 0x27, [";", ":"]),
+            ("э", 0x28, ["'", "\""]),
+            ("ё", 0x29, ["`", "~"]),
+            ("б", 0x33, [",", "<"]),
+            ("ю", 0x34, [".", ">"]),
+        ];
+        for (text, scan, us) in signs {
+            assert_eq!(shortcut(text, scan), us, "{text}");
+            assert_eq!(shortcut(&text.to_uppercase(), scan), us, "{text} with Caps Lock");
+        }
+        assert_eq!(shortcut("№", 0x04), ["3"; 2]);
+    }
+
+    #[test]
+    fn a_shortcut_keeps_what_is_ascii_or_a_latin_letter_of_its_own_key() {
+        for (text, scan) in [("q", 0x1e), ("\\", 0x2b), (".", 0x35), ("ö", 0x27), ("Ü", 0x1a), ("ß", 0x0c), ("ù", 0x28)]
+        {
+            assert_eq!(shortcut(text, scan), [text; 2]);
+        }
+        assert_eq!(shortcut("é", 0x03), ["2"; 2], "a French layout");
+        assert_eq!(shortcut("ı", 0x17), ["i"; 2], "a Turkish layout");
+        for elsewhere in [0, 0x01, 0x0e, 0x1c, 0x2a, 0x36, 0x56, 0xff] {
+            assert_eq!(shortcut("с", elsewhere), ["с"; 2], "{elsewhere:#x}");
+        }
     }
 
     #[test]
