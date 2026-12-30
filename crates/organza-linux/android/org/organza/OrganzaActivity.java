@@ -97,9 +97,9 @@ public class OrganzaActivity extends Activity {
         }
         getWindow().setStatusBarColor(Color.TRANSPARENT);
         getWindow().setNavigationBarColor(Color.TRANSPARENT);
-        // Else the system lays a veil of its own under the buttons.
-        getWindow().setNavigationBarContrastEnforced(false);
         setContentView(around);
+        // Else the system lays a veil of its own under the buttons. The theme would undo this before there is a view.
+        getWindow().setNavigationBarContrastEnforced(false);
         showColour();
         System.loadLibrary(library());
         start();

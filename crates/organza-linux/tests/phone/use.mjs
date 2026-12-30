@@ -53,7 +53,7 @@ function count({ width }, [top, bottom], counts) {
   for (let y = Math.round(top); y < Math.round(bottom); y++) for (let x = 0; x < width; x++) if (counts(x, y)) sum++
   return sum
 }
-const far = (a, b) => a.some((value, i) => Math.abs(value - b[i]) > 24)
+const far = (a, b, most = 24) => a.some((value, i) => Math.abs(value - b[i]) > most)
 const differ = (a, b, rows) => count(a, rows, (x, y) => far(a.at(x, y), b.at(x, y)))
 
 const failures = []
@@ -90,6 +90,7 @@ try {
     if (count(first, [y, y + 1], isDark) > 30 * density && count(first, [y + 30, y + 31], isDark) > 20 * density) button = y
   }
   check('the page has its button', button > 0, button)
+  check('the colour of the page goes from edge to edge', !far(first.at(5, 5), first.at(5, first.height - 5), 2))
   const row = points => button + points * density
   const tap = (x, points) => shell('input', 'tap', Math.round(x * density), Math.round(row(points)))
   const [field, list] = [[91, 133], [560, 660]].map(rows => rows.map(row))
