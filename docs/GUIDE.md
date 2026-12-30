@@ -2332,6 +2332,21 @@ disk, and removes the original: only the files that it has copied, and only if t
 changed since. `Moved::Left` says that the copy is whole and a part of the original is still
 there, which an app should tell its user.
 
+`delete` removes a file or a folder for good. It says of each file whether it is gone or why it
+stays, goes on with the others, and stops when it is told to. A link is removed and not followed, and
+what another program changes in the folder meanwhile leads it nowhere else:
+
+```rust
+fn remove_for_good(folder: &std::path::Path) -> bool {
+    organza_files::delete(folder, &mut |file, removed| {
+        if let Err(error) = removed {
+            println!("{} stays: {error}", file.display());
+        }
+        true // false stops, and keeps the rest
+    })
+}
+```
+
 They all wait for the disk, so they belong on a thread too. `Ui::choose_files` with
 `FileDialog::folder()` asks the user where to put something. `Ui::copy_files` puts files on
 the clipboard and `Ui::copied_files` gives those that are there, also with the Finder, the

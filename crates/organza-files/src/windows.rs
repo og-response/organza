@@ -8,6 +8,7 @@ mod folders;
 mod sys;
 mod time;
 mod trash;
+mod within;
 
 pub(crate) use crate::walk::{LOOK, beside, copy, keeps_attributes};
 pub(crate) use copy::{
@@ -17,4 +18,5 @@ pub(crate) use copy::{
 pub(crate) use events::{Running, Watch};
 pub(crate) use folders::{disks, open, user_folder};
 pub(crate) use time::offset;
-pub(crate) use trash::{forget, trash};
+pub(crate) use trash::{forget, forget_within, trash};
+pub(crate) use within::Held;

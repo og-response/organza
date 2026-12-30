@@ -25,6 +25,8 @@ impl Guid {
 pub(super) const FILE_READ_ATTRIBUTES: u32 = 0x80;
 pub(super) const FILE_WRITE_ATTRIBUTES: u32 = 0x100;
 pub(super) const DELETE: u32 = 0x1_0000;
+pub(super) const FILE_LIST_DIRECTORY: u32 = 0x1;
+pub(super) const SYNCHRONIZE: u32 = 0x10_0000;
 /// Opens folders too.
 pub(super) const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
 /// Opens a link itself, and not what it leads to.
@@ -82,8 +84,42 @@ pub(super) struct BY_HANDLE_FILE_INFORMATION {
     pub nFileIndexLow: u32,
 }
 
-/// The number of the struct below among the facts of a file.
+pub(super) const FILE_ATTRIBUTE_READONLY: u32 = 0x1;
+pub(super) const FILE_ATTRIBUTE_DIRECTORY: u32 = 0x10;
+/// Has no other attribute.
+pub(super) const FILE_ATTRIBUTE_NORMAL: u32 = 0x80;
+pub(super) const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+/// The bit of the tag of a reparse point that says that it stands for another file, as links do.
+pub(super) const NAME_SURROGATE: u32 = 0x2000_0000;
+
+/// The ways to open a file of `NtCreateFile`: only one that is there, only a folder, the link itself, and with calls
+/// that wait until they are done.
+pub(super) const FILE_OPEN: u32 = 1;
+pub(super) const FILE_DIRECTORY_FILE: u32 = 0x1;
+pub(super) const FILE_SYNCHRONOUS_IO_NONALERT: u32 = 0x20;
+pub(super) const FILE_OPEN_REPARSE_POINT: u32 = 0x20_0000;
+/// "a" is "A" too, and the way to the file goes through no link.
+pub(super) const OBJ_CASE_INSENSITIVE: u32 = 0x40;
+pub(super) const OBJ_DONT_REPARSE: u32 = 0x1000;
+
+/// The name goes at once, also from a file that is open elsewhere, and one that is marked as read-only goes too.
+pub(super) const FILE_DISPOSITION_DELETE_AT_ONCE: u32 = 0x1 | 0x2 | 0x10;
+
+/// The errors of a disk that cannot do what is asked, in three words, of a folder that has been read to its end, and
+/// of a name that is no folder.
+pub(super) const ERROR_INVALID_FUNCTION: i32 = 1;
+pub(super) const ERROR_NO_MORE_FILES: i32 = 18;
+pub(super) const ERROR_NOT_SUPPORTED: i32 = 50;
+pub(super) const ERROR_INVALID_PARAMETER: i32 = 87;
+pub(super) const ERROR_DIRECTORY: i32 = 267;
+
+/// The numbers of the facts of a file: the struct below, whether it goes when it is closed, its attributes with the tag
+/// of a reparse point, the names in a folder, and how it goes.
 pub(super) const FILE_BASIC_INFO_CLASS: i32 = 0;
+pub(super) const FILE_DISPOSITION_INFO_CLASS: i32 = 4;
+pub(super) const FILE_ATTRIBUTE_TAG_INFO_CLASS: i32 = 9;
+pub(super) const FILE_FULL_DIR_INFO_CLASS: i32 = 14;
+pub(super) const FILE_DISPOSITION_INFO_EX_CLASS: i32 = 21;
 
 #[repr(C)]
 #[derive(Default)]
@@ -94,6 +130,41 @@ pub(super) struct FILE_BASIC_INFO {
     pub LastWriteTime: i64,
     pub ChangeTime: i64,
     pub FileAttributes: u32,
+}
+
+/// A name in a folder, up to its letters, which follow. The next one is so many bytes after this one, or there is none.
+#[repr(C)]
+#[derive(Clone, Copy)]
+#[allow(non_snake_case)]
+pub(super) struct FILE_FULL_DIR_INFO {
+    pub NextEntryOffset: u32,
+    pub FileIndex: u32,
+    pub TimesAndSizes: [i64; 6],
+    pub FileAttributes: u32,
+    pub FileNameLength: u32,
+    pub EaSize: u32,
+    pub FileName: [u16; 0],
+}
+
+/// A text of the kernel, with its lengths in bytes.
+#[repr(C)]
+#[allow(non_snake_case)]
+pub(super) struct UNICODE_STRING {
+    pub Length: u16,
+    pub MaximumLength: u16,
+    pub Buffer: *const u16,
+}
+
+/// Which file is meant: the name, and the open folder that it is in.
+#[repr(C)]
+#[allow(non_snake_case)]
+pub(super) struct OBJECT_ATTRIBUTES {
+    pub Length: u32,
+    pub RootDirectory: Handle,
+    pub ObjectName: *const UNICODE_STRING,
+    pub Attributes: u32,
+    pub SecurityDescriptor: *const c_void,
+    pub SecurityQualityOfService: *const c_void,
 }
 
 #[repr(C)]
@@ -133,6 +204,7 @@ unsafe extern "system" {
     pub(super) fn CreateDirectoryExW(like: *const u16, new: *const u16, security: *const c_void) -> i32;
     pub(super) fn GetFileInformationByHandle(file: Handle, facts: *mut BY_HANDLE_FILE_INFORMATION) -> i32;
     pub(super) fn GetFileInformationByHandleEx(file: Handle, class: i32, facts: *mut c_void, size: u32) -> i32;
+    pub(super) fn SetFileInformationByHandle(file: Handle, class: i32, facts: *const c_void, size: u32) -> i32;
     pub(super) fn FindFirstChangeNotificationW(folder: *const u16, below: i32, what: u32) -> Handle;
     pub(super) fn FindNextChangeNotification(changes: Handle) -> i32;
     pub(super) fn FindCloseChangeNotification(changes: Handle) -> i32;
@@ -159,6 +231,25 @@ unsafe extern "system" {
         from: *const SYSTEMTIME,
         to: *mut SYSTEMTIME,
     ) -> i32;
+}
+
+#[link(name = "ntdll")]
+unsafe extern "system" {
+    /// Opens a file by its name in an open folder, which nothing else of the system can.
+    pub(super) fn NtCreateFile(
+        file: *mut Handle,
+        access: u32,
+        which: *const OBJECT_ATTRIBUTES,
+        status: *mut [usize; 2],
+        size: *const i64,
+        attributes: u32,
+        share: u32,
+        create: u32,
+        how: u32,
+        more: *const c_void,
+        more_size: u32,
+    ) -> i32;
+    pub(super) safe fn RtlNtStatusToDosError(status: i32) -> u32;
 }
 
 #[link(name = "ole32")]

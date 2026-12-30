@@ -12,6 +12,7 @@ use std::path::Path;
 use super::sys::*;
 use crate::Entry;
 use crate::list::{leads_to_folder, seconds};
+use crate::unix::O_DIRECTORY;
 
 /// The facts that are asked for.
 const COMMON: u32 =

@@ -9,6 +9,7 @@ use std::ptr::{null, null_mut};
 
 use super::copy::c_path;
 use super::sys::*;
+use crate::unix::Held;
 
 type Id = *mut c_void;
 
@@ -53,6 +54,8 @@ unsafe fn move_to_trash(path: *const c_char) -> io::Result<PathBuf> {
 
 /// The system itself forgets where a file came from that is not in the Trash any more.
 pub(crate) fn forget(_path: &Path) {}
+
+pub(crate) fn forget_within(_files: &Held, _path: &Path) {}
 
 /// # Safety
 ///

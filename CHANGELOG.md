@@ -180,6 +180,9 @@ and [ROADMAP.md](ROADMAP.md#done).
   with all that belongs to them, moved between disks and put in the Trash or the Recycle Bin, and nothing is ever
   written over. `Moved` says whether the original is gone, and `clear_unfinished` removes the copies of a program that
   was killed.
+- `delete` in `organza-files`: a file or a folder removed for good, with all that is in it. It says what is gone and what
+  could not be removed, goes on with the rest, and stops when it is told to. It follows no link, also not one that
+  another program puts in the place of a folder while it runs, so nothing outside of the folder is removed.
 - `disks`, `user_folder`, `real_path` and `open` in `organza-files`: the disks of the computer, the user's own folders
   such as Downloads, a path without links, and a file given to the program that opens it.
 - `Watch` in `organza-files` is told of a change by the system on Windows and Linux too. It looks once a second only

@@ -8,7 +8,7 @@ mod folders;
 mod sys;
 mod trash;
 
-pub(crate) use crate::unix::{disk, id, remove, times};
+pub(crate) use crate::unix::{Held, disk, id, remove, times};
 pub(crate) use crate::walk::{LOOK, beside, copy, keeps_attributes};
 pub(crate) use copy::{
     copy_facts, copy_file, copy_link, is_unsupported, make_folder, may_change, may_go, name_copy, open_up,
@@ -16,7 +16,7 @@ pub(crate) use copy::{
 };
 pub(crate) use events::{Running, Watch};
 pub(crate) use folders::{disks, open, user_folder};
-pub(crate) use trash::{forget, trash};
+pub(crate) use trash::{forget, forget_within, trash};
 
 #[cfg(test)]
 pub(crate) use copy::tests::{note, set_note};

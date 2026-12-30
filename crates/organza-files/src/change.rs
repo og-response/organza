@@ -139,7 +139,7 @@ pub fn trash(path: &Path) -> io::Result<PathBuf> {
     system::trash(path)
 }
 
-fn folder_of(path: &Path) -> io::Result<&Path> {
+pub(crate) fn folder_of(path: &Path) -> io::Result<&Path> {
     let folder = path.parent().filter(|_| path.file_name().is_some());
     folder.ok_or_else(|| io::Error::new(ErrorKind::InvalidInput, "the path has no name"))
 }
