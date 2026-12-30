@@ -1,0 +1,32 @@
+# Programs of this repository in real windows on macOS and Windows, used with the mouse and the keyboard of the system.
+#
+# A case is a file in .github/live/cases, and all of them run. The pictures of the screen are artifacts of the run. They
+# are also in the commit that `refs/live/pr-<number>/<system>` names, where git reaches them without a branch.
+# Hosted runners have no GPU of their own: Windows draws with WARP, macOS with a virtual one.
+name: live
+
+on:
+  pull_request:
+    paths: ["crates/**", "Cargo.toml", "Cargo.lock", ".github/live/**", ".github/workflows/live*.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: live-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  live:
+    name: live (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26, windows-2025]
+    uses: ./.github/workflows/live-system.yml
+    with:
+      os: ${{ matrix.os }}
+    permissions:
+      # For the job that keeps the pictures. The one that runs the programs only reads.
+      contents: write

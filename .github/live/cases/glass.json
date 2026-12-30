@@ -1,0 +1,9 @@
+{
+  "package": "organza-desktop",
+  "example": "glass",
+  "steps": [
+    { "picture": "before" },
+    { "scroll": [0, 300], "at": [200, 200] },
+    { "picture": "after", "differs": "before" }
+  ]
+}
