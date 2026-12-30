@@ -218,6 +218,7 @@ pub(crate) fn make_window(
         Ui::new(Box::new(text), Size { w: options.width as f32, h: options.height as f32 }, scale as f32, root);
     ui.set_clipboard(Box::new(SystemClipboard::general()));
     ui.set_native_glass(true);
+    ui.set_drags_out(true);
     let application = build(&mut ui);
     OrganzaView::start(
         &view,

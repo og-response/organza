@@ -600,8 +600,13 @@ impl Live {
                 WindowCommand::ToFront => self.host.to_front(self.notices.token()),
             }
         }
-        if let Some(files) = self.shell.ui().take_files_out() {
-            self.host.drag_out(files);
+        if let Some(mut files) = self.shell.ui().take_files_out() {
+            files.retain(|file| file.symlink_metadata().is_ok());
+            if files.is_empty() {
+                self.shell.files_out_ended();
+            } else {
+                self.host.drag_out(files);
+            }
         }
         if let Some((id, dialog)) = self.shell.take_file_dialog() {
             show_file_dialog(self.shell.page().window_id(), self.host.name(), id, dialog);

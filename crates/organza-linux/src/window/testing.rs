@@ -24,7 +24,7 @@ pub const ON_THE_LIST: (f32, f32) = (100., 160.);
 pub const ON_THE_FILES: (f32, f32) = (370., 280.);
 pub const EMPTY: (f32, f32) = (300., 200.);
 
-/// The files that are dragged out of the page.
+/// The files that are dragged out of the page, which gives one more that is gone.
 pub const FILES_OUT: [&str; 2] = ["/tmp/a file", "/tmp/other"];
 
 /// What is dragged within the page.
@@ -95,7 +95,9 @@ impl Stage {
             let source = div().absolute().right(0.).bottom(0.).w(60.).h(40.).drag_value(Own);
             let source = source.on_drag_out(move |ui, _| {
                 out.borrow_mut().went_out += 1;
-                assert!(ui.drag_files_out(FILES_OUT.map(PathBuf::from).into()));
+                FILES_OUT.iter().for_each(|file| std::fs::write(file, "").expect("a file"));
+                let files = FILES_OUT.into_iter().chain(["/tmp/a file that is gone"]);
+                assert!(ui.drag_files_out(files.map(PathBuf::from).collect()));
             });
             let bar = div().w_full().h(30.).bg(rgb(BAR)).window_drag().child(button);
             let rows = div().w(200.).h(100.).overflow_y_scroll().slot(&list).child(div().w(200.).h(5000.));

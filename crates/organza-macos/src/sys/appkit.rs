@@ -209,7 +209,9 @@ constants! {
         LeftMouseDown = 1, LeftMouseUp = 2, RightMouseDown = 3, MouseMoved = 5, LeftMouseDragged = 6, KeyDown = 10,
     }
     /// What a drop would do, which the badge at the pointer shows.
-    NSDragOperation(usize = "Q") "NSDragOperation" { None = 0, Copy = 1 }
+    NSDragOperation(usize = "Q") "NSDragOperation" { None = 0, Copy = 1, Link = 2, Generic = 4 }
+    /// Whether a drag is over a window of the application that it comes from.
+    NSDraggingContext(isize = "q") "NSDraggingContext" { OutsideApplication = 0, WithinApplication = 1 }
     /// The format of a picture's file.
     NSBitmapImageFileType(usize = "Q") "NSBitmapImageFileType" { PNG = 4 }
     /// How the user left a panel.
@@ -221,7 +223,8 @@ bits!(
     NSWindowOcclusionState,
     NSAutoresizingMaskOptions,
     NSTrackingAreaOptions,
-    NSEventModifierFlags
+    NSEventModifierFlags,
+    NSDragOperation
 );
 
 object_types! {
@@ -269,6 +272,10 @@ object_types! {
     class NSImage: NSObject = "OBJC_CLASS_$_NSImage";
     /// What is copied and pasted, or dragged.
     class NSPasteboard: NSObject = "OBJC_CLASS_$_NSPasteboard";
+    /// One of the things that a drag takes along.
+    class NSDraggingItem: NSObject = "OBJC_CLASS_$_NSDraggingItem";
+    /// A drag that this application started.
+    class NSDraggingSession: NSObject = "OBJC_CLASS_$_NSDraggingSession";
     /// The desktop and its settings.
     class NSWorkspace: NSObject = "OBJC_CLASS_$_NSWorkspace";
     /// The input method's side of a view that takes text.
@@ -417,6 +424,12 @@ messages! {
         call send_event(event: &NSEvent) = "sendEvent:";
         /// `rect` of the window as a rectangle of the screen.
         call rect_to_screen(rect: CGRect) -> CGRect = "convertRectToScreen:";
+        /// `point` of the window as a point of the screen.
+        call point_to_screen(point: CGPoint) -> CGPoint = "convertPointToScreen:";
+        /// The number of the window, of any application, that a press at `point` of the screen goes to, or 0. It looks
+        /// below the window of the number `below`, or at all of them for 0.
+        main_class_call number_at(point: CGPoint, below: isize) -> isize
+            = "windowNumberAtPoint:belowWindowWithWindowNumber:";
         /// `point` of the screen as a point of the window.
         call point_from_screen(point: CGPoint) -> CGPoint = "convertPointFromScreen:";
     }
@@ -424,6 +437,7 @@ messages! {
     impl NSScreen {
         /// The display of the window that has the keys, or the first one.
         main_class_call main() -> Option<Retained<NSScreen>> = "mainScreen";
+        call frame() -> CGRect = "frame";
         /// The part of the display that the menu bar and the Dock leave free.
         call visible_frame() -> CGRect = "visibleFrame";
     }
@@ -502,6 +516,13 @@ messages! {
         unsafe_call register_for_drags(types: &NSArray) = "registerForDraggedTypes:";
         /// The types the view takes drags of, an array of [`NSString`]s.
         call drag_types() -> Retained<NSArray> = "registeredDraggedTypes";
+        /// Drags `items`, an array of [`NSDraggingItem`]s, from the press `event` until the button is up.
+        ///
+        /// # Safety
+        ///
+        /// `items` holds only such items. `source` follows `NSDraggingSource`.
+        unsafe_call begin_drag(items: &NSArray, event: &NSEvent, source: &Object) -> Retained<NSDraggingSession>
+            = "beginDraggingSessionWithItems:event:source:";
         /// `point` of `view`, or of the window for `None`, as a point of this view.
         call point_from(point: CGPoint, view: Option<&NSView>) -> CGPoint = "convertPoint:fromView:";
         /// `rect` of this view as a rectangle of `view`, or of the window for `None`.
@@ -598,6 +619,8 @@ messages! {
         /// Where the pointer is, in the window.
         call location() -> CGPoint = "locationInWindow";
         call modifiers() -> NSEventModifierFlags = "modifierFlags";
+        /// The modifier keys that are held now, whatever event is handled.
+        class_call modifiers_now() -> NSEventModifierFlags = "modifierFlags";
         /// The number of the mouse button: 0 is the left one, 1 the right one and 2 the middle one.
         /// An event that is no press, release or drag of a button is an exception.
         call button() -> isize = "buttonNumber";
@@ -707,6 +730,28 @@ messages! {
         call pasteboard() -> Retained<NSPasteboard> = "draggingPasteboard";
         /// Where the pointer is, in the window.
         call location() -> CGPoint = "draggingLocation";
+        /// What the source allows, with the modifier keys that are held.
+        call offered() -> NSDragOperation = "draggingSourceOperationMask";
+    }
+
+    impl NSDraggingItem {
+        /// An item that gives `object` to whoever takes it.
+        ///
+        /// # Safety
+        ///
+        /// `object` can be written to a pasteboard, as an [`NSURL`] can.
+        unsafe_init new(object: &Object) -> Retained<NSDraggingItem> = "initWithPasteboardWriter:";
+        /// Where the item is in the view that the drag starts from, and what it shows there.
+        ///
+        /// # Safety
+        ///
+        /// `contents` is a picture, such as an [`NSImage`].
+        unsafe_call set_place(place: CGRect, contents: Option<&Object>) = "setDraggingFrame:contents:";
+    }
+
+    impl NSDraggingSession {
+        /// Whether what nobody took flies back to where it was.
+        call set_flies_back(flies: bool) = "setAnimatesToStartingPositionsOnCancelOrFail:";
     }
 
     impl NSTextInputClient {
@@ -737,6 +782,8 @@ messages! {
     impl NSWorkspace {
         class_call shared() -> Retained<NSWorkspace> = "sharedWorkspace";
         call notification_center() -> Retained<NSNotificationCenter> = "notificationCenter";
+        /// The icon of the file or folder at `path`.
+        call icon_of(path: &NSString) -> Retained<NSImage> = "iconForFile:";
         /// Whether the user asks for less motion.
         call reduces_motion() -> bool = "accessibilityDisplayShouldReduceMotion";
     }

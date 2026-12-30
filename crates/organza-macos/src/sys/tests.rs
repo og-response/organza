@@ -280,6 +280,7 @@ fn every_method_of_ours_has_the_types_that_the_system_calls_it_with() {
     let protocols = [
         "NSTextInputClient",
         "NSDraggingDestination",
+        "NSDraggingSource",
         "NSWindowDelegate",
         "NSApplicationDelegate",
         "NSMenuItemValidation",
@@ -366,6 +367,10 @@ const SDK: &[(&str, i128)] = &[
     ("NSEventTypeKeyDown", 10),
     ("NSDragOperationNone", 0),
     ("NSDragOperationCopy", 1),
+    ("NSDragOperationLink", 2),
+    ("NSDragOperationGeneric", 4),
+    ("NSDraggingContextOutsideApplication", 0),
+    ("NSDraggingContextWithinApplication", 1),
     ("NSBitmapImageFileTypePNG", 4),
     ("NSModalResponseOK", 1),
     ("NSModalResponseCancel", 0),
