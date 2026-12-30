@@ -128,11 +128,7 @@ impl Pages {
             ui.set_tab_index(cell, if is_now { 0 } else { -1 });
             ui.set_access(cell, |a| (a.value, a.hidden) = (AccessValue::Toggled(is_now), place == Place::Gap));
         }
-        for (arrow, spent) in self.arrows.iter().zip([now == 0, now == self.last()]) {
-            if let Some(arrow) = arrow.get() {
-                ui.set_opacity(arrow, if spent { SPENT } else { 1. });
-            }
-        }
+        show_spent(ui, &self.arrows, [now == 0, now == self.last()]);
         // The page that had it may stand in another place now.
         if let Some(cell) = self.cell().filter(|_| had_focus) {
             move_focus(ui, cell);
@@ -175,6 +171,15 @@ impl Pages {
             _ => return false,
         }
         true
+    }
+}
+
+/// Draws the arrows of [`Theme::turn_arrow`] back and forward as `spent`, or as ones that go somewhere.
+pub(crate) fn show_spent(ui: &mut Ui, arrows: &[Slot; 2], spent: [bool; 2]) {
+    for (arrow, spent) in arrows.iter().zip(spent) {
+        if let Some(arrow) = arrow.get() {
+            ui.set_opacity(arrow, if spent { SPENT } else { 1. });
+        }
     }
 }
 
@@ -245,16 +250,9 @@ impl Theme {
                 .on_click(move |ui, _| press.get().press(ui, at))
         });
         let arrow = |forward: bool, spent: bool| {
-            let (turn, ink) = (pages.clone(), self.text);
-            let mark = canvas(move |c: &mut Canvas| chevron(c, ink))
-                .slot(&held.arrows[usize::from(forward)])
-                .w(10.)
-                .h(6.)
-                .rotate(if forward { -90. } else { 90. })
-                .opacity(if spent { SPENT } else { 1. });
-            // A screen reader goes to the pages themselves.
-            let cell = self.page_box().access_hidden().hover_bg(self.hover).child(mark);
-            cell.on_click(move |ui, _| turn.get().turn(ui, forward))
+            let turn = pages.clone();
+            let arrow = self.turn_arrow(&held.arrows[usize::from(forward)], forward, spent);
+            arrow.on_click(move |ui, _| turn.get().turn(ui, forward))
         };
         let keys = pages.clone();
         div()
@@ -268,6 +266,19 @@ impl Theme {
             .children(cells)
             .child(arrow(true, now == last))
             .on_key(move |ui, _, key| keys.get().key(ui, key))
+    }
+
+    /// An arrow to the page before, or `forward`, with its mark in `slot`. One that is `spent` has no more to go. A
+    /// screen reader goes to the pages themselves.
+    pub(crate) fn turn_arrow(&self, slot: &Slot, forward: bool, spent: bool) -> El {
+        let ink = self.text;
+        let mark = canvas(move |c: &mut Canvas| chevron(c, ink))
+            .slot(slot)
+            .w(10.)
+            .h(6.)
+            .rotate(if forward { -90. } else { 90. })
+            .opacity(if spent { SPENT } else { 1. });
+        self.page_box().access_hidden().hover_bg(self.hover).child(mark)
     }
 
     /// The box of a number or an arrow.

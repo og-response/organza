@@ -109,7 +109,7 @@ What BamboUI has is taken from its documents and sources.
 | More than one window | no | yes |
 | File dialogs | partly: choosing one file, on Linux | macOS, Windows and Linux |
 | Notifications | no | macOS, Windows and Linux |
-| Ready controls | 18 of the [65 kinds that we looked for](COMPONENTS.md) | 59 of them |
+| Ready controls | 18 of the [65 kinds that we looked for](COMPONENTS.md) | all of them |
 | Terminal | yes | yes, on macOS, Windows and Linux |
 | Code editor | yes | yes |
 | Colour picker | yes | yes |

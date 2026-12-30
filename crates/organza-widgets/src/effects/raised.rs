@@ -91,6 +91,9 @@ impl Theme {
                 if down.get() {
                     return down.set(false);
                 }
+                if ui.reduced_motion() {
+                    return;
+                }
                 dip(ui, Some(Point::default()));
                 let dip = dip.clone();
                 ui.after(id, DIP, move |ui, _| dip(ui, None));

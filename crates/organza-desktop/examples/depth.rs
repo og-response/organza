@@ -201,8 +201,8 @@ pub fn page(ui: &mut Ui) -> El {
 fn main() {
     let options = WindowOptions {
         title: "Depth".into(),
-        width: 1080.,
-        height: 820.,
+        width: 960.,
+        height: 680.,
         clear: theme().background,
         ..Default::default()
     };

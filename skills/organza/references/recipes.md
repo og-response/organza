@@ -6,6 +6,8 @@ Whole pieces to copy. Each block compiles by itself against the crates `organza`
 - [A page that follows from its state](#a-page-that-follows-from-its-state)
 - [Two panes](#two-panes)
 - [An app with a sidebar, a toolbar and a status bar](#an-app-with-a-sidebar-a-toolbar-and-a-status-bar)
+- [An editor with panels to move](#an-editor-with-panels-to-move)
+- [A settings page](#a-settings-page)
 - [A form with Reset](#a-form-with-reset)
 - [A form that says what is wrong](#a-form-that-says-what-is-wrong)
 - [A dialog that asks first](#a-dialog-that-asks-first)
@@ -23,6 +25,7 @@ Whole pieces to copy. Each block compiles by itself against the crates `organza`
 - [A timer](#a-timer)
 - [A notice that goes away](#a-notice-that-goes-away)
 - [A chart](#a-chart)
+- [A drawing of your own](#a-drawing-of-your-own)
 - [An icon button](#an-icon-button)
 - [A card with people in it, and what to show when there is none](#a-card-with-people-in-it-and-what-to-show-when-there-is-none)
 - [Tabs](#tabs)
@@ -33,6 +36,7 @@ Whole pieces to copy. Each block compiles by itself against the crates `organza`
 - [A panel beside a button, or from the edge](#a-panel-beside-a-button-or-from-the-edge)
 - [A progress bar](#a-progress-bar)
 - [A divider to drag](#a-divider-to-drag)
+- [A chat](#a-chat)
 - [An answer that streams in](#an-answer-that-streams-in)
 - [A test that clicks and types](#a-test-that-clicks-and-types)
 
@@ -153,6 +157,69 @@ fn draw(m: &Mail, view: &View<Mail>) -> El {
 
 fn app() -> El {
     View::new(Mail::default(), draw).el().size_full()
+}
+```
+
+## An editor with panels to move
+
+The layout is in the state, so the app can save it and open a panel again. A panel keeps its state wherever the user puts it.
+
+```rust
+use organza::{El, View, div, text};
+use organza_widgets::{DockLayout, DockOptions, DockPanel, Theme};
+
+struct Editor {
+    layout: DockLayout,
+}
+
+fn draw(editor: &Editor, view: &View<Editor>) -> El {
+    let t = Theme::light();
+    let panel = |id: &str, title: &str| {
+        let content = div().flex_1().p(12.).child(text(format!("The panel {title}")).text_color(t.text));
+        DockPanel::new(id, title, content)
+    };
+    let panels = [panel("files", "Files"), panel("code", "main.rs"), panel("terminal", "Terminal").closable()];
+    let moved = view.on_value(|editor: &mut Editor, layout| editor.layout = layout);
+    let dock = t.dock(panels, editor.layout.clone(), &DockOptions::default(), moved);
+    let open = t.button("Terminal").on_click(view.on(|editor: &mut Editor| editor.layout.open("terminal")));
+    div().size_full().flex_col().child(t.toolbar().child(open)).child(dock.flex_1())
+}
+
+/// `saved` is what `layout.to_string()` gave last time.
+fn app(saved: &str) -> El {
+    let first = DockLayout::row([(0.25, DockLayout::tabs(["files"])), (0.75, DockLayout::tabs(["code", "terminal"]))]);
+    View::new(Editor { layout: saved.parse().unwrap_or(first) }, draw).el().size_full()
+}
+```
+
+## A settings page
+
+```rust
+use organza::{El, View};
+use organza_widgets::{Setting, SettingsOptions, SettingsPage, Theme};
+
+#[derive(Default)]
+struct Settings {
+    page: usize,
+    at_login: bool,
+    size: usize,
+}
+
+fn draw(s: &Settings, view: &View<Settings>) -> El {
+    let t = Theme::light();
+    let login = t.switch(s.at_login, view.on_value(|s: &mut Settings, on| s.at_login = on));
+    let size = t.segmented(&["Small", "Medium", "Large"], s.size, view.on_value(|s: &mut Settings, size| s.size = size));
+    let pages = [
+        SettingsPage::new("General")
+            .group("Startup", [Setting::new("Open at login", login).hint("The app starts in the background")]),
+        SettingsPage::new("Appearance").group("Text", [Setting::new("Text size", size).keywords("font zoom")]),
+    ];
+    let to = view.on_value(|s: &mut Settings, page| s.page = page);
+    t.settings(pages, s.page, &SettingsOptions::default(), to).size_full()
+}
+
+fn app() -> El {
+    View::new(Settings::default(), draw).el().size_full()
 }
 ```
 
@@ -754,9 +821,39 @@ fn cart(t: &Theme) -> El {
 
 ## A chart
 
+The state holds the values, and the chart changes what differs. Bars start at zero, so use a line for values that are far from it.
+Keep the names short: when they have no room, some are left out.
+
+```rust
+use organza::{El, View, div};
+use organza_widgets::{Series, Theme};
+
+struct Load {
+    percent: Vec<f64>,
+}
+
+fn draw(load: &Load, view: &View<Load>) -> El {
+    let t = Theme::light();
+    let hours = (0..load.percent.len()).map(|hour| format!("{hour}:00"));
+    let chart = t.chart(hours, [Series::area("", load.percent.iter().copied())]).range(0. ..=100.);
+    let chart = chart.format(|v| format!("{v:.0} %")).el().access_label("Load by hour");
+    let measure = t.button("Measure").on_click(view.on(|load: &mut Load| {
+        let next = (load.percent.len() * 37 % 100) as f64;
+        load.percent.push(next);
+    }));
+    div().flex_col().items_start().gap(12.).p(16.).child(chart).child(measure)
+}
+
+fn app() -> El {
+    View::new(Load { percent: vec![12., 30., 24.] }, draw).el().size_full()
+}
+```
+
+## A drawing of your own
+
 A canvas draws in points from its own upper left corner, with its size in `c.size`. After the data changed call
 `ui.repaint(id)`. Give `polyline` an opaque colour: a see-through one shows a dot at each joint. A canvas has no text: put
-labels around it, or build a chart of bars from `div`s with a height each.
+labels around it.
 
 ```rust
 use std::cell::RefCell;
@@ -765,7 +862,7 @@ use std::rc::Rc;
 use organza::{El, Point, Role, canvas, point};
 use organza_widgets::Theme;
 
-fn chart(t: &Theme, values: Rc<RefCell<Vec<f32>>>) -> El {
+fn trend(t: &Theme, values: Rc<RefCell<Vec<f32>>>) -> El {
     let (line, fill, base) = (t.accent, t.accent.opacity(0.15), t.border);
     canvas(move |c| {
         let values = values.borrow();
@@ -1016,6 +1113,29 @@ fn split(t: &Theme, left: El, right: El) -> El {
     let bar = div().flex_row().p(8.).child(toggle);
     let panes = t.split_row(left, right, &width, 0. ..=480., |_, width| println!("{width}"));
     div().size_full().flex_col().child(bar).child(panes.flex_1().min_h_0())
+}
+```
+
+## A chat
+
+The chat is a handle that the app keeps. A message can hold any element, such as the document of the next recipe.
+
+```rust
+use organza::{El, div};
+use organza_widgets::{ChatMessage, Theme};
+
+fn talk(t: &Theme) -> El {
+    let chat = t.chat([ChatMessage::by("Ada", "Did the build work?").time("10:32")]);
+    let sent = chat.clone();
+    let field = t.text_area("").placeholder("Message").w_full().enter_submits().on_submit(move |ui, field| {
+        let words = ui.input_text(field).unwrap_or_default().trim().to_string();
+        if !words.is_empty() {
+            sent.push(ui, ChatMessage::own(words));
+            sent.set_typing(ui, "Ada writes …");
+            ui.set_input_text(field, "");
+        }
+    });
+    div().size_full().flex_col().gap(8.).p(12.).bg(t.background).child(chat.el().flex_1()).child(field)
 }
 ```
 
