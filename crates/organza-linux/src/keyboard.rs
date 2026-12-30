@@ -1,6 +1,6 @@
 //! The keys of the user, as the page knows them.
 
-use organza_shell::{KeyName, KeyPress, Modifiers};
+use organza_shell::{KeyName, KeyPress, Modifiers, shortcut_character};
 
 use crate::sys::xkb::{Board, Composed, Held, Layout, Xkb};
 
@@ -38,24 +38,12 @@ fn named(symbol: u32) -> Option<&'static str> {
     })
 }
 
-/// The Latin letter or digit of the key `code` on a keyboard of the US. Keys that are neither give none.
-fn latin_at(code: u32) -> Option<char> {
-    let rows = [(10, "1234567890"), (24, "qwertyuiop"), (38, "asdfghjkl"), (52, "zxcvbnm")];
-    let (first, row) = rows.into_iter().rfind(|&(first, _)| first <= code)?;
-    row.chars().nth((code - first) as usize)
-}
-
-/// The name of a key that types `text`. With Control held and no Alt, a character that is
-/// not ASCII (a Cyrillic or Greek letter, say) is replaced by the Latin letter at
-/// the key's place, so shortcuts such as Control-C match on every layout.
+/// The name of a key that types `text`. With Control held and no Alt it is the one that
+/// a shortcut has. The kernel numbers the keys that type as their scan codes.
 fn character(text: String, code: u32, held: Modifiers) -> KeyName {
-    let latin = (held.control && !held.alt && !text.is_ascii()).then(|| latin_at(code)).flatten();
-    let is_upper = text.chars().next().is_some_and(char::is_uppercase);
-    KeyName::Character(match latin {
-        Some(letter) if is_upper => letter.to_ascii_uppercase().to_string(),
-        Some(letter) => letter.to_string(),
-        None => text,
-    })
+    let is_shortcut = held.control && !held.alt;
+    let scan = code.saturating_sub(FIRST_CODE) as usize;
+    KeyName::Character(if is_shortcut { shortcut_character(text, scan, held.shift) } else { text })
 }
 
 impl Keyboard {
@@ -168,7 +156,14 @@ mod tests {
         for layout in [0, 1] {
             assert_eq!(press(&mut keyboard, CONTROL, layout, 54).0, "c");
             assert_eq!(press(&mut keyboard, CONTROL | SHIFT, layout, 52).0, "Z");
+            let signs = [21, 34, 35, 47, 48, 49, 51, 59, 60];
+            assert_eq!(
+                signs.map(|code| press(&mut keyboard, CONTROL, layout, code).0),
+                ["=", "[", "]", ";", "'", "`", "\\", ",", "."]
+            );
+            assert_eq!(press(&mut keyboard, CONTROL | SHIFT, layout, 59).0, "<");
         }
+        assert_eq!(press(&mut keyboard, 0, 1, 59), ("\u{431}".into(), Some("\u{431}".into())));
         assert_eq!(press(&mut keyboard, CONTROL | ALT, 1, 54).0, "\u{441}");
         assert_eq!(keyboard.held(), Modifiers { shift: false, control: true, alt: true });
         keyboard.leave();
@@ -179,12 +174,5 @@ mod tests {
     fn letters_go_on_while_they_are_held_and_modifiers_do_not() {
         let keyboard = keyboard();
         assert!(keyboard.repeats(54) && !keyboard.repeats(50));
-    }
-
-    #[test]
-    fn the_latin_letter_at_a_place_is_the_one_a_us_layout_has() {
-        let at = |codes: [u32; 6]| codes.map(latin_at);
-        assert_eq!(at([10, 19, 24, 38, 46, 54]), ['1', '0', 'q', 'a', 'l', 'c'].map(Some));
-        assert_eq!(at([9, 20, 34, 47, 59, 113]), [None; 6]);
     }
 }

@@ -226,3 +226,5 @@ and [ROADMAP.md](ROADMAP.md#done).
   answer with an `io::Result`, and a size that no texture has is an error. `Headless::draw_timed` says how long the
   GPU took.
 - A family that is not installed gives the system's font on macOS, not one that the system picks for the name.
+- Shortcuts with a sign, such as Control-comma or Control-[, work on layouts that are not Latin on Windows and Linux
+  too, as those with a letter or a digit do.

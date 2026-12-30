@@ -6,7 +6,7 @@
 //!
 //! - One of the keys that Organza names, by its name.
 //! - Otherwise by the character that the layout types. While Control is held it
-//!   is the character without Control. One that is not Latin becomes the letter
+//!   is the character without Control. One that is not Latin becomes the one
 //!   that a US keyboard has at that place, so Control-C works on every layout.
 //! - The Alt at the right of a layout that types with it (AltGr) comes with a
 //!   Control that nobody pressed. Neither counts as held.
@@ -15,7 +15,7 @@
 
 use std::cell::Cell;
 
-use organza_shell::{KeyName, KeyPress, Modifiers};
+use organza_shell::{KeyName, KeyPress, Modifiers, shortcut_character};
 
 use crate::sys::win32::*;
 use crate::sys::{Handle, Hwnd};
@@ -45,28 +45,6 @@ fn named(key: u16) -> Option<&'static str> {
     })
 }
 
-/// The rows of letters and digits, each with the scan code of its first key.
-const ROWS: [(usize, &[u8]); 4] =
-    [(0x02, b"1234567890"), (0x10, b"qwertyuiop"), (0x1e, b"asdfghjkl"), (0x2c, b"zxcvbnm")];
-
-/// The Latin letter or digit of the key at a place on the keyboard, as a US
-/// layout has it. Keys that are neither give None.
-fn latin_at(scan: u8) -> Option<char> {
-    ROWS.iter().find_map(|(first, row)| row.get(usize::from(scan).checked_sub(*first)?)).map(|key| char::from(*key))
-}
-
-/// The character that names a key. With Control held and no Alt, one that is not
-/// ASCII (a Cyrillic or Greek letter, say) is replaced by the Latin letter at the
-/// key's place. Text that the layout types is not changed.
-fn character(text: String, scan: u8, control_without_alt: bool) -> KeyName {
-    let latin = if control_without_alt && !text.is_ascii() { latin_at(scan) } else { None };
-    KeyName::Character(match latin {
-        Some(letter) if text.starts_with(char::is_uppercase) => letter.to_ascii_uppercase().to_string(),
-        Some(letter) => letter.to_string(),
-        None => text,
-    })
-}
-
 /// Text that is typed: not empty, and with no control character.
 fn typed(text: String) -> Option<String> {
     (!text.is_empty() && !text.contains(char::is_control)).then_some(text)
@@ -91,14 +69,17 @@ fn press(stroke: Stroke, units: &[u16], plain: impl Fn() -> Option<String>) -> O
     if let Some(name) = named(key) {
         return Some(KeyPress { key: KeyName::Named(name), text });
     }
-    let control_without_alt = held.control && !held.alt;
-    if control_without_alt || (text.is_none() && !altgr) {
-        return Some(KeyPress { key: character(plain()?, scan, control_without_alt), text: None });
+    if held.control && !held.alt {
+        let key = shortcut_character(plain()?, scan.into(), held.shift);
+        return Some(KeyPress { key: KeyName::Character(key), text: None });
+    }
+    if text.is_none() && !altgr {
+        return Some(KeyPress { key: KeyName::Character(plain()?), text: None });
     }
     let text = text?;
     // An accent that the letter does not take comes before it: the key is the letter.
     let own = if text.chars().nth(1).is_some() { plain() } else { None };
-    Some(KeyPress { key: character(own.unwrap_or_else(|| text.clone()), scan, false), text: Some(text) })
+    Some(KeyPress { key: KeyName::Character(own.unwrap_or_else(|| text.clone())), text: Some(text) })
 }
 
 /// What the keyboard needs to remember between two messages.
@@ -280,19 +261,19 @@ mod tests {
     }
 
     #[test]
-    fn the_latin_letter_at_a_place_is_the_one_a_us_layout_has() {
-        assert_eq!(latin_at(0x2e), Some('c'));
-        assert_eq!(latin_at(0x2c), Some('z'));
-        assert_eq!(latin_at(0x08), Some('7'));
-        assert_eq!(latin_at(0x1c), None, "Enter");
-        assert_eq!(latin_at(0x2a), None, "Shift");
-        assert_eq!(latin_at(0), None);
-    }
-
-    #[test]
     fn control_c_on_a_cyrillic_layout_is_the_latin_c() {
         assert_eq!(letter(0x2e, CONTROL, "\u{3}", "с"), character("c", None));
         assert_eq!(letter(0x2e, CONTROL, "", "С"), character("C", None), "with Shift or Caps Lock");
+    }
+
+    #[test]
+    fn control_and_a_sign_of_the_us_layout_work_on_a_cyrillic_one() {
+        assert_eq!(letter(0x33, CONTROL, "", "б"), character(",", None));
+        assert_eq!(letter(0x33, Modifiers { shift: true, ..CONTROL }, "", "Б"), character("<", None));
+        assert_eq!(letter(0x1a, CONTROL, "\u{1b}", "х"), character("[", None));
+        assert_eq!(letter(0x33, NONE, "б", "б"), character("б", Some("б")), "it types its own");
+        assert_eq!(letter(0x33, ALT, "", "б"), character("б", None));
+        assert_eq!(letter(0x27, CONTROL, "", "ö"), character("ö", None), "a German layout");
     }
 
     #[test]
