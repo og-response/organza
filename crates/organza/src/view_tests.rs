@@ -500,8 +500,8 @@ fn seen(ui: &Ui) -> Vec<(usize, Seen)> {
         out.push((
             depth,
             Seen {
-                style: node.style.clone(),
-                paint: node.paint.clone(),
+                style: (*node.style).clone(),
+                paint: (*node.paint).clone(),
                 states: [state(&node.hover), state(&node.active), state(&node.focus)],
                 transition: node.transition.as_deref().copied(),
                 text: node.text.as_ref().map(|t| (t.text.clone(), (*t.style).clone(), t.spans.len())),

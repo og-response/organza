@@ -758,6 +758,7 @@ impl Ui {
         }
         // With the size that an image or an icon gave it.
         kept.parts.style = node.style.clone();
+        kept.parts.paint = node.paint.clone();
         if kept.parts.keeps_children() {
             kept.children.clear();
         }
@@ -832,9 +833,14 @@ impl Ui {
         new.style = style;
         if new.style != old.style {
             self.set_style(id, |live| change_style(&old.style, &new.style, live));
+        } else {
+            // One value for both descriptions and, as a rule, for the node.
+            new.style = old.style.clone();
         }
         if new.paint != old.paint {
             self.set_paint(id, |live| change_paint(&old.paint, &new.paint, live));
+        } else {
+            new.paint = old.paint.clone();
         }
         if (&new.hover, &new.active, &new.focus) != (&old.hover, &old.active, &old.focus) {
             self.set_states(n, new.hover.clone(), new.active.clone(), new.focus.clone());
