@@ -17,7 +17,7 @@ final class PhoneTests: XCTestCase {
 
     func testThePageIsUsedWithFingersAndTheKeyboard() throws {
         // The place of the page: under the clock, as far as the edge at the bottom.
-        let first = try shot("1-page")
+        let first = try shot("1-page") { $0.ink(rows: 0.10..<0.95) > 5_000 }
         XCTAssertGreaterThan(first.ink(rows: 0.10..<0.95), 5_000, "the page is there")
 
         // The first field is empty. A tap brings the keyboard.
@@ -30,24 +30,25 @@ final class PhoneTests: XCTestCase {
         sleep(1)
         let empty = try shot("2-keyboard")
         for key in ["H", "i", "delete", "e", "y"] { press(key) }
-        sleep(1)
-        let typed = try shot("3-typed")
+        let typed = try shot("3-typed") { $0.differing(from: empty, rows: 0.24..<0.30) > 200 }
         XCTAssertGreaterThan(typed.differing(from: empty, rows: 0.24..<0.30), 200, "letters are typed")
 
         // A tap beside the field sends the keyboard away.
         point(330, 160).tap()
         XCTAssert(app.keyboards.element.waitForNonExistence(timeout: 10), "the keyboard goes")
-        sleep(1)
 
         // A finger scrolls the list, and a page at rest stays as it is.
-        let before = try shot("4-before")
+        let before = try shot("4-before") { $0.differing(from: typed, rows: 0.7..<0.95) > 5_000 }
         point(200, 760).press(forDuration: 0.05, thenDragTo: point(200, 700))
-        sleep(3)
-        let scrolled = try shot("5-scrolled")
+        let scrolled = try shot("5-scrolled") { $0.differing(from: before, rows: 0.7..<0.95) > 300 }
         XCTAssertGreaterThan(scrolled.differing(from: before, rows: 0.7..<0.95), 300, "a finger scrolls")
-        sleep(1)
-        let still = try shot("6-still")
-        XCTAssertEqual(still.differing(from: scrolled, rows: 0.10..<0.95), 0, "a page at rest stays as it is")
+        var (last, rests) = (scrolled, false)
+        let still = try shot("6-still") {
+            rests = $0.differing(from: last, rows: 0.10..<0.95) == 0
+            last = $0
+            return rests
+        }
+        XCTAssert(rests, "a page at rest stays as it is")
 
         // The other way up, and away and back.
         XCUIDevice.shared.orientation = .landscapeLeft
@@ -104,8 +105,8 @@ final class PhoneTests: XCTestCase {
         app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: x, dy: y))
     }
 
-    /// A picture of the screen once it is as `there` says, or the last one of half a minute. The system moves a page to
-    /// its place when the phone turns or the app comes back, and a busy simulator takes long for that.
+    /// A picture of the screen once it is as `there` says, or the last one of half a minute. A busy simulator takes long to
+    /// show a frame, and to move a page to its place when the phone turns or the app comes back.
     private func shot(_ name: String, there: (Picture) -> Bool) throws -> Picture {
         let end = Date(timeIntervalSinceNow: 30)
         while true {
