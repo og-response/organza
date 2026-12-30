@@ -1,0 +1,41 @@
+# The site, built from this commit and put online: https://og-response.github.io/organza/
+name: site
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# A site that is being put online is finished first. Of those that wait, only the newest goes on.
+concurrency:
+  group: site
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  site:
+    name: online
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.online.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      # Stops at a link, a heading or a picture that does not exist, and then nothing goes online.
+      - run: node site/build.mjs
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: site/dist
+      - id: online
+        uses: actions/deploy-pages@v5
