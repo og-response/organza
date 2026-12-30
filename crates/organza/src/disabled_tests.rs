@@ -119,3 +119,105 @@ fn a_disabled_node_turns_off_all_it_holds() {
     ui.set_disabled(row, false);
     assert!(ui.access_press(button) && !listed(&ui, button).disabled);
 }
+
+/// The fills and the borders that are drawn, each with its opacity in it.
+fn drawn(ui: &mut Ui) -> Vec<(u32, u32)> {
+    ui.prepare();
+    let layers = (0..ui.layer_slots() as u32).filter(|&l| ui.layer_live(l));
+    layers.flat_map(|l| ui.layer_instances(l).0.iter().map(|i| (i.color, i.border_color))).collect()
+}
+
+fn filled(ui: &mut Ui, color: Color) -> bool {
+    drawn(ui).iter().any(|(fill, _)| *fill == color.pack_premul())
+}
+
+fn edged(ui: &mut Ui, color: Color) -> bool {
+    drawn(ui).iter().any(|(_, edge)| *edge == color.pack_premul())
+}
+
+fn page(el: El) -> Ui {
+    let mut ui = Ui::new(Box::new(FakeText::default()), size(400., 300.), 1., div().child(el));
+    ui.prepare();
+    ui
+}
+
+#[test]
+fn a_disabled_node_is_drawn_with_its_disabled_opacity_until_it_is_on_again() {
+    let (outer, inner, blue) = (Slot::default(), Slot::default(), rgb(0x0000ff));
+    let button = div().slot(&inner).size(20.).bg(blue).disabled_opacity(0.5);
+    let mut ui = page(div().slot(&outer).child(button));
+    let (outer, inner) = (outer.get().unwrap(), inner.get().unwrap());
+    assert!(filled(&mut ui, blue));
+    ui.set_disabled(inner, true);
+    assert!(filled(&mut ui, blue.opacity(0.5)));
+    ui.set_opacity(inner, 0.25);
+    assert!(filled(&mut ui, blue.opacity(0.25)), "a lower opacity of its own stays");
+    ui.set_opacity(inner, 1.);
+    ui.set_disabled(inner, false);
+    assert!(filled(&mut ui, blue));
+    ui.set_disabled(outer, true);
+    assert!(filled(&mut ui, blue), "the look of what holds it is up to that");
+}
+
+#[test]
+fn a_wrong_field_shows_its_border_over_a_hover_and_under_the_focus() {
+    let (row, field) = (Slot::default(), Slot::default());
+    let (grey, dark, blue, red) = (rgb(0xcccccc), rgb(0x666666), rgb(0x0000ff), rgb(0xff0000));
+    let input = div().slot(&field).size(20.).focusable().border(1.).border_color(grey);
+    let input = input.hover_border_color(dark).focus_border_color(blue).invalid_border_color(red);
+    let mut ui = page(div().slot(&row).child(input));
+    let (row, field) = (row.get().unwrap(), field.get().unwrap());
+    assert!(edged(&mut ui, grey));
+    ui.set_invalid(row, true);
+    assert!(edged(&mut ui, red), "it is in a row that is wrong");
+    ui.dispatch(Event::MouseMove { pos: point(5., 5.) });
+    assert!(edged(&mut ui, red) && !edged(&mut ui, dark));
+    ui.focus_visible(field);
+    assert!(edged(&mut ui, blue) && !edged(&mut ui, red));
+    ui.blur();
+    assert!(edged(&mut ui, red));
+    ui.set_invalid(row, false);
+    assert!(edged(&mut ui, dark), "the pointer is still over it");
+}
+
+#[test]
+fn the_looks_of_a_disabled_and_a_wrong_node_ease_with_its_transition() {
+    let (node, white) = (Slot::default(), Color::WHITE);
+    let el = div().slot(&node).size(20.).bg(white).border(1.).border_color(white);
+    let el = el.disabled_opacity(0.5).invalid_border_color(Color::BLACK);
+    let mut ui = page(el.transition(std::time::Duration::from_millis(100)));
+    let (id, start) = (node.get().unwrap(), ui.now);
+    ui.set_disabled(id, true);
+    ui.advance_to(start + std::time::Duration::from_millis(50));
+    assert!(!filled(&mut ui, white) && !filled(&mut ui, white.opacity(0.5)), "it is on its way");
+    ui.advance_to(start + std::time::Duration::from_millis(200));
+    assert!(filled(&mut ui, white.opacity(0.5)));
+    ui.set_disabled(id, false);
+    ui.advance_to(start + std::time::Duration::from_millis(400));
+    ui.prepare();
+    ui.set_invalid(id, true);
+    ui.advance_to(start + std::time::Duration::from_millis(450));
+    assert!(!edged(&mut ui, white) && !edged(&mut ui, Color::BLACK));
+    ui.advance_to(start + std::time::Duration::from_millis(600));
+    assert!(edged(&mut ui, Color::BLACK));
+    ui.prepare();
+    assert!(!ui.wants_frame(), "and it rests");
+}
+
+#[test]
+fn a_view_turns_a_field_off_and_says_that_it_is_wrong() {
+    let red = rgb(0xff0000);
+    let view = View::new((false, false, red), |&(off, wrong, red): &(bool, bool, Color), _| {
+        let field = div().size(20.).bg(Color::WHITE).border(1.).border_color(Color::BLACK).invalid_border_color(red);
+        div().child(field.disabled_opacity(0.5).disabled(off).invalid(wrong))
+    });
+    let mut ui = page(view.el());
+    view.update(&mut ui, |s| s.1 = true);
+    assert!(edged(&mut ui, red));
+    view.update(&mut ui, |s| s.2 = rgb(0xaa0000));
+    assert!(edged(&mut ui, rgb(0xaa0000)), "another colour is shown at once");
+    view.update(&mut ui, |s| (s.0, s.1) = (true, false));
+    assert!(edged(&mut ui, Color::BLACK.opacity(0.5)) && filled(&mut ui, Color::WHITE.opacity(0.5)));
+    view.update(&mut ui, |s| s.0 = false);
+    assert!(edged(&mut ui, Color::BLACK) && filled(&mut ui, Color::WHITE));
+}

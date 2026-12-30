@@ -481,7 +481,7 @@ impl Ui {
             role,
             label: self.access_label(n, role),
             value: self.access_value(n, role),
-            help: self.access_of(n).and_then(|a| a.help.clone()).unwrap_or_default(),
+            help: self.access_help(n, role),
             bounds: self.drawn_bounds(id).unwrap_or_default(),
             focusable: node.focusable && !off,
             focused: self.focused == n,
@@ -494,6 +494,21 @@ impl Ui {
         }
     }
 
+    /// What the app set on the box around `n`: a widget with a field in it, such as a number field, is named by its box.
+    fn access_around(&self, n: u32) -> Option<&Access> {
+        self.nodes.get(self.nodes[n as usize].parent as usize)?.access.as_deref()
+    }
+
+    /// The help text: the set one, else for a text input that of the box around it.
+    fn access_help(&self, n: u32, role: Role) -> String {
+        let own = self.access_of(n).and_then(|a| a.help.clone());
+        let around = || match role {
+            Role::TextField | Role::TextArea => self.access_around(n)?.help.clone(),
+            _ => None,
+        };
+        own.or_else(around).unwrap_or_default()
+    }
+
     /// The label: the set one, else the role's rule for the texts.
     fn access_label(&self, n: u32, role: Role) -> String {
         if let Some(label) = self.access_of(n).and_then(|a| a.label.clone()) {
@@ -503,10 +518,7 @@ impl Ui {
             Role::Text => self.own_text(n).unwrap_or_default().to_string(),
             Role::TextField | Role::TextArea | Role::PasswordField => {
                 let hint = self.nodes[n as usize].input.as_deref().and_then(|i| i.placeholder.clone());
-                // A widget with a field in it, such as a number field, is named by its box.
-                let around =
-                    || self.nodes.get(self.nodes[n as usize].parent as usize)?.access.as_deref()?.label.clone();
-                hint.or_else(around).unwrap_or_default()
+                hint.or_else(|| self.access_around(n)?.label.clone()).unwrap_or_default()
             }
             Role::Button
             | Role::CheckBox

@@ -21,7 +21,7 @@ use crate::style::Style;
 use crate::text::TextStyle;
 use crate::text_input::InputSpec;
 use crate::timing::Animation;
-use crate::tree::{Handlers, NONE, NodeId, Paint, StatePaint, Ui};
+use crate::tree::{Handlers, Marks, NONE, NodeId, Paint, StatePaint, Ui, marked};
 
 /// What a view draws its part of the page with.
 type Draw<S> = dyn Fn(&S, &View<S>) -> El;
@@ -549,9 +549,9 @@ fn mark_of(animation: &Animation) -> Box<Animation> {
 
 /// What `handlers` say that is not a handler and that a setter or a selection depends on.
 fn said_by(handlers: &Handlers) -> Option<Box<Handlers>> {
-    let Handlers { disabled, glass, selection_color, .. } = *handlers;
-    (disabled || glass.is_some() || selection_color.is_some())
-        .then(|| Box::new(Handlers { disabled, glass, selection_color, ..Default::default() }))
+    let Handlers { disabled, invalid, marks, glass, selection_color, .. } = *handlers;
+    (disabled || invalid || marks != Marks::default() || glass.is_some() || selection_color.is_some())
+        .then(|| Box::new(Handlers { disabled, invalid, marks, glass, selection_color, ..Default::default() }))
 }
 
 /// Gives each of the fields of `$live` that `$old` and `$new` have different the value of `$new`. It names every field,
@@ -840,10 +840,15 @@ impl Ui {
         let mut next = std::mem::replace(&mut new.handlers, said);
         let said = new.handlers.as_deref();
         let disabled = |handlers: Option<&Handlers>| handlers.is_some_and(|h| h.disabled);
+        let invalid = |handlers: Option<&Handlers>| handlers.is_some_and(|h| h.invalid);
+        let marks = |handlers: Option<&Handlers>| handlers.map(|h| h.marks).unwrap_or_default();
+        self.nodes[n as usize].marked = marked(next.as_deref());
         let live = &mut self.nodes[n as usize].handlers;
-        let was_disabled = disabled(live.as_deref());
-        if was_disabled || next.is_some() {
-            next.get_or_insert_default().disabled = was_disabled;
+        // The setters change these, after the rest.
+        let (was_disabled, was_invalid) = (disabled(live.as_deref()), invalid(live.as_deref()));
+        if was_disabled || was_invalid || next.is_some() {
+            let next = next.get_or_insert_default();
+            (next.disabled, next.invalid) = (was_disabled, was_invalid);
         }
         if let (Some(live), Some(next)) = (live.as_deref_mut(), next.as_deref_mut())
             && let (Some(live), Some(next)) = (&mut live.on_metrics, &mut next.on_metrics)
@@ -862,6 +867,12 @@ impl Ui {
         }
         if disabled(old) != disabled(said) {
             self.set_disabled(id, disabled(said));
+        }
+        if invalid(old) != invalid(said) {
+            self.set_invalid(id, invalid(said));
+        }
+        if marks(old) != marks(said) {
+            self.queue_paint_change(n, true);
         }
         let fill = |handlers: Option<&Handlers>| handlers.and_then(|h| h.selection_color);
         if fill(old) != fill(said) {

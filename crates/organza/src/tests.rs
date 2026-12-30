@@ -282,6 +282,9 @@ pub(crate) fn random_el(rng: &mut Rng, depth: u32) -> El {
             el = el.focus_shadows(random_shadows(rng));
         }
     }
+    if rng.below(5) == 0 {
+        el = el.disabled_opacity(0.5).invalid_border_color(rgb(0xdc2626)).invalid(rng.below(4) == 0);
+    }
     if rng.below(6) == 0 {
         el = el.on_key(|ui, id, k| {
             if k.name == "down" {
@@ -750,6 +753,7 @@ fn incremental_frames_match_a_full_rebuild() {
             if switches.below(3) == 0 {
                 let all = all_nodes(&ui);
                 ui.set_disabled(all[switches.below(all.len())], switches.below(3) != 0);
+                ui.set_invalid(all[switches.below(all.len())], switches.below(3) != 0);
             }
             if angles.below(3) == 0 {
                 let rotated = |&id: &NodeId| ui.paint(id).is_some_and(|p| p.transform.rotate != 0.);

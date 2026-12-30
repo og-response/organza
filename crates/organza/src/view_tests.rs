@@ -476,6 +476,7 @@ fn an_animation_that_a_redraw_adds_is_called_before_its_node_is_shown() {
 struct Seen {
     style: style::Style,
     paint: Paint,
+    shown: Paint,
     states: [Option<Refine>; 3],
     transition: Option<Timing>,
     text: Option<(String, text::TextStyle, usize)>,
@@ -483,7 +484,7 @@ struct Seen {
     icon: Option<IconId>,
     input: Option<(String, Option<String>, bool)>,
     access: Access,
-    flags: (bool, i16, bool, bool, bool),
+    flags: (bool, i16, bool, bool, bool, bool),
     grid: bool,
     handlers: [bool; 7],
     place: style::Rect<f32>,
@@ -505,6 +506,7 @@ fn seen(ui: &Ui) -> Vec<(usize, Seen)> {
                 states: [state(&node.hover), state(&node.active), state(&node.focus)],
                 transition: node.transition.as_deref().copied(),
                 text: node.text.as_ref().map(|t| (t.text.clone(), (*t.style).clone(), t.spans.len())),
+                shown: ui.target_paint(n).into_owned(),
                 ink: ui.text_color_of(n),
                 icon: node.icon,
                 input: node.input.as_ref().map(|i| (i.edit.text.clone(), i.placeholder.clone(), i.multiline)),
@@ -515,6 +517,7 @@ fn seen(ui: &Ui) -> Vec<(usize, Seen)> {
                     node.ignores_pointer,
                     node.own_text_color,
                     has(|h| h.disabled) || has(|h| h.selectable),
+                    has(|h| h.invalid),
                 ),
                 grid: node.grid.is_some(),
                 handlers: [
