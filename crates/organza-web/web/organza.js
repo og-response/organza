@@ -615,9 +615,8 @@ function readNodes(bytes) {
   const text = size => decoder.decode(bytes.slice(end, end += size))
   return Array.from({ length: count }, (_, i) => {
     const whole = Array.from({ length: 16 }, (_, n) => numbers.getInt32(4 + 64 * i + 4 * n, true))
-    // As the program would write them: 0.4, and not 0.4000000059604645.
     const [x, y, width, height, now, min, max] =
-      Array.from({ length: 7 }, (_, n) => Number(numbers.getFloat32(4 + 64 * i + 4 * (n + 6), true).toPrecision(7)))
+      Array.from({ length: 7 }, (_, n) => numbers.getFloat32(4 + 64 * i + 4 * (n + 6), true))
     const [low, high, parent, role, flags, index] = whole
     const [label, value, help] = whole.slice(13).map(text)
     return { id: `organza-${low}-${high}`, low, high, parent, role, flags, index, x, y, width, height, now, min, max, label,
@@ -661,7 +660,7 @@ function dress(element, node, parent) {
     set('checked', has(ON))
   }
   if (!has(HAS_NUMBER)) return
-  const words = String(Number(node.now.toFixed(2)))
+  const words = node.min === 0 && node.max === 1 ? `${Math.round(node.now * 100)}%` : String(Number(node.now.toFixed(2)))
   if (role === SLIDER) {
     const { min, max, now } = node
     Object.assign(element, { min, max, step: (max - min) / 100 || 1, value: now })

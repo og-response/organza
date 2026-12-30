@@ -1,6 +1,7 @@
-//! UIKit: the application, its window and views, fingers, keys, the pasteboard and the font of the system.
+//! UIKit: the application, its window and views, fingers, keys, the pasteboard, the font of the system, and what
+//! VoiceOver reads.
 
-use std::ffi::{c_char, c_int};
+use std::ffi::{c_char, c_int, c_void};
 
 use super::core_text::CTFont;
 use super::foundation::{NSNotification, NSObject, NSString};
@@ -16,12 +17,105 @@ unsafe extern "C-unwind" {
     static UISceneDidEnterBackgroundNotification: &'static NSString;
     static UISceneWillEnterForegroundNotification: &'static NSString;
 
+    static UIAccessibilityTraitButton: usize;
+    static UIAccessibilityTraitLink: usize;
+    static UIAccessibilityTraitImage: usize;
+    static UIAccessibilityTraitSelected: usize;
+    static UIAccessibilityTraitStaticText: usize;
+    static UIAccessibilityTraitHeader: usize;
+    static UIAccessibilityTraitAdjustable: usize;
+    static UIAccessibilityTraitNotEnabled: usize;
+    static UIAccessibilityTraitUpdatesFrequently: usize;
+    static UIAccessibilityScreenChangedNotification: u32;
+    static UIAccessibilityLayoutChangedNotification: u32;
+    static UIAccessibilityAnnouncementNotification: u32;
+    static UIAccessibilityPageScrolledNotification: u32;
+
+    fn UIAccessibilityPostNotification(what: u32, argument: *const Object);
+    fn UIAccessibilityConvertFrameToScreenCoordinates(frame: CGRect, view: &UIView) -> CGRect;
+
     fn UIApplicationMain(
         count: c_int,
         arguments: *const *const c_char,
         principal: *const NSString,
         delegate: *const NSString,
     ) -> c_int;
+}
+
+unsafe extern "C" {
+    fn dlsym(library: *mut c_void, name: *const c_char) -> *const c_void;
+}
+
+/// What VoiceOver calls an element, each a bit of one number.
+#[derive(Clone, Copy, Debug)]
+pub struct Traits {
+    pub button: usize,
+    pub link: usize,
+    pub image: usize,
+    pub selected: usize,
+    pub text: usize,
+    pub header: usize,
+    pub adjustable: usize,
+    pub disabled: usize,
+    /// Its value changes by itself.
+    pub updates: usize,
+    /// It is on or off. New in iOS 17.
+    pub toggle: Option<usize>,
+}
+
+pub fn traits() -> Traits {
+    /// `RTLD_DEFAULT`: any library of the program.
+    const ANY: *mut c_void = -2isize as *mut c_void;
+    // SAFETY: the name ends in NUL. UIKit sets this constant, a number of 8 bytes, before any code of the program runs.
+    let toggle = unsafe { dlsym(ANY, c"UIAccessibilityTraitToggleButton".as_ptr()).cast::<usize>().as_ref() };
+    // SAFETY: as above.
+    unsafe {
+        Traits {
+            button: UIAccessibilityTraitButton,
+            link: UIAccessibilityTraitLink,
+            image: UIAccessibilityTraitImage,
+            selected: UIAccessibilityTraitSelected,
+            text: UIAccessibilityTraitStaticText,
+            header: UIAccessibilityTraitHeader,
+            adjustable: UIAccessibilityTraitAdjustable,
+            disabled: UIAccessibilityTraitNotEnabled,
+            updates: UIAccessibilityTraitUpdatesFrequently,
+            toggle: toggle.copied(),
+        }
+    }
+}
+
+/// Says that there is something else on the page, or on the whole screen, and which element VoiceOver should go to.
+pub fn tell_changed(to: Option<&Object>, whole_screen: bool) {
+    // SAFETY: UIKit has set the constants. It retains the element for as long as it needs it.
+    unsafe {
+        let what = if whole_screen {
+            UIAccessibilityScreenChangedNotification
+        } else {
+            UIAccessibilityLayoutChangedNotification
+        };
+        UIAccessibilityPostNotification(what, to.map_or(std::ptr::null(), std::ptr::from_ref));
+    }
+}
+
+/// Says that the page was scrolled, as VoiceOver asked.
+pub fn tell_page_scrolled() {
+    // SAFETY: as above. Without words VoiceOver says none.
+    unsafe { UIAccessibilityPostNotification(UIAccessibilityPageScrolledNotification, std::ptr::null()) };
+}
+
+/// Has VoiceOver say something.
+pub fn say(words: &NSString) {
+    // SAFETY: as above. A string is an object.
+    unsafe {
+        UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification, std::ptr::from_ref(words).cast())
+    };
+}
+
+/// Where a rectangle of `view` is on the screen.
+pub fn on_screen(frame: CGRect, view: &UIView) -> CGRect {
+    // SAFETY: it reads the view and nothing else.
+    unsafe { UIAccessibilityConvertFrameToScreenCoordinates(frame, view) }
 }
 
 /// Runs the application's events. It does not come back.
@@ -64,6 +158,8 @@ object_types! {
     class UIWindowScene: UIResponder = "OBJC_CLASS_$_UIWindowScene";
     class UIViewController: UIResponder = "OBJC_CLASS_$_UIViewController";
     class UIScreen: NSObject = "OBJC_CLASS_$_UIScreen";
+    /// Something on the screen that is not a view, for VoiceOver.
+    class UIAccessibilityElement: UIResponder = "OBJC_CLASS_$_UIAccessibilityElement";
     /// The looks that hold for a view: its scale, and whether it is dark.
     class UITraitCollection: NSObject = "OBJC_CLASS_$_UITraitCollection";
     class UIColor: NSObject = "OBJC_CLASS_$_UIColor";

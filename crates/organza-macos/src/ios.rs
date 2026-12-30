@@ -7,6 +7,8 @@
 //! UIKit calls the view from the middle of what it is asked to do. So the state is borrowed only for as long as the
 //! page works, and UIKit is asked for things after that.
 
+pub(crate) mod access;
+
 use std::cell::RefCell;
 use std::time::Instant;
 
@@ -17,7 +19,7 @@ use crate::coretext::CoreText;
 use crate::renderer::Renderer;
 use crate::sys::dispatch::on_main_queue;
 use crate::sys::foundation::{
-    NSNotification, NSNotificationCenter, NSObject, NSRunLoop, NSString, NSTimer, run_loop_common_modes,
+    NSArray, NSNotification, NSNotificationCenter, NSObject, NSRunLoop, NSString, NSTimer, run_loop_common_modes,
 };
 use crate::sys::geometry::{CAFrameRateRange, CGRect, CGSize};
 use crate::sys::metal::MTLPixelFormat;
@@ -216,6 +218,10 @@ subclass! {
         follow();
     }
 
+    override "accessibilityElements" fn accessibility_elements(&self) -> Option<Retained<NSArray>> {
+        Some(access::elements(self))
+    }
+
     own "step:" fn step(&self, _link: &CADisplayLink) {
         step();
     }
@@ -376,8 +382,10 @@ fn step() {
         NSRunLoop::main().add_timer(&timer, run_loop_common_modes());
         screen.timer = Some(timer);
     }
+    let view = screen.view.clone();
     with(|live| live.screen = Some(screen));
     follow_keyboard();
+    access::tell(&view);
 }
 
 /// The app itself may have moved the focus.

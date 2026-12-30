@@ -237,7 +237,8 @@ try {
   for (const [role, name] of [['button', 'Save'], ['checkbox', 'Newsletter'], ['textbox', 'Name'], ['StaticText', 'Row 1']]) {
     check(`a screen reader finds the ${role} "${name}"`, await count(role, name) === 1, await count(role, name))
   }
-  const values = async role => (await found(role)).map(({ value }) => value).join()
+  const short = value => (Number.isFinite(value) ? Number(value.toFixed(2)) : value)
+  const values = async role => (await found(role)).map(({ value }) => short(value)).join()
   check('and what is in the fields', (await values('textbox')).endsWith('日本,Ada Lovelace'), await values('textbox'))
   check('and where the sliders are', await values('slider') === '0,0.4,1', await values('slider'))
   const active = () => tab.run('document.getElementById(document.activeElement.getAttribute("aria-activedescendant"))?.ariaLabel ?? ""')

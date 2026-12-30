@@ -195,6 +195,7 @@ fn types_of(sent: &Sent) -> Option<String> {
 fn define_classes() {
     ios::OrganzaPage::class();
     ios::OrganzaListener::class();
+    ios::access::OrganzaElement::class();
 }
 
 /// Makes the classes of the crate that nothing else makes here, which the runtime knows from then on.
@@ -219,7 +220,7 @@ fn every_message_has_the_types_that_the_system_has_for_it() {
         notifications::NOTICES_SENT,
     ];
     #[cfg(target_os = "ios")]
-    let own = [super::uikit::UIKIT, ios::OWN];
+    let own = [super::uikit::UIKIT, ios::OWN, ios::access::ELEMENT_SENT];
     let mut wrong = Vec::new();
     for sent in shared.into_iter().chain(own).flatten() {
         let Some(types) = types_of(sent) else {
@@ -269,6 +270,7 @@ fn check_methods<T: Subclass>(methods: &[Defined], protocols: &[&str]) {
 fn every_method_of_ours_has_the_types_that_the_system_calls_it_with() {
     check_methods::<ios::OrganzaPage>(ios::PAGE_METHODS, &["UIKeyInput"]);
     check_methods::<ios::OrganzaListener>(ios::LISTENER_METHODS, &[]);
+    check_methods::<ios::access::OrganzaElement>(ios::access::ELEMENT_METHODS, &[]);
     check_methods::<line_text::OrganzaLineText>(line_text::LINE_TEXT_METHODS, &[]);
 }
 

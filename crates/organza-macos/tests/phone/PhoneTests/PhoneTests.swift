@@ -63,6 +63,34 @@ final class PhoneTests: XCTestCase {
         XCTAssertLessThan(back.differing(from: still, rows: 0.10..<0.95), 500, "the page is there again")
     }
 
+    /// What the system tells VoiceOver, and also a test, of the page.
+    func testAScreenReaderFindsThePage() throws {
+        let save = app.buttons["Save"]
+        XCTAssert(save.waitForExistence(timeout: 20), "there is a button")
+        XCTAssert(app.staticTexts["Buttons"].exists, "there is a text")
+        XCTAssertEqual(app.sliders.count, 3)
+        XCTAssertEqual(app.sliders.element(boundBy: 1).value as? String, "40%")
+        XCTAssert(app.staticTexts["Row 1"].exists, "there is a row of the list")
+        let any = app.descendants(matching: .any)
+        XCTAssert(any["Name"].exists, "a field has its name")
+        XCTAssertEqual(any.matching(NSPredicate(format: "value == 'Ada Lovelace'")).count, 1, "and its text")
+
+        let letters = any["Newsletter"]
+        XCTAssertEqual(letters.value as? String, "0")
+        // It taps the middle of where the element is.
+        letters.tap()
+        sleep(1)
+        XCTAssertEqual(letters.value as? String, "1", "it is on now")
+
+        let picture = try shot("9-reader")
+        let scale = CGFloat(picture.width) / app.frame.width
+        let (x, y) = (Int((save.frame.minX + 6) * scale), Int(save.frame.midY * scale))
+        XCTAssert(picture.at(x, y).allSatisfy { $0 < 70 }, "the element is where the dark button is: \(save.frame)")
+
+        any["Name"].tap()
+        XCTAssert(app.keyboards.element.waitForExistence(timeout: 20), "a tap on the element of the field reaches it")
+    }
+
     /// Presses a key of the keyboard, which shows small letters or large ones.
     private func press(_ key: String) {
         let shown = [key, key.lowercased(), key.uppercased()].map { app.keyboards.keys[$0] }.first { $0.exists }
@@ -105,6 +133,10 @@ private struct Picture {
             image.draw(in: CGRect(origin: .zero, size: size))
             UIGraphicsPopContext()
         }
+    }
+
+    func at(_ x: Int, _ y: Int) -> [UInt8] {
+        Array(bytes[(y * width + x) * 4 ..< (y * width + x) * 4 + 3])
     }
 
     /// The pixels in some rows, as parts of the height, for which `counts` says so.
