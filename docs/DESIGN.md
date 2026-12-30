@@ -641,6 +641,11 @@ not go into the pool, and writes over that one from then on, so a paint that is
 set in each frame makes no new value. A view holds the value of the node also
 in its last description, which was a copy before.
 
+An `Instance` stays at 64 bytes. Its clip could be a number of a list instead of
+16 bytes in each. A draft of that, with 48 bytes, made no frame faster and saved
+0.1 to 0.3 MB on the pages with the most text, and each renderer would have to
+look the clip up in one more buffer.
+
 A page builds its whole `El` tree before it mounts it, so the `El` is the peak
 of memory while a page is built: 40 000 nodes were 62 MB of `El`. A smaller `El`
 lowers that peak, and the process keeps the peak as its footprint.
