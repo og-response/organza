@@ -27,6 +27,9 @@ and [ROADMAP.md](ROADMAP.md#done).
   `Theme::number_field`, `Theme::calendar` and `Theme::date_picker` with `Date` and `CalendarOptions`, `Theme::split_row`
   and `Theme::split_column`, and `Theme::open_palette`, a command palette. The rows of a table, a tree, a combobox and a
   palette are nodes only while they are in view.
+- A colour picker: `Theme::color_picker`, and its panel on the page, `Theme::color_panel`, with `ColorOptions` for an opacity
+  and ready colours. A `Color` is read from its code, as in `"#2f6fed".parse()`, and written as one. New for that:
+  `El::rounded_corners`.
 - Eleven small widgets: `Theme::icon_button`, `Theme::text_area`, `Theme::card` with `Theme::group_box`, `Theme::divider`,
   `Theme::avatar`, `Theme::badge`, `Theme::key_cap`, `Theme::meter`, `Theme::skeleton`, `Theme::callout` and
   `Theme::empty_state`. `Tone` says what a badge or a callout is about. None asks for a frame at rest.

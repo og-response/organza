@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use organza::{El, Menu, MenuItem, NodeId, Ui, div, point};
 
 use crate::test_support::*;
-use crate::{CalendarOptions, Column, Date, DrawerSide, Theme, Tone, TreeItem, Value};
+use crate::{CalendarOptions, ColorOptions, Column, Date, DrawerSide, Theme, Tone, TreeItem, Value};
 
 /// The counts of a widget.
 #[derive(Debug, PartialEq, Eq)]
@@ -140,6 +140,8 @@ fn all() -> Vec<(&'static str, Cost)> {
         ("split pane", cost(t.split_row(div(), div(), 90., 50. ..=200., |_, _| {}).w(300.).h(50.), press_on(&[2]))),
         ("calendar", cost(t.calendar(date(), &CalendarOptions::default(), |_, _| {}), press_on(&[2, 9]))),
         ("date picker", cost(t.date_picker(date(), &CalendarOptions::default(), |_, _| {}), press_on(&[]))),
+        ("colour panel", cost(t.color_panel(t.accent, &ColorOptions::default(), |_, _| {}), press_on(&[0]))),
+        ("colour picker", cost(t.color_picker(t.accent, &ColorOptions::default(), |_, _| {}), press_on(&[]))),
         ("card", cost(t.card(), |_, _| {})),
         ("group box", cost(t.group_box("One"), |_, _| {})),
         ("divider", cost(t.divider(), |_, _| {})),
@@ -184,6 +186,8 @@ fn every_widget_costs_what_the_table_says() {
         ("split pane", budget(7, 2, 0, 1, 1)),
         ("calendar", budget(58, 184, 0, 42, 1)),
         ("date picker", budget(3, 23, 66, 194, 9)),
+        ("colour panel", budget(22, 24, 2, 4, 1)),
+        ("colour picker", budget(6, 10, 30, 34, 9)),
         ("card", budget(1, 1, 0, 0, 0)),
         ("group box", budget(2, 4, 0, 0, 0)),
         ("divider", budget(1, 1, 0, 0, 0)),
@@ -222,6 +226,8 @@ fn a_page_of_every_widget_rests() {
         .child(t.combobox(&WORDS, 0, |_, _| {}))
         .child(t.date_picker(date(), &CalendarOptions::default(), |_, _| {}))
         .child(t.calendar(date(), &CalendarOptions::default(), |_, _| {}))
+        .child(t.color_panel(t.accent, &ColorOptions::default(), |_, _| {}))
+        .child(t.color_picker(t.accent, &ColorOptions::default(), |_, _| {}))
         .child(table(&t).el().h(100.))
         .child(tree(&t).el().h(100.))
         .child(t.split_row(div(), div(), 90., 50. ..=200., |_, _| {}).h(50.))

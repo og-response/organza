@@ -1720,7 +1720,7 @@ fn tools(theme: &Theme) -> El {
 }
 ```
 
-### Numbers, dates and long choices
+### Numbers, dates, colours and long choices
 
 | Call | What it is |
 | --- | --- |
@@ -1728,6 +1728,8 @@ fn tools(theme: &Theme) -> El {
 | `theme.combobox(options, chosen, on_change)` | a field that finds one of many options as the user types |
 | `theme.date_picker(date, options, on_change)` | a field that opens a calendar |
 | `theme.calendar(date, options, on_change)` | that calendar on the page |
+| `theme.color_picker(color, options, on_change)` | a field that opens a panel for a colour |
+| `theme.color_panel(color, options, on_change)` | that panel on the page |
 
 A number field takes what was typed at Enter and when the user leaves it, brings it into the
 range and shows as many digits after the point as the step has. Words that are no number give
@@ -1754,6 +1756,24 @@ fn trip(theme: &Theme, now: i64) -> El {
         .child(theme.combobox(&cities, 0, |_, city| println!("city {city}")).access_label("City"))
         .child(theme.date_picker(None, &options, |_, date| println!("on {date}")))
         .child(theme.number_field(2., 1. ..=9., 1., |_, people| println!("{people} people")).access_label("People"))
+}
+```
+
+The panel for a colour has an area for its saturation and brightness, a strip for its hue and a field for its code. With
+`ColorOptions { opacity: true, .. }` it has a strip for the opacity too, and `ready` puts colours below it that one press
+takes. A press or a drag goes to a place, and the arrow keys go by one step, or by ten with Shift. `on_change` is called
+at each change, also while the user drags. A `Color` is read from its code and written as one:
+`"#2f6fed".parse::<Color>()` and `color.to_string()`, with two more digits when it is not opaque.
+
+```rust
+use organza::{Color, El, rgb};
+use organza_widgets::{ColorOptions, Theme};
+
+fn ribbon(theme: &Theme, saved: &str) -> El {
+    let color: Color = saved.parse().unwrap_or(theme.accent);
+    let ready = [0x2743d6, 0xf5ae0a, 0xd9364f].map(rgb).to_vec();
+    let options = ColorOptions { ready, ..Default::default() };
+    theme.color_picker(color, &options, |_, color| println!("a ribbon in {color}"))
 }
 ```
 

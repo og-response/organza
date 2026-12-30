@@ -139,6 +139,7 @@ A description of a node and its children, mounted once with `Ui::append`.
 - `.bg(c: Color)` Sets the background colour.
 - `.border_color(c: Color)` Sets the border colour.
 - `.rounded(r: f32)` Rounds the corners with radius `r` in logical pixels.
+- `.rounded_corners(r: Corners)` Rounds each corner by its own radius, for a part that ends a row or a column.
 - `.rounded_full()` Rounds the corners as far as they go, so a square becomes a circle.
 - `.opacity(o: f32)` Sets the opacity, from 0 to 1.
 - `.object_fit(fit: Fit)` How the image fits the box: stretched by default, see `Fit`.
@@ -857,6 +858,10 @@ A colour in sRGB space with straight alpha, each channel in 0..=1. Has `Default`
 - `.lerp(to: Color, t: f32) -> Color` The colour a fraction `t` of the way to `to`.
 - `.pack_premul() -> u32` Packs to RGBA8 with premultiplied alpha, the layout the shader reads.
 
+### NoColor
+
+Words that are no code of a colour.
+
 ### DropEvent
 
 Where a value or files were let go: the window point and the point in the node's border box, as `crate::DragEvent` gives them.
@@ -1462,6 +1467,8 @@ The colours, corner radius and text size that the widgets are drawn with.
 - `.card(&self) -> El` A box with a border on the surface colour, which holds what belongs together.
 - `.group_box(&self, title: &str) -> El` A card with `title` at its top, such as the settings of one kind.
 - `.divider(&self) -> El` A line of 1 px between two things.
+- `.color_panel(&self, color: impl Into<Value<Color>>, options: &ColorOptions, on_change: impl FnMut(&mut Ui, Color)) -> El` A panel in which the user chooses a colour: an area for its saturation, from left to right, and its brightness, from below to above, a strip for its hue, one for its opacity when the options have it, and a field for its code, such as `#2f6fed`.
+- `.color_picker(&self, color: impl Into<Value<Color>>, options: &ColorOptions, on_change: impl FnMut(&mut Ui, Color)) -> El` A field that shows `color` and its code, and opens a `Theme::color_panel` under it.
 - `.combobox(&self, options: &[&str], chosen: impl Into<Value<usize>>, on_change: impl FnMut(&mut Ui, usize)) -> El` A field that finds one of many `options` as the user types, with the option `chosen` in it.
 - `.open_dialog(&self, ui: &mut Ui, content: El) -> NodeId` Opens a modal dialog that holds `content` in a centred panel of at most 480 px over a dimmed backdrop.
 - `.open_drawer(&self, ui: &mut Ui, side: DrawerSide, content: El) -> NodeId` Opens a drawer with `content` that slides in from `side` over the dimmed page: for a menu, the parts of an item or filters.
@@ -1519,6 +1526,14 @@ The words of a calendar and the days that can be chosen in it. Has `Default`.
 ### Tone
 
 What a callout or a badge is about. One of `Note`, `Success`, `Warning`, `Danger`.
+
+### ColorOptions
+
+What a panel for a colour has in it. Has `Default`.
+
+- `.opacity: bool` Whether the user chooses the opacity too.
+- `.ready: Vec<Color>` Ready colours, which a press takes.
+- `.names: [String; 4]` The names that a screen reader says: of the area for the saturation and the brightness, of the hue, of the opacity and of the field for the code.
 
 ### Date
 

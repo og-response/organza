@@ -1,7 +1,7 @@
 //! Ready-made widgets for Organza, all drawn from a [`Theme`]: buttons, icon
 //! buttons, text fields, text areas, checkboxes, switches, radio groups,
 //! segmented controls, sliders, select menus, comboboxes, number fields,
-//! calendars, date pickers, tabs, accordions, split panes, cards, dividers,
+//! calendars, date pickers, colour pickers, tabs, accordions, split panes, cards, dividers,
 //! progress bars, meters, rolling numbers, spinners and scroll areas. Badges, key caps, avatars,
 //! callouts, skeletons and empty states only show something, and are not used.
 //! Each is a method of `Theme` that returns a [`organza::El`], so the app can
@@ -33,6 +33,7 @@ mod callback;
 mod callout;
 mod card;
 mod choice;
+mod color;
 mod combobox;
 mod date;
 mod dialog;
@@ -78,6 +79,7 @@ mod test_support;
 
 pub use calendar::CalendarOptions;
 pub use callout::Tone;
+pub use color::ColorOptions;
 pub use date::Date;
 pub use drawer::DrawerSide;
 pub use table::{Column, Table};
@@ -91,7 +93,7 @@ mod keyboard_tests {
     use organza::{Slot, div};
 
     use crate::test_support::*;
-    use crate::{CalendarOptions, Column, Theme, TreeItem};
+    use crate::{CalendarOptions, ColorOptions, Column, Theme, TreeItem};
 
     #[test]
     fn tab_reaches_every_widget_in_order_and_each_shows_the_focus_colour() {
@@ -114,6 +116,7 @@ mod keyboard_tests {
             .child(theme.number_field(1., 0. ..=9., 1., |_, _| {}))
             .child(theme.combobox(&["A", "B"], 0, |_, _| {}))
             .child(theme.date_picker(None, &CalendarOptions::default(), |_, _| {}))
+            .child(theme.color_picker(theme.accent, &ColorOptions::default(), |_, _| {}))
             .child(theme.split_row(div(), div(), 90., 50. ..=200., |_, _| {}).h(20.))
             .child(theme.table([Column::new("A", 90.)], 3, |_, _| String::new()).el().h(80.))
             .child(theme.tree([TreeItem::new(1, "A")]).el().h(40.))
@@ -123,9 +126,9 @@ mod keyboard_tests {
         let mut ui = ui_with(page);
         for (i, slot) in slots.iter().enumerate() {
             if i == 6 {
-                for _ in 0..12 {
+                for _ in 0..13 {
                     tab(&mut ui);
-                    assert!(focus_drawn(&ui, theme.focus), "each of the twelve has one stop, which shows the focus");
+                    assert!(focus_drawn(&ui, theme.focus), "each of the thirteen has one stop, which shows the focus");
                 }
             }
             tab(&mut ui);

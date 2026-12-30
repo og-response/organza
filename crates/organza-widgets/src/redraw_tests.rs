@@ -4,10 +4,10 @@
 use std::time::{Duration, Instant};
 
 use organza::text::FakeText;
-use organza::{El, Event, NodeId, Slot, Ui, View, div, point, size, text, text_input};
+use organza::{Color, El, Event, NodeId, Slot, Ui, View, div, point, rgb, size, text, text_input};
 
 use crate::test_support::*;
-use crate::{CalendarOptions, Column, Date, Theme, TreeItem, Value};
+use crate::{CalendarOptions, ColorOptions, Column, Date, Theme, TreeItem, Value};
 
 /// A generator of numbers for the random test.
 struct Rng(u64);
@@ -34,6 +34,7 @@ struct State {
     open: Option<usize>,
     cents: bool,
     tip: bool,
+    color: Color,
 }
 
 const NAMES: [&str; 5] = ["Ant", "Bee", "Cat", "Dog", "Eel"];
@@ -48,6 +49,8 @@ fn draw(state: &State, view: &View<State>) -> El {
     let share = || view.on_value(|s: &mut State, v| s.share = v);
     let turn = || view.on_value(|s: &mut State, on| s.on = on);
     let number = view.on_value(|s: &mut State, v| s.number = v);
+    let color = view.on_value(|s: &mut State, color| s.color = color);
+    let options = ColorOptions { opacity: true, ready: vec![rgb(0xff0000), rgb(0x00ff00)], ..Default::default() };
     let button = theme.button("Dark").on_click(view.on(|s: &mut State| s.dark = !s.dark));
     let button = if state.tip { theme.tooltip(button, "What it does") } else { button };
     let rows = [
@@ -65,6 +68,7 @@ fn draw(state: &State, view: &View<State>) -> El {
         theme.disclosure("More", text("Less"), state.on, turn()),
         theme.accordion(pages("Part"), state.open, view.on_value(|s: &mut State, i| s.open = i)),
         theme.tabs(pages("Page"), state.chosen, chosen()),
+        theme.color_picker(state.color, &options, color),
         button,
     ];
     div().bg(theme.background).flex_col().gap(4.).children(rows)
@@ -125,13 +129,14 @@ fn same(seen: &[String], wanted: &[String], when: &str) {
 }
 
 fn change(s: &mut State, rng: &mut Rng) {
-    match rng.below(9) {
+    match rng.below(10) {
         0 => s.dark = !s.dark,
         1 => s.on = !s.on,
         2 => s.chosen = rng.below(6),
         3 => s.options = 2 + rng.below(4),
         4 => s.share = rng.below(11) as f32 / 10.,
         5 => s.number = rng.below(2000) as f64 / 2.,
+        8 => s.color = organza::rgba([0xff0000ff, 0x808080ff, 0x00000000, 0x12ab56cd][rng.below(4)]),
         6 => s.most = 10f64.powi(1 + rng.below(3) as i32),
         7 => s.open = Some(rng.below(6)).filter(|&i| i < 5),
         _ => (s.cents, s.tip) = (rng.below(2) == 0, rng.below(2) == 0),
@@ -225,6 +230,8 @@ fn unheard(dark: &bool, _: &View<bool>) -> El {
     let [first, second] = panes;
     let right = [
         theme.calendar(Some(march), &options, |_, _| {}),
+        theme.color_panel(rgb(0x336699), &ColorOptions::default(), |_, _| {}),
+        theme.color_picker(rgb(0x336699), &ColorOptions::default(), |_, _| {}),
         table.el().h(200.),
         tree.el().h(200.),
         theme.split_row(first, second, 60., 20. ..=150., |_, _| {}).h(60.),
