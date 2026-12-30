@@ -226,12 +226,21 @@ fn inherited_types<T: Subclass>(method: &Defined, protocols: &[&str]) -> Option<
         .or_else(|| protocols.iter().find_map(|protocol| protocol_types(protocol, method.selector)))
 }
 
+/// Whether the system has `protocol`. macOS 26 calls the methods of `CAMetalDisplayLinkDelegate` without having it.
+fn has_protocol(protocol: &str) -> bool {
+    // SAFETY: the name ends in NUL.
+    unsafe { !objc_getProtocol(name_of(protocol).as_ptr()).is_null() }
+}
+
 fn check_methods<T: Subclass>(methods: &[Defined], protocols: &[&str]) {
     for method in methods {
         let ours = declared(method.reply, method.arguments);
         match (inherited_types::<T>(method, protocols), method.system) {
             (Some(types), true) => assert_eq!(split(&types), ours, "{}", method.selector),
             (None, false) => assert_eq!(ours, declared("v", &["@"]), "an action: {}", method.selector),
+            (None, true) if method.selector.starts_with("metalDisplayLink:") => {
+                assert!(!has_protocol("CAMetalDisplayLinkDelegate"), "the system never calls {}", method.selector);
+            }
             (None, true) => panic!("the system never calls {}", method.selector),
             (Some(types), false) => panic!("{} is the system's: {types}", method.selector),
         }
