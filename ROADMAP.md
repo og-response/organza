@@ -61,8 +61,8 @@ app. Speed claims are measured.
 - Markdown with code colours and tables, updated in place while it streams in
   (`organza-markdown`)
 - Folders for apps that show files (`organza-files`): read, put in order, search
-  and watch, and copy, move and rename files and put them in the Trash, on macOS,
-  Windows and Linux
+  and watch, and copy, move and rename files, put them in the Trash and remove
+  them for good, on macOS, Windows and Linux
 - README, licence, a guide (`docs/GUIDE.md`) and a to-do example
 - `organza-windows`: Windows without another crate. A Win32 window, a Direct3D 11
   renderer, text with DirectWrite, pictures with WIC, UI Automation for screen readers

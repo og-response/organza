@@ -1,9 +1,16 @@
 //! What macOS and Linux tell of a file in the same way.
 
+mod sys;
+mod within;
+
 use std::fs::{self, Metadata};
 use std::io;
 use std::os::unix::fs::MetadataExt as _;
 use std::path::Path;
+
+#[cfg(target_os = "macos")]
+pub(crate) use sys::O_DIRECTORY;
+pub(crate) use within::Held;
 
 /// The disk and the number of a file: two paths with the same ones lead to one file. That of a link is its own, unless
 /// it is followed.

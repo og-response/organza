@@ -118,8 +118,8 @@ another, is in the bound. The bound is that tree.
 ## organza-desktop and organza-macos: unsafe and FFI
 
 `organza-desktop` has `#![forbid(unsafe_code)]` (`lib.rs:3`). All unsafe code is in `organza-macos`, and
-in the calls to the system in `organza-files` (`src/macos/`, `src/windows/`, `src/linux/` and
-`src/time.rs`). Those for Windows and Linux are newer than this read, and not in the table. The
+in the calls to the system in `organza-files` (`src/macos/`, `src/windows/`, `src/linux/`, `src/unix/` and
+`src/time.rs`). Those for Windows, for Linux and in `src/unix/` are newer than this read, and not in the table. The
 table is from a read of every `unsafe` site by a second reader, and I read the lines of FFI-04 and
 FFI-15 myself. Nothing here was run: an unsound call is not run on purpose. Metal, Core Graphics
 and Core Text behaviour on bad input was not verified. A panic inside an Objective-C method or a

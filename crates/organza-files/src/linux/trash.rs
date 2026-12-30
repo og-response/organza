@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use super::sys::getuid;
+use crate::unix::Held;
 
 /// The most bytes that a name keeps in the Trash. A note is written under it with an ending, and 255 are the most.
 const LONGEST: usize = 200;
@@ -137,13 +138,27 @@ fn date(days: i64) -> (i64, i64, i64) {
 
 /// Removes the note of a file that was at `path` in a Trash and is there no more.
 pub(crate) fn forget(path: &Path) {
+    if let Some((trash, note)) = note_of(path) {
+        let _ = fs::remove_file(trash.join("info").join(note));
+    }
+}
+
+/// The same, where the folder that the file was in is `files`, which is open.
+pub(crate) fn forget_within(files: &Held, path: &Path) {
+    let open = |folder: &Held, name: &str| folder.open(name.as_ref()).ok().flatten();
+    let info = || open(&open(files, "..")?, "info");
+    if let Some(((_, note), info)) = note_of(path).and_then(|note| Some((note, info()?))) {
+        let _ = info.remove(&note, false);
+    }
+}
+
+/// The Trash that `path` is in, and the name of the note there.
+fn note_of(path: &Path) -> Option<(&Path, OsString)> {
     let trash = path.parent().filter(|files| files.ends_with("files")).and_then(Path::parent);
     // `Trash`, `.Trash-1000` and `.Trash/1000`.
     let is_named = |name: &OsStr| name == "Trash" || name.as_bytes().starts_with(b".Trash");
     let trash = trash.filter(|trash| trash.iter().rev().take(2).any(is_named));
-    if let Some((trash, name)) = trash.zip(path.file_name()) {
-        let _ = fs::remove_file(trash.join("info").join(note_name(name)));
-    }
+    trash.zip(path.file_name().map(note_name))
 }
 
 #[cfg(test)]
@@ -171,6 +186,8 @@ mod tests {
         assert!(own.join("info/50% ёж.2.txt.trashinfo").exists());
         assert_eq!(trash_in(&own, &dir.0.join("gone")).unwrap_err().kind(), ErrorKind::NotFound);
         assert_eq!(fs::read_dir(own.join("info")).unwrap().count(), 1);
+        assert!(crate::delete(&own.join("files/50% ёж.2.txt"), &mut |_, _| true));
+        assert_eq!(fs::read_dir(own.join("info")).unwrap().count(), 0);
     }
 
     #[test]

@@ -36,8 +36,7 @@ pub(super) const VLNK: u32 = 5;
 /// The flags of a file that the Finder hides and of a folder that stands for one on another disk, in `sys/stat.h`.
 pub(crate) const UF_HIDDEN: u32 = 0x8000;
 pub(super) const SF_FIRMLINK: u32 = 0x80_0000;
-/// The ways to open in `fcntl.h`: only a folder, and without keeping its disk from being taken out.
-pub(super) const O_DIRECTORY: i32 = 0x10_0000;
+/// A way to open in `fcntl.h`: without keeping its disk from being taken out.
 pub(super) const O_EVTONLY: i32 = 0x8000;
 /// The error of a file that is gone, in `errno.h`.
 pub(super) const ENOENT: u32 = 2;
@@ -322,7 +321,7 @@ mod tests {
         assert_eq!((ATTR_BIT_MAP_COUNT, VDIR, VLNK, EACCES, EINVAL, ENOTSUP), (5, 2, 5, 13, 22, 45));
         assert_eq!((EPERM, E2BIG, ENAMETOOLONG, ENOATTR, ENOSPC, XATTR_NOFOLLOW), (1, 7, 63, 93, 28, 1));
         assert_eq!((W_OK, X_OK, SYNC_VOLUME_FULLSYNC, SYNC_VOLUME_WAIT, VOL_CAPABILITIES_INTERFACES), (2, 1, 1, 2, 1));
-        assert_eq!((O_DIRECTORY, O_EVTONLY, VNODE_GONE), (1_048_576, 32_768, 97));
+        assert_eq!((O_EVTONLY, VNODE_GONE), (32_768, 97));
         assert_eq!(EVENT_ID_SINCE_NOW, 18_446_744_073_709_551_615);
         let sets = [
             offset_of!(attrlist, commonattr),

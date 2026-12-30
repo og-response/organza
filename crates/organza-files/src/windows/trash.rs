@@ -10,6 +10,7 @@ use std::ptr::null_mut;
 use std::sync::atomic::{AtomicU32, Ordering, fence};
 
 use super::sys::*;
+use super::within::Held;
 
 const FILE_OPERATION: Guid = Guid::new(0x3ad05575_8857_4850_9277_11b85bdb8e09);
 const IFILE_OPERATION: Guid = Guid::new(0x947aab5f_0a5c_4c13_b4d6_4bf7836fc9f8);
@@ -280,12 +281,24 @@ fn throw(path: &[u16]) -> io::Result<PathBuf> {
 
 /// Removes the note of a file that was at `path` in the Recycle Bin and is there no more.
 pub(crate) fn forget(path: &Path) {
+    if let Some(note) = note_of(path) {
+        let _ = fs::remove_file(path.with_file_name(note));
+    }
+}
+
+/// The same, where the folder that the file was in is `files`, which is open.
+pub(crate) fn forget_within(files: &Held, path: &Path) {
+    if let Some(note) = note_of(path) {
+        let _ = files.remove(note.as_ref(), false);
+    }
+}
+
+/// The name of the note beside a file in the Recycle Bin.
+fn note_of(path: &Path) -> Option<String> {
     let is_bin = |name: &std::ffi::OsStr| name.eq_ignore_ascii_case("$Recycle.Bin");
     let bin = path.parent().and_then(Path::parent).and_then(Path::file_name).is_some_and(is_bin);
     let rest = path.file_name().and_then(|name| name.to_str()).and_then(|name| name.strip_prefix("$R"));
-    if let Some(rest) = rest.filter(|_| bin) {
-        let _ = fs::remove_file(path.with_file_name(format!("$I{rest}")));
-    }
+    rest.filter(|_| bin).map(|rest| format!("$I{rest}"))
 }
 
 #[cfg(test)]
@@ -310,6 +323,10 @@ mod tests {
             assert!(path.exists() && !now.exists() && !note.exists());
         }
         assert_eq!(fs::read_to_string(dir.0.join("folder/in it.txt")).unwrap(), "two");
+        let now = trash(&dir.0.join("folder").canonicalize().unwrap()).unwrap();
+        let note = now.with_file_name(note_of(&now).unwrap());
+        assert!(note.exists() && crate::delete(&now, &mut |_, _| true));
+        assert!(!now.exists() && !note.exists());
     }
 
     #[test]

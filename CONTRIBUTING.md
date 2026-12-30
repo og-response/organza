@@ -59,7 +59,8 @@ RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
   system for the types of each one. A new constant or struct gets its row in
   `sys/tests.rs`, with the number that the header gives. `organza-files`, which
   works without a window, keeps its own few in `src/macos/sys.rs` by the same
-  rules, and `localtime_r`, which all Unix systems have, in `src/time.rs`.
+  rules, those that Linux has too in `src/unix/sys.rs`, and `localtime_r`, which
+  all Unix systems have, in `src/time.rs`.
 - **Docs.** Public items have doc comments. A new feature gets a section in
   [docs/GUIDE.md](docs/GUIDE.md).
 - **The skill.** After a change of the public API run `node skills/api.mjs` and `node skills/check.mjs`: AI agents write

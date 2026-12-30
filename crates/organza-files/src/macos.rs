@@ -10,7 +10,7 @@ mod folders;
 mod sys;
 mod trash;
 
-pub(crate) use crate::unix::{disk, id, remove, times};
+pub(crate) use crate::unix::{Held, disk, id, remove, times};
 pub(crate) use bulk::read;
 pub(crate) use copy::{
     beside, copy, is_unsupported, keeps_attributes, may_change, may_go, name_copy, open_up, rename_to_free, settle,
@@ -18,7 +18,7 @@ pub(crate) use copy::{
 pub(crate) use events::Watch;
 pub(crate) use folders::{disks, open, user_folder};
 pub(crate) use sys::UF_HIDDEN;
-pub(crate) use trash::{forget, trash};
+pub(crate) use trash::{forget, forget_within, trash};
 
 /// Where the Finder writes how a folder looks.
 pub(crate) const LOOK: &str = ".DS_Store";
