@@ -11,8 +11,10 @@ use crate::sys::com::{Com, Failed, HResult, Interface};
 use crate::sys::d3d::*;
 use crate::sys::{Handle, Hwnd};
 
-/// The buffers: one is shown while the other is drawn.
-pub const BUFFERS: u32 = 2;
+/// The buffers of a window that has `ahead` frames wait for the display: one more is shown.
+pub fn buffers(ahead: u32) -> u32 {
+    ahead + 1
+}
 
 /// What became of a frame.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -33,6 +35,7 @@ pub struct Screen {
     ready: Signal,
     loss: Option<Loss>,
     pub size: (u32, u32),
+    pub buffers: u32,
     /// Whether the last frame was not shown.
     covered: Cell<bool>,
     /// The colour around a frame that is smaller than the window.
@@ -42,8 +45,9 @@ pub struct Screen {
 
 impl Screen {
     /// The swap chain of `hwnd`, with buffers of `size`, which is not zero. With
-    /// `keeps` a buffer has the pixels that it was last drawn with.
-    pub fn new(gpu: &Gpu, hwnd: Hwnd, size: (u32, u32), keeps: bool) -> io::Result<Screen> {
+    /// `keeps` a buffer has the pixels that it was last drawn with. No more than
+    /// `ahead` frames wait for the display.
+    pub fn new(gpu: &Gpu, hwnd: Hwnd, size: (u32, u32), keeps: bool, ahead: u32) -> io::Result<Screen> {
         let (adapter, _) = adapter(&gpu.device)?;
         // SAFETY: the adapter came from a factory, which is its parent.
         let factory = unsafe {
@@ -57,7 +61,7 @@ impl Screen {
             stereo: 0,
             samples: ONE_SAMPLE,
             usage: USAGE_RENDER_TARGET_OUTPUT,
-            buffers: BUFFERS,
+            buffers: buffers(ahead),
             scaling: SCALING_NONE,
             effect: if keeps { SWAP_EFFECT_FLIP_SEQUENTIAL } else { SWAP_EFFECT_FLIP_DISCARD },
             alpha: ALPHA_MODE_IGNORE,
@@ -73,12 +77,12 @@ impl Screen {
         let chain = chain.cast::<IDXGISwapChain2>()?;
         // SAFETY: the swap chain was made with the flag that both calls need, and the second gives a handle to close.
         let ready = unsafe {
-            chain.SetMaximumFrameLatency(1).ok("SetMaximumFrameLatency")?;
+            chain.SetMaximumFrameLatency(ahead).ok("SetMaximumFrameLatency")?;
             factory.MakeWindowAssociation(hwnd, MWA_NO_WINDOW_CHANGES).ok("MakeWindowAssociation")?;
             Signal(chain.GetFrameLatencyWaitableObject())
         };
         let (loss, covered, around) = (gpu.loss(), Cell::new(false), Cell::new(None));
-        Ok(Screen { target: None, chain, factory, ready, loss, size, covered, around, flags })
+        Ok(Screen { target: None, chain, factory, ready, loss, size, buffers: buffers(ahead), covered, around, flags })
     }
 
     /// What is signalled when the window takes another frame.
@@ -105,7 +109,7 @@ impl Screen {
         self.target = None;
         // SAFETY: a frame leaves no target bound, so that nothing holds a buffer when the swap chain drops them.
         // The other arguments are those it was made with.
-        unsafe { self.chain.ResizeBuffers(BUFFERS, size.0, size.1, FORMAT_B8G8R8A8_UNORM, self.flags) }
+        unsafe { self.chain.ResizeBuffers(self.buffers, size.0, size.1, FORMAT_B8G8R8A8_UNORM, self.flags) }
             .ok("ResizeBuffers")?;
         self.size = size;
         Ok(())
@@ -121,7 +125,7 @@ impl Screen {
         Ok(target)
     }
 
-    /// A buffer: the first is always the one to draw next, and the second the one of the last frame.
+    /// A buffer: the first is always the one to draw next, and the last the one of the last frame.
     pub fn buffer(&self, index: u32) -> Result<Com<ID3D11Texture2D>, Failed> {
         // SAFETY: a swap chain has as many buffers as it was made with, with the interface that is asked for.
         unsafe {
@@ -136,7 +140,7 @@ impl Screen {
         if copies.is_empty() {
             return Ok(());
         }
-        let [next, last] = [0, 1].map(|index| self.buffer(index).map(Texture::of_window));
+        let [next, last] = [0, self.buffers - 1].map(|index| self.buffer(index).map(Texture::of_window));
         let (next, last) = (next?, last?);
         for &Copy { to, from } in copies {
             let [x, y, left, top, w, h] = [to.0, to.1, from.0, from.1, to.2, to.3].map(|v| v as usize);

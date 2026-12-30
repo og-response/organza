@@ -26,9 +26,11 @@
 //! makes all of it anew. Everything but the letters comes from the [`Ui`] again. The atlases say
 //! that they are lost, and the next [`Ui::prepare`] draws the letters again.
 //!
-//! Two variables of the environment change how it draws. `ORGANZA_SOFTWARE=1` takes the
-//! system's software rasterizer, and with `ORGANZA_PARTIAL_REDRAW=0` each frame is drawn whole,
-//! not only where it changed.
+//! Three variables of the environment change how it draws. `ORGANZA_SOFTWARE=1` takes the
+//! system's software rasterizer, with `ORGANZA_PARTIAL_REDRAW=0` each frame is drawn whole,
+//! not only where it changed, and with `ORGANZA_FRAMES_AHEAD=2` a window may have two frames
+//! wait for the display, not one: a thread that wakes late then misses none, and what the
+//! user does is seen a frame later.
 
 mod arriving;
 mod calls;
@@ -47,7 +49,7 @@ use organza_shell::partial::{Changes, Damage, How, Partial, Redraw};
 use self::arriving::Arriving;
 use self::gpu::{Format, Gpu, Texture};
 use self::painter::{Painter, Target};
-use self::screen::{BUFFERS, Screen, Shown};
+use self::screen::{Screen, Shown, buffers};
 use crate::atlas::{Atlas, Kind, SharedAtlas};
 use crate::sys::com::Com;
 use crate::sys::d3d::{BIND_RENDER_TARGET, ID3D11RenderTargetView, Rect};
@@ -98,6 +100,11 @@ fn settings() -> (bool, Redraw) {
         let redraw = if is("ORGANZA_PARTIAL_REDRAW", "0") { Redraw::Whole } else { Redraw::Changes(None) };
         (is("ORGANZA_SOFTWARE", "1"), redraw)
     }
+}
+
+/// How many frames of a window may wait for the display.
+fn frames_ahead() -> u32 {
+    if std::env::var("ORGANZA_FRAMES_AHEAD").is_ok_and(|set| set == "2") { 2 } else { 1 }
 }
 
 impl Renderer {
@@ -337,10 +344,11 @@ impl Window {
         if self.screen.as_ref().is_some_and(|screen| screen.size == self.size) {
             return Ok(());
         }
-        self.partial = redraw.follow(BUFFERS as usize, How::best(gpu.software, true));
+        let ahead = frames_ahead();
+        self.partial = redraw.follow(buffers(ahead) as usize, How::best(gpu.software, true));
         match &mut self.screen {
             Some(screen) => screen.resize(self.size)?,
-            None => self.screen = Some(Screen::new(gpu, self.hwnd, self.size, self.partial.is_some())?),
+            None => self.screen = Some(Screen::new(gpu, self.hwnd, self.size, self.partial.is_some(), ahead)?),
         }
         Ok(())
     }
@@ -363,7 +371,7 @@ impl Window {
         let view = screen.target(&painter.gpu)?;
         let size = (screen.size.0 as usize, screen.size.1 as usize);
         // The buffers take turns, so each holds the frame that was drawn as many frames ago as there are.
-        let age = Some(BUFFERS as usize);
+        let age = Some(screen.buffers as usize);
         let changes = self.partial.as_mut().map(|partial| partial.next(ui, size, state, age));
         let Changes { copy, draw, new } = changes.unwrap_or_default();
         screen.take_from_last(&painter.gpu, &copy)?;
