@@ -188,7 +188,8 @@ impl Tree {
     }
 
     /// Lets the user select several items, and calls `f` with the ids of all
-    /// that are selected, from the top down, when other ones are. A press with
+    /// that are selected, from the top down, when other ones are, also when an
+    /// item that holds some is closed and selected instead of them. A press with
     /// Command, or Control on Windows and Linux, adds an item or takes it out,
     /// one with Shift selects up to it, and so do Shift and the arrow keys.
     /// Command-A selects all that show. [`Tree::on_select`] hears of the item
@@ -472,8 +473,12 @@ impl State {
     }
 
     fn turn(self: &Rc<Self>, ui: &mut Ui, at: usize, open: bool) {
+        let before = self.chosen();
+        let all = before.all.clone();
         self.items.borrow()[at].open.set(open);
-        self.show(ui, self.chosen());
+        self.show(ui, before);
+        // What a closed item holds is not selected any more: that one is instead.
+        self.picked(ui, Picked { to: None, rows: self.chosen().all != all });
     }
 
     fn select(self: &Rc<Self>, ui: &mut Ui, row: usize) {
@@ -807,6 +812,22 @@ mod tests {
         let arrow = nodes(&ui)[1].bounds;
         click(&mut ui, point(arrow.x + 8. + 16. + 8., arrow.y + 10.));
         assert_eq!(tree.selected_items(), [2]);
+    }
+
+    #[test]
+    fn an_item_that_closes_over_selected_ones_tells_of_it() {
+        let all = Log::default();
+        let tree = Theme::light().tree(items()).on_select_items(logging(&all));
+        let mut ui = page(&tree);
+        press_row(&mut ui, 4, KeyModifiers::default());
+        press_row(&mut ui, 2, COMMAND);
+        press_row(&mut ui, 0, COMMAND);
+        all.borrow_mut().clear();
+        key(&mut ui, "left");
+        assert_eq!((tree.selected_items(), all.borrow().as_slice()), (vec![1, 8], &[vec![1, 8]][..]));
+        key(&mut ui, "right");
+        key(&mut ui, "left");
+        assert_eq!((tree.selected_items(), all.borrow().len()), (vec![1, 8], 1), "the same ones");
     }
 
     #[test]

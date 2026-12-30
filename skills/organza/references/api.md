@@ -1901,7 +1901,7 @@ Shows short messages in the bottom right corner, such as "Saved".
 Items under items.
 
 - `.on_select(f: impl FnMut(&mut Ui, usize)) -> Tree` Calls `f` with the id of the item that the user selects, by a press or with the arrow keys.
-- `.on_select_items(f: impl FnMut(&mut Ui, Vec<usize>)) -> Tree` Lets the user select several items, and calls `f` with the ids of all that are selected, from the top down, when other ones are.
+- `.on_select_items(f: impl FnMut(&mut Ui, Vec<usize>)) -> Tree` Lets the user select several items, and calls `f` with the ids of all that are selected, from the top down, when other ones are, also when an item that holds some is closed and selected instead of them.
 - `.on_move(f: impl FnMut(&mut Ui, Vec<usize>, TreePlace)) -> Tree` Lets the user put the selected items in another place: by a drag, with a line or a frame where they go, or with Option (Alt) and Up or Down among those beside them.
 - `.on_open(f: impl FnMut(&mut Ui, usize)) -> Tree` Calls `f` with the id of the item that the user opens, by a double press or with Enter, when it holds no others.
 - `.el(&self) -> El` The tree for the page.

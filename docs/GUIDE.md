@@ -2275,9 +2275,9 @@ fn project(theme: &Theme) -> El {
 With `on_select_rows` the user selects several rows of a table, and with `on_select_items` several items of a tree: a
 press with Command, or Control on Windows and Linux, adds one or takes it out, Shift selects up to one, also with the
 arrow keys, and Command-A selects all. `selected_rows` and `selected_items` give them, and `select_rows` and
-`select_items` set them. A table knows its rows by their number: when your function for `on_sort` or a `refresh` puts other
-data at those numbers, select the rows of the same things again with `select_rows`. `examples/tables.rs` in
-`organza-desktop` does that.
+`select_items` set them. A table knows its rows by their number, so a press on a title leaves none selected,
+unless your function for `on_sort` selects the rows of the same things again with `select_rows`, as `examples/tables.rs` in
+`organza-desktop` does. A `refresh` keeps the numbers: do the same after one that shows another order.
 
 `Table::icon(column, icon)` puts an icon before the words of a column, given by the row, and `TreeItem::icon` one
 before the label of an item.

@@ -87,6 +87,8 @@ struct State {
     icons: RefCell<Vec<Option<Icons>>>,
     /// The sorted column, and whether the largest comes first.
     sorted: Cell<Option<(usize, bool)>>,
+    /// Whether the app has selected rows by itself since the user pressed a title.
+    selects: Cell<bool>,
     /// Where a drag of an edge began: the pointer, and the width.
     drag: Cell<(f32, f32)>,
     on_select: RefCell<Option<Callback<usize>>>,
@@ -142,6 +144,7 @@ impl Theme {
             body: Slot::default(),
             cell: Given::new(Box::new(cell)),
             sorted: Cell::new(None),
+            selects: Cell::default(),
             drag: Cell::new((0., 0.)),
             on_select: RefCell::default(),
             on_select_rows: RefCell::default(),
@@ -218,7 +221,8 @@ impl Table {
 
     /// Lets a press on a title sort the rows. `f` puts the app's own data in
     /// order by that column, the largest first when the last argument is true.
-    /// The table then shows the rows again, with none selected.
+    /// The table then shows the rows again, with none selected unless `f` calls
+    /// [`Table::select_rows`] or [`Table::select`].
     pub fn on_sort(self, mut f: impl FnMut(&mut Ui, usize, bool) + 'static) -> Table {
         *self.0.on_sort.borrow_mut() = Some(Callback::new(move |ui: &mut Ui, (column, down)| f(ui, column, down)));
         self
@@ -280,6 +284,7 @@ impl Table {
     /// Selects `rows` and no other ones, and scrolls to the first of them. It calls neither `on_select` nor
     /// `on_select_rows`. A table without [`Table::on_select_rows`] takes the first one alone.
     pub fn select_rows(&self, ui: &mut Ui, rows: impl IntoIterator<Item = usize>) {
+        self.0.selects.set(true);
         let mut chosen = Ranges::from_rows(rows);
         chosen.clip(self.0.rows.count());
         rows::choose(&self.0, ui, chosen.first());
@@ -290,6 +295,7 @@ impl Table {
 
     /// Selects `row` and scrolls it into view, or selects none. It does not call `on_select`.
     pub fn select(&self, ui: &mut Ui, row: Option<usize>) {
+        self.0.selects.set(true);
         rows::choose(&self.0, ui, row);
     }
 
@@ -415,10 +421,18 @@ impl State {
     fn sort(self: &Rc<Self>, ui: &mut Ui, column: usize) {
         let down = self.sorted.get().is_some_and(|(at, down)| at == column && !down);
         self.show_sorted(ui, Some((column, down)));
+        self.selects.set(false);
         if let Some(on_sort) = &*self.on_sort.borrow() {
             on_sort.call(ui, (column, down));
         }
-        rows::reset(self, ui, self.rows.count(), None);
+        let count = self.rows.count();
+        if self.selects.get() {
+            rows::reset_to(self, ui, count, self.rows.at(), self.rows.chosen());
+        } else {
+            let rows = self.rows.chosen() != Ranges::default();
+            rows::reset(self, ui, count, None);
+            self.picked(ui, Picked { to: None, rows });
+        }
     }
 
     /// Shows in the titles which column the rows are sorted by, and whether the largest comes first.
@@ -872,6 +886,41 @@ mod tests {
         assert_eq!((table.selected_rows(), all.borrow().len()), (vec![6], 0));
         table.select(&mut ui, None);
         assert_eq!((table.selected(), table.selected_rows()), (None, vec![]));
+    }
+
+    #[test]
+    fn a_title_keeps_the_rows_that_the_app_selects_as_it_sorts_and_tells_of_none_otherwise() {
+        for keeps in [true, false] {
+            let all = Log::default();
+            let shown = Rc::new(RefCell::new(None::<Table>));
+            let handle = shown.clone();
+            let table =
+                Theme::light().table(columns(), 6, cell).on_select_rows(logging(&all)).on_sort(move |ui, _, _| {
+                    if let (true, Some(table)) = (keeps, &*handle.borrow()) {
+                        // The rows are the other way round now.
+                        let rows: Vec<usize> = table.selected_rows().into_iter().map(|row| 5 - row).collect();
+                        table.refresh(ui, 6);
+                        table.select_rows(ui, rows);
+                    }
+                });
+            *shown.borrow_mut() = Some(table.clone());
+            let mut ui = page(&table);
+            press_row(&mut ui, 1, KeyModifiers::default());
+            press_row(&mut ui, 3, COMMAND);
+            all.borrow_mut().clear();
+            let title = titles(&ui)[0].id;
+            click_on(&mut ui, title);
+            settle(&mut ui);
+            let selected: Vec<_> = rows(&ui).iter().filter(|row| row.selected).filter_map(|row| row.index).collect();
+            if keeps {
+                assert_eq!((selected, table.selected_rows(), all.borrow().len()), (vec![2, 4], vec![2, 4], 0));
+            } else {
+                assert_eq!((selected, table.selected_rows()), (vec![], vec![]));
+                assert_eq!(*all.borrow(), [Vec::<usize>::new()]);
+                click_on(&mut ui, title);
+                assert_eq!(all.borrow().len(), 1, "none were selected before either");
+            }
+        }
     }
 
     /// A table of the letters of `letters`, in one column, whose rows move in it.
