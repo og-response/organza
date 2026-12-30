@@ -421,7 +421,16 @@ impl Live {
         let now = Instant::now();
         let turn = self.shell.turn(now);
         if turn == Turn::Draw {
-            self.renderer.draw(self.shell.ui(), &self.layer);
+            let mut given = false;
+            self.renderer.draw_into(self.shell.ui(), || {
+                let next = self.layer.next_drawable();
+                given = next.is_some();
+                next
+            });
+            // The display was busy for a second. Without another frame the screen would stay as it was.
+            if !given {
+                self.shell.request_frame();
+            }
         } else if let Some(how) = self.shell.trim(now) {
             self.renderer.trim(how);
         }
