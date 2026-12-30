@@ -524,6 +524,11 @@ class Case:
                 if time.monotonic() > end:
                     raise Failed(f"the window {step['closes']} is still there")
                 time.sleep(0.2)
+        elif "top" in step:
+            # Both systems list the windows from the front to the back.
+            titles = [window.title for window in system.windows(system.pids(self.program))]
+            if sys.platform != "linux" and titles[:1] != [step["top"]]:
+                raise Failed(f"the windows from the front are {titles}")
         elif "wait" not in step:
             raise Failed("no such step")
         time.sleep(step.get("wait", 0.5))

@@ -261,7 +261,8 @@ impl Table {
             .child(theme.thumbed(&state.rows.view, view).flex_1().min_h_0())
     }
 
-    /// Shows the data again: there are `count` rows now. The selected rows stay by their number.
+    /// Shows the data again: there are `count` rows now. The selected rows stay by their number,
+    /// so after a sort select those of the same things again with [`Table::select_rows`].
     pub fn refresh(&self, ui: &mut Ui, count: usize) {
         rows::reset_to(&self.0, ui, count, self.0.rows.at(), self.0.rows.chosen());
     }

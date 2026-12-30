@@ -94,6 +94,7 @@ case of its own, a file in `.github/live/cases`:
 | `scroll` | The wheel, to the right and down, with the pointer `at` a place |
 | `press`, `type` | A key such as `f12` or `cmd-shift-i`, and text |
 | `opens`, `closes` | Waits until a window with this title is there, or is gone |
+| `top` | Fails when the window with this title is not before the others of the program. Not on Linux |
 | `wait` | Seconds to wait. The steps above take it too, and wait half a second without it |
 | `tool` with `args` | With `"agent": true` beside `steps`, for an example that calls `organza_devtools::run`: a tool of `organza-mcp`. The step fails when the answer does not hold what `says` has. A place can then be the label of an element |
 | `sees` | With `"tells": true` beside `steps`, for an example that answers a line on its standard input with what the page shows, as `tables` does. The labels of the items: `order` from the top, all that are `selected` or `checked`, and what is `gone`. A place can then be a label, or a label and how far from its middle: `["Air", 0, 12]` |

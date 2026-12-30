@@ -23,8 +23,12 @@ struct Songs {
 }
 
 impl Songs {
+    /// Sorts the list. The table knows its rows by their number, so the selected songs are selected again after it.
     fn sort(&self, ui: &mut Ui) {
+        let table = self.table.borrow().clone();
+        let rows = table.as_ref().map(Table::selected_rows).unwrap_or_default();
         let mut list = self.list.borrow_mut();
+        let selected: Vec<String> = rows.into_iter().map(|row| list[row].0.clone()).collect();
         list.sort();
         if self.by_length.get() {
             list.sort_by_key(|song| song.1);
@@ -33,8 +37,12 @@ impl Songs {
             list.reverse();
         }
         let count = list.len();
+        let rows: Vec<usize> = (0..count).filter(|&row| selected.contains(&list[row].0)).collect();
         drop(list);
         self.show(ui, count);
+        if let Some(table) = table {
+            table.select_rows(ui, rows);
+        }
     }
 
     fn show(&self, ui: &mut Ui, count: usize) {
