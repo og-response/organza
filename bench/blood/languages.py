@@ -180,6 +180,11 @@ def build_times(args, work, env):
     return found
 
 
+def first(command):
+    """The first line that a program prints."""
+    return subprocess.run(command, capture_output=True, text=True).stdout.strip().split("\n")[0]
+
+
 def middle(runs, key):
     return statistics.median(r[key] for r in runs)
 
@@ -195,9 +200,17 @@ def mean(ratios):
 
 def report(args, runs, builds, versions):
     lines = [f"# Blood and Rust: {time.strftime('%Y-%m-%d')}", "", *(f"- {v}" for v in versions), ""]
+    if runs:
+        lines += speed_report(args, runs)
+    if builds:
+        lines += build_report(args, builds)
+    return "\n".join(lines)
+
+
+def speed_report(args, runs):
     variants = ["blood", "blood thin", "rust", "rust checked"]
-    lines += [f"## Speed: wall time in ms, the median of {args.rounds} runs, with the shortest and the longest", "",
-              "| Program | " + " | ".join(variants) + " | rust ÷ blood | rust checked ÷ blood |", "| --- " * 7 + "|"]
+    lines = [f"## Speed: wall time in ms, the median of {args.rounds} runs, with the shortest and the longest", "",
+             "| Program | " + " | ".join(variants) + " | rust ÷ blood | rust checked ÷ blood |", "| --- " * 7 + "|"]
     plain, checked = [], []
     for name, found in runs.items():
         cells = [cell(found[v], "wall") if found.get(v) else "-" for v in variants]
@@ -213,9 +226,13 @@ def report(args, runs, builds, versions):
               "Above 1 Blood is faster.", "", "## Peak memory, MB", "", "| Program | " + " | ".join(variants) + " |", "| --- " * 5 + "|"]
     for name, found in runs.items():
         lines.append(f"| {name} | " + " | ".join(f"{middle(found[v], 'peak'):.1f}" if found.get(v) else "-" for v in variants) + " |")
-    lines += ["", f"## Building a program of one file: ms, the median of {args.builds}", "",
-              "| Program | Step | Blood, from nothing | Rust, from nothing | Blood, one line changed | Rust, one line changed | Blood, MB | Rust, MB |",
-              "| --- " * 8 + "|"]
+    return [*lines, ""]
+
+
+def build_report(args, builds):
+    lines = [f"## Building a program of one file: ms, the median of {args.builds}", "",
+             "| Program | Step | Blood, from nothing | Rust, from nothing | Blood, one line changed | Rust, one line changed | Blood, MB | Rust, MB |",
+             "| --- " * 8 + "|"]
     for name in ["hello", *SMALL]:
         for what in ("check", "dev", "release"):
             cells = []
@@ -224,7 +241,7 @@ def report(args, runs, builds, versions):
                     values = builds.get((name, language, what, how))
                     cells.append(f"{statistics.median(values):.{2 if how == 'size' else 0}f}" if values else "-")
             lines.append(f"| {name} | {what} | " + " | ".join(cells) + " |")
-    return "\n".join(lines) + "\n"
+    return [*lines, ""]
 
 
 def main():
@@ -233,16 +250,16 @@ def main():
     parser.add_argument("--benchmarks", type=lambda p: pathlib.Path(p).resolve(), required=True)
     parser.add_argument("--rounds", type=int, default=10)
     parser.add_argument("--builds", type=int, default=5)
+    parser.add_argument("--only", choices=["speed", "builds"])
     parser.add_argument("--out", type=pathlib.Path, required=True)
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
-    first = lambda command: subprocess.run(command, capture_output=True, text=True).stdout.strip().split("\n")[0]
     versions = [first([str(args.blood), "--version"]), first(["rustc", "--version"]), f"{platform.system()}, {platform.machine()}, built for {CPU}"]
     with tempfile.TemporaryDirectory() as folder:
         work = pathlib.Path(folder).resolve()
         env = environment(work)
-        runs = speed(args, build_programs(args, work, env))
-        builds = build_times(args, work, env)
+        runs = speed(args, build_programs(args, work, env)) if args.only != "builds" else {}
+        builds = build_times(args, work, env) if args.only != "speed" else {}
     (args.out / "summary.md").write_text(report(args, runs, builds, versions), encoding="utf-8")
     raw = {"versions": versions, "speed": runs, "builds": {" ".join(k): v for k, v in builds.items()}}
     (args.out / "runs.json").write_text(json.dumps(raw, indent=1), encoding="utf-8")

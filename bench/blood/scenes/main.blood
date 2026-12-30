@@ -1,0 +1,141 @@
+/// `perf SCENE [--seconds N] [--over POINTS] [--shoot FILE]`: opens the showcase on one scene, runs
+/// it at the display's rate, and prints how many frames it drew and how long that took.
+namespace perf
+
+const WARM: u64 = 60
+
+fn scene_named(name: str) -> Option<Scene> {
+    match name {
+        "Spinner" => .Some(.Spinner), "ScrollSidebar" => .Some(.ScrollSidebar), "ScrollPage" => .Some(.ScrollPage)
+        "ScrollTable" => .Some(.ScrollTable), "RefreshTable" => .Some(.RefreshTable), "ScrollList" => .Some(.ScrollList)
+        "WorkspaceQuotes" => .Some(.WorkspaceQuotes), "WorkspaceScroll" => .Some(.WorkspaceScroll)
+        "WorkspaceHover" => .Some(.WorkspaceHover)
+        _ => .None
+    }
+}
+
+/// Scrolls one frame's worth, turning back at either end.
+struct Bounce { dir: f32 = 1.0 }
+
+fn main_id() -> ui.Id { ui.key("root").child("mid").child("main") }
+
+/// Moves a list that the app scrolls: by paint alone while the rows laid out still cover the
+/// view, else by drawing the list at its new place.
+fn scroll_list(mut w: ui.Scene<Msg>, mut l: ui.VList, id: ui.Id, dy: f32) -> f32 {
+    let moved = l.scroll_by(dy)
+    if !w.shift_list(id, dy) { w.invalidate() }
+    if moved { 1.0 } else { -1.0 }
+}
+
+fn step(mut w: ui.Scene<Msg>, mut s: App, mut b: Bounce) {
+    match s.scene {
+        .ScrollSidebar => wheel(mut w, mut s, mut b, ui.key("root").child("mid").child("side").child("pages"), 128.0, 400.0)
+        .ScrollPage => wheel(mut w, mut s, mut b, main_id().child("page"), 768.0, 460.0)
+        .ScrollTable => { if scroll_list(mut w, mut s.table, main_id().child("page").child("box").child("rows"), 32.0 * b.dir) < 0.0 { b.dir = -b.dir } }
+        .ScrollList => { if scroll_list(mut w, mut s.list, main_id().child("mails"), 32.0 * b.dir) < 0.0 { b.dir = -b.dir } }
+        .WorkspaceScroll => {
+            let id = main_id().child("work").child("dock").child("a").child("rows")
+            if scroll_list(mut w, mut s.work.list, id, 32.0 * b.dir) < 0.0 { b.dir = -b.dir }
+        }
+        .WorkspaceHover => {
+            let .Some(at) = w.rect_of(main_id().child("work").child("dock").child("a").child("rows")) else { return }
+            let rows = (at.h / 32.0).to_u64()
+            let n = s.frames % (rows * 2)
+            let row = if n < rows { n } else { rows * 2 - 1 - n }
+            w.input_with(mut s, ui.Input.Move { x: at.x + 120.0, y: at.y + 32.0 * (row.to_f32() + 0.5) }, draw, on)
+        }
+        .Spinner | .RefreshTable | .WorkspaceQuotes => ()
+    }
+}
+
+fn wheel(mut w: ui.Scene<Msg>, mut s: App, mut b: Bounce, id: ui.Id, x: f32, y: f32) {
+    let was = w.scroll_of(id)
+    w.input_with(mut s, ui.Input.Wheel { x, y, dy: 32.0 * b.dir, precise: true }, draw, on)
+    if w.scroll_of(id) == was { b.dir = -b.dir }
+}
+
+/// Gives the list the heights layout found, so that its rows sit where they were measured.
+fn settle(w: ui.Scene<Msg>, mut s: App) -> bool {
+    if !(s.scene is .ScrollList) { return false }
+    let id = main_id().child("mails")
+    for i in 0..w.slab.v.decl.len() {
+        if w.slab.v.decl.id[i] == id { return s.list.measured(w.slab.v.decl, w.slab.laid, i.to_u32()) }
+    }
+    false
+}
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost, std.sys.Clock.Live, std.sys.SystemEnv, std.sys.SystemStdio, std.sys.SystemFs } {
+        let scene = scene_named(std.sys.Env.arg(0) ?? "Spinner")
+        let .Some(sc) = scene else { std.sys.Stdio.eprintln("no such scene"); return 2u8 }
+        run(sc)
+    }
+}
+
+/// The frame's pixels as raw BGRA, its size in the file's first line.
+fn save(sh: ui.Window, path: str) needs { ui.WindowHost, std.sys.Fs, std.sys.Stdio } {
+    let size = sh.pixel_size()
+    let total = size.byte_len()
+    let px: buf<u8> = std.buf.filled<u8>(total, 0u8)
+    let got = { let dst: [u8] = std.buf.slice_u8_mut(mut px, 0u64, total); sh.read_pixels(mut dst) }
+    let out: Vec<u8> = Vec.with_capacity<u8>(total)
+    for i in 0..got { out.push(px.get(i)) }
+    try { std.sys.Fs.write(path, out)? } catch { std.sys.IoError { .. } => std.sys.Stdio.eprintln("cannot write ${path}") }
+    std.sys.Stdio.eprintln("size ${size.w} ${size.h} bytes ${got}")
+}
+
+fn run(scene: Scene) -> u8 needs { ui.WindowHost, std.sys.Clock, std.sys.Stdio, std.sys.Env, std.sys.Fs } {
+    let seconds: f64 = 8.0
+    let over: f32 = 256.0
+    let shoot = ""
+    let i: u64 = 1
+    while std.sys.Env.arg(i) is .Some(a) {
+        let next = std.sys.Env.arg(i + 1) ?? ""
+        if a == "--seconds" { seconds = (next.parse_u64() ?? 8).to_f64() }
+        if a == "--over" { over = (next.parse_u64() ?? 256).to_f32() }
+        if a == "--shoot" { shoot = move next }
+        i = i + 2
+    }
+    let s = App.new(scene, over)
+    let sh = ui.Window.open(VIEW_W, VIEW_H, "Blood showcase", ui.tokens.Theme.Dark, ui.SurfaceMode.Headless { scale: ui.BackingScale.Scale1x })
+    if !sh.is_open() { return 2u8 }
+    defer sh.close()
+    let w = ui.Scene.open<Msg>(1024, VIEW_W, VIEW_H)
+    ui.dispatch_with(mut w, mut s, Msg.Sample, draw, on)
+    ui.dispatch_with(mut w, mut s, Msg.Unread, draw, on)
+    if s.streaming { ui.dispatch_with(mut w, mut s, Msg.Quotes, draw, on) }
+    if s.refreshing { ui.dispatch_with(mut w, mut s, Msg.Refresh, draw, on) }
+    let animate = !(scene is .RefreshTable | .WorkspaceQuotes | .Spinner)
+    let bounce = Bounce {}
+    let ticks: u64 = 0
+    let measured_from: u64 = 0
+    let drawn_from: u64 = 0
+    let drawn: u64 = 0
+    let period: u64 = 1000000000 / 120
+    let next = std.perf.now_ns()
+    while !w.quit && !(ticks >= WARM && (std.perf.now_ns() - measured_from).to_f64() / 1000000000.0 >= seconds) {
+        // No window: a turn every 1/120 s, as a display link gives, and the frame goes to a texture.
+        next = std.num.max(next + period, std.perf.now_ns())
+        let now = std.perf.now_ns()
+        if next > now { std.time.sleep(std.time.Duration { ns: (next - now).to_i64() }) }
+        w.input_with(mut s, ui.Input.Tick { now_ns: std.perf.now_ns() }, draw, on)
+        ticks = ticks + 1
+        if animate { step(mut w, mut s, mut bounce) }
+        if ticks == WARM { measured_from = std.perf.now_ns(); drawn_from = drawn }
+        let kind = w.step_host_with(s, mut sh, draw)
+        if settle(w, mut s) { w.invalidate() }
+        if !(kind is .Idle) { drawn = drawn + 1; s.frames = s.frames + 1 }
+        if shoot.len() > 0 && ticks >= 40 {
+            w.invalidate()
+            let again = w.step_host_with(s, mut sh, draw)
+            let _ = sh.present_offscreen(mut w, again, false)
+            save(sh, shoot)
+            return 0u8
+        }
+        if !(kind is .Idle) { let _ = sh.present_offscreen(mut w, kind, animate || w.wants_frame()) }
+    }
+    let took = (std.perf.now_ns() - measured_from).to_f64() / 1000000000.0
+    let n = drawn - drawn_from
+    std.sys.Stdio.eprintln("drawn ${n} seconds ${std.text.fmt_f64_fixed(took, 3)} fps ${std.text.fmt_f64_fixed(n.to_f64() / took, 1)} nodes ${w.node_count()}")
+    0u8
+}

@@ -21,15 +21,17 @@ env:
   CARGO_TERM_COLOR: never
 
 jobs:
-  languages:
+  compare:
+    name: ${{ matrix.part }}, ${{ matrix.system.os }}
     strategy:
       fail-fast: false
       matrix:
-        include:
+        part: [speed, builds, libraries, scenes]
+        system:
           - { os: ubuntu-24.04, blood: linux-x86_64.tar.gz }
           - { os: macos-26, blood: macos-arm64.tar.gz }
           - { os: windows-2025, blood: windows-x86_64.zip }
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ matrix.system.os }}
     timeout-minutes: 60
     defaults:
       run:
@@ -40,19 +42,49 @@ jobs:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
       - uses: actions/checkout@v5
+        if: matrix.part != 'scenes'
         with:
           repository: anomalyco/blood-benchmarks
           ref: ${{ env.BENCHMARKS }}
           path: blood-benchmarks
+      - uses: actions/checkout@v5
+        if: matrix.part == 'libraries' || matrix.part == 'scenes'
+        with:
+          repository: anomalyco/blood
+          ref: v${{ env.BLOOD_VERSION }}
+          path: blood-source
+      - name: What `ui` needs on Linux
+        if: matrix.part == 'scenes' && runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q clang-19 lld-19 mesa-vulkan-drivers libvulkan1 libvulkan-dev fontconfig fonts-dejavu-core \
+            libfontconfig-dev libfreetype-dev libharfbuzz-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libxcb1-dev \
+            libx11-xcb-dev libxcb-xkb-dev libxcb-randr0-dev libdbus-1-dev
+          curl -fsSL -o "$RUNNER_TEMP/wgpu.zip" https://github.com/gfx-rs/wgpu-native/releases/download/v29.0.1.1/wgpu-linux-x86_64-release.zip
+          sudo unzip -q -o "$RUNNER_TEMP/wgpu.zip" -d /usr/local && sudo ldconfig
+          mkdir "$RUNNER_TEMP/clang" && ln -s "$(command -v clang-19)" "$RUNNER_TEMP/clang/clang"
+          echo "BLOOD_CC=$RUNNER_TEMP/clang/clang" >> "$GITHUB_ENV"
+          find /usr/local/include/webgpu /usr/local/lib -maxdepth 1 | head -20
+      - name: Organza
+        if: matrix.part == 'scenes'
+        run: cargo build --release --locked -p organza-perf
       - name: Blood
-        run: bench/blood/get.sh "$BLOOD_VERSION" "${{ matrix.blood }}" "$RUNNER_TEMP/blood"
+        run: bench/blood/get.sh "$BLOOD_VERSION" "${{ matrix.system.blood }}" "$RUNNER_TEMP/blood"
       - name: Compare
         run: |
           python=$(command -v python3 || command -v python)
-          "$python" bench/blood/languages.py --blood "$(cat "$RUNNER_TEMP/blood/path")" --benchmarks blood-benchmarks --out "$RUNNER_TEMP/out"
-          cat "$RUNNER_TEMP/out/summary.md" >> "$GITHUB_STEP_SUMMARY"
+          blood=$(cat "$RUNNER_TEMP/blood/path") out=$RUNNER_TEMP/out
+          case ${{ matrix.part }} in
+            speed | builds) "$python" bench/blood/languages.py --only ${{ matrix.part }} --blood "$blood" --benchmarks blood-benchmarks --out "$out" ;;
+            libraries) "$python" bench/blood/libraries.py --blood "$blood" --source blood-source --benchmarks blood-benchmarks --out "$out" ;;
+            scenes)
+              organza=target/release/organza-perf
+              [ -f "$organza" ] || organza=$organza.exe
+              "$python" bench/blood/scenes.py --blood "$blood" --source blood-source --organza "$organza" --out "$out" ;;
+          esac
+          cat "$out/summary.md" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: languages-${{ matrix.os }}
+          name: ${{ matrix.part }}-${{ matrix.system.os }}
           path: ${{ runner.temp }}/out

@@ -10,7 +10,8 @@ done
 wanted=$(awk -v f="$file" '{ sub(/^\*/, "", $2) } $2 == f { print $1 }' SHA256SUMS.txt)
 got=$( (sha256sum "$file" 2>/dev/null || shasum -a 256 "$file") | cut -d' ' -f1)
 [ -n "$wanted" ] && [ "$wanted" = "$got" ] || { echo "the sum of $file is $got, not $wanted" >&2; exit 1; }
-case $file in *.zip) unzip -q "$file" ;; *) tar -xzf "$file" ;; esac
+# Windows has a tar that also reads zip files; the one of Git's shell does not.
+case $file in *.zip) "$SYSTEMROOT/System32/tar.exe" -xf "$file" ;; *) tar -xzf "$file" ;; esac
 rm "$file"
 compiler=$(find "$PWD" -type f \( -name blood -o -name blood.exe \) | head -1)
 [ -n "$compiler" ] || { echo "no compiler in $file" >&2; exit 1; }
