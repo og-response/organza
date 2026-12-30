@@ -109,7 +109,8 @@ def markdown(args, work, env):
     documents = b"\n".join(found[n].read_bytes().rstrip(b"\n") + b"\n" for n in order)
     (data / "documents.md").write_bytes(documents * 4)
     (data / "spec.md").write_bytes(b"\n".join([found["cm_spec_0.31.2.txt"].read_bytes()] * 80))
-    programs = blood_program(args, work, env, suite / "blood", "md_bench", ["std", "pkg/ansi", "pkg/html", "pkg/md"])
+    programs = blood_program(args, work, env, suite / "blood", "md_bench", ["std", "pkg/ansi", "pkg/html", "pkg/md"],
+                             [("md.Out.new(", "Vec.with_capacity<u8>("), ("md.Out", "Vec<u8>")])
     programs["rust: pulldown-cmark"] = rust_program(suite / "rust-pulldown", "md_pulldown", work, env)
     programs["rust: comrak"] = rust_program(suite / "rust-comrak", "md_comrak", work, env)
     jobs = [("fifteen real documents", "documents.md"), ("the text of the specification", "spec.md")]

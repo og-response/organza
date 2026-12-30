@@ -113,7 +113,8 @@ def report(args, runs, versions, times, sizes):
         return f"{statistics.median(blood):.{digits}f} / {statistics.median(organza):.{digits}f}{star}"
 
     columns = [("fps", "Frames a second", 0), ("cpu", "CPU time for a frame, ms", 2), ("percent", "CPU, % of a core", 0), ("memory", "Memory, MB", 0)]
-    if any("instructions" in r for found in runs.values() for r in found["organza"]):
+    # A virtual Mac counts no instructions: it says 0.
+    if any(r.get("instructions") for found in runs.values() for r in found["organza"]):
         columns.insert(2, ("instructions", "Instructions for a frame, millions", 2))
     lines = [f"# Organza and Blood's ui: {time.strftime('%Y-%m-%d')}", "", *(f"- {v}" for v in versions),
              f"- the median of {args.rounds} rounds of {args.seconds:g} s; Blood / Organza; an asterisk where the ranges overlap", "",
@@ -138,6 +139,9 @@ def main():
     parser.add_argument("--seconds", type=float, default=2.0)
     parser.add_argument("--out", type=pathlib.Path, required=True)
     args = parser.parse_args()
+    # Git's shell on Windows finds a program without its `.exe`; the size of the file needs the whole name.
+    if not args.organza.exists():
+        args.organza = args.organza.with_name(args.organza.name + EXE)
     args.out.mkdir(parents=True, exist_ok=True)
     versions = [first([str(args.blood), "--version"]), first(["rustc", "--version"]), f"{platform.system()}, {platform.machine()}, {os.cpu_count()} threads"]
     hold = ["--seconds", str(int(args.seconds) + 3)]
