@@ -47,7 +47,8 @@ alternating order. Each cell is the median, with the smallest and the largest va
 | Program file, MB | 1.69 | **1.39**, or 1.21 built for size |
 | Lines of source | 267 | 271 |
 
-In short: Organza took about 3 MB less, 8 % at rest. In the other times the ranges overlap, so there is no winner.
+In short: Organza took about 3 MB less, 8 % at rest. In the times the ranges overlap. By the median Blood is ahead from
+the start to the window and at rest, and Organza up to three seconds after the window shows.
 
 Measured again the same evening, three rounds, with other programs busy: 33.0–34.0 MB at rest for Organza and 39.0–46.2
 for Blood.

@@ -17,15 +17,10 @@ organza-shell.workspace = true
 [dev-dependencies]
 organza-markdown.workspace = true
 organza-shaders.workspace = true
-organza-terminal.workspace = true
 organza-widgets.workspace = true
 
 [[example]]
 name = "todo"
-test = true
-
-[[example]]
-name = "loom"
 test = true
 
 [[test]]

@@ -35,7 +35,9 @@ without `--headless`. To see what you changed, draw it with `Headless` and look 
 | `crates/organza-macos`, `-windows`, `-linux`, `-web` | One system each: window, renderer, text. The FFI is here. iOS is in `-macos`, and Android in `-linux` |
 | `crates/organza-desktop` | What an app uses: the crate of the system it runs on |
 | `skills/organza` | The skill for people who write apps |
-| `site` | The website: [site/README.md](site/README.md), and the design rules in `.claude/skills/organza-site` |
+
+The website has a [repository of its own](https://github.com/og-response/organza-site), which reads the guide and the
+numbers from here.
 
 [docs/DESIGN.md](docs/DESIGN.md) says how it works and why. [docs/INVARIANTS.md](docs/INVARIANTS.md) lists what the core
 relies on: read it before you change layout, layers or text.
