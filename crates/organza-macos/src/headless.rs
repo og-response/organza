@@ -11,7 +11,7 @@ use organza::{App, El, Key, Size, Ui, WindowOptions, div};
 use organza_shell::Shell;
 
 use crate::coretext::CoreText;
-use crate::frame_time;
+use crate::mac::frame_time;
 use crate::png;
 use crate::renderer::Renderer;
 use crate::sys::autoreleasepool;

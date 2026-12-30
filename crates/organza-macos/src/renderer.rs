@@ -500,6 +500,7 @@ impl Renderer {
 
     /// Leaves the pixels that the page does not cover clear, so that what is
     /// behind the window's layer shows there.
+    #[cfg(target_os = "macos")]
     pub(crate) fn set_see_through(&mut self, see_through: bool) {
         self.see_through = see_through;
     }

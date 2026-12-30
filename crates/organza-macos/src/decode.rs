@@ -7,10 +7,13 @@ use std::path::Path;
 use organza::{Image, MAX_IMAGE_SIDE};
 
 use crate::bitmap::{Format, with_context};
+#[cfg(target_os = "macos")]
 use crate::png;
+#[cfg(target_os = "macos")]
 use crate::sys::appkit::NSBitmapImageRep;
 use crate::sys::autoreleasepool;
 use crate::sys::core_graphics::{CGImage, CGInterpolationQuality};
+#[cfg(target_os = "macos")]
 use crate::sys::foundation::NSData;
 use crate::sys::geometry::CGRect;
 use crate::sys::image_io::CGImageSource;
@@ -21,8 +24,11 @@ use crate::sys::image_io::CGImageSource;
 pub fn decode_image(bytes: &[u8]) -> Option<Image> {
     // A thread of the app has no pool of its own, and would keep what the decoder made until it ends.
     autoreleasepool(|| {
-        let rep = NSBitmapImageRep::from_data(&NSData::from_slice(bytes))?;
-        drawn(&*rep.image()?)
+        #[cfg(target_os = "macos")]
+        let image = NSBitmapImageRep::from_data(&NSData::from_slice(bytes))?.image()?;
+        #[cfg(target_os = "ios")]
+        let image = CGImageSource::from_bytes(bytes)?.image()?;
+        drawn(&image)
     })
 }
 
@@ -115,6 +121,7 @@ pub fn fits_decode_limit(width: usize, height: usize) -> bool {
 }
 
 /// Encodes an image as PNG bytes.
+#[cfg(target_os = "macos")]
 pub fn encode_png(image: &Image) -> io::Result<Vec<u8>> {
     if image.width > MAX_IMAGE_SIDE || image.height > MAX_IMAGE_SIDE {
         let (w, h) = (image.width, image.height);
@@ -149,7 +156,7 @@ fn premultiplied_rgba(source: &CGImage, width: usize, height: usize, rect: CGRec
     Some(pixels)
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "macos"))]
 mod tests {
     use std::sync::Arc;
 
@@ -176,7 +183,7 @@ mod tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "macos"))]
 mod size_tests {
     use std::io::ErrorKind;
     use std::sync::Arc;
@@ -199,7 +206,7 @@ mod size_tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "macos"))]
 mod side_tests {
     use std::io::ErrorKind;
     use std::sync::Arc;
@@ -232,7 +239,7 @@ mod side_tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "macos"))]
 mod within_tests {
     use std::io::ErrorKind;
     use std::path::Path;

@@ -10,13 +10,14 @@ use std::{mem, process};
 use organza::{App, NewWindow, PageTask, Ui, WindowId, WindowOptions};
 use organza_shell::queue;
 
+use crate::mac::{make_window, show};
+use crate::menu;
 use crate::renderer::Renderer;
 use crate::sys::appkit::{NSApplication, NSMenu, NSWindow};
 use crate::sys::dispatch::on_main_queue;
 use crate::sys::geometry::CGPoint;
 use crate::sys::{MainThreadMarker, Retained};
 use crate::view::OrganzaView;
-use crate::{make_window, menu, show};
 
 /// What the windows have in common.
 struct Program {

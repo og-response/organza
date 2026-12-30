@@ -927,7 +927,7 @@ impl OrganzaView {
                 }
                 WindowCommand::ToggleMaximize => window.zoom(None),
                 WindowCommand::Close => window.close(),
-                WindowCommand::ToFront => crate::to_front(&window),
+                WindowCommand::ToFront => crate::mac::to_front(&window),
                 WindowCommand::Move => {
                     // The system keeps the release of the button for itself.
                     if let Some(press) = self.state().pressed.take() {

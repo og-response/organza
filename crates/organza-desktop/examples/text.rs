@@ -1,17 +1,10 @@
 //! Draws a page of text headless and writes it as a binary PPM picture.
 //! Run with `cargo run -p organza-desktop --example text -- OUT.ppm`. In a
-//! browser, where no app is headless, it shows the page.
+//! browser and on a phone, where no app is headless, it shows the page.
 
-#[cfg(not(target_os = "wasi"))]
-use std::io::{self, Write};
-
-#[cfg(not(target_os = "wasi"))]
-use organza::WindowOptions;
 use organza::{Icon, Ui, icon, rgb, text};
-#[cfg(not(target_os = "wasi"))]
-use organza_desktop::Headless;
 
-#[cfg(target_os = "wasi")]
+#[cfg(any(target_os = "wasi", target_os = "ios"))]
 fn main() {
     organza_desktop::run(organza::WindowOptions::default(), |ui| {
         page(ui);
@@ -19,10 +12,10 @@ fn main() {
     })
 }
 
-#[cfg(not(target_os = "wasi"))]
-const WIDTH: f64 = 900.;
-#[cfg(not(target_os = "wasi"))]
-const HEIGHT: f64 = 640.;
+#[cfg(not(any(target_os = "wasi", target_os = "ios")))]
+fn main() -> std::io::Result<()> {
+    picture::write()
+}
 
 /// Adds the lines of the page to the root of `ui`.
 fn page(ui: &mut Ui) {
@@ -55,24 +48,34 @@ fn page(ui: &mut Ui) {
     ui.append(root, icon(check).w(24.).h(24.).absolute().left(400.).top(466.));
 }
 
-/// Writes BGRA pixels as a binary PPM (P6), dropping the alpha channel.
-#[cfg(not(target_os = "wasi"))]
-fn write_ppm(path: &str, width: usize, height: usize, bgra: &[u8]) -> io::Result<()> {
-    let mut out = format!("P6\n{width} {height}\n255\n").into_bytes();
-    for pixel in bgra.as_chunks::<4>().0 {
-        out.extend_from_slice(&[pixel[2], pixel[1], pixel[0]]);
-    }
-    std::fs::File::create(path)?.write_all(&out)
-}
+#[cfg(not(any(target_os = "wasi", target_os = "ios")))]
+mod picture {
+    use std::io::{self, Write};
 
-#[cfg(not(target_os = "wasi"))]
-fn main() -> io::Result<()> {
-    let path = std::env::args().nth(1).ok_or_else(|| io::Error::other("give the output path"))?;
-    let options = WindowOptions { width: WIDTH, height: HEIGHT, ..Default::default() };
-    let mut app = Headless::new(&options, 1., |ui| {
-        page(ui);
-        Box::new(())
-    })?;
-    let pixels = app.pixels()?;
-    write_ppm(&path, WIDTH as usize, HEIGHT as usize, &pixels)
+    use organza::WindowOptions;
+    use organza_desktop::Headless;
+
+    const WIDTH: f64 = 900.;
+    const HEIGHT: f64 = 640.;
+
+    /// Draws the page into the file that the command names.
+    pub fn write() -> io::Result<()> {
+        let path = std::env::args().nth(1).ok_or_else(|| io::Error::other("give the output path"))?;
+        let options = WindowOptions { width: WIDTH, height: HEIGHT, ..Default::default() };
+        let mut app = Headless::new(&options, 1., |ui| {
+            super::page(ui);
+            Box::new(())
+        })?;
+        let pixels = app.pixels()?;
+        write_ppm(&path, WIDTH as usize, HEIGHT as usize, &pixels)
+    }
+
+    /// Writes BGRA pixels as a binary PPM (P6), dropping the alpha channel.
+    fn write_ppm(path: &str, width: usize, height: usize, bgra: &[u8]) -> io::Result<()> {
+        let mut out = format!("P6\n{width} {height}\n255\n").into_bytes();
+        for pixel in bgra.as_chunks::<4>().0 {
+            out.extend_from_slice(&[pixel[2], pixel[1], pixel[0]]);
+        }
+        std::fs::File::create(path)?.write_all(&out)
+    }
 }

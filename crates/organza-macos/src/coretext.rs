@@ -17,11 +17,14 @@ use crate::line_text::OrganzaLineText;
 use crate::renderer::Renderer;
 use crate::simple_shaper::{Fast, Learned, MAX_LEARNED, MAX_PER_SIZE, STALE, SimpleShaper};
 use crate::sys::Retained;
+#[cfg(target_os = "macos")]
 use crate::sys::appkit::NSFont;
 use crate::sys::core_foundation::{CFArray, CFData, CFDictionary, CFNumber, CFString};
 use crate::sys::core_graphics::CGContext;
 use crate::sys::core_text::{self, CTFont, CTFontDescriptor, CTFontSymbolicTraits, CTLine, CTRun};
 use crate::sys::geometry::{CGFloat, CGPoint, CGRect, CGSize};
+#[cfg(target_os = "ios")]
+use crate::sys::uikit::UIFont as NSFont;
 
 enum Face {
     System {

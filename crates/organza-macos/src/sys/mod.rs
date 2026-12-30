@@ -1,4 +1,4 @@
-//! Organza's own way to macOS: the Objective-C runtime, and the part of the
+//! Organza's own way to macOS and iOS: the Objective-C runtime, and the part of the
 //! system frameworks that the crate uses. Nothing here comes from another crate.
 //!
 //! - [`runtime`]: objects, classes, selectors, autorelease pools, the main-thread token.
@@ -34,6 +34,7 @@ pub mod rc;
 pub mod runtime;
 pub mod subclass;
 
+#[cfg(target_os = "macos")]
 pub mod appkit;
 pub mod core_foundation;
 pub mod core_graphics;
@@ -43,6 +44,9 @@ pub mod geometry;
 pub mod image_io;
 pub mod metal;
 pub mod quartz;
+#[cfg(target_os = "ios")]
+pub mod uikit;
+#[cfg(target_os = "macos")]
 pub mod user_notifications;
 
 #[cfg(test)]

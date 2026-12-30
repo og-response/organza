@@ -1,0 +1,52 @@
+# The programs of a desktop, built for iOS and used with fingers in a simulator.
+name: phone
+
+on:
+  pull_request:
+  push:
+    branches: [main, bench-windows]
+  workflow_dispatch:
+
+concurrency:
+  group: phone-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: -D warnings
+
+jobs:
+  ios:
+    name: iOS
+    runs-on: macos-26
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios, aarch64-apple-ios-sim
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: phone-${{ hashFiles('Cargo.toml') }}
+      - run: cargo clippy -p organza-macos -p organza-desktop --target aarch64-apple-ios-sim --lib --example window --example text --locked
+      - name: Build the app for a phone and for the simulator
+        run: |
+          for target in aarch64-apple-ios aarch64-apple-ios-sim; do
+            cargo build --profile ship --target $target -p organza-desktop --example window --example text --locked
+          done
+      - name: Start a phone
+        run: sh crates/organza-macos/tests/phone/start.sh "$RUNNER_TEMP/phone"
+      - name: The tests of the crate, in the phone
+        if: ${{ !cancelled() }}
+        env:
+          CARGO_TARGET_AARCH64_APPLE_IOS_SIM_RUNNER: xcrun simctl spawn booted
+        run: cargo test -p organza-macos --lib --target aarch64-apple-ios-sim --locked
+      - name: The page, used with fingers
+        if: ${{ !cancelled() }}
+        run: sh crates/organza-macos/tests/phone/use.sh target/aarch64-apple-ios-sim/ship/examples "$RUNNER_TEMP/phone"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: iOS
+          path: ${{ runner.temp }}/phone/pictures

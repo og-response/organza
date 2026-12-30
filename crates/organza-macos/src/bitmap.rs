@@ -5,6 +5,7 @@ use crate::sys::core_graphics::{CGColorSpace, CGContext, CGImageAlphaInfo, CGIma
 
 /// How the bytes of a bitmap are laid out.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(target_os = "ios", allow(dead_code, reason = "a phone draws glyphs and pictures, and no PNGs"))]
 pub enum Format {
     /// One byte of coverage per pixel, drawn in grey.
     Alpha,

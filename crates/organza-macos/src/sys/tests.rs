@@ -10,6 +10,7 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
+#[cfg(target_os = "macos")]
 use super::appkit::NSTextInputClient;
 use super::block::Block;
 use super::core_foundation::{self, CFRange, CFString};
@@ -24,7 +25,11 @@ use super::metal::{
 use super::runtime::{Bool, Class, ClassType, Object, ObjectType, Owner, allocate, object_types};
 use super::subclass::{Defined, Protocol, Subclass, objc_getProtocol};
 use super::{MainThreadMarker, Retained, Sel, Weak, autoreleasepool, messages, selector, subclass};
-use crate::{access_element, line_text, menu, notifications, view};
+#[cfg(target_os = "ios")]
+use crate::ios;
+use crate::line_text;
+#[cfg(target_os = "macos")]
+use crate::{access_element, menu, notifications, view};
 
 /// `struct objc_method`, which only the runtime looks into.
 #[repr(C)]
@@ -44,6 +49,7 @@ unsafe extern "C-unwind" {
     fn class_getInstanceMethod(class: *const Class, name: Sel) -> *const Method;
     fn class_getClassMethod(class: *const Class, name: Sel) -> *const Method;
     fn class_getSuperclass(class: *const Class) -> *const Class;
+    #[cfg(target_os = "macos")]
     fn class_conformsToProtocol(class: *const Class, protocol: *const Protocol) -> Bool;
     fn method_getTypeEncoding(method: *const Method) -> *const c_char;
     fn protocol_getMethodDescription(
@@ -185,6 +191,14 @@ fn types_of(sent: &Sent) -> Option<String> {
 }
 
 /// Makes the classes of the crate that nothing else makes here, which the runtime knows from then on.
+#[cfg(target_os = "ios")]
+fn define_classes() {
+    ios::OrganzaPage::class();
+    ios::OrganzaListener::class();
+}
+
+/// Makes the classes of the crate that nothing else makes here, which the runtime knows from then on.
+#[cfg(target_os = "macos")]
 fn define_classes() {
     assert!(super::user_notifications::load());
     view::OrganzaView::class();
@@ -195,19 +209,19 @@ fn define_classes() {
 #[test]
 fn every_message_has_the_types_that_the_system_has_for_it() {
     define_classes();
-    let lists = [
-        foundation::FOUNDATION,
+    let shared = [foundation::FOUNDATION, super::quartz::QUARTZ, super::metal::METAL, line_text::LINE_TEXT_SENT];
+    #[cfg(target_os = "macos")]
+    let own = [
         super::appkit::APPKIT,
-        super::quartz::QUARTZ,
-        super::metal::METAL,
         view::VIEW_SENT,
-        line_text::LINE_TEXT_SENT,
         access_element::ELEMENT_SENT,
         super::user_notifications::USER_NOTIFICATIONS,
         notifications::NOTICES_SENT,
     ];
+    #[cfg(target_os = "ios")]
+    let own = [super::uikit::UIKIT, ios::OWN];
     let mut wrong = Vec::new();
-    for sent in lists.into_iter().flatten() {
+    for sent in shared.into_iter().chain(own).flatten() {
         let Some(types) = types_of(sent) else {
             wrong.push(format!("{:?} {} is not there", sent.owner, sent.selector));
             continue;
@@ -250,6 +264,15 @@ fn check_methods<T: Subclass>(methods: &[Defined], protocols: &[&str]) {
     }
 }
 
+#[cfg(target_os = "ios")]
+#[test]
+fn every_method_of_ours_has_the_types_that_the_system_calls_it_with() {
+    check_methods::<ios::OrganzaPage>(ios::PAGE_METHODS, &["UIKeyInput"]);
+    check_methods::<ios::OrganzaListener>(ios::LISTENER_METHODS, &[]);
+    check_methods::<line_text::OrganzaLineText>(line_text::LINE_TEXT_METHODS, &[]);
+}
+
+#[cfg(target_os = "macos")]
 #[test]
 fn every_method_of_ours_has_the_types_that_the_system_calls_it_with() {
     let protocols = [
@@ -269,6 +292,7 @@ fn every_method_of_ours_has_the_types_that_the_system_calls_it_with() {
 }
 
 /// The menu names these actions as text, and AppKit looks for who has them.
+#[cfg(target_os = "macos")]
 #[test]
 fn every_action_of_the_menu_bar_is_a_method_of_the_application_the_window_or_the_view() {
     let menus = [menu::APP, menu::EDIT, menu::WINDOW];
@@ -280,6 +304,7 @@ fn every_action_of_the_menu_bar_is_a_method_of_the_application_the_window_or_the
     }
 }
 
+#[cfg(target_os = "macos")]
 #[test]
 fn the_view_follows_its_protocols() {
     for name in ["NSTextInputClient", "NSDraggingDestination", "NSWindowDelegate", "NSApplicationDelegate"] {
@@ -389,6 +414,7 @@ const SDK: &[(&str, i128)] = &[
 #[test]
 fn every_constant_is_the_one_of_the_headers() {
     let lists = [
+        #[cfg(target_os = "macos")]
         super::appkit::APPKIT_CONSTANTS,
         super::core_graphics::GRAPHICS_CONSTANTS,
         super::core_text::TEXT_CONSTANTS,
@@ -402,18 +428,23 @@ fn every_constant_is_the_one_of_the_headers() {
         ],
     ];
     let ours: Vec<(&str, i128)> = lists.concat();
-    assert_eq!(ours, SDK);
+    let first = SDK.iter().position(|constant| *constant == ours[0]).expect("the headers have the first");
+    // AppKit's come before the others, and iOS does not have them.
+    assert!(first == 0 || cfg!(target_os = "ios"));
+    assert_eq!(ours, SDK[first..]);
 }
 
 /// The strings behind the names, as a program that reads the same constants in
 /// Objective-C printed them (macOS 27.2). `AXRoleConstants.h` has the same roles.
 #[test]
 fn every_constant_string_is_the_one_its_name_says() {
-    use super::appkit::{APPKIT_STRINGS, change, role};
-
     let mut ours: Vec<(&str, String)> = Vec::new();
-    for (name, string) in [APPKIT_STRINGS, role::ROLES, change::CHANGES].into_iter().flatten() {
-        ours.push((name, string().to_string()));
+    #[cfg(target_os = "macos")]
+    {
+        use super::appkit::{APPKIT_STRINGS, change, role};
+        for (name, string) in [APPKIT_STRINGS, role::ROLES, change::CHANGES].into_iter().flatten() {
+            ours.push((name, string().to_string()));
+        }
     }
     ours.push(("run_loop_common_modes", foundation::run_loop_common_modes().to_string()));
     for (name, string) in [super::core_text::TEXT_STRINGS, super::image_io::IMAGE_STRINGS].into_iter().flatten() {
@@ -474,7 +505,9 @@ fn every_constant_string_is_the_one_its_name_says() {
         ("with_transform", "kCGImageSourceCreateThumbnailWithTransform"),
         ("max_pixel_size", "kCGImageSourceThumbnailMaxPixelSize"),
     ];
-    assert_eq!(ours, expected.map(|(name, string)| (name, string.to_string())));
+    let first = expected.iter().position(|(name, _)| *name == ours[0].0).expect("the first is expected");
+    assert!(first == 0 || cfg!(target_os = "ios"));
+    assert_eq!(ours, expected.map(|(name, string)| (name, string.to_string()))[first..]);
 }
 
 #[test]
@@ -854,6 +887,7 @@ fn only_the_main_thread_has_the_marker() {
 
 /// The system's side of the view: structs, strings and flags go through the
 /// runtime to the Rust methods and come back.
+#[cfg(target_os = "macos")]
 #[test]
 fn the_view_answers_the_messages_of_the_input_system() {
     // SAFETY: the test makes a view only to send it messages, with no window and no event loop.

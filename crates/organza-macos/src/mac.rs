@@ -1,82 +1,28 @@
-//! Organza on macOS: AppKit windows, each with a CAMetalLayer, and frames paced by a
-//! display link that stops when nothing changes.
-#![cfg(target_os = "macos")]
-#![warn(missing_docs)]
-
-mod access_element;
-mod access_text;
-mod alloc;
-mod atlas;
-mod bitmap;
-mod blocks;
-mod clipboard;
-mod coretext;
-mod decode;
-mod file_dialog;
-mod glass;
-mod headless;
-mod keys;
-mod line_text;
-mod menu;
-mod notifications;
-mod png;
-mod program;
-#[doc(hidden)]
-pub mod reference;
-mod renderer;
-mod simple_shaper;
-#[doc(hidden)]
-pub mod sys;
-mod view;
-mod window_buttons;
+//! The windows of macOS: [`run`] opens them with an event loop of Organza, and [`open`] in a program that has one.
 
 use std::io;
 use std::path::Path;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use organza::{El, Size, Ui, WindowId, div};
-use organza_shell::queue;
+use organza::{App, El, Size, Ui, WindowOptions, div};
 
-pub use alloc::PageAlloc;
-pub use organza::{App, FrameInfo, WindowOptions};
-
-pub use clipboard::SystemClipboard;
-pub use coretext::CoreText;
-pub use decode::{decode_image, decode_image_covering, decode_image_within, encode_png};
-pub use decode::{load_image, load_image_covering, load_image_within};
-pub use headless::Headless;
-#[doc(hidden)]
-pub use menu::build_bar;
-pub use renderer::Renderer;
-use sys::MainThreadMarker;
-pub use sys::Retained;
-use sys::appkit::{
+use crate::clipboard::SystemClipboard;
+use crate::coretext::CoreText;
+use crate::headless::Headless;
+use crate::renderer::Renderer;
+use crate::sys::appkit::{
     NSApplication, NSApplicationActivationPolicy, NSAutoresizingMaskOptions, NSBackingStoreType, NSColor, NSScreen,
     NSTrackingArea, NSTrackingAreaOptions, NSView, NSWindow, NSWindowStyleMask, NSWindowTitleVisibility,
 };
-use sys::foundation::NSString;
-use sys::geometry::{CGPoint, CGRect, CGSize};
-pub use sys::metal::MTLDevice;
-use sys::metal::MTLPixelFormat;
-pub use sys::quartz::CAMetalLayer;
-use sys::runtime::ObjectType;
-use view::{OrganzaView, State};
-
-/// Runs `f` on the main thread with the window's Ui, and wakes the window so
-/// the change is drawn. Callable from any thread. Calls from one thread run in
-/// order. A call made before the window exists runs once it does, and a call
-/// made after the window closed is dropped, unless another one is open by then.
-/// Of several windows it is the oldest one that is open: [`on_window`] names one.
-pub fn on_main(f: impl FnOnce(&mut Ui) + Send + 'static) {
-    queue::push(Box::new(f));
-}
-
-/// Runs `f` on the page of `window`, as [`on_main`] does on that of the first
-/// one. [`Ui::window_id`] names the window of a page.
-pub fn on_window(window: WindowId, f: impl FnOnce(&mut Ui) + Send + 'static) {
-    queue::push_to(window, Box::new(f));
-}
+use crate::sys::foundation::NSString;
+use crate::sys::geometry::{CGPoint, CGRect, CGSize};
+use crate::sys::metal::MTLPixelFormat;
+use crate::sys::quartz::CAMetalLayer;
+use crate::sys::runtime::ObjectType;
+use crate::sys::{MainThreadMarker, Retained};
+use crate::view::{OrganzaView, State};
+use crate::{notifications, program, window_buttons};
 
 /// Whether the system shows dark windows.
 pub fn dark_appearance() -> bool {
@@ -169,7 +115,7 @@ pub fn bring_to_front() -> bool {
     window.map(|window| to_front(&window)).is_some()
 }
 
-fn to_front(window: &NSWindow) {
+pub(crate) fn to_front(window: &NSWindow) {
     let Some(mtm) = MainThreadMarker::new() else { return };
     window.deminiaturize(None);
     show(&NSApplication::shared(mtm), window, true);
@@ -206,7 +152,7 @@ fn take_title_bar(window: &NSWindow) {
 }
 
 /// Makes the window with its view, its layer and its page, not shown yet.
-fn make_window(
+pub(crate) fn make_window(
     mtm: MainThreadMarker,
     options: WindowOptions,
     mut renderer: Renderer,
@@ -286,7 +232,7 @@ fn make_window(
 }
 
 /// Shows the window in front. With `activate` it takes the keyboard.
-fn show(app: &NSApplication, window: &NSWindow, activate: bool) {
+pub(crate) fn show(app: &NSApplication, window: &NSWindow, activate: bool) {
     if activate {
         window.make_key_and_order_front(None);
         app.activate();
@@ -298,7 +244,7 @@ fn show(app: &NSApplication, window: &NSWindow, activate: bool) {
 
 /// The time of frame `frame` (from 1) in a capture that starts at `start`:
 /// frames run at 60 Hz, so a shot is the same on every run.
-fn frame_time(start: Instant, frame: u64) -> Instant {
+pub(crate) fn frame_time(start: Instant, frame: u64) -> Instant {
     start + Duration::from_secs_f64(frame as f64 / 60.)
 }
 

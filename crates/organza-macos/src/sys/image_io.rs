@@ -60,6 +60,13 @@ impl CGImageSource {
         unsafe { Retained::from_owned(CGImageSourceCreateWithURL(&*url, null())) }
     }
 
+    /// The first image as it is in the file.
+    #[cfg(target_os = "ios")]
+    pub fn image(&self) -> Option<Retained<CGImage>> {
+        // SAFETY: the source is live, and no options are the usual ones. The answer is owned.
+        unsafe { Retained::from_owned(CGImageSourceCreateImageAtIndex(self, 0, null())) }
+    }
+
     /// How many times longer the longer side of the first image is than the shorter one. Nothing is decoded for it.
     pub fn aspect(&self) -> Option<f64> {
         // SAFETY: the source is live. No options are the usual ones, and the image is decoded only when it is drawn. The
