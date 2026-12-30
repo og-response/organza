@@ -5,11 +5,11 @@ use std::fs::{self, File, FileTimes, Metadata};
 use std::io::{self, ErrorKind};
 use std::os::windows::fs::{FileTimesExt, FileTypeExt, MetadataExt, OpenOptionsExt, symlink_dir, symlink_file};
 use std::os::windows::io::AsRawHandle;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::ptr::{null, null_mut};
 
 use super::sys::*;
-use crate::walk::Job;
+use crate::walk::{Job, side_by_side};
 
 /// Opens a file, a folder or, unless it is followed, a link for no more than `access`.
 fn open_for(path: &Path, access: u32, follow: bool) -> io::Result<File> {
@@ -56,7 +56,8 @@ pub(crate) fn copy_file(from: &Path, to: &Path, facts: &Metadata, job: &mut Job)
     done(unsafe {
         CopyFileExW(old.as_ptr(), new.as_ptr(), Some(happened), job, null_mut(), COPY_FILE_FAIL_IF_EXISTS)
     })?;
-    keep_times(to, facts)
+    // The call has kept the time of the last change, which the folder of the file may tell wrong when it has two names.
+    set_times(to, made(facts)?)
 }
 
 /// Whether the copy of a file goes on.
@@ -93,14 +94,19 @@ pub(crate) fn copy_facts(_from: &Path, to: &Path, facts: &Metadata) -> io::Resul
 }
 
 fn keep_times(to: &Path, facts: &Metadata) -> io::Result<()> {
-    let mut times = FileTimes::new();
+    let times = made(facts)?;
     // A disk that does not know one says 0.
-    if facts.last_write_time() != 0 {
-        times = times.set_modified(facts.modified()?);
-    }
-    if facts.creation_time() != 0 {
-        times = times.set_created(facts.created()?);
-    }
+    let changed = facts.last_write_time() != 0;
+    set_times(to, if changed { times.set_modified(facts.modified()?) } else { times })
+}
+
+/// The time when the file was made.
+fn made(facts: &Metadata) -> io::Result<FileTimes> {
+    let known = facts.creation_time() != 0;
+    Ok(if known { FileTimes::new().set_created(facts.created()?) } else { FileTimes::new() })
+}
+
+fn set_times(to: &Path, times: FileTimes) -> io::Result<()> {
     match open_for(to, FILE_WRITE_ATTRIBUTES, false)?.set_times(times) {
         // A disk that cannot hold them still holds the file.
         Err(error) if matches!(error.kind(), ErrorKind::InvalidInput | ErrorKind::Unsupported) => Ok(()),
@@ -176,17 +182,25 @@ pub(crate) fn remove(path: &Path, facts: &Metadata) -> io::Result<()> {
 
 /// Waits until the copy at `path` is on its disk. Only an administrator may ask that of the whole disk at once.
 pub(crate) fn settle(path: &Path) -> io::Result<()> {
+    let mut files = Vec::new();
+    find_files(path, &mut files)?;
+    side_by_side(super::lanes(path, path), &files, |(path, facts)| settle_file(path, facts))
+}
+
+fn find_files(path: &Path, files: &mut Vec<(PathBuf, Metadata)>) -> io::Result<()> {
     let facts = fs::symlink_metadata(path)?;
     if facts.is_dir() {
         for file in fs::read_dir(path)? {
-            settle(&file?.path())?;
+            find_files(&file?.path(), files)?;
         }
-        return Ok(());
+    } else if facts.is_file() {
+        files.push((path.into(), facts));
     }
-    if !facts.is_file() {
-        return Ok(());
-    }
-    open_up(path, &facts)?;
+    Ok(())
+}
+
+fn settle_file(path: &Path, facts: &Metadata) -> io::Result<()> {
+    open_up(path, facts)?;
     let settled = File::options().write(true).open(path).and_then(|file| file.sync_all());
     if facts.permissions().readonly() {
         fs::set_permissions(path, facts.permissions())?;
