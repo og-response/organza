@@ -1,0 +1,79 @@
+# Programs of this repository in real windows on macOS and Windows, used with the mouse and the keyboard of the system.
+#
+# A case is a file in .github/live/cases, and all of them run. The pictures of the screen are artifacts of the run, and
+# the last job also puts them in the commit that `refs/live/<number of the pull request>` names, where git reaches them
+# without a branch. Hosted runners have no GPU of their own: Windows draws with WARP, macOS with a virtual one.
+name: live
+
+on:
+  pull_request:
+    paths: ["crates/**", "Cargo.toml", "Cargo.lock", ".github/live/**", ".github/workflows/live.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: live-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: never
+
+jobs:
+  live:
+    name: live (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: live-${{ hashFiles('Cargo.toml') }}
+      - name: Use the programs
+        shell: bash
+        run: |
+          python=$(command -v python3 || command -v python)
+          "$python" -u .github/live/live.py --out pictures
+      - if: always()
+        shell: bash
+        run: cat pictures/summary.md >> "$GITHUB_STEP_SUMMARY" || true
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: live-${{ matrix.os }}
+          path: pictures
+
+  pictures:
+    name: live pictures
+    needs: live
+    # A pull request from a fork may not write.
+    if: always() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      # Nothing of the pull request runs here, as this job may write.
+      - uses: actions/download-artifact@v7
+        with:
+          path: pictures
+      - name: Put them in a commit of their own
+        env:
+          TOKEN: ${{ github.token }}
+          NUMBER: ${{ github.event.pull_request.number }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          cd pictures
+          git init -q
+          git add .
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -q -m "Pictures of $HEAD"
+          git push -q --force "https://x-access-token:$TOKEN@github.com/$GITHUB_REPOSITORY" "HEAD:refs/live/$NUMBER"
+          echo "Pictures: https://github.com/$GITHUB_REPOSITORY/tree/$(git rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
