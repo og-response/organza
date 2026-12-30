@@ -914,6 +914,32 @@ fn an_input_takes_the_place_of_the_candidates_with_it() {
 }
 
 #[test]
+fn a_password_has_no_input_method_and_the_next_input_has_one_again() {
+    on_hidden_desktop(|| {
+        let stage = Stage::new(options());
+        let has_one = || {
+            let context = ImmGetContext(stage.handle());
+            ImmReleaseContext(stage.handle(), context);
+            !context.is_null()
+        };
+        let password = stage.ask(|ui| ui.append(ui.root(), text_input("").password().w(50.)).unwrap());
+        assert!(has_one());
+        for _ in 0..2 {
+            stage.ask(|ui| ui.focus(password));
+            stage.settle();
+            assert!(!has_one());
+            stage.click(INPUT);
+            assert!(has_one());
+        }
+        stage.ask(|ui| ui.focus(password));
+        stage.settle();
+        stage.ask(Ui::blur);
+        stage.settle();
+        assert!(has_one());
+    });
+}
+
+#[test]
 fn a_composition_is_marked_then_committed_and_a_press_beside_it_ends_it() {
     on_hidden_desktop(|| {
         let stage = Stage::new(options());

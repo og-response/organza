@@ -3,7 +3,8 @@
 //! The page draws the composition itself, so the system's own window for it is
 //! turned off, and the messages of a composition do not reach the system's
 //! handler. The candidates are the input method's window: it is told where the
-//! caret is.
+//! caret is. It is off while a password has the keyboard, so that it neither
+//! shows nor learns it.
 
 use std::cell::Cell;
 use std::ffi::c_void;
@@ -38,6 +39,8 @@ pub(crate) struct InputMethod {
     stage: Cell<Stage>,
     /// The caret in the window, in device pixels.
     caret: Cell<Option<RECT>>,
+    /// Whether the window has no input method now.
+    is_off: Cell<bool>,
 }
 
 impl InputMethod {
@@ -99,6 +102,19 @@ impl InputMethod {
         if self.stage.get() == Stage::Composing {
             ImmNotifyIME(Context::of(window).context, NI_COMPOSITIONSTR, CPS_CANCEL, 0);
         }
+    }
+
+    /// Turns the input method of the window off, or on again.
+    pub(crate) fn turn_off(&self, window: Hwnd, off: bool) {
+        if self.is_off.replace(off) == off {
+            return;
+        }
+        if off {
+            self.cancel(window);
+        }
+        ImmAssociateContextEx(window, ptr::null_mut(), if off { 0 } else { IACE_DEFAULT });
+        // It may not have heard where the caret went while it was off.
+        self.place(window);
     }
 
     /// The caret is now at `rect`, in device pixels.

@@ -599,13 +599,15 @@ impl Live {
         self.shell.set_visible(!window.covered.get());
     }
 
-    /// Shows the pointer shape of the page, and puts the candidates of the input
-    /// method under the caret, when either changed.
+    /// Shows the pointer shape of the page, puts the candidates of the input
+    /// method under the caret, and turns it off for a password, when any of
+    /// these changed.
     fn show_cursor_and_caret(&mut self, window: &Window) {
         let edge = self.shell.edge();
         let ui = self.shell.ui();
         let shape = edge.map_or_else(|| pointer::shape(ui.cursor()), pointer::edge_shape);
         let caret = ui.focused_input().and_then(|id| ui.caret_rect(id)).map(|rect| ui.page_to_window(rect));
+        window.method.turn_off(window.handle(), ui.focused_input().is_some_and(|id| ui.is_password(id)));
         if window.shape.replace(shape) != shape && window.inside.get() {
             SetCursor(pointer::load(shape));
         }
