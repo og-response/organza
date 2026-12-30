@@ -6,6 +6,7 @@
 
 use std::collections::VecDeque;
 use std::io::{self, BufRead, BufReader, Read, Write};
+use std::path::Path;
 use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
@@ -252,7 +253,7 @@ impl Worker {
             "start" => {
                 self.app = None;
                 let mut app = Running::start(self.command(&call.args)?, &call.args)?;
-                let page = app.first_page(wanted)?;
+                let page = app.first_page(FIRST, wanted)?;
                 self.app = Some(app);
                 Ok(vec![words(&format!("The app runs. Its page:\n{page}"))])
             }
@@ -313,7 +314,7 @@ struct Log {
     lines: VecDeque<String>,
     /// How many of the lines the agent has not seen.
     new: usize,
-    /// Whether cargo has built the app and starts it.
+    /// Whether the app is built, and cargo starts it where it is cargo that runs.
     is_built: bool,
 }
 
@@ -352,6 +353,11 @@ fn can_be_asked_again(what: &str) -> bool {
     matches!(what, "page" | "wait")
 }
 
+/// Whether the program builds the app before it starts it, which may take long.
+fn builds(program: &str) -> bool {
+    Path::new(program).file_stem().is_some_and(|name| name == "cargo" || name == "organza-reload")
+}
+
 /// An app that was started.
 struct Running {
     child: Child,
@@ -378,7 +384,7 @@ impl Running {
         command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
         let program = command.get_program().to_string_lossy().into_owned();
         let mut child = command.spawn().map_err(|err| format!("could not start {program}: {err}"))?;
-        let log = Arc::new(Mutex::new(Log::default()));
+        let log = Arc::new(Mutex::new(Log { is_built: !builds(&program), ..Default::default() }));
         let (send, answers) = channel();
         if let Some(out) = child.stdout.take() {
             let log = log.clone();
@@ -392,8 +398,8 @@ impl Running {
         Ok(Running { child, input, answers, log, asked: 0 })
     }
 
-    /// Waits until the app is built and shows its page, and returns the outline of that.
-    fn first_page(&mut self, wanted: &mut Wanted) -> Result<String, String> {
+    /// Waits until the app is built and shows its page, for which it has as long as `first`, and returns the outline.
+    fn first_page(&mut self, first: Duration, wanted: &mut Wanted) -> Result<String, String> {
         let is_built = {
             let log = self.log.clone();
             move || lock(&log).is_built
@@ -402,7 +408,7 @@ impl Running {
         let answer = self.ask_until("page", &object([]), wanted, |started| {
             let since = built.or_else(|| is_built().then(Instant::now));
             built = since;
-            started.elapsed() > START || since.is_some_and(|since| since.elapsed() > FIRST)
+            started.elapsed() > START || since.is_some_and(|since| since.elapsed() > first)
         });
         let answer = answer.map_err(|err| {
             if self.is_running() {
@@ -674,5 +680,27 @@ mod tests {
         assert_eq!(log.lines.len(), LOG);
         assert_eq!(log.last(1), format!("{}\n", LOG + 4));
         assert_eq!(log.news().lines().count(), LOG);
+    }
+
+    #[test]
+    #[ignore = "it is the program of the test below, which has no tools and goes on"]
+    fn a_program_without_the_tools() {
+        thread::sleep(Duration::from_secs(60));
+    }
+
+    #[test]
+    fn a_given_program_without_the_tools_is_not_waited_for_as_a_build_is() {
+        let mut command = Command::new(std::env::current_exe().expect("this program"));
+        command.args(["--ignored", "--exact", "mcp::tests::a_program_without_the_tools"]);
+        let mut app = Running::start(command, &object([])).expect("it starts");
+        let call = Call { id: Json::Null, tool: "start".into(), args: object([]), is_modern: true, news: None };
+        let mut wanted = Wanted { shared: &Shared::default(), call: &call, since: Instant::now(), told: 0 };
+        let error = app.first_page(Duration::from_millis(200), &mut wanted).expect_err("no page");
+        assert!(error.contains("organza_devtools::run"), "{error}");
+        assert!(wanted.since.elapsed() < Duration::from_secs(20));
+        let _ = app.child.kill();
+
+        assert!(["cargo", "/bin/cargo", "cargo.exe", "organza-reload"].into_iter().all(builds));
+        assert!(!builds("target/debug/my-app"));
     }
 }

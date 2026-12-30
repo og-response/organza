@@ -89,7 +89,7 @@ case of its own, a file in `.github/live/cases`:
 
 | Step | What it does |
 | --- | --- |
-| `picture` | A picture of the window. `"screen": true` takes the whole screen. It fails when all of it has one colour, and with `differs` when it is the same as an earlier one |
+| `picture` | A picture of the window. `"screen": true` takes the whole screen. It fails when all of it has one colour, and with `differs` when it looks the same as an earlier one, without the title bar |
 | `click`, `move`, `drag` with `to` | The pointer, in points from the top left of the page. `click` also takes `count`, `button` and `held`, the keys held down with it such as `["cmd"]`, and `drag` takes `carried`, the name of a picture before the button is let go |
 | `scroll` | The wheel, to the right and down, with the pointer `at` a place |
 | `press`, `type` | A key such as `f12` or `cmd-shift-i`, and text |
