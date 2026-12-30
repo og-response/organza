@@ -14,9 +14,10 @@ use organza::{
 };
 use organza_shell::atlas::Atlas;
 use organza_shell::text::Text;
+use organza_shell::text::drawn::Drawn;
+use organza_shell::text::font_file::FontFile;
 use organza_shell::{KeyName, KeyPress, Modifiers, Shell, Touch, Turn, Wheel, queue};
 
-use crate::font_file::FontFile;
 use crate::renderer::{Renderer, SHADER};
 use crate::sys;
 use crate::text::Browser;
@@ -134,7 +135,7 @@ impl Live {
             file.names.iter().for_each(|name| sys::add_font(name, &file.weight(), file.italic, font));
         }
         let renderer = Renderer::new(options.clear);
-        let text = Text::<Browser, Atlas>::new(Browser::default(), renderer.atlases());
+        let text = Text::<Drawn<Browser>, Atlas>::new(Drawn::default(), renderer.atlases());
         // The script says how large the canvas is before the first frame.
         let size = Size { w: options.width as f32, h: options.height as f32 };
         let mut ui = Ui::new(Box::new(text), size, 1., div().size_full());

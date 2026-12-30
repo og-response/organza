@@ -8,7 +8,7 @@
 //!
 //! - `window`: the page, and the functions that the script calls.
 //! - `renderer`: what a frame writes and draws.
-//! - `text`: the fonts of the browser. `font_file` reads the names of those that an app ships.
+//! - `text`: the fonts of the browser. They draw for `organza_shell::text::drawn`.
 //! - `sys`: what the script does for the program.
 //!
 //! What a browser has not: more windows than one, threads, and the files of the user. A window that a page opens does
@@ -17,7 +17,6 @@
 #![warn(missing_docs)]
 #![cfg_attr(not(target_os = "wasi"), allow(dead_code, reason = "the script calls the page, and only a browser has it"))]
 
-mod font_file;
 #[allow(unsafe_code)]
 mod renderer;
 #[allow(unsafe_code)]

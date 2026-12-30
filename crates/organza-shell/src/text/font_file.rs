@@ -1,12 +1,13 @@
-//! What a browser has to be told of a font file: its family, its weights and its slant.
+//! What a system that draws text has to be told of a font file: its family, its weights and its slant.
 
-/// A font file that an app ships, as the words of CSS name it.
+/// What a font file that an app ships says of itself.
 #[derive(Debug, PartialEq)]
 pub struct FontFile {
     /// The names of its family: the typographic one and that of four styles.
     pub names: Vec<String>,
     /// The first and the last weight that it has.
     pub weights: (u16, u16),
+    /// Whether its letters lean.
     pub italic: bool,
 }
 

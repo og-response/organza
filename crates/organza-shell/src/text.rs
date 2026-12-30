@@ -12,12 +12,16 @@
 //! - [`outline`] reads the outline of a glyph, and [`raster`] draws it: grey, without hints, at a quarter of a pixel.
 //! - [`layers`] draws the emoji that are outlines in layers.
 //! - [`directions`] has the direction of each character, for a system that does not say it.
+//! - [`drawn`] is a whole [`System`] for one that draws a text and names no glyphs. [`font_file`] reads what such a one
+//!   has to be told of the fonts that an app ships.
 //!
 //! What a text needs is made when the first one needs it, and [`TextBackend::release`] gives back all of it that can
 //! be made again: the atlases, what was learned, what was read from the fonts and the memory that shaping keeps.
 
 pub mod directions;
+pub mod drawn;
 pub mod faces;
+pub mod font_file;
 pub mod layers;
 pub mod outline;
 pub mod raster;
@@ -54,7 +58,7 @@ pub trait System {
     /// A font of the system, at a place on each of its axes.
     type Font: Font;
 
-    /// Whether its fonts differ by the size they are set in, as those of a browser do.
+    /// Whether its fonts differ by the size they are set in, as those that [`drawn`] asks for do.
     const BY_SIZE: bool = false;
 
     /// The font for a family, a weight and a style: of the family `name` if there is one, or else of the system's own

@@ -130,17 +130,9 @@ pub fn reach(font: u32) -> [f32; 2] {
 }
 
 /// How wide a text is.
-#[cfg(target_os = "wasi")]
 pub fn width(font: u32, text: &str) -> f32 {
     // SAFETY: the text is borrowed until it returns.
     unsafe { script::width(font, text.as_ptr(), text.len()) }
-}
-
-/// Outside of a browser a letter is as wide as a test says, and a `V` after an `A` one closer to it.
-#[cfg(not(target_os = "wasi"))]
-pub fn width(_: u32, text: &str) -> f32 {
-    let _ = script::width;
-    text.chars().count() as f32 * 8. - text.matches("AV").count() as f32
 }
 
 /// Draws a text. Returns where its pixels are, which [`pixels`] gives: left, top, right and bottom.
