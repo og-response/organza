@@ -245,6 +245,7 @@ fn every_method_of_ours_has_the_types_that_the_system_calls_it_with() {
         "NSWindowDelegate",
         "NSApplicationDelegate",
         "NSMenuItemValidation",
+        "CAMetalDisplayLinkDelegate",
     ];
     check_methods::<view::OrganzaView>(view::VIEW_METHODS, &protocols);
     check_methods::<access_element::OrganzaAccessElement>(access_element::ELEMENT_METHODS, &[]);

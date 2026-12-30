@@ -167,6 +167,12 @@ pub fn bring_to_front() -> bool {
     true
 }
 
+/// Whether Metal's own display link paces the frames of the window now, as it does in a long animation. For tests.
+#[doc(hidden)]
+pub fn is_steady() -> bool {
+    view::is_steady()
+}
+
 /// The points that a window leaves free on a screen that has room for it.
 const SPARE: f64 = 40.;
 

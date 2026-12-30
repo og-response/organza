@@ -32,7 +32,7 @@ use crate::sys::foundation::{
     run_loop_common_modes,
 };
 use crate::sys::geometry::{CAFrameRateRange, CGPoint, CGRect, CGSize, NOT_FOUND, NSRange};
-use crate::sys::quartz::{CADisplayLink, CAMetalLayer};
+use crate::sys::quartz::{CADisplayLink, CAMetalDisplayLink, CAMetalDisplayLinkUpdate, CAMetalDrawable, CAMetalLayer};
 use crate::sys::runtime::ObjectType;
 use crate::sys::subclass::Subclass;
 use crate::sys::{MainThreadMarker, Object, Retained, Sel, messages, selector, subclass};
@@ -42,6 +42,11 @@ use crate::{App, FrameInfo, window_buttons};
 /// enough that a pause in typing or a switch between windows costs nothing.
 const REST: Duration = Duration::from_secs(2);
 
+/// How many frames in a row the view's display link draws before Metal's own link takes over. That one wakes the
+/// program about once for a frame, where the view's does up to four times. It has its price in memory and it owns the
+/// layer's textures, so it is there for an animation that goes on and not for a hover.
+const STEADY: u32 = 30;
+
 /// What the window drives: the Ui, the app, the renderer and its layer, and
 /// the display link and timer that pace the frames.
 pub(crate) struct State {
@@ -50,6 +55,14 @@ pub(crate) struct State {
     renderer: Renderer,
     layer: Retained<CAMetalLayer>,
     link: Option<Retained<CADisplayLink>>,
+    /// Paces the frames in place of `link` while an animation goes on. No one may ask the layer for a texture as long
+    /// as this exists: the system throws an exception then.
+    steady_link: Option<Retained<CAMetalDisplayLink>>,
+    /// The texture that `steady_link` gave for the frame that is drawn now.
+    given: Option<Retained<CAMetalDrawable>>,
+    /// How many frames were drawn since the display link last stopped.
+    in_a_row: u32,
+    max_fps: Option<f32>,
     /// Runs the next frame at its time while the link is paused.
     timer: Option<(Instant, Retained<NSTimer>)>,
     frames: u64,
@@ -94,6 +107,10 @@ impl State {
             renderer,
             layer,
             link: None,
+            steady_link: None,
+            given: None,
+            in_a_row: 0,
+            max_fps: None,
             timer: None,
             frames: 0,
             menus,
@@ -107,10 +124,48 @@ impl State {
     }
 
     /// Stops the display link, or lets it run a frame at every refresh.
-    fn set_paused(&self, paused: bool) {
-        if let Some(link) = &self.link {
+    fn set_paused(&mut self, paused: bool) {
+        if paused {
+            self.end_steady();
+            self.in_a_row = 0;
+        }
+        if let Some(link) = &self.link
+            && self.steady_link.is_none()
+        {
             link.set_paused(paused);
         }
+    }
+
+    /// Gives the pace of the frames back to the view's display link, which goes on if it was running.
+    fn end_steady(&mut self) {
+        self.given = None;
+        if let Some(steady) = self.steady_link.take() {
+            self.in_a_row = 0;
+            steady.invalidate();
+            if let Some(link) = &self.link {
+                link.set_paused(false);
+            }
+        }
+    }
+
+    /// Counts a frame that was drawn, and has Metal's link pace the next ones once there were [`STEADY`] in a row.
+    fn count_frame(&mut self, view: &OrganzaView) {
+        self.in_a_row = self.in_a_row.saturating_add(1);
+        if self.in_a_row < STEADY || self.steady_link.is_some() || !CAMetalDisplayLink::is_there() {
+            return;
+        }
+        let Some(link) = &self.link else { return };
+        link.set_paused(true);
+        let steady = CAMetalDisplayLink::for_layer(&self.layer);
+        // SAFETY: the view defines the method. The link does not keep it, and ends with the state that the view has.
+        unsafe { steady.set_delegate(Some(view.as_object())) };
+        // The same delay from a frame to the screen as with the view's link.
+        steady.set_preferred_latency(1.);
+        if let Some(fps) = self.max_fps {
+            steady.set_preferred_rate(one_rate(fps));
+        }
+        steady.add_to(&NSRunLoop::main(), run_loop_common_modes());
+        self.steady_link = Some(steady);
     }
 }
 
@@ -180,7 +235,13 @@ subclass! {
     /// The view that fills the window: it takes the events and draws. It is the
     /// delegate of the window and of the application too.
     pub(crate) struct OrganzaView: NSView, state: ViewState,
-        protocols: ["NSTextInputClient", "NSDraggingDestination", "NSWindowDelegate", "NSApplicationDelegate"];
+        protocols: [
+            "NSTextInputClient",
+            "NSDraggingDestination",
+            "NSWindowDelegate",
+            "NSApplicationDelegate",
+            "CAMetalDisplayLinkDelegate",
+        ];
     /// What the tests ask the runtime about.
     const VIEW_METHODS;
 
@@ -220,7 +281,32 @@ subclass! {
     }
 
     own "step:" fn step(&self, _link: &CADisplayLink) {
+        // A call that was on its way when Metal's link took over.
+        if self.read_state(|st| st.steady_link.is_some()) == Some(false) {
+            self.frame();
+        }
+    }
+
+    override "metalDisplayLink:needsUpdate:" fn metal_step(
+        &self,
+        _link: &CAMetalDisplayLink,
+        update: &CAMetalDisplayLinkUpdate,
+    ) {
+        if let Ok(mut guard) = self.state().state.try_borrow_mut()
+            && let Some(st) = guard.as_mut()
+            && st.steady_link.is_some()
+        {
+            st.given = Some(update.drawable());
+        } else {
+            return;
+        }
         self.frame();
+        if let Ok(mut guard) = self.state().state.try_borrow_mut()
+            && let Some(st) = guard.as_mut()
+        {
+            // A frame that had nothing to draw leaves it.
+            st.given = None;
+        }
     }
 
     /// The system's display options changed: reduced motion may have changed with them.
@@ -661,6 +747,13 @@ fn show_cursor(cursor: Cursor) {
     system_cursor(cursor, NSCursor::has_newer_shapes()).set();
 }
 
+/// Whether Metal's own display link paces the frames of the window now.
+pub(crate) fn is_steady() -> bool {
+    WINDOW.with_borrow(|view| {
+        view.as_ref().and_then(|view| view.read_state(|st| st.steady_link.is_some())).unwrap_or(false)
+    })
+}
+
 impl OrganzaView {
     /// A view of `frame` with no state yet. It takes file drags from the Finder.
     pub(crate) fn new(_mtm: MainThreadMarker, frame: CGRect) -> Retained<Self> {
@@ -713,11 +806,11 @@ impl OrganzaView {
         // SAFETY: the view defines `step:`, which takes the link.
         let link = unsafe { view.display_link(view.as_object(), selector!("step:")) };
         if let Some(fps) = max_fps {
-            link.set_preferred_rate(CAFrameRateRange { minimum: fps, maximum: fps, preferred: fps });
+            link.set_preferred_rate(one_rate(fps));
         }
         link.add_to(&NSRunLoop::main(), run_loop_common_modes());
         if let Some(st) = view.state().state.borrow_mut().as_mut() {
-            st.link = Some(link);
+            (st.link, st.max_fps) = (Some(link), max_fps);
         }
         WINDOW.with(|w| *w.borrow_mut() = Some(view.clone()));
         ENDED.set(false);
@@ -764,8 +857,9 @@ impl OrganzaView {
         self.show_guest_bar(false);
         NSWorkspace::shared().notification_center().remove_observer(self.as_object());
         NSNotificationCenter::shared().remove_observer(self.as_object());
-        let state = self.state().state.take();
-        if let Some(st) = &state {
+        let mut state = self.state().state.take();
+        if let Some(st) = &mut state {
+            st.end_steady();
             if let Some(link) = &st.link {
                 link.invalidate();
             }
@@ -1073,6 +1167,8 @@ impl OrganzaView {
         let is_large = |window: &NSWindow| window.style().contains(NSWindowStyleMask::FullScreen) || window.is_zoomed();
         let maximized = self.window().is_some_and(|window| is_large(&window));
         self.with_state(|st| {
+            // The textures that Metal's link has ready have the old size.
+            st.end_steady();
             st.layer.set_contents_scale(scale);
             // The targets of a hidden window are made again when it is shown.
             if !st.released {
@@ -1127,7 +1223,13 @@ impl OrganzaView {
         }
         st.layer.set_opaque(panels.is_empty());
         st.renderer.set_see_through(!panels.is_empty());
-        st.renderer.draw(&st.ui, &st.layer);
+        if let Some(drawable) = st.given.take() {
+            st.renderer.draw_into(&st.ui, || Some(drawable));
+        } else {
+            st.end_steady();
+            st.renderer.draw(&st.ui, &st.layer);
+        }
+        st.count_frame(self);
         st.drawn = Some(Instant::now());
         self.refresh_cursor(&st.ui);
     }
@@ -1201,6 +1303,7 @@ impl OrganzaView {
         self.with_state(|st| {
             st.visible = visible;
             if !visible {
+                st.end_steady();
                 // `with_state` plans the trim, counted from now.
                 if let Some(timer) = st.trim.take() {
                     timer.invalidate();
@@ -1238,6 +1341,11 @@ fn return_free_pages() {
     }
     // SAFETY: a null zone means every zone, and a goal of 0 means as much as there is. It frees no live block.
     unsafe { malloc_zone_pressure_relief(std::ptr::null_mut(), 0) };
+}
+
+/// The range of rates that is one rate.
+fn one_rate(fps: f32) -> CAFrameRateRange {
+    CAFrameRateRange { minimum: fps, maximum: fps, preferred: fps }
 }
 
 /// Whether a window of this size has no area to draw into.

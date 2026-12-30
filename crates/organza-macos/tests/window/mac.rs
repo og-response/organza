@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use organza::{Rect, Ui, div, rgb};
+use organza::{NodeId, Rect, Ui, div, rgb};
 use organza_macos::sys::MainThreadMarker;
 use organza_macos::sys::appkit::{
     NSApplication, NSEvent, NSEventModifierFlags, NSEventType, NSView, NSWindow, NSWindowButton,
@@ -28,6 +28,7 @@ mod unseen;
 const WITH_WINDOW: &str = "ORGANZA_TEST_WINDOW";
 const BARE: &str = "bare";
 const WITH_BUTTONS: &str = "with the buttons of the system";
+const ANIMATED: &str = "with an animation that goes on";
 const TITLE: &str = "Its own title bar";
 const THE_END: &str = "the app was told that its window closes";
 const SIZE: (f64, f64) = (400., 300.);
@@ -37,6 +38,8 @@ const BUTTONS: (f64, f64) = (20., 19.);
 const LIMIT: Duration = Duration::from_secs(10);
 
 static CLICKS: AtomicUsize = AtomicUsize::new(0);
+/// The steps of the animation so far, one in each frame.
+static STEPS: AtomicUsize = AtomicUsize::new(0);
 
 struct Page;
 
@@ -49,11 +52,12 @@ impl App for Page {
 pub fn main() {
     match std::env::var(WITH_WINDOW).as_deref() {
         Ok(BARE) => open(None, use_window),
+        Ok(ANIMATED) => open(None, animate_window),
         Ok(_) => open(Some(BUTTONS), use_window_with_buttons),
         Err(_) => {}
     }
     let program = std::env::current_exe().expect("the path of this program");
-    for which in [BARE, WITH_BUTTONS] {
+    for which in [BARE, WITH_BUTTONS, ANIMATED] {
         let output = Command::new(&program).env(WITH_WINDOW, which).output().expect("a process with a window");
         let said = String::from_utf8_lossy(&output.stdout);
         print!("{which}:\n{said}{}", String::from_utf8_lossy(&output.stderr));
@@ -217,6 +221,64 @@ fn use_window() {
         wait("a window in the Dock", || window(|window| window.is_miniaturized()));
     }
     // The end of the window is that of the process.
+    on_main(|ui| ui.close_window());
+    std::thread::sleep(LIMIT);
+    panic!("the window does not close");
+}
+
+/// Adds something to the page that turns until it is taken away.
+fn turn() -> NodeId {
+    page(|ui| {
+        ui.set_reduced_motion(false);
+        let round = Duration::from_secs(1);
+        let turning = div().absolute().left(300.).top(200.).w(40.).h(40.).bg(rgb(0xffffff));
+        ui.append(
+            ui.root(),
+            turning.animate_loop(round, |ui, id, t| {
+                STEPS.fetch_add(1, Ordering::SeqCst);
+                ui.set_paint(id, |p| p.transform.rotate = 360. * t);
+            }),
+        )
+    })
+    .expect("the page has a root")
+}
+
+/// Waits for this many more steps of the animation.
+fn steps(what: &str, more: usize) {
+    let from = STEPS.load(Ordering::SeqCst);
+    wait(what, || STEPS.load(Ordering::SeqCst) >= from + more);
+}
+
+/// A long animation goes over to Metal's display link, which owns the layer's textures. Whatever else happens to the
+/// window meanwhile goes on, and at the end the view's link is back.
+fn animate_window() {
+    wait("a page as large as the window", || laid_out() == (400., 300.));
+    // Asked outside of the page, which is in use while it answers.
+    let is_steady = || window(|_| organza_macos::is_steady());
+    assert!(!is_steady(), "a window at rest");
+    for round in 1..=2 {
+        println!("round {round}");
+        let turning = turn();
+        steps("the first frames of the animation", 5);
+        wait("an animation that goes on has Metal's link", is_steady);
+        steps("frames from Metal's link", 30);
+        click(80., 100.);
+        wait("a click in the animation", || CLICKS.load(Ordering::SeqCst) == round);
+
+        page(|ui| ui.toggle_maximize_window());
+        wait("a page of another size", || laid_out() != (400., 300.) && frame() != SIZE);
+        steps("frames after the new size", 5);
+        wait("Metal's link again", is_steady);
+        page(|ui| ui.toggle_maximize_window());
+        wait("a page of the old size", || laid_out() == (400., 300.));
+        wait("Metal's link once more", is_steady);
+
+        page(move |ui| ui.remove(turning));
+        wait("the view's own link at the end", || !is_steady());
+        let last = STEPS.load(Ordering::SeqCst);
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(STEPS.load(Ordering::SeqCst), last, "no frame at rest");
+    }
     on_main(|ui| ui.close_window());
     std::thread::sleep(LIMIT);
     panic!("the window does not close");

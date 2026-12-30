@@ -23,7 +23,7 @@ use crate::sys::metal::{
     MTLPixelFormat, MTLPrimitiveType, MTLRenderPassDescriptor, MTLRenderPipelineDescriptor, MTLRenderPipelineState,
     MTLResourceOptions, MTLStorageMode, MTLStoreAction, MTLTexture, MTLTextureDescriptor, MTLTextureUsage,
 };
-use crate::sys::quartz::CAMetalLayer;
+use crate::sys::quartz::{CAMetalDrawable, CAMetalLayer};
 use crate::sys::{Object, Retained};
 
 pub const FRAMES_IN_FLIGHT: usize = 3;
@@ -612,8 +612,13 @@ impl Renderer {
 
     /// Draws the plan `ui.prepare()` returned into the layer's next drawable.
     pub fn draw(&mut self, ui: &Ui, layer: &CAMetalLayer) {
+        self.draw_into(ui, || layer.next_drawable());
+    }
+
+    /// Draws the plan into the drawable that `next` gives, and shows it.
+    pub(crate) fn draw_into(&mut self, ui: &Ui, next: impl FnOnce() -> Option<Retained<CAMetalDrawable>>) {
         self.semaphore.wait();
-        let Some(drawable) = layer.next_drawable() else {
+        let Some(drawable) = next() else {
             self.semaphore.signal();
             return;
         };

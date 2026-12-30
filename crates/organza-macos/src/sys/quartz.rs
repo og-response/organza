@@ -6,7 +6,7 @@ use super::geometry::{CAFrameRateRange, CGFloat, CGSize};
 use super::messages;
 use super::metal::{MTLDevice, MTLDrawable, MTLPixelFormat, MTLTexture};
 use super::rc::Retained;
-use super::runtime::object_types;
+use super::runtime::{Object, object_types};
 
 #[link(name = "QuartzCore", kind = "framework")]
 unsafe extern "C" {}
@@ -21,6 +21,13 @@ object_types! {
     class CAMetalLayer: CALayer = "OBJC_CLASS_$_CAMetalLayer";
     /// Calls a method for each frame of a display.
     class CADisplayLink: NSObject = "OBJC_CLASS_$_CADisplayLink";
+}
+
+object_types! {
+    /// Calls a method for each frame of a [`CAMetalLayer`], with the texture to draw it into. macOS 14 and newer have it.
+    newer class CAMetalDisplayLink: NSObject = c"CAMetalDisplayLink";
+    /// One call of a [`CAMetalDisplayLink`].
+    newer class CAMetalDisplayLinkUpdate: NSObject = c"CAMetalDisplayLinkUpdate";
 }
 
 object_types! {
@@ -72,5 +79,29 @@ messages! {
         call add_to(run_loop: &NSRunLoop, mode: &NSString) = "addToRunLoop:forMode:";
         /// Ends the calls and lets go of the target.
         call invalidate() = "invalidate";
+    }
+
+    impl CAMetalDisplayLink {
+        /// A link for the frames of `layer`. While it exists, asking the layer itself for a texture throws.
+        init for_layer(layer: &CAMetalLayer) -> Retained<CAMetalDisplayLink> = "initWithMetalLayer:";
+        /// The object that is called, which the link does not keep.
+        ///
+        /// # Safety
+        ///
+        /// The object has the method `metalDisplayLink:needsUpdate:`.
+        unsafe_call set_delegate(delegate: Option<&Object>) = "setDelegate:";
+        /// The frame rates the link may run at.
+        call set_preferred_rate(range: CAFrameRateRange) = "setPreferredFrameRateRange:";
+        /// How many frames before it is shown a texture is given out.
+        call set_preferred_latency(frames: f32) = "setPreferredFrameLatency:";
+        /// Starts the calls, from `run_loop` while it runs in `mode`.
+        call add_to(run_loop: &NSRunLoop, mode: &NSString) = "addToRunLoop:forMode:";
+        /// Ends the calls. The layer gives out textures itself again.
+        call invalidate() = "invalidate";
+    }
+
+    impl CAMetalDisplayLinkUpdate {
+        /// The texture for this frame.
+        call drawable() -> Retained<CAMetalDrawable> = "drawable";
     }
 }
