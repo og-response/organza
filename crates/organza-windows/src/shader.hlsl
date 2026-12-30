@@ -152,10 +152,6 @@ Pixel vs(Instance i) {
     if (i.kind == 7u) {
         o.at.zw = lerp(i.data.xy, i.data.zw, local / max(box.zw, 1e-6));
     }
-    if (i.kind == 11u) {
-        // The pixel of the blurred picture.
-        o.at.zw = (p - atlas.zw) * target.w;
-    }
     o.box = float4(0.5 * box.zw, i.border, scale * zoom);
     o.radii = i.data;
     o.kind = i.kind;
@@ -163,6 +159,10 @@ Pixel vs(Instance i) {
     float edge = max(max(max(i.data.x, i.data.y), max(i.data.z, i.data.w)), i.border);
     o.inner = i.kind == 0u ? 0.5 * box.zw - edge - 0.6 * px : -1.0;
     o.extra = i.rect;
+    if (i.kind == 11u) {
+        // The pixel of the target at the corner of the blurred picture, and how many of its pixels one is wide.
+        o.extra = float4(atlas.zw, target.w, 0.0);
+    }
     return o;
 }
 
@@ -354,7 +354,7 @@ float4 shade(Pixel v) {
         // What is behind the box, blurred.
         float2 size;
         picture.GetDimensions(size.x, size.y);
-        color = picture.SampleLevel(linear_clamp, v.at.zw / size, 0.0) * (box_coverage(v) * v.color.a);
+        color = picture.SampleLevel(linear_clamp, (v.pos.xy - v.extra.xy) * v.extra.z / size, 0.0) * (box_coverage(v) * v.color.a);
     } else if (has(9) && v.kind == 9u) {
         color = v.color * inset_shadow(v);
     } else if (has(3) && v.kind == 3u) {
