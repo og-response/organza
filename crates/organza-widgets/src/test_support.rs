@@ -161,3 +161,12 @@ pub(crate) fn settle(ui: &mut Ui) {
     ui.prepare();
     ui.prepare();
 }
+
+/// Runs frames at 60 a second for three seconds from `now` on, which moves on with them.
+pub(crate) fn run_on(ui: &mut Ui, now: &mut std::time::Instant) {
+    for _ in 0..180 {
+        *now += Duration::from_micros(16_667);
+        ui.advance_to(*now);
+        ui.prepare();
+    }
+}

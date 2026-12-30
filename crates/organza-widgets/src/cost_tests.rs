@@ -5,7 +5,7 @@
 
 use std::time::{Duration, Instant};
 
-use organza::{El, Menu, MenuItem, NodeId, Ui, div, point};
+use organza::{El, Menu, MenuItem, NodeId, Ui, div, point, size};
 
 use crate::test_support::*;
 use crate::{
@@ -154,6 +154,23 @@ fn cost_of_hover_card(t: &Theme) -> Cost {
     })
 }
 
+/// Three cards with nothing on them.
+fn cards() -> [(&'static str, El); 3] {
+    WORDS.map(|word| (word, div()))
+}
+
+/// The pointer comes to a corner of the widget.
+fn point_at(ui: &mut Ui, id: NodeId) {
+    let b = ui.bounds(id).expect("laid out");
+    ui.dispatch(organza::Event::MouseMove { pos: point(b.x + 2., b.y + 2.) });
+}
+
+/// The next card, by the keyboard.
+fn key_right(ui: &mut Ui, _: NodeId) {
+    ui.focus_next();
+    ui.key(&organza::Key { name: "right".into(), ..Default::default() });
+}
+
 fn commands() -> Menu {
     WORDS.iter().fold(Menu::default(), |menu, word| menu.item(MenuItem::new(*word, |_| {})))
 }
@@ -219,6 +236,12 @@ fn all() -> Vec<(&'static str, Cost)> {
         ("stepper", cost_of_stepper(&t)),
         ("hover card", cost_of_hover_card(&t)),
         ("description list", cost(t.description_list([("One", div().h(20.))]), |_, _| {})),
+        ("raised button", cost(t.raised_button("One"), press_on(&[]))),
+        ("tilt card", cost(t.tilt_card(div()).size(80.), point_at)),
+        ("flip card", cost(t.flip_card(div(), div(), false, |_, _| {}).size(80.), press_on(&[]))),
+        ("card ring", cost(t.card_ring(cards(), size(80., 60.), 0, |_, _| {}), key_right)),
+        ("card flow", cost(t.card_flow(cards(), size(80., 60.), 0, |_, _| {}), key_right)),
+        ("card pile", cost(t.card_pile(cards(), size(80., 60.), 0, |_, _| {}), key_right)),
         ("command palette", cost_over(|ui, _| _ = t.open_palette(ui, commands(), "Find"))),
         ("popover", cost_over(|ui, id| _ = t.open_popover(ui, id, div().h(20.)))),
         ("dialog", cost_over(|ui, _| _ = t.open_dialog(ui, div().h(20.)))),
@@ -287,6 +310,12 @@ fn every_widget_costs_what_the_table_says() {
         ("stepper", budget(18, 20, 12, 11, 1)),
         ("hover card", budget(1, 0, 3, 0, 1)),
         ("description list", budget(4, 3, 0, 0, 0)),
+        ("raised button", budget(3, 8, 0, 8, 1)),
+        ("tilt card", budget(4, 3, 0, 109, 54)),
+        ("flip card", budget(5, 1, 5, 81, 82)),
+        ("card ring", budget(10, 5, 0, 362, 64)),
+        ("card flow", budget(10, 5, 0, 377, 64)),
+        ("card pile", budget(10, 5, 0, 375, 64)),
         ("command palette", budget(17, 20, 28, 20, 1)),
         ("popover", budget(2, 2, 9, 9, 9)),
         ("dialog", budget(8, 3, 12, 3, 1)),
@@ -351,6 +380,12 @@ fn a_page_of_every_widget_rests() {
         .child(t.stepper(&WORDS, 1, |_, _| {}))
         .child(t.hover_card(div().w(80.).h(20.), || div().h(20.)))
         .child(t.description_list([("One", div().h(20.))]))
+        .child(t.raised_button("One"))
+        .child(t.tilt_card(div()).size(80.))
+        .child(t.flip_card(div(), div(), true, |_, _| {}).size(80.))
+        .child(t.card_ring(cards(), size(80., 60.), 1, |_, _| {}))
+        .child(t.card_flow(cards(), size(80., 60.), 1, |_, _| {}))
+        .child(t.card_pile(cards(), size(80., 60.), 1, |_, _| {}))
         .child(t.status_bar());
     let mut ui = ui_with(page);
     move_to(&mut ui, point(5., 5.));

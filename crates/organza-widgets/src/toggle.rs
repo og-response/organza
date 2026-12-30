@@ -227,10 +227,10 @@ impl Theme {
     }
 }
 
-/// The state of a checkbox, a switch or a button that stays pressed.
-struct Toggle<S> {
+/// The state of a checkbox, a switch, a button that stays pressed or a card with two sides.
+pub(crate) struct Toggle<S> {
     value: Value<bool>,
-    root: Slot,
+    pub(crate) root: Slot,
     theme: Given<Theme>,
     /// Whether it is drawn on.
     drawn: Cell<bool>,
@@ -240,7 +240,7 @@ struct Toggle<S> {
 }
 
 impl<S: Fn(&mut Ui, bool, bool) + 'static> Toggle<S> {
-    fn new(
+    pub(crate) fn new(
         theme: &Theme,
         value: Value<bool>,
         draw: S,
@@ -259,7 +259,7 @@ impl<S: Fn(&mut Ui, bool, bool) + 'static> Toggle<S> {
     }
 
     /// Flips the value for the user, shows it and calls `on_change` with it.
-    fn flip(&self, ui: &mut Ui) {
+    pub(crate) fn flip(&self, ui: &mut Ui) {
         let on = !self.value.get();
         self.value.put(on);
         self.show(ui, on);

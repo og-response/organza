@@ -47,6 +47,7 @@ mod date;
 mod description;
 mod dialog;
 mod drawer;
+mod effects;
 mod empty;
 mod field;
 mod find;
@@ -117,7 +118,7 @@ pub use value::Value;
 
 #[cfg(test)]
 mod keyboard_tests {
-    use organza::{Menu, Slot, div};
+    use organza::{Menu, Slot, div, size};
 
     use crate::test_support::*;
     use crate::{CalendarOptions, ColorOptions, Column, ShortcutOptions, Theme, TimeOptions, TreeItem};
@@ -170,11 +171,16 @@ mod keyboard_tests {
             .child(theme.stepper(&["A", "B"], 1, |_, _| {}))
             .child(theme.hover_card(theme.button("Ada"), div))
             .child(theme.description_list([("A", theme.button("Open"))]))
+            .child(theme.raised_button("Start"))
+            .child(theme.flip_card(div(), div(), false, |_, _| {}).size(40.))
+            .child(theme.card_ring([("A", div()), ("B", div())], size(40., 30.), 0, |_, _| {}))
+            .child(theme.card_flow([("A", div()), ("B", div())], size(40., 30.), 0, |_, _| {}))
+            .child(theme.card_pile([("A", div()), ("B", div())], size(40., 30.), 0, |_, _| {}))
             .child(theme.button("Last").slot(&slots[6]));
         let mut ui = ui_with(page);
         for (i, slot) in slots.iter().enumerate() {
             if i == 6 {
-                for _ in 0..34 {
+                for _ in 0..39 {
                     tab(&mut ui);
                     assert!(focus_drawn(&ui, theme.focus), "each of these has one stop, which shows the focus");
                 }
