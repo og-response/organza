@@ -7,7 +7,7 @@ use crate::color::Color;
 use crate::drop::{Carry, Drops};
 use crate::edit::{Clipboard, MemoryClipboard};
 use crate::el::{
-    DragHandler, El, Handler, HoverHandler, KeyHandler, MetricsHandler, PressHandler, Refine, SpanHandler,
+    DragHandler, El, Handler, HoverHandler, KeyHandler, MetricsHandler, Parts, PressHandler, Refine, SpanHandler,
     WheelHandler, div, finite_style,
 };
 use crate::geom::{Corners, Point, Rect, Size};
@@ -927,7 +927,7 @@ impl Ui {
         let ts = ui.base_style.clone();
         // A root that asks for a layer goes under a full-size parent, so that
         // its layer is its own, as it is for any other node.
-        let wrapped = root.layer.is_some();
+        let wrapped = root.0.layer.is_some();
         let top = if wrapped { div().size_full().child(root) } else { root };
         let top = ui.mount(top, NONE, root_layer, &ts);
         ui.root = top;
@@ -1143,7 +1143,7 @@ impl Ui {
 
     /// Builds `el` under `parent` (NONE for the root) in `layer`.
     fn mount(&mut self, el: El, parent: u32, layer: u32, inherited: &Rc<TextStyle>) -> u32 {
-        let El {
+        let Parts {
             mut style,
             grid,
             paint,
@@ -1167,7 +1167,7 @@ impl Ui {
             tab_index,
             enter_from,
             animation,
-        } = el;
+        } = *el.0;
         let focusable = focusable || input.is_some();
         let (children, input) = match input {
             Some(spec) => {

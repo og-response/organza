@@ -112,8 +112,8 @@ where
 {
     let spans: Box<[Span]> = spans.into_iter().map(Into::into).collect();
     let mut el = div();
-    el.text = Some(joined(&spans));
-    el.rich = Some(spans);
+    el.0.text = Some(joined(&spans));
+    el.0.rich = Some(spans);
     el
 }
 

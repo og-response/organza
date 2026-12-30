@@ -82,7 +82,7 @@ impl El {
     /// that takes the press itself: one with a click or drag handler, a link, a
     /// text input, and a node that is focusable, selectable or carries a value.
     pub fn window_drag(mut self) -> Self {
-        self.handlers.get_or_insert_default().window_drag = true;
+        self.0.handlers.get_or_insert_default().window_drag = true;
         self
     }
 }

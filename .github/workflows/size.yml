@@ -1,0 +1,32 @@
+# How large the program of an app is on Linux, and how fast it stays, with each set of settings.
+# It runs when its own files change on the branch for measuring, or by hand.
+name: size
+
+on:
+  push:
+    branches: [bench-windows]
+    paths: ["bench/size_linux.sh", ".github/workflows/size.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: never
+
+jobs:
+  size:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q mesa-vulkan-drivers libvulkan1 fontconfig fonts-dejavu-core
+      - run: bench/size_linux.sh "$RUNNER_TEMP/out" | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: size
+          path: ${{ runner.temp }}/out

@@ -41,7 +41,7 @@ impl El {
     /// panels of a window and not for rows or buttons. It is not cut by the
     /// scroll containers around it.
     pub fn glass(mut self, glass: Glass) -> Self {
-        self.handlers.get_or_insert_default().glass = Some(glass);
+        self.0.handlers.get_or_insert_default().glass = Some(glass);
         self
     }
 }

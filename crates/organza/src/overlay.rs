@@ -62,7 +62,7 @@ impl Ui {
         let host = self.id(self.overlay_host);
         let mut el = el.layer();
         if options.anchor.is_some() {
-            el.style.position = Position::Absolute;
+            el.0.style.position = Position::Absolute;
         }
         let id = self.insert(host, usize::MAX, el).expect("the overlay host is live");
         let modal = options.modal;

@@ -148,51 +148,51 @@ pub struct AccessNode {
 impl El {
     /// Sets the role of the node.
     pub fn role(mut self, role: Role) -> Self {
-        self.access.get_or_insert_default().role = Some(role);
+        self.0.access.get_or_insert_default().role = Some(role);
         self
     }
 
     /// Sets the label of the node, the name a screen reader says.
     pub fn access_label(mut self, label: impl Into<String>) -> Self {
-        self.access.get_or_insert_default().label = Some(label.into());
+        self.0.access.get_or_insert_default().label = Some(label.into());
         self
     }
 
     /// Sets the value of the node.
     pub fn access_value(mut self, value: AccessValue) -> Self {
-        self.access.get_or_insert_default().value = value;
+        self.0.access.get_or_insert_default().value = value;
         self
     }
 
     /// Sets the help text of the node.
     pub fn access_help(mut self, help: impl Into<String>) -> Self {
-        self.access.get_or_insert_default().help = Some(help.into());
+        self.0.access.get_or_insert_default().help = Some(help.into());
         self
     }
 
     /// Leaves the node, and all it holds, out of the access tree.
     pub fn access_hidden(mut self) -> Self {
-        self.access.get_or_insert_default().hidden = true;
+        self.0.access.get_or_insert_default().hidden = true;
         self
     }
 
     /// Tells a screen reader that the node cannot be used now. It changes
     /// neither the look nor the handlers: [`El::disabled`] turns them off too.
     pub fn access_disabled(mut self) -> Self {
-        self.access.get_or_insert_default().disabled = true;
+        self.0.access.get_or_insert_default().disabled = true;
         self
     }
 
     /// Tells a screen reader whether the node is chosen in its list.
     pub fn access_selected(mut self, selected: bool) -> Self {
-        self.access.get_or_insert_default().selected = selected;
+        self.0.access.get_or_insert_default().selected = selected;
         self
     }
 
     /// Tells a screen reader that the node opens and closes something on the
     /// page, and whether that is open.
     pub fn access_expanded(mut self, expanded: bool) -> Self {
-        self.access.get_or_insert_default().expanded = Some(expanded);
+        self.0.access.get_or_insert_default().expanded = Some(expanded);
         self
     }
 }
