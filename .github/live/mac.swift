@@ -34,9 +34,14 @@ case "windows":
         print("\(id)\t\(at.minX)\t\(at.minY)\t\(at.width)\t\(at.height)\t\(bar)\t\(title)")
     }
 case "trusted":
-    print(AXIsProcessTrusted(), CGPreflightScreenCaptureAccess())
+    let reduces = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    print(AXIsProcessTrusted(), CGPreflightScreenCaptureAccess(), reduces)
 case "front":
-    print(NSRunningApplication(processIdentifier: Int32(number(1)))?.activate(options: .activateAllWindows) ?? false)
+    // As the Dock does it: a program that is not in front itself may not activate another one.
+    let app = AXUIElementCreateApplication(Int32(number(1)))
+    AXUIElementSetAttributeValue(app, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
+case "active":
+    print(NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0)
 case "move":
     mouse(.mouseMoved, CGPoint(x: number(1), y: number(2)), .left)
 case "click":
