@@ -7,7 +7,7 @@ use organza::{Color, El, FONT_BOLD, FONT_SEMIBOLD, NodeId, Slot, Span, Ui, div, 
 use organza_widgets::Theme;
 
 use crate::highlight::{CodeColors, highlight};
-use crate::model::{Align, Block, Inline, Item, Source};
+use crate::model::{Align, Block, Item, Look, Runs, Source};
 
 /// A font of one width that the system comes with.
 #[cfg(target_os = "macos")]
@@ -186,8 +186,8 @@ impl MarkdownStyle {
         true
     }
 
-    fn change_text(&self, ui: &mut Ui, id: NodeId, drawn: &Drawn, inlines: &[Inline], heading: bool) {
-        drawn.links.replace(inlines.iter().map(|i| i.link.clone()).collect());
+    fn change_text(&self, ui: &mut Ui, id: NodeId, drawn: &Drawn, inlines: &Runs, heading: bool) {
+        drawn.links.replace(inlines.iter().map(|(_, look)| look.link.clone()).collect());
         ui.set_rich_text(id, self.spans(inlines, heading));
     }
 
@@ -217,13 +217,13 @@ impl MarkdownStyle {
         div().flex_col().flex_1().min_w_0().gap(self.size * 0.4).children(blocks.iter().map(|b| self.block(b, None)))
     }
 
-    fn paragraph(&self, inlines: &[Inline], heading: bool, drawn: Option<&Drawn>) -> El {
+    fn paragraph(&self, inlines: &Runs, heading: bool, drawn: Option<&Drawn>) -> El {
         let links = drawn.map_or_else(Links::default, |d| d.links.clone());
-        links.replace(inlines.iter().map(|i| i.link.clone()).collect());
+        links.replace(inlines.iter().map(|(_, look)| look.link.clone()).collect());
         let mut el = rich_text(self.spans(inlines, heading)).w_full();
         // A top text may get its first link later, so it always has the handler.
         if let Some(open) = self.on_link.clone()
-            && (drawn.is_some() || inlines.iter().any(|i| i.link.is_some()))
+            && (drawn.is_some() || inlines.iter().any(|(_, look)| look.link.is_some()))
         {
             el = el.on_span_click(move |ui, _, k| {
                 let link = links.borrow().get(k).cloned().flatten();
@@ -235,10 +235,10 @@ impl MarkdownStyle {
         if let Some(d) = drawn { el.slot(&d.text) } else { el }
     }
 
-    /// One span for each inline, so that their indices agree.
-    fn spans(&self, inlines: &[Inline], heading: bool) -> Vec<Span> {
-        let one = |i: &Inline| {
-            let mut s = span(i.text.as_str());
+    /// One span for each run, so that their indices agree.
+    fn spans(&self, inlines: &Runs, heading: bool) -> Vec<Span> {
+        let one = |(text, i): (&str, &Look)| {
+            let mut s = span(text);
             if i.bold && !heading {
                 s = s.font_weight(FONT_BOLD);
             }
@@ -308,8 +308,8 @@ impl MarkdownStyle {
         div().flex_col().w_full().min_w_0().gap(self.size * 0.3).children(rows)
     }
 
-    fn table(&self, aligns: &[Align], rows: &[Vec<Vec<Inline>>]) -> El {
-        let cells = |k: usize, row: &[Vec<Inline>]| {
+    fn table(&self, aligns: &[Align], rows: &[Vec<Runs>]) -> El {
+        let cells = |k: usize, row: &[Runs]| {
             let mut line = div().flex().w_full();
             if k > 0 {
                 line = line.style(|s| s.border.top = organza::style::LengthPercentage::Length(1.));

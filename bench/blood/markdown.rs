@@ -22,7 +22,7 @@ mod scan;
 #[path = "../../crates/organza-markdown/src/work.rs"]
 mod work;
 
-use model::{Block, Inline, Source};
+use model::{Block, Runs, Source};
 
 fn main() {
     let file = std::env::args().nth(2).expect("commonmark FILE");
@@ -38,10 +38,16 @@ fn main() {
 fn write_blocks(out: &mut String, blocks: &[Block]) {
     for block in blocks {
         match block {
-            Block::Paragraph(runs) => tagged(out, "p", |out| write_runs(out, runs)),
+            Block::Paragraph(runs) => {
+                out.push_str("<p>");
+                write_runs(out, runs);
+                out.push_str("</p>\n");
+            }
             Block::Heading(level, runs) => {
-                let tag = ["h1", "h2", "h3", "h4", "h5", "h6"][usize::from(*level - 1).min(5)];
-                tagged(out, tag, |out| write_runs(out, runs));
+                let level = char::from(b'0' + level);
+                out.extend(["<h", level.encode_utf8(&mut [0; 4]), ">"]);
+                write_runs(out, runs);
+                out.extend(["</h", level.encode_utf8(&mut [0; 4]), ">\n"]);
             }
             Block::Code { lang, code } => {
                 out.push_str("<pre><code class=\"language-");
@@ -50,56 +56,73 @@ fn write_blocks(out: &mut String, blocks: &[Block]) {
                 escape(out, code);
                 out.push_str("\n</code></pre>\n");
             }
-            Block::List { start, items } => tagged(out, if start.is_some() { "ol" } else { "ul" }, |out| {
-                items.iter().for_each(|item| tagged(out, "li", |out| write_blocks(out, &item.blocks)));
-            }),
-            Block::Quote(blocks) => tagged(out, "blockquote", |out| write_blocks(out, blocks)),
-            Block::Table { rows, .. } => tagged(out, "table", |out| {
-                for row in rows {
-                    tagged(out, "tr", |out| row.iter().for_each(|cell| tagged(out, "td", |out| write_runs(out, cell))));
+            Block::List { start, items } => {
+                out.push_str(if start.is_some() { "<ol>\n" } else { "<ul>\n" });
+                for item in items {
+                    out.push_str("<li>");
+                    write_blocks(out, &item.blocks);
+                    out.push_str("</li>\n");
                 }
-            }),
+                out.push_str(if start.is_some() { "</ol>\n" } else { "</ul>\n" });
+            }
+            Block::Quote(blocks) => {
+                out.push_str("<blockquote>\n");
+                write_blocks(out, blocks);
+                out.push_str("</blockquote>\n");
+            }
+            Block::Table { rows, .. } => {
+                out.push_str("<table>\n");
+                for row in rows {
+                    out.push_str("<tr>");
+                    for cell in row {
+                        out.push_str("<td>");
+                        write_runs(out, cell);
+                        out.push_str("</td>");
+                    }
+                    out.push_str("</tr>\n");
+                }
+                out.push_str("</table>\n");
+            }
             Block::Rule => out.push_str("<hr />\n"),
         }
     }
 }
 
-fn tagged(out: &mut String, tag: &str, inside: impl FnOnce(&mut String)) {
-    for part in ["<", tag, ">"] {
-        out.push_str(part);
-    }
-    inside(out);
-    for part in ["</", tag, ">\n"] {
-        out.push_str(part);
-    }
-}
-
-fn write_runs(out: &mut String, runs: &[Inline]) {
-    for run in runs {
-        if let Some(address) = &run.link {
+fn write_runs(out: &mut String, runs: &Runs) {
+    for (text, look) in runs.iter() {
+        if let Some(address) = &look.link {
             out.push_str("<a href=\"");
             escape(out, address);
             out.push_str("\">");
         }
-        let styles = [(run.bold, "strong"), (run.italic, "em"), (run.strike, "del"), (run.code, "code")];
-        for (_, tag) in styles.iter().filter(|(is, _)| *is) {
-            ["<", tag, ">"].into_iter().for_each(|part| out.push_str(part));
-        }
-        escape(out, &run.text);
-        for (_, tag) in styles.iter().rev().filter(|(is, _)| *is) {
-            ["</", tag, ">"].into_iter().for_each(|part| out.push_str(part));
-        }
-        if run.link.is_some() {
+        let styles = [
+            (look.bold, "<strong>", "</strong>"),
+            (look.italic, "<em>", "</em>"),
+            (look.strike, "<del>", "</del>"),
+            (look.code, "<code>", "</code>"),
+        ];
+        styles.iter().filter(|style| style.0).for_each(|style| out.push_str(style.1));
+        escape(out, text);
+        styles.iter().rev().filter(|style| style.0).for_each(|style| out.push_str(style.2));
+        if look.link.is_some() {
             out.push_str("</a>");
         }
     }
 }
 
+/// The bytes that HTML writes in another way.
+struct Marks;
+
+impl scan::Wanted for Marks {
+    fn is(b: u8) -> bool {
+        (b == b'&') | (b == b'<') | (b == b'>') | (b == b'"')
+    }
+}
+
 fn escape(out: &mut String, text: &str) {
-    let mut from = 0;
+    let (mut marks, mut from) = (scan::Finder::<Marks>::default(), 0);
     loop {
-        let at =
-            from + scan::count_until(text.as_bytes(), from, |b| (b == b'&') | (b == b'<') | (b == b'>') | (b == b'"'));
+        let at = marks.next(text.as_bytes(), from, text.len());
         out.push_str(&text[from..at]);
         out.push_str(match text.as_bytes().get(at) {
             Some(b'&') => "&amp;",

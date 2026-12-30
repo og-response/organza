@@ -117,7 +117,7 @@ def edits(args, work):
     cargo = ["cargo", "-q"]
     steps = {
         "blood": (work / "space", work / "space/perf/show.blood", "blood-cache",
-                  {"check": [args.blood, "check", "."], "dev": [args.blood, "build", "--dev", "perf.main", "-o", f"dev{EXE}"]}),
+                  {"check": [args.blood, "check", "perf"], "dev": [args.blood, "build", "--dev", "perf.main", "-o", f"dev{EXE}"]}),
         "organza": (REPO, REPO / "apps/organza-perf/src/showcase.rs", "target",
                     {"check": [*cargo, "check", "-p", "organza-perf"], "dev": [*cargo, "build", "-p", "organza-perf"]}),
     }

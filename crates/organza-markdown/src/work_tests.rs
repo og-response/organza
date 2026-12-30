@@ -106,7 +106,8 @@ fn short_rows_of_a_wide_table_take_work_only_up_to_a_limit() {
     assert_eq!(aligns, &[Align::None; 3]);
 }
 
-/// The parts of a text above its last block take no work when the text grows.
+/// The parts of a text above its last block take no work when the text grows. Both texts end at the same place among 64
+/// bytes, as that many are looked at at once.
 #[test]
 fn a_source_that_grows_takes_the_same_work_whatever_is_above() {
     let grow = |blocks: usize| {
@@ -121,5 +122,5 @@ fn a_source_that_grows_takes_the_same_work_whatever_is_above() {
             }
         })
     };
-    assert_eq!(grow(10), grow(1000));
+    assert_eq!(grow(10), grow(10 + 64 * 16));
 }

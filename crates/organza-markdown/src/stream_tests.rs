@@ -85,7 +85,7 @@ fn the_first_of_two_definitions_counts_while_they_stream_in() {
         stream.set(cut);
     }
     let addresses = stream.blocks.iter().filter_map(|block| match block {
-        Block::Paragraph(runs) => runs[0].link.as_deref(),
+        Block::Paragraph(runs) => runs.iter().next()?.1.link.as_deref(),
         _ => None,
     });
     assert_eq!(addresses.collect::<Vec<_>>(), ["/one", "/one"]);

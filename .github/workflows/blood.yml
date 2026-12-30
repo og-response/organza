@@ -11,6 +11,10 @@ on:
     branches: [bench-windows]
     paths: ["bench/blood/**", ".github/workflows/blood.yml"]
   workflow_dispatch:
+    inputs:
+      parts:
+        description: The parts to run, as a JSON list
+        default: '["speed", "builds", "libraries", "scenes"]'
 
 permissions:
   contents: read
@@ -26,7 +30,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [speed, builds, libraries, scenes]
+        part: ${{ fromJSON(inputs.parts || '["speed", "builds", "libraries", "scenes"]') }}
         system:
           - { os: ubuntu-24.04, blood: linux-x86_64.tar.gz }
           - { os: macos-26, blood: macos-arm64.tar.gz }

@@ -9,7 +9,7 @@
 
 use std::fmt::Write;
 
-use crate::model::{Block, Inline, parse};
+use crate::model::{Block, Runs, parse};
 
 const RECORD: &str = include_str!("record.txt");
 
@@ -349,7 +349,7 @@ fn a_label_has_999_characters_at_most() {
 fn every_link_gets_its_address() {
     let source = "[a]: /".to_string() + &"u".repeat(1000) + "\n\n" + &"[a] ".repeat(1000);
     let [Block::Paragraph(runs)] = &parse(&source)[..] else { panic!("no paragraph") };
-    assert_eq!(runs.iter().filter(|run| run.link.is_some()).count(), 1000);
+    assert_eq!(runs.iter().filter(|(_, look)| look.link.is_some()).count(), 1000);
 }
 
 /// The library ends such a table. A row without its last cells is drawn the same as one with empty cells.
@@ -413,12 +413,11 @@ fn show_blocks(blocks: &[Block], out: &mut String) {
     }
 }
 
-/// Runs without text are left out: nothing is drawn for them.
-fn show_text(runs: &[Inline], out: &mut String) {
-    for run in runs.iter().filter(|run| !run.text.is_empty()) {
+fn show_text(runs: &Runs, out: &mut String) {
+    for (text, run) in runs.iter() {
         let styles = [(run.bold, 'b'), (run.italic, 'i'), (run.strike, 's'), (run.code, 'c')];
         out.extend(styles.into_iter().filter(|style| style.0).map(|style| style.1));
-        write!(out, "{:?}", run.text).unwrap();
+        write!(out, "{text:?}").unwrap();
         if let Some(address) = &run.link {
             write!(out, "@{:?}", &address[..]).unwrap();
         }

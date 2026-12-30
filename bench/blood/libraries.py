@@ -4,9 +4,11 @@
     python3 bench/blood/libraries.py --blood path/to/blood --source path/to/blood --benchmarks path/to/blood-benchmarks
 
 `--source` is a checkout of https://github.com/anomalyco/blood at the version of the compiler, as the
-libraries are packages of it. Organza's own reader of Markdown, `markdown.rs`, stands beside them. The programs, their arguments and their inputs are those of
-blood-benchmarks, with ten times as many turns for the expressions; only the runs are ours. Both programs do the same work with the same input, one at a
-time and in turn. The crates are built as `cargo build --release` does, at the versions pinned there.
+libraries are packages of it. The programs, their arguments and their inputs are those of
+blood-benchmarks, with ten times as many turns for the expressions; only the runs are ours. Beside them
+stands Organza's own reader of Markdown, `markdown.rs`. All programs of a table do the same work with
+the same input, one at a time and in turn. The crates are built as `cargo build --release` does, at the
+versions pinned there.
 """
 
 import argparse
