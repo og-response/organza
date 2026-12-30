@@ -15,7 +15,9 @@
 # "--fps 60" where the display has no vsync, such as Xvfb). GPUI_FRAMES sets
 # upstream GPUI's frames alone: on Mesa's software Vulkan it draws about
 # 3 frames a second, so 240 frames of nine scenes take over half an hour.
-# RUN_TIMEOUT (seconds) stops a run that hangs.
+# RUN_TIMEOUT (seconds) stops a run that hangs. ORGANZA_WITH, such as
+# "ORGANZA_FRAMES_AHEAD=2", runs Organza once more in each round with these
+# variables, and the summary has it as organza-with.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -81,11 +83,12 @@ run() {
 # Each round starts with the next framework, so none always runs right after
 # the same one.
 for r in $(seq 1 "$ROUNDS"); do
-  for k in 0 1 2; do
-    case $(( (r - 1 + k) % 3 )) in
+  for k in 0 1 2 3; do
+    case $(( (r - 1 + k) % 4 )) in
       0) run organza "$ORGANZA" ${ORGANZA_ARGS:-} ;;
       1) run gpui-fast "${GPUI_FAST:-}" --retention on ;;
       2) run gpui "${GPUI_UPSTREAM:-}" ;;
+      3) [ -z "${ORGANZA_WITH:-}" ] || (export $ORGANZA_WITH; run organza-with "$ORGANZA" ${ORGANZA_ARGS:-}) ;;
     esac
   done
 done
