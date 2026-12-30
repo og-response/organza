@@ -5,7 +5,8 @@ and upstream GPUI (Zed's) with the showcase benchmark of GPUI Fast,
 `gpui_perf --auto`. `organza-perf --auto` rebuilds that showcase in Organza and
 runs the same scenarios the same way. The numbers below come from
 `bench/compare.sh`, which runs the three in turn, several rounds, on one
-machine, and keeps every report in `bench/results/`.
+machine, and `bench/results/` keeps a summary of each measurement. The report of every single run of
+29 and 30 December is in the history, [at d3414a5](https://github.com/og-response/organza/tree/d3414a5/bench/results).
 
 ## Results
 
@@ -319,7 +320,7 @@ that it is asked for. A cell is Organza / GPUI Fast / GPUI:
 - Organza draws every frame that it is asked for, but for one a second in WorkspaceHover. The display under Xvfb has no
   rate. There GPUI waits 16 ms after each frame, which makes 62, and Organza keeps to the 60 of the benchmark.
 - In the workspace GPUI Fast draws 38–41, and Organza 59–60 with as much CPU.
-- Raw numbers: [`2026-12-30-1237-linux`](bench/results/2026-12-30-1237-linux/).
+- Summaries: [`2026-12-30-1237-linux`](bench/results/2026-12-30-1237-linux/).
 
 ### All three again, 30 December 2026
 
@@ -347,7 +348,7 @@ frames. Windows: 4 threads of an AMD EPYC 7763 and WARP, 60 frames. A cell is Or
   still counts 60–63.** The process takes 1.4 to 8.6 times less CPU than GPUI Fast's, and 26–50 % less memory.
 - **macOS.** Organza draws every frame it is asked for. GPUI Fast falls to 10–44 in the workspace and GPUI to 9–19.
 - The machines are not those of the day before, so only the numbers of one table compare with each other.
-- Raw numbers: [`2026-12-30-0203-linux`](bench/results/2026-12-30-0203-linux/),
+- Summaries: [`2026-12-30-0203-linux`](bench/results/2026-12-30-0203-linux/),
   [`2026-12-30-0204-virtual-mac`](bench/results/2026-12-30-0204-virtual-mac/) and
   [`2026-12-30-0206-windows-warp`](bench/results/2026-12-30-0206-windows-warp/).
 
@@ -381,7 +382,7 @@ and WARP, 60 frames. A cell is Organza / GPUI Fast / GPUI:
 - **Windows.** Organza is ahead in the workspace and in RefreshTable, about level in four scenes and
   **behind in ScrollTable**, 51 frames against 59: it drew the whole table in every frame. That is
   changed since: see above.
-- Raw numbers: [`2026-12-29-2140-linux`](bench/results/2026-12-29-2140-linux/),
+- Summaries: [`2026-12-29-2140-linux`](bench/results/2026-12-29-2140-linux/),
   [`2026-12-29-2138-virtual-mac`](bench/results/2026-12-29-2138-virtual-mac/) and
   [`2026-12-29-2147-windows-warp`](bench/results/2026-12-29-2147-windows-warp/).
 
@@ -1136,7 +1137,7 @@ variable names. Three things make these numbers no match for the tables above:
   for all four alike. The table below has the cost of a drawn frame, which is twice the number in
   the raw report.
 
-The tables were read from the screen of that PC, so the folders hold a summary and no `runs.json`:
+The tables were read from the screen of that PC, so there is a summary and no report of single runs:
 [`2026-12-30-0246-windows-warp`](bench/results/2026-12-30-0246-windows-warp/) and, with the GPU,
 [`2026-12-30-0302-windows`](bench/results/2026-12-30-0302-windows/) and two repeats,
 [`2026-12-30-0321-windows`](bench/results/2026-12-30-0321-windows/) and

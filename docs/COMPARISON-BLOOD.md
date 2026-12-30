@@ -297,7 +297,8 @@ machine with Linux). Its authors call them exploratory. We did not run these aga
 - None of this says how fast a window is. We found no published times for Blood's `ui`, only our own above.
 
 All of our numbers on the three systems are in
-[`bench/results/2026-12-30-1258-blood`](../bench/results/2026-12-30-1258-blood), and
+[`bench/results/2026-12-30-1258-blood`](../bench/results/2026-12-30-1258-blood), every single run is
+[in the history](https://github.com/og-response/organza/tree/d3414a5/bench/results/2026-12-30-1258-blood), and
 [`bench/blood`](../bench/blood) makes them again.
 
 ## A button that counts
