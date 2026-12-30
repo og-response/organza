@@ -98,8 +98,9 @@ jobs:
           [ "$RUNNER_OS" = Windows ] && export FRAMES=60
           export ROUNDS=${{ inputs.rounds || '3' }} ORGANZA_WITH="${{ inputs.organza_with }}"
           if [ "$RUNNER_OS" = Linux ]; then
-            # Xvfb has no vsync; cap Organza at the 60 Hz GPUI paces itself to.
-            export ORGANZA_ARGS="--fps 60"
+            # Xvfb has no vsync, and its mode has no clock: there GPUI waits 16 ms between frames
+            # (`mode_refresh_rate`), which is 62.5 a second. The same for Organza.
+            export ORGANZA_ARGS="--fps 62.5"
             # Upstream GPUI draws ~3 fps on lavapipe; 30 frames keep it under an hour.
             export GPUI_FRAMES=30
             xvfb-run -a -s "-screen 0 1920x1080x24" bench/compare.sh
