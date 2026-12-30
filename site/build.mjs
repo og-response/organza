@@ -368,8 +368,8 @@ const quilt = (root, stacks) =>
 
 const QUILTS = {
   Widgets: [
-    ["button", "table", "switch", "date-picker", "avatar", "toast", "tabs", "card", "scroll-area", "progress", "split-pane", "key-cap", "empty-state"],
-    ["dialog", "combobox", "slider", "badge", "tree", "text-field", "accordion", "meter", "rolling-number", "tooltip", "radio-group", "number-field", "divider", "select"],
+    ["button", "table", "switch", "date-picker", "avatar", "toast", "tabs", "card", "scroll-area", "progress", "split-pane", "key-cap", "empty-state", "code-editor"],
+    ["dialog", "combobox", "slider", "badge", "tree", "text-field", "accordion", "meter", "rolling-number", "tooltip", "radio-group", "number-field", "divider", "select", "color-picker"],
     ["theme", "command-palette", "icon-button", "menu", "calendar", "segmented", "callout", "popover", "text-area", "drawer", "skeleton", "checkbox"],
   ],
   Elements: [
