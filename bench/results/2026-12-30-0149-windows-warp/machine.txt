@@ -1,0 +1,8 @@
+date: 2026-12-30T01:49:58Z
+cpu: AMD EPYC 9V74 80-Core Processor                
+threads: 4
+memory: 16 GB
+windows: 
+gpu: 
+rounds: 4, frames per scenario: 60, warm-up: 30
+organza: 4cdb3c5

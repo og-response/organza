@@ -28,9 +28,8 @@
 //!
 //! Three variables of the environment change how it draws. `ORGANZA_SOFTWARE=1` takes the
 //! system's software rasterizer, with `ORGANZA_PARTIAL_REDRAW=0` each frame is drawn whole,
-//! not only where it changed, and with `ORGANZA_FRAMES_AHEAD=2` a window may have two frames
-//! wait for the display, not one: a thread that wakes late then misses none, and what the
-//! user does is seen a frame later.
+//! not only where it changed, and `ORGANZA_FRAMES_AHEAD=1` or `2` says how many frames of a
+//! window may wait for the display.
 
 mod arriving;
 mod calls;
@@ -102,9 +101,17 @@ fn settings() -> (bool, Redraw) {
     }
 }
 
-/// How many frames of a window may wait for the display.
-fn frames_ahead() -> u32 {
-    if std::env::var("ORGANZA_FRAMES_AHEAD").is_ok_and(|set| set == "2") { 2 } else { 1 }
+/// How many frames of a window may wait for the display. With one, what the user does is seen
+/// soonest. A processor that draws the frames, and the desktop too, is often late with the next
+/// one, and the display then shows the old one again. With two it has the next in time, and an
+/// animation is seen a frame later. The first frame after a rest is not: nothing waits before it.
+fn frames_ahead(software: bool) -> u32 {
+    match std::env::var("ORGANZA_FRAMES_AHEAD").as_deref() {
+        Ok("1") => 1,
+        Ok("2") => 2,
+        _ if software => 2,
+        _ => 1,
+    }
 }
 
 impl Renderer {
@@ -344,7 +351,7 @@ impl Window {
         if self.screen.as_ref().is_some_and(|screen| screen.size == self.size) {
             return Ok(());
         }
-        let ahead = frames_ahead();
+        let ahead = frames_ahead(gpu.software);
         self.partial = redraw.follow(buffers(ahead) as usize, How::best(gpu.software, true));
         match &mut self.screen {
             Some(screen) => screen.resize(self.size)?,
