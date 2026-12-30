@@ -26,6 +26,7 @@ use crate::tree::{Gradient, LayerKind, NodeId, Paint, Ring, Ui};
 /// It may change the tree, and may remove its own node.
 pub type Handler = Box<dyn FnMut(&mut Ui, NodeId)>;
 pub(crate) type KeyHandler = Box<dyn FnMut(&mut Ui, NodeId, &Key) -> bool>;
+pub(crate) type EditHandler = Box<dyn FnMut(&mut Ui, NodeId, &crate::EditCommand) -> bool>;
 /// A wheel handler: it gets the wheel delta, and returns true when it takes the wheel.
 pub(crate) type WheelHandler = Box<dyn FnMut(&mut Ui, NodeId, Point) -> bool>;
 pub(crate) type DragHandler = Box<dyn FnMut(&mut Ui, NodeId, DragEvent)>;
@@ -379,6 +380,9 @@ pub fn text_input(initial: &str) -> El {
         on_change: None,
         on_submit: None,
         enter_submits: false,
+        on_edit: None,
+        keys_first: false,
+        caret: None,
     }));
     el
 }
@@ -1573,6 +1577,34 @@ impl El {
     pub fn on_change(mut self, f: impl FnMut(&mut Ui, NodeId) + 'static) -> Self {
         if let Some(spec) = &mut self.0.input {
             spec.on_change = Some(Box::new(f));
+        }
+        self
+    }
+    /// Gives each edit of the keyboard to `f` before the input makes it: typed text, a move of the caret, a delete,
+    /// paste, undo and the composing text of an input method. Return true when the edit is used: the input then
+    /// leaves it. For an input that shows only a part of a text which the app keeps, such as the line of the caret in
+    /// a code editor, and for one that has its own way with a key: [`EditCommand::Paste`](crate::EditCommand::Paste)
+    /// with [`Ui::copied_text`], say. `f` may change the input with [`Ui::set_input_text`] and
+    /// [`Ui::set_input_selection`].
+    pub fn on_edit(mut self, f: impl FnMut(&mut Ui, NodeId, &crate::EditCommand) -> bool + 'static) -> Self {
+        if let Some(spec) = &mut self.0.input {
+            spec.on_edit = Some(Box::new(f));
+        }
+        self
+    }
+    /// Gives each key press to [`El::on_key`] of the input before it is typed or edits the text. Without it, an input
+    /// sees only the keys that are no edit. A key for which the handler returns false goes the usual way, where it may come to it once more, and so does
+    /// every key while an input method composes text.
+    pub fn keys_first(mut self) -> Self {
+        if let Some(spec) = &mut self.0.input {
+            spec.keys_first = true;
+        }
+        self
+    }
+    /// The colour of the caret. Without one it has the colour of the text.
+    pub fn caret_color(mut self, c: Color) -> Self {
+        if let Some(spec) = &mut self.0.input {
+            spec.caret = Some(c);
         }
         self
     }

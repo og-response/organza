@@ -966,6 +966,11 @@ impl OrganzaView {
     /// ordered for it: typed into a focused input, or else given to the Ui
     /// and then the app and the menus.
     fn route_key(&self, event: &NSEvent, key: &Key) {
+        let mut used = false;
+        self.act(|ui| used = ui.key_first(key));
+        if used {
+            return;
+        }
         match self.route(key) {
             Route::TextSystem => self.interpret(event),
             Route::UiThenText => {

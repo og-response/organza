@@ -273,6 +273,15 @@ impl Ui {
         zoom
     }
 
+    /// The byte of the text node `id` nearest to `pos`, a point of the window: where a press would put a caret. `None`
+    /// for a node without a text. For an input there is [`Ui::input_offset_at`].
+    pub fn text_offset_at(&mut self, id: NodeId, pos: Point) -> Option<usize> {
+        self.lay_out();
+        let n = self.resolve(id)?;
+        let local = self.local_point(n, pos)?;
+        self.byte_at(n, local)
+    }
+
     /// The byte of the text `n` nearest to `local`, a point in its border box.
     fn byte_at(&mut self, n: u32, local: Point) -> Option<usize> {
         let Ui { nodes, text, shapes, frame, work, .. } = self;
