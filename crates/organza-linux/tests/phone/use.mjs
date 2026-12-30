@@ -63,7 +63,9 @@ const check = (name, isTrue, more = '') => {
 }
 const runs = () => shell(`pidof ${PACKAGE} || true`).trim()
 const open = async name => {
-  adb('install', '-r', join(apps, `${name}.apk`))
+  // Each app is signed with a key of its own, so one does not replace another.
+  shell(`pm uninstall ${PACKAGE} || true`)
+  adb('install', join(apps, `${name}.apk`))
   shell('am', 'start', '-W', '-n', `${PACKAGE}/org.organza.OrganzaActivity`)
   await wait(4000)
 }
