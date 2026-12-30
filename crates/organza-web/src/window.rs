@@ -15,7 +15,7 @@ use organza::{
 };
 use organza_shell::atlas::Atlas;
 use organza_shell::text::Text;
-use organza_shell::{KeyName, KeyPress, Modifiers, Shell, Turn, Wheel, queue};
+use organza_shell::{KeyName, KeyPress, Modifiers, Shell, Touch, Turn, Wheel, queue};
 
 use crate::font_file::FontFile;
 use crate::renderer::{Renderer, SHADER};
@@ -335,6 +335,12 @@ for_the_script! {
     fn organza_other_button(button: u32) {
         let button = if button == 1 { PointerButton::Secondary } else { PointerButton::Middle };
         with((), |live| live.shell.other_button(button));
+    }
+
+    /// A finger came to the canvas (0), moved (1), went (2), or the browser took it (3).
+    fn organza_touch(what: u32, x: f32, y: f32) {
+        let touch = [Touch::Down, Touch::Moved, Touch::Up, Touch::Cancelled][what.min(3) as usize];
+        with((), |live| live.shell.touch(touch, Point { x, y }, Instant::now()));
     }
 
     /// The wheel turned by so many logical pixels, up and to the left above 0.

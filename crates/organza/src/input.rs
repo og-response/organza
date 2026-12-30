@@ -261,6 +261,13 @@ impl Ui {
         (hit != NONE).then(|| self.id(hit))
     }
 
+    /// Whether a press at `p`, in window coordinates, starts a drag of a node
+    /// with [`crate::El::on_drag`]. A finger moves such a node, and scrolls all else.
+    pub fn drags_at(&self, p: Point) -> bool {
+        let hit = self.hit_test(p).map_or(NONE, |id| id.idx);
+        self.nearest(hit, |n| n.handlers.as_ref().is_some_and(|h| h.on_drag.is_some())) != NONE
+    }
+
     /// The topmost node under `p`, disabled or not.
     pub(crate) fn node_at(&self, p: Point) -> Option<u32> {
         match self.reach(p) {

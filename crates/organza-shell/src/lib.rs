@@ -26,5 +26,7 @@ pub mod ranges;
 pub mod scroll;
 mod shell;
 pub mod text;
+mod touch;
 
 pub use shell::{Edge, KeyName, KeyPress, Modifiers, Shell, Turn, Wheel};
+pub use touch::Touch;

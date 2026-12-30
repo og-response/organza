@@ -345,7 +345,8 @@ class Events {
   #program
   #input
   #after
-  #touch = null
+  /** The finger that the program follows. */
+  #finger = null
 
   /** `after` is called when the program has heard something. */
   constructor(canvas, input, program, after) {
@@ -386,8 +387,13 @@ class Events {
       program.organza_held(held(event))
       program.organza_pointer(...this.#place(event))
     }
-    on('pointerdown', event => {
-      if (event.pointerType === 'touch') return this.#touchDown(event)
+    const touch = what => event => {
+      if (event.pointerType === 'touch') this.#touch(what, event)
+    }
+    const mouse = what => event => {
+      if (event.pointerType !== 'touch') what(event)
+    }
+    on('pointerdown', mouse(event => {
       // The keyboard stays with the page, and the text of the page around it is not chosen.
       event.preventDefault()
       this.focus()
@@ -398,18 +404,15 @@ class Events {
       } else {
         program.organza_other_button(event.button === 2 ? 1 : 2)
       }
-    })
-    on('pointermove', event => (event.pointerType === 'touch' ? this.#touchMove(event) : move(event)))
-    on('pointerup', event => {
-      if (event.pointerType === 'touch') return this.#touchUp(event)
+    }))
+    on('pointermove', mouse(move))
+    on('pointerup', mouse(event => {
       move(event)
       if (event.button === 0) program.organza_button(0)
-    })
-    on('pointercancel', event => {
-      if (event.pointerType === 'touch') this.#touch = null
-      else program.organza_button(0)
-    })
-    on('pointerleave', () => program.organza_left())
+    }))
+    on('pointercancel', mouse(() => program.organza_button(0)))
+    on('pointerleave', mouse(() => program.organza_left()))
+    for (const [i, name] of ['down', 'move', 'up', 'cancel'].entries()) canvas.addEventListener(`pointer${name}`, touch(i))
     on('contextmenu', event => event.preventDefault())
     on('wheel', event => {
       event.preventDefault()
@@ -420,49 +423,14 @@ class Events {
     })
   }
 
-  // A finger scrolls what it is on, and what it scrolls goes on for a moment. One that does not move clicks.
-  #touchDown(event) {
-    if (this.#touch) return
-    this.#touch = { id: event.pointerId, from: this.#place(event), at: this.#place(event), time: event.timeStamp,
-      speed: [0, 0], moves: false }
-    this.#canvas.setPointerCapture(event.pointerId)
-    this.#program.organza_pointer(...this.#touch.at)
-  }
-
-  #touchMove(event) {
-    const touch = this.#touch
-    if (touch?.id !== event.pointerId) return
-    const at = this.#place(event)
-    if (!touch.moves && Math.hypot(at[0] - touch.from[0], at[1] - touch.from[1]) < 8) return
-    touch.moves = true
-    const far = [at[0] - touch.at[0], at[1] - touch.at[1]]
-    const time = Math.max(event.timeStamp - touch.time, 1)
-    touch.speed = touch.speed.map((speed, i) => 0.6 * speed + 0.4 * far[i] / time)
-    ;[touch.at, touch.time] = [at, event.timeStamp]
-    this.#program.organza_wheel(...far)
-  }
-
-  #touchUp(event) {
-    const touch = this.#touch
-    if (touch?.id !== event.pointerId) return
-    this.#touch = null
-    if (!touch.moves) {
-      this.#program.organza_button(1)
-      this.#program.organza_button(0)
-      this.focus()
-      return
-    }
-    if (event.timeStamp - touch.time > 50) return
-    let before = performance.now()
-    const glide = now => {
-      const time = now - before
-      before = now
-      touch.speed = touch.speed.map(speed => speed * 0.998 ** time)
-      if (this.#touch || Math.hypot(...touch.speed) < 0.02) return
-      this.#tell(() => this.#program.organza_wheel(...touch.speed.map(speed => speed * time)))
-      requestAnimationFrame(glide)
-    }
-    requestAnimationFrame(glide)
+  /** What a finger means is for the program to say. Only the first one counts. */
+  #touch(what, event) {
+    if (what === 0 ? this.#finger !== null : this.#finger !== event.pointerId) return
+    this.#finger = what < 2 ? event.pointerId : null
+    if (what === 0) this.#canvas.setPointerCapture(event.pointerId)
+    this.#tell(() => this.#program.organza_touch(what, ...this.#place(event)))
+    // A phone shows its keyboard only for an input that comes to the front while the finger is heard.
+    if (what === 2) this.focus()
   }
 
   #keys(held, isMac) {
@@ -660,9 +628,10 @@ export async function start(canvas, address) {
   new ResizeObserver(([entry]) => {
     // Safari does not say how many device pixels there are.
     const [exact] = entry.devicePixelContentBoxSize ?? []
-    const { width, height } = entry.contentRect
-    if (exact) resize(exact.inlineSize, exact.blockSize)
-    else resize(Math.round(width * devicePixelRatio), Math.round(height * devicePixelRatio))
+    const [width, height] = [entry.contentRect.width, entry.contentRect.height].map(side => side * devicePixelRatio)
+    // It leaves out the scale that the tools of a developer pretend to have.
+    if (exact && Math.abs(exact.inlineSize - width) < 2) resize(exact.inlineSize, exact.blockSize)
+    else resize(Math.round(width), Math.round(height))
   }).observe(canvas, 'ResizeObserverEntry' in window && 'devicePixelContentBoxSize' in ResizeObserverEntry.prototype
     ? { box: 'device-pixel-content-box' } : {})
   events.focus()

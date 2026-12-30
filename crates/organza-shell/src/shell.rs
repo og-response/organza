@@ -11,6 +11,7 @@ use organza::{
 };
 
 use crate::keys;
+use crate::touch::Fingers;
 
 /// The lines of a wheel step, in logical pixels.
 const LINE: f32 = 40.;
@@ -136,6 +137,7 @@ pub struct Shell {
     was_hidden: bool,
     /// When to look whether there is memory to give back.
     trim_at: Option<Instant>,
+    pub(crate) fingers: Fingers,
 }
 
 impl Shell {
@@ -164,6 +166,7 @@ impl Shell {
             visible: true,
             was_hidden: false,
             trim_at: None,
+            fingers: Fingers::default(),
         };
         shell.fit_page();
         shell
@@ -236,7 +239,7 @@ impl Shell {
     }
 
     /// The pointer's last place on the page.
-    fn place(&self) -> Point {
+    pub(crate) fn place(&self) -> Point {
         self.ui.window_to_page(self.pointer)
     }
 
@@ -440,8 +443,10 @@ impl Shell {
             return Turn::Wait;
         }
         self.fit_page();
+        self.turn_fingers(now);
         let due = self.ui.next_wake().is_some_and(|at| at <= now);
         if self.hidden() {
+            self.fingers.stop();
             let first = !std::mem::replace(&mut self.was_hidden, true);
             let runs = due || self.tick;
             if runs {
@@ -492,7 +497,8 @@ impl Shell {
     }
 
     fn idle(&self) -> Turn {
-        self.ui.next_wake().map_or(Turn::Wait, Turn::WaitUntil)
+        let due = [self.ui.next_wake(), self.fingers.due()].into_iter().flatten().min();
+        due.map_or(Turn::Wait, Turn::WaitUntil)
     }
 
     fn dispatch(&mut self, event: Event) {
