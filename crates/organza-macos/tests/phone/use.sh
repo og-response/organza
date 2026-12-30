@@ -34,4 +34,7 @@ xcrun simctl ui "$device" appearance light
 xcrun simctl terminate "$device" org.organza.phone || true
 
 TEST_RUNNER_PICTURES=$pictures xcodebuild test -quiet -project "$here/Phone.xcodeproj" -scheme PhoneTests \
-    -destination "id=$device" -derivedDataPath "$work/build" -resultBundlePath "$work/result.xcresult"
+    -destination "id=$device" -derivedDataPath "$work/build" -resultBundlePath "$work/result.xcresult" && exit
+# It says only that a test failed.
+xcrun xcresulttool get test-results tests --path "$work/result.xcresult" | grep '"name"' | sort -u
+exit 1

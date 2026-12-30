@@ -213,17 +213,18 @@ fn family_face(name: &CFString, weight: u16, size: CGFloat) -> Option<Retained<C
 }
 
 /// The face's weight on the CSS scale, or `None` for a face that is italic
-/// or not of normal width. The italic face is made from the upright one.
+/// or not of normal width. The italic face is made from the upright one. A
+/// trait that is not said is 0, the normal one: iOS leaves some out.
 fn css_weight_of(face: &CTFontDescriptor) -> Option<u16> {
     let traits = face.traits()?;
     // SAFETY: the traits are objects of Core Foundation.
-    let number = |key: &CFString| unsafe { traits.get(key) }?.as_number();
-    let symbolic = CTFontSymbolicTraits(number(core_text::symbolic_trait())? as u32);
-    let width = number(core_text::width_trait())?;
+    let number = |key: &CFString| unsafe { traits.get(key) }.and_then(|value| value.as_number()).unwrap_or(0.);
+    let symbolic = CTFontSymbolicTraits(number(core_text::symbolic_trait()) as u32);
+    let width: CGFloat = number(core_text::width_trait());
     if symbolic.contains(CTFontSymbolicTraits::Italic) || width.abs() > 0.05 {
         return None;
     }
-    Some(css_weight(number(core_text::weight_trait())?))
+    Some(css_weight(number(core_text::weight_trait())))
 }
 
 impl CoreText {
@@ -1216,10 +1217,16 @@ mod tests {
         let query = CTFontDescriptor::with_attributes(&CFDictionary::pair(key, &family));
         let faces = query.matching(key).unwrap();
         // SAFETY: the array holds descriptors.
-        let names = (0..faces.len()).map(|i| CTFont::with_descriptor(unsafe { faces.get(i) }, ANY_SIZE));
-        let mut names: Vec<String> = names.map(|font| font.postscript_name().to_string()).collect();
-        names.sort();
-        assert_eq!(names, ["Menlo-Bold", "Menlo-BoldItalic", "Menlo-Italic", "Menlo-Regular"]);
+        let faces = (0..faces.len()).map(|i| unsafe { faces.get::<CTFontDescriptor>(i) });
+        let name = |face| CTFont::with_descriptor(face, ANY_SIZE).postscript_name().to_string();
+        let mut faces: Vec<_> = faces.map(|face| (name(face), css_weight_of(face))).collect();
+        faces.sort();
+        let found: Vec<_> = faces.iter().map(|(name, weight)| (name.as_str(), *weight)).collect();
+        let (bold, regular) = (Some(700), Some(400));
+        assert_eq!(
+            found,
+            [("Menlo-Bold", bold), ("Menlo-BoldItalic", None), ("Menlo-Italic", None), ("Menlo-Regular", regular)]
+        );
     }
 
     #[test]

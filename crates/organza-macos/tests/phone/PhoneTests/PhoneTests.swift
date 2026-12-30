@@ -65,8 +65,9 @@ final class PhoneTests: XCTestCase {
 
     /// Presses a key of the keyboard, which shows small letters or large ones.
     private func press(_ key: String) {
-        let keys = app.keyboards.keys
-        (keys[key].exists ? keys[key] : keys[key.count > 1 ? key : key.uppercased()]).tap()
+        let shown = [key, key.lowercased(), key.uppercased()].map { app.keyboards.keys[$0] }.first { $0.exists }
+        XCTAssertNotNil(shown, "the keyboard has \(key)")
+        shown?.tap()
     }
 
     /// A place on the screen, in points from the top left corner.
