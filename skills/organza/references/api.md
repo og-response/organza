@@ -223,6 +223,9 @@ A description of a node and its children, mounted once with `Ui::append`.
 - `.multiline()` Lets the input hold several lines: Enter inserts a newline and the text wraps to the width.
 - `.enter_submits()` Makes Enter call `El::on_submit` in a multi-line input, as in a chat.
 - `.on_change(f: impl FnMut(&mut Ui, NodeId))` Called once for each change of the text, after it changed.
+- `.on_edit(f: impl FnMut(&mut Ui, NodeId, &EditCommand) -> bool)` Gives each edit of the keyboard to `f` before the input makes it: typed text, a move of the caret, a delete, paste, undo and the composing text of an input method.
+- `.keys_first()` Gives each key press to `El::on_key` of the input before it is typed or edits the text.
+- `.caret_color(c: Color)` The colour of the caret.
 - `.on_submit(f: impl FnMut(&mut Ui, NodeId))` Called when Enter is pressed in a single-line input, or in a multi-line one with `El::enter_submits`.
 - `.glass(glass: Glass)` Puts the system's glass behind the node.
 - `.keymap(keymap: Keymap) -> El` Gives the node `keymap` as one of its key handlers, so the keymap sees the keys while the node or a node under it has the focus, and a binding on an inner node wins over the same key on an outer one.
@@ -265,6 +268,7 @@ A retained tree of nodes built from `El`s, laid out, encoded into GPU instances 
 - `.focus_next(&mut self)` Moves the focus to the next node in Tab order, wrapping around, and scrolls it into view.
 - `.focus_previous(&mut self)` Moves the focus to the previous node in Tab order, wrapping around, and scrolls it into view.
 - `.key(&mut self, key: &Key) -> bool` Gives `key` to the focused node, then to its ancestors, until a handler returns true.
+- `.key_first(&mut self, key: &Key) -> bool` Gives a key press to the key handlers of the focused input and of the nodes around it, when the input has `El::keys_first` and composes no text.
 - `.set_tab_index(&mut self, id: NodeId, index: i16)` Changes the place of the node in Tab order, as `crate::El::tab_index` sets it: in a row of choices, Tab stops at the chosen one alone.
 - `.set_native_glass(&mut self, native: bool)` Tells the page whether the platform puts glass behind it.
 - `.glass_panels(&self) -> Vec<GlassPanel>` The glass nodes that are shown, from the back to the front: the window's back first, and a panel before the ones inside it.
@@ -309,6 +313,7 @@ A retained tree of nodes built from `El`s, laid out, encoded into GPU instances 
 - `.select_text(&mut self, id: NodeId)` Selects all the text of the `crate::El::selectable` node `id`.
 - `.clear_text_selection(&mut self)` Drops the text selection of the page.
 - `.takes_edit(&self, command: &EditCommand) -> bool` Whether `Ui::edit` has something to do for `command` now: any command while a text input has the focus, and without one, copying and selecting all while text of the page is selected and no modal overlay is open above it.
+- `.text_offset_at(&mut self, id: NodeId, pos: Point) -> Option<usize>` The byte of the text node `id` nearest to `pos`, a point of the window: where a press would put a caret.
 - `.input_text(&self, id: NodeId) -> Option<&str>` The text of the input `id`.
 - `.input_selection(&self, id: NodeId) -> Option<Range<usize>>` The selected bytes of the input `id`: empty when only the caret is shown.
 - `.input_marked(&self, id: NodeId) -> Option<Range<usize>>` The bytes of the composing text of the input `id`, if it has any.
@@ -319,9 +324,11 @@ A retained tree of nodes built from `El`s, laid out, encoded into GPU instances 
 - `.copy_text(&mut self, text: &str)` Puts `text` on the clipboard that copy, cut and paste use.
 - `.copy_files(&mut self, files: &[PathBuf])` Puts `files` on the clipboard that copy, cut and paste use, so that they can be pasted in another program such as the Finder, the Explorer or the file manager of a Linux desktop.
 - `.copied_files(&mut self) -> Vec<PathBuf>` The files on the clipboard, copied here or in another program.
+- `.copied_text(&mut self) -> Option<String>` The text on the clipboard that copy, cut and paste use, copied here or in another program.
 - `.edit(&mut self, command: EditCommand) -> bool` Applies `command` to the focused input.
 - `.can_undo(&self, id: NodeId) -> bool` Whether the input `id` has a step to undo.
 - `.can_redo(&self, id: NodeId) -> bool` Whether the input `id` has an undone step to make again.
+- `.set_input_steps(&mut self, id: NodeId, undo: bool, redo: bool)` Says whether there is a step to undo and one to redo, for an input whose edits the app makes itself in `El::on_edit`.
 - `.caret_rect(&self, id: NodeId) -> Option<Rect>` The caret rectangle of the focused input `id`, where the caret is drawn in window coordinates, with the base transforms applied.
 - `.input_rects(&self, id: NodeId, range: Range<usize>) -> Vec<Rect>` Where the bytes `range` of the input `id` are drawn, in window coordinates with the base transforms applied: a rectangle for each line that they are on, without what the input's box cuts off.
 - `.input_offset_at(&self, id: NodeId, pos: Point) -> Option<usize>` The byte of the input `id` where a press at `pos` of the window puts the caret.

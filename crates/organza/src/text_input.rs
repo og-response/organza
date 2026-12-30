@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use crate::color::{Color, rgb};
 use crate::edit::{self, Clipboard, EditCommand, Motion, TextEdit};
-use crate::el::{El, Handler, text};
+use crate::el::{EditHandler, El, Handler, text};
 use crate::geom::{Point, Rect, Size};
 use crate::history::{History, Kind};
 use crate::input::PointerButton;
@@ -50,6 +50,11 @@ pub(crate) struct InputSpec {
     pub enter_submits: bool,
     pub on_change: Option<Handler>,
     pub on_submit: Option<Handler>,
+    pub on_edit: Option<EditHandler>,
+    /// Whether the key handlers get a key before it is typed.
+    pub keys_first: bool,
+    /// The caret's colour, if it is not that of the text.
+    pub caret: Option<Color>,
 }
 
 /// The state of a text input, kept by its outer node.
@@ -61,6 +66,11 @@ pub(crate) struct Input {
     pub enter_submits: bool,
     pub on_change: Option<Handler>,
     pub on_submit: Option<Handler>,
+    pub on_edit: Option<EditHandler>,
+    pub keys_first: bool,
+    pub caret: Option<Color>,
+    /// Whether the app can undo and redo, for an input whose edits it makes.
+    pub steps: Option<(bool, bool)>,
     /// Whether `on_change` changed the state of a view. The text that the view describes next is the app's answer.
     pub heard: bool,
     /// How far the text is scrolled, in logical pixels: left for a single
@@ -105,6 +115,10 @@ pub(crate) fn input_parts(spec: InputSpec, now: Instant) -> (El, Box<Input>) {
         enter_submits: spec.enter_submits,
         on_change: spec.on_change,
         on_submit: spec.on_submit,
+        on_edit: spec.on_edit,
+        keys_first: spec.keys_first,
+        caret: spec.caret,
+        steps: None,
         heard: false,
         scroll: Point::default(),
         revealed_for: Size::default(),
@@ -380,6 +394,24 @@ impl Ui {
         self.clipboard.read_files()
     }
 
+    /// The text on the clipboard that copy, cut and paste use, copied here or in another program.
+    pub fn copied_text(&mut self) -> Option<String> {
+        self.clipboard.read()
+    }
+
+    /// Gives `command` to the handler of the input at `host`. Returns whether that used it.
+    fn edit_taken(&mut self, host: u32, command: &EditCommand) -> bool {
+        let id = self.id(host);
+        let Some(mut call) = self.input_mut(host).on_edit.take() else { return false };
+        let taken = call(self, id, command);
+        if let Some(input) = self.resolve(id).and_then(|n| self.nodes[n as usize].input.as_deref_mut()) {
+            input.on_edit.get_or_insert(call);
+            return taken;
+        }
+        // The input is gone.
+        true
+    }
+
     /// Applies `command` to the focused input. Returns whether its text,
     /// caret or selection changed. A change of text calls `on_change` once.
     ///
@@ -390,6 +422,9 @@ impl Ui {
         self.catch_up();
         self.key_last = true;
         let host = self.focused_host();
+        if host != NONE && self.edit_taken(host, &command) {
+            return true;
+        }
         let selecting = host != NONE && self.input_of(host).edit.is_selecting();
         if command == EditCommand::Copy && !selecting && self.copy_page_text() {
             return false;
@@ -425,13 +460,23 @@ impl Ui {
     /// Whether the input `id` has a step to undo. False for a node that is
     /// not an input, and while text is marked.
     pub fn can_undo(&self, id: NodeId) -> bool {
-        self.input_at(id).is_some_and(|i| i.edit.marked.is_none() && i.history.can_undo())
+        self.input_at(id)
+            .is_some_and(|i| i.edit.marked.is_none() && i.steps.map_or_else(|| i.history.can_undo(), |steps| steps.0))
     }
 
     /// Whether the input `id` has an undone step to make again. False for a
     /// node that is not an input, and while text is marked.
     pub fn can_redo(&self, id: NodeId) -> bool {
-        self.input_at(id).is_some_and(|i| i.edit.marked.is_none() && i.history.can_redo())
+        self.input_at(id)
+            .is_some_and(|i| i.edit.marked.is_none() && i.steps.map_or_else(|| i.history.can_redo(), |steps| steps.1))
+    }
+
+    /// Says whether there is a step to undo and one to redo, for an input whose edits the app makes itself in
+    /// [`El::on_edit`]. The items of the Edit menu follow it.
+    pub fn set_input_steps(&mut self, id: NodeId, undo: bool, redo: bool) {
+        if let Some(host) = self.input_host(id) {
+            self.input_mut(host).steps = Some((undo, redo));
+        }
     }
 
     /// The caret rectangle of the focused input `id`, where the caret is drawn in
@@ -906,6 +951,7 @@ impl Ui {
         }
         if focused {
             let (line, x) = map.caret_at(edit.head);
+            let color = self.input_of(host).caret.unwrap_or(color);
             let shown = if caret_on { color.opacity(alpha) } else { Color::TRANSPARENT };
             let rect = self.caret_box(at.x + self.caret_x(host, x), at.y + line as f32 * lh, lh);
             out.push(quad(rect, [0.; 4], clip, shown, Color::TRANSPARENT, 0.));

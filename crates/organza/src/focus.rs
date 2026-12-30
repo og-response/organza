@@ -190,6 +190,20 @@ impl Ui {
         self.with_modifiers(key.modifiers(), |ui| ui.route_key(key))
     }
 
+    /// Gives a key press to the key handlers of the focused input and of the nodes around it, when the input has
+    /// [`El::keys_first`](crate::El::keys_first) and composes no text. A window calls it before it lets a key type.
+    /// Returns whether a handler used the key.
+    pub fn key_first(&mut self, key: &Key) -> bool {
+        self.catch_up();
+        let host = self.focused_host();
+        let input = if host == NONE { None } else { self.nodes[host as usize].input.as_deref() };
+        if !input.is_some_and(|i| i.keys_first && i.edit.marked.is_none()) {
+            return false;
+        }
+        self.key_last = true;
+        self.with_modifiers(key.modifiers(), |ui| ui.handle_key(key))
+    }
+
     /// Runs `act` with [`Ui::modifiers`] at `modifiers`, and then puts back the ones that are held.
     pub(crate) fn with_modifiers(&mut self, modifiers: KeyModifiers, act: impl FnOnce(&mut Ui) -> bool) -> bool {
         let held = std::mem::replace(&mut self.modifiers, modifiers);
@@ -202,6 +216,11 @@ impl Ui {
         if key.name == "escape" && self.cancel_drag() {
             return true;
         }
+        self.handle_key(key) || self.default_key(key)
+    }
+
+    /// Gives the key to the handlers of the focused node and of its ancestors. Returns whether one used it.
+    fn handle_key(&mut self, key: &Key) -> bool {
         // The walk holds ids, not slots: a handler may remove nodes, and a
         // freed slot can be reused by a new node that must not get the key.
         let mut at = self.focused();
@@ -212,7 +231,7 @@ impl Ui {
                 return true;
             }
         }
-        self.default_key(key)
+        false
     }
 
     fn default_key(&mut self, key: &Key) -> bool {

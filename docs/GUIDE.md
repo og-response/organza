@@ -1116,6 +1116,39 @@ spaces after it, at a time. Deletes join the same way. A paste, a cut, a
 newline and a composition each make a step of their own. A copy makes none.
 An input keeps the last 100 steps, and `set_input_text` forgets them all.
 
+### Edits and keys that the app takes itself
+
+A code editor and a terminal need the typing of a text input, with its input methods, clipboard and caret, but not its
+text. `El::on_edit` gives them each `EditCommand` before the input makes it. Return true when the edit is used, and the
+input leaves it. `El::keys_first` gives the keys to the input's `on_key` before they type: Tab, the arrows, Control-C.
+A key for which the handler returns false goes the usual way, and may come to it once more there. While an input method
+composes text it has the keys alone.
+
+```rust
+use organza::{EditCommand, Ui, text_input};
+
+/// A field that takes digits only, and in which the arrows count.
+fn number() -> organza::El {
+    text_input("0")
+        .on_edit(|_, _, edit| matches!(edit, EditCommand::Insert(text) if !text.chars().all(|c| c.is_ascii_digit())))
+        .keys_first()
+        .on_key(|ui: &mut Ui, id, key| {
+            let step = match key.name.as_str() {
+                "up" => 1,
+                "down" => -1,
+                _ => return false,
+            };
+            let now: i64 = ui.input_text(id).and_then(|t| t.parse().ok()).unwrap_or(0);
+            ui.set_input_text(id, &(now + step).max(0).to_string());
+            true
+        })
+}
+```
+
+`El::caret_color` gives the caret a colour of its own, `Ui::copied_text` reads the clipboard, and `Ui::set_input_steps`
+tells the Edit menu what can be undone when the app keeps the steps. `Ui::text_offset_at` finds the byte of any text at a
+point of the window, as a press on it would.
+
 ## Menus
 
 `WindowOptions.menus` adds menus to the app. On macOS they stand between Edit

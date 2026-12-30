@@ -563,6 +563,9 @@ fn copy_of(parts: &Parts) -> Parts {
                 enter_submits: input.enter_submits,
                 on_change: None,
                 on_submit: None,
+                on_edit: None,
+                keys_first: input.keys_first,
+                caret: input.caret,
             })
         }),
         access: parts.access.clone(),
@@ -920,6 +923,9 @@ impl Ui {
         input.on_change = new.on_change.take();
         input.on_submit = new.on_submit.take();
         input.enter_submits = new.enter_submits;
+        input.on_edit = new.on_edit.take();
+        input.keys_first = new.keys_first;
+        input.caret = new.caret;
         // While a text is composed the app's answer waits for the end of that.
         let answers = input.edit.marked.is_none() && std::mem::take(&mut input.heard);
         if new.placeholder != old.placeholder {
