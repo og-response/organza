@@ -80,6 +80,31 @@ fn the_folder_and_the_variables_of_the_command_are_those_of_the_program() {
     assert!(text.starts_with("a b") && text.to_lowercase().contains(&name.to_lowercase()), "{text:?}");
 }
 
+#[cfg(windows)]
+mod windows {
+    use super::*;
+
+    #[test]
+    fn it_takes_what_is_typed_and_its_new_size() {
+        let mut command = Command::new("cmd.exe");
+        command.args(["/v:on", "/c", "echo ready& set /p a=& echo got !a!"]);
+        let run = run(command);
+        run.shows("ready");
+        run.process.resize((50, 12));
+        run.process.write(b"hello\r".to_vec());
+        run.shows("got hello");
+        assert!(run.end().success());
+    }
+
+    #[test]
+    fn a_program_ends_with_its_terminal() {
+        let run = run(shell("echo ready& pause"));
+        run.shows("ready");
+        drop(run.process);
+        run.ended.recv_timeout(Duration::from_secs(20)).expect("it ends").unwrap();
+    }
+}
+
 #[cfg(unix)]
 mod unix {
     use super::*;
