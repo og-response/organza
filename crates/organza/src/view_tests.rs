@@ -764,25 +764,35 @@ fn a_view_without_handlers_stays_as_long_as_it_is_in_the_page() {
 }
 
 #[test]
-fn it_is_known_whether_a_view_is_drawing() {
+fn it_is_known_which_view_is_drawing() {
     let told = Rc::new(RefCell::new(Vec::new()));
     let (inner, outer) = (told.clone(), told.clone());
     let inner = View::new((), move |_: &(), _: &View<()>| {
-        inner.borrow_mut().push(crate::is_drawing());
+        inner.borrow_mut().push(crate::draw_run());
         div()
     });
     let view = View::new(0, move |&n: &i32, _: &View<i32>| {
-        assert!(n < 1, "it draws no more");
-        outer.borrow_mut().push(crate::is_drawing());
+        assert!(n < 2, "it draws no more");
+        // A view may draw another by hand too.
+        let within = View::new((), |_: &(), _: &View<()>| div());
+        let run = crate::draw_run();
+        let _ = Ui::new(Box::new(FakeText::default()), size(9., 9.), 1., within.el());
+        assert_eq!(crate::draw_run(), run, "the run around it goes on");
+        outer.borrow_mut().push(run);
         div().child(inner.el())
     });
-    assert!(!crate::is_drawing());
+    assert_eq!(crate::draw_run(), None);
     let mut ui = ui(view.el());
-    assert!(!crate::is_drawing());
-    assert_eq!(*told.borrow(), [true, true]);
+    view.update(&mut ui, |n| *n += 1);
+    ui.prepare();
+    assert_eq!(crate::draw_run(), None);
+    let runs: Vec<_> = told.borrow().iter().map(|run| run.expect("a view draws")).collect();
+    let [first, other, second] = runs[..] else { panic!("{runs:?}") };
+    assert!(!first.is_same_view(other));
+    assert!(first.is_same_view(second) && first != second);
     view.update(&mut ui, |n| *n += 1);
     let drawn = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         ui.prepare();
     }));
-    assert!(drawn.is_err() && !crate::is_drawing(), "also after a panic");
+    assert!(drawn.is_err() && crate::draw_run().is_none(), "also after a panic");
 }

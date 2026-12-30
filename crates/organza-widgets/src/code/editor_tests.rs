@@ -570,30 +570,85 @@ fn what_an_input_method_composes_goes_on_in_another_theme() {
     assert_eq!((editor().text().as_str(), drawn_line(&ui, &editor(), 0).as_str()), ("niab", "niab"));
 }
 
-#[test]
-fn an_editor_that_a_view_makes_anew_keeps_what_is_typed_after_a_handler_showed_it_in_a_dialog() {
+type Last = Rc<RefCell<Option<CodeEditor>>>;
+
+/// A view that makes its editor anew at each draw, and the last one that it made. The state says whether the view shows
+/// the editor in a dialog too.
+fn anew() -> (View<bool>, Last) {
     let last = Rc::new(RefCell::new(None));
     let held = last.clone();
-    let view = View::new(0, move |_: &usize, _: &View<usize>| {
+    let view = View::new(false, move |&in_dialog: &bool, _: &View<bool>| {
         let editor = Theme::light().code_editor("rust", "ab");
         held.replace(Some(editor.clone()));
-        div().child(editor.el().w(300.).h(100.))
+        let place = || editor.el().w(300.).h(100.);
+        div().flex_col().child(place()).children(in_dialog.then(place))
     });
+    (view, last)
+}
+
+#[test]
+fn an_editor_that_a_view_makes_anew_keeps_what_is_typed_when_a_dialog_shows_it_too() {
+    // The dialog is made by a handler, or is a view of its own that is drawn once or more often.
+    for draws in 0..3 {
+        let (view, last) = anew();
+        let mut ui = ui_with(view.el());
+        let editor = || last.borrow().clone().expect("an editor");
+        let (page, dialog, root) = (editor().page(), Slot::default(), ui.root());
+        let on_page = |ui: &Ui| {
+            let row = page.rows.borrow().as_ref().and_then(|rows| rows.lines.cell(0)).expect("a row in view").node;
+            ui.text(row).map(str::to_owned)
+        };
+        for (typed, code) in [("x", "xab"), ("y", "yxab")] {
+            let shown = editor();
+            let own = View::new((), move |_: &(), _: &View<()>| div().child(shown.el().w(300.).h(100.)));
+            let el = if draws == 0 { editor().el().w(300.).h(100.) } else { own.el() };
+            ui.append(root, div().slot(&dialog).child(el));
+            settle(&mut ui);
+            for _ in 1..draws {
+                own.update(&mut ui, |_| ());
+                settle(&mut ui);
+            }
+            editor().insert(&mut ui, typed);
+            ui.remove(dialog.get().expect("a dialog"));
+            view.update(&mut ui, |_| ());
+            settle(&mut ui);
+            assert_eq!((editor().text().as_str(), on_page(&ui).as_deref()), (code, Some(code)), "{draws} draws");
+            editor().select(&mut ui, CodePlace::new(0, 0)..CodePlace::new(0, 0));
+        }
+    }
+}
+
+#[test]
+fn an_editor_that_a_view_makes_anew_keeps_what_is_typed_when_the_same_draw_shows_it_twice() {
+    let (view, last) = anew();
     let mut ui = ui_with(view.el());
     let editor = || last.borrow().clone().expect("an editor");
-    let (page, dialog, root) = (editor().page(), Slot::default(), ui.root());
-    let on_page = |ui: &Ui| {
-        let row = page.rows.borrow().as_ref().and_then(|rows| rows.lines.cell(0)).expect("a row in view").node;
-        ui.text(row).map(str::to_owned)
-    };
-    for (typed, code) in [("x", "xab"), ("y", "yxab")] {
-        ui.append(root, div().slot(&dialog).child(editor().el().w(300.).h(100.)));
+    editor().insert(&mut ui, "x");
+    for in_dialog in [true, true, false, false] {
+        view.update(&mut ui, |now| *now = in_dialog);
         settle(&mut ui);
-        editor().insert(&mut ui, typed);
-        ui.remove(dialog.get().expect("a dialog"));
-        view.update(&mut ui, |n| *n += 1);
-        settle(&mut ui);
-        assert_eq!((editor().text().as_str(), on_page(&ui).as_deref()), (code, Some(code)));
-        editor().select(&mut ui, CodePlace::new(0, 0)..CodePlace::new(0, 0));
+        assert_eq!((editor().text().as_str(), drawn_line(&ui, &editor(), 0).as_str()), ("xab", "xab"));
     }
+}
+
+#[test]
+fn editors_that_a_view_makes_for_another_view_each_keep_their_code() {
+    let made = Rc::new(OnceCell::new());
+    let kept = made.clone();
+    let page = View::new((), move |_: &(), _: &View<()>| {
+        let (inner, _): &(View<usize>, [CodeEditor; 2]) = kept.get_or_init(|| {
+            let editors = ["", ""].map(|code| Theme::light().code_editor("rust", code));
+            let shown = editors.clone();
+            let inner = View::new(0, move |&at: &usize, _: &View<usize>| div().child(shown[at].el().w(300.).h(200.)));
+            (inner, editors)
+        });
+        div().child(inner.el())
+    });
+    let mut ui = ui_with(page.el());
+    let (inner, editors) = made.get().expect("drawn");
+    editors[0].insert(&mut ui, "one");
+    inner.update(&mut ui, |at| *at = 1);
+    settle(&mut ui);
+    assert_eq!((drawn_line(&ui, &editors[1], 0), editors[1].text()), Default::default());
+    assert_eq!(editors[0].text(), "one");
 }

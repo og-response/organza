@@ -66,6 +66,8 @@ impl<S: 'static> WeakView<S> {
 struct Held<S: 'static> {
     state: RefCell<S>,
     draw: RefCell<Rc<Draw<S>>>,
+    /// How often `draw` ran.
+    runs: Cell<u64>,
     places: RefCell<Vec<Rc<Place>>>,
 }
 
@@ -84,39 +86,54 @@ impl Place {
     }
 }
 
-thread_local! {
-    /// How many views are drawing: one may draw another.
-    static DRAWING: Cell<usize> = const { Cell::new(0) };
-}
-
-/// Whether a [`View`] is drawing now. What is made then is made anew at each redraw. A widget with a handle asks for it,
-/// to tell such a one from one that the app keeps.
+/// One run of the `draw` of a [`View`]. A widget with a handle notes in which one it was made: what each run makes anew is
+/// told so from what the app keeps.
 #[doc(hidden)]
-pub fn is_drawing() -> bool {
-    DRAWING.get() > 0
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct DrawRun {
+    /// Where the view is in the memory.
+    view: usize,
+    number: u64,
 }
 
-/// Lasts as long as a view draws, also when that panics.
-struct Drawing;
+impl DrawRun {
+    /// Whether both are runs of the same view.
+    pub fn is_same_view(self, other: DrawRun) -> bool {
+        self.view == other.view
+    }
+}
+
+thread_local! {
+    static RUN: Cell<Option<DrawRun>> = const { Cell::new(None) };
+}
+
+/// The run that goes on now: the inner one while a view draws another.
+#[doc(hidden)]
+pub fn draw_run() -> Option<DrawRun> {
+    RUN.get()
+}
+
+/// Lasts as long as a view draws, also when that panics. It holds the run around this one.
+struct Drawing(Option<DrawRun>);
 
 impl Drawing {
-    fn begin() -> Drawing {
-        DRAWING.set(DRAWING.get() + 1);
-        Drawing
+    fn begin<S>(view: &Rc<Held<S>>) -> Drawing {
+        view.runs.set(view.runs.get() + 1);
+        Drawing(RUN.replace(Some(DrawRun { view: Rc::as_ptr(view).addr(), number: view.runs.get() })))
     }
 }
 
 impl Drop for Drawing {
     fn drop(&mut self) {
-        DRAWING.set(DRAWING.get() - 1);
+        RUN.set(self.0);
     }
 }
 
 /// `draw`, which is known to run while it does. This is a part of what the view holds and not of the call: code that was
-/// loaded into the running app has a copy of `DRAWING` of its own, and that is the one that it asks.
+/// loaded into the running app has a copy of `RUN` of its own, and that is the one that it asks.
 fn told<S: 'static>(draw: impl Fn(&S, &View<S>) -> El + 'static) -> Rc<Draw<S>> {
     Rc::new(move |state, view| {
-        let _drawing = Drawing::begin();
+        let _drawing = Drawing::begin(&view.0);
         draw(state, view)
     })
 }
@@ -171,7 +188,12 @@ impl<S: 'static> View<S> {
     /// A view of `state`, described by `draw`. The view is passed to `draw` so
     /// that the elements get their handlers from it.
     pub fn new(state: S, draw: impl Fn(&S, &View<S>) -> El + 'static) -> View<S> {
-        View(Rc::new(Held { state: RefCell::new(state), draw: RefCell::new(told(draw)), places: RefCell::default() }))
+        View(Rc::new(Held {
+            state: RefCell::new(state),
+            draw: RefCell::new(told(draw)),
+            runs: Cell::new(0),
+            places: RefCell::default(),
+        }))
     }
 
     /// Keeps the view for as long as it is in the page, or the page is open. Otherwise the handlers alone keep it, and a

@@ -27,7 +27,7 @@ fn draw(state: &State, view: &View<State>) -> El {
         .local(&is_open)
         .child(text(format!("Count: {}", state.count)))
         .child(text(format!("cells {:?}", state.cells)))
-        .child(text(format!("drawing {}", organza::is_drawing())))
+        .child(text(format!("drawing {}", organza::draw_run().is_some())))
         .child(text("add").on_click(view.on(|state| state.count += STEP)))
         .child(text("toggle").on_click(move |ui, _| {
             is_open.set(!is_open.get());

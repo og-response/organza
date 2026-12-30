@@ -5,15 +5,17 @@ use std::cell::{Cell, OnceCell, RefCell};
 use std::ops::Deref;
 use std::rc::{Rc, Weak};
 
+use organza::{DrawRun, draw_run};
+
 /// The data `S` of a widget: what the app gave to it, and what the user did with it. `W` is the state of the nodes that
 /// show it, which are made anew for each page that the widget comes to.
 pub(crate) struct Kept<S, W> {
     data: S,
     shown_by: RefCell<Weak<W>>,
-    /// Whether a view made it while it drew.
-    made_in_draw: bool,
-    /// How often a view drew it. A handler may show it too, as in a dialog.
-    draws: Cell<usize>,
+    /// The run of the view that made it while it drew.
+    made_in: Option<DrawRun>,
+    /// The last run of that view that drew it. A handler or another view may show it too, as in a dialog.
+    drawn_in: Cell<Option<DrawRun>>,
     /// The widget that took over what the app gave to this one.
     became: OnceCell<Rc<Kept<S, W>>>,
 }
@@ -22,12 +24,12 @@ impl<S, W> Kept<S, W> {
     /// Whether this widget goes on as `next`, which a view drew in its place: when `next` is the same one, or when the view
     /// makes the widget anew each time that it draws. Those that the app keeps have nodes of their own.
     pub fn fits(&self, next: &Kept<S, W>) -> bool {
-        std::ptr::eq(self, next) || self.is_of_one_draw() && next.is_of_one_draw()
+        std::ptr::eq(self, next) || self.is_of_one_run() && next.is_of_one_run()
     }
 
-    /// Whether a view made it and drew it in the same go, and never again.
-    fn is_of_one_draw(&self) -> bool {
-        self.made_in_draw && self.draws.get() == 1
+    /// Whether a view made it and drew it in the same run, and never drew it again.
+    fn is_of_one_run(&self) -> bool {
+        self.made_in.is_some() && self.drawn_in.get() == self.made_in
     }
 
     /// Goes on in `page` after a view drew it again as `next`. Returns whether that is another one, and what the app gave
@@ -59,8 +61,8 @@ impl<S, W> Handle<S, W> {
         Handle(Rc::new(Kept {
             data,
             shown_by: RefCell::default(),
-            made_in_draw: organza::is_drawing(),
-            draws: Cell::new(0),
+            made_in: draw_run(),
+            drawn_in: Cell::new(None),
             became: OnceCell::new(),
         }))
     }
@@ -78,8 +80,9 @@ impl<S, W> Handle<S, W> {
     /// The state for new nodes, which `make` makes. They show the widget from now on.
     pub fn draw(&self, make: impl FnOnce(Rc<Kept<S, W>>) -> W) -> Rc<W> {
         let kept = self.get();
-        if organza::is_drawing() {
-            kept.draws.set(kept.draws.get().saturating_add(1));
+        let run = draw_run().filter(|run| kept.made_in.is_some_and(|made| run.is_same_view(made)));
+        if run.is_some() {
+            kept.drawn_in.set(run);
         }
         let page = Rc::new(make(kept.clone()));
         kept.shown_by.replace(Rc::downgrade(&page));
