@@ -225,6 +225,29 @@ fn an_input_follows_its_state_and_keeps_what_is_typed() {
 }
 
 #[test]
+fn an_input_that_becomes_a_password_is_another_one_and_a_shown_password_stays_shown() {
+    let page = View::new((false, 0), |&(is_password, turn), _| {
+        let input = text_input("secret");
+        div().child(if is_password { input.password() } else { input }).child(text(format!("{turn}")))
+    });
+    let mut ui = ui(page.el());
+    let input = |ui: &Ui| ui.children(ui.children(ui.root())[0])[0];
+    let drawn = |ui: &Ui| {
+        ui.nodes[ui.resolve(ui.children(input(ui))[0]).unwrap() as usize].text.as_ref().unwrap().text.to_string()
+    };
+    let plain = input(&ui);
+    page.update(&mut ui, |state| state.0 = true);
+    ui.prepare();
+    let password = input(&ui);
+    assert_ne!(plain, password);
+    assert_eq!(drawn(&ui), "••••••");
+    ui.set_password_shown(password, true);
+    page.update(&mut ui, |state| state.1 = 1);
+    ui.prepare();
+    assert_eq!((input(&ui), drawn(&ui)), (password, "secret".to_string()));
+}
+
+#[test]
 fn what_a_handler_did_to_a_node_stays_until_the_description_changes_it() {
     let boxed = Slot::default();
     let page = View::new((0u32, 0u32), {

@@ -20,7 +20,7 @@ impl Theme {
     /// short column, and may shrink in width in a narrow row. Its
     /// border is muted while hovered, unless it has the focus. Selected text is
     /// filled with the focus colour at 30 %. Chain
-    /// `placeholder`, `on_change` and `on_submit` on it.
+    /// `placeholder`, `on_change`, `on_submit` and `password` on it.
     pub fn text_field(&self, initial: &str) -> El {
         text_input(initial)
             .min_h(self.room_for(1.))

@@ -101,6 +101,18 @@ pub(crate) fn check_invariants(ui: &Ui) {
         );
     }
 
+    // EDIT-2: a field holds the text of its input, or a dot for each char of a hidden password.
+    for node in ui.nodes.iter().filter(|n| n.live) {
+        let Some(input) = node.input.as_deref() else { continue };
+        let field = ui.nodes[node.children[0] as usize].text.as_deref().expect("a field has text");
+        let expected = match input.password && !input.password_shown {
+            true => "•".repeat(input.edit.text.chars().count()),
+            false => input.edit.text.clone(),
+        };
+        assert_eq!(field.text, expected, "EDIT-2: the field differs from its input");
+        assert!(!input.password || !input.multiline, "EDIT-2: a password has several lines");
+    }
+
     // PTR-1: every stored node pointer of Ui is NONE or live, and the flag on the node agrees.
     for (name, p) in [
         ("hovered", ui.hovered),

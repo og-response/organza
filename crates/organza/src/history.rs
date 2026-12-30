@@ -54,9 +54,15 @@ pub(crate) struct History {
     undo: VecDeque<Step>,
     redo: Vec<Step>,
     composing: Option<Composition>,
+    /// Whether typing goes on in the same step after a space. The steps of a password must not tell where its words end.
+    joins_words: bool,
 }
 
 impl History {
+    pub(crate) fn new(joins_words: bool) -> History {
+        History { joins_words, ..History::default() }
+    }
+
     /// Records one change of an input's edit, from `before` to `after`.
     /// `replaced` is the range of the old text the change replaced, or `None`
     /// when it replaced none (a move, a selection, an unmark, a lost focus).
@@ -103,6 +109,7 @@ impl History {
             && last.open
             && last.kind == kind
             && joins(last, before, r.start, &removed, &inserted)
+            && (kind != Kind::Typing || self.joins_words || !word_after_space(before, r.start, &inserted))
         {
             match kind {
                 Kind::Typing => last.inserted.push_str(&inserted),
@@ -221,9 +228,7 @@ fn joins(last: &Step, before: &TextEdit, from: usize, removed: &str, inserted: &
     let caret_kept = !before.is_selecting() && before.head == last.after.1;
     caret_kept
         && match last.kind {
-            Kind::Typing => {
-                removed.is_empty() && from == last.at + last.inserted.len() && !word_after_space(before, from, inserted)
-            }
+            Kind::Typing => removed.is_empty() && from == last.at + last.inserted.len(),
             Kind::Backspace => inserted.is_empty() && from + removed.len() == last.at,
             Kind::Forward => inserted.is_empty() && from == last.at,
             Kind::Other => false,

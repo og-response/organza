@@ -364,7 +364,7 @@ pub fn icon(id: crate::icon::IconId) -> El {
     el
 }
 
-/// An editable text: one line, or a box of lines with [`El::multiline`].
+/// An editable text: one line, a box of lines with [`El::multiline`], or a password with [`El::password`].
 /// Its text is read with [`crate::Ui::input_text`]. It takes focus on a
 /// press, and shows the text cursor. Give it a width, as an input in a row
 /// or a column is otherwise as wide as its text.
@@ -375,6 +375,7 @@ pub fn text_input(initial: &str) -> El {
         initial: initial.to_string(),
         placeholder: None,
         multiline: false,
+        password: false,
         on_change: None,
         on_submit: None,
         enter_submits: false,
@@ -1541,6 +1542,16 @@ impl El {
     pub fn multiline(mut self) -> Self {
         if let Some(spec) = &mut self.0.input {
             spec.multiline = true;
+        }
+        self
+    }
+    /// Makes the input one for a password, which shows a dot for each `char` of its text. The text cannot be copied or
+    /// cut, moving and deleting by words go to the start or the end of it, and a double click selects all of it. A
+    /// screen reader hears of a [`crate::Role::PasswordField`], whatever role is set, and does not get the text. It is
+    /// always one line, also with [`El::multiline`]. [`crate::Ui::set_password_shown`] draws the text itself.
+    pub fn password(mut self) -> Self {
+        if let Some(spec) = &mut self.0.input {
+            spec.password = true;
         }
         self
     }

@@ -753,6 +753,73 @@ fn field_quads(u: &Ui, input: NodeId) -> Vec<Rect> {
         .collect()
 }
 
+// Dots stand for the text, and places in the dots are other bytes than places in the text.
+#[test]
+fn a_password_edits_like_an_input_whose_letters_are_dots() {
+    const LETTERS: [char; 6] = ['a', ' ', '\u{e9}', '\u{4f60}', '\u{1f600}', '\u{301}'];
+    let mut rng = Rng(73);
+    for _ in 0..200 {
+        let len = rng.below(12);
+        let text = random_text(&mut rng, len, &LETTERS);
+        let mount = |el: El| {
+            let slot = Slot::default();
+            let mut u = ui(div().size_full().child(el.w(60.).slot(&slot)));
+            let id = slot.get().unwrap();
+            u.focus(id);
+            (u, id)
+        };
+        let (mut u, id) = mount(text_input(&text).password());
+        // An input that is no password, and is told to go where a password goes in place of a word.
+        let (mut plain, plain_id) = mount(text_input(&text));
+        let host = plain.resolve(plain_id).unwrap() as usize;
+        plain.nodes[host].input.as_mut().unwrap().history = crate::history::History::new(true);
+        for _ in 0..20 {
+            let shown = rng.below(4) == 0;
+            u.set_password_shown(id, shown);
+            let motions = [
+                (Motion::Left, Motion::Left),
+                (Motion::Right, Motion::Right),
+                (Motion::Start, Motion::Start),
+                (Motion::LineEnd, Motion::LineEnd),
+                (Motion::WordLeft, Motion::Start),
+                (Motion::WordRight, Motion::End),
+            ];
+            let (motion, plain_motion) = motions[rng.below(motions.len())];
+            let extend = rng.below(2) == 0;
+            let typed = random_text(&mut rng, 2, &LETTERS);
+            let same = |command: EditCommand| (command.clone(), command);
+            let (command, plain_command) = match rng.below(8) {
+                0 | 1 => same(EditCommand::Insert(typed)),
+                2 => (EditCommand::Move(motion, extend), EditCommand::Move(plain_motion, extend)),
+                3 => (EditCommand::Delete(motion), EditCommand::Delete(plain_motion)),
+                4 => same(EditCommand::Mark { text: typed, selected: 0..9 }),
+                5 => same(EditCommand::Undo),
+                6 => same(EditCommand::Redo),
+                _ => {
+                    let (from, to) = (rng.below(20), rng.below(20));
+                    u.set_input_selection(id, from..to);
+                    plain.set_input_selection(plain_id, from..to);
+                    same(EditCommand::Unmark)
+                }
+            };
+            let what = format!("{command:?}");
+            u.edit(command);
+            plain.edit(plain_command);
+            assert_eq!(u.input_text(id), plain.input_text(plain_id), "the text after {what}");
+            assert_eq!(u.input_selection(id), plain.input_selection(plain_id), "the selection after {what}");
+            u.set_password_shown(id, false);
+            u.prepare();
+            let text = u.input_text(id).unwrap().to_string();
+            let places: Vec<usize> = text.char_indices().map(|(at, _)| at).chain([text.len()]).collect();
+            assert_eq!(u.input_stops(id), places, "the caret stands at each char of {text:?}");
+            let chosen = u.input_selection(id).unwrap();
+            assert!(places.contains(&chosen.start) && places.contains(&chosen.end), "{chosen:?} in {text:?}");
+            let caret = u.caret_rect(id).unwrap();
+            assert!(caret.x >= 0. && caret.x + caret.w <= 60.5, "{caret:?} is out of the box");
+        }
+    }
+}
+
 // df191f0: the caret after a space that hangs past a wrapped line was drawn outside the box.
 // c809514: a box that was resized lost its caret out of view.
 #[test]
