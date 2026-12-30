@@ -50,9 +50,8 @@ app. Speed claims are measured.
   and Tab scroll both axes, and the differential fuzz covers them
 - Keyboard focus with focus rings, key and wheel handlers, drag
 - Drag and drop: a value carried between nodes (`drag_value`, `on_drop`,
-  `on_drop_over`), and files dragged in from the system on macOS, Windows and
-  X11 (tested headless, not yet with a real drag; no file events on Wayland).
-  No drag preview picture yet
+  `on_drop_over`), and files dragged in from the system and out to it on macOS,
+  Windows, X11 and Wayland. No drag preview picture yet
 - Overlays anchored to a node: they follow it and stay in the window
 - A change of the code on the page of the running app, with its state (`organza-reload`)
 - An inspector, and an MCP server by which an AI agent uses the running app (`organza-devtools`)

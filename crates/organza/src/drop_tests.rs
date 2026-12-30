@@ -878,6 +878,24 @@ fn a_drag_without_files_waits_outside_and_comes_back() {
 }
 
 #[test]
+fn a_fast_pointer_takes_files_out_with_its_first_move() {
+    let (mut ui, source, got) = outgoing(&["/a"]);
+    down(&mut ui, Point { x: 10., y: 10. });
+    ui.dispatch(Event::MouseExit);
+    assert_eq!((ui.take_files_out(), ui.dragged()), (None, None), "nothing says how far it moved");
+    move_to(&mut ui, outside());
+    assert_eq!((ui.take_files_out(), ui.dragged()), (Some(paths(&["/a"])), Some(source)));
+    ui.files_out_ended();
+    assert_eq!(heard(&got), ["asked", "end"]);
+
+    down(&mut ui, Point { x: 10., y: 10. });
+    ui.dispatch(Event::MouseExit);
+    up(&mut ui, outside());
+    move_to(&mut ui, over_target());
+    assert_eq!((ui.take_files_out(), ui.dragged()), (None, None), "the button is up");
+}
+
+#[test]
 fn escape_ends_a_drag_outside_until_the_system_has_it() {
     let (mut ui, source, _) = outgoing(&["/a"]);
     carry(&mut ui, outside());

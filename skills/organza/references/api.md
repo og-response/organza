@@ -233,6 +233,7 @@ A description of a node and its children, mounted once with `Ui::append`.
 - `.on_move(f: impl FnMut(&mut Ui, NodeId, Point))` Calls `f` at each move of the pointer over the node or a node under it, with the point in the node's border box: for what follows the pointer, such as the values of a chart at the place under it.
 - `.on_focus_visible(f: impl FnMut(&mut Ui, NodeId, bool))` Calls `f` with true when the node, or one in it, begins to show that it has the focus, and with false when that ends.
 - `.drag_value<T: 'static>(value: T)` Lets a press on the node, or on a node under it that has no value of its own, carry `value` once the pointer moves more than 4 logical pixels.
+- `.on_drag_out(f: impl FnMut(&mut Ui, NodeId))` Lets the value of `El::drag_value` go on outside of the window, as files that the system drags for other applications.
 - `.on_drop<T: 'static>(f: impl FnMut(&mut Ui, NodeId, &T, DropEvent))` Calls `f` with a value of type `T` that is let go over the node, and with the point of the drop.
 - `.on_drop_over(f: impl FnMut(&mut Ui, NodeId, bool))` Calls `f` with true when a value or files that the node takes come over it, and with false when they leave, are dropped or the drag ends.
 - `.placeholder(s: &str)` The text shown while the input is empty, at half opacity.
@@ -275,6 +276,7 @@ A retained tree of nodes built from `El`s, laid out, encoded into GPU instances 
 - `.files_over(&mut self, pos: Point, files: &[PathBuf]) -> bool` Files are held over the window at `pos`.
 - `.files_exit(&mut self)` The files left the window, or the system ended the drag.
 - `.files_drop(&mut self, pos: Point, files: Vec<PathBuf>) -> bool` The files were let go at `pos`.
+- `.drag_files_out(&mut self, files: Vec<PathBuf>) -> bool` Has the dragged value go on outside of the window as `files`, whole paths, which the system then drags for other applications.
 - `.dragged(&self) -> Option<NodeId>` The node whose value is being carried now, or None when no value is, including when only files are over the window.
 - `.choose_files(&mut self, dialog: FileDialog, chosen: impl FnOnce(&mut Ui, Vec<PathBuf>))` Shows a dialog of the system, and runs `chosen` with what the user chose: one path, or more with `FileDialog::open_many`, or none when the dialog was cancelled or could not be shown.
 - `.focus(&mut self, id: NodeId)` Gives the focus to `id`, if it can take it.

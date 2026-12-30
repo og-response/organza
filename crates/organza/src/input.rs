@@ -392,7 +392,7 @@ impl Ui {
                 self.wake_shaders();
                 let cancelled = self.leave_value();
                 // A value that goes on outside may come back.
-                let ended = !self.value_dragged() && self.end_node_drag(self.node_drag_at);
+                let ended = !self.holds_value() && self.end_node_drag(self.node_drag_at);
                 self.release_drag();
                 let released = self.set_active_node(NONE);
                 let hovered = self.update_hover();

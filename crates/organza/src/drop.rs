@@ -195,6 +195,11 @@ impl Ui {
         }
     }
 
+    /// Whether a value is held: it is dragged, or a move would start that.
+    pub(crate) fn holds_value(&self) -> bool {
+        matches!(self.carry.held, Held::Value { .. })
+    }
+
     /// Whether the system drags files in the place of the value.
     pub(crate) fn is_with_system(&self) -> bool {
         self.whereabouts() == Some(Whereabouts::WithSystem)
@@ -266,14 +271,15 @@ impl Ui {
     }
 
     /// The pointer left the window. A drag ends as [`Ui::cancel_drag`] ends
-    /// it, unless it can go on outside, and a press that has not moved far
-    /// enough is forgotten. Returns whether a drag was running.
+    /// it, unless it can go on outside. A press that has not moved far enough is
+    /// forgotten, unless its value could go out: a fast pointer is outside
+    /// before it is seen to move. Returns whether a drag was running.
     pub(crate) fn leave_value(&mut self) -> bool {
         let dragged = self.value_dragged();
         if dragged && self.go_out() {
             return true;
         }
-        if matches!(self.carry.held, Held::Value { .. }) {
+        if matches!(self.carry.held, Held::Value { source, .. } if dragged || !self.goes_out(source)) {
             self.clear_carry();
         }
         dragged
@@ -505,6 +511,11 @@ impl Ui {
         let Held::Value { source, started: true, whereabouts: Whereabouts::Inside, .. } = self.carry.held else {
             return false;
         };
+        self.goes_out(source)
+    }
+
+    /// Whether what is dragged from `source` can go on outside of the window.
+    fn goes_out(&self, source: NodeId) -> bool {
         let source = self.resolve(source).map(|n| &self.nodes[n as usize]);
         self.carry.drags_out && source.and_then(drops_of).is_some_and(|d| d.out.is_some())
     }
