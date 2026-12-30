@@ -21,6 +21,26 @@ pub(crate) fn count(s: &[u8], at: usize, is: impl Fn(u8) -> bool) -> usize {
     n
 }
 
+/// How many bytes there are from `at` to the first that is as `is` asks, or to the end. It looks at sixteen at once, so
+/// it is for texts and not for the few bytes of a mark. `is` has no branch, which lets the compiler do so.
+pub(crate) fn count_until(s: &[u8], at: usize, is: impl Fn(u8) -> bool) -> usize {
+    let rest = s.get(at..).unwrap_or_default();
+    let mut n = 0;
+    while let Some(chunk) = rest[n..].first_chunk::<16>() {
+        let found = chunk.map(|b| u8::from(is(b)));
+        let found = u128::from_le_bytes(found);
+        if found != 0 {
+            n += found.trailing_zeros() as usize / 8;
+            work::add(n + 1);
+            return n;
+        }
+        n += 16;
+    }
+    n += rest[n..].iter().take_while(|&&b| !is(b)).count();
+    work::add(n + 1);
+    n
+}
+
 /// How many bytes at the end of `s` are as `is` asks.
 pub(crate) fn count_back(s: &[u8], is: impl Fn(u8) -> bool) -> usize {
     let n = s.iter().rev().take_while(|&&b| is(b)).count();

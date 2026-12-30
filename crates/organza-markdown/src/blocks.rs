@@ -4,7 +4,9 @@
 use std::ops::Range;
 
 use crate::links::Links;
-use crate::scan::{HtmlEnd, address, count, count_back, find, html_block, html_tag, is_blank, is_space, label, title};
+use crate::scan::{
+    HtmlEnd, address, count, count_back, count_until, find, html_block, html_tag, is_blank, is_space, label, title,
+};
 use crate::scan::{trim, trim_end, unescape};
 use crate::work;
 
@@ -124,7 +126,7 @@ impl Blocks {
         self.quotes.clear();
         self.depth = 0;
         work::add(text.len() - from);
-        let returns = text.as_bytes()[from..].contains(&b'\r');
+        let returns = from + count_until(text.as_bytes(), from, |b| b == b'\r') < text.len();
         let mut pass = Pass {
             text,
             bytes: text.as_bytes(),
@@ -203,8 +205,7 @@ impl Pass<'_> {
             let both = self.bytes[end..].starts_with(b"\r\n");
             return Line { start, end, next: (end + 1 + usize::from(both)).min(len) };
         }
-        let end = self.text[start..].find('\n').map_or(len, |i| start + i);
-        work::add(end - start + 1);
+        let end = start + count_until(self.bytes, start, |b| b == b'\n');
         Line { start, end, next: (end + 1).min(len) }
     }
 
@@ -661,21 +662,26 @@ impl Pass<'_> {
                 *added += 1;
             }
             let start = at;
-            while at < end && (self.bytes[at] != b'|' || self.bytes[at - 1] == b'\\') {
+            let mut has_bar = false;
+            loop {
+                at += count_until(&self.bytes[..end], at, |b| b == b'|');
+                if at == end || self.bytes[at - 1] != b'\\' {
+                    break;
+                }
+                has_bar = true;
                 at += 1;
             }
-            work::add(at - start + 1);
-            let cell = self.cell(start, at);
+            let cell = self.cell(start, at, has_bar);
             self.out.events.push(Event::Cell(cell));
         }
         self.out.events.push(Event::End);
     }
 
-    /// The text of a cell. A `|` in it has a `\` before it, which is no part of the text.
-    fn cell(&mut self, start: usize, end: usize) -> Piece {
+    /// The text of a cell. A `|` in it, if it `has_bar`, has a `\` before it, which is no part of the text.
+    fn cell(&mut self, start: usize, end: usize, has_bar: bool) -> Piece {
         let text = trim_end(&self.text[start..end]);
         work::add(text.len());
-        if !text.contains("\\|") {
+        if !has_bar {
             return Piece { start, end: start + text.len(), joined: false };
         }
         let joined = &mut self.out.joined;

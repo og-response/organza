@@ -9,7 +9,9 @@ use std::rc::Rc;
 use crate::blocks::KEPT;
 use crate::chars::{Chars, entity, is_punctuation};
 use crate::links::{Links, TopBlock};
-use crate::scan::{address, autolink, count, count_back, find, html_tag, is_space, label, title, trim_end, unescape};
+use crate::scan::{
+    address, autolink, count, count_back, count_until, find, html_tag, is_space, label, title, trim_end, unescape,
+};
 use crate::work;
 
 /// A run of text with one style.
@@ -102,6 +104,11 @@ impl Reader {
     /// The runs of `text`, which is in `block`.
     pub fn runs(&mut self, text: &str, links: &mut Links, block: TopBlock) -> Vec<Inline> {
         self.read(text, links, block);
+        // Most texts have one style and one line.
+        if let [Part::Text(from, to)] = self.parts[..] {
+            work::add(to - from);
+            return vec![Inline { text: text[from..to].into(), ..Inline::default() }];
+        }
         self.write(text, " ");
         // The list that is given out has no room to spare: most texts have one run, and are kept for long.
         let mut runs = Vec::with_capacity(self.writer.runs.len());
@@ -553,26 +560,16 @@ fn start_of_text(bytes: &[u8], at: usize) -> usize {
     at + count(bytes, at, |b| matches!(b, b' ' | b'\t'))
 }
 
-/// The first byte from `at` on that can mean something else than itself, or the end of the text.
+/// The first byte from `start` on that can mean something else than itself, or the end of the text.
 fn next_special(bytes: &[u8], start: usize) -> usize {
-    fn is_special(b: u8) -> bool {
-        // They are compared without a branch, which lets the compiler do many at once.
-        (b == b'\n')
-            | (b == b'&')
-            | (b == b'*')
-            | (b == b'<')
-            | (b.wrapping_sub(b'[') < 3)
-            | (b.wrapping_sub(b'_') < 2)
-            | (b == b'~')
-    }
-    let mut at = start;
-    while let Some(chunk) = bytes[at..].first_chunk::<16>() {
-        if chunk.iter().fold(false, |any, &b| any | is_special(b)) {
-            break;
-        }
-        at += 16;
-    }
-    at += count(bytes, at, |b| !is_special(b));
-    work::add(at - start);
-    at
+    start
+        + count_until(bytes, start, |b| {
+            (b == b'\n')
+                | (b == b'&')
+                | (b == b'*')
+                | (b == b'<')
+                | (b.wrapping_sub(b'[') < 3)
+                | (b.wrapping_sub(b'_') < 2)
+                | (b == b'~')
+        })
 }

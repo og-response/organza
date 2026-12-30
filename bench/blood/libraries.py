@@ -4,7 +4,7 @@
     python3 bench/blood/libraries.py --blood path/to/blood --source path/to/blood --benchmarks path/to/blood-benchmarks
 
 `--source` is a checkout of https://github.com/anomalyco/blood at the version of the compiler, as the
-libraries are packages of it. The programs, their arguments and their inputs are those of
+libraries are packages of it. Organza's own reader of Markdown, `markdown.rs`, stands beside them. The programs, their arguments and their inputs are those of
 blood-benchmarks, with ten times as many turns for the expressions; only the runs are ours. Both programs do the same work with the same input, one at a
 time and in turn. The crates are built as `cargo build --release` does, at the versions pinned there.
 """
@@ -20,10 +20,11 @@ import tempfile
 import time
 import urllib.request
 
-from languages import CPU, EXE, call, cell, environment, first, mean, middle, run
+from languages import CPU, EXE, HERE, RUST, call, cell, environment, first, mean, middle, run
 
 NAMES = "Sherlock|Holmes|Watson|Irene|Adler|Inspector|Lestrade"
 WARM = 1
+OURS = "organza-markdown"
 
 
 def fetch(url, to):
@@ -113,6 +114,9 @@ def markdown(args, work, env):
                              [("md.Out.new(", "Vec.with_capacity<u8>("), ("md.Out", "Vec<u8>")])
     programs["rust: pulldown-cmark"] = rust_program(suite / "rust-pulldown", "md_pulldown", work, env)
     programs["rust: comrak"] = rust_program(suite / "rust-comrak", "md_comrak", work, env)
+    # The reader that `organza-markdown` draws from. It reads no pictures, and tables and `~~` in addition.
+    programs[OURS] = work / f"organza-markdown{EXE}"
+    call([*RUST, HERE / "markdown.rs", "-o", programs[OURS]], work, env)
     jobs = [("fifteen real documents", "documents.md"), ("the text of the specification", "spec.md")]
     return {f"markdown: {what}": {v: [p, "commonmark", data / file] for v, p in programs.items()} for what, file in jobs}
 
@@ -153,7 +157,7 @@ def main():
                             runs[variant].append(result)
                 raw[what] = runs
                 answers = {r["answer"] for results in runs.values() for r in results}
-                rust = min(middle(runs[v], "wall") for v in names if v not in ours)
+                rust = min(middle(runs[v], "wall") for v in names if v not in ours and v != OURS)
                 ratio = rust / middle(runs["blood"], "wall") if "blood" in runs else float("nan")
                 ratios += [ratio] if "blood" in runs else []
                 lines.append(f"| {what.split(': ', 1)[1]} | " + " | ".join(cell(runs[v], "wall") if v in runs else "-" for v in names)
