@@ -159,6 +159,20 @@ fn a_blur_follows_the_size_of_the_window_and_its_scale() {
 }
 
 #[test]
+fn a_turned_blur_shows_what_is_behind_it_where_that_lies() {
+    let page = |degrees| ui(bars(12.).child(glass(30., 10., 80., 40., 4.).rotate(degrees)), 160., 60., 1.);
+    for software in [false, true] {
+        let draw = |degrees| renderer_on(software, Redraw::Whole).capture(&page(degrees), 160, 60).unwrap();
+        let (upright, turned) = (draw(0.), draw(180.));
+        for x in 45..95 {
+            // The region of a turned box is a pixel larger on each side, which the middle does not see.
+            let [a, b] = [&upright, &turned].map(|bytes| pixel(bytes, 160, x, 30)[1]);
+            assert!(a.abs_diff(b) <= 3, "software {software}, at {x}: {a} and {b}");
+        }
+    }
+}
+
+#[test]
 fn only_a_page_with_a_blur_has_textures_for_it() {
     let slot = Slot::default();
     let mut ui = ui(bars(10.).child(glass(10., 10., 50., 30., 0.).slot(&slot)), 200., 100., 1.);

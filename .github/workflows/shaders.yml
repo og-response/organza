@@ -1,0 +1,21 @@
+name: shaders
+# For the time of this branch: the bytecode of shader.hlsl needs the compiler of Windows.
+on:
+  push:
+    branches: [orca/project-thread-myq1k8]
+    paths: [.github/workflows/shaders.yml]
+permissions:
+  contents: read
+jobs:
+  dxbc:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - shell: bash
+        env:
+          ORGANZA_WRITE_SHADERS: 1
+        run: |
+          cargo test -p organza-windows --lib the_bytecode_is_made
+          cd crates/organza-windows/src/shaders
+          for f in *.dxbc; do echo "@@$f@@$(base64 -w0 "$f")@@"; done

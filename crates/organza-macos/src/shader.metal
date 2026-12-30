@@ -239,9 +239,6 @@ vertex VOut vs(uint vid [[vertex_id]], uint iid [[instance_id]],
         bool cuts = any(o.clip.xy > box.xy - 2.0 * px) || any(o.clip.zw < box.xy + box.zw + 2.0 * px);
         o.kind = i.kind | (cuts ? 256u : 0u);
         o.uv = (i.data.xy + local / max(box.zw, float2(1e-6)) * i.data.zw) / atlas_size;
-        if (i.kind == 11) {
-            o.uv = (p - u.b.yz) * u.c.x;
-        }
         return o;
     }
     float4 device_box = (u.a.zwzw + float4(box.xy, box.xy + box.zw) * zoom) * u.b.x;
@@ -256,10 +253,6 @@ vertex VOut vs(uint vid [[vertex_id]], uint iid [[instance_id]],
         o.local = (p / u.b.x - u.a.zw) / zoom - box.xy;
         o.world = box.xy + o.local;
         o.uv = (i.data.xy + o.local / max(box.zw, float2(1e-6)) * i.data.zw) / atlas_size;
-    }
-    if (i.kind == 11) {
-        // The pixel of the blurred picture.
-        o.uv = (p - u.b.yz) * u.c.x;
     }
     return o;
 }
@@ -405,7 +398,8 @@ static inline float4 shade(VOut in, texture2d<float> atlas, texture2d<float> pic
         constexpr sampler s(filter::linear, address::clamp_to_edge);
         float coverage = box_coverage(in, in.local - in.size * 0.5, in_scale);
         float2 whole = float2(picture.get_width(), picture.get_height());
-        return picture.sample(s, in.uv / whole) * (coverage * in_color.a);
+        // By the place on the screen: what is behind lies flat there, however the box is turned.
+        return picture.sample(s, (in.pos.xy - u.b.yz) * u.c.x / whole) * (coverage * in_color.a);
     }
     if (has(9) && kind == 9) {
         float coverage = inset_shadow(in, in_scale);

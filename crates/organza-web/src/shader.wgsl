@@ -127,10 +127,6 @@ fn placed(i: Instance, box: vec4<f32>, local: vec2<f32>, p: vec2<f32>, px: f32) 
     let from_centre = select(local - 0.5 * box.zw, box.xy + local, i.kind >= 3u && i.kind <= 5u);
     let in_atlas = (i.data.xy + share * i.data.zw) * side;
     o.at = vec4<f32>(from_centre, select(in_atlas, mix(i.data.xy, i.data.zw, share), i.kind == 7u));
-    if (i.kind == 11u) {
-        // The pixel of the blurred picture.
-        o.at = vec4<f32>(from_centre, (p - call.atlas.zw) * call.target_size.w);
-    }
     o.box = vec4<f32>(0.5 * box.zw, i.border, call.target_size.z * call.place.z);
     o.radii = i.data;
     o.kind = i.kind;
@@ -138,6 +134,10 @@ fn placed(i: Instance, box: vec4<f32>, local: vec2<f32>, p: vec2<f32>, px: f32) 
     let edge = max(max(max(i.data.x, i.data.y), max(i.data.z, i.data.w)), i.border);
     o.inner = select(vec2<f32>(-1.0), 0.5 * box.zw - edge - 0.6 * px, i.kind == 0u);
     o.extra = i.rect;
+    if (i.kind == 11u) {
+        // The pixel of the target at the corner of the blurred picture, and how many of its pixels one is wide.
+        o.extra = vec4<f32>(call.atlas.zw, call.target_size.w, 0.0);
+    }
     return o;
 }
 
@@ -391,7 +391,8 @@ fn shade(v: Pixel) -> vec4<f32> {
     }
     if (has(11u) && v.kind == 11u) {
         // What is behind the box, blurred.
-        let blurred = textureSampleLevel(picture, linear_clamp, v.at.zw / vec2<f32>(textureDimensions(picture)), 0.0);
+        let from_corner = (v.pos.xy - v.extra.xy) * v.extra.z;
+        let blurred = textureSampleLevel(picture, linear_clamp, from_corner / vec2<f32>(textureDimensions(picture)), 0.0);
         return blurred * (box_coverage(v) * v.color.a);
     }
     if (has(9u) && v.kind == 9u) {
