@@ -10,19 +10,23 @@ use std::rc::{Rc, Weak};
 pub(crate) struct Kept<S, W> {
     data: S,
     shown_by: RefCell<Weak<W>>,
-    /// Lives as long as the app has a handle.
-    held: RefCell<Weak<()>>,
-    /// How often it was drawn, or changed by the app.
-    uses: Cell<usize>,
+    /// Whether a view made it while it drew.
+    made_in_draw: bool,
+    draws: Cell<usize>,
     /// The widget that took over what the app gave to this one.
     became: OnceCell<Rc<Kept<S, W>>>,
 }
 
 impl<S, W> Kept<S, W> {
-    /// Whether this widget can take over what the app gave to `next`, which a view drew in its place: when `next` is the
-    /// same one, or when it is new and the app has no handle to this one. Two that the app keeps have nodes of their own.
+    /// Whether this widget goes on as `next`, which a view drew in its place: when `next` is the same one, or when the view
+    /// makes the widget anew each time that it draws. Those that the app keeps have nodes of their own.
     pub fn fits(&self, next: &Kept<S, W>) -> bool {
-        std::ptr::eq(self, next) || self.held.borrow().strong_count() == 0 && next.uses.get() == 1
+        std::ptr::eq(self, next) || self.is_of_one_draw() && next.is_of_one_draw()
+    }
+
+    /// Whether a view made it and drew it in the same go, and never again.
+    fn is_of_one_draw(&self) -> bool {
+        self.made_in_draw && self.draws.get() == 1
     }
 
     /// Goes on in `page` after a view drew it again as `next`. Returns whether that is another one, and what the app gave
@@ -31,7 +35,6 @@ impl<S, W> Kept<S, W> {
         self.shown_by.replace(Rc::downgrade(page));
         let is_other = !Rc::ptr_eq(self, next);
         if is_other {
-            self.held.replace(next.held.borrow().clone());
             next.became.get_or_init(|| self.clone());
         }
         is_other
@@ -47,39 +50,34 @@ impl<S, W> Deref for Kept<S, W> {
 }
 
 /// A handle of the app to a widget. A clone is one to the same widget.
-pub(crate) struct Handle<S, W> {
-    kept: Rc<Kept<S, W>>,
-    _held: Rc<()>,
-}
+pub(crate) struct Handle<S, W>(Rc<Kept<S, W>>);
 
 impl<S, W> Handle<S, W> {
     /// The first handle to a new widget.
     pub fn new(data: S) -> Handle<S, W> {
-        let held = Rc::new(());
-        let kept = Kept {
+        Handle(Rc::new(Kept {
             data,
             shown_by: RefCell::default(),
-            held: RefCell::new(Rc::downgrade(&held)),
-            uses: Cell::new(0),
+            made_in_draw: organza::is_drawing(),
+            draws: Cell::new(0),
             became: OnceCell::new(),
-        };
-        Handle { kept: Rc::new(kept), _held: held }
+        }))
     }
 
-    /// A handle for a call of the app. It does not count as one that the app has: a view that makes the widget anew may
-    /// draw while the call runs.
-    pub fn lent(kept: &Rc<Kept<S, W>>) -> Handle<S, W> {
-        Handle { kept: kept.clone(), _held: Rc::default() }
+    /// Another handle to `kept`.
+    pub fn to(kept: &Rc<Kept<S, W>>) -> Handle<S, W> {
+        Handle(kept.clone())
     }
 
     /// The widget.
     pub fn get(&self) -> &Rc<Kept<S, W>> {
-        self.kept.became.get().unwrap_or(&self.kept)
+        self.0.became.get().unwrap_or(&self.0)
     }
 
     /// The state for new nodes, which `make` makes. They show the widget from now on.
     pub fn draw(&self, make: impl FnOnce(Rc<Kept<S, W>>) -> W) -> Rc<W> {
-        let kept = self.count_use();
+        let kept = self.get();
+        kept.draws.set(kept.draws.get().saturating_add(1));
         let page = Rc::new(make(kept.clone()));
         kept.shown_by.replace(Rc::downgrade(&page));
         page
@@ -88,20 +86,13 @@ impl<S, W> Handle<S, W> {
     /// The state of the nodes that show the widget, for a change by the app. When it is on no page, `make` makes one
     /// without nodes.
     pub fn page(&self, make: impl FnOnce(Rc<Kept<S, W>>) -> W) -> Rc<W> {
-        let kept = self.count_use();
-        let page = kept.shown_by.borrow().upgrade();
-        page.unwrap_or_else(|| Rc::new(make(kept.clone())))
-    }
-
-    fn count_use(&self) -> &Rc<Kept<S, W>> {
-        let kept = self.get();
-        kept.uses.set(kept.uses.get().saturating_add(1));
-        kept
+        let page = self.get().shown_by.borrow().upgrade();
+        page.unwrap_or_else(|| Rc::new(make(self.get().clone())))
     }
 }
 
 impl<S, W> Clone for Handle<S, W> {
     fn clone(&self) -> Handle<S, W> {
-        Handle { kept: self.kept.clone(), _held: self._held.clone() }
+        Handle::to(&self.0)
     }
 }

@@ -8,7 +8,7 @@
 //! an input, a list's rows, an open menu.
 
 use std::any::Any;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::hash::{BuildHasher, BuildHasherDefault, Hash};
 use std::num::NonZeroU64;
 use std::rc::Rc;
@@ -84,6 +84,34 @@ impl Place {
     }
 }
 
+thread_local! {
+    /// How many views are drawing: one may draw another.
+    static DRAWING: Cell<usize> = const { Cell::new(0) };
+}
+
+/// Whether a [`View`] is drawing now. What is made then is made anew at each redraw. A widget with a handle asks for it,
+/// to tell such a one from one that the app keeps.
+#[doc(hidden)]
+pub fn is_drawing() -> bool {
+    DRAWING.get() > 0
+}
+
+/// Lasts as long as a view draws, also when that panics.
+struct Drawing;
+
+impl Drawing {
+    fn begin() -> Drawing {
+        DRAWING.set(DRAWING.get() + 1);
+        Drawing
+    }
+}
+
+impl Drop for Drawing {
+    fn drop(&mut self) {
+        DRAWING.set(DRAWING.get() - 1);
+    }
+}
+
 /// A view without the type of its state. The page reaches the code that compares descriptions through this alone, so a
 /// program without a view does not hold it.
 pub(crate) trait Drawn {
@@ -100,6 +128,7 @@ impl<S: 'static> Drawn for Held<S> {
         let view = View(self.clone());
         // Taken out first, as it may be replaced while it runs.
         let draw = self.draw.borrow().clone();
+        let _drawing = Drawing::begin();
         draw(&self.state.borrow(), &view)
     }
 

@@ -762,3 +762,27 @@ fn a_view_without_handlers_stays_as_long_as_it_is_in_the_page() {
     drop(ui);
     assert!(other.upgrade().is_none());
 }
+
+#[test]
+fn it_is_known_whether_a_view_is_drawing() {
+    let told = Rc::new(RefCell::new(Vec::new()));
+    let (inner, outer) = (told.clone(), told.clone());
+    let inner = View::new((), move |_: &(), _: &View<()>| {
+        inner.borrow_mut().push(crate::is_drawing());
+        div()
+    });
+    let view = View::new(0, move |&n: &i32, _: &View<i32>| {
+        assert!(n < 1, "it draws no more");
+        outer.borrow_mut().push(crate::is_drawing());
+        div().child(inner.el())
+    });
+    assert!(!crate::is_drawing());
+    let mut ui = ui(view.el());
+    assert!(!crate::is_drawing());
+    assert_eq!(*told.borrow(), [true, true]);
+    view.update(&mut ui, |n| *n += 1);
+    let drawn = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        ui.prepare();
+    }));
+    assert!(drawn.is_err() && !crate::is_drawing(), "also after a panic");
+}

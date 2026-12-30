@@ -230,8 +230,8 @@ Good to know:
 - Style the element that `draw` returns. `View::el` takes only a `slot` and a `key`.
 - A view belongs to the page of one window. For two windows make two views that share their data in an `Rc`.
 - Make a handle such as `theme.toasts()` once, outside of `draw`, and clone it in. A `theme.table` or `theme.tree` may be made
-  in `draw`: it keeps the selection, the widths and its place, and shows the new rows. When a handler of the page uses the
-  table too, make that once as well.
+  in `draw`: it keeps the selection, the widths and its place, and shows the new rows. Make one that the app keeps, such as
+  one for each tab, outside of `draw`: then each has its own.
 - For 100,000 rows use a [list](#lists), a table or a tree. `draw` describes everything that it returns.
 
 A widget of your own that remembers something, such as whether it is open, keeps it in a `Local`. The state of the page need

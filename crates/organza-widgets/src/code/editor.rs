@@ -297,8 +297,9 @@ impl CodeEditor {
 
     /// Gives the editor the keyboard.
     pub fn focus(&self, ui: &mut Ui) {
-        let page = self.page();
+        // This may put it on the page.
         ui.layout();
+        let page = self.page();
         page.update(ui);
         if let Some(input) = page.input.get() {
             ui.focus(input);
@@ -553,8 +554,6 @@ impl State {
     /// Makes the nodes in the code: the box behind the line of the caret, and the input.
     fn furnish(self: &Rc<Self>, ui: &mut Ui) -> Option<Rows> {
         let body = self.body.get()?;
-        // What an input method composed in another input stays as it is.
-        self.buffer().composing = None;
         let (theme, options, line) = (self.theme(), self.options(), self.line());
         let current = div().slot(&self.current).absolute().left(0.).right(0.).h(line).bg(theme.hover).ignore_pointer();
         let (edits, keys, leaves) = (self.clone(), self.clone(), self.clone());
@@ -601,6 +600,10 @@ impl State {
         // While the rows change, the view tells of its new size once more.
         let Ok(mut rows) = self.rows.try_borrow_mut() else { return };
         if rows.is_none() {
+            if self.input.get().is_none() {
+                // What an input method composed on the page before stays as it is.
+                self.buffer().composing = None;
+            }
             *rows = self.furnish(ui);
             if let Some(rows) = rows.as_mut() {
                 self.fit(ui, rows);
@@ -768,7 +771,7 @@ impl State {
 
     fn tell(self: &Rc<Self>, ui: &mut Ui) {
         if let Some(on_change) = &*self.source.on_change.borrow() {
-            on_change.call(ui, CodeEditor(Handle::lent(&self.source)));
+            on_change.call(ui, CodeEditor(Handle::to(&self.source)));
         }
     }
 

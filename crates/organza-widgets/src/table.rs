@@ -333,16 +333,12 @@ impl State {
         if column + 1 == self.source.columns.len() { el.flex_1().min_w(width) } else { el.flex_shrink_0().w(width) }
     }
 
+    /// Gives `column` a width, in the titles and in every row that is a node.
     fn resize(&self, ui: &mut Ui, column: usize, width: f32) {
         let width = width.round().max(LEAST);
-        if self.source.widths[column].replace(width) != width {
-            self.fit(ui, column);
+        if self.source.widths[column].replace(width) == width {
+            return;
         }
-    }
-
-    /// Gives `column` its width, in the titles and in every row that is a node.
-    fn fit(&self, ui: &mut Ui, column: usize) {
-        let width = self.source.widths[column].get();
         let last = column + 1 == self.source.columns.len();
         let set = |ui: &mut Ui, id: NodeId| {
             ui.set_style(id, |s| {
@@ -423,7 +419,7 @@ impl State {
 impl Lasting for State {
     fn fits(&self, next: &Self) -> bool {
         let (this, new) = (&self.source, &next.source);
-        self.source.fits(&next.source)
+        this.fits(new)
             && this.columns == new.columns
             && this.on_sort.borrow().is_some() == new.on_sort.borrow().is_some()
     }
@@ -441,9 +437,6 @@ impl Lasting for State {
             rows::renew(&**self, ui, next);
         }
         rows::reset(self, ui, new.listing.count(), this.listing.at());
-        // The titles were drawn as those of `next`.
-        (0..this.columns.len()).for_each(|column| self.fit(ui, column));
-        self.mark_titles(ui);
     }
 }
 
@@ -741,27 +734,64 @@ mod tests {
     }
 
     #[test]
-    fn a_table_that_takes_the_place_of_one_that_the_app_dropped_goes_on_and_has_a_handle() {
-        let view = View::new(wide("a"), |table: &Table, _: &View<Table>| {
+    fn a_table_in_the_place_of_one_that_the_app_dropped_has_nothing_of_it() {
+        let view = View::new(vec![wide("a"), wide("b")], |tables: &Vec<Table>, _: &View<Vec<Table>>| {
+            div().flex_col().size_full().child(tables[0].el().h(200.))
+        });
+        let mut ui = ui_with(view.el());
+        used(&mut ui, &view.read(|tables| tables[0].clone()));
+        // The user closes the first of two tabs, and the second was never open. Then a new one takes its place.
+        for name in ["b", "c"] {
+            view.update(&mut ui, |tables| {
+                tables.remove(0);
+                tables.push(wide("c"));
+            });
+            settle(&mut ui);
+            let table = view.read(|tables| tables[0].clone());
+            assert_eq!(table.selected(), None);
+            assert_eq!(look(&ui), look(&page(&wide(name))));
+            used(&mut ui, &table);
+        }
+    }
+
+    #[test]
+    fn a_table_that_a_view_makes_once_and_draws_again_is_one_that_the_app_keeps() {
+        let made = RefCell::new([None, None]);
+        let view = View::new(0, move |&at: &usize, _: &View<usize>| {
+            let table = made.borrow_mut()[at].get_or_insert_with(|| wide(["a", "b"][at])).clone();
             div().flex_col().size_full().child(table.el().h(200.))
         });
         let mut ui = ui_with(view.el());
-        used(&mut ui, &view.read(Table::clone));
         view.update(&mut ui, |_| ());
         settle(&mut ui);
-        let [before, after] = [0, 1].map(|now| {
-            if now == 1 {
-                let new = wide("a");
-                view.update(&mut ui, move |table| *table = new);
-                settle(&mut ui);
-            }
-            look(&ui)
+        click(&mut ui, point(20., 60.));
+        let before = look(&ui);
+        view.update(&mut ui, |at| *at = 1);
+        settle(&mut ui);
+        assert_eq!(look(&ui), look(&page(&wide("b"))));
+        view.update(&mut ui, |at| *at = 0);
+        settle(&mut ui);
+        assert_eq!(look(&ui), before);
+    }
+
+    #[test]
+    fn a_table_that_a_view_makes_anew_goes_on_also_when_a_handler_of_the_page_uses_it() {
+        let view = View::new(0, |_: &usize, _: &View<usize>| {
+            let table = wide("a");
+            let used = table.clone();
+            let clear = div().w(40.).h(20.).on_click(move |ui, _| used.select(ui, None));
+            div().flex_col().size_full().child(table.el().h(200.)).child(clear)
         });
-        assert_eq!(after, before);
-        let table = view.read(Table::clone);
-        assert_eq!(table.selected(), Some(40));
-        table.select(&mut ui, Some(41));
-        assert!(rows(&ui).iter().any(|n| n.label == "a41 a41" && n.selected), "the new handle is that of what is seen");
+        let mut ui = ui_with(view.el());
+        click(&mut ui, point(20., 60.));
+        for _ in 0..3 {
+            view.update(&mut ui, |n| *n += 1);
+            settle(&mut ui);
+            assert!(rows(&ui)[0].selected);
+        }
+        click(&mut ui, point(20., 210.));
+        settle(&mut ui);
+        assert!(rows(&ui).iter().all(|n| !n.selected), "the handler has the table that is seen");
     }
 
     #[test]

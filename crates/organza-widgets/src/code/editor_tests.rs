@@ -486,3 +486,86 @@ fn an_editor_that_a_view_makes_anew_while_the_user_types_goes_on_and_answers_to_
     ui.prepare();
     assert_eq!((drawn_line(&ui, &editor(), 0).as_str(), view.read(|&n| n)), ("ab", 4));
 }
+
+#[test]
+fn an_editor_that_a_view_makes_anew_keeps_what_is_typed_also_when_a_button_uses_it() {
+    let saved = Rc::new(RefCell::new(String::new()));
+    let save = saved.clone();
+    let view = View::new(0, move |_: &usize, _: &View<usize>| {
+        let editor = Theme::light().code_editor("rust", "ab");
+        let (used, save) = (editor.clone(), save.clone());
+        let button = div().w(40.).h(20.).on_press(move |_, _, _| {
+            save.replace(used.text());
+            true
+        });
+        div().flex_col().child(editor.el().w(300.).h(200.)).child(button)
+    });
+    let mut ui = ui_with(view.el());
+    click(&mut ui, point(60., 12.));
+    for letter in ["x", "y", "z"] {
+        insert(&mut ui, letter);
+        view.update(&mut ui, |n| *n += 1);
+        settle(&mut ui);
+    }
+    click(&mut ui, point(20., 210.));
+    assert_eq!(saved.borrow().len(), 5, "{:?}", saved.borrow());
+    assert!(saved.borrow().contains("xyz"), "{:?}", saved.borrow());
+}
+
+#[test]
+fn an_editor_in_the_place_of_one_that_the_app_dropped_has_nothing_of_it() {
+    let new = || Theme::light().code_editor("rust", "");
+    let view = View::new(vec![new(), new()], |tabs: &Vec<CodeEditor>, _: &View<Vec<CodeEditor>>| {
+        div().child(tabs[0].el().w(300.).h(200.))
+    });
+    let mut ui = ui_with(view.el());
+    let open = || view.read(|tabs| tabs[0].clone());
+    // The second one was never open, and the third one is made when the user closes the second.
+    for _ in 0..3 {
+        assert_eq!((open().text(), drawn_line(&ui, &open(), 0)), Default::default());
+        open().insert(&mut ui, "secret");
+        assert_eq!(drawn_line(&ui, &open(), 0), "secret");
+        view.update(&mut ui, |tabs| {
+            tabs.remove(0);
+            tabs.push(new());
+        });
+        settle(&mut ui);
+    }
+}
+
+#[test]
+fn an_editor_takes_the_keyboard_from_the_handler_that_shows_it() {
+    let editor = Theme::light().code_editor("rust", "ab");
+    let shown = editor.clone();
+    let view =
+        View::new(false, move |&open: &bool, _: &View<bool>| div().children(open.then(|| shown.el().w(300.).h(200.))));
+    let mut ui = ui_with(view.el());
+    for _ in 0..2 {
+        view.update(&mut ui, |open| *open = true);
+        editor.focus(&mut ui);
+        insert(&mut ui, "x");
+        view.update(&mut ui, |open| *open = false);
+        settle(&mut ui);
+    }
+    assert_eq!(editor.text(), "xxab");
+}
+
+#[test]
+fn what_an_input_method_composes_goes_on_in_another_theme() {
+    let last = Rc::new(RefCell::new(None));
+    let held = last.clone();
+    let view = View::new(Theme::light(), move |theme: &Theme, _: &View<Theme>| {
+        let editor = theme.code_editor("rust", "ab");
+        held.replace(Some(editor.clone()));
+        div().child(editor.el().w(300.).h(200.))
+    });
+    let mut ui = ui_with(view.el());
+    let editor = || last.borrow().clone().expect("an editor");
+    editor().focus(&mut ui);
+    ui.edit(EditCommand::Mark { text: "n".into(), selected: 1..1 });
+    view.update(&mut ui, |theme| *theme = Theme::dark());
+    settle(&mut ui);
+    ui.edit(EditCommand::Mark { text: "ni".into(), selected: 2..2 });
+    ui.prepare();
+    assert_eq!((editor().text().as_str(), drawn_line(&ui, &editor(), 0).as_str()), ("niab", "niab"));
+}
