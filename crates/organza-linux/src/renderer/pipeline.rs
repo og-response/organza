@@ -72,7 +72,7 @@ pub fn shader_for(is_software: bool, kinds: u32) -> usize {
 
 /// The numbers of a call, and then those of its frame: see `Call` in the shader.
 pub type Numbers<const N: usize> = [[f32; 4]; N];
-pub const CALL_NUMBERS: usize = 4;
+pub const CALL_NUMBERS: usize = 5;
 pub const FRAME_NUMBERS: usize = 2;
 /// The bytes of all of them, which are fewer than the 128 that every device takes.
 const NUMBERS: usize = (CALL_NUMBERS + FRAME_NUMBERS) * size_of::<[f32; 4]>();

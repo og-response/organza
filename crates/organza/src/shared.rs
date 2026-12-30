@@ -8,6 +8,7 @@ use std::rc::Rc;
 use crate::color::Color;
 use crate::geom::Corners;
 use crate::image::ImageFill;
+use crate::pose::Pose;
 use crate::style::{
     AlignContent, AlignItems, Dimension, Display, LengthPercentage, LengthPercentageAuto, Position, Rect, Size, Style,
 };
@@ -308,7 +309,8 @@ impl Look for Paint {
     }
 
     fn print(&self) -> u64 {
-        let Paint { bg, border_color, radius, shadows, ring, gradient, image, text_color, opacity, transform } = self;
+        let Paint { bg, border_color, radius, shadows, ring, gradient, image, text_color, opacity, transform, pose } =
+            self;
         let mut print = Print::default();
         print.color(*bg);
         print.color(*border_color);
@@ -344,6 +346,11 @@ impl Look for Paint {
         print.floats(*opacity, scale);
         print.floats(translate.x, translate.y);
         print.floats(rotate, 0.);
+        if *pose != Pose::FLAT {
+            print.word(10);
+            print.floats(pose.turn_x, pose.turn_y);
+            print.floats(pose.z, pose.eye);
+        }
         print.sum
     }
 }

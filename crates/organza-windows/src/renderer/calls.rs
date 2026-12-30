@@ -7,7 +7,7 @@
 use std::{io, ptr};
 
 use organza::scene::{DrawItem, NO_CLIP};
-use organza_shell::calls::device_clip;
+use organza_shell::calls::{Mapped, device_clip, mapped};
 
 use super::gpu::{Buffer, Gpu};
 use crate::sys::com::Com;
@@ -16,7 +16,7 @@ use crate::sys::d3d::{
 };
 
 /// The groups of four floats that a call has: see `calls` in the shader.
-const GROUPS: usize = 4;
+const GROUPS: usize = 5;
 
 /// The buffers of the calls, for as many as the largest plan had.
 struct Room {
@@ -103,10 +103,12 @@ impl Room {
 /// The numbers of one call. A turned call is cut by the scissor, not by its bounds.
 fn numbers(item: &DrawItem, scale: f32, size: (usize, usize)) -> [[f32; 4]; GROUPS] {
     let (x, y, w, h) = device_clip(item.clip, scale, size).unwrap_or_default();
+    let Mapped { place: [left, top, zoom], turn, warp } = mapped(item);
     [
-        [item.offset.x, item.offset.y, item.zoom, item.opacity],
+        [left, top, zoom, item.opacity],
         [x as f32, y as f32, (x + w) as f32, (y + h) as f32],
         item.cut.map_or(NO_CLIP, |c| [c.x, c.y, c.right(), c.bottom()]),
-        [item.turn[0], item.turn[1], 0., 0.],
+        turn,
+        warp,
     ]
 }

@@ -23,6 +23,7 @@ use crate::layout_cache::{Asked, LayoutCache};
 use crate::layout_scratch::{Keeper, Scratch, Stack};
 use crate::layout_types::Layout;
 use crate::overlay::OpenOverlay;
+use crate::pose::Pose;
 use crate::rich::{Span, StyledSpan, joined, resolve_spans, same_run, shape_text};
 use crate::scene::{Cmd, Instance};
 use crate::shadow::Shadows;
@@ -215,6 +216,8 @@ pub struct Paint {
     pub opacity: f32,
     /// The transform of the node and its subtree.
     pub transform: Transform,
+    /// How the node and its subtree stand in depth.
+    pub pose: Pose,
 }
 
 impl Paint {
@@ -230,6 +233,7 @@ impl Paint {
         text_color: None,
         opacity: 1.,
         transform: Transform::IDENTITY,
+        pose: Pose::FLAT,
     };
 }
 
@@ -316,6 +320,7 @@ impl Paint {
                 },
                 rotate: mix(self.transform.rotate, to.transform.rotate, t),
             },
+            pose: self.pose.lerp(to.pose, t),
         }
     }
 }
@@ -527,7 +532,7 @@ pub(crate) struct Marks {
 /// Whether any state of a node moves it. Such a node roots a layer of its
 /// own, so its subtree moves with it without being encoded again.
 fn moves(paint: &Paint, hover: Option<&StatePaint>, active: Option<&StatePaint>) -> bool {
-    !paint.transform.is_identity() || [hover, active].into_iter().flatten().any(|s| !s.paint.transform.is_identity())
+    !paint.moved().is_identity() || [hover, active].into_iter().flatten().any(|s| !s.paint.moved().is_identity())
 }
 
 /// Whether `handlers` say how the node looks while it is turned off or wrong.
@@ -1345,7 +1350,7 @@ impl Ui {
             _ => None,
         };
         let entering = enter.is_some();
-        let enter_moves = enter.as_deref().is_some_and(|a| !a.from.transform.is_identity());
+        let enter_moves = enter.as_deref().is_some_and(|a| !a.from.moved().is_identity());
         let layer_kind = layer_kind.or_else(|| {
             (enter_moves || moves(&paint, hover.as_deref(), active.as_deref())).then_some(LayerKind::Cached)
         });
@@ -1815,7 +1820,7 @@ impl Ui {
             }
             let opacity_changed = paint.opacity != before.opacity || was_animating;
             let image_changed = paint.image.map(|f| f.id) != before.image.map(|f| f.id);
-            let transform_changed = paint.transform != before.transform;
+            let transform_changed = paint.moved() != before.moved();
             node.paint.set(paint);
             if transform_changed {
                 self.hover_stale = true;

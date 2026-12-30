@@ -21,13 +21,18 @@ struct Instance {
 // c: colour atlas width and height, which is square, the opacity the colours of the call are multiplied by,
 //    and the depth number of the call, past those of every call before it (see `depth_of`).
 // cut: the cut of a turned call, in layer coordinates, as its corners.
-// turn: the cosine and sine of the call's angle, 1 for a turned call, and 1 for a call of the solid pass.
+// turn: where a step along the x axis of a turned call's layer goes, 1 for a turned call, and 1 for a call of the solid pass.
+// warp: for a call that stands in depth: what a step along each axis adds to the distance
+//    from the eye, the distance of the layer's origin, and 1. Else 0, 0, 1 and 0.
+// across: where a step along the y axis of a turned call's layer goes.
 struct Uniforms {
     float4 a;
     float4 b;
     float4 c;
     float4 cut;
     float4 turn;
+    float4 warp;
+    float4 across;
 };
 
 // The kinds of instance a pipeline draws, one bit for each `KIND_*`. A draw
@@ -75,9 +80,27 @@ float middle_inset(Instance i, float px) {
 // A point in layer coordinates, in device pixels.
 float2 device_position(float2 world, constant Uniforms& u) {
     if (u.turn.z > 0.0) {
-        world = float2(world.x * u.turn.x - world.y * u.turn.y, world.x * u.turn.y + world.y * u.turn.x);
+        world = world.x * u.turn.xy + world.y * u.across.xy;
     }
     return (u.a.zw + world * u.b.w) * u.b.x;
+}
+
+// How far the point `world` of a layer in depth is from the eye, and never 0.
+float distance_at(float2 world, constant Uniforms& u) {
+    float away = world.x * u.warp.x + world.y * u.warp.y + u.warp.z;
+    return abs(away) < 1e-5 ? 1e-5 : away;
+}
+
+// How far a device pixel reaches at the point `world` of a layer in depth, along the layer's
+// x axis across an upright edge and along its y axis across a level one. A layer seen from its
+// side has no such length, so it ends somewhere.
+float2 pixel_at(float2 world, constant Uniforms& u) {
+    float away = max(distance_at(world, u), 1e-3);
+    float2 at = (u.a.zw + world.x * u.turn.xy + world.y * u.across.xy) / away;
+    float2 along_x = (u.turn.xy - at * u.warp.x) / away;
+    float2 along_y = (u.across.xy - at * u.warp.y) / away;
+    float area = max(abs(along_x.x * along_y.y - along_x.y * along_y.x), 1e-6);
+    return min(float2(length(along_y), length(along_x)) / (area * u.b.x), float2(64.0));
 }
 
 // The colour of an instance of the solid pass is the whole colour.
@@ -178,6 +201,19 @@ vertex VOut vs(uint vid [[vertex_id]], uint iid [[instance_id]],
     float4 box = i.rect;
     float zoom = u.b.w;
     float px = 1.0 / (u.b.x * zoom);
+    float2 reach = float2(px);
+    bool deep = u.warp.w > 0.0;
+    if (deep) {
+        // How far a device pixel reaches in the layer, across the box and down it, here at this corner.
+        float2 at = i.rect.xy + corner * i.rect.zw;
+        if (i.kind == 3 || i.kind == 4) {
+            at = mix(i.rect.xy, i.rect.zw, corner);
+        } else if (i.kind == 5) {
+            at = i.rect.xy + (2.0 * corner - 1.0) * (i.rect.z + i.rect.w);
+        }
+        reach = pixel_at(at, u);
+        px = max(reach.x, reach.y);
+    }
     if (i.kind == 3) {
         float pad = i.data.x + px;
         float2 lo = min(i.rect.xy, i.rect.zw) - pad;
@@ -205,7 +241,7 @@ vertex VOut vs(uint vid [[vertex_id]], uint iid [[instance_id]],
     if (is_turned) {
         // The edges do not lie along the pixels, so the smoothed half of one is
         // outside the box: half a texel of a mask, whose padding is empty, or a pixel of a shape.
-        float2 pad = float2(px);
+        float2 pad = reach;
         if (i.kind == 1 || i.kind == 8) {
             pad = 0.5 * box.zw / max(i.data.zw, float2(1.0));
         } else if (i.kind >= 2 && i.kind <= 5) {
@@ -216,8 +252,17 @@ vertex VOut vs(uint vid [[vertex_id]], uint iid [[instance_id]],
     }
     float2 world = box.xy + local;
     float2 p = device_position(world, u);
+    float away = 1.0;
+    if (deep) {
+        away = distance_at(world, u);
+        p /= away;
+    }
     VOut o;
     o.pos = float4(p.x / u.a.x * 2.0 - 1.0, 1.0 - p.y / u.a.y * 2.0, depth_of(iid, u), 1.0);
+    if (deep) {
+        // The place and the distance from the eye, so that all between the corners is seen in depth too.
+        o.pos *= away;
+    }
     o.world = world;
     o.extra = i.rect;
     o.local = local;
@@ -235,7 +280,8 @@ vertex VOut vs(uint vid [[vertex_id]], uint iid [[instance_id]],
         // layer coordinates and has a smoothed edge.
         o.clip = float4(max(i.clip.xy, u.cut.xy), min(i.clip.zw, u.cut.zw));
         bool cuts = any(o.clip.xy > box.xy - 2.0 * px) || any(o.clip.zw < box.xy + box.zw + 2.0 * px);
-        o.kind = i.kind | (cuts ? 256u : 0u);
+        // Bit 9: the call stands in depth.
+        o.kind = i.kind | (cuts ? 256u : 0u) | (deep ? 512u : 0u);
         o.uv = (i.data.xy + local / max(box.zw, float2(1e-6)) * i.data.zw) / atlas_size;
         return o;
     }
@@ -340,12 +386,11 @@ float4 faded(uint colour, constant Uniforms& u) {
 // clear, which blending leaves as it is. The shader never discards one: that
 // alone makes every pixel slower on Apple's GPUs.
 static inline float4 shade(VOut in, texture2d<float> atlas, texture2d<float> picture, texture2d<float> emoji,
-                           constant Uniforms& u) {
-    // The colour, faded, and device pixels per logical pixel: made here from
-    // the packed colour and the uniforms, as each value the vertex passes
-    // costs every pixel.
+                           float in_scale, constant Uniforms& u) {
+    // The colour, faded: made here from the packed colour and the uniforms, as each
+    // value the vertex passes costs every pixel. `in_scale` is device pixels per
+    // logical pixel.
     float4 in_color = faded(in.color, u);
-    float in_scale = u.b.x * u.b.w;
     uint kind = in.kind & 255u;
     if (has(1) && kind == 1) {
         // Linear, so that text a transform scales stays smooth. At zoom 1 it reads whole texels.
@@ -462,13 +507,38 @@ static inline float4 shade(VOut in, texture2d<float> atlas, texture2d<float> pic
     return color * coverage;
 }
 
+// How many device pixels one pixel of a layer in depth is, across the edge nearest to `in`. A step to
+// the next pixel to the right is `right` in the layer, and one down is `down`.
+static inline float pixels_across(VOut in, float2 right, float2 down) {
+    uint kind = in.kind & 255u;
+    if (kind >= 3 && kind <= 5) {
+        // The edge of a line, a quadrilateral or an arc may run any way, so this is the mean.
+        return 1.0 / sqrt(max(abs(right.x * down.y - right.y * down.x), 1e-9));
+    }
+    float2 half_size = in.size * 0.5;
+    float2 p = in.local - half_size;
+    float r = corner_radius(p, in.radii);
+    if (kind == 7) {
+        r = in.border;
+    } else if (kind == 9) {
+        r = corner_radius(p, unpack_unorm4x8_to_float(in.border_color) * in.border);
+    }
+    float2 q = abs(p) - half_size + r;
+    float2 across = q.x > q.y ? float2(1.0, 0.0) : float2(0.0, 1.0);
+    if (q.x > 0.0 && q.y > 0.0) {
+        across = q / max(length(q), 1e-6);
+    }
+    across *= select(float2(-1.0), float2(1.0), p >= 0.0);
+    return 1.0 / max(length(float2(dot(across, right), dot(across, down))), 1e-6);
+}
+
 // How much of the pixel the clip of a turned call leaves. On each axis that is no
 // more than the clip is wide, as the two smoothed edges of a thin one would leave half.
-static inline float cut_coverage(VOut in, constant Uniforms& u) {
+// `scale` is how many device pixels one pixel of the layer is on each axis.
+static inline float cut_coverage(VOut in, float2 scale) {
     if (!has(TURNED) || (in.kind & 256u) == 0u) {
         return 1.0;
     }
-    float scale = u.b.x * u.b.w;
     float2 inside = min(in.world - in.clip.xy, in.clip.zw - in.world) * scale;
     float2 on_axis = min(clamp(0.5 + inside, 0.0, 1.0), max((in.clip.zw - in.clip.xy) * scale, 0.0));
     return on_axis.x * on_axis.y;
@@ -476,5 +546,33 @@ static inline float cut_coverage(VOut in, constant Uniforms& u) {
 
 fragment float4 fs(VOut in [[stage_in]], texture2d<float> atlas [[texture(0)]], texture2d<float> picture [[texture(1)]],
                    texture2d<float> emoji [[texture(2)]], constant Uniforms& u [[buffer(1)]]) {
-    return shade(in, atlas, picture, emoji, u) * cut_coverage(in, u);
+    float scale = u.b.x * u.b.w;
+    if (!has(TURNED)) {
+        return shade(in, atlas, picture, emoji, scale, u);
+    }
+    // What a step to the next pixel is in the layer and in the box. Asked for before any branch.
+    float2 right = dfdx(in.world), down = dfdy(in.world);
+    float2 uv_right = dfdx(in.uv), uv_down = dfdy(in.uv);
+    if ((in.kind & 512u) == 0u) {
+        return shade(in, atlas, picture, emoji, scale, u) * cut_coverage(in, float2(scale));
+    }
+    scale = pixels_across(in, right, down);
+    uint kind = in.kind & 255u;
+    float4 color;
+    if (kind == 1 || kind == 7 || kind == 8) {
+        // The texture is drawn smaller the further away it is, so more than one place of it is read for a pixel.
+        const float2 places[4] = { float2(0.125, 0.375), float2(0.375, -0.125), float2(-0.125, -0.375), float2(-0.375, 0.125) };
+        color = float4(0.0);
+        for (int k = 0; k < 4; k++) {
+            VOut one = in;
+            one.uv += places[k].x * uv_right + places[k].y * uv_down;
+            // An image finds its place in the texture from that in its box.
+            one.local += places[k].x * right + places[k].y * down;
+            color += 0.25 * shade(one, atlas, picture, emoji, scale, u);
+        }
+    } else {
+        color = shade(in, atlas, picture, emoji, scale, u);
+    }
+    float2 step = float2(length(float2(right.x, down.x)), length(float2(right.y, down.y)));
+    return color * cut_coverage(in, 1.0 / max(step, float2(1e-6)));
 }

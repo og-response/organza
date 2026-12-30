@@ -619,7 +619,7 @@ fn change_style(old: &Style, new: &Style, live: &mut Style) {
 fn change_paint(old: &Paint, new: &Paint, live: &mut Paint) {
     change_fields! {
         Paint, old, new, live,
-        bg, border_color, radius, shadows, ring, gradient, image, text_color, opacity, transform,
+        bg, border_color, radius, shadows, ring, gradient, image, text_color, opacity, transform, pose,
     }
 }
 

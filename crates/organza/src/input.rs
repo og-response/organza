@@ -304,7 +304,7 @@ impl Ui {
         let size = node.layout.size;
         let rect = Rect::new(origin.x, origin.y, size.width, size.height);
         let centre = Point { x: origin.x + size.width / 2., y: origin.y + size.height / 2. };
-        let transform = node.paint.transform;
+        let transform = node.paint.moved();
         let q = transform.inverse(centre, p)?;
         let inside = rect.contains(q) && clip.contains(p);
         if node.children.is_empty() {
@@ -352,7 +352,7 @@ impl Ui {
         }
         let mut q = p;
         for &a in chain.iter().rev() {
-            let transform = self.nodes[a as usize].paint.transform;
+            let transform = self.nodes[a as usize].paint.moved();
             if transform.is_identity() {
                 continue;
             }
@@ -1012,9 +1012,9 @@ impl Ui {
         let mut corners = r.corners();
         let mut cur = n;
         while cur != NONE {
-            let transform = self.nodes[cur as usize].paint.transform;
+            let transform = self.nodes[cur as usize].paint.moved();
             if !transform.is_identity() {
-                if !transform.scale.is_finite() {
+                if !transform.transform.scale.is_finite() {
                     return None;
                 }
                 let centre = self.bounds(self.id(cur))?.center();

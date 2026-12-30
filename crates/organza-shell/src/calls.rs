@@ -1,7 +1,7 @@
 //! Where a draw call lands on the target, in whole device pixels, and what its shader is told.
 
 use organza::scene::{DrawItem, NO_CLIP};
-use organza::{Color, Rect};
+use organza::{Color, Rect, Warp};
 
 use crate::damage::Px;
 
@@ -29,16 +29,39 @@ pub fn clamp_range(start: u32, len: u32, count: u32) -> Option<(u32, u32)> {
     (len > 0).then_some((start, len))
 }
 
-/// The numbers that a shader of WGSL gets for one call: `place`, `bounds`, `cut` and `turn`.
-pub type CallNumbers = [[f32; 4]; 4];
+/// The numbers that a shader of WGSL gets for one call: `place`, `bounds`, `cut`, `turn` and `warp`.
+pub type CallNumbers = [[f32; 4]; 5];
+
+/// How a shader maps a point of the layer of a turned call: `x * turn.xy + y * turn.zw`, times the zoom that comes back
+/// with the offset, and for a call that stands in depth over `x * warp.x + y * warp.y + warp.z`. The last number of
+/// `warp` is 1 for such a call.
+pub struct Mapped {
+    /// The offset and the zoom.
+    pub place: [f32; 3],
+    /// Where a step along the x axis goes, and one along the y axis.
+    pub turn: [f32; 4],
+    /// What a step along each axis adds to the distance from the eye, that of the origin, and whether there is one.
+    pub warp: [f32; 4],
+}
+
+/// The numbers that say where `item` lands.
+pub fn mapped(item: &DrawItem) -> Mapped {
+    if let Some(Warp { x, y, at }) = item.warp {
+        return Mapped { place: [at[0], at[1], 1.], turn: [x[0], x[1], y[0], y[1]], warp: [x[2], y[2], at[2], 1.] };
+    }
+    let [cos, sin] = item.turn;
+    Mapped { place: [item.offset.x, item.offset.y, item.zoom], turn: [cos, sin, -sin, cos], warp: [0., 0., 1., 0.] }
+}
 
 /// The numbers of the call `item`, which is cut to `bounds`. A turned call is cut by the scissor, not by them.
 pub fn numbers(item: &DrawItem, (x, y, w, h): Px) -> CallNumbers {
+    let Mapped { place: [left, top, zoom], turn, warp } = mapped(item);
     [
-        [item.offset.x, item.offset.y, item.zoom, item.opacity],
+        [left, top, zoom, item.opacity],
         [x as f32, y as f32, (x + w) as f32, (y + h) as f32],
         item.cut.map_or(NO_CLIP, |c| [c.x, c.y, c.right(), c.bottom()]),
-        [item.turn[0], item.turn[1], 0., 0.],
+        turn,
+        warp,
     ]
 }
 

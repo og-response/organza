@@ -161,9 +161,9 @@ impl Renderer {
                 continue;
             }
             let mut all = [[0.; 4]; 16];
-            all[..4].copy_from_slice(&numbers(item, bounds));
-            all[4] = [size.0 as f32, size.1 as f32, scale, 0.];
-            all[5] = [sides[0], sides[1], 0., 0.];
+            all[..5].copy_from_slice(&numbers(item, bounds));
+            all[5] = [size.0 as f32, size.1 as f32, scale, 0.];
+            all[6] = [sides[0], sides[1], 0., 0.];
             self.numbers.push(all);
             // The vertex shader cuts what lies along the pixels to its call.
             let (x, y, w, h) = if item.is_turned() { bounds } else { (0, 0, size.0 as u32, size.1 as u32) };
@@ -225,7 +225,7 @@ mod tests {
         let drawn: u32 = renderer.passes.iter().map(|pass| pass[7]).sum();
         let held = ui.plan().iter().map(|item| item.len).sum::<u32>();
         assert_eq!(drawn, held - 1);
-        assert_eq!(renderer.numbers[0][4], [200., 160., 2., 0.]);
+        assert_eq!(renderer.numbers[0][5], [200., 160., 2., 0.]);
         assert_eq!(renderer.images.len(), 0);
 
         ui.append(ui.root(), img(image).w(20.).h(20.));

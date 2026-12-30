@@ -101,6 +101,7 @@ mod notification;
 pub mod order;
 mod overlay;
 mod path;
+mod pose;
 mod raster;
 mod rich;
 mod root_layout;
@@ -145,6 +146,7 @@ pub use menu::{Menu, MenuItem};
 pub use notification::{Notification, NotificationId};
 pub use overlay::Overlay;
 pub use path::{Path, Segment};
+pub use pose::{Pose, Warp};
 pub use raster::FillRule;
 pub use rich::{Span, rich_text, span};
 pub use scroll_metrics::ScrollMetrics;
@@ -194,6 +196,8 @@ mod link_tests;
 mod menu_tests;
 #[cfg(test)]
 mod overlay_tests;
+#[cfg(test)]
+mod pose_tests;
 #[cfg(test)]
 mod press_tests;
 #[cfg(test)]
