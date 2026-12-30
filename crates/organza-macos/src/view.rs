@@ -404,7 +404,9 @@ subclass! {
     override "validateMenuItem:" fn validate_menu_item(&self, item: &NSMenuItem) -> bool {
         let action = item.action().and_then(|sel| sel.name().to_str().ok()).unwrap_or_default();
         if action == "organzaMenuItem:" {
-            return self.app_item_enabled(item.tag());
+            let (enabled, checked) = self.app_item_state(item.tag());
+            item.set_state(checked.into());
+            return enabled;
         }
         let page_edit = match action {
             "copy:" => self.takes_edit(&EditCommand::Copy),
@@ -1056,16 +1058,20 @@ impl OrganzaView {
         guard.as_ref().map(f)
     }
 
-    /// Whether the app's menu item with `tag` is enabled now.
-    fn app_item_enabled(&self, tag: isize) -> bool {
-        self.read_state(|st| menu::app_item(&st.menus, tag).is_some_and(|item| item.is_enabled(&st.ui)))
-            .unwrap_or(false)
+    /// Whether the app's menu item with `tag` is enabled now, with all that hold it, and whether it has a check mark.
+    fn app_item_state(&self, tag: isize) -> (bool, bool) {
+        self.read_state(|st| {
+            let path = menu::app_item(&st.menus, tag).unwrap_or_default();
+            let enabled = !path.is_empty() && path.iter().all(|item| item.is_enabled(&st.ui));
+            (enabled, path.last().and_then(|item| item.is_checked(&st.ui)) == Some(true))
+        })
+        .unwrap_or_default()
     }
 
     /// Runs the app's menu item with `tag` once with the Ui, and draws the change.
     fn run_app_item(&self, tag: isize) {
         self.settled(self.update(|st| {
-            if let Some(item) = menu::app_item(&st.menus, tag) {
+            if let Some(item) = menu::app_item(&st.menus, tag).and_then(|path| path.last().copied()) {
                 item.run(&mut st.ui);
             }
         }));

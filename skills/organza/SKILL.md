@@ -140,8 +140,10 @@ sets later. A `Value`
 outlives its widget: the next one built from it shows the same. `Value::set` and `ui.set_input_text` do not call `on_change`:
 that tells only of what the user did.
 
-Not there: cells of a table that are widgets or that are edited, selecting several rows, dragging
-the items of a tree, charts and submenus. Nor does the system say when light turns to dark while the app runs: read
+A table and a tree also have several selected rows (`on_select_rows`, `on_select_items`), icons (`Table::icon`, `TreeItem::icon`)
+and rows that the user drags (`on_move`). A menu has submenus (`Menu::submenu`) and check marks (`MenuItem::checked_when`).
+
+Not there: cells of a table that are widgets or that are edited, and charts. Nor does the system say when light turns to dark while the app runs: read
 `dark_appearance()` at the start. Say so when someone asks for one of these.
 
 ## A page that looks right

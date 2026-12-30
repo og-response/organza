@@ -38,7 +38,8 @@ The core: nodes, styles, text, input. The same on every system.
 - `icons::SPARKLE: &str` A four-point sparkle.
 - `icons::ALL: &[(&str, &str)]` Every icon, as (name, svg).
 - `type menu::Action = Rc<dyn Fn(&mut Ui)>` The handler of a menu item.
-- `menu::shortcut(menus: &[Menu], ui: &Ui, key: &Key) -> Option<Action>` The handler of the enabled item that `key` runs: the first enabled item in menu order whose shortcut is `key`.
+- `menu::shortcut(menus: &[Menu], ui: &Ui, key: &Key) -> Option<Action>` The handler of the enabled item that `key` runs: the first enabled item in menu order whose shortcut is `key`, those of an enabled submenu included.
+- `menu::item_at(menus: &[Menu], index: usize) -> Option<Vec<&MenuItem>>` The item with the number `index`, after the items that hold it, outermost first.
 - `menu::has_shortcut(menus: &[Menu], key: &Key) -> bool` Whether some item of `menus` has `key` as its shortcut, enabled or not.
 - `text::columns(c: char) -> usize` How many columns `c` takes in a font whose letters have one width: 2 for East Asian characters and emoji, 0 for a mark that stands on the character before it and for what is not seen, and 1 for the rest.
 - `text::SUBPIXEL_VARIANTS: f32` The number of horizontal phases a glyph is rasterised at within one device pixel.
@@ -431,18 +432,23 @@ A menu: a title and its items, in order. Has `Default`.
 - `Menu::new(title: impl Into<String>) -> Menu` An empty menu with `title`.
 - `.item(item: MenuItem) -> Menu` Adds `item` at the end.
 - `.separator() -> Menu` Adds a separator line at the end.
+- `.submenu(menu: Menu) -> Menu` Adds an item at the end that opens `menu` beside it, titled as that is.
 
 ### menu::MenuItem
 
-One entry of a menu: an item that runs a handler, or a separator.
+One entry of a menu: an item that runs a handler, one that opens another menu, or a separator.
 
 - `MenuItem::new(title: impl Into<String>, action: impl Fn(&mut Ui)) -> MenuItem` An item titled `title` that runs `action` when chosen.
+- `MenuItem::submenu(menu: Menu) -> MenuItem` An item that opens `menu` beside it, titled as that is.
 - `.shortcut(key: Key) -> MenuItem` The key that runs the item.
 - `.enabled_when(enabled: impl Fn(&Ui) -> bool) -> MenuItem` Decides whether the item is enabled, each time its menu is shown or its shortcut is pressed.
+- `.checked_when(checked: impl Fn(&Ui) -> bool) -> MenuItem` Gives the item a check mark while `checked` says so: for what is on or off, or for the chosen one of several.
 - `.danger() -> MenuItem` Marks an item that takes something away, such as Delete.
 - `.title(&self) -> &str` The title the item shows.
 - `.key(&self) -> Option<&Key>` The key that runs the item, if it has one.
 - `.is_separator(&self) -> bool` Whether the entry is a separator line rather than an item.
+- `.menu(&self) -> Option<&Menu>` The menu that the item opens, if it is one made with `MenuItem::submenu`.
+- `.is_checked(&self, ui: &Ui) -> Option<bool>` Whether the item has its check mark now.
 - `.is_danger(&self) -> bool` Whether the item takes something away.
 - `.is_enabled(&self, ui: &Ui) -> bool` Whether the item can run now.
 - `.run(&self, ui: &mut Ui)` Runs the item's handler once with `ui`.
@@ -794,7 +800,7 @@ What a node is, to a screen reader. One of `Group`, `Button`, `CheckBox`, `Switc
 
 ### Anchor
 
-Ties an overlay to a node: it sits under the node and follows it.
+Ties an overlay to a node: it sits under the node, or beside it with `AnchorAlign::Beside`, and follows it.
 
 - `.node: NodeId` The node the overlay follows.
 - `.gap: f32` The space between the anchor and the overlay, in logical pixels.
@@ -803,7 +809,7 @@ Ties an overlay to a node: it sits under the node and follows it.
 
 ### AnchorAlign
 
-Where an anchored overlay sits across its anchor. One of `Start`, `Center`, `End`.
+Where an anchored overlay sits across its anchor. One of `Start`, `Center`, `End`, `Beside`.
 
 ### trait App
 
@@ -1189,18 +1195,23 @@ A menu: a title and its items, in order. Has `Default`.
 - `Menu::new(title: impl Into<String>) -> Menu` An empty menu with `title`.
 - `.item(item: MenuItem) -> Menu` Adds `item` at the end.
 - `.separator() -> Menu` Adds a separator line at the end.
+- `.submenu(menu: Menu) -> Menu` Adds an item at the end that opens `menu` beside it, titled as that is.
 
 ### MenuItem
 
-One entry of a menu: an item that runs a handler, or a separator.
+One entry of a menu: an item that runs a handler, one that opens another menu, or a separator.
 
 - `MenuItem::new(title: impl Into<String>, action: impl Fn(&mut Ui)) -> MenuItem` An item titled `title` that runs `action` when chosen.
+- `MenuItem::submenu(menu: Menu) -> MenuItem` An item that opens `menu` beside it, titled as that is.
 - `.shortcut(key: Key) -> MenuItem` The key that runs the item.
 - `.enabled_when(enabled: impl Fn(&Ui) -> bool) -> MenuItem` Decides whether the item is enabled, each time its menu is shown or its shortcut is pressed.
+- `.checked_when(checked: impl Fn(&Ui) -> bool) -> MenuItem` Gives the item a check mark while `checked` says so: for what is on or off, or for the chosen one of several.
 - `.danger() -> MenuItem` Marks an item that takes something away, such as Delete.
 - `.title(&self) -> &str` The title the item shows.
 - `.key(&self) -> Option<&Key>` The key that runs the item, if it has one.
 - `.is_separator(&self) -> bool` Whether the entry is a separator line rather than an item.
+- `.menu(&self) -> Option<&Menu>` The menu that the item opens, if it is one made with `MenuItem::submenu`.
+- `.is_checked(&self, ui: &Ui) -> Option<bool>` Whether the item has its check mark now.
 - `.is_danger(&self) -> bool` Whether the item takes something away.
 - `.is_enabled(&self, ui: &Ui) -> bool` Whether the item can run now.
 - `.run(&self, ui: &mut Ui)` Runs the item's handler once with `ui`.
@@ -1699,11 +1710,16 @@ A column of a `Table`: its title, its width and the side its cells keep to.
 Rows of cells under titles.
 
 - `.on_select(f: impl FnMut(&mut Ui, usize)) -> Table` Calls `f` with the row that the user selects, by a press or with the arrow keys.
+- `.on_select_rows(f: impl FnMut(&mut Ui, Vec<usize>)) -> Table` Lets the user select several rows, and calls `f` with all that are selected, from the top down, when other ones are.
+- `.on_move(f: impl FnMut(&mut Ui, Vec<usize>, usize)) -> Table` Lets the user put the selected rows in another place: by a drag, with a line where they go, or with Option (Alt) and Up or Down.
+- `.icon(column: usize, icon: impl Fn(usize) -> Option<IconId>) -> Table` Puts an icon before the words of each cell of `column`, such as one for the kind of a file.
 - `.on_open(f: impl FnMut(&mut Ui, usize)) -> Table` Calls `f` with the row that the user opens, by a double press or with Enter.
 - `.on_sort(f: impl FnMut(&mut Ui, usize, bool)) -> Table` Lets a press on a title sort the rows.
 - `.el(&self) -> El` The table for the page.
 - `.refresh(&self, ui: &mut Ui, count: usize)` Shows the data again: there are `count` rows now.
 - `.selected(&self) -> Option<usize>` The selected row.
+- `.selected_rows(&self) -> Vec<usize>` The selected rows, from the top down.
+- `.select_rows(&self, ui: &mut Ui, rows: impl IntoIterator<Item = usize>)` Selects `rows` and no other ones, and scrolls to the first of them.
 - `.select(&self, ui: &mut Ui, row: Option<usize>)` Selects `row` and scrolls it into view, or selects none.
 
 ### Time
@@ -1741,10 +1757,14 @@ Shows short messages in the bottom right corner, such as "Saved".
 Items under items.
 
 - `.on_select(f: impl FnMut(&mut Ui, usize)) -> Tree` Calls `f` with the id of the item that the user selects, by a press or with the arrow keys.
-- `.on_open(f: impl FnMut(&mut Ui, usize)) -> Tree` Calls `f` with the id of the item that the user opens, by a double press or with Enter, when nothing is under it.
+- `.on_select_items(f: impl FnMut(&mut Ui, Vec<usize>)) -> Tree` Lets the user select several items, and calls `f` with the ids of all that are selected, from the top down, when other ones are.
+- `.on_move(f: impl FnMut(&mut Ui, Vec<usize>, TreePlace)) -> Tree` Lets the user put the selected items in another place: by a drag, with a line or a frame where they go, or with Option (Alt) and Up or Down among those beside them.
+- `.on_open(f: impl FnMut(&mut Ui, usize)) -> Tree` Calls `f` with the id of the item that the user opens, by a double press or with Enter, when it holds no others.
 - `.el(&self) -> El` The tree for the page.
 - `.set_items(&self, ui: &mut Ui, items: impl IntoIterator<Item = TreeItem>)` Shows other items.
 - `.selected(&self) -> Option<usize>` The id of the selected item.
+- `.selected_items(&self) -> Vec<usize>` The ids of the selected items, from the top down.
+- `.select_items(&self, ui: &mut Ui, ids: impl IntoIterator<Item = usize>)` Selects the items `ids` and no other ones, opens those that hold them and scrolls to the first of them.
 - `.select(&self, ui: &mut Ui, id: Option<usize>)` Selects the item `id`, opens those that hold it and scrolls it into view, or selects none.
 
 ### TreeItem
@@ -1754,7 +1774,17 @@ An item of a `Tree`, with the items under it. Has `Default`.
 - `TreeItem::new(id: usize, label: impl Into<String>) -> TreeItem` An item with `label`.
 - `.child(item: TreeItem) -> TreeItem` Puts `item` under this one, after those that are there.
 - `.children(items: impl IntoIterator<Item = TreeItem>) -> TreeItem` Puts `items` under this one, after those that are there.
+- `.icon(icon: IconId) -> TreeItem` Puts an icon before the label.
+- `.folder() -> TreeItem` Makes it an item that can hold others also while nothing is under it: it has an arrow, and the user can put items into it, see `Tree::on_move`.
 - `.open() -> TreeItem` Shows what is under the item from the start.
+
+### TreePlace
+
+Where the user puts items of a `Tree`, by the id of another item: see `Tree::on_move`.
+
+- `TreePlace::Before(usize)` Above the item, under what holds that.
+- `TreePlace::After(usize)` Below the item and all that is under it, under what holds that.
+- `TreePlace::Into(usize)` Under the item, after those that are there.
 
 ## organza-desktop
 

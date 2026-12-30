@@ -24,9 +24,14 @@ pub enum AnchorAlign {
     Center,
     /// The overlay's right edge is the anchor's right edge.
     End,
+    /// The overlay is at the right of the anchor and not under it, with its top
+    /// where the anchor's is, as a submenu beside its item. It goes to the left
+    /// when it fits only there, and up as far as it needs to be in the window.
+    Beside,
 }
 
-/// Ties an overlay to a node: it sits under the node and follows it.
+/// Ties an overlay to a node: it sits under the node, or beside it with
+/// [`AnchorAlign::Beside`], and follows it.
 ///
 /// It goes below the node, or above it when it fits only there. When it fits on
 /// neither side, its height is cut to the side with more room. An overlay that
@@ -129,8 +134,11 @@ fn clamp_edges(r: Rect, window: Size) -> Rect {
 fn place(a: Rect, size: Size, window: Size, anchor: &Anchor, may_cover: bool) -> Place {
     let Size { w, h } = size;
     let gap = anchor.gap;
+    if anchor.align == AnchorAlign::Beside {
+        return place_beside(a, size, window, gap);
+    }
     let across = match anchor.align {
-        AnchorAlign::Start => a.x,
+        AnchorAlign::Start | AnchorAlign::Beside => a.x,
         AnchorAlign::Center => a.x + (a.w - w) / 2.,
         AnchorAlign::End => a.x + a.w - w,
     };
@@ -151,6 +159,16 @@ fn place(a: Rect, size: Size, window: Size, anchor: &Anchor, may_cover: bool) ->
     } else {
         Place { left, top: EDGE, room: above_room }
     }
+}
+
+/// Works out where an overlay goes at a side of `a`: at the right when it fits there or when it fits at neither
+/// side and there is as much room as at the left, and else at the left. It may lie over the anchor then.
+fn place_beside(a: Rect, Size { w, h }: Size, window: Size, gap: f32) -> Place {
+    let (right, left) = (a.right() + gap, a.x - gap - w);
+    let fits_right = right + w <= window.w - EDGE;
+    let at = if fits_right || left < EDGE && window.w - a.right() >= a.x { right } else { left };
+    let inside = |at: f32, size: f32, room: f32| at.min(room - EDGE - size).max(EDGE);
+    Place { left: inside(at, w, window.w), top: inside(a.y, h, window.h), room: (window.h - 2. * EDGE).max(0.) }
 }
 
 impl Ui {

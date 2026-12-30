@@ -31,6 +31,14 @@ and [ROADMAP.md](ROADMAP.md#done).
   `Theme::number_field`, `Theme::calendar` and `Theme::date_picker` with `Date` and `CalendarOptions`, `Theme::split_row`
   and `Theme::split_column`, and `Theme::open_palette`, a command palette. The rows of a table, a tree, a combobox and a
   palette are nodes only while they are in view.
+- Menus in menus and check marks, in the menu bar of macOS and in every menu of `Theme`: `Menu::submenu`,
+  `MenuItem::submenu` and `MenuItem::checked_when`. `Theme::open_palette` lists the items of a submenu with its title before
+  theirs. New for that: `AnchorAlign::Beside`, `MenuItem::menu`, `MenuItem::is_checked` and `organza::menu::item_at`.
+- Several selected rows in a table and a tree, with Command, Shift and Command-A: `Table::on_select_rows`,
+  `selected_rows` and `select_rows`, and `Tree::on_select_items`, `selected_items` and `select_items`.
+- Rows that the user drags to another place, or moves with Option and Up or Down: `Table::on_move`, and `Tree::on_move` with
+  `TreePlace` and `TreeItem::folder`.
+- Icons in rows: `Table::icon` and `TreeItem::icon`.
 - A colour picker: `Theme::color_picker`, and its panel on the page, `Theme::color_panel`, with `ColorOptions` for an opacity
   and ready colours. A `Color` is read from its code, as in `"#2f6fed".parse()`, and written as one. New for that:
   `El::rounded_corners`.

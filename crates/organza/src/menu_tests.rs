@@ -3,7 +3,7 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use crate::menu::{has_shortcut, shortcut};
+use crate::menu::{has_shortcut, item_at, shortcut};
 use crate::text::FakeText;
 use crate::*;
 use crate::{KEY_NAMES, is_key_name};
@@ -271,4 +271,63 @@ fn a_key_is_shown_as_the_system_shows_it() {
 fn an_item_that_takes_something_away_says_so() {
     assert!(!MenuItem::new("Open", |_: &mut Ui| {}).is_danger());
     assert!(MenuItem::new("Delete", |_: &mut Ui| {}).danger().is_danger());
+}
+
+/// "File" with New, and Export, which holds PDF with Command-P and Pictures with PNG in it, and then Close.
+fn nested(exports: &Rc<Cell<bool>>) -> Menu {
+    let exports = exports.clone();
+    let item = |title: &str| MenuItem::new(title, |_: &mut Ui| {});
+    let pictures = Menu::new("Pictures").item(item("PNG").shortcut(command("g")));
+    let export = Menu::new("Export").item(item("PDF").shortcut(command("p"))).separator().submenu(pictures);
+    Menu::new("File")
+        .item(item("New"))
+        .item(MenuItem::submenu(export).enabled_when(move |_| exports.get()))
+        .item(item("Close"))
+}
+
+#[test]
+fn the_keys_of_a_submenu_run_while_what_holds_it_is_enabled() {
+    let exports = Rc::new(Cell::new(true));
+    let menus = [nested(&exports)];
+    let ui = ui_of(div().size_full());
+    for key in ["p", "g"] {
+        assert!(shortcut(&menus, &ui, &command(key)).is_some(), "{key}");
+    }
+    exports.set(false);
+    for key in ["p", "g"] {
+        assert!(shortcut(&menus, &ui, &command(key)).is_none(), "{key} is off with its menu");
+        assert!(has_shortcut(&menus, &command(key)), "{key} is still a key of the menu");
+    }
+}
+
+#[test]
+fn items_are_numbered_with_those_of_a_submenu_after_the_one_that_opens_it() {
+    let menus = [nested(&Rc::default()), Menu::new("Help").item(MenuItem::new("About", |_: &mut Ui| {}))];
+    let path = |index| item_at(&menus, index).map(|path| path.iter().map(|i| i.title()).collect::<Vec<_>>().join("/"));
+    let all: Vec<_> = (0..).map_while(path).collect();
+    let expected =
+        ["New", "Export", "Export/PDF", "Export/", "Export/Pictures", "Export/Pictures/PNG", "Close", "About"];
+    assert_eq!(all, expected);
+}
+
+#[test]
+fn an_item_that_opens_a_menu_is_no_separator_and_runs_nothing() {
+    let menu = nested(&Rc::default());
+    let export = &menu.items[1];
+    assert!(!export.is_separator());
+    assert_eq!((export.title(), export.menu().map(|m| m.items.len())), ("Export", Some(3)));
+    assert!(menu.items[0].menu().is_none());
+    export.run(&mut ui_of(div().size_full()));
+}
+
+#[test]
+fn an_item_has_a_check_mark_while_its_rule_says_so() {
+    let on = Rc::new(Cell::new(false));
+    let is_on = on.clone();
+    let item = MenuItem::new("Wrap lines", |_: &mut Ui| {}).checked_when(move |_| is_on.get());
+    let ui = ui_of(div().size_full());
+    assert_eq!(item.is_checked(&ui), Some(false));
+    on.set(true);
+    assert_eq!(item.is_checked(&ui), Some(true));
+    assert_eq!(MenuItem::new("Save", |_: &mut Ui| {}).is_checked(&ui), None);
 }

@@ -298,9 +298,10 @@ fn unheard(dark: &bool, _: &View<bool>) -> El {
     let table = theme.table([Column::new("Name", 90.), Column::new("Size", 60.).right()], 300, |row, column| {
         format!("{row} {column}")
     });
-    let table = table.on_sort(|_, _, _| {});
+    let table = table.on_sort(|_, _, _| {}).on_select_rows(|_, _| {}).on_move(|_, _, _| {});
     let leaves = |of: usize| (0..8).map(move |i| TreeItem::new(of * 10 + i, format!("Leaf {i}")));
     let tree = theme.tree((1..6).map(|i| TreeItem::new(i, format!("Branch {i}")).children(leaves(i))));
+    let tree = tree.on_select_items(|_, _| {}).on_move(|_, _, _| {});
     let left = [
         theme.checkbox("Mail", false, |_, _| {}),
         theme.switch(true, |_, _| {}),
@@ -559,6 +560,35 @@ fn a_table_made_in_a_view_keeps_its_place_and_shows_the_new_rows() {
     ui.prepare();
     assert_eq!(words(&ui)[2].0, "New 2");
     assert_eq!(ui.node_count(), count, "no row is there twice");
+}
+
+#[test]
+fn rows_moved_in_a_view_stay_selected_in_their_new_place() {
+    let draw = |rows: &Vec<&'static str>, view: &View<Vec<&'static str>>| {
+        let (all, moved) = (rows.clone(), view.clone());
+        let table = Theme::light()
+            .table([Column::new("Name", 90.)], rows.len(), move |row, _| all[row].to_string())
+            .on_select_rows(|_, _| {})
+            .on_move(move |ui, rows, before| {
+                moved.update(ui, |names| {
+                    let at = before - rows.iter().filter(|&&row| row < before).count();
+                    let taken: Vec<_> = rows.iter().rev().map(|&row| names.remove(row)).collect();
+                    names.splice(at..at, taken.into_iter().rev());
+                });
+            });
+        div().child(table.el().w(200.).h(200.))
+    };
+    let view = View::new(vec!["a", "b", "c", "d"], draw);
+    let mut ui = window(&view);
+    tab(&mut ui);
+    key(&mut ui, "down");
+    ui.key(&Key { name: "down".into(), shift: true, ..Default::default() });
+    ui.key(&Key { name: "down".into(), option: true, ..Default::default() });
+    ui.prepare();
+    let mut rows: Vec<_> = ui.access_tree().into_iter().filter(|n| n.role == organza::Role::ListItem).collect();
+    rows.sort_by_key(|n| n.index);
+    let rows: Vec<_> = rows.iter().map(|n| (n.label.as_str(), n.selected)).collect();
+    assert_eq!(rows, [("c", false), ("a", true), ("b", true), ("d", false)]);
 }
 
 #[test]
