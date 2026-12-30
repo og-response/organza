@@ -60,7 +60,9 @@ and [ROADMAP.md](ROADMAP.md#done).
 - `Theme::rating`, `Theme::shortcut_field` with `ShortcutOptions`, `Theme::hover_card` and `Theme::description_list`.
 - `Ui::set_active` changes how a node looks while it is pressed, as `Ui::set_hover` does for the pointer over it.
 - A finger scrolls the page also from an element with a tooltip, and does not open the tooltip. New for that:
-  `Ui::pointer_is_finger`, which an `on_hover` that opens something asks.
+  `Ui::pointer_is_finger`, which an `on_hover` that opens something asks, and `El::on_any_press`, which hears of a press
+  that another handler uses.
+- An overlay with an `Anchor` stays in the window also when its least width asks for more.
 - How a control looks while it is off or wrong: `El::disabled_opacity`, `El::invalid` with `Ui::set_invalid`, and
   `El::invalid_border_color`. Every widget is now dimmed by half while it is `disabled`. An `opacity` that you set for that
   may go, or stay: the lower of the two counts.

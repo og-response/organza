@@ -198,10 +198,7 @@ impl Theme {
             })
             .on_key(move |ui, _, key| keys.get().escape(ui, key))
             // Not `on_drag`, with which a finger on `el` could not scroll.
-            .on_press(move |ui, _, _| {
-                press.get().close(ui);
-                false
-            })
+            .on_any_press(move |ui, _, _| press.get().close(ui))
     }
 }
 
@@ -212,6 +209,7 @@ mod tests {
     use organza::{Point, View, div, size, text, text::FakeText};
 
     use super::*;
+    use crate::TimeOptions;
     use crate::test_support::*;
 
     /// A page with a name that has a card with a button, and the time that it began.
@@ -337,6 +335,26 @@ mod tests {
             click(&mut ui, on);
             at(&mut ui, start, 3000);
             assert!(ui.focused_input().is_some() && card(&ui).is_none(), "{by_key}");
+        }
+    }
+
+    #[test]
+    fn a_press_that_the_element_uses_closes_the_card_or_keeps_it_from_opening() {
+        let fields: [fn(&Theme) -> El; 2] = [
+            |theme| theme.time_field(None, &TimeOptions::default(), |_, _| {}),
+            |theme| theme.code_field("0000", "", |_, _| {}),
+        ];
+        for field in fields {
+            for rests in [100, 600] {
+                let (mut ui, start) = page_with(field, &Log::default());
+                let on = centre(&ui, child(&ui, widget(&ui), 0));
+                move_to(&mut ui, on);
+                at(&mut ui, start, rests);
+                assert_eq!(card(&ui).is_some(), rests == 600);
+                click(&mut ui, on);
+                at(&mut ui, start, 3000);
+                assert_eq!(card(&ui), None, "after {rests} ms");
+            }
         }
     }
 

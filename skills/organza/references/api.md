@@ -198,6 +198,7 @@ A description of a node and its children, mounted once with `Ui::append`.
 - `.truncate_start()` Keeps the text on one line, with "…" at its start when it does not fit, so that its end stays in view.
 - `.on_click(f: impl FnMut(&mut Ui, NodeId))` Calls `f` when the node is clicked, or a descendant that has no click handler of its own is.
 - `.on_press(f: impl FnMut(&mut Ui, NodeId, PressEvent) -> bool)` Calls `f` when a pointer button goes down over the node or a node under it: which button, how many times in a row, with which modifier keys and where, see `PressEvent`.
+- `.on_any_press(f: impl FnMut(&mut Ui, NodeId, PressEvent))` Calls `f` when a pointer button goes down over the node or a node under it, also when an `El::on_press` there uses the press: for what any press puts away, such as a tooltip.
 - `.on_span_click(f: impl FnMut(&mut Ui, NodeId, usize))` Calls `f` with the node and the index of the span, in the list given to `rich_text` or `Ui::set_rich_text`, when a `Span::link` of this text is clicked: pressed and released over the same link.
 - `.on_scroll(f: impl FnMut(&mut Ui, NodeId))` Calls `f` when the node's scroll offset changes: by the wheel, by `Ui::scroll_to` or `Ui::scroll_to_x`, or when a layout clamps it.
 - `.on_scroll_metrics(f: impl FnMut(&mut Ui, NodeId, ScrollMetrics))` Calls `f` with the metrics of a scroll container when they differ from the last call: once at the first frame, then after each change of the offset, the content or the view.

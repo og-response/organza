@@ -36,9 +36,9 @@ pub enum AnchorAlign {
 ///
 /// The node is measured where it is drawn, with its base transforms applied.
 /// Each edge of the anchor is held to the window, so only the part inside it
-/// counts. The overlay keeps 8 px from every window edge, and it is never
-/// smaller than its own padding and border, even where the 8 px edge and the
-/// width limit would ask for less.
+/// counts. The overlay keeps 8 px from every window edge, also when its least
+/// width asks for more, and it is never smaller than its own padding and border,
+/// even where the 8 px edge and the width limit would ask for less.
 ///
 /// A hidden anchor (display none, or a hidden ancestor) leaves a placed overlay
 /// where it is, at its size. The overlay is placed again when the anchor is shown.
@@ -307,7 +307,11 @@ fn limits(state: &AnchorState, a: Rect, window: Size, room: Option<f32>) -> Limi
     let max_w = state.own.max_w.map_or(cap_w, |m| m.min(cap_w));
     let cap_h = room.unwrap_or(window.h).max(0.);
     let max_h = state.own.max_h.map_or(cap_h, |m| m.min(cap_h));
-    let min_w = if state.anchor.match_width { LengthPercentageAuto::Length(a.w.min(max_w)) } else { state.own.min_w };
+    let min_w = match state.own.min_w {
+        _ if state.anchor.match_width => LengthPercentageAuto::Length(a.w.min(max_w)),
+        LengthPercentageAuto::Length(own) => LengthPercentageAuto::Length(own.min(cap_w)),
+        own => own,
+    };
     Limits { max_w, max_h, min_w }
 }
 

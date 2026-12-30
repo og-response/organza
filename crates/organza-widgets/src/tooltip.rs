@@ -106,8 +106,8 @@ impl Theme {
     /// It is at most 280 px wide, and longer text wraps. Empty text shows
     /// nothing. Pressing `el` or removing it closes the box, and so does Escape,
     /// which takes the focus away. A finger does not open it. Its `on_hover`,
-    /// `on_focus_visible` and `on_press` are added to those `el` already has, so both
-    /// run, but a press that `el` keeps to itself does not close it.
+    /// `on_focus_visible` and `on_any_press` are added to those `el` already has, so
+    /// both run.
     pub fn tooltip(&self, el: El, text: &str) -> El {
         let el = if text.is_empty() { el } else { el.access_help(text) };
         let tip = Rc::new(Tooltip {
@@ -138,10 +138,7 @@ impl Theme {
                 focus.turn(ui, id, on);
             })
             // Not `on_drag`, with which a finger on `el` could not scroll.
-            .on_press(move |ui, _, _| {
-                press.get().hide(ui);
-                false
-            })
+            .on_any_press(move |ui, _, _| press.get().hide(ui))
     }
 }
 
@@ -150,7 +147,7 @@ mod tests {
     use std::cell::Cell;
     use std::rc::Rc;
 
-    use organza::{Ui, div, point};
+    use organza::{Role, Ui, div, point, text};
 
     use crate::Theme;
     use crate::test_support::*;
@@ -348,6 +345,26 @@ mod tests {
         move_to(&mut ui, point(50., 200.));
         move_to(&mut ui, point(50., 15.));
         assert_eq!(ui.overlays().len(), 1);
+    }
+
+    #[test]
+    fn a_press_that_the_element_uses_closes_the_box_too() {
+        let used = div().w(100.).h(30.).on_press(|_, _, _| true);
+        let mut ui = ui_with(Theme::light().tooltip(used, "Copies the link"));
+        move_to(&mut ui, point(50., 15.));
+        assert_eq!(ui.overlays().len(), 1);
+        press(&mut ui, point(50., 15.));
+        assert!(ui.overlays().is_empty());
+    }
+
+    #[test]
+    fn a_row_of_a_list_is_nothing_to_press_because_of_its_box() {
+        let row = || div().role(Role::ListItem).child(text("Ada"));
+        let theme = Theme::light();
+        let rows = [theme.tooltip(row(), "Ada Lovelace"), theme.hover_card(row(), || text("Ada Lovelace"))];
+        let ui = ui_with(div().role(Role::List).children(rows));
+        let heard: Vec<_> = ui.access_tree().iter().map(|n| (n.role, n.can_press)).collect();
+        assert_eq!(heard, [(Role::List, false), (Role::ListItem, false), (Role::ListItem, false)]);
     }
 
     #[test]

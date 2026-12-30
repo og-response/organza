@@ -152,7 +152,7 @@ inside the Delete and checkbox handlers.
 
 A node may get more than one slot: each `slot` call adds one, and every slot
 gets the id. A node may also get more than one handler of each kind. Calling
-`on_click`, `on_press`, `on_scroll`, `on_scroll_metrics`, `on_hover`, `on_focus_visible`, `on_drag`,
+`on_click`, `on_press`, `on_any_press`, `on_scroll`, `on_scroll_metrics`, `on_hover`, `on_focus_visible`, `on_drag`,
 `on_key` or `on_wheel` again adds a handler, and all of them run in the order they were added.
 For `on_key` and `on_press`, the first handler that returns true stops the later ones. For
 `on_wheel`, all of them run, and the wheel then goes on as described under
@@ -976,6 +976,8 @@ one that it sets stays, and a click comes only at the release. Use it for what m
 once, as a selection does, and `on_click` for what a button does: a click can be taken back by
 letting go elsewhere, and Enter and Space click too. A screen reader clicks, and a control or a
 list item that has only an `on_press` gets a single press of the primary button in its middle.
+`on_any_press` hears of a press before that, also of one that an `on_press` below uses. It takes nothing, and a
+screen reader does not offer it: it is for what any press puts away, as a tooltip is.
 A test sends a press with `Ui::dispatch(Event::ButtonDown { pos, button })`. A release of the
 other buttons, and the pointer's moves on macOS while one of them is held, are not sent to the
 page yet.
@@ -1604,7 +1606,7 @@ panel. The wheel scrolls it from anywhere over the panel: the thumb's track and 
 12 px strips above and below the content included. The track keeps 12 px from the
 panel's top and bottom edges. The first focusable widget in it gets the focus, and
 shows it when a key opened the dialog, not after a click. The same holds for the
-options of a select. A tooltip adds its `on_hover`, `on_focus_visible` and `on_press`
+options of a select. A tooltip adds its `on_hover`, `on_focus_visible` and `on_any_press`
 to those of the element it wraps, so both run.
 
 `Theme::open_confirm` is a ready dialog with a question and two buttons. The words on the button say what
