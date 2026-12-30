@@ -64,6 +64,7 @@ mod block_layout;
 mod canvas;
 mod changes;
 mod color;
+mod columns;
 mod drop;
 mod edit;
 mod el;
