@@ -55,10 +55,12 @@ app. Speed claims are measured.
 - A change of the code on the page of the running app, with its state (`organza-reload`)
 - Ready-made widgets: button, primary button, icon button, text field, text area, checkbox,
   switch, radio group, segmented control, slider, select, combobox, number field, calendar, date
-  picker, tabs, accordion, table with sorting and column widths, tree, split pane, card, divider,
+  picker, colour picker, tabs, accordion, table with sorting and column widths, tree, split pane, card, divider,
   avatar, badge, key cap, progress bar, meter with limits, rolling number, spinner, skeleton, callout, empty state,
   context menu, command palette, dialog, popover, drawer, toasts, tooltip, scroll area (its
   thumb is the scrollbar)
+- A code editor with colours, line numbers, undo, and nodes only for the lines in view
+- A terminal in which the shell of the user or any other program runs, on macOS, Windows and Linux (`organza-terminal`)
 - Selecting and copying text outside inputs, across elements (`El::selectable`)
 - Markdown with code colours and tables, updated in place while it streams in
   (`organza-markdown`)
