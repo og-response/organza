@@ -66,6 +66,23 @@ fn fit(kinds: &[Kind], words: &str) -> String {
     code
 }
 
+/// The cells of the code that the app gives. One that lost a character in the middle may not fit from the first cell on:
+/// when each of its characters has a cell in their order, those between them are empty, and none is lost.
+fn placed(kinds: &[Kind], words: &str) -> String {
+    let mut cells = String::new();
+    let mut free = kinds.iter();
+    for c in words.chars() {
+        loop {
+            let Some(kind) = free.next() else { return fit(kinds, words) };
+            cells.push(kind.take(c).unwrap_or(' '));
+            if !cells.ends_with(' ') {
+                break;
+            }
+        }
+    }
+    cells
+}
+
 /// `words` typed over `code` from the cell `at` on: the code now and the cell after the last one that was filled.
 /// A whole code takes the place of the old one wherever it is pasted.
 fn over(kinds: &[Kind], code: &str, at: usize, words: &str) -> (String, usize) {
@@ -271,9 +288,9 @@ impl Lasting for Code {
 
 impl Show<String> for Code {
     fn show(&self, ui: &mut Ui, code: String) {
-        let code = fit(&self.cells.get().kinds, &code);
-        self.value.put(code.clone());
-        self.at.set(code.len());
+        let code = placed(&self.cells.get().kinds, &code);
+        self.value.put(code.replace(' ', ""));
+        self.at.set(code.find(' ').unwrap_or(code.len()));
         self.fresh.set(true);
         self.code.replace(code);
         self.draw(ui);
@@ -318,8 +335,8 @@ impl Theme {
     ) -> El {
         let kinds: Vec<Kind> = pattern.chars().filter_map(Kind::of).collect();
         let value = code.into();
-        let first = fit(&kinds, &value.get());
-        value.put(first.clone());
+        let first = placed(&kinds, &value.get());
+        value.put(first.replace(' ', ""));
         let letters: Vec<Slot> = kinds.iter().map(|_| Slot::default()).collect();
         let (mut row, mut lefts, mut left) = (Vec::new(), Vec::new(), 0.);
         for c in pattern.chars() {
@@ -327,7 +344,7 @@ impl Theme {
             let boxed = div().flex_shrink_0().w(wide).h(CELL.1).flex_row().items_center().justify_center();
             row.push(if Kind::of(c).is_some() {
                 lefts.push(left);
-                let letter = text(first.get(index..index + 1).unwrap_or(""))
+                let letter = text(first.get(index..index + 1).unwrap_or("").trim())
                     .slot(&letters[index])
                     .text_size(self.text_size + LARGER)
                     .tabular_numbers()
@@ -349,7 +366,7 @@ impl Theme {
         let (left, empty) = (cells.left(marked), marked >= first.len());
         let code = Rc::new(Code {
             cells: Given::new(cells),
-            at: Cell::new(first.len()),
+            at: Cell::new(first.find(' ').unwrap_or(first.len())),
             code: RefCell::new(first.clone()),
             focused: Cell::new(false),
             fresh: Cell::new(true),
@@ -376,7 +393,13 @@ impl Theme {
             .on_focus_visible(move |ui, _, on| {
                 let code = seen.get();
                 code.focused.set(on);
-                if on { code.draw_mark(ui) } else { code.leave(ui) }
+                if on {
+                    // The caret of a new input is at the end, and not at an empty cell in the middle.
+                    code.place(ui);
+                    code.draw_mark(ui);
+                } else {
+                    code.leave(ui);
+                }
             });
         let caret = div().slot(&code.caret).w(CARET.0).h(CARET.1).bg(self.text).opacity(if empty { 1. } else { 0. });
         let mark = div()
@@ -424,7 +447,7 @@ impl Theme {
 mod tests {
     use organza::{EditCommand, NodeId, Ui, View, div, point};
 
-    use super::{Kind, fit, over};
+    use super::{Kind, fit, over, placed};
     use crate::test_support::*;
     use crate::{Theme, Value};
 
@@ -604,6 +627,50 @@ mod tests {
         view.update(&mut ui, |code| *code = "56".into());
         ui.prepare();
         assert_eq!((cells(&ui).as_str(), mark(&ui)), ("56__", Some((96., true))));
+    }
+
+    #[test]
+    fn a_code_from_the_app_without_a_character_in_the_middle_keeps_the_others() {
+        let kinds: Vec<Kind> = "000AAA".chars().filter_map(Kind::of).collect();
+        let codes = ["123abc", "23ABC", "A", "12-3A", "1234", "1234567"].map(|code| placed(&kinds, code));
+        assert_eq!(codes, ["123ABC", "23 ABC", "   A", "123A", "1234", "123456"]);
+        let log = Log::default();
+        let mut ui = page("000AAA", "23ABC", &log);
+        assert_eq!(cells(&ui), "23_ABC");
+        tab(&mut ui);
+        settle(&mut ui);
+        insert(&mut ui, "4");
+        assert_eq!((cells(&ui).as_str(), log.borrow()[0].as_str()), ("234ABC", "234ABC"));
+    }
+
+    #[test]
+    fn a_view_keeps_the_letters_when_a_digit_before_them_is_deleted() {
+        let held = Value::new("123ABC".to_string());
+        let (app, dark) = (held.clone(), |state: &(bool, String)| if state.0 { Theme::dark() } else { Theme::light() });
+        let plain =
+            View::new((false, "123ABC".to_string()), move |state: &(bool, String), view: &View<(bool, String)>| {
+                let set = view.on_value(|state: &mut (bool, String), now: String| state.1 = now);
+                div().flex_col().items_start().child(dark(state).code_field("000AAA", &state.1, set))
+            });
+        let by_value = View::new((false, String::new()), move |state: &(bool, String), _: &View<(bool, String)>| {
+            div().flex_col().items_start().child(dark(state).code_field("000AAA", &app, |_, _| {}))
+        });
+        for view in [plain, by_value] {
+            let mut ui = ui_with(view.el());
+            tab(&mut ui);
+            settle(&mut ui);
+            key(&mut ui, "home");
+            key(&mut ui, "delete");
+            assert_eq!(cells(&ui), "_23ABC");
+            view.update(&mut ui, |state| state.0 = true);
+            ui.prepare();
+            assert_eq!((cells(&ui).as_str(), mark(&ui)), ("_23ABC", Some((0., true))));
+            insert(&mut ui, "9");
+            assert_eq!(cells(&ui), "923ABC");
+            key(&mut ui, "home");
+            key(&mut ui, "delete");
+        }
+        assert_eq!(held.get(), "23ABC");
     }
 
     #[test]

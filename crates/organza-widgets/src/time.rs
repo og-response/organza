@@ -204,9 +204,10 @@ impl TimeOptions {
         };
         let number = |index: usize| groups.get(index).map_or(Some(0), |group| group.parse::<u8>().ok());
         let hour = groups.first().and_then(|group| group.parse::<u8>().ok())?;
-        // The half has its name anywhere, or a letter after the digits. Other words may stand before them.
-        let named = (0..2).find(|&half| has_word(&small, &self.halves[half].to_lowercase()));
-        let after = small.rsplit(|c: char| c.is_ascii_digit()).next().unwrap_or_default();
+        // The half has its name anywhere, maybe as `p.m.`, or a letter after the digits. Other words may stand before them.
+        let bare = small.replace('.', "");
+        let named = (0..2).find(|&half| has_word(&bare, &self.halves[half].to_lowercase().replace('.', "")));
+        let after = bare.rsplit(|c: char| c.is_ascii_digit()).next().unwrap_or_default();
         let half = named.map(|half| half as u8).or_else(|| self.half(after.chars().find(|c| c.is_alphabetic())?));
         let hour = match half {
             Some(half) if (1..=12).contains(&hour) => hour % 12 + 12 * half,
@@ -216,11 +217,12 @@ impl TimeOptions {
     }
 }
 
-/// Whether `word` stands in `words` by itself, and not in a longer word.
+/// Whether `word` stands in `words` by itself, and not in a longer word. The scripts from Thai on, with the Chinese and
+/// the Korean ones, may have no space beside it.
 fn has_word(words: &str, word: &str) -> bool {
     let alone = |at: usize| {
         let beside = [words[..at].chars().next_back(), words[at + word.len()..].chars().next()];
-        !beside.into_iter().flatten().any(char::is_alphabetic)
+        !beside.into_iter().flatten().any(|c| c.is_alphabetic() && c < '\u{E00}')
     };
     !word.is_empty() && words.match_indices(word).any(|(at, _)| alone(at))
 }
@@ -711,6 +713,8 @@ mod tests {
             ("9h30 pm", "21:30"),
             ("9:30p", "21:30"),
             ("PM 9:30", "21:30"),
+            ("p.m. 9:30", "21:30"),
+            ("9.30 p.m.", "21:30"),
         ] {
             assert_eq!(read(words).as_deref(), Some(time), "{words}");
         }
@@ -720,6 +724,11 @@ mod tests {
             ["오전 9:30", "오후 9:30", "9:30 오후"].map(|w| halves.parse(w)),
             [at(9, 30), at(21, 30), at(21, 30)]
         );
+        // No space stands beside them, and names may have dots of their own.
+        let halves = TimeOptions { halves: ["上午", "下午"].map(String::from), ..twelve() };
+        assert_eq!(["今天下午9:30", "上午9:30见"].map(|w| halves.parse(w)), [at(21, 30), at(9, 30)]);
+        let halves = TimeOptions { halves: ["a. m.", "p. m."].map(String::from), ..twelve() };
+        assert_eq!(["9:30 p. m.", "p. m. 9:30"].map(|w| halves.parse(w)), [at(21, 30), at(21, 30)]);
         assert_eq!(["", "pm", "25:00", "9:61", "1234567"].map(read), [None, None, None, None, None]);
     }
 
