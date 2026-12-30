@@ -5,7 +5,9 @@
 //!
 //! `cargo run -p organza-macos --example loom` opens the window.
 //! `cargo run --release -p organza-macos --example loom -- DIR` writes the
-//! pictures of the website into DIR and opens no window.
+//! pictures of the website into DIR and opens no window. A second folder gets
+//! the window with each draft of the list open, where the list is pressed, and
+//! which parts of the window a draft changes.
 //! `cargo test -p organza-macos --example loom` checks the weaving.
 
 // The window is macOS only; elsewhere only the tests use the model.
@@ -924,7 +926,7 @@ impl App for Window {
     }
 }
 
-fn build(ui: &mut Ui, theme: Theme, gold: Color) -> Box<dyn App> {
+fn build(ui: &mut Ui, theme: Theme, gold: Color) -> Box<Window> {
     let page = Page::new(ui, theme, gold);
     page.mount(ui);
     Box::new(Window { page, wide: ui.viewport().w >= WIDE })
@@ -993,6 +995,70 @@ fn main() {
             app.save(&dir.join(format!("{name}-{tone}.png"))).expect("write the PNG");
         }
     }
+
+    let Some(dir) = std::env::args().nth(2).map(std::path::PathBuf::from) else { return };
+    std::fs::create_dir_all(&dir).expect("make the folder");
+    let mut places = Vec::new();
+    for (tone, theme, gold) in [("light", light(), rgb(0xf5ae0a)), ("dark", dark(), rgb(0xffc23d))] {
+        for (name, width, height) in [("wide", 1200., 750.), ("small", 440., 620.)] {
+            let mut page = None;
+            let mut app = Headless::new(&options(&theme, width, height), 2., |ui| {
+                let app = build(ui, theme.clone(), gold);
+                page = Some(app.page.clone());
+                app
+            })
+            .expect("a Metal device");
+            let page = page.expect("built");
+            app.frame();
+            // What a draft changes: the cloth, the parts around it, the title, and the marks of
+            // the list with the order of the colours and the facts, or the strip of swatches.
+            let b = app.ui().bounds(page.nodes.draft.get().expect("mounted")).expect("laid out");
+            let at = Parts::new(Size { w: b.w, h: b.h }, page.state.borrow().pitch());
+            let (w, h) = (at.cols as f32 * at.pitch, at.rows as f32 * at.pitch);
+            let mut parts = vec![
+                // Its threads are round at the ends and reach over the edge by a hair.
+                [b.x - 1., b.y + at.cloth.y, w + 1., h + 1.],
+                [b.x, b.y, b.w, at.cloth.y],
+                [b.x + w, b.y + at.cloth.y, b.w - w, h],
+            ];
+            parts.extend(match name {
+                "wide" => vec![
+                    [240., 0., 690., b.y],
+                    [0., 40., 100., 700.],
+                    [940., 330., 260., 60.],
+                    [940., 570., 260., 120.],
+                ],
+                _ => vec![[0., 0., 380., b.y], [0., 556., 440., 64.]],
+            });
+            let mut rows = Vec::new();
+            for (index, [row, ..]) in page.nodes.rows.iter().enumerate() {
+                let b = app.ui().bounds(row.get().expect("mounted")).expect("laid out");
+                rows.push(format!(
+                    "[{:?}, {}, {}, {}, {}]",
+                    page.state.borrow().library[index].name,
+                    b.x,
+                    b.y,
+                    b.w,
+                    b.h
+                ));
+                // The first pictures show this one.
+                if index == HOUNDSTOOTH {
+                    continue;
+                }
+                page.choose(app.ui(), index);
+                app.frame();
+                app.frame();
+                app.save(&dir.join(format!("{name}-{index}-{tone}.png"))).expect("write the PNG");
+            }
+            if tone == "light" {
+                places.push(format!(
+                    "  \"{name}\": {{ \"size\": [{width}, {height}], \"parts\": {parts:?}, \"rows\": [\n    {}\n  ] }}",
+                    rows.join(",\n    ")
+                ));
+            }
+        }
+    }
+    std::fs::write(dir.join("loom.json"), format!("{{\n{}\n}}\n", places.join(",\n"))).expect("write the places");
 }
 
 #[cfg(not(target_os = "macos"))]

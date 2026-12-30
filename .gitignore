@@ -1,3 +1,4 @@
 /target
 *.xcresult
 .DS_Store
+/site/dist*

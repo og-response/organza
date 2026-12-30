@@ -1,0 +1,55 @@
+/* The toy of cells.js: a table that Organza drew, changed cell by cell. */
+
+[data-toy="cells"] { container-type: inline-size; }
+/* The room of the table, so that nothing below it moves when it comes. */
+[data-toy="cells"]:empty { min-height: 37rem; }
+[data-toy="cells"] > img { width: 100%; max-width: 46rem; height: auto; border-radius: 0.75rem; box-shadow: 0 0 0 1px var(--line); }
+.cells-toy { display: grid; gap: 1rem; max-width: 46rem; }
+.cells-unseen { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+.cells-bar { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0.6rem 2rem; }
+.cells-switch { position: relative; display: flex; gap: 1.5rem; margin: 0; padding: 0 0 0.3rem; border: 0; line-height: 1.35; }
+.cells-switch label { position: relative; display: flex; align-items: center; min-height: 2rem; cursor: pointer; color: var(--soft); transition: color 0.15s; }
+.cells-switch label:hover, .cells-switch label:has(:checked) { color: var(--ink); }
+.cells-switch input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: inherit; }
+.cells-switch label:has(:focus-visible) { outline: 3px solid var(--gold); outline-offset: 7px; border-radius: 3px; }
+.cells-mark {
+  position: absolute; left: 0; bottom: 0; height: 3px; background: var(--gold); pointer-events: none;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='3'%3E%3Crect width='8.5' height='3' rx='1.5'/%3E%3C/svg%3E") 0 0 / 12px 3px repeat-x;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='3'%3E%3Crect width='8.5' height='3' rx='1.5'/%3E%3C/svg%3E") 0 0 / 12px 3px repeat-x;
+}
+.cells-count { margin: 0; color: var(--soft); font: 400 0.8125rem/1.6 var(--mono); font-stretch: 75%; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.cells-count i { font-style: normal; }
+.cells-count small { font: inherit; }
+.cells-count span, .cells-count i { white-space: pre; }
+.cells-count .cells-none { white-space: normal; }
+.cells-count b { color: var(--ink); font-weight: 500; }
+.dye .cells-count b { color: var(--gold); }
+
+.cells-table { position: relative; width: 100%; border-radius: 0.75rem; overflow: hidden; touch-action: pan-y; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+.cells-narrow { max-width: 27rem; }
+.cells-table::after { content: ""; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 1px var(--line); pointer-events: none; }
+.cells-table canvas { display: block; width: 100%; }
+.cells-table .cells-thread { position: absolute; inset: 0; height: 100%; pointer-events: none; }
+.cells-table [role="row"] { display: contents; }
+.cells-table [role="gridcell"] { position: absolute; }
+.cells-table button { position: absolute; inset: 0; width: 100%; height: 100%; padding: 0; border: 0; border-radius: 0.3rem; background: none; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.cells-table button:focus-visible { outline: 2.5px dashed var(--gold); outline-offset: -3px; }
+@media (hover: hover) {
+  .cells-table:not(.cells-sweeping) button:hover { outline: 1.5px dashed var(--gold); outline-offset: -3px; }
+}
+/* Beside the table there is room for the number, which is what the toy is about. */
+@container (min-width: 72rem) {
+  .cells-toy { grid-template-columns: minmax(0, 1fr) 46rem; gap: 2.5rem; max-width: none; }
+  .cells-bar { flex-flow: column; justify-content: end; align-items: start; gap: 1.8rem; }
+  .cells-count { display: flex; flex-wrap: wrap; line-height: 1.4; font-size: 1rem; }
+  .cells-count b { order: -1; flex: 0 0 100%; margin-left: -0.05em; font-size: min(5.5rem, (100cqi - 48.5rem) / 7.2); font-weight: 300; line-height: 1.2; letter-spacing: -0.05em; }
+  .cells-count small { font-size: 1.125rem; font-weight: 400; letter-spacing: 0; }
+  .cells-count i { display: none; }
+}
+@container (max-width: 41rem) {
+  .cells-bar { flex-direction: column; gap: 0.5rem; }
+}
+@container (max-width: 25rem) {
+  .cells-count { font-size: 0.75rem; letter-spacing: -0.02em; }
+}
