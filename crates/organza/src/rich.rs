@@ -361,16 +361,27 @@ pub(crate) fn rule_pieces(
     }
 }
 
-/// Calls `f(from, to, colour)` for the background of each span that holds
-/// glyphs on `line`, in logical pixels from the line's left. A background stops
+/// Calls `f(from, to, colour)` for the background of the spans that hold
+/// glyphs on `line`, in logical pixels from the line's left. Spans of one
+/// colour that touch have one, so no seam shows between them. A background stops
 /// at the last glyph, so the spaces that hang at the end of a line are not covered.
 pub(crate) fn bg_pieces(run: &ShapedRun, line: &LineSpan, spans: &[StyledSpan], mut f: impl FnMut(f32, f32, Color)) {
+    let mut open: Option<(f32, f32, Color)> = None;
     for_each_part(run, line, spans, |span, from, to| {
-        if let Some(c) = span.and_then(|s| s.bg) {
-            let (a, b) = part_extent(run, line, from, to);
-            f(a, b, c);
+        let Some(color) = span.and_then(|s| s.bg) else { return };
+        let (a, b) = part_extent(run, line, from, to);
+        match &mut open {
+            Some((_, end, c)) if *c == color && (a - *end).abs() < 0.01 => *end = b,
+            _ => {
+                if let Some((a, b, c)) = open.replace((a, b, color)) {
+                    f(a, b, c);
+                }
+            }
         }
     });
+    if let Some((a, b, c)) = open {
+        f(a, b, c);
+    }
 }
 
 /// Where the glyphs `from..to` of `line` start and end, in logical pixels from the line's left.
