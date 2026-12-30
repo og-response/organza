@@ -65,7 +65,14 @@ impl Blurs {
             pipelines.images.point(set, 0, &texture);
             Ok::<_, Failed>(Held { texture, framebuffer, set, is_new: true })
         };
-        self.held = make(least[0]).and_then(|first| Ok([first, make(least[1])?])).ok();
+        self.held = match make(least[0]).map(|first| (first, make(least[1]))) {
+            Ok((first, Ok(second))) => Some([first, second]),
+            Ok((first, Err(_))) => {
+                pipelines.images.give(first.set);
+                None
+            }
+            Err(_) => None,
+        };
         Ok(())
     }
 

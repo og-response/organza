@@ -86,6 +86,20 @@ fn a_blur_follows_the_corners_the_clip_and_the_opacity_and_lies_under_the_own_co
 }
 
 #[test]
+fn a_turned_blur_shows_what_is_behind_it_where_that_lies() {
+    let page = |degrees| ui(bars(12.).child(glass(30., 10., 80., 40., 4.).rotate(degrees)), 160., 60., 1.);
+    for software in [false, true] {
+        let draw = |degrees| renderer_on(software, Redraw::Whole).capture(&page(degrees), 160, 60).unwrap();
+        let (upright, turned) = (draw(0.), draw(180.));
+        for x in 45..95 {
+            // The region of a turned box is a pixel larger on each side, which the middle does not see.
+            let [a, b] = [&upright, &turned].map(|bytes| pixel(bytes, 160, x, 30)[1]);
+            assert!(a.abs_diff(b) <= 3, "software {software}, at {x}: {a} and {b}");
+        }
+    }
+}
+
+#[test]
 fn a_blur_over_a_blur_blurs_what_the_first_one_shows() {
     let page = || bars(8.).child(glass(10., 10., 80., 40., 4.).bg(rgb(0x2060ff).opacity(0.3)));
     let one = ui(page(), 120., 60., 1.);
