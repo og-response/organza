@@ -1,4 +1,9 @@
+use std::fmt;
+use std::str::FromStr;
+
 /// A colour in sRGB space with straight alpha, each channel in 0..=1.
+///
+/// Its code, such as `#2f6fed`, can be read and written: `"#2f6fed".parse()` and `color.to_string()`.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Color {
     /// The red channel, from 0 to 1.
@@ -47,6 +52,45 @@ impl Color {
         let q = |v: f32| (v.clamp(0., 1.) * 255. + 0.5) as u32;
         let a = self.a.clamp(0., 1.);
         q(self.r * a) | q(self.g * a) << 8 | q(self.b * a) << 16 | q(a) << 24
+    }
+}
+
+/// The code of the colour: `#rrggbb`, or `#rrggbbaa` when it is not opaque.
+impl fmt::Display for Color {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let [r, g, b, a] = [self.r, self.g, self.b, self.a].map(|v| (v.clamp(0., 1.) * 255. + 0.5) as u8);
+        write!(f, "#{r:02x}{g:02x}{b:02x}")?;
+        if a < 255 { write!(f, "{a:02x}") } else { Ok(()) }
+    }
+}
+
+/// Words that are no code of a colour.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NoColor;
+
+impl fmt::Display for NoColor {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("not the code of a colour, such as #2f6fed")
+    }
+}
+
+impl std::error::Error for NoColor {}
+
+/// Reads `#rrggbb` and `#rrggbbaa`, and the short `#rgb` and `#rgba`, with or without the `#`, in either case.
+impl FromStr for Color {
+    type Err = NoColor;
+
+    fn from_str(words: &str) -> Result<Color, NoColor> {
+        let words = words.trim();
+        let code = words.strip_prefix('#').unwrap_or(words);
+        let digits: Option<Vec<u32>> = code.chars().map(|c| c.to_digit(16)).collect();
+        let bytes: Vec<u32> = match digits.ok_or(NoColor)? {
+            short if matches!(short.len(), 3 | 4) => short.iter().map(|d| d * 17).collect(),
+            long if matches!(long.len(), 6 | 8) => long.chunks(2).map(|d| d[0] * 16 + d[1]).collect(),
+            _ => return Err(NoColor),
+        };
+        let hex = bytes.iter().chain(&[255]).take(4).fold(0, |hex, byte| hex << 8 | byte);
+        Ok(rgba(hex))
     }
 }
 
@@ -104,6 +148,22 @@ mod tests {
         let mid = Color::TRANSPARENT.lerp(end, 0.5);
         assert!((mid.r - end.r).abs() < 1e-4 && (mid.g - end.g).abs() < 1e-4 && (mid.b - end.b).abs() < 1e-4);
         assert!((mid.a - 0.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_code_is_read_as_it_is_written() {
+        for hex in [0x2f6fedff, 0x00000000, 0xffffffff, 0x01020380, 0xabcdeffe] {
+            let color = rgba(hex);
+            assert_eq!(color.to_string().parse(), Ok(color));
+        }
+        let read = |words: &str| words.parse::<Color>();
+        assert_eq!(rgb(0x2f6fed).to_string(), "#2f6fed");
+        assert_eq!([" #2F6FED ", "2f6fed"].map(read), [Ok(rgb(0x2f6fed)); 2]);
+        assert_eq!([read("#f80"), read("f808")], [Ok(rgb(0xff8800)), Ok(rgba(0xff880088))]);
+        for words in ["", "#", "#12", "#12345", "#1234567", "#123456789", "#gg0000", "red", "##fff", "#é12", "+12345"]
+        {
+            assert_eq!(read(words), Err(NoColor), "{words}");
+        }
     }
 
     #[test]

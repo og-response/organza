@@ -124,7 +124,7 @@ There is **no method for margins**: use `gap` and padding. A colour is `rgb(0x27
 
 All are methods of `Theme` and give an `El`, so size, place and handlers chain on them. Their colours come from the theme only:
 `button` `primary_button` `icon_button` `text_field` `text_area` `number_field` `checkbox` `switch` `radio_group` `segmented`
-`slider` `select` `combobox` `date_picker` `calendar` `tabs` `accordion` `disclosure` `split_row` `split_column` `card` `group_box`
+`slider` `select` `combobox` `date_picker` `calendar` `color_picker` `color_panel` `tabs` `accordion` `disclosure` `split_row` `split_column` `card` `group_box`
 `divider` `avatar` `badge` `key_cap` `callout` `progress` `meter` `spinner` `skeleton` `empty_state` `tooltip` `scroll_area`.
 `table` and `tree` give a handle: put its `.el()` on the page **with a height**, and keep the handle to `select` or `refresh`.
 These open over the page, from a handler: `open_dialog(ui, el)` `open_menu(ui, at, menu)` `open_palette(ui, menu, hint)`
@@ -135,7 +135,7 @@ sets later. A `Value`
 outlives its widget: the next one built from it shows the same. `Value::set` and `ui.set_input_text` do not call `on_change`:
 that tells only of what the user did.
 
-Not there: time fields, a colour picker, cells of a table that are widgets or that are edited, selecting several rows, dragging
+Not there: time fields, cells of a table that are widgets or that are edited, selecting several rows, dragging
 the items of a tree, charts, a code editor and submenus. Nor does the system say when light turns to dark while the app runs: read
 `dark_appearance()` at the start. Say so when someone asks for one of these.
 
