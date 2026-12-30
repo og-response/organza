@@ -7,6 +7,10 @@ use super::gpu::{Format, Gpu, Owned, listed};
 use super::pipeline::Passes;
 use crate::sys::vulkan::{self as vk, Failed, kind};
 
+/// Whether a swap chain that the window calls less than best is replaced. Android says so of every one that it turns to
+/// the way the phone is held, and tells the page itself when the size is another.
+const REPLACES: bool = cfg!(not(target_os = "android"));
+
 /// How long a picture is waited for. The window asks for a frame when the last one is shown, so
 /// one is free by then, but for a window that the system hides at this moment.
 const PATIENCE: u64 = 100_000_000;
@@ -163,7 +167,7 @@ impl Screen {
             }
             vk::Answer::NOT_READY | vk::Answer::TIMEOUT => return Ok(None),
             // This picture is still good, and the next one comes from a new swap chain.
-            vk::Answer::SUBOPTIMAL => self.is_old = true,
+            vk::Answer::SUBOPTIMAL => self.is_old = REPLACES,
             _ => {
                 answer.ok("vkAcquireNextImageKHR")?;
             }
@@ -198,7 +202,8 @@ impl Screen {
         self.frames += 1;
         match answer {
             // The window took another size since: the frame that follows it has that.
-            vk::Answer::SUBOPTIMAL | vk::Answer::OUT_OF_DATE => self.is_old = true,
+            vk::Answer::SUBOPTIMAL => self.is_old = REPLACES,
+            vk::Answer::OUT_OF_DATE => self.is_old = true,
             _ => {
                 answer.ok("vkQueuePresentKHR")?;
             }

@@ -1,4 +1,4 @@
-# The programs of a desktop, built for iOS and used with fingers in a simulator.
+# The programs of a desktop, built for iOS and Android and used with fingers in a simulator.
 name: phone
 
 on:
@@ -49,4 +49,51 @@ jobs:
         if: always()
         with:
           name: iOS
+          path: ${{ runner.temp }}/phone/pictures
+
+  android:
+    name: Android
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      # Java loads the program as a library, and finds this function by its name. Newer phones have pages of 16 KB.
+      RUSTFLAGS: -D warnings -C link-arg=-Wl,-u,JNI_OnLoad,--export-dynamic-symbol=JNI_OnLoad,-z,max-page-size=16384
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android, x86_64-linux-android
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: phone-${{ hashFiles('Cargo.toml') }}
+      - name: Name the linkers
+        run: |
+          tools=$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin
+          echo "CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$tools/aarch64-linux-android29-clang" >> "$GITHUB_ENV"
+          echo "CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER=$tools/x86_64-linux-android29-clang" >> "$GITHUB_ENV"
+      - run: cargo clippy -p organza-linux -p organza-desktop --target x86_64-linux-android --lib --example window --example text --locked
+      - name: Build the app for a phone and for the emulator
+        run: |
+          for target in aarch64-linux-android x86_64-linux-android; do
+            cargo build --profile ship --target $target -p organza-desktop --example window --example text --locked
+          done
+          mkdir -p "$RUNNER_TEMP/phone"
+          for name in window text; do
+            sh crates/organza-linux/android/build.sh target/x86_64-linux-android/ship/examples/$name x86_64 "$RUNNER_TEMP/phone/$name.apk"
+          done
+          sh crates/organza-linux/android/build.sh target/aarch64-linux-android/ship/examples/window arm64-v8a "$RUNNER_TEMP/phone/arm.apk"
+          ls -l target/*/ship/examples/window "$RUNNER_TEMP/phone"/*.apk
+      - name: Start a phone
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          sh crates/organza-linux/tests/phone/start.sh "$RUNNER_TEMP/phone"
+      - name: The page, used with fingers
+        run: node crates/organza-linux/tests/phone/use.mjs "$RUNNER_TEMP/phone" "$RUNNER_TEMP/phone/pictures"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: Android
           path: ${{ runner.temp }}/phone/pictures

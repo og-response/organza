@@ -94,7 +94,7 @@ impl Renderer {
     /// A renderer with no window, that draws pictures. Each has a device of
     /// its own, so several threads may make theirs at once.
     pub fn new() -> io::Result<Renderer> {
-        Renderer::make(None)
+        Renderer::make(None, (Atlas::shared(Kind::Mask), Atlas::shared(Kind::Colour)))
     }
 
     /// A renderer that draws into `window`, which has no size before [`Renderer::resize`].
@@ -102,12 +102,25 @@ impl Renderer {
     /// # Safety
     ///
     /// The window outlives the renderer, and nothing else draws into it.
-    #[cfg_attr(all(windows, not(test)), expect(dead_code, reason = "the windows are those of Linux"))]
+    #[cfg_attr(not(target_os = "linux"), cfg_attr(not(test), expect(dead_code, reason = "Linux has such windows")))]
     pub(crate) unsafe fn for_window(window: Window) -> io::Result<Renderer> {
-        Renderer::make(Some(window))
+        Renderer::make(Some(window), (Atlas::shared(Kind::Mask), Atlas::shared(Kind::Colour)))
     }
 
-    fn make(window: Option<Window>) -> io::Result<Renderer> {
+    /// As [`Renderer::for_window`], with atlases that another renderer had. They say that they are lost, and the next
+    /// [`Ui::prepare`] draws the letters again.
+    ///
+    /// # Safety
+    ///
+    /// As for [`Renderer::for_window`].
+    #[cfg(target_os = "android")]
+    pub(crate) unsafe fn for_next_window(window: Window, atlases: (SharedAtlas, SharedAtlas)) -> io::Result<Renderer> {
+        atlases.0.borrow_mut().lose();
+        atlases.1.borrow_mut().lose();
+        Renderer::make(Some(window), atlases)
+    }
+
+    fn make(window: Option<Window>, (mask, colour): (SharedAtlas, SharedAtlas)) -> io::Result<Renderer> {
         let (software, redraw) = settings();
         Ok(Renderer {
             offscreen: None,
@@ -117,12 +130,13 @@ impl Renderer {
             software,
             redraw,
             clear: Color::WHITE,
-            mask: Atlas::shared(Kind::Mask),
-            colour: Atlas::shared(Kind::Colour),
+            mask,
+            colour,
         })
     }
 
     /// The atlases of letters and of emoji, which the text system writes.
+    #[cfg(not(target_os = "android"))]
     pub(crate) fn atlases(&self) -> (SharedAtlas, SharedAtlas) {
         (self.mask.clone(), self.colour.clone())
     }

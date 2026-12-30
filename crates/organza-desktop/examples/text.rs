@@ -4,7 +4,7 @@
 
 use organza::{Icon, Ui, icon, rgb, text};
 
-#[cfg(any(target_os = "wasi", target_os = "ios"))]
+#[cfg(any(target_os = "wasi", target_os = "ios", target_os = "android"))]
 fn main() {
     organza_desktop::run(organza::WindowOptions::default(), |ui| {
         page(ui);
@@ -12,7 +12,7 @@ fn main() {
     })
 }
 
-#[cfg(not(any(target_os = "wasi", target_os = "ios")))]
+#[cfg(not(any(target_os = "wasi", target_os = "ios", target_os = "android")))]
 fn main() -> std::io::Result<()> {
     picture::write()
 }
@@ -48,7 +48,7 @@ fn page(ui: &mut Ui) {
     ui.append(root, icon(check).w(24.).h(24.).absolute().left(400.).top(466.));
 }
 
-#[cfg(not(any(target_os = "wasi", target_os = "ios")))]
+#[cfg(not(any(target_os = "wasi", target_os = "ios", target_os = "android")))]
 mod picture {
     use std::io::{self, Write};
 
