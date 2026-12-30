@@ -257,7 +257,7 @@ const links = (root, dir) => (to) => {
   if (to.startsWith("#")) return dir === "docs" && anchors.has(to.slice(1)) ? root + anchors.get(to.slice(1)) : to;
   const [file, hash] = posix.normalize(posix.join(dir, to)).split("#");
   if (file === "docs/GUIDE.md") return root + (anchors.get(hash) ?? "guide/index.html");
-  const own = { "CHANGELOG.md": "changelog.html", "ROADMAP.md": "roadmap.html", "docs/COMPARISON.md": "compare.html", "docs/COMPARISON-BLOOD.md": "compare-blood.html" };
+  const own = { "CHANGELOG.md": "changelog.html", "ROADMAP.md": "roadmap.html", "docs/COMPARISON.md": "compare.html", "docs/COMPARISON-BLOOD.md": "compare-blood.html", "docs/COMPARISON-BAMBOUI.md": "compare-bamboui.html" };
   return own[file] ? root + own[file] : `${GITHUB}/blob/main/${file}${hash ? `#${hash}` : ""}`;
 };
 
@@ -489,7 +489,7 @@ const bloodRace = (...names) => {
 };
 
 /** A comparison: what it is about and who it is with, then the text of the file. */
-const COMPARED = [["compare.html", "GPUI"], ["compare-blood.html", "Blood"]];
+const COMPARED = [["compare.html", "GPUI"], ["compare-blood.html", "Blood"], ["compare-bamboui.html", "BamboUI"]];
 function versus(path, source, other, about, sides, text, change) {
   const link = links("", "docs");
   const whole = twin(path, `Organza and ${other}`, read(source).replace(/^# .*\n/, ""), link);
@@ -530,6 +530,19 @@ versus(
       .replace(/<p>Blood, from the documents of <code>ui<\/code>:<\/p>(<div class="code">[\s\S]*?<\/div>)<p>Organza:<\/p>(<div class="code">[\s\S]*?<\/div>)/, '<div class="pair"><section><h3>Blood</h3>$1</section><section><h3>Organza</h3>$2</section></div>');
     for (const [name, mark] of [["the first race", 'both</h2><div data-toy="race"'], ["the second race", 'pages in both</h2><div data-toy="race"'], ["the threads", 'class="tally"'], ["the two programs", 'class="pair"']]) if (!paired.includes(mark)) fail(`docs/COMPARISON-BLOOD.md: no place for ${name}`);
     return paired;
+  },
+);
+versus(
+  "compare-bamboui.html",
+  "docs/COMPARISON-BAMBOUI.md",
+  "BamboUI",
+  "BamboUI is a young framework for C++ that draws on the GPU too. We wrote its authors' own two benchmark pages with Organza and measured both.",
+  ["BamboUI", "Organza"],
+  read("docs/COMPARISON-BAMBOUI.md").replace(/^# .*\n/, ""),
+  (html, picture) => {
+    const pictured = html.replace(/(<h2 id="what-each-one-has">.*?<\/h2>)/, `$1${picture}`);
+    if (!pictured.includes('class="tally"')) fail("docs/COMPARISON-BAMBOUI.md: no place for the threads");
+    return pictured;
   },
 );
 
@@ -694,6 +707,7 @@ ${components.map((c) => `- [${c.title}](${at(c.path)}): ${c.about}`).join("\n")}
 - [Results](${at("results.html")}): every measurement against GPUI, GPUI Fast and Blood, and where Organza is behind
 - [Organza and GPUI](${at("compare.html")})
 - [Organza and Blood](${at("compare-blood.html")})
+- [Organza and BamboUI](${at("compare-bamboui.html")})
 - [Roadmap](${at("roadmap.html")}): what is missing today and what comes next
 - [Changelog](${at("changelog.html")})
 ${news.map((n) => `- [${n.title}](${at(n.path)}): ${n.about}`).join("\n")}
