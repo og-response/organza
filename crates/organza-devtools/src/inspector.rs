@@ -163,14 +163,14 @@ impl Inspector {
         if self.cover.is_none() {
             let (shared, view) = (self.shared.clone(), self.view.clone());
             let cover = div().absolute().left(0.).top(0.).size_full().access_hidden().cursor(Cursor::Crosshair);
-            let cover = cover.on_press(move |ui, _, _| {
+            // When the button is let go: macOS puts the page's window before the inspector's for the press.
+            let cover = cover.on_click(move |ui, _| {
                 shared.picks.set(false);
                 let view = view.clone();
                 ui.in_window(window, move |ui| {
                     view.pick.set(ui, false);
                     ui.bring_window_to_front();
                 });
-                true
             });
             self.cover = Some(ui.open_overlay(cover, Overlay::default()));
         }

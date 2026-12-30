@@ -19,9 +19,10 @@
     { "click": [60, 20], "window": "Inspector" },
     { "click": "Add" },
     { "tool": "page", "says": "3 tasks left" },
+    { "top": "Inspector" },
     { "picture": "picked", "window": "Inspector", "differs": "inspector" },
+    { "drag": [300, -14], "to": [300, 260], "window": "Inspector" },
     { "picture": "marked", "differs": "after-the-agent" },
-    { "picture": "screen", "screen": true },
     { "press": "f12" },
     { "closes": "Inspector" },
     { "tool": "stop", "says": "The app closed" }

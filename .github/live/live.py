@@ -81,11 +81,13 @@ class Mac:
     def move(self, x, y):
         run(self.helper, "move", x, y)
 
-    def click(self, x, y, count, button):
-        run(self.helper, "click", x, y, count, button)
+    def click(self, x, y, count, button, held):
+        run(self.helper, "click", x, y, count, button, sum(self.HELD[name] for name in held))
 
-    def drag(self, x, y, to_x, to_y):
+    def drag(self, x, y, to_x, to_y, there):
         run(self.helper, "drag", x, y, to_x, to_y)
+        there()
+        run(self.helper, "drop", to_x, to_y)
 
     def scroll(self, dx, dy):
         run(self.helper, "scroll", dx, dy)
@@ -95,6 +97,24 @@ class Mac:
 
     def type(self, text):
         run(self.helper, "type", text)
+
+    def bar(self, pids, titles):
+        """Opens the menus on the way to an item of the menu bar. Returns its middle on the screen and its mark."""
+        for deep in range(1, len(titles) + 1):
+            end = time.monotonic() + 5
+            while True:
+                x, y, w, h, mark = run(self.helper, "bar", pids[0], *titles[:deep]).rstrip("\n").split("\t")
+                if float(h) > 0:
+                    break
+                if time.monotonic() > end:
+                    raise Failed(f"the menu bar does not show {titles[:deep]}")
+                time.sleep(0.2)
+            at = (float(x) + float(w) / 2, float(y) + float(h) / 2)
+            if deep < len(titles):
+                # A menu of the bar opens by a click, and one in a menu when the pointer rests there.
+                self.click(*at, 1, "left", []) if deep == 1 else self.move(*at)
+                time.sleep(0.8)
+        return at, mark
 
 
 class Windows:
@@ -181,18 +201,23 @@ class Windows:
         self.user.SetCursorPos(round(x), round(y))
         self.mouse(0x0001)
 
-    def click(self, x, y, count, button):
+    def click(self, x, y, count, button, held):
         self.move(x, y)
         down = 0x0008 if button == "right" else 0x0002
+        for name in held:
+            self.key(self.HELD[name], False)
         for _ in range(count):
             self.mouse(down)
             self.mouse(down * 2)
+        for name in held:
+            self.key(self.HELD[name], True)
 
-    def drag(self, x, y, to_x, to_y):
+    def drag(self, x, y, to_x, to_y, there):
         self.move(x, y)
         self.mouse(0x0002)
         for step in range(1, 21):
             self.move(x + (to_x - x) * step / 20, y + (to_y - y) * step / 20)
+        there()
         self.mouse(0x0004)
 
     def scroll(self, dx, dy):
@@ -244,15 +269,21 @@ class Linux:
     def move(self, x, y):
         run("xdotool", "mousemove", round(x), round(y))
 
-    def click(self, x, y, count, button):
+    def click(self, x, y, count, button, held):
         self.move(x, y)
+        keys = [self.NAMES.get(name, name) for name in held]
+        for key in keys:
+            run("xdotool", "keydown", key)
         run("xdotool", "click", "--repeat", count, "--delay", 40, 3 if button == "right" else 1)
+        for key in keys:
+            run("xdotool", "keyup", key)
 
-    def drag(self, x, y, to_x, to_y):
+    def drag(self, x, y, to_x, to_y, there):
         self.move(x, y)
         run("xdotool", "mousedown", 1)
         for step in range(1, 21):
             self.move(x + (to_x - x) * step / 20, y + (to_y - y) * step / 20)
+        there()
         run("xdotool", "mouseup", 1)
 
     def scroll(self, dx, dy):
@@ -355,7 +386,8 @@ class Case:
             self.agent = Agent(self.program, args)
             print(self.agent.tool("start", {"window": True})[0])
         else:
-            self.app = subprocess.Popen([self.program, *args], cwd=ROOT)
+            told = {"stdin": subprocess.PIPE, "stdout": subprocess.PIPE, "text": True, "encoding": "utf-8"}
+            self.app = subprocess.Popen([self.program, *args], cwd=ROOT, **(told if self.what.get("tells") else {}))
         window = self.window(None)
         time.sleep(1)
         self.system.front(window, self.system.pids(self.program))
@@ -384,9 +416,46 @@ class Case:
             time.sleep(0.2)
         raise Failed(f"no window {title or ''} came in {WINDOW} seconds")
 
+    def told(self):
+        """What the program says of its page: role, label, is it selected, is it open, value, and box of each element."""
+        try:
+            self.app.stdin.write("\n")
+            self.app.stdin.flush()
+        except OSError as err:
+            raise Failed(f"the program is gone: {err}")
+        nodes = []
+        for line in self.app.stdout:
+            if line == "end\n":
+                return nodes
+            role, label, selected, _, value, *box = line.rstrip("\n").split("\t")
+            nodes.append((role, label, selected == "yes", value, tuple(map(float, box))))
+        raise Failed("the program is gone")
+
+    def sees(self, wanted):
+        """Checks what the page shows: `order` from the top, all that is `selected` or `checked`, and what is `gone`."""
+        end = time.monotonic() + 5
+        while True:
+            items = [node for node in self.told() if node[0].endswith("Item")]
+            have = {"order": [node[1] for node in items if node[1] in wanted.get("order", [])],
+                    "selected": [node[1] for node in items if node[2]],
+                    "checked": [node[1] for node in items if node[3] == "Toggled(true)"],
+                    "gone": [name for name in wanted.get("gone", []) if name not in (node[1] for node in items)]}
+            if all(have[what] == names for what, names in wanted.items()):
+                return
+            if time.monotonic() > end:
+                raise Failed(f"the page has {({what: have[what] for what in wanted})}")
+            time.sleep(0.2)
+
     def spot(self, at, title):
-        """A place of the page on the screen: two numbers from its top left, or the label of an element for an agent."""
-        if isinstance(at, str):
+        """A place of the page on the screen: two numbers from its top left, or the label of an element for an agent or
+        a program that tells, which may have after it how far from the middle of that the place is."""
+        if self.what.get("tells") and (isinstance(at, str) or isinstance(at[0], str)):
+            label, dx, dy = (at, 0, 0) if isinstance(at, str) else at
+            box = next((node[4] for node in self.told() if node[1] == label and node[0].endswith(("Item", "Button"))), None)
+            if not box:
+                raise Failed(f"the page has no {label}")
+            at = (box[0] + box[2] / 2 + dx, box[1] + box[3] / 2 + dy)
+        elif isinstance(at, str):
             words = self.agent.tool("inspect", {"target": at})[0]
             box = re.search(r"([\d.]+) × ([\d.]+) at ([-\d.]+), ([-\d.]+)", words)
             if not box:
@@ -423,11 +492,13 @@ class Case:
                 raise Failed(f"{step['tool']} does not say {step['says']!r}: {words}")
             return
         if "click" in step:
-            system.click(*self.spot(step["click"], title), step.get("count", 1), step.get("button", "left"))
+            system.click(*self.spot(step["click"], title), step.get("count", 1), step.get("button", "left"),
+                         step.get("held", []))
         elif "move" in step:
             system.move(*self.spot(step["move"], title))
         elif "drag" in step:
-            system.drag(*self.spot(step["drag"], title), *self.spot(step["to"], title))
+            system.drag(*self.spot(step["drag"], title), *self.spot(step["to"], title),
+                        lambda: "carried" in step and (time.sleep(0.5), self.picture({}, step["carried"])))
         elif "scroll" in step:
             if "at" in step:
                 system.move(*self.spot(step["at"], title))
@@ -437,6 +508,14 @@ class Case:
             system.press(held, key)
         elif "type" in step:
             system.type(step["type"])
+        elif "sees" in step:
+            return self.sees(step["sees"])
+        elif "bar" in step:
+            at, mark = system.bar(system.pids(self.program), step["bar"])
+            if "marked" not in step:
+                system.click(*at, 1, "left", [])
+            elif step["marked"] != bool(mark):
+                raise Failed(f"the mark is {mark!r}")
         elif "opens" in step:
             self.window(step["opens"])
         elif "closes" in step:
@@ -445,6 +524,11 @@ class Case:
                 if time.monotonic() > end:
                     raise Failed(f"the window {step['closes']} is still there")
                 time.sleep(0.2)
+        elif "top" in step:
+            # Both systems list the windows from the front to the back.
+            titles = [window.title for window in system.windows(system.pids(self.program))]
+            if sys.platform != "linux" and titles[:1] != [step["top"]]:
+                raise Failed(f"the windows from the front are {titles}")
         elif "wait" not in step:
             raise Failed("no such step")
         time.sleep(step.get("wait", 0.5))
@@ -464,6 +548,8 @@ class Case:
             self.start()
             lines.append("✓ the window opens")
             for step in self.what["steps"]:
+                if step.get("on", sys.platform) != sys.platform:
+                    continue
                 words = json.dumps(step, ensure_ascii=False)
                 print(f"{self.name}: {words}", flush=True)
                 self.step(step)
