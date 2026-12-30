@@ -27,6 +27,9 @@ and [ROADMAP.md](ROADMAP.md#done).
   WebGPU draws the page in a canvas.
 - Organza on iOS and on Android: `organza-desktop` built for them fills the screen of a phone or a tablet. Metal draws
   there in `organza-macos`, and Vulkan in `organza-linux`. Used in the simulators, not yet on a real phone.
+- Screen readers in a browser, on iOS and on Android: VoiceOver, TalkBack and the screen reader next to a browser find the
+  page, press, and set sliders. On a phone the page scrolls along with them. New for that: `Ui::access_show`,
+  `Ui::access_scroll` and `Ui::seen_bounds`, and in `organza_shell` `access::Wish` with `access::grant`, and `AccessBytes`.
 - Fingers: `organza_shell::Touch` and `Shell::touch` scroll, throw, click, drag and press the second button.
   `Ui::drags_at` says whether a press at a place would start a drag.
 - `organza_shell::text::drawn`: the text of a system that measures and draws whole texts, as a browser and Android do.

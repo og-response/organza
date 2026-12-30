@@ -350,6 +350,12 @@ On Android the program is an ordinary one that is loaded as a library. `OrganzaA
 of its own. Events come over in a list, and nothing the page asks for waits for the thread of the screen. Only when the
 system takes the window away does that thread wait, until the page has let go of it: Android wants that.
 
+JavaScript and Java cannot read the access tree of the page. `organza_shell::access_bytes` writes it into bytes that both
+can, and only when something in it differs: 100 ms after a frame, so an animation does not send each of its steps. On the
+other side it is a layer of elements that nobody sees, or an `AccessibilityNodeProvider`, which answers the system from
+the last copy and asks no thread of the page. Android says whether a service listens, and nothing is written until then.
+A browser does not say, so there it is always written.
+
 ## The window of Windows
 
 `organza-windows` calls the system through its own declarations in `src/sys`: Win32

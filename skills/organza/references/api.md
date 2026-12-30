@@ -243,6 +243,8 @@ A retained tree of nodes built from `El`s, laid out, encoded into GPU instances 
 - `.access_at(&self, p: Point) -> Option<NodeId>` The node of the access tree under `p`: the node `Ui::hit_test` finds there, or its nearest ancestor that is listed.
 - `.access_press(&mut self, id: NodeId) -> bool` Clicks the node, as Enter does on the focused node, without moving the focus.
 - `.access_adjust(&mut self, id: NodeId, up: bool) -> bool` Adjusts a slider in the access tree up (`up`) or down, by the key its own handler reads.
+- `.access_show(&mut self, id: NodeId) -> bool` Scrolls each scroll container around the node until the node is inside it, as a screen reader wants for the node it has come to.
+- `.access_scroll(&mut self, id: NodeId, pages: Point) -> bool` Scrolls the nearest scroll container that holds the node, or is it, and can go that way: by `pages` times nine tenths of what it shows, x to the right and y down.
 - `.access_set_text(&mut self, id: NodeId, text: &str) -> bool` Replaces the whole text of a text input in the access tree, as typing does: the caret goes to the end and `on_change` is called once when the text changed.
 - `.files_over(&mut self, pos: Point, files: &[PathBuf]) -> bool` Files are held over the window at `pos`.
 - `.files_exit(&mut self)` The files left the window, or the system ended the drag.
@@ -281,6 +283,7 @@ A retained tree of nodes built from `El`s, laid out, encoded into GPU instances 
 - `.scroll_to(&mut self, id: NodeId, y: f32)` Scrolls a scroll container down, clamped to its content.
 - `.scroll_to_x(&mut self, id: NodeId, x: f32)` Scrolls a scroll container sideways, clamped to its content.
 - `.drawn_bounds(&self, id: NodeId) -> Option<Rect>` Where the node's layout box is drawn in the window: `Ui::bounds` with the base transforms of the node and of its ancestors applied.
+- `.seen_bounds(&self, id: NodeId) -> Option<Rect>` The part of `Ui::drawn_bounds` that is inside of the window and of all the scroll containers and other clipping nodes around the node.
 - `.bounds(&self, id: NodeId) -> Option<Rect>` Where the node's layout box is in the window, after scrolling.
 - `.layout(&mut self)` Lays out what changed since the last call, and places the anchored overlays.
 - `.notify(&mut self, notification: Notification)` Has the system show a notification.

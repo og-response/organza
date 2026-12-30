@@ -2000,13 +2000,17 @@ The program is an ordinary one with a `main` that calls `organza_desktop::run`. 
 methods, the clipboard, the shape of the pointer and the dark appearance work as on a desktop. The browser draws the
 letters with its own fonts and those in `WindowOptions::fonts`.
 
+A screen reader finds the page too. `organza.js` puts an element that nobody sees over each node of the
+[access tree](#accessibility), so a button is a button there, a slider a slider, and a row says which one it is of how
+many. These elements follow the page a tenth of a second after it changed.
+
 What is not there:
 
-- Screen readers. They find an empty canvas, so a page for the public is better made with HTML.
+- The page does not scroll along when a screen reader goes on to a row that is out of view. The keyboard does scroll it.
 - Threads: `std::thread::spawn` panics. Also files: `load_image_covering` fails, so give `Ui::add_image` the pixels.
 - More windows than one, file dialogs, notifications and the menu bar.
 
-The example `window` of `organza-desktop` is a file of 0.95 MB, before the server compresses it. CI uses it in Chrome.
+The example `window` of `organza-desktop` is a file of 0.98 MB, before the server compresses it. CI uses it in Chrome.
 Other browsers and real phones were not tried.
 
 ## On iOS
@@ -2061,17 +2065,21 @@ the program into it as a build step.
 The page lies between the edges that the system keeps for itself, and over the keyboard while that is shown.
 `WindowOptions::clear` colours the rest. `App::closing` may not run: the system ends an app without a word, so save as you go.
 
-What is not there: VoiceOver, input methods that compose a text, as for Chinese or Japanese, the handles that select a
-text, file dialogs, notifications and more windows than one. CI uses the page in the simulator. A real phone was not
-tried.
+VoiceOver finds the nodes of the [access tree](#accessibility), one after the other. It presses them, sets a slider
+higher and lower, scrolls with three fingers, and the page scrolls along to a row that was out of view. An app does
+nothing for it but what that section says.
+
+What is not there: input methods that compose a text, as for Chinese or Japanese, the handles that select a text, file
+dialogs, notifications and more windows than one. CI uses the page in the simulator, and reads there what the system
+tells VoiceOver. A real phone was not tried, nor VoiceOver itself.
 
 ## On Android
 
 Built for Android, the same program fills the screen of a phone or a tablet with Android 10 or newer. Vulkan draws it,
 as on Linux. It needs the Android SDK with its NDK, and a JDK.
 
-A small class in Java, `OrganzaActivity`, starts the program and passes on what happens on the screen. So the program is
-loaded as a library, and the linker has to keep the function that Java looks for. Say so once, in `.cargo/config.toml`:
+A small class in Java, `OrganzaActivity`, starts the program and passes on what happens on the screen, and another one
+tells TalkBack of the page. So the program is loaded as a library, and the linker has to keep the function that Java looks for. Say so once, in `.cargo/config.toml`:
 
 ```toml
 [target.aarch64-linux-android]
@@ -2100,9 +2108,13 @@ The page lies between the edges that the system keeps for itself, and over the k
 has no use for it, the user leaves the app, which goes on out of sight. The system may end it there without a word, so
 save as you go. What the program prints is in `adb logcat -s organza`.
 
-What is not there: TalkBack, the handles that select a text, file dialogs, notifications and more windows than one. A
-keyboard on the screen cannot read the text around the caret, so it suggests no words. CI uses the page in the emulator.
-A real phone was not tried.
+TalkBack and the other services of the system find the nodes of the [access tree](#accessibility). They press them, set
+sliders, write into fields, and the page scrolls along to a row that was out of view. While no service listens, nothing
+is made for them. An app does nothing for it but what that section says.
+
+What is not there: the handles that select a text, file dialogs, notifications and more windows than one. A keyboard on
+the screen cannot read the text around the caret, so it suggests no words. CI uses the page in the emulator, with fingers
+and as a service does. A real phone was not tried, nor TalkBack itself.
 
 ## Updates from other threads
 
@@ -2294,7 +2306,9 @@ the modal and the overlays above it. Nothing is laid out or encoded for it, and
 a platform crate asks for it when it needs to. The windows of macOS, Windows and
 Linux hand the tree to the system when it asks, so VoiceOver, Narrator and Orca can
 read the page and press, adjust and edit its controls, and walk and select the text of
-an input. An app that no screen reader asks pays one pointer per node.
+an input. On a phone VoiceOver and TalkBack read, press and adjust, and in a browser its
+screen reader does. An app that no screen reader asks pays one pointer per node, except
+in a browser, which does not say whether one is there.
 
 Each listed node has a role: Group, Button, CheckBox, Switch, Slider,
 PopUpButton, Menu, MenuItem, Dialog, List, ListItem, TabList, Tab, RadioGroup,
@@ -2358,8 +2372,10 @@ A divider and a skeleton are not listed. A tooltip's text is the help of its ele
 hidden. A role, label, value or help that the app sets afterwards wins.
 
 A platform reads the tree with `access_tree`, and acts with `access_press`
-(a click, as Enter does), `access_adjust` (the arrow key of a slider) and
-`access_set_text` (the whole text of an input, as typing does). `Ui::set_access`
+(a click, as Enter does), `access_adjust` (the arrow key of a slider),
+`access_set_text` (the whole text of an input, as typing does), `access_show` (scrolls
+to a node and leaves the focus where it is) and `access_scroll` (scrolls what is around
+a node by pages). `Ui::seen_bounds` is the part of a node that is in view. `Ui::set_access`
 changes what the app says about a node, and `Ui::access` reads it back.
 
 ## Testing headless

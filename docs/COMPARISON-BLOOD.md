@@ -22,7 +22,7 @@ released compiler and the sources of `ui` at v0.0.26.
 | Speed of the language | neither | within 4 % on average |
 | Regular expressions, TOML, Markdown | Blood | 1.6 to 3.5 times faster than the usual crates |
 | A page that follows from its state | Blood | see [the counter](#a-button-that-counts) |
-| Screen readers in a browser and on Android | Blood | Organza has none there yet, and has them on Linux, where Blood has none |
+| Screen readers | Organza | both have them on macOS, Windows, iOS, Android and in a browser. Blood has none on Linux |
 
 ## The same small app in both
 
@@ -102,7 +102,8 @@ What to keep in mind:
 - We wrote both. The Blood version uses what `ui` offers against needless work: remembered regions, a virtual list,
   scrolling by painting alone. Someone who knows Blood better may still make it faster.
 - `ui` does not wrap a row of items, so the Blood version works out the lines of the component page itself.
-- Blood sends changes to the tree for screen readers with each change. Organza builds that tree when a reader asks.
+- Blood sends changes to the tree for screen readers with each change. On a Mac Organza builds that tree when a reader
+  asks.
 - On a display of 240 Hz, Blood's window asks macOS for 120 frames a second at most. Organza's drew 208 to 230.
 - In a window that animates, macOS wakes both about once for each frame: Organza 1.2 times and Blood 1.1. Until 30
   December it was 2.2 times for Organza. On macOS 14 and later Metal's own display link, `CAMetalDisplayLink`, now paces a
@@ -173,7 +174,7 @@ What this shows and what not:
 | Linux | yes, through `wgpu-native`, a library of 9.33 MB to install separately | yes, Vulkan, not yet tried on a desktop with a real GPU |
 | In a browser | yes, WebGPU; a canvas in 2D where there is none | yes, WebGPU |
 | iOS and Android | yes | yes, new: used in the simulators, not yet on a real phone |
-| Screen readers in a browser and on Android | yes | no |
+| Screen readers in a browser and on phones | yes | yes, new: what the system tells them is tested, and nobody has listened yet |
 | More than one window | yes | yes, on macOS, Windows and Linux |
 | A number whose digits roll | yes | yes |
 | Notifications | macOS | macOS, Windows and Linux |

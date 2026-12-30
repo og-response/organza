@@ -98,8 +98,9 @@ dependencies. The full guide is in [docs/GUIDE.md](docs/GUIDE.md).
   it comes back to the page.
 - **Screen readers**, on macOS, Windows and Linux, read the page and press, adjust and
   edit its controls. They walk the text of an input by letters, words and lines, and select
-  in it. Tested against the system's own interfaces. Not yet tried by hand with VoiceOver,
-  Narrator or Orca.
+  in it. In a browser, on iOS and on Android they read, press and adjust. Tested against
+  the system's own interfaces. Not yet tried by hand with VoiceOver, TalkBack, Narrator or
+  Orca.
 - **Tests and pictures**: `Headless` runs frames and keys without a window and
   saves a PNG. The core runs headless in tests with a fake text backend.
 

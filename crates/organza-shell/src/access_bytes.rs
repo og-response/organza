@@ -22,7 +22,7 @@ impl AccessBytes {
     ///
     /// All numbers have 4 bytes, the lowest first. The first one says how many nodes there are, parents before their
     /// children. Each node has 16: its id in two parts, the place of its parent in this list or -1, its role in the
-    /// order of [`Role`], its [flags](flags), its place among all items of its list or -1, then as `f32` its left and
+    /// order of [`Role`], its [`flags`], its place among all items of its list or -1, then as `f32` its left and
     /// top edge, its width and height in logical pixels as far as it is seen, and its number with the least and the most
     /// it can be, and last how many bytes its label, its value and its help have. These texts follow after all of the
     /// nodes, in UTF-8.

@@ -39,7 +39,7 @@ Blood is a new language, and its own library draws windows on the GPU too. We wr
 
 {{blood}}
 
-Organza takes 1.6 to 3.6 times less CPU time for a frame, because it changes only what differs. Without a GPU the gap is larger: 12 times on Linux and 40 on Windows. It has more controls ready: 42 kinds of the 65 we looked for, and Blood 31. Blood has been on the web and on phones for longer and works with screen readers there, and it checks a change sooner on a Mac and on Linux. [The comparison](compare-blood.html) has all of it, with the same counter in both.
+Organza takes 1.6 to 3.6 times less CPU time for a frame, because it changes only what differs. Without a GPU the gap is larger: 12 times on Linux and 40 on Windows. It has more controls ready: 42 kinds of the 65 we looked for, and Blood 31. Blood has been on the web and on phones for longer, and it checks a change sooner on a Mac and on Linux. [The comparison](compare-blood.html) has all of it, with the same counter in both.
 
 ## Hand it to your AI agent
 
@@ -55,7 +55,7 @@ Copy this. The agent reads [the skill](agents.html), takes the starter project a
 
 Organza is young. This is what you would miss today:
 
-- The browser, iOS and Android are new. Apps were used there in Chrome and in the simulators, not yet on a real phone, and screen readers find nothing there.
+- The browser, iOS and Android are new. Apps were used there in Chrome and in the simulators, not yet on a real phone.
 - The Linux window has run only with a software GPU.
 - Screen readers were tested through the system's own interfaces, not yet by hand.
 
