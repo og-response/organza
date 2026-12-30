@@ -33,6 +33,22 @@ const C: u8 = 54;
 const V: u8 = 55;
 const LEFT: u8 = 113;
 
+#[test]
+fn the_time_a_frame_takes_to_draw_does_not_slow_the_clock() {
+    let ms = Duration::from_millis;
+    let start = Instant::now();
+    // Each frame begins a little after it might, since the loop sleeps and draws.
+    let (mut was, mut now) = (None, start);
+    for n in 1..=100 {
+        let at = next_by_the_clock(was, now, ms(16));
+        assert_eq!(at, start + ms(16) * n);
+        (was, now) = (Some(at), at + ms(u64::from(n) % 12));
+    }
+    // After a rest the clock starts anew, and gives no frame to make up for the ones not drawn.
+    let later = start + ms(5000);
+    assert_eq!(next_by_the_clock(Some(start), later, ms(16)), later + ms(16));
+}
+
 /// Whoever is at the other side of the server: the user, the manager of windows, or another program.
 struct Other {
     wire: Wire,

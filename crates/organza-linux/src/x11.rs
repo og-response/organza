@@ -138,6 +138,8 @@ struct Pace {
     frame: u32,
     /// When the next one may come, by the clock.
     at: Option<Instant>,
+    /// When the last one might have come, by the clock.
+    was: Option<Instant>,
 }
 
 /// The window, and what is known of the session.
@@ -322,11 +324,12 @@ impl Pace {
             let id = wire.new_id();
             wire.send(Request::new(own.major, SELECT_INPUT).u32(id).u32(window).u32(COMPLETE));
         }
-        Ok(Pace { present, frame: 0, at: None })
+        Ok(Pace { present, frame: 0, at: None, was: None })
     }
 
-    /// A frame was drawn: the next one comes when the display starts to show another.
-    fn drawn(&mut self, wire: &mut Wire, window: u32, every: Duration) {
+    /// A frame follows: the one after it comes when the display starts to show another. It is asked
+    /// for before the frame is drawn, so the time that takes is not added to the time between two.
+    fn frame(&mut self, wire: &mut Wire, window: u32, every: Duration) {
         const NOTIFY: u8 = 2;
         self.frame = self.frame.wrapping_add(1);
         match self.present {
@@ -335,7 +338,7 @@ impl Pace {
                 let ask = Request::new(own.major, NOTIFY).u32(window).u32(self.frame).u32(0);
                 wire.send(ask.u32s(&[0, 0]).u32s(&wide(1)).u32s(&[0, 0]));
             }
-            None => self.at = Some(self.at.map_or(Instant::now(), |at| at.max(Instant::now() - every)) + every),
+            None => self.at = Some(next_by_the_clock(self.was, Instant::now(), every)),
         }
     }
 
@@ -345,6 +348,12 @@ impl Pace {
         const ASKED: u8 = 1;
         u16_at(event, 8) == COMPLETE && u8_at(event, 10) == ASKED && u32_at(event, 20) == self.frame
     }
+}
+
+/// When the frame may come that follows one that begins `now`, with a frame `every` so often. `was` is when the one
+/// that begins might have come: from there on, or from now after a rest.
+fn next_by_the_clock(was: Option<Instant>, now: Instant, every: Duration) -> Instant {
+    was.filter(|&was| now < was + every).unwrap_or(now) + every
 }
 
 /// A number of 64 bits, as two of 32 in the order of this computer.
@@ -643,7 +652,7 @@ impl State {
             self.hear(&event)?;
         }
         if self.pace.at.is_some_and(|at| at <= Instant::now()) {
-            self.pace.at = None;
+            self.pace.was = self.pace.at.take();
             return Ok(Some(Event::Ready));
         }
         Ok(None)
@@ -717,15 +726,15 @@ impl Host for Window {
         self.state.borrow_mut().next().ok().flatten()
     }
 
-    fn frame(&self) {}
-
-    fn drawn(&self) {
+    fn frame(&self) {
         let state = &mut *self.state.borrow_mut();
         let every = state.rate().map_or(TICK, |rate| Duration::from_secs_f32(1. / rate.max(1.)));
-        state.pace.drawn(&mut state.wire, state.window, every);
+        state.pace.frame(&mut state.wire, state.window, every);
         // An error ends the connection, which the next wait says.
         let _ = state.wire.flush();
     }
+
+    fn drawn(&self) {}
 
     fn refresh_rate(&self) -> Option<f32> {
         self.state.borrow().rate()
