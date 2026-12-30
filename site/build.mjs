@@ -7,6 +7,7 @@ import { cpSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, write
 import { dirname, join, posix } from "node:path";
 import { fileURLToPath } from "node:url";
 import { escape, highlight, markdown, slug } from "./markdown.mjs";
+import { NAMES, SCENES, asTables, results } from "./results.mjs";
 import { weave } from "./weave.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -48,6 +49,7 @@ const NAV = [
   ["components/index.html", "Components"],
   ["guide/index.html", "Guide"],
   ["news/index.html", "News"],
+  ["results.html", "Results"],
   ["compare.html", "Compare"],
   ["agents.html", "AI agents"],
 ];
@@ -61,6 +63,10 @@ const TOYS = [
   ["data-live=", "live.js"],
   ['data-toy="cells"', "cells.js", "cells.css"],
   ['data-toy="race"', "race.js", "race.css"],
+  ['data-toy="stitches"', "choice.js", "stitches.js", "race.css", "results.css"],
+  ['data-toy="scenes"', "choice.js", "scenes.js", "results.css"],
+  ['data-toy="crossings"', "crossings.js", "results.css"],
+  ['data-toy="screens"', "choice.js", "screens.js", "results.css"],
 ];
 
 /** The text of a page for an agent. Its links lead to the texts of the other pages. */
@@ -86,7 +92,7 @@ function twin(path, title, text, link = (to) => to) {
 /** `dye` colours the head of the page and the bar above it. */
 function put(path, { title, about, main, body = "", at = "", dye = "" }) {
   const toys = TOYS.filter(([mark, script]) => main.includes(mark) && existsSync(join(here, script)));
-  const files = toys.flatMap(([, ...names]) => names).filter((name) => existsSync(join(here, name)));
+  const files = [...new Set(toys.flatMap(([, ...names]) => names))].filter((name) => existsSync(join(here, name)));
   const root = base(path);
   const nav = NAV.map(([to, name]) => {
     const here = at === to ? ' aria-current="page"' : "";
@@ -126,7 +132,7 @@ ${main}
 </main>
 <footer class="foot dye dye-navy"><svg class="sewn" viewBox="0 0 1000 262" aria-hidden="true"><text x="500" y="204" text-anchor="middle" textLength="968">Organza</text><text class="sewing" x="500" y="204" text-anchor="middle" textLength="968">Organza</text></svg>
 <p>Organza is free under the Apache License 2.0. Every app and widget on this site was drawn by it.</p>
-<nav aria-label="More"><a href="${GITHUB}">GitHub</a><a href="${root}roadmap.html">Roadmap</a><a href="${root}changelog.html">Changelog</a><a href="${GITHUB}/blob/main/BENCHMARKS.md">Benchmarks</a><a href="${root}news/feed.xml">News feed</a><a href="${root}llms.txt">llms.txt</a><a href="${GITHUB}/issues">Report a problem</a></nav>
+<nav aria-label="More"><a href="${GITHUB}">GitHub</a><a href="${root}roadmap.html">Roadmap</a><a href="${root}changelog.html">Changelog</a><a href="${root}results.html">Results</a><a href="${root}news/feed.xml">News feed</a><a href="${root}llms.txt">llms.txt</a><a href="${GITHUB}/issues">Report a problem</a></nav>
 </footer>
 <script src="${root}motion.js"></script><script src="${root}site.js"></script>${files.filter((f) => f.endsWith(".js")).map((f) => `<script src="${root}${f}"></script>`).join("")}
 </body>
@@ -581,7 +587,7 @@ const blocks = {
 /** The cloth that each part of the first page is made of. */
 const DYES = { cells: "dye dye-cobalt", counter: "", widgets: "sheet", race: "dye dye-navy", blood: "dye dye-navy sewn-on", agents: "dye dye-gold", news: "", last: "sheet" };
 /** A part of the first page: its words, and the thing that shows them to be true. */
-const bolt = (text) => {
+const bolt = (text, blocks, DYES) => {
   const name = text.match(/\{\{(\w+)\}\}/)?.[1];
   const [words, after = ""] = text.split(/^\{\{\w+\}\}$/m);
   const html = (t) => markdown(t, { link: (to) => to, code });
@@ -599,9 +605,52 @@ put("index.html", {
   main: `<div class="swathe pelmet dye dye-first"><div class="opening"><h1>${escape(home.title)}</h1><p class="lead">${escape(home.about)}</p><p class="do"><a class="go" href="guide/your-first-app.html">Make your first app</a><a class="go quiet" href="agents.html">Give it to an AI agent</a></p></div></div>
 <div class="swathe sheet"><div class="stage" data-cloth><div class="window" data-apart="the app"><span class="bar" aria-hidden="true"><i></i><i></i><i></i></span>${loom.join("")}</div></div>
 <p class="drawn"><span>Organza drew the app: press a weave in its list. Your browser hangs the cloth: pull it, or</span> <button type="button" data-pull>close the curtain</button></p></div>
-${home.body.split(/^(?=## )/m).filter((t) => t.trim()).map(bolt).join("\n")}`,
+${home.body.split(/^(?=## )/m).filter((t) => t.trim()).map((t) => bolt(t, blocks, DYES)).join("\n")}`,
 });
 twin("index.html", home.title, `${home.about}\n\n${home.body.replace(/^\{\{\w+\}\}\n\n?/gm, "").replace(/^## News\n+/m, "")}`);
+
+// ---- What was measured
+
+const measured = page("site/results.md");
+const sets = results(read("BENCHMARKS.md"), blood);
+const plain = (text) => markdown(text, { link: links("", ""), code });
+/** The table of the roadmap: where, against whom, our number, theirs, and how it stands. */
+const behind = read("ROADMAP.md").match(/^\| Where \| Against [\s\S]*?(?=\n\n)/m)?.[0] ?? fail("ROADMAP.md has no table of where Organza is behind");
+const tests = read("site/results/tests.md").trim();
+const again = "```sh\ngit clone https://github.com/og-response/organza && cd organza\ncargo build --release -p organza-perf\ntarget/release/organza-perf --headless --auto --json report.json\npython3 bench/ci_summary.py report.json\n```";
+/** The roadmap calls the scenes as the program does, the page as a visitor does. */
+const say = (text) => plain(text.replace(/\b[A-Z][a-z]+[A-Z][a-zA-Z]+\b|\bSpinner\b/g, (name) => (NAMES[name] ? `“${NAMES[name]}”` : name))).replace(/^<p>|<\/p>$/g, "");
+const forResults = {
+  stitches: () => {
+    const [name, scene] = ["Linux, no GPU", "Trading: scroll"];
+    const rows = sets.flatMap((set) => set.measures.filter((m) => m.name === "Frames").map((m) => `| ${set.place}, against ${set.against} | ${set.programs.map((program, i) => `${program} ${m.rows[SCENES.indexOf(scene)][i]}`).join(", ")} |`));
+    return `<script type="application/json" id="results">${JSON.stringify({ scenes: SCENES, sets }).replace(/</g, "\\u003c")}</script><div data-toy="stitches" data-against="GPUI" data-place="${name}" data-scene="${scene}">${plain(`| Computer | Frames a second in "${scene}" |\n| --- | --- |\n${rows.join("\n")}`)}</div>`;
+  },
+  scenes: () => `<div data-toy="scenes" data-against="GPUI" data-place="Windows" data-measure="CPU time">${plain(asTables(sets))}</div>`,
+  behind: () => `<ul class="behind">${behind.split("\n").slice(2).map((line) => {
+    const [where, rival, ours, theirs, state] = line.split("|").slice(1, -1).map((cell) => say(cell.trim()));
+    const other = rival === "both" ? "GPUI, GPUI Fast" : rival;
+    return `<li><strong>${where}</strong><dl><dt>Organza</dt><dd>${ours}</dd>${theirs ? `<dt>${other}</dt><dd>${theirs}</dd>` : ""}</dl><p>${theirs ? "" : `Against ${other}. `}${state[0].toUpperCase()}${state.slice(1)}.</p></li>`;
+  }).join("")}</ul>`,
+  crossings: () => `<div data-toy="crossings">${plain(tests)}</div>`,
+  screens: () => {
+    const image = (of, wide, high, alt) => `<img data-of="${of}" src="results/${of}-open.png" width="${wide}" height="${high}" alt="${alt}" loading="lazy">`;
+    const what = "buttons, two text fields, switches, sliders, a select and a list";
+    return `<div data-toy="screens"><div class="screens"><figure><div class="phone">${image("iphone", 600, 1302, `The page on an iPhone: ${what}`)}</div><figcaption>iPhone</figcaption></figure><figure><div class="phone">${image("android", 600, 1334, "The same page on Android")}</div><figcaption>Android</figcaption></figure><figure><div class="window"><span class="bar" aria-hidden="true"><i></i><i></i><i></i></span>${image("chrome", 1040, 1520, "The same page in Chrome")}</div><figcaption>Chrome</figcaption></figure></div></div>`;
+  },
+  again: () => plain(again),
+};
+const OF_RESULTS = { stitches: "dye dye-navy sewn-on", scenes: "", behind: "sheet", crossings: "dye dye-cobalt", screens: "", again: "sheet" };
+const asText = { stitches: "", scenes: asTables(sets), behind, crossings: tests, screens: "", again };
+put("results.html", {
+  title: "Results – Organza",
+  about: measured.about,
+  at: "results.html",
+  dye: "navy",
+  body: "results",
+  main: `${((copy) => `<div class="swathe dye dye-navy"><header class="head"><h1>${escape(measured.title)}</h1><div class="lead"><p>${escape(measured.about)}</p>${copy}</div></header></div>`)(twin("results.html", measured.title, `${measured.about}\n\n${measured.body.replace(/^\{\{(\w+)\}\}$/gm, (_, name) => asText[name])}`, links("", "")))}
+${measured.body.split(/^(?=## )/m).filter((t) => t.trim()).map((t) => bolt(t, forResults, OF_RESULTS)).join("\n")}`,
+});
 put("404.html", {
   title: "No such page – Organza",
   about: "This page does not exist.",
@@ -642,6 +691,7 @@ ${components.map((c) => `- [${c.title}](${at(c.path)}): ${c.about}`).join("\n")}
 ## Optional
 
 - [Everything in one file](${ADDRESS}llms-full.txt)
+- [Results](${at("results.html")}): every measurement against GPUI, GPUI Fast and Blood, and where Organza is behind
 - [Organza and GPUI](${at("compare.html")})
 - [Organza and Blood](${at("compare-blood.html")})
 - [Roadmap](${at("roadmap.html")}): what is missing today and what comes next
@@ -659,7 +709,7 @@ const whole = [
 ].map(([from, text]) => `<!-- ${from} -->\n\n${text}`).join("\n\n");
 
 mkdirSync(out, { recursive: true });
-const files = ["style.css", "site.js", "motion.js", "icon.svg", "img", ...TOYS.flatMap(([, ...names]) => names), "live", "cells", "loom"];
+const files = ["style.css", "site.js", "motion.js", "icon.svg", "img", ...TOYS.flatMap(([, ...names]) => names), "live", "cells", "loom", "results"];
 for (const name of files) if (existsSync(join(here, name))) cpSync(join(here, name), join(out, name), { recursive: true });
 mkdirSync(join(out, "woven"));
 for (const [name, picture] of woven) writeFileSync(join(out, name), picture);
