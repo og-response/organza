@@ -17,6 +17,7 @@ unsafe extern "C-unwind" {
     static NSPasteboardTypeFileURL: &'static NSString;
     static NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification: &'static NSString;
     static NSApplicationWillTerminateNotification: &'static NSString;
+    static NSAllRomanInputSourcesLocaleIdentifier: &'static NSString;
     static NSAppearanceNameAqua: &'static NSString;
     static NSAppearanceNameDarkAqua: &'static NSString;
 
@@ -90,6 +91,8 @@ strings! {
     display_options_changed = NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification;
     /// Posted when the application is about to end.
     application_will_terminate = NSApplicationWillTerminateNotification;
+    /// Stands for the locales of all input sources that type Latin letters.
+    roman_input_sources = NSAllRomanInputSourcesLocaleIdentifier;
     /// The name of the light look.
     light_look = NSAppearanceNameAqua;
     /// The name of the dark look.
@@ -739,6 +742,12 @@ messages! {
     impl NSTextInputContext {
         /// Drops the text that is being composed.
         call discard_marked_text() = "discardMarkedText";
+        /// The locales whose input sources may type here. `None`: all of them.
+        call allowed_sources() -> Option<Retained<NSArray>> = "allowedInputSourceLocales";
+        /// # Safety
+        ///
+        /// `locales` holds only strings.
+        unsafe_call allow_sources(locales: Option<&NSArray>) = "setAllowedInputSourceLocales:";
     }
 
     impl NSBitmapImageRep {
