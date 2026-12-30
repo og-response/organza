@@ -74,10 +74,15 @@ impl Place {
     }
 }
 
-/// A view without the type of its state.
+/// A view without the type of its state. The page reaches the code that compares descriptions through this alone, so a
+/// program without a view does not hold it.
 pub(crate) trait Drawn {
     fn draw(self: Rc<Self>) -> El;
     fn places(&self) -> &RefCell<Vec<Rc<Place>>>;
+    /// Mounts what the view draws. See [`Ui::mount_view`].
+    fn mount(self: Rc<Self>, ui: &mut Ui, slots: Vec<Slot>, parent: u32, layer: u32, inherited: &Rc<TextStyle>) -> u32;
+    /// Draws the view again in all its places in the page of `ui`.
+    fn redraw(self: Rc<Self>, ui: &mut Ui);
 }
 
 impl<S: 'static> Drawn for Held<S> {
@@ -88,6 +93,14 @@ impl<S: 'static> Drawn for Held<S> {
 
     fn places(&self) -> &RefCell<Vec<Rc<Place>>> {
         &self.places
+    }
+
+    fn mount(self: Rc<Self>, ui: &mut Ui, slots: Vec<Slot>, parent: u32, layer: u32, inherited: &Rc<TextStyle>) -> u32 {
+        ui.mount_drawn(self, slots, parent, layer, inherited)
+    }
+
+    fn redraw(self: Rc<Self>, ui: &mut Ui) {
+        ui.redraw_view(self);
     }
 }
 
@@ -625,18 +638,22 @@ impl Ui {
         }
         self.views.drawing = true;
         for view in std::mem::take(&mut self.views.queue) {
-            let places = view.places().borrow().clone();
-            for place in places {
-                if !Rc::ptr_eq(&place.ui, &self.views.ui) || !self.is_live(place.id()) {
-                    continue;
-                }
-                let mut el = view.clone().draw();
-                el.0.slots.extend(place.slots.borrow().iter().cloned());
-                self.redraw_node(&mut place.kept.borrow_mut(), el, false);
-            }
-            self.forget_places(&view);
+            view.redraw(self);
         }
         self.views.drawing = false;
+    }
+
+    fn redraw_view(&mut self, view: Rc<dyn Drawn>) {
+        let places = view.places().borrow().clone();
+        for place in places {
+            if !Rc::ptr_eq(&place.ui, &self.views.ui) || !self.is_live(place.id()) {
+                continue;
+            }
+            let mut el = view.clone().draw();
+            el.0.slots.extend(place.slots.borrow().iter().cloned());
+            self.redraw_node(&mut place.kept.borrow_mut(), el, false);
+        }
+        self.forget_places(&view);
     }
 
     /// Drops the places of `view` in this page whose nodes were removed.
@@ -650,8 +667,18 @@ impl Ui {
             el.0.children.is_empty() && el.0.handlers.is_none() && el.0.style == div().0.style,
             "the element of a view takes only a slot and a key: change the element that the view draws"
         );
-        let slots = el.0.slots;
         let view = el.0.own.and_then(|own| own.view).expect("the element of a view");
+        view.mount(self, el.0.slots, parent, layer, inherited)
+    }
+
+    fn mount_drawn(
+        &mut self,
+        view: Rc<dyn Drawn>,
+        slots: Vec<Slot>,
+        parent: u32,
+        layer: u32,
+        inherited: &Rc<TextStyle>,
+    ) -> u32 {
         let mut drawn = view.clone().draw();
         drawn.0.slots.extend(slots.iter().cloned());
         let mut kept = Kept::of(&drawn);
