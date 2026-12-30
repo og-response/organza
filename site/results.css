@@ -1,0 +1,95 @@
+/* The toys of the page "Results": choice.js, stitches.js, scenes.js, crossings.js and screens.js. */
+
+.choices { display: flex; flex-wrap: wrap; align-items: end; gap: 1.2rem 3rem; margin-bottom: 2.2rem; }
+.choice { min-width: 0; margin: 0; padding: 0; border: 0; }
+.choice legend, .choice-label { display: block; padding: 0; color: var(--soft); font-size: 0.9375rem; line-height: 1.4; }
+.choice-row { position: relative; display: flex; flex-wrap: wrap; gap: 0 1.6rem; padding-bottom: 0.4rem; }
+.choice-row label { cursor: pointer; }
+.choice-row input { position: absolute; opacity: 0; pointer-events: none; }
+.choice-row label span { display: block; padding: 0.35rem 0; color: var(--soft); font-size: 1.1875rem; line-height: 1.35; white-space: nowrap; transition: color 0.15s; }
+.choice-row label:hover span, .choice-row input:checked + span { color: var(--ink); }
+.choice-row input:focus-visible + span { outline: 3px solid var(--gold); outline-offset: 4px; border-radius: 3px; }
+.choice-mark {
+  position: absolute; left: 0; top: 0; height: 3px; background: var(--gold); pointer-events: none;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='3'%3E%3Crect width='8.5' height='3' rx='1.5'/%3E%3C/svg%3E") 0 0 / 12px 3px repeat-x;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='3'%3E%3Crect width='8.5' height='3' rx='1.5'/%3E%3C/svg%3E") 0 0 / 12px 3px repeat-x;
+}
+.pick { min-height: 2.6rem; margin-top: 0.2rem; padding: 0.35rem 0.6rem; border: 1.5px dashed var(--line); border-radius: 0.5rem; background: var(--page); color: var(--ink); font: inherit; font-size: 1.0625rem; cursor: pointer; }
+.pick:hover { border-color: var(--ink); }
+.results-about { max-width: 60rem; margin-top: 1.8rem; color: var(--soft); }
+.results-says { margin-bottom: 1.6rem; font-size: clamp(1.25rem, 1.05rem + 0.8vw, 1.75rem); font-weight: 300; line-height: 1.35; min-height: 2.7em; max-width: 56rem; text-wrap: balance; }
+[data-toy="stitches"] .race-again { margin-left: auto; }
+
+/* The needles */
+.seam-lanes { display: grid; gap: 0.9rem; }
+.seam-lane p { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 1.5rem; }
+.seam-lane b { font-size: 1.1875rem; font-weight: 400; color: var(--soft); }
+.seam-lane span { color: var(--soft); font: 400 1rem/1.6 var(--mono); font-stretch: 75%; }
+.seam-lane:first-child b, .seam-lane:first-child span { color: var(--ink); font-weight: 500; }
+.seam-lane canvas { display: block; width: 100%; height: 5.6rem; }
+
+/* The nine patches */
+.bar-quilt { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); background: var(--stitch) 0 0 / 100% 2px no-repeat, var(--stitch) 0 100% / 100% 2px no-repeat; }
+.bar-patch { min-height: 11.2rem; padding: 1.4rem 1.25rem 1.6rem; background: var(--stitch) 0 0 / 100% 2px no-repeat, var(--stitch-down) 0 0 / 2px 100% no-repeat; }
+.bar-patch:nth-child(3n + 1) { padding-left: 0; background: var(--stitch) 0 0 / 100% 2px no-repeat; }
+.bar-patch:nth-child(-n + 3) { background: var(--stitch-down) 0 0 / 2px 100% no-repeat; }
+.bar-patch:first-child { background: none; }
+.bar-patch h3 { margin-bottom: 0.8rem; font-size: 1.1875rem; }
+.bar-row { position: relative; height: 1.55rem; }
+.bar-row + .bar-row { margin-top: 0.25rem; }
+.bar-row i { position: absolute; left: 0; top: 0.3rem; width: var(--room, calc(100% - 10.5rem)); height: 0.95rem; clip-path: inset(0 100% 0 0); background: repeating-linear-gradient(90deg, color-mix(in srgb, var(--soft) 55%, var(--page)) 0 2px, transparent 2px 3px), color-mix(in srgb, var(--soft) 30%, var(--page)); }
+.bar-row:nth-of-type(1) i { background: repeating-linear-gradient(90deg, var(--gold) 0 2px, transparent 2px 4px), var(--warp); }
+.bar-row:nth-of-type(3) i { background: repeating-linear-gradient(90deg, color-mix(in srgb, var(--soft) 30%, var(--page)) 0 1px, transparent 1px 3px), color-mix(in srgb, var(--soft) 16%, var(--page)); }
+.bar-label { position: absolute; left: 0.6rem; top: 0; color: var(--soft); font-size: 0.9375rem; line-height: 1.55rem; white-space: nowrap; }
+.bar-label b { font-weight: 450; font-variant-numeric: tabular-nums; color: var(--ink); }
+.bar-row:nth-of-type(1) .bar-label b { font-weight: 600; }
+
+/* What is behind: basted on, not sewn yet */
+.behind { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 3rem; }
+.behind li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0.2rem 1.5rem; align-content: start; padding: 1.2rem 0 1.4rem; background: repeating-linear-gradient(90deg, var(--thread) 0 18px, transparent 18px 32px) 0 0 / 100% 2px no-repeat; }
+.behind strong { font-size: 1.1875rem; font-weight: 400; line-height: 1.35; }
+.behind dl { display: grid; grid-template-columns: auto auto; gap: 0 0.8rem; margin: 0; align-content: start; justify-content: end; text-align: right; font-size: 0.9375rem; }
+.behind dt { color: var(--soft); }
+.behind dd { margin: 0; font-variant-numeric: tabular-nums; max-width: 11rem; }
+.behind p { grid-column: 1 / -1; color: var(--soft); max-width: 38rem; font-size: 0.9688rem; line-height: 1.5; }
+
+/* The cloth of the tests */
+.crossings-count { font-size: clamp(1.25rem, 1.05rem + 0.8vw, 1.75rem); font-weight: 300; }
+.crossings-count b { font-weight: 400; font-variant-numeric: tabular-nums; }
+.crossings-cloth { display: block; width: 100%; margin: 0.9rem 0 1.4rem; cursor: pointer; }
+.crossings-names { display: flex; flex-wrap: wrap; gap: 0.4rem 0.6rem; margin-left: -0.8rem; }
+.crossings-names button { min-height: 2.6rem; padding: 0.35rem 0.8rem; border: 1.5px dashed transparent; border-radius: 0.5rem; background: none; color: var(--ink); font-size: 1.1875rem; line-height: 1.4; cursor: pointer; }
+.crossings-names b { font-weight: 400; color: var(--soft); font-variant-numeric: tabular-nums; }
+.crossings-names button:hover { border-color: var(--thread); }
+.crossings-names [aria-pressed="true"] { border-color: var(--gold); }
+
+/* The three screens */
+.screens { display: grid; grid-template-columns: 600fr 600fr 780fr; gap: 1.25rem clamp(1.25rem, 5vw, 5rem); align-items: end; max-width: 72rem; }
+.screens figure { display: grid; gap: 0.8rem; }
+.screens figcaption { color: var(--soft); }
+.screens img { width: 100%; height: auto; }
+.phone { overflow: hidden; border-radius: 1.9rem; background: var(--ink); box-shadow: 0 0 0 6px var(--ink); margin: 6px; }
+:root[data-tone="dark"] .phone { background: var(--line); box-shadow: 0 0 0 6px var(--line); }
+.screens .window { width: 100%; margin: 0; }
+
+@media (max-width: 62rem) {
+  .bar-quilt { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .bar-patch, .bar-patch:nth-child(3n + 1), .bar-patch:nth-child(-n + 3) { padding-left: 1.25rem; background: var(--stitch) 0 0 / 100% 2px no-repeat, var(--stitch-down) 0 0 / 2px 100% no-repeat; }
+  .bar-patch:nth-child(2n + 1) { padding-left: 0; background: var(--stitch) 0 0 / 100% 2px no-repeat; }
+  .behind { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 48rem) {
+  .choices { gap: 1rem 2rem; }
+  .choice-row { gap: 0 1.2rem; }
+  .choice-row label span { font-size: 1.0625rem; padding: 0.55rem 0; }
+  [data-toy="stitches"] .race-again { margin-left: 0; min-height: 2.75rem; }
+  .bar-quilt { grid-template-columns: minmax(0, 1fr); }
+  .bar-patch, .bar-patch:nth-child(3n + 1), .bar-patch:nth-child(-n + 3), .bar-patch:nth-child(2n + 1) { min-height: 0; padding-inline: 0; background: var(--stitch) 0 0 / 100% 2px no-repeat; }
+  .behind li { grid-template-columns: minmax(0, 1fr); }
+  .behind dl { justify-content: start; text-align: left; }
+  .behind dd { max-width: none; }
+  .crossings-names button { min-height: 2.75rem; }
+  .screens { grid-template-columns: 1fr 1fr; }
+  .screens figure:last-child { grid-column: 1 / -1; }
+  .phone { border-radius: 1.2rem; }
+}

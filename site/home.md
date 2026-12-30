@@ -31,7 +31,7 @@ The same nine scenes in Organza, in GPUI Fast and in Zed's GPUI, on Windows 11 w
 
 {{race}}
 
-A frame also takes 1.2 to 3.4 times less GPU time than in GPUI Fast. [What we measured since](news/2026-12-29-ahead-on-the-gpu.html) has every scene, and where Organza is still behind, and [the comparison](compare.html) lists what GPUI has and Organza does not.
+A frame also takes 1.2 to 3.4 times less GPU time than in GPUI Fast. The [results](results.html) have every scene on every system since, and where Organza is still behind. [The comparison](compare.html) lists what GPUI has and Organza does not.
 
 ## Next to Blood
 
@@ -39,7 +39,7 @@ Blood is a new language, and its own library draws windows on the GPU too. We wr
 
 {{blood}}
 
-Organza takes 1.6 to 3.6 times less CPU time for a frame, because it changes only what differs. Without a GPU the gap is larger: 12 times on Linux and 40 on Windows. It has more controls ready: 42 kinds of the 65 we looked for, and Blood 31. Blood has been on the web and on phones for longer, and it checks a change sooner on a Mac and on Linux. [The comparison](compare-blood.html) has all of it, with the same counter in both.
+Organza takes 1.6 to 3.6 times less CPU time for a frame, because it changes only what differs. Without a GPU the gap is larger: 12 times on Linux and 38 on Windows. It has more controls ready: 42 kinds of the 65 we looked for, and Blood 31. Blood has been on the web and on phones for longer, and it checks a change sooner on a Mac and on Linux. [The comparison](compare-blood.html) has all of it, with the same counter in both.
 
 ## Hand it to your AI agent
 
