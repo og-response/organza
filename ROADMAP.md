@@ -125,7 +125,7 @@ measurement of all sides shows it, not when the code changes.
 | macOS, from the start to the window | Blood | 193 ms | 179 | inside the spread |
 | macOS, peak memory at the start | Blood | 188.5 MB | 191.6 | equal; 35 MB at rest, so most of it is given back |
 | macOS, wake-ups in a window that animates | Blood | 1.2 a frame | 1.1 | nearly equal since 30 December, when Metal's display link took over; before it was 2.2 |
-| Checking the nine scenes again after a changed text | Blood | 240–468 ms | 42–242 ms | the time of Rust, with little of Organza's. A development build on Windows too, 2.2 s against 1.5: see [Building](docs/COMPARISON-BLOOD.md#building) |
+| Checking the nine scenes again after a changed text | Blood | 293–363 ms | 47–213 ms | the time of Rust, with little of Organza's. A development build on Windows too, 1.7 s against 1.2: see [Building](docs/COMPARISON-BLOOD.md#building) |
 | Reading fifteen long documents in Markdown | Blood | 144–188 ms | 83–87 ms | 1.7 to 2.2 times behind on 30 December, and about level with the crate `pulldown-cmark`. On an M5 Max an answer of 10 KB takes 0.03 ms |
 | A browser, iOS and Android | Blood | new, used in Chrome and in the simulators | there before | a real phone not tried, nor a screen reader by hand |
 | Windows, an integrated GPU, GPU time in Spinner, ScrollSidebar, ScrollPage | GPUI Fast | 2–4 % more | | behind on 22 December, before a frame drew only what changed; not measured again, as the PC of 30 December has its integrated GPU turned off |
