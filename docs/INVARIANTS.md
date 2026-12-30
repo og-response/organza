@@ -157,6 +157,17 @@ The declarations of the system are Organza's own (`crates/organza-macos/src/sys`
 | SYS-7 | A window lives as long as something owns it: closing it does not release it. | `NSWindow::with_content` (`sys/appkit.rs`) | It turns off `releasedWhenClosed` before anyone has the window. | TESTED: the `menu_bar` test closes a window that it owns | no |
 | SYS-8 | The renderer's kept pass holds no target between frames, and the memory of the draw calls stays, also when Metal gives no command buffer. | `Renderer::encode`, `record` (`renderer.rs`) | The targets are set after the last early return, and `encode` puts the memory back for every answer of `record`. | TESTED: `a_frame_that_metal_gives_no_buffer_for_leaves_no_target_and_keeps_the_memory`. Not covered: an encoder that is nil, which is read. | no |
 
+`organza-reload` hands values of the running program to a library that was built from the changed code. It is in no release
+build. What it relies on:
+
+| Id | Statement | Relied on | Established | Status | Kani |
+|---|---|---|---|---|---|
+| RLD-1 | A type of the app is laid out the same in the program and in the library. | `answer` (`page.rs`) reads the program's `WeakView<S>` and `Ui` | The text of each type, trait and macro, and of the constants that a type names, is the same in both (`shape.rs`); so are the name, the size and the alignment of the state. Otherwise the app starts again. | TESTED: `a_change_of_a_type_is_one`, `a_change_of_the_state_starts_the_app_again`. Not covered: a type whose layout follows from something else, as a constant that a macro of another crate makes from its text. | no |
+| RLD-2 | The files that were compared are those that were compiled. | `Watch::bring` (`watch.rs`) | No file was written between the look before the build and the one after it, and at the start none was written since the compiler read it (`read_at`, `cargo.rs`). | TESTED for the loop by `reload.rs`; a file written while the first build ran was seen by hand to start the app again | no |
+| RLD-3 | Both have the same Organza, compiler and features. | as RLD-1 | the `TypeId` of `Ui`, of the queue and of the page, which hold the version, the compiler and the features | by construction; not tested with two versions | no |
+| RLD-4 | What one frees may come from the other. | every `Rc`, `Vec` and `Box` in the page | Rust's `System` allocator is that of the process. An app with a `#[global_allocator]` always starts again. | TESTED: `an_allocator_of_the_app_is_always_a_difference`. One that a dependency declares is not seen. | no |
+| RLD-5 | The code of a handler is there as long as the page has it. | `library.rs` | a library is never closed | by construction | no |
+
 `FFI-*` rows I did not list are in the same group as the last row. The first four rows are
 the ones that can corrupt memory or abort from an input a user controls.
 

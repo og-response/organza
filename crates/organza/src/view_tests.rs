@@ -705,3 +705,55 @@ fn redraw_bench() {
     time("every text", &|rows, n| rows.iter_mut().for_each(|row| *row = 100 + n % 800));
     time("one row more or less", &|rows, n| if n % 2 == 0 { rows.push(1) } else { _ = rows.pop() });
 }
+
+#[test]
+fn another_draw_goes_on_with_the_state_and_the_nodes() {
+    let button = Slot::default();
+    let page = View::new(3, {
+        let button = button.clone();
+        move |count, view| {
+            let button = div().slot(&button).size(20.).on_click(view.on(|count| *count += 1));
+            div().child(text(format!("{count}"))).child(button)
+        }
+    });
+    let mut ui = ui(page.el());
+    let before = all_nodes(&ui);
+    page.set_draw(&mut ui, |count, view| {
+        div().child(text(format!("so far {count}"))).child(div().size(20.).on_click(view.on(|count| *count += 10)))
+    });
+    assert_eq!(texts(&ui), ["3"], "the page is drawn at the next frame");
+    ui.prepare();
+    assert_eq!(texts(&ui), ["so far 3"]);
+    assert_eq!(all_nodes(&ui), before);
+    click(&mut ui, button.get().unwrap());
+    ui.prepare();
+    assert_eq!(texts(&ui), ["so far 13"]);
+}
+
+#[test]
+fn a_view_without_handlers_stays_as_long_as_it_is_in_the_page() {
+    let mut ui = ui(div());
+    let root = ui.root();
+    let open = |ui: &mut Ui, stays: bool| {
+        let page = View::new((), |_, _| text("a"));
+        if stays {
+            page.stay(ui);
+        }
+        let slot = Slot::default();
+        ui.append(root, page.el().slot(&slot));
+        (slot.get().unwrap(), page.downgrade())
+    };
+    let (_, alone) = open(&mut ui, false);
+    assert!(alone.upgrade().is_none());
+    let (first, weak) = open(&mut ui, true);
+    let (_, other) = open(&mut ui, true);
+    weak.upgrade().unwrap().set_draw(&mut ui, |_, _| text("b"));
+    ui.prepare();
+    assert_eq!(texts(&ui), ["a", "b", "a"]);
+    ui.remove(first);
+    other.upgrade().unwrap().set_draw(&mut ui, |_, _| text("c"));
+    ui.prepare();
+    assert!(weak.upgrade().is_none() && other.upgrade().is_some());
+    drop(ui);
+    assert!(other.upgrade().is_none());
+}

@@ -171,6 +171,7 @@ organza-widgets = { git = "https://github.com/og-response/organza" }
 | `organza-web` | The browser platform: a canvas that WebGPU draws, text with the browser's fonts, and the script that runs the program. |
 | `organza-widgets` | Ready-made widgets drawn from a `Theme`. |
 | `organza-markdown` | Markdown as selectable text, also while it streams in. |
+| `organza-reload` | A change of an app's code in the running app, with its state. For the time of writing only: a release build has nothing of it. |
 | `organza-files` | Folders: read one, put it in order, search it by name, and hear of its changes. Copy, move and rename files, put them in the Trash and remove them for good. Knows nothing of windows. Calls the system through its own declarations. |
 | `organza-perf` | The benchmark showcase, not published. See [BENCHMARKS.md](BENCHMARKS.md). |
 
