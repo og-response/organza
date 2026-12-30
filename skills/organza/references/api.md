@@ -12,7 +12,7 @@ The core: nodes, styles, text, input. The same on every system.
 - `text(s: impl Into<String>) -> El` A text leaf.
 - `rich_text<I, S>(spans: I) -> El where I: IntoIterator<Item = S>, S: Into<Span>` A paragraph of spans, one text leaf.
 - `span(s: impl Into<String>) -> Span` A span with no style of its own: the text's style applies to it.
-- `text_input(initial: &str) -> El` An editable text: one line, or a box of lines with `El::multiline`.
+- `text_input(initial: &str) -> El` An editable text: one line, a box of lines with `El::multiline`, or a password with `El::password`.
 - `img(id: ImageId) -> El` An image drawn in the element's padding box.
 - `icon(id: IconId) -> El` An icon drawn in the element's content box, fitted and centred with its aspect kept.
 - `canvas(paint: impl Fn(&mut Canvas<'_>)) -> El` A node drawn by `paint`: lines, shapes and arcs, see `crate::Canvas`.
@@ -220,6 +220,7 @@ A description of a node and its children, mounted once with `Ui::append`.
 - `.on_drop_over(f: impl FnMut(&mut Ui, NodeId, bool))` Calls `f` with true when a value or files that the node takes come over it, and with false when they leave, are dropped or the drag ends.
 - `.placeholder(s: &str)` The text shown while the input is empty, at half opacity.
 - `.multiline()` Lets the input hold several lines: Enter inserts a newline and the text wraps to the width.
+- `.password()` Makes the input one for a password, which shows a dot for each `char` of its text.
 - `.enter_submits()` Makes Enter call `El::on_submit` in a multi-line input, as in a chat.
 - `.on_change(f: impl FnMut(&mut Ui, NodeId))` Called once for each change of the text, after it changed.
 - `.on_submit(f: impl FnMut(&mut Ui, NodeId))` Called when Enter is pressed in a single-line input, or in a multi-line one with `El::enter_submits`.
@@ -313,6 +314,8 @@ A retained tree of nodes built from `El`s, laid out, encoded into GPU instances 
 - `.input_marked(&self, id: NodeId) -> Option<Range<usize>>` The bytes of the composing text of the input `id`, if it has any.
 - `.set_input_text(&mut self, id: NodeId, text: &str)` Replaces the whole text, puts the caret at its end and clears the selection.
 - `.set_placeholder(&mut self, id: NodeId, placeholder: &str)` Changes the placeholder of the input `id`.
+- `.is_password(&self, id: NodeId) -> bool` Whether the input `id` is one for a password: see `El::password`.
+- `.set_password_shown(&mut self, id: NodeId, shown: bool)` Shows the text of the password input `id`, or dots in its place again, as a button with an eye does.
 - `.set_input_selection(&mut self, id: NodeId, range: Range<usize>)` Selects the bytes `range` of the input `id`, with the caret at its end.
 - `.set_clipboard(&mut self, clipboard: Box<dyn Clipboard>)` Replaces the clipboard that copy, cut and paste use.
 - `.copy_text(&mut self, text: &str)` Puts `text` on the clipboard that copy, cut and paste use.
@@ -767,7 +770,7 @@ The value of a node: what it holds or how far it is set.
 
 ### Role
 
-What a node is, to a screen reader. One of `Group`, `Button`, `CheckBox`, `Switch`, `Slider`, `PopUpButton`, `Menu`, `MenuItem`, `Dialog`, `List`, `ListItem`, `Image`, `Text`, `Heading`, `Link`, `TextField`, `TextArea`, `TabList`, `Tab`, `RadioGroup`, `RadioButton`, `Progress`, `Status`.
+What a node is, to a screen reader. One of `Group`, `Button`, `CheckBox`, `Switch`, `Slider`, `PopUpButton`, `Menu`, `MenuItem`, `Dialog`, `List`, `ListItem`, `Image`, `Text`, `Heading`, `Link`, `TextField`, `TextArea`, `TabList`, `Tab`, `RadioGroup`, `RadioButton`, `Progress`, `Status`, `PasswordField`.
 
 ### Anchor
 

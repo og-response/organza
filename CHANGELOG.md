@@ -14,6 +14,8 @@ and [ROADMAP.md](ROADMAP.md#done).
   `Local` with `El::local` for what a widget remembers, `Lasting` with `Local::of` and `El::keep_children` for larger widgets,
   and `Ui::changes_view`. All widgets go on where they were when a view draws them again. The setters stay as they are.
 - A combobox closes its list also when the focus came to it and left again between two frames.
+- Text inputs for passwords: `El::password` shows a dot for each character, and nobody copies the text. `Ui::set_password_shown` draws
+  the text, `Ui::is_password` tells such an input, and a screen reader finds a `Role::PasswordField` without its text.
 - Text that is not in an input can be selected with the mouse and copied: `El::selectable`, `El::unselectable`,
   `Ui::selected_text`, `Ui::select_text`, `Ui::clear_text_selection`, `Ui::copy_text`.
 - Eight more widgets: `Theme::tabs`, `Theme::segmented`, `Theme::radio_group`, `Theme::progress` with `Theme::spinner`,

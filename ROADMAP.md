@@ -33,6 +33,7 @@ app. Speed claims are measured.
   word and line motions, a blinking caret, placeholder, IME composition,
   clipboard, undo and redo (Command-Z, Command-Shift-Z); typing encodes only
   the input's own layer
+- Text inputs for passwords (`El::password`): dots, no copies, and a role of its own for screen readers
 - Text inputs on macOS: keyboard, accents, IME and the system clipboard
   through `NSTextInputClient`; multi-line inputs scroll to the caret
 - Colour emoji from a lazily made atlas; letters and emoji have the system's

@@ -52,8 +52,8 @@ dependencies. The full guide is in [docs/GUIDE.md](docs/GUIDE.md).
   underline and strikethrough, tabular numbers and line limits with an ellipsis (`line_clamp`,
   `truncate`, `truncate_middle`).
 - **Text input**: single and multi-line editing, selection, word and line
-  motions, a caret, placeholders, the system clipboard, undo and redo, and IME
-  composition.
+  motions, a caret, placeholders, the system clipboard, undo and redo, IME
+  composition, and passwords.
 - **Selecting text**: text outside inputs is selected with the mouse across
   elements, and copied.
 - **Markdown**: headings, lists, tables and coloured code, updated in place while
