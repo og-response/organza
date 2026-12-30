@@ -375,7 +375,9 @@ impl Ui {
                 let dragged = self.drag_to(pos) | self.drag_selection(pos);
                 let moved = self.move_node_drag(pos);
                 let carried = self.move_value(pos);
-                self.update_hover() || dragged || moved || carried
+                let hovered = self.update_hover();
+                let heard = self.tell_move(pos);
+                hovered || heard || dragged || moved || carried
             }
             Event::MouseExit => {
                 self.pointer = None;
@@ -768,7 +770,21 @@ impl Ui {
     /// last call: leaves from the inside out, then enters from the outside in.
     fn update_enter(&mut self, hit: Option<NodeId>) {
         let old = std::mem::take(&mut self.entered);
-        self.entered = self.tell_inside(hit, old, |h| h.on_hover.is_some(), |h| &mut h.on_hover);
+        let has = |h: &Handlers| h.on_hover.is_some() || h.on_move.is_some();
+        self.entered = self.tell_inside(hit, old, has, |h| &mut h.on_hover);
+    }
+
+    /// Tells the `on_move` handlers of the nodes the pointer is in, from the
+    /// inside out, that it is at `pos` now. Returns whether there was one.
+    fn tell_move(&mut self, pos: Point) -> bool {
+        let mut heard = false;
+        for id in self.entered.clone() {
+            // A handler may have removed the nodes above its own.
+            let Some(n) = self.resolve(id) else { continue };
+            let local = self.local_point(n, pos).unwrap_or(pos);
+            heard |= self.call_handler(n, |h| &mut h.on_move, |ui, id, h| h(ui, id, local)).is_some();
+        }
+        heard
     }
 
     /// Calls a handler, which `has` finds and `slot` picks, with false on the

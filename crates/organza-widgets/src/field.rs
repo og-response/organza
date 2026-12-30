@@ -180,7 +180,7 @@ impl From<Field> for El {
 }
 
 /// Gives the focus to `id`, or to the first in it that Tab stops at, or else to the first that can take it.
-fn focus_in(ui: &mut Ui, id: NodeId) {
+pub(crate) fn focus_in(ui: &mut Ui, id: NodeId) {
     ui.focus(id);
     if ui.focused() != Some(id) && !focus_stop(ui, id) {
         focus_first(ui, id);

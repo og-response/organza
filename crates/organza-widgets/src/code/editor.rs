@@ -23,15 +23,15 @@ use crate::theme::DISABLED;
 use crate::value::Given;
 
 /// The space at the left of the code, and on both sides of the line numbers.
-const PAD: f32 = 10.;
+pub(super) const PAD: f32 = 10.;
 /// The space above the first line and below the last one.
-const EDGE: f32 = 6.;
+pub(super) const EDGE: f32 = 6.;
 /// The height of a line, in text sizes.
-const LINE: f32 = 1.6;
+pub(super) const LINE: f32 = 1.6;
 /// How near to an edge of the view the caret comes before the code scrolls sideways.
 const MARGIN: f32 = 24.;
 /// How much of a line is drawn. A longer one is most often not written by hand.
-const SHOWN: usize = 10_000;
+pub(super) const SHOWN: usize = 10_000;
 /// How often the code scrolls while the pointer drags a selection past an edge.
 const SCROLLS: Duration = Duration::from_millis(40);
 
@@ -70,18 +70,21 @@ impl Default for CodeOptions {
 
 /// What is shown in a line apart from its text.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Mark {
+pub(super) enum Mark {
     Selected,
     Pair,
     Composing,
+    /// Words that a diff removes, or adds.
+    Removed,
+    Added,
 }
 
 /// What a row shows, so that a row whose line did not change is left alone.
 #[derive(Default, PartialEq)]
-struct Shown {
-    line: String,
-    parts: Vec<(Range<usize>, Part)>,
-    marks: Vec<(Range<usize>, Mark)>,
+pub(super) struct Shown {
+    pub line: String,
+    pub parts: Vec<(Range<usize>, Part)>,
+    pub marks: Vec<(Range<usize>, Mark)>,
 }
 
 /// What a drag selects: letters, words or lines, starting with these.
@@ -368,7 +371,7 @@ fn from_drawn(line: &str, at: usize, tab: usize, right: bool) -> usize {
 
 impl Shown {
     /// The spans of the row.
-    fn spans(&self, theme: &Theme, colors: &CodeColors, tab: usize) -> Vec<Span> {
+    pub fn spans(&self, theme: &Theme, colors: &CodeColors, tab: usize) -> Vec<Span> {
         let end = self.line.len();
         let mut cuts = vec![0, end];
         for range in self.parts.iter().map(|(r, _)| r).chain(self.marks.iter().map(|(r, _)| r)) {
@@ -384,6 +387,10 @@ impl Shown {
                 piece.bg(theme.focus.opacity(0.3))
             } else if marked(at, Mark::Pair) {
                 piece.bg(theme.muted.opacity(0.3))
+            } else if marked(at, Mark::Removed) {
+                piece.bg(colors.removed.opacity(0.28))
+            } else if marked(at, Mark::Added) {
+                piece.bg(colors.added.opacity(0.28))
             } else {
                 piece
             }
