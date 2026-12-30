@@ -126,7 +126,8 @@ All are methods of `Theme` and give an `El`, so size, place and handlers chain o
 `button` `primary_button` `icon_button` `text_field` `text_area` `number_field` `checkbox` `switch` `radio_group` `segmented`
 `slider` `select` `combobox` `date_picker` `calendar` `color_picker` `color_panel` `tabs` `accordion` `disclosure` `split_row` `split_column` `card` `group_box`
 `divider` `avatar` `badge` `key_cap` `callout` `progress` `meter` `spinner` `skeleton` `empty_state` `tooltip` `scroll_area`.
-`table` and `tree` give a handle: put its `.el()` on the page **with a height**, and keep the handle to `select` or `refresh`.
+`table`, `tree` and `code_editor("rust", code)` give a handle: put its `.el()` on the page **with a height**, and keep the handle to
+`select` or `refresh`, and for the editor to read its `text()`.
 These open over the page, from a handler: `open_dialog(ui, el)` `open_menu(ui, at, menu)` `open_palette(ui, menu, hint)`
 `open_popover(ui, owner, el)` `open_drawer(ui, DrawerSide::Left, el)`, and `theme.toasts()`, which you make once and clone: `toasts.show(ui, "Saved")`.
 
@@ -136,7 +137,7 @@ outlives its widget: the next one built from it shows the same. `Value::set` and
 that tells only of what the user did.
 
 Not there: time fields, cells of a table that are widgets or that are edited, selecting several rows, dragging
-the items of a tree, charts, a code editor and submenus. Nor does the system say when light turns to dark while the app runs: read
+the items of a tree, charts and submenus. Nor does the system say when light turns to dark while the app runs: read
 `dark_appearance()` at the start. Say so when someone asks for one of these.
 
 ## A page that looks right

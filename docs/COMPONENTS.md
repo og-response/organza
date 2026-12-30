@@ -15,16 +15,16 @@ no row. The programs were read, not run, so the table says what is there and not
 
 | | Organza | Blood `ui.kit` | gpui-component |
 | --- | --- | --- | --- |
-| Ready, of 65 kinds | 43 | 31 | 63 |
+| Ready, of 65 kinds | 44 | 31 | 63 |
 
 The order of the batches comes from this table. The first three are done: 8 kinds that a form and a
 page need, 8 that an app with data needs (number field, combobox, table, tree, split pane, calendar, date picker
 and command palette), and 11 small ones, such as a card, a badge and an icon button. The rolling number came
-with them, and the colour picker after them. Organza has every kind that Blood has. What comes next:
+with them, and the colour picker and the code editor after them. Organza has every kind that Blood has. What comes next:
 
-1. **Batch 4, 15 kinds**: the small ones that only gpui-component has. Organza has 58 then.
-2. **Later, 7 kinds**: the large ones, such as charts, a code editor and a dock. Each is a project of
-   its own. With the first six of them Organza has more than gpui-component.
+1. **Batch 4, 15 kinds**: the small ones that only gpui-component has. Organza has 59 then.
+2. **Later, 6 kinds**: the large ones, such as charts and a dock. Each is a project of
+   its own. With the first five of them Organza has more than gpui-component.
 
 ## Buttons and choices
 
@@ -57,7 +57,7 @@ with them, and the colour picker after them. Organza has every kind that Blood h
 | Colour picker | yes | no | yes |
 | Shortcut recorder | no, batch 4 | no | yes |
 | Field with a label, a hint and an error | no, batch 4 | no | yes |
-| Code editor | no, later | partly: an editor without a language | yes |
+| Code editor | yes | partly: an editor without a language | yes |
 
 ## Pages and places
 

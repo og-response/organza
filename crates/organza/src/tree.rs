@@ -2023,6 +2023,14 @@ impl Ui {
         self.mark_partial(layer);
     }
 
+    /// The width of `text` on one line in `style`, in logical pixels, without a
+    /// node for it. For a widget that places things by the width of a letter, as
+    /// a code editor and a terminal do.
+    pub fn text_width(&mut self, text: &str, style: &TextStyle) -> f32 {
+        let font = self.text.font(&style.font);
+        shape_text(font, style, text, &[], &mut *self.text, &mut self.shapes, self.frame).width
+    }
+
     /// Sets the text of a text node. A change that keeps the size is
     /// patched without layout.
     /// A field's text is its input's, so it is not set here.

@@ -378,6 +378,7 @@ A retained tree of nodes built from `El`s, laid out, encoded into GPU instances 
 - `.set_style(&mut self, id: NodeId, f: impl FnOnce(&mut Style))` Changes the layout style: the node and its parent are laid out again, and more ancestors while their sizes change.
 - `.set_disabled(&mut self, id: NodeId, disabled: bool)` Turns the node and all it holds off, or on again.
 - `.set_grid_columns(&mut self, id: NodeId, tracks: impl IntoIterator<Item = Track>)` Changes the columns of a grid container, for example when the window gets narrow.
+- `.text_width(&mut self, text: &str, style: &TextStyle) -> f32` The width of `text` on one line in `style`, in logical pixels, without a node for it.
 - `.set_text(&mut self, id: NodeId, text: &str)` Sets the text of a text node.
 - `.set_rich_text<I, S>(&mut self, id: NodeId, spans: I) where I: IntoIterator<Item = S>, S: Into<Span>` Sets the text and the styles of a text node.
 - `.set_icon(&mut self, id: NodeId, icon: IconId)` Shows another icon in an icon node.
@@ -1443,6 +1444,9 @@ Names a window of the program for as long as the program runs.
 
 Widgets drawn from a `Theme`.
 
+- `highlight(lang: &str, code: &str, colors: &CodeColors) -> Vec<Span>` The spans of `code`, written in the language named `lang` as after a code fence.
+- `CODE_FONT: &str` A font of one width that the system comes with.
+
 ### Theme
 
 The colours, corner radius and text size that the widgets are drawn with.
@@ -1474,6 +1478,8 @@ The colours, corner radius and text size that the widgets are drawn with.
 - `.card(&self) -> El` A box with a border on the surface colour, which holds what belongs together.
 - `.group_box(&self, title: &str) -> El` A card with `title` at its top, such as the settings of one kind.
 - `.divider(&self) -> El` A line of 1 px between two things.
+- `.code_editor(&self, lang: &str, code: impl Into<String>) -> CodeEditor` An editor for code in the language named `lang` as after a code fence, such as `rust`, `js` or `python`, with `code` in it.
+- `.code_colors(&self) -> CodeColors` The colours for code on this theme: those for a dark page when its surface is dark.
 - `.color_panel(&self, color: impl Into<Value<Color>>, options: &ColorOptions, on_change: impl FnMut(&mut Ui, Color)) -> El` A panel in which the user chooses a colour: an area for its saturation, from left to right, and its brightness, from below to above, a strip for its hue, one for its opacity when the options have it, and a field for its code, such as `#2f6fed`.
 - `.color_picker(&self, color: impl Into<Value<Color>>, options: &ColorOptions, on_change: impl FnMut(&mut Ui, Color)) -> El` A field that shows `color` and its code, and opens a `Theme::color_panel` under it.
 - `.combobox(&self, options: &[&str], chosen: impl Into<Value<usize>>, on_change: impl FnMut(&mut Ui, usize)) -> El` A field that finds one of many `options` as the user types, with the option `chosen` in it.
@@ -1533,6 +1539,59 @@ The words of a calendar and the days that can be chosen in it. Has `Default`.
 ### Tone
 
 What a callout or a badge is about. One of `Note`, `Success`, `Warning`, `Danger`.
+
+### CodeColors
+
+The colours of the parts of code.
+
+- `.keyword: Color` Words of the language, such as `if`.
+- `.string: Color` Strings and characters in quotes.
+- `.number: Color` Numbers.
+- `.comment: Color` Comments.
+- `.name: Color` Names that are called, and names that start with a capital letter.
+- `.added: Color` Lines a diff adds.
+- `.removed: Color` Lines a diff removes.
+- `CodeColors::light() -> CodeColors` Colours to read on a light page.
+- `CodeColors::dark() -> CodeColors` Colours to read on a dark page.
+
+### CodeEditor
+
+An editor for code.
+
+- `.options(options: CodeOptions) -> CodeEditor` Changes how the editor looks and what its keys do.
+- `.on_change(f: impl FnMut(&mut Ui, CodeEditor)) -> CodeEditor` Calls `f` with the editor after each change of the code that the user makes.
+- `.el(&self) -> El` The editor for the page.
+- `.text(&self) -> String` The code, with a newline between the lines.
+- `.set_text(&self, ui: &mut Ui, code: &str)` Replaces the code.
+- `.line_count(&self) -> usize` How many lines the code has: at least one.
+- `.line(&self, line: usize) -> String` The line `line`, counted from 0, without its newline.
+- `.selection(&self) -> Range<CodePlace>` The selected part of the code.
+- `.selected_text(&self) -> String` The selected code.
+- `.select(&self, ui: &mut Ui, range: Range<CodePlace>)` Selects the code in `range`, with the caret at its end, and scrolls there.
+- `.insert(&self, ui: &mut Ui, code: &str)` Puts `code` in the place of the selection, as one step that can be undone.
+- `.undo(&self, ui: &mut Ui)` Takes the last step of the user or of `CodeEditor::insert` back.
+- `.redo(&self, ui: &mut Ui)` Makes the last undone step again.
+- `.focus(&self, ui: &mut Ui)` Gives the editor the keyboard.
+
+### CodeOptions
+
+How a `CodeEditor` looks and what its keys do. Has `Default`.
+
+- `.line_numbers: bool` Whether the lines have numbers.
+- `.read_only: bool` Whether the code can only be read, selected and copied.
+- `.tab: usize` How many columns a tab is wide, and how many spaces the Tab key types.
+- `.tabs: bool` Whether the Tab key types a tab, and not spaces.
+- `.text_size: f32` The size of the letters, in logical pixels.
+- `.font: Rc<str>` The font.
+- `.colors: Option<CodeColors>` The colours of the code.
+
+### CodePlace
+
+A place in code: a line, and a byte in it, both counted from 0. Has `Default`.
+
+- `.line: usize` The line, from 0.
+- `.column: usize` The byte in the line, from 0.
+- `CodePlace::new(line: usize, column: usize) -> CodePlace` The place at the byte `column` of the line `line`, both from 0.
 
 ### ColorOptions
 
@@ -1635,22 +1694,7 @@ An app with no window.
 
 Markdown as selectable text.
 
-- `highlight(lang: &str, code: &str, colors: &CodeColors) -> Vec<Span>` The spans of `code`, written in the language named `lang` as after a code fence.
 - `markdown(source: &str, style: &MarkdownStyle) -> El` `source` drawn as Markdown, for a text that does not change.
-
-### CodeColors
-
-The colours of the parts of code.
-
-- `.keyword: Color` Words of the language, such as `if`.
-- `.string: Color` Strings and characters in quotes.
-- `.number: Color` Numbers.
-- `.comment: Color` Comments.
-- `.name: Color` Names that are called, and names that start with a capital letter.
-- `.added: Color` Lines a diff adds.
-- `.removed: Color` Lines a diff removes.
-- `CodeColors::light() -> CodeColors` Colours to read on a light page.
-- `CodeColors::dark() -> CodeColors` Colours to read on a dark page.
 
 ### MarkdownStyle
 

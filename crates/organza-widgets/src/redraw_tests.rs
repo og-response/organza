@@ -234,6 +234,7 @@ fn unheard(dark: &bool, _: &View<bool>) -> El {
         theme.color_picker(rgb(0x336699), &ColorOptions::default(), |_, _| {}),
         table.el().h(200.),
         tree.el().h(200.),
+        theme.code_editor("rust", "fn one() {\n    two();\n}\n".repeat(9)).el().h(100.),
         theme.split_row(first, second, 60., 20. ..=150., |_, _| {}).h(60.),
         theme.scroll_area(div().h(500.).bg(theme.hover)).h(100.),
     ];
