@@ -29,7 +29,8 @@ from languages import EXE, call, environment, first
 SCENES = {"Spinner": "Spinner", "ScrollSidebar": "Scroll the sidebar", "ScrollPage": "Scroll a page", "ScrollTable": "Scroll a table",
           "RefreshTable": "Refresh a table", "ScrollList": "Scroll a list", "WorkspaceQuotes": "Trading: quotes",
           "WorkspaceScroll": "Trading: scroll", "WorkspaceHover": "Trading: hover"}
-PACKAGES = ["pkg/abi", "pkg/color", "pkg/gpu", "pkg/motion", "pkg/ui"]
+# The packages of `ui`. Its tests use the last one, and a check asks for that too.
+PACKAGES = ["pkg/abi", "pkg/color", "pkg/gpu", "pkg/motion", "pkg/ui", "pkg/verify"]
 HERE = pathlib.Path(__file__).resolve().parent
 REPO = HERE.parent.parent
 BUILDS = 3
