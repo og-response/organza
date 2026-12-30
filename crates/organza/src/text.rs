@@ -18,6 +18,8 @@ use crate::order::{key_of, sort_by_key};
 
 use crate::color::Color;
 
+pub use crate::columns::columns;
+
 /// A resolved font face, handed out by the [`TextBackend`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
 pub struct FontId(pub u32);
