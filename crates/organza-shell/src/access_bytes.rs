@@ -3,7 +3,7 @@
 //! The tree goes over whole, as bytes, and only when something in it differs. The other side keeps an element for each
 //! node, finds what changed, and answers with the number of a node and what the user wants of it.
 
-use organza::{AccessNode, AccessValue, NodeId, Rect, Role, Ui};
+use organza::{AccessNode, AccessValue, NodeId, Point, Rect, Role, Ui};
 
 use crate::access::{Wish, grant};
 
@@ -23,8 +23,9 @@ impl AccessBytes {
     /// All numbers have 4 bytes, the lowest first. The first one says how many nodes there are, parents before their
     /// children. Each node has 16: its id in two parts, the place of its parent in this list or -1, its role in the
     /// order of [`Role`], its [flags](flags), its place among all items of its list or -1, then as `f32` its left and
-    /// top edge, its width and height in logical pixels as far as it is seen, and its number with the least and the most it can be, and last
-    /// how many bytes its label, its value and its help have. These texts follow after all of the nodes, in UTF-8.
+    /// top edge, its width and height in logical pixels as far as it is seen, and its number with the least and the most
+    /// it can be, and last how many bytes its label, its value and its help have. These texts follow after all of the
+    /// nodes, in UTF-8.
     pub fn changed(&mut self, ui: &Ui) -> Option<&[u8]> {
         let nodes = ui.access_tree();
         let bytes = to_bytes(&nodes, |id| ui.seen_bounds(id));
@@ -44,6 +45,21 @@ impl AccessBytes {
     /// Does what a screen reader wants of the node with this number. Returns whether the page did.
     pub fn grant(&self, ui: &mut Ui, id: u64, wish: Wish) -> bool {
         self.ids.iter().find(|known| known.to_bits() == id).is_some_and(|&id| grant(ui, id, wish))
+    }
+}
+
+/// The wish that another language names by a number: to press a node (0), to set it a step lower (1) or higher (2) or to
+/// `number` (3), to give it the keyboard (4), to write `text` into it (5), to scroll to it (6), or to scroll what is
+/// around it a page further (7) or back (8). Any other number is as 6, which changes nothing by itself.
+pub fn wish_of(what: u32, number: f64, text: String) -> Wish {
+    match what {
+        0 => Wish::Press,
+        1 | 2 => Wish::Step { up: what == 2 },
+        3 => Wish::Number(number),
+        4 => Wish::Focus,
+        5 => Wish::Text(text),
+        7 | 8 => Wish::Page(Point { x: 0., y: if what == 7 { 1. } else { -1. } }),
+        _ => Wish::Show,
     }
 }
 

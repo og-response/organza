@@ -5,8 +5,9 @@
 #     sh build.sh target/aarch64-linux-android/release/my-app arm64-v8a my-app.apk my-app/AndroidManifest.xml
 #
 # ABI is that of the program: arm64-v8a, or x86_64 for an emulator on such a computer. Without a MANIFEST the one next to
-# this file is used. ANDROID_HOME says where the SDK is. The app is signed with the key in KEYSTORE, whose password is in
-# KEYSTORE_PASSWORD, or else with a key for tests that is made here: a shop does not take that one.
+# this file is used. SOURCES may name more files of Java for the app. ANDROID_HOME says where the SDK is. The app is signed
+# with the key in KEYSTORE, whose password is in KEYSTORE_PASSWORD, or else with a key for tests that is made here: a shop
+# does not take that one.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 [ $# -ge 3 ] || { sed -n 's/^# Usage: /usage: /p' "$0"; exit 1; }
@@ -19,8 +20,8 @@ trap 'rm -rf "$work"' EXIT
 
 mkdir -p "$work/classes" "$work/app/lib/$abi"
 javac -nowarn -Xlint:-options -Xlint:-deprecation -source 11 -target 11 -classpath "$platform" -d "$work/classes" \
-    "$here/org/organza/OrganzaActivity.java"
-"$tools/d8" --release --min-api 29 --lib "$platform" --output "$work/app" "$work"/classes/org/organza/*.class
+    "$here"/org/organza/*.java ${SOURCES:-}
+"$tools/d8" --release --min-api 29 --lib "$platform" --output "$work/app" $(find "$work/classes" -name '*.class')
 cp "$program" "$work/app/lib/$abi/liborganza.so"
 "$tools/aapt2" link --manifest "$manifest" -I "$platform" -o "$work/plain.apk"
 # The system reads the program where it lies in the app, so it is not compressed.

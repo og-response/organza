@@ -9,6 +9,8 @@ use std::ffi::{CStr, CString, c_char, c_void};
 use std::ptr;
 use std::sync::OnceLock;
 
+use organza_shell::access_bytes::wish_of;
+
 use super::android::{Window, log_output};
 use crate::android::{Happened, tell, tell_and_wait};
 
@@ -342,6 +344,8 @@ asks! {
     fn copied() -> Option<String>;
     /// Copies a text.
     fn copy(text: &str) -> ();
+    /// Gives the services such as TalkBack the nodes of the page, as `AccessBytes` makes them.
+    fn read(nodes: &mut [u8]) -> ();
     /// Leaves the app, as the back key does.
     fn leave() -> ();
 }
@@ -412,6 +416,16 @@ mod natives {
     pub extern "C" fn focus(_: Env, _: Object, has_keyboard: u8) {
         tell(Happened::Focus(has_keyboard != 0));
     }
+
+    pub extern "C" fn listened(_: Env, _: Object, is_so: u8) {
+        tell(Happened::Listened(is_so != 0));
+    }
+
+    pub extern "C" fn wish(env: Env, _: Object, id: i64, what: i32, number: f32, text: Object) {
+        // SAFETY: it is a string or null, and this is its thread.
+        let text = unsafe { text_of(env, text) };
+        tell(Happened::Wished(id as u64, wish_of(what as u32, number.into(), text)));
+    }
 }
 
 fn register(env: Env, class: Object) -> bool {
@@ -430,6 +444,8 @@ fn register(env: Env, class: Object) -> bool {
         native(c"compose", c"(Ljava/lang/String;)V", natives::compose as *const c_void),
         native(c"seen", c"(Z)V", natives::seen as *const c_void),
         native(c"focus", c"(Z)V", natives::focus as *const c_void),
+        native(c"listened", c"(Z)V", natives::listened as *const c_void),
+        native(c"wish", c"(JIFLjava/lang/String;)V", natives::wish as *const c_void),
     ];
     // SAFETY: the functions have the signatures that are said, and the names live as long as the program.
     unsafe { env.register(class, all.as_ptr(), all.len() as i32) == 0 }

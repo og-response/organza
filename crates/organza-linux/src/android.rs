@@ -14,11 +14,13 @@ mod text;
 use std::io;
 use std::path::Path;
 use std::sync::{Condvar, Mutex, PoisonError};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use organza::{
     App, Clipboard, Color, Image, NotificationId, Point, PointerButton, Size, Ui, WindowId, WindowOptions, div,
 };
+use organza_shell::access::Wish;
+use organza_shell::access_bytes::AccessBytes;
 use organza_shell::atlas::{Atlas, Kind, SharedAtlas};
 use organza_shell::covering::Covering;
 use organza_shell::text::Text;
@@ -52,6 +54,10 @@ pub enum Happened {
     Composed(String),
     Seen(bool),
     Focus(bool),
+    /// Whether a service such as TalkBack listens.
+    Listened(bool),
+    /// What it wants of the node with this number.
+    Wished(u64, Wish),
 }
 
 /// What the page has not heard yet.
@@ -184,6 +190,9 @@ struct Live {
     is_seen: bool,
     /// Whether the keyboard was asked for.
     types: bool,
+    /// What the services know of the page, while one listens, and when they are told what changed.
+    told: Option<AccessBytes>,
+    tell_at: Option<Instant>,
 }
 
 impl Live {
@@ -209,7 +218,17 @@ impl Live {
         let c = options.clear;
         let part = |c: f32| (c.clamp(0., 1.) * 255.).round() as u32;
         java::paint((0xff << 24 | part(c.r) << 16 | part(c.g) << 8 | part(c.b)) as i32);
-        Live { renderer: None, window: None, atlases, clear: options.clear, shell, is_seen: true, types: false }
+        Live {
+            renderer: None,
+            window: None,
+            atlases,
+            clear: options.clear,
+            shell,
+            is_seen: true,
+            types: false,
+            told: None,
+            tell_at: None,
+        }
     }
 
     fn has_jobs(&self) -> bool {
@@ -242,6 +261,15 @@ impl Live {
                 self.shell.set_visible(is_seen && self.renderer.is_some());
             }
             Happened::Focus(has_keyboard) => self.shell.focus_changed(has_keyboard),
+            Happened::Listened(is_so) => {
+                self.told = is_so.then(AccessBytes::default);
+                self.tell_at = is_so.then(Instant::now);
+            }
+            Happened::Wished(id, wish) => {
+                let Some(told) = &self.told else { return };
+                self.shell.run_job(|ui| _ = told.grant(ui, id, wish));
+                self.shell.request_frame();
+            }
         }
         self.show_keyboard();
     }
@@ -317,11 +345,26 @@ impl Live {
         }
         // The app itself may have moved the focus.
         self.show_keyboard();
+        self.tell_services(turn == Turn::Draw, now);
         if turn == Turn::Draw || self.has_jobs() {
             return Some(now);
         }
         let at = if let Turn::WaitUntil(at) = turn { Some(at) } else { None };
-        [at, self.shell.trim_at()].into_iter().flatten().min()
+        [at, self.shell.trim_at(), self.tell_at].into_iter().flatten().min()
+    }
+
+    /// Sends the services what changed on the page, a moment after it did: they do not need each frame.
+    fn tell_services(&mut self, has_drawn: bool, now: Instant) {
+        let Some(told) = &mut self.told else { return };
+        if self.tell_at.is_some_and(|at| at <= now) {
+            self.tell_at = None;
+            if let Some(bytes) = told.changed(self.shell.page()) {
+                java::read(&mut bytes.to_vec());
+            }
+        }
+        if has_drawn {
+            self.tell_at.get_or_insert(now + Duration::from_millis(100));
+        }
     }
 }
 

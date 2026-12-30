@@ -12,8 +12,7 @@ use std::time::Instant;
 use organza::{
     App, Clipboard, Cursor, Image, NotificationId, Point, PointerButton, Size, Ui, WindowId, WindowOptions, div,
 };
-use organza_shell::access::Wish;
-use organza_shell::access_bytes::AccessBytes;
+use organza_shell::access_bytes::{AccessBytes, wish_of};
 use organza_shell::atlas::Atlas;
 use organza_shell::text::Text;
 use organza_shell::text::drawn::Drawn;
@@ -410,16 +409,9 @@ for_the_script! {
         FOUND.with_borrow(|found| found.as_ptr())
     }
 
-    /// A screen reader wants something of the node with this number: to press it (0), to set it lower (1) or higher (2)
-    /// or to `number` (3), to give it the keyboard (4), or to have the given text in it (5).
+    /// A screen reader wants something of the node with this number: see [`wish_of`], which also gets the given text.
     fn organza_wish(low: u32, high: u32, what: u32, number: f64) {
-        let wish = match what {
-            0 => Wish::Press,
-            1 | 2 => Wish::Step { up: what == 2 },
-            3 => Wish::Number(number),
-            4 => Wish::Focus,
-            _ => Wish::Text(given()),
-        };
+        let wish = wish_of(what, number, given());
         with((), |live| {
             let told = &live.told;
             live.shell.run_job(|ui| _ = told.grant(ui, u64::from(high) << 32 | u64::from(low), wish));

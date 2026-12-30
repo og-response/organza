@@ -80,7 +80,9 @@ jobs:
           done
           mkdir -p "$RUNNER_TEMP/phone"
           for name in window text; do
-            sh crates/organza-linux/android/build.sh target/x86_64-linux-android/ship/examples/$name x86_64 "$RUNNER_TEMP/phone/$name.apk"
+            SOURCES=crates/organza-linux/tests/phone/Reader.java sh crates/organza-linux/android/build.sh \
+              target/x86_64-linux-android/ship/examples/$name x86_64 "$RUNNER_TEMP/phone/$name.apk" \
+              crates/organza-linux/tests/phone/AndroidManifest.xml
           done
           sh crates/organza-linux/android/build.sh target/aarch64-linux-android/ship/examples/window arm64-v8a "$RUNNER_TEMP/phone/arm.apk"
           ls -l target/*/ship/examples/window "$RUNNER_TEMP/phone"/*.apk

@@ -150,6 +150,12 @@ try {
   check('the back key leaves the app', !/topResumedActivity.*organza/.test(shell('dumpsys activity activities')))
   stop()
 
+  // As TalkBack uses it: see Reader.java.
+  const read = shell('am', 'instrument', '-w', `${PACKAGE}/.Reader`)
+  const lines = read.split('\n').filter(line => /^(ok|FAIL) /.test(line)).map(line => [line.slice(5).trim(), line.startsWith('ok')])
+  lines.forEach(([name, isTrue]) => check(name, isTrue))
+  check('the test of what a screen reader finds ran', lines.length > 10, lines.length || read)
+
   shell('cmd', 'uimode', 'night', 'yes')
   await open('window')
   const dark = look('dark')

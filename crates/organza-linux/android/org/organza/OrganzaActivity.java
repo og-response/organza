@@ -34,6 +34,7 @@ import android.view.Window;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
+import android.view.accessibility.AccessibilityNodeProvider;
 import android.view.inputmethod.BaseInputConnection;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
@@ -76,6 +77,10 @@ public class OrganzaActivity extends Activity {
     static native void compose(String text);
     static native void seen(boolean isSeen);
     static native void focus(boolean hasKeyboard);
+    /** Whether a service such as TalkBack listens. The page sends what it needs only then. */
+    static native void listened(boolean isSo);
+    /** Something that such a service wants of a node of the page. */
+    static native void wish(long id, int what, float number, String text);
 
     @Override
     protected void onCreate(Bundle state) {
@@ -103,6 +108,7 @@ public class OrganzaActivity extends Activity {
         showColour();
         System.loadLibrary(library());
         start();
+        page.reader.begin();
     }
 
     private String library() {
@@ -151,6 +157,12 @@ public class OrganzaActivity extends Activity {
     }
 
     @Override
+    protected void onDestroy() {
+        page.reader.end();
+        super.onDestroy();
+    }
+
+    @Override
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
         focus(hasFocus);
@@ -177,10 +189,13 @@ public class OrganzaActivity extends Activity {
         private final float density;
         /** The finger that the page follows. */
         private int finger = MotionEvent.INVALID_POINTER_ID;
+        final PageReader reader;
 
         Page(Context context) {
             super(context);
             density = getResources().getDisplayMetrics().density;
+            reader = new PageReader(this, density);
+            setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
             getHolder().addCallback(this);
             setFocusable(true);
             setFocusableInTouchMode(true);
@@ -232,6 +247,16 @@ public class OrganzaActivity extends Activity {
         @Override
         public boolean onGenericMotionEvent(MotionEvent event) {
             return event.isFromSource(InputDevice.SOURCE_MOUSE) ? onMouse(event) : super.onGenericMotionEvent(event);
+        }
+
+        @Override
+        public AccessibilityNodeProvider getAccessibilityNodeProvider() {
+            return reader;
+        }
+
+        @Override
+        protected boolean dispatchHoverEvent(MotionEvent event) {
+            return reader.hover(event) || super.dispatchHoverEvent(event);
         }
 
         @Override
@@ -354,6 +379,12 @@ public class OrganzaActivity extends Activity {
                 keyboards.hideSoftInputFromWindow(activity.page.getWindowToken(), 0);
             }
         });
+    }
+
+    /** The page has other nodes for the services. The bytes are only there until this returns. */
+    static void read(ByteBuffer bytes) {
+        List<PageReader.Node> nodes = PageReader.read(bytes);
+        onScreen(activity -> activity.page.reader.take(nodes));
     }
 
     static void leave() {
