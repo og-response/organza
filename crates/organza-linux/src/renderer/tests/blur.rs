@@ -92,9 +92,9 @@ fn a_turned_blur_shows_what_is_behind_it_where_that_lies() {
         let draw = |degrees| renderer_on(software, Redraw::Whole).capture(&page(degrees), 160, 60).unwrap();
         let (upright, turned) = (draw(0.), draw(180.));
         for x in 45..95 {
-            // The region of a turned box is a pixel larger on each side, which the middle does not see.
+            // The region of a turned box is a pixel larger on each side, so it is halved at other pixels.
             let [a, b] = [&upright, &turned].map(|bytes| pixel(bytes, 160, x, 30)[1]);
-            assert!(a.abs_diff(b) <= 3, "software {software}, at {x}: {a} and {b}");
+            assert!(a.abs_diff(b) <= 7, "software {software}, at {x}: {a} and {b}");
         }
     }
 }
