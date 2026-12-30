@@ -278,8 +278,10 @@ impl App {
             is_named && path.extension().is_some_and(|kind| kind == "exe")
         };
         let folders = packages.chain([folder.into(), profile.join("deps")]);
-        for (number, path) in folders.flat_map(entries).filter(is_ours).enumerate() {
-            let old = self.versions().join(format!("{}-{number}.old", std::process::id()));
+        // After a build that failed there are old ones already, and this program runs from one of them.
+        let names = (0..).map(|number| self.versions().join(format!("{}-{number}.old", std::process::id())));
+        let free = names.filter(|old| !old.exists());
+        for (path, old) in folders.flat_map(entries).filter(is_ours).zip(free) {
             fs::rename(&path, &old)?;
             fs::copy(&old, &path)?;
         }
