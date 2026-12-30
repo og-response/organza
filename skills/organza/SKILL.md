@@ -127,7 +127,8 @@ All are methods of `Theme` and give an `El`, so size, place and handlers chain o
 `slider` `select` `combobox` `date_picker` `calendar` `color_picker` `color_panel` `tabs` `accordion` `disclosure` `split_row` `split_column` `card` `group_box`
 `divider` `avatar` `badge` `key_cap` `callout` `progress` `meter` `spinner` `skeleton` `empty_state` `tooltip` `scroll_area`.
 `table`, `tree` and `code_editor("rust", code)` give a handle: put its `.el()` on the page **with a height**, and keep the handle to
-`select` or `refresh`, and for the editor to read its `text()`.
+`select` or `refresh`, and for the editor to read its `text()`. So does `Terminal::run(&theme, shell())` of the crate
+`organza-terminal`, which runs the shell of the user, or any `Command`.
 These open over the page, from a handler: `open_dialog(ui, el)` `open_menu(ui, at, menu)` `open_palette(ui, menu, hint)`
 `open_popover(ui, owner, el)` `open_drawer(ui, DrawerSide::Left, el)`, and `theme.toasts()`, which you make once and clone: `toasts.show(ui, "Saved")`.
 

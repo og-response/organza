@@ -31,9 +31,10 @@ impl Theme {
         self.thumbed(&view, viewport)
     }
 
-    /// Puts a thumb at the right of `viewport`, a box that scrolls down and
-    /// that `view` holds.
-    pub(crate) fn thumbed(&self, view: &Slot, viewport: El) -> El {
+    /// Puts the thumb of a scroll area at the right of `viewport`, a box that
+    /// scrolls down and whose [`Slot`] is `view`. For a view that makes its own
+    /// rows, as one with a [`VirtualGrid`](organza::VirtualGrid) does.
+    pub fn thumbed(&self, view: &Slot, viewport: El) -> El {
         let (view, thumb) = (view.clone(), Slot::default());
         let drag = Local::new(None);
         let thumb_el = div()

@@ -36,6 +36,10 @@ and [ROADMAP.md](ROADMAP.md#done).
   `CODE_FONT`. It has colours for the languages that Markdown knows, line numbers, and nodes only for the lines in view.
   `highlight` and `CodeColors` are in `organza-widgets` now, and `organza-markdown` still gives them. New for that:
   `Ui::text_width` and `Theme::code_colors`.
+- A terminal, in the new crate `organza-terminal`: `Terminal::run` runs a program in it, such as the `shell` of the user, on
+  macOS, Linux and Windows, and `Terminal::new` shows what the app feeds it. It has colours, the page of its own that an editor
+  fills, the mouse, selecting, copying and pasting, and rows that scrolled away. `TerminalOptions` and `TerminalColors` change
+  its look. New for that: `Theme::thumbed` is public.
 - `text::columns`: how many columns a character takes in a font whose letters have one width.
 - With AltGr held on Windows and Linux, a key types its character and is no shortcut with Control or Alt.
 - After Escape or `Ui::blur`, Tab goes on from the node that had the focus, and not from the start of the page.
