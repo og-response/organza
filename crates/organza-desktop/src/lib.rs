@@ -1,12 +1,13 @@
 //! Organza on Windows, Linux and macOS: a window that runs an app, and a
 //! headless app that runs the same frames without one. It is the crate of the
 //! system, which calls the system itself: `organza-windows`, `organza-linux`
-//! or `organza-macos`.
+//! or `organza-macos`. Built for `wasm32-wasip1`, the same app runs in a
+//! browser, by `organza-web`. There is no headless app there.
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
-#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
-compile_error!("Organza has windows on Windows, Linux and macOS");
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos", target_os = "wasi")))]
+compile_error!("Organza has windows on Windows, Linux and macOS, and in a browser for wasm32-wasip1");
 
 pub use organza::{App, FrameInfo, WindowIcon, WindowOptions};
 #[cfg(target_os = "linux")]
@@ -16,5 +17,7 @@ pub use organza_macos::{
     CoreText as Text, Headless, Renderer, dark_appearance, load_image_covering, on_main, on_window, run,
 };
 pub use organza_shell::{Edge, KeyName, KeyPress, Modifiers, Shell, Turn, Wheel};
+#[cfg(target_os = "wasi")]
+pub use organza_web::{dark_appearance, load_image_covering, on_main, on_window, run};
 #[cfg(windows)]
 pub use organza_windows::{Headless, Renderer, Text, dark_appearance, load_image_covering, on_main, on_window, run};

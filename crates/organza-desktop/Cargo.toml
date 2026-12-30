@@ -1,6 +1,6 @@
 [package]
 name = "organza-desktop"
-description = "Organza on Windows, Linux and macOS: a window that runs an app, and a headless app"
+description = "Organza on Windows, Linux, macOS and in a browser: a window that runs an app, and a headless app"
 edition.workspace = true
 readme = "../../README.md"
 repository.workspace = true
@@ -22,6 +22,9 @@ organza-linux.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 organza-macos.workspace = true
+
+[target.'cfg(target_os = "wasi")'.dependencies]
+organza-web.workspace = true
 
 [dev-dependencies]
 organza-widgets.workspace = true

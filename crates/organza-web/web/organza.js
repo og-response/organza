@@ -1,0 +1,670 @@
+// Runs a program made with Organza in this page. `start` is all that a page needs:
+//
+//     import { start } from './organza.js'
+//     await start(document.querySelector('canvas'), 'app.wasm')
+//
+// The program is built for wasm32-wasip1. The parts here:
+//
+// - `system`: the few calls of WASI that the standard library of Rust makes: the clock, random numbers, and text for
+//   the console. There are no files.
+// - `Painter`: the device of WebGPU, its buffers and textures, and the pass that draws a frame.
+// - `Letters`: how wide a text is and its pixels, from a canvas that nobody sees.
+// - `Events`: the pointer, the keys, the input methods and the clipboard.
+//
+// What the program calls is in `calls`, and `crates/organza-web/src/sys.rs` says what each does. None of them calls the
+// program back, as it is in the middle of its work then.
+
+/** Thrown when the program has made its page: it leaves `main` that way, and the page goes on with events. */
+const PARKED = { toString: () => 'the page goes on with its events' }
+
+const CURSORS = ['default', 'pointer', 'text', 'crosshair', 'grab', 'grabbing', 'not-allowed', 'ew-resize', 'ns-resize',
+  'vertical-text', 'n-resize', 's-resize', 'w-resize', 'e-resize', 'nwse-resize', 'nesw-resize', 'col-resize',
+  'row-resize', 'move', 'context-menu', 'alias', 'copy']
+
+const decoder = new TextDecoder()
+const encoder = new TextEncoder()
+
+/** The memory of the program. It moves when it grows, so its views are made anew then. */
+class Memory {
+  #memory
+  #views = {}
+  set(memory) { this.#memory = memory }
+  #view(Kind) {
+    const kept = this.#views[Kind.name]
+    if (kept?.buffer === this.#memory.buffer) return kept
+    return (this.#views[Kind.name] = new Kind(this.#memory.buffer))
+  }
+  bytes(at, size) { return this.#view(Uint8Array).subarray(at, at + size) }
+  u32(at, count) { return this.#view(Uint32Array).subarray(at >> 2, (at >> 2) + count) }
+  i32(at, count) { return this.#view(Int32Array).subarray(at >> 2, (at >> 2) + count) }
+  f32(at, count) { return this.#view(Float32Array).subarray(at >> 2, (at >> 2) + count) }
+  text(at, size) { return decoder.decode(this.bytes(at, size)) }
+}
+
+/** The calls of WASI. One that is not here says that the system has no such thing. */
+function system(memory) {
+  const NONE = 52
+  const BAD_FILE = 8
+  let line = ['', '']
+  const say = (file, text) => {
+    const parts = (line[file - 1] + text).split('\n')
+    line[file - 1] = parts.pop()
+    for (const part of parts) (file === 1 ? console.log : console.error)(part)
+  }
+  const none = (count, size) => (memory.u32(count, 1)[0] = 0, memory.u32(size, 1)[0] = 0)
+  const calls = {
+    args_sizes_get: none,
+    args_get: () => 0,
+    environ_sizes_get: none,
+    environ_get: () => 0,
+    clock_time_get(clock, _, to) {
+      const now = clock === 0 ? Date.now() : performance.now()
+      const time = BigInt(Math.round(now * 1000)) * 1000n
+      memory.u32(to, 2).set([Number(time & 0xffffffffn), Number(time >> 32n)])
+      return 0
+    },
+    random_get(to, size) {
+      // The browser gives no more at once.
+      for (let at = 0; at < size; at += 65536) crypto.getRandomValues(memory.bytes(to + at, Math.min(65536, size - at)))
+      return 0
+    },
+    fd_write(file, parts, count, written) {
+      if (file !== 1 && file !== 2) return BAD_FILE
+      let size = 0
+      for (let i = 0; i < count; i++) {
+        const [at, length] = memory.u32(parts + 8 * i, 2)
+        say(file, memory.text(at, length))
+        size += length
+      }
+      memory.u32(written, 1)[0] = size
+      return 0
+    },
+    fd_prestat_get: () => BAD_FILE,
+    fd_close: () => 0,
+    sched_yield: () => 0,
+    proc_exit(code) {
+      throw code === 0 ? PARKED : Error(`the program ended with status ${code}`)
+    },
+  }
+  return new Proxy(calls, { get: (all, name) => all[name] ?? (() => NONE) })
+}
+
+/** Draws the frames. */
+class Painter {
+  #canvas
+  #context
+  #device
+  #format
+  #pipelines
+  #atlases = [null, null]
+  #images = new Map()
+  #instances = null
+  #numbers = null
+  #nothing
+  #sampler
+  #groups = {}
+  frames = 0
+
+  constructor(canvas) { this.#canvas = canvas }
+
+  /** Asks for a device. `lost` is called when it goes. */
+  async open(lost) {
+    const gpu = navigator.gpu
+    if (!gpu) throw Error('this browser has no WebGPU')
+    const adapter = await gpu.requestAdapter()
+    if (!adapter) throw Error('WebGPU has no device here')
+    this.#device = await adapter.requestDevice()
+    this.#device.lost.then(({ reason }) => reason === 'destroyed' || lost())
+    this.#device.addEventListener('uncapturederror', event => console.error(`organza: ${event.error.message}`))
+    this.#format = gpu.getPreferredCanvasFormat()
+    this.#context = this.#canvas.getContext('webgpu')
+    this.#context.configure({ device: this.#device, format: this.#format, alphaMode: 'opaque' })
+    this.#atlases = [null, null]
+    this.#images.clear()
+    this.#instances = this.#numbers = null
+  }
+
+  /** Makes the two pipelines: for the calls that lie along the pixels, and for those that are turned. */
+  prepare(shader) {
+    const device = this.#device
+    const module = device.createShaderModule({ code: shader })
+    const FRAGMENT = GPUShaderStage.FRAGMENT
+    const texture = binding => ({ binding, visibility: FRAGMENT, texture: {} })
+    const layout = entries => device.createBindGroupLayout({ entries })
+    const layouts = [
+      layout([texture(0), texture(1), { binding: 2, visibility: FRAGMENT, sampler: {} }]),
+      layout([texture(0)]),
+      layout([{ binding: 0, visibility: GPUShaderStage.VERTEX, buffer: { hasDynamicOffset: true, minBindingSize: 96 } }]),
+    ]
+    const formats = [['float32x4', 0], ['float32x4', 16], ['float32x4', 32], ['unorm8x4', 48], ['unorm8x4', 52],
+      ['float32', 56], ['uint32', 60]]
+    const attributes = formats.map(([format, offset], shaderLocation) => ({ format, offset, shaderLocation }))
+    const over = { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' }
+    const pipeline = (vertex, fragment) => device.createRenderPipeline({
+      layout: device.createPipelineLayout({ bindGroupLayouts: layouts }),
+      vertex: { module, entryPoint: vertex, buffers: [{ arrayStride: 64, stepMode: 'instance', attributes }] },
+      fragment: { module, entryPoint: fragment, targets: [{ format: this.#format, blend: { color: over, alpha: over } }] },
+      primitive: { topology: 'triangle-strip' },
+    })
+    this.#pipelines = [pipeline('place', 'shape'), pipeline('place_turned', 'shape_turned')]
+    this.#sampler = device.createSampler({ magFilter: 'linear', minFilter: 'linear' })
+    this.#groups = { layouts }
+    this.#nothing = this.#bind(this.#texture(1, 1, 'rgba8unorm'))
+  }
+
+  #texture(width, height, format) {
+    const { TEXTURE_BINDING, COPY_DST, COPY_SRC } = GPUTextureUsage
+    return this.#device.createTexture({ size: [width, height], format, usage: TEXTURE_BINDING | COPY_DST | COPY_SRC })
+  }
+
+  /** An image, with what binds it. */
+  #bind(texture) {
+    const entries = [{ binding: 0, resource: texture.createView() }]
+    return { texture, group: this.#device.createBindGroup({ layout: this.#groups.layouts[1], entries }) }
+  }
+
+  #write(texture, [x, y, width, height], bytes) {
+    const place = { texture, origin: [x, y] }
+    this.#device.queue.writeTexture(place, bytes, { bytesPerRow: bytes.length / height }, [width, height])
+  }
+
+  instances(size) {
+    this.#instances?.destroy()
+    this.#instances = this.#device.createBuffer({ size, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST })
+  }
+
+  writeInstances(at, bytes) { this.#device.queue.writeBuffer(this.#instances, at, bytes) }
+
+  atlas(index, side, keeps) {
+    const old = this.#atlases[index]
+    const made = side ? this.#texture(side, side, index ? 'rgba8unorm' : 'r8unorm') : null
+    if (old && made && keeps) {
+      const commands = this.#device.createCommandEncoder()
+      const least = Math.min(old.width, side)
+      commands.copyTextureToTexture({ texture: old }, { texture: made }, [least, least])
+      this.#device.queue.submit([commands.finish()])
+    }
+    old?.destroy()
+    this.#atlases[index] = made
+    this.#groups.atlases = null
+  }
+
+  writeAtlas(index, rect, bytes) { this.#write(this.#atlases[index], rect, bytes) }
+
+  image(number, width, height, bytes) {
+    // One that is larger than the device has textures for is not drawn.
+    if (Math.max(width, height) > this.#device.limits.maxTextureDimension2D) return
+    const texture = this.#texture(width, height, 'rgba8unorm')
+    this.#write(texture, [0, 0, width, height], bytes)
+    this.#images.set(number, this.#bind(texture))
+  }
+
+  dropImage(number) {
+    this.#images.get(number)?.texture.destroy()
+    this.#images.delete(number)
+  }
+
+  #atlasGroup() {
+    const view = atlas => (atlas ?? this.#nothing.texture).createView()
+    return (this.#groups.atlases ??= this.#device.createBindGroup({
+      layout: this.#groups.layouts[0],
+      entries: [{ binding: 0, resource: view(this.#atlases[0]) }, { binding: 1, resource: view(this.#atlases[1]) },
+        { binding: 2, resource: this.#sampler }],
+    }))
+  }
+
+  #numbersGroup(bytes) {
+    if (!this.#numbers || this.#numbers.buffer.size < bytes.length) {
+      this.#numbers?.buffer.destroy()
+      const size = 256 * 2 ** Math.ceil(Math.log2(Math.max(bytes.length / 256, 16)))
+      const buffer = this.#device.createBuffer({ size, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST })
+      const entries = [{ binding: 0, resource: { buffer, size: 96 } }]
+      this.#numbers = { buffer, group: this.#device.createBindGroup({ layout: this.#groups.layouts[2], entries }) }
+    }
+    if (bytes.length) this.#device.queue.writeBuffer(this.#numbers.buffer, 0, bytes)
+    return this.#numbers.group
+  }
+
+  draw(numbers, passes, [r, g, b, a]) {
+    const group = this.#numbersGroup(numbers)
+    const commands = this.#device.createCommandEncoder()
+    const view = this.#context.getCurrentTexture().createView()
+    const target = { view, loadOp: 'clear', storeOp: 'store', clearValue: { r, g, b, a } }
+    const pass = commands.beginRenderPass({ colorAttachments: [target] })
+    pass.setBindGroup(0, this.#atlasGroup())
+    if (this.#instances) pass.setVertexBuffer(0, this.#instances)
+    let bound = []
+    for (let i = 0; 8 * i < passes.length; i++) {
+      const [turned, number, x, y, width, height, first, count] = passes.subarray(8 * i, 8 * i + 8)
+      const image = number ? this.#images.get(number) : this.#nothing
+      if (!image) continue
+      const scissor = `${x} ${y} ${width} ${height}`
+      if (bound[0] !== turned) pass.setPipeline(this.#pipelines[turned])
+      if (bound[1] !== image) pass.setBindGroup(1, image.group)
+      if (bound[2] !== scissor) pass.setScissorRect(x, y, width, height)
+      bound = [turned, image, scissor]
+      pass.setBindGroup(2, group, [256 * i])
+      pass.draw(4, count, 0, first)
+    }
+    pass.end()
+    this.#device.queue.submit([commands.finish()])
+    this.frames++
+  }
+}
+
+/** Measures texts and draws them, for the atlases. */
+class Letters {
+  #canvas = new OffscreenCanvas(64, 64)
+  #ink = this.#context()
+  #fonts = []
+  #numbers = new Map()
+  #font = -1
+  #drawn = null
+  /** The fonts of the program that are still read. */
+  coming = []
+
+  #context() {
+    const ink = this.#canvas.getContext('2d', { willReadFrequently: true })
+    // Letters stand where the page puts them, not on whole pixels.
+    ink.textRendering = 'geometricPrecision'
+    ink.fontKerning = 'normal'
+    ink.fillStyle = '#fff'
+    return ink
+  }
+
+  number(css) {
+    if (!this.#numbers.has(css)) this.#numbers.set(css, this.#fonts.push(css) - 1)
+    return this.#numbers.get(css)
+  }
+
+  add(name, weight, italic, bytes) {
+    const face = new FontFace(name, bytes, { weight, style: italic ? 'italic' : 'normal' })
+    document.fonts.add(face)
+    this.coming.push(face.load().catch(error => console.error(`organza: the font ${name}: ${error.message}`)))
+  }
+
+  /** What was measured before the fonts of the program were there is wrong. */
+  forget() { this.#font = -1 }
+
+  #take(font) {
+    if (this.#font !== font) this.#ink.font = this.#fonts[this.#font = font]
+    return this.#ink
+  }
+
+  reach(font, below) {
+    const measures = this.#take(font).measureText('x')
+    return below ? measures.fontBoundingBoxDescent : measures.fontBoundingBoxAscent
+  }
+
+  width(font, text) { return this.#take(font).measureText(text).width }
+
+  /** Draws `text`, and gives the bounds of its pixels from its origin. */
+  picture(font, text, scale, shift, most) {
+    const measures = this.#take(font).measureText(text)
+    // Some letters have ink a little outside of what the browser says.
+    const left = Math.floor(shift - measures.actualBoundingBoxLeft * scale) - 1
+    const right = Math.ceil(shift + measures.actualBoundingBoxRight * scale) + 1
+    const top = Math.floor(-measures.actualBoundingBoxAscent * scale) - 1
+    const bottom = Math.ceil(measures.actualBoundingBoxDescent * scale) + 1
+    const [width, height] = [right - left, bottom - top]
+    if (!(width > 2 && height > 2 && width <= most && height <= most)) return null
+    if (this.#canvas.width < width || this.#canvas.height < height) {
+      const side = (old, wanted) => Math.max(old, 2 ** Math.ceil(Math.log2(wanted)))
+      this.#canvas.width = side(this.#canvas.width, width)
+      this.#canvas.height = side(this.#canvas.height, height)
+      this.#ink = this.#context()
+      this.#ink.font = this.#fonts[font]
+    }
+    const ink = this.#ink
+    ink.setTransform(1, 0, 0, 1, 0, 0)
+    ink.clearRect(0, 0, width, height)
+    ink.setTransform(scale, 0, 0, scale, shift - left, -top)
+    ink.fillText(text, 0, 0)
+    this.#drawn = ink.getImageData(0, 0, width, height).data
+    return [left, top, right, bottom]
+  }
+
+  /** Writes the pixels drawn last: how much each is covered, or its colours times that. */
+  pixels(colours, to) {
+    const from = this.#drawn
+    if (!colours) {
+      for (let i = 0; i < to.length; i++) to[i] = from[4 * i + 3]
+      return
+    }
+    for (let i = 0; i < to.length; i += 4) {
+      const alpha = from[i + 3]
+      for (let c = 0; c < 3; c++) to[i + c] = Math.round(from[i + c] * alpha / 255)
+      to[i + 3] = alpha
+    }
+  }
+}
+
+/** Gives the program what happens to the page. */
+class Events {
+  #canvas
+  #program
+  #input
+  #after
+  #touch = null
+
+  /** `after` is called when the program has heard something. */
+  constructor(canvas, input, program, after) {
+    [this.#canvas, this.#input, this.#program, this.#after] = [canvas, input, program, after]
+    const isMac = /Mac|iPhone|iPad/.test(navigator.platform)
+    const held = event => (event.shiftKey ? 1 : 0) | ((isMac ? event.metaKey : event.ctrlKey) ? 2 : 0)
+      | (event.altKey ? 4 : 0)
+    this.#pointer(held)
+    this.#keys(held, isMac)
+    this.#text()
+    const seen = () => this.#tell(() => program.organza_visible(document.hidden ? 0 : 1))
+    document.addEventListener('visibilitychange', seen)
+  }
+
+  #tell(what) {
+    const answer = what()
+    this.#after()
+    return answer
+  }
+
+  /** Gives the program `text` for the next call. */
+  #give(text) {
+    const bytes = encoder.encode(text)
+    const at = this.#program.organza_give(bytes.length)
+    new Uint8Array(this.#program.memory.buffer, at, bytes.length).set(bytes)
+    return text
+  }
+
+  #place(event) {
+    const box = this.#canvas.getBoundingClientRect()
+    return [event.clientX - box.left, event.clientY - box.top]
+  }
+
+  #pointer(held) {
+    const [canvas, program] = [this.#canvas, this.#program]
+    const on = (name, what) => canvas.addEventListener(name, event => this.#tell(() => what(event)), { passive: false })
+    const move = event => {
+      program.organza_held(held(event))
+      program.organza_pointer(...this.#place(event))
+    }
+    on('pointerdown', event => {
+      if (event.pointerType === 'touch') return this.#touchDown(event)
+      // The keyboard stays with the page, and the text of the page around it is not chosen.
+      event.preventDefault()
+      this.focus()
+      move(event)
+      if (event.button === 0) {
+        canvas.setPointerCapture(event.pointerId)
+        program.organza_button(1)
+      } else {
+        program.organza_other_button(event.button === 2 ? 1 : 2)
+      }
+    })
+    on('pointermove', event => (event.pointerType === 'touch' ? this.#touchMove(event) : move(event)))
+    on('pointerup', event => {
+      if (event.pointerType === 'touch') return this.#touchUp(event)
+      move(event)
+      if (event.button === 0) program.organza_button(0)
+    })
+    on('pointercancel', event => {
+      if (event.pointerType === 'touch') this.#touch = null
+      else program.organza_button(0)
+    })
+    on('pointerleave', () => program.organza_left())
+    on('contextmenu', event => event.preventDefault())
+    on('wheel', event => {
+      event.preventDefault()
+      move(event)
+      // Lines and pages of a wheel that counts them.
+      const unit = [1, 40, canvas.clientHeight][event.deltaMode]
+      program.organza_wheel(-event.deltaX * unit, -event.deltaY * unit)
+    })
+  }
+
+  // A finger scrolls what it is on, and what it scrolls goes on for a moment. One that does not move clicks.
+  #touchDown(event) {
+    if (this.#touch) return
+    this.#touch = { id: event.pointerId, from: this.#place(event), at: this.#place(event), time: event.timeStamp,
+      speed: [0, 0], moves: false }
+    this.#canvas.setPointerCapture(event.pointerId)
+    this.#program.organza_pointer(...this.#touch.at)
+  }
+
+  #touchMove(event) {
+    const touch = this.#touch
+    if (touch?.id !== event.pointerId) return
+    const at = this.#place(event)
+    if (!touch.moves && Math.hypot(at[0] - touch.from[0], at[1] - touch.from[1]) < 8) return
+    touch.moves = true
+    const far = [at[0] - touch.at[0], at[1] - touch.at[1]]
+    const time = Math.max(event.timeStamp - touch.time, 1)
+    touch.speed = touch.speed.map((speed, i) => 0.6 * speed + 0.4 * far[i] / time)
+    ;[touch.at, touch.time] = [at, event.timeStamp]
+    this.#program.organza_wheel(...far)
+  }
+
+  #touchUp(event) {
+    const touch = this.#touch
+    if (touch?.id !== event.pointerId) return
+    this.#touch = null
+    if (!touch.moves) {
+      this.#program.organza_button(1)
+      this.#program.organza_button(0)
+      this.focus()
+      return
+    }
+    if (event.timeStamp - touch.time > 50) return
+    let before = performance.now()
+    const glide = now => {
+      const time = now - before
+      before = now
+      touch.speed = touch.speed.map(speed => speed * 0.998 ** time)
+      if (this.#touch || Math.hypot(...touch.speed) < 0.02) return
+      this.#tell(() => this.#program.organza_wheel(...touch.speed.map(speed => speed * time)))
+      requestAnimationFrame(glide)
+    }
+    requestAnimationFrame(glide)
+  }
+
+  #keys(held, isMac) {
+    const program = this.#program
+    this.#input.addEventListener('keydown', event => {
+      if (event.isComposing || event.keyCode === 229) return
+      let [name, keys] = [event.key, held(event)]
+      // The browser gives what is pasted only with its own event.
+      if ((keys & 2) && name.toLowerCase() === 'v') return
+      if (isMac) [name, keys] = macKey(name, keys, event)
+      // These keys made the character. Held with it they would be a shortcut.
+      const isMade = isMac ? event.altKey && !event.metaKey && !event.ctrlKey : event.getModifierState('AltGraph')
+      if (isMade && [...name].length === 1) keys &= 1
+      this.#give(name)
+      if (this.#tell(() => program.organza_key(keys))) event.preventDefault()
+    })
+    this.#input.addEventListener('keyup', event => this.#tell(() => program.organza_held(held(event))))
+    this.#input.addEventListener('focus', () => this.#tell(() => program.organza_focus(1)))
+    this.#input.addEventListener('blur', () => this.#tell(() => program.organza_focus(0)))
+  }
+
+  // What keys do not say: the text of an input method, of a keyboard on the screen, and of the clipboard.
+  #text() {
+    const [input, program] = [this.#input, this.#program]
+    const compose = text => {
+      this.#give(text)
+      this.#tell(() => program.organza_compose(encoder.encode(text).length))
+    }
+    const type = text => {
+      this.#give(text)
+      this.#tell(() => program.organza_type())
+      input.value = ''
+    }
+    input.addEventListener('compositionupdate', event => compose(event.data))
+    input.addEventListener('compositionend', event => type(event.data))
+    input.addEventListener('input', event => {
+      if (event.isComposing) return
+      if (event.inputType === 'insertText' && event.data) type(event.data)
+      else if (event.inputType.startsWith('delete')) this.#press('Backspace')
+      else if (event.inputType === 'insertLineBreak') this.#press('Enter')
+      input.value = ''
+    })
+    input.addEventListener('paste', event => {
+      event.preventDefault()
+      this.#give(event.clipboardData.getData('text/plain').replaceAll('\r\n', '\n'))
+      this.#tell(() => program.organza_paste())
+    })
+  }
+
+  #press(name) {
+    this.#give(name)
+    this.#tell(() => this.#program.organza_key(0))
+  }
+
+  focus() { this.#input.focus({ preventScroll: true }) }
+}
+
+/** The key that does on a Mac what `name` does elsewhere: words go with alt there, and lines with the main key. */
+function macKey(name, keys, event) {
+  const isEdge = event.metaKey && name.startsWith('Arrow')
+  const shift = keys & 1
+  if (isEdge) return [name === 'ArrowLeft' || name === 'ArrowUp' ? 'Home' : 'End',
+    shift | (name === 'ArrowUp' || name === 'ArrowDown' ? 2 : 0)]
+  const isWord = event.altKey && /^(Arrow(Left|Right)|Backspace|Delete)$/.test(name)
+  return isWord ? [name, shift | 2] : [name, keys]
+}
+
+/** What takes the keys and the texts for the canvas: an input that nobody sees, at the place of the caret. */
+function hiddenInput(canvas) {
+  const input = document.createElement('textarea')
+  for (const name of ['autocapitalize', 'autocomplete', 'autocorrect', 'spellcheck']) input.setAttribute(name, 'off')
+  input.setAttribute('aria-label', document.title)
+  input.style.cssText = `position: absolute; left: 0; top: 0; width: 1px; height: 1em; padding: 0; border: 0;
+    outline: 0; resize: none; overflow: hidden; opacity: 0; pointer-events: none; font-size: 16px`
+  canvas.after(input)
+  return input
+}
+
+/**
+ * Starts the program at `address` in `canvas`, which keeps the size that the page gives it. The answer has the
+ * program's functions and `frames()`, how many frames were drawn.
+ */
+export async function start(canvas, address) {
+  const memory = new Memory()
+  const [painter, letters, input] = [new Painter(canvas), new Letters(), hiddenInput(canvas)]
+  const notices = []
+  let program
+  let events
+
+  const calls = {
+    instances: size => painter.instances(size),
+    write_instances: (at, bytes, size) => painter.writeInstances(at, memory.bytes(bytes, size)),
+    atlas: (index, side, keeps) => painter.atlas(index, side, keeps),
+    write_atlas: (index, x, y, width, height, bytes, size) =>
+      painter.writeAtlas(index, [x, y, width, height], memory.bytes(bytes, size)),
+    image: (number, width, height, bytes, size) => painter.image(number, width, height, memory.bytes(bytes, size)),
+    drop_image: number => painter.dropImage(number),
+    draw: (numbers, passes, count, ...colour) =>
+      painter.draw(memory.bytes(numbers, 256 * count), memory.u32(passes, 8 * count), colour),
+    font: (css, size) => letters.number(memory.text(css, size)),
+    add_font: (name, nameSize, weight, weightSize, italic, bytes, size) =>
+      letters.add(memory.text(name, nameSize), memory.text(weight, weightSize), italic, memory.bytes(bytes, size).slice()),
+    reach: (font, below) => letters.reach(font, below),
+    width: (font, text, size) => letters.width(font, memory.text(text, size)),
+    picture(font, text, size, scale, shift, most, bounds) {
+      const found = letters.picture(font, memory.text(text, size), scale, shift, most)
+      if (found) memory.i32(bounds, 4).set(found)
+      return found ? 1 : 0
+    },
+    pixels: (colours, to, size) => letters.pixels(colours, memory.bytes(to, size)),
+    wake: () => schedule(),
+    park() { throw PARKED },
+    title: (text, size) => { if (size) document.title = memory.text(text, size) },
+    notify(number, titleSize, text, size) {
+      const bytes = memory.bytes(text, size).slice()
+      const [title, body] = [bytes.subarray(0, titleSize), bytes.subarray(titleSize)].map(part => decoder.decode(part))
+      notices.push({ number, title, body })
+    },
+    copy: (text, size) => {
+      navigator.clipboard?.writeText(memory.text(text, size)).catch(error => console.error(`organza: ${error.message}`))
+    },
+    is_dark: () => (matchMedia('(prefers-color-scheme: dark)').matches ? 1 : 0),
+  }
+
+  // The browser asks the user the first time.
+  const notify = async ({ number, title, body }) => {
+    const noticed = isClicked => (program.organza_noticed(number, isClicked), schedule())
+    if (!('Notification' in window) || await Notification.requestPermission() !== 'granted') return noticed(0)
+    const shown = new Notification(title, { body })
+    shown.onclick = () => (window.focus(), noticed(1))
+    shown.onclose = () => noticed(0)
+  }
+
+  // One frame or one rest is asked for at a time.
+  let frame = 0
+  let rest = 0
+  const step = () => {
+    frame = 0
+    const wait = program.organza_step()
+    look()
+    while (notices.length) notify(notices.shift())
+    if (wait === 0) schedule()
+    else if (wait > 0) rest = setTimeout(schedule, wait)
+  }
+  function schedule() {
+    clearTimeout(rest)
+    if (!program) return
+    frame ||= document.hidden ? setTimeout(step) : requestAnimationFrame(step)
+  }
+
+  // Shows the pointer that the page wants, and puts the input where its caret is.
+  let seen = ''
+  function look() {
+    const at = program.organza_seen()
+    const [cursor, takesText] = memory.u32(at, 2)
+    const [x, y, height] = memory.f32(at + 8, 3)
+    const now = [cursor, takesText, x, y, height].join()
+    if (seen === now) return
+    seen = now
+    canvas.style.cursor = CURSORS[cursor]
+    input.inputMode = takesText ? 'text' : 'none'
+    input.style.transform = `translate(${canvas.offsetLeft + x}px, ${canvas.offsetTop + y}px)`
+    input.style.height = `${height || 1}px`
+  }
+
+  const resize = (width, height) => {
+    [canvas.width, canvas.height] = [Math.max(1, width), Math.max(1, height)]
+    program.organza_resize(width, height, devicePixelRatio)
+    schedule()
+  }
+
+  const reopen = async () => {
+    await painter.open(reopen)
+    prepare()
+    program.organza_lost()
+    schedule()
+  }
+  const prepare = () => painter.prepare(memory.text(program.organza_shader(), program.organza_shader_size()))
+
+  const source = fetch(address)
+  const [module] = await Promise.all([WebAssembly.compileStreaming(source), painter.open(reopen)])
+  const instance = await WebAssembly.instantiate(module, { organza: calls, wasi_snapshot_preview1: system(memory) })
+  memory.set(instance.exports.memory)
+  try {
+    instance.exports._start()
+  } catch (reason) {
+    if (reason !== PARKED) throw reason
+  }
+  await Promise.all(letters.coming)
+  letters.forget()
+  program = instance.exports
+  prepare()
+  events = new Events(canvas, input, program, () => (look(), schedule()))
+  canvas.style.touchAction = 'none'
+  new ResizeObserver(([entry]) => {
+    // Safari does not say how many device pixels there are.
+    const [exact] = entry.devicePixelContentBoxSize ?? []
+    const { width, height } = entry.contentRect
+    if (exact) resize(exact.inlineSize, exact.blockSize)
+    else resize(Math.round(width * devicePixelRatio), Math.round(height * devicePixelRatio))
+  }).observe(canvas, 'ResizeObserverEntry' in window && 'devicePixelContentBoxSize' in ResizeObserverEntry.prototype
+    ? { box: 'device-pixel-content-box' } : {})
+  events.focus()
+  return { program, frames: () => painter.frames }
+}
