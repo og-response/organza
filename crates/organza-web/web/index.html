@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Organza</title>
+<style>
+  html, body { height: 100%; margin: 0; overflow: hidden }
+  canvas { display: block; width: 100%; height: 100%; outline: 0 }
+  p { font: 16px system-ui, sans-serif; margin: 2rem }
+</style>
+<canvas></canvas>
+<script type="module">
+  import { start } from './organza.js'
+
+  const canvas = document.querySelector('canvas')
+  try {
+    window.organza = await start(canvas, 'app.wasm')
+  } catch (error) {
+    const text = document.createElement('p')
+    text.textContent = `This page could not start: ${error.message}.`
+    canvas.replaceWith(text)
+    throw error
+  }
+</script>

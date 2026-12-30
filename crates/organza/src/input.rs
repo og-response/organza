@@ -1,3 +1,4 @@
+use crate::el::HoverHandler;
 use crate::geom::{Point, Rect, Size};
 use crate::hit::SEARCH_MIN;
 use crate::layout::{ellipsis_run, ensure_lines, ensure_run};
@@ -32,6 +33,79 @@ pub enum Cursor {
     ResizeX,
     /// A two-headed arrow up and down, for resizing up and down.
     ResizeY,
+    /// An I-beam on its side, for text whose lines go down.
+    VerticalText,
+    /// An arrow up, for an edge that can only go there.
+    ResizeUp,
+    /// An arrow down, for an edge that can only go there.
+    ResizeDown,
+    /// An arrow to the left, for an edge that can only go there.
+    ResizeLeft,
+    /// An arrow to the right, for an edge that can only go there.
+    ResizeRight,
+    /// A two-headed arrow between the top left and the bottom right corner.
+    ResizeNwse,
+    /// A two-headed arrow between the top right and the bottom left corner.
+    ResizeNesw,
+    /// For the line between two columns.
+    ResizeColumn,
+    /// For the line between two rows.
+    ResizeRow,
+    /// For something that moves in every direction.
+    Move,
+    /// An arrow with a menu: a click opens the context menu.
+    ContextMenu,
+    /// An arrow with a bent one: a drop makes a link.
+    Alias,
+    /// An arrow with a plus: a drop makes a copy.
+    Copy,
+    /// A magnifying glass with a plus.
+    ZoomIn,
+    /// A magnifying glass with a minus.
+    ZoomOut,
+    /// An arrow with a question mark: help is there.
+    Help,
+    /// An arrow with a sign of work: the app is busy, and can be used.
+    Progress,
+    /// A sign of work alone: the app is busy, and cannot be used.
+    Wait,
+    /// No pointer, as over a film or while a game holds the mouse.
+    Hidden,
+}
+
+impl Cursor {
+    /// Every shape. A system shows the nearest one that it has: macOS has no sign of work, Windows no magnifying glass,
+    /// and macOS 14 neither that nor the arrows between two corners.
+    pub const ALL: [Cursor; 28] = [
+        Cursor::Default,
+        Cursor::Pointer,
+        Cursor::Text,
+        Cursor::Crosshair,
+        Cursor::Grab,
+        Cursor::Grabbing,
+        Cursor::NotAllowed,
+        Cursor::ResizeX,
+        Cursor::ResizeY,
+        Cursor::VerticalText,
+        Cursor::ResizeUp,
+        Cursor::ResizeDown,
+        Cursor::ResizeLeft,
+        Cursor::ResizeRight,
+        Cursor::ResizeNwse,
+        Cursor::ResizeNesw,
+        Cursor::ResizeColumn,
+        Cursor::ResizeRow,
+        Cursor::Move,
+        Cursor::ContextMenu,
+        Cursor::Alias,
+        Cursor::Copy,
+        Cursor::ZoomIn,
+        Cursor::ZoomOut,
+        Cursor::Help,
+        Cursor::Progress,
+        Cursor::Wait,
+        Cursor::Hidden,
+    ];
 }
 
 /// The link span a press landed on: its text and its index. A change of the
@@ -187,6 +261,13 @@ impl Ui {
         (hit != NONE).then(|| self.id(hit))
     }
 
+    /// Whether a press at `p`, in window coordinates, starts a drag of a node
+    /// with [`crate::El::on_drag`]. A finger moves such a node, and scrolls all else.
+    pub fn drags_at(&self, p: Point) -> bool {
+        let hit = self.hit_test(p).map_or(NONE, |id| id.idx);
+        self.nearest(hit, |n| n.handlers.as_ref().is_some_and(|h| h.on_drag.is_some())) != NONE
+    }
+
     /// The topmost node under `p`, disabled or not.
     pub(crate) fn node_at(&self, p: Point) -> Option<u32> {
         match self.reach(p) {
@@ -284,6 +365,7 @@ impl Ui {
 
     /// Routes an input event. Returns whether anything reacted.
     pub fn dispatch(&mut self, event: Event) -> bool {
+        self.catch_up();
         match event {
             Event::MouseMove { pos } => {
                 if self.move_window(pos) {
@@ -352,6 +434,7 @@ impl Ui {
     fn press(&mut self, pos: Point, button: PointerButton) -> bool {
         let primary = button == PointerButton::Primary;
         self.pointer = Some(pos);
+        self.key_last = false;
         if primary {
             self.press_window(pos);
         }
@@ -663,27 +746,37 @@ impl Ui {
     /// Calls `on_hover` of the nodes the pointer entered or left since the
     /// last call: leaves from the inside out, then enters from the outside in.
     fn update_enter(&mut self, hit: Option<NodeId>) {
+        let old = std::mem::take(&mut self.entered);
+        self.entered = self.tell_inside(hit, old, |h| h.on_hover.is_some(), |h| &mut h.on_hover);
+    }
+
+    /// Calls a handler, which `has` finds and `slot` picks, with false on the
+    /// nodes of `old` that `at` is no longer in, from the inside out, and then
+    /// with true on the ones it is in now, from the outside in. Returns those.
+    pub(crate) fn tell_inside(
+        &mut self,
+        at: Option<NodeId>,
+        old: Vec<NodeId>,
+        has: fn(&Handlers) -> bool,
+        slot: fn(&mut Handlers) -> &mut Option<HoverHandler>,
+    ) -> Vec<NodeId> {
         let mut chain = Vec::new();
-        let mut n = hit.map_or(NONE, |id| id.idx);
+        let mut n = at.map_or(NONE, |id| id.idx);
         while n != NONE {
-            if self.nodes[n as usize].handlers.as_ref().is_some_and(|h| h.on_hover.is_some()) {
+            if self.nodes[n as usize].handlers.as_deref().is_some_and(has) {
                 chain.push(self.id(n));
             }
             n = self.nodes[n as usize].parent;
         }
-        let old = std::mem::take(&mut self.entered);
-        for id in old.iter().filter(|id| !chain.contains(id)) {
-            self.call_hover(*id, false);
+        let left = old.iter().filter(|id| !chain.contains(id)).map(|&id| (id, false));
+        let entered = chain.iter().rev().filter(|id| !old.contains(id)).map(|&id| (id, true));
+        for (id, inside) in left.chain(entered) {
+            if let Some(n) = self.resolve(id) {
+                self.call_handler(n, slot, |ui, id, h| h(ui, id, inside));
+            }
         }
-        for id in chain.iter().rev().filter(|id| !old.contains(id)) {
-            self.call_hover(*id, true);
-        }
-        self.entered = chain.into_iter().filter(|&id| self.is_live(id)).collect();
-    }
-
-    fn call_hover(&mut self, id: NodeId, entered: bool) {
-        let Some(n) = self.resolve(id) else { return };
-        self.call_handler(n, |h| &mut h.on_hover, |ui, id, h| h(ui, id, entered));
+        chain.retain(|&id| self.is_live(id));
+        chain
     }
 
     pub(crate) fn update_hover(&mut self) -> bool {
@@ -771,9 +864,9 @@ impl Ui {
     }
 
     /// Moves a scroll container to `to`, clamped to its content on each axis,
-    /// and calls its `on_scroll` once if the offset changed. Costs no layout
-    /// and no encoding: the layer moves at draw time. A NaN or infinite
-    /// component, a stale id and a node without a layer do nothing.
+    /// and calls its `on_scroll` once if the offset changed. Costs no layout,
+    /// and no encoding unless it goes far (see [`Layer::scroll_to`](crate::tree::Layer::scroll_to)):
+    /// the layer moves at draw time. A NaN or infinite component, a stale id and a node without a layer do nothing.
     pub(crate) fn set_scroll(&mut self, id: NodeId, to: Point) {
         let Some(n) = self.resolve(id) else { return };
         let own = self.nodes[n as usize].own_layer;
@@ -785,7 +878,7 @@ impl Ui {
         if self.layers[own as usize].scroll == to {
             return;
         }
-        self.layers[own as usize].scroll = to;
+        self.layers[own as usize].scroll_to(to);
         self.wants_frame = true;
         self.hover_stale = true;
         self.fire_scroll(n);
@@ -808,7 +901,7 @@ impl Ui {
             let max = self.max_scroll_of(n);
             let clamped = Point { x: at.x.clamp(0., max.x), y: at.y.clamp(0., max.y) };
             if clamped != at {
-                self.layers[l].scroll = clamped;
+                self.layers[l].scroll_to(clamped);
                 self.hover_stale = true;
                 let id = self.id(n);
                 if !self.scroll_moved.contains(&id) {
@@ -820,8 +913,8 @@ impl Ui {
 
     /// Calls the handlers that a layout makes due: `on_scroll` of the
     /// containers that moved, each once, `on_hover` of the nodes that came
-    /// under the pointer or left it, and `on_scroll_metrics` of the containers
-    /// whose metrics changed. Then lays out again, so what a handler changes
+    /// under the pointer or left it, `on_focus_visible` when the focus that shows
+    /// moved, and `on_scroll_metrics` of the containers whose metrics changed. Then lays out again, so what a handler changes
     /// is laid out in this frame. A container that was removed in the meantime
     /// is skipped, and a node that takes its slot is not called. After
     /// [`SETTLE_ROUNDS`] the pending moves are dropped: their offsets are
@@ -830,7 +923,7 @@ impl Ui {
         for _ in 0..SETTLE_ROUNDS {
             let moved = std::mem::take(&mut self.scroll_moved);
             let hover_stale = std::mem::take(&mut self.hover_stale);
-            if moved.is_empty() && !hover_stale && !self.metrics_pending() {
+            if moved.is_empty() && !hover_stale && !self.metrics_pending() && !self.focus_untold() {
                 return;
             }
             for id in moved {
@@ -843,6 +936,7 @@ impl Ui {
                 self.refresh_target();
             }
             self.fire_metrics();
+            self.tell_focus();
             self.layout();
             self.reveal_resized_focus();
         }
@@ -857,6 +951,24 @@ impl Ui {
     pub fn drawn_bounds(&self, id: NodeId) -> Option<Rect> {
         let n = self.resolve(id)?;
         self.map_drawn(n, self.bounds(id)?)
+    }
+
+    /// The part of [`Ui::drawn_bounds`] that is inside of the window and of all
+    /// the scroll containers and other clipping nodes around the node. None when
+    /// nothing is left, as for a row that is scrolled away.
+    pub fn seen_bounds(&self, id: NodeId) -> Option<Rect> {
+        let mut seen = self.drawn_bounds(id)?.intersect(&Rect::new(0., 0., self.viewport.w, self.viewport.h));
+        let mut around = self.nodes[self.resolve(id)? as usize].parent;
+        while around != NONE {
+            let node = &self.nodes[around as usize];
+            if node.clips() && around != self.root {
+                let at = self.bounds(self.id(around))?;
+                let inside = node.padding_box(Point { x: at.x, y: at.y });
+                seen = seen.intersect(&self.map_drawn(around, inside)?);
+            }
+            around = node.parent;
+        }
+        (seen.w > 0. && seen.h > 0.).then_some(seen)
     }
 
     /// Maps the box `r`, given in the layout frame of node `n`, through the

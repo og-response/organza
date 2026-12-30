@@ -10,7 +10,10 @@ use std::ffi::c_void;
 use std::rc::Rc;
 use std::{io, ptr, slice};
 
-use super::ranges::Ranges;
+use organza::scene::Instance as Shape;
+use organza_shell::layers::{self, INSTANCE_SIZE};
+use organza_shell::ranges::Ranges;
+
 use crate::sys::vulkan::{self as vk, Failed, kind};
 
 /// The size of the memory that small textures share. A larger one gets its own.
@@ -779,6 +782,12 @@ impl Buffer {
         self.gpu.settle();
         // SAFETY: as in `write`. The GPU has written all of it.
         unsafe { slice::from_raw_parts(self.bytes, self.size) }
+    }
+}
+
+impl layers::Buffer for Buffer {
+    fn write(&self, first: usize, instances: &[Shape]) {
+        Buffer::write(self, first * INSTANCE_SIZE, instances);
     }
 }
 

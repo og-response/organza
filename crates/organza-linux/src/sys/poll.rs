@@ -34,6 +34,17 @@ pub enum Wait {
     Forever,
 }
 
+impl Wait {
+    /// The shorter of the two.
+    pub fn sooner(self, other: Wait) -> Wait {
+        match (self, other) {
+            (Wait::Not, _) | (_, Wait::Not) => Wait::Not,
+            (Wait::Until(one), Wait::Until(two)) => Wait::Until(one.min(two)),
+            (Wait::Forever, until) | (until, Wait::Forever) => until,
+        }
+    }
+}
+
 /// Sleeps until `file` or one of `others` has something to read, or, when `writes`, until `file` takes something. True
 /// when `file` can be read. A signal ends the sleep too.
 pub fn poll(file: RawFd, writes: bool, others: &[RawFd], wait: Wait) -> io::Result<bool> {
@@ -67,6 +78,16 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
+
+    #[test]
+    fn the_shorter_of_two_waits_is_taken() {
+        let now = Instant::now();
+        let [soon, late] = [1, 2].map(|seconds| Wait::Until(now + Duration::from_secs(seconds)));
+        assert_eq!((soon.sooner(late), late.sooner(soon)), (soon, soon));
+        assert_eq!((late.sooner(Wait::Forever), Wait::Forever.sooner(late)), (late, late));
+        assert_eq!((soon.sooner(Wait::Not), Wait::Not.sooner(Wait::Forever)), (Wait::Not, Wait::Not));
+        assert_eq!(Wait::Forever.sooner(Wait::Forever), Wait::Forever);
+    }
 
     #[test]
     fn a_sleep_ends_with_what_comes_or_with_the_time() {

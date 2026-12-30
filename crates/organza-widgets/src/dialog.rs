@@ -4,6 +4,7 @@ use organza::style::LengthPercentageAuto;
 use organza::{Color, El, Handler, NodeId, Overlay, Role, Ui, div, point};
 
 use crate::Theme;
+use crate::outline::focus_first;
 use crate::scroll_area::TRACK;
 
 /// The space between the content and the panel's edges, the scroll track included.
@@ -19,9 +20,9 @@ impl Theme {
     /// it from anywhere over the panel, the thumb's track and the strips above
     /// and below the content included. The track keeps 12 px from the panel's
     /// top and bottom edges.
-    /// The first focusable widget gets the focus, without the focus look. A
-    /// press on the backdrop or Escape closes the dialog; a press in the panel
-    /// does not.
+    /// The first focusable widget gets the focus. It shows that when the dialog
+    /// was opened with a key, and not after a click. A press on the backdrop or
+    /// Escape closes the dialog; a press in the panel does not.
     /// Returns the backdrop, which `Ui::close_overlay` closes from code.
     pub fn open_dialog(&self, ui: &mut Ui, content: El) -> NodeId {
         let panel = div()
@@ -55,18 +56,6 @@ impl Theme {
 /// bottom share is taken by the scroll area's row, and the track by the area.
 fn inset(content: El) -> El {
     div().py(PADDING - RADIUS).pl(PADDING).pr(PADDING - TRACK).child(content)
-}
-
-/// Gives the focus to the first focusable node under `id` in tree order.
-/// Returns whether there was one. Focus from code shows no focus look.
-fn focus_first(ui: &mut Ui, id: NodeId) -> bool {
-    for child in ui.children(id) {
-        ui.focus(child);
-        if ui.focused() == Some(child) || focus_first(ui, child) {
-            return true;
-        }
-    }
-    false
 }
 
 #[cfg(test)]
@@ -279,5 +268,48 @@ mod tests {
         ui.dispatch(organza::Event::Scroll { pos: point(track.x + 1., track.y + 2.), delta: point(0., 10.) });
         ui.prepare();
         assert_eq!(ui.scroll_y(viewport), Some(80.), "the track");
+    }
+
+    #[test]
+    fn a_dialog_that_a_key_opened_shows_the_focus_and_one_that_a_press_opened_does_not() {
+        let theme = Theme::light();
+        let inner = theme.clone();
+        let mut ui = ui_with(theme.button("Open").on_click(move |ui, _| {
+            let row = organza::div().flex_row().child(inner.button("Cancel")).child(inner.primary_button("Delete"));
+            inner.open_dialog(ui, row);
+        }));
+        let opener = widget(&ui);
+        let shows = |ui: &Ui| {
+            let first = child(ui, dialog_content(ui, ui.overlays()[0]), 0);
+            assert_eq!(ui.focused(), Some(first));
+            focus_drawn(ui, theme.focus)
+        };
+        click_on(&mut ui, opener);
+        assert!(!shows(&ui));
+        key(&mut ui, "escape");
+        key(&mut ui, "enter");
+        assert!(shows(&ui), "though the press left the focus of the opener without its look");
+        key(&mut ui, "escape");
+        tab(&mut ui);
+        key(&mut ui, "space");
+        assert!(shows(&ui));
+    }
+
+    #[test]
+    fn a_tall_dialog_opens_at_its_top_whatever_opened_it() {
+        for by_key in [false, true] {
+            let mut ui = page();
+            let theme = Theme::light();
+            if by_key {
+                key(&mut ui, "f1");
+            }
+            let content =
+                organza::div().flex_col().child(organza::div().h(900.).flex_shrink_0()).child(theme.button("OK"));
+            let backdrop = theme.open_dialog(&mut ui, content);
+            ui.prepare();
+            let viewport = scroller(&ui, backdrop).expect("the content scrolls");
+            assert_eq!((ui.scroll_y(viewport), ui.used_keyboard()), (Some(0.), by_key));
+            assert!(ui.focused().is_some());
+        }
     }
 }

@@ -233,7 +233,7 @@ impl Ui {
     /// the text drawn nearest to `pos`. So a point just past the end of a turned row, in the
     /// band of an upright text however far away, lands in that upright text.
     fn place_at(&mut self, region: u32, pos: Point) -> Option<Place> {
-        self.layout();
+        self.lay_out();
         let mut texts = Vec::new();
         for n in self.texts_of(region) {
             // A text that is not drawn has no place.
@@ -357,6 +357,12 @@ impl Ui {
             return false;
         }
         held
+    }
+
+    /// Repaints the selected texts, after a change of their fill.
+    pub(crate) fn repaint_selection(&mut self) {
+        let texts: Vec<u32> = self.selection.iter().flat_map(|s| s.parts.keys().copied()).collect();
+        texts.into_iter().for_each(|n| self.queue_paint(n));
     }
 
     /// Works out which bytes of which texts lie between the ends, and repaints

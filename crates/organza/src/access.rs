@@ -6,8 +6,10 @@ use crate::el::El;
 use crate::focus::Key;
 use crate::geom::{Point, Rect};
 use crate::input::KeyModifiers;
+use crate::order::sort_by_key;
+use crate::scroll_metrics::ScrollMetrics;
 use crate::style;
-use crate::tree::{NodeId, Ui};
+use crate::tree::{NONE, NodeId, Ui};
 
 /// What a node is, to a screen reader.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -47,6 +49,18 @@ pub enum Role {
     TextField,
     /// A box that takes several lines of text.
     TextArea,
+    /// Tabs side by side, of which one shows its page.
+    TabList,
+    /// One tab of a [`Role::TabList`]. Its value is whether its page shows.
+    Tab,
+    /// Radio buttons, of which one is chosen.
+    RadioGroup,
+    /// One choice of a [`Role::RadioGroup`]. Its value is whether it is the chosen one.
+    RadioButton,
+    /// How far something has come, which the user does not set. Without a value it is busy, and nobody knows for how long.
+    Progress,
+    /// A short message that comes by itself, such as "Saved".
+    Status,
 }
 
 /// The value of a node: what it holds or how far it is set.
@@ -55,7 +69,7 @@ pub enum AccessValue {
     /// No value.
     #[default]
     None,
-    /// Whether a checkbox, a switch or a menu item is on.
+    /// Whether a checkbox, a switch or a menu item is on, or a tab or a radio button is the chosen one.
     Toggled(bool),
     /// A number, with the least and the most it can be.
     Number {
@@ -91,6 +105,9 @@ pub struct Access {
     /// The place of the node among all items of its list, from 0, when only
     /// some of them are nodes. A list is read in this order.
     pub index: Option<usize>,
+    /// Whether what the node opens and closes on the page is open, such as the
+    /// section under a title. None for a node that opens nothing.
+    pub expanded: Option<bool>,
 }
 
 /// A node of the access tree, as a screen reader sees it.
@@ -121,6 +138,8 @@ pub struct AccessNode {
     /// The place of the node among all items of its list, if the app or the
     /// list says so.
     pub index: Option<usize>,
+    /// Whether what the node opens and closes on the page is open, if it does that.
+    pub expanded: Option<bool>,
     /// Whether [`Ui::access_press`] clicks or presses the node.
     pub can_press: bool,
     /// Whether [`Ui::access_adjust`] changes the node.
@@ -130,44 +149,51 @@ pub struct AccessNode {
 impl El {
     /// Sets the role of the node.
     pub fn role(mut self, role: Role) -> Self {
-        self.access.get_or_insert_default().role = Some(role);
+        self.0.access.get_or_insert_default().role = Some(role);
         self
     }
 
     /// Sets the label of the node, the name a screen reader says.
     pub fn access_label(mut self, label: impl Into<String>) -> Self {
-        self.access.get_or_insert_default().label = Some(label.into());
+        self.0.access.get_or_insert_default().label = Some(label.into());
         self
     }
 
     /// Sets the value of the node.
     pub fn access_value(mut self, value: AccessValue) -> Self {
-        self.access.get_or_insert_default().value = value;
+        self.0.access.get_or_insert_default().value = value;
         self
     }
 
     /// Sets the help text of the node.
     pub fn access_help(mut self, help: impl Into<String>) -> Self {
-        self.access.get_or_insert_default().help = Some(help.into());
+        self.0.access.get_or_insert_default().help = Some(help.into());
         self
     }
 
     /// Leaves the node, and all it holds, out of the access tree.
     pub fn access_hidden(mut self) -> Self {
-        self.access.get_or_insert_default().hidden = true;
+        self.0.access.get_or_insert_default().hidden = true;
         self
     }
 
     /// Tells a screen reader that the node cannot be used now. It changes
     /// neither the look nor the handlers: [`El::disabled`] turns them off too.
     pub fn access_disabled(mut self) -> Self {
-        self.access.get_or_insert_default().disabled = true;
+        self.0.access.get_or_insert_default().disabled = true;
         self
     }
 
     /// Tells a screen reader whether the node is chosen in its list.
     pub fn access_selected(mut self, selected: bool) -> Self {
-        self.access.get_or_insert_default().selected = selected;
+        self.0.access.get_or_insert_default().selected = selected;
+        self
+    }
+
+    /// Tells a screen reader that the node opens and closes something on the
+    /// page, and whether that is open.
+    pub fn access_expanded(mut self, expanded: bool) -> Self {
+        self.0.access.get_or_insert_default().expanded = Some(expanded);
         self
     }
 }
@@ -229,6 +255,7 @@ impl Ui {
     /// [`Ui::modifiers`] gives none while the handlers run: a key held then
     /// belongs to the shortcut of a screen reader.
     pub fn access_press(&mut self, id: NodeId) -> bool {
+        self.catch_up();
         let Some(n) = self.listed_with(id, |a| a.can_press) else { return false };
         self.with_modifiers(KeyModifiers::default(), |ui| ui.click(n) || ui.press_middle(n))
     }
@@ -237,6 +264,7 @@ impl Ui {
     /// own handler reads. Returns whether that handler used the key. Like
     /// [`Ui::access_press`], it holds no modifier keys.
     pub fn access_adjust(&mut self, id: NodeId, up: bool) -> bool {
+        self.catch_up();
         let Some(n) = self.listed_with(id, |a| a.can_adjust) else { return false };
         let key = Key { name: if up { "right" } else { "left" }.into(), ..Default::default() };
         self.with_modifiers(key.modifiers(), |ui| {
@@ -244,10 +272,41 @@ impl Ui {
         })
     }
 
+    /// Scrolls each scroll container around the node until the node is inside
+    /// it, as a screen reader wants for the node it has come to. The focus stays
+    /// where it is. Returns whether the node is in the access tree.
+    pub fn access_show(&mut self, id: NodeId) -> bool {
+        self.catch_up();
+        let Some(n) = self.listed_with(id, |_| true) else { return false };
+        self.scroll_into_view(n);
+        true
+    }
+
+    /// Scrolls the nearest scroll container that holds the node, or is it, and
+    /// can go that way: by `pages` times nine tenths of what it shows, x to the
+    /// right and y down. Returns whether one moved.
+    pub fn access_scroll(&mut self, id: NodeId, pages: Point) -> bool {
+        self.catch_up();
+        let Some(mut n) = self.listed_with(id, |_| true) else { return false };
+        while n != NONE {
+            if let Some(metrics) = self.metrics_of(n) {
+                let ScrollMetrics { offset, view, .. } = metrics;
+                let to = Point { x: offset.x + pages.x * view.w * 0.9, y: offset.y + pages.y * view.h * 0.9 };
+                self.set_scroll(self.id(n), to);
+                if self.metrics_of(n) != Some(metrics) {
+                    return true;
+                }
+            }
+            n = self.nodes[n as usize].parent;
+        }
+        false
+    }
+
     /// Replaces the whole text of a text input in the access tree, as typing
     /// does: the caret goes to the end and `on_change` is called once when the
     /// text changed. Returns whether the input is in the tree and not disabled.
     pub fn access_set_text(&mut self, id: NodeId, text: &str) -> bool {
+        self.catch_up();
         let Some(n) = self.listed_with(id, |a| !a.disabled) else { return false };
         if self.nodes[n as usize].input.is_none() {
             return false;
@@ -283,7 +342,7 @@ impl Ui {
         if children.iter().any(|c| index(c).is_some()) {
             // The nodes of a virtual grid are in no order. A child with no place stays before those with one.
             placed.extend(children);
-            placed.sort_by_key(index);
+            sort_by_key(&mut placed, |c| index(c).map_or(0, |place| place as u64 + 1));
             children = &placed;
         }
         for &c in children {
@@ -294,8 +353,8 @@ impl Ui {
     /// Whether nothing under `n` is listed.
     fn is_leaf(&self, n: u32, role: Role) -> bool {
         match role {
-            Role::Group | Role::Menu | Role::Dialog | Role::List => false,
-            Role::ListItem => !self.holds_target(n),
+            Role::Group | Role::Menu | Role::Dialog | Role::List | Role::TabList | Role::RadioGroup => false,
+            Role::ListItem | Role::Status => !self.holds_target(n),
             _ => true,
         }
     }
@@ -338,7 +397,9 @@ impl Ui {
             | Role::PopUpButton
             | Role::MenuItem
             | Role::ListItem
-            | Role::Link => true,
+            | Role::Link
+            | Role::Tab
+            | Role::RadioButton => true,
             Role::Group
             | Role::Slider
             | Role::Menu
@@ -348,7 +409,11 @@ impl Ui {
             | Role::Text
             | Role::Heading
             | Role::TextField
-            | Role::TextArea => false,
+            | Role::TextArea
+            | Role::TabList
+            | Role::RadioGroup
+            | Role::Progress
+            | Role::Status => false,
         };
         pressed && self.nodes[n as usize].handlers.as_ref().is_some_and(|h| h.on_press.is_some())
     }
@@ -395,8 +460,8 @@ impl Ui {
     fn access_node(&self, n: u32, parent: Option<NodeId>, role: Role) -> AccessNode {
         let node = &self.nodes[n as usize];
         let id = self.id(n);
-        let (disabled, selected, index) =
-            self.access_of(n).map_or((false, false, None), |a| (a.disabled, a.selected, a.index));
+        let (disabled, selected, index, expanded) =
+            self.access_of(n).map_or((false, false, None, None), |a| (a.disabled, a.selected, a.index, a.expanded));
         let off = self.is_disabled(n);
         let disabled = disabled || off;
         AccessNode {
@@ -412,6 +477,7 @@ impl Ui {
             disabled,
             selected,
             index,
+            expanded,
             can_press: !disabled && (self.has_on_click(n) || self.is_pressed_at_once(n, role)),
             can_adjust: !disabled && role == Role::Slider && self.has_on_key(n),
         }
@@ -425,7 +491,11 @@ impl Ui {
         match role {
             Role::Text => self.own_text(n).unwrap_or_default().to_string(),
             Role::TextField | Role::TextArea => {
-                self.nodes[n as usize].input.as_deref().and_then(|i| i.placeholder.clone()).unwrap_or_default()
+                let hint = self.nodes[n as usize].input.as_deref().and_then(|i| i.placeholder.clone());
+                // A widget with a field in it, such as a number field, is named by its box.
+                let around =
+                    || self.nodes.get(self.nodes[n as usize].parent as usize)?.access.as_deref()?.label.clone();
+                hint.or_else(around).unwrap_or_default()
             }
             Role::Button
             | Role::CheckBox
@@ -434,7 +504,10 @@ impl Ui {
             | Role::ListItem
             | Role::Heading
             | Role::Link
-            | Role::Image => self.own_text(n).map_or_else(|| self.shown_texts(n), str::to_string),
+            | Role::Image
+            | Role::Tab
+            | Role::RadioButton
+            | Role::Status => self.own_text(n).map_or_else(|| self.shown_texts(n), str::to_string),
             _ => String::new(),
         }
     }

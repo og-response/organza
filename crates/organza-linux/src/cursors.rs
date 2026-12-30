@@ -17,6 +17,9 @@ const SIZE: u32 = 24;
 /// The sides of a pointer are no longer than this, as in the library of X.
 const MAX_SIDE: u32 = 0x7fff;
 
+/// The name in CSS of a pointer that does not show. No theme has it.
+const HIDDEN: &str = "none";
+
 /// The name of `shape` in CSS, which the themes of today use.
 pub fn name(shape: Shape) -> &'static str {
     match shape {
@@ -30,6 +33,25 @@ pub fn name(shape: Shape) -> &'static str {
             Cursor::NotAllowed => "not-allowed",
             Cursor::ResizeX => "ew-resize",
             Cursor::ResizeY => "ns-resize",
+            Cursor::VerticalText => "vertical-text",
+            Cursor::ResizeUp => "n-resize",
+            Cursor::ResizeDown => "s-resize",
+            Cursor::ResizeLeft => "w-resize",
+            Cursor::ResizeRight => "e-resize",
+            Cursor::ResizeNwse => "nwse-resize",
+            Cursor::ResizeNesw => "nesw-resize",
+            Cursor::ResizeColumn => "col-resize",
+            Cursor::ResizeRow => "row-resize",
+            Cursor::Move => "move",
+            Cursor::ContextMenu => "context-menu",
+            Cursor::Alias => "alias",
+            Cursor::Copy => "copy",
+            Cursor::ZoomIn => "zoom-in",
+            Cursor::ZoomOut => "zoom-out",
+            Cursor::Help => "help",
+            Cursor::Progress => "progress",
+            Cursor::Wait => "wait",
+            Cursor::Hidden => HIDDEN,
         },
         Shape::At(edge) => match edge {
             Edge::Top => "n-resize",
@@ -48,13 +70,20 @@ pub fn name(shape: Shape) -> &'static str {
 fn old_name(name: &str) -> &'static str {
     match name {
         "pointer" => "hand2",
-        "text" => "xterm",
+        "text" | "vertical-text" => "xterm",
         "crosshair" => "cross",
         "grab" => "openhand",
-        "grabbing" => "fleur",
+        "grabbing" | "move" => "fleur",
         "not-allowed" => "crossed_circle",
-        "ew-resize" => "sb_h_double_arrow",
-        "ns-resize" => "sb_v_double_arrow",
+        "ew-resize" | "col-resize" => "sb_h_double_arrow",
+        "ns-resize" | "row-resize" => "sb_v_double_arrow",
+        "nwse-resize" => "bd_double_arrow",
+        "nesw-resize" => "fd_double_arrow",
+        "alias" => "dnd-link",
+        "copy" => "dnd-copy",
+        "help" => "question_arrow",
+        "progress" => "left_ptr_watch",
+        "wait" => "watch",
         "n-resize" => "top_side",
         "s-resize" => "bottom_side",
         "w-resize" => "left_side",
@@ -154,6 +183,9 @@ impl Theme {
     /// The picture of `shape` for a display with `scale` pixels to a point. `None` when no theme has it.
     pub fn picture(&self, shape: Shape, scale: u32) -> Option<Picture> {
         let name = name(shape);
+        if name == HIDDEN {
+            return Some(Picture { size: (1, 1), point: (0, 0), pixels: vec![0; 4] });
+        }
         let file = [name, old_name(name), "left_ptr"].into_iter().find_map(|name| self.file(name))?;
         Picture::read(&file, self.size * scale)
     }
@@ -250,6 +282,8 @@ mod tests {
         let theme = Theme { folders: vec![folder.clone()], name: "Mine".into(), size: 24 };
         assert_eq!(theme.picture(Shape::Of(Cursor::Text), 1).unwrap().size, (48, 24));
         assert_eq!(theme.picture(Shape::Of(Cursor::Default), 2).unwrap().size, (96, 48));
+        let hidden = theme.picture(Shape::Of(Cursor::Hidden), 2).unwrap();
+        assert!(hidden.pixels.iter().all(|&byte| byte == 0), "nothing to see");
         assert!(theme.picture(Shape::At(Edge::Left), 1).is_none());
         fs::remove_dir_all(folder).unwrap();
     }

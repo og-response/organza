@@ -1,0 +1,22 @@
+[package]
+name = "expenses"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.90"
+
+[dependencies]
+organza = { git = "https://github.com/og-response/organza" }
+organza-desktop = { git = "https://github.com/og-response/organza" }
+organza-widgets = { git = "https://github.com/og-response/organza" }
+
+# Organza draws a first frame in a debug build too, but text and layout are much faster like this.
+[profile.dev.package."*"]
+opt-level = 2
+
+# One small file without debug symbols, at full speed.
+[profile.release]
+codegen-units = 1
+lto = "fat"
+strip = true
+
+[workspace]

@@ -24,6 +24,11 @@ cargo test --workspace
   Vulkan driver (`mesa-vulkan-drivers` on Debian and Ubuntu). The text tests also want HarfBuzz,
   FreeType, fontconfig, Noto Sans, a Chinese font and Noto Color Emoji (`fonts-noto-core`,
   `fonts-noto-cjk` and `fonts-noto-color-emoji`), as CI installs them.
+- **A test shows nothing on the screen** and leaves the keyboard, the pointer and the Dock alone, so the tests can
+  run while someone works at the computer. The two that need a real window of macOS, `window` and `guest_window`, open
+  it wholly transparent. A new test with a window does the same with `crates/organza-macos/tests/unseen/mod.rs`. CI sets
+  `ORGANZA_SHOW_WINDOWS`, which shows the windows; do not set it on a computer that someone uses.
+- `organza-perf --auto` opens a window. `organza-perf --headless --auto` does not.
 - The windows of Linux are tested in a server that shows nothing: `sh .github/linux-windows.sh`,
   with Xvfb, Sway, grim and wl-clipboard.
 
@@ -57,6 +62,8 @@ RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
   rules, and `localtime_r`, which all Unix systems have, in `src/time.rs`.
 - **Docs.** Public items have doc comments. A new feature gets a section in
   [docs/GUIDE.md](docs/GUIDE.md).
+- **The skill.** After a change of the public API run `node skills/api.mjs` and `node skills/check.mjs`: AI agents write
+  apps from [skills/organza](skills/organza/SKILL.md), and its list of names and its examples must stay true.
 - **Speed.** A change on a hot path (layout, encoding, patching, text) says what
   it costs. `organza-perf` measures it; see [BENCHMARKS.md](BENCHMARKS.md).
 

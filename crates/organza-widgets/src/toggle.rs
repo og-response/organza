@@ -1,16 +1,18 @@
 //! Checkboxes and switches: two-state controls that share their click handling.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
 
 use organza::style::Display;
-use organza::{AccessValue, Canvas, Color, Cursor, El, NodeId, Role, Slot, Ui, canvas, div, point, text};
+use organza::{AccessValue, Canvas, Color, Cursor, El, Lasting, Local, Role, Slot, Ui, canvas, div, point, text};
 
-use crate::Theme;
+use crate::callback::Callback;
+use crate::value::{Given, Show};
+use crate::{Theme, Value};
 
 /// The check mark's stroke width, in logical pixels.
-const STROKE: f32 = 2.;
+pub(crate) const STROKE: f32 = 2.;
 /// The side of a switch's knob.
 const KNOB: f32 = 18.;
 /// The gap between a switch's knob and the edge of its pill, on every side.
@@ -25,14 +27,21 @@ impl Theme {
     /// A checkbox with `label`, checked when `on`. A press on the box or the
     /// label, Enter or Space flips it, shows the new state and calls `on_change`
     /// once with it. Its keyboard focus is a 2 px ring 2 px outside the row.
-    /// Its box keeps its size when the row is narrow.
-    pub fn checkbox(&self, label: &str, on: bool, on_change: impl FnMut(&mut Ui, bool) + 'static) -> El {
-        let state = Rc::new(Cell::new(on));
+    /// Its box keeps its size when the row is narrow. Give it a [`Value`] to
+    /// read and set it from outside.
+    pub fn checkbox(
+        &self,
+        label: &str,
+        on: impl Into<Value<bool>>,
+        on_change: impl FnMut(&mut Ui, bool) + 'static,
+    ) -> El {
+        let value = on.into();
+        let on = value.get();
         let (boxed, mark) = (Slot::default(), Slot::default());
         let (surface, edge, accent, ink) = (self.surface, self.border, self.accent, self.on_accent);
         let show = {
             let (boxed, mark) = (boxed.clone(), mark.clone());
-            move |ui: &mut Ui, on: bool| {
+            move |ui: &mut Ui, on: bool, _: bool| {
                 if let Some(b) = boxed.get() {
                     ui.set_paint(b, |p| {
                         p.bg = if on { accent } else { surface };
@@ -55,7 +64,10 @@ impl Theme {
             .border_color(if on { accent } else { edge })
             .bg(if on { accent } else { surface })
             .child(check);
+        let toggle = Toggle::new(self, value, show, on_change);
         let row = div()
+            .local(&toggle)
+            .slot(&toggle.get().root)
             .role(Role::CheckBox)
             .access_value(AccessValue::Toggled(on))
             .focusable()
@@ -66,25 +78,34 @@ impl Theme {
             .rounded(self.radius)
             .child(box_el)
             .child(text(label).text_size(self.text_size).text_color(self.text))
-            .on_click(toggled(state, show, on_change));
+            .on_click(move |ui, _| toggle.get().flip(ui));
         row.focus_ring(self.focus, 2., 2.)
     }
 
     /// A switch: a pill with a knob, at the left when `on` is false and at the
     /// right when true. A press, Enter or Space flips it as a checkbox does.
-    /// Its keyboard focus is a 2 px ring around the pill.
-    pub fn switch(&self, on: bool, on_change: impl FnMut(&mut Ui, bool) + 'static) -> El {
-        let state = Rc::new(Cell::new(on));
+    /// Its keyboard focus is a 2 px ring around the pill. Give it a [`Value`]
+    /// to read and set it from outside.
+    pub fn switch(&self, on: impl Into<Value<bool>>, on_change: impl FnMut(&mut Ui, bool) + 'static) -> El {
+        let value = on.into();
+        let on = value.get();
         let (track, knob) = (Slot::default(), Slot::default());
         let (on_fill, off_fill, puck) = (self.accent, self.border, self.surface);
         let show = {
             let (track, knob) = (track.clone(), knob.clone());
-            move |ui: &mut Ui, on: bool| {
-                if let Some(t) = track.get() {
-                    ui.set_bg(t, if on { on_fill } else { off_fill });
-                }
-                if let Some(k) = knob.get() {
+            move |ui: &mut Ui, on: bool, moves: bool| {
+                if let (Some(t), Some(k)) = (track.get(), knob.get()) {
+                    let (to, other) = if on { (on_fill, off_fill) } else { (off_fill, on_fill) };
+                    // A view that draws the switch again has painted the pill already.
+                    let from = ui.paint(t).map(|p| p.bg).filter(|&bg| bg != to).unwrap_or(other);
                     ui.set_paint(k, |p| p.transform.translate = point(if on { TRAVEL } else { 0. }, 0.));
+                    if !moves {
+                        ui.stop_animation(k);
+                        return ui.set_bg(t, to);
+                    }
+                    // Not a transition of the pill, which would ease the ring of its focus too. The
+                    // animation is on the knob, so that the pill's own is left to the app.
+                    ui.animate(k, EASE, move |ui, _, at| ui.set_bg(t, from.lerp(to, at)));
                 }
             }
         };
@@ -95,7 +116,10 @@ impl Theme {
             .bg(puck)
             .translate(if on { TRAVEL } else { 0. }, 0.)
             .transition(EASE);
+        let toggle = Toggle::new(self, value, show, on_change);
         div()
+            .local(&toggle)
+            .slot(&toggle.get().root)
             .slot(&track)
             .role(Role::Switch)
             .access_value(AccessValue::Toggled(on))
@@ -112,28 +136,78 @@ impl Theme {
             .bg(if on { on_fill } else { off_fill })
             .focus_ring(self.focus, 2., 0.)
             .child(puck_el)
-            .on_click(toggled(state, show, on_change))
+            .on_click(move |ui, _| toggle.get().flip(ui))
     }
 }
 
-/// The click handler of a checkbox or a switch: flips `state`, shows the new
-/// state with `show` and in the access tree, then calls `on_change` with it.
-fn toggled(
-    state: Rc<Cell<bool>>,
-    show: impl Fn(&mut Ui, bool) + 'static,
-    mut on_change: impl FnMut(&mut Ui, bool) + 'static,
-) -> impl FnMut(&mut Ui, NodeId) + 'static {
-    move |ui, id| {
-        let on = !state.get();
-        state.set(on);
-        ui.set_access(id, |a| a.value = AccessValue::Toggled(on));
-        show(ui, on);
-        on_change(ui, on);
+/// The state of a checkbox or a switch.
+struct Toggle<S> {
+    value: Value<bool>,
+    root: Slot,
+    theme: Given<Theme>,
+    /// Whether it is drawn on.
+    drawn: Cell<bool>,
+    /// Draws the widget on or off, and says whether it was the other way.
+    draw: RefCell<S>,
+    on_change: Callback<bool>,
+}
+
+impl<S: Fn(&mut Ui, bool, bool) + 'static> Toggle<S> {
+    fn new(
+        theme: &Theme,
+        value: Value<bool>,
+        draw: S,
+        on_change: impl FnMut(&mut Ui, bool) + 'static,
+    ) -> Local<Rc<Toggle<S>>> {
+        let toggle = Rc::new(Toggle {
+            theme: Given::new(theme.clone()),
+            drawn: Cell::new(value.get()),
+            value,
+            root: Slot::default(),
+            draw: RefCell::new(draw),
+            on_change: Callback::new(on_change),
+        });
+        toggle.value.shown_by(&toggle);
+        Local::of(&toggle)
+    }
+
+    /// Flips the value for the user, shows it and calls `on_change` with it.
+    fn flip(&self, ui: &mut Ui) {
+        let on = !self.value.get();
+        self.value.put(on);
+        self.show(ui, on);
+        self.value.tell(ui, &self.on_change, on);
+    }
+}
+
+impl<S: Fn(&mut Ui, bool, bool) + 'static> Lasting for Toggle<S> {
+    fn fits(&self, next: &Self) -> bool {
+        self.value.fits(&next.value)
+    }
+
+    fn go_on(self: &Rc<Self>, ui: &mut Ui, next: &Rc<Self>) {
+        self.on_change.go_on(&next.on_change);
+        self.draw.swap(&next.draw);
+        let anew = self.theme.go_on(&next.theme);
+        self.value.go_on(ui, self, &next.value, anew);
+        if anew && self.drawn.get() == self.value.get() {
+            // What moves just now goes on in the old colours.
+            self.show(ui, self.value.get());
+        }
+    }
+}
+
+impl<S: Fn(&mut Ui, bool, bool)> Show<bool> for Toggle<S> {
+    fn show(&self, ui: &mut Ui, on: bool) {
+        if let Some(root) = self.root.get() {
+            ui.set_access(root, |a| a.value = AccessValue::Toggled(on));
+        }
+        (self.draw.borrow())(ui, on, self.drawn.replace(on) != on);
     }
 }
 
 /// A check mark that fills the canvas it is drawn in.
-fn check_mark(c: &mut Canvas, color: Color) {
+pub(crate) fn check_mark(c: &mut Canvas, color: Color) {
     let (w, h) = (c.size.w, c.size.h);
     c.polyline(&[point(w * 0.2, h * 0.5), point(w * 0.42, h * 0.72), point(w * 0.8, h * 0.28)], STROKE, color);
 }
@@ -229,8 +303,10 @@ mod tests {
     }
 
     #[test]
-    fn the_switch_knob_eases_over_120_ms() {
-        let mut ui = ui_with(Theme::light().switch(false, |_, _| {}));
+    fn the_switch_knob_and_its_pill_ease_over_120_ms() {
+        let theme = Theme::light();
+        let (off, on) = (theme.border, theme.accent);
+        let mut ui = ui_with(theme.switch(false, |_, _| {}));
         let start = std::time::Instant::now();
         ui.advance_to(start);
         ui.prepare();
@@ -245,9 +321,13 @@ mod tests {
             drawn_knob_xs(ui)[0]
         };
         assert_eq!(from, vec![3.]);
+        assert_eq!(ui.paint(track).map(|p| p.bg), Some(off), "the pill has its colour of before at the start");
         let mid = at(60, &mut ui);
+        assert!(ui.paint(track).is_some_and(|p| p.bg != off && p.bg != on), "and is part way too");
         assert!(mid > 3. + 1. && mid < 3. + 20. - 1., "the knob is part way at 60 ms: {mid}");
         assert!((at(120, &mut ui) - 23.).abs() < 0.01, "the knob is at the right at 120 ms");
+        assert_eq!(ui.paint(track).map(|p| p.bg), Some(on), "and the pill has the colour of on");
+        assert!(!ui.wants_frame(), "nothing moves any more");
     }
 
     #[test]
@@ -383,6 +463,8 @@ mod tests {
         let pill = widget(&ui);
         assert_eq!(slot.get(), Some(pill), "the caller's slot gets the switch");
         click_on(&mut ui, pill);
+        ui.advance_to(std::time::Instant::now() + super::EASE * 2);
+        ui.prepare();
         assert_eq!(ui.paint(pill).map(|p| p.bg), Some(theme.accent), "the pill is drawn in the on colour");
         assert_eq!(ui.paint(child(&ui, pill, 0)).map(|p| p.transform.translate.x), Some(20.));
     }

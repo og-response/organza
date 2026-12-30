@@ -1,19 +1,32 @@
-//! Tooltips: a small box of text that shows while the pointer is over an element.
+//! Tooltips: a small box of text that shows while the pointer is over an
+//! element, or while the element has the focus from the keyboard.
 
 use std::cell::Cell;
 use std::rc::Rc;
 
-use organza::{Anchor, AnchorAlign, Color, DragPhase, El, NodeId, Overlay, Ui, div, text};
+use organza::{Anchor, AnchorAlign, Color, DragPhase, El, Lasting, Local, NodeId, Overlay, Ui, div, text};
 
 use crate::Theme;
+use crate::value::Given;
 
 /// The gap between an element and its tooltip.
 const GAP: f32 = 6.;
 /// The widest a tooltip box gets. Longer text wraps.
 const MAX_WIDTH: f32 = 280.;
 
-/// What a tooltip box shows: its text and how it looks.
-struct Bubble {
+/// A tooltip: when it shows, its text and how it looks.
+struct Tooltip {
+    /// The open box.
+    open: Cell<Option<NodeId>>,
+    /// Whether the pointer is over the element.
+    hovered: Cell<bool>,
+    /// Whether the element has the focus from the keyboard.
+    focused: Cell<bool>,
+    look: Given<Look>,
+}
+
+/// What a tooltip says, and how.
+struct Look {
     label: String,
     fill: Color,
     ink: Color,
@@ -21,7 +34,54 @@ struct Bubble {
     size: f32,
 }
 
-impl Bubble {
+impl Tooltip {
+    /// Opens the box for `owner`, anchored to it, unless one is open or the
+    /// text is empty.
+    fn show(&self, ui: &mut Ui, owner: NodeId) {
+        if self.look.get().label.is_empty() || self.open.get().is_some_and(|t| ui.is_live(t)) {
+            return;
+        }
+        let anchor = Anchor { node: owner, gap: GAP, align: AnchorAlign::Center, match_width: false };
+        let tip = ui.open_overlay(
+            self.look.get().el(),
+            Overlay { owner: Some(owner), anchor: Some(anchor), ..Default::default() },
+        );
+        self.open.set(Some(tip));
+        ui.layout();
+    }
+
+    /// Closes the box, if it is open.
+    fn hide(&self, ui: &mut Ui) {
+        if let Some(tip) = self.open.take() {
+            ui.close_overlay(tip);
+        }
+    }
+
+    /// Opens the box when the pointer or the focus came, `on`, and closes it when neither is left.
+    fn turn(&self, ui: &mut Ui, owner: NodeId, on: bool) {
+        if on {
+            self.show(ui, owner);
+        } else if !self.hovered.get() && !self.focused.get() {
+            self.hide(ui);
+        }
+    }
+}
+
+impl Lasting for Tooltip {
+    fn go_on(self: &Rc<Self>, ui: &mut Ui, next: &Rc<Self>) {
+        self.look.take(&next.look);
+        let words = self.open.get().and_then(|tip| ui.children(tip).first().copied());
+        if let Some(words) = words {
+            ui.set_text(words, &self.look.get().label);
+        }
+    }
+
+    fn leave(&self, ui: &mut Ui) {
+        self.hide(ui);
+    }
+}
+
+impl Look {
     /// The box. It ignores the pointer, so a box under the pointer does not
     /// hide its element.
     fn el(&self) -> El {
@@ -40,53 +100,47 @@ impl Bubble {
 }
 
 impl Theme {
-    /// Shows `text` in a small box, centred 6 px below `el` while the pointer
-    /// is over it, or above it when there is no room below, inside the window.
-    /// The box is at most 280 px wide, and longer text wraps. Empty text shows
-    /// nothing. Leaving `el`, pressing it or removing it closes the box. Its
-    /// `on_hover` and `on_drag` are added to those `el` already has, so both run.
+    /// Shows `text` in a small box while the pointer is over `el`, or while `el`
+    /// or a widget in it has the focus from the keyboard. The box is centred
+    /// 6 px below `el`, or above it when there is no room below, inside the window.
+    /// It is at most 280 px wide, and longer text wraps. Empty text shows
+    /// nothing. Pressing `el` or removing it closes the box, and so does Escape,
+    /// which takes the focus away. Its `on_hover`, `on_focus_visible` and `on_drag`
+    /// are added to those `el` already has, so both run.
     pub fn tooltip(&self, el: El, text: &str) -> El {
         let el = if text.is_empty() { el } else { el.access_help(text) };
-        let open: Rc<Cell<Option<NodeId>>> = Rc::new(Cell::new(None));
-        let bubble = Rc::new(Bubble {
-            label: text.to_string(),
-            fill: self.text,
-            ink: self.background,
-            radius: self.radius,
-            size: self.text_size,
+        let tip = Rc::new(Tooltip {
+            open: Cell::new(None),
+            hovered: Cell::new(false),
+            focused: Cell::new(false),
+            look: Given::new(Look {
+                label: text.to_string(),
+                fill: self.text,
+                ink: self.background,
+                radius: self.radius,
+                size: self.text_size,
+            }),
         });
-        let (press, leave) = (open.clone(), open.clone());
-        el.on_hover(move |ui, id, entered| {
-            if entered {
-                show(ui, id, &open, &bubble);
-            } else {
-                hide(ui, &leave);
-            }
-        })
-        .on_drag(move |ui, _, e| {
-            if e.phase == DragPhase::Start {
-                hide(ui, &press);
-            }
-        })
-    }
-}
-
-/// Opens the box for `owner`, anchored to it, unless one is open or the text
-/// is empty.
-fn show(ui: &mut Ui, owner: NodeId, open: &Cell<Option<NodeId>>, bubble: &Bubble) {
-    if bubble.label.is_empty() || open.get().is_some_and(|t| ui.is_live(t)) {
-        return;
-    }
-    let anchor = Anchor { node: owner, gap: GAP, align: AnchorAlign::Center, match_width: false };
-    let tip = ui.open_overlay(bubble.el(), Overlay { owner: Some(owner), anchor: Some(anchor), ..Default::default() });
-    open.set(Some(tip));
-    ui.layout();
-}
-
-/// Closes the box that `open` holds, if any.
-fn hide(ui: &mut Ui, open: &Cell<Option<NodeId>>) {
-    if let Some(tip) = open.take() {
-        ui.close_overlay(tip);
+        let tip = Local::of(&tip);
+        let (focus, press) = (tip.clone(), tip.clone());
+        el.local(&tip)
+            .on_hover(move |ui, id, entered| {
+                let tip = tip.get();
+                tip.hovered.set(entered);
+                tip.turn(ui, id, entered);
+            })
+            .on_focus_visible(move |ui, id, on| {
+                // A text input shows its focus after a press too, which has just closed the box.
+                let on = on && ui.used_keyboard();
+                let focus = focus.get();
+                focus.focused.set(on);
+                focus.turn(ui, id, on);
+            })
+            .on_drag(move |ui, _, e| {
+                if e.phase == DragPhase::Start {
+                    press.get().hide(ui);
+                }
+            })
     }
 }
 
@@ -240,5 +294,60 @@ mod tests {
         put_box_over_the_element(&mut ui);
         click(&mut ui, point(51., 16.));
         assert_eq!(clicks.get(), 1);
+    }
+
+    #[test]
+    fn the_keyboard_focus_shows_the_text_and_leaving_or_escape_hides_it() {
+        let theme = Theme::light();
+        let page = div()
+            .flex_col()
+            .child(theme.tooltip(theme.button("Copy"), "Copies the link"))
+            .child(theme.tooltip(div().child(theme.button("Paste")), "Pastes it"));
+        let mut ui = ui_with(page);
+        let open =
+            |ui: &Ui| ui.overlays().iter().map(|&o| ui.text(child(ui, o, 0)).unwrap().to_string()).collect::<Vec<_>>();
+        key(&mut ui, "tab");
+        assert_eq!(open(&ui), ["Copies the link"]);
+        key(&mut ui, "tab");
+        assert_eq!(open(&ui), ["Pastes it"], "for a widget in the element too");
+        key(&mut ui, "escape");
+        assert!(open(&ui).is_empty() && ui.focused().is_none());
+    }
+
+    #[test]
+    fn the_box_stays_until_both_the_pointer_and_the_focus_are_gone() {
+        let theme = Theme::light();
+        let page = div().flex_col().child(theme.tooltip(theme.button("Copy"), "Copy")).child(theme.button("Next"));
+        let mut ui = ui_with(page);
+        let (over, away) = (centre(&ui, child(&ui, widget(&ui), 0)), point(300., 250.));
+        key(&mut ui, "tab");
+        let first = tip(&ui);
+        move_to(&mut ui, over);
+        assert_eq!(ui.overlays(), [first], "one box for both");
+        move_to(&mut ui, away);
+        assert_eq!(ui.overlays(), [first], "the focus keeps it");
+        move_to(&mut ui, over);
+        key(&mut ui, "tab");
+        assert_eq!(ui.overlays(), [first], "the pointer keeps it");
+        move_to(&mut ui, away);
+        assert!(ui.overlays().is_empty());
+        move_to(&mut ui, over);
+        press(&mut ui, over);
+        assert!(ui.overlays().is_empty(), "a press closes it, and its focus does not open it");
+    }
+
+    #[test]
+    fn a_press_on_a_text_field_does_not_open_its_box_again() {
+        let theme = Theme::light();
+        let mut ui = ui_with(theme.tooltip(theme.text_field(""), "Your name"));
+        let at = centre(&ui, widget(&ui));
+        move_to(&mut ui, at);
+        assert_eq!(ui.overlays().len(), 1);
+        click(&mut ui, at);
+        assert!(ui.focused_input().is_some() && ui.overlays().is_empty());
+        move_to(&mut ui, point(300., 250.));
+        key(&mut ui, "escape");
+        key(&mut ui, "tab");
+        assert_eq!(ui.overlays().len(), 1, "the keyboard does");
     }
 }

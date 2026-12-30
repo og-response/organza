@@ -6,6 +6,7 @@ use super::*;
 use crate::renderer::tests::lost;
 use crate::renderer::tests::window::read_last;
 use crate::testing::on_the_users_desktop;
+use crate::text::Text;
 
 /// What the window was asked to draw.
 #[derive(Default)]

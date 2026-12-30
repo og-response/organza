@@ -257,6 +257,11 @@ structs! {
     Viewport { x: f32, y: f32, width: f32, height: f32, near: f32, far: f32 }
 }
 
+#[cfg(target_os = "android")]
+structs! {
+    AndroidSurfaceInfo { kind: u32, next: Next, flags: u32, window: *mut c_void }
+}
+
 #[cfg(windows)]
 structs! {
     WindowsSurfaceInfo { kind: u32, next: Next, flags: u32, module: *mut c_void, window: *mut c_void }
@@ -328,6 +333,8 @@ pub mod kind {
     pub const PRESENT: u32 = 1_000_001_001;
     pub const X11_SURFACE: u32 = 1_000_005_000;
     pub const WAYLAND_SURFACE: u32 = 1_000_006_000;
+    #[cfg(target_os = "android")]
+    pub const ANDROID_SURFACE: u32 = 1_000_008_000;
     #[cfg(windows)]
     pub const WINDOWS_SURFACE: u32 = 1_000_009_000;
 }
@@ -428,6 +435,8 @@ pub const ANY_EXTENT: u32 = u32::MAX;
 pub const SURFACE_EXTENSION: &CStr = c"VK_KHR_surface";
 pub const WAYLAND_EXTENSION: &CStr = c"VK_KHR_wayland_surface";
 pub const X11_EXTENSION: &CStr = c"VK_KHR_xcb_surface";
+#[cfg(target_os = "android")]
+pub const ANDROID_EXTENSION: &CStr = c"VK_KHR_android_surface";
 #[cfg(windows)]
 pub const WINDOWS_EXTENSION: &CStr = c"VK_KHR_win32_surface";
 pub const SWAPCHAIN_EXTENSION: &CStr = c"VK_KHR_swapchain";
@@ -478,6 +487,14 @@ table! {
     /// What makes a surface of a window of X11.
     pub X11Table {
         create = c"vkCreateXcbSurfaceKHR": fn(Instance, *const X11SurfaceInfo, Allocator, *mut Surface) -> Answer;
+    }
+}
+
+#[cfg(target_os = "android")]
+table! {
+    /// What makes a surface of a window of Android.
+    pub AndroidTable {
+        create = c"vkCreateAndroidSurfaceKHR": fn(Instance, *const AndroidSurfaceInfo, Allocator, *mut Surface) -> Answer;
     }
 }
 
@@ -568,7 +585,13 @@ table! {
 }
 
 /// The library as the system names it.
-const LIBRARY: &CStr = if cfg!(windows) { c"vulkan-1.dll" } else { c"libvulkan.so.1" };
+const LIBRARY: &CStr = if cfg!(windows) {
+    c"vulkan-1.dll"
+} else if cfg!(target_os = "android") {
+    c"libvulkan.so"
+} else {
+    c"libvulkan.so.1"
+};
 
 fn missing(what: &str) -> std::io::Error {
     std::io::Error::new(std::io::ErrorKind::Unsupported, format!("Vulkan cannot be used: {what}"))
@@ -625,13 +648,16 @@ pub fn of_screen(table: &InstanceTable, device: Device) -> std::io::Result<Scree
 }
 
 /// A window, as the library of its system has it.
-#[cfg_attr(windows, expect(dead_code, reason = "the windows are those of Linux"))]
+#[cfg_attr(not(target_os = "linux"), expect(dead_code, reason = "not all of the windows are of this system"))]
 #[derive(Clone, Copy, Debug)]
 pub enum Window {
     /// The `wl_display` and the `wl_surface` of `libwayland-client`.
     Wayland { display: *mut c_void, surface: *mut c_void },
     /// The `xcb_connection_t` of `libxcb` and the number of the window.
     X11 { connection: *mut c_void, window: u32 },
+    /// The `ANativeWindow` of `libandroid`.
+    #[cfg(target_os = "android")]
+    Android { window: *mut c_void },
     /// The module and the window of Windows, for the tests.
     #[cfg(windows)]
     Windows { module: *mut c_void, window: *mut c_void },
@@ -643,6 +669,8 @@ impl Window {
         match self {
             Window::Wayland { .. } => WAYLAND_EXTENSION,
             Window::X11 { .. } => X11_EXTENSION,
+            #[cfg(target_os = "android")]
+            Window::Android { .. } => ANDROID_EXTENSION,
             #[cfg(windows)]
             Window::Windows { .. } => WINDOWS_EXTENSION,
         }
@@ -668,6 +696,11 @@ impl Window {
                 Window::X11 { connection, window } => {
                     let info = X11SurfaceInfo { kind: kind::X11_SURFACE, connection, window, ..Default::default() };
                     (whole(X11Table::load(&find))?.create)(instance, &info, std::ptr::null(), &mut out)
+                }
+                #[cfg(target_os = "android")]
+                Window::Android { window } => {
+                    let info = AndroidSurfaceInfo { kind: kind::ANDROID_SURFACE, window, ..Default::default() };
+                    (whole(AndroidTable::load(&find))?.create)(instance, &info, std::ptr::null(), &mut out)
                 }
                 #[cfg(windows)]
                 Window::Windows { module, window } => {

@@ -4,11 +4,12 @@ use crate::layout_math::{Maybe, box_sizing_adjustment};
 use crate::layout_types::{AvailableSpace, LayoutInput, LayoutOutput, RunMode, SizingMode};
 use crate::style::{Display, Rect, Size, Style};
 
-/// Lays out a box whose content `measure` sizes, from the sizes that are known and the room there is.
+/// Lays out a box whose content `measure` sizes, from the sizes that are known and the room there is. With the size
+/// it gives the first baseline of the content, from the content's top, if it has one.
 pub(crate) fn compute_leaf(
     input: &LayoutInput,
     style: &Style,
-    measure: impl FnOnce(Size<Option<f32>>, Size<AvailableSpace>) -> Size<f32>,
+    measure: impl FnOnce(Size<Option<f32>>, Size<AvailableSpace>) -> (Size<f32>, Option<f32>),
 ) -> LayoutOutput {
     let (parent, known) = (input.parent_size, input.known_dimensions);
     let padding = style.padding.resolve_or_zero(parent.width);
@@ -49,7 +50,7 @@ pub(crate) fn compute_leaf(
     let room = |size: Option<f32>, open: AvailableSpace, min: Option<f32>, max: Option<f32>, inset: f32| {
         open.maybe_set(size).map_definite_value(|v| v.maybe_clamp(min, max) - inset)
     };
-    let content = measure(
+    let (content, baseline) = measure(
         if measuring { known } else { Size::NONE },
         Size {
             width: room(size.width, input.available_space.width, min.width, max.width, inset.width),
@@ -71,6 +72,7 @@ pub(crate) fn compute_leaf(
             top: 0.,
             bottom: padding.top + content.height + if scrolls { padding.bottom } else { 0. },
         },
+        baseline: baseline.map(|below_top| border.top + padding.top + below_top),
         margins_can_collapse_through: !margins_stay_apart && outer.height == 0. && content.height == 0.,
         ..LayoutOutput::from_outer_size(outer)
     }

@@ -5,7 +5,7 @@ use std::ops::Range;
 
 use organza::hash::FastMap;
 use organza::{AccessNode, AccessValue, NodeId, Role};
-use organza_shell::access::{Change, Snapshot, changes};
+use organza_shell::access::{Change, Snapshot, changes, said};
 
 use crate::access_text::OF_INPUTS;
 use crate::sys::appkit::{self, NSAccessibilityElement, change, role};
@@ -86,6 +86,10 @@ subclass! {
 
     override "isAccessibilitySelected" fn selected(&self) -> bool {
         self.node().is_some_and(|n| n.selected)
+    }
+
+    override "isAccessibilityExpanded" fn expanded(&self) -> bool {
+        self.node().and_then(|n| n.expanded).unwrap_or(false)
     }
 
     override "accessibilityIndex" fn index(&self) -> isize {
@@ -233,6 +237,7 @@ impl OrganzaAccessElement {
                 | "accessibilityPerformIncrement"
                 | "accessibilityPerformDecrement"
                 | "accessibilityIndex"
+                | "isAccessibilityExpanded"
                 | "setAccessibilityFocused:"
         ) && !OF_INPUTS.contains(&name)
         {
@@ -243,6 +248,7 @@ impl OrganzaAccessElement {
             "accessibilityPerformPress" => node.can_press,
             "accessibilityPerformIncrement" | "accessibilityPerformDecrement" => node.can_adjust,
             "accessibilityIndex" => node.index.is_some(),
+            "isAccessibilityExpanded" => node.expanded.is_some(),
             "setAccessibilityFocused:" => node.focusable,
             _ => matches!(node.role, Role::TextField | Role::TextArea),
         })
@@ -332,6 +338,12 @@ fn ax_role(role: Role) -> (&'static NSString, Option<&'static NSString>) {
         Role::Link => (role::link(), None),
         Role::TextField => (role::text_field(), None),
         Role::TextArea => (role::text_area(), None),
+        Role::TabList => (role::tab_group(), None),
+        Role::Tab => (role::radio_button(), Some(role::tab())),
+        Role::RadioGroup => (role::radio_group(), None),
+        Role::RadioButton => (role::radio_button(), None),
+        Role::Progress => (role::progress(), None),
+        Role::Status => (role::group(), None),
     }
 }
 
@@ -378,9 +390,18 @@ impl OrganzaView {
             return;
         }
         let Some(next) = self.read_ui(|ui| Snapshot::new(ui.access_tree())) else { return };
+        let words = self.words_to_say(&next);
+        if let Some(window) = self.window().filter(|_| !words.is_empty()) {
+            words.iter().for_each(|words| appkit::announce(&window, &NSString::from_text(words)));
+        }
         for (object, name) in self.pending(next).into_iter().chain(self.moved_caret()) {
             post_on(&object, name);
         }
+    }
+
+    /// The messages in `next` that came by themselves since the last snapshot.
+    fn words_to_say(&self, next: &Snapshot) -> Vec<String> {
+        said(&self.state().access.borrow().snapshot, next).map(|n| n.label.clone()).collect()
     }
 
     /// The notification for a caret that moved, or for other letters that are selected, since this was last asked.
@@ -590,6 +611,12 @@ mod tests {
             (Role::Link, "AXLink", None),
             (Role::TextField, "AXTextField", None),
             (Role::TextArea, "AXTextArea", None),
+            (Role::TabList, "AXTabGroup", None),
+            (Role::Tab, "AXRadioButton", Some("AXTabButton")),
+            (Role::RadioGroup, "AXRadioGroup", None),
+            (Role::RadioButton, "AXRadioButton", None),
+            (Role::Progress, "AXProgressIndicator", None),
+            (Role::Status, "AXGroup", None),
         ];
         for (role, name, subrole) in expected {
             let (ours, our_subrole) = ax_role(role);
@@ -845,6 +872,14 @@ mod tests {
         let next = Snapshot::new(prepared(div().child(div().role(Role::Button).access_label("ok"))).access_tree());
         assert!(view.pending(next).is_empty());
         assert!(view.state().access.borrow().snapshot.children(None).is_empty(), "nothing was kept");
+    }
+
+    #[test]
+    fn a_message_that_comes_is_said_once() {
+        let view = asked(prepared(div().child(div().role(Role::Status).access_label("Saved"))));
+        assert!(view.words_to_say(&edited(&view, |_| {})).is_empty(), "it was there before");
+        view.state().access.borrow_mut().snapshot = Snapshot::default();
+        assert_eq!(view.words_to_say(&edited(&view, |_| {})), ["Saved"]);
     }
 
     #[test]

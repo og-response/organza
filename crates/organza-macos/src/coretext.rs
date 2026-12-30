@@ -17,11 +17,14 @@ use crate::line_text::OrganzaLineText;
 use crate::renderer::Renderer;
 use crate::simple_shaper::{Fast, Learned, MAX_LEARNED, MAX_PER_SIZE, STALE, SimpleShaper};
 use crate::sys::Retained;
+#[cfg(target_os = "macos")]
 use crate::sys::appkit::NSFont;
 use crate::sys::core_foundation::{CFArray, CFData, CFDictionary, CFNumber, CFString};
 use crate::sys::core_graphics::CGContext;
 use crate::sys::core_text::{self, CTFont, CTFontDescriptor, CTFontSymbolicTraits, CTLine, CTRun};
 use crate::sys::geometry::{CGFloat, CGPoint, CGRect, CGSize};
+#[cfg(target_os = "ios")]
+use crate::sys::uikit::UIFont as NSFont;
 
 enum Face {
     System {
@@ -198,7 +201,7 @@ fn named_face(name: &CFString, weight: u16, size: CGFloat) -> Option<Retained<CT
 /// name is not the family's own.
 fn family_face(name: &CFString, weight: u16, size: CGFloat) -> Option<Retained<CTFont>> {
     let query = CTFontDescriptor::with_attributes(&CFDictionary::pair(core_text::family_name_attribute(), name));
-    let faces = query.matching()?;
+    let faces = query.matching(core_text::family_name_attribute())?;
     let tie = |css: u16| if weight <= 500 { css } else { u16::MAX - css };
     let (_, descriptor) = (0..faces.len())
         // SAFETY: the array holds descriptors.
@@ -210,17 +213,18 @@ fn family_face(name: &CFString, weight: u16, size: CGFloat) -> Option<Retained<C
 }
 
 /// The face's weight on the CSS scale, or `None` for a face that is italic
-/// or not of normal width. The italic face is made from the upright one.
+/// or not of normal width. The italic face is made from the upright one. A
+/// trait that is not said is 0, the normal one: iOS leaves some out.
 fn css_weight_of(face: &CTFontDescriptor) -> Option<u16> {
     let traits = face.traits()?;
     // SAFETY: the traits are objects of Core Foundation.
-    let number = |key: &CFString| unsafe { traits.get(key) }?.as_number();
-    let symbolic = CTFontSymbolicTraits(number(core_text::symbolic_trait())? as u32);
-    let width = number(core_text::width_trait())?;
+    let number = |key: &CFString| unsafe { traits.get(key) }.and_then(|value| value.as_number()).unwrap_or(0.);
+    let symbolic = CTFontSymbolicTraits(number(core_text::symbolic_trait()) as u32);
+    let width: CGFloat = number(core_text::width_trait());
     if symbolic.contains(CTFontSymbolicTraits::Italic) || width.abs() > 0.05 {
         return None;
     }
-    Some(css_weight(number(core_text::weight_trait())?))
+    Some(css_weight(number(core_text::weight_trait())))
 }
 
 impl CoreText {
@@ -1204,6 +1208,25 @@ mod tests {
         let apart = t.font(&FontSpec { ligatures: false, ..named("Hoefler Text", 400, false) });
         assert_eq!(t.shape(joined, SIZE, "fi").glyphs.len(), 1);
         assert_eq!(t.shape(apart, SIZE, "fi").glyphs.len(), 2);
+    }
+
+    #[test]
+    fn every_face_of_a_family_is_found() {
+        let family = CFString::from_text("Menlo");
+        let key = core_text::family_name_attribute();
+        let query = CTFontDescriptor::with_attributes(&CFDictionary::pair(key, &family));
+        let faces = query.matching(key).unwrap();
+        // SAFETY: the array holds descriptors.
+        let faces = (0..faces.len()).map(|i| unsafe { faces.get::<CTFontDescriptor>(i) });
+        let name = |face| CTFont::with_descriptor(face, ANY_SIZE).postscript_name().to_string();
+        let mut faces: Vec<_> = faces.map(|face| (name(face), css_weight_of(face))).collect();
+        faces.sort();
+        let found: Vec<_> = faces.iter().map(|(name, weight)| (name.as_str(), *weight)).collect();
+        let (bold, regular) = (Some(700), Some(400));
+        assert_eq!(
+            found,
+            [("Menlo-Bold", bold), ("Menlo-BoldItalic", None), ("Menlo-Italic", None), ("Menlo-Regular", regular)]
+        );
     }
 
     #[test]

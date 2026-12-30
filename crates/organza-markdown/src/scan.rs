@@ -1,5 +1,6 @@
 //! The small parts of the syntax, each read from the place where it starts.
 
+use std::marker::PhantomData;
 use std::ops::Range;
 
 use crate::chars::entity;
@@ -19,6 +20,100 @@ pub(crate) fn count(s: &[u8], at: usize, is: impl Fn(u8) -> bool) -> usize {
     let n = s.get(at..).map_or(0, |s| s.iter().take_while(|&&b| is(b)).count());
     work::add(n + 1);
     n
+}
+
+/// Some bytes to look for. The answer has no branch, which lets the compiler ask for many at once, and is no for a 0.
+pub(crate) trait Wanted {
+    fn is(b: u8) -> bool;
+}
+
+/// The bytes between two lines.
+pub(crate) struct Breaks;
+
+impl Wanted for Breaks {
+    fn is(b: u8) -> bool {
+        b == b'\n'
+    }
+}
+
+/// The bytes between two cells of a table.
+pub(crate) struct Bars;
+
+impl Wanted for Bars {
+    fn is(b: u8) -> bool {
+        b == b'|'
+    }
+}
+
+/// The bytes that can mean something else than themselves in a text.
+pub(crate) struct Specials;
+
+impl Wanted for Specials {
+    fn is(b: u8) -> bool {
+        (b == b'\n')
+            | (b == b'&')
+            | (b == b'*')
+            | (b == b'<')
+            | (b.wrapping_sub(b'[') < 3)
+            | (b.wrapping_sub(b'_') < 2)
+            | (b == b'~')
+    }
+}
+
+/// Finds the wanted bytes of one source. It looks at 64 bytes at once and remembers which of them are wanted, so it is
+/// for one that goes through the source from place to place, however near they are.
+pub(crate) struct Finder<W> {
+    /// Which 64 bytes it looked at last, counted from 1, and a bit for each that is wanted.
+    block: usize,
+    found: u64,
+    wanted: PhantomData<W>,
+}
+
+impl<W> Default for Finder<W> {
+    fn default() -> Self {
+        Finder { block: 0, found: 0, wanted: PhantomData }
+    }
+}
+
+impl<W: Wanted> Finder<W> {
+    /// The first wanted byte of `source` between `at` and `end`, or `end`. The source is the same in each call.
+    pub fn next(&mut self, source: &[u8], at: usize, end: usize) -> usize {
+        let mut block = at / 64;
+        if block + 1 != self.block {
+            self.look(source, block);
+        }
+        work::add(1);
+        let mut found = self.found & (u64::MAX << (at % 64));
+        while found == 0 {
+            block += 1;
+            if block * 64 >= end {
+                return end;
+            }
+            self.look(source, block);
+            found = self.found;
+        }
+        (block * 64 + found.trailing_zeros() as usize).min(end)
+    }
+
+    fn look(&mut self, source: &[u8], block: usize) {
+        // It takes the time of about eight looks at one byte.
+        work::add(8);
+        let rest = source.get(block * 64..).unwrap_or_default();
+        let mut last = [0; 64];
+        let bytes = rest.first_chunk().unwrap_or_else(|| {
+            last[..rest.len()].copy_from_slice(rest);
+            &last
+        });
+        let mut wanted = [0; 64];
+        for (wanted, &b) in wanted.iter_mut().zip(bytes) {
+            *wanted = u8::from(W::is(b));
+        }
+        // The factor puts the lowest bits of eight bytes next to each other, in the highest byte.
+        let bits = |eight: &[u8; 8]| u64::from_le_bytes(*eight).wrapping_mul(0x0102_0408_1020_4080) >> 56;
+        let (eights, _) = wanted.as_chunks::<8>();
+        self.found = eights.iter().enumerate().fold(0, |found, (k, eight)| found | bits(eight) << (8 * k));
+        self.block = block + 1;
+    }
 }
 
 /// How many bytes at the end of `s` are as `is` asks.

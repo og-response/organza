@@ -1,0 +1,265 @@
+/// The pages of the showcase: sections of components, the quotes table and the messages.
+namespace perf
+
+fn hsl(h: f32, s: f32, l: f32) -> ui.Color {
+    let c = (1.0 - std.f32.abs(2.0 * l - 1.0)) * s
+    let h6 = h * 6.0
+    let x = c * (1.0 - std.f32.abs(h6 - 2.0 * std.f32.floor(h6 / 2.0) - 1.0))
+    let m = l - c / 2.0
+    let z: f32 = 0.0
+    let (r, g, b) = if h6 < 1.0 { (c, x, z) } else if h6 < 2.0 { (x, c, z) } else if h6 < 3.0 { (z, c, x) }
+        else if h6 < 4.0 { (z, x, c) } else if h6 < 5.0 { (x, z, c) } else { (c, z, x) }
+    ui.Color.srgb(byte(r + m), byte(g + m), byte(b + m), 1.0)
+}
+fn byte(x: f32) -> u8 { std.f32.round(x * 255.0).to_u8() }
+
+@derive(Copy, Eq)
+enum Kind { Buttons, Avatars, Badges, Inputs, Switches }
+
+/// Room for a section's items: the main column less the page's and the box's padding and border.
+const ROOM: f32 = 942.0
+const BUTTONS: [str; 6] = ["Save", "Duplicate", "Export…", "Share…", "Archive", "Rename…"]
+const BADGES: [str; 5] = ["Draft", "Shared", "Archived", "Internal", "Beta"]
+const FIELDS: [str; 4] = ["Name", "Email address", "Search", "Project"]
+const SWITCHES: [str; 4] = ["Notifications", "Sync", "Auto-save", "Dark mode"]
+const PEOPLE: [str; 4] = ["JL", "AB", "ZY", "MK"]
+
+fn page(s: App, mut v: ui.View<Msg>) {
+    let clip = v.style(ui.Style { clip_children: true })
+    v.scroll("page", ui.Box { style: clip, h: .Fill, gap: 24.0, pad: ui.Insets.all(24.0) }, |mut v| {
+        for ix in 0..24u64 {
+            let kind = section_kind(s.page - 1, ix)
+            // Only avatars show the unread count, so only they are drawn again when it changes.
+            if v.begin_memo_prefixed("s", ix, if kind is .Avatars { s.unread } else { 0 }) is .Some(m) {
+                section(s, kind, ix, mut v)
+                v.end_memo(move m)
+            }
+        }
+    })
+}
+
+fn section_kind(seed: u64, ix: u64) -> Kind {
+    match (seed + ix) % 5 { 0 => .Buttons, 1 => .Avatars, 2 => .Badges, 3 => .Inputs, _ => .Switches }
+}
+
+fn section(s: App, kind: Kind, ix: u64, mut v: ui.View<Msg>) {
+    let p = s.pal
+    let count = 3 + ((s.page - 1) * 7 + ix * 5) % 9
+    let n = ix + 1
+    let title = match kind {
+        .Buttons => "Buttons ${n}", .Avatars => "Avatars ${n}", .Badges => "Badges ${n}"
+        .Inputs => "Inputs ${n}", .Switches => "Switches ${n}"
+    }
+    let description = match kind {
+        .Buttons => "Default, outline and ghost buttons, at the medium size."
+        .Avatars => "Avatars with a count of unread messages."
+        .Badges => "Neutral badges classifying an item."
+        .Inputs => "Inputs holding their state in keyed entities; click one to focus it."
+        .Switches => "Switches holding their state in keyed entities; click one to toggle it."
+    }
+    v.col_at("s", ix, ui.Box { gap: 12.0 }, |mut v| {
+        v.col("head", ui.Box { gap: 4.0 }, |mut v| {
+            let st = v.style(ink(sm(ui.FACE_MEDIUM), p.foreground))
+            let muted = v.style(ink(xs(ui.FACE_REGULAR), p.muted_fg))
+            v.text("title", title, st)
+            v.text("desc", description, muted)
+        })
+        let frame = v.style(ui.Style { radius: 8.0, border_w: 1.0, border: .Some(p.border), pad: ui.Insets.all(17.0) })
+        v.col("box", ui.Box { style: frame, gap: 16.0 }, |mut v| {
+            // Blood's rows don't wrap: the lines are filled here, from measured widths.
+            let first: u64 = 0
+            let line: u64 = 0
+            while first < count {
+                let end = first
+                let used: f32 = 0.0
+                while end < count {
+                    let w = item_width(kind, end, mut v)
+                    let next = if end == first { w } else { used + 16.0 + w }
+                    if end > first && next > ROOM { break }
+                    used = next
+                    end = end + 1
+                }
+                v.row_ix(line, ui.Box { gap: 16.0, align: .Center, justify: .Center }, |mut v| {
+                    for i in first..end { item(s, kind, ix, i, mut v) }
+                })
+                first = end
+                line = line + 1
+            }
+        })
+    })
+}
+
+fn item_width(kind: Kind, i: u64, mut v: ui.View<Msg>) -> f32 {
+    match kind {
+        .Buttons => v.measure_text(BUTTONS[i % 6], sm(ui.FACE_MEDIUM)) + (if i % 3 == 2 { 24.0 } else { 26.0 })
+        .Avatars => 40.0
+        .Badges => v.measure_text(BADGES[i % 5], xs(ui.FACE_MEDIUM)) + 18.0
+        .Inputs => 192.0
+        .Switches => v.measure_text(SWITCHES[i % 4], sm(ui.FACE_REGULAR)) + 36.0
+    }
+}
+
+fn item(s: App, kind: Kind, section: u64, i: u64, mut v: ui.View<Msg>) {
+    let p = s.pal
+    match kind {
+        .Buttons => {
+            let base = ui.Style { radius: 6.0, pad: ui.Insets.xy(13.0, 0.0) }
+            let st = v.style(match i % 3 {
+                0 => ui.Style { bg: .Some(p.secondary), hover_bg: .Some(p.secondary_hover), border_w: 1.0, border: .Some(p.border), ..base }
+                1 => ui.Style { hover_bg: .Some(p.accent), border_w: 1.0, border: .Some(p.input), ..base }
+                _ => ui.Style { hover_bg: .Some(p.accent), pad: ui.Insets.xy(12.0, 0.0), ..base }
+            })
+            let text = v.style(ink(sm(ui.FACE_MEDIUM), p.foreground))
+            v.row_ix(i, ui.Box { style: st, w: .Hug, h: .Fixed(32.0), align: .Center }, |mut v| {
+                v.on_click(Msg.Noop)
+                v.text("t", BUTTONS[i % 6], text)
+            })
+        }
+        .Avatars => {
+            let hue = ((section * 31 + i * 17) % 100).to_f32() / 100.0
+            let st = v.style(fill(hsl(hue, 0.45, 0.55), 20.0))
+            let value = (i * 7 + s.unread) % 120
+            let text = v.style(ink(sm(ui.FACE_MEDIUM), p.avatar_fg))
+            v.row_ix(i, ui.Box { style: st, w: .Fixed(40.0), h: .Fixed(40.0), align: .Center, justify: .Center }, |mut v| {
+                if value > 0 {
+                    let count = if value > 99 { "99+" } else { "${value}" }
+                    let f = xs(ui.FACE_REGULAR)
+                    let w = v.measure_text(count, f)
+                    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: 6.0, y: -4.0, w: w + 8.0, h: 19.4 }, fill: p.danger, radius: 9.7, pin_x: .End })
+                    let _ = v.paint_text(count, ui.PaintText { at: ui.Rect { x: 2.0, y: -4.0, w, h: 19.4 }, color: p.danger_fg, font: f, pin_x: .End })
+                }
+                v.text("t", PEOPLE[i % 4], text)
+            })
+        }
+        .Badges => {
+            let st = v.style(ui.Style { radius: 12.7, border_w: 1.0, border: .Some(p.border), pad: ui.Insets.xy(9.0, 3.0) })
+            let text = v.style(ink(xs(ui.FACE_MEDIUM), p.foreground))
+            v.row_ix(i, ui.Box { style: st, w: .Hug, h: .Hug }, |mut v| { v.text("t", BADGES[i % 5], text) })
+        }
+        .Inputs => {
+            let st = v.style(ui.Style { radius: 6.0, border_w: 1.0, border: .Some(p.input), pad: ui.Insets.xy(13.0, 0.0) })
+            let text = v.style(ink(sm(ui.FACE_REGULAR), p.muted_fg))
+            v.row_ix(i, ui.Box { style: st, w: .Fixed(192.0), h: .Fixed(32.0), align: .Center }, |mut v| {
+                v.on_click(Msg.Noop)
+                v.text("t", FIELDS[i % 4], text)
+            })
+        }
+        .Switches => {
+            let text = v.style(ink(sm(ui.FACE_REGULAR), p.foreground))
+            v.row_ix(i, ui.Box { w: .Hug, gap: 8.0, align: .Center }, |mut v| {
+                v.on_click(Msg.Noop)
+                switch_track(p, i % 2 == 0, mut v)
+                v.text("t", SWITCHES[i % 4], text)
+            })
+        }
+    }
+}
+
+const HEADS: [str; 8] = ["#", "Symbol", "Name", "Price", "Change", "Volume", "High", "Low"]
+/// The columns' texts: their widths less 12 points of padding on each side. 0 fills.
+const WIDTHS: [f32; 8] = [40.0, 56.0, 0.0, 72.0, 72.0, 104.0, 72.0, 72.0]
+
+fn cell(ix: u64, text: str, st: ui.StyleId, mut v: ui.View<Msg>) {
+    let keys: [str; 8] = ["0", "1", "2", "3", "4", "5", "6", "7"]
+    v.text_box(keys[ix], text, if ix == 2 { .Fill } else { .Fixed(WIDTHS[ix]) }, .Hug, st)
+}
+
+fn grouped(n: u64) -> str {
+    let digits = "${n}"
+    let out = ""
+    let len = digits.len()
+    for i in 0..len {
+        if i > 0 && (len - i) % 3 == 0 { out.push(",") }
+        out.push(digits[i..i + 1])
+    }
+    out
+}
+
+fn table(s: App, mut v: ui.View<Msg>) {
+    let p = s.pal
+    v.col("page", ui.Box { h: .Fill, gap: 12.0, pad: ui.Insets.all(24.0) }, |mut v| {
+        let muted = v.style(ink(xs(ui.FACE_REGULAR), p.muted_fg))
+        v.text("caption", if s.refreshing { "Updating a third of the first 2,000 rows every 33 ms." }
+            else { "5,000 quotes. Turn on “Refresh data” to update rows every 33 ms." }, muted)
+        let frame = v.style(ui.Style { radius: 8.0, border_w: 1.0, border: .Some(p.border), pad: ui.Insets.all(1.0), clip_children: true })
+        v.col("box", ui.Box { style: frame, h: .Fill }, |mut v| {
+            if v.begin_memo("head", 0) is .Some(m) {
+                let bg = v.style(ui.Style { bg: .Some(p.muted) })
+                let left = v.style(ink(sm(ui.FACE_MEDIUM), p.muted_fg))
+                let right = v.style(ink_right(sm(ui.FACE_MEDIUM), p.muted_fg))
+                v.row("head", ui.Box { style: bg, h: .Fixed(32.0), gap: 24.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0) }, |mut v| {
+                    line_below(mut v, 974.0, 32.0, p.border)
+                    for i in 0..8u64 { cell(i, HEADS[i], if i == 1 || i == 2 { left } else { right }, mut v) }
+                })
+                v.end_memo(move m)
+            }
+            let at = s.table.shown()
+            let clip = v.style(ui.Style { clip_children: true })
+            v.list("rows", ui.Box { style: clip, h: .Fill }, at, |mut v| {
+                for ix in at.first..at.end {
+                    if v.begin_memo_prefixed("r", ix, s.rows[ix].rev) is .Some(m) {
+                        table_row(p, ix, s.rows[ix], mut v)
+                        v.end_memo(move m)
+                    }
+                }
+            })
+        })
+    })
+}
+
+fn table_row(p: Pal, ix: u64, r: Stock, mut v: ui.View<Msg>) {
+    let st = v.style(ui.Style { hover_bg: .Some(p.accent), bg: if ix % 2 == 1 { .Some(p.stripe) } else { .None } })
+    let left = v.style(ink(sm(ui.FACE_REGULAR), p.foreground))
+    let right = v.style(ink_right(sm(ui.FACE_REGULAR), p.foreground))
+    let number = v.style(ink_right(sm(ui.FACE_REGULAR), p.muted_fg))
+    let change = v.style(ink_right(sm(ui.FACE_REGULAR), if r.change > 0.0 { p.success } else if r.change < 0.0 { p.danger } else { p.muted_fg }))
+    v.row_ix(ix, ui.Box { style: st, h: .Fixed(32.0), gap: 24.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0) }, |mut v| {
+        line_below(mut v, 974.0, 32.0, p.border)
+        cell(0, "${ix + 1}", number, mut v)
+        cell(1, r.symbol, left, mut v)
+        cell(2, r.name, left, mut v)
+        cell(3, std.text.fmt_f64_fixed(r.price, 2), right, mut v)
+        let pct = std.text.fmt_f64_fixed(r.change * 100.0 / r.price, 2)
+        cell(4, if r.change >= 0.0 { "+${pct}%" } else { "${pct}%" }, change, mut v)
+        cell(5, grouped(r.volume), right, mut v)
+        cell(6, std.text.fmt_f64_fixed(r.high, 2), right, mut v)
+        cell(7, std.text.fmt_f64_fixed(r.low, 2), right, mut v)
+    })
+}
+
+fn mail_list(s: App, mut v: ui.View<Msg>) {
+    let p = s.pal
+    let at = s.list.shown()
+    let marked = s.unread % 20
+    let clip = v.style(ui.Style { clip_children: true })
+    v.list("mails", ui.Box { style: clip, h: .Fill }, at, |mut v| {
+        for ix in at.first..at.end {
+            let unread = ix < marked
+            if v.begin_memo_prefixed("m", ix, if unread { 1 } else { 0 }) is .Some(m) {
+                mail(p, ix, s.mails[ix], unread, mut v)
+                v.end_memo(move m)
+            }
+        }
+    })
+}
+
+fn mail(p: Pal, ix: u64, m: Mail, unread: bool, mut v: ui.View<Msg>) {
+    let st = v.style(ui.Style { bg: if unread { .Some(p.accent) } else { .None }, pad: ui.Insets.xy(24.0, 12.0) })
+    v.row_ix(ix, ui.Box { style: st, gap: 12.0 }, |mut v| {
+        let circle = v.style(fill(hsl(m.hue, 0.45, 0.55), 16.0))
+        let initials = v.style(ink(xs(ui.FACE_MEDIUM), p.avatar_fg))
+        v.row("who", ui.Box { style: circle, w: .Fixed(32.0), h: .Fixed(32.0), align: .Center, justify: .Center }, |mut v| {
+            v.text("t", m.initials, initials)
+        })
+        v.col("what", ui.Box { gap: 4.0 }, |mut v| {
+            let author = v.style(ink(sm(ui.FACE_MEDIUM), p.foreground))
+            let time = v.style(ink(xs(ui.FACE_REGULAR), p.muted_fg))
+            let body = v.style(ink(sm(ui.FACE_REGULAR), p.foreground))
+            v.row("line", ui.Box { gap: 8.0, align: .Baseline }, |mut v| {
+                v.text("author", m.author, author)
+                v.text("time", m.time, time)
+            })
+            v.text_box("body", m.body, .Fill, .Hug, body)
+        })
+    })
+}

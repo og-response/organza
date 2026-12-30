@@ -22,13 +22,19 @@ pub struct Theme {
     pub accent: Color,
     /// Text and marks drawn on the accent colour.
     pub on_accent: Color,
-    /// The words of what takes something away, such as Delete in a menu.
+    /// The words of what takes something away, such as Delete in a menu, and
+    /// the sign of an error.
     pub danger: Color,
+    /// The sign of a warning, and a meter past one of its limits.
+    pub warning: Color,
+    /// The sign of what went well, and a meter within its limits.
+    pub success: Color,
     /// The fill of a hovered button or menu option.
     pub hover: Color,
     /// The fill of a pressed button or menu option.
     pub pressed: Color,
-    /// The ring of a widget that has the focus from the keyboard.
+    /// The ring of a widget that has the focus from the keyboard, and, at 30 %,
+    /// the fill of selected text in a field.
     pub focus: Color,
     /// The corner radius of boxes, in logical pixels.
     pub radius: f32,
@@ -48,6 +54,8 @@ impl Theme {
             accent: rgb(0x0f172a),
             on_accent: rgb(0xffffff),
             danger: rgb(0xdc2626),
+            warning: rgb(0xb45309),
+            success: rgb(0x15803d),
             hover: rgb(0xf1f5f9),
             pressed: rgb(0xe2e8f0),
             focus: rgb(0x2563eb),
@@ -67,6 +75,8 @@ impl Theme {
             accent: rgb(0xe2e8f0),
             on_accent: rgb(0x0f172a),
             danger: rgb(0xf87171),
+            warning: rgb(0xfbbf24),
+            success: rgb(0x4ade80),
             hover: rgb(0x334155),
             pressed: rgb(0x475569),
             focus: rgb(0x60a5fa),

@@ -18,10 +18,31 @@ impl<A> Callback<A> {
         Callback(RefCell::new(Some(Box::new(f))))
     }
 
-    /// Calls the callback with `arg`, unless it is running already.
-    pub(crate) fn call(&self, ui: &mut Ui, arg: A) {
-        let Some(mut f) = self.0.borrow_mut().take() else { return };
-        f(ui, arg);
-        *self.0.borrow_mut() = Some(f);
+    /// Calls the callback with `arg`, unless it is running already. Returns whether that changed the state of a view.
+    pub(crate) fn call(&self, ui: &mut Ui, arg: A) -> bool {
+        let Some(mut f) = self.0.borrow_mut().take() else { return false };
+        let heard = ui.changes_view(|ui| f(ui, arg));
+        // It may have been given another one meanwhile.
+        self.0.borrow_mut().get_or_insert(f);
+        heard
+    }
+
+    /// The same for callbacks that the app may leave out.
+    pub(crate) fn go_on_any(this: &RefCell<Option<Self>>, next: &RefCell<Option<Self>>) {
+        let next = next.take();
+        if let (Some(this), Some(next)) = (&*this.borrow(), &next) {
+            return this.go_on(next);
+        }
+        // Only one that runs now is borrowed.
+        if let Ok(mut this) = this.try_borrow_mut() {
+            *this = next;
+        }
+    }
+
+    /// Runs what `next` was made with from now on.
+    pub(crate) fn go_on(&self, next: &Callback<A>) {
+        if let Some(f) = next.0.take() {
+            self.0.replace(Some(f));
+        }
     }
 }

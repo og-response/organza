@@ -2,10 +2,10 @@
 
 pub(crate) use crate::blocks::Align;
 use crate::blocks::{Blocks, Event, MAX_DEPTH, Piece};
-pub(crate) use crate::inline::Inline;
-use crate::inline::Reader;
+pub(crate) use crate::inline::{Look, Runs};
+use crate::inline::{Place, Reader};
 use crate::links::{Links, TopBlock};
-use crate::scan::{count, unescape};
+use crate::scan::{Finder, Specials, count, unescape};
 use crate::work;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -17,8 +17,8 @@ pub(crate) struct Item {
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Block {
-    Paragraph(Vec<Inline>),
-    Heading(u8, Vec<Inline>),
+    Paragraph(Runs),
+    Heading(u8, Runs),
     Code {
         lang: String,
         code: String,
@@ -32,7 +32,7 @@ pub(crate) enum Block {
     /// The rows, the header first. Each cell is a paragraph.
     Table {
         aligns: Vec<Align>,
-        rows: Vec<Vec<Vec<Inline>>>,
+        rows: Vec<Vec<Runs>>,
     },
     Rule,
 }
@@ -75,10 +75,11 @@ impl Source {
             blocks: &self.blocks,
             reader: &mut self.reader,
             links: &mut self.links,
+            specials: Default::default(),
             top: from,
             next: 0,
         };
-        let mut out = Vec::new();
+        let mut out = Vec::with_capacity(self.blocks.tops.len());
         for (k, top) in self.blocks.tops.iter().enumerate() {
             builder.top = TopBlock { index: from.index + out.len(), start: top.start };
             if Some(k) == last {
@@ -114,6 +115,8 @@ struct Builder<'a> {
     blocks: &'a Blocks,
     reader: &'a mut Reader,
     links: &'a mut Links,
+    /// The special bytes of the source, and of the texts that the blocks joined.
+    specials: [Finder<Specials>; 2],
     /// The top block that is made now, and the event that is read next.
     top: TopBlock,
     next: usize,
@@ -126,8 +129,10 @@ impl Builder<'_> {
         self.blocks.events[self.next - 1]
     }
 
-    fn inlines(&mut self, piece: Piece) -> Vec<Inline> {
-        self.reader.runs(self.blocks.get(self.text, piece), self.links, self.top)
+    fn inlines(&mut self, piece: Piece) -> Runs {
+        let (source, range) = self.blocks.place(self.text, piece);
+        let specials = &mut self.specials[usize::from(piece.joined)];
+        self.reader.runs(&mut Place { source, range, specials }, self.links, self.top)
     }
 
     /// Makes the block that starts here. HTML makes one for each line that is not empty.
@@ -135,11 +140,17 @@ impl Builder<'_> {
         match self.event() {
             Event::Paragraph(text) => out.push(Block::Paragraph(self.inlines(text))),
             Event::Heading(level, text) => out.push(Block::Heading(level, self.inlines(text))),
-            Event::Code(words, code) => {
-                let lang = first_word(&unescape(self.blocks.get(self.text, words)));
+            Event::Words(words) => {
+                let words = first_word(&unescape(self.blocks.get(self.text, words)));
+                self.block(out, depth);
+                if let Some(Block::Code { lang, .. }) = out.last_mut() {
+                    *lang = words;
+                }
+            }
+            Event::Code(code) => {
                 let code = self.blocks.get(self.text, code);
                 work::add(code.len());
-                out.push(Block::Code { lang, code: code.strip_suffix('\n').unwrap_or(code).into() });
+                out.push(Block::Code { lang: String::new(), code: code.strip_suffix('\n').unwrap_or(code).into() });
             }
             Event::List(start) => {
                 let mut items = Vec::new();
@@ -197,14 +208,16 @@ impl Builder<'_> {
                 Event::Quote | Event::List(_) | Event::Item(_) | Event::Table(..) | Event::Row => open += 1,
                 Event::End => open -= 1,
                 Event::Paragraph(text) | Event::Heading(_, text) | Event::Cell(text) => {
-                    self.reader.plain(self.blocks.get(self.text, text), self.links, self.top, &mut out);
+                    let (source, range) = self.blocks.place(self.text, text);
+                    let specials = &mut self.specials[usize::from(text.joined)];
+                    self.reader.plain(&mut Place { source, range, specials }, self.links, self.top, &mut out);
                 }
-                Event::Code(_, text) => out.push_str(self.blocks.get(self.text, text)),
+                Event::Code(text) => out.push_str(self.blocks.get(self.text, text)),
                 Event::Html(spaces, text) => {
                     out.extend(std::iter::repeat_n(' ', spaces));
                     out.push_str(self.blocks.get(self.text, text));
                 }
-                Event::Rule => {}
+                Event::Rule | Event::Words(_) => {}
             }
         }
         out
@@ -212,7 +225,7 @@ impl Builder<'_> {
 }
 
 fn plain(text: String) -> Block {
-    Block::Paragraph(vec![Inline { text, ..Inline::default() }])
+    Block::Paragraph(Runs::plain(text))
 }
 
 fn first_word(info: &str) -> String {

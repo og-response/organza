@@ -15,9 +15,17 @@ use crate::window::Shape;
 /// The number of a shape in `wp_cursor_shape_device_v1`, whose shapes are those of CSS in another order.
 pub(super) fn number_of(shape: Shape) -> u32 {
     match cursors::name(shape) {
+        "context-menu" => 2,
+        "help" => 3,
         "pointer" => 4,
+        "progress" => 5,
+        "wait" => 6,
         "crosshair" => 8,
         "text" => 9,
+        "vertical-text" => 10,
+        "alias" => 11,
+        "copy" => 12,
+        "move" => 13,
         "not-allowed" => 15,
         "grab" => 16,
         "grabbing" => 17,
@@ -31,6 +39,12 @@ pub(super) fn number_of(shape: Shape) -> u32 {
         "w-resize" => 25,
         "ew-resize" => 26,
         "ns-resize" => 27,
+        "nesw-resize" => 28,
+        "nwse-resize" => 29,
+        "col-resize" => 30,
+        "row-resize" => 31,
+        "zoom-in" => 33,
+        "zoom-out" => 34,
         _ => 1,
     }
 }

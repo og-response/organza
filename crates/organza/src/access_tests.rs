@@ -175,6 +175,19 @@ fn a_set_label_wins_even_when_empty() {
 }
 
 #[test]
+fn a_field_with_no_name_of_its_own_takes_that_of_its_box() {
+    let page = div()
+        .child(div().access_label("Width").child(text_input("4")))
+        .child(div().access_label("Address").child(text_input("").placeholder("Street")))
+        .child(text_input(""));
+    let ui = ui_of(page);
+    let fields: Vec<_> = ui.access_tree().into_iter().filter(|n| n.role == Role::TextField).map(|n| n.label).collect();
+    assert_eq!(fields, ["Width", "Street", ""]);
+    let ui = ui_of(text_input("").role(Role::TextField).access_help("alone"));
+    assert!(ui.access_tree().iter().all(|n| n.label.is_empty()), "a page that is a field has no box");
+}
+
+#[test]
 fn a_text_is_labelled_by_its_text_and_a_field_by_its_placeholder() {
     let ui = ui_of(
         div()
@@ -629,4 +642,78 @@ fn a_list_item_lists_what_is_under_it_only_when_it_holds_a_control() {
     let busy = div().role(Role::ListItem).child(text("name")).child(div().on_click(|_, _| {}).child(text("Remove")));
     let ui = ui_of(div().role(Role::List).child(plain).child(busy));
     assert_eq!(labels(&ui), ["", "name size", "name Remove", "name", "Remove"]);
+}
+
+#[test]
+fn tabs_and_radio_buttons_are_listed_under_their_group_with_their_words_and_state() {
+    for (group, item) in [(Role::TabList, Role::Tab), (Role::RadioGroup, Role::RadioButton)] {
+        let choice = |on| div().role(item).access_value(AccessValue::Toggled(on)).on_press(|_, _, _| true);
+        let ui =
+            ui_of(div().child(
+                div().role(group).child(choice(true).child(text("One"))).child(choice(false).child(text("Two"))),
+            ));
+        let tree = ui.access_tree();
+        assert_eq!(roles(&ui), [group, item, item]);
+        assert_eq!((tree[1].label.as_str(), tree[2].label.as_str()), ("One", "Two"));
+        assert!(tree[1].can_press && tree[1].parent == Some(tree[0].id));
+    }
+}
+
+#[test]
+fn a_status_says_its_words_and_lists_what_it_holds_to_press() {
+    let plain = ui_of(div().child(div().role(Role::Status).child(text("Saved"))));
+    assert_eq!((roles(&plain), labels(&plain)), (vec![Role::Status], vec!["Saved".to_string()]));
+    let undo = text("Undo").focusable().on_click(|_, _| {}).role(Role::Button);
+    let ui = ui_of(div().child(div().role(Role::Status).child(text("Deleted")).child(undo)));
+    assert_eq!(roles(&ui), [Role::Status, Role::Text, Role::Button]);
+}
+
+#[test]
+fn whether_a_node_is_open_is_none_until_the_app_says_so() {
+    let (a, b) = (Slot::default(), Slot::default());
+    let mut ui = ui_of(
+        div().child(div().role(Role::Button).access_expanded(false).slot(&a)).child(div().role(Role::Button).slot(&b)),
+    );
+    let (a, b) = (a.get().unwrap(), b.get().unwrap());
+    let open = |ui: &Ui, id| listed(ui, id).unwrap().expanded;
+    assert_eq!((open(&ui, a), open(&ui, b)), (Some(false), None));
+    ui.set_access(a, |access| access.expanded = Some(true));
+    assert_eq!(open(&ui, a), Some(true));
+}
+
+#[test]
+fn a_changed_tab_index_changes_where_tab_stops() {
+    let slots: [Slot; 3] = Default::default();
+    let mut ui = ui_of(div().children(slots.iter().map(|s| div().focusable().tab_index(-1).slot(s))));
+    let ids: Vec<NodeId> = slots.iter().map(|s| s.get().unwrap()).collect();
+    ui.set_tab_index(ids[1], 0);
+    ui.focus_next();
+    assert_eq!(ui.focused(), Some(ids[1]));
+    ui.focus_next();
+    assert_eq!(ui.focused(), Some(ids[1]), "it is the only stop");
+}
+
+#[test]
+fn a_node_that_a_screen_reader_comes_to_is_scrolled_into_view_and_the_focus_stays() {
+    let (area, last, button) = (Slot::default(), Slot::default(), Slot::default());
+    let rows = (0..10).map(|i| div().h(20.).flex_shrink_0().child(text(format!("Row {i}"))));
+    let rows = div().flex_col().children(rows).child(text("Last").slot(&last));
+    let mut ui = ui_of(
+        div()
+            .flex_col()
+            .child(div().focusable().role(Role::Button).slot(&button))
+            .child(div().h(40.).w(100.).overflow_y_scroll().slot(&area).child(rows)),
+    );
+    let (area, last, button) = (area.get().unwrap(), last.get().unwrap(), button.get().unwrap());
+    ui.focus(button);
+    assert_eq!(ui.seen_bounds(last), None, "it is below what the area shows");
+    assert!(ui.access_show(last));
+    ui.prepare();
+    assert_eq!(ui.seen_bounds(last), ui.drawn_bounds(last));
+    let (seen, around) = (ui.bounds(last).unwrap(), ui.bounds(area).unwrap());
+    assert!(ui.scroll_y(area).unwrap() > 0.);
+    assert!(seen.y >= around.y && seen.y + seen.h <= around.y + around.h + 0.5, "{seen:?} in {around:?}");
+    assert_eq!(ui.focused(), Some(button));
+    ui.remove(last);
+    assert!(!ui.access_show(last));
 }

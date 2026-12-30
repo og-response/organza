@@ -46,6 +46,8 @@ pub use read::Refused;
 use analysis::State;
 use read::{GlyphSet, Glyphs, Read, WORK, Work, within};
 
+use crate::order::sort_by_key;
+
 /// The bytes of the tables of one font, as the backend reads them from the font
 /// file. A table the font lacks is `None`.
 #[derive(Clone, Copy, Debug, Default)]
@@ -293,7 +295,7 @@ impl SimplePlan {
             let first = ligature.parts.first().map_or(&[][..], |p| &p[..]);
             self.starts.extend(first.iter().map(|&g| (g, index as u32)));
         }
-        self.starts.sort_unstable();
+        sort_by_key(&mut self.starts, |&(glyph, index)| (glyph as u64) << 32 | index as u64);
         self.ligatures = state.ligatures;
         self.steps = state.steps;
         Ok(())

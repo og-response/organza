@@ -56,6 +56,7 @@ enum State {
     Editable = 7,
     Enabled = 8,
     Expandable = 9,
+    Expanded = 10,
     Focusable = 11,
     Focused = 12,
     Horizontal = 14,
@@ -95,6 +96,12 @@ fn kind(node: &AccessNode) -> (u32, &'static str) {
         Role::Link => (88, "link"),
         Role::TextField => (79, "entry"),
         Role::TextArea => (61, "text"),
+        Role::TabList => (38, "page tab list"),
+        Role::Tab => (37, "page tab"),
+        Role::RadioGroup => (99, "grouping"),
+        Role::RadioButton => (44, "radio button"),
+        Role::Progress => (42, "progress bar"),
+        Role::Status => (101, "notification"),
     }
 }
 
@@ -196,8 +203,11 @@ fn states_of(page: &Page, node: &AccessNode) -> Vec<State> {
     add(node.role == Role::ListItem, &[State::Selectable]);
     add(node.selected, &[State::Selected]);
     add(page.focus() == Some(node.id), &[State::Focused]);
-    add(is_toggled(node).is_some(), &[State::Checkable]);
-    add(is_toggled(node) == Some(true), &[State::Checked]);
+    let is_tab = node.role == Role::Tab;
+    add(is_toggled(node).is_some() && !is_tab, &[State::Checkable]);
+    add(is_toggled(node) == Some(true) && !is_tab, &[State::Checked]);
+    add(is_tab, &[State::Selectable]);
+    add(is_tab && is_toggled(node) == Some(true), &[State::Selected]);
     add(is_toggled(node) == Some(true) && node.role == Role::Switch, &[State::Pressed]);
     add(is_input(node), &[State::Editable, State::SelectableText]);
     add(node.role == Role::TextField, &[State::SingleLine]);
@@ -205,6 +215,8 @@ fn states_of(page: &Page, node: &AccessNode) -> Vec<State> {
     add(node.role == Role::Dialog, &[State::Modal]);
     add(node.role == Role::Slider, &[State::Horizontal]);
     add(node.role == Role::PopUpButton, &[State::Expandable, State::HasPopup]);
+    add(node.expanded.is_some(), &[State::Expandable]);
+    add(node.expanded == Some(true), &[State::Expanded]);
     states
 }
 

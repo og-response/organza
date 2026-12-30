@@ -5,7 +5,7 @@ use std::ffi::CString;
 
 use organza::{Key, Menu, MenuItem};
 
-use crate::sys::appkit::{NSApplication, NSEventModifierFlags, NSMenu, NSMenuItem};
+use crate::sys::appkit::{NSEventModifierFlags, NSMenu, NSMenuItem};
 use crate::sys::foundation::NSString;
 use crate::sys::{MainThreadMarker, Retained, Sel, selector};
 
@@ -73,11 +73,6 @@ pub fn is_own_key(key: &Key) -> bool {
         [APP, EDIT, WINDOW].into_iter().flatten().any(|item| item.key == text && item.modifiers.flags() == flags)
     };
     equivalent(key).is_some_and(has)
-}
-
-/// Shows the menu bar: [`build_bar`] as the application's main menu.
-pub fn install(mtm: MainThreadMarker, app: &NSApplication, title: &str, menus: &[Menu]) {
-    app.set_main_menu(Some(&build_bar(mtm, title, menus)));
 }
 
 /// The menu bar, without showing it: the app menu, named `title`, then Edit,

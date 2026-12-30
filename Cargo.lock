@@ -189,6 +189,7 @@ dependencies = [
  "organza-linux",
  "organza-macos",
  "organza-shell",
+ "organza-web",
  "organza-widgets",
  "organza-windows",
 ]
@@ -242,6 +243,15 @@ version = "0.1.0"
 dependencies = [
  "organza",
  "unicode-bidi",
+]
+
+[[package]]
+name = "organza-web"
+version = "0.1.0"
+dependencies = [
+ "naga",
+ "organza",
+ "organza-shell",
 ]
 
 [[package]]

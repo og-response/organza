@@ -1,0 +1,413 @@
+/// The showcase of `organza-perf`, rebuilt on Blood's `ui`: a toolbar, a sidebar of 245 pages, a
+/// page header, a page (24 sections of components, a 5,000-row table or a 5,000-message list) and
+/// a status bar. The same sizes, colours, texts, counts and timers, so that a frame has the same
+/// work to do. Every region that can stay is a memo, as the UI guide advises.
+namespace perf
+
+pub const VIEW_W: f32 = 1280.0
+pub const VIEW_H: f32 = 820.0
+pub const TABLE_ROWS: u64 = 5000
+pub const MESSAGES: u64 = 5000
+pub const PAGE_BUTTON: u64 = 9
+pub const PAGE_TABLE: u64 = 16
+pub const PAGE_LIST: u64 = 28
+pub const PAGE_WORK: u64 = 244
+
+@derive(Copy, Eq)
+pub enum Scene { Spinner, ScrollSidebar, ScrollPage, ScrollTable, RefreshTable, ScrollList, WorkspaceQuotes, WorkspaceScroll, WorkspaceHover }
+
+@derive(Copy, Eq, Show)
+pub enum Msg { Noop, Refresh, Unread, Sample, Quotes }
+
+@derive(Copy)
+pub struct Pal {
+    background: ui.Color, foreground: ui.Color, muted: ui.Color, muted_fg: ui.Color
+    border: ui.Color, input: ui.Color, sidebar: ui.Color, sidebar_accent: ui.Color
+    accent: ui.Color, secondary: ui.Color, secondary_hover: ui.Color
+    primary: ui.Color, primary_fg: ui.Color, stripe: ui.Color
+    success: ui.Color, danger: ui.Color, danger_fg: ui.Color, avatar_fg: ui.Color, build: ui.Color
+}
+
+fn rgb(c: u32) -> ui.Color { ui.Color.from_rgb(c, 1.0) }
+
+pub fn Pal.dark() -> Pal {
+    Pal {
+        background: rgb(0x0a0a0au32), foreground: rgb(0xfafafau32), muted: rgb(0x1c1c1fu32), muted_fg: rgb(0xa1a1aau32)
+        border: rgb(0x27272au32), input: rgb(0x3f3f46u32), sidebar: rgb(0x111113u32), sidebar_accent: rgb(0x232326u32)
+        accent: rgb(0x1c1c1fu32), secondary: rgb(0x27272au32), secondary_hover: rgb(0x3f3f46u32)
+        primary: rgb(0xfafafau32), primary_fg: rgb(0x18181bu32), stripe: ui.Color.over_srgb(rgb(0x0a0a0au32), rgb(0x808080u32), 0.05)
+        success: rgb(0x4ade80u32), danger: rgb(0xf87171u32), danger_fg: rgb(0x0a0a0au32)
+        avatar_fg: rgb(0xffffffu32), build: rgb(0x2563ebu32)
+    }
+}
+
+pub struct Stock { symbol: str, name: str, price: f64, change: f64, volume: u64, high: f64, low: f64, rev: u64 }
+pub struct Mail { author: str, initials: str, hue: f32, time: str, body: str }
+pub struct PageGroup { title: str, first: u64, end: u64 }
+
+pub struct App {
+    scene: Scene
+    pal: Pal
+    page: u64
+    names: Vec<str>
+    groups: Vec<PageGroup>
+    title: str
+    description: str
+    unread: u64
+    rows: Vec<Stock>
+    tick: u64
+    table: ui.VList
+    mails: Vec<Mail>
+    list: ui.VList
+    work: Work
+    streaming: bool
+    refreshing: bool
+    spinning: bool
+    frames: u64
+    sampled: u64
+    samples: u64
+    fps: u64
+    started_ns: u64
+}
+
+pub fn components() -> Vec<str> {
+    [
+        "Accordion", "Alert", "Avatar", "Badge", "Breadcrumb", "Button", "Calendar", "Card", "Checkbox", "Clipboard",
+        "Collapsible", "Combobox", "DataTable", "DatePicker", "Dialog", "Dropdown", "Editor", "Form", "GroupBox", "Icon",
+        "Image", "Input", "Kbd", "Label", "List", "Menu", "Notification", "NumberInput", "Pagination", "Popover",
+        "Progress", "Radio", "Rating", "Resizable", "Scrollbar", "Select", "Separator", "Settings", "Sheet", "Sidebar",
+        "Skeleton", "Slider", "Spinner", "Switch", "Table", "Tabs", "Tag", "Tooltip",
+    ]
+}
+
+priv fn add_group(mut names: Vec<str>, mut groups: Vec<PageGroup>, title: str, move pages: Vec<str>) {
+    let first = names.len()
+    for p in pages { names.push(p.clone()) }
+    groups.push(PageGroup { title: title.clone(), first, end: names.len() })
+}
+
+pub fn make_rows() -> Vec<Stock> {
+    let rows = Vec.with_capacity<Stock>(TABLE_ROWS)
+    for ix in 0..TABLE_ROWS {
+        let price = 10.0 + (ix * 37 % 1000).to_f64() / 7.0
+        rows.push(Stock {
+            symbol: "S${pad4(ix)}", name: "Company ${ix}", price, change: 0.0
+            volume: (ix * 7919) % 1000000, high: price * 1.05, low: price * 0.95, rev: 0
+        })
+    }
+    rows
+}
+
+pub fn pad4(n: u64) -> str {
+    if n < 10 { "000${n}" } else if n < 100 { "00${n}" } else if n < 1000 { "0${n}" } else { "${n}" }
+}
+
+pub fn pad2(n: u64) -> str { if n < 10 { "0${n}" } else { "${n}" } }
+
+pub fn make_mails() -> Vec<Mail> {
+    let authors: Vec<str> = ["Jason Lee", "Ada Byron", "Zhang Yi", "Mira Kant", "Theo Rust"]
+    let initials: Vec<str> = ["JL", "AB", "ZY", "MK", "TR"]
+    let sentences: Vec<str> = [
+        "The table scrolls smoothly now.",
+        "Retained views keep what did not change from the last frame, so a frame only pays for what moved.",
+        "Could you check the sidebar as well?",
+        "I measured it with the showcase: most of the time goes to laying out text that did not change, which the new measurement cache skips.",
+        "Looks good to me.",
+        "Scrolling a long page moves every view in it, and each of them is built again where it lands.",
+    ]
+    let out = Vec.with_capacity<Mail>(MESSAGES)
+    for ix in 0..MESSAGES {
+        let a = ix * 7 % 5
+        let body = ""
+        for n in 0..(1 + ix * 11 % 4) {
+            if n > 0 { body.push(" ") }
+            body.push(sentences[(ix + n * 5) % 6])
+        }
+        out.push(Mail {
+            author: authors[a].clone(), initials: initials[a].clone(), hue: a.to_f32() / 5.0
+            time: "${pad2(9 + ix / 60 % 12)}:${pad2(ix % 60)}", body: move body
+        })
+    }
+    out
+}
+
+/// A column of `n` rows, each `h` points tall until layout measures it.
+priv fn vlist(n: u64, h: f32, view: f32, over: f32) -> ui.VList {
+    let heights: Vec<i64> = [ui.engine.units(h) for _ in 0..n]
+    let heads: Vec<bool> = [false for _ in 0..n]
+    ui.VList.from(n, 0, heights, heads, view, over)
+}
+
+pub fn App.new(scene: Scene, over: f32) -> App {
+    let names: Vec<str> = []
+    let groups: Vec<PageGroup> = []
+    add_group(mut names, mut groups, "Chat", ["Allsum chat"])
+    add_group(mut names, mut groups, "Getting started", ["Introduction", "Installation", "Theming"])
+    add_group(mut names, mut groups, "Components", components())
+    let more: Vec<str> = ["Recipes", "Patterns", "Layouts", "Accessibility"]
+    let lower: Vec<str> = ["recipes", "patterns", "layouts", "accessibility"]
+    for g in 0..4u64 {
+        let pages: Vec<str> = ["${c} ${lower[g]}" for c in components()]
+        add_group(mut names, mut groups, more[g], move pages)
+    }
+    add_group(mut names, mut groups, "Applications", ["Trading workspace"])
+    let page = match scene {
+        .ScrollTable | .RefreshTable => PAGE_TABLE
+        .ScrollList => PAGE_LIST
+        .WorkspaceQuotes | .WorkspaceScroll | .WorkspaceHover => PAGE_WORK
+        _ => PAGE_BUTTON
+    }
+    let title = names[page].clone()
+    let description = if page == PAGE_TABLE { "A virtualized table of quotes that a timer keeps updating." }
+        else if page == PAGE_LIST { "A conversation of messages of different heights, in a gpui::list." }
+        else if page == PAGE_WORK { "Docked market panels, every one subscribed to a feed of streaming quotes." }
+        else { "Examples of ${title}, in sections of components." }
+    App {
+        scene, pal: Pal.dark(), page, names: move names, groups: move groups, title: move title, description: move description
+        unread: 3, rows: make_rows(), tick: 0, table: vlist(TABLE_ROWS, 32.0, 547.0, over)
+        mails: make_mails(), list: vlist(MESSAGES, 80.0, 660.0, 200.0)
+        work: Work.new(if scene is .WorkspaceQuotes { 16 } else { 8 }, over), streaming: page == PAGE_WORK
+        refreshing: scene is .RefreshTable, spinning: scene is .Spinner
+        frames: 0, sampled: 0, samples: 0, fps: 0, started_ns: std.perf.now_ns()
+    }
+}
+
+/// Changes a third of the first 2,000 rows.
+pub fn App.refresh(mut s: App) {
+    s.tick = s.tick + 1
+    let tick = s.tick
+    let ix: u64 = (3 - tick % 3) % 3
+    while ix < 2000 {
+        let delta = (((ix * 13 + tick * 7) % 21).to_f64() - 10.0) / 100.0
+        let price = std.f64.max(s.rows[ix].price + delta, 0.01)
+        s.rows[ix].price = price
+        s.rows[ix].change = delta
+        s.rows[ix].volume = s.rows[ix].volume + ix % 50
+        s.rows[ix].high = std.f64.max(s.rows[ix].high, price)
+        s.rows[ix].low = std.f64.min(s.rows[ix].low, price)
+        s.rows[ix].rev = tick
+        ix = ix + 3
+    }
+}
+
+pub fn on(mut s: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match msg {
+        .Noop => ()
+        .Refresh => { s.refresh(); cmds.after(std.time.Duration { ns: 33000000 }, Msg.Refresh) }
+        .Quotes => { s.work.tick(); cmds.after(std.time.Duration { ns: 16000000 }, Msg.Quotes) }
+        .Unread => { s.unread = s.unread + 1; cmds.after(std.time.Duration { ns: 2000000000 }, Msg.Unread) }
+        .Sample => {
+            s.fps = (s.frames - s.sampled) * 2
+            s.sampled = s.frames
+            s.samples = s.samples + 1
+            cmds.after(std.time.Duration { ns: 500000000 }, Msg.Sample)
+        }
+    }
+    cmds
+}
+
+// Fonts: text-xs, text-sm and text-xl with GPUI's line height, 1.618 of the size.
+fn font(pt: f32, line: f32, face: u8) -> ui.Font {
+    ui.Font { line_height: line, trim_line_height: false, tabular_digits: true, ..ui.Font.sized(pt, face) }
+}
+fn xs(face: u8) -> ui.Font { font(12.0, 19.4, face) }
+fn sm(face: u8) -> ui.Font { font(14.0, 22.65, face) }
+
+fn ink(f: ui.Font, c: ui.Color) -> ui.Style { ui.Style { font: f, color: .Some(c) } }
+fn ink_right(f: ui.Font, c: ui.Color) -> ui.Style { ui.Style { font: f, color: .Some(c), text_align: .Some(.Right) } }
+fn fill(c: ui.Color, radius: f32) -> ui.Style { ui.Style { bg: .Some(c), radius } }
+
+/// A line across the open group's bottom edge.
+fn line_below(mut v: ui.View<Msg>, w: f32, h: f32, c: ui.Color) {
+    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: 0.0, y: h - 1.0, w, h: 1.0 }, fill: c })
+}
+fn line_above(mut v: ui.View<Msg>, w: f32, c: ui.Color) {
+    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: 0.0, y: 0.0, w, h: 1.0 }, fill: c })
+}
+
+pub fn draw(s: App, mut v: ui.View<Msg>) {
+    let root = v.style(ui.Style { bg: .Some(s.pal.background) })
+    v.col("root", ui.Box { style: root, h: .Fill }, |mut v| {
+        toolbar(s, mut v)
+        v.row("mid", ui.Box { h: .Fill }, |mut v| {
+            sidebar(s, mut v)
+            v.col("main", ui.Box { h: .Fill }, |mut v| {
+                header(s, mut v)
+                match s.page {
+                    PAGE_TABLE => table(s, mut v)
+                    PAGE_LIST => mail_list(s, mut v)
+                    PAGE_WORK => workspace(s, mut v)
+                    _ => page(s, mut v)
+                }
+            })
+        })
+        status(s, mut v)
+    })
+}
+
+fn switch_track(p: Pal, on: bool, mut v: ui.View<Msg>) {
+    let track = v.style(ui.Style { bg: .Some(if on { p.primary } else { p.input }), radius: 8.0, pad: ui.Insets.all(2.0) })
+    let knob = v.style(fill(if on { p.primary_fg } else { p.background }, 6.0))
+    v.row("track", ui.Box { style: track, w: .Fixed(28.0), h: .Fixed(16.0), justify: if on { .End } else { .Start } }, |mut v| {
+        v.rect("knob", ui.Box { style: knob, w: .Fixed(12.0), h: .Fixed(12.0) })
+    })
+}
+
+fn toolbar_switch(p: Pal, key: str, label: str, on: bool, mut v: ui.View<Msg>) {
+    let st = v.style(ui.Style { radius: 6.0, hover_bg: .Some(p.accent), pad: ui.Insets.xy(4.0, 0.0) })
+    let text = v.style(ink(sm(ui.FACE_REGULAR), p.foreground))
+    v.row(key, ui.Box { style: st, w: .Hug, h: .Fixed(24.0), gap: 8.0, align: .Center }, |mut v| {
+        v.on_click(Msg.Noop)
+        switch_track(p, on, mut v)
+        v.text("label", label, text)
+    })
+}
+
+fn toolbar(s: App, mut v: ui.View<Msg>) {
+    let p = s.pal
+    v.row("toolbar", ui.Box { h: .Fixed(40.0), gap: 16.0, align: .Center, pad: ui.Insets.xy(16.0, 0.0) }, |mut v| {
+        line_below(mut v, VIEW_W, 40.0, p.border)
+        if v.begin_memo("badge", 0) is .Some(m) {
+            let st = v.style(ui.Style { bg: .Some(p.build), radius: 6.0, pad: ui.Insets.xy(8.0, 0.0) })
+            let text = v.style(ink(sm(ui.FACE_MEDIUM), p.avatar_fg))
+            v.row("build", ui.Box { style: st, w: .Hug, h: .Fixed(24.0), align: .Center }, |mut v| { v.text("t", "Blood", text) })
+            v.end_memo(move m)
+        }
+        if s.spinning {
+            // A stroke that drifts is painted again each frame with no call to `draw`.
+            v.canvas("spinner", ui.Size { w: 12.0, h: 12.0 }, |mut c, _| {
+                let dot = ui.canvas.StrokeStyle { width: 12.0, caps: ui.CAP_ROUND, drift: .Breathe { period_ns: 800000000, low: 0.2 }, ..ui.canvas.StrokeStyle.plain(p.foreground) }
+                c.line(ui.canvas.Pt { x: 5.99, y: 6.0 }, ui.canvas.Pt { x: 6.01, y: 6.0 }, dot)
+            })
+        }
+        if v.begin_memo("rest", if s.refreshing { 1 } else { 0 }) is .Some(m) {
+            toolbar_rest(s, mut v)
+            v.end_memo(move m)
+        }
+    })
+}
+
+fn toolbar_rest(s: App, mut v: ui.View<Msg>) {
+    let p = s.pal
+    let muted = v.style(ink(sm(ui.FACE_REGULAR), p.muted_fg))
+    let bar = v.style(fill(p.border, 0.0))
+    v.spacer("gap", .Fill, .Fixed(1.0))
+    v.row("auto", ui.Box { w: .Hug, gap: 8.0, align: .Center }, |mut v| {
+        v.text("t", "Auto-scroll", muted)
+        let track = v.style(ui.Style { bg: .Some(p.muted), radius: 6.0, pad: ui.Insets.all(2.0) })
+        let on_text = v.style(ink(sm(ui.FACE_MEDIUM), p.foreground))
+        let on_box = v.style(ui.Style {
+            bg: .Some(p.background), radius: 4.0, pad: ui.Insets.xy(8.0, 0.0), shadow_blur: 2.0, shadow_dy: 1.0, shadow_alpha: 0.05
+        })
+        let off_box = v.style(ui.Style { radius: 4.0, pad: ui.Insets.xy(8.0, 0.0) })
+        let selected: u64 = match s.scene {
+            .ScrollSidebar => 1, .ScrollPage => 2, .ScrollTable => 3, .ScrollList => 4, .WorkspaceScroll => 5, _ => 0
+        }
+        let labels: [str; 6] = ["Off", "Sidebar", "Page", "Table", "List", "Watchlist"]
+        v.row("track", ui.Box { style: track, w: .Hug, gap: 2.0 }, |mut v| {
+            for i in 0..6u64 {
+                let on = i == selected
+                v.row_ix(i, ui.Box { style: if on { on_box } else { off_box }, w: .Hug, h: .Fixed(24.0), align: .Center }, |mut v| {
+                    v.on_click(Msg.Noop)
+                    v.text("t", labels[i], if on { on_text } else { muted })
+                })
+            }
+        })
+    })
+    v.rect("bar", ui.Box { style: bar, w: .Fixed(1.0), h: .Fixed(16.0) })
+    toolbar_switch(p, "refresh", "Refresh data", s.refreshing, mut v)
+    toolbar_switch(p, "stream", "Stream quotes", s.streaming, mut v)
+}
+
+fn sidebar(s: App, mut v: ui.View<Msg>) {
+    let p = s.pal
+    let side = v.style(ui.Style { bg: .Some(p.sidebar) })
+    v.col("side", ui.Box { style: side, w: .Fixed(256.0), h: .Fill }, |mut v| {
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: 255.0, y: 0.0, w: 1.0, h: 752.0 }, fill: p.border })
+        let clip = v.style(ui.Style { clip_children: true })
+        v.scroll("pages", ui.Box { style: clip, w: .Fixed(255.0), h: .Fill, pad: ui.Insets { left: 8.0, top: 0.0, right: 8.0, bottom: 16.0 } }, |mut v| {
+            if v.begin_memo("pages", s.page) is .Some(m) {
+                sidebar_groups(s, mut v)
+                v.end_memo(move m)
+            }
+        })
+        if v.begin_memo("foot", s.unread) is .Some(m) {
+            v.col("foot", ui.Box { w: .Fixed(255.0), h: .Fixed(36.4), pad: ui.Insets { left: 16.0, top: 9.0, right: 16.0, bottom: 8.0 } }, |mut v| {
+                line_above(mut v, 255.0, p.border)
+                let st = v.style(ink(xs(ui.FACE_REGULAR), p.muted_fg))
+                v.text("t", "${s.unread} unread", st)
+            })
+            v.end_memo(move m)
+        }
+    })
+}
+
+fn sidebar_groups(s: App, mut v: ui.View<Msg>) {
+    let p = s.pal
+    let title = v.style(ink(xs(ui.FACE_MEDIUM), p.muted_fg))
+    let row = v.style(ui.Style { radius: 6.0, pad: ui.Insets.xy(8.0, 0.0), hover_bg: .Some(p.sidebar_accent.with_alpha(0.6)) })
+    let row_on = v.style(ui.Style { radius: 6.0, pad: ui.Insets.xy(8.0, 0.0), bg: .Some(p.sidebar_accent) })
+    let text = v.style(ink(sm(ui.FACE_REGULAR), p.foreground))
+    let text_on = v.style(ink(sm(ui.FACE_MEDIUM), p.foreground))
+    for g in 0..s.groups.len() {
+        v.col_ix(g, ui.Box { gap: 2.0 }, |mut v| {
+            v.col("title", ui.Box { pad: ui.Insets { left: 8.0, top: 16.0, right: 8.0, bottom: 4.0 } }, |mut v| { v.text("t", s.groups[g].title, title) })
+            for i in s.groups[g].first..s.groups[g].end {
+                let on = i == s.page
+                v.row_ix(i, ui.Box { style: if on { row_on } else { row }, h: .Fixed(28.0), align: .Center }, |mut v| {
+                    v.on_click(Msg.Noop)
+                    v.text("t", s.names[i], if on { text_on } else { text })
+                })
+            }
+        })
+    }
+}
+
+fn header(s: App, mut v: ui.View<Msg>) {
+    let p = s.pal
+    if v.begin_memo("head", s.page) is .Some(m) {
+        v.col("head", ui.Box { h: .Fixed(92.0), gap: 4.0, pad: ui.Insets.xy(24.0, 16.0) }, |mut v| {
+            line_below(mut v, 1024.0, 92.0, p.border)
+            let title = v.style(ink(font(20.0, 32.36, ui.FACE_SEMIBOLD), p.foreground))
+            let desc = v.style(ink(sm(ui.FACE_REGULAR), p.muted_fg))
+            v.text("title", s.title, title)
+            v.text("desc", s.description, desc)
+        })
+        v.end_memo(move m)
+    }
+}
+
+fn status_field(key: str, label: str, w: f32, value: str, unit: str, muted: ui.StyleId, fg: ui.StyleId, mut v: ui.View<Msg>) {
+    v.row(key, ui.Box { w: .Hug, gap: 4.0, align: .Center }, |mut v| {
+        v.text("l", label, muted)
+        v.text_box("v", value, .Fixed(w), .Hug, fg)
+        if unit.len() > 0 { v.text("u", unit, muted) }
+    })
+}
+
+fn status(s: App, mut v: ui.View<Msg>) {
+    let p = s.pal
+    if v.begin_memo("status", s.samples) is .Some(m) {
+        let st = v.style(ui.Style { bg: .Some(p.sidebar) })
+        v.row("status", ui.Box { style: st, h: .Fixed(28.0), gap: 12.0, align: .Center, pad: ui.Insets.xy(16.0, 0.0) }, |mut v| {
+            line_above(mut v, VIEW_W, p.border)
+            let muted = v.style(ink(xs(ui.FACE_REGULAR), p.muted_fg))
+            let name = v.style(ink(xs(ui.FACE_REGULAR), p.foreground))
+            let fg = v.style(ink_right(xs(ui.FACE_REGULAR), p.foreground))
+            let bar = v.style(fill(p.border, 0.0))
+            v.text("name", "Blood", name)
+            v.rect("b1", ui.Box { style: bar, w: .Fixed(1.0), h: .Fixed(12.0) })
+            status_field("fps", "FPS", 28.0, "${s.fps}", "", muted, fg, mut v)
+            status_field("cpu", "CPU", 32.0, "${s.samples % 90}%", "", muted, fg, mut v)
+            status_field("main", "Main thread", 32.0, "${s.samples % 80}%", "", muted, fg, mut v)
+            status_field("p", "P-cores", 32.0, "${s.samples % 70}%", "", muted, fg, mut v)
+            status_field("mem", "Memory", 40.0, "${s.samples % 60}", "MB", muted, fg, mut v)
+            v.rect("b2", ui.Box { style: bar, w: .Fixed(1.0), h: .Fixed(12.0) })
+            status_field("frame", "Frame", 40.0, "0.${pad2(s.samples % 100)}", "ms", muted, fg, mut v)
+            status_field("laid", "Laid out", 40.0, "${s.samples}.0", "", muted, fg, mut v)
+            status_field("enc", "Encoded", 48.0, "${s.frames % 1000}", "", muted, fg, mut v)
+            status_field("patch", "Patched", 32.0, "${s.samples}.5", "", muted, fg, mut v)
+        })
+        v.end_memo(move m)
+    }
+}

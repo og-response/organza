@@ -329,6 +329,18 @@ fn a_text_cut_in_its_middle_is_drawn_as_its_start_and_its_end_around_an_ellipsis
 }
 
 #[test]
+fn a_text_cut_at_its_start_is_drawn_as_its_end_after_an_ellipsis() {
+    looks_like(text("a-long-name.txt").truncate_start(), 50., "…-name.txt");
+    looks_like(text("a-long-name.txt").truncate_start(), 75., "a-long-name.txt");
+    looks_like(text("one\ntwo.txt").truncate_start(), 50., "one…");
+    // The nearer one wins.
+    let inside = ui(div().w(40.).truncate_start().child(text("abcdefghij").text_size(10.).truncate_middle()));
+    let written = ui(div().w(40.).child(text("abcd…hij").text_size(10.).whitespace_nowrap()));
+    let glyphs = |u: &Ui| all_instances(u).iter().map(|i| (i.rect, i.data)).collect::<Vec<_>>();
+    assert_eq!(glyphs(&inside), glyphs(&written));
+}
+
+#[test]
 fn a_text_cut_in_its_middle_shows_as_much_in_a_box_that_is_as_wide_as_it() {
     for w in 10..70 {
         let label = || text("a bcdefgh ij.txt").text_size(10.).truncate_middle();

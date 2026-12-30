@@ -1,0 +1,9 @@
+date: 2026-12-29T21:40:21Z
+cpu: AMD EPYC 9V45 96-Core Processor
+threads: 4
+memory: 15 GB
+linux: Ubuntu 24.04.5 LTS, kernel 7.0.0-1020-azure
+session: ?, DISPLAY=:99, WAYLAND_DISPLAY=
+gpu: llvmpipe (LLVM 20.1.2, 256 bits)
+rounds: 3, frames per scenario: 240, warm-up: 30
+organza: 7bfd57a

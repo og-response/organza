@@ -9,8 +9,53 @@ All notable changes to Organza are listed here. The format follows
 The first public release. What it has is in [README.md](README.md#what-it-has)
 and [ROADMAP.md](ROADMAP.md#done).
 
+- A page that follows from its state: `View`, whose `draw` describes a part of the page, and `View::on`, `on_value`, `on_text`
+  and `update`, which change the state. Only the nodes that differ are changed. New for that: `El::key` for the rows of a list,
+  `Local` with `El::local` for what a widget remembers, `Lasting` with `Local::of` and `El::keep_children` for larger widgets,
+  and `Ui::changes_view`. All widgets go on where they were when a view draws them again. The setters stay as they are.
+- A combobox closes its list also when the focus came to it and left again between two frames.
 - Text that is not in an input can be selected with the mouse and copied: `El::selectable`, `El::unselectable`,
   `Ui::selected_text`, `Ui::select_text`, `Ui::clear_text_selection`, `Ui::copy_text`.
+- Eight more widgets: `Theme::tabs`, `Theme::segmented`, `Theme::radio_group`, `Theme::progress` with `Theme::spinner`,
+  `Theme::accordion` with `Theme::disclosure`, `Theme::open_popover`, `Theme::open_drawer` and `Theme::toasts`. None asks
+  for a frame at rest but the spinner, which asks for twelve a second.
+- Widgets for apps with data: `Theme::table` with sorting and column widths, `Theme::tree`, `Theme::combobox`,
+  `Theme::number_field`, `Theme::calendar` and `Theme::date_picker` with `Date` and `CalendarOptions`, `Theme::split_row`
+  and `Theme::split_column`, and `Theme::open_palette`, a command palette. The rows of a table, a tree, a combobox and a
+  palette are nodes only while they are in view.
+- Eleven small widgets: `Theme::icon_button`, `Theme::text_area`, `Theme::card` with `Theme::group_box`, `Theme::divider`,
+  `Theme::avatar`, `Theme::badge`, `Theme::key_cap`, `Theme::meter`, `Theme::skeleton`, `Theme::callout` and
+  `Theme::empty_state`. `Tone` says what a badge or a callout is about. None asks for a frame at rest.
+- A program for shipping is smaller: 1.22 MB in place of 1.66 MB on macOS for `organza-perf`, and 1.70 MB in place of 2.49 MB
+  on Linux. The guide has the [settings](docs/GUIDE.md#a-smaller-program-file).
+- Markdown is read in about a third less time.
+- `WindowOptions::max_fps` gives the rate that it says: a frame that came a little late no longer moves all later ones.
+- On macOS 14 and later a long animation wakes the program about once a frame, and not twice: Metal's own display link
+  paces it.
+- Organza in a browser: new crate `organza-web`, which `organza-desktop` is when an app is built for `wasm32-wasip1`.
+  WebGPU draws the page in a canvas.
+- Organza on iOS and on Android: `organza-desktop` built for them fills the screen of a phone or a tablet. Metal draws
+  there in `organza-macos`, and Vulkan in `organza-linux`. Used in the simulators, not yet on a real phone.
+- Screen readers in a browser, on iOS and on Android: VoiceOver, TalkBack and the screen reader next to a browser find the
+  page, press, and set sliders. The page scrolls along with them. New for that: `Ui::access_show`,
+  `Ui::access_scroll` and `Ui::seen_bounds`, and in `organza_shell` `access::Wish` with `access::grant`, and `AccessBytes`.
+- Fingers: `organza_shell::Touch` and `Shell::touch` scroll, throw, click, drag and press the second button.
+  `Ui::drags_at` says whether a press at a place would start a drag.
+- `organza_shell::text::drawn`: the text of a system that measures and draws whole texts, as a browser and Android do.
+- Notifications of the system on macOS, Windows and Linux: `Ui::notify`, `Ui::notify_with`, whose closure runs on a
+  click, and `Notification`. `Ui::bring_window_to_front` shows the window before all others.
+- More windows than one on macOS, Windows and Linux: `Ui::open_window`, `Ui::in_window`, which runs a closure on the page
+  of another window, `Ui::window_id`, and `on_window` for other threads. The program ends with its last window.
+- `Theme::rolling_number`: a number whose digits roll to their next value.
+- `El::line_height_times`: the distance between lines as a share of the size of the text.
+- `Theme` has two more colours, `warning` and `success`: code that writes a `Theme` out field by field names them.
+- A field without a name of its own has that of the box around it for screen readers, so `access_label` on a combobox or
+  a number field names it. A `Status` whose words change is said again.
+- `Ui::after` and `Ui::stop_timer`: a timer of one node, for which the platform sleeps. `Ui::set_tab_index` changes where
+  Tab stops.
+- Six more roles for screen readers, `TabList`, `Tab`, `RadioGroup`, `RadioButton`, `Progress` and `Status`, and
+  `El::access_expanded` for what opens and closes. A new `Status` is said when it comes. `Access` and `AccessNode` have
+  the new field `expanded`, and a `match` on `Role` has six more cases.
 - New crate `organza-markdown`: Markdown with code colours and tables, updated block by block while it streams in.
 - `El::enter_submits`: Enter submits a multi-line input, and Shift-Enter inserts a newline (`EditCommand::LineBreak`).
 - `VirtualList` keeps the view still when rows above it are not as high as estimated, and a jump builds only the
@@ -30,6 +75,20 @@ and [ROADMAP.md](ROADMAP.md#done).
 - `WindowOptions::fit_screen`: a window larger than the main screen opens maximized, in `organza-desktop`.
 - `El::hover_bg_gradient`, `El::active_bg_gradient` and `El::active_border_color`: more of a state's own paint.
 - `Ui::set_zoom`: the zoom of the whole page, in `organza-desktop`.
+- `skills/organza`: a skill for AI agents that write apps with Organza, and `AGENTS.md` for those that change Organza itself.
+- A frame on macOS leaves out what is scrolled out of view and draws each plain panel once: 4 to 15 % less GPU time at
+  Retina scale in eight of the nine scenes of `organza-perf` for the second alone.
+- Nineteen more shapes of the pointer, such as `Cursor::ResizeNwse`, `Cursor::Copy`, `Cursor::Wait` and `Cursor::Hidden`,
+  and `Cursor::ALL`. A `match` on `Cursor` has as many more cases.
+- `El::truncate_start` puts the "…" of a text that does not fit at its start, so that its end stays in view.
+- On macOS 14 the pointer over a border that resizes ended the program: its two shapes came with macOS 15.
+- On Linux without the frame clock of the display server, the time to draw a frame was added to the wait for the next
+  one, so an animation ran at 56 to 59 frames a second and not at 60.
+- On Windows without a video card a scrolled list draws only the strip that came into view, where it drew up to twice its
+  height, and a scrolled table moves its pixels, where it was drawn whole in every frame.
+- `Value` in `organza-widgets`: the app reads and sets a checkbox, a switch, a slider or a select from outside it.
+- `El::items_baseline` lines texts up on the baseline of their first line. It lined up the bottoms of their boxes.
+- A PNG of a picture with no transparent pixel has no alpha channel, so the file is smaller.
 - `WindowOptions::fonts` and `Text::with_app_fonts`: fonts the app ships, with the system's fonts for what they lack.
 - `organza-desktop` draws a named family at its nearest weight when it lacks the one asked for, not with another family.
 - Several shadows on one element, in the order of CSS, and inset ones: `El::shadows`, `El::hover_shadows`,
@@ -54,6 +113,8 @@ and [ROADMAP.md](ROADMAP.md#done).
   renderer of its own follows `DrawItem::turn` and `DrawItem::cut`.
 - A frame on macOS takes less GPU time, 28 to 45 % in the nine scenes of `organza-perf`: the middles of opaque boxes
   are drawn first, and nothing under them is shaded.
+- A frame on macOS leaves out what its clip hides, chooses the shader for each run of what is left, and shades only the
+  drawn part of an arc: 3 to 12 % less GPU time in eight of the nine scenes of `organza-perf` on a Retina display.
 - `organza-macos` calls the system through its own declarations, without `objc2` and the crates it needs. An app that
   gives `Renderer` its own layer or device uses `CAMetalLayer`, `MTLDevice` and `Retained` of `organza_macos`.
 - An exception that AppKit raises while it calls Organza is reported with its name and reason, as in any app.
@@ -68,6 +129,16 @@ and [ROADMAP.md](ROADMAP.md#done).
   Text has shown it how a font does it. The glyphs and their places are those of Core Text to the last bit, and a new
   text of this kind makes no call into the system. New module `organza::font_tables`.
 - The caret stops blinking, shown, ten seconds after the last edit or move.
+- The rows of a `VirtualList` and the cells of a `VirtualGrid` more than 4 million pixels down are drawn as the first
+  ones are. Their texts could stand a pixel lower. A list of rows whose height is no whole number keeps its length: one
+  of 100,000 rows of 43.3 px lost 2,800 px at the first frame.
+- `El::selection_color`: the fill behind selected text, in an input and on a page. A `Theme::text_field` has the focus
+  colour of the theme there, where it had a blue in every theme.
+- `El::on_focus_visible`: called when the focus begins to show in a node and when that ends. `Ui::used_keyboard` says
+  whether the last press was of a key. A `Theme::tooltip` shows for the keyboard focus too, and the first widget of a
+  `Theme::open_dialog` and the options of a `Theme::select` show the focus when a key opened them.
+- The chosen option of a `Theme::select` has a check mark in the menu. It had the fill of the option under the pointer.
+- The colour of a `Theme::switch` eases along with its knob.
 - A wake time holds until a frame reaches it. The caret of an input blinks in a window that does nothing else; on macOS
   an earlier frame or an open panel no longer ends the wait of `Ui::wake_at`, a minimized window runs its frames too,
   and `on_main` can ask for a frame that is drawn only if something changes. A platform calls `Ui::start_frame` at the

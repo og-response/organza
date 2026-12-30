@@ -1,8 +1,16 @@
-//! Buttons: a label in a box that is clicked by a press, Enter or Space.
+//! Buttons: a label or an icon in a box that is clicked by a press, Enter or Space.
 
-use organza::{Color, Cursor, El, Role, div, text};
+use organza::text::TextStyle;
+use organza::{Color, Cursor, El, IconId, Role, div, icon, text};
 
 use crate::Theme;
+
+/// The padding above and below the label, in logical pixels.
+const PADDING: f32 = 8.;
+/// The border's width, in logical pixels.
+const BORDER: f32 = 1.;
+/// The side of the icon in an icon button.
+const ICON: f32 = 18.;
 
 impl Theme {
     /// A button with `label`, centred when the button is wider than the label.
@@ -24,8 +32,31 @@ impl Theme {
         )
     }
 
-    /// The box both buttons share, filled and inked as given.
+    /// A square button with an icon and no words, as high as a button with a
+    /// label. It has no fill and no border until the pointer is over it; chain
+    /// `bg` and `border_color` for one that stands out. `name` is what a screen
+    /// reader says, such as "Close". For people who see it, wrap it in a
+    /// [`Theme::tooltip`]. The icon has the text colour, and `text_color` changes it.
+    pub fn icon_button(&self, picture: IconId, name: &str) -> El {
+        let line = TextStyle { size: self.text_size, ..Default::default() }.line_height_px();
+        self.pressable(Color::TRANSPARENT, self.hover, self.pressed, Color::TRANSPARENT)
+            .access_label(name)
+            .flex_shrink_0()
+            .size(line + 2. * (PADDING + BORDER))
+            .text_color(self.text)
+            .child(icon(picture).size(ICON))
+    }
+
+    /// The box of the buttons with a label, filled and inked as given.
     fn button_with(&self, label: &str, fill: Color, ink: Color, hover: Color, pressed: Color, edge: Color) -> El {
+        self.pressable(fill, hover, pressed, edge)
+            .px(14.)
+            .py(PADDING)
+            .child(text(label).text_size(self.text_size).text_color(ink))
+    }
+
+    /// What all buttons share: the states, the edge and the ring of the focus.
+    fn pressable(&self, fill: Color, hover: Color, pressed: Color, edge: Color) -> El {
         div()
             .role(Role::Button)
             .focusable()
@@ -33,16 +64,13 @@ impl Theme {
             .flex()
             .items_center()
             .justify_center()
-            .px(14.)
-            .py(8.)
             .rounded(self.radius)
             .bg(fill)
-            .border(1.)
+            .border(BORDER)
             .border_color(edge)
             .hover_bg(hover)
             .active_bg(pressed)
             .focus_ring(self.focus, 2., 0.)
-            .child(text(label).text_size(self.text_size).text_color(ink))
     }
 }
 
@@ -51,7 +79,7 @@ mod tests {
     use std::cell::Cell;
     use std::rc::Rc;
 
-    use organza::Color;
+    use organza::{Color, Role, div};
 
     use crate::Theme;
     use crate::test_support::*;
@@ -76,6 +104,37 @@ mod tests {
         let (b, t) =
             (ui.bounds(widget(&ui)).expect("laid out"), ui.bounds(child(&ui, widget(&ui), 0)).expect("laid out"));
         assert!((t.x + t.w / 2. - (b.x + b.w / 2.)).abs() < 0.5, "centred across: {t:?} in {b:?}");
+    }
+
+    #[test]
+    fn an_icon_button_is_as_high_as_a_button_and_square_also_in_a_row_with_no_room() {
+        let theme = Theme::light();
+        for room in [300., 20.] {
+            let row = div().w(room).flex_row().items_start();
+            let ui = ui_with(row.child(theme.button("Save")).child(theme.icon_button(an_icon(), "Close")));
+            let size = |index| ui.layout_size(child(&ui, widget(&ui), index)).expect("laid out");
+            assert_eq!((size(1).w, size(1).h), (size(0).h, size(0).h));
+            let (button, icon) = (child(&ui, widget(&ui), 1), child(&ui, child(&ui, widget(&ui), 1), 0));
+            let (outer, inner) = (centre(&ui, button), centre(&ui, icon));
+            assert!((outer.x - inner.x).abs() < 0.5 && (outer.y - inner.y).abs() < 0.5, "{outer:?} {inner:?}");
+        }
+    }
+
+    #[test]
+    fn an_icon_button_has_a_name_and_is_clicked_from_the_keyboard_and_by_a_press() {
+        let (theme, log) = (Theme::light(), Log::default());
+        let mut click = logging(&log);
+        let mut ui = ui_with(theme.icon_button(an_icon(), "Close").on_click(move |ui, _| click(ui, ())));
+        let node = &ui.access_tree()[0];
+        assert_eq!((node.role, node.label.as_str(), node.can_press), (Role::Button, "Close", true));
+        tab(&mut ui);
+        assert!(ring_is(&ui, widget(&ui), theme.focus));
+        key(&mut ui, "enter");
+        key(&mut ui, "space");
+        let b = widget(&ui);
+        click_on(&mut ui, b);
+        assert_eq!(log.borrow().len(), 3);
+        assert_eq!((ui.wants_frame(), ui.next_wake()), (false, None));
     }
 
     #[test]

@@ -1,0 +1,242 @@
+//! What each widget costs, counted: the nodes and instances that it is made of,
+//! and what a use of it does over again. The counts are the same on every
+//! computer, so a change that makes a widget dearer fails here. When a dearer
+//! widget is worth it, change its line of the table in the same commit.
+
+use std::time::{Duration, Instant};
+
+use organza::{El, Menu, MenuItem, NodeId, Ui, div, point};
+
+use crate::test_support::*;
+use crate::{CalendarOptions, Column, Date, DrawerSide, Theme, Tone, TreeItem, Value};
+
+/// The counts of a widget.
+#[derive(Debug, PartialEq, Eq)]
+struct Cost {
+    /// The nodes that it is made of, or that it opens.
+    nodes: usize,
+    /// The instances that the graphics processor gets for it.
+    instances: u32,
+    /// The nodes that a use lays out again, over all of its frames.
+    laid_out: u32,
+    /// The instances that a use writes again, over all of its frames.
+    written: u32,
+    /// The frames that a use asks for, at 60 a second.
+    frames: u32,
+}
+
+/// Runs frames at 60 a second until the page rests, and adds up their work.
+fn work(ui: &mut Ui, start: Instant) -> (u32, u32, u32) {
+    let (mut laid_out, mut written, mut frames) = (0, 0, 0);
+    while ui.wants_frame() {
+        frames += 1;
+        assert!(frames < 100, "it does not come to rest");
+        ui.start_frame(start + Duration::from_micros(16_667) * frames);
+        ui.prepare();
+        let stats = ui.stats();
+        laid_out += stats.nodes_laid_out;
+        written += stats.instances_encoded + stats.patches;
+    }
+    (laid_out, written, frames)
+}
+
+/// The cost of `el`, and of what `act` does with it.
+fn cost(el: El, act: impl FnOnce(&mut Ui, NodeId)) -> Cost {
+    let start = Instant::now();
+    let empty = ui_with(div()).node_count();
+    let mut ui = ui_with(div().w(300.).flex_col().items_start().child(el));
+    ui.start_frame(start);
+    let (nodes, instances) = (ui.node_count() - empty, ui.stats().instances_encoded);
+    // One that fills its rows in its first frame asks for one more.
+    ui.prepare();
+    assert!(!ui.wants_frame(), "it rests from its second frame on");
+    let id = child(&ui, widget(&ui), 0);
+    act(&mut ui, id);
+    let (laid_out, written, frames) = work(&mut ui, start);
+    Cost { nodes, instances, laid_out, written, frames }
+}
+
+/// The cost of what `open` puts over the page.
+fn cost_over(open: impl FnOnce(&mut Ui, NodeId)) -> Cost {
+    let start = Instant::now();
+    let mut ui = ui_with(div().w(80.).h(30.));
+    ui.start_frame(start);
+    let before = ui.node_count();
+    let id = widget(&ui);
+    open(&mut ui, id);
+    let nodes = ui.node_count() - before;
+    let (laid_out, written, frames) = work(&mut ui, start);
+    let instances = (0..ui.layer_slots() as u32)
+        .filter(|&layer| ui.layer_live(layer))
+        .map(|layer| ui.layer_instances(layer).0.len() as u32)
+        .sum();
+    Cost { nodes, instances, laid_out, written, frames }
+}
+
+/// A press at the centre of the node that the path `at` leads to from the widget.
+fn press_on(at: &'static [usize]) -> impl FnOnce(&mut Ui, NodeId) {
+    move |ui, id| {
+        let to = at.iter().fold(id, |id, &index| child(ui, id, index));
+        let pos = centre(ui, to);
+        ui.dispatch(organza::Event::MouseDown { pos });
+        ui.dispatch(organza::Event::MouseUp { pos });
+    }
+}
+
+/// A table of a thousand rows, of which six are in view.
+fn table(t: &Theme) -> crate::Table {
+    t.table([Column::new("One", 100.), Column::new("Two", 100.)], 1000, |row, _| row.to_string())
+}
+
+/// A tree of a thousand rows, of which seven are in view.
+fn tree(t: &Theme) -> crate::Tree {
+    t.tree((0..1000).map(|id| TreeItem::new(id, "One")))
+}
+
+fn date() -> Option<Date> {
+    Date::new(2026, 12, 29)
+}
+
+/// A meter, and a change of its value that takes it past a limit.
+fn cost_of_meter(t: &Theme) -> Cost {
+    let value = Value::new(0.5);
+    cost(t.meter(&value, 0. ..=1., 0. ..=0.8), move |ui, _| value.set(ui, 0.9))
+}
+
+/// A rolling number, and a change of both of its digits.
+fn cost_of_rolling_number(t: &Theme) -> Cost {
+    let value = Value::new(18.);
+    cost(t.rolling_number(&value, |v| format!("{v}")), move |ui, _| value.set(ui, 29.))
+}
+
+fn commands() -> Menu {
+    WORDS.iter().fold(Menu::default(), |menu, word| menu.item(MenuItem::new(*word, |_| {})))
+}
+
+const WORDS: [&str; 3] = ["One", "Two", "Six"];
+
+fn all() -> Vec<(&'static str, Cost)> {
+    let t = Theme::light();
+    let pages = || WORDS.map(|word| (word, div().h(20.)));
+    vec![
+        ("button", cost(t.button("Save"), press_on(&[]))),
+        ("icon button", cost(t.icon_button(an_icon(), "Close"), press_on(&[]))),
+        ("text area", cost(t.text_area("One"), press_on(&[]))),
+        ("checkbox", cost(t.checkbox("One", false, |_, _| {}), press_on(&[]))),
+        ("switch", cost(t.switch(false, |_, _| {}), press_on(&[]))),
+        ("slider", cost(t.slider(0., |_, _| {}), press_on(&[]))),
+        ("select", cost(t.select(&WORDS, 0, |_, _| {}), press_on(&[]))),
+        ("tabs", cost(t.tabs(pages(), 0, |_, _| {}), press_on(&[0, 2]))),
+        ("segmented", cost(t.segmented(&WORDS, 0, |_, _| {}), press_on(&[0, 3]))),
+        ("radio group", cost(t.radio_group(&WORDS, 0, |_, _| {}), press_on(&[2]))),
+        ("progress", cost(t.progress(0.5), |_, _| {})),
+        ("spinner", cost(t.spinner(), |_, _| {})),
+        ("disclosure", cost(t.disclosure("One", div().h(20.), false, |_, _| {}), press_on(&[0]))),
+        ("accordion", cost(t.accordion(pages(), Some(0), |_, _| {}), press_on(&[2, 0]))),
+        ("number field", cost(t.number_field(1., 0. ..=9., 1., |_, _| {}), press_on(&[1, 0]))),
+        ("combobox", cost(t.combobox(&WORDS, 0, |_, _| {}), press_on(&[0]))),
+        ("table", cost(table(&t).el().w(300.).h(200.), press_on(&[1, 0, 0, 2]))),
+        ("tree", cost(tree(&t).el().w(300.).h(200.), press_on(&[0, 0, 2]))),
+        ("split pane", cost(t.split_row(div(), div(), 90., 50. ..=200., |_, _| {}).w(300.).h(50.), press_on(&[2]))),
+        ("calendar", cost(t.calendar(date(), &CalendarOptions::default(), |_, _| {}), press_on(&[2, 9]))),
+        ("date picker", cost(t.date_picker(date(), &CalendarOptions::default(), |_, _| {}), press_on(&[]))),
+        ("card", cost(t.card(), |_, _| {})),
+        ("group box", cost(t.group_box("One"), |_, _| {})),
+        ("divider", cost(t.divider(), |_, _| {})),
+        ("avatar", cost(t.avatar("Ada Lovelace", None), |_, _| {})),
+        ("badge", cost(t.badge("One", Tone::Note), |_, _| {})),
+        ("key cap", cost(t.key_cap(&"n".parse().unwrap()), |_, _| {})),
+        ("meter", cost_of_meter(&t)),
+        ("rolling number", cost_of_rolling_number(&t)),
+        ("skeleton", cost(t.skeleton(), |_, _| {})),
+        ("callout", cost(t.callout(Tone::Warning, "One", "Two"), |_, _| {})),
+        ("empty state", cost(t.empty_state("One", "Two"), |_, _| {})),
+        ("command palette", cost_over(|ui, _| _ = t.open_palette(ui, commands(), "Find"))),
+        ("popover", cost_over(|ui, id| _ = t.open_popover(ui, id, div().h(20.)))),
+        ("dialog", cost_over(|ui, _| _ = t.open_dialog(ui, div().h(20.)))),
+        ("drawer", cost_over(|ui, _| _ = t.open_drawer(ui, DrawerSide::Left, div().h(20.)))),
+        ("toast", cost_over(|ui, _| t.toasts().show(ui, "Saved"))),
+    ]
+}
+
+#[test]
+fn every_widget_costs_what_the_table_says() {
+    let budget = |nodes, instances, laid_out, written, frames| Cost { nodes, instances, laid_out, written, frames };
+    let table = [
+        ("button", budget(2, 6, 0, 1, 1)),
+        ("icon button", budget(2, 3, 0, 1, 1)),
+        ("text area", budget(2, 4, 0, 5, 1)),
+        ("checkbox", budget(4, 5, 2, 4, 1)),
+        ("switch", budget(2, 3, 0, 16, 9)),
+        ("slider", budget(5, 3, 3, 3, 1)),
+        ("select", budget(3, 7, 35, 17, 1)),
+        ("tabs", budget(17, 17, 7, 12, 1)),
+        ("segmented", budget(9, 14, 4, 24, 11)),
+        ("radio group", budget(13, 16, 0, 6, 1)),
+        ("progress", budget(2, 2, 0, 0, 0)),
+        ("spinner", budget(1, 12, 0, 0, 0)),
+        ("disclosure", budget(6, 7, 6, 11, 8)),
+        ("accordion", budget(19, 24, 10, 35, 8)),
+        ("number field", budget(8, 8, 0, 4, 1)),
+        ("combobox", budget(5, 6, 43, 22, 1)),
+        ("table", budget(35, 39, 0, 1, 1)),
+        ("tree", budget(41, 38, 0, 1, 1)),
+        ("split pane", budget(7, 2, 0, 1, 1)),
+        ("calendar", budget(58, 184, 0, 42, 1)),
+        ("date picker", budget(3, 23, 66, 194, 9)),
+        ("card", budget(1, 1, 0, 0, 0)),
+        ("group box", budget(2, 4, 0, 0, 0)),
+        ("divider", budget(1, 1, 0, 0, 0)),
+        ("avatar", budget(2, 3, 0, 0, 0)),
+        ("badge", budget(1, 4, 0, 0, 0)),
+        ("key cap", budget(1, 2, 0, 0, 0)),
+        ("meter", budget(3, 3, 3, 3, 1)),
+        ("rolling number", budget(7, 24, 6, 96, 28)),
+        ("skeleton", budget(1, 1, 0, 0, 0)),
+        ("callout", budget(6, 13, 0, 0, 0)),
+        ("empty state", budget(3, 6, 0, 0, 0)),
+        ("command palette", budget(17, 20, 28, 20, 1)),
+        ("popover", budget(2, 2, 9, 9, 9)),
+        ("dialog", budget(8, 3, 12, 3, 1)),
+        ("drawer", budget(9, 3, 13, 31, 15)),
+        ("toast", budget(3, 7, 4, 16, 11)),
+    ];
+    let all = all();
+    assert_eq!(all.iter().map(|(name, _)| *name).collect::<Vec<_>>(), table.each_ref().map(|(name, _)| *name));
+    for ((name, found), (_, wanted)) in all.into_iter().zip(table) {
+        assert_eq!(found, wanted, "{name}");
+    }
+}
+
+#[test]
+fn a_page_of_every_widget_rests() {
+    let t = Theme::light();
+    let page = div()
+        .flex_col()
+        .child(t.tabs(WORDS.map(|word| (word, div())), 0, |_, _| {}))
+        .child(t.segmented(&WORDS, 0, |_, _| {}))
+        .child(t.radio_group(&WORDS, 0, |_, _| {}))
+        .child(t.progress(0.5))
+        .child(t.accordion(WORDS.map(|word| (word, div())), None, |_, _| {}))
+        .child(t.number_field(1., 0. ..=9., 1., |_, _| {}))
+        .child(t.combobox(&WORDS, 0, |_, _| {}))
+        .child(t.date_picker(date(), &CalendarOptions::default(), |_, _| {}))
+        .child(t.calendar(date(), &CalendarOptions::default(), |_, _| {}))
+        .child(table(&t).el().h(100.))
+        .child(tree(&t).el().h(100.))
+        .child(t.split_row(div(), div(), 90., 50. ..=200., |_, _| {}).h(50.))
+        .child(t.icon_button(an_icon(), "Close"))
+        .child(t.text_area("One"))
+        .child(t.group_box("One").child(t.divider()).child(t.skeleton()))
+        .child(t.avatar("Ada", None))
+        .child(t.badge("One", Tone::Note))
+        .child(t.key_cap(&"n".parse().unwrap()))
+        .child(t.meter(0.5, 0. ..=1., 0. ..=0.8))
+        .child(t.rolling_number(18., |v| format!("{v}")))
+        .child(t.callout(Tone::Note, "One", "Two"))
+        .child(t.empty_state("One", "Two"));
+    let mut ui = ui_with(page);
+    move_to(&mut ui, point(5., 5.));
+    settle(&mut ui);
+    assert_eq!((ui.wants_frame(), ui.next_wake()), (false, None));
+}

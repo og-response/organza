@@ -38,7 +38,7 @@ use crate::renderer::Renderer;
 use crate::sys::poll::{self, Wait};
 use crate::sys::xkb::Held;
 use crate::sys::{vulkan, xcb};
-use crate::window::{Event, Host, Page, Shape, has_room};
+use crate::window::{Event, Host, Page, Shape, has_room, program};
 
 type Wire = wire::Wire<Stream>;
 
@@ -108,6 +108,7 @@ atoms! {
     fullscreen = "_NET_WM_STATE_FULLSCREEN",
     move_resize = "_NET_WM_MOVERESIZE",
     user_time = "_NET_WM_USER_TIME",
+    active_window = "_NET_ACTIVE_WINDOW",
     motif_hints = "_MOTIF_WM_HINTS",
     utf8 = "UTF8_STRING",
     string = "STRING",
@@ -139,6 +140,8 @@ struct Pace {
     frame: u32,
     /// When the next one may come, by the clock.
     at: Option<Instant>,
+    /// When the last one might have come, by the clock.
+    was: Option<Instant>,
 }
 
 /// The window, and what is known of the session.
@@ -323,11 +326,12 @@ impl Pace {
             let id = wire.new_id();
             wire.send(Request::new(own.major, SELECT_INPUT).u32(id).u32(window).u32(COMPLETE));
         }
-        Ok(Pace { present, frame: 0, at: None })
+        Ok(Pace { present, frame: 0, at: None, was: None })
     }
 
-    /// A frame was drawn: the next one comes when the display starts to show another.
-    fn drawn(&mut self, wire: &mut Wire, window: u32, every: Duration) {
+    /// A frame follows: the one after it comes when the display starts to show another. It is asked
+    /// for before the frame is drawn, so the time that takes is not added to the time between two.
+    fn frame(&mut self, wire: &mut Wire, window: u32, every: Duration) {
         const NOTIFY: u8 = 2;
         self.frame = self.frame.wrapping_add(1);
         match self.present {
@@ -336,7 +340,7 @@ impl Pace {
                 let ask = Request::new(own.major, NOTIFY).u32(window).u32(self.frame).u32(0);
                 wire.send(ask.u32s(&[0, 0]).u32s(&wide(1)).u32s(&[0, 0]));
             }
-            None => self.at = Some(self.at.map_or(Instant::now(), |at| at.max(Instant::now() - every)) + every),
+            None => self.at = Some(next_by_the_clock(self.was, Instant::now(), every)),
         }
     }
 
@@ -346,6 +350,12 @@ impl Pace {
         const ASKED: u8 = 1;
         u16_at(event, 8) == COMPLETE && u8_at(event, 10) == ASKED && u32_at(event, 20) == self.frame
     }
+}
+
+/// When the frame may come that follows one that begins `now`, with a frame `every` so often. `was` is when the one
+/// that begins might have come: from there on, or from now after a rest.
+fn next_by_the_clock(was: Option<Instant>, now: Instant, every: Duration) -> Instant {
+    was.filter(|&was| now < was + every).unwrap_or(now) + every
 }
 
 /// A number of 64 bits, as two of 32 in the order of this computer.
@@ -367,8 +377,7 @@ impl State {
     fn describe(&mut self, options: &WindowOptions) {
         let (window, atoms, scale) = (self.window, self.atoms, self.scale);
         let wire = &mut self.wire;
-        let program = std::env::current_exe().ok();
-        let program = program.as_deref().and_then(|path| path.file_stem()).unwrap_or_default().to_string_lossy();
+        let program = program();
         change_property(wire, window, atoms.net_name, atoms.utf8, 8, options.title.as_bytes());
         change_property(wire, window, WM_NAME, atoms.utf8, 8, options.title.as_bytes());
         change_property(wire, window, WM_CLASS, TEXT, 8, format!("{program}\0{program}\0").as_bytes());
@@ -644,7 +653,7 @@ impl State {
             self.hear(&event)?;
         }
         if self.pace.at.is_some_and(|at| at <= Instant::now()) {
-            self.pace.at = None;
+            self.pace.was = self.pace.at.take();
             return Ok(Some(Event::Ready));
         }
         Ok(None)
@@ -656,6 +665,11 @@ impl Drop for State {
         self.wire.send(Request::new(DESTROY_WINDOW, 0).u32(self.window));
         let _ = self.wire.flush();
     }
+}
+
+/// The time of the server at which a click made `token`, as the specification of startup notifications writes it.
+fn time_of(token: &str) -> Option<u32> {
+    token.rsplit_once("_TIME").and_then(|(_, time)| time.parse().ok())
 }
 
 /// The direction of an edge as `_NET_WM_MOVERESIZE` counts them.
@@ -702,15 +716,18 @@ impl Host for Window {
         if let Some(event) = state.wire.next() {
             return state.hear(&event);
         }
-        let until = match (until, state.pace.at) {
-            (Wait::Until(until), Some(at)) => Wait::Until(until.min(at)),
-            (Wait::Forever, Some(at)) => Wait::Until(at),
-            (until, _) => until,
-        };
+        let until = until.sooner(state.pace.at.map_or(Wait::Forever, Wait::Until));
         if poll::poll(state.wire.stream().as_raw_fd(), false, others, until)? {
             state.wire.read()?;
         }
         Ok(())
+    }
+
+    fn hears(&self) -> (Vec<RawFd>, Wait) {
+        let state = &mut *self.state.borrow_mut();
+        let waits = !state.events.is_empty() || state.wire.has_next();
+        let until = if waits { Wait::Not } else { state.pace.at.map_or(Wait::Forever, Wait::Until) };
+        (vec![state.wire.stream().as_raw_fd()], until)
     }
 
     fn next(&self) -> Option<Event> {
@@ -718,15 +735,15 @@ impl Host for Window {
         self.state.borrow_mut().next().ok().flatten()
     }
 
-    fn frame(&self) {}
-
-    fn drawn(&self) {
+    fn frame(&self) {
         let state = &mut *self.state.borrow_mut();
         let every = state.rate().map_or(TICK, |rate| Duration::from_secs_f32(1. / rate.max(1.)));
-        state.pace.drawn(&mut state.wire, state.window, every);
+        state.pace.frame(&mut state.wire, state.window, every);
         // An error ends the connection, which the next wait says.
         let _ = state.wire.flush();
     }
+
+    fn drawn(&self) {}
 
     fn refresh_rate(&self) -> Option<f32> {
         self.state.borrow().rate()
@@ -758,6 +775,14 @@ impl Host for Window {
         let mut state = self.state.borrow_mut();
         let Atoms { net_state, wide, tall, .. } = state.atoms;
         state.tell_the_manager(net_state, [TOGGLE, wide, tall, BY_THE_PROGRAM, 0]);
+    }
+
+    fn to_front(&self, token: Option<String>) {
+        const BY_THE_PROGRAM: u32 = 1;
+        let mut state = self.state.borrow_mut();
+        let (kind, last) = (state.atoms.active_window, state.time);
+        let time = token.as_deref().and_then(time_of).unwrap_or(last);
+        state.tell_the_manager(kind, [BY_THE_PROGRAM, time, 0, 0, 0]);
     }
 
     fn show_shape(&self, shape: Shape) {

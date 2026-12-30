@@ -1,12 +1,9 @@
 //! Scroll areas: a column that scrolls its content, with a thumb at its right
 //! edge.
 
-use std::cell::Cell;
-use std::rc::Rc;
-
 use organza::style::Dimension;
 use organza::style::Display;
-use organza::{DragEvent, DragPhase, El, NodeId, ScrollMetrics, Slot, Ui, div, point};
+use organza::{DragEvent, DragPhase, El, Local, NodeId, ScrollMetrics, Slot, Ui, div, point};
 
 use crate::Theme;
 
@@ -29,8 +26,16 @@ impl Theme {
     /// cuts what is drawn outside its box, so give its content 4 px of padding
     /// to show the focus rings at its edge.
     pub fn scroll_area(&self, content: El) -> El {
-        let (view, thumb) = (Slot::default(), Slot::default());
-        let drag: Rc<Cell<Option<(f32, f32)>>> = Rc::new(Cell::new(None));
+        let view = Slot::default();
+        let viewport = div().slot(&view).flex_1().min_w_0().min_h_0().overflow_y_scroll().child(content);
+        self.thumbed(&view, viewport)
+    }
+
+    /// Puts a thumb at the right of `viewport`, a box that scrolls down and
+    /// that `view` holds.
+    pub(crate) fn thumbed(&self, view: &Slot, viewport: El) -> El {
+        let (view, thumb) = (view.clone(), Slot::default());
+        let drag = Local::new(None);
         let thumb_el = div()
             .slot(&thumb)
             .absolute()
@@ -39,18 +44,12 @@ impl Theme {
             .h(MIN_THUMB)
             .rounded(THUMB / 2.)
             .bg(self.muted.opacity(0.6));
-        let viewport = div()
-            .slot(&view)
-            .flex_1()
-            .min_w_0()
-            .min_h_0()
-            .overflow_y_scroll()
-            .on_scroll_metrics({
-                let thumb = thumb.clone();
-                move |ui, _, m| place_thumb(ui, thumb.get(), m)
-            })
-            .child(content);
+        let viewport = viewport.on_scroll_metrics({
+            let thumb = thumb.clone();
+            move |ui, _, m| place_thumb(ui, thumb.get(), m)
+        });
         let track = div()
+            .local(&drag)
             .w(TRACK)
             .on_drag({
                 let (view, thumb, drag) = (view.clone(), thumb.clone(), drag.clone());
@@ -98,7 +97,7 @@ fn place_thumb(ui: &mut Ui, thumb: Option<NodeId>, m: ScrollMetrics) {
 /// first moves the thumb's middle to the pointer, as far as it can go, and
 /// drags from there. `drag` holds the pointer's y in the track and the offset
 /// at the start. Both are in the track's own box, so a scale does not skew them.
-fn drag_track(ui: &mut Ui, view: &Slot, thumb: &Slot, drag: &Cell<Option<(f32, f32)>>, e: DragEvent) {
+fn drag_track(ui: &mut Ui, view: &Slot, thumb: &Slot, drag: &Local<Option<(f32, f32)>>, e: DragEvent) {
     match e.phase {
         DragPhase::Start => {
             let (Some(v), Some(t)) = (view.get(), thumb.get()) else { return };

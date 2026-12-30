@@ -541,6 +541,75 @@ fn measuring_a_baseline_row_at_another_width_does_not_leave_its_insides_there() 
     assert_eq!(before, snapshot(&ui), "the insides are back where the final layout puts them");
 }
 
+/// How far below the top of the page the first baseline of the text `id` is drawn, with the metrics of `FakeText`.
+fn baseline_of(ui: &Ui, id: NodeId) -> f32 {
+    let node = &ui.nodes[id.idx as usize];
+    let (t, l) = (node.text.as_ref().unwrap(), &node.layout);
+    let (size, line) = (t.style.size, t.style.line_height_px());
+    ui.bounds(id).unwrap().y + l.border.top + l.padding.top + (line - size) / 2. + size * 0.8
+}
+
+#[test]
+fn a_line_height_in_times_is_a_share_of_each_text_s_own_size() {
+    let (small, big) = (Slot::default(), Slot::default());
+    let page = div()
+        .line_height_times(1.5)
+        .child(text("a").text_size(10.).slot(&small))
+        .child(text("b").text_size(30.).line_height_times(f32::NAN).slot(&big));
+    let mut ui = Ui::new(Box::new(FakeText::default()), size(200., 200.), 1., page);
+    ui.prepare();
+    let high = |slot: &Slot| ui.bounds(slot.get().unwrap()).unwrap().h;
+    assert_eq!((high(&small), high(&big)), (15., 45.));
+}
+
+#[test]
+fn texts_of_two_sizes_stand_on_one_baseline() {
+    let (big, small) = (Slot::default(), Slot::default());
+    let row = div()
+        .flex_row()
+        .items_baseline()
+        .child(text("Title").text_size(20.).line_height(30.).slot(&big))
+        .child(text("about").text_size(10.).line_height(12.).slot(&small));
+    let mut ui = ui(div().child(row));
+    let (big, small) = (big.get().unwrap(), small.get().unwrap());
+    // The big line is 30 high with its baseline at 21, the small one 12 high with its baseline at 9.
+    assert_eq!((ui.bounds(big).unwrap().y, ui.bounds(small).unwrap().y), (0., 12.));
+    assert_eq!(baseline_of(&ui, big), baseline_of(&ui, small));
+    assert_eq!(ui.bounds(ui.children(ui.root())[0]).unwrap().h, 30., "the row is no higher than its big text");
+    ui.set_style(small, |s| s.padding.top = style::LengthPercentage::Length(15.));
+    assert_full(&mut ui, "more room above the small text");
+    assert_eq!(ui.bounds(big).unwrap().y, 3., "the big text goes down with it");
+    assert!((baseline_of(&ui, big) - baseline_of(&ui, small)).abs() < 1e-3);
+}
+
+/// Each text is in a box with borders and paddings of its own, some of them deep, and some texts have several lines.
+#[test]
+fn the_first_lines_of_random_boxes_stand_on_one_baseline() {
+    for seed in 0..300u64 {
+        let rng = &mut crate::tests::Rng(0x2545_f491_4f6c_dd1d ^ seed);
+        (0..8).for_each(|_| _ = rng.next());
+        let slots: Vec<Slot> = (0..2 + rng.below(4)).map(|_| Slot::default()).collect();
+        let items: Vec<El> = slots
+            .iter()
+            .map(|slot| {
+                let words = ["one", "one two three four", "a\nb"][rng.below(3)];
+                let label = text(words).text_size(8. + rng.below(20) as f32).line_height(8. + rng.below(30) as f32);
+                let label = label.pt(rng.below(9) as f32).border(rng.below(3) as f32).slot(slot);
+                let boxed = match rng.below(4) {
+                    0 => label,
+                    1 => div().child(label),
+                    2 => div().flex_row().child(label).child(text("next")),
+                    _ => div().grid_cols(1).child(label),
+                };
+                div().pt(rng.below(12) as f32).max_w(40. + rng.below(90) as f32).child(boxed)
+            })
+            .collect();
+        let ui = ui(div().flex_row().items_baseline().children(items));
+        let at: Vec<f32> = slots.iter().map(|slot| baseline_of(&ui, slot.get().unwrap())).collect();
+        assert!(at.iter().all(|y| (y - at[0]).abs() < 1e-3), "seed {seed}: {at:?}");
+    }
+}
+
 /// The least width of a text with a line limit is the width of its ellipsis,
 /// but a text of spaces only is never cut and can have no width.
 #[test]

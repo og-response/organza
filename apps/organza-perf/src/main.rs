@@ -9,7 +9,8 @@
 //! `--scale S`); with `--auto` it measures the page (`--frames N`); `--plain`
 //! draws it with flat colours and no transitions.
 //!
-//! `organza-perf --headless --auto` runs the scenarios with no window.
+//! `organza-perf --headless --auto` runs the scenarios with no window, and
+//! `--headless --scene NAME --seconds N` holds one for a program to measure.
 //! `--json PATH` also writes the report as JSON. On Windows and Linux `--auto`
 //! opens its window without taking the focus, so that it can run behind other
 //! windows, and `--no-activate` does so for the showcase and `--demo`.

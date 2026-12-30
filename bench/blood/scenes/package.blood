@@ -1,0 +1,11 @@
+/// The scenes of organza-perf, rebuilt on Blood's `ui`.
+Package {
+    name: "perf"
+    src: "."
+    entry: "perf.main"
+    deps: [
+        Dep { name: "ui", allow_ffi: true },
+        Dep { name: "ui.tokens" },
+    ]
+    caps: [.Stdio, .Env, .Clock, .Fs]
+}

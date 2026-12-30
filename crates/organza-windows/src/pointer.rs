@@ -9,18 +9,26 @@ use organza_shell::{Edge, Wheel};
 use crate::sys::Handle;
 use crate::sys::win32::*;
 
-/// The number of the system's shape for a cursor. Windows has no hands that take
-/// hold of something, so those are the four arrows.
+/// The number of the system's shape for a cursor, or 0 for no pointer. Windows has no hands that take
+/// hold of something, so those are the four arrows. It has no shapes for a drop, a menu and a magnifying glass.
 pub(crate) fn shape(cursor: Cursor) -> u16 {
     match cursor {
-        Cursor::Default => IDC_ARROW,
+        Cursor::Default | Cursor::ContextMenu | Cursor::Alias | Cursor::Copy | Cursor::ZoomIn | Cursor::ZoomOut => {
+            IDC_ARROW
+        }
         Cursor::Pointer => IDC_HAND,
-        Cursor::Text => IDC_IBEAM,
+        Cursor::Text | Cursor::VerticalText => IDC_IBEAM,
         Cursor::Crosshair => IDC_CROSS,
-        Cursor::Grab | Cursor::Grabbing => IDC_SIZEALL,
+        Cursor::Grab | Cursor::Grabbing | Cursor::Move => IDC_SIZEALL,
         Cursor::NotAllowed => IDC_NO,
-        Cursor::ResizeX => IDC_SIZEWE,
-        Cursor::ResizeY => IDC_SIZENS,
+        Cursor::ResizeX | Cursor::ResizeColumn | Cursor::ResizeLeft | Cursor::ResizeRight => IDC_SIZEWE,
+        Cursor::ResizeY | Cursor::ResizeRow | Cursor::ResizeUp | Cursor::ResizeDown => IDC_SIZENS,
+        Cursor::ResizeNwse => IDC_SIZENWSE,
+        Cursor::ResizeNesw => IDC_SIZENESW,
+        Cursor::Help => IDC_HELP,
+        Cursor::Progress => IDC_APPSTARTING,
+        Cursor::Wait => IDC_WAIT,
+        Cursor::Hidden => 0,
     }
 }
 
@@ -34,8 +42,11 @@ pub(crate) fn edge_shape(edge: Edge) -> u16 {
     }
 }
 
-/// The system's shape of this number. It is shared, and never freed.
+/// The system's shape of this number. It is shared, and never freed. Null, for 0, shows no pointer.
 pub(crate) fn load(shape: u16) -> Handle {
+    if shape == 0 {
+        return ptr::null_mut();
+    }
     // SAFETY: a name below 65536 is a number, which the system does not read through.
     unsafe { LoadCursorW(ptr::null_mut(), ptr::without_provenance(usize::from(shape))) }
 }
@@ -91,7 +102,9 @@ mod tests {
         ];
         for (cursor, number) in shapes {
             assert_eq!(shape(cursor), number);
-            assert!(!load(number).is_null(), "the system has {cursor:?}");
+        }
+        for cursor in Cursor::ALL {
+            assert_eq!(load(shape(cursor)).is_null(), cursor == Cursor::Hidden, "{cursor:?}");
         }
     }
 

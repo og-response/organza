@@ -25,7 +25,11 @@ and paint something on every frame where anything changes.
 3. **Layers.** The children of a scroll container or of a node marked
    `.layer()` are encoded into their own instance buffer. The parent layer
    only stores where the child layer goes. Scrolling changes a transform at
-   draw time: no layout, no encoding, no upload. Opacity works the same way.
+   draw time: no layout, no encoding, no upload. The instances are placed
+   from the layer's *base*, a multiple of 65,536 px at most two such steps above the
+   scroll offset, so their coordinates stay small, and exact, however far down
+   the content is. A scroll that leaves these two steps encodes the layer again.
+   Opacity works the same way as a scroll.
    A node whose opacity changes becomes a *fade group* when what is drawn
    below it is large: 32 or more, where a node counts 1, its text its bytes
    and a canvas 32. The node's own paint and its children are encoded at full
@@ -70,8 +74,7 @@ and paint something on every frame where anything changes.
 Organza is a renderer, a layout engine and input routing, with a set of ready
 widgets on top. The core describes the page as an access tree, which the macOS
 crate hands to VoiceOver, the Windows crate to UI Automation and the Linux crate to
-AT-SPI. Missing so far: more than one window, backdrop blur, gradient text and exit
-animations. The core's code size and
+AT-SPI. Missing so far: backdrop blur, gradient text and exit animations. The core's code size and
 dependency count are small partly for that reason; see BENCHMARKS.md for what is
 measured.
 
@@ -147,14 +150,19 @@ What costs time depends on the device, so there are three ways (`How`):
   second set of calls. `around.rs` compares the instances of the changed layers with the box
   that each had, and takes no list of what to draw.
 - **`Pieces`, on a software adapter.** The CPU shades every pixel, so it pays to find the
-  few tiles of 32 pixels that changed, and to draw only the instances that reach into them.
+  few tiles of 32 pixels that changed, and to draw only the instances that reach into them. Each
+  tile knows the box that changed in it, so a strip of 32 pixels that lies across two rows of
+  tiles is drawn as 32 pixels, not as 64.
 - **`Copies`, for a window on the software adapter of Windows**, where the buffer of the last
   frame can still be read. The buffer takes what it missed from there. A scroll does too: when
   the plans of two frames differ only in the offset of one scrolled area, by whole pixels,
   its pixels are copied to their new place (`scroll.rs`). Drawn are the strip that came into view and
   what does not move along, such as the scroll bar, where it is now and where the copy put
   its old pixels. A background of one colour under the whole area looks the same after the
-  move, so it needs nothing.
+  move, so it needs nothing, and of a border only the sides across the scroll are drawn. A table
+  keeps the ground and the lines of its rows in one layer. When a row leaves at the top, each
+  other one is the same a place earlier: the tracker finds by how many places they went on, and
+  draws only the rows that came or changed.
 
 Random pages with random changes and scrolls are drawn in each way, and every frame has to have
 the bytes of the same frame drawn whole.
@@ -216,7 +224,8 @@ at any place.
 is laid out. Then it lays out the tree and settles it. Settling calls the handlers
 that the layout made due, and lays out again after each round, so a handler's
 change shows in the same frame. The handlers are `on_scroll` for the containers
-that moved, `on_hover` for the nodes under the pointer that changed, and
+that moved, `on_hover` for the nodes under the pointer that changed,
+`on_focus_visible` for the nodes around the shown focus that changed, and
 `on_scroll_metrics`. After the rounds, `prepare` steps the transitions and
 the caret blink, patches the paints that changed, encodes the layers that need
 it, and builds the draw plan. There are at most four such rounds. After
@@ -298,11 +307,12 @@ same events the window sends.
 | Crate | Unsafe | What it holds |
 | --- | --- | --- |
 | `organza` | forbidden | tree, styles, layout, text layout, layers, encoding, canvas, input, virtual lists |
-| `organza-macos` | yes (FFI) | AppKit window, CADisplayLink, Metal renderer, CoreText shaping and glyph atlas |
+| `organza-macos` | yes (FFI) | AppKit window, display link, Metal renderer, CoreText shaping and glyph atlas; on iOS a UIKit view |
 | `organza-windows` | yes (FFI) | Win32 window, Direct3D 11 renderer, DirectWrite shaping and glyph atlas, UI Automation |
-| `organza-linux` | yes (FFI) | a window of Wayland or X11, Vulkan renderer, HarfBuzz shaping and glyph atlas, a client of D-Bus, the file dialogs of the desktop portals |
+| `organza-linux` | yes (FFI) | a window of Wayland or X11, Vulkan renderer, HarfBuzz shaping and glyph atlas, a client of D-Bus, the file dialogs of the desktop portals; on Android a class in Java and the fonts of the system |
+| `organza-web` | yes (the memory it shares with the script) | a canvas, WebGPU renderer, glyph atlas with the browser's fonts |
 | `organza-shell` | forbidden | events, keys, the frame clock, the damage of a frame |
-| `organza-desktop` | forbidden | `organza-windows` on Windows, `organza-linux` on Linux and `organza-macos` on macOS |
+| `organza-desktop` | forbidden | `organza-windows` on Windows, `organza-linux` on Linux and Android, `organza-macos` on macOS and iOS, and `organza-web` in a browser |
 | `organza-perf` | no | the benchmark showcase: the same scenarios as GPUI Fast's `gpui_perf` |
 
 `organza-macos` reaches the system through its own layer, `src/sys`, and through
@@ -322,6 +332,29 @@ The core talks to the platform through one trait, `TextBackend` (shaping and
 glyph rasterisation). Tests use a fake backend, so the core runs headless.
 The core forbids `unsafe`; a differential fuzz test checks that patched
 frames match a full rebuild over thousands of random trees and edits.
+
+## A browser and a phone
+
+A browser, iOS and Android each have one page and no window that a user moves. The `Shell` drives it as on a desktop:
+it knows what a finger, a key and a frame mean.
+
+A browser and Android do not let a program load the system's font libraries, so they draw the letters themselves.
+`organza_shell::text::drawn` asks them for the width of a text and for its pixels, keeps both, and leaves the rest of the
+text as it is everywhere. In a browser that is a canvas nobody sees, and on Android `Paint`.
+
+In a browser the program is one file of WebAssembly, and `organza.js` does for it what only a script can. A frame
+writes what changed into the memory of the program, and the script copies that to the GPU in one call. The program
+leaves `main` with its page made, and the script calls it for each event and each frame that it asked for.
+
+On Android the program is an ordinary one that is loaded as a library. `OrganzaActivity` starts its `main` on a thread
+of its own. Events come over in a list, and nothing the page asks for waits for the thread of the screen. Only when the
+system takes the window away does that thread wait, until the page has let go of it: Android wants that.
+
+JavaScript and Java cannot read the access tree of the page. `organza_shell::access_bytes` writes it into bytes that both
+can, and only when something in it differs: 100 ms after a frame, so an animation does not send each of its steps. On the
+other side it is a layer of elements that nobody sees, or an `AccessibilityNodeProvider`, which answers the system from
+the last copy and asks no thread of the page. Android says whether a service listens, and nothing is written until then.
+A browser does not say, so there it is always written.
 
 ## The window of Windows
 
@@ -484,6 +517,9 @@ storage. It follows the code of Taffy 0.15.1, the engine of GPUI, step by step
 where the result depends on it, and gives the same boxes to the last bit. So
 the benchmark compares architecture, not layout rules. `layout_record.txt` keeps
 boxes recorded from Taffy, and a test compares with them.
+One rule is Organza's own. A text gave Taffy no baseline, so a row with
+`items_baseline` lined up the bottoms of its texts. In Organza a text answers with
+the baseline of its first line, as in CSS, and the test turns that off.
 
 | File | What it holds |
 | --- | --- |

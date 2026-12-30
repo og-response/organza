@@ -4,6 +4,8 @@
 use std::cell::Cell;
 use std::fmt;
 
+use crate::order::{pack, sort_by_key};
+
 /// Why a font gets no fast characters: a table that could not be read, or was
 /// read only in part.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -202,7 +204,7 @@ pub(super) struct GlyphSet {
 impl GlyphSet {
     /// The set of `ranges`, which may overlap and come in any order.
     pub fn new(mut ranges: Vec<(u16, u16)>, outside: bool) -> GlyphSet {
-        ranges.sort_unstable();
+        sort_by_key(&mut ranges, |&(first, last)| pack(&[first, last]));
         let mut merged: Vec<(u16, u16)> = Vec::with_capacity(ranges.len());
         for (first, last) in ranges {
             match merged.last_mut() {
@@ -259,7 +261,7 @@ impl Coverage {
             }
             _ => return Err(fail("a coverage table of an unknown format")),
         }
-        ranges.sort_unstable();
+        sort_by_key(&mut ranges, |&(first, last, value)| pack(&[first, last, value]));
         if ranges.windows(2).any(|w| w[0].1 >= w[1].0) {
             return Err(fail("a coverage table names a glyph twice"));
         }
@@ -321,7 +323,7 @@ impl ClassDef {
                     }
                     ranges.push((first, last, class));
                 }
-                ranges.sort_unstable();
+                sort_by_key(&mut ranges, |&(first, last, value)| pack(&[first, last, value]));
                 if ranges.windows(2).any(|w| w[0].1 >= w[1].0) {
                     return Err(fail("a class table names a glyph twice"));
                 }

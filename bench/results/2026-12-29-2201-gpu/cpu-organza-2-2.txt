@@ -1,0 +1,16 @@
+
+scenario         retention    fps   cpu p50   cpu p95 instr p50    proc p-cores   memory   cpu p99   cpu max   nodes  laid out   encoded
+Spinner            organza    120    0.09ms    0.20ms      0.5M      3%     99%    232MB    0.39ms    0.78ms    1316       0.2         1
+ScrollSidebar      organza    120    0.09ms    0.16ms      0.5M      3%     98%    233MB    0.21ms    0.31ms    1315       0.0         0
+ScrollPage         organza    120    0.07ms    0.12ms      0.5M      2%     97%    233MB    0.33ms    0.36ms    1315       0.0         0
+ScrollTable        organza    120    0.12ms    0.28ms      0.9M      4%     98%    233MB    0.29ms    0.34ms     932      38.0        83
+RefreshTable       organza     36    0.04ms    0.18ms      0.2M      3%     91%    233MB    0.29ms    0.46ms     932       0.3         4
+ScrollList         organza    120    0.14ms    0.27ms      0.7M      4%     95%    235MB    0.31ms    0.34ms     747      13.8        53
+WorkspaceQuotes    organza     65    0.06ms    0.50ms      0.4M      5%     99%    241MB    0.63ms    0.67ms    2579     132.9      2246
+WorkspaceScroll    organza    120    0.18ms    0.44ms      1.3M      4%    100%    242MB    0.55ms    0.62ms    2579      96.3       804
+WorkspaceHover     organza    120    0.09ms    0.35ms      0.6M      4%     99%    242MB    0.42ms    0.47ms    2579      36.0       456
+
+cpu p50/p95/p99/max: main thread CPU per frame. instr p50: main thread instructions per frame. proc: the whole process. p-cores: the share of the process's CPU time on performance cores. memory: the process's footprint (macOS), resident set (Linux) or working set (Windows) at the end. nodes: live nodes at the end. laid out: nodes laid out per frame. encoded: instances encoded per frame (the rest are reused).
+Measured with a helper process holding the CPU's clock up; --no-hold-clock measures without it.
+peak memory: 242.1 MiB
+Workspace quote interval: 16 ms

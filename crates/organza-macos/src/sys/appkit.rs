@@ -34,6 +34,11 @@ unsafe extern "C-unwind" {
     static NSAccessibilityTextAreaRole: &'static NSString;
     static NSAccessibilityListRole: &'static NSString;
     static NSAccessibilityRowRole: &'static NSString;
+    static NSAccessibilityTabGroupRole: &'static NSString;
+    static NSAccessibilityRadioGroupRole: &'static NSString;
+    static NSAccessibilityRadioButtonRole: &'static NSString;
+    static NSAccessibilityProgressIndicatorRole: &'static NSString;
+    static NSAccessibilityTabButtonSubrole: &'static NSString;
     static NSAccessibilitySwitchSubrole: &'static NSString;
     static NSAccessibilityDialogSubrole: &'static NSString;
 
@@ -44,10 +49,17 @@ unsafe extern "C-unwind" {
     static NSAccessibilityValueChangedNotification: &'static NSString;
     static NSAccessibilitySelectedChildrenChangedNotification: &'static NSString;
     static NSAccessibilitySelectedTextChangedNotification: &'static NSString;
+    static NSAccessibilityAnnouncementRequestedNotification: &'static NSString;
+    static NSAccessibilityAnnouncementKey: &'static NSString;
 
     fn NSAccessibilityRoleDescription(role: *const NSString, subrole: *const NSString) -> *const NSString;
     fn NSAccessibilityUnignoredAncestor(element: *const Object) -> *const Object;
     fn NSAccessibilityPostNotification(element: *const Object, notification: *const NSString);
+    fn NSAccessibilityPostNotificationWithUserInfo(
+        element: *const Object,
+        notification: *const NSString,
+        info: *const NSDictionary,
+    );
 }
 
 /// Gives each constant string of AppKit as a function, and the list of them
@@ -104,6 +116,12 @@ pub mod role {
         text_area = NSAccessibilityTextAreaRole;
         list = NSAccessibilityListRole;
         row = NSAccessibilityRowRole;
+        tab_group = NSAccessibilityTabGroupRole;
+        radio_group = NSAccessibilityRadioGroupRole;
+        radio_button = NSAccessibilityRadioButtonRole;
+        progress = NSAccessibilityProgressIndicatorRole;
+        /// A subrole, of a radio button.
+        tab = NSAccessibilityTabButtonSubrole;
         /// A subrole, of a check box.
         switch = NSAccessibilitySwitchSubrole;
         /// A subrole, of a group.
@@ -137,6 +155,9 @@ pub mod change {
         value = NSAccessibilityValueChangedNotification;
         selected_children = NSAccessibilitySelectedChildrenChangedNotification;
         chosen = NSAccessibilitySelectedTextChangedNotification;
+        announcement = NSAccessibilityAnnouncementRequestedNotification;
+        /// The key of the words of an announcement.
+        words = NSAccessibilityAnnouncementKey;
     }
 }
 
@@ -238,6 +259,8 @@ object_types! {
     class NSEvent: NSObject = "OBJC_CLASS_$_NSEvent";
     /// The shape of the pointer.
     class NSCursor: NSObject = "OBJC_CLASS_$_NSCursor";
+    /// A picture that AppKit shows.
+    class NSImage: NSObject = "OBJC_CLASS_$_NSImage";
     /// What is copied and pasted, or dragged.
     class NSPasteboard: NSObject = "OBJC_CLASS_$_NSPasteboard";
     /// The desktop and its settings.
@@ -367,6 +390,9 @@ messages! {
         unsafe_call set_delegate(delegate: Option<&Object>) = "setDelegate:";
         /// Moves the window to the middle of the screen.
         call center() = "center";
+        /// Moves the upper left corner of the window to `at`, unless that is zero, and answers where the next window of a
+        /// cascade has its own.
+        call cascade(at: CGPoint) -> CGPoint = "cascadeTopLeftFromPoint:";
         call frame() -> CGRect = "frame";
         /// The pixels for each point.
         call scale() -> CGFloat = "backingScaleFactor";
@@ -377,6 +403,8 @@ messages! {
         /// Shows the window in front, without the keys, even when another application is active.
         call order_front_regardless() = "orderFrontRegardless";
         call is_key() -> bool = "isKeyWindow";
+        /// Whether the window is on the screen, covered or not.
+        call is_visible() -> bool = "isVisible";
         call number() -> isize = "windowNumber";
         /// Runs the shortcut that `event` is. Answers whether there is one.
         call perform_key_equivalent(event: &NSEvent) -> bool = "performKeyEquivalent:";
@@ -610,17 +638,41 @@ messages! {
         class_call open_hand() -> Retained<NSCursor> = "openHandCursor";
         class_call closed_hand() -> Retained<NSCursor> = "closedHandCursor";
         class_call not_allowed() -> Retained<NSCursor> = "operationNotAllowedCursor";
+        class_call vertical_i_beam() -> Retained<NSCursor> = "IBeamCursorForVerticalLayout";
+        class_call context_menu() -> Retained<NSCursor> = "contextualMenuCursor";
+        class_call drag_link() -> Retained<NSCursor> = "dragLinkCursor";
+        class_call drag_copy() -> Retained<NSCursor> = "dragCopyCursor";
+        class_call resize_left_right() -> Retained<NSCursor> = "resizeLeftRightCursor";
+        class_call resize_up_down() -> Retained<NSCursor> = "resizeUpDownCursor";
+        class_call resize_up() -> Retained<NSCursor> = "resizeUpCursor";
+        class_call resize_down() -> Retained<NSCursor> = "resizeDownCursor";
+        class_call resize_left() -> Retained<NSCursor> = "resizeLeftCursor";
+        class_call resize_right() -> Retained<NSCursor> = "resizeRightCursor";
+        /// Only with [`NSCursor::has_newer_shapes`], as are the four below.
         class_call column_resize() -> Retained<NSCursor> = "columnResizeCursor";
         class_call row_resize() -> Retained<NSCursor> = "rowResizeCursor";
+        class_call zoom_in() -> Retained<NSCursor> = "zoomInCursor";
+        class_call zoom_out() -> Retained<NSCursor> = "zoomOutCursor";
+        /// For an edge or a corner, which are bits: 1 top, 2 left, 4 bottom, 8 right. The directions are 1 inwards and
+        /// 2 outwards.
+        class_call frame_resize(position: usize, directions: usize) -> Retained<NSCursor>
+            = "frameResizeCursorFromPosition:inDirections:";
+        /// A shape of `image`, whose point `hot` points.
+        init with_image(image: &NSImage, hot: CGPoint) -> Retained<NSCursor> = "initWithImage:hotSpot:";
         /// Shows this shape.
         call set() = "set";
+    }
+
+    impl NSImage {
+        /// A picture of this size with nothing on it.
+        init with_size(size: CGSize) -> Retained<NSImage> = "initWithSize:";
     }
 
     impl NSPasteboard {
         /// The pasteboard that every application shares.
         class_call general() -> Retained<NSPasteboard> = "generalPasteboard";
-        /// A pasteboard that no other has the name of.
-        class_call unique() -> Retained<NSPasteboard> = "pasteboardWithUniqueName";
+        /// The pasteboard of this name, made if there is none.
+        class_call named(name: &NSString) -> Retained<NSPasteboard> = "pasteboardWithName:";
         call string(kind: &NSString) -> Option<Retained<NSString>> = "stringForType:";
         /// Empties the pasteboard, and answers the number of its changes.
         call clear() -> isize = "clearContents";
@@ -728,6 +780,13 @@ impl NSWindow {
     }
 }
 
+impl NSCursor {
+    /// Whether this system has the shapes that came with macOS 15.
+    pub fn has_newer_shapes() -> bool {
+        NSCursor::class().has_class_method(selector!("frameResizeCursorFromPosition:inDirections:"))
+    }
+}
+
 impl NSView {
     /// Whether the views of this system have display links, which they do since macOS 14.
     pub fn has_display_links() -> bool {
@@ -771,4 +830,11 @@ pub fn unignored_ancestor(element: &Object) -> Option<Retained<Object>> {
 pub fn post_notification(element: &Object, name: &NSString) {
     // SAFETY: both are live.
     unsafe { NSAccessibilityPostNotification(element, name) };
+}
+
+/// Has the screen reader say `words`, for the window or the application `element`.
+pub fn announce(element: &Object, words: &NSString) {
+    let info = NSDictionary::of_one(words, change::words());
+    // SAFETY: all three are live, and the words under this key are a text, as the system wants.
+    unsafe { NSAccessibilityPostNotificationWithUserInfo(element, change::announcement(), &*info) };
 }

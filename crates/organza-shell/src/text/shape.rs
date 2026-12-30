@@ -14,6 +14,7 @@
 use std::ops::Range;
 
 use organza::hash::FastMap;
+use organza::order::{key_of, sort_by_key};
 use organza::text::{FontId, ShapedGlyph, ShapedRun};
 
 use super::faces::{Face, Faces, Features, Style, features_of, set_like};
@@ -170,7 +171,7 @@ impl Shaper {
         }
         out.width = x as f32;
         if !out.glyphs.is_sorted_by(|a, b| a.x <= b.x) {
-            out.glyphs.sort_by(|a, b| a.x.total_cmp(&b.x));
+            sort_by_key(&mut out.glyphs, |g| key_of(g.x));
         }
         if self.units.capacity() > MAX_KEPT {
             self.forget();
@@ -551,7 +552,7 @@ pub fn shows_nothing(code: u32) -> bool {
 
 /// Finds the groups of characters that are seen as one.
 #[derive(Default)]
-struct Groups {
+pub struct Groups {
     before: Option<char>,
     /// How many letters of flags come one after another before this character.
     flags: usize,
@@ -559,7 +560,7 @@ struct Groups {
 
 impl Groups {
     /// Whether `c` belongs to the group of the character before it.
-    fn joins(&mut self, c: char) -> bool {
+    pub fn joins(&mut self, c: char) -> bool {
         let before = self.before.replace(c);
         let flag = |c: char| matches!(c, '\u{1f1e6}'..='\u{1f1ff}');
         let odd = self.flags % 2 == 1;
@@ -584,7 +585,7 @@ fn is_picture(c: char) -> bool {
 }
 
 /// Whether the character `code` is an emoji without a mark that asks for it.
-fn is_emoji(code: u32) -> bool {
+pub fn is_emoji(code: u32) -> bool {
     code >= 0x231A
         && matches!(code,
             0x231A..=0x231B | 0x23E9..=0x23EC | 0x23F0 | 0x23F3 | 0x25FD..=0x25FE | 0x2614..=0x2615 | 0x2648..=0x2653

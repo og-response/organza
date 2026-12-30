@@ -24,6 +24,16 @@ impl Icon {
         if made.is_null() { Err(io::Error::last_os_error()) } else { Ok(Icon(made)) }
     }
 
+    /// The icon that the file of this program has, if any.
+    pub(crate) fn of_program() -> Option<Icon> {
+        let path = std::env::current_exe().ok()?;
+        let path = wide(path.to_str()?);
+        let mut icon = ptr::null_mut();
+        // SAFETY: the path ends with a zero, and there is a place for one large icon.
+        unsafe { ExtractIconExW(path.as_ptr(), 0, &mut icon, ptr::null_mut(), 1) };
+        (!icon.is_null()).then_some(Icon(icon))
+    }
+
     /// The system's icon. It lives as long as this one.
     pub(crate) fn handle(&self) -> Handle {
         self.0

@@ -37,7 +37,7 @@ use crate::sys::poll::Wait;
 use crate::sys::vulkan;
 pub use crate::sys::wayland::Connection;
 use crate::sys::wayland::{Arg, Event as Said, Id, Interface, Proxy};
-use crate::window::{Event, Host, Page, Shape, has_room};
+use crate::window::{Event, Host, Page, Shape, has_room, program};
 
 /// The states of a window that `xdg_toplevel` tells apart.
 const MAXIMIZED: u32 = 1;
@@ -52,8 +52,14 @@ const BY_THE_COMPOSITOR: u32 = 2;
 /// The parts that `wp_fractional_scale_v1` divides a point into.
 const PARTS: f64 = 120.;
 
-/// The connection to the compositor of this session. `None` when it is no session of Wayland.
+/// A connection to the compositor of this session: that of a window that closed, or a new one. `None` when it is no
+/// session of Wayland.
 pub fn connect() -> Option<&'static Connection> {
+    if let Some(spare) = SPARE.with_borrow_mut(Vec::pop) {
+        // What it still said is not for the next window.
+        while spare.next().is_some() {}
+        return Some(spare);
+    }
     let is_set = |name| std::env::var_os(name).is_some_and(|value| !value.is_empty());
     (is_set("WAYLAND_DISPLAY") || is_set("WAYLAND_SOCKET")).then(Connection::open).flatten()
 }
@@ -294,16 +300,22 @@ fn points(side: f64) -> i32 {
 }
 
 impl State {
+    /// When there is something to do though the compositor says nothing.
+    fn next_due(&self) -> Wait {
+        if !self.events.is_empty() {
+            return Wait::Not;
+        }
+        let repeat = self.seat.as_ref().and_then(Seat::next_repeat);
+        let coming = self.data.is_coming().map(|coming| coming.1);
+        repeat.into_iter().chain(coming).min().map_or(Wait::Forever, Wait::Until)
+    }
+
     /// Tells the compositor of the window what `options` ask for.
     fn describe(&mut self, options: &WindowOptions) {
         use p::toplevel;
         let window = &self.toplevel;
         window.send(toplevel::SET_TITLE, &[Arg::Text(&options.title)]);
-        // The name of the program, by which a desktop finds its icon.
-        let program = std::env::current_exe().ok();
-        if let Some(name) = program.as_deref().and_then(|path| path.file_stem()).and_then(|name| name.to_str()) {
-            window.send(toplevel::SET_APP_ID, &[Arg::Text(name)]);
-        }
+        window.send(toplevel::SET_APP_ID, &[Arg::Text(&program())]);
         if let Some((width, height)) = options.min_size {
             let height = points(height) + self.bar_height();
             window.send(toplevel::SET_MIN_SIZE, &[Arg::Int(points(width)), Arg::Int(height)]);
@@ -318,11 +330,17 @@ impl State {
         // Whoever started the program may let its window have the keyboard.
         if options.activate
             && let Ok(token) = std::env::var("XDG_ACTIVATION_TOKEN")
-            && let Some(activation) = self.globals.one(&p::ACTIVATION)
         {
-            activation.send(p::activation::ACTIVATE, &[Arg::Text(&token), Arg::Object(&self.surface)]);
+            self.activate(&token);
         }
         self.rescale();
+    }
+
+    /// Brings the window to the front, as the user did something for which the compositor gave `token`.
+    fn activate(&self, token: &str) {
+        if let Some(activation) = self.globals.one(&p::ACTIVATION) {
+            activation.send(p::activation::ACTIVATE, &[Arg::Text(token), Arg::Object(&self.surface)]);
+        }
     }
 
     /// Takes in all that the compositor said.
@@ -478,6 +496,11 @@ impl State {
     }
 }
 
+thread_local! {
+    /// The connections of windows that closed.
+    static SPARE: RefCell<Vec<&'static Connection>> = const { RefCell::new(Vec::new()) };
+}
+
 impl Drop for State {
     fn drop(&mut self) {
         // Each is made of the next one, and has to go before it.
@@ -490,7 +513,18 @@ impl Drop for State {
         self.toplevel.send(p::toplevel::DESTROY, &[]);
         self.shell.send(p::xdg_surface::DESTROY, &[]);
         self.surface.send(p::surface::DESTROY, &[]);
+        // The next window of this connection asks for its own.
+        if let Some(device) = self.data.device.take() {
+            device.release(p::data_device::RELEASE, 2);
+        }
+        if let Some(seat) = self.seat.take() {
+            seat.end();
+        }
+        for output in self.outputs.drain(..) {
+            output.proxy.release(p::output::RELEASE, 3);
+        }
         self.connection.flush();
+        SPARE.with_borrow_mut(|spare| spare.push(self.connection));
     }
 }
 
@@ -528,21 +562,19 @@ impl Host for Window {
 
     fn wait(&self, others: &[RawFd], until: Wait) -> io::Result<()> {
         let state = self.state.borrow();
-        let coming = state.data.is_coming();
-        let repeat = state.seat.as_ref().and_then(Seat::next_repeat);
-        let due = repeat.into_iter().chain(coming.map(|coming| coming.1)).min();
-        let until = match (until, due) {
-            _ if !state.events.is_empty() => Wait::Not,
-            (Wait::Not, _) => Wait::Not,
-            (Wait::Until(at), Some(due)) => Wait::Until(at.min(due)),
-            (Wait::Forever, Some(due)) => Wait::Until(due),
-            (until, None) => until,
-        };
+        let (coming, until) = (state.data.is_coming(), until.sooner(state.next_due()));
         drop(state);
         match coming {
             Some((pipe, _)) => self.connection.wait(&[others, &[pipe]].concat(), until),
             None => self.connection.wait(others, until),
         }
+    }
+
+    fn hears(&self) -> (Vec<RawFd>, Wait) {
+        let state = self.state.borrow();
+        let pipe = state.data.is_coming().map(|coming| coming.0);
+        let until = if self.connection.has_events() { Wait::Not } else { state.next_due() };
+        (std::iter::once(self.connection.file()).chain(pipe).collect(), until)
     }
 
     fn next(&self) -> Option<Event> {
@@ -596,6 +628,13 @@ impl Host for Window {
 
     fn toggle_maximize(&self) {
         self.state.borrow().toggle_maximize();
+    }
+
+    /// Without a token the compositor lets no window come to the front, and none can ask to be shown again.
+    fn to_front(&self, token: Option<String>) {
+        if let Some(token) = token {
+            self.state.borrow().activate(&token);
+        }
     }
 
     fn show_shape(&self, shape: Shape) {

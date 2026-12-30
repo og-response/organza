@@ -49,7 +49,6 @@ unsafe extern "system" {
 }
 
 const WM_XBUTTONUP: u32 = 0x020c;
-const WM_GETICON: u32 = 0x007f;
 const VK_F4: u16 = 0x73;
 const SWP_NOSIZE: u32 = 0x0001;
 const VK_LBUTTON: u16 = 0x01;
@@ -218,7 +217,7 @@ impl Stage {
     /// Runs the loop until it would sleep, and says for what.
     fn settle(&self) -> Rest {
         loop {
-            self.window().dispatch();
+            program::dispatch();
             match self.window().step() {
                 Rest::Not => {}
                 rest => return rest,
@@ -231,15 +230,20 @@ impl Stage {
         let end = Instant::now() + Duration::from_secs(10);
         while !done() {
             assert!(Instant::now() < end, "it never happened");
-            self.window().dispatch();
+            program::dispatch();
             let rest = self.window().step();
             let soon = Instant::now() + Duration::from_millis(20);
-            self.window().sleep(match rest {
+            self.sleep(match rest {
                 Rest::Until(at) => Rest::Until(at.min(soon)),
                 Rest::Forever => Rest::Until(soon),
                 other => other,
             });
         }
+    }
+
+    /// Sleeps as a step of the window said.
+    fn sleep(&self, rest: Rest) {
+        program::sleep(&self.window().clock, std::iter::once((self.window(), rest)));
     }
 
     fn send(&self, message: u32, w: usize, l: isize) -> isize {
@@ -549,7 +553,7 @@ fn a_frame_waits_for_the_signal_of_the_canvas_and_no_longer_than_a_second() {
             assert_eq!(stage.settle(), rest, "it does not draw without the signal");
             assert_eq!(stage.frames(), drawn);
             give(&signal);
-            stage.window().sleep(rest);
+            stage.sleep(rest);
             stage.settle();
             assert_eq!(stage.frames(), drawn + 1);
         }
@@ -570,7 +574,7 @@ fn a_page_that_stands_still_is_drawn_again_when_the_canvas_lost_what_it_drew() {
         let (drawn, rest) = (stage.frames(), stage.settle());
         assert!(matches!(rest, Rest::Until(_)), "it gives memory back later: {rest:?}");
         give(&lost);
-        stage.window().sleep(rest);
+        stage.sleep(rest);
         stage.settle();
         assert_eq!((stage.log.borrow().replaced, stage.frames()), (1, drawn + 1));
     });
@@ -582,7 +586,7 @@ fn a_page_that_stands_still_lets_the_thread_sleep() {
         let stage = Stage::with_signal(options(), Some(signal()));
         give(stage.signal.as_ref().expect("a signal"));
         let rest = stage.settle();
-        stage.window().sleep(rest);
+        stage.sleep(rest);
         stage.run_until(|| stage.log.borrow().trims.contains(&Trim::Idle));
         let drawn = stage.frames();
         assert_eq!(stage.settle(), Rest::Forever);
@@ -758,7 +762,7 @@ fn the_page_is_drawn_while_the_system_moves_and_resizes_the_window() {
         for (from, to) in [(BAR, (110., 15.)), ((2., 150.), (2., 150.)), (BAR, (110., 15.))] {
             hand_over_at(&stage, from, to, End::Frames);
             assert!(!stage.window().pressed.get() && !stage.window().handed.get());
-            assert_eq!(stage.window().depth.get(), 0);
+            assert_eq!(program::DEPTH.get(), 0);
             assert!(GetCapture().is_null());
         }
         // The system resized the window if the real pointer moved meanwhile. The button is at its right end.
@@ -773,7 +777,7 @@ fn close_while_it_moves(stage: &Stage) {
     hand_over_at(stage, BAR, (110., 15.), End::Close);
     let window = stage.window();
     assert!(window.closed.get(), "the system's loop is over, with the button still down");
-    assert_eq!((window.depth.get(), window.handed.get(), window.pressed.get()), (0, false, false));
+    assert_eq!((program::DEPTH.get(), window.handed.get(), window.pressed.get()), (0, false, false));
     assert!(GetCapture().is_null());
     assert_eq!(stage.log.borrow().closings, 1);
 }
@@ -1140,5 +1144,76 @@ fn run_ends_the_program_with_zero_after_one_closing_and_runs_what_was_queued() {
     let found: Vec<&str> = expected.into_iter().filter(|text| lines.iter().any(|line| line.ends_with(text))).collect();
     assert_eq!(found, expected, "{said}\n{}", String::from_utf8_lossy(&output.stderr));
     assert_eq!(said.matches("closing").count(), 1 + said.matches("one_closing").count(), "{said}");
+    assert_eq!(output.status.code(), Some(0));
+}
+
+/// Has `then` run on the page of `window` and gives what it answers.
+fn answer_of<T: Send + 'static>(window: WindowId, then: impl FnOnce(&mut Ui) -> T + Send + 'static) -> T {
+    let (tell, told) = std::sync::mpsc::channel();
+    on_window(window, move |ui| _ = tell.send(then(ui)));
+    told.recv_timeout(Duration::from_secs(10)).unwrap_or_else(|_| process::exit(2))
+}
+
+#[test]
+fn two_windows_share_the_program_and_go_on_while_one_of_them_has_a_menu_open() {
+    struct Says(&'static str);
+
+    impl App for Says {
+        fn closing(&mut self, ui: &mut Ui) {
+            println!("{} closes", self.0);
+            if self.0 == "the second" {
+                ui.open_window(options(), |ui| {
+                    println!("the third opens");
+                    ui.close_window();
+                    Box::new(Says("the third"))
+                });
+            }
+        }
+    }
+
+    let name = "window::tests::two_windows_share_the_program_and_go_on_while_one_of_them_has_a_menu_open";
+    let output = in_own_program(name, Place::Desktop, || {
+        run(WindowOptions { activate: true, ..options() }, |ui| {
+            let first = ui.window_id();
+            let second = ui.open_window(options(), |_| Box::new(Says("the second")));
+            ui.in_window(second, move |ui| {
+                println!("told the second: {}", ui.window_id() != first);
+                ui.in_window(first, move |ui| println!("told the first: {}", ui.window_id() == first));
+            });
+            std::thread::spawn(move || {
+                let open_a_menu = |_: &mut Ui| {
+                    // SAFETY: the message opens a menu, and has no pointers.
+                    unsafe { PostMessageW(GetActiveWindow(), WM_SYSCOMMAND, SC_KEYMENU, isize::from(b' ')) };
+                };
+                on_window(first, open_a_menu);
+                while !answer_of(second, |_| in_a_menu()) {}
+                // Long enough for the menu to sleep until it is woken.
+                std::thread::sleep(Duration::from_millis(50));
+                println!("in a menu: {}", answer_of(second, |_| in_a_menu()));
+                on_window(second, |ui| ui.close_window());
+                std::thread::sleep(Duration::from_millis(50));
+                println!("still in a menu: {}", answer_of(first, |_| in_a_menu()));
+                // The one that closed gets nothing any more.
+                on_window(second, |_| println!("too late"));
+                on_main(|ui| ui.close_window());
+            });
+            Box::new(Says("the first"))
+        });
+    });
+    let output = output.expect("this is the program that waits");
+    let said = String::from_utf8_lossy(&output.stdout).into_owned();
+    for part in [
+        "told the second: true",
+        "told the first: true",
+        "\nin a menu: true",
+        "still in a menu: true",
+        "the second closes",
+        "the third opens",
+        "the first closes",
+        "the third closes",
+    ] {
+        assert_eq!(said.matches(part).count(), 1, "{part}\n{said}\n{}", String::from_utf8_lossy(&output.stderr));
+    }
+    assert!(!said.contains("too late"), "{said}");
     assert_eq!(output.status.code(), Some(0));
 }

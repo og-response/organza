@@ -100,13 +100,16 @@ thread_local! {
     static WATCHED: Cell<Option<(Hwnd, u32)>> = const { Cell::new(None) };
 }
 
-/// Tells a window of this thread that windows changed their places.
+/// Has every [`Watch`] of this thread post `message` to `window` from now on.
+pub(crate) fn tell(window: Hwnd, message: u32) {
+    WATCHED.set(Some((window, message)));
+}
+
+/// Tells a window of this thread, which [`tell`] names, that windows changed their places.
 pub(crate) struct Watch(Vec<Handle>);
 
 impl Watch {
-    /// Posts `message` to `window` each time.
-    pub(crate) fn new(window: Hwnd, message: u32) -> Watch {
-        WATCHED.set(Some((window, message)));
+    pub(crate) fn new() -> Watch {
         let events = [
             (EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND),
             (EVENT_SYSTEM_MOVESIZEEND, EVENT_SYSTEM_MOVESIZEEND),
@@ -126,7 +129,6 @@ impl Drop for Watch {
         for hook in &self.0 {
             UnhookWinEvent(*hook);
         }
-        WATCHED.set(None);
     }
 }
 

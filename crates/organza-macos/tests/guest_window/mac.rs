@@ -1,12 +1,12 @@
 //! A program with an event loop, a menu bar and a delegate of its own opens
 //! Organza's window, closes it and opens another. The program must go on, get
-//! its menu bar back, and keep nothing of the closed window.
+//! its menu bar back, and keep nothing of the closed window. Nobody sees the windows.
 
 use std::cell::{Cell, RefCell};
 use std::io::ErrorKind;
 use std::time::{Duration, Instant};
 
-use organza::{App, FrameInfo, Ui, WindowOptions, div};
+use organza::{App, FrameInfo, Menu, MenuItem, Ui, WindowOptions, div};
 use organza_macos::sys::appkit::{
     NSApplication, NSApplicationActivationPolicy, NSEvent, NSEventModifierFlags, NSEventType, NSMenu, NSWindow,
 };
@@ -19,7 +19,13 @@ use organza_macos::sys::{
 };
 use organza_macos::{bring_to_front, on_main, open};
 
+#[path = "../unseen/mod.rs"]
+#[allow(dead_code)]
+mod unseen;
+
 const TITLE: &str = "Guest";
+/// A window that the page of the first one opens.
+const OTHER: &str = "Another guest";
 /// How long a step may take to show its effect.
 const PATIENCE: Duration = Duration::from_secs(20);
 
@@ -97,15 +103,20 @@ fn app() -> Retained<NSApplication> {
 }
 
 fn window() -> Option<Retained<NSWindow>> {
+    window_named(TITLE)
+}
+
+fn window_named(title: &str) -> Option<Retained<NSWindow>> {
     let windows = app().windows();
     let mut windows = windows.iter().filter_map(|window| window.downcast::<NSWindow>().ok());
-    windows.find(|window| window.title().to_string() == TITLE)
+    windows.find(|window| window.title().to_string() == title)
 }
 
 fn open_page() -> std::io::Result<()> {
     let options = WindowOptions { title: TITLE.into(), width: 320., height: 200., ..Default::default() };
     let quit = || QUITS.set(QUITS.get() + 1);
     open(options, quit, |ui| {
+        unseen::hide(TITLE);
         ui.append(ui.root(), div().size_full());
         Box::new(Page)
     })
@@ -182,8 +193,33 @@ fn with_keyboard() {
     check(QUITS.replace(0) == 1, "the program is asked once");
     tell(&window().expect("the window"), "NSWindowDidResignKeyNotification");
     check(menus_of(app().main_menu()) == OWN_BAR, "without the keyboard the bar is the program's");
-    tell(&window().expect("the window"), "NSWindowDidBecomeKeyNotification");
-    close_first();
+    open_other();
+}
+
+/// The page opens another window, whose bar has one menu more.
+fn open_other() {
+    on_main(|ui| {
+        let menus = vec![Menu::new("Pages").item(MenuItem::new("Next", |_| ()))];
+        let options = WindowOptions { title: OTHER.into(), width: 320., height: 200., menus, ..Default::default() };
+        ui.open_window(options, |_| {
+            unseen::hide(OTHER);
+            Box::new(())
+        });
+    });
+    wait(
+        "another window",
+        || window_named(OTHER).is_some_and(|window| window.is_visible()),
+        || {
+            let other = window_named(OTHER).expect("the other window");
+            tell(&other, "NSWindowDidBecomeKeyNotification");
+            check(menus_of(app().main_menu()) == GUEST_BAR + 1, "it has a bar of its own");
+            tell(&other, "NSWindowDidResignKeyNotification");
+            tell(&window().expect("the window"), "NSWindowDidBecomeKeyNotification");
+            check(menus_of(app().main_menu()) == GUEST_BAR, "the first window has its bar again");
+            autoreleasepool(|| send(other.as_object(), selector!("performClose:")));
+            wait("the other window is gone", || window_named(OTHER).is_none(), close_first);
+        },
+    );
 }
 
 /// Organza's view, in the plain one that fills the window.
@@ -260,7 +296,11 @@ extern "C" fn ended() {
 pub fn main() {
     let mtm = MainThreadMarker::new().expect("the test runs on the main thread");
     let app = NSApplication::shared(mtm);
-    app.set_activation_policy(NSApplicationActivationPolicy::Regular);
+    // A program that is not regular is not in the Dock, and a prohibited one never gets the keyboard.
+    let hidden = unseen::is_unseen();
+    let policy =
+        if hidden { NSApplicationActivationPolicy::Prohibited } else { NSApplicationActivationPolicy::Regular };
+    app.set_activation_policy(policy);
     app.set_main_menu(Some(&NSMenu::with_title(mtm, &NSString::from_text("Host"))));
     let delegate = OrganzaHostDelegate::with_state(());
     // SAFETY: the class follows the protocol, and the delegate lives until the process ends.

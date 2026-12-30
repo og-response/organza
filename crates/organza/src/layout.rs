@@ -16,8 +16,8 @@ use crate::rich::shape_text;
 use crate::root_layout::compute_root;
 use crate::style::{Dimension, Display, LengthPercentage, LengthPercentageAuto, Position, Rect, Size, Style};
 use crate::text::{
-    LineSpan, ShapeCache, ShapedRun, TextBackend, TextStyle, breaks_alike, cut_middle, limit_lines, min_content_width,
-    wrap_lines,
+    Ellipsis, LineSpan, ShapeCache, ShapedRun, TextBackend, TextStyle, breaks_alike, cut_inside, limit_lines,
+    min_content_width, wrap_lines,
 };
 use crate::tree::{NONE, Node, TextNode, Ui};
 
@@ -55,11 +55,17 @@ impl Ui {
         {
             self.computed += 1;
         }
+        #[cfg(test)]
+        let recorded = self.layout_scratch.texts_without_baseline;
+        #[cfg(not(test))]
+        let recorded = false;
         let Ui { nodes, text, shapes, frame, work, .. } = self;
         let node = &mut nodes[n as usize];
         if let Some(t) = node.text.as_deref_mut() {
             return compute_leaf(input, &node.style, |known, available| {
-                measure_text(t, &mut **text, shapes, *frame, &mut work.shapes, known, available)
+                let size = measure_text(t, &mut **text, shapes, *frame, &mut work.shapes, known, available);
+                let metrics = t.run.as_ref().expect("shaped to be measured").metrics;
+                (size, (!recorded).then(|| metrics.baseline(t.style.line_height_px())))
             });
         }
         let placed = work.nodes_laid_out;
@@ -179,11 +185,11 @@ fn ensure_limited_lines(t: &mut TextNode, width: f32, ellipsis: &Rc<ShapedRun>) 
     let run = t.run.as_ref().expect("shaped before lines");
     let cut = limit_lines(run, &t.text, t.style.wrap, t.style.max_lines as usize, width, ellipsis.width, &mut t.lines);
     let last = t.cut.take();
-    t.cut = if cut && t.cuts_middle() {
+    t.cut = if cut && t.cuts_inside() {
         // The memory of the last cut serves this one. An ellipsis alone is the shape cache's too.
         let mut rest = last.filter(|run| Rc::strong_count(run) == 1).unwrap_or_default();
         let out = Rc::get_mut(&mut rest).expect("only this text holds what is left of it");
-        cut_middle(run, &t.text, width, ellipsis, out);
+        cut_inside(run, &t.text, width, ellipsis, t.style.ellipsis == Ellipsis::Middle, out);
         t.lines.clear();
         t.lines.push(LineSpan::whole(&rest));
         Some(rest)
@@ -350,8 +356,15 @@ const LAYOUT_ROUNDS: usize = 5;
 
 impl Ui {
     /// Lays out what changed since the last call, and places the anchored
-    /// overlays. A still page runs no pass.
+    /// overlays. A still page runs no pass. The views whose state changed are
+    /// drawn first.
     pub fn layout(&mut self) {
+        self.redraw_views();
+        self.lay_out();
+    }
+
+    /// [`Ui::layout`] without the views, for the middle of an event: a node it is about stays.
+    pub(crate) fn lay_out(&mut self) {
         for _ in 0..LAYOUT_ROUNDS {
             if self.layout_dirty {
                 self.lay_out_once();

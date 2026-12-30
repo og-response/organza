@@ -4,23 +4,51 @@
 //! before the emphasis around them. `*`, `_` and `~` wait until the end of the text, or of the link they are in, and
 //! then find their partners.
 
+use std::ops::Range;
 use std::rc::Rc;
 
 use crate::blocks::KEPT;
 use crate::chars::{Chars, entity, is_punctuation};
 use crate::links::{Links, TopBlock};
-use crate::scan::{address, autolink, count, count_back, find, html_tag, is_space, label, title, trim_end, unescape};
+use crate::scan::{
+    Finder, Specials, address, autolink, count, count_back, find, html_tag, is_space, label, title, trim_end, unescape,
+};
 use crate::work;
 
-/// A run of text with one style.
+/// How a run of text looks, and the address that it is a link to.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub(crate) struct Inline {
-    pub text: String,
+pub(crate) struct Look {
     pub bold: bool,
     pub italic: bool,
     pub code: bool,
     pub strike: bool,
     pub link: Option<Rc<str>>,
+}
+
+/// A text as runs with one look each. The runs share one string, as most texts have one run and many have a few words
+/// in others.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Runs {
+    text: String,
+    /// The end of each run in the text. It is empty when the whole text is plain.
+    looks: Vec<(usize, Look)>,
+}
+
+impl Runs {
+    /// A text with one plain run, or with none if it is empty.
+    pub fn plain(text: String) -> Runs {
+        Runs { text, looks: Vec::new() }
+    }
+
+    /// The runs, each with some text.
+    pub fn iter(&self) -> impl Iterator<Item = (&str, &Look)> {
+        const PLAIN: &Look = &Look { bold: false, italic: false, code: false, strike: false, link: None };
+        let is_plain = self.looks.is_empty() && !self.text.is_empty();
+        let mut start = 0;
+        let looks =
+            self.looks.iter().map(move |(end, look)| (&self.text[std::mem::replace(&mut start, *end)..*end], look));
+        is_plain.then_some((self.text.as_str(), PLAIN)).into_iter().chain(looks)
+    }
 }
 
 /// A part of the text, in the order of the source.
@@ -78,6 +106,21 @@ struct Bracket {
 /// can share its dashes with the start.
 const SPANS: [(&str, usize, &str); 4] = [("<!--", 2, "-->"), ("<?", 2, "?>"), ("<![CDATA[", 9, "]]>"), ("<!", 3, ">")];
 
+/// Where a text is in its source, with what is known of the special bytes there.
+pub(crate) struct Place<'a> {
+    pub source: &'a str,
+    pub range: Range<usize>,
+    pub specials: &'a mut Finder<Specials>,
+}
+
+impl Place<'_> {
+    /// The first special byte of the text from its byte `at` on, or its end.
+    fn next_special(&mut self, at: usize) -> usize {
+        let Range { start, end } = self.range;
+        self.specials.next(self.source.as_bytes(), start + at, end) - start
+    }
+}
+
 /// Reads texts. It keeps its memory from one to the next.
 #[derive(Default)]
 pub(crate) struct Reader {
@@ -99,21 +142,27 @@ pub(crate) struct Reader {
 }
 
 impl Reader {
-    /// The runs of `text`, which is in `block`.
-    pub fn runs(&mut self, text: &str, links: &mut Links, block: TopBlock) -> Vec<Inline> {
-        self.read(text, links, block);
+    /// The runs of the text at `place`, which is in `block`.
+    pub fn runs(&mut self, place: &mut Place, links: &mut Links, block: TopBlock) -> Runs {
+        let text = &place.source[place.range.clone()];
+        if place.next_special(0) == text.len() {
+            return Runs::plain(trim_end(text).into());
+        }
+        self.read(place, links, block);
         self.write(text, " ");
-        // The list that is given out has no room to spare: most texts have one run, and are kept for long.
-        let mut runs = Vec::with_capacity(self.writer.runs.len());
-        runs.append(&mut self.writer.runs);
-        runs
+        // What is given out has no room to spare, as it is kept for long.
+        let looks = match &mut self.writer.looks[..] {
+            [(_, look)] if *look == Look::default() => Vec::new(),
+            looks => looks.iter_mut().map(|(end, look)| (*end, std::mem::take(look))).collect(),
+        };
+        Runs { text: self.writer.text.as_str().into(), looks }
     }
 
-    /// Adds `text` to `out` without its styles, with the lines of the source.
-    pub fn plain(&mut self, text: &str, links: &mut Links, block: TopBlock, out: &mut String) {
-        self.read(text, links, block);
-        self.write(text, "\n");
-        self.writer.runs.drain(..).for_each(|run| out.push_str(&run.text));
+    /// Adds the text at `place` to `out` without its styles, with the lines of the source.
+    pub fn plain(&mut self, place: &mut Place, links: &mut Links, block: TopBlock, out: &mut String) {
+        self.read(place, links, block);
+        self.write(&place.source[place.range.clone()], "\n");
+        out.push_str(&self.writer.text);
     }
 
     /// Gives back the memory that only a large text needs.
@@ -132,10 +181,12 @@ impl Reader {
         self.ticks.clear();
         self.ticks.shrink_to(KEPT);
         self.writer.text.shrink_to(16 * KEPT);
-        self.writer.runs.shrink_to(KEPT);
+        self.writer.looks.clear();
+        self.writer.looks.shrink_to(KEPT);
     }
 
-    fn read(&mut self, text: &str, links: &mut Links, block: TopBlock) {
+    fn read(&mut self, place: &mut Place, links: &mut Links, block: TopBlock) {
+        let text = &place.source[place.range.clone()];
         self.parts.clear();
         self.marks.clear();
         self.waiting.clear();
@@ -150,7 +201,7 @@ impl Reader {
         // The text from `from` up to `at` is as it is, and has no part yet.
         let (mut from, mut at) = (0, 0);
         loop {
-            at = next_special(bytes, at);
+            at = place.next_special(at);
             let Some(&byte) = bytes.get(at) else { break };
             let next = bytes.get(at + 1).copied();
             match byte {
@@ -380,6 +431,8 @@ impl Reader {
     fn write(&mut self, text: &str, line_end: &str) {
         work::add(self.parts.len());
         let writer = &mut self.writer;
+        writer.text.clear();
+        writer.looks.clear();
         for part in &self.parts {
             match *part {
                 Part::Text(from, to) => writer.write(&text[from..to], &self.addresses),
@@ -463,9 +516,9 @@ impl Marks {
 /// Puts text of one style together into runs.
 #[derive(Default)]
 struct Writer {
-    runs: Vec<Inline>,
-    /// The text of the run that is not finished yet, and its style.
     text: String,
+    /// The end and the look of each run that is finished, and the style of the one that is not.
+    looks: Vec<(usize, Look)>,
     style: Style,
     /// The style of what comes next, and what is open around it.
     now: Style,
@@ -503,11 +556,10 @@ impl Writer {
 
     /// Ends the run.
     fn finish(&mut self, addresses: &[Rc<str>]) {
-        if !self.text.is_empty() {
+        if self.text.len() > self.looks.last().map_or(0, |run| run.0) {
             let Style { bold, italic, strike, code, link } = self.style;
             let link = link.map(|k| addresses[k].clone());
-            self.runs.push(Inline { text: self.text.as_str().into(), bold, italic, code, strike, link });
-            self.text.clear();
+            self.looks.push((self.text.len(), Look { bold, italic, code, strike, link }));
         }
     }
 }
@@ -551,28 +603,4 @@ fn flanks(byte: u8, len: usize, before: &str, after: &str) -> (bool, bool) {
 /// Where the text of the line that starts at `at` starts.
 fn start_of_text(bytes: &[u8], at: usize) -> usize {
     at + count(bytes, at, |b| matches!(b, b' ' | b'\t'))
-}
-
-/// The first byte from `at` on that can mean something else than itself, or the end of the text.
-fn next_special(bytes: &[u8], start: usize) -> usize {
-    fn is_special(b: u8) -> bool {
-        // They are compared without a branch, which lets the compiler do many at once.
-        (b == b'\n')
-            | (b == b'&')
-            | (b == b'*')
-            | (b == b'<')
-            | (b.wrapping_sub(b'[') < 3)
-            | (b.wrapping_sub(b'_') < 2)
-            | (b == b'~')
-    }
-    let mut at = start;
-    while let Some(chunk) = bytes[at..].first_chunk::<16>() {
-        if chunk.iter().fold(false, |any, &b| any | is_special(b)) {
-            break;
-        }
-        at += 16;
-    }
-    at += count(bytes, at, |b| !is_special(b));
-    work::add(at - start);
-    at
 }

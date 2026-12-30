@@ -1,10 +1,12 @@
 //! What the system does for the page of a window: it lends it to a screen
 //! reader, shows dialogs for it, and says how fast the display is.
 
-use organza::FileDialog;
+use organza::{FileDialog, Notification};
 
 use super::*;
 use crate::display;
+use crate::messages::WM_NOTICE;
+use crate::notifications::tests::{Told, told};
 use crate::sys::uia::ROOT_OBJECT;
 
 const WM_COMMAND: u32 = 0x0111;
@@ -113,5 +115,50 @@ fn a_page_that_asks_for_ticks_gets_them_as_often_as_the_display_shows_a_frame() 
         assert!(near(next(&stage), Some(10.)), "it is on the same display");
         stage.send(WM_DISPLAYCHANGE, 0, 0);
         assert!(near(next(&stage), rate));
+    });
+}
+
+#[test]
+fn a_notification_has_an_icon_until_it_is_clicked_or_gone() {
+    on_hidden_desktop(|| {
+        let stage = Stage::new(options());
+        let clicks = Rc::new(RefCell::new(Vec::new()));
+        let show = |notification: Notification| {
+            let (clicks, name) = (clicks.clone(), notification.title.clone());
+            stage.ask(|ui| ui.notify_with(notification, move |_| clicks.borrow_mut().push(name)));
+            stage.settle();
+        };
+        let say = |number: usize, what: u32| {
+            stage.post(WM_NOTICE, number, what as isize);
+            stage.settle();
+        };
+        let told_of =
+            |how, number, title: &str, text: &str| Told { how, number, title: title.into(), text: text.into() };
+        told();
+        show(Notification::new("Ada").text("Lunch?").tag("ada"));
+        show(Notification::new("Ready"));
+        assert_eq!(told(), [told_of(NIM_ADD, 1, "Ada", "Lunch?"), told_of(NIM_ADD, 2, "", "Ready")]);
+        show(Notification::new("Ada again").text("Now?").tag("ada"));
+        assert_eq!(told(), [told_of(NIM_MODIFY, 1, "Ada again", "Now?")], "in the place of the last one");
+
+        // The second one times out, and a click on the first one brings the window back.
+        say(2, NIN_BALLOONTIMEOUT);
+        assert_eq!(told(), [told_of(NIM_DELETE, 2, "", "")]);
+        ShowWindow(stage.handle(), SW_MINIMIZE);
+        say(1, NIN_BALLOONUSERCLICK);
+        assert_eq!(told(), [told_of(NIM_DELETE, 1, "", "")]);
+        assert_eq!(clicks.take(), ["Ada again"]);
+        assert_eq!(IsIconic(stage.handle()), 0);
+        say(1, NIN_BALLOONUSERCLICK);
+        say(2, NIN_BALLOONUSERCLICK);
+        assert_eq!((told(), clicks.take()), (Vec::new(), Vec::new()), "both are gone");
+
+        for name in ["a", "b", "c", "d", "e", "f"] {
+            show(Notification::new(name));
+        }
+        assert!(told().contains(&told_of(NIM_DELETE, 3, "", "")), "the oldest ends for one more");
+        stage.post(WM_CLOSE, 0, 0);
+        stage.settle();
+        assert_eq!(told().len(), 5, "no icon stays when the window is closed");
     });
 }

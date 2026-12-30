@@ -228,6 +228,14 @@ impl<S: Read + Write> Wire<S> {
         self.events.pop_front()
     }
 
+    /// Whether an event came that nobody took yet.
+    pub fn has_next(&mut self) -> bool {
+        let next = self.next();
+        let has = next.is_some();
+        self.put_back(next.into_iter().collect());
+        has
+    }
+
     /// Puts events back that came before those that wait.
     pub fn put_back(&mut self, events: Vec<Vec<u8>>) {
         for event in events.into_iter().rev() {

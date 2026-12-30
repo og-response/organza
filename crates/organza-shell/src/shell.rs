@@ -11,6 +11,7 @@ use organza::{
 };
 
 use crate::keys;
+use crate::touch::Fingers;
 
 /// The lines of a wheel step, in logical pixels.
 const LINE: f32 = 40.;
@@ -126,6 +127,7 @@ pub struct Shell {
     frames: u64,
     tick: bool,
     running: bool,
+    /// When the last draw was, or was due: see `draw_time`.
     last_draw: Option<Instant>,
     min_interval: Option<Duration>,
     /// The time between two frames of the display.
@@ -136,6 +138,7 @@ pub struct Shell {
     was_hidden: bool,
     /// When to look whether there is memory to give back.
     trim_at: Option<Instant>,
+    pub(crate) fingers: Fingers,
 }
 
 impl Shell {
@@ -164,6 +167,7 @@ impl Shell {
             visible: true,
             was_hidden: false,
             trim_at: None,
+            fingers: Fingers::default(),
         };
         shell.fit_page();
         shell
@@ -184,7 +188,8 @@ impl Shell {
         self.frames
     }
 
-    /// Caps how often [`Shell::turn`] draws at `fps` frames a second. None is no cap.
+    /// Caps how often [`Shell::turn`] draws at `fps` frames a second. None is no cap. Two draws can be nearer to each
+    /// other than that when the first one was late, by half the time between two at most.
     pub fn set_max_fps(&mut self, fps: Option<f32>) {
         self.min_interval = fps.filter(|fps| *fps > 0.).map(|fps| Duration::from_secs_f64(1. / f64::from(fps)));
     }
@@ -236,7 +241,7 @@ impl Shell {
     }
 
     /// The pointer's last place on the page.
-    fn place(&self) -> Point {
+    pub(crate) fn place(&self) -> Point {
         self.ui.window_to_page(self.pointer)
     }
 
@@ -440,8 +445,10 @@ impl Shell {
             return Turn::Wait;
         }
         self.fit_page();
+        self.turn_fingers(now);
         let due = self.ui.next_wake().is_some_and(|at| at <= now);
         if self.hidden() {
+            self.fingers.stop();
             let first = !std::mem::replace(&mut self.was_hidden, true);
             let runs = due || self.tick;
             if runs {
@@ -464,7 +471,7 @@ impl Shell {
         self.run_frame(now);
         if self.ui.wants_frame() {
             self.ui.prepare();
-            self.last_draw = Some(now);
+            self.last_draw = Some(self.draw_time(now));
             self.trim_at = Some(now + REST);
             return Turn::Draw;
         }
@@ -472,6 +479,14 @@ impl Shell {
             return Turn::WaitUntil(now + self.refresh);
         }
         self.idle()
+    }
+
+    /// The time that the draw at `now` counts from for the next one. A system wakes a program a little late, so a draw
+    /// that is up to half a gap late counts from when it was due: else the delays would add up, and with a cap of 60 there
+    /// would be 58.
+    fn draw_time(&self, now: Instant) -> Instant {
+        let due = self.last_draw.zip(self.min_interval).map(|(last, gap)| (last + gap, last + gap + gap / 2));
+        due.filter(|&(due, latest)| due <= now && now <= latest).map_or(now, |(due, _)| due)
     }
 
     /// Runs one app frame at `now`. The page is laid out when it is drawn.
@@ -492,7 +507,8 @@ impl Shell {
     }
 
     fn idle(&self) -> Turn {
-        self.ui.next_wake().map_or(Turn::Wait, Turn::WaitUntil)
+        let due = [self.ui.next_wake(), self.fingers.due()].into_iter().flatten().min();
+        due.map_or(Turn::Wait, Turn::WaitUntil)
     }
 
     fn dispatch(&mut self, event: Event) {
@@ -1305,6 +1321,36 @@ mod tests {
         shell.key(&character("a"));
         assert_eq!(shell.turn(now + Duration::from_millis(20)), Turn::WaitUntil(now + Duration::from_millis(100)));
         assert_eq!(shell.turn(now + Duration::from_millis(100)), Turn::Draw);
+    }
+
+    #[test]
+    fn draws_that_come_late_do_not_lower_the_rate() {
+        for seed in 1..200_u64 {
+            let mut random = seed;
+            let mut next = |below: u64| {
+                random = random.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+                Duration::from_micros((random >> 33) % below)
+            };
+            let (mut shell, _) = with_input("");
+            shell.set_max_fps(Some(100.));
+            // The system wakes the program up to 5 ms late, and once it is away for a while.
+            let start = Instant::now();
+            let (mut now, mut draws) = (start, vec![]);
+            while now < start + Duration::from_secs(1) {
+                shell.ui().request_frame();
+                now = match shell.turn(now) {
+                    Turn::Draw => {
+                        draws.push(now);
+                        now + next(8000) + Duration::from_millis(if draws.len() == 50 { 95 } else { 0 })
+                    }
+                    Turn::WaitUntil(at) => at + next(5000),
+                    turn => panic!("seed {seed}: {turn:?}"),
+                };
+            }
+            assert!((88..=101).contains(&draws.len()), "seed {seed}: {} draws", draws.len());
+            let gap = draws.windows(2).map(|two| two[1] - two[0]).min();
+            assert!(gap >= Some(Duration::from_millis(5)), "seed {seed}: {gap:?}");
+        }
     }
 
     #[test]

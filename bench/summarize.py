@@ -5,7 +5,7 @@ import re
 import statistics
 import sys
 
-FRAMEWORKS = ["organza", "gpui-fast", "gpui"]
+FRAMEWORKS = ["organza", "gpui-fast", "gpui", "organza-with"]
 METRICS = [("fps", "frames drawn a second"), ("cpu p50", "ms"), ("cpu p95", "ms"), ("instr p50", "M"), ("proc", "%"), ("memory", "MB")]
 
 

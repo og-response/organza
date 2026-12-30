@@ -1,0 +1,790 @@
+/// The trading workspace of `organza-perf`, rebuilt on Blood's `ui`: a toolbar, an icon sidebar, a
+/// 200-symbol watchlist, the quote, a candlestick chart, the order book, time and sales, trade
+/// statistics and a bar of indices. The same data, formulas, texts and stream. Every panel is a
+/// memo stamped with the revision of what it shows, and so is every row of the watchlist.
+namespace perf
+
+const SYMBOLS: u64 = 200
+const FIRST_SCREEN: u64 = 40
+const SPARK: u64 = 40
+const TRADES: u64 = 80
+const LEVELS: u64 = 10
+const CANDLES: u64 = 120
+const SELECTED: u64 = 7
+
+const WORDS: [str; 16] = ["Pacific", "Golden", "Northern", "Silver", "Eastern", "United", "Harbor", "Summit",
+    "Crystal", "Pioneer", "Atlas", "Meridian", "Evergreen", "Horizon", "Sterling", "Orion"]
+const KINDS: [str; 10] = ["Technology", "Energy", "Holdings", "Motors", "Semiconductor", "Pharmaceuticals", "Bank",
+    "Networks", "Materials", "Logistics"]
+const MARKETS: [str; 7] = ["US", "HK", "US", "SH", "US", "HK", "SG"]
+const LETTERS: [str; 26] = ["A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M", "N", "O", "P", "Q", "R",
+    "S", "T", "U", "V", "W", "X", "Y", "Z"]
+const COLUMNS: [str; 15] = ["Symbol", "Name", "Price", "% Chg", "Chg", "Volume", "Turnover", "Turnover %", "Vol Ratio",
+    "High", "Low", "Pre-Mkt", "Pre-Mkt %", "52wk Range", "Trend"]
+/// The columns less 8 points of padding on each side.
+const ROOMS: [f32; 15] = [76.0, 184.0, 68.0, 60.0, 60.0, 112.0, 68.0, 72.0, 60.0, 68.0, 68.0, 68.0, 68.0, 92.0, 84.0]
+const STATS: [str; 24] = ["Open", "Prev. Close", "High", "Low", "Volume", "Turnover", "52wk High", "52wk Low", "Mkt Cap",
+    "Float Cap", "Shares", "Float Shares", "P/E (TTM)", "P/E (Static)", "P/B", "Dividend (TTM)", "Div. Yield",
+    "Turnover %", "Vol Ratio", "Amplitude", "Avg Price", "Bid/Ask", "Lot Size", "Min Tick"]
+const BUCKETS: [str; 6] = ["Large buy", "Medium buy", "Small buy", "Small sell", "Medium sell", "Large sell"]
+const INDICES: [str; 6] = ["HSI", "HSCEI", "HSTECH", "SSE", "SPX", "IXIC"]
+
+@derive(Copy)
+pub struct Quote {
+    last: f64, prev_close: f64, open: f64, high: f64, low: f64, volume: u64, turnover: f64, pre_market: f64
+    high_52: f64, low_52: f64, float_shares: f64, average_volume: f64
+}
+@derive(Copy) pub struct Candle { open: f64, high: f64, low: f64, close: f64, volume: f64 }
+@derive(Copy) pub struct Trade { time: u64, price: f64, size: u64, buy: bool }
+
+pub struct Work {
+    quotes: Vec<Quote>
+    sparks: Vec<f32>
+    names: Vec<str>
+    codes: Vec<str>
+    /// The tick that last changed each symbol, and the selected one's panels.
+    revs: Vec<u64>
+    selected_rev: u64
+    list: ui.VList
+    candles: Vec<Candle>
+    pushed: u64
+    mid: f64
+    updates: u64
+    trades: Vec<Trade>
+    buckets: [f64; 6]
+    status_tick: u64
+    ticks: u64
+    per_tick: u64
+}
+
+fn letter(n: u64) -> str { LETTERS[n % 26].clone() }
+
+fn code(ix: u64) -> str {
+    let market = MARKETS[ix % 7]
+    if market == "HK" { return "0${pad4(ix * 97 % 9999)}" }
+    if market == "SH" { let n = ix * 131 % 99999; return if n < 10000 { "60${pad4(n)}" } else { "6${n}" } }
+    let out = letter(ix * 7 + 3)
+    out.push(letter(ix * 11 + 5))
+    out.push(letter(ix / 26 + ix * 3))
+    if ix % 3 != 0 { out.push(letter(ix * 5)) }
+    out
+}
+
+pub fn Work.new(per_tick: u64, over: f32) -> Work {
+    let quotes = Vec.with_capacity<Quote>(SYMBOLS)
+    let sparks = Vec.with_capacity<f32>(SYMBOLS * SPARK)
+    for ix in 0..SYMBOLS {
+        let base = 5.0 + (ix * 37 % 1400).to_f64() + (ix % 7).to_f64() * 0.13
+        let prev_close = base * (1.0 + ((ix % 11).to_f64() - 5.0) / 300.0)
+        let volume = 1000000 + (ix * 7919113) % 90000000
+        quotes.push(Quote {
+            last: base, prev_close, open: prev_close * 1.002, high: base * 1.02, low: base * 0.98, volume
+            turnover: volume.to_f64() * base, pre_market: prev_close * (1.0 + ((ix % 9).to_f64() - 4.0) / 400.0)
+            high_52: base * 1.6, low_52: base * 0.55, float_shares: 200000000.0 + (ix * 37000000 % 9000000000).to_f64()
+            average_volume: volume.to_f64() * (0.6 + (ix % 5).to_f64() * 0.2)
+        })
+        for p in 0..SPARK {
+            let wave = ((p * 7 + ix * 3) % 17).to_f64() - 8.0
+            sparks.push((prev_close * (1.0 + wave / 400.0)).to_f32())
+        }
+    }
+    let selected = quotes[SELECTED]
+    let candles = Vec.with_capacity<Candle>(CANDLES)
+    let close = selected.prev_close
+    for ix in 0..CANDLES {
+        let open = close
+        close = open * (1.0 + ((ix * 7 % 13).to_f64() - 6.0) / 300.0)
+        let reach = ((ix * 5 % 7).to_f64() + 1.0) / 800.0
+        candles.push(Candle {
+            open, high: std.f64.max(open, close) * (1.0 + reach), low: std.f64.min(open, close) * (1.0 - reach), close
+            volume: 2000000.0 + ((ix * 7919) % 5000).to_f64() * 1000.0
+        })
+    }
+    let trades = Vec.with_capacity<Trade>(TRADES)
+    for ix in 0..TRADES {
+        trades.push(Trade {
+            time: 37800 - ix * 3, price: selected.last + ((ix * 7 % 11).to_f64() - 5.0) * 0.01
+            size: 100 * (1 + (ix * 37) % 60), buy: ix % 3 != 0
+        })
+    }
+    Work {
+        quotes: move quotes, sparks: move sparks, names: ["${WORDS[ix % 16]} ${KINDS[ix * 7 % 10]}" for ix in 0..SYMBOLS]
+        codes: [code(ix) for ix in 0..SYMBOLS], revs: [0 for _ in 0..SYMBOLS], selected_rev: 0
+        list: vlist(SYMBOLS, 32.0, 499.0, over), candles: move candles, pushed: 0, mid: selected.last, updates: 0
+        trades: move trades, buckets: [420000000.0, 290000000.0, 110000000.0, 130000000.0, 240000000.0, 380000000.0]
+        status_tick: 0, ticks: 0, per_tick
+    }
+}
+
+fn quote_symbol(tick: u64, i: u64) -> u64 {
+    if i == 0 && tick % 2 == 0 { SELECTED }
+    else if i >= 1 && i <= 4 { (tick * 5 + i * 11) % FIRST_SCREEN }
+    else { (tick * 7 + i * 13) % SYMBOLS }
+}
+
+pub fn Work.tick(mut w: Work) {
+    w.ticks = w.ticks + 1
+    let tick = w.ticks
+    for i in 0..w.per_tick {
+        let ix = quote_symbol(tick, i)
+        let q = w.quotes[ix]
+        let step = ((tick * 31 + ix * 17) % 21).to_f64() - 10.0
+        q.last = std.f64.max(q.last * (1.0 + step / 2000.0), 0.01)
+        q.high = std.f64.max(q.high, q.last)
+        q.low = std.f64.min(q.low, q.last)
+        let traded = 100 + (tick % 9) * 100
+        q.volume = q.volume + traded
+        q.turnover = q.turnover + traded.to_f64() * q.last
+        w.quotes[ix] = q
+        w.sparks[ix * SPARK + SPARK - 1] = q.last.to_f32()
+        w.revs[ix] = tick
+        if ix == SELECTED { w.apply(q.last, q.volume) }
+    }
+    if tick % 30 == 0 { w.status_tick = w.status_tick + 1 }
+}
+
+/// A quote of the selected symbol, into the chart, book, trades and statistics.
+fn Work.apply(mut w: Work, last: f64, volume: u64) {
+    w.selected_rev = w.selected_rev + 1
+    w.pushed = w.pushed + 1
+    let end = CANDLES - 1
+    if w.pushed % 40 == 0 {
+        let close = w.candles[end].close
+        for i in 0..end { w.candles[i] = w.candles[i + 1] }
+        w.candles[end] = Candle { open: close, high: close, low: close, close, volume: 0.0 }
+    }
+    let c = w.candles[end]
+    c.close = last
+    c.high = std.f64.max(c.high, last)
+    c.low = std.f64.min(c.low, last)
+    c.volume = c.volume + (volume % 1000).to_f64() * 100.0
+    w.candles[end] = c
+    w.mid = last
+    w.updates = w.updates + 1
+    let newest = w.trades[0]
+    let i = TRADES - 1
+    while i > 0 { w.trades[i] = w.trades[i - 1]; i = i - 1 }
+    w.trades[0] = Trade { time: newest.time + 1, price: last, size: 100 * (1 + volume % 60), buy: last >= newest.price }
+    let b = volume % 6
+    w.buckets[b] = w.buckets[b] + (volume % 1000).to_f64() * 1000.0
+}
+
+// Texts.
+
+fn fixed(x: f64, d: u64) -> str { std.text.fmt_f64_fixed(x, d) }
+
+/// `value` to `decimals` places, its thousands grouped: `1,053.980`.
+fn money(value: f64, decimals: u64) -> str {
+    let text = fixed(std.f64.abs(value), decimals)
+    let whole = if decimals == 0 { text.len() } else { text.len() - decimals - 1 }
+    let out = if value < 0.0 { "-" } else { "" }
+    for i in 0..whole {
+        if i > 0 && (whole - i) % 3 == 0 { out.push(",") }
+        out.push(text[i..i + 1])
+    }
+    out.push(text[whole..text.len()])
+    out
+}
+fn price(value: f64) -> str { money(value, 3) }
+fn signed(value: f64) -> str { if value < 0.0 { price(value) } else { "+${price(value)}" } }
+fn percent(value: f64) -> str { if value < 0.0 { "${fixed(value, 2)}%" } else { "+${fixed(value, 2)}%" } }
+fn amount(value: f64) -> str {
+    if value >= 1000000000.0 { "${fixed(value / 1000000000.0, 2)}B" }
+    else if value >= 1000000.0 { "${fixed(value / 1000000.0, 2)}M" }
+    else if value >= 1000.0 { "${fixed(value / 1000.0, 2)}K" }
+    else { fixed(value, 0) }
+}
+
+fn side(p: Pal, change: f64) -> ui.Color { if change >= 0.0 { p.success } else { p.danger } }
+fn tint(p: Pal, c: ui.Color, a: f32) -> ui.Color { ui.Color.over_srgb(p.background, c, a) }
+fn r(x: f32, y: f32, w: f32, h: f32) -> ui.Rect { ui.Rect { x, y, w, h } }
+fn mark(mut v: ui.View<Msg>, at: ui.Rect, c: ui.Color, radius: f32) { let _ = v.paint_rect(ui.PaintRect { at, fill: c, radius }) }
+
+fn wide(text: str, f: ui.Font, mut v: ui.View<Msg>) -> f32 { std.f32.ceil(v.measure_text(text, f)) }
+
+/// A text on one line, however little room its row has.
+fn one(key: str, text: str, f: ui.Font, st: ui.StyleId, mut v: ui.View<Msg>) {
+    let w = std.f32.ceil(v.measure_text(text, f))
+    v.text_box(key, text, .Fixed(w), .Hug, st)
+}
+
+pub fn workspace(s: App, mut v: ui.View<Msg>) {
+    let p = s.pal
+    let k = s.work
+    v.col("work", ui.Box { h: .Fill }, |mut v| {
+        if v.begin_memo("bar", 0) is .Some(m) { work_bar(p, mut v); v.end_memo(move m) }
+        v.row("dock", ui.Box { h: .Fixed(596.0) }, |mut v| {
+            if v.begin_memo("icons", 0) is .Some(m) { icons(p, mut v); v.end_memo(move m) }
+            v.col("a", ui.Box { w: .Fixed(136.0), h: .Fill }, |mut v| { watchlist(p, k, mut v) })
+            v.col("b", ui.Box { w: .Fixed(460.0), h: .Fill }, |mut v| {
+                if v.begin_memo("quote", k.selected_rev) is .Some(m) {
+                    panel("quote", ["Quote", "Profile"], p, 460.0, 270.9, mut v, |mut v| { detail(p, k, mut v) })
+                    v.end_memo(move m)
+                }
+                if v.begin_memo("chart", k.selected_rev) is .Some(m) {
+                    panel("chart", ["Candlestick", "Intraday"], p, 460.0, 325.1, mut v, |mut v| { chart(p, k, mut v) })
+                    v.end_memo(move m)
+                }
+            })
+            v.col("c", ui.Box { w: .Fixed(380.0), h: .Fill }, |mut v| {
+                if v.begin_memo("book", k.selected_rev) is .Some(m) {
+                    panel("book", ["Order Book"], p, 380.0, 180.6, mut v, |mut v| { book(p, k, mut v) })
+                    v.end_memo(move m)
+                }
+                if v.begin_memo("trades", k.selected_rev) is .Some(m) {
+                    panel("trades", ["Time & Sales", "News"], p, 380.0, 289.0, mut v, |mut v| { trades(p, k, mut v) })
+                    v.end_memo(move m)
+                }
+                if v.begin_memo("stats", k.selected_rev) is .Some(m) {
+                    panel("stats", ["Statistics"], p, 380.0, 126.4, mut v, |mut v| { statistics(p, k, mut v) })
+                    v.end_memo(move m)
+                }
+            })
+        })
+        if v.begin_memo("indices", k.status_tick) is .Some(m) { indices(p, k.status_tick, mut v); v.end_memo(move m) }
+    })
+}
+
+/// A tab bar over a panel's content, with a line on its right and bottom.
+fn panel(key: str, tabs: Vec<str>, p: Pal, w: f32, h: f32, mut v: ui.View<Msg>, body: |mut ui.View<Msg>| -> ()) {
+    let clip = v.style(ui.Style { bg: .Some(p.background), clip_children: true })
+    v.col(key, ui.Box { style: clip, w: .Fixed(w), h: .Fixed(h) }, |mut v| {
+        mark(mut v, r(0.0, h - 1.0, w, 1.0), p.border, 0.0)
+        mark(mut v, r(w - 1.0, 0.0, 1.0, h), p.border, 0.0)
+        tab_bar(tabs, p, w - 1.0, mut v)
+        body(mut v)
+    })
+}
+
+fn tab_bar(tabs: Vec<str>, p: Pal, w: f32, mut v: ui.View<Msg>) {
+    let muted = v.style(ui.Style { bg: .Some(p.muted), clip_children: true })
+    v.row("tabs", ui.Box { style: muted, w: .Fixed(w), h: .Fixed(32.0) }, |mut v| {
+        line_below(mut v, w, 32.0, p.border)
+        let on = v.style(ui.Style { bg: .Some(p.background), pad: ui.Insets.xy(12.0, 0.0) })
+        let off = v.style(ui.Style { hover_bg: .Some(p.secondary_hover), pad: ui.Insets.xy(12.0, 0.0) })
+        let on_text = v.style(ink(sm(ui.FACE_MEDIUM), p.foreground))
+        let off_text = v.style(ink(sm(ui.FACE_REGULAR), p.muted_fg))
+        for i in 0..tabs.len() {
+            v.row_ix(i, ui.Box { style: if i == 0 { on } else { off }, w: .Hug, h: .Fixed(31.0), align: .Center }, |mut v| {
+                one("t", tabs[i], sm(if i == 0 { ui.FACE_MEDIUM } else { ui.FACE_REGULAR }), if i == 0 { on_text } else { off_text }, mut v)
+            })
+        }
+    })
+}
+
+fn letter_icon(key: str, text: str, size: f32, radius: f32, bg: Option<ui.Color>, c: ui.Color, mut v: ui.View<Msg>) {
+    let st = v.style(ui.Style { bg, radius })
+    let f = font(size * 0.6, size * 0.6 * 1.618, ui.FACE_SEMIBOLD)
+    let t = v.style(ink(f, c))
+    v.row(key, ui.Box { style: st, w: .Fixed(size), h: .Fixed(size), align: .Center, justify: .Center }, |mut v| { v.text("t", text, t) })
+}
+
+fn chip(ix: u64, text: str, on: bool, f: f32, pad_y: f32, radius: f32, p: Pal, mut v: ui.View<Msg>) {
+    let st = v.style(ui.Style { bg: if on { .Some(p.secondary) } else { .None }, radius, pad: ui.Insets.xy(8.0, pad_y) })
+    let font = font(f, f * 1.618, if on { ui.FACE_MEDIUM } else { ui.FACE_REGULAR })
+    let t = v.style(ink(font, if on { p.foreground } else { p.muted_fg }))
+    let w = std.f32.ceil(v.measure_text(text, font)) + 16.0
+    v.row_ix(ix, ui.Box { style: st, w: .Fixed(w) }, |mut v| { one("t", text, font, t, mut v) })
+}
+
+fn work_bar(p: Pal, mut v: ui.View<Msg>) {
+    let clip = v.style(ui.Style { clip_children: true })
+    let small = xs(ui.FACE_REGULAR)
+    v.row("bar", ui.Box { style: clip, h: .Fixed(40.0), gap: 16.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0) }, |mut v| {
+        line_below(mut v, 1024.0, 40.0, p.border)
+        v.row("tabs", ui.Box { w: .Fixed(544.0), gap: 4.0, align: .Center }, |mut v| {
+            letter_icon("logo", "T", 24.0, 4.0, .Some(p.primary), p.primary_fg, mut v)
+            v.spacer("s", .Fixed(4.0), .Fixed(1.0))
+            let tabs: [str; 7] = ["Watchlist", "Markets", "Portfolio", "Trade", "Screener", "News", "Community"]
+            for i in 0..7u64 { chip(i, tabs[i], i == 0, 14.0, 4.0, 6.0, p, mut v) }
+        })
+        let box = v.style(ui.Style { radius: 6.0, border_w: 1.0, border: .Some(p.foreground), pad: ui.Insets.xy(9.0, 0.0) })
+        let hint = v.style(ink(sm(ui.FACE_REGULAR), p.muted_fg))
+        v.row("search", ui.Box { style: box, w: .Hug, h: .Fixed(28.0), align: .Center }, |mut v| { one("t", "Search symbols", sm(ui.FACE_REGULAR), hint, mut v) })
+        v.row("right", ui.Box { w: .Hug, gap: 12.0, align: .Center }, |mut v| {
+            let t = v.style(ink(small, p.foreground))
+            let muted = v.style(ink(small, p.muted_fg))
+            v.row("open", ui.Box { w: .Hug, gap: 4.0, align: .Center }, |mut v| {
+                let dot = v.style(fill(p.success, 4.0))
+                v.rect("dot", ui.Box { style: dot, w: .Fixed(8.0), h: .Fixed(8.0) })
+                one("t", "US Market Open", small, t, mut v)
+            })
+            letter_icon("i1", "!", 20.0, 4.0, .Some(p.secondary), p.muted_fg, mut v)
+            letter_icon("i2", "*", 20.0, 4.0, .Some(p.secondary), p.muted_fg, mut v)
+            one("acc", "Account A/C(1637)", small, muted, mut v)
+            letter_icon("who", "J", 24.0, 12.0, .Some(rgb(0xc084fcu32)), p.avatar_fg, mut v)
+        })
+    })
+}
+
+fn icons(p: Pal, mut v: ui.View<Msg>) {
+    let st = v.style(ui.Style { bg: .Some(p.sidebar) })
+    v.col("icons", ui.Box { style: st, w: .Fixed(48.0), h: .Fill, gap: 4.0, align: .Center, pad: ui.Insets.xy(0.0, 8.0) }, |mut v| {
+        mark(mut v, r(47.0, 0.0, 1.0, 596.0), p.border, 0.0)
+        let all: [str; 10] = ["W", "M", "P", "T", "S", "N", "C", "A", "L", "O"]
+        let on = v.style(fill(p.sidebar_accent, 6.0))
+        for i in 0..10u64 {
+            v.row_ix(i, ui.Box { style: if i == 0 { on } else { ui.StyleId.none() }, w: .Fixed(36.0), h: .Fixed(36.0), align: .Center, justify: .Center }, |mut v| {
+                letter_icon("t", all[i], 18.0, 4.0, .None, if i == 0 { p.foreground } else { p.muted_fg }, mut v)
+            })
+        }
+        v.spacer("gap", .Fixed(1.0), .Fill)
+        letter_icon("help", "?", 18.0, 4.0, .None, p.muted_fg, mut v)
+    })
+}
+
+fn watchlist(p: Pal, k: Work, mut v: ui.View<Msg>) {
+    if v.begin_memo("head", 0) is .Some(m) {
+        tab_bar(["Watchlist", "Positions"], p, 135.0, mut v)
+        let clip = v.style(ui.Style { clip_children: true })
+        v.row("groups", ui.Box { style: clip, w: .Fixed(135.0), h: .Fixed(32.0), gap: 4.0, align: .Center, pad: ui.Insets.xy(4.0, 0.0) }, |mut v| {
+            let groups: [str; 7] = ["All 200", "US Stocks", "HK Stocks", "China A", "Singapore", "Holdings", "ETFs"]
+            for i in 0..7u64 { chip(i, groups[i], i == 0, 12.0, 2.0, 4.0, p, mut v) }
+            let muted = v.style(ink(xs(ui.FACE_REGULAR), p.muted_fg))
+            one("sorted", "Sorted by % Chg", xs(ui.FACE_REGULAR), muted, mut v)
+        })
+        let bg = v.style(ui.Style { bg: .Some(p.muted), clip_children: true })
+        v.row("titles", ui.Box { style: bg, w: .Fixed(135.0), h: .Fixed(32.0), gap: 16.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0) }, |mut v| {
+            line_above(mut v, 135.0, p.border)
+            line_below(mut v, 135.0, 32.0, p.border)
+            let f = xs(ui.FACE_MEDIUM)
+            let muted = v.style(ink(f, p.muted_fg))
+            for i in 0..15u64 {
+                let number = i >= 2 && i < 13
+                v.row_ix(i, ui.Box { w: .Fixed(ROOMS[i]), gap: 4.0, align: .Center, justify: if number { .End } else { .Start } }, |mut v| {
+                    one("t", COLUMNS[i], f, muted, mut v)
+                    if number {
+                        v.canvas_static("sort", ui.Size { w: 6.0, h: 12.0 }, |mut c| {
+                            c.tri_solid(pt(0.0, 5.0), pt(6.0, 5.0), pt(3.0, 1.0), p.border, 0u32)
+                            c.tri_solid(pt(0.0, 7.0), pt(6.0, 7.0), pt(3.0, 11.0), if i == 3 { p.foreground } else { p.border }, 0u32)
+                        })
+                    }
+                })
+            }
+        })
+        v.end_memo(move m)
+    }
+    let at = k.list.shown()
+    let clip = v.style(ui.Style { clip_children: true })
+    v.list("rows", ui.Box { style: clip, w: .Fixed(135.0), h: .Fill }, at, |mut v| {
+        for ix in at.first..at.end {
+            if v.begin_memo_prefixed("w", ix, k.revs[ix]) is .Some(m) {
+                quote_row(p, k, ix, mut v)
+                v.end_memo(move m)
+            }
+        }
+    })
+}
+
+fn pt(x: f32, y: f32) -> ui.canvas.Pt { ui.canvas.Pt { x, y } }
+
+fn quote_row(p: Pal, k: Work, ix: u64, mut v: ui.View<Msg>) {
+    let q = k.quotes[ix]
+    let st = v.style(ui.Style { hover_bg: .Some(p.accent), bg: if ix % 2 == 1 { .Some(p.stripe) } else { .None } })
+    v.row_ix(ix, ui.Box { style: st, h: .Fixed(32.0), gap: 16.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0) }, |mut v| {
+        v.on_click(Msg.Noop)
+        line_below(mut v, 135.0, 32.0, p.border)
+        let clip = v.style(ui.Style { clip_children: true })
+        let f = sm(ui.FACE_REGULAR)
+        let plain = v.style(ink_right(f, p.foreground))
+        let tag = v.style(ink(xs(ui.FACE_REGULAR), p.muted_fg))
+        v.row("c0", ui.Box { style: clip, w: .Fixed(76.0), gap: 4.0, align: .Center }, |mut v| {
+            let chip = v.style(ui.Style { bg: .Some(p.secondary), radius: 4.0, pad: ui.Insets.xy(2.0, 0.0) })
+            v.row("m", ui.Box { style: chip, w: .Hug }, |mut v| { one("t", MARKETS[ix % 7], xs(ui.FACE_REGULAR), tag, mut v) })
+            let bold = v.style(ink(sm(ui.FACE_MEDIUM), p.foreground))
+            one("code", k.codes[ix], sm(ui.FACE_MEDIUM), bold, mut v)
+        })
+        v.row("c1", ui.Box { style: clip, w: .Fixed(184.0), gap: 8.0, align: .Center }, |mut v| {
+            letter_icon("a", LETTERS[ix % 8], 18.0, 9.0, .Some(p.secondary), p.muted_fg, mut v)
+            let left = v.style(ink(f, p.foreground))
+            v.text_box("name", k.names[ix], .Fill, .Fixed(22.65), left)
+            let badge = v.style(ui.Style { radius: 4.0, border_w: 1.0, border: .Some(p.input) })
+            let on: [bool; 3] = [ix % 4 == 0, ix % 3 == 1, ix % 5 == 2]
+            let names: [str; 3] = ["H", "P", "O"]
+            for b in 0..3u64 {
+                if on[b] {
+                    v.row_ix(b, ui.Box { style: badge, w: .Fixed(16.0), h: .Fixed(16.0), align: .Center, justify: .Center }, |mut v| { v.text("t", names[b], tag) })
+                }
+            }
+        })
+        let change = q.last - q.prev_close
+        let pre = q.pre_market - q.prev_close
+        let volume = q.volume.to_f64()
+        let now = v.style(ink_right(f, side(p, change)))
+        let before = v.style(ink_right(f, side(p, pre)))
+        number("n0", 2, price(q.last), now, mut v)
+        number("n1", 3, percent(change / q.prev_close * 100.0), now, mut v)
+        number("n2", 4, signed(change), now, mut v)
+        number("n3", 5, "${amount(volume)} shares", plain, mut v)
+        number("n4", 6, amount(q.turnover), plain, mut v)
+        number("n5", 7, "${fixed(volume / q.float_shares * 100.0, 2)}%", plain, mut v)
+        number("n6", 8, fixed(volume / q.average_volume, 2), plain, mut v)
+        number("n7", 9, price(q.high), plain, mut v)
+        number("n8", 10, price(q.low), plain, mut v)
+        number("n9", 11, price(q.pre_market), before, mut v)
+        number("na", 12, percent(pre / q.prev_close * 100.0), before, mut v)
+        let at = std.f64.clamp((q.last - q.low_52) / (q.high_52 - q.low_52), 0.0, 1.0).to_f32() * 92.0
+        v.row("range", ui.Box { w: .Fixed(92.0), h: .Fixed(8.0) }, |mut v| {
+            mark(mut v, r(0.0, 2.0, 92.0, 4.0), p.muted, 2.0)
+            mark(mut v, r(0.0, 2.0, at, 4.0), p.input, 2.0)
+            mark(mut v, r(at, 0.0, 2.0, 8.0), p.foreground, 0.0)
+        })
+        v.canvas_static("spark", ui.Size { w: 84.0, h: 20.0 }, |mut c| { sparkline(p, k, ix, mut c) })
+    })
+}
+
+fn number(key: str, column: u64, text: str, st: ui.StyleId, mut v: ui.View<Msg>) {
+    v.text_box(key, text, .Fixed(ROOMS[column]), .Hug, st)
+}
+
+fn sparkline(p: Pal, k: Work, ix: u64, mut c: ui.canvas.Ctx) {
+    let q = k.quotes[ix]
+    let base = q.prev_close.to_f32()
+    let color = side(p, q.last - q.prev_close)
+    let from = ix * SPARK
+    let low = base
+    let high = base
+    for i in 0..SPARK {
+        low = std.f32.min(low, k.sparks[from + i])
+        high = std.f32.max(high, k.sparks[from + i])
+    }
+    let span = std.f32.max(high - low, 0.0001)
+    let step: f32 = 84.0 / 39.0
+    let area = color.with_alpha(0.12)
+    let line = ui.canvas.StrokeStyle.plain(color)
+    let a = pt(0.0, 20.0 * ((high - k.sparks[from]) / span))
+    for i in 1..SPARK {
+        let b = pt(step * i.to_f32(), 20.0 * ((high - k.sparks[from + i]) / span))
+        c.tri_solid(a, b, pt(a.x, 20.0), area, 0u32)
+        c.tri_solid(b, pt(b.x, 20.0), pt(a.x, 20.0), area, 0u32)
+        c.line(a, b, line)
+        a = b
+    }
+}
+
+fn detail_texts(q: Quote) -> Vec<str> {
+    let change = q.last - q.prev_close
+    let volume = q.volume.to_f64()
+    let shares = q.float_shares * 1.08
+    [
+        price(q.open), price(q.prev_close), price(q.high), price(q.low), "${amount(volume)} shares", amount(q.turnover)
+        price(q.high_52), price(q.low_52), amount(shares * q.last), amount(q.float_shares * q.last), amount(shares)
+        amount(q.float_shares), fixed(q.last / 8.83, 2), fixed(q.last / 7.91, 2), fixed(q.last / 21.4, 2), "1.060"
+        "${fixed(1.06 / q.last * 100.0, 2)}%", "${fixed(volume / q.float_shares * 100.0, 2)}%"
+        fixed(volume / q.average_volume, 2), "${fixed((q.high - q.low) / q.prev_close * 100.0, 2)}%"
+        price(q.turnover / volume), "${fixed(50.0 + change * 3.0, 2)}%", "100", "0.010"
+    ]
+}
+
+fn detail(p: Pal, k: Work, mut v: ui.View<Msg>) {
+    let q = k.quotes[SELECTED]
+    let change = q.last - q.prev_close
+    let pre = q.pre_market - q.prev_close
+    let small = xs(ui.FACE_REGULAR)
+    v.col("body", ui.Box { w: .Fixed(459.0), gap: 8.0, pad: ui.Insets.all(12.0) }, |mut v| {
+        let muted = v.style(ink(small, p.muted_fg))
+        v.row("name", ui.Box { gap: 8.0, align: .Center }, |mut v| {
+            let bold = v.style(ink(sm(ui.FACE_SEMIBOLD), p.foreground))
+            let chip = v.style(ui.Style { bg: .Some(tint(p, p.success, 0.15)), radius: 4.0, pad: ui.Insets.xy(4.0, 0.0) })
+            let green = v.style(ink(small, p.success))
+            v.text("code", k.codes[SELECTED], bold)
+            v.text("name", k.names[SELECTED], muted)
+            v.row("chip", ui.Box { style: chip, w: .Hug }, |mut v| { v.text("t", "Trading", green) })
+        })
+        v.row("last", ui.Box { gap: 8.0, align: .Baseline }, |mut v| {
+            let color = side(p, change)
+            let big = v.style(ink(font(24.0, 38.83, ui.FACE_SEMIBOLD), color))
+            let st = v.style(ink(sm(ui.FACE_REGULAR), color))
+            v.text("a", price(q.last), big)
+            v.text("b", signed(change), st)
+            v.text("c", percent(change / q.prev_close * 100.0), st)
+        })
+        v.row("pre", ui.Box { gap: 8.0 }, |mut v| {
+            let st = v.style(ink(small, side(p, pre)))
+            v.text("a", "Pre-market", muted)
+            v.text("b", price(q.pre_market), st)
+            v.text("c", percent(pre / q.prev_close * 100.0), st)
+            v.text("d", "04:12 EST", muted)
+        })
+        let texts = detail_texts(q)
+        let value = v.style(ink_right(small, p.foreground))
+        v.col("stats", ui.Box {}, |mut v| {
+            for line in 0..12u64 {
+                v.row_ix(line, ui.Box { gap: 24.0, pad: ui.Insets.xy(0.0, 2.0) }, |mut v| {
+                    stat("l", STATS[line * 2], texts[line * 2], muted, value, mut v)
+                    stat("r", STATS[line * 2 + 1], texts[line * 2 + 1], muted, value, mut v)
+                })
+            }
+        })
+    })
+}
+
+fn stat(key: str, label: str, text: str, muted: ui.StyleId, value: ui.StyleId, mut v: ui.View<Msg>) {
+    v.row(key, ui.Box { justify: .SpaceBetween }, |mut v| {
+        v.text("l", label, muted)
+        v.text("v", text, value)
+    })
+}
+
+const PLOT_W: f32 = 371.0
+const PLOT_H: f32 = 211.7
+
+fn average(k: Work, from: u64, period: u64) -> f64 {
+    let sum: f64 = 0.0
+    for i in from..from + period { sum = sum + k.candles[i].close }
+    sum / period.to_f64()
+}
+
+fn chart(p: Pal, k: Work, mut v: ui.View<Msg>) {
+    let low = k.candles[0].low
+    let high = k.candles[0].high
+    let most: f64 = 1.0
+    for c in k.candles {
+        low = std.f64.min(low, c.low)
+        high = std.f64.max(high, c.high)
+        most = std.f64.max(most, c.volume)
+    }
+    let span = std.f64.max(high - low, 0.0001)
+    let last = k.candles[CANDLES - 1]
+    let color = side(p, last.close - last.open)
+    let small = xs(ui.FACE_REGULAR)
+    let series: [ui.Color; 3] = [rgb(0xfacc15u32), rgb(0xc084fcu32), rgb(0x38bdf8u32)]
+    let periods: [u64; 3] = [5, 10, 20]
+    let clip = v.style(ui.Style { clip_children: true })
+    v.col("body", ui.Box { style: clip, w: .Fixed(459.0), h: .Fill }, |mut v| {
+        v.row("periods", ui.Box { h: .Fixed(28.0), gap: 2.0, align: .Center, pad: ui.Insets.xy(4.0, 0.0) }, |mut v| {
+            let names: [str; 9] = ["1m", "5m", "15m", "30m", "1h", "D", "W", "M", "Y"]
+            for i in 0..9u64 { chip(i, names[i], i == 5, 12.0, 0.0, 4.0, p, mut v) }
+            let muted = v.style(ink(small, p.muted_fg))
+            v.spacer("gap", .Fill, .Fixed(1.0))
+            v.row("ma", ui.Box { w: .Hug, pad: ui.Insets { left: 0.0, top: 0.0, right: 8.0, bottom: 0.0 } }, |mut v| { v.text("t", "MA · VOL", muted) })
+        })
+        v.row("texts", ui.Box { gap: 12.0, pad: ui.Insets.xy(12.0, 0.0) }, |mut v| {
+            let keys: [str; 3] = ["m0", "m1", "m2"]
+            for i in 0..3u64 {
+                let st = v.style(ink(small, series[i]))
+                one(keys[i], "MA${periods[i]} ${price(average(k, CANDLES - periods[i], periods[i]))}", small, st, mut v)
+            }
+            let st = v.style(ink(small, color))
+            one("ohlc", "O ${price(last.open)} H ${price(last.high)} L ${price(last.low)} C ${price(last.close)}", small, st, mut v)
+        })
+        v.row("space", ui.Box { pad: ui.Insets { left: 12.0, top: 8.0, right: 12.0, bottom: 8.0 } }, |mut v| {
+            v.stack("plot", ui.Box { w: .Fixed(435.0), h: .Fixed(229.7) }, |mut v| {
+                let price_h = PLOT_H * 0.75
+                let step = PLOT_W / CANDLES.to_f32()
+                for i in 0..5u64 { mark(mut v, r(0.0, price_h * i.to_f32() / 4.0, PLOT_W, 1.0), p.border, 0.0) }
+                for i in 0..6u64 { mark(mut v, r(PLOT_W * i.to_f32() / 5.0, 0.0, 1.0, PLOT_H), p.border, 0.0) }
+                let body = std.f32.max(step * 0.7, 1.0)
+                let up_volume = tint(p, p.success, 0.5)
+                let down_volume = tint(p, p.danger, 0.5)
+                for i in 0..CANDLES {
+                    let c = k.candles[i]
+                    let up = c.close >= c.open
+                    let ink = if up { p.success } else { p.danger }
+                    let x = step * (i.to_f32() + 0.5)
+                    let y_high = price_h * ((high - c.high) / span).to_f32()
+                    let y_low = price_h * ((high - c.low) / span).to_f32()
+                    mark(mut v, r(x - 0.5, y_high, 1.0, std.f32.max(y_low - y_high, 1.0)), ink, 0.0)
+                    let top = price_h * ((high - std.f64.max(c.open, c.close)) / span).to_f32()
+                    let bottom = price_h * ((high - std.f64.min(c.open, c.close)) / span).to_f32()
+                    mark(mut v, r(x - body / 2.0, top, body, std.f32.max(bottom - top, 1.0)), ink, 0.0)
+                    let h = PLOT_H * 0.22 * (c.volume / most).to_f32()
+                    mark(mut v, r(x - body / 2.0, PLOT_H - h, body, h), if up { up_volume } else { down_volume }, 0.0)
+                }
+                let close_y = price_h * ((high - last.close) / span).to_f32()
+                let label = price(last.close)
+                let label_w = v.measure_text(label, small)
+                mark(mut v, r(PLOT_W, close_y, label_w + 8.0, 19.4), color, 4.0)
+                for i in 0..5u64 {
+                    words(mut v, price(high - span * i.to_f64() / 4.0), PLOT_W + 4.0, price_h * i.to_f32() / 4.0, small, p.muted_fg)
+                }
+                words(mut v, label, PLOT_W + 4.0, close_y, small, p.danger_fg)
+                let months: [str; 5] = ["2026-04", "2026-05", "2026-06", "2026-07", "2026-08"]
+                for i in 0..5u64 { words(mut v, months[i], PLOT_W * i.to_f32() / 5.0, PLOT_H, small, p.muted_fg) }
+                // A canvas holds 256 strokes, so the three averages take two.
+                v.canvas_static("averages", ui.Size { w: PLOT_W, h: PLOT_H }, |mut c| {
+                    for n in 0..2u64 { average_line(k, periods[n], series[n], high, span, mut c) }
+                })
+                v.canvas_static("lines", ui.Size { w: PLOT_W, h: PLOT_H }, |mut c| {
+                    average_line(k, 20, series[2], high, span, mut c)
+                    let dash = ui.canvas.StrokeStyle { dash_period: 6.0, dash_duty: 0.5, caps: ui.CAP_DASH, ..ui.canvas.StrokeStyle.plain(p.muted_fg) }
+                    let x = step * (CANDLES.to_f32() - 0.5)
+                    c.line(pt(0.0, close_y), pt(PLOT_W, close_y), dash)
+                    c.line(pt(x, 0.0), pt(x, PLOT_H), dash)
+                })
+            })
+        })
+    })
+}
+
+fn words(mut v: ui.View<Msg>, text: str, x: f32, y: f32, f: ui.Font, c: ui.Color) {
+    let w = std.f32.ceil(v.measure_text(text, f))
+    let _ = v.paint_text(text, ui.PaintText { at: r(x, y, w, 19.4), color: c, font: f })
+}
+
+fn average_at(k: Work, i: u64, period: u64, high: f64, span: f64) -> ui.canvas.Pt {
+    let x = PLOT_W / CANDLES.to_f32() * ((i + period - 1).to_f32() + 0.5)
+    pt(x, PLOT_H * 0.75 * ((high - average(k, i, period)) / span).to_f32())
+}
+
+fn average_line(k: Work, period: u64, color: ui.Color, high: f64, span: f64, mut c: ui.canvas.Ctx) {
+    let st = ui.canvas.StrokeStyle { width: 1.2, ..ui.canvas.StrokeStyle.plain(color) }
+    let a = average_at(k, 0, period, high, span)
+    for i in 1..CANDLES - period + 1 {
+        let b = average_at(k, i, period, high, span)
+        c.line(a, b, st)
+        a = b
+    }
+}
+
+fn level_size(k: Work, level: u64, bid: bool) -> f64 {
+    (((level * 37 + k.updates * (if bid { 13 } else { 7 }) + 11) % 900) + 20).to_f64() * 100.0
+}
+
+fn book(p: Pal, k: Work, mut v: ui.View<Msg>) {
+    let bids: f64 = 0.0
+    let asks: f64 = 0.0
+    let largest: f64 = 1.0
+    for i in 0..LEVELS {
+        let (b, a) = (level_size(k, i, true), level_size(k, i, false))
+        bids = bids + b
+        asks = asks + a
+        largest = std.f64.max(largest, std.f64.max(a, b))
+    }
+    let ratio = bids / (bids + asks)
+    let small = xs(ui.FACE_REGULAR)
+    let clip = v.style(ui.Style { clip_children: true })
+    v.col("body", ui.Box { style: clip, w: .Fixed(379.0), h: .Fill, gap: 4.0, pad: ui.Insets.all(8.0) }, |mut v| {
+        let green = v.style(ink(small, p.success))
+        let red = v.style(ink(small, p.danger))
+        v.row("ratio", ui.Box { gap: 8.0, align: .Center, pad: ui.Insets.xy(4.0, 0.0) }, |mut v| {
+            v.text("b", "Bid ${fixed(ratio * 100.0, 2)}%", green)
+            v.row("bar", ui.Box { h: .Fixed(4.0) }, |mut v| {
+                let w: f32 = 206.0
+                mark(mut v, r(0.0, 0.0, w, 4.0), p.danger, 2.0)
+                mark(mut v, r(0.0, 0.0, w * ratio.to_f32(), 4.0), p.success, 2.0)
+            })
+            v.text("a", "${fixed((1.0 - ratio) * 100.0, 2)}% Ask", red)
+        })
+        v.row("sides", ui.Box { gap: 4.0 }, |mut v| {
+            levels("bids", p, k, true, largest, green, mut v)
+            levels("asks", p, k, false, largest, red, mut v)
+        })
+    })
+}
+
+fn levels(key: str, p: Pal, k: Work, bid: bool, largest: f64, color: ui.StyleId, mut v: ui.View<Msg>) {
+    let small = xs(ui.FACE_REGULAR)
+    let muted = v.style(ink(small, p.muted_fg))
+    let muted_right = v.style(ink_right(small, p.muted_fg))
+    let right = v.style(ink_right(small, p.foreground))
+    let depth = tint(p, if bid { p.success } else { p.danger }, 0.12)
+    v.col(key, ui.Box {}, |mut v| {
+        for i in 0..LEVELS {
+            let size = level_size(k, i, bid)
+            let offset = (i + 1).to_f64() * 0.01
+            v.row_ix(i, ui.Box { h: .Fixed(20.0), gap: 8.0, align: .Center, pad: ui.Insets.xy(4.0, 0.0) }, |mut v| {
+                let _ = v.paint_rect(ui.PaintRect { at: r(0.0, 0.0, 179.5 * (size / largest).to_f32(), 20.0), fill: depth, pin_x: if bid { .End } else { .Start } })
+                v.text_box("n", "${i + 1}", .Fixed(16.0), .Hug, muted)
+                v.text_box("p", price(if bid { k.mid - offset } else { k.mid + offset }), .Fill, .Hug, color)
+                v.text_box("s", amount(size), .Fixed(48.0), .Hug, right)
+                v.text_box("c", "(${(i * 7 + k.updates) % 30 + 1})", .Fixed(24.0), .Hug, muted_right)
+            })
+        }
+    })
+}
+
+fn trades(p: Pal, k: Work, mut v: ui.View<Msg>) {
+    let small = xs(ui.FACE_REGULAR)
+    let clip = v.style(ui.Style { clip_children: true })
+    v.row("body", ui.Box { style: clip, w: .Fixed(379.0), h: .Fill, gap: 16.0, pad: ui.Insets.xy(12.0, 8.0) }, |mut v| {
+        let muted = v.style(ink(small, p.muted_fg))
+        let green = v.style(ink_right(small, p.success))
+        let red = v.style(ink_right(small, p.danger))
+        let right = v.style(ink_right(small, p.foreground))
+        let up = v.style(fill(p.success, 1.0))
+        let down = v.style(fill(p.danger, 1.0))
+        for half in 0..2u64 {
+            v.col_ix(half, ui.Box {}, |mut v| {
+                for i in 0..TRADES / 2 {
+                    let t = k.trades[half * (TRADES / 2) + i]
+                    v.row_ix(i, ui.Box { h: .Fixed(18.0), gap: 4.0, align: .Center }, |mut v| {
+                        v.text("t", "${pad2(t.time / 3600)}:${pad2(t.time / 60 % 60)}:${pad2(t.time % 60)}", muted)
+                        v.text_box("p", price(t.price), .Fill, .Hug, if t.buy { green } else { red })
+                        v.text_box("s", money(t.size.to_f64(), 0), .Fixed(48.0), .Hug, right)
+                        v.rect("b", ui.Box { style: if t.buy { up } else { down }, w: .Fixed(2.0), h: .Fixed(12.0) })
+                    })
+                }
+            })
+        }
+    })
+}
+
+fn statistics(p: Pal, k: Work, mut v: ui.View<Msg>) {
+    let total: f64 = 0.0
+    for i in 0..6u64 { total = total + k.buckets[i] }
+    let small = xs(ui.FACE_REGULAR)
+    let colors: [ui.Color; 6] = [p.success, tint(p, p.success, 0.7), tint(p, p.success, 0.4), tint(p, p.danger, 0.4), tint(p, p.danger, 0.7), p.danger]
+    let clip = v.style(ui.Style { clip_children: true })
+    v.row("body", ui.Box { style: clip, w: .Fixed(379.0), h: .Fill, gap: 16.0, align: .Center, pad: ui.Insets.all(12.0) }, |mut v| {
+        v.canvas_static("donut", ui.Size { w: 112.0, h: 112.0 }, |mut c| {
+            let from: f32 = -1.5707964
+            for i in 0..6u64 {
+                let sweep = (k.buckets[i] / total).to_f32() * 6.2831855
+                c.arc(pt(56.0, 56.0), 48.0, from, from + sweep, ui.canvas.StrokeStyle { width: 14.0, ..ui.canvas.StrokeStyle.plain(colors[i]) })
+                from = from + sweep
+            }
+        })
+        v.col("legend", ui.Box { gap: 2.0 }, |mut v| {
+            let muted = v.style(ink(small, p.muted_fg))
+            let right = v.style(ink_right(small, p.foreground))
+            for i in 0..6u64 {
+                v.row_ix(i, ui.Box { gap: 8.0, align: .Center }, |mut v| {
+                    let dot = v.style(fill(colors[i], 4.0))
+                    v.rect("d", ui.Box { style: dot, w: .Fixed(8.0), h: .Fixed(8.0) })
+                    v.text_box("l", BUCKETS[i], .Fill, .Hug, muted)
+                    v.text_box("v", amount(k.buckets[i]), .Fixed(64.0), .Hug, right)
+                    v.text_box("s", "${fixed(k.buckets[i] / total * 100.0, 2)}%", .Fixed(48.0), .Hug, right)
+                })
+            }
+            let net = k.buckets[0] + k.buckets[1] + k.buckets[2] - k.buckets[3] - k.buckets[4] - k.buckets[5]
+            v.row("net", ui.Box { justify: .SpaceBetween, pad: ui.Insets { left: 0.0, top: 9.0, right: 0.0, bottom: 0.0 } }, |mut v| {
+                mark(mut v, r(0.0, 4.0, 227.0, 1.0), p.border, 0.0)
+                let plain = v.style(ink(small, p.foreground))
+                let st = v.style(ink(small, side(p, net)))
+                v.text("l", "Net inflow", plain)
+                v.text("v", amount(std.f64.abs(net)), st)
+            })
+        })
+    })
+}
+
+fn indices(p: Pal, tick: u64, mut v: ui.View<Msg>) {
+    let small = xs(ui.FACE_REGULAR)
+    let clip = v.style(ui.Style { clip_children: true })
+    v.row("indices", ui.Box { style: clip, h: .Fixed(24.0), gap: 16.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0) }, |mut v| {
+        line_above(mut v, 1024.0, p.border)
+        let muted = v.style(ink(small, p.muted_fg))
+        for i in 0..6u64 {
+            let value = 20000.0 + (i * 1234 + tick * 7).to_f64() * 0.37
+            let change = (if i % 2 == 0 { -1.0 } else { 1.0 }) * (i.to_f64() + 1.0) * 12.3
+            let (at, by, share) = (price(value), signed(change), percent(change / value * 100.0))
+            let w = 12.0 + wide(INDICES[i], small, mut v) + wide(at, small, mut v) + wide(by, small, mut v) + wide(share, small, mut v)
+            v.row_ix(i, ui.Box { w: .Fixed(w), gap: 4.0 }, |mut v| {
+                let st = v.style(ink(small, side(p, change)))
+                one("n", INDICES[i], small, muted, mut v)
+                one("v", at, small, st, mut v)
+                one("c", by, small, st, mut v)
+                one("p", share, small, st, mut v)
+            })
+        }
+        let live = 12.0 + wide("Connected · Level 2", small, mut v)
+        v.row("live", ui.Box { w: .Fixed(live), gap: 4.0, align: .Center }, |mut v| {
+            let dot = v.style(fill(p.success, 4.0))
+            let st = v.style(ink(small, p.foreground))
+            v.rect("dot", ui.Box { style: dot, w: .Fixed(8.0), h: .Fixed(8.0) })
+            one("t", "Connected · Level 2", small, st, mut v)
+        })
+        one("clock", "10:${pad2(tick / 60 % 60)}:${pad2(tick % 60)} EST", small, muted, mut v)
+    })
+}

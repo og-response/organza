@@ -1,0 +1,44 @@
+# The programs of a desktop, built for a browser and used in one. On macOS, whose machines have a graphics card for Chrome.
+name: web
+
+on:
+  pull_request:
+  push:
+    branches: [main, bench-windows]
+  workflow_dispatch:
+
+concurrency:
+  group: web-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: -D warnings
+
+jobs:
+  web:
+    name: browser
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-wasip1
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: web-${{ hashFiles('Cargo.toml') }}
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - run: cargo clippy -p organza-web -p organza-desktop --target wasm32-wasip1 --locked
+      - if: ${{ !cancelled() }}
+        run: cargo build --profile ship --target wasm32-wasip1 -p organza-desktop --example window --example text --locked
+      - if: ${{ !cancelled() }}
+        run: node crates/organza-web/tests/browser.mjs target/wasm32-wasip1/ship/examples "$RUNNER_TEMP/pictures"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: browser
+          path: ${{ runner.temp }}/pictures

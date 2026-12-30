@@ -9,9 +9,9 @@ use naga::back::spv;
 use naga::compact::{KeepUnused, compact};
 use naga::valid::{Capabilities, ValidationFlags, Validator};
 use organza::scene::KIND_INSET_SHADOW;
+use organza_shell::layers::kind_bit;
 
 use super::*;
-use crate::renderer::layers::kind_bit;
 
 /// The SPIR-V of `shader`, a vertex shader or a fragment shader.
 fn code(shader: &Shader, stage: ShaderStage) -> Vec<u8> {

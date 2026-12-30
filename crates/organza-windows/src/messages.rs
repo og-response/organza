@@ -22,16 +22,20 @@ use crate::access;
 use crate::border;
 use crate::ime;
 use crate::pointer;
+use crate::program::{self, DEPTH, MENU};
 use crate::sys::Hwnd;
 use crate::sys::win32::*;
 use crate::theme;
-use crate::window::{Rest, Window};
+use crate::window::Window;
 
 /// Something queued a closure for the page.
 pub(crate) const WM_WAKE: u32 = WM_APP;
 
 /// Windows changed their places, so this one may be covered or seen again.
 pub(crate) const WM_LOOK: u32 = WM_APP + 1;
+
+/// The icon of a notification says what the user did with it: its number, and then what.
+pub(crate) const WM_NOTICE: u32 = WM_APP + 2;
 
 /// The timer that asks for a step inside the system's loop.
 const STEP_TIMER: usize = 1;
@@ -67,6 +71,8 @@ pub(crate) enum Event {
     Method(ime::Step),
     /// The window got the keyboard, or lost it.
     Focus(bool),
+    /// The icon of a notification with this number says so.
+    Notice(u32, u32),
     /// The window closes.
     Close,
 }
@@ -85,9 +91,9 @@ pub(crate) unsafe extern "system" fn procedure(handle: Hwnd, message: u32, w: us
         let Some(window) = (GetWindowLongPtrW(handle, GWLP_USERDATA) as *const Window).as_ref() else {
             return DefWindowProcW(handle, message, w, l);
         };
-        window.depth.set(window.depth.get() + 1);
+        DEPTH.set(DEPTH.get() + 1);
         let answer = window.message(message, w, l).unwrap_or_else(|| DefWindowProcW(handle, message, w, l));
-        window.depth.set(window.depth.get() - 1);
+        DEPTH.set(DEPTH.get() - 1);
         if message == WM_NCDESTROY {
             SetWindowLongPtrW(handle, GWLP_USERDATA, 0);
         }
@@ -153,7 +159,7 @@ impl Window {
                     self.tell(Event::Redraw);
                 }
                 default(w, l);
-                if self.is_nested() && !self.menu.get() {
+                if self.is_nested() && MENU.get().is_null() {
                     self.go_on();
                 }
             }
@@ -254,10 +260,10 @@ impl Window {
             }
             WM_NCLBUTTONDOWN | WM_NCRBUTTONDOWN | WM_SYSCOMMAND => return Some(self.systems_loop(message, w, l)),
             WM_ENTERMENULOOP | WM_EXITMENULOOP => {
-                self.menu.set(message == WM_ENTERMENULOOP);
+                MENU.set(if message == WM_ENTERMENULOOP { window } else { ptr::null_mut() });
                 return None;
             }
-            WM_ENTERIDLE if self.menu.get() => self.go_on_idle(),
+            WM_ENTERIDLE if !MENU.get().is_null() => self.go_on_idle(),
             WM_SETTINGCHANGE => {
                 if theme::follow(window) {
                     self.tell(Event::Redraw);
@@ -268,9 +274,10 @@ impl Window {
                 KillTimer(window, STEP_TIMER);
                 self.ask_step_when_nested();
             }
-            WM_WAKE if !self.menu.get() => self.ask_step_when_nested(),
+            WM_WAKE if MENU.get().is_null() => self.ask_step_when_nested(),
+            WM_NOTICE => self.tell(Event::Notice(w as u32, l as u32)),
             WM_LOOK => {
-                self.stirred.set(true);
+                program::stir();
                 self.ask_step_when_nested();
             }
             _ => return None,
@@ -344,7 +351,7 @@ impl Window {
 
     /// Whether the system runs a loop of its own around this message.
     pub(crate) fn is_nested(&self) -> bool {
-        self.depth.get() > 1
+        DEPTH.get() > 1
     }
 
     /// Asks for a paint, which does a step of our loop inside the system's.
@@ -353,27 +360,22 @@ impl Window {
     }
 
     fn ask_step_when_nested(&self) {
-        if self.menu.get() {
-            self.post(WM_WAKE);
+        let menu = MENU.get();
+        if !menu.is_null() {
+            post(menu, WM_WAKE);
         } else if self.is_nested() {
             self.ask_step();
         }
     }
 
-    /// Puts a message without arguments at the end of the window's queue.
-    fn post(&self, message: u32) {
-        // SAFETY: there are no arguments.
-        unsafe { PostMessageW(self.handle(), message, 0, 0) };
-    }
-
     /// A step of our loop inside the system's, and the wait for the next one.
     /// Input ends the wait, and the system takes it before it asks for a paint.
     fn go_on(&self) {
-        let rest = self.step();
-        if rest == Rest::Forever {
+        let rests = program::step_every();
+        if rests.are_forever() {
             return;
         }
-        self.sleep(rest);
+        rests.sleep(&self.clock);
         if halves(GetQueueStatus(QS_TIMER) as usize).1 != 0 {
             // The system gives a timer only when no paint waits, so a timer of
             // our own asks for the next one, after those that are due now.
@@ -387,14 +389,14 @@ impl Window {
     /// Our loop for as long as a menu of the system has no message to handle.
     fn go_on_idle(&self) {
         loop {
-            let rest = self.step();
-            if rest == Rest::Forever {
+            let rests = program::step_every();
+            if rests.are_forever() {
                 return;
             }
-            self.sleep(rest);
+            rests.sleep(&self.clock);
             if PeekMessageW(&mut MSG::default(), ptr::null_mut(), 0, 0, PM_NOREMOVE) != 0 {
                 // The menu may keep that message for itself, and would not say that it is idle again.
-                return self.post(WM_WAKE);
+                return post(self.handle(), WM_WAKE);
             }
         }
     }
@@ -402,7 +404,13 @@ impl Window {
     /// Ends the loop that the system runs around this message, if there is one.
     pub(crate) fn end_systems_loop(&self) {
         if self.is_nested() {
-            self.post(WM_CANCELMODE);
+            post(self.handle(), WM_CANCELMODE);
         }
     }
+}
+
+/// Puts a message without arguments at the end of the queue of `window`.
+fn post(window: Hwnd, message: u32) {
+    // SAFETY: there are no arguments.
+    unsafe { PostMessageW(window, message, 0, 0) };
 }

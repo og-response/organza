@@ -3,7 +3,7 @@
 use std::os::unix::fs::FileExt;
 use std::time::{Duration, Instant};
 
-use organza::{Point, PointerButton, Rect};
+use organza::{Cursor, Point, PointerButton, Rect};
 use organza_shell::Wheel;
 
 use super::frame::Frame;
@@ -11,7 +11,7 @@ use super::protocol::{self as p, Kind};
 use super::{Arg, Globals, Id, Proxy, Said, State};
 use crate::keyboard::{FIRST_CODE, Keyboard};
 use crate::sys::xkb::Held;
-use crate::window::Event;
+use crate::window::{Event, Shape};
 
 /// The main button and the one for menus, as the kernel counts them.
 const MAIN_BUTTON: u32 = 0x110;
@@ -116,6 +116,23 @@ impl Seat {
 
     pub fn proxy(&self) -> &Proxy {
         &self.seat
+    }
+
+    /// Gives it and all that is made of it back to the compositor.
+    pub fn end(self) {
+        if let Some(writer) = self.writer {
+            writer.proxy.end(p::text_input::DESTROY);
+        }
+        if let Some(pointer) = self.pointer {
+            if let Some(shapes) = pointer.shapes {
+                shapes.end(p::cursor_shape_device::DESTROY);
+            }
+            pointer.proxy.release(p::pointer::RELEASE, 3);
+        }
+        if let Some(keys) = self.keys {
+            keys.proxy.release(p::keyboard::RELEASE, 3);
+        }
+        self.seat.release(p::seat::RELEASE, 5);
     }
 
     /// The number of the last event that the user made.
@@ -321,11 +338,12 @@ impl State {
         let Some((_, serial)) = pointer.over else { return };
         let shape = self.frame.as_ref().and_then(Frame::shape).unwrap_or(self.shape);
         match &pointer.shapes {
-            Some(shapes) => {
+            // The shapes of the compositor are all to be seen.
+            Some(shapes) if shape != Shape::Of(Cursor::Hidden) => {
                 let number = super::picture::number_of(shape);
                 shapes.send(p::cursor_shape_device::SET_SHAPE, &[Arg::Uint(serial), Arg::Uint(number)]);
             }
-            None => self.pictures.show_shape(&pointer.proxy, serial, shape, self.scale),
+            _ => self.pictures.show_shape(&pointer.proxy, serial, shape, self.scale),
         }
     }
 

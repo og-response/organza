@@ -1,8 +1,9 @@
 # Organza
 
-Organza is a GPU UI framework for macOS, Windows and Linux, written in Rust. The app
-builds a tree of nodes once and changes it with setters, and the renderer patches
-only what changed. Each system has a window, a renderer and text of Organza's own,
+Organza is a GPU UI framework for macOS, Windows and Linux, written in Rust. The same app also runs
+in a browser, on iOS and on Android. The app
+describes its page for a state, or builds a tree of nodes once and changes it with setters. Either way
+the renderer patches only what changed. Each system has a window, a renderer and text of Organza's own,
 with Metal, Direct3D or Vulkan, and none depends on another crate (see [Crates](#crates)).
 
 [![ci](https://github.com/og-response/organza/actions/workflows/ci.yml/badge.svg)](https://github.com/og-response/organza/actions/workflows/ci.yml)
@@ -12,43 +13,37 @@ with Metal, Direct3D or Vulkan, and none depends on another crate (see [Crates](
 A counter: a label and a button in a window.
 
 ```rust
-use std::cell::Cell;
-use std::rc::Rc;
-
-use organza::{Slot, Ui, div, text};
+use organza::{El, View, div, text};
 use organza_macos::WindowOptions;
 use organza_widgets::Theme;
 
-fn main() {
+/// The page for a count.
+fn draw(count: &i32, view: &View<i32>) -> El {
     let theme = Theme::light();
-    let options = WindowOptions { title: "Counter".into(), width: 320., height: 200., clear: theme.background, ..Default::default() };
-    organza_macos::run(options, move |ui: &mut Ui| {
-        let count = Rc::new(Cell::new(0));
-        let label = Slot::default();
-        let page = div()
-            .size_full()
-            .flex_col()
-            .items_center()
-            .justify_center()
-            .gap(16.)
-            .child(text("0").text_size(32.).text_color(theme.text).slot(&label))
-            .child(theme.button("Add one").on_click(move |ui, _| {
-                count.set(count.get() + 1);
-                if let Some(id) = label.get() {
-                    ui.set_text(id, &count.get().to_string());
-                }
-            }));
-        ui.append(ui.root(), page);
+    let number = text(count.to_string()).text_size(32.).text_color(theme.text);
+    let add = theme.button("Add one").on_click(view.on(|count| *count += 1));
+    div().size_full().flex_col().items_center().justify_center().gap(16.).child(number).child(add)
+}
+
+fn main() {
+    let options = WindowOptions { title: "Counter".into(), width: 320., height: 200., ..Default::default() };
+    organza_macos::run(options, |ui| {
+        ui.append(ui.root(), View::new(0, draw).el());
         Box::new(())
     });
 }
 ```
+
+A click changes the count, `draw` runs again, and the one text that differs is written anew. Where a page has a single
+thing to change, `ui.set_text` and the other setters do it with no description at all.
 
 Run it with `cargo run` in a project that has the three crates below as
 dependencies. The full guide is in [docs/GUIDE.md](docs/GUIDE.md).
 
 ## What it has
 
+- **State**: a `View` describes a part of the page for a state, and only the nodes that differ are changed. A setter
+  changes one node directly.
 - **Layout**: flexbox, block and grid layout of its own, with the rules of CSS, sizes, padding, gaps,
   borders and clipping (`overflow_hidden`), and scroll containers in y, x or both
   (`overflow_y_scroll`, `overflow_x_scroll`, `overflow_scroll`).
@@ -79,26 +74,32 @@ dependencies. The full guide is in [docs/GUIDE.md](docs/GUIDE.md).
   corners, and PNG encode and decode.
 - **Icons and canvas**: 20 built-in SVG icons tinted like text, your own SVG
   icons (shapes without `transform`), and a canvas for lines, polygons and arcs.
-- **Widgets**: button, primary button, text field, checkbox, switch, slider,
-  select, context menu, dialog, tooltip and scroll area, drawn from a `Theme`
-  with light and dark values.
+- **Widgets**: button, primary button, icon button, text field, text area, checkbox, switch,
+  radio group, segmented control, slider, select, combobox, number field, calendar, date picker,
+  tabs, accordion, table, tree, split pane, card, divider, avatar, badge, key cap, progress bar,
+  meter, rolling number, spinner, skeleton, callout, empty state, context menu, command palette, dialog, popover,
+  drawer, toasts, tooltip and scroll area, drawn from a `Theme` with light and dark values. [What is ready here, in Blood and in gpui-component](docs/COMPONENTS.md).
 - **App**: a menu bar with App, Edit and Window menus, the app's own menus with
   shortcuts (`WindowOptions.menus`), `on_main` for updates
-  from other threads, timers with `Ui::wake_at`, and `dark_appearance`.
+  from other threads, timers with `Ui::after` and `Ui::wake_at`, and `dark_appearance`.
+- **Windows**: `Ui::open_window` opens another window with a page of its own, and the pages share what they show
+  without a lock, as all windows run on one thread.
 - **In another program**: `organza_macos::open` opens the window in a macOS app that has
   an event loop and a menu bar already, whatever draws its other windows.
 - **File dialogs**: the system's own dialogs to open and save files and to choose a
   folder, with `Ui::choose_files`, on macOS, Windows and Linux.
+- **Notifications**: `Ui::notify` has the system show a message outside of the window, and a click on
+  it comes back to the page.
 - **Screen readers**, on macOS, Windows and Linux, read the page and press, adjust and
   edit its controls. They walk the text of an input by letters, words and lines, and select
-  in it. Tested against the system's own interfaces. Not yet tried by hand with VoiceOver,
-  Narrator or Orca.
+  in it. In a browser, on iOS and on Android they read, press and adjust. Tested against
+  the system's own interfaces. Not yet tried by hand with VoiceOver, TalkBack, Narrator or
+  Orca.
 - **Tests and pictures**: `Headless` runs frames and keys without a window and
   saves a PNG. The core runs headless in tests with a fake text backend.
 
 ## What it does not have yet
 
-- More than one window at a time.
 - Linux: the window, on Wayland and X11, runs in CI with a software GPU, and was not yet
   tried on a desktop with a real GPU.
 - Backdrop blur.
@@ -113,22 +114,27 @@ Frames a second are the same in seven of nine scenes; in WorkspaceQuotes Organza
 drew 52 against 59–60, most likely because of the benchmark's own timer. The showcase
 binary is 1.49 MB as built; GPUI Fast's is 19.47 MB. The method, the machine,
 every scenario and where Organza is slower are in [BENCHMARKS.md](BENCHMARKS.md).
-In an offscreen run on the same Mac the GPU was busy 2.6–4.2 times longer per frame with Organza than with GPUI Fast; the cause is not known yet.
+On an M5 Max, 29 December 2026, a frame takes 46–67 µs of GPU time at Retina scale, by scene, and
+57–93 µs with that day's GPUI Fast: Organza is ahead in eight of the nine scenes and level in
+the ninth, Spinner ([every scene](BENCHMARKS.md#each-panel-drawn-once)).
 On the owner's PC with Windows 11, 22 December 2026, a discrete GPU and a 240 Hz display,
 the same scenes in a window, with every program read from outside:
 
 | | Organza | GPUI Fast | GPUI |
 | --- | --- | --- | --- |
-| Start to the first frame shown, ms | 185 | 246 | 305 |
-| CPU time per frame, ms, by scene | 0.20–0.61 | 0.59–3.30 | 2.87–8.46 |
-| GPU time per frame, µs, by scene | 27–51 | 27–98 | 33–174 |
-| Private memory at rest, MB | 62 | 81 | 100 |
-| GPU memory at rest, dedicated and shared, MB | 22.0 + 1.5 | 34.1 + 1.5 | 29.8 + 1.2 |
+| Start to the first frame shown, ms | 190 | 252 | 350 |
+| CPU time per frame, ms, by scene | 0.15–0.57 | 0.60–3.32 | 2.88–8.38 |
+| GPU time per frame, µs, by scene | 23–49 | 31–114 | 40–186 |
+| Private memory at rest, MB | 60 | 80 | 100 |
+| GPU memory at rest, dedicated and shared, MB | 22.0 + 0.7 | 34.1 + 1.5 | 29.8 + 1.2 |
 | Program file, MB | 2.1 | 21.8 | 10.1 |
 
-Organza draws all 240 frames a second in the seven scenes that ask for them. In the three
-simplest scenes its GPU time only equals GPUI Fast's, and on an integrated GPU it is 2–4 %
-more there. [BENCHMARKS.md](BENCHMARKS.md#on-windows-with-a-window-and-a-gpu-against-gpui-fast-and-gpui) has every scene, an integrated GPU,
+The program is a `release` build of 22 December. Built as [an app that ships](docs/GUIDE.md#a-smaller-program-file) it has
+1.32 MB on Windows, 1.23 MB on macOS and 1.70 MB on Linux.
+
+Organza draws all 240 frames a second in the seven scenes that ask for them, and takes 1.2 to 3.4
+times less GPU time than GPUI Fast. On an integrated GPU, measured before its last change, it took
+2–4 % more in the three simplest scenes. [BENCHMARKS.md](BENCHMARKS.md#on-windows-with-a-window-and-a-gpu-against-gpui-fast-and-gpui) has every scene, an integrated GPU,
 the software adapter, and what the numbers do not show.
 Nothing was measured on Linux with a real GPU yet.
 
@@ -157,11 +163,12 @@ organza-widgets = { git = "https://github.com/og-response/organza" }
 | Crate | What it holds |
 | --- | --- |
 | `organza` | The platform-independent core: tree, styles, layout, text layout, layers, encoding, canvas, input, overlays and virtual lists. No `unsafe`. |
-| `organza-macos` | The macOS platform: AppKit window, CADisplayLink, Metal renderer, CoreText and the glyph atlas. Calls the system through its own FFI layer. |
-| `organza-desktop` | What an app uses to run on every system: a window (`run`) and a headless app. It is `organza-windows` on Windows, `organza-linux` on Linux and `organza-macos` on macOS. |
+| `organza-macos` | The macOS platform: AppKit window, display link, Metal renderer, CoreText and the glyph atlas. Also the iOS platform, with a UIKit view. Calls the system through its own FFI layer. |
+| `organza-desktop` | What an app uses to run on every system: a window (`run`) and a headless app. It is `organza-windows` on Windows, `organza-linux` on Linux and `organza-macos` on macOS. The same app runs on iOS, on Android and in a browser, without the headless one. |
 | `organza-shell` | What the windows share on every system: events, keys, the frame clock, and the damage of a frame. No `unsafe` and no other crate. |
 | `organza-windows` | The Windows platform: a Win32 window, a Direct3D 11 renderer, DirectWrite text, UI Automation for screen readers and the system's file dialogs. Calls the system through its own declarations. |
-| `organza-linux` | The Linux platform: a window of Wayland or X11, a Vulkan renderer, text with HarfBuzz, FreeType and fontconfig, and the file dialogs of the desktop portals over D-Bus. Opens the system's libraries when it runs, through its own declarations. |
+| `organza-linux` | The Linux platform: a window of Wayland or X11, a Vulkan renderer, text with HarfBuzz, FreeType and fontconfig, and the file dialogs of the desktop portals over D-Bus. Also the Android platform, with a small class in Java. Opens the system's libraries when it runs, through its own declarations. |
+| `organza-web` | The browser platform: a canvas that WebGPU draws, text with the browser's fonts, and the script that runs the program. |
 | `organza-widgets` | Ready-made widgets drawn from a `Theme`. |
 | `organza-markdown` | Markdown as selectable text, also while it streams in. |
 | `organza-files` | Folders: read one, put it in order, search it by name, and hear of its changes. Copy, move and rename files and put them in the Trash. Knows nothing of windows. Calls the system through its own declarations. |
@@ -174,17 +181,21 @@ organza-widgets = { git = "https://github.com/og-response/organza" }
 - Windows 10 or newer, for `organza-windows`. Without a GPU it draws with the system's software adapter.
 - Linux with Vulkan, HarfBuzz, FreeType and fontconfig, as a desktop has them, for `organza-linux`.
   Without a GPU it draws with Mesa's software driver.
+- For the [other screens](docs/GUIDE.md#in-a-browser): a browser with WebGPU, iOS 17, or Android 10 with Vulkan. These
+  are new, and were used only in Chrome and in the simulators.
 
 ## Documents
 
 - [docs/GUIDE.md](docs/GUIDE.md): a first app, and each feature with an example.
+- [skills/organza](skills/organza/SKILL.md): a skill for AI agents that write apps with Organza. It has every public name with
+  its signature, examples that are known to build, and a starter project.
 - [docs/DESIGN.md](docs/DESIGN.md): how the framework works and why.
 - [BENCHMARKS.md](BENCHMARKS.md): the measurements and how they were made.
 - [docs/COMPARISON.md](docs/COMPARISON.md): the features of Organza and GPUI, side by side.
 - [ROADMAP.md](ROADMAP.md): what is done and what comes next.
 - [THIRD-PARTY.md](THIRD-PARTY.md): the crates the library depends on, with licences.
 - [CHANGELOG.md](CHANGELOG.md): what changed in each release.
-- [CONTRIBUTING.md](CONTRIBUTING.md): how to build, test and send a change.
+- [CONTRIBUTING.md](CONTRIBUTING.md): how to build, test and send a change. [AGENTS.md](AGENTS.md) is the same for AI agents.
 - [SECURITY.md](SECURITY.md): how to report a vulnerability.
 
 ## Licence

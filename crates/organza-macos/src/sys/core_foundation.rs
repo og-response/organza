@@ -35,6 +35,7 @@ pub struct CFType(super::runtime::Object);
 unsafe extern "C-unwind" {
     static kCFTypeDictionaryKeyCallBacks: CallBacks;
     static kCFTypeDictionaryValueCallBacks: CallBacks;
+    static kCFTypeSetCallBacks: CallBacks;
     static kCFTypeArrayCallBacks: CallBacks;
     static kCFAllocatorNull: *const c_void;
     static kCFBooleanTrue: &'static CFBoolean;
@@ -96,6 +97,13 @@ unsafe extern "C-unwind" {
     ) -> *const CFArray;
     fn CFArrayGetCount(array: *const CFArray) -> CFIndex;
     fn CFArrayGetValueAtIndex(array: *const CFArray, index: CFIndex) -> *const c_void;
+
+    fn CFSetCreate(
+        allocator: *const c_void,
+        values: *const *const c_void,
+        count: CFIndex,
+        callbacks: *const CallBacks,
+    ) -> *const CFSet;
 
     fn CFNumberCreate(allocator: *const c_void, kind: CFIndex, value: *const c_void) -> *const CFNumber;
     fn CFNumberGetTypeID() -> usize;
@@ -173,6 +181,8 @@ cf_types! {
     CFDictionary;
     /// Values in order.
     CFArray;
+    /// Values that differ, in no order.
+    CFSet;
     /// Bytes.
     CFData;
     /// A number as an object.
@@ -328,6 +338,17 @@ impl CFDictionary {
     pub unsafe fn get(&self, key: &CFString) -> Option<&CFType> {
         // SAFETY: the dictionary keeps the value as long as it lives, and nothing changes it.
         unsafe { CFDictionaryGetValue(self, std::ptr::from_ref(key).cast()).cast::<CFType>().as_ref() }
+    }
+}
+
+impl CFSet {
+    /// A set of this value, which it retains.
+    pub fn of(value: &CFType) -> Retained<CFSet> {
+        let value = std::ptr::from_ref(value).cast::<c_void>();
+        // SAFETY: there is one value, and the table is the one that retains objects of Core Foundation. The answer is
+        // owned.
+        let set = unsafe { Retained::from_owned(CFSetCreate(null(), &value, 1, &raw const kCFTypeSetCallBacks)) };
+        set.expect("no memory for a set")
     }
 }
 

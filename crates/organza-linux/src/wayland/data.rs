@@ -12,7 +12,7 @@ use organza::{Clipboard, Point};
 
 use super::protocol::{self as p, Kind};
 use super::{Arg, Connection, Globals, Id, Proxy, Said, State};
-use crate::copied::{Copied, FILES, TEXTS};
+use crate::copied::{self, Copied, FILES, TEXTS};
 use crate::sys::poll::{self, Wait};
 use crate::uris;
 use crate::window::Event;
@@ -91,7 +91,7 @@ impl Files {
 /// What this window copied, for as long as the clipboard has it.
 pub(super) struct Own {
     pub source: Proxy,
-    pub copied: Copied,
+    pub copied: Rc<Copied>,
 }
 
 /// What comes from other programs and goes to them.
@@ -158,7 +158,7 @@ impl Data {
             p::data_source::ON_SEND => {
                 let form = said.text(0).unwrap_or_default().to_owned();
                 let Some(to) = said.take_file(1) else { return };
-                let copied = own.copied.clone();
+                let copied = Copied::clone(&own.copied);
                 // The other program may read slowly, and this window may be the one that reads.
                 let write = move || drop(std::fs::File::from(to).write_all(&copied.in_form(&form)));
                 let _ = thread::Builder::new().name("clipboard".into()).spawn(write);
@@ -180,7 +180,7 @@ impl Data {
             source.send(p::data_source::OFFER, &[Arg::Text(name)]);
         }
         device.send(p::data_device::SET_SELECTION, &[Arg::Object(&source), Arg::Uint(serial)]);
-        if let Some(old) = self.own.replace(Own { source, copied }) {
+        if let Some(old) = self.own.replace(Own { source, copied: copied::keep(copied) }) {
             old.source.end(p::data_source::DESTROY);
         }
     }
@@ -282,10 +282,6 @@ impl Pasteboard {
         Some(String::from_utf8_lossy(&bytes).into_owned())
     }
 
-    fn own(&self) -> Option<Copied> {
-        Some(self.state.borrow().data.own.as_ref()?.copied.clone())
-    }
-
     fn put(&self, copied: Copied) {
         let state = &mut *self.state.borrow_mut();
         let serial = state.seat.as_ref().map_or(0, |seat| seat.last());
@@ -296,7 +292,7 @@ impl Pasteboard {
 
 impl Clipboard for Pasteboard {
     fn read(&mut self) -> Option<String> {
-        self.own().map_or_else(|| self.ask(&TEXTS), |copied| copied.text())
+        copied::ours().map_or_else(|| self.ask(&TEXTS), |copied| copied.text())
     }
 
     fn write(&mut self, text: &str) {
@@ -305,7 +301,7 @@ impl Clipboard for Pasteboard {
 
     fn read_files(&mut self) -> Vec<PathBuf> {
         let theirs = || self.ask(&FILES).map_or(Vec::new(), |list| uris::files(&list));
-        self.own().map_or_else(theirs, |copied| copied.files())
+        copied::ours().map_or_else(theirs, |copied| copied.files())
     }
 
     fn write_files(&mut self, files: &[PathBuf]) {

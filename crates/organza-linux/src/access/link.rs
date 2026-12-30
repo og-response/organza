@@ -9,12 +9,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::{env, thread};
 
-use organza::Ui;
+use organza::{Ui, WindowId};
 use organza_shell::queue;
 
 use super::{Page, Tree};
 use crate::dbus::{self, Bus, Kind, Message, Value};
 use crate::sys::poll::{Wait, poll};
+use crate::window::program;
 
 type Socket = Bus<UnixStream>;
 
@@ -34,10 +35,11 @@ pub struct Link {
 }
 
 impl Link {
-    pub fn start() -> io::Result<Link> {
+    /// Tells them of the page of `window`, when somebody wants to know.
+    pub fn start(window: WindowId) -> io::Result<Link> {
         let (bell, hears) = UnixStream::pair()?;
         let shared = Arc::new(Shared::default());
-        let ears = Ears { shared: shared.clone(), bell: hears };
+        let ears = Ears { window, shared: shared.clone(), bell: hears };
         // A desktop without the buses has nobody who asks.
         thread::Builder::new().name("accessibility".into()).spawn(move || drop(ears.live()))?;
         Ok(Link { shared, bell })
@@ -60,6 +62,7 @@ impl Link {
 
 /// The thread's end.
 struct Ears {
+    window: WindowId,
     shared: Arc<Shared>,
     bell: UnixStream,
 }
@@ -115,7 +118,7 @@ impl Ears {
     /// Shows the page to those who want to know, until nobody does. An error when the session or the window ends.
     fn tell(&self, session: &mut Socket) -> io::Result<()> {
         self.shared.is_wanted.store(true, Ordering::Release);
-        queue::push(Box::new(Ui::request_frame));
+        queue::push_to(self.window, Box::new(Ui::request_frame));
         // Nobody sees a program before it has something to show.
         let page = loop {
             if let Some(page) = self.page() {
@@ -134,13 +137,25 @@ impl Ears {
             {
                 return Ok(());
             }
-            if (bus.has_early() || has_come(bus.stream())?) && answer(&mut bus, &mut tree).is_err() {
+            if (bus.has_early() || has_come(bus.stream())?) && self.answer(&mut bus, &mut tree).is_err() {
                 return Ok(());
             }
             if (session.has_early() || has_come(session.stream())?) && !hears_on(session)? {
                 return Ok(());
             }
         }
+    }
+
+    /// Takes a message of the bus, and answers it when it is a question.
+    fn answer(&self, bus: &mut Socket, tree: &mut Tree<Arc<Page>>) -> io::Result<()> {
+        let message = bus.receive()?;
+        if message.kind == Kind::Call {
+            let answer = tree.answer(&message, &|job| queue::push_to(self.window, job));
+            if message.flags & Message::NO_ANSWER == 0 {
+                bus.send(answer)?;
+            }
+        }
+        Ok(())
     }
 }
 
@@ -180,9 +195,8 @@ fn enter(session: &mut Socket, page: Arc<Page>) -> io::Result<(Socket, Tree<Arc<
     let addresses = address.first().and_then(Value::as_text).map(dbus::addresses).unwrap_or_default();
     let none = || io::Error::new(io::ErrorKind::NotFound, "the bus of accessibility has no address");
     let mut bus = dbus::connect(addresses.first().ok_or_else(none)?)?;
-    let program = env::current_exe().ok().and_then(|path| Some(path.file_stem()?.to_string_lossy().into_owned()));
     let locale = ["LC_ALL", "LC_MESSAGES", "LANG"].into_iter().find_map(|name| env::var(name).ok());
-    let mut tree = Tree::new(bus.name(), program.unwrap_or_default(), locale.unwrap_or_default(), page);
+    let mut tree = Tree::new(bus.name(), program(), locale.unwrap_or_default(), page);
     let embed = Message::call(REGISTRY.0, REGISTRY.1, "org.a11y.atspi.Socket", "Embed", vec![tree.itself()]);
     let desktop = bus.call(embed)?;
     let [Value::Struct(desktop)] = desktop.as_slice() else { return Err(dbus::unexpected("Embed", &desktop)) };
@@ -192,16 +206,4 @@ fn enter(session: &mut Socket, page: Arc<Page>) -> io::Result<(Socket, Tree<Arc<
         bus.send(signal)?;
     }
     Ok((bus, tree))
-}
-
-/// Takes a message of the bus, and answers it when it is a question.
-fn answer(bus: &mut Socket, tree: &mut Tree<Arc<Page>>) -> io::Result<()> {
-    let message = bus.receive()?;
-    if message.kind == Kind::Call {
-        let answer = tree.answer(&message, &queue::push);
-        if message.flags & Message::NO_ANSWER == 0 {
-            bus.send(answer)?;
-        }
-    }
-    Ok(())
 }

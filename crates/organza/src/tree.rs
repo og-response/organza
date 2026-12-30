@@ -7,7 +7,7 @@ use crate::color::Color;
 use crate::drop::{Carry, Drops};
 use crate::edit::{Clipboard, MemoryClipboard};
 use crate::el::{
-    DragHandler, El, Handler, HoverHandler, KeyHandler, MetricsHandler, PressHandler, Refine, SpanHandler,
+    DragHandler, El, Handler, HoverHandler, KeyHandler, MetricsHandler, Parts, PressHandler, Refine, SpanHandler,
     WheelHandler, div, finite_style,
 };
 use crate::geom::{Corners, Point, Rect, Size};
@@ -336,22 +336,22 @@ pub(crate) struct TextNode {
     pub lines: Vec<LineSpan>,
     /// The width `lines` were wrapped at; NaN when they are stale.
     pub lines_width: f32,
-    /// The shaped "…" when the line limit cut the text in `lines`. For a text that is cut in its middle, all that
+    /// The shaped "…" when the line limit cut the text in `lines`. For a text that is cut in its middle or at its start, all that
     /// is drawn: the glyphs that stay, with the "…" between them. `None` when nothing is cut.
     pub cut: Option<Rc<ShapedRun>>,
 }
 
 impl TextNode {
-    /// Whether the text is cut in its middle when it does not fit.
-    pub(crate) fn cuts_middle(&self) -> bool {
+    /// Whether the text is cut in its middle or at its start when it does not fit.
+    pub(crate) fn cuts_inside(&self) -> bool {
         let one_line = self.style.max_lines == 1 || (self.style.max_lines > 0 && !self.style.wrap);
-        self.style.ellipsis == Ellipsis::Middle && one_line && !self.text.contains('\n')
+        self.style.ellipsis != Ellipsis::End && one_line && !self.text.contains('\n')
     }
 
     /// The run that `lines` are the lines of, and the "…" after the last one.
     pub(crate) fn drawn(&self) -> (Option<&Rc<ShapedRun>>, Option<&Rc<ShapedRun>>) {
         match &self.cut {
-            Some(cut) if self.cuts_middle() => (Some(cut), None),
+            Some(cut) if self.cuts_inside() => (Some(cut), None),
             cut => (self.run.as_ref(), cut.as_ref()),
         }
     }
@@ -384,6 +384,16 @@ pub enum LayerKind {
 /// the node to become a fade group when its opacity changes. See [`Ui::is_large`].
 pub(crate) const FADE_MIN_WEIGHT: u32 = 32;
 
+/// How far apart the points are that a layer can be encoded from. At twice as far from its point, an `f32` is still
+/// 1/64 of a pixel fine.
+pub(crate) const BASE_STEP: f32 = 65536.;
+
+/// The base for a scroll of `at`: the one it has, `base`, unless `at` is above it or more than two steps below. A
+/// scroll to and fro over one place so changes it once.
+fn base_near(base: f32, at: f32) -> f32 {
+    if (base..=base + 2. * BASE_STEP).contains(&at) { base } else { (at / BASE_STEP).floor() * BASE_STEP }
+}
+
 pub(crate) struct Layer {
     pub live: bool,
     pub root: u32,
@@ -409,7 +419,11 @@ pub(crate) struct Layer {
     pub spare_cmds: Vec<Cmd>,
     /// Which instances changed at which version, for the renderers' partial copies.
     pub changes: Changes,
+    /// How far the children are scrolled. Set with [`Layer::scroll_to`].
     pub scroll: Point,
+    /// The point of the content that the instances are relative to. It stays near the scroll, so that a row
+    /// millions of pixels down is drawn as finely as the first one. It is 0 in a layer that never scrolled far.
+    pub base: Point,
     /// The nodes touched directly since the last encode. A partial encode
     /// may write their subtrees in place.
     pub dirty: Vec<u32>,
@@ -421,6 +435,24 @@ impl Layer {
     /// a layer that is not a root layer, so the marks of the layer above stay.
     pub(crate) fn walks(&self, n: u32) -> bool {
         n != NONE && (n != self.root || self.kind == LayerKind::Root)
+    }
+
+    /// Where the root's border box lies in the coordinates of the instances.
+    pub(crate) fn origin(&self) -> Point {
+        Point { x: 0. - self.base.x, y: 0. - self.base.y }
+    }
+
+    /// Scrolls the children to `to`. The layer is encoded again only when that is far from its base.
+    pub(crate) fn scroll_to(&mut self, to: Point) {
+        self.scroll = to;
+        if self.kind == LayerKind::Root {
+            return;
+        }
+        let base = Point { x: base_near(self.base.x, to.x), y: base_near(self.base.y, to.y) };
+        if base != self.base {
+            self.base = base;
+            self.mark_whole();
+        }
     }
 
     /// Asks for an encode of every node in the layer.
@@ -449,6 +481,7 @@ pub(crate) struct Handlers {
     pub on_drag: Option<DragHandler>,
     pub on_press: Option<PressHandler>,
     pub on_hover: Option<HoverHandler>,
+    pub on_focus_visible: Option<HoverHandler>,
     /// Called with the index of the clicked link span of a rich text.
     pub on_span: Option<Box<SpanHandler>>,
     /// Set by `open_overlay`: called when a press lands outside the overlay, or Escape is pressed.
@@ -460,6 +493,8 @@ pub(crate) struct Handlers {
     pub selectable: bool,
     /// Whether the text of the node is left out of the region around it.
     pub unselectable: bool,
+    /// The fill of the text selected in the node. See [`El::selection_color`].
+    pub selection_color: Option<Color>,
     /// Whether the node and its subtree are turned off. See [`El::disabled`].
     pub disabled: bool,
     /// Whether a press on the node moves the window. See [`El::window_drag`].
@@ -481,7 +516,7 @@ pub(crate) struct StatePaint {
 }
 
 impl StatePaint {
-    fn new(refine: Refine, base: &Paint) -> Box<StatePaint> {
+    pub(crate) fn new(refine: Refine, base: &Paint) -> Box<StatePaint> {
         let paint = refine.apply(base);
         Box::new(StatePaint { refine, paint })
     }
@@ -748,6 +783,8 @@ pub struct Ui {
     pub(crate) animating: Vec<u32>,
     /// The timed animations, in the order they started.
     pub(crate) timed: Vec<Timed>,
+    /// The timers that wait.
+    pub(crate) timers: Vec<crate::timing::Timer>,
     /// The serial of the last timed animation started.
     pub(crate) timed_serial: u64,
     pub(crate) reduced: bool,
@@ -765,6 +802,12 @@ pub struct Ui {
     pub(crate) focused: u32,
     /// Whether the focus came from the keyboard, so the focused node shows its focus paint.
     pub(crate) focus_keyboard: bool,
+    /// The node whose shown focus the `on_focus_visible` handlers were last told of.
+    pub(crate) focus_told: Option<NodeId>,
+    /// The nodes with an `on_focus_visible` handler that it was in, innermost first.
+    pub(crate) focus_in: Vec<NodeId>,
+    /// Whether the last press was of a key. See [`Ui::used_keyboard`].
+    pub(crate) key_last: bool,
     /// The text input a primary press is selecting in, or NONE.
     pub(crate) drag_input: u32,
     /// The node whose `on_drag` handler gets the drag of the primary press, or NONE.
@@ -792,6 +835,8 @@ pub struct Ui {
     pub(crate) native_glass: bool,
     /// The window around the page: its zoom, and what the page asks of it.
     pub(crate) window: crate::window::Window,
+    /// The parts of the page that follow from a state.
+    pub(crate) views: crate::view::Views,
 }
 
 impl Ui {
@@ -851,6 +896,7 @@ impl Ui {
             now: std::time::Instant::now(),
             animating: Vec::new(),
             timed: Vec::new(),
+            timers: Vec::new(),
             timed_serial: 0,
             reduced: false,
             images: Vec::new(),
@@ -861,6 +907,9 @@ impl Ui {
             atlas_owed: false,
             focused: NONE,
             focus_keyboard: false,
+            focus_told: None,
+            focus_in: Vec::new(),
+            key_last: false,
             drag_input: NONE,
             node_drag: NONE,
             node_drag_at: Point::default(),
@@ -875,12 +924,15 @@ impl Ui {
             glass_nodes: Vec::new(),
             native_glass: false,
             window: Default::default(),
+            views: Default::default(),
         };
+        // The first node of a view may be replaced, and the root never is.
+        let root = if root.is_view() { div().size_full().child(root) } else { root };
         let root_layer = ui.alloc_layer(NONE, LayerKind::Root);
         let ts = ui.base_style.clone();
         // A root that asks for a layer goes under a full-size parent, so that
         // its layer is its own, as it is for any other node.
-        let wrapped = root.layer.is_some();
+        let wrapped = root.0.layer.is_some();
         let top = if wrapped { div().size_full().child(root) } else { root };
         let top = ui.mount(top, NONE, root_layer, &ts);
         ui.root = top;
@@ -967,7 +1019,7 @@ impl Ui {
     pub fn start_frame(&mut self, now: std::time::Instant) {
         self.advance_to(now);
         self.wake.take_if(|at| *at <= now);
-        if self.redraw.take_if(|at| *at <= now).is_some() {
+        if self.redraw.take_if(|at| *at <= now).is_some() || self.next_timer().is_some_and(|at| at <= now) {
             self.wants_frame = true;
         }
     }
@@ -989,7 +1041,7 @@ impl Ui {
 
     /// When the platform runs the next frame if nothing asks for one before.
     pub fn next_wake(&self) -> Option<std::time::Instant> {
-        self.wake.into_iter().chain(self.redraw).min()
+        self.wake.into_iter().chain(self.redraw).chain(self.next_timer()).min()
     }
 
     /// Asks for the next display tick even if nothing is drawn in it, as a
@@ -1042,6 +1094,7 @@ impl Ui {
             spare_cmds: Vec::new(),
             changes: Changes::default(),
             scroll: Point::default(),
+            base: Point::default(),
             dirty: Vec::new(),
         };
         let i = match self.free_layers.pop() {
@@ -1094,8 +1147,11 @@ impl Ui {
     }
 
     /// Builds `el` under `parent` (NONE for the root) in `layer`.
-    fn mount(&mut self, el: El, parent: u32, layer: u32, inherited: &Rc<TextStyle>) -> u32 {
-        let El {
+    pub(crate) fn mount(&mut self, el: El, parent: u32, layer: u32, inherited: &Rc<TextStyle>) -> u32 {
+        if el.is_view() {
+            return self.mount_view(el, parent, layer, inherited);
+        }
+        let Parts {
             mut style,
             grid,
             paint,
@@ -1119,7 +1175,9 @@ impl Ui {
             tab_index,
             enter_from,
             animation,
-        } = el;
+            key: _,
+            own: _,
+        } = *el.0;
         let focusable = focusable || input.is_some();
         let (children, input) = match input {
             Some(spec) => {
@@ -1321,7 +1379,7 @@ impl Ui {
     /// Gives an image or icon node its natural size. With neither side set,
     /// both come from the content. With one set, the other keeps the
     /// content's aspect ratio. With both set, the style wins.
-    fn size_to_content(&self, paint: &Paint, icon: Option<IconId>, style: &mut Style) {
+    pub(crate) fn size_to_content(&self, paint: &Paint, icon: Option<IconId>, style: &mut Style) {
         let Some((w, h)) = self.natural_size(paint, icon) else { return };
         let size = &mut style.size;
         match (size.width.is_auto(), size.height.is_auto()) {
@@ -1371,15 +1429,20 @@ impl Ui {
         let ts = pn.ts.clone();
         self.reserve_nodes(el.count());
         let c = self.mount(el, p, layer, &ts);
+        self.link(p, index, c);
+        Some(self.id(c))
+    }
+
+    /// Puts `c`, just mounted under `p`, into the list of its children as number `index`.
+    pub(crate) fn link(&mut self, p: u32, index: usize, c: u32) {
         let children = &mut self.nodes[p as usize].children;
         let index = index.min(children.len());
         children.insert(index, c);
         self.hit_stale(p);
         self.mark_layout(p);
         self.touch(c);
-        self.mark_partial(layer);
+        self.mark_partial(self.nodes[c as usize].layer);
         self.selection_grew(p);
-        Some(self.id(c))
     }
 
     /// Removes the node and its subtree. Removing an overlay closes it, and
@@ -1437,7 +1500,7 @@ impl Ui {
         self.close_orphans();
     }
 
-    fn free_subtree(&mut self, n: u32) {
+    pub(crate) fn free_subtree(&mut self, n: u32) {
         let mut children = std::mem::take(&mut self.nodes[n as usize].children);
         for &c in &children {
             self.free_subtree(c);
@@ -1646,7 +1709,7 @@ impl Ui {
 
     /// Gives a node that moves a layer of its own, so its children move with
     /// it. Its children move to that layer, which is then encoded.
-    fn promote(&mut self, n: u32) {
+    pub(crate) fn promote(&mut self, n: u32) {
         let node = &self.nodes[n as usize];
         if n == self.root || node.own_layer != NONE || !node.moves() {
             return;
@@ -1815,7 +1878,7 @@ impl Ui {
 
     /// After a change of the paints of `n`: when one sets a text colour for the
     /// first time, the nodes that inherit the colour get to know it may change.
-    fn note_text_color(&mut self, n: u32) {
+    pub(crate) fn note_text_color(&mut self, n: u32) {
         if self.nodes[n as usize].tints || !self.nodes[n as usize].sets_text_color() {
             return;
         }

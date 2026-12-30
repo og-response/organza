@@ -2,7 +2,7 @@
 //! access tree, and the changes between two snapshots.
 
 use organza::hash::FastMap;
-use organza::{AccessNode, AccessValue, NodeId, Role, Ui};
+use organza::{AccessNode, AccessValue, NodeId, Point, Role, Ui};
 
 /// One thing that changed between two snapshots, for the system to hear.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -13,7 +13,7 @@ pub enum Change {
     Layout,
     /// The label of the node differs.
     Label(NodeId),
-    /// The value of the node differs, or a text's label does.
+    /// The value of the node differs, a text's label does, or what it opens was opened or closed.
     Value(NodeId),
     /// Other children of the node are selected.
     Selection(NodeId),
@@ -73,7 +73,9 @@ pub fn changes(old: &Snapshot, new: &Snapshot) -> Vec<Change> {
     out.extend(both().filter(|(o, n)| o.label != n.label && !is_text_pair(o, n)).map(|(_, n)| Change::Label(n.id)));
     out.extend(
         both()
-            .filter(|(o, n)| o.value != n.value || (is_text_pair(o, n) && o.label != n.label))
+            .filter(|(o, n)| {
+                o.value != n.value || o.expanded != n.expanded || (is_text_pair(o, n) && o.label != n.label)
+            })
             .map(|(_, n)| Change::Value(n.id)),
     );
     // A chosen item may come, go or change. The cell of a virtual grid is one node for many items, told by their index.
@@ -91,6 +93,13 @@ pub fn changes(old: &Snapshot, new: &Snapshot) -> Vec<Change> {
         out.push(Change::Focus(id));
     }
     out
+}
+
+/// The messages that came by themselves between `old` and `new`, which a screen
+/// reader says without being asked: the nodes with [`Role::Status`] that are new or have other words.
+pub fn said<'a>(old: &'a Snapshot, new: &'a Snapshot) -> impl Iterator<Item = &'a AccessNode> {
+    let other = |n: &AccessNode| old.node(n.id).is_none_or(|before| before.label != n.label);
+    new.nodes.iter().filter(move |n| n.role == Role::Status && !n.label.is_empty() && other(n))
 }
 
 /// Whether two snapshots list the same ids in the same order, with the same parents and roles.
@@ -147,11 +156,52 @@ pub fn step_to(ui: &mut Ui, id: NodeId, target: f64) -> bool {
     false
 }
 
+/// What a screen reader wants of a node.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Wish {
+    /// Click it, or press it.
+    Press,
+    /// Set a slider a step higher, or lower.
+    Step {
+        /// Whether it goes up.
+        up: bool,
+    },
+    /// Set a slider to the number that it has nearest to this.
+    Number(f64),
+    /// Give it the keyboard.
+    Focus,
+    /// Scroll to it: the reader has come to it.
+    Show,
+    /// Scroll what is around it by so many pages: x to the right, y down.
+    Page(Point),
+    /// Write this into a field, instead of what is there.
+    Text(String),
+}
+
+/// Does what a screen reader wants of a node. Returns whether the page did.
+pub fn grant(ui: &mut Ui, id: NodeId, wish: Wish) -> bool {
+    let focus = |ui: &mut Ui| {
+        ui.focus_visible(id);
+        ui.focused() == Some(id)
+    };
+    match wish {
+        // What a click does to a field.
+        Wish::Press if ui.input_text(id).is_some() => focus(ui),
+        Wish::Press => ui.access_press(id),
+        Wish::Step { up } => ui.access_adjust(id, up),
+        Wish::Number(number) => step_to(ui, id, number),
+        Wish::Focus => focus(ui),
+        Wish::Show => ui.access_show(id),
+        Wish::Page(way) => ui.access_scroll(id, way),
+        Wish::Text(text) => ui.access_set_text(id, &text),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use organza::text::FakeText;
-    use organza::{Rect, div, size};
+    use organza::{Rect, Slot, div, size, text, text_input};
 
     /// Five real node ids, from a page with five children.
     fn ids() -> Vec<NodeId> {
@@ -174,6 +224,7 @@ mod tests {
             disabled: false,
             selected: false,
             index: None,
+            expanded: None,
             can_press: false,
             can_adjust: false,
         }
@@ -292,6 +343,30 @@ mod tests {
     }
 
     #[test]
+    fn what_opens_or_closes_is_a_value_change() {
+        let [a, ..] = ids()[..] else { unreachable!() };
+        let at = |open| snap(vec![AccessNode { expanded: Some(open), ..node(a, None, Role::Button) }]);
+        assert_eq!(changes(&at(false), &at(true)), vec![Change::Value(a)]);
+        assert_eq!(changes(&at(true), &at(true)), vec![]);
+    }
+
+    #[test]
+    fn a_message_is_said_once_when_it_comes() {
+        let [a, b, c, ..] = ids()[..] else { unreachable!() };
+        let status = |id, label: &str| AccessNode { label: label.into(), ..node(id, None, Role::Status) };
+        let heard = |old: &Snapshot, new: &Snapshot| said(old, new).map(|n| n.label.clone()).collect::<Vec<_>>();
+        let (one, two) = (snap(vec![status(a, "Saved")]), snap(vec![status(a, "Saved"), status(b, "Sent")]));
+        assert_eq!(heard(&snap(vec![]), &one), ["Saved"]);
+        assert_eq!(heard(&one, &two), ["Sent"]);
+        assert!(heard(&two, &one).is_empty(), "one that goes is not said");
+        let (few, many) = (snap(vec![status(a, "2 found")]), snap(vec![status(a, "9 found")]));
+        assert_eq!(heard(&few, &many), ["9 found"], "the words of one that stays are said when they change");
+        assert!(heard(&many, &many).is_empty());
+        let silent = snap(vec![status(a, ""), node(c, None, Role::Text)]);
+        assert!(heard(&snap(vec![]), &silent).is_empty());
+    }
+
+    #[test]
     fn items_that_are_selected_give_one_change_of_their_list() {
         let [list, a, b, c, _] = ids()[..] else { unreachable!() };
         let item = |id, on| AccessNode { selected: on, ..node(id, Some(list), Role::ListItem) };
@@ -395,5 +470,32 @@ mod tests {
             changes(&old, &new),
             vec![Change::Gone(d), Change::Layout, Change::Label(a), Change::Value(b), Change::Focus(c)]
         );
+    }
+
+    #[test]
+    fn what_a_screen_reader_wants_is_done() {
+        let (field, area, last) = (Slot::default(), Slot::default(), Slot::default());
+        let rows = (0..10).map(|i| div().h(20.).flex_shrink_0().child(text(format!("Row {i}"))));
+        let rows = div().flex_col().children(rows).child(text("Last").slot(&last));
+        let page = div()
+            .flex_col()
+            .child(text_input("").w(100.).h(20.).slot(&field))
+            .child(div().h(40.).flex_shrink_0().overflow_y_scroll().slot(&area).child(rows));
+        let mut ui = Ui::new(Box::new(FakeText::default()), size(200., 100.), 1., page);
+        ui.prepare();
+        let (field, area, last) = (field.get().unwrap(), area.get().unwrap(), last.get().unwrap());
+        assert!(grant(&mut ui, field, Wish::Press));
+        assert_eq!(ui.focused(), Some(field));
+        assert!(grant(&mut ui, field, Wish::Text("Ada".into())));
+        assert_eq!(ui.input_text(field), Some("Ada"));
+        assert!(!grant(&mut ui, last, Wish::Press), "it is no button");
+        assert!(grant(&mut ui, last, Wish::Show));
+        let end = ui.scroll_y(area).unwrap();
+        assert!(end > 0.);
+        let page = |y| Wish::Page(Point { x: 0., y });
+        assert!(!grant(&mut ui, last, page(1.)), "there is nothing further down");
+        assert!(grant(&mut ui, last, page(-1.)));
+        assert!(ui.scroll_y(area).unwrap() < end);
+        assert!(!grant(&mut ui, field, page(1.)), "nothing around it scrolls");
     }
 }

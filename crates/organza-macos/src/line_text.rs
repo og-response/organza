@@ -127,10 +127,13 @@ impl OrganzaLineText {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(target_os = "macos")]
     use crate::sys::appkit::NSFont;
     use crate::sys::core_foundation::CFIndex;
     use crate::sys::core_text::{self, CTLine};
     use crate::sys::geometry::CGPoint;
+    #[cfg(target_os = "ios")]
+    use crate::sys::uikit::UIFont as NSFont;
 
     unsafe extern "C" {
         fn CFGetRetainCount(object: *const CFString) -> CFIndex;

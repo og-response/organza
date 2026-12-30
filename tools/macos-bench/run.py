@@ -7,13 +7,13 @@ names=sys.argv[1].split(","); scales=sys.argv[2].split(","); rounds=int(sys.argv
 only=sys.argv[5].split(",") if len(sys.argv)>5 else S
 os.makedirs(out,exist_ok=True)
 def parse(p):
-    frames=[];jobs=[];size=None
+    frames={};jobs=[];size=None
     for l in open(p):
         t=l.split()
-        if t[0]=="F": frames.append(0.); size=t[1]+"x"+t[2]
-        elif frames: frames[-1]+=float(t[1]); jobs.append(float(t[2])); 
+        if t[0]=="F": size=t[1]+"x"+t[2]
+        elif t[4]!="0": frames[int(t[4])]=frames.get(int(t[4]),0.)+float(t[1]); jobs.append(float(t[2]))
         if t[0]=="B" and t[3]!="4": print("BAD STATUS",p,l)
-    n=len(frames); f=sorted(frames[n//4:n-1]); return f,jobs[n//4:],size,n
+    frames=[frames[k] for k in sorted(frames)]; n=len(frames); f=sorted(frames[n//4:n-1]); return f,jobs[n//4:],size,n
 res={}
 for r in range(rounds):
     for s in scales:

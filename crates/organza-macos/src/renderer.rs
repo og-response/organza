@@ -1,6 +1,7 @@
 //! Metal: a few pipelines of one shader, per-layer instance buffers that are
-//! uploaded only when a layer's version changes, one instanced draw per plan
-//! item, and before them a pass for the middles of boxes with an opaque fill.
+//! uploaded only when a layer's version changes, an instanced draw for each run
+//! of a plan item's instances that is in view, and before them a pass for the
+//! middles of boxes with an opaque fill.
 
 use std::io;
 use std::ops::Range;
@@ -11,6 +12,7 @@ use organza::scene::{Instance, KIND_ARC, KIND_GLYPH, KIND_POLY4, KIND_QUAD, KIND
 use organza::{Color, ImageId, Trim, Ui};
 
 use crate::atlas::{self, Atlas, Kind, SharedAtlas};
+use crate::blocks::{self, BLOCK, View};
 use crate::sys::block::Block;
 use crate::sys::dispatch::Semaphore;
 use crate::sys::foundation::{NSError, NSString};
@@ -21,7 +23,7 @@ use crate::sys::metal::{
     MTLPixelFormat, MTLPrimitiveType, MTLRenderPassDescriptor, MTLRenderPipelineDescriptor, MTLRenderPipelineState,
     MTLResourceOptions, MTLStorageMode, MTLStoreAction, MTLTexture, MTLTextureDescriptor, MTLTextureUsage,
 };
-use crate::sys::quartz::CAMetalLayer;
+use crate::sys::quartz::{CAMetalDrawable, CAMetalLayer};
 use crate::sys::{Object, Retained};
 
 pub const FRAMES_IN_FLIGHT: usize = 3;
@@ -32,9 +34,9 @@ const fn bit(kind: u32) -> u32 {
 }
 
 /// The sets of kinds there is a pipeline for, smallest first. A draw call
-/// runs the first that holds every kind in its layer. Its shader has no code
+/// runs the first that holds every kind in its blocks. Its shader has no code
 /// for the kinds left out, and a smaller shader shades a pixel faster: boxes
-/// and text, which most layers hold, take about a fifth less GPU time alone.
+/// and text, which most blocks hold, take about a fifth less GPU time alone.
 /// The last holds every kind, and everything else.
 const PIPELINE_KINDS: [u32; 4] = [
     bit(KIND_QUAD) | bit(KIND_GLYPH),
@@ -44,9 +46,13 @@ const PIPELINE_KINDS: [u32; 4] = [
 ];
 
 /// In a set of kinds: a box with an opaque fill and a large middle is among
-/// the instances. A frame with such a layer draws the middles of its opaque
+/// the instances. A frame with such a call draws the middles of its opaque
 /// boxes in the solid pass first. Past every kind there is.
 const SOLID: u32 = 1 << 30;
+
+/// In a set of kinds: the call is turned, so the shader smooths the edge of
+/// its cut. Only the pipeline of every kind has that code.
+const TURNED: u32 = 1 << 29;
 
 /// The area of a middle, in logical pixels, that is worth a ring or the solid
 /// pass: a square of 128. A ring costs four draw calls of its own, and the solid
@@ -59,8 +65,8 @@ fn pipeline_for(kinds: u32) -> usize {
     PIPELINE_KINDS.iter().position(|&p| kinds & !p == 0).unwrap_or(PIPELINE_KINDS.len() - 1)
 }
 
-/// Whether the shader discards the whole middle of `instance`: a quad with a
-/// border and no fill. The shader's `hollow` says the same.
+/// Whether the whole middle of `instance` is clear, which blending leaves as
+/// it is: a quad with a border and no fill.
 fn hollow(instance: &Instance) -> bool {
     instance.kind == KIND_QUAD && instance.color == 0 && instance.border > 0.
 }
@@ -80,32 +86,24 @@ fn middle_area(instance: &Instance) -> f32 {
     if w > 0. && h > 0. { w * h } else { 0. }
 }
 
-/// The kinds of the instances in `ranges` of `instances`, one bit each, and
-/// [`SOLID`] when one is solid with a large middle. A kind past 29 sets every
-/// bit, so it gets the pipeline of every kind. The borders with no fill and a
+/// The kinds of the instances in `range` of `instances`, one bit each, and
+/// [`SOLID`] when one is solid with a large middle. A kind past 28 has no bit of
+/// its own and sets every bit, so it gets the pipeline of every kind. The borders with no fill and a
 /// large middle go into `rings`, which holds the indices of those of the whole
 /// layer in order.
-fn kinds_in(instances: &[Instance], ranges: &[Range<u32>], rings: &mut Vec<u32>) -> u32 {
-    let mut kinds = 0;
-    let known = rings.len();
-    rings.retain(|at| !ranges.iter().any(|r| r.contains(at)));
-    let mut changed = rings.len() != known;
-    for range in ranges {
-        for at in range.clone() {
-            let instance = &instances[at as usize];
-            kinds |= if instance.kind < 30 { 1 << instance.kind } else { u32::MAX };
-            if (hollow(instance) || solid(instance)) && middle_area(instance) >= LARGE_MIDDLE {
-                if hollow(instance) {
-                    rings.push(at);
-                    changed = true;
-                } else {
-                    kinds |= SOLID;
-                }
-            }
+fn kinds_in(instances: &[Instance], range: Range<u32>, rings: &mut Vec<u32>) -> u32 {
+    let (mut kinds, mut ring) = (0, false);
+    let is_ring = |instance: &Instance| hollow(instance) && middle_area(instance) >= LARGE_MIDDLE;
+    for instance in &instances[range.start as usize..range.end as usize] {
+        kinds |= if instance.kind < TURNED.trailing_zeros() { 1 << instance.kind } else { u32::MAX };
+        if solid(instance) && middle_area(instance) >= LARGE_MIDDLE {
+            kinds |= SOLID;
         }
+        ring |= is_ring(instance);
     }
-    if changed {
-        rings.sort_unstable();
+    let known = rings.partition_point(|&at| at < range.start)..rings.partition_point(|&at| at < range.end);
+    if ring || !known.is_empty() {
+        rings.splice(known, range.filter(|&at| is_ring(&instances[at as usize])));
     }
     kinds
 }
@@ -158,9 +156,11 @@ fn parts(start: u32, len: u32, rings: &[u32]) -> impl Iterator<Item = (u32, u32,
 /// The depth of a pixel no solid middle covers: under every instance's.
 const CLEAR_DEPTH: f64 = 0.;
 
-/// The depth numbers a frame can give instances: while a float holds the
-/// number exactly. The instances past them are drawn over all others.
-const DEPTH_NUMBERS: usize = 1 << 24;
+/// The depth numbers there are: those a depth of 16 bits holds, less the one
+/// of [`CLEAR_DEPTH`]. Each instance of a call of the solid pass has its own,
+/// and each other call has one. A call the numbers do not suffice for is drawn
+/// whole in the colour pass, and no solid call comes after the numbers are out.
+const DEPTH_NUMBERS: usize = 0xffff;
 
 /// A draw call of the plan, with all it needs, so that the solid pass and
 /// the colour pass draw the same.
@@ -170,8 +170,8 @@ struct Draw {
     offset: usize,
     len: usize,
     kinds: u32,
-    /// One border with no fill, cut to a side of its ring.
-    ring: bool,
+    /// Whether the solid pass draws the call's opaque boxes.
+    solid: bool,
     scissor: MTLScissorRect,
     uniforms: Uniforms,
     image: Option<Retained<MTLTexture>>,
@@ -183,8 +183,8 @@ struct GpuBuffer {
     capacity: usize,
     /// The layer version the instances in it have.
     version: u64,
-    /// The kinds of the instances in it, or more: a change only adds kinds.
-    kinds: u32,
+    /// What each [`BLOCK`] of the instances in it covers and holds.
+    blocks: Rc<Vec<blocks::Block>>,
     /// The indices of the instances in it that are drawn as rings, in order.
     rings: Rc<Vec<u32>>,
     /// `None` before the first upload.
@@ -195,13 +195,13 @@ struct GpuBuffer {
 #[derive(Clone)]
 struct Uploaded {
     buffer: Retained<MTLBuffer>,
-    kinds: u32,
+    blocks: Rc<Vec<blocks::Block>>,
     rings: Rc<Vec<u32>>,
 }
 
 impl GpuBuffer {
     fn uploaded(&self) -> Uploaded {
-        Uploaded { buffer: self.buffer.clone(), kinds: self.kinds, rings: self.rings.clone() }
+        Uploaded { buffer: self.buffer.clone(), blocks: self.blocks.clone(), rings: self.rings.clone() }
     }
 }
 
@@ -222,6 +222,23 @@ fn in_flight(last: Option<usize>, frame: usize) -> bool {
 /// for a layer that changes often.
 fn recent(last: Option<usize>, frame: usize) -> bool {
     last.is_some_and(|last| last + 2 * FRAMES_IN_FLIGHT > frame)
+}
+
+/// Notes again what the blocks with an instance in `ranges` cover and hold.
+/// The ranges are in order and lie inside `instances`, which are the whole layer.
+fn note(instances: &[Instance], ranges: &[Range<u32>], blocks: &mut Vec<blocks::Block>, rings: &mut Vec<u32>) {
+    let count = instances.len() as u32;
+    blocks.resize(count.div_ceil(BLOCK) as usize, blocks::Block::EMPTY);
+    // Two ranges may meet in a block, which is noted once.
+    let mut noted = 0;
+    for range in ranges {
+        for block in noted.max(range.start / BLOCK)..range.end.div_ceil(BLOCK) {
+            let whole = block * BLOCK..count.min((block + 1) * BLOCK);
+            let kinds = kinds_in(instances, whole.clone(), rings);
+            blocks[block as usize] = blocks::Block::of(&instances[whole.start as usize..whole.end as usize], kinds);
+        }
+        noted = noted.max(range.end.div_ceil(BLOCK));
+    }
 }
 
 /// Copies the instances in `ranges` into `buffer` at their own indices. The
@@ -289,8 +306,9 @@ pub struct Renderer {
     #[cfg(test)]
     written_bytes: usize,
     /// Whether a draw call runs the smallest pipeline for its kinds, whether
-    /// borders with no fill are rings, and whether the solid pass runs. Off in
-    /// the tests that check they change no pixel.
+    /// borders with no fill are rings, whether the solid pass runs, and whether
+    /// a call is cut into the runs in view. Off in the tests that check they
+    /// change no pixel.
     #[cfg(test)]
     shortcuts: Shortcuts,
 }
@@ -302,6 +320,7 @@ struct Shortcuts {
     specialize: bool,
     rings: bool,
     solids: bool,
+    runs: bool,
 }
 
 #[repr(C)]
@@ -360,16 +379,11 @@ impl Renderer {
             let constants = MTLFunctionConstantValues::new();
             // SAFETY: `kinds` is a `u32`, which is the shader's `uint`.
             unsafe { constants.set_value((&raw const kinds).cast(), MTLDataType::UInt, 0) };
-            for (depth, set) in pipelines.iter_mut().enumerate() {
-                let (name, format) = if depth == 1 {
-                    ("fs_depth", MTLPixelFormat::Depth32Float)
-                } else {
-                    ("fs", MTLPixelFormat::Invalid)
-                };
-                let fs = library
-                    .specialized(&NSString::from_text(name), &constants)
-                    .map_err(|error| metal_error("no fragment shader", &error))?;
-                desc.set_fragment_function(Some(&fs));
+            let fs = library
+                .specialized(&NSString::from_text("fs"), &constants)
+                .map_err(|error| metal_error("no fragment shader", &error))?;
+            desc.set_fragment_function(Some(&fs));
+            for (set, format) in pipelines.iter_mut().zip([MTLPixelFormat::Invalid, MTLPixelFormat::Depth16Unorm]) {
                 desc.set_depth_format(format);
                 let pipeline = device.pipeline(&desc).map_err(|error| metal_error("no render pipeline", &error))?;
                 set.push(pipeline);
@@ -382,7 +396,7 @@ impl Renderer {
         };
         desc.set_vertex_function(Some(&*function("vs_solid")?));
         desc.set_fragment_function(Some(&*function("fs_solid")?));
-        desc.set_depth_format(MTLPixelFormat::Depth32Float);
+        desc.set_depth_format(MTLPixelFormat::Depth16Unorm);
         attachment.set_blending(false);
         let solid_pipeline = device.pipeline(&desc).map_err(|error| metal_error("no solid pipeline", &error))?;
         let depth_state = |compare: MTLCompareFunction, write: bool| {
@@ -425,7 +439,7 @@ impl Renderer {
             #[cfg(test)]
             written_bytes: 0,
             #[cfg(test)]
-            shortcuts: Shortcuts { specialize: true, rings: true, solids: true },
+            shortcuts: Shortcuts { specialize: true, rings: true, solids: true, runs: true },
         })
     }
 
@@ -454,6 +468,14 @@ impl Renderer {
         true
     }
 
+    /// Whether a call is cut into the runs in view: always, but a test can turn it off.
+    fn runs(&self) -> bool {
+        #[cfg(test)]
+        return self.shortcuts.runs;
+        #[cfg(not(test))]
+        true
+    }
+
     /// The depth target for a target of `width` by `height` pixels: the kept
     /// one, or a new one when the size changed. In tile memory only on a GPU
     /// that has it, as Apple's GPUs do.
@@ -463,7 +485,7 @@ impl Renderer {
         {
             return Some(depth.clone());
         }
-        let desc = MTLTextureDescriptor::flat(MTLPixelFormat::Depth32Float, width, height, false);
+        let desc = MTLTextureDescriptor::flat(MTLPixelFormat::Depth16Unorm, width, height, false);
         desc.set_usage(MTLTextureUsage::RenderTarget);
         let tiled = self.device.supports_family(MTLGPUFamily::Apple1);
         desc.set_storage_mode(if tiled { MTLStorageMode::Memoryless } else { MTLStorageMode::Private });
@@ -478,6 +500,7 @@ impl Renderer {
 
     /// Leaves the pixels that the page does not cover clear, so that what is
     /// behind the window's layer shows there.
+    #[cfg(target_os = "macos")]
     pub(crate) fn set_see_through(&mut self, see_through: bool) {
         self.see_through = see_through;
     }
@@ -532,7 +555,7 @@ impl Renderer {
                     buffer,
                     capacity,
                     version: 0,
-                    kinds: 0,
+                    blocks: Rc::default(),
                     rings: Rc::default(),
                     last_frame: None,
                 });
@@ -543,12 +566,11 @@ impl Renderer {
         // A new buffer has version 0, which has no answer: every instance is copied.
         let ranges = &mut self.ranges;
         if !ui.layer_changes_into(layer, entry.version, ranges) {
-            entry.kinds = 0;
             entry.rings = Rc::default();
             ranges.push(0..instances.len() as u32);
         }
         write_ranges(&entry.buffer, instances, ranges);
-        entry.kinds |= kinds_in(instances, ranges, Rc::make_mut(&mut entry.rings));
+        note(instances, ranges, Rc::make_mut(&mut entry.blocks), Rc::make_mut(&mut entry.rings));
         #[cfg(test)]
         {
             self.written_bytes +=
@@ -591,8 +613,13 @@ impl Renderer {
 
     /// Draws the plan `ui.prepare()` returned into the layer's next drawable.
     pub fn draw(&mut self, ui: &Ui, layer: &CAMetalLayer) {
+        self.draw_into(ui, || layer.next_drawable());
+    }
+
+    /// Draws the plan into the drawable that `next` gives, and shows it.
+    pub(crate) fn draw_into(&mut self, ui: &Ui, next: impl FnOnce() -> Option<Retained<CAMetalDrawable>>) {
         self.semaphore.wait();
-        let Some(drawable) = layer.next_drawable() else {
+        let Some(drawable) = next() else {
             self.semaphore.signal();
             return;
         };
@@ -679,9 +706,7 @@ impl Renderer {
         // takes its colour, and the quad is not drawn, so no pixel is shaded twice.
         let backdrop = ui.backdrop(tw, th);
         self.draws(ui, frame, (tw, th), backdrop.is_some(), draws);
-        // A faded call has no opaque box, and the middle of a turned box is not cut along the pixels.
-        let solid = |d: &Draw| d.kinds & SOLID != 0 && d.uniforms.c[2] == 1. && d.uniforms.turn[2] == 0.;
-        let solids = self.solids() && draws.iter().any(solid);
+        let solids = draws.iter().any(|d| d.solid);
         let depth = if solids { Some(self.depth_target(tw, th)?) } else { None };
         let commands = self.queue.command_buffer()?;
 
@@ -737,7 +762,7 @@ impl Renderer {
         if solids {
             encoder.set_pipeline(&self.solid_pipeline);
             encoder.set_depth_state(Some(&self.depth_write));
-            for draw in draws.iter().filter(|d| solid(d) && !d.ring) {
+            for draw in draws.iter().filter(|d| d.solid) {
                 set(draw);
                 strip(draw);
             }
@@ -773,8 +798,9 @@ impl Renderer {
         let (mask_size, colour_size) = (self.atlas.borrow().size() as f32, self.colour.borrow().size() as f32);
         let stride = std::mem::size_of::<Instance>();
         let mut bound: Option<(u32, Uploaded)> = None;
-        // The instances drawn before the call: it numbers its own from there.
-        let mut drawn = 0;
+        // The depth numbers given so far. No two calls share one, so the test never compares equal depths,
+        // which a GPU may tell apart when it compares before it rounds to 16 bits.
+        let mut numbered = 0;
         for (index, item) in ui.plan().iter().enumerate() {
             let x0 = (item.clip.x * scale).floor().max(0.) as usize;
             let y0 = (item.clip.y * scale).floor().max(0.) as usize;
@@ -810,17 +836,20 @@ impl Renderer {
             };
             // The middle of a turned border does not lie along the pixels: no scissor cuts it out.
             let rings: &[u32] = if self.rings() && !item.is_turned() { &uploaded.rings } else { &[] };
-            for (start, len, ring) in parts(start, len, rings) {
-                let len = len as usize;
-                let numbered = if drawn + len < DEPTH_NUMBERS { drawn as f32 } else { -1. };
-                drawn += len;
-                let whole = [x0, y0, x1, y1];
-                let sides = if ring {
-                    let instance = &ui.layer_instances(item.layer).0[start as usize];
-                    around(whole, middle(instance, item.offset.x, item.offset.y, item.zoom, scale))
-                } else {
-                    [whole, [0; 4], [0; 4], [0; 4]]
-                };
+            let whole = [x0, y0, x1, y1];
+            let cut = self.runs();
+            let view = if cut && !item.is_turned() {
+                View::new(whole, scale, [item.offset.x, item.offset.y], item.zoom)
+            } else {
+                View::ALL
+            };
+            // A faded call has no opaque box, and the middle of a turned box is not cut along the pixels.
+            let solids = self.solids() && item.opacity == 1. && !item.is_turned();
+            let turned = if item.is_turned() { TURNED } else { 0 };
+            let mut push = |start: u32, len: u32, kinds: u32, sides: [[usize; 4]; 4]| {
+                let solid = solids && kinds & SOLID != 0 && numbered + (len as usize) < DEPTH_NUMBERS;
+                let number = numbered as f32;
+                numbered = (numbered + if solid { len as usize } else { 1 }).min(DEPTH_NUMBERS - 1);
                 for [x0, y0, x1, y1] in sides {
                     if x1 <= x0 || y1 <= y0 {
                         continue;
@@ -828,19 +857,38 @@ impl Renderer {
                     draws.push(Draw {
                         buffer: uploaded.buffer.clone(),
                         offset: start as usize * stride,
-                        len,
-                        kinds: uploaded.kinds,
-                        ring,
+                        len: len as usize,
+                        kinds: kinds | turned,
+                        solid,
                         scissor: MTLScissorRect { x: x0, y: y0, width: x1 - x0, height: y1 - y0 },
                         uniforms: Uniforms {
                             a: [tw as f32, th as f32, item.offset.x, item.offset.y],
                             b: [scale, mask_size, mask_size, item.zoom],
-                            c: [colour_size, colour_size, item.opacity, numbered],
+                            c: [colour_size, colour_size, item.opacity, number],
                             cut: item.cut.map_or(organza::scene::NO_CLIP, |c| [c.x, c.y, c.right(), c.bottom()]),
-                            turn: [item.turn[0], item.turn[1], f32::from(u8::from(item.is_turned())), 0.],
+                            turn: [
+                                item.turn[0],
+                                item.turn[1],
+                                f32::from(u8::from(item.is_turned())),
+                                f32::from(u8::from(solid)),
+                            ],
                         },
                         image: image.clone(),
                     });
+                }
+            };
+            for (start, len, ring) in parts(start, len, rings) {
+                if ring {
+                    let instance = &ui.layer_instances(item.layer).0[start as usize];
+                    if !view.hides(blocks::bounds(instance)) {
+                        let sides = around(whole, middle(instance, item.offset.x, item.offset.y, item.zoom, scale));
+                        push(start, len, bit(KIND_QUAD), sides);
+                    }
+                    continue;
+                }
+                let pipeline = |kinds: u32| if cut { pipeline_for(kinds | turned) } else { 0 };
+                for (from, len, kinds) in blocks::runs(&uploaded.blocks, (start, start + len), view, pipeline) {
+                    push(from, len, kinds, [whole, [0; 4], [0; 4], [0; 4]]);
                 }
             }
         }
@@ -1330,13 +1378,15 @@ mod tests {
                     let bytes = renderer.capture(&ui, pw, ph).unwrap();
                     (bytes, ui, renderer)
                 };
-                let (without, ..) = draw(Shortcuts { specialize: false, rings: false, solids: false });
+                const NONE: Shortcuts = Shortcuts { specialize: false, rings: false, solids: false, runs: false };
+                let (without, ..) = draw(NONE);
                 assert_eq!(without.len(), pw * ph * 4);
                 for shortcuts in [
-                    Shortcuts { specialize: true, rings: false, solids: false },
-                    Shortcuts { specialize: false, rings: true, solids: false },
-                    Shortcuts { specialize: false, rings: false, solids: true },
-                    Shortcuts { specialize: true, rings: true, solids: true },
+                    Shortcuts { specialize: true, ..NONE },
+                    Shortcuts { rings: true, ..NONE },
+                    Shortcuts { solids: true, ..NONE },
+                    Shortcuts { runs: true, ..NONE },
+                    Shortcuts { specialize: true, rings: true, solids: true, runs: true },
                 ] {
                     let (with, ui, renderer) = draw(shortcuts);
                     drawn(&ui, &renderer);
@@ -1359,16 +1409,352 @@ mod tests {
         }
     }
 
+    /// Whether an opaque box with a large middle is in the buffer.
+    fn solid_block(buffer: &GpuBuffer) -> bool {
+        buffer.blocks.iter().any(|b| b.kinds & SOLID != 0)
+    }
+
     #[test]
     fn the_smaller_pipelines_the_rings_and_the_solid_pass_change_no_pixel() {
         shortcuts_change_no_pixel(every_kind_page, |_, renderer| {
             let buffers = || renderer.layers.iter().flat_map(|l| &l.buffers);
             for pipeline in 0..PIPELINE_KINDS.len() {
-                assert!(buffers().any(|b| pipeline_for(b.kinds) == pipeline), "no call runs pipeline {pipeline}");
+                assert!(
+                    buffers().any(|b| b.blocks.iter().any(|b| pipeline_for(b.kinds) == pipeline)),
+                    "no call runs pipeline {pipeline}"
+                );
             }
             assert!(buffers().any(|b| !b.rings.is_empty()), "no layer has a large middle with no fill");
-            assert!(buffers().any(|b| b.kinds & SOLID != 0), "no layer has a large opaque middle");
+            assert!(buffers().any(solid_block), "no layer has a large opaque middle");
         });
+    }
+
+    /// Layers much larger than the page, moved, so that most rows are out of view: at a
+    /// fraction, scaled, turned and inside a clip of their own. Rows of text and boxes, and
+    /// every tenth with a stroke, a polygon and an arc that reach into the rows beside it.
+    fn scrolled_page(backdrop: u32) -> El {
+        let row = |n: u32| {
+            let shapes = canvas(|c| {
+                c.line(point(2., -6.), point(50., 17.), 2.5, rgb(0x8020a0));
+                c.triangle(point(55., 14.), point(65., -4.), point(75., 15.), rgb(0x20a080).opacity(0.7));
+                c.arc(point(90., 5.), 9., 0.5, 4., 3., rgb(0xc06000));
+            });
+            let fill = if n.is_multiple_of(3) { rgb(0xd0c0f0) } else { rgb(0xe0e8f0).opacity(0.6) };
+            let row = div().h(11.3).w(130.).bg(fill).border(0.7).border_color(rgb(0x506070)).child(text(n.to_string()));
+            if n % 10 == 5 { row.child(shapes.absolute().left(20.).top(0.).size_full()) } else { row }
+        };
+        let rows = |count: u32| div().absolute().w(130.).layer().children((0..count).map(row));
+        let hole = |x: f32, y: f32, w: f32, h: f32| div().absolute().left(x).top(y).w(w).h(h).overflow_hidden();
+        div()
+            .size_full()
+            .bg(rgb(backdrop))
+            .child(hole(3.3, 4.6, 100.2, 90.7).child(rows(200).left(-7.4).top(-1003.7)))
+            .child(hole(110., 5., 100., 60.).child(rows(120).left(4.).top(-377.2).scale(0.83)))
+            .child(hole(110., 70., 100., 70.).child(rows(60).left(4.).top(-20.).rotate(170.)))
+            .child(rows(100).left(6.).top(-1020.5))
+            .child(rows(100).left(150.5).top(150.25))
+    }
+
+    #[test]
+    fn leaving_out_what_is_scrolled_away_changes_no_pixel() {
+        shortcuts_change_no_pixel(
+            |_, backdrop| scrolled_page(backdrop),
+            |ui, renderer| {
+                let ends = |item: &organza::scene::DrawItem| (item.start, item.start + item.len);
+                let (mut all, mut drawn) = (0, 0);
+                for item in ui.plan().iter().filter(|i| !i.is_turned()) {
+                    let c = item.clip;
+                    let scissor = [c.x, c.y, c.right(), c.bottom()].map(|v| (v * ui.scale()).max(0.) as usize);
+                    let view = View::new(scissor, ui.scale(), [item.offset.x, item.offset.y], item.zoom);
+                    let blocks = &renderer.layers[item.layer as usize].buffers[0].blocks;
+                    all += item.len;
+                    drawn += blocks::runs(blocks, ends(item), view, pipeline_for).map(|(_, len, _)| len).sum::<u32>();
+                }
+                assert!(all > 1500 && drawn * 4 < all, "{drawn} of {all} instances are drawn");
+            },
+        );
+    }
+
+    /// Square boxes with no border, large and small, over and under each other and text: with
+    /// their edges along the pixels, at a fraction, scaled, and cut by a clip that ends at
+    /// a whole pixel, at half of one and at a fraction.
+    fn square_page(backdrop: u32) -> El {
+        let fill =
+            |x: f32, y: f32, w: f32, h: f32, colour: u32| div().absolute().left(x).top(y).w(w).h(h).bg(rgb(colour));
+        let cut = |x: f32, y: f32, w: f32, h: f32| div().absolute().left(x).top(y).w(w).h(h).overflow_hidden();
+        div()
+            .size_full()
+            .bg(rgb(backdrop))
+            .child(text("under all of them").absolute().left(4.).top(30.).text_color(rgb(0xc02020)))
+            .child(fill(2., 2., 200., 200., 0xe8f0ff))
+            .child(text("over one").absolute().left(4.).top(14.).text_color(rgb(0x102030)))
+            .child(fill(10.4, 40.7, 150., 140., 0xffe0c0))
+            .child(cut(20., 50., 131., 140.).child(fill(-10., -10., 160., 170., 0xc0d0e0)))
+            .child(cut(30.5, 60.25, 130.5, 135.5).child(fill(0., 0., 170., 170., 0xd0c0f0)))
+            .child(cut(40.3, 70.6, 140.4, 130.9).child(fill(-4., 0., 170., 170., 0x40a060)))
+            .child(
+                div()
+                    .absolute()
+                    .left(50.)
+                    .top(80.)
+                    .w(130.)
+                    .h(130.)
+                    .scale(1.13)
+                    .child(fill(3., 2., 129., 128., 0x203040)),
+            )
+            .child(fill(70., 100., 20., 12., 0xf0c040))
+            .child(text("on top").absolute().left(74.).top(120.).text_color(rgb(0xf0f0f0)))
+            .child(div().absolute().size_full().layer().opacity(0.6).child(fill(90., 130., 129., 129., 0x806020)))
+    }
+
+    #[test]
+    fn a_box_that_only_the_solid_pass_draws_has_all_its_pixels() {
+        shortcuts_change_no_pixel(
+            |_, backdrop| square_page(backdrop),
+            |_, renderer| {
+                assert!(
+                    renderer.layers.iter().flat_map(|l| &l.buffers).any(solid_block),
+                    "no box is in the solid pass"
+                );
+            },
+        );
+    }
+
+    #[test]
+    fn a_clip_leaves_the_pixels_with_their_centre_inside_it() {
+        // Fills, a gradient and an image, each larger than its clip on every side.
+        let clips =
+            [(4., 3., 40., 20.), (50.5, 3.25, 40.5, 20.5), (100.3, 2.6, 40.4, 20.9), (150.7, 3.49, 20.02, 20.3)];
+        for scale in [1., 1.5, 2., 3.] {
+            let mut renderer = Renderer::new().unwrap();
+            let text = crate::CoreText::new(&renderer);
+            let mut ui = Ui::new(Box::new(text), size(200., 100.), scale, div().size_full());
+            let image = ui.add_image(organza::Image::new(2, 2, [[9, 9, 9, 255]; 4].concat()).unwrap());
+            let inside = |row: usize| {
+                let place = div().absolute().left(-9.).top(-9.).w(80.).h(60.);
+                match row {
+                    0 => place.bg(rgb(0x090909)),
+                    1 => place.bg_gradient(30., rgb(0x090909), rgb(0x090909)),
+                    _ => place.child(img(image).size_full()),
+                }
+            };
+            let holes = (0..3).flat_map(|row| clips.map(|c| (row, c)));
+            let page = div().size_full().bg(rgb(0xffffff)).children(holes.clone().map(|(row, (x, y, w, h))| {
+                let hole = div().absolute().left(x).top(y + row as f32 * 30.).w(w).h(h).overflow_hidden();
+                hole.child(inside(row))
+            }));
+            let root = ui.root();
+            ui.append(root, page);
+            ui.prepare();
+            let (w, h) = ((200. * scale) as usize, (100. * scale) as usize);
+            let bytes = renderer.capture(&ui, w, h).unwrap();
+            for (at, pixel) in bytes.chunks(4).enumerate() {
+                let (x, y) = ((at % w) as f32 + 0.5, (at / w) as f32 + 0.5);
+                let dark = holes.clone().any(|(row, (l, t, w, h))| {
+                    let t = t + row as f32 * 30.;
+                    x >= l * scale && x < (l + w) * scale && y >= t * scale && y < (t + h) * scale
+                });
+                let wanted = if dark { [9, 9, 9, 255] } else { [255; 4] };
+                assert_eq!(pixel, wanted, "the pixel at {x}, {y} at scale {scale}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_clip_does_not_move_what_it_cuts() {
+        for scale in [1., 1.5, 2., 3.] {
+            let (w, h) = ((120. * scale) as usize, (40. * scale) as usize);
+            let draw = |clipped: bool| {
+                let mut renderer = Renderer::new().unwrap();
+                let text = crate::CoreText::new(&renderer);
+                let mut ui = Ui::new(Box::new(text), size(120., 40.), scale, div().size_full());
+                let hole = div().absolute().left(12.).top(8.).w(76.).h(12.);
+                let hole = if clipped { hole.overflow_hidden() } else { hole };
+                let line =
+                    organza::text("Agfm \u{1F600} 0123456").absolute().left(-5.).top(-4.).text_color(rgb(0x102030));
+                let mark = div().absolute().left(50.4).top(-6.3).w(20.).h(24.).rounded(7.).border(1.5);
+                let mark = mark.border_color(rgb(0xc02020)).bg_gradient(30., rgb(0xff0000), rgb(0x00ff00));
+                let root = ui.root();
+                ui.append(root, div().size_full().bg(rgb(0xffffff)).child(hole.child(mark).child(line)));
+                ui.prepare();
+                renderer.capture(&ui, w, h).unwrap()
+            };
+            let (cut, free) = (draw(true), draw(false));
+            let (mut inside, mut outside) = (0, 0);
+            for (at, (cut, free)) in cut.chunks(4).zip(free.chunks(4)).enumerate() {
+                let (x, y) = ((at % w) as f32 / scale, (at / w) as f32 / scale);
+                if (12. ..88.).contains(&x) && (8. ..20.).contains(&y) {
+                    // The place in a picture or a gradient is counted from another corner, so it may round otherwise.
+                    let far = cut.iter().zip(free).any(|(a, b)| a.abs_diff(*b) > 1);
+                    assert!(!far, "{cut:?} is not {free:?} at {x}, {y} at scale {scale}");
+                    inside += usize::from(free != [255; 4]);
+                } else {
+                    assert_eq!(cut, [255; 4], "outside the clip at {x}, {y} at scale {scale}");
+                    outside += usize::from(free != [255; 4]);
+                }
+            }
+            assert!(inside > 100 && outside > 20, "{inside} pixels drawn inside the clip and {outside} outside");
+        }
+    }
+
+    #[test]
+    fn calls_past_the_depth_numbers_keep_their_order() {
+        let fill = |x: f32, w: f32, colour: u32| div().absolute().left(x).top(0.).w(w).h(150.).bg(rgb(colour));
+        let layer = |x: f32, colour: u32, more: usize| {
+            let dots = (0..more).map(move |n| fill(x + (n % 100) as f32, 1., colour + 0x20).h(2.));
+            div().absolute().size_full().layer().child(fill(x, 150., colour)).children(dots)
+        };
+        // The second layer takes most of the numbers, too few are left for the third, and the last gets some again.
+        let counts = [3, 40_000, 40_000, 5];
+        let page = || {
+            let layers =
+                counts.iter().enumerate().map(|(n, &more)| layer(n as f32 * 15., 0x304050 * (n as u32 + 1), more));
+            div().size_full().bg(rgb(0xffffff)).children(layers)
+        };
+        let draw = |solids: bool| {
+            let mut renderer = Renderer::new().unwrap();
+            renderer.shortcuts.solids = solids;
+            let text = crate::CoreText::new(&renderer);
+            let mut ui = Ui::new(Box::new(text), size(220., 160.), 1., div().size_full());
+            let root = ui.root();
+            ui.append(root, page());
+            ui.prepare();
+            let mut draws = Vec::new();
+            renderer.draws(&ui, 0, (220, 160), true, &mut draws);
+            let passes: Vec<bool> = draws.iter().map(|d| d.solid).collect();
+            (renderer.capture(&ui, 220, 160).unwrap(), passes)
+        };
+        let ((with, passes), (without, _)) = (draw(true), draw(false));
+        assert_eq!(passes, [true, true, false, true]);
+        assert!(with == without, "a layer is over one that comes after it");
+    }
+
+    #[test]
+    fn no_two_calls_share_a_depth_number() {
+        let fill =
+            |x: f32, y: f32, w: f32, h: f32, colour: u32| div().absolute().left(x).top(y).w(w).h(h).bg(rgb(colour));
+        let layer = || div().absolute().size_full().layer();
+        // Text and small boxes, each a call without a large box, then layers whose first instance is one over them.
+        let page = || {
+            div()
+                .size_full()
+                .bg(rgb(0xffffff))
+                .child(layer().child(text("under the box").absolute().left(20.).top(20.).text_color(rgb(0xc02020))))
+                .child(layer().children((0..6).map(|n| fill(10. + n as f32 * 30., 40., 20., 20., 0x208040))))
+                .child(layer().child(fill(5., 5., 150., 140., 0x304050)).child(fill(30., 60., 9., 9., 0xf0c040)))
+                .child(layer().child(text("between them").absolute().left(60.).top(80.).text_color(rgb(0xf0f0f0))))
+                .child(layer().child(fill(50., 30., 150., 120., 0xe0d0c0)))
+        };
+        let draw = |solids: bool| {
+            let mut renderer = Renderer::new().unwrap();
+            renderer.shortcuts.solids = solids;
+            let text = crate::CoreText::new(&renderer);
+            let mut ui = Ui::new(Box::new(text), size(220., 160.), 1., div().size_full());
+            let root = ui.root();
+            ui.append(root, page());
+            ui.prepare();
+            let mut draws = Vec::new();
+            renderer.draws(&ui, 0, (220, 160), true, &mut draws);
+            let numbers: Vec<_> = draws.iter().map(|d| (d.solid, d.uniforms.c[3] as usize, d.len)).collect();
+            (renderer.capture(&ui, 220, 160).unwrap(), numbers)
+        };
+        let ((with, numbers), (without, _)) = (draw(true), draw(false));
+        assert_eq!(numbers.iter().map(|n| n.0).collect::<Vec<_>>(), [false, false, true, false, true]);
+        for pair in numbers.windows(2) {
+            let (solid, number, len) = pair[0];
+            assert!(pair[1].1 >= number + if solid { len } else { 1 }, "two calls share a number: {numbers:?}");
+        }
+        assert!(with == without, "a layer is over one that comes after it");
+    }
+
+    #[test]
+    fn boxes_with_many_hidden_ones_between_them_keep_their_order() {
+        let page = |_, backdrop: u32| {
+            let fill = |x: f32, y: f32, side: f32, colour: u32| {
+                div().absolute().left(x).top(y).w(side).h(side).bg(rgb(colour))
+            };
+            // The first large box is the last of the first block, the second comes early in a later run.
+            div()
+                .size_full()
+                .layer()
+                .bg(rgb(backdrop))
+                .children((0..14).map(|n| fill(n as f32 * 15., 2., 9., 0x804020)))
+                .child(fill(10., 10., 150., 0xc03040))
+                .children((0..200).map(|n| fill(9000., n as f32 * 10., 9., 0x804020)))
+                .child(fill(50., 50., 150., 0x305080))
+                .children((0..5).map(|n| fill(60. + n as f32 * 20., 80., 15., 0xffe0c0)))
+        };
+        shortcuts_change_no_pixel(page, |_, renderer| {
+            let blocks =
+                &renderer.layers.iter().flat_map(|l| &l.buffers).max_by_key(|b| b.blocks.len()).unwrap().blocks;
+            let solid = |b: &&blocks::Block| b.kinds & SOLID != 0;
+            assert!(blocks.len() > 10 && blocks.iter().filter(solid).count() == 2, "one large box in each run");
+        });
+    }
+
+    #[test]
+    fn a_patch_notes_its_block_again() {
+        let quad = |x: f32| Instance {
+            rect: [x, 0., 5., 5.],
+            clip: organza::scene::NO_CLIP,
+            color: 0xff00_0000,
+            ..Default::default()
+        };
+        let mut all: Vec<Instance> = (0..40).map(|n| quad(n as f32 * 10.)).collect();
+        let (mut blocks, mut rings) = (Vec::new(), Vec::new());
+        note(&all, std::slice::from_ref(&(0..40)), &mut blocks, &mut rings);
+        let bounds = |blocks: &[blocks::Block]| blocks.iter().map(|b| (b.bounds[0], b.bounds[2])).collect::<Vec<_>>();
+        assert_eq!(bounds(&blocks), [(0., 155.), (160., 315.), (320., 395.)]);
+        all[17] = quad(900.);
+        all[18].kind = KIND_GLYPH;
+        all[39] = quad(-4.);
+        note(&all, &[17..18, 18..19, 39..40], &mut blocks, &mut rings);
+        assert_eq!(bounds(&blocks), [(0., 155.), (160., 905.), (-4., 385.)]);
+        assert_eq!(blocks[1].kinds, bit(KIND_QUAD) | bit(KIND_GLYPH));
+        all[17] = quad(170.);
+        note(&all, std::slice::from_ref(&(17..18)), &mut blocks, &mut rings);
+        assert_eq!(bounds(&blocks)[1], (160., 315.), "it shrinks again");
+        note(&all[..20], &[], &mut blocks, &mut rings);
+        assert_eq!(blocks.len(), 2, "a shorter layer has fewer blocks");
+    }
+
+    #[test]
+    fn an_arc_shows_every_pixel_of_its_ring_between_its_ends() {
+        use std::f32::consts::TAU;
+        // The share of a pixel that an arc covers, as the shader has it, for a pixel `x`, `y` from its centre.
+        let cover = |x: f32, y: f32, radius: f32, half: f32, start: f32, sweep: f32| {
+            let len = x.hypot(y);
+            let turn = (x.atan2(-y) - start).rem_euclid(TAU);
+            let edge = if turn <= sweep { -turn.min(sweep - turn) } else { (turn - sweep).min(TAU - turn) };
+            (0.5 - ((len - radius).abs() - half).max(edge * len)).clamp(0., 1.)
+        };
+        const SIDE: usize = 64;
+        let mut renderer = Renderer::new().unwrap();
+        for (radius, width) in [(20., 6.), (12., 24.), (25.5, 1.)] {
+            for start in 0..16 {
+                for sweep in [0.02f32, 0.4, 1.3, 2.5, 3.2, 4.6, 6., TAU] {
+                    let (start, c) = (start as f32 * TAU / 16. + 0.01, 31.7);
+                    let arc = canvas(move |canvas| {
+                        canvas.arc(point(c, c), radius, start, sweep, width, rgb(0xffffff));
+                    });
+                    let root = div().size_full().bg(rgb(0x000000)).child(arc.size_full());
+                    let mut ui = Ui::new(Box::new(FakeText::default()), size(SIDE as f32, SIDE as f32), 1., root);
+                    ui.prepare();
+                    // The buffers of the page before, which has the same version, are not this one's.
+                    renderer.trim(Trim::Idle);
+                    let pixels = renderer.capture(&ui, SIDE, SIDE).unwrap();
+                    for (at, pixel) in pixels.chunks(4).enumerate() {
+                        let (x, y) = ((at % SIDE) as f32 + 0.5 - c, (at / SIDE) as f32 + 0.5 - c);
+                        let want = cover(x, y, radius, width / 2., start, sweep) * 255.;
+                        assert!(
+                            (f32::from(pixel[0]) - want).abs() <= 2.,
+                            "radius {radius} width {width} start {start} sweep {sweep}: {} and not {want} at {x}, {y}",
+                            pixel[0]
+                        );
+                    }
+                }
+            }
+        }
     }
 
     #[test]
@@ -1378,7 +1764,7 @@ mod tests {
             |ui, renderer| {
                 let large = |item: &organza::scene::DrawItem| {
                     let buffers = &renderer.layers[item.layer as usize].buffers;
-                    buffers.iter().any(|b| b.kinds & SOLID != 0 && !b.rings.is_empty())
+                    buffers.iter().any(|b| solid_block(b) && !b.rings.is_empty())
                 };
                 let straight = |item: &organza::scene::DrawItem| item.turn == [1., 0.];
                 let plan = ui.plan();
@@ -1413,10 +1799,12 @@ mod tests {
         };
         let kinds = |i: Instance| {
             let mut rings = Vec::new();
-            let kinds = kinds_in(&[i], &[Range { start: 0, end: 1 }], &mut rings);
+            let kinds = kinds_in(&[i], 0..1, &mut rings);
             (kinds, !rings.is_empty())
         };
         assert_eq!(kinds(quad(200., 200., 0, 1., 4.)), (bit(KIND_QUAD), true));
+        let odd = |kind: u32| kinds(Instance { kind, ..quad(9., 9., 0, 0., 0.) }).0;
+        assert_eq!((odd(28), odd(29), odd(30)), (bit(28), u32::MAX, u32::MAX), "the bits of `TURNED` and `SOLID`");
         assert_eq!(kinds(quad(200., 200., 0xff00_0000, 1., 4.)), (bit(KIND_QUAD) | SOLID, false), "a fill");
         assert_eq!(kinds(quad(200., 200., 0xfe00_0000, 1., 4.)), (bit(KIND_QUAD), false), "a fill that is not opaque");
         assert_eq!(kinds(quad(200., 60., 0xff00_0000, 0., 4.)), (bit(KIND_QUAD), false), "a small fill");
@@ -1443,11 +1831,11 @@ mod tests {
         };
         let mut all = [quad(200.), quad(5.), quad(200.), quad(5.), quad(200.)];
         let mut rings = Vec::new();
-        kinds_in(&all, std::slice::from_ref(&(0..5)), &mut rings);
+        kinds_in(&all, 0..5, &mut rings);
         assert_eq!(rings, [0, 2, 4]);
         all[1] = quad(200.);
         all[2] = quad(5.);
-        kinds_in(&all, &[1..2, 2..3], &mut rings);
+        kinds_in(&all, 1..3, &mut rings);
         assert_eq!(rings, [0, 1, 4], "one came, one went, the others stay");
     }
 

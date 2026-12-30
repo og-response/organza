@@ -1,13 +1,27 @@
 //! Helpers for the widget tests: a headless window and the input that drives it.
 
-use organza::text::FakeText;
-use organza::{El, Event, Key, NodeId, Point, Ui, div, point, size};
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::time::Duration;
 
-/// A window of 400 by 300 with `root` as its page, laid out once.
+use organza::text::FakeText;
+use organza::{El, Event, Icon, IconId, Key, NodeId, Point, Ui, div, icons, point, size};
+
+/// A window of 400 by 300 with `root` as its page, laid out once. It has the icon that [`an_icon`] names.
 pub(crate) fn ui_with(root: El) -> Ui {
     let mut ui = Ui::new(Box::new(FakeText::default()), size(400., 300.), 1., div().size_full().child(root));
+    add_icon(&mut ui);
     ui.prepare();
     ui
+}
+
+fn add_icon(ui: &mut Ui) -> IconId {
+    ui.add_icon(Icon::from_svg(icons::CLOSE).expect("a valid icon"))
+}
+
+/// The icon that each window of [`ui_with`] has: ids count from the first icon of a window.
+pub(crate) fn an_icon() -> IconId {
+    add_icon(&mut Ui::new(Box::new(FakeText::default()), size(1., 1.), 1., div()))
 }
 
 /// The first child of the page, which is the widget under test.
@@ -127,4 +141,23 @@ pub(crate) fn filled_with(ui: &Ui, id: NodeId, color: organza::Color) -> bool {
 pub(crate) fn drawn_centre_at_2(ui: &Ui, wrapper: NodeId, id: NodeId) -> Point {
     let (c, p) = (centre(ui, wrapper), centre(ui, id));
     point(c.x + (p.x - c.x) * 2., c.y + (p.y - c.y) * 2.)
+}
+
+/// The values that an `on_change` was called with.
+pub(crate) type Log<T> = Rc<RefCell<Vec<T>>>;
+
+/// An `on_change` that writes down what it is called with.
+pub(crate) fn logging<T: 'static>(log: &Log<T>) -> impl FnMut(&mut Ui, T) + 'static {
+    let log = log.clone();
+    move |_, value| log.borrow_mut().push(value)
+}
+
+/// Runs frames until every movement has ended.
+pub(crate) fn settle(ui: &mut Ui) {
+    let start = std::time::Instant::now();
+    ui.advance_to(start);
+    ui.prepare();
+    ui.advance_to(start + Duration::from_secs(1));
+    ui.prepare();
+    ui.prepare();
 }

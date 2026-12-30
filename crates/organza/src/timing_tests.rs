@@ -1126,3 +1126,83 @@ fn a_paint_between_equal_opacities_keeps_them_exactly() {
         assert_eq!(paint.lerp(&paint, t).opacity, 1., "at {t}");
     }
 }
+
+#[test]
+fn a_timer_is_called_once_at_its_time_and_no_frame_runs_before_it() {
+    let mut ui = page(div());
+    let (id, t0) = (ui.root(), ui.now);
+    let calls = Rc::new(RefCell::new(Vec::new()));
+    let c = calls.clone();
+    ui.after(id, ms(500), move |ui, id| {
+        c.borrow_mut().push(id);
+        ui.set_bg(id, rgb(0xff0000));
+    });
+    ui.prepare();
+    assert_eq!((ui.wants_frame(), ui.next_wake()), (false, Some(t0 + ms(500))));
+    ui.start_frame(t0 + ms(499));
+    assert!(!ui.wants_frame());
+    frame(&mut ui, t0 + ms(499));
+    assert!(calls.borrow().is_empty());
+    ui.start_frame(t0 + ms(500));
+    assert!(ui.wants_frame(), "its frame is drawn");
+    ui.prepare();
+    assert_eq!(*calls.borrow(), [id]);
+    assert_eq!(shown(&ui, id).bg, rgb(0xff0000), "what it changes shows in that frame");
+    frame(&mut ui, t0 + ms(2000));
+    assert_eq!((calls.borrow().len(), ui.wants_frame(), ui.next_wake()), (1, false, None));
+}
+
+#[test]
+fn a_node_has_one_timer_and_it_ends_with_the_node() {
+    let (a, b) = (Slot::default(), Slot::default());
+    let mut ui = page(div().child(div().slot(&a)).child(div().slot(&b)));
+    let (a, b, t0) = (a.get().unwrap(), b.get().unwrap(), ui.now);
+    let log = Rc::new(RefCell::new(Vec::new()));
+    let say = |what: &'static str| {
+        let log = log.clone();
+        move |_: &mut Ui, _: NodeId| log.borrow_mut().push(what)
+    };
+    ui.after(a, ms(10), say("replaced"));
+    ui.after(a, ms(30), say("a"));
+    ui.after(b, ms(20), say("b"));
+    frame(&mut ui, t0 + ms(40));
+    assert_eq!(*log.borrow(), ["b", "a"], "the earliest first");
+    ui.after(a, ms(10), say("stopped"));
+    ui.stop_timer(a);
+    ui.after(b, ms(10), say("removed"));
+    ui.remove(b);
+    assert_eq!(ui.next_wake(), None, "a node that is gone wakes nothing");
+    ui.after(b, ms(10), say("stale"));
+    frame(&mut ui, t0 + ms(100));
+    assert_eq!(log.borrow().len(), 2);
+}
+
+#[test]
+fn a_timer_may_start_itself_again_and_may_remove_a_node_whose_timer_is_due() {
+    fn again(ui: &mut Ui, id: NodeId) {
+        ui.set_opacity(id, ui.paint(id).unwrap().opacity / 2.);
+        ui.after(id, Duration::from_millis(100), again);
+    }
+    let (a, b) = (Slot::default(), Slot::default());
+    let mut ui = page(div().child(div().slot(&a)).child(div().slot(&b)));
+    let (a, b, t0) = (a.get().unwrap(), b.get().unwrap(), ui.now);
+    ui.after(a, ms(0), again);
+    for n in 0..3 {
+        frame(&mut ui, t0 + ms(100 * n));
+    }
+    assert_eq!(shown(&ui, a).opacity, 0.125, "once a frame, not over and over in one");
+    ui.after(a, ms(0), move |ui, _| ui.remove(b));
+    ui.after(b, ms(1), |_, _| panic!("its node is gone"));
+    frame(&mut ui, t0 + ms(300));
+    assert!(!ui.is_live(b));
+}
+
+#[test]
+fn reduced_motion_does_not_shorten_a_timer() {
+    let mut ui = page(div());
+    let (id, t0) = (ui.root(), ui.now);
+    ui.set_reduced_motion(true);
+    ui.after(id, ms(500), |ui, id| ui.set_opacity(id, 0.));
+    frame(&mut ui, t0 + ms(100));
+    assert_eq!(shown(&ui, id).opacity, 1.);
+}

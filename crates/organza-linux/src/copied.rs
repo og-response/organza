@@ -1,6 +1,8 @@
 //! What a window copied, in the forms that other programs of a desktop ask for.
 
+use std::cell::RefCell;
 use std::path::PathBuf;
+use std::rc::{Rc, Weak};
 use std::sync::Arc;
 
 use crate::uris;
@@ -16,6 +18,24 @@ pub const FILES: [&str; 2] = ["text/uri-list", "x-special/gnome-copied-files"];
 pub enum Copied {
     Text(Arc<str>),
     Files(Arc<[PathBuf]>),
+}
+
+thread_local! {
+    /// What a window of this program copied last. The window has it for as long as the clipboard does.
+    static LAST: RefCell<Weak<Copied>> = const { RefCell::new(Weak::new()) };
+}
+
+/// Takes note of what a window copied. It keeps the answer until the clipboard has something else.
+pub fn keep(copied: Copied) -> Rc<Copied> {
+    let copied = Rc::new(copied);
+    LAST.replace(Rc::downgrade(&copied));
+    copied
+}
+
+/// What the clipboard has, when a window of this program copied it. No window can ask another one for it as it asks
+/// other programs: they have one thread, which would wait for itself.
+pub fn ours() -> Option<Rc<Copied>> {
+    LAST.with_borrow(Weak::upgrade)
 }
 
 impl Copied {
@@ -53,6 +73,19 @@ impl Copied {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_a_window_copied_is_known_until_it_lets_go_of_it() {
+        let text = |text: &str| Copied::Text(text.into());
+        let seen = || ours().and_then(|copied| copied.text());
+        let first = keep(text("one"));
+        assert_eq!(seen().as_deref(), Some("one"));
+        let second = keep(text("two"));
+        drop(first);
+        assert_eq!(seen().as_deref(), Some("two"), "the last one counts");
+        drop(second);
+        assert_eq!(seen(), None);
+    }
 
     #[test]
     fn files_are_read_back_from_each_form() {

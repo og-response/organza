@@ -1,0 +1,105 @@
+# Blood against Rust and Organza: `bench/blood/` on Linux, macOS and Windows.
+#
+# The Blood compiler is the project's own release, checked against its list of SHA-256 sums. Hosted
+# runners share their machines, so both languages run on the same runner in turn, and the numbers
+# are to be compared within one job only. It runs when something of the comparison changes on the
+# branch for measuring, or by hand.
+name: blood
+
+on:
+  push:
+    branches: [bench-windows]
+    paths: ["bench/blood/**", ".github/workflows/blood.yml"]
+  workflow_dispatch:
+    inputs:
+      parts:
+        description: The parts to run, as a JSON list
+        default: '["speed", "builds", "libraries", "scenes"]'
+
+permissions:
+  contents: read
+
+env:
+  BLOOD_VERSION: 0.0.26
+  BENCHMARKS: 510e46f8465c8fdc10e6c19ef990510a5fadd637
+  CARGO_TERM_COLOR: never
+
+jobs:
+  compare:
+    name: ${{ matrix.part }}, ${{ matrix.system.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ${{ fromJSON(inputs.parts || '["speed", "builds", "libraries", "scenes"]') }}
+        system:
+          - { os: ubuntu-24.04, blood: linux-x86_64.tar.gz }
+          - { os: macos-26, blood: macos-arm64.tar.gz }
+          - { os: windows-2025, blood: windows-x86_64.zip }
+    runs-on: ${{ matrix.system.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # Blood reads its sources with the line ends of the repository.
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@v5
+        if: matrix.part != 'scenes'
+        with:
+          repository: anomalyco/blood-benchmarks
+          ref: ${{ env.BENCHMARKS }}
+          path: blood-benchmarks
+      - uses: actions/checkout@v5
+        if: matrix.part == 'libraries' || matrix.part == 'scenes'
+        with:
+          repository: anomalyco/blood
+          ref: v${{ env.BLOOD_VERSION }}
+          path: blood-source
+      - name: What `ui` needs on Linux
+        if: matrix.part == 'scenes' && runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q clang-19 lld-19 mesa-vulkan-drivers libvulkan1 libvulkan-dev fontconfig fonts-dejavu-core \
+            libfontconfig-dev libfreetype-dev libharfbuzz-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libxcb1-dev \
+            libx11-xcb-dev libxcb-xkb-dev libxcb-randr0-dev libdbus-1-dev
+          curl -fsSL -o "$RUNNER_TEMP/wgpu.zip" https://github.com/gfx-rs/wgpu-native/releases/download/v29.0.1.1/wgpu-linux-x86_64-release.zip
+          sudo unzip -q -o "$RUNNER_TEMP/wgpu.zip" -d /usr/local && sudo ldconfig
+          mkdir "$RUNNER_TEMP/clang" && ln -s "$(command -v clang-19)" "$RUNNER_TEMP/clang/clang"
+          echo "BLOOD_CC=$RUNNER_TEMP/clang/clang" >> "$GITHUB_ENV"
+          find /usr/local/include/webgpu /usr/local/lib -maxdepth 1 | head -20
+      - name: Organza
+        if: matrix.part == 'scenes'
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then
+            # What the guide gives for a smaller file on Linux.
+            export RUSTFLAGS="-C force-unwind-tables=no -C link-arg=-Wl,-z,pack-relative-relocs -C link-arg=-Wl,--icf=all \
+              -C link-arg=-Wl,-O2 -C link-arg=-Wl,-z,noseparate-code -C link-arg=-Wl,-T,$PWD/bench/no-tables.ld"
+          fi
+          cargo build --profile ship --locked -p organza-perf
+          # What fills the file, by the names in one that has them.
+          mkdir -p "$RUNNER_TEMP/out"
+          CARGO_PROFILE_SHIP_STRIP=false cargo build --profile ship --locked -p organza-perf --target-dir "$RUNNER_TEMP/named"
+          nm -S --size-sort -r "$RUNNER_TEMP/named/ship/organza-perf" > "$RUNNER_TEMP/out/names.txt" 2>/dev/null || true
+          size -A "$RUNNER_TEMP/named/ship/organza-perf" > "$RUNNER_TEMP/out/sections.txt" 2>/dev/null || true
+      - name: Blood
+        run: bench/blood/get.sh "$BLOOD_VERSION" "${{ matrix.system.blood }}" "$RUNNER_TEMP/blood"
+      - name: Compare
+        run: |
+          python=$(command -v python3 || command -v python)
+          blood=$(cat "$RUNNER_TEMP/blood/path") out=$RUNNER_TEMP/out
+          case ${{ matrix.part }} in
+            speed | builds) "$python" bench/blood/languages.py --only ${{ matrix.part }} --blood "$blood" --benchmarks blood-benchmarks --out "$out" ;;
+            libraries) "$python" bench/blood/libraries.py --blood "$blood" --source blood-source --benchmarks blood-benchmarks --out "$out" ;;
+            scenes)
+              organza=target/ship/organza-perf
+              [ -f "$organza" ] || organza=$organza.exe
+              "$python" bench/blood/scenes.py --blood "$blood" --source blood-source --organza "$organza" --out "$out" ;;
+          esac
+          cat "$out/summary.md" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: ${{ matrix.part }}-${{ matrix.system.os }}
+          path: ${{ runner.temp }}/out

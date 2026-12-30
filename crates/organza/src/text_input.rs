@@ -18,6 +18,7 @@ use crate::geom::{Point, Rect, Size};
 use crate::history::{History, Kind};
 use crate::input::PointerButton;
 use crate::layout::{ensure_lines, ensure_run};
+use crate::order::sort_by_key;
 use crate::rich::shape_text;
 use crate::scene::{Instance, Placement, TextDraw, intersect, quad};
 use crate::text::{LineSpan, ShapedRun, TextStyle};
@@ -33,7 +34,7 @@ const BLINK_FOR: Duration = Duration::from_secs(10);
 const CARET_WIDTH: f32 = 1.5;
 /// How wide a selected blank line is shown, in logical pixels.
 const BLANK_ROW_WIDTH: f32 = 4.;
-/// The fill of a selection: #3b82f6 at 30 %.
+/// The fill of a selection where no node sets one: #3b82f6 at 30 %. See [`El::selection_color`].
 pub(crate) const SELECTION: u32 = 0x3b82f6;
 pub(crate) const SELECTION_OPACITY: f32 = 0.3;
 /// Presses this close in time and place are one double or triple click.
@@ -60,6 +61,8 @@ pub(crate) struct Input {
     pub enter_submits: bool,
     pub on_change: Option<Handler>,
     pub on_submit: Option<Handler>,
+    /// Whether `on_change` changed the state of a view. The text that the view describes next is the app's answer.
+    pub heard: bool,
     /// How far the text is scrolled, in logical pixels: left for a single
     /// line, up for several lines. It stays within [`max_scroll`].
     pub scroll: Point,
@@ -102,6 +105,7 @@ pub(crate) fn input_parts(spec: InputSpec, now: Instant) -> (El, Box<Input>) {
         enter_submits: spec.enter_submits,
         on_change: spec.on_change,
         on_submit: spec.on_submit,
+        heard: false,
         scroll: Point::default(),
         revealed_for: Size::default(),
         goal_x: None,
@@ -205,7 +209,7 @@ impl CaretMap {
     fn stops(&self) -> Vec<usize> {
         let mut stops: Vec<usize> =
             std::iter::once(0).chain(self.glyphs.iter().map(|g| g.0)).chain(std::iter::once(self.len)).collect();
-        stops.sort_unstable();
+        sort_by_key(&mut stops, |&stop| stop as u64);
         stops.dedup();
         stops
     }
@@ -315,6 +319,18 @@ impl Ui {
         if self.focused != NONE && self.nodes[self.focused as usize].input.is_some() { self.focused } else { NONE }
     }
 
+    /// The fill of the text selected in `n`: that of the nearest node that sets one.
+    pub(crate) fn selection_fill(&self, mut n: u32) -> Color {
+        while n != NONE {
+            let node = &self.nodes[n as usize];
+            if let Some(color) = node.handlers.as_ref().and_then(|h| h.selection_color) {
+                return color;
+            }
+            n = node.parent;
+        }
+        rgb(SELECTION).opacity(SELECTION_OPACITY)
+    }
+
     /// Whether the focused node is a multi-line text input.
     pub(crate) fn focused_multiline(&self) -> bool {
         let host = self.focused_host();
@@ -371,6 +387,8 @@ impl Ui {
     /// the input has no selection or none is focused. Select all without a
     /// focused input selects the whole region that has a selection.
     pub fn edit(&mut self, command: EditCommand) -> bool {
+        self.catch_up();
+        self.key_last = true;
         let host = self.focused_host();
         let selecting = host != NONE && self.input_of(host).edit.is_selecting();
         if command == EditCommand::Copy && !selecting && self.copy_page_text() {
@@ -609,7 +627,7 @@ impl Ui {
 
     /// The laid-out field of the input at `host`, ready for caret queries.
     fn caret_map(&mut self, host: u32) -> CaretMap {
-        self.layout();
+        self.lay_out();
         let Ui { nodes, text, shapes, frame, work, .. } = self;
         let field = nodes[host as usize].children[0];
         let node = &mut nodes[field as usize];
@@ -741,7 +759,7 @@ impl Ui {
         self.restart_blink(host);
         self.sync_field(host);
         if text_changed {
-            self.fire(host, |i| &mut i.on_change);
+            self.tell_change(host);
         }
         true
     }
@@ -756,6 +774,36 @@ impl Ui {
         };
         self.clipboard.write(&text);
         true
+    }
+
+    /// Calls `on_change` of the input at `host`, and notes whether that changed the state of a view.
+    fn tell_change(&mut self, host: u32) {
+        let id = self.id(host);
+        let heard = self.changes_view(|ui| ui.fire(host, |i| &mut i.on_change));
+        if heard && let Some(input) = self.resolve(id).and_then(|n| self.nodes[n as usize].input.as_deref_mut()) {
+            input.heard = true;
+        }
+    }
+
+    /// Puts the text of a description in the input `id`, when it has another one. The caret stays before what it was
+    /// before, or else at its place in the text.
+    pub(crate) fn answer_input(&mut self, id: NodeId, text: &str) {
+        let Some(input) = self.input_host(id).map(|host| self.input_of(host)) else { return };
+        let text = one_line(text, input.multiline);
+        let (was, caret) = (&input.edit.text, input.edit.head);
+        if *was == *text {
+            return;
+        }
+        let caret = if text.len() != was.len() && text.ends_with(&was[caret..]) {
+            text.len() - (was.len() - caret)
+        } else {
+            (0..=caret.min(text.len())).rev().find(|&at| text.is_char_boundary(at)).unwrap_or(0)
+        };
+        let all = caret == text.len();
+        self.set_input_text(id, &text);
+        if !all {
+            self.set_input_selection(id, caret..caret);
+        }
     }
 
     /// Calls the handler that `which` picks out of the input at `host`, if it
@@ -828,19 +876,13 @@ impl Ui {
         let style = tinted.as_ref().unwrap_or(&t.style);
         let color = style.color;
         if edit.is_selecting() {
+            let fill = self.selection_fill(host).opacity(alpha);
             for (line, from, to) in map.spans(edit.selection()) {
                 // Rows share their edges: a row ends where the next one starts, on a device pixel.
                 let top = self.snap_to_device(at.y + line as f32 * lh);
                 let bottom = self.snap_to_device(at.y + (line + 1) as f32 * lh);
                 let rect = Rect::new(at.x + from, top, to - from, bottom - top);
-                out.push(quad(
-                    rect,
-                    [0.; 4],
-                    clip,
-                    rgb(SELECTION).opacity(SELECTION_OPACITY * alpha),
-                    Color::TRANSPARENT,
-                    0.,
-                ));
+                out.push(quad(rect, [0.; 4], clip, fill, Color::TRANSPARENT, 0.));
             }
         }
         match placeholder.filter(|p| t.text.is_empty() && !p.is_empty()) {

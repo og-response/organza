@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 use crate::color::Color;
 use crate::geom::Point;
+use crate::order::sort_by_key;
 use crate::tree::{NodeId, Paint, Ui};
 
 /// A spring ends when what is left to move is this fraction of its move.
@@ -353,7 +354,61 @@ pub(crate) struct Timed {
     pub call: Option<Box<AnimFn>>,
 }
 
+/// The call of a timer.
+type TimerFn = dyn FnOnce(&mut Ui, NodeId);
+
+/// A call that waits for its time.
+pub(crate) struct Timer {
+    pub node: NodeId,
+    pub at: Instant,
+    pub call: Box<TimerFn>,
+}
+
 impl Ui {
+    /// Calls `f` once, `wait` from now, for a message that goes away by itself
+    /// or a step every second. No frame runs while it waits: the platform sleeps
+    /// until then. The call comes before layout, so what it changes is shown in
+    /// that frame. A node has one timer: this one replaces the node's own. It
+    /// ends with its node, and does nothing for a node that is not live.
+    ///
+    /// Reduced motion does not shorten it, as it does [`Ui::animate`].
+    pub fn after(&mut self, id: NodeId, wait: Duration, f: impl FnOnce(&mut Ui, NodeId) + 'static) {
+        if !self.is_live(id) {
+            return;
+        }
+        self.stop_timer(id);
+        self.timers.push(Timer { node: id, at: self.now + wait, call: Box::new(f) });
+    }
+
+    /// Ends the timer of the node, if it has one. It is not called.
+    pub fn stop_timer(&mut self, id: NodeId) {
+        self.timers.retain(|t| t.node != id);
+    }
+
+    /// Calls the timers whose time has come, the earliest first. One that a call starts is not called now.
+    pub(crate) fn run_timers(&mut self) {
+        if self.timers.is_empty() {
+            return;
+        }
+        let mut waiting = std::mem::take(&mut self.timers);
+        waiting.retain(|t| self.is_live(t.node));
+        let mut due: Vec<Timer> = waiting.extract_if(.., |t| t.at <= self.now).collect();
+        self.timers = waiting;
+        let first = due.iter().map(|t| t.at).min().unwrap_or(self.now);
+        sort_by_key(&mut due, |t| (t.at - first).as_nanos() as u64);
+        for t in due {
+            // A call before this one may have removed the node.
+            if self.is_live(t.node) {
+                (t.call)(self, t.node);
+            }
+        }
+    }
+
+    /// When the next timer of a live node is due.
+    pub(crate) fn next_timer(&self) -> Option<Instant> {
+        self.timers.iter().filter(|t| self.is_live(t.node)).map(|t| t.at).min()
+    }
+
     /// Calls `f` once a frame with the position of `timing`, from 0 at the
     /// first frame to 1 at the last. The last call is with 1, after which the
     /// animation is gone. The call comes before layout, so what it changes is

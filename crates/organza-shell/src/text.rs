@@ -12,12 +12,16 @@
 //! - [`outline`] reads the outline of a glyph, and [`raster`] draws it: grey, without hints, at a quarter of a pixel.
 //! - [`layers`] draws the emoji that are outlines in layers.
 //! - [`directions`] has the direction of each character, for a system that does not say it.
+//! - [`drawn`] is a whole [`System`] for one that draws a text and names no glyphs. [`font_file`] reads what such a one
+//!   has to be told of the fonts that an app ships.
 //!
 //! What a text needs is made when the first one needs it, and [`TextBackend::release`] gives back all of it that can
 //! be made again: the atlases, what was learned, what was read from the fonts and the memory that shaping keeps.
 
 pub mod directions;
+pub mod drawn;
 pub mod faces;
+pub mod font_file;
 pub mod layers;
 pub mod outline;
 pub mod raster;
@@ -54,9 +58,18 @@ pub trait System {
     /// A font of the system, at a place on each of its axes.
     type Font: Font;
 
+    /// Whether its fonts differ by the size they are set in, as those that [`drawn`] asks for do.
+    const BY_SIZE: bool = false;
+
     /// The font for a family, a weight and a style: of the family `name` if there is one, or else of the system's own
     /// text, or else of any family. `None` when there is no font at all.
     fn font(&mut self, name: Option<&str>, style: Style) -> Option<Self::Font>;
+
+    /// The font that `font` is at `size` logical pixels. It is asked for when [`System::BY_SIZE`] says so. `None`: it
+    /// is the same.
+    fn at_size(&mut self, _font: &Self::Font, _size: f32) -> Option<Self::Font> {
+        None
+    }
 
     /// Writes the stretches of one script in `text` to `to`, and if it is mixed, those of one direction.
     fn analyse(&mut self, text: Paragraph<'_>, to: &mut Analysis);
@@ -86,6 +99,9 @@ pub trait System {
 
 /// A font of a [`System`]. Two are equal when they are the same font at the same places of its axes.
 pub trait Font: PartialEq {
+    /// Whether the system draws the letters itself: [`Font::coverage`] is asked for them, and [`Font::outline`] is not.
+    const DRAWS: bool = false;
+
     /// Its measures.
     fn measures(&self) -> Measures;
 
@@ -104,6 +120,12 @@ pub trait Font: PartialEq {
 
     /// Whether `glyph` has colours of its own.
     fn is_coloured(&self, glyph: u16) -> bool;
+
+    /// Draws `glyph`, which has no colours, at `size` pixels to an em and `shift` of a pixel to the right, and writes how
+    /// much of each pixel it covers to `raster.coverage`. `None` when it has no pixels.
+    fn coverage(&self, _glyph: u16, _size: f32, _shift: f32, _raster: &mut Raster) -> Option<Bounds> {
+        None
+    }
 
     /// The pixels of `glyph`, which has colours, at `size` pixels to an em, no side longer than `most`.
     fn picture(&self, glyph: u16, size: f32, most: usize, raster: &mut Raster) -> Option<Picture>;
@@ -137,6 +159,8 @@ pub struct Text<S: System, A> {
     /// The fast path.
     pub simple: Simple,
     by_spec: FastMap<FontSpec, FontId>,
+    /// The font of each size, of a system whose fonts differ by it.
+    sizes: FastMap<(FontId, u32), FontId>,
     raster: Raster,
     /// The glyphs drawn, `None` for one without pixels.
     glyphs: FastMap<GlyphKey, Option<AtlasGlyph>>,
@@ -163,12 +187,25 @@ impl<S: System, A: Atlas> Text<S, A> {
             shaper: Shaper::default(),
             simple: Simple::default(),
             by_spec: FastMap::default(),
+            sizes: FastMap::default(),
             raster: Raster::default(),
             glyphs: FastMap::default(),
             mask,
             colour,
             out_of_room: false,
         }
+    }
+
+    /// The font that `font` is at `size`.
+    fn sized(&mut self, font: FontId, size: f32) -> FontId {
+        let key = (font, size.to_bits());
+        if let Some(&sized) = self.sizes.get(&key) {
+            return sized;
+        }
+        let found = self.faces.get(font).and_then(|face| self.system.at_size(&face.font, size));
+        let sized = found.map_or(font, |found| self.faces.number(found, faces::features_of(font)));
+        self.sizes.insert(key, sized);
+        sized
     }
 
     /// How many glyphs are drawn or known to have no pixels, and for how many there is memory.
@@ -190,10 +227,16 @@ impl<S: System, A: Atlas> Text<S, A> {
         }
         let shift = f32::from(key.subpixel) / SUBPIXEL_VARIANTS;
         self.raster.steps.clear();
-        face.font.outline(key.glyph, &mut self.raster.steps);
-        let bounds = self.raster.measure(Placed { scale: face.scale(size), shift });
+        let bounds = if S::Font::DRAWS {
+            face.font.coverage(key.glyph, size, shift, &mut self.raster)
+        } else {
+            face.font.outline(key.glyph, &mut self.raster.steps);
+            self.raster.measure(Placed { scale: face.scale(size), shift })
+        };
         let Some(bounds) = bounds.filter(|&bounds| fits(bounds, MOST_MASK)) else { return Ok(None) };
-        self.raster.draw(bounds);
+        if !S::Font::DRAWS {
+            self.raster.draw(bounds);
+        }
         let placed = place(&self.mask, bounds, &self.raster.coverage, false);
         self.raster.trim();
         placed
@@ -255,6 +298,7 @@ impl<S: System, A: Atlas> TextBackend for Text<S, A> {
         out.glyphs.clear();
         out.width = 0.;
         out.metrics = FontMetrics::default();
+        let font = if S::BY_SIZE && usable(size) { self.sized(font, size) } else { font };
         let Some(face) = self.faces.get(font).filter(|_| usable(size)) else { return };
         out.metrics = face.metrics(size);
         let fast = self.simple.shape(font, face.scale(size), text, || face.plan(), out);

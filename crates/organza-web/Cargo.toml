@@ -1,0 +1,19 @@
+[package]
+name = "organza-web"
+description = "Organza in a browser: a WebGPU renderer and the services of the page, without another crate"
+edition.workspace = true
+readme = "../../README.md"
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+license.workspace = true
+version.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+organza.workspace = true
+organza-shell.workspace = true
+
+# Checks the shader as a browser does.
+[dev-dependencies]
+naga = { version = "30.0", default-features = false, features = ["wgsl-in"] }

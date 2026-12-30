@@ -1,6 +1,6 @@
 [package]
 name = "organza-widgets"
-description = "Ready-made widgets for Organza: buttons, fields, toggles, sliders, menus, dialogs, tooltips and scroll areas"
+description = "Ready-made widgets for Organza: buttons, fields, toggles, sliders, tabs, menus, dialogs, toasts and more"
 edition.workspace = true
 readme = "../../README.md"
 repository.workspace = true

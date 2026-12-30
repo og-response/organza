@@ -1,6 +1,7 @@
-//! Where a draw call lands on the target, in whole device pixels.
+//! Where a draw call lands on the target, in whole device pixels, and what its shader is told.
 
-use organza::Rect;
+use organza::scene::{DrawItem, NO_CLIP};
+use organza::{Color, Rect};
 
 use crate::damage::Px;
 
@@ -26,6 +27,27 @@ pub fn meet(a: Px, b: Px) -> Option<Px> {
 pub fn clamp_range(start: u32, len: u32, count: u32) -> Option<(u32, u32)> {
     let len = len.min(count.saturating_sub(start));
     (len > 0).then_some((start, len))
+}
+
+/// The numbers that a shader of WGSL gets for one call: `place`, `bounds`, `cut` and `turn`.
+pub type CallNumbers = [[f32; 4]; 4];
+
+/// The numbers of the call `item`, which is cut to `bounds`. A turned call is cut by the scissor, not by them.
+pub fn numbers(item: &DrawItem, (x, y, w, h): Px) -> CallNumbers {
+    [
+        [item.offset.x, item.offset.y, item.zoom, item.opacity],
+        [x as f32, y as f32, (x + w) as f32, (y + h) as f32],
+        item.cut.map_or(NO_CLIP, |c| [c.x, c.y, c.right(), c.bottom()]),
+        [item.turn[0], item.turn[1], 0., 0.],
+    ]
+}
+
+/// The colour below the page: that of `backdrop`, which [`organza::Ui::backdrop`] gives, or `clear`.
+pub fn below(clear: Color, backdrop: Option<u32>) -> [f32; 4] {
+    backdrop.map_or([clear.r, clear.g, clear.b, clear.a], |c| {
+        let channel = |shift: u32| ((c >> shift) & 0xff) as f32 / 255.;
+        [channel(0), channel(8), channel(16), 1.]
+    })
 }
 
 #[cfg(test)]

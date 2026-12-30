@@ -35,6 +35,22 @@ const C: u8 = 54;
 const V: u8 = 55;
 const LEFT: u8 = 113;
 
+#[test]
+fn the_time_a_frame_takes_to_draw_does_not_slow_the_clock() {
+    let ms = Duration::from_millis;
+    let start = Instant::now();
+    // Each frame begins a little after it might, since the loop sleeps and draws.
+    let (mut was, mut now) = (None, start);
+    for n in 1..=100 {
+        let at = next_by_the_clock(was, now, ms(16));
+        assert_eq!(at, start + ms(16) * n);
+        (was, now) = (Some(at), at + ms(u64::from(n) % 12));
+    }
+    // After a rest the clock starts anew, and gives no frame to make up for the ones not drawn.
+    let later = start + ms(5000);
+    assert_eq!(next_by_the_clock(Some(start), later, ms(16)), later + ms(16));
+}
+
 /// Whoever is at the other side of the server: the user, the manager of windows, or another program.
 struct Other {
     wire: Wire,
@@ -414,6 +430,11 @@ fn the_manager_of_windows_is_asked_and_heard() {
     manager.wire.flush().unwrap();
     stage.run_until("a maximized window", is_maximized);
 
+    window.to_front(Some("mail-1_TIME4711".into()));
+    assert_eq!(manager.message(&mut stage, atoms.active_window), [1, 4711, 0, 0, 0], "the time of the click");
+    stage.ui().bring_window_to_front();
+    assert_eq!(manager.message(&mut stage, atoms.active_window)[0], 1);
+
     let root = manager.wire.setup.root;
     manager.send(number, message(number, atoms.wm_protocols, [atoms.ping, 77, number, 0, 0]));
     assert_eq!(manager.message(&mut stage, atoms.wm_protocols), [atoms.ping, 77, number, 0, 0], "{root}");
@@ -483,4 +504,10 @@ fn events_that_were_not_waited_for_keep_their_order() {
     wire.put_back(vec![vec![3]]);
     wire.put_back(vec![vec![1], vec![2]]);
     assert_eq!([(); 3].map(|()| wire.next().unwrap()), [[1], [2], [3]]);
+}
+
+#[test]
+#[ignore = "needs an X server"]
+fn two_windows_share_the_program() {
+    testing::two_windows_share_the_program();
 }

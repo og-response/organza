@@ -61,7 +61,7 @@ constants! {
     const GRAPHICS_CONSTANTS;
 
     /// Where the alpha of a pixel is.
-    CGImageAlphaInfo(u32 = "I") "kCGImageAlpha" { PremultipliedLast = 1, PremultipliedFirst = 2, Only = 7 }
+    CGImageAlphaInfo(u32 = "I") "kCGImageAlpha" { PremultipliedLast = 1, PremultipliedFirst = 2, NoneSkipFirst = 6, Only = 7 }
     /// The order of the bytes of a pixel.
     CGImageByteOrder(u32 = "I") "kCGImageByte" { Order32Little = 2 << 12, Order32Big = 4 << 12 }
     /// How the pixels of an image are mixed when it is drawn at another size.

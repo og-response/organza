@@ -9,8 +9,10 @@ use crate::el::El;
 use crate::file_dialog::FileDialogs;
 use crate::geom::{Point, Rect, Size};
 use crate::input::Event;
+use crate::notification::Notifications;
 use crate::text_input::{CLICK_DISTANCE, CLICK_TIME};
 use crate::tree::{NONE, Node, Ui};
+use crate::windows::{Asked, WindowId};
 
 /// The least and the greatest zoom of [`Ui::set_zoom`].
 const ZOOM_RANGE: (f32, f32) = (0.25, 5.);
@@ -26,6 +28,8 @@ pub enum WindowCommand {
     Close,
     /// Move the window with the pointer, whose button is down.
     Move,
+    /// Show the window before all others, also when it is minimized, and give it the keyboard.
+    ToFront,
 }
 
 /// A press on a node that moves the window, until it is released or becomes a move.
@@ -37,6 +41,7 @@ struct Press {
 
 /// The window as the page knows it.
 pub(crate) struct Window {
+    pub(crate) id: WindowId,
     commands: Vec<WindowCommand>,
     maximized: bool,
     /// Where the system's buttons are in the window, without the zoom.
@@ -48,11 +53,15 @@ pub(crate) struct Window {
     press: Option<Press>,
     /// Made at the first dialog: most pages ask for none.
     pub(crate) file_dialogs: Option<Box<FileDialogs>>,
+    pub(crate) notifications: Option<Box<Notifications>>,
+    /// What it asked about other windows. Most pages ask nothing.
+    pub(crate) asked: Option<Box<Asked>>,
 }
 
 impl Default for Window {
     fn default() -> Window {
         Window {
+            id: WindowId::unused(),
             commands: Vec::new(),
             maximized: false,
             buttons: None,
@@ -60,6 +69,8 @@ impl Default for Window {
             applied: 1.,
             press: None,
             file_dialogs: None,
+            notifications: None,
+            asked: None,
         }
     }
 }
@@ -71,7 +82,7 @@ impl El {
     /// that takes the press itself: one with a click or drag handler, a link, a
     /// text input, and a node that is focusable, selectable or carries a value.
     pub fn window_drag(mut self) -> Self {
-        self.handlers.get_or_insert_default().window_drag = true;
+        self.0.handlers.get_or_insert_default().window_drag = true;
         self
     }
 }
@@ -103,6 +114,14 @@ impl Ui {
     /// Maximizes the window, or gives it its size back when it is maximized.
     pub fn toggle_maximize_window(&mut self) {
         self.ask_window(WindowCommand::ToggleMaximize);
+    }
+
+    /// Shows the window before all others, also when it is minimized, and gives it the keyboard.
+    ///
+    /// A system lets a program do so when the user just did something in it or clicked on one of its
+    /// notifications. Else Windows and most Linux desktops only mark the window as one that wants to be seen.
+    pub fn bring_window_to_front(&mut self) {
+        self.ask_window(WindowCommand::ToFront);
     }
 
     /// Closes the window, as the system's close button does: [`crate::App::closing`] runs first.

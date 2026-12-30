@@ -27,7 +27,7 @@ GPUI has more features than Organza. Organza is a smaller framework.
 | Feature | Organza | GPUI | Where |
 | --- | --- | --- | --- |
 | Wrap, and no-wrap | yes | yes | W: `organza/src/text.rs:210`, `organza/src/el.rs:831`. G: `gpui/src/styled.rs:82` |
-| Ellipsis | yes: at the end | yes: end, start and middle | W: `organza/src/el.rs:846`, `organza/src/text.rs:302`. G: `gpui/src/styled.rs:89`, `:97`, `:105`, `gpui/src/style.rs:407` |
+| Ellipsis | yes: end, start and middle | yes: end, start and middle | W: `organza/src/el.rs:846`, `:1278` (`truncate_middle`), `organza/src/text.rs:302`. G: `gpui/src/styled.rs:89`, `:97`, `:105`, `gpui/src/style.rs:407` |
 | Line clamp | yes | yes | W: `organza/src/el.rs:841`. G: `gpui/src/styled.rs:145`, `gpui/src/style.rs:482` |
 | Rich text: several styles in one paragraph | yes: spans set their own font, colour, background, underline and line-through; the size and line height stay the element's | yes | W: `organza/src/rich.rs:98` (`rich_text`), `:14` (`Span`), `organza/src/tree.rs:1284` (`set_rich_text`). G: `gpui/src/elements/text.rs:502`, `gpui/src/text_system.rs:1076` |
 | Underline and strikethrough | yes: one rule per line. The IME marked underline is separate | yes | W: `organza/src/el.rs:851`, `:856`, `organza/src/scene.rs:792`. G: `gpui/src/styled.rs:608`, `:619`, `:655` |
@@ -85,7 +85,7 @@ GPUI has more features than Organza. Organza is a smaller framework.
 | Feature | Organza | GPUI | Where |
 | --- | --- | --- | --- |
 | Virtual list, rows of different height | yes | yes | W: `organza/src/list.rs:33`. G: `gpui/src/elements/list.rs:24` |
-| Virtual list, rows of one height | no separate type | yes | G: `gpui/src/elements/uniform_list.rs:22` |
+| Virtual list, rows of one height | yes: `VirtualGrid` with `GridShape::rows` | yes | W: `organza/src/virtual_grid.rs:31`. G: `gpui/src/elements/uniform_list.rs:22` |
 | Vertical scroll container | yes | yes | W: `organza/src/el.rs:646`. G: `gpui/src/elements/div.rs:1583` |
 | Horizontal scroll container | yes | yes | W: `organza/src/el.rs:652` (`overflow_x_scroll`), `:658` (`overflow_scroll`, both ways). G: `gpui/src/elements/div.rs:1577` |
 | Scroll position from code, scroll events | yes | yes | W: `organza/src/input.rs:492` (`scroll_to`), `:499` (`scroll_to_x`), `organza/src/el.rs:918` (`on_scroll`). G: `gpui/src/elements/div.rs:1597`, `:4417` |
@@ -122,14 +122,14 @@ GPUI has more features than Organza. Organza is a smaller framework.
 | Feature | Organza | GPUI | Where |
 | --- | --- | --- | --- |
 | Clipboard text | yes: for text inputs | yes | W: `organza/src/edit.rs:68`, `organza-macos/src/clipboard.rs:11`. G: `gpui/src/platform.rs:631`, `:632` |
-| Clipboard images, paths, rich items | not found in the sources: text only | yes | W: `organza-macos/src/clipboard.rs:6`. G: `gpui/src/platform.rs:3218`, `:3259`, `:3393` |
-| Cursor shapes | partly: 9 (arrow, hand, text, crosshair, grab, grabbing, not allowed, two resizes) | yes: many | W: `organza/src/input.rs:10`. G: `gpui/src/platform.rs:3130` |
+| Clipboard images, paths, rich items | partly: files, on macOS. No images | yes | W: `organza-macos/src/clipboard.rs:36`. G: `gpui/src/platform.rs:3218`, `:3259`, `:3393` |
+| Cursor shapes | yes: 28, among them no pointer. A system without one shows the nearest that it has | yes: many | W: `organza/src/input.rs:10`. G: `gpui/src/platform.rs:3130` |
 
 ## Ready-made widgets in the framework
 
 | Feature | Organza | GPUI | Where |
 | --- | --- | --- | --- |
-| Widgets with a theme (button, text field, checkbox, switch, slider, select, dialog, tooltip, scroll area) | yes: light and dark | not found in the sources: GPUI ships elements, not widgets | W: `organza-widgets/src/lib.rs:40`, `organza-widgets/src/theme.rs:39`, `:57`. G: search of `gpui/src` found no button, checkbox, switch, slider or dialog type |
+| Widgets with a theme (button, text field, checkbox, switch, slider, select, dialog, tooltip, scroll area) | yes: light and dark. Since 29 December also tabs, segmented control, radio group, progress bar, spinner, accordion, popover, drawer, toasts, table, tree, combobox, number field, calendar, date picker, split pane, command palette, icon button, text area, card, divider, avatar, badge, key cap, meter, rolling number, skeleton, callout and empty state, which were not looked for in GPUI. [Kind by kind](COMPONENTS.md) | not found in the sources: GPUI ships elements, not widgets | W: `organza-widgets/src/lib.rs:40`, `organza-widgets/src/theme.rs:39`, `:57`. G: search of `gpui/src` found no button, checkbox, switch, slider or dialog type |
 | Dark appearance | yes | yes | W: `organza-macos/src/lib.rs:115`. G: `gpui/src/platform.rs:457` |
 
 ## Accessibility
@@ -146,11 +146,11 @@ GPUI has more features than Organza. Organza is a smaller framework.
 
 | Feature | Organza | GPUI | Where |
 | --- | --- | --- | --- |
-| More than one window | no (README says so, `README.md:80`; `run` opens one) | yes. On the web: one window | W: `organza-macos/src/lib.rs:126`. G: `gpui/src/app.rs:1696`, `gpui_web/src/gpui_web.rs:1` |
+| More than one window | yes: `Ui::open_window`, on macOS, Windows and Linux | yes. On the web: one window | W: `organza/src/windows.rs`. G: `gpui/src/app.rs:1696`, `gpui_web/src/gpui_web.rs:1` |
 | Menu bar | partly: the app adds menus between Edit and Window, with items, separators and shortcuts (macOS); the App, Edit and Window menus are fixed | yes: the app defines menus | W: `organza/src/menu.rs:17`, `organza-macos/src/menu.rs:67`. G: `gpui/src/platform/app_menu.rs:76`, `gpui/src/app.rs:3072` |
 | Dock menu | not found in the sources | yes | G: `gpui/src/app.rs:3083` |
-| Context menu | not found in the sources | not found in the sources | n/a |
-| System notifications | not found in the sources | yes (macOS code found) | G: `gpui/src/platform.rs:575`, `gpui_macos/src/system_notifications.rs:1` |
+| Context menu | yes: a widget, `Theme::open_menu`. No submenus | not found in the sources | W: `organza-widgets/src/menu.rs:99` |
+| System notifications | yes: `Ui::notify_with`, on macOS, Windows and Linux. A click comes back to the page | yes (macOS code found) | W: `organza/src/notification.rs`, `organza-macos/src/notifications.rs`, `organza-windows/src/notifications.rs`, `organza-linux/src/notifications.rs`. G: `gpui/src/platform.rs:575`, `gpui_macos/src/system_notifications.rs:1` |
 | File open and save dialogs | yes: `Ui::choose_files`, with types of files and a folder to start in. Tested with a real dialog on Windows; on macOS and Linux not yet tried by hand | yes | W: `organza/src/file_dialog.rs`, `organza-windows/src/file_dialog.rs`, `organza-macos/src/file_dialog.rs`, `organza-linux/src/file_dialog.rs`. G: `gpui/src/platform.rs:485`, `:489` |
 | Embedding a native view | not found in the sources | yes (Fast) | G: `README.md:7` of `gpui-fast`, `gpui/src/fast/composition.rs` |
 
@@ -180,8 +180,9 @@ GPUI has more features than Organza. Organza is a smaller framework.
 | macOS | yes | yes | W: `organza-macos/src/lib.rs`. G: `gpui_platform/src/gpui_platform.rs:65` |
 | Windows | yes: Win32, Direct3D 11 and DirectWrite, without another crate | yes | W: `organza-windows/src/lib.rs`. G: `gpui_platform/src/gpui_platform.rs:66` |
 | Linux (Wayland, X11) | yes: Wayland, X11 and Vulkan, without another crate. Runs in CI with a software GPU, not yet on real hardware | yes | W: `organza-linux/src/lib.rs`. G: `gpui_platform/src/gpui_platform.rs:71` |
-| Web | no | yes: one window | G: `gpui_web/src/gpui_web.rs:1` |
-| iOS | no | yes: a crate exists | G: `gpui_platform/src/gpui_platform.rs:64` |
+| Web | yes: one page, WebGPU, new. Used in Chrome | yes: one window | W: `organza-web/src/lib.rs`. G: `gpui_web/src/gpui_web.rs:1` |
+| iOS | yes: one page, new. Used in the simulator | yes: a crate exists | W: `organza-macos/src/ios.rs`. G: `gpui_platform/src/gpui_platform.rs:64` |
+| Android | yes: one page, new. Used in the emulator | not found in the sources | W: `organza-linux/src/android.rs` |
 | Licence | Apache-2.0 | Apache-2.0 | W: `Cargo.toml:7`. G: `gpui/Cargo.toml:8`, `README.md` ("License") |
 | Crate published | no (README says so; version is `0.1.0`) | yes, as `gpui-fast`, by the README. The registry was not checked. `crates/gpui` has `publish = false` | W: `README.md:97`, `Cargo.toml:8`. G: `README.md:3`, `docs/releasing.md:3`, `gpui/Cargo.toml:7` |
 
@@ -194,18 +195,16 @@ Each point is in the tables above.
 - Eased transitions between hover, pressed and focus paints are one call. No equivalent was found in GPUI.
 - Elements can be scaled, turned and translated. Hit testing follows the transform. GPUI has transforms only for SVG and paths.
 - The core forbids `unsafe` code.
-- The tree is changed in place with setters, with no view that renders again.
+- A page is described by its state, as in GPUI, or its tree is changed in place with setters, where no view renders again.
 - The focus returns to its place when a modal overlay closes.
 
 ## Where GPUI is ahead
 
-- More platforms: web and iOS, and Linux on real hardware. Organza has macOS and Windows; on Linux its window runs in CI with a software GPU.
-- More than one window.
-- An ellipsis at the start or in the middle.
+- Platforms tried on real hardware: Linux and the web. Organza's window on Linux runs in CI with a software GPU, and its versions for a browser, iOS and Android are new.
 - Named actions, so bindings can be listed and loaded from a file.
 - Drag preview pictures: the picture that follows the pointer during a drag.
-- Clipboard items other than text.
-- A dock menu and system notifications.
+- Clipboard images, and files on Windows and Linux.
+- A dock menu.
 - A full SVG renderer and an image cache with loading from URIs.
 - Executors for async work, and entities with observers.
 - Embedding a native view.

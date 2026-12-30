@@ -1,4 +1,4 @@
-//! The window: it is opened as the options ask, and its thread runs the page.
+//! The windows: each is opened as its options ask, and one thread runs the pages of all of them.
 //!
 //! The parts, each in its own module:
 //!
@@ -12,6 +12,9 @@
 //! the system says something, until a time that the page asked for, or, after a
 //! frame, until the window can take the next one. So a frame starts with the
 //! newest input, and a page that stands still costs nothing.
+//!
+//! [`Program`] is the loop: a step of every window, what their pages asked for about
+//! other windows, and the sleep until one of them has something to do.
 
 use std::io::{self, Read, Write};
 use std::ops::ControlFlow;
@@ -19,18 +22,20 @@ use std::os::fd::{AsRawFd, RawFd};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 use std::{process, thread};
 
 use organza::{
-    App, Clipboard, Cursor, FileDialog, FileDialogId, Point, PointerButton, Rect, Size, Ui, WindowCommand,
-    WindowOptions, div,
+    App, Clipboard, Cursor, FileDialog, FileDialogId, NewWindow, Notification, NotificationId, Point, PointerButton,
+    Rect, Size, Ui, WindowCommand, WindowId, WindowOptions, div,
 };
 use organza_shell::{Edge, KeyPress, Modifiers, Shell, Turn, Wheel, queue};
 
 use crate::access::{self, Place, link::Link};
+use crate::copied::{self, Copied};
+use crate::notifications::{Center, Told};
 use crate::renderer::Renderer;
 use crate::sys::poll::Wait;
 use crate::text::Text;
@@ -50,20 +55,27 @@ const LONGEST_FRAME: Duration = Duration::from_millis(500);
 /// Runs `f` on the window's thread with the window's Ui, and wakes the window
 /// so the change is drawn. Callable from any thread. Calls from one thread run
 /// in order. A call made before the window exists runs once it does, and a call
-/// made after the window closed is dropped.
+/// made after the window closed is dropped. Of several windows it is the oldest
+/// one that is open: [`on_window`] names one.
 pub fn on_main(f: impl FnOnce(&mut Ui) + Send + 'static) {
     queue::push(Box::new(f));
+}
+
+/// Runs `f` on the page of `window`, as [`on_main`] does on that of the first
+/// one. [`Ui::window_id`] names the window of a page.
+pub fn on_window(window: WindowId, f: impl FnOnce(&mut Ui) + Send + 'static) {
+    queue::push_to(window, Box::new(f));
 }
 
 /// Opens the window and runs the application until it closes. `build`
 /// receives the empty root (full window size) and returns the application.
 /// Without a usable GPU, or when the window cannot be made, it prints the
 /// error to stderr and exits with status 1. `App::closing` runs once when the
-/// window closes, and the process then exits with status 0.
+/// window closes, and the process then exits with status 0, or once the last of
+/// the windows that [`Ui::open_window`] opened closes.
 pub fn run(options: WindowOptions, build: impl FnOnce(&mut Ui) -> Box<dyn App>) -> ! {
-    let host = open(&options).unwrap_or_else(|err| fail(err));
-    let mut live = Live::new(host, options, build).unwrap_or_else(|err| fail(err));
-    if let Err(err) = live.run() {
+    let mut program = Program::new().unwrap_or_else(|err| fail(err));
+    if let Err(err) = program.open(options, build).and_then(|()| program.run()) {
         fail(err);
     }
     process::exit(0)
@@ -161,6 +173,10 @@ pub trait Host {
     /// `others` has something to read, or as long as `until` says. It does not when an event waits already.
     fn wait(&self, others: &[RawFd], until: Wait) -> io::Result<()>;
 
+    /// What it hears the system through, and how long it has nothing to do while nothing comes there. It is asked
+    /// after a [`Host::wait`] that did not sleep, by a loop that sleeps for other windows too.
+    fn hears(&self) -> (Vec<RawFd>, Wait);
+
     /// The next thing that happened.
     fn next(&self) -> Option<Event>;
 
@@ -183,6 +199,9 @@ pub trait Host {
     fn minimize(&self);
     fn toggle_maximize(&self);
 
+    /// Shows the window before all others. `token` is what the desktop gave for a click outside of the window.
+    fn to_front(&self, token: Option<String>);
+
     fn show_shape(&self, shape: Shape);
 
     /// The input method types at this place of the window, in points. `None`: nothing takes text.
@@ -202,7 +221,7 @@ fn size_in_points(page: &Page) -> Size {
     Size { w: (f64::from(page.width) / page.scale) as f32, h: (f64::from(page.height) / page.scale) as f32 }
 }
 
-/// What wakes the window's thread, from any other.
+/// What wakes the thread of the windows, from any other.
 struct Alarm {
     end: UnixStream,
     /// Whether it rings already.
@@ -234,13 +253,111 @@ impl Alarm {
     }
 }
 
-/// The page, the app and what draws them.
+/// The windows of the program. They share its thread.
+pub struct Program {
+    windows: Vec<Live>,
+    alarm: Alarm,
+}
+
+impl Program {
+    pub fn new() -> io::Result<Program> {
+        Ok(Program { windows: Vec::new(), alarm: Alarm::new()? })
+    }
+
+    /// Opens a window with the page that `build` makes.
+    pub fn open(&mut self, options: WindowOptions, build: impl FnOnce(&mut Ui) -> Box<dyn App>) -> io::Result<()> {
+        self.windows.push(Live::new(open(&options)?, options, build)?);
+        Ok(())
+    }
+
+    /// Runs the pages until the last window closes.
+    fn run(&mut self) -> io::Result<()> {
+        while !self.windows.is_empty() {
+            let rest = self.step()?;
+            self.sleep(rest)?;
+        }
+        Ok(())
+    }
+
+    /// One step of every window. Says how long to sleep then.
+    pub fn step(&mut self) -> io::Result<Wait> {
+        self.alarm.stop();
+        let mut rest = Wait::Forever;
+        for window in &mut self.windows {
+            rest = rest.sooner(window.step()?);
+            // It costs the first frame nothing.
+            window.listen_to_readers();
+        }
+        Ok(if self.follow_pages() { Wait::Not } else { rest })
+    }
+
+    /// Lets go of the windows that closed, opens those that pages asked for, and does what a page wants done on
+    /// another one. True when that gives a window something to do.
+    fn follow_pages(&mut self) -> bool {
+        let (mut new, mut tasks) = (Vec::new(), Vec::new());
+        for window in &mut self.windows {
+            let ui = window.shell.ui();
+            new.append(&mut ui.take_new_windows());
+            tasks.append(&mut ui.take_window_tasks());
+        }
+        if self.windows.iter().any(|window| window.closed) {
+            self.let_go();
+        }
+        let has_more = !new.is_empty() || !tasks.is_empty();
+        for NewWindow { id, options, build } in new {
+            let opened = self.open(options, |ui| {
+                ui.set_window_id(id);
+                build(ui)
+            });
+            if let Err(err) = opened {
+                eprintln!("organza: another window: {err}");
+                queue::close(id);
+            }
+        }
+        for (id, task) in tasks {
+            if let Some(window) = self.windows.iter_mut().find(|window| window.shell.page().window_id() == id) {
+                window.do_job(task);
+            }
+        }
+        has_more
+    }
+
+    /// Drops the windows that closed. What one of them copied is still there to be pasted: another one has it then.
+    fn let_go(&mut self) {
+        let copied = copied::ours();
+        self.windows.retain(|window| !window.closed);
+        if let Some((copied, window)) = copied.zip(self.windows.first())
+            && Rc::strong_count(&copied) == 1
+        {
+            let mut clipboard = window.host.clipboard();
+            match &*copied {
+                Copied::Text(text) => clipboard.write(text),
+                Copied::Files(files) => clipboard.write_files(files),
+            }
+        }
+    }
+
+    /// Sleeps until a window hears something or another thread rings, or as long as `rest` says.
+    pub fn sleep(&self, mut rest: Wait) -> io::Result<()> {
+        let Some((last, others)) = self.windows.split_last() else { return Ok(()) };
+        let mut files = vec![self.alarm.end.as_raw_fd()];
+        for window in others {
+            // What it asked is sent, and what waits is taken in.
+            window.host.wait(&[], Wait::Not)?;
+            let (hears, until) = window.host.hears();
+            files.extend(hears);
+            rest = rest.sooner(until);
+        }
+        last.host.wait(&files, rest)
+    }
+}
+
+/// The page of a window, the app and what draws them.
 pub struct Live {
     /// It goes before the window that it draws into.
     renderer: Renderer,
     shell: Shell,
     host: Rc<dyn Host>,
-    alarm: Alarm,
     closed: bool,
     /// Whether the window can take a frame, and when it took the last one.
     ready: bool,
@@ -255,6 +372,7 @@ pub struct Live {
     shape: Shape,
     caret: Option<Rect>,
     readers: Readers,
+    notices: Notices,
 }
 
 /// What screen readers are told of the window.
@@ -286,6 +404,8 @@ impl Live {
         ui.set_clipboard(host.clipboard());
         ui.set_window_maximized(page.maximized);
         let app = build(&mut ui);
+        let id = ui.window_id();
+        queue::open(id);
         let mut shell = Shell::new(ui, app, options.menus);
         shell.set_max_fps(options.max_fps);
         shell.set_edges(host.has_edges());
@@ -295,7 +415,6 @@ impl Live {
             host,
             renderer,
             shell,
-            alarm: Alarm::new()?,
             closed: false,
             ready: true,
             drawn: Instant::now(),
@@ -306,25 +425,16 @@ impl Live {
             shape: Shape::Of(Cursor::Default),
             caret: None,
             readers: Readers { link: None, title, has_keyboard: false, shown_at: None, is_new: false },
+            notices: Notices { window: id, center: None, token: Arc::default() },
         })
-    }
-
-    /// Runs the page until the window closes.
-    fn run(&mut self) -> io::Result<()> {
-        while !self.closed {
-            let rest = self.step()?;
-            // It costs the first frame nothing.
-            self.listen_to_readers();
-            if !self.closed {
-                self.host.wait(&[self.alarm.end.as_raw_fd()], rest)?;
-            }
-        }
-        Ok(())
     }
 
     /// From now on a screen reader is told of the window, when there is one.
     pub fn listen_to_readers(&mut self) {
-        self.readers.link.get_or_insert_with(Link::start);
+        if !self.closed {
+            let window = self.shell.page().window_id();
+            self.readers.link.get_or_insert_with(|| Link::start(window));
+        }
     }
 
     /// Shows screen readers the page, when something may have changed.
@@ -348,10 +458,9 @@ impl Live {
         if self.closed {
             return Ok(Wait::Not);
         }
-        self.alarm.stop();
-        for job in queue::take_all() {
-            self.readers.is_new = true;
-            self.shell.run_job(job);
+        let window = self.shell.page().window_id();
+        for job in queue::take(window) {
+            self.do_job(job);
         }
         self.follow_composition();
         if self.obey().is_break() {
@@ -363,7 +472,13 @@ impl Live {
         self.see(self.visible && (self.ready || now < late));
         let rest = if self.ready || !self.seen { self.turn(now)? } else { Wait::Until(late) };
         self.tell_readers();
-        Ok(if queue::pending() { Wait::Not } else { rest })
+        Ok(if queue::pending(window) { Wait::Not } else { rest })
+    }
+
+    /// Runs what something else than the user has to do on the page.
+    fn do_job(&mut self, job: impl FnOnce(&mut Ui)) {
+        self.readers.is_new = true;
+        self.shell.run_job(job);
     }
 
     /// Whether the page is taken for seen. One that is not gives memory back and stops its animations.
@@ -454,6 +569,7 @@ impl Live {
     /// Runs the app's closing callback and ends the loop.
     fn close(&mut self) {
         self.shell.close();
+        queue::close(self.shell.page().window_id());
         self.closed = true;
     }
 
@@ -465,10 +581,14 @@ impl Live {
                 WindowCommand::ToggleMaximize => self.host.toggle_maximize(),
                 WindowCommand::Close => self.close(),
                 WindowCommand::Move => self.host.move_by_pointer(),
+                WindowCommand::ToFront => self.host.to_front(self.notices.token()),
             }
         }
         if let Some((id, dialog)) = self.shell.take_file_dialog() {
-            show_file_dialog(self.host.name(), id, dialog);
+            show_file_dialog(self.shell.page().window_id(), self.host.name(), id, dialog);
+        }
+        while let Some((id, notification)) = self.shell.ui().take_notification() {
+            self.notices.show(id, notification);
         }
         if self.closed { ControlFlow::Break(()) } else { ControlFlow::Continue(()) }
     }
@@ -529,14 +649,59 @@ impl Live {
     }
 }
 
+/// The notifications of the window.
+struct Notices {
+    window: WindowId,
+    /// The thread that shows them, from the first one on.
+    center: Option<Center>,
+    /// What came with the last click on one. With it the desktop lets the window come to the front.
+    token: Arc<Mutex<Option<String>>>,
+}
+
+impl Notices {
+    fn show(&mut self, id: NotificationId, notification: Notification) {
+        // The bus may have gone since the last one, and be there again.
+        if self.center.as_ref().is_none_or(|center| center.show(id, notification.clone()).is_err()) {
+            let started = self.start().and_then(|center| center.show(id, notification).map(|()| center));
+            self.center = started.map_err(|err| eprintln!("organza: notifications: {err}")).ok();
+        }
+    }
+
+    fn start(&self) -> io::Result<Center> {
+        let (window, kept) = (self.window, self.token.clone());
+        Center::start(program(), move |told| {
+            let kept = kept.clone();
+            let tell = move |ui: &mut Ui| match told {
+                Told::Clicked(id, token) => {
+                    *kept.lock().unwrap_or_else(PoisonError::into_inner) = token;
+                    ui.bring_window_to_front();
+                    ui.click_notification(id);
+                }
+                Told::Gone(id) => ui.end_notification(id),
+            };
+            queue::push_to(window, Box::new(tell));
+        })
+    }
+
+    fn token(&self) -> Option<String> {
+        self.token.lock().unwrap_or_else(PoisonError::into_inner).take()
+    }
+}
+
+/// The name of the program, by which a desktop finds its icon.
+pub fn program() -> String {
+    let path = std::env::current_exe().unwrap_or_default();
+    path.file_stem().unwrap_or_default().to_string_lossy().into_owned()
+}
+
 /// Shows `dialog` over the window that portals call `parent`, on a thread of its own, so the page
-/// goes on under it. The page gets the answer as a job of the window's loop.
-fn show_file_dialog(parent: String, id: FileDialogId, dialog: FileDialog) {
+/// goes on under it. The page of `window` gets the answer as a job of its loop.
+fn show_file_dialog(window: WindowId, parent: String, id: FileDialogId, dialog: FileDialog) {
     let report = |err: io::Error| {
         eprintln!("organza: the file dialog: {err}");
         Vec::new()
     };
-    let answer = move |files| queue::push(Box::new(move |ui: &mut Ui| ui.answer_file_dialog(id, files)));
+    let answer = move |files| queue::push_to(window, Box::new(move |ui: &mut Ui| ui.answer_file_dialog(id, files)));
     let shown = thread::Builder::new()
         .name("file dialog".into())
         .spawn(move || answer(crate::show_file_dialog(&parent, &dialog).unwrap_or_else(report)));

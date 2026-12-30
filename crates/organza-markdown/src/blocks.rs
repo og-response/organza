@@ -4,7 +4,10 @@
 use std::ops::Range;
 
 use crate::links::Links;
-use crate::scan::{HtmlEnd, address, count, count_back, find, html_block, html_tag, is_blank, is_space, label, title};
+use crate::scan::{
+    Bars, Breaks, Finder, HtmlEnd, address, count, count_back, find, html_block, html_tag, is_blank, is_space, label,
+    title,
+};
 use crate::scan::{trim, trim_end, unescape};
 use crate::work;
 
@@ -23,7 +26,7 @@ pub(crate) struct Piece {
     start: usize,
     end: usize,
     /// Whether it lies in [`Blocks::joined`]: its lines do not follow each other in the source, as in a quote.
-    joined: bool,
+    pub joined: bool,
 }
 
 /// Quotes and items in more others than this are none of their own: their text belongs to the one at this depth.
@@ -44,8 +47,9 @@ pub(crate) enum Event {
     End,
     Paragraph(Piece),
     Heading(u8, Piece),
-    /// The words after the fence, and the code.
-    Code(Piece, Piece),
+    /// The words after the fence of the code that comes next.
+    Words(Piece),
+    Code(Piece),
     /// A line of HTML, after this many spaces that are not in the source as such.
     Html(usize, Piece),
     Cell(Piece),
@@ -124,12 +128,16 @@ impl Blocks {
         self.quotes.clear();
         self.depth = 0;
         work::add(text.len() - from);
+        // About as many as real texts have: growing by and by would copy them several times.
+        self.events.reserve((text.len() - from) / 32);
         let returns = text.as_bytes()[from..].contains(&b'\r');
         let mut pass = Pass {
             text,
             bytes: text.as_bytes(),
             at: from,
             returns,
+            breaks: Finder::default(),
+            bars: Finder::default(),
             lines: [Line::default(); 2],
             rule_line: from,
             rules: [None; 3],
@@ -156,7 +164,13 @@ impl Blocks {
     }
 
     pub fn get<'a>(&'a self, text: &'a str, piece: Piece) -> &'a str {
-        &(if piece.joined { &self.joined } else { text })[piece.start..piece.end]
+        let (source, range) = self.place(text, piece);
+        &source[range]
+    }
+
+    /// Where `piece` is: in `text`, or in what the blocks joined.
+    pub fn place<'a>(&'a self, text: &'a str, piece: Piece) -> (&'a str, Range<usize>) {
+        (if piece.joined { &self.joined } else { text }, piece.start..piece.end)
     }
 }
 
@@ -167,6 +181,8 @@ struct Pass<'a> {
     at: usize,
     /// Whether some lines end with a carriage return.
     returns: bool,
+    breaks: Finder<Breaks>,
+    bars: Finder<Bars>,
     /// The last lines that were looked for.
     lines: [Line; 2],
     /// The start of a line, and from where on it has only one of `RULE_MARKS`, for those that were asked for. A line
@@ -196,15 +212,14 @@ impl Pass<'_> {
         line
     }
 
-    fn find_line(&self, start: usize) -> Line {
+    fn find_line(&mut self, start: usize) -> Line {
         let len = self.bytes.len();
         if self.returns {
             let end = start + count(self.bytes, start, |b| b != b'\n' && b != b'\r');
             let both = self.bytes[end..].starts_with(b"\r\n");
             return Line { start, end, next: (end + 1 + usize::from(both)).min(len) };
         }
-        let end = self.text[start..].find('\n').map_or(len, |i| start + i);
-        work::add(end - start + 1);
+        let end = self.breaks.next(self.bytes, start, len);
         Line { start, end, next: (end + 1).min(len) }
     }
 
@@ -417,7 +432,7 @@ impl Pass<'_> {
                 self.at = line.next;
             }
         }
-        self.out.events.push(Event::Code(Piece::default(), code));
+        self.out.events.push(Event::Code(code));
     }
 
     fn fenced_code(&mut self, mut line: Line, at: usize, indent: usize, len: usize) {
@@ -451,7 +466,7 @@ impl Pass<'_> {
                 None => code = Some(self.lines_of(line, cursor)),
             }
         }
-        self.out.events.push(Event::Code(words, code.unwrap_or_default()));
+        self.out.events.extend([Event::Words(words), Event::Code(code.unwrap_or_default())]);
     }
 
     fn html(&mut self, mut line: Line, mut cursor: Cursor, indent: usize, end: HtmlEnd) {
@@ -606,15 +621,17 @@ impl Pass<'_> {
     /// How many columns the table has whose first row is at `at` in `line`, if the next line makes it one, and where
     /// the marks in that line start.
     fn columns(&mut self, line: Line, at: usize) -> Option<(usize, usize)> {
-        let columns = columns_of_row(&self.bytes[at..line.end])?;
         if line.next == self.bytes.len() {
             return None;
         }
         let below = self.line(line.next);
         let (cursor, inside) = self.inside(below);
-        if inside < self.out.open.len() {
+        // Few lines start as one of marks does, so this comes before the look for bars.
+        let first = self.bytes[cursor.at..below.end].iter().find(|b| **b != b' ');
+        if inside < self.out.open.len() || !matches!(first, Some(b'|' | b':' | b'-')) {
             return None;
         }
+        let columns = columns_of_row(&self.bytes[at..line.end])?;
         (alignments(&self.bytes[cursor.at..below.end], |_| ())? == columns).then_some((columns, cursor.at))
     }
 
@@ -661,21 +678,26 @@ impl Pass<'_> {
                 *added += 1;
             }
             let start = at;
-            while at < end && (self.bytes[at] != b'|' || self.bytes[at - 1] == b'\\') {
+            let mut has_bar = false;
+            loop {
+                at = self.bars.next(self.bytes, at, end);
+                if at == end || self.bytes[at - 1] != b'\\' {
+                    break;
+                }
+                has_bar = true;
                 at += 1;
             }
-            work::add(at - start + 1);
-            let cell = self.cell(start, at);
+            let cell = self.cell(start, at, has_bar);
             self.out.events.push(Event::Cell(cell));
         }
         self.out.events.push(Event::End);
     }
 
-    /// The text of a cell. A `|` in it has a `\` before it, which is no part of the text.
-    fn cell(&mut self, start: usize, end: usize) -> Piece {
+    /// The text of a cell. A `|` in it, if it `has_bar`, has a `\` before it, which is no part of the text.
+    fn cell(&mut self, start: usize, end: usize, has_bar: bool) -> Piece {
         let text = trim_end(&self.text[start..end]);
         work::add(text.len());
-        if !text.contains("\\|") {
+        if !has_bar {
             return Piece { start, end: start + text.len(), joined: false };
         }
         let joined = &mut self.out.joined;

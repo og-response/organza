@@ -10,6 +10,7 @@ The examples use these crates:
 - `organza-macos`: the window, the Metal renderer, and `App`.
 - `organza-desktop`: the same `App` in a window on Windows, Linux and macOS, and `Headless`.
   It is `organza-windows`, `organza-linux` or `organza-macos`, whichever is the system's.
+  The same program runs [in a browser](#in-a-browser), [on iOS](#on-ios) and [on Android](#on-android).
   On Linux it runs in CI with a software GPU and was not yet tried with a real one.
 - `organza-widgets`: buttons, fields and other widgets, drawn from a `Theme`.
 - `organza-markdown`: Markdown as selectable text, also while it streams in.
@@ -149,13 +150,113 @@ inside the Delete and checkbox handlers.
 
 A node may get more than one slot: each `slot` call adds one, and every slot
 gets the id. A node may also get more than one handler of each kind. Calling
-`on_click`, `on_press`, `on_scroll`, `on_scroll_metrics`, `on_hover`, `on_drag`, `on_key` or
-`on_wheel` again adds a handler, and all of them run in the order they were added.
+`on_click`, `on_press`, `on_scroll`, `on_scroll_metrics`, `on_hover`, `on_focus_visible`, `on_drag`,
+`on_key` or `on_wheel` again adds a handler, and all of them run in the order they were added.
 For `on_key` and `on_press`, the first handler that returns true stops the later ones. For
 `on_wheel`, all of them run, and the wheel then goes on as described under
 [Input and focus](#input-and-focus). A later handler does not run once an earlier
 one has removed the node. `Ui::set_on_click` and `Ui::set_on_scroll` replace all
 the handlers of their kind.
+
+## A page that follows from its state
+
+A counter that names its label and changes it is short. A page on which many parts depend on the same data is easier to get
+right with a `View`: you describe the page for a state, handlers change the state, and Organza finds the nodes that differ.
+
+```rust
+use organza::{El, View, div, text};
+use organza_macos::WindowOptions;
+use organza_widgets::Theme;
+
+#[derive(Default)]
+struct State {
+    count: i32,
+    twice: bool,
+}
+
+fn draw(state: &State, view: &View<State>) -> El {
+    let theme = Theme::light();
+    let add = view.on(|s: &mut State| s.count += if s.twice { 2 } else { 1 });
+    div()
+        .size_full()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .gap(16.)
+        .child(text(state.count.to_string()).text_size(32.).text_color(theme.text))
+        .child(theme.button(if state.twice { "Add two" } else { "Add one" }).on_click(add))
+        .child(theme.checkbox("Two at once", state.twice, view.on_value(|s: &mut State, on| s.twice = on)))
+}
+
+fn main() {
+    let options = WindowOptions { title: "Counter".into(), width: 320., height: 200., ..Default::default() };
+    organza_macos::run(options, |ui| {
+        ui.append(ui.root(), View::new(State::default(), draw).el());
+        Box::new(())
+    });
+}
+```
+
+`View::el` is the element to put into a page. Handlers come from the view that `draw` gets:
+
+| | For | Example |
+| --- | --- | --- |
+| `view.on(\|s\| …)` | `on_click` and what else says no more than that it happened | `.on_click(view.on(\|s: &mut State\| s.count += 1))` |
+| `view.on_value(\|s, value\| …)` | the `on_change` of a widget | `theme.slider(s.volume, view.on_value(\|s: &mut State, v\| s.volume = v))` |
+| `view.on_text(\|s, text\| …)` | `on_change` and `on_submit` of a text input | `.on_change(view.on_text(\|s: &mut State, t\| s.name = t.into()))` |
+| `view.update(ui, \|s\| …)` | any other place, such as a timer or `on_main` | `view.update(ui, \|s\| s.files = files)` |
+
+`View::read` reads the state. The changes are shown before the next frame or event, and many changes in a row draw the page
+once. A page of 1000 nodes is described and compared in 0.1 to 0.15 ms on an M5 Max, and then only the nodes that differ
+are laid out and painted.
+
+What stays when the page is drawn again:
+
+- **A node is the same node** as long as its kind and place among its siblings are the same. It keeps its focus, its
+  scroll position and its running transitions. Give the rows of a list a `key`, so that they stay the same when rows come,
+  go or move: `div().key(file.id)`.
+- **What the user did to a widget** stays until the state says another value: the pages of `theme.tabs(…, 0, |_, _| {})` turn
+  without a field in the state. If `on_change` changes the state, then the state has the last word: the widget shows what
+  `draw` says, also if that is not what the user chose. The same holds for a text input, so a field that takes capitals only
+  is `view.on_text(|s, t| s.code = t.to_uppercase())`. Its caret stays where it was.
+- **What a handler changed by hand**, with `ui.set_bg` for example, stays until the description of that part changes.
+
+Good to know:
+
+- A `View` may be a part of a page, and may hold others: a change draws only the view whose state changed. That is the
+  way to keep a part that changes often apart from a large page.
+- Style the element that `draw` returns. `View::el` takes only a `slot` and a `key`.
+- A view belongs to the page of one window. For two windows make two views that share their data in an `Rc`.
+- Make a handle such as `theme.toasts()` once, outside of `draw`, and clone it in. A `theme.table` or `theme.tree` may be made
+  in `draw`: it keeps the selection, the widths and its place, and shows the new rows.
+- For 100,000 rows use a [list](#lists), a table or a tree. `draw` describes everything that it returns.
+
+A widget of your own that remembers something, such as whether it is open, keeps it in a `Local`. The state of the page need
+not know about it:
+
+```rust
+use organza::style::Display;
+use organza::{El, Local, Slot, Ui, div, text};
+use organza_widgets::Theme;
+
+fn details(theme: &Theme, title: &str, body: &str) -> El {
+    let (open, line) = (Local::new(false), Slot::default());
+    let toggle = {
+        let (open, line) = (open.clone(), line.clone());
+        move |ui: &mut Ui, _| {
+            open.set(!open.get());
+            if let Some(line) = line.get() {
+                ui.set_style(line, |s| s.display = if open.get() { Display::Block } else { Display::None });
+            }
+        }
+    };
+    let body = text(body).text_color(theme.muted).slot(&line).hidden();
+    div().local(&open).flex_col().child(theme.button(title).on_click(toggle)).child(body)
+}
+```
+
+`Local` goes on as long as it starts at the same value. A widget with more state implements `Lasting` and uses `Local::of`: it
+is told of each new description, and may close what it has opened when it is gone.
 
 ## Layout
 
@@ -288,6 +389,7 @@ fn samples(ui: &mut Ui) {
         .child(text("Two lines at most, then an ellipsis when text is left out").w(160.).line_clamp(2))
         .child(text("One line, ending in an ellipsis").truncate().w(160.))
         .child(text("Quarterly report, third draft.pdf").truncate_middle().w(160.))
+        .child(text("Projects/2026/Reports/Spring").truncate_start().w(160.))
         .child(text("Centred in its box").text_center().w(240.))
         .child(text("Right, in italic").text_right().italic().w(240.))
         .child(text("Underlined and struck through").underline().line_through())
@@ -418,6 +520,11 @@ and Command-A selects the rest, or Control-C and Control-A off macOS. `Ui::selec
 `Ui::clear_text_selection` ends it. `Ui::copy_text` puts any text on the
 clipboard. The selection ends when a node that holds one of its ends is removed,
 so in a `VirtualList` make each row selectable, not the list.
+
+`El::selection_color` sets the fill behind the selected text of an element and
+of what is in it, inputs included. Without one it is a blue at 30 %. The text is
+drawn over it in its own colour, so give it a low alpha. A `Theme::text_field`
+has the focus colour of its theme there.
 
 ## Markdown
 
@@ -715,6 +822,12 @@ ring: the ring's width and gap stay free between the node and the top and bottom
 edge of each container, as far as the content's ends allow. A hidden node, or one
 that cannot take the focus, is left alone.
 
+Code that moves the focus, for a panel that opens say, asks `Ui::used_keyboard()`
+whether the last press was of a key: then it calls `Ui::focus_visible`, and after
+a click `Ui::focus`. `El::on_focus_visible` tells a node when the focus begins to
+show in it or in a node below it, and when that ends, as `on_hover` does for the
+pointer. What shows under the pointer can show for the keyboard with it too.
+
 A handler reads the modifier keys that are held with `Ui::modifiers`, as for a
 Shift-click that selects a range of a list:
 
@@ -799,8 +912,10 @@ A test sends a press with `Ui::dispatch(Event::ButtonDown { pos, button })`. A r
 other buttons, and the pointer's moves on macOS while one of them is held, are not sent to the
 page yet.
 
-`El::cursor` sets the pointer shape over a node: `Default`, `Pointer`, `Text`,
-`Crosshair`, `Grab`, `Grabbing`, `NotAllowed`, `ResizeX` or `ResizeY`.
+`El::cursor` sets the pointer shape over a node: `Default`, `Pointer`, `Text`, `Grab`, `NotAllowed`,
+`ResizeX`, `ResizeNwse`, `Copy`, `ZoomIn`, `Wait`, `Hidden` for no pointer, and more. `Cursor::ALL` has
+all 28. A system that lacks one shows the nearest it has: macOS has no sign of work, and Windows no
+magnifying glass.
 
 A node takes the wheel with `on_wheel`, which gets the wheel's delta in logical
 pixels and returns true when it takes the wheel. The wheel goes from the node under
@@ -925,7 +1040,7 @@ focus, keys without Cmd or Ctrl are typed and run nothing.
 
 ### Enter in a multi-line input
 
-Enter inserts a newline in a multi-line input. With `El::enter_submits` it calls
+Enter inserts a newline in a multi-line input, such as `Theme::text_area`. With `El::enter_submits` it calls
 `on_submit` instead, as in a chat, and Shift-Enter inserts the newline. On macOS
 Option-Enter does too.
 
@@ -953,16 +1068,14 @@ its handler once with the window's `Ui`, and the changes show in the next frame.
 ```rust
 use organza::{Key, Menu, MenuItem, Ui, WindowOptions};
 
-let save = Key { name: "s".into(), command: true, ..Default::default() };
-let options = WindowOptions {
-    menus: vec![
-        Menu::new("File")
-            .item(MenuItem::new("Save", |ui: &mut Ui| ui.request_frame()).shortcut(save))
-            .separator()
-            .item(MenuItem::new("Close", |_: &mut Ui| {}).enabled_when(|ui: &Ui| ui.focused().is_some())),
-    ],
-    ..Default::default()
-};
+fn options() -> WindowOptions {
+    let save = Key { name: "s".into(), command: true, ..Default::default() };
+    let file = Menu::new("File")
+        .item(MenuItem::new("Save", |ui: &mut Ui| ui.request_frame()).shortcut(save))
+        .separator()
+        .item(MenuItem::new("Close", |_: &mut Ui| {}).enabled_when(|ui: &Ui| ui.focused().is_some()));
+    WindowOptions { menus: vec![file], ..Default::default() }
+}
 ```
 
 `enabled_when` is asked each time the menu opens or its shortcut is pressed. A
@@ -1232,6 +1345,36 @@ desktop without a portal shows none, and the closure gets no files. In a headles
 `Ui::take_file_dialog` gives the dialog that was asked for, and `Ui::answer_file_dialog`
 answers it.
 
+## Notifications
+
+`Ui::notify` has the system show a message outside of the window, and keep it in its list.
+`Ui::notify_with` also runs a closure when the user clicks on it. The window is in front by then,
+also when it was minimized.
+
+```rust
+use organza::{Notification, Ui};
+
+fn copied(ui: &mut Ui, done: usize, all: usize) {
+    let news = Notification::new(format!("{done} of {all} files copied")).tag("copy");
+    ui.notify_with(news, |_| println!("the user wants to see the files"));
+}
+```
+
+A new notification takes the place of the last one with the same `tag`, so news about one thing
+stays one line in the list. `text` is a line or two under the title.
+
+The user decides whether the system shows any, so say nothing in a notification alone.
+
+| System | What it takes |
+| --- | --- |
+| macOS | A program in an app bundle, with a `CFBundleIdentifier` and a signature. The system asks the user at the first notification. For a program that `cargo run` starts, Organza prints one line and shows none |
+| Windows | Nothing. An icon stands beside the clock while the notification shows, as Windows wants one for it. At most five show at once |
+| Linux | A desktop with a service of notifications (`org.freedesktop.Notifications`), as all the usual ones have. It takes the icon and the name from the program's `.desktop` file, when that is named like the program |
+
+`Ui::bring_window_to_front` shows the window by itself. In a headless test, `Ui::take_notification`
+gives what was asked for, and `Ui::click_notification` clicks on it. The example `notify` of
+`organza-desktop` shows all of this in a window.
+
 ## Widgets and themes
 
 `organza-widgets` draws its widgets from a `Theme`. `Theme::light()` and
@@ -1261,12 +1404,32 @@ fn settings(ui: &mut Ui) {
 }
 ```
 
+A checkbox, a switch, a slider and a select take a plain value, as above, or a
+`Value`. With a `Value` the app reads the widget and changes it, for a Reset
+button say. `Value::set` shows the new value and does not call `on_change`,
+which tells only of changes by the user:
+
+```rust
+use organza::{El, div};
+use organza_widgets::{Theme, Value};
+
+fn volume(theme: &Theme) -> El {
+    let volume = Value::new(0.4);
+    let slider = theme.slider(&volume, |_, _| {});
+    let reset = theme.button("Reset").on_click(move |ui, _| volume.set(ui, 0.4));
+    div().flex_col().gap(12.).child(slider).child(reset)
+}
+```
+
 A select's menu is anchored to its field with `Anchor`: it sits under the field,
 or above it when there is no room, is at least as wide as the field and up to
 the window less 16 px for a long option, and follows the field when the window
-is resized or the page scrolls. A tooltip is anchored centred under its element,
+is resized or the page scrolls. The chosen option has a check mark, and the
+hover colour is on the option under the pointer only. A tooltip shows while the
+pointer is over its element, and while the element or a widget in it has the
+focus from the keyboard. It is anchored centred under the element,
 6 px away. It is at most 280 px wide, longer text wraps, and empty text shows
-nothing. Handlers add up: an `on_click` or `on_hover` set on a widget or an
+nothing. A press or Escape closes it. Handlers add up: an `on_click` or `on_hover` set on a widget or an
 element with a tooltip runs next to the widget's own.
 
 `Theme::open_menu(ui, at, menu)` opens a context menu at a point of the window, or as
@@ -1305,9 +1468,294 @@ panel keeps 24 px from each window edge. Its content keeps 24 px from the
 panel's edges, beside the scroll thumb, and scrolls when it is taller than the
 panel. The wheel scrolls it from anywhere over the panel: the thumb's track and the
 12 px strips above and below the content included. The track keeps 12 px from the
-panel's top and bottom edges. The first focusable widget in it gets the focus. A
-tooltip adds its `on_hover` and `on_drag` to those of the element it wraps, so
-both run.
+panel's top and bottom edges. The first focusable widget in it gets the focus, and
+shows it when a key opened the dialog, not after a click. The same holds for the
+options of a select. A tooltip adds its `on_hover`, `on_focus_visible` and `on_drag`
+to those of the element it wraps, so both run.
+
+### Choices and pages
+
+A radio group, a segmented control and tabs show which one of a few is chosen. All
+three take the index of that one, or a `Value<usize>`, and call `on_change` with the
+new index when the user chooses another. Tab stops once, at the chosen one, and the
+arrow keys, Home and End choose another.
+
+```rust
+use organza::{El, div, text};
+use organza_widgets::{Theme, Value};
+
+fn settings(theme: &Theme) -> El {
+    let page = Value::new(0);
+    let general = div()
+        .flex_col()
+        .gap(16.)
+        .p(16.)
+        .child(theme.segmented(&["Day", "Week", "Month"], 1, |_, chosen| println!("option {chosen}")))
+        .child(theme.radio_group(&["Every day", "Every week", "Never"], 0, |_, _| {}).access_label("Remind me"));
+    let about = div().p(16.).child(text("Version 1.0").text_color(theme.text));
+    theme.tabs([("General", general), ("About", about)], &page, |_, page| println!("page {page}")).size_full()
+}
+```
+
+`Theme::tabs` makes all its pages at once. Those that do not show are neither laid out
+nor drawn, and keep what the user typed in them.
+
+`Theme::accordion` puts sections under each other, of which at most one is open, and
+`Theme::disclosure` is one such section alone. The first tells of the open one as an
+`Option<usize>`, the second as a `bool`. What is closed takes no space, costs no layout
+and is not reached by Tab.
+
+### Progress
+
+`Theme::progress(value)` is a bar filled from 0 to 1. Give it a `Value` and set that as
+the work goes on. `Theme::spinner()` turns while nobody knows how long it takes. It
+turns in twelve steps a second and the platform sleeps between them. It stands still
+while it is hidden and with reduced motion. Remove it, or hide it, when the work is done.
+
+```rust
+use organza::{El, div};
+use organza_widgets::{Theme, Value};
+
+fn copying(theme: &Theme) -> (El, Value<f32>) {
+    let done = Value::new(0.);
+    let bar = theme.progress(&done).w(240.).access_label("Copying");
+    (div().flex_row().items_center().gap(12.).child(theme.spinner()).child(bar), done) // later: done.set(ui, 0.5)
+}
+```
+
+`Theme::meter(value, range, good)` shows where a value is in its range, such as the space used on a
+disk. `good` is the part of the range that is as it should be: the bar has the theme's `success`
+colour in it and its `warning` colour outside, and a cut marks each limit. A disk of 500 GB may be
+good in `0. ..=450.`, and a battery in `20. ..=100.`.
+
+`Theme::rolling_number(value, format)` is a number whose digits roll to their next value, for a price or a
+counter that the user watches change. They roll up when the number grows and down when it falls. `format` says
+how it is written, as in `theme.rolling_number(&price, |v| format!("€{v:.2}"))`. Set the `Value` to change it.
+
+### Buttons with icons, and text areas
+
+`Theme::icon_button(icon, name)` is a square button as high as the others. The name is what a
+screen reader says; `Theme::tooltip` shows it to everyone else. `Theme::text_area(text)` is a text
+field for several lines. It has room for three, and grows with its text up to a `max_h`.
+
+```rust
+use organza::{El, Icon, Ui, div, icons};
+use organza_widgets::Theme;
+
+fn write_a_note(ui: &mut Ui, theme: &Theme) -> El {
+    let plus = ui.add_icon(Icon::from_svg(icons::PLUS).expect("a valid icon")); // once, and keep the id
+    let add = theme.icon_button(plus, "Add a picture").on_click(|_, _| println!("add"));
+    let words = theme.text_area("").placeholder("Write a note").max_h(200.).flex_1();
+    div().flex_row().items_start().gap(8.).child(words).child(theme.tooltip(add, "Add a picture"))
+}
+```
+
+### Cards, signs and callouts
+
+These only show something, and none of them has a state:
+
+| Call | What it is |
+| --- | --- |
+| `theme.card()` | a box with a border around what you chain with `child` |
+| `theme.group_box(title)` | a card with a title, which names it for a screen reader |
+| `theme.divider()` | a line across a column, or upright in a row |
+| `theme.avatar(name, picture)` | a round picture, or the first letters of the name |
+| `theme.badge(words, tone)` | a few words or a count on a small pill |
+| `theme.key_cap(&key)` | a shortcut in the words of the system |
+| `theme.callout(tone, title, words)` | a note, a warning or an error that stays in the page |
+| `theme.skeleton()` | a plain shape in the place of what is still loading. It stands still |
+| `theme.empty_state(title, words)` | what a list shows when there is nothing in it |
+
+`Tone` is `Note`, `Success`, `Warning` or `Danger`. It picks a colour of the theme (`muted`, `success`,
+`warning`, `danger`), and the sign of a callout. The words are in the text colour on every tone. A
+`child` chained on a callout stands at its right, and one on an empty state under its words: both are
+places for a button.
+
+```rust
+use organza::{El, Role, div};
+use organza_widgets::{Theme, Tone};
+
+fn inbox(theme: &Theme, is_loading: bool, is_offline: bool) -> El {
+    let line = || theme.skeleton().h(40.);
+    let list = if is_loading {
+        let lines = div().role(Role::Progress).access_label("Loading the messages");
+        lines.flex_col().gap(8.).children((0..4).map(|_| line()))
+    } else {
+        let write = theme.button("Write one").on_click(|_, _| println!("write"));
+        theme.empty_state("No messages", "What people send you comes here.").child(write)
+    };
+    let offline = theme
+        .callout(Tone::Warning, "You are offline", "New messages come when you are back.")
+        .access_label("Warning")
+        .child(theme.button("Try again"));
+    div().flex_col().gap(16.).when(is_offline, |page| page.child(offline)).child(theme.card().child(list))
+}
+```
+
+### Popovers, drawers and toasts
+
+Each of them opens over the page from a handler:
+
+| Call | What it opens | What closes it |
+| --- | --- | --- |
+| `theme.open_popover(ui, owner, content)` | a small panel beside `owner`, which it follows | a press outside, Escape |
+| `theme.open_drawer(ui, side, content)` | a panel that slides in from the left, the right or the bottom over the dimmed page | a press beside it, Escape |
+| `theme.toasts().show(ui, "Saved")` | a message at the bottom right | five seconds, or a press on it |
+
+The first two take the focus and give it back, and return the overlay for
+`Ui::close_overlay`. A toast takes no focus. Make one `Toasts` for a window and clone it
+into the handlers, so that all messages come in one column. `show_with` adds a word to
+press, such as "Undo", and stays ten seconds. A message does not go while the pointer or
+the keyboard's focus is on it. A screen reader says it when it comes.
+
+```rust
+use organza::{El, div};
+use organza_widgets::{DrawerSide, Theme};
+
+fn tools(theme: &Theme) -> El {
+    let toasts = theme.toasts();
+    let (popover, drawer) = (theme.clone(), theme.clone());
+    div()
+        .flex_row()
+        .gap(8.)
+        .child(theme.button("Filter").on_click(move |ui, button| {
+            popover.open_popover(ui, button, popover.checkbox("Only unread", false, |_, _| {}));
+        }))
+        .child(theme.button("Menu").on_click(move |ui, _| {
+            drawer.open_drawer(ui, DrawerSide::Left, drawer.button("Inbox"));
+        }))
+        .child(theme.button("Delete").on_click(move |ui, _| {
+            toasts.show_with(ui, "Message deleted", "Undo", |_| println!("back again"));
+        }))
+}
+```
+
+### Numbers, dates and long choices
+
+| Call | What it is |
+| --- | --- |
+| `theme.number_field(value, range, step, on_change)` | a field for a number with two arrows, which step it for as long as they are held |
+| `theme.combobox(options, chosen, on_change)` | a field that finds one of many options as the user types |
+| `theme.date_picker(date, options, on_change)` | a field that opens a calendar |
+| `theme.calendar(date, options, on_change)` | that calendar on the page |
+
+A number field takes what was typed at Enter and when the user leaves it, brings it into the
+range and shows as many digits after the point as the step has. Words that are no number give
+way to the last one. The combobox finds the options with every word that was typed, and puts the
+chosen option back when the user leaves without choosing. Only the options in view are nodes, so it
+serves thousands of them; for a few, use a select.
+
+A `Date` is a year, a month and a day. `CalendarOptions` has the names of the months and the days, which are English until
+you give others, the first and the last day that can be chosen, and today: the calendar
+has no clock, so the app says which day it is.
+
+```rust
+use organza::{El, div};
+use organza_widgets::{CalendarOptions, Date, Theme};
+
+fn trip(theme: &Theme, now: i64) -> El {
+    // The seconds of the user's clock since 1970: organza_files::local_time gives them.
+    let today = Date::from_seconds(now);
+    let options = CalendarOptions { today: Some(today), first: Some(today), ..Default::default() };
+    let cities = ["Lisbon", "London", "Lyon", "Madrid", "Milan"];
+    div()
+        .flex_col()
+        .gap(12.)
+        .child(theme.combobox(&cities, 0, |_, city| println!("city {city}")).access_label("City"))
+        .child(theme.date_picker(None, &options, |_, date| println!("on {date}")))
+        .child(theme.number_field(2., 1. ..=9., 1., |_, people| println!("{people} people")).access_label("People"))
+}
+```
+
+### Tables and trees
+
+`Theme::table(columns, count, cell)` asks `cell` for the words of a cell by its row and its
+column, and only for the rows in view: a table of a million rows is made and scrolled in the
+time that one of a thousand takes. A drag at the edge of a title sets the width of its column,
+and so does Shift with Left or Right on a title. With `on_sort` a press on a title sorts: your function puts your
+own data in order, and the table shows it again. After any other change of the data call `refresh`.
+
+```rust
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use organza::El;
+use organza_widgets::{Column, Theme};
+
+fn files(theme: &Theme, files: Vec<(String, u64)>) -> El {
+    let count = files.len();
+    let files = Rc::new(RefCell::new(files));
+    let (sorted, opened) = (files.clone(), files.clone());
+    let table = theme
+        .table([Column::new("Name", 240.), Column::new("Bytes", 100.).right()], count, move |row, column| {
+            let (name, bytes) = &files.borrow()[row];
+            if column == 0 { name.clone() } else { bytes.to_string() }
+        })
+        .on_sort(move |_, column, down| {
+            let mut files = sorted.borrow_mut();
+            if column == 0 { files.sort() } else { files.sort_by_key(|file| file.1) }
+            if down {
+                files.reverse();
+            }
+        })
+        .on_open(move |_, row| println!("open {}", opened.borrow()[row].0));
+    table.el().h(300.)
+}
+```
+
+`Theme::tree(items)` shows items under items. A `TreeItem` has an id that you pick, by which
+`on_select` and `on_open` name it, and `set_items` keeps open what was open. Right and Left open and close an item, and a letter goes
+to the next one that starts with it.
+
+```rust
+use organza::El;
+use organza_widgets::{Theme, TreeItem};
+
+fn project(theme: &Theme) -> El {
+    let src = TreeItem::new(1, "src").open().child(TreeItem::new(2, "main.rs")).child(TreeItem::new(3, "page.rs"));
+    let tree = theme.tree([src, TreeItem::new(4, "Cargo.toml")]).on_open(|_, id| println!("open {id}"));
+    tree.el().h(300.)
+}
+```
+
+`Table` and `Tree` are handles: a clone is the same one. Keep one to `select` a row or show other data.
+The rows scroll by themselves, so give the element a height, or `flex_1` in a column that has one.
+
+### Split panes
+
+`Theme::split_row(first, second, width, range, on_change)` puts two parts side by side with a line between them to drag,
+and `Theme::split_column` one above the other. The line takes the focus, and the arrow keys
+move it. A double press gives the first width back. With a `Value` the app hides a sidebar with `set(ui, 0.)` when the range starts at 0.
+
+### The command palette
+
+`Theme::open_palette(ui, menu, hint)` opens a field over a list of commands. It takes a `Menu`, as the
+menu bar and `open_menu` do, so one function serves all three. What `enabled_when` says no to is
+left out. Open it from a shortcut:
+
+```rust
+use organza::{El, Key, Menu, MenuItem, div};
+use organza_widgets::Theme;
+
+fn commands() -> Menu {
+    Menu::new("Commands")
+        .item(MenuItem::new("New note", |_| println!("new")).shortcut("cmd-n".parse().expect("a key")))
+        .item(MenuItem::new("Print", |_| println!("print")))
+}
+
+fn page(theme: &Theme, content: El) -> El {
+    let theme = theme.clone();
+    div().size_full().child(content).on_key(move |ui, _, key: &Key| {
+        let opens = key.command && key.shift && key.name == "p";
+        if opens {
+            theme.open_palette(ui, commands(), "Type a command");
+        }
+        opens
+    })
+}
+```
+
+### Focus rings and scroll areas
 
 A focused button, switch or select field shows a 2 px ring in the focus colour
 just outside its box. The ring of a slider or a checkbox leaves 2 px free. The ring
@@ -1442,8 +1890,9 @@ gives the one under a point. A cell is not tied to its item: what `fill` does no
 stays from the item before, and so do a hover and the focus. Put the focus on the body,
 and `on_press` on each cell: the `index` that `ui.access(cell)` gives is the item it shows.
 
-An offset is an `f32`, which is a quarter of a pixel wide at 4 million pixels: rows can be
-a quarter of a pixel off after 100,000 rows of 40 px.
+Rows and cells far down are drawn as the first ones are, to the pixel. An offset is an `f32`,
+though, whose step is a quarter of a pixel at 4 million pixels, which is 100,000 rows of 40 px, and
+half a pixel soon after: a scroll goes by such steps there, and `Ui::bounds` rounds places to them.
 
 ## Images and icons
 
@@ -1548,6 +1997,49 @@ fn sparkline(values: Vec<f32>) -> organza::El {
 }
 ```
 
+## More windows than one
+
+`Ui::open_window` opens another window, with options and a page of its own, from wherever there is a `Ui`:
+
+```rust
+use std::cell::Cell;
+use std::rc::Rc;
+
+use organza::{Slot, Ui, WindowOptions, div, text};
+
+fn build(ui: &mut Ui) {
+    let (count, shown) = (Rc::new(Cell::new(0)), Slot::default());
+    let label = text("0").slot(&shown);
+    let more = div().p(8.).child(text("More")).on_click(move |ui: &mut Ui, _| {
+        let (first, count, shown) = (ui.window_id(), count.clone(), shown.clone());
+        let options = WindowOptions { title: "Counter".into(), width: 240., height: 120., ..Default::default() };
+        ui.open_window(options, move |ui| {
+            let add = div().p(8.).child(text("Add one")).on_click(move |ui, _| {
+                count.set(count.get() + 1);
+                let (now, Some(label)) = (count.get(), shown.get()) else { return };
+                ui.in_window(first, move |ui| ui.set_text(label, &now.to_string()));
+            });
+            ui.append(ui.root(), add);
+            Box::new(())
+        });
+    });
+    ui.append(ui.root(), div().flex_col().child(label).child(more));
+}
+```
+
+All windows run on one thread, so their pages share what they show in an `Rc<RefCell<…>>`, with no lock.
+A page changes only its own nodes. For another page there is `Ui::in_window`: it runs a closure on the page
+of that window, after the event or the frame that is under way, and draws what changed. `Ui::open_window`
+answers with the `WindowId` for it, and `Ui::window_id` names the window that a page is in. A closure for a
+window that has closed does not run.
+
+Each window has its own `App`, and `App::closing` runs when it closes. The program ends with the last window.
+From another thread, `organza_desktop::on_window` runs a closure on the page of one window, and `on_main` on
+that of the oldest one that is open. On macOS the menu bar has the `menus` of the window with the keyboard.
+
+In a headless test, `Ui::take_new_windows` gives the windows that the page asked for. The example `windows` of
+`organza-desktop` has a list in one window and the notes on it in others.
+
 ## A window in another program
 
 `organza_macos::run` takes the whole process: the event loop, the menu bar and the end of it. A macOS
@@ -1558,8 +2050,171 @@ organza_macos::open(options, ask_to_quit, |ui| Box::new(MyApp::new(ui)))?;
 ```
 
 It answers at once, and the program goes on when the window closes. While the window has the keyboard its
-menu bar is shown in place of the program's, and Quit in it calls `ask_to_quit`. One window can be open at a
-time: a second `open` is an `AlreadyExists` error, and `organza_macos::bring_to_front` shows the open one.
+menu bar is shown in place of the program's, and Quit in it calls `ask_to_quit`. While a window is open, a
+second `open` is an `AlreadyExists` error, and `organza_macos::bring_to_front` shows the open one. The page
+opens more windows with `Ui::open_window`.
+
+## Fingers
+
+A page needs nothing of its own for a finger. On a phone, a tablet or a touch screen of a browser:
+
+- A finger that moves scrolls what it is on, and what it scrolls goes on for a moment when the finger leaves. The next
+  touch stops it, and does no more.
+- One that goes up where it came down clicks. It may move by 8 logical pixels.
+- One that rests for half a second presses the second button, so it opens a context menu.
+- On a node with `on_drag`, such as a slider or a scroll bar, it drags from the start.
+
+There is no pointer that rests over a node. So a hover paint shows only while a finger is down, and a tooltip not at
+all: put nothing there that a user must know. A target of 44 logical pixels is easy to hit. Two fingers have no meaning
+yet, so a page cannot be zoomed with them.
+
+A test sends fingers through `organza_shell::Shell::touch`, as the crates of the systems do. `Ui::drags_at` says
+whether a finger at a place would drag or scroll.
+
+## In a browser
+
+The program that runs on a desktop runs in a browser too, where WebGPU draws it in a canvas. Build it for
+`wasm32-wasip1`:
+
+```sh
+rustup target add wasm32-wasip1
+cargo build --release --target wasm32-wasip1
+```
+
+It is one file, `target/wasm32-wasip1/release/my-app.wasm`. Put it on a server as `app.wasm`, next to the two files in
+`crates/organza-web/web`: `organza.js`, which runs it, and `index.html`, a page with nothing but the canvas. No other tool
+is needed. In a page of your own these lines do the same:
+
+```html
+<canvas></canvas>
+<script type="module">
+  import { start } from './organza.js'
+  await start(document.querySelector('canvas'), 'app.wasm')
+</script>
+```
+
+The canvas has the size that the page gives it with CSS, and the program follows that. A browser gives WebGPU only to a
+page that came over HTTPS or from `localhost`. Where it has none, `start` fails with a message that the page can show.
+
+The program is an ordinary one with a `main` that calls `organza_desktop::run`. Clicks, fingers, the keyboard, input
+methods, the clipboard, the shape of the pointer and the dark appearance work as on a desktop. The browser draws the
+letters with its own fonts and those in `WindowOptions::fonts`.
+
+A screen reader finds the page too. `organza.js` puts an element that nobody sees over each node of the
+[access tree](#accessibility), so a button is a button there, a slider a slider, and a row says which one it is of how
+many. These elements follow the page a tenth of a second after it changed, and the page scrolls along when the reader goes
+on to a row that is out of view.
+
+What is not there:
+
+- Threads: `std::thread::spawn` panics. Also files: `load_image_covering` fails, so give `Ui::add_image` the pixels.
+- More windows than one, file dialogs and the menu bar.
+
+The example `window` of `organza-desktop` is a file of 0.98 MB, before the server compresses it. CI uses it in Chrome.
+Other browsers and real phones were not tried.
+
+## On iOS
+
+Built for iOS, the same program fills the screen of an iPhone or an iPad. Metal draws it, as on a Mac.
+
+```sh
+rustup target add aarch64-apple-ios aarch64-apple-ios-sim
+cargo build --release --target aarch64-apple-ios-sim
+```
+
+An app is a folder with the program and an `Info.plist`. `crates/organza-macos/tests/phone/Info.plist` is one that
+works. Two of its entries matter to Organza:
+
+```xml
+<key>UIApplicationSceneManifest</key>
+<dict>
+    <key>UIApplicationSupportsMultipleScenes</key>
+    <false/>
+    <key>UISceneConfigurations</key>
+    <dict>
+        <key>UIWindowSceneSessionRoleApplication</key>
+        <array>
+            <dict>
+                <key>UISceneConfigurationName</key>
+                <string>Page</string>
+            </dict>
+        </array>
+    </dict>
+</dict>
+<key>CADisableMinimumFrameDurationOnPhone</key>
+<true/>
+```
+
+Without the first one the app has no window. The second lets it draw 120 times a second on a phone that can.
+
+To try it in a simulator that runs:
+
+```sh
+mkdir -p MyApp.app
+cp Info.plist MyApp.app/
+cp target/aarch64-apple-ios-sim/release/my-app MyApp.app/
+codesign --force --sign - MyApp.app
+xcrun simctl install booted MyApp.app
+xcrun simctl launch booted com.example.my-app
+```
+
+The name of the program is `CFBundleExecutable` in the `Info.plist`, and the last word above is its
+`CFBundleIdentifier`. For a real phone Xcode signs the app with your account: make a project for an app there, and copy
+the program into it as a build step.
+
+The page lies between the edges that the system keeps for itself, and over the keyboard while that is shown.
+`WindowOptions::clear` colours the rest. `App::closing` may not run: the system ends an app without a word, so save as you go.
+
+VoiceOver finds the nodes of the [access tree](#accessibility), one after the other. It presses them, sets a slider
+higher and lower, scrolls with three fingers, and the page scrolls along to a row that was out of view. An app does
+nothing for it but what that section says.
+
+What is not there: input methods that compose a text, as for Chinese or Japanese, the handles that select a text, file
+dialogs, notifications and more windows than one. CI uses the page in the simulator, and reads there what the system
+tells VoiceOver. A real phone was not tried, nor VoiceOver itself.
+
+## On Android
+
+Built for Android, the same program fills the screen of a phone or a tablet with Android 10 or newer. Vulkan draws it,
+as on Linux. It needs the Android SDK with its NDK, and a JDK.
+
+A small class in Java, `OrganzaActivity`, starts the program and passes on what happens on the screen, and another one
+tells TalkBack of the page. So the program is loaded as a library, and the linker has to keep the function that Java looks for. Say so once, in `.cargo/config.toml`:
+
+```toml
+[target.aarch64-linux-android]
+linker = "aarch64-linux-android29-clang"
+rustflags = ["-Clink-arg=-Wl,-u,JNI_OnLoad,--export-dynamic-symbol=JNI_OnLoad,-z,max-page-size=16384"]
+```
+
+That linker is in the NDK, in `toolchains/llvm/prebuilt/<your computer>/bin`: put the folder in `PATH`. The last flag is
+for phones with memory pages of 16 KB. Then:
+
+```sh
+rustup target add aarch64-linux-android
+cargo build --release --target aarch64-linux-android
+sh ../organza/crates/organza-linux/android/build.sh target/aarch64-linux-android/release/my-app arm64-v8a my-app.apk AndroidManifest.xml
+adb install my-app.apk
+```
+
+`build.sh` compiles both, puts them into an app with the program and your manifest, and signs that. Start from the
+`AndroidManifest.xml` next to it: change the `package`, the label and the versions, and leave the entries of the activity
+as they are. The script says how to sign with a key of your own, and a shop wants that. A project with Gradle needs no
+script: add the folder `crates/organza-linux/android` to its Java sources, and copy the program to
+`src/main/jniLibs/arm64-v8a/liborganza.so`.
+
+The page lies between the edges that the system keeps for itself, and over the keyboard while that is shown.
+`WindowOptions::clear` colours the rest. The back key is Escape for the page, so it closes a dialog or a menu. When the page
+has no use for it, the user leaves the app, which goes on out of sight. The system may end it there without a word, so
+save as you go. What the program prints is in `adb logcat -s organza`.
+
+TalkBack and the other services of the system find the nodes of the [access tree](#accessibility). They press them, set
+sliders, write into fields, and the page scrolls along to a row that was out of view. While no service listens, nothing
+is made for them. An app does nothing for it but what that section says.
+
+What is not there: the handles that select a text, file dialogs, notifications and more windows than one. A keyboard on
+the screen cannot read the text around the caret, so it suggests no words. CI uses the page in the emulator, with fingers
+and as a service does. A real phone was not tried, nor TalkBack itself.
 
 ## Updates from other threads
 
@@ -1724,6 +2379,24 @@ fn clock(ui: &mut Ui) -> Clock {
 }
 ```
 
+A timer of one node needs no `App`. `Ui::after(id, wait, f)` calls `f` once, `wait` from
+now, and draws no frame before that. A node has one such timer: a new one replaces it,
+`Ui::stop_timer` ends it, and it goes with its node. Start it again in the call for one
+that repeats:
+
+```rust
+use std::time::Duration;
+
+use organza::{NodeId, Ui};
+
+/// Shows and hides a caret, twice a second.
+fn blink(ui: &mut Ui, caret: NodeId) {
+    let hidden = ui.paint(caret).is_some_and(|p| p.opacity == 0.);
+    ui.set_opacity(caret, if hidden { 1. } else { 0. });
+    ui.after(caret, Duration::from_millis(500), blink);
+}
+```
+
 ## Accessibility
 
 The core keeps an access tree, the page as a screen reader sees it.
@@ -1733,11 +2406,13 @@ the modal and the overlays above it. Nothing is laid out or encoded for it, and
 a platform crate asks for it when it needs to. The windows of macOS, Windows and
 Linux hand the tree to the system when it asks, so VoiceOver, Narrator and Orca can
 read the page and press, adjust and edit its controls, and walk and select the text of
-an input. An app that no screen reader asks pays one pointer per node.
+an input. On a phone VoiceOver and TalkBack read, press and adjust, and in a browser its
+screen reader does. An app that no screen reader asks pays one pointer per node, except
+in a browser, which does not say whether one is there.
 
 Each listed node has a role: Group, Button, CheckBox, Switch, Slider,
-PopUpButton, Menu, MenuItem, Dialog, List, ListItem, Image, Text, Heading, Link,
-TextField or TextArea. Set one with `El::role`.
+PopUpButton, Menu, MenuItem, Dialog, List, ListItem, TabList, Tab, RadioGroup,
+RadioButton, Progress, Status, Image, Text, Heading, Link, TextField or TextArea. Set one with `El::role`.
 
 What the core works out by itself:
 
@@ -1748,12 +2423,13 @@ What the core works out by itself:
   a focusable node, a clickable node or a node with a role.
 - A focusable node, or one with a label, is a Group. Other nodes are not
   listed, and their children belong to the nearest listed ancestor.
-- A leaf role (Button, CheckBox, Switch, Slider, PopUpButton, MenuItem, Image,
-  Text, Heading, Link, TextField, TextArea) lists nothing under it. A ListItem
+- A leaf role (Button, CheckBox, Switch, Slider, PopUpButton, MenuItem, Tab,
+  RadioButton, Progress, Image, Text, Heading, Link, TextField, TextArea) lists
+  nothing under it. A ListItem or a Status
   lists what is under it only when it holds a focusable node, a clickable node or
   a node with a role.
 - A label is the one set with `El::access_label`, else the text of the node.
-  A text field has its placeholder. A Button, CheckBox, Switch, MenuItem, ListItem,
+  A text field has its placeholder. A Button, CheckBox, Switch, MenuItem, ListItem, Tab, RadioButton, Status,
   Heading, Link or Image has the shown texts under it, joined by a space.
 - A value is the one set with `El::access_value`, else the text of a text
   input, or the shown option of a select.
@@ -1762,10 +2438,14 @@ What the core works out by itself:
 
 What the app should add:
 
-- `access_label` on an icon button, which has no text for the core to read.
+- `access_label` on a button of your own with an icon and no text. `Theme::icon_button` takes the name.
 - `access_label` on an image.
 - `access_label` on a switch, a slider and a select, since their labels are
   not in the tree.
+- `access_expanded` on a control that opens and closes something in the page, with
+  whether it is open now, and `Ui::set_access` when that changes.
+- The role `Status` on a message that comes by itself. A screen reader says it when
+  it comes, wherever its focus is.
 - `access_selected` on the chosen items of a List, and `access_disabled` on a
   control that is shown and cannot be used now. Neither changes the look or the
   handlers, but a screen reader cannot press what is disabled. `El::disabled`
@@ -1775,12 +2455,27 @@ Widgets set their own roles and values. A button is a Button, a checkbox a
 CheckBox and a switch a Switch, both with `Toggled` that follows each change.
 A slider is a Slider with a `Number` from 0 to 1 that follows each change. A
 select is a PopUpButton, and its open menu is a Menu of MenuItems. A dialog's
-panel is a Dialog. A tooltip's text is the help of its element, and its box is
+panel is a Dialog, and so is that of a popover and a drawer. Tabs are a TabList of
+Tabs, and a radio group and a segmented control are a RadioGroup of RadioButtons,
+where the chosen one is `Toggled(true)`. A bar is a Progress with a `Number` from 0
+to 1, and a spinner a Progress without a value. The title of a section is a Button
+that says whether it is expanded, and a toast is a Status. A combobox and a number field are
+a TextField, and the first says whether its list is open. The rows of a table and a tree are
+the ListItems of a List, with their place and the number of all, and an item of a tree with others under it says whether it is
+expanded. A day is a Button with its whole date, a date picker a PopUpButton, the line of
+a split pane a Slider, and a command palette a Dialog. An icon button is a Button with the name that it was
+given, and a text area a TextArea. A meter is a Progress with a `Number` in its own range. A group box is a Group
+named by its title, which is a Heading. A callout and an empty state are Groups: name the first with its kind, such as
+"Warning", and give either the role Status when it comes while the user works. An avatar is an Image with the
+name, and a badge and a key cap are Texts. A card is a Group once it has a label, and a Button with an `on_click`.
+A divider and a skeleton are not listed. A tooltip's text is the help of its element, and its box is
 hidden. A role, label, value or help that the app sets afterwards wins.
 
 A platform reads the tree with `access_tree`, and acts with `access_press`
-(a click, as Enter does), `access_adjust` (the arrow key of a slider) and
-`access_set_text` (the whole text of an input, as typing does). `Ui::set_access`
+(a click, as Enter does), `access_adjust` (the arrow key of a slider),
+`access_set_text` (the whole text of an input, as typing does), `access_show` (scrolls
+to a node and leaves the focus where it is) and `access_scroll` (scrolls what is around
+a node by pages). `Ui::seen_bounds` is the part of a node that is in view. `Ui::set_access`
 changes what the app says about a node, and `Ui::access` reads it back.
 
 ## Testing headless
@@ -1937,6 +2632,64 @@ The working set was 0.8 MB larger after `Renderer::new` and 2.7 MB larger after 
 frame. This was measured with Organza's own harness; your app's gain depends on how
 much it allocates per frame. Measure it in your app before you keep it. On macOS and
 Linux this was not measured.
+
+## A smaller program file
+
+Cargo builds a release for a short build, not for a small file. An app that ships sets this in its own `Cargo.toml`:
+
+```toml
+[profile.release]
+codegen-units = 1
+lto = "fat"
+strip = true
+panic = "abort"
+opt-level = "z"
+
+[profile.release.package.organza]
+opt-level = 2
+
+[profile.release.package.organza-shell]
+opt-level = 2
+```
+
+The last lines keep the two crates fast that work in each frame. An app with heavy work of its own gives its crate
+`opt-level = 3` in the same way. Two programs on a Mac, measured on 30 December 2026: `organza-perf`, with all its scenes,
+and the example `window`, a page of controls. The instructions are those of one frame without a window.
+
+| Settings | `organza-perf` | `window` | Scroll a table | Trading: quotes |
+| --- | --- | --- | --- | --- |
+| Cargo's own | 2.81 MB | 2.57 MB | 0.77 million | 2.81 million |
+| The first three lines | 1.73 MB | 1.48 MB | 0.77 million | 2.81 million |
+| And `panic = "abort"` | 1.51 MB | 1.26 MB | 0.78 million | 2.85 million |
+| All of them | 1.22 MB | 1.05 MB | 0.86 million | 3.20 million |
+
+So the first four lines cost nothing but time to build, and the rest makes the CPU do 10 to 14 % more for a frame. With
+`panic = "abort"` a panic ends the program at once: nothing is dropped, no other thread goes on, and `catch_unwind`
+catches nothing. `strip = true` also takes the names out of a crash report: keep an unstripped build to read those.
+
+On Linux the linker can leave out more. Put [`no-tables.ld`](../bench/no-tables.ld) next to the `Cargo.toml` of the
+workspace, and this into `.cargo/config.toml`:
+
+```toml
+[target.x86_64-unknown-linux-gnu]
+rustflags = [
+    "-C", "force-unwind-tables=no",
+    "-C", "link-arg=-Wl,-z,pack-relative-relocs",
+    "-C", "link-arg=-Wl,--icf=all",
+    "-C", "link-arg=-Wl,-O2",
+    "-C", "link-arg=-Wl,-z,noseparate-code",
+    "-C", "link-arg=-Wl,-T,no-tables.ld",
+]
+```
+
+Build with `cargo build --release --target x86_64-unknown-linux-gnu`: then the flags stay away from build scripts and
+macros. There `organza-perf` is 2.29 MB with the first four lines, 1.87 MB with all of them and these flags but the last,
+and 1.70 MB with the last too.
+
+- `pack-relative-relocs` makes a program that needs glibc 2.36 or newer, of August 2022. Leave it out for older systems.
+- `--icf=all` is of `lld`, which Rust uses on x86-64. Functions with the same code then have the same address.
+- `no-tables.ld` leaves out the tables for unwinding, so it goes only with `panic = "abort"`. A debugger or a profiler
+  cannot walk the stack of such a program.
 
 ## What costs what
 

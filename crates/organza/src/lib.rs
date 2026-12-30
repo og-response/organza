@@ -95,6 +95,9 @@ mod layout_types;
 mod leaf_layout;
 mod list;
 pub mod menu;
+mod notification;
+#[doc(hidden)]
+pub mod order;
 mod overlay;
 mod path;
 mod raster;
@@ -111,8 +114,10 @@ mod text_input;
 mod timing;
 mod tree;
 mod trim;
+mod view;
 mod virtual_grid;
 mod window;
+mod windows;
 
 pub use access::{Access, AccessNode, AccessValue, Role};
 pub use anchor::{Anchor, AnchorAlign};
@@ -135,6 +140,7 @@ pub use input::{Cursor, DragEvent, DragPhase, Event, KeyModifiers, PointerButton
 pub use keymap::{KeyParseError, Keymap};
 pub use list::VirtualList;
 pub use menu::{Menu, MenuItem};
+pub use notification::{Notification, NotificationId};
 pub use overlay::Overlay;
 pub use path::{Path, Segment};
 pub use raster::FillRule;
@@ -145,8 +151,10 @@ pub use shelves::{Room, Shelves};
 pub use timing::{Curve, Timing};
 pub use tree::{FrameStats, Gradient, LayerKind, NodeId, Paint, Ring, Transform, Ui};
 pub use trim::Trim;
+pub use view::{Lasting, Local, View};
 pub use virtual_grid::{GridCell, GridShape, VirtualGrid};
 pub use window::WindowCommand;
+pub use windows::{BuildPage, NewWindow, PageTask, WindowId};
 
 #[cfg(test)]
 mod access_tests;
@@ -156,6 +164,8 @@ mod anchor_tests;
 mod disabled_tests;
 #[cfg(test)]
 mod drop_tests;
+#[cfg(test)]
+mod far_scroll_tests;
 #[cfg(test)]
 mod focus_tests;
 #[cfg(test)]
@@ -202,3 +212,5 @@ mod text_color_tests;
 mod text_style_tests;
 #[cfg(test)]
 mod timing_tests;
+#[cfg(test)]
+mod view_tests;

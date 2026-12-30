@@ -11,7 +11,7 @@ use organza::{Clipboard, Point};
 
 use super::wire::{Request, u8_at, u32_at, u32s};
 use super::{Atoms, State, Wire, change_property, get_property};
-use crate::copied::{Copied, FILES};
+use crate::copied::{self, Copied, FILES};
 use crate::sys::poll::{self, Wait};
 use crate::uris;
 use crate::window::Event;
@@ -57,7 +57,7 @@ struct Drag {
 #[derive(Default)]
 pub struct Data {
     /// What this window copied, for as long as the clipboard has it.
-    pub copied: Option<Copied>,
+    pub copied: Option<Rc<Copied>>,
     pub outgoing: Vec<Outgoing>,
     drag: Option<Drag>,
 }
@@ -165,7 +165,7 @@ impl State {
 
     /// The text in the clipboard.
     fn paste(&mut self) -> io::Result<Option<String>> {
-        match &self.data.copied {
+        match copied::ours() {
             Some(copied) => Ok(copied.text()),
             None => self.ask([self.atoms.utf8, self.atoms.string]),
         }
@@ -173,7 +173,7 @@ impl State {
 
     /// The files in the clipboard.
     fn paste_files(&mut self) -> io::Result<Vec<PathBuf>> {
-        if let Some(copied) = &self.data.copied {
+        if let Some(copied) = copied::ours() {
             return Ok(copied.files());
         }
         let list = self.ask([self.atoms.uri_list, self.atoms.gnome_files])?;
@@ -182,7 +182,7 @@ impl State {
 
     /// Puts `copied` in the clipboard.
     pub fn copy(&mut self, copied: Copied) -> io::Result<()> {
-        self.data.copied = Some(copied);
+        self.data.copied = Some(copied::keep(copied));
         let own = Request::new(SET_SELECTION_OWNER, 0).u32(self.window).u32(self.atoms.clipboard).u32(self.time);
         self.wire.send(own);
         self.wire.flush()

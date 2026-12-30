@@ -8,6 +8,11 @@
 //! `--gpu` also draws each frame into a texture and times it to the GPU's
 //! end. On macOS it also prints the GPU's own time per frame: from the
 //! command buffer's start to its end on the GPU.
+//!
+//! `--headless --scene NAME --seconds N` holds one scenario instead, at 120
+//! turns a second and one pixel for a point, draws each changed frame into a
+//! texture and prints how many it drew. It measures nothing itself: it is for
+//! a program outside that compares it with another framework (`bench/blood`).
 
 use std::cell::Cell;
 use std::io;
@@ -17,7 +22,7 @@ use std::time::{Duration, Instant};
 use organza::{App, FrameInfo, Key, Ui, WindowOptions};
 use organza_desktop::Headless;
 
-use crate::auto::{AutoRun, Start};
+use crate::auto::{AutoRun, Hold, Start};
 use crate::{metrics, showcase, theme};
 
 struct Perf {
@@ -65,7 +70,54 @@ fn quantiles(times: &mut [f64]) -> (f64, f64) {
     (at(0.5), at(0.95))
 }
 
+/// `--scene`: the scenario for `--seconds` (3 without it), after 60 turns to warm up.
+fn hold(hold: Hold) -> io::Result<()> {
+    struct Held {
+        showcase: showcase::Showcase,
+        hold: Hold,
+    }
+    impl App for Held {
+        fn frame(&mut self, ui: &mut Ui, _info: &FrameInfo) {
+            self.hold.step(&mut self.showcase, ui);
+            self.showcase.frame(ui);
+        }
+    }
+    const WARMUP: u32 = 60;
+    let theme = theme::Theme::dark();
+    let options = WindowOptions { title: "Organza showcase".into(), clear: theme.background, ..Default::default() };
+    let mut app =
+        Headless::new(&options, 1., move |ui| Box::new(Held { showcase: showcase::Showcase::new(ui, theme), hold }))?;
+    let seconds = crate::flag_value("--seconds").and_then(|s| s.parse().ok()).unwrap_or(3.);
+    let period = Duration::from_secs(1) / 120;
+    let mut next = Instant::now();
+    let (mut turns, mut drawn, mut from) = (0, 0, next);
+    while turns <= WARMUP || from.elapsed().as_secs_f64() < seconds {
+        next = (next + period).max(Instant::now());
+        std::thread::sleep(next.saturating_duration_since(Instant::now()));
+        turns += 1;
+        drawn += u32::from(app.turn(Instant::now())?);
+        if turns == WARMUP {
+            (drawn, from) = (0, Instant::now());
+        }
+    }
+    let took = from.elapsed().as_secs_f64();
+    let fps = f64::from(drawn) / took;
+    eprintln!("drawn {drawn} seconds {took:.3} fps {fps:.1} nodes {}", app.ui().node_count());
+    Ok(())
+}
+
 pub fn run(began: Instant) {
+    if crate::has_flag("--scene") {
+        let Some(scene) = Hold::from_args() else {
+            eprintln!("organza-perf: no such scene; `--auto --list` prints them");
+            std::process::exit(2)
+        };
+        if let Err(error) = hold(scene) {
+            eprintln!("organza-perf: {error}");
+            std::process::exit(1)
+        }
+        return;
+    }
     let theme = if crate::has_flag("--dark") { theme::Theme::dark() } else { theme::Theme::light() };
     let scale = crate::flag_value("--scale").and_then(|s| s.parse::<f64>().ok()).unwrap_or(2.);
     let options = WindowOptions { title: "Organza showcase".into(), clear: theme.background, ..Default::default() };
