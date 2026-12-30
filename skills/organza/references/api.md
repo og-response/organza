@@ -222,6 +222,7 @@ A description of a node and its children, mounted once with `Ui::append`.
 - `.on_wheel(f: impl FnMut(&mut Ui, NodeId, Point) -> bool)` Calls `f` with the node and the wheel delta in logical pixels when the wheel turns over the node or a node under it.
 - `.on_drag(f: impl FnMut(&mut Ui, NodeId, DragEvent))` Gives the node the steps of a drag from a press on it, or on a descendant without a drag handler.
 - `.on_hover(f: impl FnMut(&mut Ui, NodeId, bool))` Calls `f` with true when the pointer enters the node, and with false when it leaves.
+- `.on_move(f: impl FnMut(&mut Ui, NodeId, Point))` Calls `f` at each move of the pointer over the node or a node under it, with the point in the node's border box: for what follows the pointer, such as the values of a chart at the place under it.
 - `.on_focus_visible(f: impl FnMut(&mut Ui, NodeId, bool))` Calls `f` with true when the node, or one in it, begins to show that it has the focus, and with false when that ends.
 - `.drag_value<T: 'static>(value: T)` Lets a press on the node, or on a node under it that has no value of its own, carry `value` once the pointer moves more than 4 logical pixels.
 - `.on_drop<T: 'static>(f: impl FnMut(&mut Ui, NodeId, &T, DropEvent))` Calls `f` with a value of type `T` that is let go over the node, and with the point of the drop.
@@ -859,6 +860,7 @@ What a `Painter` draws on.
 
 - `.size: Size` The node's border box size.
 - `.rect(&mut self, r: Rect, color: Color)` Fills the rectangle `r`, in logical pixels from the node's top-left corner.
+- `.rounded_rect(&mut self, r: Rect, radii: Corners, color: Color)` Fills the rectangle `r` with its corners rounded by `radii`, each by at most half of its shorter side.
 - `.line(&mut self, a: Point, b: Point, width: f32, color: Color)` A straight stroke with round ends.
 - `.polyline(&mut self, points: &[Point], width: f32, color: Color)` Strokes through the points, one round-ended segment between each pair.
 - `.dashed_line(&mut self, a: Point, b: Point, width: f32, dash: f32, gap: f32, color: Color)` Dashes `dash` long with `gap` between them, from `a` towards `b`.
@@ -1504,6 +1506,12 @@ The colours, corner radius and text size that the widgets are drawn with.
 - `.card(&self) -> El` A box with a border on the surface colour, which holds what belongs together.
 - `.group_box(&self, title: &str) -> El` A card with `title` at its top, such as the settings of one kind.
 - `.divider(&self) -> El` A line of 1 px between two things.
+- `.carousel(&self, pages: impl IntoIterator<Item = (&str, El)>, chosen: impl Into<Value<usize>>, on_change: impl FnMut(&mut Ui, usize)) -> El` Pages side by side, of which one shows, with dots under them and an arrow at each end of the dots.
+- `.chart(&self, names: impl IntoIterator<Item = impl Into<String>>, series: impl IntoIterator<Item = Series>) -> Chart` A chart of `series` over one axis, with `names` under their places from left to right, such as months.
+- `.pie_chart(&self, parts: impl IntoIterator<Item = (&str, f64)>, format: impl Fn(f64) -> String) -> El` A ring cut into `parts`, which are names with their amounts, and beside it a list of them with the share of each.
+- `.chat(&self, messages: impl IntoIterator<Item = ChatMessage>) -> Chat` The messages of a chat, the oldest first, in a box that scrolls.
+- `.chat_with(&self, messages: impl IntoIterator<Item = ChatMessage>, options: ChatOptions) -> Chat` The same with other words, for an app in another language.
+- `.diff(&self, lang: &str, before: impl Into<String>, after: impl Into<String>) -> Diff` What changed from `before` to `after`, two texts in the language named `lang` as after a code fence, such as `rust`, or an empty name for plain text.
 - `.code_editor(&self, lang: &str, code: impl Into<String>) -> CodeEditor` An editor for code in the language named `lang` as after a code fence, such as `rust`, `js` or `python`, with `code` in it.
 - `.code_colors(&self) -> CodeColors` The colours for code on this theme: those for a dark page when its surface is dark.
 - `.code_field(&self, pattern: &str, code: impl Into<Value<String>>, on_change: impl FnMut(&mut Ui, String)) -> El` A field for a one-time code, with a cell for each character of it.
@@ -1513,6 +1521,7 @@ The colours, corner radius and text size that the widgets are drawn with.
 - `.open_confirm(&self, ui: &mut Ui, confirm: Confirm) -> NodeId` Opens the question `confirm` in a dialog over the dimmed page.
 - `.description_list(&self, rows: impl IntoIterator<Item = (&str, El)>) -> El` What is known about a thing in two columns: `rows` are the names with their values, such as "Size" with `text("12 MB")`.
 - `.open_dialog(&self, ui: &mut Ui, content: El) -> NodeId` Opens a modal dialog that holds `content` in a centred panel of at most 480 px over a dimmed backdrop.
+- `.dock(&self, panels: impl IntoIterator<Item = DockPanel>, layout: impl Into<Value<DockLayout>>, options: &DockOptions, on_change: impl FnMut(&mut Ui, DockLayout)) -> El` Panels in places side by side, as in an editor, which the user moves.
 - `.open_drawer(&self, ui: &mut Ui, side: DrawerSide, content: El) -> NodeId` Opens a drawer with `content` that slides in from `side` over the dimmed page: for a menu, the parts of an item or filters.
 - `.skeleton(&self) -> El` A plain grey bar in the place of something that is still loading, as high as a line of text and as wide as its parent.
 - `.empty_state(&self, title: &str, words: &str) -> El` What a list shows when there is nothing in it: a `title` that says so and `words` that say what to do, in the middle.
@@ -1539,6 +1548,7 @@ The colours, corner radius and text size that the widgets are drawn with.
 - `.accordion(&self, sections: impl IntoIterator<Item = (&str, El)>, open: impl Into<Value<Option<usize>>>, on_change: impl FnMut(&mut Ui, Option<usize>)) -> El` An accordion: sections under each other, of which at most one is open.
 - `.segmented(&self, options: &[&str], chosen: impl Into<Value<usize>>, on_change: impl FnMut(&mut Ui, usize)) -> El` A segmented control: two to five short `options` side by side, all as wide as the widest, with a pill on the `chosen` one.
 - `.select(&self, options: &[&str], chosen: impl Into<Value<usize>>, on_change: impl FnMut(&mut Ui, usize)) -> El` A menu of `options` with the option `chosen` shown.
+- `.settings(&self, pages: impl IntoIterator<Item = SettingsPage>, chosen: impl Into<Value<usize>>, options: &SettingsOptions, on_change: impl FnMut(&mut Ui, usize)) -> El` A settings page: `pages` of settings in groups, the list of the pages at the left, and a search over it.
 - `.shortcut_field(&self, shortcut: impl Into<Value<Option<Key>>>, options: &ShortcutOptions, on_change: impl FnMut(&mut Ui, Option<Key>)) -> El` A field that shows a shortcut and takes another one from the keyboard.
 - `.sidebar(&self, items: impl IntoIterator<Item = impl Into<SidebarItem>>, chosen: impl Into<Value<usize>>, on_change: impl FnMut(&mut Ui, usize)) -> El` The places of an app under each other, with the `chosen` one marked.
 - `.sidebar_rail(&self, items: impl IntoIterator<Item = impl Into<SidebarItem>>, chosen: impl Into<Value<usize>>, on_change: impl FnMut(&mut Ui, usize)) -> El` A narrow `Theme::sidebar` of 56 px, with the icons alone, or the first letters of a place that has none.
@@ -1585,6 +1595,56 @@ The words of a calendar and the days that can be chosen in it. Has `Default`.
 ### Tone
 
 What a callout or a badge is about. One of `Note`, `Success`, `Warning`, `Danger`.
+
+### Chart
+
+Bars, lines and areas over one axis.
+
+- `.stacked() -> Chart` Puts the bars on each other, and the areas on each other, for parts of a whole.
+- `.range(range: RangeInclusive<f64>) -> Chart` The values at the ends of the axis, in place of round ones around the data.
+- `.format(format: impl Fn(f64) -> String) -> Chart` Writes a value as `format` says, at the axis and where the values show: with a unit, say, or `2.5M`.
+- `.el(&self) -> El` The chart for the page.
+- `.set(&self, ui: &mut Ui, names: impl IntoIterator<Item = impl Into<String>>, series: impl IntoIterator<Item = Series>)` Shows other data.
+
+### Series
+
+A row of values in a `Chart`, with its name.
+
+- `Series::bars(name: impl Into<String>, values: impl IntoIterator<Item = f64>) -> Series` A series of bars, for amounts to compare.
+- `Series::line(name: impl Into<String>, values: impl IntoIterator<Item = f64>) -> Series` A line through the values, for what changes over time.
+- `Series::area(name: impl Into<String>, values: impl IntoIterator<Item = f64>) -> Series` A line with a light fill under it.
+- `.color(color: Color) -> Series` Draws the series in `color`, and not in that of its place among the others.
+
+### Chat
+
+The messages of a chat.
+
+- `.on_top(f: impl FnMut(&mut Ui)) -> Chat` Calls `f` when the user comes near the oldest message, or when the messages do not fill the chat, for the app to add older ones with `Chat::add_older`.
+- `.el(&self) -> El` The chat for the page.
+- `.push(&self, ui: &mut Ui, message: ChatMessage)` Adds `message` at the end.
+- `.add_older(&self, ui: &mut Ui, messages: impl IntoIterator<Item = ChatMessage>)` Adds `messages`, the oldest first, before those that are there.
+- `.clear(&self, ui: &mut Ui)` Takes all messages away, for another chat in this place.
+- `.set_typing(&self, ui: &mut Ui, words: &str)` Shows `words` under the messages, such as "Ada writes …", which a screen reader says too.
+- `.scroll_to_end(&self, ui: &mut Ui)` Goes to the newest message.
+- `.len(&self) -> usize` How many messages there are.
+- `.is_empty(&self) -> bool` Whether there are no messages, so that the app can show an `Theme::empty_state` there.
+
+### ChatMessage
+
+A message of a `Chat`.
+
+- `ChatMessage::own(words: impl Into<String>) -> ChatMessage` A message of the user, at the right.
+- `ChatMessage::by(author: impl Into<String>, words: impl Into<String>) -> ChatMessage` A message of someone else, at the left, with the name of the `author` over it and their first letters beside it.
+- `.time(words: impl Into<String>) -> ChatMessage` When it was written, such as "10:32", in small letters at its end.
+- `.picture(picture: ImageId) -> ChatMessage` The picture of the author, in the place of the first letters.
+- `.child(part: impl Fn() -> El) -> ChatMessage` Adds what `part` makes under the words: a picture, a file, some code, or a text that the app changes while the answer comes.
+
+### ChatOptions
+
+The words of a `Chat`, for an app in another language. Has `Default`.
+
+- `.you: String` What a screen reader calls the author of the user's own messages.
+- `.to_end: String` The name of the button that goes to the newest message.
 
 ### CodeColors
 
@@ -1639,6 +1699,32 @@ A place in code: a line, and a byte in it, both counted from 0. Has `Default`.
 - `.column: usize` The byte in the line, from 0.
 - `CodePlace::new(line: usize, column: usize) -> CodePlace` The place at the byte `column` of the line `line`, both from 0.
 
+### Diff
+
+What changed between two texts.
+
+- `.options(options: DiffOptions) -> Diff` Changes how it looks.
+- `.el(&self) -> El` It for the page.
+- `.set(&self, ui: &mut Ui, before: impl Into<String>, after: impl Into<String>)` Compares two other texts.
+- `.changed_lines(&self) -> (usize, usize)` How many lines were removed, and how many were added.
+- `.next_change(&self, ui: &mut Ui) -> bool` Selects the first line of the next change after the selection and scrolls there.
+- `.previous_change(&self, ui: &mut Ui) -> bool` Selects the first line of the change before the selection and scrolls there.
+- `.selected_text(&self) -> String` The selected lines, with a newline between them.
+
+### DiffOptions
+
+How a `Diff` looks. Has `Default`.
+
+- `.side_by_side: bool` Whether the two texts are side by side, and not in one column with the removed lines above the added ones.
+- `.line_numbers: bool` Whether the lines have numbers.
+- `.context: usize` How many lines that did not change are shown around each change.
+- `.folded: String` What the line in the place of the hidden ones says after their number.
+- `.changed: [String; 2]` What a screen reader says before a removed line, and before an added one.
+- `.tab: usize` How many columns a tab is wide.
+- `.text_size: f32` The size of the letters, in logical pixels.
+- `.font: Rc<str>` The font.
+- `.colors: Option<CodeColors>` The colours of the code and of the changes.
+
 ### ColorOptions
 
 What a panel for a colour has in it. Has `Default`.
@@ -1671,6 +1757,40 @@ A day: a year, a month and a day of it, in the calendar that the world shares.
 - `.plus_days(days: i64) -> Date` The day `days` later, or earlier for a negative number.
 - `.plus_months(months: i32) -> Date` The same day `months` later, or earlier for a negative number, or the last day of a month that is shorter.
 
+### DockLayout
+
+Where the panels of a `Theme::dock` are, by their ids: one place with the panels behind each other as tabs, or places side by side or under each other, each with its share of the room.
+
+- `DockLayout::Tabs { panels: Vec<String>, shown: usize }` Panels in one place, of which the one with the index `shown` shows.
+- `DockLayout::Row(Vec<(f32, DockLayout)>)` Places side by side, each with its share.
+- `DockLayout::Column(Vec<(f32, DockLayout)>)` Places under each other, each with its share.
+- `DockLayout::tabs(ids: impl IntoIterator<Item = impl Into<String>>) -> DockLayout` One place with the panels `ids` as tabs, of which the first shows.
+- `DockLayout::row(parts: impl IntoIterator<Item = (f32, DockLayout)>) -> DockLayout` `parts` side by side, each with its share of the width, such as 0.25.
+- `DockLayout::column(parts: impl IntoIterator<Item = (f32, DockLayout)>) -> DockLayout` `parts` under each other, each with its share of the height.
+- `.holds(&self, id: &str) -> bool` Whether the panel `id` is somewhere, or else closed.
+- `.open(&mut self, id: &str)` Shows the panel `id` where it is.
+- `.close(&mut self, id: &str)` Takes the panel `id` away, and its place when it was alone there.
+
+### DockOptions
+
+The words of a `Theme::dock`, for an app in another language. Has `Default`.
+
+- `.moves: [String; 4]` The items in the menu of a tab that move its panel: to the left, to the right, up and down.
+- `.close: String` The item that closes the panel.
+
+### DockPanel
+
+A panel of a `Theme::dock`.
+
+- `DockPanel::new(id: impl Into<String>, title: impl Into<String>, content: impl Into<El>) -> DockPanel` A panel with `title` on its tab and `content` under that.
+- `.closable() -> DockPanel` Gives the tab a cross that closes the panel.
+
+### NoDockLayout
+
+A text that is no `DockLayout`.
+
+- `.at: usize` The byte at which it stops being one.
+
 ### DrawerSide
 
 The edge of the window that a drawer comes from. One of `Left`, `Right`, `Bottom`.
@@ -1681,6 +1801,30 @@ A control with a label, made with `Theme::field`.
 
 - `.hint(hint: &str) -> Field` Shows `hint` under the control while there is no error.
 - `.error(error: impl Into<Value<Option<String>>>) -> Field` Marks the control as wrong while `error` is there, and shows its words in the danger colour in the place of the hint.
+
+### Setting
+
+A setting on a `SettingsPage`: a title with the control that changes it.
+
+- `Setting::new(title: impl Into<String>, control: impl Into<El>) -> Setting` A setting with `title` at the left and `control` at the right, such as a switch or a select.
+- `.hint(hint: impl Into<String>) -> Setting` Words under the title that say more about the setting.
+- `.keywords(words: impl Into<String>) -> Setting` More words that the search finds the setting by.
+- `.wide() -> Setting` Puts the control under the words, as wide as the page, such as a text area or a list.
+
+### SettingsOptions
+
+The words of `Theme::settings`, for an app in another language. Has `Default`.
+
+- `.search: String` What the empty search field says.
+- `.nothing: [String; 2]` What stands there when the search finds nothing: a title, and what to do.
+
+### SettingsPage
+
+A page of `Theme::settings`: groups of settings under a title.
+
+- `SettingsPage::new(title: impl Into<String>) -> SettingsPage` A page with `title`, which has no settings yet.
+- `.icon(icon: IconId) -> SettingsPage` The icon before the title in the list of the pages.
+- `.group(title: impl Into<String>, settings: impl IntoIterator<Item = Setting>) -> SettingsPage` Adds a group of `settings` in one box, with `title` over it.
 
 ### ShortcutOptions
 

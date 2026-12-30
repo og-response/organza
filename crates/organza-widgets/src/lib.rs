@@ -3,12 +3,13 @@
 //! segmented controls, sliders, select menus, comboboxes, multi selects,
 //! number fields, time fields, fields for one-time codes and for shortcuts,
 //! ratings, calendars, date pickers, colour pickers, sidebars, toolbars, status
-//! bars, breadcrumbs, pages with numbers, steppers, tabs, accordions, split panes, cards, dividers,
+//! bars, breadcrumbs, pages with numbers, steppers, tabs, accordions, carousels, settings pages, docks with
+//! panels to move, split panes, cards, dividers, charts,
 //! progress bars, meters, rolling numbers, spinners and scroll areas. Badges, key caps, avatars,
 //! callouts, skeletons, description lists and empty states only show something, and are not used.
 //! Each is a method of `Theme` that returns a [`organza::El`], so the app can
-//! chain more builders on it, such as `on_click`. A [`Table`] and a [`Tree`]
-//! are handles with an `el` for the page. [`Theme::field`] puts a label over a
+//! chain more builders on it, such as `on_click`. A [`Table`], a [`Tree`], a [`CodeEditor`], a [`Chart`],
+//! a [`Diff`] and a [`Chat`] are handles with an `el` for the page. [`Theme::field`] puts a label over a
 //! control, and a hint or an error under it. Questions, menus, command palettes, dialogs, popovers, hover
 //! cards, drawers and [`Toasts`] open over the page. A widget at rest asks for no frame.
 //!
@@ -37,6 +38,9 @@ mod calendar;
 mod callback;
 mod callout;
 mod card;
+mod carousel;
+mod chart;
+mod chat;
 mod choice;
 mod chosen;
 mod code;
@@ -47,6 +51,7 @@ mod confirm;
 mod date;
 mod description;
 mod dialog;
+mod dock;
 mod drawer;
 mod empty;
 mod field;
@@ -69,6 +74,7 @@ mod scroll_area;
 mod section;
 mod segmented;
 mod select;
+mod settings;
 mod shortcut;
 mod sidebar;
 mod slider;
@@ -100,13 +106,17 @@ mod test_support;
 
 pub use calendar::CalendarOptions;
 pub use callout::Tone;
+pub use chart::{Chart, Series};
+pub use chat::{Chat, ChatMessage, ChatOptions};
 pub use code::highlight::{CodeColors, highlight};
-pub use code::{CODE_FONT, CodeEditor, CodeOptions, CodePlace};
+pub use code::{CODE_FONT, CodeEditor, CodeOptions, CodePlace, Diff, DiffOptions};
 pub use color::ColorOptions;
 pub use confirm::Confirm;
 pub use date::Date;
+pub use dock::{DockLayout, DockOptions, DockPanel, NoDockLayout};
 pub use drawer::DrawerSide;
 pub use field::Field;
+pub use settings::{Setting, SettingsOptions, SettingsPage};
 pub use shortcut::ShortcutOptions;
 pub use sidebar::SidebarItem;
 pub use table::{Column, Table};
@@ -121,7 +131,10 @@ mod keyboard_tests {
     use organza::{Menu, Slot, div};
 
     use crate::test_support::*;
-    use crate::{CalendarOptions, ColorOptions, Column, ShortcutOptions, Theme, TimeOptions, TreeItem};
+    use crate::{
+        CalendarOptions, ChatMessage, ColorOptions, Column, DockLayout, DockOptions, DockPanel, Series,
+        SettingsOptions, SettingsPage, ShortcutOptions, Theme, TimeOptions, TreeItem,
+    };
 
     #[test]
     fn tab_reaches_every_widget_in_order_and_each_shows_the_focus_colour() {
@@ -171,11 +184,27 @@ mod keyboard_tests {
             .child(theme.stepper(&["A", "B"], 1, |_, _| {}))
             .child(theme.hover_card(theme.button("Ada"), div))
             .child(theme.description_list([("A", theme.button("Open"))]))
+            .child(theme.chart(["A", "B"], [Series::line("", [1., 2.])]).el())
+            .child(theme.pie_chart([("A", 1.)], |v| v.to_string()))
+            .child(theme.diff("rust", "a", "b").el().h(40.))
+            .child(theme.chat([ChatMessage::own("A")]).el().h(40.))
+            .child(theme.carousel([("A", div()), ("B", div())], 0, |_, _| {}))
+            .child(theme.settings([SettingsPage::new("A")], 0, &SettingsOptions::default(), |_, _| {}).h(80.))
+            .child(
+                theme
+                    .dock(
+                        [DockPanel::new("a", "A", div())],
+                        DockLayout::tabs(["a"]),
+                        &DockOptions::default(),
+                        |_, _| {},
+                    )
+                    .h(80.),
+            )
             .child(theme.button("Last").slot(&slots[6]));
         let mut ui = ui_with(page);
         for (i, slot) in slots.iter().enumerate() {
             if i == 6 {
-                for _ in 0..34 {
+                for _ in 0..40 {
                     tab(&mut ui);
                     assert!(focus_drawn(&ui, theme.focus), "each of these has one stop, which shows the focus");
                 }

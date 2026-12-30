@@ -15,17 +15,15 @@ no row. The programs were read, not run, so the table says what is there and not
 
 | | Organza | Blood `ui.kit` | gpui-component |
 | --- | --- | --- | --- |
-| Ready, of 65 kinds | 59 | 31 | 63 |
+| Ready, of 65 kinds | 65 | 31 | 63 |
 
-The order of the batches comes from this table. All four are done: 8 kinds that a form and a
+The order of the batches comes from this table. All five are done: 8 kinds that a form and a
 page need, 8 that an app with data needs (number field, combobox, table, tree, split pane, calendar, date picker
 and command palette), and 11 small ones, such as a card, a badge and an icon button. The rolling number came
 with them, and the colour picker and the code editor after them. The fourth batch is what only gpui-component had: 3 kinds
 for forms (the field with a label, a hint and an error, the one-time code field and the time field) and 12 more, such as a sidebar,
-a toolbar and a button with a menu. Organza has every kind that Blood has.
-
-**Later, 6 kinds**: the large ones, such as charts and a dock. Each is a project of its own. With the
-first five of them Organza has more than gpui-component.
+a toolbar and a button with a menu. The fifth batch is the 6 large ones: charts, a diff, a carousel, a settings page, chat
+messages and a dock with panels to move. Organza has every kind in this table.
 
 ## Buttons and choices
 
@@ -77,9 +75,9 @@ first five of them Organza has more than gpui-component.
 | Breadcrumb | yes | no | yes |
 | Pagination | yes | no | yes |
 | Stepper | yes | no | yes |
-| Dock with panels to move | no, later | no | yes |
-| Carousel | no, later | no | yes |
-| Settings page | no, later | no | yes |
+| Dock with panels to move | yes | no | yes |
+| Carousel | yes | no | yes |
+| Settings page | yes | no | yes |
 
 ## Over the page
 
@@ -106,10 +104,10 @@ first five of them Organza has more than gpui-component.
 | Badge or tag | yes | yes | yes |
 | Key cap | yes | yes | yes |
 | Rolling number | yes | yes | no |
-| Chart | no, later | no | yes |
-| Diff | no, later | no | yes |
+| Chart | yes | no | yes |
+| Diff | yes | no | yes |
 | Markdown | yes, `organza-markdown` | no | yes |
-| Chat messages | no, later | no | yes |
+| Chat messages | yes | no | yes |
 
 ## Telling the state
 
