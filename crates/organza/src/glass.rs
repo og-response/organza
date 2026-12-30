@@ -34,7 +34,7 @@ impl El {
     /// Puts the system's glass behind the node. The page is drawn over it, so
     /// nothing under the node may paint a background there: leave the page's
     /// own background to [`crate::WindowOptions::clear`]. The background,
-    /// gradient and shadow of the node itself are for the platforms with no
+    /// gradient, shadow and [`El::backdrop_blur`] of the node itself are for the platforms with no
     /// glass, and are not drawn where the system has it.
     ///
     /// Each glass node is one view of the system, so use it for the few large
@@ -83,7 +83,7 @@ impl Ui {
 
 /// `paint` without what the glass takes the place of.
 pub(crate) fn over_glass(paint: &Paint) -> Paint {
-    Paint { bg: Color::TRANSPARENT, gradient: None, shadows: Shadows::default(), ..paint.clone() }
+    Paint { bg: Color::TRANSPARENT, gradient: None, shadows: Shadows::default(), backdrop_blur: 0., ..paint.clone() }
 }
 
 #[cfg(test)]

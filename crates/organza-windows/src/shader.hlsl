@@ -7,15 +7,17 @@
 // `KIND_*`, and `TURNED` is defined for the calls that do not lie along the pixels.
 
 #ifndef KINDS
-#define KINDS 0x3ff
+#define KINDS 0xfff
 #endif
 
 bool has(uint kind) {
     return ((uint(KINDS) >> kind) & 1u) != 0u;
 }
 
-// target: the size of the target in device pixels, then the scale.
-// atlas: one over the side of the mask atlas and of the colour atlas.
+// target: the size of the target in device pixels, the scale, and how many pixels of a
+// blurred picture one of the target is wide.
+// atlas: one over the side of the mask atlas and of the colour atlas, then the device pixel
+// at the corner of a blurred picture.
 cbuffer Frame : register(b0) {
     float4 target;
     float4 atlas;
@@ -111,7 +113,7 @@ Pixel vs(Instance i) {
     // The edges do not lie along the pixels, so the smoothed half of one is
     // outside the box: half a texel of a mask, whose padding is empty, or a pixel of a shape.
     float2 pad = px;
-    if (i.kind == 1u || i.kind == 8u) {
+    if (i.kind == 1u || i.kind == 8u || i.kind == 10u) {
         pad = 0.5 * box.zw / max(i.data.zw, 1.0);
     } else if (i.kind >= 2u && i.kind <= 5u) {
         pad = 0.0;
@@ -149,6 +151,10 @@ Pixel vs(Instance i) {
     o.at.zw = (i.data.xy + local / max(box.zw, 1e-6) * i.data.zw) * side;
     if (i.kind == 7u) {
         o.at.zw = lerp(i.data.xy, i.data.zw, local / max(box.zw, 1e-6));
+    }
+    if (i.kind == 11u) {
+        // The pixel of the blurred picture.
+        o.at.zw = (p - atlas.zw) * target.w;
     }
     o.box = float4(0.5 * box.zw, i.border, scale * zoom);
     o.radii = i.data;
@@ -299,14 +305,16 @@ float4 box_color(Pixel v) {
 }
 
 // The gradient line is as long as CSS's: it runs through the centre along dir.
-float4 gradient(Pixel v) {
-    float2 p = v.at.xy;
-    float2 half_size = v.box.xy;
+float4 gradient_color(Pixel v) {
     float2 dir = float2(sin(v.box.z), -cos(v.box.z));
-    float len = abs(2.0 * half_size.x * dir.x) + abs(2.0 * half_size.y * dir.y);
-    float t = saturate(dot(p, dir) / max(len, 1e-4) + 0.5);
-    float coverage = saturate(0.5 - rounded_box(p, half_size, corner_radius(p, v.radii)) * v.box.w);
-    return lerp(v.color, v.border_color, t) * coverage;
+    float len = abs(2.0 * v.box.x * dir.x) + abs(2.0 * v.box.y * dir.y);
+    float t = saturate(dot(v.at.xy, dir) / max(len, 1e-4) + 0.5);
+    return lerp(v.color, v.border_color, t);
+}
+
+// How much of the pixel a box with rounded corners covers.
+float box_coverage(Pixel v) {
+    return saturate(0.5 - rounded_box(v.at.xy, v.box.xy, corner_radius(v.at.xy, v.radii)) * v.box.w);
 }
 
 // The box is the instance less its 1.5 sigma padding; sigma is half the blur radius.
@@ -338,7 +346,15 @@ float4 shade(Pixel v) {
         float coverage = saturate(0.5 - rounded_box(v.at.xy, v.box.xy, v.box.z) * v.box.w);
         color = picture.SampleLevel(linear_clamp, v.at.zw, 0.0) * (coverage * v.color.a);
     } else if (has(6) && v.kind == 6u) {
-        color = gradient(v);
+        color = gradient_color(v) * box_coverage(v);
+    } else if (has(10) && v.kind == 10u) {
+        // A letter whose colour is that of a gradient over its box.
+        color = gradient_color(v) * masks.SampleLevel(linear_clamp, v.at.zw, 0.0);
+    } else if (has(11) && v.kind == 11u) {
+        // What is behind the box, blurred.
+        float2 size;
+        picture.GetDimensions(size.x, size.y);
+        color = picture.SampleLevel(linear_clamp, v.at.zw / size, 0.0) * (box_coverage(v) * v.color.a);
     } else if (has(9) && v.kind == 9u) {
         color = v.color * inset_shadow(v);
     } else if (has(3) && v.kind == 3u) {
@@ -369,4 +385,65 @@ float4 ps(Pixel v) : SV_Target {
 #else
     return shade(v);
 #endif
+}
+
+// A step of a blur, which writes the pixels at the corner of its target: see `StepNumbers` in organza-shell's blur.rs.
+// step_read: the size of the part that is read, how many of its pixels one written is wide, and how many pairs there are.
+// step_axis: the axis, and the weight of the middle.
+// step_pairs: how far from the middle the two places of a pair are, and the weight of each, for two pairs.
+cbuffer Step : register(b1) {
+    float4 step_read;
+    float4 step_axis;
+    float4 step_pairs[3];
+};
+
+struct StepPixel {
+    float4 pos : SV_Position;
+    nointerpolation float4 read : READ;
+    nointerpolation float4 axis : AXIS;
+    nointerpolation float4 pairs_1 : PAIRS1;
+    nointerpolation float4 pairs_2 : PAIRS2;
+    nointerpolation float4 pairs_3 : PAIRS3;
+};
+
+StepPixel vs_step(uint corner : SV_VertexID) {
+    // One triangle, whose half with the square corner is the target.
+    float2 at = float2(float(corner & 1u), float((corner >> 1u) & 1u)) * 4.0 - 1.0;
+    StepPixel o;
+    o.pos = float4(at, 0.0, 1.0);
+    o.read = step_read;
+    o.axis = step_axis;
+    o.pairs_1 = step_pairs[0];
+    o.pairs_2 = step_pairs[1];
+    o.pairs_3 = step_pairs[2];
+    return o;
+}
+
+// The picture that is read, at the pixel `p` of it. Past its edges it goes on as in a mirror.
+float4 read_at(StepPixel v, float2 p) {
+    float2 size = v.read.xy;
+    float2 inside = clamp(size - abs(size - abs(p)), 0.5, size - 0.5);
+    float2 whole;
+    picture.GetDimensions(whole.x, whole.y);
+    return picture.SampleLevel(linear_clamp, inside / whole, 0.0);
+}
+
+float4 read_pair(StepPixel v, float2 p, float2 pair) {
+    float2 off = v.axis.xy * pair.x;
+    return (read_at(v, p + off) + read_at(v, p - off)) * pair.y;
+}
+
+float4 ps_step(StepPixel v) : SV_Target {
+    float2 p = v.pos.xy * v.read.z;
+    float4 color = read_at(v, p) * v.axis.z;
+    [branch] if (v.read.w > 0.0) {
+        color += read_pair(v, p, v.pairs_1.xy) + read_pair(v, p, v.pairs_1.zw);
+    }
+    [branch] if (v.read.w > 2.0) {
+        color += read_pair(v, p, v.pairs_2.xy) + read_pair(v, p, v.pairs_2.zw);
+    }
+    [branch] if (v.read.w > 4.0) {
+        color += read_pair(v, p, v.pairs_3.xy) + read_pair(v, p, v.pairs_3.zw);
+    }
+    return color;
 }

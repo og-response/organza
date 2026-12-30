@@ -395,6 +395,12 @@ pub(crate) fn random_el(rng: &mut Rng, depth: u32) -> El {
         el =
             el.bg_gradient(rng.below(360) as f32, rgb(rng.next() as u32 & 0xffffff), rgb(rng.next() as u32 & 0xffffff));
     }
+    if rng.below(8) == 0 {
+        el = el.text_gradient(rng.below(360) as f32, rgb(rng.next() as u32 & 0xffffff), Color::WHITE.opacity(0.4));
+    }
+    if rng.below(8) == 0 {
+        el = el.backdrop_blur(rng.below(12) as f32);
+    }
     if rng.below(5) == 0 {
         let timing = if rng.below(2) == 0 {
             Timing::ease(
@@ -867,6 +873,8 @@ fn incremental_frames_match_a_full_rebuild() {
                         ui.set_paint(n, move |p| {
                             p.shadows = shadow.into();
                             p.gradient = gradient;
+                            p.text_gradient = gradient;
+                            p.backdrop_blur = shadow.blur;
                         });
                     }
                 }

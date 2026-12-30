@@ -32,6 +32,8 @@ pub struct Screen {
 }
 
 struct Picture {
+    /// `None` when the window does not let its pictures be read.
+    image: Option<vk::Image>,
     framebuffer: Owned<vk::Framebuffer>,
     _view: Owned<vk::ImageView>,
     /// Signalled when the picture is drawn.
@@ -43,6 +45,8 @@ struct Picture {
 /// A picture to draw into.
 pub struct Taken {
     pub index: u32,
+    /// What a blur copies from. `None` when the window does not let its pictures be read.
+    pub image: Option<vk::Image>,
     pub framebuffer: vk::Framebuffer,
     /// What to wait for before it is drawn into, and what to signal after.
     pub after: vk::Semaphore,
@@ -88,6 +92,8 @@ impl Screen {
         let extent = extent(&can, size);
         let (width, height) = (extent.width as usize, extent.height as usize);
         gpu.check_size((width, height))?;
+        // Every window lets its pictures be drawn into, and nearly all let them be copied from.
+        let reads = can.usage & vk::IMAGE_TRANSFER_SRC;
         let info = vk::SwapchainInfo {
             kind: kind::SWAPCHAIN,
             surface: shown.surface(),
@@ -96,7 +102,7 @@ impl Screen {
             space: vk::SPACE_SRGB,
             extent,
             layers: 1,
-            usage: vk::IMAGE_COLOUR_TARGET,
+            usage: vk::IMAGE_COLOUR_TARGET | reads,
             transform: if can.transforms & vk::TRANSFORM_NONE != 0 { vk::TRANSFORM_NONE } else { can.transform },
             alpha: if can.alphas & vk::ALPHA_OPAQUE != 0 { vk::ALPHA_OPAQUE } else { vk::ALPHA_INHERIT },
             mode: vk::PRESENT_IN_TURN,
@@ -119,7 +125,8 @@ impl Screen {
         let picture = |image: vk::Image| {
             let view = gpu.view(image, format)?;
             let framebuffer = passes.framebuffer(gpu, view.raw(), (width, height))?;
-            Ok(Picture { framebuffer, _view: view, drawn: gpu.semaphore()?, frame: None })
+            let image = (reads != 0).then_some(image);
+            Ok(Picture { image, framebuffer, _view: view, drawn: gpu.semaphore()?, frame: None })
         };
         let pictures = images.into_iter().map(picture).collect::<Result<Vec<_>, Failed>>()?;
         let free = gpu.semaphore()?;
@@ -178,6 +185,7 @@ impl Screen {
         let picture = &self.pictures[index as usize];
         Ok(Some(Taken {
             index,
+            image: picture.image,
             framebuffer: picture.framebuffer.raw(),
             after: self.free.raw(),
             before: picture.drawn.raw(),

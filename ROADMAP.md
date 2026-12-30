@@ -17,7 +17,8 @@ app. Speed claims are measured.
 - Grid: px, fr and auto columns and rows, spans, `col_start`, gaps, margins, alignment, absolute children, and `set_grid_columns`
 - Input: hover, click, scroll, keys (non-Latin layouts too)
 - Canvas: strokes, polygons, arcs
-- Shadows (Gaussian, spread, inset, several on one node), linear gradients, eased transitions
+- Shadows (Gaussian, spread, inset, several on one node), linear gradients on boxes, texts and icons, eased transitions
+- Backdrop blur (frosted glass): `El::backdrop_blur`
 - Motion: curves, springs, enter transitions, and timed animations that run
   each frame or loop. Reduced motion follows the system setting on macOS
 - Headless PNG snapshots; benchmarks against GPUI and GPUI Fast
@@ -137,12 +138,11 @@ Start time against GPUI Fast and GPUI is measured on Windows alone, where Organz
 
 ## After 0.1
 
-1. Gradient text and text shadow.
-2. Backdrop blur (frosted glass).
-3. Drawing only the pixels that changed on macOS too, as Windows and Linux do.
-4. Gallery v2 with every feature.
-5. Exit animations, and animating layout by itself.
-6. Reading a text that is not in an input letter by letter with a screen reader on macOS and Windows.
-7. Wrapping right-to-left paragraphs in reading order.
-8. Reaching the links of a rich text with the keyboard and VoiceOver.
-9. More ready components than Blood and gpui-component: the batches are in [docs/COMPONENTS.md](docs/COMPONENTS.md).
+1. Text shadow.
+2. Drawing only the pixels that changed on macOS too, as Windows and Linux do.
+3. Gallery v2 with every feature.
+4. Exit animations, and animating layout by itself.
+5. Reading a text that is not in an input letter by letter with a screen reader on macOS and Windows.
+6. Wrapping right-to-left paragraphs in reading order.
+7. Reaching the links of a rich text with the keyboard and VoiceOver.
+8. More ready components than Blood and gpui-component: the batches are in [docs/COMPONENTS.md](docs/COMPONENTS.md).

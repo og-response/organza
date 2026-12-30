@@ -8,6 +8,7 @@
 //! - `layers`: the instances of every layer, in one buffer that the CPU writes in place. It
 //!   gets only what [`Ui::layer_changes`] says changed.
 //! - `pictures`: the textures of the atlases and the images.
+//! - `blur`: what blurs the picture behind a box, between two passes of the frame.
 //! - `screen`: the pictures that a window shows in turn.
 //! - `painter`: a frame. It copies what is new, begins a pass, and makes one draw call for each item of the plan.
 //!
@@ -30,6 +31,7 @@
 //!
 //! It is compiled on Windows too, where the tests compare it with the renderer of `organza-windows`.
 
+mod blur;
 mod gpu;
 mod painter;
 mod pictures;
@@ -211,7 +213,8 @@ impl Renderer {
             _ => None,
         };
         let order = Order { after: Some(taken.after), before: Some(taken.before) };
-        let picture = Picture::Shown { framebuffer: taken.framebuffer, passes: screen.passes(), size, order };
+        let (framebuffer, image) = (taken.framebuffer, taken.image);
+        let picture = Picture::Shown { framebuffer, image, passes: screen.passes(), size, order };
         let target = Target { picture, clear: self.clear, damage };
         self.painter.draw(ui, [&self.mask, &self.colour], &target)?;
         screen.show(taken.index)?;

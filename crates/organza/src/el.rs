@@ -534,9 +534,10 @@ impl Paint {
         if let Some(ring) = &self.ring {
             sum += ring.width + ring.gap;
         }
-        if let Some(g) = &self.gradient {
+        for g in [&self.gradient, &self.text_gradient].into_iter().flatten() {
             sum += g.angle;
         }
+        sum += self.backdrop_blur;
         if sum.is_finite() {
             return false;
         }
@@ -559,9 +560,10 @@ impl Paint {
             ring.width = finite_or(ring.width, 0.);
             ring.gap = finite_or(ring.gap, 0.);
         }
-        if let Some(g) = &mut self.gradient {
+        for g in [&mut self.gradient, &mut self.text_gradient].into_iter().flatten() {
             g.angle = finite_or(g.angle, 0.);
         }
+        self.backdrop_blur = finite_or(self.backdrop_blur, 0.);
     }
 }
 
@@ -1011,6 +1013,28 @@ impl El {
     /// to the top, 90 to the right. It replaces the solid background.
     pub fn bg_gradient(mut self, angle_degrees: f32, from: Color, to: Color) -> Self {
         self.0.paint.gradient = Some(Gradient { angle: finite_or(angle_degrees, 0.), from, to });
+        self
+    }
+    /// Fills the letters of the element's own text, or its icon, with a linear
+    /// gradient from `from` to `to`, as CSS does with `background-clip: text`. The
+    /// gradient runs over the element's box as that of [`El::bg_gradient`], so
+    /// a text that is stretched across its parent shows only a part of it: give
+    /// the parent [`El::items_start`]. It takes the place of the text colour. Emoji and
+    /// spans with a colour of their own keep theirs, and elements inside do not inherit it.
+    pub fn text_gradient(mut self, angle_degrees: f32, from: Color, to: Color) -> Self {
+        self.0.paint.text_gradient = Some(Gradient { angle: finite_or(angle_degrees, 0.), from, to });
+        self
+    }
+    /// Blurs what the page draws behind the element, in its box and its rounded
+    /// corners, as CSS `backdrop-filter: blur()`. `radius` is in logical pixels: 8 to
+    /// 24 look like frosted glass. The element's own fill is drawn over the blurred picture, so
+    /// give it one that lets some of that through, such as `bg(rgba(0xffffffb0))`.
+    ///
+    /// Only what is inside the box is blurred, so nothing beside it bleeds in. What is
+    /// behind the window is not blurred: that is [`crate::Glass::Window`]. A frame with a
+    /// blur in it costs the GPU a few passes more over that box.
+    pub fn backdrop_blur(mut self, radius: f32) -> Self {
+        self.0.paint.backdrop_blur = finite_or(radius, 0.);
         self
     }
     /// Runs changes of paint over `timing`, such as hover paint. A duration

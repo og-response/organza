@@ -9,7 +9,7 @@
 //
 // The clip space is that of WebGPU: y grows upwards. A test makes this file from that of organza-linux.
 
-const KINDS: u32 = 0x3ffu;
+const KINDS: u32 = 0xfffu;
 
 fn has(kind: u32) -> bool {
     return ((KINDS >> kind) & 1u) != 0u;
@@ -24,9 +24,11 @@ struct Call {
     cut: vec4<f32>,
     // The cosine and sine of the call's angle.
     turn: vec4<f32>,
-    // The size of the target in device pixels, then the scale.
+    // The size of the target in device pixels, the scale, and how many pixels of a blurred
+    // picture one of the target is wide.
     target_size: vec4<f32>,
-    // One over the side of the mask atlas and of the colour atlas.
+    // One over the side of the mask atlas and of the colour atlas, then the device pixel at
+    // the corner of a blurred picture.
     atlas: vec4<f32>,
 };
 
@@ -125,6 +127,10 @@ fn placed(i: Instance, box: vec4<f32>, local: vec2<f32>, p: vec2<f32>, px: f32) 
     let from_centre = select(local - 0.5 * box.zw, box.xy + local, i.kind >= 3u && i.kind <= 5u);
     let in_atlas = (i.data.xy + share * i.data.zw) * side;
     o.at = vec4<f32>(from_centre, select(in_atlas, mix(i.data.xy, i.data.zw, share), i.kind == 7u));
+    if (i.kind == 11u) {
+        // The pixel of the blurred picture.
+        o.at = vec4<f32>(from_centre, (p - call.atlas.zw) * call.target_size.w);
+    }
     o.box = vec4<f32>(0.5 * box.zw, i.border, call.target_size.z * call.place.z);
     o.radii = i.data;
     o.kind = i.kind;
@@ -164,7 +170,7 @@ fn place_turned(i: Instance) -> TurnedPixel {
     // The edges do not lie along the pixels, so the smoothed half of one is
     // outside the box: half a texel of a mask, whose padding is empty, or a pixel of a shape.
     var pad = vec2<f32>(px);
-    if (i.kind == 1u || i.kind == 8u) {
+    if (i.kind == 1u || i.kind == 8u || i.kind == 10u) {
         pad = 0.5 * box.zw / max(i.data.zw, vec2<f32>(1.0));
     } else if (i.kind >= 2u && i.kind <= 5u) {
         pad = vec2<f32>(0.0);
@@ -331,14 +337,16 @@ fn box_color(v: Pixel) -> vec4<f32> {
 }
 
 // The gradient line is as long as CSS's: it runs through the centre along dir.
-fn gradient(v: Pixel) -> vec4<f32> {
-    let p = v.at.xy;
-    let half_size = v.box.xy;
+fn gradient_color(v: Pixel) -> vec4<f32> {
     let dir = vec2<f32>(sin(v.box.z), -cos(v.box.z));
-    let len = abs(2.0 * half_size.x * dir.x) + abs(2.0 * half_size.y * dir.y);
-    let t = saturate(dot(p, dir) / max(len, 1e-4) + 0.5);
-    let coverage = saturate(0.5 - rounded_box(p, half_size, corner_radius(p, v.radii)) * v.box.w);
-    return mix(v.color, v.border_color, t) * coverage;
+    let len = abs(2.0 * v.box.x * dir.x) + abs(2.0 * v.box.y * dir.y);
+    let t = saturate(dot(v.at.xy, dir) / max(len, 1e-4) + 0.5);
+    return mix(v.color, v.border_color, t);
+}
+
+// How much of the pixel a box with rounded corners covers.
+fn box_coverage(v: Pixel) -> f32 {
+    return saturate(0.5 - rounded_box(v.at.xy, v.box.xy, corner_radius(v.at.xy, v.radii)) * v.box.w);
 }
 
 // The box is the instance less its 1.5 sigma padding; sigma is half the blur radius.
@@ -375,7 +383,16 @@ fn shade(v: Pixel) -> vec4<f32> {
         return textureSampleLevel(picture, linear_clamp, v.at.zw, 0.0) * (coverage * v.color.a);
     }
     if (has(6u) && v.kind == 6u) {
-        return gradient(v);
+        return gradient_color(v) * box_coverage(v);
+    }
+    if (has(10u) && v.kind == 10u) {
+        // A letter whose colour is that of a gradient over its box.
+        return gradient_color(v) * textureSampleLevel(masks, linear_clamp, v.at.zw, 0.0).r;
+    }
+    if (has(11u) && v.kind == 11u) {
+        // What is behind the box, blurred.
+        let blurred = textureSampleLevel(picture, linear_clamp, v.at.zw / vec2<f32>(textureDimensions(picture)), 0.0);
+        return blurred * (box_coverage(v) * v.color.a);
     }
     if (has(9u) && v.kind == 9u) {
         return v.color * inset_shadow(v);
@@ -414,4 +431,53 @@ fn shape_turned(v: TurnedPixel) -> @location(0) vec4<f32> {
         return color;
     }
     return color * cut_coverage(v);
+}
+
+// A step of a blur, which writes the pixels at the corner of its target. Its numbers lie where those of a call do:
+// see `StepNumbers` in organza-shell's blur.rs.
+struct StepPixel {
+    @builtin(position) pos: vec4<f32>,
+    // The size of the part that is read, how many of its pixels one written is wide, and how many pairs there are.
+    @location(0) @interpolate(flat) read: vec4<f32>,
+    // The axis, and the weight of the middle.
+    @location(1) @interpolate(flat) axis: vec4<f32>,
+    // How far from the middle the two places of a pair are, and the weight of each.
+    @location(2) @interpolate(flat) pairs_1: vec4<f32>,
+    @location(3) @interpolate(flat) pairs_2: vec4<f32>,
+    @location(4) @interpolate(flat) pairs_3: vec4<f32>,
+};
+
+@vertex
+fn place_step(@builtin(vertex_index) corner: u32) -> StepPixel {
+    // One triangle, whose half with the square corner is the target.
+    let at = vec2<f32>(f32(corner & 1u), f32((corner >> 1u) & 1u)) * 4.0 - 1.0;
+    return StepPixel(vec4<f32>(at, 0.0, 1.0), call.place, call.bounds, call.cut, call.turn, call.target_size);
+}
+
+// The picture that is read, at the pixel `p` of it. Past its edges it goes on as in a mirror.
+fn read_at(v: StepPixel, p: vec2<f32>) -> vec4<f32> {
+    let size = v.read.xy;
+    let inside = clamp(size - abs(size - abs(p)), vec2<f32>(0.5), size - 0.5);
+    return textureSampleLevel(picture, linear_clamp, inside / vec2<f32>(textureDimensions(picture)), 0.0);
+}
+
+fn read_pair(v: StepPixel, p: vec2<f32>, pair: vec2<f32>) -> vec4<f32> {
+    let off = v.axis.xy * pair.x;
+    return (read_at(v, p + off) + read_at(v, p - off)) * pair.y;
+}
+
+@fragment
+fn blur_step(v: StepPixel) -> @location(0) vec4<f32> {
+    let p = v.pos.xy * v.read.z;
+    var color = read_at(v, p) * v.axis.z;
+    if (v.read.w > 0.0) {
+        color += read_pair(v, p, v.pairs_1.xy) + read_pair(v, p, v.pairs_1.zw);
+    }
+    if (v.read.w > 2.0) {
+        color += read_pair(v, p, v.pairs_2.xy) + read_pair(v, p, v.pairs_2.zw);
+    }
+    if (v.read.w > 4.0) {
+        color += read_pair(v, p, v.pairs_3.xy) + read_pair(v, p, v.pairs_3.zw);
+    }
+    return color;
 }

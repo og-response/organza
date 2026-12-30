@@ -148,6 +148,8 @@ A description of a node and its children, mounted once with `Ui::append`.
 - `.shadow(color: Color, offset: Point, blur: f32, spread: f32)` A soft shadow, as CSS `box-shadow`: the box moved by `offset`, grown by `spread` (negative shrinks it) and blurred by `blur`.
 - `.shadows(shadows: impl Into<Shadows>)` The shadows of the box, as CSS `box-shadow` with a list: the first is on top.
 - `.bg_gradient(angle_degrees: f32, from: Color, to: Color)` A linear gradient fill from `from` to `to`, as CSS: 0 degrees runs to the top, 90 to the right.
+- `.text_gradient(angle_degrees: f32, from: Color, to: Color)` Fills the letters of the element's own text, or its icon, with a linear gradient from `from` to `to`, as CSS does with `background-clip: text`.
+- `.backdrop_blur(radius: f32)` Blurs what the page draws behind the element, in its box and its rounded corners, as CSS `backdrop-filter: blur()`.
 - `.transition(timing: impl Into<Timing>)` Runs changes of paint over `timing`, such as hover paint.
 - `.enter_from(f: impl FnOnce(&mut Paint))` Starts the node from the paint `f` makes of its own, and moves it to its own paint with its transition.
 - `.animate(timing: impl Into<Timing>, f: impl FnMut(&mut Ui, NodeId, f32))` Calls `f` each frame with the position of `timing` from 0 to 1, from the node's first frame.
@@ -1332,6 +1334,8 @@ What a node draws of itself, apart from text. Has `Default`.
 - `.gradient: Option<Gradient>` The gradient fill, if any.
 - `.image: Option<ImageFill>` The image drawn over the background.
 - `.text_color: Option<Color>` The colour of the text and the icons of the node and of what is in it, in place of the one they inherit.
+- `.text_gradient: Option<Gradient>` The gradient that the node's own text or icon is filled with, in place of its colour.
+- `.backdrop_blur: f32` How much of what is drawn behind the node is blurred in its box, as the radius of CSS `backdrop-filter: blur()`, in logical pixels. 0 for none.
 - `.opacity: f32` The opacity, from 0 to 1.
 - `.transform: Transform` The transform of the node and its subtree.
 - `.lerp(&self, to: &Paint, t: f32) -> Paint` The paint a fraction `t` of the way to `to`: 0 is this paint, 1 is `to`.
