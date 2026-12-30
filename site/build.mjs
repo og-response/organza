@@ -304,7 +304,7 @@ const FOR = {
   "What costs what": "Which change draws, which one lays out.",
   "Memory at rest": "How a window gives its memory back.",
   "An allocator on Windows": "Why to choose your own, and how.",
-  "A smaller program file": "Five lines for an app that ships.",
+  "A smaller program file": "Settings for an app that ships.",
 };
 put("guide/index.html", {
   title: "Organza guide",

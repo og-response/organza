@@ -34,13 +34,20 @@ panic = "unwind"
 [profile.test.package."*"]
 opt-level = 1
 
-# What the guide gives for an app that ships.
+# What the guide gives for an app that ships: a small file, but for the two crates that work in each frame.
 [profile.ship]
 inherits = "release"
 debug = false
 strip = true
 lto = "fat"
 panic = "abort"
+opt-level = "z"
+
+[profile.ship.package.organza]
+opt-level = 2
+
+[profile.ship.package.organza-shell]
+opt-level = 2
 
 [profile.bench-size]
 inherits = "release"

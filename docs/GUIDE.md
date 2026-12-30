@@ -2642,24 +2642,54 @@ Cargo builds a release for a short build, not for a small file. An app that ship
 codegen-units = 1
 lto = "fat"
 strip = true
+panic = "abort"
+opt-level = "z"
+
+[profile.release.package.organza]
+opt-level = 2
+
+[profile.release.package.organza-shell]
+opt-level = 2
 ```
 
-The same two programs on a Mac, measured on 29 December 2026: `organza-perf`, with all its scenes, and a file browser of
-271 lines. The instructions are those of 600 frames of ScrollTable without a window.
+The last lines keep the two crates fast that work in each frame. An app with heavy work of its own gives its crate
+`opt-level = 3` in the same way. Two programs on a Mac, measured on 30 December 2026: `organza-perf`, with all its scenes,
+and the example `window`, a page of controls. The instructions are those of one frame without a window.
 
-| Settings | `organza-perf` | File browser | Instructions |
-| --- | --- | --- | --- |
-| Cargo's own | 2.72 MB | 2.23 MB | 499 million |
-| `codegen-units = 1`, thin `lto`, with symbols | 2.41 MB | 1.96 MB | 500 million |
-| The four lines above | 1.78 MB | 1.39 MB | 499 million |
-| The same with `opt-level = "s"` | 1.55 MB | 1.21 MB | 598 million |
+| Settings | `organza-perf` | `window` | Scroll a table | Trading: quotes |
+| --- | --- | --- | --- | --- |
+| Cargo's own | 2.81 MB | 2.57 MB | 0.77 million | 2.81 million |
+| The first three lines | 1.73 MB | 1.48 MB | 0.77 million | 2.81 million |
+| And `panic = "abort"` | 1.51 MB | 1.26 MB | 0.78 million | 2.85 million |
+| All of them | 1.22 MB | 1.05 MB | 0.86 million | 3.20 million |
 
-`panic = "abort"` is one more line for an app that does not catch panics. On 30 December it made a newer
-`organza-perf` with these settings 11 % smaller, 1.66 MB in place of 1.86 MB, and no slower. A panic then ends the
-program at once: nothing is dropped, and no other thread goes on.
+So the first four lines cost nothing but time to build, and the rest makes the CPU do 10 to 14 % more for a frame. With
+`panic = "abort"` a panic ends the program at once: nothing is dropped, no other thread goes on, and `catch_unwind`
+catches nothing. `strip = true` also takes the names out of a crash report: keep an unstripped build to read those.
 
-So the four lines cost nothing but time to build. `opt-level = "s"` saves a little more and makes the CPU do about
-20 % more work. `strip = true` also takes the names out of a crash report: keep an unstripped build to read those.
+On Linux the linker can leave out more. Put [`no-tables.ld`](../bench/no-tables.ld) next to the `Cargo.toml` of the
+workspace, and this into `.cargo/config.toml`:
+
+```toml
+[target.x86_64-unknown-linux-gnu]
+rustflags = [
+    "-C", "force-unwind-tables=no",
+    "-C", "link-arg=-Wl,-z,pack-relative-relocs",
+    "-C", "link-arg=-Wl,--icf=all",
+    "-C", "link-arg=-Wl,-O2",
+    "-C", "link-arg=-Wl,-z,noseparate-code",
+    "-C", "link-arg=-Wl,-T,no-tables.ld",
+]
+```
+
+Build with `cargo build --release --target x86_64-unknown-linux-gnu`: then the flags stay away from build scripts and
+macros. There `organza-perf` is 2.29 MB with the first four lines, 1.87 MB with all of them and these flags but the last,
+and 1.70 MB with the last too.
+
+- `pack-relative-relocs` makes a program that needs glibc 2.36 or newer, of August 2022. Leave it out for older systems.
+- `--icf=all` is of `lld`, which Rust uses on x86-64. Functions with the same code then have the same address.
+- `no-tables.ld` leaves out the tables for unwinding, so it goes only with `panic = "abort"`. A debugger or a profiler
+  cannot walk the stack of such a program.
 
 ## What costs what
 

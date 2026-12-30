@@ -68,6 +68,11 @@ jobs:
       - name: Organza
         if: matrix.part == 'scenes'
         run: |
+          if [ "$RUNNER_OS" = Linux ]; then
+            # What the guide gives for a smaller file on Linux.
+            export RUSTFLAGS="-C force-unwind-tables=no -C link-arg=-Wl,-z,pack-relative-relocs -C link-arg=-Wl,--icf=all \
+              -C link-arg=-Wl,-O2 -C link-arg=-Wl,-z,noseparate-code -C link-arg=-Wl,-T,$PWD/bench/no-tables.ld"
+          fi
           cargo build --profile ship --locked -p organza-perf
           # What fills the file, by the names in one that has them.
           mkdir -p "$RUNNER_TEMP/out"

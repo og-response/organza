@@ -26,6 +26,8 @@ and [ROADMAP.md](ROADMAP.md#done).
 - Eleven small widgets: `Theme::icon_button`, `Theme::text_area`, `Theme::card` with `Theme::group_box`, `Theme::divider`,
   `Theme::avatar`, `Theme::badge`, `Theme::key_cap`, `Theme::meter`, `Theme::skeleton`, `Theme::callout` and
   `Theme::empty_state`. `Tone` says what a badge or a callout is about. None asks for a frame at rest.
+- A program for shipping is smaller: 1.22 MB in place of 1.66 MB on macOS for `organza-perf`, and 1.70 MB in place of 2.49 MB
+  on Linux. The guide has the [settings](docs/GUIDE.md#a-smaller-program-file).
 - On macOS 14 and later a long animation wakes the program about once a frame, and not twice: Metal's own display link
   paces it.
 - Organza in a browser: new crate `organza-web`, which `organza-desktop` is when an app is built for `wasm32-wasip1`.
