@@ -5,14 +5,16 @@ description: Write native desktop apps in Rust with Organza, the GPU UI framewor
 
 # Organza
 
-A native UI framework for macOS, Windows and Linux, and new, for a browser, iOS and Android. You build a tree of nodes **once**. After that you change single nodes with
-setters, and only those are drawn again. There is no view function that runs again, no diff, no macro and no signal.
+A native UI framework for macOS, Windows and Linux, and new, for a browser, iOS and Android. Write a page as a function of its
+state, in a `View`: handlers change the state, `draw` runs again, and only the nodes that differ are changed. Under it lies a
+tree of nodes that stays, and setters such as `ui.set_text` change one of them directly. Use a setter where that is all there
+is to do, as for a progress that comes from a thread. There is no macro and no signal.
 
 In this folder, or under the same address if you read this on the web:
 
 - `references/api.md`: every public name with its signature and one sentence. **If it is not there, it does not exist.**
   Search it, do not read it whole: `grep -n "scroll" references/api.md`.
-- `references/recipes.md`: 26 whole pieces that compile: panes, form, dialog, menu, list with search, long list, table, tree,
+- `references/recipes.md`: 27 whole pieces that compile: a page from its state, panes, form, dialog, menu, list with search, long list, table, tree,
   number, date and combobox, command palette, thread, loading a file, timer, chart, tabs, toasts, popover and drawer, a card
   with people and what to show when there is none.
 - `assets/starter/`: a small finished app with a model, a page, tests and `--shot`. Copy it to begin a new one. Its `Cargo.toml`
@@ -20,8 +22,8 @@ In this folder, or under the same address if you read this on the web:
 
 ## How to work
 
-1. New app: copy `assets/starter`, rename it, and replace the model first, then the page. In an app that exists, find its
-   `sync` or its slots first.
+1. New app: copy `assets/starter`, rename it, and replace the model first, then the state, then `draw`. In an app that exists,
+   find its `draw`, or its `sync` and its slots, and go on in that way.
 2. Look for the piece in `recipes.md`. For each other method you want, `grep` its name in `api.md` before you write it. Names
    are near those of Tailwind and GPUI, but not all of them exist.
 3. `cargo check` after each part, not at the end.
@@ -32,72 +34,59 @@ In this folder, or under the same address if you read this on the web:
 ## The shape of an app
 
 ```rust
-use std::cell::RefCell;
-use std::rc::Rc;
-
-use organza::{Slot, Ui, div, text};
+use organza::{El, View, div, text};
 use organza_desktop::WindowOptions;
 use organza_widgets::Theme;
 
-#[derive(Clone)]
-struct Page {
-    count: Rc<RefCell<i32>>, // the data
+struct State {
+    count: i32,
     theme: Theme,
-    label: Slot, // a node that changes later
 }
 
-impl Page {
-    fn mount(&self, ui: &mut Ui) {
-        let (t, page) = (&self.theme, self.clone());
-        let add = t.primary_button("Add one").on_click(move |ui, _| {
-            *page.count.borrow_mut() += 1;
-            page.sync(ui);
-        });
-        let label = text("").text_size(32.).text_color(t.text).slot(&self.label);
-        let body = div().size_full().bg(t.background).flex_col().items_center().justify_center().gap(16.);
-        ui.append(ui.root(), body.child(label).child(add));
-        self.sync(ui);
-    }
-
-    /// Makes the page show the data.
-    fn sync(&self, ui: &mut Ui) {
-        if let Some(id) = self.label.get() {
-            ui.set_text(id, &self.count.borrow().to_string());
-        }
-    }
+/// The page for a state.
+fn draw(state: &State, view: &View<State>) -> El {
+    let t = &state.theme;
+    let add = t.primary_button("Add one").on_click(view.on(|s: &mut State| s.count += 1));
+    let count = text(state.count.to_string()).text_size(32.).text_color(t.text);
+    div().size_full().bg(t.background).flex_col().items_center().justify_center().gap(16.).child(count).child(add)
 }
 
 fn main() {
     let theme = if organza_desktop::dark_appearance() { Theme::dark() } else { Theme::light() };
     let options = WindowOptions { title: "Counter".into(), width: 320., height: 200., clear: theme.background, ..Default::default() };
     organza_desktop::run(options, move |ui| {
-        Page { count: Rc::default(), theme, label: Slot::default() }.mount(ui);
+        let page = View::new(State { count: 0, theme }, draw);
+        ui.append(ui.root(), page.el());
         Box::new(()) // or your own `impl App`, for keys that no node took and work before each frame
     });
 }
 ```
 
-- **Data** lives in `Rc<RefCell<…>>` in a `Page` that you clone into each handler. Keep the model in a file of its own that
-  knows nothing of windows.
-- **A `Slot`** gets the id of a node when it is mounted. Give one to each node that changes: `.slot(&self.label)`, then
-  `self.label.get()`.
-- **Change the data, then call `sync`.** Nothing on the screen changes by itself.
-- **A list** of up to 200 rows: `ui.clear_children(list)`, then `ui.append` for each row. Longer: `VirtualGrid`. A part of the
-  page that looks quite different for other data, such as a form for the chosen thing, is built again the same way.
-- **To show or hide** a node that stays: `ui.set_style(id, |s| s.display = Display::None)`, and `Display::Flex` or `Block` again
-  (`organza::style::Display`).
-- **Icons** are added to the `Ui` once: `let star = ui.add_icon(…)` in `mount`, before the page is built. Keep the `IconId`.
-- **Handlers** get `&mut Ui` and the id of the node: `|ui, id|`.
+- **The state** holds all that the page shows. Keep the model in a file of its own that knows nothing of windows.
+- **Handlers** come from the view: `view.on(|s| …)` for `on_click`, `view.on_value(|s, value| …)` for the `on_change` of a widget,
+  `view.on_text(|s, text| …)` for `on_change` and `on_submit` of a text input. Write the type, `|s: &mut State|`. From a timer,
+  `on_main` or a dialog: `let view = view.clone();`, then `view.update(ui, |s| …)`.
+- **A handler that needs the `Ui`** too, to open a dialog or a menu, is a plain closure: `move |ui, id| …`.
+- **Give each row of a list a key**: `div().key(item.id)`. Then the same item keeps its node, its focus and its place when
+  others come or go. Longer than 200 rows: `Theme::table`, `Theme::tree` or `VirtualGrid`.
+- **Show and hide** with `Option`: `.children(open.then(|| details(…)))`.
+- **A widget keeps what the user did** until the state says another value. When its `on_change` changes the state, the state has
+  the last word, so a value that `on_change` does not store jumps back.
+- **Outside of the state**: `theme.toasts()` is made once and cloned into `draw`. Icons are added to the `Ui` once,
+  `let star = ui.add_icon(…)`, before the page is built; put the `IconId` into the state.
+- **A `Slot`** gets the id of a node when it is mounted: `.slot(&s.field)`, then `s.field.get()`, for `ui.focus` and setters.
 
 ## What goes wrong most often
 
 | You see | Why | Do |
 | --- | --- | --- |
 | `expected f32, found integer` | lengths are `f32` | `.gap(8.)`, not `.gap(8)` |
-| The data changed, the window did not | no setter was called | end each change with `sync(ui)` |
+| The data changed, the window did not | it was changed outside of the state | change it with `view.on…` or `view.update` |
+| `type annotations needed` in a handler | the closure does not say what it gets | `view.on(\|s: &mut State\| …)` |
+| A widget jumps back to its old value | its `on_change` changed the state, but not the field that `draw` reads | store the value: `s.volume = v` |
 | A `VirtualGrid` shows old data | it fills a cell only when it moves | `grid.set_count(count)` after each change, also to the same count |
-| `already borrowed` panic | a `borrow_mut()` lives while `sync` borrows again | end the borrow first: `let ok = self.data.borrow_mut().add(x);`, then `sync` |
-| `closure may outlive` or a moved value | a handler is `'static` | `let page = self.clone();` before it, and `move` |
+| `already borrowed` panic | `view.update` or `view.read` inside another one of the same view | end the first one, then begin the next |
+| `closure may outlive` or a moved value | a handler is `'static` | copy or clone what it needs before it, and `move` |
 | Children lie under each other, `gap` does nothing | `div()` is a block, as in CSS | `.flex_col()` or `.flex_row()` first |
 | A list does not scroll, or pushes the rest out | its height is not limited | `.flex_1().min_h_0()` on the scroll area, in a `flex_col` of a fixed height |
 | Long text pushes its neighbours out | a flex child is at least as wide as its content | `.flex_1().min_w_0().truncate()` |
@@ -107,8 +96,9 @@ fn main() {
 | `.text_color(…)` on a button does nothing | its label has a colour of its own | `Theme { text: t.danger, ..t.clone() }.button(…)` |
 | The chosen row loses its colour under the pointer | `hover_bg` covers it | no `hover_bg` on the chosen row |
 | A disabled button looks as before | `disabled` changes what it does, not its look | `.disabled(true).opacity(0.5)` |
-| The keyboard focus is lost after a click in a list | the row was built again | `ui.focus_visible(new_row)` if `ui.used_keyboard()` |
-| A new `Theme` changes nothing | a widget keeps the colours it was made with | build the page again |
+| The keyboard focus is lost, or stays on the wrong row, when a list changes | rows are matched in their order | `.key(item.id)` on each row |
+| A new `Theme` changes nothing | a widget keeps the colours it was made with | keep the theme in the state |
+| Size or colour on `view.el()` does nothing | it stands for what `draw` returns | style the element in `draw` |
 | The window freezes | slow work in a handler | a thread, and `on_main` to come back |
 | The processor is busy at rest | `request_frame` in every frame | `transition`, `animate`, or `ui.after(id, wait, f)` for a timer |
 
@@ -142,8 +132,7 @@ outlives its widget: the next one built from it shows the same. `Value::set` and
 that tells only of what the user did.
 
 Not there: time fields, a colour picker, cells of a table that are widgets or that are edited, selecting several rows, dragging
-the items of a tree, charts, a code editor, submenus, a second window, a web, iOS or Android version.
-Nor does the system say when light turns to dark while the app runs: read
+the items of a tree, charts, a code editor and submenus. Nor does the system say when light turns to dark while the app runs: read
 `dark_appearance()` at the start. Say so when someone asks for one of these.
 
 ## A page that looks right

@@ -14,7 +14,7 @@ fn main() {}
 
 #[cfg(target_os = "macos")]
 mod pictures {
-    use std::cell::{Cell, RefCell};
+    use std::cell::RefCell;
     use std::f32::consts::TAU;
     use std::path::Path;
     use std::rc::Rc;
@@ -22,8 +22,8 @@ mod pictures {
 
     use organza::{
         App, Canvas, Color, EditCommand, El, Event, FONT_BOLD, FONT_SEMIBOLD, Fit, FrameInfo, GridCell, GridShape,
-        Icon, Image, ImageId, Key, Menu, MenuItem, NodeId, Point, Role, Slot, Track, Ui, VirtualGrid, VirtualList,
-        canvas, div, icon, icons, img, point, rgb, rgba, rich_text, span, text,
+        Icon, Image, ImageId, Key, Menu, MenuItem, NodeId, Point, Role, Slot, Track, Ui, View, VirtualGrid,
+        VirtualList, canvas, div, icon, icons, img, point, rgb, rgba, rich_text, span, text,
     };
     use organza_macos::{Headless, WindowOptions, load_image};
     use organza_markdown::{MarkdownStyle, MarkdownView};
@@ -692,23 +692,26 @@ mod pictures {
     // end
 
     // sample: counter
-    fn counter(ui: &mut Ui, theme: &Theme) {
-        let count = Rc::new(Cell::new(0));
-        let label = Slot::default();
-        let page = div()
+    struct Counter {
+        count: i32,
+        theme: Theme,
+    }
+
+    fn draw(state: &Counter, view: &View<Counter>) -> El {
+        let theme = &state.theme;
+        let add = view.on(|state: &mut Counter| state.count += 1);
+        div()
             .size_full()
             .flex_col()
             .items_center()
             .justify_center()
             .gap(16.)
-            .child(text("0").text_size(48.).text_color(theme.text).slot(&label))
-            .child(theme.primary_button("Add one").on_click(move |ui, _| {
-                count.set(count.get() + 1);
-                if let Some(id) = label.get() {
-                    ui.set_text(id, &count.get().to_string());
-                }
-            }));
-        ui.append(ui.root(), page);
+            .child(text(state.count.to_string()).text_size(48.).text_color(theme.text))
+            .child(theme.primary_button("Add one").on_click(add))
+    }
+
+    fn counter(ui: &mut Ui, theme: Theme) {
+        ui.append(ui.root(), View::new(Counter { count: 0, theme }, draw).el());
     }
     // end
 
@@ -1008,7 +1011,7 @@ mod pictures {
             write(dir, &named("virtual-list"), (400., 240.), clear, |ui| Box::new(Inbox::new(ui, theme.clone())));
             write(dir, &named("virtual-grid"), (420., 240.), clear, |ui| Box::new(Shelf::new(ui, theme.clone())));
             write(dir, &named("counter"), (320., 200.), clear, |ui| {
-                counter(ui, t);
+                counter(ui, theme.clone());
                 Box::new(())
             });
         }

@@ -60,6 +60,8 @@ pub(crate) struct Input {
     pub enter_submits: bool,
     pub on_change: Option<Handler>,
     pub on_submit: Option<Handler>,
+    /// Whether `on_change` changed the state of a view. The text that the view describes next is the app's answer.
+    pub heard: bool,
     /// How far the text is scrolled, in logical pixels: left for a single
     /// line, up for several lines. It stays within [`max_scroll`].
     pub scroll: Point,
@@ -102,6 +104,7 @@ pub(crate) fn input_parts(spec: InputSpec, now: Instant) -> (El, Box<Input>) {
         enter_submits: spec.enter_submits,
         on_change: spec.on_change,
         on_submit: spec.on_submit,
+        heard: false,
         scroll: Point::default(),
         revealed_for: Size::default(),
         goal_x: None,
@@ -383,6 +386,7 @@ impl Ui {
     /// the input has no selection or none is focused. Select all without a
     /// focused input selects the whole region that has a selection.
     pub fn edit(&mut self, command: EditCommand) -> bool {
+        self.catch_up();
         self.key_last = true;
         let host = self.focused_host();
         let selecting = host != NONE && self.input_of(host).edit.is_selecting();
@@ -622,7 +626,7 @@ impl Ui {
 
     /// The laid-out field of the input at `host`, ready for caret queries.
     fn caret_map(&mut self, host: u32) -> CaretMap {
-        self.layout();
+        self.lay_out();
         let Ui { nodes, text, shapes, frame, work, .. } = self;
         let field = nodes[host as usize].children[0];
         let node = &mut nodes[field as usize];
@@ -754,7 +758,7 @@ impl Ui {
         self.restart_blink(host);
         self.sync_field(host);
         if text_changed {
-            self.fire(host, |i| &mut i.on_change);
+            self.tell_change(host);
         }
         true
     }
@@ -769,6 +773,36 @@ impl Ui {
         };
         self.clipboard.write(&text);
         true
+    }
+
+    /// Calls `on_change` of the input at `host`, and notes whether that changed the state of a view.
+    fn tell_change(&mut self, host: u32) {
+        let id = self.id(host);
+        let heard = self.changes_view(|ui| ui.fire(host, |i| &mut i.on_change));
+        if heard && let Some(input) = self.resolve(id).and_then(|n| self.nodes[n as usize].input.as_deref_mut()) {
+            input.heard = true;
+        }
+    }
+
+    /// Puts the text of a description in the input `id`, when it has another one. The caret stays before what it was
+    /// before, or else at its place in the text.
+    pub(crate) fn answer_input(&mut self, id: NodeId, text: &str) {
+        let Some(input) = self.input_host(id).map(|host| self.input_of(host)) else { return };
+        let text = one_line(text, input.multiline);
+        let (was, caret) = (&input.edit.text, input.edit.head);
+        if *was == *text {
+            return;
+        }
+        let caret = if text.len() != was.len() && text.ends_with(&was[caret..]) {
+            text.len() - (was.len() - caret)
+        } else {
+            (0..=caret.min(text.len())).rev().find(|&at| text.is_char_boundary(at)).unwrap_or(0)
+        };
+        let all = caret == text.len();
+        self.set_input_text(id, &text);
+        if !all {
+            self.set_input_selection(id, caret..caret);
+        }
     }
 
     /// Calls the handler that `which` picks out of the input at `host`, if it

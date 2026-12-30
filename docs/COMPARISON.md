@@ -195,7 +195,7 @@ Each point is in the tables above.
 - Eased transitions between hover, pressed and focus paints are one call. No equivalent was found in GPUI.
 - Elements can be scaled, turned and translated. Hit testing follows the transform. GPUI has transforms only for SVG and paths.
 - The core forbids `unsafe` code.
-- The tree is changed in place with setters, with no view that renders again.
+- A page is described by its state, as in GPUI, or its tree is changed in place with setters, where no view renders again.
 - The focus returns to its place when a modal overlay closes.
 
 ## Where GPUI is ahead

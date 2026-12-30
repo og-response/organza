@@ -5,6 +5,8 @@ use std::rc::{Rc, Weak};
 
 use organza::Ui;
 
+use crate::callback::Callback;
+
 /// A widget that shows a value of type `T`.
 pub(crate) trait Show<T> {
     /// Shows `value`, on the screen and to screen readers. It calls no `on_change`.
@@ -32,6 +34,12 @@ pub struct Value<T>(Rc<Held<T>>);
 
 struct Held<T> {
     now: Cell<T>,
+    /// The value that the widget was last described with.
+    described: Cell<T>,
+    /// Whether the app changed its state when it heard of the user's change. What the view draws next is its answer.
+    heard: Cell<bool>,
+    /// Whether a widget made it, from a plain value. One that the app made belongs to one widget and not to a place.
+    plain: bool,
     /// Makes a value one that the widget can show.
     clean: Cell<fn(T) -> T>,
     /// The widget. Its handlers keep it alive, so it goes with its nodes.
@@ -41,7 +49,18 @@ struct Held<T> {
 impl<T: Copy + PartialEq + 'static> Value<T> {
     /// A value that starts at `initial`.
     pub fn new(initial: T) -> Value<T> {
-        Value(Rc::new(Held { now: Cell::new(initial), clean: Cell::new(|v| v), shown_by: RefCell::new(None) }))
+        Value::made(initial, false)
+    }
+
+    fn made(initial: T, plain: bool) -> Value<T> {
+        Value(Rc::new(Held {
+            now: Cell::new(initial),
+            described: Cell::new(initial),
+            heard: Cell::new(false),
+            plain,
+            clean: Cell::new(|v| v),
+            shown_by: RefCell::new(None),
+        }))
     }
 
     /// The value now, also after the user changed it.
@@ -75,10 +94,67 @@ impl<T: Copy + PartialEq + 'static> Value<T> {
         self
     }
 
-    /// Shows the value in `widget` from now on.
+    /// Shows the value in `widget`, just made with it, from now on.
     pub(crate) fn shown_by<W: Show<T> + 'static>(&self, widget: &Rc<W>) {
+        self.0.described.set(self.get());
+        self.show_in(widget);
+    }
+
+    fn show_in<W: Show<T> + 'static>(&self, widget: &Rc<W>) {
         let widget: Rc<dyn Show<T>> = widget.clone();
         *self.0.shown_by.borrow_mut() = Some(Rc::downgrade(&widget));
+    }
+
+    /// Tells the app of the user's change to `now`, which the widget shows already.
+    pub(crate) fn tell<A>(&self, ui: &mut Ui, on_change: &Callback<A>, now: A) {
+        if on_change.call(ui, now) {
+            self.0.heard.set(true);
+        }
+    }
+
+    /// Whether the widget of this value can go on as the one with `next`.
+    pub(crate) fn fits(&self, next: &Value<T>) -> bool {
+        Rc::ptr_eq(&self.0, &next.0) || self.0.plain && next.0.plain
+    }
+
+    /// Goes on as `next`, with which a view has drawn `widget` again. The value is that of `next` when the last
+    /// description had another one, or when the app has answered to the user, and else it stays what the user made of it. With `anew` the description says other
+    /// things than the last one of what shows the value, so it is shown again.
+    pub(crate) fn go_on<W: Show<T> + 'static>(&self, ui: &mut Ui, widget: &Rc<W>, next: &Value<T>, anew: bool) {
+        self.show_in(widget);
+        let described = next.0.described.get();
+        let other = self.0.described.replace(described) != described;
+        let changed = (self.0.heard.take() || other) && self.put(described);
+        if changed || anew && self.get() != described {
+            widget.show(ui, self.get());
+        }
+    }
+}
+
+/// What the app gave to a widget apart from its value, such as the theme. A view may give it other ones.
+pub(crate) struct Given<T>(RefCell<Rc<T>>);
+
+impl<T> Given<T> {
+    pub(crate) fn new(given: T) -> Given<T> {
+        Given(RefCell::new(Rc::new(given)))
+    }
+
+    pub(crate) fn get(&self) -> Rc<T> {
+        self.0.borrow().clone()
+    }
+
+    /// Takes what `next` has.
+    pub(crate) fn take(&self, next: &Given<T>) {
+        self.0.replace(next.get());
+    }
+
+    /// Takes what `next` has, and returns whether that is another one.
+    pub(crate) fn go_on(&self, next: &Given<T>) -> bool
+    where
+        T: PartialEq,
+    {
+        let next = next.get();
+        *next != *self.0.replace(next.clone())
     }
 }
 
@@ -90,7 +166,7 @@ impl<T> Clone for Value<T> {
 
 impl<T: Copy + PartialEq + 'static> From<T> for Value<T> {
     fn from(initial: T) -> Value<T> {
-        Value::new(initial)
+        Value::made(initial, true)
     }
 }
 

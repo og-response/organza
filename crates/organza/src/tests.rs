@@ -734,7 +734,16 @@ fn incremental_frames_match_a_full_rebuild() {
         let mut angles = Rng(seed.wrapping_mul(0xA076_1D64_78BD_642F));
         // And the nodes turned off and on.
         let mut switches = Rng(seed.wrapping_mul(0xE703_7ED1_A0B4_28DB));
+        // On every third seed a part of the page is a view, and its state changes between the edits.
+        let mut states = Rng(seed.wrapping_mul(0x8EBC_6AF0_9C88_C6E3) | 1);
+        let view = (seed % 3 == 0).then(|| crate::view_tests::random_view(&mut states, true));
+        if let Some(view) = &view {
+            ui.append(ui.root(), view.el());
+        }
         for step in 0..40 {
+            if let Some(view) = view.as_ref().filter(|_| states.below(3) == 0) {
+                crate::view_tests::change_random_view(view, &mut ui, &mut states);
+            }
             if switches.below(3) == 0 {
                 let all = all_nodes(&ui);
                 ui.set_disabled(all[switches.below(all.len())], switches.below(3) != 0);

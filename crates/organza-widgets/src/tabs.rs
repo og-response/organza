@@ -30,6 +30,7 @@ impl Theme {
         let (labels, lines, bodies) = (slots(), slots(), slots());
         let look = [(self.muted, Color::TRANSPARENT), (self.text, self.accent)];
         let choice = Choice::new(
+            self,
             titles.len(),
             held,
             {
@@ -77,7 +78,7 @@ impl Theme {
                 .when(i != chosen, El::hidden)
                 .child(page)
         });
-        div().flex_col().min_w_0().child(row).children(pages)
+        choice.root(div().flex_col().min_w_0().child(row).children(pages))
     }
 }
 

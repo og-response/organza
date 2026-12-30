@@ -1,13 +1,14 @@
 //! Checkboxes and switches: two-state controls that share their click handling.
 
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
 
 use organza::style::Display;
-use organza::{AccessValue, Canvas, Color, Cursor, El, Role, Slot, Ui, canvas, div, point, text};
+use organza::{AccessValue, Canvas, Color, Cursor, El, Lasting, Local, Role, Slot, Ui, canvas, div, point, text};
 
 use crate::callback::Callback;
-use crate::value::Show;
+use crate::value::{Given, Show};
 use crate::{Theme, Value};
 
 /// The check mark's stroke width, in logical pixels.
@@ -40,7 +41,7 @@ impl Theme {
         let (surface, edge, accent, ink) = (self.surface, self.border, self.accent, self.on_accent);
         let show = {
             let (boxed, mark) = (boxed.clone(), mark.clone());
-            move |ui: &mut Ui, on: bool| {
+            move |ui: &mut Ui, on: bool, _: bool| {
                 if let Some(b) = boxed.get() {
                     ui.set_paint(b, |p| {
                         p.bg = if on { accent } else { surface };
@@ -63,9 +64,10 @@ impl Theme {
             .border_color(if on { accent } else { edge })
             .bg(if on { accent } else { surface })
             .child(check);
-        let toggle = Toggle::new(value, show, on_change);
+        let toggle = Toggle::new(self, value, show, on_change);
         let row = div()
-            .slot(&toggle.root)
+            .local(&toggle)
+            .slot(&toggle.get().root)
             .role(Role::CheckBox)
             .access_value(AccessValue::Toggled(on))
             .focusable()
@@ -76,7 +78,7 @@ impl Theme {
             .rounded(self.radius)
             .child(box_el)
             .child(text(label).text_size(self.text_size).text_color(self.text))
-            .on_click(move |ui, _| toggle.flip(ui));
+            .on_click(move |ui, _| toggle.get().flip(ui));
         row.focus_ring(self.focus, 2., 2.)
     }
 
@@ -91,14 +93,19 @@ impl Theme {
         let (on_fill, off_fill, puck) = (self.accent, self.border, self.surface);
         let show = {
             let (track, knob) = (track.clone(), knob.clone());
-            move |ui: &mut Ui, on: bool| {
+            move |ui: &mut Ui, on: bool, moves: bool| {
                 if let (Some(t), Some(k)) = (track.get(), knob.get()) {
-                    let to = if on { on_fill } else { off_fill };
-                    let from = ui.paint(t).map_or(to, |p| p.bg);
+                    let (to, other) = if on { (on_fill, off_fill) } else { (off_fill, on_fill) };
+                    // A view that draws the switch again has painted the pill already.
+                    let from = ui.paint(t).map(|p| p.bg).filter(|&bg| bg != to).unwrap_or(other);
+                    ui.set_paint(k, |p| p.transform.translate = point(if on { TRAVEL } else { 0. }, 0.));
+                    if !moves {
+                        ui.stop_animation(k);
+                        return ui.set_bg(t, to);
+                    }
                     // Not a transition of the pill, which would ease the ring of its focus too. The
                     // animation is on the knob, so that the pill's own is left to the app.
                     ui.animate(k, EASE, move |ui, _, at| ui.set_bg(t, from.lerp(to, at)));
-                    ui.set_paint(k, |p| p.transform.translate = point(if on { TRAVEL } else { 0. }, 0.));
                 }
             }
         };
@@ -109,9 +116,10 @@ impl Theme {
             .bg(puck)
             .translate(if on { TRAVEL } else { 0. }, 0.)
             .transition(EASE);
-        let toggle = Toggle::new(value, show, on_change);
+        let toggle = Toggle::new(self, value, show, on_change);
         div()
-            .slot(&toggle.root)
+            .local(&toggle)
+            .slot(&toggle.get().root)
             .slot(&track)
             .role(Role::Switch)
             .access_value(AccessValue::Toggled(on))
@@ -128,7 +136,7 @@ impl Theme {
             .bg(if on { on_fill } else { off_fill })
             .focus_ring(self.focus, 2., 0.)
             .child(puck_el)
-            .on_click(move |ui, _| toggle.flip(ui))
+            .on_click(move |ui, _| toggle.get().flip(ui))
     }
 }
 
@@ -136,16 +144,31 @@ impl Theme {
 struct Toggle<S> {
     value: Value<bool>,
     root: Slot,
-    /// Draws the widget on or off.
-    draw: S,
+    theme: Given<Theme>,
+    /// Whether it is drawn on.
+    drawn: Cell<bool>,
+    /// Draws the widget on or off, and says whether it was the other way.
+    draw: RefCell<S>,
     on_change: Callback<bool>,
 }
 
-impl<S: Fn(&mut Ui, bool) + 'static> Toggle<S> {
-    fn new(value: Value<bool>, draw: S, on_change: impl FnMut(&mut Ui, bool) + 'static) -> Rc<Toggle<S>> {
-        let toggle = Rc::new(Toggle { value, root: Slot::default(), draw, on_change: Callback::new(on_change) });
+impl<S: Fn(&mut Ui, bool, bool) + 'static> Toggle<S> {
+    fn new(
+        theme: &Theme,
+        value: Value<bool>,
+        draw: S,
+        on_change: impl FnMut(&mut Ui, bool) + 'static,
+    ) -> Local<Rc<Toggle<S>>> {
+        let toggle = Rc::new(Toggle {
+            theme: Given::new(theme.clone()),
+            drawn: Cell::new(value.get()),
+            value,
+            root: Slot::default(),
+            draw: RefCell::new(draw),
+            on_change: Callback::new(on_change),
+        });
         toggle.value.shown_by(&toggle);
-        toggle
+        Local::of(&toggle)
     }
 
     /// Flips the value for the user, shows it and calls `on_change` with it.
@@ -153,16 +176,33 @@ impl<S: Fn(&mut Ui, bool) + 'static> Toggle<S> {
         let on = !self.value.get();
         self.value.put(on);
         self.show(ui, on);
-        self.on_change.call(ui, on);
+        self.value.tell(ui, &self.on_change, on);
     }
 }
 
-impl<S: Fn(&mut Ui, bool)> Show<bool> for Toggle<S> {
+impl<S: Fn(&mut Ui, bool, bool) + 'static> Lasting for Toggle<S> {
+    fn fits(&self, next: &Self) -> bool {
+        self.value.fits(&next.value)
+    }
+
+    fn go_on(self: &Rc<Self>, ui: &mut Ui, next: &Rc<Self>) {
+        self.on_change.go_on(&next.on_change);
+        self.draw.swap(&next.draw);
+        let anew = self.theme.go_on(&next.theme);
+        self.value.go_on(ui, self, &next.value, anew);
+        if anew && self.drawn.get() == self.value.get() {
+            // What moves just now goes on in the old colours.
+            self.show(ui, self.value.get());
+        }
+    }
+}
+
+impl<S: Fn(&mut Ui, bool, bool)> Show<bool> for Toggle<S> {
     fn show(&self, ui: &mut Ui, on: bool) {
         if let Some(root) = self.root.get() {
             ui.set_access(root, |a| a.value = AccessValue::Toggled(on));
         }
-        (self.draw)(ui, on);
+        (self.draw.borrow())(ui, on, self.drawn.replace(on) != on);
     }
 }
 

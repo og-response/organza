@@ -9,6 +9,10 @@ All notable changes to Organza are listed here. The format follows
 The first public release. What it has is in [README.md](README.md#what-it-has)
 and [ROADMAP.md](ROADMAP.md#done).
 
+- A page that follows from its state: `View`, whose `draw` describes a part of the page, and `View::on`, `on_value`, `on_text`
+  and `update`, which change the state. Only the nodes that differ are changed. New for that: `El::key` for the rows of a list,
+  `Local` with `El::local` for what a widget remembers, `Lasting` with `Local::of` and `El::keep_children` for larger widgets,
+  and `Ui::changes_view`. All widgets go on where they were when a view draws them again. The setters stay as they are.
 - Text that is not in an input can be selected with the mouse and copied: `El::selectable`, `El::unselectable`,
   `Ui::selected_text`, `Ui::select_text`, `Ui::clear_text_selection`, `Ui::copy_text`.
 - Eight more widgets: `Theme::tabs`, `Theme::segmented`, `Theme::radio_group`, `Theme::progress` with `Theme::spinner`,

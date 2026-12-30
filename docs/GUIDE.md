@@ -158,6 +158,106 @@ For `on_key` and `on_press`, the first handler that returns true stops the later
 one has removed the node. `Ui::set_on_click` and `Ui::set_on_scroll` replace all
 the handlers of their kind.
 
+## A page that follows from its state
+
+A counter that names its label and changes it is short. A page on which many parts depend on the same data is easier to get
+right with a `View`: you describe the page for a state, handlers change the state, and Organza finds the nodes that differ.
+
+```rust
+use organza::{El, View, div, text};
+use organza_macos::WindowOptions;
+use organza_widgets::Theme;
+
+#[derive(Default)]
+struct State {
+    count: i32,
+    twice: bool,
+}
+
+fn draw(state: &State, view: &View<State>) -> El {
+    let theme = Theme::light();
+    let add = view.on(|s: &mut State| s.count += if s.twice { 2 } else { 1 });
+    div()
+        .size_full()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .gap(16.)
+        .child(text(state.count.to_string()).text_size(32.).text_color(theme.text))
+        .child(theme.button(if state.twice { "Add two" } else { "Add one" }).on_click(add))
+        .child(theme.checkbox("Two at once", state.twice, view.on_value(|s: &mut State, on| s.twice = on)))
+}
+
+fn main() {
+    let options = WindowOptions { title: "Counter".into(), width: 320., height: 200., ..Default::default() };
+    organza_macos::run(options, |ui| {
+        ui.append(ui.root(), View::new(State::default(), draw).el());
+        Box::new(())
+    });
+}
+```
+
+`View::el` is the element to put into a page. Handlers come from the view that `draw` gets:
+
+| | For | Example |
+| --- | --- | --- |
+| `view.on(\|s\| …)` | `on_click` and what else says no more than that it happened | `.on_click(view.on(\|s: &mut State\| s.count += 1))` |
+| `view.on_value(\|s, value\| …)` | the `on_change` of a widget | `theme.slider(s.volume, view.on_value(\|s: &mut State, v\| s.volume = v))` |
+| `view.on_text(\|s, text\| …)` | `on_change` and `on_submit` of a text input | `.on_change(view.on_text(\|s: &mut State, t\| s.name = t.into()))` |
+| `view.update(ui, \|s\| …)` | any other place, such as a timer or `on_main` | `view.update(ui, \|s\| s.files = files)` |
+
+`View::read` reads the state. The changes are shown before the next frame or event, and many changes in a row draw the page
+once. A page of 1000 nodes is described and compared in 0.1 to 0.15 ms on an M5 Max, and then only the nodes that differ
+are laid out and painted.
+
+What stays when the page is drawn again:
+
+- **A node is the same node** as long as its kind and place among its siblings are the same. It keeps its focus, its
+  scroll position and its running transitions. Give the rows of a list a `key`, so that they stay the same when rows come,
+  go or move: `div().key(file.id)`.
+- **What the user did to a widget** stays until the state says another value: the pages of `theme.tabs(…, 0, |_, _| {})` turn
+  without a field in the state. If `on_change` changes the state, then the state has the last word: the widget shows what
+  `draw` says, also if that is not what the user chose. The same holds for a text input, so a field that takes capitals only
+  is `view.on_text(|s, t| s.code = t.to_uppercase())`. Its caret stays where it was.
+- **What a handler changed by hand**, with `ui.set_bg` for example, stays until the description of that part changes.
+
+Good to know:
+
+- A `View` may be a part of a page, and may hold others: a change draws only the view whose state changed. That is the
+  way to keep a part that changes often apart from a large page.
+- Style the element that `draw` returns. `View::el` takes only a `slot` and a `key`.
+- A view belongs to the page of one window. For two windows make two views that share their data in an `Rc`.
+- Make a handle such as `theme.toasts()` once, outside of `draw`, and clone it in. A `theme.table` or `theme.tree` may be made
+  in `draw`: it keeps the selection, the widths and its place, and shows the new rows.
+- For 100,000 rows use a [list](#lists), a table or a tree. `draw` describes everything that it returns.
+
+A widget of your own that remembers something, such as whether it is open, keeps it in a `Local`. The state of the page need
+not know about it:
+
+```rust
+use organza::style::Display;
+use organza::{El, Local, Slot, Ui, div, text};
+use organza_widgets::Theme;
+
+fn details(theme: &Theme, title: &str, body: &str) -> El {
+    let (open, line) = (Local::new(false), Slot::default());
+    let toggle = {
+        let (open, line) = (open.clone(), line.clone());
+        move |ui: &mut Ui, _| {
+            open.set(!open.get());
+            if let Some(line) = line.get() {
+                ui.set_style(line, |s| s.display = if open.get() { Display::Block } else { Display::None });
+            }
+        }
+    };
+    let body = text(body).text_color(theme.muted).slot(&line).hidden();
+    div().local(&open).flex_col().child(theme.button(title).on_click(toggle)).child(body)
+}
+```
+
+`Local` goes on as long as it starts at the same value. A widget with more state implements `Lasting` and uses `Local::of`: it
+is told of each new description, and may close what it has opened when it is gone.
+
 ## Layout
 
 A node lays out its children as a block by default. `flex`, `flex_row` and

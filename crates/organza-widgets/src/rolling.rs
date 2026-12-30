@@ -5,9 +5,9 @@ use std::rc::{Rc, Weak};
 use std::time::Duration;
 
 use organza::style::LengthPercentageAuto;
-use organza::{Color, El, NodeId, Role, Slot, Ui, div, text};
+use organza::{Color, El, Lasting, Local, NodeId, Role, Slot, Ui, div, text};
 
-use crate::value::Show;
+use crate::value::{Given, Show};
 use crate::{Theme, Value};
 
 /// How long the digits take to their new places.
@@ -135,8 +135,10 @@ fn parts(shown: &str) -> Vec<Part> {
 /// The state of a rolling number.
 struct Rolling {
     value: Value<f64>,
-    format: Box<dyn Fn(f64) -> String>,
+    format: Given<Box<dyn Fn(f64) -> String>>,
     last: Cell<f64>,
+    /// What the number says.
+    shown: RefCell<String>,
     root: Slot,
     parts: RefCell<Vec<Part>>,
     /// Itself, for the animation.
@@ -194,12 +196,28 @@ impl Rolling {
     }
 }
 
+impl Lasting for Rolling {
+    fn fits(&self, next: &Self) -> bool {
+        self.value.fits(&next.value)
+    }
+
+    fn go_on(self: &Rc<Self>, ui: &mut Ui, next: &Rc<Self>) {
+        self.format.take(&next.format);
+        self.value.go_on(ui, self, &next.value, false);
+        let value = self.value.get();
+        if (self.format.get())(value) != *self.shown.borrow() {
+            self.show(ui, value);
+        }
+    }
+}
+
 impl Show<f64> for Rolling {
     fn show(&self, ui: &mut Ui, value: f64) {
         let Some(root) = self.root.get() else { return };
         let forward = value >= self.last.replace(value);
-        let shown = (self.format)(value);
+        let shown = (self.format.get())(value);
         self.change(ui, root, &shown, forward);
+        self.shown.replace(shown.clone());
         ui.set_access(root, |a| a.label = Some(shown));
         if ui.reduced_motion() {
             ui.stop_animation(root);
@@ -237,15 +255,19 @@ impl Theme {
         let rolling = Rc::new_cyclic(|me| Rolling {
             last: Cell::new(value.get()),
             value,
-            format: Box::new(format),
+            format: Given::new(Box::new(format)),
             root: Slot::default(),
             parts: RefCell::new(parts(&shown)),
+            shown: RefCell::new(shown.clone()),
             me: me.clone(),
         });
         rolling.value.shown_by(&rolling);
         let parts: Vec<El> = rolling.parts.borrow().iter().map(Part::el).collect();
+        let (root, rolling) = (rolling.root.clone(), Local::of(&rolling));
         div()
-            .slot(&rolling.root)
+            .local(&rolling)
+            .keep_children()
+            .slot(&root)
             .role(Role::Text)
             .access_label(shown)
             .flex_row()

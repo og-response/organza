@@ -5,7 +5,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use organza::style::{Dimension, Display};
-use organza::{AccessValue, Canvas, Color, El, NodeId, Role, Slot, Ui, canvas, div, point};
+use organza::{AccessValue, Canvas, Color, El, Lasting, Local, NodeId, Role, Slot, Ui, canvas, div, point};
 
 use crate::value::Show;
 use crate::{Theme, Value};
@@ -24,8 +24,19 @@ const LOOK: Duration = Duration::from_secs(1);
 
 /// The state of a bar.
 struct Bar {
+    value: Value<f32>,
     root: Slot,
     fill: Slot,
+}
+
+impl Lasting for Bar {
+    fn fits(&self, next: &Self) -> bool {
+        self.value.fits(&next.value)
+    }
+
+    fn go_on(self: &Rc<Self>, ui: &mut Ui, next: &Rc<Self>) {
+        self.value.go_on(ui, self, &next.value, false);
+    }
 }
 
 impl Show<f32> for Bar {
@@ -50,8 +61,9 @@ impl Theme {
     pub fn progress(&self, value: impl Into<Value<f32>>) -> El {
         let held = value.into().cleaned(|v| if v.is_nan() { 0. } else { v.clamp(0., 1.) });
         let value = held.get();
-        let bar = Rc::new(Bar { root: Slot::default(), fill: Slot::default() });
+        let bar = Rc::new(Bar { value: held.clone(), root: Slot::default(), fill: Slot::default() });
         held.shown_by(&bar);
+        let shared = Local::of(&bar);
         let fill = div()
             .slot(&bar.fill)
             .h_full()
@@ -59,6 +71,7 @@ impl Theme {
             .bg(self.accent)
             .style(|s| s.size.width = Dimension::Percent(value));
         div()
+            .local(&shared)
             .slot(&bar.root)
             .role(Role::Progress)
             .access_value(share(value))
@@ -70,7 +83,7 @@ impl Theme {
             .bg(self.border)
             .child(fill)
             // A bar does not scroll, so this is never called. It keeps the bar's state as long as its node.
-            .on_scroll_metrics(move |_, _, _| _ = &bar)
+            .on_scroll_metrics(move |_, _, _| _ = &shared)
     }
 
     /// A wheel of twelve spokes that turns while something goes on, 20 px wide

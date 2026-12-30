@@ -13,9 +13,9 @@ Organza keeps the tree of your page and knows which part of it you touched. It w
 - **4 µs** of a frame for each row that scrolls into a list of 100,000
 - **0 frames** when nothing changes
 
-## Build the page once, then change it
+## Say how the page looks, and change the state
 
-You make a tree of elements and keep hold of the ones that will change. A click sets a text. No view function runs again, and nothing is compared.
+`draw` describes the page for a state. A click changes the state, and Organza changes only the nodes that differ: a page of 1000 is described and compared in about 0.1 ms. Where that is too much, a setter changes one node directly.
 
 {{counter}}
 

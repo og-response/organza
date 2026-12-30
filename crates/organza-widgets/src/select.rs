@@ -6,14 +6,14 @@ use std::rc::Rc;
 
 use organza::style::Display;
 use organza::{
-    AccessValue, Anchor, AnchorAlign, Canvas, Color, Cursor, El, Key, NodeId, Overlay, Role, Slot, Ui, canvas, div,
-    point, text,
+    AccessValue, Anchor, AnchorAlign, Canvas, Color, Cursor, El, Key, Lasting, Local, NodeId, Overlay, Role, Slot, Ui,
+    canvas, div, point, text,
 };
 
 use crate::callback::Callback;
 use crate::outline::{move_focus, outlined};
 use crate::toggle::check_mark;
-use crate::value::Show;
+use crate::value::{Given, Show};
 use crate::{Theme, Value};
 
 /// The field's width. The menu is as wide.
@@ -33,8 +33,8 @@ const LABEL_ARROW_GAP: f32 = 8.;
 
 /// The state a select's field and menu share.
 struct Select {
-    theme: Theme,
-    options: Vec<String>,
+    theme: Given<Theme>,
+    options: Given<Vec<String>>,
     chosen: Value<usize>,
     label: Slot,
     /// The option that has the focus in an open menu.
@@ -48,7 +48,7 @@ impl Select {
     /// already or there are no options. The chosen option is focused and in
     /// view, or the first one when `chosen` is past the end.
     fn open_menu(self: &Rc<Self>, ui: &mut Ui, field: NodeId) {
-        if self.options.is_empty() || self.open.get().is_some_and(|m| ui.is_live(m)) {
+        if self.options.get().is_empty() || self.open.get().is_some_and(|m| ui.is_live(m)) {
             return;
         }
         let anchor = Anchor { node: field, gap: GAP, align: AnchorAlign::Start, match_width: true };
@@ -61,7 +61,7 @@ impl Select {
         let menu = ui.open_overlay(self.menu(), overlay);
         self.open.set(Some(menu));
         ui.layout();
-        let index = if self.chosen.get() < self.options.len() { self.chosen.get() } else { 0 };
+        let index = if self.chosen.get() < self.options.get().len() { self.chosen.get() } else { 0 };
         self.row.set(index);
         if let Some(&row) = ui.children(menu).get(index) {
             move_focus(ui, row);
@@ -76,7 +76,7 @@ impl Select {
         self.open.set(None);
         if self.chosen.put(index) {
             self.show(ui, index);
-            self.on_change.call(ui, index);
+            self.chosen.tell(ui, &self.on_change, index);
         }
     }
 
@@ -90,17 +90,17 @@ impl Select {
     /// The menu: a scrolling column of options. The overlay sets its place and
     /// its width, at least the field's and at most the window's less a margin.
     fn menu(self: &Rc<Self>) -> El {
-        let rows: Vec<El> = self.options.iter().enumerate().map(|(i, o)| self.option(i, o)).collect();
+        let rows: Vec<El> = self.options.get().iter().enumerate().map(|(i, o)| self.option(i, o)).collect();
         let (keys, press) = (self.clone(), self.clone());
         div()
             .role(Role::Menu)
             .overflow_y_scroll()
             .flex_col()
             .p(4.)
-            .bg(self.theme.surface)
+            .bg(self.theme.get().surface)
             .border(1.)
-            .border_color(self.theme.border)
-            .rounded(self.theme.radius)
+            .border_color(self.theme.get().border)
+            .rounded(self.theme.get().radius)
             .shadow(Color::BLACK.opacity(0.2), point(0., 4.), 16., 0.)
             .on_key(move |ui, menu, key| keys.menu_key(ui, menu, key))
             .on_click(move |ui, menu| press.refocus(ui, menu))
@@ -112,7 +112,7 @@ impl Select {
     fn option(self: &Rc<Self>, index: usize, label: &str) -> El {
         let shared = self.clone();
         let chosen = index == self.chosen.get();
-        let ink = self.theme.text;
+        let ink = self.theme.get().text;
         let mark = canvas(move |c: &mut Canvas| check_mark(c, ink)).size_full().when(!chosen, |c| c.hidden());
         let row = div()
             .role(Role::MenuItem)
@@ -127,17 +127,17 @@ impl Select {
             .gap(MARK_GAP)
             .items_center()
             .overflow_hidden()
-            .rounded(self.theme.radius)
-            .hover_bg(self.theme.hover)
-            .active_bg(self.theme.pressed)
+            .rounded(self.theme.get().radius)
+            .hover_bg(self.theme.get().hover)
+            .active_bg(self.theme.get().pressed)
             .child(
                 text(label)
                     .whitespace_nowrap()
                     .truncate()
                     .flex_1()
                     .min_w_0()
-                    .text_size(self.theme.text_size)
-                    .text_color(self.theme.text),
+                    .text_size(self.theme.get().text_size)
+                    .text_color(self.theme.get().text),
             )
             .child(div().flex_shrink_0().size(MARK).child(mark))
             .on_click(move |ui, id| {
@@ -145,7 +145,7 @@ impl Select {
                     shared.choose(ui, index, menu);
                 }
             });
-        outlined(row, self.theme.focus)
+        outlined(row, self.theme.get().focus)
     }
 
     /// The keys of an open menu. Down, Up, Home and End move the focus to
@@ -172,9 +172,26 @@ impl Select {
     /// The index of the next option after `after` that starts with `key`, not
     /// counting case, wrapping round to `after` itself at most.
     fn next_starting_with(&self, key: &str, after: usize) -> Option<usize> {
-        let n = self.options.len();
+        let n = self.options.get().len();
         let want = key.to_lowercase();
-        (1..=n).map(|step| (after + step) % n).find(|&i| self.options[i].to_lowercase().starts_with(&want))
+        (1..=n).map(|step| (after + step) % n).find(|&i| self.options.get()[i].to_lowercase().starts_with(&want))
+    }
+}
+
+impl Lasting for Select {
+    fn fits(&self, next: &Self) -> bool {
+        self.chosen.fits(&next.chosen)
+    }
+
+    fn go_on(self: &Rc<Self>, ui: &mut Ui, next: &Rc<Self>) {
+        self.on_change.go_on(&next.on_change);
+        self.theme.take(&next.theme);
+        let anew = self.options.go_on(&next.options);
+        if anew && let Some(menu) = self.open.take() {
+            // Its rows are those of the old options.
+            ui.close_overlay(menu);
+        }
+        self.chosen.go_on(ui, self, &next.chosen, anew);
     }
 }
 
@@ -182,7 +199,7 @@ impl Show<usize> for Select {
     /// Shows option `index` in the field, and marks it in the menu when that is open.
     fn show(&self, ui: &mut Ui, index: usize) {
         if let Some(label) = self.label.get() {
-            ui.set_text(label, self.options.get(index).map_or("", String::as_str));
+            ui.set_text(label, self.options.get().get(index).map_or("", String::as_str));
         }
         let Some(menu) = self.open.get().filter(|&menu| ui.is_live(menu)) else { return };
         for (i, row) in ui.children(menu).into_iter().enumerate() {
@@ -228,8 +245,8 @@ impl Theme {
         let chosen = held.get();
         let shown = options.get(chosen).copied().unwrap_or("");
         let state = Rc::new(Select {
-            theme: self.clone(),
-            options: options.iter().map(|o| o.to_string()).collect(),
+            theme: Given::new(self.clone()),
+            options: Given::new(options.iter().map(|o| o.to_string()).collect()),
             chosen: held,
             label: Slot::default(),
             row: Cell::new(0),
@@ -247,8 +264,10 @@ impl Theme {
             .text_color(self.text)
             .slot(&state.label);
         let ink = self.muted;
-        let (click, key) = (state.clone(), state);
+        let state = Local::of(&state);
+        let (click, key) = (state.clone(), state.clone());
         div()
+            .local(&state)
             .role(Role::PopUpButton)
             .focusable()
             .cursor(Cursor::Pointer)
@@ -269,10 +288,10 @@ impl Theme {
             .focus_ring(self.focus, 2., 0.)
             .child(label)
             .child(canvas(move |c: &mut Canvas| chevron(c, ink)).flex_shrink_0().w(10.).h(6.))
-            .on_click(move |ui, id| click.open_menu(ui, id))
+            .on_click(move |ui, id| click.get().open_menu(ui, id))
             .on_key(move |ui, id, k| {
                 if k.name == "down" {
-                    key.open_menu(ui, id);
+                    key.get().open_menu(ui, id);
                     true
                 } else {
                     false

@@ -2,8 +2,8 @@
 
 Organza is a GPU UI framework for macOS, Windows and Linux, written in Rust. The same app also runs
 in a browser, on iOS and on Android. The app
-builds a tree of nodes once and changes it with setters, and the renderer patches
-only what changed. Each system has a window, a renderer and text of Organza's own,
+describes its page for a state, or builds a tree of nodes once and changes it with setters. Either way
+the renderer patches only what changed. Each system has a window, a renderer and text of Organza's own,
 with Metal, Direct3D or Vulkan, and none depends on another crate (see [Crates](#crates)).
 
 [![ci](https://github.com/og-response/organza/actions/workflows/ci.yml/badge.svg)](https://github.com/og-response/organza/actions/workflows/ci.yml)
@@ -13,43 +13,37 @@ with Metal, Direct3D or Vulkan, and none depends on another crate (see [Crates](
 A counter: a label and a button in a window.
 
 ```rust
-use std::cell::Cell;
-use std::rc::Rc;
-
-use organza::{Slot, Ui, div, text};
+use organza::{El, View, div, text};
 use organza_macos::WindowOptions;
 use organza_widgets::Theme;
 
-fn main() {
+/// The page for a count.
+fn draw(count: &i32, view: &View<i32>) -> El {
     let theme = Theme::light();
-    let options = WindowOptions { title: "Counter".into(), width: 320., height: 200., clear: theme.background, ..Default::default() };
-    organza_macos::run(options, move |ui: &mut Ui| {
-        let count = Rc::new(Cell::new(0));
-        let label = Slot::default();
-        let page = div()
-            .size_full()
-            .flex_col()
-            .items_center()
-            .justify_center()
-            .gap(16.)
-            .child(text("0").text_size(32.).text_color(theme.text).slot(&label))
-            .child(theme.button("Add one").on_click(move |ui, _| {
-                count.set(count.get() + 1);
-                if let Some(id) = label.get() {
-                    ui.set_text(id, &count.get().to_string());
-                }
-            }));
-        ui.append(ui.root(), page);
+    let number = text(count.to_string()).text_size(32.).text_color(theme.text);
+    let add = theme.button("Add one").on_click(view.on(|count| *count += 1));
+    div().size_full().flex_col().items_center().justify_center().gap(16.).child(number).child(add)
+}
+
+fn main() {
+    let options = WindowOptions { title: "Counter".into(), width: 320., height: 200., ..Default::default() };
+    organza_macos::run(options, |ui| {
+        ui.append(ui.root(), View::new(0, draw).el());
         Box::new(())
     });
 }
 ```
+
+A click changes the count, `draw` runs again, and the one text that differs is written anew. Where a page has a single
+thing to change, `ui.set_text` and the other setters do it with no description at all.
 
 Run it with `cargo run` in a project that has the three crates below as
 dependencies. The full guide is in [docs/GUIDE.md](docs/GUIDE.md).
 
 ## What it has
 
+- **State**: a `View` describes a part of the page for a state, and only the nodes that differ are changed. A setter
+  changes one node directly.
 - **Layout**: flexbox, block and grid layout of its own, with the rules of CSS, sizes, padding, gaps,
   borders and clipping (`overflow_hidden`), and scroll containers in y, x or both
   (`overflow_y_scroll`, `overflow_x_scroll`, `overflow_scroll`).

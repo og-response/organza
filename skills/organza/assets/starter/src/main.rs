@@ -6,163 +6,106 @@
 
 mod model;
 
-use std::cell::RefCell;
 use std::path::Path;
-use std::rc::Rc;
 
-use model::Expenses;
-use organza::{El, FONT_SEMIBOLD, Slot, Ui, div, text};
+use model::{Expenses, Item};
+use organza::{El, FONT_SEMIBOLD, Slot, View, div, text};
 use organza_desktop::{Headless, WindowOptions, dark_appearance};
 use organza_widgets::Theme;
 
-/// The page: the data, the theme, and a slot for each node that changes later.
-/// A clone is cheap and means the same page, so each handler takes one.
-#[derive(Clone)]
-struct Page {
-    data: Rc<RefCell<Expenses>>,
+/// All that the page shows. Handlers change it, and `draw` says how it looks.
+struct State {
+    data: Expenses,
+    /// What is typed and not yet added.
+    line: String,
     theme: Theme,
+    /// The text field, which has the focus at the start.
     field: Slot,
-    list: Slot,
-    total: Slot,
 }
 
-impl Page {
-    fn new(theme: Theme, data: Expenses) -> Page {
-        Page {
-            data: Rc::new(RefCell::new(data)),
+impl State {
+    fn new(theme: Theme, data: Expenses) -> State {
+        let (line, field) = (String::new(), Slot::default());
+        State {
+            data,
+            line,
             theme,
-            field: Slot::default(),
-            list: Slot::default(),
-            total: Slot::default(),
+            field,
         }
     }
 
-    /// Builds the page once. Afterwards only `sync` touches it.
-    fn mount(&self, ui: &mut Ui) {
-        let t = &self.theme;
-        let page = div()
-            .size_full()
-            .bg(t.background)
-            .p(24.)
-            .flex_col()
-            .gap(16.)
-            .child(self.header())
-            .child(self.entry())
-            // A scroll area needs a height: here what the column has left.
-            .child(
-                t.scroll_area(div().flex_col().slot(&self.list))
-                    .flex_1()
-                    .min_h_0(),
-            );
-        ui.append(ui.root(), page);
-        self.sync(ui);
-    }
-
-    fn header(&self) -> El {
-        let t = &self.theme;
-        div()
-            .flex_row()
-            .items_baseline()
-            .justify_between()
-            .child(
-                text("Expenses")
-                    .text_size(22.)
-                    .font_weight(FONT_SEMIBOLD)
-                    .text_color(t.text),
-            )
-            .child(
-                text("")
-                    .text_size(22.)
-                    .tabular_numbers()
-                    .text_color(t.text)
-                    .slot(&self.total),
-            )
-    }
-
-    fn entry(&self) -> El {
-        let (enter, press) = (self.clone(), self.clone());
-        div()
-            .flex_row()
-            .gap(8.)
-            .child(
-                self.theme
-                    .text_field("")
-                    .placeholder("Coffee 4.50")
-                    .flex_1()
-                    .slot(&self.field)
-                    .on_submit(move |ui, _| enter.add(ui)),
-            )
-            .child(
-                self.theme
-                    .primary_button("Add")
-                    .on_click(move |ui, _| press.add(ui)),
-            )
-    }
-
-    fn row(&self, index: usize, name: &str, cents: u64) -> El {
-        let (t, page) = (&self.theme, self.clone());
-        div()
-            .flex_row()
-            .items_center()
-            .gap(12.)
-            .py(8.)
-            .border_b(1.)
-            .border_color(t.border)
-            // `flex_1` with `min_w_0` lets a long name end in "…" instead of pushing the rest out.
-            .child(
-                text(name)
-                    .text_size(t.text_size)
-                    .text_color(t.text)
-                    .flex_1()
-                    .min_w_0()
-                    .truncate(),
-            )
-            .child(
-                text(money(cents))
-                    .text_size(t.text_size)
-                    .tabular_numbers()
-                    .text_color(t.text),
-            )
-            .child(t.button("Delete").on_click(move |ui, _| {
-                page.data.borrow_mut().remove(index);
-                page.sync(ui);
-            }))
-    }
-
-    /// Makes the page show the data. Every change of the data ends with it.
-    fn sync(&self, ui: &mut Ui) {
-        let data = self.data.borrow();
-        if let Some(total) = self.total.get() {
-            ui.set_text(total, &money(data.total()));
-        }
-        if let Some(list) = self.list.get() {
-            ui.clear_children(list);
-            if data.items().is_empty() {
-                ui.append(
-                    list,
-                    text("Nothing spent yet.")
-                        .text_size(self.theme.text_size)
-                        .text_color(self.theme.muted),
-                );
-            }
-            for (index, item) in data.items().iter().enumerate() {
-                ui.append(list, self.row(index, &item.name, item.cents));
-            }
+    fn add(&mut self) {
+        if self.data.add(&self.line) {
+            self.line.clear();
         }
     }
+}
 
-    fn add(&self, ui: &mut Ui) {
-        let Some(field) = self.field.get() else {
-            return;
-        };
-        let line = ui.input_text(field).unwrap_or_default().to_string();
-        // The borrow ends with this line, so `sync` can borrow again.
-        let added = self.data.borrow_mut().add(&line);
-        if added {
-            ui.set_input_text(field, "");
-            self.sync(ui);
-        }
-    }
+/// The page for a state. It runs again after each change, and only what differs is changed on the screen.
+fn draw(state: &State, view: &View<State>) -> El {
+    let t = &state.theme;
+    let empty = text("Nothing spent yet.")
+        .text_size(t.text_size)
+        .text_color(t.muted);
+    let items = state.data.items();
+    let list = div()
+        .flex_col()
+        .children(items.is_empty().then_some(empty))
+        .children(items.iter().map(|item| row(t, item, view)));
+    div()
+        .size_full()
+        .bg(t.background)
+        .p(24.)
+        .flex_col()
+        .gap(16.)
+        .child(header(t, state.data.total()))
+        .child(entry(state, view))
+        // A scroll area needs a height: here what the column has left.
+        .child(t.scroll_area(list).flex_1().min_h_0())
+}
+
+fn header(t: &Theme, total: u64) -> El {
+    let large = |words: &str| text(words).text_size(22.).text_color(t.text);
+    div()
+        .flex_row()
+        .items_baseline()
+        .justify_between()
+        .child(large("Expenses").font_weight(FONT_SEMIBOLD))
+        .child(large(&money(total)).tabular_numbers())
+}
+
+fn entry(state: &State, view: &View<State>) -> El {
+    let t = &state.theme;
+    let field = t
+        .text_field(&state.line)
+        .placeholder("Coffee 4.50")
+        .flex_1()
+        .slot(&state.field)
+        .on_change(view.on_text(|s: &mut State, line| s.line = line.into()))
+        .on_submit(view.on_text(|s: &mut State, _| s.add()));
+    let add = t.primary_button("Add").on_click(view.on(State::add));
+    div().flex_row().gap(8.).child(field).child(add)
+}
+
+fn row(t: &Theme, item: &Item, view: &View<State>) -> El {
+    let id = item.id;
+    let words = |words: &str| text(words).text_size(t.text_size).text_color(t.text);
+    let delete = t
+        .button("Delete")
+        .on_click(view.on(move |s: &mut State| s.data.remove(id)));
+    div()
+        // The same item keeps its node, and with it the focus, when others come or go.
+        .key(id)
+        .flex_row()
+        .items_center()
+        .gap(12.)
+        .py(8.)
+        .border_b(1.)
+        .border_color(t.border)
+        // `flex_1` with `min_w_0` lets a long name end in "…" instead of pushing the rest out.
+        .child(words(&item.name).flex_1().min_w_0().truncate())
+        .child(words(&money(item.cents)).tabular_numbers())
+        .child(delete)
 }
 
 fn money(cents: u64) -> String {
@@ -187,7 +130,8 @@ fn shot(path: &Path, theme: Theme) -> std::io::Result<()> {
         for line in ["Coffee 4.50", "Train to Utrecht 18.20", "Notebook 7"] {
             data.add(line);
         }
-        Page::new(theme.clone(), data).mount(ui);
+        let page = View::new(State::new(theme.clone(), data), draw);
+        ui.append(ui.root(), page.el());
         Box::new(())
     })?;
     app.frame();
@@ -209,9 +153,9 @@ fn main() {
         return;
     }
     organza_desktop::run(options(&theme), move |ui| {
-        let page = Page::new(theme, Expenses::default());
-        page.mount(ui);
-        if let Some(field) = page.field.get() {
+        let page = View::new(State::new(theme, Expenses::default()), draw);
+        ui.append(ui.root(), page.el());
+        if let Some(field) = page.read(|state| state.field.get()) {
             ui.focus(field);
         }
         Box::new(())
@@ -222,24 +166,33 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use organza::text::FakeText;
-    use organza::{EditCommand, Event, NodeId, size};
+    use organza::{EditCommand, Event, NodeId, Ui, size};
 
     use super::*;
 
-    fn open() -> (Ui, Page) {
+    fn open() -> (Ui, View<State>) {
+        let page = View::new(State::new(Theme::light(), Expenses::default()), draw);
         let mut ui = Ui::new(
             Box::new(FakeText::default()),
             size(440., 560.),
             1.,
-            div().size_full(),
+            page.el(),
         );
-        let page = Page::new(Theme::light(), Expenses::default());
-        page.mount(&mut ui);
         ui.prepare();
         (ui, page)
     }
 
-    fn click(ui: &mut Ui, id: NodeId) {
+    /// The first node that shows `words`.
+    fn with_words(ui: &Ui, id: NodeId, words: &str) -> Option<NodeId> {
+        if ui.text(id) == Some(words) {
+            return Some(id);
+        }
+        let mut children = ui.children(id).into_iter();
+        children.find_map(|id| with_words(ui, id, words))
+    }
+
+    fn click(ui: &mut Ui, words: &str) {
+        let id = with_words(ui, ui.root(), words).expect("it is on the page");
         let pos = ui.bounds(id).expect("laid out").center();
         ui.dispatch(Event::MouseDown { pos });
         ui.dispatch(Event::MouseUp { pos });
@@ -249,16 +202,15 @@ mod tests {
     #[test]
     fn enter_adds_a_line_and_delete_takes_it_away() {
         let (mut ui, page) = open();
-        ui.focus(page.field.get().unwrap());
+        let field = page.read(|state| state.field.get()).unwrap();
+        ui.focus(field);
         ui.edit(EditCommand::Insert("Coffee 4.50".into()));
         ui.edit(EditCommand::Enter);
         ui.prepare();
-        assert_eq!(ui.text(page.total.get().unwrap()), Some("4.50"));
-        assert_eq!(ui.input_text(page.field.get().unwrap()), Some(""));
+        assert!(with_words(&ui, ui.root(), "Coffee").is_some());
+        assert_eq!(ui.input_text(field), Some(""));
 
-        let row = ui.children(page.list.get().unwrap())[0];
-        let delete = ui.children(row)[2];
-        click(&mut ui, delete);
-        assert_eq!(ui.text(page.total.get().unwrap()), Some("0.00"));
+        click(&mut ui, "Delete");
+        assert!(with_words(&ui, ui.root(), "Nothing spent yet.").is_some());
     }
 }

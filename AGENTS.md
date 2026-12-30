@@ -3,7 +3,7 @@
 This file is for work **on** Organza. To write an app **with** it, read [skills/organza/SKILL.md](skills/organza/SKILL.md)
 instead.
 
-Organza is a retained GPU UI framework: a tree of nodes is mounted once, setters change single nodes, and a frame then does
+Organza is a retained GPU UI framework: a tree of nodes is mounted once, setters (or a `View`, which compares two descriptions) change single nodes, and a frame then does
 only the work for what changed. No library crate depends on a crate from somebody else.
 
 ## Run

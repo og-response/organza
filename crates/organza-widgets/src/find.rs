@@ -158,7 +158,9 @@ impl Found {
     /// The rows, with a thumb, and the words for a screen reader.
     pub fn el(self: &Rc<Self>) -> El {
         let said = text("").slot(&self.said).role(Role::Status).access_label("").absolute().size(1.).opacity(0.);
-        self.theme.thumbed(&self.rows.view, rows::view(self)).relative().child(said)
+        let list = self.clone();
+        let view = rows::view(&**self, move |ui| rows::update(&list, ui));
+        self.theme.thumbed(&self.rows.view, view).relative().child(said)
     }
 
     /// How high the list is with all that it has found.

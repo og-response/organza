@@ -356,8 +356,15 @@ const LAYOUT_ROUNDS: usize = 5;
 
 impl Ui {
     /// Lays out what changed since the last call, and places the anchored
-    /// overlays. A still page runs no pass.
+    /// overlays. A still page runs no pass. The views whose state changed are
+    /// drawn first.
     pub fn layout(&mut self) {
+        self.redraw_views();
+        self.lay_out();
+    }
+
+    /// [`Ui::layout`] without the views, for the middle of an event: a node it is about stays.
+    pub(crate) fn lay_out(&mut self) {
         for _ in 0..LAYOUT_ROUNDS {
             if self.layout_dirty {
                 self.lay_out_once();

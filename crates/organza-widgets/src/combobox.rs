@@ -2,15 +2,17 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::time::Duration;
 
 use organza::{
-    Anchor, AnchorAlign, Canvas, Color, El, Key, NodeId, Overlay, PointerButton, Slot, Ui, canvas, div, point,
+    Anchor, AnchorAlign, Canvas, Color, El, Key, Lasting, Local, NodeId, Overlay, PointerButton, Slot, Ui, canvas, div,
+    point,
 };
 
 use crate::callback::Callback;
 use crate::find::{Found, Name, ROW};
 use crate::select::chevron;
-use crate::value::Show;
+use crate::value::{Given, Show};
 use crate::{Theme, Value};
 
 /// The width of a combobox the app does not size.
@@ -21,8 +23,8 @@ const ARROW: f32 = 30.;
 const MOST: f32 = 8.;
 
 struct Combo {
-    theme: Theme,
-    options: Rc<[Name]>,
+    theme: Given<Theme>,
+    options: Given<Rc<[Name]>>,
     chosen: Value<usize>,
     root: Slot,
     field: Slot,
@@ -42,22 +44,23 @@ impl Combo {
         if let Some((_, list)) = self.list(ui) {
             return Some(list);
         }
-        let root = self.root.get().filter(|_| !self.options.is_empty())?;
+        let root = self.root.get().filter(|_| !self.options.get().is_empty())?;
         // The list must not keep the combobox, which keeps the list.
         let combo = Rc::downgrade(self);
-        let list = Found::new(&self.theme, self.options.clone(), Some(self.chosen.get()), move |ui, index| {
-            if let Some(combo) = combo.upgrade() {
-                combo.take(ui, index);
-            }
-        });
+        let list =
+            Found::new(&self.theme.get(), (*self.options.get()).clone(), Some(self.chosen.get()), move |ui, index| {
+                if let Some(combo) = combo.upgrade() {
+                    combo.take(ui, index);
+                }
+            });
         let back = self.clone();
         let panel = div()
             .flex_col()
             .h(list.height().min(MOST * ROW))
-            .bg(self.theme.surface)
+            .bg(self.theme.get().surface)
             .border(1.)
-            .border_color(self.theme.border)
-            .rounded(self.theme.radius)
+            .border_color(self.theme.get().border)
+            .rounded(self.theme.get().radius)
             .shadow(Color::BLACK.opacity(0.2), point(0., 4.), 16., 0.)
             // The field keeps the focus, whatever is pressed here.
             .on_press(move |ui, _, _| {
@@ -99,7 +102,7 @@ impl Combo {
             ui.focus(field);
         }
         if other {
-            self.on_change.call(ui, index);
+            self.chosen.tell(ui, &self.on_change, index);
         }
     }
 
@@ -128,10 +131,30 @@ impl Combo {
     }
 }
 
+impl Lasting for Combo {
+    fn fits(&self, next: &Self) -> bool {
+        self.chosen.fits(&next.chosen)
+    }
+
+    fn go_on(self: &Rc<Self>, ui: &mut Ui, next: &Rc<Self>) {
+        self.on_change.go_on(&next.on_change);
+        self.theme.take(&next.theme);
+        let words = |options: Rc<Rc<[Name]>>| options.iter().map(|option| option.text.clone()).collect::<Vec<_>>();
+        let anew = words(self.options.get()) != words(next.options.get());
+        self.options.take(&next.options);
+        if anew && self.open.borrow().is_some() {
+            // The rows of the list are those of the old options.
+            self.close(ui);
+        }
+        self.chosen.go_on(ui, self, &next.chosen, anew);
+    }
+}
+
 impl Show<usize> for Combo {
     /// Shows option `index` in the field.
     fn show(&self, ui: &mut Ui, index: usize) {
-        let words = self.options.get(index).map_or("", |option| option.text.as_str());
+        let options = self.options.get();
+        let words = options.get(index).map_or("", |option| option.text.as_str());
         if let Some(field) = self.field.get()
             && ui.input_text(field) != Some(words)
         {
@@ -160,8 +183,8 @@ impl Theme {
         let chosen = chosen.into();
         let shown = options.get(chosen.get()).copied().unwrap_or("");
         let combo = Rc::new(Combo {
-            theme: self.clone(),
-            options: options.iter().map(|option| Name::new(option)).collect(),
+            theme: Given::new(self.clone()),
+            options: Given::new(options.iter().map(|option| Name::new(option)).collect()),
             chosen,
             root: Slot::default(),
             field: Slot::default(),
@@ -169,33 +192,38 @@ impl Theme {
             on_change: Callback::new(on_change),
         });
         combo.chosen.shown_by(&combo);
+        let (root, slot) = (combo.root.clone(), combo.field.clone());
+        let combo = Local::of(&combo);
         let (typed, keys, left, pressed) = (combo.clone(), combo.clone(), combo.clone(), combo.clone());
         let field = self
             .text_field(shown)
-            .slot(&combo.field)
+            .slot(&slot)
             .access_expanded(false)
             .w_full()
             .pr(ARROW)
-            .on_change(move |ui, field| typed.typed(ui, field))
-            .on_key(move |ui, _, key| keys.key(ui, key))
+            .on_change(move |ui, field| typed.get().typed(ui, field))
+            .on_key(move |ui, _, key| keys.get().key(ui, key))
             .on_focus_visible(move |ui, _, on| {
                 if !on {
-                    left.close(ui);
+                    left.get().close(ui);
                 }
             });
         let ink = self.muted;
         let arrow = canvas(move |c: &mut Canvas| chevron(c, ink)).w(10.).h(6.);
         let arrow =
             div().absolute().right(1.).top(0.).bottom(0.).w(ARROW).flex().items_center().justify_center().child(arrow);
-        div().slot(&combo.root).relative().w(WIDTH).min_w_0().child(field).child(arrow).on_press(move |ui, _, press| {
-            if press.button == PointerButton::Primary
-                && let Some(field) = pressed.field.get()
-            {
-                ui.focus(field);
-                pressed.open(ui);
-            }
-            false
-        })
+        div().local(&combo).slot(&root).relative().w(WIDTH).min_w_0().child(field).child(arrow).on_press(
+            move |ui, _, press| {
+                let pressed = pressed.get();
+                if press.button == PointerButton::Primary
+                    && let Some(field) = pressed.field.get()
+                {
+                    ui.focus(field);
+                    pressed.open(ui);
+                }
+                false
+            },
+        )
     }
 }
 

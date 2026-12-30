@@ -1,6 +1,8 @@
 //! What the app knows. Nothing here has to do with a window, so it is tested by itself.
 
 pub struct Item {
+    /// Its own number, which no other item gets.
+    pub id: u64,
     pub name: String,
     pub cents: u64,
 }
@@ -8,6 +10,7 @@ pub struct Item {
 #[derive(Default)]
 pub struct Expenses {
     items: Vec<Item>,
+    next_id: u64,
 }
 
 impl Expenses {
@@ -18,7 +21,9 @@ impl Expenses {
         };
         match amount.parse::<f64>() {
             Ok(amount) if (0. ..1e9).contains(&amount) => {
+                self.next_id += 1;
                 self.items.push(Item {
+                    id: self.next_id,
                     name: name.trim().into(),
                     cents: (amount * 100.).round() as u64,
                 });
@@ -28,10 +33,8 @@ impl Expenses {
         }
     }
 
-    pub fn remove(&mut self, index: usize) {
-        if index < self.items.len() {
-            self.items.remove(index);
-        }
+    pub fn remove(&mut self, id: u64) {
+        self.items.retain(|item| item.id != id);
     }
 
     pub fn items(&self) -> &[Item] {

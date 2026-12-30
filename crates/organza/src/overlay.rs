@@ -5,7 +5,7 @@
 use crate::style::Position;
 
 use crate::anchor::{Anchor, AnchorState};
-use crate::el::{El, Handler};
+use crate::el::{El, Handler, div};
 use crate::geom::{Point, Rect};
 use crate::tree::{NONE, NodeId, Ui};
 
@@ -60,6 +60,8 @@ impl Ui {
     /// layer of its own, so opening it encodes only that layer.
     pub fn open_overlay(&mut self, el: El, options: Overlay) -> NodeId {
         let host = self.id(self.overlay_host);
+        // The first node of a view may be replaced, and an overlay is known by its node.
+        let el = if el.is_view() { div().child(el) } else { el };
         let mut el = el.layer();
         if options.anchor.is_some() {
             el.0.style.position = Position::Absolute;

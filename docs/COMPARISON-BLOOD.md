@@ -21,7 +21,7 @@ released compiler and the sources of `ui` at v0.0.26.
 | Building a small program | Rust | 1.3 to 5.3 times sooner, but not after a comment on macOS and Linux |
 | Speed of the language | neither | within 4 % on average |
 | Regular expressions, TOML, Markdown | Blood | 1.6 to 3.5 times faster than the usual crates |
-| A page that follows from its state | Blood | see [the counter](#a-button-that-counts) |
+| A page that follows from its state | neither | both have it, Organza since 30 December. See [the counter](#a-button-that-counts) |
 | Screen readers | Organza | both have them on macOS, Windows, iOS, Android and in a browser. Blood has none on Linux |
 
 ## The same small app in both
@@ -168,7 +168,7 @@ What this shows and what not:
 
 | | Blood `ui` | Organza |
 | --- | --- | --- |
-| How a page is written | `draw` describes the whole window for a state, and `on` changes the state | elements are mounted once, and setters change the nodes that differ |
+| How a page is written | `draw` describes the whole window for a state, and `on` changes the state | the same with a `View`, for a whole window or a part of it. Or elements are mounted once, and setters change the nodes that differ |
 | macOS | yes, Metal | yes, Metal |
 | Windows | experimental, Direct3D 12 | yes, Direct3D 11 |
 | Linux | yes, through `wgpu-native`, a library of 9.33 MB to install separately | yes, Vulkan, not yet tried on a desktop with a real GPU |
@@ -292,6 +292,28 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
 Organza:
 
 ```rust
+use organza::{El, View, div, text};
+use organza_widgets::Theme;
+
+struct State {
+    count: i32,
+}
+
+fn draw(s: &State, v: &View<State>) -> El {
+    div()
+        .flex_col()
+        .child(text(format!("Clicked {} times", s.count)))
+        .child(Theme::light().button("Add one").on_click(v.on(|s: &mut State| s.count += 1)))
+}
+```
+
+Both describe the page for a state. In Blood all changes go through one `on` and a list of messages, so they are in one
+place and a test can send them. In Organza a change stands at the button that makes it. In Blood each element has a name,
+as `count` and `add` above. Organza compares the elements in their order, and only the rows of a list need a key.
+
+Organza also has a second way, in which the app says which node changes. A frame then does only that work:
+
+```rust
 use std::cell::Cell;
 
 use organza::{Slot, Ui, div, text};
@@ -308,5 +330,5 @@ fn counter(ui: &mut Ui, theme: &Theme) {
 }
 ```
 
-Blood's way is easier to reason about: the page follows from the state. In Organza the app says which node changes, and
-a frame then does only that work.
+The nine scenes above use this second way. The first one costs 0.1 to 0.15 ms more for each change of a page of 1000 nodes,
+measured on an M5 Max.

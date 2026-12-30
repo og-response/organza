@@ -4,11 +4,11 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use organza::style::Display;
-use organza::{Canvas, Cursor, El, Role, Slot, Ui, canvas, div, text};
+use organza::{Canvas, Cursor, El, Lasting, Local, Role, Slot, Ui, canvas, div, text};
 
 use crate::callback::Callback;
 use crate::select::chevron;
-use crate::value::Show;
+use crate::value::{Given, Show};
 use crate::{Theme, Value};
 
 /// How long the arrow takes to turn.
@@ -37,7 +37,7 @@ impl Section {
 
 /// The state of an accordion.
 struct Accordion {
-    sections: Vec<Section>,
+    sections: Given<Vec<Section>>,
     open: Value<Option<usize>>,
     on_change: Callback<Option<usize>>,
 }
@@ -47,13 +47,26 @@ impl Accordion {
         let to = if self.open.get() == Some(index) { None } else { Some(index) };
         self.open.put(to);
         self.show(ui, to);
-        self.on_change.call(ui, to);
+        self.open.tell(ui, &self.on_change, to);
+    }
+}
+
+impl Lasting for Accordion {
+    fn fits(&self, next: &Self) -> bool {
+        self.open.fits(&next.open)
+    }
+
+    fn go_on(self: &Rc<Self>, ui: &mut Ui, next: &Rc<Self>) {
+        self.on_change.go_on(&next.on_change);
+        let more = self.sections.get().len() != next.sections.get().len();
+        self.sections.take(&next.sections);
+        self.open.go_on(ui, self, &next.open, more);
     }
 }
 
 impl Show<Option<usize>> for Accordion {
     fn show(&self, ui: &mut Ui, open: Option<usize>) {
-        for (index, section) in self.sections.iter().enumerate() {
+        for (index, section) in self.sections.get().iter().enumerate() {
             section.show(ui, open == Some(index));
         }
     }
@@ -64,6 +77,26 @@ struct Disclosure {
     section: Section,
     open: Value<bool>,
     on_change: Callback<bool>,
+}
+
+impl Disclosure {
+    fn press(&self, ui: &mut Ui) {
+        let open = !self.open.get();
+        self.open.put(open);
+        self.show(ui, open);
+        self.open.tell(ui, &self.on_change, open);
+    }
+}
+
+impl Lasting for Disclosure {
+    fn fits(&self, next: &Self) -> bool {
+        self.open.fits(&next.open)
+    }
+
+    fn go_on(self: &Rc<Self>, ui: &mut Ui, next: &Rc<Self>) {
+        self.on_change.go_on(&next.on_change);
+        self.open.go_on(ui, self, &next.open, false);
+    }
 }
 
 impl Show<bool> for Disclosure {
@@ -90,12 +123,9 @@ impl Theme {
         let state =
             Rc::new(Disclosure { section: section.clone(), open: open.clone(), on_change: Callback::new(on_change) });
         open.shown_by(&state);
-        self.section(&section, title, content, open.get(), move |ui| {
-            let open = !state.open.get();
-            state.open.put(open);
-            state.show(ui, open);
-            state.on_change.call(ui, open);
-        })
+        let state = Local::of(&state);
+        let pressed = state.clone();
+        self.section(&section, title, content, open.get(), move |ui| pressed.get().press(ui)).local(&state)
     }
 
     /// An accordion: sections under each other, of which at most one is open.
@@ -112,18 +142,21 @@ impl Theme {
         let sections: Vec<(&str, El)> = sections.into_iter().collect();
         let open = open.into();
         let state = Rc::new(Accordion {
-            sections: sections.iter().map(|_| Section::default()).collect(),
+            sections: Given::new(sections.iter().map(|_| Section::default()).collect()),
             open: open.clone(),
             on_change: Callback::new(on_change),
         });
         open.shown_by(&state);
+        let shared = Local::of(&state);
         let rows = sections.into_iter().enumerate().map(|(i, (title, content))| {
-            let shared = state.clone();
-            self.section(&state.sections[i], title, content, open.get() == Some(i), move |ui| shared.press(ui, i))
-                .border_b(1.)
-                .border_color(self.border)
+            let shared = shared.clone();
+            self.section(&state.sections.get()[i], title, content, open.get() == Some(i), move |ui| {
+                shared.get().press(ui, i)
+            })
+            .border_b(1.)
+            .border_color(self.border)
         });
-        div().flex_col().min_w_0().children(rows)
+        div().local(&shared).flex_col().min_w_0().children(rows)
     }
 
     fn section(

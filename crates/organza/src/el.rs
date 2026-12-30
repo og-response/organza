@@ -293,6 +293,10 @@ pub(crate) struct Parts {
     pub(crate) icon: Option<crate::icon::IconId>,
     pub(crate) input: Option<Box<InputSpec>>,
     pub(crate) access: Option<Box<Access>>,
+    /// What names the element among its siblings. See [`El::key`].
+    pub(crate) key: Option<std::num::NonZeroU64>,
+    /// What few elements have, and only for a view.
+    pub(crate) own: Option<Box<crate::view::Own>>,
 }
 
 impl El {
@@ -329,6 +333,8 @@ pub fn div() -> El {
         icon: None,
         input: None,
         access: None,
+        key: None,
+        own: None,
     }))
 }
 

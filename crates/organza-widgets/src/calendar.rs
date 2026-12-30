@@ -3,11 +3,11 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use organza::{Canvas, Cursor, El, Key, NodeId, Role, Slot, Ui, canvas, div, point, text};
+use organza::{Canvas, Cursor, El, Key, Lasting, Local, NodeId, Role, Slot, Ui, canvas, div, point, text};
 
 use crate::callback::Callback;
 use crate::select::chevron;
-use crate::value::Show;
+use crate::value::{Given, Show};
 use crate::{Date, Theme, Value};
 
 /// The side of a day.
@@ -90,8 +90,8 @@ impl CalendarOptions {
 }
 
 struct Month {
-    theme: Theme,
-    options: CalendarOptions,
+    theme: Given<Theme>,
+    options: Given<CalendarOptions>,
     chosen: Value<Option<Date>>,
     /// The day that Tab stops at. Its month is the one that shows.
     at: Cell<Date>,
@@ -105,24 +105,24 @@ struct Month {
 impl Month {
     /// The day in the first place.
     fn start(&self) -> Date {
-        self.options.week_start(self.at.get().first_of_month())
+        self.options.get().week_start(self.at.get().first_of_month())
     }
 
     /// Shows the month of the day that Tab stops at.
     fn draw(&self, ui: &mut Ui) {
-        let (at, start, theme) = (self.at.get(), self.start(), &self.theme);
+        let (at, start, theme, options) = (self.at.get(), self.start(), self.theme.get(), self.options.get());
         if let Some(title) = self.title.get() {
-            ui.set_text(title, &self.options.month(at));
+            ui.set_text(title, &options.month(at));
         }
         for (turn, by) in self.turns.iter().zip([-1, 1]) {
             if let Some(turn) = turn.get() {
-                ui.set_access(turn, |a| a.label = Some(self.options.month(at.plus_months(by))));
+                ui.set_access(turn, |a| a.label = Some(options.month(at.plus_months(by))));
             }
         }
         for (place, slot) in self.days.iter().enumerate() {
             let Some(node) = slot.get() else { continue };
             let date = start.plus_days(place as i64);
-            let (chosen, free) = (self.chosen.get() == Some(date), self.options.free(date));
+            let (chosen, free) = (self.chosen.get() == Some(date), options.free(date));
             let ink = match (chosen, free, date.month() == at.month()) {
                 (true, ..) => theme.on_accent,
                 (_, false, _) => theme.muted.opacity(0.4),
@@ -143,11 +143,11 @@ impl Month {
                 })
             });
             ui.set_paint(node, |p| {
-                p.border_color = if self.options.today == Some(date) { theme.muted } else { clear };
+                p.border_color = if options.today == Some(date) { theme.muted } else { clear };
             });
             ui.set_tab_index(node, if date == at { 0 } else { -1 });
             ui.set_access(node, |a| {
-                a.label = Some(self.options.words(date));
+                a.label = Some(options.words(date));
                 a.selected = chosen;
                 a.disabled = !free;
             });
@@ -156,8 +156,8 @@ impl Month {
 
     /// Moves the stop of Tab to `date`, or to the nearest day that is free, and gives it the focus.
     fn go(&self, ui: &mut Ui, date: Date) {
-        let date = self.options.first.map_or(date, |first| date.max(first));
-        let date = self.options.last.map_or(date, |last| date.min(last));
+        let date = self.options.get().first.map_or(date, |first| date.max(first));
+        let date = self.options.get().last.map_or(date, |last| date.min(last));
         if self.at.replace(date) != date {
             self.draw(ui);
         }
@@ -174,13 +174,13 @@ impl Month {
 
     /// Takes `date` for the user.
     fn take(&self, ui: &mut Ui, date: Date) {
-        if !self.options.free(date) {
+        if !self.options.get().free(date) {
             return;
         }
         let other = self.chosen.put(Some(date));
         self.show(ui, Some(date));
         if other {
-            self.on_change.call(ui, date);
+            self.chosen.tell(ui, &self.on_change, date);
         }
     }
 
@@ -199,12 +199,27 @@ impl Month {
             "down" => at.plus_days(7),
             "pageup" => at.plus_months(-1),
             "pagedown" => at.plus_months(1),
-            "home" => self.options.week_start(at),
-            "end" => self.options.week_start(at).plus_days(6),
+            "home" => self.options.get().week_start(at),
+            "end" => self.options.get().week_start(at).plus_days(6),
             _ => return false,
         };
         self.go(ui, to);
         true
+    }
+}
+
+impl Lasting for Month {
+    fn fits(&self, next: &Self) -> bool {
+        self.chosen.fits(&next.chosen)
+    }
+
+    fn go_on(self: &Rc<Self>, ui: &mut Ui, next: &Rc<Self>) {
+        self.on_change.go_on(&next.on_change);
+        self.theme.take(&next.theme);
+        self.options.take(&next.options);
+        self.chosen.go_on(ui, self, &next.chosen, false);
+        // The user may have turned to another month than the one that is described.
+        self.draw(ui);
     }
 }
 
@@ -219,8 +234,8 @@ impl Show<Option<Date>> for Month {
 
 /// The state of a date picker.
 struct Picker {
-    theme: Theme,
-    options: CalendarOptions,
+    theme: Given<Theme>,
+    options: Given<CalendarOptions>,
     chosen: Value<Option<Date>>,
     label: Slot,
     on_change: Callback<Date>,
@@ -234,10 +249,11 @@ impl Picker {
             return;
         }
         let picker = self.clone();
-        let (month, el) = self.theme.month(Value::new(self.chosen.get()), &self.options, move |ui, date| {
-            picker.take(ui, date);
-        });
-        let panel = self.theme.open_popover(ui, field, el);
+        let (month, el) =
+            self.theme.get().month(Value::new(self.chosen.get()), &self.options.get(), move |ui, date| {
+                picker.take(ui, date);
+            });
+        let panel = self.theme.get().open_popover(ui, field, el);
         *self.open.borrow_mut() = Some(panel);
         // The day has the focus, and not the first button of the calendar.
         if let Some(day) = month.node(month.at.get()) {
@@ -251,12 +267,25 @@ impl Picker {
         }
         if self.chosen.put(Some(date)) {
             self.show(ui, Some(date));
-            self.on_change.call(ui, date);
+            self.chosen.tell(ui, &self.on_change, date);
         }
     }
 
     fn words(&self, date: Option<Date>) -> String {
-        date.map_or(self.options.empty.clone(), |date| self.options.words(date))
+        date.map_or(self.options.get().empty.clone(), |date| self.options.get().words(date))
+    }
+}
+
+impl Lasting for Picker {
+    fn fits(&self, next: &Self) -> bool {
+        self.chosen.fits(&next.chosen)
+    }
+
+    fn go_on(self: &Rc<Self>, ui: &mut Ui, next: &Rc<Self>) {
+        self.on_change.go_on(&next.on_change);
+        self.theme.take(&next.theme);
+        self.options.take(&next.options);
+        self.chosen.go_on(ui, self, &next.chosen, true);
     }
 }
 
@@ -264,7 +293,7 @@ impl Show<Option<Date>> for Picker {
     fn show(&self, ui: &mut Ui, date: Option<Date>) {
         if let Some(label) = self.label.get() {
             ui.set_text(label, &self.words(date));
-            ui.set_text_color(label, if date.is_some() { self.theme.text } else { self.theme.muted });
+            ui.set_text_color(label, if date.is_some() { self.theme.get().text } else { self.theme.get().muted });
         }
     }
 }
@@ -296,26 +325,28 @@ impl Theme {
         options: &CalendarOptions,
         on_change: impl FnMut(&mut Ui, Date) + 'static,
     ) -> El {
-        let picker = Rc::new(Picker {
-            theme: self.clone(),
-            options: options.clone(),
+        let state = Rc::new(Picker {
+            theme: Given::new(self.clone()),
+            options: Given::new(options.clone()),
             chosen: date.into(),
             label: Slot::default(),
             on_change: Callback::new(on_change),
             open: RefCell::new(None),
         });
-        picker.chosen.shown_by(&picker);
-        let date = picker.chosen.get();
-        let label = text(picker.words(date))
-            .slot(&picker.label)
+        state.chosen.shown_by(&state);
+        let date = state.chosen.get();
+        let label = text(state.words(date))
+            .slot(&state.label)
             .truncate()
             .flex_1()
             .min_w_0()
             .text_size(self.text_size)
             .text_color(if date.is_some() { self.text } else { self.muted });
         let ink = self.muted;
-        let (press, keys) = (picker.clone(), picker);
+        let state = Local::of(&state);
+        let (press, keys) = (state.clone(), state.clone());
         div()
+            .local(&state)
             .role(Role::PopUpButton)
             .focusable()
             .cursor(Cursor::Pointer)
@@ -335,11 +366,11 @@ impl Theme {
             .focus_ring(self.focus, 2., 0.)
             .child(label)
             .child(canvas(move |c: &mut Canvas| page(c, ink)).flex_shrink_0().size(16.))
-            .on_click(move |ui, field| press.open(ui, field))
+            .on_click(move |ui, field| press.get().open(ui, field))
             .on_key(move |ui, field, key| {
                 let down = key.name == "down" && key.modifiers() == Default::default();
                 if down {
-                    keys.open(ui, field);
+                    keys.get().open(ui, field);
                 }
                 down
             })
@@ -353,8 +384,8 @@ impl Theme {
     ) -> (Rc<Month>, El) {
         let at = chosen.get().or(options.today).or(options.first).unwrap_or(Date::from_seconds(0));
         let month = Rc::new(Month {
-            theme: self.clone(),
-            options: options.clone(),
+            theme: Given::new(self.clone()),
+            options: Given::new(options.clone()),
             chosen,
             at: Cell::new(at),
             title: Slot::default(),
@@ -363,9 +394,10 @@ impl Theme {
             on_change: Callback::new(on_change),
         });
         month.chosen.shown_by(&month);
+        let shared = Local::of(&month);
         let small = self.text_size - 1.;
         let turn = |by: i32| {
-            let (press, ink) = (month.clone(), self.muted);
+            let (press, ink) = (shared.clone(), self.muted);
             div()
                 .slot(&month.turns[usize::from(by > 0)])
                 .role(Role::Button)
@@ -386,8 +418,9 @@ impl Theme {
                     -90.
                 }))
                 .on_click(move |ui, _| {
-                    press.at.set(press.at.get().plus_months(by));
-                    press.draw(ui);
+                    let month = press.get();
+                    month.at.set(month.at.get().plus_months(by));
+                    month.draw(ui);
                 })
         };
         let title = text(options.month(at))
@@ -413,7 +446,7 @@ impl Theme {
         let days = (0..DAYS).map(|place| {
             let date = start.plus_days(place as i64);
             let (chosen, free) = (month.chosen.get() == Some(date), options.free(date));
-            let press = month.clone();
+            let press = shared.clone();
             let ink = match (chosen, free, date.month() == at.month()) {
                 (true, ..) => self.on_accent,
                 (_, false, _) => self.muted.opacity(0.4),
@@ -449,20 +482,21 @@ impl Theme {
                 })
                 .focus_ring(self.focus, 2., 0.)
                 .on_click(move |ui, _| {
-                    let date = press.start().plus_days(place as i64);
-                    press.take(ui, date);
+                    let month = press.get();
+                    month.take(ui, month.start().plus_days(place as i64));
                 })
         });
         let days = div().grid_cols(7).children(days);
-        let keys = month.clone();
+        let keys = shared.clone();
         let el = div()
+            .local(&shared)
             .flex_col()
             .flex_shrink_0()
             .w(7. * DAY)
             .child(head)
             .child(names)
             .child(days)
-            .on_key(move |ui, _, key| keys.key(ui, key));
+            .on_key(move |ui, _, key| keys.get().key(ui, key));
         (month, el)
     }
 }

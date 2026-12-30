@@ -4,9 +4,10 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use organza::{Anchor, AnchorAlign, Color, DragPhase, El, NodeId, Overlay, Ui, div, text};
+use organza::{Anchor, AnchorAlign, Color, DragPhase, El, Lasting, Local, NodeId, Overlay, Ui, div, text};
 
 use crate::Theme;
+use crate::value::Given;
 
 /// The gap between an element and its tooltip.
 const GAP: f32 = 6.;
@@ -21,6 +22,11 @@ struct Tooltip {
     hovered: Cell<bool>,
     /// Whether the element has the focus from the keyboard.
     focused: Cell<bool>,
+    look: Given<Look>,
+}
+
+/// What a tooltip says, and how.
+struct Look {
     label: String,
     fill: Color,
     ink: Color,
@@ -32,12 +38,14 @@ impl Tooltip {
     /// Opens the box for `owner`, anchored to it, unless one is open or the
     /// text is empty.
     fn show(&self, ui: &mut Ui, owner: NodeId) {
-        if self.label.is_empty() || self.open.get().is_some_and(|t| ui.is_live(t)) {
+        if self.look.get().label.is_empty() || self.open.get().is_some_and(|t| ui.is_live(t)) {
             return;
         }
         let anchor = Anchor { node: owner, gap: GAP, align: AnchorAlign::Center, match_width: false };
-        let tip =
-            ui.open_overlay(self.el(), Overlay { owner: Some(owner), anchor: Some(anchor), ..Default::default() });
+        let tip = ui.open_overlay(
+            self.look.get().el(),
+            Overlay { owner: Some(owner), anchor: Some(anchor), ..Default::default() },
+        );
         self.open.set(Some(tip));
         ui.layout();
     }
@@ -57,7 +65,23 @@ impl Tooltip {
             self.hide(ui);
         }
     }
+}
 
+impl Lasting for Tooltip {
+    fn go_on(self: &Rc<Self>, ui: &mut Ui, next: &Rc<Self>) {
+        self.look.take(&next.look);
+        let words = self.open.get().and_then(|tip| ui.children(tip).first().copied());
+        if let Some(words) = words {
+            ui.set_text(words, &self.look.get().label);
+        }
+    }
+
+    fn leave(&self, ui: &mut Ui) {
+        self.hide(ui);
+    }
+}
+
+impl Look {
     /// The box. It ignores the pointer, so a box under the pointer does not
     /// hide its element.
     fn el(&self) -> El {
@@ -89,28 +113,34 @@ impl Theme {
             open: Cell::new(None),
             hovered: Cell::new(false),
             focused: Cell::new(false),
-            label: text.to_string(),
-            fill: self.text,
-            ink: self.background,
-            radius: self.radius,
-            size: self.text_size,
+            look: Given::new(Look {
+                label: text.to_string(),
+                fill: self.text,
+                ink: self.background,
+                radius: self.radius,
+                size: self.text_size,
+            }),
         });
+        let tip = Local::of(&tip);
         let (focus, press) = (tip.clone(), tip.clone());
-        el.on_hover(move |ui, id, entered| {
-            tip.hovered.set(entered);
-            tip.turn(ui, id, entered);
-        })
-        .on_focus_visible(move |ui, id, on| {
-            // A text input shows its focus after a press too, which has just closed the box.
-            let on = on && ui.used_keyboard();
-            focus.focused.set(on);
-            focus.turn(ui, id, on);
-        })
-        .on_drag(move |ui, _, e| {
-            if e.phase == DragPhase::Start {
-                press.hide(ui);
-            }
-        })
+        el.local(&tip)
+            .on_hover(move |ui, id, entered| {
+                let tip = tip.get();
+                tip.hovered.set(entered);
+                tip.turn(ui, id, entered);
+            })
+            .on_focus_visible(move |ui, id, on| {
+                // A text input shows its focus after a press too, which has just closed the box.
+                let on = on && ui.used_keyboard();
+                let focus = focus.get();
+                focus.focused.set(on);
+                focus.turn(ui, id, on);
+            })
+            .on_drag(move |ui, _, e| {
+                if e.phase == DragPhase::Start {
+                    press.get().hide(ui);
+                }
+            })
     }
 }
 

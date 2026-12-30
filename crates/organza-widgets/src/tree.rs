@@ -3,12 +3,13 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use organza::{Canvas, El, Key, Slot, Ui, canvas, div};
+use organza::{Canvas, El, Key, Lasting, Local, Slot, Ui, canvas, div};
 
 use crate::Theme;
 use crate::callback::Callback;
 use crate::rows::{self, Listed, Rows};
 use crate::select::chevron;
+use crate::value::Given;
 
 /// The height of a row.
 const ROW: f32 = 28.;
@@ -77,7 +78,7 @@ fn flatten(items: Vec<TreeItem>, depth: usize, out: &mut Vec<Item>) {
 }
 
 struct State {
-    theme: Theme,
+    theme: Given<Theme>,
     items: RefCell<Vec<Item>>,
     /// The items that no closed one hides.
     shown: RefCell<Vec<usize>>,
@@ -118,7 +119,7 @@ impl Theme {
         flatten(items.into_iter().collect(), 0, &mut flat);
         let shown = shown(&flat);
         Tree(Rc::new(State {
-            theme: self.clone(),
+            theme: Given::new(self.clone()),
             items: RefCell::new(flat),
             rows: Rows::new(self, ROW, INSET, shown.len(), None),
             shown: RefCell::new(shown),
@@ -158,32 +159,21 @@ impl Tree {
     /// it, or goes to the one that holds it. A letter goes to the next row that
     /// starts with it.
     pub fn el(&self) -> El {
-        let state = self.0.clone();
-        let view = rows::view(&self.0)
+        let (theme, shared) = (self.0.theme.get(), Local::of(&self.0));
+        let (rows, keys) = (shared.clone(), shared.clone());
+        let view = rows::view(&*self.0, move |ui| rows::update(&rows.get(), ui))
             .focusable()
-            .rounded(self.0.theme.radius)
-            .focus_ring(self.0.theme.focus, 2., -2.)
-            .on_key(move |ui, _, key| state.key(ui, key));
-        self.0.theme.thumbed(&self.0.rows.view, view).min_w_0().min_h_0()
+            .rounded(theme.radius)
+            .focus_ring(theme.focus, 2., -2.)
+            .on_key(move |ui, _, key| keys.get().key(ui, key));
+        theme.thumbed(&self.0.rows.view, view).local(&shared).min_w_0().min_h_0()
     }
 
     /// Shows other items. An item that was there before, by its id, stays open or closed, and selected.
     pub fn set_items(&self, ui: &mut Ui, items: impl IntoIterator<Item = TreeItem>) {
-        let selected = self.selected();
         let mut flat = Vec::new();
         flatten(items.into_iter().collect(), 0, &mut flat);
-        {
-            let old = self.0.items.borrow();
-            let was: std::collections::HashMap<usize, bool> =
-                old.iter().map(|item| (item.id, item.open.get())).collect();
-            for item in &flat {
-                if let Some(&open) = was.get(&item.id) {
-                    item.open.set(open);
-                }
-            }
-        }
-        *self.0.items.borrow_mut() = flat;
-        let at = selected.and_then(|id| self.0.find(id));
+        let at = self.0.take(flat);
         self.0.show(ui, at);
     }
 
@@ -207,6 +197,27 @@ impl Tree {
 }
 
 impl State {
+    /// Holds `items` from now on, open or closed as they were before. Returns the place of the one that is selected.
+    fn take(&self, items: Vec<Item>) -> Option<usize> {
+        let selected = self.at().map(|at| self.items.borrow()[at].id);
+        let old = self.items.replace(items);
+        let was: std::collections::HashMap<usize, bool> = old.iter().map(|item| (item.id, item.open.get())).collect();
+        for item in &*self.items.borrow() {
+            if let Some(&open) = was.get(&item.id) {
+                item.open.set(open);
+            }
+        }
+        selected.and_then(|id| self.find(id))
+    }
+
+    /// Finds which items show, and returns the row of the item at `selected`, or of the closed one that hides it.
+    fn find_shown(&self, selected: Option<usize>) -> Option<usize> {
+        let shown = shown(&self.items.borrow());
+        let row = selected.map(|at| shown.partition_point(|&item| item <= at).saturating_sub(1));
+        self.shown.replace(shown);
+        row
+    }
+
     /// The place of the selected item among all.
     fn at(&self) -> Option<usize> {
         self.shown.borrow().get(self.rows.at()?).copied()
@@ -218,10 +229,8 @@ impl State {
 
     /// Finds the rows again, with the item at `selected` selected. One that a closed item hides gives way to that.
     fn show(self: &Rc<Self>, ui: &mut Ui, selected: Option<usize>) {
-        let shown = shown(&self.items.borrow());
-        let row = selected.map(|at| shown.partition_point(|&item| item <= at).saturating_sub(1));
-        let count = shown.len();
-        *self.shown.borrow_mut() = shown;
+        let row = self.find_shown(selected);
+        let count = self.shown.borrow().len();
         rows::reset(self, ui, count, row);
     }
 
@@ -298,6 +307,18 @@ impl State {
     }
 }
 
+impl Lasting for State {
+    fn go_on(self: &Rc<Self>, ui: &mut Ui, next: &Rc<Self>) {
+        Callback::go_on_any(&self.on_select, &next.on_select);
+        Callback::go_on_any(&self.on_open, &next.on_open);
+        let at = self.take(next.items.take());
+        if self.theme.go_on(&next.theme) {
+            rows::renew(&**self, ui, next);
+        }
+        self.show(ui, at);
+    }
+}
+
 impl Listed for State {
     type Parts = Parts;
 
@@ -307,7 +328,8 @@ impl Listed for State {
 
     fn make(&self) -> (El, Parts) {
         let parts = Parts { row: Slot::default(), arrow: Slot::default(), label: Slot::default() };
-        let ink = self.theme.muted;
+        let theme = self.theme.get();
+        let ink = theme.muted;
         // It turns at once: a row shows other items as the view scrolls, and a slow turn would show then too.
         let arrow = canvas(move |c: &mut Canvas| chevron(c, ink)).slot(&parts.arrow).w(8.).h(5.);
         let arrow = div().flex_shrink_0().w(ARROW).flex().items_center().justify_center().child(arrow);
@@ -318,7 +340,7 @@ impl Listed for State {
             .gap(4.)
             .pr(8.)
             .child(arrow)
-            .child(rows::label(&self.theme, &parts.label).flex_1());
+            .child(rows::label(&theme, &parts.label).flex_1());
         (row, parts)
     }
 

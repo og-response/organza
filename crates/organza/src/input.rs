@@ -365,6 +365,7 @@ impl Ui {
 
     /// Routes an input event. Returns whether anything reacted.
     pub fn dispatch(&mut self, event: Event) -> bool {
+        self.catch_up();
         match event {
             Event::MouseMove { pos } => {
                 if self.move_window(pos) {

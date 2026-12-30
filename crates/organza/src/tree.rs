@@ -516,7 +516,7 @@ pub(crate) struct StatePaint {
 }
 
 impl StatePaint {
-    fn new(refine: Refine, base: &Paint) -> Box<StatePaint> {
+    pub(crate) fn new(refine: Refine, base: &Paint) -> Box<StatePaint> {
         let paint = refine.apply(base);
         Box::new(StatePaint { refine, paint })
     }
@@ -835,6 +835,8 @@ pub struct Ui {
     pub(crate) native_glass: bool,
     /// The window around the page: its zoom, and what the page asks of it.
     pub(crate) window: crate::window::Window,
+    /// The parts of the page that follow from a state.
+    pub(crate) views: crate::view::Views,
 }
 
 impl Ui {
@@ -922,7 +924,10 @@ impl Ui {
             glass_nodes: Vec::new(),
             native_glass: false,
             window: Default::default(),
+            views: Default::default(),
         };
+        // The first node of a view may be replaced, and the root never is.
+        let root = if root.is_view() { div().size_full().child(root) } else { root };
         let root_layer = ui.alloc_layer(NONE, LayerKind::Root);
         let ts = ui.base_style.clone();
         // A root that asks for a layer goes under a full-size parent, so that
@@ -1142,7 +1147,10 @@ impl Ui {
     }
 
     /// Builds `el` under `parent` (NONE for the root) in `layer`.
-    fn mount(&mut self, el: El, parent: u32, layer: u32, inherited: &Rc<TextStyle>) -> u32 {
+    pub(crate) fn mount(&mut self, el: El, parent: u32, layer: u32, inherited: &Rc<TextStyle>) -> u32 {
+        if el.is_view() {
+            return self.mount_view(el, parent, layer, inherited);
+        }
         let Parts {
             mut style,
             grid,
@@ -1167,6 +1175,8 @@ impl Ui {
             tab_index,
             enter_from,
             animation,
+            key: _,
+            own: _,
         } = *el.0;
         let focusable = focusable || input.is_some();
         let (children, input) = match input {
@@ -1369,7 +1379,7 @@ impl Ui {
     /// Gives an image or icon node its natural size. With neither side set,
     /// both come from the content. With one set, the other keeps the
     /// content's aspect ratio. With both set, the style wins.
-    fn size_to_content(&self, paint: &Paint, icon: Option<IconId>, style: &mut Style) {
+    pub(crate) fn size_to_content(&self, paint: &Paint, icon: Option<IconId>, style: &mut Style) {
         let Some((w, h)) = self.natural_size(paint, icon) else { return };
         let size = &mut style.size;
         match (size.width.is_auto(), size.height.is_auto()) {
@@ -1419,15 +1429,20 @@ impl Ui {
         let ts = pn.ts.clone();
         self.reserve_nodes(el.count());
         let c = self.mount(el, p, layer, &ts);
+        self.link(p, index, c);
+        Some(self.id(c))
+    }
+
+    /// Puts `c`, just mounted under `p`, into the list of its children as number `index`.
+    pub(crate) fn link(&mut self, p: u32, index: usize, c: u32) {
         let children = &mut self.nodes[p as usize].children;
         let index = index.min(children.len());
         children.insert(index, c);
         self.hit_stale(p);
         self.mark_layout(p);
         self.touch(c);
-        self.mark_partial(layer);
+        self.mark_partial(self.nodes[c as usize].layer);
         self.selection_grew(p);
-        Some(self.id(c))
     }
 
     /// Removes the node and its subtree. Removing an overlay closes it, and
@@ -1485,7 +1500,7 @@ impl Ui {
         self.close_orphans();
     }
 
-    fn free_subtree(&mut self, n: u32) {
+    pub(crate) fn free_subtree(&mut self, n: u32) {
         let mut children = std::mem::take(&mut self.nodes[n as usize].children);
         for &c in &children {
             self.free_subtree(c);
@@ -1694,7 +1709,7 @@ impl Ui {
 
     /// Gives a node that moves a layer of its own, so its children move with
     /// it. Its children move to that layer, which is then encoded.
-    fn promote(&mut self, n: u32) {
+    pub(crate) fn promote(&mut self, n: u32) {
         let node = &self.nodes[n as usize];
         if n == self.root || node.own_layer != NONE || !node.moves() {
             return;
@@ -1863,7 +1878,7 @@ impl Ui {
 
     /// After a change of the paints of `n`: when one sets a text colour for the
     /// first time, the nodes that inherit the colour get to know it may change.
-    fn note_text_color(&mut self, n: u32) {
+    pub(crate) fn note_text_color(&mut self, n: u32) {
         if self.nodes[n as usize].tints || !self.nodes[n as usize].sets_text_color() {
             return;
         }

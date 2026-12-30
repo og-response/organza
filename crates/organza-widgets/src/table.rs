@@ -5,12 +5,13 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use organza::style::{Dimension, LengthPercentageAuto};
-use organza::{Canvas, Cursor, DragPhase, El, Key, NodeId, Role, Slot, Ui, canvas, div, point, text};
+use organza::{Canvas, Cursor, DragPhase, El, Key, Lasting, Local, NodeId, Role, Slot, Ui, canvas, div, point, text};
 
 use crate::Theme;
 use crate::callback::Callback;
 use crate::rows::{self, Listed, Rows};
 use crate::select::chevron;
+use crate::value::Given;
 
 /// The height of a row, and of the titles.
 const ROW: f32 = 32.;
@@ -52,8 +53,11 @@ struct Title {
     arrow: Slot,
 }
 
+/// Gives the words of a cell by its row and its column.
+type Words = Box<dyn Fn(usize, usize) -> String>;
+
 struct State {
-    theme: Theme,
+    theme: Given<Theme>,
     columns: Vec<Column>,
     widths: Vec<Cell<f32>>,
     titles: Vec<Title>,
@@ -61,7 +65,7 @@ struct State {
     head: Slot,
     rows: Rows<Vec<Slot>>,
     body: Slot,
-    cell: Box<dyn Fn(usize, usize) -> String>,
+    cell: Given<Words>,
     /// The sorted column, and whether the largest comes first.
     sorted: Cell<Option<(usize, bool)>>,
     /// Where a drag of an edge began: the pointer, and the width.
@@ -107,14 +111,14 @@ impl Theme {
     ) -> Table {
         let columns: Vec<Column> = columns.into_iter().collect();
         Table(Rc::new(State {
-            theme: self.clone(),
+            theme: Given::new(self.clone()),
             widths: columns.iter().map(|column| Cell::new(column.width)).collect(),
             titles: columns.iter().map(|_| Title::default()).collect(),
             columns,
             head: Slot::default(),
             rows: Rows::new(self, ROW, 0., count, None),
             body: Slot::default(),
-            cell: Box::new(cell),
+            cell: Given::new(Box::new(cell)),
             sorted: Cell::new(None),
             drag: Cell::new((0., 0.)),
             on_select: RefCell::default(),
@@ -149,24 +153,24 @@ impl Table {
     /// height. When the columns are wider than the table it scrolls sideways,
     /// and else the last one takes the room that is left.
     pub fn el(&self) -> El {
-        let state = &self.0;
-        let theme = &state.theme;
-        let titles = (0..state.columns.len()).map(|column| self.title(column));
+        let (state, shared) = (&self.0, Local::of(&self.0));
+        let theme = state.theme.get();
+        let titles = (0..state.columns.len()).map(|column| self.title(&shared, column));
         let head = div().slot(&state.head).flex_row().min_w(state.width()).children(titles);
-        let follow = state.clone();
-        let keys = state.clone();
-        let view = rows::view(state)
+        let (follow, keys, rows) = (shared.clone(), shared.clone(), shared.clone());
+        let view = rows::view(&**state, move |ui| rows::update(&rows.get(), ui))
             .overflow_scroll()
             .on_scroll(move |ui, view| {
                 let x = ui.scroll_x(view).unwrap_or(0.);
-                if let Some(head) = follow.head.get() {
+                if let Some(head) = follow.get().head.get() {
                     ui.set_paint(head, |p| p.transform.translate = point(-x, 0.));
                 }
             })
             .focusable()
             .focus_ring(theme.focus, 2., -2.)
-            .on_key(move |ui, _, key| keys.key(ui, key));
+            .on_key(move |ui, _, key| keys.get().key(ui, key));
         div()
+            .local(&shared)
             .flex_col()
             .min_w_0()
             .min_h_0()
@@ -194,14 +198,14 @@ impl Table {
         rows::choose(&self.0, ui, row);
     }
 
-    fn title(&self, column: usize) -> El {
+    fn title(&self, shared: &Local<Rc<State>>, column: usize) -> El {
         let state = &self.0;
-        let theme = &state.theme;
+        let theme = state.theme.get();
         let Column { title, right, .. } = &state.columns[column];
         let ink = theme.muted;
         let words = text(title).truncate().min_w_0().text_size(theme.text_size - 1.).text_color(theme.muted);
         // The last column ends where the table does.
-        let grip = (column + 1 < state.columns.len()).then(|| self.grip(column));
+        let grip = (column + 1 < state.columns.len()).then(|| self.grip(shared, column));
         let cell = state
             .sized(div(), column)
             .slot(&state.titles[column].cell)
@@ -215,7 +219,7 @@ impl Table {
         if state.on_sort.borrow().is_none() {
             return cell.when(*right, El::justify_end).child(words).children(grip);
         }
-        let (press, keys) = (state.clone(), state.clone());
+        let (press, keys) = (shared.clone(), shared.clone());
         let arrow = canvas(move |c: &mut Canvas| chevron(c, ink))
             .slot(&state.titles[column].arrow)
             .flex_shrink_0()
@@ -233,21 +237,22 @@ impl Table {
             .focus_ring(theme.focus, 2., -2.)
             .children(parts)
             .children(grip)
-            .on_click(move |ui, _| press.sort(ui, column))
+            .on_click(move |ui, _| press.get().sort(ui, column))
             .on_key(move |ui, _, key| {
                 let by = match key.name.as_str() {
                     "left" if key.shift => -STEP,
                     "right" if key.shift => STEP,
                     _ => return false,
                 };
+                let keys = keys.get();
                 keys.resize(ui, column, keys.widths[column].get() + by);
                 true
             })
     }
 
     /// The zone at the edge of a title that sets the width of its column.
-    fn grip(&self, column: usize) -> El {
-        let drag = self.0.clone();
+    fn grip(&self, shared: &Local<Rc<State>>, column: usize) -> El {
+        let shared = shared.clone();
         div()
             .absolute()
             .right(0.)
@@ -258,14 +263,14 @@ impl Table {
             .access_hidden()
             // The end of a drag is no press on the title.
             .on_click(|_, _| {})
-            .child(div().absolute().right(0.).top(8.).bottom(8.).w(1.).bg(self.0.theme.border))
-            .on_drag(move |ui, _, e| match e.phase {
-                DragPhase::Start => drag.drag.set((e.pos.x, drag.widths[column].get())),
-                DragPhase::Move => {
+            .child(div().absolute().right(0.).top(8.).bottom(8.).w(1.).bg(self.0.theme.get().border))
+            .on_drag(move |ui, _, e| match (e.phase, shared.get()) {
+                (DragPhase::Start, drag) => drag.drag.set((e.pos.x, drag.widths[column].get())),
+                (DragPhase::Move, drag) => {
                     let (from, width) = drag.drag.get();
                     drag.resize(ui, column, width + e.pos.x - from);
                 }
-                DragPhase::End => {}
+                (DragPhase::End, _) => {}
             })
     }
 }
@@ -369,6 +374,23 @@ impl State {
     }
 }
 
+impl Lasting for State {
+    fn fits(&self, next: &Self) -> bool {
+        self.columns == next.columns && self.on_sort.borrow().is_some() == next.on_sort.borrow().is_some()
+    }
+
+    fn go_on(self: &Rc<Self>, ui: &mut Ui, next: &Rc<Self>) {
+        Callback::go_on_any(&self.on_select, &next.on_select);
+        Callback::go_on_any(&self.on_open, &next.on_open);
+        Callback::go_on_any(&self.on_sort, &next.on_sort);
+        self.cell.take(&next.cell);
+        if self.theme.go_on(&next.theme) {
+            rows::renew(&**self, ui, next);
+        }
+        rows::reset(self, ui, next.rows.count(), self.rows.at());
+    }
+}
+
 impl Listed for State {
     type Parts = Vec<Slot>;
 
@@ -381,20 +403,21 @@ impl Listed for State {
     }
 
     fn make(&self) -> (El, Vec<Slot>) {
+        let theme = self.theme.get();
         let cells: Vec<Slot> = self.columns.iter().map(|_| Slot::default()).collect();
         let els = cells.iter().enumerate().map(|(column, slot)| {
-            let words = rows::label(&self.theme, slot).px(PAD);
+            let words = rows::label(&theme, slot).px(PAD);
             self.sized(words, column).when(self.columns[column].right, |el| el.text_right().tabular_numbers())
         });
-        let row =
-            div().flex_row().items_center().border_b(1.).border_color(self.theme.border.opacity(0.5)).children(els);
+        let row = div().flex_row().items_center().border_b(1.).border_color(theme.border.opacity(0.5)).children(els);
         (row, cells)
     }
 
     fn fill(&self, ui: &mut Ui, cells: &Vec<Slot>, row: usize) {
+        let words = self.cell.get();
         for (column, slot) in cells.iter().enumerate() {
             if let Some(cell) = slot.get() {
-                ui.set_text(cell, &(self.cell)(row, column));
+                ui.set_text(cell, &words(row, column));
             }
         }
     }

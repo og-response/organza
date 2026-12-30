@@ -5,7 +5,7 @@ use std::ops::RangeInclusive;
 use std::rc::Rc;
 use std::time::Duration;
 
-use organza::{Canvas, Cursor, DragPhase, El, Key, NodeId, Slot, Ui, canvas, div};
+use organza::{Canvas, Cursor, DragPhase, El, Key, Lasting, Local, NodeId, Slot, Ui, canvas, div};
 
 use crate::callback::Callback;
 use crate::select::chevron;
@@ -24,13 +24,19 @@ const AGAIN: Duration = Duration::from_millis(60);
 /// The opacity of an arrow that has no more to go.
 const SPENT: f32 = 0.35;
 
-struct Number {
-    value: Value<f64>,
+/// The numbers that a field takes.
+#[derive(Clone, Copy, PartialEq)]
+struct Range {
     least: f64,
     most: f64,
     step: f64,
     /// The digits after the point, as many as the step has.
     places: usize,
+}
+
+struct Number {
+    value: Value<f64>,
+    range: Cell<Range>,
     field: Slot,
     arrows: [Slot; 2],
     /// Whether the arrow that is held goes up.
@@ -57,13 +63,14 @@ fn parse(words: &str) -> Option<f64> {
 impl Number {
     /// `number` within the range and with the digits that the step has.
     fn fit(&self, number: f64) -> f64 {
-        let number = if number.is_nan() { self.least } else { number.min(self.most).max(self.least) };
+        let Range { least, most, .. } = self.range.get();
+        let number = if number.is_nan() { least } else { number.min(most).max(least) };
         // The text that is shown and the value are one number. A range may end between two of them.
-        self.words(number).parse().unwrap_or(number).min(self.most).max(self.least)
+        self.words(number).parse().unwrap_or(number).min(most).max(least)
     }
 
     fn words(&self, number: f64) -> String {
-        let words = format!("{number:.*}", self.places);
+        let words = format!("{number:.*}", self.range.get().places);
         match words.strip_prefix('-') {
             Some(rest) if rest.chars().all(|c| matches!(c, '0' | '.')) => rest.to_string(),
             _ => words,
@@ -81,12 +88,17 @@ impl Number {
         let other = self.value.put(number);
         self.show(ui, number);
         if other {
-            self.on_change.call(ui, number);
+            self.value.tell(ui, &self.on_change, number);
         }
     }
 
+    /// Takes the number in the field.
+    fn take(&self, ui: &mut Ui) {
+        self.set(ui, self.typed(ui));
+    }
+
     fn step(&self, ui: &mut Ui, by: f64) {
-        self.set(ui, self.typed(ui) + by * self.step);
+        self.set(ui, self.typed(ui) + by * self.range.get().step);
     }
 
     /// Steps for as long as an arrow is held.
@@ -118,6 +130,18 @@ impl Number {
     }
 }
 
+impl Lasting for Number {
+    fn fits(&self, next: &Self) -> bool {
+        self.value.fits(&next.value)
+    }
+
+    fn go_on(self: &Rc<Self>, ui: &mut Ui, next: &Rc<Self>) {
+        self.on_change.go_on(&next.on_change);
+        let anew = self.range.replace(next.range.get()) != next.range.get();
+        self.value.go_on(ui, self, &next.value, anew);
+    }
+}
+
 impl Show<f64> for Number {
     fn show(&self, ui: &mut Ui, number: f64) {
         let number = self.fit(number);
@@ -128,7 +152,8 @@ impl Show<f64> for Number {
         {
             ui.set_input_text(field, &words);
         }
-        for (arrow, spent) in self.arrows.iter().zip([number >= self.most, number <= self.least]) {
+        let Range { least, most, .. } = self.range.get();
+        for (arrow, spent) in self.arrows.iter().zip([number >= most, number <= least]) {
             if let Some(arrow) = arrow.get() {
                 ui.set_opacity(arrow, if spent { SPENT } else { 1. });
             }
@@ -152,12 +177,10 @@ impl Theme {
         on_change: impl FnMut(&mut Ui, f64) + 'static,
     ) -> El {
         let step = if step.is_finite() && step != 0. { step.abs() } else { 1. };
+        let (least, most) = (*range.start(), range.end().max(*range.start()));
         let number = Rc::new(Number {
             value: number.into(),
-            least: *range.start(),
-            most: range.end().max(*range.start()),
-            step,
-            places: places(step),
+            range: Cell::new(Range { least, most, step, places: places(step) }),
             field: Slot::default(),
             arrows: Default::default(),
             up: Cell::new(true),
@@ -166,24 +189,25 @@ impl Theme {
         let first = number.fit(number.value.get());
         number.value.put(first);
         number.value.shown_by(&number);
-        let (submit, leave, keys) = (number.clone(), number.clone(), number.clone());
+        let shared = Local::of(&number);
+        let (submit, leave, keys) = (shared.clone(), shared.clone(), shared.clone());
         let field = self
             .text_field(&number.words(first))
             .slot(&number.field)
             .tabular_numbers()
             .w_full()
             .pr(ARROWS + 6.)
-            .on_submit(move |ui, _| submit.set(ui, submit.typed(ui)))
+            .on_submit(move |ui, _| submit.get().take(ui))
             .on_focus_visible(move |ui, _, on| {
                 if !on {
-                    leave.set(ui, leave.typed(ui));
+                    leave.get().take(ui);
                 }
             })
-            .on_key(move |ui, _, key| keys.key(ui, key));
+            .on_key(move |ui, _, key| keys.get().key(ui, key));
         let ink = self.muted;
         let arrow = |up: bool| {
-            let (state, press) = (number.clone(), number.clone());
-            let spent = if up { first >= number.most } else { first <= number.least };
+            let (state, press) = (shared.clone(), shared.clone());
+            let spent = if up { first >= most } else { first <= least };
             let mark = canvas(move |c: &mut Canvas| chevron(c, ink))
                 .slot(&number.arrows[usize::from(!up)])
                 .w(8.)
@@ -200,6 +224,7 @@ impl Theme {
                 .active_bg(self.pressed)
                 .child(mark)
                 .on_press(move |ui, _, e| {
+                    let press = press.get();
                     // The field keeps the focus, so that its keys go on from here.
                     if e.button == organza::PointerButton::Primary
                         && let Some(field) = press.field.get()
@@ -211,8 +236,8 @@ impl Theme {
                 })
                 .on_drag(move |ui, arrow, e| match e.phase {
                     DragPhase::Start => {
-                        state.up.set(up);
-                        state.hold(ui, arrow, HOLD);
+                        state.get().up.set(up);
+                        state.get().hold(ui, arrow, HOLD);
                     }
                     DragPhase::Move => {}
                     DragPhase::End => ui.stop_timer(arrow),
@@ -232,7 +257,7 @@ impl Theme {
             .access_hidden()
             .child(arrow(true))
             .child(arrow(false));
-        div().relative().w(WIDTH).min_w_0().child(field).child(arrows)
+        div().local(&shared).relative().w(WIDTH).min_w_0().child(field).child(arrows)
     }
 }
 

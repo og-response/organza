@@ -112,6 +112,7 @@ mod text_input;
 mod timing;
 mod tree;
 mod trim;
+mod view;
 mod virtual_grid;
 mod window;
 mod windows;
@@ -148,6 +149,7 @@ pub use shelves::{Room, Shelves};
 pub use timing::{Curve, Timing};
 pub use tree::{FrameStats, Gradient, LayerKind, NodeId, Paint, Ring, Transform, Ui};
 pub use trim::Trim;
+pub use view::{Lasting, Local, View};
 pub use virtual_grid::{GridCell, GridShape, VirtualGrid};
 pub use window::WindowCommand;
 pub use windows::{BuildPage, NewWindow, PageTask, WindowId};
@@ -208,3 +210,5 @@ mod text_color_tests;
 mod text_style_tests;
 #[cfg(test)]
 mod timing_tests;
+#[cfg(test)]
+mod view_tests;

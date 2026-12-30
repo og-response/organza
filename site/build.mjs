@@ -214,7 +214,7 @@ function within(body) {
 // ---- The guide, one page for each part
 
 const GUIDE = [
-  ["Start", ["Your first app", "Layout", "Text", "Rich text", "Selecting text", "Markdown"]],
+  ["Start", ["Your first app", "A page that follows from its state", "Layout", "Text", "Rich text", "Selecting text", "Markdown"]],
   ["Look", ["Widgets and themes", "State paints and transitions", "Motion", "Images and icons", "Canvas", "System glass"]],
   ["Input", ["Input and focus", "Keys", "Drag", "Menus", "Overlays and dialogs", "File dialogs", "Notifications", "Lists"]],
   ["The app", ["A window with its own title bar", "More windows than one", "A window in another program", "Updates from other threads", "Folders", "Timers and frames", "Accessibility", "Testing headless"]],
@@ -269,6 +269,7 @@ ${turns(root, guideOrder[i - 1], guideOrder[i + 1], "Guide pages")}</article>${w
 /** What each part of the guide is good for, on its list. */
 const FOR = {
   "Your first app": "From an empty project to a window with a counter.",
+  "A page that follows from its state": "Describe the page for a state, and change only the state.",
   Layout: "Blocks, rows, columns and grids.",
   Text: "Size, weight, colour, wrapping, and an ellipsis where it ends.",
   "Rich text": "Several styles in one paragraph.",
@@ -615,11 +616,11 @@ put("404.html", {
 const at = (path) => `${ADDRESS}${path}.md`;
 const llms = `# Organza
 
-> ${home.about} You build a tree of elements once; then setters change single nodes, and only those are drawn again.
+> ${home.about} A \`View\` describes a page for its state, and only the nodes that differ are changed. Setters change single nodes directly.
 
 - Not on crates.io yet: depend on \`${GITHUB}\` with git, or on a path.
 - An app uses \`organza\` (elements, text, input), \`organza-desktop\` (\`run\`, \`Headless\`) and \`organza-widgets\` (\`Theme\` and its widgets).
-- There is no function that renders again, no macro and no diff. A change of data shows after a setter such as \`ui.set_text\`.
+- Handlers change the state with \`view.on(|s: &mut State| …)\`, and \`draw\` runs again. There is no macro and no signal.
 - Lengths are \`f32\`: \`.gap(8.)\`. A \`div()\` is a block, as in CSS: \`gap\` needs \`.flex_row()\` or \`.flex_col()\`.
 - To write an app, read the skill first. If a method is not in api.md, it does not exist.
 

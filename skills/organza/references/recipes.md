@@ -3,6 +3,7 @@
 Whole pieces to copy. Each block compiles by itself against the crates `organza`, `organza-desktop`, `organza-widgets` and
 `organza-markdown`: `node skills/check.mjs` in the repository builds all of them.
 
+- [A page that follows from its state](#a-page-that-follows-from-its-state)
 - [Two panes](#two-panes)
 - [A form with Reset](#a-form-with-reset)
 - [A dialog that asks first](#a-dialog-that-asks-first)
@@ -29,6 +30,70 @@ Whole pieces to copy. Each block compiles by itself against the crates `organza`
 - [A divider to drag](#a-divider-to-drag)
 - [An answer that streams in](#an-answer-that-streams-in)
 - [A test that clicks and types](#a-test-that-clicks-and-types)
+
+## A page that follows from its state
+
+A list with a field, a filter and rows that come and go. `draw` says how the page looks, and nothing else changes it. The
+recipes after this one use setters. Their elements go into a `draw` as they are; a `ui.set_…` in a handler becomes a change of
+the state.
+
+```rust
+use organza::{El, View, div, text};
+use organza_widgets::Theme;
+
+struct Todo {
+    id: u32,
+    what: String,
+    done: bool,
+}
+
+struct Todos {
+    items: Vec<Todo>,
+    typed: String,
+    only_open: bool,
+    theme: Theme,
+}
+
+impl Todos {
+    fn add(&mut self) {
+        let what = std::mem::take(&mut self.typed);
+        if !what.trim().is_empty() {
+            let id = self.items.iter().map(|item| item.id).max().map_or(0, |id| id + 1);
+            self.items.push(Todo { id, what, done: false });
+        }
+    }
+}
+
+fn draw(s: &Todos, view: &View<Todos>) -> El {
+    let t = &s.theme;
+    let field = t
+        .text_field(&s.typed)
+        .placeholder("What is there to do?")
+        .w_full()
+        .on_change(view.on_text(|s: &mut Todos, typed| s.typed = typed.into()))
+        .on_submit(view.on_text(|s: &mut Todos, _| s.add()));
+    let filter = t.switch(s.only_open, view.on_value(|s: &mut Todos, on| s.only_open = on));
+    let filter = div().flex_row().items_center().gap(8.).child(filter).child(text("Only what is open").text_color(t.text));
+    let shown: Vec<_> = s.items.iter().filter(|item| !(s.only_open && item.done)).collect();
+    let none = shown.is_empty().then(|| t.empty_state("Nothing to do", "Type something above and press Enter."));
+    let rows = shown.into_iter().map(|item| {
+        let id = item.id;
+        let set = view.on_value(move |s: &mut Todos, on| {
+            if let Some(item) = s.items.iter_mut().find(|item| item.id == id) {
+                item.done = on;
+            }
+        });
+        div().key(id).child(t.checkbox(&item.what, item.done, set))
+    });
+    let list = t.scroll_area(div().flex_col().gap(8.).children(none).children(rows)).flex_1().min_h_0();
+    div().size_full().bg(t.background).p(24.).flex_col().gap(16.).child(field).child(filter).child(list)
+}
+
+/// Mount it with `ui.append(ui.root(), todos(theme).el())`.
+fn todos(theme: Theme) -> View<Todos> {
+    View::new(Todos { items: Vec::new(), typed: String::new(), only_open: false, theme }, draw)
+}
+```
 
 ## Two panes
 

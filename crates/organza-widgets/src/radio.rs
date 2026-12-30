@@ -30,6 +30,7 @@ impl Theme {
         // The fill of the circle, its border and the dot.
         let look = [(self.surface, self.border, Color::TRANSPARENT), (self.accent, self.accent, self.on_accent)];
         let choice = Choice::new(
+            self,
             options.len(),
             held,
             {
@@ -69,7 +70,7 @@ impl Theme {
                 .child(text(*option).text_size(self.text_size).text_color(self.text));
             choice.item(i, Role::RadioButton, row)
         });
-        choice.row(div().role(Role::RadioGroup).flex_col().items_start().gap(10.).children(rows))
+        choice.root(choice.row(div().role(Role::RadioGroup).flex_col().items_start().gap(10.).children(rows)))
     }
 }
 

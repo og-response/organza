@@ -5,10 +5,10 @@ use std::ops::RangeInclusive;
 use std::rc::Rc;
 
 use organza::style::{Dimension, LengthPercentageAuto};
-use organza::{AccessValue, Cursor, DragPhase, El, Role, Slot, Ui, div};
+use organza::{AccessValue, Cursor, DragPhase, El, Lasting, Local, Role, Slot, Ui, div};
 
 use crate::callback::Callback;
-use crate::value::Show;
+use crate::value::{Given, Show};
 use crate::{Theme, Value};
 
 /// The width of the zone that takes the pointer, with the line in its middle.
@@ -20,12 +20,16 @@ struct Split {
     /// Whether the parts stand side by side.
     row: bool,
     size: Value<f32>,
-    least: f32,
-    most: f32,
+    /// The least size and the largest one.
+    range: Cell<(f32, f32)>,
     /// The size at first, which a double press gives back.
     first: f32,
     part: Slot,
     grip: Slot,
+    line: Slot,
+    /// Whether the pointer is over the line.
+    over: Cell<bool>,
+    theme: Given<Theme>,
     /// Where a drag began: the pointer, and the size.
     drag: Cell<(f32, f32)>,
     on_change: Callback<f32>,
@@ -33,7 +37,8 @@ struct Split {
 
 impl Split {
     fn fit(&self, size: f32) -> f32 {
-        if size.is_nan() { self.least } else { size.min(self.most).max(self.least).round() }
+        let (least, most) = self.range.get();
+        if size.is_nan() { least } else { size.min(most).max(least).round() }
     }
 
     /// Gives the first part a size for the user.
@@ -41,12 +46,38 @@ impl Split {
         let size = self.fit(size);
         if self.size.put(size) {
             self.show(ui, size);
-            self.on_change.call(ui, size);
+            self.size.tell(ui, &self.on_change, size);
         }
     }
 
     fn number(&self, now: f32) -> AccessValue {
-        AccessValue::Number { now, min: self.least, max: self.most }
+        let (min, max) = self.range.get();
+        AccessValue::Number { now, min, max }
+    }
+}
+
+impl Split {
+    /// Gives the line its colour, another one under the pointer.
+    fn color(&self, ui: &mut Ui) {
+        if let Some(line) = self.line.get() {
+            let theme = self.theme.get();
+            ui.set_bg(line, if self.over.get() { theme.muted } else { theme.border });
+        }
+    }
+}
+
+impl Lasting for Split {
+    fn fits(&self, next: &Self) -> bool {
+        self.row == next.row && self.size.fits(&next.size)
+    }
+
+    fn go_on(self: &Rc<Self>, ui: &mut Ui, next: &Rc<Self>) {
+        self.on_change.go_on(&next.on_change);
+        let anew = self.range.replace(next.range.get()) != next.range.get();
+        self.size.go_on(ui, self, &next.size, anew);
+        if self.theme.go_on(&next.theme) {
+            self.color(ui);
+        }
     }
 }
 
@@ -114,12 +145,14 @@ impl Theme {
     ) -> El {
         let mut split = Split {
             row,
-            least: range.start().max(0.),
-            most: range.end().max(range.start().max(0.)),
+            range: Cell::new((range.start().max(0.), range.end().max(range.start().max(0.)))),
             first: 0.,
             size,
             part: Slot::default(),
             grip: Slot::default(),
+            line: Slot::default(),
+            over: Cell::new(false),
+            theme: Given::new(self.clone()),
             drag: Cell::new((0., 0.)),
             on_change: Callback::new(on_change),
         };
@@ -131,10 +164,9 @@ impl Theme {
         let part =
             div().slot(&split.part).flex_shrink_0().flex_col().min_w_0().min_h_0().overflow_hidden().child(first);
         let rest = div().flex_1().flex_col().min_w_0().min_h_0().overflow_hidden().child(second);
-        let line = Slot::default();
-        let (ink, over) = (self.border, self.muted);
-        let line_el = div().slot(&line).absolute().bg(ink);
-        let (drag, keys, press) = (split.clone(), split.clone(), split.clone());
+        let line_el = div().slot(&split.line).absolute().bg(self.border);
+        let shared = Local::of(&split);
+        let (hover, drag, keys, press) = (shared.clone(), shared.clone(), shared.clone(), shared.clone());
         let grip = div()
             .slot(&split.grip)
             .role(Role::Slider)
@@ -143,12 +175,11 @@ impl Theme {
             .focusable()
             .focus_ring(self.focus, 2., -3.)
             .on_hover(move |ui, _, on| {
-                if let Some(line) = line.get() {
-                    ui.set_bg(line, if on { over } else { ink });
-                }
+                hover.get().over.set(on);
+                hover.get().color(ui);
             })
             .on_drag(move |ui, _, e| {
-                let at = if row { e.pos.x } else { e.pos.y };
+                let (drag, at) = (drag.get(), if row { e.pos.x } else { e.pos.y });
                 match e.phase {
                     DragPhase::Start => drag.drag.set((at, drag.size.get())),
                     DragPhase::Move => {
@@ -160,6 +191,7 @@ impl Theme {
             })
             .on_press(move |ui, _, e| {
                 if e.count == 2 {
+                    let press = press.get();
                     press.set(ui, press.first);
                     press.drag.set((if row { e.pos.x } else { e.pos.y }, press.first));
                 }
@@ -169,21 +201,22 @@ impl Theme {
                 if key.modifiers() != Default::default() {
                     return false;
                 }
-                let size = keys.size.get();
+                let keys = keys.get();
+                let (size, (least, most)) = (keys.size.get(), keys.range.get());
                 let to = match key.name.as_str() {
                     "right" => size + STEP,
                     "left" => size - STEP,
                     "down" if !row => size + STEP,
                     "up" if !row => size - STEP,
-                    "home" => keys.least,
-                    "end" => keys.most,
+                    "home" => least,
+                    "end" => most,
                     _ => return false,
                 };
                 keys.set(ui, to);
                 true
             });
         let middle = (GRIP - 1.) / 2.;
-        let root = div().relative().min_w_0().min_h_0();
+        let root = div().local(&shared).relative().min_w_0().min_h_0();
         if row {
             let line = line_el.left(middle).w(1.).top(0.).bottom(0.);
             let grip = grip.left(size - GRIP / 2.).w(GRIP).top(0.).bottom(0.).cursor(Cursor::ResizeX);

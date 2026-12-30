@@ -244,6 +244,8 @@ impl Ui {
         self.requested = false;
         self.redraw = None;
         self.run_timers();
+        // Before the animations, so that one that a view adds is called before its node is shown.
+        self.redraw_views();
         self.run_timed();
         self.scroll_for_selection();
         self.layout();
@@ -265,7 +267,8 @@ impl Ui {
         self.build_plan();
         self.shapes.collect(self.frame, SPARE_FRAMES);
         self.drop_old_spares();
-        self.wants_frame = self.requested || self.transition_running() || self.timed_running();
+        self.wants_frame =
+            self.requested || self.transition_running() || self.timed_running() || self.views.is_queued();
         self.last_stats = std::mem::take(&mut self.work);
         &self.plan
     }

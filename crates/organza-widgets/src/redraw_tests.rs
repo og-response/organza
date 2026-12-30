@@ -1,0 +1,454 @@
+//! Widgets in a [`View`]: a page that is drawn again from its state looks as one made anew, and what the user is doing
+//! goes on.
+
+use std::time::{Duration, Instant};
+
+use organza::text::FakeText;
+use organza::{El, Event, NodeId, Slot, Ui, View, div, point, size, text, text_input};
+
+use crate::test_support::*;
+use crate::{CalendarOptions, Column, Date, Theme, TreeItem, Value};
+
+/// A generator of numbers for the random test.
+struct Rng(u64);
+
+impl Rng {
+    fn below(&mut self, n: usize) -> usize {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        (self.0 % n as u64) as usize
+    }
+}
+
+/// What the random page is drawn from.
+#[derive(Clone, Debug, Default)]
+struct State {
+    dark: bool,
+    on: bool,
+    chosen: usize,
+    options: usize,
+    share: f32,
+    number: f64,
+    most: f64,
+    open: Option<usize>,
+    cents: bool,
+    tip: bool,
+}
+
+const NAMES: [&str; 5] = ["Ant", "Bee", "Cat", "Dog", "Eel"];
+
+fn draw(state: &State, view: &View<State>) -> El {
+    let theme = if state.dark { Theme::dark() } else { Theme::light() };
+    let names = &NAMES[..state.options];
+    let pages = |of: &str| names.iter().map(|&name| (name, text(format!("{of} {name}")))).collect::<Vec<_>>();
+    let cents = state.cents;
+    let words = move |v: f64| if cents { format!("{v:.2} c") } else { format!("${v:.0}") };
+    let chosen = || view.on_value(|s: &mut State, i| s.chosen = i);
+    let share = || view.on_value(|s: &mut State, v| s.share = v);
+    let turn = || view.on_value(|s: &mut State, on| s.on = on);
+    let number = view.on_value(|s: &mut State, v| s.number = v);
+    let button = theme.button("Dark").on_click(view.on(|s: &mut State| s.dark = !s.dark));
+    let button = if state.tip { theme.tooltip(button, "What it does") } else { button };
+    let rows = [
+        theme.checkbox("Mail", state.on, turn()),
+        theme.switch(state.on, turn()),
+        theme.slider(state.share, share()),
+        theme.progress(state.share),
+        theme.meter(state.share * 100., 0. ..=100., 10. ..=60.),
+        theme.segmented(names, state.chosen, chosen()),
+        theme.radio_group(names, state.chosen, chosen()),
+        theme.select(names, state.chosen, chosen()),
+        theme.combobox(names, state.chosen, chosen()),
+        theme.number_field(state.number, 0. ..=state.most, 0.5, number),
+        theme.rolling_number(state.number, words),
+        theme.disclosure("More", text("Less"), state.on, turn()),
+        theme.accordion(pages("Part"), state.open, view.on_value(|s: &mut State, i| s.open = i)),
+        theme.tabs(pages("Page"), state.chosen, chosen()),
+        button,
+    ];
+    div().bg(theme.background).flex_col().gap(4.).children(rows)
+}
+
+fn seeds() -> u64 {
+    std::env::var("ORGANZA_FUZZ_SEEDS").ok().and_then(|n| n.parse().ok()).unwrap_or(40)
+}
+
+fn window<S: 'static>(view: &View<S>) -> Ui {
+    let mut ui = Ui::new(Box::new(FakeText::default()), size(420., 1100.), 1., div().size_full().child(view.el()));
+    ui.set_reduced_motion(true);
+    ui.prepare();
+    ui
+}
+
+/// The nodes under `id` in their order.
+fn nodes(ui: &Ui, id: NodeId, into: &mut Vec<NodeId>) {
+    into.push(id);
+    ui.children(id).into_iter().for_each(|child| nodes(ui, child, into));
+}
+
+/// All that a page says of its nodes, and of what is open over it.
+fn told(ui: &Ui) -> Vec<String> {
+    let mut all = Vec::new();
+    nodes(ui, ui.root(), &mut all);
+    ui.overlays().into_iter().for_each(|id| nodes(ui, id, &mut all));
+    let of = |&id: &NodeId| {
+        let words = (ui.text(id), ui.input_text(id));
+        let told = format!("{words:?} {:?} {:?} {:?} {:?}", ui.bounds(id), ui.access(id), ui.paint(id), ui.style(id));
+        told.replace("-0.0,", "0.0,")
+    };
+    all.iter().map(of).collect()
+}
+
+/// The nodes that Tab stops at, by their places in the page.
+fn stops(ui: &mut Ui) -> String {
+    let mut all = Vec::new();
+    nodes(ui, ui.root(), &mut all);
+    let mut stops = Vec::new();
+    // Tab goes on from where the focus was last.
+    while stops.is_empty() || stops.first() != stops.last() || stops.len() == 1 {
+        ui.focus_next();
+        stops.push(all.iter().position(|&id| Some(id) == ui.focused()));
+    }
+    stops.pop();
+    let first = stops.iter().enumerate().min_by_key(|(_, stop)| **stop).map_or(0, |(i, _)| i);
+    stops.rotate_left(first);
+    ui.blur();
+    format!("{stops:?}")
+}
+
+fn same(seen: &[String], wanted: &[String], when: &str) {
+    for (i, (seen, wanted)) in seen.iter().zip(wanted).enumerate() {
+        assert_eq!(seen, wanted, "{when}, line {i}");
+    }
+    assert_eq!(seen.len(), wanted.len(), "{when}");
+}
+
+fn change(s: &mut State, rng: &mut Rng) {
+    match rng.below(9) {
+        0 => s.dark = !s.dark,
+        1 => s.on = !s.on,
+        2 => s.chosen = rng.below(6),
+        3 => s.options = 2 + rng.below(4),
+        4 => s.share = rng.below(11) as f32 / 10.,
+        5 => s.number = rng.below(2000) as f64 / 2.,
+        6 => s.most = 10f64.powi(1 + rng.below(3) as i32),
+        7 => s.open = Some(rng.below(6)).filter(|&i| i < 5),
+        _ => (s.cents, s.tip) = (rng.below(2) == 0, rng.below(2) == 0),
+    }
+    s.number = s.number.min(s.most);
+}
+
+/// Does what a user may.
+fn act(ui: &mut Ui, rng: &mut Rng) {
+    let at = point(rng.below(420) as f32, rng.below(1100) as f32);
+    match rng.below(7) {
+        0..3 => {
+            ui.dispatch(Event::MouseDown { pos: at });
+            if rng.below(3) == 0 {
+                ui.dispatch(Event::MouseMove { pos: point(at.x + 30., at.y + 20.) });
+            }
+            ui.dispatch(Event::MouseUp { pos: at });
+        }
+        3 => {
+            ui.dispatch(Event::MouseMove { pos: at });
+        }
+        4 => ui.focus_next(),
+        _ => {
+            let keys = ["down", "up", "right", "left", "home", "end", "enter", "space", "escape", "pageup"];
+            let _ = ui.key(&organza::Key { name: keys[rng.below(keys.len())].into(), ..Default::default() });
+        }
+    }
+    if rng.below(3) == 0 {
+        ui.prepare();
+    }
+}
+
+#[test]
+fn a_page_drawn_again_from_its_state_is_the_page_made_anew() {
+    for seed in 1..=seeds() {
+        let mut rng = Rng(0x9E37_79B9_7F4A_7C15u64.wrapping_mul(seed));
+        let start = State { options: 3, most: 100., ..Default::default() };
+        let view = View::new(start, draw);
+        let mut ui = window(&view);
+        for step in 0..30 {
+            match rng.below(5) {
+                0..2 => (0..1 + rng.below(3)).for_each(|_| view.update(&mut ui, |s| change(s, &mut rng))),
+                _ => act(&mut ui, &mut rng),
+            }
+            if rng.below(4) != 0 {
+                continue;
+            }
+            // Nothing is open, pointed at or focused in a page that is new.
+            ui.dispatch(Event::MouseMove { pos: point(419., 1099.) });
+            ui.blur();
+            ui.prepare();
+            ui.overlays().into_iter().for_each(|id| ui.close_overlay(id));
+            ui.prepare();
+            let state = view.read(State::clone);
+            let mut anew = window(&View::new(state.clone(), draw));
+            let when = format!("seed {seed}, step {step}, {state:?}");
+            same(&told(&ui), &told(&anew), &when);
+            assert_eq!(stops(&mut ui), stops(&mut anew), "{when}");
+        }
+    }
+}
+
+/// A page whose state does not follow its widgets: only the colours are drawn from it.
+fn unheard(dark: &bool, _: &View<bool>) -> El {
+    let theme = if *dark { Theme::dark() } else { Theme::light() };
+    let pages = |of: &str| NAMES.iter().map(|&name| (name, text(format!("{of} {name}")))).collect::<Vec<_>>();
+    let march = Date::new(2024, 3, 14).expect("a day");
+    let options = CalendarOptions::default();
+    let table = theme.table([Column::new("Name", 90.), Column::new("Size", 60.).right()], 300, |row, column| {
+        format!("{row} {column}")
+    });
+    let table = table.on_sort(|_, _, _| {});
+    let leaves = |of: usize| (0..8).map(move |i| TreeItem::new(of * 10 + i, format!("Leaf {i}")));
+    let tree = theme.tree((1..6).map(|i| TreeItem::new(i, format!("Branch {i}")).children(leaves(i))));
+    let left = [
+        theme.checkbox("Mail", false, |_, _| {}),
+        theme.switch(true, |_, _| {}),
+        theme.slider(0.3, |_, _| {}),
+        theme.segmented(&NAMES, 1, |_, _| {}),
+        theme.radio_group(&NAMES, 2, |_, _| {}),
+        theme.select(&NAMES, 3, |_, _| {}),
+        theme.combobox(&NAMES, 0, |_, _| {}),
+        theme.number_field(5., 0. ..=20., 0.5, |_, _| {}),
+        theme.text_field("words"),
+        theme.disclosure("More", text("Less"), false, |_, _| {}),
+        theme.accordion(pages("Part"), Some(1), |_, _| {}),
+        theme.date_picker(Some(march), &options, |_, _| {}),
+        theme.tabs(pages("Page"), 0, |_, _| {}),
+    ];
+    let panes = [div().size_full().bg(theme.hover), div().size_full().bg(theme.pressed)];
+    let [first, second] = panes;
+    let right = [
+        theme.calendar(Some(march), &options, |_, _| {}),
+        table.el().h(200.),
+        tree.el().h(200.),
+        theme.split_row(first, second, 60., 20. ..=150., |_, _| {}).h(60.),
+        theme.scroll_area(div().h(500.).bg(theme.hover)).h(100.),
+    ];
+    let column = |rows: Vec<El>| div().w(210.).flex_col().gap(4.).children(rows);
+    div().bg(theme.background).flex_row().child(column(left.into())).child(column(right.into()))
+}
+
+#[test]
+fn a_page_drawn_again_with_no_other_state_keeps_what_the_user_did() {
+    for seed in 1..=seeds() {
+        let mut rng = Rng(0x9E37_79B9_7F4A_7C15u64.wrapping_mul(seed));
+        let view = View::new(false, unheard);
+        let mut ui = window(&view);
+        for step in 0..12 {
+            (0..4).for_each(|_| act(&mut ui, &mut rng));
+            ui.prepare();
+            let before = told(&ui);
+            view.update(&mut ui, |_| {});
+            ui.prepare();
+            same(&told(&ui), &before, &format!("seed {seed}, step {step}, no change"));
+            for _ in 0..2 {
+                view.update(&mut ui, |dark| *dark = !*dark);
+                ui.prepare();
+            }
+            same(&told(&ui), &before, &format!("seed {seed}, step {step}, dark and light again"));
+        }
+        let before = stops(&mut ui);
+        view.update(&mut ui, |dark| *dark = !*dark);
+        ui.prepare();
+        assert_eq!(stops(&mut ui), before, "seed {seed}");
+    }
+}
+
+#[test]
+fn an_open_tooltip_says_the_new_words_and_closes_with_its_widget() {
+    let draw = |words: &Option<&'static str>, _: &View<Option<&'static str>>| {
+        let el = div().w(100.).h(30.);
+        words.map_or_else(|| div().w(100.).h(30.), |words| Theme::light().tooltip(el, words))
+    };
+    let view = View::new(Some("Play"), draw);
+    let mut ui = window(&view);
+    move_to(&mut ui, point(50., 15.));
+    let tip = ui.overlays()[0];
+    view.update(&mut ui, |words| *words = Some("Pause"));
+    ui.prepare();
+    assert_eq!((ui.overlays(), ui.text(child(&ui, tip, 0))), (vec![tip], Some("Pause")));
+    view.update(&mut ui, |words| *words = None);
+    ui.prepare();
+    assert!(ui.overlays().is_empty(), "the element has no tooltip any more");
+}
+
+#[test]
+fn a_drag_of_a_slider_goes_on_while_the_page_is_drawn_again() {
+    let draw = |share: &f32, view: &View<f32>| {
+        let slider = Theme::light().slider(*share, view.on_value(|share: &mut f32, v| *share = v)).w(200.);
+        div().w(200.).child(slider).child(text(format!("{share:.2}")))
+    };
+    let view = View::new(0., draw);
+    let mut ui = window(&view);
+    let node = child(&ui, widget(&ui), 0);
+    let line = centre(&ui, node).y;
+    press(&mut ui, point(20., line));
+    for x in [60., 100., 140.] {
+        move_to(&mut ui, point(x, line));
+        let share = view.read(|share| *share);
+        assert_eq!(ui.text(child(&ui, widget(&ui), 1)), Some(&*format!("{share:.2}")));
+    }
+    assert!(view.read(|share| *share) > 0.6);
+    release(&mut ui, point(140., line));
+    assert_eq!(child(&ui, widget(&ui), 0), node, "it is one node all the time");
+}
+
+#[test]
+fn the_state_answers_what_the_user_did() {
+    // At most one of the boxes may be on, and the text has no small letters and five of them at most.
+    type State = (Vec<bool>, String);
+    let draw = |(on, words): &State, view: &View<State>| {
+        let theme = Theme::light();
+        let boxes = on.iter().enumerate().map(|(i, &on)| {
+            let set = view.on_value(move |s: &mut State, on: bool| {
+                if !on || !s.0.contains(&true) {
+                    s.0[i] = on;
+                }
+            });
+            theme.checkbox("Box", on, set)
+        });
+        let set = |s: &mut State, words: &str| {
+            if words.len() <= 5 {
+                s.1 = words.to_uppercase();
+            }
+        };
+        div().flex_col().children(boxes).child(text_input(words.as_str()).w(200.).h(20.).on_change(view.on_text(set)))
+    };
+    let view = View::new((vec![false; 3], String::new()), draw);
+    let mut ui = window(&view);
+    for (i, on) in [(0, [true, false, false]), (1, [true, false, false]), (0, [false; 3]), (2, [false, false, true])] {
+        let node = child(&ui, widget(&ui), i);
+        let at = point(5., centre(&ui, node).y);
+        click(&mut ui, at);
+        assert_eq!(view.read(|s| s.0.clone()), on);
+        let shown = [0, 1, 2].map(|i| ui.access(child(&ui, widget(&ui), i)).map(|a| a.value.clone()));
+        assert_eq!(shown, on.map(|on| Some(organza::AccessValue::Toggled(on))));
+    }
+    let field = child(&ui, widget(&ui), 3);
+    ui.focus(field);
+    let insert = |ui: &mut Ui, words: &str| {
+        ui.edit(organza::EditCommand::Insert(words.into()));
+        ui.prepare();
+        (ui.input_text(field).unwrap_or_default().to_string(), ui.input_selection(field).expect("an input").end)
+    };
+    assert_eq!(insert(&mut ui, "ad"), ("AD".into(), 2));
+    ui.set_input_selection(field, 1..1);
+    assert_eq!(insert(&mut ui, "b"), ("ABD".into(), 2), "the caret stays where it was");
+    assert_eq!(insert(&mut ui, "cc"), ("ABCCD".into(), 4));
+    assert_eq!(insert(&mut ui, "x"), ("ABCCD".into(), 4), "there is no room for more");
+}
+
+#[test]
+fn a_change_of_the_state_moves_a_widget_as_a_press_does() {
+    let draw = |on: &bool, _: &View<bool>| {
+        let theme = Theme::light();
+        let (switch, tabs) = (theme.switch(*on, |_, _| {}), theme.segmented(&["A", "B"], usize::from(*on), |_, _| {}));
+        div().w(200.).child(switch).child(tabs)
+    };
+    let view = View::new(false, draw);
+    let mut ui = Ui::new(Box::new(FakeText::default()), size(420., 200.), 1., div().size_full().child(view.el()));
+    let start = Instant::now();
+    ui.start_frame(start);
+    ui.prepare();
+    let at = |ui: &Ui| {
+        let (switch, tabs) = (child(ui, widget(ui), 0), child(ui, widget(ui), 1));
+        let pill = child(ui, child(ui, tabs, 0), 0);
+        (ui.paint(switch).expect("a node").bg, ui.paint(pill).expect("a node").transform.translate.x)
+    };
+    let theme = Theme::light();
+    view.update(&mut ui, |on| *on = true);
+    ui.start_frame(start + Duration::from_millis(16));
+    ui.prepare();
+    let (color, x) = at(&ui);
+    assert_eq!(color, theme.border, "it starts where it was");
+    assert!(x < -90., "the pill is still at the first one: {x}");
+    ui.start_frame(start + Duration::from_millis(76));
+    ui.prepare();
+    let (color, x) = at(&ui);
+    assert!(color != theme.border && color != theme.accent, "it is on its way: {color:?}");
+    assert!((-60. ..0.).contains(&x), "it is on its way: {x}");
+    ui.start_frame(start + Duration::from_secs(1));
+    ui.prepare();
+    assert_eq!(at(&ui), (theme.accent, 0.));
+}
+
+#[test]
+fn a_value_of_the_app_belongs_to_one_widget() {
+    let values = [Value::new(0.2f32), Value::new(0.9)];
+    let shown = values.clone();
+    let view = View::new(0, move |&which: &usize, _| div().child(Theme::light().progress(&shown[which])));
+    let mut ui = window(&view);
+    let bar = |ui: &Ui| child(ui, widget(ui), 0);
+    let first = bar(&ui);
+    values[0].set(&mut ui, 0.5);
+    view.update(&mut ui, |_| {});
+    ui.prepare();
+    assert_eq!(bar(&ui), first);
+    view.update(&mut ui, |which| *which = 1);
+    ui.prepare();
+    values[0].set(&mut ui, 0.1);
+    let value = |ui: &Ui| ui.access(bar(ui)).expect("a node").value.clone();
+    assert_eq!(value(&ui), organza::AccessValue::Number { now: 0.9, min: 0., max: 1. });
+    values[1].set(&mut ui, 0.8);
+    assert_eq!(value(&ui), organza::AccessValue::Number { now: 0.8, min: 0., max: 1. });
+}
+
+#[test]
+fn a_table_made_in_a_view_keeps_its_place_and_shows_the_new_rows() {
+    let head = Slot::default();
+    let draw = move |rows: &Vec<String>, view: &View<Vec<String>>| {
+        let (all, picked) = (rows.clone(), view.clone());
+        let table = Theme::light().table([Column::new("Name", 90.)], rows.len(), move |row, _| all[row].clone());
+        let table = table.on_open(move |ui, row| picked.update(ui, |rows| rows[row].push('!')));
+        div().child(text(rows.len().to_string()).slot(&head)).child(table.el().w(200.).h(200.))
+    };
+    let view = View::new((0..100).map(|i| format!("Row {i}")).collect(), draw);
+    let mut ui = window(&view);
+    let words = |ui: &Ui| {
+        let mut rows: Vec<_> = ui.access_tree().into_iter().filter(|n| n.role == organza::Role::ListItem).collect();
+        rows.sort_by_key(|n| n.index);
+        rows.into_iter().map(|n| (n.label, n.selected)).collect::<Vec<_>>()
+    };
+    tab(&mut ui);
+    (0..3).for_each(|_| _ = key(&mut ui, "down"));
+    key(&mut ui, "enter");
+    assert_eq!(words(&ui)[1..4], [("Row 1", false), ("Row 2!", true), ("Row 3", false)].map(|(s, on)| (s.into(), on)));
+    let count = ui.node_count();
+    view.update(&mut ui, |rows| rows.truncate(2));
+    ui.prepare();
+    assert_eq!(words(&ui), [("Row 0", false), ("Row 1", false)].map(|(s, on)| (s.into(), on)));
+    view.update(&mut ui, |rows| rows.extend((2..100).map(|i| format!("New {i}"))));
+    ui.prepare();
+    assert_eq!(words(&ui)[2].0, "New 2");
+    assert_eq!(ui.node_count(), count, "no row is there twice");
+}
+
+#[test]
+fn a_rolling_number_rolls_to_what_the_state_says() {
+    let view =
+        View::new(9., |&n: &f64, _: &View<f64>| div().child(Theme::light().rolling_number(n, |n| format!("{n}"))));
+    let mut ui = Ui::new(Box::new(FakeText::default()), size(420., 200.), 1., div().size_full().child(view.el()));
+    let start = Instant::now();
+    ui.start_frame(start);
+    ui.prepare();
+    let number = child(&ui, widget(&ui), 0);
+    let nodes = ui.node_count();
+    view.update(&mut ui, |n| *n = 10.);
+    ui.start_frame(start + Duration::from_millis(16));
+    ui.prepare();
+    assert_eq!(ui.children(number).len(), 2, "a digit came");
+    assert!(ui.wants_frame(), "it rolls");
+    assert_eq!(ui.access(number).expect("a node").label.as_deref(), Some("10"));
+    view.update(&mut ui, |n| *n = 9.);
+    ui.start_frame(start + Duration::from_secs(2));
+    ui.prepare();
+    ui.start_frame(start + Duration::from_secs(4));
+    ui.prepare();
+    assert_eq!((ui.children(number).len(), ui.node_count()), (1, nodes));
+}

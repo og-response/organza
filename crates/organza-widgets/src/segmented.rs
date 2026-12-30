@@ -1,5 +1,6 @@
 //! A segmented control: a few short choices side by side, with a pill on the chosen one.
 
+use std::cell::Cell;
 use std::time::Duration;
 
 use organza::style::{Dimension, LengthPercentageAuto};
@@ -36,10 +37,12 @@ impl Theme {
         let (ink, on_ink) = (self.text, self.on_accent);
         let share = move |index: usize| index as f32 / count as f32;
         let choice = Choice::new(
+            self,
             count,
             held,
             {
                 let (labels, pill) = (labels.clone(), pill.clone());
+                let before = Cell::new(None);
                 move |ui: &mut Ui, index: usize, on: bool| {
                     if let Some(label) = labels[index].get() {
                         ui.set_text_color(label, if on { on_ink } else { ink });
@@ -48,7 +51,10 @@ impl Theme {
                     // The item that was chosen is drawn first, so the pill stays hidden when none is now.
                     ui.set_opacity(pill, if on { 1. } else { 0. });
                     if on {
-                        slide(ui, pill, share(index), count);
+                        slide(ui, pill, before.take(), share(index), count);
+                    } else {
+                        before.set(Some(share(index)));
+                        ui.set_style(pill, |s| s.inset.left = LengthPercentageAuto::Percent(0.));
                     }
                 }
             },
@@ -88,16 +94,16 @@ impl Theme {
             });
         let row = div().relative().grid_cols(count).child(pill).children(segments);
         let el = div().role(Role::RadioGroup).flex_shrink_0().p(INSET).rounded(self.radius).bg(self.hover).child(row);
-        choice.row(el)
+        choice.root(choice.row(el))
     }
 }
 
-/// Moves the pill to `to`, a share of the control with `count` segments. It is
+/// Moves the pill from `before` to `to`, shares of the control with `count` segments. It is
 /// laid out there at once, and drawn on its way there from where it is now, so
 /// that the slide itself lays out nothing.
-fn slide(ui: &mut Ui, pill: NodeId, to: f32, count: usize) {
-    let (Some(style), Some(paint), Some(bounds)) = (ui.style(pill), ui.paint(pill), ui.bounds(pill)) else { return };
-    let LengthPercentageAuto::Percent(left) = style.inset.left else { return };
+fn slide(ui: &mut Ui, pill: NodeId, before: Option<f32>, to: f32, count: usize) {
+    let (Some(paint), Some(bounds)) = (ui.paint(pill), ui.bounds(pill)) else { return };
+    let left = before.unwrap_or(to);
     let from = paint.transform.translate.x + (left - to) * bounds.w * count as f32;
     ui.set_style(pill, |s| s.inset.left = LengthPercentageAuto::Percent(to));
     let at = move |ui: &mut Ui, pill: NodeId, x: f32| ui.set_paint(pill, |p| p.transform.translate = point(x, 0.));

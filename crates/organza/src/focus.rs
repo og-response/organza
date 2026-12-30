@@ -184,6 +184,7 @@ impl Ui {
     /// the handlers run, [`Ui::modifiers`] gives the modifiers of `key`. Returns
     /// whether anything reacted.
     pub fn key(&mut self, key: &Key) -> bool {
+        self.catch_up();
         self.key_last = true;
         self.with_modifiers(key.modifiers(), |ui| ui.route_key(key))
     }

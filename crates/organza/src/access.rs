@@ -254,6 +254,7 @@ impl Ui {
     /// [`Ui::modifiers`] gives none while the handlers run: a key held then
     /// belongs to the shortcut of a screen reader.
     pub fn access_press(&mut self, id: NodeId) -> bool {
+        self.catch_up();
         let Some(n) = self.listed_with(id, |a| a.can_press) else { return false };
         self.with_modifiers(KeyModifiers::default(), |ui| ui.click(n) || ui.press_middle(n))
     }
@@ -262,6 +263,7 @@ impl Ui {
     /// own handler reads. Returns whether that handler used the key. Like
     /// [`Ui::access_press`], it holds no modifier keys.
     pub fn access_adjust(&mut self, id: NodeId, up: bool) -> bool {
+        self.catch_up();
         let Some(n) = self.listed_with(id, |a| a.can_adjust) else { return false };
         let key = Key { name: if up { "right" } else { "left" }.into(), ..Default::default() };
         self.with_modifiers(key.modifiers(), |ui| {
@@ -273,6 +275,7 @@ impl Ui {
     /// it, as a screen reader wants for the node it has come to. The focus stays
     /// where it is. Returns whether the node is in the access tree.
     pub fn access_show(&mut self, id: NodeId) -> bool {
+        self.catch_up();
         let Some(n) = self.listed_with(id, |_| true) else { return false };
         self.scroll_into_view(n);
         true
@@ -282,6 +285,7 @@ impl Ui {
     /// can go that way: by `pages` times nine tenths of what it shows, x to the
     /// right and y down. Returns whether one moved.
     pub fn access_scroll(&mut self, id: NodeId, pages: Point) -> bool {
+        self.catch_up();
         let Some(mut n) = self.listed_with(id, |_| true) else { return false };
         while n != NONE {
             if let Some(metrics) = self.metrics_of(n) {
@@ -301,6 +305,7 @@ impl Ui {
     /// does: the caret goes to the end and `on_change` is called once when the
     /// text changed. Returns whether the input is in the tree and not disabled.
     pub fn access_set_text(&mut self, id: NodeId, text: &str) -> bool {
+        self.catch_up();
         let Some(n) = self.listed_with(id, |a| !a.disabled) else { return false };
         if self.nodes[n as usize].input.is_none() {
             return false;

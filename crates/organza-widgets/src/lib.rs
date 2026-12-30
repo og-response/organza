@@ -72,6 +72,8 @@ mod cost_tests;
 #[cfg(test)]
 mod props;
 #[cfg(test)]
+mod redraw_tests;
+#[cfg(test)]
 mod test_support;
 
 pub use calendar::CalendarOptions;

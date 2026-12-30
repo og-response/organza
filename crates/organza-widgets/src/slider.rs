@@ -4,7 +4,7 @@
 use std::rc::Rc;
 
 use organza::style::{Dimension, LengthPercentageAuto};
-use organza::{AccessValue, Cursor, DragEvent, DragPhase, El, Role, Slot, Ui, div};
+use organza::{AccessValue, Cursor, DragEvent, DragPhase, El, Lasting, Local, Role, Slot, Ui, div};
 
 use crate::callback::Callback;
 use crate::value::Show;
@@ -34,8 +34,19 @@ impl Shared {
         let value = clamp_unit(value);
         if self.value.put(value) {
             self.show(ui, value);
-            self.on_change.call(ui, value);
+            self.value.tell(ui, &self.on_change, value);
         }
+    }
+}
+
+impl Lasting for Shared {
+    fn fits(&self, next: &Self) -> bool {
+        self.value.fits(&next.value)
+    }
+
+    fn go_on(self: &Rc<Self>, ui: &mut Ui, next: &Rc<Self>) {
+        self.on_change.go_on(&next.on_change);
+        self.value.go_on(ui, self, &next.value, false);
     }
 }
 
@@ -99,8 +110,10 @@ impl Theme {
             .style(|s| s.margin.left = LengthPercentageAuto::Length(-KNOB / 2.))
             .style(|s| s.inset.left = LengthPercentageAuto::Percent(value));
         let track = div().absolute().left(KNOB / 2.).right(KNOB / 2.).top(0.).bottom(0.).child(fill).child(knob);
-        let (drag, keys) = (shared.clone(), shared);
+        let shared = Local::of(&shared);
+        let (drag, keys) = (shared.clone(), shared.clone());
         div()
+            .local(&shared)
             .slot(&root)
             .role(Role::Slider)
             .access_value(AccessValue::Number { now: value, min: 0., max: 1. })
@@ -115,10 +128,11 @@ impl Theme {
             .on_drag(move |ui, id, e: DragEvent| {
                 if e.phase != DragPhase::End {
                     let width = ui.layout_size(id).map_or(WIDTH, |s| s.w);
-                    drag.set(ui, fraction_at(e.local.x, width));
+                    drag.get().set(ui, fraction_at(e.local.x, width));
                 }
             })
             .on_key(move |ui, _, key| {
+                let keys = keys.get();
                 let v = keys.value.get();
                 let next = match key.name.as_str() {
                     "left" | "down" => v - STEP,

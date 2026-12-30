@@ -225,6 +225,9 @@ A description of a node and its children, mounted once with `Ui::append`.
 - `.on_submit(f: impl FnMut(&mut Ui, NodeId))` Called when Enter is pressed in a single-line input, or in a multi-line one with `El::enter_submits`.
 - `.glass(glass: Glass)` Puts the system's glass behind the node.
 - `.keymap(keymap: Keymap) -> El` Gives the node `keymap` as one of its key handlers, so the keymap sees the keys while the node or a node under it has the focus, and a binding on an inner node wins over the same key on an outer one.
+- `.key(key: impl Hash)` Names the element among its siblings, for a `View`: the element with the same key in the next description is the same node, wherever it is among them.
+- `.local<T: 'static>(local: &Local<T>)` Lets the element drawn in the place of this one go on with what `local` remembers.
+- `.keep_children()` Leaves what is in the element to its widget: when a `View` draws it again, the nodes in it stay as they are.
 - `.window_drag()` Makes the node move the window, as a title bar does: a press on it that moves drags the window, and a double press maximizes the window or gives it its size back.
 
 ### Slot
@@ -374,6 +377,7 @@ A retained tree of nodes built from `El`s, laid out, encoded into GPU instances 
 - `.set_on_click(&mut self, id: NodeId, handler: Handler)` Replaces the click handler of the node.
 - `.set_on_scroll(&mut self, id: NodeId, handler: Handler)` Replaces the scroll handler of the node, as `El::on_scroll`.
 - `.trim_memory(&mut self, how: Trim)` Gives memory back that the page does not need while it stands still.
+- `.changes_view(&mut self, f: impl FnOnce(&mut Ui)) -> bool` Runs `f`, and returns whether that changed the state of a `View`.
 - `.minimize_window(&mut self)` Minimizes the window.
 - `.toggle_maximize_window(&mut self)` Maximizes the window, or gives it its size back when it is maximized.
 - `.bring_window_to_front(&mut self)` Shows the window before all others, also when it is minimized, and gives it the keyboard.
@@ -1327,6 +1331,35 @@ How a node and its subtree are moved: scaled and turned about the centre of the 
 ### Trim
 
 How much `Ui::trim_memory` gives back. One of `Idle`, `Hidden`.
+
+### trait Lasting
+
+The state of a widget that outlives a `View`'s redraw.
+
+- `fn fits(&self, next: &Self) -> bool { … }` Whether the widget can go on as `next`, the one drawn in its place.
+- `fn go_on(&self, ui: &mut Ui, next: &Rc<Self>)` Goes on as `next`.
+- `fn leave(&self, ui: &mut Ui) { … }` The element is drawn again without this widget, as a button that has no tooltip any more.
+
+### Local
+
+What a widget remembers by itself, such as which month a calendar shows.
+
+- `Local::new(initial: T) -> Local<T> where T: PartialEq` A memory that starts at `initial`.
+- `.get(&self) -> T` What it remembers now.
+- `.set(&self, value: T)` Remembers `value` from now on.
+- `Local::of(state: &Rc<W>) -> Local<Rc<W>>` The memory of a widget that keeps all its state in one struct.
+
+### View
+
+A part of a page that follows from a state.
+
+- `View::new(state: S, draw: impl Fn(&S, &View<S>) -> El) -> View<S>` A view of `state`, described by `draw`.
+- `.el(&self) -> El` The element that puts the view into a page.
+- `.read<R>(&self, f: impl FnOnce(&S) -> R) -> R` Reads the state.
+- `.update<R>(&self, ui: &mut Ui, f: impl FnOnce(&mut S) -> R) -> R` Changes the state, and has the view drawn again at the next frame.
+- `.on<A, F: FnMut(&mut S)>(&self, f: F) -> impl FnMut(&mut Ui, A)` A handler that changes the state, for `El::on_click` and for each callback of a widget whose value does not matter.
+- `.on_value<A, F: FnMut(&mut S, A)>(&self, f: F) -> impl FnMut(&mut Ui, A)` A handler that changes the state with the value it gets: whether a checkbox is on, or how far a slider is.
+- `.on_text<F: FnMut(&mut S, &str)>(&self, f: F) -> impl FnMut(&mut Ui, NodeId)` A handler that changes the state with the text of the input it is on, for `El::on_change` and `El::on_submit`.
 
 ### GridCell
 

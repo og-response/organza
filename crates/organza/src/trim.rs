@@ -74,7 +74,7 @@ impl Ui {
     /// a freed node. No frame may come for as long as the window is hidden.
     /// Every layer is to be encoded whole, which draws what the queues held.
     fn empty_queues(&mut self) {
-        self.layout();
+        self.lay_out();
         for n in std::mem::take(&mut self.paint_dirty) {
             self.nodes[n as usize].paint_queued = false;
         }

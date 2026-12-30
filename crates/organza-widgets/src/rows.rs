@@ -7,6 +7,7 @@ use std::rc::Rc;
 use organza::{Color, El, GridShape, Key, Role, Slot, Ui, VirtualGrid, div};
 
 use crate::Theme;
+use crate::value::Given;
 
 /// A widget that shows rows. Its nodes keep it alive.
 pub(crate) trait Listed: 'static {
@@ -39,6 +40,10 @@ pub(crate) struct Rows<P> {
     count: Cell<usize>,
     /// The chosen row, which is filled.
     at: Cell<Option<usize>>,
+    look: Given<Look>,
+}
+
+struct Look {
     chosen: Color,
     hover: Color,
     radius: f32,
@@ -54,9 +59,11 @@ impl<P: 'static> Rows<P> {
             shape: GridShape::rows(height).padding(inset, inset, inset),
             count: Cell::new(count),
             at: Cell::new(at),
-            chosen: theme.pressed,
-            hover: theme.hover,
-            radius: if inset > 0. { theme.radius } else { 0. },
+            look: Given::new(Look {
+                chosen: theme.pressed,
+                hover: theme.hover,
+                radius: if inset > 0. { theme.radius } else { 0. },
+            }),
         }
     }
 
@@ -99,16 +106,17 @@ impl<P: 'static> Rows<P> {
 
     /// Fills `row` or not, by whether it is the chosen one.
     fn mark(&self, ui: &mut Ui, row: organza::NodeId, on: bool) {
-        let (bg, over) = if on { (self.chosen, self.chosen) } else { (Color::TRANSPARENT, self.hover) };
+        let Look { chosen, hover, .. } = *self.look.get();
+        let (bg, over) = if on { (chosen, chosen) } else { (Color::TRANSPARENT, hover) };
         ui.set_bg(row, bg);
         ui.set_hover(row, |r| r.bg = Some(over));
         ui.set_access(row, |a| a.selected = on);
     }
 }
 
-/// The view of `list`, which scrolls down. Its parent gives it a size.
-pub(crate) fn view<L: Listed>(list: &Rc<L>) -> El {
-    let (rows, shown) = (list.rows(), list.clone());
+/// The view of `list`, which scrolls down. Its parent gives it a size. `update` brings the rows in line with what it shows.
+pub(crate) fn view<L: Listed>(list: &L, update: impl Fn(&mut Ui) + 'static) -> El {
+    let rows = list.rows();
     div()
         .slot(&rows.view)
         .role(Role::List)
@@ -116,7 +124,7 @@ pub(crate) fn view<L: Listed>(list: &Rc<L>) -> El {
         .min_w_0()
         .min_h_0()
         .overflow_y_scroll()
-        .on_scroll_metrics(move |ui, _, _| update(&shown, ui))
+        .on_scroll_metrics(move |ui, _, _| update(ui))
         .child(list.body(div().slot(&rows.body).relative().flex_shrink_0()))
 }
 
@@ -131,10 +139,10 @@ pub(crate) fn update<L: Listed>(list: &Rc<L>, ui: &mut Ui) {
         grid
     });
     let mut make = |_: &mut Ui| {
-        let (el, parts) = list.make();
+        let (look, (el, parts)) = (rows.look.get(), list.make());
         let index = Rc::new(Cell::new(usize::MAX));
         let (pressed, at) = (list.clone(), index.clone());
-        let el = el.role(Role::ListItem).rounded(rows.radius).hover_bg(rows.hover).on_press(move |ui, _, press| {
+        let el = el.role(Role::ListItem).rounded(look.radius).hover_bg(look.hover).on_press(move |ui, _, press| {
             if press.button == organza::PointerButton::Primary {
                 pressed.press(ui, at.get(), press.count);
             }
@@ -160,6 +168,17 @@ pub(crate) fn reset<L: Listed>(list: &Rc<L>, ui: &mut Ui, count: usize, at: Opti
         grid.set_count(count);
     }
     update(list, ui);
+}
+
+/// Has the rows made anew in the look of `next`. An update or a reset has to follow.
+pub(crate) fn renew<L: Listed>(list: &L, ui: &mut Ui, next: &L) {
+    let rows = list.rows();
+    rows.look.take(&next.rows().look);
+    if let (Some(body), Ok(mut grid)) = (rows.body.get(), rows.grid.try_borrow_mut())
+        && grid.take().is_some()
+    {
+        ui.clear_children(body);
+    }
 }
 
 /// Makes `at` the chosen row and scrolls it into view. Returns whether it is another one.
