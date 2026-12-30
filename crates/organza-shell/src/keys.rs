@@ -31,14 +31,15 @@ pub fn held(modifiers: Modifiers) -> KeyModifiers {
     KeyModifiers { shift: modifiers.shift, control: false, option: modifiers.alt, command: modifiers.control }
 }
 
-/// The organza key of a press with `modifiers`. Control becomes Command.
+/// The organza key of a press with `modifiers`. Control becomes Command. AltGr is neither that nor Option.
 pub fn organza_key(press: &KeyPress, modifiers: Modifiers) -> Key {
+    let shortcut = !is_altgr(press, modifiers);
     Key {
         name: name_of(&press.key).to_string(),
         shift: modifiers.shift,
         control: false,
-        option: modifiers.alt,
-        command: modifiers.control && !is_altgr(press, modifiers),
+        option: modifiers.alt && shortcut,
+        command: modifiers.control && shortcut,
     }
 }
 
@@ -130,7 +131,8 @@ mod tests {
     fn altgr_types_and_is_not_a_command() {
         let mods = Modifiers { control: true, alt: true, ..Default::default() };
         let at = typed_key("@");
-        assert!(!organza_key(&at, mods).command);
+        let key = organza_key(&at, mods);
+        assert!(!key.command && !key.option);
         assert_eq!(typed_text(&at, mods).as_deref(), Some("@"));
         assert_eq!(edit_command(&at, mods), None);
     }
