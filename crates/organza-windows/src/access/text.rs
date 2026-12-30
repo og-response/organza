@@ -21,7 +21,11 @@ struct Words {
 }
 
 impl Words {
+    /// `None` for a node that is not an input, and for a password.
     fn of(ui: &Ui, id: NodeId) -> Option<Words> {
+        if ui.is_password(id) {
+            return None;
+        }
         let lines = ui.input_lines(id).into_iter().map(|line| line.start).collect();
         Some(Words { text: ui.input_text(id)?.into(), stops: ui.input_stops(id), lines })
     }

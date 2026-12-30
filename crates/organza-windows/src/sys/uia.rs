@@ -46,6 +46,7 @@ pub mod property {
     pub const HELP_TEXT: i32 = 30013;
     pub const IS_CONTROL_ELEMENT: i32 = 30016;
     pub const IS_CONTENT_ELEMENT: i32 = 30017;
+    pub const IS_PASSWORD: i32 = 30019;
     pub const IS_OFFSCREEN: i32 = 30022;
     pub const FRAMEWORK_ID: i32 = 30024;
     pub const VALUE: i32 = 30045;

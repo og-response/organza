@@ -41,6 +41,7 @@ unsafe extern "C-unwind" {
     static NSAccessibilityTabButtonSubrole: &'static NSString;
     static NSAccessibilitySwitchSubrole: &'static NSString;
     static NSAccessibilityDialogSubrole: &'static NSString;
+    static NSAccessibilitySecureTextFieldSubrole: &'static NSString;
 
     static NSAccessibilityFocusedUIElementChangedNotification: &'static NSString;
     static NSAccessibilityLayoutChangedNotification: &'static NSString;
@@ -126,6 +127,8 @@ pub mod role {
         switch = NSAccessibilitySwitchSubrole;
         /// A subrole, of a group.
         dialog = NSAccessibilityDialogSubrole;
+        /// A subrole, of a text field.
+        password = NSAccessibilitySecureTextFieldSubrole;
     }
 }
 

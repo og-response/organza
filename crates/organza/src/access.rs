@@ -61,6 +61,8 @@ pub enum Role {
     Progress,
     /// A short message that comes by itself, such as "Saved".
     Status,
+    /// A box that takes a password: a text input with [`El::password`]. It has no value, so nobody reads the text.
+    PasswordField,
 }
 
 /// The value of a node: what it holds or how far it is set.
@@ -413,7 +415,8 @@ impl Ui {
             | Role::TabList
             | Role::RadioGroup
             | Role::Progress
-            | Role::Status => false,
+            | Role::Status
+            | Role::PasswordField => false,
         };
         pressed && self.nodes[n as usize].handlers.as_ref().is_some_and(|h| h.on_press.is_some())
     }
@@ -422,12 +425,20 @@ impl Ui {
         self.nodes[n as usize].handlers.as_ref().is_some_and(|h| h.on_key.is_some())
     }
 
-    /// The role of `n` if it is listed. The order is: the set role; for the
+    /// Whether `n` is a password input. No role and no value that the app sets makes it another one.
+    fn is_password_input(&self, n: u32) -> bool {
+        self.nodes[n as usize].input.as_deref().is_some_and(|i| i.password)
+    }
+
+    /// The role of `n` if it is listed. The order is: a PasswordField for a password input; the set role; for the
     /// page root and the overlay host, a Group when labelled and else none;
     /// a Text for a text node with text; a TextField or TextArea for a text
     /// input; a Button for an `on_click`, or a Group when it holds a target;
     /// a Group for a label or focus. Other nodes are not listed.
     fn access_role(&self, n: u32) -> Option<Role> {
+        if self.is_password_input(n) {
+            return Some(Role::PasswordField);
+        }
         if let Some(role) = self.access_of(n).and_then(|a| a.role) {
             return Some(role);
         }
@@ -490,7 +501,7 @@ impl Ui {
         }
         match role {
             Role::Text => self.own_text(n).unwrap_or_default().to_string(),
-            Role::TextField | Role::TextArea => {
+            Role::TextField | Role::TextArea | Role::PasswordField => {
                 let hint = self.nodes[n as usize].input.as_deref().and_then(|i| i.placeholder.clone());
                 // A widget with a field in it, such as a number field, is named by its box.
                 let around =
@@ -512,8 +523,11 @@ impl Ui {
         }
     }
 
-    /// The value: the set one, else the role's rule.
+    /// The value: none for a password input, the set one, else the role's rule.
     fn access_value(&self, n: u32, role: Role) -> AccessValue {
+        if self.is_password_input(n) {
+            return AccessValue::None;
+        }
         match self.access_of(n).map(|a| &a.value) {
             Some(v) if *v != AccessValue::None => return v.clone(),
             _ => {}

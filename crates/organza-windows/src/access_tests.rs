@@ -255,6 +255,29 @@ fn a_field_is_read_and_written_and_a_closed_select_only_read() {
     assert_eq!(unsafe { chosen.SetValue(new.as_ptr()) }, INVALID_OPERATION);
 }
 
+#[test]
+fn a_password_is_written_and_not_read() {
+    let field = organza::text_input("s3cret").password().role(Role::TextField);
+    let page = TestPage::new(1., div().child(field).child(organza::text_input("open")));
+    let window = page.known_as(1);
+    let field = of(window, Role::PasswordField);
+    assert_eq!(asked(field, property::IS_PASSWORD).as_flag(), Some(true));
+    assert_eq!(asked(of(window, Role::TextField), property::IS_PASSWORD).as_flag(), Some(false));
+    assert_eq!(asked(field, property::CONTROL_TYPE).as_number(), Some(control::EDIT));
+    assert_eq!(asked(field, property::VALUE).as_text(), None);
+    assert!(pattern_of::<ITextProvider>(field, pattern::TEXT).is_none());
+    let value: Com<IValueProvider> = pattern_of(field, pattern::VALUE).expect("it can be written");
+    let mut text = ptr::null_mut();
+    // SAFETY: the method writes null or a text, and the other text ends with a zero.
+    unsafe {
+        assert_eq!((value.get_Value(&mut text), text.is_null()), (INVALID_OPERATION, true));
+        assert_eq!(got::<i32>(|out| value.get_IsReadOnly(out)), 0);
+        let new: Vec<u16> = "other\0".encode_utf16().collect();
+        assert_eq!(value.SetValue(new.as_ptr()), HResult::OK);
+    }
+    assert_eq!(page.ui.borrow().input_text(field.node.unwrap()), Some("other"));
+}
+
 /// A text of the system's own that a method gave.
 #[repr(transparent)]
 struct Taken(*mut u16);

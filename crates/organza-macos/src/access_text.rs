@@ -41,9 +41,11 @@ fn line_of(lines: &[Range<usize>], at: usize) -> usize {
 }
 
 impl OrganzaAccessElement {
-    /// What `read` finds in the input and its text. `None` for a node that is not one, and while the state is busy.
+    /// What `read` finds in the input and its text. `None` for a node that is not one, for a password, and while the
+    /// state is busy.
     fn of_input<R>(&self, read: impl FnOnce(&Ui, NodeId, &str) -> Option<R>) -> Option<R> {
-        self.view()?.read_ui(|ui| read(ui, self.id(), ui.input_text(self.id())?)).flatten()
+        let id = self.id();
+        self.view()?.read_ui(|ui| read(ui, id, ui.input_text(id).filter(|_| !ui.is_password(id))?)).flatten()
     }
 
     /// The range of the bytes that `read` finds, and no range for none.

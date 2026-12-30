@@ -717,3 +717,32 @@ fn a_node_that_a_screen_reader_comes_to_is_scrolled_into_view_and_the_focus_stay
     ui.remove(last);
     assert!(!ui.access_show(last));
 }
+
+#[test]
+fn a_password_is_a_password_field_without_its_text_whatever_the_app_says() {
+    let field = || text_input("s3cret").password().placeholder("Password");
+    let mut ui = ui_of(
+        div()
+            .child(field())
+            .child(field().role(Role::TextField).access_value(AccessValue::Text("s3cret".into())))
+            .child(div().role(Role::Button).child(field())),
+    );
+    let ids = [0, 1].map(|at| kid(&ui, ui.root(), at));
+    let check = |ui: &Ui| {
+        for id in ids {
+            let node = listed(ui, id).unwrap();
+            assert_eq!(
+                (node.role, node.label.as_str(), node.value),
+                (Role::PasswordField, "Password", AccessValue::None)
+            );
+        }
+        assert!(!format!("{:?}", ui.access_tree()).contains("s3cret"));
+    };
+    check(&ui);
+    ui.set_access(ids[0], |access| access.role = Some(Role::TextArea));
+    ids.iter().for_each(|&id| ui.set_password_shown(id, true));
+    ui.prepare();
+    check(&ui);
+    assert!(ui.access_set_text(ids[0], "other"), "a program that keeps passwords writes it");
+    assert_eq!(ui.input_text(ids[0]), Some("other"));
+}
