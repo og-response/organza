@@ -28,6 +28,10 @@ jobs:
         with:
           key: live-${{ hashFiles('Cargo.toml') }}
           cache-on-failure: true
+      # The machines of GitHub have it on, and nothing on a page would move.
+      - name: Let things move
+        if: runner.os == 'macOS'
+        run: defaults write com.apple.universalaccess reduceMotion -bool false
       - name: Use the programs
         shell: bash
         run: |

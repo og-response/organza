@@ -6,6 +6,7 @@
     { "picture": "silk" },
     { "wait": 1 },
     { "picture": "silk-later", "differs": "silk" },
+    { "click": [500, 300] },
     { "press": "right" },
     { "wait": 1 },
     { "picture": "aurora", "differs": "silk-later" },
